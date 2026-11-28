@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
+import type { FleetTypeLink } from "../../components/fleet/type-bars";
 import type { Link } from "../../components/layout";
 import type { AirlineChartCount, AirlineChartGaps } from "../../database/roster";
-import type { Aircraft, FleetStats, PerAirlineStat, RecentInstall } from "../../types";
+import type { Aircraft, FleetFamily, FleetStats, PerAirlineStat, RecentInstall } from "../../types";
 import type { AirlineCode, RosterAirlineCode, SiteConfig, Tenant } from "../registry";
 import { content as af } from "./af";
 import { content as as } from "./as";
@@ -76,6 +77,9 @@ export interface HeroProps {
   hubLinks?: HubHomeLinks;
   /** Airline sites: the dated, citable stat sentence, placed by the hero. */
   statSentence?: ReactNode;
+  /** /fleet's own type rows and type-page links, where the host serves /fleet;
+   * a call, so a hero that draws no by-type block reads nothing. */
+  fleetTypes?: () => { families: FleetFamily[]; typeLinks: FleetTypeLink[] };
 }
 
 export interface AirlineContent {

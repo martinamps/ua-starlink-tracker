@@ -32,7 +32,7 @@ import {
   typeFactsFor,
 } from "../airlines/aircraft-pages";
 import { CALL_POLICY } from "../airlines/call-policy";
-import { type HubHomeLinks, allFaqEntries, getContent } from "../airlines/content";
+import { type HeroProps, type HubHomeLinks, allFaqEntries, getContent } from "../airlines/content";
 import {
   CANONICAL_FLIGHT_PERMALINK,
   buildAirlineFlightNumberVariants,
@@ -4800,15 +4800,14 @@ function fleetItemListJsonLd(
   });
 }
 
+const fleetTypeLinks = (ctx: RequestContext): FleetTypeLink[] =>
+  servedAircraftPages(ctx).map((d) => ({ family: d.family, slug: d.slug, short: d.short }));
+
 const fleetPage: Handler = (ctx) => {
   const data = ctx.reader.getProgrammeFleetPageData();
   const cfg = tenantConfig(ctx.tenant);
   const programme = ctx.reader.getProgrammeHeadline();
-  const typeLinks: FleetTypeLink[] = servedAircraftPages(ctx).map((d) => ({
-    family: d.family,
-    slug: d.slug,
-    short: d.short,
-  }));
+  const typeLinks = fleetTypeLinks(ctx);
   // Structured data points only at pages the index may carry.
   const indexed = new Set(indexableAircraftPages(ctx).map(({ def }) => def.slug));
   const ldLinks = typeLinks.filter((l) => indexed.has(l.slug));
@@ -6180,6 +6179,17 @@ function homeMeta(
   };
 }
 
+/** /fleet's own type rows and links (fleetPage's reads, its 60 s memo shared),
+ * so home's by-type block can never disagree with /fleet. Read only by a hero
+ * that draws the block. */
+function homeFleetTypes(ctx: RequestContext): HeroProps["fleetTypes"] {
+  if (ctx.tenant === "ALL" || !ctx.site.features.fleetPage) return undefined;
+  return () => ({
+    families: ctx.reader.getProgrammeFleetPageData().families,
+    typeLinks: fleetTypeLinks(ctx),
+  });
+}
+
 const homePage: Handler = async (ctx) => {
   const { reader, tenant, site } = ctx;
   const content = getContent(tenant);
@@ -6239,6 +6249,7 @@ const homePage: Handler = async (ctx) => {
           : undefined,
       hubLinks: isHub ? hubHomeLinks(ctx) : undefined,
       programme,
+      fleetTypes: homeFleetTypes(ctx),
     })
   );
   // Page applies date overrides that never change counts, so the JSON-LD
