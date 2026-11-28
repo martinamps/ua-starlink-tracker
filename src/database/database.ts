@@ -5618,7 +5618,7 @@ type ListedNotCountedRow = Omit<ReportedInstall, "reason" | "observed_wifi" | "o
 export function getListedNotCounted(
   db: Database,
   airline: AirlineFilter,
-  opts: { scope?: "log" | "tail"; limit?: number; now?: number } = {}
+  opts: { scope?: "log" | "tail"; limit?: number; now?: number; approxDates?: boolean } = {}
 ): ReportedInstall[] {
   const sp = "starlink_planes";
   const ofTail = `tail_number = ${sp}.TailNumber AND airline = ${sp}.airline`;
@@ -5657,6 +5657,17 @@ export function getListedNotCounted(
   const cutoff = new Date(((opts.now ?? unixNow()) - REPORTED_MAX_AGE_DAYS * DAY_SEC) * 1000)
     .toISOString()
     .slice(0, 10);
+  // A tab load stamps its day on every row under an ordinary gid; only the
+  // day's shape gives it away, as on the tail page (database/tails.ts).
+  const massDays = new Map<string, Set<string>>();
+  const massDaysOf = (code: string) => {
+    let days = massDays.get(code);
+    if (!days) {
+      days = new Set(excludeMassWriteDays(getDailyInstalls(db, code)).excluded.map((d) => d.day));
+      massDays.set(code, days);
+    }
+    return days;
+  };
   const seen = new Set<string>();
   const out: ReportedInstall[] = [];
   for (const r of rows) {
@@ -5685,6 +5696,11 @@ export function getListedNotCounted(
       checks_since_listed: r.checks_since_listed,
       first_read_taken_back_at: r.first_read_taken_back_at,
       first_read_taken_back_reason: r.first_read_taken_back_reason,
+      ...(opts.approxDates && {
+        found_approx:
+          /^\d{4}-\d{2}-\d{2}/.test(r.DateFound ?? "") &&
+          (r.dated === 0 || massDaysOf(r.airline).has(r.DateFound.slice(0, 10))),
+      }),
     });
   }
   out.sort(
