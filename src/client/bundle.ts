@@ -24,6 +24,7 @@ const ENTRIES = [
   "route-board",
   "routes-map",
   "mcp",
+  "fleet",
 ] as const;
 export type ClientScript = (typeof ENTRIES)[number];
 

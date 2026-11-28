@@ -373,6 +373,7 @@ import {
   tenantScope,
 } from "./context";
 import { type CrawlerDns, createCrawlerVerifier } from "./crawler-verify";
+import { FLEET_QUERY_MAX, resolveFleetQuery } from "./fleet-search";
 import {
   PROBE_SNIPPET,
   StarlinkIpDetector,
@@ -426,6 +427,7 @@ import {
   tailMetaDescription,
   tailPageTitle,
 } from "../api/tail-page";
+import { tailHref } from "../components/tail-link";
 import TailPage from "../components/tail-page";
 import { drawShareCard } from "../share/card";
 
@@ -4806,6 +4808,23 @@ const fleetTypeLinks = (ctx: RequestContext): FleetTypeLink[] =>
 const fleetPage: Handler = (ctx) => {
   const data = ctx.reader.getProgrammeFleetPageData();
   const cfg = tenantConfig(ctx.tenant);
+  const rawQuery = ctx.url.searchParams.get("q");
+  const search =
+    rawQuery === null
+      ? null
+      : resolveFleetQuery(rawQuery, {
+          pinned: cfg,
+          types: servedAircraftPages(ctx),
+          tailUrl: (typed) => tailAnswerUrl(ctx, typed),
+          tails: data.allTails.map((t) => t.tail),
+          listedTailHref: (tail) => tailHref(ctx.site, tail) ?? `/fleet#t-${tail}`,
+        });
+  if (search?.kind === "go") {
+    const href = search.href.startsWith("/")
+      ? `https://${ctx.site.canonicalHost}${search.href}`
+      : search.href;
+    return redirect(href, 302, { "Cache-Control": CACHE.noStore });
+  }
   const programme = ctx.reader.getProgrammeHeadline();
   const typeLinks = fleetTypeLinks(ctx);
   // Structured data points only at pages the index may carry.
@@ -4815,7 +4834,12 @@ const fleetPage: Handler = (ctx) => {
     ctx,
     FleetPage,
     "/fleet",
-    { ...subPageMeta(ctx, "fleet"), pageJsonLd: fleetItemListJsonLd(ctx, data, ldLinks) },
+    {
+      ...subPageMeta(ctx, "fleet"),
+      pageJsonLd: fleetItemListJsonLd(ctx, data, ldLinks),
+      // A search answer is the fleet page under a query: one indexed /fleet.
+      ...(search ? { robotsMeta: "noindex, follow" } : {}),
+    },
     {
       data,
       shareCard: resolveShareCard(ctx.site.scope),
@@ -4826,6 +4850,8 @@ const fleetPage: Handler = (ctx) => {
       typeLinks,
       installRateHref:
         ctx.site.features.installRatePage && hasInstallRate(ctx) ? "/install-rate" : null,
+      search,
+      searchValue: rawQuery?.replace(/\s+/g, " ").trim().slice(0, FLEET_QUERY_MAX),
     }
   );
 };

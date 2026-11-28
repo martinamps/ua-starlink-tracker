@@ -15,16 +15,18 @@ import {
 } from "../airlines/published-count";
 import { AIRLINES, type SiteConfig } from "../airlines/registry";
 import type { AirlineChartCount, AirlineChartGaps } from "../database/roster";
+import type { FleetSearchResult } from "../server/fleet-search";
 import type { FleetAnchorRow, FleetPageData } from "../types";
 import { ShareCardLink } from "./atoms";
 import { type CiteStat, CiteThis } from "./cite-this";
-import { HangarFloor, type TailMarks, TailRegistry } from "./fleet/hangar";
+import { HangarFloor, TAIL_REGISTRY_ID, type TailMarks, TailRegistry } from "./fleet/hangar";
 import { InstallPaceSection, LivePulse } from "./fleet/pace";
 import { InstallPipelineSection, type PipelineMap } from "./fleet/pipeline";
 import { providerLabels } from "./fleet/providers";
+import { FleetSearch } from "./fleet/search";
 import { CarrierSection, type FleetTypeLink, TypeBarsSection } from "./fleet/type-bars";
 import type { Link } from "./layout";
-import { EYEBROW, PANEL, PageHeader, PageShell, SECTION_WIDE } from "./layout";
+import { ClientScriptTag, EYEBROW, PANEL, PageHeader, PageShell, SECTION_WIDE } from "./layout";
 import { tailHref } from "./tail-link";
 import { TrackerLinks } from "./tracker-links";
 import { fmt, pct, shortDate } from "./ui/format";
@@ -111,6 +113,32 @@ function SubfleetLine({
   );
 }
 
+/** What the box answers for on this site, from its own rows: a tail it has,
+ * a type page it serves, and the shape of a flight number. */
+function searchExamples(
+  site: SiteConfig,
+  data: FleetPageData,
+  typeLinks: FleetTypeLink[]
+): string[] {
+  const code = site.scope !== "ALL" ? AIRLINES[site.scope] : null;
+  const tail = data.allTails.find((t) => t.provider === "starlink")?.tail ?? data.allTails[0]?.tail;
+  return [
+    ...(tail ? [`a tail like ${tail}`] : []),
+    ...(typeLinks[0] ? [`a type like ${typeLinks[0].short}`] : []),
+    ...(code ? [`a flight like ${code.iata}123`] : []),
+  ];
+}
+
+function searchPlaceholder(
+  site: SiteConfig,
+  data: FleetPageData,
+  typeLinks: FleetTypeLink[]
+): string {
+  const code = site.scope !== "ALL" ? AIRLINES[site.scope] : null;
+  const tail = data.allTails.find((t) => t.provider === "starlink")?.tail ?? data.allTails[0]?.tail;
+  return [tail, typeLinks[0]?.short, code ? `${code.iata}123` : null].filter(Boolean).join(", ");
+}
+
 interface FleetPageProps {
   data: FleetPageData;
   site: SiteConfig;
@@ -131,6 +159,10 @@ interface FleetPageProps {
   typeLinks?: FleetTypeLink[];
   /** /install-rate when this host serves it. */
   installRateHref?: string | null;
+  /** The answer to /fleet?q=, when the visit carried one. */
+  search?: FleetSearchResult | null;
+  /** The query as typed, refilled into the box. */
+  searchValue?: string;
 }
 
 export default function FleetPage({
@@ -145,6 +177,8 @@ export default function FleetPage({
   countParts = null,
   typeLinks = [],
   installRateHref = null,
+  search = null,
+  searchValue,
 }: FleetPageProps) {
   const pipeline: PipelineMap = new Map(data.progressTails.map((r) => [r.tail, r]));
   const marks: TailMarks = {
@@ -241,6 +275,13 @@ export default function FleetPage({
         />{" "}
         {typeGaps && <p className="mt-2 text-sm text-secondary text-pretty">{typeGaps}</p>}
       </PageHeader>{" "}
+      <FleetSearch
+        result={search}
+        examples={searchExamples(site, data, typeLinks)}
+        placeholder={searchPlaceholder(site, data, typeLinks)}
+        value={searchValue}
+        registryHref={data.allTails.length > 0 ? `#${TAIL_REGISTRY_ID}` : null}
+      />{" "}
       {!scopeCode && (
         <div className={SECTION_WIDE}>
           <TrackerLinks />
@@ -275,6 +316,7 @@ export default function FleetPage({
         tailHref={(tail) => tailHref(site, tail)}
       />{" "}
       <ShareCardLink path={shareCard} /> <CiteThis site={site} cite={cite} />{" "}
+      {data.allTails.length > 0 && <ClientScriptTag name="fleet" />}
     </PageShell>
   );
 }

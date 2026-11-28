@@ -328,6 +328,9 @@ function registryDot(t: FleetTail, marks: TailMarks): { ch?: string; cls: string
   return { cls: "" };
 }
 
+/** The registry's fold, the target of /fleet's "jump to the registry" link. */
+export const TAIL_REGISTRY_ID = "tail-registry";
+
 export function TailRegistry({
   allTails,
   marks,
@@ -355,47 +358,56 @@ export function TailRegistry({
           : "to open it on FlightAware."}
       </p>{" "}
       <ProviderLegend counts={counts} labels={labels} className="mb-4" />
-      <div
-        className="tail-registry bg-surface border border-subtle rounded-lg p-4 font-mono text-xs leading-[2] columns-[20ch] gap-x-3"
-        style={{ "--tail-rows": allTails.length } as CSSProperties}
-      >
-        {allTails.map((t) => {
-          const dot = registryDot(t, marks);
-          const own = tailHref?.(t.tail) ?? null;
-          const abbr = t.family === "unknown" ? "—" : familyLabel(t.family, typeLinks);
-          // The space after each row draws nothing between these flex rows,
-          // but keeps one row's type from running into the next tail in the
-          // page's plain text ("E175N105SY"), as a crawler that doesn't
-          // render reads it. The glyph that used to sit there is CSS now.
-          return (
-            <Fragment key={t.tail}>
-              <a
-                id={`t-${t.tail}`}
-                {...(own
-                  ? { href: own }
-                  : {
-                      href: `https://flightaware.com/live/flight/${t.tail}`,
-                      target: "_blank",
-                      rel: "nofollow noreferrer noopener",
-                    })}
-                title={`${familyLabel(t.family, typeLinks)} · ${tailTitle(t, marks, labels)}`}
-                // The row shows a tail and a type; its Wi-Fi is colour and a
-                // glyph, so the name says it (a title alone is often skipped).
-                // It opens with the row's own text, space and all, as speech
-                // control expects (WCAG 2.5.3).
-                aria-label={`${t.tail} ${abbr} · ${wifiNote(t, marks, labels)}`}
-                // The glyph is drawn by CSS from data-dot (an empty box where
-                // there is none), as on a type page's list: one element fewer
-                // on each of 1.6k rows. The name above already says it.
-                data-dot={dot.ch}
-                className={`${registryClass(t, marks)}${dot.cls}`}
-              >
-                <span className="tail-num">{t.tail}</span> <span className="tail-abbr">{abbr}</span>
-              </a>{" "}
-            </Fragment>
-          );
-        })}
-      </div>
+      {/* Open in the HTML, as crawlers and a page with no script read it; on a
+          phone the fleet bundle folds it shut, since 1.6k rows there run
+          about 20,000px. A #t-{tail} jump or a find-in-page opens it again. */}
+      <details id={TAIL_REGISTRY_ID} open data-fold-narrow="">
+        <summary className="mb-3 cursor-pointer text-sm text-accent hover:underline">
+          All {fmt(allTails.length)} aircraft by tail
+        </summary>{" "}
+        <div
+          className="tail-registry bg-surface border border-subtle rounded-lg p-4 font-mono text-xs leading-[2] columns-[20ch] gap-x-3"
+          style={{ "--tail-rows": allTails.length } as CSSProperties}
+        >
+          {allTails.map((t) => {
+            const dot = registryDot(t, marks);
+            const own = tailHref?.(t.tail) ?? null;
+            const abbr = t.family === "unknown" ? "—" : familyLabel(t.family, typeLinks);
+            // The space after each row draws nothing between these flex rows,
+            // but keeps one row's type from running into the next tail in the
+            // page's plain text ("E175N105SY"), as a crawler that doesn't
+            // render reads it. The glyph that used to sit there is CSS now.
+            return (
+              <Fragment key={t.tail}>
+                <a
+                  id={`t-${t.tail}`}
+                  {...(own
+                    ? { href: own }
+                    : {
+                        href: `https://flightaware.com/live/flight/${t.tail}`,
+                        target: "_blank",
+                        rel: "nofollow noreferrer noopener",
+                      })}
+                  title={`${familyLabel(t.family, typeLinks)} · ${tailTitle(t, marks, labels)}`}
+                  // The row shows a tail and a type; its Wi-Fi is colour and a
+                  // glyph, so the name says it (a title alone is often skipped).
+                  // It opens with the row's own text, space and all, as speech
+                  // control expects (WCAG 2.5.3).
+                  aria-label={`${t.tail} ${abbr} · ${wifiNote(t, marks, labels)}`}
+                  // The glyph is drawn by CSS from data-dot (an empty box where
+                  // there is none), as on a type page's list: one element fewer
+                  // on each of 1.6k rows. The name above already says it.
+                  data-dot={dot.ch}
+                  className={`${registryClass(t, marks)}${dot.cls}`}
+                >
+                  <span className="tail-num">{t.tail}</span>{" "}
+                  <span className="tail-abbr">{abbr}</span>
+                </a>{" "}
+              </Fragment>
+            );
+          })}
+        </div>
+      </details>
       {allTails.length > 0 && (
         <SkipTarget id="tail-registry-end">End of the tail registry.</SkipTarget>
       )}
