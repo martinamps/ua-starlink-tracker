@@ -38,4 +38,17 @@ describe("tables that stack early", () => {
     expect(src("client/route-flights.ts")).toContain("${TABLE_FRAME_EARLY}");
     expect(src("components/airport-page.tsx")).not.toContain("stackEarly");
   });
+
+  // The ranking in /routes' side column ran up to 13px past its panel's border
+  // at about 1072 to 1104px: unstacked there, its city name must give way.
+  test("the ranking's city name is capped by its frame only while unstacked", () => {
+    expect(src("components/airport-ranking.tsx")).toContain('className="rank-place ');
+    const rules = [
+      ...css.matchAll(
+        /@container \(width >= 15rem\) \{\s*\.rank-place \{\s*max-width: min\(([\d.]+rem), 100cqi - ([\d.]+rem)\);/g
+      ),
+    ];
+    expect(rules.map((m) => m[1])).toEqual(["8rem", "10rem"]);
+    expect(new Set(rules.map((m) => m[2])).size).toBe(1);
+  });
 });

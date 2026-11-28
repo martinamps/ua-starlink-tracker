@@ -32,7 +32,7 @@ function PlaceName({ airport }: { airport: string }) {
   return (
     <span
       title={name}
-      className="ml-2 inline-block max-w-32 truncate align-bottom text-xs text-secondary sm:max-w-40"
+      className="rank-place ml-2 inline-block max-w-32 truncate align-bottom text-xs text-secondary sm:max-w-40"
     >
       {name}
     </span>

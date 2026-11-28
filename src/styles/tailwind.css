@@ -766,6 +766,26 @@
 .table-stack-early > .table-stack {
   width: calc(100% + 2.5rem);
 }
+/* The airport ranking's city name gives way before its row does. Unstacked,
+   in /routes' side column at about 1072 to 1180px, the frame is 17.7 to 20rem
+   wide and the ranking needs 19.9rem, so it ran past its panel's border and
+   cut Tomorrow off. The rest of a row (rank, code's padding, Today, Tomorrow)
+   takes 10.75rem, and the table may reach 2.5rem into the frame's padding: a
+   name no wider than 100cqi - 8.25rem keeps the row inside the frame. Where
+   the name already fits, the cap is above it and nothing moves; stacked, the
+   rule is off and the name keeps its full width. */
+@container (width >= 15rem) {
+  .rank-place {
+    max-width: min(8rem, 100cqi - 8.25rem);
+  }
+}
+@media (width >= 40rem) {
+  @container (width >= 15rem) {
+    .rank-place {
+      max-width: min(10rem, 100cqi - 8.25rem);
+    }
+  }
+}
 @container (width < 15rem) {
   .table-stack,
   .table-stack > tbody {
