@@ -1,6 +1,6 @@
 import { aircraftName } from "../../airlines/aircraft-families";
 import type { BodyClass, FleetCarrier, FleetFamily, FleetTail } from "../../types";
-import { Section } from "../layout";
+import { Eyebrow, LINK, Section } from "../layout";
 import { fmt, pct } from "../ui/format";
 import { Meter } from "../ui/meter";
 import {
@@ -206,5 +206,55 @@ export function CarrierSection({ carriers }: { carriers: FleetCarrier[] }) {
         ))}
       </ul>
     </Section>
+  );
+}
+
+/**
+ * Home's answer to "which planes?": /fleet's own type rows (the same families,
+ * labels and links TypeBarsSection draws), cut to the types that have
+ * Starlink, with the rest named on one line. Types outside the programme and
+ * tails with no type stay on /fleet, as they do in its totals.
+ */
+export function TypeShareList({
+  families,
+  typeLinks,
+}: {
+  families: FleetFamily[];
+  typeLinks: Map<string, FleetTypeLink>;
+}) {
+  const shown = families.filter((f) => f.family !== "unknown" && !f.outsideProgramme);
+  const lit = shown
+    .filter((f) => f.starlink > 0)
+    .sort((a, b) => b.starlink / b.total - a.starlink / a.total || b.total - a.total);
+  if (lit.length === 0) return null;
+  const notYet = shown.filter((f) => f.starlink === 0).map((f) => familyLabel(f.family, typeLinks));
+  return (
+    <div id="home-type-shares" className="mt-6 border-t border-subtle pt-4">
+      <div className="flex items-baseline justify-between gap-3">
+        <Eyebrow as="h2" className="mb-1">
+          By aircraft type
+        </Eyebrow>{" "}
+        <a href="/fleet" className={`${LINK} shrink-0 text-sm`}>
+          Whole fleet →
+        </a>
+      </div>{" "}
+      <ul className="grid gap-x-8 sm:grid-cols-2">
+        {lit.map((f) => {
+          const link = typeLinks.get(f.family);
+          return (
+            <ShareBarRow
+              key={f.family}
+              label={familyLabel(f.family, typeLinks)}
+              href={link ? `/fleet/${link.slug}` : undefined}
+              n={f.starlink}
+              total={f.total}
+            />
+          );
+        })}
+      </ul>{" "}
+      {notYet.length > 0 && (
+        <p className="mt-2 text-sm text-muted text-pretty">Not yet: {notYet.join(", ")}</p>
+      )}
+    </div>
   );
 }

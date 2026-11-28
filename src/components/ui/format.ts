@@ -6,9 +6,18 @@
  * import it too.
  */
 
+// toLocaleString with options builds a new Intl.NumberFormat on every call
+// (~20 µs each); home calls fmt hundreds of times a render.
+const numberFormats = new Map<number, Intl.NumberFormat>();
+
 /** Thousands-separated integer or decimal, the one number format pages use. */
 export function fmt(n: number, maximumFractionDigits = 0): string {
-  return n.toLocaleString("en-US", { maximumFractionDigits });
+  let nf = numberFormats.get(maximumFractionDigits);
+  if (!nf) {
+    nf = new Intl.NumberFormat("en-US", { maximumFractionDigits });
+    numberFormats.set(maximumFractionDigits, nf);
+  }
+  return nf.format(n);
 }
 
 /**

@@ -2,7 +2,7 @@
  * The airline homepage's rollout panel: one headline number, one stacked bar
  * that splits it by fleet segment, and a 12-week install sparkline.
  */
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import type { ContentStats } from "../../airlines/content";
 import {
   BY_TYPE_TAB_NOTE,
@@ -102,6 +102,7 @@ export function RolloutPanel({
   segments,
   noun = "aircraft",
   airline,
+  children,
 }: {
   stats: ContentStats;
   segments: RolloutSegment[];
@@ -109,6 +110,8 @@ export function RolloutPanel({
   noun?: string;
   /** Names the airline's own chart figure, where stats carries one. */
   airline?: AirlineConfig;
+  /** Drawn under the segment split, inside the panel. */
+  children?: ReactNode;
 }) {
   const { starlinkCount: n, totalCount: total, installs30d, weeklyInstalls: weekly } = stats;
   // Two honest numbers: the airline's own dated chart and the tails named
@@ -212,7 +215,8 @@ export function RolloutPanel({
             {fmt(Math.max(0, total - segments.reduce((a, s) => a + s.n, 0)))}
           </li>
         </ul>
-      </div>
+      </div>{" "}
+      {children}
     </Panel>
   );
 }

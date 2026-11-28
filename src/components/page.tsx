@@ -3,7 +3,7 @@
  * (content/), the answer block, the aircraft list, airports, tools, popular
  * flights and the FAQ. The pieces live in home/; this file orders them.
  */
-import type { AirlineContent, ContentStats, HubHomeLinks } from "../airlines/content";
+import type { AirlineContent, ContentStats, HeroProps, HubHomeLinks } from "../airlines/content";
 import {
   BY_TYPE_METHOD,
   BY_TYPE_SUM_LABEL,
@@ -66,6 +66,8 @@ interface PageProps {
   /** The tenant's programme headline (with partner fleets); replaces the
    * starlink/total pair in every count the page states. */
   programme?: ProgrammeHeadline | null;
+  /** /fleet's type rows, for the hero's by-type block. */
+  fleetTypes?: HeroProps["fleetTypes"];
 }
 
 /** The one ContentStats the homepage body and its FAQPage JSON-LD both render from. */
@@ -201,6 +203,7 @@ export default function Page({
   popularRoutes = [],
   hubLinks,
   programme,
+  fleetTypes,
 }: PageProps) {
   const aircraft = orderedAircraft(starlink, flightsByTail);
   const stats = buildContentStats({
@@ -267,6 +270,7 @@ export default function Page({
         perAirlineStats={perAirlineStats}
         recentInstalls={recentInstalls}
         hubLinks={hubLinks}
+        fleetTypes={fleetTypes}
         statSentence={site.scope !== "ALL" ? <StatSentence site={site} stats={stats} /> : null}
       />
 
