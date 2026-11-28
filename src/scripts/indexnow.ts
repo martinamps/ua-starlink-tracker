@@ -51,6 +51,7 @@ import {
   ROLLOUT_TIMELINES,
   type RolloutTimeline,
 } from "../airlines/rollout-facts";
+import type { FlipSide } from "../components/check-flight/answer-key";
 import { getEquippedTails, getMeta, getRecentInstalls, setMeta } from "../database/database";
 import {
   COUNTERS,
@@ -363,8 +364,13 @@ export interface IndexNow {
    * whose answer turned this pass, most telling first. At most
    * FLIGHT_PAGES_PER_PASS go, each page at most once a day, under
    * FLIGHT_DAILY_CAP; what does not fit is left to the sitemap, never
-   * queued. Never rejects. */
-  announceFlightChanges(airline: AirlineCode, flightNumbers: string[]): Promise<SubmitStatus>;
+   * queued. `sides` names the side each flight's next plane is now on, for
+   * the log line alone. Never rejects. */
+  announceFlightChanges(
+    airline: AirlineCode,
+    flightNumbers: string[],
+    sides?: Readonly<Record<string, FlipSide | null>>
+  ): Promise<SubmitStatus>;
 }
 
 export function createIndexNow(deps: IndexNowDeps): IndexNow {
@@ -471,7 +477,8 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
   async function post(
     site: SiteConfig,
     urlList: string[],
-    count: (status: Exclude<SubmitStatus, "noop" | "shed">) => void
+    count: (status: Exclude<SubmitStatus, "noop" | "shed">) => void,
+    named?: string[]
   ): Promise<SubmitStatus> {
     let res: Response;
     try {
@@ -492,7 +499,8 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
       const { failures, ...settled } = readLedger(site, nowSec());
       if (failures) writeLedger(site, settled);
       count("success");
-      info(`IndexNow: ${urlList.length} page(s) submitted for ${site.canonicalHost}`);
+      const sent = `IndexNow: ${urlList.length} page(s) submitted for ${site.canonicalHost}`;
+      info(named ? `${sent}: ${named.join(", ")}` : sent);
       return "success";
     }
     if (res.status === 429) {
@@ -852,19 +860,19 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
 
   async function announceFlightChanges(
     airline: AirlineCode,
-    flightNumbers: string[]
+    flightNumbers: string[],
+    sides: Readonly<Record<string, FlipSide | null>> = {}
   ): Promise<SubmitStatus> {
     const count = counter(airline, "flight");
     try {
       const site = siteForAirline(airline, true);
       if (!site?.live) return "noop";
-      const wanted = [
-        ...new Set(
-          flightNumbers.flatMap(
-            (fn) => addressOf(site, `/check-flight/${encodeURIComponent(fn)}`) ?? []
-          )
-        ),
-      ];
+      const flightOf = new Map<string, string>();
+      for (const fn of flightNumbers) {
+        const address = addressOf(site, `/check-flight/${encodeURIComponent(fn)}`);
+        if (address && !flightOf.has(address)) flightOf.set(address, fn);
+      }
+      const wanted = [...flightOf.keys()];
       if (wanted.length === 0) return "noop";
       const sentBefore = new Set(readFlightSent(site, nowSec()).map(([a]) => a));
       // Once a day per page: an answer that flips back and forth hourly is
@@ -912,7 +920,14 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
         JSON.stringify([...ledger, ...urlList.map((a): [string, number] => [a, now])]),
         META_SCOPE
       );
-      return await post(site, urlList, count);
+      // Named in the log line so each send can be checked against the flip
+      // that caused it; never in a metric tag.
+      const named = urlList.map((a) => {
+        const fn = flightOf.get(a) ?? a;
+        const side = Object.hasOwn(sides, fn) ? sides[fn] : null;
+        return side ? `${fn} (${side === "starlink" ? "to Starlink" : "off Starlink"})` : fn;
+      });
+      return await post(site, urlList, count, named);
     } catch (err) {
       count("error");
       logError(`IndexNow: flight page submission failed for ${airline}`, err);
@@ -937,9 +952,10 @@ export function activateIndexNow(deps: IndexNowDeps): IndexNow {
  * no-op until one is activated. Never rejects. */
 export async function announceFlightPages(
   airline: AirlineCode,
-  flightNumbers: string[]
+  flightNumbers: string[],
+  sides?: Readonly<Record<string, FlipSide | null>>
 ): Promise<SubmitStatus> {
-  return active ? active.announceFlightChanges(airline, flightNumbers) : "noop";
+  return active ? active.announceFlightChanges(airline, flightNumbers, sides) : "noop";
 }
 
 /** Fire-and-forget submission of an airline site's changed pages. */
