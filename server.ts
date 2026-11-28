@@ -189,7 +189,7 @@ if (JOBS_ENABLED) {
           );
           // Only Starlink flips on the same leg, never a first sighting or a new leg:
           // a no-op unless the IndexNow submitter below is active.
-          if (r.turned.length > 0) await announceFlightPages(r.airline, r.turned);
+          if (r.turned.length > 0) await announceFlightPages(r.airline, r.turned, r.sides);
         }
       },
     })

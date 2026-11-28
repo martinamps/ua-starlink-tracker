@@ -59,8 +59,11 @@ export function flightAnswerKey(facts: FlightFacts): string {
  * hours, and the two legs' planes often differ, so a word that changes with
  * the leg is rotation, not news; it still moves the sitemap date (the title
  * names the leg). A lead that appears or goes is whether the schedule reaches
- * the next departure, not the flight's answer: a swap onto a non-Starlink
- * plane shows as a firm "no", never as a missing lead. The usual answer and
+ * the next departure, not the flight's answer. A swap onto a plane our rows
+ * settle as non-Starlink shows as a firm "no" and can flip; a swap onto one
+ * they don't settle (a tail on no list) shows as no lead, so it never counts
+ * as a flip and is not sent, though the key, and so the sitemap date, still
+ * moves. The usual answer and
  * the quiet note belong to the number, not the leg, so they count either way.
  * Keys that don't parse are null: never news by accident.
  */
@@ -77,9 +80,7 @@ export function answerTurn(before: string, after: string): 0 | 1 | 2 | 3 | null 
   const firm = (k: AnswerKeyShape) => (Array.isArray(k.firm) ? k.firm : null);
   const [f, g] = [firm(was), firm(is)];
   if (f && g && typeof f[2] === "string" && f[2] === g[2] && f[3] === g[3]) {
-    const side = (word: unknown) =>
-      word === "yes" || word === "likely" ? "starlink" : word === "no" ? "not" : null;
-    const [a, b] = [side(f[0]), side(g[0])];
+    const [a, b] = [wordSide(f[0]), wordSide(g[0])];
     if (a && b && a !== b) return 0;
     if (f[0] !== g[0] || f[1] !== g[1]) return 1;
   }
@@ -97,6 +98,24 @@ export function answerTurn(before: string, after: string): 0 | 1 | 2 | 3 | null 
  */
 export function starlinkFlip(before: string, after: string): 0 | null {
   return answerTurn(before, after) === 0 ? 0 : null;
+}
+
+export type FlipSide = "starlink" | "not";
+
+function wordSide(word: unknown): FlipSide | null {
+  return word === "yes" || word === "likely" ? "starlink" : word === "no" ? "not" : null;
+}
+
+/** Which side a key's firm lead is on, for naming a flip in the log: null
+ * when the key has no firm lead or doesn't parse. */
+export function firmSide(key: string): FlipSide | null {
+  let k: AnswerKeyShape;
+  try {
+    k = JSON.parse(key);
+  } catch {
+    return null;
+  }
+  return wordSide(k && typeof k === "object" && Array.isArray(k.firm) ? k.firm[0] : null);
 }
 
 interface AnswerKeyShape {

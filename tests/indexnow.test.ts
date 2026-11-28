@@ -5,7 +5,16 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  spyOn,
+  test,
+} from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import {
   AIRLINE_FACTS,
@@ -1187,6 +1196,61 @@ describe("a flight page whose answer turned", () => {
     expect(received[0].key).toBe(key);
     expect(pathsFor(UA)).toEqual(["/check-flight/UA123", "/check-flight/UA5212"]);
     expect(counted.map((t) => [t.type, t.status])).toEqual([["flight", "success"]]);
+  });
+
+  /** The `message` of each INFO line logged while `run` runs. */
+  async function logged(run: () => Promise<unknown>): Promise<string[]> {
+    const lines: string[] = [];
+    const spy = spyOn(console, "log").mockImplementation((line: unknown) => {
+      lines.push(String(line));
+    });
+    try {
+      await run();
+    } finally {
+      spy.mockRestore();
+    }
+    return lines.flatMap((l) => {
+      try {
+        const m = (JSON.parse(l) as { message?: unknown }).message;
+        return typeof m === "string" ? [m] : [];
+      } catch {
+        return [];
+      }
+    });
+  }
+  const SUBMITTED = /^IndexNow: (\d+) page\(s\) submitted for (\S+?)(?:: (.+))?$/;
+
+  test("the send's log line names each flight page it sent, and which way it flipped", async () => {
+    const inx = servesAll();
+    const lines = await logged(() =>
+      inx.announceFlightChanges("UA", ["UA123", "UA5212", "UA9"], {
+        UA123: "starlink",
+        UA5212: "not",
+      })
+    );
+    const sent = lines.map((l) => l.match(SUBMITTED)).filter((m) => m !== null);
+    expect(sent.length).toBe(1);
+    const [, n, host, named] = sent[0];
+    expect(host).toBe(UA);
+    const names = (named ?? "").split(", ");
+    expect(names.length).toBe(Number(n));
+    expect(names.length).toBe(received[0].urlList.length);
+    for (const [i, name] of names.entries()) {
+      // Each name is the flight of the address sent in the same place, with
+      // its side when the caller gave one.
+      const fn = decodeURIComponent(
+        new URL(received[0].urlList[i]).pathname.split("/").pop() ?? ""
+      );
+      expect(name).toMatch(/^\S+( \((to|off) Starlink\))?$/);
+      expect(name.split(" ")[0]).toBe(fn);
+    }
+    expect(names.filter((x) => x.includes("(")).length).toBe(2);
+  });
+
+  test("a tail send's log line is unchanged: a count and a host, no page list", async () => {
+    const lines = await logged(() => indexNow.submit("UA", ["/fleet"]));
+    for (const m of lines.map((l) => l.match(SUBMITTED)).filter((m) => m !== null))
+      expect(m[3]).toBeUndefined();
   });
 
   test("nothing turned, nothing sent", async () => {

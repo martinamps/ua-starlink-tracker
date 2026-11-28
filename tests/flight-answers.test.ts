@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   answerTurn,
+  firmSide,
   flightAnswerKey,
   starlinkFlip,
 } from "../src/components/check-flight/answer-key";
@@ -115,6 +116,17 @@ describe("whether a changed key turned the answer", () => {
     expect(answerTurn(base, quiet)).toBe(3);
     const ranks = [answerTurn(base, likely), answerTurn(base, band), answerTurn(base, quiet)];
     expect(ranks).toEqual([...ranks].sort());
+  });
+
+  test("a key's firm lead names its side, and a key with none names none", () => {
+    const no = key({ nextAssigned: { ...assigned, hasStarlink: false, wifi: "non-Starlink" } });
+    const likely = key({ nextAssigned: { ...assigned, verified: false } });
+    expect(firmSide(base)).toBe("starlink");
+    expect(firmSide(likely)).toBe("starlink");
+    expect(firmSide(no)).toBe("not");
+    expect(firmSide(key({ nextAssigned: null }))).toBeNull();
+    expect(firmSide("{not json")).toBeNull();
+    expect(firmSide("null")).toBeNull();
   });
 
   test("a new leg or route alone, or the same key, turns nothing", () => {
@@ -254,7 +266,10 @@ describe("recording answers on a copy of the snapshot", () => {
     expect(ua?.changed).toBe(0);
     const second = await app.recordFlightAnswers();
     expect(second.find((r) => r.airline === "UA")?.changed).toBe(0);
-    for (const r of [...first, ...second]) expect(r.turned).toEqual([]);
+    for (const r of [...first, ...second]) {
+      expect(r.turned).toEqual([]);
+      expect(Object.keys(r.sides)).toEqual(r.turned);
+    }
     const after = getSitemapFlights(db, "UA").map((f) => [f.flight_number, f.changed_at]);
     expect(after).toEqual(before);
   });
