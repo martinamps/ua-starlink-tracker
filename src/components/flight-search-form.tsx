@@ -81,6 +81,10 @@ export function FlightSearchForm({
 }) {
   const cfg = site.scope !== "ALL" ? siteAirline(site) : null;
   const label = hideLabels ? "sr-only" : LABEL;
+  // On a phone the date and the button share a row under the number, which
+  // saves a field's height; where the date can't keep its 10rem (a large root
+  // font), the button drops under it, full width. Not where another field joins.
+  const pairDate = mode !== "report" && !extra;
   const rules = mode === "permalink" && cfg ? JSON.stringify(flightInputRules(cfg)) : undefined;
   const checkPages =
     mode === "check-any" && answer === "tracked"
@@ -108,9 +112,9 @@ export function FlightSearchForm({
         data-number-notes={numberNotes}
         data-tracked-airlines={trackedAirlines}
         data-prefill-date={prefillDate ? "" : undefined}
-        className={`flex flex-col gap-3 sm:flex-row sm:items-end ${className}`}
+        className={`flex gap-3 sm:flex-row sm:items-end ${pairDate ? "flex-wrap items-end" : "flex-col"} ${className}`}
       >
-        <div className="flex-1 min-w-0">
+        <div className={`flex-1 min-w-0 ${pairDate ? "max-sm:basis-full" : ""}`}>
           <label htmlFor={`${id}-number`} className={label}>
             Flight number
           </label>
@@ -131,7 +135,11 @@ export function FlightSearchForm({
           />
         </div>{" "}
         {mode !== "report" && (
-          <div className="sm:w-44">
+          <div
+            className={
+              pairDate ? "min-w-[min(10rem,100%)] max-sm:flex-[999_1_0%] sm:w-44" : "sm:w-44"
+            }
+          >
             <label htmlFor={`${id}-date`} className={label}>
               Date
             </label>
@@ -146,7 +154,10 @@ export function FlightSearchForm({
           </div>
         )}{" "}
         {extra}{" "}
-        <button type="submit" className={`${buttonClass()} min-h-11`}>
+        <button
+          type="submit"
+          className={`${buttonClass()} min-h-11 ${pairDate ? "max-sm:grow" : ""}`}
+        >
           {submitLabel}
         </button>
       </form>{" "}
