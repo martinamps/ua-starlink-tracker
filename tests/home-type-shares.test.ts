@@ -36,7 +36,7 @@ const num = (s: string) => Number(s.replace(/,/g, ""));
 function rowsOf(html: string): Row[] {
   const rows: Row[] = [];
   const re =
-    /<li class="grid grid-cols-\[minmax\(0,5\.5rem\)[^"]*">(?:<a href="([^"]+)"[^>]*>|<span[^>]*>)([^<]+)<\/(?:a|span)>.*?aria-label="([^"]+)"/gs;
+    /<div class="share-bar-grid [^"]*">(?:<a href="([^"]+)"[^>]*>|<span[^>]*>)([^<]+)<\/(?:a|span)>.*?aria-label="([^"]+)"/gs;
   for (const m of html.matchAll(re)) {
     const label = decode(m[2]);
     const spoken = decode(m[3]);
