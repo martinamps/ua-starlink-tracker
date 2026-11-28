@@ -80,7 +80,7 @@ function WeeklySparkline({ values }: { values: number[] }) {
   if (values.length < 2 || values.every((v) => v === 0)) return null;
   const last = values[values.length - 1];
   return (
-    <figure className="mt-5 w-full sm:col-start-2 sm:row-start-1 sm:mt-0 sm:w-72 sm:self-end">
+    <figure className="mt-5 w-full sm:col-start-2 sm:row-start-1 sm:mt-0 sm:self-end">
       <Sparkline
         values={values}
         label={`Aircraft added per week, last ${values.length} weeks: ${values.join(", ")}`}
@@ -141,10 +141,12 @@ export function RolloutPanel({
     // From sm up a grid puts the sparkline beside the count, as a flex row did.
     // On a phone it follows the type list, so the first screen reaches the
     // types; nothing in it is interactive, so the reading order still fits.
+    // The count keeps 12rem and the sparkline gives way below its 18rem, so
+    // large text never stands the count one word per line.
     <Panel
       as="section"
       aria-label="Rollout progress"
-      className={`${SECTION_WIDE} sm:grid sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-x-4`}
+      className={`${SECTION_WIDE} sm:grid sm:grid-cols-[minmax(min(12rem,100%),1fr)_minmax(0,18rem)] sm:gap-x-4`}
     >
       <div className="sm:self-end">
         <div id="starlink-stat">

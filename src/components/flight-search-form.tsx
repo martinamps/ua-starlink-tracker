@@ -135,7 +135,11 @@ export function FlightSearchForm({
           />
         </div>{" "}
         {mode !== "report" && (
-          <div className={pairDate ? "min-w-40 max-sm:flex-[999_1_0%] sm:w-44" : "sm:w-44"}>
+          <div
+            className={
+              pairDate ? "min-w-[min(10rem,100%)] max-sm:flex-[999_1_0%] sm:w-44" : "sm:w-44"
+            }
+          >
             <label htmlFor={`${id}-date`} className={label}>
               Date
             </label>
