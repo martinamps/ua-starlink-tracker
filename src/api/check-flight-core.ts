@@ -29,15 +29,18 @@ import {
   publicAirlines,
   verifierReadsWifi,
 } from "../airlines/registry";
+import type { DayLeg } from "../client/flight-answer";
+import type { AssignmentLogRow } from "../database/assignment-log";
 import type {
   DepartureSlot,
   FlightAssignmentRow,
   UnequippedAssignment,
 } from "../database/database";
 import { firstReadNote } from "../database/first-read";
+import { newestPerDeparture } from "../database/newest-row";
 import type { Scope, ScopedReader } from "../database/reader";
 import { rowEvidence } from "../database/sql/equipped";
-import { TRAILING_WINDOW_SEC, unixNow } from "../database/sql/windows";
+import { TRAILING_WINDOW_DAYS, TRAILING_WINDOW_SEC, unixNow } from "../database/sql/windows";
 import {
   COUNTERS,
   DISTRIBUTIONS,
@@ -62,16 +65,29 @@ import {
   noModelConfidence,
   predictFlight,
   predictLeg,
+  predictLegOrFlight,
 } from "../scripts/starlink-predictor";
-import { AIRPORT_COORDS } from "../utils/airport-geo";
+import { airportCoords } from "../utils/airport-geo";
 import {
   AIRPORT_TZ,
+  type DatedLeg,
   type FlightDateWindow,
+  THROUGH_SPAN_SEC,
   airportLocalDate,
+  airportTimezone,
   flightDateWindow,
+  legsOnFlightDate,
   matchesLocalDate,
+  throughLegsOnFlightDate,
 } from "../utils/airport-tz";
-import { type FallbackSegment, lookupFlightTailVerdict, unreadAircraft } from "./flight-verdict";
+import {
+  type FallbackSegment,
+  lookupFlightTailVerdict,
+  storedSightingAsOf,
+  storedSightingKey,
+  storedTailSightings,
+  unreadAircraft,
+} from "./flight-verdict";
 import { Fr24UnavailableError } from "./flightradar24-api";
 import {
   type QatarGrade,
@@ -271,7 +287,15 @@ export type AnsweredVerdict =
       fr24Error: boolean;
     }
   | { kind: "fr24"; window: FlightDateWindow; normalized: string; starlink: FallbackSegment[] }
-  | { kind: "fr24_no"; window: FlightDateWindow; normalized: string; segments: FallbackSegment[] }
+  | {
+      kind: "fr24_no";
+      window: FlightDateWindow;
+      normalized: string;
+      segments: FallbackSegment[];
+      /** Set when the segments are logged sightings read back, not a lookup
+       * made now: when the oldest of them was seen. Never serialized. */
+      storedAsOf?: number;
+    }
   | {
       kind: "no_model";
       window: FlightDateWindow;
@@ -715,6 +739,10 @@ export interface ResolveDeps {
   aircraftType?: string | null;
   /** Override the FR24 reverse lookup; pass null to disable it (hub check-any-flight). */
   lookupTail?: typeof lookupFlightTailVerdict | null;
+  /** With lookupTail null: read back what an earlier lookup logged for the
+   * date (storedTailSightings), so a page's first paint can name an aircraft
+   * the schedule does not hold. The hub's answers leave it off. */
+  storedSightings?: boolean;
   predict?: typeof predictFlight;
   /** The traveller's own leg. Absent = every leg of the number (the unscoped answer). */
   leg?: LegQuery;
@@ -729,9 +757,9 @@ export async function resolveFlightVerdict(
   reader: ScopedReader,
   flightNumber: string,
   date: string,
-  deps: ResolveDeps = {}
+  asked: ResolveDeps = {}
 ): Promise<FlightVerdict> {
-  const now = deps.now ?? unixNow();
+  const now = asked.now ?? unixNow();
   const window = flightDateWindow(date, now);
   if (!window) return { kind: "invalid_date" };
 
@@ -740,45 +768,30 @@ export async function resolveFlightVerdict(
     return { kind: "invalid_flight_number", normalized };
   }
 
-  if (cfg.code === "QR") return resolveQatarLeg(reader, normalized, date, window, now, deps);
-  if (cfg.statementRule) return statementVerdict(cfg, reader, normalized, date, window, now, deps);
+  if (cfg.code === "QR") return resolveQatarLeg(reader, normalized, date, window, now, asked);
+  if (cfg.statementRule) return statementVerdict(cfg, reader, normalized, date, window, now, asked);
 
-  const variants = buildAirlineFlightNumberVariants(cfg, normalized);
-
-  // Query is last_updated DESC, so dedupe by departure_time keeps the
-  // most-recent row after an aircraft swap; then keep only rows whose
-  // departure-airport local date matches the queried date.
-  const seen = new Set<number>();
-  const onDate = (r: { departure_airport: string; departure_time: number }) =>
-    matchesLocalDate(date, r.departure_airport, r.departure_time, window.start, window.end);
-  const unequipped = cfg.communitySource
-    ? reader.getUnequippedAssignments(variants, window.queryStart, window.queryEnd).filter(onDate)
-    : [];
-  // Only community carriers poll non-★ tails, so only they can hold a newer
-  // non-★ row that supersedes a ★ row for the same departure (a swap).
-  const supersededAt = new Map<number, number>();
-  for (const u of unequipped) {
-    supersededAt.set(
-      u.departure_time,
-      Math.max(u.last_updated, supersededAt.get(u.departure_time) ?? 0)
+  const { rows, unequipped, journey } = assignmentRowsOn(
+    cfg,
+    reader,
+    normalized,
+    date,
+    window,
+    asked
+  );
+  // Community carriers hold their unequipped tails in the schedule already.
+  let deps = asked;
+  if (asked.lookupTail === null && asked.storedSightings && !cfg.communitySource) {
+    const scheduled = new Set(
+      rows.map((r) => storedSightingKey(r.departure_airport, r.tail_number))
     );
+    const variants = buildAirlineFlightNumberVariants(cfg, normalized);
+    deps = {
+      ...asked,
+      lookupTail: async (scope, _fn, day, start, end, at) =>
+        storedTailSightings(scope, variants, day, start, end, scheduled, at),
+    };
   }
-  const scheduled = reader
-    .getFlightAssignments(variants, window.queryStart, window.queryEnd)
-    .filter((r) => {
-      if (seen.has(r.departure_time)) return false;
-      seen.add(r.departure_time);
-      return true;
-    })
-    .filter(onDate)
-    .filter((r) => r.last_updated >= (supersededAt.get(r.departure_time) ?? 0));
-  // An answer made with no live lookup (the hub, a page's first paint) reads
-  // what an earlier lookup stored: a listed tail it named after our last read
-  // of that tail's schedule is on the flight as far as we know.
-  const rows =
-    scheduled.length === 0 && deps.lookupTail === null
-      ? reader.getListedSightings(variants, window.queryStart, window.queryEnd).filter(onDate)
-      : scheduled;
 
   const leg = deps.leg;
   if (!leg) {
@@ -814,10 +827,36 @@ export async function resolveFlightVerdict(
     );
     return { ...verdict, leg: unscopedResolution(ambiguousLeg(leg)) };
   };
-  const sel = selectLeg(rows, rowDeparture, rowArrival, leg);
+  // A leg asked for is the one departing on that local date at its origin, the
+  // date a ticket prints for it. A through flight's leg past midnight still
+  // tells a whole-journey ask apart from its first hop, but never answers one:
+  // the same pair departing that local date may be the earlier night's, on
+  // another plane, and not stored at all.
+  const ownDay = (r: { departure_airport: string; departure_time: number }) =>
+    matchesLocalDate(date, r.departure_airport, r.departure_time, window.start, window.end);
+  const onOwnDay = <T extends { departure_airport: string; departure_time: number }>(
+    s: LegSelection<T>
+  ): LegSelection<T> => {
+    if (s.match !== "exact" && s.match !== "origin") return s;
+    const items = s.items.filter(ownDay);
+    return items.length > 0 ? { items, match: s.match } : { items: [], match: null };
+  };
+  const sel = onOwnDay(selectLeg(rows, rowDeparture, rowArrival, leg));
   // Community carriers also hold rows for unequipped tails; they scope the same way.
-  const unequippedSel = selectLeg(unequipped, rowDeparture, rowArrival, leg);
-  if (sel.match === "ambiguous" || unequippedSel.match === "ambiguous") return unscopedAnswer();
+  const unequippedSel = onOwnDay(selectLeg(unequipped, rowDeparture, rowArrival, leg));
+  const journeySel = selectLeg(
+    journey,
+    (r) => normalizeAirportCode(r.departure_airport),
+    (r) => normalizeAirportCode(r.arrival_airport),
+    leg
+  );
+  if (
+    sel.match === "ambiguous" ||
+    unequippedSel.match === "ambiguous" ||
+    journeySel.match === "ambiguous"
+  ) {
+    return unscopedAnswer();
+  }
   const scoped = await verdictFromRows(
     cfg,
     reader,
@@ -875,6 +914,245 @@ export async function resolveFlightVerdict(
     verdict = { ...verdict, pred: { ...verdict.pred, confidence: "low" } };
   }
   return { ...verdict, leg: resolution };
+}
+
+/**
+ * The schedule rows a date's answer is read from: the newest row of each
+ * departure on the airport's local date, and for a community-source carrier
+ * its unequipped rows beside them.
+ */
+function assignmentRowsOn(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  normalized: string,
+  date: string,
+  window: FlightDateWindow,
+  deps: Pick<ResolveDeps, "lookupTail">
+): {
+  rows: FlightAssignmentRow[];
+  unequipped: UnequippedAssignment[];
+  /** Every leg a through flight flies on the date, both nights' where two are held. */
+  journey: DatedLeg[];
+} {
+  const variants = buildAirlineFlightNumberVariants(cfg, normalized);
+  const fetchEnd = window.queryEnd + THROUGH_SPAN_SEC;
+
+  // The newest row of each departure, so a swap answers from the new tail;
+  // then keep only the rows that fly on the queried date (legsOnFlightDate:
+  // its local date at the departure airport, or a through flight's later legs
+  // past local midnight).
+  // Every carrier's unequipped rows can claim a pair for its own local date
+  // (the earlier night of a daily through flight); only a community carrier's
+  // are read for the answer.
+  const unequippedHeld = reader.getUnequippedAssignments(variants, window.queryStart, fetchEnd);
+  const unequippedAll = cfg.communitySource ? unequippedHeld : [];
+  const scheduledAll = newestPerDeparture(
+    reader.getFlightAssignments(variants, window.queryStart, fetchEnd)
+  );
+  const onDate = legsOnFlightDate<DatedLeg>(
+    date,
+    [...scheduledAll, ...unequippedAll],
+    window.start,
+    window.end,
+    unequippedHeld
+  );
+  const unequipped = unequippedAll.filter((u) => onDate.has(u));
+  // Both nights' legs, for telling a whole-journey ask from its first hop.
+  const throughOn = throughLegsOnFlightDate<DatedLeg>(
+    date,
+    [...scheduledAll, ...unequippedAll],
+    window.start,
+    window.end
+  );
+  // Only community carriers poll non-★ tails, so only they can hold a newer
+  // non-★ row that supersedes a ★ row for the same departure (a swap).
+  const supersededAt = new Map<number, number>();
+  for (const u of unequipped) {
+    supersededAt.set(
+      u.departure_time,
+      Math.max(u.last_updated, supersededAt.get(u.departure_time) ?? 0)
+    );
+  }
+  const scheduled = scheduledAll
+    .filter((r) => onDate.has(r))
+    .filter((r) => r.last_updated >= (supersededAt.get(r.departure_time) ?? 0));
+  // An answer made with no live lookup (the hub, a page's first paint) reads
+  // what an earlier lookup stored: a listed tail it named after our last read
+  // of that tail's schedule is on the flight as far as we know.
+  const sightings = () => {
+    const all = reader.getListedSightings(variants, window.queryStart, fetchEnd);
+    const on = legsOnFlightDate<DatedLeg>(date, all, window.start, window.end, [
+      ...scheduledAll,
+      ...unequippedHeld,
+    ]);
+    return all.filter((r) => on.has(r));
+  };
+  const rows = scheduled.length === 0 && deps.lookupTail === null ? sightings() : scheduled;
+  const journey =
+    rows === scheduled ? [...scheduledAll, ...unequippedAll].filter((r) => throughOn.has(r)) : rows;
+  return { rows, unequipped, journey };
+}
+
+/**
+ * Every leg our own tables hold under the number for that date, from its
+ * schedule rows and logged lookups, for a page that answers the whole number:
+ * a yes names only its Starlink legs, and a traveller on another leg must not
+ * read it as theirs. No lookup is made. Empty for carriers answered by rule,
+ * not by tail.
+ */
+export function flightDayLegs(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  date: string,
+  now = unixNow()
+): DayLeg[] {
+  const window = flightDateWindow(date, now);
+  if (!window || cfg.code === "QR" || cfg.statementRule) return [];
+  const normalized = ensureAirlinePrefix(cfg, flightNumber);
+  const variants = buildAirlineFlightNumberVariants(cfg, normalized);
+  const legs = new Map<string, DayLeg>();
+  const add = (
+    from: string | null | undefined,
+    to: string | null | undefined,
+    rest: Omit<DayLeg, "origin" | "destination">
+  ) => {
+    const origin = normalizeAirportCode(from);
+    const destination = normalizeAirportCode(to);
+    if (!origin || !destination || origin === destination) return;
+    const key = `${origin}>${destination}`;
+    if (!legs.has(key)) legs.set(key, { origin, destination, ...rest });
+  };
+  // A tail off our Starlink list is a no only once its own check settled that.
+  const settledNo = (tail: string) =>
+    reader.assignedTails.getFleetEntryByTail(tail)?.starlink_status === "negative" ? false : null;
+
+  const { rows } = assignmentRowsOn(cfg, reader, normalized, date, window, { lookupTail: null });
+  // Roster tails off the Starlink list, where the carrier's schedule holds
+  // them: the answer reads these for a community-source carrier only, but a
+  // leg they fly exists for any carrier.
+  const unequippedAll = reader.getUnequippedAssignments(
+    variants,
+    window.queryStart,
+    window.queryEnd + THROUGH_SPAN_SEC
+  );
+  const unequippedOn = legsOnFlightDate<DatedLeg>(
+    date,
+    [...rows, ...unequippedAll],
+    window.start,
+    window.end
+  );
+  const unequipped = unequippedAll.filter((u) => unequippedOn.has(u));
+  for (const r of [...rows].sort((a, b) => a.departure_time - b.departure_time)) {
+    add(r.departure_airport, r.arrival_airport, {
+      departure_time: r.departure_time,
+      tail: r.tail_number,
+      starlink: rowOutcome(r) === "yes",
+      dated: true,
+    });
+  }
+  for (const u of unequipped) {
+    add(u.departure_airport, u.arrival_airport, {
+      departure_time: u.departure_time,
+      tail: u.tail_number,
+      starlink: settledNo(u.tail_number),
+      dated: true,
+    });
+  }
+  const sightings = new Map(
+    reader
+      .getAssignmentHistory(variants, date)
+      .map((h) => [`${h.departure_airport}|${h.tail_number}`, h] as const)
+  );
+  for (const l of reader.getLoggedAircraft(variants, date)) {
+    const seen = sightings.get(`${l.departure_airport}|${l.tail_number}`) as
+      | (AssignmentLogRow & { withdrawn_at?: number | null })
+      | undefined;
+    const departure_time = seen?.departure_time ?? null;
+    // A listed tail still on the leg has a schedule row above; one found only
+    // in the log is from before a swap, as is a tail a later lookup no longer
+    // returned. The leg stands and its plane doesn't.
+    add(
+      l.departure_airport,
+      l.arrival_airport,
+      l.equipped || seen?.withdrawn_at
+        ? { departure_time, tail: null, starlink: null, dated: true }
+        : { departure_time, tail: l.tail_number, starlink: settledNo(l.tail_number), dated: true }
+    );
+  }
+  return [...legs.values()];
+}
+
+/** How far past the asked date a held leg still says what the number flies. */
+const HELD_AHEAD_DAYS = 2;
+const DAY_MS = 86_400_000;
+
+export const legPairKey = (l: { origin: string; destination: string }) =>
+  `${l.origin}>${l.destination}`;
+
+export interface CompanionLeg {
+  origin: string;
+  destination: string;
+  /** legPairKey of every leg held on a date this one was held on too. */
+  heldWith: string[];
+}
+
+/**
+ * The legs a number was held on beside another of its legs on one local date,
+ * within the trailing window and the days still to fly: the only legs that
+ * may stand as "the other leg" of a date we hold part of.
+ *
+ * A route the number was merely seen on recently is not enough. Replayed on
+ * three months of United's own flights (BTS, Jul to Sep 2026) at today's
+ * Starlink share, a leg named because the route cache saw it within 30 days
+ * was flown that day 38% of the time, and how often it had been seen told
+ * nothing: an old city pair has the most sightings. Having been held on one
+ * date with a leg of the answer raised that to 59% and took 9% of dated yes
+ * pages out of a partial answer they had not earned, for 1% more that read a
+ * plain yes with another leg flying.
+ */
+export function legsHeldTogether(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  date: string,
+  now = unixNow()
+): CompanionLeg[] {
+  const day = Date.parse(`${date}T00:00:00Z`);
+  if (Number.isNaN(day) || cfg.code === "QR" || cfg.statementRule) return [];
+  const iso = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const variants = buildAirlineFlightNumberVariants(cfg, ensureAirlinePrefix(cfg, flightNumber));
+  const byDate = new Map<string, Map<string, { origin: string; destination: string }>>();
+  for (const r of reader.getHeldLegDays(
+    variants,
+    iso(Math.min(day, now * 1000) - TRAILING_WINDOW_DAYS * DAY_MS),
+    iso(Math.max(day, now * 1000) + HELD_AHEAD_DAYS * DAY_MS)
+  )) {
+    const origin = normalizeAirportCode(r.departure_airport);
+    const destination = normalizeAirportCode(r.arrival_airport);
+    if (!origin || !destination || origin === destination) continue;
+    const legs = byDate.get(r.dep_date) ?? new Map();
+    legs.set(legPairKey({ origin, destination }), { origin, destination });
+    byDate.set(r.dep_date, legs);
+  }
+  const out = new Map<string, CompanionLeg & { days: number; last: string }>();
+  for (const [depDate, legs] of byDate) {
+    if (legs.size < 2) continue;
+    for (const [key, leg] of legs) {
+      const entry = out.get(key) ?? { ...leg, heldWith: [], days: 0, last: "" };
+      entry.days++;
+      if (depDate > entry.last) entry.last = depDate;
+      for (const other of legs.keys()) {
+        if (other !== key && !entry.heldWith.includes(other)) entry.heldWith.push(other);
+      }
+      out.set(key, entry);
+    }
+  }
+  // Two routings into one airport stand for one leg, and the reader takes the
+  // first: the one held beside others on more dates, then the later.
+  return [...out.values()]
+    .sort((a, b) => b.days - a.days || b.last.localeCompare(a.last))
+    .map(({ origin, destination, heldWith }) => ({ origin, destination, heldWith }));
 }
 
 /**
@@ -1112,8 +1390,15 @@ async function verdictFromRows(
       // verified non-Starlink tail is. With our own firm-no rows in hand,
       // prefer those (they carry per-row reasons); otherwise fr24_no.
       if (nonStarlink.length === 0 && segments.some((s) => s.hasStarlink === false)) {
+        const storedAsOf = storedSightingAsOf(raw);
         return {
-          verdict: { kind: "fr24_no", window, normalized, segments },
+          verdict: {
+            kind: "fr24_no",
+            window,
+            normalized,
+            segments,
+            ...(storedAsOf ? { storedAsOf } : {}),
+          },
           segments: raw,
           ...scopedTo,
         };
@@ -1155,7 +1440,13 @@ async function verdictFromRows(
     };
   }
 
-  const predict = deps.predict ?? predictFlight;
+  // Unscoped, the flight's own figure (predictLegOrFlight), as its page and
+  // the planner print it. A scoped leg is priced by resolveFlightVerdict.
+  const predict =
+    deps.predict ??
+    (leg
+      ? predictFlight
+      : (r: ScopedReader, fn: string) => predictLegOrFlight(r, fn, null, null, now));
   return {
     verdict: {
       kind: "prediction",
@@ -1469,8 +1760,8 @@ export function parseLegQuery(origin: string | null, destination: string | null)
   // Origin drives the local-date window; without its zone a scoped answer
   // could be the previous evening's tail labelled as exact. A code we know
   // nothing about at all is unrecognized rather than zone-less.
-  if (no && !AIRPORT_TZ[no]) {
-    const reason = AIRPORT_COORDS[no] ? "no_timezone" : "invalid_airport";
+  if (no && !airportTimezone(no)) {
+    const reason = airportCoords(no) ? "no_timezone" : "invalid_airport";
     return { leg: undefined, unscoped: { reason, ...echoed } };
   }
   return {

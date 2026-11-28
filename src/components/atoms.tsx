@@ -12,6 +12,7 @@ import { AIRLINES, type AirlineConfig, airlineHomeUrl } from "../airlines/regist
 import type { RolloutFactsStatus } from "../airlines/rollout-facts";
 import type { PopularFlight } from "../database/database";
 import type { PerAirlineStat, RecentInstall } from "../types";
+import { routePlannerPath } from "../utils/airport-renames";
 import { denominatorIsPublishable } from "../utils/share-cards";
 import { operatorName } from "./home/aircraft-list";
 import { ButtonLink, Chip, Eyebrow, Panel } from "./layout";
@@ -108,7 +109,7 @@ export function PopularRoutesLinks({
         {routes.map((r) => (
           <Chip
             key={`${r.origin}-${r.destination}`}
-            href={`/route-planner/${r.origin}/${r.destination}`}
+            href={routePlannerPath(r.origin, r.destination)}
           >
             {r.origin} → {r.destination}
           </Chip>
@@ -220,8 +221,14 @@ export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
         return (
           <React.Fragment key={cfg.code}>
             <li className="py-3 first:pt-0 last:pb-0">
-              <div className="flex items-center justify-between gap-3">
-                <span className="flex flex-wrap items-baseline gap-x-2">
+              {/* The name takes what the pill leaves and wraps inside itself,
+                  so every row keeps its pill on the first line at the right.
+                  Only when the name's longest word and the pill cannot share
+                  a line (a 320px phone at a 20px base font, where the row
+                  ran 4px past the page) does the pill take a line of its own,
+                  still at the right. */}
+              <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+                <span className="flex flex-1 flex-wrap items-baseline gap-x-2">
                   <a
                     href={stat.href || "#"}
                     className="font-display text-base text-primary hover:text-accent transition-colors"

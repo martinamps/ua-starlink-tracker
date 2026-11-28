@@ -531,6 +531,38 @@ export function getLoggedAircraft(
   });
 }
 
+/** One logged tail on a departure, as getLoggedAircraft ranks them. */
+export interface LoggedDepartureRow {
+  flight_number: string;
+  departure_airport: string;
+  tail_number: string;
+  last_seen: number;
+  first_seen: number;
+}
+
+/**
+ * Every printable tail logged on any flight on one local date, newest first
+ * (getLoggedAircraft's order). The planner's confirmed tier checks each of a
+ * day's sightings for a newer rival, and one read of the day serves them all
+ * where one getLoggedAircraft per sighting was most of a dated plan.
+ */
+export function getLoggedDepartures(
+  db: Database,
+  airlines: readonly string[],
+  depDate: string
+): LoggedDepartureRow[] {
+  const a = airlineIn(airlines, "l.airline");
+  const rows = db
+    .query(
+      `SELECT l.flight_number, l.departure_airport, l.tail_number, l.last_seen, l.first_seen
+       FROM flight_assignment_log l
+       WHERE ${a.sql} AND l.dep_date = ?
+       ORDER BY l.last_seen DESC, l.first_seen DESC`
+    )
+    .all(...a.params, depDate) as LoggedDepartureRow[];
+  return rows.filter(printable);
+}
+
 /**
  * Listed tails seen on the flight since the flight updater last read that
  * tail's schedule, shaped as the schedule rows they stand in for. A listed
@@ -539,6 +571,9 @@ export function getLoggedAircraft(
  * the schedule hasn't had the chance to hold it. Only the newest tail logged
  * on a departure counts, so a later sighting of another aircraft outranks it,
  * and so does a later lookup that returned the departure without this tail.
+ * The departure is the flight's, not one spelling's: a lookup logs the number
+ * asked (AS3448), while a tail read logs FR24's callsign, which stays SKW3448
+ * for SkyWest-for-Alaska, so a newer tail under any of `variants` outranks it.
  */
 export function getListedSightings(
   db: Database,
@@ -548,8 +583,36 @@ export function getListedSightings(
   end: number
 ): FlightAssignmentRow[] {
   if (variants.length === 0) return [];
+  return listedSightings(db, airlines, variants, start, end);
+}
+
+/** The same sightings for every flight number departing in [start, end), for
+ * the planner's confirmed tier, which reads a whole day at once. */
+export function getListedSightingsBetween(
+  db: Database,
+  airlines: readonly string[],
+  start: number,
+  end: number
+): FlightAssignmentRow[] {
+  return listedSightings(db, airlines, null, start, end);
+}
+
+function listedSightings(
+  db: Database,
+  airlines: readonly string[],
+  variants: readonly string[] | null,
+  start: number,
+  end: number
+): FlightAssignmentRow[] {
   const a = airlineIn(airlines, "l.airline");
   const listed = airlineIn(airlines, "sp.airline");
+  const flights = variants ? `AND l.flight_number IN (${placeholders(variants)})` : "";
+  // Without variants (the planner's whole day) a rival must share the
+  // spelling; the planner then checks each sighting it would confirm against
+  // the newest tail on the departure under every spelling itself.
+  const rivalFlight = variants
+    ? `n.flight_number IN (${placeholders(variants)})`
+    : "n.flight_number = l.flight_number";
   const rows = db
     .query(
       `SELECT 0 AS id, l.tail_number, l.flight_number, l.departure_airport, l.arrival_airport,
@@ -561,14 +624,14 @@ export function getListedSightings(
        FROM flight_assignment_log l
        INNER JOIN starlink_planes sp ON sp.TailNumber = l.tail_number AND ${listed.sql}
        ${settledNegativeJoin("_neg", "sp.TailNumber", "sp.airline")}
-       WHERE ${a.sql} AND l.flight_number IN (${placeholders(variants)})
+       WHERE ${a.sql} ${flights}
          AND l.departure_time >= ? AND l.departure_time < ? AND l.arrival_time IS NOT NULL
          AND l.arrival_airport IS NOT NULL
          AND l.last_seen > COALESCE(sp.last_flight_check, 0)
          AND l.withdrawn_at IS NULL
          AND NOT EXISTS (
            SELECT 1 FROM flight_assignment_log n
-           WHERE n.airline = l.airline AND n.flight_number = l.flight_number
+           WHERE n.airline = l.airline AND ${rivalFlight}
              AND n.dep_date = l.dep_date AND n.departure_airport = l.departure_airport
              AND n.tail_number <> l.tail_number
              AND (n.last_seen > l.last_seen
@@ -577,7 +640,14 @@ export function getListedSightings(
            AND ${modHoldSql("sp.TailNumber", "sp.airline")})
        ORDER BY l.last_seen DESC`
     )
-    .all(...listed.params, ...a.params, ...variants, start, end) as FlightAssignmentRow[];
+    .all(
+      ...listed.params,
+      ...a.params,
+      ...(variants ?? []),
+      start,
+      end,
+      ...(variants ?? [])
+    ) as FlightAssignmentRow[];
   return rows.filter(printable);
 }
 
@@ -603,6 +673,38 @@ export function getFlownAssignmentHistory(
       )
       .all(...a.params, ...variants, depDate) as AssignmentLogRow[]
   ).filter(printable);
+}
+
+export interface HeldLegDay {
+  dep_date: string;
+  departure_airport: string;
+  arrival_airport: string;
+}
+
+/**
+ * Every leg held under the flight, once per local date it was held on, for
+ * dates in [fromDate, toDate]: the log for the last week and what is still to
+ * fly, the flown record before that. Which legs share a date is the only
+ * evidence we keep that a number is sold on two city pairs on one day; the
+ * route cache counts sightings and has no dates.
+ */
+export function getHeldLegDays(
+  db: Database,
+  airlines: readonly string[],
+  variants: readonly string[],
+  fromDate: string,
+  toDate: string
+): HeldLegDay[] {
+  if (variants.length === 0) return [];
+  const a = airlineIn(airlines);
+  const from = (table: string) =>
+    `SELECT dep_date, departure_airport, arrival_airport FROM ${table}
+     WHERE ${a.sql} AND flight_number IN (${placeholders(variants)})
+       AND dep_date >= ? AND dep_date <= ? AND arrival_airport IS NOT NULL`;
+  const params = [...a.params, ...variants, fromDate, toDate];
+  return db
+    .query(`${from("flight_assignment_log")} UNION ${from("flown_assignments")}`)
+    .all(...params, ...params) as HeldLegDay[];
 }
 
 /**

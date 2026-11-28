@@ -2,12 +2,13 @@ import { AIRLINES, type SiteConfig } from "../airlines/registry";
 import type { AirportRanking } from "../api/airport-ranking";
 import type { PopularFlight } from "../database/database";
 import type { AirportDepartures, RouteSchedule, RouteScheduleRow } from "../types";
+import { routePlannerPath } from "../utils/airport-renames";
 import { airportTimezone } from "../utils/airport-tz";
 import { AirportRankingPanel } from "./airport-ranking";
 import { PopularFlightsLinks } from "./atoms";
 import { AirportBars } from "./home/rollout";
 import type { Link } from "./layout";
-import { PageHeader, PageShell, Panel, Section, SectionTitle, Td, Th } from "./layout";
+import { DataTable, PageHeader, PageShell, Panel, Section, SectionTitle, Td, Th } from "./layout";
 import type { RouteNetwork } from "./routes-map/network";
 import { RoutesMap, showRouteMap } from "./routes-map/routes-map";
 import { fmt, utcDateTime, zonedDeparture } from "./ui/format";
@@ -79,7 +80,7 @@ function RoutesTable({ routes, linkable }: { routes: MergedRoute[]; linkable: bo
     );
     return linkable ? (
       <a
-        href={`/route-planner/${l.origin}/${l.destination}`}
+        href={routePlannerPath(l.origin, l.destination)}
         className={`font-mono hover:text-accent transition-colors ${primary ? "text-primary" : "text-secondary"}`}
       >
         {label}
@@ -89,7 +90,7 @@ function RoutesTable({ routes, linkable }: { routes: MergedRoute[]; linkable: bo
     );
   };
   return (
-    <table className="w-full text-sm">
+    <DataTable>
       <thead>
         <tr>
           <Th>Route</Th>
@@ -144,7 +145,7 @@ function RoutesTable({ routes, linkable }: { routes: MergedRoute[]; linkable: bo
           );
         })}
       </tbody>
-    </table>
+    </DataTable>
   );
 }
 

@@ -1,4 +1,4 @@
-import type { CheckFlightBody } from "../../client/flight-answer";
+import type { CheckFlightBody, DayLeg } from "../../client/flight-answer";
 import type { TypeOutlookRef } from "../outlook-copy";
 
 export interface FlightRouteFact {
@@ -137,8 +137,13 @@ export interface DatedAnswer {
    * the browser re-check asks the API for the same leg. */
   leg?: { origin?: string; destination?: string };
   body: CheckFlightBody;
+  /** With no leg chosen: the date's legs the answer may not cover (flightDayLegs). */
+  dayLegs?: DayLeg[];
   /** A change of aircraft on the answered departure, from our own log. */
   swap?: PlaneSwap | null;
+  /** The body's aircraft is a logged sighting read back (storedTailSightings),
+   * last seen then: the card dates it and the browser still re-checks it. */
+  seenAt?: number;
 }
 
 /** "gained"/"lost" when one side is known to have Starlink and the other known

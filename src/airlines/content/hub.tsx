@@ -5,6 +5,7 @@ import {
   Chip,
   ClientScriptTag,
   Eyebrow,
+  HUB_CHECK_ANCHOR,
   LINK,
   Panel,
   SECTION_WIDE,
@@ -130,7 +131,7 @@ function RouteComparePanel() {
           aria-label="From airport code"
           placeholder="From (SFO)"
           maxLength={3}
-          className="flex-1 font-mono text-sm px-3 py-2 bg-surface-elevated border border-neutral rounded text-primary placeholder-muted focus:outline-none focus:border-accent uppercase"
+          className="flex-1 min-w-0 font-mono text-sm px-3 py-2 bg-surface-elevated border border-neutral rounded text-primary placeholder-muted focus:outline-none focus:border-accent uppercase"
           required
         />
         <input
@@ -139,7 +140,7 @@ function RouteComparePanel() {
           aria-label="To airport code"
           placeholder="To (HNL)"
           maxLength={3}
-          className="flex-1 font-mono text-sm px-3 py-2 bg-surface-elevated border border-neutral rounded text-primary placeholder-muted focus:outline-none focus:border-accent uppercase"
+          className="flex-1 min-w-0 font-mono text-sm px-3 py-2 bg-surface-elevated border border-neutral rounded text-primary placeholder-muted focus:outline-none focus:border-accent uppercase"
           required
         />
         <button type="submit" className={buttonClass()}>
@@ -184,6 +185,27 @@ function RouteComparePanel() {
 const HubHero = ({ site, perAirlineStats = [], recentInstalls = [], hubLinks }: HeroProps) => {
   return (
     <div className={`${SECTION_WIDE} space-y-6`}>
+      {/* First: most visitors come to ask about one flight, and on a phone the
+          rollout list below it is two screens tall. The menu links here. */}
+      <Panel
+        pad="sm"
+        as="section"
+        id={HUB_CHECK_ANCHOR}
+        className="mx-auto w-full max-w-xl scroll-mt-4"
+      >
+        <Eyebrow as="h2" className="mb-2 text-center">
+          Does your flight have Starlink?
+        </Eyebrow>
+        <FlightSearchForm
+          site={site}
+          id="hub-check-flight"
+          mode="check-any"
+          placeholder="UA1736, AS118, QR1…"
+          prefillDate
+          hideLabels
+          withScript={false}
+        />
+      </Panel>
       <section>
         <SectionTitle>Where each tracked rollout stands</SectionTitle>
         <Panel className="mt-4">
@@ -196,18 +218,6 @@ const HubHero = ({ site, perAirlineStats = [], recentInstalls = [], hubLinks }: 
         </p>
       </section>{" "}
       <HubAirlineGrid links={hubLinks} /> <TrackerLinks /> <RouteComparePanel />
-      <Panel pad="sm">
-        <Eyebrow className="mb-2">Check a flight</Eyebrow>
-        <FlightSearchForm
-          site={site}
-          id="hub-check-flight"
-          mode="check-any"
-          placeholder="UA1736, AS118, QR1…"
-          prefillDate
-          hideLabels
-          withScript={false}
-        />
-      </Panel>
       <RecentInstallsFeed items={recentInstalls} airlines={perAirlineStats} />
       <HubCompareGrid links={hubLinks} />
       <ClientScriptTag name="hub" />
@@ -329,8 +339,8 @@ export const content: AirlineContent = {
       q: "How do I check if my flight has Starlink?",
       a: () => (
         <p>
-          Enter the flight number and date in the flight check above; it covers every airline we
-          track. For United flights,{" "}
+          Enter the flight number and date in the flight check at the top of this page; it covers
+          every airline we track. For United flights,{" "}
           <a href={UNITED_URL} className={LINK}>
             {UNITED_HOST}
           </a>{" "}

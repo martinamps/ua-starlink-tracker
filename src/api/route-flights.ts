@@ -13,6 +13,8 @@ import { aircraftName } from "../airlines/aircraft-families";
 import type { AirlineConfig } from "../airlines/registry";
 import { recentFlights } from "../components/route-flights-copy";
 import {
+  approxShare,
+  flightLabel,
   probLabel,
   zonedClock,
   zonedDeparture,
@@ -39,6 +41,7 @@ import {
 import {
   USUAL_TIME_DAYS,
   carrierPrediction,
+  flownPairs,
   legAsPrediction,
   predictLeg,
   predictLegDraws,
@@ -120,6 +123,9 @@ export interface RouteFlightRow {
   /** Aircraft it flies on this leg, most frequent first. */
   aircraft_types: string[];
   assignment: RouteFlightAssignment | null;
+  /** The flight's answer page: dated with the board, and scoped to this leg
+   * when the number flies others, so the page prints the row's figure. */
+  page: string;
   /** The row in one line. */
   summary: string;
 }
@@ -135,6 +141,9 @@ export interface RouteFlightBoard {
   min_observations: number;
   flights: RouteFlightRow[];
   note: string;
+  /** Present only when no table holds the origin's zone: every clock time and
+   * day on the board is then UTC, and the page says so. */
+  utc_times?: true;
 }
 
 /** Yesterday through ~11 months out; anything else is a typo or a scrape. */
@@ -239,7 +248,7 @@ function legOdds(
       confidence: pred.confidence,
       basis: history ? "flight_history" : "aircraft_type",
       enough_history: history,
-      odds_label: history ? probLabel(p) : `~${probLabel(p)}`,
+      odds_label: history ? probLabel(p) : `~${flightLabel(p, s.observations)}`,
       aircraft: leg.aircraft,
     };
   }
@@ -259,9 +268,27 @@ function legOdds(
     confidence: s.confidence,
     basis: "aircraft_type",
     enough_history: s.probability !== null,
-    odds_label: s.probability === null ? "Depends on aircraft" : `~${probLabel(s.probability)}`,
+    odds_label: s.probability === null ? "Depends on aircraft" : approxShare(s.probability),
     aircraft: null,
   };
+}
+
+/** A row's answer page: the board's date, and this leg's scope for a number
+ * that also flies other pairs, whose undated page would print another figure. */
+function flightPage(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  origin: string,
+  destination: string,
+  date: string | null,
+  nowSec: number
+): string {
+  const base = `/check-flight/${flightNumber}${date ? `/${date}` : ""}`;
+  const here = `${origin}-${destination}`;
+  const elsewhere =
+    cfg.flightHistoryModel && flownPairs(reader, flightNumber, nowSec).some((p) => p !== here);
+  return elsewhere ? `${base}?${new URLSearchParams({ origin, destination })}` : base;
 }
 
 const tally = (draws: readonly LegDraw[]): RouteFlightTally => ({
@@ -427,6 +454,7 @@ export function buildRouteFlightBoard(
       odds_label: odds.odds_label,
       aircraft_types: odds.aircraft ?? loggedTypes(days),
       assignment,
+      page: flightPage(cfg, reader, fn, origin, destination, date, nowSec),
     };
     rows.push({
       ...row,
@@ -460,5 +488,6 @@ export function buildRouteFlightBoard(
     min_observations: ROUTE_BOARD_MIN_OBSERVATIONS,
     flights: rows.map(({ minutes: _, ...r }) => r),
     note: `Odds come from ${source}. Planes can be swapped before departure.`,
+    ...(zone ? {} : { utc_times: true as const }),
   };
 }

@@ -4,12 +4,14 @@ import {
   type AnswerContext,
   CALENDAR_OFFER_ID,
   type FlightAnswer,
+  answerShown,
   calendarOffered,
   datePassed,
   renderFlightAnswer,
 } from "../client/flight-answer";
 import type { PopularFlight } from "../database/database";
 import { SEATBACK_LIVE_TV_COPY } from "../utils/aircraft-specs";
+import { toIata } from "../utils/airport-code";
 import { AIRPORT_TZ, airportTimezone, flightDateWindow } from "../utils/airport-tz";
 import { article } from "../utils/grammar";
 import { watchFeedEnabled } from "../utils/ics";
@@ -65,6 +67,24 @@ const AIRPORT_ZONES: Record<string, string> = (() => {
   return byZone;
 })();
 
+/**
+ * AIRPORT_ZONES for one page's re-check, plus any of the page's own airports
+ * that only the register places, so the browser prints the local times the
+ * server did. The very object when there is none: a page whose airports are
+ * all hand-placed sends the bytes it always sent.
+ */
+export function zonesForPage(airports: Array<string | null | undefined>): Record<string, string> {
+  let zones = AIRPORT_ZONES;
+  for (const raw of new Set(airports)) {
+    const code = toIata(raw);
+    const zone = Object.hasOwn(AIRPORT_TZ, code) ? undefined : airportTimezone(code);
+    if (!zone) continue;
+    if (zones === AIRPORT_ZONES) zones = { ...AIRPORT_ZONES };
+    zones[zone] = (zones[zone] ?? "") + code;
+  }
+  return zones;
+}
+
 /** A type rule of all or nothing: no date can change the answer. */
 const typeSettled = (flight: FlightFacts) =>
   !flight.prediction?.n_observations &&
@@ -101,7 +121,19 @@ export function answerContext(
     routePlannerEnabled: site.features.routePlannerPage,
     tailPages: site.features.tailPages,
     host: site.canonicalHost,
+    shareUrl: datedAnswerUrl(site, dated),
+    ...(dated.dayLegs?.length ? { dayLegs: dated.dayLegs } : {}),
+    ...(dated.seenAt ? { seenAt: dated.seenAt } : {}),
   };
+}
+
+/** The dated answer's own address: the canonical host and path, the leg kept. */
+function datedAnswerUrl(site: SiteConfig, dated: DatedAnswer): string {
+  const leg = new URLSearchParams();
+  if (dated.leg?.origin) leg.set("origin", dated.leg.origin);
+  if (dated.leg?.destination) leg.set("destination", dated.leg.destination);
+  const path = `/check-flight/${encodeURIComponent(dated.flightNumber)}/${encodeURIComponent(dated.date)}`;
+  return `https://${site.canonicalHost}${path}${leg.size ? `?${leg}` : ""}`;
 }
 
 function InvalidQueryNotice({
@@ -211,7 +243,17 @@ export default function CheckFlightPage({
   const answer: FlightAnswer | null = dated && ctx ? renderFlightAnswer(dated.body, ctx) : null;
   // A prediction near departure may firm up from the API's live schedule
   // lookup, which the server render deliberately skips.
-  const refresh = !!ctx && !!answer && !answer.firm && !datePassed(ctx) && ctx.daysOut <= 2;
+  // An answer read back from the log is firm and may be hours old: the
+  // browser asks as often as it did when this page served odds here.
+  const refresh =
+    !!ctx && !!answer && (!answer.firm || !!dated?.seenAt) && !datePassed(ctx) && ctx.daysOut <= 2;
+
+  // What the homepage's "Your flights" compares a later answer with
+  // (src/client/recent-checks.ts): only for an answer worth coming back to.
+  const seen =
+    dated && ctx && answer && !dated.body.error && !datePassed(ctx)
+      ? answerShown(answer, dated.body)
+      : null;
 
   const accuracyCopy =
     cfg.verifierBackend === "united"
@@ -406,8 +448,26 @@ export default function CheckFlightPage({
               zoneFor: undefined,
               nowSec: undefined,
               refresh,
-              zones: refresh ? AIRPORT_ZONES : {},
+              zones: refresh
+                ? zonesForPage([
+                    ctx?.origin,
+                    dated.leg?.destination,
+                    ...(dated.body.flights ?? []).flatMap((f) => [
+                      f.departure_airport,
+                      f.arrival_airport,
+                    ]),
+                    ...(dated.body.fallback?.segments ?? []).flatMap((g) => [
+                      g.origin,
+                      g.destination,
+                    ]),
+                    ...(flight?.routes ?? []).flatMap((r) => [
+                      r.departure_airport,
+                      r.arrival_airport,
+                    ]),
+                  ])
+                : {},
               ...(dated.leg ? { leg: dated.leg } : {}),
+              ...(seen ? { seen } : {}),
             }),
           }}
         />

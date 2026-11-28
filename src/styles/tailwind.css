@@ -292,6 +292,7 @@
    and a little larger, with "Details" beside the name to save a line. */
 .fam-container {
   display: grid;
+  gap: 0.75rem;
 }
 .fam-details-head {
   display: none;
@@ -415,43 +416,116 @@
 /* From 768px the card hangs right from the name, 16rem wide over 118px
    blocks, so the right-hand column's ran up to 115px past the window. The
    grid's own width gives its column count, (width + 12px gap) / 130px, and
-   that column's card ends at its block's right padding instead. The
-   container is lifted so the cards still draw over the sections below it. */
+   that column's card ends at its block's right padding instead. The gap is
+   in px like the blocks: at a 20px base font a 0.75rem gap made a column
+   fewer than these ranges count, and the shift went to the wrong block.
+   The column before the last moves left by what it would overrun. Its card
+   starts a border and the head's 0.5rem inside its block, so it has 247px
+   less 0.5rem to the grid's edge, and then the page's margin: half of what
+   the window is wider than the grid. That margin is measured and not
+   assumed: with a larger font set in the browser the rem breakpoints move
+   too, and the page's padding is 1rem or 1.5rem at widths where a rule that
+   counted on 2rem left the card up to 20px outside. The card stays 8px
+   clear, half a classic scrollbar, which 100vw counts as window. At 16px the
+   sum is positive (the shift is 0), so no card moves at the default size.
+   Ranges run to 14 columns. The container is lifted so the cards still draw
+   over the sections below it. */
 @media (min-width: 768px) {
   .fam-container {
     container-type: inline-size;
     position: relative;
     z-index: 1;
+    gap: 12px;
+    --spec-last: calc(118px - 1rem - 16rem);
+    --spec-next: min(0px, calc(239px - 16.5rem + (100vw - 100cqw) / 2));
   }
 }
 @container (508px <= width < 638px) {
   .fam-container > :nth-child(4n) .spec-card {
-    left: calc(118px - 1rem - 16rem);
+    left: var(--spec-last);
+  }
+  .fam-container > :nth-child(4n - 1) .spec-card {
+    left: var(--spec-next);
   }
 }
 @container (638px <= width < 768px) {
   .fam-container > :nth-child(5n) .spec-card {
-    left: calc(118px - 1rem - 16rem);
+    left: var(--spec-last);
+  }
+  .fam-container > :nth-child(5n - 1) .spec-card {
+    left: var(--spec-next);
   }
 }
 @container (768px <= width < 898px) {
   .fam-container > :nth-child(6n) .spec-card {
-    left: calc(118px - 1rem - 16rem);
+    left: var(--spec-last);
+  }
+  .fam-container > :nth-child(6n - 1) .spec-card {
+    left: var(--spec-next);
   }
 }
 @container (898px <= width < 1028px) {
   .fam-container > :nth-child(7n) .spec-card {
-    left: calc(118px - 1rem - 16rem);
+    left: var(--spec-last);
+  }
+  .fam-container > :nth-child(7n - 1) .spec-card {
+    left: var(--spec-next);
   }
 }
 @container (1028px <= width < 1158px) {
   .fam-container > :nth-child(8n) .spec-card {
-    left: calc(118px - 1rem - 16rem);
+    left: var(--spec-last);
+  }
+  .fam-container > :nth-child(8n - 1) .spec-card {
+    left: var(--spec-next);
   }
 }
 @container (1158px <= width < 1288px) {
   .fam-container > :nth-child(9n) .spec-card {
-    left: calc(118px - 1rem - 16rem);
+    left: var(--spec-last);
+  }
+  .fam-container > :nth-child(9n - 1) .spec-card {
+    left: var(--spec-next);
+  }
+}
+@container (1288px <= width < 1418px) {
+  .fam-container > :nth-child(10n) .spec-card {
+    left: var(--spec-last);
+  }
+  .fam-container > :nth-child(10n - 1) .spec-card {
+    left: var(--spec-next);
+  }
+}
+@container (1418px <= width < 1548px) {
+  .fam-container > :nth-child(11n) .spec-card {
+    left: var(--spec-last);
+  }
+  .fam-container > :nth-child(11n - 1) .spec-card {
+    left: var(--spec-next);
+  }
+}
+@container (1548px <= width < 1678px) {
+  .fam-container > :nth-child(12n) .spec-card {
+    left: var(--spec-last);
+  }
+  .fam-container > :nth-child(12n - 1) .spec-card {
+    left: var(--spec-next);
+  }
+}
+@container (1678px <= width < 1808px) {
+  .fam-container > :nth-child(13n) .spec-card {
+    left: var(--spec-last);
+  }
+  .fam-container > :nth-child(13n - 1) .spec-card {
+    left: var(--spec-next);
+  }
+}
+@container (1808px <= width < 1938px) {
+  .fam-container > :nth-child(14n) .spec-card {
+    left: var(--spec-last);
+  }
+  .fam-container > :nth-child(14n - 1) .spec-card {
+    left: var(--spec-next);
   }
 }
 @media (max-width: 767px) {
@@ -628,4 +702,51 @@
 }
 .verdict-no {
   border-left-color: color-mix(in srgb, var(--color-neutral) 60%, transparent);
+}
+
+/* A data table (DataTable in layout.tsx) in a column narrower than 15rem.
+   Its cells' longest words, side by side, need about 16rem, so a reader with
+   a larger font set in the browser got a table wider than the window on a
+   phone, and the page scrolled sideways. Here each row becomes a line of its
+   cells that wraps: a cell moves under the one before it first, and breaks
+   its own text only when it is wider than the column by itself. The headings
+   stay for screen readers. rem in a container query is the root's font size,
+   so the rule follows the reader's setting; at the default size the column
+   is never this narrow at 320px, and the table is drawn as before. */
+.table-stack-frame {
+  container-type: inline-size;
+}
+@container (width < 15rem) {
+  .table-stack,
+  .table-stack > tbody {
+    display: block;
+  }
+  .table-stack > thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .table-stack > tbody > tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    column-gap: 0.75rem;
+    row-gap: 0.25rem;
+    padding-block: 0.5rem;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .table-stack > tbody > tr > td {
+    min-width: 0;
+    padding: 0;
+    border-bottom-width: 0;
+  }
+  .table-stack > tbody > tr > .text-right {
+    margin-left: auto;
+  }
+  .table-stack .whitespace-nowrap {
+    white-space: normal;
+  }
 }

@@ -6,7 +6,9 @@
 import React from "react";
 import { AIRLINES, SITES, type SiteConfig, liveAirlineSites } from "../airlines/registry";
 import { type ClientScript, clientScriptSrc } from "../client/bundle";
+import { EYEBROW_TEXT, PANEL_PAD, SURFACE, TABLE, TABLE_FRAME } from "./ui/box-classes";
 import { fmt } from "./ui/format";
+import { SLASHED_AIRPORT_WORDS } from "./ui/slashed-airport-words";
 
 /** A page's browser bundle, content-hashed; nothing when it isn't built. */
 export function ClientScriptTag({ name }: { name: ClientScript }) {
@@ -19,6 +21,9 @@ export interface Link {
   label: string;
 }
 
+/** The hub home's flight-check panel: the menu's "Check a flight" lands on it. */
+export const HUB_CHECK_ANCHOR = "check";
+
 /** Inline prose link. */
 export const LINK = "text-accent hover:underline";
 
@@ -30,12 +35,18 @@ export function primaryNavLinks(site: SiteConfig): Link[] {
   const f = site.features;
   return [
     ...(f.checkFlightPage ? [{ href: "/check-flight", label: "Check a flight" }] : []),
+    // The hub has no flight page: its check is the home page's first panel.
+    ...(!f.checkFlightPage && site.scope === "ALL"
+      ? [{ href: `/#${HUB_CHECK_ANCHOR}`, label: "Check a flight" }]
+      : []),
     ...(f.routePlannerPage ? [{ href: "/route-planner", label: "Route planner" }] : []),
     ...(f.airlinesPages ? [{ href: "/airlines", label: "Airlines" }] : []),
     ...(f.fleetPage ? [{ href: "/fleet", label: "Fleet" }] : []),
     ...(f.routesPage ? [{ href: "/routes", label: "Live routes" }] : []),
     ...(f.timelinePage ? [{ href: "/timeline", label: "Timeline" }] : []),
-    ...(f.mcpPage ? [{ href: "/mcp", label: "MCP" }] : []),
+    ...(f.chromeExtension ? [{ href: "/chrome", label: "Extension" }] : []),
+    // The page sets the tracker up in Claude and other AI assistants; "MCP" named the protocol.
+    ...(f.mcpPage ? [{ href: "/mcp", label: "AI assistants" }] : []),
   ];
 }
 
@@ -98,19 +109,97 @@ function SiteBar({ site, currentPath }: { site: SiteConfig; currentPath?: string
 }
 
 /** Small uppercase label above a panel's content. */
-const EYEBROW_TEXT = "font-mono text-xs uppercase tracking-wider text-muted";
 export const EYEBROW = `mb-3 ${EYEBROW_TEXT}`;
-const SURFACE = "rounded-lg border border-subtle bg-surface";
 export const PANEL = `${SURFACE} p-5`;
 /** Section frames for bodies that don't use <Section>: reading width and data width. */
 export const SECTION = "relative mx-auto mb-8 w-full max-w-3xl";
 export const SECTION_WIDE = "relative mx-auto mb-8 w-full max-w-6xl";
-const H1 = "font-display text-3xl sm:text-4xl tracking-tight text-primary text-balance";
-export const H2 = "font-display text-xl text-primary";
+// wrap-break-word is the last resort for a word wider than a phone's column;
+// headingWords offers the better break first, in an airport's name.
+const H1 =
+  "font-display text-3xl sm:text-4xl tracking-tight text-primary text-balance wrap-break-word";
+export const H2 = "font-display text-xl text-primary wrap-break-word";
+
+// Longest first, so "Wilkes-Barre/Scranton" is never matched by a shorter
+// word that it ends with. A match stands alone: not inside a longer word or
+// a path.
+const SLASHED_AIRPORT_WORD = new RegExp(
+  `(?<![\\p{L}\\p{N}/-])(?:${[...SLASHED_AIRPORT_WORDS]
+    .sort((a, b) => b.length - a.length)
+    .map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+    .join("|")})(?![\\p{L}\\p{N}/-])`,
+  "gu"
+);
+
+/** Where a browser may break a line by itself: at a space, and after a hyphen. */
+const breaksBefore = (text: string, i: number) => text[i] === " " || text[i - 1] === "-";
+
+/**
+ * A heading's words, with a break inside a slashed airport name that is wider
+ * than the heading's column. A browser breaks after a hyphen by itself but
+ * keeps "Carbondale/Murphysboro" whole, and at the display size that one word
+ * is wider than a 390px phone's column.
+ *
+ * The run a browser would not break, the name with whatever is tied to it
+ * ("Arcata/Eureka\u00a0(ACV)", "Barre/Scranton" after "Wilkes-"), sits in a
+ * box of its own. The box moves to the next line whole, as the unbroken run
+ * did, so "Seattle/Tacoma" is split nowhere it fitted before, and a code
+ * stays tied to its city; only a box wider than the column wraps inside, at
+ * the slash. Only the table's own names get one: "N/A", "and/or" and "24/7"
+ * stay as they are.
+ *
+ * `label` is the heading's name when a break was put in: a browser hands a
+ * screen reader the two halves with a space between them ("Carbondale/
+ * Murphysboro"), and the label says the name as written.
+ */
+function headingWords(title: React.ReactNode): { words: React.ReactNode; label?: string } {
+  if (typeof title !== "string" || !title.includes("/")) return { words: title };
+  // Where a break is offered: after each slash of an airport's name.
+  const cuts: number[] = [];
+  for (const match of title.matchAll(SLASHED_AIRPORT_WORD)) {
+    for (let i = match.index; i < match.index + match[0].length; i++) {
+      if (title[i] === "/") cuts.push(i + 1);
+    }
+  }
+  if (cuts.length === 0) return { words: title };
+  const words: React.ReactNode[] = [];
+  let done = 0;
+  for (let c = 0; c < cuts.length; ) {
+    const slash = cuts[c] - 1;
+    let start = slash;
+    while (start > done && !breaksBefore(title, start)) start--;
+    if (title[start] === " ") start++;
+    let end = slash + 1;
+    while (end < title.length && !breaksBefore(title, end)) end++;
+    // One box for the whole run, with every cut that falls in it: two names
+    // tied by an arrow or a no-break space share a run, and a box each
+    // printed the second name's end twice.
+    const halves: string[] = [];
+    let cut = start;
+    for (; c < cuts.length && cuts[c] <= end; c++) {
+      halves.push(title.slice(cut, cuts[c]));
+      cut = cuts[c];
+    }
+    halves.push(title.slice(cut, end));
+    words.push(
+      title.slice(done, start),
+      <span key={start} className="inline-block max-w-full">
+        {halves.map((half, k) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the halves of one fixed run, never reordered
+          <React.Fragment key={k}>
+            {k > 0 && <wbr />}
+            {half}
+          </React.Fragment>
+        ))}
+      </span>
+    );
+    done = end;
+  }
+  words.push(title.slice(done));
+  return { words, label: title };
+}
 
 type Box = React.HTMLAttributes<HTMLElement> & { as?: "div" | "section" | "nav" | "aside" };
-
-const PANEL_PAD = { md: "p-5", sm: "p-4 sm:p-5", none: "" } as const;
 
 /** The surface card. Padding is a prop, not a className, so it never fights p-5. */
 export function Panel({
@@ -157,9 +246,12 @@ export function SectionTitle({
   className = "",
   children,
 }: { className?: string; children: React.ReactNode }) {
+  const heading = headingWords(children);
   return (
     <>
-      <h2 className={`${H2} ${className}`}>{children}</h2>{" "}
+      <h2 className={`${H2} ${className}`} aria-label={heading.label}>
+        {heading.words}
+      </h2>{" "}
     </>
   );
 }
@@ -314,12 +406,15 @@ export function PageHeader({
   /** Anything that belongs to the header but isn't prose — a stat strip. */
   children?: React.ReactNode;
 }) {
+  const heading = headingWords(title);
   return (
     <>
       <header className="relative mx-auto w-full max-w-3xl pt-8 pb-6 text-center">
         {eyebrow && <Eyebrow className="mb-2">{eyebrow}</Eyebrow>}
         {eyebrow && " "}
-        <h1 className={H1}>{title}</h1>{" "}
+        <h1 className={H1} aria-label={heading.label}>
+          {heading.words}
+        </h1>{" "}
         {dek && (
           <p className="mx-auto mt-2 max-w-2xl text-base text-secondary text-pretty">{dek}</p>
         )}{" "}
@@ -376,6 +471,23 @@ export function StatInline({ n, children }: { n?: number; children?: React.React
 
 const TH = `border-b border-subtle pb-2 pr-3 last:pr-0 text-left ${EYEBROW_TEXT}`;
 const TD = "border-b border-subtle py-2 tabular-nums";
+
+/** A data table. In a column narrower than 15rem, which a phone gives at a
+ * larger browser font, each row becomes a line of its cells that wraps, so
+ * the table never pushes the page sideways; wider, it is a plain table. */
+export function DataTable({
+  className = "",
+  children,
+  ...rest
+}: React.TableHTMLAttributes<HTMLTableElement>) {
+  return (
+    <div className={TABLE_FRAME}>
+      <table className={className ? `${TABLE} ${className}` : TABLE} {...rest}>
+        {children}
+      </table>
+    </div>
+  );
+}
 
 export function Th({
   numeric = false,

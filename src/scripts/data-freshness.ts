@@ -14,8 +14,11 @@ import {
 } from "../database/database";
 import { GAUGES, metrics, normalizeAirlineTag } from "../observability/metrics";
 import { countZombieChildren } from "../observability/zombies";
+import { registerAirport } from "../utils/airport-register";
+import { isHandPlacedAirport } from "../utils/airport-tz";
 import { type JobHandle, startJob } from "../utils/job-runner";
 import { info, error as logError } from "../utils/logger";
+import { isAirportCode } from "../utils/outside-text";
 import { type ProgressRollup, emitFleetProgressCounts } from "./fleet-progress";
 
 const EMIT_INTERVAL_MS = 5 * 60 * 1000;
@@ -190,6 +193,7 @@ export function emitDataFreshness(db: Database, queries = FRESHNESS_QUERIES): vo
   }
   emitRowCounts(db);
   emitCappedFutureShare(db);
+  emitUnplacedAirports(db);
   emitConsensusHealth(db);
   emitStoredFleetProgress(db);
   emitCommunityGuides(db);
@@ -335,6 +339,90 @@ function emitCappedFutureShare(db: Database): void {
     }
   } catch (err) {
     logError("Capped-future-share query failed", err);
+  }
+}
+
+/**
+ * airline -> the codes its upcoming flights carry that no hand table holds:
+ * nobody has checked them, so their pages stay out of search
+ * (isHandPlacedAirport). The register under the hand tables
+ * (airport-register.ts) names and times most of them meanwhile; that does
+ * not take a code off this list, or nobody would be told to place it.
+ */
+export function unplacedAirportsByAirline(db: Database): Map<string, string[]> {
+  const rows = db
+    .query(
+      `SELECT airline, UPPER(departure_airport) AS code FROM upcoming_flights
+       UNION
+       SELECT airline, UPPER(arrival_airport) AS code FROM upcoming_flights`
+    )
+    .all() as Array<{ airline: string; code: string | null }>;
+  const byAirline = new Map<string, string[]>();
+  for (const { airline, code } of rows) {
+    const codes = byAirline.get(airline) ?? [];
+    byAirline.set(airline, codes);
+    if (code && !isHandPlacedAirport(code)) codes.push(code);
+  }
+  for (const codes of byAirline.values()) codes.sort();
+  return byAirline;
+}
+
+/**
+ * The two log lines' lists, from unplacedAirportsByAirline: codes neither
+ * the hand tables nor the register holds (bare code, UTC), and codes only
+ * the register places (named and timed, unchecked). "" for an empty list.
+ * The feed's own text, so only what has the shape of a code is named.
+ */
+export function unplacedAirportLines(byAirline: ReadonlyMap<string, readonly string[]>): {
+  unknown: string;
+  registerOnly: string;
+} {
+  const unknown: string[] = [];
+  const registerOnly: string[] = [];
+  for (const [airline, codes] of byAirline) {
+    const fromRegister = codes.filter((c) => isAirportCode(c) && registerAirport(c));
+    const neither = codes.filter((c) => !fromRegister.includes(c));
+    const shown = neither.filter(isAirportCode);
+    if (neither.length > 0) {
+      unknown.push(
+        `${airline}: ${shown.join(" ")}${shown.length < neither.length ? " (+ malformed)" : ""}`
+      );
+    }
+    if (fromRegister.length > 0) registerOnly.push(`${airline}: ${fromRegister.join(" ")}`);
+  }
+  return { unknown: unknown.join("; "), registerOnly: registerOnly.join("; ") };
+}
+
+let lastUnknownLogged = "";
+let lastRegisterOnlyLogged = "";
+
+function emitUnplacedAirports(db: Database): void {
+  try {
+    const byAirline = unplacedAirportsByAirline(db);
+    for (const [airline, codes] of byAirline) {
+      metrics.gauge(GAUGES.UPCOMING_UNPLACED_AIRPORTS, codes.length, {
+        airline: normalizeAirlineTag(airline),
+      });
+    }
+    const { unknown, registerOnly } = unplacedAirportLines(byAirline);
+    if (unknown !== lastUnknownLogged) {
+      lastUnknownLogged = unknown;
+      info(
+        unknown
+          ? `Airport codes no table holds, in upcoming flights: ${unknown}`
+          : "Every upcoming flight's airports are in the tables"
+      );
+    }
+    if (registerOnly !== lastRegisterOnlyLogged) {
+      lastRegisterOnlyLogged = registerOnly;
+      info(
+        registerOnly
+          ? `Airport codes only the register places, in upcoming flights (name unchecked, pages noindex until placed by hand): ${registerOnly}`
+          : "No upcoming flight's airport is placed by the register alone"
+      );
+    }
+  } catch (err) {
+    logError("Unplaced-airports query failed", err);
   }
 }
 
