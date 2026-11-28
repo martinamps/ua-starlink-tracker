@@ -7,7 +7,7 @@ import { reportedClause } from "../utils/reported-reason";
 import type { Link } from "./layout";
 import { EYEBROW, PANEL, PageHeader, PageShell, SECTION } from "./layout";
 import { tailHref } from "./tail-link";
-import { monthDay, shortDate } from "./ui/format";
+import { fmt, monthDay, shortDate } from "./ui/format";
 
 interface NewlyEquippedPageProps {
   site: SiteConfig;
@@ -109,6 +109,11 @@ function InstallRow({
   );
 }
 
+/** The panel's rows, newest first. A sheet tab misread in bulk would list every
+ * tail on it; past this the panel says how many more and points at the full
+ * list, so one bad scrape can't bury the page. */
+export const REPORTED_PANEL_ROWS = 20;
+
 function ReportedRow({
   site,
   row,
@@ -128,6 +133,7 @@ function ReportedRow({
         {row.DateFound ? (
           <span className="text-xs text-muted tabular-nums ml-auto">
             First seen {shortDate(row.DateFound.slice(0, 10))}
+            {row.found_approx ? " or earlier" : ""}
           </span>
         ) : null}
       </div>
@@ -237,7 +243,7 @@ export default function NewlyEquippedPage({
                   take several days to show a new install; each one moves to the list above when our
                   check agrees.
                 </p>
-                {reported.map((r) => (
+                {reported.slice(0, REPORTED_PANEL_ROWS).map((r) => (
                   <ReportedRow
                     site={site}
                     key={r.TailNumber}
@@ -245,10 +251,19 @@ export default function NewlyEquippedPage({
                     airlineName={airlines.find((a) => a.code === r.airline)?.name ?? r.airline}
                   />
                 ))}
+                {reported.length > REPORTED_PANEL_ROWS && (
+                  <p className="text-sm text-secondary mt-3">
+                    And {fmt(reported.length - REPORTED_PANEL_ROWS)} more, all in{" "}
+                    <a href="/api/mismatches" className="text-accent hover:underline">
+                      the full list
+                    </a>
+                    .
+                  </p>
+                )}
                 <p className="text-xs text-muted mt-4">
                   Dates are when we first saw the listing on the sheet, which can be later than the
-                  day it was added. A listing stays here for as long as the sheet keeps it and our
-                  check has not agreed.
+                  day it was added; "or earlier" marks a date a bulk import set. A listing stays
+                  here for as long as the sheet keeps it and our check has not agreed.
                 </p>
               </>
             )}

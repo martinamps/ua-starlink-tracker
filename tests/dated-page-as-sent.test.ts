@@ -118,7 +118,24 @@ async function browser(path: string, config: Record<string, unknown>) {
   });
 }
 
-const DEP_UA1 = now + 10 * HOUR;
+// The first departure falls at 08:00 Los Angeles time, at least two hours out,
+// so its second leg four hours later is still the same date in Denver. A fixed
+// offset from the clock put that leg on the next local date for part of each
+// day, and the two-leg cases failed by time of day.
+const laHour = (sec: number) =>
+  Number(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/Los_Angeles",
+      hour: "numeric",
+      hourCycle: "h23",
+    }).format(new Date(sec * 1000))
+  );
+const DEP_UA1 = (() => {
+  let t = now + 2 * HOUR;
+  t -= t % HOUR;
+  while (laHour(t) !== 8) t += HOUR;
+  return t;
+})();
 const DATE_UA1 = localDate(DEP_UA1, "America/Los_Angeles");
 
 beforeAll(() => {

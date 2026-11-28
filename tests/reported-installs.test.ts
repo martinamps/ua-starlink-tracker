@@ -8,6 +8,7 @@
 import type { Database } from "bun:sqlite";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
+import { REPORTED_PANEL_ROWS } from "../src/components/newly-equipped-page";
 import {
   REPORTED_MAX_AGE_DAYS,
   getRecentInstalls,
@@ -171,6 +172,45 @@ describe("/newly-equipped", () => {
     const { text } = await bodyOf(createApp(dropped), "/newly-equipped", UA);
     expect(text).not.toContain('id="N30002"');
     dropped.close();
+  });
+
+  test("a bulk-imported listing's date reads as approximate, an organic one's as exact", async () => {
+    const text = (await bodyOf(app, "/newly-equipped", UA)).text.replaceAll("<!-- -->", "");
+    const rowHtml = (tail: string) => {
+      const start = text.indexOf(`id="${tail}"`);
+      if (start < 0) return "";
+      const end = text.indexOf('id="', start + 1);
+      return text.slice(start, end < 0 ? undefined : end);
+    };
+    expect(rowHtml("N30003")).toMatch(/First seen [^<]+ or earlier/);
+    expect(rowHtml("N20001")).toContain("First seen");
+    expect(rowHtml("N20001")).not.toContain("or earlier");
+  });
+
+  test("the panel stops at its row cap and counts the rest, while the API keeps them all", async () => {
+    const flood = makeSyntheticDb();
+    // The page answers only once the log holds a confirmed install.
+    seed(flood, "N10001", { verified: "Starlink", found: daysAgo(4) });
+    const extra = 7;
+    for (let i = 0; i < REPORTED_PANEL_ROWS + extra; i++) {
+      seed(flood, `N${String(50000 + i)}`, { verified: "Viasat", found: daysAgo(2) });
+    }
+    const floodApp = createApp(flood);
+    const text = (await bodyOf(floodApp, "/newly-equipped", UA)).text.replaceAll("<!-- -->", "");
+    const reportedHtml = text.slice(text.indexOf("Reported, not yet confirmed"));
+    const shown = [...reportedHtml.matchAll(/id="(N[0-9A-Z]+)"/g)].map((m) => m[1]);
+    expect(shown.length).toBe(REPORTED_PANEL_ROWS);
+    expect(reportedHtml).toContain(`And ${extra} more`);
+    expect(reportedHtml).toContain('href="/api/mismatches"');
+    const api = await jsonOf(floodApp, "/api/mismatches", UA);
+    expect((api.listed_not_counted as unknown[]).length).toBe(REPORTED_PANEL_ROWS + extra);
+    flood.close();
+  });
+
+  test("under the cap the panel has no more line", async () => {
+    const text = (await bodyOf(app, "/newly-equipped", UA)).text.replaceAll("<!-- -->", "");
+    const reportedHtml = text.slice(text.indexOf("Reported, not yet confirmed"));
+    expect(reportedHtml).not.toMatch(/And \d+ more/);
   });
 
   test("with nothing reported the panel says so plainly", async () => {

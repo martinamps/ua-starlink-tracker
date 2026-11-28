@@ -2835,7 +2835,7 @@ function reportedInstallsFor({ site, reader }: RequestContext): ReportedInstall[
  * it should find it, with the day we first saw it. A feed entry is news, so the
  * feed keeps the log's age cap. Undefined where no sheet exists to disagree. */
 function reportedPanelFor({ site, reader }: RequestContext): ReportedInstall[] | undefined {
-  return site.scope === "UA" ? reader.getListedNotCounted() : undefined;
+  return site.scope === "UA" ? reader.getReportedPanel() : undefined;
 }
 
 const feedXml: Handler = (ctx) => {
