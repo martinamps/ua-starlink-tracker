@@ -80,7 +80,7 @@ function WeeklySparkline({ values }: { values: number[] }) {
   if (values.length < 2 || values.every((v) => v === 0)) return null;
   const last = values[values.length - 1];
   return (
-    <figure className="w-full sm:w-72">
+    <figure className="mt-5 w-full sm:col-start-2 sm:row-start-1 sm:mt-0 sm:w-72 sm:self-end">
       <Sparkline
         values={values}
         label={`Aircraft added per week, last ${values.length} weeks: ${values.join(", ")}`}
@@ -102,12 +102,16 @@ export function RolloutPanel({
   segments,
   noun = "aircraft",
   airline,
+  countInTitle = false,
   children,
 }: {
   stats: ContentStats;
   segments: RolloutSegment[];
   /** "United aircraft" etc. */
   noun?: string;
+  /** The page's heading already states this same count: a phone, where the
+   * two would share one screen, shows only the share line here. */
+  countInTitle?: boolean;
   /** Names the airline's own chart figure, where stats carries one. */
   airline?: AirlineConfig;
   /** Drawn under the segment split, inside the panel. */
@@ -118,6 +122,7 @@ export function RolloutPanel({
   // here. Each is labelled with whose it is; neither is added to the other.
   const chart = airline ? (stats.airlineCount ?? null) : null;
   const lead = leadCount({ ...stats, airlineCount: chart });
+  const echo = countInTitle && !lead.own && !chart;
   // A headline that adds a partner's by-type aircraft to the airline's own
   // says its two parts apart, and gives no share of the whole.
   const parts = airline ? statsParts(airline, stats) : null;
@@ -133,10 +138,19 @@ export function RolloutPanel({
     </>
   ) : null;
   return (
-    <Panel as="section" aria-label="Rollout progress" className={SECTION_WIDE}>
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+    // From sm up a grid puts the sparkline beside the count, as a flex row did.
+    // On a phone it follows the type list, so the first screen reaches the
+    // types; nothing in it is interactive, so the reading order still fits.
+    <Panel
+      as="section"
+      aria-label="Rollout progress"
+      className={`${SECTION_WIDE} sm:grid sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-x-4`}
+    >
+      <div className="sm:self-end">
         <div id="starlink-stat">
-          <p className="font-display text-4xl text-primary tabular-nums">
+          <p
+            className={`font-display text-4xl text-primary tabular-nums${echo ? " max-sm:sr-only" : ""}`}
+          >
             {fmt(lead.n)}{" "}
             <span className="text-xl text-secondary">
               of {fmt(lead.total)} {noun}
@@ -182,10 +196,9 @@ export function RolloutPanel({
                 .join(" ")}
             </p>
           )}
-        </div>{" "}
-        {weekly && <WeeklySparkline values={weekly} />}
+        </div>
       </div>{" "}
-      <div className="mt-5">
+      <div className="mt-5 sm:col-span-2">
         {chart && (
           <p className="mb-2 text-xs text-muted">
             {parts ? "On our fleet list" : "Named by tail"}: {fmt(n)} of {fmt(total)}
@@ -193,7 +206,7 @@ export function RolloutPanel({
           </p>
         )}{" "}
         <StackedBar segments={segments} total={total} />{" "}
-        <ul className="mt-3 flex flex-col gap-1 text-sm text-secondary sm:flex-row sm:flex-wrap sm:gap-x-6">
+        <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm text-secondary sm:gap-x-6">
           {segments.map((s, i) => (
             <Fragment key={s.label}>
               <li className="flex items-center gap-2">
@@ -216,7 +229,8 @@ export function RolloutPanel({
           </li>
         </ul>
       </div>{" "}
-      {children}
+      {children && <div className="sm:col-span-2">{children}</div>}{" "}
+      {weekly && <WeeklySparkline values={weekly} />}
     </Panel>
   );
 }
