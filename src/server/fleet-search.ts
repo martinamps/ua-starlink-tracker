@@ -143,7 +143,10 @@ export function resolveFleetQuery(raw: string, deps: FleetSearchDeps): FleetSear
   if (raw.length > FLEET_QUERY_MAX * 4) {
     return { kind: "none", query: echoFleetQuery(raw), reason: "too_long" };
   }
-  const q = raw.replace(/\s+/g, " ").trim();
+  // Fullwidth forms (ＵＡ１２３, Ｎ３７５３６) from CJK keyboards read as their
+  // ASCII spelling. NFKC can turn ＜ or ／ into < or / too; that is safe here,
+  // since nothing typed reaches a path and React escapes the echo.
+  const q = raw.normalize("NFKC").replace(/\s+/g, " ").trim();
   if (!q) return { kind: "none", query: "", reason: "empty" };
   if (q.length > FLEET_QUERY_MAX)
     return { kind: "none", query: echoFleetQuery(q), reason: "too_long" };

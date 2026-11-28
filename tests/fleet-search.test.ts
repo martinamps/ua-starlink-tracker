@@ -31,6 +31,11 @@ const deps = (over: Partial<FleetSearchDeps> = {}): FleetSearchDeps => ({
   listedTailHref: (t) => `/fleet/${t}`,
   ...over,
 });
+/** ASCII as a CJK keyboard's fullwidth forms ("UA 123" → "ＵＡ　１２３"). */
+const fullwidth = (s: string) =>
+  s.replace(/[!-~ ]/g, (c) =>
+    c === " " ? "\u3000" : String.fromCharCode(c.charCodeAt(0) + 0xfee0)
+  );
 const go = (q: string, d = deps()) => {
   const r = resolveFleetQuery(q, d);
   return r.kind === "go" ? r.href : r;
@@ -120,6 +125,28 @@ describe("resolveFleetQuery: flights", () => {
   });
 });
 
+describe("resolveFleetQuery: fullwidth input", () => {
+  test("a tail, type or flight typed fullwidth lands like its ASCII spelling", () => {
+    for (const q of ["N130SY", "130-sy", "a7bea", "UA123", "ua 0123", "123", "E175", "737 800"]) {
+      expect(go(fullwidth(q)), q).toEqual(go(q));
+    }
+    expect(go("Ｎ１３０ＳＹ")).toBe("https://unitedstarlinktracker.com/fleet/N130SY");
+    expect(go("ＵＡ１２３")).toBe("/check-flight/UA123");
+    expect(go("ｕａ　１２３")).toBe("/check-flight/UA123");
+  });
+
+  test("a fullwidth start of a tail lists the same tails", () => {
+    expect(resolveFleetQuery("Ｎ３７２", deps())).toEqual(resolveFleetQuery("N372", deps()));
+  });
+
+  test("a form that grows under NFKC is still bounded", () => {
+    // U+FDFA is one character that NFKC spells as eighteen.
+    const r = resolveFleetQuery("\ufdfa".repeat(FLEET_QUERY_MAX), deps());
+    expect(r).toMatchObject({ kind: "none", reason: "too_long" });
+    expect(r.kind === "none" && r.query.length).toBeLessThanOrEqual(25);
+  });
+});
+
 describe("resolveFleetQuery: no match and hostile input", () => {
   test("nothing, blank and too long each say so", () => {
     expect(resolveFleetQuery("zzzz", deps())).toMatchObject({ kind: "none", reason: "no_match" });
@@ -142,6 +169,15 @@ describe("resolveFleetQuery: no match and hostile input", () => {
       "../../etc/passwd",
       "UA123/../../x",
       "\u0000N130SY",
+      // Fullwidth spellings that NFKC turns into the attacks above.
+      "／／evil.example",
+      "ｈｔｔｐｓ：／／evil.example",
+      "／＼evil.example",
+      "ｊａｖａｓｃｒｉｐｔ：alert(1)",
+      "＜script＞alert(1)＜／script＞",
+      "Ｎ１３０ＳＹ／．．／．．／x",
+      "ＵＡ１２３％２Ｆ％２Ｆevil",
+      "N130SY\u2028Location: x",
     ];
     for (const q of hostile) {
       const r = resolveFleetQuery(q, deps());
@@ -230,6 +266,10 @@ describe("/fleet?q= on the live router", () => {
       "https://evil.example",
       "//evil.example",
       "x".repeat(5000),
+      "＜script＞alert(1)＜／script＞",
+      "＂＞＜img src=x onerror=alert(1)＞",
+      "／／evil.example",
+      "ｈｔｔｐｓ：／／evil.example",
     ]) {
       const res = await get(q);
       const loc = res.headers.get("location");
@@ -239,6 +279,12 @@ describe("/fleet?q= on the live router", () => {
       expect(html).not.toContain("<img src=x");
       expect(html).not.toContain("x".repeat(FLEET_QUERY_MAX + 1));
     }
+  });
+
+  test("a registry tail typed fullwidth lands on its page", async () => {
+    const res = await get(fullwidth(registryTail));
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe(`https://${UA}/fleet/${registryTail}`);
   });
 
   test("the search adds no route tag", () => {
