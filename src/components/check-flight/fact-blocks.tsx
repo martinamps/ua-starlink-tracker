@@ -43,8 +43,8 @@ export function FlightFactBlocks({
           <ul className="divide-y divide-subtle text-sm">
             {flight.upcoming.map((u) => (
               <React.Fragment key={`${u.tail_number}-${u.departure_time}`}>
-                <li className="flex items-start justify-between gap-3 py-2 first:pt-0 last:pb-0">
-                  <div className="min-w-0">
+                <li className="flex flex-wrap items-start justify-between gap-x-3 py-2 first:pt-0 last:pb-0">
+                  <div className="min-w-0 flex-1 basis-40">
                     <div className="text-primary">
                       {u.departure_airport} → {u.arrival_airport}
                       <span className="text-secondary">
@@ -161,8 +161,8 @@ export function FlightFactBlocks({
               const places = routePlaceNames(r.departure_airport, r.arrival_airport);
               return (
                 <React.Fragment key={`${r.departure_airport}-${r.arrival_airport}`}>
-                  <li className="flex items-start justify-between gap-3 py-2 first:pt-0 last:pb-0">
-                    <div className="min-w-0">
+                  <li className="flex flex-wrap items-start justify-between gap-x-3 py-2 first:pt-0 last:pb-0">
+                    <div className="min-w-0 flex-1 basis-40">
                       <div className="text-primary">
                         {r.departure_airport} → {r.arrival_airport}
                         {r.dur_sec ? (

@@ -200,9 +200,11 @@ export function Faq({
         <Panel className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
           {all.map((item) => (
             <Fragment key={item.q}>
-              <div>
+              <div className="min-w-0">
                 <h3 className="font-display text-base text-primary">{item.q}</h3>{" "}
-                <div className="mt-1 text-sm leading-relaxed text-secondary">{item.a}</div>
+                <div className="mt-1 text-sm leading-relaxed text-secondary break-words">
+                  {item.a}
+                </div>
               </div>{" "}
             </Fragment>
           ))}

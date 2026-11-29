@@ -163,12 +163,20 @@ export function PhaseTable({
   );
 }
 
-export function StatusPill({ cfg }: { cfg: AirlineConfig }) {
-  return <Pill tone={ROLLOUT_TONE[cfg.rollout.status]}>{cfg.rollout.statusLabel}</Pill>;
+export function StatusPill({ cfg, wrap }: { cfg: AirlineConfig; wrap?: boolean }) {
+  return (
+    <Pill tone={ROLLOUT_TONE[cfg.rollout.status]} wrap={wrap}>
+      {cfg.rollout.statusLabel}
+    </Pill>
+  );
 }
 
 function FactsStatusPill({ entry }: { entry: AirlineFactsEntry }) {
-  return <Pill tone={FACTS_TONE[entry.status]}>{entry.statusLabel}</Pill>;
+  return (
+    <Pill tone={FACTS_TONE[entry.status]} wrap>
+      {entry.statusLabel}
+    </Pill>
+  );
 }
 
 /** One dated, sourced claim — the "as of" stamp is the product. */
@@ -295,7 +303,11 @@ function TrackerCta({ overview }: { overview: AirlineOverview }) {
   const label = trackerHost
     ? `${cfg.shortName} Starlink Tracker →`
     : `${cfg.shortName} flights on the homepage →`;
-  return <ButtonLink href={href}>{label}</ButtonLink>;
+  return (
+    <ButtonLink href={href} wrap>
+      {label}
+    </ButtonLink>
+  );
 }
 
 // Programmes first, in how far along they are; negatives get their own table
@@ -622,18 +634,20 @@ export function AirlineDetailPage({
               {flightCheck.text}
             </p>
             <div className="mt-3">
-              <ButtonLink href={flightCheck.href}>{flightCheck.label}</ButtonLink>
+              <ButtonLink href={flightCheck.href} wrap>
+                {flightCheck.label}
+              </ButtonLink>
             </div>
           </>
         )}
       </PageHeader>
       <section className={SECTION}>
         <Panel>
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <Eyebrow as="span" className="">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <Eyebrow as="span" className="min-w-0 flex-1 basis-24">
               Rollout status
             </Eyebrow>
-            <StatusPill cfg={cfg} />
+            <StatusPill cfg={cfg} wrap />
           </div>
           {facts && (
             <p className="text-sm text-secondary leading-relaxed mb-3">{cfg.rollout.phaseNote}</p>
@@ -766,8 +780,8 @@ export function AirlineFactsPage({
       {entry.status === "not_starlink" && entry.insteadOf && (
         <section className={SECTION}>
           <Panel>
-            <div className="flex items-center justify-between gap-2 mb-2">
-              <Eyebrow as="span" className="">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <Eyebrow as="span" className="min-w-0 flex-1 basis-24">
                 What they run instead
               </Eyebrow>
               <FactsStatusPill entry={entry} />

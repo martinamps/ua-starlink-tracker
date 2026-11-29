@@ -249,7 +249,7 @@ export function TypeShareList({
     .map((f) => ({ label: familyLabel(f.family, typeLinks), link: typeLinks.get(f.family) }));
   return (
     <div id="home-type-shares" className="mt-6 border-t border-subtle pt-4">
-      <div className="flex items-baseline justify-between gap-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3">
         <Eyebrow as="h2" className="mb-1">
           By aircraft type
         </Eyebrow>{" "}

@@ -344,8 +344,11 @@
   }
   .fam-title {
     display: flex;
+    /* The count drops under the name when both no longer fit beside
+       "Details": at a large text size it ran under the link. */
+    flex-wrap: wrap;
     align-items: baseline;
-    gap: 0.75rem;
+    column-gap: 0.75rem;
   }
 }
 /* Route board odds history (components/odds-history.ts): a card per row, so

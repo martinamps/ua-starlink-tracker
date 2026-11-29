@@ -371,15 +371,20 @@ export function buttonClass(variant: ButtonVariant = "primary", size: ButtonSize
 export function ButtonLink({
   variant = "primary",
   size = "md",
+  wrap = false,
   className = "",
   children,
   ...rest
 }: React.AnchorHTMLAttributes<HTMLAnchorElement> & {
   variant?: ButtonVariant;
   size?: ButtonSize;
+  /** A long label may run to a second line instead of past the screen's edge. */
+  wrap?: boolean;
 }) {
+  const base = buttonClass(variant, size);
+  const cls = wrap ? base.replace("whitespace-nowrap", "max-w-full text-center") : base;
   return (
-    <a className={`${buttonClass(variant, size)} ${className}`} {...rest}>
+    <a className={`${cls} ${className}`} {...rest}>
       {children}
     </a>
   );
