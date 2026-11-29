@@ -1175,7 +1175,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     // The six is TradeArabia's report, not a page of Gulf Air's own: its press
     // page turns automated clients away. So the count is worded as a report
     // everywhere it shows, and carries no officialFleetCount.
-    headline: "Does Gulf Air Have Starlink? Rolling Out — Six Aircraft Reported in September",
+    headline: "Does Gulf Air Have Starlink? Rolling Out — Six Aircraft Reported in September 2026",
     summary:
       "Six Starlink aircraft as of September 3, 2026, as reported by TradeArabia; the first entered service on May 12, 2026, free in all cabins. Gulf Air plans Starlink across its entire fleet of roughly 45 Airbus A320-family and Boeing 787 aircraft, with no completion date given.",
     facts: [
@@ -1197,10 +1197,9 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
-        // The dateline a reader sees is "Thu, 03 Sep 2026". The page's only
-        // machine-readable date is its template's <time datetime="2018-03-09">,
-        // so verify-citations reports this asOf as years off; the visible
-        // dateline is the one held.
+        // Dated by the dateline a reader sees, "Thu, 03 Sep 2026". The <time>
+        // element around it carries a template's datetime="2018-03-09", which
+        // verify-citations sets aside in favour of the element's own text.
         fact: "TradeArabia reported on September 3, 2026 that Gulf Air has six Starlink-equipped aircraft after fitting five more Airbus A320neo family aircraft, with 75% of its A320neo fleet now fitted. Gulf Air said it will continue the phased installation of Starlink across its fleet in the coming months.",
         asOf: "2026-09-03",
         source: {
@@ -1292,7 +1291,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     ],
   },
 
-  // ── Announced, not flying yet ──────────────────────────────────────────────
+  // ── Announced, no aircraft reported ────────────────────────────────────────────
   {
     slug: "flydubai",
     name: "flydubai",
@@ -1528,7 +1527,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     headline: "Does Air Canada Have Starlink? Only on Charter Jets and Some Regional Q400s",
     title: "Does Air Canada Have Starlink? Only Charter Jets, Some Q400s",
     summary:
-      "Not on the mainline fleet. Air Canada's four Jetz charter A320s have had Starlink since summer 2025. For Jazz-operated Dash 8-400s at Billy Bishop, nine of them at first, Air Canada said on September 17, 2025 that free Wi-Fi sponsored by Bell would begin that October; we hold no later statement from the airline that it began.",
+      "Not on the mainline fleet. Air Canada's four Jetz charter A320s have had Starlink since summer 2025. For Jazz-operated Dash 8-400s at Billy Bishop, Air Canada said on September 17, 2025 that free Wi-Fi sponsored by Bell would begin that October on select aircraft at first; PaxEx.Aero reported the plan as nine aircraft initially. We hold no later statement from the airline that it began.",
     facts: [
       {
         fact: "Air Canada's Jetz fleet, four A320s configured for charter operations, had Starlink inflight internet installed over the summer of 2025, with limited commercial availability.",

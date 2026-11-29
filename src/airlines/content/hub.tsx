@@ -245,8 +245,8 @@ export const content: AirlineContent = {
       a: () => (
         <p>
           {FLYING_COUNT} airlines fly Starlink or are installing it. Finished:{" "}
-          {list(namesWith("complete"))}. Installing: {list(namesWith("installing"))}. Announced but
-          not flying yet: {list(namesWith("announced"))}. The{" "}
+          {list(namesWith("complete"))}. Installing: {list(namesWith("installing"))}. Announced, and
+          we hold no report of an aircraft flying with it: {list(namesWith("announced"))}. The{" "}
           <a href="/airlines" className={LINK}>
             full list
           </a>{" "}

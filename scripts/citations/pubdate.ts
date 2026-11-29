@@ -32,13 +32,15 @@ export interface FoundDate {
 export function extractPublishedDates(html: string): FoundDate[] {
   const found: FoundDate[] = [
     ...fromJsonLd(html),
+    // Either attribute name: Open Graph says `property`, and some newsrooms
+    // (flydubai's) publish the same key under `name`.
     ...fromMeta(
       html,
-      /<meta[^>]+property=["']article:published_time["'][^>]+content=["']([^"']+)/gi
+      /<meta[^>]+(?:property|name)=["']article:published_time["'][^>]+content=["']([^"']+)/gi
     ),
     ...fromMeta(
       html,
-      /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']article:(?:published|modified)_time["']/gi
+      /<meta[^>]+content=["']([^"']+)["'][^>]+(?:property|name)=["']article:(?:published|modified)_time["']/gi
     ),
     ...fromMeta(
       html,
@@ -50,7 +52,7 @@ export function extractPublishedDates(html: string): FoundDate[] {
     ),
     // Bounded: a listing page can carry dozens of teaser <time> elements, and
     // "some date on the page matches" stops being evidence past a handful.
-    ...fromMeta(html, /<time[^>]+datetime=["']([^"']+)/gi).slice(0, 8),
+    ...fromTimeElements(html).slice(0, 8),
   ];
   const seen = new Set<string>();
   return found.filter((d) => !seen.has(d.iso) && seen.add(d.iso));
@@ -64,6 +66,70 @@ function fromMeta(html: string, re: RegExp): FoundDate[] {
   }
   return out;
 }
+
+const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+
+/**
+ * A `<time>` element says its date twice: in `datetime` and in the text a
+ * reader sees. They can disagree. TradeArabia's article template carries a
+ * fixed `datetime="2018-03-09"` around the visible "Thu, 03 Sep 2026", which
+ * scored a correctly dated fact as 3,100 days off. Where the element's whole
+ * text is a date and names a different day, the text is the page's claim and
+ * the attribute is dropped. This still parses no prose: only the label of the
+ * date element itself, and only when it is nothing but a date.
+ */
+function fromTimeElements(html: string): FoundDate[] {
+  const out: FoundDate[] = [];
+  for (const m of html.matchAll(
+    /<time\b[^>]*?\bdatetime=["']([^"']+)["'][^>]*>([^<]{0,240})<\/time>|<time\b[^>]*?\bdatetime=["']([^"']+)/gi
+  )) {
+    const attr = toIso(m[1] ?? m[3]);
+    const shown = visibleDate(m[2]);
+    if (shown && shown !== attr) out.push({ iso: shown, via: "time element text" });
+    else if (attr) out.push({ iso: attr, via: "time datetime" });
+  }
+  return out;
+}
+
+/** "Thu, 03 Sep 2026", "3 September 2026" or "September 3, 2026", and nothing
+ * else in the string. Built field by field instead of through Date.parse,
+ * which reads a zoneless date in local time and can land on the day before. */
+function visibleDate(text: string | undefined): string | null {
+  const t = text
+    ?.replace(/\s+/g, " ")
+    .trim()
+    .replace(/^(?:mon|tue|wed|thu|fri|sat|sun)[a-z]{0,6},? (?=\S)/i, "");
+  if (!t) return null;
+  const dmy = t.match(/^(\d{1,2}) ([A-Za-z]{3,9})\.?,? (\d{4})$/);
+  const mdy = t.match(/^([A-Za-z]{3,9})\.? (\d{1,2}),? (\d{4})$/);
+  const [day, monthName, year] = dmy
+    ? [dmy[1], dmy[2], dmy[3]]
+    : mdy
+      ? [mdy[2], mdy[1], mdy[3]]
+      : [];
+  if (!day || !monthName || !year) return null;
+  const name = monthName.toLowerCase();
+  const month = MONTHS.findIndex(
+    (mon) => name === mon || (name.length > 3 && MONTH_NAMES[mon] === name)
+  );
+  if (month < 0 || Number(day) < 1 || Number(day) > 31) return null;
+  return toIso(`${year}-${String(month + 1).padStart(2, "0")}-${day.padStart(2, "0")}`);
+}
+
+const MONTH_NAMES: Record<string, string> = {
+  jan: "january",
+  feb: "february",
+  mar: "march",
+  apr: "april",
+  may: "may",
+  jun: "june",
+  jul: "july",
+  aug: "august",
+  sep: "september",
+  oct: "october",
+  nov: "november",
+  dec: "december",
+};
 
 /** JSON-LD carries the date a publisher actually stands behind, and every
  * mis-dated citation in the review had one. Blocks are scanned individually so
