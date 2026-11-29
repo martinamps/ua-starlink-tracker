@@ -42,7 +42,7 @@ import { startStarlinkVerifier } from "./src/scripts/starlink-verifier";
 import { syncShipNumbers } from "./src/scripts/sync-ship-numbers";
 import { createApp } from "./src/server/app";
 import { countNotice } from "./src/server/flight-notice";
-import { DRAIN_MS, STOP_GRACE_MS, createLifecycle, drainAndStop } from "./src/server/lifecycle";
+import { createLifecycle, createShutdown } from "./src/server/lifecycle";
 import { passengerVerifyEnabled } from "./src/server/passenger-detect";
 import {
   DEDUPE_KEY_SWEEP_INTERVAL_SEC,
@@ -51,7 +51,6 @@ import {
 import { type JobHandle, type JobRunContext, startJob } from "./src/utils/job-runner";
 import { info, error as logError } from "./src/utils/logger";
 import { BUILD_COMMIT, PROCESS_STARTED } from "./src/utils/running-build";
-import { sleep } from "./src/utils/sleep";
 
 process.on("unhandledRejection", (reason) => {
   const err = reason instanceof Error ? reason : new Error(String(reason));
@@ -315,28 +314,17 @@ if (JOBS_ENABLED) {
 // is a child Chromium; close it so a deploy doesn't leave it orphaned, but
 // never let a hung close hold the exit. SIGINT (a local Ctrl-C) skips the
 // drain, and a second signal exits at once.
-let stopping = false;
-const shutdown = async (signal: string) => {
-  if (stopping) process.exit(0);
-  stopping = true;
-  const drainMs = signal === "SIGTERM" ? DRAIN_MS : 0;
-  info(
-    `${signal} received — stopping ${jobs.length} background jobs, draining ${drainMs} ms, then exiting`
-  );
-  await drainAndStop({
-    lifecycle,
-    server,
-    release: async () => {
-      for (const job of jobs) job.stop();
-      await Promise.race([closeFR24Transport().catch(() => {}), sleep(2000)]);
-    },
-    drainMs,
-    graceMs: STOP_GRACE_MS,
-    sleep,
-  });
-  info(`${signal}: server stopped, exiting`);
-  process.exit(0);
-};
+const shutdown = createShutdown({
+  lifecycle,
+  server,
+  stopJobs: () => {
+    for (const job of jobs) job.stop();
+    return jobs.length;
+  },
+  closeTransport: closeFR24Transport,
+  log: info,
+  exit: (code) => process.exit(code),
+});
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
 

@@ -37,7 +37,8 @@ export function createLifecycle(): Lifecycle {
   let draining = false;
   return {
     health(req) {
-      if (new URL(req.url).pathname !== HEALTH_PATH) return null;
+      // A request with no Host line has a relative URL; the app answers it 400.
+      if (!URL.canParse(req.url) || new URL(req.url).pathname !== HEALTH_PATH) return null;
       const headers = { "Content-Type": "text/plain", "Cache-Control": "no-store" };
       if (req.method !== "GET" && req.method !== "HEAD") {
         return new Response("method not allowed", { status: 405, headers });
@@ -84,4 +85,54 @@ export async function drainAndStop(d: ShutdownDeps): Promise<void> {
   // Not awaited: on Bun 1.3.13 a forced stop neither cuts a handler that never
   // settles nor resolves, so the caller's exit is what ends such a request.
   if (!finished) Promise.resolve(d.server.stop(true)).catch(() => {});
+}
+
+/** The FR24 browser's close gets this long; a hung close never holds the exit. */
+export const TRANSPORT_CLOSE_MS = 2000;
+
+export interface ShutdownWiring {
+  lifecycle: Lifecycle;
+  server: StoppableServer;
+  /** Clears every job timer; returns how many jobs there were. */
+  stopJobs: () => number;
+  closeTransport: () => Promise<unknown>;
+  log: (message: string) => void;
+  exit: (code: number) => void;
+  sleep?: (ms: number) => Promise<void>;
+  drainMs?: number;
+  graceMs?: number;
+  transportCloseMs?: number;
+}
+
+/** The process's signal handler. SIGTERM (a deploy) drains; SIGINT (a local
+ * Ctrl-C) skips the drain; a second signal of either kind exits at once. */
+export function createShutdown(w: ShutdownWiring): (signal: string) => Promise<void> {
+  const nap = w.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  let stopping = false;
+  return async (signal) => {
+    if (stopping) {
+      w.exit(0);
+      return;
+    }
+    stopping = true;
+    const drainMs = signal === "SIGTERM" ? (w.drainMs ?? DRAIN_MS) : 0;
+    w.log(`${signal} received — draining ${drainMs} ms, then exiting`);
+    await drainAndStop({
+      lifecycle: w.lifecycle,
+      server: w.server,
+      release: async () => {
+        const n = w.stopJobs();
+        w.log(`${signal}: stopped ${n} background jobs`);
+        await Promise.race([
+          w.closeTransport().catch(() => {}),
+          nap(w.transportCloseMs ?? TRANSPORT_CLOSE_MS),
+        ]);
+      },
+      drainMs,
+      graceMs: w.graceMs ?? STOP_GRACE_MS,
+      sleep: nap,
+    });
+    w.log(`${signal}: server stopped, exiting`);
+    w.exit(0);
+  };
 }

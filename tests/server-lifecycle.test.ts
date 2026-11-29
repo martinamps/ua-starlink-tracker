@@ -6,6 +6,7 @@ import {
   HEALTH_PATH,
   STOP_GRACE_MS,
   createLifecycle,
+  createShutdown,
   drainAndStop,
 } from "../src/server/lifecycle";
 import { sleep } from "../src/utils/sleep";
@@ -134,9 +135,15 @@ describe("Dockerfile health check stays in step with the drain", () => {
     expect(DRAIN_MS + STOP_GRACE_MS).toBeLessThanOrEqual(9000);
   });
 
-  test("a new container is checked often while it starts", () => {
-    expect(opt("start-interval")).toBeLessThanOrEqual(1000);
+  // Docker Engine before 25 fails the build on --start-interval, and a failed
+  // build stops every later deploy; the host's engine version is unknown.
+  test("only flags every Docker engine accepts, and a start period that covers boot", () => {
+    expect(hc).not.toContain("--start-interval");
+    for (const flag of hc.match(/--[a-z-]+/g) ?? []) {
+      expect(["--interval", "--timeout", "--retries", "--start-period"]).toContain(flag);
+    }
     expect(opt("start-period")).toBeGreaterThanOrEqual(30_000);
+    expect(opt("interval")).toBeLessThanOrEqual(2000);
   });
 });
 
@@ -147,11 +154,121 @@ describe("server.ts answers health before the app and drains on SIGTERM", () => 
       /fetch: \(req, srv\) => lifecycle\.health\(req\) \?\? app\.dispatch\(req, srv\)/
     );
   });
-  test("SIGTERM goes through drainAndStop before exit", () => {
-    expect(src).toMatch(/process\.on\("SIGTERM"/);
-    const drain = src.indexOf("await drainAndStop(");
-    const exit = src.indexOf("process.exit(0);\n};");
-    expect(drain).toBeGreaterThan(-1);
-    expect(exit).toBeGreaterThan(drain);
+  test("both signals go to the shared shutdown handler", () => {
+    expect(src).toContain("const shutdown = createShutdown({");
+    expect(src).toContain('process.on("SIGTERM", () => shutdown("SIGTERM"));');
+    expect(src).toContain('process.on("SIGINT", () => shutdown("SIGINT"));');
+    expect(src).toContain("closeTransport: closeFR24Transport,");
+  });
+});
+
+describe("a request with no Host line", () => {
+  // HTTP/1.0 allows it; the request's URL is then relative. The app answers 400.
+  test("passes the health path by, so the app can answer it", async () => {
+    const lc = createLifecycle();
+    const server = Bun.serve({
+      port: 0,
+      fetch: (req) => lc.health(req) ?? new Response("app", { status: 400 }),
+    });
+    try {
+      for (const path of [HEALTH_PATH, "/"]) {
+        const reply = await new Promise<string>((resolve, reject) => {
+          let got = "";
+          Bun.connect({
+            hostname: "127.0.0.1",
+            port: server.port as number,
+            socket: {
+              open: (s) => s.write(`GET ${path} HTTP/1.0\r\n\r\n`),
+              data: (_s, d) => {
+                got += d.toString();
+              },
+              close: () => resolve(got),
+              error: (_s, e) => reject(e),
+            },
+          }).catch(reject);
+        });
+        expect(reply.split("\r\n")[0]).toMatch(/^HTTP\/1\.[01] 400/);
+      }
+    } finally {
+      server.stop(true);
+    }
+  });
+});
+
+describe("createShutdown", () => {
+  function wiring(over: Partial<Parameters<typeof createShutdown>[0]> = {}) {
+    const calls: string[] = [];
+    const naps: number[] = [];
+    const w = {
+      lifecycle: createLifecycle(),
+      server: {
+        stop: (force?: boolean) => {
+          calls.push(force ? "stop(force)" : "stop");
+        },
+      },
+      stopJobs: () => {
+        calls.push("jobs");
+        return 3;
+      },
+      closeTransport: async () => {
+        calls.push("transport");
+      },
+      log: () => {},
+      exit: (code: number) => {
+        calls.push(`exit ${code}`);
+      },
+      sleep: async (ms: number) => {
+        naps.push(ms);
+      },
+      ...over,
+    };
+    return { w, calls, naps, shutdown: createShutdown(w) };
+  }
+
+  test("SIGTERM drains for DRAIN_MS, then stops and exits", async () => {
+    const { w, calls, naps, shutdown } = wiring();
+    await shutdown("SIGTERM");
+    expect(w.lifecycle.draining).toBe(true);
+    expect(naps).toContain(DRAIN_MS);
+    expect(calls).toEqual(["jobs", "transport", "stop", "exit 0"]);
+  });
+
+  test("SIGINT skips the drain", async () => {
+    const { naps, calls, shutdown } = wiring();
+    await shutdown("SIGINT");
+    expect(naps).not.toContain(DRAIN_MS);
+    expect(Math.max(...naps.filter((ms) => ms !== STOP_GRACE_MS))).toBeLessThanOrEqual(2000);
+    expect(calls.at(-1)).toBe("exit 0");
+  });
+
+  test("a second signal during the drain exits at once", async () => {
+    let wake = () => {};
+    const { calls, shutdown } = wiring({
+      sleep: (ms: number) =>
+        ms === DRAIN_MS
+          ? new Promise<void>((r) => {
+              wake = r;
+            })
+          : Promise.resolve(),
+    });
+    const first = shutdown("SIGTERM");
+    await Promise.resolve();
+    await shutdown("SIGTERM");
+    expect(calls).toContain("exit 0");
+    expect(calls).not.toContain("stop");
+    wake();
+    await first;
+  });
+
+  test("a FR24 close that never settles does not hold the drain past its bound", async () => {
+    const { calls, shutdown } = wiring({
+      closeTransport: () => new Promise(() => {}),
+      sleep: (ms: number) => new Promise<void>((r) => setTimeout(r, Math.min(ms, 50))),
+      transportCloseMs: 2000,
+    });
+    const t0 = performance.now();
+    await shutdown("SIGINT");
+    expect(performance.now() - t0).toBeLessThan(1000);
+    expect(calls.at(-1)).toBe("exit 0");
   });
 });

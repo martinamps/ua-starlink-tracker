@@ -71,7 +71,9 @@ ENTRYPOINT ["/usr/bin/tini", "--"]
 # The proxy routes only to a healthy container, so a new one gets no request
 # before it listens, and an old one that has received SIGTERM fails this check
 # and is taken out of the proxy while it still serves (src/server/lifecycle.ts).
+# No --start-interval: Docker Engine before 25 fails the build on it. At 2 s
+# a new container is healthy about 2-4 s after it starts (Bun listens in ~2 s).
 # tests/server-lifecycle.test.ts keeps these numbers in step with the drain.
-HEALTHCHECK --interval=2s --timeout=2s --retries=2 --start-period=60s --start-interval=500ms \
+HEALTHCHECK --interval=2s --timeout=2s --retries=2 --start-period=60s \
   CMD curl -fsS -o /dev/null http://127.0.0.1:3000/healthz || exit 1
 CMD ["bun", "--smol", "server.ts"]
