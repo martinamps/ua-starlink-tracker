@@ -18,32 +18,47 @@
  * fails, or answers with anything but the summary, starts nothing. The text
  * last acted on is kept in meta, so a restart neither misses a change nor
  * starts a read for one it already acted on.
+ *
+ * The watch starts at most one full read per SHEET_WATCH_MIN_READ_GAP_MS. A
+ * cell that changed on every look (a NOW() stamp, say) would otherwise start
+ * 144 full reads a day. A change seen inside the gap is left unrecorded, so the
+ * first look after the gap acts on it; the hourly read may take it first.
  */
 
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { getMeta, setMeta } from "../database/database";
-import { type JobClock, type JobHandle, startJob } from "../utils/job-runner";
+import { type JobClock, type JobHandle, type JobRunContext, startJob } from "../utils/job-runner";
 import { info, warn } from "../utils/logger";
 import { FLEET_SHEETS, SHEET_SUMMARY_GID, fetchSheetCsv } from "../utils/utils";
 
 export const SHEET_WATCH_INTERVAL_MS = 10 * 60 * 1000;
+export const SHEET_WATCH_MIN_READ_GAP_MS = 30 * 60 * 1000;
 
 const SUMMARY_META = "sheetSummaryHash";
+const READ_AT_META = "sheetWatchReadAt";
 /** A line every summary carries; a sign-in page or an error body does not. */
 const SUMMARY_MARK = "Total Fleet Cumulative";
 
 const MAINLINE_DOC = FLEET_SHEETS.find((s) => s.fleet === "mainline")?.docId as string;
 
-export type SheetWatchOutcome = "first_look" | "unchanged" | "changed" | "unreadable" | "busy";
+export type SheetWatchOutcome =
+  | "first_look"
+  | "unchanged"
+  | "changed"
+  | "unreadable"
+  | "busy"
+  | "held";
 
 export interface SheetWatchDeps {
   /** The summary tab's CSV text. */
   fetchSummary?: () => Promise<string>;
-  /** The full sheet read, as the hourly job runs it. */
-  scrape: () => Promise<unknown>;
+  /** The full sheet read, as the hourly job runs it; ctx lets an abandoned
+   * read drop its results instead of writing over its successor's. */
+  scrape: (ctx?: JobRunContext) => Promise<unknown>;
   /** True while a full read is already running (hourly or ours). */
   scrapeRunning?: () => boolean;
+  now?: () => number;
 }
 
 function summaryPrint(csv: string): string | null {
@@ -56,7 +71,11 @@ function summaryPrint(csv: string): string | null {
 }
 
 /** One look: read the summary, and run the full read when it moved. */
-export async function lookAtSheet(db: Database, deps: SheetWatchDeps): Promise<SheetWatchOutcome> {
+export async function lookAtSheet(
+  db: Database,
+  deps: SheetWatchDeps,
+  ctx?: JobRunContext
+): Promise<SheetWatchOutcome> {
   const fetchSummary = deps.fetchSummary ?? (() => fetchSheetCsv(MAINLINE_DOC, SHEET_SUMMARY_GID));
   let print: string | null = null;
   try {
@@ -72,10 +91,19 @@ export async function lookAtSheet(db: Database, deps: SheetWatchDeps): Promise<S
   const last = getMeta(db, SUMMARY_META, "UA");
   if (last === print) return "unchanged";
   if (deps.scrapeRunning?.()) return "busy";
+  if (last === null) {
+    setMeta(db, SUMMARY_META, print, "UA");
+    return "first_look";
+  }
+  const now = (deps.now ?? Date.now)();
+  const lastRead = Number(getMeta(db, READ_AT_META, "UA"));
+  if (lastRead > 0 && lastRead <= now && now - lastRead < SHEET_WATCH_MIN_READ_GAP_MS) {
+    return "held";
+  }
   setMeta(db, SUMMARY_META, print, "UA");
-  if (last === null) return "first_look";
+  setMeta(db, READ_AT_META, String(now), "UA");
   info("Sheet watch: the summary tab moved, reading the sheet now");
-  await deps.scrape();
+  await deps.scrape(ctx);
   return "changed";
 }
 
@@ -88,6 +116,6 @@ export function startSheetWatch(
     intervalMs: SHEET_WATCH_INTERVAL_MS,
     initialDelayMs: SHEET_WATCH_INTERVAL_MS,
     clock: deps.clock,
-    run: () => lookAtSheet(db, deps),
+    run: (ctx) => lookAtSheet(db, { now: deps.clock?.now, ...deps }, ctx),
   });
 }

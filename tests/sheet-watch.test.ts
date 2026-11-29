@@ -5,8 +5,13 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { SHEET_WATCH_INTERVAL_MS, lookAtSheet, startSheetWatch } from "../src/scripts/sheet-watch";
-import type { JobClock } from "../src/utils/job-runner";
+import {
+  SHEET_WATCH_INTERVAL_MS,
+  SHEET_WATCH_MIN_READ_GAP_MS,
+  lookAtSheet,
+  startSheetWatch,
+} from "../src/scripts/sheet-watch";
+import type { JobClock, JobRunContext } from "../src/utils/job-runner";
 import { makeFreshDb } from "./helpers";
 
 // The tab as read on 29 Nov 2026, trimmed to three types.
@@ -27,15 +32,19 @@ function harness(first = summary(15, 69)) {
   let fail: Error | null = null;
   let running = false;
   let reads = 0;
+  let now = Date.UTC(2026, 10, 29, 12);
+  const ctxs: Array<{ ctx?: JobRunContext; current?: boolean }> = [];
   const deps = {
     fetchSummary: async () => {
       if (fail) throw fail;
       return text;
     },
-    scrape: async () => {
+    scrape: async (ctx?: JobRunContext) => {
       reads++;
+      ctxs.push({ ctx, current: ctx?.isCurrent() });
     },
     scrapeRunning: () => running,
+    now: () => now,
   };
   return {
     db,
@@ -51,6 +60,10 @@ function harness(first = summary(15, 69)) {
       running = r;
     },
     reads: () => reads,
+    ctxs,
+    advance: (ms: number) => {
+      now += ms;
+    },
   };
 }
 
@@ -126,6 +139,35 @@ describe("lookAtSheet", () => {
     expect(h.reads()).toBe(1);
   });
 
+  // A cell that changes on every look (a NOW() stamp, say): one day of looks
+  // used to start 144 full reads.
+  test("a cell that changes every look starts at most one read per gap", async () => {
+    const h = harness();
+    const looksPerDay = (24 * 3600 * 1000) / SHEET_WATCH_INTERVAL_MS;
+    for (let k = 0; k <= looksPerDay; k++) {
+      h.set(`${summary(15, 69)}\r\n,stamp ${k}`);
+      await h.look();
+      h.advance(SHEET_WATCH_INTERVAL_MS);
+    }
+    const cap = Math.ceil((24 * 3600 * 1000) / SHEET_WATCH_MIN_READ_GAP_MS);
+    expect(h.reads()).toBeGreaterThan(0);
+    expect(h.reads()).toBeLessThanOrEqual(cap);
+  });
+
+  test("a change inside the gap is held, then read once the gap has passed", async () => {
+    const h = harness();
+    await h.look();
+    h.set(summary(16, 69));
+    expect(await h.look()).toBe("changed");
+    h.advance(SHEET_WATCH_INTERVAL_MS);
+    h.set(summary(17, 69));
+    expect(await h.look()).toBe("held");
+    expect(h.reads()).toBe(1);
+    h.advance(SHEET_WATCH_MIN_READ_GAP_MS - SHEET_WATCH_INTERVAL_MS);
+    expect(await h.look()).toBe("changed");
+    expect(h.reads()).toBe(2);
+  });
+
   test("the last print outlives a restart", async () => {
     const h = harness();
     await h.look();
@@ -138,6 +180,22 @@ describe("lookAtSheet", () => {
 });
 
 describe("startSheetWatch", () => {
+  // The hourly read drops an abandoned run's results through the job context;
+  // the watch's read must get the same context, not none.
+  test("the full read gets the watch job's context", async () => {
+    const h = harness();
+    const fc = fakeClock();
+    const job = startSheetWatch(h.db, { ...h.deps, clock: fc.clock });
+    await job.tick();
+    h.set(summary(16, 69));
+    fc.advance(SHEET_WATCH_INTERVAL_MS);
+    await job.tick();
+    job.stop();
+    expect(h.reads()).toBe(1);
+    expect(typeof h.ctxs[0]?.ctx?.isCurrent).toBe("function");
+    expect(h.ctxs[0]?.current).toBe(true);
+  });
+
   function fakeClock() {
     let now = 0;
     const intervals: Array<{ fn: () => void; ms: number }> = [];

@@ -145,7 +145,7 @@ if (JOBS_ENABLED) {
   // read as soon as it moves (src/scripts/sheet-watch.ts).
   track(
     startSheetWatch(db, {
-      scrape: () => updateStarlinkData(),
+      scrape: (ctx) => updateStarlinkData(ctx),
       scrapeRunning: sheetReadRunning,
     })
   );
