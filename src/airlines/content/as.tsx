@@ -29,6 +29,31 @@ const chartMainline = (s: ContentStats) =>
 
 const complete = (g: { starlink: number; total: number }) => g.total > 0 && g.starlink === g.total;
 
+/**
+ * How far the mainline jets are, by the larger of the tails named here and
+ * Alaska's chart: the chart names no aircraft, so it passes half long before
+ * the named count does. Over our own fleet list, which is the larger total
+ * (it keeps the 737-700s the chart leaves out), with a band around half so
+ * neither "most" is said on a margin the two totals disagree over.
+ */
+function mainlineProgress(s: ContentStats): {
+  state: "few" | "half" | "most" | "all";
+  /** Set where the chart's count, not the named tails, says "half" or "most". */
+  chart: { connected: number; asOf: string } | null;
+} {
+  const main = mainline(s);
+  if (complete(main)) return { state: "all", chart: null };
+  const gaps = s.chartGaps;
+  const charted = gaps?.mainline?.connected ?? 0;
+  const n = Math.max(main.starlink, charted);
+  const state = n * 5 < main.total * 2 ? "few" : n * 5 > main.total * 3 ? "most" : "half";
+  const chart =
+    gaps && charted > main.starlink && state !== "few"
+      ? { connected: charted, asOf: gaps.asOf }
+      : null;
+  return { state, chart };
+}
+
 const FREE_FOR_MEMBERS = `free for ${AIRLINES.AS.freeForMembersOf} members`;
 
 /** The fleets that are finished, in the words a traveller knows them by. */
@@ -94,12 +119,14 @@ export const content: AirlineContent = {
   // free, which planes. No count: the panel below gives ours beside Alaska's.
   intro: (s) => {
     const done = finishedFleets(s);
-    const main = mainline(s);
-    const rest = complete(main)
-      ? ""
-      : main.starlink * 2 < main.total
-        ? "most mainline jets don't yet"
-        : "the mainline jets are still being fitted";
+    const { state, chart } = mainlineProgress(s);
+    const byChart = chart ? ", by Alaska's own count" : "";
+    const rest = {
+      all: "",
+      few: "most mainline jets don't yet",
+      half: `about half the mainline jets do too${byChart}`,
+      most: `so do most mainline jets${byChart}`,
+    }[state];
     return (
       <>
         Alaska Airlines is replacing its paid Intelsat Wi-Fi with Starlink, {FREE_FOR_MEMBERS}.{" "}
@@ -177,16 +204,34 @@ export const content: AirlineContent = {
     },
     {
       q: "Do all Alaska flights have Starlink?",
-      a: (s) => (
-        <p>
-          No.{" "}
-          {regional(s).total > 0 && regional(s).starlink === regional(s).total
-            ? "All"
-            : `${pct(regional(s).starlink, regional(s).total)} of`}{" "}
-          regional E175s have it, but we can name only {fmt(mainline(s).starlink)} of{" "}
-          {fmt(mainline(s).total)} mainline aircraft with it, so most 737 flights don't yet.
-        </p>
-      ),
+      a: (s) => {
+        const { state, chart } = mainlineProgress(s);
+        const main = mainline(s);
+        const named = `${fmt(main.starlink)} of ${fmt(main.total)}`;
+        const howMany = state === "most" ? "most of them" : "about half of them";
+        const soCheck =
+          state === "most"
+            ? "so check your flight: some 737 flights still don't"
+            : "so check your flight: a 737 may or may not have it yet";
+        return (
+          <p>
+            No.{" "}
+            {complete(regional(s)) ? "All" : `${pct(regional(s).starlink, regional(s).total)} of`}{" "}
+            {state === "few" ? (
+              <>
+                regional E175s have it, but we can name only {fmt(main.starlink)} of{" "}
+                {fmt(main.total)} mainline aircraft with it, so most 737 flights don't yet.
+              </>
+            ) : state === "all" ? (
+              `regional E175s have it, and so do all ${fmt(main.total)} mainline aircraft on our list. Hawaiian's Boeing 717s, which fly the short interisland hops, have no Wi-Fi.`
+            ) : chart ? (
+              `regional E175s have it, and Alaska's own chart counts ${fmt(chart.connected)} mainline jets with it ${ownCountAsOf(chart)}, ${howMany}. It doesn't say which, and we can name only ${named} by tail, ${soCheck}.`
+            ) : (
+              `regional E175s have it, and we can name ${named} mainline aircraft with it, ${howMany}, ${soCheck}.`
+            )}
+          </p>
+        );
+      },
     },
     {
       q: "How do I know if my Alaska flight has Starlink?",
