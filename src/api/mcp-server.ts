@@ -112,6 +112,7 @@ import {
   type FlightVerdict,
   type LegResolution,
   type OtherLeg,
+  type ResolveDeps,
   SWAP_DEGRADED_NOTE,
   answersOtherLeg,
   carrierReader,
@@ -143,6 +144,7 @@ import {
   type FallbackSegment,
   cachedFlightAssignments,
   guardedFlightRoutes,
+  lookupFlightTailVerdict,
 } from "./flight-verdict";
 import {
   type LivePage,
@@ -798,16 +800,47 @@ function partNoText(
   unchecked: NamedLeg[],
   checked: { leg: NamedLeg; plane: string }[]
 ): string {
+  const label = legLabeller([...unchecked, ...checked.map((c) => c.leg)]);
+  const nos = checked.map((c) => `${label(c.leg)}: ${c.plane}`).join("; ");
+  return `${uncheckedLead(subject, date, tailsForLegs(unchecked, label))}, so this is not a no for the whole flight. No Starlink on ${nos} — NOT Starlink. Aircraft swaps can happen.`;
+}
+
+/** "LAX → ORD" for each of `all`; one pair held twice (two departures that day) is told apart by its time. */
+function legLabeller(all: NamedLeg[]): (l: NamedLeg) => string {
   const pair = (l: NamedLeg) => `${l.origin ?? "?"} → ${l.destination ?? "?"}`;
-  const all = [...unchecked, ...checked.map((c) => c.leg)];
-  // One leg held twice (two departures that day) is told apart by its time.
-  const label = (l: NamedLeg) =>
+  return (l) =>
     all.filter((o) => pair(o) === pair(l)).length > 1
       ? `${pair(l)} departing ${new Date(l.departure_time * 1000).toISOString()}`
       : pair(l);
-  const open = unchecked.map((l) => `tail ${l.tail_number} for ${label(l)}`).join("; ");
-  const nos = checked.map((c) => `${label(c.leg)}: ${c.plane}`).join("; ");
-  return `${uncheckedLead(subject, date, open)}, so this is not a no for the whole flight. No Starlink on ${nos} — NOT Starlink. Aircraft swaps can happen.`;
+}
+
+const tailsForLegs = (legs: NamedLeg[], label: (l: NamedLeg) => string) =>
+  legs.map((l) => `tail ${l.tail_number} for ${label(l)}`).join("; ");
+
+/**
+ * check_flight text for a flight asked with no leg named, every leg of which
+ * the live lookup put on a tail no check of ours has read. The estimate's
+ * verdict holds none of those legs, so it read "~2% (no flight history)", or
+ * the number's past share, and "No assignment published" for aircraft we know
+ * by tail and know nothing about. It opens as the same legs do when asked by
+ * name ("Not sure yet"), names each tail, and gives no percent and no table.
+ * `hasStarlink` stays null in the APIs.
+ */
+function allUncheckedText(
+  verdict: Answered,
+  date: string,
+  lookedUp: FallbackSegment[] | null
+): string | null {
+  if (verdict.kind !== "prediction" || verdict.fr24Error) return null;
+  if (verdict.leg && verdict.leg.match !== "unscoped") return null;
+  if (!lookedUp?.length || lookedUp.some((s) => s.hasStarlink !== null)) return null;
+  const legs = [...lookedUp].sort((a, b) => a.departure_time - b.departure_time);
+  // One leg reads word for word as it does when asked by name.
+  const which = legs.length === 1 ? "that leg has" : "any of those legs has";
+  return withLegNote(
+    `${uncheckedLead(verdict.normalized, date, tailsForLegs(legs, legLabeller(legs)))}, so we can't say whether ${which} Starlink. Aircraft swaps can happen.`,
+    verdict
+  );
 }
 
 // One wording for an aircraft the lookup named and no check of ours has read.
@@ -848,7 +881,11 @@ async function toolCheckFlight(
   // The hub never does FR24 reverse lookups — same gate as hub REST
   // /api/check-flight and /api/check-any-flight (lookupTail: null), so the
   // same flight+date can't get contradictory verdicts by protocol.
-  const baseDeps =
+  // The lookup's own legs, kept as the core fetches them: an estimate's
+  // verdict carries none, and the text must not price a flight whose aircraft
+  // it can name. Only a flight-history airline answers with an estimate.
+  const lookedUp: { legs: FallbackSegment[] | null } = { legs: null };
+  const baseDeps: ResolveDeps | undefined =
     hostReader.scope === "ALL"
       ? {
           lookupTail: null,
@@ -857,7 +894,14 @@ async function toolCheckFlight(
             ? { aircraftType: aircraftTypeText(args.aircraft_type) }
             : {}),
         }
-      : undefined;
+      : cfg.flightHistoryModel
+        ? {
+            lookupTail: async (...asked) => {
+              lookedUp.legs = await lookupFlightTailVerdict(...asked);
+              return lookedUp.legs;
+            },
+          }
+        : undefined;
   const verdict = await resolveFlightVerdict(
     cfg,
     reader,
@@ -884,7 +928,9 @@ async function toolCheckFlight(
   recordFlightLookup("mcp", t.outcome, t.confidence, reader.scope);
   recordLegScope("mcp", verdict, cfg.code, mcpClientTags());
   const resolveUnscoped = () => resolveFlightVerdict(cfg, reader, flightNumber, date, baseDeps);
-  const uncheckedText = await uncheckedLegText(verdict, date, resolveUnscoped);
+  const uncheckedText =
+    (await uncheckedLegText(verdict, date, resolveUnscoped)) ??
+    allUncheckedText(verdict, date, lookedUp.legs);
   const legText =
     uncheckedText ??
     (await unmatchedLegText(verdict, date, resolveUnscoped, hostReader.scope !== "ALL"));

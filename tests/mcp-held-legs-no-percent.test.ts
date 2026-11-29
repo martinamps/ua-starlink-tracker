@@ -1,11 +1,17 @@
 /**
- * MCP check_flight on United's host, asked for a leg off the route of a
- * flight known only from the live lookup. The per-number estimate answered:
- * "~2% for the flight overall", with the legs the lookup did see priced at ~2%
- * in a table, even where one of them is on a Starlink aircraft or a checked
- * non-Starlink one. It now lists what is held and prints no percent, no yes
- * and no no for it. `hasStarlink` and the `leg` wire field keep their values.
- * The lookup is stubbed: no outside request.
+ * MCP check_flight on United's host, where the live lookup holds legs the
+ * per-number estimate knows nothing of. Two answers gave the estimate anyway:
+ *
+ *  - no leg named, every leg on a tail no check of ours has read: "~2% (no
+ *    flight history)", or the number's past share, and "No assignment
+ *    published", for aircraft the lookup had named;
+ *  - a leg off the route of a flight known only from the lookup: "~2% for the
+ *    flight overall", with the legs it did see priced at ~2% in a table, even
+ *    where one of them is on a Starlink aircraft or a checked non-Starlink one.
+ *
+ * Both now say what is held and print no percent, no yes and no no for it.
+ * `hasStarlink` and the `leg` wire field keep their values. The lookup is
+ * stubbed: no outside request.
  */
 
 import type { Database } from "bun:sqlite";
@@ -175,6 +181,72 @@ function expectNoFigure(text: string) {
   expect(text).not.toContain("present_verbatim");
 }
 
+describe("MCP check_flight, no leg named, every leg on an unchecked tail", () => {
+  test("each leg's tail is named as unchecked: no percent, no table", async () => {
+    const text = await mcpText(UA, { flight_number: "UA502", date: DATE });
+    expect(text).toMatch(
+      /^⚠️ Not sure yet — UA502 on \d{4}-\d{2}-\d{2} is on tail N3UNK for LAX → ORD; tail N4UNK for ORD → CLE, which we haven't checked, so we can't say whether any of those legs has Starlink\. Aircraft swaps can happen\./
+    );
+    expectNoFigure(text);
+  });
+
+  test("one leg held reads the same way", async () => {
+    const text = await mcpText(UA, { flight_number: "UA503", date: DATE });
+    expect(text).toMatch(/^⚠️ Not sure yet — UA503 on .+ is on tail N3UNK for ORD → CLE, which/);
+    expectNoFigure(text);
+    // Word for word what the same leg reads when asked by name.
+    const named = await mcpText(UA, { flight_number: "UA503", date: DATE, origin: "ORD" });
+    expect(named).toBe(text);
+  });
+
+  test("the number's past share is not given for an aircraft we haven't checked", async () => {
+    const text = await mcpText(UA, { flight_number: "UA514", date: DATE });
+    expect(text).toMatch(/^⚠️ Not sure yet — UA514 on .+ is on tail N3UNK for ORD → CLE, which/);
+    expect(text).not.toContain("historical obs");
+    expectNoFigure(text);
+  });
+
+  test("one pair flown twice names both tails, told apart by departure", async () => {
+    const text = await mcpText(UA, { flight_number: "UA508", date: DATE });
+    expect(text).toMatch(
+      /is on tail N3UNK for ORD → CLE departing \S+Z; tail N4UNK for ORD → CLE departing \S+Z, which we haven't checked/
+    );
+    expectNoFigure(text);
+  });
+
+  test("a leg that can't be scoped answers the same, and says why", async () => {
+    for (const leg of [
+      { origin: "ZZ9", destination: "CLE" },
+      { origin: "LAX", destination: "CLE" },
+    ]) {
+      const text = await mcpText(UA, { flight_number: "UA502", date: DATE, ...leg });
+      expect(text).toMatch(
+        /^⚠️ Not sure yet — UA502 on .+ is on tail N3UNK for LAX → ORD; tail N4UNK/
+      );
+      expect(text).toMatch(
+        /Couldn't scope to one leg \(.+\); this answer covers every leg of UA502\./
+      );
+      expectNoFigure(text);
+    }
+  });
+
+  test("the figure it no longer prints is no longer recorded", async () => {
+    const spy = spyOn(metrics, "distribution");
+    try {
+      await mcpText(UA, { flight_number: "UA514", date: DATE });
+      await mcpText(UA, { flight_number: "UA457", date: DATE, origin: "CLE", destination: "BOS" });
+      const recorded = () =>
+        spy.mock.calls.filter(([name]) => name === DISTRIBUTIONS.PREDICTION_PROBABILITY).length;
+      expect(recorded()).toBe(0);
+      // An estimate that is printed is still recorded.
+      await mcpText(UA, { flight_number: "UA599", date: DATE });
+      expect(recorded()).toBe(1);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
 describe("MCP check_flight, a leg off the route of a flight known only from the lookup", () => {
   const HEAD = /^\*\*UA\d+ on \d{4}-\d{2}-\d{2}\*\*: leg unmatched\. We hold no /;
   const UNCHECKED_LINE =
@@ -219,20 +291,6 @@ describe("MCP check_flight, a leg off the route of a flight known only from the 
     expect(text).toMatch(HEAD);
     expect(text).toMatch(/^- LAX → ORD, departs .+, on a Panasonic WiFi aircraft, not Starlink$/m);
     expectNoFigure(text);
-  });
-  test("the figure it no longer prints is no longer recorded", async () => {
-    const spy = spyOn(metrics, "distribution");
-    try {
-      await mcpText(UA, { flight_number: "UA457", date: DATE, origin: "CLE", destination: "BOS" });
-      const recorded = () =>
-        spy.mock.calls.filter(([name]) => name === DISTRIBUTIONS.PREDICTION_PROBABILITY).length;
-      expect(recorded()).toBe(0);
-      // An estimate that is printed is still recorded.
-      await mcpText(UA, { flight_number: "UA599", date: DATE });
-      expect(recorded()).toBe(1);
-    } finally {
-      spy.mockRestore();
-    }
   });
 });
 
