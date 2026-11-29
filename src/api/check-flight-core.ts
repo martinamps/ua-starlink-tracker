@@ -89,6 +89,7 @@ import {
   unreadAircraft,
 } from "./flight-verdict";
 import { Fr24UnavailableError } from "./flightradar24-api";
+import { FR24_OUTAGE_NOTE, FR24_SHED_NOTE } from "./lookup-notes";
 import {
   type QatarGrade,
   type QatarLeg,
@@ -110,10 +111,8 @@ type Prediction = ReturnType<typeof predictFlight>;
 // can't drift. FR24_OUTAGE_NOTE replaces "no assignment data / not yet
 // published" claims; SWAP_DEGRADED_NOTE qualifies a firm no whose swap
 // re-check couldn't run.
-export const FR24_OUTAGE_NOTE =
-  "We couldn't confirm the aircraft assignment right now — try again shortly.";
-// A request-path shed never reached FR24: nothing is down, we just didn't ask.
-export const FR24_SHED_NOTE = "Live assignment lookup is busy; showing our estimate.";
+// Both live in lookup-notes.ts, where the flight page's script reads them too.
+export { FR24_OUTAGE_NOTE, FR24_SHED_NOTE };
 export const SWAP_DEGRADED_NOTE =
   "Note: aircraft-swap detection is degraded right now — the live assignment check couldn't run.";
 
