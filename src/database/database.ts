@@ -2207,6 +2207,19 @@ export function getUpcomingFlights(
   return db.query(`${q.sql} ORDER BY departure_time ASC`).all(...q.params) as Flight[];
 }
 
+/**
+ * When the flight updater last wrote this airline's schedule, as epoch
+ * seconds; null while it holds no flights. The freshness gauge's
+ * flight_updater anchor reads the same column (scripts/data-freshness.ts).
+ * It is the newest plane's write: every other plane's flights are older.
+ */
+export function getNewestScheduleWrite(db: Database, airline: string): number | null {
+  const row = db
+    .query("SELECT MAX(last_updated) AS ts FROM upcoming_flights WHERE airline = ?")
+    .get(airline) as { ts: number | null } | null;
+  return row?.ts && row.ts > 0 ? row.ts : null;
+}
+
 export type FlightAssignmentRow = Flight & {
   aircraft_type: string;
   OperatedBy: string;

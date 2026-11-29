@@ -1,6 +1,7 @@
 import { MAP_HEIGHT, MAP_WIDTH } from "../../utils/map-projection";
 import { ClientScriptTag, Eyebrow, Panel, SectionTitle } from "../layout";
-import { fmt, pct, utcDateTime } from "../ui/format";
+import { type PageStamp, stampSentence } from "../page-stamp";
+import { fmt, pct } from "../ui/format";
 import type { MapAirport, MapArc, RouteNetwork } from "./network";
 
 /** Below this share of departures on the map, the frame is the wrong one for
@@ -137,14 +138,14 @@ export function RoutesMap({
   net,
   basemapHref,
   windowLabel,
-  updatedAt,
+  stamp,
   airportHref,
   airlineLabel,
 }: {
   net: RouteNetwork;
   basemapHref: string;
   windowLabel: string;
-  updatedAt?: string | null;
+  stamp?: PageStamp | null;
   /** An airport's page where it indexes, else null: that dot takes no clicks. */
   airportHref?: (airport: string) => string | null;
   /** "United " or "" on the hub. */
@@ -289,7 +290,7 @@ export function RoutesMap({
               : ""}
             Lines join airports along the great circle, not the track flown. Counts only aircraft
             assigned so far, so a route missing here may still have Starlink.
-            {updatedAt ? ` Data updated ${utcDateTime(updatedAt)}.` : ""}
+            {stampSentence(stamp, true)}
           </figcaption>
           {linked.length > 0 && (
             <details className="js-map-list mt-3 text-xs sm:pointer-fine:hidden">

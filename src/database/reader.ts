@@ -136,6 +136,7 @@ import {
   getLastUpdated,
   getListedNotCounted,
   getMeta,
+  getNewestScheduleWrite,
   getObservationAnchor,
   getObservedDirectFlightNumbers,
   getPendingFleetTails,
@@ -259,6 +260,12 @@ export interface ScopedReader {
    * fallback is fine for display copy but would let sitemaps stamp request
    * time; freshness surfaces must use this and omit the field when null. */
   getLastUpdatedRaw(): string | null;
+  /** When the schedule this scope's flight pages list was last written: the
+   * newest upcoming_flights write, held back by a quiet source like the stamp
+   * above. Null while no flights are held. lastUpdated has one owning pipeline
+   * per airline and for most it is not the flight updater, so a page that
+   * lists flights dates itself with this, never with that. */
+  getScheduleUpdatedRaw(): string | null;
   /** Flight permalinks worth advertising, with real per-flight lastmod; empty on the hub (permalinks are tenant pages). */
   getSitemapFlights(): SitemapFlight[];
   /** Most-observed flight numbers for "popular flights" link blocks; empty on the hub (permalinks are tenant pages). */
@@ -627,6 +634,15 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getLastUpdatedRaw: () =>
       airlines
         .map((c) => capToQuietSources(db, c, getMeta(db, "lastUpdated", c)))
+        .filter((v): v is string => v !== null)
+        .sort()
+        .at(-1) ?? null,
+    getScheduleUpdatedRaw: () =>
+      airlines
+        .map((c) => {
+          const ts = getNewestScheduleWrite(db, c);
+          return ts === null ? null : capToQuietSources(db, c, new Date(ts * 1000).toISOString());
+        })
         .filter((v): v is string => v !== null)
         .sort()
         .at(-1) ?? null,

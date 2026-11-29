@@ -9,9 +9,10 @@ import { PopularFlightsLinks } from "./atoms";
 import { AirportBars } from "./home/rollout";
 import type { Link } from "./layout";
 import { DataTable, PageHeader, PageShell, Panel, Section, SectionTitle, Td, Th } from "./layout";
+import { type PageStamp, stampSentence } from "./page-stamp";
 import type { RouteNetwork } from "./routes-map/network";
 import { RoutesMap, showRouteMap } from "./routes-map/routes-map";
-import { fmt, utcDateTime, zonedDeparture } from "./ui/format";
+import { fmt, zonedDeparture } from "./ui/format";
 import { Meter } from "./ui/meter";
 
 interface RouteLeg {
@@ -158,8 +159,8 @@ interface RoutesPageProps {
   popularFlights?: PopularFlight[];
   pageLinks?: Link[];
   currentPath?: string;
-  /** The data's own freshness stamp, never request time. */
-  updatedAt?: string | null;
+  /** The schedule's own time, never request time. */
+  stamp?: PageStamp | null;
   network?: RouteNetwork;
   basemapHref?: string;
   /** An airport's page where it indexes, else null (plain text). */
@@ -167,7 +168,7 @@ interface RoutesPageProps {
 }
 
 export default function RoutesPage({
-  updatedAt,
+  stamp,
   schedule,
   airports,
   ranking,
@@ -202,7 +203,7 @@ export default function RoutesPage({
           net={network}
           basemapHref={basemapHref}
           windowLabel={schedule.windowLabel}
-          updatedAt={updatedAt}
+          stamp={stamp}
           airportHref={airportHref}
           airlineLabel={shortName ? `${shortName} ` : ""}
         />
@@ -219,16 +220,12 @@ export default function RoutesPage({
               <RoutesTable routes={routes} linkable={linkable} />
               <p className="mt-4 text-xs text-muted text-pretty">
                 Counts only aircraft assigned so far, so a missing route may still have Starlink.
-                {updatedAt ? ` Data updated ${utcDateTime(updatedAt)}.` : ""}
+                {stampSentence(stamp)}
               </p>
             </Panel>
           </div>
           {ranking && ranking.rows.length > 0 ? (
-            <AirportRankingPanel
-              ranking={ranking}
-              updatedAt={updatedAt}
-              airportHref={airportHref}
-            />
+            <AirportRankingPanel ranking={ranking} stamp={stamp} airportHref={airportHref} />
           ) : airports && airports.rows.length > 0 ? (
             <div className="min-w-0">
               <SectionTitle>Busiest airports</SectionTitle>
