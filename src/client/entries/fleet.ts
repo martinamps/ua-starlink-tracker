@@ -1,6 +1,16 @@
 import { fmt, utcDayTime } from "../../components/ui/format";
-import { legTransform, scheduledAloft, scheduledShare } from "../air-position";
-import { meterWidth } from "../meter";
+import {
+  AIR_DATA_ID,
+  type AirData,
+  type AirLeg,
+  BOARD_OPEN,
+  airAloft,
+  airFrame,
+  airPlaneSvg,
+  airRouteSvg,
+  airRowHtml,
+  expandAir,
+} from "../air-board";
 import { onReady } from "../ready";
 
 /**
@@ -50,94 +60,95 @@ onReady(() => {
 });
 
 /**
- * The in-the-air block was drawn for the second the server rendered it, and
- * the page may come from a cache. Every half minute each leg is placed again
- * by its own scheduled times: a plane moves on, one past its arrival leaves
- * the map and the board, and one whose departure came brings itself in (the
- * page carries the hour's coming departures, hidden). Times only, as on the
- * server: still an estimate.
+ * The in-the-air block, drawn from the page's data block: the planes, the
+ * route lines and the board. The data holds every leg in the air when the
+ * page was made and every one leaving within the hour after, so each half
+ * minute the block is placed again for the browser's clock while the data
+ * covers it. Past that it is placed once more for the data's last second,
+ * says so, and stops: a count is never stamped with a time it can't speak for.
  */
-/** The board's open list keeps the first rows still in the air, landing
- * soonest first; every other row goes under "the rest", which shows only
- * while one of them is in the air. */
-function shelveRows(root: HTMLElement): void {
-  const top = root.querySelector<HTMLElement>(".js-air-top");
-  const rest = root.querySelector(".js-air-rest");
-  const more = root.querySelector<HTMLElement>(".js-air-more");
-  if (!top || !rest || !more) return;
-  const open = Number(top.dataset.open) || 0;
-  const rows = [...root.querySelectorAll<HTMLElement>(".js-air-row")].sort(
-    (a, b) => Number(a.dataset.arr) - Number(b.dataset.arr)
-  );
-  let placed = 0;
-  let restUp = 0;
-  for (const row of rows) {
-    if (!row.hidden && placed < open) {
-      top.append(row);
-      placed++;
-    } else {
-      rest.append(row);
-      if (!row.hidden) restUp++;
-    }
+function readAirData(): AirData | null {
+  const el = document.getElementById(AIR_DATA_ID);
+  if (!el?.textContent) return null;
+  try {
+    return JSON.parse(el.textContent) as AirData;
+  } catch {
+    return null;
   }
-  more.hidden = restUp === 0;
 }
 
-function tickInTheAir(root: HTMLElement): void {
-  const now = Math.floor(Date.now() / 1000);
-  const legOf = (el: Element) => ({
-    dep: Number(el.getAttribute("data-dep")),
-    arr: Number(el.getAttribute("data-arr")),
-  });
-  let aloft = 0;
-  for (const row of root.querySelectorAll<HTMLElement>(".js-air-row")) {
-    const { dep, arr } = legOf(row);
-    const up = scheduledAloft(dep, arr, now);
-    row.hidden = !up;
-    if (!up) continue;
-    aloft++;
-    const fill = row.querySelector<HTMLElement>(".js-air-meter > div");
-    if (fill) fill.style.width = meterWidth(scheduledShare(dep, arr, now));
+function drawInTheAir(root: HTMLElement, data: AirData, legs: AirLeg[]): boolean {
+  const { at, stale } = airFrame(data, Math.floor(Date.now() / 1000));
+  const aloft = legs.filter((l) => airAloft(l, at));
+  const drawn = aloft.filter((l) => l.curve);
+
+  const routes = root.querySelector(".js-air-routes");
+  if (routes) routes.innerHTML = drawn.map(airRouteSvg).join("");
+  const planes = root.querySelector(".js-air-planes");
+  if (planes) planes.innerHTML = drawn.map((l) => airPlaneSvg(l, at)).join("");
+
+  const top = root.querySelector(".js-air-top");
+  if (top) {
+    top.innerHTML = aloft
+      .slice(0, BOARD_OPEN)
+      .map((l) => airRowHtml(l, data.zones, at))
+      .join("");
   }
-  shelveRows(root);
-  let drawn = 0;
-  for (const el of root.querySelectorAll<SVGElement>(".js-air-leg, .js-air-plane")) {
-    const { dep, arr } = legOf(el);
-    const up = scheduledAloft(dep, arr, now);
-    if (up) el.removeAttribute("display");
-    else el.setAttribute("display", "none");
-    const nums = el.getAttribute("data-curve")?.split(" ").map(Number);
-    if (!up || !nums || nums.length !== 6) continue;
-    if (el.classList.contains("js-air-plane")) drawn++;
-    const [x0, y0, cx, cy, x2, y2] = nums;
-    el.setAttribute(
-      "transform",
-      legTransform({ x0, y0, cx, cy, x2, y2 }, scheduledShare(dep, arr, now))
-    );
+  const more = root.querySelector<HTMLDetailsElement>(".js-air-more");
+  const rest = root.querySelector(".js-air-rest");
+  if (more && rest) {
+    more.hidden = aloft.length <= BOARD_OPEN;
+    // Built only while open: at a busy hour that is hundreds of rows.
+    rest.innerHTML = more.open
+      ? aloft
+          .slice(BOARD_OPEN)
+          .map((l) => airRowHtml(l, data.zones, at))
+          .join("")
+      : "";
   }
-  const board = root.querySelector<HTMLElement>(".js-air-board");
-  if (board) board.hidden = aloft === 0;
+
+  const n = aloft.length;
   const count = root.querySelector(".js-air-count");
-  if (count) count.textContent = fmt(aloft);
-  const none = root.querySelector<HTMLElement>(".js-air-none");
-  if (none) none.hidden = aloft > 0;
-  const dot = root.querySelector<HTMLElement>(".status-dot");
-  if (dot) dot.hidden = aloft === 0;
-  const off = root.querySelector<HTMLElement>(".js-air-offmap");
+  if (count) count.textContent = fmt(n);
+  const set = (sel: string, hidden: boolean) => {
+    const el = root.querySelector<HTMLElement>(sel);
+    if (el) el.hidden = hidden;
+  };
+  set(".js-air-none", n > 0);
+  set(".status-dot", n === 0 || stale);
+  set(".js-air-board", n === 0);
+  set(".js-air-stale", !stale);
+  set(".js-air-offmap", n === drawn.length);
   const offN = root.querySelector(".js-air-offmap-n");
-  if (off && offN) {
-    off.hidden = aloft === drawn;
-    offN.textContent = fmt(Math.max(0, aloft - drawn));
-  }
+  if (offN) offN.textContent = fmt(n - drawn.length);
   const asOf = root.querySelector(".js-air-asof");
-  if (asOf) asOf.textContent = utcDayTime(now);
+  if (asOf) asOf.textContent = utcDayTime(at);
+  return !stale;
 }
 
 onReady(() => {
   const root = document.querySelector<HTMLElement>(".js-air");
-  if (!root) return;
-  tickInTheAir(root);
-  setInterval(() => {
-    if (!document.hidden) tickInTheAir(root);
+  const data = readAirData();
+  if (!root || !data) return;
+  const legs = expandAir(data);
+  root.querySelector(".js-air-reload")?.addEventListener("click", () => location.reload());
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const tick = () => {
+    if (!drawInTheAir(root, data, legs) && timer !== undefined) {
+      clearInterval(timer);
+      timer = undefined;
+    }
+  };
+  tick();
+  if (airFrame(data, Math.floor(Date.now() / 1000)).stale) return;
+  timer = setInterval(() => {
+    if (!document.hidden) tick();
   }, 30_000);
+  // A tab woken from sleep, brought back to the front or restored from the
+  // back-forward cache is placed at once, not up to half a minute later.
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) tick();
+  });
+  window.addEventListener("pageshow", tick);
+  root.querySelector(".js-air-more")?.addEventListener("toggle", tick);
 });

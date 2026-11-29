@@ -1,8 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import ReactDOMServer from "react-dom/server";
 import { SITES } from "../src/airlines/registry";
-import { pointOnLeg, scheduledAloft, scheduledShare } from "../src/client/air-position";
-import { InTheAir } from "../src/components/fleet/in-the-air";
+import {
+  AIR_DATA_ID,
+  type AirData,
+  type AirLeg,
+  airAloft,
+  airFrame,
+  airPlaneSvg,
+  airRowHtml,
+  airShare,
+  expandAir,
+} from "../src/client/air-board";
+import { InTheAir, airData } from "../src/components/fleet/in-the-air";
 import { airportPairCurve } from "../src/components/routes-map/network";
 import { PULSE_LEAD_SEC, computePulse } from "../src/database/database";
 import type { FleetPulse } from "../src/types";
@@ -48,33 +58,75 @@ function seeded(): Db {
   return db;
 }
 
+const row = (dep: number, arr: number, curve: AirLeg["curve"] = null): AirLeg => ({
+  flight: "UA1",
+  flightPage: true,
+  tail: "N1",
+  tailPage: true,
+  origin: "SFO",
+  destination: "EWR",
+  departure: dep,
+  arrival: arr,
+  aircraftType: null,
+  curve,
+});
+
 describe("air position", () => {
   test("the share of scheduled time gone is clamped to 0..1", () => {
-    expect(scheduledShare(100, 200, 50)).toBe(0);
-    expect(scheduledShare(100, 200, 150)).toBe(0.5);
-    expect(scheduledShare(100, 200, 900)).toBe(1);
-    expect(scheduledShare(200, 200, 200)).toBe(1);
+    expect(airShare(row(100, 200), 50)).toBe(0);
+    expect(airShare(row(100, 200), 150)).toBe(0.5);
+    expect(airShare(row(100, 200), 900)).toBe(1);
+    expect(airShare(row(200, 200), 200)).toBe(1);
   });
 
   test("aloft from departure up to, not at, arrival", () => {
-    expect(scheduledAloft(100, 200, 99)).toBe(false);
-    expect(scheduledAloft(100, 200, 100)).toBe(true);
-    expect(scheduledAloft(100, 200, 200)).toBe(false);
+    expect(airAloft(row(100, 200), 99)).toBe(false);
+    expect(airAloft(row(100, 200), 100)).toBe(true);
+    expect(airAloft(row(100, 200), 200)).toBe(false);
   });
 
-  test("a leg starts on its origin's dot and ends on its destination's", () => {
+  test("a plane starts on its origin's dot, ends on its destination's, nose east going east", () => {
     const c = airportPairCurve("SFO", "EWR");
     expect(c).not.toBeNull();
     if (!c) return;
-    expect(pointOnLeg(c, 0)).toMatchObject({ x: Math.round(c.x0 * 10) / 10 });
-    expect(pointOnLeg(c, 1)).toMatchObject({ y: Math.round(c.y2 * 10) / 10 });
-    // West to east: the nose points right, give or take the curve.
-    expect(Math.abs(pointOnLeg(c, 0.5).deg)).toBeLessThan(45);
+    const curve = [c.x0, c.y0, c.cx, c.cy, c.x2, c.y2].map(Math.round) as AirLeg["curve"];
+    const at = (t: number) =>
+      airPlaneSvg(row(0, 100, curve), t).match(
+        /translate\(([\d.-]+) ([\d.-]+)\) rotate\((-?\d+)\)/
+      );
+    expect(Number(at(0)?.[1])).toBeCloseTo(Math.round(c.x0), 0);
+    expect(Number(at(100)?.[2])).toBeCloseTo(Math.round(c.y2), 0);
+    expect(Math.abs(Number(at(50)?.[3]))).toBeLessThan(45);
+    expect(airPlaneSvg(row(0, 100), 50)).toBe("");
   });
 
   test("an airport beyond the frame gives no curve", () => {
     expect(airportPairCurve("SFO", "HNL")).toBeNull();
     expect(airportPairCurve("SFO", "ZZZ")).toBeNull();
+  });
+
+  test("the frame follows the clock while the data covers it, then holds at its end, stale", () => {
+    expect(airFrame({ until: 1000 }, 900)).toEqual({ at: 900, stale: false });
+    expect(airFrame({ until: 1000 }, 1000)).toEqual({ at: 1000, stale: false });
+    expect(airFrame({ until: 1000 }, 50_000)).toEqual({ at: 1000, stale: true });
+  });
+
+  test("a row escapes what it prints and links only what has a page", () => {
+    const evil: AirLeg = {
+      ...row(0, 100),
+      flight: "UA1<b>",
+      flightPage: false,
+      tail: 'N"1',
+      tailPage: false,
+      aircraftType: "<i>",
+    };
+    const html = airRowHtml(evil, {}, 50);
+    expect(html).not.toContain("<b>");
+    expect(html).not.toContain("<i>");
+    expect(html).not.toContain("href=");
+    expect(airRowHtml(row(0, 100), { SFO: "America/Los_Angeles" }, 50)).toContain(
+      'href="/check-flight/UA1"'
+    );
   });
 });
 
@@ -144,25 +196,55 @@ describe("the in-the-air block", () => {
     ReactDOMServer.renderToStaticMarkup(
       <InTheAir pulse={pulse} site={site} basemapHref="/static/routes-map.test.svg" />
     );
+  const shipped = (html: string): AirData => {
+    const m = html.match(
+      new RegExp(`<script type="application/json" id="${AIR_DATA_ID}">(.*?)</script>`)
+    );
+    if (!m) throw new Error("no data block");
+    return JSON.parse(m[1]);
+  };
 
-  test("draws each leg on the map it can, lists all, and says the positions are estimates", () => {
+  test("ships every leg once, draws the open rows, and says the positions are estimates", () => {
     const db = seeded();
-    const html = render(computePulse(db, "UA", NOW));
-    // ORD-IAH and IAD-BOS are drawn (the second hidden until it leaves); SFO-HNL isn't.
-    expect(html.match(/class="js-air-plane"/g)?.length).toBe(2);
-    expect(html.match(/class="js-air-row/g)?.length).toBe(3);
-    expect(html).toContain("not a tracked position");
-    expect(html).toContain("fly beyond this map");
+    const pulse = computePulse(db, "UA", NOW);
+    const html = render(pulse);
+    const data = shipped(html);
+    expect(data.asOf).toBe(NOW);
+    expect(data.until).toBe(NOW + PULSE_LEAD_SEC);
+    const legs = expandAir(data);
+    expect(legs.map((l) => l.tail).sort()).toEqual(["N100SY", "N101SY", "N103SY"]);
+    // The round trip keeps every leg's own times and number.
+    for (const l of pulse.legs) {
+      const back = legs.find((x) => x.tail === l.tail);
+      expect(back).toMatchObject({
+        flight: l.flightNumber,
+        departure: l.departure,
+        arrival: l.arrival,
+        aircraftType: l.aircraftType,
+      });
+    }
+    // Landing soonest first; the Hawaii leg has no curve on the map.
+    expect(legs.map((l) => l.arrival)).toEqual(
+      [...legs.map((l) => l.arrival)].sort((a, b) => a - b)
+    );
+    expect(legs.find((l) => l.destination === "HNL")?.curve).toBeNull();
+    expect(legs.find((l) => l.destination === "IAH")?.curve).not.toBeNull();
+    expect(data.zones.HNL).toBe("Pacific/Honolulu");
+    // Only the two in the air get a server-drawn row; the one leaving later waits for the script.
+    expect(html.match(/<li /g)?.length).toBe(2);
     expect(html).toContain('href="/check-flight/UA5236"');
     expect(html).toContain('href="/fleet/N101SY"');
+    expect(html).toContain("not a tracked position");
+    expect(html).toContain("fly beyond this map");
+    expect(expandAir(airData(pulse, site, false)).every((l) => l.curve === null)).toBe(true);
     db.close();
   });
 
-  test("with nothing in the air it says so, and draws no plane", () => {
+  test("with nothing in the air it says so, and ships no legs", () => {
     const db = seeded();
     const html = render(computePulse(db, "UA", NOW + 7 * H));
     expect(html).toContain("None of them is scheduled to be flying");
-    expect(html).not.toContain("js-air-plane");
+    expect(html).not.toContain(AIR_DATA_ID);
     db.close();
   });
 
@@ -171,6 +253,18 @@ describe("the in-the-air block", () => {
     const html = render(computePulse(db, "UA", NOW));
     expect(html).toContain("No flight data right now");
     expect(html).not.toContain("None of them");
+    expect(html).not.toContain("glow-accent js-air");
+    expect(html).not.toContain(AIR_DATA_ID);
+    db.close();
+  });
+
+  test("a leg's text can't close the data block", () => {
+    const db = seeded();
+    const pulse = computePulse(db, "UA", NOW);
+    pulse.legs[0] = { ...pulse.legs[0], aircraftType: "</script><script>alert(1)</script>" };
+    const html = render(pulse);
+    expect(html).not.toContain("</script><script>alert(1)");
+    expect(shipped(html).aircraftTypes.some((t) => t.includes("</script>"))).toBe(true);
     db.close();
   });
 });

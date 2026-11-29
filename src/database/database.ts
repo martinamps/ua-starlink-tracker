@@ -8094,6 +8094,7 @@ export function computePulse(
       trough: 0,
       totalHours: 0,
       asOf: nowSec,
+      until: nowSec + PULSE_LEAD_SEC,
       legs: [],
     };
   }
@@ -8134,6 +8135,7 @@ export function computePulse(
     trough: Math.min(trough, airborneNow),
     totalHours: totalSec / 3600,
     asOf: nowSec,
+    until: nowSec + PULSE_LEAD_SEC,
     legs,
   };
 }

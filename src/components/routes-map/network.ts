@@ -1,4 +1,3 @@
-import type { LegCurve } from "../../client/air-position";
 import type { RouteScheduleRow } from "../../types";
 import { airportCoords } from "../../utils/airport-geo";
 import { greatCircleMidpoint, onMap, projectToMap } from "../../utils/map-projection";
@@ -35,6 +34,16 @@ export interface RouteNetwork {
   /** Departures with both ends on the map. */
   drawnDepartures: number;
   totalDepartures: number;
+}
+
+/** A quadratic from an airport's dot (x0, y0) to another's (x2, y2). */
+export interface LegCurve {
+  x0: number;
+  y0: number;
+  cx: number;
+  cy: number;
+  x2: number;
+  y2: number;
 }
 
 const r1 = (n: number) => Math.round(n * 10) / 10;

@@ -234,6 +234,8 @@ export interface FleetPulse {
   totalHours: number;
   /** The second the pulse was computed for. */
   asOf: number;
+  /** The last second `legs` covers: a departure after it isn't in them. */
+  until: number;
   /** Departure order. */
   legs: ScheduledAirborneLeg[];
 }
