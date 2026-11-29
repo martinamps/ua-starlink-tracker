@@ -24,6 +24,11 @@
 
 import type { KnownAirlineCode } from "./registry";
 
+// United's Nov. 12, 2026 release: more than half of daily flights, nearly 64%
+// by year end. united.com's copy of it turns away non-browser clients.
+const UA_DAILY_FLIGHTS_RELEASE =
+  "https://united.mediaroom.com/2026-11-12-More-Than-Half-of-Uniteds-Daily-Flights-Now-Have-Starlink,-in-Time-for-Thanksgiving-Travel";
+
 export type RolloutFactsStatus =
   /** Announced program finished (per the airline's own stated scope). */
   | "complete"
@@ -173,7 +178,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "installing",
     statusLabel: "Installing",
     summary:
-      "Starlink active on more than 560 aircraft per United's September 2026 release; targeting more than 880 by the end of 2026 (per its October 2026 posts on X) and the full fleet by the end of 2027.",
+      "Starlink on more than half of United's daily flights as of November 12, 2026, per United, which expects nearly 64% by the end of 2026 and the full fleet by the end of 2027.",
     facts: [
       {
         fact: "Starlink is on 450 United mainline and United Express aircraft; the airline expects nearly 1,000 by the end of 2026 and says it remains on track to bring Starlink to the whole fleet by the end of 2027.",
@@ -227,6 +232,15 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "United press release (PR Newswire)",
           url: "https://www.prnewswire.com/news-releases/united-teams-up-with-dish-to-broadcast-professional-and-college-football-games-live-on-starlink-enabled-seatback-screens-302882330.html",
+          by: "airline",
+        },
+      },
+      {
+        fact: "United says Starlink is available on more than half of its daily flights as of November 12, 2026, and expects nearly 64% of its daily flights to have it by the end of 2026, with installations complete by the end of 2027.",
+        asOf: "2026-11-12",
+        source: {
+          label: "United press release",
+          url: UA_DAILY_FLIGHTS_RELEASE,
           by: "airline",
         },
       },
@@ -2060,6 +2074,11 @@ const UA_TIMELINE_SOURCES = {
     url: "https://x.com/united/status/2106516734148562984",
     published: "2026-10-03",
   },
+  dailyFlights: {
+    label: "United",
+    url: UA_DAILY_FLIGHTS_RELEASE,
+    published: "2026-11-12",
+  },
   q2y2026: {
     label: "United Q2 2026 results",
     url: "https://www.prnewswire.com/news-releases/united-posts-q2-results-above-wall-street-expectations-and-raises-full-year-2026-adjusted-eps-guidance-despite-a-nearly-6-billion-increase-in-anticipated-fuel-costs-302826793.html",
@@ -2126,12 +2145,23 @@ export const ROLLOUT_TIMELINES: Partial<Record<KnownAirlineCode, RolloutTimeline
         fact: "United said it will have more than 880 aircraft equipped with Starlink by the end of 2026.",
         source: UA_TIMELINE_SOURCES.x880,
       },
+      {
+        date: "2026-11-12",
+        title: "More than half of daily flights",
+        fact: "United said Starlink was available on more than half of its daily flights.",
+        source: UA_TIMELINE_SOURCES.dailyFlights,
+      },
     ],
     targets: [
       {
         when: "End of 2026",
         fact: "More than 880 aircraft equipped with Starlink.",
         source: UA_TIMELINE_SOURCES.x880,
+      },
+      {
+        when: "End of 2026",
+        fact: "Nearly 64% of daily flights.",
+        source: UA_TIMELINE_SOURCES.dailyFlights,
       },
       {
         when: "End of 2026",
