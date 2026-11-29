@@ -245,6 +245,78 @@ describe("United's home page: how the tracker works", () => {
   });
 });
 
+describe("United's home page: its own table carries the mark the answer speaks of", () => {
+  const MARK = PROVIDER_LABEL.starlink_listed;
+  /** Each row of the home table, by tail, as its own HTML. */
+  const rows = async (db: Database, host: string) => {
+    const res = await createApp(db).dispatch(req("/", host));
+    expect(res.status).toBe(200);
+    const html = readableText(await res.text());
+    const table = html.slice(0, html.indexOf('id="list-empty"'));
+    return new Map(
+      table
+        .split("js-aircraft-row")
+        .slice(1)
+        .map((row) => [row.match(/data-tail="([^"]+)"/)?.[1]?.toUpperCase() ?? "", row] as const)
+    );
+  };
+
+  function seeded(): Database {
+    const db = makeSyntheticDb();
+    addPlane(db, "N12345", "Starlink");
+    addFleet(db, "N12345", "confirmed", { verifiedWifi: "Starlink" });
+    // Counted on its listing alone.
+    listedTail(db, "N777ZZ");
+    // The listing's verdict cleared while the roster's reading stands: verified.
+    addPlane(db, "N778ZZ", null);
+    addFleet(db, "N778ZZ", "confirmed", { verifiedWifi: "Starlink" });
+    // A roster status of confirmed with no reading that names Starlink: listed.
+    addPlane(db, "N779ZZ", null);
+    addFleet(db, "N779ZZ", "confirmed", { verifiedWifi: null });
+    return db;
+  }
+
+  test("each row the tier rule calls listed is marked as on /fleet; verified rows are not", async () => {
+    const db = seeded();
+    const table = await rows(db, UA_HOST);
+    expect([...table.keys()].sort()).toEqual(["N12345", "N777ZZ", "N778ZZ", "N779ZZ"]);
+    for (const [tail, row] of table) {
+      const listed = tierOf(db, tail) === "listed";
+      expect(`${tail} ${row.includes(MARK)}`).toBe(`${tail} ${listed}`);
+    }
+    expect(tierOf(db, "N777ZZ")).toBe("listed");
+    expect(tierOf(db, "N778ZZ")).toBe("verified");
+    expect(tierOf(db, "N779ZZ")).toBe("listed");
+  });
+
+  test("the answer says 'marked' only while the page's own listed rows are", async () => {
+    const db = seeded();
+    const page = await text(db, "/");
+    const answer = page.slice(page.indexOf("How does this tracker work?")).slice(0, 500);
+    expect(answer).toMatch(/is marked "not yet verified"/);
+    const table = await rows(db, UA_HOST);
+    const unmarked = [...table].filter(
+      ([tail, row]) => tierOf(db, tail) === "listed" && !row.includes("not yet verified")
+    );
+    expect(unmarked.map(([tail]) => tail)).toEqual([]);
+  });
+
+  test("on the snapshot the table marks exactly the rows the rule calls listed", async () => {
+    const db = openSnapshot();
+    for (const [tail, row] of await rows(db, UA_HOST)) {
+      expect(`${tail} ${row.includes(MARK)}`).toBe(`${tail} ${tierOf(db, tail) === "listed"}`);
+    }
+  });
+
+  test("an airline whose check reads no Wi-Fi has no such mark on its home table", async () => {
+    const db = makeSyntheticDb();
+    addPlane(db, "N555AS", null, { airline: "AS", aircraft: "Boeing 737 MAX 9" });
+    const table = await rows(db, AS_HOST);
+    expect(table.has("N555AS")).toBe(true);
+    for (const row of table.values()) expect(row).not.toContain("not yet verified");
+  });
+});
+
 describe("/newly-equipped: the 'listed, not yet verified' mark", () => {
   const MARK = PROVIDER_LABEL.starlink_listed;
   const rowOf = (page: string, tail: string, next?: string) => {
@@ -290,6 +362,25 @@ describe("/newly-equipped: the 'listed, not yet verified' mark", () => {
       expect(listedNotYetVerified(r)).toBe(r.tier === "listed");
     }
     expect(rows.find((r) => r.TailNumber === "N778ZZ")?.tier).toBe("verified");
+  });
+
+  test("the hub's page, read through the per-airline cap, carries the same marks", async () => {
+    const db = seeded();
+    addPlane(db, "N778ZZ", null);
+    addFleet(db, "N778ZZ", "confirmed", { verifiedWifi: "Starlink" });
+    // The hub's own query branch: every row still has the rule's tier.
+    const capped = getRecentInstalls(db, undefined, 250, 50);
+    expect(capped.map((r) => r.TailNumber).sort()).toEqual(["N12345", "N777ZZ", "N778ZZ"]);
+    for (const r of capped)
+      expect(`${r.TailNumber} ${r.tier}`).toBe(`${r.TailNumber} ${tierOf(db, r.TailNumber)}`);
+
+    const page = await text(db, "/newly-equipped", HUB_HOST);
+    expect(rowOf(page, "N777ZZ", "N778ZZ")).toContain(MARK);
+    expect(rowOf(page, "N777ZZ", "N778ZZ")).toContain(listedNote("united.com"));
+    expect(rowOf(page, "N12345", "N777ZZ")).not.toContain(MARK);
+    expect(rowOf(page, "N778ZZ")).not.toContain(MARK);
+    expect(page.split(MARK).length - 1).toBe(capped.filter(listedNotYetVerified).length);
+    expect(page).toContain(LISTED_DATE_NOTE);
   });
 
   test("on the snapshot every row's tier is the rule's, and no verified row is marked", async () => {

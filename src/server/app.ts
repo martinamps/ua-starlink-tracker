@@ -6847,6 +6847,10 @@ const homePage: Handler = async (ctx) => {
       airlineByTail: reader.getAirlineByTail(),
       perAirlineStats: isHub ? perAirlineStats : undefined,
       recentInstalls: isHub ? reader.getRecentInstalls(15, 5) : undefined,
+      // Only where our own check reads Wi-Fi: elsewhere a listed tail can
+      // never become a checked one, and nothing may say "not yet".
+      listedTails:
+        tenant !== "ALL" && verifierReadsWifi(tenant) ? reader.getListedTierTails() : undefined,
       installs30d,
       installsPerMonth,
       installsPaceWindow,

@@ -1961,6 +1961,22 @@ export function countStarlinkPlanes(db: Database, airline?: AirlineFilter): numb
   return (db.query(q.sql).get(...q.params) as { n: number }).n;
 }
 
+/**
+ * The counted tails the one tier rule calls "listed": no settled reading of
+ * ours names Starlink on them (observedStarlinkSql, equippedTier's SQL twin).
+ * For a list that shows getStarlinkPlanes' rows and has to mark them as /fleet
+ * does; those rows are /api/data's own, so the tier can't ride on them.
+ */
+export function getListedTierTails(db: Database, airline?: AirlineFilter): string[] {
+  const q = withAirline(
+    `SELECT DISTINCT sp.TailNumber AS tail FROM starlink_planes sp
+     WHERE ${equippedSql("sp")} AND NOT ${observedStarlinkSql("sp.TailNumber", "sp.airline")}`,
+    airline,
+    "sp"
+  );
+  return (db.query(q.sql).all(...q.params) as Array<{ tail: string }>).map((r) => r.tail);
+}
+
 export function getStarlinkPlanes(db: Database, airline?: AirlineFilter): Aircraft[] {
   const q = withAirline(
     `SELECT aircraft as Aircraft,
