@@ -236,13 +236,16 @@ describe("what stays as it was", () => {
     expect(line).toContain("currently firm");
   });
 
-  test("scoped to the unchecked leg, the answer is an estimate, never a no", async () => {
+  // Once an estimate ("~2% … no flight history"); now it names the unchecked
+  // tail (tests/mcp-unchecked-named-leg.test.ts). Still never a no.
+  test("scoped to the unchecked leg, the answer is never a no", async () => {
     const line = verdictLine(
       (await check(UA, "UA457", { origin: "ORD", destination: "CLE" })).text
     );
     expect(line).not.toStartWith("❌");
     expect(line).not.toMatch(/firm/i);
-    expect(line).toContain("Starlink probability");
+    expect(line).toContain("N3UNK");
+    expect(line).toContain("which we haven't checked");
   });
 
   test("the hub runs no lookup, so it never learns of the unchecked leg", async () => {

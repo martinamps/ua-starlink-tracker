@@ -889,6 +889,16 @@ export async function resolveFlightVerdict(
   if (scoped.segmentMatch === "exact" || scoped.segmentMatch === "origin") {
     resolution.segmentMatch = scoped.segmentMatch;
   }
+  const liveSeg = answeredSel.items.length === 0 ? scoped.answeredSegment : undefined;
+  if (liveSeg) {
+    resolution.liveAnswered = {
+      origin: segDeparture(liveSeg) ?? liveSeg.origin,
+      destination: segArrival(liveSeg),
+      departure_time: liveSeg.departure_time,
+      tail_number: liveSeg.tail_number,
+      hasStarlink: liveSeg.hasStarlink,
+    };
+  }
   const liveLegs = scoped.segments ? fr24OtherLegs(scoped.segments, resolution) : [];
   if (liveLegs.length > 0) resolution.liveLegs = liveLegs;
 
@@ -1758,6 +1768,8 @@ export interface LegResolution {
   liveLegs?: OtherLeg[];
   /** An FR24 segment answered the leg: the telemetry `match` (the wire's stays rows-only). */
   segmentMatch?: "exact" | "origin";
+  /** That segment, where no row of ours answered the leg, for copy only. */
+  liveAnswered?: OtherLeg;
   /** A leg we couldn't find on a through flight (chained recent routes): confidence is low. */
   multiRoute?: boolean;
   /** The (origin, destination) the answer is about. */
@@ -2137,10 +2149,14 @@ export function legNote(verdict: AnsweredVerdict & { leg?: LegResolution }): str
     }
     if (l.multiRoute) return capitalized(overall);
   }
-  if (answersOtherLeg(l)) {
-    return `We hold no ${requestedLeg(l)} for ${verdict.normalized}; this answer is for its ${legLabel(l)} leg only.`;
-  }
-  return "";
+  return otherLegNote(verdict.normalized, l);
+}
+
+/** The sentence for an answer about another leg than the one asked for, or "". */
+export function otherLegNote(normalized: string, l: LegResolution): string {
+  return answersOtherLeg(l)
+    ? `We hold no ${requestedLeg(l)} for ${normalized}; this answer is for its ${legLabel(l)} leg only.`
+    : "";
 }
 
 /** `base` plus the leg sentence, if any — byte-identical to `base` without a leg. */
