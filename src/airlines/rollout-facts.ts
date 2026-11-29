@@ -54,6 +54,14 @@ interface RolloutFactBase {
      * figure taken from it is still the airline's, and its credit names both:
      * the airline's figure, as `label` reported it. */
     secondHand?: true;
+    /** Whose page `url` is: the airline's own (its site, newsroom, or its
+     * release as a wire service carries it), or another publisher's report.
+     * Set by what the cited page is, never guessed from `label`. Where
+     * `secondHand` is set this is "report". Kept apart from `secondHand`
+     * because that flag also feeds the flight-check answers and the credit on
+     * a published count, whose bytes are pinned; this one only words a source
+     * line (free-terms.ts), and a fact that page cites must carry it. */
+    by?: "airline" | "report";
   };
   /** Type-page slugs (/fleet/{slug}) this fact is shown on; "*" = every type
    * page of the airline. Absent = the fact stays on the airline pages only. */
@@ -190,6 +198,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "United press release (PR Newswire)",
           url: "https://www.prnewswire.com/news-releases/united-teams-up-with-dish-to-broadcast-professional-and-college-football-games-live-on-starlink-enabled-seatback-screens-302882330.html",
+          by: "airline",
         },
       },
       {
@@ -213,6 +222,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "United press release (PR Newswire)",
           url: "https://www.prnewswire.com/news-releases/united-teams-up-with-dish-to-broadcast-professional-and-college-football-games-live-on-starlink-enabled-seatback-screens-302882330.html",
+          by: "airline",
         },
       },
     ],
@@ -246,6 +256,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "AirlineGeeks",
           url: "https://airlinegeeks.com/2026/06/25/alaska-hawaiian-expand-starlink-wifi-to-around-150-aircraft/",
+          by: "report",
         },
         // The ~150 and ~50-mainline figures span Alaska, Hawaiian and Horizon,
         // so an Alaska type page quotes only the widebody sentence.
@@ -258,6 +269,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "AirlineGeeks",
           url: "https://airlinegeeks.com/2026/06/25/alaska-hawaiian-expand-starlink-wifi-to-around-150-aircraft/",
+          by: "report",
         },
       },
       {
@@ -330,6 +342,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Hawaiian Airlines newsroom (Alaska Air Group)",
           url: "https://news.alaskaair.com/releases/hawaiian-airlines-now-offering-fast-and-free-starlink-wi-fi-across-entire-airbus-fleet/",
+          by: "airline",
         },
       },
       {
@@ -351,6 +364,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "AirlineGeeks",
           url: "https://airlinegeeks.com/2026/06/25/alaska-hawaiian-expand-starlink-wifi-to-around-150-aircraft/",
+          by: "report",
         },
       },
       {
@@ -367,6 +381,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "AirlineGeeks",
           url: "https://airlinegeeks.com/2026/06/25/alaska-hawaiian-expand-starlink-wifi-to-around-150-aircraft/",
+          by: "report",
         },
       },
       {
@@ -425,6 +440,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Travel Tomorrow",
           url: "https://traveltomorrow.com/qatar-airways-reaches-150-starlink-equipped-planes-with-worlds-first-boeing-787-9/",
+          by: "report",
         },
       },
     ],
@@ -447,6 +463,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Emirates media centre",
           url: "https://www.emirates.com/media-centre/gaining-speed-at-40000-feet-emirates-set-to-operate-the-worlds-largest-starlink-enabled-international-wide-body-fleet-bringing-ultra-fast-connectivity-on-232-boeing-777-and-a380-aircraft/",
+          by: "airline",
           mirror:
             "https://web.archive.org/web/20260210102756/https://www.emirates.com/media-centre/gaining-speed-at-40000-feet-emirates-set-to-operate-the-worlds-largest-starlink-enabled-international-wide-body-fleet-bringing-ultra-fast-connectivity-on-232-boeing-777-and-a380-aircraft/",
         },
@@ -487,6 +504,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Gulf News",
           url: "https://gulfnews.com/business/aviation/emirates-named-worlds-best-airline-for-2027-by-time-1.500753417",
+          by: "report",
           secondHand: true,
         },
       },
@@ -514,6 +532,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "airliners.de",
           url: "https://www.airliners.de/lufthansa-starlink-einbau-flugzeuge-monat-beschleunigen/91635",
+          by: "report",
         },
       },
       {
@@ -522,6 +541,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Brussels Airlines press release",
           url: "https://press.brusselsairlines.com/free-starlink-high-speed-wi-fi-takes-off-with-brussels-airlines",
+          by: "airline",
         },
       },
       {
@@ -538,6 +558,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Lufthansa Group newsroom",
           url: "https://newsroom.lufthansagroup.com/en/lufthansa-takes-off-with-starlink-high-speed-internet-for-the-first-time/",
+          by: "airline",
         },
       },
       {
@@ -546,6 +567,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "PAX International (Austrian Airlines release)",
           url: "https://www.pax-intl.com/ife-connectivity/connectivity-and-satellites/2026/09/08/austrian-airlines-brings-starlink-high-speed-internet-onboard/",
+          by: "report",
         },
       },
       {
@@ -617,6 +639,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "British Airways media centre",
           url: "https://mediacentre.britishairways.com/news/19032026/british-airways-first-starlink-flight-takes-off-making-the-airline-the-first-in-the-uk-to-launch-the-fastest-wi-fi-in-the-sky",
+          by: "airline",
         },
       },
       {
@@ -628,6 +651,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "British Airways media centre",
           url: "https://mediacentre.britishairways.com/news/19032026/british-airways-first-starlink-flight-takes-off-making-the-airline-the-first-in-the-uk-to-launch-the-fastest-wi-fi-in-the-sky",
+          by: "airline",
         },
       },
     ],
@@ -650,6 +674,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Aer Lingus media centre",
           url: "https://mediacentre.aerlingus.com/pressrelease/details/108/26607",
+          by: "airline",
         },
       },
       {
@@ -666,6 +691,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Aer Lingus media centre",
           url: "https://mediacentre.aerlingus.com/news/work-stream-or-game-aer-lingus-takes-off-with-starlink-the-fastest-wi-fi-in-the-sky/29032026",
+          by: "airline",
         },
       },
       {
@@ -703,11 +729,12 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
-        fact: "All eight of Iberia's Airbus A321XLRs have Starlink; the last, EC-OIL, left the La Muñoza maintenance base on November 12, 2026. The service is free for all passengers regardless of cabin or fare type, and is already installed on several of Iberia's A350s and A330s.",
+        fact: "All eight of Iberia's Airbus A321XLRs have Starlink; the last, EC-OIL, left the La Muñoza maintenance base on November 12, 2026. The service is free for all passengers regardless of cabin or fare type, available from boarding; to log in, passengers connect to the Iberia network and enter their email address or their frequent flyer number. It is already installed on several of Iberia's A350s and A330s.",
         asOf: "2026-11-12",
         source: {
           label: "Aviacionline",
           url: "https://www.aviacionline.com/english/commercial-aviation/europe/spain/all-of-iberia-s-a321xlrs-now-have-starlink-on-board_a6af5a5d74aa3de49099284b9",
+          by: "report",
         },
       },
       {
@@ -787,6 +814,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Air France press release (WebWire)",
           url: "https://www.webwire.com/ViewPressRel.asp?aId=327474",
+          by: "airline",
           mirror:
             "https://web.archive.org/web/20260703071359/https://corporate.airfrance.com/en/press-releases/complimentary-high-speed-wifi-now-available-board-air-france-flights",
         },
@@ -810,6 +838,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "SAS Group press release",
           url: "https://www.sasgroup.net/newsroom/press-releases/2026/sas-goes-live-with-starlink-high-speed-wifi/",
+          by: "airline",
         },
       },
       {
@@ -821,6 +850,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "SAS Group press release",
           url: "https://www.sasgroup.net/newsroom/press-releases/2026/sas-goes-live-with-starlink-high-speed-wifi/",
+          by: "airline",
         },
       },
       {
@@ -852,6 +882,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "WestJet (aircraft pages)",
           url: "https://www.westjet.com/en-ca/aircraft",
+          by: "airline",
         },
       },
       {
@@ -870,6 +901,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "WestJet media room",
           url: "https://westjet.mediaroom.com/2025-10-09-SKY-HIGH-STREAMING-ALERT-WestJet-equips-its-100th-aircraft-with-WestJet-Wi-Fi,-presented-by-TELUS,-free-for-WestJet-Rewards-members",
+          by: "airline",
         },
       },
       {
@@ -984,6 +1016,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Future Travel Experience",
           url: "https://www.futuretravelexperience.com/2026/07/copa-airlines-becomes-first-in-latin-america-to-offer-starlink-inflight-connectivity/",
+          by: "report",
         },
       },
     ],
@@ -1014,6 +1047,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "airBaltic — internet on board",
           url: "https://www.airbaltic.com/en/extra-services/fast-and-free-internet-on-board",
+          by: "airline",
         },
       },
     ],
@@ -1051,6 +1085,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Simple Flying",
           url: "https://simpleflying.com/southwest-first-starlink-wifi-flight-300-jets-2026/",
+          by: "report",
         },
       },
       {
@@ -1095,6 +1130,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "One Mile at a Time",
           url: "https://onemileatatime.com/news/korean-air-free-starlink-wi-fi/",
+          by: "report",
         },
       },
       {
@@ -1103,6 +1139,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "TeslaNorth",
           url: "https://teslanorth.com/2026/09/15/asiana-airlines-starlink-free-wifi-onboard/",
+          by: "report",
         },
       },
       {
@@ -1149,6 +1186,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "CAPA — Centre for Aviation",
           url: "https://centreforaviation.com/news/gulf-air-launches-first-aircraft-equipped-with-starlink-1359284",
+          by: "report",
         },
       },
     ],
@@ -1181,6 +1219,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "CAPA — Centre for Aviation",
           url: "https://centreforaviation.com/news/zipair-ceo-we-completed-installation-of-starlink-inflight-connectivity-on-entire-fleet-1367868",
+          by: "report",
         },
       },
     ],
@@ -1205,6 +1244,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "SpaceNews (JSX/SpaceX release)",
           url: "https://spacenews.com/hop-on-jet-service-jsx-becomes-the-first-air-carrier-to-adopt-revolutionary-starlink-high-speed-internet-service/",
+          by: "report",
         },
       },
       {
@@ -1216,6 +1256,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "50skyshades (JSX release)",
           url: "https://50skyshades.com/news/airlines/jsx-becomes-first-to-offer-free-instant-access-starlink-wi-fi-across-its-atr-42-600-fleet",
+          by: "report",
         },
       },
       {
@@ -1224,6 +1265,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Private Jet Card Comparisons",
           url: "https://privatejetcardcomparisons.com/2023/05/08/by-the-seat-private-jet-jsx-completes-starlink-wifi-installation/",
+          by: "report",
         },
       },
     ],
@@ -1316,6 +1358,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Morocco World News",
           url: "https://www.moroccoworldnews.com/2026/10/341102/royal-air-maroc-to-equip-41-aircraft-with-starlink-wi-fi-starting-in-2027/",
+          by: "report",
         },
       },
     ],
@@ -1669,6 +1712,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "KLM newsroom",
           url: "https://news.klm.com/free-high-speed-wi-fi-on-klm-intercontinental-flights/",
+          by: "airline",
         },
       },
       {
@@ -1973,6 +2017,7 @@ const UA_TIMELINE_SOURCES = {
   dish560: {
     label: "United",
     url: "https://www.prnewswire.com/news-releases/united-teams-up-with-dish-to-broadcast-professional-and-college-football-games-live-on-starlink-enabled-seatback-screens-302882330.html",
+    by: "airline",
     published: "2026-09-17",
   },
   x880: {

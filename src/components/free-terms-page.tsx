@@ -15,6 +15,11 @@ import { fmt } from "./ui/format";
 
 export const FREE_TERMS_TITLE = "Is Starlink Wi-Fi free? Each airline's terms";
 
+/** For a source that calls the service free and says nothing of an account:
+ * the silence, said as silence. */
+const NEED_UNSTATED =
+  "The airline doesn't say, in the statement cited here, whether you need an account.";
+
 const OUTBOUND = "underline decoration-dotted underline-offset-2 hover:text-accent";
 
 const names = (rows: readonly FreeTermsRow[]) => {
@@ -30,15 +35,22 @@ const airlines = (n: number) => `${fmt(n)} ${n === 1 ? "airline" : "airlines"}`;
  * line can never say more than the rows do. */
 export function freeTermsAnswer(rows: readonly FreeTermsRow[] = freeTermsFlying()): string {
   const of = (access: FreeTermsRow["access"]) => rows.filter((r) => r.access === access);
-  const everyone = of("everyone");
+  const noLogin = of("no-login");
   const account = of("account");
+  const signIn = of("sign-in");
   const some = of("some");
+  const unstated = of("unstated");
   const unsettled = of("unsettled");
   const parts = [
-    everyone.length > 0 && `${fmt(everyone.length)} have said it is free for every passenger`,
+    noLogin.length > 0 &&
+      `${fmt(noLogin.length)} ${noLogin.length === 1 ? "says" : "say"} in words that it is free with no login (${names(noLogin)})`,
     account.length > 0 &&
       `${fmt(account.length)} that it is free once you sign in with a loyalty or airline account`,
+    signIn.length > 0 &&
+      `${names(signIn)} that it is free after a sign-in that takes an email address or a frequent flyer number`,
     some.length > 0 && `${names(some)} that it is free only for some passengers`,
+    unstated.length > 0 &&
+      `${fmt(unstated.length)} call it free without saying whether you need an account`,
   ].filter((p): p is string => Boolean(p));
   const counted =
     parts.length < 2
@@ -51,7 +63,8 @@ export function freeTermsAnswer(rows: readonly FreeTermsRow[] = freeTermsFlying(
 
 /** Questions the rows answer, each built from the rows it speaks for. */
 export function freeTermsFaq(rows: readonly FreeTermsRow[] = freeTermsFlying()): FaqEntry[] {
-  const everyone = rows.filter((r) => r.access === "everyone");
+  const noLogin = rows.filter((r) => r.access === "no-login");
+  const unstated = rows.filter((r) => r.access === "unstated");
   const subscription = rows.filter((r) => /subscri/i.test(r.freeFor));
   return [
     {
@@ -62,11 +75,17 @@ export function freeTermsFaq(rows: readonly FreeTermsRow[] = freeTermsFlying()):
           : ""
       }`,
     },
-    ...(everyone.length > 0
+    // Asked only while a row answers it: silence about an account is not an
+    // answer, so the airlines that are silent are named as silent.
+    ...(noLogin.length > 0
       ? [
           {
-            q: "Which airlines make Starlink free without an account?",
-            a: `By the statements listed here: ${names(everyone)}. Each is as of the date in its row.`,
+            q: "Does any airline say Starlink is free with no login?",
+            a: `By the statements listed here, ${names(noLogin)} ${noLogin.length === 1 ? "says" : "say"} so in words, as of the dates in ${noLogin.length === 1 ? "its row" : "their rows"}.${
+              unstated.length > 0
+                ? ` ${names(unstated)} ${unstated.length === 1 ? "calls" : "call"} it free without saying whether you need an account or a sign-in, so ${unstated.length === 1 ? "it is" : "they are"} not counted as that.`
+                : ""
+            }`,
           },
         ]
       : []),
@@ -83,6 +102,10 @@ function SourceLine({ sources }: { sources: readonly FreeTermsSource[] }) {
             {formatFactDate(s.date)}
           </time>
           {" · "}
+          <span data-source-by={s.by}>
+            {s.by === "airline" ? "the airline's own statement" : "reported by"}
+          </span>
+          {s.by === "airline" ? ": " : " "}
           <a href={s.url} target="_blank" rel="noopener noreferrer" className={OUTBOUND}>
             {s.label}
           </a>
@@ -119,7 +142,7 @@ function TermsRow({ row }: { row: FreeTermsRow }) {
       </h3>{" "}
       <dl className="mt-2 grid gap-x-6 gap-y-3 sm:grid-cols-3">
         <Term label="Free for">{`${row.freeFor}.`}</Term>
-        <Term label="What you need">{row.need ? `${row.need}.` : "Nothing is stated."}</Term>
+        <Term label="What you need">{row.need ? `${row.need}.` : NEED_UNSTATED}</Term>
         <Term label={row.starts ? "Starts" : "Limits"}>
           {row.starts ? `${row.starts}.` : row.limit ? `${row.limit}.` : "No time limit is stated."}
         </Term>
@@ -157,7 +180,7 @@ export default function FreeTermsPage({ site, pageLinks, currentPath }: FreeTerm
       <Section
         bare
         title="Airlines flying Starlink today"
-        dek="Each row is what the airline has said, from its own page or a named report of it, as of the date in the row. Terms change, so a row is true for its date and may not be for yours."
+        dek="Each row is what the airline has said, as of the date in the row. Each source line says whether it is the airline's own statement or another publisher's report of it. Terms change, so a row is true for its date and may not be for yours."
       >
         <TermsList rows={flying} />
       </Section>

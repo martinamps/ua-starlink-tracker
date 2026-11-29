@@ -100,14 +100,94 @@ describe("the hub's /is-starlink-free", () => {
     const answer = freeTermsAnswer(rows);
     expect(page).toContain(answer);
     const count = (access: string) => rows.filter((r) => r.access === access).length;
-    expect(count("everyone") + count("account") + count("some") + count("unsettled")).toBe(
-      rows.length
-    );
+    expect(
+      count("no-login") +
+        count("account") +
+        count("sign-in") +
+        count("some") +
+        count("unstated") +
+        count("unsettled")
+    ).toBe(rows.length);
     expect(answer).toContain(`Of the ${rows.length} airlines`);
-    expect(answer).toContain(`${count("everyone")} have said it is free for every passenger`);
-    for (const r of rows.filter((x) => x.access === "unsettled" || x.access === "some")) {
+    expect(answer).toContain(
+      `${count("unstated")} call it free without saying whether you need an account`
+    );
+    for (const r of rows.filter((x) => !["account", "unstated"].includes(x.access))) {
       expect(answer).toContain(r.name);
     }
+    expect(answer).not.toMatch(/every passenger|without an account/);
+  });
+
+  test("no login needed is said only where a held fact says it in words", () => {
+    const all = [...freeTermsFlying(), ...freeTermsAnnounced()];
+    const heldWords = (slug: string) => {
+      const def = FREE_TERMS_DEFS.find((d) => d.slug === slug);
+      const entry = AIRLINE_FACTS.find((e) => e.slug === slug);
+      return (def?.facts ?? [])
+        .flatMap((url) => entry?.facts.filter((f) => f.source.url === url) ?? [])
+        .map((f) => f.fact)
+        .join(" ");
+    };
+    const noLogin = all.filter((r) => r.access === "no-login");
+    for (const r of noLogin) expect(heldWords(r.slug), r.slug).toMatch(/\bno ([\w ]+ )?login\b/i);
+    // "Free for all customers" and "all cabins" say who, not how: such a row
+    // is silent, says so, and is in no list of airlines that need no account.
+    const unstated = all.filter((r) => r.access === "unstated");
+    expect(unstated.length).toBeGreaterThan(0);
+    for (const r of unstated) {
+      expect(r.need, r.slug).toBeNull();
+      expect(heldWords(r.slug), r.slug).not.toMatch(/log ?in|account|sign in|member/i);
+    }
+    for (const r of all) if (r.access !== "unstated") expect(r.need, r.slug).not.toBeNull();
+    const silent =
+      "The airline doesn't say, in the statement cited here, whether you need an account.";
+    expect(page.split(silent).length - 1).toBe(unstated.length);
+    expect(page).not.toContain("Nothing is stated");
+    expect(page).not.toMatch(/free without an account|free for every passenger/i);
+
+    const faq = freeTermsFaq();
+    const q = faq.find((f) => /no login/.test(f.q));
+    expect(q).toBeDefined();
+    const said = (q?.a as string).split(" so in words")[0];
+    for (const r of freeTermsFlying()) {
+      expect(said.includes(r.name), r.slug).toBe(r.access === "no-login");
+    }
+    // The same holds for the description a search result or a share shows.
+    const meta = [...page.matchAll(/<meta[^>]+content="([^"]*)"/g)].map((m) => m[1]).join(" ");
+    expect(meta).not.toMatch(/without an account|every passenger/i);
+  });
+
+  test("a sign-in the cited page describes is on the row", () => {
+    const iberia = freeTermsFlying().find((r) => r.slug === "iberia");
+    expect(iberia?.access).toBe("sign-in");
+    const held = AIRLINE_FACTS.find((e) => e.slug === "iberia")?.facts.find(
+      (f) => f.source.url === iberia?.sources[0].url
+    );
+    expect(held?.fact).toContain("enter their email address or their frequent flyer number");
+    expect(page).toContain(`${iberia?.need}.`);
+  });
+
+  test("each source line says in words whose page it is, from the fact's own field", () => {
+    const cited = new Set(FREE_TERMS_DEFS.flatMap((d) => d.facts));
+    for (const entry of AIRLINE_FACTS) {
+      for (const f of entry.facts) {
+        if (cited.has(f.source.url)) expect(f.source.by, f.source.url).toBeDefined();
+        if (f.source.secondHand && f.source.by) expect(f.source.by, f.source.url).toBe("report");
+      }
+    }
+    const kinds = new Set<string>();
+    for (const row of [...freeTermsFlying(), ...freeTermsAnnounced()]) {
+      for (const s of row.sources) {
+        kinds.add(s.by);
+        const href = s.url.replace(/&/g, "&amp;");
+        const words =
+          s.by === "airline"
+            ? `<span data-source-by="airline">the airline's own statement</span>: `
+            : `<span data-source-by="report">reported by</span> `;
+        expect(page, `${row.slug} ${s.label}`).toContain(`${words}<a href="${href}"`);
+      }
+    }
+    expect([...kinds].sort()).toEqual(["airline", "report"]);
   });
 
   test("each airline's name links to a hub page that serves", async () => {
@@ -232,6 +312,37 @@ describe("the when answer on a tenant's /install-rate", () => {
     const a = airline(600, 1000);
     const spans = { ...a, stats: { ...a.stats, projections: [] } };
     expect(whenAnswer(spans)).toBeNull();
+  });
+
+  test("only United's page opens with it: every other tenant's is as it was", async () => {
+    // Alaska has a whole-fleet target of its own, and still gets no sentence:
+    // its target page says "by 2027" and names no programme.
+    const alaska = rolloutTargets("AS");
+    expect(alaska.some((t) => t.fractionOfTracked === 1 && !t.fractionSpans)).toBe(true);
+    const as: AirlineInstallRate = {
+      ...airline(600, 1000),
+      code: "AS",
+      name: "Alaska Airlines",
+      shortName: "Alaska",
+      stats: computeInstallRate({
+        daily,
+        equipped: 200,
+        total: 400,
+        targets: alaska,
+        nowMs: NOW,
+      }),
+    };
+    expect(as.stats.projections.some((p) => p.target.fractionOfTracked === 1)).toBe(true);
+    expect(whenAnswer(as)).toBeNull();
+
+    for (const site of Object.values(SITES)) {
+      if (site.key === SITES.united.key) continue;
+      const res = await bodyOf(app, "/install-rate", site.canonicalHost);
+      if (res.status !== 200) continue;
+      const html = text(res.text);
+      expect(html.match(/<h1[^>]*>([^<]*)<\/h1>/)?.[1], site.key).toBe("Starlink install pace");
+      expect(html, site.key).not.toContain("have free Wi-Fi on every plane");
+    }
   });
 
   test("the hub's install pace page keeps its own heading", async () => {

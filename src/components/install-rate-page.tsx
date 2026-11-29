@@ -258,6 +258,13 @@ function wholeFleetTarget(stats: InstallRateStats): TargetProjection | null {
 const deadlineWords = (deadline: string) =>
   deadline.endsWith("-12-31") ? `the end of ${deadline.slice(0, 4)}` : formatFactDate(deadline);
 
+/** Airlines whose sentence below was read against the target's own source.
+ * The sentence joins a deadline, a programme name and "free" from three places
+ * in the registry, so it is only as true as that reading: Alaska's target page
+ * says "by 2027" and names no programme, and a later Alaska statement says
+ * "early 2027". An airline joins this list with a sentence its sources carry. */
+const WHEN_ANSWER_AIRLINES: ReadonlySet<string> = new Set(["UA"]);
+
 /** The traveller's question and its answer in one sentence: the airline's own
  * target with its source, then the month our measured pace reaches it. The
  * month follows targetStatus's rule: none where the counts disagree or the
@@ -265,6 +272,7 @@ const deadlineWords = (deadline: string) =>
 export function whenAnswer(
   a: AirlineInstallRate
 ): { heading: string; dek: React.ReactNode } | null {
+  if (!WHEN_ANSWER_AIRLINES.has(a.code)) return null;
   const p = wholeFleetTarget(a.stats);
   if (!p) return null;
   const programme = AIRLINES[a.code]?.freeForMembersOf;

@@ -6,6 +6,8 @@
  * source label and date from that fact, so the terms and their receipt cannot
  * drift apart. A row whose URL is not a held fact fails the build of the page
  * (tests/free-terms.test.ts), and so does a fact that never mentions a price.
+ * "No account needed" is said only where a held fact says it in words; a
+ * source that calls the service free and stops there is shown as silent.
  *
  * Left off on purpose: an airline with no held statement on price (Virgin
  * Atlantic, flydubai, Singapore, the Indigo Partners airlines), one whose
@@ -20,11 +22,24 @@ import {
   factStamp,
 } from "./rollout-facts";
 
-/** What a traveller has to have, at its coarsest: nothing, an account with
- * the airline, or a status, cabin or subscription most passengers lack.
- * "unsettled" is for held sources that leave it open, so the page's counts
- * never file such an airline under an answer nobody gave. */
-export type FreeTermsAccess = "everyone" | "account" | "some" | "unsettled";
+/** What a traveller has to have, at its coarsest, and only as far as the held
+ * source says it in words:
+ * - "no-login": the source says no login or account is needed. "Free for all
+ *   customers" or "in all cabins" is not that: it says who, not how.
+ * - "account": an account with the airline or its loyalty programme.
+ * - "sign-in": a sign-in step that takes an email address or a member number,
+ *   so no membership is required.
+ * - "some": a status, cabin or subscription most passengers lack.
+ * - "unstated": the source calls it free and is silent on any account.
+ * - "unsettled": the held sources leave it open.
+ * Silence is never filed under an answer nobody gave. */
+export type FreeTermsAccess =
+  | "no-login"
+  | "account"
+  | "sign-in"
+  | "some"
+  | "unstated"
+  | "unsettled";
 
 interface FreeTermsDef {
   /** /airlines/{slug}, and the entry the facts come from. */
@@ -34,7 +49,8 @@ interface FreeTermsDef {
   name?: string;
   access: FreeTermsAccess;
   freeFor: string;
-  /** What you need to join or sign in to; null when the source names nothing. */
+  /** What you need to join or sign in to, or the source's own words that you
+   * need nothing; null when the source is silent ("unstated" rows only). */
   need: string | null;
   /** A time limit, a place it doesn't work, or what everyone else pays. */
   limit?: string;
@@ -87,7 +103,7 @@ const DEFS: readonly FreeTermsDef[] = [
   },
   {
     slug: "emirates",
-    access: "everyone",
+    access: "no-login",
     freeFor: "Every passenger, in all cabins",
     need: "Nothing: no payment and no Skywards login",
     facts: [
@@ -113,7 +129,7 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "iag",
     name: "British Airways",
-    access: "everyone",
+    access: "unstated",
     freeFor: "All customers, in every cabin",
     need: null,
     facts: [
@@ -122,7 +138,7 @@ const DEFS: readonly FreeTermsDef[] = [
   },
   {
     slug: "aer-lingus",
-    access: "everyone",
+    access: "unstated",
     freeFor: "Passengers in all cabins",
     need: null,
     facts: [
@@ -132,9 +148,9 @@ const DEFS: readonly FreeTermsDef[] = [
   },
   {
     slug: "iberia",
-    access: "everyone",
+    access: "sign-in",
     freeFor: "All passengers, whatever the cabin or fare type",
-    need: null,
+    need: "To log in on the Iberia network with your email address or frequent flyer number",
     facts: [
       "https://www.aviacionline.com/english/commercial-aviation/europe/spain/all-of-iberia-s-a321xlrs-now-have-starlink-on-board_a6af5a5d74aa3de49099284b9",
     ],
@@ -180,7 +196,7 @@ const DEFS: readonly FreeTermsDef[] = [
   },
   {
     slug: "airbaltic",
-    access: "everyone",
+    access: "unstated",
     freeFor: "Passengers, from boarding through the flight",
     need: null,
     facts: ["https://www.airbaltic.com/en/extra-services/fast-and-free-internet-on-board"],
@@ -195,7 +211,7 @@ const DEFS: readonly FreeTermsDef[] = [
   },
   {
     slug: "korean-air",
-    access: "everyone",
+    access: "unstated",
     freeFor: "Passengers on Starlink aircraft; Asiana's is stated for all cabin classes",
     need: null,
     facts: [
@@ -205,7 +221,7 @@ const DEFS: readonly FreeTermsDef[] = [
   },
   {
     slug: "gulf-air",
-    access: "everyone",
+    access: "unstated",
     freeFor: "Passengers in all cabin classes",
     need: null,
     facts: [
@@ -214,7 +230,7 @@ const DEFS: readonly FreeTermsDef[] = [
   },
   {
     slug: "zipair",
-    access: "everyone",
+    access: "unstated",
     freeFor: "Passengers in all cabin classes",
     need: null,
     facts: [
@@ -223,11 +239,13 @@ const DEFS: readonly FreeTermsDef[] = [
   },
   {
     slug: "jsx",
-    access: "everyone",
+    access: "no-login",
     freeFor: "Passengers on all flights",
-    need: null,
+    need: "Nothing: no login, by its 2022 announcement. On its ATR 42-600s, its 2026 release says, customers pick the network name and enter no card details",
     facts: [
       "https://privatejetcardcomparisons.com/2023/05/08/by-the-seat-private-jet-jsx-completes-starlink-wifi-installation/",
+      "https://spacenews.com/hop-on-jet-service-jsx-becomes-the-first-air-carrier-to-adopt-revolutionary-starlink-high-speed-internet-service/",
+      "https://50skyshades.com/news/airlines/jsx-becomes-first-to-offer-free-instant-access-starlink-wi-fi-across-its-atr-42-600-fleet",
     ],
   },
   {
@@ -254,6 +272,8 @@ export interface FreeTermsSource {
   label: string;
   url: string;
   mirror?: string;
+  /** Whose page it is, from the fact's own `source.by`. */
+  by: "airline" | "report";
   /** "as of" for a claim its source dates, "checked" for an undated page. */
   stamp: "as of" | "checked";
   date: string;
@@ -290,10 +310,12 @@ function resolve(def: FreeTermsDef): FreeTermsRow | null {
   for (const url of def.facts) {
     const fact = heldFact(entry, url);
     // A row is only as good as its receipts: one missing and the row goes.
-    if (!fact) return null;
+    // And a receipt that doesn't say whose page it is can't be shown as either.
+    if (!fact?.source.by) return null;
     const stamp = factStamp(fact);
     sources.push({
       label: fact.source.label,
+      by: fact.source.by,
       url: fact.source.url,
       ...(fact.source.mirror ? { mirror: fact.source.mirror } : {}),
       stamp: stamp.label,
