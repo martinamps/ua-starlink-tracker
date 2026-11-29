@@ -334,7 +334,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "complete",
     statusLabel: "Complete (Airbus fleet)",
     summary:
-      "Every A330 and A321neo has had free Starlink since September 2024. Hawaiian was the first major U.S. carrier to debut Starlink and the first major airline to offer it at no cost. It does not plan to offer connectivity on its 717 interisland jets.",
+      "Every A330 and A321neo has Starlink: Alaska's October 26, 2026 tracker lists both types as complete. Hawaiian was the first major U.S. carrier to debut Starlink, and its September 2024 release called it the first major airline to offer Starlink at no cost. It does not plan to offer connectivity on its 717 interisland jets.",
     facts: [
       {
         fact: "Hawaiian completed Starlink installation across its 24 A330s, having become the first major U.S. carrier to debut Starlink in February 2024 on its A321neos. Per the same release, it was also the first major airline to offer travelers Starlink at no cost.",

@@ -188,6 +188,7 @@ import {
   AirlineFactsPage,
   type AirlineOverview,
   AirlinesIndexPage,
+  type FlightCheckLead,
   type TrackedLink,
   type TypePhase,
   factsHeadline,
@@ -233,6 +234,7 @@ import IsStarlinkFreePage, {
   freeAccessAnswer,
   freeAccess,
 } from "../components/is-starlink-free-page";
+import { HUB_CHECK_ANCHOR } from "../components/layout";
 import type { Link as PageLink } from "../components/layout";
 import { firstReadNote, firstReadTakenBackNote } from "../database/first-read";
 import { recordFlightAnswers } from "../database/flight-answers";
@@ -5975,6 +5977,18 @@ function factsPageMeta(entry: AirlineFactsEntry): PageMeta {
   };
 }
 
+/** Qatar is the one airline with a hub page and no site of its own whose
+ * flights the hub answers, so its page says what that answer rests on and
+ * leads to the hub's form. The limits are the lookup's own constants. */
+function hubFlightCheckLead(cfg: AirlineConfig): FlightCheckLead | null {
+  if (cfg.code !== "QR") return null;
+  return {
+    text: `For one flight, on the Qatar routes we follow: we go by the aircraft type Qatar publishes about ${QATAR_PUBLISHED_DAYS_FORWARD} days ahead, and further out by the types flown in the last ${QATAR_HISTORY_WINDOW_DAYS} days. By type, never by single aircraft.`,
+    href: `/#${HUB_CHECK_ANCHOR}`,
+    label: "Check a Qatar flight →",
+  };
+}
+
 const airlineDetailPage: Handler = (ctx) => {
   const trimmed = ctx.url.pathname.replace(/\/+$/, "");
   // Bare /airlines/ is the index with a stray slash, not a missing airline —
@@ -6037,6 +6051,7 @@ const airlineDetailPage: Handler = (ctx) => {
         overview,
         facts: factsForCode(cfg.code),
         phases: passengerPhases(cfg.code, ctx.getReader(cfg.code)),
+        flightCheck: hubFlightCheckLead(cfg),
       },
       200,
       // Same stamp the sitemap gives this URL when indexable; noindex pages still
