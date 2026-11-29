@@ -84,6 +84,12 @@ export function bootDelayMs(
   return Math.max(baseDelayMs, last + intervalMs - nowMs);
 }
 
+/** True when an unstamped job's first-run delay is a whole number of its
+ * intervals (and not zero), so its setInterval ticks at that same moment. */
+function landsOnIntervalTick(initialDelayMs: number, intervalMs: number): boolean {
+  return initialDelayMs > 0 && intervalMs > 0 && initialDelayMs % intervalMs === 0;
+}
+
 export interface JobHandle {
   /** One scheduling decision + run. Never rejects — tests drive this directly. */
   tick(): Promise<void>;
@@ -171,7 +177,12 @@ export function startJob(opts: JobOptions): JobHandle {
   }
 
   const interval = clock.setInterval(safeTick, intervalMs);
-  const initial = initialDelayMs !== undefined ? clock.setTimeout(safeTick, initialDelayMs) : null;
+  // A first run that falls on an interval tick would fire beside it and log a
+  // "skipping tick" for its twin; the interval's own tick is that run.
+  const initial =
+    initialDelayMs !== undefined && !landsOnIntervalTick(initialDelayMs, intervalMs)
+      ? clock.setTimeout(safeTick, initialDelayMs)
+      : null;
 
   return {
     tick,

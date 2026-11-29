@@ -9,6 +9,7 @@
  * request's shape, and one field of that shape is a number the caller typed.
  */
 
+import { heapStats } from "bun:jsc";
 import { describe, expect, test } from "bun:test";
 import { pureMemo, zoneDate } from "../src/scripts/starlink-predictor";
 import { slowPlanShape } from "../src/server/app";
@@ -92,6 +93,31 @@ describe("kept clock conversions", () => {
     const before = computes;
     for (let round = 0; round < 3; round++) for (let i = 0; i < 4 * cap; i++) ask(1000 + i);
     expect(computes - before).toBeGreaterThanOrEqual(2 * 4 * cap);
+  });
+});
+
+describe("the cap on kept clock conversions", () => {
+  // The cap is what holds the kept maps to their memory: one of these maps
+  // filled to it in the worst shape (a middle key per answer, as one zone's
+  // instants are) holds about 5 MB, so three such maps and the small next-day
+  // one stay near the 22 MB the planner's comment promises. A cap removed, or
+  // raised back toward the 100,000 it once was, holds several times that.
+  const BUDGET_MB = 7.5;
+
+  test("one map asked far past its cap in the worst shape stays inside its share", () => {
+    const heapMb = () => {
+      Bun.gc(true);
+      return heapStats().heapSize / 1e6;
+    };
+    const start = Date.UTC(2027, 0, 1) / 1000;
+    const base = heapMb();
+    let peak = 0;
+    for (let i = 0; i < 40_000; i++) {
+      zoneDate(start + i * 60, "America/Chicago");
+      if (i % 2_500 === 2_499) peak = Math.max(peak, heapMb() - base);
+    }
+    expect(peak).toBeGreaterThan(1);
+    expect(peak).toBeLessThan(BUDGET_MB);
   });
 });
 

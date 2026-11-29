@@ -2576,9 +2576,11 @@ function departureClock(sec: number, zone: string): { date: string; minutes: num
  *
  * `cap` counts answers, and an answer under a middle key of its own costs an
  * inner map, some 480 bytes: 100,000 instants held 45 MB. The caps below hold
- * the four maps to about 22 MB at the very worst. One plan asks for under
- * 3,000 of each, and a day of undated plans on a stand-in twice United's size
- * for under 10,000, so a drop is rare and costs only the working out.
+ * the four maps to about 17-23 MB at the very worst (measured under --smol);
+ * tests/planner-kept-answers.test.ts fails if the cap is lifted. A heavy
+ * undated plan (IAH-NGO on a stand-in) made 11,246 fresh conversions across
+ * the four maps, so a run of heavy plans can drop a map now and then; a drop
+ * costs only the working out, never a different answer.
  */
 export function pureMemo<A, B, C, V>(cap: number): (a: A, b: B, c: C, compute: () => V) => V {
   const held = new Map<A, Map<B, Map<C, V>>>();

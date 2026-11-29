@@ -6,7 +6,7 @@
  * the airline registry.
  */
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import {
   AIRLINES,
   COMMUNITY_SOURCE_UPDATED_META,
@@ -36,6 +36,7 @@ import {
 import { buildRoster, fleetSyncInitialDelayMs, rosterSources } from "../src/scripts/fleet-sync";
 import { ingestQatarSchedule } from "../src/scripts/qatar-schedule-ingester";
 import { type SheetScrapeResult, runSheetScrape } from "../src/scripts/sheet-scrape";
+import { SHEET_WATCH_INTERVAL_MS } from "../src/scripts/sheet-watch";
 import type { FleetStats } from "../src/types";
 import {
   type JobClock,
@@ -1136,5 +1137,72 @@ describe("restarts don't re-run jobs that aren't due", () => {
     setMeta(db, "jobStartedAt:faa_registry", "not-a-date", "ALL");
     expect(stamps.read("faa_registry")).toBeNull();
     db.close();
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// A first run that lands on an interval tick — 29 Nov 2026: sheet_watch (first
+// run after one interval, no stamps) logged "skipping tick" once per boot, its
+// first-run timer and its interval firing at the same moment.
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe("an unstamped job's first run and its interval don't collide", () => {
+  /** Run start times (ms after boot) through `endMs`, and the skip warnings. */
+  async function bootOnce(
+    intervalMs: number,
+    initialDelayMs: number | undefined,
+    endMs: number,
+    slow = false
+  ) {
+    const T0 = Date.parse("2026-11-29T19:12:00Z");
+    const tl = timelineClock(T0);
+    const startsAt: number[] = [];
+    const skips: string[] = [];
+    const spy = spyOn(console, "error").mockImplementation((line: unknown) => {
+      if (String(line).includes("skipping tick")) skips.push(String(line));
+    });
+    const pending: Array<() => void> = [];
+    try {
+      const handle = startJob({
+        name: "t_first_run",
+        intervalMs,
+        initialDelayMs,
+        clock: tl.clock,
+        run: () => {
+          startsAt.push(tl.clock.now() - T0);
+          // A slow run is still going when a twin tick arrives at its moment.
+          if (slow) return new Promise<void>((r) => pending.push(r));
+        },
+      });
+      await tl.runUntil(T0 + endMs);
+      handle.stop();
+    } finally {
+      for (const r of pending) r();
+      spy.mockRestore();
+    }
+    return { startsAt, skips };
+  }
+
+  test("first delay equal to the interval (sheet_watch): one run per tick, no skip warning", async () => {
+    const X = SHEET_WATCH_INTERVAL_MS;
+    const quick = await bootOnce(X, X, 3 * X);
+    expect(quick.startsAt).toEqual([X, 2 * X, 3 * X]);
+    const slow = await bootOnce(X, X, X + 1);
+    expect(slow.startsAt).toEqual([X]);
+    expect(slow.skips).toEqual([]);
+  });
+
+  test("a first delay of a whole number of intervals runs once at that moment", async () => {
+    const X = 30_000;
+    const { startsAt } = await bootOnce(X, 2 * X, 3 * X);
+    expect(startsAt).toEqual([X, 2 * X, 3 * X]);
+  });
+
+  test("every other job keeps its timing: first run at its delay, then on the interval", async () => {
+    expect((await bootOnce(22_500, 15_000, 70_000)).startsAt).toEqual([
+      15_000, 22_500, 45_000, 67_500,
+    ]);
+    expect((await bootOnce(600_000, 0, 1_300_000)).startsAt).toEqual([0, 600_000, 1_200_000]);
+    expect((await bootOnce(60_000, undefined, 130_000)).startsAt).toEqual([60_000, 120_000]);
   });
 });
