@@ -18,6 +18,7 @@ const KIND_WORD = { tail: "Aircraft", type: "Type", flight: "Flight" } as const;
 function Answer({ result, examples }: { result: FleetSearchResult; examples: string[] }) {
   if (result.kind === "go") return null;
   if (result.kind === "list") {
+    const typesOnly = result.hits.every((h) => h.kind === "type");
     return (
       <div id="fleet-search-result" className="mt-4 text-sm text-secondary">
         <p className="mb-2">
@@ -25,13 +26,15 @@ function Answer({ result, examples }: { result: FleetSearchResult; examples: str
             ? result.total > result.hits.length
               ? `The first ${fmt(result.hits.length)} of ${fmt(result.total)} aircraft whose tail starts with “${result.query}”:`
               : `Aircraft whose tail starts with “${result.query}”:`
-            : `“${result.query}” could be more than one thing:`}
+            : typesOnly
+              ? `Aircraft types that match “${result.query}”:`
+              : `“${result.query}” could be more than one thing:`}
         </p>{" "}
         <ul className="flex flex-wrap gap-2">
           {result.hits.map((h) => (
             <li key={h.href}>
               <Chip href={h.href}>
-                {result.partial ? h.label : `${KIND_WORD[h.kind]}: ${h.label}`}
+                {result.partial || typesOnly ? h.label : `${KIND_WORD[h.kind]}: ${h.label}`}
               </Chip>
             </li>
           ))}
