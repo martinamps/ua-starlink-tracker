@@ -37,6 +37,7 @@ import { startQatarScheduleIngester } from "./src/scripts/qatar-schedule-ingeste
 import { startRouteBacktestJob } from "./src/scripts/route-backtest";
 import { startSecAnchorsJob } from "./src/scripts/sec-anchors";
 import { runSheetScrape } from "./src/scripts/sheet-scrape";
+import { startSheetWatch } from "./src/scripts/sheet-watch";
 import { startGeofeedJob } from "./src/scripts/starlink-geofeed";
 import { PLANNER_WARM_INTERVAL_SEC } from "./src/scripts/starlink-predictor";
 import { startStarlinkVerifier } from "./src/scripts/starlink-verifier";
@@ -93,14 +94,32 @@ setTimeout(() => {
 // Background jobs (raw db; not request-scoped)
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The hourly job and the sheet watch share one read: never two at once. A
+// read older than the job runner's stuck limit no longer holds the next one
+// back, as the hourly job alone allowed.
+const SHEET_READ_STUCK_MS = 15 * 60 * 1000;
+let sheetReadStartedAt: number | null = null;
+const sheetReadRunning = () =>
+  sheetReadStartedAt !== null && Date.now() - sheetReadStartedAt < SHEET_READ_STUCK_MS;
+
 async function updateStarlinkData(ctx?: JobRunContext) {
-  const result = await runSheetScrape(db, undefined, ctx);
-  // A refused roster replace still scanned/healed; only a hard error (sheet
-  // fetch threw) or an abandoned (stuck-escaped) run skips the discovery pass.
-  if (result.outcome === "success" || result.outcome === "refused") {
-    await checkNewPlanes(db).catch((err) => logError("Error checking new planes", err));
+  if (sheetReadRunning()) {
+    info("Sheet read already running; this one skipped");
+    return null;
   }
-  return result;
+  const startedAt = Date.now();
+  sheetReadStartedAt = startedAt;
+  try {
+    const result = await runSheetScrape(db, undefined, ctx);
+    // A refused roster replace still scanned/healed; only a hard error (sheet
+    // fetch threw) or an abandoned (stuck-escaped) run skips the discovery pass.
+    if (result.outcome === "success" || result.outcome === "refused") {
+      await checkNewPlanes(db).catch((err) => logError("Error checking new planes", err));
+    }
+    return result;
+  } finally {
+    if (sheetReadStartedAt === startedAt) sheetReadStartedAt = null;
+  }
 }
 
 const jobs: JobHandle[] = [];
@@ -122,6 +141,14 @@ if (JOBS_ENABLED) {
         info("Running scheduled update...");
         await updateStarlinkData(ctx);
       },
+    })
+  );
+  // Between those reads: the sheet's summary tab, every ten minutes, and a
+  // read as soon as it moves (src/scripts/sheet-watch.ts).
+  track(
+    startSheetWatch(db, {
+      scrape: (ctx) => updateStarlinkData(ctx),
+      scrapeRunning: sheetReadRunning,
     })
   );
 
