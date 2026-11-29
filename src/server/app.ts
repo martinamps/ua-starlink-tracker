@@ -5368,6 +5368,7 @@ const fleetPage: Handler = (ctx) => {
       typeLinks,
       installRateHref:
         ctx.site.features.installRatePage && hasInstallRate(ctx) ? "/install-rate" : null,
+      basemapHref: ROUTES_BASEMAP_HREF,
       search,
       searchValue: rawQuery?.replace(/\s+/g, " ").trim().slice(0, FLEET_QUERY_MAX),
     }

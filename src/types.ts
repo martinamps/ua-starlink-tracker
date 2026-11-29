@@ -203,12 +203,41 @@ export interface FleetCarrier {
   unattributed?: boolean;
 }
 
+/**
+ * One Starlink leg the stored schedule puts in the air at the pulse's asOf, or
+ * leaving within the hour after it (so a cached page can bring it in on time).
+ * Times are scheduled ones from the flight feed: no delay, diversion or
+ * cancellation shows here, and any position drawn from them is an estimate.
+ */
+export interface ScheduledAirborneLeg {
+  tail: string;
+  airline: string;
+  /** The marketed number ("UA5212"), as the rest of the site prints it. */
+  flightNumber: string;
+  /** /check-flight/{flightNumber} serves. */
+  linkable: boolean;
+  origin: string;
+  destination: string;
+  departure: number;
+  /** Cut back to the same tail's next departure where the stored legs overlap:
+   * one plane is never drawn twice. */
+  arrival: number;
+  aircraftType: string | null;
+}
+
 export interface FleetPulse {
+  /** Equipped tails the schedule has in the air at asOf, each counted once. */
   now: number;
   sparkline: number[];
   peak: number;
   trough: number;
   totalHours: number;
+  /** The second the pulse was computed for. */
+  asOf: number;
+  /** The last second `legs` covers: a departure after it isn't in them. */
+  until: number;
+  /** Departure order. */
+  legs: ScheduledAirborneLeg[];
 }
 
 export interface InstallPaceWeek {

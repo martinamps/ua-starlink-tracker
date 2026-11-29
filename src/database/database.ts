@@ -13,6 +13,7 @@ import {
   canonicalPermalinkFor,
   ensureAirlinePrefix,
   inferSubfleet,
+  marketingFlightNumber,
   permalinkFlightNumber,
   slotFlightKey,
   slotFlightPrefixes,
@@ -8004,28 +8005,104 @@ function computeFleetPageData(
   };
 }
 
-function computePulse(db: Database, airline?: AirlineFilter): FleetPageData["pulse"] {
-  const nowSec = unixNow();
+/** How far past asOf the pulse keeps legs that haven't left yet: a page
+ * cached that long still brings each departure into view on time. */
+export const PULSE_LEAD_SEC = 3600;
+/** No stored leg runs longer than this; a longer one is a bad row. */
+const MAX_LEG_SEC = 20 * 3600;
+
+interface PulseRow {
+  d: number;
+  a: number;
+  tail: string;
+  airline: string;
+  fn: string;
+  origin: string;
+  destination: string;
+  aircraft: string | null;
+}
+
+/**
+ * Each tail's legs as one plane can fly them: where a stored leg's arrival
+ * runs past the same tail's next departure (a stale row, an early swap), the
+ * earlier leg is cut back to that departure. Departure order.
+ */
+function oneLegAtATime(rows: PulseRow[]): PulseRow[] {
+  const byTail = new Map<string, PulseRow[]>();
+  for (const r of rows) {
+    const key = `${r.airline}|${r.tail}`;
+    const list = byTail.get(key) ?? [];
+    list.push({ ...r });
+    byTail.set(key, list);
+  }
+  const out: PulseRow[] = [];
+  for (const list of byTail.values()) {
+    list.sort((x, y) => x.d - y.d);
+    for (let i = 0; i < list.length - 1; i++) {
+      if (list[i].a > list[i + 1].d) list[i].a = list[i + 1].d;
+    }
+    out.push(...list.filter((r) => r.a > r.d));
+  }
+  return out.sort((x, y) => x.d - y.d || x.fn.localeCompare(y.fn));
+}
+
+export function computePulse(
+  db: Database,
+  airline?: AirlineFilter,
+  nowSec = unixNow()
+): FleetPageData["pulse"] {
   const winStart = nowSec - 6 * 3600;
   const winCap = nowSec + 66 * 3600;
 
   // A flight airborne at winStart departed before it; no leg is longer than a day.
   const slots = departureSlots(airline, { from: winStart - DAY_SEC, to: winCap + 1 });
-  const flights = db
+  const rows = db
     .query(
-      `SELECT d.departure_time AS d, d.arrival_time AS a FROM ${slots.sql} d
+      `SELECT d.departure_time AS d, d.arrival_time AS a, d.tail_number AS tail,
+              d.airline AS airline, COALESCE(d.slot_flight, d.flight_number) AS fn,
+              d.departure_airport AS origin, d.arrival_airport AS destination,
+              d.aircraft_type AS aircraft
+       FROM ${slots.sql} d
        WHERE d.equipped = 1 AND d.arrival_time >= ?`
     )
-    .all(...slots.params, winStart) as Array<{ d: number; a: number }>;
+    .all(...slots.params, winStart) as PulseRow[];
 
-  if (flights.length === 0) {
-    return { now: 0, sparkline: [], peak: 0, trough: 0, totalHours: 0 };
+  const legs = oneLegAtATime(rows.filter((f) => f.a > f.d && f.a - f.d <= MAX_LEG_SEC))
+    .filter((f) => f.d <= nowSec + PULSE_LEAD_SEC && f.a > nowSec)
+    .map((f) => {
+      const cfg = AIRLINES[f.airline];
+      const flightNumber = cfg ? marketingFlightNumber(cfg, f.fn) : f.fn;
+      return {
+        tail: f.tail,
+        airline: f.airline,
+        flightNumber,
+        linkable: cfg ? canonicalPermalinkFor(cfg).test(flightNumber) : false,
+        origin: f.origin,
+        destination: f.destination,
+        departure: f.d,
+        arrival: f.a,
+        aircraftType: f.aircraft,
+      };
+    });
+  const airborneNow = legs.filter((l) => l.departure <= nowSec && l.arrival > nowSec).length;
+
+  if (rows.length === 0) {
+    return {
+      now: 0,
+      sparkline: [],
+      peak: 0,
+      trough: 0,
+      totalHours: 0,
+      asOf: nowSec,
+      until: nowSec + PULSE_LEAD_SEC,
+      legs: [],
+    };
   }
 
   const events: Array<[number, number]> = [];
   let totalSec = 0;
   let lastArrival = 0;
-  for (const f of flights) {
+  for (const f of rows) {
     events.push([f.d, 1], [f.a + 1, -1]);
     totalSec += f.a - f.d;
     if (f.a > lastArrival) lastArrival = f.a;
@@ -8039,7 +8116,6 @@ function computePulse(db: Database, airline?: AirlineFilter): FleetPageData["pul
   let ei = 0;
   let peak = 0;
   let trough = Number.POSITIVE_INFINITY;
-  let airborneNow = 0;
 
   for (let t = winStart; t <= winEnd; t += step) {
     while (ei < events.length && events[ei][0] <= t) {
@@ -8049,10 +8125,19 @@ function computePulse(db: Database, airline?: AirlineFilter): FleetPageData["pul
     sparkline.push(airborne);
     if (airborne > peak) peak = airborne;
     if (airborne < trough) trough = airborne;
-    if (t <= nowSec && nowSec < t + step) airborneNow = airborne;
   }
 
-  return { now: airborneNow, sparkline, peak, trough, totalHours: totalSec / 3600 };
+  return {
+    now: airborneNow,
+    sparkline,
+    // The buckets sample every half hour; the exact count can sit above them.
+    peak: Math.max(peak, airborneNow),
+    trough: Math.min(trough, airborneNow),
+    totalHours: totalSec / 3600,
+    asOf: nowSec,
+    until: nowSec + PULSE_LEAD_SEC,
+    legs,
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
