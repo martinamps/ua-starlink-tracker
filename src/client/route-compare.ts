@@ -66,10 +66,10 @@ function renderResult(a: CompareResult, O: string, D: string): string {
       .map((b, i) => {
         const best =
           i === 0 && probPct(b.pct) >= 50
-            ? ` ${tip("text-[8px] px-1 py-px rounded no-underline", "Pick a flight in this group for the best Starlink odds", `<span style="background:color-mix(in srgb,${esc(color)} 18%,transparent);color:${esc(color)};padding:1px 4px;border-radius:3px">best bet</span>`)}`
+            ? ` ${tip("tip-row whitespace-nowrap text-[8px] px-1 py-px rounded no-underline", "Pick a flight in this group for the best Starlink odds", `<span style="background:color-mix(in srgb,${esc(color)} 18%,transparent);color:${esc(color)};padding:1px 4px;border-radius:3px">best bet</span>`)}`
             : "";
         const counts = b.equipped != null ? `${esc(b.equipped)}/${esc(b.total)} aircraft · ` : "";
-        return `<div class="mt-1.5 ml-3"><div class="flex justify-between font-mono text-xs"><span>${tip("text-secondary", b.hint ? `Flight numbers ${esc(b.hint)}` : "", esc(shorten(b.label)))}${best}</span>${tip("text-accent tip-l", b.equipped != null ? fleetTip(b) : "", `${counts}${b.equipped != null && b.total ? pct(b.equipped, b.total) : shareLabel(b.pct)}`)}</div>${meterHtml(b.pct, { color })}</div>`;
+        return `<div class="mt-1.5 ml-3"><div class="relative flex justify-between font-mono text-xs"><span>${tip("tip-row text-secondary", b.hint ? `Flight numbers ${esc(b.hint)}` : "", esc(shorten(b.label)))}${best}</span>${tip("text-accent tip-l", b.equipped != null ? fleetTip(b) : "", `${counts}${b.equipped != null && b.total ? pct(b.equipped, b.total) : shareLabel(b.pct)}`)}</div>${meterHtml(b.pct, { color })}</div>`;
       })
       .join("");
     return `<div class="mb-3">${head}${rows}</div>`;

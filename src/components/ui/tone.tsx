@@ -5,9 +5,20 @@ export { TONE_TEXT, type Tone } from "./tone-classes";
 
 const PILL = "shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium";
 
-export function Pill({ tone, children }: { tone: Tone; children: React.ReactNode }) {
+// One line while it fits its row, then it wraps: a long label at a large text
+// size is wider than a phone, and a pill that cannot wrap widens the page.
+const PILL_WRAP = "max-w-full shrink-0 rounded-2xl px-2 py-0.5 text-xs font-medium";
+
+export function Pill({
+  tone,
+  wrap = false,
+  children,
+}: { tone: Tone; wrap?: boolean; children: React.ReactNode }) {
   return (
-    <span className={PILL} style={pillColors(toneColor(tone)) as React.CSSProperties}>
+    <span
+      className={wrap ? PILL_WRAP : PILL}
+      style={pillColors(toneColor(tone)) as React.CSSProperties}
+    >
       {children}
     </span>
   );

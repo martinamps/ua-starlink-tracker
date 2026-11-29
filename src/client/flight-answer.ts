@@ -205,7 +205,7 @@ const headlineClass = (tone: Tone) => (tone === "neutral" ? "text-primary" : TON
 export const answerHeadlineClass = (answer: AnswerTone) => headlineClass(ANSWER_TONE[answer]);
 
 function row(label: string, valueHtml: string): string {
-  return `<div class="flex gap-3"><dt class="w-24 shrink-0 text-muted">${esc(label)}</dt> <dd class="min-w-0 text-secondary">${valueHtml}</dd></div> `;
+  return `<div class="flex flex-wrap gap-x-3"><dt class="w-24 shrink-0 text-muted">${esc(label)}</dt> <dd class="min-w-0 flex-1 basis-40 text-secondary">${valueHtml}</dd></div> `;
 }
 
 const tail = (t: string | null | undefined) =>
