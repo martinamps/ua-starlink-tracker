@@ -1,6 +1,7 @@
 import type React from "react";
 import { type SiteConfig, siteAirline } from "../airlines/registry";
 import { type TailEvidenceInput, isEquipped, tailEvidence } from "../database/sql/equipped";
+import { ADSB_SWEEP_INTERVAL_MS } from "../scripts/adsb-sweep";
 import { ALASKA_TRACKER_INTERVAL_MS } from "../scripts/alaska-tracker";
 import { UNITED_DAILY_CHECK_BUDGET } from "../scripts/united-check-budget";
 import { ONBOARD_CHECK_NOTICE } from "../server/passenger-report-fields";
@@ -24,6 +25,21 @@ export interface DataSource {
   /** The interval of the job that reads the source, where the cadence is one
    * job's own. Absent on a source no job reads any more. */
   everyMs?: number;
+  /** The credit a source's own terms ask for, shown under its detail. */
+  credit?: React.ReactNode;
+}
+
+function ExternalLink({ href, children }: { href: string; children: React.ReactNode }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      className="text-accent hover:underline"
+    >
+      {children}
+    </a>
+  );
 }
 
 const DAY_MS = 24 * 3600 * 1000;
@@ -62,6 +78,27 @@ const SOURCES: Record<string, DataSource[]> = {
       cadence: "fleet daily, schedules continuously",
       detail:
         "The fleet list gives us the total and each aircraft's type. Schedules tell us which aircraft flies which flight.",
+    },
+    {
+      // The sweep covers United only. Its sightings feed the shadow check of
+      // schedule assignments, adsb_flight_draws (the predictor's history and
+      // check-flight's change-of-aircraft caution) and recordAirborneSightings
+      // (a negative tail's ground-gap recheck). No page, API or feed serves a
+      // position, and the route outlook is gated off (outlook.ts).
+      name: "ADS-B aircraft feeds",
+      cadence: `every ${ADSB_SWEEP_INTERVAL_MS / 60_000} minutes`,
+      detail:
+        "We look up which flight number each United aircraft is broadcasting, and whether it is flying. We use this to learn which aircraft flew which flight: we compare it with the schedules' aircraft assignments, it adds to the flight history behind our predictions, and it shows whether a flight number usually changes aircraft on the way. When an aircraft without Starlink flies again after a long time on the ground, we may check it for a new install sooner. We never show the positions.",
+      credit: (
+        <>
+          Data from <ExternalLink href="https://adsb.fi/">adsb.fi</ExternalLink>, airplanes.live and
+          adsb.lol. adsb.lol's data is made available under the{" "}
+          <ExternalLink href="https://opendatacommons.org/licenses/odbl/1-0/">
+            Open Database License (ODbL) 1.0
+          </ExternalLink>
+          .
+        </>
+      ),
     },
   ],
   AS: [
@@ -241,6 +278,7 @@ export default function MethodologyPage({
                 <span className="text-muted"> · {s.cadence}</span>
               </div>
               <p className="mt-1 text-secondary">{s.detail}</p>
+              {s.credit && <p className="mt-1 text-muted">{s.credit}</p>}
             </li>
           ))}
         </ul>
