@@ -1742,7 +1742,23 @@ function legPageQuery(route: string): string {
 }
 
 const SLOW_PLAN_MS = 500;
-const slowPlanLog = createLogThrottle(60_000);
+/** More keys than slowPlanShape can make (2 x 5 x 27): a bound, never reached. */
+const slowPlanLog = createLogThrottle(60_000, 512);
+
+/**
+ * What the slow-plan line says of a request, and its throttle key. Every field
+ * is one of a fixed few values whatever the caller sent: `max_stops` is 0 to 3
+ * or null (the parameter is a caller's number, capped above only), the miles
+ * are a multiple of 500 no farther than half the globe.
+ */
+export function slowPlanShape(dated: boolean, maxStops: number, miles: number | null) {
+  const stops = Number.isInteger(maxStops) && maxStops >= 0 && maxStops <= 3 ? maxStops : null;
+  const rounded =
+    miles !== null && Number.isFinite(miles) && miles >= 0
+      ? Math.min(Math.round(miles / 500) * 500, 12_500)
+      : null;
+  return { dated, max_stops: stops, miles: rounded };
+}
 
 /**
  * A plan's time follows its request: how far apart the airports are, dated or
@@ -1759,12 +1775,7 @@ function logSlowPlan(
   plan: ReturnType<typeof planRoute>
 ): void {
   if (ms < SLOW_PLAN_MS) return;
-  const miles = airportDistanceMiles(from, to);
-  const shape = {
-    dated,
-    max_stops: maxStops,
-    miles: miles === null ? null : Math.round(miles / 500) * 500,
-  };
+  const shape = slowPlanShape(dated, maxStops, airportDistanceMiles(from, to));
   const suppressed = slowPlanLog(JSON.stringify(shape), Date.now());
   if (suppressed === null) return;
   logInfo("slow plan", {

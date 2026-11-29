@@ -2573,8 +2573,14 @@ function departureClock(sec: number, zone: string): { date: string; minutes: num
  * days: through Intl each lay was three to six formats, most of a long plan's
  * time. Nested maps, not a joined key: building the key string was a third of
  * what the lookup saved.
+ *
+ * `cap` counts answers, and an answer under a middle key of its own costs an
+ * inner map, some 480 bytes: 100,000 instants held 45 MB. The caps below hold
+ * the four maps to about 22 MB at the very worst. One plan asks for under
+ * 3,000 of each, and a day of undated plans on a stand-in twice United's size
+ * for under 10,000, so a drop is rare and costs only the working out.
  */
-function pureMemo<A, B, C, V>(cap: number): (a: A, b: B, c: C, compute: () => V) => V {
+export function pureMemo<A, B, C, V>(cap: number): (a: A, b: B, c: C, compute: () => V) => V {
   const held = new Map<A, Map<B, Map<C, V>>>();
   let size = 0;
   return (a, b, c, compute) => {
@@ -2604,22 +2610,24 @@ function pureMemo<A, B, C, V>(cap: number): (a: A, b: B, c: C, compute: () => V)
   };
 }
 
-const wallTimes = pureMemo<string, string, number, number>(100_000);
+const CLOCK_MEMO_CAP = 15_000;
+
+const wallTimes = pureMemo<string, string, number, number>(CLOCK_MEMO_CAP);
 /** zonedWallTimeSec, worked out once per zone, date and minute. */
 const wallTimeSec = (date: string, minutes: number, zone: string): number =>
   wallTimes(zone, date, minutes, () => zonedWallTimeSec(date, minutes, zone));
 
-const zoneDates = pureMemo<string, number, 0, string>(100_000);
+const zoneDates = pureMemo<string, number, 0, string>(CLOCK_MEMO_CAP);
 /** localDateISO, worked out once per zone and instant. */
-const zoneDate = (sec: number, zone: string): string =>
+export const zoneDate = (sec: number, zone: string): string =>
   zoneDates(zone, sec, 0, () => localDateISO(sec, zone));
 
-const zoneClocks = pureMemo<string, number, 0, string>(100_000);
+const zoneClocks = pureMemo<string, number, 0, string>(CLOCK_MEMO_CAP);
 /** zonedClock, worked out once per zone and instant. */
 const zoneClock = (sec: number, zone: string | undefined): string =>
   zoneClocks(zone ?? "", sec, 0, () => zonedClock(sec, zone));
 
-const nextDays = pureMemo<string, 0, 0, string>(4096);
+const nextDays = pureMemo<string, 0, 0, string>(512);
 /** nextIsoDate, worked out once per date. */
 const dayAfter = (date: string): string => nextDays(date, 0, 0, () => nextIsoDate(date));
 

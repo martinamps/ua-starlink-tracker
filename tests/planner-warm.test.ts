@@ -18,7 +18,7 @@ import { describe, expect, test } from "bun:test";
 import { createReaderFactory } from "../src/database/reader";
 import { warmPlanner } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
-import { bodyOf, openSnapshot } from "./helpers";
+import { addFlight, bodyOf, openSnapshot, snapshotInMemory } from "./helpers";
 
 const UA = "unitedstarlinktracker.com";
 
@@ -74,6 +74,40 @@ describe("planner warm-up", () => {
     });
     expect(pauses).toBe(pass.rebuilt.length + Math.floor(pass.priced / 200));
     expect(pauses).toBeGreaterThanOrEqual(4);
+  });
+
+  test("prices every edge of the route graph when it rebuilds the leg index", async () => {
+    const db = openSnapshot();
+    const reader = createReaderFactory(db)("UA");
+    const edges = reader
+      .getRouteGraphEdges()
+      .filter((e) => e.departure_airport && e.arrival_airport);
+    expect(edges.length).toBeGreaterThan(0);
+    const pass = await warmPlanner(reader, async () => {});
+    expect(pass.rebuilt).toContain("legs");
+    expect(pass.priced).toBe(edges.length);
+  });
+
+  test("yields between batches of priced legs on a graph of several batches", async () => {
+    // The snapshot's graph is under one batch: seed three batches' worth.
+    const db = snapshotInMemory();
+    const depart = Math.floor(Date.now() / 1000) + 6 * 3600;
+    for (let i = 0; i < 650; i++) {
+      addFlight(db, "N1WARM", `UA${7000 + i}`, "ORD", depart + i * 60, { arrivalAirport: "DEN" });
+    }
+    const reader = createReaderFactory(db)("UA");
+    const edges = reader
+      .getRouteGraphEdges()
+      .filter((e) => e.departure_airport && e.arrival_airport);
+    expect(edges.length).toBeGreaterThanOrEqual(650);
+    let pauses = 0;
+    const pass = await warmPlanner(reader, async () => {
+      pauses++;
+    });
+    expect(pass.priced).toBe(edges.length);
+    const batches = Math.floor(pass.priced / 200);
+    expect(batches).toBeGreaterThanOrEqual(3);
+    expect(pauses).toBe(pass.rebuilt.length + batches);
   });
 
   test("the hub's all-airline reader has no planner and warms nothing", async () => {
