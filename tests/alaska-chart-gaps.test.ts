@@ -198,3 +198,115 @@ describe("the pages say it once, and keep our own count in the heading", () => {
     expect(hub).toContain("alaskaair.com shows which aircraft flies a flight, not its Wi-Fi");
   });
 });
+
+// The home's sentence on the mainline jets goes by the larger of the tails
+// named here and Alaska's chart, which names no aircraft and so runs ahead.
+describe("the home's mainline sentence follows the chart as the rollout goes on", () => {
+  const MAINLINE: Array<[type: string, chartName: string, n: number, prefix: string]> = [
+    ["Boeing 737 MAX 8", "Boeing 737-8 MAX", 40, "8"],
+    ["Boeing 737 MAX 9", "Boeing 737-9 MAX", 60, "9"],
+    ["Boeing 737-800", "Boeing 737-800", 100, "5"],
+  ];
+  const NAMED = 12;
+
+  /** 200 mainline jets, twelve MAX 8s named, and a chart counting `connected`
+   * per type. No type is complete: a complete type's tails settle by name. */
+  async function rollout(connected: [max8: number, max9: number, ng: number]): Promise<Database> {
+    const db = makeSyntheticDb();
+    seedRoster(db, "Embraer E175LR", 3, "6", "horizon");
+    for (const [type, , n, prefix] of MAINLINE) seedRoster(db, type, n, prefix, "mainline");
+    const rows = [
+      ["Embraer 175", "3", "Update complete"],
+      ...MAINLINE.map(([, chartName, n], i) => [
+        chartName,
+        connected[i] ? String(connected[i]) : "-",
+        String(n - connected[i]),
+      ]),
+    ];
+    const html = `<p>This chart was last updated on ${newsroom(day(-30))}, and is refreshed monthly.</p>
+<table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
+<tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+    await runAlaskaTrackerSync(db, async () => html);
+    for (let i = 0; i < NAMED; i++)
+      name(db, `N8${String(i).padStart(2, "0")}AS`, "Boeing 737 MAX 8");
+    refreshFleetMeta(db, "AS");
+    return db;
+  }
+
+  // React splits a sentence into text nodes, which strip() parts with spaces.
+  const homeOf = async (db: Database) => (await page(db, AS_HOST, "/")).replace(/ ([;.,])/g, "$1");
+
+  const FEW_INTRO = "Every regional E175 has it; most mainline jets don't yet.";
+  const FEW_ANSWER =
+    "No. All regional E175s have it, but we can name only 12 of 200 mainline aircraft with it, so most 737 flights don't yet.";
+  const DATED = "as of [A-Z][a-z]{2} \\d{1,2}, \\d{4}";
+
+  test("at today's share, a chart a few jets ahead leaves both sentences as they were", async () => {
+    const db = await rollout([12, 4, 0]);
+    expect(airlineChartGaps(db, "AS")?.mainline).toEqual({ connected: 16, named: NAMED });
+    const home = await homeOf(db);
+    expect(home).toContain(FEW_INTRO);
+    expect(home).toContain(FEW_ANSWER);
+    expect(home).not.toContain("by Alaska's own count");
+  });
+
+  test("with no chart ahead of the named tails, the sentences are the same", async () => {
+    const home = await homeOf(await rollout([12, 0, 0]));
+    expect(home).toContain(FEW_INTRO);
+    expect(home).toContain(FEW_ANSWER);
+  });
+
+  test("a chart past half ends 'most don't', and credits the figure to Alaska, dated", async () => {
+    const db = await rollout([30, 50, 50]);
+    expect(airlineChartGaps(db, "AS")?.mainline).toEqual({ connected: 130, named: NAMED });
+    const home = await homeOf(db);
+    expect(home).not.toContain("most mainline jets don't");
+    expect(home).not.toContain("most 737 flights don't");
+    expect(home).toContain(
+      "Every regional E175 has it; so do most mainline jets, by Alaska's own count."
+    );
+    expect(home).toMatch(
+      new RegExp(
+        `No\\. All regional E175s have it, and Alaska's own chart counts 130 mainline jets with it ${DATED}, most of them\\. It doesn't say which, and we can name only 12 of 200 by tail, so check your flight: some 737 flights still don't\\.`
+      )
+    );
+  });
+
+  test("a chart near half says about half, either side of it", async () => {
+    for (const ng of [10, 30]) {
+      const home = await homeOf(await rollout([30, 50, ng]));
+      expect(home).not.toContain("most mainline jets");
+      expect(home).toContain(
+        "Every regional E175 has it; about half the mainline jets do too, by Alaska's own count."
+      );
+      expect(home).toMatch(
+        new RegExp(
+          `Alaska's own chart counts ${80 + ng} mainline jets with it ${DATED}, about half of them\\. It doesn't say which, and we can name only 12 of 200 by tail, so check your flight: a 737 may or may not have it yet\\.`
+        )
+      );
+    }
+  });
+
+  test("our own count stays by tail in the panel while the sentence follows the chart", async () => {
+    const few = await homeOf(await rollout([12, 4, 0]));
+    const most = await homeOf(await rollout([30, 50, 50]));
+    const title = (t: string) => t.slice(0, t.indexOf("Every regional E175"));
+    expect(most).toContain("12 of 200 mainline jets");
+    expect(few).toContain("12 of 200 mainline jets");
+    // Everything above the sentence (title, heading) is the same page.
+    expect(title(most)).toBe(title(few));
+  });
+
+  test("named tails alone past half need no credit to the chart", async () => {
+    const db = await rollout([12, 0, 0]);
+    for (let i = NAMED; i < 40; i++)
+      name(db, `N8${String(i).padStart(2, "0")}AS`, "Boeing 737 MAX 8");
+    for (let i = 0; i < 60; i++) name(db, `N9${String(i).padStart(2, "0")}AS`, "Boeing 737 MAX 9");
+    for (let i = 0; i < 30; i++) name(db, `N5${String(i).padStart(2, "0")}AS`, "Boeing 737-800");
+    const home = await homeOf(db);
+    expect(home).toContain("Every regional E175 has it; so do most mainline jets.");
+    expect(home).toContain(
+      "and we can name 130 of 200 mainline aircraft with it, most of them, so check your flight: some 737 flights still don't."
+    );
+  });
+});

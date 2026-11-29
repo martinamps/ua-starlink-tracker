@@ -124,9 +124,10 @@ function leadWords(entry: AirlineFactsEntry, airline: string): string {
       ? `${airline} has no Starlink programme: it chose another system`
       : `We have found no Starlink announcement from ${airline}`;
   }
-  return entry.status === "announced"
-    ? `Not yet: Starlink is announced for ${airline}, and we hold no report of an aircraft flying with it`
-    : `What we know about ${airline}`;
+  if (entry.status !== "announced") return `What we know about ${airline}`;
+  return entry.saysUnderway
+    ? `${airline} says its Starlink rollout is underway, and we hold no report of an aircraft flying with it`
+    : `Not yet: Starlink is announced for ${airline}, and we hold no report of an aircraft flying with it`;
 }
 
 const SCOPE_NOTE =
@@ -140,7 +141,7 @@ function caveatFor(entry: AirlineFactsEntry): string {
   if (entry.status === "not_starlink") {
     return entry.negative === "chose" ? CHOICE_NOTE : SILENCE_NOTE;
   }
-  return entry.status === "announced" ? PLAN_NOTE : SCOPE_NOTE;
+  return entry.status === "announced" && !entry.saysUnderway ? PLAN_NOTE : SCOPE_NOTE;
 }
 
 function summaryOf(info: Omit<UntrackedAirlineInfo, "summary">): string {
@@ -198,4 +199,17 @@ export const RETIRED_CODE_NOTES: Readonly<Record<string, string>> = {
 export function retiredCodeNote(flightNumber: string): string | null {
   const iata = iataPrefix(flightNumber);
   return iata ? (RETIRED_CODE_NOTES[iata] ?? null) : null;
+}
+
+/** The code each retired code's flights are sold under today. */
+const RETIRED_CODE_SOLD_AS: Readonly<Record<string, string>> = { HA: "AS" };
+
+/**
+ * The note for the site of the airline that sells the retired code's flights
+ * today, where "the AS number" is a number its own check answers. Any other
+ * single-airline site stays silent: it never names an airline that isn't its own.
+ */
+export function retiredCodeNoteFor(siteIata: string, flightNumber: string): string | null {
+  const iata = iataPrefix(flightNumber);
+  return iata && RETIRED_CODE_SOLD_AS[iata] === siteIata ? RETIRED_CODE_NOTES[iata] : null;
 }

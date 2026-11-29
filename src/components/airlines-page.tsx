@@ -163,12 +163,20 @@ export function PhaseTable({
   );
 }
 
-export function StatusPill({ cfg }: { cfg: AirlineConfig }) {
-  return <Pill tone={ROLLOUT_TONE[cfg.rollout.status]}>{cfg.rollout.statusLabel}</Pill>;
+export function StatusPill({ cfg, wrap }: { cfg: AirlineConfig; wrap?: boolean }) {
+  return (
+    <Pill tone={ROLLOUT_TONE[cfg.rollout.status]} wrap={wrap}>
+      {cfg.rollout.statusLabel}
+    </Pill>
+  );
 }
 
 function FactsStatusPill({ entry }: { entry: AirlineFactsEntry }) {
-  return <Pill tone={FACTS_TONE[entry.status]}>{entry.statusLabel}</Pill>;
+  return (
+    <Pill tone={FACTS_TONE[entry.status]} wrap>
+      {entry.statusLabel}
+    </Pill>
+  );
 }
 
 /** One dated, sourced claim — the "as of" stamp is the product. */
@@ -254,6 +262,38 @@ export function FactsList({
   );
 }
 
+/** What the hub can say about one flight of this airline, and where it says it. */
+export interface FlightCheckLead {
+  text: string;
+  href: string;
+  label: string;
+}
+
+/** Under a tracked airline's first line: where its newest dated fact comes
+ * from. The first line is our summary of several dated facts, so this names
+ * the newest one and claims no more than that. */
+function NewestSource({ entry }: { entry: AirlineFactsEntry }) {
+  const newest = currentFacts(entry.facts)[0];
+  if (!newest) return null;
+  const stamp = factStamp(newest);
+  return (
+    <p className="font-mono text-xs text-muted">
+      Newest dated source:{" "}
+      <a
+        href={newest.source.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-accent hover:underline"
+      >
+        {newest.source.label} →
+      </a>
+      {" · "}
+      {stamp.label}{" "}
+      <span className="whitespace-nowrap text-primary">{formatFactDate(stamp.date)}</span>
+    </p>
+  );
+}
+
 function TrackerCta({ overview }: { overview: AirlineOverview }) {
   const { cfg, trackerHost } = overview;
   // No live dedicated site and not on the hub homepage either (publicInHub
@@ -263,7 +303,11 @@ function TrackerCta({ overview }: { overview: AirlineOverview }) {
   const label = trackerHost
     ? `${cfg.shortName} Starlink Tracker →`
     : `${cfg.shortName} flights on the homepage →`;
-  return <ButtonLink href={href}>{label}</ButtonLink>;
+  return (
+    <ButtonLink href={href} wrap>
+      {label}
+    </ButtonLink>
+  );
 }
 
 // Programmes first, in how far along they are; negatives get their own table
@@ -553,6 +597,7 @@ export function AirlineDetailPage({
   overview,
   facts,
   phases,
+  flightCheck,
   pageLinks,
   currentPath,
 }: {
@@ -560,6 +605,9 @@ export function AirlineDetailPage({
   overview: AirlineOverview;
   /** Dated, sourced milestones for this airline (rollout-facts entry). */
   facts?: AirlineFactsEntry | null;
+  /** Set where the hub answers this airline's flights and it has no site of
+   * its own to send the reader to. */
+  flightCheck?: FlightCheckLead | null;
   /** Type→phase table for type-determined programs; null otherwise. Present →
    * this page publishes it INSTEAD of a blended fleet percentage. */
   phases?: TypePhase[] | null;
@@ -573,15 +621,37 @@ export function AirlineDetailPage({
   const showBlended = fleet > 0 && !phases;
   return (
     <PageShell site={site} pageLinks={pageLinks} currentPath={currentPath}>
-      <PageHeader title={`${cfg.name} Starlink Wi-Fi`} dek={cfg.rollout.phaseNote} />
+      {/* The page opens with what the airline has said, dated. Our own phase
+          note moves down beside the by-type table it is derived with. */}
+      <PageHeader
+        title={`${cfg.name} Starlink Wi-Fi`}
+        dek={facts?.summary ?? cfg.rollout.phaseNote}
+      >
+        {facts && <NewestSource entry={facts} />}
+        {flightCheck && (
+          <>
+            <p className="mx-auto mt-3 max-w-2xl text-sm text-secondary text-pretty">
+              {flightCheck.text}
+            </p>
+            <div className="mt-3">
+              <ButtonLink href={flightCheck.href} wrap>
+                {flightCheck.label}
+              </ButtonLink>
+            </div>
+          </>
+        )}
+      </PageHeader>
       <section className={SECTION}>
         <Panel>
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <Eyebrow as="span" className="">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <Eyebrow as="span" className="min-w-0 flex-1 basis-24">
               Rollout status
             </Eyebrow>
-            <StatusPill cfg={cfg} />
+            <StatusPill cfg={cfg} wrap />
           </div>
+          {facts && (
+            <p className="text-sm text-secondary leading-relaxed mb-3">{cfg.rollout.phaseNote}</p>
+          )}
           {showBlended && (
             <StatValue
               className="mb-2"
@@ -710,8 +780,8 @@ export function AirlineFactsPage({
       {entry.status === "not_starlink" && entry.insteadOf && (
         <section className={SECTION}>
           <Panel>
-            <div className="flex items-center justify-between gap-2 mb-2">
-              <Eyebrow as="span" className="">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <Eyebrow as="span" className="min-w-0 flex-1 basis-24">
                 What they run instead
               </Eyebrow>
               <FactsStatusPill entry={entry} />

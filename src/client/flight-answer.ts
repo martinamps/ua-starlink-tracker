@@ -46,6 +46,7 @@ interface WireSegment {
   aircraft_model?: string | null;
   origin?: string | null;
   destination?: string | null;
+  departure_time?: number | null;
   hasStarlink: boolean | null;
   verified_wifi?: string | null;
   verified_at?: number | null;
@@ -207,7 +208,7 @@ const headlineClass = (tone: Tone) => (tone === "neutral" ? "text-primary" : TON
 export const answerHeadlineClass = (answer: AnswerTone) => headlineClass(ANSWER_TONE[answer]);
 
 function row(label: string, valueHtml: string): string {
-  return `<div class="flex gap-3"><dt class="w-24 shrink-0 text-muted">${esc(label)}</dt> <dd class="min-w-0 text-secondary">${valueHtml}</dd></div> `;
+  return `<div class="flex flex-wrap gap-x-3"><dt class="w-24 shrink-0 text-muted">${esc(label)}</dt> <dd class="min-w-0 flex-1 basis-40 text-secondary">${valueHtml}</dd></div> `;
 }
 
 const tail = (t: string | null | undefined) =>
@@ -554,6 +555,61 @@ export function noPlaneLine(body: CheckFlightBody): string | null {
   return `${only.tail_number}${type} has ${wifiPhrase(only.verified_wifi)}.`;
 }
 
+const listed = (items: string[], last: string) =>
+  items.length < 3
+    ? items.join(` ${last} `)
+    : `${items.slice(0, -1).join(", ")} ${last} ${items[items.length - 1]}`;
+
+/**
+ * The headline of a lookup that found the number's aircraft and can't say no
+ * for all of them: at least one is a tail we hold no check for. It names that
+ * tail, with its leg where the legs are known, and says no only for the legs
+ * whose aircraft we did check. The API answers such a date `hasStarlink:
+ * false` once any leg is a checked no, so the unchecked tail can sit anywhere
+ * in the list.
+ */
+function uncheckedHeadline(on: string, segments: WireSegment[], ctx: AnswerContext): string {
+  const labels = legLabels(
+    segments.map((s) => ({
+      tail_number: s.tail_number,
+      departure_airport: s.origin,
+      arrival_airport: s.destination,
+      departure_time: s.departure_time,
+    })),
+    ctx
+  );
+  // One plane on one leg is the whole flight; a leg label would add nothing.
+  const byLeg = segments.length > 1 && labels.every(Boolean);
+  const legsOf = (checkedNo: boolean) => {
+    const legs = new Map<string, string[]>();
+    segments.forEach((s, i) => {
+      if ((s.hasStarlink === false) !== checkedNo) return;
+      const held = legs.get(s.tail_number) ?? [];
+      const label = labels[i];
+      if (byLeg && label && !held.includes(label)) held.push(label);
+      legs.set(s.tail_number, held);
+    });
+    return [...legs];
+  };
+  const unchecked = legsOf(false).map(([t, legs]) =>
+    byLeg ? `${t} for ${listed(legs, "and")}` : t
+  );
+  const nos = legsOf(true);
+  const no =
+    nos.length === 0
+      ? ""
+      : byLeg
+        ? `; no Starlink on ${listed(
+            nos.map(([t, legs]) => `${listed(legs, "or")} (${t})`),
+            "or"
+          )}`
+        : `; ${listed(
+            nos.map(([t]) => t),
+            "and"
+          )} ${nos.length === 1 ? "doesn't" : "don't"} have Starlink`;
+  return `Not sure yet — ${on} is on ${listed(unchecked, "and")}, which we haven't checked${no}`;
+}
+
 function card(answer: AnswerTone, headline: string, body: string): string {
   const tone = ANSWER_TONE[answer];
   return `<div class="rounded-lg border p-5 ${TONE_CARD[tone] ?? NEUTRAL_CARD}" data-tone="${answer}"><h2 class="font-display text-xl ${headlineClass(tone)} text-balance">${wholeDates(esc(headline))}</h2> ${body}</div>`;
@@ -738,7 +794,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const first = segments[0];
     const headline = firmNo
       ? `No — ${on} doesn't have Starlink`
-      : `Not sure yet — ${on} is on ${first.tail_number}, which we haven't checked`;
+      : uncheckedHeadline(on, segments, ctx);
     const segHtml = segments
       .map((s) => {
         const rows = [row("Aircraft", `${tail(s.tail_number)}${typeName(s.aircraft_model)}`)];

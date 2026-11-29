@@ -1,0 +1,238 @@
+/**
+ * A dated page whose answer is read back from the lookup's log dates the
+ * sighting ("Aircraft as of …") and says the aircraft can be swapped. Both
+ * stood at the end of the description, after the headline, and a description
+ * is cut at 158 characters: once the headline named each unchecked plane with
+ * its leg, the cut took the time and the caveat, and a link preview showed a
+ * no with no time on it.
+ *
+ * The time now leads and the caveat closes, and the cut falls on the answer
+ * between them. Each mix below is drawn from an /api/check-flight body by the
+ * same function the page uses; nothing is fetched.
+ */
+
+import { describe, expect, test } from "bun:test";
+import { SITES } from "../src/airlines/registry";
+import { type CheckFlightBody, renderFlightAnswer, seenNote } from "../src/client/flight-answer";
+import type { DatedAnswer, FlightFacts, PlaneSwap } from "../src/components/check-flight/types";
+import { datedPageLines, readBackDescription } from "../src/server/app";
+
+const SITE = SITES.united;
+const HOUR = 3600;
+const DAY = 86400;
+const MAX = 158;
+const CAVEAT = "Aircraft can be swapped before departure.";
+const now = Math.floor(Date.now() / 1000);
+const dep = now + DAY;
+
+type Segment = NonNullable<NonNullable<CheckFlightBody["fallback"]>["segments"]>[number];
+
+const no = (tail: string, origin?: string, destination?: string, at = dep): Segment => ({
+  tail_number: tail,
+  origin,
+  destination,
+  departure_time: at,
+  hasStarlink: false,
+  verified_wifi: "Panasonic",
+  verified_at: now - DAY,
+});
+const unknown = (tail: string, origin?: string, destination?: string, at = dep): Segment => ({
+  tail_number: tail,
+  origin,
+  destination,
+  departure_time: at,
+  hasStarlink: null,
+});
+
+const facts: FlightFacts = {
+  flightNumber: "UA457",
+  airlineName: "United Airlines",
+  observedTotal: 0,
+  observedStarlink: 0,
+  aircraftTypes: [],
+  lastStarlink: null,
+  routes: [],
+  upcoming: [],
+  siblings: [],
+};
+
+const decode = (s: string) =>
+  s
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+
+function readBack(
+  segments: Segment[],
+  seenAt = now - 10 * 60,
+  over: Partial<DatedAnswer> = {},
+  flightNumber = "UA457"
+) {
+  const dated: DatedAnswer = {
+    flightNumber,
+    date: new Date(dep * 1000).toISOString().slice(0, 10),
+    daysOut: 1,
+    body: { hasStarlink: false, flights: [], fallback: { segments } },
+    seenAt,
+    ...over,
+  };
+  const lines = datedPageLines(SITE, { ...facts, flightNumber }, dated);
+  expect(lines).not.toBeNull();
+  return { description: decode(lines?.description ?? ""), seen: seenNote(seenAt), dated };
+}
+
+const swap: PlaneSwap = {
+  from: "N3OLD",
+  between: [],
+  to: "N3AAA",
+  seenAt: now - HOUR,
+  zone: "America/Los_Angeles",
+  toStarlink: false,
+  fromStarlink: false,
+  change: "same",
+};
+
+const mixes: [string, Segment[], Partial<DatedAnswer>?][] = [
+  ["one plane, a checked no", [no("N3AAA", "LAX", "ORD")]],
+  [
+    "one plane, a checked no, with its type",
+    [{ ...no("N3AAA", "LAX", "ORD"), aircraft_model: "Boeing 787-10 Dreamliner" }],
+  ],
+  [
+    "a checked no beside one unchecked plane",
+    [no("N3AAA", "LAX", "ORD"), unknown("N3UNK", "ORD", "CLE", dep + 4 * HOUR)],
+  ],
+  [
+    "an unchecked plane first",
+    [unknown("N3UNK", "LAX", "ORD"), no("N3AAA", "ORD", "CLE", dep + 4 * HOUR)],
+  ],
+  [
+    "a checked no beside two unchecked planes",
+    [
+      unknown("N3UNK", "LAX", "DEN"),
+      no("N3AAA", "DEN", "ORD", dep + 3 * HOUR),
+      unknown("N4UNK", "ORD", "CLE", dep + 6 * HOUR),
+    ],
+  ],
+  [
+    "four legs, two unchecked planes",
+    [
+      no("N3AAA", "SFO", "LAX"),
+      unknown("N3UNK", "LAX", "DEN", dep + 2 * HOUR),
+      no("N3BBB", "DEN", "ORD", dep + 4 * HOUR),
+      unknown("N4UNK", "ORD", "CLE", dep + 6 * HOUR),
+    ],
+  ],
+  [
+    "long tails and four-letter airports",
+    [
+      no("N12345AB", "KLAX", "KORD"),
+      unknown("C-GHPQXY", "KORD", "CYYZ", dep + 4 * HOUR),
+      unknown("XA-VLMNO", "CYYZ", "MMMX", dep + 8 * HOUR),
+    ],
+  ],
+  ["a swap on the checked plane", [no("N3AAA", "LAX", "ORD")], { swap }],
+  [
+    "a swap beside an unchecked plane",
+    [no("N3AAA", "LAX", "ORD"), unknown("N3UNK", "ORD", "CLE", dep + 4 * HOUR)],
+    { swap: { ...swap, leg: { dep: "LAX", arr: "ORD" } } },
+  ],
+  [
+    "markup in a tail",
+    [no('N3"<b>&', "LAX", "ORD"), unknown("N3<i>&amp;", "ORD", "CLE", dep + 4 * HOUR)],
+  ],
+];
+
+describe("a read-back description keeps its time and its swap caveat", () => {
+  for (const [name, segments, over] of mixes) {
+    test(name, () => {
+      const { description, seen, dated } = readBack(segments, undefined, over);
+      const headline = renderFlightAnswer(dated.body, {
+        flightNumber: dated.flightNumber,
+        date: dated.date,
+        daysOut: dated.daysOut,
+        nowSec: now,
+        airlineName: "United Airlines",
+        zoneFor: () => undefined,
+        liveTv: null,
+        watchEnabled: false,
+        routePlannerEnabled: true,
+        tailPages: true,
+        host: SITE.canonicalHost,
+      }).headline;
+
+      expect(description.length).toBeLessThanOrEqual(MAX);
+      expect(description).toStartWith(`${seen} `);
+      expect(description).toEndWith(` ${CAVEAT}`);
+      expect(seen).toMatch(/^Aircraft as of \w{3} \d{1,2}, \d\d:\d\d UTC\.$/);
+      // The answer between them is the card's headline, whole or cut from its end.
+      const answer = description.slice(seen.length + 1, -CAVEAT.length - 1);
+      const kept = answer.replace(/…$/, "");
+      expect(kept.length).toBeGreaterThan(40);
+      expect(`${headline}.`).toStartWith(kept.slice(0, Math.min(kept.length, headline.length)));
+      expect(answer).toMatch(/^(No|Not sure yet) — UA457 on \w{3} \d{1,2} /);
+    });
+  }
+
+  test("a plain no that fits is said whole, with its plane", () => {
+    const { description, seen } = readBack([
+      { ...no("N3AAA", "LAX", "ORD"), aircraft_model: "Boeing 787-9" },
+    ]);
+    expect(description).toMatch(
+      /UTC\. No — UA457 on \w{3} \d{1,2} doesn't have Starlink\. N3AAA \(.*\) has Panasonic Wi-Fi\. Aircraft can be swapped before departure\.$/
+    );
+    expect(description).toStartWith(seen);
+    expect(description).not.toContain("…");
+  });
+
+  test("every day and hour of sighting, and a five-digit flight number", () => {
+    const year = Date.UTC(2026, 0, 1) / 1000;
+    for (let d = 0; d < 365; d += 3) {
+      const seenAt = year + d * DAY + (d % 24) * HOUR + 59 * 60;
+      const { description, seen } = readBack(
+        [
+          unknown("N3UNK", "LAX", "DEN"),
+          no("N3AAA", "DEN", "ORD", dep + 3 * HOUR),
+          unknown("N4UNK", "ORD", "CLE", dep + 6 * HOUR),
+        ],
+        seenAt,
+        {},
+        "UA12345"
+      );
+      expect(description.length).toBeLessThanOrEqual(MAX);
+      expect(description).toStartWith(`${seen} Not sure yet — UA12345 on `);
+      expect(description).toEndWith(` ${CAVEAT}`);
+    }
+  });
+
+  test("an answer with no sighting time is laid out as before", () => {
+    const { description } = readBack([no("N3AAA", "LAX", "ORD")], 0, { seenAt: undefined });
+    expect(description).toMatch(/^No — UA457 on \w{3} \d{1,2} doesn't have Starlink\. /);
+    expect(description).toEndWith(CAVEAT);
+    expect(description).not.toContain("Aircraft as of");
+  });
+});
+
+describe("the layout by itself", () => {
+  const seen = "Aircraft as of Nov 29, 01:44 UTC.";
+
+  test("never longer than its limit, whatever the answer's length", () => {
+    for (let n = 1; n <= 400; n += 7) {
+      const headline = `${"word ".repeat(n).trim()}.`;
+      for (const plane of [null, "N3AAA (Boeing 737-800) has Panasonic Wi-Fi."]) {
+        const text = readBackDescription(seen, headline, plane);
+        expect(text.length).toBeLessThanOrEqual(MAX);
+        expect(text).toStartWith(`${seen} word`);
+        expect(text).toEndWith(` ${CAVEAT}`);
+      }
+    }
+  });
+
+  test("an answer with no spaces is still cut to fit", () => {
+    const text = readBackDescription(seen, `${"x".repeat(300)}.`, null);
+    expect(text.length).toBe(MAX);
+    expect(text).toStartWith(`${seen} xxx`);
+    expect(text).toEndWith(`… ${CAVEAT}`);
+  });
+});

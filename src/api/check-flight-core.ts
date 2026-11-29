@@ -68,6 +68,7 @@ import {
   predictLegOrFlight,
 } from "../scripts/starlink-predictor";
 import { airportCoords } from "../utils/airport-geo";
+import { currentAirportCode } from "../utils/airport-renames";
 import {
   AIRPORT_TZ,
   type DatedLeg,
@@ -89,6 +90,7 @@ import {
   unreadAircraft,
 } from "./flight-verdict";
 import { Fr24UnavailableError } from "./flightradar24-api";
+import { FR24_OUTAGE_NOTE, FR24_SHED_NOTE } from "./lookup-notes";
 import {
   type QatarGrade,
   type QatarLeg,
@@ -110,10 +112,8 @@ type Prediction = ReturnType<typeof predictFlight>;
 // can't drift. FR24_OUTAGE_NOTE replaces "no assignment data / not yet
 // published" claims; SWAP_DEGRADED_NOTE qualifies a firm no whose swap
 // re-check couldn't run.
-export const FR24_OUTAGE_NOTE =
-  "We couldn't confirm the aircraft assignment right now — try again shortly.";
-// A request-path shed never reached FR24: nothing is down, we just didn't ask.
-export const FR24_SHED_NOTE = "Live assignment lookup is busy; showing our estimate.";
+// Both live in lookup-notes.ts, where the flight page's script reads them too.
+export { FR24_OUTAGE_NOTE, FR24_SHED_NOTE };
 export const SWAP_DEGRADED_NOTE =
   "Note: aircraft-swap detection is degraded right now — the live assignment check couldn't run.";
 
@@ -285,6 +285,9 @@ export type AnsweredVerdict =
       flights: ScheduledNoRow[];
       /** Swap detection degraded — the firm no stands, but FR24 couldn't be consulted. */
       fr24Error: boolean;
+      /** Legs the live lookup put on a tail we hold no status for: the no is
+       * for `flights` alone, not for these. Never serialized. */
+      unchecked?: FallbackSegment[];
     }
   | { kind: "fr24"; window: FlightDateWindow; normalized: string; starlink: FallbackSegment[] }
   | {
@@ -887,6 +890,16 @@ export async function resolveFlightVerdict(
   if (scoped.segmentMatch === "exact" || scoped.segmentMatch === "origin") {
     resolution.segmentMatch = scoped.segmentMatch;
   }
+  const liveSeg = answeredSel.items.length === 0 ? scoped.answeredSegment : undefined;
+  if (liveSeg) {
+    resolution.liveAnswered = {
+      origin: segDeparture(liveSeg) ?? liveSeg.origin,
+      destination: segArrival(liveSeg),
+      departure_time: liveSeg.departure_time,
+      tail_number: liveSeg.tail_number,
+      hasStarlink: liveSeg.hasStarlink,
+    };
+  }
   const liveLegs = scoped.segments ? fr24OtherLegs(scoped.segments, resolution) : [];
   if (liveLegs.length > 0) resolution.liveLegs = liveLegs;
 
@@ -991,6 +1004,43 @@ function assignmentRowsOn(
   const journey =
     rows === scheduled ? [...scheduledAll, ...unequippedAll].filter((r) => throughOn.has(r)) : rows;
   return { rows, unequipped, journey };
+}
+
+/**
+ * The no an earlier lookup stored for the date, with no lookup made and no
+ * odds worked out: what resolveFlightVerdict answers with `lookupTail: null,
+ * storedSightings: true` wherever that answer is the log's own (fr24_no with
+ * storedAsOf), and null everywhere else. The undated flight page reads it to
+ * open with the aircraft the dated page would name, so it follows that read
+ * step for step: the schedule answers first, a community carrier never reads
+ * the log, and storedTailSightings keeps its all-or-nothing rule.
+ */
+export function storedNoOn(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  date: string,
+  now: number = unixNow()
+): Extract<FlightVerdict, { kind: "fr24_no" }> | null {
+  if (cfg.code === "QR" || cfg.statementRule || cfg.communitySource) return null;
+  const window = flightDateWindow(date, now);
+  if (!window) return null;
+  const normalized = ensureAirlinePrefix(cfg, flightNumber);
+  if (!isPlausibleFlightNumber(cfg, normalized)) return null;
+  const { rows } = assignmentRowsOn(cfg, reader, normalized, date, window, { lookupTail: null });
+  if (rows.length > 0) return null;
+  const segments = storedTailSightings(
+    reader,
+    buildAirlineFlightNumberVariants(cfg, normalized),
+    date,
+    window.start,
+    window.end,
+    new Set(),
+    now
+  );
+  const storedAsOf = storedSightingAsOf(segments);
+  if (!segments || !storedAsOf || !segments.some((s) => s.hasStarlink === false)) return null;
+  return { kind: "fr24_no", window, normalized, segments, storedAsOf };
 }
 
 /**
@@ -1407,8 +1457,16 @@ async function verdictFromRows(
   }
 
   if (nonStarlink.length > 0) {
+    const unchecked = live.filter((s) => s.hasStarlink === null);
     return {
-      verdict: { kind: "scheduled_no", window, normalized, flights: nonStarlink, fr24Error },
+      verdict: {
+        kind: "scheduled_no",
+        window,
+        normalized,
+        flights: nonStarlink,
+        fr24Error,
+        ...(unchecked.length > 0 ? { unchecked } : {}),
+      },
       segments: raw,
       ...scopedTo,
     };
@@ -1711,6 +1769,8 @@ export interface LegResolution {
   liveLegs?: OtherLeg[];
   /** An FR24 segment answered the leg: the telemetry `match` (the wire's stays rows-only). */
   segmentMatch?: "exact" | "origin";
+  /** That segment, where no row of ours answered the leg, for copy only. */
+  liveAnswered?: OtherLeg;
   /** A leg we couldn't find on a through flight (chained recent routes): confidence is low. */
   multiRoute?: boolean;
   /** The (origin, destination) the answer is about. */
@@ -1723,14 +1783,18 @@ export interface LegResolution {
  * Canonical IATA for a leg endpoint, or null. 4-letter K/P codes are the
  * US/Alaska/Hawaii/Pacific ICAO forms (KSFO, PANC, PHNL, PGUM) and are only
  * mapped when the result is an airport we know, so an arbitrary 4-letter
- * string can't become a real code. Request params, our rows and FR24
- * segments all pass through this, so both sides compare identically.
+ * string can't become a real code. A retired code reads as its successor
+ * (PBI is DJT), so an ask under either code meets rows stored under either.
+ * Request params, our rows and FR24 segments all pass through this, so both
+ * sides compare identically.
  */
 export function normalizeAirportCode(raw: string | null | undefined): string | null {
   if (typeof raw !== "string") return null;
   const code = raw.trim().toUpperCase();
-  if (/^[A-Z]{3}$/.test(code)) return code;
-  if (/^[KP][A-Z]{3}$/.test(code) && AIRPORT_TZ[code.slice(1)]) return code.slice(1);
+  if (/^[A-Z]{3}$/.test(code)) return currentAirportCode(code);
+  if (/^[KP][A-Z]{3}$/.test(code) && AIRPORT_TZ[code.slice(1)]) {
+    return currentAirportCode(code.slice(1));
+  }
   return null;
 }
 
@@ -2090,10 +2154,14 @@ export function legNote(verdict: AnsweredVerdict & { leg?: LegResolution }): str
     }
     if (l.multiRoute) return capitalized(overall);
   }
-  if (answersOtherLeg(l)) {
-    return `We hold no ${requestedLeg(l)} for ${verdict.normalized}; this answer is for its ${legLabel(l)} leg only.`;
-  }
-  return "";
+  return otherLegNote(verdict.normalized, l);
+}
+
+/** The sentence for an answer about another leg than the one asked for, or "". */
+export function otherLegNote(normalized: string, l: LegResolution): string {
+  return answersOtherLeg(l)
+    ? `We hold no ${requestedLeg(l)} for ${normalized}; this answer is for its ${legLabel(l)} leg only.`
+    : "";
 }
 
 /** `base` plus the leg sentence, if any — byte-identical to `base` without a leg. */

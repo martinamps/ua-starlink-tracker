@@ -14,7 +14,7 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
-import { setAssignmentFetcher } from "../src/api/flight-verdict";
+import { STORED_SIGHTING_MAX_AGE_SEC, setAssignmentFetcher } from "../src/api/flight-verdict";
 import { type CheckFlightBody, renderFlightAnswer } from "../src/client/flight-answer";
 import { logFlightAssignments, noteUnreadAircraft } from "../src/database/assignment-log";
 import { createApp } from "../src/server/app";
@@ -118,7 +118,24 @@ async function browser(path: string, config: Record<string, unknown>) {
   });
 }
 
-const DEP_UA1 = now + 10 * HOUR;
+// The first departure falls at 08:00 Los Angeles time, at least two hours out,
+// so its second leg four hours later is still the same date in Denver. A fixed
+// offset from the clock put that leg on the next local date for part of each
+// day, and the two-leg cases failed by time of day.
+const laHour = (sec: number) =>
+  Number(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: "America/Los_Angeles",
+      hour: "numeric",
+      hourCycle: "h23",
+    }).format(new Date(sec * 1000))
+  );
+const DEP_UA1 = (() => {
+  let t = now + 2 * HOUR;
+  t -= t % HOUR;
+  while (laHour(t) !== 8) t += HOUR;
+  return t;
+})();
 const DATE_UA1 = localDate(DEP_UA1, "America/Los_Angeles");
 
 beforeAll(() => {
@@ -134,9 +151,25 @@ beforeAll(() => {
   });
   logged({ fn: "UA1", tail: "N81107", from: "SFO", to: "SIN", dep: DEP_UA1 });
 
-  // UA2: the same, seen too long ago to stand for today's plane.
+  // UA2: the same, seen hours ago: past the lookup cache's hour, and still
+  // the plane the log holds for the departure.
+  addFleet(db, "N2HOUR", "negative", { aircraftType: "Boeing 777-200", verifiedWifi: "Panasonic" });
+  logged({ fn: "UA2", tail: "N2HOUR", from: "SFO", to: "NRT", dep: DEP_UA1, seen: now - 5 * HOUR });
+
+  // UA10: the same, seen over a day ago: too long to stand for today's plane.
   addFleet(db, "N2STAL", "negative", { aircraftType: "Boeing 777-200", verifiedWifi: "Panasonic" });
-  logged({ fn: "UA2", tail: "N2STAL", from: "SFO", to: "NRT", dep: DEP_UA1, seen: now - 2 * HOUR });
+  logged({
+    fn: "UA10",
+    tail: "N2STAL",
+    from: "SFO",
+    to: "NRT",
+    dep: DEP_UA1,
+    seen: now - STORED_SIGHTING_MAX_AGE_SEC - 60,
+  });
+
+  // UA11: a logged plane on a departure already gone.
+  addFleet(db, "N11GON", "negative", { aircraftType: "Boeing 777-200", verifiedWifi: "Panasonic" });
+  logged({ fn: "UA11", tail: "N11GON", from: "SFO", to: "NRT", dep: now - HOUR });
 
   // UA3: swapped onto a plane we hold nothing for: the old plane is not the plane.
   addFleet(db, "N3OLD1", "negative", { aircraftType: "Boeing 777-200", verifiedWifi: "Panasonic" });
@@ -204,7 +237,8 @@ describe("the page as sent and the browser's answer agree", () => {
     expect(p.status).toBe(200);
     expect(p.title).toMatch(/^Does UA1 on \w{3} \d{1,2} Have Starlink Wi-Fi\?$/);
     expect(p.firstLine).toMatch(/^No — UA1 on \w{3} \d{1,2} doesn't have Starlink$/);
-    expect(p.description.startsWith(`${p.firstLine}.`)).toBe(true);
+    expect(p.description).toMatch(/^Aircraft as of \w{3} \d{1,2}, \d\d:\d\d UTC\. /);
+    expect(p.description).toContain(` ${p.firstLine}. `);
     expect(p.description).toContain("N81107");
     expect(p.description).toContain("Panasonic Wi-Fi");
     expect(p.description).toMatch(/Aircraft as of \w{3} \d{1,2}, \d\d:\d\d UTC\./);
@@ -240,7 +274,7 @@ describe("the page as sent and the browser's answer agree", () => {
   });
 
   for (const [fn, why] of [
-    ["UA2", "a sighting older than the lookup cache's hour"],
+    ["UA10", "a sighting more than a day old"],
     ["UA3", "a plane swapped out, its successor unchecked"],
     ["UA4", "an aircraft the last lookup could not read"],
     ["UA5", "an untracked plane that would answer yes"],
@@ -255,6 +289,19 @@ describe("the page as sent and the browser's answer agree", () => {
     });
   }
 
+  test("UA2: a sighting hours old is still named, with the time it was seen", async () => {
+    const p = await sent(`/check-flight/UA2/${DATE_UA1}`);
+    expect(p.firstLine).toMatch(/^No — UA2 on \w{3} \d{1,2} doesn't have Starlink$/);
+    expect(p.description).toContain("N2HOUR");
+    const seen = new Date((now - 5 * HOUR) * 1000);
+    const hhmm = `${String(seen.getUTCHours()).padStart(2, "0")}:${String(seen.getUTCMinutes()).padStart(2, "0")} UTC`;
+    expect(p.description).toContain(hhmm);
+    expect(p.text).toMatch(/Aircraft as of \w{3} \d{1,2}, \d\d:\d\d UTC\./);
+    expect(p.text).not.toContain("We don't have the aircraft assignment yet");
+    // Hours old is when a swap is likeliest to have been missed: the browser asks.
+    expect(p.config.refresh).toBe(true);
+  });
+
   test("UA6: a Starlink leg in the schedule and a logged no leg: no bare yes", async () => {
     const p = await sent(`/check-flight/UA6/${DATE_UA1}`);
     expect(p.firstLine).not.toMatch(/^Yes — UA6 on \w{3} \d{1,2} has Starlink \(/);
@@ -264,7 +311,7 @@ describe("the page as sent and the browser's answer agree", () => {
   test("UA9: a number known only from the log still sends its card's line", async () => {
     const p = await sent(`/check-flight/UA9/${DATE_UA1}`);
     expect(p.firstLine).toMatch(/^No — UA9 on /);
-    expect(p.description.startsWith(`${p.firstLine}.`)).toBe(true);
+    expect(p.description).toContain(` ${p.firstLine}. `);
     expect(p.html).toContain('content="noindex, follow"');
   });
 
@@ -276,5 +323,116 @@ describe("the page as sent and the browser's answer agree", () => {
     expect(p.text).toContain("N7BBBB");
     const b = await browser(path, p.config);
     expect(b.headline).toBe(p.firstLine);
+  });
+});
+
+/** The undated page's header paragraphs, tags dropped: its opening comes first. */
+async function undated(path: string) {
+  const p = await sent(path);
+  const html = p.html.replace(/<!-- -->/g, "");
+  const header = html.match(/<h1[^>]*>.*?<\/h1>(.*?)<\/header>/s)?.[1] ?? "";
+  const paragraphs = [...header.matchAll(/<p[^>]*>(.*?)<\/p>/gs)].map((m) =>
+    decode(m[1].replace(/<[^>]+>/g, ""))
+  );
+  const departures =
+    html.match(/Next UA\d+ departures.*?<ul[^>]*>(.*?)<\/ul>/s)?.[1].replace(/<[^>]+>/g, " ") ?? "";
+  return { ...p, html, header, opening: paragraphs[0] ?? "", departures };
+}
+
+describe("the undated page opens with the plane the log holds", () => {
+  test("UA1: the opening is a no that names the stored plane, as its dated page does", async () => {
+    const p = await undated("/check-flight/UA1");
+    expect(p.status).toBe(200);
+    expect(p.opening).toMatch(/^No: as of [A-Z][a-z]{2} \d{1,2}, \d{4}, \d{2}:\d{2} UTC, /);
+    expect(p.opening).toContain("United Airlines flight UA1 from SFO to SIN on ");
+    expect(p.opening).toMatch(/is assigned N81107, an? .+ with Panasonic Wi-Fi, not Starlink\.$/);
+    expect(p.opening).not.toMatch(/odds|%|A firm answer comes/);
+    expect(p.description).toMatch(/^No: as of /);
+    expect(p.description).toContain("N81107");
+    expect(p.description).not.toMatch(/Pick a date for a firm answer/);
+    // The verdict word is set apart from the sentence, not left in its grey.
+    expect(p.header).toMatch(/data-verdict="no"[^>]*><strong[^>]*>No<\/strong>/);
+    // The same plane, the same answer, on the page for that date.
+    const dated = await sent(`/check-flight/UA1/${DATE_UA1}`);
+    expect(dated.firstLine).toMatch(/^No — /);
+    expect(dated.text).toContain("N81107");
+    expect(p.departures).toContain("N81107");
+  });
+
+  test("UA2: a sighting hours old opens the page, dated to when it was seen", async () => {
+    const p = await undated("/check-flight/UA2");
+    expect(p.opening).toMatch(/^No: as of /);
+    expect(p.opening).toContain("N2HOUR");
+    const seen = new Date((now - 5 * HOUR) * 1000);
+    const hhmm = `${String(seen.getUTCHours()).padStart(2, "0")}:${String(seen.getUTCMinutes()).padStart(2, "0")} UTC`;
+    expect(p.opening).toContain(hhmm);
+  });
+
+  test("a page opened from the log asks United's site for nothing", async () => {
+    const read = () =>
+      db
+        .query(
+          "SELECT next_check_after, discovery_priority FROM united_fleet WHERE tail_number = 'N81107'"
+        )
+        .get();
+    const before = read();
+    await undated("/check-flight/UA1");
+    expect(read()).toEqual(before);
+  });
+
+  for (const [fn, why] of [
+    ["UA3", "a plane swapped out, its successor unchecked"],
+    ["UA4", "an aircraft the last lookup could not read"],
+    ["UA5", "an untracked plane that would answer yes"],
+    ["UA8", "a listed plane the schedule no longer holds"],
+    ["UA10", "a sighting more than a day old"],
+    ["UA11", "a departure already gone"],
+  ] as const) {
+    test(`${fn}: ${why} leaves the opening on odds, as its dated page stays cautious`, async () => {
+      const p = await undated(`/check-flight/${fn}`);
+      expect(p.status).toBe(200);
+      expect(p.opening).not.toMatch(/^(Yes|No|Likely yes): /);
+      expect(p.description).not.toMatch(/^(Yes|No|Likely yes): /);
+      expect(p.header).not.toContain("data-verdict");
+    });
+  }
+
+  test("UA7: two logged legs: the sooner one opens, and both planes are listed", async () => {
+    const p = await undated("/check-flight/UA7");
+    expect(p.opening).toMatch(/^No: as of /);
+    expect(p.opening).toContain("from SFO to DEN");
+    expect(p.opening).toContain("N7AAAA");
+    expect(p.departures).toContain("N7AAAA");
+    expect(p.departures).toContain("N7BBBB");
+    expect(p.departures).toContain("Viasat");
+    expect(p.departures).not.toContain("Starlink");
+  });
+
+  test("UA7: a page scoped to the second leg opens with that leg's plane", async () => {
+    const p = await undated("/check-flight/UA7?origin=DEN&destination=EWR");
+    expect(p.opening).toMatch(/^No: as of /);
+    expect(p.opening).toContain("from DEN to EWR");
+    expect(p.opening).toMatch(/is assigned N7BBBB, an? .+ with Viasat Wi-Fi, not Starlink\.$/);
+  });
+
+  test("UA6: the schedule's Starlink leg departs first and opens the page; the log adds no leg", async () => {
+    const p = await undated("/check-flight/UA6");
+    expect(p.opening).toMatch(/^Yes: as of /);
+    expect(p.opening).toContain("from SFO to DEN");
+    expect(p.opening).toContain("N6STAR");
+    // The date's schedule answers first, so its logged leg is not read back.
+    expect(p.departures).not.toContain("N6PANA");
+  });
+
+  test("the opening never names a plane its dated page does not", async () => {
+    for (const fn of ["UA1", "UA2", "UA3", "UA4", "UA5", "UA6", "UA7", "UA8", "UA10", "UA11"]) {
+      const p = await undated(`/check-flight/${fn}`);
+      const tail = p.opening.match(/is assigned (\S+),/)?.[1];
+      if (!tail) continue;
+      const dated = await sent(`/check-flight/${fn}/${DATE_UA1}`);
+      expect(dated.text).toContain(tail);
+      const word = p.opening.startsWith("No:") ? /^No — / : /Starlink/;
+      expect(dated.firstLine).toMatch(word);
+    }
   });
 });
