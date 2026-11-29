@@ -124,9 +124,10 @@ function leadWords(entry: AirlineFactsEntry, airline: string): string {
       ? `${airline} has no Starlink programme: it chose another system`
       : `We have found no Starlink announcement from ${airline}`;
   }
-  return entry.status === "announced"
-    ? `Not yet: Starlink is announced for ${airline}, and we hold no report of an aircraft flying with it`
-    : `What we know about ${airline}`;
+  if (entry.status !== "announced") return `What we know about ${airline}`;
+  return entry.saysUnderway
+    ? `${airline} says its Starlink rollout is underway, and we hold no report of an aircraft flying with it`
+    : `Not yet: Starlink is announced for ${airline}, and we hold no report of an aircraft flying with it`;
 }
 
 const SCOPE_NOTE =
@@ -140,7 +141,7 @@ function caveatFor(entry: AirlineFactsEntry): string {
   if (entry.status === "not_starlink") {
     return entry.negative === "chose" ? CHOICE_NOTE : SILENCE_NOTE;
   }
-  return entry.status === "announced" ? PLAN_NOTE : SCOPE_NOTE;
+  return entry.status === "announced" && !entry.saysUnderway ? PLAN_NOTE : SCOPE_NOTE;
 }
 
 function summaryOf(info: Omit<UntrackedAirlineInfo, "summary">): string {

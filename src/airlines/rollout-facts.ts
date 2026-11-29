@@ -150,6 +150,11 @@ export interface AirlineFactsEntry {
   negative?: "chose" | "unannounced";
   /** not_starlink only: what the airline chose or runs instead. */
   insteadOf?: string;
+  /** announced only: the airline's newest statement says installs are underway
+   * and names no aircraft in passenger service. A flight lookup then opens
+   * with that, not with "Not yet", and does not call the fact a plan; nothing
+   * is said to fly. */
+  saysUnderway?: true;
   /** Alternate slugs that 301 to the canonical one (constituent brands of a
    * group deal, common misspellings). Must not collide with any slug. */
   aliases?: string[];
@@ -1166,11 +1171,13 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     shortName: "Gulf Air",
     iata: "GF",
     status: "installing",
-    statusLabel: "First aircraft flying",
-    // No count beyond the first aircraft: Gulf Air has published none since.
-    headline: "Does Gulf Air Have Starlink? Rolling Out — First Aircraft Since May 12",
+    statusLabel: "Six aircraft reported",
+    // The six is TradeArabia's report, not a page of Gulf Air's own: its press
+    // page turns automated clients away. So the count is worded as a report
+    // everywhere it shows, and carries no officialFleetCount.
+    headline: "Does Gulf Air Have Starlink? Rolling Out — Six Aircraft Reported in September",
     summary:
-      "First Starlink aircraft in service since May 12, 2026, free in all cabins. Gulf Air plans Starlink across its entire fleet of roughly 45 Airbus A320-family and Boeing 787 aircraft, with no completion date given.",
+      "Six Starlink aircraft as of September 3, 2026, as reported by TradeArabia; the first entered service on May 12, 2026, free in all cabins. Gulf Air plans Starlink across its entire fleet of roughly 45 Airbus A320-family and Boeing 787 aircraft, with no completion date given.",
     facts: [
       {
         fact: "Gulf Air plans to introduce free Starlink Wi-Fi across its entire fleet, gate to gate and regardless of cabin or ticket type. The first Airbus A320-family aircraft was expected to get the service as of mid-2026, and it is not yet known how long fitting the entire fleet will take; the airline has roughly 45 aircraft, including Airbus A320-family and Boeing 787 planes.",
@@ -1186,6 +1193,20 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "CAPA — Centre for Aviation",
           url: "https://centreforaviation.com/news/gulf-air-launches-first-aircraft-equipped-with-starlink-1359284",
+          by: "report",
+        },
+      },
+      {
+        // The dateline a reader sees is "Thu, 03 Sep 2026". The page's only
+        // machine-readable date is its template's <time datetime="2018-03-09">,
+        // so verify-citations reports this asOf as years off; the visible
+        // dateline is the one held.
+        fact: "TradeArabia reported on September 3, 2026 that Gulf Air has six Starlink-equipped aircraft after fitting five more Airbus A320neo family aircraft, with 75% of its A320neo fleet now fitted. Gulf Air said it will continue the phased installation of Starlink across its fleet in the coming months.",
+        asOf: "2026-09-03",
+        source: {
+          label: "TradeArabia",
+          url: "https://tradearabia.com/News/467516/Gulf-Air-equips-75pc-of-A320neo-fleet-with-Starlink-connectivity",
+          secondHand: true,
           by: "report",
         },
       },
@@ -1277,14 +1298,18 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     name: "flydubai",
     shortName: "flydubai",
     iata: "FZ",
-    // Committed, nothing flying: the announcement promises installs "in 2026"
-    // and flydubai has published no equipped aircraft, so this is `announced`
-    // by the definition above — `installing` would answer the page's own
+    // Still `announced`: flydubai's November 2026 release says the rollout is
+    // underway and stops there. It names no equipped aircraft and does not say
+    // one carries passengers, so `installing` would answer the page's own
     // question ("does flydubai have Starlink?") with a Yes no source supports.
+    // The headline is set by hand because the derived one ("Not Yet") would
+    // say less than the airline now does.
     status: "announced",
-    statusLabel: "Planned for 2026",
+    statusLabel: "Rollout underway, per flydubai",
+    saysUnderway: true,
+    headline: "Does flydubai Have Starlink? Rollout Underway, flydubai Says — No Count Yet",
     summary:
-      "Signed with SpaceX at the Dubai Airshow (November 18, 2025) to put Starlink on 100 Boeing 737s during 2026.",
+      "flydubai said on November 20, 2026 that the rollout of Starlink across its fleet is underway, with complimentary Wi-Fi for customers; it gave no count of fitted aircraft. It signed with SpaceX at the Dubai Airshow (November 18, 2025) to put Starlink on 100 Boeing 737s during 2026.",
     facts: [
       {
         fact: "flydubai announced Starlink as its inflight connectivity partner at the Dubai Airshow on November 18, 2025, with installation across 100 Boeing 737s to be rolled out during 2026.",
@@ -1292,6 +1317,17 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "flydubai newsroom",
           url: "https://news.flydubai.com/flydubai-announces-starlink-as-its-inflight-connectivity-partner",
+        },
+      },
+      {
+        // One sentence in a release about new routes; flydubai's newsroom has
+        // no Starlink release of its own after the 2025 announcement.
+        fact: "flydubai said on November 20, 2026 that the rollout of Starlink across its fleet is underway, bringing complimentary high-speed Wi-Fi to customers. It gave no count of fitted aircraft.",
+        asOf: "2026-11-20",
+        source: {
+          label: "flydubai newsroom",
+          url: "https://news.flydubai.com/flydubai-adds-five-destinations-to-its-network-from-december",
+          by: "airline",
         },
       },
     ],
@@ -1492,7 +1528,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     headline: "Does Air Canada Have Starlink? Only on Charter Jets and Some Regional Q400s",
     title: "Does Air Canada Have Starlink? Only Charter Jets, Some Q400s",
     summary:
-      "Not on the mainline fleet. Only Air Canada's four Jetz charter A320s (Starlink since summer 2025) and nine Jazz-operated Dash 8-400s at Billy Bishop, due from October 2025 with free Wi-Fi sponsored by Bell.",
+      "Not on the mainline fleet. Air Canada's four Jetz charter A320s have had Starlink since summer 2025. For Jazz-operated Dash 8-400s at Billy Bishop, nine of them at first, Air Canada said on September 17, 2025 that free Wi-Fi sponsored by Bell would begin that October; we hold no later statement from the airline that it began.",
     facts: [
       {
         fact: "Air Canada's Jetz fleet, four A320s configured for charter operations, had Starlink inflight internet installed over the summer of 2025, with limited commercial availability.",
