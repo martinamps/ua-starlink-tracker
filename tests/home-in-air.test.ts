@@ -27,8 +27,24 @@ function leg(db: Db, tail: string, fn: string, dep: number, arr: number, written
   ).run(tail, fn, dep, arr, written);
 }
 
+/** Another source behind United's pages, quiet since `agoSec`: the footer
+ * stamp is held back to it, the schedule's own freshness is not. */
+function quietSource(db: Db, source: string, agoSec: number) {
+  const since = (Math.floor(Date.now() / 1000) - agoSec) * 1000;
+  db.query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(
+    `UA:source_health.${source}`,
+    JSON.stringify({
+      firstSeenAt: since,
+      lastSuccessAt: since,
+      quietSince: since,
+      failuresSinceSuccess: 9,
+      alarmSent: false,
+    })
+  );
+}
+
 /** `aloft` equipped tails flying now, one landed, one leaving later, one without Starlink. */
-function world(aloft: number, writtenAgo = 60) {
+function world(aloft: number, writtenAgo = 60, quiet?: string) {
   const now = Math.floor(Date.now() / 1000);
   const db = makeSyntheticDb();
   for (let i = 0; i < aloft; i++) {
@@ -42,6 +58,7 @@ function world(aloft: number, writtenAgo = 60) {
   leg(db, "N901SY", "UA5901", now + 4 * H, now + 6 * H, now - writtenAgo);
   addFleet(db, "N200XX", "negative", { aircraftType: "ERJ-175", verifiedWifi: "Panasonic" });
   leg(db, "N200XX", "UA5200", now - H, now + H, now - writtenAgo);
+  if (quiet) quietSource(db, quiet, 8 * H);
   return createApp(db);
 }
 
@@ -94,11 +111,23 @@ describe("the United homepage's in-the-air line", () => {
     expect(text).not.toMatch(/\d+ Starlink planes? in the air/);
   });
 
+  test("another source gone quiet doesn't hide a fresh schedule's count", async () => {
+    for (const source of ["united_site", "sheet_scrape"]) {
+      const app = world(3, 60, source);
+      const l = line(await bodyOf(app, "/", UA));
+      expect(words(l)).toStartWith("3 Starlink planes in the air now, by their schedules.");
+      expect(fleetCount(await bodyOf(app, "/fleet", UA))).toBe("3");
+    }
+  });
+
   test("with no flight data at all there is no line", async () => {
     const db = makeSyntheticDb();
     equipped(db, "N100SY");
     const home = await bodyOf(createApp(db), "/", UA);
     expect(line(home)).toBeNull();
+    // Nothing is left where the line would be: the strip closes the header, as on main.
+    const header = home.slice(0, home.indexOf("</header>"));
+    expect(header).toEndWith("</div></div>");
   });
 
   test("the hub and the other airlines' homepages don't carry it", async () => {

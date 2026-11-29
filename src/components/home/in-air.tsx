@@ -35,28 +35,35 @@ export function HomeInAir({ data }: { data: HomeInAirData }) {
 
   if (pulse.asOf - scheduleAt > IN_AIR_SCHEDULE_STALE_SEC) {
     return (
-      <p id="home-in-air" className={box}>
-        Flight schedules were last refreshed {utcDayTime(scheduleAt)}, so there is no count of
-        Starlink planes in the air right now.
-      </p>
+      <>
+        {" "}
+        <p id="home-in-air" className={box}>
+          Flight schedules were last refreshed {utcDayTime(scheduleAt)}, so there is no count of
+          Starlink planes in the air right now.
+        </p>
+      </>
     );
   }
 
   const n = pulse.now;
+  // The space parts the line from the strip above, and only when the line is drawn.
   return (
-    <p id="home-in-air" className={box}>
-      {n > 0 && <span className="status-dot animate-pulse-glow mr-2 inline-block align-middle" />}
-      {n === 0 ? (
-        "No Starlink planes in the air right now, by their schedules."
-      ) : (
-        <>
-          <StatInline n={n} /> Starlink {n === 1 ? "plane" : "planes"} in the air now, by their
-          schedules.
-        </>
-      )}{" "}
-      <a href={href} className={`${LINK} whitespace-nowrap`}>
-        {n === 0 ? "See the fleet" : "See where"} →
-      </a>
-    </p>
+    <>
+      {" "}
+      <p id="home-in-air" className={box}>
+        {n > 0 && <span className="status-dot animate-pulse-glow mr-2 inline-block align-middle" />}
+        {n === 0 ? (
+          "No Starlink planes in the air right now, by their schedules."
+        ) : (
+          <>
+            <StatInline n={n} /> Starlink {n === 1 ? "plane" : "planes"} in the air now, by their
+            schedules.
+          </>
+        )}{" "}
+        <a href={href} className={`${LINK} whitespace-nowrap`}>
+          {n === 0 ? "See the fleet" : "See where"} →
+        </a>
+      </p>
+    </>
   );
 }

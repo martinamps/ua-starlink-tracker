@@ -244,7 +244,6 @@ export default function Page({
               : content.headerStats
           }
         />
-        {inAir && " "}
         {inAir && <HomeInAir data={inAir} />}
       </PageHeader>
 

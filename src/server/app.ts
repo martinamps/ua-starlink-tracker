@@ -6892,13 +6892,12 @@ function homeFleetTypes(ctx: RequestContext): HeroProps["fleetTypes"] {
 }
 
 /** /fleet's own pulse, from the memo /fleet reads, so the homepage line and the
- * fleet page's count are one number; and the schedule write it stands on. */
+ * fleet page's count are one number; and the schedule's own newest write,
+ * never the footer stamp, which another quiet source holds back. */
 function homeInAir(reader: RequestContext["reader"]): HomeInAirData {
-  const scheduleIso = reader.getScheduleUpdatedRaw();
-  const scheduleMs = scheduleIso ? Date.parse(scheduleIso) : Number.NaN;
   return {
     pulse: reader.getProgrammeFleetPageData().pulse,
-    scheduleAt: Number.isFinite(scheduleMs) ? Math.floor(scheduleMs / 1000) : null,
+    scheduleAt: reader.getNewestScheduleWrite(),
   };
 }
 
