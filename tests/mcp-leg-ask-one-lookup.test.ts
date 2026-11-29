@@ -4,9 +4,9 @@
  * answer is not cached (it is re-polled until the tail is published), so each
  * resolve is an outside read: the answer must make one. The lookup is stubbed.
  *
- * The table of other flights reads the same lookup for its route the first
- * time a number is asked, then keeps the route for ten minutes. That read is
- * not the answer's, so the number is asked once before anything is counted.
+ * The number is asked once before anything is counted, so the table of other
+ * flights has its route in memory; tests/mcp-first-ask-one-lookup.test.ts holds
+ * the count for a number never asked before.
  */
 
 import { afterAll, beforeAll, expect, setSystemTime, test } from "bun:test";

@@ -174,6 +174,16 @@ const unreadLegs = new WeakMap<Assignment, UnreadLeg[]>();
 /** When each cached answer was asked for: what it says was true then, not when it is replayed. */
 const fetchedAt = new WeakMap<Assignment, number>();
 const unreadCounts = new WeakMap<FallbackSegment[], number>();
+// The lookup's own answer behind a set of segments: the legs with no tail yet
+// too, which the segments leave out and a route is still read from.
+const answerBehind = new WeakMap<FallbackSegment[], Assignment>();
+
+/** What the lookup answered for these segments, so the ask that holds them need not read it again. */
+export function lookupAnswerBehind(
+  segments: FallbackSegment[] | null | undefined
+): Assignment | undefined {
+  return segments ? answerBehind.get(segments) : undefined;
+}
 
 const trimmed = (text: string | null | undefined): string | null =>
   typeof text === "string" ? text.trim() : null;
@@ -711,5 +721,6 @@ export async function lookupFlightTailVerdict(
     reader.logResolvedAssignments(normalizedFlightNumber, segments, asOf, nowSec);
   }
   unreadCounts.set(segments, unread);
+  answerBehind.set(segments, assignments);
   return segments;
 }
