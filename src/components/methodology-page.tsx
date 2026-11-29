@@ -1,5 +1,6 @@
 import type React from "react";
 import { type SiteConfig, siteAirline } from "../airlines/registry";
+import { type TailEvidenceInput, isEquipped, tailEvidence } from "../database/sql/equipped";
 import { UNITED_DAILY_CHECK_BUDGET } from "../scripts/united-check-budget";
 import { ONBOARD_CHECK_NOTICE } from "../server/passenger-report-fields";
 import type { Link } from "./layout";
@@ -72,13 +73,62 @@ const SOURCES: Record<string, DataSource[]> = {
   ],
 };
 
+/**
+ * The cases of a reported aircraft, each as the input the one definition of
+ * "equipped" takes (sql/equipped.ts). The page never states which of them
+ * count: it asks tailEvidence and isEquipped at render, so a change to the
+ * counting rule changes the sentence with it. `until` is what ends a case
+ * that is out of the count, and `shown` is where a reader meets it meanwhile.
+ */
+export interface ReportedCase {
+  when: string;
+  evidence: TailEvidenceInput;
+  until: string;
+  shown: string;
+}
+
+const UNREAD_LISTING = { verified_wifi: null };
+
+export const UA_REPORTED_CASES: readonly ReportedCase[] = [
+  {
+    when: "Our checks hold no reading against it (we have never read it, or it is new to our fleet list)",
+    evidence: { listed: UNREAD_LISTING, fleet: { starlink_status: "unknown" } },
+    until: "our checks read Starlink on it",
+    shown: 'The newly equipped page lists it as "Not confirmed".',
+  },
+  {
+    when: "Our check holds a settled reading of another Wi-Fi system, or of none",
+    evidence: { listed: UNREAD_LISTING, fleet: { starlink_status: "negative" } },
+    until: "our checks read Starlink on it",
+    shown: 'The newly equipped page lists it as "Not confirmed".',
+  },
+  {
+    when: "The spreadsheet's own note says the aircraft is still being fitted",
+    evidence: { listed: UNREAD_LISTING, fleet: { starlink_status: "unknown" }, inMod: true },
+    until: "the note lapses or our checks read Starlink on it",
+    shown: "Its own page says where it is being fitted.",
+  },
+];
+
+/** The words the tail pages and the newly-equipped page use for each side. */
+export function reportedCaseSentence(c: ReportedCase): string {
+  return isEquipped(tailEvidence(c.evidence))
+    ? `${c.when}: it is in our count, shown as "Yes, not yet verified".`
+    : `${c.when}: it is not in our count until ${c.until}. ${c.shown}`;
+}
+
 /** What "verified" means and how the sources settle, per airline: United's
  * site shows each aircraft's Wi-Fi, Alaska's shows only its type. */
-const CHECKS: Record<string, { verified: string; reported: string; reconcile: string }> = {
+const CHECKS: Record<
+  string,
+  { verified: string; reported: string; reportedCases?: readonly ReportedCase[]; reconcile: string }
+> = {
   UA: {
-    verified: "We saw Starlink listed on united.com for a flight that aircraft flew.",
+    verified:
+      "We saw Starlink listed on united.com for a flight that aircraft flew. Our checks also cover aircraft the spreadsheet does not list, so an aircraft can be verified and counted before the spreadsheet lists it.",
     reported:
-      "A community source says it has Starlink. It counts toward the total and waits for our own check.",
+      "The community spreadsheet lists it with Starlink, and our own check has not confirmed it. Whether it counts depends on what our checks hold:",
+    reportedCases: UA_REPORTED_CASES,
     reconcile:
       "Once an hour we reconcile the sources. Our own checks win: an aircraft we find with another Wi-Fi system comes out of the total, whatever the spreadsheet says.",
   },
@@ -140,6 +190,13 @@ export default function MethodologyPage({
             </li>
             <li>
               <span className="font-semibold text-primary">Reported.</span> {checks?.reported}
+              {checks?.reportedCases && (
+                <ul className="mt-2 list-disc space-y-1 pl-5">
+                  {checks.reportedCases.map((c) => (
+                    <li key={c.when}>{reportedCaseSentence(c)}</li>
+                  ))}
+                </ul>
+              )}
             </li>
           </ul>
           <p>
