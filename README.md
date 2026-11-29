@@ -73,7 +73,7 @@ returns `{ "hasStarlink": true, "flights": [...] }`. The main endpoints:
 
 The full account, per airline, is the [methodology page](https://unitedstarlinktracker.com/methodology) ([Alaska's](https://alaskastarlinktracker.com/methodology)). In short:
 
-- **United** — the tracker checks one aircraft a minute against the Wi-Fi United.com lists for its upcoming flight. Only that check marks an aircraft verified. A community-kept fleet spreadsheet is read hourly, and its Starlink entries count as reports until the tracker's own check confirms or contradicts them.
+- **United** — the tracker checks an aircraft against the Wi-Fi United.com lists for its upcoming flight, with at most 364 scheduled checks in any 24 hours across the fleet. An aircraft on the Starlink list comes due for a fresh check two to four days after its last one, and waits longer when the day's checks are used up. Only that check marks an aircraft verified. A community-kept fleet spreadsheet is read hourly, and its Starlink entries count as reports until the tracker's own check confirms or contradicts them.
 - **Alaska and Horizon** — alaskaair.com shows which aircraft flies a flight; Alaska's own newsroom tracker gives counts per aircraft type.
 - **Hawaiian and Qatar Airways** — Starlink follows the aircraft type, so the answer comes from the type scheduled on the flight. Qatar publishes that about a week ahead.
 - **Schedules and fleet lists** — [Flightradar24](https://www.flightradar24.com/), for every airline.

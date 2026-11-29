@@ -1,5 +1,6 @@
 import type React from "react";
 import { type SiteConfig, siteAirline } from "../airlines/registry";
+import { UNITED_DAILY_CHECK_BUDGET } from "../scripts/united-check-budget";
 import { ONBOARD_CHECK_NOTICE } from "../server/passenger-report-fields";
 import type { Link } from "./layout";
 import { PageHeader, PageShell, Section } from "./layout";
@@ -29,9 +30,12 @@ const SOURCES: Record<string, DataSource[]> = {
   UA: [
     {
       name: "United.com",
-      cadence: "one aircraft a minute",
-      detail:
-        "We check one aircraft a minute against the Wi-Fi United lists for its upcoming flight, so each aircraft is re-checked about every three days. Only this can mark an aircraft as verified.",
+      // The figures are the code's own: the ceiling is the budget's constant,
+      // and tests/methodology-rate.test.ts holds "two to four days" to the
+      // verifier's re-check window. "Scheduled": a run forced by hand is
+      // counted against the ceiling but never refused by it.
+      cadence: `at most ${UNITED_DAILY_CHECK_BUDGET} checks a day`,
+      detail: `We check an aircraft against the Wi-Fi United lists for its upcoming flight. Our scheduled checks number at most ${UNITED_DAILY_CHECK_BUDGET} in any 24 hours, across the whole fleet. An aircraft on our Starlink list comes due for a fresh check two to four days after its last one, sooner when the spreadsheet and our check disagree, and it waits longer when the day's checks are used up. Only this can mark an aircraft as verified.`,
     },
     {
       name: "Community fleet spreadsheet",
