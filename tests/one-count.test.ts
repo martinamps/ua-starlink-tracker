@@ -57,6 +57,9 @@ const SEEDED = {
   rosterOnly: "N130SY",
   rosterOnlyToo: "N89315",
   // The reverse: the listing reads Starlink and the roster holds no reading.
+  // Its roster status stays "confirmed": with "unknown" the roster-status
+  // rule counted it unverified, which offset confirmedNoReading and let that
+  // rule pass this file. Each direction is seeded alone further down.
   listingOnly: "N751YX",
   // Counted, the roster calls it confirmed, and no reading on either table
   // names Starlink. The row /api/data once left out of its unverified.
@@ -75,7 +78,7 @@ beforeAll(() => {
   db = snapshotInMemory();
   setListing(SEEDED.rosterOnly, null);
   setListing(SEEDED.rosterOnlyToo, null);
-  setRoster(SEEDED.listingOnly, "unknown", null);
+  setRoster(SEEDED.listingOnly, "confirmed", null);
   setListing(SEEDED.confirmedNoReading, null);
   setRoster(SEEDED.confirmedNoReading, "confirmed", null);
   setListing(SEEDED.firstRead, null);
@@ -238,8 +241,91 @@ describe("United's surfaces give one split of the count", () => {
     expect(summary.verified_starlink).not.toBe(summary.counted_verified);
     expect(summary.unverified_count).not.toBe(summary.counted_unverified);
     expect(notes.summary).toContain("counted_verified");
+    // One read is not enough: a first-read tail has one and is unverified.
+    expect(notes.summary).toContain("settled reading");
+    expect(notes.summary).not.toContain("once a check of ours has read");
     expect(notes.summary).toContain("listing rows");
     expect(notes.verified_at).toContain("last_checked_at");
+  });
+});
+
+/**
+ * What /api/data's unverified was before: counted listing rows whose roster
+ * status is not "confirmed". Kept here only to prove the seeds tell it apart
+ * from the tier; where the two agree, an equality above proves nothing.
+ */
+function rosterStatusUnverified(d: Database): number {
+  return (
+    d
+      .query(
+        `SELECT COUNT(*) AS n FROM starlink_planes sp
+         LEFT JOIN united_fleet uf ON uf.tail_number = sp.TailNumber
+         WHERE sp.airline = 'UA' AND ${equippedSql("sp")}
+           AND uf.starlink_status IS NOT 'confirmed'`
+      )
+      .get() as { n: number }
+  ).n;
+}
+
+/** /fleet's listed squares and /api/data's unverified, off one database. */
+async function listedAndUnverified(d: Database) {
+  const served = createApp(d);
+  const listed = getFleetPageData(d, "UA").allTails.filter((t) => t.provider === "starlink_listed");
+  const { express, mainline } = (await jsonOf(served, "/api/data", UA)).fleetStats;
+  return {
+    listed: {
+      express: listed.filter((t) => t.fleet !== "mainline").length,
+      mainline: listed.filter((t) => t.fleet === "mainline").length,
+    },
+    unverified: { express: express.unverified, mainline: mainline.unverified },
+  };
+}
+
+describe("/api/data's unverified is the tier, never the roster's status", () => {
+  test("on the seeded states the two rules differ, and the feed gives the tier's", async () => {
+    const { listed, unverified } = await listedAndUnverified(db);
+    expect(unverified).toEqual(listed);
+    expect(rosterStatusUnverified(db)).not.toBe(listed.express + listed.mainline);
+  });
+
+  test("a counted tail the roster calls confirmed, with no reading, is unverified", async () => {
+    // Its own copy: getFleetPageData memoises per database handle.
+    const before = await listedAndUnverified(snapshotInMemory());
+    const only = snapshotInMemory();
+    only
+      .query(
+        "UPDATE starlink_planes SET verified_wifi = NULL WHERE TailNumber = ? AND airline = 'UA'"
+      )
+      .run(SEEDED.confirmedNoReading);
+    only
+      .query(
+        "UPDATE united_fleet SET starlink_status = 'confirmed', verified_wifi = NULL WHERE tail_number = ? AND airline = 'UA'"
+      )
+      .run(SEEDED.confirmedNoReading);
+    const stale = rosterStatusUnverified(only);
+    const { listed, unverified } = await listedAndUnverified(only);
+    expect(unverified).toEqual(listed);
+    const total = (t: { express: number; mainline: number }) => t.express + t.mainline;
+    expect(total(unverified)).toBe(total(before.unverified) + 1);
+    // The roster-status rule does not see this tail at all.
+    expect(stale).toBe(total(unverified) - 1);
+  });
+
+  test("a counted tail whose listing reads Starlink is verified whatever the roster's status", async () => {
+    // Its own copy: getFleetPageData memoises per database handle.
+    const before = await listedAndUnverified(snapshotInMemory());
+    const only = snapshotInMemory();
+    only
+      .query(
+        "UPDATE united_fleet SET starlink_status = 'unknown', verified_wifi = NULL WHERE tail_number = ? AND airline = 'UA'"
+      )
+      .run(SEEDED.listingOnly);
+    const stale = rosterStatusUnverified(only);
+    const { listed, unverified } = await listedAndUnverified(only);
+    expect(unverified).toEqual(listed);
+    expect(unverified).toEqual(before.unverified);
+    // The roster-status rule counts this verified tail as unverified.
+    expect(stale).toBe(unverified.express + unverified.mainline + 1);
   });
 });
 

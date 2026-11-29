@@ -63,10 +63,11 @@ const READS_STARLINK = /^\s*starlink\s*$/i;
 /**
  * The tier of an equipped tail, for every surface that splits the count:
  * /fleet's squares, the tail page's answer, /api/data's fleetStats and
- * /api/mismatches' counted_* keys. "verified" once a reading of ours names
- * Starlink on the tail, on a listing or on the roster: the consensus clears a
- * listing's verdict while its newest reads are mixed, and the roster's own
- * settled reading still stands then. "listed" otherwise. Ask it only of a tail
+ * /api/mismatches' counted_* keys. "verified" while a settled reading of ours
+ * (verified_wifi) names Starlink on the tail, on a listing or on the roster:
+ * the consensus clears a listing's verdict while its newest reads are mixed,
+ * and the roster's own settled reading still stands then. "listed" otherwise,
+ * a first-read count among them: one read settles nothing. Ask it only of a tail
  * the one definition counts; it says nothing about whether a tail is equipped.
  */
 export function equippedTier(i: {
@@ -158,8 +159,8 @@ export function listedVerifiedSql(tailExpr: string, airlineExpr: string): string
 }
 
 /**
- * SQL twin of equippedTier(...) === "verified": a reading of ours names
- * Starlink on the tail, on a listing or on the roster.
+ * SQL twin of equippedTier(...) === "verified": a settled reading of ours
+ * names Starlink on the tail, on a listing or on the roster.
  */
 export function observedStarlinkSql(tailExpr: string, airlineExpr: string): string {
   return `(${listedVerifiedSql(tailExpr, airlineExpr)}

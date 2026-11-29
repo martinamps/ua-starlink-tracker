@@ -1872,7 +1872,7 @@ const apiRouteFlights: Handler = ({ url, reader, tenant }) => {
  */
 const MISMATCH_NOTES = {
   summary:
-    "total_planes, verified_count, unverified_count and the verified_* keys count listing rows by the verdict stored on the row, whether or not the aircraft is in our count. counted_planes, counted_verified and counted_unverified are the aircraft in our count, as /fleet and /api/data's fleetStats give them: verified once a check of ours has read Starlink on the aircraft, on the listing or on our fleet list. listed_not_counted_count is the length of listed_not_counted.",
+    "total_planes, verified_count, unverified_count and the verified_* keys count listing rows by the verdict stored on the row, whether or not the aircraft is in our count. counted_planes, counted_verified and counted_unverified are the aircraft in our count, as /fleet and /api/data's fleetStats give them: verified while a settled reading of ours names Starlink on the aircraft, on its listing or on our fleet list; one Starlink read alone does not settle it, so an aircraft counted on its first read is unverified. listed_not_counted_count is the length of listed_not_counted.",
   verified_at:
     "When the verdict on the row was last written, which can be later than the check it rests on. last_checked_at is our newest clean check of the aircraft, the time its /fleet/{tail} page gives as the latest check; null when we hold none.",
 };
