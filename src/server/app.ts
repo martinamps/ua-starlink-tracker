@@ -110,7 +110,11 @@ import {
   latestFactDate,
 } from "../airlines/rollout-facts";
 import { rolloutTargets } from "../airlines/targets";
-import { retiredCodeNote, untrackedAirlineInfo } from "../airlines/untracked-airline";
+import {
+  retiredCodeNote,
+  retiredCodeNoteFor,
+  untrackedAirlineInfo,
+} from "../airlines/untracked-airline";
 import {
   type LegParse,
   type LegQuery,
@@ -4129,19 +4133,25 @@ function flightPageMeta(
  * title/description when the segment is garbage; that would stamp thousands of
  * noindex responses with the page that has to rank. Title tracks the H1 instead,
  * and the page self-canonicalizes so its noindex lands on the URL it is actually about. */
-function invalidFlightMeta(ctx: RequestContext, reason: InvalidFlightQuery["reason"]): PageMeta {
-  const short = tenantConfig(ctx.tenant)?.shortName;
+function invalidFlightMeta(
+  ctx: RequestContext,
+  { reason, numberNote }: Pick<InvalidFlightQuery, "reason" | "numberNote">
+): PageMeta {
+  const pinned = tenantConfig(ctx.tenant);
+  const short = pinned?.shortName;
   const carrier = short ? `${short} ` : "";
   const a = article(carrier || "flight");
   const lead =
-    reason === "other-carrier"
-      ? `Not ${a} ${carrier}Flight Number`
-      : reason === "tail"
-        ? `Not ${a} ${carrier}Aircraft We Track`
-        : "Not a Flight Number";
+    numberNote && pinned
+      ? `Look This Flight Up by Its ${pinned.iata} Number`
+      : reason === "other-carrier"
+        ? `Not ${a} ${carrier}Flight Number`
+        : reason === "tail"
+          ? `Not ${a} ${carrier}Aircraft We Track`
+          : "Not a Flight Number";
   return {
     siteTitle: `${lead} — Check ${a} ${carrier}Flight for Starlink`,
-    siteDescription: `${reason === "other-carrier" ? `That isn't ${a} ${carrier}flight number.` : reason === "tail" ? `That tail number isn't one of the ${carrier}aircraft we track.` : "That isn't a flight number."} Enter a flight number and date to check whether your aircraft has free Starlink Wi-Fi.`,
+    siteDescription: `${numberNote ? numberNote : reason === "other-carrier" ? `That isn't ${a} ${carrier}flight number.` : reason === "tail" ? `That tail number isn't one of the ${carrier}aircraft we track.` : "That isn't a flight number."} Enter a flight number and date to check whether your aircraft has free Starlink Wi-Fi.`,
     keywords: `check ${carrier.toLowerCase()}flight starlink, does my flight have starlink`,
     ogTitle: lead,
     ogDescription: `Enter ${a} ${carrier}flight number and date to check for Starlink Wi-Fi.`,
@@ -4306,7 +4316,7 @@ function typedOnCheckFlight(
   date: string | null
 ):
   | Response
-  | Pick<InvalidFlightQuery, "reason" | "elsewhere" | "didYouMean" | "tooManyDigits">
+  | Pick<InvalidFlightQuery, "reason" | "elsewhere" | "didYouMean" | "tooManyDigits" | "numberNote">
   | null {
   // Flight 0 is the plain not-a-flight-number 404 under every spelling, never
   // another airline's flight or a look-alike's suggestion.
@@ -4341,7 +4351,12 @@ function typedOnCheckFlight(
     const path = `/check-flight/${flight.flightNumber}${datePath}`;
     return redirect(`https://${ctx.site.canonicalHost}${path}${ctx.url.search}`, 301);
   }
-  if (flight) return { reason: "other-carrier", elsewhere: flightElsewhere(flight, date) };
+  if (flight) {
+    const numberNote = retiredCodeNoteFor(pinned.iata, flight.flightNumber);
+    return numberNote
+      ? { reason: "other-carrier", numberNote }
+      : { reason: "other-carrier", elsewhere: flightElsewhere(flight, date) };
+  }
   const tail = typedTail(raw);
   if (tail) {
     const url = tailAnswerUrl(ctx, tail);
@@ -4390,7 +4405,7 @@ const checkFlightPage: Handler = async (ctx) => {
       ctx,
       CheckFlightPage,
       ctx.url.pathname,
-      invalidFlightMeta(ctx, invalid.reason),
+      invalidFlightMeta(ctx, invalid),
       { invalid, noindex: true },
       404
     );

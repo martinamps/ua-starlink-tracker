@@ -116,6 +116,9 @@ export interface InvalidFlightQuery {
   /** This site's own flight that a look-alike code most likely meant (US852 → UA852):
    * a canonical permalink the server built, offered as a link. */
   didYouMean?: string;
+  /** A retired code this site's airline sells today (HA on Alaska's): the note
+   * that says which number to use stands in for the plain refusal. */
+  numberNote?: string;
   /** Five digits behind the site's code: longer than any flight number. */
   tooManyDigits?: boolean;
   /** The airport the segment names, on record, for the planner link's origin. */
