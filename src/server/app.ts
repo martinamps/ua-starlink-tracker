@@ -261,6 +261,7 @@ import {
   hasTypeOutlook,
 } from "../components/outlook-copy";
 import Page, { buildContentStats } from "../components/page";
+import { pageStamp } from "../components/page-stamp";
 import RoutePage from "../components/route-page";
 import RoutePlannerPage from "../components/route-planner-page";
 import { BASEMAP_SVG } from "../components/routes-map/basemap-svg";
@@ -5527,7 +5528,7 @@ const routesPage: Handler = (ctx) => {
         ? buildAirportRanking(siteAirline(ctx.site), ctx.reader)
         : undefined,
       popularFlights,
-      updatedAt: ctx.reader.getLastUpdatedRaw(),
+      stamp: pageStamp(ctx.reader),
       airportHref: indexedAirportHref(ctx),
       network: routeNetwork(ctx.reader),
       basemapHref: ROUTES_BASEMAP_HREF,
@@ -5619,7 +5620,7 @@ const airportPage: Handler = (ctx) => {
     AirportPage,
     canonicalPath,
     airportPageMeta(ctx, cfg, board),
-    { board, updatedAt: ctx.reader.getLastUpdatedRaw() },
+    { board, stamp: pageStamp(ctx.reader) },
     200,
     board.today?.date
   );
