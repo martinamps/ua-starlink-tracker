@@ -29,7 +29,9 @@ export interface FlightUpcomingDeparture {
 }
 
 /** The next departure our own rows name an aircraft for, with that aircraft's
- * settled answer: what the undated page opens with instead of odds. */
+ * settled answer: what the undated page opens with instead of odds. The rows
+ * are the schedule's or, for a plane the schedule never holds, an earlier
+ * lookup's log (always a no). */
 export interface AssignedDeparture {
   hasStarlink: boolean;
   /** Observed on Starlink, as against listed and not yet observed. Always true on a no. */
@@ -43,7 +45,7 @@ export interface AssignedDeparture {
   departure: number;
   /** IANA zone of the departure airport: the date printed is the traveller's. */
   departureZone: string;
-  /** When our schedule data last showed this aircraft on the departure (unix seconds). */
+  /** When our data last showed this aircraft on the departure (unix seconds). */
   seenAt: number;
 }
 
@@ -82,7 +84,8 @@ export interface FlightFacts {
   lastStarlink: { tail: string; checked_at: number } | null;
   routes: FlightRouteFact[];
   upcoming: FlightUpcomingDeparture[];
-  /** The first of `upcoming`, when its aircraft's status is settled. */
+  /** The soonest departure whose aircraft's status is settled: the first
+   * slot's, or a logged lookup's where that departs sooner. */
   nextAssigned?: AssignedDeparture | null;
   /** Other marketing flight numbers on this flight's primary route — sibling
    * permalinks, so the corpus links laterally instead of only via /routes. */

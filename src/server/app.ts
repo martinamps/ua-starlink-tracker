@@ -140,6 +140,7 @@ import {
   resolveFlightVerdict,
   scheduledFlights,
   slotVerdict,
+  storedNoOn,
   verdictAssignment,
   verdictSummary,
   verdictTelemetry,
@@ -3580,13 +3581,82 @@ function assignedDeparture(
   };
 }
 
+/** Local dates a logged lookup is read back for: yesterday's, for a departure
+ * still to come west of UTC, through the reach of the lookup window. */
+const STORED_DATES_MAX = 4;
+
+/**
+ * Departures still to come that only an earlier lookup's log names an
+ * aircraft for, soonest first: the planes the flight updater does not track,
+ * so no slot ever holds them. Each date is answered by storedNoOn, the dated
+ * page's own read, and each aircraft worded through verdictSummary, so this
+ * page and that one name the same plane with the same Wi-Fi. Only a no is
+ * ever read back; a leg whose aircraft we hold no status for is left out.
+ */
+function storedDepartures(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  now: number
+): AssignedDeparture[] {
+  if (cfg.code === "QR" || cfg.statementRule || cfg.communitySource) return [];
+  const logVariants = buildAirlineFlightNumberVariants(cfg, flightNumber);
+  const earliest = new Date((now - 86400) * 1000).toISOString().slice(0, 10);
+  const dates = [
+    ...new Set(
+      reader
+        .getLoggedAircraft(logVariants)
+        .filter((l) => !l.equipped && l.dep_date >= earliest)
+        .map((l) => l.dep_date)
+    ),
+  ]
+    .sort()
+    .slice(0, STORED_DATES_MAX);
+  const out: AssignedDeparture[] = [];
+  for (const date of dates) {
+    const verdict = storedNoOn(cfg, reader, flightNumber, date, now);
+    if (!verdict?.storedAsOf) continue;
+    for (const s of verdict.segments) {
+      if (s.hasStarlink !== false || s.departure_time <= now) continue;
+      const { hasStarlink, assignment } = verdictSummary({ ...verdict, segments: [s] });
+      const origin = normalizeAirportCode(s.origin);
+      const destination = normalizeAirportCode(s.destination);
+      const departureZone = origin ? airportTimezone(origin) : null;
+      if (hasStarlink !== false || !assignment || !origin || !destination || !departureZone) {
+        continue;
+      }
+      out.push({
+        hasStarlink: false,
+        verified: true,
+        tail: assignment.tail,
+        aircraft: assignment.aircraft,
+        wifi: wifiLabel(assignment.wifi),
+        origin,
+        destination,
+        departure: assignment.departure,
+        departureZone,
+        seenAt: verdict.storedAsOf,
+      });
+    }
+  }
+  return out.sort((a, b) => a.departure - b.departure);
+}
+
+interface FlightFactsOptions {
+  /** Read back what earlier lookups logged, as a page a person or a crawler
+   * opens does. Off for the sitemap's answer pass: a logged aircraft comes
+   * and goes with who last asked, which is not a change to date a page by. */
+  storedSightings?: boolean;
+}
+
 function buildFlightFacts(
   reader: ScopedReader,
   cfg: AirlineConfig,
   flightNumber: string,
   variants: string[],
   leg?: LegQuery,
-  dateLegs: LegQuery[] = []
+  dateLegs: LegQuery[] = [],
+  opts: FlightFactsOptions = {}
 ): FlightFacts {
   const history = reader.getFlightHistorySummary(variants);
   // Airport codes feed markup and JSON-LD; only use rows that look like real
@@ -3620,20 +3690,40 @@ function buildFlightFacts(
     })
     .filter((f) => AIRPORT_CODE_RE.test(f.departure_airport))
     .slice(0, 5);
-  const upcoming = slots.map((f) => {
-    const starlink = f.equipped === 1;
-    return {
-      departure_airport: f.departure_airport,
-      arrival_airport: f.arrival_airport,
-      departure_time: f.departure_time,
-      departure_local_date: airportLocalDate(f.departure_airport, f.departure_time),
-      departure_tz: airportTimezone(f.departure_airport) ?? null,
-      tail_number: f.tail_number,
-      aircraft_type: f.aircraft_type ?? null,
-      starlink,
-      wifiLabel: starlink ? "Starlink" : upcomingWifiLabel(contradictingWifi(f)),
-    };
-  });
+  const stored = opts.storedSightings
+    ? storedDepartures(cfg, reader, flightNumber, now).filter(
+        (d) => d.departure <= now + DEPARTURE_WINDOW_HOURS * 3600
+      )
+    : [];
+  const upcoming = [
+    ...slots.map((f) => {
+      const starlink = f.equipped === 1;
+      return {
+        departure_airport: f.departure_airport,
+        arrival_airport: f.arrival_airport,
+        departure_time: f.departure_time,
+        departure_local_date: airportLocalDate(f.departure_airport, f.departure_time),
+        departure_tz: airportTimezone(f.departure_airport) ?? null,
+        tail_number: f.tail_number,
+        aircraft_type: f.aircraft_type ?? null,
+        starlink,
+        wifiLabel: starlink ? "Starlink" : upcomingWifiLabel(contradictingWifi(f)),
+      };
+    }),
+    ...stored.map((d) => ({
+      departure_airport: d.origin,
+      arrival_airport: d.destination,
+      departure_time: d.departure,
+      departure_local_date: airportLocalDate(d.origin, d.departure),
+      departure_tz: d.departureZone,
+      tail_number: d.tail,
+      aircraft_type: d.aircraft,
+      starlink: false,
+      wifiLabel: upcomingWifiLabel(d.wifi),
+    })),
+  ]
+    .sort((a, b) => a.departure_time - b.departure_time)
+    .slice(0, 5);
   // Sibling permalinks: other marketing numbers on the primary route (routes
   // lead with currently-scheduled legs). Draws on the same populations as the
   // permalink existence gate, so every link resolves. The reader is always
@@ -3643,9 +3733,23 @@ function buildFlightFacts(
   // departure's leg leads the routes: the title, description, JSON-LD and
   // share picture all read routes[0], so they name the leg the answer is for.
   const nextOnLeg = leg ? slots.find((s) => onLeg(s, leg)) : slots[0];
-  const nextAssigned = nextOnLeg
+  const slotAssigned = nextOnLeg
     ? assignedDeparture(cfg, reader, flightNumber, nextOnLeg, now)
     : null;
+  // A logged lookup's aircraft opens the page as a slot's does, and the
+  // sooner of the two leads: the departure a reader is likeliest to be on.
+  const storedNext =
+    (leg
+      ? stored.find((d) =>
+          onLeg({ departure_airport: d.origin, arrival_airport: d.destination }, leg)
+        )
+      : stored[0]) ?? null;
+  const nextAssigned =
+    slotAssigned && storedNext
+      ? slotAssigned.departure <= storedNext.departure
+        ? slotAssigned
+        : storedNext
+      : (slotAssigned ?? storedNext);
   if (!leg && nextAssigned) {
     const opened = legOf({
       departure_airport: nextAssigned.origin,
@@ -3687,7 +3791,7 @@ function buildFlightFacts(
     upcoming,
     nextAssigned,
     siblings,
-    notObservedSince: notObservedSince(reader, routes, upcoming.length > 0, now),
+    notObservedSince: notObservedSince(reader, routes, slots.length > 0, now),
   };
 }
 
@@ -4380,7 +4484,17 @@ const checkFlightPage: Handler = async (ctx) => {
         { popular: reader.getPopularFlights(), noindex: true, dated, unknownFlight: fn }
       );
     }
-    const facts = buildFlightFacts(reader, cfg, fn, variants, legParse.leg, datedAnswerLegs(dated));
+    const facts = buildFlightFacts(
+      reader,
+      cfg,
+      fn,
+      variants,
+      legParse.leg,
+      datedAnswerLegs(dated),
+      {
+        storedSightings: true,
+      }
+    );
     countShareShown(ctx, dated, facts);
     return renderSubPage(
       ctx,

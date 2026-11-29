@@ -17,7 +17,7 @@ import { article } from "../utils/grammar";
 import { watchFeedEnabled } from "../utils/ics";
 import { PopularFlightsLinks } from "./atoms";
 import { FlightFactBlocks } from "./check-flight/fact-blocks";
-import { SWAP_CAVEAT, firmLead } from "./check-flight/firm-lead";
+import { SWAP_CAVEAT, firmAnswer, firmLead } from "./check-flight/firm-lead";
 import { PlaneSwapNote } from "./check-flight/plane-swap";
 import type { DatedAnswer, FlightFacts, InvalidFlightQuery } from "./check-flight/types";
 import { usualSummary } from "./check-flight/usual";
@@ -289,16 +289,25 @@ export default function CheckFlightPage({
   // An assigned next departure with a settled aircraft opens the page; the
   // odds then describe the other dates instead of standing in for an answer.
   const assigned = !invalid && !answer ? (flight?.nextAssigned ?? null) : null;
+  // The verdict reads as one, in the answer card's colors, and not as the grey
+  // of a description: the word first, then the sentence that keeps it true.
+  const lead = flight && assigned ? firmLead(flight, assigned) : null;
+  const verdict = assigned ? firmAnswer(assigned) : "";
   const dek =
-    invalid || answer
-      ? undefined
-      : flight && assigned
-        ? firmLead(flight, assigned)
-        : flight
-          ? `${wholeDates(usualSummary(flight))}${typeSettled(flight) ? "" : " A firm answer comes about 2 days before departure, once the aircraft is assigned."}`
-          : fn
-            ? `Pick your travel date to check ${fn}.`
-            : "Enter your flight number and date to see whether your aircraft has Starlink.";
+    invalid || answer ? undefined : lead && assigned ? (
+      <span className="text-primary" data-verdict={assigned.hasStarlink ? "yes" : "no"}>
+        <strong className={assigned.hasStarlink ? "font-semibold text-success" : "font-semibold"}>
+          {verdict}
+        </strong>
+        {lead.slice(verdict.length)}
+      </span>
+    ) : flight ? (
+      `${wholeDates(usualSummary(flight))}${typeSettled(flight) ? "" : " A firm answer comes about 2 days before departure, once the aircraft is assigned."}`
+    ) : fn ? (
+      `Pick your travel date to check ${fn}.`
+    ) : (
+      "Enter your flight number and date to see whether your aircraft has Starlink."
+    );
   // The assigned departure's dated page carries the calendar links; null where
   // no feed serves it (the hub, Qatar, a date already over at the airport).
   const assignedDate = assigned ? zonedIsoDate(assigned.departure, assigned.departureZone) : null;
