@@ -139,6 +139,9 @@ onReady(() => {
       timer = undefined;
     }
   };
+  // Before the stale return: a page that loads already past its data (a
+  // browser clock running fast) still fills the fold when it is opened.
+  root.querySelector(".js-air-more")?.addEventListener("toggle", tick);
   tick();
   if (airFrame(data, Math.floor(Date.now() / 1000)).stale) return;
   timer = setInterval(() => {
@@ -150,5 +153,4 @@ onReady(() => {
     if (!document.hidden) tick();
   });
   window.addEventListener("pageshow", tick);
-  root.querySelector(".js-air-more")?.addEventListener("toggle", tick);
 });
