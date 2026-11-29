@@ -67,4 +67,11 @@ ENV DD_RUNTIME_METRICS_ENABLED=false
 # container's task limit). tini reaps them and forwards SIGTERM to the server.
 # tests/dockerfile-init.test.ts keeps this line.
 ENTRYPOINT ["/usr/bin/tini", "--"]
+
+# The proxy routes only to a healthy container, so a new one gets no request
+# before it listens, and an old one that has received SIGTERM fails this check
+# and is taken out of the proxy while it still serves (src/server/lifecycle.ts).
+# tests/server-lifecycle.test.ts keeps these numbers in step with the drain.
+HEALTHCHECK --interval=2s --timeout=2s --retries=2 --start-period=60s --start-interval=500ms \
+  CMD curl -fsS -o /dev/null http://127.0.0.1:3000/healthz || exit 1
 CMD ["bun", "--smol", "server.ts"]

@@ -42,6 +42,7 @@ import { startStarlinkVerifier } from "./src/scripts/starlink-verifier";
 import { syncShipNumbers } from "./src/scripts/sync-ship-numbers";
 import { createApp } from "./src/server/app";
 import { countNotice } from "./src/server/flight-notice";
+import { DRAIN_MS, STOP_GRACE_MS, createLifecycle, drainAndStop } from "./src/server/lifecycle";
 import { passengerVerifyEnabled } from "./src/server/passenger-detect";
 import {
   DEDUPE_KEY_SWEEP_INTERVAL_SEC,
@@ -73,9 +74,10 @@ info(
   `Server starting on port ${PORT}. Environment: ${process.env.NODE_ENV || "development"}. Commit: ${BUILD_COMMIT}, started ${PROCESS_STARTED}`
 );
 
-Bun.serve({
+const lifecycle = createLifecycle();
+const server = Bun.serve({
   port: PORT,
-  fetch: app.dispatch,
+  fetch: (req, srv) => lifecycle.health(req) ?? app.dispatch(req, srv),
 });
 
 // Off the listen path; after this, stale-while-revalidate keeps it warm.
@@ -306,14 +308,33 @@ if (JOBS_ENABLED) {
   info("Background jobs disabled (DISABLE_JOBS=1)");
 }
 
-// Container deploys send SIGTERM: clear all job timers (in-flight runs aren't
-// awaited — they're cut with the process) and exit cleanly.
-// The FR24 browser transport is a child Chromium; close it so a deploy
-// doesn't leave it orphaned, but never let a hung close block the exit.
+// Container deploys send SIGTERM about five seconds after the new container
+// starts (src/server/lifecycle.ts has why each step is here). Job timers are
+// cleared at once; a run already in flight keeps the drain's seconds to finish
+// and is otherwise cut with the process, as before. The FR24 browser transport
+// is a child Chromium; close it so a deploy doesn't leave it orphaned, but
+// never let a hung close hold the exit. SIGINT (a local Ctrl-C) skips the
+// drain, and a second signal exits at once.
+let stopping = false;
 const shutdown = async (signal: string) => {
-  info(`${signal} received — stopping ${jobs.length} background jobs and exiting`);
-  for (const job of jobs) job.stop();
-  await Promise.race([closeFR24Transport().catch(() => {}), sleep(2000)]);
+  if (stopping) process.exit(0);
+  stopping = true;
+  const drainMs = signal === "SIGTERM" ? DRAIN_MS : 0;
+  info(
+    `${signal} received — stopping ${jobs.length} background jobs, draining ${drainMs} ms, then exiting`
+  );
+  await drainAndStop({
+    lifecycle,
+    server,
+    release: async () => {
+      for (const job of jobs) job.stop();
+      await Promise.race([closeFR24Transport().catch(() => {}), sleep(2000)]);
+    },
+    drainMs,
+    graceMs: STOP_GRACE_MS,
+    sleep,
+  });
+  info(`${signal}: server stopped, exiting`);
   process.exit(0);
 };
 process.on("SIGTERM", () => shutdown("SIGTERM"));
