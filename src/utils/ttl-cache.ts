@@ -13,19 +13,34 @@ interface MemoOptions {
   maxEntries: number;
 }
 
-/** A synchronous value memo. A key recomputes once its entry is `ttlSec` old. */
+/**
+ * A synchronous value memo. A key recomputes once its entry is `ttlSec` old.
+ * `warm` recomputes a key that is missing or will expire within `withinSec`,
+ * so a timer can pay for the rebuild before a request finds the entry
+ * expired; it says whether it did.
+ */
 export function memo<T>(opts: MemoOptions) {
   const entries = new Map<string, { value: T; at: number }>();
-  return (key: string, compute: () => T, nowSec = unixNow()): T => {
-    const hit = entries.get(key);
-    if (hit && nowSec - hit.at < opts.ttlSec) return hit.value;
-    const value = compute();
+  const put = (key: string, value: T, nowSec: number) => {
     if (entries.size >= opts.maxEntries) {
       for (const [k, e] of entries) if (nowSec - e.at >= opts.ttlSec) entries.delete(k);
     }
     entries.set(key, { value, at: nowSec });
+  };
+  const read = (key: string, compute: () => T, nowSec = unixNow()): T => {
+    const hit = entries.get(key);
+    if (hit && nowSec - hit.at < opts.ttlSec) return hit.value;
+    const value = compute();
+    put(key, value, nowSec);
     return value;
   };
+  const warm = (key: string, compute: () => T, withinSec: number, nowSec = unixNow()): boolean => {
+    const hit = entries.get(key);
+    if (hit && nowSec - hit.at < opts.ttlSec - withinSec) return false;
+    put(key, compute(), nowSec);
+    return true;
+  };
+  return Object.assign(read, { warm });
 }
 
 /**

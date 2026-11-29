@@ -2566,6 +2566,63 @@ function departureClock(sec: number, zone: string): { date: string; minutes: num
   return clock;
 }
 
+/**
+ * A pure function's answers, kept under three keys and dropped whole at `cap`.
+ * The search lays every option of every edge on the clock from every state
+ * that reaches its airport, and a hub's states share their landing times and
+ * days: through Intl each lay was three to six formats, most of a long plan's
+ * time. Nested maps, not a joined key: building the key string was a third of
+ * what the lookup saved.
+ */
+function pureMemo<A, B, C, V>(cap: number): (a: A, b: B, c: C, compute: () => V) => V {
+  const held = new Map<A, Map<B, Map<C, V>>>();
+  let size = 0;
+  return (a, b, c, compute) => {
+    let byB = held.get(a);
+    if (!byB) {
+      byB = new Map();
+      held.set(a, byB);
+    }
+    let byC = byB.get(b);
+    if (!byC) {
+      byC = new Map();
+      byB.set(b, byC);
+    }
+    let value = byC.get(c);
+    if (value === undefined) {
+      value = compute();
+      // At the cap everything goes, this answer included: the next ask keeps it.
+      if (size >= cap) {
+        held.clear();
+        size = 0;
+      } else {
+        byC.set(c, value);
+        size++;
+      }
+    }
+    return value;
+  };
+}
+
+const wallTimes = pureMemo<string, string, number, number>(100_000);
+/** zonedWallTimeSec, worked out once per zone, date and minute. */
+const wallTimeSec = (date: string, minutes: number, zone: string): number =>
+  wallTimes(zone, date, minutes, () => zonedWallTimeSec(date, minutes, zone));
+
+const zoneDates = pureMemo<string, number, 0, string>(100_000);
+/** localDateISO, worked out once per zone and instant. */
+const zoneDate = (sec: number, zone: string): string =>
+  zoneDates(zone, sec, 0, () => localDateISO(sec, zone));
+
+const zoneClocks = pureMemo<string, number, 0, string>(100_000);
+/** zonedClock, worked out once per zone and instant. */
+const zoneClock = (sec: number, zone: string | undefined): string =>
+  zoneClocks(zone ?? "", sec, 0, () => zonedClock(sec, zone));
+
+const nextDays = pureMemo<string, 0, 0, string>(4096);
+/** nextIsoDate, worked out once per date. */
+const dayAfter = (date: string): string => nextDays(date, 0, 0, () => nextIsoDate(date));
+
 // The log holds a week; its grouped scan runs some tens of ms at United's size,
 // and a usual time or a weekday doesn't move within minutes.
 const sightingMemo = perOwner<ScopedReader, ReturnType<typeof memo<Map<string, Set<string>>>>>(() =>
@@ -2933,15 +2990,15 @@ export function planRoute(
     if (!zone || option.minutes === null) return null;
     let depart: number;
     if (landed === null) {
-      depart = zonedWallTimeSec(clockDate, option.minutes, zone);
+      depart = wallTimeSec(clockDate, option.minutes, zone);
     } else {
       const ready = landed + MIN_CONNECTION_MINUTES * 60;
-      const day = localDateISO(ready, zone);
-      depart = zonedWallTimeSec(day, option.minutes, zone);
-      if (depart < ready) depart = zonedWallTimeSec(nextIsoDate(day), option.minutes, zone);
+      const day = zoneDate(ready, zone);
+      depart = wallTimeSec(day, option.minutes, zone);
+      if (depart < ready) depart = wallTimeSec(dayAfter(day), option.minutes, zone);
       if (depart - landed > MAX_CONNECTION_HOURS * 3600) return null;
     }
-    const date = localDateISO(depart, zone);
+    const date = zoneDate(depart, zone);
     const probe = datedLeg(option, searchedDate ? date : null, confirmedOn, minLegProb);
     const hours = probe ? legHours(probe) : null;
     return { depart, arrive: hours === null ? null : depart + hours * 3600, date };
@@ -2963,9 +3020,9 @@ export function planRoute(
           : "last_seen";
     return {
       ...leg,
-      typical_departure: zonedClock(slot.depart, airportTimezone(from)),
+      typical_departure: zoneClock(slot.depart, airportTimezone(from)),
       ...(slot.arrive !== null && toZone
-        ? { typical_arrival: zonedClock(slot.arrive, toZone) }
+        ? { typical_arrival: zoneClock(slot.arrive, toZone) }
         : {}),
       ...(searchedDate ? { date: slot.date } : {}),
       time_basis: basis,
@@ -3258,6 +3315,64 @@ export function planRoute(
   return { itineraries: [], empty };
 }
 
+/** How often the server calls warmPlanner. */
+export const PLANNER_WARM_INTERVAL_SEC = 270;
+// An entry is rebuilt on the last tick before it would expire, with half a
+// minute to spare for a late timer: the 10-minute one every second tick, the
+// 15-minute one every third.
+const WARM_WITHIN_SEC = PLANNER_WARM_INTERVAL_SEC + 30;
+/** Edges priced between yields: about 5 ms on a stand-in twice United's size. */
+const WARM_BATCH = 200;
+
+/**
+ * Rebuilds what a plan reads from memory, before it expires: the hourly model
+ * and fleet, the leg index with every graph edge priced, and the logged days.
+ * Each expired under a visitor's request, which then scanned the log and
+ * priced some thousands of legs before it planned anything: about 0.3 s on
+ * top of the plan for over half of people's calls, as few as they are.
+ * Reads our database only. Yields between steps (`pause`), so a request waits
+ * for one scan or one batch at most. Each entry is as fresh as a request
+ * would have made it: rebuilt within its own lifetime, never served past it.
+ */
+export async function warmPlanner(
+  reader: ScopedReader,
+  pause: () => Promise<void>
+): Promise<{ rebuilt: string[]; priced: number }> {
+  const rebuilt: string[] = [];
+  if (reader.scope === "ALL") return { rebuilt, priced: 0 };
+  const step = async (name: string, did: boolean) => {
+    if (!did) return;
+    rebuilt.push(name);
+    await pause();
+  };
+  await step(
+    "model",
+    modelMemo(reader).warm("model", () => buildProductionModel(reader), WARM_WITHIN_SEC)
+  );
+  await step(
+    "fleet",
+    legFleetMemo(reader).warm("fleet", () => buildLegFleet(reader), WARM_WITHIN_SEC)
+  );
+  await step(
+    "legs",
+    legIndexMemo(reader).warm("index", () => buildLegIndex(reader), WARM_WITHIN_SEC)
+  );
+  await step(
+    "days",
+    sightingMemo(reader).warm("days", () => loadSightingDays(reader), WARM_WITHIN_SEC)
+  );
+  // The index starts with no leg priced; the graph asks for every edge's odds.
+  let priced = 0;
+  if (rebuilt.includes("legs")) {
+    for (const r of reader.getRouteGraphEdges()) {
+      if (!r.departure_airport || !r.arrival_airport) continue;
+      predictLegOrFlight(reader, uaPrefix(r.flight_number), r.departure_airport, r.arrival_airport);
+      if (++priced % WARM_BATCH === 0) await pause();
+    }
+  }
+  return { rebuilt, priced };
+}
+
 /** The page's and the MCP tool's sentence for an empty plan. */
 export function emptyPlanMessage(why: EmptyPlanReason, destination: string): string {
   const hours = (h: number) => `${h.toFixed(1)} hours`;
@@ -3541,24 +3656,26 @@ const legIndexMemo = perOwner<ScopedReader, ReturnType<typeof memo<LegIndex>>>((
 );
 
 function legIndex(reader: ScopedReader): LegIndex {
-  return legIndexMemo(reader)("index", () => {
-    const legs = new Map<string, RouteFlightLeg[]>();
-    for (const l of reader.getAllFlightLegs()) {
-      const list = legs.get(l.flight_number);
-      if (list) list.push(l);
-      else legs.set(l.flight_number, [l]);
+  return legIndexMemo(reader)("index", () => buildLegIndex(reader));
+}
+
+function buildLegIndex(reader: ScopedReader): LegIndex {
+  const legs = new Map<string, RouteFlightLeg[]>();
+  for (const l of reader.getAllFlightLegs()) {
+    const list = legs.get(l.flight_number);
+    if (list) list.push(l);
+    else legs.set(l.flight_number, [l]);
+  }
+  const adsb = new Map<string, AdsbFlightDraw[]>();
+  if (adsbDrawsEnabled()) {
+    const since = Math.floor(Date.now() / 1000) - ADSB_DRAW_WINDOW_DAYS * 86400;
+    for (const d of reader.getAdsbFlightDraws(since)) {
+      const list = adsb.get(d.flight_number);
+      if (list) list.push(d);
+      else adsb.set(d.flight_number, [d]);
     }
-    const adsb = new Map<string, AdsbFlightDraw[]>();
-    if (adsbDrawsEnabled()) {
-      const since = Math.floor(Date.now() / 1000) - ADSB_DRAW_WINDOW_DAYS * 86400;
-      for (const d of reader.getAdsbFlightDraws(since)) {
-        const list = adsb.get(d.flight_number);
-        if (list) list.push(d);
-        else adsb.set(d.flight_number, [d]);
-      }
-    }
-    return { legs, adsb, answers: new Map(), draws: new Map() };
-  });
+  }
+  return { legs, adsb, answers: new Map(), draws: new Map() };
 }
 
 const legFleetMemo = perOwner<ScopedReader, ReturnType<typeof memo<LegFleet>>>(() =>
@@ -3566,22 +3683,24 @@ const legFleetMemo = perOwner<ScopedReader, ReturnType<typeof memo<LegFleet>>>((
 );
 
 function legFleet(reader: ScopedReader): LegFleet {
-  return legFleetMemo(reader)("fleet", () => {
-    const equipped = new Set(reader.getStarlinkPlanes().map((p) => p.TailNumber));
-    const tails = new Map<string, { family: string; type: string; equipped: boolean }>();
-    const agg = new Map<string, { s: number; n: number }>();
-    for (const r of reader.getFleetRoster()) {
-      const family = normalizeAircraftType(r.aircraft_type);
-      const on = equipped.has(r.tail_number);
-      tails.set(r.tail_number, { family, type: r.aircraft_type, equipped: on });
-      const a = agg.get(family) ?? { s: 0, n: 0 };
-      a.s += on ? 1 : 0;
-      a.n += 1;
-      agg.set(family, a);
-    }
-    const familyShare = new Map([...agg].map(([f, a]) => [f, a.s / a.n] as const));
-    return { tails, familyShare };
-  });
+  return legFleetMemo(reader)("fleet", () => buildLegFleet(reader));
+}
+
+function buildLegFleet(reader: ScopedReader): LegFleet {
+  const equipped = new Set(reader.getStarlinkPlanes().map((p) => p.TailNumber));
+  const tails = new Map<string, { family: string; type: string; equipped: boolean }>();
+  const agg = new Map<string, { s: number; n: number }>();
+  for (const r of reader.getFleetRoster()) {
+    const family = normalizeAircraftType(r.aircraft_type);
+    const on = equipped.has(r.tail_number);
+    tails.set(r.tail_number, { family, type: r.aircraft_type, equipped: on });
+    const a = agg.get(family) ?? { s: 0, n: 0 };
+    a.s += on ? 1 : 0;
+    a.n += 1;
+    agg.set(family, a);
+  }
+  const familyShare = new Map([...agg].map(([f, a]) => [f, a.s / a.n] as const));
+  return { tails, familyShare };
 }
 
 const secOfDay = (t: number) => ((t % 86400) + 86400) % 86400;
