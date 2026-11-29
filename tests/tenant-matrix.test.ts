@@ -211,7 +211,7 @@ const ROUTES: Array<[route: string, feature: keyof SiteConfig["features"] | null
   ["/install-rate", "installRatePage"],
   ["/timeline", "timelinePage"],
   ["/how-to-check", "intentPages"],
-  ["/is-starlink-free", "intentPages"],
+  ["/is-starlink-free", "freePage"],
   ["/live-tv", "liveTvPage"],
   ["/fleet/e175", "aircraftPages"],
 ];

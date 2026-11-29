@@ -195,6 +195,14 @@
       /* Right-aligned variant — tooltip flows leftward to stay in viewport. */
       .tip-l::after { left: auto; right: 0; transform: none; }
       .tip-l::before { left: auto; right: 12px; transform: none; }
+      /* Row-anchored variant, for a trigger that can sit anywhere in a line
+         that wraps: the bubble takes the row's left edge and never its
+         trigger's, so it stays inside the panel. The row is the positioned
+         ancestor. A bubble centered on its trigger ran past a phone's right
+         edge, and a hidden bubble still widens the page. */
+      .tip-row { position: static; }
+      .tip-row::after { left: 0; transform: none; max-width: min(260px, 100%); }
+      .tip-row::before { display: none; }
 
       /* Glow effects */
       .glow-accent {

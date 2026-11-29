@@ -184,8 +184,17 @@ describe("classifyVisitSource", () => {
       "utm_source=%6D%63%70",
       "utm_source=mcp%00",
       "utm_source=mcp&utm_source=mcp",
-      "utm_source=mcp&utm_source=chatgpt.com",
       "utm_source=mcp&utm_source=",
+      "utm_source=mcp&utm_source=reddit",
+      "utm_source=mcp&utm_source=newsletter",
+      "utm_source=mcp&utm_source=google",
+      "utm_source=mcp&utm_source=chatgpt.com&utm_source=mcp",
+      "utm_source=mcp&utm_source=chatgpt.com&utm_source=%6dcp",
+      "utm_source=mcp&utm_source=chatgpt.com&utm_source=",
+      "utm_source=mcp&utm_source=chatgpt.com&utm_source=reddit",
+      "utm_source=MCP&utm_source=chatgpt.com",
+      "utm_source=mcp&utm_source=chatgpt.com.evil.example",
+      "utm_source=mcp&utm_source=notchatgpt.com",
       "utm%5Fsource=mcp",
       "utm_source=mcp&utm%5Fsource=mcp",
       "UTM_SOURCE=mcp",
@@ -218,8 +227,6 @@ describe("classifyVisitSource", () => {
         expect(VISIT_SOURCES).toContain(got);
       }
     }
-    // A repeat that leads with an assistant's name reads as that assistant's, as before.
-    expect(source("/check-flight/UA1?utm_source=chatgpt.com&utm_source=mcp")).toBe("assistant");
     // A fragment never reaches the server, and other parameters don't unmake the mark.
     for (const query of [
       "utm_source=mcp",
@@ -233,6 +240,44 @@ describe("classifyVisitSource", () => {
     expect(source("/check-flight/utm_source=mcp")).toBe("none");
     expect(source("/?q=utm_source=mcp")).toBe("none");
     expect(source("/?next=%3Futm_source%3Dmcp")).toBe("none");
+  });
+
+  test("our mark beside an assistant's own utm_source is still our link, never other", () => {
+    const decorated = [
+      "utm_source=mcp&utm_source=chatgpt.com",
+      "utm_source=chatgpt.com&utm_source=mcp",
+      "utm_source=mcp&utm_source=ChatGPT",
+      "utm_source=mcp&utm_source=perplexity",
+      "utm_source=mcp&utm_source=claude.ai&utm_medium=referral",
+      "origin=SFO&destination=EWR&utm_source=mcp&utm_source=chatgpt.com",
+      "utm_source=mcp&utm_source=chatgpt.com&utm_source=openai",
+    ];
+    const settings: Array<Record<string, string>> = [
+      {},
+      { "Sec-Fetch-Site": "none" },
+      { "Sec-Fetch-Site": "cross-site" },
+      { Referer: "https://example.org/" },
+      { Referer: "https://chatgpt.com/" },
+    ];
+    for (const query of decorated) {
+      for (const path of ["/check-flight/UA1/2026-06-01", "/route-planner"]) {
+        for (const headers of settings) {
+          expect(source(`${path}?${query}`, headers), query).toBe("mcp-link");
+        }
+      }
+    }
+    // A named search, social or own referrer still outranks it, as it does the bare mark.
+    const both = "/check-flight/UA1?utm_source=mcp&utm_source=chatgpt.com";
+    expect(source(both, { Referer: "https://www.reddit.com/" })).toBe("social");
+    expect(source(both, { Referer: "https://www.google.com/" })).toBe("search");
+    expect(source(both, { Referer: `https://${HUB_HOST}/` })).toBe("own");
+    expect(source(both, {}, "extension")).toBe("extension");
+    // The mark replaced, not kept: nothing in the address says it was our link.
+    expect(source("/check-flight/UA1?utm_source=chatgpt.com")).toBe("assistant");
+    // Many repeats stay inside the set and cost one pass.
+    const long = `utm_source=mcp${"&utm_source=chatgpt.com".repeat(3000)}`;
+    expect(source(`/check-flight/UA1?${long}`)).toBe("mcp-link");
+    expect(VISIT_SOURCES).toContain(source(`/check-flight/UA1?${long}&utm_source=x`));
   });
 
   test("fetch metadata splits a user-started visit from an unnamed outside one and from no signal", () => {
@@ -357,12 +402,16 @@ describe("the request counter", () => {
       })
     );
     await app.dispatch(req("/check-flight/UA1?utm_source=MCP", UA_HOST, { headers: browser }));
+    await app.dispatch(
+      req("/check-flight/UA1?utm_source=mcp&utm_source=chatgpt.com", UA_HOST, { headers: browser })
+    );
     const http = calls.filter((c) => c.name === "http.request");
     expect(http.map((c) => c.tags.visit_source)).toEqual([
       "mcp-link",
       "assistant",
       "assistant",
       "other",
+      "mcp-link",
     ]);
     // Same tag keys with and without the mark: the split adds a value, not a key.
     const keys = http.map((c) => Object.keys(c.tags).sort().join());

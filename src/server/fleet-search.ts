@@ -1,0 +1,206 @@
+/**
+ * /fleet?q=…: one box that takes a tail, an aircraft type or a flight number
+ * and answers with the page for it. It rides /fleet's own route (and its
+ * metric tag) so the route budget stays where it is, and it works with no
+ * script: the form is a plain GET, a single match is a 302, and anything else
+ * is the fleet page with a short list or a plain "nothing matches" on top.
+ * A word out of a type's name ("max", "neo") is such a list, of the types it
+ * names.
+ *
+ * Only our own paths come out of here, built from what matched — never the
+ * query — so the box cannot be turned into an open redirect.
+ */
+import { type AircraftPageDef, ambiguousAircraftPages } from "../airlines/aircraft-pages";
+import {
+  CANONICAL_FLIGHT_PERMALINK,
+  canonicalFlightFor,
+  canonicalFlightInput,
+  detectMarketingCarrier,
+  flightInputRules,
+  icaoCallsignToIata,
+  isFlightZero,
+  stripFlightNumberZeros,
+} from "../airlines/flight-number";
+import type { AirlineConfig } from "../airlines/registry";
+
+/** Longer than any tail, type name or flight number we answer for. */
+export const FLEET_QUERY_MAX = 40;
+/** Partial-tail matches listed at most. */
+export const TAIL_PREFIX_LIMIT = 24;
+
+export interface FleetSearchHit {
+  kind: "tail" | "type" | "flight";
+  href: string;
+  label: string;
+}
+
+export type FleetSearchResult =
+  | { kind: "go"; href: string }
+  | { kind: "list"; query: string; hits: FleetSearchHit[]; partial: boolean; total: number }
+  | { kind: "none"; query: string; reason: "empty" | "too_long" | "no_match" };
+
+export interface FleetSearchDeps {
+  /** The site's airline; null on the hub. */
+  pinned: AirlineConfig | null;
+  /** Type pages this host serves. */
+  types: readonly AircraftPageDef[];
+  /** Where this host answers for a typed tail (own page, sister site or its
+   * /fleet row); null when no airline here has it. */
+  tailUrl: (typed: string) => string | null;
+  /** Every tail the page lists, for partial matches. */
+  tails: readonly string[];
+  /** Where a listed tail's answer is. */
+  listedTailHref: (tail: string) => string;
+}
+
+const compact = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+const MAKERS = /^(boeing|airbus|embraer|bombardier|mitsubishi)/;
+
+/** A short, safe echo of what was typed; React escapes it. */
+export function echoFleetQuery(raw: string): string {
+  const q = raw.replace(/\s+/g, " ").trim();
+  return q.length > 24 ? `${q.slice(0, 24)}…` : q;
+}
+
+function typeHits(q: string, deps: FleetSearchDeps): FleetSearchHit[] {
+  if (!deps.pinned || deps.types.length === 0) return [];
+  const key = compact(q);
+  if (!key) return [];
+  const bare = key.replace(MAKERS, "");
+  const served = new Set(deps.types.map((d) => d.slug));
+  const hyphenated = q.toLowerCase().trim().replace(/\s+/g, "-");
+  // A two-way name ("737-8") is both pages, never a guess between them.
+  const twoWay = ambiguousAircraftPages(deps.pinned.code, hyphenated).filter((d) =>
+    served.has(d.slug)
+  );
+  const matched = twoWay.length
+    ? twoWay
+    : deps.types.filter((d) => {
+        const keys = [d.slug, d.short, d.name, d.family, ...d.aliases].map(compact);
+        return keys.some((k) => k === key || (bare && k.replace(MAKERS, "") === bare));
+      });
+  return matched.map((d) => ({ kind: "type", href: `/fleet/${d.slug}`, label: d.name }));
+}
+
+/** A name as the words a visitor might type one of: "Airbus A321neo" is
+ * airbus, a, 321, neo; "737-max-8" is 737, max, 8. */
+const words = (s: string) => s.toLowerCase().match(/[a-z]+|\d+/g) ?? [];
+
+/**
+ * A word from a type's name ("max", "neo", "boeing 737") when the whole name
+ * was not typed. Always offered as a list, never a redirect: "max" is two
+ * types, and where only one of them has a page a silent hop would read as the
+ * answer for both (the note above MAX8_ALIASES). A lone short word ("8", "er")
+ * is in too many names to mean any of them, and a bare number means a type
+ * only as its model ("737", "787"): "800" or "200" alone stays the flight.
+ */
+function looseTypeHits(q: string, deps: FleetSearchDeps): FleetSearchHit[] {
+  if (!deps.pinned) return [];
+  const typed = words(q);
+  if (!typed.some((w) => w.length >= 3)) return [];
+  const bareNumber = typed.length === 1 && /^\d+$/.test(typed[0]);
+  return deps.types
+    .filter((d) => {
+      if (bareNumber) return words(d.name).find((w) => /^\d/.test(w)) === typed[0];
+      const known = new Set([d.slug, d.short, d.name, ...d.aliases].flatMap(words));
+      return typed.every((w) => known.has(w));
+    })
+    .map((d) => ({ kind: "type", href: `/fleet/${d.slug}`, label: d.name }));
+}
+
+function flightHit(q: string, deps: FleetSearchDeps): FleetSearchHit | null {
+  // Digits split by a hyphen are a type's name ("737-8"), not flight 7378.
+  if (/\d\s*-\s*\d/.test(q)) return null;
+  const own = deps.pinned ? canonicalFlightFor(flightInputRules(deps.pinned), q) : null;
+  const generic = stripFlightNumberZeros(icaoCallsignToIata(canonicalFlightInput(q)));
+  // Past the site's own numbers: on the hub an airline it tracks, and on an
+  // airline's site another airline's flight by its two-letter code, which
+  // /check-flight answers by saying where to ask. A wider guess reads type
+  // names and registrations as flights (E175 as "E1 75", N12345 as "N1 2345").
+  const fn =
+    own ??
+    (deps.pinned
+      ? /^[A-Z]{2}\d/.test(generic)
+        ? generic
+        : null
+      : detectMarketingCarrier(generic)
+        ? generic
+        : null);
+  if (!fn || !CANONICAL_FLIGHT_PERMALINK.test(fn) || isFlightZero(fn)) return null;
+  return { kind: "flight", href: `/check-flight/${fn}`, label: fn };
+}
+
+function tailHits(
+  q: string,
+  deps: FleetSearchDeps
+): { exact: FleetSearchHit[]; partial: FleetSearchHit[]; total?: number } {
+  const typed = q.toUpperCase().replace(/[\s-]/g, "");
+  if (!/^[A-Z0-9]{2,7}$/.test(typed)) return { exact: [], partial: [] };
+  const url = deps.tailUrl(typed);
+  const norm = (t: string) => t.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (url) {
+    const tail = deps.tails.find((t) => norm(t) === typed || norm(t) === `N${typed}`) ?? typed;
+    return {
+      exact: [{ kind: "tail", href: url, label: tail.startsWith("N") ? tail : `N${tail}` }],
+      partial: [],
+    };
+  }
+  // A listed tail spelled another way (A7-BEA as A7BEA): its row.
+  const listed = deps.tails.find((t) => norm(t) === typed);
+  if (listed)
+    return {
+      exact: [{ kind: "tail", href: deps.listedTailHref(listed), label: listed }],
+      partial: [],
+    };
+  // The start of a tail, with a digit in it so "UA" or "MAX" lists nothing.
+  if (typed.length < 3 || !/\d/.test(typed)) return { exact: [], partial: [] };
+  const starts = deps.tails.filter((t) => {
+    const n = norm(t);
+    return n.startsWith(typed) || n.startsWith(`N${typed}`);
+  });
+  return {
+    exact: [],
+    total: starts.length,
+    partial: starts
+      .slice(0, TAIL_PREFIX_LIMIT)
+      .map((t) => ({ kind: "tail", href: deps.listedTailHref(t), label: t })),
+  };
+}
+
+export function resolveFleetQuery(raw: string, deps: FleetSearchDeps): FleetSearchResult {
+  if (raw.length > FLEET_QUERY_MAX * 4) {
+    return { kind: "none", query: echoFleetQuery(raw), reason: "too_long" };
+  }
+  // Fullwidth forms (ＵＡ１２３, Ｎ３７５３６) from CJK keyboards read as their
+  // ASCII spelling. NFKC can turn ＜ or ／ into < or / too; that is safe here,
+  // since nothing typed reaches a path and React escapes the echo.
+  const q = raw.normalize("NFKC").replace(/\s+/g, " ").trim();
+  if (!q) return { kind: "none", query: "", reason: "empty" };
+  if (q.length > FLEET_QUERY_MAX)
+    return { kind: "none", query: echoFleetQuery(q), reason: "too_long" };
+
+  const types = typeHits(q, deps);
+  const tails = tailHits(q, deps);
+  const flight = flightHit(q, deps);
+  const exact = [...types, ...tails.exact, ...(flight ? [flight] : [])];
+  if (types.length === 0) {
+    const loose = looseTypeHits(q, deps);
+    if (loose.length > 0) {
+      const hits = [...loose, ...exact];
+      return { kind: "list", query: q, hits, partial: false, total: hits.length };
+    }
+  }
+  if (exact.length === 1) return { kind: "go", href: exact[0].href };
+  if (exact.length > 1)
+    return { kind: "list", query: q, hits: exact, partial: false, total: exact.length };
+  if (tails.partial.length > 0) {
+    return {
+      kind: "list",
+      query: q,
+      hits: tails.partial,
+      partial: true,
+      total: tails.total ?? tails.partial.length,
+    };
+  }
+  return { kind: "none", query: echoFleetQuery(q), reason: "no_match" };
+}

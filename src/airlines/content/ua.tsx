@@ -1,6 +1,9 @@
+import { TypeShareList } from "../../components/fleet/type-bars";
+import { homeHeadline } from "../../components/home/headline";
 import { RolloutPanel } from "../../components/home/rollout";
 import { LINK, StatInline } from "../../components/layout";
 import { fmt, pct } from "../../components/ui/format";
+import { siteAirline } from "../registry";
 import { fleetTargetSentence } from "./fleet-target";
 import type { AirlineContent, ContentStats, HeroProps } from "./index";
 
@@ -22,16 +25,27 @@ const UA_WIDEBODY_RELEASE =
 // The address United's 2026-10-15 release links for its own tracker.
 const UA_OWN_TRACKER = "https://starlinktracker.united.com/program/starlink";
 
-const UAHero = ({ stats }: HeroProps) => (
-  <RolloutPanel
-    stats={stats}
-    noun="United aircraft in the rollout"
-    segments={[
-      { label: "United Express", n: express(stats).starlink, total: express(stats).total },
-      { label: "Mainline", n: mainline(stats).starlink, total: mainline(stats).total },
-    ]}
-  />
-);
+const UAHero = ({ site, stats, fleetTypes }: HeroProps) => {
+  const types = fleetTypes?.();
+  return (
+    <RolloutPanel
+      stats={stats}
+      noun="United aircraft in the rollout"
+      countInTitle={homeHeadline(siteAirline(site), stats.starlinkCount, stats.totalCount) !== null}
+      segments={[
+        { label: "United Express", n: express(stats).starlink, total: express(stats).total },
+        { label: "Mainline", n: mainline(stats).starlink, total: mainline(stats).total },
+      ]}
+    >
+      {types && (
+        <TypeShareList
+          families={types.families}
+          typeLinks={new Map(types.typeLinks.map((l) => [l.family, l]))}
+        />
+      )}
+    </RolloutPanel>
+  );
+};
 
 export const content: AirlineContent = {
   headerStats: (s) => [

@@ -30,7 +30,7 @@ export function CiteThis({ site, cite }: { site: SiteConfig; cite?: CiteStat | n
   return (
     <p
       id="cite-this"
-      className="relative text-xs text-muted text-center font-mono max-w-3xl mx-auto mb-6"
+      className="relative text-xs text-muted text-center font-mono max-w-3xl mx-auto mb-6 wrap-anywhere"
     >
       <a href="/methodology#cite" className="text-accent hover:underline">
         Cite this

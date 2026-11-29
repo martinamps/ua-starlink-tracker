@@ -510,10 +510,18 @@ function negativeTailVerdict(
   };
 }
 
-/** How long a logged sighting stands in for a lookup of its departure: as
- * long as /api/check-flight itself replays that lookup from its cache. Past
- * it, the browser's own ask may find a swap that the log can't know yet. */
-export const STORED_SIGHTING_MAX_AGE_SEC = ASSIGNMENT_CACHE_TTL;
+/**
+ * How long a logged sighting is read back as the aircraft on its departure.
+ * Search engines and assistants keep a page as sent, and few dates are looked
+ * up twice in an hour: read back for the lookup cache's hour only, a page
+ * went on saying "we don't have the aircraft assignment yet" while the log,
+ * and the calendar feed reading it, named the plane. A day keeps the plane
+ * FR24 last named, printed with the time it was seen. A swap onto a listed
+ * plane reaches the schedule, which answers first, and a reader with a
+ * browser gets a lookup of their own: the page's script re-asks whenever its
+ * answer is a read-back.
+ */
+export const STORED_SIGHTING_MAX_AGE_SEC = 24 * 3600;
 
 const storedAsOf = new WeakMap<FallbackSegment[], number>();
 
@@ -698,7 +706,10 @@ export async function lookupFlightTailVerdict(
     ],
     asOf
   );
-  if (segments.length > 0) reader.logResolvedAssignments(normalizedFlightNumber, segments, asOf);
+  // The flag is read from the tables now, whenever the lookup was fetched.
+  if (segments.length > 0) {
+    reader.logResolvedAssignments(normalizedFlightNumber, segments, asOf, nowSec);
+  }
   unreadCounts.set(segments, unread);
   return segments;
 }

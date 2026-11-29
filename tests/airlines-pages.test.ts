@@ -45,6 +45,8 @@ const get = (path: string, host: string) =>
 // escapes them on the way out, so assert against the escaped form rather than
 // forbidding the character in content.
 const html = (s: string) => s.replace(/&/g, "&amp;");
+// Prose also carries apostrophes, which React writes as an entity.
+const prose = (s: string) => html(s).replace(/'/g, "&#x27;");
 
 // The tracked roster on /airlines — the registry's declared hub CONTENT
 // population (publicInHub, plus hubContentOnly airlines like QR).
@@ -242,6 +244,49 @@ describe("hub /airlines/{slug} detail pages (tracked airlines)", () => {
         expect(body, `${cfg.code} missing source ${fact.source.url}`).toContain(fact.source.url);
       }
     }
+  });
+
+  // The first line under the heading is the dated summary, and the line after
+  // it names the newest dated source: both before the by-type panel, whose
+  // phase note used to be the page's opening and carries no date.
+  test("a tracked page opens with its dated summary and its newest source, ahead of the phase note", async () => {
+    for (const cfg of trackedRoster()) {
+      const entry = factsForCode(cfg.code);
+      if (!entry) continue;
+      const body = await (await get(`/airlines/${airlineSlug(cfg)}`, hub.canonicalHost)).text();
+      const header = body.slice(body.indexOf("<header"), body.indexOf("</header>"));
+      expect(header, `${cfg.code} summary`).toContain(prose(entry.summary));
+      const newest = entry.facts
+        .filter((f) => !f.superseded)
+        .sort((a, b) => factStamp(b).date.localeCompare(factStamp(a).date))[0];
+      expect(header, `${cfg.code} newest source`).toContain(`href="${html(newest.source.url)}"`);
+      expect(header, `${cfg.code} newest date`).toContain(formatFactDate(factStamp(newest).date));
+      const after = body.slice(body.indexOf("</header>"));
+      expect(after, `${cfg.code} phase note`).toContain(prose(cfg.rollout.phaseNote));
+    }
+  });
+
+  // Only where the hub answers the airline's flights and has no tracker site
+  // to send the reader to. A statement-only or untracked airline gets no
+  // per-flight offer, and neither does a facts page.
+  test("the flight-check lead stands on Qatar's page alone, and points at the hub's form", async () => {
+    for (const cfg of trackedRoster()) {
+      const body = await (await get(`/airlines/${airlineSlug(cfg)}`, hub.canonicalHost)).text();
+      const header = body.slice(body.indexOf("<header"), body.indexOf("</header>"));
+      if (cfg.code === "QR") {
+        expect(header).toContain('href="/#check"');
+        expect(header).toMatch(/never by single aircraft/);
+      } else {
+        expect(header, cfg.code).not.toContain('href="/#check"');
+      }
+    }
+    for (const e of contentOnlyFacts()) {
+      const body = await (await get(`/airlines/${e.slug}`, hub.canonicalHost)).text();
+      const header = body.slice(body.indexOf("<header"), body.indexOf("</header>"));
+      expect(header, e.slug).not.toContain('href="/#check"');
+    }
+    const home = await (await get("/", hub.canonicalHost)).text();
+    expect(home).toContain('id="check"');
   });
 
   // Publishing an airline whose facts entry lacks trackedCode would list its

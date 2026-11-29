@@ -6,7 +6,14 @@
 import React from "react";
 import { AIRLINES, SITES, type SiteConfig, liveAirlineSites } from "../airlines/registry";
 import { type ClientScript, clientScriptSrc } from "../client/bundle";
-import { EYEBROW_TEXT, PANEL_PAD, SURFACE, TABLE, TABLE_FRAME } from "./ui/box-classes";
+import {
+  EYEBROW_TEXT,
+  PANEL_PAD,
+  SURFACE,
+  TABLE,
+  TABLE_FRAME,
+  TABLE_FRAME_EARLY,
+} from "./ui/box-classes";
 import { fmt } from "./ui/format";
 import { SLASHED_AIRPORT_WORDS } from "./ui/slashed-airport-words";
 
@@ -67,6 +74,12 @@ export function independenceLine(site: SiteConfig): string {
   return `Independent, community-oriented and open source. Not affiliated with ${airline} or SpaceX.`;
 }
 
+// A menu this short fits beside the name on a 390px phone (Qatar's three).
+const SHORT_MENU = 3;
+const WRAPPING_MENU = "flex min-w-0 flex-wrap gap-x-4 gap-y-1 whitespace-nowrap sm:gap-x-5";
+const SCROLLING_MENU =
+  "flex min-w-0 gap-x-4 whitespace-nowrap max-sm:-mx-4 max-sm:w-[calc(100%+2rem)] max-sm:overflow-x-auto max-sm:pr-10 max-sm:pl-4 max-sm:py-1.5 max-sm:[mask-image:linear-gradient(to_right,#000_calc(100%-2.5rem),transparent)] max-sm:[scrollbar-width:none] max-sm:has-[:focus-visible]:flex-wrap max-sm:has-[:focus-visible]:[mask-image:none] sm:flex-wrap sm:gap-x-5 sm:gap-y-1";
+
 function SiteBar({ site, currentPath }: { site: SiteConfig; currentPath?: string }) {
   const links = primaryNavLinks(site);
   const isCurrent = (href: string) =>
@@ -74,7 +87,7 @@ function SiteBar({ site, currentPath }: { site: SiteConfig; currentPath?: string
   return (
     <nav
       aria-label="Primary"
-      className="relative mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-subtle py-3 text-sm"
+      className={`relative mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-x-6 border-b border-subtle text-sm ${links.length > SHORT_MENU ? "pt-3 sm:gap-y-2 sm:py-3" : "gap-y-2 py-3"}`}
     >
       <a
         href="/"
@@ -83,8 +96,14 @@ function SiteBar({ site, currentPath }: { site: SiteConfig; currentPath?: string
       >
         {brandName(site)}
       </a>{" "}
+      {/* On a phone a longer menu is one row that scrolls sideways, edge to
+          edge, instead of two that wrap: every link stays in the HTML, and the
+          faded right edge says there is more. Keyboard focus in it unrolls the
+          row (a browser scrolls a half-shown link only partly into view);
+          :focus-visible, so a tap never moves a link under the finger. From
+          sm up the links wrap beside the name as before. */}
       {links.length > 0 && (
-        <ul className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 whitespace-nowrap sm:gap-x-5">
+        <ul className={links.length > SHORT_MENU ? SCROLLING_MENU : WRAPPING_MENU}>
           {links.map((l) => (
             <React.Fragment key={l.href}>
               <li>
@@ -352,15 +371,20 @@ export function buttonClass(variant: ButtonVariant = "primary", size: ButtonSize
 export function ButtonLink({
   variant = "primary",
   size = "md",
+  wrap = false,
   className = "",
   children,
   ...rest
 }: React.AnchorHTMLAttributes<HTMLAnchorElement> & {
   variant?: ButtonVariant;
   size?: ButtonSize;
+  /** A long label may run to a second line instead of past the screen's edge. */
+  wrap?: boolean;
 }) {
+  const base = buttonClass(variant, size);
+  const cls = wrap ? base.replace("whitespace-nowrap", "max-w-full text-center") : base;
   return (
-    <a className={`${buttonClass(variant, size)} ${className}`} {...rest}>
+    <a className={`${cls} ${className}`} {...rest}>
       {children}
     </a>
   );
@@ -409,7 +433,7 @@ export function PageHeader({
   const heading = headingWords(title);
   return (
     <>
-      <header className="relative mx-auto w-full max-w-3xl pt-8 pb-6 text-center">
+      <header className="relative mx-auto w-full max-w-3xl pt-6 pb-5 sm:pt-8 sm:pb-6 text-center">
         {eyebrow && <Eyebrow className="mb-2">{eyebrow}</Eyebrow>}
         {eyebrow && " "}
         <h1 className={H1} aria-label={heading.label}>
@@ -474,14 +498,18 @@ const TD = "border-b border-subtle py-2 tabular-nums";
 
 /** A data table. In a column narrower than 15rem, which a phone gives at a
  * larger browser font, each row becomes a line of its cells that wraps, so
- * the table never pushes the page sideways; wider, it is a plain table. */
+ * the table never pushes the page sideways; wider, it is a plain table.
+ * `stackEarly` moves that to 17.5rem, for a table whose cells need more than
+ * 15rem side by side (a long airport name, a date and time, a bar), which a
+ * phone under about 350px wide gives at the default font. */
 export function DataTable({
   className = "",
+  stackEarly = false,
   children,
   ...rest
-}: React.TableHTMLAttributes<HTMLTableElement>) {
+}: React.TableHTMLAttributes<HTMLTableElement> & { stackEarly?: boolean }) {
   return (
-    <div className={TABLE_FRAME}>
+    <div className={stackEarly ? TABLE_FRAME_EARLY : TABLE_FRAME}>
       <table className={className ? `${TABLE} ${className}` : TABLE} {...rest}>
         {children}
       </table>
@@ -516,11 +544,20 @@ export function Th({
 export function Td({
   numeric = false,
   optional = false,
+  label,
+  labelInline = false,
   className = "",
   children,
 }: {
   numeric?: boolean;
   optional?: boolean;
+  /** Shown above the cell only once DataTable stacks its rows and hides the
+   * headings; give it to a cell whose value doesn't say what it is (a bare
+   * count). Screen readers keep the heading and skip this. */
+  label?: string;
+  /** Draw the label just before the value on its line, not above it: for a
+   * one-character mark such as "#" before a rank. */
+  labelInline?: boolean;
   className?: string;
   children?: React.ReactNode;
 }) {
@@ -528,6 +565,8 @@ export function Td({
     <>
       <td
         className={`${TD} ${numeric ? "text-right" : ""} ${optional ? "hidden sm:table-cell" : ""} ${className}`}
+        data-label={label}
+        data-label-inline={label && labelInline ? "" : undefined}
       >
         {children}
       </td>{" "}
@@ -659,7 +698,7 @@ function SiteFooter({ site, pageLinks }: { site: SiteConfig; pageLinks?: Link[] 
           ·
         </span>
         <ChromeExtensionLink site={site} />
-        {site.features.intentPages && (
+        {site.features.freePage && (
           <>
             <span className="text-subtle" aria-hidden="true">
               ·

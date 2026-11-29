@@ -83,6 +83,9 @@ export interface ReportedInstall extends RecentInstall {
   first_read_taken_back_at?: number | null;
   /** Why it was: our later read named another provider, or the sheet dropped the row. */
   first_read_taken_back_reason?: "other_provider" | "sheet_delisted" | null;
+  /** DateFound is a bulk import's day, not a find, so the listing may be older
+   * (TailListing.foundApprox's rule). Set only where asked for: the page panel. */
+  found_approx?: boolean;
 }
 
 /** A newly equipped tail's first observed revenue departure (first_flights). */

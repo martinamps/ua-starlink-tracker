@@ -228,7 +228,7 @@ export default function LiveTvPage({
       )}
 
       <Faq items={faq} />
-      {site.features.intentPages && (
+      {site.features.freePage && (
         <p className="relative mx-auto -mt-4 mb-8 w-full max-w-3xl text-sm text-secondary">
           More on the Wi-Fi itself:{" "}
           <a href="/is-starlink-free" className="text-accent hover:underline">

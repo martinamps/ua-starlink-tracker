@@ -23,15 +23,16 @@ import {
   Td,
   Th,
 } from "./layout";
+import { type PageStamp, stampSentence } from "./page-stamp";
 import { VERIFIED_LEGEND, VERIFIED_MARK } from "./route-flights-copy";
-import { fmt, utcDateTime, weekdayDate } from "./ui/format";
+import { fmt, weekdayDate } from "./ui/format";
 import { Meter } from "./ui/meter";
 
 interface AirportPageProps {
   site: SiteConfig;
   board: AirportBoard;
-  /** The data's own freshness stamp, never request time. */
-  updatedAt?: string | null;
+  /** The schedule's own time, never request time. */
+  stamp?: PageStamp | null;
   pageLinks?: Link[];
   currentPath?: string;
 }
@@ -250,7 +251,7 @@ function DestinationRow({
 export default function AirportPage({
   site,
   board,
-  updatedAt,
+  stamp,
   pageLinks,
   currentPath,
 }: AirportPageProps) {
@@ -288,7 +289,7 @@ export default function AirportPage({
           <p className="mt-4 text-xs text-muted text-pretty">
             Counts only planes assigned so far, and planes can be swapped before departure.
             {anyVerified && ` ${VERIFIED_LEGEND}`}
-            {updatedAt ? ` Data updated ${utcDateTime(updatedAt)}.` : ""}
+            {stampSentence(stamp)}
           </p>
         </Section>
       )}

@@ -322,13 +322,13 @@ export const content: AirlineContent = {
       q: "Is Starlink Wi-Fi free on every airline?",
       a: () => (
         <p>
-          It varies. United's is free for MileagePlus members, and Alaska's and Hawaiian's for Atmos
-          Rewards members. Qatar gives everyone 45 minutes, and the whole flight with a Privilege
-          Club login. All three programmes are free to join. Each airline's page on the{" "}
-          <a href="/airlines" className={LINK}>
-            full list
+          It varies. United's is free for MileagePlus members and Alaska's for Atmos Rewards
+          members. Qatar's is free for the whole journey with a Privilege Club login, and Emirates
+          asks for no login and no payment.{" "}
+          <a href="/is-starlink-free" className={LINK}>
+            Each airline's terms
           </a>{" "}
-          gives its terms with a source.
+          are on one page, with the source and date for each.
         </p>
       ),
     },

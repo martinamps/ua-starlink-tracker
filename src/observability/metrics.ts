@@ -412,14 +412,23 @@ const OWN_MCP_PARAM = `utm_source=${OWN_MCP_UTM}`;
 
 /**
  * Whether the URL carries the live-page link's mark exactly as
- * api/mcp-live-page.ts writes it: one utm_source, spelled `utm_source=mcp`
- * in the query as sent. "mcp-link" has to mean our own link and nothing an
- * assistant wrote, so another casing, an encoded spelling, padding or a
- * repeated parameter is not the mark.
+ * api/mcp-live-page.ts writes it: `utm_source=mcp` once in the query as
+ * sent. "mcp-link" has to mean our own link, so another casing, an encoded
+ * spelling, padding or a repeated mark is not the mark.
+ *
+ * An assistant that shows our link may add its own utm_source beside ours
+ * (`utm_source=mcp&utm_source=chatgpt.com`). That is still our link, shown
+ * by that assistant, the same as when its Referer says so; without this the
+ * click would read "other" and leave the people measure. Any other second
+ * value (empty, a social site, free text) names nobody we know, and the
+ * address is then not the mark.
  */
 function carriesOwnMcpMark(url: URL): boolean {
-  if (url.searchParams.getAll("utm_source").length !== 1) return false;
-  return url.search.slice(1).split("&").includes(OWN_MCP_PARAM);
+  const sent = url.search.slice(1).split("&");
+  if (sent.filter((param) => param === OWN_MCP_PARAM).length !== 1) return false;
+  const values = url.searchParams.getAll("utm_source");
+  values.splice(values.indexOf(OWN_MCP_UTM), 1);
+  return values.every((value) => sourceOfUtm(value) === "assistant");
 }
 
 function outsideSourceOfHost(host: string): OutsideSource | null {
@@ -471,8 +480,9 @@ function sourceOfUtm(raw: string | null): VisitSource | null {
  *     An assistant's referrer on a URL with our own MCP mark is
  *     still our link, shown inside that assistant                    → that class | mcp-link | other
  *  3. Referer/Origin is one of our own hosts                         → own
- *  4. utm_source: our MCP link's exact mark (carriesOwnMcpMark),
- *     our calendar's, an assistant's or a social site's              → mcp-link | calendar | assistant | social
+ *  4. utm_source: our MCP link's exact mark, alone or beside an
+ *     assistant's own (carriesOwnMcpMark), our calendar's, an
+ *     assistant's or a social site's                                 → mcp-link | calendar | assistant | social
  *  5. Sec-Fetch-Site same-origin/same-site. Our pages send no
  *     referrer (Referrer-Policy: no-referrer), so this is how
  *     in-site clicks and our own scripts' calls are seen             → own
@@ -860,6 +870,10 @@ export const COUNTERS = {
   // Sheet tab list drifted from the gids we know (utils.ts reconcileSheetTabs) —
   // tags: state (vanished_empty|vanished_listed|new), airline
   SHEET_TAB_DRIFT: "sheet.tab_drift",
+  // A United Express listing whose scheduled legs all name another regional
+  // carrier than the sheet's, so the legs' carrier is shown
+  // (database/operator-evidence.ts) — tags: fleet, airline
+  OPERATOR_FROM_FLIGHTS: "fleet.operator_from_flights",
   // A scheduled read of an outside source failed, counting "answered with
   // nothing usable" as a failure (utils/source-health.ts) — tags: source
   // (SourceId), kind (error|timeout|blocked|empty|refused|partial), airline
@@ -1007,8 +1021,10 @@ export const COUNTERS = {
   //   shed: over the drawing budget; error: the drawing threw. Never the
   //   flight, tail or airport.
   SHARE_PICTURE: "share_picture.request",
-  // "Every flight on this route" board served — tags: airline, surface (api|page),
-  //   outcome (nonstop|no_nonstop), dated (true|false)
+  // "Every flight on this route" board served — tags: airline, surface (api|page|hub),
+  //   outcome (nonstop|no_nonstop), dated (true|false). One hub /routes/{O}-{D}
+  //   view counts once per airline it asks, no_nonstop for those with no flights,
+  //   so per-airline totals include hub views: filter on surface to split them.
   ROUTE_FLIGHTS_VIEW: "route_flights.view",
   // A QR answer hit an equipment code missing from QATAR_EQUIPMENT (answered
   // as unknown, never no) — tags: airline, code (3-char IATA code | invalid)
