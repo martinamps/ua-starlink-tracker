@@ -1,9 +1,10 @@
 import { aircraftName } from "../airlines/aircraft-families";
 import { marketingFlightNumber } from "../airlines/flight-number";
-import { AIRLINES, type SiteConfig } from "../airlines/registry";
+import { AIRLINES, type SiteConfig, verifierReadsWifi } from "../airlines/registry";
 import { firstReadNote, firstReadTakenBackNote } from "../database/first-read";
 import type { FirstFlight, PerAirlineStat, RecentInstall, ReportedInstall } from "../types";
 import { reportedClause } from "../utils/reported-reason";
+import { PROVIDER_LABEL } from "./fleet/providers";
 import type { Link } from "./layout";
 import { EYEBROW, PANEL, PageHeader, PageShell, SECTION } from "./layout";
 import { tailHref } from "./tail-link";
@@ -64,6 +65,25 @@ function TailName({
   );
 }
 
+/**
+ * A counted aircraft the one tier rule calls "listed": no settled reading of
+ * ours names Starlink on it. Only where our own check reads Wi-Fi off the
+ * airline's site; elsewhere nothing may say "not yet" (verifierReadsWifi).
+ */
+export function listedNotYetVerified(install: RecentInstall): boolean {
+  const cfg = AIRLINES[install.airline];
+  return install.tier === "listed" && !!cfg && verifierReadsWifi(cfg);
+}
+
+/** What the mark means, for a row that carries no first-read note of its own. */
+export function listedNote(site = "united.com"): string {
+  return `Listed with Starlink and in our count. Our checks of ${site} have not settled on Starlink for this aircraft yet.`;
+}
+
+/** The footer's second sentence, shown while a marked row is on the page. */
+export const LISTED_DATE_NOTE =
+  "For an aircraft marked not yet verified, the date is when we first saw it listed.";
+
 function InstallRow({
   site,
   install,
@@ -76,6 +96,7 @@ function InstallRow({
   airlineName: string;
 }) {
   const operator = operatorLabel(install.OperatedBy, airlineName);
+  const listed = listedNotYetVerified(install);
   return (
     <div
       id={install.TailNumber}
@@ -86,6 +107,7 @@ function InstallRow({
         <TailName site={site} row={install} tone="text-accent" />
         <span className="text-xs text-secondary">{aircraftName(install.Aircraft)}</span>
         {operator && <span className="text-xs text-muted hidden sm:inline">{operator}</span>}
+        {listed && <span className="text-xs text-secondary">{PROVIDER_LABEL.starlink_listed}</span>}
         <span className="text-xs text-muted tabular-nums ml-auto">
           Found {shortDate(install.DateFound.slice(0, 10))}
         </span>
@@ -103,6 +125,10 @@ function InstallRow({
       {install.first_read_at ? (
         <div className="text-xs text-muted mt-1">
           {firstReadNote(install.first_read_at, AIRLINES[install.airline]?.verifySite)}
+        </div>
+      ) : listed ? (
+        <div className="text-xs text-muted mt-1">
+          {listedNote(AIRLINES[install.airline]?.verifySite)}
         </div>
       ) : null}
     </div>
@@ -212,6 +238,7 @@ export default function NewlyEquippedPage({
           )}
           <p className="text-xs text-muted mt-4">
             Dates are when we first saw Starlink on the aircraft.
+            {installs.some(listedNotYetVerified) && <> {LISTED_DATE_NOTE}</>}
             {site.features.methodologyPage && (
               <>
                 {" "}

@@ -1638,8 +1638,12 @@ export function getRecentInstalls(
   limit = 25,
   perAirlineCap?: number
 ): RecentInstall[] {
+  // The tier is the one rule's (equippedTier, by its SQL twin), so the log's
+  // "listed, not yet verified" mark is /fleet's and can't be a second rule.
   const cols = `airline, TailNumber, aircraft as Aircraft, OperatedBy, DateFound,
-    ${firstReadStampSql("starlink_planes")} AS first_read_at`;
+    ${firstReadStampSql("starlink_planes")} AS first_read_at,
+    CASE WHEN ${observedStarlinkSql("starlink_planes.TailNumber", "starlink_planes.airline")}
+      THEN 'verified' ELSE 'listed' END AS tier`;
   const filter = `${equippedSql("starlink_planes")} AND ${INSTALL_FILTER}`;
   if (perAirlineCap && perAirlineCap > 0) {
     const q = withAirline(
@@ -1649,7 +1653,7 @@ export function getRecentInstalls(
     );
     return db
       .query(
-        `SELECT airline, TailNumber, Aircraft, OperatedBy, DateFound, first_read_at FROM (${q.sql})
+        `SELECT airline, TailNumber, Aircraft, OperatedBy, DateFound, first_read_at, tier FROM (${q.sql})
          WHERE rn <= ? ORDER BY DateFound DESC LIMIT ?`
       )
       .all(...q.params, perAirlineCap, limit) as RecentInstall[];
@@ -1955,6 +1959,22 @@ export function countStarlinkPlanes(db: Database, airline?: AirlineFilter): numb
     airline
   );
   return (db.query(q.sql).get(...q.params) as { n: number }).n;
+}
+
+/**
+ * The counted tails the one tier rule calls "listed": no settled reading of
+ * ours names Starlink on them (observedStarlinkSql, equippedTier's SQL twin).
+ * For a list that shows getStarlinkPlanes' rows and has to mark them as /fleet
+ * does; those rows are /api/data's own, so the tier can't ride on them.
+ */
+export function getListedTierTails(db: Database, airline?: AirlineFilter): string[] {
+  const q = withAirline(
+    `SELECT DISTINCT sp.TailNumber AS tail FROM starlink_planes sp
+     WHERE ${equippedSql("sp")} AND NOT ${observedStarlinkSql("sp.TailNumber", "sp.airline")}`,
+    airline,
+    "sp"
+  );
+  return (db.query(q.sql).all(...q.params) as Array<{ tail: string }>).map((r) => r.tail);
 }
 
 export function getStarlinkPlanes(db: Database, airline?: AirlineFilter): Aircraft[] {

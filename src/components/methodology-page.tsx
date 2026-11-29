@@ -1,6 +1,7 @@
 import type React from "react";
 import { type SiteConfig, siteAirline } from "../airlines/registry";
 import { type TailEvidenceInput, isEquipped, tailEvidence } from "../database/sql/equipped";
+import { ALASKA_TRACKER_INTERVAL_MS } from "../scripts/alaska-tracker";
 import { UNITED_DAILY_CHECK_BUDGET } from "../scripts/united-check-budget";
 import { ONBOARD_CHECK_NOTICE } from "../server/passenger-report-fields";
 import type { Link } from "./layout";
@@ -16,10 +17,19 @@ interface MethodologyPageProps {
   currentPath?: string;
 }
 
-interface DataSource {
+export interface DataSource {
   name: string;
   cadence: string;
   detail: string;
+  /** The interval of the job that reads the source, where the cadence is one
+   * job's own. Absent on a source no job reads any more. */
+  everyMs?: number;
+}
+
+const DAY_MS = 24 * 3600 * 1000;
+/** A job's interval as the page's cadence; null for one the page has no word for. */
+export function cadenceWords(everyMs: number): string | null {
+  return everyMs === DAY_MS ? "daily" : null;
 }
 
 // Source lists mirror what actually runs per airline (registry verifierBackend
@@ -27,6 +37,9 @@ interface DataSource {
 // check and how often, not scraping mechanics. hasMethodology gates the route
 // on membership here, so the feature flag and content can't drift apart. A
 // source the counts don't read (the FAA registry) is not listed.
+/** The cadence of a source nothing reads any more. */
+export const NO_LONGER_READ = "no longer read";
+
 const SOURCES: Record<string, DataSource[]> = {
   UA: [
     {
@@ -65,13 +78,28 @@ const SOURCES: Record<string, DataSource[]> = {
         "The fleet lists for Alaska and Horizon give us the total and each aircraft's type. Schedules tell us which aircraft flies which flight.",
     },
     {
-      name: "Community install reports",
-      cadence: "checked continuously",
+      name: "Alaska's own Starlink tracker",
+      cadence: cadenceWords(ALASKA_TRACKER_INTERVAL_MS) ?? "",
+      everyMs: ALASKA_TRACKER_INTERVAL_MS,
       detail:
-        "Frequent-flyer forums track which mainline 737s and 787s have Starlink. We record these as reports, never as verified.",
+        "Alaska's newsroom publishes how many aircraft of each type have Starlink. We read it for the count of each type.",
+    },
+    {
+      // No job reads a forum list any more (CLAUDE.md: community tail lists
+      // are no longer imported). The rows an earlier import stored still count
+      // as reports, so the source stays on the page, said as it is.
+      name: "Community install reports",
+      cadence: NO_LONGER_READ,
+      detail:
+        "Frequent-flyer forums named mainline 737s with Starlink. We no longer read them. The aircraft we recorded from them stay as reports, never as verified.",
     },
   ],
 };
+
+/** Every airline's sources, for the test that holds each cadence to its job. */
+export function methodologySources(code: string): readonly DataSource[] {
+  return SOURCES[code] ?? [];
+}
 
 /**
  * The cases of a reported aircraft, each as the input the one definition of
@@ -82,6 +110,8 @@ const SOURCES: Record<string, DataSource[]> = {
  */
 export interface ReportedCase {
   when: string;
+  /** The same case as the README says it, after "when ". */
+  readme: string;
   evidence: TailEvidenceInput;
   until: string;
   shown: string;
@@ -91,19 +121,24 @@ const UNREAD_LISTING = { verified_wifi: null };
 
 export const UA_REPORTED_CASES: readonly ReportedCase[] = [
   {
-    when: "Our checks hold no reading against it (we have never read it, or it is new to our fleet list)",
+    // "Settled": one read settles nothing, so a tail read once, or read both
+    // ways, is still this case (sql/equipped.ts, evidence 5).
+    when: "Our checks hold no settled reading against it (we have never read it, it is new to our fleet list, or our reads of it have not settled)",
+    readme: "the tracker's checks hold no settled reading against it",
     evidence: { listed: UNREAD_LISTING, fleet: { starlink_status: "unknown" } },
     until: "our checks read Starlink on it",
     shown: 'The newly equipped page lists it as "Not confirmed".',
   },
   {
     when: "Our check holds a settled reading of another Wi-Fi system, or of none",
+    readme: "the tracker's checks hold a settled reading of another Wi-Fi system or of none",
     evidence: { listed: UNREAD_LISTING, fleet: { starlink_status: "negative" } },
     until: "our checks read Starlink on it",
     shown: 'The newly equipped page lists it as "Not confirmed".',
   },
   {
     when: "The spreadsheet's own note says the aircraft is still being fitted",
+    readme: "the sheet's own note says the aircraft is still being fitted",
     evidence: { listed: UNREAD_LISTING, fleet: { starlink_status: "unknown" }, inMod: true },
     until: "the note lapses or our checks read Starlink on it",
     shown: "Its own page says where it is being fitted.",
@@ -117,6 +152,38 @@ export function reportedCaseSentence(c: ReportedCase): string {
     : `${c.when}: it is not in our count until ${c.until}. ${c.shown}`;
 }
 
+/**
+ * The README's two sentences on a reported aircraft, from the same cases and
+ * the same rule as the page's, so the two can't part: the README has to carry
+ * this text, and a change to the counting rule changes it.
+ */
+export function reportedCasesReadme(cases: readonly ReportedCase[] = UA_REPORTED_CASES): string {
+  const side = (counted: boolean) =>
+    cases
+      .filter((c) => isEquipped(tailEvidence(c.evidence)) === counted)
+      .map((c) => `when ${c.readme}`)
+      .join(", or ");
+  return `A reported aircraft is in the count, as not yet verified, ${side(true)}. It is not in the count ${side(false)}.`;
+}
+
+/**
+ * United's "Verified" sentence. "Settled" is the tier rule's word
+ * (equippedTier): a read that has not settled leaves the tail "listed", so the
+ * page may not say one sighting verifies. tests/verified-words.test.ts runs
+ * the settling rule on one read, on two, and on two after other reads, and
+ * holds these words to what it returns.
+ */
+export const UA_VERIFIED_SENTENCE =
+  "Our checks of united.com have settled on Starlink for it. One Starlink read is not enough: it takes at least two, and more where earlier checks read another Wi-Fi system. Our checks also cover aircraft the spreadsheet does not list, so an aircraft can be verified and counted before the spreadsheet lists it.";
+
+/**
+ * United's reconcile sentence. What takes a listed aircraft out is a settled
+ * reading (sql/equipped.ts, evidence 1 and 2), never a read that has not
+ * settled. Held to the one definition by the same test.
+ */
+export const UA_RECONCILE_SENTENCE =
+  "Once an hour we reconcile the sources. A settled reading of ours wins: once our checks settle on another Wi-Fi system for an aircraft, or on none, it comes out of the total, whatever the spreadsheet says.";
+
 /** What "verified" means and how the sources settle, per airline: United's
  * site shows each aircraft's Wi-Fi, Alaska's shows only its type. */
 const CHECKS: Record<
@@ -124,13 +191,11 @@ const CHECKS: Record<
   { verified: string; reported: string; reportedCases?: readonly ReportedCase[]; reconcile: string }
 > = {
   UA: {
-    verified:
-      "We saw Starlink listed on united.com for a flight that aircraft flew. Our checks also cover aircraft the spreadsheet does not list, so an aircraft can be verified and counted before the spreadsheet lists it.",
+    verified: UA_VERIFIED_SENTENCE,
     reported:
       "The community spreadsheet lists it with Starlink, and our own check has not confirmed it. Whether it counts depends on what our checks hold:",
     reportedCases: UA_REPORTED_CASES,
-    reconcile:
-      "Once an hour we reconcile the sources. Our own checks win: an aircraft we find with another Wi-Fi system comes out of the total, whatever the spreadsheet says.",
+    reconcile: UA_RECONCILE_SENTENCE,
   },
   AS: {
     verified:

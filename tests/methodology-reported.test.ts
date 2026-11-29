@@ -17,6 +17,7 @@ import {
   type ReportedCase,
   UA_REPORTED_CASES,
   reportedCaseSentence,
+  reportedCasesReadme,
 } from "../src/components/methodology-page";
 import { countStarlinkPlanes } from "../src/database/database";
 import { isEquipped, tailEvidence } from "../src/database/sql/equipped";
@@ -93,14 +94,11 @@ describe("a reported United aircraft, case by case", () => {
     expect(page).not.toContain("It counts toward the total and waits for our own check");
   });
 
-  test("the README gives the same cases", () => {
+  test("the README gives the same cases, built from the cases and the rule", () => {
     const readme = readFileSync(join(import.meta.dir, "..", "README.md"), "utf8");
-    expect(readme).toContain(
-      "in the count, as not yet verified, when the tracker's checks hold no reading against it"
-    );
-    expect(readme).toContain(
-      "not in the count when they hold a settled reading of another Wi-Fi system or of none"
-    );
+    // Not fixed strings: the expected text is made from the page's own cases
+    // and isEquipped, so a change to either leaves the README failing here.
+    expect(readme).toContain(reportedCasesReadme());
     expect(readme).toContain("verified and counted before the sheet lists it");
   });
 });

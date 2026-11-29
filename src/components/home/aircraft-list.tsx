@@ -25,8 +25,10 @@ import { FILTER_ACTIVE, FILTER_BUTTON, FILTER_INACTIVE } from "../../client/airc
 import type { Aircraft, Flight } from "../../types";
 import { toIata } from "../../utils/airport-code";
 import { airportTimezone } from "../../utils/airport-tz";
+import { PROVIDER_LABEL } from "../fleet/providers";
 import { Panel, SECTION_WIDE, SectionTitle, SkipLink, SkipTarget } from "../layout";
 import { fmt, formatPillTime } from "../ui/format";
+import { Pill } from "../ui/tone";
 
 // SSR'ing every fleet row made the homepage a ~5 MB document with thousands of
 // outbound links. The list is sorted freshest-first, so the first rows carry
@@ -252,7 +254,11 @@ export function AircraftList({
   fleetTotal,
   tailPages = false,
   title = "Aircraft with Starlink",
+  listedTails,
 }: {
+  /** Counted tails the tier rule calls "listed" (getListedTierTails): each
+   * such row carries /fleet's own label. Absent where no check reads Wi-Fi. */
+  listedTails?: readonly string[];
   /** Every equipped tail, freshest flight data first. */
   aircraft: Aircraft[];
   content: AirlineContent;
@@ -269,6 +275,7 @@ export function AircraftList({
   title?: string;
 }) {
   const airlineOf = (p: Aircraft) => airlineByTail[p.TailNumber] || "UA";
+  const listedTier = new Set(listedTails);
   const permalink = permalinker(permalinkAirline, airlineByTail);
   const shown = aircraft.slice(0, AIRCRAFT_LIST_CAP);
   const capped = aircraft.length > shown.length;
@@ -459,6 +466,14 @@ export function AircraftList({
                         {badge && plane.OperatedBy === AIRLINES[airline]?.name
                           ? null
                           : operatorName(plane.OperatedBy) || "—"}
+                        {listedTier.has(plane.TailNumber) && (
+                          // A flex item, so the wrapping pill stays one rounded box.
+                          <div className="mt-1 flex">
+                            <Pill tone="neutral" wrap>
+                              {PROVIDER_LABEL.starlink_listed}
+                            </Pill>
+                          </div>
+                        )}
                       </div>{" "}
                       <div className="md:col-span-6 pt-3 md:pt-0 border-t md:border-t-0 border-subtle">
                         <FlightPills
