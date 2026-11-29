@@ -994,6 +994,43 @@ function assignmentRowsOn(
 }
 
 /**
+ * The no an earlier lookup stored for the date, with no lookup made and no
+ * odds worked out: what resolveFlightVerdict answers with `lookupTail: null,
+ * storedSightings: true` wherever that answer is the log's own (fr24_no with
+ * storedAsOf), and null everywhere else. The undated flight page reads it to
+ * open with the aircraft the dated page would name, so it follows that read
+ * step for step: the schedule answers first, a community carrier never reads
+ * the log, and storedTailSightings keeps its all-or-nothing rule.
+ */
+export function storedNoOn(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  date: string,
+  now: number = unixNow()
+): Extract<FlightVerdict, { kind: "fr24_no" }> | null {
+  if (cfg.code === "QR" || cfg.statementRule || cfg.communitySource) return null;
+  const window = flightDateWindow(date, now);
+  if (!window) return null;
+  const normalized = ensureAirlinePrefix(cfg, flightNumber);
+  if (!isPlausibleFlightNumber(cfg, normalized)) return null;
+  const { rows } = assignmentRowsOn(cfg, reader, normalized, date, window, { lookupTail: null });
+  if (rows.length > 0) return null;
+  const segments = storedTailSightings(
+    reader,
+    buildAirlineFlightNumberVariants(cfg, normalized),
+    date,
+    window.start,
+    window.end,
+    new Set(),
+    now
+  );
+  const storedAsOf = storedSightingAsOf(segments);
+  if (!segments || !storedAsOf || !segments.some((s) => s.hasStarlink === false)) return null;
+  return { kind: "fr24_no", window, normalized, segments, storedAsOf };
+}
+
+/**
  * Every leg our own tables hold under the number for that date, from its
  * schedule rows and logged lookups, for a page that answers the whole number:
  * a yes names only its Starlink legs, and a traveller on another leg must not

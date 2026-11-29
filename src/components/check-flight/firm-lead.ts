@@ -23,7 +23,8 @@ function aircraftPhrase(a: AssignedDeparture): string {
   return `${plane} with ${a.wifi} Wi-Fi, not Starlink`;
 }
 
-const firmAnswer = (a: AssignedDeparture) =>
+/** The verdict word firmLead opens with; the page sets it apart as the answer. */
+export const firmAnswer = (a: AssignedDeparture) =>
   a.hasStarlink ? (a.verified ? "Yes" : "Likely yes") : "No";
 
 export function firmLead(flight: FlightFacts, a: AssignedDeparture): string {
