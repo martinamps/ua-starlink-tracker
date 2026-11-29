@@ -884,11 +884,20 @@ async function toolCheckFlight(
   recordFlightLookup("mcp", t.outcome, t.confidence, reader.scope);
   recordLegScope("mcp", verdict, cfg.code, mcpClientTags());
   const resolveUnscoped = () => resolveFlightVerdict(cfg, reader, flightNumber, date, baseDeps);
+  const uncheckedText = await uncheckedLegText(verdict, date, resolveUnscoped);
   const legText =
-    (await uncheckedLegText(verdict, date, resolveUnscoped)) ??
-    (await unmatchedLegText(verdict, date, resolveUnscoped));
-  // The prediction branch it stands in for records the same figure.
-  if (legText && verdict.kind === "prediction") recordPrediction(verdict.pred, reader.scope);
+    uncheckedText ??
+    (await unmatchedLegText(verdict, date, resolveUnscoped, hostReader.scope !== "ALL"));
+  // The prediction branch it stands in for records its figure; these record it
+  // only where the text prints one (an unmatched leg with flight history).
+  if (
+    legText &&
+    !uncheckedText &&
+    verdict.kind === "prediction" &&
+    verdict.pred.n_observations > 0
+  ) {
+    recordPrediction(verdict.pred, reader.scope);
+  }
   const result = legText
     ? textResult(legText)
     : await renderCheckFlightVerdict(cfg, reader, verdict, date, {
@@ -1028,7 +1037,8 @@ async function uncheckedLegText(
 
 /**
  * check_flight text for a leg we hold no row for, on a number whose other legs
- * that date we do hold. The scoped fallback is the per-number estimate, which
+ * that date we do hold, from our schedule or from the live lookup alone (a
+ * `no_data` match with legs seen). The scoped fallback is the per-number estimate, which
  * read "~2% (no flight history)" while the date's run sat on a verified
  * Starlink tail. That run's aircraft may not fly the traveller's leg either (a
  * leg past local midnight belongs to the run before), so it is shown as what
@@ -1038,26 +1048,30 @@ async function uncheckedLegText(
 async function unmatchedLegText(
   verdict: Answered,
   date: string,
-  resolveUnscoped: () => Promise<FlightVerdict>
+  resolveUnscoped: () => Promise<FlightVerdict>,
+  /** Also answer a leg asked by its destination alone. Off on the hub, whose answers stay as they were. */
+  byDestination: boolean
 ): Promise<string | null> {
   if (verdict.kind !== "prediction") return null;
   const leg = verdict.leg;
-  if (leg?.match !== "unmatched" || leg.answered !== null || !leg.origin) return null;
+  if (!leg || (leg.match !== "unmatched" && leg.match !== "no_data")) return null;
+  if (leg.answered !== null || !(leg.origin || (byDestination && leg.destination))) return null;
   const unscoped = await resolveUnscoped();
   if (unscoped.kind === "invalid_date" || unscoped.kind === "invalid_flight_number") return null;
-  const fromRows = heldLegs(unscoped);
-  if (fromRows.length === 0) return null;
-  const held = withUncheckedLegs(fromRows, leg.liveLegs);
+  const held = withUncheckedLegs(heldLegs(unscoped), leg.liveLegs);
+  if (held.length === 0) return null;
 
   const fn = verdict.normalized;
-  const asked = leg.destination
-    ? `${leg.origin} → ${leg.destination} leg`
-    : `leg from ${leg.origin}`;
+  const asked = !leg.origin
+    ? `leg to ${leg.destination}`
+    : leg.destination
+      ? `${leg.origin} → ${leg.destination} leg`
+      : `leg from ${leg.origin}`;
   const localDate = (h: HeldLeg) => airportLocalDate(h.origin, h.departure) ?? date;
   const list = heldList(held, date);
   const later = held.find(
     (h) =>
-      h.origin === leg.origin &&
+      (!leg.origin || h.origin === leg.origin) &&
       (!leg.destination || h.destination === leg.destination) &&
       localDate(h) !== date
   );
