@@ -252,6 +252,11 @@ export default function Page({
               hideLabels
               withScript={false}
             />
+            {content.flightFormNote && (
+              <p id="home-flight-form-note" className="mt-2 text-center text-xs text-secondary">
+                {content.flightFormNote}
+              </p>
+            )}{" "}
             {features.routePlannerPage && (
               <p className="mt-2 text-center text-xs">
                 <a href="/route-planner" className={LINK} id="home-route-board-link">

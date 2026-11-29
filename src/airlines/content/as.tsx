@@ -1,3 +1,4 @@
+import { TypeShareList } from "../../components/fleet/type-bars";
 import { RolloutPanel } from "../../components/home/rollout";
 import { LINK, StatInline } from "../../components/layout";
 import { fmt, pct } from "../../components/ui/format";
@@ -26,23 +27,49 @@ const chartMainline = (s: ContentStats) =>
     ? `Alaska's own chart counts ${fmt(s.chartGaps.mainline.connected)} mainline jets ${ownCountAsOf(s.chartGaps)} and doesn't say which. `
     : "";
 
-const ASHero = ({ stats }: HeroProps) => (
-  <RolloutPanel
-    stats={stats}
-    airline={AIRLINES.AS}
-    noun={stats.noun ?? "Alaska aircraft"}
-    segments={[
-      { label: "Regional E175s", n: regional(stats).starlink, total: regional(stats).total },
-      { label: "Mainline", n: mainline(stats).starlink, total: mainline(stats).total },
-      ...(stats.partners ?? []).map((p) => ({
-        label: p.label,
-        n: p.starlink,
-        total: p.total,
-        byType: partnerIsByType(AIRLINES.AS, p.label),
-      })),
-    ]}
-  />
-);
+const complete = (g: { starlink: number; total: number }) => g.total > 0 && g.starlink === g.total;
+
+const FREE_FOR_MEMBERS = `free for ${AIRLINES.AS.freeForMembersOf} members`;
+
+/** The fleets that are finished, in the words a traveller knows them by. */
+function finishedFleets(s: ContentStats): string[] {
+  return [
+    ...(complete(regional(s)) ? ["every regional E175"] : []),
+    ...(s.partners ?? []).filter(complete).map((p) => `every ${p.label.replace(" & ", " and ")}`),
+  ];
+}
+
+const ASHero = ({ stats, fleetTypes }: HeroProps) => {
+  const types = fleetTypes?.();
+  return (
+    <RolloutPanel
+      stats={stats}
+      airline={AIRLINES.AS}
+      noun={stats.noun ?? "Alaska aircraft"}
+      segments={[
+        { label: "Regional E175s", n: regional(stats).starlink, total: regional(stats).total },
+        { label: "Mainline", n: mainline(stats).starlink, total: mainline(stats).total },
+        ...(stats.partners ?? []).map((p) => ({
+          label: p.label,
+          n: p.starlink,
+          total: p.total,
+          byType: partnerIsByType(AIRLINES.AS, p.label),
+        })),
+      ]}
+    >
+      {types && (
+        // "Not yet" would contradict Alaska's own chart, which counts
+        // aircraft of some of these types that no source names by tail.
+        <TypeShareList
+          families={types.families}
+          typeLinks={new Map(types.typeLinks.map((l) => [l.family, l]))}
+          notYetLabel="None named by tail yet"
+          linkNotYet
+        />
+      )}
+    </RolloutPanel>
+  );
+};
 
 /** "All 93 regional E175s" once a group is finished, "12 of 254 mainline jets" before. */
 const share = (n: number, total: number, what: string, lead = false) => (
@@ -63,11 +90,32 @@ const share = (n: number, total: number, what: string, lead = false) => (
 export const content: AirlineContent = {
   headerStats: [],
 
-  intro: () => (
-    <>
-      Alaska Airlines is replacing its paid Intelsat Wi-Fi with Starlink, starting with its regional
-      E175s.
-    </>
+  // The search arrival's three questions in two sentences: is it there, is it
+  // free, which planes. No count: the panel below gives ours beside Alaska's.
+  intro: (s) => {
+    const done = finishedFleets(s);
+    const main = mainline(s);
+    const rest = complete(main)
+      ? ""
+      : main.starlink * 2 < main.total
+        ? "most mainline jets don't yet"
+        : "the mainline jets are still being fitted";
+    return (
+      <>
+        Alaska Airlines is replacing its paid Intelsat Wi-Fi with Starlink, {FREE_FOR_MEMBERS}.{" "}
+        {done.length > 0 ? (
+          <>
+            {done.join(" and ").replace(/^e/, "E")} has it{rest ? `; ${rest}` : ""}.
+          </>
+        ) : (
+          <>It started with the regional E175s.</>
+        )}
+      </>
+    );
+  },
+
+  flightFormNote: (
+    <>Flying Hawaiian? Its flights carry AS numbers now, so this check answers them too.</>
   ),
 
   Hero: ASHero,
@@ -124,6 +172,10 @@ export const content: AirlineContent = {
       ),
     },
     {
+      q: "Is Alaska's Starlink Wi-Fi free?",
+      a: () => <p>Yes, for Atmos Rewards members, and joining is free. T-Mobile sponsors it.</p>,
+    },
+    {
       q: "Do all Alaska flights have Starlink?",
       a: (s) => (
         <p>
@@ -149,6 +201,24 @@ export const content: AirlineContent = {
         </p>
       ),
     },
+    {
+      q: "What about Hawaiian Airlines flights?",
+      a: () => (
+        <p>
+          Hawaiian's A330s and A321neos all have Starlink, so every Hawaiian flight on one of them
+          has it. Its Boeing 717s, which fly the short interisland hops, have no Wi-Fi. Hawaiian
+          flights now carry AS numbers: enter the AS number on your booking in the{" "}
+          <a href="/check-flight" className={LINK}>
+            flight check
+          </a>{" "}
+          here. See{" "}
+          <a href={airlineHomeUrl("HA")} className={LINK}>
+            Hawaiian's aircraft
+          </a>
+          .
+        </p>
+      ),
+    },
   ],
 
   // Horizon and SkyWest both operate AS regional E175s — badge the row's real
@@ -166,25 +236,6 @@ export const content: AirlineContent = {
     {
       title: "Flying Alaska",
       items: [
-        {
-          q: "Is Alaska's Starlink Wi-Fi free?",
-          a: () => (
-            <p>Yes, for Atmos Rewards members, and joining is free. T-Mobile sponsors it.</p>
-          ),
-        },
-        {
-          q: "What about Hawaiian Airlines flights?",
-          a: () => (
-            <p>
-              Hawaiian's A330s and A321neos all have Starlink. Its Boeing 717s, which fly the short
-              interisland hops, have no Wi-Fi. See{" "}
-              <a href={airlineHomeUrl("HA")} className={LINK}>
-                Hawaiian's aircraft
-              </a>
-              .
-            </p>
-          ),
-        },
         {
           q: "Do Horizon Air and SkyWest regional flights have Starlink?",
           a: (s) => {

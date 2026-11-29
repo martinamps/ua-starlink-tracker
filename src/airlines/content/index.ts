@@ -87,6 +87,9 @@ export interface AirlineContent {
   intro: (s: ContentStats) => ReactNode;
   /** Stat strip under the dek (each entry rendered with · separators). */
   headerStats: ReactNode[] | ((s: ContentStats) => ReactNode[]);
+  /** One line under the homepage's flight form, for what a visitor can't
+   * guess about which numbers it takes. */
+  flightFormNote?: ReactNode;
   /** Bespoke stat panel — each airline composes its own from shared atoms. */
   Hero: (p: HeroProps) => ReactNode;
   /** The head questions, answered in full near the top of the homepage. */

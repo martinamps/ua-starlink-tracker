@@ -213,11 +213,15 @@ export function RolloutPanel({
             <Fragment key={s.label}>
               <li className="flex items-center gap-2">
                 <span
-                  className={`inline-block h-2.5 w-2.5 rounded-sm ${SEGMENT_FILL[i % SEGMENT_FILL.length]}`}
+                  className={`inline-block h-2.5 w-2.5 shrink-0 rounded-sm ${SEGMENT_FILL[i % SEGMENT_FILL.length]}`}
                   aria-hidden="true"
                 />
-                {s.label}: <StatInline n={s.n} /> of {fmt(s.total)}
-                {s.byType ? `, ${BY_TYPE_TAB_NOTE}` : ` (${pct(s.n, s.total)})`}
+                {/* One run of text, so a long label wraps as a sentence on a
+                    phone and not as three ragged flex columns. */}
+                <span>
+                  {s.label}: <StatInline n={s.n} /> of {fmt(s.total)}
+                  {s.byType ? `, ${BY_TYPE_TAB_NOTE}` : ` (${pct(s.n, s.total)})`}
+                </span>
               </li>{" "}
             </Fragment>
           ))}
