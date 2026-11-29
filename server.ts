@@ -43,6 +43,7 @@ import { startStarlinkVerifier } from "./src/scripts/starlink-verifier";
 import { syncShipNumbers } from "./src/scripts/sync-ship-numbers";
 import { createApp } from "./src/server/app";
 import { countNotice } from "./src/server/flight-notice";
+import { createLifecycle, createShutdown } from "./src/server/lifecycle";
 import { passengerVerifyEnabled } from "./src/server/passenger-detect";
 import {
   DEDUPE_KEY_SWEEP_INTERVAL_SEC,
@@ -51,7 +52,6 @@ import {
 import { type JobHandle, type JobRunContext, startJob } from "./src/utils/job-runner";
 import { info, error as logError } from "./src/utils/logger";
 import { BUILD_COMMIT, PROCESS_STARTED } from "./src/utils/running-build";
-import { sleep } from "./src/utils/sleep";
 
 process.on("unhandledRejection", (reason) => {
   const err = reason instanceof Error ? reason : new Error(String(reason));
@@ -74,9 +74,10 @@ info(
   `Server starting on port ${PORT}. Environment: ${process.env.NODE_ENV || "development"}. Commit: ${BUILD_COMMIT}, started ${PROCESS_STARTED}`
 );
 
-Bun.serve({
+const lifecycle = createLifecycle();
+const server = Bun.serve({
   port: PORT,
-  fetch: app.dispatch,
+  fetch: (req, srv) => lifecycle.health(req) ?? app.dispatch(req, srv),
 });
 
 // Off the listen path; after this, stale-while-revalidate keeps it warm.
@@ -330,16 +331,24 @@ if (JOBS_ENABLED) {
   info("Background jobs disabled (DISABLE_JOBS=1)");
 }
 
-// Container deploys send SIGTERM: clear all job timers (in-flight runs aren't
-// awaited — they're cut with the process) and exit cleanly.
-// The FR24 browser transport is a child Chromium; close it so a deploy
-// doesn't leave it orphaned, but never let a hung close block the exit.
-const shutdown = async (signal: string) => {
-  info(`${signal} received — stopping ${jobs.length} background jobs and exiting`);
-  for (const job of jobs) job.stop();
-  await Promise.race([closeFR24Transport().catch(() => {}), sleep(2000)]);
-  process.exit(0);
-};
+// Container deploys send SIGTERM about five seconds after the new container
+// starts (src/server/lifecycle.ts has why each step is here). Job timers are
+// cleared at once; a run already in flight keeps the drain's seconds to finish
+// and is otherwise cut with the process, as before. The FR24 browser transport
+// is a child Chromium; close it so a deploy doesn't leave it orphaned, but
+// never let a hung close hold the exit. SIGINT (a local Ctrl-C) skips the
+// drain, and a second signal exits at once.
+const shutdown = createShutdown({
+  lifecycle,
+  server,
+  stopJobs: () => {
+    for (const job of jobs) job.stop();
+    return jobs.length;
+  },
+  closeTransport: closeFR24Transport,
+  log: info,
+  exit: (code) => process.exit(code),
+});
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
 
