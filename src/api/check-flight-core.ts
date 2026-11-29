@@ -285,6 +285,9 @@ export type AnsweredVerdict =
       flights: ScheduledNoRow[];
       /** Swap detection degraded — the firm no stands, but FR24 couldn't be consulted. */
       fr24Error: boolean;
+      /** Legs the live lookup put on a tail we hold no status for: the no is
+       * for `flights` alone, not for these. Never serialized. */
+      unchecked?: FallbackSegment[];
     }
   | { kind: "fr24"; window: FlightDateWindow; normalized: string; starlink: FallbackSegment[] }
   | {
@@ -1444,8 +1447,16 @@ async function verdictFromRows(
   }
 
   if (nonStarlink.length > 0) {
+    const unchecked = live.filter((s) => s.hasStarlink === null);
     return {
-      verdict: { kind: "scheduled_no", window, normalized, flights: nonStarlink, fr24Error },
+      verdict: {
+        kind: "scheduled_no",
+        window,
+        normalized,
+        flights: nonStarlink,
+        fr24Error,
+        ...(unchecked.length > 0 ? { unchecked } : {}),
+      },
       segments: raw,
       ...scopedTo,
     };
