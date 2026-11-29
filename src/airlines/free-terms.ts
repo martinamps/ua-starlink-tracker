@@ -10,7 +10,8 @@
  * source that calls the service free and stops there is shown as silent.
  *
  * Left off on purpose: an airline with no held statement on price (Virgin
- * Atlantic, flydubai, Singapore, the Indigo Partners airlines), one whose
+ * Atlantic, Singapore, the Indigo Partners airlines), one whose only word on
+ * price is an aside in a release about something else (flydubai), one whose
  * announcement did not say (easyJet), one whose free Wi-Fi is not Starlink
  * (American today, Delta, ANA, LATAM), and trials (Air New Zealand).
  */
