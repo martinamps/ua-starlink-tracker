@@ -205,6 +205,16 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
         aircraftPages: ["*"],
       },
+      {
+        // The same September release as the count above: its sentence on who
+        // the service is free for, kept apart so the terms carry their own date.
+        fact: "United says Starlink is free for MileagePlus members in every class of service.",
+        asOf: "2026-09-17",
+        source: {
+          label: "United press release (PR Newswire)",
+          url: "https://www.prnewswire.com/news-releases/united-teams-up-with-dish-to-broadcast-professional-and-college-football-games-live-on-starlink-enabled-seatback-screens-302882330.html",
+        },
+      },
     ],
   },
   {
@@ -331,6 +341,16 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "One Mile at a Time",
           url: "https://onemileatatime.com/news/hawaiian-airlines-free-starlink-wi-fi/",
+        },
+      },
+      {
+        // The report's Atmos Rewards sentence is about Alaska; of Hawaiian it
+        // says only this, so the membership is not stated for Hawaiian here.
+        fact: "Starlink Wi-Fi was already complimentary on connected Hawaiian flights, and Alaska and Hawaiian were to introduce an online portal for joining Atmos Rewards.",
+        asOf: "2026-06-25",
+        source: {
+          label: "AirlineGeeks",
+          url: "https://airlinegeeks.com/2026/06/25/alaska-hawaiian-expand-starlink-wifi-to-around-150-aircraft/",
         },
       },
       {

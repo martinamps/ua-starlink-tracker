@@ -155,7 +155,7 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
             rollout
           </a>{" "}
           continues, so having Wi-Fi isn't the same as having Starlink.
-          {site.features.intentPages && (
+          {site.features.freePage && (
             <>
               {" "}
               <a href="/is-starlink-free" className="text-accent hover:underline">

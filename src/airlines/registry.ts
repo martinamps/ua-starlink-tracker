@@ -118,8 +118,13 @@ export interface SiteFeatures {
   /** /timeline — dated rollout milestones. Also gated on the airline having a
    * timeline story (timeline-page's hasTimeline), like methodology's content gate. */
   timelinePage: boolean;
-  /** /how-to-check + /is-starlink-free intent pages. */
+  /** /how-to-check, the guide to the flight check. */
   intentPages: boolean;
+  /** /is-starlink-free. On an airline's site, that airline's own access story
+   * (and a 404 where none is written); on the hub, every airline's stated
+   * terms on one page. Its own flag so the hub can serve the one page without
+   * the flight-check guide, which the hub has no flight check to explain. */
+  freePage: boolean;
   /** /newly-equipped + /feed.xml (Atom) — the newly-equipped-aircraft log.
    * Off where DateFound history is entirely bulk-seeded (QR), where a
    * permanently-empty feed would misread as a stalled rollout. */
@@ -1716,6 +1721,7 @@ const AIRLINE_SITE_FEATURES: SiteFeatures = {
   methodologyPage: false,
   timelinePage: false,
   intentPages: false,
+  freePage: false,
   newlyEquippedPage: true,
   embedPage: true,
   installRatePage: true,
@@ -1745,6 +1751,7 @@ export const SITES: Record<string, SiteConfig> = {
       methodologyPage: true,
       timelinePage: true,
       intentPages: true,
+      freePage: true,
       liveTvPage: true,
       aircraftPages: true,
       airportPages: true,
@@ -1776,6 +1783,8 @@ export const SITES: Record<string, SiteConfig> = {
       // Every airline's dated facts (components/hub-timeline-page.tsx).
       timelinePage: true,
       intentPages: false,
+      // One page of every airline's stated terms (components/free-terms-page.tsx).
+      freePage: true,
       newlyEquippedPage: true,
       embedPage: true,
       installRatePage: true,

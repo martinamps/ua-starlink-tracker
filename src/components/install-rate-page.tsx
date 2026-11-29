@@ -1,4 +1,5 @@
-import { type SiteConfig, programmeExclusionCaveat } from "../airlines/registry";
+import type React from "react";
+import { AIRLINES, type SiteConfig, programmeExclusionCaveat } from "../airlines/registry";
 import { formatFactDate, rolloutTimeline } from "../airlines/rollout-facts";
 import type { InstallRateStats, TargetProjection, TargetVerdict } from "../utils/install-rate";
 import {
@@ -244,6 +245,57 @@ function singleDek(a: AirlineInstallRate): string {
   return `How fast ${a.name} is installing Starlink, against its stated targets.`;
 }
 
+/** The airline's own target for its whole fleet, where it has stated one over
+ * its own fleet alone. */
+function wholeFleetTarget(stats: InstallRateStats): TargetProjection | null {
+  return (
+    stats.projections.find((p) => p.target.fractionOfTracked === 1 && !p.target.fractionSpans) ??
+    null
+  );
+}
+
+/** "the end of 2027" for a year-end deadline, as the statements say it. */
+const deadlineWords = (deadline: string) =>
+  deadline.endsWith("-12-31") ? `the end of ${deadline.slice(0, 4)}` : formatFactDate(deadline);
+
+/** The traveller's question and its answer in one sentence: the airline's own
+ * target with its source, then the month our measured pace reaches it. The
+ * month follows targetStatus's rule: none where the counts disagree or the
+ * pace can't be carried forward, and then the target stands alone. */
+export function whenAnswer(
+  a: AirlineInstallRate
+): { heading: string; dek: React.ReactNode } | null {
+  const p = wholeFleetTarget(a.stats);
+  if (!p) return null;
+  const programme = AIRLINES[a.code]?.freeForMembersOf;
+  const pace = measuredPaceText(a.stats);
+  const ours =
+    p.rosterDisagrees || p.verdict === "reached"
+      ? null
+      : p.projectedMonth && pace
+        ? `; our count reaches the whole fleet in ${monthYear(p.projectedMonth)} if ${pace} holds`
+        : null;
+  return {
+    heading: `When will ${a.shortName} have free Wi-Fi on every plane?`,
+    dek: (
+      <>
+        {a.shortName} says its whole fleet will have Starlink Wi-Fi
+        {programme ? `, free for ${programme} members,` : ""} by {deadlineWords(p.target.deadline)}{" "}
+        (stated {formatFactDate(p.target.statedOn)},{" "}
+        <a
+          href={p.target.source.url}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline decoration-dotted underline-offset-2 hover:text-accent"
+        >
+          {p.target.source.title}
+        </a>
+        ){ours}.
+      </>
+    ),
+  };
+}
+
 export default function InstallRatePage({
   site,
   airlines,
@@ -254,14 +306,19 @@ export default function InstallRatePage({
   cite,
 }: InstallRatePageProps) {
   const single = airlines.length === 1 ? airlines[0] : null;
+  // A tenant's own page only: the hub's page is several airlines' pace, and
+  // one airline's question would not be its heading.
+  const when = single && site.scope !== "ALL" ? whenAnswer(single) : null;
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader
-        title="Starlink install pace"
+        title={when ? when.heading : "Starlink install pace"}
         dek={
-          single
-            ? singleDek(single)
-            : `Installs per month for ${pacedNames || "each tracked airline"}, against the targets each has stated.`
+          when
+            ? when.dek
+            : single
+              ? singleDek(single)
+              : `Installs per month for ${pacedNames || "each tracked airline"}, against the targets each has stated.`
         }
       />
 
