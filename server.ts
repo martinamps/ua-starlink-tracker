@@ -38,6 +38,7 @@ import { startRouteBacktestJob } from "./src/scripts/route-backtest";
 import { startSecAnchorsJob } from "./src/scripts/sec-anchors";
 import { runSheetScrape } from "./src/scripts/sheet-scrape";
 import { startGeofeedJob } from "./src/scripts/starlink-geofeed";
+import { PLANNER_WARM_INTERVAL_SEC } from "./src/scripts/starlink-predictor";
 import { startStarlinkVerifier } from "./src/scripts/starlink-verifier";
 import { syncShipNumbers } from "./src/scripts/sync-ship-numbers";
 import { createApp } from "./src/server/app";
@@ -186,6 +187,29 @@ if (JOBS_ENABLED) {
         for (const f of recordFirstFlights(db)) {
           info(
             `First flight for ${f.tail_number} (${f.airline}): ${f.flight_number} ${f.origin}→${f.destination}`
+          );
+        }
+      },
+    })
+  );
+
+  // The planner's in-memory tables, rebuilt here before they expire so that
+  // no visitor's plan waits for the rebuild (warmPlanner). The first run is a
+  // few seconds after listen: a deploy's first answers go out before it.
+  let plannerWarmed = false;
+  track(
+    startJob({
+      name: "planner_warm",
+      intervalMs: PLANNER_WARM_INTERVAL_SEC * 1000,
+      initialDelayMs: 3000,
+      run: async () => {
+        const started = performance.now();
+        const passes = await app.warmPlanner();
+        if (plannerWarmed) return;
+        plannerWarmed = true;
+        for (const p of passes) {
+          info(
+            `Planner warm-up ${p.airline}: ${p.rebuilt.join(", ") || "nothing"} rebuilt, ${p.priced} legs priced, ${Math.round(performance.now() - started)} ms with yields`
           );
         }
       },

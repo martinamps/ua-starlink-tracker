@@ -323,6 +323,7 @@ import {
   routeBaseline,
   storedUnreadAircraft,
   subfleetBreakdown,
+  warmPlanner,
 } from "../scripts/starlink-predictor";
 import type { Prediction } from "../scripts/starlink-predictor";
 import type {
@@ -338,6 +339,7 @@ import type {
 import { AIRCRAFT_SPECS } from "../utils/aircraft-specs";
 import { orList, placeCodeAirports } from "../utils/airport-aliases";
 import { toIata } from "../utils/airport-code";
+import { airportDistanceMiles } from "../utils/airport-geo";
 import { airportCityWithCode, airportSpokenPlace, routePairLabel } from "../utils/airport-places";
 import { currentAirportCode } from "../utils/airport-renames";
 import { AIRPORT_QUERY_MAX, resolveAirport } from "../utils/airport-search";
@@ -359,7 +361,7 @@ import {
 import { article } from "../utils/grammar";
 import { computeInstallRate, hasInstallRateContent } from "../utils/install-rate";
 import { createLogThrottle } from "../utils/log-throttle";
-import { error as logError, warn as logWarn } from "../utils/logger";
+import { error as logError, info as logInfo, warn as logWarn } from "../utils/logger";
 import { sleep } from "../utils/sleep";
 import { lruCache, memo, perOwner } from "../utils/ttl-cache";
 import {
@@ -1740,6 +1742,51 @@ function legPageQuery(route: string): string {
   return `?${new URLSearchParams({ origin: leg.origin, destination: leg.destination })}`;
 }
 
+const SLOW_PLAN_MS = 500;
+/** More keys than slowPlanShape can make (2 x 5 x 27): a bound, never reached. */
+const slowPlanLog = createLogThrottle(60_000, 512);
+
+/**
+ * What the slow-plan line says of a request, and its throttle key. Every field
+ * is one of a fixed few values whatever the caller sent: `max_stops` is 0 to 3
+ * or null (the parameter is a caller's number, capped above only), the miles
+ * are a multiple of 500 no farther than half the globe.
+ */
+export function slowPlanShape(dated: boolean, maxStops: number, miles: number | null) {
+  const stops = Number.isInteger(maxStops) && maxStops >= 0 && maxStops <= 3 ? maxStops : null;
+  const rounded =
+    miles !== null && Number.isFinite(miles) && miles >= 0
+      ? Math.min(Math.round(miles / 500) * 500, 12_500)
+      : null;
+  return { dated, max_stops: stops, miles: rounded };
+}
+
+/**
+ * A plan's time follows its request: how far apart the airports are, dated or
+ * not, how many stops. The span carries none of that (no new tag while the
+ * usage monitors alert), so a slow plan says it here, without the airports:
+ * the distance is rounded to 500 miles. One line a minute per shape at most.
+ */
+function logSlowPlan(
+  ms: number,
+  from: string,
+  to: string,
+  dated: boolean,
+  maxStops: number,
+  plan: ReturnType<typeof planRoute>
+): void {
+  if (ms < SLOW_PLAN_MS) return;
+  const shape = slowPlanShape(dated, maxStops, airportDistanceMiles(from, to));
+  const suppressed = slowPlanLog(JSON.stringify(shape), Date.now());
+  if (suppressed === null) return;
+  logInfo("slow plan", {
+    ...shape,
+    ms: Math.round(ms),
+    itineraries: plan.itineraries.length,
+    suppressed,
+  });
+}
+
 const apiPlanRoute: Handler = ({ url, reader, tenant }) => {
   const cfg = tenantConfig(tenant);
   // Hub: fail closed like the disabled route-planner page (routePlannerPage is
@@ -1805,7 +1852,9 @@ const apiPlanRoute: Handler = ({ url, reader, tenant }) => {
   const targetDateUnix =
     dateParam && routeBoardDateOk(dateParam) ? flightDateWindow(dateParam)?.mid : undefined;
   const day = targetDateUnix !== undefined ? dateParam : null;
+  const planStarted = performance.now();
   const plan = planRoute(reader, from, to, { maxItineraries: 12, maxStops, targetDateUnix });
+  logSlowPlan(performance.now() - planStarted, from, to, day !== null, maxStops, plan);
   const itineraries = plan.itineraries.map((it) => ({
     ...it,
     legs: it.legs.map((leg, i) => {
@@ -7197,6 +7246,9 @@ export interface App {
    * and records the ones that changed: what the sitemap dates flights by.
    * `sides` names the side each turned flight's next plane is now on. */
   recordFlightAnswers(): Promise<FlightAnswerPass[]>;
+  /** Rebuilds the planner's in-memory tables before they expire under a
+   * request (warmPlanner), for each airline planned from flight history. */
+  warmPlanner(): Promise<Array<{ airline: string; rebuilt: string[]; priced: number }>>;
 }
 
 function finalizeResponse(res: Response, varyHost: boolean): Response {
@@ -7735,7 +7787,24 @@ export function createApp(
     return out;
   };
 
-  return { routes, routeTags, dispatch, noticeAnswer, recordFlightAnswers: recordAnswers };
+  // Only an airline planned from its flight history has anything to warm.
+  const warmPlanners = async () => {
+    const out: Array<{ airline: string; rebuilt: string[]; priced: number }> = [];
+    for (const { airline: cfg } of liveAirlineSites()) {
+      if (!cfg.flightHistoryModel) continue;
+      out.push({ airline: cfg.code, ...(await warmPlanner(getReader(cfg.code), () => sleep(0))) });
+    }
+    return out;
+  };
+
+  return {
+    routes,
+    routeTags,
+    dispatch,
+    noticeAnswer,
+    recordFlightAnswers: recordAnswers,
+    warmPlanner: warmPlanners,
+  };
 }
 
 /** Flight pages keyed between yields to the event loop: about 7 ms each on
