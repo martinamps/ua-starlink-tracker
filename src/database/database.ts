@@ -91,7 +91,12 @@ import type { JobStampStore } from "../utils/job-runner";
 import { debug, info, error as logError, warn } from "../utils/logger";
 import { isAirportCode } from "../utils/outside-text";
 import { ensureAdsbFlightDrawsTable } from "./adsb-flight-draws";
-import { ASSIGNMENT_LOG_DDL, logFlightAssignments, pruneAssignmentLog } from "./assignment-log";
+import {
+  ASSIGNMENT_LOG_DDL,
+  departureLocalDate,
+  logFlightAssignments,
+  pruneAssignmentLog,
+} from "./assignment-log";
 import {
   BASELINE_RECHECK_DAYS,
   type CadenceGroup,
@@ -107,6 +112,7 @@ import {
 import { type FirstReadRule, type FirstReadTakeBackReason, firstReadDecision } from "./first-read";
 import { fleetRejectReason, recordFleetRejection } from "./fleet-admission";
 import { FLIGHT_ANSWERS_DDL, flightAnswerChanges } from "./flight-answers";
+import { FLIGHT_NOTICE_DDL, noteAssignmentWrites } from "./flight-notice";
 import {
   type OperatorOverride,
   alaskaOperatorFromRegistrant,
@@ -871,6 +877,8 @@ export function setupTables(db: Database) {
   runOnce(db, "backfill_alaska_regional_operators", () => backfillAlaskaRegionalOperators(db));
   db.exec(ASSIGNMENT_LOG_DDL);
   db.exec(FLIGHT_ANSWERS_DDL);
+  // Browser notices for a watched flight and date (flight-notice.ts).
+  db.exec(FLIGHT_NOTICE_DDL);
   // When a lookup last returned the row's departure without its tail
   // (withdrawUnreturnedSightings); cleared when the tail is seen there again.
   addColumn(db, "flight_assignment_log", "withdrawn_at", "INTEGER");
@@ -2123,6 +2131,24 @@ export function updateFlights(db: Database, tailNumber: string, given: FlightWri
   const cfg = AIRLINES[airline];
   db.transaction(() => {
     archivePastDepartures(db, now, tailNumber);
+    // A flight taken off this plane changes its dated page as much as one
+    // put on, and only the second reaches the aircraft log's writer.
+    const dropped = db
+      .query(
+        "SELECT flight_number, departure_airport, departure_time FROM upcoming_flights WHERE tail_number = ?"
+      )
+      .all(tailNumber) as Array<{
+      flight_number: string;
+      departure_airport: string;
+      departure_time: number;
+    }>;
+    noteAssignmentWrites(
+      db,
+      dropped.map((f) => ({
+        flight_number: f.flight_number,
+        dep_date: departureLocalDate(f.departure_airport, f.departure_time),
+      }))
+    );
     db.query("DELETE FROM upcoming_flights WHERE tail_number = ?").run(tailNumber);
 
     if (valid.length > 0) {
