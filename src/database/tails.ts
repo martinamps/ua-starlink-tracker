@@ -37,7 +37,7 @@ import {
   isBulkRow,
 } from "./database";
 import { getSheetModNote, getSheetModNotes } from "./sheet-mod-notes";
-import { isEquipped, tailEvidence } from "./sql/equipped";
+import { equippedTier, isEquipped, tailEvidence } from "./sql/equipped";
 import { isCleanAirportPair } from "./sql/fragments";
 import { DAY_SEC, TRAILING_WINDOW_DAYS, TRAILING_WINDOW_SEC, unixNow } from "./sql/windows";
 
@@ -83,14 +83,15 @@ interface TailClassInput {
   inMod?: boolean;
 }
 
-/** The page's answer tier, over the one evidence ranking. "verified" follows
- * the /fleet grid: either table observing Starlink on an equipped tail. */
+/** The page's answer tier, over the one evidence ranking. An equipped tail's
+ * tier is equippedTier, as on the /fleet grid and in the feeds. */
 export function classifyTail(i: TailClassInput): TailAnswerKind {
   const evidence = tailEvidence({ listed: i.listing, fleet: i.fleet, inMod: i.inMod });
   if (isEquipped(evidence)) {
-    return evidence === "verified" || normalizeWifiProvider(i.fleet?.verified_wifi) === "starlink"
-      ? "verified"
-      : "listed";
+    return equippedTier({
+      listedVerified: evidence === "verified",
+      fleetWifi: i.fleet?.verified_wifi,
+    });
   }
   if (i.reported) return "reported";
   if (evidence === "fleet_confirmed") return "observed";
@@ -210,9 +211,35 @@ function massImportDays(db: Database, airline: string): Set<string> {
   return new Set(excludeMassWriteDays(getDailyInstalls(db, airline)).excluded.map((d) => d.day));
 }
 
+/** A check a tail's page counts: clean, and confirmed to be this plane. */
+const TAIL_CHECK_WHERE = `tail_confirmed = 1 AND ${CLEAN_OBSERVATION_WHERE}`;
+
+/**
+ * Each tail's newest check (unix sec), by the rule its page's "Latest check"
+ * row uses, so a feed that names a tail can carry the same time. A tail with
+ * no such check is absent.
+ */
+export function getLastCheckTimes(
+  db: Database,
+  airline: string,
+  tails: readonly string[]
+): Map<string, number> {
+  const wanted = [...new Set(tails)];
+  if (wanted.length === 0) return new Map();
+  const rows = db
+    .query(
+      `SELECT tail_number, MAX(checked_at) AS at FROM starlink_verification_log
+       WHERE airline = ? AND tail_number IN (${wanted.map(() => "?").join(", ")})
+         AND ${TAIL_CHECK_WHERE}
+       GROUP BY tail_number`
+    )
+    .all(airline, ...wanted) as Array<{ tail_number: string; at: number }>;
+  return new Map(rows.map((r) => [r.tail_number, r.at]));
+}
+
 /** The verifier's own readings of the tail: clean, and confirmed to be this plane. */
 function tailChecks(db: Database, airline: string, tail: string): TailChecks {
-  const where = `tail_number = ? AND airline = ? AND tail_confirmed = 1 AND ${CLEAN_OBSERVATION_WHERE}`;
+  const where = `tail_number = ? AND airline = ? AND ${TAIL_CHECK_WHERE}`;
   const agg = db
     .query(
       `SELECT COUNT(*) AS total, COALESCE(SUM(has_starlink), 0) AS starlink, MIN(checked_at) AS since

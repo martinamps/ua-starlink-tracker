@@ -1866,11 +1866,49 @@ const apiRouteFlights: Handler = ({ url, reader, tenant }) => {
   return json(body, { cache: CACHE.fiveMinutes });
 };
 
-const apiMismatches: Handler = ({ reader }) => {
+/**
+ * What the feed's older keys count, said in the feed itself: they are named
+ * for the listing row's stored verdict, and a reader took them for the count.
+ */
+const MISMATCH_NOTES = {
+  summary:
+    "total_planes, verified_count, unverified_count and the verified_* keys count listing rows by the verdict stored on the row, whether or not the aircraft is in our count. counted_planes, counted_verified and counted_unverified are the aircraft in our count, as /fleet and /api/data's fleetStats give them: verified while a settled reading of ours names Starlink on the aircraft, on its listing or on our fleet list; one Starlink read alone does not settle it, so an aircraft counted on its first read is unverified. listed_not_counted_count is the length of listed_not_counted.",
+  verified_at:
+    "When the verdict on the row was last written, which can be later than the check it rests on. last_checked_at is our newest clean check of the aircraft, the time its /fleet/{tail} page gives as the latest check; null when we hold none.",
+};
+
+const apiMismatches: Handler = ({ reader, tenant }) => {
   const summary = reader.getVerificationSummary();
   const mismatches = reader.getWifiMismatches();
+  const listedNotCounted = reader.getListedNotCounted();
+  // Only where our own check reads Wi-Fi is there a verified tier to count
+  // and a check to date (United). Every other host's feed is unchanged.
+  const cfg = tenantConfig(tenant);
+  const fleetStats = cfg && verifierReadsWifi(cfg) ? reader.getFleetStats() : null;
+  const lastChecks = fleetStats
+    ? reader.getLastCheckTimes([...mismatches, ...listedNotCounted].map((r) => r.TailNumber))
+    : null;
+  const lastChecked = (tail: string) => {
+    if (!lastChecks) return {};
+    const at = lastChecks.get(tail);
+    return { last_checked_at: at ? new Date(at * 1000).toISOString() : null };
+  };
+  const counted = fleetStats
+    ? {
+        planes: fleetStats.express.starlink + fleetStats.mainline.starlink,
+        unverified: fleetStats.express.unverified + fleetStats.mainline.unverified,
+      }
+    : null;
   const response = {
-    summary,
+    summary: counted
+      ? {
+          ...summary,
+          counted_planes: counted.planes,
+          counted_verified: counted.planes - counted.unverified,
+          counted_unverified: counted.unverified,
+          listed_not_counted_count: listedNotCounted.length,
+        }
+      : summary,
     mismatches: mismatches.map((m) => ({
       tail_number: m.TailNumber,
       aircraft: m.Aircraft,
@@ -1878,6 +1916,7 @@ const apiMismatches: Handler = ({ reader }) => {
       spreadsheet_says: m.spreadsheet_wifi === "StrLnk" ? "Starlink" : m.spreadsheet_wifi,
       verified_as: m.verified_wifi,
       verified_at: new Date(m.verified_at * 1000).toISOString(),
+      ...lastChecked(m.TailNumber),
       date_found: m.DateFound,
     })),
     // Every sheet-listed tail no count includes. A row above is among them
@@ -1885,7 +1924,7 @@ const apiMismatches: Handler = ({ reader }) => {
     // counted tail, is a mismatch and not here.
     // Its own key, so `mismatches` keeps a provider and a date on every row:
     // a tail awaiting our check has neither.
-    listed_not_counted: reader.getListedNotCounted().map((r) => ({
+    listed_not_counted: listedNotCounted.map((r) => ({
       tail_number: r.TailNumber,
       aircraft: r.Aircraft,
       operated_by: r.OperatedBy,
@@ -1893,9 +1932,11 @@ const apiMismatches: Handler = ({ reader }) => {
       reason: r.reason,
       verified_as: r.observed_wifi,
       verified_at: r.observed_at ? new Date(r.observed_at * 1000).toISOString() : null,
+      ...lastChecked(r.TailNumber),
       checks_since_listed: r.checks_since_listed,
       date_found: r.DateFound,
     })),
+    ...(counted && { notes: MISMATCH_NOTES }),
   };
   return json(response, { pretty: true });
 };

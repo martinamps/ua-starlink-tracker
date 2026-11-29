@@ -33,6 +33,7 @@ import {
   programTypeOf,
   programmeExclusionLabel,
   programmeExclusionReason,
+  verifierReadsWifi,
   verifierSourceTag,
 } from "../airlines/registry";
 import { instrumentDatabase } from "../observability/db-timing";
@@ -124,9 +125,11 @@ import { type TailModNote, getSheetModNotes, replaceSheetModNotes } from "./shee
 import { readSourceState } from "./source-health";
 import {
   equippedSql,
+  equippedTier,
   fleetStatusFromWifi,
   isStarlinkProvider,
   modHoldSql,
+  observedStarlinkSql,
   rowEvidence,
   settledNegativeJoin,
 } from "./sql/equipped";
@@ -2000,10 +2003,24 @@ export function getFleetStats(db: Database, airline: string): FleetStats {
   const mainlineTotal = getMetaValue(db, "mainlineTotal", 0, airline);
 
   // `starlink` is the per-fleet slice of getStarlinkPlanes() so the hero rings
-  // satisfy express + mainline = headline. The united_fleet JOIN only annotates
-  // how many of those rows still lack a 'confirmed' consensus (unverified).
+  // satisfy express + mainline = headline. `unverified` is how many of those
+  // rows are in the "listed" tier. Where our own check reads Wi-Fi that is the
+  // one tier rule (equippedTier), so the figure is /fleet's "listed, not yet
+  // verified". It once read the roster's status here too, and gave 6 where
+  // /fleet gave 7 (Nov 2026). An airline settled by aircraft type has no such
+  // tier (verifierReadsWifi), and keeps the roster's status.
+  const cfg = AIRLINES[airline];
+  const tiered = !!cfg && verifierReadsWifi(cfg);
+  const observed = observedStarlinkSql("sp.TailNumber", "sp.airline");
   const q = withAirline(
-    `SELECT
+    tiered
+      ? `SELECT
+       sp.fleet,
+       SUM(CASE WHEN ${observed} THEN 1 ELSE 0 END) as confirmed,
+       SUM(CASE WHEN ${observed} THEN 0 ELSE 1 END) as unverified
+     FROM starlink_planes sp
+     WHERE ${equippedSql("sp")}`
+      : `SELECT
        sp.fleet,
        SUM(CASE WHEN uf.starlink_status = 'confirmed' THEN 1 ELSE 0 END) as confirmed,
        SUM(CASE WHEN uf.starlink_status IS NOT 'confirmed' THEN 1 ELSE 0 END) as unverified
@@ -7823,7 +7840,8 @@ function computeFleetPageData(
       ? // Every equipped tail lands in a Starlink bucket, so the squares always
         // add up to the count the header, the type bars and MCP report. Without
         // an observation of its own it is "reported, not confirmed".
-        (rawProvider === "starlink" || r.listedVerified) && !byTypeAmongOthers
+        equippedTier({ listedVerified: r.listedVerified, fleetWifi: r.verified_wifi }) ===
+          "verified" && !byTypeAmongOthers
         ? "starlink"
         : "starlink_listed"
       : rawProvider === "other" || rawProvider === "starlink"
