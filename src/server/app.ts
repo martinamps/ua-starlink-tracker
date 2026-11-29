@@ -208,6 +208,8 @@ import {
   starlinkFlip,
 } from "../components/check-flight/answer-key";
 import { firmDescription } from "../components/check-flight/firm-lead";
+import { flownHeadline, flownPlaneLine } from "../components/check-flight/flown-answer";
+import type { FlownAnswer } from "../components/check-flight/types";
 import ChromePage, {
   CHROME_OG_IMAGE_ALT,
   CHROME_OG_IMAGE_URL,
@@ -383,6 +385,7 @@ import {
 } from "./context";
 import { type CrawlerDns, createCrawlerVerifier } from "./crawler-verify";
 import { FLEET_QUERY_MAX, resolveFleetQuery } from "./fleet-search";
+import { flownAnswerFor } from "./flown-answer";
 import {
   PROBE_SNIPPET,
   StarlinkIpDetector,
@@ -2704,6 +2707,11 @@ The homepage element with HTML id \`starlink-stat\` gives the count: how many ${
     exampleTail
       ? `**"Does plane ${exampleTail} have Starlink?"** → https://${host}/fleet/${exampleTail} answers for that one aircraft: whether it has Starlink, when it joined the list, what our last check of it read, and its coming flights. Every ${name} aircraft has one, at the same address with its own tail number.`
       : null,
+    // A past flight, for "it wasn't working": the aircraft is all we can
+    // speak to, and the line says so before an assistant fills the gap.
+    features.flownAnswer && features.checkFlightPage
+      ? `**"Starlink wasn't working on my flight"** → https://${host}/check-flight/${sampleFlight ?? `${iata}123`}/YYYY-MM-DD, with the date flown, names the aircraft we last saw assigned to that flight, whether it was a Starlink plane that day, and any change of aircraft, from our stored records (they reach back days to months, and the page says when it has none). It cannot say whether the service was down on board: say that, and don't guess a cause.`
+      : null,
     `**"How is the rollout going?"** → https://${host}/ has the live count and a chart over time.${features.fleetPage ? ` https://${host}/fleet shows every aircraft and its WiFi provider.` : ""}`,
     // The access sentence comes from the same per-airline copy /is-starlink-free
     // renders, so agents and readers can't be told different fine print (this
@@ -4507,6 +4515,7 @@ const checkFlightPage: Handler = async (ctx) => {
     );
     const dated = date ? await datedAnswer(cfg, reader, fn, date, legParse) : undefined;
     if (!reader.flightNumberHasData(variants)) {
+      const flown = flownAnswer(ctx, cfg, reader, dated);
       countShareShown(ctx, dated);
       // The card can still answer the date from stored data; its lines go with it.
       const ownDate = datedPageLines(ctx.site, undefined, dated);
@@ -4523,9 +4532,9 @@ const checkFlightPage: Handler = async (ctx) => {
               ogTitle: ownDate.title,
               ogDescription: ownDate.description,
             }
-          : unknown,
+          : { ...unknown, ...flownPageLines(flown) },
         // noindex but follow: hand the crawler somewhere real to go.
-        { popular: reader.getPopularFlights(), noindex: true, dated, unknownFlight: fn }
+        { popular: reader.getPopularFlights(), noindex: true, dated, flown, unknownFlight: fn }
       );
     }
     const facts = buildFlightFacts(
@@ -4540,11 +4549,15 @@ const checkFlightPage: Handler = async (ctx) => {
       }
     );
     countShareShown(ctx, dated, facts);
+    const flown = flownAnswer(ctx, cfg, reader, dated, facts);
     return renderSubPage(
       ctx,
       CheckFlightPage,
       `/check-flight/${fn}`,
-      flightPageMeta(ctx, reader, fn, cfg, facts, dated, legParse.leg),
+      {
+        ...flightPageMeta(ctx, reader, fn, cfg, facts, dated, legParse.leg),
+        ...flownPageLines(flown),
+      },
       {
         flight: {
           ...facts,
@@ -4556,6 +4569,7 @@ const checkFlightPage: Handler = async (ctx) => {
             : null,
         },
         dated,
+        flown,
       }
     );
   }
@@ -4572,6 +4586,66 @@ const checkFlightPage: Handler = async (ctx) => {
     popular: ctx.reader.getPopularFlights(),
   });
 };
+
+/**
+ * A dated page whose date is over at the flight's own airport, on a host that
+ * answers past flights: the aircraft our stored rows last saw on it. Read
+ * from the database alone. Undefined everywhere else, so every other host's
+ * page is the one it was.
+ */
+function flownAnswer(
+  ctx: RequestContext,
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  dated: DatedAnswer | undefined,
+  facts?: FlightFacts
+): FlownAnswer | undefined {
+  if (!ctx.site.features.flownAnswer || !dated || dated.body.error) return undefined;
+  if (!datePassed(answerContext(ctx.site, dated, facts))) return undefined;
+  try {
+    return flownAnswerFor(
+      ctx,
+      reader,
+      dated.flightNumber,
+      dated.date,
+      buildAirlineFlightNumberVariants(cfg, dated.flightNumber),
+      buildFlightLookupVariants(cfg, dated.flightNumber),
+      dated.leg
+    );
+  } catch (err) {
+    logError(`Flown answer failed for ${dated.flightNumber} ${dated.date}`, err);
+    return undefined;
+  }
+}
+
+/** A past date's own title and description: what a person or an assistant
+ * who opened this date reads. The page still canonicalizes to the undated one. */
+function flownPageLines(
+  flown: FlownAnswer | undefined
+): Pick<PageMeta, "siteTitle" | "siteDescription" | "ogTitle" | "ogDescription"> | undefined {
+  if (!flown) return undefined;
+  const nowSec = unixNow();
+  const title = `Did ${flown.flightNumber} on ${monthDay(flown.date, nowSec)} Have Starlink Wi-Fi?`;
+  const plane = flownPlaneLine(flown);
+  // The template inserts meta values as they are, and an aircraft type is
+  // text from an outside feed (datedPageLines's rule): cut first, then escape.
+  const description = clampMetaDescription(
+    `${flownHeadline(flown, nowSec)}.${plane ? ` ${plane}` : ""} ${FLOWN_SCOPE_NOTE}`
+  ).replace(
+    /[&"<>]/g,
+    (c) => ({ "&": "&amp;", '"': "&quot;", "<": "&lt;", ">": "&gt;" })[c] as string
+  );
+  return {
+    siteTitle: title,
+    siteDescription: description,
+    ogTitle: title,
+    ogDescription: description,
+  };
+}
+
+/** Said wherever a past flight is answered: the limit of what the rows show. */
+const FLOWN_SCOPE_NOTE =
+  "From our stored aircraft records; we can't say whether the service was working on board.";
 
 /**
  * GET /static/recent/{FN}/{YYYY-MM-DD}[?origin=&destination=]: what the
@@ -5776,6 +5850,9 @@ const isStarlinkFreePage: Handler = (ctx) => {
     {
       starlinkCount: ctx.reader.getStarlinkPlanes().length,
       totalCount: ctx.reader.getTotalCount(),
+      ...(ctx.site.features.flownAnswer
+        ? { flownSince: ctx.reader.getOldestAssignmentDate() }
+        : {}),
     }
   );
 };

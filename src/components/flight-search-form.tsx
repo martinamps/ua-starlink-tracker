@@ -52,6 +52,7 @@ export function FlightSearchForm({
   flightNumber,
   date,
   prefillDate = false,
+  requireDate = false,
   placeholder,
   submitLabel = "Check",
   hideLabels = false,
@@ -69,6 +70,9 @@ export function FlightSearchForm({
   date?: string;
   /** Default the date to the viewer's local today (the checker needs one). */
   prefillDate?: boolean;
+  /** The answer needs a date (a flight already taken): the browser asks for
+   * one before it sends the form. */
+  requireDate?: boolean;
   placeholder?: string;
   submitLabel?: string;
   /** Screen-reader-only labels, for compact placements with their own heading. */
@@ -148,7 +152,7 @@ export function FlightSearchForm({
               id={`${id}-date`}
               name="date"
               defaultValue={date}
-              required={mode === "check-any"}
+              required={mode === "check-any" || requireDate}
               className={FIELD_CLASS}
             />
           </div>

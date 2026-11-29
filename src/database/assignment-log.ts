@@ -69,6 +69,7 @@ export const ASSIGNMENT_LOG_DDL = `
     arrival_time INTEGER,
     first_seen INTEGER NOT NULL,
     last_seen INTEGER NOT NULL,
+    withdrawn_at INTEGER,
     PRIMARY KEY (airline, flight_number, dep_date, departure_airport, tail_number)
   );
   CREATE INDEX IF NOT EXISTS idx_fa_dep_date ON flown_assignments(dep_date);
@@ -112,6 +113,9 @@ export interface AssignmentLogRow {
   arrival_time: number | null;
   first_seen: number;
   last_seen: number;
+  /** When a lookup last returned the departure without this tail; absent on
+   * a database that predates the column. */
+  withdrawn_at?: number | null;
 }
 
 function utcDate(unixSec: number): string {
@@ -437,9 +441,12 @@ export function hasUnreadAircraft(
 export function pruneAssignmentLog(db: Database, now: number): void {
   const cutoff = utcDate(now - ASSIGNMENT_LOG_RETENTION_DAYS * DAY_SEC);
   db.transaction(() => {
+    // The withdrawal goes with the row: a past flight's answer must still
+    // know that a later lookup no longer showed this aircraft on it.
     db.query(
-      `INSERT OR REPLACE INTO flown_assignments (${LOG_COLUMNS})
-       SELECT ${LOG_COLUMNS} FROM flight_assignment_log WHERE dep_date < ? AND dep_date >= ?`
+      `INSERT OR REPLACE INTO flown_assignments (${LOG_COLUMNS}, withdrawn_at)
+       SELECT ${LOG_COLUMNS}, withdrawn_at FROM flight_assignment_log
+       WHERE dep_date < ? AND dep_date >= ?`
     ).run(cutoff, utcDate(now - FLOWN_RETENTION_DAYS * DAY_SEC));
     db.query("DELETE FROM flight_assignment_log WHERE dep_date < ?").run(cutoff);
     db.query("DELETE FROM unread_aircraft_log WHERE dep_date < ?").run(cutoff);
@@ -673,6 +680,26 @@ export function getFlownAssignmentHistory(
       )
       .all(...a.params, ...variants, depDate) as AssignmentLogRow[]
   ).filter(printable);
+}
+
+/**
+ * The earliest local date either table still holds a row for: how far back a
+ * past flight can be looked up at all. Null on an empty store. Ordered and
+ * cut at one row so each table answers from its dep_date index: MIN() under
+ * an airline filter would read a year of rows on every past-date page.
+ */
+export function getOldestAssignmentDate(db: Database, airlines: readonly string[]): string | null {
+  const a = airlineIn(airlines);
+  const oldest = (table: string) =>
+    (
+      db
+        .query(`SELECT dep_date AS d FROM ${table} WHERE ${a.sql} ORDER BY dep_date ASC LIMIT 1`)
+        .get(...a.params) as { d: string } | null
+    )?.d ?? null;
+  const dates = [oldest("flight_assignment_log"), oldest("flown_assignments")].filter(
+    (d): d is string => !!d
+  );
+  return dates.length > 0 ? dates.sort()[0] : null;
 }
 
 export interface HeldLegDay {

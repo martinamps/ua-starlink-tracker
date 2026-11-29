@@ -1,0 +1,208 @@
+/**
+ * A dated flight page whose date has passed: what our stored rows say about
+ * the aircraft, for a traveller asking afterwards ("Starlink wasn't working
+ * on my flight"). From the assignment log and the flown record alone, on the
+ * calendar feed's rules (flownConfirmed), so the page and a subscribed
+ * calendar never tell one flight two ways.
+ *
+ * Each row's Starlink flag is the one stored beside it when it was logged
+ * (tailStarlinkFlag, the equipped ranking's JS twin), never today's fleet
+ * tables: an install made since must not rewrite the flight.
+ */
+
+import type {
+  FlownAnswer,
+  FlownDeparture,
+  PlaneSwap,
+  SwapStarlinkChange,
+} from "../components/check-flight/types";
+import { tailHref } from "../components/tail-link";
+import type { AssignmentLogRow } from "../database/assignment-log";
+import { toIata } from "../utils/airport-code";
+import { airportTimezone } from "../utils/airport-tz";
+import { flownConfirmed } from "../utils/ics";
+import type { RequestContext, ScopedReader } from "./context";
+
+/**
+ * Two departure times this far apart from one airport on one local date are
+ * told as two departures, not as one delayed flight with a new aircraft. The
+ * page says it cannot tell which, so the cut only decides how rows are shown.
+ */
+const SEPARATE_DEPARTURE_SEC = 12 * 3600;
+
+const flag = (starlink: number | null): boolean | null =>
+  starlink === null ? null : starlink === 1;
+
+function changeOf(from: boolean | null, to: boolean | null): SwapStarlinkChange {
+  if (from === null || to === null) return "unknown";
+  if (from === to) return "same";
+  return to ? "gained" : "lost";
+}
+
+/** One airport's rows for the date, cut where the departure times part. */
+function departuresOf(rows: AssignmentLogRow[]): AssignmentLogRow[][] {
+  const timed = rows
+    .filter((r) => r.departure_time !== null)
+    .sort((a, b) => (a.departure_time ?? 0) - (b.departure_time ?? 0));
+  const groups: AssignmentLogRow[][] = [];
+  for (const r of timed) {
+    const last = groups[groups.length - 1];
+    const prev = last?.[last.length - 1];
+    if (
+      last &&
+      prev &&
+      (r.departure_time ?? 0) - (prev.departure_time ?? 0) <= SEPARATE_DEPARTURE_SEC
+    ) {
+      last.push(r);
+    } else {
+      groups.push([r]);
+    }
+  }
+  // A row with no time can't be placed; it rides with the first departure.
+  const untimed = rows.filter((r) => r.departure_time === null);
+  if (untimed.length > 0) {
+    if (groups.length === 0) groups.push(untimed);
+    else groups[0].push(...untimed);
+  }
+  return groups;
+}
+
+/** The aircraft last seen assigned, as the feed's flownRecord picks it. */
+function lastSeen(rows: AssignmentLogRow[]): AssignmentLogRow {
+  return rows.reduce((best, r) =>
+    r.last_seen > best.last_seen ||
+    (r.last_seen === best.last_seen && r.first_seen > best.first_seen)
+      ? r
+      : best
+  );
+}
+
+function swapOf(
+  rows: AssignmentLogRow[],
+  record: AssignmentLogRow,
+  zone: string | null,
+  leg: PlaneSwap["leg"]
+): PlaneSwap | null {
+  const ordered = [...rows].sort(
+    (a, b) => a.first_seen - b.first_seen || a.tail_number.localeCompare(b.tail_number)
+  );
+  const first = ordered[0];
+  if (!first || first.tail_number === record.tail_number) return null;
+  const between = [
+    ...new Set(
+      ordered
+        .filter(
+          (r) =>
+            r.tail_number !== first.tail_number &&
+            r.tail_number !== record.tail_number &&
+            r.first_seen <= record.first_seen
+        )
+        .map((r) => r.tail_number)
+    ),
+  ];
+  const from = flag(first.starlink);
+  const to = flag(record.starlink);
+  return {
+    from: first.tail_number,
+    between,
+    to: record.tail_number,
+    seenAt: record.first_seen,
+    zone,
+    toStarlink: to === true,
+    fromStarlink: from,
+    change: changeOf(from, to),
+    leg,
+  };
+}
+
+/** The date's departures from stored rows, earliest first. Exported for tests. */
+export function flownDepartures(
+  history: readonly AssignmentLogRow[],
+  describe: (tail: string) => { aircraft: string | null; href: string | null }
+): { departures: FlownDeparture[]; repeated: string[] } {
+  const byAirport = new Map<string, AssignmentLogRow[]>();
+  for (const r of history) {
+    const dep = toIata(r.departure_airport);
+    byAirport.set(dep, [...(byAirport.get(dep) ?? []), r]);
+  }
+  const groups = [...byAirport].flatMap(([dep, rows]) => {
+    const cut = departuresOf(rows);
+    return cut.map((g) => ({ dep, rows: g, repeated: cut.length > 1 }));
+  });
+  const several = groups.length > 1;
+  const departures = groups
+    .map(({ dep, rows }): FlownDeparture => {
+      const record = lastSeen(rows);
+      const arr = record.arrival_airport ? toIata(record.arrival_airport) : null;
+      const zone = airportTimezone(dep) ?? null;
+      const withdrawn = !!record.withdrawn_at;
+      return {
+        origin: dep,
+        destination: arr,
+        departure: record.departure_time,
+        zone,
+        tail: record.tail_number,
+        ...describe(record.tail_number),
+        starlink: flag(record.starlink),
+        lastSeen: record.last_seen,
+        confirmed: flownConfirmed(record) && !withdrawn,
+        withdrawn,
+        swap: swapOf(rows, record, zone, several ? { dep, arr } : null),
+      };
+    })
+    .sort(
+      (a, b) =>
+        (a.departure ?? Number.POSITIVE_INFINITY) - (b.departure ?? Number.POSITIVE_INFINITY)
+    );
+  return {
+    departures,
+    repeated: [...new Set(groups.filter((g) => g.repeated).map((g) => g.dep))],
+  };
+}
+
+/**
+ * The past-date answer for one flight number and local date. `variants` are
+ * the number's stored spellings (a regional flight is logged under its
+ * marketing and its operating number), `lookupVariants` the wider set the
+ * known-number gate reads.
+ */
+export function flownAnswerFor(
+  ctx: Pick<RequestContext, "site">,
+  reader: ScopedReader,
+  flightNumber: string,
+  date: string,
+  variants: readonly string[],
+  lookupVariants: readonly string[],
+  /** The leg the page was asked about; rows off it are left out when any are on it. */
+  leg?: { origin?: string; destination?: string }
+): FlownAnswer {
+  const all = reader.getFlownAssignmentHistory(variants, date);
+  const onLeg = all.filter(
+    (r) =>
+      (!leg?.origin || toIata(r.departure_airport) === leg.origin) &&
+      (!leg?.destination ||
+        (r.arrival_airport !== null && toIata(r.arrival_airport) === leg.destination))
+  );
+  const history = onLeg.length > 0 ? onLeg : all;
+  const recordsSince = reader.getOldestAssignmentDate();
+  const base = { flightNumber, date, recordsSince, departures: [], repeated: [] };
+  if (history.length === 0) {
+    if (!recordsSince || date < recordsSince) return { ...base, state: "before_records" };
+    return {
+      ...base,
+      state: reader.isKnownFlightNumber(lookupVariants) ? "none" : "unknown_number",
+    };
+  }
+  const tails = reader.assignedTails;
+  return {
+    ...base,
+    state: "record",
+    ...flownDepartures(history, (tail) => ({
+      aircraft:
+        tails.getFleetEntryByTail(tail)?.aircraft_type ??
+        tails.getStarlinkPlaneByTail(tail)?.Aircraft ??
+        null,
+      href: reader.resolveTail(tail) === tail ? tailHref(ctx.site, tail) : null,
+    })),
+  };
+}

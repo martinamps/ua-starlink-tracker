@@ -3,6 +3,7 @@ import { formatFactDate } from "../airlines/rollout-facts";
 import { FlightSearchForm } from "./flight-search-form";
 import type { Link } from "./layout";
 import { PageHeader, PageShell, Section, StatInline } from "./layout";
+import { longDate } from "./ui/format";
 
 /** The airline-specific access story. Kept per-airline (like methodology's
  * SOURCES) because "free" has different fine print per carrier — the handler
@@ -44,6 +45,9 @@ interface IsStarlinkFreePageProps {
   site: SiteConfig;
   starlinkCount: number;
   totalCount: number;
+  /** Earliest date a past flight's aircraft can be looked up from our stored
+   * rows; absent where the host doesn't answer past flights or holds none. */
+  flownSince?: string | null;
   pageLinks?: Link[];
   currentPath?: string;
 }
@@ -52,6 +56,7 @@ export default function IsStarlinkFreePage({
   site,
   starlinkCount,
   totalCount,
+  flownSince,
   pageLinks,
   currentPath,
 }: IsStarlinkFreePageProps) {
@@ -123,6 +128,31 @@ export default function IsStarlinkFreePage({
           )}
         </div>
       </Section>
+
+      {/* The one thing we can add to "it didn't work": which plane it was.
+          No troubleshooting of ours; the steps above are the page's own. */}
+      {site.features.flownAnswer && site.features.checkFlightPage && flownSince && (
+        <Section title="Starlink wasn't working on your flight?" id="not-working">
+          <div className="space-y-3 text-sm leading-relaxed text-secondary">
+            <p>
+              Look up the flight you took. We show the aircraft we last saw assigned to it, whether
+              that aircraft was a Starlink plane that day, and whether it was changed from the one
+              first assigned. Not every {short} plane has Starlink, and aircraft are swapped,
+              sometimes hours before departure.
+            </p>
+            <FlightSearchForm
+              site={site}
+              id="flown-flight-search"
+              requireDate
+              submitLabel="Look up"
+              withScript={false}
+            />
+            <p className="text-muted">
+              {`Enter the ${short} number on your booking, also for a ${short} Express flight. Our aircraft records go back to ${longDate(flownSince)}. We follow aircraft, not the connection, so we can't tell you whether the service was down on a plane that has it.`}
+            </p>
+          </div>
+        </Section>
+      )}
     </PageShell>
   );
 }

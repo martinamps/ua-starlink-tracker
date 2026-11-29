@@ -18,11 +18,18 @@ import { watchFeedEnabled } from "../utils/ics";
 import { PopularFlightsLinks } from "./atoms";
 import { FlightFactBlocks } from "./check-flight/fact-blocks";
 import { SWAP_CAVEAT, firmAnswer, firmLead } from "./check-flight/firm-lead";
+import { FlownAnswerPanel, NotWorkingNote } from "./check-flight/flown-answer";
 import { PlaneSwapNote } from "./check-flight/plane-swap";
-import type { DatedAnswer, FlightFacts, InvalidFlightQuery } from "./check-flight/types";
+import type {
+  DatedAnswer,
+  FlightFacts,
+  FlownAnswer,
+  InvalidFlightQuery,
+} from "./check-flight/types";
 import { usualSummary } from "./check-flight/usual";
 import { Faq, type FaqEntry, JsonLd, breadcrumbJsonLd, scriptSafeJson } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
+import { freeAccess } from "./is-starlink-free-page";
 import {
   ClientScriptTag,
   LINK,
@@ -33,7 +40,7 @@ import {
   Section,
   SectionTitle,
 } from "./layout";
-import { wholeDates, zonedIsoDate } from "./ui/format";
+import { monthDay, wholeDates, zonedIsoDate } from "./ui/format";
 
 export type {
   AssignedDeparture,
@@ -50,6 +57,9 @@ interface CheckFlightPageProps {
   unknownFlight?: string;
   invalid?: InvalidFlightQuery;
   dated?: DatedAnswer;
+  /** The date has passed and this host answers past flights: what our stored
+   * rows say flew it, shown in place of the answer card. */
+  flown?: FlownAnswer;
   /** Rendered on the generic (non-permalink) page only — permalinks link
    * laterally via siblings instead. */
   popular?: PopularFlight[];
@@ -229,6 +239,7 @@ export default function CheckFlightPage({
   unknownFlight,
   invalid,
   dated,
+  flown,
   popular = [],
   pageLinks,
   currentPath,
@@ -241,6 +252,8 @@ export default function CheckFlightPage({
   const flightExample = fn ?? `${cfg.iata}123`;
   const shortName = cfg.shortName;
 
+  const pageNowSec = Math.floor(Date.now() / 1000);
+  const access = flown ? freeAccess(cfg.code) : null;
   const ctx = dated ? answerContext(site, dated, flight) : null;
   const answer: FlightAnswer | null = dated && ctx ? renderFlightAnswer(dated.body, ctx) : null;
   // A prediction near departure may firm up from the API's live schedule
@@ -287,9 +300,11 @@ export default function CheckFlightPage({
         : invalid.reason === "tail"
           ? `Not ${article(shortName)} ${shortName} aircraft we track`
           : `${invalid.query ? `“${invalid.query}”` : "That"} isn't a flight number`
-    : fn
-      ? `Does ${fn} have Starlink Wi-Fi?`
-      : `Does my ${shortName} flight have Starlink?`;
+    : fn && flown
+      ? `Did ${fn} have Starlink on ${monthDay(flown.date, pageNowSec)}?`
+      : fn
+        ? `Does ${fn} have Starlink Wi-Fi?`
+        : `Does my ${shortName} flight have Starlink?`;
   // An assigned next departure with a settled aircraft opens the page; the
   // odds then describe the other dates instead of standing in for an answer.
   const assigned = !invalid && !answer ? (flight?.nextAssigned ?? null) : null;
@@ -363,7 +378,21 @@ export default function CheckFlightPage({
         )}
       </PageHeader>
 
-      {answer && (
+      {flown && (
+        <Section bare id="flown-answer">
+          <FlownAnswerPanel flown={flown} nowSec={pageNowSec} />
+        </Section>
+      )}
+      {flown && access && (
+        <Section title="If Starlink wasn't working for you" id="not-working">
+          <NotWorkingNote
+            access={access.access}
+            freeHref={site.features.freePage ? "/is-starlink-free" : null}
+          />
+        </Section>
+      )}
+
+      {answer && !flown && (
         <Section bare>
           {/* Above the card: a changed plane is what a traveller who checked before needs first. */}
           {answer.firm && dated?.swap && <PlaneSwapNote swap={dated.swap} />}

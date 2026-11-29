@@ -874,6 +874,8 @@ export function setupTables(db: Database) {
   // When a lookup last returned the row's departure without its tail
   // (withdrawUnreturnedSightings); cleared when the tail is seen there again.
   addColumn(db, "flight_assignment_log", "withdrawn_at", "INTEGER");
+  // Kept when the row moves to the flown record (pruneAssignmentLog).
+  addColumn(db, "flown_assignments", "withdrawn_at", "INTEGER");
   // When a lookup last returned the row's departure with no unread aircraft
   // on it (noteUnreadAircraft).
   addColumn(db, "unread_aircraft_log", "cleared_at", "INTEGER");
