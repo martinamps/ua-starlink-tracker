@@ -4026,9 +4026,8 @@ export function datedPageLines(
   // A no read back from the log names its aircraft and dates the sighting: a
   // preview is kept long after the page that made it.
   const plane = noPlaneLine(dated.body);
-  const seen = dated.seenAt ? ` ${seenNote(dated.seenAt)}` : "";
   const after = answer.firm
-    ? `${plane ? ` ${plane}` : ""}${seen} Aircraft can be swapped before departure.`
+    ? `${plane ? ` ${plane}` : ""} ${SWAP_CAVEAT}`
     : forecast
       ? ` ${forecastNote(dated.body, answerCtx)}`
       : "";
@@ -4046,8 +4045,29 @@ export function datedPageLines(
     title: safe(
       `Does ${dated.flightNumber}${datedLegLabel(facts, dated.leg)} on ${day} Have Starlink Wi-Fi?`
     ),
-    description: safe(clampMetaDescription(`${answer.headline}.${after}`)),
+    description: safe(
+      answer.firm && dated.seenAt
+        ? readBackDescription(seenNote(dated.seenAt), `${answer.headline}.`, plane)
+        : clampMetaDescription(`${answer.headline}.${after}`)
+    ),
   };
+}
+
+const SWAP_CAVEAT = "Aircraft can be swapped before departure.";
+
+/** A read-back answer's description: the sighting's time first and the swap
+ * caveat last, with the cut taken from the answer between them. A headline
+ * that names each plane with its leg runs past the limit by itself, and a cut
+ * from the end left a preview with a no and no time on it. */
+export function readBackDescription(
+  seen: string,
+  headline: string,
+  plane: string | null,
+  max = META_DESCRIPTION_MAX
+): string {
+  const room = max - seen.length - SWAP_CAVEAT.length - 2;
+  const answer = clampMetaDescription(plane ? `${headline} ${plane}` : headline, room);
+  return `${seen} ${answer} ${SWAP_CAVEAT}`;
 }
 
 /** The asked leg as a title names it: the flight's own route row when it flies
