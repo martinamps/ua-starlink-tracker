@@ -80,7 +80,9 @@ export function expandAir(data: AirData): AirLeg[] {
   });
 }
 
-export const airAloft = (l: AirLeg, now: number) => l.departure <= now && now < l.arrival;
+type Timed = Pick<AirLeg, "departure" | "arrival">;
+
+export const airAloft = (l: Timed, now: number) => l.departure <= now && now < l.arrival;
 
 export function airShare(l: AirLeg, now: number): number {
   if (l.arrival <= l.departure) return now >= l.arrival ? 1 : 0;
@@ -94,6 +96,16 @@ export function airShare(l: AirLeg, now: number): number {
  */
 export function airFrame(data: Pick<AirData, "until">, now: number) {
   return now > data.until ? { at: data.until, stale: true } : { at: now, stale: false };
+}
+
+/**
+ * The legs in the air at clock `now`, framed as airFrame frames it: the one
+ * count United's home line, /fleet's first frame and the fleet script's later
+ * ones all show, so at the same second the pages agree.
+ */
+export function airAloftAt<L extends Timed>(legs: L[], until: number, now: number) {
+  const frame = airFrame({ until }, now);
+  return { ...frame, aloft: legs.filter((l) => airAloft(l, frame.at)) };
 }
 
 /** One board row: flight, route, due time, a progress bar, tail, type, left. */

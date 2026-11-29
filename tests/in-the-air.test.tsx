@@ -12,7 +12,12 @@ import {
   airShare,
   expandAir,
 } from "../src/client/air-board";
-import { InTheAir, airData } from "../src/components/fleet/in-the-air";
+import {
+  IN_AIR_SCHEDULE_STALE_SEC,
+  InTheAir,
+  airData,
+  inAirNow,
+} from "../src/components/fleet/in-the-air";
 import { airportPairCurve } from "../src/components/routes-map/network";
 import { PULSE_LEAD_SEC, computePulse } from "../src/database/database";
 import type { FleetPulse } from "../src/types";
@@ -192,9 +197,17 @@ describe("scheduled airborne legs", () => {
 describe("the in-the-air block", () => {
   const site = Object.values(SITES).find((s) => s.scope === "UA");
   if (!site) throw new Error("no UA site");
-  const render = (pulse: FleetPulse) =>
+  // By default the schedule was written as the pulse was computed, and the
+  // request comes at that same second.
+  const render = (pulse: FleetPulse, scheduleAt: number | null = pulse.asOf, now = pulse.asOf) =>
     ReactDOMServer.renderToStaticMarkup(
-      <InTheAir pulse={pulse} site={site} basemapHref="/static/routes-map.test.svg" />
+      <InTheAir
+        pulse={pulse}
+        site={site}
+        basemapHref="/static/routes-map.test.svg"
+        scheduleAt={scheduleAt}
+        now={now}
+      />
     );
   const shipped = (html: string): AirData => {
     const m = html.match(
@@ -255,6 +268,34 @@ describe("the in-the-air block", () => {
     expect(html).not.toContain("None of them");
     expect(html).not.toContain("glow-accent js-air");
     expect(html).not.toContain(AIR_DATA_ID);
+    db.close();
+  });
+
+  test("a schedule gone quiet gives its date, and no count, map, board or data", () => {
+    const db = seeded();
+    const pulse = computePulse(db, "UA", NOW);
+    const html = render(pulse, NOW - IN_AIR_SCHEDULE_STALE_SEC - 600);
+    expect(html).toContain("Flight schedules were last refreshed");
+    expect(html).toContain("no count of Starlink planes in the air right now");
+    expect(html).not.toContain("js-air-count");
+    expect(html).not.toContain("glow-accent js-air");
+    expect(html).not.toContain(AIR_DATA_ID);
+    expect(html).not.toContain("<li ");
+    // Just inside the limit it still counts.
+    expect(render(pulse, NOW - IN_AIR_SCHEDULE_STALE_SEC)).toContain('class="js-air-count">2<');
+    db.close();
+  });
+
+  test("the first frame counts at the request's second, as the script and home do", () => {
+    const db = seeded();
+    const pulse = computePulse(db, "UA", NOW);
+    // A request half an hour after the memo's moment: N103SY has left since.
+    const later = NOW + 30 * 60;
+    const html = render(pulse, NOW, later);
+    const expected = inAirNow(pulse, NOW, later).n;
+    expect(expected).toBe(pulse.now + 1);
+    expect(html).toContain(`class="js-air-count">${expected}<`);
+    expect(shipped(html).asOf).toBe(NOW);
     db.close();
   });
 

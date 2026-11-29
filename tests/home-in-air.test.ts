@@ -4,9 +4,9 @@
  * gone quiet. Other sites' homepages don't carry it.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
-import { IN_AIR_SCHEDULE_STALE_SEC } from "../src/components/home/in-air";
+import { IN_AIR_SCHEDULE_STALE_SEC } from "../src/components/fleet/in-the-air";
 import { createApp } from "../src/server/app";
 import { addFleet, addPlane, bodyOf as fetched, makeSyntheticDb, readableText } from "./helpers";
 
@@ -44,7 +44,7 @@ function quietSource(db: Db, source: string, agoSec: number) {
 }
 
 /** `aloft` equipped tails flying now, one landed, one leaving later, one without Starlink. */
-function world(aloft: number, writtenAgo = 60, quiet?: string) {
+function world(aloft: number, writtenAgo = 60, quiet?: string, extra?: (db: Db) => void) {
   const now = Math.floor(Date.now() / 1000);
   const db = makeSyntheticDb();
   for (let i = 0; i < aloft; i++) {
@@ -59,6 +59,7 @@ function world(aloft: number, writtenAgo = 60, quiet?: string) {
   addFleet(db, "N200XX", "negative", { aircraftType: "ERJ-175", verifiedWifi: "Panasonic" });
   leg(db, "N200XX", "UA5200", now - H, now + H, now - writtenAgo);
   if (quiet) quietSource(db, quiet, 8 * H);
+  extra?.(db);
   return createApp(db);
 }
 
@@ -74,6 +75,8 @@ const words = (html: string | null) =>
     .replace(/\s+/g, " ")
     .trim();
 const fleetCount = (html: string) => html.match(/class="js-air-count">([\d,]+)</)?.[1];
+
+afterEach(() => setSystemTime());
 
 describe("the United homepage's in-the-air line", () => {
   test("states /fleet's own count, by schedule, linked to the map", async () => {
@@ -128,6 +131,34 @@ describe("the United homepage's in-the-air line", () => {
     // Nothing is left where the line would be: the strip closes the header, as on main.
     const header = home.slice(0, home.indexOf("</header>"));
     expect(header).toEndWith("</div></div>");
+  });
+
+  test("home and /fleet count at the request's second, so they agree a minute on", async () => {
+    const t = Math.floor(Date.now() / 1000);
+    setSystemTime(t * 1000);
+    const app = world(3, 60, undefined, (db) => {
+      equipped(db, "N300SY");
+      leg(db, "N300SY", "UA5300", t + 20, t + 2 * H, t - 60);
+    });
+    expect(fleetCount(await bodyOf(app, "/fleet", UA))).toBe("3");
+    // 40 s on, inside the fleet memo's minute: one more plane has left since
+    // the memo was taken, and both pages count it.
+    setSystemTime((t + 40) * 1000);
+    const fleet = await bodyOf(app, "/fleet", UA);
+    const home = await bodyOf(app, "/", UA);
+    expect(fleetCount(fleet)).toBe("4");
+    expect(words(line(home))).toStartWith("4 Starlink planes in the air now, by their schedules.");
+  });
+
+  test("on /fleet a schedule gone quiet gives its date, and no count or map data", async () => {
+    const fleet = await bodyOf(world(3, IN_AIR_SCHEDULE_STALE_SEC + 600), "/fleet", UA);
+    expect(fleetCount(fleet)).toBeUndefined();
+    const block = fleet.slice(fleet.indexOf('id="in-the-air"'));
+    expect(words(block.slice(0, 2000))).toContain("Flight schedules were last refreshed");
+    expect(fleet).not.toContain("in-the-air-data");
+    expect(fleet).not.toContain("glow-accent js-air");
+    // Another source gone quiet leaves /fleet's fresh count alone, as on home.
+    expect(fleetCount(await bodyOf(world(3, 60, "united_site"), "/fleet", UA))).toBe("3");
   });
 
   test("the hub and the other airlines' homepages don't carry it", async () => {
