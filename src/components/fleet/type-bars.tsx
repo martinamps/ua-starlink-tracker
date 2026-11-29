@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { aircraftName } from "../../airlines/aircraft-families";
 import type { BodyClass, FleetCarrier, FleetFamily, FleetTail } from "../../types";
 import { Eyebrow, LINK, Section } from "../layout";
@@ -227,16 +228,25 @@ export function CarrierSection({ carriers }: { carriers: FleetCarrier[] }) {
 export function TypeShareList({
   families,
   typeLinks,
+  notYetLabel = "Not yet",
+  linkNotYet = false,
 }: {
   families: FleetFamily[];
   typeLinks: Map<string, FleetTypeLink>;
+  /** What a type with no counted aircraft is called. An airline whose own
+   * chart counts aircraft we can't name by tail must not say "not yet". */
+  notYetLabel?: string;
+  /** Link each of those types to its page, where it has one. */
+  linkNotYet?: boolean;
 }) {
   const shown = families.filter((f) => f.family !== "unknown" && !f.outsideProgramme);
   const lit = shown
     .filter((f) => f.starlink > 0)
     .sort((a, b) => b.starlink / b.total - a.starlink / a.total || b.total - a.total);
   if (lit.length === 0) return null;
-  const notYet = shown.filter((f) => f.starlink === 0).map((f) => familyLabel(f.family, typeLinks));
+  const notYet = shown
+    .filter((f) => f.starlink === 0)
+    .map((f) => ({ label: familyLabel(f.family, typeLinks), link: typeLinks.get(f.family) }));
   return (
     <div id="home-type-shares" className="mt-6 border-t border-subtle pt-4">
       <div className="flex items-baseline justify-between gap-3">
@@ -262,7 +272,23 @@ export function TypeShareList({
         })}
       </ul>{" "}
       {notYet.length > 0 && (
-        <p className="mt-2 text-sm text-muted text-pretty">Not yet: {notYet.join(", ")}</p>
+        <p className="mt-2 text-sm text-muted text-pretty">
+          {notYetLabel}:{" "}
+          {linkNotYet
+            ? notYet.map((t, i) => (
+                <Fragment key={t.label}>
+                  {i > 0 && ", "}
+                  {t.link ? (
+                    <a href={`/fleet/${t.link.slug}`} className={LINK}>
+                      {t.label}
+                    </a>
+                  ) : (
+                    t.label
+                  )}
+                </Fragment>
+              ))
+            : notYet.map((t) => t.label).join(", ")}
+        </p>
       )}
     </div>
   );
