@@ -77,6 +77,7 @@ The full account, per airline, is the [methodology page](https://unitedstarlinkt
 - **Alaska and Horizon** — alaskaair.com shows which aircraft flies a flight; Alaska's own newsroom tracker gives counts per aircraft type.
 - **Hawaiian and Qatar Airways** — Starlink follows the aircraft type, so the answer comes from the type scheduled on the flight. Qatar publishes that about a week ahead.
 - **Schedules and fleet lists** — [Flightradar24](https://www.flightradar24.com/), for every airline.
+- **Which aircraft flew which flight** — the ADS-B feeds of [adsb.fi](https://adsb.fi/), airplanes.live and [adsb.lol](https://adsb.lol/), read every 5 minutes for United's fleet. The tracker uses the flight number each aircraft broadcasts to check schedule assignments and to build the flight history behind predictions; it never shows the positions. adsb.lol's data is made available under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 
 "Equipped" has one definition in the code, `src/database/sql/equipped.ts`, which the pages, the API and the MCP server share.
 

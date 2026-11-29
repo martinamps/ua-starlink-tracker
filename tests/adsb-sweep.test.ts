@@ -10,6 +10,7 @@ import {
   runAdsbSweepShadow,
   sweepAdsbProviders,
 } from "../src/scripts/adsb-sweep";
+import { BROWSER_USER_AGENT } from "../src/utils/constants";
 import { addFleet, addFlight, makeSyntheticDb } from "./helpers";
 
 describe("callsign matching", () => {
@@ -240,5 +241,30 @@ describe("provider failover", () => {
       )
     ).rejects.toThrow(/all ADS-B providers failed/);
     expect(order.length).toBe(3);
+  });
+});
+
+describe("the sweep names itself", () => {
+  // adsb.fi, airplanes.live and adsb.lol are free community feeds. The sweep
+  // reads them as this tracker, never under a browser's name.
+  test("every provider is asked under the tracker's own client name", async () => {
+    const seen: Array<{ host: string; ua: string | null }> = [];
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const host = new URL(String(input)).host;
+      seen.push({ host, ua: new Headers(init?.headers).get("User-Agent") });
+      return new Response("nope", { status: 503 });
+    }) as unknown as typeof fetch;
+    await sweepAdsbProviders(["N12345"], fetcher).catch(() => undefined);
+
+    expect(seen.map((s) => s.host).sort()).toEqual(
+      ["api.adsb.lol", "api.airplanes.live", "opendata.adsb.fi"].sort()
+    );
+    for (const { ua } of seen) {
+      expect(ua).not.toBeNull();
+      expect(ua).not.toBe(BROWSER_USER_AGENT);
+      expect(ua).not.toMatch(/Mozilla|Chrome|Safari|AppleWebKit/);
+      expect(ua).toContain("ua-starlink-tracker");
+      expect(ua).toContain("https://unitedstarlinktracker.com");
+    }
   });
 });
