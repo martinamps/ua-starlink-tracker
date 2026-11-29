@@ -89,6 +89,78 @@ describe("resolveFleetQuery: types", () => {
     expect(r.kind === "list" && r.hits.length).toBe(2);
   });
 
+  test("a word out of a type's name lists the types it names, any case or spacing", () => {
+    const maxes = aircraftPagesFor("UA").filter((d) => /MAX/.test(d.family));
+    expect(maxes.length).toBeGreaterThan(1);
+    for (const q of ["max", "MAX", "  Max ", "737 max", "max 737", "boeing max"]) {
+      const r = resolveFleetQuery(q, deps());
+      expect(r.kind, q).toBe("list");
+      if (r.kind !== "list") continue;
+      expect(r.partial, q).toBe(false);
+      expect(r.hits.map((h) => h.href).sort(), q).toEqual(
+        maxes.map((d) => `/fleet/${d.slug}`).sort()
+      );
+      expect(r.hits.every((h) => h.kind === "type")).toBe(true);
+    }
+  });
+
+  test("a name word that fits one type is still a list, never a silent hop", () => {
+    const neo = aircraftPagesFor("UA").filter((d) => /neo/i.test(d.name));
+    expect(neo.length).toBe(1);
+    const r = resolveFleetQuery("neo", deps());
+    expect(r).toMatchObject({ kind: "list", partial: false, total: 1 });
+    expect(r.kind === "list" && r.hits[0].href).toBe(`/fleet/${neo[0].slug}`);
+    // Only one MAX page served: "max" offers it, and does not pick it.
+    const one = aircraftPagesFor("UA").filter((d) => d.family === "B737-MAX9");
+    expect(resolveFleetQuery("max", deps({ types: one }))).toMatchObject({
+      kind: "list",
+      total: 1,
+    });
+  });
+
+  test("a maker or a family word lists every type that carries it", () => {
+    for (const [q, re] of [
+      ["airbus", /^Airbus /],
+      ["crj", /CRJ/],
+      ["boeing", /^Boeing /],
+    ] as const) {
+      const want = aircraftPagesFor("UA").filter((d) => re.test(d.name));
+      const r = resolveFleetQuery(q, deps());
+      expect(r.kind === "list" && r.hits.map((h) => h.label).sort(), q).toEqual(
+        want.map((d) => d.name).sort()
+      );
+    }
+  });
+
+  test("a model number offers its types beside the flight of that number", () => {
+    const r = resolveFleetQuery("787", deps());
+    expect(r.kind).toBe("list");
+    if (r.kind !== "list") return;
+    expect(r.hits.filter((h) => h.kind === "type").map((h) => h.href)).toEqual(["/fleet/787"]);
+    expect(r.hits.find((h) => h.kind === "flight")?.href).toBe("/check-flight/UA787");
+    const family = resolveFleetQuery("737", deps());
+    expect(family.kind === "list" && family.hits.filter((h) => h.kind === "type").length).toBe(
+      aircraftPagesFor("UA").filter((d) => d.name.includes("737")).length
+    );
+  });
+
+  test("a whole name still goes straight there, and a stray word matches nothing", () => {
+    expect(go("dreamliner")).toBe("/fleet/787");
+    expect(go("max 8")).toBe("/fleet/737-max-8");
+    // Too short to mean a type, a word no name has, and a name plus a stranger.
+    for (const q of ["er", "m", "maximum", "ma", "max zzzz", "express"]) {
+      expect(resolveFleetQuery(q, deps()).kind, q).toBe("none");
+    }
+    // A lone digit, or a number that is only part of a model's name, stays
+    // the flight of that number.
+    expect(go("8")).toBe("/check-flight/UA8");
+    expect(go("800")).toBe("/check-flight/UA800");
+    expect(go("300")).toBe("/check-flight/UA300");
+    // No type pages (the hub, or none served): a name word finds nothing.
+    expect(resolveFleetQuery("max", deps({ types: [] })).kind).toBe("none");
+    expect(resolveFleetQuery("max", deps({ pinned: null })).kind).toBe("none");
+  });
+
   test("a type no page here serves is not offered", () => {
     expect(resolveFleetQuery("dreamliner", deps({ types: [] })).kind).toBe("none");
   });
@@ -235,6 +307,19 @@ describe("/fleet?q= on the live router", () => {
     if (res.status === 302)
       expect(res.headers.get("location")).toBe(`https://${UA}/fleet/${typeSlug}`);
     else expect(await res.text()).toContain(`href="/fleet/${typeSlug}"`);
+  });
+
+  test("a word out of a served type's name lists it, with a link to its page", async () => {
+    if (!typeSlug) return;
+    const def = aircraftPagesFor("UA").find((d) => d.slug === typeSlug);
+    const word = def?.name.toLowerCase().match(/[a-z]{3,}/)?.[0];
+    if (!word) return;
+    const res = await get(` ${word.toUpperCase()} `);
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    const answer = html.match(/id="fleet-search-result".*?<\/ul>/s)?.[0] ?? "";
+    expect(answer).toContain(`href="/fleet/${typeSlug}"`);
+    expect(html).toContain('content="noindex, follow"');
   });
 
   test("a flight lands on its answer, on the site's own host", async () => {

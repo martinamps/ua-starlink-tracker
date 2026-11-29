@@ -4,6 +4,8 @@
  * metric tag) so the route budget stays where it is, and it works with no
  * script: the form is a plain GET, a single match is a 302, and anything else
  * is the fleet page with a short list or a plain "nothing matches" on top.
+ * A word out of a type's name ("max", "neo") is such a list, of the types it
+ * names.
  *
  * Only our own paths come out of here, built from what matched — never the
  * query — so the box cannot be turned into an open redirect.
@@ -78,6 +80,32 @@ function typeHits(q: string, deps: FleetSearchDeps): FleetSearchHit[] {
         return keys.some((k) => k === key || (bare && k.replace(MAKERS, "") === bare));
       });
   return matched.map((d) => ({ kind: "type", href: `/fleet/${d.slug}`, label: d.name }));
+}
+
+/** A name as the words a visitor might type one of: "Airbus A321neo" is
+ * airbus, a, 321, neo; "737-max-8" is 737, max, 8. */
+const words = (s: string) => s.toLowerCase().match(/[a-z]+|\d+/g) ?? [];
+
+/**
+ * A word from a type's name ("max", "neo", "boeing 737") when the whole name
+ * was not typed. Always offered as a list, never a redirect: "max" is two
+ * types, and where only one of them has a page a silent hop would read as the
+ * answer for both (the note above MAX8_ALIASES). A lone short word ("8", "er")
+ * is in too many names to mean any of them, and a bare number means a type
+ * only as its model ("737", "787"): "800" or "200" alone stays the flight.
+ */
+function looseTypeHits(q: string, deps: FleetSearchDeps): FleetSearchHit[] {
+  if (!deps.pinned) return [];
+  const typed = words(q);
+  if (!typed.some((w) => w.length >= 3)) return [];
+  const bareNumber = typed.length === 1 && /^\d+$/.test(typed[0]);
+  return deps.types
+    .filter((d) => {
+      if (bareNumber) return words(d.name).find((w) => /^\d/.test(w)) === typed[0];
+      const known = new Set([d.slug, d.short, d.name, ...d.aliases].flatMap(words));
+      return typed.every((w) => known.has(w));
+    })
+    .map((d) => ({ kind: "type", href: `/fleet/${d.slug}`, label: d.name }));
 }
 
 function flightHit(q: string, deps: FleetSearchDeps): FleetSearchHit | null {
@@ -155,6 +183,13 @@ export function resolveFleetQuery(raw: string, deps: FleetSearchDeps): FleetSear
   const tails = tailHits(q, deps);
   const flight = flightHit(q, deps);
   const exact = [...types, ...tails.exact, ...(flight ? [flight] : [])];
+  if (types.length === 0) {
+    const loose = looseTypeHits(q, deps);
+    if (loose.length > 0) {
+      const hits = [...loose, ...exact];
+      return { kind: "list", query: q, hits, partial: false, total: hits.length };
+    }
+  }
   if (exact.length === 1) return { kind: "go", href: exact[0].href };
   if (exact.length > 1)
     return { kind: "list", query: q, hits: exact, partial: false, total: exact.length };
