@@ -247,6 +247,7 @@ import { reportedClause } from "../utils/reported-reason";
 import { type AssetArchive, FINGERPRINTED_ASSET, assetArchive } from "./asset-archive";
 
 import { homeHeadline } from "../components/home/headline";
+import type { HomeInAirData } from "../components/home/in-air";
 import HubTimelinePage, {
   type HubTimelineAirline,
   hubTimelineAirlines,
@@ -6890,6 +6891,16 @@ function homeFleetTypes(ctx: RequestContext): HeroProps["fleetTypes"] {
   });
 }
 
+/** /fleet's own pulse, from the memo /fleet reads, so the homepage line and the
+ * fleet page's count are one number; and the schedule's own newest write,
+ * never the footer stamp, which another quiet source holds back. */
+function homeInAir(reader: RequestContext["reader"]): HomeInAirData {
+  return {
+    pulse: reader.getProgrammeFleetPageData().pulse,
+    scheduleAt: reader.getNewestScheduleWrite(),
+  };
+}
+
 const homePage: Handler = async (ctx) => {
   const { reader, tenant, site } = ctx;
   const content = getContent(tenant);
@@ -6955,6 +6966,7 @@ const homePage: Handler = async (ctx) => {
       hubLinks: isHub ? hubHomeLinks(ctx) : undefined,
       programme,
       fleetTypes: homeFleetTypes(ctx),
+      inAir: content.inAirLine && site.features.fleetPage ? homeInAir(reader) : undefined,
     })
   );
   // Page applies date overrides that never change counts, so the JSON-LD

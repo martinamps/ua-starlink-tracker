@@ -68,6 +68,8 @@ export const content: AirlineContent = {
     </>
   ),
 
+  inAirLine: true,
+
   Hero: UAHero,
 
   answers: [

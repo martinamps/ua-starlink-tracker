@@ -272,6 +272,9 @@ export interface ScopedReader {
    * per airline and for most it is not the flight updater, so a page that
    * lists flights dates itself with this, never with that. */
   getScheduleUpdatedRaw(): string | null;
+  /** The newest upcoming_flights write itself, epoch seconds, not held back
+   * by any other source: whether the schedule is still being written. */
+  getNewestScheduleWrite(): number | null;
   /** Flight permalinks worth advertising, with real per-flight lastmod; empty on the hub (permalinks are tenant pages). */
   getSitemapFlights(): SitemapFlight[];
   /** Most-observed flight numbers for "popular flights" link blocks; empty on the hub (permalinks are tenant pages). */
@@ -664,6 +667,8 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
         .filter((v): v is string => v !== null)
         .sort()
         .at(-1) ?? null,
+    getNewestScheduleWrite: () =>
+      Math.max(0, ...airlines.map((c) => getNewestScheduleWrite(db, c) ?? 0)) || null,
     getSitemapFlights: () => (scope === "ALL" ? [] : getSitemapFlights(db, scope)),
     getSitemapRoutes: () => (scope === "ALL" ? [] : getSitemapRoutes(db, scope)),
     getPopularFlights: (limit) => (scope === "ALL" ? [] : getPopularFlights(db, scope, limit)),

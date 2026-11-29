@@ -27,6 +27,7 @@ import { Faq, homeFaqItems, homeFaqSections } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
 import { AircraftList } from "./home/aircraft-list";
 import { homeHeadline } from "./home/headline";
+import { HomeInAir, type HomeInAirData } from "./home/in-air";
 import { AirportBars } from "./home/rollout";
 import { ToolsSection } from "./home/tools";
 import { ClientScriptTag } from "./layout";
@@ -70,6 +71,8 @@ interface PageProps {
   programme?: ProgrammeHeadline | null;
   /** /fleet's type rows, for the hero's by-type block. */
   fleetTypes?: HeroProps["fleetTypes"];
+  /** /fleet's in-the-air count, where the content draws the line for it. */
+  inAir?: HomeInAirData;
 }
 
 /** The one ContentStats the homepage body and its FAQPage JSON-LD both render from. */
@@ -207,6 +210,7 @@ export default function Page({
   hubLinks,
   programme,
   fleetTypes,
+  inAir,
 }: PageProps) {
   const aircraft = orderedAircraft(starlink, flightsByTail);
   const stats = buildContentStats({
@@ -240,6 +244,7 @@ export default function Page({
               : content.headerStats
           }
         />
+        {inAir && <HomeInAir data={inAir} />}
       </PageHeader>
 
       {airline && (
