@@ -111,6 +111,7 @@ import { memoPromise } from "../utils/ttl-cache";
 import {
   type FlightVerdict,
   type LegResolution,
+  type OtherLeg,
   SWAP_DEGRADED_NOTE,
   answersOtherLeg,
   carrierReader,
@@ -124,6 +125,7 @@ import {
   listedWording,
   negativeWifi,
   normalizeAirportCode,
+  otherLegNote,
   parseLegQuery,
   recordFlightLookup,
   recordLegScope,
@@ -805,8 +807,13 @@ function partNoText(
       : pair(l);
   const open = unchecked.map((l) => `tail ${l.tail_number} for ${label(l)}`).join("; ");
   const nos = checked.map((c) => `${label(c.leg)}: ${c.plane}`).join("; ");
-  return `⚠️ Not sure yet — ${subject} on ${date} is on ${open}, which we haven't checked, so this is not a no for the whole flight. No Starlink on ${nos} — NOT Starlink. Aircraft swaps can happen.`;
+  return `${uncheckedLead(subject, date, open)}, so this is not a no for the whole flight. No Starlink on ${nos} — NOT Starlink. Aircraft swaps can happen.`;
 }
+
+// One wording for an aircraft the lookup named and no check of ours has read.
+const UNCHECKED = "which we haven't checked";
+const uncheckedLead = (subject: string, date: string, tailsForLegs: string) =>
+  `⚠️ Not sure yet — ${subject} on ${date} is on ${tailsForLegs}, ${UNCHECKED}`;
 
 function invalidDateError(): ToolResult {
   return toolError("Error: invalid date format. Use YYYY-MM-DD.", "invalid_argument");
@@ -876,13 +883,14 @@ async function toolCheckFlight(
   const t = verdictTelemetry(verdict);
   recordFlightLookup("mcp", t.outcome, t.confidence, reader.scope);
   recordLegScope("mcp", verdict, cfg.code, mcpClientTags());
-  const unmatched = await unmatchedLegText(verdict, date, () =>
-    resolveFlightVerdict(cfg, reader, flightNumber, date, baseDeps)
-  );
+  const resolveUnscoped = () => resolveFlightVerdict(cfg, reader, flightNumber, date, baseDeps);
+  const legText =
+    (await uncheckedLegText(verdict, date, resolveUnscoped)) ??
+    (await unmatchedLegText(verdict, date, resolveUnscoped));
   // The prediction branch it stands in for records the same figure.
-  if (unmatched && verdict.kind === "prediction") recordPrediction(verdict.pred, reader.scope);
-  const result = unmatched
-    ? textResult(unmatched)
+  if (legText && verdict.kind === "prediction") recordPrediction(verdict.pred, reader.scope);
+  const result = legText
+    ? textResult(legText)
     : await renderCheckFlightVerdict(cfg, reader, verdict, date, {
         ...opts,
         liveLookup: hostReader.scope !== "ALL",
@@ -909,6 +917,28 @@ const code = (raw: string | null | undefined) => normalizeAirportCode(raw) ?? ra
 const notStarlink = (wifi: string) =>
   `a ${wifi === "no" ? "no-WiFi" : `${wifi} WiFi`} aircraft, not Starlink`;
 
+const uncheckedAircraft = (tail: string) => `tail ${tail}, ${UNCHECKED}`;
+const pairKey = (l: { origin: string; destination: string | null }) =>
+  `${l.origin}>${l.destination}`;
+
+/** `held` plus the legs the lookup put on an unchecked tail, one line a pair, by departure. */
+function withUncheckedLegs(held: HeldLeg[], live: OtherLeg[] | undefined): HeldLeg[] {
+  const have = new Set(held.map(pairKey));
+  const open = (live ?? []).flatMap((l) =>
+    l.hasStarlink === null && l.tail_number && l.departure_time !== null && !have.has(pairKey(l))
+      ? [
+          {
+            origin: l.origin,
+            destination: l.destination ?? "?",
+            departure: l.departure_time,
+            aircraft: uncheckedAircraft(l.tail_number),
+          },
+        ]
+      : []
+  );
+  return [...held, ...open].sort((x, y) => x.departure - y.departure);
+}
+
 /** The legs an assignment answer holds, each with what its aircraft carries; [] for an estimate. */
 function heldLegs(v: Answered): HeldLeg[] {
   const row = (r: FlightAssignmentRow, aircraft: string): HeldLeg => ({
@@ -922,13 +952,15 @@ function heldLegs(v: Answered): HeldLeg[] {
     destination: code(s.destination),
     departure: s.departure_time,
     aircraft:
-      s.confidence === "verified"
-        ? "a verified Starlink aircraft"
-        : s.confidence === "spreadsheet"
-          ? "a Starlink-listed aircraft, not yet verified"
-          : s.confidence === "negative"
-            ? notStarlink(wifiLabel(s.verified_wifi))
-            : "an aircraft we don't track as Starlink",
+      s.hasStarlink === null
+        ? uncheckedAircraft(s.tail_number)
+        : s.confidence === "verified"
+          ? "a verified Starlink aircraft"
+          : s.confidence === "spreadsheet"
+            ? "a Starlink-listed aircraft, not yet verified"
+            : s.confidence === "negative"
+              ? notStarlink(wifiLabel(s.verified_wifi))
+              : "an aircraft we don't track as Starlink",
   });
   const legs =
     v.kind === "scheduled"
@@ -944,6 +976,54 @@ function heldLegs(v: Answered): HeldLeg[] {
             ? v.segments.map(seg)
             : [];
   return legs.sort((x, y) => x.departure - y.departure);
+}
+
+const heldList = (held: HeldLeg[], date: string) =>
+  held
+    .map(
+      (h) =>
+        `- ${h.origin} → ${h.destination}, departs ${airportLocalDate(h.origin, h.departure) ?? date} local time, on ${h.aircraft}`
+    )
+    .join("\n");
+
+/**
+ * check_flight text for a leg the live lookup put on a tail no check of ours
+ * has read. The scoped fallback is the per-number estimate, which read "~2%
+ * (no flight history)" for an aircraft we know by tail and know nothing
+ * about: neither a low chance nor a yes. So it opens as the unscoped answer
+ * does for such a leg ("Not sure yet"), names the tail, and gives no percent.
+ * `hasStarlink` stays null in the APIs.
+ */
+async function uncheckedLegText(
+  verdict: Answered,
+  date: string,
+  resolveUnscoped: () => Promise<FlightVerdict>
+): Promise<string | null> {
+  if (verdict.kind !== "prediction") return null;
+  const leg = verdict.leg;
+  const on = leg?.liveAnswered;
+  if (!leg || !on || on.hasStarlink !== null || !on.tail_number) return null;
+  const fn = verdict.normalized;
+  const pair = `${on.origin} → ${on.destination ?? "?"}`;
+  const lead = `${uncheckedLead(fn, date, `tail ${on.tail_number} for ${pair}`)}, so we can't say whether that leg has Starlink. Aircraft swaps can happen.`;
+  const other = otherLegNote(fn, leg);
+
+  const unscoped = await resolveUnscoped();
+  const fromRows =
+    unscoped.kind === "invalid_date" || unscoped.kind === "invalid_flight_number"
+      ? []
+      : heldLegs(unscoped);
+  const others = withUncheckedLegs(fromRows, leg.liveLegs).filter(
+    (h) => pairKey(h) !== pairKey(on)
+  );
+  return [
+    other ? `${lead} ${other}` : lead,
+    ...(others.length > 0
+      ? [
+          `The other legs we hold for ${fn} on ${date}, which are not an answer for ${pair}:\n${heldList(others, date)}`,
+        ]
+      : []),
+  ].join("\n\n");
 }
 
 /**
@@ -965,20 +1045,16 @@ async function unmatchedLegText(
   if (leg?.match !== "unmatched" || leg.answered !== null || !leg.origin) return null;
   const unscoped = await resolveUnscoped();
   if (unscoped.kind === "invalid_date" || unscoped.kind === "invalid_flight_number") return null;
-  const held = heldLegs(unscoped);
-  if (held.length === 0) return null;
+  const fromRows = heldLegs(unscoped);
+  if (fromRows.length === 0) return null;
+  const held = withUncheckedLegs(fromRows, leg.liveLegs);
 
   const fn = verdict.normalized;
   const asked = leg.destination
     ? `${leg.origin} → ${leg.destination} leg`
     : `leg from ${leg.origin}`;
   const localDate = (h: HeldLeg) => airportLocalDate(h.origin, h.departure) ?? date;
-  const list = held
-    .map(
-      (h) =>
-        `- ${h.origin} → ${h.destination}, departs ${localDate(h)} local time, on ${h.aircraft}`
-    )
-    .join("\n");
+  const list = heldList(held, date);
   const later = held.find(
     (h) =>
       h.origin === leg.origin &&
