@@ -1102,6 +1102,9 @@ async function unmatchedLegText(
   const leg = verdict.leg;
   if (!leg || (leg.match !== "unmatched" && leg.match !== "no_data")) return null;
   if (leg.answered !== null || !(leg.origin || (byDestination && leg.destination))) return null;
+  // No row and no leg from the lookup: nothing to list. Resolving again would
+  // read the lookup a second time, since an empty answer near departure isn't cached.
+  if (leg.match === "no_data" && !leg.liveLegs?.length) return null;
   const unscoped = await resolveUnscoped();
   if (unscoped.kind === "invalid_date" || unscoped.kind === "invalid_flight_number") return null;
   const held = withUncheckedLegs(heldLegs(unscoped), leg.liveLegs);
