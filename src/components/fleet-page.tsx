@@ -20,7 +20,8 @@ import type { FleetAnchorRow, FleetPageData } from "../types";
 import { ShareCardLink } from "./atoms";
 import { type CiteStat, CiteThis } from "./cite-this";
 import { HangarFloor, TAIL_REGISTRY_ID, type TailMarks, TailRegistry } from "./fleet/hangar";
-import { InstallPaceSection, LivePulse } from "./fleet/pace";
+import { InTheAir } from "./fleet/in-the-air";
+import { InstallPaceSection } from "./fleet/pace";
 import { InstallPipelineSection, type PipelineMap } from "./fleet/pipeline";
 import { providerLabels } from "./fleet/providers";
 import { FleetSearch } from "./fleet/search";
@@ -159,6 +160,8 @@ interface FleetPageProps {
   typeLinks?: FleetTypeLink[];
   /** /install-rate when this host serves it. */
   installRateHref?: string | null;
+  /** The /routes coastline image; without it the in-the-air block draws no map. */
+  basemapHref?: string | null;
   /** The answer to /fleet?q=, when the visit carried one. */
   search?: FleetSearchResult | null;
   /** The query as typed, refilled into the box. */
@@ -177,6 +180,7 @@ export default function FleetPage({
   countParts = null,
   typeLinks = [],
   installRateHref = null,
+  basemapHref = null,
   search = null,
   searchValue,
 }: FleetPageProps) {
@@ -292,7 +296,7 @@ export default function FleetPage({
         typeLinks={typeLinkByFamily}
         unknownLabel={labels.unknown.toLowerCase()}
       />{" "}
-      <LivePulse pulse={data.pulse} />{" "}
+      <InTheAir pulse={data.pulse} site={site} basemapHref={basemapHref} />{" "}
       <InstallPaceSection pace={data.installPace} projectionHref={installRateHref} />{" "}
       <InstallPipelineSection
         progress={data.progress}
@@ -316,7 +320,7 @@ export default function FleetPage({
         tailHref={(tail) => tailHref(site, tail)}
       />{" "}
       <ShareCardLink path={shareCard} /> <CiteThis site={site} cite={cite} />{" "}
-      {data.allTails.length > 0 && <ClientScriptTag name="fleet" />}
+      {(data.allTails.length > 0 || data.pulse.legs.length > 0) && <ClientScriptTag name="fleet" />}
     </PageShell>
   );
 }
