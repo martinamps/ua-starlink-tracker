@@ -80,13 +80,15 @@ const SOURCES: Record<string, DataSource[]> = {
         "The fleet list gives us the total and each aircraft's type. Schedules tell us which aircraft flies which flight.",
     },
     {
-      // The sweep covers United only. Its positions feed the shadow check of
-      // schedule assignments and adsb_flight_draws (the predictor's history);
-      // no page, API or feed serves a position.
+      // The sweep covers United only. Its sightings feed the shadow check of
+      // schedule assignments, adsb_flight_draws (the predictor's history and
+      // check-flight's change-of-aircraft caution) and recordAirborneSightings
+      // (a negative tail's ground-gap recheck). No page, API or feed serves a
+      // position, and the route outlook is gated off (outlook.ts).
       name: "ADS-B aircraft feeds",
       cadence: `every ${ADSB_SWEEP_INTERVAL_MS / 60_000} minutes`,
       detail:
-        "We look up which flight number each United aircraft is broadcasting. We use this only to learn which aircraft flew which flight: we compare it with the schedules' aircraft assignments, and it adds to the flight history behind our predictions. We never show the positions.",
+        "We look up which flight number each United aircraft is broadcasting, and whether it is flying. We use this to learn which aircraft flew which flight: we compare it with the schedules' aircraft assignments, it adds to the flight history behind our predictions, and it shows whether a flight number usually changes aircraft on the way. When an aircraft without Starlink flies again after a long time on the ground, we may check it for a new install sooner. We never show the positions.",
       credit: (
         <>
           Data from <ExternalLink href="https://adsb.fi/">adsb.fi</ExternalLink>, airplanes.live and
