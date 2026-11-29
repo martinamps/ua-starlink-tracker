@@ -4,13 +4,9 @@
  * answers from the database alone; /api/check-flight may also find the tail
  * from a live schedule lookup close to departure, which can firm the answer up.
  */
-import {
-  type AnswerContext,
-  type CheckFlightBody,
-  answerShown,
-  renderFlightAnswer,
-} from "../flight-answer";
+import { type AnswerContext, answerShown, renderFlightAnswer } from "../flight-answer";
 import { wireFlightSearchForms } from "../flight-search";
+import { fetchRecheck, sentAnswerStands } from "../live-recheck";
 import { onReady } from "../ready";
 import { type Shown, browserStore, rememberCheck } from "../recent-checks";
 import { wireShareControls } from "../share";
@@ -74,11 +70,11 @@ function refreshAnswer(config: CheckFlightConfig): void {
   const query = new URLSearchParams({ flight_number: config.flightNumber, date: config.date });
   if (config.leg?.origin) query.set("origin", config.leg.origin);
   if (config.leg?.destination) query.set("destination", config.leg.destination);
-  fetch(`/api/check-flight?${query}`)
-    .then((res) => res.json() as Promise<CheckFlightBody>)
+  fetchRecheck(`/api/check-flight?${query}`)
     .then((body) => {
-      // A failed live check keeps the server's answer rather than replacing it with an error.
-      if (body.error) return;
+      // No answer, or an estimate made without a lookup over a plane the page
+      // already names: the server's answer stands, with its own seen time.
+      if (!body || sentAnswerStands(config, body)) return;
       const answer = renderFlightAnswer(body, ctx);
       target.innerHTML = answer.html;
       if (config.seen) {
