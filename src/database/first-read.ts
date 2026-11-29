@@ -10,8 +10,11 @@
  * one of the 24 sheet-listed tails whose first Starlink read we then counted
  * was right, and no Starlink read on any of 727 tails was followed by a read
  * of another provider. Two sources that do not copy each other have to agree:
- * the sheet alone never counts a tail (thirteen listings in those 30 days
- * never read Starlink), and one read of ours alone does not either.
+ * under this rule the sheet's row alone counts nothing (thirteen listings in
+ * those 30 days never read Starlink), and one read of ours alone does not
+ * either. The rule is for a tail our checks hold as another provider. A
+ * listing of a tail we hold nothing against counts by sql/equipped.ts,
+ * evidence 5, without it.
  *
  * The shape it accepts is a retrofit's and nothing else: every Starlink read
  * in the window is newer than every read of another provider. A tail that has

@@ -230,9 +230,9 @@ export default function NewlyEquippedPage({
             <div className={EYEBROW}>Reported, not yet confirmed</div>
             {reported.length === 0 ? (
               <p className="text-sm text-muted">
-                None right now. When the community fleet sheet lists an aircraft with Starlink
-                before our own check of the airline's site confirms it, it shows here until our
-                check agrees.
+                None right now. When the community fleet sheet lists an aircraft with Starlink while
+                our own check of the airline's site holds a different reading of it, it shows here
+                until our check agrees.
               </p>
             ) : (
               <>
