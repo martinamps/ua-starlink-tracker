@@ -153,7 +153,9 @@ function InvalidQueryNotice({
   const { elsewhere } = invalid;
   return (
     <div className="mb-4 rounded border border-subtle bg-surface-elevated p-4 text-sm">
-      {invalid.reason === "other-carrier" ? (
+      {invalid.numberNote ? (
+        <p className="text-primary">{`${quoted} uses a retired code. ${invalid.numberNote}`}</p>
+      ) : invalid.reason === "other-carrier" ? (
         <>
           <p className="text-primary">
             {`${quoted} isn't ${article(shortName)} ${shortName} flight number. This site checks ${shortName} flights only.`}
@@ -278,11 +280,13 @@ export default function CheckFlightPage({
   ];
 
   const title = invalid
-    ? invalid.reason === "other-carrier"
-      ? `Not ${article(shortName)} ${shortName} flight`
-      : invalid.reason === "tail"
-        ? `Not ${article(shortName)} ${shortName} aircraft we track`
-        : `${invalid.query ? `“${invalid.query}”` : "That"} isn't a flight number`
+    ? invalid.numberNote
+      ? `Look this flight up by its ${cfg.iata} number`
+      : invalid.reason === "other-carrier"
+        ? `Not ${article(shortName)} ${shortName} flight`
+        : invalid.reason === "tail"
+          ? `Not ${article(shortName)} ${shortName} aircraft we track`
+          : `${invalid.query ? `“${invalid.query}”` : "That"} isn't a flight number`
     : fn
       ? `Does ${fn} have Starlink Wi-Fi?`
       : `Does my ${shortName} flight have Starlink?`;

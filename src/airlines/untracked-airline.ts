@@ -199,3 +199,16 @@ export function retiredCodeNote(flightNumber: string): string | null {
   const iata = iataPrefix(flightNumber);
   return iata ? (RETIRED_CODE_NOTES[iata] ?? null) : null;
 }
+
+/** The code each retired code's flights are sold under today. */
+const RETIRED_CODE_SOLD_AS: Readonly<Record<string, string>> = { HA: "AS" };
+
+/**
+ * The note for the site of the airline that sells the retired code's flights
+ * today, where "the AS number" is a number its own check answers. Any other
+ * single-airline site stays silent: it never names an airline that isn't its own.
+ */
+export function retiredCodeNoteFor(siteIata: string, flightNumber: string): string | null {
+  const iata = iataPrefix(flightNumber);
+  return iata && RETIRED_CODE_SOLD_AS[iata] === siteIata ? RETIRED_CODE_NOTES[iata] : null;
+}
