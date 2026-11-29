@@ -693,7 +693,7 @@ function SiteFooter({ site, pageLinks }: { site: SiteConfig; pageLinks?: Link[] 
           ·
         </span>
         <ChromeExtensionLink site={site} />
-        {site.features.intentPages && (
+        {site.features.freePage && (
           <>
             <span className="text-subtle" aria-hidden="true">
               ·

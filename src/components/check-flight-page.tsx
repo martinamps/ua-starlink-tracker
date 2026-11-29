@@ -396,15 +396,19 @@ export default function CheckFlightPage({
             prefillDate
             withScript={false}
           />
-          {site.features.intentPages && (
+          {(site.features.intentPages || site.features.freePage) && (
             <p className="mt-4 text-sm text-muted">
-              <a href="/how-to-check" className={LINK}>
-                How the check works
-              </a>
-              {" · "}
-              <a href="/is-starlink-free" className={LINK}>
-                Is Starlink Wi-Fi free?
-              </a>
+              {site.features.intentPages && (
+                <a href="/how-to-check" className={LINK}>
+                  How the check works
+                </a>
+              )}
+              {site.features.intentPages && site.features.freePage && " · "}
+              {site.features.freePage && (
+                <a href="/is-starlink-free" className={LINK}>
+                  Is Starlink Wi-Fi free?
+                </a>
+              )}
             </p>
           )}
         </Panel>

@@ -49,6 +49,7 @@ import {
   permalinkFlightNumber,
   stripFlightNumberZeros,
 } from "../airlines/flight-number";
+import { freeTermsFlying, freeTermsLatest } from "../airlines/free-terms";
 import {
   BY_TYPE_METHOD,
   byTypeBadgeValue,
@@ -224,6 +225,7 @@ import ComparePage, { type CompareSide } from "../components/compare-page";
 import EmbedPage from "../components/embed-page";
 import { breadcrumbJsonLd, faqJsonLd, homeFaqJsonLd, jsonLdBlock } from "../components/faq";
 import FleetPage, { type FleetTypeLink } from "../components/fleet-page";
+import FreeTermsPage, { freeTermsAnswer } from "../components/free-terms-page";
 import { weeklyInstalls } from "../components/home/rollout";
 import HowToCheckPage from "../components/how-to-check-page";
 import InstallRatePage, { type AirlineInstallRate } from "../components/install-rate-page";
@@ -2170,11 +2172,16 @@ const SITE_PAGES: SitePage[] = [
   },
   {
     path: "/is-starlink-free",
-    feature: "intentPages",
+    feature: "freePage",
     changefreq: "monthly",
     priority: "0.6",
+    // The hub's page is rows of dated statements: it changed when the newest
+    // of them is dated, not whenever fleet data refreshed.
+    lastmodFor: (ctx) => (isHubSite(ctx) ? stampedIso(freeTermsLatest() ?? null) : undefined),
     llmsLine: (h) =>
       `- [Is Starlink free?](https://${h}/is-starlink-free) — pricing, sign-in fine print, and speeds`,
+    hubLlmsLine: (h) =>
+      `- [Is Starlink Wi-Fi free, by airline](https://${h}/is-starlink-free) — who each airline's Starlink is free for, what you need to join, any limit, each with its source and date`,
   },
   { path: "/mcp", feature: "mcpPage", changefreq: "monthly", priority: "0.6" },
   // Served on every host but canonical on United's, so only United lists it.
@@ -2701,7 +2708,7 @@ The homepage element with HTML id \`starlink-stat\` gives the count: how many ${
     // line used to say "no account" while the page said "sign in with your
     // MileagePlus number"). Airlines without an entry name their sign-up
     // programme (freeForMembersOf) or fall back to the generic line.
-    `**"Is it actually free?"** → ${freeAccessAnswer(cfg.code) ?? (cfg.freeForMembersOf ? `Free for ${cfg.freeForMembersOf} members, and joining is free.` : "Free for everyone aboard, no account, no purchase.")} Gate-to-gate.${features.intentPages ? ` Full answer: https://${host}/is-starlink-free` : ""}`,
+    `**"Is it actually free?"** → ${freeAccessAnswer(cfg.code) ?? (cfg.freeForMembersOf ? `Free for ${cfg.freeForMembersOf} members, and joining is free.` : "Free for everyone aboard, no account, no purchase.")} Gate-to-gate.${features.freePage ? ` Full answer: https://${host}/is-starlink-free` : ""}`,
   ].filter((e): e is string => Boolean(e));
 
   const howToAnswer = `## How to answer common questions
@@ -5171,7 +5178,7 @@ const aircraftTypePage: Handler = (ctx) => {
   const facts = typeFactsFor(cfg.code, def.slug).filter(
     (f) => !(chartDate && f.officialCounts && f.asOf && f.asOf < chartDate)
   );
-  const freeHref = ctx.site.features.intentPages ? "/is-starlink-free" : null;
+  const freeHref = ctx.site.features.freePage ? "/is-starlink-free" : null;
   // Alaska has no /is-starlink-free copy; its sourced Atmos Rewards fact says
   // the same thing with a receipt.
   const freeAccess =
@@ -5711,7 +5718,23 @@ const chromePage: Handler = (ctx) =>
     CHROME_PAGE_UPDATED
   );
 
+/** The hub's page under the same address: every airline's stated terms, one
+ * row each, in place of one airline's access story. */
+const hubFreeTermsPage: Handler = (ctx) => {
+  const rows = freeTermsFlying();
+  return renderSubPage(ctx, FreeTermsPage, "/is-starlink-free", {
+    siteTitle: "Is Starlink Wi-Fi Free? Each Airline's Terms",
+    siteDescription: `Who Starlink Wi-Fi is free for on ${fmt(rows.length)} airlines, what you need to join and any limit, each as the airline stated it, with its source and date.`,
+    keywords:
+      "is starlink free on planes, is starlink wifi free, airlines with free starlink, starlink wifi cost by airline",
+    ogTitle: "Is Starlink Wi-Fi Free? Each Airline's Terms",
+    ogDescription: freeTermsAnswer(rows),
+    ogType: "article",
+  });
+};
+
 const isStarlinkFreePage: Handler = (ctx) => {
+  if (isHubSite(ctx)) return hubFreeTermsPage(ctx);
   const cfg = siteAirline(ctx.site);
   // Content gate like /methodology: no per-airline access story, no page.
   const access = freeAccess(cfg.code);
@@ -6854,7 +6877,7 @@ export function createApp(
     "/methodology": read(methodologyPage, "methodologyPage"),
     "/timeline": read(timelinePage, "timelinePage"),
     "/how-to-check": read(howToCheckPage, "intentPages"),
-    "/is-starlink-free": read(isStarlinkFreePage, "intentPages"),
+    "/is-starlink-free": read(isStarlinkFreePage, "freePage"),
     "/live-tv": read(liveTvPage, "liveTvPage"),
     // Every host serves the extension page; it is multi-airline.
     "/chrome": read(chromePage),

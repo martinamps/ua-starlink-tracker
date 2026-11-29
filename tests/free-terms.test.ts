@@ -1,0 +1,352 @@
+/**
+ * The hub's /is-starlink-free: every airline's stated terms on one page, each
+ * row held to a dated fact in rollout-facts.ts. And the "when" answer that
+ * opens a tenant's /install-rate, which gives the airline's target alone
+ * wherever the page itself projects nothing.
+ */
+
+import { beforeAll, describe, expect, test } from "bun:test";
+import React from "react";
+import ReactDOMServer from "react-dom/server";
+import {
+  FREE_TERMS_DEFS,
+  freeTermsAnnounced,
+  freeTermsFlying,
+  freeTermsLatest,
+  heldFact,
+} from "../src/airlines/free-terms";
+import { SITES } from "../src/airlines/registry";
+import { AIRLINE_FACTS, formatFactDate } from "../src/airlines/rollout-facts";
+import { rolloutTargets } from "../src/airlines/targets";
+import { freeTermsAnswer, freeTermsFaq } from "../src/components/free-terms-page";
+import { type AirlineInstallRate, whenAnswer } from "../src/components/install-rate-page";
+import { createApp } from "../src/server/app";
+import { type DailyInstalls, computeInstallRate } from "../src/utils/install-rate";
+import { bodyOf, openSnapshot } from "./helpers";
+
+const HUB = SITES.airline.canonicalHost;
+const UA = SITES.united.canonicalHost;
+const text = (html: string) =>
+  html
+    .replace(/<!--.*?-->/g, "")
+    .replace(/&#x27;/g, "'")
+    .replace(/&amp;/g, "&");
+
+let app: ReturnType<typeof createApp>;
+let page: string;
+
+beforeAll(async () => {
+  app = createApp(openSnapshot());
+  const res = await bodyOf(app, "/is-starlink-free", HUB);
+  expect(res.status).toBe(200);
+  page = text(res.text);
+});
+
+describe("each row restates a held fact", () => {
+  test("every source is a fact in rollout-facts, and none was dropped", () => {
+    for (const def of FREE_TERMS_DEFS) {
+      const entry = AIRLINE_FACTS.find((e) => e.slug === def.slug);
+      expect(entry, def.slug).toBeDefined();
+      if (!entry) continue;
+      for (const url of def.facts)
+        expect(heldFact(entry, url), `${def.slug} ${url}`).not.toBeNull();
+    }
+    expect(freeTermsFlying().length + freeTermsAnnounced().length).toBe(FREE_TERMS_DEFS.length);
+  });
+
+  test("the first fact of a row speaks of the price, in that airline's own entry", () => {
+    for (const def of FREE_TERMS_DEFS) {
+      const entry = AIRLINE_FACTS.find((e) => e.slug === def.slug);
+      // One release can back two facts (a count, and the terms); the terms
+      // are the one that names the price.
+      const said = entry?.facts.filter((f) => f.source.url === def.facts[0]).map((f) => f.fact);
+      expect(said?.join(" "), def.slug).toMatch(/\bfree\b|complimentary/i);
+    }
+  });
+
+  test("an airline is flying or announced by its status in rollout-facts", () => {
+    const status = (slug: string) => AIRLINE_FACTS.find((e) => e.slug === slug)?.status;
+    for (const row of freeTermsFlying()) {
+      expect(["installing", "complete"], row.slug).toContain(status(row.slug) as string);
+    }
+    for (const row of freeTermsAnnounced()) expect(status(row.slug), row.slug).toBe("announced");
+  });
+
+  test("an airline whose announcement gave no price has no row", () => {
+    const listed = new Set(FREE_TERMS_DEFS.map((d) => d.slug));
+    for (const slug of ["easyjet", "virgin-atlantic", "flydubai", "singapore", "delta"]) {
+      expect(listed.has(slug), slug).toBe(false);
+    }
+  });
+});
+
+describe("the hub's /is-starlink-free", () => {
+  test("shows every row with its source and that source's date", () => {
+    for (const row of [...freeTermsFlying(), ...freeTermsAnnounced()]) {
+      expect(page, row.slug).toContain(`data-free-terms="${row.slug}"`);
+      expect(page, row.slug).toContain(`${row.freeFor}.`);
+      for (const s of row.sources) {
+        expect(page, `${row.slug} source`).toContain(`href="${s.url.replace(/&/g, "&amp;")}"`);
+        expect(page, `${row.slug} date`).toContain(
+          `<time dateTime="${s.date}" class="text-secondary tabular-nums">${formatFactDate(s.date)}</time>`
+        );
+      }
+    }
+    expect(page).toContain("a row is true for its date");
+  });
+
+  test("the opening line counts the rows under it, each once", () => {
+    const rows = freeTermsFlying();
+    const answer = freeTermsAnswer(rows);
+    expect(page).toContain(answer);
+    const count = (access: string) => rows.filter((r) => r.access === access).length;
+    expect(
+      count("no-login") +
+        count("account") +
+        count("sign-in") +
+        count("some") +
+        count("unstated") +
+        count("unsettled")
+    ).toBe(rows.length);
+    expect(answer).toContain(`Of the ${rows.length} airlines`);
+    expect(answer).toContain(
+      `${count("unstated")} call it free without saying whether you need an account`
+    );
+    for (const r of rows.filter((x) => !["account", "unstated"].includes(x.access))) {
+      expect(answer).toContain(r.name);
+    }
+    expect(answer).not.toMatch(/every passenger|without an account/);
+  });
+
+  test("no login needed is said only where a held fact says it in words", () => {
+    const all = [...freeTermsFlying(), ...freeTermsAnnounced()];
+    const heldWords = (slug: string) => {
+      const def = FREE_TERMS_DEFS.find((d) => d.slug === slug);
+      const entry = AIRLINE_FACTS.find((e) => e.slug === slug);
+      return (def?.facts ?? [])
+        .flatMap((url) => entry?.facts.filter((f) => f.source.url === url) ?? [])
+        .map((f) => f.fact)
+        .join(" ");
+    };
+    const noLogin = all.filter((r) => r.access === "no-login");
+    for (const r of noLogin) expect(heldWords(r.slug), r.slug).toMatch(/\bno ([\w ]+ )?login\b/i);
+    // "Free for all customers" and "all cabins" say who, not how: such a row
+    // is silent, says so, and is in no list of airlines that need no account.
+    const unstated = all.filter((r) => r.access === "unstated");
+    expect(unstated.length).toBeGreaterThan(0);
+    for (const r of unstated) {
+      expect(r.need, r.slug).toBeNull();
+      expect(heldWords(r.slug), r.slug).not.toMatch(/log ?in|account|sign in|member/i);
+    }
+    for (const r of all) if (r.access !== "unstated") expect(r.need, r.slug).not.toBeNull();
+    const silent =
+      "The airline doesn't say, in the statement cited here, whether you need an account.";
+    expect(page.split(silent).length - 1).toBe(unstated.length);
+    expect(page).not.toContain("Nothing is stated");
+    expect(page).not.toMatch(/free without an account|free for every passenger/i);
+
+    const faq = freeTermsFaq();
+    const q = faq.find((f) => /no login/.test(f.q));
+    expect(q).toBeDefined();
+    const said = (q?.a as string).split(" so in words")[0];
+    for (const r of freeTermsFlying()) {
+      expect(said.includes(r.name), r.slug).toBe(r.access === "no-login");
+    }
+    // The same holds for the description a search result or a share shows.
+    const meta = [...page.matchAll(/<meta[^>]+content="([^"]*)"/g)].map((m) => m[1]).join(" ");
+    expect(meta).not.toMatch(/without an account|every passenger/i);
+  });
+
+  test("a sign-in the cited page describes is on the row", () => {
+    const iberia = freeTermsFlying().find((r) => r.slug === "iberia");
+    expect(iberia?.access).toBe("sign-in");
+    const held = AIRLINE_FACTS.find((e) => e.slug === "iberia")?.facts.find(
+      (f) => f.source.url === iberia?.sources[0].url
+    );
+    expect(held?.fact).toContain("enter their email address or their frequent flyer number");
+    expect(page).toContain(`${iberia?.need}.`);
+  });
+
+  test("each source line says in words whose page it is, from the fact's own field", () => {
+    const cited = new Set(FREE_TERMS_DEFS.flatMap((d) => d.facts));
+    for (const entry of AIRLINE_FACTS) {
+      for (const f of entry.facts) {
+        if (cited.has(f.source.url)) expect(f.source.by, f.source.url).toBeDefined();
+        if (f.source.secondHand && f.source.by) expect(f.source.by, f.source.url).toBe("report");
+      }
+    }
+    const kinds = new Set<string>();
+    for (const row of [...freeTermsFlying(), ...freeTermsAnnounced()]) {
+      for (const s of row.sources) {
+        kinds.add(s.by);
+        const href = s.url.replace(/&/g, "&amp;");
+        const words =
+          s.by === "airline"
+            ? `<span data-source-by="airline">the airline's own statement</span>: `
+            : `<span data-source-by="report">reported by</span> `;
+        expect(page, `${row.slug} ${s.label}`).toContain(`${words}<a href="${href}"`);
+      }
+    }
+    expect([...kinds].sort()).toEqual(["airline", "report"]);
+  });
+
+  test("each airline's name links to a hub page that serves", async () => {
+    for (const row of [...freeTermsFlying(), ...freeTermsAnnounced()]) {
+      expect(page).toContain(`href="/airlines/${row.slug}"`);
+      expect((await bodyOf(app, `/airlines/${row.slug}`, HUB)).status, row.slug).toBe(200);
+    }
+  });
+
+  test("FAQ markup holds exactly the questions the page shows", () => {
+    const faq = freeTermsFaq();
+    const ld = [...page.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)]
+      .map((m) => JSON.parse(m[1]))
+      .filter((j) => j["@type"] === "FAQPage");
+    expect(ld.length).toBe(1);
+    expect(ld[0].mainEntity.map((q: { name: string }) => q.name)).toEqual(faq.map((f) => f.q));
+    for (const f of faq) {
+      expect(page).toContain(f.q);
+      expect(page).toContain(f.a as string);
+    }
+  });
+
+  test("is in the hub's sitemap and llms.txt, dated by its newest statement", async () => {
+    const sitemap = (await bodyOf(app, "/sitemap.xml", HUB)).text;
+    const entry = sitemap.match(
+      /<url>\s*<loc>https:\/\/[^<]*\/is-starlink-free<\/loc>[\s\S]*?<\/url>/
+    );
+    expect(entry?.[0]).toContain(`<lastmod>${freeTermsLatest()}T00:00:00.000Z</lastmod>`);
+    expect((await bodyOf(app, "/llms.txt", HUB)).text).toContain(`https://${HUB}/is-starlink-free`);
+  });
+
+  test("is linked from the hub's own answer on free Wi-Fi, and from its footer", async () => {
+    const home = text((await bodyOf(app, "/", HUB)).text);
+    const answer = home.slice(home.indexOf("Is Starlink Wi-Fi free on every airline?"));
+    expect(answer.slice(0, 1200)).toContain('href="/is-starlink-free"');
+    const other = text((await bodyOf(app, "/airlines", HUB)).text);
+    expect(other).toContain('<a href="/is-starlink-free"');
+  });
+
+  test("sits on the route United's page already had, and adds no route tag", () => {
+    expect(app.routeTags).toContain("/is-starlink-free");
+    expect(app.routeTags.filter((t) => /free|terms/.test(t))).toEqual(["/is-starlink-free"]);
+  });
+
+  test("the hub's other intent page stays off, and other tenants serve neither", async () => {
+    expect((await bodyOf(app, "/how-to-check", HUB)).status).toBe(404);
+    expect(SITES.airline.features.intentPages).toBe(false);
+    for (const site of Object.values(SITES)) {
+      if (site.features.freePage) continue;
+      expect((await bodyOf(app, "/is-starlink-free", site.canonicalHost)).status, site.key).toBe(
+        404
+      );
+    }
+  });
+
+  test("United's own page is unchanged: one airline's access story", async () => {
+    const ua = text((await bodyOf(app, "/is-starlink-free", UA)).text);
+    expect(ua).toContain("Is United Starlink Wi-Fi free?");
+    expect(ua).not.toContain("data-free-terms=");
+  });
+});
+
+describe("the when answer on a tenant's /install-rate", () => {
+  const NOW = Date.parse("2026-11-15T00:00:00Z");
+  const daily: DailyInstalls[] = ["2026-08", "2026-09", "2026-10"].flatMap((month) =>
+    Array.from({ length: 10 }, (_, i) => ({
+      day: `${month}-${String(i + 1).padStart(2, "0")}`,
+      installs: 4,
+    }))
+  );
+  const airline = (equipped: number, total: number, withPace = true): AirlineInstallRate => ({
+    code: "UA",
+    name: "United Airlines",
+    shortName: "United",
+    accentColor: "#000",
+    statusLabel: "Installing",
+    phaseNote: "",
+    asOfDate: "Nov 15, 2026",
+    noun: "United Airlines aircraft",
+    stats: computeInstallRate({
+      daily: withPace ? daily : [],
+      equipped,
+      total,
+      targets: rolloutTargets("UA"),
+      nowMs: NOW,
+    }),
+  });
+  const said = (a: AirlineInstallRate) => {
+    const when = whenAnswer(a);
+    return when
+      ? text(ReactDOMServer.renderToStaticMarkup(React.createElement("p", null, when.dek))).replace(
+          /<[^>]+>/g,
+          ""
+        )
+      : null;
+  };
+  const whole = rolloutTargets("UA").find((t) => t.fractionOfTracked === 1);
+  const target = `United says its whole fleet will have Starlink Wi-Fi, free for MileagePlus members, by the end of 2027 (stated ${formatFactDate(whole?.statedOn ?? "")}, ${whole?.source.title})`;
+
+  test("gives United's target with its source, then the month the measured pace reaches it", () => {
+    const a = airline(600, 1000);
+    const p = a.stats.projections.find((x) => x.target.fractionOfTracked === 1);
+    expect(p?.projectedMonth).toBe("2027-09");
+    expect(said(a)).toBe(
+      `${target}; our count reaches the whole fleet in Sep 2027 if the Aug–Oct 2026 pace of about 40 a month holds.`
+    );
+    expect(whenAnswer(a)?.heading).toBe("When will United have free Wi-Fi on every plane?");
+  });
+
+  test("gives the target alone where the counts disagree", () => {
+    const a = airline(1100, 1000);
+    expect(a.stats.projections.every((p) => p.rosterDisagrees)).toBe(true);
+    expect(said(a)).toBe(`${target}.`);
+  });
+
+  test("gives the target alone with no pace to carry forward, or once reached", () => {
+    expect(said(airline(600, 1000, false))).toBe(`${target}.`);
+    expect(said(airline(1000, 1000))).toBe(`${target}.`);
+  });
+
+  test("an airline with no whole-fleet target of its own gets no such heading", () => {
+    const a = airline(600, 1000);
+    const spans = { ...a, stats: { ...a.stats, projections: [] } };
+    expect(whenAnswer(spans)).toBeNull();
+  });
+
+  test("only United's page opens with it: every other tenant's is as it was", async () => {
+    // Alaska has a whole-fleet target of its own, and still gets no sentence:
+    // its target page says "by 2027" and names no programme.
+    const alaska = rolloutTargets("AS");
+    expect(alaska.some((t) => t.fractionOfTracked === 1 && !t.fractionSpans)).toBe(true);
+    const as: AirlineInstallRate = {
+      ...airline(600, 1000),
+      code: "AS",
+      name: "Alaska Airlines",
+      shortName: "Alaska",
+      stats: computeInstallRate({
+        daily,
+        equipped: 200,
+        total: 400,
+        targets: alaska,
+        nowMs: NOW,
+      }),
+    };
+    expect(as.stats.projections.some((p) => p.target.fractionOfTracked === 1)).toBe(true);
+    expect(whenAnswer(as)).toBeNull();
+
+    for (const site of Object.values(SITES)) {
+      if (site.key === SITES.united.key) continue;
+      const res = await bodyOf(app, "/install-rate", site.canonicalHost);
+      if (res.status !== 200) continue;
+      const html = text(res.text);
+      expect(html.match(/<h1[^>]*>([^<]*)<\/h1>/)?.[1], site.key).toBe("Starlink install pace");
+      expect(html, site.key).not.toContain("have free Wi-Fi on every plane");
+    }
+  });
+
+  test("the hub's install pace page keeps its own heading", async () => {
+    const hub = await bodyOf(app, "/install-rate", HUB);
+    if (hub.status === 200) expect(text(hub.text)).not.toContain("have free Wi-Fi on every plane");
+  });
+});

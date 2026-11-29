@@ -180,18 +180,23 @@ describe("intent pages", () => {
   test("intent pages 404 where the feature is off", async () => {
     for (const path of ["/how-to-check", "/is-starlink-free"]) {
       expect((await getText(path, AS)).status, `${path} on alaska`).toBe(404);
-      expect((await getText(path, SITES.airline.canonicalHost)).status, `${path} on hub`).toBe(404);
     }
+    // The hub serves every airline's terms at /is-starlink-free
+    // (free-terms.test.ts), and still has no flight check to explain.
+    expect((await getText("/how-to-check", SITES.airline.canonicalHost)).status).toBe(404);
   });
 
   test("sitemap advertises intent pages only where they serve", async () => {
     for (const site of Object.values(SITES)) {
       const { text } = await getText("/sitemap.xml", site.canonicalHost);
-      for (const path of ["/how-to-check", "/is-starlink-free"]) {
+      for (const [path, feature] of [
+        ["/how-to-check", "intentPages"],
+        ["/is-starlink-free", "freePage"],
+      ] as const) {
         expect(
           text.includes(`https://${site.canonicalHost}${path}`),
           `${site.key} sitemap ${path}`
-        ).toBe(site.features.intentPages);
+        ).toBe(site.features[feature]);
       }
     }
   });
