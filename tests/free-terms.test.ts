@@ -1,8 +1,8 @@
 /**
  * The hub's /is-starlink-free: every airline's stated terms on one page, each
  * row held to a dated fact in rollout-facts.ts. And the "when" answer that
- * opens a tenant's /install-rate, which gives the airline's target alone
- * wherever the page itself projects nothing.
+ * opens a tenant's /install-rate and follows the count on its /timeline, which
+ * gives the airline's target alone wherever the page itself projects nothing.
  */
 
 import { beforeAll, describe, expect, test } from "bun:test";
@@ -18,8 +18,14 @@ import {
 import { SITES } from "../src/airlines/registry";
 import { AIRLINE_FACTS, formatFactDate } from "../src/airlines/rollout-facts";
 import { rolloutTargets } from "../src/airlines/targets";
+import {
+  type ChartModel,
+  chartDescription,
+  chartModel,
+} from "../src/components/charts/rollout-math";
 import { freeTermsAnswer, freeTermsFaq } from "../src/components/free-terms-page";
 import { type AirlineInstallRate, whenAnswer } from "../src/components/install-rate-page";
+import TimelinePage from "../src/components/timeline-page";
 import { createApp } from "../src/server/app";
 import { type DailyInstalls, computeInstallRate } from "../src/utils/install-rate";
 import { bodyOf, openSnapshot } from "./helpers";
@@ -348,5 +354,63 @@ describe("the when answer on a tenant's /install-rate", () => {
   test("the hub's install pace page keeps its own heading", async () => {
     const hub = await bodyOf(app, "/install-rate", HUB);
     if (hub.status === 200) expect(text(hub.text)).not.toContain("have free Wi-Fi on every plane");
+  });
+
+  describe("the same sentence under the timeline's count", () => {
+    const header = (html: string) =>
+      text(html.match(/<header[^>]*>(?:(?!<\/header>)[\s\S])*<h1[\s\S]*?<\/header>/)?.[0] ?? "")
+        .replace(/<[^>]+>/g, "")
+        .replace(/\s+/g, " ");
+    const timeline = (a: AirlineInstallRate) =>
+      ReactDOMServer.renderToStaticMarkup(
+        React.createElement(TimelinePage, {
+          site: SITES.united,
+          stats: a.stats,
+          asOfDate: a.asOfDate,
+          accent: a.accentColor,
+        })
+      );
+
+    test("follows the count, and names the month the chart's dashed line is drawn to", () => {
+      const a = airline(600, 1000);
+      const html = timeline(a);
+      const sentence = said(a) as string;
+      expect(sentence).toContain("in Sep 2027 if");
+      expect(header(html)).toContain(`have Starlink as of ${a.asOfDate}. ${sentence}`);
+      // The chart's own account of its dashed line: the same pace, the same month.
+      const model = chartModel(a.stats, []);
+      expect(model?.projection).not.toBeNull();
+      expect(model?.paceText).not.toBeNull();
+      expect(sentence).toContain(`if ${model?.paceText} holds`);
+      const drawn = chartDescription(model as ChartModel, "United Airlines");
+      expect(drawn).toContain(`If ${model?.paceText} holds:`);
+      expect(drawn).toContain("reached around Sep 2027");
+      expect(text(html)).toContain(drawn);
+    });
+
+    test("gives United's target alone where the page projects nothing", () => {
+      for (const a of [airline(1100, 1000), airline(600, 1000, false), airline(1000, 1000)]) {
+        const head = header(timeline(a));
+        expect(head).toContain(`${target}.`);
+        expect(head).not.toContain("our count reaches");
+      }
+    });
+
+    test("served: United's timeline carries the sentence its install pace page opens with", async () => {
+      const head = async (path: string) => header((await bodyOf(app, path, UA)).text);
+      const sentence = (await head("/install-rate")).match(/United says its whole fleet.*\./)?.[0];
+      expect(sentence).toBeDefined();
+      expect(await head("/timeline")).toContain(`. ${sentence} `);
+    });
+
+    test("no other site's timeline gains it", async () => {
+      for (const site of Object.values(SITES)) {
+        if (site.key === SITES.united.key) continue;
+        const res = await bodyOf(app, "/timeline", site.canonicalHost);
+        if (res.status !== 200) continue;
+        expect(text(res.text), site.key).not.toContain("says its whole fleet will have");
+        expect(text(res.text), site.key).not.toContain("our count reaches");
+      }
+    });
   });
 });

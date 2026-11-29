@@ -270,7 +270,7 @@ const WHEN_ANSWER_AIRLINES: ReadonlySet<string> = new Set(["UA"]);
  * month follows targetStatus's rule: none where the counts disagree or the
  * pace can't be carried forward, and then the target stands alone. */
 export function whenAnswer(
-  a: AirlineInstallRate
+  a: Pick<AirlineInstallRate, "code" | "shortName" | "stats">
 ): { heading: string; dek: React.ReactNode } | null {
   if (!WHEN_ANSWER_AIRLINES.has(a.code)) return null;
   const p = wholeFleetTarget(a.stats);
