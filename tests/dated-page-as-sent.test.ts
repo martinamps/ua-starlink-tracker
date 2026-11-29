@@ -237,7 +237,8 @@ describe("the page as sent and the browser's answer agree", () => {
     expect(p.status).toBe(200);
     expect(p.title).toMatch(/^Does UA1 on \w{3} \d{1,2} Have Starlink Wi-Fi\?$/);
     expect(p.firstLine).toMatch(/^No — UA1 on \w{3} \d{1,2} doesn't have Starlink$/);
-    expect(p.description.startsWith(`${p.firstLine}.`)).toBe(true);
+    expect(p.description).toMatch(/^Aircraft as of \w{3} \d{1,2}, \d\d:\d\d UTC\. /);
+    expect(p.description).toContain(` ${p.firstLine}. `);
     expect(p.description).toContain("N81107");
     expect(p.description).toContain("Panasonic Wi-Fi");
     expect(p.description).toMatch(/Aircraft as of \w{3} \d{1,2}, \d\d:\d\d UTC\./);
@@ -310,7 +311,7 @@ describe("the page as sent and the browser's answer agree", () => {
   test("UA9: a number known only from the log still sends its card's line", async () => {
     const p = await sent(`/check-flight/UA9/${DATE_UA1}`);
     expect(p.firstLine).toMatch(/^No — UA9 on /);
-    expect(p.description.startsWith(`${p.firstLine}.`)).toBe(true);
+    expect(p.description).toContain(` ${p.firstLine}. `);
     expect(p.html).toContain('content="noindex, follow"');
   });
 

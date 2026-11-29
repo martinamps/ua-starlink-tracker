@@ -337,7 +337,7 @@ describe("through the app: the page as sent and what its script draws", () => {
       expect(segments.some((s) => s.hasStarlink === false)).toBe(true);
 
       expectNamedRight(page.firstLine, segments);
-      expect(page.description).toStartWith(page.firstLine.slice(0, 60));
+      expect(page.description).toContain(` ${page.firstLine.slice(0, 60)}`);
       expect(drawn(body, page.config).headline).toBe(page.firstLine);
     });
   }
