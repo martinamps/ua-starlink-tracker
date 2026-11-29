@@ -189,6 +189,65 @@ describe("scheduled airborne legs", () => {
   });
 });
 
+describe("the in-the-air line", () => {
+  // Three planes up this morning, one now: the line, its peak and its low are
+  // the hours ahead the caption names, never the hours already flown.
+  function busyMorning(): Db {
+    const db = makeSyntheticDb();
+    for (const t of ["N100SY", "N101SY", "N102SY", "N103SY"]) equipped(db, t);
+    leg(db, "N100SY", "UA10", "ORD", "DEN", NOW - 5 * H, NOW - 2 * H);
+    leg(db, "N101SY", "UA11", "ORD", "SFO", NOW - 5 * H, NOW - 2 * H);
+    leg(db, "N102SY", "UA12", "ORD", "IAH", NOW - 5 * H, NOW - 2 * H);
+    leg(db, "N103SY", "UA13", "DEN", "SFO", NOW - H, NOW + 2 * H);
+    return db;
+  }
+
+  test("starts at now, and its peak and low are from now on", () => {
+    const db = busyMorning();
+    const pulse = computePulse(db, "UA", NOW);
+    expect(pulse.sparkline[0]).toBe(pulse.now);
+    expect(pulse.peak).toBe(1);
+    expect(pulse.trough).toBe(1);
+    // It ends at the last stored arrival, not at a promised three days.
+    expect(pulse.through).toBe(NOW + 2 * H);
+    db.close();
+  });
+
+  test("the caption and the image's label say what the line covers", () => {
+    const db = busyMorning();
+    const site = Object.values(SITES).find((s) => s.scope === "UA");
+    if (!site) throw new Error("no UA site");
+    const html = ReactDOMServer.renderToStaticMarkup(
+      <InTheAir pulse={computePulse(db, "UA", NOW)} site={site} basemapHref={null} />
+    );
+    expect(html).not.toContain("Next 3 days");
+    expect(html).toContain("From now through the next 2 hours: peak 1, low 1");
+    expect(html).toContain(
+      'aria-label="Starlink aircraft in the air from now through the next 2 hours.'
+    );
+    expect(html).toMatch(/<span>Now<\/span> <span>in 2 hours<\/span>/);
+    db.close();
+  });
+
+  test("a schedule that runs past three days is cut at three days, and says so", () => {
+    const db = makeSyntheticDb();
+    equipped(db, "N100SY");
+    for (let i = 0; i < 8; i++) {
+      leg(db, "N100SY", `UA${20 + i}`, "ORD", "DEN", NOW + i * 10 * H, NOW + (i * 10 + 3) * H);
+    }
+    const pulse = computePulse(db, "UA", NOW);
+    expect(pulse.through - NOW).toBe(72 * H);
+    expect(pulse.sparkline.length).toBe(72 * 2 + 1);
+    const site = Object.values(SITES).find((s) => s.scope === "UA");
+    if (!site) throw new Error("no UA site");
+    const html = ReactDOMServer.renderToStaticMarkup(
+      <InTheAir pulse={pulse} site={site} basemapHref={null} />
+    );
+    expect(html).toContain("From now through the next 3 days: peak 1, low 0");
+    db.close();
+  });
+});
+
 describe("the in-the-air block", () => {
   const site = Object.values(SITES).find((s) => s.scope === "UA");
   if (!site) throw new Error("no UA site");

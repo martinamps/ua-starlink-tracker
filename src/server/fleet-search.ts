@@ -36,14 +36,33 @@ export interface FleetSearchHit {
 
 export type FleetSearchResult =
   | { kind: "go"; href: string }
-  | { kind: "list"; query: string; hits: FleetSearchHit[]; partial: boolean; total: number }
-  | { kind: "none"; query: string; reason: "empty" | "too_long" | "no_match" };
+  | {
+      kind: "list";
+      query: string;
+      hits: FleetSearchHit[];
+      partial: boolean;
+      total: number;
+      /** Types the query names that the by-type list shows but no page serves. */
+      listed?: string[];
+    }
+  | { kind: "none"; query: string; reason: "empty" | "too_long" | "no_match" }
+  | { kind: "none"; query: string; reason: "listed_only"; listed: string[] };
+
+/** A row of /fleet's by-type list: its label, and every name it goes by. */
+export interface ListedType {
+  label: string;
+  names: readonly string[];
+}
 
 export interface FleetSearchDeps {
   /** The site's airline; null on the hub. */
   pinned: AirlineConfig | null;
   /** Type pages this host serves. */
   types: readonly AircraftPageDef[];
+  /** Names of the types /fleet's by-type list shows that have no page here
+   * (too few tails, or no page built for them), so a query that names one is
+   * told it is in the list rather than that no such type exists. */
+  listed?: readonly ListedType[];
   /** Where this host answers for a typed tail (own page, sister site or its
    * /fleet row); null when no airline here has it. */
   tailUrl: (typed: string) => string | null;
@@ -96,16 +115,34 @@ const words = (s: string) => s.toLowerCase().match(/[a-z]+|\d+/g) ?? [];
  */
 function looseTypeHits(q: string, deps: FleetSearchDeps): FleetSearchHit[] {
   if (!deps.pinned) return [];
-  const typed = words(q);
-  if (!typed.some((w) => w.length >= 3)) return [];
-  const bareNumber = typed.length === 1 && /^\d+$/.test(typed[0]);
+  const match = looseMatcher(q);
+  if (!match) return [];
   return deps.types
-    .filter((d) => {
-      if (bareNumber) return words(d.name).find((w) => /^\d/.test(w)) === typed[0];
-      const known = new Set([d.slug, d.short, d.name, ...d.aliases].flatMap(words));
-      return typed.every((w) => known.has(w));
-    })
+    .filter((d) => match(d.name, [d.slug, d.short, d.name, ...d.aliases]))
     .map((d) => ({ kind: "type", href: `/fleet/${d.slug}`, label: d.name }));
+}
+
+/** The loose rule over a type's display name and all its names, or null when
+ * the query can't name a type loosely (no word of three or more). */
+function looseMatcher(q: string): ((name: string, names: readonly string[]) => boolean) | null {
+  const typed = words(q);
+  if (!typed.some((w) => w.length >= 3)) return null;
+  const bareNumber = typed.length === 1 && /^\d+$/.test(typed[0]);
+  return (name, names) => {
+    if (bareNumber) return words(name).find((w) => /^\d/.test(w)) === typed[0];
+    const known = new Set(names.flatMap(words));
+    return typed.every((w) => known.has(w));
+  };
+}
+
+/** The by-type list's names, with no page here, that the query names. */
+function listedTypeHits(q: string, deps: FleetSearchDeps): string[] {
+  if (!deps.pinned || !deps.listed?.length) return [];
+  const key = compact(q);
+  const match = looseMatcher(q);
+  return deps.listed
+    .filter((t) => t.names.some((n) => compact(n) === key) || (match?.(t.label, t.names) ?? false))
+    .map((t) => t.label);
 }
 
 function flightHit(q: string, deps: FleetSearchDeps): FleetSearchHit | null {
@@ -185,9 +222,22 @@ export function resolveFleetQuery(raw: string, deps: FleetSearchDeps): FleetSear
   const exact = [...types, ...tails.exact, ...(flight ? [flight] : [])];
   if (types.length === 0) {
     const loose = looseTypeHits(q, deps);
-    if (loose.length > 0) {
+    // A type the list below shows is answered as one even with no page, so
+    // "787" with no 787 page is never a silent hop to flight UA787.
+    const listed = listedTypeHits(q, deps);
+    if (loose.length > 0 || listed.length > 0) {
       const hits = [...loose, ...exact];
-      return { kind: "list", query: q, hits, partial: false, total: hits.length };
+      if (hits.length === 0) {
+        return { kind: "none", query: echoFleetQuery(q), reason: "listed_only", listed };
+      }
+      return {
+        kind: "list",
+        query: q,
+        hits,
+        partial: false,
+        total: hits.length,
+        ...(listed.length ? { listed } : {}),
+      };
     }
   }
   if (exact.length === 1) return { kind: "go", href: exact[0].href };

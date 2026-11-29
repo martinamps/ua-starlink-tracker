@@ -18,9 +18,14 @@ import { airportPairCurve } from "../routes-map/network";
 import { tailHref } from "../tail-link";
 import { fmt, utcDayTime } from "../ui/format";
 
-// computePulse's window runs six hours back to 66 ahead; "next 3 days" is
-// close enough for a reader and avoids the odd 6/66 split.
-const PULSE_WINDOW = "next 3 days";
+/** What the line covers, from now: "3 days" when it runs the whole way, else
+ * the hours the stored schedule reaches. */
+export function pulseSpan(pulse: FleetPulse): { next: string; end: string } {
+  const hours = Math.floor((pulse.through - pulse.asOf) / 3600);
+  if (hours >= 72) return { next: "3 days", end: "in 3 days" };
+  if (hours <= 1) return { next: "hour", end: hours < 1 ? "in 30 min" : "in 1 hour" };
+  return { next: `${fmt(hours)} hours`, end: `in ${fmt(hours)} hours` };
+}
 
 export const IN_THE_AIR_ID = "in-the-air";
 
@@ -122,6 +127,7 @@ export function InTheAir({
   basemapHref: string | null;
 }) {
   const haveData = pulse.sparkline.length > 0 || pulse.legs.length > 0;
+  const span = pulseSpan(pulse);
   const asOf = pulse.asOf;
   const data = airData(pulse, site, Boolean(basemapHref));
   const legs = expandAir(data);
@@ -196,16 +202,20 @@ export function InTheAir({
             </details>
           </div>
         )}{" "}
-        {pulse.sparkline.length > 0 && pulse.peak > 0 && (
+        {pulse.sparkline.length > 1 && pulse.peak > 0 && (
           <div className="mt-6 text-center">
             <Sparkline
               values={pulse.sparkline}
               peak={pulse.peak}
               className="h-16 w-full"
-              label={`Starlink aircraft in the air, ${PULSE_WINDOW}. Peak ${fmt(pulse.peak)}.`}
-            />
+              label={`Starlink aircraft in the air from now through the next ${span.next}. Peak ${fmt(pulse.peak)}.`}
+            />{" "}
+            <p className="mt-1 flex justify-between text-xs text-muted" aria-hidden="true">
+              <span>Now</span> <span>{span.end}</span>
+            </p>{" "}
             <p className="text-xs text-muted mt-2 tabular-nums">
-              Next 3 days: peak {fmt(pulse.peak)}, low {fmt(pulse.trough)} in the air at once.
+              From now through the next {span.next}: peak {fmt(pulse.peak)}, low {fmt(pulse.trough)}{" "}
+              in the air at once.
             </p>
           </div>
         )}

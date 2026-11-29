@@ -8046,13 +8046,21 @@ function oneLegAtATime(rows: PulseRow[]): PulseRow[] {
   return out.sort((x, y) => x.d - y.d || x.fn.localeCompare(y.fn));
 }
 
+/** How far ahead /fleet's in-air line runs at most. */
+export const PULSE_SPAN_SEC = 72 * 3600;
+/** The line's sample spacing. */
+export const PULSE_STEP_SEC = 1800;
+
 export function computePulse(
   db: Database,
   airline?: AirlineFilter,
   nowSec = unixNow()
 ): FleetPageData["pulse"] {
+  // Rows reach six hours back, so a schedule that ended this evening still
+  // reads as data ("none in the air"), not as no data. The line, its peak and
+  // its low start at now and run three days on: the caption's own words.
   const winStart = nowSec - 6 * 3600;
-  const winCap = nowSec + 66 * 3600;
+  const winCap = nowSec + PULSE_SPAN_SEC;
 
   // A flight airborne at winStart departed before it; no leg is longer than a day.
   const slots = departureSlots(airline, { from: winStart - DAY_SEC, to: winCap + 1 });
@@ -8090,6 +8098,7 @@ export function computePulse(
     return {
       now: 0,
       sparkline: [],
+      through: nowSec,
       peak: 0,
       trough: 0,
       totalHours: 0,
@@ -8110,14 +8119,14 @@ export function computePulse(
   events.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
 
   const winEnd = Math.min(lastArrival, winCap);
-  const step = 1800;
+  const step = PULSE_STEP_SEC;
   const sparkline: number[] = [];
   let airborne = 0;
   let ei = 0;
   let peak = 0;
   let trough = Number.POSITIVE_INFINITY;
 
-  for (let t = winStart; t <= winEnd; t += step) {
+  for (let t = nowSec; t <= Math.max(winEnd, nowSec); t += step) {
     while (ei < events.length && events[ei][0] <= t) {
       airborne += events[ei][1];
       ei++;
@@ -8130,6 +8139,7 @@ export function computePulse(
   return {
     now: airborneNow,
     sparkline,
+    through: nowSec + Math.max(0, sparkline.length - 1) * step,
     // The buckets sample every half hour; the exact count can sit above them.
     peak: Math.max(peak, airborneNow),
     trough: Math.min(trough, airborneNow),
