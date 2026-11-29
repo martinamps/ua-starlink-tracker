@@ -775,6 +775,38 @@ function firmNoLabel(tails: string[], wifiWords: string[]): string {
   return `assigned ${uniq(tails)}, ${uniq(wifiWords.map((w) => (w === "no" ? "no WiFi" : w)))}`;
 }
 
+interface NamedLeg {
+  tail_number: string;
+  origin: string | null;
+  destination: string | null;
+  departure_time: number;
+}
+
+/**
+ * A no that holds for only some of the number's legs: the lookup put another
+ * leg on a tail we hold no status for. `hasStarlink` stays false in the APIs,
+ * but an assistant repeats this text to a traveller who may be on that leg,
+ * so it opens as the flight page does ("Not sure yet"), names each unchecked
+ * leg and tail, and says no only for the legs whose aircraft we did check.
+ */
+function partNoText(
+  subject: string,
+  date: string,
+  unchecked: NamedLeg[],
+  checked: { leg: NamedLeg; plane: string }[]
+): string {
+  const pair = (l: NamedLeg) => `${l.origin ?? "?"} → ${l.destination ?? "?"}`;
+  const all = [...unchecked, ...checked.map((c) => c.leg)];
+  // One leg held twice (two departures that day) is told apart by its time.
+  const label = (l: NamedLeg) =>
+    all.filter((o) => pair(o) === pair(l)).length > 1
+      ? `${pair(l)} departing ${new Date(l.departure_time * 1000).toISOString()}`
+      : pair(l);
+  const open = unchecked.map((l) => `tail ${l.tail_number} for ${label(l)}`).join("; ");
+  const nos = checked.map((c) => `${label(c.leg)}: ${c.plane}`).join("; ");
+  return `⚠️ Not sure yet — ${subject} on ${date} is on ${open}, which we haven't checked, so this is not a no for the whole flight. No Starlink on ${nos} — NOT Starlink. Aircraft swaps can happen.`;
+}
+
 function invalidDateError(): ToolResult {
   return toolError("Error: invalid date format. Use YYYY-MM-DD.", "invalid_argument");
 }
@@ -953,7 +985,19 @@ export async function renderCheckFlightVerdict(
         withAlt(
           altBlock,
           withLegNote(
-            `❌ No Starlink: ${legSubject(verdict)} on ${date} is assigned to tail ${a.tail} (${a.aircraft || "aircraft"}), verified as ${wifi} WiFi — NOT Starlink. Aircraft swaps can happen, but the assignment is currently firm.${verdict.fr24Error ? ` ${SWAP_DEGRADED_NOTE}` : ""}`,
+            verdict.unchecked?.length
+              ? partNoText(legSubject(verdict), date, verdict.unchecked, [
+                  {
+                    leg: {
+                      tail_number: a.tail,
+                      origin: a.origin,
+                      destination: a.destination,
+                      departure_time: a.departure,
+                    },
+                    plane: `tail ${a.tail} (${a.aircraft || "aircraft"}), verified as ${wifi} WiFi`,
+                  },
+                ])
+              : `❌ No Starlink: ${legSubject(verdict)} on ${date} is assigned to tail ${a.tail} (${a.aircraft || "aircraft"}), verified as ${wifi} WiFi — NOT Starlink. Aircraft swaps can happen, but the assignment is currently firm.${verdict.fr24Error ? ` ${SWAP_DEGRADED_NOTE}` : ""}`,
             verdict
           )
         )
@@ -982,6 +1026,7 @@ export async function renderCheckFlightVerdict(
 
     case "fr24_no": {
       const no = verdict.segments.filter((s) => s.hasStarlink === false);
+      const unchecked = verdict.segments.filter((s) => s.hasStarlink === null);
       const altBlock = answersOtherLeg(verdict.leg)
         ? ""
         : buildAlternativesBlock(
@@ -1002,7 +1047,17 @@ export async function renderCheckFlightVerdict(
         withAlt(
           altBlock,
           withLegNote(
-            `❌ No Starlink: ${legSubject(verdict)} on ${date} is assigned to ${no.map((s) => `tail ${s.tail_number} (${s.aircraft_model || "aircraft"}, ${wifiLabel(s.verified_wifi)} WiFi)`).join("; ")} — NOT Starlink. Aircraft swaps can happen, but the assignment is currently firm.`,
+            unchecked.length > 0
+              ? partNoText(
+                  legSubject(verdict),
+                  date,
+                  unchecked,
+                  no.map((s) => ({
+                    leg: s,
+                    plane: `tail ${s.tail_number} (${s.aircraft_model || "aircraft"}, ${wifiLabel(s.verified_wifi)} WiFi)`,
+                  }))
+                )
+              : `❌ No Starlink: ${legSubject(verdict)} on ${date} is assigned to ${no.map((s) => `tail ${s.tail_number} (${s.aircraft_model || "aircraft"}, ${wifiLabel(s.verified_wifi)} WiFi)`).join("; ")} — NOT Starlink. Aircraft swaps can happen, but the assignment is currently firm.`,
             verdict
           )
         )
