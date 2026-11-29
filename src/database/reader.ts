@@ -66,8 +66,10 @@ import {
   getHeldLegDays,
   getListedSightings,
   getListedSightingsBetween,
+  getListedSince,
   getLoggedAircraft,
   getLoggedDepartures,
+  getOldestAssignmentDate,
   getSameDayStarlinkAlternatives,
   hasUnreadAircraft,
   isKnownFlightNumber,
@@ -467,12 +469,21 @@ export interface ScopedReader {
   getTailStarlinkFlag(tail: string, airline: string): number | null;
   /** The same rows for a past date, read from the year-long flown record too. */
   getFlownAssignmentHistory(variants: readonly string[], depDate: string): AssignmentLogRow[];
+  /** Earliest local date the assignment tables still hold; null when empty. */
+  getOldestAssignmentDate(): string | null;
+  /** The day we found a tail on a Starlink list, this scope's or a partner's. */
+  getListedSince(tail: string): string | null;
   /** The flight's held legs by local date, in [fromDate, toDate]. */
   getHeldLegDays(variants: readonly string[], fromDate: string, toDate: string): HeldLegDay[];
   /** A route, a scheduled leg or a logged assignment exists under one of the spellings. */
   isKnownFlightNumber(variants: readonly string[]): boolean;
   getSameDayStarlinkAlternatives(q: SameDayAlternativesQuery): SameDayAlternative[];
-  logResolvedAssignments(flightNumber: string, legs: readonly ResolvedLeg[], now: number): void;
+  logResolvedAssignments(
+    flightNumber: string,
+    legs: readonly ResolvedLeg[],
+    now: number,
+    flagReadAt?: number
+  ): void;
   /** Stamps the tails logged on departures a lookup returned without them;
    * spans operatingPartners like getListedSightings, which skips such rows. */
   withdrawUnreturnedSightings(
@@ -754,11 +765,14 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getNamedOfType: (family) => (scope === "ALL" ? 0 : namedOfType(db, scope, family)),
     getTailStarlinkFlag: (tail, airline) => tailStarlinkFlag(db, tail, airline),
     getFlownAssignmentHistory: (v, d) => getFlownAssignmentHistory(db, airlines, v, d),
+    getOldestAssignmentDate: () => getOldestAssignmentDate(db, airlines),
+    getListedSince: (tail) => getListedSince(db, withOperatingPartners(airlines), tail),
     getHeldLegDays: (v, from, to) =>
       getHeldLegDays(db, withOperatingPartners(airlines), v, from, to),
     isKnownFlightNumber: (v) => isKnownFlightNumber(db, airlines, v),
     getSameDayStarlinkAlternatives: (q) => getSameDayStarlinkAlternatives(db, airlines, q),
-    logResolvedAssignments: (fn, legs, now) => logResolvedAssignments(db, airlines, fn, legs, now),
+    logResolvedAssignments: (fn, legs, now, flagReadAt) =>
+      logResolvedAssignments(db, airlines, fn, legs, now, flagReadAt),
     withdrawUnreturnedSightings: (fn, returned, now) =>
       withdrawUnreturnedSightings(db, withOperatingPartners(airlines), fn, returned, now),
     noteUnreadAircraft: (fn, returned, now) =>

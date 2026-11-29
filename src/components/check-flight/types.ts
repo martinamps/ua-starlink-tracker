@@ -174,3 +174,58 @@ export interface PlaneSwap {
    * than one leg that day, so the note can say which one changed. */
   leg?: { dep: string; arr: string | null } | null;
 }
+
+/** One departure of a past flight, from our stored assignment rows. */
+export interface FlownDeparture {
+  /** IATA. */
+  origin: string;
+  destination: string | null;
+  /** Scheduled departure as last logged (unix seconds). */
+  departure: number | null;
+  /** IANA zone of the departure airport; null renders UTC. */
+  zone: string | null;
+  /** The aircraft we last saw assigned. */
+  tail: string;
+  aircraft: string | null;
+  /** Its page on this host, for a plane the host has one for. */
+  href: string | null;
+  /** The Starlink flag stored with the row, as our tables read when it was
+   * written; null for an aircraft we had no record of in either fleet table. */
+  starlink: boolean | null;
+  /** When that flag was read (unix seconds). */
+  starlinkReadAt: number;
+  /** The flag was read on the flight's day: no later than the scheduled
+   * departure and within a day before it. Only then does it say what the
+   * plane was on the flight; a later reading can be of a later install. */
+  starlinkAsOfFlight: boolean;
+  /** The day we found the aircraft on a Starlink list, from its listing as it
+   * stands now; set only where the flag does not settle the flight's day. */
+  listedSince: string | null;
+  /** When we last saw it assigned (unix seconds). */
+  lastSeen: number;
+  /** Still the assignment close to departure, by the calendar feed's rule,
+   * and not withdrawn by a later lookup. */
+  confirmed: boolean;
+  /** Confirmed, and last seen close enough to departure to say so in words:
+   * inside the flight updater's own re-read interval, or after departure. */
+  near: boolean;
+  /** A later lookup returned the departure without this aircraft. */
+  withdrawn: boolean;
+  swap: PlaneSwap | null;
+}
+
+/**
+ * What a dated page says once its date has passed. "none": the date is inside
+ * our records and the number is known, but no aircraft was logged for it.
+ */
+export interface FlownAnswer {
+  flightNumber: string;
+  date: string;
+  state: "record" | "none" | "before_records" | "unknown_number";
+  /** Earliest first; empty unless `state` is "record". */
+  departures: FlownDeparture[];
+  /** Airports the number left more than once that date, by our rows. */
+  repeated: string[];
+  /** Earliest local date our assignment rows reach; null on an empty store. */
+  recordsSince: string | null;
+}

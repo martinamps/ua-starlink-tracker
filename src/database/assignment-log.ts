@@ -48,6 +48,7 @@ export const ASSIGNMENT_LOG_DDL = `
     first_seen INTEGER NOT NULL,
     last_seen INTEGER NOT NULL,
     withdrawn_at INTEGER,
+    starlink_read_at INTEGER,
     PRIMARY KEY (airline, flight_number, dep_date, departure_airport, tail_number)
   );
   CREATE INDEX IF NOT EXISTS idx_fal_dep_date ON flight_assignment_log(dep_date);
@@ -69,6 +70,8 @@ export const ASSIGNMENT_LOG_DDL = `
     arrival_time INTEGER,
     first_seen INTEGER NOT NULL,
     last_seen INTEGER NOT NULL,
+    withdrawn_at INTEGER,
+    starlink_read_at INTEGER,
     PRIMARY KEY (airline, flight_number, dep_date, departure_airport, tail_number)
   );
   CREATE INDEX IF NOT EXISTS idx_fa_dep_date ON flown_assignments(dep_date);
@@ -100,6 +103,13 @@ export const FLOWN_RETENTION_DAYS = 365;
 const LOG_COLUMNS =
   "airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number, starlink, departure_time, arrival_time, first_seen, last_seen";
 
+/**
+ * When a row's Starlink flag was read from our tables. A row written before
+ * the column existed has none, and its flag was rewritten on every sighting,
+ * so it was read at last_seen.
+ */
+const FLAG_READ_AT = "COALESCE(starlink_read_at, last_seen)";
+
 export interface AssignmentLogRow {
   airline: string;
   flight_number: string;
@@ -112,6 +122,16 @@ export interface AssignmentLogRow {
   arrival_time: number | null;
   first_seen: number;
   last_seen: number;
+  /** When a lookup last returned the departure without this tail; absent on
+   * a database that predates the column. */
+  withdrawn_at?: number | null;
+  /** When `starlink` was read from our tables; read it through flagReadAt. */
+  starlink_read_at?: number | null;
+}
+
+/** When the row's Starlink flag was read (FLAG_READ_AT's twin). */
+export function flagReadAt(row: Pick<AssignmentLogRow, "starlink_read_at" | "last_seen">): number {
+  return row.starlink_read_at ?? row.last_seen;
 }
 
 function utcDate(unixSec: number): string {
@@ -146,10 +166,20 @@ export function tailStarlinkFlag(db: Database, tailNumber: string, airline: stri
 // newer one: it then moves nothing the newer one set.
 const NEWER = "excluded.last_seen >= last_seen";
 
+// The flag is what our tables say when the row is written, and a lookup still
+// answers for a day after the date. Read after the departure it reports, the
+// flag describes the plane then, not on the flight: a plane listed the day
+// after would turn the flight into one that "had Starlink". So the flag a row
+// took before departure is kept, and a row first written after it says when.
+const READ_BEFORE_DEPARTURE = "excluded.starlink_read_at <= excluded.departure_time";
+
 /**
  * Upsert one row per scheduled leg; first_seen survives, last_seen moves
  * forward only. `now` is when the sighting was made: for a lookup, when it
  * was fetched. A sighting older than the row's withdrawal leaves it withdrawn.
+ * `flagReadAt` is when this call runs, where that is later than `now` (a
+ * cached lookup replayed): the Starlink flag is read from the tables as they
+ * are at the call, whenever the sighting was made.
  */
 export function logFlightAssignments(
   db: Database,
@@ -159,7 +189,8 @@ export function logFlightAssignments(
     Flight,
     "flight_number" | "departure_airport" | "arrival_airport" | "departure_time" | "arrival_time"
   >[],
-  now: number
+  now: number,
+  flagReadAt = now
 ): void {
   if (flights.length === 0 || !isRegistration(tailNumber)) return;
   const cfg = AIRLINES[airline];
@@ -167,11 +198,13 @@ export function logFlightAssignments(
   const upsert = db.query(`
     INSERT INTO flight_assignment_log
       (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
-       starlink, departure_time, arrival_time, first_seen, last_seen)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       starlink, departure_time, arrival_time, first_seen, last_seen, starlink_read_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (airline, flight_number, dep_date, departure_airport, tail_number) DO UPDATE SET
       arrival_airport = CASE WHEN ${NEWER} THEN excluded.arrival_airport ELSE arrival_airport END,
-      starlink = excluded.starlink,
+      starlink = CASE WHEN ${READ_BEFORE_DEPARTURE} THEN excluded.starlink ELSE starlink END,
+      starlink_read_at = CASE WHEN ${READ_BEFORE_DEPARTURE}
+        THEN excluded.starlink_read_at ELSE ${FLAG_READ_AT} END,
       departure_time = CASE WHEN ${NEWER} THEN excluded.departure_time ELSE departure_time END,
       arrival_time = CASE WHEN ${NEWER} THEN excluded.arrival_time ELSE arrival_time END,
       last_seen = MAX(last_seen, excluded.last_seen),
@@ -193,7 +226,8 @@ export function logFlightAssignments(
       f.departure_time,
       f.arrival_time,
       now,
-      now
+      now,
+      Math.max(now, flagReadAt)
     );
   }
 }
@@ -216,7 +250,8 @@ export function logResolvedAssignments(
   airlines: readonly string[],
   flightNumber: string,
   legs: readonly ResolvedLeg[],
-  now: number
+  now: number,
+  flagReadAt = now
 ): void {
   const cfg = detectAirline(
     flightNumber,
@@ -238,7 +273,8 @@ export function logResolvedAssignments(
           departure_time: l.departure_time,
           arrival_time: l.arrival_time,
         })),
-        now
+        now,
+        flagReadAt
       );
     }
   } catch {}
@@ -437,9 +473,12 @@ export function hasUnreadAircraft(
 export function pruneAssignmentLog(db: Database, now: number): void {
   const cutoff = utcDate(now - ASSIGNMENT_LOG_RETENTION_DAYS * DAY_SEC);
   db.transaction(() => {
+    // The withdrawal goes with the row: a past flight's answer must still
+    // know that a later lookup no longer showed this aircraft on it.
     db.query(
-      `INSERT OR REPLACE INTO flown_assignments (${LOG_COLUMNS})
-       SELECT ${LOG_COLUMNS} FROM flight_assignment_log WHERE dep_date < ? AND dep_date >= ?`
+      `INSERT OR REPLACE INTO flown_assignments (${LOG_COLUMNS}, withdrawn_at, starlink_read_at)
+       SELECT ${LOG_COLUMNS}, withdrawn_at, ${FLAG_READ_AT} FROM flight_assignment_log
+       WHERE dep_date < ? AND dep_date >= ?`
     ).run(cutoff, utcDate(now - FLOWN_RETENTION_DAYS * DAY_SEC));
     db.query("DELETE FROM flight_assignment_log WHERE dep_date < ?").run(cutoff);
     db.query("DELETE FROM unread_aircraft_log WHERE dep_date < ?").run(cutoff);
@@ -673,6 +712,49 @@ export function getFlownAssignmentHistory(
       )
       .all(...a.params, ...variants, depDate) as AssignmentLogRow[]
   ).filter(printable);
+}
+
+/**
+ * The day we found the tail on a Starlink list, from its listing as it stands
+ * now: the one date we keep for a plane joining the list. Null for a tail not
+ * listed, or a listing whose date names no real day. It is when we found it,
+ * not when the antenna went on, and nothing dates a plane leaving the list.
+ */
+export function getListedSince(
+  db: Database,
+  airlines: readonly string[],
+  tailNumber: string
+): string | null {
+  const a = airlineIn(airlines);
+  const row = db
+    .query(
+      `SELECT substr(DateFound, 1, 10) AS day FROM starlink_planes
+       WHERE TailNumber = ? AND ${a.sql}
+         AND substr(DateFound, 1, 10) = date(substr(DateFound, 1, 10))
+       ORDER BY day ASC LIMIT 1`
+    )
+    .get(tailNumber, ...a.params) as { day: string } | null;
+  return row?.day ?? null;
+}
+
+/**
+ * The earliest local date either table still holds a row for: how far back a
+ * past flight can be looked up at all. Null on an empty store. Ordered and
+ * cut at one row so each table answers from its dep_date index: MIN() under
+ * an airline filter would read a year of rows on every past-date page.
+ */
+export function getOldestAssignmentDate(db: Database, airlines: readonly string[]): string | null {
+  const a = airlineIn(airlines);
+  const oldest = (table: string) =>
+    (
+      db
+        .query(`SELECT dep_date AS d FROM ${table} WHERE ${a.sql} ORDER BY dep_date ASC LIMIT 1`)
+        .get(...a.params) as { d: string } | null
+    )?.d ?? null;
+  const dates = [oldest("flight_assignment_log"), oldest("flown_assignments")].filter(
+    (d): d is string => !!d
+  );
+  return dates.length > 0 ? dates.sort()[0] : null;
 }
 
 export interface HeldLegDay {

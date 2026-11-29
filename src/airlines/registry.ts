@@ -149,6 +149,11 @@ export interface SiteFeatures {
    * tail and the roster is the airline's own: the page's answer is a per-plane
    * check, which the type-rule airlines don't have. */
   tailPages: boolean;
+  /** A dated flight page whose date has passed names the aircraft our stored
+   * rows last saw on the flight, in place of "the date has passed". Only
+   * where the airline's access story is written (/is-starlink-free): the
+   * answer ends with those connection steps. */
+  flownAnswer: boolean;
 }
 
 export interface SiteConfig {
@@ -1729,6 +1734,7 @@ const AIRLINE_SITE_FEATURES: SiteFeatures = {
   aircraftPages: false,
   airportPages: false,
   tailPages: false,
+  flownAnswer: false,
 };
 
 export const SITES: Record<string, SiteConfig> = {
@@ -1756,6 +1762,7 @@ export const SITES: Record<string, SiteConfig> = {
       aircraftPages: true,
       airportPages: true,
       tailPages: true,
+      flownAnswer: true,
     },
   },
   airline: {
@@ -1792,6 +1799,7 @@ export const SITES: Record<string, SiteConfig> = {
       aircraftPages: false,
       airportPages: false,
       tailPages: false,
+      flownAnswer: false,
     },
   },
   hawaiian: {
