@@ -240,9 +240,12 @@ describe("/feed.xml", () => {
     const entries = entriesOf(text);
     const reported = entries.filter((e) => e.includes('<category term="reported"/>'));
     const confirmed = entries.filter((e) => e.includes('<category term="confirmed"/>'));
+    // N10002 is counted on its listing alone: the tier rule's "listed" kind.
+    const listed = entries.filter((e) => e.includes('<category term="listed"/>'));
     expect(reported.length).toBe(2);
-    expect(confirmed.length).toBe(2);
-    expect(reported.length + confirmed.length).toBe(entries.length);
+    expect(confirmed.length).toBe(1);
+    expect(listed.length).toBe(1);
+    expect(reported.length + confirmed.length + listed.length).toBe(entries.length);
     for (const e of reported) {
       expect(e).toContain("reported with Starlink, not yet confirmed</title>");
       expect(e).not.toContain("now has Starlink");

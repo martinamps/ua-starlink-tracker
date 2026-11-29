@@ -14,8 +14,10 @@ import type { PopularFlight } from "../database/database";
 import type { PerAirlineStat, RecentInstall } from "../types";
 import { routePlannerPath } from "../utils/airport-renames";
 import { denominatorIsPublishable } from "../utils/share-cards";
+import { PROVIDER_LABEL } from "./fleet/providers";
 import { operatorName } from "./home/aircraft-list";
 import { ButtonLink, Chip, Eyebrow, Panel } from "./layout";
+import { listedNotYetVerified } from "./newly-equipped-page";
 import { fmt, monthDay, pct } from "./ui/format";
 import { Meter } from "./ui/meter";
 import { DrawnPill, Pill, type Tone } from "./ui/tone";
@@ -347,6 +349,11 @@ export function RecentInstallsFeed({
                           {monthDay(r.DateFound)}
                         </span>
                       </a>{" "}
+                      {listedNotYetVerified(r) && (
+                        <div className="px-2 pb-1 text-xs text-secondary">
+                          {PROVIDER_LABEL.starlink_listed}
+                        </div>
+                      )}
                     </React.Fragment>
                   ))}
                 </div>

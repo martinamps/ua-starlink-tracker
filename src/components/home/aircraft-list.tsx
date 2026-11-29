@@ -20,7 +20,7 @@ import {
   splitByMethod,
   trackingMethod,
 } from "../../airlines/published-count";
-import { AIRLINES, type AirlineConfig } from "../../airlines/registry";
+import { AIRLINES, type AirlineConfig, verifierReadsWifi } from "../../airlines/registry";
 import { FILTER_ACTIVE, FILTER_BUTTON, FILTER_INACTIVE } from "../../client/aircraft-list";
 import type { Aircraft, Flight } from "../../types";
 import { toIata } from "../../utils/airport-code";
@@ -257,7 +257,8 @@ export function AircraftList({
   listedTails,
 }: {
   /** Counted tails the tier rule calls "listed" (getListedTierTails): each
-   * such row carries /fleet's own label. Absent where no check reads Wi-Fi. */
+   * such row carries /fleet's own label, where its airline's check reads
+   * Wi-Fi. Absent where no check does. */
   listedTails?: readonly string[];
   /** Every equipped tail, freshest flight data first. */
   aircraft: Aircraft[];
@@ -276,6 +277,7 @@ export function AircraftList({
 }) {
   const airlineOf = (p: Aircraft) => airlineByTail[p.TailNumber] || "UA";
   const listedTier = new Set(listedTails);
+  const readsWifi = (code: string) => !!AIRLINES[code] && verifierReadsWifi(AIRLINES[code]);
   const permalink = permalinker(permalinkAirline, airlineByTail);
   const shown = aircraft.slice(0, AIRCRAFT_LIST_CAP);
   const capped = aircraft.length > shown.length;
@@ -466,7 +468,7 @@ export function AircraftList({
                         {badge && plane.OperatedBy === AIRLINES[airline]?.name
                           ? null
                           : operatorName(plane.OperatedBy) || "—"}
-                        {listedTier.has(plane.TailNumber) && (
+                        {listedTier.has(plane.TailNumber) && readsWifi(airline) && (
                           // A flex item, so the wrapping pill stays one rounded box.
                           <div className="mt-1 flex">
                             <Pill tone="neutral" wrap>

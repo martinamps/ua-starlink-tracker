@@ -257,6 +257,7 @@ import McpPage, { mcpPageCopy } from "../components/mcp-page";
 import MethodologyPage, { hasMethodology } from "../components/methodology-page";
 import NewlyEquippedPage, {
   firstFlightLabel,
+  listedNotYetVerified,
   operatorLabel,
 } from "../components/newly-equipped-page";
 import NotFoundPage, { type NotFoundKind, notFoundCopy } from "../components/not-found-page";
@@ -2930,6 +2931,15 @@ function reportedPanelFor({ site, reader }: RequestContext): ReportedInstall[] |
   return site.scope === "UA" ? reader.getReportedPanel() : undefined;
 }
 
+/** The title's ending for a counted aircraft the tier rule calls "listed". */
+export const FEED_LISTED_TITLE = "listed with Starlink, not yet verified";
+
+/** listedNote's sentence in the feed's third person: an entry is read far
+ * from the site, where "our" has no owner. */
+export function feedListedNote(site = "united.com"): string {
+  return `This tracker's checks of ${site} have not settled on Starlink for this aircraft yet.`;
+}
+
 const feedXml: Handler = (ctx) => {
   const { site, reader } = ctx;
   // Same gate as the page it syndicates, and as every link to it: with no
@@ -2955,6 +2965,12 @@ const feedXml: Handler = (ctx) => {
       .sort()
       .at(-1) ?? emptyFeedUpdated(reader.getLastUpdatedRaw());
 
+  // A counted aircraft the one tier rule calls "listed" is its own kind of
+  // entry, as a reported one is: its own title, category and id. So a reader
+  // that posts every "now has Starlink" title announces an aircraft only once
+  // our checks have settled on it, and that entry then arrives as new. Each
+  // id is fixed per tail, so a tail that moves between kinds can add at most
+  // one entry per kind to a subscriber's reader, however often it moves.
   const confirmedEntries = installs.map((i) => {
     const name = airlineNames.get(i.airline) ?? i.airline;
     const url = `https://${host}/newly-equipped#${encodeURIComponent(i.TailNumber)}`;
@@ -2964,6 +2980,25 @@ const feedXml: Handler = (ctx) => {
     const firstFlightLine = ff
       ? ` First seen flying Starlink: ${firstFlightLabel(ff)} on ${new Date(ff.departed_at * 1000).toISOString().slice(0, 10)}.`
       : "";
+    const verifySite = AIRLINES[i.airline]?.verifySite;
+    const firstRead = i.first_read_at ? ` ${firstReadNote(i.first_read_at, verifySite)}` : "";
+    const aircraft = `${name} aircraft ${i.TailNumber} (${i.Aircraft}${operated})`;
+    const day = i.DateFound.slice(0, 10);
+    if (listedNotYetVerified(i)) {
+      return {
+        day: i.updated,
+        xml: `  <entry>
+    <title>${escapeXml(`${name} ${i.TailNumber} (${i.Aircraft}) ${FEED_LISTED_TITLE}`)}</title>
+    <id>${escapeXml(`tag:${host},2026:listed:${i.TailNumber}`)}</id>
+    <link href="${escapeXml(url)}"/>
+    <updated>${i.updated}</updated>
+    <category term="listed"/>
+    <summary>${escapeXml(
+      `${aircraft} is listed with Starlink and is in this tracker's count. This tracker first saw it listed on ${day}, not necessarily the install date.${firstFlightLine}${firstRead || ` ${feedListedNote(verifySite)}`}`
+    )}</summary>
+  </entry>`,
+      };
+    }
     // "first observed with", not "joined the fleet on": DateFound is when
     // this tracker found the tail equipped, not when the antenna went on.
     // The page says so in its footer; a syndicated entry travels into press
@@ -2977,7 +3012,7 @@ const feedXml: Handler = (ctx) => {
     <updated>${i.updated}</updated>
     <category term="confirmed"/>
     <summary>${escapeXml(
-      `${name} aircraft ${i.TailNumber} (${i.Aircraft}${operated}) was first observed with Starlink on ${i.DateFound.slice(0, 10)} — the date this tracker found it equipped, not necessarily the install date.${firstFlightLine}${i.first_read_at ? ` ${firstReadNote(i.first_read_at, AIRLINES[i.airline]?.verifySite)}` : ""}`
+      `${aircraft} was first observed with Starlink on ${day} — the date this tracker found it equipped, not necessarily the install date.${firstFlightLine}${firstRead}`
     )}</summary>
   </entry>`,
     };
@@ -3017,7 +3052,7 @@ const feedXml: Handler = (ctx) => {
   const body = `<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
   <title>${escapeXml(`${site.brand.title} — Newly Equipped Aircraft`)}</title>
-  <subtitle>${escapeXml(`Aircraft as this tracker first observes them with Starlink, newest first. Dates are when the install was found, not when the antenna went on.${reported.length ? ' Entries titled "reported" are community listings this tracker has not confirmed, dated by when this tracker first read the listing.' : ""}`)}</subtitle>
+  <subtitle>${escapeXml(`Aircraft as this tracker first observes them with Starlink, newest first. Dates are when the install was found, not when the antenna went on.${installs.some(listedNotYetVerified) ? ` Entries titled "${FEED_LISTED_TITLE}" are aircraft in the count that this tracker's own checks have not settled on Starlink, dated by when this tracker first saw the listing.` : ""}${reported.length ? ' Entries titled "reported" are community listings this tracker has not confirmed, dated by when this tracker first read the listing.' : ""}`)}</subtitle>
   <link href="https://${host}/feed.xml" rel="self"/>
   <link href="https://${host}/newly-equipped"/>
   <id>https://${host}/feed.xml</id>
@@ -6848,9 +6883,10 @@ const homePage: Handler = async (ctx) => {
       perAirlineStats: isHub ? perAirlineStats : undefined,
       recentInstalls: isHub ? reader.getRecentInstalls(15, 5) : undefined,
       // Only where our own check reads Wi-Fi: elsewhere a listed tail can
-      // never become a checked one, and nothing may say "not yet".
+      // never become a checked one, and nothing may say "not yet". The hub's
+      // table mixes airlines, so each row answers for its own (AircraftList).
       listedTails:
-        tenant !== "ALL" && verifierReadsWifi(tenant) ? reader.getListedTierTails() : undefined,
+        tenant === "ALL" || verifierReadsWifi(tenant) ? reader.getListedTierTails() : undefined,
       installs30d,
       installsPerMonth,
       installsPaceWindow,
