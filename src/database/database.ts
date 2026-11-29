@@ -876,6 +876,10 @@ export function setupTables(db: Database) {
   addColumn(db, "flight_assignment_log", "withdrawn_at", "INTEGER");
   // Kept when the row moves to the flown record (pruneAssignmentLog).
   addColumn(db, "flown_assignments", "withdrawn_at", "INTEGER");
+  // When the row's Starlink flag was read (logFlightAssignments): a flag read
+  // after departure says nothing of the plane on the flight's day.
+  addColumn(db, "flight_assignment_log", "starlink_read_at", "INTEGER");
+  addColumn(db, "flown_assignments", "starlink_read_at", "INTEGER");
   // When a lookup last returned the row's departure with no unread aircraft
   // on it (noteUnreadAircraft).
   addColumn(db, "unread_aircraft_log", "cleared_at", "INTEGER");

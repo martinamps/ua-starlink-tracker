@@ -12,13 +12,52 @@ import type { FlownAnswer, FlownDeparture } from "./types";
  * which nothing we store can show.
  */
 
-/** "had a Starlink plane" and its siblings: one departure's answer in a clause. */
-function verdictClause(d: FlownDeparture): string {
-  if (!d.confirmed) return "we can't confirm which plane flew it";
-  if (d.starlink === true) return "had a Starlink plane";
-  if (d.starlink === false) return "did not have a Starlink plane";
-  return "we know the plane, not its Wi-Fi";
+/**
+ * What one departure's rows let us say. "yes"/"no" need all three: the plane
+ * still assigned close to departure, its flag read on the flight's day, and a
+ * flag at all. "assigned_*" is the same plane last seen hours before leaving;
+ * "undated" a plane whose flag was read at another time, which says nothing
+ * of the flight's day.
+ */
+export type FlownVerdict =
+  | "yes"
+  | "no"
+  | "assigned_yes"
+  | "assigned_no"
+  | "unknown"
+  | "undated"
+  | "unconfirmed";
+
+export function flownVerdict(d: FlownDeparture): FlownVerdict {
+  if (!d.confirmed) return "unconfirmed";
+  if (!d.starlinkAsOfFlight) return "undated";
+  if (d.starlink === null) return "unknown";
+  if (d.near) return d.starlink ? "yes" : "no";
+  return d.starlink ? "assigned_yes" : "assigned_no";
 }
+
+/** One departure's answer as a clause, after the flight or the leg it is of. */
+const CLAUSE: Record<FlownVerdict, { joined: string; apart: string }> = {
+  yes: { joined: " had a Starlink plane", apart: "had a Starlink plane" },
+  no: { joined: " did not have a Starlink plane", apart: "did not have a Starlink plane" },
+  assigned_yes: {
+    joined: " was assigned a Starlink plane",
+    apart: "was assigned a Starlink plane",
+  },
+  assigned_no: {
+    joined: " was assigned a plane without Starlink",
+    apart: "was assigned a plane without Starlink",
+  },
+  unknown: {
+    joined: ": we know the plane, not its Wi-Fi",
+    apart: "we know the plane, not its Wi-Fi",
+  },
+  undated: {
+    joined: ": we know the plane, not its Wi-Fi that day",
+    apart: "we know the plane, not its Wi-Fi that day",
+  },
+  unconfirmed: { joined: "", apart: "we can't confirm which plane flew it" },
+};
 
 /** The page's answer in one plain sentence: the card's heading, and the
  * search snippet's opening. */
@@ -33,10 +72,9 @@ export function flownHeadline(flown: FlownAnswer, nowSec: number): string {
   if (flown.departures.length > 1 || !only) {
     return `${on}: ${fmt(flown.departures.length)} departures on record`;
   }
-  if (!only.confirmed) return `We can't confirm which plane flew ${on}`;
-  if (only.starlink === true) return `${on} had a Starlink plane`;
-  if (only.starlink === false) return `${on} did not have a Starlink plane`;
-  return `${on}: we know the plane, not its Wi-Fi`;
+  const verdict = flownVerdict(only);
+  if (verdict === "unconfirmed") return `We can't confirm which plane flew ${on}`;
+  return `${on}${CLAUSE[verdict].joined}`;
 }
 
 /** The one aircraft a single-departure record names, for a description. */
@@ -47,34 +85,81 @@ export function flownPlaneLine(flown: FlownAnswer): string | null {
   return `Last aircraft we saw assigned: ${only.tail}${type}.`;
 }
 
-/** "about 2 hours before the scheduled departure", or that it was after it. */
-function seenGap(d: FlownDeparture): string | null {
-  if (d.departure === null) return null;
-  const before = d.departure - d.lastSeen;
-  if (before <= 0) return "after the scheduled departure time";
-  const hours = Math.round(before / 3600);
-  if (hours < 1) return "less than an hour before the scheduled departure";
-  if (hours < 48) {
-    return `about ${fmt(hours)} ${hours === 1 ? "hour" : "hours"} before the scheduled departure`;
-  }
-  return `about ${fmt(Math.round(hours / 24))} days before the scheduled departure`;
+/** "5 hours 30 minutes": whole minutes, rounded up, so a gap just over a cut
+ * (two hours, six) never prints as the cut itself and two sides of one never
+ * show the same figure. */
+function hoursMinutes(sec: number): string {
+  const total = Math.ceil(sec / 60);
+  const hours = Math.floor(total / 60);
+  const minutes = total % 60;
+  const parts = [
+    hours > 0 ? `${fmt(hours)} ${hours === 1 ? "hour" : "hours"}` : null,
+    minutes > 0 ? `${fmt(minutes)} ${minutes === 1 ? "minute" : "minutes"}` : null,
+  ].filter(Boolean);
+  return parts.join(" ");
 }
 
-const STATUS: Record<"yes" | "no" | "unknown", string> = {
+/** How long before the scheduled departure we last saw the aircraft assigned;
+ * null for a sighting at or after it, or a departure with no time. */
+function gapBefore(d: FlownDeparture): string | null {
+  if (d.departure === null) return null;
+  const before = d.departure - d.lastSeen;
+  if (before <= 0) return null;
+  if (before < 24 * 3600) return hoursMinutes(before);
+  const hours = Math.round(before / 3600);
+  if (hours < 48) return `about ${fmt(hours)} hours`;
+  return `about ${fmt(Math.round(hours / 24))} days`;
+}
+
+function seenGap(d: FlownDeparture): string | null {
+  if (d.departure === null) return null;
+  const gap = gapBefore(d);
+  return gap ? `${gap} before the scheduled departure` : "after the scheduled departure time";
+}
+
+type FlagKey = "yes" | "no" | "unknown";
+
+const STATUS: Record<FlagKey, string> = {
   yes: "On our Starlink list that day",
-  no: "Not a Starlink plane that day",
+  no: "Not a Starlink plane by our records that day",
   unknown: "We had no Wi-Fi record for this aircraft that day",
 };
 
-const statusKey = (d: FlownDeparture) =>
+/** The same three, for a flag read at another time than the flight's day. */
+const STATUS_READ_LATER: Record<FlagKey, string> = {
+  yes: "On our Starlink list",
+  no: "Not a Starlink plane by our records",
+  unknown: "No Wi-Fi record for this aircraft",
+};
+
+const flagKey = (d: FlownDeparture): FlagKey =>
   d.starlink === null ? "unknown" : d.starlink ? "yes" : "no";
 
+/** The Starlink row: what the flag said, and when it was read if that was
+ * not the flight's day. Then the one date we keep for the plane's listing. */
+function statusText(d: FlownDeparture, flightDate: string): string {
+  const key = flagKey(d);
+  const listed = d.listedSince
+    ? ` We found this aircraft on a Starlink list on ${longDate(d.listedSince) ?? d.listedSince}${d.listedSince > flightDate ? ", after the flight" : ""}.`
+    : "";
+  if (d.starlinkAsOfFlight) return `${STATUS[key]}${listed ? "." : ""}${listed}`;
+  const read = zonedDeparture(d.starlinkReadAt, d.zone).full;
+  const when =
+    d.departure !== null && d.starlinkReadAt > d.departure
+      ? "after this flight's scheduled departure"
+      : "more than a day before this flight";
+  return `${STATUS_READ_LATER[key]} when we read it on ${read}, ${when}. We hold no reading of it from the flight's day.${listed}`;
+}
+
+// The value takes its own line under the label once the two no longer fit
+// side by side (large text on a phone): a fixed label column beside a pill
+// that can't shrink pushed the panel wider than the screen.
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <>
-      <div className="flex gap-3">
+      <div className="flex flex-wrap gap-x-3">
         <dt className="w-24 shrink-0 text-muted">{label}</dt>{" "}
-        <dd className="min-w-0 text-secondary">{children}</dd>
+        <dd className="min-w-0 flex-1 basis-32 text-secondary">{children}</dd>
       </div>{" "}
     </>
   );
@@ -88,10 +173,14 @@ function certainty(d: FlownDeparture): string {
   if (!d.confirmed) {
     return "That is too long before departure for us to say it flew the flight. Another aircraft may have.";
   }
+  const only = d.swap ? "" : "It is the only aircraft we saw assigned to this departure. ";
   const near = "That is as near as our records get to which plane flew.";
-  return d.swap
-    ? `It was still the assigned aircraft close to departure. ${near}`
-    : `It is the only aircraft we saw assigned to this departure, and it was still assigned close to departure. ${near}`;
+  const gap = gapBefore(d);
+  if (!gap) {
+    return `${only}It was still the assigned aircraft when we last looked, after the scheduled departure time. ${near}`;
+  }
+  if (d.near) return `${only}It was still the assigned aircraft close to departure. ${near}`;
+  return `${only}We did not see this flight again in the ${gap} before departure, so a change of aircraft in that time would not show here.`;
 }
 
 function DeparturePanel({
@@ -103,13 +192,13 @@ function DeparturePanel({
   departure: FlownDeparture;
   heading: string;
 }) {
-  const key = statusKey(d);
+  const verdict = flownVerdict(d);
   const seen = zonedDeparture(d.lastSeen, d.zone).full;
   const gap = seenGap(d);
   return (
     <>
       {d.swap && <PlaneSwapNote swap={d.swap} />}
-      <Panel className="mb-3" data-flown={d.confirmed ? key : "unconfirmed"}>
+      <Panel className="mb-3" data-flown={verdict}>
         <h2 className="font-display text-xl text-primary text-balance">{heading}</h2>{" "}
         <dl className="mt-3 space-y-1 text-sm">
           {d.destination && (
@@ -134,8 +223,8 @@ function DeparturePanel({
             {d.aircraft ? ` · ${aircraftName(d.aircraft)}` : ""}
           </Row>
           <Row label="Starlink">
-            {STATUS[key]}
-            {key === "yes" && d.confirmed && (
+            {statusText(d, flown.date)}
+            {d.starlink === true && d.starlinkAsOfFlight && d.confirmed && (
               <>
                 {" "}
                 <Pill tone="success">Starlink plane</Pill>
@@ -206,7 +295,7 @@ export function FlownAnswerPanel({ flown, nowSec }: { flown: FlownAnswer; nowSec
           departure={d}
           heading={
             several
-              ? `${d.destination ? routePairLabel(d.origin, d.destination) : `From ${d.origin}`}: ${verdictClause(d)}`
+              ? `${d.destination ? routePairLabel(d.origin, d.destination) : `From ${d.origin}`}: ${CLAUSE[flownVerdict(d)].apart}`
               : headline
           }
         />

@@ -2710,7 +2710,7 @@ The homepage element with HTML id \`starlink-stat\` gives the count: how many ${
     // A past flight, for "it wasn't working": the aircraft is all we can
     // speak to, and the line says so before an assistant fills the gap.
     features.flownAnswer && features.checkFlightPage
-      ? `**"Starlink wasn't working on my flight"** → https://${host}/check-flight/${sampleFlight ?? `${iata}123`}/YYYY-MM-DD, with the date flown, names the aircraft we last saw assigned to that flight, whether it was a Starlink plane that day, and any change of aircraft, from our stored records (they reach back days to months, and the page says when it has none). It cannot say whether the service was down on board: say that, and don't guess a cause.`
+      ? `**"Starlink wasn't working on my flight"** → https://${host}/check-flight/${sampleFlight ?? `${iata}123`}/YYYY-MM-DD, with the date flown, names the aircraft we last saw assigned to that flight, whether our records from that day show it as a Starlink plane, and any change of aircraft, from our stored records (they reach back days to months, and the page says when it has none). It cannot say whether the service was down on board: say that, and don't guess a cause.`
       : null,
     `**"How is the rollout going?"** → https://${host}/ has the live count and a chart over time.${features.fleetPage ? ` https://${host}/fleet shows every aircraft and its WiFi provider.` : ""}`,
     // The access sentence comes from the same per-airline copy /is-starlink-free

@@ -189,14 +189,26 @@ export interface FlownDeparture {
   aircraft: string | null;
   /** Its page on this host, for a plane the host has one for. */
   href: string | null;
-  /** The Starlink flag stored with the row that day; null for an aircraft we
-   * had no record of in either fleet table. */
+  /** The Starlink flag stored with the row, as our tables read when it was
+   * written; null for an aircraft we had no record of in either fleet table. */
   starlink: boolean | null;
+  /** When that flag was read (unix seconds). */
+  starlinkReadAt: number;
+  /** The flag was read on the flight's day: no later than the scheduled
+   * departure and within a day before it. Only then does it say what the
+   * plane was on the flight; a later reading can be of a later install. */
+  starlinkAsOfFlight: boolean;
+  /** The day we found the aircraft on a Starlink list, from its listing as it
+   * stands now; set only where the flag does not settle the flight's day. */
+  listedSince: string | null;
   /** When we last saw it assigned (unix seconds). */
   lastSeen: number;
   /** Still the assignment close to departure, by the calendar feed's rule,
    * and not withdrawn by a later lookup. */
   confirmed: boolean;
+  /** Confirmed, and last seen close enough to departure to say so in words:
+   * inside the flight updater's own re-read interval, or after departure. */
+  near: boolean;
   /** A later lookup returned the departure without this aircraft. */
   withdrawn: boolean;
   swap: PlaneSwap | null;

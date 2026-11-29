@@ -479,6 +479,8 @@ describe("assignment log and same-day alternatives (synthetic)", () => {
         first_seen: 1,
         last_seen: 2,
         withdrawn_at: null,
+        // A row from before the column took its flag at last_seen.
+        starlink_read_at: 2,
       },
     ]);
     // A second pass neither duplicates nor drops it.

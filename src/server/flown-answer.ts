@@ -7,7 +7,12 @@
  *
  * Each row's Starlink flag is the one stored beside it when it was logged
  * (tailStarlinkFlag, the equipped ranking's JS twin), never today's fleet
- * tables: an install made since must not rewrite the flight.
+ * tables: an install made since must not rewrite the flight. The flag is the
+ * only thing we store that dates a plane's status: a listing keeps the day we
+ * found it (DateFound) and nothing dates it leaving the list or changing
+ * provider. So the flag speaks for the flight only when it was read on the
+ * flight's day (starlinkAsOfFlight); a row whose flag was read later is told
+ * as what we read and when, never as what the flight had.
  */
 
 import type {
@@ -17,7 +22,8 @@ import type {
   SwapStarlinkChange,
 } from "../components/check-flight/types";
 import { tailHref } from "../components/tail-link";
-import type { AssignmentLogRow } from "../database/assignment-log";
+import { type AssignmentLogRow, flagReadAt } from "../database/assignment-log";
+import { DAY_SEC } from "../database/sql/windows";
 import { toIata } from "../utils/airport-code";
 import { airportTimezone } from "../utils/airport-tz";
 import { flownConfirmed } from "../utils/ics";
@@ -30,8 +36,30 @@ import type { RequestContext, ScopedReader } from "./context";
  */
 const SEPARATE_DEPARTURE_SEC = 12 * 3600;
 
+/**
+ * How long before the scheduled departure a flag still counts as read on the
+ * flight's day. A listed plane on a coming flight is re-read every few hours,
+ * so this only bites on a row a lookup wrote days ahead and nothing refreshed.
+ */
+const STATUS_READ_WITHIN_SEC = DAY_SEC;
+
+/**
+ * "Close to departure" in words. A tail with a departure inside six hours is
+ * re-read every 1 to 1.5 hours (flownConfirmed's note), so one still on the
+ * flight was seen inside two; a longer silence before departure is a missed
+ * read or a plane that moved off, and the page then says "was assigned".
+ */
+const CLOSE_TO_DEPARTURE_SEC = 2 * 3600;
+
 const flag = (starlink: number | null): boolean | null =>
   starlink === null ? null : starlink === 1;
+
+/** Was the row's flag read on the day of the departure it is told for. */
+function readOnFlightDay(row: AssignmentLogRow, departure: number | null): boolean {
+  if (departure === null) return false;
+  const readAt = flagReadAt(row);
+  return readAt <= departure && readAt >= departure - STATUS_READ_WITHIN_SEC;
+}
 
 function changeOf(from: boolean | null, to: boolean | null): SwapStarlinkChange {
   if (from === null || to === null) return "unknown";
@@ -100,8 +128,12 @@ function swapOf(
         .map((r) => r.tail_number)
     ),
   ];
-  const from = flag(first.starlink);
-  const to = flag(record.starlink);
+  // Each side as it was read before the flight left: the first aircraft while
+  // it was still assigned, the last on the flight's day. A flag read after
+  // departure names no change the flight had.
+  const departure = record.departure_time;
+  const from = departure !== null && flagReadAt(first) <= departure ? flag(first.starlink) : null;
+  const to = readOnFlightDay(record, departure) ? flag(record.starlink) : null;
   return {
     from: first.tail_number,
     between,
@@ -118,7 +150,8 @@ function swapOf(
 /** The date's departures from stored rows, earliest first. Exported for tests. */
 export function flownDepartures(
   history: readonly AssignmentLogRow[],
-  describe: (tail: string) => { aircraft: string | null; href: string | null }
+  describe: (tail: string) => { aircraft: string | null; href: string | null },
+  listedSince: (tail: string) => string | null = () => null
 ): { departures: FlownDeparture[]; repeated: string[] } {
   const byAirport = new Map<string, AssignmentLogRow[]>();
   for (const r of history) {
@@ -136,6 +169,9 @@ export function flownDepartures(
       const arr = record.arrival_airport ? toIata(record.arrival_airport) : null;
       const zone = airportTimezone(dep) ?? null;
       const withdrawn = !!record.withdrawn_at;
+      const confirmed = flownConfirmed(record) && !withdrawn;
+      const asOfFlight = readOnFlightDay(record, record.departure_time);
+      const starlink = flag(record.starlink);
       return {
         origin: dep,
         destination: arr,
@@ -143,9 +179,16 @@ export function flownDepartures(
         zone,
         tail: record.tail_number,
         ...describe(record.tail_number),
-        starlink: flag(record.starlink),
+        starlink,
+        starlinkReadAt: flagReadAt(record),
+        starlinkAsOfFlight: asOfFlight,
+        listedSince: asOfFlight && starlink !== null ? null : listedSince(record.tail_number),
         lastSeen: record.last_seen,
-        confirmed: flownConfirmed(record) && !withdrawn,
+        confirmed,
+        near:
+          confirmed &&
+          record.departure_time !== null &&
+          record.last_seen >= record.departure_time - CLOSE_TO_DEPARTURE_SEC,
         withdrawn,
         swap: swapOf(rows, record, zone, several ? { dep, arr } : null),
       };
@@ -197,12 +240,16 @@ export function flownAnswerFor(
   return {
     ...base,
     state: "record",
-    ...flownDepartures(history, (tail) => ({
-      aircraft:
-        tails.getFleetEntryByTail(tail)?.aircraft_type ??
-        tails.getStarlinkPlaneByTail(tail)?.Aircraft ??
-        null,
-      href: reader.resolveTail(tail) === tail ? tailHref(ctx.site, tail) : null,
-    })),
+    ...flownDepartures(
+      history,
+      (tail) => ({
+        aircraft:
+          tails.getFleetEntryByTail(tail)?.aircraft_type ??
+          tails.getStarlinkPlaneByTail(tail)?.Aircraft ??
+          null,
+        href: reader.resolveTail(tail) === tail ? tailHref(ctx.site, tail) : null,
+      }),
+      (tail) => reader.getListedSince(tail)
+    ),
   };
 }

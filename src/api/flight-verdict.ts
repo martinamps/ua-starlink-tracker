@@ -706,7 +706,10 @@ export async function lookupFlightTailVerdict(
     ],
     asOf
   );
-  if (segments.length > 0) reader.logResolvedAssignments(normalizedFlightNumber, segments, asOf);
+  // The flag is read from the tables now, whenever the lookup was fetched.
+  if (segments.length > 0) {
+    reader.logResolvedAssignments(normalizedFlightNumber, segments, asOf, nowSec);
+  }
   unreadCounts.set(segments, unread);
   return segments;
 }
