@@ -144,6 +144,7 @@ import {
   type FallbackSegment,
   cachedFlightAssignments,
   guardedFlightRoutes,
+  lookupAnswerBehind,
   lookupFlightTailVerdict,
 } from "./flight-verdict";
 import {
@@ -933,7 +934,13 @@ async function toolCheckFlight(
     allUncheckedText(verdict, date, lookedUp.legs);
   const legText =
     uncheckedText ??
-    (await unmatchedLegText(verdict, date, resolveUnscoped, hostReader.scope !== "ALL"));
+    (await unmatchedLegText(
+      verdict,
+      date,
+      resolveUnscoped,
+      hostReader.scope !== "ALL",
+      lookedUp.legs
+    ));
   // The prediction branch it stands in for records its figure; these record it
   // only where the text prints one (an unmatched leg with flight history).
   if (
@@ -949,6 +956,7 @@ async function toolCheckFlight(
     : await renderCheckFlightVerdict(cfg, reader, verdict, date, {
         ...opts,
         liveLookup: hostReader.scope !== "ALL",
+        lookedUp: lookedUp.legs,
       });
   return withLivePageNoted(
     result,
@@ -1096,7 +1104,9 @@ async function unmatchedLegText(
   date: string,
   resolveUnscoped: () => Promise<FlightVerdict>,
   /** Also answer a leg asked by its destination alone. Off on the hub, whose answers stay as they were. */
-  byDestination: boolean
+  byDestination: boolean,
+  /** The live lookup's legs for this ask; null when it was not read. */
+  lookedUp: FallbackSegment[] | null
 ): Promise<string | null> {
   if (verdict.kind !== "prediction") return null;
   const leg = verdict.leg;
@@ -1104,7 +1114,9 @@ async function unmatchedLegText(
   if (leg.answered !== null || !(leg.origin || (byDestination && leg.destination))) return null;
   // No row and no leg from the lookup: nothing to list. Resolving again would
   // read the lookup a second time, since an empty answer near departure isn't cached.
-  if (leg.match === "no_data" && !leg.liveLegs?.length) return null;
+  // The lookup's own legs, not leg.liveLegs: that list drops a leg whose airport
+  // it can't place, which the unscoped answer still holds.
+  if (leg.match === "no_data" && !lookedUp?.length) return null;
   const unscoped = await resolveUnscoped();
   if (unscoped.kind === "invalid_date" || unscoped.kind === "invalid_flight_number") return null;
   const held = withUncheckedLegs(heldLegs(unscoped), leg.liveLegs);
@@ -1148,8 +1160,12 @@ export async function renderCheckFlightVerdict(
   reader: ScopedReader,
   verdict: Exclude<FlightVerdict, { kind: "invalid_date" } | { kind: "invalid_flight_number" }>,
   date: string,
-  /** liveLookup: false when the FR24 tail lookup was skipped (the hub). */
-  opts: { undated?: boolean; liveLookup?: boolean } = {}
+  /**
+   * liveLookup: false when the FR24 tail lookup was skipped (the hub).
+   * lookedUp: the legs that lookup gave this ask, so the table of other
+   * flights reads its route from them and not from a second lookup.
+   */
+  opts: { undated?: boolean; liveLookup?: boolean; lookedUp?: FallbackSegment[] | null } = {}
 ): Promise<ToolResult> {
   if (
     verdict.kind === "qatar" ||
@@ -1378,6 +1394,7 @@ export async function renderCheckFlightVerdict(
       if (pred.probability < 0.2 && !isPast) {
         const routes = await lookupFlightRoutes(cfg, reader, normalized, mid, {
           liveAssignments: opts.liveLookup !== false,
+          lookedUp: lookupAnswerBehind(opts.lookedUp),
         });
         const alt = buildAlternativesBlock(cfg, reader, routes, mid, {
           flightNumber: normalized,
@@ -1507,6 +1524,8 @@ function recordRouteLookup(
   metrics.increment(COUNTERS.ROUTE_LOOKUP, { source, airline: normalizeScopeTag(scope) });
 }
 
+type LookupAnswer = Awaited<ReturnType<typeof cachedFlightAssignments>>;
+
 /**
  * The queried date's legs, inside the same window lookupFlightTailVerdict
  * asks FR24 about. Best-effort: an outage or shed falls through to history.
@@ -1514,14 +1533,18 @@ function recordRouteLookup(
 async function datedAssignmentRoutes(
   flightNumber: string,
   targetDateUnix: number,
-  now: number
+  now: number,
+  /** The lookup's answer for this number and date, when the ask already holds it. */
+  lookedUp?: LookupAnswer
 ): Promise<RouteEntry[]> {
   const date = new Date(targetDateUnix * 1000).toISOString().slice(0, 10);
   const window = flightDateWindow(date);
   if (!window || !inLookupWindow(window.start, window.end, now)) return [];
-  let legs: Awaited<ReturnType<typeof cachedFlightAssignments>>;
+  let legs: LookupAnswer;
   try {
-    legs = await cachedFlightAssignments(flightNumber, window.mid, now);
+    // An empty answer near departure isn't cached, so asking here again would
+    // be a second outside read within one ask.
+    legs = lookedUp ?? (await cachedFlightAssignments(flightNumber, window.mid, now));
   } catch {
     return [];
   }
@@ -1547,8 +1570,11 @@ async function lookupFlightRoutes(
   reader: ScopedReader,
   uaFlightNumber: string,
   targetDateUnix?: number,
-  /** liveAssignments: false on the hub, which never runs the FR24 tail lookup. */
-  opts: { liveAssignments: boolean } = { liveAssignments: true }
+  /**
+   * liveAssignments: false on the hub, which never runs the FR24 tail lookup.
+   * lookedUp: that lookup's answer for this number and date, when the ask holds it.
+   */
+  opts: { liveAssignments: boolean; lookedUp?: LookupAnswer } = { liveAssignments: true }
 ): Promise<RouteEntry[]> {
   const cacheKey = `${uaFlightNumber}:${targetDateUnix ? Math.floor(targetDateUnix / 86400) : "any"}:${opts.liveAssignments ? "live" : "db"}`;
   const now = unixNow();
@@ -1568,7 +1594,7 @@ async function lookupFlightRoutes(
     // flight number alone, and an express number flies a different route
     // most days — UA5212 read IDA→ORD from history while flying SFO→PSP.
     if (opts.liveAssignments && targetDateUnix !== undefined) {
-      const dated = await datedAssignmentRoutes(uaFlightNumber, targetDateUnix, now);
+      const dated = await datedAssignmentRoutes(uaFlightNumber, targetDateUnix, now, opts.lookedUp);
       if (dated.length > 0) {
         recordRouteLookup(reader.scope, "assignment");
         return dated;
