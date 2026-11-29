@@ -1,6 +1,7 @@
 // Shared types for the application
 
 import type { SUBFLEET_KEY_LIST } from "./airlines/registry";
+import type { EquippedTier } from "./database/sql/equipped";
 import type { UncountedReason } from "./database/sql/listed-not-counted";
 
 // Derived from the registry's literal key list (which tests/vocabulary.test.ts
@@ -67,6 +68,8 @@ export interface RecentInstall {
   /** Unix seconds of the one Starlink read the tail is counted on, while that
    * count waits for the next read (database/first-read.ts); null otherwise. */
   first_read_at?: number | null;
+  /** The tier the one rule gives the counted tail (sql/equipped.ts equippedTier). */
+  tier?: EquippedTier;
 }
 
 /** A sheet listing our own check has not confirmed: shown apart, never counted. */
