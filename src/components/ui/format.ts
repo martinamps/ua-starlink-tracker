@@ -249,6 +249,13 @@ export function dateRuns(text: string): Array<{ text: string; date: boolean }> {
   return runs;
 }
 
+/** A source's date in a sentence: "September 20, 2026", or "September 2026"
+ * where the source gives only the month, never a made-up day. */
+export const longSourceDate = (asOf: string) =>
+  /^\d{4}-\d{2}$/.test(asOf)
+    ? utc(`${asOf}-01`, { month: "long", year: "numeric" })
+    : (longDate(asOf) ?? asOf);
+
 /** "Sep 2026" for a YYYY-MM month key. */
 export const monthYear = (month: string) => utc(`${month}-01`, { month: "short", year: "numeric" });
 

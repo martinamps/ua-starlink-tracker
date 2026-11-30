@@ -17,14 +17,13 @@ import type { SiteConfig } from "../airlines/registry";
 import {
   type AirlineFactsEntry,
   type RolloutFact,
-  formatFactDate,
   replacingFact,
   rolloutTally,
 } from "../airlines/rollout-facts";
 import { factsStage } from "./atoms";
 import { Chip, LINK, PageHeader, PageShell, Section } from "./layout";
 import type { Link } from "./layout";
-import { fmt, monthYear, shortDate } from "./ui/format";
+import { fmt, longSourceDate, monthYear, shortDate } from "./ui/format";
 import { Pill } from "./ui/tone";
 
 type DatedRolloutFact = RolloutFact & { asOf: string };
@@ -143,7 +142,7 @@ export function hubTimelineOpening(
   ].filter((p): p is string => Boolean(p));
   const list =
     parts.length > 1 ? `${parts.slice(0, -1).join(", ")}, and ${parts.at(-1)}` : parts[0];
-  return `As of ${formatFactDate(newest)}, the date of our newest airline source, ${list}.`;
+  return `As of ${longSourceDate(newest)}, the date of our newest airline source, ${list}.`;
 }
 
 const ENTRY = "grid gap-x-6 gap-y-1 py-4 first:pt-0 last:pb-0 sm:grid-cols-[8rem_1fr] scroll-mt-20";
