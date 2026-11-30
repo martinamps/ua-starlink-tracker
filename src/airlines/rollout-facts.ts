@@ -173,7 +173,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "installing",
     statusLabel: "Installing",
     summary:
-      "Starlink active on more than 560 aircraft per United's September 2026 release; targeting more than 880 by the end of 2026 (per its October 2026 posts on X) and the full fleet by the end of 2027.",
+      "Starlink on more than 640 aircraft per United's October 20, 2026 results, and on more than half of its daily flights as of November 12, 2026; United expects nearly 64% of daily flights by the end of 2026 and the whole fleet by the end of 2027.",
     facts: [
       {
         fact: "Starlink is on 450 United mainline and United Express aircraft; the airline expects nearly 1,000 by the end of 2026 and says it remains on track to bring Starlink to the whole fleet by the end of 2027.",
@@ -220,8 +220,29 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         aircraftPages: ["*"],
       },
       {
-        // The same September release as the count above: its sentence on who
-        // the service is free for, kept apart so the terms carry their own date.
+        // United's own Q3 release. Its count is aircraft; the November release
+        // below counts daily flights, a different measure, so neither replaces
+        // the other.
+        fact: "United says Starlink is installed on more than 640 aircraft and is available on about half of all United flights, including regional flights, with approximately three more aircraft equipped per day.",
+        asOf: "2026-10-20",
+        source: {
+          label: "United Q3 2026 results (PR Newswire)",
+          url: "https://www.prnewswire.com/news-releases/united-delivers-record-17-revenue-growth-in-q3-and-expects-record-q4-revenue-growth-underpinned-by-accelerating-customer-investments-302914552.html",
+          by: "airline",
+        },
+        aircraftPages: ["*"],
+      },
+      {
+        fact: "United says Starlink is available on more than half of its daily flights as of November 12, 2026. It expects to have Starlink on nearly 64% of its daily flights by the end of 2026 and to complete installations by the end of 2027.",
+        asOf: "2026-11-12",
+        source: {
+          label: "United press release (PR Newswire)",
+          url: "https://www.prnewswire.com/news-releases/more-than-half-of-uniteds-daily-flights-now-have-starlink-in-time-for-thanksgiving-travel-302937787.html",
+          by: "airline",
+        },
+      },
+      {
+        // The September 17 release's sentence on who the service is free for, kept apart so the terms carry their own date.
         fact: "United says Starlink is free for MileagePlus members in every class of service.",
         asOf: "2026-09-17",
         source: {
@@ -1487,7 +1508,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     statusLabel: "From 2027",
     headline: "Do Frontier, Wizz Air & Cebu Pacific Have Starlink? Not Yet — From 2027",
     summary:
-      "The Indigo Partners airlines (Frontier, Wizz Air, Volaris, JetSMART and Cebu Pacific) expect Starlink on more than 1,000 aircraft; Frontier's first is due in early 2027.",
+      "The Indigo Partners airlines (Frontier, Wizz Air, Volaris, JetSMART and Cebu Pacific) expect Starlink on more than 1,000 aircraft; Frontier says its installs start in the first quarter of 2027.",
     aliases: ["cebu-pacific", "frontier", "wizz-air", "volaris", "jetsmart"],
     facts: [
       {
@@ -1506,6 +1527,19 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Frontier Airlines newsroom",
           url: "https://news.flyfrontier.com/frontier-airlines-to-offer-starlink-the-fastest-wifi-in-the-sky/",
+        },
+      },
+      {
+        // The CEO's own words on the call, as the transcript prints them:
+        // "Starlink is gonna start installing in the first quarter, and we will
+        // roll that out aircraft by aircraft throughout 2027."
+        fact: "Frontier's chief executive said on the airline's October 28, 2026 earnings call that Starlink installation will start in the first quarter of 2027 and roll out aircraft by aircraft throughout 2027.",
+        asOf: "2026-10-28",
+        source: {
+          label: "Motley Fool (Frontier Q3 2026 earnings call transcript)",
+          url: "https://www.fool.com/earnings/call-transcripts/2026/10/28/frontier-ulcc-q3-2026-earnings-call-transcript/",
+          secondHand: true,
+          by: "report",
         },
       },
     ],
@@ -1567,18 +1601,30 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     ],
   },
 
-  // ── Trials ─────────────────────────────────────────────────────────────────
   {
+    // Was `trial` until its November 30, 2026 release committed the jet
+    // fleet. The 2025 trial fact stays as the dated record; the release
+    // speaks of the trials in the past tense and names no aircraft flying
+    // Starlink today, so the stage is a plan, not an install.
     slug: "air-new-zealand",
     name: "Air New Zealand",
     shortName: "Air NZ",
     titleName: "Air New Zealand",
     iata: "NZ",
-    status: "trial",
-    statusLabel: "Trial only",
+    status: "announced",
+    statusLabel: "Domestic jets from early 2027",
     summary:
-      "Trialling Starlink since June 2025 on one A320 (ZK OXE) and an ATR turboprop. Air NZ is still weighing connectivity options for its domestic fleet.",
+      "Air New Zealand said on November 30, 2026 that free Starlink Wi-Fi comes to its domestic jets from early 2027, with installs on international jets from mid-2027; its ATR and Q300 turboprops are not included. It had trialled Starlink since June 2025.",
     facts: [
+      {
+        fact: "Air New Zealand is bringing free Starlink Wi-Fi to its domestic jets from early 2027, operating across the airline's main trunk routes. Installation on international jet aircraft is expected to begin from mid-2027. The rollout does not include the airline's ATR or Q300 turboprop aircraft, and access to Starlink will be free to customers on equipped aircraft.",
+        asOf: "2026-11-30",
+        source: {
+          label: "Air New Zealand newsroom",
+          url: "https://www.airnewzealandnewsroom.com/press-release-2026-air-new-zealand-takes-customer-experience-to-new-heights-with-starlink-wi-fi-new-cabins-and-more-choice",
+          by: "airline",
+        },
+      },
       {
         // The release says only "an ATR" — never "ATR 72-600" — and its
         // first-ever claim is about trialling Wi-Fi on a turboprop, not about
