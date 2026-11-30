@@ -454,27 +454,23 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
+        // The report's Atmos Rewards sentence is about Alaska; of Hawaiian it
+        // says only this, so the membership is not stated for Hawaiian here.
+        fact: "Starlink Wi-Fi was already complimentary on connected Hawaiian flights, and Alaska and Hawaiian were to introduce an online portal for joining Atmos Rewards.",
+        asOf: "2026-06-25",
+        source: {
+          label: "AirlineGeeks",
+          url: "https://airlinegeeks.com/2026/06/25/alaska-hawaiian-expand-starlink-wifi-to-around-150-aircraft/",
+          by: "report",
+        },
+      },
+      {
         fact: "On Starlink-equipped Hawaiian Airlines aircraft, as on Alaska Airlines', inflight Wi-Fi is complimentary for Atmos Rewards members, thanks to T-Mobile, and joining Atmos Rewards is free. Starting in June 2026 on select flights and on all flights by mid-July, guests need to be Atmos Rewards members to get online; guests under 18 are connected after entering their reservation details. Hawaiian aircraft flying to and from North America and on international routes have Starlink; Hawaiian's neighbor island flights have no Wi-Fi.",
         asOf: "2026-06-25",
         source: {
           label: "Alaska Airlines newsroom — Atmos Rewards free Wi-Fi",
           url: "https://news.alaskaair.com/guest-experience/atmos-rewards-members-unlock-free-inflight-wi-fi-on-alaska-hawaiian-airlines-thanks-to-t-mobile/",
           by: "airline",
-        },
-      },
-      {
-        // The report's Atmos Rewards sentence is about Alaska; of Hawaiian it
-        // says only this, so the membership is not stated for Hawaiian here.
-        fact: "Starlink Wi-Fi was already complimentary on connected Hawaiian flights, and Alaska and Hawaiian were to introduce an online portal for joining Atmos Rewards.",
-        asOf: "2026-06-25",
-        // Alaska's own release of the same day, the fact above, states the
-        // Atmos Rewards terms as in force, so the "were to" plan is settled.
-        // It stays below that fact so /timeline lists the replacement first.
-        superseded: true,
-        source: {
-          label: "AirlineGeeks",
-          url: "https://airlinegeeks.com/2026/06/25/alaska-hawaiian-expand-starlink-wifi-to-around-150-aircraft/",
-          by: "report",
         },
       },
       {
