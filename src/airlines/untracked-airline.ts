@@ -12,6 +12,7 @@ import { SITES } from "./registry";
 import {
   AIRLINE_FACTS,
   type AirlineFactsEntry,
+  type GroupBrand,
   type RolloutFact,
   type RolloutFactsStatus,
   factStamp,
@@ -59,9 +60,16 @@ const OWN_CHECKS: Readonly<Record<string, OwnCheck>> = {
   },
 };
 
-const byIata = new Map<string, AirlineFactsEntry>(
-  AIRLINE_FACTS.filter((e) => !e.trackedCode).map((e) => [e.iata, e])
+/** An entry answers under its own code, and a group entry under each of its
+ * brands' codes too, unless that code is another entry's. */
+const byIata = new Map<string, { entry: AirlineFactsEntry; brand?: GroupBrand }>(
+  AIRLINE_FACTS.filter((e) => !e.trackedCode).map((entry) => [entry.iata, { entry }])
 );
+for (const entry of AIRLINE_FACTS.filter((e) => !e.trackedCode)) {
+  for (const [code, brand] of Object.entries(entry.brandCodes ?? {})) {
+    if (!byIata.has(code)) byIata.set(code, { entry, brand });
+  }
+}
 
 export interface UntrackedAirlineInfo {
   /** The name a headline uses. A group entry (IAG, Lufthansa Group) answers
@@ -96,14 +104,21 @@ export interface UntrackedAirlineInfo {
 }
 
 /** The current fact with the latest date, a source-dated one before a merely
- * checked one of the same day. In a group entry only facts that speak for the
- * brand whose code the flight carries, or for the whole group, compete; the
- * group's newest fact answers only where that brand has none. */
-function newestCurrentFact(entry: AirlineFactsEntry, iata: string): RolloutFact | null {
+ * checked one of the same day, and the brand's own words before the group's of
+ * the same day and kind. In a group entry only facts that speak for the brand
+ * whose code the flight carries, or for the whole group, compete; under the
+ * entry's own code the group's newest fact answers where that brand has none,
+ * and under another brand's code nothing does. */
+function newestCurrentFact(
+  entry: AirlineFactsEntry,
+  iata: string,
+  ownOnly: boolean
+): RolloutFact | null {
   const current = entry.facts.filter((f) => !f.superseded);
   const ownBrand = current.filter((f) => !f.brands || f.brands.includes(iata));
-  const pool = ownBrand.length > 0 ? ownBrand : current;
-  const rank = (f: RolloutFact) => `${factStamp(f).date}${f.asOf ? "1" : "0"}`;
+  const pool = ownBrand.length > 0 || ownOnly ? ownBrand : current;
+  const rank = (f: RolloutFact) =>
+    `${factStamp(f).date}${f.asOf ? "1" : "0"}${f.brands?.includes(iata) ? "1" : "0"}`;
   return pool.sort((a, b) => rank(b).localeCompare(rank(a)))[0] ?? null;
 }
 
@@ -124,7 +139,7 @@ function stampWords(stamp: ReturnType<typeof factStamp>): string {
  * absence of evidence (rollout-facts.ts, `negative`). The words are about a
  * deal, not about any mention of Starlink: an airline that names Starlink as
  * one bidder in a tender has still announced no deal. */
-function leadWords(entry: AirlineFactsEntry, airline: string): string {
+function leadWords(entry: Standing, airline: string): string {
   if (entry.status === "not_starlink") {
     return entry.negative === "chose"
       ? `${airline} has no Starlink programme: it chose another system`
@@ -137,6 +152,14 @@ function leadWords(entry: AirlineFactsEntry, airline: string): string {
     : `Not yet: Starlink is announced for ${airline}, and ${noReport}`;
 }
 
+/** What the lead and caveat are worded from: the entry's own, or a group
+ * brand's where it has a standing of its own. */
+type Standing = Pick<AirlineFactsEntry, "status" | "negative" | "saysUnderway" | "trialAside">;
+
+function standingOf(entry: AirlineFactsEntry, brand: GroupBrand | undefined): Standing {
+  return brand?.standing ? { status: brand.standing.status } : entry;
+}
+
 const SCOPE_NOTE =
   "This is the airline-wide picture, not an answer for this flight: nothing we hold names the aircraft on it.";
 const PLAN_NOTE = "This is the airline's plan, not a check of this flight.";
@@ -144,7 +167,7 @@ const CHOICE_NOTE = "This is the airline's own choice of system, not a check of 
 const SILENCE_NOTE =
   "Finding no announced deal is not proof there is none, and this is not a check of this flight.";
 
-function caveatFor(entry: AirlineFactsEntry): string {
+function caveatFor(entry: Standing): string {
   if (entry.status === "not_starlink") {
     return entry.negative === "chose" ? CHOICE_NOTE : SILENCE_NOTE;
   }
@@ -165,20 +188,23 @@ function summaryOf(info: Omit<UntrackedAirlineInfo, "summary">): string {
  */
 export function untrackedAirlineInfo(flightNumber: string): UntrackedAirlineInfo | null {
   const iata = iataPrefix(flightNumber);
-  const entry = iata ? byIata.get(iata) : undefined;
-  const fact = entry && iata ? newestCurrentFact(entry, iata) : null;
-  if (!entry || !fact) return null;
+  const found = iata ? byIata.get(iata) : undefined;
+  if (!found || !iata) return null;
+  const { entry, brand } = found;
+  const fact = newestCurrentFact(entry, iata, Boolean(brand));
+  if (!fact) return null;
   const stamp = factStamp(fact);
-  const own = OWN_CHECKS[entry.iata];
-  const airline = entry.titleName ?? entry.shortName;
-  const flying = entry.status !== "announced" && entry.status !== "not_starlink";
+  const own = OWN_CHECKS[iata];
+  const airline = brand?.name ?? entry.titleName ?? entry.shortName;
+  const standing = standingOf(entry, brand);
+  const flying = standing.status !== "announced" && standing.status !== "not_starlink";
   const info: Omit<UntrackedAirlineInfo, "summary"> = {
     airline,
-    iata: entry.iata,
-    status: entry.status,
-    status_label: entry.statusLabel,
+    iata,
+    status: standing.status,
+    status_label: brand?.standing?.statusLabel ?? entry.statusLabel,
     flying,
-    lead: leadWords(entry, airline),
+    lead: leadWords(standing, airline),
     dated: stampWords(stamp),
     fact: fact.fact,
     ...(stamp.label === "as of" ? { as_of: stamp.date } : { checked: stamp.date }),
@@ -187,7 +213,7 @@ export function untrackedAirlineInfo(flightNumber: string): UntrackedAirlineInfo
       url: fact.source.url,
       ...(fact.source.secondHand ? { second_hand: true as const } : {}),
     },
-    caveat: caveatFor(entry),
+    caveat: caveatFor(standing),
     page: `https://${SITES.airline.canonicalHost}/airlines/${entry.slug}`,
     ...(own ? { how_to_check: { text: own.text, checked: own.checked, source: own.source } } : {}),
   };
