@@ -253,7 +253,6 @@ describe("untrackedAirlineInfo", () => {
   test("the second batch answers a flight with each airline's own words", () => {
     const leads: Record<string, RegExp> = {
       AY: /^We have found no Starlink deal announced by Finnair/,
-      VA: /^We have found no Starlink deal announced by Virgin Australia/,
       TP: /^We have found no Starlink deal announced by TAP Air Portugal/,
       LO: /^LOT Polish Airlines has no Starlink programme: it chose another system/,
       ET: /^We have found no Starlink deal announced by Ethiopian Airlines/,

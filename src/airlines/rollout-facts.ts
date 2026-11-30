@@ -2290,32 +2290,6 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     ],
   },
   {
-    slug: "virgin-australia",
-    name: "Virgin Australia",
-    shortName: "Virgin Australia",
-    iata: "VA",
-    status: "not_starlink",
-    negative: "unannounced",
-    statusLabel: "No Starlink deal announced",
-    insteadOf:
-      "Wi-Fi Onboard from Intelsat, using 2Ku technology, complimentary for Beyond, Velocity Platinum, Platinum Plus and Business Class guests",
-    summary:
-      "Virgin Australia's inflight Wi-Fi is Intelsat's Wi-Fi Onboard, using 2Ku technology, still being activated across its fleet. Beyond, Velocity Platinum, Platinum Plus and Business Class guests get it free; others can buy a pass.",
-    facts: [
-      {
-        // Undated page. It says nothing of the flights Qatar Airways operates
-        // under Virgin Australia numbers, so this entry doesn't either.
-        fact: "Virgin Australia says it has teamed up with Intelsat, which provides the Wi-Fi Onboard product using 2Ku technology, to power its inflight Wi-Fi. The rollout does not include its F100, A320 or Boeing 737-700 aircraft, and while Wi-Fi Onboard is being activated across the fleet it cannot guarantee that a given aircraft has the service. Virgin Australia Beyond, Velocity Platinum, Platinum Plus and Business Class guests get complimentary access; others can buy a 30-minute or full-flight pass.",
-        accessed: "2026-11-30",
-        source: {
-          label: "Virgin Australia inflight connectivity page",
-          url: "https://www.virginaustralia.com/au/en/travel-info/onboard-experience/inflight-connectivity/",
-          by: "airline",
-        },
-      },
-    ],
-  },
-  {
     slug: "tap-air-portugal",
     name: "TAP Air Portugal",
     shortName: "TAP Air Portugal",
@@ -2351,9 +2325,9 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     statusLabel: "Chose Viasat Amara",
     aliases: ["lot"],
     insteadOf:
-      "Viasat Amara on its 787 fleet, launched on its first 787-9 Dreamliner in March 2026",
+      "Viasat Amara, launched on its first 787-9 Dreamliner in March 2026 and coming to more of its 787s",
     summary:
-      "LOT Polish Airlines chose Viasat Amara for its Wi-Fi, first on a 787-9 Dreamliner in March 2026, then gradually across its 787 fleet. Business Class passengers get it free.",
+      "LOT Polish Airlines chose Viasat Amara for its Wi-Fi, first on a 787-9 Dreamliner in March 2026, to be introduced gradually on more of its 787s. Business Class passengers get it free.",
     facts: [
       {
         fact: "LOT Polish Airlines launched Wi-Fi on its first Boeing 787-9 Dreamliner (SP-LSA), supplied by Viasat's next-generation solution, Viasat Amara, and said it would be offered on two more aircraft by the end of April and introduced gradually on additional aircraft from its 787 fleet. LOT said it chose a partner with well-established experience in aviation.",

@@ -612,7 +612,6 @@ describe("hub /airlines/{slug} facts pages (content-level roster)", () => {
   test("the second batch of asked-about airlines serves, worded from their own pages", async () => {
     const asked = {
       finnair: "unannounced",
-      "virgin-australia": "unannounced",
       "tap-air-portugal": "unannounced",
       "lot-polish-airlines": "chose",
       "ethiopian-airlines": "unannounced",
