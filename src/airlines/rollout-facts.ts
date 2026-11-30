@@ -2098,7 +2098,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     negative: "unannounced",
     statusLabel: "No Starlink deal announced",
     insteadOf:
-      "Viasat satellite Wi-Fi, free in all cabins, on its 787-9s, 22 A330s and its other connected aircraft",
+      "Wi-Fi free in all cabins on its connected aircraft; Jetstar names Viasat as the provider used on Qantas flights",
     summary:
       "At its August 2026 results Qantas had Wi-Fi on all its 787-9s and 22 A330s, with an A380 program underway. Jetstar's April 2026 release names Viasat as the provider on Qantas flights, and Qantas Wi-Fi is free in all cabins on connected aircraft.",
     facts: [
@@ -2184,9 +2184,9 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     negative: "unannounced",
     statusLabel: "No Starlink deal announced",
     insteadOf:
-      "Free Wi-Fi in all cabins on its 777, A350 and A321neo aircraft, from a supplier its release does not name",
+      "Free Wi-Fi on its 777, A350 and A321neo aircraft, from Panasonic on the 777 and A350, and Viasat on the A321neo and the A350s on its Amsterdam and Singapore routes",
     summary:
-      "China Airlines has offered free Wi-Fi in all cabins on its 777, A350 and A321neo aircraft since August 1, 2025: unlimited browsing in Premium Business and Premium Economy, free messaging in Economy.",
+      "China Airlines offers free Wi-Fi on its 777, A350 and A321neo aircraft, though not on certain A350 and A321neo flights: unlimited browsing in Premium Business and Premium Economy, free messaging in Economy. It names Panasonic and Viasat as its providers.",
     facts: [
       {
         fact: "China Airlines said it would begin giving travelers in all cabin classes free Internet access or messaging service on all routes flown by its 777, A350 and A321neo aircraft from August 1, 2025, the first Taiwanese carrier to do so. Premium Business and Premium Economy travelers get unlimited web browsing, Economy travelers free messaging, and Dynasty Flyer Paragon, Emerald and Gold members unlimited browsing in any cabin.",
@@ -2194,6 +2194,17 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "China Airlines press release",
           url: "https://www.china-airlines.com/nl/en/about-china-airlines/media/news/20250709.html",
+          by: "airline",
+        },
+      },
+      {
+        // The release above only promised the service; this page shows it
+        // running, and is where China Airlines names its providers.
+        fact: "China Airlines says Wi-Fi Onboard is available on its B777, A350 and A321neo aircraft across long-haul and regional routes, though not on certain A350 and A321neo flights: Premium Business and Premium Economy get unlimited browsing, and Economy free messaging. It names the service provider by aircraft type: Panasonic for the A350 and B777, and Viasat for the A321neo and for A350 flights on the Amsterdam (CI73/CI74) and Singapore (CI753/754) routes.",
+        accessed: "2026-11-30",
+        source: {
+          label: "China Airlines Wi-Fi page",
+          url: "https://www.china-airlines.com/us/en/prepare-for-the-fly/In-flight/wifi",
           by: "airline",
         },
       },
