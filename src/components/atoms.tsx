@@ -1,9 +1,8 @@
 import React from "react";
 import { aircraftName } from "../airlines/aircraft-families";
 import {
-  byPublishedCount,
   ownCountCredit,
-  publishedCount,
+  trackedAirlineOrder,
   trackingMethod,
   typeSumCredit,
   typeSumParts,
@@ -20,7 +19,7 @@ import { ButtonLink, Chip, Eyebrow, Panel } from "./layout";
 import { listedNotYetVerified } from "./newly-equipped-page";
 import { fmt, monthDay, pct } from "./ui/format";
 import { Meter } from "./ui/meter";
-import { DrawnPill, Pill, type Tone } from "./ui/tone";
+import { Pill, type Tone } from "./ui/tone";
 
 export type { PerAirlineStat };
 
@@ -265,12 +264,6 @@ export function StagePill({ info }: { info: StageInfo }) {
   return <Pill tone={STAGE_TONE[info.stage]}>{info.label}</Pill>;
 }
 
-/** The stage again for another layout of the same row, its words drawn by the
- * stylesheet (DrawnPill) so the row's markup says them once. */
-export function StagePillAgain({ info }: { info: StageInfo }) {
-  return <DrawnPill tone={STAGE_TONE[info.stage]} label={info.label} />;
-}
-
 /**
  * One row per tracked airline: name, standard stage, and a bar where the
  * fleet share is publishable. Where it isn't (the roster counts types the
@@ -281,11 +274,10 @@ export function StagePillAgain({ info }: { info: StageInfo }) {
  * published-count.ts), and ranks by that.
  */
 export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
-  const rows = byPublishedCount(
+  const rows = trackedAirlineOrder(
     stats
       .map((stat) => ({ stat, cfg: AIRLINES[stat.code] }))
       .filter((r): r is { stat: PerAirlineStat; cfg: AirlineConfig } => Boolean(r.cfg))
-      .map((r) => ({ ...r, published: publishedCount(r.cfg, r.stat.starlink) }))
   );
   return (
     <ul className="divide-y divide-subtle">
