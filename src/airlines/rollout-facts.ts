@@ -208,10 +208,21 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         aircraftPages: ["777", "787", "767"],
       },
       {
-        fact: "Starlink is now active on more than 560 United mainline and United Express aircraft. United says live TV streaming on seatback screens is on more than 220 Starlink-equipped mainline aircraft, with plans to reach 700 mainline planes early next year, and that it expects to complete Starlink installations before the end of 2027.",
+        fact: "Starlink is now active on more than 560 United mainline and United Express aircraft, and United expects to complete Starlink installations before the end of 2027.",
         asOf: "2026-09-17",
         // The Oct 20 Q3 release's "more than 640 aircraft" counts the same thing.
         superseded: true,
+        source: {
+          label: "United press release (PR Newswire)",
+          url: "https://www.prnewswire.com/news-releases/united-teams-up-with-dish-to-broadcast-professional-and-college-football-games-live-on-starlink-enabled-seatback-screens-302882330.html",
+          by: "airline",
+        },
+      },
+      {
+        // The same release's live-TV figures, kept apart from its aircraft
+        // count: a later count replaces that one, and nothing has replaced these.
+        fact: "United says live football from nine channels streams to seatback screens on more than 200 Starlink-equipped airplanes, about 700 flights a day, on domestic flights through February 2027.",
+        asOf: "2026-09-17",
         source: {
           label: "United press release (PR Newswire)",
           url: "https://www.prnewswire.com/news-releases/united-teams-up-with-dish-to-broadcast-professional-and-college-football-games-live-on-starlink-enabled-seatback-screens-302882330.html",
