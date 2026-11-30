@@ -90,6 +90,34 @@ describe("home warm", () => {
     });
   }
 
+  test("one site's failure leaves the other sites warmed in the same tick", async () => {
+    const db = openSnapshot();
+    const query = db.query.bind(db);
+    // United's airport history is the only warm read that scans the flown
+    // departures this way; make it fail.
+    db.query = ((sql: string) => {
+      const stmt = query(sql);
+      if (!sql.includes("dl.departed_at AS departure_time")) return stmt;
+      return new Proxy(stmt, {
+        get: (target, key) =>
+          key === "all" || key === "get" || key === "iterate" || key === "values"
+            ? () => {
+                throw new Error("disk I/O error");
+              }
+            : Reflect.get(target, key),
+      });
+    }) as typeof db.query;
+    const app = createApp(db);
+    setSystemTime(Date.parse("2026-11-29T18:00:00Z"));
+    const tick = await app.warmHome(HOME_WARM_WITHIN_SEC);
+    expect(tick.find((s) => s.scope === "UA")?.failed).toBe(true);
+    for (const scope of ["ALL", "AS"]) {
+      const site = tick.find((s) => s.scope === scope);
+      expect(site?.failed).toBeUndefined();
+      expect(site?.rebuilt).toContain("departures");
+    }
+  });
+
   test("an entry far from its end is not rebuilt", async () => {
     const app = createApp(openSnapshot());
     setSystemTime(Date.parse("2026-11-29T18:00:00Z"));

@@ -7289,7 +7289,7 @@ export interface App {
   warmPlanner(): Promise<Array<{ airline: string; rebuilt: string[]; priced: number }>>;
   /** Rebuilds each live site's homepage reads before they expire under a
    * request (ScopedReader.warmHomeReads). */
-  warmHome(withinSec: number): Promise<Array<{ scope: string; rebuilt: string[] }>>;
+  warmHome(withinSec: number): Promise<Array<{ scope: string; rebuilt: string[]; failed?: true }>>;
 }
 
 function finalizeResponse(res: Response, varyHost: boolean): Response {
@@ -7843,18 +7843,24 @@ export function createApp(
   // that rebuild was home's slow tail (29 Nov: one visit in eight over 100 ms,
   // ~60 queries and ~100 ms of SQL each, against 28 ms for the rest).
   const warmHome = async (withinSec: number) => {
-    const out: Array<{ scope: string; rebuilt: string[] }> = [];
+    const out: Array<{ scope: string; rebuilt: string[]; failed?: true }> = [];
     for (const site of Object.values(SITES)) {
       if (!site.live) continue;
       const isHub = site.scope === "ALL";
-      const rebuilt = getReader(site.scope).warmHomeReads({
-        withinSec,
-        rankedRoutes: site.features.routePlannerPage && !isHub ? HOME_POPULAR_ROUTES : undefined,
-        fleet: site.features.fleetPage && !isHub,
-        popularFlights: site.features.checkFlightPage,
-        airportHistory: site.features.airportPages,
-      });
-      out.push({ scope: site.scope, rebuilt });
+      // One site's failure must not leave the sites after it to rebuild inline.
+      try {
+        const rebuilt = getReader(site.scope).warmHomeReads({
+          withinSec,
+          rankedRoutes: site.features.routePlannerPage && !isHub ? HOME_POPULAR_ROUTES : undefined,
+          fleet: site.features.fleetPage && !isHub,
+          popularFlights: site.features.checkFlightPage,
+          airportHistory: site.features.airportPages,
+        });
+        out.push({ scope: site.scope, rebuilt });
+      } catch (err) {
+        logError(`Home warm failed for ${site.scope}`, err);
+        out.push({ scope: site.scope, rebuilt: [], failed: true });
+      }
       await sleep(0);
     }
     return out;
