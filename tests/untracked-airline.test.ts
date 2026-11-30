@@ -233,6 +233,23 @@ describe("untrackedAirlineInfo", () => {
     }
   });
 
+  test("the asked-about airlines answer a flight with their own dated words", () => {
+    const leads: Record<string, RegExp> = {
+      CX: /^We have found no Starlink deal announced by Cathay Pacific/,
+      QF: /^We have found no Starlink deal announced by Qantas/,
+      JQ: /^Jetstar has no Starlink programme: it chose another system/,
+      CI: /^We have found no Starlink deal announced by China Airlines/,
+      MH: /^We have found no Starlink deal announced by Malaysia Airlines/,
+    };
+    for (const [iata, lead] of Object.entries(leads)) {
+      const info = untrackedAirlineInfo(`${iata}100`);
+      if (!info) throw new Error(`no info for ${iata}`);
+      expect(info.lead).toMatch(lead);
+      const entry = AIRLINE_FACTS.find((e) => e.iata === iata);
+      expect(entry?.facts.map((f) => f.source.url)).toContain(info.source.url);
+    }
+  });
+
   test("a silence answer never denies an announcement its own fact quotes", () => {
     // An airline can name Starlink (say, as one bidder in a tender) without
     // announcing a deal. The lead and caveat speak of a deal, so the answer
