@@ -642,6 +642,19 @@ export function getListedSightingsBetween(
   return listedSightings(db, airlines, null, start, end);
 }
 
+/** A log row joined to its tail's listing, shaped as the schedule row it stands in for. */
+function listedLogRowSql(listedSql: string, extraColumns = ""): string {
+  return `SELECT 0 AS id, ${extraColumns} l.tail_number, l.flight_number, l.departure_airport, l.arrival_airport,
+              l.departure_time, l.arrival_time, l.last_seen AS last_updated, sp.airline,
+              sp.Aircraft AS aircraft_type, sp.OperatedBy, sp.fleet, sp.verified_wifi,
+              CASE WHEN _neg.tail_number IS NOT NULL THEN 1 ELSE 0 END AS settled_negative,
+              _neg.verified_wifi AS settled_wifi,
+              ${firstReadStampSql("sp")} AS first_read_counted_at
+       FROM flight_assignment_log l
+       INNER JOIN starlink_planes sp ON sp.TailNumber = l.tail_number AND ${listedSql}
+       ${settledNegativeJoin("_neg", "sp.TailNumber", "sp.airline")}`;
+}
+
 function listedSightings(
   db: Database,
   airlines: readonly string[],
@@ -660,15 +673,7 @@ function listedSightings(
     : "n.flight_number = l.flight_number";
   const rows = db
     .query(
-      `SELECT 0 AS id, l.tail_number, l.flight_number, l.departure_airport, l.arrival_airport,
-              l.departure_time, l.arrival_time, l.last_seen AS last_updated, sp.airline,
-              sp.Aircraft AS aircraft_type, sp.OperatedBy, sp.fleet, sp.verified_wifi,
-              CASE WHEN _neg.tail_number IS NOT NULL THEN 1 ELSE 0 END AS settled_negative,
-              _neg.verified_wifi AS settled_wifi,
-              ${firstReadStampSql("sp")} AS first_read_counted_at
-       FROM flight_assignment_log l
-       INNER JOIN starlink_planes sp ON sp.TailNumber = l.tail_number AND ${listed.sql}
-       ${settledNegativeJoin("_neg", "sp.TailNumber", "sp.airline")}
+      `${listedLogRowSql(listed.sql)}
        WHERE ${a.sql} ${flights}
          AND l.departure_time >= ? AND l.departure_time < ? AND l.arrival_time IS NOT NULL
          AND l.arrival_airport IS NOT NULL
@@ -693,6 +698,35 @@ function listedSightings(
       end,
       ...(variants ?? [])
     ) as FlightAssignmentRow[];
+  return rows.filter(printable);
+}
+
+/**
+ * The log's rows for one local date whose Starlink flag read yes when they
+ * were logged, on tails still listed, shaped as schedule rows. No test of
+ * freshness, rivals or withdrawal is made here: which of them speaks for a
+ * departure is flownDepartureRecords' to say, and `logAirline` keeps each
+ * row's own airline so the caller can match it to that record.
+ */
+export function getFlaggedLogRows(
+  db: Database,
+  airlines: readonly string[],
+  variants: readonly string[],
+  depDate: string
+): Array<FlightAssignmentRow & { logAirline: string }> {
+  if (variants.length === 0) return [];
+  const a = airlineIn(airlines, "l.airline");
+  const listed = airlineIn(airlines, "sp.airline");
+  const rows = db
+    .query(
+      `${listedLogRowSql(listed.sql, "l.airline AS logAirline,")}
+       WHERE ${a.sql} AND l.flight_number IN (${placeholders(variants)}) AND l.dep_date = ?
+         AND l.starlink = 1 AND l.arrival_time IS NOT NULL AND l.arrival_airport IS NOT NULL
+       ORDER BY l.last_seen DESC`
+    )
+    .all(...listed.params, ...a.params, ...variants, depDate) as Array<
+    FlightAssignmentRow & { logAirline: string }
+  >;
   return rows.filter(printable);
 }
 

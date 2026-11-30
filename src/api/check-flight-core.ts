@@ -67,6 +67,7 @@ import {
   predictLeg,
   predictLegOrFlight,
 } from "../scripts/starlink-predictor";
+import { toIata } from "../utils/airport-code";
 import { airportCoords } from "../utils/airport-geo";
 import { currentAirportCode } from "../utils/airport-renames";
 import {
@@ -91,6 +92,7 @@ import {
   unreadAircraft,
 } from "./flight-verdict";
 import { Fr24UnavailableError } from "./flightradar24-api";
+import { flownDepartureRecords } from "./flown-record";
 import { FR24_OUTAGE_NOTE, FR24_SHED_NOTE } from "./lookup-notes";
 import {
   type QatarGrade,
@@ -781,7 +783,8 @@ export async function resolveFlightVerdict(
     normalized,
     date,
     window,
-    asked
+    asked,
+    now
   );
   // Community carriers hold their unequipped tails in the schedule already.
   let deps = asked;
@@ -941,7 +944,8 @@ function assignmentRowsOn(
   normalized: string,
   date: string,
   window: FlightDateWindow,
-  deps: Pick<ResolveDeps, "lookupTail">
+  deps: Pick<ResolveDeps, "lookupTail" | "storedSightings">,
+  now: number
 ): {
   rows: FlightAssignmentRow[];
   unequipped: UnequippedAssignment[];
@@ -1001,7 +1005,50 @@ function assignmentRowsOn(
     ]);
     return all.filter((r) => on.has(r));
   };
-  const rows = scheduled.length === 0 && deps.lookupTail === null ? sightings() : scheduled;
+  // A leg that has left drops out of the schedule at its plane's next read,
+  // and its own log row is never newer than that read, so the test above
+  // can't pass for it. It is read by the flown record's rule instead, the one
+  // the dated page and the calendar feed tell a flown flight by: the aircraft
+  // last seen on the departure, still its assignment when it left, where the
+  // flag stored beside it read Starlink on the flight's day. A leg still to
+  // fly keeps the sightings' test, which is what tells a fresh lookup from a
+  // swap's leftover.
+  // A page's first paint (storedSightings) is left as it was: where a host
+  // tells flown flights, the page does it in a card of its own (flownAnswerFor).
+  const flown = (held: readonly FlightAssignmentRow[]) => {
+    const heldFrom = new Set(held.map((r) => toIata(r.departure_airport)));
+    const records = flownDepartureRecords(reader.getAssignmentHistory(variants, date)).filter(
+      ({ dep, record, confirmed, flagAsOfFlight }) =>
+        confirmed &&
+        flagAsOfFlight &&
+        record.starlink === 1 &&
+        (record.departure_time ?? Number.POSITIVE_INFINITY) <= now &&
+        !heldFrom.has(dep)
+    );
+    if (records.length === 0) return [];
+    const flagged = reader.getFlaggedLogRows(variants, date);
+    return records.flatMap(({ record }) => {
+      const row = flagged.find(
+        (r) =>
+          r.logAirline === record.airline &&
+          r.flight_number === record.flight_number &&
+          r.tail_number === record.tail_number &&
+          r.departure_airport === record.departure_airport &&
+          r.departure_time === record.departure_time
+      );
+      if (!row) return [];
+      const { logAirline: _, ...asScheduled } = row;
+      // Today's listing must still read yes: the flag says what the plane had
+      // then, and a body built from this row prints the listing as it is now.
+      return rowOutcome(asScheduled) === "yes" ? [asScheduled] : [];
+    });
+  };
+  const stored = () => {
+    const seen = sightings();
+    if (deps.storedSightings) return seen;
+    return [...seen, ...flown(seen).sort((a, b) => a.departure_time - b.departure_time)];
+  };
+  const rows = scheduled.length === 0 && deps.lookupTail === null ? stored() : scheduled;
   const journey =
     rows === scheduled ? [...scheduledAll, ...unequippedAll].filter((r) => throughOn.has(r)) : rows;
   return { rows, unequipped, journey };
@@ -1028,7 +1075,15 @@ export function storedNoOn(
   if (!window) return null;
   const normalized = ensureAirlinePrefix(cfg, flightNumber);
   if (!isPlausibleFlightNumber(cfg, normalized)) return null;
-  const { rows } = assignmentRowsOn(cfg, reader, normalized, date, window, { lookupTail: null });
+  const { rows } = assignmentRowsOn(
+    cfg,
+    reader,
+    normalized,
+    date,
+    window,
+    { lookupTail: null, storedSightings: true },
+    now
+  );
   if (rows.length > 0) return null;
   const segments = storedTailSightings(
     reader,
@@ -1097,7 +1152,15 @@ export function flightDayLegs(
     };
   };
 
-  const { rows } = assignmentRowsOn(cfg, reader, normalized, date, window, { lookupTail: null });
+  const { rows } = assignmentRowsOn(
+    cfg,
+    reader,
+    normalized,
+    date,
+    window,
+    { lookupTail: null, storedSightings: true },
+    now
+  );
   // Roster tails off the Starlink list, where the carrier's schedule holds
   // them: the answer reads these for a community-source carrier only, but a
   // leg they fly exists for any carrier.
