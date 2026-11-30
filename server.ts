@@ -42,7 +42,7 @@ import { startGeofeedJob } from "./src/scripts/starlink-geofeed";
 import { PLANNER_WARM_INTERVAL_SEC } from "./src/scripts/starlink-predictor";
 import { startStarlinkVerifier } from "./src/scripts/starlink-verifier";
 import { syncShipNumbers } from "./src/scripts/sync-ship-numbers";
-import { createApp } from "./src/server/app";
+import { HOME_WARM_INTERVAL_SEC, HOME_WARM_WITHIN_SEC, createApp } from "./src/server/app";
 import { countNotice } from "./src/server/flight-notice";
 import { createLifecycle, createShutdown } from "./src/server/lifecycle";
 import { passengerVerifyEnabled } from "./src/server/passenger-detect";
@@ -240,6 +240,19 @@ if (JOBS_ENABLED) {
             `Planner warm-up ${p.airline}: ${p.rebuilt.join(", ") || "nothing"} rebuilt, ${p.priced} legs priced, ${Math.round(performance.now() - started)} ms with yields`
           );
         }
+      },
+    })
+  );
+
+  // Each site's homepage reads, rebuilt before they expire (app.warmHome), so
+  // a visit never pays for a 60 s memo's rebuild. Yields between sites.
+  track(
+    startJob({
+      name: "home_warm",
+      intervalMs: HOME_WARM_INTERVAL_SEC * 1000,
+      initialDelayMs: 2000,
+      run: async () => {
+        await app.warmHome(HOME_WARM_WITHIN_SEC);
       },
     })
   );

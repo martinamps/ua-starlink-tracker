@@ -3045,6 +3045,30 @@ export function getPopularFlights(db: Database, airline: AirlineCode, limit = 12
   return data;
 }
 
+/** getPopularFlights' entry rebuilt if missing or expiring within `withinMs`
+ * (warmFleetPageData's rule). Says whether it did. */
+export function warmPopularFlights(
+  db: Database,
+  airline: AirlineCode,
+  withinMs: number,
+  limit = 12
+): boolean {
+  const cfg = AIRLINES[airline];
+  if (!cfg) return false;
+  const key = `${airline}:${limit}`;
+  const now = Date.now();
+  const hit = popularFlightsCache.get(db)?.get(key);
+  if (hit && now - hit.at < POPULAR_FLIGHTS_TTL_MS - withinMs) return false;
+  const data = computePopularFlights(db, cfg, limit);
+  let perDb = popularFlightsCache.get(db);
+  if (!perDb) {
+    perDb = new Map();
+    popularFlightsCache.set(db, perDb);
+  }
+  perDb.set(key, { data, at: now });
+  return true;
+}
+
 function computePopularFlights(db: Database, cfg: AirlineConfig, limit: number): PopularFlight[] {
   const marketing = new RegExp(`^${cfg.iata}\\d+$`);
   const cached = db
@@ -6820,6 +6844,28 @@ export function getFleetPageData(
   const data = computeFleetPageData(db, airline, opts.withPartners ?? false);
   perDb.set(key, { data, at: now });
   return data;
+}
+
+/** Rebuild getFleetPageData's entry if it is missing or expires within
+ * `withinMs`, so a timer pays for the pass, not a request. Says whether it did. */
+export function warmFleetPageData(
+  db: Database,
+  airline: AirlineFilter | undefined,
+  opts: { withPartners?: boolean },
+  withinMs: number
+): boolean {
+  const now = Date.now();
+  const key = `${filterKey(airline)}${opts.withPartners ? "+partners" : ""}`;
+  const cached = fleetPageCache.get(db)?.get(key);
+  if (cached && now - cached.at < FLEET_PAGE_TTL_MS - withinMs) return false;
+  const data = computeFleetPageData(db, airline, opts.withPartners ?? false);
+  let perDb = fleetPageCache.get(db);
+  if (!perDb) {
+    perDb = new Map();
+    fleetPageCache.set(db, perDb);
+  }
+  perDb.set(key, { data, at: now });
+  return true;
 }
 
 /** Replace an airline's install-pipeline rows, per segment, so types dropped
