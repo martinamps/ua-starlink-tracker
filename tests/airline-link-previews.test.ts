@@ -46,6 +46,7 @@ async function head(path: string, host = HUB) {
     ogDescription: meta("property", "og:description"),
     twitterTitle: meta("name", "twitter:title"),
     twitterDescription: meta("name", "twitter:description"),
+    description: meta("name", "description"),
     ogImage: meta("property", "og:image"),
     twitterImage: meta("name", "twitter:image"),
     alt: meta("property", "og:image:alt"),
@@ -97,6 +98,8 @@ describe("hub airline link previews", () => {
       const h = await head(`/airlines/${p.slug}`);
       const d = h.ogDescription ?? "";
       expect(h.twitterDescription, p.slug).toBe(d);
+      // Search snippets read the same words.
+      expect(h.description, p.slug).toBe(d);
       expect(d.length, p.slug).toBeLessThanOrEqual(158);
       expect(d, p.slug).toMatch(YEAR);
       // Its head is the summary's own words; a cut ends on a clause or word.

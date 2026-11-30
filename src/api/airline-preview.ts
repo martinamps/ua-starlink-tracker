@@ -1,6 +1,7 @@
 /**
  * What a hub /airlines/{slug} page says when its link is pasted into a chat,
- * forum or post: og:title, og:description and the share picture.
+ * forum or post, or shown as a search snippet: og:title, the meta, og and
+ * twitter descriptions, and the share picture.
  *
  * All three copy the page's own lead: its H1, the airline's dated summary
  * under it, and the rollout-status pill. Nothing is worded here; the only
@@ -92,6 +93,9 @@ export function pictureSentence(summary: string): string {
 
 export interface AirlinePreview {
   title: string;
+  /** The page's lead in full, for JSON-LD. */
+  summary: string;
+  /** The same, cut clean and dated, for the meta, og and twitter tags. */
   description: string;
   answer: ShareAnswer;
 }
@@ -105,6 +109,7 @@ function preview(
 ): AirlinePreview {
   return {
     title,
+    summary,
     description: entry
       ? previewDescription(summary, factsStamp(entry))
       : cutClean(summary, PREVIEW_DESCRIPTION_MAX),

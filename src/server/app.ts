@@ -517,6 +517,10 @@ interface PageMeta {
   /** Full og:image/twitter:image URL, replacing the brand's share card. */
   socialImageUrl?: string;
   ogImageAlt?: string;
+  /** The meta description already cut by the page itself, where the plain
+   * clamp would cut mid-sentence; siteDescription keeps the full text for
+   * JSON-LD. */
+  metaDescription?: string;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -562,7 +566,7 @@ export function clampMetaDescription(text: string, max = META_DESCRIPTION_MAX): 
 function withClampedMeta(vars: Record<string, string>): Record<string, string> {
   return {
     ...vars,
-    siteDescription: clampMetaDescription(vars.siteDescription ?? ""),
+    siteDescription: vars.metaDescription || clampMetaDescription(vars.siteDescription ?? ""),
     ogDescription: clampMetaDescription(vars.ogDescription ?? ""),
   };
 }
@@ -6620,10 +6624,13 @@ function factsAirlineShare(entry: AirlineFactsEntry): AirlineShare {
   };
 }
 
-/** og/twitter title and description from the page's own lead, and its picture.
- * The search title and meta description stay as they were. */
+/** The page's own lead as its descriptions (search, og, twitter: the dated
+ * summary, cut clean), og/twitter title, and picture. The search title stays
+ * as it was. */
 function airlinePreviewMeta(ctx: RequestContext, share: AirlineShare): Partial<PageMeta> {
   return {
+    siteDescription: share.preview.summary,
+    metaDescription: share.preview.description,
     ogTitle: share.preview.title,
     ogDescription: share.preview.description,
     ...sharePictureMeta(ctx, {
