@@ -1,6 +1,7 @@
 /**
- * What a page's share picture says: /share/{flight|tail|airport}/….png, the
- * og:image of a flight answer, a tail page and an airport page.
+ * What a page's share picture says: /share/{flight|tail|airport|airline}/….png,
+ * the og:image of a flight answer, a tail page, an airport page and a hub
+ * airline page (that one's answer is built in airline-preview.ts).
  *
  * A picture never says more than its page. Each builder here reads the model
  * the page itself renders and copies the page's own words: the figure is the
@@ -26,7 +27,7 @@ export type ShareAnswer = Pick<
   "subject" | "context" | "figure" | "tone" | "caption" | "sentence"
 >;
 
-export type SharePictureKind = "flight" | "tail" | "airport";
+export type SharePictureKind = "flight" | "tail" | "airport" | "airline";
 
 export interface SharePictureRequest {
   kind: SharePictureKind;
@@ -49,9 +50,16 @@ export interface ShareLeg {
 const SHARE_PATH =
   /^\/share\/(flight|tail|airport)\/([A-Za-z0-9-]{2,10})(?:\/(\d{4}-\d{2}-\d{2}))?(\/([A-Z]{3})?-([A-Z]{3})?)?\.png$/;
 
+/** A hub airline page's picture: its slug, lower case, as /airlines/{slug}. */
+const AIRLINE_SHARE_PATH = /^\/share\/airline\/([a-z0-9]+(?:-[a-z0-9]+)*)\.png$/;
+
 /** One spelling per picture: anything else (a suffix, an escape, a query-only
  * variant of the path, a date or a leg on a tail) is not a picture address. */
 export function parseSharePicturePath(pathname: string): SharePictureRequest | null {
+  const airline = AIRLINE_SHARE_PATH.exec(pathname);
+  if (airline && pathname.length <= 64) {
+    return { kind: "airline", id: airline[1] as string, date: null };
+  }
   const m = SHARE_PATH.exec(pathname);
   if (!m) return null;
   const kind = m[1] as SharePictureKind;
