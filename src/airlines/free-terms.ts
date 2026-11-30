@@ -277,6 +277,26 @@ const DEFS: readonly FreeTermsDef[] = [
       "https://www.moroccoworldnews.com/2026/10/341102/royal-air-maroc-to-equip-41-aircraft-with-starlink-wi-fi-starting-in-2027/",
     ],
   },
+  {
+    slug: "vietjet",
+    access: "unstated",
+    freeFor: "passengers on Vietjet flights",
+    need: null,
+    starts: "No start date given yet",
+    facts: [
+      "https://www.vietjetair.com/en/pages/news-1697697232035/vietjet-signs-agreement-with-starlink-to-bring-high-speed-internet-to-flights-across-its-global-network-1790214783295",
+    ],
+  },
+  {
+    slug: "air-tahiti-nui",
+    access: "unstated",
+    freeFor: "passengers in all travel classes",
+    need: null,
+    starts: "Rollout expected in 2027",
+    facts: [
+      "https://www.airtahitinui.com/en/news/corporate/starlink-free-ultra-high-speed-wi-fi-coming-soon-air-tahiti-nui",
+    ],
+  },
 ];
 
 export interface FreeTermsSource {
