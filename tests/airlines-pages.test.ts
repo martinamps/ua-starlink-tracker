@@ -137,49 +137,64 @@ describe("hub /airlines index", () => {
         const cells = row.match(/<td[\s\S]*?<\/td>/g) ?? [];
         // The same pill twice: under the name below sm, in its own column from sm up.
         const underName = cells[0].match(
-          /<span class="[^"]*sm:hidden[^"]*">(<span[^>]*><\/span>)<\/span>/
+          /<span class="[^"]*sm:hidden[^"]*">(<span[\s\S]*?<\/span>)<\/span>/
         );
         expect(underName).not.toBeNull();
         expect(cells[1]).toContain("hidden sm:table-cell");
-        const inColumn = cells[1].match(/<span class="([^"]*)" style="([^"]*)">([^<]+)<\/span>/);
+        const inColumn = cells[1].match(/<span class="[^"]*" style="[^"]*">[^<]+<\/span>/);
         expect(inColumn).not.toBeNull();
-        const [, cls, style, words] = inColumn ?? [];
-        // Same colours and shape; the words come from the attribute.
-        expect(underName?.[1]).toBe(
-          `<span class="${cls} before:content-[attr(data-label)]" style="${style}" data-label="${words}"></span>`
-        );
+        expect(underName?.[1]).toBe(inColumn?.[0]);
       }
     }
   });
 
-  // Finding 2f of the second look: with the stage printed once per layout, a
-  // reader without the stylesheet read "Installing Installing".
-  test("a row's markup says its stage once, and the stylesheet draws the phone copy", async () => {
+  // Fault 12 of the 30 Nov phone read: the home page and /airlines listed the
+  // tracked airlines in two orders.
+  test("the hub home and /airlines list the tracked airlines in one order", async () => {
+    const names = hubContentAirlines().map((c) => c.name);
+    // Each row's first airline name: a row's note may name a partner airline.
+    const order = (rows: string[]) =>
+      rows
+        .map(
+          (row) =>
+            names
+              .map((n) => ({ n, at: row.indexOf(n) }))
+              .filter((x) => x.at >= 0)
+              .sort((a, b) => a.at - b.at)[0]?.n
+        )
+        .filter(Boolean);
+    const home = await (await get("/", hub.canonicalHost)).text();
+    const list = home.slice(home.indexOf("Where each tracked rollout stands"));
+    const homeOrder = order(list.slice(0, list.indexOf("</ul>")).split("<li").slice(1));
+    const index = await (await get("/airlines", hub.canonicalHost)).text();
+    const table = index.slice(index.indexOf("<tbody"), index.indexOf("</tbody>"));
+    expect(homeOrder).toHaveLength(names.length);
+    expect(order(table.split("<tr").slice(1))).toEqual(homeOrder);
+  });
+
+  // Fault 13 of the 30 Nov phone read: drawn by the stylesheet (content:), the
+  // phone copy's words were invisible to find-in-page. Both copies are real
+  // text, and display:none keeps one of them out of each width's reading.
+  test("a row's stage is real text in both layouts, each hidden at the other's widths", async () => {
     const body = await (await get("/airlines", hub.canonicalHost)).text();
+    expect(body).not.toContain("data-label=");
     const tables = body.match(/<table[\s\S]*?<\/table>/g) ?? [];
     expect(tables.length).toBeGreaterThanOrEqual(2);
-    const textOf = (html: string) =>
-      html
-        .replace(/<[^>]+>/g, " ")
-        .replace(/\s+/g, " ")
-        .trim();
     let rowsRead = 0;
     for (const table of tables) {
       for (const row of table.match(/<tr>[\s\S]*?<\/tr>/g)?.slice(1) ?? []) {
-        const stage = row.match(/data-label="([^"]+)"/)?.[1] ?? "";
-        expect(stage.length).toBeGreaterThan(0);
-        // The name and status cells, less the summary, which may use the word too.
-        const cells = (row.match(/<td[\s\S]*?<\/td>/g) ?? [])
-          .slice(0, 2)
-          .join(" ")
-          .replace(/<span[^>]*data-roster-summary[^>]*>[\s\S]*?<\/span>/g, " ");
-        expect(textOf(cells).split(stage)).toHaveLength(2);
+        const [name, status] = row.match(/<td[\s\S]*?<\/td>/g) ?? [];
+        const phone = name.match(
+          /<span class="mt-1\.5 block sm:hidden"><span[^>]*>([^<]+)<\/span>/
+        )?.[1];
+        const wide = status.match(/<span[^>]*>([^<]+)<\/span>/)?.[1];
+        expect(phone).toBeDefined();
+        expect(phone).toBe(wide);
+        expect(status).toContain("hidden sm:table-cell");
         rowsRead++;
       }
     }
     expect(rowsRead).toBeGreaterThan(2);
-    const css = await Bun.file(`${import.meta.dir}/../static/tailwind.css`).text();
-    expect(css).toMatch(/content:\s*attr\(data-label\)/);
   });
 
   test("a figure's source line never breaks inside its date, and keeps its words", async () => {
@@ -384,9 +399,14 @@ describe("hub airline pages answer first", () => {
       const entry = factsForCode(cfg.code);
       if (cfg.communitySource || !entry) continue;
       const body = await (await get(`/airlines/${airlineSlug(cfg)}`, hub.canonicalHost)).text();
-      const header = body
+      const held = body
         .slice(body.indexOf("<h1"), body.indexOf("</header>"))
         .replace(/<!-- -->/g, "");
+      // A hyphenated word is held on one line (at 360px Qatar's broke after "Gate-").
+      for (const word of freeLineLimit(entry.slug)?.match(/\S+-\S+/g) ?? []) {
+        expect(held, cfg.code).toContain(`<span class="whitespace-nowrap">${word}</span>`);
+      }
+      const header = held.replace(/<span class="whitespace-nowrap">([^<]*)<\/span>/g, "$1");
       const terms = freeTermsFor(entry.slug);
       const saysFree = /\bfree\b|complimentary|no cost/i.test(entry.summary);
       expect(header, cfg.code).not.toMatch(/<p[^>]*>\s*<\/p>/);

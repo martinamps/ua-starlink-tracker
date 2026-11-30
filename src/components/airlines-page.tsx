@@ -16,6 +16,7 @@ import {
   ownCountAsOf,
   partlyByType,
   publishedCount,
+  trackedAirlineOrder,
   trackingMethod,
   typeSumCredit,
   typeSumParts,
@@ -39,7 +40,6 @@ import { siteShowsAircraftNotWifi } from "../api/check-flight-core";
 import type { PerAirlineStat } from "../types";
 import {
   StagePill,
-  StagePillAgain,
   completeScope,
   factsPageStage,
   factsStage,
@@ -368,13 +368,13 @@ function Dated({ text }: { text: string }) {
 }
 
 /** Below sm the stage sits under the airline's name. As a third column it left
- * the figures 79px on a 360px phone, and cut them off. Its words are in the
- * status column's markup already, so this copy has the stylesheet draw them:
- * read without one, a row said "Installing Installing". */
+ * the figures 79px on a 360px phone, and cut them off. Its words are real text:
+ * drawn by the stylesheet, a phone's find-in-page could not find "Installing".
+ * The status column that also prints them is display:none at that width. */
 function StageUnderName({ info }: { info: Parameters<typeof StagePill>[0]["info"] }) {
   return (
     <span className="mt-1.5 block sm:hidden">
-      <StagePillAgain info={info} />
+      <StagePill info={info} />
     </span>
   );
 }
@@ -476,7 +476,7 @@ export function AirlinesIndexPage({
               </tr>
             </thead>
             <tbody>
-              {airlines.map((o) => (
+              {trackedAirlineOrder(airlines).map((o) => (
                 <tr key={o.cfg.code}>
                   <Td>
                     <a
@@ -645,6 +645,25 @@ export function trackedHeadline(
   return `Does ${entry.titleName ?? entry.shortName} Have Starlink? Yes — ${answer}`;
 }
 
+/** Holds each hyphenated word on one line: at 360px Qatar's "Gate-to-gate"
+ * broke after "Gate-". The text is unchanged, so find-in-page still finds it. */
+function Unbroken({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/(\S+-\S+)/).map((part, i) =>
+        i % 2 === 1 ? (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed string
+          <span key={i} className="whitespace-nowrap">
+            {part}
+          </span>
+        ) : (
+          part
+        )
+      )}
+    </>
+  );
+}
+
 /** Who the Wi-Fi is free for, from the held terms (free-terms.ts), where the
  * summary under it doesn't already say, with any place the source says it
  * doesn't reach. Null where no source says, so the header holds no empty line. */
@@ -655,7 +674,15 @@ function freeLine(entry: AirlineFactsEntry) {
   const where = freeLineLimit(entry.slug);
   return (
     <>
-      Starlink Wi-Fi is free for {terms.freeFor}.{where ? ` ${where}.` : ""}{" "}
+      Starlink Wi-Fi is free for <Unbroken text={terms.freeFor} />.
+      {where ? (
+        <>
+          {" "}
+          <Unbroken text={where} />.
+        </>
+      ) : (
+        ""
+      )}{" "}
       <span className="mt-1 block font-mono text-xs text-muted">
         {source.label}, {source.stamp}{" "}
         <span className="whitespace-nowrap">{formatFactDate(source.date)}</span>
