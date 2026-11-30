@@ -113,9 +113,25 @@ describe("untrackedAirlineInfo", () => {
         expect(info.lead).toContain("chose another system");
       } else {
         // Silence is an absence of evidence: it is never worded as a no.
-        expect(info.lead).toStartWith("We have found no Starlink announcement");
+        expect(info.lead).toStartWith("We have found no Starlink deal announced");
         expect(info.lead).not.toMatch(/has no Starlink/);
         expect(info.caveat).toContain("not proof");
+      }
+    }
+  });
+
+  test("a silence answer never denies an announcement its own fact quotes", () => {
+    // An airline can name Starlink (say, as one bidder in a tender) without
+    // announcing a deal. The lead and caveat speak of a deal, so the answer
+    // can quote such a fact and still read as one claim.
+    for (const e of negatives.filter((x) => x.negative === "unannounced")) {
+      const info = untrackedAirlineInfo(`${e.iata}12`);
+      if (!info) throw new Error(`no info for ${e.iata}`);
+      for (const text of [info.lead, info.caveat, info.summary]) {
+        expect(text).not.toMatch(/no (Starlink )?announcement/i);
+      }
+      if (/Starlink/.test(info.fact)) {
+        expect(info.lead).toMatch(/no Starlink deal/);
       }
     }
   });
