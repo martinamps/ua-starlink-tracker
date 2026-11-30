@@ -1710,6 +1710,17 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           url: "https://www.cnbc.com/2026/03/31/delta-air-lines-amazon-leo-inflight-wi-fi.html",
         },
       },
+      {
+        // The media kit hedges the 2028 start; the March deal facts above
+        // don't, so this one carries the hedge in Delta's own words.
+        fact: "Delta plans to begin bringing Amazon Leo connectivity to aircraft starting in 2028, subject to technical, certification and deployment milestones. More than 1,300 Delta aircraft, over 95% of the fleet, already have free Wi-Fi for SkyMiles members.",
+        asOf: "2026-10-21",
+        source: {
+          label: "Delta media kit",
+          url: "https://news.delta.com/mediakit/delta-sync-wi-fi-and-seatback-deltas-connected-onboard-experience",
+          by: "airline",
+        },
+      },
     ],
   },
   {
