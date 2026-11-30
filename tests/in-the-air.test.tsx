@@ -183,33 +183,88 @@ describe("the map's marks", () => {
     expect(svg).toMatch(/rotate\(-?\d+\)/);
   });
 
-  test("at a busy hour the marks hold every plane, and no two sit closer than a glyph", () => {
-    const hubs = ["DEN", "ORD", "IAH", "SFO", "EWR", "IAD", "LAX", "ATL", "SEA", "BOS"];
-    const legs: AirLeg[] = [];
+  /** Each plane's own place, before any merging. */
+  const placeOf = (legs: AirLeg[], at: number) =>
+    new Map(airMarks(legs, at, 0).map((m) => [m.legs[0], m]));
+
+  /** Every plane in exactly one mark, each within `gap` of its mark, and no
+   * two marks closer than `gap`. */
+  function holdsTrue(legs: AirLeg[], at: number, gap: number) {
+    const marks = airMarks(legs, at, gap);
+    const onMap = legs.filter((l) => l.curve).length;
+    expect(marks.reduce((n, m) => n + m.legs.length, 0)).toBe(onMap);
+    expect(new Set(marks.flatMap((m) => m.legs)).size).toBe(onMap);
+    const place = placeOf(legs, at);
+    let reach = 0;
+    for (const m of marks) {
+      for (const l of m.legs) {
+        const p = place.get(l);
+        if (!p) throw new Error("unplaced leg");
+        reach = Math.max(reach, Math.hypot(p.x - m.x, p.y - m.y));
+      }
+    }
+    expect(reach).toBeLessThan(gap);
+    for (let i = 0; i < marks.length; i++) {
+      for (let j = i + 1; j < marks.length; j++) {
+        const d = Math.hypot(marks[i].x - marks[j].x, marks[i].y - marks[j].y);
+        expect(d).toBeGreaterThanOrEqual(gap);
+      }
+    }
+    return marks;
+  }
+
+  test("a long chain of near planes is never one mark: each holds only planes near it", () => {
+    // Twelve planes along one route, each 0.8 of a gap from the next: joined
+    // through neighbours they made one badge stretched over the whole route.
+    const gap = airGap("lg");
+    const c = curveOf("SFO", "EWR");
+    if (!c) throw new Error("no curve");
+    const len = Math.hypot(c[4] - c[0], c[5] - c[1]);
+    const step = (0.8 * gap) / len;
+    const chain = Array.from({ length: 12 }, (_, i) => {
+      const share = 0.05 + i * step;
+      return { ...flying(`UA${i}`, "SFO", "EWR", -share * 10_000, (1 - share) * 10_000) };
+    });
+    const marks = holdsTrue(chain, 0, gap);
+    expect(marks.length).toBeGreaterThanOrEqual(4);
+    expect(Math.max(...marks.map((m) => m.legs.length))).toBeLessThanOrEqual(3);
+  });
+
+  test("at live volume (460 planes, hub and spoke) every mark stays near its planes", () => {
+    const hubs = ["DEN", "ORD", "IAH", "EWR", "SFO", "IAD", "LAX"];
+    const spokes =
+      "ABQ ASE ATL AUS BDL BIL BNA BOI BOS BTV BUF BZN CHS CID CLE CLT CMH COS CVG DAY DCA DFW DSM DTW ELP FAT FLL GJT GRR GSO GSP HSV ICT IND JAC JAX LAS LGA LIT MCI MCO MEM MKE MLI MOT MSN MSP MSY MTJ OKC OMA ORF PDX PHL PHX PIT PSP PVD RAP RDU RIC RNO ROC SAN SAT SAV SBA SDF SEA SGF SJC SLC SMF SNA STL SYR TPA TUL TUS TVC XNA".split(
+        " "
+      );
     let seed = 7;
     const rnd = () => {
       seed = (seed * 48271) % 2147483647;
       return seed / 2147483647;
     };
-    for (let i = 0; i < 300; i++) {
-      const a = hubs[Math.floor(rnd() * hubs.length)];
-      const b = hubs.filter((h) => h !== a)[Math.floor(rnd() * (hubs.length - 1))];
-      const dep = -Math.floor(rnd() * 3600);
-      legs.push(flying(`UA${1000 + i}`, a, b, dep, dep + 3600 + Math.floor(rnd() * 7200)));
+    const legs: AirLeg[] = [];
+    while (legs.length < 460) {
+      const h = hubs[Math.floor(rnd() * hubs.length)];
+      const s = spokes[Math.floor(rnd() * spokes.length)];
+      const [o, d] = rnd() < 0.5 ? [h, s] : [s, h];
+      if (!airportPairCurve(o, d)) continue;
+      const t = rnd();
+      legs.push(
+        flying(`UA${legs.length}`, o, d, -Math.round(t * 10_000), Math.round((1 - t) * 10_000))
+      );
     }
     for (const size of ["lg", "sm"] as const) {
-      const gap = airGap(size);
-      const marks = airMarks(legs, 0, gap);
-      expect(marks.reduce((n, m) => n + m.legs.length, 0)).toBe(legs.length);
-      expect(new Set(marks.flatMap((m) => m.legs)).size).toBe(legs.length);
-      for (let i = 0; i < marks.length; i++) {
-        for (let j = i + 1; j < marks.length; j++) {
-          const d = Math.hypot(marks[i].x - marks[j].x, marks[i].y - marks[j].y);
-          expect(d).toBeGreaterThanOrEqual(gap);
-        }
-      }
+      const marks = holdsTrue(legs, 0, airGap(size));
+      // Many marks, not a handful: the map still shows where the planes are.
+      expect(marks.length).toBeGreaterThan(size === "lg" ? 25 : 60);
     }
     for (const s of drawnSets(airPlanesSvg(legs, 0))) expect(s.planes).toBe(legs.length);
+  });
+
+  test("a badge's three digits shrink to fit its circle", () => {
+    const many = Array.from({ length: 120 }, (_, i) => flying(`UA${i}`, "GJT", "DEN", -9990, 10));
+    const svg = airPlanesSvg(many, 0);
+    expect(svg).toContain(">120</text>");
+    expect(svg).toMatch(/font-size="20"[^>]*>120</);
   });
 
   test("a phone's glyph is about 15 px at a 316 px map, and that is the gap", () => {

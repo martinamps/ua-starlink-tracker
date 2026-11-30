@@ -126,7 +126,8 @@ export const AIR_GLYPH = {
 } as const;
 export type AirGlyph = keyof typeof AIR_GLYPH;
 export const airGap = (size: AirGlyph) =>
-  Math.max(PLANE_LEN * AIR_GLYPH[size].scale, 2 * AIR_GLYPH[size].badge);
+  // A tenth more, so two badges at the closest never touch.
+  1.1 * Math.max(PLANE_LEN * AIR_GLYPH[size].scale, 2 * AIR_GLYPH[size].badge);
 
 /** A mark on the map: one plane, or the planes that would overlap there. */
 export interface AirMark {
@@ -151,73 +152,52 @@ function airPoint(l: AirLeg, at: number): AirMark | null {
 }
 
 /**
- * The planes as marks, where any two closer than `gap` map units are one mark
- * that carries how many it holds: a hub's arrival and departure drawn 6 px
- * apart read as one plane, and the map then showed fewer than its count.
- * Merging repeats until no two marks are that close, so a merged mark never
- * sits on another; each holds its legs in the order given.
+ * The planes as marks. A hub's arrival and departure drawn 6 px apart read as
+ * one plane, and the map then showed fewer than its count; so planes within
+ * `gap` map units of a mark's anchor join that mark, which carries how many it
+ * holds. Anchors are taken busiest first: the plane with the most others
+ * within `gap` anchors a mark at its own place and takes every free plane
+ * within `gap` of it, never one reached through a neighbour, so a mark spans
+ * at most one gap each way and stays where its planes are. A later anchor
+ * was free, so it lies at least `gap` from every earlier one: no two marks
+ * overlap. Each mark holds its legs in the order given.
  */
 export function airMarks(legs: AirLeg[], at: number, gap: number): AirMark[] {
-  let marks = legs.map((l) => airPoint(l, at)).filter((m): m is AirMark => m !== null);
-  const order = new Map(legs.map((l, i) => [l, i]));
+  const points = legs.map((l) => airPoint(l, at)).filter((m): m is AirMark => m !== null);
   const g2 = gap * gap;
-  for (;;) {
-    const cell = new Map<string, number[]>();
-    const key = (cx: number, cy: number) => `${cx},${cy}`;
-    marks.forEach((m, i) => {
-      const k = key(Math.floor(m.x / gap), Math.floor(m.y / gap));
-      const held = cell.get(k);
-      if (held) held.push(i);
-      else cell.set(k, [i]);
-    });
-    const parent = marks.map((_, i) => i);
-    const root = (i: number): number => {
-      let r = i;
-      while (parent[r] !== r) r = parent[r];
-      return r;
-    };
-    let merged = false;
-    marks.forEach((m, i) => {
-      const cx = Math.floor(m.x / gap);
-      const cy = Math.floor(m.y / gap);
-      for (let ox = -1; ox <= 1; ox++) {
-        for (let oy = -1; oy <= 1; oy++) {
-          for (const j of cell.get(key(cx + ox, cy + oy)) ?? []) {
-            if (j <= i) continue;
-            const n = marks[j];
-            if ((n.x - m.x) ** 2 + (n.y - m.y) ** 2 >= g2) continue;
-            const a = root(i);
-            const b = root(j);
-            if (a !== b) {
-              parent[Math.max(a, b)] = Math.min(a, b);
-              merged = true;
-            }
-          }
+  const cellOf = (v: number) => Math.floor(v / gap);
+  const grid = new Map<string, number[]>();
+  points.forEach((p, i) => {
+    const k = `${cellOf(p.x)},${cellOf(p.y)}`;
+    const held = grid.get(k);
+    if (held) held.push(i);
+    else grid.set(k, [i]);
+  });
+  const near = (i: number): number[] => {
+    const p = points[i];
+    const out: number[] = [];
+    for (let ox = -1; ox <= 1; ox++) {
+      for (let oy = -1; oy <= 1; oy++) {
+        for (const j of grid.get(`${cellOf(p.x) + ox},${cellOf(p.y) + oy}`) ?? []) {
+          if (j === i || (points[j].x - p.x) ** 2 + (points[j].y - p.y) ** 2 < g2) out.push(j);
         }
       }
-    });
-    if (!merged) return marks;
-    const groups = new Map<number, AirMark[]>();
-    marks.forEach((m, i) => {
-      const r = root(i);
-      const held = groups.get(r);
-      if (held) held.push(m);
-      else groups.set(r, [m]);
-    });
-    marks = [...groups.values()].map((group) => {
-      const all = group.flatMap((m) => m.legs);
-      all.sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0));
-      // Weighted by planes held, so the mark sits where its planes are.
-      const w = (m: AirMark) => m.legs.length;
-      const total = group.reduce((s, m) => s + w(m), 0);
-      return {
-        x: group.reduce((s, m) => s + m.x * w(m), 0) / total,
-        y: group.reduce((s, m) => s + m.y * w(m), 0) / total,
-        deg: group[0].deg,
-        legs: all,
-      };
-    });
+    }
+    return out;
+  };
+  const around = points.map((_, i) => near(i));
+  const order = points
+    .map((_, i) => i)
+    .sort((a, b) => around[b].length - around[a].length || a - b);
+  const taken = new Array<boolean>(points.length).fill(false);
+  const marks: AirMark[] = [];
+  for (const i of order) {
+    if (taken[i]) continue;
+    const members = around[i].filter((j) => !taken[j]).sort((a, b) => a - b);
+    for (const j of members) taken[j] = true;
+    marks.push({ ...points[i], legs: members.map((j) => points[j].legs[0]) });
   }
+  return marks;
 }
 
 const legTitle = (l: AirLeg) => `${l.flight} ${l.origin} to ${l.destination}, ${l.tail}`;
@@ -230,8 +210,11 @@ function airMarkSvg(m: AirMark, size: AirGlyph): string {
   const at = `translate(${m.x.toFixed(1)} ${m.y.toFixed(1)})`;
   if (m.legs.length > 1) {
     const { badge, font } = AIR_GLYPH[size];
+    const n = String(m.legs.length);
+    // Three digits still fit inside the circle.
+    const fontSize = n.length > 2 ? Math.round((font * 2) / n.length) : font;
     const title = `<title>${esc(`${m.legs.length} planes: ${m.legs.map(legTitle).join("; ")}`)}</title>`;
-    return `<g transform="${at}">${title}<circle r="${badge}"/><text class="fill-surface stroke-none font-semibold" font-size="${font}" text-anchor="middle" dominant-baseline="central">${m.legs.length}</text></g>`;
+    return `<g transform="${at}">${title}<circle r="${badge}"/><text class="fill-surface stroke-none font-semibold" font-size="${fontSize}" text-anchor="middle" dominant-baseline="central">${n}</text></g>`;
   }
   const l = m.legs[0];
   const title = `<title>${esc(legTitle(l))}</title>`;
