@@ -6348,7 +6348,7 @@ const isStarlinkFreePage: Handler = (ctx) => {
     {
       siteTitle: `Is ${cfg.shortName} Starlink Wi-Fi Free? Yes, with ${access.program}`,
       siteDescription: `${access.answer.replace(/^Yes\. /, "")} Only some ${cfg.shortName} planes have it, so check your flight.`,
-      keywords: `is ${cfg.shortName.toLowerCase()} starlink free, is ${cfg.shortName.toLowerCase()} wifi free, ${cfg.shortName.toLowerCase()} starlink cost, free wifi ${cfg.name.toLowerCase()}`,
+      keywords: `is ${cfg.shortName.toLowerCase()} starlink free, is ${cfg.shortName.toLowerCase()} wifi free, ${cfg.shortName.toLowerCase()} starlink cost, free wifi ${cfg.name.toLowerCase()}${access.partner ? `, ${access.partner.keywords}` : ""}`,
       ogTitle: `Is ${cfg.shortName} Starlink Wi-Fi Free?`,
       ogDescription: `Free for ${access.program} members on every ${cfg.shortName} plane with Starlink. How to connect and how to check your flight.`,
       ogType: "article",
@@ -6359,9 +6359,27 @@ const isStarlinkFreePage: Handler = (ctx) => {
       ...(ctx.site.features.flownAnswer
         ? { flownSince: ctx.reader.getOldestAssignmentDate() }
         : {}),
+      ...freePagePlanes(ctx),
     }
   );
 };
+
+/** Where the access copy is the airline's own words throughout, the planes
+ * sentence is the homepage's own answer from the homepage's own counts, so
+ * the two pages can't give two counts. */
+function freePagePlanes(ctx: RequestContext): { planes?: React.ReactNode } {
+  const answer = getContent(ctx.tenant).planesAnswer;
+  if (!answer || !freeAccess(siteAirline(ctx.site).code)?.sources) return {};
+  const { reader } = ctx;
+  const stats = buildContentStats({
+    starlinkCount: reader.getStarlinkPlanes().length,
+    totalCount: reader.getTotalCount(),
+    fleetStats: reader.getFleetStats(),
+    lastUpdated: reader.getLastUpdated(),
+    programme: reader.getProgrammeHeadline(),
+  });
+  return { planes: answer(stats) };
+}
 
 /** The second distribution the /methodology Dataset declares. Outside /api/
  * so the robots Disallow never shadows it. */

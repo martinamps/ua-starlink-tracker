@@ -92,7 +92,7 @@ export function freeTermsFaq(rows: readonly FreeTermsRow[] = freeTermsFlying()):
   ];
 }
 
-function SourceLine({ sources }: { sources: readonly FreeTermsSource[] }) {
+export function SourceLine({ sources }: { sources: readonly FreeTermsSource[] }) {
   return (
     <ul className="mt-3 space-y-1 text-xs text-muted">
       {sources.map((s) => (

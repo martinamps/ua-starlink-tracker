@@ -170,16 +170,64 @@ describe("intent pages", () => {
   });
 
   test("llms.txt quotes the page's own access answer, not different fine print", async () => {
-    const { text } = await getText("/llms.txt", UA);
-    const answer = freeAccessAnswer("UA");
-    expect(answer).not.toBeNull();
-    expect(text).toContain(answer as string);
-    expect(text).toContain("/is-starlink-free");
+    for (const [host, code] of [
+      [UA, "UA"],
+      [AS, "AS"],
+    ] as const) {
+      const { text } = await getText("/llms.txt", host);
+      const answer = freeAccessAnswer(code);
+      expect(answer).not.toBeNull();
+      expect(text).toContain(answer as string);
+      expect(text).toContain(`https://${host}/is-starlink-free`);
+      expect(text).toContain(`https://${host}/how-to-check`);
+    }
+  });
+
+  // Alaska's page restates Alaska's and Hawaiian's own words and nothing
+  // else: every receipt is the airline's own page, dated, and no general
+  // line of ours about speeds or older systems stands in for them.
+  test("alaska /is-starlink-free: Atmos Rewards answer, Hawaiian section, every source the airline's own and dated", async () => {
+    const { status, text } = await getText("/is-starlink-free", AS);
+    expect(status).toBe(200);
+    expect(text).toContain("Atmos Rewards");
+    expect(text).toContain("Is it free on Hawaiian too?");
+    expect(text).toContain('href="/check-flight"');
+    expect(text).not.toContain("Fast enough to stream, with coverage over oceans.");
+    expect(text).not.toContain("Most of the rest have an older system");
+    const receipts = [...text.matchAll(/data-source-by="(\w+)"/g)].map((m) => m[1]);
+    expect(receipts.length).toBeGreaterThan(0);
+    expect(new Set(receipts)).toEqual(new Set(["airline"]));
+    // The receipts' own links: the site shell's outbound links aren't sources.
+    const links = [
+      ...text.matchAll(/<a href="(https:[^"]+)"[^>]*class="underline decoration-dotted/g),
+    ].map((m) => m[1]);
+    expect(links.length).toBe(receipts.length);
+    expect(links.length).toBeGreaterThan(0);
+    for (const url of links) expect(new URL(url).hostname).toBe("news.alaskaair.com");
+    const dates = [...text.matchAll(/<time dateTime="(\d{4}-\d{2}-\d{2})"/g)].map((m) => m[1]);
+    expect(dates.length).toBe(receipts.length);
+    expect(text).not.toContain('"@type":"FAQPage"');
+  });
+
+  test("alaska /how-to-check: HowTo steps, the flight check, and no word on when Alaska assigns aircraft", async () => {
+    const { status, text } = await getText("/how-to-check", AS);
+    expect(status).toBe(200);
+    expect(text).toContain('"@type":"HowTo"');
+    expect(text).toContain('href="/check-flight"');
+    expect(text).toContain('href="/methodology"');
+    expect(text).toContain('href="/is-starlink-free"');
+    expect(text).not.toMatch(/2 days/);
   });
 
   test("intent pages 404 where the feature is off", async () => {
-    for (const path of ["/how-to-check", "/is-starlink-free"]) {
-      expect((await getText(path, AS)).status, `${path} on alaska`).toBe(404);
+    for (const site of Object.values(SITES)) {
+      if (site.features.intentPages) continue;
+      const { status } = await getText("/how-to-check", site.canonicalHost);
+      expect(status, `/how-to-check on ${site.key}`).toBe(404);
+    }
+    for (const site of [SITES.hawaiian, SITES.qatar]) {
+      const { status } = await getText("/is-starlink-free", site.canonicalHost);
+      expect(status, `/is-starlink-free on ${site.key}`).toBe(404);
     }
     // The hub serves every airline's terms at /is-starlink-free
     // (free-terms.test.ts), and still has no flight check to explain.
