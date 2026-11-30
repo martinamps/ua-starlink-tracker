@@ -1837,11 +1837,22 @@ type PlanRouteAnswer =
   | { status: 400 | 404; error: string }
   | { body: Record<string, unknown>; settled: boolean };
 
-function planRouteAnswer({
-  url,
-  reader,
-  tenant,
-}: Pick<RequestContext, "url" | "reader" | "tenant">): PlanRouteAnswer {
+/** What a plan is asked for. Each caller names these itself: nothing else in
+ * an address reaches the plan. */
+interface PlanRouteAsk {
+  origin: string | null;
+  destination: string | null;
+  /** YYYY-MM-DD; anything else plans undated. */
+  date: string | null;
+  maxStops: number;
+}
+
+const PLAN_MAX_STOPS = 2;
+
+function planRouteAnswer(
+  { reader, tenant }: Pick<RequestContext, "reader" | "tenant">,
+  { origin, destination, date: dateParam, maxStops }: PlanRouteAsk
+): PlanRouteAnswer {
   const cfg = tenantConfig(tenant);
   // Hub: fail closed like the disabled route-planner page (routePlannerPage is
   // false there). planItinerary is the UA-trained model — running it over the
@@ -1850,10 +1861,6 @@ function planRouteAnswer({
   if (!cfg) {
     return { status: 404, error: "Not found" };
   }
-  const origin = url.searchParams.get("origin");
-  const destination = url.searchParams.get("destination");
-  const maxStopsParam = url.searchParams.get("max_stops");
-  const maxStops = maxStopsParam ? Math.min(Number.parseInt(maxStopsParam, 10), 3) : 2;
   if (!origin || !destination) {
     return { status: 400, error: "Missing origin or destination" };
   }
@@ -1905,7 +1912,6 @@ function planRouteAnswer({
     return { body: { origin, destination, itineraries: [], message }, settled: true };
   }
   // An optional travel date lets same-day confirmed assignments seed the legs.
-  const dateParam = url.searchParams.get("date");
   const targetDateUnix =
     dateParam && routeBoardDateOk(dateParam) ? flightDateWindow(dateParam)?.mid : undefined;
   const day = targetDateUnix !== undefined ? dateParam : null;
@@ -1934,7 +1940,14 @@ function planRouteAnswer({
 }
 
 const apiPlanRoute: Handler = (ctx) => {
-  const answer = planRouteAnswer(ctx);
+  const params = ctx.url.searchParams;
+  const maxStopsParam = params.get("max_stops");
+  const answer = planRouteAnswer(ctx, {
+    origin: params.get("origin"),
+    destination: params.get("destination"),
+    date: params.get("date"),
+    maxStops: maxStopsParam ? Math.min(Number.parseInt(maxStopsParam, 10), 3) : PLAN_MAX_STOPS,
+  });
   return "error" in answer ? jsonError(answer.status, answer.error) : json(answer.body);
 };
 
@@ -1957,7 +1970,12 @@ function plannerSearch(ctx: RequestContext, cfg: AirlineConfig): PlannerSearch |
   if (!typedOrigin && !typedDestination) return undefined;
   const box = (typed: string): PlannerSearch["origin"] => {
     const code = typed ? currentCode(normalizeAirportCode(typed)) : null;
-    return { value: code ?? typed, name: code ? resolveAirport(code).name : null };
+    // The name of that very code, or none: the picker reads text, and to it
+    // a code its table lacks is the start of another airport's name (AZO,
+    // Kalamazoo, finds the Azores).
+    const found = code ? resolveAirport(code) : null;
+    const name = found?.kind === "code" && found.code === code ? found.name : null;
+    return { value: code ?? typed, name };
   };
   const origin = box(typedOrigin);
   const destination = box(typedDestination);
@@ -1966,7 +1984,15 @@ function plannerSearch(ctx: RequestContext, cfg: AirlineConfig): PlannerSearch |
   const search: PlannerSearch = { origin, destination, date, board: null, plan: null };
   // One airport alone is a link's "plan a trip from here": a filled box, no answer yet.
   if (!typedOrigin || !typedDestination) return search;
-  const answer = planRouteAnswer(ctx);
+  // The two airports and the date, by name: the form sends nothing else, so
+  // nothing else in the address (max_stops, which the API takes) may change
+  // what the page draws.
+  const answer = planRouteAnswer(ctx, {
+    origin: typedOrigin,
+    destination: typedDestination,
+    date: date || null,
+    maxStops: PLAN_MAX_STOPS,
+  });
   if ("error" in answer) {
     return answer.status === 400
       ? { ...search, plan: { message: "Enter two different airports." }, drawn: true }

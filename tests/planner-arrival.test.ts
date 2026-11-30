@@ -13,9 +13,11 @@ import type { RouteFlightBoard } from "../src/api/route-flights";
 import { renderRouteFlights } from "../src/client/route-flights";
 import { wireRoutePlanner } from "../src/client/route-planner";
 import { createReaderFactory } from "../src/database/reader";
-import { subfleetBreakdown } from "../src/scripts/starlink-predictor";
+import { compareRouteForAirline, subfleetBreakdown } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
+import { airportPlaceName } from "../src/utils/airport-names";
 import { resolveAirport } from "../src/utils/airport-search";
+import { airportTimezone } from "../src/utils/airport-tz";
 import { bodyOf, elementAttrs, jsonOf, openSnapshot, readableText } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
@@ -121,6 +123,107 @@ describe("a search named in the planner's address", () => {
       expect(name, code).toBeTruthy();
       expect(hintOf(html, id), code).toBe(name as string);
     }
+  });
+
+  test("a code the names table lacks gets no name, never another airport's", async () => {
+    // Read as typed text, AZO (Kalamazoo) found "Santa Maria, Azores", YAK
+    // (Yakutat) "Yakima" and BUS "Houston Bush Intercontinental".
+    const held = uaPairs.find((p) => airportPlaceName(p.destination)) as Pair;
+    for (const code of ["AZO", "YAK", "BUS"]) {
+      expect(airportPlaceName(code), code).toBeNull();
+      expect(resolveAirport(code), code).toMatchObject({ kind: "code" });
+      for (const path of [
+        `/route-planner?origin=${code}`,
+        `/route-planner?origin=${code}&destination=${held.destination}`,
+        `/route-planner?origin=${held.destination}&destination=${code}`,
+      ]) {
+        const html = await page(path);
+        const id = path.includes(`origin=${code}`) ? "origin" : "destination";
+        expect(elementAttrs(html, id).value, path).toBe(code);
+        expect(hintOf(html, id), path).toBe("");
+      }
+    }
+    // Every airport on record that the names table lacks, and one it holds.
+    const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let unnamed = 0;
+    for (const a of letters) {
+      for (const b of letters) {
+        for (const c of letters) {
+          const code = `${a}${b}${c}`;
+          if (!airportTimezone(code) || airportPlaceName(code)) continue;
+          // Only those whose letters, read as text, find one other airport.
+          const asText = resolveAirport(code);
+          if (asText.kind !== "code" || !asText.name) continue;
+          const html = await page(`/route-planner?origin=${code}`);
+          if (elementAttrs(html, "origin").value !== code) continue;
+          unnamed++;
+          expect(hintOf(html, "origin"), code).toBe("");
+        }
+      }
+    }
+    expect(unnamed).toBeGreaterThan(0);
+    const html = await page(`/route-planner?origin=${held.destination}`);
+    expect(hintOf(html, "origin")).toBe(airportPlaceName(held.destination) as string);
+  });
+
+  test("the page plans from the two airports and the date alone: max_stops and stray keys change nothing", async () => {
+    // A pair the setting would change, so the test can tell: the API, which
+    // takes max_stops, answers it differently with none allowed.
+    let pair: Pair | undefined;
+    for (const p of uaPairs) {
+      const [plain, nonstopOnly] = await Promise.all(
+        ["", "&max_stops=0"].map((extra) =>
+          bodyOf(app, `/api/plan-route?${query(p)}${extra}`, UA).then((r) => r.text)
+        )
+      );
+      if (plain !== nonstopOnly) {
+        pair = p;
+        break;
+      }
+    }
+    if (!pair) throw new Error("the snapshot holds no pair that max_stops changes");
+    const day = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+    const strays = [
+      "max_stops=abc",
+      "max_stops=NaN",
+      "max_stops=-5",
+      "max_stops=0",
+      "max_stops=1",
+      "max_stops=3",
+      "max_stops=99",
+      "max_stops=1e9",
+      "max_stops=",
+      "max_stops=0&max_stops=3",
+      "maxStops=0&stops=0",
+      "history=1",
+      "limit=1&min_probability=0.99&airline=AS&scope=ALL",
+      "foo=bar",
+    ];
+    for (const { host, base } of [
+      { host: UA, base: query(pair) },
+      { host: UA, base: query(pair, `date=${day}`) },
+      { host: UA, base: `origin=${pair.origin}` },
+      { host: UA, base: "" },
+      { host: AS, base: "origin=SEA&destination=PDX" },
+    ]) {
+      const plain = await page(`/route-planner?${base}`, host);
+      expect(plain).not.toContain("NaN");
+      for (const stray of strays) {
+        const path = `/route-planner?${base}${base ? "&" : ""}${stray}`;
+        expect(await page(path, host), path).toBe(plain);
+        // Ahead of the airports too: the keys are read by name, not by place.
+        const ahead = `/route-planner?${stray}${base ? "&" : ""}${base}`;
+        expect(await page(ahead, host), ahead).toBe(plain);
+      }
+    }
+  });
+
+  test("a date with spaces round it plans as the date the board shows", async () => {
+    const pair = uaPairs[0];
+    const day = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+    expect(await page(`/route-planner?${query(pair, `date=%20${day}%20`)}`)).toBe(
+      await page(`/route-planner?${query(pair, `date=${day}`)}`)
+    );
   });
 
   test("lower case and a K spelling are answered as the airport's own code", async () => {
@@ -234,6 +337,58 @@ describe("a search named in the planner's address", () => {
         "Odds come from which aircraft each United flight has used recently."
       );
       expect(united).not.toContain("midpoint");
+    });
+
+    test("How it works says when a route shows a midpoint, true of each case the code has", async () => {
+      const how = howOf(await page("/route-planner", AS));
+      // Two cases draw a midpoint: more than one kind seen, and the
+      // best-equipped kind alone seen while a kind under half equipped may fly
+      // unseen. The sentence names both.
+      expect(how).toContain("Where we have seen more than one kind on a route");
+      expect(how).toContain(
+        "or only the best-equipped kind while a kind less than half equipped may fly it too"
+      );
+      expect(how).toContain("midpoint between the lowest and highest of those kinds' shares");
+      expect(how).not.toContain("A route flown by more than one kind shows");
+
+      // The rule, read from the answers: every midpoint is one of those two.
+      const reader = createReaderFactory(db)(cfg.code);
+      const shares = subfleetBreakdown(cfg, reader);
+      const best = Math.max(...shares.map((s) => s.pct));
+      for (const pair of asPairs) {
+        const r = compareRouteForAirline(cfg, reader, pair.origin, pair.destination);
+        const label = `${pair.origin}-${pair.destination}`;
+        const seen = new Set(
+          reader
+            .getObservedDirectFlightNumbers([cfg.iata, cfg.icao], pair.origin, pair.destination)
+            .map((fn) => cfg.subfleets.find((s) => s.match(fn))?.key)
+            .filter(Boolean)
+        );
+        if (r?.kind !== "observed_mixed") {
+          // No midpoint: one kind's own share, or no figure at all.
+          if (r && r.probability >= 0) {
+            expect(
+              shares.map((s) => s.pct),
+              label
+            ).toContain(r.probability);
+          }
+          continue;
+        }
+        const lo = r.lo as number;
+        const hi = r.hi as number;
+        expect(r.probability, label).toBe((lo + hi) / 2);
+        const drawn = r.breakdown.map((b) => b.pct);
+        expect(drawn, label).toContain(lo);
+        expect(drawn, label).toContain(hi);
+        if (seen.size >= 2) {
+          expect(r.breakdown.map((b) => b.key).sort(), label).toEqual([...seen].sort() as string[]);
+        } else {
+          expect(seen.size, label).toBe(1);
+          expect(hi, label).toBe(best);
+          expect(lo, label).toBeLessThan(0.5);
+          expect(seen.has(r.breakdown[0].key), label).toBe(true);
+        }
+      }
     });
   });
 });

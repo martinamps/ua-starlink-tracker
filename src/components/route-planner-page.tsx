@@ -164,13 +164,15 @@ export default function RoutePlannerPage({
               // No flight-history model: carrierPrediction answers a number by
               // its subfleet's share, and carrierRouteAnswer a route by its
               // type rule or, with none, by compareRouteForAirline, whose
-              // mixed-route figure is (lo + hi) / 2.
+              // mixed-route figure is (lo + hi) / 2: over the kinds seen when
+              // two or more are, and over the one seen and a sibling under
+              // half equipped when only the best-equipped kind is.
               <p>
                 Odds come from the aircraft type, not from each flight's own history. On {shortName}
                 , a flight's number or route tells us the kind of aircraft that flies it, and its
                 odds follow the share of that kind with Starlink.
                 {!cfg.routeTypeRule &&
-                  " A route flown by more than one kind shows the midpoint between their shares, so go by the odds on each flight."}
+                  " Where we have seen more than one kind on a route, or only the best-equipped kind while a kind less than half equipped may fly it too, the route shows the midpoint between the lowest and highest of those kinds' shares, so go by the odds on each flight."}
               </p>
             )}{" "}
             <p>
