@@ -388,6 +388,7 @@ import {
   type SocketPeer,
   cameThroughCloudflare,
   clientIp,
+  edgeIp,
   isLocalCaller,
   unforgeableIp,
 } from "./client-ip";
@@ -2081,7 +2082,7 @@ const mcp: Handler = async (ctx) => {
     });
   }
   // Preflight is answered in dispatch (corsPreflight).
-  return handleMcpRequest(req, tenantScope(tenant), getReader, site.analytics);
+  return handleMcpRequest(req, tenantScope(tenant), getReader, site.analytics, ctx.peerIp);
 };
 
 // Cursor installs misconfigured as "<host>/mcp.com/mcp" polled it ~15/h, all
@@ -7761,7 +7762,11 @@ export function createApp(
       req,
       url,
       ip,
-      peerIp: url.pathname.startsWith(NOTICE_PREFIX) ? unforgeableIp(req, server) : undefined,
+      peerIp: url.pathname.startsWith(NOTICE_PREFIX)
+        ? unforgeableIp(req, server)
+        : url.pathname === "/mcp"
+          ? edgeIp(req, server)
+          : undefined,
       site,
       tenant,
       reader,

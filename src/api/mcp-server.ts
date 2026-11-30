@@ -99,7 +99,7 @@ import {
   unplacedTripEnds,
   unplacedTripNote,
 } from "../scripts/starlink-predictor";
-import { clientIp } from "../server/client-ip";
+import { edgeIp } from "../server/client-ip";
 import { aircraftTypeText } from "../server/community-wire";
 import { jsonRpc, mcpMethodNotAllowed } from "../server/respond";
 import { AIRPORT_COORDS } from "../utils/airport-geo";
@@ -197,7 +197,8 @@ const DEFAULT_ANALYTICS: AnalyticsConfig = {
 export function trackMcpEvent(
   req: Request,
   analytics: AnalyticsConfig | null | undefined,
-  props: { method: string; tool?: string }
+  props: { method: string; tool?: string },
+  ip: string = edgeIp(req)
 ): void {
   if (!analytics?.eventApiUrl) return;
   // Tests dispatch /mcp through createApp() with real per-tenant analytics
@@ -206,10 +207,10 @@ export function trackMcpEvent(
   if (process.env.NODE_ENV !== "production") return;
   // The team's own post-deploy check is no visitor.
   if (isOwnMonitorAgent(req.headers.get("user-agent"))) return;
-  // Forward the client's UA and IP so Plausible can do bot filtering and
+  // Forward the client's UA and IP (the edge's, never one the caller wrote:
+  // Plausible counts a visitor per address) so Plausible can do bot filtering and
   // unique-visitor counting as if this were a page view.
   const ua = req.headers.get("user-agent") || "mcp-client/unknown";
-  const ip = clientIp(req);
 
   fetch(analytics.eventApiUrl, {
     method: "POST",
@@ -3125,7 +3126,8 @@ export async function handleMcpRequest(
   req: Request,
   hostScope: Scope,
   getReader: (scope: Scope) => ScopedReader,
-  analytics: AnalyticsConfig | null = DEFAULT_ANALYTICS
+  analytics: AnalyticsConfig | null = DEFAULT_ANALYTICS,
+  callerIp?: string
 ): Promise<Response> {
   // Stateless and tools-only: no SSE stream to open on GET, no session to end
   // on DELETE. POST is the whole protocol.
@@ -3170,7 +3172,7 @@ export async function handleMcpRequest(
   // every few minutes without ever calling a tool, which swamped the goal.
   if (msg.method === "tools/call") {
     const toolName = typeof msg.params?.name === "string" ? msg.params.name : "unknown";
-    trackMcpEvent(req, analytics, { method: "tools/call", tool: toolName });
+    trackMcpEvent(req, analytics, { method: "tools/call", tool: toolName }, callerIp);
   }
 
   return response === null ? jsonRpc(null, 202) : jsonRpc(response);

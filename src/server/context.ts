@@ -17,7 +17,7 @@ export interface RequestContext {
   ip: string;
   /** The caller's address as no header of theirs can set it (client-ip.ts
    * unforgeableIp), for caps a forger must not dodge. Set on the notice
-   * addresses only. */
+   * addresses, and on /mcp (edgeIp) for the address Plausible counts. */
   peerIp?: string;
   site: SiteConfig;
   tenant: Tenant;

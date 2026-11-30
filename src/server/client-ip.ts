@@ -118,6 +118,19 @@ export function unforgeableIp(req: Request, server?: SocketPeer): string {
   return p;
 }
 
+/**
+ * The visitor address handed to an outside counter (Plausible), which counts
+ * one visitor per address: never one the caller wrote. With a socket it is
+ * unforgeableIp. In-process dispatch has no socket: Cloudflare's header, else
+ * the hop our proxy appended (the last x-forwarded-for entry), never the
+ * first entry, which the caller began.
+ */
+export function edgeIp(req: Request, server?: SocketPeer): string {
+  if (server) return unforgeableIp(req, server);
+  const hop = req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
+  return req.headers.get("cf-connecting-ip") || (hop ? bareAddress(hop) : "") || "unknown";
+}
+
 /** One cap bucket per caller: an IPv4 address, or an IPv6 /64, since one
  * home or host is handed a whole /64 and can walk it. */
 export function capBucket(ip: string): string {
