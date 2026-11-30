@@ -34,6 +34,8 @@ export function AirportField({
   label,
   placeholder,
   compact = false,
+  value,
+  hint,
 }: {
   id: string;
   name: string;
@@ -41,6 +43,10 @@ export function AirportField({
   placeholder: string;
   /** Sized like the flight form's fields, for a row that shares their panel. */
   compact?: boolean;
+  /** A code the page's address already names, and that airport's name for the
+   * line under the box: what the picker writes there after a choice by hand. */
+  value?: string;
+  hint?: string | null;
 }) {
   return (
     <>
@@ -61,6 +67,7 @@ export function AirportField({
             name={name}
             placeholder={placeholder}
             maxLength={4}
+            defaultValue={value || undefined}
             className={
               compact
                 ? `airport-input ${FIELD_CLASS} font-mono`
@@ -72,7 +79,9 @@ export function AirportField({
             spellCheck={false}
           />
           {/* Above the list, so "choose one" is not covered by the choices. */}
-          <p id={`${id}-hint`} className="mt-1 text-xs text-muted empty:hidden" />{" "}
+          <p id={`${id}-hint`} className="mt-1 text-xs text-muted empty:hidden">
+            {hint || undefined}
+          </p>{" "}
           {/* Out of the Tab order: a list long enough to scroll is a Tab stop of
             its own in Chromium and Firefox, and Tab from the box would land on
             it as it hides, dropping the focus and the next keys. */}

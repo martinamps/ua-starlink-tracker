@@ -74,9 +74,10 @@ interface Baseline {
   expected_starlink_hours: number;
 }
 
-interface PlanBody {
+/** /api/plan-route's body, as far as the page draws it. */
+export interface PlanBody {
   itineraries?: Itinerary[];
-  baseline?: Baseline;
+  baseline?: Baseline | null;
   message?: string;
 }
 
@@ -255,7 +256,7 @@ function renderItinerary(it: Itinerary, rank: number): string {
 
 /** The nonstop every connection is traded against: without it a 9h two-stop
  * at 94% reads as strictly better than a 5.7h nonstop. */
-function baselineHtml(b: Baseline | undefined): string {
+function baselineHtml(b: Baseline | null | undefined): string {
   if (!b || typeof b.duration_hours !== "number") return "";
   if (b.duration_source === "great_circle") {
     return `<div class="text-xs text-muted mb-3 leading-relaxed">No United nonstop on this pair, so every option connects (~${fmtHours(b.duration_hours)} straight-line for reference).</div>`;
@@ -313,7 +314,9 @@ const NAME_MAX = 40;
  */
 export function wireAirportNames(
   form: HTMLFormElement,
-  boxes: HTMLInputElement[]
+  boxes: HTMLInputElement[],
+  /** The boxes arrive holding a search the page has already answered. */
+  searched = false
 ): (box: HTMLInputElement) => Promise<string | null> {
   const src = form.dataset.pickerSrc;
   const asTyped = (box: HTMLInputElement) => Promise.resolve(box.value.trim().toUpperCase());
@@ -343,6 +346,7 @@ export function wireAirportNames(
   const attached = new Map<HTMLInputElement, AirportBox>();
   // A code sent before the picker arrived: it must not open a list over the results.
   const sentAsTyped = new Map<HTMLInputElement, string>();
+  if (searched) for (const box of boxes) sentAsTyped.set(box, box.value);
   let loading: Promise<void> | null = null;
   const load = () => {
     loading ??= new Promise<void>((done) => {
@@ -427,6 +431,29 @@ export function wireAirportNames(
   };
 }
 
+/** A fresh arrival, not a reload or a step back: those keep their own scroll position. */
+function arrivedFresh(): boolean {
+  const [nav] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+  return !nav || nav.type === "navigate";
+}
+
+/** The answer counts as in view once its top is this far up the screen. */
+const ANSWER_IN_VIEW = 0.8;
+
+/**
+ * On a phone the filled form takes the first screen and the answer starts at
+ * its bottom edge, so a search looked like it had done nothing. The answer is
+ * brought to the top when it starts that low; where it already shows (a wide
+ * screen, a short form) nothing moves.
+ */
+function bringAnswerIntoView(board: HTMLElement | null, out: HTMLElement, smooth: boolean): void {
+  const target = board && board.childElementCount > 0 ? board : out;
+  if (target.childElementCount === 0) return;
+  if (target.getBoundingClientRect().top < window.innerHeight * ANSWER_IN_VIEW) return;
+  const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  target.scrollIntoView({ block: "start", behavior: smooth && !calm ? "smooth" : "auto" });
+}
+
 export function wireRoutePlanner(): void {
   const form = document.getElementById("route-form") as HTMLFormElement | null;
   const out = document.getElementById("route-results");
@@ -435,9 +462,18 @@ export function wireRoutePlanner(): void {
   const dateInput = document.getElementById("travel-date") as HTMLInputElement | null;
   const board = document.getElementById("route-flights");
   if (!form || !out || !originInput || !destInput) return;
-  const codeOf = wireAirportNames(form, [originInput, destInput]);
+  // The server drew this address's search: the page already holds its answer.
+  const drawn = form.dataset.drawn !== undefined;
+  const codeOf = wireAirportNames(form, [originInput, destInput], drawn);
   const params = new URLSearchParams(window.location.search);
-  if (params.get("origin") && params.get("destination")) {
+  if (drawn) {
+    // A reload can restore text typed after the search; the boxes say what
+    // the answer below is for.
+    originInput.value = originInput.defaultValue;
+    destInput.value = destInput.defaultValue;
+    if (dateInput) dateInput.value = dateInput.defaultValue;
+    if (arrivedFresh()) bringAnswerIntoView(board, out, false);
+  } else if (params.get("origin") && params.get("destination")) {
     originInput.value = (params.get("origin") ?? "").toUpperCase().slice(0, NAME_MAX);
     destInput.value = (params.get("destination") ?? "").slice(0, NAME_MAX);
     if (dateInput) dateInput.value = params.get("date") ?? "";
@@ -474,6 +510,7 @@ export function wireRoutePlanner(): void {
         const rows = b ? renderRouteFlights(b) : "";
         if (board) board.innerHTML = rows;
         renderResults(out, plan, rows !== "");
+        bringAnswerIntoView(board, out, true);
       })
       .catch(() => {
         if (ctrl.signal.aborted) return;
@@ -485,5 +522,5 @@ export function wireRoutePlanner(): void {
     e.preventDefault();
     search();
   });
-  if (originInput.value && destInput.value) search();
+  if (!drawn && originInput.value && destInput.value) search();
 }

@@ -1,16 +1,59 @@
 import { type SiteConfig, siteAirline } from "../airlines/registry";
+import type { RouteFlightBoard } from "../api/route-flights";
 import { clientScriptSrc } from "../client/bundle";
+import { renderRouteFlights } from "../client/route-flights";
+import { type PlanBody, renderResults } from "../client/route-planner";
 import { routePlannerPath } from "../utils/airport-renames";
 import { AirportField, busyAirports } from "./airport-field";
 import { ClientScriptTag } from "./layout";
 import type { Link } from "./layout";
 import { Chip, Eyebrow, PageHeader, PageShell, Panel, SectionTitle, buttonClass } from "./layout";
 
+/** A search the address names (?origin=&destination=), answered on the server. */
+export interface PlannerSearch {
+  origin: { value: string; name: string | null };
+  destination: { value: string; name: string | null };
+  /** YYYY-MM-DD, or "" for an undated search. */
+  date: string;
+  /** The pair's nonstops; null when an airport is unknown or not placed. */
+  board: RouteFlightBoard | null;
+  /** /api/plan-route's body for the search; null when one box is empty. */
+  plan: PlanBody | null;
+  /** The answer below is the search's own, so the script does not ask again.
+   * Unset while an airport is not on record: the script may still read that
+   * text as a city's name. */
+  drawn?: true;
+}
+
 interface RoutePlannerPageProps {
   site: SiteConfig;
   pageLinks?: Link[];
   currentPath?: string;
   popularRoutes?: Array<{ origin: string; destination: string }>;
+  search?: PlannerSearch;
+}
+
+/**
+ * The search's answer in the script's own markup (the two string renderers
+ * its bundle draws with), so a visitor with no script, a link preview and an
+ * assistant read what a browser shows. History cards stay out of the page, as
+ * on the route page: the first one opened is fetched.
+ */
+function drawnAnswer(search: PlannerSearch | undefined): { board: string; results: string } {
+  if (!search?.plan) return { board: "", results: "" };
+  const { board: b, date } = search;
+  const historySrc = b
+    ? `/api/route-flights?${new URLSearchParams({
+        origin: b.origin,
+        destination: b.destination,
+        ...(date ? { date } : {}),
+        history: "1",
+      })}`
+    : undefined;
+  const board = b ? renderRouteFlights(b, "", historySrc) : "";
+  const out = { innerHTML: "" };
+  renderResults(out, search.plan, board !== "");
+  return { board, results: out.innerHTML };
 }
 
 export default function RoutePlannerPage({
@@ -18,10 +61,12 @@ export default function RoutePlannerPage({
   pageLinks,
   currentPath,
   popularRoutes = [],
+  search,
 }: RoutePlannerPageProps) {
   const cfg = siteAirline(site);
   const airlineName = cfg.name;
   const shortName = cfg.shortName;
+  const answer = drawnAnswer(search);
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader
@@ -36,9 +81,17 @@ export default function RoutePlannerPage({
             className="space-y-4"
             data-picker-src={clientScriptSrc("airport-picker") ?? undefined}
             data-busy-airports={busyAirports(popularRoutes).join(" ") || undefined}
+            data-drawn={search?.drawn ? "" : undefined}
           >
             <div className="flex flex-col sm:flex-row gap-4 items-start">
-              <AirportField id="origin" name="origin" label="From" placeholder="SFO" />
+              <AirportField
+                id="origin"
+                name="origin"
+                label="From"
+                placeholder="SFO"
+                value={search?.origin.value}
+                hint={search?.origin.name}
+              />
               <div className="hidden sm:flex items-center pt-11 text-muted">
                 <svg
                   width="32"
@@ -51,7 +104,14 @@ export default function RoutePlannerPage({
                   <path d="M0 6h28M24 2l6 4-6 4" stroke="currentColor" strokeWidth="1.5" />
                 </svg>
               </div>{" "}
-              <AirportField id="destination" name="destination" label="To" placeholder="JAX" />
+              <AirportField
+                id="destination"
+                name="destination"
+                label="To"
+                placeholder="JAX"
+                value={search?.destination.value}
+                hint={search?.destination.name}
+              />
             </div>{" "}
             <div id="airport-status" role="status" className="sr-only" />{" "}
             <div>
@@ -62,6 +122,7 @@ export default function RoutePlannerPage({
                 type="date"
                 id="travel-date"
                 name="date"
+                defaultValue={search?.date || undefined}
                 className="w-full bg-base border border-neutral rounded px-3 py-2 text-primary focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/30"
               />
             </div>{" "}
@@ -78,18 +139,42 @@ export default function RoutePlannerPage({
       <section
         id="route-flights"
         aria-live="polite"
-        className="relative max-w-3xl mx-auto w-full empty:hidden"
+        className="relative max-w-3xl mx-auto w-full scroll-mt-4 empty:hidden"
+        // biome-ignore lint/security/noDangerouslySetInnerHtml: renderRouteFlights escapes every value; the planner's bundle draws the same board
+        dangerouslySetInnerHTML={{ __html: answer.board }}
       />
-      <div id="route-results" className="relative max-w-3xl mx-auto w-full mb-10" />
+      <div
+        id="route-results"
+        className="relative max-w-3xl mx-auto w-full mb-10 scroll-mt-4"
+        // biome-ignore lint/security/noDangerouslySetInnerHtml: renderResults escapes every value; the planner's bundle draws the same cards
+        dangerouslySetInnerHTML={{ __html: answer.results }}
+      />
 
       <div className="relative max-w-2xl mx-auto w-full mb-10">
         <Panel>
           <SectionTitle className="mb-3">How it works</SectionTitle>
           <div className="space-y-3 text-sm text-secondary leading-relaxed">
-            <p>
-              Odds come from which aircraft each {shortName} flight has used recently. A connection
-              can beat the nonstop when the nonstop usually gets an aircraft without Starlink.
-            </p>{" "}
+            {cfg.flightHistoryModel ? (
+              <p>
+                Odds come from which aircraft each {shortName} flight has used recently. A
+                connection can beat the nonstop when the nonstop usually gets an aircraft without
+                Starlink.
+              </p>
+            ) : (
+              // No flight-history model: carrierPrediction answers a number by
+              // its subfleet's share, and carrierRouteAnswer a route by its
+              // type rule or, with none, by compareRouteForAirline, whose
+              // mixed-route figure is (lo + hi) / 2: over the kinds seen when
+              // two or more are, and over the one seen and a sibling under
+              // half equipped when only the best-equipped kind is.
+              <p>
+                Odds come from the aircraft type, not from each flight's own history. On {shortName}
+                , a flight's number or route tells us the kind of aircraft that flies it, and its
+                odds follow the share of that kind with Starlink.
+                {!cfg.routeTypeRule &&
+                  " Where we have seen more than one kind on a route, or only the best-equipped kind while a kind less than half equipped may fly it too, the route shows the midpoint between the lowest and highest of those kinds' shares, so go by the odds on each flight."}
+              </p>
+            )}{" "}
             <p>
               Aircraft can change.{" "}
               <a href="/check-flight" className="text-accent hover:underline">
