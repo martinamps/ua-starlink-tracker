@@ -124,14 +124,19 @@ function byMonth(
   return out;
 }
 
-/** The page's opening sentence: where the airlines on it stand, counted the
- * way the hub home counts them, dated by the newest fact on the page. */
-export function hubTimelineOpening(airlines: readonly HubTimelineAirline[]): string | null {
+/** The page's opening sentence: where the hub's airlines stand, counted over
+ * the same roster and by the same rule as the hub home, dated by the newest
+ * fact on the page (an undated fact dates nothing, so that is the roster's
+ * newest too). */
+export function hubTimelineOpening(
+  roster: readonly AirlineFactsEntry[],
+  airlines: readonly HubTimelineAirline[]
+): string | null {
   const newest = hubTimelineLatest(airlines);
   if (!newest) return null;
-  const t = rolloutTally(airlines.map((a) => a.entry));
+  const t = rolloutTally(roster);
   const parts = [
-    `${t.flying} of the ${t.total} airlines here fly Starlink Wi-Fi or are installing it`,
+    `${t.flying} of the ${t.total} airlines we follow fly Starlink Wi-Fi or are installing it`,
     t.announced > 0 && `${t.announced} more have announced it`,
     t.trial > 0 && `${t.trial} ${t.trial === 1 ? "is trialling" : "are trialling"} it`,
     t.notStarlink > 0 && `${t.notStarlink} have no Starlink program`,
@@ -216,6 +221,9 @@ function FactEntry({ row, filtered }: { row: HubTimelineRow; filtered: boolean }
 interface HubTimelinePageProps {
   site: SiteConfig;
   airlines: HubTimelineAirline[];
+  /** Every airline the hub follows, the ones with no dated fact included: the
+   * opening counts these, and names those that have no row here. */
+  roster: AirlineFactsEntry[];
   /** Set when the feed is narrowed to one airline (`?airline=`). */
   only?: AirlineFactsEntry;
   pageLinks?: Link[];
@@ -225,6 +233,7 @@ interface HubTimelinePageProps {
 export default function HubTimelinePage({
   site,
   airlines,
+  roster,
   only,
   pageLinks,
   currentPath,
@@ -232,6 +241,7 @@ export default function HubTimelinePage({
   const shown = only ? airlines.filter((a) => a.entry.slug === only.slug) : airlines;
   const rows = hubTimelineRows(shown);
   const months = byMonth(rows);
+  const undated = roster.filter((e) => !airlines.some((a) => a.entry.slug === e.slug));
   const replaced = rows.filter((r) => r.fact.superseded).length;
   const replacedLine =
     replaced > 0
@@ -241,7 +251,7 @@ export default function HubTimelinePage({
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader
         title={only ? `${only.shortName} Starlink timeline` : "Starlink timeline by airline"}
-        answer={only ? undefined : hubTimelineOpening(airlines)}
+        answer={only ? undefined : hubTimelineOpening(roster, airlines)}
         dek={
           only ? (
             <>
@@ -255,6 +265,25 @@ export default function HubTimelinePage({
             <>
               {fmt(rows.length)} dated facts from {fmt(shown.length)} airlines, newest first, each
               with the date its source gives and a link to that source.{replacedLine}
+              {undated.length > 0 && (
+                <>
+                  {" "}
+                  {undated.length === 1
+                    ? "One airline we follow"
+                    : `${fmt(undated.length)} airlines we follow`}{" "}
+                  rest only on sources that carry no date, so{" "}
+                  {undated.length === 1 ? "it has" : "they have"} no entry here:{" "}
+                  {undated.map((e, i) => (
+                    <span key={e.slug} data-undated={e.slug}>
+                      {i > 0 && (i === undated.length - 1 ? " and " : ", ")}
+                      <a href={`/airlines/${e.slug}`} className={LINK}>
+                        {e.name}
+                      </a>
+                    </span>
+                  ))}
+                  .
+                </>
+              )}
             </>
           )
         }

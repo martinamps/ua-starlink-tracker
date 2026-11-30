@@ -130,12 +130,9 @@ describe("hub /timeline", () => {
 
   test("the opening line counts the airlines shown the way the hub home does, and both agree", async () => {
     const airlines = hubTimelineAirlines(AIRLINE_FACTS);
-    const opening = hubTimelineOpening(airlines);
-    expect(opening).not.toBeNull();
-    const t = rolloutTally(airlines.map((a) => a.entry));
+    expect(hubTimelineOpening(AIRLINE_FACTS, airlines)).not.toBeNull();
+    const t = rolloutTally(AIRLINE_FACTS);
     expect(t.flying + t.announced + t.trial + t.notStarlink).toBe(t.total);
-    // Every airline on the roster has a dated fact, so the page's count is the roster's.
-    expect(rolloutTally(AIRLINE_FACTS)).toEqual(t);
 
     const page = (await bodyOf(app, "/timeline", HUB)).text;
     const home = (await bodyOf(app, "/", HUB)).text;
@@ -146,7 +143,16 @@ describe("hub /timeline", () => {
     expect(p).not.toBeNull();
     expect(h).not.toBeNull();
     expect(p?.slice(1)).toEqual(h?.slice(1) as string[]);
-    expect(Number(p?.[3])).toBe(new Set(allRows(page).map((r) => r.airline)).size);
+    // The roster it counts is the airlines with rows plus those it names as having none.
+    const withRows = new Set(allRows(page).map((r) => r.airline));
+    const named = [...page.matchAll(/data-undated="([^"]+)"/g)].map((m) => m[1]);
+    for (const slug of named) expect(withRows.has(slug), slug).toBe(false);
+    expect(Number(p?.[3])).toBe(withRows.size + named.length);
+    expect(named.sort()).toEqual(
+      AIRLINE_FACTS.filter((e) => !e.facts.some((f) => f.asOf))
+        .map((e) => e.slug)
+        .sort()
+    );
   });
 
   test("undated facts stay off; airlines without a dated fact get no rows", () => {

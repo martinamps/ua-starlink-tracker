@@ -2353,11 +2353,15 @@ const isHubSite = (ctx: RequestContext) => ctx.site.scope === "ALL";
 /** The hub timeline's airlines: exactly the /airlines pages the hub serves, so
  * each section's link lands on a page that exists. */
 function hubTimeline(ctx: RequestContext): HubTimelineAirline[] {
+  return hubTimelineAirlines(hubTimelineRoster(ctx));
+}
+
+function hubTimelineRoster(ctx: RequestContext): AirlineFactsEntry[] {
   const { trackedAirlines, factsRoster } = hubUrlFamilies(ctx.site, ctx.getReader);
   const tracked = trackedAirlines
     .map((cfg) => factsForCode(cfg.code))
     .filter((e): e is AirlineFactsEntry => e !== null);
-  return hubTimelineAirlines([...tracked, ...factsRoster]);
+  return [...tracked, ...factsRoster];
 }
 
 function sitePages(ctx: RequestContext): SitePage[] {
@@ -6317,7 +6321,7 @@ const hubTimelinePage: Handler = (ctx) => {
       ogType: "article",
       ...(only ? { robotsMeta: "noindex, follow" } : {}),
     },
-    { airlines, ...(only ? { only } : {}) }
+    { airlines, roster: hubTimelineRoster(ctx), ...(only ? { only } : {}) }
   );
 };
 
