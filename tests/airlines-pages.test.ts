@@ -166,8 +166,11 @@ describe("hub /airlines index", () => {
       for (const row of table.match(/<tr>[\s\S]*?<\/tr>/g)?.slice(1) ?? []) {
         const stage = row.match(/data-label="([^"]+)"/)?.[1] ?? "";
         expect(stage.length).toBeGreaterThan(0);
-        // The name and status cells: a summary further along may use the word too.
-        const cells = (row.match(/<td[\s\S]*?<\/td>/g) ?? []).slice(0, 2).join(" ");
+        // The name and status cells, less the summary, which may use the word too.
+        const cells = (row.match(/<td[\s\S]*?<\/td>/g) ?? [])
+          .slice(0, 2)
+          .join(" ")
+          .replace(/<span[^>]*data-roster-summary[^>]*>[\s\S]*?<\/span>/g, " ");
         expect(textOf(cells).split(stage)).toHaveLength(2);
         rowsRead++;
       }
@@ -206,6 +209,21 @@ describe("hub /airlines index", () => {
     expect(body).toContain("Not Starlink");
     for (const entry of contentOnlyFacts().filter((e) => e.status === "not_starlink")) {
       expect(body, `negatives section missing ${entry.name}`).toContain(html(entry.name));
+    }
+  });
+
+  test("each roster row's summary sits in the name cell, which phones show", async () => {
+    const body = await (await get("/airlines", hub.canonicalHost)).text();
+    const firstCells = body
+      .split("<tr")
+      .slice(1)
+      .map((row) => row.split("</td>")[0]);
+    for (const entry of contentOnlyFacts()) {
+      const cell = firstCells.find((c) => c.includes(`href="/airlines/${entry.slug}"`));
+      expect(cell, `${entry.slug} row`).toBeDefined();
+      expect(cell, `${entry.slug} summary under its name`).toContain(
+        html(entry.summary).replace(/'/g, "&#x27;").replace(/"/g, "&quot;")
+      );
     }
   });
 

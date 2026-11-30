@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { Stage } from "../../components/atoms";
 import type { FleetTypeLink } from "../../components/fleet/type-bars";
 import type { Link } from "../../components/layout";
 import type { AirlineChartCount, AirlineChartGaps } from "../../database/roster";
@@ -62,8 +63,12 @@ interface SubfleetFilter {
   label: string;
 }
 
+/** A hub airline link with the stage its /airlines row shows, so the home
+ * grid groups it the way the list and its own page do. */
+export type HubAirlineLink = Link & { stage: Stage };
+
 export interface HubHomeLinks {
-  airlines: Link[];
+  airlines: HubAirlineLink[];
   compares: Link[];
 }
 

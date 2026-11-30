@@ -37,12 +37,14 @@ import {
 import { siteShowsAircraftNotWifi } from "../api/check-flight-core";
 import type { PerAirlineStat } from "../types";
 import {
-  ROLLOUT_TONE,
   StagePill,
   StagePillAgain,
+  factsPageStage,
   factsStage,
   shareIsPublishable,
+  stageTone,
   trackedPageLabel,
+  trackedPageStage,
   trackedStage,
 } from "./atoms";
 import {
@@ -61,14 +63,6 @@ import {
 } from "./layout";
 import { dateRuns, fmt, pct } from "./ui/format";
 import { Pill, TONE_TEXT, type Tone } from "./ui/tone";
-
-const FACTS_TONE: Record<RolloutFactsStatus, Tone> = {
-  complete: "success",
-  installing: "info",
-  announced: "warn",
-  trial: "trial",
-  not_starlink: "danger",
-};
 
 export interface AirlineOverview {
   cfg: AirlineConfig;
@@ -172,16 +166,17 @@ export function StatusPill({
   wrap,
 }: { cfg: AirlineConfig; stat?: PerAirlineStat; wrap?: boolean }) {
   return (
-    <Pill tone={ROLLOUT_TONE[cfg.rollout.status]} wrap={wrap}>
+    <Pill tone={stageTone(trackedPageStage(cfg, stat))} wrap={wrap}>
       {stat ? trackedPageLabel(cfg, stat) : cfg.rollout.statusLabel}
     </Pill>
   );
 }
 
 function FactsStatusPill({ entry }: { entry: AirlineFactsEntry }) {
+  const info = factsPageStage(entry);
   return (
-    <Pill tone={FACTS_TONE[entry.status]} wrap>
-      {entry.statusLabel}
+    <Pill tone={stageTone(info.stage)} wrap>
+      {info.label}
     </Pill>
   );
 }
@@ -554,7 +549,6 @@ function RosterTable({ entries }: { entries: AirlineFactsEntry[] }) {
           <tr>
             <Th>Airline</Th>
             <Th optional>Status</Th>
-            <Th optional>Summary</Th>
             <Th numeric>As of</Th>
           </tr>
         </thead>
@@ -571,12 +565,15 @@ function RosterTable({ entries }: { entries: AirlineFactsEntry[] }) {
                     {e.name}
                   </a>
                   <StageUnderName info={factsStage(e)} />
+                  {/* Under the name at every width: as its own column it was
+                      hidden on phones, so no phone row said whether Wi-Fi is free.
+                      Whole, not clamped: most summaries end on the price. */}
+                  <span className="mt-1 block text-secondary" data-roster-summary="">
+                    {e.summary}
+                  </span>
                 </Td>
                 <Td optional className="align-top">
                   <StagePill info={factsStage(e)} />
-                </Td>
-                <Td optional className="align-top text-secondary">
-                  {e.summary}
                 </Td>
                 <Td numeric className="align-top whitespace-nowrap text-muted">
                   {formatFactDate(stamp.date)}
