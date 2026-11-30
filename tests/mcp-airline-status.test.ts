@@ -214,7 +214,7 @@ describe("the list of airlines (hub, no airline given)", () => {
     const closing = text.split("\n\n").at(-1) as string;
     expect(closing).not.toContain("Each stage and date comes from statements held with a source.");
     expect(closing).toContain("Each date is that of a statement held with a source.");
-    const sentence = closing.match(/except for ([^:]+): we count their aircraft ourselves/)?.[1];
+    const sentence = closing.match(/except for ([^:]+): we track their aircraft ourselves/)?.[1];
     expect(sentence).toBeDefined();
     const named = (sentence as string).split(/, | and /);
     const tracked = AIRLINE_FACTS.filter((e) => e.trackedCode);

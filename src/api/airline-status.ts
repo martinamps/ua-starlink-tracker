@@ -191,6 +191,16 @@ function hubCfg(entry: AirlineFactsEntry): AirlineConfig | null {
   return hubContentAirlines().find((a) => a.code === entry.trackedCode) ?? null;
 }
 
+/**
+ * Where the hub tracks the aircraft, the stage is the /airlines row's: from
+ * our own counts or the registry, not from a statement. The list's closing
+ * sentence names exactly these airlines.
+ */
+export function hubTracksAircraft(entry: AirlineFactsEntry, stat: TrackedStat): boolean {
+  const cfg = hubCfg(entry);
+  return cfg !== null && stat(cfg.code) !== undefined;
+}
+
 /** The stage the /airlines list shows for this airline: from our own counts
  * where the hub tracks it, else from its facts entry. */
 function listedStage(entry: AirlineFactsEntry, stat: TrackedStat): ReturnType<typeof factsStage> {
@@ -390,15 +400,12 @@ export function airlineListText(stat: TrackedStat): string {
     sections.push([`${stage} (${members.length}):`, ...members.map(row)].join("\n"));
   }
 
-  // Where the hub tracks the aircraft, the stage is the /airlines row's: from
-  // our own counts or the registry, not from a statement.
-  const counted = staged.filter(({ entry }) => {
-    const cfg = hubCfg(entry);
-    return cfg !== null && stat(cfg.code) !== undefined;
-  });
+  // "Track", not "count": Qatar's stage is the /airlines row's too, but its
+  // aircraft are tracked by type, and get_fleet_stats holds no count of them.
+  const tracked = staged.filter(({ entry }) => hubTracksAircraft(entry, stat));
   const ownStages =
-    counted.length > 0
-      ? ` A stage comes from those statements too, except for ${listNames(counted.map((s) => s.entry.shortName))}: we count their aircraft ourselves, and their stage follows our own counts and programme notes, as on ${HUB}/airlines.`
+    tracked.length > 0
+      ? ` A stage comes from those statements too, except for ${listNames(tracked.map((s) => s.entry.shortName))}: we track their aircraft ourselves, and their stage follows our own counts and programme notes, as on ${HUB}/airlines.`
       : " A stage comes from those statements too.";
 
   return [

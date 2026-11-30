@@ -9,7 +9,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { freeLineLimit, freeTermsFlying } from "../src/airlines/free-terms";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { AIRLINE_FACTS } from "../src/airlines/rollout-facts";
-import { NOT_HELD_TEXT, resolveAirline } from "../src/api/airline-status";
+import { NOT_HELD_TEXT, hubTracksAircraft, resolveAirline } from "../src/api/airline-status";
 import type { Scope } from "../src/database/reader";
 import { createReaderFactory } from "../src/database/reader";
 import { createApp } from "../src/server/app";
@@ -100,13 +100,18 @@ describe("get_airline_starlink_status on the hub", () => {
     for (const code of held) expect((await ask(code)).isError, code).toBe(false);
   });
 
-  test("the list's closing sentence claims a count of our own only for the airlines the hub counts", async () => {
+  test("the list's closing sentence says we track, never count, exactly the airlines its own rule passes", async () => {
     const closing = (await ask()).text.split("\n\n").at(-1) as string;
-    expect(closing).not.toContain("we track their aircraft ourselves");
-    const named = closing.match(/except for ([^:]+): we count their aircraft ourselves/)?.[1];
+    // get_fleet_stats counts fewer airlines than the hub tracks
+    // (hubCountsFleet), so "count" would claim a figure it doesn't hold.
+    expect(closing).not.toContain("we count their aircraft ourselves");
+    const named = closing.match(/except for ([^:]+): we track their aircraft ourselves/)?.[1];
     expect(named).toBeDefined();
-    expect((named as string).split(/, | and /)).toHaveLength(
-      AIRLINE_FACTS.filter((e) => e.trackedCode).length
+
+    const stat = (code: string) => factory(code as Scope).getPerAirlineStats()[0];
+    const tracked = AIRLINE_FACTS.filter((e) => hubTracksAircraft(e, stat));
+    expect((named as string).split(/, | and /).sort()).toEqual(
+      tracked.map((e) => e.shortName).sort()
     );
   });
 
