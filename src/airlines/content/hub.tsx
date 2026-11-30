@@ -250,6 +250,12 @@ export const content: AirlineContent = {
     </span>,
   ],
 
+  // The header strip's own count, out of the airlines the page lists.
+  opening: (s) =>
+    s.asOf
+      ? `As of ${s.asOf}, ${FLYING_COUNT} of the ${AIRLINE_FACTS.length} airlines we follow fly Starlink Wi-Fi or are installing it.`
+      : null,
+
   intro: () => (
     <>
       {AIRLINE_FACTS.length} airlines, each with a dated source.{" "}

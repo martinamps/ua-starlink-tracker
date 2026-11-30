@@ -1,4 +1,5 @@
 import { TypeShareList } from "../../components/fleet/type-bars";
+import { homeHeadline } from "../../components/home/headline";
 import { RolloutPanel } from "../../components/home/rollout";
 import { LINK, StatInline } from "../../components/layout";
 import { fmt, pct } from "../../components/ui/format";
@@ -114,6 +115,23 @@ const share = (n: number, total: number, what: string, lead = false) => (
 
 export const content: AirlineContent = {
   headerStats: [],
+
+  // Our count, as the H1 states it, with what part of it is known only by
+  // aircraft type, then Alaska's own figure beside it with its own date.
+  opening: (s) => {
+    if (!s.asOf || !homeHeadline(AIRLINES.AS, s.starlinkCount, s.totalCount)) return null;
+    const noun = s.noun ?? "Alaska aircraft";
+    const byType = (s.partners ?? []).filter(
+      (p) => p.starlink > 0 && partnerIsByType(AIRLINES.AS, p.label)
+    );
+    const share = statsParts(AIRLINES.AS, s) ? "" : ` (${pct(s.starlinkCount, s.totalCount)})`;
+    const parts = byType.map((p) => `, ${fmt(p.starlink)} of them ${p.label} ${BY_TYPE_METHOD}`);
+    const chart = s.airlineCount;
+    const own = chart
+      ? `; Alaska's own count is ${fmt(chart.connected)} of ${fmt(chart.total)}, ${ownCountAsOf(chart)}`
+      : "";
+    return `As of ${s.asOf}, we count ${fmt(s.starlinkCount)} of the ${fmt(s.totalCount)} ${noun} on our fleet list${share} with Starlink Wi-Fi${parts.join("")}${own}.`;
+  },
 
   // The search arrival's three questions in two sentences: is it there, is it
   // free, which planes. No count: the panel below gives ours beside Alaska's.

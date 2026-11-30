@@ -88,6 +88,10 @@ export interface HeroProps {
 }
 
 export interface AirlineContent {
+  /** The page's first line under the H1: one dated sentence that answers the
+   * site's question by itself, so it can be quoted whole; llms.txt states the
+   * same sentence. Null where the figures or their date aren't there to state. */
+  opening?: (s: ContentStats, site: SiteConfig) => string | null;
   /** Header dek under the H1: inline content, one or two sentences. */
   intro: (s: ContentStats) => ReactNode;
   /** Stat strip under the dek (each entry rendered with · separators). */

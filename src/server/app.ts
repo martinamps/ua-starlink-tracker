@@ -231,7 +231,7 @@ import {
 import ComparePage, { type CompareSide } from "../components/compare-page";
 import EmbedPage from "../components/embed-page";
 import { breadcrumbJsonLd, faqJsonLd, homeFaqJsonLd, jsonLdBlock } from "../components/faq";
-import FleetPage, { type FleetTypeLink } from "../components/fleet-page";
+import FleetPage, { type FleetTypeLink, fleetOpening } from "../components/fleet-page";
 import { familyLabel } from "../components/fleet/type-bars";
 import FreeTermsPage, { freeTermsAnswer } from "../components/free-terms-page";
 import { weeklyInstalls } from "../components/home/rollout";
@@ -286,6 +286,7 @@ import {
   coldShare,
   flightShare,
   fmt,
+  longDate,
   monthDay,
   pct as pctLabel,
   pctWhole,
@@ -2369,6 +2370,63 @@ function pageNavLinks(ctx: RequestContext, currentPath: string): PageLink[] {
     .map((p) => ({ href: p.path, label: p.navLabel as string }));
 }
 
+/**
+ * The dated sentence each page opens with, where it has one, so an assistant
+ * quotes the same words a reader landing there sees first. Built from the
+ * reads the pages themselves make.
+ */
+function llmsOpeningSection(ctx: RequestContext): string {
+  const { reader, site, tenant } = ctx;
+  const host = site.canonicalHost;
+  const programme = reader.getProgrammeHeadline();
+  const home = getContent(tenant).opening?.(
+    buildContentStats({
+      starlinkCount: reader.getStarlinkPlanes().length,
+      totalCount: reader.getTotalCount(),
+      fleetStats: reader.getFleetStats(),
+      lastUpdated: reader.getLastUpdated(),
+      programme,
+    }),
+    site
+  );
+  const cfg = tenantConfig(tenant);
+  const fleet =
+    cfg && site.features.fleetPage
+      ? fleetOpening(
+          cfg,
+          reader.getProgrammeFleetPageData(),
+          longDate(reader.getLastUpdatedRaw()),
+          {
+            countParts: programme ? programmePartsText(cfg, programme) : null,
+            airlineCount: programme?.airlineCount ?? null,
+          }
+        )
+      : null;
+  // The hub's tracked-airline pages open with their dated summary (the rest
+  // of the roster lists theirs under its own heading below).
+  const airlinePages = hubUrlFamilies(site, ctx.getReader)
+    .trackedAirlines.filter(hubAirlinePageIndexable)
+    .flatMap((a) => {
+      const entry = factsForCode(a.code);
+      return entry
+        ? [`- [${a.name}](https://${host}/airlines/${airlineSlug(a)}): ${entry.summary}`]
+        : [];
+    });
+  const lines = [
+    home ? `- [Homepage](https://${host}/): ${home}` : null,
+    fleet ? `- [Fleet](https://${host}/fleet): ${fleet}` : null,
+    ...airlinePages,
+  ].filter(Boolean);
+  if (lines.length === 0) return "";
+  return `## The answer, as each page opens
+
+Each page below opens with this answer, dated. Quote it whole, with its date, and link the page.
+
+${lines.join("\n")}
+
+`;
+}
+
 function llmsPagesSection(ctx: RequestContext): string {
   const lines = sitePages(ctx)
     .map((p) =>
@@ -2722,7 +2780,7 @@ ${hubUrls.comparePairs
 
 Per-aircraft Starlink WiFi status across multiple airlines.
 
-## Tracked airlines
+${llmsOpeningSection(ctx)}## Tracked airlines
 
 ${airlineLinks}
 ${lookupOnlySection}${contentOnlySection}
@@ -2901,7 +2959,7 @@ For one-off lookups without MCP, the JSON API is open (no auth, CORS enabled, ${
 
 Tracks the ${name} Starlink WiFi rollout aircraft-by-aircraft and answers "does my flight have Starlink?" with live data.
 
-${whenToUse}
+${llmsOpeningSection(ctx)}${whenToUse}
 
 ${facts}
 
@@ -5467,6 +5525,7 @@ const fleetPage: Handler = (ctx) => {
       basemapHref: ROUTES_BASEMAP_HREF,
       search,
       searchValue: rawQuery?.replace(/\s+/g, " ").trim().slice(0, FLEET_QUERY_MAX),
+      asOf: longDate(ctx.reader.getLastUpdatedRaw()),
     }
   );
 };
