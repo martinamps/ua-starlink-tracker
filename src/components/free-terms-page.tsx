@@ -17,7 +17,7 @@ export const FREE_TERMS_TITLE = "Is Starlink Wi-Fi free? Each airline's terms";
 
 /** For a source that calls the service free and says nothing of an account:
  * the silence, said as silence. */
-const NEED_UNSTATED =
+export const NEED_UNSTATED =
   "The airline doesn't say, in the statement cited here, whether you need an account.";
 
 const OUTBOUND = "underline decoration-dotted underline-offset-2 hover:text-accent";
@@ -92,7 +92,7 @@ export function freeTermsFaq(rows: readonly FreeTermsRow[] = freeTermsFlying()):
   ];
 }
 
-function SourceLine({ sources }: { sources: readonly FreeTermsSource[] }) {
+export function SourceLine({ sources }: { sources: readonly FreeTermsSource[] }) {
   return (
     <ul className="mt-3 space-y-1 text-xs text-muted">
       {sources.map((s) => (
@@ -145,11 +145,11 @@ function TermsRow({ row }: { row: FreeTermsRow }) {
   );
 }
 
-function TermsDetails({ row }: { row: FreeTermsRow }) {
+function TermsDetails({ row, stated = false }: { row: FreeTermsRow; stated?: boolean }) {
   return (
     <>
-      <dl className="mt-2 grid gap-x-6 gap-y-3 sm:grid-cols-3">
-        <Term label="Free for">{`${row.freeFor}.`}</Term>
+      <dl className={`mt-2 grid gap-x-6 gap-y-3 ${stated ? "sm:grid-cols-2" : "sm:grid-cols-3"}`}>
+        {!stated && <Term label="Free for">{`${row.freeFor}.`}</Term>}
         <Term label="What you need">{row.need ? `${row.need}.` : NEED_UNSTATED}</Term>
         <Term label={row.starts ? "Starts" : "Limits"}>
           {row.starts ? `${row.starts}.` : row.limit ? `${row.limit}.` : "No time limit is stated."}
@@ -162,24 +162,29 @@ function TermsDetails({ row }: { row: FreeTermsRow }) {
 
 /** One airline's row from the terms page, on that airline's own page. The
  * row can name less than the page does (British Airways on the IAG page), so
- * then it says whose terms they are. */
+ * then it says whose terms they are. Where the page's header already says who
+ * it is free for, the panel is the rest of that one answer: what you need,
+ * the limits and every source, without the question or its answer again. */
 export function FreeTermsPanel({
   row,
   pageName,
+  stated = false,
   allHref,
 }: {
   row: FreeTermsRow;
   pageName: string;
+  /** The header's free line already gives `row.freeFor` on this page. */
+  stated?: boolean;
   /** The every-airline terms page, where the site serves it. */
   allHref?: string | null;
 }) {
   return (
     <Panel>
       <Eyebrow as="h2" className="mb-1">
-        Is it free?
+        {stated ? "Free Wi-Fi: the terms" : "Is it free?"}
       </Eyebrow>
       {row.name !== pageName && <p className="text-xs text-muted">{`Terms for ${row.name}:`}</p>}
-      <TermsDetails row={row} />
+      <TermsDetails row={row} stated={stated} />
       {allHref && (
         <p className="mt-3 text-xs">
           <a href={allHref} className={LINK}>

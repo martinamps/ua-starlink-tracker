@@ -1,5 +1,6 @@
 import type React from "react";
-import { type SiteConfig, siteAirline } from "../airlines/registry";
+import { type SiteConfig, siteAirline, verifierReadsWifi } from "../airlines/registry";
+import { siteShowsAircraftNotWifi } from "../api/check-flight-core";
 import { article } from "../utils/grammar";
 import { JsonLd } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
@@ -27,11 +28,10 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
   const host = site.canonicalHost;
   const freeProgram = freeAccess(cfg.code)?.program;
   // Only the united backend observes the Wi-Fi listing itself; other verifiers
-  // see equipment type, so the "verified" claim must not overstate there.
-  const verifiedClaim =
-    cfg.verifierBackend === "united"
-      ? `the Wi-Fi ${cfg.verifySite} lists for it`
-      : "the aircraft assigned and where its type stands in the rollout";
+  // see the aircraft, so every claim there is about the aircraft, never a
+  // Wi-Fi reading, and no line says when the airline assigns it.
+  const readsWifi = verifierReadsWifi(cfg);
+  const probability = <span className="font-semibold text-primary">probability</span>;
 
   const steps: Step[] = [
     {
@@ -57,17 +57,30 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
       ),
       text: `Enter the flight number and travel date in the flight checker at https://${host}/check-flight.`,
     },
-    {
-      name: "Read the answer",
-      body: (
-        <>
-          About 2 days before departure, {short} assigns the aircraft, and the answer comes from{" "}
-          {verifiedClaim}. Earlier than that, you get a probability based on the aircraft that
-          recently flew that flight number.
-        </>
-      ),
-      text: "About 2 days before departure the answer comes from the assigned aircraft. Earlier, it is a probability based on the aircraft that recently flew that flight number.",
-    },
+    readsWifi
+      ? {
+          name: "Read the answer",
+          body: (
+            <>
+              About 2 days before departure, {short} assigns the aircraft, and the answer comes from{" "}
+              {`the Wi-Fi ${cfg.verifySite} lists for it`}. Earlier than that, you get a probability
+              based on the aircraft that recently flew that flight number.
+            </>
+          ),
+          text: "About 2 days before departure the answer comes from the assigned aircraft. Earlier, it is a probability based on the aircraft that recently flew that flight number.",
+        }
+      : {
+          name: "Read the answer",
+          body: (
+            <>
+              Once flight-tracking data names the aircraft flying your flight on that date, the
+              answer is about that aircraft: whether it is on our list of {short} planes with
+              Starlink. Before then, you get a probability based on the aircraft that recently flew
+              that flight number.
+            </>
+          ),
+          text: `Once flight-tracking data names the aircraft flying the flight on that date, the answer is whether that aircraft is on the list of ${short} planes with Starlink. Before then, it is a probability based on the aircraft that recently flew that flight number.`,
+        },
     {
       name: "Check again the day before",
       body: <>Aircraft can change up to departure. The answer updates as assignments change.</>,
@@ -79,7 +92,11 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader
         title={`How to check if your ${short} flight has Starlink`}
-        dek="Starlink depends on the aircraft, and the aircraft is assigned about 2 days out."
+        dek={
+          readsWifi
+            ? "Starlink depends on the aircraft, and the aircraft is assigned about 2 days out."
+            : "Starlink depends on the aircraft, so the answer firms up once the aircraft on your flight is known."
+        }
       />
 
       <Section title="Check by flight number">
@@ -133,39 +150,67 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
           )}
           <li>
             <span className="font-semibold text-primary">On {cfg.verifySite}.</span>{" "}
-            {cfg.verifierBackend === "united" ? (
+            {readsWifi ? (
               <>Once an aircraft is assigned, the flight status page lists its Wi-Fi.</>
             ) : (
-              <>It shows the aircraft scheduled for your flight, which decides the Wi-Fi.</>
+              <>
+                It shows which aircraft flies a flight, not its Wi-Fi, so it can't answer this
+                alone.
+              </>
             )}
           </li>
         </ul>
       </Section>
 
       <Section title="What the answer means">
-        <p className="text-sm leading-relaxed text-secondary">
-          A <span className="font-semibold text-primary">verified yes</span> means{" "}
-          {cfg.verifierBackend === "united"
-            ? "we saw the assigned aircraft's Wi-Fi ourselves"
-            : "the assigned aircraft's type has Starlink"}
-          . A <span className="font-semibold text-primary">probability</span> means no aircraft is
-          assigned yet, so it's based on the flight's recent history. Some {short} aircraft still
-          have older Wi-Fi while the{" "}
-          <a href="/fleet" className="text-accent hover:underline">
-            rollout
-          </a>{" "}
-          continues, so having Wi-Fi isn't the same as having Starlink.
-          {site.features.freePage && (
-            <>
-              {" "}
-              <a href="/is-starlink-free" className="text-accent hover:underline">
-                Starlink Wi-Fi is free
-                {freeProgram ? ` with ${freeProgram}` : ""}
-              </a>
-              .
-            </>
-          )}
-        </p>
+        {readsWifi ? (
+          <p className="text-sm leading-relaxed text-secondary">
+            A <span className="font-semibold text-primary">verified yes</span> means{" "}
+            {"we saw the assigned aircraft's Wi-Fi ourselves"}. A {probability} means no aircraft is
+            assigned yet, so it's based on the flight's recent history. Some {short} aircraft still
+            have older Wi-Fi while the{" "}
+            <a href="/fleet" className="text-accent hover:underline">
+              rollout
+            </a>{" "}
+            continues, so having Wi-Fi isn't the same as having Starlink.
+            {site.features.freePage && (
+              <>
+                {" "}
+                <a href="/is-starlink-free" className="text-accent hover:underline">
+                  Starlink Wi-Fi is free
+                  {freeProgram ? ` with ${freeProgram}` : ""}
+                </a>
+                .
+              </>
+            )}
+          </p>
+        ) : (
+          <p className="text-sm leading-relaxed text-secondary">
+            A <span className="font-semibold text-primary">verified yes</span> means{" "}
+            {cfg.verifySite} showed that aircraft on a flight and it is of a type where every
+            aircraft has Starlink. A <span className="font-semibold text-primary">listed yes</span>{" "}
+            means a source names that aircraft with Starlink, but {siteShowsAircraftNotWifi(cfg)},
+            so we can't confirm it there. A{" "}
+            <span className="font-semibold text-primary">probability</span> means no aircraft is
+            known for that flight and date yet, so it's based on the flight's recent history.{" "}
+            {short}'s own tracker lists aircraft still waiting for the update, so having Wi-Fi isn't
+            the same as having Starlink. The{" "}
+            <a href="/methodology" className="text-accent hover:underline">
+              methodology
+            </a>{" "}
+            says where our list comes from.
+            {site.features.freePage && (
+              <>
+                {" "}
+                <a href="/is-starlink-free" className="text-accent hover:underline">
+                  Starlink Wi-Fi is free
+                  {freeProgram ? ` with ${freeProgram}` : ""}
+                </a>
+                .
+              </>
+            )}
+          </p>
+        )}
       </Section>
 
       <JsonLd
@@ -173,7 +218,7 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
           "@context": "https://schema.org",
           "@type": "HowTo",
           name: `How to check if ${article(cfg.name)} ${cfg.name} flight has Starlink Wi-Fi`,
-          description: `Check any ${cfg.name} flight for free Starlink Wi-Fi by flight number and date: verified near departure, a labeled probability before that.`,
+          description: `Check any ${cfg.name} flight for free Starlink Wi-Fi by flight number and date: ${readsWifi ? "verified near departure" : "an answer about the aircraft once it is known"}, a labeled probability before that.`,
           totalTime: "PT1M",
           step: steps.map((s, i) => ({
             "@type": "HowToStep",

@@ -13,7 +13,7 @@
  * Atlantic, Singapore, the Indigo Partners airlines), one whose only word on
  * price is an aside in a release about something else (flydubai), one whose
  * announcement did not say (easyJet), one whose free Wi-Fi is not Starlink
- * (American today, Delta, ANA, LATAM), and trials (Air New Zealand).
+ * (American today, Delta, ANA, LATAM).
  */
 
 import {
@@ -55,6 +55,9 @@ interface FreeTermsDef {
   need: string | null;
   /** A time limit, a place it doesn't work, or what everyone else pays. */
   limit?: string;
+  /** Where `limit` narrows the free claim itself, the same limit in short
+   * plain words for the airline page's free line (no ending full stop). */
+  lineLimit?: string;
   /** Source URLs of the held facts the cells restate, the main one first. */
   facts: readonly string[];
   /** Announced terms for a service not flying yet: when it is due to start. */
@@ -74,22 +77,20 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "alaska",
     access: "account",
-    freeFor: "Atmos Rewards members, sponsored by T-Mobile",
-    need: "An Atmos Rewards account, which has no fee to join",
+    freeFor: "Atmos Rewards members on Starlink-equipped Alaska aircraft, thanks to T-Mobile",
+    need: "An Atmos Rewards account, which is free to join: needed on select flights from June 2026 and on all flights by mid-July. Guests under 18 are connected after entering their reservation details",
     facts: [
-      "https://airlinegeeks.com/2026/06/25/alaska-hawaiian-expand-starlink-wifi-to-around-150-aircraft/",
+      "https://news.alaskaair.com/guest-experience/atmos-rewards-members-unlock-free-inflight-wi-fi-on-alaska-hawaiian-airlines-thanks-to-t-mobile/",
     ],
   },
   {
     slug: "hawaiian",
-    access: "unsettled",
-    freeFor: "Passengers on Hawaiian flights with Starlink",
-    // The two held sources call it free and name no membership for Hawaiian;
-    // the later one says a sign-up portal for Atmos Rewards was coming.
-    need: "Neither source names one for Hawaiian. The later one says Alaska and Hawaiian were to introduce a portal for joining Atmos Rewards",
+    access: "account",
+    freeFor: "Atmos Rewards members on Starlink-equipped Hawaiian aircraft, thanks to T-Mobile",
+    need: "An Atmos Rewards account, which is free to join: needed on select flights from June 2026 and on all flights by mid-July. Guests under 18 are connected after entering their reservation details",
+    limit: "Hawaiian's neighbor island flights have no Wi-Fi",
     facts: [
-      "https://airlinegeeks.com/2026/06/25/alaska-hawaiian-expand-starlink-wifi-to-around-150-aircraft/",
-      "https://news.alaskaair.com/releases/hawaiian-airlines-now-offering-fast-and-free-starlink-wi-fi-across-entire-airbus-fleet/",
+      "https://news.alaskaair.com/guest-experience/atmos-rewards-members-unlock-free-inflight-wi-fi-on-alaska-hawaiian-airlines-thanks-to-t-mobile/",
     ],
   },
   {
@@ -98,6 +99,7 @@ const DEFS: readonly FreeTermsDef[] = [
     freeFor: "Privilege Club members, for the whole journey",
     need: "Signing in to Privilege Club, or enrolling",
     limit: "Gate-to-gate access can be unavailable at some airports, for local regulatory reasons",
+    lineLimit: "Gate-to-gate access can be unavailable at some airports",
     facts: [
       "https://traveltomorrow.com/qatar-airways-reaches-150-starlink-equipped-planes-with-worlds-first-boeing-787-9/",
     ],
@@ -105,7 +107,7 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "emirates",
     access: "no-login",
-    freeFor: "Every passenger, in all cabins",
+    freeFor: "every passenger, in all cabins",
     need: "Nothing: no payment and no Skywards login",
     facts: [
       "https://www.emirates.com/media-centre/gaining-speed-at-40000-feet-emirates-set-to-operate-the-worlds-largest-starlink-enabled-international-wide-body-fleet-bringing-ultra-fast-connectivity-on-232-boeing-777-and-a380-aircraft/",
@@ -131,7 +133,7 @@ const DEFS: readonly FreeTermsDef[] = [
     slug: "iag",
     name: "British Airways",
     access: "unstated",
-    freeFor: "All customers, in every cabin",
+    freeFor: "all customers, in every cabin",
     need: null,
     facts: [
       "https://mediacentre.britishairways.com/news/19032026/british-airways-first-starlink-flight-takes-off-making-the-airline-the-first-in-the-uk-to-launch-the-fastest-wi-fi-in-the-sky",
@@ -140,7 +142,7 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "aer-lingus",
     access: "unstated",
-    freeFor: "Passengers in all cabins",
+    freeFor: "passengers in all cabins",
     need: null,
     facts: [
       "https://mediacentre.aerlingus.com/news/work-stream-or-game-aer-lingus-takes-off-with-starlink-the-fastest-wi-fi-in-the-sky/29032026",
@@ -150,7 +152,7 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "iberia",
     access: "sign-in",
-    freeFor: "All passengers, whatever the cabin or fare type",
+    freeFor: "all passengers, whatever the cabin or fare type",
     need: "To log in on the Iberia network with your email address or frequent flyer number",
     facts: [
       "https://www.aviacionline.com/english/commercial-aviation/europe/spain/all-of-iberia-s-a321xlrs-now-have-starlink-on-board_a6af5a5d74aa3de49099284b9",
@@ -159,7 +161,7 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "air-france",
     access: "account",
-    freeFor: "Passengers in all travel cabins",
+    freeFor: "passengers in all travel cabins",
     need: "A Flying Blue account, which can be created on board, free",
     facts: ["https://www.webwire.com/ViewPressRel.asp?aId=327474"],
   },
@@ -196,9 +198,23 @@ const DEFS: readonly FreeTermsDef[] = [
     ],
   },
   {
+    slug: "virgin-australia",
+    name: "Virgin Australia (VA1 to VA29, operated by Qatar Airways)",
+    access: "unstated",
+    freeFor: "all passengers on its Doha flights, through the entire journey",
+    need: null,
+    limit:
+      "Only these Qatar Airways-operated flights; Virgin Australia says Starlink is available on the Boeing 777 now and other select aircraft",
+    lineLimit: "Only on its Qatar Airways-operated Doha flights",
+    facts: [
+      "https://www.virginaustralia.com/au/en/newsroom/2025/6/virgin-australia-takes-off-to-doha/",
+      "https://www.virginaustralia.com/au/en/travel-info/flying-with-us/qatar-wetlease/",
+    ],
+  },
+  {
     slug: "airbaltic",
     access: "unstated",
-    freeFor: "Passengers, from boarding through the flight",
+    freeFor: "passengers, from boarding through the flight",
     need: null,
     facts: ["https://www.airbaltic.com/en/extra-services/fast-and-free-internet-on-board"],
   },
@@ -213,7 +229,7 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "korean-air",
     access: "unstated",
-    freeFor: "Passengers on Starlink aircraft; Asiana's is stated for all cabin classes",
+    freeFor: "passengers on Starlink aircraft; Asiana's is stated for all cabin classes",
     need: null,
     facts: [
       "https://onemileatatime.com/news/korean-air-free-starlink-wi-fi/",
@@ -223,7 +239,7 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "gulf-air",
     access: "unstated",
-    freeFor: "Passengers in all cabin classes",
+    freeFor: "passengers in all cabin classes",
     need: null,
     facts: [
       "https://centreforaviation.com/news/gulf-air-launches-first-aircraft-equipped-with-starlink-1359284",
@@ -232,7 +248,7 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "zipair",
     access: "unstated",
-    freeFor: "Passengers in all cabin classes",
+    freeFor: "passengers in all cabin classes",
     need: null,
     facts: [
       "https://centreforaviation.com/news/zipair-ceo-we-completed-installation-of-starlink-inflight-connectivity-on-entire-fleet-1367868",
@@ -241,12 +257,22 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "jsx",
     access: "no-login",
-    freeFor: "Passengers on all flights",
+    freeFor: "passengers on all flights",
     need: "Nothing: no login, by its 2022 announcement. On its ATR 42-600s, its 2026 release says, customers pick the network name and enter no card details",
     facts: [
       "https://privatejetcardcomparisons.com/2023/05/08/by-the-seat-private-jet-jsx-completes-starlink-wifi-installation/",
       "https://spacenews.com/hop-on-jet-service-jsx-becomes-the-first-air-carrier-to-adopt-revolutionary-starlink-high-speed-internet-service/",
       "https://50skyshades.com/news/airlines/jsx-becomes-first-to-offer-free-instant-access-starlink-wi-fi-across-its-atr-42-600-fleet",
+    ],
+  },
+  {
+    slug: "air-new-zealand",
+    access: "unstated",
+    freeFor: "customers on equipped aircraft",
+    need: null,
+    starts: "On domestic jets from early 2027",
+    facts: [
+      "https://www.airnewzealandnewsroom.com/press-release-2026-air-new-zealand-takes-customer-experience-to-new-heights-with-starlink-wi-fi-new-cabins-and-more-choice",
     ],
   },
   {
@@ -265,6 +291,26 @@ const DEFS: readonly FreeTermsDef[] = [
     starts: "From early 2027",
     facts: [
       "https://www.moroccoworldnews.com/2026/10/341102/royal-air-maroc-to-equip-41-aircraft-with-starlink-wi-fi-starting-in-2027/",
+    ],
+  },
+  {
+    slug: "vietjet",
+    access: "unstated",
+    freeFor: "passengers on Vietjet flights",
+    need: null,
+    starts: "No start date given yet",
+    facts: [
+      "https://www.vietjetair.com/en/pages/news-1697697232035/vietjet-signs-agreement-with-starlink-to-bring-high-speed-internet-to-flights-across-its-global-network-1790214783295",
+    ],
+  },
+  {
+    slug: "air-tahiti-nui",
+    access: "unstated",
+    freeFor: "passengers in all travel classes",
+    need: null,
+    starts: "Rollout expected in 2027",
+    facts: [
+      "https://www.airtahitinui.com/en/news/corporate/starlink-free-ultra-high-speed-wi-fi-coming-soon-air-tahiti-nui",
     ],
   },
 ];
@@ -360,7 +406,10 @@ export function freeTermsLatest(): string | undefined {
     .pop();
 }
 
-/** One airline's held terms, flying or announced; null where none is held. */
-export function freeTermsFor(slug: string): FreeTermsRow | null {
-  return ROWS.find((r) => r.slug === slug) ?? null;
-}
+/** One airline's held terms for a service flying today, or null. */
+export const freeTermsFor = (slug: string): FreeTermsRow | null =>
+  ROWS.find((r) => r.slug === slug && !r.starts) ?? null;
+
+/** The short limit an airline page's free line carries, or null. */
+export const freeLineLimit = (slug: string): string | null =>
+  DEFS.find((d) => d.slug === slug && !d.starts)?.lineLimit ?? null;

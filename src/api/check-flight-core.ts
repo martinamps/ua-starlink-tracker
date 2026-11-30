@@ -83,6 +83,7 @@ import {
 } from "../utils/airport-tz";
 import {
   type FallbackSegment,
+  STORED_SIGHTING_MAX_AGE_SEC,
   lookupFlightTailVerdict,
   storedSightingAsOf,
   storedSightingKey,
@@ -1076,6 +1077,25 @@ export function flightDayLegs(
   // A tail off our Starlink list is a no only once its own check settled that.
   const settledNo = (tail: string) =>
     reader.assignedTails.getFleetEntryByTail(tail)?.starlink_status === "negative" ? false : null;
+  // A plane on a leg the answer does not cover is named only from a read the
+  // answer's own read-back would still trust (STORED_SIGHTING_MAX_AGE_SEC),
+  // timed by when that read was made: by the leg's departure, once it has
+  // left. An older read is handed over as what it was, and the leg reads as
+  // one with no plane everywhere else, so no other line names it either.
+  const plane = (
+    tail: string,
+    starlink: boolean | null,
+    readAt: number | null | undefined,
+    departure: number | null
+  ): Pick<DayLeg, "tail" | "starlink" | "lastRead"> => {
+    const asOf = departure === null ? now : Math.min(now, departure);
+    if (readAt != null && asOf - readAt <= STORED_SIGHTING_MAX_AGE_SEC) return { tail, starlink };
+    return {
+      tail: null,
+      starlink: null,
+      ...(readAt != null ? { lastRead: { tail, starlink, at: readAt } } : {}),
+    };
+  };
 
   const { rows } = assignmentRowsOn(cfg, reader, normalized, date, window, { lookupTail: null });
   // Roster tails off the Starlink list, where the carrier's schedule holds
@@ -1104,8 +1124,7 @@ export function flightDayLegs(
   for (const u of unequipped) {
     add(u.departure_airport, u.arrival_airport, {
       departure_time: u.departure_time,
-      tail: u.tail_number,
-      starlink: settledNo(u.tail_number),
+      ...plane(u.tail_number, settledNo(u.tail_number), u.last_updated, u.departure_time),
       dated: true,
     });
   }
@@ -1127,7 +1146,11 @@ export function flightDayLegs(
       l.arrival_airport,
       l.equipped || seen?.withdrawn_at
         ? { departure_time, tail: null, starlink: null, dated: true }
-        : { departure_time, tail: l.tail_number, starlink: settledNo(l.tail_number), dated: true }
+        : {
+            departure_time,
+            ...plane(l.tail_number, settledNo(l.tail_number), seen?.last_seen, departure_time),
+            dated: true,
+          }
     );
   }
   return [...legs.values()];
@@ -2057,6 +2080,11 @@ const UNSCOPED_WORDS: Record<UnscopedReason, string> = {
   ambiguous_leg: "that matches more than one leg",
 };
 
+/** The sentence an answer adds when the leg asked for names no one leg. */
+export function unscopedLegNote(normalized: string, reason: UnscopedReason | undefined): string {
+  return `Couldn't scope to one leg (${UNSCOPED_WORDS[reason ?? "invalid_airport"]}); this answer covers every leg of ${normalized}.`;
+}
+
 const pairLabel = (origin: string | null | undefined, destination: string | null | undefined) =>
   destination ? `${origin ?? "?"} → ${destination}` : `from ${origin ?? "?"}`;
 
@@ -2138,9 +2166,7 @@ const capitalized = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export function legNote(verdict: AnsweredVerdict & { leg?: LegResolution }): string {
   const l = verdict.leg;
   if (!l) return "";
-  if (l.match === "unscoped") {
-    return `Couldn't scope to one leg (${UNSCOPED_WORDS[l.reason ?? "invalid_airport"]}); this answer covers every leg of ${verdict.normalized}.`;
-  }
+  if (l.match === "unscoped") return unscopedLegNote(verdict.normalized, l.reason);
   if (verdict.kind === "prediction" || verdict.kind === "no_model") {
     const fn = verdict.normalized;
     const overall = l.multiRoute

@@ -9,13 +9,14 @@
  */
 
 import { aircraftName } from "../airlines/aircraft-families";
-import type { FreeTermsRow } from "../airlines/free-terms";
+import { type FreeTermsRow, freeLineLimit, freeTermsFor, heldFact } from "../airlines/free-terms";
 import {
   checkedPlaneByPlane,
   countingMethodSentences,
   ownCountAsOf,
   partlyByType,
   publishedCount,
+  trackedAirlineOrder,
   trackingMethod,
   typeSumCredit,
   typeSumParts,
@@ -38,12 +39,14 @@ import {
 import { siteShowsAircraftNotWifi } from "../api/check-flight-core";
 import type { PerAirlineStat } from "../types";
 import {
-  ROLLOUT_TONE,
   StagePill,
-  StagePillAgain,
+  completeScope,
+  factsPageStage,
   factsStage,
   shareIsPublishable,
+  stageTone,
   trackedPageLabel,
+  trackedPageStage,
   trackedStage,
 } from "./atoms";
 import { FreeTermsPanel } from "./free-terms-page";
@@ -63,14 +66,6 @@ import {
 } from "./layout";
 import { dateRuns, fmt, pct } from "./ui/format";
 import { Pill, TONE_TEXT, type Tone } from "./ui/tone";
-
-const FACTS_TONE: Record<RolloutFactsStatus, Tone> = {
-  complete: "success",
-  installing: "info",
-  announced: "warn",
-  trial: "trial",
-  not_starlink: "danger",
-};
 
 export interface AirlineOverview {
   cfg: AirlineConfig;
@@ -111,11 +106,22 @@ export interface AirlinePageExtras {
 export function FreeTermsSection({
   extras,
   pageName,
-}: { extras?: AirlinePageExtras | null; pageName: string }) {
+  stated = false,
+}: {
+  extras?: AirlinePageExtras | null;
+  pageName: string;
+  /** The page's header already carries the free line for these terms. */
+  stated?: boolean;
+}) {
   if (!extras?.freeTerms) return null;
   return (
     <section className={SECTION}>
-      <FreeTermsPanel row={extras.freeTerms} pageName={pageName} allHref={extras.freeTermsHref} />
+      <FreeTermsPanel
+        row={extras.freeTerms}
+        pageName={pageName}
+        stated={stated}
+        allHref={extras.freeTermsHref}
+      />
     </section>
   );
 }
@@ -200,14 +206,19 @@ const PHASE_LABEL: Record<WifiPhase, { text: string; tone: Tone }> = {
 export function PhaseTable({
   phases,
   note = true,
+  heading = false,
 }: {
   phases: TypePhase[];
   /** Off where the page states the by-type caveat once for several tables. */
   note?: boolean;
+  /** A section heading of the page's outline, where the table is one. */
+  heading?: boolean;
 }) {
   return (
     <div className="mb-4">
-      <Eyebrow className="mb-1">By aircraft type</Eyebrow>
+      <Eyebrow as={heading ? "h2" : "div"} className="mb-1">
+        By aircraft type
+      </Eyebrow>
       {phases.map(({ family, label, phase, equipped, total, heldBack }) => {
         const p =
           phase === "confirmed" && heldBack
@@ -252,16 +263,17 @@ export function StatusPill({
   wrap,
 }: { cfg: AirlineConfig; stat?: PerAirlineStat; wrap?: boolean }) {
   return (
-    <Pill tone={ROLLOUT_TONE[cfg.rollout.status]} wrap={wrap}>
+    <Pill tone={stageTone(trackedPageStage(cfg, stat))} wrap={wrap}>
       {stat ? trackedPageLabel(cfg, stat) : cfg.rollout.statusLabel}
     </Pill>
   );
 }
 
 function FactsStatusPill({ entry }: { entry: AirlineFactsEntry }) {
+  const info = factsPageStage(entry);
   return (
-    <Pill tone={FACTS_TONE[entry.status]} wrap>
-      {entry.statusLabel}
+    <Pill tone={stageTone(info.stage)} wrap>
+      {info.label}
     </Pill>
   );
 }
@@ -271,7 +283,18 @@ function FactRow({ fact }: { fact: RolloutFact }) {
   const stamp = factStamp(fact);
   return (
     <li className="py-3 border-b border-subtle last:border-0">
-      <p className="text-sm text-secondary leading-relaxed mb-1">{fact.fact}</p>
+      <p className="text-sm text-secondary leading-relaxed mb-1">
+        {/* Named, so a release's other figures are never read as Starlink counts. */}
+        {fact.topic && (
+          <>
+            <span className="font-mono text-xs uppercase tracking-wider text-primary">
+              {fact.topic}
+            </span>
+            {" · "}
+          </>
+        )}
+        {fact.fact}
+      </p>
       <div className="font-mono text-xs text-muted">
         {stamp.label} <span className="text-primary">{formatFactDate(stamp.date)}</span>
         {" · "}
@@ -312,24 +335,30 @@ export function currentFacts(facts: readonly RolloutFact[]): RolloutFact[] {
  * included; null where the page doesn't serve or has no dated fact to show. */
 export function hubTimelineHref(site: SiteConfig, entry: AirlineFactsEntry): string | null {
   if (site.scope !== "ALL" || !site.features.timelinePage) return null;
-  return entry.facts.some((f) => f.asOf) ? `/timeline#${entry.slug}` : null;
+  return entry.facts.some((f) => f.asOf) ? `/timeline?airline=${entry.slug}` : null;
 }
 
 export function FactsList({
   entry,
   timelineHref,
+  heading = false,
 }: {
   entry: AirlineFactsEntry;
   timelineHref?: string | null;
+  /** A section heading of the page's outline, where the list is one. */
+  heading?: boolean;
 }) {
   const stamp = factsStamp(entry);
   return (
     <Panel>
-      <div className="flex items-center justify-between gap-2 mb-1">
-        <Eyebrow as="span" className="">
+      {/* Wraps whole: where the name and the date don't fit on one line (a
+          phone), the date takes its own line below. Beside each other both
+          broke over two lines ("AIR FRANCE: / SOURCES", "Nov 3, / 2026"). */}
+      <div className="flex flex-wrap items-center justify-between gap-x-2 mb-1">
+        <Eyebrow as={heading ? "h2" : "span"} className="">
           {entry.name}: sources
         </Eyebrow>
-        <span className="font-mono text-xs text-muted">
+        <span className="font-mono text-xs text-muted whitespace-nowrap">
           {stamp.label} {formatFactDate(stamp.date)}
         </span>
       </div>
@@ -429,13 +458,13 @@ function Dated({ text }: { text: string }) {
 }
 
 /** Below sm the stage sits under the airline's name. As a third column it left
- * the figures 79px on a 360px phone, and cut them off. Its words are in the
- * status column's markup already, so this copy has the stylesheet draw them:
- * read without one, a row said "Installing Installing". */
+ * the figures 79px on a 360px phone, and cut them off. Its words are real text:
+ * drawn by the stylesheet, a phone's find-in-page could not find "Installing".
+ * The status column that also prints them is display:none at that width. */
 function StageUnderName({ info }: { info: Parameters<typeof StagePill>[0]["info"] }) {
   return (
     <span className="mt-1.5 block sm:hidden">
-      <StagePillAgain info={info} />
+      <StagePill info={info} />
     </span>
   );
 }
@@ -537,7 +566,7 @@ export function AirlinesIndexPage({
               </tr>
             </thead>
             <tbody>
-              {airlines.map((o) => (
+              {trackedAirlineOrder(airlines).map((o) => (
                 <tr key={o.cfg.code}>
                   <Td>
                     <a
@@ -634,7 +663,6 @@ function RosterTable({ entries }: { entries: AirlineFactsEntry[] }) {
           <tr>
             <Th>Airline</Th>
             <Th optional>Status</Th>
-            <Th optional>Summary</Th>
             <Th numeric>As of</Th>
           </tr>
         </thead>
@@ -651,12 +679,15 @@ function RosterTable({ entries }: { entries: AirlineFactsEntry[] }) {
                     {e.name}
                   </a>
                   <StageUnderName info={factsStage(e)} />
+                  {/* Under the name at every width: as its own column it was
+                      hidden on phones, so no phone row said whether Wi-Fi is free.
+                      Whole, not clamped: most summaries end on the price. */}
+                  <span className="mt-1 block text-secondary" data-roster-summary="">
+                    {e.summary}
+                  </span>
                 </Td>
                 <Td optional className="align-top">
                   <StagePill info={factsStage(e)} />
-                </Td>
-                <Td optional className="align-top text-secondary">
-                  {e.summary}
                 </Td>
                 <Td numeric className="align-top whitespace-nowrap text-muted">
                   {formatFactDate(stamp.date)}
@@ -677,6 +708,94 @@ function restOfFleetNote(cfg: AirlineConfig): string {
   return cfg.verifierBackend === "united"
     ? `The rest is checked one aircraft at a time against ${cfg.verifySite}.`
     : `The rest is listed only where a report names the aircraft: ${siteShowsAircraftNotWifi(cfg)}.`;
+}
+
+/**
+ * A tracked airline's H1 answers the question its search title asks, as a
+ * facts page's does: "Yes" only where the airline's own facts say Starlink is
+ * flying, then the stage the lists show for it. Null where the facts don't
+ * say that; the page then keeps its plain name.
+ */
+export function trackedHeadline(
+  cfg: AirlineConfig,
+  stat: PerAirlineStat,
+  entry?: AirlineFactsEntry | null
+): string | null {
+  if (!entry || (entry.status !== "installing" && entry.status !== "complete")) return null;
+  const { stage } = trackedStage(cfg, stat);
+  const scope = completeScope(cfg.code);
+  const answer =
+    stage === "Complete"
+      ? scope
+        ? `${titleCase(scope)} Complete`
+        : "Rollout Complete"
+      : stage === "Mostly done"
+        ? "Mostly Done"
+        : "Rollout Under Way";
+  return `Does ${entry.titleName ?? entry.shortName} Have Starlink? Yes — ${answer}`;
+}
+
+/** Holds each hyphenated word on one line: at 360px Qatar's "Gate-to-gate"
+ * broke after "Gate-". The text is unchanged, so find-in-page still finds it. */
+function Unbroken({ text }: { text: string }) {
+  return (
+    <>
+      {text.split(/(\S+-\S+)/).map((part, i) =>
+        i % 2 === 1 ? (
+          // biome-ignore lint/suspicious/noArrayIndexKey: the parts of one fixed string
+          <span key={i} className="whitespace-nowrap">
+            {part}
+          </span>
+        ) : (
+          part
+        )
+      )}
+    </>
+  );
+}
+
+/** Who the Wi-Fi is free for, from the held terms (free-terms.ts), where the
+ * summary under it doesn't already say, with any place the source says it
+ * doesn't reach. Null where no source says, so the header holds no empty line. */
+function freeLine(entry: AirlineFactsEntry) {
+  const terms = freeTermsFor(entry.slug);
+  if (!terms || /\bfree\b|complimentary|no cost/i.test(entry.summary)) return null;
+  const source = terms.sources[0];
+  const where = freeLineLimit(entry.slug);
+  return (
+    <>
+      Starlink Wi-Fi is free for <Unbroken text={terms.freeFor} />.
+      {where ? (
+        <>
+          {" "}
+          <Unbroken text={where} />.
+        </>
+      ) : (
+        ""
+      )}{" "}
+      <span className="mt-1 block font-mono text-xs text-muted">
+        {source.label}, {source.stamp}{" "}
+        <span className="whitespace-nowrap">{formatFactDate(source.date)}</span>
+      </span>
+    </>
+  );
+}
+
+/** Joins the airline's own count, quoted in the summary, to the count card's:
+ * whose each figure is, of which date, and what the airline's counts. */
+function OwnFigureNote({ cfg, entry }: { cfg: AirlineConfig; entry: AirlineFactsEntry }) {
+  const own = entry.ownFigure;
+  const fact = own ? heldFact(entry, own.source) : null;
+  if (!own || !fact) return null;
+  const stamp = factStamp(fact);
+  return (
+    <p className="text-sm text-secondary leading-relaxed mb-2" data-own-figure="">
+      This is our count today{checkedPlaneByPlane(cfg) ? ", checked plane by plane" : ""}. The “
+      {own.words}” above is {own.owner}'s own figure, {stamp.label}{" "}
+      <span className="whitespace-nowrap">{formatFactDate(stamp.date)}</span>
+      {own.counts ? `, and counts ${own.counts}` : ""}.
+    </p>
+  );
 }
 
 export function AirlineDetailPage({
@@ -708,12 +827,14 @@ export function AirlineDetailPage({
   // counts only tails we hold rows for and would quote a higher share.
   const fleet = stat.total;
   const showBlended = fleet > 0 && !phases;
+  const freeAnswer = facts ? freeLine(facts) : null;
   return (
     <PageShell site={site} pageLinks={pageLinks} currentPath={currentPath}>
-      {/* The page opens with what the airline has said, dated. Our own phase
-          note moves down beside the by-type table it is derived with. */}
+      {/* The page opens with the answer, then what the airline has said, dated.
+          Our own phase note moves down beside the by-type table it is derived with. */}
       <PageHeader
-        title={`${cfg.name} Starlink Wi-Fi`}
+        title={trackedHeadline(cfg, stat, facts) ?? `${cfg.name} Starlink Wi-Fi`}
+        answer={freeAnswer}
         dek={facts?.summary ?? cfg.rollout.phaseNote}
       >
         {facts && <NewestSource entry={facts} />}
@@ -733,7 +854,7 @@ export function AirlineDetailPage({
       <section className={SECTION}>
         <Panel>
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-            <Eyebrow as="span" className="min-w-0 flex-1 basis-24">
+            <Eyebrow as="h2" className="min-w-0 flex-1 basis-24">
               Rollout status
             </Eyebrow>
             <StatusPill cfg={cfg} stat={stat} wrap />
@@ -749,11 +870,12 @@ export function AirlineDetailPage({
               {fmt(stat.starlink)}
             </StatValue>
           )}
+          {showBlended && facts && <OwnFigureNote cfg={cfg} entry={facts} />}
           {showBlended && overview.scopeNote && (
             <p className="text-xs text-muted mb-2">{overview.scopeNote}</p>
           )}
           {fleet === 0 && <p className="text-sm text-muted">No per-aircraft data yet.</p>}
-          {phases && <PhaseTable phases={phases} />}
+          {phases && <PhaseTable phases={phases} heading />}
           {showBlended && (stat.installs30d ?? 0) > 0 && (
             <div className="text-xs text-secondary mb-1">
               +{fmt(stat.installs30d ?? 0)} in the last 30 days
@@ -782,11 +904,11 @@ export function AirlineDetailPage({
         </Panel>
       </section>
 
-      <FreeTermsSection extras={extras} pageName={cfg.name} />
+      <FreeTermsSection extras={extras} pageName={cfg.name} stated={freeAnswer !== null} />
 
       {facts && (
         <section className={SECTION}>
-          <FactsList entry={facts} timelineHref={hubTimelineHref(site, facts)} />
+          <FactsList entry={facts} timelineHref={hubTimelineHref(site, facts)} heading />
         </section>
       )}
 
@@ -876,7 +998,7 @@ export function AirlineFactsPage({
         <section className={SECTION}>
           <Panel>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-              <Eyebrow as="span" className="min-w-0 flex-1 basis-24">
+              <Eyebrow as="h2" className="min-w-0 flex-1 basis-24">
                 What they run instead
               </Eyebrow>
               <FactsStatusPill entry={entry} />
@@ -889,12 +1011,16 @@ export function AirlineFactsPage({
       <FreeTermsSection extras={extras} pageName={entry.name} />
 
       <section className={SECTION}>
+        {/* Labelled: alone at the right it read as a stray tag. */}
         {entry.status !== "not_starlink" && (
-          <div className="flex items-center justify-end mb-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <Eyebrow as="h2" className="min-w-0 flex-1 basis-24">
+              Rollout status
+            </Eyebrow>
             <FactsStatusPill entry={entry} />
           </div>
         )}
-        <FactsList entry={entry} timelineHref={hubTimelineHref(site, entry)} />
+        <FactsList entry={entry} timelineHref={hubTimelineHref(site, entry)} heading />
       </section>
 
       <MoreAirlinesSection extras={extras} />
@@ -902,7 +1028,9 @@ export function AirlineFactsPage({
       {trackedLinks.length > 0 && (
         <section className={SECTION}>
           <Panel>
-            <Eyebrow className="mb-2">Airlines we track</Eyebrow>
+            <Eyebrow as="h2" className="mb-2">
+              Airlines we track
+            </Eyebrow>
             <div className="flex flex-wrap gap-2">
               {trackedLinks.map((l) => (
                 <Chip key={l.href} href={l.href} size="sm">

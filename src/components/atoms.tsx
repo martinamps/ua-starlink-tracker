@@ -1,9 +1,8 @@
 import React from "react";
 import { aircraftName } from "../airlines/aircraft-families";
 import {
-  byPublishedCount,
   ownCountCredit,
-  publishedCount,
+  trackedAirlineOrder,
   trackingMethod,
   typeSumCredit,
   typeSumParts,
@@ -20,7 +19,7 @@ import { ButtonLink, Chip, Eyebrow, Panel } from "./layout";
 import { listedNotYetVerified } from "./newly-equipped-page";
 import { fmt, monthDay, pct } from "./ui/format";
 import { Meter } from "./ui/meter";
-import { DrawnPill, Pill, type Tone } from "./ui/tone";
+import { Pill, type Tone } from "./ui/tone";
 
 export type { PerAirlineStat };
 
@@ -121,12 +120,6 @@ export function PopularRoutesLinks({
   );
 }
 
-export const ROLLOUT_TONE: Record<AirlineConfig["rollout"]["status"], Tone> = {
-  complete: "success",
-  phase_done: "warn",
-  in_progress: "info",
-};
-
 /**
  * One status vocabulary for every airline on the hub, /airlines and /compare.
  * Detail pages show the registry's statusLabel, which is one of these words
@@ -138,16 +131,30 @@ export type Stage =
   | "Installing"
   | "Mostly done"
   | "Complete"
-  | "Not Starlink";
+  /** Starlink only on flights a partner flies under the airline's own
+   * numbers, on the partner's aircraft: the airline installs nothing. */
+  | "Partner-operated"
+  | "Not Starlink"
+  | "No deal announced";
 
+/** Every surface colours a stage from here, so one airline never reads amber
+ * on its page and blue in a list. */
 const STAGE_TONE: Record<Stage, Tone> = {
   Announced: "warn",
   Trial: "trial",
   Installing: "info",
   "Mostly done": "info",
   Complete: "success",
+  "Partner-operated": "info",
   "Not Starlink": "danger",
+  // We found no deal, which is not the airline saying no: a bare "No" is
+  // claimed only where it announced another system (factsHeadline).
+  "No deal announced": "neutral",
 };
+
+export function stageTone(stage: Stage): Tone {
+  return STAGE_TONE[stage];
+}
 
 interface StageInfo {
   stage: Stage;
@@ -175,14 +182,17 @@ export function trackedStage(cfg: AirlineConfig, stat: PerAirlineStat): StageInf
     const stage: Stage = share >= 1 ? "Complete" : share >= 0.6 ? "Mostly done" : "Installing";
     return { stage, label: stage };
   }
-  const stage: Stage =
-    cfg.rollout.status === "complete"
-      ? "Complete"
-      : cfg.rollout.status === "phase_done"
-        ? "Mostly done"
-        : "Installing";
+  const stage = rolloutStage(cfg);
   const scope = stage === "Complete" ? COMPLETE_SCOPE[cfg.code] : undefined;
   return { stage, label: scope ? `${stage} (${scope})` : stage };
+}
+
+function rolloutStage(cfg: AirlineConfig): Stage {
+  return cfg.rollout.status === "complete"
+    ? "Complete"
+    : cfg.rollout.status === "phase_done"
+      ? "Mostly done"
+      : "Installing";
 }
 
 const STAGES: readonly Stage[] = Object.keys(STAGE_TONE) as Stage[];
@@ -199,19 +209,40 @@ function leadingStage(label: string): Stage | undefined {
  * past 60%, the line trackedStage draws) is listed as Mostly done too, so
  * the list and the page never name two stages for one airline.
  */
-export function factsStage(entry: Pick<AirlineFactsEntry, "status" | "statusLabel">): StageInfo {
+export function factsStage(
+  entry: Pick<AirlineFactsEntry, "status" | "statusLabel" | "negative" | "partnerOperated">
+): StageInfo {
+  if (entry.partnerOperated) return { stage: "Partner-operated", label: "Partner-operated" };
   const base: Stage = {
     announced: "Announced",
     trial: "Trial",
     installing: "Installing",
     complete: "Complete",
-    not_starlink: "Not Starlink",
+    not_starlink: entry.negative === "unannounced" ? "No deal announced" : "Not Starlink",
   }[entry.status] as Stage;
   const stage: Stage =
     base === "Installing" && leadingStage(entry.statusLabel) === "Mostly done"
       ? "Mostly done"
       : base;
   return { stage, label: stage };
+}
+
+/**
+ * The pill on a facts entry's own page: its statusLabel where that opens with
+ * the stage the lists show ("Mostly done"), else that stage word before it
+ * ("Announced · From 2027"), so the page opens with the word and colour its
+ * list row shows and keeps its own detail after.
+ */
+export function factsPageStage(
+  entry: Pick<AirlineFactsEntry, "status" | "statusLabel" | "negative" | "partnerOperated">
+): StageInfo {
+  const info = factsStage(entry);
+  // Its labels ("No Starlink commitment") only say the stage again, so the
+  // pill read "No deal announced · No Starlink commitment": no, twice.
+  if (info.stage === "No deal announced") return info;
+  return leadingStage(entry.statusLabel) === info.stage
+    ? { stage: info.stage, label: entry.statusLabel }
+    : { stage: info.stage, label: `${info.label} · ${entry.statusLabel}` };
 }
 
 /**
@@ -226,14 +257,16 @@ export function trackedPageLabel(cfg: AirlineConfig, stat: PerAirlineStat): stri
   return named && named !== tracked.stage ? tracked.label : cfg.rollout.statusLabel;
 }
 
-export function StagePill({ info }: { info: StageInfo }) {
-  return <Pill tone={STAGE_TONE[info.stage]}>{info.label}</Pill>;
+/** The stage a tracked airline's page pill colours by: the lists' stage when
+ * the stats are at hand, else the one its registry label or status names. */
+export function trackedPageStage(cfg: AirlineConfig, stat?: PerAirlineStat): Stage {
+  return stat
+    ? trackedStage(cfg, stat).stage
+    : (leadingStage(cfg.rollout.statusLabel) ?? rolloutStage(cfg));
 }
 
-/** The stage again for another layout of the same row, its words drawn by the
- * stylesheet (DrawnPill) so the row's markup says them once. */
-export function StagePillAgain({ info }: { info: StageInfo }) {
-  return <DrawnPill tone={STAGE_TONE[info.stage]} label={info.label} />;
+export function StagePill({ info }: { info: StageInfo }) {
+  return <Pill tone={STAGE_TONE[info.stage]}>{info.label}</Pill>;
 }
 
 /**
@@ -246,11 +279,10 @@ export function StagePillAgain({ info }: { info: StageInfo }) {
  * published-count.ts), and ranks by that.
  */
 export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
-  const rows = byPublishedCount(
+  const rows = trackedAirlineOrder(
     stats
       .map((stat) => ({ stat, cfg: AIRLINES[stat.code] }))
       .filter((r): r is { stat: PerAirlineStat; cfg: AirlineConfig } => Boolean(r.cfg))
-      .map((r) => ({ ...r, published: publishedCount(r.cfg, r.stat.starlink) }))
   );
   return (
     <ul className="divide-y divide-subtle">

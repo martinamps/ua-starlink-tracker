@@ -4,6 +4,7 @@ import {
   mcpScopeAirlines,
   siteAirline,
 } from "../airlines/registry";
+import { factsForCode } from "../airlines/rollout-facts";
 import { ClientScriptTag } from "./layout";
 import type { Link } from "./layout";
 import {
@@ -48,10 +49,16 @@ export function mcpPageCopy(site: SiteConfig): {
         `Does ${airlines[0].iata}544 tomorrow have Starlink?`,
         "Which airline has the best Starlink odds from Seattle to San Francisco?",
         "How far along is each airline's Starlink rollout?",
+        "Which airlines have Starlink Wi-Fi, and which have only announced it?",
       ],
     };
   }
   const cfg = siteAirline(site);
+  // Answered by get_airline_starlink_status, from the airline's dated
+  // statements: offered only where we hold some.
+  const announced = factsForCode(cfg.code)
+    ? [`What has ${cfg.shortName} announced about its Starlink rollout?`]
+    : [];
   if (!cfg.flightHistoryModel) {
     return {
       dek: `Ask Claude whether your ${cfg.shortName} flight has Starlink.`,
@@ -59,6 +66,7 @@ export function mcpPageCopy(site: SiteConfig): {
         `Does ${cfg.iata}1 tomorrow have Starlink?`,
         `Which ${cfg.shortName} aircraft types have Starlink?`,
         `What's the Starlink install rate on ${cfg.shortName}'s fleet?`,
+        ...announced,
       ],
     };
   }
@@ -69,6 +77,7 @@ export function mcpPageCopy(site: SiteConfig): {
       "Flying SFO to EWR next month — plan me the best Starlink routing",
       `Does ${cfg.iata}4680 tomorrow have Starlink?`,
       `What's the Starlink install rate on ${cfg.shortName}'s fleet?`,
+      ...announced,
     ],
   };
 }

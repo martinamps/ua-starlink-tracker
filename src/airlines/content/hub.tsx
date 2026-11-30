@@ -22,7 +22,7 @@ import {
 } from "../../components/layout";
 import type { Link } from "../../components/layout";
 import { TrackerLinks } from "../../components/tracker-links";
-import { fmt } from "../../components/ui/format";
+import { fmt, longSourceDate } from "../../components/ui/format";
 import {
   byPublishedCount,
   countingMethodSentences,
@@ -31,7 +31,12 @@ import {
   typeSumFigure,
 } from "../published-count";
 import { AIRLINES, SITES, airlineHomeUrl, publicAirlines } from "../registry";
-import { AIRLINE_FACTS, type AirlineFactsEntry } from "../rollout-facts";
+import {
+  AIRLINE_FACTS,
+  type AirlineFactsEntry,
+  latestFactDate,
+  rolloutTally,
+} from "../rollout-facts";
 import type { AirlineContent, HeroProps, HubHomeLinks } from "./index";
 
 // The hub answers cross-airline questions; United-specific intent belongs to
@@ -48,7 +53,9 @@ function namesAt(stage: Stage): string[] {
         ? completeScope(e.trackedCode)
         : stage === "Mostly done"
           ? e.statusLabel.slice(stage.length).match(/^ \((.+)\)$/)?.[1]
-          : undefined;
+          : stage === "Announced"
+            ? e.trialAside
+            : undefined;
     return scope ? `${e.shortName} (${scope})` : e.shortName;
   });
 }
@@ -64,13 +71,9 @@ const operatedBy = (code: string) => {
   return cfg?.programmePartners ? ` ${cfg.shortName}-operated` : "";
 };
 
-const FLYING_COUNT = AIRLINE_FACTS.filter(
-  (e) => e.status === "installing" || e.status === "complete"
-).length;
+const NEWEST_FACT = AIRLINE_FACTS.map(latestFactDate).sort().at(-1) ?? "";
 
-const NOT_STARLINK_PATHS = new Set(
-  AIRLINE_FACTS.filter((e) => e.status === "not_starlink").map((e) => `/airlines/${e.slug}`)
-);
+const FLYING_COUNT = rolloutTally(AIRLINE_FACTS).flying;
 
 function LinkChips({ links }: { links: Link[] }) {
   return (
@@ -84,30 +87,39 @@ function LinkChips({ links }: { links: Link[] }) {
   );
 }
 
+/** The home grid's groups, in page order. The first holds exactly the
+ * airlines FLYING_COUNT counts, so the list and the subtitle agree; each
+ * airline sits under the stage its own page and /airlines row show. */
+export const GRID_GROUPS: { heading: string; stages: Stage[] }[] = [
+  {
+    heading: "Flying or installing Starlink",
+    stages: ["Complete", "Mostly done", "Installing", "Partner-operated"],
+  },
+  { heading: "Trial aircraft only", stages: ["Trial"] },
+  { heading: "Announced, not flying yet", stages: ["Announced"] },
+  { heading: "Chose other Wi-Fi", stages: ["Not Starlink"] },
+  { heading: "No Starlink deal announced", stages: ["No deal announced"] },
+];
+
 /** Crawlable inlinks to the hub's own URL families: most of its sitemap URLs
  * were discovered but never crawled while the homepage linked only /airlines.
- * Airlines that chose other Wi-Fi get their own row, never "with Starlink".
  * It sits under the rollout cards because it answers the page's question. */
 function HubAirlineGrid({ links }: { links?: HubHomeLinks }) {
   if (!links || links.airlines.length === 0) return null;
-  const without = links.airlines.filter((l) => NOT_STARLINK_PATHS.has(l.href));
-  const withStarlink = links.airlines.filter((l) => !NOT_STARLINK_PATHS.has(l.href));
+  const groups = GRID_GROUPS.map((g) => ({
+    heading: g.heading,
+    links: links.airlines.filter((l) => g.stages.includes(l.stage)),
+  })).filter((g) => g.links.length > 0);
   return (
     <Panel as="nav" aria-label="Airlines">
-      {withStarlink.length > 0 && (
-        <>
-          <Eyebrow as="h2">Airlines with Starlink</Eyebrow>
-          <LinkChips links={withStarlink} />
-        </>
-      )}
-      {without.length > 0 && (
-        <>
-          <Eyebrow as="h2" className="mt-4 mb-3">
-            Chose other Wi-Fi
+      {groups.map((g, i) => (
+        <Fragment key={g.heading}>
+          <Eyebrow as="h2" className={i > 0 ? "mt-4 mb-3" : undefined}>
+            {g.heading}
           </Eyebrow>
-          <LinkChips links={without} />
-        </>
-      )}
+          <LinkChips links={g.links} />
+        </Fragment>
+      ))}
     </Panel>
   );
 }
@@ -246,6 +258,14 @@ export const content: AirlineContent = {
     </span>,
   ],
 
+  // The header strip's own count, out of the airlines the page lists. Both
+  // come from the dated facts, so the newest of those dates it, not the fleet
+  // data's stamp.
+  opening: () =>
+    NEWEST_FACT
+      ? `As of ${longSourceDate(NEWEST_FACT)}, the date of our newest airline source, ${FLYING_COUNT} of the ${AIRLINE_FACTS.length} airlines we follow fly Starlink Wi-Fi or are installing it.`
+      : null,
+
   intro: () => (
     <>
       {AIRLINE_FACTS.length} airlines, each with a dated source.{" "}
@@ -263,8 +283,11 @@ export const content: AirlineContent = {
           {FLYING_COUNT} airlines fly Starlink or are installing it. Finished:{" "}
           {list(namesAt("Complete"))}.{" "}
           {namesAt("Mostly done").length > 0 && `Mostly done: ${list(namesAt("Mostly done"))}. `}
-          Installing: {list(namesAt("Installing"))}. Announced, and we hold no report of an aircraft
-          flying with it: {list(namesAt("Announced"))}. The{" "}
+          Installing: {list(namesAt("Installing"))}.{" "}
+          {namesAt("Partner-operated").length > 0 &&
+            `Only on flights a partner airline operates for it: ${list(namesAt("Partner-operated"))}. `}
+          Announced, and we hold no report of an aircraft flying with it:{" "}
+          {list(namesAt("Announced"))}. The{" "}
           <a href="/airlines" className={LINK}>
             full list
           </a>{" "}

@@ -70,11 +70,11 @@ describe("a pill or a button that may wrap", () => {
       expect(status).toBe(200);
       const main = text.slice(text.indexOf("<main"), text.indexOf("</main>"));
       const row = main.match(
-        /<div class="([^"]*)"><span class="[^"]*">(?:Rollout status|What they run instead)<\/span>\s*<span class="([^"]*)"/
+        /<div class="([^"]*)"><(span|h2) class="[^"]*">(?:Rollout status|What they run instead)<\/\2>\s*<span class="([^"]*)"/
       );
       expect(row).not.toBeNull();
       expect(row?.[1]).toMatch(/\bflex-wrap\b/);
-      expect(row?.[2]).not.toContain("whitespace-nowrap");
+      expect(row?.[3]).not.toContain("whitespace-nowrap");
       for (const [tag] of main.matchAll(/<a [^>]*class="inline-flex cursor-pointer[^"]*"[^>]*>/g))
         expect(tag).not.toContain("whitespace-nowrap");
     }

@@ -26,7 +26,16 @@ const page = async (path: string) => {
   return res.text();
 };
 
-const STAGES = ["Announced", "Trial", "Installing", "Mostly done", "Complete", "Not Starlink"];
+const STAGES = [
+  "Announced",
+  "Trial",
+  "Installing",
+  "Mostly done",
+  "Complete",
+  "Partner-operated",
+  "Not Starlink",
+  "No deal announced",
+];
 const leadingStage = (label: string) => STAGES.find((s) => label.startsWith(s));
 const decodeHtml = (s: string) =>
   s
@@ -36,20 +45,32 @@ const decodeHtml = (s: string) =>
 
 /** slug → the stage its /airlines row shows (the drawn copy under the name). */
 async function listStages(): Promise<Map<string, string>> {
+  return new Map([...(await listRows())].map(([slug, r]) => [slug, r.label]));
+}
+
+async function listRows(): Promise<Map<string, { label: string; style: string }>> {
   const body = await page("/airlines");
-  const rows = new Map<string, string>();
+  const rows = new Map<string, { label: string; style: string }>();
   for (const row of body.split("<tr").slice(1)) {
     const slug = row.match(/href="\/airlines\/([^"/]+)"/)?.[1];
-    const label = row.match(/data-label="([^"]+)"/)?.[1];
-    if (slug && label) rows.set(slug, decodeHtml(label));
+    const pill = row.match(
+      /<span class="shrink-0 whitespace-nowrap rounded-full[^"]*" style="([^"]+)">([^<]+)<\/span>/
+    );
+    if (slug && pill) rows.set(slug, { label: decodeHtml(pill[2]), style: pill[1] });
   }
   return rows;
 }
 
 /** The status pill on an airline's own page: the first wrapping pill. */
 function pagePill(body: string): string | undefined {
-  const m = body.match(/<span class="max-w-full shrink-0 rounded-2xl[^"]*"[^>]*>([^<]+)<\/span>/);
-  return m ? decodeHtml(m[1]) : undefined;
+  return pagePillParts(body)?.label;
+}
+
+function pagePillParts(body: string): { label: string; style: string } | undefined {
+  const m = body.match(
+    /<span class="max-w-full shrink-0 rounded-2xl[^"]*" style="([^"]+)"[^>]*>([^<]+)<\/span>/
+  );
+  return m ? { label: decodeHtml(m[2]), style: m[1] } : undefined;
 }
 
 describe("airline stage agreement", () => {
@@ -67,6 +88,39 @@ describe("airline stage agreement", () => {
       }
     }
     expect(splits).toEqual([]);
+  });
+
+  test("every airline's page pill has its /airlines row's colour", async () => {
+    const rows = await listRows();
+    const splits: string[] = [];
+    for (const [slug, row] of rows) {
+      const pill = pagePillParts(await page(`/airlines/${slug}`));
+      if (pill && pill.style !== row.style) splits.push(`${slug}: "${pill.label}"`);
+    }
+    expect(splits).toEqual([]);
+  });
+
+  test("the hub home's airline groups follow each airline's /airlines stage", async () => {
+    const rows = await listStages();
+    const body = decodeHtml((await page("/")).replace(/<!-- -->/g, ""));
+    const nav = body.match(/<nav[^>]*aria-label="Airlines"[^>]*>([\s\S]*?)<\/nav>/)?.[1] ?? "";
+    const groups = nav.split("<h2").slice(1);
+    expect(groups.length).toBeGreaterThan(1);
+    const flyingGroup = groups[0];
+    const flyingLinks = [...flyingGroup.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+    // The first group is what the subtitle counts.
+    const count = Number(body.match(/(\d+) airlines fly Starlink or are installing it/)?.[1]);
+    expect(flyingLinks.length).toBe(count);
+    for (const g of groups) {
+      for (const [, slug] of g.matchAll(/href="\/airlines\/([^"/]+)"/g)) {
+        const listed = leadingStage(rows.get(slug) ?? "");
+        if (!listed) continue;
+        const flying = ["Installing", "Mostly done", "Complete", "Partner-operated"].includes(
+          listed
+        );
+        expect(g === flyingGroup, `${slug} (${listed}) in the right group`).toBe(flying);
+      }
+    }
   });
 
   test("the hub home files no Mostly done airline under Installing", async () => {

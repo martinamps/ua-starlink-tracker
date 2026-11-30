@@ -338,7 +338,7 @@ describe("one United total on every surface after the scrape's write", () => {
 
     expect(home).toContain("4 of 7 United aircraft");
     expect(badge).toContain("4 of 7 aircraft");
-    expect(fleet).toContain("4 of 7 aircraft");
+    expect(fleet).toContain("4 of 7 United aircraft");
     expect(mcp).toContain("4 of 7 aircraft");
     expect(ua?.installed).toBe(4);
     expect(ua?.total).toBe(7);
