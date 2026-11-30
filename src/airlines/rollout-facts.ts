@@ -2055,6 +2055,194 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       },
     ],
   },
+  {
+    slug: "cathay-pacific",
+    name: "Cathay Pacific",
+    shortName: "Cathay Pacific",
+    iata: "CX",
+    status: "not_starlink",
+    negative: "unannounced",
+    statusLabel: "No Starlink deal announced",
+    insteadOf:
+      "Wi-Fi across its entire passenger fleet since August 2025; its A350s use a different supplier from its 777s, A330s and A321neos, and Cathay names neither",
+    summary:
+      "Cathay Pacific says it reached 100 per cent connectivity across its entire passenger fleet in August 2025, its A350s on a different supplier from its 777s, A330s and A321neos. Wi-Fi is complimentary in First and Business, for Diamond and Gold members, and for members in Premium Economy.",
+    facts: [
+      {
+        // The story names no supplier for either system, and no Starlink.
+        fact: "Cathay Pacific says it achieved its goal of 100 per cent connectivity across its entire passenger fleet in August 2025. Its Airbus A350s use a different connectivity supplier from its Boeing 777s, Airbus A330s and A321neos, so coverage varies across the world; with no geostationary satellites over the polar regions, flights from North America's east coast lose service for one to three hours.",
+        asOf: "2026-07-28",
+        source: {
+          label: "Cathay Pacific (Cathay Stories)",
+          url: "https://www.cathaypacific.com/cx/en_HK/inspiration/cathay-stories/how-inflight-wifi-works.html",
+          by: "airline",
+        },
+      },
+      {
+        fact: "Complimentary Wi-Fi is available to Cathay Diamond and Gold members, passengers in First and Business class, and Cathay members travelling in Premium Economy; all other passengers can buy internet packages.",
+        asOf: "2026-07-28",
+        source: {
+          label: "Cathay Pacific (Cathay Stories)",
+          url: "https://www.cathaypacific.com/cx/en_HK/inspiration/cathay-stories/how-inflight-wifi-works.html",
+          by: "airline",
+        },
+      },
+    ],
+  },
+  {
+    slug: "qantas",
+    name: "Qantas",
+    shortName: "Qantas",
+    iata: "QF",
+    status: "not_starlink",
+    negative: "unannounced",
+    statusLabel: "No Starlink deal announced",
+    insteadOf:
+      "Wi-Fi free in all cabins on its connected aircraft; Jetstar names Viasat as the provider used on Qantas flights",
+    summary:
+      "At its August 2026 results Qantas had Wi-Fi on all its 787-9s and 22 A330s, with an A380 program underway. Jetstar's April 2026 release names Viasat as the provider on Qantas flights, and Qantas Wi-Fi is free in all cabins on connected aircraft.",
+    facts: [
+      {
+        fact: "In its FY26 results presentation of 27 August 2026, the Qantas Group reported Wi-Fi activated across all of Qantas International's 787-9 fleet and 22 A330 aircraft, with an A380 program underway, and an A320 family Wi-Fi program underway at Qantas Domestic.",
+        asOf: "2026-08-27",
+        source: {
+          label: "Qantas Group FY26 investor presentation",
+          url: "https://investor.qantas.com/FormBuilder/_Resource/_module/doLLG5ufYkCyEPjF1tpgyw/file/2026FY/QAN_FY26_Investor_Presentation.pdf",
+          by: "airline",
+        },
+      },
+      {
+        // Jetstar is the Qantas Group's own airline (the group's FY26 results
+        // report it), and its release is the one group page we could read that
+        // names the Qantas supplier.
+        fact: "Jetstar said on 7 April 2026 that Viasat, its partner for Wi-Fi on its refreshed 787s, is the same provider used on Qantas flights.",
+        asOf: "2026-04-07",
+        source: {
+          label: "Jetstar newsroom",
+          url: "https://newsroom.jetstar.com/jetstars-787-dreamliner-has-had-a-glow-up-and-is-ready-to-takeoff-further/",
+          by: "airline",
+        },
+      },
+      {
+        fact: "Qantas says its Wi-Fi is free across all cabins on Wi-Fi-connected aircraft. Those include the A321XLR, A220-300, A330-200, 787 and selected 737-800, A330-300 and A330-300Y aircraft; the A380, E190, Dash 8, F100, A319, A320 and the other 737-800, A330-300 and A330-300Y aircraft are not connected.",
+        accessed: "2026-11-30",
+        source: {
+          label: "Qantas Wi-Fi page",
+          url: "https://www.qantas.com/en-au/onboard/entertainment/wifi",
+          by: "airline",
+        },
+      },
+    ],
+  },
+  {
+    slug: "jetstar",
+    name: "Jetstar",
+    shortName: "Jetstar",
+    iata: "JQ",
+    status: "not_starlink",
+    negative: "chose",
+    statusLabel: "Chose Viasat",
+    insteadOf: "Viasat satellite Wi-Fi on its refreshed 787 Dreamliners",
+    summary:
+      "Jetstar chose Viasat for Wi-Fi on its 11 refreshed 787 Dreamliners, refitted through to late-2027: complimentary in Business Class, paid in Economy. Jetstar Wi-Fi can be bought only on refurbished 787s.",
+    facts: [
+      {
+        fact: "Jetstar's first revamped Boeing 787 Dreamliner flew from Melbourne to Phuket on 7 April 2026, and all 11 of its 787 Dreamliners will get the same refit, continuing through to late-2027. Jetstar has partnered with Viasat, the same provider used on Qantas flights, to deliver satellite-enabled Wi-Fi across the refreshed fleet: Business Class passengers get complimentary Streaming-Plus, and Economy customers can buy Wi-Fi on board.",
+        asOf: "2026-04-07",
+        source: {
+          label: "Jetstar newsroom",
+          url: "https://newsroom.jetstar.com/jetstars-787-dreamliner-has-had-a-glow-up-and-is-ready-to-takeoff-further/",
+          by: "airline",
+        },
+      },
+      {
+        fact: "In its FY26 results presentation of 27 August 2026, the Qantas Group reported 2 of Jetstar's 11 787s reconfigured with new seats, crew rest and Wi-Fi.",
+        asOf: "2026-08-27",
+        source: {
+          label: "Qantas Group FY26 investor presentation",
+          url: "https://investor.qantas.com/FormBuilder/_Resource/_module/doLLG5ufYkCyEPjF1tpgyw/file/2026FY/QAN_FY26_Investor_Presentation.pdf",
+          by: "airline",
+        },
+      },
+      {
+        fact: "Jetstar says Jetstar Wi-Fi can only be purchased on board refurbished 787s.",
+        accessed: "2026-11-30",
+        source: {
+          label: "Jetstar Wi-Fi page",
+          url: "https://www.jetstar.com/au/en/flights/jetstar-wi-fi",
+          by: "airline",
+        },
+      },
+    ],
+  },
+  {
+    slug: "china-airlines",
+    name: "China Airlines",
+    shortName: "China Airlines",
+    iata: "CI",
+    status: "not_starlink",
+    negative: "unannounced",
+    statusLabel: "No Starlink deal announced",
+    insteadOf:
+      "Free Wi-Fi on its 777, A350 and A321neo aircraft, from Panasonic on the 777 and A350, and Viasat on the A321neo and the A350s on its Amsterdam and Singapore routes",
+    summary:
+      "China Airlines offers free Wi-Fi on its 777, A350 and A321neo aircraft, though not on certain A350 and A321neo flights: unlimited browsing in Premium Business and Premium Economy, free messaging in Economy. It names Panasonic and Viasat as its providers.",
+    facts: [
+      {
+        fact: "China Airlines said it would begin giving travelers in all cabin classes free Internet access or messaging service on all routes flown by its 777, A350 and A321neo aircraft from August 1, 2025, the first Taiwanese carrier to do so. Premium Business and Premium Economy travelers get unlimited web browsing, Economy travelers free messaging, and Dynasty Flyer Paragon, Emerald and Gold members unlimited browsing in any cabin.",
+        asOf: "2025-07-09",
+        source: {
+          label: "China Airlines press release",
+          url: "https://www.china-airlines.com/nl/en/about-china-airlines/media/news/20250709.html",
+          by: "airline",
+        },
+      },
+      {
+        // The release above only promised the service; this page shows it
+        // running, and is where China Airlines names its providers.
+        fact: "China Airlines says Wi-Fi Onboard is available on its B777, A350 and A321neo aircraft across long-haul and regional routes, though not on certain A350 and A321neo flights: Premium Business and Premium Economy get unlimited browsing, and Economy free messaging. It names the service provider by aircraft type: Panasonic for the A350 and B777, and Viasat for the A321neo and for A350 flights on the Amsterdam (CI73/CI74) and Singapore (CI753/754) routes.",
+        accessed: "2026-11-30",
+        source: {
+          label: "China Airlines Wi-Fi page",
+          url: "https://www.china-airlines.com/us/en/prepare-for-the-fly/In-flight/wifi",
+          by: "airline",
+        },
+      },
+    ],
+  },
+  {
+    slug: "malaysia-airlines",
+    name: "Malaysia Airlines",
+    shortName: "Malaysia Airlines",
+    iata: "MH",
+    status: "not_starlink",
+    negative: "unannounced",
+    statusLabel: "No Starlink deal announced",
+    insteadOf:
+      "MHconnect Wi-Fi, free for messaging and social media apps, on all A350-900s, A330-900s and Boeing 737-8s and selected A330s",
+    summary:
+      "Malaysia Airlines gives unlimited complimentary MHconnect Wi-Fi for messaging and social media apps on all its A350-900s, A330-900s and Boeing 737-8s and selected A330s. Free Wi-Fi for every cabin began on 1 November 2023.",
+    facts: [
+      {
+        fact: "Malaysia Airlines said it would provide unlimited complimentary Wi-Fi to all passengers on selected widebody aircraft from 1 November 2023, regardless of cabin class or loyalty tier, starting with 20 aircraft (six A350-900s, nine A330-300s and five A330-200s) and then selected narrowbody aircraft in phases.",
+        asOf: "2023-10-31",
+        source: {
+          label: "Malaysia Airlines news release",
+          url: "https://www.malaysiaairlines.com/au/en/mh-media-centre/news-releases/2023/free-wi-fi-across.html",
+          by: "airline",
+        },
+      },
+      {
+        fact: "Malaysia Airlines says MHconnect is available on all A350-900, A330-900 and Boeing 737-8 aircraft and selected A330-300 and A330-200 aircraft, with unlimited complimentary Wi-Fi for messaging and social media apps from Business Suite to Economy Class, and paid MHconnect packages on board.",
+        accessed: "2026-11-30",
+        source: {
+          label: "Malaysia Airlines Wi-Fi page",
+          url: "https://www.malaysiaairlines.com/us/en/experience/in-flight-offerings/wi-fi.html",
+          by: "airline",
+        },
+      },
+    ],
+  },
 ];
 
 const bySlug = new Map<string, AirlineFactsEntry>();

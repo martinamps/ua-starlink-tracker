@@ -577,6 +577,36 @@ describe("hub /airlines/{slug} facts pages (content-level roster)", () => {
     expect(body).toContain("Not Yet");
   });
 
+  // Large airlines travellers ask about, each answered from its own dated
+  // words. Only Jetstar announced another system; the rest are silence.
+  test("the asked-about airlines serve wherever hub airline pages do, worded from their own pages", async () => {
+    const asked = {
+      "cathay-pacific": "unannounced",
+      qantas: "unannounced",
+      jetstar: "chose",
+      "china-airlines": "unannounced",
+      "malaysia-airlines": "unannounced",
+    } as const;
+    const index = await (await get("/airlines", hub.canonicalHost)).text();
+    const xml = await (await get("/sitemap.xml", hub.canonicalHost)).text();
+    const llms = await (await app.dispatch(req("/llms.txt", hub.canonicalHost))).text();
+    for (const [slug, negative] of Object.entries(asked)) {
+      const entry = factsBySlug(slug);
+      if (!entry) throw new Error(`no entry ${slug}`);
+      expect(entry.status, slug).toBe("not_starlink");
+      expect(entry.negative, slug).toBe(negative);
+      for (const fact of entry.facts) expect(fact.source.by, slug).toBe("airline");
+      const res = await get(`/airlines/${slug}`, hub.canonicalHost);
+      expect(res.status, slug).toBe(200);
+      expect(await res.text(), slug).toContain(html(factsHeadline(entry)));
+      expect(index, slug).toContain(`/airlines/${slug}"`);
+      expect(xml, slug).toContain(`<loc>https://${hub.canonicalHost}/airlines/${slug}</loc>`);
+      expect(llms, slug).toContain(`https://${hub.canonicalHost}/airlines/${slug}`);
+      const iata = await get(`/airlines/${entry.iata.toLowerCase()}`, hub.canonicalHost);
+      expect(iata.status, slug).toBe(301);
+    }
+  });
+
   test("aliases 301 to their canonical entry", async () => {
     for (const entry of AIRLINE_FACTS) {
       for (const alias of entry.aliases ?? []) {
