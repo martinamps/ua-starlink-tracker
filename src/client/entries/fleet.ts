@@ -6,7 +6,7 @@ import {
   BOARD_OPEN,
   airAloft,
   airFrame,
-  airPlaneSvg,
+  airPlanesSvg,
   airRouteSvg,
   airRowHtml,
   expandAir,
@@ -85,7 +85,7 @@ function drawInTheAir(root: HTMLElement, data: AirData, legs: AirLeg[]): boolean
   const routes = root.querySelector(".js-air-routes");
   if (routes) routes.innerHTML = drawn.map(airRouteSvg).join("");
   const planes = root.querySelector(".js-air-planes");
-  if (planes) planes.innerHTML = drawn.map((l) => airPlaneSvg(l, at)).join("");
+  if (planes) planes.innerHTML = airPlanesSvg(drawn, at);
 
   const top = root.querySelector(".js-air-top");
   if (top) {

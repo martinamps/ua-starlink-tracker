@@ -7,7 +7,9 @@ import {
   type AirLeg,
   airAloft,
   airFrame,
-  airPlaneSvg,
+  airGap,
+  airMarks,
+  airPlanesSvg,
   airRowHtml,
   airShare,
   expandAir,
@@ -91,13 +93,13 @@ describe("air position", () => {
     if (!c) return;
     const curve = [c.x0, c.y0, c.cx, c.cy, c.x2, c.y2].map(Math.round) as AirLeg["curve"];
     const at = (t: number) =>
-      airPlaneSvg(row(0, 100, curve), t).match(
+      airPlanesSvg([row(0, 100, curve)], t).match(
         /translate\(([\d.-]+) ([\d.-]+)\) rotate\((-?\d+)\)/
       );
     expect(Number(at(0)?.[1])).toBeCloseTo(Math.round(c.x0), 0);
     expect(Number(at(100)?.[2])).toBeCloseTo(Math.round(c.y2), 0);
     expect(Math.abs(Number(at(50)?.[3]))).toBeLessThan(45);
-    expect(airPlaneSvg(row(0, 100), 50)).toBe("");
+    expect(airPlanesSvg([row(0, 100)], 50)).not.toContain("translate");
   });
 
   test("an airport beyond the frame gives no curve", () => {
@@ -127,6 +129,169 @@ describe("air position", () => {
     expect(airRowHtml(row(0, 100), { SFO: "America/Los_Angeles" }, 50)).toContain(
       'href="/check-flight/UA1"'
     );
+  });
+});
+
+const curveOf = (from: string, to: string): AirLeg["curve"] => {
+  const c = airportPairCurve(from, to);
+  if (!c) throw new Error(`no curve ${from}-${to}`);
+  return [c.x0, c.y0, c.cx, c.cy, c.x2, c.y2].map(Math.round) as AirLeg["curve"];
+};
+const flying = (flight: string, from: string, to: string, dep: number, arr: number): AirLeg => ({
+  ...row(dep, arr, curveOf(from, to)),
+  flight,
+  tail: `N${flight}`,
+  origin: from,
+  destination: to,
+});
+/** Drawn marks per glyph set, and the planes each one says it holds. */
+const drawnSets = (svg: string) =>
+  [...svg.matchAll(/<g class="([^"]+)">(.*?)<\/g>(?=<g class=|$)/g)].map(([, cls, body]) => ({
+    cls,
+    marks: [...body.matchAll(/<g transform="translate/g)].length,
+    planes:
+      [...body.matchAll(/<text[^>]*>(\d+)<\/text>/g)].reduce((n, m) => n + Number(m[1]), 0) +
+      [...body.matchAll(/<use href=/g)].length,
+  }));
+
+describe("the map's marks", () => {
+  // The 29 Nov phone read: one plane landing at DEN, one just left it, drawn
+  // 6 px apart with 14-15 px glyphs, so the map showed one plane under a "2".
+  const hub = [
+    flying("UA5755", "GJT", "DEN", 0, 1000), // landing
+    flying("UA5875", "DEN", "MOT", 980, 10_000), // just left
+  ];
+
+  test("two planes at one hub are one mark that says 2, at each glyph size", () => {
+    for (const size of ["lg", "sm"] as const) {
+      const marks = airMarks(hub, 990, airGap(size));
+      expect(marks.length).toBe(1);
+      expect(marks[0].legs.map((l) => l.flight)).toEqual(["UA5755", "UA5875"]);
+    }
+    const sets = drawnSets(airPlanesSvg(hub, 990));
+    expect(sets.map((s) => s.cls)).toEqual(["sm:hidden", "hidden sm:inline"]);
+    for (const s of sets) expect(s).toMatchObject({ marks: 1, planes: 2 });
+    expect(airPlanesSvg(hub, 990)).toContain(">2</text>");
+  });
+
+  test("planes far apart stay single marks, nose and link kept", () => {
+    const apart = [flying("UA1", "SFO", "EWR", 0, 1000), flying("UA2", "IAH", "ORD", 0, 1000)];
+    expect(airMarks(apart, 500, airGap("lg")).length).toBe(2);
+    const svg = airPlanesSvg(apart, 500);
+    expect(svg).not.toContain("<text");
+    expect(svg).toContain('href="/check-flight/UA1"');
+    expect(svg).toMatch(/rotate\(-?\d+\)/);
+  });
+
+  test("at a busy hour the marks hold every plane, and no two sit closer than a glyph", () => {
+    const hubs = ["DEN", "ORD", "IAH", "SFO", "EWR", "IAD", "LAX", "ATL", "SEA", "BOS"];
+    const legs: AirLeg[] = [];
+    let seed = 7;
+    const rnd = () => {
+      seed = (seed * 48271) % 2147483647;
+      return seed / 2147483647;
+    };
+    for (let i = 0; i < 300; i++) {
+      const a = hubs[Math.floor(rnd() * hubs.length)];
+      const b = hubs.filter((h) => h !== a)[Math.floor(rnd() * (hubs.length - 1))];
+      const dep = -Math.floor(rnd() * 3600);
+      legs.push(flying(`UA${1000 + i}`, a, b, dep, dep + 3600 + Math.floor(rnd() * 7200)));
+    }
+    for (const size of ["lg", "sm"] as const) {
+      const gap = airGap(size);
+      const marks = airMarks(legs, 0, gap);
+      expect(marks.reduce((n, m) => n + m.legs.length, 0)).toBe(legs.length);
+      expect(new Set(marks.flatMap((m) => m.legs)).size).toBe(legs.length);
+      for (let i = 0; i < marks.length; i++) {
+        for (let j = i + 1; j < marks.length; j++) {
+          const d = Math.hypot(marks[i].x - marks[j].x, marks[i].y - marks[j].y);
+          expect(d).toBeGreaterThanOrEqual(gap);
+        }
+      }
+    }
+    for (const s of drawnSets(airPlanesSvg(legs, 0))) expect(s.planes).toBe(legs.length);
+  });
+
+  test("a phone's glyph is about 15 px at a 316 px map, and that is the gap", () => {
+    const px = (units: number) => (units * 316) / 1000;
+    expect(px(airGap("lg"))).toBeGreaterThanOrEqual(12);
+    expect(px(airGap("lg"))).toBeLessThanOrEqual(18);
+  });
+});
+
+describe("the in-the-air words", () => {
+  const site = Object.values(SITES).find((s) => s.scope === "UA");
+  if (!site) throw new Error("no UA site");
+
+  test("the board names each type as the site does elsewhere", () => {
+    const db = makeSyntheticDb();
+    for (const t of ["N613UX", "N791SK", "N800ZZ"]) equipped(db, t);
+    const pulse = computePulse(db, "UA", NOW);
+    const base = { airline: "UA", linkable: true, departure: NOW - H, arrival: NOW + H };
+    pulse.legs = [
+      {
+        ...base,
+        tail: "N613UX",
+        flightNumber: "UA1",
+        origin: "ORD",
+        destination: "DEN",
+        aircraftType: "E175SC",
+      },
+      {
+        ...base,
+        tail: "N791SK",
+        flightNumber: "UA2",
+        origin: "DEN",
+        destination: "MOT",
+        aircraftType: "CRJ-700",
+      },
+      {
+        ...base,
+        tail: "N800ZZ",
+        flightNumber: "UA3",
+        origin: "SFO",
+        destination: "LAX",
+        aircraftType: "Unknown",
+      },
+    ];
+    const data = airData(pulse, site, false);
+    expect(data.aircraftTypes).toEqual(["E175", "CRJ700"]);
+    const rows = expandAir(data).map((l) => airRowHtml(l, {}, NOW));
+    expect(rows[0]).toContain("N613UX</a> · E175<");
+    expect(rows[1]).toContain(" · CRJ700<");
+    expect(rows[2]).not.toContain(" · ");
+    db.close();
+  });
+
+  test("the route stays on one line", () => {
+    expect(airRowHtml(row(0, 100), {}, 50)).toContain(
+      '<span class="whitespace-nowrap text-secondary">SFO → EWR</span>'
+    );
+  });
+
+  test("the panel is a heading, read apart from its number", () => {
+    const db = seeded();
+    const html = ReactDOMServer.renderToStaticMarkup(
+      <InTheAir pulse={computePulse(db, "UA", NOW)} site={site} basemapHref={null} />
+    );
+    expect(html).toMatch(/<h2 class="[^"]*">In the air now<\/h2> <div/);
+    expect(html).toMatch(/<h3 class="[^"]*">Landing soonest first<\/h3>/);
+    db.close();
+  });
+
+  test("a line under an hour long says its minutes, in the caption too", () => {
+    const db = makeSyntheticDb();
+    equipped(db, "N100SY");
+    leg(db, "N100SY", "UA10", "ORD", "DEN", NOW - H, NOW + 45 * 60);
+    const pulse = computePulse(db, "UA", NOW);
+    expect(pulse.through - NOW).toBe(30 * 60);
+    const html = ReactDOMServer.renderToStaticMarkup(
+      <InTheAir pulse={pulse} site={site} basemapHref={null} />
+    );
+    expect(html).not.toContain("next hour");
+    expect(html).toContain("From now through the next 30 minutes: peak 1");
+    expect(html).toContain("<span>in 30 min</span>");
+    db.close();
   });
 });
 
@@ -279,7 +444,6 @@ describe("the in-the-air block", () => {
         flight: l.flightNumber,
         departure: l.departure,
         arrival: l.arrival,
-        aircraftType: l.aircraftType,
       });
     }
     // Landing soonest first; the Hawaii leg has no curve on the map.
