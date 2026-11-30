@@ -358,6 +358,18 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
+        // Placed after the report's sentence above on purpose: the Alaska
+        // type pages answer "is it free" with the first fact saying "is free
+        // for", and this one words it the release's way, "complimentary".
+        fact: "On Starlink-equipped Alaska Airlines and Hawaiian Airlines aircraft, inflight Wi-Fi is complimentary for Atmos Rewards members, thanks to T-Mobile, and joining Atmos Rewards is free. Starting in June 2026 on select flights and on all flights by mid-July, guests need to be Atmos Rewards members to get online; guests under 18 are connected after entering their reservation details.",
+        asOf: "2026-06-25",
+        source: {
+          label: "Alaska Airlines newsroom — Atmos Rewards free Wi-Fi",
+          url: "https://news.alaskaair.com/guest-experience/atmos-rewards-members-unlock-free-inflight-wi-fi-on-alaska-hawaiian-airlines-thanks-to-t-mobile/",
+          by: "airline",
+        },
+      },
+      {
         // "Now live" is all the source says about the start; the old wording's
         // December 2025 date was read off the article's own dateline, and its
         // past-tense narration of 2026 outran a source published in 2025.
@@ -450,6 +462,15 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           label: "AirlineGeeks",
           url: "https://airlinegeeks.com/2026/06/25/alaska-hawaiian-expand-starlink-wifi-to-around-150-aircraft/",
           by: "report",
+        },
+      },
+      {
+        fact: "On Starlink-equipped Hawaiian Airlines aircraft, as on Alaska Airlines', inflight Wi-Fi is complimentary for Atmos Rewards members, thanks to T-Mobile, and joining Atmos Rewards is free. Starting in June 2026 on select flights and on all flights by mid-July, guests need to be Atmos Rewards members to get online; guests under 18 are connected after entering their reservation details. Hawaiian aircraft flying to and from North America and on international routes have Starlink; Hawaiian's neighbor island flights have no Wi-Fi.",
+        asOf: "2026-06-25",
+        source: {
+          label: "Alaska Airlines newsroom — Atmos Rewards free Wi-Fi",
+          url: "https://news.alaskaair.com/guest-experience/atmos-rewards-members-unlock-free-inflight-wi-fi-on-alaska-hawaiian-airlines-thanks-to-t-mobile/",
+          by: "airline",
         },
       },
       {
