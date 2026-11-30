@@ -92,6 +92,7 @@ import { excludeMassWriteDays } from "../utils/install-rate";
 import type { JobStampStore } from "../utils/job-runner";
 import { debug, info, error as logError, warn } from "../utils/logger";
 import { isAirportCode } from "../utils/outside-text";
+import { requestMemo } from "../utils/ttl-cache";
 import { ensureAdsbFlightDrawsTable } from "./adsb-flight-draws";
 import {
   ASSIGNMENT_LOG_DDL,
@@ -1909,6 +1910,12 @@ export function getHubStats(
   codes: readonly string[],
   now = unixNow()
 ): HubAirlineStat[] {
+  return requestMemo(db, `hubStats:${codes.join(",")}:${now}`, () =>
+    readHubStats(db, codes, now)
+  ).map((s) => ({ ...s }));
+}
+
+function readHubStats(db: Database, codes: readonly string[], now: number): HubAirlineStat[] {
   const ph = placeholders(codes);
   const fleet = [...countRoster(programmeRoster(db, codes), (t) => t.airline)]
     .map(([airline, c]) => ({ airline, total: c.total }))
