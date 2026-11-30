@@ -61,11 +61,13 @@ const OWN_CHECKS: Readonly<Record<string, OwnCheck>> = {
 };
 
 /** An entry answers under its own code, and a group entry under each of its
- * brands' codes too, unless that code is another entry's. */
+ * brands' codes too, unless that code is another entry's. An entry with
+ * `flightFacts: false` answers under none. */
+const answerable = AIRLINE_FACTS.filter((e) => !e.trackedCode && e.flightFacts !== false);
 const byIata = new Map<string, { entry: AirlineFactsEntry; brand?: GroupBrand }>(
-  AIRLINE_FACTS.filter((e) => !e.trackedCode).map((entry) => [entry.iata, { entry }])
+  answerable.map((entry) => [entry.iata, { entry }])
 );
-for (const entry of AIRLINE_FACTS.filter((e) => !e.trackedCode)) {
+for (const entry of answerable) {
   for (const [code, brand] of Object.entries(entry.brandCodes ?? {})) {
     if (!byIata.has(code)) byIata.set(code, { entry, brand });
   }

@@ -131,6 +131,9 @@ export type Stage =
   | "Installing"
   | "Mostly done"
   | "Complete"
+  /** Starlink only on flights a partner flies under the airline's own
+   * numbers, on the partner's aircraft: the airline installs nothing. */
+  | "Partner-operated"
   | "Not Starlink"
   | "No deal announced";
 
@@ -142,6 +145,7 @@ const STAGE_TONE: Record<Stage, Tone> = {
   Installing: "info",
   "Mostly done": "info",
   Complete: "success",
+  "Partner-operated": "info",
   "Not Starlink": "danger",
   // We found no deal, which is not the airline saying no: a bare "No" is
   // claimed only where it announced another system (factsHeadline).
@@ -206,8 +210,9 @@ function leadingStage(label: string): Stage | undefined {
  * the list and the page never name two stages for one airline.
  */
 export function factsStage(
-  entry: Pick<AirlineFactsEntry, "status" | "statusLabel" | "negative">
+  entry: Pick<AirlineFactsEntry, "status" | "statusLabel" | "negative" | "partnerOperated">
 ): StageInfo {
+  if (entry.partnerOperated) return { stage: "Partner-operated", label: "Partner-operated" };
   const base: Stage = {
     announced: "Announced",
     trial: "Trial",
@@ -229,7 +234,7 @@ export function factsStage(
  * list row shows and keeps its own detail after.
  */
 export function factsPageStage(
-  entry: Pick<AirlineFactsEntry, "status" | "statusLabel" | "negative">
+  entry: Pick<AirlineFactsEntry, "status" | "statusLabel" | "negative" | "partnerOperated">
 ): StageInfo {
   const info = factsStage(entry);
   // Its labels ("No Starlink commitment") only say the stage again, so the

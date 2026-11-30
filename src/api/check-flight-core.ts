@@ -2080,6 +2080,11 @@ const UNSCOPED_WORDS: Record<UnscopedReason, string> = {
   ambiguous_leg: "that matches more than one leg",
 };
 
+/** The sentence an answer adds when the leg asked for names no one leg. */
+export function unscopedLegNote(normalized: string, reason: UnscopedReason | undefined): string {
+  return `Couldn't scope to one leg (${UNSCOPED_WORDS[reason ?? "invalid_airport"]}); this answer covers every leg of ${normalized}.`;
+}
+
 const pairLabel = (origin: string | null | undefined, destination: string | null | undefined) =>
   destination ? `${origin ?? "?"} → ${destination}` : `from ${origin ?? "?"}`;
 
@@ -2161,9 +2166,7 @@ const capitalized = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export function legNote(verdict: AnsweredVerdict & { leg?: LegResolution }): string {
   const l = verdict.leg;
   if (!l) return "";
-  if (l.match === "unscoped") {
-    return `Couldn't scope to one leg (${UNSCOPED_WORDS[l.reason ?? "invalid_airport"]}); this answer covers every leg of ${verdict.normalized}.`;
-  }
+  if (l.match === "unscoped") return unscopedLegNote(verdict.normalized, l.reason);
   if (verdict.kind === "prediction" || verdict.kind === "no_model") {
     const fn = verdict.normalized;
     const overall = l.multiRoute

@@ -58,6 +58,13 @@ import {
   factsForCode,
 } from "../airlines/rollout-facts";
 import { retiredCodeNote, untrackedAirlineInfo } from "../airlines/untracked-airline";
+import {
+  qatarOperatedAnswer,
+  qatarOperatedTelemetry,
+  qatarOperatedText,
+  qatarOperatedVaNumber,
+} from "./qatar-operated";
+
 import { allConfirmed, shownJoint } from "../components/itinerary-odds";
 import {
   approxShare as approxShareLabel,
@@ -907,6 +914,23 @@ async function toolCheckFlight(
     return toolError("Error: flight_number and date are required.", "missing_argument");
   }
   if (!isRealIsoDate(date)) return invalidDateError();
+
+  // VA1-VA29: Qatar Airways flies them for Virgin Australia (qatar-operated.ts).
+  const qatarOperated = hostReader.scope === "ALL" ? qatarOperatedVaNumber(flightNumber) : null;
+  if (qatarOperated) {
+    const answer = qatarOperatedAnswer(
+      qatarOperated,
+      date,
+      getReader("QR").getFleetRoster(),
+      parseLegQuery(
+        typeof args.origin === "string" ? args.origin : null,
+        typeof args.destination === "string" ? args.destination : null
+      )
+    );
+    const t = qatarOperatedTelemetry(answer);
+    recordFlightLookup("mcp", t.outcome, t.confidence, "QR");
+    return textResult(qatarOperatedText(answer));
+  }
 
   // "lookup": the hub's MCP flight tools answer hubFlightLookup carriers
   // (QR), matching /api/check-any-flight.

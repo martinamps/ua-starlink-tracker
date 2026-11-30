@@ -113,6 +113,13 @@ import {
 } from "../airlines/rollout-facts";
 import { rolloutTargets } from "../airlines/targets";
 import {
+  qatarOperatedAnswer,
+  qatarOperatedBody,
+  qatarOperatedTelemetry,
+  qatarOperatedVaNumber,
+} from "../api/qatar-operated";
+
+import {
   retiredCodeNote,
   retiredCodeNoteFor,
   untrackedAirlineInfo,
@@ -1501,6 +1508,23 @@ const apiCheckAnyFlight: Handler = async ({ req, url, reader, getReader, tenant 
   const date = url.searchParams.get("date");
   if (!flightNumber || !date) {
     return jsonError(400, "Missing required parameters: flight_number and date");
+  }
+
+  // VA1-VA29 are flown by Qatar Airways for Virgin Australia: Qatar's rule for
+  // the type Virgin Australia names answers them (qatar-operated.ts). Every
+  // other VA number falls through to the refusal it always had.
+  const qatarOperated = qatarOperatedVaNumber(flightNumber);
+  if (qatarOperated) {
+    if (!isRealIsoDate(date)) return jsonError(400, "Invalid date format. Use YYYY-MM-DD");
+    const answer = qatarOperatedAnswer(
+      qatarOperated,
+      date,
+      getReader("QR").getFleetRoster(),
+      parseLegQuery(url.searchParams.get("origin"), url.searchParams.get("destination"))
+    );
+    const t = qatarOperatedTelemetry(answer);
+    recordFlightLookup("api_check", t.outcome, t.confidence, "QR", flightDateWindow(date)?.daysOut);
+    return json(qatarOperatedBody(answer));
   }
 
   // 200-with-error-body on unknown carriers (vs /api/check-flight's 404):
