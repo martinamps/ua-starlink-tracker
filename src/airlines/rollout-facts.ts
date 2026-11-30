@@ -1493,6 +1493,54 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     ],
   },
   {
+    // Vietjet's own newsroom page is a script app; its text is the airline's
+    // CMS post for the same slug, read on November 30, 2026. The release
+    // names no date for the first installation, so neither does this entry.
+    slug: "vietjet",
+    name: "Vietjet",
+    shortName: "Vietjet",
+    iata: "VJ",
+    status: "announced",
+    statusLabel: "Agreement signed",
+    summary:
+      "Vietjet signed an agreement with Starlink on September 23, 2026 for free Wi-Fi on Vietjet flights, installed first on 120 aircraft (100 Airbus A321s and Boeing 737s, 20 Airbus A330s) and on all future deliveries. It named no start date.",
+    aliases: ["vietjet-air"],
+    facts: [
+      {
+        fact: "Vietjet signed a strategic partnership agreement with Starlink on September 23, 2026 to provide passengers with free, high-speed Wi-Fi on Vietjet flights. In the initial phase Starlink will be installed on 120 Vietjet aircraft, including 100 Airbus A321/Boeing 737 aircraft and 20 Airbus A330 aircraft, and Vietjet plans to equip all future aircraft deliveries. The release gives no date for the first installation.",
+        asOf: "2026-09-23",
+        source: {
+          label: "Vietjet news",
+          url: "https://www.vietjetair.com/en/pages/news-1697697232035/vietjet-signs-agreement-with-starlink-to-bring-high-speed-internet-to-flights-across-its-global-network-1790214783295",
+          by: "airline",
+        },
+      },
+    ],
+  },
+  {
+    // The release says the rollout "is expected in 2027" and gives no finish
+    // date, so the entry gives none either.
+    slug: "air-tahiti-nui",
+    name: "Air Tahiti Nui",
+    shortName: "Air Tahiti Nui",
+    iata: "TN",
+    status: "announced",
+    statusLabel: "Expected in 2027",
+    summary:
+      "Air Tahiti Nui said on November 3, 2026 that it signed an agreement with SpaceX to equip its entire Boeing 787-9 fleet with Starlink, free in all travel classes, with the rollout expected in 2027.",
+    facts: [
+      {
+        fact: "Air Tahiti Nui and SpaceX have signed an agreement to equip the airline's entire Boeing 787-9 fleet with Starlink Wi-Fi, which Air Tahiti Nui says will be free in all travel classes. The rollout of Starlink on its aircraft is expected in 2027.",
+        asOf: "2026-11-03",
+        source: {
+          label: "Air Tahiti Nui news",
+          url: "https://www.airtahitinui.com/en/news/corporate/starlink-free-ultra-high-speed-wi-fi-coming-soon-air-tahiti-nui",
+          by: "airline",
+        },
+      },
+    ],
+  },
+  {
     slug: "easyjet",
     name: "easyJet",
     shortName: "easyJet",
