@@ -245,7 +245,7 @@ export function currentFacts(facts: readonly RolloutFact[]): RolloutFact[] {
  * included; null where the page doesn't serve or has no dated fact to show. */
 export function hubTimelineHref(site: SiteConfig, entry: AirlineFactsEntry): string | null {
   if (site.scope !== "ALL" || !site.features.timelinePage) return null;
-  return entry.facts.some((f) => f.asOf) ? `/timeline#${entry.slug}` : null;
+  return entry.facts.some((f) => f.asOf) ? `/timeline?airline=${entry.slug}` : null;
 }
 
 export function FactsList({
