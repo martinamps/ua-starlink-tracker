@@ -8,7 +8,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { content as asContent } from "../src/airlines/content/as";
 import { SITES } from "../src/airlines/registry";
 import { AIRLINE_FACTS, latestFactDate } from "../src/airlines/rollout-facts";
-import { longDate } from "../src/components/ui/format";
+import { longSourceDate } from "../src/components/ui/format";
 import { createApp } from "../src/server/app";
 import { bodyOf, openSnapshot } from "./helpers";
 
@@ -56,7 +56,7 @@ describe("homepages open with their dated answer", () => {
       expect(first.slice(0, -1)).not.toMatch(/\.\s/);
       // The hub's count comes from the dated facts, so the newest of them
       // dates it; the airline sites' counts carry the data's own stamp.
-      const date = host === HUB ? longDate(newestFact) : footerDate(text);
+      const date = host === HUB ? longSourceDate(newestFact) : footerDate(text);
       expect(first).toContain(`As of ${date},`);
     });
 

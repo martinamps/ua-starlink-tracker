@@ -22,7 +22,7 @@ import {
 } from "../../components/layout";
 import type { Link } from "../../components/layout";
 import { TrackerLinks } from "../../components/tracker-links";
-import { fmt, longDate } from "../../components/ui/format";
+import { fmt, longSourceDate } from "../../components/ui/format";
 import {
   byPublishedCount,
   countingMethodSentences,
@@ -31,7 +31,12 @@ import {
   typeSumFigure,
 } from "../published-count";
 import { AIRLINES, SITES, airlineHomeUrl, publicAirlines } from "../registry";
-import { AIRLINE_FACTS, type AirlineFactsEntry, latestFactDate } from "../rollout-facts";
+import {
+  AIRLINE_FACTS,
+  type AirlineFactsEntry,
+  latestFactDate,
+  rolloutTally,
+} from "../rollout-facts";
 import type { AirlineContent, HeroProps, HubHomeLinks } from "./index";
 
 // The hub answers cross-airline questions; United-specific intent belongs to
@@ -68,9 +73,7 @@ const operatedBy = (code: string) => {
 
 const NEWEST_FACT = AIRLINE_FACTS.map(latestFactDate).sort().at(-1) ?? "";
 
-const FLYING_COUNT = AIRLINE_FACTS.filter(
-  (e) => e.status === "installing" || e.status === "complete"
-).length;
+const FLYING_COUNT = rolloutTally(AIRLINE_FACTS).flying;
 
 function LinkChips({ links }: { links: Link[] }) {
   return (
@@ -257,7 +260,7 @@ export const content: AirlineContent = {
   // data's stamp.
   opening: () =>
     NEWEST_FACT
-      ? `As of ${longDate(NEWEST_FACT)}, the date of our newest airline source, ${FLYING_COUNT} of the ${AIRLINE_FACTS.length} airlines we follow fly Starlink Wi-Fi or are installing it.`
+      ? `As of ${longSourceDate(NEWEST_FACT)}, the date of our newest airline source, ${FLYING_COUNT} of the ${AIRLINE_FACTS.length} airlines we follow fly Starlink Wi-Fi or are installing it.`
       : null,
 
   intro: () => (
