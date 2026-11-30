@@ -117,6 +117,7 @@ import { isAirportCode } from "../utils/outside-text";
 import { denominatorIsPublishable } from "../utils/share-cards";
 import { memoPromise } from "../utils/ttl-cache";
 import {
+  ICAO_CODES_HELD,
   NOT_HELD_TEXT,
   airlineListText,
   airlineStatusText,
@@ -648,7 +649,7 @@ function buildTools(scope: Scope) {
             type: "string",
             description:
               scope === "ALL"
-                ? "Optional. Airline name ('Finnair'), IATA code ('AY') or its airlinestarlinktracker.com/airlines page slug ('finnair'); an ICAO code ('UAL') only for the airlines whose aircraft we track. Omit for the list of airlines by stage."
+                ? `Optional. Airline name ('Finnair'), IATA code ('AY') or its airlinestarlinktracker.com/airlines page slug ('finnair'); of ICAO codes, only ${ICAO_CODES_HELD}. Omit for the list of airlines by stage.`
                 : `Optional, and not needed: this server answers for ${carrier}, under its name, IATA code or ICAO code.`,
             examples: scope === "ALL" ? ["Finnair", "AY"] : [scope],
           },
