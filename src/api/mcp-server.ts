@@ -55,6 +55,7 @@ import {
   type AirlineOwnTypeSum,
   airlineOwnCount,
   airlineOwnTypeSum,
+  factsForCode,
 } from "../airlines/rollout-facts";
 import { retiredCodeNote, untrackedAirlineInfo } from "../airlines/untracked-airline";
 import {
@@ -115,6 +116,13 @@ import { debug, error as logError } from "../utils/logger";
 import { isAirportCode } from "../utils/outside-text";
 import { denominatorIsPublishable } from "../utils/share-cards";
 import { memoPromise } from "../utils/ttl-cache";
+import {
+  NOT_HELD_TEXT,
+  airlineListText,
+  airlineStatusText,
+  hubCountsFleet,
+  resolveAirline,
+} from "./airline-status";
 import {
   type FlightVerdict,
   type LegResolution,
@@ -623,6 +631,31 @@ function buildTools(scope: Scope) {
         examples: [{ origin: "ORD" }, { origin: "SFO", destination: "EWR" }],
       },
     },
+    {
+      name: "get_airline_starlink_status",
+      description:
+        scope === "ALL"
+          ? 'Use when the user asks about an airline as a whole, not one flight: "does Finnair have Starlink?", "who is it free for?", "which airlines have Starlink?". ' +
+            "With airline: that airline's rollout stage, every statement we hold for it, each with its date (the source's own, or the day an undated page was read), its source and link, who Starlink is free for where a held statement says, and its page. " +
+            "Without: every airline we hold statements for, grouped by stage, each with the date of its newest source. " +
+            "Each statement restates only what its cited source says (the airline's own page or release, or a named publisher's report); a statement a later one replaced is marked, with what replaced it. " +
+            "No count or odds of ours, and no check of a flight — use check_flight for a flight and get_fleet_stats for our own aircraft counts."
+          : `Use when the user asks about ${carrier} as a whole, not one flight: "does ${carrier} have Starlink?", "what has it announced?", "who is it free for?". Returns the rollout stage of ${carrier}, every statement we hold for it, each with its date (the source's own, or the day an undated page was read), its source and link, and who Starlink is free for where a held statement says. Each statement restates only what its cited source says (the airline's own page or release, or a named publisher's report); a statement a later one replaced is marked, with what replaced it. This server answers for ${carrier} only. No check of a flight — use check_flight for that, and get_fleet_stats for our own aircraft counts.`,
+      inputSchema: {
+        type: "object",
+        properties: {
+          airline: {
+            type: "string",
+            description:
+              scope === "ALL"
+                ? "Optional. Airline name ('Finnair'), IATA code ('AY') or its airlinestarlinktracker.com/airlines page slug ('finnair'); an ICAO code ('UAL') only for the airlines whose aircraft we track. Omit for the list of airlines by stage."
+                : `Optional, and not needed: this server answers for ${carrier}, under its name, IATA code or ICAO code.`,
+            examples: scope === "ALL" ? ["Finnair", "AY"] : [scope],
+          },
+        },
+        examples: scope === "ALL" ? [{ airline: "Finnair" }, {}] : [{}],
+      },
+    },
   ];
   return tools.map(withToolAnnotations);
 }
@@ -635,6 +668,7 @@ const TOOL_TITLES: Record<string, string> = {
   plan_starlink_itinerary: "Plan a Starlink itinerary",
   predict_route_starlink: "Starlink odds by route",
   search_starlink_flights: "Search scheduled Starlink flights",
+  get_airline_starlink_status: "Airline Starlink status",
 };
 
 // Only these two can reach FR24 (lookupFlightRoutes / the tail lookup); the
@@ -2878,6 +2912,52 @@ function toolSearchStarlinkFlights(
 // JSON-RPC dispatch
 // ============================================================================
 
+/**
+ * The airline as a whole, from the dated statements held (rollout-facts) and
+ * nothing else. The hub answers for every airline it holds and lists them; a
+ * single-airline server answers for its own, and names no other airline.
+ * An ask that names nothing held is answered, never refused: registry
+ * crawlers and odd input must not read as a broken tool, and nothing of the
+ * ask's own text comes back.
+ */
+function toolGetAirlineStarlinkStatus(
+  reader: ScopedReader,
+  getReader: GetReader,
+  args: Record<string, unknown>
+): ToolResult {
+  const raw = args.airline;
+  const asked = typeof raw === "string" ? raw.trim() : raw;
+  const none = asked === undefined || asked === null || asked === "";
+  const match = typeof asked === "string" && asked ? resolveAirline(asked) : null;
+
+  if (reader.scope === "ALL") {
+    const stat = (code: string) => getReader(code as Scope).getPerAirlineStats()[0];
+    if (none) return textResult(airlineListText(stat));
+    if (!match) return textResult(NOT_HELD_TEXT);
+    return textResult(airlineStatusText(match, { stat, fleetStatsCountsIt: hubCountsFleet }));
+  }
+
+  const cfg = scopeCfg(reader.scope);
+  if (!cfg) return scopeConfigError(reader.scope);
+  const own = factsForCode(cfg.code);
+  const elsewhere = `Other airlines' Starlink status, each with dated sources, is at https://${SITES.airline.canonicalHost}/airlines, and this tool answers for them on https://${SITES.airline.canonicalHost}/mcp.`;
+  if (!none && match?.entry !== own) {
+    const text = `This server covers ${cfg.name} only. ${elsewhere}`;
+    // Another airline we hold is demand for the hub's answer, counted like a
+    // flight number this server doesn't cover. Anything else is just answered.
+    return match ? toolError(text, "not_tracked") : textResult(text);
+  }
+  if (!own) {
+    return textResult(`We hold no dated statement from ${cfg.name}. That is not a "no".`);
+  }
+  return textResult(
+    airlineStatusText(
+      { entry: own },
+      { stat: () => reader.getPerAirlineStats()[0], fleetStatsCountsIt: () => true }
+    )
+  );
+}
+
 function rpcError(id: string | number | null, code: number, message: string): JsonRpcError {
   return { jsonrpc: "2.0", id, error: { code, message } };
 }
@@ -2972,6 +3052,7 @@ Tool selection:
 • Specific flight number → check_flight (≤2 days out) or predict_flight_starlink (further out, pass date)
 ${scope === "ALL" ? HUB_LOOKUP_INSTRUCTION : ""}• Route without flight number → predict_route_starlink
 • search_starlink_flights = next ~2 days, published assignments only
+• An airline as a whole (does it have Starlink, what it announced, who it is free for) → get_airline_starlink_status
 ${
   embedsAlternatives
     ? `
@@ -3076,6 +3157,9 @@ async function handleToolsCall(
       case "search_starlink_flights":
         result = toolSearchStarlinkFlights(reader, args);
         result = endWithLivePage(result, routeToolLivePage(toolName, reader, args, result));
+        break;
+      case "get_airline_starlink_status":
+        result = toolGetAirlineStarlinkStatus(reader, getReader, args);
         break;
       default: {
         recordMcpToolCall(toolName, scope, "unknown_tool", startMs, clientClass);

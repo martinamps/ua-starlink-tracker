@@ -90,7 +90,7 @@ function LinkChips({ links }: { links: Link[] }) {
 /** The home grid's groups, in page order. The first holds exactly the
  * airlines FLYING_COUNT counts, so the list and the subtitle agree; each
  * airline sits under the stage its own page and /airlines row show. */
-const GRID_GROUPS: { heading: string; stages: Stage[] }[] = [
+export const GRID_GROUPS: { heading: string; stages: Stage[] }[] = [
   {
     heading: "Flying or installing Starlink",
     stages: ["Complete", "Mostly done", "Installing", "Partner-operated"],

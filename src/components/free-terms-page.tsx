@@ -17,7 +17,7 @@ export const FREE_TERMS_TITLE = "Is Starlink Wi-Fi free? Each airline's terms";
 
 /** For a source that calls the service free and says nothing of an account:
  * the silence, said as silence. */
-const NEED_UNSTATED =
+export const NEED_UNSTATED =
   "The airline doesn't say, in the statement cited here, whether you need an account.";
 
 const OUTBOUND = "underline decoration-dotted underline-offset-2 hover:text-accent";
