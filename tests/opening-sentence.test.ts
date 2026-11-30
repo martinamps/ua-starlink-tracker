@@ -7,6 +7,7 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { content as asContent } from "../src/airlines/content/as";
 import { SITES } from "../src/airlines/registry";
+import { AIRLINE_FACTS, formatFactDate, latestFactDate } from "../src/airlines/rollout-facts";
 import { createApp } from "../src/server/app";
 import { bodyOf, openSnapshot } from "./helpers";
 
@@ -14,8 +15,10 @@ const UNITED = SITES.united.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
 const ALASKA = SITES.alaska.canonicalHost;
 
-// "As of November 30, 2026, " — the long date the page's footer stamp uses.
+// "As of November 30, 2026, " (the footer stamp) or "As of Nov 30, 2026, " (a fact's).
 const DATED = /^As of [A-Z][a-z]+ \d{1,2}, \d{4}, /;
+
+const newestFact = AIRLINE_FACTS.map(latestFactDate).sort().at(-1) ?? "";
 
 let app: ReturnType<typeof createApp>;
 beforeAll(() => {
@@ -50,7 +53,10 @@ describe("homepages open with their dated answer", () => {
       expect(first.endsWith(".")).toBe(true);
       // One sentence: no full stop before the last but the date's own commas.
       expect(first.slice(0, -1)).not.toMatch(/\.\s/);
-      expect(first).toContain(`As of ${footerDate(text)},`);
+      // The hub's count comes from the dated facts, so the newest of them
+      // dates it; the airline sites' counts carry the data's own stamp.
+      const date = host === HUB ? formatFactDate(newestFact) : footerDate(text);
+      expect(first).toContain(`As of ${date},`);
     });
 
     test(`${host}/llms.txt points to the homepage with the same sentence`, async () => {
@@ -78,12 +84,16 @@ describe("homepages open with their dated answer", () => {
   test("the hub's sentence counts the airlines out of the ones the page lists", async () => {
     const { text } = await bodyOf(app, "/", HUB);
     expect(opening(text)).toMatch(
-      /^As of .+, \d+ of the \d+ airlines we follow fly Starlink Wi-Fi or are installing it\.$/
+      /^As of .+, the date of our newest airline source, \d+ of the \d+ airlines we follow fly Starlink Wi-Fi or are installing it\.$/
     );
   });
 
-  test("Alaska's sentence marks the by-type part and keeps Alaska's own figure beside ours", () => {
+  test("Alaska's sentence names every part a type rule settles and keeps Alaska's own figure beside ours", () => {
     const stats = {
+      fleetStats: {
+        express: { starlink: 93, total: 93, unverified: 0, percentage: 100 },
+        mainline: { starlink: 12, total: 255, unverified: 0, percentage: 4.7 },
+      },
       starlinkCount: 147,
       totalCount: 390,
       asOf: "November 30, 2026",
@@ -103,7 +113,9 @@ describe("homepages open with their dated answer", () => {
     const line = asContent.opening?.(stats, SITES.alaska) ?? "";
     expect(line).toMatch(DATED);
     expect(line).toContain("we count 147 of the 390 Alaska planes and Hawaiian Airbus jets");
-    expect(line).toContain("42 of them Hawaiian A321neo & A330 counted by aircraft type");
+    expect(line).toContain(
+      ", including 93 Alaska regional E175s and 42 Hawaiian A321neo & A330 counted by aircraft type, not checked plane by plane;"
+    );
     expect(line).toMatch(
       /; Alaska's own count is 151 of 378, as of [A-Z][a-z]{2} \d{1,2}, \d{4}\.$/
     );

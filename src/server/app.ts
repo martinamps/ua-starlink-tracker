@@ -2424,9 +2424,9 @@ function llmsOpeningSection(ctx: RequestContext): string {
     ...airlinePages,
   ].filter(Boolean);
   if (lines.length === 0) return "";
-  return `## The answer, as each page opens
+  return `## The answer, page by page
 
-Each page below opens with this answer, dated. Quote it whole, with its date, and link the page.
+The homepage and fleet lines are the sentence each of those pages opens with, dated. Each airline page shows this summary near the top, under its heading and, where we hold the airline's terms, a line on who gets the Wi-Fi free; the page dates each source. Quote the line whole, with its date, and link the page.
 
 ${lines.join("\n")}
 
