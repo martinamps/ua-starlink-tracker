@@ -1031,16 +1031,16 @@
         "status_label": "Chose Amazon Leo",
         "flying": false,
         "lead": "Delta has no Starlink programme: it chose another system",
-        "dated": "As of Mar 31, 2026",
-        "fact": "Delta signed with Amazon Leo (Amazon's low-Earth-orbit constellation, formerly Project Kuiper) rather than Starlink, with an initial installation on 500 aircraft beginning in 2028.",
-        "as_of": "2026-03-31",
+        "dated": "As of Oct 21, 2026",
+        "fact": "Delta plans to begin bringing Amazon Leo connectivity to aircraft starting in 2028, subject to technical, certification and deployment milestones. More than 1,300 Delta aircraft, over 95% of the fleet, already have free Wi-Fi for SkyMiles members.",
+        "as_of": "2026-10-21",
         "source": {
-          "label": "Delta News Hub",
-          "url": "https://news.delta.com/delta-amazon-leo-sign-agreement-deliver-next-era-connected-travel-and-digital-experiences"
+          "label": "Delta media kit",
+          "url": "https://news.delta.com/mediakit/delta-sync-wi-fi-and-seatback-deltas-connected-onboard-experience"
         },
         "caveat": "This is the airline's own choice of system, not a check of this flight.",
         "page": "https://airlinestarlinktracker.com/airlines/delta",
-        "summary": "Delta has no Starlink programme: it chose another system. As of Mar 31, 2026: Delta signed with Amazon Leo (Amazon's low-Earth-orbit constellation, formerly Project Kuiper) rather than Starlink, with an initial installation on 500 aircraft beginning in 2028. (Source: Delta News Hub, https://news.delta.com/delta-amazon-leo-sign-agreement-deliver-next-era-connected-travel-and-digital-experiences.) This is the airline's own choice of system, not a check of this flight. More: https://airlinestarlinktracker.com/airlines/delta"
+        "summary": "Delta has no Starlink programme: it chose another system. As of Oct 21, 2026: Delta plans to begin bringing Amazon Leo connectivity to aircraft starting in 2028, subject to technical, certification and deployment milestones. More than 1,300 Delta aircraft, over 95% of the fleet, already have free Wi-Fi for SkyMiles members. (Source: Delta media kit, https://news.delta.com/mediakit/delta-sync-wi-fi-and-seatback-deltas-connected-onboard-experience.) This is the airline's own choice of system, not a check of this flight. More: https://airlinestarlinktracker.com/airlines/delta"
       }
     }
   },
@@ -2721,7 +2721,7 @@
         "content": [
           {
             "type": "text",
-            "text": "Airline not tracked. Tracked carriers: UA (United Airlines), HA (Hawaiian Airlines), AS (Alaska Airlines), QR (Qatar Airways), EI (Aer Lingus), VS (Virgin Atlantic), SK (SAS). Prefix the flight number with the carrier code, e.g. UA123.\n\nDelta has no Starlink programme: it chose another system. As of Mar 31, 2026: Delta signed with Amazon Leo (Amazon's low-Earth-orbit constellation, formerly Project Kuiper) rather than Starlink, with an initial installation on 500 aircraft beginning in 2028. (Source: Delta News Hub, https://news.delta.com/delta-amazon-leo-sign-agreement-deliver-next-era-connected-travel-and-digital-experiences.) This is the airline's own choice of system, not a check of this flight. More: https://airlinestarlinktracker.com/airlines/delta"
+            "text": "Airline not tracked. Tracked carriers: UA (United Airlines), HA (Hawaiian Airlines), AS (Alaska Airlines), QR (Qatar Airways), EI (Aer Lingus), VS (Virgin Atlantic), SK (SAS). Prefix the flight number with the carrier code, e.g. UA123.\n\nDelta has no Starlink programme: it chose another system. As of Oct 21, 2026: Delta plans to begin bringing Amazon Leo connectivity to aircraft starting in 2028, subject to technical, certification and deployment milestones. More than 1,300 Delta aircraft, over 95% of the fleet, already have free Wi-Fi for SkyMiles members. (Source: Delta media kit, https://news.delta.com/mediakit/delta-sync-wi-fi-and-seatback-deltas-connected-onboard-experience.) This is the airline's own choice of system, not a check of this flight. More: https://airlinestarlinktracker.com/airlines/delta"
           }
         ],
         "isError": true

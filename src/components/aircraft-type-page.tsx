@@ -522,7 +522,7 @@ function FactsSection({
             {capitalize(factText(f))}{" "}
             <a href={f.source.url} className={LINK} rel="noopener noreferrer" target="_blank">
               {f.source.label}
-            </a>
+            </a>{" "}
           </li>
         ))}
       </ul>{" "}

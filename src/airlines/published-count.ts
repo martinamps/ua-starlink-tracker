@@ -288,6 +288,17 @@ export function byPublishedCount<T extends { published: PublishedCount }>(rows: 
   return [...rows].sort((a, b) => n(b.published) - n(a.published));
 }
 
+/** The one order the hub lists its tracked airlines in, the home page's rollout
+ * list and /airlines' table alike: most aircraft fitted first, by the count
+ * each publishes. Two lists once kept two orders. */
+export function trackedAirlineOrder<T extends { cfg: AirlineConfig; stat: { starlink: number } }>(
+  rows: T[]
+): (T & { published: PublishedCount })[] {
+  return byPublishedCount(
+    rows.map((r) => ({ ...r, published: publishedCount(r.cfg, r.stat.starlink) }))
+  );
+}
+
 /** "as of Aug 21, 2026": the date never leaves an airline's own figure. */
 export function ownCountAsOf(own: Pick<AirlineOwnCount, "asOf">): string {
   return `as of ${formatFactDate(own.asOf)}`;

@@ -5,6 +5,7 @@
  */
 
 import { beforeAll, describe, expect, test } from "bun:test";
+import { freeLineLimit, freeTermsFor } from "../src/airlines/free-terms";
 import {
   AIRLINES,
   type AirlineConfig,
@@ -22,7 +23,8 @@ import {
   factsForCode,
   formatFactDate,
 } from "../src/airlines/rollout-facts";
-import { factsHeadline } from "../src/components/airlines-page";
+import { factsHeadline, trackedHeadline } from "../src/components/airlines-page";
+import { factsPageStage } from "../src/components/atoms";
 import { dateRuns } from "../src/components/ui/format";
 import { createReaderFactory } from "../src/database/reader";
 import { createApp, hubAirlinePageIndexable, hubUrlFamilies } from "../src/server/app";
@@ -135,46 +137,74 @@ describe("hub /airlines index", () => {
         const cells = row.match(/<td[\s\S]*?<\/td>/g) ?? [];
         // The same pill twice: under the name below sm, in its own column from sm up.
         const underName = cells[0].match(
-          /<span class="[^"]*sm:hidden[^"]*">(<span[^>]*><\/span>)<\/span>/
+          /<span class="[^"]*sm:hidden[^"]*">(<span[\s\S]*?<\/span>)<\/span>/
         );
         expect(underName).not.toBeNull();
         expect(cells[1]).toContain("hidden sm:table-cell");
-        const inColumn = cells[1].match(/<span class="([^"]*)" style="([^"]*)">([^<]+)<\/span>/);
+        const inColumn = cells[1].match(/<span class="[^"]*" style="[^"]*">[^<]+<\/span>/);
         expect(inColumn).not.toBeNull();
-        const [, cls, style, words] = inColumn ?? [];
-        // Same colours and shape; the words come from the attribute.
-        expect(underName?.[1]).toBe(
-          `<span class="${cls} before:content-[attr(data-label)]" style="${style}" data-label="${words}"></span>`
-        );
+        expect(underName?.[1]).toBe(inColumn?.[0]);
       }
     }
   });
 
-  // Finding 2f of the second look: with the stage printed once per layout, a
-  // reader without the stylesheet read "Installing Installing".
-  test("a row's markup says its stage once, and the stylesheet draws the phone copy", async () => {
+  // Fault 12 of the 30 Nov phone read: the home page and /airlines listed the
+  // tracked airlines in two orders.
+  test("the hub home and /airlines list the tracked airlines in one order", async () => {
+    const names = hubContentAirlines().map((c) => c.name);
+    // Each row's first airline name: a row's note may name a partner airline.
+    const order = (rows: string[]) =>
+      rows
+        .map(
+          (row) =>
+            names
+              .map((n) => ({ n, at: row.indexOf(n) }))
+              .filter((x) => x.at >= 0)
+              .sort((a, b) => a.at - b.at)[0]?.n
+        )
+        .filter(Boolean);
+    const home = await (await get("/", hub.canonicalHost)).text();
+    const list = home.slice(home.indexOf("Where each tracked rollout stands"));
+    const homeOrder = order(list.slice(0, list.indexOf("</ul>")).split("<li").slice(1));
+    const index = await (await get("/airlines", hub.canonicalHost)).text();
+    const table = index.slice(index.indexOf("<tbody"), index.indexOf("</tbody>"));
+    expect(homeOrder).toHaveLength(names.length);
+    expect(order(table.split("<tr").slice(1))).toEqual(homeOrder);
+
+    // The home's airline chip groups keep that order too, within each group.
+    const nav = home.slice(home.indexOf('aria-label="Airlines"'));
+    const groups = nav.slice(0, nav.indexOf("</nav>")).split("<h2").slice(1);
+    const chipped = groups.flatMap((g) => {
+      const inGroup = order(g.split("<a").slice(1));
+      expect(inGroup).toEqual(homeOrder.filter((n) => inGroup.includes(n)));
+      return inGroup;
+    });
+    expect(chipped.sort()).toEqual([...homeOrder].sort());
+  });
+
+  // Fault 13 of the 30 Nov phone read: drawn by the stylesheet (content:), the
+  // phone copy's words were invisible to find-in-page. Both copies are real
+  // text, and display:none keeps one of them out of each width's reading.
+  test("a row's stage is real text in both layouts, each hidden at the other's widths", async () => {
     const body = await (await get("/airlines", hub.canonicalHost)).text();
+    expect(body).not.toContain("data-label=");
     const tables = body.match(/<table[\s\S]*?<\/table>/g) ?? [];
     expect(tables.length).toBeGreaterThanOrEqual(2);
-    const textOf = (html: string) =>
-      html
-        .replace(/<[^>]+>/g, " ")
-        .replace(/\s+/g, " ")
-        .trim();
     let rowsRead = 0;
     for (const table of tables) {
       for (const row of table.match(/<tr>[\s\S]*?<\/tr>/g)?.slice(1) ?? []) {
-        const stage = row.match(/data-label="([^"]+)"/)?.[1] ?? "";
-        expect(stage.length).toBeGreaterThan(0);
-        // The name and status cells: a summary further along may use the word too.
-        const cells = (row.match(/<td[\s\S]*?<\/td>/g) ?? []).slice(0, 2).join(" ");
-        expect(textOf(cells).split(stage)).toHaveLength(2);
+        const [name, status] = row.match(/<td[\s\S]*?<\/td>/g) ?? [];
+        const phone = name.match(
+          /<span class="mt-1\.5 block sm:hidden"><span[^>]*>([^<]+)<\/span>/
+        )?.[1];
+        const wide = status.match(/<span[^>]*>([^<]+)<\/span>/)?.[1];
+        expect(phone).toBeDefined();
+        expect(phone).toBe(wide);
+        expect(status).toContain("hidden sm:table-cell");
         rowsRead++;
       }
     }
     expect(rowsRead).toBeGreaterThan(2);
-    const css = await Bun.file(`${import.meta.dir}/../static/tailwind.css`).text();
-    expect(css).toMatch(/content:\s*attr\(data-label\)/);
   });
 
   test("a figure's source line never breaks inside its date, and keeps its words", async () => {
@@ -206,6 +236,21 @@ describe("hub /airlines index", () => {
     expect(body).toContain("Not Starlink");
     for (const entry of contentOnlyFacts().filter((e) => e.status === "not_starlink")) {
       expect(body, `negatives section missing ${entry.name}`).toContain(html(entry.name));
+    }
+  });
+
+  test("each roster row's summary sits in the name cell, which phones show", async () => {
+    const body = await (await get("/airlines", hub.canonicalHost)).text();
+    const firstCells = body
+      .split("<tr")
+      .slice(1)
+      .map((row) => row.split("</td>")[0]);
+    for (const entry of contentOnlyFacts()) {
+      const cell = firstCells.find((c) => c.includes(`href="/airlines/${entry.slug}"`));
+      expect(cell, `${entry.slug} row`).toBeDefined();
+      expect(cell, `${entry.slug} summary under its name`).toContain(
+        html(entry.summary).replace(/'/g, "&#x27;").replace(/"/g, "&quot;")
+      );
     }
   });
 
@@ -321,6 +366,130 @@ describe("hub /airlines/{slug} detail pages (tracked airlines)", () => {
   });
 });
 
+describe("hub airline pages answer first", () => {
+  const h1Of = (body: string) =>
+    body.match(/<h1[^>]*>([\s\S]*?)<\/h1>/)?.[1].replace(/<!-- -->/g, "") ?? "";
+  const titleOf = (body: string) => body.match(/<title>([^<]*)<\/title>/)?.[1] ?? "";
+
+  test("a tracked page's H1 answers yes where its facts say Starlink is flying; its title is unchanged", async () => {
+    for (const cfg of trackedRoster()) {
+      if (cfg.communitySource) continue;
+      const entry = factsForCode(cfg.code);
+      const body = await (await get(`/airlines/${airlineSlug(cfg)}`, hub.canonicalHost)).text();
+      const flying = entry?.status === "installing" || entry?.status === "complete";
+      if (flying) {
+        expect(h1Of(body), cfg.code).toStartWith(
+          html(`Does ${entry?.titleName ?? entry?.shortName} Have Starlink? Yes — `)
+        );
+      } else {
+        expect(h1Of(body), cfg.code).not.toContain("Yes");
+      }
+      expect(titleOf(body), cfg.code).toBeOneOf([
+        `Does ${cfg.shortName} Have Starlink? By Aircraft Type`,
+        `${cfg.name} Starlink Rollout`,
+      ]);
+    }
+  });
+
+  test("the headline's answer is the stage the lists show", () => {
+    const stat = (starlink: number, total: number) => ({ starlink, total }) as never;
+    const cfg = AIRLINES.UA as AirlineConfig;
+    const entry = factsForCode("UA");
+    expect(trackedHeadline(cfg, stat(10, 100), entry)).toEndWith("Yes — Rollout Under Way");
+    expect(trackedHeadline(cfg, stat(70, 100), entry)).toEndWith("Yes — Mostly Done");
+    expect(trackedHeadline(cfg, stat(100, 100), entry)).toEndWith("Yes — Rollout Complete");
+    expect(trackedHeadline(cfg, stat(10, 100), null)).toBeNull();
+    expect(
+      trackedHeadline(cfg, stat(10, 100), entry && { ...entry, status: "announced" })
+    ).toBeNull();
+  });
+
+  test("a tracked page says who the Wi-Fi is free for near the top, where its summary doesn't", async () => {
+    for (const cfg of trackedRoster()) {
+      const entry = factsForCode(cfg.code);
+      if (cfg.communitySource || !entry) continue;
+      const body = await (await get(`/airlines/${airlineSlug(cfg)}`, hub.canonicalHost)).text();
+      const held = body
+        .slice(body.indexOf("<h1"), body.indexOf("</header>"))
+        .replace(/<!-- -->/g, "");
+      // A hyphenated word is held on one line (at 360px Qatar's broke after "Gate-").
+      for (const word of freeLineLimit(entry.slug)?.match(/\S+-\S+/g) ?? []) {
+        expect(held, cfg.code).toContain(`<span class="whitespace-nowrap">${word}</span>`);
+      }
+      const header = held.replace(/<span class="whitespace-nowrap">([^<]*)<\/span>/g, "$1");
+      const terms = freeTermsFor(entry.slug);
+      const saysFree = /\bfree\b|complimentary|no cost/i.test(entry.summary);
+      expect(header, cfg.code).not.toMatch(/<p[^>]*>\s*<\/p>/);
+      if (terms && !saysFree) {
+        expect(header, cfg.code).toContain(prose(`Starlink Wi-Fi is free for ${terms.freeFor}.`));
+        const where = freeLineLimit(entry.slug);
+        if (where) expect(header, cfg.code).toContain(prose(`${where}.`));
+      } else {
+        expect(header, cfg.code).not.toContain("Starlink Wi-Fi is free for");
+      }
+    }
+  });
+
+  test("an airline's own figure in a summary is joined to our count: its words, source and date", async () => {
+    const joined = AIRLINE_FACTS.filter((e) => e.ownFigure);
+    expect(joined.length).toBeGreaterThan(0);
+    for (const entry of joined) {
+      const own = entry.ownFigure!;
+      expect(entry.summary.toLowerCase(), entry.slug).toContain(own.words.toLowerCase());
+      const fact = entry.facts.find((f) => f.source.url === own.source);
+      expect(fact, `${entry.slug}: ownFigure.source is not one of its facts`).toBeDefined();
+      expect(fact?.superseded, entry.slug).toBeUndefined();
+      const body = await (await get(`/airlines/${entry.slug}`, hub.canonicalHost)).text();
+      const note = body.match(/<p[^>]*data-own-figure=""[^>]*>([\s\S]*?)<\/p>/)?.[1];
+      if (!note) continue; // no count card without fleet data
+      const text = note.replace(/<[^>]+>/g, "").replace(/<!-- -->/g, "");
+      expect(text, entry.slug).toContain(prose(own.words));
+      expect(text, entry.slug).toContain(formatFactDate(factStamp(fact!).date));
+    }
+  });
+
+  test("every airline page's sections are headings, so a screen reader can jump between them", async () => {
+    const pages = [
+      ...trackedRoster()
+        .filter((c) => !c.communitySource)
+        .map((c) => airlineSlug(c)),
+      ...contentOnlyFacts().map((e) => e.slug),
+    ];
+    for (const slug of pages) {
+      const body = (await (await get(`/airlines/${slug}`, hub.canonicalHost)).text()).replace(
+        /<!-- -->/g,
+        ""
+      );
+      const h2s = [...body.matchAll(/<h2[^>]*>([^<]*)<\/h2>/g)].map((m) => m[1]);
+      expect(
+        h2s.some((h) => h.endsWith(": sources")),
+        `${slug} sources heading`
+      ).toBe(true);
+      const entry = factsBySlug(slug);
+      if (entry?.status !== "not_starlink")
+        expect(h2s, `${slug} status heading`).toContain("Rollout status");
+    }
+  });
+
+  test("a fact about another service is labelled with it", async () => {
+    const withTopic = AIRLINE_FACTS.flatMap((e) =>
+      e.facts.filter((f) => f.topic && !f.superseded).map((f) => ({ e, f }))
+    );
+    expect(withTopic.length).toBeGreaterThan(0);
+    for (const { e, f } of withTopic) {
+      const body = await (await get(`/airlines/${e.slug}`, hub.canonicalHost)).text();
+      expect(body, e.slug).toContain(`${f.topic}</span> · <!-- -->${prose(f.fact)}`);
+    }
+  });
+
+  test("a pill never says no twice", async () => {
+    for (const entry of contentOnlyFacts()) {
+      const label = factsPageStage(entry).label;
+      expect(label, entry.slug).not.toMatch(/^No .*· No /);
+    }
+  });
+});
+
 describe("hub /airlines/{slug} facts pages (content-level roster)", () => {
   test("every entry serves with an as-of stamp and a source link per fact", async () => {
     for (const entry of contentOnlyFacts()) {
@@ -365,7 +534,9 @@ describe("hub /airlines/{slug} facts pages (content-level roster)", () => {
   test("every facts page shows its status label beside the headline", async () => {
     for (const entry of contentOnlyFacts()) {
       const body = await (await get(`/airlines/${entry.slug}`, hub.canonicalHost)).text();
-      expect(body, `${entry.slug} missing statusLabel`).toContain(entry.statusLabel);
+      expect(body, `${entry.slug} missing its status`).toContain(
+        prose(factsPageStage(entry).label)
+      );
     }
   });
 
@@ -404,6 +575,75 @@ describe("hub /airlines/{slug} facts pages (content-level roster)", () => {
     expect(body).toContain("Airbus");
     expect(body).toContain("2027");
     expect(body).toContain("Not Yet");
+  });
+
+  // Large airlines travellers ask about, each answered from its own dated
+  // words. Only Jetstar announced another system; the rest are silence.
+  test("the asked-about airlines serve wherever hub airline pages do, worded from their own pages", async () => {
+    const asked = {
+      "cathay-pacific": "unannounced",
+      qantas: "unannounced",
+      jetstar: "chose",
+      "china-airlines": "unannounced",
+      "malaysia-airlines": "unannounced",
+    } as const;
+    const index = await (await get("/airlines", hub.canonicalHost)).text();
+    const xml = await (await get("/sitemap.xml", hub.canonicalHost)).text();
+    const llms = await (await app.dispatch(req("/llms.txt", hub.canonicalHost))).text();
+    for (const [slug, negative] of Object.entries(asked)) {
+      const entry = factsBySlug(slug);
+      if (!entry) throw new Error(`no entry ${slug}`);
+      expect(entry.status, slug).toBe("not_starlink");
+      expect(entry.negative, slug).toBe(negative);
+      for (const fact of entry.facts) expect(fact.source.by, slug).toBe("airline");
+      const res = await get(`/airlines/${slug}`, hub.canonicalHost);
+      expect(res.status, slug).toBe(200);
+      expect(await res.text(), slug).toContain(html(factsHeadline(entry)));
+      expect(index, slug).toContain(`/airlines/${slug}"`);
+      expect(xml, slug).toContain(`<loc>https://${hub.canonicalHost}/airlines/${slug}</loc>`);
+      expect(llms, slug).toContain(`https://${hub.canonicalHost}/airlines/${slug}`);
+      const iata = await get(`/airlines/${entry.iata.toLowerCase()}`, hub.canonicalHost);
+      expect(iata.status, slug).toBe(301);
+    }
+  });
+
+  // The second batch: what each airline's own page or release says today.
+  // Only LOT announced another system; the rest are silence.
+  test("the second batch of asked-about airlines serves, worded from their own pages", async () => {
+    const asked = {
+      finnair: "unannounced",
+      "tap-air-portugal": "unannounced",
+      "lot-polish-airlines": "chose",
+      "ethiopian-airlines": "unannounced",
+      "vietnam-airlines": "unannounced",
+    } as const;
+    const index = await (await get("/airlines", hub.canonicalHost)).text();
+    const xml = await (await get("/sitemap.xml", hub.canonicalHost)).text();
+    const llms = await (await app.dispatch(req("/llms.txt", hub.canonicalHost))).text();
+    for (const [slug, negative] of Object.entries(asked)) {
+      const entry = factsBySlug(slug);
+      if (!entry) throw new Error(`no entry ${slug}`);
+      expect(entry.status, slug).toBe("not_starlink");
+      expect(entry.negative, slug).toBe(negative);
+      for (const fact of entry.facts) expect(fact.source.by, slug).toBe("airline");
+      const res = await get(`/airlines/${slug}`, hub.canonicalHost);
+      expect(res.status, slug).toBe(200);
+      expect(await res.text(), slug).toContain(html(factsHeadline(entry)));
+      expect(index, slug).toContain(`/airlines/${slug}"`);
+      expect(xml, slug).toContain(`<loc>https://${hub.canonicalHost}/airlines/${slug}</loc>`);
+      expect(llms, slug).toContain(`https://${hub.canonicalHost}/airlines/${slug}`);
+      const iata = await get(`/airlines/${entry.iata.toLowerCase()}`, hub.canonicalHost);
+      expect(iata.status, slug).toBe(301);
+    }
+  });
+
+  // The page's meta description is the summary cut to whole sentences, so the
+  // 717s' no has to sit inside that cut to reach a search result.
+  test("Hawaiian's description keeps the 717 interisland no", async () => {
+    const body = await (await get("/airlines/hawaiian", hub.canonicalHost)).text();
+    const meta = body.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? "";
+    expect(meta).toContain("717 interisland jets");
+    expect(meta).not.toContain("…");
   });
 
   test("aliases 301 to their canonical entry", async () => {

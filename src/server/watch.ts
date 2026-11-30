@@ -31,7 +31,8 @@ import {
 } from "../database/assignment-log";
 import { unixNow } from "../database/sql/windows";
 import { COUNTERS, metrics, normalizeAirlineTag } from "../observability/metrics";
-import { flightDateWindow, isRealIsoDate } from "../utils/airport-tz";
+import { toIata } from "../utils/airport-code";
+import { flightDateWindow, isRealIsoDate, localDayEndSec } from "../utils/airport-tz";
 import {
   type WatchVerdict,
   buildFlownWatchIcs,
@@ -144,7 +145,8 @@ const NONE: WatchVerdict = { state: "none", message: null };
  * the updater doesn't track. Tracked tails are skipped because this only runs
  * when upcoming_flights holds no equipped row for the flight, and a tracked
  * tail missing there has moved off it. null (no usable rows) falls through to
- * the prediction, exactly like a date outside FR24's window.
+ * the prediction, exactly like a date outside FR24's window. Legs key on the
+ * IATA spelling, since one leg's rows can carry KSFO and SFO.
  */
 export function loggedTailLookup(
   history: readonly AssignmentLogRow[]
@@ -154,8 +156,9 @@ export function loggedTailLookup(
     for (const r of history) {
       if (r.departure_time === null || r.arrival_time === null) continue;
       if (reader.assignedTails.getStarlinkPlaneByTail(r.tail_number)) continue;
-      const cur = byLeg.get(r.departure_airport);
-      if (!cur || r.last_seen > cur.last_seen) byLeg.set(r.departure_airport, r);
+      const dep = toIata(r.departure_airport);
+      const cur = byLeg.get(dep);
+      if (!cur || r.last_seen > cur.last_seen) byLeg.set(dep, r);
     }
     if (byLeg.size === 0) return null;
     return [...byLeg.values()]
@@ -256,7 +259,8 @@ function calendarResponse(
 }
 
 /**
- * A date more than a day past. A calendar app keeps polling a subscription
+ * A date more than a day past, or the day after once the flight is over
+ * (allDeparted). A calendar app keeps polling a subscription
  * long after the flight, and a 404 there shows as a failing calendar, so a
  * real flight gets a final event built from our stored rows alone. The date
  * window and the known-number gate keep the answerable URL space bounded.
@@ -291,6 +295,40 @@ function flownFeed(
   return calendarResponse(ctx, body, fn, date, CACHE.day);
 }
 
+/**
+ * The UTC day after the date, the flight is over: every departure we logged
+ * for it has left, every logged arrival is in, and the date has ended at each
+ * airport the legs touch. The page turns final when the date ends at the
+ * flight's own airport; by the UTC date alone the feed stayed live for up to a
+ * day longer, giving odds and "not confirmed" next to a page that named the
+ * plane. The live path can't answer then anyway: the schedule rows have left
+ * upcoming_flights.
+ *
+ * Logged times are scheduled times and the log holds only legs of planes we
+ * looked at, so the times alone would call a delayed flight, or one with a
+ * later leg we hold no row for, final while the plane can still swap. A later
+ * leg of the same number on that date leaves from an airport an earlier leg
+ * reached, before the date ends there; waiting for every touched airport's
+ * local day to end covers it and most delays. A row without a time keeps the
+ * feed live.
+ */
+export function allDeparted(
+  history: readonly AssignmentLogRow[],
+  date: string,
+  now: number
+): boolean {
+  if (history.length === 0) return false;
+  const airports = new Set<string>();
+  for (const r of history) {
+    if (r.departure_time === null || r.departure_time > now) return false;
+    if (r.arrival_time !== null && r.arrival_time > now) return false;
+    airports.add(toIata(r.departure_airport));
+    if (r.arrival_airport) airports.add(toIata(r.arrival_airport));
+  }
+  for (const a of airports) if (now < localDayEndSec(a, date)) return false;
+  return true;
+}
+
 export async function watchFeed(ctx: RequestContext): Promise<Response> {
   const cfg = tenantConfig(ctx.tenant);
   if (!cfg || !watchFeedEnabled(ctx.site)) return watchNotFound();
@@ -308,6 +346,9 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
     buildAirlineFlightNumberVariants(cfg, parsed.fn),
     parsed.date
   );
+  if (window.daysOut === -1 && allDeparted(history, parsed.date, now)) {
+    return flownFeed(ctx, cfg, parsed.fn, parsed.date, window.daysOut, now);
+  }
   const verdict = await resolveFlightVerdict(cfg, ctx.reader, parsed.fn, parsed.date, {
     now,
     lookupTail: loggedTailLookup(history),

@@ -92,6 +92,7 @@ import { excludeMassWriteDays } from "../utils/install-rate";
 import type { JobStampStore } from "../utils/job-runner";
 import { debug, info, error as logError, warn } from "../utils/logger";
 import { isAirportCode } from "../utils/outside-text";
+import { requestMemo } from "../utils/ttl-cache";
 import { ensureAdsbFlightDrawsTable } from "./adsb-flight-draws";
 import {
   ASSIGNMENT_LOG_DDL,
@@ -1904,11 +1905,24 @@ export interface HubAirlineStat {
   installs30d: number;
 }
 
+/**
+ * Memoized per request on the airline codes, plus `now` only when a caller
+ * pins one. A defaulted clock stays out of the key: the first read fixes the
+ * visit's time, so a render that crosses a second boundary doesn't read again.
+ * The memo dies with the request, so the next visit still reads fresh.
+ */
 export function getHubStats(
   db: Database,
   codes: readonly string[],
-  now = unixNow()
+  now?: number
 ): HubAirlineStat[] {
+  const key = `hubStats:${codes.join(",")}${now === undefined ? "" : `:${now}`}`;
+  return requestMemo(db, key, () => readHubStats(db, codes, now ?? unixNow())).map((s) => ({
+    ...s,
+  }));
+}
+
+function readHubStats(db: Database, codes: readonly string[], now: number): HubAirlineStat[] {
   const ph = placeholders(codes);
   const fleet = [...countRoster(programmeRoster(db, codes), (t) => t.airline)]
     .map(([airline, c]) => ({ airline, total: c.total }))
@@ -3043,6 +3057,30 @@ export function getPopularFlights(db: Database, airline: AirlineCode, limit = 12
   const data = computePopularFlights(db, cfg, limit);
   perDb.set(key, { data, at: now });
   return data;
+}
+
+/** getPopularFlights' entry rebuilt if missing or expiring within `withinMs`
+ * (warmFleetPageData's rule). Says whether it did. */
+export function warmPopularFlights(
+  db: Database,
+  airline: AirlineCode,
+  withinMs: number,
+  limit = 12
+): boolean {
+  const cfg = AIRLINES[airline];
+  if (!cfg) return false;
+  const key = `${airline}:${limit}`;
+  const now = Date.now();
+  const hit = popularFlightsCache.get(db)?.get(key);
+  if (hit && now - hit.at < POPULAR_FLIGHTS_TTL_MS - withinMs) return false;
+  const data = computePopularFlights(db, cfg, limit);
+  let perDb = popularFlightsCache.get(db);
+  if (!perDb) {
+    perDb = new Map();
+    popularFlightsCache.set(db, perDb);
+  }
+  perDb.set(key, { data, at: now });
+  return true;
 }
 
 function computePopularFlights(db: Database, cfg: AirlineConfig, limit: number): PopularFlight[] {
@@ -6822,6 +6860,28 @@ export function getFleetPageData(
   return data;
 }
 
+/** Rebuild getFleetPageData's entry if it is missing or expires within
+ * `withinMs`, so a timer pays for the pass, not a request. Says whether it did. */
+export function warmFleetPageData(
+  db: Database,
+  airline: AirlineFilter | undefined,
+  opts: { withPartners?: boolean },
+  withinMs: number
+): boolean {
+  const now = Date.now();
+  const key = `${filterKey(airline)}${opts.withPartners ? "+partners" : ""}`;
+  const cached = fleetPageCache.get(db)?.get(key);
+  if (cached && now - cached.at < FLEET_PAGE_TTL_MS - withinMs) return false;
+  const data = computeFleetPageData(db, airline, opts.withPartners ?? false);
+  let perDb = fleetPageCache.get(db);
+  if (!perDb) {
+    perDb = new Map();
+    fleetPageCache.set(db, perDb);
+  }
+  perDb.set(key, { data, at: now });
+  return true;
+}
+
 /** Replace an airline's install-pipeline rows, per segment, so types dropped
  * from the sheet don't linger as stale rows. `wholeAirline` also drops
  * segments the new rows don't mention — for a single-page source that is
@@ -8046,13 +8106,21 @@ function oneLegAtATime(rows: PulseRow[]): PulseRow[] {
   return out.sort((x, y) => x.d - y.d || x.fn.localeCompare(y.fn));
 }
 
+/** How far ahead /fleet's in-air line runs at most. */
+export const PULSE_SPAN_SEC = 72 * 3600;
+/** The line's sample spacing. */
+export const PULSE_STEP_SEC = 1800;
+
 export function computePulse(
   db: Database,
   airline?: AirlineFilter,
   nowSec = unixNow()
 ): FleetPageData["pulse"] {
+  // Rows reach six hours back, so a schedule that ended this evening still
+  // reads as data ("none in the air"), not as no data. The line, its peak and
+  // its low start at now and run three days on: the caption's own words.
   const winStart = nowSec - 6 * 3600;
-  const winCap = nowSec + 66 * 3600;
+  const winCap = nowSec + PULSE_SPAN_SEC;
 
   // A flight airborne at winStart departed before it; no leg is longer than a day.
   const slots = departureSlots(airline, { from: winStart - DAY_SEC, to: winCap + 1 });
@@ -8090,6 +8158,7 @@ export function computePulse(
     return {
       now: 0,
       sparkline: [],
+      through: nowSec,
       peak: 0,
       trough: 0,
       totalHours: 0,
@@ -8110,14 +8179,14 @@ export function computePulse(
   events.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
 
   const winEnd = Math.min(lastArrival, winCap);
-  const step = 1800;
+  const step = PULSE_STEP_SEC;
   const sparkline: number[] = [];
   let airborne = 0;
   let ei = 0;
   let peak = 0;
   let trough = Number.POSITIVE_INFINITY;
 
-  for (let t = winStart; t <= winEnd; t += step) {
+  for (let t = nowSec; t <= Math.max(winEnd, nowSec); t += step) {
     while (ei < events.length && events[ei][0] <= t) {
       airborne += events[ei][1];
       ei++;
@@ -8130,6 +8199,7 @@ export function computePulse(
   return {
     now: airborneNow,
     sparkline,
+    through: nowSec + Math.max(0, sparkline.length - 1) * step,
     // The buckets sample every half hour; the exact count can sit above them.
     peak: Math.max(peak, airborneNow),
     trough: Math.min(trough, airborneNow),

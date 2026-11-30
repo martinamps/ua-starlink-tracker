@@ -236,7 +236,11 @@ export default function Page({
       pageLinks={pageLinks}
       before={showPassengerBanner ? <PassengerBanner site={site} /> : null}
     >
-      <PageHeader title={<HomeTitle site={site} stats={stats} />} dek={content.intro(stats)}>
+      <PageHeader
+        title={<HomeTitle site={site} stats={stats} />}
+        answer={content.opening?.(stats, site)}
+        dek={content.intro(stats)}
+      >
         <HeaderStatStrip
           items={
             typeof content.headerStats === "function"
@@ -307,6 +311,7 @@ export default function Page({
         permalinkAirline={airline}
         showFleetLink={features.fleetPage}
         tailPages={features.tailPages}
+        readableClock={site.scope === "ALL"}
         // /fleet lists the programme roster, partner jets included.
         fleetTotal={programme?.total ?? total}
         title={

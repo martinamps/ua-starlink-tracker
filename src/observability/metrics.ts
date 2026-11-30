@@ -64,7 +64,7 @@
  *   confidence:      high | medium | low | none                      (4)
  *   outcome:         verified_yes | verified_no | type_yes | type_no |
  *                    predicted | no_data | error                     (7)
- *   tool:            7 MCP tool names (TOOL_NAMES) | unknown         (~8)
+ *   tool:            8 MCP tool names (TOOL_NAMES) | unknown         (~9)
  *   state:           watch.feed_fetch: prediction | yes | no | swap | none |
  *                    flown | flown_unknown                           (7)
  *   surface:         watch.cta_shown: check_flight                   (1)
@@ -1015,7 +1015,7 @@ export const COUNTERS = {
   //   answer (verified|listed|reported|observed|other|unchecked|n/a), indexable (true|false).
   //   Never the tail: a registration is not a tag value.
   TAIL_PAGE_VIEW: "tail_page.view",
-  // /static/share/* picture request — tags: airline, kind (flight|tail|airport|invalid),
+  // /static/share/* picture request — tags: airline, kind (flight|tail|airport|airline|invalid),
   //   outcome (drawn|cached|moved|site_card|shed|error). moved: a dated flight address
   //   answered by the undated picture; site_card: no picture, the site's card;
   //   shed: over the drawing budget; error: the drawing threw. Never the

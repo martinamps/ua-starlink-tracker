@@ -62,7 +62,8 @@ const CLAUSE: Record<FlownVerdict, { joined: string; apart: string }> = {
 /** The page's answer in one plain sentence: the card's heading, and the
  * search snippet's opening. */
 export function flownHeadline(flown: FlownAnswer, nowSec: number): string {
-  const on = `${flown.flightNumber} on ${monthDay(flown.date, nowSec)}`;
+  const day = monthDay(flown.date, nowSec);
+  const on = `${flown.flightNumber} on ${day}`;
   if (flown.state === "unknown_number") return `We have never seen ${flown.flightNumber}`;
   if (flown.state === "before_records") {
     return `${on} is before our aircraft records begin`;
@@ -72,9 +73,25 @@ export function flownHeadline(flown: FlownAnswer, nowSec: number): string {
   if (flown.departures.length > 1 || !only) {
     return `${on}: ${fmt(flown.departures.length)} departures on record`;
   }
+  // With another leg on the day, a headline without its route reads as the
+  // whole flight to a traveller on that other leg.
+  const leg =
+    flown.unheld?.length && only.destination
+      ? `${flown.flightNumber} ${only.origin} → ${only.destination} on ${day}`
+      : on;
   const verdict = flownVerdict(only);
-  if (verdict === "unconfirmed") return `We can't confirm which plane flew ${on}`;
-  return `${on}${CLAUSE[verdict].joined}`;
+  if (verdict === "unconfirmed") return `We can't confirm which plane flew ${leg}`;
+  return `${leg}${CLAUSE[verdict].joined}`;
+}
+
+/** The legs the day had that we hold no aircraft for, in one sentence. */
+export function unheldLine(flown: FlownAnswer): string | null {
+  const legs = flown.unheld ?? [];
+  if (flown.state !== "record" || legs.length === 0) return null;
+  const names = legs.map((l) => `${l.origin} → ${l.destination}`);
+  const list =
+    names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+  return `${flown.flightNumber} may also have flown ${list} that day. We hold no aircraft for ${legs.length === 1 ? "that leg" : "those legs"}.`;
 }
 
 /** The one aircraft a single-departure record names, for a description. */
@@ -279,13 +296,16 @@ export function FlownAnswerPanel({ flown, nowSec }: { flown: FlownAnswer; nowSec
   const headline = flownHeadline(flown, nowSec);
   if (flown.state !== "record") return <NoRecord flown={flown} heading={headline} />;
   const several = flown.departures.length > 1;
+  const unheld = unheldLine(flown);
   return (
     <>
       {several && (
         <p className="mb-3 text-sm text-secondary text-pretty">
           {flown.repeated.length > 0
             ? `Our records hold departure times more than 12 hours apart for ${flown.flightNumber} from ${flown.repeated.join(" and ")} that day. That is either two flights under one number or one long delay; both are shown, and we can't tell which was yours.`
-            : `${flown.flightNumber} flew more than one leg that day. Each is shown with its own aircraft.`}
+            : flown.unheld?.length
+              ? `${flown.flightNumber} flew more than one leg that day. Each leg we hold an aircraft for is shown with it.`
+              : `${flown.flightNumber} flew more than one leg that day. Each is shown with its own aircraft.`}
         </p>
       )}
       {flown.departures.map((d) => (
@@ -300,6 +320,7 @@ export function FlownAnswerPanel({ flown, nowSec }: { flown: FlownAnswer; nowSec
           }
         />
       ))}
+      {unheld && <p className="mb-3 text-sm text-secondary text-pretty">{unheld}</p>}
     </>
   );
 }

@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { Stage } from "../../components/atoms";
 import type { FleetTypeLink } from "../../components/fleet/type-bars";
 import type { Link } from "../../components/layout";
 import type { AirlineChartCount, AirlineChartGaps } from "../../database/roster";
@@ -62,8 +63,12 @@ interface SubfleetFilter {
   label: string;
 }
 
+/** A hub airline link with the stage its /airlines row shows, so the home
+ * grid groups it the way the list and its own page do. */
+export type HubAirlineLink = Link & { stage: Stage };
+
 export interface HubHomeLinks {
-  airlines: Link[];
+  airlines: HubAirlineLink[];
   compares: Link[];
 }
 
@@ -83,6 +88,10 @@ export interface HeroProps {
 }
 
 export interface AirlineContent {
+  /** The page's first line under the H1: one dated sentence that answers the
+   * site's question by itself, so it can be quoted whole; llms.txt states the
+   * same sentence. Null where the figures or their date aren't there to state. */
+  opening?: (s: ContentStats, site: SiteConfig) => string | null;
   /** Header dek under the H1: inline content, one or two sentences. */
   intro: (s: ContentStats) => ReactNode;
   /** Stat strip under the dek (each entry rendered with · separators). */
@@ -97,6 +106,9 @@ export interface AirlineContent {
   Hero: (p: HeroProps) => ReactNode;
   /** The head questions, answered in full near the top of the homepage. */
   answers?: HomeFaqEntry[];
+  /** "Which planes have Starlink?" as the homepage answers it, for the
+   * answer pages that need the same count in the same words. */
+  planesAnswer?: (s: ContentStats) => ReactNode;
   /** Optional per-row badge under tail number (e.g. UA mainline/express). null = no badge. */
   rowBadge: (plane: Aircraft, airline: string) => string | null;
   /** Filter buttons next to search (UA: mainline/express). Empty = ALL only. */

@@ -136,6 +136,7 @@ export function answerContext(
     shareUrl: datedAnswerUrl(site, dated),
     ...(dated.dayLegs?.length ? { dayLegs: dated.dayLegs } : {}),
     ...(dated.seenAt ? { seenAt: dated.seenAt } : {}),
+    ...(dated.assignedLeg ? { assignedLeg: dated.assignedLeg } : {}),
   };
 }
 
@@ -401,6 +402,14 @@ export default function CheckFlightPage({
         <Section bare>
           {/* Above the card: a changed plane is what a traveller who checked before needs first. */}
           {answer.firm && dated?.swap && <PlaneSwapNote swap={dated.swap} />}
+          {answer.firm &&
+            dated?.legSwaps?.map((swap) => (
+              <PlaneSwapNote
+                key={swap.leg?.dep ?? swap.to}
+                id={`plane-swap-${(swap.leg?.dep ?? swap.to).toLowerCase()}`}
+                swap={swap}
+              />
+            ))}
           <div
             id="flight-answer"
             aria-live="polite"

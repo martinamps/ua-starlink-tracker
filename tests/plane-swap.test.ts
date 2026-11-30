@@ -96,14 +96,29 @@ describe("plane swap on the dated answer page (synthetic)", () => {
 
   // The rule: the note names the first plane logged, and the Starlink pill
   // compares the current plane against that first one, never the middle one.
-  test("three planes: names the first, then the middle, and compares against the first", async () => {
+  test("three planes: names all three in order, the current one last, and compares against the first", async () => {
     const db = swappedTwice(["N11111", "Thales"], ["N22222", "Starlink"], ["N33333", "Starlink"]);
     const { text } = await bodyOf(createApp(db), page, UA_HOST);
     const note = text.slice(text.indexOf('id="plane-swap"'));
     expect(note).toContain(
-      "This departure had N11111 first, then N22222. We first saw N33333 on it"
+      "This departure had N11111 first, then N22222, then N33333, which we first saw on it"
     );
     expect(note).toContain("Starlink gained");
+  });
+
+  test("four planes: every one in order, so the list never ends on a middle plane", async () => {
+    const db = swappedTwice(
+      ["N11111", "Thales"],
+      ["N22222", "Thales"],
+      ["N44444", "Thales"],
+      ["N33333", "Starlink"]
+    );
+    const { text } = await bodyOf(createApp(db), page, UA_HOST);
+    const note = text.slice(text.indexOf('id="plane-swap"'));
+    expect(note).toContain(
+      "This departure had N11111 first, then N22222, then N44444, then N33333, which we first saw on it"
+    );
+    expect(note).not.toContain("We first saw");
   });
 
   test("Starlink, then none, then Starlink again: no 'gained', the first plane had it", async () => {
@@ -111,7 +126,7 @@ describe("plane swap on the dated answer page (synthetic)", () => {
     const { text } = await bodyOf(createApp(db), page, UA_HOST);
     const note = text.slice(text.indexOf('id="plane-swap"'));
     expect(note).toContain(
-      "This departure had N11111 first, then N22222. We first saw N33333 on it"
+      "This departure had N11111 first, then N22222, then N33333, which we first saw on it"
     );
     expect(note).toContain("Both N11111 and N33333 have Starlink.");
     expect(note).not.toContain("Starlink gained");

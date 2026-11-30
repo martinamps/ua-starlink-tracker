@@ -60,6 +60,13 @@ export const content: AirlineContent = {
     ...(s.asOf ? [<span key="updated">Updated {s.asOf}</span>] : []),
   ],
 
+  // The H1's count and share, dated, in the hero's own words for what it counts.
+  opening: (s, site) => {
+    const headline = homeHeadline(siteAirline(site), s.starlinkCount, s.totalCount);
+    if (!headline || !s.asOf) return null;
+    return `As of ${s.asOf}, ${fmt(s.starlinkCount)} of the ${fmt(s.totalCount)} United aircraft in the Starlink rollout (${headline.share}) have Starlink Wi-Fi.`;
+  },
+
   intro: () => (
     <>
       United Airlines is adding Starlink Wi-Fi to its mainline and most United Express aircraft,

@@ -1,4 +1,5 @@
 import { TypeShareList } from "../../components/fleet/type-bars";
+import { homeHeadline } from "../../components/home/headline";
 import { RolloutPanel } from "../../components/home/rollout";
 import { LINK, StatInline } from "../../components/layout";
 import { fmt, pct } from "../../components/ui/format";
@@ -112,8 +113,55 @@ const share = (n: number, total: number, what: string, lead = false) => (
   </>
 );
 
+const whichPlanes = (s: ContentStats) => (
+  <p>
+    {share(regional(s).starlink, regional(s).total, "regional E175s", true)}
+    {s.partners?.length ? ", " : " and "}
+    {share(mainline(s).starlink, mainline(s).total, "mainline jets")}
+    {(s.partners ?? []).map((p) => (
+      <span key={p.label}>
+        {" "}
+        and {share(p.starlink, p.total, `${p.label.replace(" & ", " and ")} jets`)}, which also fly
+        Alaska flight numbers
+      </span>
+    ))}
+    {statsParts(AIRLINES.AS, s)
+      ? `. The Alaska figures count the tails we can name; the Hawaiian jets are ${BY_TYPE_METHOD}.`
+      : ", counting the tails we can name."}{" "}
+    Mainline installs started with the 737 MAX 8. {chartMainline(s)}The{" "}
+    <a href="/fleet" className={LINK}>
+      fleet page
+    </a>{" "}
+    shows Alaska's own count for each type.
+  </p>
+);
+
 export const content: AirlineContent = {
   headerStats: [],
+
+  // Our count, as the H1 states it, with what part of it is known only by
+  // aircraft type, then Alaska's own figure beside it with its own date.
+  opening: (s) => {
+    if (!s.asOf || !homeHeadline(AIRLINES.AS, s.starlinkCount, s.totalCount)) return null;
+    const noun = s.noun ?? "Alaska aircraft";
+    // What the type rules settle: Alaska's own E175s (alaskaTypeToWifi) and
+    // the partner's by-type jets. The rest are named tail by tail.
+    const byType = [
+      ...(regional(s).starlink > 0 ? [`${fmt(regional(s).starlink)} Alaska regional E175s`] : []),
+      ...(s.partners ?? [])
+        .filter((p) => p.starlink > 0 && partnerIsByType(AIRLINES.AS, p.label))
+        .map((p) => `${fmt(p.starlink)} ${p.label}`),
+    ];
+    const share = statsParts(AIRLINES.AS, s) ? "" : ` (${pct(s.starlinkCount, s.totalCount)})`;
+    const parts = byType.length
+      ? `, including ${byType.join(" and ")} counted by aircraft type, not checked plane by plane`
+      : "";
+    const chart = s.airlineCount;
+    const own = chart
+      ? `; Alaska's own count is ${fmt(chart.connected)} of ${fmt(chart.total)}, ${ownCountAsOf(chart)}`
+      : "";
+    return `As of ${s.asOf}, we count ${fmt(s.starlinkCount)} of the ${fmt(s.totalCount)} ${noun} on our fleet list${share} with Starlink Wi-Fi${parts}${own}.`;
+  },
 
   // The search arrival's three questions in two sentences: is it there, is it
   // free, which planes. No count: the panel below gives ours beside Alaska's.
@@ -147,6 +195,8 @@ export const content: AirlineContent = {
 
   Hero: ASHero,
 
+  planesAnswer: whichPlanes,
+
   answers: [
     {
       q: "Does Alaska Airlines have Starlink?",
@@ -175,28 +225,7 @@ export const content: AirlineContent = {
     },
     {
       q: "Which Alaska planes have Starlink?",
-      a: (s) => (
-        <p>
-          {share(regional(s).starlink, regional(s).total, "regional E175s", true)}
-          {s.partners?.length ? ", " : " and "}
-          {share(mainline(s).starlink, mainline(s).total, "mainline jets")}
-          {(s.partners ?? []).map((p) => (
-            <span key={p.label}>
-              {" "}
-              and {share(p.starlink, p.total, `${p.label.replace(" & ", " and ")} jets`)}, which
-              also fly Alaska flight numbers
-            </span>
-          ))}
-          {statsParts(AIRLINES.AS, s)
-            ? `. The Alaska figures count the tails we can name; the Hawaiian jets are ${BY_TYPE_METHOD}.`
-            : ", counting the tails we can name."}{" "}
-          Mainline installs started with the 737 MAX 8. {chartMainline(s)}The{" "}
-          <a href="/fleet" className={LINK}>
-            fleet page
-          </a>{" "}
-          shows Alaska's own count for each type.
-        </p>
-      ),
+      a: whichPlanes,
     },
     {
       q: "Is Alaska's Starlink Wi-Fi free?",

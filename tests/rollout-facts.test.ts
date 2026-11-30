@@ -68,10 +68,17 @@ describe("rollout-facts structure", () => {
   // page makes every page advertise today's freshness for months-old sources,
   // then freezes that lie in place. An undated source gets `accessed` instead,
   // which is rendered as "checked" and never reaches <lastmod>.
+  // A release can truly be dated the day it is added; such a fact is named
+  // here by its URL, and the entry is inert once that day has passed.
+  const RELEASED_THE_DAY_ADDED = new Set([
+    // Air New Zealand's release of November 30, 2026, added the same day.
+    "https://www.airnewzealandnewsroom.com/press-release-2026-air-new-zealand-takes-customer-experience-to-new-heights-with-starlink-wi-fi-new-cabins-and-more-choice",
+  ]);
   test("no asOf is the build date — asOf is the claim's date, not the access date", () => {
     const today = new Date().toISOString().slice(0, 10);
     for (const entry of AIRLINE_FACTS) {
       for (const fact of entry.facts) {
+        if (RELEASED_THE_DAY_ADDED.has(fact.source.url)) continue;
         expect(fact.asOf, `${entry.slug}: asOf is today's date — use accessed`).not.toBe(today);
       }
     }

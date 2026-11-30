@@ -15,6 +15,15 @@ export const FLEET_SEARCH_ID = "find";
 
 const KIND_WORD = { tail: "Aircraft", type: "Type", flight: "Flight" } as const;
 
+const andList = (xs: readonly string[]) =>
+  xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
+
+/** Types the query names that sit in the by-type list with no page of their own. */
+function inListLine(listed: readonly string[], also: boolean): string {
+  const one = listed.length === 1;
+  return `${andList(listed)} ${one ? "is" : "are"}${also ? " also" : ""} in “Starlink by aircraft type” below, with no page of ${one ? "its" : "their"} own yet.`;
+}
+
 function Answer({ result, examples }: { result: FleetSearchResult; examples: string[] }) {
   if (result.kind === "go") return null;
   if (result.kind === "list") {
@@ -39,7 +48,20 @@ function Answer({ result, examples }: { result: FleetSearchResult; examples: str
             </li>
           ))}
         </ul>
+        {result.listed && (
+          <>
+            {" "}
+            <p className="mt-2">{inListLine(result.listed, true)}</p>
+          </>
+        )}
       </div>
+    );
+  }
+  if (result.reason === "listed_only") {
+    return (
+      <p id="fleet-search-result" className="mt-4 text-sm text-secondary">
+        {inListLine(result.listed, false)}
+      </p>
     );
   }
   const tryLine = examples.length ? ` Try ${examples.join(", ")}.` : "";

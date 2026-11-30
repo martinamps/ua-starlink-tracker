@@ -15,6 +15,8 @@
  * as what we read and when, never as what the flight had.
  */
 
+import { type CompanionLeg, legPairKey } from "../api/check-flight-core";
+import { type DayLeg, inTravelOrder, unansweredLegs } from "../client/flight-answer";
 import type {
   FlownAnswer,
   FlownDeparture,
@@ -252,4 +254,51 @@ export function flownAnswerFor(
       (tail) => reader.getListedSince(tail)
     ),
   };
+}
+
+/**
+ * The legs the dated page names beside a past date's departures that we hold
+ * no row for, on the dated page's own rule (datedDayLegs, unansweredLegs): a
+ * leg held beside one of these on another date, chained onto them. Without
+ * them a one-leg record reads as the whole day, and a traveller on the other
+ * leg reads a yes about someone else's plane.
+ */
+export function unheldLegs(
+  departures: readonly FlownDeparture[],
+  companions: readonly CompanionLeg[]
+): { origin: string; destination: string }[] {
+  if (departures.length === 0 || departures.some((d) => !d.destination)) return [];
+  const held = departures.map((d) => ({ origin: d.origin, destination: d.destination ?? "" }));
+  const heldKeys = new Set(held.map(legPairKey));
+  const candidates: DayLeg[] = [];
+  for (const c of companions) {
+    const origin = toIata(c.origin);
+    const destination = toIata(c.destination);
+    if (!/^[A-Z]{3}$/.test(origin) || !/^[A-Z]{3}$/.test(destination)) continue;
+    if (!c.heldWith.some((k) => heldKeys.has(k))) continue;
+    candidates.push({
+      origin,
+      destination,
+      departure_time: null,
+      tail: null,
+      starlink: null,
+      dated: false,
+    });
+  }
+  const others = unansweredLegs(
+    held.map((h) => ({ departure_airport: h.origin, arrival_airport: h.destination })),
+    candidates
+  );
+  if (others.length === 0) return [];
+  const timed = departures.map((d) => ({
+    origin: d.origin,
+    destination: d.destination ?? "",
+    departure_time: d.departure,
+  }));
+  return inTravelOrder<{ origin: string; destination: string; departure_time?: number | null }>([
+    ...timed,
+    ...others,
+  ])
+    .filter((l): l is DayLeg => others.includes(l as DayLeg))
+    .map(({ origin, destination }) => ({ origin, destination }));
 }

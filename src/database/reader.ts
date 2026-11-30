@@ -180,6 +180,8 @@ import {
   getWifiMismatches,
   routeHasData,
   routeIsRecent,
+  warmFleetPageData,
+  warmPopularFlights,
 } from "./database";
 import {
   type AirlineOutlook,
@@ -231,6 +233,18 @@ const OUTLOOK_MEMO = { ttlSec: 900, maxEntries: 1 };
 const ROUTE_OUTLOOK_CACHE = { ttlSec: 900, maxEntries: 512 };
 
 export type Scope = AirlineCode | "ALL";
+
+/** Which of a homepage's reads its site draws (warmHomeReads). */
+export interface HomeWarmReads {
+  withinSec: number;
+  /** The getRankedStarlinkRoutePairs(0, n) home asks for, if it draws them. */
+  rankedRoutes?: number;
+  /** /fleet's programme rows, for the by-type block and the in-air line. */
+  fleet?: boolean;
+  popularFlights?: boolean;
+  /** The airport index rule home's airport links read. */
+  airportHistory?: boolean;
+}
 
 export interface ScopedReader {
   readonly scope: Scope;
@@ -322,6 +336,13 @@ export interface ScopedReader {
     offset: number,
     limit: number
   ): Array<{ origin: string; destination: string }>;
+  /**
+   * Rebuild a homepage's memoised reads that are missing or expire within
+   * `withinSec`, so the request that would have found one expired is served
+   * from memory. Each entry is rebuilt by its own reader, as a request would
+   * have, and never served past its lifetime. Returns the names rebuilt.
+   */
+  warmHomeReads(opts: HomeWarmReads): string[];
   getFleetDiscoveryStats(): FleetDiscoveryStats;
   getConfirmedFleetTails(): ReturnType<typeof getConfirmedFleetTails>;
   getPendingFleetTails(): ReturnType<typeof getPendingFleetTails>;
@@ -615,6 +636,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
   const tailIndexMemo = memo<TailIndexEntry[]>(DEPARTURE_AGGREGATE_MEMO);
   const outlookMemo = memo<AirlineOutlook>(OUTLOOK_MEMO);
   const routeOutlookCache = lruCache<RouteOutlookResult | null>(ROUTE_OUTLOOK_CACHE);
+  const programmePartners = scope !== "ALL" && Boolean(AIRLINES[scope]?.programmePartners);
   const rolloutOutlook = (): AirlineOutlook | null =>
     scope === "ALL" || !hasBacktestedOutlook(scope)
       ? null
@@ -681,9 +703,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getFleetGuideTails: () => getFleetGuideTails(db, soleAirline()),
     getFleetPageData: () => getFleetPageData(db, airlines),
     getProgrammeFleetPageData: () =>
-      getFleetPageData(db, airlines, {
-        withPartners: scope !== "ALL" && Boolean(AIRLINES[scope]?.programmePartners),
-      }),
+      getFleetPageData(db, airlines, { withPartners: programmePartners }),
     getProgrammeHeadline: () => (scope === "ALL" ? null : programmeHeadlineWithChart(db, scope)),
     getDepartureSlots: (q) => getDepartureSlots(db, airlines, q),
     getAirportDepartures: () => airportsMemo("", () => getAirportDepartures(db, airlines)),
@@ -693,6 +713,44 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
       rankedMemo(`${offset}:${limit}`, () =>
         getRankedStarlinkRoutePairs(db, airlines, offset, limit)
       ),
+    warmHomeReads: (o) => {
+      const rebuilt: string[] = [];
+      const step = (name: string, did: boolean) => {
+        if (did) rebuilt.push(name);
+      };
+      const ms = o.withinSec * 1000;
+      step(
+        "departures",
+        airportsMemo.warm("", () => getAirportDepartures(db, airlines), o.withinSec)
+      );
+      if (o.rankedRoutes !== undefined) {
+        const limit = o.rankedRoutes;
+        step(
+          "routes",
+          rankedMemo.warm(
+            `0:${limit}`,
+            () => getRankedStarlinkRoutePairs(db, airlines, 0, limit),
+            o.withinSec
+          )
+        );
+      }
+      if (o.fleet) {
+        step("fleet", warmFleetPageData(db, airlines, { withPartners: programmePartners }, ms));
+        // The by-type links' page gates read the airline's own rows, which for
+        // a site with programme partners (Alaska) are a second /fleet pass.
+        if (programmePartners) step("fleetOwn", warmFleetPageData(db, airlines, {}, ms));
+      }
+      if (o.popularFlights && scope !== "ALL") {
+        step("popular", warmPopularFlights(db, scope, ms));
+      }
+      if (o.airportHistory && airlines.length === 1) {
+        step(
+          "airports",
+          airportHistoryMemo.warm("", () => getAirportHistory(db, soleAirline()), o.withinSec)
+        );
+      }
+      return rebuilt;
+    },
     getFleetDiscoveryStats: () => getFleetDiscoveryStats(db, airlines),
     getConfirmedFleetTails: () => getConfirmedFleetTails(db, airlines),
     getPendingFleetTails: () => getPendingFleetTails(db, airlines),

@@ -104,6 +104,18 @@ export interface DayLeg {
   starlink: boolean | null;
   /** Held for this date; false for a leg known only from the number's recent routes. */
   dated: boolean;
+  /** A plane a read too old to name it now found on the leg (tail is then
+   * null): what that read said, and when it was made (unix seconds). */
+  lastRead?: { tail: string; starlink: boolean | null; at: number };
+}
+
+/** The leg a no's one plane is assigned to, from the server's verdict: the
+ * API body names the plane in a sentence and carries no route. */
+export interface AssignedLeg {
+  tail: string;
+  origin: string;
+  destination: string;
+  departure_time: number | null;
 }
 
 export interface AnswerContext {
@@ -130,6 +142,8 @@ export interface AnswerContext {
   tailPages: boolean;
   /** The date's legs beyond those a yes names, on a page with no leg chosen. */
   dayLegs?: DayLeg[];
+  /** The route of a no whose body names its plane only in a sentence. */
+  assignedLeg?: AssignedLeg;
   /** The answer's aircraft is a logged sighting read back, last seen then
    * (unix seconds); absent for an answer made now. */
   seenAt?: number;
@@ -241,6 +255,16 @@ function flightRows(f: WireFlight, ctx: AnswerContext): string {
     rows.push(row("Aircraft", `${listedTail(f.tail_number, ctx)}${typeName(f.aircraft_type)}`));
   }
   if (f.operated_by) rows.push(row("Operated by", esc(f.operated_by)));
+  return ` <dl class="mt-3 space-y-1.5 text-sm">${rows.join("")}</dl>`;
+}
+
+/** A no's Route and Departs rows, labelled as a yes card's are. */
+function assignedRows(leg: AssignedLeg, ctx: AnswerContext): string {
+  const rows = [row("Route", `${esc(leg.origin)} → ${esc(leg.destination)}`)];
+  if (leg.departure_time) {
+    const when = departs(leg.departure_time, leg.origin, ctx);
+    rows.push(row("Departs", `${esc(when.day)}, ${esc(when.time)}`));
+  }
   return ` <dl class="mt-3 space-y-1.5 text-sm">${rows.join("")}</dl>`;
 }
 
@@ -380,8 +404,11 @@ function uncoveredInOrder(flights: WireFlight[], dayLegs: DayLeg[] | undefined):
 }
 
 /** What we hold of a leg the yes does not cover, as a clause of the headline. */
-function otherLegClause(l: DayLeg): string {
+function otherLegClause(l: DayLeg, nowSec: number): string {
   const leg = pairLabel(l);
+  if (!l.tail && l.lastRead) {
+    return `${leg} was on ${l.lastRead.tail} when we last read it, ${ageLabel(l.lastRead.at, nowSec)}`;
+  }
   if (!l.tail) return `we have no aircraft for ${leg} yet`;
   return l.starlink === false
     ? `not on ${leg} (${l.tail})`
@@ -407,10 +434,16 @@ function partialHeadline(
     tails.size === 1
       ? `${[...new Set(labels)].join(" and ")} (${onlyTail}, ${status})`
       : `${flights.map((f, i) => (f.tail_number ? `${labels[i]} on ${f.tail_number}` : labels[i])).join(", ")} (${status})`;
-  const clauses = others.map(otherLegClause);
+  const clauses = others.map((l) => otherLegClause(l, ctx.nowSec));
   const nos = clauses.filter((c) => c.startsWith("not on "));
   const rest = clauses.filter((c) => !c.startsWith("not on "));
   return `${on} has Starlink on ${yes}${nos.map((c) => `, ${c}`).join("")}${rest.map((c) => `; ${c}`).join("")}`;
+}
+
+/** A leg's plane from a read too old to name it now: the read, dated, and no Wi-Fi answer. */
+function lastReadHtml(r: NonNullable<DayLeg["lastRead"]>): string {
+  const plane = r.starlink === false ? `${tail(r.tail)}, a plane without Starlink` : tail(r.tail);
+  return `Not confirmed now. Our last read, ${esc(utcDayTime(r.at))}, had ${plane}`;
 }
 
 /** The legs a partial yes does not cover, each with what we hold and its own page. */
@@ -420,7 +453,10 @@ function otherLegsHtml(others: DayLeg[], ctx: AnswerContext): string {
       const href = `/check-flight/${encodeURIComponent(ctx.flightNumber)}/${encodeURIComponent(ctx.date)}?origin=${encodeURIComponent(l.origin)}&destination=${encodeURIComponent(l.destination)}`;
       const rows = [
         row("Route", esc(pairLabel(l))),
-        row("Aircraft", l.tail ? tail(l.tail) : "Not known to us yet"),
+        row(
+          "Aircraft",
+          l.tail ? tail(l.tail) : l.lastRead ? lastReadHtml(l.lastRead) : "Not known to us yet"
+        ),
         ...(l.tail ? [row("Wi-Fi", l.starlink === false ? "No Starlink" : "Not checked yet")] : []),
       ];
       return ` <dl class="mt-3 space-y-1.5 text-sm">${rows.join("")}</dl> <p class="mt-3 text-sm"><a href="${esc(href)}" rel="nofollow" class="text-accent hover:underline">Check ${esc(pairLabel(l))} on its own</a></p>`;
@@ -830,11 +866,14 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
       body.message && /degraded/i.test(body.message)
         ? " We couldn't run the live swap check just now."
         : "";
-    const origin = body.flights?.[0]?.departure_airport ?? ctx.origin;
+    // Only for the plane the sentence names: a re-check that found another
+    // plane draws no route the server read for the first one.
+    const leg = m && ctx.assignedLeg?.tail === m[1] ? ctx.assignedLeg : null;
+    const origin = body.flights?.[0]?.departure_airport ?? leg?.origin ?? ctx.origin;
     const html = card(
       "no",
       headline,
-      `<p class="mt-2 text-sm text-secondary">${detail}${degraded}</p>${swapNote(ctx)}${alternativesHtml(body.sameDayAlternatives, ctx, origin)}`
+      `<p class="mt-2 text-sm text-secondary">${detail}${degraded}</p>${leg ? assignedRows(leg, ctx) : ""}${swapNote(ctx)}${alternativesHtml(body.sameDayAlternatives, ctx, origin)}${leg ? routePlannerCta(leg.origin, leg.destination, ctx) : ""}`
     );
     return { tone: "no", headline, html, firm: true };
   }

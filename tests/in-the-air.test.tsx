@@ -7,7 +7,9 @@ import {
   type AirLeg,
   airAloft,
   airFrame,
-  airPlaneSvg,
+  airGap,
+  airMarks,
+  airPlanesSvg,
   airRowHtml,
   airShare,
   expandAir,
@@ -96,13 +98,13 @@ describe("air position", () => {
     if (!c) return;
     const curve = [c.x0, c.y0, c.cx, c.cy, c.x2, c.y2].map(Math.round) as AirLeg["curve"];
     const at = (t: number) =>
-      airPlaneSvg(row(0, 100, curve), t).match(
+      airPlanesSvg([row(0, 100, curve)], t).match(
         /translate\(([\d.-]+) ([\d.-]+)\) rotate\((-?\d+)\)/
       );
     expect(Number(at(0)?.[1])).toBeCloseTo(Math.round(c.x0), 0);
     expect(Number(at(100)?.[2])).toBeCloseTo(Math.round(c.y2), 0);
     expect(Math.abs(Number(at(50)?.[3]))).toBeLessThan(45);
-    expect(airPlaneSvg(row(0, 100), 50)).toBe("");
+    expect(airPlanesSvg([row(0, 100)], 50)).not.toContain("translate");
   });
 
   test("an airport beyond the frame gives no curve", () => {
@@ -132,6 +134,230 @@ describe("air position", () => {
     expect(airRowHtml(row(0, 100), { SFO: "America/Los_Angeles" }, 50)).toContain(
       'href="/check-flight/UA1"'
     );
+  });
+});
+
+const curveOf = (from: string, to: string): AirLeg["curve"] => {
+  const c = airportPairCurve(from, to);
+  if (!c) throw new Error(`no curve ${from}-${to}`);
+  return [c.x0, c.y0, c.cx, c.cy, c.x2, c.y2].map(Math.round) as AirLeg["curve"];
+};
+const flying = (flight: string, from: string, to: string, dep: number, arr: number): AirLeg => ({
+  ...row(dep, arr, curveOf(from, to)),
+  flight,
+  tail: `N${flight}`,
+  origin: from,
+  destination: to,
+});
+/** Drawn marks per glyph set, and the planes each one says it holds. */
+const drawnSets = (svg: string) =>
+  [...svg.matchAll(/<g class="([^"]+)">(.*?)<\/g>(?=<g class=|$)/g)].map(([, cls, body]) => ({
+    cls,
+    marks: [...body.matchAll(/<g transform="translate/g)].length,
+    planes:
+      [...body.matchAll(/<text[^>]*>(\d+)<\/text>/g)].reduce((n, m) => n + Number(m[1]), 0) +
+      [...body.matchAll(/<use href=/g)].length,
+  }));
+
+describe("the map's marks", () => {
+  // The 29 Nov phone read: one plane landing at DEN, one just left it, drawn
+  // 6 px apart with 14-15 px glyphs, so the map showed one plane under a "2".
+  const hub = [
+    flying("UA5755", "GJT", "DEN", 0, 1000), // landing
+    flying("UA5875", "DEN", "MOT", 980, 10_000), // just left
+  ];
+
+  test("two planes at one hub are one mark that says 2, at each glyph size", () => {
+    for (const size of ["lg", "sm"] as const) {
+      const marks = airMarks(hub, 990, airGap(size));
+      expect(marks.length).toBe(1);
+      expect(marks[0].legs.map((l) => l.flight)).toEqual(["UA5755", "UA5875"]);
+    }
+    const sets = drawnSets(airPlanesSvg(hub, 990));
+    expect(sets.map((s) => s.cls)).toEqual(["sm:hidden", "hidden sm:inline"]);
+    for (const s of sets) expect(s).toMatchObject({ marks: 1, planes: 2 });
+    expect(airPlanesSvg(hub, 990)).toContain(">2</text>");
+  });
+
+  test("planes far apart stay single marks, nose and link kept", () => {
+    const apart = [flying("UA1", "SFO", "EWR", 0, 1000), flying("UA2", "IAH", "ORD", 0, 1000)];
+    expect(airMarks(apart, 500, airGap("lg")).length).toBe(2);
+    const svg = airPlanesSvg(apart, 500);
+    expect(svg).not.toContain("<text");
+    expect(svg).toContain('href="/check-flight/UA1"');
+    expect(svg).toMatch(/rotate\(-?\d+\)/);
+  });
+
+  /** Each plane's own place, before any merging. */
+  const placeOf = (legs: AirLeg[], at: number) =>
+    new Map(airMarks(legs, at, 0).map((m) => [m.legs[0], m]));
+
+  /** Every plane in exactly one mark, each within `gap` of its mark, and no
+   * two marks closer than `gap`. */
+  function holdsTrue(legs: AirLeg[], at: number, gap: number) {
+    const marks = airMarks(legs, at, gap);
+    const onMap = legs.filter((l) => l.curve).length;
+    expect(marks.reduce((n, m) => n + m.legs.length, 0)).toBe(onMap);
+    expect(new Set(marks.flatMap((m) => m.legs)).size).toBe(onMap);
+    const place = placeOf(legs, at);
+    let reach = 0;
+    for (const m of marks) {
+      for (const l of m.legs) {
+        const p = place.get(l);
+        if (!p) throw new Error("unplaced leg");
+        reach = Math.max(reach, Math.hypot(p.x - m.x, p.y - m.y));
+      }
+    }
+    expect(reach).toBeLessThan(gap);
+    for (let i = 0; i < marks.length; i++) {
+      for (let j = i + 1; j < marks.length; j++) {
+        const d = Math.hypot(marks[i].x - marks[j].x, marks[i].y - marks[j].y);
+        expect(d).toBeGreaterThanOrEqual(gap);
+      }
+    }
+    return marks;
+  }
+
+  test("a long chain of near planes is never one mark: each holds only planes near it", () => {
+    // Twelve planes along one route, each 0.8 of a gap from the next: joined
+    // through neighbours they made one badge stretched over the whole route.
+    const gap = airGap("lg");
+    const c = curveOf("SFO", "EWR");
+    if (!c) throw new Error("no curve");
+    const len = Math.hypot(c[4] - c[0], c[5] - c[1]);
+    const step = (0.8 * gap) / len;
+    const chain = Array.from({ length: 12 }, (_, i) => {
+      const share = 0.05 + i * step;
+      return { ...flying(`UA${i}`, "SFO", "EWR", -share * 10_000, (1 - share) * 10_000) };
+    });
+    const marks = holdsTrue(chain, 0, gap);
+    expect(marks.length).toBeGreaterThanOrEqual(4);
+    expect(Math.max(...marks.map((m) => m.legs.length))).toBeLessThanOrEqual(3);
+  });
+
+  test("at live volume (460 planes, hub and spoke) every mark stays near its planes", () => {
+    const hubs = ["DEN", "ORD", "IAH", "EWR", "SFO", "IAD", "LAX"];
+    const spokes =
+      "ABQ ASE ATL AUS BDL BIL BNA BOI BOS BTV BUF BZN CHS CID CLE CLT CMH COS CVG DAY DCA DFW DSM DTW ELP FAT FLL GJT GRR GSO GSP HSV ICT IND JAC JAX LAS LGA LIT MCI MCO MEM MKE MLI MOT MSN MSP MSY MTJ OKC OMA ORF PDX PHL PHX PIT PSP PVD RAP RDU RIC RNO ROC SAN SAT SAV SBA SDF SEA SGF SJC SLC SMF SNA STL SYR TPA TUL TUS TVC XNA".split(
+        " "
+      );
+    let seed = 7;
+    const rnd = () => {
+      seed = (seed * 48271) % 2147483647;
+      return seed / 2147483647;
+    };
+    const legs: AirLeg[] = [];
+    while (legs.length < 460) {
+      const h = hubs[Math.floor(rnd() * hubs.length)];
+      const s = spokes[Math.floor(rnd() * spokes.length)];
+      const [o, d] = rnd() < 0.5 ? [h, s] : [s, h];
+      if (!airportPairCurve(o, d)) continue;
+      const t = rnd();
+      legs.push(
+        flying(`UA${legs.length}`, o, d, -Math.round(t * 10_000), Math.round((1 - t) * 10_000))
+      );
+    }
+    for (const size of ["lg", "sm"] as const) {
+      const marks = holdsTrue(legs, 0, airGap(size));
+      // Many marks, not a handful: the map still shows where the planes are.
+      expect(marks.length).toBeGreaterThan(size === "lg" ? 25 : 60);
+    }
+    for (const s of drawnSets(airPlanesSvg(legs, 0))) expect(s.planes).toBe(legs.length);
+  });
+
+  test("a badge's three digits shrink to fit its circle", () => {
+    const many = Array.from({ length: 120 }, (_, i) => flying(`UA${i}`, "GJT", "DEN", -9990, 10));
+    const svg = airPlanesSvg(many, 0);
+    expect(svg).toContain(">120</text>");
+    expect(svg).toMatch(/font-size="20"[^>]*>120</);
+  });
+
+  test("a phone's glyph is about 15 px at a 316 px map, and that is the gap", () => {
+    const px = (units: number) => (units * 316) / 1000;
+    expect(px(airGap("lg"))).toBeGreaterThanOrEqual(12);
+    expect(px(airGap("lg"))).toBeLessThanOrEqual(18);
+  });
+});
+
+describe("the in-the-air words", () => {
+  const site = Object.values(SITES).find((s) => s.scope === "UA");
+  if (!site) throw new Error("no UA site");
+
+  test("the board names each type as the site does elsewhere", () => {
+    const db = makeSyntheticDb();
+    for (const t of ["N613UX", "N791SK", "N800ZZ"]) equipped(db, t);
+    const pulse = computePulse(db, "UA", NOW);
+    const base = { airline: "UA", linkable: true, departure: NOW - H, arrival: NOW + H };
+    pulse.legs = [
+      {
+        ...base,
+        tail: "N613UX",
+        flightNumber: "UA1",
+        origin: "ORD",
+        destination: "DEN",
+        aircraftType: "E175SC",
+      },
+      {
+        ...base,
+        tail: "N791SK",
+        flightNumber: "UA2",
+        origin: "DEN",
+        destination: "MOT",
+        aircraftType: "CRJ-700",
+      },
+      {
+        ...base,
+        tail: "N800ZZ",
+        flightNumber: "UA3",
+        origin: "SFO",
+        destination: "LAX",
+        aircraftType: "Unknown",
+      },
+    ];
+    const data = airData(pulse, site, false);
+    expect(data.aircraftTypes).toEqual(["E175", "CRJ700"]);
+    const rows = expandAir(data).map((l) => airRowHtml(l, {}, NOW));
+    expect(rows[0]).toContain("N613UX</a> · E175<");
+    expect(rows[1]).toContain(" · CRJ700<");
+    expect(rows[2]).not.toContain(" · ");
+    db.close();
+  });
+
+  test("the route stays on one line", () => {
+    expect(airRowHtml(row(0, 100), {}, 50)).toContain(
+      '<span class="whitespace-nowrap text-secondary">SFO → EWR</span>'
+    );
+  });
+
+  test("the panel is a heading, read apart from its number", () => {
+    const db = seeded();
+    const html = ReactDOMServer.renderToStaticMarkup(
+      <InTheAir
+        pulse={computePulse(db, "UA", NOW)}
+        site={site}
+        basemapHref={null}
+        scheduleAt={NOW}
+        now={NOW}
+      />
+    );
+    expect(html).toMatch(/<h2 class="[^"]*">In the air now<\/h2> <div/);
+    expect(html).toMatch(/<h3 class="[^"]*">Landing soonest first<\/h3>/);
+    db.close();
+  });
+
+  test("a line under an hour long says its minutes, in the caption too", () => {
+    const db = makeSyntheticDb();
+    equipped(db, "N100SY");
+    leg(db, "N100SY", "UA10", "ORD", "DEN", NOW - H, NOW + 45 * 60);
+    const pulse = computePulse(db, "UA", NOW);
+    expect(pulse.through - NOW).toBe(30 * 60);
+    const html = ReactDOMServer.renderToStaticMarkup(
+      <InTheAir pulse={pulse} site={site} basemapHref={null} scheduleAt={NOW} now={NOW} />
+    );
+    expect(html).not.toContain("next hour");
+    expect(html).toContain("From now through the next 30 minutes: peak 1");
+    expect(html).toContain("<span>in 30 min</span>");
+    db.close();
   });
 });
 
@@ -194,6 +420,71 @@ describe("scheduled airborne legs", () => {
   });
 });
 
+describe("the in-the-air line", () => {
+  // Three planes up this morning, one now: the line, its peak and its low are
+  // the hours ahead the caption names, never the hours already flown.
+  function busyMorning(): Db {
+    const db = makeSyntheticDb();
+    for (const t of ["N100SY", "N101SY", "N102SY", "N103SY"]) equipped(db, t);
+    leg(db, "N100SY", "UA10", "ORD", "DEN", NOW - 5 * H, NOW - 2 * H);
+    leg(db, "N101SY", "UA11", "ORD", "SFO", NOW - 5 * H, NOW - 2 * H);
+    leg(db, "N102SY", "UA12", "ORD", "IAH", NOW - 5 * H, NOW - 2 * H);
+    leg(db, "N103SY", "UA13", "DEN", "SFO", NOW - H, NOW + 2 * H);
+    return db;
+  }
+
+  test("starts at now, and its peak and low are from now on", () => {
+    const db = busyMorning();
+    const pulse = computePulse(db, "UA", NOW);
+    expect(pulse.sparkline[0]).toBe(pulse.now);
+    expect(pulse.peak).toBe(1);
+    expect(pulse.trough).toBe(1);
+    // It ends at the last stored arrival, not at a promised three days.
+    expect(pulse.through).toBe(NOW + 2 * H);
+    db.close();
+  });
+
+  test("the caption and the image's label say what the line covers", () => {
+    const db = busyMorning();
+    const site = Object.values(SITES).find((s) => s.scope === "UA");
+    if (!site) throw new Error("no UA site");
+    const html = ReactDOMServer.renderToStaticMarkup(
+      <InTheAir
+        pulse={computePulse(db, "UA", NOW)}
+        site={site}
+        basemapHref={null}
+        scheduleAt={NOW}
+        now={NOW}
+      />
+    );
+    expect(html).not.toContain("Next 3 days");
+    expect(html).toContain("From now through the next 2 hours: peak 1, low 1");
+    expect(html).toContain(
+      'aria-label="Starlink aircraft in the air from now through the next 2 hours.'
+    );
+    expect(html).toMatch(/<span>Now<\/span> <span>in 2 hours<\/span>/);
+    db.close();
+  });
+
+  test("a schedule that runs past three days is cut at three days, and says so", () => {
+    const db = makeSyntheticDb();
+    equipped(db, "N100SY");
+    for (let i = 0; i < 8; i++) {
+      leg(db, "N100SY", `UA${20 + i}`, "ORD", "DEN", NOW + i * 10 * H, NOW + (i * 10 + 3) * H);
+    }
+    const pulse = computePulse(db, "UA", NOW);
+    expect(pulse.through - NOW).toBe(72 * H);
+    expect(pulse.sparkline.length).toBe(72 * 2 + 1);
+    const site = Object.values(SITES).find((s) => s.scope === "UA");
+    if (!site) throw new Error("no UA site");
+    const html = ReactDOMServer.renderToStaticMarkup(
+      <InTheAir pulse={pulse} site={site} basemapHref={null} scheduleAt={NOW} now={NOW} />
+    );
+    expect(html).toContain("From now through the next 3 days: peak 1, low 0");
+    db.close();
+  });
+});
+
 describe("the in-the-air block", () => {
   const site = Object.values(SITES).find((s) => s.scope === "UA");
   if (!site) throw new Error("no UA site");
@@ -233,7 +524,6 @@ describe("the in-the-air block", () => {
         flight: l.flightNumber,
         departure: l.departure,
         arrival: l.arrival,
-        aircraftType: l.aircraftType,
       });
     }
     // Landing soonest first; the Hawaii leg has no curve on the map.
@@ -277,6 +567,8 @@ describe("the in-the-air block", () => {
     const html = render(pulse, NOW - IN_AIR_SCHEDULE_STALE_SEC - 600);
     expect(html).toContain("Flight schedules were last refreshed");
     expect(html).toContain("no count of Starlink planes in the air right now");
+    // Still the page's heading for this panel, as when it counts.
+    expect(html).toMatch(/<h2 class="[^"]*">In the air now<\/h2>/);
     expect(html).not.toContain("js-air-count");
     expect(html).not.toContain("glow-accent js-air");
     expect(html).not.toContain(AIR_DATA_ID);
@@ -296,6 +588,20 @@ describe("the in-the-air block", () => {
     expect(expected).toBe(pulse.now + 1);
     expect(html).toContain(`class="js-air-count">${expected}<`);
     expect(shipped(html).asOf).toBe(NOW);
+    db.close();
+  });
+
+  test("the range under the line takes in a count read after the line was sampled", () => {
+    const db = seeded();
+    const pulse = computePulse(db, "UA", NOW);
+    const later = NOW + 30 * 60;
+    const { n } = inAirNow(pulse, NOW, later);
+    // The line's own peak is behind the count here; the caption must not be.
+    const lagging = { ...pulse, peak: n - 1, trough: n + 1 };
+    const html = render(lagging, NOW, later);
+    expect(html).toContain(`class="js-air-count">${n}<`);
+    expect(html).toContain(`peak ${n}, low ${n} in the air at once`);
+    expect(html).toContain(`Peak ${n}.`);
     db.close();
   });
 

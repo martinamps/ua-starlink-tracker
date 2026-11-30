@@ -21,6 +21,8 @@ import { COUNTERS, GAUGES, metrics, normalizeScopeTag } from "../observability/m
 import { type JobHandle, startJob } from "../utils/job-runner";
 import { info, error as logError, warn } from "../utils/logger";
 import { SLACK_MENTION, notifySlack } from "../utils/notify";
+import { requestMemo } from "../utils/ttl-cache";
+import { placeholders } from "./sql/fragments";
 
 export type SourceId =
   | "sheet_scrape"
@@ -215,9 +217,12 @@ export function readSourceState(db: Database, id: SourceId, scope: string): Sour
   const row = db.query("SELECT value FROM meta WHERE key = ?").get(metaKey(id, scope)) as {
     value: string;
   } | null;
-  if (!row) return null;
+  return row ? parseSourceState(row.value) : null;
+}
+
+function parseSourceState(value: string): SourceState | null {
   try {
-    const parsed = JSON.parse(row.value) as Partial<SourceState>;
+    const parsed = JSON.parse(value) as Partial<SourceState>;
     if (typeof parsed.firstSeenAt !== "number") return null;
     return {
       firstSeenAt: parsed.firstSeenAt,
@@ -499,20 +504,34 @@ export function capToQuietSources(
 ): string | null {
   const stampMs = stampIso ? Date.parse(stampIso) : Number.NaN;
   if (!stampIso || !Number.isFinite(stampMs)) return stampIso;
-  let cap = stampMs;
+  let quiet: number | null;
   try {
-    for (const id of PAGE_SOURCES) {
-      for (const scope of SOURCES[id].scopes()) {
-        if (scope !== airline && scope !== "ALL") continue;
-        const quietSince = readSourceState(db, id, scope)?.quietSince;
-        if (quietSince != null && quietSince < cap) cap = quietSince;
-      }
-    }
+    quiet = requestMemo(db, `quietSince:${airline}`, () => oldestQuietSince(db, airline));
   } catch (err) {
     logError("source-health: last-updated cap failed", err);
     return stampIso;
   }
-  return cap < stampMs ? new Date(cap).toISOString() : stampIso;
+  return quiet !== null && quiet < stampMs ? new Date(quiet).toISOString() : stampIso;
+}
+
+/** The earliest open quiet episode among the sources behind an airline's pages. */
+function oldestQuietSince(db: Database, airline: string): number | null {
+  const keys = PAGE_SOURCES.flatMap((id) =>
+    SOURCES[id]
+      .scopes()
+      .filter((scope) => scope === airline || scope === "ALL")
+      .map((scope) => metaKey(id, scope))
+  );
+  if (keys.length === 0) return null;
+  const rows = db
+    .query(`SELECT value FROM meta WHERE key IN (${placeholders(keys)})`)
+    .all(...keys) as { value: string }[];
+  let oldest: number | null = null;
+  for (const row of rows) {
+    const quietSince = parseSourceState(row.value)?.quietSince;
+    if (quietSince != null && (oldest === null || quietSince < oldest)) oldest = quietSince;
+  }
+  return oldest;
 }
 
 export function startSourceHealthJob(db: Database): JobHandle {

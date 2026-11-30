@@ -1,6 +1,8 @@
+import { aircraftName, normalizeAircraftType } from "../../airlines/aircraft-families";
 import type { SiteConfig } from "../../airlines/registry";
 import {
   AIR_DATA_ID,
+  AIR_GLYPH,
   type AirData,
   type AirWireLeg,
   BOARD_OPEN,
@@ -18,9 +20,17 @@ import { airportPairCurve } from "../routes-map/network";
 import { tailHref } from "../tail-link";
 import { fmt, utcDayTime } from "../ui/format";
 
-// computePulse's window runs six hours back to 66 ahead; "next 3 days" is
-// close enough for a reader and avoids the odd 6/66 split.
-const PULSE_WINDOW = "next 3 days";
+/** What the line covers, from now: "3 days" when it runs the whole way, else
+ * the hours the stored schedule reaches, or its minutes under an hour, so the
+ * caption and the mark under the line name the same span. */
+export function pulseSpan(pulse: FleetPulse): { next: string; end: string } {
+  const minutes = Math.floor((pulse.through - pulse.asOf) / 60);
+  const hours = Math.floor(minutes / 60);
+  if (hours >= 72) return { next: "3 days", end: "in 3 days" };
+  if (hours < 1) return { next: `${fmt(minutes)} minutes`, end: `in ${fmt(minutes)} min` };
+  if (hours === 1) return { next: "hour", end: "in 1 hour" };
+  return { next: `${fmt(hours)} hours`, end: `in ${fmt(hours)} hours` };
+}
 
 export const IN_THE_AIR_ID = "in-the-air";
 
@@ -67,8 +77,10 @@ export function airData(pulse: FleetPulse, site: SiteConfig, withMap: boolean): 
   const zones: Record<string, string> = {};
   const dots: Record<string, [number, number]> = {};
   const aircraftTypes: string[] = [];
-  const typeIndex = (t: string | null) => {
-    if (!t) return -1;
+  // The site's own name for the type ("E175", "CRJ700"), not the feed's code.
+  const typeIndex = (raw: string | null) => {
+    if (!raw || normalizeAircraftType(raw) === "unknown") return -1;
+    const t = aircraftName(raw);
     let i = aircraftTypes.indexOf(t);
     if (i < 0) i = aircraftTypes.push(t) - 1;
     return i;
@@ -122,8 +134,8 @@ function AirMap({ basemapHref }: { basemapHref: string }) {
         aria-hidden="true"
       >
         <defs>
-          <path id="air-plane-lg" d={PLANE} transform="scale(1.9)" />
-          <path id="air-plane-sm" d={PLANE} transform="scale(0.85)" />
+          <path id="air-plane-lg" d={PLANE} transform={`scale(${AIR_GLYPH.lg.scale})`} />
+          <path id="air-plane-sm" d={PLANE} transform={`scale(${AIR_GLYPH.sm.scale})`} />
         </defs>
         <g
           className="js-air-routes stroke-accent"
@@ -170,7 +182,7 @@ export function InTheAir({
       <Section bare wide id={IN_THE_AIR_ID}>
         <Panel className="glow-accent">
           <div className="text-center">
-            <Eyebrow>In the air now</Eyebrow>{" "}
+            <Eyebrow as="h2">In the air now</Eyebrow>
             <div className="flex items-baseline justify-center gap-3 mb-1">
               <StatValue size="xl" accent>
                 —
@@ -189,6 +201,12 @@ export function InTheAir({
     );
   }
   const haveData = anyData;
+  const span = pulseSpan(pulse);
+  // The line was sampled when the memo was made, up to a minute before this
+  // request's count: the caption's peak and low take the count in, so the
+  // number above never sits outside the range printed under it.
+  const peak = Math.max(pulse.peak, n);
+  const trough = Math.min(pulse.trough, n);
   const data = airData(pulse, site, Boolean(basemapHref));
   const legs = expandAir(data);
   const aloft = airAloftAt(legs, data.until, at).aloft;
@@ -203,7 +221,7 @@ export function InTheAir({
     <Section bare wide id={IN_THE_AIR_ID}>
       <Panel className={haveData ? "glow-accent js-air" : "glow-accent"}>
         <div className="text-center">
-          <Eyebrow>In the air now</Eyebrow>{" "}
+          <Eyebrow as="h2">In the air now</Eyebrow>
           <div className="flex items-baseline justify-center gap-3 mb-1">
             <span className="status-dot animate-pulse-glow" hidden={n === 0} />
             <StatValue size="xl" accent>
@@ -248,7 +266,7 @@ export function InTheAir({
         )}{" "}
         {data.legs.length > 0 && (
           <div className="js-air-board mt-5 text-sm" hidden={n === 0}>
-            <Eyebrow>Landing soonest first</Eyebrow>{" "}
+            <Eyebrow as="h3">Landing soonest first</Eyebrow>
             <ul
               className="js-air-top"
               // biome-ignore lint/security/noDangerouslySetInnerHtml: rows escape every value (airRowHtml)
@@ -262,16 +280,20 @@ export function InTheAir({
             </details>
           </div>
         )}{" "}
-        {pulse.sparkline.length > 0 && pulse.peak > 0 && (
+        {pulse.sparkline.length > 1 && peak > 0 && (
           <div className="mt-6 text-center">
             <Sparkline
               values={pulse.sparkline}
-              peak={pulse.peak}
+              peak={peak}
               className="h-16 w-full"
-              label={`Starlink aircraft in the air, ${PULSE_WINDOW}. Peak ${fmt(pulse.peak)}.`}
-            />
+              label={`Starlink aircraft in the air from now through the next ${span.next}. Peak ${fmt(peak)}.`}
+            />{" "}
+            <p className="mt-1 flex justify-between text-xs text-muted" aria-hidden="true">
+              <span>Now</span> <span>{span.end}</span>
+            </p>{" "}
             <p className="text-xs text-muted mt-2 tabular-nums">
-              Next 3 days: peak {fmt(pulse.peak)}, low {fmt(pulse.trough)} in the air at once.
+              From now through the next {span.next}: peak {fmt(peak)}, low {fmt(trough)} in the air
+              at once.
             </p>
           </div>
         )}

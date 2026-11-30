@@ -228,7 +228,10 @@ export interface ScheduledAirborneLeg {
 export interface FleetPulse {
   /** Equipped tails the schedule has in the air at asOf, each counted once. */
   now: number;
+  /** In the air every half hour from asOf to `through`. */
   sparkline: number[];
+  /** The second of the line's last sample: asOf when there is no line. */
+  through: number;
   peak: number;
   trough: number;
   totalHours: number;

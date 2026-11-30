@@ -13,7 +13,7 @@ import {
   trackingMethod,
   typeGapSentences,
 } from "../airlines/published-count";
-import { AIRLINES, type SiteConfig } from "../airlines/registry";
+import { AIRLINES, type AirlineConfig, type SiteConfig } from "../airlines/registry";
 import type { AirlineChartCount, AirlineChartGaps } from "../database/roster";
 import type { FleetSearchResult } from "../server/fleet-search";
 import type { FleetAnchorRow, FleetPageData } from "../types";
@@ -170,6 +170,25 @@ interface FleetPageProps {
   search?: FleetSearchResult | null;
   /** The query as typed, refilled into the box. */
   searchValue?: string;
+  /** The data's own last-updated date, "November 30, 2026"; never the request clock. */
+  asOf?: string;
+}
+
+/**
+ * The header's count as one dated sentence that answers the page's question by
+ * itself, for an airline counted tail by tail with no chart of its own beside
+ * it (the header's plain case). llms.txt states the same sentence.
+ */
+export function fleetOpening(
+  cfg: AirlineConfig,
+  data: Pick<FleetPageData, "totalStarlink" | "totalFleet">,
+  asOf: string | undefined,
+  /** The header's other cases: a partner's parts, or the airline's own chart. */
+  other: { countParts?: string | null; airlineCount?: AirlineChartCount | null } = {}
+): string | null {
+  if (!asOf || data.totalFleet === 0 || other.countParts || other.airlineCount) return null;
+  if (trackingMethod(cfg) === "type") return null;
+  return `As of ${asOf}, ${fmt(data.totalStarlink)} of ${fmt(data.totalFleet)} ${cfg.shortName} aircraft (${pct(data.totalStarlink, data.totalFleet)}) have Starlink.`;
 }
 
 export default function FleetPage({
@@ -189,6 +208,7 @@ export default function FleetPage({
   now,
   search = null,
   searchValue,
+  asOf,
 }: FleetPageProps) {
   const pipeline: PipelineMap = new Map(data.progressTails.map((r) => [r.tail, r]));
   const marks: TailMarks = {
@@ -259,10 +279,12 @@ export default function FleetPage({
               .
             </>
           ) : (
-            <>
-              {fmt(data.totalStarlink)} of {fmt(data.totalFleet)} aircraft (
-              {pct(data.totalStarlink, data.totalFleet)}) have Starlink.
-            </>
+            (scopeCode && fleetOpening(AIRLINES[scopeCode], data, asOf)) || (
+              <>
+                {fmt(data.totalStarlink)} of {fmt(data.totalFleet)} aircraft (
+                {pct(data.totalStarlink, data.totalFleet)}) have Starlink.
+              </>
+            )
           )
         }
       >

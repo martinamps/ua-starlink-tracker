@@ -165,6 +165,60 @@ describe("resolveFleetQuery: types", () => {
     expect(resolveFleetQuery("dreamliner", deps({ types: [] })).kind).toBe("none");
   });
 
+  test("a type the by-type list shows with no page is named, never called unknown", () => {
+    const noMax = aircraftPagesFor("UA").filter((d) => !/MAX/.test(d.family));
+    const listed = [
+      { label: "737 MAX 8", names: ["737 MAX 8", "737-max-8", "b38m"] },
+      { label: "737 MAX 9", names: ["737 MAX 9", "737-max-9", "b39m"] },
+    ];
+    const r = resolveFleetQuery("max", deps({ types: noMax, listed }));
+    expect(r).toEqual({
+      kind: "none",
+      query: "max",
+      reason: "listed_only",
+      listed: ["737 MAX 8", "737 MAX 9"],
+    });
+    const alias = resolveFleetQuery("B39M", deps({ types: noMax, listed }));
+    expect(alias.kind === "none" && alias.reason === "listed_only" && alias.listed).toEqual([
+      "737 MAX 9",
+    ]);
+    expect(resolveFleetQuery("zzzz", deps({ types: noMax, listed })).kind).toBe("none");
+    expect(resolveFleetQuery("max", deps({ pinned: null, types: [], listed }))).toMatchObject({
+      reason: "no_match",
+    });
+  });
+
+  test("one type with a page and one without: the page is offered, the other named", () => {
+    const onlyMax8 = aircraftPagesFor("UA").filter((d) => d.family !== "B737-MAX9");
+    const r = resolveFleetQuery(
+      "max",
+      deps({ types: onlyMax8, listed: [{ label: "737 MAX 9", names: ["737 MAX 9"] }] })
+    );
+    expect(r.kind).toBe("list");
+    if (r.kind !== "list") return;
+    expect(r.hits.map((h) => h.href)).toEqual(["/fleet/737-max-8"]);
+    expect(r.listed).toEqual(["737 MAX 9"]);
+  });
+
+  // "787" with no 787 page used to hop straight to flight UA787: a visitor who
+  // typed a model the list below shows is offered the flight, and told the
+  // type is in the list, as they are when the type has a page.
+  test("a model number with no page is never a silent hop to the flight", () => {
+    const no787 = aircraftPagesFor("UA").filter((d) => d.family !== "B787");
+    const r = resolveFleetQuery(
+      "787",
+      deps({ types: no787, listed: [{ label: "787", names: ["787", "B787"] }] })
+    );
+    expect(r.kind).toBe("list");
+    if (r.kind !== "list") return;
+    expect(r.hits.map((h) => h.href)).toEqual(["/check-flight/UA787"]);
+    expect(r.listed).toEqual(["787"]);
+    // A number that names no listed type is still the flight.
+    expect(go("800", deps({ types: no787, listed: [{ label: "787", names: ["787"] }] }))).toBe(
+      "/check-flight/UA800"
+    );
+  });
+
   test("a number that is a type and a flight offers both", () => {
     const r = resolveFleetQuery("738", deps());
     expect(r.kind).toBe("list");
@@ -333,6 +387,25 @@ describe("/fleet?q= on the live router", () => {
     const res = await get(registryTail, HUB);
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toMatch(new RegExp(`/fleet(/|#t-)${registryTail}$`));
+  });
+
+  // The answer sits right above the by-type bars: whatever the snapshot
+  // serves, it never says a type the bars show is unknown.
+  test("a word naming a type in the bars is never answered 'nothing matches'", async () => {
+    const plain = await (await app.dispatch(req("/fleet", UA))).text();
+    const bars = [...plain.matchAll(/class="truncate text-secondary[^"]*">([^<]+)</g)].map(
+      (m) => m[1]
+    );
+    for (const q of ["max", "787", "Embraer"]) {
+      const named = bars.filter((l) => l.toLowerCase().split(/\s+/).includes(q.toLowerCase()));
+      if (named.length === 0) continue;
+      const res = await get(q);
+      if (res.status === 302) continue;
+      const html = await res.text();
+      const answer = html.match(/id="fleet-search-result".*?<\/(p|div)>/s)?.[0] ?? "";
+      expect(answer).not.toContain("Nothing on this site matches");
+      for (const label of named) expect(answer).toContain(label);
+    }
   });
 
   test("no match says so, keeps the page, and stays out of the index", async () => {
