@@ -699,6 +699,18 @@ const TOOL_PARAMS: Record<string, string[]> = Object.fromEntries(
   buildTools("ALL").map((t) => [t.name, Object.keys(t.inputSchema.properties)])
 );
 
+/**
+ * What llms.txt prints about a host's connector: each tool's name and the
+ * sentence its own description opens with. Read from buildTools, so a tool
+ * added, renamed or reworded there can't leave the file stating an old list.
+ */
+export function mcpToolIndex(scope: Scope): { name: string; opens: string }[] {
+  return buildTools(scope).map((t) => ({
+    name: t.name,
+    opens: t.description.match(/^.*?\.(?=\s|$)/s)?.[0] ?? t.description,
+  }));
+}
+
 // Cheap edit-distance for "did you mean" — tool names are short, so O(n*m) is fine.
 function levenshtein(a: string, b: string): number {
   const m = a.length;
