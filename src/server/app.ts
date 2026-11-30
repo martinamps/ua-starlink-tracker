@@ -67,6 +67,7 @@ import {
   splitByMethod,
   statedCount,
   statsParts,
+  trackedAirlineOrder,
   trackingMethod,
   unnamedSentence,
 } from "../airlines/published-count";
@@ -2409,7 +2410,15 @@ export function hubAirlinePageIndexable(cfg: AirlineConfig): boolean {
  * favour of the brand host that ranks for them. */
 function hubHomeLinks(ctx: RequestContext): HubHomeLinks {
   const hubUrls = hubUrlFamilies(ctx.site, ctx.getReader);
-  const tracked = hubUrls.trackedAirlines.map((cfg) => {
+  // The order the rollout cards above and /airlines use, so one page never
+  // lists the same airlines two ways.
+  const ordered = trackedAirlineOrder(
+    hubUrls.trackedAirlines.map((cfg) => ({
+      cfg,
+      stat: ctx.getReader(cfg.code).getPerAirlineStats()[0] ?? { starlink: 0 },
+    }))
+  );
+  const tracked = ordered.map(({ cfg }) => {
     const live = siteForAirline(cfg.code, true);
     return {
       href: live ? `https://${live.canonicalHost}/` : `/airlines/${airlineSlug(cfg)}`,

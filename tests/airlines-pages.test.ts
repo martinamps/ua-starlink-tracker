@@ -170,6 +170,16 @@ describe("hub /airlines index", () => {
     const table = index.slice(index.indexOf("<tbody"), index.indexOf("</tbody>"));
     expect(homeOrder).toHaveLength(names.length);
     expect(order(table.split("<tr").slice(1))).toEqual(homeOrder);
+
+    // The home's airline chip groups keep that order too, within each group.
+    const nav = home.slice(home.indexOf('aria-label="Airlines"'));
+    const groups = nav.slice(0, nav.indexOf("</nav>")).split("<h2").slice(1);
+    const chipped = groups.flatMap((g) => {
+      const inGroup = order(g.split("<a").slice(1));
+      expect(inGroup).toEqual(homeOrder.filter((n) => inGroup.includes(n)));
+      return inGroup;
+    });
+    expect(chipped.sort()).toEqual([...homeOrder].sort());
   });
 
   // Fault 13 of the 30 Nov phone read: drawn by the stylesheet (content:), the
