@@ -421,11 +421,14 @@ export function Chip({
 export function PageHeader({
   eyebrow,
   title,
+  answer,
   dek,
   children,
 }: {
   eyebrow?: React.ReactNode;
   title: React.ReactNode;
+  /** A short line the reader came for (is it free?), between title and dek. */
+  answer?: React.ReactNode;
   dek?: React.ReactNode;
   /** Anything that belongs to the header but isn't prose — a stat strip. */
   children?: React.ReactNode;
@@ -439,6 +442,13 @@ export function PageHeader({
         <h1 className={H1} aria-label={heading.label}>
           {heading.words}
         </h1>{" "}
+        {answer && (
+          <>
+            <p className="mx-auto mt-2 max-w-2xl text-base text-primary text-pretty">
+              {answer}
+            </p>{" "}
+          </>
+        )}
         {dek && (
           <p className="mx-auto mt-2 max-w-2xl text-base text-secondary text-pretty">{dek}</p>
         )}{" "}

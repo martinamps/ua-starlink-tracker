@@ -5,6 +5,7 @@
  */
 
 import { beforeAll, describe, expect, test } from "bun:test";
+import { freeLineLimit, freeTermsFor } from "../src/airlines/free-terms";
 import {
   AIRLINES,
   type AirlineConfig,
@@ -22,7 +23,8 @@ import {
   factsForCode,
   formatFactDate,
 } from "../src/airlines/rollout-facts";
-import { factsHeadline } from "../src/components/airlines-page";
+import { factsHeadline, trackedHeadline } from "../src/components/airlines-page";
+import { factsPageStage } from "../src/components/atoms";
 import { dateRuns } from "../src/components/ui/format";
 import { createReaderFactory } from "../src/database/reader";
 import { createApp, hubAirlinePageIndexable, hubUrlFamilies } from "../src/server/app";
@@ -339,6 +341,125 @@ describe("hub /airlines/{slug} detail pages (tracked airlines)", () => {
   });
 });
 
+describe("hub airline pages answer first", () => {
+  const h1Of = (body: string) =>
+    body.match(/<h1[^>]*>([\s\S]*?)<\/h1>/)?.[1].replace(/<!-- -->/g, "") ?? "";
+  const titleOf = (body: string) => body.match(/<title>([^<]*)<\/title>/)?.[1] ?? "";
+
+  test("a tracked page's H1 answers yes where its facts say Starlink is flying; its title is unchanged", async () => {
+    for (const cfg of trackedRoster()) {
+      if (cfg.communitySource) continue;
+      const entry = factsForCode(cfg.code);
+      const body = await (await get(`/airlines/${airlineSlug(cfg)}`, hub.canonicalHost)).text();
+      const flying = entry?.status === "installing" || entry?.status === "complete";
+      if (flying) {
+        expect(h1Of(body), cfg.code).toStartWith(
+          html(`Does ${entry?.titleName ?? entry?.shortName} Have Starlink? Yes — `)
+        );
+      } else {
+        expect(h1Of(body), cfg.code).not.toContain("Yes");
+      }
+      expect(titleOf(body), cfg.code).toBeOneOf([
+        `Does ${cfg.shortName} Have Starlink? By Aircraft Type`,
+        `${cfg.name} Starlink Rollout`,
+      ]);
+    }
+  });
+
+  test("the headline's answer is the stage the lists show", () => {
+    const stat = (starlink: number, total: number) => ({ starlink, total }) as never;
+    const cfg = AIRLINES.UA as AirlineConfig;
+    const entry = factsForCode("UA");
+    expect(trackedHeadline(cfg, stat(10, 100), entry)).toEndWith("Yes — Rollout Under Way");
+    expect(trackedHeadline(cfg, stat(70, 100), entry)).toEndWith("Yes — Mostly Done");
+    expect(trackedHeadline(cfg, stat(100, 100), entry)).toEndWith("Yes — Rollout Complete");
+    expect(trackedHeadline(cfg, stat(10, 100), null)).toBeNull();
+    expect(
+      trackedHeadline(cfg, stat(10, 100), entry && { ...entry, status: "announced" })
+    ).toBeNull();
+  });
+
+  test("a tracked page says who the Wi-Fi is free for near the top, where its summary doesn't", async () => {
+    for (const cfg of trackedRoster()) {
+      const entry = factsForCode(cfg.code);
+      if (cfg.communitySource || !entry) continue;
+      const body = await (await get(`/airlines/${airlineSlug(cfg)}`, hub.canonicalHost)).text();
+      const header = body
+        .slice(body.indexOf("<h1"), body.indexOf("</header>"))
+        .replace(/<!-- -->/g, "");
+      const terms = freeTermsFor(entry.slug);
+      const saysFree = /\bfree\b|complimentary|no cost/i.test(entry.summary);
+      expect(header, cfg.code).not.toMatch(/<p[^>]*>\s*<\/p>/);
+      if (terms && !saysFree) {
+        expect(header, cfg.code).toContain(prose(`Starlink Wi-Fi is free for ${terms.freeFor}.`));
+        const where = freeLineLimit(entry.slug);
+        if (where) expect(header, cfg.code).toContain(prose(`${where}.`));
+      } else {
+        expect(header, cfg.code).not.toContain("Starlink Wi-Fi is free for");
+      }
+    }
+  });
+
+  test("an airline's own figure in a summary is joined to our count: its words, source and date", async () => {
+    const joined = AIRLINE_FACTS.filter((e) => e.ownFigure);
+    expect(joined.length).toBeGreaterThan(0);
+    for (const entry of joined) {
+      const own = entry.ownFigure!;
+      expect(entry.summary.toLowerCase(), entry.slug).toContain(own.words.toLowerCase());
+      const fact = entry.facts.find((f) => f.source.url === own.source);
+      expect(fact, `${entry.slug}: ownFigure.source is not one of its facts`).toBeDefined();
+      expect(fact?.superseded, entry.slug).toBeUndefined();
+      const body = await (await get(`/airlines/${entry.slug}`, hub.canonicalHost)).text();
+      const note = body.match(/<p[^>]*data-own-figure=""[^>]*>([\s\S]*?)<\/p>/)?.[1];
+      if (!note) continue; // no count card without fleet data
+      const text = note.replace(/<[^>]+>/g, "").replace(/<!-- -->/g, "");
+      expect(text, entry.slug).toContain(prose(own.words));
+      expect(text, entry.slug).toContain(formatFactDate(factStamp(fact!).date));
+    }
+  });
+
+  test("every airline page's sections are headings, so a screen reader can jump between them", async () => {
+    const pages = [
+      ...trackedRoster()
+        .filter((c) => !c.communitySource)
+        .map((c) => airlineSlug(c)),
+      ...contentOnlyFacts().map((e) => e.slug),
+    ];
+    for (const slug of pages) {
+      const body = (await (await get(`/airlines/${slug}`, hub.canonicalHost)).text()).replace(
+        /<!-- -->/g,
+        ""
+      );
+      const h2s = [...body.matchAll(/<h2[^>]*>([^<]*)<\/h2>/g)].map((m) => m[1]);
+      expect(
+        h2s.some((h) => h.endsWith(": sources")),
+        `${slug} sources heading`
+      ).toBe(true);
+      const entry = factsBySlug(slug);
+      if (entry?.status !== "not_starlink")
+        expect(h2s, `${slug} status heading`).toContain("Rollout status");
+    }
+  });
+
+  test("a fact about another service is labelled with it", async () => {
+    const withTopic = AIRLINE_FACTS.flatMap((e) =>
+      e.facts.filter((f) => f.topic && !f.superseded).map((f) => ({ e, f }))
+    );
+    expect(withTopic.length).toBeGreaterThan(0);
+    for (const { e, f } of withTopic) {
+      const body = await (await get(`/airlines/${e.slug}`, hub.canonicalHost)).text();
+      expect(body, e.slug).toContain(`${f.topic}</span> · <!-- -->${prose(f.fact)}`);
+    }
+  });
+
+  test("a pill never says no twice", async () => {
+    for (const entry of contentOnlyFacts()) {
+      const label = factsPageStage(entry).label;
+      expect(label, entry.slug).not.toMatch(/^No .*· No /);
+    }
+  });
+});
+
 describe("hub /airlines/{slug} facts pages (content-level roster)", () => {
   test("every entry serves with an as-of stamp and a source link per fact", async () => {
     for (const entry of contentOnlyFacts()) {
@@ -383,7 +504,9 @@ describe("hub /airlines/{slug} facts pages (content-level roster)", () => {
   test("every facts page shows its status label beside the headline", async () => {
     for (const entry of contentOnlyFacts()) {
       const body = await (await get(`/airlines/${entry.slug}`, hub.canonicalHost)).text();
-      expect(body, `${entry.slug} missing statusLabel`).toContain(entry.statusLabel);
+      expect(body, `${entry.slug} missing its status`).toContain(
+        prose(factsPageStage(entry).label)
+      );
     }
   });
 
