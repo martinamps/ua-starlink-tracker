@@ -24,7 +24,8 @@ const app = createApp(openSnapshot());
 // An airline the hub's lookup answers itself (Aer Lingus, by route) still has
 // its fact for the surfaces that don't, but is no example of a refusal.
 const lookupCodes = new Set(hubLookupAirlines().map((a) => a.iata));
-const answered = contentOnlyFacts();
+// Virgin Australia answers no number from its facts (qatar-operated.ts).
+const answered = contentOnlyFacts().filter((e) => e.flightFacts !== false);
 const negatives = answered.filter((e) => e.status === "not_starlink");
 const announced = answered.filter((e) => e.status === "announced");
 const flying = answered.filter(

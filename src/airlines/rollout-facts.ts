@@ -181,6 +181,10 @@ export interface AirlineFactsEntry {
    * speaks for that brand (`brands`) or for the whole group, never with
    * another brand's, and with nothing where there is neither. */
   brandCodes?: Readonly<Record<string, GroupBrand>>;
+  /** false: no flight number under `iata` is answered from these facts.
+   * Virgin Australia's Starlink is on the flights Qatar Airways flies for it,
+   * answered in qatar-operated.ts; its own flights keep the bare refusal. */
+  flightFacts?: false;
 }
 
 export interface GroupBrand {
@@ -1088,6 +1092,59 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "One Mile at a Time",
           url: "https://onemileatatime.com/news/virgin-atlantic-free-starlink-wi-fi/",
+        },
+      },
+    ],
+  },
+  {
+    // Every sentence is Virgin Australia's own. Its Starlink is on the Doha
+    // flights Qatar Airways flies for it (VA1-VA29), on Qatar's aircraft; the
+    // flights it flies itself use Intelsat. Their flight answers are built in
+    // qatar-operated.ts from Qatar's 777 rule, not from these facts.
+    slug: "virgin-australia",
+    name: "Virgin Australia",
+    shortName: "Virgin Australia",
+    iata: "VA",
+    status: "installing",
+    statusLabel: "On Qatar-operated Doha flights",
+    flightFacts: false,
+    summary:
+      "Virgin Australia says its Doha flights, VA1 to VA29, are operated by Qatar Airways with its Boeing 777 aircraft and complimentary Starlink Wi-Fi for all passengers. The flights it operates itself use Intelsat's Wi-Fi Onboard.",
+    facts: [
+      {
+        fact: "Virgin Australia says passengers on its new Doha flights travel on Qatar Airways' Boeing 777 aircraft, with complimentary high-speed Starlink Wi-Fi available onboard for all passengers through the entire journey. The release names these flights VA1-29.",
+        asOf: "2025-06-12",
+        source: {
+          label: "Virgin Australia newsroom",
+          url: "https://www.virginaustralia.com/au/en/newsroom/2025/6/virgin-australia-takes-off-to-doha/",
+          by: "airline",
+        },
+      },
+      {
+        fact: "Virgin Australia says passengers on its Melbourne-Doha flights, launched December 1, 2025, travel on Qatar Airways' Boeing 777 aircraft, with complimentary high-speed Starlink Wi-Fi available onboard for all passengers through the entire journey.",
+        asOf: "2025-12-01",
+        source: {
+          label: "Virgin Australia newsroom",
+          url: "https://www.virginaustralia.com/au/en/newsroom/2025/12/virgin-australia-to-take-off-with-first-ever-melbourne-doha-flights/",
+          by: "airline",
+        },
+      },
+      {
+        fact: "Virgin Australia says Qatar Airways operates its Australia-Doha routes on its behalf with VA flight numbers VA1 to VA29, with complimentary high-speed Starlink Wi-Fi for all passengers through the entire journey to Doha; terms apply, and Starlink is available on the Boeing 777 now and other select aircraft. Sydney and Melbourne services resumed on June 15, 2026, and Brisbane and Perth services are due to resume in December 2026.",
+        accessed: "2026-11-30",
+        source: {
+          label: "Virgin Australia: Qatar Airways-operated flights",
+          url: "https://www.virginaustralia.com/au/en/travel-info/flying-with-us/qatar-wetlease/",
+          by: "airline",
+        },
+      },
+      {
+        fact: "Virgin Australia's own inflight Wi-Fi is Intelsat's Wi-Fi Onboard, using 2Ku technology. Its rollout does not include the F100, A320 or B737-700 aircraft, and Virgin Australia cannot guarantee an aircraft has it. Beyond, Velocity Platinum, Platinum Plus and Business Class guests get complimentary access; others can buy a pass.",
+        accessed: "2026-11-30",
+        source: {
+          label: "Virgin Australia: inflight connectivity",
+          url: "https://www.virginaustralia.com/au/en/travel-info/onboard-experience/inflight-connectivity/",
+          by: "airline",
         },
       },
     ],

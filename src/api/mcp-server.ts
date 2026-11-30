@@ -39,6 +39,11 @@ import {
   trackingMethod,
 } from "../airlines/published-count";
 import {
+  qatar777Share,
+  qatarOperatedReason,
+  qatarOperatedVaNumber,
+} from "../airlines/qatar-operated";
+import {
   AIRLINES,
   type AirlineCode,
   type AirlineConfig,
@@ -874,6 +879,12 @@ async function toolCheckFlight(
   }
   if (!isRealIsoDate(date)) return invalidDateError();
 
+  // VA1-VA29: Qatar Airways flies them for Virgin Australia (qatar-operated.ts).
+  const qatarOperated = hostReader.scope === "ALL" ? qatarOperatedVaNumber(flightNumber) : null;
+  if (qatarOperated) {
+    return renderQatarOperated(qatarOperated, date, getReader("QR").getFleetRoster());
+  }
+
   // "lookup": the hub's MCP flight tools answer hubFlightLookup carriers
   // (QR), matching /api/check-any-flight.
   const carrier = resolveFlightToolCarrier(hostReader, getReader, flightNumber, "lookup");
@@ -1485,6 +1496,21 @@ function renderQatarCheckFlight(
       verdict
     )
   );
+}
+
+/** The hub's check_flight text for VA1-VA29, worded as a Qatar answer by
+ * type: "Likely" only at the same 80% bar, never a yes. */
+function renderQatarOperated(
+  number: string,
+  date: string,
+  roster: ReadonlyArray<{ tail_number: string; aircraft_type: string | null }>
+): ToolResult {
+  const share = qatar777Share(roster);
+  const headline =
+    share.share !== null
+      ? `${share.share >= 0.8 ? "Likely" : "Uncertain"} — about ${Math.floor(share.share * 100)}% of Qatar's Boeing 777s are fitted — ${number} on ${date}.`
+      : `Maybe — ${number} on ${date}.`;
+  return textResult(`${headline} ${qatarOperatedReason(number, share)}`);
 }
 
 /**
