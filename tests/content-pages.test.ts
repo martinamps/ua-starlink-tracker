@@ -219,6 +219,27 @@ describe("intent pages", () => {
     expect(text).not.toMatch(/2 days/);
   });
 
+  // An Alaska answer about a known aircraft is verified only for a type
+  // alaskaair.com settles; the lines a search result or an assistant shows
+  // must not promise more than the page body.
+  test("alaska /how-to-check summaries promise no verified answer; united's still do", async () => {
+    const descriptions = (html: string) =>
+      [
+        html.match(/<meta name="description" content="([^"]*)"/)?.[1],
+        html.match(/"@type":"HowTo"[\s\S]*?"description":"([^"]*)"/)?.[1],
+      ].filter((d): d is string => d !== undefined);
+    const alaska = descriptions((await getText("/how-to-check", AS)).text);
+    expect(alaska.length).toBe(2);
+    for (const d of alaska) expect(d).not.toMatch(/verified/i);
+    const united = descriptions((await getText("/how-to-check", UA)).text);
+    expect(united.length).toBe(2);
+    for (const d of united) expect(d).toMatch(/verified/i);
+
+    const line = (llms: string) => llms.split("\n").find((l) => l.includes("/how-to-check)")) ?? "";
+    expect(line((await getText("/llms.txt", AS)).text)).not.toMatch(/verified/i);
+    expect(line((await getText("/llms.txt", UA)).text)).toMatch(/verified/i);
+  });
+
   test("intent pages 404 where the feature is off", async () => {
     for (const site of Object.values(SITES)) {
       if (site.features.intentPages) continue;

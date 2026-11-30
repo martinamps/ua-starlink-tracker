@@ -1,5 +1,5 @@
 import type React from "react";
-import { type SiteConfig, siteAirline } from "../airlines/registry";
+import { type SiteConfig, siteAirline, verifierReadsWifi } from "../airlines/registry";
 import { siteShowsAircraftNotWifi } from "../api/check-flight-core";
 import { article } from "../utils/grammar";
 import { JsonLd } from "./faq";
@@ -30,7 +30,7 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
   // Only the united backend observes the Wi-Fi listing itself; other verifiers
   // see the aircraft, so every claim there is about the aircraft, never a
   // Wi-Fi reading, and no line says when the airline assigns it.
-  const readsWifi = cfg.verifierBackend === "united";
+  const readsWifi = verifierReadsWifi(cfg);
   const probability = <span className="font-semibold text-primary">probability</span>;
 
   const steps: Step[] = [
@@ -218,7 +218,7 @@ export default function HowToCheckPage({ site, pageLinks, currentPath }: HowToCh
           "@context": "https://schema.org",
           "@type": "HowTo",
           name: `How to check if ${article(cfg.name)} ${cfg.name} flight has Starlink Wi-Fi`,
-          description: `Check any ${cfg.name} flight for free Starlink Wi-Fi by flight number and date: verified near departure, a labeled probability before that.`,
+          description: `Check any ${cfg.name} flight for free Starlink Wi-Fi by flight number and date: ${readsWifi ? "verified near departure" : "an answer about the aircraft once it is known"}, a labeled probability before that.`,
           totalTime: "PT1M",
           step: steps.map((s, i) => ({
             "@type": "HowToStep",

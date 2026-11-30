@@ -2304,8 +2304,14 @@ const SITE_PAGES: SitePage[] = [
     feature: "intentPages",
     changefreq: "monthly",
     priority: "0.6",
-    llmsLine: (h) =>
-      `- [How to check a flight](https://${h}/how-to-check) — step-by-step guide to a verified answer`,
+    // "Verified" only where our check reads the Wi-Fi itself; elsewhere most
+    // answers about a known aircraft are listed, not verified.
+    llmsLine: (h) => {
+      const site = resolveSite(h);
+      return site && !verifierReadsWifi(siteAirline(site))
+        ? `- [How to check a flight](https://${h}/how-to-check) — step-by-step guide to checking a flight, and what each answer means`
+        : `- [How to check a flight](https://${h}/how-to-check) — step-by-step guide to a verified answer`;
+    },
   },
   {
     path: "/is-starlink-free",
@@ -6287,7 +6293,7 @@ const howToCheckPage: Handler = (ctx) => {
   const cfg = siteAirline(ctx.site);
   return renderSubPage(ctx, HowToCheckPage, "/how-to-check", {
     siteTitle: `How to Check If Your ${cfg.shortName} Flight Has Starlink Wi-Fi`,
-    siteDescription: `Enter your ${cfg.shortName} flight number and date to see if it has Starlink: verified once the aircraft is assigned, a probability before that. Also by tail number or route.`,
+    siteDescription: `Enter your ${cfg.shortName} flight number and date to see if it has Starlink: ${verifierReadsWifi(cfg) ? "verified once the aircraft is assigned" : "an answer about the aircraft once it is known"}, a probability before that. Also by tail number or route.`,
     keywords: `how to check ${cfg.shortName.toLowerCase()} starlink, how to know if my flight has starlink, does my ${cfg.shortName.toLowerCase()} flight have starlink, check flight wifi`,
     ogTitle: `How to Check If Your ${cfg.shortName} Flight Has Starlink`,
     ogDescription: `How to tell whether ${article(cfg.name)} ${cfg.name} flight has Starlink Wi-Fi: by flight number, tail number or route.`,
