@@ -259,7 +259,8 @@ function calendarResponse(
 }
 
 /**
- * A date more than a day past. A calendar app keeps polling a subscription
+ * A date more than a day past, or the day after once every logged departure
+ * has left (allDeparted). A calendar app keeps polling a subscription
  * long after the flight, and a 404 there shows as a failing calendar, so a
  * real flight gets a final event built from our stored rows alone. The date
  * window and the known-number gate keep the answerable URL space bounded.
@@ -294,6 +295,21 @@ function flownFeed(
   return calendarResponse(ctx, body, fn, date, CACHE.day);
 }
 
+/**
+ * The UTC day after the date, every departure we logged for it has left. The
+ * page turns final when the date ends at the flight's own airport; by the
+ * UTC date alone the feed stayed live for up to a day longer, giving odds and
+ * "not confirmed" next to a page that named the plane. The live path can't
+ * answer then anyway: the schedule rows have left upcoming_flights. An evening
+ * flight in the Americas still leaves after 00:00Z, so a row without a time,
+ * or one still to leave, keeps the feed live.
+ */
+export function allDeparted(history: readonly AssignmentLogRow[], now: number): boolean {
+  return (
+    history.length > 0 && history.every((r) => r.departure_time !== null && r.departure_time <= now)
+  );
+}
+
 export async function watchFeed(ctx: RequestContext): Promise<Response> {
   const cfg = tenantConfig(ctx.tenant);
   if (!cfg || !watchFeedEnabled(ctx.site)) return watchNotFound();
@@ -311,6 +327,9 @@ export async function watchFeed(ctx: RequestContext): Promise<Response> {
     buildAirlineFlightNumberVariants(cfg, parsed.fn),
     parsed.date
   );
+  if (window.daysOut === -1 && allDeparted(history, now)) {
+    return flownFeed(ctx, cfg, parsed.fn, parsed.date, window.daysOut, now);
+  }
   const verdict = await resolveFlightVerdict(cfg, ctx.reader, parsed.fn, parsed.date, {
     now,
     lookupTail: loggedTailLookup(history),

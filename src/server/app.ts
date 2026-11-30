@@ -404,7 +404,7 @@ import {
 import { type CrawlerDns, createCrawlerVerifier } from "./crawler-verify";
 import { FLEET_QUERY_MAX, type ListedType, resolveFleetQuery } from "./fleet-search";
 import { NOTICE_PREFIX, countNotice, createNoticeHandler } from "./flight-notice";
-import { flownAnswerFor } from "./flown-answer";
+import { flownAnswerFor, unheldLegs } from "./flown-answer";
 import {
   PROBE_SNIPPET,
   StarlinkIpDetector,
@@ -4922,7 +4922,7 @@ function flownAnswer(
   if (!ctx.site.features.flownAnswer || !dated || dated.body.error) return undefined;
   if (!datePassed(answerContext(ctx.site, dated, facts))) return undefined;
   try {
-    return flownAnswerFor(
+    const flown = flownAnswerFor(
       ctx,
       reader,
       dated.flightNumber,
@@ -4931,6 +4931,12 @@ function flownAnswer(
       buildFlightLookupVariants(cfg, dated.flightNumber),
       dated.leg
     );
+    if (dated.leg || flown.state !== "record" || cfg.statementRule) return flown;
+    const unheld = unheldLegs(
+      flown.departures,
+      legsHeldTogether(cfg, reader, dated.flightNumber, dated.date)
+    );
+    return unheld.length > 0 ? { ...flown, unheld } : flown;
   } catch (err) {
     logError(`Flown answer failed for ${dated.flightNumber} ${dated.date}`, err);
     return undefined;
