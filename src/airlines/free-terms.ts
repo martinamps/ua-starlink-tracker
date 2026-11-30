@@ -83,7 +83,7 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "hawaiian",
     access: "unsettled",
-    freeFor: "Passengers on Hawaiian flights with Starlink",
+    freeFor: "passengers on Hawaiian flights with Starlink",
     // The two held sources call it free and name no membership for Hawaiian;
     // the later one says a sign-up portal for Atmos Rewards was coming.
     need: "Neither source names one for Hawaiian. The later one says Alaska and Hawaiian were to introduce a portal for joining Atmos Rewards",
@@ -105,7 +105,7 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "emirates",
     access: "no-login",
-    freeFor: "Every passenger, in all cabins",
+    freeFor: "every passenger, in all cabins",
     need: "Nothing: no payment and no Skywards login",
     facts: [
       "https://www.emirates.com/media-centre/gaining-speed-at-40000-feet-emirates-set-to-operate-the-worlds-largest-starlink-enabled-international-wide-body-fleet-bringing-ultra-fast-connectivity-on-232-boeing-777-and-a380-aircraft/",
@@ -131,7 +131,7 @@ const DEFS: readonly FreeTermsDef[] = [
     slug: "iag",
     name: "British Airways",
     access: "unstated",
-    freeFor: "All customers, in every cabin",
+    freeFor: "all customers, in every cabin",
     need: null,
     facts: [
       "https://mediacentre.britishairways.com/news/19032026/british-airways-first-starlink-flight-takes-off-making-the-airline-the-first-in-the-uk-to-launch-the-fastest-wi-fi-in-the-sky",
@@ -140,7 +140,7 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "aer-lingus",
     access: "unstated",
-    freeFor: "Passengers in all cabins",
+    freeFor: "passengers in all cabins",
     need: null,
     facts: [
       "https://mediacentre.aerlingus.com/news/work-stream-or-game-aer-lingus-takes-off-with-starlink-the-fastest-wi-fi-in-the-sky/29032026",
@@ -150,7 +150,7 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "iberia",
     access: "sign-in",
-    freeFor: "All passengers, whatever the cabin or fare type",
+    freeFor: "all passengers, whatever the cabin or fare type",
     need: "To log in on the Iberia network with your email address or frequent flyer number",
     facts: [
       "https://www.aviacionline.com/english/commercial-aviation/europe/spain/all-of-iberia-s-a321xlrs-now-have-starlink-on-board_a6af5a5d74aa3de49099284b9",
@@ -159,7 +159,7 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "air-france",
     access: "account",
-    freeFor: "Passengers in all travel cabins",
+    freeFor: "passengers in all travel cabins",
     need: "A Flying Blue account, which can be created on board, free",
     facts: ["https://www.webwire.com/ViewPressRel.asp?aId=327474"],
   },
@@ -198,7 +198,7 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "airbaltic",
     access: "unstated",
-    freeFor: "Passengers, from boarding through the flight",
+    freeFor: "passengers, from boarding through the flight",
     need: null,
     facts: ["https://www.airbaltic.com/en/extra-services/fast-and-free-internet-on-board"],
   },
@@ -213,7 +213,7 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "korean-air",
     access: "unstated",
-    freeFor: "Passengers on Starlink aircraft; Asiana's is stated for all cabin classes",
+    freeFor: "passengers on Starlink aircraft; Asiana's is stated for all cabin classes",
     need: null,
     facts: [
       "https://onemileatatime.com/news/korean-air-free-starlink-wi-fi/",
@@ -223,7 +223,7 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "gulf-air",
     access: "unstated",
-    freeFor: "Passengers in all cabin classes",
+    freeFor: "passengers in all cabin classes",
     need: null,
     facts: [
       "https://centreforaviation.com/news/gulf-air-launches-first-aircraft-equipped-with-starlink-1359284",
@@ -232,7 +232,7 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "zipair",
     access: "unstated",
-    freeFor: "Passengers in all cabin classes",
+    freeFor: "passengers in all cabin classes",
     need: null,
     facts: [
       "https://centreforaviation.com/news/zipair-ceo-we-completed-installation-of-starlink-inflight-connectivity-on-entire-fleet-1367868",
@@ -241,7 +241,7 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "jsx",
     access: "no-login",
-    freeFor: "Passengers on all flights",
+    freeFor: "passengers on all flights",
     need: "Nothing: no login, by its 2022 announcement. On its ATR 42-600s, its 2026 release says, customers pick the network name and enter no card details",
     facts: [
       "https://privatejetcardcomparisons.com/2023/05/08/by-the-seat-private-jet-jsx-completes-starlink-wifi-installation/",
@@ -252,7 +252,7 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "air-new-zealand",
     access: "unstated",
-    freeFor: "Customers on equipped aircraft",
+    freeFor: "customers on equipped aircraft",
     need: null,
     starts: "On domestic jets from early 2027",
     facts: [

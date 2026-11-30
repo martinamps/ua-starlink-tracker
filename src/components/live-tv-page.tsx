@@ -33,7 +33,9 @@ const UNITED_RELEASE =
 /** The live-TV fleet target, as cited on /airlines/united — never a figure
  * typed into this page, which drifted from the rollout facts once already. */
 export const LIVE_TV_TARGET_FACT =
-  factsBySlug("united")?.facts.find((f) => f.source.url === UNITED_RELEASE) ?? null;
+  factsBySlug("united")?.facts.find(
+    (f) => f.source.url === UNITED_RELEASE && !f.superseded && /\blive\b/i.test(f.fact)
+  ) ?? null;
 
 const TIER_LABEL: Record<LiveTvTypeRow["tier"], string> = {
   likely: "Likely",
