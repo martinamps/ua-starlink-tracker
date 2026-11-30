@@ -106,6 +106,15 @@ export interface DayLeg {
   dated: boolean;
 }
 
+/** The leg a no's one plane is assigned to, from the server's verdict: the
+ * API body names the plane in a sentence and carries no route. */
+export interface AssignedLeg {
+  tail: string;
+  origin: string;
+  destination: string;
+  departure_time: number | null;
+}
+
 export interface AnswerContext {
   flightNumber: string;
   /** YYYY-MM-DD the viewer asked about. */
@@ -130,6 +139,8 @@ export interface AnswerContext {
   tailPages: boolean;
   /** The date's legs beyond those a yes names, on a page with no leg chosen. */
   dayLegs?: DayLeg[];
+  /** The route of a no whose body names its plane only in a sentence. */
+  assignedLeg?: AssignedLeg;
   /** The answer's aircraft is a logged sighting read back, last seen then
    * (unix seconds); absent for an answer made now. */
   seenAt?: number;
@@ -241,6 +252,16 @@ function flightRows(f: WireFlight, ctx: AnswerContext): string {
     rows.push(row("Aircraft", `${listedTail(f.tail_number, ctx)}${typeName(f.aircraft_type)}`));
   }
   if (f.operated_by) rows.push(row("Operated by", esc(f.operated_by)));
+  return ` <dl class="mt-3 space-y-1.5 text-sm">${rows.join("")}</dl>`;
+}
+
+/** A no's Route and Departs rows, labelled as a yes card's are. */
+function assignedRows(leg: AssignedLeg, ctx: AnswerContext): string {
+  const rows = [row("Route", `${esc(leg.origin)} → ${esc(leg.destination)}`)];
+  if (leg.departure_time) {
+    const when = departs(leg.departure_time, leg.origin, ctx);
+    rows.push(row("Departs", `${esc(when.day)}, ${esc(when.time)}`));
+  }
   return ` <dl class="mt-3 space-y-1.5 text-sm">${rows.join("")}</dl>`;
 }
 
@@ -830,11 +851,14 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
       body.message && /degraded/i.test(body.message)
         ? " We couldn't run the live swap check just now."
         : "";
-    const origin = body.flights?.[0]?.departure_airport ?? ctx.origin;
+    // Only for the plane the sentence names: a re-check that found another
+    // plane draws no route the server read for the first one.
+    const leg = m && ctx.assignedLeg?.tail === m[1] ? ctx.assignedLeg : null;
+    const origin = body.flights?.[0]?.departure_airport ?? leg?.origin ?? ctx.origin;
     const html = card(
       "no",
       headline,
-      `<p class="mt-2 text-sm text-secondary">${detail}${degraded}</p>${swapNote(ctx)}${alternativesHtml(body.sameDayAlternatives, ctx, origin)}`
+      `<p class="mt-2 text-sm text-secondary">${detail}${degraded}</p>${leg ? assignedRows(leg, ctx) : ""}${swapNote(ctx)}${alternativesHtml(body.sameDayAlternatives, ctx, origin)}${leg ? routePlannerCta(leg.origin, leg.destination, ctx) : ""}`
     );
     return { tone: "no", headline, html, firm: true };
   }
