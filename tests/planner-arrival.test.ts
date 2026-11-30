@@ -1,0 +1,372 @@
+/**
+ * A search named in the planner's address (/route-planner?origin=&destination=)
+ * is answered in the page itself: the boxes filled, each airport's name under
+ * its box, the nonstop board and the plan drawn on the server from the same
+ * answers /api/route-flights and /api/plan-route give. The page's script then
+ * leaves that answer alone and brings it into view where it starts below the
+ * fold. Pairs are picked from the snapshot, so the tests follow the data.
+ */
+
+import { beforeAll, describe, expect, test } from "bun:test";
+import { AIRLINES, SITES } from "../src/airlines/registry";
+import type { RouteFlightBoard } from "../src/api/route-flights";
+import { renderRouteFlights } from "../src/client/route-flights";
+import { wireRoutePlanner } from "../src/client/route-planner";
+import { createReaderFactory } from "../src/database/reader";
+import { subfleetBreakdown } from "../src/scripts/starlink-predictor";
+import { createApp } from "../src/server/app";
+import { resolveAirport } from "../src/utils/airport-search";
+import { bodyOf, elementAttrs, jsonOf, openSnapshot, readableText } from "./helpers";
+
+const UA = SITES.united.canonicalHost;
+const AS = SITES.alaska.canonicalHost;
+const HUB = SITES.airline.canonicalHost;
+
+type Pair = { origin: string; destination: string };
+type Plan = { itineraries: unknown[]; message?: string };
+
+/** The inner markup of the element carrying `id`, up to the next marker. */
+function between(html: string, id: string, next: string): string {
+  const start = html.indexOf(`id="${id}"`);
+  if (start < 0) throw new Error(`no element with id="${id}"`);
+  const open = html.indexOf(">", start) + 1;
+  const end = html.indexOf(next, open);
+  if (end < 0) throw new Error(`no "${next}" after id="${id}"`);
+  return html.slice(open, end);
+}
+const boardOf = (html: string) => between(html, "route-flights", '<div id="route-results"');
+const resultsOf = (html: string) => between(html, "route-results", "How it works");
+const hintOf = (html: string, id: string) => readableText(between(html, `${id}-hint`, "</p>"));
+/** The "How it works" panel's text, without React's text-node markers. */
+const howOf = (html: string) =>
+  readableText(between(html, "route-results", "Popular")).replaceAll("<!-- -->", "");
+const query = (p: Pair, extra = "") =>
+  `origin=${p.origin}&destination=${p.destination}${extra ? `&${extra}` : ""}`;
+
+describe("a search named in the planner's address", () => {
+  let app: ReturnType<typeof createApp>;
+  let db: ReturnType<typeof openSnapshot>;
+  let uaPairs: Pair[];
+  beforeAll(() => {
+    db = openSnapshot();
+    app = createApp(db);
+    uaPairs = db
+      .query(
+        "SELECT DISTINCT departure_airport AS origin, arrival_airport AS destination FROM upcoming_flights WHERE airline = 'UA' UNION SELECT DISTINCT origin, destination FROM flight_routes WHERE flight_number LIKE 'UA%'"
+      )
+      .all() as Pair[];
+  });
+  const page = async (path: string, host = UA) => {
+    const { status, text } = await bodyOf(app, path, host);
+    expect(status, path).toBe(200);
+    return text;
+  };
+  /** The first pair whose API answer passes `want`. */
+  async function pairWhere<T>(
+    api: string,
+    host: string,
+    pairs: Pair[],
+    want: (body: T) => boolean
+  ): Promise<{ pair: Pair; body: T }> {
+    for (const pair of pairs) {
+      const json = (await jsonOf(app, `${api}?${query(pair)}`, host)) as T;
+      if (want(json)) return { pair, body: json };
+    }
+    throw new Error(`the snapshot holds no pair for ${api}`);
+  }
+
+  test("the plan is drawn in the page, card for card with /api/plan-route", async () => {
+    const { pair, body } = await pairWhere<Plan>(
+      "/api/plan-route",
+      UA,
+      uaPairs,
+      (b) => (b.itineraries?.length ?? 0) > 0
+    );
+    const html = await page(`/route-planner?${query(pair)}`);
+    const cards = resultsOf(html).match(/class="itin-card /g) ?? [];
+    expect(cards.length).toBe(body.itineraries.length);
+    expect(elementAttrs(html, "route-form")["data-drawn"]).toBe("");
+    expect(elementAttrs(html, "origin").value).toBe(pair.origin);
+    expect(elementAttrs(html, "destination").value).toBe(pair.destination);
+  });
+
+  test("the nonstop board is drawn row for row with /api/route-flights, cards left to fetch", async () => {
+    const { pair, body } = await pairWhere<RouteFlightBoard>(
+      "/api/route-flights",
+      UA,
+      uaPairs,
+      (b) => (b.flights?.length ?? 0) > 0
+    );
+    const board = boardOf(await page(`/route-planner?${query(pair)}`));
+    expect((board.match(/<tr class="align-top">/g) ?? []).length).toBe(body.flights.length);
+    for (const f of body.flights) expect(board).toContain(`>${f.flight_number}</a>`);
+    expect(readableText(board)).toContain(
+      `data-history-src="/api/route-flights?${query(pair, "history=1")}"`
+    );
+    expect(board).not.toContain("js-odds-card");
+  });
+
+  test("each filled box carries its airport's name, as after a choice by hand", async () => {
+    const pair = uaPairs.find(
+      (p) =>
+        resolveAirport(p.origin).kind === "code" && resolveAirport(p.destination).kind === "code"
+    ) as Pair;
+    const html = await page(`/route-planner?${query(pair)}`);
+    for (const [id, code] of [
+      ["origin", pair.origin],
+      ["destination", pair.destination],
+    ]) {
+      const r = resolveAirport(code);
+      const name = r.kind === "code" ? r.name : null;
+      expect(name, code).toBeTruthy();
+      expect(hintOf(html, id), code).toBe(name as string);
+    }
+  });
+
+  test("lower case and a K spelling are answered as the airport's own code", async () => {
+    const pair = uaPairs[0];
+    const html = await page(
+      `/route-planner?origin=${pair.origin.toLowerCase()}&destination=K${pair.destination}`
+    );
+    expect(elementAttrs(html, "origin").value).toBe(pair.origin);
+    expect(elementAttrs(html, "destination").value).toBe(pair.destination);
+    expect(html).toBe(await page(`/route-planner?${query(pair)}`));
+  });
+
+  test("a date in the address fills the date box, and a bad one is dropped", async () => {
+    const pair = uaPairs[0];
+    const day = new Date(Date.now() + 3 * 86_400_000).toISOString().slice(0, 10);
+    expect(
+      elementAttrs(await page(`/route-planner?${query(pair, `date=${day}`)}`), "travel-date").value
+    ).toBe(day);
+    const bad = elementAttrs(
+      await page(`/route-planner?${query(pair, "date=2020-13-45")}`),
+      "travel-date"
+    );
+    expect(bad.value).toBeUndefined();
+  });
+
+  test("only a whole search is answered: one airport fills its box, the bare planner and the hub are as they were", async () => {
+    const bare = await page("/route-planner");
+    expect(boardOf(bare)).toBe("</section>");
+    expect(resultsOf(bare)).not.toContain("itin-card");
+    expect(elementAttrs(bare, "route-form")["data-drawn"]).toBeUndefined();
+    expect(elementAttrs(bare, "origin").value).toBeUndefined();
+    expect(hintOf(bare, "origin")).toBe("");
+    for (const path of ["/route-planner", "/route-planner?origin=SFO&destination=EWR"]) {
+      expect((await bodyOf(app, path, HUB)).status, path).toBe(404);
+    }
+
+    const html = await page("/route-planner?origin=DEN");
+    expect(elementAttrs(html, "origin").value).toBe("DEN");
+    expect(hintOf(html, "origin")).toBe("Denver");
+    expect(elementAttrs(html, "destination").value).toBeUndefined();
+    expect(elementAttrs(html, "route-form")["data-drawn"]).toBeUndefined();
+    expect(resultsOf(html)).not.toContain("<p");
+  });
+
+  test("an airport not on record gets the plan address's own words, and the script may still resolve it", async () => {
+    const json = await jsonOf(app, "/api/plan-route?origin=NYC&destination=DEN", UA);
+    const html = await page("/route-planner?origin=NYC&destination=DEN");
+    expect(readableText(resultsOf(html))).toContain((json as Plan).message as string);
+    expect(elementAttrs(html, "route-form")["data-drawn"]).toBeUndefined();
+    expect(elementAttrs(html, "origin").value).toBe("NYC");
+    expect(hintOf(html, "origin")).toBe("");
+    expect(hintOf(html, "destination")).toBe("Denver");
+  });
+
+  test("the same airport twice says so", async () => {
+    const html = await page("/route-planner?origin=DEN&destination=KDEN");
+    expect(resultsOf(html)).toContain("Enter two different airports.");
+    expect(resultsOf(html)).not.toContain("itin-card");
+    expect(elementAttrs(html, "route-form")["data-drawn"]).toBe("");
+  });
+
+  describe("an airline with no flight-history model", () => {
+    const cfg = AIRLINES.AS;
+    let asPairs: Pair[];
+    beforeAll(() => {
+      asPairs = db
+        .query(
+          "SELECT DISTINCT departure_airport AS origin, arrival_airport AS destination FROM upcoming_flights WHERE airline = 'AS'"
+        )
+        .all() as Pair[];
+    });
+
+    test("its one-line plan is drawn too", async () => {
+      const { pair, body } = await pairWhere<Plan>("/api/plan-route", AS, asPairs, (b) =>
+        Boolean(b.message)
+      );
+      const html = await page(`/route-planner?${query(pair)}`, AS);
+      expect(readableText(html)).toContain(body.message as string);
+      expect(elementAttrs(html, "route-form")["data-drawn"]).toBe("");
+    });
+
+    test("How it works says what the odds are made of: the aircraft type, never a flight's history", async () => {
+      expect(cfg.flightHistoryModel).toBe(false);
+      // The rule, read from the answers themselves: every row's odds are its
+      // subfleet's share of aircraft with Starlink, and none rests on history.
+      const shares = subfleetBreakdown(cfg, createReaderFactory(db)(cfg.code)).map((s) => s.pct);
+      expect(shares.length).toBeGreaterThan(0);
+      let rows = 0;
+      for (const pair of asPairs) {
+        const json = await jsonOf(app, `/api/route-flights?${query(pair)}`, AS);
+        for (const f of (json as RouteFlightBoard).flights ?? []) {
+          rows++;
+          expect(f.basis, f.flight_number).toBe("aircraft_type");
+          expect(f.history, f.flight_number).toBeNull();
+          if (f.probability !== null) expect(shares, f.flight_number).toContain(f.probability);
+        }
+      }
+      expect(rows).toBeGreaterThan(0);
+
+      const how = howOf(await page("/route-planner", AS));
+      expect(how).toContain(
+        "Odds come from the aircraft type, not from each flight's own history."
+      );
+      expect(how).toContain("midpoint");
+      expect(how).not.toContain("has used recently");
+      expect(how).not.toContain("A connection can beat");
+
+      // United's odds do come from each flight's recent aircraft, and say so.
+      const united = howOf(await page("/route-planner"));
+      expect(united).toContain(
+        "Odds come from which aircraft each United flight has used recently."
+      );
+      expect(united).not.toContain("midpoint");
+    });
+  });
+});
+
+describe("the board drawn for the page", () => {
+  const history = {
+    weeks: [{ start: "2026-11-02", flights: 3, starlink: 1 }],
+    window: { flights: 3, starlink: 1 },
+    last_14_days: { flights: 3, starlink: 1 },
+    recent: [{ date: "2026-11-03", tail: "N12345", type: "737-800", starlink: true }],
+  };
+  const board = {
+    origin: "SFO",
+    destination: "EWR",
+    airline: "United",
+    date: null,
+    weekday: null,
+    nonstop: true,
+    min_observations: 3,
+    note: "Odds come from recent flights.",
+    flights: [
+      {
+        flight_number: "UA1",
+        departure_label: null,
+        aircraft_types: [],
+        probability: 0.5,
+        n_observations: 3,
+        trend: null,
+        history,
+        basis: "flight_history",
+        enough_history: true,
+        odds_label: "50%",
+        assignment: null,
+        page: "/check-flight/UA1",
+      },
+    ],
+  } as unknown as RouteFlightBoard;
+
+  test("with a history address the cards stay out and the frame names where to fetch them", () => {
+    const eager = renderRouteFlights(board);
+    const lazy = renderRouteFlights(
+      board,
+      "",
+      "/api/route-flights?origin=SFO&destination=EWR&history=1"
+    );
+    expect(eager).toContain("js-odds-card");
+    expect(eager).not.toContain("data-history-src");
+    expect(lazy).not.toContain("js-odds-card");
+    expect(lazy).toContain("js-odds-trigger");
+    expect(lazy).toContain(
+      'data-history-src="/api/route-flights?origin=SFO&amp;destination=EWR&amp;history=1"'
+    );
+  });
+});
+
+/**
+ * The page's script on arrival, against a stand-in for the few DOM calls it
+ * makes; the browser walk in the pull request holds the real one.
+ */
+describe("the planner's script on a page the server drew", () => {
+  async function arrive(opts: { drawn: boolean; answerTop: number; search?: string }) {
+    const scrolled: string[] = [];
+    const fetched: string[] = [];
+    const el = (id: string, more: Record<string, unknown> = {}) => ({
+      id,
+      dataset: {} as Record<string, string>,
+      value: "",
+      defaultValue: "",
+      innerHTML: "",
+      childElementCount: 0,
+      addEventListener() {},
+      focus() {},
+      getBoundingClientRect: () => ({ top: opts.answerTop }),
+      scrollIntoView: () => scrolled.push(id),
+      ...more,
+    });
+    const filled = opts.drawn || Boolean(opts.search);
+    const els: Record<string, ReturnType<typeof el>> = {
+      "route-form": el("route-form", { dataset: opts.drawn ? { drawn: "" } : {} }),
+      "route-results": el("route-results", { childElementCount: opts.drawn ? 2 : 0 }),
+      "route-flights": el("route-flights"),
+      // What a reload restores: text typed after the search.
+      origin: el("origin", {
+        value: filled ? "typed later" : "",
+        defaultValue: filled ? "SFO" : "",
+      }),
+      destination: el("destination", {
+        value: filled ? "EWR" : "",
+        defaultValue: filled ? "EWR" : "",
+      }),
+      "travel-date": el("travel-date"),
+    };
+    const g = globalThis as Record<string, unknown>;
+    const before = { document: g.document, window: g.window, fetch: g.fetch, history: g.history };
+    g.document = { getElementById: (id: string) => els[id] ?? null };
+    g.window = {
+      location: { search: opts.search ?? "" },
+      innerHeight: 844,
+      matchMedia: () => ({ matches: false }),
+    };
+    g.history = { replaceState() {} };
+    g.fetch = (url: string) => {
+      fetched.push(url);
+      return new Promise(() => {});
+    };
+    try {
+      wireRoutePlanner();
+      // The script's own search runs on past this call.
+      await Bun.sleep(5);
+    } finally {
+      Object.assign(g, before);
+    }
+    return { scrolled, fetched, els };
+  }
+
+  test("it asks for nothing again, and the boxes say what the answer is for", async () => {
+    const { fetched, els } = await arrive({ drawn: true, answerTop: 100 });
+    expect(fetched).toEqual([]);
+    expect(els.origin.value).toBe("SFO");
+    // An address the server did not settle is still searched by the script.
+    const open = await arrive({
+      drawn: false,
+      answerTop: 100,
+      search: "?origin=SFO&destination=EWR",
+    });
+    expect(open.fetched.length).toBe(2);
+  });
+
+  test("an answer that starts below the fold is brought into view, and nothing else moves", async () => {
+    expect((await arrive({ drawn: true, answerTop: 747 })).scrolled).toEqual(["route-results"]);
+    expect((await arrive({ drawn: true, answerTop: 553 })).scrolled).toEqual([]);
+    const bare = await arrive({ drawn: false, answerTop: 747 });
+    expect(bare.scrolled).toEqual([]);
+    expect(bare.fetched).toEqual([]);
+  });
+});

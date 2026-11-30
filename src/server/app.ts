@@ -282,7 +282,7 @@ import {
 import Page, { buildContentStats } from "../components/page";
 import { pageStamp } from "../components/page-stamp";
 import RoutePage from "../components/route-page";
-import RoutePlannerPage from "../components/route-planner-page";
+import RoutePlannerPage, { type PlannerSearch } from "../components/route-planner-page";
 import { BASEMAP_SVG } from "../components/routes-map/basemap-svg";
 import { type RouteNetwork, buildRouteNetwork } from "../components/routes-map/network";
 import RoutesPage from "../components/routes-page";
@@ -1827,24 +1827,38 @@ function logSlowPlan(
   });
 }
 
-const apiPlanRoute: Handler = ({ url, reader, tenant }) => {
+/**
+ * /api/plan-route's answer before it is a Response, so the planner page can
+ * draw the same plan on the server for a search named in its address.
+ * `settled` is false while an airport is not on record: the page's script can
+ * still resolve that text as a name.
+ */
+type PlanRouteAnswer =
+  | { status: 400 | 404; error: string }
+  | { body: Record<string, unknown>; settled: boolean };
+
+function planRouteAnswer({
+  url,
+  reader,
+  tenant,
+}: Pick<RequestContext, "url" | "reader" | "tenant">): PlanRouteAnswer {
   const cfg = tenantConfig(tenant);
   // Hub: fail closed like the disabled route-planner page (routePlannerPage is
   // false there). planItinerary is the UA-trained model — running it over the
   // ALL-scope reader scores other airlines' edges with United's priors.
   // Per-airline route answers live at /api/compare-route.
   if (!cfg) {
-    return jsonError(404, "Not found");
+    return { status: 404, error: "Not found" };
   }
   const origin = url.searchParams.get("origin");
   const destination = url.searchParams.get("destination");
   const maxStopsParam = url.searchParams.get("max_stops");
   const maxStops = maxStopsParam ? Math.min(Number.parseInt(maxStopsParam, 10), 3) : 2;
   if (!origin || !destination) {
-    return jsonError(400, "Missing origin or destination");
+    return { status: 400, error: "Missing origin or destination" };
   }
   if (origin.trim().toUpperCase() === destination.trim().toUpperCase()) {
-    return jsonError(400, "Origin and destination must differ");
+    return { status: 400, error: "Origin and destination must differ" };
   }
   // An airport nobody holds gets no itinerary: the planner would otherwise
   // route "any flight" from NYC or ROMA to a real hub. Same rule as the MCP
@@ -1870,9 +1884,12 @@ const apiPlanRoute: Handler = ({ url, reader, tenant }) => {
       named.length === unknown.length
         ? `No airport on record with the code ${named.join(" or ")}.${offers.join("")} Enter a city or a 3-letter airport code.`
         : "Enter a 3-letter airport code for both airports.";
-    return json({ origin, destination, itineraries: [], baseline: null, message });
+    return {
+      body: { origin, destination, itineraries: [], baseline: null, message },
+      settled: false,
+    };
   }
-  if (from === to) return jsonError(400, "Origin and destination must differ");
+  if (from === to) return { status: 400, error: "Origin and destination must differ" };
   // The itinerary planner runs on the flight-history model. Model-less
   // tenants get the registry route answer as prose (additive `message`
   // field; itineraries stays [] so the page's empty-state contract holds).
@@ -1885,7 +1902,7 @@ const apiPlanRoute: Handler = ({ url, reader, tenant }) => {
           `Route predictions for ${cfg.name} are determined by aircraft type`,
           cfg.rollout.phaseNote
         );
-    return json({ origin, destination, itineraries: [], message });
+    return { body: { origin, destination, itineraries: [], message }, settled: true };
   }
   // An optional travel date lets same-day confirmed assignments seed the legs.
   const dateParam = url.searchParams.get("date");
@@ -1905,11 +1922,66 @@ const apiPlanRoute: Handler = ({ url, reader, tenant }) => {
   // Additive: the nonstop every connection is measured against (null when the
   // pair's duration is unknowable, i.e. an airport outside the coordinate table).
   const baseline = routeBaseline(reader, from, to);
-  if (itineraries.length > 0) return json({ origin, destination, itineraries, baseline });
+  if (itineraries.length > 0) {
+    return { body: { origin, destination, itineraries, baseline }, settled: true };
+  }
   // Additive: why nothing is offered.
   const message = plan.empty ? emptyPlanMessage(plan.empty, to) : undefined;
-  return json({ origin, destination, itineraries, baseline, ...(message ? { message } : {}) });
+  return {
+    body: { origin, destination, itineraries, baseline, ...(message ? { message } : {}) },
+    settled: true,
+  };
+}
+
+const apiPlanRoute: Handler = (ctx) => {
+  const answer = planRouteAnswer(ctx);
+  return "error" in answer ? jsonError(answer.status, answer.error) : json(answer.body);
 };
+
+/**
+ * The search named in the planner's address (?origin=&destination=, and a
+ * date), read from the database as /api/plan-route and /api/route-flights
+ * read it, so the page answers a visitor with no script, a link preview and an
+ * assistant's fetch. Undefined for the bare planner.
+ */
+function plannerSearch(ctx: RequestContext, cfg: AirlineConfig): PlannerSearch | undefined {
+  const params = ctx.url.searchParams;
+  // Only letters shaped like a code are ever written back into the page: any
+  // other text in the address is left for the script to read as a name.
+  const codeShaped = (raw: string | null) => {
+    const typed = (raw ?? "").trim();
+    return /^[A-Za-z]{3,4}$/.test(typed) ? typed.toUpperCase() : "";
+  };
+  const typedOrigin = codeShaped(params.get("origin"));
+  const typedDestination = codeShaped(params.get("destination"));
+  if (!typedOrigin && !typedDestination) return undefined;
+  const box = (typed: string): PlannerSearch["origin"] => {
+    const code = typed ? currentCode(normalizeAirportCode(typed)) : null;
+    return { value: code ?? typed, name: code ? resolveAirport(code).name : null };
+  };
+  const origin = box(typedOrigin);
+  const destination = box(typedDestination);
+  const asked = params.get("date")?.trim() ?? "";
+  const date = asked && routeBoardDateOk(asked) ? asked : "";
+  const search: PlannerSearch = { origin, destination, date, board: null, plan: null };
+  // One airport alone is a link's "plan a trip from here": a filled box, no answer yet.
+  if (!typedOrigin || !typedDestination) return search;
+  const answer = planRouteAnswer(ctx);
+  if ("error" in answer) {
+    return answer.status === 400
+      ? { ...search, plan: { message: "Enter two different airports." }, drawn: true }
+      : search;
+  }
+  if (!answer.settled) return { ...search, plan: answer.body as PlannerSearch["plan"] };
+  const from = origin.value;
+  const to = destination.value;
+  const board =
+    airportTimezone(from) && airportTimezone(to)
+      ? buildRouteFlightBoard(cfg, ctx.reader, from, to, { date: date || null })
+      : null;
+  if (board) recordRouteFlightsView(cfg, "page", board);
+  return { ...search, board, plan: answer.body as PlannerSearch["plan"], drawn: true };
+}
 
 function recordRouteFlightsView(
   cfg: AirlineConfig,
@@ -5471,6 +5543,7 @@ const routePlannerPage: Handler = (ctx) => {
   }
   return renderSubPage(ctx, RoutePlannerPage, "/route-planner", subPageMeta(ctx, "route-planner"), {
     popularRoutes: plannerPopularRoutes(ctx),
+    search: plannerSearch(ctx, siteAirline(ctx.site)),
   });
 };
 
