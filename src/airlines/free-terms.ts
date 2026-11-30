@@ -55,6 +55,9 @@ interface FreeTermsDef {
   need: string | null;
   /** A time limit, a place it doesn't work, or what everyone else pays. */
   limit?: string;
+  /** Where `limit` narrows the free claim itself, the same limit in short
+   * plain words for the airline page's free line (no ending full stop). */
+  lineLimit?: string;
   /** Source URLs of the held facts the cells restate, the main one first. */
   facts: readonly string[];
   /** Announced terms for a service not flying yet: when it is due to start. */
@@ -98,6 +101,7 @@ const DEFS: readonly FreeTermsDef[] = [
     freeFor: "Privilege Club members, for the whole journey",
     need: "Signing in to Privilege Club, or enrolling",
     limit: "Gate-to-gate access can be unavailable at some airports, for local regulatory reasons",
+    lineLimit: "Gate-to-gate access can be unavailable at some airports",
     facts: [
       "https://traveltomorrow.com/qatar-airways-reaches-150-starlink-equipped-planes-with-worlds-first-boeing-787-9/",
     ],
@@ -393,3 +397,7 @@ export function freeTermsLatest(): string | undefined {
 /** One airline's held terms for a service flying today, or null. */
 export const freeTermsFor = (slug: string): FreeTermsRow | null =>
   ROWS.find((r) => r.slug === slug && !r.starts) ?? null;
+
+/** The short limit an airline page's free line carries, or null. */
+export const freeLineLimit = (slug: string): string | null =>
+  DEFS.find((d) => d.slug === slug && !d.starts)?.lineLimit ?? null;

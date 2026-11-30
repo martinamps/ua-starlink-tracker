@@ -5,7 +5,7 @@
  */
 
 import { beforeAll, describe, expect, test } from "bun:test";
-import { freeTermsFor } from "../src/airlines/free-terms";
+import { freeLineLimit, freeTermsFor } from "../src/airlines/free-terms";
 import {
   AIRLINES,
   type AirlineConfig,
@@ -389,8 +389,11 @@ describe("hub airline pages answer first", () => {
         .replace(/<!-- -->/g, "");
       const terms = freeTermsFor(entry.slug);
       const saysFree = /\bfree\b|complimentary|no cost/i.test(entry.summary);
+      expect(header, cfg.code).not.toMatch(/<p[^>]*>\s*<\/p>/);
       if (terms && !saysFree) {
         expect(header, cfg.code).toContain(prose(`Starlink Wi-Fi is free for ${terms.freeFor}.`));
+        const where = freeLineLimit(entry.slug);
+        if (where) expect(header, cfg.code).toContain(prose(`${where}.`));
       } else {
         expect(header, cfg.code).not.toContain("Starlink Wi-Fi is free for");
       }

@@ -9,7 +9,7 @@
  */
 
 import { aircraftName } from "../airlines/aircraft-families";
-import { freeTermsFor, heldFact } from "../airlines/free-terms";
+import { freeLineLimit, freeTermsFor, heldFact } from "../airlines/free-terms";
 import {
   checkedPlaneByPlane,
   countingMethodSentences,
@@ -646,14 +646,16 @@ export function trackedHeadline(
 }
 
 /** Who the Wi-Fi is free for, from the held terms (free-terms.ts), where the
- * summary under it doesn't already say. Nothing where no source says. */
-function FreeLine({ entry }: { entry: AirlineFactsEntry }) {
+ * summary under it doesn't already say, with any place the source says it
+ * doesn't reach. Null where no source says, so the header holds no empty line. */
+function freeLine(entry: AirlineFactsEntry) {
   const terms = freeTermsFor(entry.slug);
   if (!terms || /\bfree\b|complimentary|no cost/i.test(entry.summary)) return null;
   const source = terms.sources[0];
+  const where = freeLineLimit(entry.slug);
   return (
     <>
-      Starlink Wi-Fi is free for {terms.freeFor}.{" "}
+      Starlink Wi-Fi is free for {terms.freeFor}.{where ? ` ${where}.` : ""}{" "}
       <span className="mt-1 block font-mono text-xs text-muted">
         {source.label}, {source.stamp}{" "}
         <span className="whitespace-nowrap">{formatFactDate(source.date)}</span>
@@ -671,8 +673,8 @@ function OwnFigureNote({ cfg, entry }: { cfg: AirlineConfig; entry: AirlineFacts
   const stamp = factStamp(fact);
   return (
     <p className="text-sm text-secondary leading-relaxed mb-2" data-own-figure="">
-      This is our count today{checkedPlaneByPlane(cfg) ? ", checked plane by plane" : ""}. The
-      summary's “{own.words}” is {own.owner}'s own figure, {stamp.label}{" "}
+      This is our count today{checkedPlaneByPlane(cfg) ? ", checked plane by plane" : ""}. The “
+      {own.words}” above is {own.owner}'s own figure, {stamp.label}{" "}
       <span className="whitespace-nowrap">{formatFactDate(stamp.date)}</span>
       {own.counts ? `, and counts ${own.counts}` : ""}.
     </p>
@@ -712,7 +714,7 @@ export function AirlineDetailPage({
           Our own phase note moves down beside the by-type table it is derived with. */}
       <PageHeader
         title={trackedHeadline(cfg, stat, facts) ?? `${cfg.name} Starlink Wi-Fi`}
-        answer={facts && <FreeLine entry={facts} />}
+        answer={facts ? freeLine(facts) : null}
         dek={facts?.summary ?? cfg.rollout.phaseNote}
       >
         {facts && <NewestSource entry={facts} />}
