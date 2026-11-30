@@ -233,6 +233,9 @@ export function factsPageStage(
   entry: Pick<AirlineFactsEntry, "status" | "statusLabel" | "negative">
 ): StageInfo {
   const info = factsStage(entry);
+  // Its labels ("No Starlink commitment") only say the stage again, so the
+  // pill read "No deal announced · No Starlink commitment": no, twice.
+  if (info.stage === "No deal announced") return info;
   return leadingStage(entry.statusLabel) === info.stage
     ? { stage: info.stage, label: entry.statusLabel }
     : { stage: info.stage, label: `${info.label} · ${entry.statusLabel}` };

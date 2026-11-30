@@ -102,6 +102,9 @@ interface RolloutFactBase {
    * overtaken by events). Airline and type pages drop it so two answers never
    * sit side by side; /timeline keeps the dated record. */
   superseded?: true;
+  /** The fact is about another service of the same release (live TV), named
+   * on the airline page so its figures are not read as Starlink counts. */
+  topic?: "Live TV";
 }
 
 /** A claim the source itself dates. Only these move the page's lastmod. */
@@ -165,6 +168,11 @@ export interface AirlineFactsEntry {
    * with it" so it stays true beside that fact ("beyond the trial it began in
    * June 2025"). Absent, the clause stands unbounded. */
   trialAside?: string;
+  /** Tracked airlines whose summary quotes the airline's own count beside the
+   * page's count card: the summary's words for it, the fact it comes from (by
+   * source URL), whose figure it is, and what it counts where that differs
+   * from the card. The page joins the two numbers with these. */
+  ownFigure?: { words: string; source: string; owner: string; counts?: string };
   /** Alternate slugs that 301 to the canonical one (constituent brands of a
    * group deal, common misspellings). Must not collide with any slug. */
   aliases?: string[];
@@ -196,6 +204,12 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     statusLabel: "Installing",
     summary:
       "Starlink on more than 640 aircraft per United's October 20, 2026 results, and on more than half of its daily flights as of November 12, 2026; United expects nearly 64% of daily flights by the end of 2026 and the whole fleet by the end of 2027.",
+    ownFigure: {
+      words: "more than 640 aircraft",
+      source:
+        "https://www.prnewswire.com/news-releases/united-delivers-record-17-revenue-growth-in-q3-and-expects-record-q4-revenue-growth-underpinned-by-accelerating-customer-investments-302914552.html",
+      owner: "United",
+    },
     facts: [
       {
         fact: "Starlink is on 450 United mainline and United Express aircraft; the airline expects nearly 1,000 by the end of 2026 and says it remains on track to bring Starlink to the whole fleet by the end of 2027.",
@@ -235,6 +249,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // count: a later count replaces that one, and nothing has replaced these.
         // Worded from the release's highlights (220 mainline, the same count the
         // /live-tv FAQ gives), not its body's rounder "more than 200 airplanes".
+        topic: "Live TV",
         fact: "United says live TV streaming on seatback screens is on board more than 220 mainline aircraft for customers in every class of service, up to 700 flights a day, with plans to reach 700 mainline planes early next year.",
         asOf: "2026-09-17",
         source: {
@@ -300,6 +315,13 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     statusLabel: "Installing (regional done)",
     summary:
       "More than 40% of the Alaska Air Group fleet had Starlink as of the September 29, 2026 investor day, including every Alaska regional aircraft and Hawaiian's long-haul fleet. Alaska mainline has barely started: 12 737-8 MAX and 4 737-9 MAX connected on Alaska's October 26, 2026 tracker, with the announced E175, 737, and 787 program targeted to finish in early 2027. Free for Atmos Rewards members via T-Mobile.",
+    ownFigure: {
+      words: "more than 40% of the Alaska Air Group fleet",
+      source:
+        "https://aviationweek.com/air-transport/airlines-lessors/alaska-air-group-nears-halfway-point-starlink-installations",
+      owner: "Alaska Air Group",
+      counts: "the whole group's fleet",
+    },
     facts: [
       {
         // Group-wide figure: the denominator spans Alaska, Hawaiian and Horizon,

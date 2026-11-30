@@ -369,3 +369,7 @@ export function freeTermsLatest(): string | undefined {
     .sort()
     .pop();
 }
+
+/** One airline's held terms for a service flying today, or null. */
+export const freeTermsFor = (slug: string): FreeTermsRow | null =>
+  ROWS.find((r) => r.slug === slug && !r.starts) ?? null;
