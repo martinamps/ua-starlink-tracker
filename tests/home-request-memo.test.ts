@@ -68,6 +68,30 @@ describe("home reads each answer once per visit", () => {
       expect(repeated(runs, STATS)).toEqual([]);
     });
   }
+
+  // CI once saw the stats read twice when a visit happened to cross a second
+  // boundary. A clock that moves on every read makes each visit cross many.
+  test(`${SITES.airline.canonicalHost}: a visit that crosses a second still reads stats once`, async () => {
+    const db = snapshotInMemory();
+    const { runs, state } = recordStatements(db);
+    const app = createApp(db);
+    expect((await bodyOf(app, "/", SITES.airline.canonicalHost)).status).toBe(200);
+    const realNow = Date.now;
+    let t = Math.ceil(realNow() / 1000) * 1000 - 1;
+    Date.now = () => {
+      t += 700;
+      return t;
+    };
+    try {
+      state.on = true;
+      expect((await bodyOf(app, "/", SITES.airline.canonicalHost)).status).toBe(200);
+    } finally {
+      state.on = false;
+      Date.now = realNow;
+    }
+    expect(runs.filter((r) => STATS.test(r)).length).toBeGreaterThan(0);
+    expect(repeated(runs, STATS)).toEqual([]);
+  });
 });
 
 test("the home warm builds Alaska's own /fleet rows too, which its type links' gates read", async () => {
