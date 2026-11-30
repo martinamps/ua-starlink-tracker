@@ -359,3 +359,8 @@ export function freeTermsLatest(): string | undefined {
     .sort()
     .pop();
 }
+
+/** One airline's held terms, flying or announced; null where none is held. */
+export function freeTermsFor(slug: string): FreeTermsRow | null {
+  return ROWS.find((r) => r.slug === slug) ?? null;
+}

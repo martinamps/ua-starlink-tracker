@@ -49,7 +49,7 @@ import {
   permalinkFlightNumber,
   stripFlightNumberZeros,
 } from "../airlines/flight-number";
-import { freeTermsFlying, freeTermsLatest } from "../airlines/free-terms";
+import { freeTermsFlying, freeTermsFor, freeTermsLatest } from "../airlines/free-terms";
 import {
   BY_TYPE_METHOD,
   byTypeBadgeValue,
@@ -189,12 +189,14 @@ import {
   AirlineDetailPage,
   AirlineFactsPage,
   type AirlineOverview,
+  type AirlinePageExtras,
   AirlinesIndexPage,
   type FlightCheckLead,
   type TrackedLink,
   type TypePhase,
   factsHeadline,
 } from "../components/airlines-page";
+import { factsStage, trackedStage } from "../components/atoms";
 import { paceWindowSpan } from "../components/charts/rollout-math";
 import CheckFlightPage, {
   answerContext,
@@ -6562,6 +6564,46 @@ function hubFlightCheckLead(cfg: AirlineConfig): FlightCheckLead | null {
   };
 }
 
+/** What the hub adds to one of its indexable airline pages: the airline's
+ * stated free terms, the other airlines at the same stage, its head-to-head
+ * pages and the whole list. Null for every other page, United's and Alaska's
+ * unlisted hub pages included, so those render as they did. */
+function hubAirlineExtras(ctx: RequestContext, slug: string): AirlinePageExtras | null {
+  if (ctx.site.scope !== "ALL") return null;
+  const listed = [
+    ...hubContentAirlines()
+      .filter(hubAirlinePageIndexable)
+      .map((cfg) => ({
+        slug: airlineSlug(cfg),
+        name: cfg.name,
+        stage: trackedStage(cfg, airlineOverview(ctx.getReader, cfg).stat),
+      })),
+    ...contentOnlyFacts().map((e) => ({ slug: e.slug, name: e.name, stage: factsStage(e.status) })),
+  ];
+  const self = listed.find((a) => a.slug === slug);
+  if (!self) return null;
+  const compares = ctx.site.features.comparePages
+    ? comparePairs(ctx.getReader)
+        .filter(([a, b]) => airlineSlug(a) === slug || airlineSlug(b) === slug)
+        .map(([a, b]) => ({
+          name: `${a.shortName} vs ${b.shortName}`,
+          href: `/compare/${airlineSlug(a)}-vs-${airlineSlug(b)}`,
+        }))
+    : [];
+  return {
+    freeTerms: freeTermsFor(slug),
+    freeTermsHref: ctx.site.features.freePage ? "/is-starlink-free" : null,
+    more: {
+      stage: self.stage,
+      peers: listed
+        .filter((a) => a.slug !== slug && a.stage.stage === self.stage.stage)
+        .map((a) => ({ name: a.name, href: `/airlines/${a.slug}` })),
+      compares,
+      allHref: "/airlines",
+    },
+  };
+}
+
 const airlineDetailPage: Handler = (ctx) => {
   const trimmed = ctx.url.pathname.replace(/\/+$/, "");
   // Bare /airlines/ is the index with a stray slash, not a missing airline —
@@ -6625,6 +6667,7 @@ const airlineDetailPage: Handler = (ctx) => {
         facts: factsForCode(cfg.code),
         phases: passengerPhases(cfg.code, ctx.getReader(cfg.code)),
         flightCheck: hubFlightCheckLead(cfg),
+        extras: hubAirlineExtras(ctx, airlineSlug(cfg)),
       },
       200,
       // Same stamp the sitemap gives this URL when indexable; noindex pages still
@@ -6649,7 +6692,7 @@ const airlineDetailPage: Handler = (ctx) => {
     AirlineFactsPage,
     `/airlines/${entry.slug}`,
     factsPageMeta(entry),
-    { entry, trackedLinks: trackedFlightLinks() },
+    { entry, trackedLinks: trackedFlightLinks(), extras: hubAirlineExtras(ctx, entry.slug) },
     200,
     // A facts page changes when its newest dated claim does — the same date
     // the sitemap publishes. Undated-source entries contribute neither.
@@ -6686,6 +6729,7 @@ function communityAirlinePage(
       guideUpdated,
       facts: factsForCode(cfg.code),
       nowMs: Date.now(),
+      extras: hubAirlineExtras(ctx, slug),
     },
     200,
     stampedIso(reader.getLastUpdatedRaw())

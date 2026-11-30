@@ -14,7 +14,14 @@ import {
 import { type AirlineFactsEntry, formatFactDate } from "../airlines/rollout-facts";
 import type { FleetGuideTail, TypeProgress } from "../database/database";
 import { typeShare } from "../scripts/starlink-predictor";
-import { FactsList, StatusPill, hubTimelineHref } from "./airlines-page";
+import {
+  type AirlinePageExtras,
+  FactsList,
+  FreeTermsSection,
+  MoreAirlinesSection,
+  StatusPill,
+  hubTimelineHref,
+} from "./airlines-page";
 import { FIELD_CLASS, FlightSearchForm } from "./flight-search-form";
 import { ClientScriptTag } from "./layout";
 import type { Link } from "./layout";
@@ -209,6 +216,7 @@ export function CommunityAirlinePage({
   guideUpdated,
   facts,
   nowMs,
+  extras,
   pageLinks,
   currentPath,
 }: {
@@ -220,6 +228,7 @@ export function CommunityAirlinePage({
   guideUpdated: string | null;
   facts: AirlineFactsEntry | null;
   nowMs: number;
+  extras?: AirlinePageExtras | null;
   pageLinks?: Link[];
   currentPath?: string;
 }) {
@@ -264,6 +273,8 @@ export function CommunityAirlinePage({
           {types.length > 0 && <TypeShareTable types={types} stale={stale} />}
         </Panel>
       </section>
+
+      <FreeTermsSection extras={extras} pageName={cfg.name} />
 
       {types.length > 0 && (
         <section className={SECTION}>
@@ -328,6 +339,7 @@ export function CommunityAirlinePage({
           <FactsList entry={facts} timelineHref={hubTimelineHref(site, facts)} />
         </section>
       )}
+      <MoreAirlinesSection extras={extras} />
       <ClientScriptTag name="hub" />
     </PageShell>
   );

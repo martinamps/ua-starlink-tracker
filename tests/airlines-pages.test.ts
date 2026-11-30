@@ -5,6 +5,7 @@
  */
 
 import { beforeAll, describe, expect, test } from "bun:test";
+import { freeTermsFor } from "../src/airlines/free-terms";
 import {
   AIRLINES,
   type AirlineConfig,
@@ -422,6 +423,51 @@ describe("hub /airlines/{slug} facts pages (content-level roster)", () => {
     for (const site of Object.values(SITES).filter((s) => s.scope !== "ALL")) {
       const res = await get("/airlines/delta", site.canonicalHost);
       expect(res.status, site.key).toBe(404);
+    }
+  });
+});
+
+describe("hub airline pages: is it free, and where to go next", () => {
+  // Every airline page the hub lists, tracked or facts-only, by slug.
+  const listedSlugs = () => [
+    ...hubContentAirlines().filter(hubAirlinePageIndexable).map(airlineSlug),
+    ...contentOnlyFacts().map((e) => e.slug),
+  ];
+  const page = async (slug: string) => (await get(`/airlines/${slug}`, hub.canonicalHost)).text();
+
+  test("a page shows the airline's stated terms, with every source, exactly where a terms row is held", async () => {
+    for (const slug of listedSlugs()) {
+      const body = await page(slug);
+      const row = freeTermsFor(slug);
+      expect(body.includes("Is it free?</h2>"), slug).toBe(row !== null);
+      if (!row) continue;
+      for (const s of row.sources) expect(body, `${slug} ${s.url}`).toContain(html(s.url));
+      expect(body, slug).toContain('href="/is-starlink-free"');
+    }
+  });
+
+  test("every listed page links the other airlines at its stage, each of which serves", async () => {
+    const listed = new Set(listedSlugs());
+    for (const slug of listed) {
+      const body = await page(slug);
+      const panel = body.slice(body.indexOf("More airlines</h2>"));
+      expect(body.includes("More airlines</h2>"), slug).toBe(true);
+      expect(panel, slug).toContain('href="/airlines"');
+      const peers = [...panel.matchAll(/href="\/airlines\/([a-z0-9-]+)"/g)].map((m) => m[1]);
+      for (const peer of peers) {
+        if (!listed.has(peer)) continue; // the "Airlines we track" links after the panel
+        expect(peer, slug).not.toBe(slug);
+        const res = await get(`/airlines/${peer}`, hub.canonicalHost);
+        expect(res.status, `${slug} → ${peer}`).toBe(200);
+      }
+    }
+  });
+
+  test("United's and Alaska's unlisted hub pages get neither block", async () => {
+    for (const cfg of hubContentAirlines().filter((a) => !hubAirlinePageIndexable(a))) {
+      const body = await page(airlineSlug(cfg));
+      expect(body, cfg.code).not.toContain("More airlines</h2>");
+      expect(body, cfg.code).not.toContain("Is it free?</h2>");
     }
   });
 });

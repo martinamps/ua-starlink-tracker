@@ -9,7 +9,7 @@ import type { SiteConfig } from "../airlines/registry";
 import { formatFactDate } from "../airlines/rollout-facts";
 import { Faq, type FaqEntry } from "./faq";
 import type { Link } from "./layout";
-import { LINK, PageHeader, PageShell, Panel, Section } from "./layout";
+import { Eyebrow, LINK, PageHeader, PageShell, Panel, Section } from "./layout";
 import { EYEBROW_TEXT } from "./ui/box-classes";
 import { fmt } from "./ui/format";
 
@@ -140,6 +140,14 @@ function TermsRow({ row }: { row: FreeTermsRow }) {
           {row.name}
         </a>
       </h3>{" "}
+      <TermsDetails row={row} />
+    </li>
+  );
+}
+
+function TermsDetails({ row }: { row: FreeTermsRow }) {
+  return (
+    <>
       <dl className="mt-2 grid gap-x-6 gap-y-3 sm:grid-cols-3">
         <Term label="Free for">{`${row.freeFor}.`}</Term>
         <Term label="What you need">{row.need ? `${row.need}.` : NEED_UNSTATED}</Term>
@@ -148,7 +156,38 @@ function TermsRow({ row }: { row: FreeTermsRow }) {
         </Term>
       </dl>{" "}
       <SourceLine sources={row.sources} />
-    </li>
+    </>
+  );
+}
+
+/** One airline's row from the terms page, on that airline's own page. The
+ * row can name less than the page does (British Airways on the IAG page), so
+ * then it says whose terms they are. */
+export function FreeTermsPanel({
+  row,
+  pageName,
+  allHref,
+}: {
+  row: FreeTermsRow;
+  pageName: string;
+  /** The every-airline terms page, where the site serves it. */
+  allHref?: string | null;
+}) {
+  return (
+    <Panel>
+      <Eyebrow as="h2" className="mb-1">
+        Is it free?
+      </Eyebrow>
+      {row.name !== pageName && <p className="text-xs text-muted">{`Terms for ${row.name}:`}</p>}
+      <TermsDetails row={row} />
+      {allHref && (
+        <p className="mt-3 text-xs">
+          <a href={allHref} className={LINK}>
+            Every airline's terms, side by side →
+          </a>
+        </p>
+      )}
+    </Panel>
   );
 }
 

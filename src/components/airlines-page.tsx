@@ -9,6 +9,7 @@
  */
 
 import { aircraftName } from "../airlines/aircraft-families";
+import type { FreeTermsRow } from "../airlines/free-terms";
 import {
   checkedPlaneByPlane,
   countingMethodSentences,
@@ -44,6 +45,7 @@ import {
   shareIsPublishable,
   trackedStage,
 } from "./atoms";
+import { FreeTermsPanel } from "./free-terms-page";
 import {
   ButtonLink,
   Chip,
@@ -84,6 +86,84 @@ export interface AirlineOverview {
 export interface TrackedLink {
   name: string;
   href: string;
+}
+
+/** Where to go from one airline's page: the other airlines at the same stage,
+ * any head-to-head pages it has, and the whole list. Built only for the hub's
+ * indexable airline pages. */
+export interface MoreAirlines {
+  /** The stage this airline shares with the peers. */
+  stage: Parameters<typeof StagePill>[0]["info"];
+  peers: TrackedLink[];
+  compares: TrackedLink[];
+  allHref: string;
+}
+
+/** The hub's extras for one airline page: its stated terms and where to go
+ * next. Absent on every other page, so those render as before. */
+export interface AirlinePageExtras {
+  freeTerms: FreeTermsRow | null;
+  freeTermsHref: string | null;
+  more: MoreAirlines;
+}
+
+export function FreeTermsSection({
+  extras,
+  pageName,
+}: { extras?: AirlinePageExtras | null; pageName: string }) {
+  if (!extras?.freeTerms) return null;
+  return (
+    <section className={SECTION}>
+      <FreeTermsPanel row={extras.freeTerms} pageName={pageName} allHref={extras.freeTermsHref} />
+    </section>
+  );
+}
+
+export function MoreAirlinesSection({ extras }: { extras?: AirlinePageExtras | null }) {
+  return extras ? <MoreAirlinesPanel more={extras.more} /> : null;
+}
+
+function MoreAirlinesPanel({ more }: { more: MoreAirlines }) {
+  return (
+    <section className={SECTION}>
+      <Panel>
+        <Eyebrow as="h2" className="mb-2">
+          More airlines
+        </Eyebrow>
+        {more.peers.length > 0 && (
+          <>
+            <p className="flex flex-wrap items-center gap-2 text-xs text-muted mb-2">
+              At the same stage on the airline list <StagePill info={more.stage} />
+            </p>
+            <div className="flex flex-wrap gap-2 mb-3">
+              {more.peers.map((l) => (
+                <Chip key={l.href} href={l.href} size="sm">
+                  {l.name} →
+                </Chip>
+              ))}
+            </div>
+          </>
+        )}
+        {more.compares.length > 0 && (
+          <>
+            <p className="text-xs text-muted mb-2">Head to head:</p>
+            <div className="flex flex-wrap gap-2 mb-3">
+              {more.compares.map((l) => (
+                <Chip key={l.href} href={l.href} size="sm">
+                  {l.name} →
+                </Chip>
+              ))}
+            </div>
+          </>
+        )}
+        <p className="text-xs">
+          <a href={more.allHref} className="text-accent hover:underline">
+            Every airline's Starlink status, compared →
+          </a>
+        </p>
+      </Panel>
+    </section>
+  );
 }
 
 /** One row of a type-determined program's answer: the whole family is in, out,
@@ -598,11 +678,13 @@ export function AirlineDetailPage({
   facts,
   phases,
   flightCheck,
+  extras,
   pageLinks,
   currentPath,
 }: {
   site: SiteConfig;
   overview: AirlineOverview;
+  extras?: AirlinePageExtras | null;
   /** Dated, sourced milestones for this airline (rollout-facts entry). */
   facts?: AirlineFactsEntry | null;
   /** Set where the hub answers this airline's flights and it has no site of
@@ -693,6 +775,8 @@ export function AirlineDetailPage({
         </Panel>
       </section>
 
+      <FreeTermsSection extras={extras} pageName={cfg.name} />
+
       {facts && (
         <section className={SECTION}>
           <FactsList entry={facts} timelineHref={hubTimelineHref(site, facts)} />
@@ -702,6 +786,8 @@ export function AirlineDetailPage({
       <section className={`${SECTION} text-center`}>
         <TrackerCta overview={overview} />
       </section>
+
+      <MoreAirlinesSection extras={extras} />
     </PageShell>
   );
 }
@@ -765,12 +851,14 @@ export function AirlineFactsPage({
   site,
   entry,
   trackedLinks,
+  extras,
   pageLinks,
   currentPath,
 }: {
   site: SiteConfig;
   entry: AirlineFactsEntry;
   trackedLinks: TrackedLink[];
+  extras?: AirlinePageExtras | null;
   pageLinks?: Link[];
   currentPath?: string;
 }) {
@@ -791,6 +879,8 @@ export function AirlineFactsPage({
         </section>
       )}
 
+      <FreeTermsSection extras={extras} pageName={entry.name} />
+
       <section className={SECTION}>
         {entry.status !== "not_starlink" && (
           <div className="flex items-center justify-end mb-2">
@@ -799,6 +889,8 @@ export function AirlineFactsPage({
         )}
         <FactsList entry={entry} timelineHref={hubTimelineHref(site, entry)} />
       </section>
+
+      <MoreAirlinesSection extras={extras} />
 
       {trackedLinks.length > 0 && (
         <section className={SECTION}>
