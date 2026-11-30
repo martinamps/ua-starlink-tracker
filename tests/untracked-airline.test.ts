@@ -92,6 +92,22 @@ describe("untrackedAirlineInfo", () => {
     }
   });
 
+  // "We hold no report of an aircraft flying with it" would be false beside a
+  // dated fact on the same page about a trial aircraft flying Starlink.
+  test("an announced airline with a trial fact bounds its no-report clause by it", () => {
+    const withTrial = announced.filter((e) => e.facts.some((f) => /\btrial\b/i.test(f.fact)));
+    expect(withTrial.map((e) => e.slug)).toContain("air-new-zealand");
+    for (const e of announced) {
+      const lead = untrackedAirlineInfo(`${e.iata}12`)?.lead ?? "";
+      if (withTrial.includes(e)) {
+        expect(e.trialAside).toBeTruthy();
+        expect(lead.endsWith(`flying with it ${e.trialAside}`)).toBe(true);
+      } else {
+        expect(lead.endsWith("flying with it")).toBe(true);
+      }
+    }
+  });
+
   test("it never states a verdict", () => {
     for (const e of answered) {
       const info = untrackedAirlineInfo(`${e.iata}12`) as unknown as Record<string, unknown>;

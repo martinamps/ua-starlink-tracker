@@ -48,7 +48,9 @@ function namesAt(stage: Stage): string[] {
         ? completeScope(e.trackedCode)
         : stage === "Mostly done"
           ? e.statusLabel.slice(stage.length).match(/^ \((.+)\)$/)?.[1]
-          : undefined;
+          : stage === "Announced"
+            ? e.trialAside
+            : undefined;
     return scope ? `${e.shortName} (${scope})` : e.shortName;
   });
 }

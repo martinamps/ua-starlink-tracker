@@ -13,7 +13,7 @@
  * Atlantic, Singapore, the Indigo Partners airlines), one whose only word on
  * price is an aside in a release about something else (flydubai), one whose
  * announcement did not say (easyJet), one whose free Wi-Fi is not Starlink
- * (American today, Delta, ANA, LATAM), and trials (Air New Zealand).
+ * (American today, Delta, ANA, LATAM).
  */
 
 import {
@@ -247,6 +247,16 @@ const DEFS: readonly FreeTermsDef[] = [
       "https://privatejetcardcomparisons.com/2023/05/08/by-the-seat-private-jet-jsx-completes-starlink-wifi-installation/",
       "https://spacenews.com/hop-on-jet-service-jsx-becomes-the-first-air-carrier-to-adopt-revolutionary-starlink-high-speed-internet-service/",
       "https://50skyshades.com/news/airlines/jsx-becomes-first-to-offer-free-instant-access-starlink-wi-fi-across-its-atr-42-600-fleet",
+    ],
+  },
+  {
+    slug: "air-new-zealand",
+    access: "unstated",
+    freeFor: "Customers on equipped aircraft",
+    need: null,
+    starts: "On domestic jets from early 2027",
+    facts: [
+      "https://www.airnewzealandnewsroom.com/press-release-2026-air-new-zealand-takes-customer-experience-to-new-heights-with-starlink-wi-fi-new-cabins-and-more-choice",
     ],
   },
   {
