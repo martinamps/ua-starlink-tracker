@@ -290,10 +290,12 @@ describe("the home's mainline sentence follows the chart as the rollout goes on"
   test("our own count stays by tail in the panel while the sentence follows the chart", async () => {
     const few = await homeOf(await rollout([12, 4, 0]));
     const most = await homeOf(await rollout([30, 50, 50]));
-    const title = (t: string) => t.slice(0, t.indexOf("Every regional E175"));
+    // Up to the dated opening line, which carries Alaska's own count beside ours.
+    const title = (t: string) => t.slice(0, t.search(/As of [A-Z][a-z]+ \d/));
     expect(most).toContain("12 of 200 mainline jets");
     expect(few).toContain("12 of 200 mainline jets");
     // Everything above the sentence (title, heading) is the same page.
+    expect(title(most).length).toBeGreaterThan(0);
     expect(title(most)).toBe(title(few));
   });
 
