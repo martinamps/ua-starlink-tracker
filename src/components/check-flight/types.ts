@@ -233,4 +233,9 @@ export interface FlownAnswer {
   repeated: string[];
   /** Earliest local date our assignment rows reach; null on an empty store. */
   recordsSince: string | null;
+  /**
+   * Legs the dated page names beside these that we hold no aircraft for on
+   * the date, in travel order. Absent on a page asked about one leg.
+   */
+  unheld?: { origin: string; destination: string }[];
 }
