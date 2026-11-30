@@ -365,7 +365,7 @@ import { computeInstallRate, hasInstallRateContent } from "../utils/install-rate
 import { createLogThrottle } from "../utils/log-throttle";
 import { error as logError, info as logInfo, warn as logWarn } from "../utils/logger";
 import { sleep } from "../utils/sleep";
-import { lruCache, memo, perOwner } from "../utils/ttl-cache";
+import { lruCache, memo, perOwner, withRequestMemo } from "../utils/ttl-cache";
 import {
   CACHE,
   CORS_ANY_ORIGIN,
@@ -7767,8 +7767,14 @@ export function createApp(
         let status = 500;
         try {
           const keyFile = m ? null : indexNowKeyFile(indexNowKey, url.pathname);
+          const readOnly = req.method === "GET" || req.method === "HEAD";
+          const handle = (entry: Route) => {
+            const run = () => serve(entry, ctx);
+            const scoped = () => (readOnly ? withRequestMemo(run) : run());
+            return asker ? asLookupAsker(asker, scoped) : scoped();
+          };
           const response = m
-            ? await (asker ? asLookupAsker(asker, () => serve(m.entry, ctx)) : serve(m.entry, ctx))
+            ? await handle(m.entry)
             : keyFile
               ? text(keyFile, "text/plain", { cache: CACHE.day })
               : await notFound(site);

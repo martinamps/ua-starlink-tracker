@@ -736,6 +736,9 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
       }
       if (o.fleet) {
         step("fleet", warmFleetPageData(db, airlines, { withPartners: programmePartners }, ms));
+        // The by-type links' page gates read the airline's own rows, which for
+        // a site with programme partners (Alaska) are a second /fleet pass.
+        if (programmePartners) step("fleetOwn", warmFleetPageData(db, airlines, {}, ms));
       }
       if (o.popularFlights && scope !== "ALL") {
         step("popular", warmPopularFlights(db, scope, ms));
