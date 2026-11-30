@@ -4,13 +4,15 @@
  * refusal it had. On main a VA1 lookup was refused like any unknown airline.
  */
 import { describe, expect, test } from "bun:test";
-import {
-  qatar777Share,
-  qatarOperatedBody,
-  qatarOperatedVaNumber,
-} from "../src/airlines/qatar-operated";
 import { AIRLINE_FACTS } from "../src/airlines/rollout-facts";
 import { untrackedAirlineInfo } from "../src/airlines/untracked-airline";
+import {
+  qatar777Share,
+  qatarOperatedAnswer,
+  qatarOperatedBody,
+  qatarOperatedVaNumber,
+} from "../src/api/qatar-operated";
+import { factsPageStage, factsStage } from "../src/components/atoms";
 import { createApp } from "../src/server/app";
 import { bodyOf, mcpTool, openSnapshot } from "./helpers";
 
@@ -60,7 +62,8 @@ describe("the 777 share", () => {
 
   test("no 777 on the roster: no share, and no probability", () => {
     expect(qatar777Share([])).toEqual({ total: 0, held: 0, share: null });
-    expect("probability" in qatarOperatedBody("VA1", [])).toBe(false);
+    const a = qatarOperatedAnswer("VA1", DATE, [], { leg: undefined });
+    expect("probability" in qatarOperatedBody(a)).toBe(false);
   });
 });
 
@@ -159,5 +162,124 @@ describe("the hub page", () => {
     expect(status).toBe(200);
     expect(text).toContain("Does Virgin Australia Have Starlink?");
     expect(text).toContain("VA1 to VA29");
+  });
+});
+
+const scoped = (fn: string, q: string, date = DATE) =>
+  anyFlight(fn, date).then(async (plain) => ({
+    plain,
+    scoped: await bodyOf(
+      app,
+      `/api/check-any-flight?flight_number=${fn}&date=${date}&${q}`,
+      HUB
+    ).then((r) => ({ status: r.status, body: JSON.parse(r.text) as Record<string, unknown> })),
+  }));
+
+describe("leg scoping on VA1-VA29, as Qatar's answers do", () => {
+  test("no origin or destination: no leg key", async () => {
+    const { body } = await anyFlight("VA1");
+    expect("leg" in body).toBe(false);
+  });
+
+  test("a valid leg: leg with match no_data, the rest as unscoped", async () => {
+    const { plain, scoped: s } = await scoped("VA1", "origin=SYD&destination=DOH");
+    expect(s.status).toBe(200);
+    expect(s.body.leg).toEqual({
+      origin: "SYD",
+      destination: "DOH",
+      match: "no_data",
+      otherLegs: [],
+    });
+    const { leg: _leg, ...rest } = s.body;
+    expect(rest).toEqual(plain.body);
+  });
+
+  test("origin alone: destination null", async () => {
+    const { scoped: s } = await scoped("VA2", "origin=DOH");
+    expect(s.body.leg).toEqual({
+      origin: "DOH",
+      destination: null,
+      match: "no_data",
+      otherLegs: [],
+    });
+  });
+
+  test.each([
+    ["origin=XXX", "invalid_airport"],
+    ["origin=SYD&destination=SYD", "same_airport"],
+  ])("%s: unscoped with its reason, never an error", async (q, reason) => {
+    const { plain, scoped: s } = await scoped("VA1", q);
+    expect(s.status).toBe(200);
+    expect((s.body.leg as { match: string; reason: string }).match).toBe("unscoped");
+    expect((s.body.leg as { match: string; reason: string }).reason).toBe(reason);
+    expect(String(s.body.reason)).toStartWith(String(plain.body.reason));
+    expect(String(s.body.reason)).toContain("Couldn't scope to one leg");
+  });
+
+  test("MCP check_flight: a bad leg adds the note, a good one changes nothing", async () => {
+    const plain = await mcpTool(app, HUB, "check_flight", { flight_number: "VA1", date: DATE });
+    const good = await mcpTool(app, HUB, "check_flight", {
+      flight_number: "VA1",
+      date: DATE,
+      origin: "SYD",
+      destination: "DOH",
+    });
+    const bad = await mcpTool(app, HUB, "check_flight", {
+      flight_number: "VA1",
+      date: DATE,
+      origin: "XXX",
+    });
+    expect(good.text).toBe(plain.text);
+    expect(bad.text).toStartWith(plain.text);
+    expect(bad.text).toContain("Couldn't scope to one leg");
+  });
+});
+
+describe("Brisbane and Perth flights not resumed yet", () => {
+  test.each(["VA15", "VA16", "VA21", "VA22"])(
+    "%s before December 2026: not flying, no odds",
+    async (fn) => {
+      const { body } = await anyFlight(fn, "2026-11-30");
+      expect(body.hasStarlink).toBeNull();
+      expect("probability" in body).toBe(false);
+      expect(body.confidence).toBe("no_data");
+      expect(String(body.reason)).toContain("scheduled to resume in Dec 2026");
+      expect(String(body.reason)).toContain("isn't flying on this date");
+      const r = await mcpTool(app, HUB, "check_flight", { flight_number: fn, date: "2026-11-30" });
+      expect(r.text).toContain("not flying yet");
+      expect(r.text).not.toMatch(/Likely/);
+    }
+  );
+
+  test("in December 2026 the share answers, and says resumption is unknown", async () => {
+    const { body } = await anyFlight("VA15", "2026-12-10");
+    expect(body.confidence).toBe("type");
+    expect(String(body.reason)).toContain("We can't tell whether it has resumed by this date");
+  });
+
+  test("Sydney's VA1 on the same date answers by the share", async () => {
+    const { body } = await anyFlight("VA1", "2026-11-30");
+    expect(body.confidence).toBe("type");
+  });
+});
+
+describe("the page's words", () => {
+  const entry = AIRLINE_FACTS.find((e) => e.slug === "virgin-australia");
+
+  test("its search title never reads a bare yes", async () => {
+    const { text } = await bodyOf(app, "/airlines/virgin-australia", HUB);
+    const title = text.match(/<title>([^<]*)<\/title>/)?.[1] ?? "";
+    expect(title).toContain("Only");
+    expect(title).not.toMatch(/\bYes\b/);
+  });
+
+  test("it is staged Partner-operated, never Installing", async () => {
+    if (!entry) throw new Error("no entry");
+    expect(factsStage(entry).stage).toBe("Partner-operated");
+    expect(factsPageStage(entry).label).toBe("Partner-operated Doha flights only");
+    const home = (await bodyOf(app, "/", HUB)).text;
+    const installing = home.match(/Installing: ([^.]*)\./)?.[1] ?? "";
+    expect(installing).not.toContain("Virgin Australia");
+    expect(home).toContain("Only on flights a partner airline operates for it: Virgin Australia.");
   });
 });

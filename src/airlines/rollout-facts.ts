@@ -185,6 +185,11 @@ export interface AirlineFactsEntry {
    * Virgin Australia's Starlink is on the flights Qatar Airways flies for it,
    * answered in qatar-operated.ts; its own flights keep the bare refusal. */
   flightFacts?: false;
+  /** installing only: Starlink is only on flights a partner airline operates
+   * under this airline's numbers, on the partner's aircraft. Counted among
+   * airlines flying Starlink, but staged "Partner-operated", never
+   * "Installing": the airline itself installs nothing. */
+  partnerOperated?: true;
 }
 
 export interface GroupBrand {
@@ -1106,10 +1111,13 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     shortName: "Virgin Australia",
     iata: "VA",
     status: "installing",
-    statusLabel: "On Qatar-operated Doha flights",
+    partnerOperated: true,
+    statusLabel: "Partner-operated Doha flights only",
+    headline: "Does Virgin Australia Have Starlink? Only on Qatar-Operated Doha Flights",
+    title: "Virgin Australia Starlink: Only Qatar-Operated VA1-29",
     flightFacts: false,
     summary:
-      "Virgin Australia says its Doha flights, VA1 to VA29, are operated by Qatar Airways with its Boeing 777 aircraft and complimentary Starlink Wi-Fi for all passengers. The flights it operates itself use Intelsat's Wi-Fi Onboard.",
+      "Virgin Australia says Qatar Airways operates its Doha flights, VA1 to VA29, on Boeing 777 aircraft with complimentary Starlink Wi-Fi for all passengers, and that Starlink is available on the Boeing 777 now and other select aircraft. The flights it operates itself use Intelsat's Wi-Fi Onboard.",
     facts: [
       {
         fact: "Virgin Australia says passengers on its new Doha flights travel on Qatar Airways' Boeing 777 aircraft, with complimentary high-speed Starlink Wi-Fi available onboard for all passengers through the entire journey. The release names these flights VA1-29.",

@@ -71,7 +71,6 @@ import {
   trackingMethod,
   unnamedSentence,
 } from "../airlines/published-count";
-import { qatarOperatedBody, qatarOperatedVaNumber } from "../airlines/qatar-operated";
 import {
   AIRLINES,
   type AirlineCode,
@@ -113,6 +112,13 @@ import {
   latestFactDate,
 } from "../airlines/rollout-facts";
 import { rolloutTargets } from "../airlines/targets";
+import {
+  qatarOperatedAnswer,
+  qatarOperatedBody,
+  qatarOperatedTelemetry,
+  qatarOperatedVaNumber,
+} from "../api/qatar-operated";
+
 import {
   retiredCodeNote,
   retiredCodeNoteFor,
@@ -1510,7 +1516,15 @@ const apiCheckAnyFlight: Handler = async ({ req, url, reader, getReader, tenant 
   const qatarOperated = qatarOperatedVaNumber(flightNumber);
   if (qatarOperated) {
     if (!isRealIsoDate(date)) return jsonError(400, "Invalid date format. Use YYYY-MM-DD");
-    return json(qatarOperatedBody(qatarOperated, getReader("QR").getFleetRoster()));
+    const answer = qatarOperatedAnswer(
+      qatarOperated,
+      date,
+      getReader("QR").getFleetRoster(),
+      parseLegQuery(url.searchParams.get("origin"), url.searchParams.get("destination"))
+    );
+    const t = qatarOperatedTelemetry(answer);
+    recordFlightLookup("api_check", t.outcome, t.confidence, "QR", flightDateWindow(date)?.daysOut);
+    return json(qatarOperatedBody(answer));
   }
 
   // 200-with-error-body on unknown carriers (vs /api/check-flight's 404):

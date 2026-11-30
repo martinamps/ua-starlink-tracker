@@ -93,7 +93,10 @@ function LinkChips({ links }: { links: Link[] }) {
  * airlines FLYING_COUNT counts, so the list and the subtitle agree; each
  * airline sits under the stage its own page and /airlines row show. */
 const GRID_GROUPS: { heading: string; stages: Stage[] }[] = [
-  { heading: "Flying or installing Starlink", stages: ["Complete", "Mostly done", "Installing"] },
+  {
+    heading: "Flying or installing Starlink",
+    stages: ["Complete", "Mostly done", "Installing", "Partner-operated"],
+  },
   { heading: "Trial aircraft only", stages: ["Trial"] },
   { heading: "Announced, not flying yet", stages: ["Announced"] },
   { heading: "Chose other Wi-Fi", stages: ["Not Starlink"] },
@@ -282,8 +285,11 @@ export const content: AirlineContent = {
           {FLYING_COUNT} airlines fly Starlink or are installing it. Finished:{" "}
           {list(namesAt("Complete"))}.{" "}
           {namesAt("Mostly done").length > 0 && `Mostly done: ${list(namesAt("Mostly done"))}. `}
-          Installing: {list(namesAt("Installing"))}. Announced, and we hold no report of an aircraft
-          flying with it: {list(namesAt("Announced"))}. The{" "}
+          Installing: {list(namesAt("Installing"))}.{" "}
+          {namesAt("Partner-operated").length > 0 &&
+            `Only on flights a partner airline operates for it: ${list(namesAt("Partner-operated"))}. `}
+          Announced, and we hold no report of an aircraft flying with it:{" "}
+          {list(namesAt("Announced"))}. The{" "}
           <a href="/airlines" className={LINK}>
             full list
           </a>{" "}
