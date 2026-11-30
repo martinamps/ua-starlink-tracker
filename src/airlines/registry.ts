@@ -1828,7 +1828,13 @@ export const SITES: Record<string, SiteConfig> = {
       dataDomain: AIRLINES.AS.brand.analyticsDomain,
       eventApiUrl: DEFAULT_ANALYTICS_EVENT_API,
     },
-    features: { ...AIRLINE_SITE_FEATURES, methodologyPage: true, aircraftPages: true },
+    features: {
+      ...AIRLINE_SITE_FEATURES,
+      methodologyPage: true,
+      aircraftPages: true,
+      intentPages: true,
+      freePage: true,
+    },
   },
   qatar: {
     key: "qatar",

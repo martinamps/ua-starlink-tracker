@@ -102,6 +102,9 @@ export interface AirlineContent {
   Hero: (p: HeroProps) => ReactNode;
   /** The head questions, answered in full near the top of the homepage. */
   answers?: HomeFaqEntry[];
+  /** "Which planes have Starlink?" as the homepage answers it, for the
+   * answer pages that need the same count in the same words. */
+  planesAnswer?: (s: ContentStats) => ReactNode;
   /** Optional per-row badge under tail number (e.g. UA mainline/express). null = no badge. */
   rowBadge: (plane: Aircraft, airline: string) => string | null;
   /** Filter buttons next to search (UA: mainline/express). Empty = ALL only. */

@@ -70,7 +70,7 @@ describe("page copy", () => {
 
   test("Alaska llms.txt names the Atmos Rewards sign-in for free Wi-Fi", async () => {
     const llms = await (await app.dispatch(req("/llms.txt", SITES.alaska.canonicalHost))).text();
-    expect(llms).toContain("Free for Atmos Rewards members");
+    expect(llms).toContain("free for Atmos Rewards members");
     expect(llms).not.toContain("no account, no purchase");
   });
 });
