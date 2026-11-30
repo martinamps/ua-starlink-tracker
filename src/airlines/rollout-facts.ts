@@ -221,7 +221,9 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         // The same release's live-TV figures, kept apart from its aircraft
         // count: a later count replaces that one, and nothing has replaced these.
-        fact: "United says live football from nine channels streams to seatback screens on more than 200 Starlink-equipped airplanes, about 700 flights a day, on domestic flights through February 2027.",
+        // Worded from the release's highlights (220 mainline, the same count the
+        // /live-tv FAQ gives), not its body's rounder "more than 200 airplanes".
+        fact: "United says live TV streaming on seatback screens is on board more than 220 mainline aircraft for customers in every class of service, up to 700 flights a day, with plans to reach 700 mainline planes early next year.",
         asOf: "2026-09-17",
         source: {
           label: "United press release (PR Newswire)",
