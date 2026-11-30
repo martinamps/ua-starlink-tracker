@@ -22,7 +22,7 @@ import {
 } from "../../components/layout";
 import type { Link } from "../../components/layout";
 import { TrackerLinks } from "../../components/tracker-links";
-import { fmt } from "../../components/ui/format";
+import { fmt, longSourceDate } from "../../components/ui/format";
 import {
   byPublishedCount,
   countingMethodSentences,
@@ -34,7 +34,6 @@ import { AIRLINES, SITES, airlineHomeUrl, publicAirlines } from "../registry";
 import {
   AIRLINE_FACTS,
   type AirlineFactsEntry,
-  formatFactDate,
   latestFactDate,
   rolloutTally,
 } from "../rollout-facts";
@@ -264,7 +263,7 @@ export const content: AirlineContent = {
   // data's stamp.
   opening: () =>
     NEWEST_FACT
-      ? `As of ${formatFactDate(NEWEST_FACT)}, the date of our newest airline source, ${FLYING_COUNT} of the ${AIRLINE_FACTS.length} airlines we follow fly Starlink Wi-Fi or are installing it.`
+      ? `As of ${longSourceDate(NEWEST_FACT)}, the date of our newest airline source, ${FLYING_COUNT} of the ${AIRLINE_FACTS.length} airlines we follow fly Starlink Wi-Fi or are installing it.`
       : null,
 
   intro: () => (
