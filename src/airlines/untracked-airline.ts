@@ -76,7 +76,7 @@ export interface UntrackedAirlineInfo {
   flying: boolean;
   /** The words that open the fact: a dated "not yet" when Starlink is
    * announced and nothing flies, the airline's other choice when it has made
-   * one, and "no announcement found" when it has said nothing. */
+   * one, and "no Starlink deal announced" when it has announced none. */
   lead: string;
   /** "As of Oct 8, 2026", or "Checked Nov 17, 2026" for an undated page. */
   dated: string;
@@ -116,13 +116,15 @@ function stampWords(stamp: ReturnType<typeof factStamp>): string {
 }
 
 /** The words that open the fact: a dated "not yet" where nothing flies. An
- * airline we found no announcement from is never called a no: silence is an
- * absence of evidence (rollout-facts.ts, `negative`). */
+ * airline we found no Starlink deal from is never called a no: silence is an
+ * absence of evidence (rollout-facts.ts, `negative`). The words are about a
+ * deal, not about any mention of Starlink: an airline that names Starlink as
+ * one bidder in a tender has still announced no deal. */
 function leadWords(entry: AirlineFactsEntry, airline: string): string {
   if (entry.status === "not_starlink") {
     return entry.negative === "chose"
       ? `${airline} has no Starlink programme: it chose another system`
-      : `We have found no Starlink announcement from ${airline}`;
+      : `We have found no Starlink deal announced by ${airline}`;
   }
   if (entry.status !== "announced") return `What we know about ${airline}`;
   return entry.saysUnderway
@@ -135,7 +137,7 @@ const SCOPE_NOTE =
 const PLAN_NOTE = "This is the airline's plan, not a check of this flight.";
 const CHOICE_NOTE = "This is the airline's own choice of system, not a check of this flight.";
 const SILENCE_NOTE =
-  "Finding no announcement is not proof there is none, and this is not a check of this flight.";
+  "Finding no announced deal is not proof there is none, and this is not a check of this flight.";
 
 function caveatFor(entry: AirlineFactsEntry): string {
   if (entry.status === "not_starlink") {
