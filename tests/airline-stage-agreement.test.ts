@@ -32,6 +32,7 @@ const STAGES = [
   "Installing",
   "Mostly done",
   "Complete",
+  "Partner-operated",
   "Not Starlink",
   "No deal announced",
 ];
@@ -114,7 +115,9 @@ describe("airline stage agreement", () => {
       for (const [, slug] of g.matchAll(/href="\/airlines\/([^"/]+)"/g)) {
         const listed = leadingStage(rows.get(slug) ?? "");
         if (!listed) continue;
-        const flying = ["Installing", "Mostly done", "Complete"].includes(listed);
+        const flying = ["Installing", "Mostly done", "Complete", "Partner-operated"].includes(
+          listed
+        );
         expect(g === flyingGroup, `${slug} (${listed}) in the right group`).toBe(flying);
       }
     }

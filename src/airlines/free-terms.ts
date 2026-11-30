@@ -198,6 +198,20 @@ const DEFS: readonly FreeTermsDef[] = [
     ],
   },
   {
+    slug: "virgin-australia",
+    name: "Virgin Australia (VA1 to VA29, operated by Qatar Airways)",
+    access: "unstated",
+    freeFor: "all passengers on its Doha flights, through the entire journey",
+    need: null,
+    limit:
+      "Only these Qatar Airways-operated flights; Virgin Australia says Starlink is available on the Boeing 777 now and other select aircraft",
+    lineLimit: "Only on its Qatar Airways-operated Doha flights",
+    facts: [
+      "https://www.virginaustralia.com/au/en/newsroom/2025/6/virgin-australia-takes-off-to-doha/",
+      "https://www.virginaustralia.com/au/en/travel-info/flying-with-us/qatar-wetlease/",
+    ],
+  },
+  {
     slug: "airbaltic",
     access: "unstated",
     freeFor: "passengers, from boarding through the flight",
