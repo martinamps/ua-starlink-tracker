@@ -76,6 +76,7 @@ export const content: AirlineContent = {
   ),
 
   inAirLine: true,
+  homeRouteSearch: true,
 
   Hero: UAHero,
 

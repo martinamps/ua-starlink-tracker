@@ -29,6 +29,7 @@ import { AircraftList } from "./home/aircraft-list";
 import { homeHeadline } from "./home/headline";
 import { HomeInAir, type HomeInAirData } from "./home/in-air";
 import { AirportBars } from "./home/rollout";
+import { HomeRouteSearch } from "./home/route-search";
 import { ToolsSection } from "./home/tools";
 import { ClientScriptTag } from "./layout";
 import type { Link } from "./layout";
@@ -73,6 +74,8 @@ interface PageProps {
   fleetTypes?: HeroProps["fleetTypes"];
   /** /fleet's in-the-air count, where the content draws the line for it. */
   inAir?: HomeInAirData;
+  /** The planner's busy airports, where the homepage has the route search. */
+  routeSearchAirports?: string[];
 }
 
 /** The one ContentStats the homepage body and its FAQPage JSON-LD both render from. */
@@ -211,6 +214,7 @@ export default function Page({
   programme,
   fleetTypes,
   inAir,
+  routeSearchAirports,
 }: PageProps) {
   const aircraft = orderedAircraft(starlink, flightsByTail);
   const stats = buildContentStats({
@@ -269,13 +273,16 @@ export default function Page({
                 {content.flightFormNote}
               </p>
             )}{" "}
-            {features.routePlannerPage && (
-              <p className="mt-2 text-center text-xs">
-                <a href="/route-planner" className={LINK} id="home-route-board-link">
-                  Or see which flights on a route have Starlink →
-                </a>
-              </p>
-            )}
+            {features.routePlannerPage &&
+              (content.homeRouteSearch ? (
+                <HomeRouteSearch busyAirports={routeSearchAirports} />
+              ) : (
+                <p className="mt-2 text-center text-xs">
+                  <a href="/route-planner" className={LINK} id="home-route-board-link">
+                    Or see which flights on a route have Starlink →
+                  </a>
+                </p>
+              ))}
           </Panel>
         </div>
       )}
@@ -384,6 +391,9 @@ export default function Page({
 
       <ShareCardLink path={shareCard} />
       <ClientScriptTag name="home" />
+      {features.routePlannerPage && content.homeRouteSearch && (
+        <ClientScriptTag name="home-route-search" />
+      )}
     </PageShell>
   );
 }

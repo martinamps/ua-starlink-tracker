@@ -1250,7 +1250,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "installing",
     statusLabel: "Installing",
     summary:
-      "First European airline to fly Starlink (February 2025), installing across its A220-300 fleet; free with no login. airBaltic publishes no count of finished aircraft.",
+      "First European airline to fly Starlink (February 2025), installing across its A220-300 fleet; advertised as free from boarding through the flight. airBaltic publishes no count of finished aircraft.",
     facts: [
       {
         fact: "airBaltic became the first European airline to launch Starlink, with its first equipped A220-300 flying in February 2025 and installation continuing across the fleet.",

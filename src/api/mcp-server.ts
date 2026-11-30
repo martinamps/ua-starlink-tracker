@@ -117,6 +117,7 @@ import { isAirportCode } from "../utils/outside-text";
 import { denominatorIsPublishable } from "../utils/share-cards";
 import { memoPromise } from "../utils/ttl-cache";
 import {
+  ICAO_CODES_HELD,
   NOT_HELD_TEXT,
   airlineListText,
   airlineStatusText,
@@ -648,7 +649,7 @@ function buildTools(scope: Scope) {
             type: "string",
             description:
               scope === "ALL"
-                ? "Optional. Airline name ('Finnair'), IATA code ('AY') or its airlinestarlinktracker.com/airlines page slug ('finnair'); an ICAO code ('UAL') only for the airlines whose aircraft we track. Omit for the list of airlines by stage."
+                ? `Optional. Airline name ('Finnair'), IATA code ('AY') or its airlinestarlinktracker.com/airlines page slug ('finnair'); of ICAO codes, only ${ICAO_CODES_HELD}. Omit for the list of airlines by stage.`
                 : `Optional, and not needed: this server answers for ${carrier}, under its name, IATA code or ICAO code.`,
             examples: scope === "ALL" ? ["Finnair", "AY"] : [scope],
           },
@@ -698,6 +699,18 @@ const TOOL_NAMES = buildTools("UA").map((t) => t.name);
 const TOOL_PARAMS: Record<string, string[]> = Object.fromEntries(
   buildTools("ALL").map((t) => [t.name, Object.keys(t.inputSchema.properties)])
 );
+
+/**
+ * What llms.txt prints about a host's connector: each tool's name and the
+ * sentence its own description opens with. Read from buildTools, so a tool
+ * added, renamed or reworded there can't leave the file stating an old list.
+ */
+export function mcpToolIndex(scope: Scope): { name: string; opens: string }[] {
+  return buildTools(scope).map((t) => ({
+    name: t.name,
+    opens: t.description.match(/^.*?\.(?=\s|$)/s)?.[0] ?? t.description,
+  }));
+}
 
 // Cheap edit-distance for "did you mean" — tool names are short, so O(n*m) is fine.
 function levenshtein(a: string, b: string): number {
