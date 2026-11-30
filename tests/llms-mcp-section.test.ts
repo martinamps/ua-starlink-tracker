@@ -45,7 +45,8 @@ describe("hub llms.txt: MCP connector section", () => {
   test("gives the hub's own endpoint, and it answers there", async () => {
     const mcp = section(await llms(host), "MCP connector");
     expect(mcp).toContain(`\`https://${host}/mcp\``);
-    // Only the hub's host: the section never sends an agent to another tenant.
+    // Every link is the hub's own. (The planner's line may name United's
+    // connector for multi-stop routings: that is its description's own text.)
     for (const url of mcp.match(/https?:\/\/[^\s`)]+/g) ?? []) {
       expect(new URL(url).host).toBe(host);
     }

@@ -397,7 +397,11 @@ describe("/chrome extension page", () => {
     for (const site of Object.values(SITES)) {
       const { text: llms } = await getText("/llms.txt", site.canonicalHost);
       expect(llms.split(`https://${site.canonicalHost}/chrome`).length - 1, site.key).toBe(1);
-      if (site.features.mcpPage) expect(llms, site.key).toContain(`${API_RATE_LIMIT} req/min/IP`);
+      // The airline file's assistants section states the API's limit; the hub's
+      // connector section is its own (llms-mcp-section.test.ts).
+      if (site.features.mcpPage && site.scope !== "ALL") {
+        expect(llms, site.key).toContain(`${API_RATE_LIMIT} req/min/IP`);
+      }
     }
   });
 
