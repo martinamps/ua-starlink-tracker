@@ -70,10 +70,6 @@ const FLYING_COUNT = AIRLINE_FACTS.filter(
   (e) => e.status === "installing" || e.status === "complete"
 ).length;
 
-const NOT_STARLINK_PATHS = new Set(
-  AIRLINE_FACTS.filter((e) => e.status === "not_starlink").map((e) => `/airlines/${e.slug}`)
-);
-
 function LinkChips({ links }: { links: Link[] }) {
   return (
     <div className="flex flex-wrap gap-2">
@@ -86,30 +82,36 @@ function LinkChips({ links }: { links: Link[] }) {
   );
 }
 
+/** The home grid's groups, in page order. The first holds exactly the
+ * airlines FLYING_COUNT counts, so the list and the subtitle agree; each
+ * airline sits under the stage its own page and /airlines row show. */
+const GRID_GROUPS: { heading: string; stages: Stage[] }[] = [
+  { heading: "Flying or installing Starlink", stages: ["Complete", "Mostly done", "Installing"] },
+  { heading: "Trial aircraft only", stages: ["Trial"] },
+  { heading: "Announced, not flying yet", stages: ["Announced"] },
+  { heading: "Chose other Wi-Fi", stages: ["Not Starlink"] },
+  { heading: "No Starlink deal announced", stages: ["No deal announced"] },
+];
+
 /** Crawlable inlinks to the hub's own URL families: most of its sitemap URLs
  * were discovered but never crawled while the homepage linked only /airlines.
- * Airlines that chose other Wi-Fi get their own row, never "with Starlink".
  * It sits under the rollout cards because it answers the page's question. */
 function HubAirlineGrid({ links }: { links?: HubHomeLinks }) {
   if (!links || links.airlines.length === 0) return null;
-  const without = links.airlines.filter((l) => NOT_STARLINK_PATHS.has(l.href));
-  const withStarlink = links.airlines.filter((l) => !NOT_STARLINK_PATHS.has(l.href));
+  const groups = GRID_GROUPS.map((g) => ({
+    heading: g.heading,
+    links: links.airlines.filter((l) => g.stages.includes(l.stage)),
+  })).filter((g) => g.links.length > 0);
   return (
     <Panel as="nav" aria-label="Airlines">
-      {withStarlink.length > 0 && (
-        <>
-          <Eyebrow as="h2">Airlines with Starlink</Eyebrow>
-          <LinkChips links={withStarlink} />
-        </>
-      )}
-      {without.length > 0 && (
-        <>
-          <Eyebrow as="h2" className="mt-4 mb-3">
-            Chose other Wi-Fi
+      {groups.map((g, i) => (
+        <Fragment key={g.heading}>
+          <Eyebrow as="h2" className={i > 0 ? "mt-4 mb-3" : undefined}>
+            {g.heading}
           </Eyebrow>
-          <LinkChips links={without} />
-        </>
-      )}
+          <LinkChips links={g.links} />
+        </Fragment>
+      ))}
     </Panel>
   );
 }

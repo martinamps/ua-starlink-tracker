@@ -195,6 +195,7 @@ import {
   type TypePhase,
   factsHeadline,
 } from "../components/airlines-page";
+import { factsStage, trackedPageStage } from "../components/atoms";
 import { paceWindowSpan } from "../components/charts/rollout-math";
 import CheckFlightPage, {
   answerContext,
@@ -2413,9 +2414,14 @@ function hubHomeLinks(ctx: RequestContext): HubHomeLinks {
     return {
       href: live ? `https://${live.canonicalHost}/` : `/airlines/${airlineSlug(cfg)}`,
       label: cfg.name,
+      stage: trackedPageStage(cfg),
     };
   });
-  const facts = hubUrls.factsRoster.map((e) => ({ href: `/airlines/${e.slug}`, label: e.name }));
+  const facts = hubUrls.factsRoster.map((e) => ({
+    href: `/airlines/${e.slug}`,
+    label: e.name,
+    stage: factsStage(e).stage,
+  }));
   return {
     airlines: [...tracked, ...facts],
     compares: hubUrls.comparePairs.map(([a, b]) => ({

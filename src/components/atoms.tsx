@@ -121,12 +121,6 @@ export function PopularRoutesLinks({
   );
 }
 
-export const ROLLOUT_TONE: Record<AirlineConfig["rollout"]["status"], Tone> = {
-  complete: "success",
-  phase_done: "warn",
-  in_progress: "info",
-};
-
 /**
  * One status vocabulary for every airline on the hub, /airlines and /compare.
  * Detail pages show the registry's statusLabel, which is one of these words
@@ -138,8 +132,11 @@ export type Stage =
   | "Installing"
   | "Mostly done"
   | "Complete"
-  | "Not Starlink";
+  | "Not Starlink"
+  | "No deal announced";
 
+/** Every surface colours a stage from here, so one airline never reads amber
+ * on its page and blue in a list. */
 const STAGE_TONE: Record<Stage, Tone> = {
   Announced: "warn",
   Trial: "trial",
@@ -147,7 +144,14 @@ const STAGE_TONE: Record<Stage, Tone> = {
   "Mostly done": "info",
   Complete: "success",
   "Not Starlink": "danger",
+  // We found no deal, which is not the airline saying no: a bare "No" is
+  // claimed only where it announced another system (factsHeadline).
+  "No deal announced": "neutral",
 };
+
+export function stageTone(stage: Stage): Tone {
+  return STAGE_TONE[stage];
+}
 
 interface StageInfo {
   stage: Stage;
@@ -175,14 +179,17 @@ export function trackedStage(cfg: AirlineConfig, stat: PerAirlineStat): StageInf
     const stage: Stage = share >= 1 ? "Complete" : share >= 0.6 ? "Mostly done" : "Installing";
     return { stage, label: stage };
   }
-  const stage: Stage =
-    cfg.rollout.status === "complete"
-      ? "Complete"
-      : cfg.rollout.status === "phase_done"
-        ? "Mostly done"
-        : "Installing";
+  const stage = rolloutStage(cfg);
   const scope = stage === "Complete" ? COMPLETE_SCOPE[cfg.code] : undefined;
   return { stage, label: scope ? `${stage} (${scope})` : stage };
+}
+
+function rolloutStage(cfg: AirlineConfig): Stage {
+  return cfg.rollout.status === "complete"
+    ? "Complete"
+    : cfg.rollout.status === "phase_done"
+      ? "Mostly done"
+      : "Installing";
 }
 
 const STAGES: readonly Stage[] = Object.keys(STAGE_TONE) as Stage[];
@@ -199,19 +206,36 @@ function leadingStage(label: string): Stage | undefined {
  * past 60%, the line trackedStage draws) is listed as Mostly done too, so
  * the list and the page never name two stages for one airline.
  */
-export function factsStage(entry: Pick<AirlineFactsEntry, "status" | "statusLabel">): StageInfo {
+export function factsStage(
+  entry: Pick<AirlineFactsEntry, "status" | "statusLabel" | "negative">
+): StageInfo {
   const base: Stage = {
     announced: "Announced",
     trial: "Trial",
     installing: "Installing",
     complete: "Complete",
-    not_starlink: "Not Starlink",
+    not_starlink: entry.negative === "unannounced" ? "No deal announced" : "Not Starlink",
   }[entry.status] as Stage;
   const stage: Stage =
     base === "Installing" && leadingStage(entry.statusLabel) === "Mostly done"
       ? "Mostly done"
       : base;
   return { stage, label: stage };
+}
+
+/**
+ * The pill on a facts entry's own page: its statusLabel where that opens with
+ * the stage the lists show ("Mostly done"), else that stage word before it
+ * ("Announced · From 2027"), so the page opens with the word and colour its
+ * list row shows and keeps its own detail after.
+ */
+export function factsPageStage(
+  entry: Pick<AirlineFactsEntry, "status" | "statusLabel" | "negative">
+): StageInfo {
+  const info = factsStage(entry);
+  return leadingStage(entry.statusLabel) === info.stage
+    ? { stage: info.stage, label: entry.statusLabel }
+    : { stage: info.stage, label: `${info.label} · ${entry.statusLabel}` };
 }
 
 /**
@@ -224,6 +248,14 @@ export function trackedPageLabel(cfg: AirlineConfig, stat: PerAirlineStat): stri
   const named = leadingStage(cfg.rollout.statusLabel);
   const tracked = trackedStage(cfg, stat);
   return named && named !== tracked.stage ? tracked.label : cfg.rollout.statusLabel;
+}
+
+/** The stage a tracked airline's page pill colours by: the lists' stage when
+ * the stats are at hand, else the one its registry label or status names. */
+export function trackedPageStage(cfg: AirlineConfig, stat?: PerAirlineStat): Stage {
+  return stat
+    ? trackedStage(cfg, stat).stage
+    : (leadingStage(cfg.rollout.statusLabel) ?? rolloutStage(cfg));
 }
 
 export function StagePill({ info }: { info: StageInfo }) {
