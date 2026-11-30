@@ -10,7 +10,7 @@ import type { PlaneSwap, SwapStarlinkChange } from "../components/check-flight/t
 import type { AssignmentLogRow } from "../database/assignment-log";
 import { toIata } from "../utils/airport-code";
 import { airportTimezone } from "../utils/airport-tz";
-import { isSwap } from "../utils/ics";
+import { isSwap, legRows } from "../utils/ics";
 import type { ScopedReader } from "./context";
 import { type VerdictWithWindow, watchVerdictFrom } from "./watch";
 
@@ -45,16 +45,16 @@ function legOf(row: AssignmentLogRow): { dep: string; arr: string | null } {
  */
 function swapOn(
   reader: Pick<ScopedReader, "getTailStarlinkFlag">,
-  legRows: readonly AssignmentLogRow[],
+  rows: readonly AssignmentLogRow[],
   tail: string,
   toStarlink: boolean | null,
   severalLegs: boolean
 ): PlaneSwap | null {
-  const current = legRows.find((r) => r.tail_number === tail);
+  const current = rows.find((r) => r.tail_number === tail);
   if (!current) return null;
   // The first tail logged, as the feed's isSwap reads it: the plane a traveller
   // who checked earliest saw, and the one the Starlink change is measured from.
-  const ordered = [...legRows].sort(
+  const ordered = [...rows].sort(
     (a, b) => a.first_seen - b.first_seen || a.tail_number.localeCompare(b.tail_number)
   );
   const first = ordered[0];
@@ -98,8 +98,13 @@ export function planeSwapFor(
   if (seen.state !== "yes" && seen.state !== "no") return null;
   const tail = seen.tail;
   if (!tail || !isSwap(history, seen, leg.dep)) return null;
-  const legRows = leg.dep ? history.filter((h) => h.departure_airport === leg.dep) : history;
-  return swapOn(reader, legRows, tail, seen.state === "yes", legsFlown(history, listedDeps) > 1);
+  return swapOn(
+    reader,
+    legRows(history, leg.dep),
+    tail,
+    seen.state === "yes",
+    legsFlown(history, listedDeps) > 1
+  );
 }
 
 /** A leg the answer card names, with the plane it shows on it. */
@@ -132,8 +137,7 @@ export function otherLegSwaps(
     const dep = toIata(s.dep);
     if (done.has(dep)) continue;
     done.add(dep);
-    const rows = history.filter((h) => toIata(h.departure_airport) === dep);
-    const swap = swapOn(reader, rows, s.tail, s.starlink, true);
+    const swap = swapOn(reader, legRows(history, dep), s.tail, s.starlink, true);
     if (swap) swaps.push(swap);
   }
   const departs = (sw: PlaneSwap) =>

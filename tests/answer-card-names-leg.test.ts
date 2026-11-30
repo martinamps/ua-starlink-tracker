@@ -174,3 +174,108 @@ describe("a swap on a leg other than the verdict's own", () => {
     expect(api.text).not.toMatch(/swap/i);
   });
 });
+
+describe("a partial yes's other leg, which the card names with its plane", () => {
+  const sfoDen = {
+    flight_number: "UA123",
+    departure_airport: "SFO",
+    arrival_airport: "DEN",
+    departure_time: at("19:00"),
+    arrival_time: at("21:00"),
+  };
+  const denEwr = {
+    flight_number: "UA123",
+    departure_airport: "DEN",
+    arrival_airport: "EWR",
+    departure_time: at("22:00"),
+    arrival_time: at("23:30"),
+  };
+  const icao = (leg: typeof denEwr) => ({
+    ...leg,
+    departure_airport: `K${leg.departure_airport}`,
+    arrival_airport: `K${leg.arrival_airport}`,
+  });
+
+  /** SFO → DEN has Starlink on N11111; DEN → EWR goes from N22222 to N33333,
+   * neither with Starlink, the first sighting logged as `firstDenEwr`. */
+  function partialYes(firstDenEwr = denEwr) {
+    const db = makeSyntheticDb();
+    addPlane(db, "N11111", "Starlink");
+    addPlane(db, "N22222", "Thales");
+    addPlane(db, "N33333", "Viasat");
+    updateFlights(db, "N11111", [sfoDen]);
+    updateFlights(db, "N22222", [firstDenEwr]);
+    db.query("UPDATE flight_assignment_log SET first_seen = first_seen - 3600").run();
+    updateFlights(db, "N33333", [denEwr]);
+    updateFlights(db, "N22222", []);
+    return db;
+  }
+
+  test("the other leg's swap gets a note naming that leg", async () => {
+    const { text } = await bodyOf(createApp(partialYes()), page, UA_HOST);
+    const c = card(text);
+    expect(c).toContain("The other leg that day");
+    expect(c).toContain("N33333");
+    const shown = notes(text);
+    expect(shown).toHaveLength(1);
+    expect(shown[0]).toMatch(
+      /The Denver \(DEN\) to Newark \(EWR\) leg had N22222 first\. We first saw N33333 on it /
+    );
+    expect(shown[0]).not.toContain("Starlink gained");
+    expect(shown[0]).not.toContain("Starlink lost");
+  });
+
+  test("the leg logged under its ICAO code first still gets one note", async () => {
+    const { text } = await bodyOf(createApp(partialYes(icao(denEwr))), page, UA_HOST);
+    const shown = notes(text);
+    expect(shown).toHaveLength(1);
+    expect(shown[0]).toContain("The Denver (DEN) to Newark (EWR) leg had N22222 first.");
+  });
+
+  test("an other leg with no plane yet gets no note", async () => {
+    const db = makeSyntheticDb();
+    addPlane(db, "N11111", "Starlink");
+    updateFlights(db, "N11111", [sfoDen]);
+    const { text } = await bodyOf(createApp(db), page, UA_HOST);
+    expect(notes(text)).toHaveLength(0);
+  });
+
+  test("the API bodies keep their bytes", async () => {
+    const api = (db: ReturnType<typeof makeSyntheticDb>) =>
+      bodyOf(createApp(db), `/api/check-flight?flight_number=UA123&date=${date}`, UA_HOST);
+    const swapped = await api(partialYes());
+    expect(swapped.text).not.toMatch(/swap/i);
+    const db = makeSyntheticDb();
+    addPlane(db, "N11111", "Starlink");
+    addPlane(db, "N33333", "Viasat");
+    updateFlights(db, "N11111", [sfoDen]);
+    updateFlights(db, "N33333", [denEwr]);
+    expect(swapped.text).toBe((await api(db)).text);
+  });
+});
+
+describe("the verdict's own leg, logged under both spellings", () => {
+  test("a swap whose first sighting used the ICAO code still gets its note", async () => {
+    const sfoEwr = {
+      flight_number: "UA123",
+      departure_airport: "SFO",
+      arrival_airport: "EWR",
+      departure_time: at("19:00"),
+      arrival_time: at("23:00"),
+    };
+    const db = makeSyntheticDb();
+    addPlane(db, "N22222", "Thales");
+    addPlane(db, "N33333", "Starlink");
+    updateFlights(db, "N22222", [
+      { ...sfoEwr, departure_airport: "KSFO", arrival_airport: "KEWR" },
+    ]);
+    db.query("UPDATE flight_assignment_log SET first_seen = first_seen - 3600").run();
+    updateFlights(db, "N33333", [sfoEwr]);
+    updateFlights(db, "N22222", []);
+    const { text } = await bodyOf(createApp(db), page, UA_HOST);
+    const shown = notes(text);
+    expect(shown).toHaveLength(1);
+    expect(shown[0]).toContain("N22222");
+    expect(shown[0]).toContain("Starlink gained");
+  });
+});
