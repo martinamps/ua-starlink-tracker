@@ -431,6 +431,11 @@ import {
 import { recordWatchCtaShown, sameDayAlternativesField, watchFeed } from "./watch";
 
 import {
+  type AirlinePreview,
+  factsAirlinePreview,
+  trackedAirlinePreview,
+} from "../api/airline-preview";
+import {
   type AirportBoard,
   airportIndexes,
   airportMetaDescription,
@@ -512,6 +517,10 @@ interface PageMeta {
   /** Full og:image/twitter:image URL, replacing the brand's share card. */
   socialImageUrl?: string;
   ogImageAlt?: string;
+  /** The meta description already cut by the page itself, where the plain
+   * clamp would cut mid-sentence; siteDescription keeps the full text for
+   * JSON-LD. */
+  metaDescription?: string;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -557,7 +566,7 @@ export function clampMetaDescription(text: string, max = META_DESCRIPTION_MAX): 
 function withClampedMeta(vars: Record<string, string>): Record<string, string> {
   return {
     ...vars,
-    siteDescription: clampMetaDescription(vars.siteDescription ?? ""),
+    siteDescription: vars.metaDescription || clampMetaDescription(vars.siteDescription ?? ""),
     ogDescription: clampMetaDescription(vars.ogDescription ?? ""),
   };
 }
@@ -6583,6 +6592,82 @@ function hubFlightCheckLead(cfg: AirlineConfig): FlightCheckLead | null {
   };
 }
 
+/** A hub airline page's preview with the date its picture is stamped: the
+ * airline's data date where the headline reads our counts, else the facts'. */
+interface AirlineShare {
+  slug: string;
+  preview: AirlinePreview;
+  asOf: string | null;
+}
+
+function trackedAirlineShare(
+  ctx: RequestContext,
+  cfg: AirlineConfig,
+  stat: PerAirlineStat | undefined,
+  facts: AirlineFactsEntry | null
+): AirlineShare {
+  return {
+    slug: airlineSlug(cfg),
+    preview: trackedAirlinePreview(cfg, stat, facts),
+    asOf: laterDate(
+      sharePictureDate(ctx.getReader(cfg.code).getLastUpdatedRaw()),
+      facts ? factsStamp(facts).date : null
+    ),
+  };
+}
+
+/** A tracked airline's picture is stamped with the later of its data date
+ * and its facts' date, so a stalled data stamp never reads older than the
+ * dated sentence printed above it. Either may be missing. ISO dates (a facts
+ * date may be month-precision) order as strings. */
+function laterDate(a: string | null, b: string | null): string | null {
+  if (!a || !b) return a ?? b;
+  return a >= b ? a : b;
+}
+
+function factsAirlineShare(entry: AirlineFactsEntry): AirlineShare {
+  return {
+    slug: entry.slug,
+    preview: factsAirlinePreview(entry),
+    asOf: factsStamp(entry).date,
+  };
+}
+
+/** The page's own lead as its descriptions (search, og, twitter: the dated
+ * summary, cut clean), og/twitter title, and picture. The search title stays
+ * as it was. */
+function airlinePreviewMeta(ctx: RequestContext, share: AirlineShare): Partial<PageMeta> {
+  return {
+    siteDescription: share.preview.summary,
+    metaDescription: share.preview.description,
+    ogTitle: share.preview.title,
+    ogDescription: share.preview.description,
+    ...sharePictureMeta(ctx, {
+      path: sharePicturePath("airline", share.slug),
+      answer: share.preview.answer,
+      asOf: share.asOf,
+    }),
+  };
+}
+
+/** The share a hub /airlines/{slug} address stands for, by the page's own
+ * lookup: tracked airlines first, then dated-facts entries. A community-source
+ * airline's page keeps its brand card. */
+function hubAirlineShare(ctx: RequestContext, slug: string): AirlineShare | null {
+  const cfg = hubContentAirlines().find((a) => airlineSlug(a) === slug);
+  if (cfg) {
+    if (cfg.communitySource) return null;
+    return trackedAirlineShare(
+      ctx,
+      cfg,
+      airlineOverview(ctx.getReader, cfg).stat,
+      factsForCode(cfg.code)
+    );
+  }
+  const entry = contentOnlyFacts().find((e) => e.slug === slug);
+  return entry ? factsAirlineShare(entry) : null;
+}
+
 const airlineDetailPage: Handler = (ctx) => {
   const trimmed = ctx.url.pathname.replace(/\/+$/, "");
   // Bare /airlines/ is the index with a stray slash, not a missing airline —
@@ -6621,6 +6706,8 @@ const airlineDetailPage: Handler = (ctx) => {
     const overview = airlineOverview(ctx.getReader, cfg);
     const liveTracker = siteForAirline(cfg.code, true);
     const indexable = hubAirlinePageIndexable(cfg);
+    const facts = factsForCode(cfg.code);
+    const shared = trackedAirlineShare(ctx, cfg, overview.stat, facts);
     return renderSubPage(
       ctx,
       AirlineDetailPage,
@@ -6637,13 +6724,12 @@ const airlineDetailPage: Handler = (ctx) => {
         keywords: indexable
           ? `${cfg.name.toLowerCase()} starlink rollout, ${cfg.shortName.toLowerCase()} starlink compared, airlines with starlink wifi`
           : `${cfg.name.toLowerCase()} starlink compared, ${cfg.shortName.toLowerCase()} starlink hub`,
-        ogTitle: `${cfg.name} Starlink Rollout`,
-        ogDescription: cfg.rollout.phaseNote,
+        ...airlinePreviewMeta(ctx, shared),
         ...(indexable ? {} : { robotsMeta: "noindex, follow" }),
       },
       {
         overview,
-        facts: factsForCode(cfg.code),
+        facts,
         phases: passengerPhases(cfg.code, ctx.getReader(cfg.code)),
         flightCheck: hubFlightCheckLead(cfg),
       },
@@ -6669,7 +6755,7 @@ const airlineDetailPage: Handler = (ctx) => {
     ctx,
     AirlineFactsPage,
     `/airlines/${entry.slug}`,
-    factsPageMeta(entry),
+    { ...factsPageMeta(entry), ...airlinePreviewMeta(ctx, factsAirlineShare(entry)) },
     { entry, trackedLinks: trackedFlightLinks() },
     200,
     // A facts page changes when its newest dated claim does — the same date
@@ -7106,13 +7192,16 @@ const homePage: Handler = async (ctx) => {
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Share pictures: /static/share/{flight|tail|airport}/….png
+// Share pictures: /static/share/{flight|tail|airport|airline}/….png
 // ─────────────────────────────────────────────────────────────────────────────
 
 interface SharePicture {
   /** Under /static: "/share/tail/N12345.png". */
   path: string;
   answer: ShareAnswer;
+  /** The date the picture is stamped with, where it is not the site's data
+   * date (an airline page's dated facts). Null draws no picture. */
+  asOf?: string | null;
 }
 
 const pictureOf = (
@@ -7127,7 +7216,7 @@ const pictureOf = (
  * tomorrow's picture. The handler ignores the query, so it mints no drawing.
  */
 function sharePictureMeta(ctx: RequestContext, picture: SharePicture | null): Partial<PageMeta> {
-  const asOf = sharePictureDate(ctx.reader.getLastUpdatedRaw());
+  const asOf = pictureDate(ctx, picture);
   if (!picture || !asOf) return {};
   return {
     socialImageUrl: `https://${ctx.site.canonicalHost}/static${picture.path}?d=${asOf}`,
@@ -7144,9 +7233,20 @@ async function sharePictureFor(
   ctx: RequestContext,
   r: SharePictureRequest
 ): Promise<SharePicture | null> {
+  const { features } = ctx.site;
+  if (r.kind === "airline") {
+    if (!features.airlinesPages) return null;
+    const share = hubAirlineShare(ctx, r.id);
+    return share
+      ? {
+          path: sharePicturePath("airline", share.slug),
+          answer: share.preview.answer,
+          asOf: share.asOf,
+        }
+      : null;
+  }
   const cfg = tenantConfig(ctx.tenant);
   if (!cfg) return null;
-  const { features } = ctx.site;
   if (r.kind === "flight") {
     if (!features.checkFlightPage) return null;
     const fn = stripFlightNumberZeros(icaoCallsignToIata(canonicalFlightInput(r.id)));
@@ -7180,6 +7280,12 @@ async function sharePictureFor(
   if (!features.airportPages || parseAirportPath(`/routes/${r.id}`) !== r.id) return null;
   if (!ctx.reader.airportHasData(r.id)) return null;
   return pictureOf("airport", r.id, airportShareAnswer(buildAirportBoard(cfg, ctx.reader, r.id)));
+}
+
+function pictureDate(ctx: RequestContext, picture: SharePicture | null): string | null {
+  return picture?.asOf !== undefined
+    ? picture.asOf
+    : sharePictureDate(ctx.reader.getLastUpdatedRaw());
 }
 
 const SHARE_PICTURE_TTL_SEC = 900;
@@ -7244,7 +7350,7 @@ function createSharePictureHandler(limits: SharePictureLimits): Handler {
       return png(held);
     }
     const picture = await sharePictureFor(ctx, request);
-    const asOf = sharePictureDate(ctx.reader.getLastUpdatedRaw());
+    const asOf = pictureDate(ctx, picture);
     if (!picture || !asOf) {
       count("site_card");
       return siteCard(CACHE.hour);
