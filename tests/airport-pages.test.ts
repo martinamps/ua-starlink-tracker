@@ -15,17 +15,19 @@ import {
   AIRPORT_INDEX_MIN_DEPARTURES,
   airportDek,
   buildAirportBoard,
+  firstIndexedAirports,
   indexableAirports,
 } from "../src/api/airport-board";
 import {
   AIRPORT_HISTORY_DAYS,
-  AIRPORT_HISTORY_SQL,
+  STARLINK_FLOWN_SQL,
   getAirportHistory,
 } from "../src/database/airports";
 import { logFlightAssignments } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
 import { createApp, parseAirportPath } from "../src/server/app";
-import { addFlight, addPlane, makeFreshDb, req } from "./helpers";
+import { airportLocalDate, secondsToFirstLocalMidnight } from "../src/utils/airport-tz";
+import { addFlight, addPlane, makeFreshDb, req, sectionOf } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const HOUR = 3600;
@@ -36,8 +38,15 @@ let db: Database;
 let app: ReturnType<typeof createApp>;
 
 /** A departure `tail` flew `daysAgo` days back: logged with its pair, and archived as departed. */
-function addFlown(tail: string, fn: string, origin: string, destination: string, daysAgo: number) {
-  const departure_time = now - daysAgo * DAY + HOUR;
+function addFlown(
+  tail: string,
+  fn: string,
+  origin: string,
+  destination: string,
+  daysAgo: number,
+  hour = 1
+) {
+  const departure_time = now - daysAgo * DAY + hour * HOUR;
   logFlightAssignments(
     db,
     "UA",
@@ -71,10 +80,16 @@ beforeAll(() => {
   addFlight(db, "N1VER", "UA101", "DEN", now + 30 * HOUR, { arrivalAirport: "ORD" });
   // Past the 48 hours: not this window's.
   addFlight(db, "N1VER", "UA102", "DEN", now + 60 * HOUR, { arrivalAirport: "ORD" });
-  for (let d = 1; d < AIRPORT_HISTORY_DAYS; d++) {
-    addFlown("N1VER", "UA100", "DEN", "ORD", d);
-    addFlown("N2LIST", "UA200", "DEN", "SFO", d);
-    addFlown("N2LIST", "UA210", "DEN", "YYZ", d);
+  // Each day's flown legs sit 4 and 1 hours before this clock time, so the
+  // newest set left within the last few hours. Denver's local today then holds
+  // two Starlink departures at any hour, which the /routes ranking needs: until
+  // 19:00 local both scheduled ones above, until 21:00 UA100 and the UA210 that
+  // left an hour ago, and after that the three that left today.
+  for (let d = 0; d < AIRPORT_HISTORY_DAYS - 1; d++) {
+    addFlown("N1VER", "UA100", "DEN", "ORD", d, -4);
+    addFlown("N2LIST", "UA200", "DEN", "SFO", d, -4);
+    // Later that day: one plane leaves one airport at one time once.
+    addFlown("N2LIST", "UA210", "DEN", "YYZ", d, -1);
   }
   // Logged for a plane that never left on it (swapped away): not flown.
   logFlightAssignments(
@@ -276,15 +291,18 @@ describe("index rule", () => {
   });
 });
 
-describe("history query plan", () => {
-  test("probes departure_log and the listing by index, never scanning either", () => {
+describe("flown query plan", () => {
+  test("reads each table by index, never scanning one", () => {
     const plan = (
-      db.query(`EXPLAIN QUERY PLAN ${AIRPORT_HISTORY_SQL}`).all("UA", 0, now) as {
+      db.query(`EXPLAIN QUERY PLAN ${STARLINK_FLOWN_SQL}`).all("UA", 0, now) as {
         detail: string;
       }[]
     ).map((r) => r.detail);
-    expect(plan.some((d) => /SEARCH dl .*USING INDEX idx_dl_tail/.test(d))).toBe(true);
-    expect(plan.filter((d) => /SCAN (dl|_eq|_neg)\b/.test(d))).toEqual([]);
+    expect(plan.some((d) => /SEARCH dl USING INDEX idx_dl_departed/.test(d))).toBe(true);
+    expect(plan.some((d) => /SEARCH fal USING INDEX idx_fal_tail/.test(d))).toBe(true);
+    // The newer-sighting probe: the route index alone walks every row on the pair.
+    expect(plan.some((d) => /SEARCH fal2 USING INDEX idx_fal_dep_time/.test(d))).toBe(true);
+    expect(plan.filter((d) => /\bSCAN\b/.test(d))).toEqual([]);
   });
 });
 
@@ -294,11 +312,29 @@ describe("sitemap rule", () => {
     expect(indexableAirports(createReaderFactory(db)("UA"))).toEqual(["DEN"]);
   });
 
-  test("an airport entry carries no lastmod", async () => {
+  // The page leads with the airport's own local day, so its answer is new from
+  // local midnight: the lastmod is that date, never a clock time that moves
+  // with each departure. The page's dateModified tells the same story.
+  test("an airport entry's lastmod is its local date, and the page's dateModified agrees", async () => {
     const xml = await (await app.dispatch(req("/sitemap.xml", UA))).text();
     const entry = xml.match(/<url>\s*<loc>[^<]*\/routes\/DEN<\/loc>[\s\S]*?<\/url>/)?.[0] ?? "";
     expect(entry).toContain("<changefreq>daily</changefreq>");
-    expect(entry).not.toContain("<lastmod>");
+    const lastmod = entry.match(/<lastmod>([^<]+)<\/lastmod>/)?.[1];
+    expect(lastmod).toBe(airportLocalDate("DEN", Math.floor(Date.now() / 1000)) ?? undefined);
+    expect(lastmod).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    const body = await page("/routes/DEN");
+    expect(body.match(/"dateModified":"([^"]+)"/)?.[1]).toBe(lastmod);
+  });
+
+  // The cached copy must not outlive the first airport's midnight, or its
+  // lastmod says yesterday while the page says today.
+  test("the sitemap is cached no longer than an hour or the next airport midnight", async () => {
+    const before = Math.floor(Date.now() / 1000);
+    const res = await app.dispatch(req("/sitemap.xml", UA));
+    const maxAge = Number(res.headers.get("cache-control")?.match(/max-age=(\d+)/)?.[1]);
+    expect(Number.isInteger(maxAge)).toBe(true);
+    expect(maxAge).toBeLessThanOrEqual(3600);
+    expect(maxAge).toBeLessThanOrEqual(secondsToFirstLocalMidnight(["DEN"], before) ?? 3600);
   });
 
   test("llms.txt names an airport page the sitemap lists", async () => {
@@ -319,15 +355,128 @@ describe("links into the family", () => {
     }
   });
 
-  test("a route page links the airports at both ends that have a page", async () => {
+  test("a route page links the airports at both ends whose page indexes", async () => {
     const body = await page("/route-planner/DEN/ORD");
     expect(body).toContain('href="/routes/DEN"');
-    expect(body).toContain('href="/routes/ORD"');
+    // ORD has a page (the route cache knows it) but no Starlink departures
+    // flown, so it is noindex and gets no link.
+    expect((await get("/routes/ORD")).status).toBe(200);
+    expect(body).not.toContain('href="/routes/ORD"');
     // SFO has no United departure on file, so no page and no link.
     const sfo = await page("/route-planner/DEN/SFO");
     expect(sfo).toContain('href="/routes/DEN"');
     expect(sfo).not.toContain('href="/routes/SFO"');
     expect((await get("/routes/SFO")).status).toBe(404);
+  });
+
+  // The sitemap's rule, on route pages too: a thin airport's page serves but
+  // is noindex, so a route page leaving from it links only the far end.
+  test("a route page does not link a thin airport's noindex page", async () => {
+    const gjt = await get("/routes/GJT");
+    expect(gjt.status).toBe(200);
+    expect(robots(await gjt.text())).toContain("noindex");
+    const body = await page("/route-planner/GJT/DEN");
+    expect(body).toContain('href="/routes/DEN"');
+    expect(body).not.toContain('href="/routes/GJT"');
+    for (const m of body.matchAll(/href="\/routes\/([A-Z]{3})"/g)) {
+      expect(await sitemapAirports(), m[1]).toContain(m[1]);
+    }
+  });
+
+  test("a tail page links only airports whose page indexes", async () => {
+    const body = await page("/fleet/N2LIST");
+    expect(body).toContain('href="/routes/DEN"');
+    expect(body).not.toContain('href="/routes/GJT"');
+    const listed = await sitemapAirports();
+    for (const m of body.matchAll(/href="\/routes\/([A-Z]{3})"/g)) {
+      expect(listed, m[1]).toContain(m[1]);
+    }
+  });
+
+  // The same rule on the lists that rank airports: GJT has departures in the
+  // window, so it shows, but as plain text, never a link to its noindex page.
+  const linksOnlyIndexed = async (section: string) => {
+    expect(section).toContain("GJT");
+    expect(section).not.toContain('href="/routes/GJT"');
+    expect(section).toContain('href="/routes/DEN"');
+    const listed = await sitemapAirports();
+    for (const m of section.matchAll(/href="\/routes\/([A-Z]{3})"/g)) {
+      expect(listed, m[1]).toContain(m[1]);
+    }
+  };
+
+  test("home's airport list links only airports whose page indexes", async () => {
+    await linksOnlyIndexed(sectionOf(await page("/"), "Starlink departures by airport"));
+  });
+
+  test("the /routes ranking links only airports whose page indexes", async () => {
+    await linksOnlyIndexed(
+      sectionOf(await page("/routes"), "Airports with the most Starlink departures")
+    );
+  });
+
+  test("the /routes map links only airports whose page indexes", async () => {
+    const map = sectionOf(await page("/routes"), "The Starlink network");
+    await linksOnlyIndexed(map);
+    // GJT is still drawn, as a dot that takes no clicks.
+    expect(map).toMatch(/<circle [^>]*><title>GJT: /);
+    expect(map).toContain("airports on the map with a page");
+  });
+
+  test("a flight page links the airport its legs leave from", async () => {
+    const body = await page("/check-flight/UA100");
+    expect(body).toContain('href="/routes/DEN"');
+    expect(visibleText(body).replace(/\s+/g, " ")).toContain("Starlink flights from Denver (DEN)");
+    expect((await get("/routes/DEN")).status).toBe(200);
+  });
+
+  // A link from an indexed flight page to a noindex airport page passes
+  // nothing, so flight pages link only airports the sitemap lists.
+  test("a flight page does not link a thin airport's noindex page", async () => {
+    expect((await get("/routes/GJT")).status).toBe(200);
+    const body = await page("/check-flight/UA400");
+    expect(body).toContain("UA400");
+    expect(body).not.toContain('href="/routes/GJT"');
+  });
+
+  test("the airport links stop checking once they have enough", () => {
+    const reader = createReaderFactory(db)("UA");
+    let looked = 0;
+    const checked: string[] = [];
+    const counting = {
+      ...reader,
+      getAirportHistory: () => {
+        looked++;
+        return reader.getAirportHistory();
+      },
+      airportHasData: (a: string) => {
+        checked.push(a);
+        return reader.airportHasData(a);
+      },
+    };
+    expect(firstIndexedAirports(counting, ["DEN", "GJT", "ORD"], 1)).toEqual(["DEN"]);
+    expect(looked).toBe(1);
+    // Only an airport past the index bar reaches the data query.
+    looked = 0;
+    expect(firstIndexedAirports(counting, ["GJT", "DEN", "DEN", "ORD"], 3)).toEqual(["DEN"]);
+    expect(looked).toBe(3);
+    expect(checked).toEqual(["DEN", "DEN"]);
+  });
+
+  test("an airport page names its place in a breadcrumb trail, indexed or not", async () => {
+    for (const code of ["DEN", "GJT"]) {
+      const body = await page(`/routes/${code}`);
+      const trail = body.match(
+        /\{"@context":"https:\/\/schema.org","@type":"BreadcrumbList"[^<]*/
+      )?.[0];
+      expect(trail, code).toBeDefined();
+      const items = JSON.parse(trail ?? "{}").itemListElement as Array<{ item: string }>;
+      expect(items.map((i) => i.item)).toEqual([
+        `https://${UA}/`,
+        `https://${UA}/routes`,
+        `https://${UA}/routes/${code}`,
+      ]);
+    }
   });
 
   test("every link on an airport page serves", async () => {
@@ -346,3 +495,14 @@ describe("links into the family", () => {
 function visibleText(html: string): string {
   return html.replace(/<(script|style)[\s\S]*?<\/\1>/g, " ").replace(/<[^>]+>/g, " ");
 }
+
+describe("the departures board's controls read as links", () => {
+  test("each plane links to its own page, and every link on the board is drawn as one", async () => {
+    const html = await app.dispatch(req("/routes/DEN", UA)).then((r) => r.text());
+    const board = sectionOf(html, "Next Starlink departures");
+    expect(board).toContain('href="/fleet/N1VER"');
+    const links = [...board.matchAll(/<a\b[^>]*>/g)].map((m) => m[0]);
+    expect(links.length).toBeGreaterThan(0);
+    for (const tag of links) expect(tag).toContain("text-accent");
+  });
+});

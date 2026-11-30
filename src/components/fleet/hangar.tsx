@@ -1,4 +1,4 @@
-import type { CSSProperties } from "react";
+import { type CSSProperties, Fragment } from "react";
 import { isStarlinkProvider } from "../../database/sql/equipped";
 import type {
   FleetFamily,
@@ -9,7 +9,7 @@ import type {
 } from "../../types";
 import { AIRCRAFT_SPECS, type AircraftSpec } from "../../utils/aircraft-specs";
 import { reportedClause } from "../../utils/reported-reason";
-import { H2, SECTION_WIDE, SkipLink, SkipTarget } from "../layout";
+import { H2, SECTION_WIDE, SkipLink, SkipTarget, TextGap } from "../layout";
 import { fmt, pct } from "../ui/format";
 import { type PipelineMap, fittingPhrase, pipelinePhrase } from "./pipeline";
 import { PROVIDER_LABEL, PROVIDER_ORDER, ProviderLegend, WIFI_CLASS } from "./providers";
@@ -83,28 +83,31 @@ export function TailGrid({
   /** The legend's wording for each square's title, where the page has its own. */
   labels?: Record<WifiProvider, string>;
   anchorBase?: string;
-  /** "sm" packs ten 8px cells per hangar block; "lg" wraps 12px cells to the container. */
+  /** "sm" packs ten 8px cells per hangar block (wider on phones); "lg" wraps 12px cells to the container. */
   size?: "sm" | "lg";
 }) {
+  // "sm" is the hangar's: ten columns from 768px, the block's full width
+  // below it (.fam-grid), where a ten-wide strip left most of a phone blank.
+  // The hangar's 1.6k squares take their size, corners and hover from
+  // `.fam-grid > a` in the stylesheet rather than five utilities each.
   const grid =
-    size === "sm"
-      ? "grid grid-cols-[repeat(10,8px)] gap-[2px]"
-      : "grid grid-cols-[repeat(auto-fill,12px)] gap-[3px]";
-  const cell = size === "sm" ? "w-2 h-2" : "w-3 h-3";
+    size === "sm" ? "fam-grid grid gap-[2px]" : "grid grid-cols-[repeat(auto-fill,12px)] gap-[3px]";
+  const cell = size === "sm" ? "" : " w-3 h-3 rounded-[1px] hover:scale-150 transition-transform";
   return (
     <div className={grid}>
       {tails.map((t) => (
-        // biome-ignore lint/a11y/useAnchorContent: aria-label provides the accessible name; inline text on 1.5k cells would add ~50KB
+        // biome-ignore lint/a11y/useAnchorContent: the title is the accessible name; inline text on 1.5k cells would add ~50KB
         <a
           key={t.tail}
           href={`${anchorBase}#t-${t.tail}`}
+          // An empty link takes its name from its title, so an aria-label
+          // carrying the same words only doubled them on every square.
           title={tailTitle(t, marks, labels)}
-          aria-label={tailTitle(t, marks, labels)}
           // The list below links every tail again, in rows a finger can
           // hit, so the squares stay out of the tab order: a keyboard would
           // otherwise stop on each aircraft twice.
           tabIndex={anchorBase === "" ? -1 : undefined}
-          className={`${WIFI_CLASS[t.provider]}${markCellClass(marks, t.tail)} ${cell} rounded-[1px] hover:scale-150 transition-transform`}
+          className={`${WIFI_CLASS[t.provider]}${markCellClass(marks, t.tail)}${cell}`}
         />
       ))}
     </div>
@@ -113,13 +116,18 @@ export function TailGrid({
 
 function SpecCard({ id, name, spec }: { id: string; name: string; spec: AircraftSpec }) {
   const row = (label: string, value: string | number, unit = "") => (
-    <div className="flex justify-between gap-4">
-      <dt className="text-muted">{label}</dt>
-      <dd className="text-secondary text-right tabular-nums">
-        {value}
-        {unit && <span className="text-muted ml-0.5">{unit}</span>}
-      </dd>
-    </div>
+    <>
+      <div className="flex justify-between gap-4">
+        <dt className="text-muted">{label}</dt>{" "}
+        <dd className="text-secondary text-right tabular-nums">
+          {/* One text node with a real space in it, not a margin: a copy of
+              the card read "76.3ft", and so does a reader's description when
+              the space stands in a node by itself. */}
+          {unit ? `${value} ` : value}
+          {unit && <span className="text-muted">{unit}</span>}
+        </dd>
+      </div>{" "}
+    </>
   );
   return (
     <span
@@ -130,8 +138,15 @@ function SpecCard({ id, name, spec }: { id: string; name: string; spec: Aircraft
       aria-hidden="true"
       className="spec-card absolute top-full left-0 mt-1 w-64 bg-surface-elevated border border-subtle rounded-lg p-3 text-xs shadow-xl z-20 block"
     >
-      <span className="block font-display text-sm text-primary mb-2">{name}</span>
-      <dl className="space-y-1 mb-2">
+      {/* The block's own heading already says the name, just above, so the
+          card's copy is drawn by CSS from data-name: as text it doubled the
+          name in the page's plain text and the trigger's description
+          ("CRJ700 CRJ700 Seats 70"). */}
+      <span
+        data-name={name}
+        className="spec-card-name block font-display text-sm text-primary mb-2"
+      />
+      <dl id={`${id}-rows`} className="space-y-1 mb-2">
         {row("Seats", spec.seats)}
         {row("Wingspan", spec.wingspan_ft, "ft")}
         {row("Length", spec.length_ft, "ft")}
@@ -139,8 +154,11 @@ function SpecCard({ id, name, spec }: { id: string; name: string; spec: Aircraft
         {row("Cruise", spec.cruise_mph, "mph")}
         {row("First flight", spec.first_flight)}
         {row("Engines", spec.engines)}
-      </dl>
-      <span className="block text-xs text-secondary leading-snug pt-2 border-t border-subtle">
+      </dl>{" "}
+      <span
+        id={`${id}-fact`}
+        className="block text-xs text-secondary leading-snug pt-2 border-t border-subtle"
+      >
         {spec.fun_fact}
       </span>
     </span>
@@ -163,52 +181,53 @@ function FamilyBlock({
   const spec = AIRCRAFT_SPECS[fam.family];
   const name = familyLabel(fam.family, typeLinks);
   const specId = `spec-${fam.family.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+  // One link per block, placed by CSS: beside the name on a phone, under the
+  // squares from 768px. The other copy is display:none, so neither a reader
+  // nor the keyboard meets it twice.
+  const details = (className: string) =>
+    typeLink && (
+      <a href={`/fleet/${typeLink.slug}`} className={className}>
+        Details →
+      </a>
+    );
+  // Always open: on a phone the blocks were folded shut, so the picture the
+  // section exists for showed only after eighteen taps.
   return (
-    <details
-      className="fam-block bg-surface border border-subtle rounded"
+    <div
+      className="bg-surface border border-subtle rounded"
       id={typeLink ? `fam-${typeLink.slug}` : undefined}
-      open
     >
-      <summary className="fam-summary list-none flex items-start justify-between gap-2 p-2">
-        <div className="min-w-0">
+      <div className="fam-head flex items-start justify-between gap-2 p-2">
+        <div className="fam-title min-w-0">
           <span
             className={`spec-trigger relative block font-display text-sm ${
               spec ? "text-secondary hover:text-accent cursor-help" : "text-secondary"
             }`}
             tabIndex={spec ? 0 : -1}
-            aria-describedby={spec ? specId : undefined}
+            // The rows and the fact, not the whole card: a description that
+            // opens with the name repeats what the trigger itself reads.
+            aria-describedby={spec ? `${specId}-rows ${specId}-fact` : undefined}
           >
-            <span className="block truncate">{name}</span>
+            <span className="block truncate">{name}</span>{" "}
             {spec && <SpecCard id={specId} name={name} spec={spec} />}
-          </span>
+          </span>{" "}
           <span className="text-xs text-muted tabular-nums">
             {fmt(fam.starlink)}/{fmt(fam.total)}
             {fam.starlink > 0 && (
-              <span className="text-accent ml-1.5">{pct(fam.starlink, fam.total)}</span>
+              <>
+                <TextGap />
+                <span className="text-accent ml-1.5">{pct(fam.starlink, fam.total)}</span>
+              </>
             )}
           </span>
-        </div>
-        <svg
-          className="fam-caret w-3 h-3 text-muted shrink-0"
-          viewBox="0 0 16 16"
-          fill="currentColor"
-          aria-hidden="true"
-        >
-          <path d="M8 11L3 6h10z" />
-        </svg>
-      </summary>
+        </div>{" "}
+        {details("fam-details-head shrink-0 text-xs text-accent hover:underline")}
+      </div>{" "}
       <div className="px-2 pb-2">
-        <TailGrid tails={fam.tails} marks={marks} labels={labels} />
-        {typeLink && (
-          <a
-            href={`/fleet/${typeLink.slug}`}
-            className="block mt-2 text-xs text-accent hover:underline"
-          >
-            Details →
-          </a>
-        )}
+        <TailGrid tails={fam.tails} marks={marks} labels={labels} />{" "}
+        {details("fam-details-foot mt-2 text-xs text-accent hover:underline")}
       </div>
-    </details>
+    </div>
   );
 }
 
@@ -238,10 +257,10 @@ export function HangarFloor({
     count("verification_needed") + [...reported.keys()].filter((t) => !fitting.has(t)).length;
   return (
     <section className={SECTION_WIDE}>
-      <h2 className={H2}>Every aircraft</h2>
+      <h2 className={H2}>Every aircraft</h2>{" "}
       <p className="mt-1 mb-3 text-sm text-secondary">
         One square per aircraft, colored by Wi-Fi system.
-      </p>
+      </p>{" "}
       <ProviderLegend
         className="mb-4"
         providers={PROVIDER_ORDER.filter((p) => counts[p] > 0)}
@@ -256,7 +275,7 @@ export function HangarFloor({
                 />
                 Being installed
               </li>
-            )}
+            )}{" "}
             {verifying > 0 && (
               <li className="inline-flex items-center gap-1.5">
                 <span
@@ -269,26 +288,19 @@ export function HangarFloor({
           </>
         }
       />
-      <div className="fam-container gap-3">
+      <div className="fam-container">
         {hangarFamilies.map((fam) => (
-          <FamilyBlock
-            labels={labels}
-            key={fam.family}
-            fam={fam}
-            marks={marks}
-            typeLink={typeLinks.get(fam.family)}
-            typeLinks={typeLinks}
-          />
+          <Fragment key={fam.family}>
+            <FamilyBlock
+              labels={labels}
+              fam={fam}
+              marks={marks}
+              typeLink={typeLinks.get(fam.family)}
+              typeLinks={typeLinks}
+            />{" "}
+          </Fragment>
         ))}
       </div>
-      <script
-        // biome-ignore lint/security/noDangerouslySetInnerHtml: static inline script, no user input
-        dangerouslySetInnerHTML={{
-          // From 768px the blocks are always open and a mouse can't fold
-          // them, so the keyboard doesn't stop on a fold control either.
-          __html: `if(matchMedia('(max-width:767px)').matches)document.querySelectorAll('.fam-block').forEach(d=>d.removeAttribute('open'));else document.querySelectorAll('.fam-summary').forEach(s=>{s.tabIndex=-1})`,
-        }}
-      />
     </section>
   );
 }
@@ -301,20 +313,23 @@ function registryClass(t: FleetTail, marks: TailMarks): string {
     : "tail-dim";
 }
 
-function registryDot(t: FleetTail, marks: TailMarks): { ch: string; cls: string } {
+function registryDot(t: FleetTail, marks: TailMarks): { ch?: string; cls: string } {
   const { pipeline, reported } = marks;
   if (t.provider === "starlink") return { ch: "◉", cls: "" };
   // Counted with Starlink, so it keeps the lit row, but a half-filled glyph
   // says nobody has seen it carrying Starlink yet.
   if (t.provider === "starlink_listed") return { ch: "◍", cls: "" };
-  if (fittingNow(marks, t.tail)) return { ch: "○", cls: " dot-mod" };
-  if (reported.has(t.tail)) return { ch: "◎", cls: " dot-verif" };
+  if (fittingNow(marks, t.tail)) return { ch: "○", cls: " tail-dot-mod" };
+  if (reported.has(t.tail)) return { ch: "◎", cls: " tail-dot-verif" };
   const state = pipeline.get(t.tail)?.state;
-  if (state === "in_mod") return { ch: "○", cls: " dot-mod" };
-  if (state === "verification_needed") return { ch: "◎", cls: " dot-verif" };
-  if (state === "scheduled") return { ch: "◌", cls: " dot-mod" };
-  return { ch: " ", cls: "" };
+  if (state === "in_mod") return { ch: "○", cls: " tail-dot-mod" };
+  if (state === "verification_needed") return { ch: "◎", cls: " tail-dot-verif" };
+  if (state === "scheduled") return { ch: "◌", cls: " tail-dot-mod" };
+  return { cls: "" };
 }
+
+/** The registry's fold, the target of /fleet's "jump to the registry" link. */
+export const TAIL_REGISTRY_ID = "tail-registry";
 
 export function TailRegistry({
   allTails,
@@ -334,50 +349,65 @@ export function TailRegistry({
   const ownPages = allTails.length > 0 && allTails.every((t) => tailHref?.(t.tail));
   return (
     <section className={SECTION_WIDE}>
-      {allTails.length > 0 && <SkipLink to="tail-registry-end">Skip the tail registry</SkipLink>}
-      <h2 className={H2}>Tail registry</h2>
+      {allTails.length > 0 && <SkipLink to="tail-registry-end">Skip the tail registry</SkipLink>}{" "}
+      <h2 className={H2}>Tail registry</h2>{" "}
       <p className="mt-1 mb-3 text-sm text-secondary">
         All {fmt(allTails.length)} aircraft. Click one{" "}
         {ownPages
           ? "for its page: Starlink status, checks and flights."
           : "to open it on FlightAware."}
-      </p>
+      </p>{" "}
       <ProviderLegend counts={counts} labels={labels} className="mb-4" />
-      <div
-        className="tail-registry bg-surface border border-subtle rounded-lg p-4 font-mono text-xs leading-[2] columns-[20ch] gap-x-3"
-        style={{ "--tail-rows": allTails.length } as CSSProperties}
-      >
-        {allTails.map((t) => {
-          const dot = registryDot(t, marks);
-          const own = tailHref?.(t.tail) ?? null;
-          const abbr = t.family === "unknown" ? "—" : familyLabel(t.family, typeLinks);
-          return (
-            <a
-              key={t.tail}
-              id={`t-${t.tail}`}
-              {...(own
-                ? { href: own }
-                : {
-                    href: `https://flightaware.com/live/flight/${t.tail}`,
-                    target: "_blank",
-                    rel: "nofollow noreferrer noopener",
-                  })}
-              title={`${familyLabel(t.family, typeLinks)} · ${tailTitle(t, marks, labels)}`}
-              // The row shows a tail and a type; its Wi-Fi is colour and a
-              // glyph, so the name says it (a title alone is often skipped).
-              // It opens with the row's own text, space and all, as speech
-              // control expects (WCAG 2.5.3).
-              aria-label={`${t.tail} ${abbr} · ${wifiNote(t, marks, labels)}`}
-              className={registryClass(t, marks)}
-            >
-              <span aria-hidden="true" className={`tail-dot${dot.cls}`}>
-                {dot.ch}
-              </span>
-              <span className="tail-num">{t.tail}</span> <span className="tail-abbr">{abbr}</span>
-            </a>
-          );
-        })}
-      </div>
+      {/* Open in the HTML, as crawlers and a page with no script read it; on a
+          phone the fleet bundle folds it shut, since 1.6k rows there run
+          about 20,000px. A #t-{tail} jump or a find-in-page opens it again. */}
+      <details id={TAIL_REGISTRY_ID} open data-fold-narrow="">
+        <summary className="mb-3 cursor-pointer text-sm text-accent hover:underline">
+          All {fmt(allTails.length)} aircraft by tail
+        </summary>{" "}
+        <div
+          className="tail-registry bg-surface border border-subtle rounded-lg p-4 font-mono text-xs leading-[2] columns-[20ch] gap-x-3"
+          style={{ "--tail-rows": allTails.length } as CSSProperties}
+        >
+          {allTails.map((t) => {
+            const dot = registryDot(t, marks);
+            const own = tailHref?.(t.tail) ?? null;
+            const abbr = t.family === "unknown" ? "—" : familyLabel(t.family, typeLinks);
+            // The space after each row draws nothing between these flex rows,
+            // but keeps one row's type from running into the next tail in the
+            // page's plain text ("E175N105SY"), as a crawler that doesn't
+            // render reads it. The glyph that used to sit there is CSS now.
+            return (
+              <Fragment key={t.tail}>
+                <a
+                  id={`t-${t.tail}`}
+                  {...(own
+                    ? { href: own }
+                    : {
+                        href: `https://flightaware.com/live/flight/${t.tail}`,
+                        target: "_blank",
+                        rel: "nofollow noreferrer noopener",
+                      })}
+                  title={`${familyLabel(t.family, typeLinks)} · ${tailTitle(t, marks, labels)}`}
+                  // The row shows a tail and a type; its Wi-Fi is colour and a
+                  // glyph, so the name says it (a title alone is often skipped).
+                  // It opens with the row's own text, space and all, as speech
+                  // control expects (WCAG 2.5.3).
+                  aria-label={`${t.tail} ${abbr} · ${wifiNote(t, marks, labels)}`}
+                  // The glyph is drawn by CSS from data-dot (an empty box where
+                  // there is none), as on a type page's list: one element fewer
+                  // on each of 1.6k rows. The name above already says it.
+                  data-dot={dot.ch}
+                  className={`${registryClass(t, marks)}${dot.cls}`}
+                >
+                  <span className="tail-num">{t.tail}</span>{" "}
+                  <span className="tail-abbr">{abbr}</span>
+                </a>{" "}
+              </Fragment>
+            );
+          })}
+        </div>
+      </details>
       {allTails.length > 0 && (
         <SkipTarget id="tail-registry-end">End of the tail registry.</SkipTarget>
       )}
@@ -407,23 +437,24 @@ export function TypeTailList({
         const own = tailHref(t.tail);
         const lit = isStarlinkProvider(t.provider);
         return (
-          <a
-            key={t.tail}
-            id={`t-${t.tail}`}
-            {...(own
-              ? { href: own }
-              : {
-                  href: `https://flightaware.com/live/flight/${t.tail}`,
-                  target: "_blank",
-                  rel: "nofollow noreferrer noopener",
-                })}
-            title={labels[t.provider]}
-            aria-label={`${t.tail} · ${labels[t.provider]}`}
-            data-dot={lit ? (t.provider === "starlink" ? "◉" : "◍") : undefined}
-            className={lit ? "tail-sl" : "tail-dim"}
-          >
-            {t.tail}
-          </a>
+          <Fragment key={t.tail}>
+            <a
+              id={`t-${t.tail}`}
+              {...(own
+                ? { href: own }
+                : {
+                    href: `https://flightaware.com/live/flight/${t.tail}`,
+                    target: "_blank",
+                    rel: "nofollow noreferrer noopener",
+                  })}
+              title={labels[t.provider]}
+              aria-label={`${t.tail} · ${labels[t.provider]}`}
+              data-dot={lit ? (t.provider === "starlink" ? "◉" : "◍") : undefined}
+              className={lit ? "tail-sl" : "tail-dim"}
+            >
+              {t.tail}
+            </a>{" "}
+          </Fragment>
         );
       })}
     </div>

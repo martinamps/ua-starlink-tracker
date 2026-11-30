@@ -14,9 +14,14 @@
  *  - "report" (onboard banner): no date, no navigation; the banner module
  *    owns the submit.
  */
-import type React from "react";
+import { Fragment, type ReactNode } from "react";
 import { flightInputRules } from "../airlines/flight-number";
-import { type SiteConfig, liveAirlineSites, siteAirline } from "../airlines/registry";
+import {
+  type SiteConfig,
+  hubLookupAirlines,
+  liveAirlineSites,
+  siteAirline,
+} from "../airlines/registry";
 import { RETIRED_CODE_NOTES } from "../airlines/untracked-airline";
 import { ClientScriptTag, buttonClass } from "./layout";
 
@@ -47,6 +52,7 @@ export function FlightSearchForm({
   flightNumber,
   date,
   prefillDate = false,
+  requireDate = false,
   placeholder,
   submitLabel = "Check",
   hideLabels = false,
@@ -64,18 +70,25 @@ export function FlightSearchForm({
   date?: string;
   /** Default the date to the viewer's local today (the checker needs one). */
   prefillDate?: boolean;
+  /** The answer needs a date (a flight already taken): the browser asks for
+   * one before it sends the form. */
+  requireDate?: boolean;
   placeholder?: string;
   submitLabel?: string;
   /** Screen-reader-only labels, for compact placements with their own heading. */
   hideLabels?: boolean;
   /** More fields between the date and the button. */
-  extra?: React.ReactNode;
+  extra?: ReactNode;
   className?: string;
   /** Off when the page ships a bundle that already includes the form behavior. */
   withScript?: boolean;
 }) {
   const cfg = site.scope !== "ALL" ? siteAirline(site) : null;
   const label = hideLabels ? "sr-only" : LABEL;
+  // On a phone the date and the button share a row under the number, which
+  // saves a field's height; where the date can't keep its 10rem (a large root
+  // font), the button drops under it, full width. Not where another field joins.
+  const pairDate = mode !== "report" && !extra;
   const rules = mode === "permalink" && cfg ? JSON.stringify(flightInputRules(cfg)) : undefined;
   const checkPages =
     mode === "check-any" && answer === "tracked"
@@ -85,6 +98,10 @@ export function FlightSearchForm({
   // which number to use instead.
   const numberNotes =
     mode === "check-any" && answer === "tracked" ? JSON.stringify(RETIRED_CODE_NOTES) : undefined;
+  // The airlines /api/check-any-flight answers, by name: its "not tracked"
+  // error lists them by code, which the page writes out.
+  const trackedAirlines =
+    mode === "check-any" ? JSON.stringify(hubLookupAirlines().map((a) => a.shortName)) : undefined;
   return (
     <>
       <form
@@ -97,10 +114,11 @@ export function FlightSearchForm({
         data-answer={mode === "check-any" ? answer : undefined}
         data-check-pages={checkPages}
         data-number-notes={numberNotes}
+        data-tracked-airlines={trackedAirlines}
         data-prefill-date={prefillDate ? "" : undefined}
-        className={`flex flex-col gap-3 sm:flex-row sm:items-end ${className}`}
+        className={`flex gap-3 sm:flex-row sm:items-end ${pairDate ? "flex-wrap items-end" : "flex-col"} ${className}`}
       >
-        <div className="flex-1 min-w-0">
+        <div className={`flex-1 min-w-0 ${pairDate ? "max-sm:basis-full" : ""}`}>
           <label htmlFor={`${id}-number`} className={label}>
             Flight number
           </label>
@@ -119,9 +137,13 @@ export function FlightSearchForm({
             required
             className={`${FIELD_CLASS} font-mono`}
           />
-        </div>
+        </div>{" "}
         {mode !== "report" && (
-          <div className="sm:w-44">
+          <div
+            className={
+              pairDate ? "min-w-[min(10rem,100%)] max-sm:flex-[999_1_0%] sm:w-44" : "sm:w-44"
+            }
+          >
             <label htmlFor={`${id}-date`} className={label}>
               Date
             </label>
@@ -130,23 +152,26 @@ export function FlightSearchForm({
               id={`${id}-date`}
               name="date"
               defaultValue={date}
-              required={mode === "check-any"}
+              required={mode === "check-any" || requireDate}
               className={FIELD_CLASS}
             />
           </div>
-        )}
-        {extra}
-        <button type="submit" className={`${buttonClass()} min-h-11`}>
+        )}{" "}
+        {extra}{" "}
+        <button
+          type="submit"
+          className={`${buttonClass()} min-h-11 ${pairDate ? "max-sm:grow" : ""}`}
+        >
           {submitLabel}
         </button>
-      </form>
+      </form>{" "}
       {mode === "check-any" && (
         <div
           id={`${id}-result`}
           aria-live="polite"
           className="mt-3 hidden text-sm leading-relaxed text-secondary"
         />
-      )}
+      )}{" "}
       {mode === "check-any" && answer === "tracked" && (
         <div id={`${id}-route`} className="mt-3 hidden">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
@@ -156,33 +181,35 @@ export function FlightSearchForm({
                 ["destination", "To (airport code)", "JFK"],
               ] as const
             ).map(([name, text, example]) => (
-              <div key={name} className="sm:w-44">
-                <label htmlFor={`${id}-${name}`} className={LABEL}>
-                  {text}
-                </label>
-                <input
-                  type="text"
-                  id={`${id}-${name}`}
-                  name={name}
-                  form={id}
-                  disabled
-                  maxLength={4}
-                  placeholder={example}
-                  autoComplete="off"
-                  autoCapitalize="characters"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  enterKeyHint="search"
-                  className={`${FIELD_CLASS} font-mono uppercase`}
-                />
-              </div>
+              <Fragment key={name}>
+                <div className="sm:w-44">
+                  <label htmlFor={`${id}-${name}`} className={LABEL}>
+                    {text}
+                  </label>
+                  <input
+                    type="text"
+                    id={`${id}-${name}`}
+                    name={name}
+                    form={id}
+                    disabled
+                    maxLength={4}
+                    placeholder={example}
+                    autoComplete="off"
+                    autoCapitalize="characters"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    enterKeyHint="search"
+                    className={`${FIELD_CLASS} font-mono uppercase`}
+                  />
+                </div>{" "}
+              </Fragment>
             ))}
             <button type="submit" form={id} className={`${buttonClass()} min-h-11`}>
               Check this route
             </button>
           </div>
         </div>
-      )}
+      )}{" "}
       {mode === "check-any" && answer === "tracked" && (
         <div id={`${id}-type`} className="mt-3 hidden">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
@@ -204,13 +231,13 @@ export function FlightSearchForm({
                 enterKeyHint="search"
                 className={FIELD_CLASS}
               />
-            </div>
+            </div>{" "}
             <button type="submit" form={id} className={`${buttonClass()} min-h-11`}>
               Check this aircraft type
             </button>
           </div>
         </div>
-      )}
+      )}{" "}
       {withScript && <ClientScriptTag name="flight-search" />}
     </>
   );

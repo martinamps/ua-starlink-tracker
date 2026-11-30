@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
+import type { FleetTypeLink } from "../../components/fleet/type-bars";
 import type { Link } from "../../components/layout";
 import type { AirlineChartCount, AirlineChartGaps } from "../../database/roster";
-import type { Aircraft, FleetStats, PerAirlineStat, RecentInstall } from "../../types";
+import type { Aircraft, FleetFamily, FleetStats, PerAirlineStat, RecentInstall } from "../../types";
 import type { AirlineCode, RosterAirlineCode, SiteConfig, Tenant } from "../registry";
 import { content as af } from "./af";
 import { content as as } from "./as";
@@ -76,6 +77,9 @@ export interface HeroProps {
   hubLinks?: HubHomeLinks;
   /** Airline sites: the dated, citable stat sentence, placed by the hero. */
   statSentence?: ReactNode;
+  /** /fleet's own type rows and type-page links, where the host serves /fleet;
+   * a call, so a hero that draws no by-type block reads nothing. */
+  fleetTypes?: () => { families: FleetFamily[]; typeLinks: FleetTypeLink[] };
 }
 
 export interface AirlineContent {
@@ -83,6 +87,12 @@ export interface AirlineContent {
   intro: (s: ContentStats) => ReactNode;
   /** Stat strip under the dek (each entry rendered with · separators). */
   headerStats: ReactNode[] | ((s: ContentStats) => ReactNode[]);
+  /** One line under the homepage's flight form, for what a visitor can't
+   * guess about which numbers it takes. */
+  flightFormNote?: ReactNode;
+  /** A line under the header with /fleet's count of Starlink planes in the
+   * air now, linked to its map. Only where that count is the site's own. */
+  inAirLine?: boolean;
   /** Bespoke stat panel — each airline composes its own from shared atoms. */
   Hero: (p: HeroProps) => ReactNode;
   /** The head questions, answered in full near the top of the homepage. */

@@ -4,14 +4,59 @@
  * answers from the database alone; /api/check-flight may also find the tail
  * from a live schedule lookup close to departure, which can firm the answer up.
  */
-import { type AnswerContext, type CheckFlightBody, renderFlightAnswer } from "../flight-answer";
+import { type AnswerContext, answerShown, renderFlightAnswer } from "../flight-answer";
+import { wireFlightNotice } from "../flight-notice";
 import { wireFlightSearchForms } from "../flight-search";
+import { fetchRecheck, sentAnswerStands } from "../live-recheck";
 import { onReady } from "../ready";
+import { type Shown, browserStore, rememberCheck } from "../recent-checks";
+import { wireShareControls } from "../share";
 
 interface CheckFlightConfig extends Omit<AnswerContext, "zoneFor" | "nowSec"> {
   refresh: boolean;
   /** Zone → concatenated 3-letter IATA codes. */
   zones: Record<string, string>;
+  /** The leg the page answers; absent asks for every leg, as the page did. */
+  leg?: { origin?: string; destination?: string };
+  /** What the served answer said, for the homepage's "Your flights"; absent
+   * for an answer not worth coming back to (an error, a date already over). */
+  seen?: Shown;
+}
+
+/** The notice control, where the card carries one (its switch is on). */
+function notice(config: CheckFlightConfig): void {
+  if (!config.noticeKey) return;
+  wireFlightNotice({
+    f: config.flightNumber,
+    d: config.date,
+    ...(config.leg?.origin ? { o: config.leg.origin } : {}),
+  });
+}
+
+/** Keep this flight, and what its answer just said, in this browser. */
+function remember(config: CheckFlightConfig, shown: Shown): void {
+  const keep = () =>
+    rememberCheck(
+      browserStore(),
+      {
+        f: config.flightNumber,
+        d: config.date,
+        o: config.leg?.origin,
+        a: config.leg?.destination,
+        h: shown.headline,
+        seen: {
+          tone: shown.tone,
+          firm: shown.firm,
+          tails: shown.tails,
+          ...(shown.odds ? { odds: shown.odds } : {}),
+        },
+      },
+      Math.floor(Date.now() / 1000)
+    );
+  // A page the browser drew ahead of a tap that may never come was not looked at.
+  const doc = document as Document & { prerendering?: boolean };
+  if (doc.prerendering) document.addEventListener("prerenderingchange", keep, { once: true });
+  else keep();
 }
 
 function zoneLookup(zones: Record<string, string>): (airport: string) => string | undefined {
@@ -27,17 +72,26 @@ function refreshAnswer(config: CheckFlightConfig): void {
   if (!target) return;
   const ctx: AnswerContext = {
     ...config,
+    // The answer fetched below is made now; the served one's sighting date goes.
+    seenAt: undefined,
     zoneFor: zoneLookup(config.zones),
     nowSec: Math.floor(Date.now() / 1000),
   };
   target.setAttribute("aria-busy", "true");
-  fetch(
-    `/api/check-flight?flight_number=${encodeURIComponent(config.flightNumber)}&date=${encodeURIComponent(config.date)}`
-  )
-    .then((res) => res.json() as Promise<CheckFlightBody>)
+  const query = new URLSearchParams({ flight_number: config.flightNumber, date: config.date });
+  if (config.leg?.origin) query.set("origin", config.leg.origin);
+  if (config.leg?.destination) query.set("destination", config.leg.destination);
+  fetchRecheck(`/api/check-flight?${query}`)
     .then((body) => {
-      // A failed live check keeps the server's answer rather than replacing it with an error.
-      if (!body.error) target.innerHTML = renderFlightAnswer(body, ctx).html;
+      // No answer, or an estimate made without a lookup over a plane the page
+      // already names: the server's answer stands, with its own seen time.
+      if (!body || sentAnswerStands(config, body)) return;
+      const answer = renderFlightAnswer(body, ctx);
+      target.innerHTML = answer.html;
+      notice(config);
+      if (config.seen) {
+        remember(config, answerShown(answer, body));
+      }
     })
     .catch(() => {})
     .finally(() => target.removeAttribute("aria-busy"));
@@ -45,6 +99,8 @@ function refreshAnswer(config: CheckFlightConfig): void {
 
 function init(): void {
   wireFlightSearchForms();
+  // The dated page is the answer shared, so its title goes to the share sheet.
+  wireShareControls(() => document.title);
   const answer = document.getElementById("flight-answer");
   answer?.addEventListener("click", (e) => {
     const link = (e.target as Element | null)?.closest?.("[data-watch]");
@@ -57,6 +113,8 @@ function init(): void {
   if (!raw) return;
   try {
     const config = JSON.parse(raw) as CheckFlightConfig;
+    if (config.seen) remember(config, config.seen);
+    notice(config);
     if (config.refresh) refreshAnswer(config);
   } catch {
     // Server-rendered answer stands.

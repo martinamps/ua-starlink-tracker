@@ -1,9 +1,11 @@
+import { Fragment } from "react";
 import { AirlineProgressList, RecentInstallsFeed, completeScope } from "../../components/atoms";
 import { FlightSearchForm } from "../../components/flight-search-form";
 import {
   Chip,
   ClientScriptTag,
   Eyebrow,
+  HUB_CHECK_ANCHOR,
   LINK,
   Panel,
   SECTION_WIDE,
@@ -118,7 +120,7 @@ function RouteComparePanel() {
       <Eyebrow className="mb-1">Starlink odds by airline</Eyebrow>
       <div className="text-xs font-mono text-muted leading-relaxed mb-3">
         Share of each airline's planes on this nonstop route that have Starlink today.
-      </div>
+      </div>{" "}
       <form id="hub-compare-route" className="flex flex-col sm:flex-row gap-2">
         <input
           type="text"
@@ -126,7 +128,7 @@ function RouteComparePanel() {
           aria-label="From airport code"
           placeholder="From (SFO)"
           maxLength={3}
-          className="flex-1 font-mono text-sm px-3 py-2 bg-surface-elevated border border-neutral rounded text-primary placeholder-muted focus:outline-none focus:border-accent uppercase"
+          className="flex-1 min-w-0 font-mono text-sm px-3 py-2 bg-surface-elevated border border-neutral rounded text-primary placeholder-muted focus:outline-none focus:border-accent uppercase"
           required
         />
         <input
@@ -135,27 +137,28 @@ function RouteComparePanel() {
           aria-label="To airport code"
           placeholder="To (HNL)"
           maxLength={3}
-          className="flex-1 font-mono text-sm px-3 py-2 bg-surface-elevated border border-neutral rounded text-primary placeholder-muted focus:outline-none focus:border-accent uppercase"
+          className="flex-1 min-w-0 font-mono text-sm px-3 py-2 bg-surface-elevated border border-neutral rounded text-primary placeholder-muted focus:outline-none focus:border-accent uppercase"
           required
         />
         <button type="submit" className={buttonClass()}>
           Compare
         </button>
-      </form>
+      </form>{" "}
       <div className="flex flex-wrap items-center gap-2 mt-2">
         {PRESET_ROUTES.map((r) => (
-          <button
-            key={`${r.o}-${r.d}`}
-            type="button"
-            data-preset-origin={r.o}
-            data-preset-dest={r.d}
-            className={chipClass("sm")}
-          >
-            {r.o} → {r.d}
-          </button>
+          <Fragment key={`${r.o}-${r.d}`}>
+            <button
+              type="button"
+              data-preset-origin={r.o}
+              data-preset-dest={r.d}
+              className={chipClass("sm")}
+            >
+              {r.o} → {r.d}
+            </button>{" "}
+          </Fragment>
         ))}
-      </div>
-      <div id="hub-compare-result" className="mt-3 hidden" />
+      </div>{" "}
+      <div id="hub-compare-result" className="mt-3 hidden" />{" "}
       <div
         id="hub-compare-footer"
         className="mt-3 text-xs font-mono text-muted leading-relaxed hidden"
@@ -179,21 +182,17 @@ function RouteComparePanel() {
 const HubHero = ({ site, perAirlineStats = [], recentInstalls = [], hubLinks }: HeroProps) => {
   return (
     <div className={`${SECTION_WIDE} space-y-6`}>
-      <section>
-        <SectionTitle>Where each tracked rollout stands</SectionTitle>
-        <Panel className="mt-4">
-          <AirlineProgressList stats={perAirlineStats} />
-        </Panel>
-        <p className="mt-2 text-sm">
-          <a href="/airlines" className={LINK}>
-            All {AIRLINE_FACTS.length} airlines, including the ones that said no →
-          </a>
-        </p>
-      </section>
-      <TrackerLinks />
-      <RouteComparePanel />
-      <Panel pad="sm">
-        <Eyebrow className="mb-2">Check a flight</Eyebrow>
+      {/* First: most visitors come to ask about one flight, and on a phone the
+          rollout list below it is two screens tall. The menu links here. */}
+      <Panel
+        pad="sm"
+        as="section"
+        id={HUB_CHECK_ANCHOR}
+        className="mx-auto w-full max-w-xl scroll-mt-4"
+      >
+        <Eyebrow as="h2" className="mb-2 text-center">
+          Does your flight have Starlink?
+        </Eyebrow>
         <FlightSearchForm
           site={site}
           id="hub-check-flight"
@@ -204,6 +203,18 @@ const HubHero = ({ site, perAirlineStats = [], recentInstalls = [], hubLinks }: 
           withScript={false}
         />
       </Panel>
+      <section>
+        <SectionTitle>Where each tracked rollout stands</SectionTitle>
+        <Panel className="mt-4">
+          <AirlineProgressList stats={perAirlineStats} />
+        </Panel>
+        <p className="mt-2 text-sm">
+          <a href="/airlines" className={LINK}>
+            All {AIRLINE_FACTS.length} airlines, including the ones that said no →
+          </a>
+        </p>
+      </section>{" "}
+      <TrackerLinks /> <RouteComparePanel />
       <RecentInstallsFeed items={recentInstalls} airlines={perAirlineStats} />
       <HubLinkGrid links={hubLinks} />
       <ClientScriptTag name="hub" />
@@ -234,8 +245,8 @@ export const content: AirlineContent = {
       a: () => (
         <p>
           {FLYING_COUNT} airlines fly Starlink or are installing it. Finished:{" "}
-          {list(namesWith("complete"))}. Installing: {list(namesWith("installing"))}. Announced but
-          not flying yet: {list(namesWith("announced"))}. The{" "}
+          {list(namesWith("complete"))}. Installing: {list(namesWith("installing"))}. Announced, and
+          we hold no report of an aircraft flying with it: {list(namesWith("announced"))}. The{" "}
           <a href="/airlines" className={LINK}>
             full list
           </a>{" "}
@@ -311,13 +322,13 @@ export const content: AirlineContent = {
       q: "Is Starlink Wi-Fi free on every airline?",
       a: () => (
         <p>
-          It varies. United's is free for MileagePlus members, and Alaska's and Hawaiian's for Atmos
-          Rewards members. Qatar gives everyone 45 minutes, and the whole flight with a Privilege
-          Club login. All three programmes are free to join. Each airline's page on the{" "}
-          <a href="/airlines" className={LINK}>
-            full list
+          It varies. United's is free for MileagePlus members and Alaska's for Atmos Rewards
+          members. Qatar's is free for the whole journey with a Privilege Club login, and Emirates
+          asks for no login and no payment.{" "}
+          <a href="/is-starlink-free" className={LINK}>
+            Each airline's terms
           </a>{" "}
-          gives its terms with a source.
+          are on one page, with the source and date for each.
         </p>
       ),
     },
@@ -325,8 +336,8 @@ export const content: AirlineContent = {
       q: "How do I check if my flight has Starlink?",
       a: () => (
         <p>
-          Enter the flight number and date in the flight check above; it covers every airline we
-          track. For United flights,{" "}
+          Enter the flight number and date in the flight check at the top of this page; it covers
+          every airline we track. For United flights,{" "}
           <a href={UNITED_URL} className={LINK}>
             {UNITED_HOST}
           </a>{" "}

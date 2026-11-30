@@ -48,15 +48,22 @@ const DAY = 86400;
 const now = Math.floor(Date.now() / 1000);
 const isoDay = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
 const STAMP = new Date((now - HOUR) * 1000).toISOString();
-const SITE_CARD = /^\/static\/social-image[\w-]*\.webp$/;
+const SITE_CARD = /^\/static\/social-image[\w-]*\.webp(?:\?v=[0-9a-z]+)?$/;
 
 let db: Database;
 let app: ReturnType<typeof createApp>;
 
 const get = (path: string, host = UA, init?: RequestInit) => app.dispatch(req(path, host, init));
 
-function addFlown(tail: string, fn: string, origin: string, destination: string, daysAgo: number) {
-  const departure_time = now - daysAgo * DAY + HOUR;
+function addFlown(
+  tail: string,
+  fn: string,
+  origin: string,
+  destination: string,
+  daysAgo: number,
+  hour = 1
+) {
+  const departure_time = now - daysAgo * DAY + hour * HOUR;
   logFlightAssignments(
     db,
     "UA",
@@ -105,7 +112,8 @@ beforeAll(() => {
   addFlight(db, "N1VER", "UA101", "DEN", now + 30 * HOUR, { arrivalAirport: "ORD" });
   for (let d = 1; d < 7; d++) {
     addFlown("N1VER", "UA100", "DEN", "ORD", d);
-    addFlown("N1VER", "UA110", "DEN", "SFO", d);
+    // Later that day: one plane leaves one airport at one time once.
+    addFlown("N1VER", "UA110", "DEN", "SFO", d, 4);
   }
 
   // N4VIA: on the roster, settled on another provider: served, not indexed.
@@ -243,7 +251,10 @@ describe("each kind of page points at a picture of its own answer", () => {
     expect(pathOf(undated.og)).toStartWith("/static/share/flight/UA100.png?d=");
     expect(undated.twitter).toBe(undated.og);
     await expectPicture(await get(pathOf(undated.og)));
-    expect(undated.html.split("<body")[1]).toContain(undated.alt ?? "missing alt");
+    // The page can print the sentence mid-line ("On other dates: about 48%…").
+    expect(undated.html.split("<body")[1].toLowerCase()).toContain(
+      (undated.alt ?? "missing alt").toLowerCase()
+    );
 
     // Today or tomorrow, whichever date UA100's seeded departure falls on.
     const dates = [isoDay(now), isoDay(now + DAY)];

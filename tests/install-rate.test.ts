@@ -577,6 +577,25 @@ describe("/install-rate with a running pace", () => {
     expect(rows.every((r) => r.startsWith("Due "))).toBe(true);
   });
 
+  test("the page opens with the traveller's question, United's target and our month", () => {
+    const h1 = page.match(/<h1[^>]*>([^<]*)<\/h1>/)?.[1];
+    expect(h1).toBe("When will United have free Wi-Fi on every plane?");
+    const dek = page.match(/<\/h1>\s*<p[^>]*>([\s\S]*?)<\/p>/)?.[1].replace(/<[^>]+>/g, "") ?? "";
+    const whole = rolloutTargets("UA").find((t) => t.fractionOfTracked === 1);
+    expect(dek).toStartWith(
+      "United says its whole fleet will have Starlink Wi-Fi, free for MileagePlus members, by the end of 2027 (stated "
+    );
+    expect(dek).toContain(whole?.source.title ?? "no whole-fleet target");
+    expect(page).toContain(`href="${whole?.source.url}"`);
+    // Our month is the same one the target's row gives, said the same way.
+    const row = rows.find((r) => r.startsWith("Due Dec 31, 2027"));
+    const ours = row?.split(" · ")[2];
+    expect(ours).toMatch(/^reached in [A-Z][a-z]{2} \d{4} if /);
+    expect(dek).toEndWith(
+      `; our count reaches the whole fleet in ${ours?.replace(/^reached in /, "")}.`
+    );
+  });
+
   test("the fleet page's link promises no more than the page gives", () => {
     const link = fleet.match(/<a href="\/install-rate" class="text-accent[^>]*>([^<]*)<\/a>/)?.[1];
     expect(link).toBeDefined();

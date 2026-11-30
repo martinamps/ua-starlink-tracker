@@ -5,6 +5,8 @@
  * profiling and runtimeMetrics must stay disabled under Bun.
  */
 
+import { redactOutboundSpan } from "./outbound-url";
+
 export type Span = import("dd-trace").Span;
 
 type TraceTags = Record<string, string | number>;
@@ -50,6 +52,40 @@ const noopTracer: TracerLike = {
   },
 };
 
+/** Exported so a test can pin the privacy settings without starting dd-trace. */
+export const TRACER_OPTIONS = {
+  service: process.env.DD_SERVICE || "ua-starlink-tracker",
+  env: process.env.DD_ENV || "development",
+  version: process.env.DD_VERSION || "unknown",
+  // No global `airline` tag: DogStatsD concatenates global + per-call tags
+  // (airline:hawaiian,united). The default is injected per-call in metrics.ts.
+  logInjection: true,
+  profiling: false,
+  runtimeMetrics: false,
+  startupLogs: false,
+  // Visitor addresses and request headers stay out of traces, whatever the
+  // environment sets: no client-IP collection (http.client_ip) and no
+  // header-to-tag mapping (http.useragent and friends). Spans carry the
+  // bounded client_class instead (src/server/app.ts).
+  clientIpEnabled: false,
+  headerTags: [],
+  // Disable auto-instrumentation by default — `net`/`dns` plugins trace
+  // Playwright pipe FDs (tcp.connect localhost:0 noise). Re-enable only fetch.
+  plugins: false,
+} satisfies import("dd-trace").TracerOptions;
+
+/**
+ * Exported so a test can pin them. The Qatar schedule ingester hits one
+ * endpoint ~6.7k times/day; blocklist it (the fetch plugin has no per-plugin
+ * sampleRate). vendor.request keeps full-rate success/error/latency for those
+ * calls. The request hook keeps credentials that ride in a URL (Slack webhook
+ * path, Sheets API key) out of http.url (outbound-url.ts).
+ */
+export const FETCH_PLUGIN_OPTIONS = {
+  blocklist: [/qoreservices\.qatarairways\.com/],
+  hooks: { request: redactOutboundSpan },
+};
+
 let tracer: TracerLike = noopTracer;
 let logFormat: unknown = null;
 
@@ -59,28 +95,10 @@ if (isEnabled) {
     import("dd-trace/ext/formats"),
   ]);
 
-  ddTracer.init({
-    service: process.env.DD_SERVICE || "ua-starlink-tracker",
-    env: process.env.DD_ENV || "development",
-    version: process.env.DD_VERSION || "unknown",
-    // No global `airline` tag: DogStatsD concatenates global + per-call tags
-    // (airline:hawaiian,united). The default is injected per-call in metrics.ts.
-    logInjection: true,
-    profiling: false,
-    runtimeMetrics: false,
-    startupLogs: false,
-    // Disable auto-instrumentation by default — `net`/`dns` plugins trace
-    // Playwright pipe FDs (tcp.connect localhost:0 noise). Re-enable only fetch.
-    plugins: false,
-  });
+  ddTracer.init(TRACER_OPTIONS);
 
   tracer = ddTracer as unknown as TracerLike;
-  // The Qatar schedule ingester hits one endpoint ~6.7k times/day; blocklist it
-  // (the fetch plugin has no per-plugin sampleRate). vendor.request keeps
-  // full-rate success/error/latency for those calls.
-  tracer.use("fetch", {
-    blocklist: [/qoreservices\.qatarairways\.com/],
-  });
+  tracer.use("fetch", FETCH_PLUGIN_OPTIONS);
   logFormat = ddFormats.LOG;
 }
 

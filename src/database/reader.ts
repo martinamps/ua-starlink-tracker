@@ -49,28 +49,36 @@ import {
   getAirportDayCounts,
   getAirportHistory,
   getAirportStarlinkDepartures,
+  getStarlinkDeparturesLeft,
 } from "./airports";
 import {
   type AssignmentLogRow,
   type DepartureReading,
+  type HeldLegDay,
   type LoggedAircraft,
+  type LoggedDepartureRow,
   type ResolvedLeg,
   type ReturnedDeparture,
   type SameDayAlternative,
   type SameDayAlternativesQuery,
   getAssignmentHistory,
   getFlownAssignmentHistory,
+  getHeldLegDays,
   getListedSightings,
+  getListedSightingsBetween,
+  getListedSince,
   getLoggedAircraft,
+  getLoggedDepartures,
+  getOldestAssignmentDate,
   getSameDayStarlinkAlternatives,
   hasUnreadAircraft,
   isKnownFlightNumber,
   logResolvedAssignments,
   noteUnreadAircraft,
+  tailStarlinkFlag,
   withdrawUnreturnedSightings,
 } from "./assignment-log";
 import {
-  type ConfirmedEdge,
   type DepartureSlot,
   type DepartureSlotQuery,
   type DirectRouteEdge,
@@ -88,9 +96,11 @@ import {
   type RouteFlightNumbers,
   type RouteFlightRow,
   type RouteGraphEdge,
+  type RouteGraphSighting,
   type RouteSummary,
   type SitemapFlight,
   type SitemapRoute,
+  type StarlinkEdgeRow,
   type SubfleetPenetration,
   type TypeProgress,
   type UnequippedAssignment,
@@ -110,7 +120,6 @@ import {
   getAirportDepartures,
   getCachedFlightRoutes,
   getConfirmedFleetTails,
-  getConfirmedStarlinkEdges,
   getDailyInstalls,
   getDepartureSlots,
   getDirectRouteEdge,
@@ -128,7 +137,9 @@ import {
   getHubStats,
   getLastUpdated,
   getListedNotCounted,
+  getListedTierTails,
   getMeta,
+  getNewestScheduleWrite,
   getObservationAnchor,
   getObservedDirectFlightNumbers,
   getPendingFleetTails,
@@ -147,13 +158,16 @@ import {
   getRouteFlightNumbers,
   getRouteFlights,
   getRouteGraphEdges,
+  getRouteGraphSightings,
   getRouteNetworkRows,
   getRouteStarlinkSchedule,
   getRouteSummary,
   getRoutesForFlightVariants,
   getServedRoutePairs,
+  getSheetListedTails,
   getSitemapFlights,
   getSitemapRoutes,
+  getStarlinkEdgeRows,
   getStarlinkPlaneByTail,
   getStarlinkPlanes,
   getSubfleetPenetration,
@@ -166,6 +180,8 @@ import {
   getWifiMismatches,
   routeHasData,
   routeIsRecent,
+  warmFleetPageData,
+  warmPopularFlights,
 } from "./database";
 import {
   type AirlineOutlook,
@@ -185,6 +201,7 @@ import {
   type TailFlight,
   type TailIndexEntry,
   type TailRecord,
+  getLastCheckTimes,
   getTailDepartures,
   getTailIndex,
   getTailRecentFlights,
@@ -217,11 +234,25 @@ const ROUTE_OUTLOOK_CACHE = { ttlSec: 900, maxEntries: 512 };
 
 export type Scope = AirlineCode | "ALL";
 
+/** Which of a homepage's reads its site draws (warmHomeReads). */
+export interface HomeWarmReads {
+  withinSec: number;
+  /** The getRankedStarlinkRoutePairs(0, n) home asks for, if it draws them. */
+  rankedRoutes?: number;
+  /** /fleet's programme rows, for the by-type block and the in-air line. */
+  fleet?: boolean;
+  popularFlights?: boolean;
+  /** The airport index rule home's airport links read. */
+  airportHistory?: boolean;
+}
+
 export interface ScopedReader {
   readonly scope: Scope;
   /** Airline codes covered by this reader (single-element for per-airline hosts, enabled set for hub). */
   readonly airlines: readonly AirlineCode[];
   getStarlinkPlanes(): Aircraft[];
+  /** Counted tails in the tier rule's "listed" tier (no settled Starlink reading of ours). */
+  getListedTierTails(): string[];
   /** Equipped-tail count without hydrating the roster — for callers that only
    * wanted `.length` (the install/badge gates, on every HTML render). */
   countStarlinkPlanes(): number;
@@ -231,6 +262,8 @@ export interface ScopedReader {
   getReportedInstalls(limit?: number): ReportedInstall[];
   /** Every sheet-listed tail no count includes, with its reason; no log window. */
   getListedNotCounted(): ReportedInstall[];
+  /** getListedNotCounted with found_approx set on each row, for the page panel. */
+  getReportedPanel(): ReportedInstall[];
   /** First observed post-install revenue departures for the given tails (sparse). */
   getFirstFlights(tails: readonly string[]): FirstFlight[];
   /** Organic installs per calendar day (labelled bulk seeds excluded); ascending. */
@@ -247,6 +280,15 @@ export interface ScopedReader {
    * fallback is fine for display copy but would let sitemaps stamp request
    * time; freshness surfaces must use this and omit the field when null. */
   getLastUpdatedRaw(): string | null;
+  /** When the schedule this scope's flight pages list was last written: the
+   * newest upcoming_flights write, held back by a quiet source like the stamp
+   * above. Null while no flights are held. lastUpdated has one owning pipeline
+   * per airline and for most it is not the flight updater, so a page that
+   * lists flights dates itself with this, never with that. */
+  getScheduleUpdatedRaw(): string | null;
+  /** The newest upcoming_flights write itself, epoch seconds, not held back
+   * by any other source: whether the schedule is still being written. */
+  getNewestScheduleWrite(): number | null;
   /** Flight permalinks worth advertising, with real per-flight lastmod; empty on the hub (permalinks are tenant pages). */
   getSitemapFlights(): SitemapFlight[];
   /** Most-observed flight numbers for "popular flights" link blocks; empty on the hub (permalinks are tenant pages). */
@@ -294,9 +336,18 @@ export interface ScopedReader {
     offset: number,
     limit: number
   ): Array<{ origin: string; destination: string }>;
+  /**
+   * Rebuild a homepage's memoised reads that are missing or expire within
+   * `withinSec`, so the request that would have found one expired is served
+   * from memory. Each entry is rebuilt by its own reader, as a request would
+   * have, and never served past its lifetime. Returns the names rebuilt.
+   */
+  warmHomeReads(opts: HomeWarmReads): string[];
   getFleetDiscoveryStats(): FleetDiscoveryStats;
   getConfirmedFleetTails(): ReturnType<typeof getConfirmedFleetTails>;
   getPendingFleetTails(): ReturnType<typeof getPendingFleetTails>;
+  /** United's community sheet, whatever this reader's scope. */
+  getSheetListedTails(): ReturnType<typeof getSheetListedTails>;
   getVerificationSummary(): ReturnType<typeof getVerificationSummary>;
   getWifiMismatches(): WifiMismatch[];
 
@@ -309,9 +360,10 @@ export interface ScopedReader {
   getAdsbFlightDrawsFor(flightNumber: string, sinceTs: number): AdsbFlightDraw[];
   getRouteFlights(origin: string | null, destination: string | null): RouteFlightRow[];
   getRouteGraphEdges(): RouteGraphEdge[];
+  getRouteGraphSightings(): RouteGraphSighting[];
   /** Every ORIG-DEST the carrier flies; null when no route census exists for the scope. */
   getServedRoutePairs(): ReadonlySet<string> | null;
-  getConfirmedStarlinkEdges(queryStart: number, queryEnd: number): ConfirmedEdge[];
+  getStarlinkEdgeRows(queryStart: number, queryEnd: number): StarlinkEdgeRow[];
   airlineServesAirports(prefixes: readonly string[], ...airports: string[]): boolean;
   getSubfleetPenetration(): Map<string, SubfleetPenetration>;
   getObservedDirectFlightNumbers(
@@ -363,6 +415,8 @@ export interface ScopedReader {
   airportHasData(airport: string): boolean;
   /** Equipped departures from the airport in the next 48h, under their marketed numbers. */
   getAirportStarlinkDepartures(airport: string): AirportDepartureRow[];
+  /** Starlink departures that already left the airport over the last day. */
+  getStarlinkDeparturesLeft(airport: string, nowSec?: number): Array<{ departure_time: number }>;
   /** Starlink departures flown per airport over the last few days; the airport
    * pages' index rule and the sitemap read the same build. */
   getAirportHistory(): AirportHistory;
@@ -373,6 +427,8 @@ export interface ScopedReader {
   /** A typed tail (any case, with or without the N) as the airline stores it; null when it has none. */
   resolveTail(segment: string): string | null;
   getTailRecord(tail: string): TailRecord | null;
+  /** Each tail's newest check, as its page's "Latest check" row dates it. */
+  getLastCheckTimes(tails: readonly string[]): Map<string, number>;
   getTailUpcomingFlights(tail: string): TailFlight[];
   getTailRecentFlights(tail: string): TailFlight[];
   getTailDepartures(tail: string): TailDepartures;
@@ -420,6 +476,9 @@ export interface ScopedReader {
   /** The newest tail logged per departure, with its fleet-list type; every
    * date the log holds when `depDate` is absent. */
   getLoggedAircraft(variants: readonly string[], depDate?: string): LoggedAircraft[];
+  /** Every tail logged on any of the flights on the date, newest first, over
+   * getLoggedAircraft's airlines. */
+  getLoggedDepartures(depDate: string): LoggedDepartureRow[];
   /** Listed tails seen on the flight since their schedule was last read, as
    * schedule rows; spans operatingPartners like getFlightAssignments. */
   getListedSightings(
@@ -427,17 +486,34 @@ export interface ScopedReader {
     start: number,
     end: number
   ): FlightAssignmentRow[];
+  /** Those sightings for every flight departing in [start, end), on this
+   * scope's own airlines (the rows getStarlinkEdgeRows reads, no partners). */
+  getListedSightingsBetween(start: number, end: number): FlightAssignmentRow[];
   /** The airline's own dated count for one aircraft family; null on the hub
    * and wherever the stored chart has no usable line for it. */
   getAirlineTypeCount(family: string): AirlineTypeCount | null;
   /** Aircraft of the family this site lists as equipped; 0 on the hub. */
   getNamedOfType(family: string): number;
+  /** A logged tail's Starlink flag today (1/0/null), by the rule that fills
+   * the log's own column; `airline` is the logging row's. */
+  getTailStarlinkFlag(tail: string, airline: string): number | null;
   /** The same rows for a past date, read from the year-long flown record too. */
   getFlownAssignmentHistory(variants: readonly string[], depDate: string): AssignmentLogRow[];
+  /** Earliest local date the assignment tables still hold; null when empty. */
+  getOldestAssignmentDate(): string | null;
+  /** The day we found a tail on a Starlink list, this scope's or a partner's. */
+  getListedSince(tail: string): string | null;
+  /** The flight's held legs by local date, in [fromDate, toDate]. */
+  getHeldLegDays(variants: readonly string[], fromDate: string, toDate: string): HeldLegDay[];
   /** A route, a scheduled leg or a logged assignment exists under one of the spellings. */
   isKnownFlightNumber(variants: readonly string[]): boolean;
   getSameDayStarlinkAlternatives(q: SameDayAlternativesQuery): SameDayAlternative[];
-  logResolvedAssignments(flightNumber: string, legs: readonly ResolvedLeg[], now: number): void;
+  logResolvedAssignments(
+    flightNumber: string,
+    legs: readonly ResolvedLeg[],
+    now: number,
+    flagReadAt?: number
+  ): void;
   /** Stamps the tails logged on departures a lookup returned without them;
    * spans operatingPartners like getListedSightings, which skips such rows. */
   withdrawUnreturnedSightings(
@@ -560,6 +636,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
   const tailIndexMemo = memo<TailIndexEntry[]>(DEPARTURE_AGGREGATE_MEMO);
   const outlookMemo = memo<AirlineOutlook>(OUTLOOK_MEMO);
   const routeOutlookCache = lruCache<RouteOutlookResult | null>(ROUTE_OUTLOOK_CACHE);
+  const programmePartners = scope !== "ALL" && Boolean(AIRLINES[scope]?.programmePartners);
   const rolloutOutlook = (): AirlineOutlook | null =>
     scope === "ALL" || !hasBacktestedOutlook(scope)
       ? null
@@ -568,12 +645,14 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     scope,
     airlines,
     getStarlinkPlanes: () => getStarlinkPlanes(db, airlines),
+    getListedTierTails: () => getListedTierTails(db, airlines),
     countStarlinkPlanes: () => countStarlinkPlanes(db, airlines),
     getAirlineByTail: () => getAirlineByTail(db, airlines),
     getRecentInstalls: (limit, perAirlineCap) =>
       getRecentInstalls(db, airlines, limit, perAirlineCap),
     getReportedInstalls: (limit) => getReportedInstalls(db, airlines, limit),
     getListedNotCounted: () => getListedNotCounted(db, airlines),
+    getReportedPanel: () => getListedNotCounted(db, airlines, { approxDates: true }),
     getFirstFlights: (tails) => getFirstFlights(db, tails, airlines),
     getDailyInstalls: () => getDailyInstalls(db, airlines),
     getPerAirlineStats: () => buildPerAirlineStats(db, airlines),
@@ -601,6 +680,17 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
         .filter((v): v is string => v !== null)
         .sort()
         .at(-1) ?? null,
+    getScheduleUpdatedRaw: () =>
+      airlines
+        .map((c) => {
+          const ts = getNewestScheduleWrite(db, c);
+          return ts === null ? null : capToQuietSources(db, c, new Date(ts * 1000).toISOString());
+        })
+        .filter((v): v is string => v !== null)
+        .sort()
+        .at(-1) ?? null,
+    getNewestScheduleWrite: () =>
+      Math.max(0, ...airlines.map((c) => getNewestScheduleWrite(db, c) ?? 0)) || null,
     getSitemapFlights: () => (scope === "ALL" ? [] : getSitemapFlights(db, scope)),
     getSitemapRoutes: () => (scope === "ALL" ? [] : getSitemapRoutes(db, scope)),
     getPopularFlights: (limit) => (scope === "ALL" ? [] : getPopularFlights(db, scope, limit)),
@@ -613,9 +703,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getFleetGuideTails: () => getFleetGuideTails(db, soleAirline()),
     getFleetPageData: () => getFleetPageData(db, airlines),
     getProgrammeFleetPageData: () =>
-      getFleetPageData(db, airlines, {
-        withPartners: scope !== "ALL" && Boolean(AIRLINES[scope]?.programmePartners),
-      }),
+      getFleetPageData(db, airlines, { withPartners: programmePartners }),
     getProgrammeHeadline: () => (scope === "ALL" ? null : programmeHeadlineWithChart(db, scope)),
     getDepartureSlots: (q) => getDepartureSlots(db, airlines, q),
     getAirportDepartures: () => airportsMemo("", () => getAirportDepartures(db, airlines)),
@@ -625,9 +713,48 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
       rankedMemo(`${offset}:${limit}`, () =>
         getRankedStarlinkRoutePairs(db, airlines, offset, limit)
       ),
+    warmHomeReads: (o) => {
+      const rebuilt: string[] = [];
+      const step = (name: string, did: boolean) => {
+        if (did) rebuilt.push(name);
+      };
+      const ms = o.withinSec * 1000;
+      step(
+        "departures",
+        airportsMemo.warm("", () => getAirportDepartures(db, airlines), o.withinSec)
+      );
+      if (o.rankedRoutes !== undefined) {
+        const limit = o.rankedRoutes;
+        step(
+          "routes",
+          rankedMemo.warm(
+            `0:${limit}`,
+            () => getRankedStarlinkRoutePairs(db, airlines, 0, limit),
+            o.withinSec
+          )
+        );
+      }
+      if (o.fleet) {
+        step("fleet", warmFleetPageData(db, airlines, { withPartners: programmePartners }, ms));
+        // The by-type links' page gates read the airline's own rows, which for
+        // a site with programme partners (Alaska) are a second /fleet pass.
+        if (programmePartners) step("fleetOwn", warmFleetPageData(db, airlines, {}, ms));
+      }
+      if (o.popularFlights && scope !== "ALL") {
+        step("popular", warmPopularFlights(db, scope, ms));
+      }
+      if (o.airportHistory && airlines.length === 1) {
+        step(
+          "airports",
+          airportHistoryMemo.warm("", () => getAirportHistory(db, soleAirline()), o.withinSec)
+        );
+      }
+      return rebuilt;
+    },
     getFleetDiscoveryStats: () => getFleetDiscoveryStats(db, airlines),
     getConfirmedFleetTails: () => getConfirmedFleetTails(db, airlines),
     getPendingFleetTails: () => getPendingFleetTails(db, airlines),
+    getSheetListedTails: () => getSheetListedTails(db),
     getVerificationSummary: () => getVerificationSummary(db, airlines),
     getWifiMismatches: () => getWifiMismatches(db, airlines),
 
@@ -637,8 +764,9 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
       scope === "UA" ? getAdsbFlightDrawsFor(db, fn, since) : [],
     getRouteFlights: (o, d) => getRouteFlights(db, o, d, airlines),
     getRouteGraphEdges: () => getRouteGraphEdges(db, airlines),
+    getRouteGraphSightings: () => getRouteGraphSightings(db, airlines),
     getServedRoutePairs: () => getServedRoutePairs(db, airlines),
-    getConfirmedStarlinkEdges: (s, e) => getConfirmedStarlinkEdges(db, s, e, airlines),
+    getStarlinkEdgeRows: (s, e) => getStarlinkEdgeRows(db, s, e, airlines),
     airlineServesAirports: (px, ...aps) => airlineServesAirports(db, soleAirline(), px, ...aps),
     getSubfleetPenetration: () => getSubfleetPenetration(db, soleAirline()),
     getObservedDirectFlightNumbers: (px, o, d) =>
@@ -664,11 +792,14 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
 
     airportHasData: (a) => airportHasData(db, a, soleAirline()),
     getAirportStarlinkDepartures: (a) => getAirportStarlinkDepartures(db, soleAirline(), a),
+    getStarlinkDeparturesLeft: (a, now = unixNow()) =>
+      getStarlinkDeparturesLeft(db, soleAirline(), now, a),
     getAirportHistory: () => airportHistoryMemo("", () => getAirportHistory(db, soleAirline())),
     getAirportDayCounts: () => airportDayMemo("", () => getAirportDayCounts(db, soleAirline())),
 
     resolveTail: (segment) => resolveTail(db, soleAirline(), segment),
     getTailRecord: (tail) => getTailRecord(db, soleAirline(), tail),
+    getLastCheckTimes: (tails) => getLastCheckTimes(db, soleAirline(), tails),
     getTailUpcomingFlights: (tail) => getTailUpcomingFlights(db, soleAirline(), tail),
     getTailRecentFlights: (tail) => getTailRecentFlights(db, soleAirline(), tail),
     getTailDepartures: (tail) => getTailDepartures(db, soleAirline(), tail),
@@ -697,14 +828,22 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
 
     getAssignmentHistory: (v, d) => getAssignmentHistory(db, airlines, v, d),
     getLoggedAircraft: (v, d) => getLoggedAircraft(db, withOperatingPartners(airlines), v, d),
+    getLoggedDepartures: (d) => getLoggedDepartures(db, withOperatingPartners(airlines), d),
     getListedSightings: (v, s, e) =>
       getListedSightings(db, withOperatingPartners(airlines), v, s, e),
+    getListedSightingsBetween: (s, e) => getListedSightingsBetween(db, airlines, s, e),
     getAirlineTypeCount: (family) => (scope === "ALL" ? null : airlineTypeCount(db, scope, family)),
     getNamedOfType: (family) => (scope === "ALL" ? 0 : namedOfType(db, scope, family)),
+    getTailStarlinkFlag: (tail, airline) => tailStarlinkFlag(db, tail, airline),
     getFlownAssignmentHistory: (v, d) => getFlownAssignmentHistory(db, airlines, v, d),
+    getOldestAssignmentDate: () => getOldestAssignmentDate(db, airlines),
+    getListedSince: (tail) => getListedSince(db, withOperatingPartners(airlines), tail),
+    getHeldLegDays: (v, from, to) =>
+      getHeldLegDays(db, withOperatingPartners(airlines), v, from, to),
     isKnownFlightNumber: (v) => isKnownFlightNumber(db, airlines, v),
     getSameDayStarlinkAlternatives: (q) => getSameDayStarlinkAlternatives(db, airlines, q),
-    logResolvedAssignments: (fn, legs, now) => logResolvedAssignments(db, airlines, fn, legs, now),
+    logResolvedAssignments: (fn, legs, now, flagReadAt) =>
+      logResolvedAssignments(db, airlines, fn, legs, now, flagReadAt),
     withdrawUnreturnedSightings: (fn, returned, now) =>
       withdrawUnreturnedSightings(db, withOperatingPartners(airlines), fn, returned, now),
     noteUnreadAircraft: (fn, returned, now) =>

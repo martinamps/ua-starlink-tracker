@@ -3,7 +3,7 @@
  * (content/), the answer block, the aircraft list, airports, tools, popular
  * flights and the FAQ. The pieces live in home/; this file orders them.
  */
-import type { AirlineContent, ContentStats, HubHomeLinks } from "../airlines/content";
+import type { AirlineContent, ContentStats, HeroProps, HubHomeLinks } from "../airlines/content";
 import {
   BY_TYPE_METHOD,
   BY_TYPE_SUM_LABEL,
@@ -27,6 +27,7 @@ import { Faq, homeFaqItems, homeFaqSections } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
 import { AircraftList } from "./home/aircraft-list";
 import { homeHeadline } from "./home/headline";
+import { HomeInAir, type HomeInAirData } from "./home/in-air";
 import { AirportBars } from "./home/rollout";
 import { ToolsSection } from "./home/tools";
 import { ClientScriptTag } from "./layout";
@@ -45,8 +46,12 @@ interface PageProps {
   airlineByTail?: Record<string, string>;
   perAirlineStats?: PerAirlineStat[];
   recentInstalls?: RecentInstall[];
+  /** Counted tails the tier rule calls "listed"; the aircraft list marks them as /fleet does. */
+  listedTails?: readonly string[];
   flightsByTail?: Record<string, Flight[]>;
   airportDepartures?: AirportDepartures;
+  /** An airport's page where it indexes, else null (plain text). */
+  airportHref?: (airport: string) => string | null;
   showPassengerBanner?: boolean;
   installs30d?: number;
   installsPerMonth?: number | null;
@@ -64,6 +69,10 @@ interface PageProps {
   /** The tenant's programme headline (with partner fleets); replaces the
    * starlink/total pair in every count the page states. */
   programme?: ProgrammeHeadline | null;
+  /** /fleet's type rows, for the hero's by-type block. */
+  fleetTypes?: HeroProps["fleetTypes"];
+  /** /fleet's in-the-air count, where the content draws the line for it. */
+  inAir?: HomeInAirData;
 }
 
 /** The one ContentStats the homepage body and its FAQPage JSON-LD both render from. */
@@ -185,8 +194,10 @@ export default function Page({
   airlineByTail = {},
   perAirlineStats,
   recentInstalls,
+  listedTails,
   flightsByTail = {},
   airportDepartures,
+  airportHref,
   showPassengerBanner = false,
   installs30d,
   installsPerMonth,
@@ -198,6 +209,8 @@ export default function Page({
   popularRoutes = [],
   hubLinks,
   programme,
+  fleetTypes,
+  inAir,
 }: PageProps) {
   const aircraft = orderedAircraft(starlink, flightsByTail);
   const stats = buildContentStats({
@@ -231,6 +244,7 @@ export default function Page({
               : content.headerStats
           }
         />
+        {inAir && <HomeInAir data={inAir} />}
       </PageHeader>
 
       {airline && (
@@ -246,6 +260,11 @@ export default function Page({
               hideLabels
               withScript={false}
             />
+            {content.flightFormNote && (
+              <p id="home-flight-form-note" className="mt-2 text-center text-xs text-secondary">
+                {content.flightFormNote}
+              </p>
+            )}{" "}
             {features.routePlannerPage && (
               <p className="mt-2 text-center text-xs">
                 <a href="/route-planner" className={LINK} id="home-route-board-link">
@@ -264,6 +283,7 @@ export default function Page({
         perAirlineStats={perAirlineStats}
         recentInstalls={recentInstalls}
         hubLinks={hubLinks}
+        fleetTypes={fleetTypes}
         statSentence={site.scope !== "ALL" ? <StatSentence site={site} stats={stats} /> : null}
       />
 
@@ -281,6 +301,7 @@ export default function Page({
       <AircraftList
         aircraft={aircraft}
         content={content}
+        listedTails={listedTails}
         airlineByTail={airlineByTail}
         flightsByTail={flightsByTail}
         permalinkAirline={airline}
@@ -318,7 +339,7 @@ export default function Page({
           }
           wide
         >
-          <AirportBars rows={airportDepartures.rows} linked={features.airportPages} />
+          <AirportBars rows={airportDepartures.rows} airportHref={airportHref} />
         </Section>
       )}
 

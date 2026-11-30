@@ -22,6 +22,20 @@ describe("memo", () => {
     expect(m("old", () => "rebuilt", 12)).toBe("rebuilt");
   });
 
+  test("warm rebuilds a missing entry, or one about to expire, and no other", () => {
+    const m = memo<number>({ ttlSec: 10, maxEntries: 100 });
+    let calls = 0;
+    const compute = () => ++calls;
+    expect(m.warm("k", compute, 4, 0)).toBe(true);
+    expect(m.warm("k", compute, 4, 5)).toBe(false);
+    expect(m("k", compute, 5)).toBe(1);
+    // Six seconds old: it would expire within the next four.
+    expect(m.warm("k", compute, 4, 6)).toBe(true);
+    // The rebuild counts from when it ran, so a read lives a full ttl past it.
+    expect(m("k", compute, 15)).toBe(2);
+    expect(m("k", compute, 16)).toBe(3);
+  });
+
   test("perOwner keeps one instance per owner", () => {
     const of = perOwner<object, number[]>(() => []);
     const a = {};

@@ -4,22 +4,32 @@ import {
   type AnswerContext,
   CALENDAR_OFFER_ID,
   type FlightAnswer,
+  answerShown,
   calendarOffered,
   datePassed,
   renderFlightAnswer,
 } from "../client/flight-answer";
 import type { PopularFlight } from "../database/database";
 import { SEATBACK_LIVE_TV_COPY } from "../utils/aircraft-specs";
+import { toIata } from "../utils/airport-code";
 import { AIRPORT_TZ, airportTimezone, flightDateWindow } from "../utils/airport-tz";
 import { article } from "../utils/grammar";
 import { watchFeedEnabled } from "../utils/ics";
 import { PopularFlightsLinks } from "./atoms";
 import { FlightFactBlocks } from "./check-flight/fact-blocks";
-import { SWAP_CAVEAT, firmLead } from "./check-flight/firm-lead";
-import type { DatedAnswer, FlightFacts, InvalidFlightQuery } from "./check-flight/types";
+import { SWAP_CAVEAT, firmAnswer, firmLead } from "./check-flight/firm-lead";
+import { FlownAnswerPanel, NotWorkingNote } from "./check-flight/flown-answer";
+import { PlaneSwapNote } from "./check-flight/plane-swap";
+import type {
+  DatedAnswer,
+  FlightFacts,
+  FlownAnswer,
+  InvalidFlightQuery,
+} from "./check-flight/types";
 import { usualSummary } from "./check-flight/usual";
 import { Faq, type FaqEntry, JsonLd, breadcrumbJsonLd, scriptSafeJson } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
+import { freeAccess } from "./is-starlink-free-page";
 import {
   ClientScriptTag,
   LINK,
@@ -30,7 +40,7 @@ import {
   Section,
   SectionTitle,
 } from "./layout";
-import { wholeDates, zonedIsoDate } from "./ui/format";
+import { monthDay, wholeDates, zonedIsoDate } from "./ui/format";
 
 export type {
   AssignedDeparture,
@@ -47,6 +57,9 @@ interface CheckFlightPageProps {
   unknownFlight?: string;
   invalid?: InvalidFlightQuery;
   dated?: DatedAnswer;
+  /** The date has passed and this host answers past flights: what our stored
+   * rows say flew it, shown in place of the answer card. */
+  flown?: FlownAnswer;
   /** Rendered on the generic (non-permalink) page only — permalinks link
    * laterally via siblings instead. */
   popular?: PopularFlight[];
@@ -54,6 +67,8 @@ interface CheckFlightPageProps {
   currentPath?: string;
   /** FAQPage rich results are ignored on noindex URLs; keep the markup off them. */
   noindex?: boolean;
+  /** The flight-change notice's public key; absent while its switch is off. */
+  noticeKey?: string;
 }
 
 /** Zone → concatenated IATA codes; a third the bytes of the flat map, and the
@@ -63,6 +78,24 @@ const AIRPORT_ZONES: Record<string, string> = (() => {
   for (const [iata, zone] of Object.entries(AIRPORT_TZ)) byZone[zone] = (byZone[zone] ?? "") + iata;
   return byZone;
 })();
+
+/**
+ * AIRPORT_ZONES for one page's re-check, plus any of the page's own airports
+ * that only the register places, so the browser prints the local times the
+ * server did. The very object when there is none: a page whose airports are
+ * all hand-placed sends the bytes it always sent.
+ */
+export function zonesForPage(airports: Array<string | null | undefined>): Record<string, string> {
+  let zones = AIRPORT_ZONES;
+  for (const raw of new Set(airports)) {
+    const code = toIata(raw);
+    const zone = Object.hasOwn(AIRPORT_TZ, code) ? undefined : airportTimezone(code);
+    if (!zone) continue;
+    if (zones === AIRPORT_ZONES) zones = { ...AIRPORT_ZONES };
+    zones[zone] = (zones[zone] ?? "") + code;
+  }
+  return zones;
+}
 
 /** A type rule of all or nothing: no date can change the answer. */
 const typeSettled = (flight: FlightFacts) =>
@@ -84,7 +117,7 @@ export function answerContext(
   flight?: FlightFacts
 ): AnswerContext {
   const cfg = siteAirline(site);
-  const origin = flight?.routes[0]?.departure_airport ?? null;
+  const origin = dated.leg?.origin ?? flight?.routes[0]?.departure_airport ?? null;
   return {
     flightNumber: dated.flightNumber,
     date: dated.date,
@@ -100,7 +133,20 @@ export function answerContext(
     routePlannerEnabled: site.features.routePlannerPage,
     tailPages: site.features.tailPages,
     host: site.canonicalHost,
+    shareUrl: datedAnswerUrl(site, dated),
+    ...(dated.dayLegs?.length ? { dayLegs: dated.dayLegs } : {}),
+    ...(dated.seenAt ? { seenAt: dated.seenAt } : {}),
+    ...(dated.assignedLeg ? { assignedLeg: dated.assignedLeg } : {}),
   };
+}
+
+/** The dated answer's own address: the canonical host and path, the leg kept. */
+function datedAnswerUrl(site: SiteConfig, dated: DatedAnswer): string {
+  const leg = new URLSearchParams();
+  if (dated.leg?.origin) leg.set("origin", dated.leg.origin);
+  if (dated.leg?.destination) leg.set("destination", dated.leg.destination);
+  const path = `/check-flight/${encodeURIComponent(dated.flightNumber)}/${encodeURIComponent(dated.date)}`;
+  return `https://${site.canonicalHost}${path}${leg.size ? `?${leg}` : ""}`;
 }
 
 function InvalidQueryNotice({
@@ -120,11 +166,13 @@ function InvalidQueryNotice({
   const { elsewhere } = invalid;
   return (
     <div className="mb-4 rounded border border-subtle bg-surface-elevated p-4 text-sm">
-      {invalid.reason === "other-carrier" ? (
+      {invalid.numberNote ? (
+        <p className="text-primary">{`${quoted} uses a retired code. ${invalid.numberNote}`}</p>
+      ) : invalid.reason === "other-carrier" ? (
         <>
           <p className="text-primary">
             {`${quoted} isn't ${article(shortName)} ${shortName} flight number. This site checks ${shortName} flights only.`}
-          </p>
+          </p>{" "}
           {invalid.didYouMean && (
             <p className="mt-2 text-secondary">
               {`${shortName} flight numbers start with ${invalid.didYouMean.replace(/\d+$/, "")}. `}
@@ -133,7 +181,7 @@ function InvalidQueryNotice({
               </a>
               ?
             </p>
-          )}
+          )}{" "}
           {elsewhere && (
             // A deliberate cross-site mention, marked like the footer's.
             <p data-cross-site-links className="mt-2 text-secondary">
@@ -167,7 +215,7 @@ function InvalidQueryNotice({
           {invalid.tooManyDigits && `${shortName} flight numbers have at most four digits. `}
           Try something like <span className="font-mono">{example}</span>.
         </p>
-      )}
+      )}{" "}
       {invalid.airportHint && showRoutePlanner && (
         <p className="mt-2 text-secondary">
           Looking for an airport or a route? Try the{" "}
@@ -194,10 +242,12 @@ export default function CheckFlightPage({
   unknownFlight,
   invalid,
   dated,
+  flown,
   popular = [],
   pageLinks,
   currentPath,
   noindex = false,
+  noticeKey,
 }: CheckFlightPageProps) {
   const cfg = siteAirline(site);
   const airlineName = flight?.airlineName ?? cfg.name;
@@ -206,11 +256,25 @@ export default function CheckFlightPage({
   const flightExample = fn ?? `${cfg.iata}123`;
   const shortName = cfg.shortName;
 
-  const ctx = dated ? answerContext(site, dated, flight) : null;
+  const pageNowSec = Math.floor(Date.now() / 1000);
+  const access = flown ? freeAccess(cfg.code) : null;
+  const ctx = dated
+    ? { ...answerContext(site, dated, flight), ...(noticeKey ? { noticeKey } : {}) }
+    : null;
   const answer: FlightAnswer | null = dated && ctx ? renderFlightAnswer(dated.body, ctx) : null;
   // A prediction near departure may firm up from the API's live schedule
   // lookup, which the server render deliberately skips.
-  const refresh = !!ctx && !!answer && !answer.firm && !datePassed(ctx) && ctx.daysOut <= 2;
+  // An answer read back from the log is firm and may be hours old: the
+  // browser asks as often as it did when this page served odds here.
+  const refresh =
+    !!ctx && !!answer && (!answer.firm || !!dated?.seenAt) && !datePassed(ctx) && ctx.daysOut <= 2;
+
+  // What the homepage's "Your flights" compares a later answer with
+  // (src/client/recent-checks.ts): only for an answer worth coming back to.
+  const seen =
+    dated && ctx && answer && !dated.body.error && !datePassed(ctx)
+      ? answerShown(answer, dated.body)
+      : null;
 
   const accuracyCopy =
     cfg.verifierBackend === "united"
@@ -235,27 +299,40 @@ export default function CheckFlightPage({
   ];
 
   const title = invalid
-    ? invalid.reason === "other-carrier"
-      ? `Not ${article(shortName)} ${shortName} flight`
-      : invalid.reason === "tail"
-        ? `Not ${article(shortName)} ${shortName} aircraft we track`
-        : `${invalid.query ? `“${invalid.query}”` : "That"} isn't a flight number`
-    : fn
-      ? `Does ${fn} have Starlink Wi-Fi?`
-      : `Does my ${shortName} flight have Starlink?`;
+    ? invalid.numberNote
+      ? `Look this flight up by its ${cfg.iata} number`
+      : invalid.reason === "other-carrier"
+        ? `Not ${article(shortName)} ${shortName} flight`
+        : invalid.reason === "tail"
+          ? `Not ${article(shortName)} ${shortName} aircraft we track`
+          : `${invalid.query ? `“${invalid.query}”` : "That"} isn't a flight number`
+    : fn && flown
+      ? `Did ${fn} have Starlink on ${monthDay(flown.date, pageNowSec)}?`
+      : fn
+        ? `Does ${fn} have Starlink Wi-Fi?`
+        : `Does my ${shortName} flight have Starlink?`;
   // An assigned next departure with a settled aircraft opens the page; the
   // odds then describe the other dates instead of standing in for an answer.
   const assigned = !invalid && !answer ? (flight?.nextAssigned ?? null) : null;
+  // The verdict reads as one, in the answer card's colors, and not as the grey
+  // of a description: the word first, then the sentence that keeps it true.
+  const lead = flight && assigned ? firmLead(flight, assigned) : null;
+  const verdict = assigned ? firmAnswer(assigned) : "";
   const dek =
-    invalid || answer
-      ? undefined
-      : flight && assigned
-        ? firmLead(flight, assigned)
-        : flight
-          ? `${wholeDates(usualSummary(flight))}${typeSettled(flight) ? "" : " A firm answer comes about 2 days before departure, once the aircraft is assigned."}`
-          : fn
-            ? `Pick your travel date to check ${fn}.`
-            : "Enter your flight number and date to see whether your aircraft has Starlink.";
+    invalid || answer ? undefined : lead && assigned ? (
+      <span className="text-primary" data-verdict={assigned.hasStarlink ? "yes" : "no"}>
+        <strong className={assigned.hasStarlink ? "font-semibold text-success" : "font-semibold"}>
+          {verdict}
+        </strong>
+        {lead.slice(verdict.length)}
+      </span>
+    ) : flight ? (
+      `${wholeDates(usualSummary(flight))}${typeSettled(flight) ? "" : " A firm answer comes about 2 days before departure, once the aircraft is assigned."}`
+    ) : fn ? (
+      `Pick your travel date to check ${fn}.`
+    ) : (
+      "Enter your flight number and date to see whether your aircraft has Starlink."
+    );
   // The assigned departure's dated page carries the calendar links; null where
   // no feed serves it (the hub, Qatar, a date already over at the airport).
   const assignedDate = assigned ? zonedIsoDate(assigned.departure, assigned.departureZone) : null;
@@ -307,8 +384,32 @@ export default function CheckFlightPage({
         )}
       </PageHeader>
 
-      {answer && (
+      {flown && (
+        <Section bare id="flown-answer">
+          <FlownAnswerPanel flown={flown} nowSec={pageNowSec} />
+        </Section>
+      )}
+      {flown && access && (
+        <Section title="If Starlink wasn't working for you" id="not-working">
+          <NotWorkingNote
+            access={access.access}
+            freeHref={site.features.freePage ? "/is-starlink-free" : null}
+          />
+        </Section>
+      )}
+
+      {answer && !flown && (
         <Section bare>
+          {/* Above the card: a changed plane is what a traveller who checked before needs first. */}
+          {answer.firm && dated?.swap && <PlaneSwapNote swap={dated.swap} />}
+          {answer.firm &&
+            dated?.legSwaps?.map((swap) => (
+              <PlaneSwapNote
+                key={swap.leg?.dep ?? swap.to}
+                id={`plane-swap-${(swap.leg?.dep ?? swap.to).toLowerCase()}`}
+                swap={swap}
+              />
+            ))}
           <div
             id="flight-answer"
             aria-live="polite"
@@ -329,7 +430,7 @@ export default function CheckFlightPage({
               showRoutePlanner={site.features.routePlannerPage}
               showFleet={site.features.fleetPage}
             />
-          )}
+          )}{" "}
           <FlightSearchForm
             site={site}
             id="check-flight-form"
@@ -338,15 +439,19 @@ export default function CheckFlightPage({
             prefillDate
             withScript={false}
           />
-          {site.features.intentPages && (
+          {(site.features.intentPages || site.features.freePage) && (
             <p className="mt-4 text-sm text-muted">
-              <a href="/how-to-check" className={LINK}>
-                How the check works
-              </a>
-              {" · "}
-              <a href="/is-starlink-free" className={LINK}>
-                Is Starlink Wi-Fi free?
-              </a>
+              {site.features.intentPages && (
+                <a href="/how-to-check" className={LINK}>
+                  How the check works
+                </a>
+              )}
+              {site.features.intentPages && site.features.freePage && " · "}
+              {site.features.freePage && (
+                <a href="/is-starlink-free" className={LINK}>
+                  Is Starlink Wi-Fi free?
+                </a>
+              )}
             </p>
           )}
         </Panel>
@@ -367,7 +472,7 @@ export default function CheckFlightPage({
               homepage
             </a>
             .
-          </li>
+          </li>{" "}
           {site.features.chromeExtension && (
             <li>
               Shopping on Google Flights? The free{" "}
@@ -376,7 +481,7 @@ export default function CheckFlightPage({
               </a>{" "}
               marks {shortName} flights that have Starlink.
             </li>
-          )}
+          )}{" "}
           {flight && site.features.fleetPage && (
             <li>
               See every {airlineName} aircraft on the{" "}
@@ -403,7 +508,26 @@ export default function CheckFlightPage({
               zoneFor: undefined,
               nowSec: undefined,
               refresh,
-              zones: refresh ? AIRPORT_ZONES : {},
+              zones: refresh
+                ? zonesForPage([
+                    ctx?.origin,
+                    dated.leg?.destination,
+                    ...(dated.body.flights ?? []).flatMap((f) => [
+                      f.departure_airport,
+                      f.arrival_airport,
+                    ]),
+                    ...(dated.body.fallback?.segments ?? []).flatMap((g) => [
+                      g.origin,
+                      g.destination,
+                    ]),
+                    ...(flight?.routes ?? []).flatMap((r) => [
+                      r.departure_airport,
+                      r.arrival_airport,
+                    ]),
+                  ])
+                : {},
+              ...(dated.leg ? { leg: dated.leg } : {}),
+              ...(seen ? { seen } : {}),
             }),
           }}
         />

@@ -15,8 +15,24 @@
  * no longer lists take the row of the airport they belong to: KIV is
  * Chișinău's, now RMO there, and MLH is the Mulhouse code of Basel/Mulhouse
  * (BSL), named for its own city so the two rows differ.
- * A wrong city is worse than a bare code: a code that is not here prints as
- * its code alone, so add one only after checking it.
+ * Eight codes that route pages carried bare were added from the register as
+ * published on 2026-11-27 (ACT, ANU, CLL, GEO, LNS, MDH, OWB, XMN). Two by
+ * hand: ANU's municipality is the parish (Osbourn), so it takes the island's
+ * name as AUA does, and MDH lies between the two towns it serves (the
+ * register's municipality is Murphysboro, its keyword Carbondale).
+ * Seven more, named by the gauge the day it went live, were added the same
+ * way (DVO, GYD, LUN, MUX, NCL, ORK, TFU), each checked against a second
+ * register. Chengdu has two airports, so TFU says which.
+ * SKB, named by the gauge the same day, takes the island's name as ANU does
+ * (the register's municipality is the capital, Basseterre).
+ * GOX and TAS, named by the gauge for Qatar that evening, came the same way.
+ * Goa has two airports (the older is GOI, Dabolim), so GOX says which; the
+ * register's municipality is the village, Mopa.
+ * A wrong city is worse than a bare code, so add one only after checking it.
+ * A code that is not here prints as its code alone in the browser's airport
+ * picker, which bundles this file. On the server it takes the register's
+ * municipality instead (airport-places.ts, which every server caller imports
+ * in place of this file); an entry here always wins over that.
  */
 
 // biome-ignore format: one airport per line keeps the table diffable
@@ -29,6 +45,7 @@ export const AIRPORT_NAMES: Record<string, readonly [city: string, airport?: str
   ACA: ["Acapulco"],
   ACC: ["Accra"],
   ACK: ["Nantucket"],
+  ACT: ["Waco"],
   ACV: ["Arcata/Eureka"],
   ADD: ["Addis Ababa"],
   ADK: ["Adak"],
@@ -48,6 +65,7 @@ export const AIRPORT_NAMES: Record<string, readonly [city: string, airport?: str
   AMM: ["Amman"],
   AMS: ["Amsterdam"],
   ANC: ["Anchorage"],
+  ANU: ["Antigua"],
   ARN: ["Stockholm", "Arlanda"],
   ASE: ["Aspen"],
   ATH: ["Athens"],
@@ -139,6 +157,7 @@ export const AIRPORT_NAMES: Record<string, readonly [city: string, airport?: str
   CKY: ["Conakry"],
   CLD: ["Carlsbad, California"],
   CLE: ["Cleveland"],
+  CLL: ["College Station"],
   CLT: ["Charlotte"],
   CLY: ["Calvi"],
   CMB: ["Colombo"],
@@ -192,6 +211,7 @@ export const AIRPORT_NAMES: Record<string, readonly [city: string, airport?: str
   DUR: ["Durban"],
   DUS: ["Düsseldorf"],
   DVL: ["Devils Lake"],
+  DVO: ["Davao"],
   DXB: ["Dubai"],
   EAR: ["Kearney"],
   EAT: ["Wenatchee"],
@@ -230,12 +250,14 @@ export const AIRPORT_NAMES: Record<string, readonly [city: string, airport?: str
   GCM: ["Grand Cayman"],
   GDL: ["Guadalajara"],
   GEG: ["Spokane"],
+  GEO: ["Georgetown, Guyana"],
   GGE: ["Georgetown, South Carolina"],
   GIG: ["Rio de Janeiro", "Galeão"],
   GJT: ["Grand Junction"],
   GNV: ["Gainesville, Florida"],
   GOA: ["Genoa"],
   GOT: ["Gothenburg"],
+  GOX: ["Goa", "Mopa"],
   GPT: ["Gulfport/Biloxi"],
   GRB: ["Green Bay"],
   GRR: ["Grand Rapids"],
@@ -247,6 +269,7 @@ export const AIRPORT_NAMES: Record<string, readonly [city: string, airport?: str
   GUC: ["Gunnison"],
   GUM: ["Guam"],
   GVA: ["Geneva"],
+  GYD: ["Baku"],
   HAJ: ["Hannover"],
   HAM: ["Hamburg"],
   HAN: ["Hanoi"],
@@ -338,10 +361,12 @@ export const AIRPORT_NAMES: Record<string, readonly [city: string, airport?: str
   LIT: ["Little Rock"],
   LJU: ["Ljubljana"],
   LNK: ["Lincoln, Nebraska"],
+  LNS: ["Lancaster, Pennsylvania"],
   LOS: ["Lagos"],
   LRD: ["Laredo"],
   LRH: ["La Rochelle"],
   LTO: ["Loreto"],
+  LUN: ["Lusaka"],
   LUX: ["Luxembourg"],
   LYH: ["Lynchburg"],
   LYS: ["Lyon"],
@@ -357,6 +382,7 @@ export const AIRPORT_NAMES: Record<string, readonly [city: string, airport?: str
   MCO: ["Orlando"],
   MCT: ["Muscat"],
   MCW: ["Mason City"],
+  MDH: ["Carbondale/Murphysboro"],
   MDT: ["Harrisburg"],
   MDW: ["Chicago", "Midway"],
   MED: ["Medina"],
@@ -369,6 +395,7 @@ export const AIRPORT_NAMES: Record<string, readonly [city: string, airport?: str
   MGA: ["Managua"],
   MGM: ["Montgomery"],
   MGW: ["Morgantown"],
+  MHK: ["Manhattan, Kansas"],
   MHT: ["Manchester, New Hampshire"],
   MIA: ["Miami"],
   MID: ["Mérida"],
@@ -395,6 +422,7 @@ export const AIRPORT_NAMES: Record<string, readonly [city: string, airport?: str
   MTJ: ["Montrose"],
   MTY: ["Monterrey, Mexico"],
   MUC: ["Munich"],
+  MUX: ["Multan"],
   MVD: ["Montevideo"],
   MXP: ["Milan", "Malpensa"],
   MYR: ["Myrtle Beach"],
@@ -404,6 +432,7 @@ export const AIRPORT_NAMES: Record<string, readonly [city: string, airport?: str
   NBJ: ["Luanda"],
   NBO: ["Nairobi"],
   NCE: ["Nice"],
+  NCL: ["Newcastle upon Tyne"],
   NDJ: ["N'Djamena"],
   NGO: ["Nagoya"],
   NIM: ["Niamey"],
@@ -424,6 +453,7 @@ export const AIRPORT_NAMES: Record<string, readonly [city: string, airport?: str
   OPO: ["Porto"],
   ORD: ["Chicago", "O'Hare"],
   ORF: ["Norfolk"],
+  ORK: ["Cork"],
   ORN: ["Oran"],
   ORY: ["Paris", "Orly"],
   OSL: ["Oslo"],
@@ -431,6 +461,7 @@ export const AIRPORT_NAMES: Record<string, readonly [city: string, airport?: str
   OTP: ["Bucharest"],
   OTZ: ["Kotzebue"],
   OUA: ["Ouagadougou"],
+  OWB: ["Owensboro"],
   PAE: ["Everett", "Paine Field"],
   PAH: ["Paducah"],
   PAP: ["Port-au-Prince"],
@@ -528,6 +559,7 @@ export const AIRPORT_NAMES: Record<string, readonly [city: string, airport?: str
   SJD: ["Los Cabos"],
   SJO: ["San José, Costa Rica"],
   SJU: ["San Juan"],
+  SKB: ["St. Kitts"],
   SKG: ["Thessaloniki"],
   SLC: ["Salt Lake City"],
   SLN: ["Salina"],
@@ -559,8 +591,11 @@ export const AIRPORT_NAMES: Record<string, readonly [city: string, airport?: str
   SYD: ["Sydney"],
   SYR: ["Syracuse"],
   TAM: ["Tampico"],
+  TAS: ["Tashkent"],
   TBS: ["Tbilisi"],
   TEV: ["Teruel"],
+  TFU: ["Chengdu", "Tianfu"],
+  TGZ: ["Tuxtla Gutiérrez"],
   TIA: ["Tirana"],
   TKK: ["Chuuk"],
   TLL: ["Tallinn"],
@@ -591,6 +626,7 @@ export const AIRPORT_NAMES: Record<string, readonly [city: string, airport?: str
   WRG: ["Wrangell"],
   WYS: ["West Yellowstone"],
   XFW: ["Hamburg", "Finkenwerder"],
+  XMN: ["Xiamen"],
   XNA: ["Northwest Arkansas"],
   XPL: ["Comayagua"],
   XWA: ["Williston"],

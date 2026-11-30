@@ -12,7 +12,9 @@ import type { Database } from "bun:sqlite";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { TITLE_MAX } from "../src/airlines/aircraft-pages";
 import { AIRLINES, SITES } from "../src/airlines/registry";
+import { AIRPORT_INDEX_MIN_DEPARTURES } from "../src/api/airport-board";
 import { buildRouteFlightBoard } from "../src/api/route-flights";
+import { logFlightAssignments } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
 import { createApp, routeMetaDescription, routeTitle } from "../src/server/app";
 import {
@@ -67,6 +69,34 @@ beforeAll(() => {
   addFlight(db, "N1VER", "UA101", "IAH", now + 9 * HOUR, { arrivalAirport: "DCA" });
   addFlight(db, "N1VER", "UA102", "ORD", now + 15 * HOUR, { arrivalAirport: UNKNOWN });
   addFlight(db, "N1VER", "UA103", "MDW", now + 21 * HOUR, { arrivalAirport: "DEN" });
+  // Enough Starlink departures flown from ORD that its airport page indexes,
+  // so the route page links it (route pages link only indexed airports). The
+  // history window is a few days and logs one flight number once a day, so
+  // three flight numbers to a city no other test reads. One number's
+  // departures are whole days apart: 23 hours apart, two of them shared a UTC
+  // date for an hour of most afternoons, were logged as one, and ORD fell
+  // under the bar (the test failed 12-15, 16-19 and 20-23 UTC).
+  for (let i = 0; i < AIRPORT_INDEX_MIN_DEPARTURES; i++) {
+    const departure_time = now - (1 + (i % 4)) * 86400 - (1 + Math.floor(i / 4)) * HOUR;
+    logFlightAssignments(
+      db,
+      "UA",
+      "N1VER",
+      [
+        {
+          flight_number: `UA${900 + Math.floor(i / 4)}`,
+          departure_airport: "ORD",
+          arrival_airport: "SFO",
+          departure_time,
+          arrival_time: departure_time + 4 * HOUR,
+        },
+      ],
+      now
+    );
+    db.query(
+      "INSERT INTO departure_log (tail_number, airport, departed_at, airline) VALUES (?, ?, ?, 'UA')"
+    ).run("N1VER", "ORD", departure_time);
+  }
   app = createApp(db);
 });
 
@@ -325,8 +355,10 @@ describe("the flight page", () => {
   test("a row with an end we cannot name prints its codes alone", async () => {
     const body = await page("/check-flight/UA102");
     const routes = sectionOf(body, "Routes UA102 flies");
-    expect(routes).toContain(`ORD → ${UNKNOWN}`);
-    expect(routes).not.toContain(airportPlaceName("ORD") as string);
+    // The row itself; the link under the list names the departure airport's page.
+    const row = routes.match(/<li[\s\S]*?<\/li>/)?.[0] ?? "";
+    expect(row).toContain(`ORD → ${UNKNOWN}`);
+    expect(row).not.toContain(airportPlaceName("ORD") as string);
     expect(routes).not.toMatch(/\bnull\b|\bundefined\b/);
   });
 });
@@ -337,9 +369,13 @@ describe("the home page's airport bars", () => {
     const bars = body.match(/id="airports"[\s\S]*?<\/ol>/)?.[0] ?? "";
     expect(bars).not.toBe("");
     for (const code of ["ORD", "IAH", "MDW"]) {
-      expect(bars).toContain(`href="/routes/${code}"`);
       expect(count(bars, `>${airportPlaceName(code)}<`), code).toBe(1);
     }
+    // Linked only where the airport's page indexes: ORD has the flown history,
+    // IAH and MDW are thin and stay plain text.
+    expect(bars).toContain('href="/routes/ORD"');
+    expect(bars).toContain(">IAH</span>");
+    expect(bars).not.toContain('href="/routes/IAH"');
     // O'Hare and Midway are told apart by name as well as by code.
     expect(airportPlaceName("ORD")).not.toBe(airportPlaceName("MDW"));
     expect(bars).not.toMatch(/\bnull\b|\bundefined\b/);
@@ -357,7 +393,8 @@ describe("the home page's airport bars", () => {
       ).text()
     );
     const bars = doc.match(/id="airports"[\s\S]*?<\/ol>/)?.[0] ?? "";
-    expect(bars).toContain(`>${UNKNOWN}</a>`);
+    // Thin here, so plain text rather than a link.
+    expect(bars).toContain(`>${UNKNOWN}</span>`);
     expect(bars).not.toMatch(/<span[^>]*text-xs[^>]*><\/span>|\bnull\b|\bundefined\b/);
   });
 });

@@ -17,8 +17,9 @@ import { fmt, zonedDeparture } from "../components/ui/format";
 import { countOnLocalDay, nextLocalDay } from "../database/airports";
 import type { ScopedReader } from "../database/reader";
 import { DEPARTURE_WINDOW_HOURS, unixNow } from "../database/sql/windows";
-import { airportWithCode } from "../utils/airport-names";
-import { airportTimezone } from "../utils/airport-tz";
+import { airportWithCode } from "../utils/airport-places";
+import { isRetiredAirportCode } from "../utils/airport-renames";
+import { airportLocalDate, airportTimezone, isHandPlacedAirport } from "../utils/airport-tz";
 import { article } from "../utils/grammar";
 import { AIRPORT_RANK_MIN_DEPARTURES } from "./airport-ranking";
 
@@ -75,12 +76,21 @@ export interface AirportBoard {
   /** Departures Starlink planes flew from here over the last `days` days. */
   history: { days: number; starlink: number };
   /**
-   * The airport's next local day (YYYY-MM-DD), the Starlink departures in
-   * `departures` that leave on it, and where that puts the airport among those
-   * ranked on /routes (null under the ranking's minimum). Null for an airport
-   * with no mapped timezone.
+   * The airport's local today (YYYY-MM-DD): Starlink departures that already
+   * left, those in `departures` still to leave on it, their sum, and where the
+   * sum puts the airport among those ranked on /routes (null under the
+   * ranking's minimum). Null for an airport with no mapped timezone.
    */
-  day: { date: string; departures: number; rank: number | null; ranked: number } | null;
+  today: {
+    date: string;
+    left: number;
+    toGo: number;
+    departures: number;
+    rank: number | null;
+    ranked: number;
+  } | null;
+  /** The airport's local tomorrow and the departures in `departures` on it. */
+  tomorrow: { date: string; departures: number } | null;
   indexable: boolean;
 }
 
@@ -138,7 +148,8 @@ export function buildAirportBoard(
         a.destination.localeCompare(b.destination)
     );
 
-  const date = nextLocalDay(airport, nowSec);
+  const todayDate = airportLocalDate(airport, nowSec);
+  const tomorrowDate = nextLocalDay(airport, nowSec);
 
   return {
     airport,
@@ -149,44 +160,94 @@ export function buildAirportBoard(
     departures,
     destinations,
     history: { days: history.days, starlink: flown?.starlink ?? 0 },
-    day: date
-      ? dayStanding(reader, airport, date, countOnLocalDay(airport, date, departures))
+    today: todayDate
+      ? todayStanding(reader, airport, todayDate, {
+          left: countOnLocalDay(
+            airport,
+            todayDate,
+            reader.getStarlinkDeparturesLeft(airport, nowSec)
+          ),
+          toGo: countOnLocalDay(airport, todayDate, departures),
+        })
       : null,
-    indexable: (flown?.starlink ?? 0) >= AIRPORT_INDEX_MIN_DEPARTURES,
+    tomorrow: tomorrowDate
+      ? { date: tomorrowDate, departures: countOnLocalDay(airport, tomorrowDate, departures) }
+      : null,
+    indexable: meetsIndexBar(airport, flown?.starlink ?? 0),
   };
 }
 
 /**
- * The day's count with its place among the ranked airports. The rank is read
+ * Today's count with its place among the ranked airports. The rank is read
  * off the other airports' counts, so it agrees with this page's own number
  * even when the shared ranking was built a minute earlier.
  */
-function dayStanding(
+function todayStanding(
   reader: ScopedReader,
   airport: string,
   date: string,
-  departures: number
-): NonNullable<AirportBoard["day"]> {
+  { left, toGo }: { left: number; toGo: number }
+): NonNullable<AirportBoard["today"]> {
+  const departures = left + toGo;
   const others = reader
     .getAirportDayCounts()
-    .filter((c) => c.airport !== airport && c.departures >= AIRPORT_RANK_MIN_DEPARTURES);
+    .filter((c) => c.airport !== airport && c.today.departures >= AIRPORT_RANK_MIN_DEPARTURES);
   const ranks = departures >= AIRPORT_RANK_MIN_DEPARTURES;
   return {
     date,
+    left,
+    toGo,
     departures,
-    rank: ranks ? others.filter((c) => c.departures > departures).length + 1 : null,
+    rank: ranks ? others.filter((c) => c.today.departures > departures).length + 1 : null,
     ranked: others.length + (ranks ? 1 : 0),
   };
 }
 
+/**
+ * Enough Starlink departures flown, from an airport someone placed by hand:
+ * a page titled with the register's unchecked name, or with a bare code, is
+ * served but not offered to search (isHandPlacedAirport says why).
+ */
+const meetsIndexBar = (airport: string, starlinkFlown: number) =>
+  isHandPlacedAirport(airport) &&
+  // A retired code (PBI) has its page under the code now (DJT).
+  !isRetiredAirportCode(airport) &&
+  starlinkFlown >= AIRPORT_INDEX_MIN_DEPARTURES;
+
+/**
+ * Does this airport's page index? The page's own rule, read off the memoised
+ * history first so a thin airport costs no query.
+ */
+export function airportIndexes(reader: ScopedReader, airport: string): boolean {
+  return (
+    meetsIndexBar(airport, reader.getAirportHistory().airports.get(airport)?.starlink ?? 0) &&
+    reader.airportHasData(airport)
+  );
+}
+
 /** Airports whose page indexes: the sitemap's list, by the page's own rule. */
 export function indexableAirports(reader: ScopedReader): string[] {
-  return [...reader.getAirportHistory().airports]
-    .filter(
-      ([airport, e]) => e.starlink >= AIRPORT_INDEX_MIN_DEPARTURES && reader.airportHasData(airport)
-    )
-    .map(([airport]) => airport)
+  return [...reader.getAirportHistory().airports.keys()]
+    .filter((airport) => airportIndexes(reader, airport))
     .sort();
+}
+
+/**
+ * The first `limit` of these airports, in order, whose page indexes: links
+ * from an indexed page to a noindex one pass nothing. Stops checking once it
+ * has enough.
+ */
+export function firstIndexedAirports(
+  reader: ScopedReader,
+  airports: Iterable<string>,
+  limit: number
+): string[] {
+  const found: string[] = [];
+  for (const airport of new Set(airports)) {
+    if (found.length >= limit) break;
+    if (airportIndexes(reader, airport)) found.push(airport);
+  }
+  return found;
 }
 
 const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : many);

@@ -67,13 +67,28 @@ describe("untrackedAirlineInfo", () => {
   );
 
   test("an airline with nothing flying reads as a dated not yet", () => {
-    for (const e of announced) {
+    for (const e of announced.filter((e) => !e.saysUnderway)) {
       const info = untrackedAirlineInfo(`${e.iata}12`);
       expect(info?.lead.startsWith("Not yet")).toBe(true);
       expect(info?.dated).toMatch(/^(As of|Checked) /);
     }
     for (const e of flying) {
       expect(untrackedAirlineInfo(`${e.iata}12`)?.lead.startsWith("Not yet")).toBe(false);
+    }
+  });
+
+  // flydubai's own words are that its rollout is underway, with no aircraft
+  // named: "Not yet" would say less than the airline, and "flying" more.
+  test("an airline that says its rollout is underway gets neither a not yet nor a yes", () => {
+    const underway = announced.filter((e) => e.saysUnderway);
+    expect(underway.map((e) => e.slug)).toContain("flydubai");
+    for (const e of underway) {
+      const info = untrackedAirlineInfo(`${e.iata}12`);
+      expect(info?.flying).toBe(false);
+      expect(info?.lead).toContain("says its Starlink rollout is underway");
+      expect(info?.lead).toContain("we hold no report of an aircraft flying with it");
+      expect(info?.summary).not.toMatch(/Not yet|the airline's plan/);
+      expect(info?.dated).toMatch(/^As of /);
     }
   });
 

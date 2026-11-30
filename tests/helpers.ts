@@ -7,7 +7,9 @@
 import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { AIRPORT_INDEX_MIN_DEPARTURES } from "../src/api/airport-board";
 import { handleMcpRequest } from "../src/api/mcp-server";
+import { logFlightAssignments } from "../src/database/assignment-log";
 import { migrate, setupTables } from "../src/database/database";
 import type { Scope, ScopedReader } from "../src/database/reader";
 import type { predictFlight } from "../src/scripts/starlink-predictor";
@@ -23,6 +25,22 @@ export function openSnapshot(): Database {
     throw new Error(`missing test snapshot at ${TEST_DB} — run \`bun run test:setup\``);
   }
   return new Database(TEST_DB, { readonly: true });
+}
+
+/**
+ * A writable in-memory copy of the snapshot. The copy's header is set to the
+ * rollback journal first: bytes 18 and 19 record WAL when the file was ever
+ * left in WAL (openDatabase switches whatever it opens), and an in-memory
+ * database with that header fails every statement with "unable to open
+ * database file".
+ */
+export function snapshotInMemory(file = TEST_DB): Database {
+  const src = file === TEST_DB ? openSnapshot() : new Database(file, { readonly: true });
+  const bytes = src.serialize();
+  src.close();
+  bytes[18] = 1;
+  bytes[19] = 1;
+  return Database.deserialize(bytes);
 }
 
 let snapshotDdl: string[] | undefined;
@@ -85,12 +103,15 @@ export function sectionOf(html: string, heading: string): string {
 
 /**
  * A rendered page as its reader sees the text: entities decoded and the
- * no-break spaces that tie a code to its city made plain. Compare a heading
+ * no-break spaces that tie a code to its city made plain, and the breaks a
+ * heading offers inside a slashed name taken out. Compare a heading
  * against this, never against the raw body: React escapes an apostrophe, so
  * "N'Djamena" or "O'Hare" in a heading would fail a raw comparison.
  */
 export function readableText(html: string): string {
   return html
+    .replace(/<span class="inline-block max-w-full">((?:[^<]|<wbr\/?>)*)<\/span>/g, "$1")
+    .replace(/<wbr\/?>/g, "")
     .replace(/&#x27;|&#39;/g, "'")
     .replace(/&quot;/g, '"')
     .replace(/&lt;/g, "<")
@@ -292,6 +313,42 @@ export function addFlight(
     lastUpdated,
     airline
   );
+}
+
+/**
+ * Enough Starlink departures flown from `origin` in the history span for its
+ * airport page to index (and so be linked): `tail` must be a Starlink plane.
+ * Spread over two to five days back, so no local "today" count moves.
+ */
+export function addIndexingHistory(
+  db: Database,
+  tail: string,
+  origin: string,
+  destination: string,
+  now: number,
+  airline = "UA"
+): void {
+  for (let i = 0; i < AIRPORT_INDEX_MIN_DEPARTURES; i++) {
+    const departure_time = now - (2 + (i % 4)) * 86400 + i * 600;
+    logFlightAssignments(
+      db,
+      airline,
+      tail,
+      [
+        {
+          flight_number: `${airline}${7000 + i}`,
+          departure_airport: origin,
+          arrival_airport: destination,
+          departure_time,
+          arrival_time: departure_time + 2 * 3600,
+        },
+      ],
+      now
+    );
+    db.query(
+      "INSERT INTO departure_log (tail_number, airport, departed_at, airline) VALUES (?, ?, ?, ?)"
+    ).run(tail, origin, departure_time, airline);
+  }
 }
 
 export function addQatarRow(

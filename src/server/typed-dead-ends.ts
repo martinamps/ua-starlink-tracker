@@ -12,6 +12,7 @@ import {
   detectMarketingCarrier,
   flightInputRules,
   icaoCallsignToIata,
+  isFlightZero,
   spelledOutFlight,
   stripFlightNumberZeros,
 } from "../airlines/flight-number";
@@ -33,8 +34,10 @@ interface TypedFlight {
 }
 
 /** The coded flight of an airline the lookup surfaces answer, from its code,
- * its own callsign or its name. Null for every other airline's flight. */
+ * its own callsign or its name. Null for every other airline's flight, and
+ * for flight 0. */
 export function typedFlight(raw: string): TypedFlight | null {
+  if (isFlightZero(raw)) return null;
   const spelled = spelledOutFlight(raw);
   if (spelled) return { ...spelled, spelled: true };
   const fn = stripFlightNumberZeros(icaoCallsignToIata(canonicalFlightInput(raw)));
@@ -86,9 +89,10 @@ export function looksLikeAFlight(raw: string): boolean {
 }
 
 /** Digits alone where a flight goes, completed with the site's own code the
- * way the search form completes them. Null unless that is a real permalink. */
+ * way the search form completes them. Null unless that is a real permalink,
+ * and for zeros alone: no airline flies flight 0, so "0" is no flight's hop. */
 export function bareDigitsFlight(pinned: AirlineConfig, raw: string): string | null {
-  return /^\d+$/.test(canonicalFlightInput(raw))
+  return /^0*[1-9]\d*$/.test(canonicalFlightInput(raw))
     ? canonicalFlightFor(flightInputRules(pinned), raw)
     : null;
 }

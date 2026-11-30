@@ -12,21 +12,27 @@ import { type StatedTypeMatch, sasA320neo, virginAtlanticA350 } from "./stated-t
 // Registration patterns are stored as unanchored bodies; the anchored
 // validation pattern and the global scan pattern (for pulling registrations
 // out of prose) both derive from the same body, so they can never disagree.
-function tailPatterns(body: string): { tailPattern: RegExp; tailScanPattern: RegExp } {
+// Each register also names the countries it belongs to (ISO 3166-1 alpha-2):
+// an airline's home market is the country whose register its aircraft carry.
+function tailPatterns(
+  body: string,
+  registerCountries: readonly string[]
+): { tailPattern: RegExp; tailScanPattern: RegExp; registerCountries: readonly string[] } {
   return {
     tailPattern: new RegExp(`^${body}$`),
     tailScanPattern: new RegExp(`\\b(?:${body})\\b`, "g"),
+    registerCountries,
   };
 }
 
 // FAA N-numbers: N + 1-5 alphanumeric, first 1-9, no I/O in suffix.
-const FAA_TAIL = tailPatterns("N[1-9][0-9A-HJ-NP-Z]{0,4}");
-const QATAR_TAIL = tailPatterns("A7-[A-Z]{3}");
-const FRANCE_TAIL = tailPatterns("F-[GH][A-Z]{3}");
-const IRELAND_TAIL = tailPatterns("EI-[A-Z]{3}");
-const UK_TAIL = tailPatterns("G-[A-Z]{4}");
+const FAA_TAIL = tailPatterns("N[1-9][0-9A-HJ-NP-Z]{0,4}", ["US"]);
+const QATAR_TAIL = tailPatterns("A7-[A-Z]{3}", ["QA"]);
+const FRANCE_TAIL = tailPatterns("F-[GH][A-Z]{3}", ["FR"]);
+const IRELAND_TAIL = tailPatterns("EI-[A-Z]{3}", ["IE"]);
+const UK_TAIL = tailPatterns("G-[A-Z]{4}", ["GB"]);
 // Sweden, Norway and Denmark.
-const SCANDINAVIA_TAIL = tailPatterns("(?:SE|LN|OY)-[A-Z]{3}");
+const SCANDINAVIA_TAIL = tailPatterns("(?:SE|LN|OY)-[A-Z]{3}", ["SE", "NO", "DK"]);
 
 export type AirlineCode = string;
 
@@ -112,8 +118,13 @@ export interface SiteFeatures {
   /** /timeline — dated rollout milestones. Also gated on the airline having a
    * timeline story (timeline-page's hasTimeline), like methodology's content gate. */
   timelinePage: boolean;
-  /** /how-to-check + /is-starlink-free intent pages. */
+  /** /how-to-check, the guide to the flight check. */
   intentPages: boolean;
+  /** /is-starlink-free. On an airline's site, that airline's own access story
+   * (and a 404 where none is written); on the hub, every airline's stated
+   * terms on one page. Its own flag so the hub can serve the one page without
+   * the flight-check guide, which the hub has no flight check to explain. */
+  freePage: boolean;
   /** /newly-equipped + /feed.xml (Atom) — the newly-equipped-aircraft log.
    * Off where DateFound history is entirely bulk-seeded (QR), where a
    * permanently-empty feed would misread as a stalled rollout. */
@@ -138,6 +149,11 @@ export interface SiteFeatures {
    * tail and the roster is the airline's own: the page's answer is a per-plane
    * check, which the type-rule airlines don't have. */
   tailPages: boolean;
+  /** A dated flight page whose date has passed names the aircraft our stored
+   * rows last saw on the flight, in place of "the date has passed". Only
+   * where the airline's access story is written (/is-starlink-free): the
+   * answer ends with those connection steps. */
+  flownAnswer: boolean;
 }
 
 export interface SiteConfig {
@@ -365,6 +381,15 @@ export interface AirlineConfig {
   /** Poll non-equipped roster tails for flights with idle updater capacity, so
    * an assigned-but-unconfirmed tail can be named without a live lookup. */
   fleetFallbackFlights?: boolean;
+  /** No public surface reads this airline's upcoming_flights, so its listed
+   * tails leave the main queue and are each polled once per this many hours,
+   * spread over the lap, by getSlowLapTailDue. The lap is the airline's own:
+   * it does not lengthen as other fleets grow. A longer lap hands polls to the
+   * airlines people ask about and costs departures that are never recorded,
+   * because a poll only returns the legs FR24 lists at that moment. Remove it
+   * when the airline gets a per-flight surface
+   * (tests/flight-updater-schedule.test.ts refuses the combination). */
+  flightPollLapHours?: number;
   /** Anchored registration format for tails operated by this airline. Used to
    * reject sheet typos at ingest and gate cleanup scripts. Built by
    * tailPatterns() from the same body as tailScanPattern. */
@@ -373,6 +398,10 @@ export interface AirlineConfig {
    * registrations out of prose. Safe to share:
    * String.match(/g/) and matchAll don't depend on lastIndex. */
   tailScanPattern: RegExp;
+  /** Countries of the register the tails above belong to (ISO 3166-1
+   * alpha-2), from the same tailPatterns() call. The airline's home market:
+   * the `market` tag on http.request reads it (homeMarketCountries). */
+  registerCountries: readonly string[];
   /** Rollout story — hub status card + llms.txt copy. Required so a new
    * airline without a rollout story is a compile error, not missing prose. */
   rollout: {
@@ -831,6 +860,13 @@ const AIRLINE_DEFS = {
       [/787-?9/i, "B787", "787-9"],
     ],
     fleetFallbackFlights: true,
+    // Measured 27 Nov 2026 on 67 days of departure_log counts and 30 days of
+    // polls: FR24 lists most Air France short-haul legs 7 h or more before they
+    // leave and a long-haul leg about 3 h before, so a lap up to 8 h records
+    // within about 1% of what the 7.4 h main queue did; 10 h loses about 6%
+    // and 24 h over 40%. 7.8 and not 8: at three laps a day each tail would be
+    // polled at the same clock times every day and miss the same legs daily.
+    flightPollLapHours: 7.8,
     rollout: {
       status: "in_progress",
       statusLabel: "Mostly done",
@@ -1690,6 +1726,7 @@ const AIRLINE_SITE_FEATURES: SiteFeatures = {
   methodologyPage: false,
   timelinePage: false,
   intentPages: false,
+  freePage: false,
   newlyEquippedPage: true,
   embedPage: true,
   installRatePage: true,
@@ -1697,6 +1734,7 @@ const AIRLINE_SITE_FEATURES: SiteFeatures = {
   aircraftPages: false,
   airportPages: false,
   tailPages: false,
+  flownAnswer: false,
 };
 
 export const SITES: Record<string, SiteConfig> = {
@@ -1719,10 +1757,12 @@ export const SITES: Record<string, SiteConfig> = {
       methodologyPage: true,
       timelinePage: true,
       intentPages: true,
+      freePage: true,
       liveTvPage: true,
       aircraftPages: true,
       airportPages: true,
       tailPages: true,
+      flownAnswer: true,
     },
   },
   airline: {
@@ -1750,6 +1790,8 @@ export const SITES: Record<string, SiteConfig> = {
       // Every airline's dated facts (components/hub-timeline-page.tsx).
       timelinePage: true,
       intentPages: false,
+      // One page of every airline's stated terms (components/free-terms-page.tsx).
+      freePage: true,
       newlyEquippedPage: true,
       embedPage: true,
       installRatePage: true,
@@ -1757,6 +1799,7 @@ export const SITES: Record<string, SiteConfig> = {
       aircraftPages: false,
       airportPages: false,
       tailPages: false,
+      flownAnswer: false,
     },
   },
   hawaiian: {
@@ -1876,6 +1919,16 @@ export function siteAirline(site: SiteConfig): AirlineConfig {
 export const HOST_REDIRECTS: Record<string, string> = {
   "deltastarlinktracker.com": "https://airlinestarlinktracker.com/airlines/delta",
 };
+
+/**
+ * A site's home market, as the countries of its airline's aircraft register:
+ * United, Alaska and Hawaiian are US; Qatar QA. The hub speaks for every
+ * enabled airline, so its home is the union of theirs.
+ */
+export function homeMarketCountries(scope: AirlineCode | "ALL"): ReadonlySet<string> {
+  const airlines = scope === "ALL" ? enabledAirlines() : AIRLINES[scope] ? [AIRLINES[scope]] : [];
+  return new Set(airlines.flatMap((a) => a.registerCountries));
+}
 
 export function resolveSite(host: string | null): SiteConfig | null {
   if (!host) return null;

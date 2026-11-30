@@ -14,6 +14,7 @@ import type { Database } from "bun:sqlite";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { spelledOutFlight } from "../src/airlines/flight-number";
 import { AIRLINES, SITES } from "../src/airlines/registry";
+import { RETIRED_CODE_NOTES } from "../src/airlines/untracked-airline";
 import { createApp } from "../src/server/app";
 import { typedFlight, typedTail } from "../src/server/typed-dead-ends";
 import { addFleet, addPlane, makeFreshDb, req } from "./helpers";
@@ -280,6 +281,42 @@ describe("a flight of an airline this site does not check", () => {
     const af = noticeOf((await page("/check-flight/AF12", UA)).body);
     expect(af).toContain(`href="https://${HUB}/airlines"`);
     expect(af).not.toContain("France");
+  });
+
+  test("Alaska: an old Hawaiian HA number is told to use the AS number on the booking", async () => {
+    const note = RETIRED_CODE_NOTES.HA.replaceAll("'", "&#x27;");
+    for (const path of [
+      "/check-flight/HA50",
+      "/check-flight/HA50/2026-12-01",
+      "/check-flight/hawaiian50",
+    ]) {
+      const { res, body } = await page(path, AS);
+      expectDeadEnd(res, body, path);
+      const notice = noticeOf(body);
+      expect(notice, path).toContain(note);
+      expect(notice, path).not.toContain("This site checks Alaska flights only.");
+      // No table maps an HA number to its AS number: none is offered.
+      expect(notice, path).not.toMatch(/AS\d|href=/);
+      expect(body, path).toMatch(/<h1[^>]*>Look this flight up by its AS number<\/h1>/);
+      expect(body, path).not.toContain("Not an Alaska flight");
+      expect(body, path).toContain('id="check-flight-form"');
+    }
+    // The form's own address for a typed number lands on the same page.
+    const typed = await get("/check-flight?flight_number=HA50&date=2026-12-01", AS);
+    expect(typed.headers.get("location")).toContain("/check-flight/HA50/2026-12-01");
+
+    // Another airline's number keeps the plain page, with no word of the note.
+    for (const seg of ["DL100", "QR1", "UA123"]) {
+      const { res, body } = await page(`/check-flight/${seg}`, AS);
+      expectDeadEnd(res, body, seg);
+      expect(noticeOf(body), seg).toContain("This site checks Alaska flights only.");
+      expect(body, seg).toMatch(/<h1[^>]*>Not an Alaska flight<\/h1>/);
+      expect(body, seg).not.toMatch(/retired|AS number/);
+    }
+    // United sells no Hawaiian flight: its page says nothing of the HA code.
+    const ua = await page("/check-flight/HA50", UA);
+    expect(noticeOf(ua.body)).toContain("This site checks United flights only.");
+    expect(ua.body).not.toMatch(/retired|AS number|Hawaiian/);
   });
 
   test("the hub has no flight pages: a 404 that says where its check is", async () => {

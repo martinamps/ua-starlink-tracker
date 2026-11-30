@@ -14,13 +14,14 @@ import {
   HUB_SHARE,
   airportsUnderTap,
   clearHub,
+  fingerRadius,
   tapIsOurs,
 } from "../src/client/routes-map-pick";
 import { buildRouteNetwork } from "../src/components/routes-map/network";
 import { getRouteNetworkRows } from "../src/database/database";
 import { createApp } from "../src/server/app";
 import { MAP_HEIGHT, MAP_WIDTH, onMap, projectToMap } from "../src/utils/map-projection";
-import { addFlight, addPlane, bodyOf, makeFreshDb, sectionOf } from "./helpers";
+import { addFlight, addIndexingHistory, addPlane, bodyOf, makeFreshDb, sectionOf } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const HOUR = 3600;
@@ -39,6 +40,8 @@ beforeAll(() => {
   addFlight(db, "N2VER", "UA4", "SFO", now + 6 * HOUR, { arrivalAirport: "EWR" });
   // Not a Starlink plane: never on the map.
   addFlight(db, "N9NONE", "UA9", "IAH", now + HOUR, { arrivalAirport: "MCO" });
+  // Flown history, so each departing airport's page indexes and is linked.
+  for (const code of ["DEN", "ORD", "SFO"]) addIndexingHistory(db, "N1VER", code, "IAH", now);
   app = createApp(db);
 });
 
@@ -219,6 +222,27 @@ describe("airportsUnderTap", () => {
   });
 });
 
+describe("fingerRadius", () => {
+  test("pinched in, the fingertip covers less of the map", () => {
+    expect(fingerRadius(1)).toBe(FINGER_RADIUS_PX);
+    expect(fingerRadius(3)).toBe(FINGER_RADIUS_PX / 3);
+    // A layout narrower than the screen reports a scale under 1: the
+    // fingertip never grows past its own size.
+    expect(fingerRadius(0.5)).toBe(FINGER_RADIUS_PX);
+  });
+
+  test("zoomed far enough, a tap on Dulles opens Dulles alone", () => {
+    // Dulles, Reagan and Baltimore as an upright phone draws them, in page px.
+    const dc = [
+      { code: "IAD", x: 100, y: 100 },
+      { code: "DCA", x: 104, y: 101 },
+      { code: "BWI", x: 106, y: 96 },
+    ];
+    expect(airportsUnderTap(dc, 100, 100).map((d) => d.code)).toEqual(["IAD", "DCA", "BWI"]);
+    expect(airportsUnderTap(dc, 100, 100, fingerRadius(5)).map((d) => d.code)).toEqual(["IAD"]);
+  });
+});
+
 /**
  * Hit-tests the rendered SVG the way a browser does: of the circles that take
  * input at that width, the last one painted under the point wins. Dense hubs
@@ -252,6 +276,8 @@ describe("clearHub", () => {
     expect(clearHub(airportsUnderTap([ord], 100, 100), 100, 100)).toBeNull();
     const sjc = { code: "SJC", x: 104, y: 101, departures: 2, radius: 2 };
     expect(hub([ord, sjc], 100, 100)).toBeNull();
+    // Pinched in, the clearance shrinks with the fingertip.
+    expect(clearHub([ord, { ...mke, y: 96 }], 100, 100, HUB_CLEAR_PX / 3)?.code).toBe("ORD");
     expect(HUB_SHARE).toBeGreaterThanOrEqual(5);
     expect(HUB_CLEAR_PX).toBeGreaterThanOrEqual(6);
   });
@@ -277,7 +303,7 @@ describe("/routes map clicks", () => {
     ["SJC", 2],
     ["FLL", 6],
     ["MIA", 2],
-    ["PBI", 1],
+    ["DJT", 1],
   ];
   let dense: ReturnType<typeof createApp>;
 
@@ -290,6 +316,7 @@ describe("/routes map clicks", () => {
         addFlight(d, "N3VER", `UA${n++}`, code, now + HOUR + n * 60, {
           arrivalAirport: code === "DEN" ? "ORD" : "DEN",
         });
+    for (const [code] of DENSE) addIndexingHistory(d, "N3VER", code, "IAH", now);
     // Arrivals only: drawn, but no page to open.
     addFlight(d, "N3VER", `UA${n++}`, "DEN", now + 2 * HOUR, { arrivalAirport: "HPN" });
     dense = createApp(d);

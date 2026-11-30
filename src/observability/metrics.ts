@@ -55,8 +55,12 @@
  *   ext_version:     1.x | 2.0 | 2.x | other | none — only when
  *                    client_class:extension                          (5)
  *   visit_source:    http.request only (classifyVisitSource): extension |
- *                    search | assistant | social | calendar | own | direct |
- *                    other | none                                    (9)
+ *                    search | assistant | mcp-link | social | calendar |
+ *                    own | direct | other | none                     (10)
+ *   market:          http.request only (classifyMarket): home | abroad |
+ *                    unknown, against the site's home market      (3)
+ *   preload:         http.request only (classifyPreload): none | prefetch |
+ *                    prerender, a load the browser made ahead of a click (3)
  *   confidence:      high | medium | low | none                      (4)
  *   outcome:         verified_yes | verified_no | type_yes | type_no |
  *                    predicted | no_data | error                     (7)
@@ -64,6 +68,10 @@
  *   state:           watch.feed_fetch: prediction | yes | no | swap | none |
  *                    flown | flown_unknown                           (7)
  *   surface:         watch.cta_shown: check_flight                   (1)
+ *   action:          share.control: shown | sheet | copy (normalizeShareAction) (3)
+ *                    recent.checks: shown | opened | cleared (normalizeRecentAction) (3)
+ *                    flight_notice: subscribed | unsubscribed | sent | gone |
+ *                    failed | expired (normalizeNoticeAction)            (6)
  *   source:          source.* metrics only: SourceId in database/source-health.ts (15).
  *                    (scraper.sync and others carry their own `source` values)
  *   kind:            source.failure: error | timeout | blocked | empty | refused |
@@ -205,10 +213,24 @@ const NAMED_SCRAPER_AGENTS = /\bPageIndexer\b/i;
 // past this cap the rest is never read, so a huge value costs nothing to class.
 const MAX_UA_LENGTH = 512;
 
+// The team's own post-deploy check names itself in its agent. It is `bot`, not
+// a class of its own (the client_class budget is spent), so it leaves the
+// browser and MCP-client counts that reach is judged by. Anyone can copy the
+// name: that only moves their requests out of those counts. `bot` is metered,
+// budgeted and served exactly like any other non-browser caller.
+const OWN_MONITOR_AGENT = /\bua-starlink-live-check\b/i;
+
+export function isOwnMonitorAgent(ua: string | null | undefined): boolean {
+  return (
+    !!ua && OWN_MONITOR_AGENT.test(ua.length > MAX_UA_LENGTH ? ua.slice(0, MAX_UA_LENGTH) : ua)
+  );
+}
+
 export function classifyUserAgent(raw: string | null | undefined): string {
   if (!raw) return "unknown";
   const ua = raw.length > MAX_UA_LENGTH ? raw.slice(0, MAX_UA_LENGTH) : raw;
   if (/UA-Starlink-Extension|starlink-tracker-ext/i.test(ua)) return "extension";
+  if (OWN_MONITOR_AGENT.test(ua)) return "bot";
   if (KNOWN_SCRAPER_AGENTS.has(ua) || NAMED_SCRAPER_AGENTS.test(ua)) return "scraper";
   for (const [bucket, re] of NAMED_CRAWLERS) {
     if (re.test(ua)) return bucket;
@@ -259,7 +281,7 @@ export function requestClientTags(req: Request, url: URL): Tags {
 // ============ Visit source ============
 
 /**
- * Where a request came from, as one of nine fixed words. The referrer, origin
+ * Where a request came from, as one of ten fixed words. The referrer, origin
  * and utm_source are read here and nowhere else, and only the word leaves:
  * no host, path or query of the referring page reaches a metric, span or log.
  */
@@ -267,6 +289,7 @@ export const VISIT_SOURCES = [
   "extension",
   "search",
   "assistant",
+  "mcp-link",
   "social",
   "calendar",
   "own",
@@ -380,8 +403,33 @@ const UTM_ALIASES: ReadonlyMap<string, OutsideSource> = new Map([
   ["facebook", "social"],
   ["linkedin", "social"],
 ]);
-// The one utm_source this site writes itself: the link inside a calendar event (utils/ics.ts).
+// The utm_sources this site writes itself: the link inside a calendar event
+// (utils/ics.ts), and the live-page line that ends an MCP answer
+// (api/mcp-live-page.ts).
 const OWN_CALENDAR_UTM = "cal";
+const OWN_MCP_UTM = "mcp";
+const OWN_MCP_PARAM = `utm_source=${OWN_MCP_UTM}`;
+
+/**
+ * Whether the URL carries the live-page link's mark exactly as
+ * api/mcp-live-page.ts writes it: `utm_source=mcp` once in the query as
+ * sent. "mcp-link" has to mean our own link, so another casing, an encoded
+ * spelling, padding or a repeated mark is not the mark.
+ *
+ * An assistant that shows our link may add its own utm_source beside ours
+ * (`utm_source=mcp&utm_source=chatgpt.com`). That is still our link, shown
+ * by that assistant, the same as when its Referer says so; without this the
+ * click would read "other" and leave the people measure. Any other second
+ * value (empty, a social site, free text) names nobody we know, and the
+ * address is then not the mark.
+ */
+function carriesOwnMcpMark(url: URL): boolean {
+  const sent = url.search.slice(1).split("&");
+  if (sent.filter((param) => param === OWN_MCP_PARAM).length !== 1) return false;
+  const values = url.searchParams.getAll("utm_source");
+  values.splice(values.indexOf(OWN_MCP_UTM), 1);
+  return values.every((value) => sourceOfUtm(value) === "assistant");
+}
 
 function outsideSourceOfHost(host: string): OutsideSource | null {
   for (const [source, domains] of SOURCE_DOMAINS) {
@@ -414,6 +462,9 @@ function sourceOfUtm(raw: string | null): VisitSource | null {
   const value = raw.slice(0, 64).trim().toLowerCase();
   if (!value) return null;
   if (value === OWN_CALENDAR_UTM) return "calendar";
+  // Reached only by a spelling carriesOwnMcpMark turned down: it is not our
+  // link as written, and it names no assistant either.
+  if (value === OWN_MCP_UTM) return "other";
   // A utm_source never proves a search visit (ads and newsletters say "google" too).
   const named = UTM_ALIASES.get(value) ?? outsideSourceOfHost(value);
   return named && named !== "search" ? named : "other";
@@ -425,9 +476,13 @@ function sourceOfUtm(raw: string | null): VisitSource | null {
  *  2. Referer (else Origin) names a search engine, assistant or
  *     social site. A search engine on /api/* is some script on that
  *     engine's page: not a search visit, and not our extension
- *     either, which sends no referrer and is known by rule 1 alone   → that class | other
+ *     either, which sends no referrer and is known by rule 1 alone.
+ *     An assistant's referrer on a URL with our own MCP mark is
+ *     still our link, shown inside that assistant                    → that class | mcp-link | other
  *  3. Referer/Origin is one of our own hosts                         → own
- *  4. utm_source: ours (cal), an assistant's or a social site's      → calendar | assistant | social
+ *  4. utm_source: our MCP link's exact mark, alone or beside an
+ *     assistant's own (carriesOwnMcpMark), our calendar's, an
+ *     assistant's or a social site's                                 → mcp-link | calendar | assistant | social
  *  5. Sec-Fetch-Site same-origin/same-site. Our pages send no
  *     referrer (Referrer-Policy: no-referrer), so this is how
  *     in-site clicks and our own scripts' calls are seen             → own
@@ -439,9 +494,14 @@ function sourceOfUtm(raw: string | null): VisitSource | null {
  * A user agent alone never makes a request "assistant": an assistant's
  * fetcher is already `client_class` claude | gptbot | perplexity, and this
  * tag is about where a visit came from, not who is asking.
+ *
+ * "assistant" and "mcp-link" are both a person sent by an assistant, kept
+ * apart by whose link they followed: "assistant" is the assistant's own
+ * citation of a page (its referrer, or the utm_source it adds), "mcp-link"
+ * the live-page link this site writes into its own MCP answers.
  */
 export function classifyVisitSource(req: Request, url: URL, clientClass: string): VisitSource {
-  // The type promises one of nine words; this holds it at run time too,
+  // The type promises one of ten words; this holds it at run time too,
   // whatever a later edit to the rules or lists lets through.
   const source: unknown = visitSourceByRule(req, url, clientClass);
   return typeof source === "string" && VISIT_SOURCE_SET.has(source)
@@ -454,13 +514,81 @@ function visitSourceByRule(req: Request, url: URL, clientClass: string): VisitSo
   const referred =
     sourceOfReferrer(req.headers.get("referer")) ?? sourceOfReferrer(req.headers.get("origin"));
   if (referred === "search") return url.pathname.startsWith("/api/") ? "other" : "search";
+  const ownMcpLink = carriesOwnMcpMark(url);
+  if (referred === "assistant" && ownMcpLink) return "mcp-link";
   if (referred && referred !== "other") return referred;
+  if (ownMcpLink) return "mcp-link";
   const utm = sourceOfUtm(url.searchParams.get("utm_source"));
   if (utm && utm !== "other") return utm;
   const fetchSite = req.headers.get("sec-fetch-site");
   if (fetchSite === "same-origin" || fetchSite === "same-site") return "own";
   if (referred || utm || fetchSite === "cross-site") return "other";
   return fetchSite === "none" ? "direct" : "none";
+}
+
+// ============ Market ============
+
+export type Market = "home" | "abroad" | "unknown";
+
+/**
+ * Whether a request came from the site's home market, as one of three words.
+ * The country is Cloudflare's cf-ipcountry, which only counts on a request
+ * that came through Cloudflare (`viaCloudflare`): straight to the origin,
+ * anyone can write the header. A value that is not two capital letters, and
+ * Cloudflare's own XX (unknown) and T1 (Tor), are `unknown`. Only the word
+ * leaves here: the country goes to no metric, span or log.
+ */
+export function classifyMarket(
+  country: string | null | undefined,
+  home: ReadonlySet<string>,
+  viaCloudflare: boolean
+): Market {
+  if (!viaCloudflare || typeof country !== "string") return "unknown";
+  if (!/^[A-Z]{2}$/.test(country) || country === "XX" || country === "T1") return "unknown";
+  return home.has(country) ? "home" : "abroad";
+}
+
+// ============ Preload ============
+
+export const PRELOADS = ["none", "prefetch", "prerender"] as const;
+export type Preload = (typeof PRELOADS)[number];
+
+// Every header a browser has used to say "nobody asked for this page yet":
+// Sec-Purpose is the standard one (Chrome's speculation rules and its search
+// prefetch proxy, Firefox's link prefetch), Purpose is what Chrome sent before
+// it, X-Moz is Firefox's old one and X-Purpose Safari's.
+const PRELOAD_HEADERS = ["sec-purpose", "purpose", "x-purpose", "x-moz"] as const;
+// Real values are a few words ("prefetch;anonymous-client-ip"); the rest of a
+// longer one is never read.
+const MAX_PURPOSE_LENGTH = 128;
+
+/**
+ * Whether the browser loaded this ahead of any click, as one of three words.
+ * Chrome marks a prerender as `prefetch;prerender`, so prerender is looked
+ * for first. Safari's `preview` is a prefetch here. Only whole tokens count,
+ * and only the word leaves: the header's text goes to no metric, span or log.
+ *
+ * A click that follows a prefetch or prerender is served from the browser's
+ * copy and sends no second request, so these loads are possible arrivals,
+ * not failed ones: `visit_source` is deliberately left as it would be for a
+ * click.
+ */
+export function classifyPreload(req: Request): Preload {
+  let prefetch = false;
+  for (const name of PRELOAD_HEADERS) {
+    const raw = req.headers.get(name);
+    if (!raw) continue;
+    // "prerender=?0" is a structured field's way of saying no.
+    const tokens = raw
+      .slice(0, MAX_PURPOSE_LENGTH)
+      .toLowerCase()
+      .split(/[;,\s]+/)
+      .filter((t) => !t.endsWith("=?0"))
+      .map((t) => t.split("=")[0]);
+    if (tokens.includes("prerender")) return "prerender";
+    if (tokens.includes("prefetch") || tokens.includes("preview")) prefetch = true;
+  }
+  return prefetch ? "prefetch" : "none";
 }
 
 const LOOKUP_CALLERS = ["page", "api", "extension", "mcp", "other"] as const;
@@ -517,6 +645,7 @@ const MCP_CLIENTS: ReadonlyArray<readonly [string, RegExp]> = [
 /** claude | chatgpt | cursor | vscode | bot | other | unknown */
 export function classifyMcpClient(ua: string | null | undefined): string {
   if (!ua) return "unknown";
+  if (isOwnMonitorAgent(ua)) return "bot";
   for (const [bucket, re] of MCP_CLIENTS) {
     if (re.test(ua)) return bucket;
   }
@@ -587,6 +716,42 @@ export function normalizeLegReason(raw: string | null | undefined): string {
 /** `same`, or `<unscoped>_to_<scoped>` over yes/no/none. */
 export function normalizeLegEffect(raw: string | null | undefined): string {
   return raw && LEG_EFFECTS.has(raw) ? raw : "other";
+}
+
+// share.control: `shown` is the server's own word; the other two are all a
+// browser may send, and any other text is refused, never counted.
+export const SHARE_TAP_METHODS = ["sheet", "copy"] as const;
+export type ShareTapMethod = (typeof SHARE_TAP_METHODS)[number];
+export type ShareAction = "shown" | ShareTapMethod;
+
+/** The tap's method when `raw` is exactly one of the two words, else null. */
+export function normalizeShareAction(raw: string | null | undefined): ShareTapMethod | null {
+  return SHARE_TAP_METHODS.find((m) => m === raw) ?? null;
+}
+
+// recent.checks: all three are words a browser sends; any other text is
+// refused, never counted.
+export const RECENT_ACTIONS = ["shown", "opened", "cleared"] as const;
+export type RecentAction = (typeof RECENT_ACTIONS)[number];
+
+/** The action when `raw` is exactly one of the three words, else null. */
+export function normalizeRecentAction(raw: string | null | undefined): RecentAction | null {
+  return RECENT_ACTIONS.find((a) => a === raw) ?? null;
+}
+
+// flight_notice: every word is the server's own; a browser sends none of them.
+export const NOTICE_ACTIONS = [
+  "subscribed",
+  "unsubscribed",
+  "sent",
+  "gone",
+  "failed",
+  "expired",
+] as const;
+export type NoticeAction = (typeof NOTICE_ACTIONS)[number];
+
+export function normalizeNoticeAction(raw: string | null | undefined): NoticeAction | null {
+  return NOTICE_ACTIONS.find((a) => a === raw) ?? null;
 }
 
 /** IATA equipment codes are three alphanumerics; anything else is upstream
@@ -705,6 +870,10 @@ export const COUNTERS = {
   // Sheet tab list drifted from the gids we know (utils.ts reconcileSheetTabs) —
   // tags: state (vanished_empty|vanished_listed|new), airline
   SHEET_TAB_DRIFT: "sheet.tab_drift",
+  // A United Express listing whose scheduled legs all name another regional
+  // carrier than the sheet's, so the legs' carrier is shown
+  // (database/operator-evidence.ts) — tags: fleet, airline
+  OPERATOR_FROM_FLIGHTS: "fleet.operator_from_flights",
   // A scheduled read of an outside source failed, counting "answered with
   // nothing usable" as a failure (utils/source-health.ts) — tags: source
   // (SourceId), kind (error|timeout|blocked|empty|refused|partial), airline
@@ -735,7 +904,8 @@ export const COUNTERS = {
 
   // HTTP requests
   // tags: method, route (allowlisted), status_code, tenant, client_class,
-  //   visit_source (classifyVisitSource)
+  //   visit_source (classifyVisitSource), market (classifyMarket),
+  //   preload (classifyPreload)
   HTTP_REQUEST: "http.request",
 
   // A Host header that is not a host at all, answered 400 before any tenant
@@ -851,12 +1021,33 @@ export const COUNTERS = {
   //   shed: over the drawing budget; error: the drawing threw. Never the
   //   flight, tail or airport.
   SHARE_PICTURE: "share_picture.request",
-  // "Every flight on this route" board served — tags: airline, surface (api|page),
-  //   outcome (nonstop|no_nonstop), dated (true|false)
+  // "Every flight on this route" board served — tags: airline, surface (api|page|hub),
+  //   outcome (nonstop|no_nonstop), dated (true|false). One hub /routes/{O}-{D}
+  //   view counts once per airline it asks, no_nonstop for those with no flights,
+  //   so per-airline totals include hub views: filter on surface to split them.
   ROUTE_FLIGHTS_VIEW: "route_flights.view",
   // A QR answer hit an equipment code missing from QATAR_EQUIPMENT (answered
   // as unknown, never no) — tags: airline, code (3-char IATA code | invalid)
   QATAR_UNKNOWN_EQUIPMENT: "qatar.unknown_equipment",
+  // The share control on a flight answer (server/share-tap.ts) — tags: airline,
+  //   action (shown: a dated answer page served with the control to a browser;
+  //   sheet | copy: a tap, by how it was served). Taps over shown is the use
+  //   rate on the airline sites; the hub draws its control in the browser, so
+  //   it has taps (airline:all) and no shown. Never the flight, date or page.
+  SHARE_CONTROL: "share.control",
+  // "Your flights" on a homepage: the dated flights a browser checked, kept in
+  // that browser (client/recent-checks.ts, server/recent-checks.ts) — tags:
+  //   airline, action (shown: the list drawn with at least one flight; opened:
+  //   a row's link followed; cleared: the list emptied by its one button).
+  //   Opened over shown is the use rate. Never a flight, a date or the list.
+  RECENT_CHECKS: "recent.checks",
+  // "Tell me if this changes" (database/flight-notice.ts) — tags: airline,
+  //   action (subscribed | unsubscribed: a browser's tap; sent: a notice the
+  //   push service took; gone: the browser had dropped the subscription, so
+  //   all of its rows went; failed: any other answer, retried up to 5 times;
+  //   expired: subscriptions removed after their flight left, counted per
+  //   sender tick under airline:all). Never the flight, date or endpoint.
+  FLIGHT_NOTICE: "flight_notice",
 } as const;
 
 /**
@@ -953,6 +1144,17 @@ export const GAUGES = {
   // flights instead of the nearest. tags: airline
   UPCOMING_CAPPED_FUTURE_SHARE: "upcoming.capped_future_share",
 
+  // Distinct airport codes in upcoming_flights that no hand table holds
+  // (isHandPlacedAirport): the feed's charter fields and newly issued codes.
+  // It counts a code the register names and times as well as one nothing
+  // holds, since neither was checked by a person: their pages print the
+  // register's name, or the bare code in UTC, and stay out of search until
+  // someone checks the code and adds it. The codes are logged, the two kinds
+  // on separate lines, when either set changes. 0 is emitted too, so a
+  // monitor can tell "none" from "not running".
+  // tags: airline
+  UPCOMING_UNPLACED_AIRPORTS: "upcoming.unplaced_airports",
+
   // Community fleet guide (AF) with no live import: seconds since the guide's
   // own date. Deliberately not a data.freshness_seconds job — it ages by
   // design, and the freshness monitors would page on it forever.
@@ -962,6 +1164,13 @@ export const GAUGES = {
   // them under the aging policy. tags: airline, state (starlink_listed|
   // not_starlink_current|not_starlink_expired|not_in_guide)
   COMMUNITY_GUIDE_TAILS: "community_guide.tails",
+
+  // Rollout outlook, route months replayed daily on a fixed sample of routes
+  // (src/scripts/route-backtest.ts): mean |projected − actual| Starlink share
+  // in points, pooled over every checked month, and how many months were
+  // checked. tags: airline, source (numbers|placed: how departures were found)
+  OUTLOOK_ROUTE_BACKTEST_ERROR_POINTS: "outlook.route_backtest.error_points",
+  OUTLOOK_ROUTE_BACKTEST_CHECKS: "outlook.route_backtest.checks",
 
   // Exited children of the server not yet reaped (state Z, parent = server).
   // 0 under the image's tini init; a climb means the server is PID 1 again and

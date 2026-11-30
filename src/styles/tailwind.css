@@ -74,6 +74,11 @@
     border-color: var(--color-border);
     color: var(--color-text-secondary);
   }
+  /* The flight number a traveller searches for, ahead of its route. */
+  .flight-pill b {
+    font-weight: 600;
+    color: var(--color-text-primary);
+  }
 }
 
 /* Unlayered on purpose: an expanded row must beat the layered `hidden` /
@@ -176,10 +181,12 @@
 .tail-dim.tail-pipe {
   color: var(--color-text-secondary);
 }
-.dot-mod {
+.dot-mod,
+.tail-dot-mod::before {
   color: var(--color-warn);
 }
-.dot-verif {
+.dot-verif,
+.tail-dot-verif::before {
   color: var(--color-accent);
 }
 /* The registry is three quarters of /fleet's elements and starts screens below
@@ -264,7 +271,10 @@
   width: 0.8em;
   text-align: center;
 }
-.tail-dot {
+/* A registry row's glyph, from data-dot; a row without one keeps the empty
+   box, so the tails line up. */
+.tail-registry > a::before {
+  content: attr(data-dot);
   width: 0.8em;
   text-align: center;
   flex-shrink: 0;
@@ -277,39 +287,68 @@
   font-size: 0.85em;
   flex-shrink: 0;
 }
-/* Hangar floor: always-open blocks on desktop, collapsible on mobile. */
-.fam-summary::-webkit-details-marker {
-  display: none;
-}
-.fam-caret {
-  transition: transform 0.2s;
-}
+/* Hangar floor: every block open. From 768px a grid of 118px blocks with ten
+   squares a row; below it one block a row, its squares across the full width
+   and a little larger, with "Details" beside the name to save a line. */
 .fam-container {
   display: grid;
+  gap: 0.75rem;
+}
+.fam-details-head {
+  display: none;
+}
+.fam-grid > a {
+  width: 8px;
+  height: 8px;
+  border-radius: 1px;
+  transition-property: transform, translate, scale, rotate;
+  transition-timing-function: var(--default-transition-timing-function);
+  transition-duration: var(--default-transition-duration);
+}
+@media (hover: hover) {
+  .fam-grid > a:hover {
+    scale: 150%;
+  }
 }
 @media (min-width: 768px) {
   .fam-container {
     grid-template-columns: repeat(auto-fill, 118px);
     align-items: start;
   }
-  .fam-summary {
-    pointer-events: none;
+  .fam-head {
     min-height: 34px;
   }
-  .fam-caret {
-    display: none;
+  .fam-grid {
+    grid-template-columns: repeat(10, 8px);
+  }
+  .fam-details-foot {
+    display: block;
   }
 }
 @media (max-width: 767px) {
-  .fam-container {
-    grid-template-columns: 1fr;
+  .fam-grid {
+    grid-template-columns: repeat(auto-fill, 10px);
   }
-  .fam-summary {
-    cursor: pointer;
-    padding: 0.75rem;
+  .fam-grid > a {
+    width: 10px;
+    height: 10px;
   }
-  .fam-block[open] .fam-caret {
-    transform: rotate(180deg);
+  .fam-details-foot {
+    display: none;
+  }
+  .fam-details-head {
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
+    padding-inline: 4px;
+  }
+  .fam-title {
+    display: flex;
+    /* The count drops under the name when both no longer fit beside
+       "Details": at a large text size it ran under the link. */
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: 0.75rem;
   }
 }
 /* Route board odds history (components/odds-history.ts): a card per row, so
@@ -352,21 +391,152 @@
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
+/* Out of layout until shown: a hidden card still widened the page, and the
+   right-hand block's ran 53px past a 1024px window, so /fleet scrolled
+   sideways. Display joins the fade, which @starting-style replays. */
 .spec-card {
+  display: none;
   opacity: 0;
   pointer-events: none;
   transform: translateY(-4px);
-  transition: opacity 0.15s, transform 0.15s;
+  transition: opacity 0.15s, transform 0.15s, display 0.15s allow-discrete;
   text-transform: none;
   letter-spacing: normal;
   font-weight: 400;
 }
+/* The card's heading, from data-name: the block above already carries the
+   name as text, so a second copy stays out of the page's plain text. */
+.spec-card-name::before {
+  content: attr(data-name);
+}
 .spec-trigger:hover .spec-card,
 .spec-trigger:focus .spec-card,
 .spec-trigger:focus-within .spec-card {
+  display: block;
   opacity: 1;
   pointer-events: auto;
   transform: translateY(0);
+  @starting-style {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+/* From 768px the card hangs right from the name, 16rem wide over 118px
+   blocks, so the right-hand column's ran up to 115px past the window. The
+   grid's own width gives its column count, (width + 12px gap) / 130px, and
+   that column's card ends at its block's right padding instead. The gap is
+   in px like the blocks: at a 20px base font a 0.75rem gap made a column
+   fewer than these ranges count, and the shift went to the wrong block.
+   The column before the last moves left by what it would overrun. Its card
+   starts a border and the head's 0.5rem inside its block, so it has 247px
+   less 0.5rem to the grid's edge, and then the page's margin: half of what
+   the window is wider than the grid. That margin is measured and not
+   assumed: with a larger font set in the browser the rem breakpoints move
+   too, and the page's padding is 1rem or 1.5rem at widths where a rule that
+   counted on 2rem left the card up to 20px outside. 100vw counts a classic
+   scrollbar as window, so the margin reads half the bar too wide, and the
+   card stays 9px clear: at 8px a 17px bar (Windows') left it 0.5px under the
+   bar and the page scrolled 1px sideways. At 16px the sum is positive (the
+   shift is 0), so no card moves at the default size.
+   Ranges run to 14 columns. The container is lifted so the cards still draw
+   over the sections below it. */
+@media (min-width: 768px) {
+  .fam-container {
+    container-type: inline-size;
+    position: relative;
+    z-index: 1;
+    gap: 12px;
+    --spec-last: calc(118px - 1rem - 16rem);
+    --spec-next: min(0px, calc(238px - 16.5rem + (100vw - 100cqw) / 2));
+  }
+}
+@container (508px <= width < 638px) {
+  .fam-container > :nth-child(4n) .spec-card {
+    left: var(--spec-last);
+  }
+  .fam-container > :nth-child(4n - 1) .spec-card {
+    left: var(--spec-next);
+  }
+}
+@container (638px <= width < 768px) {
+  .fam-container > :nth-child(5n) .spec-card {
+    left: var(--spec-last);
+  }
+  .fam-container > :nth-child(5n - 1) .spec-card {
+    left: var(--spec-next);
+  }
+}
+@container (768px <= width < 898px) {
+  .fam-container > :nth-child(6n) .spec-card {
+    left: var(--spec-last);
+  }
+  .fam-container > :nth-child(6n - 1) .spec-card {
+    left: var(--spec-next);
+  }
+}
+@container (898px <= width < 1028px) {
+  .fam-container > :nth-child(7n) .spec-card {
+    left: var(--spec-last);
+  }
+  .fam-container > :nth-child(7n - 1) .spec-card {
+    left: var(--spec-next);
+  }
+}
+@container (1028px <= width < 1158px) {
+  .fam-container > :nth-child(8n) .spec-card {
+    left: var(--spec-last);
+  }
+  .fam-container > :nth-child(8n - 1) .spec-card {
+    left: var(--spec-next);
+  }
+}
+@container (1158px <= width < 1288px) {
+  .fam-container > :nth-child(9n) .spec-card {
+    left: var(--spec-last);
+  }
+  .fam-container > :nth-child(9n - 1) .spec-card {
+    left: var(--spec-next);
+  }
+}
+@container (1288px <= width < 1418px) {
+  .fam-container > :nth-child(10n) .spec-card {
+    left: var(--spec-last);
+  }
+  .fam-container > :nth-child(10n - 1) .spec-card {
+    left: var(--spec-next);
+  }
+}
+@container (1418px <= width < 1548px) {
+  .fam-container > :nth-child(11n) .spec-card {
+    left: var(--spec-last);
+  }
+  .fam-container > :nth-child(11n - 1) .spec-card {
+    left: var(--spec-next);
+  }
+}
+@container (1548px <= width < 1678px) {
+  .fam-container > :nth-child(12n) .spec-card {
+    left: var(--spec-last);
+  }
+  .fam-container > :nth-child(12n - 1) .spec-card {
+    left: var(--spec-next);
+  }
+}
+@container (1678px <= width < 1808px) {
+  .fam-container > :nth-child(13n) .spec-card {
+    left: var(--spec-last);
+  }
+  .fam-container > :nth-child(13n - 1) .spec-card {
+    left: var(--spec-next);
+  }
+}
+@container (1808px <= width < 1938px) {
+  .fam-container > :nth-child(14n) .spec-card {
+    left: var(--spec-last);
+  }
+  .fam-container > :nth-child(14n - 1) .spec-card {
+    left: var(--spec-next);
+  }
 }
 @media (max-width: 767px) {
   .spec-card {
@@ -429,6 +599,21 @@
   100% {
     left: 100%;
     opacity: 0;
+  }
+}
+/* A planner leg's flight number, linking its answer page: one class, since
+   the planner's script ships each byte to every visit. The negative margin
+   keeps the row's height while the tap target stays 44px tall. */
+@layer components {
+  .leg-link {
+    @apply inline-flex min-h-11 -my-3 items-center gap-1 rounded text-primary transition-colors hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50;
+  }
+  /* The number alone is underlined; the chevron beside it is not. */
+  .leg-link > :first-child {
+    @apply underline decoration-accent/50 underline-offset-4;
+  }
+  .leg-link:hover > :first-child {
+    @apply decoration-accent;
   }
 }
 .prob-bars {
@@ -527,4 +712,136 @@
 }
 .verdict-no {
   border-left-color: color-mix(in srgb, var(--color-neutral) 60%, transparent);
+}
+
+/* A share-bar row (ShareBarRow in fleet/type-bars.tsx) narrower than 17rem.
+   Its label and figure columns are fixed in rem (5.5 or 7, plus 7, plus the
+   gaps), so with a large browser font on a phone they outgrew the row: the
+   label shrank to "CRJ7…" and the bar to nothing. Here the label and figure
+   share the first line and the bar takes the whole second one, so every bar
+   in a list keeps one length and the shares still compare. rem in a container
+   query is the root's font size, so this follows the reader's setting; at the
+   default size a row is narrower than this only at 320px, where the old
+   layout left the bar about 22px long. */
+.share-bar-row {
+  container-type: inline-size;
+}
+@container (width < 17rem) {
+  .share-bar-grid {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: 0.375rem;
+  }
+  .share-bar-grid > :first-child {
+    grid-area: 1 / 1;
+    overflow: visible;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .share-bar-grid > :last-child {
+    grid-area: 1 / 2;
+    max-width: 9rem;
+  }
+  .share-bar-grid > :nth-child(2) {
+    grid-area: 2 / 1 / 3 / -1;
+  }
+}
+
+/* A data table (DataTable in layout.tsx) in a column narrower than 15rem.
+   Its cells' longest words, side by side, need about 16rem, so a reader with
+   a larger font set in the browser got a table wider than the window on a
+   phone, and the page scrolled sideways. Here each row becomes a line of its
+   cells that wraps: a cell moves under the one before it first, and breaks
+   its own text only when it is wider than the column by itself. The headings
+   stay for screen readers. rem in a container query is the root's font size,
+   so the rule follows the reader's setting; at the default size the column
+   is never this narrow at 320px, and the table is drawn as before. */
+.table-stack-frame {
+  container-type: inline-size;
+}
+/* A table whose cells need more than 15rem side by side (DataTable's
+   stackEarly) stacks below a 17.5rem column instead: at the default font a
+   phone under about 350px wide drew it past its panel's border, and on /routes
+   at 320px the page scrolled sideways. A container query measures the frame's
+   content box, so 2.5rem of padding makes the frame report 15rem when it is
+   17.5rem wide; the table then takes the padding back, and is as wide as the
+   frame either way. A 375px phone's column (18.8rem or more) keeps the table. */
+.table-stack-early {
+  padding-inline-end: 2.5rem;
+}
+.table-stack-early > .table-stack {
+  width: calc(100% + 2.5rem);
+}
+/* The airport ranking's city name gives way before its row does. Unstacked,
+   in /routes' side column at about 1072 to 1180px, the frame is 17.7 to 20rem
+   wide and the ranking needs 19.9rem, so it ran past its panel's border and
+   cut Tomorrow off. The rest of a row (rank, code's padding, Today, Tomorrow)
+   takes 10.75rem, and the table may reach 2.5rem into the frame's padding: a
+   name no wider than 100cqi - 8.25rem keeps the row inside the frame. Where
+   the name already fits, the cap is above it and nothing moves; stacked, the
+   rule is off and the name keeps its full width. */
+@container (width >= 15rem) {
+  .rank-place {
+    max-width: min(8rem, 100cqi - 8.25rem);
+  }
+}
+@media (width >= 40rem) {
+  @container (width >= 15rem) {
+    .rank-place {
+      max-width: min(10rem, 100cqi - 8.25rem);
+    }
+  }
+}
+@container (width < 15rem) {
+  .table-stack,
+  .table-stack > tbody {
+    display: block;
+  }
+  .table-stack > thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .table-stack > tbody > tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    column-gap: 0.75rem;
+    row-gap: 0.25rem;
+    padding-block: 0.5rem;
+    border-bottom: 1px solid var(--color-border);
+  }
+  .table-stack > tbody > tr > td {
+    min-width: 0;
+    padding: 0;
+    border-bottom-width: 0;
+  }
+  .table-stack > tbody > tr > .text-right {
+    margin-left: auto;
+  }
+  .table-stack .whitespace-nowrap {
+    white-space: normal;
+  }
+  /* With the headings hidden, a bare count can't say what it counts: a cell
+     given a label (Td's label prop) shows it above its value. The "/ ''" form
+     keeps it out of what screen readers announce, since the heading still
+     names the cell; a browser that lacks that form keeps the first line. */
+  .table-stack > tbody > tr > td[data-label]::before {
+    content: attr(data-label);
+    content: attr(data-label) / "";
+    display: block;
+    margin-bottom: 0.125rem;
+    font-size: 0.75rem;
+    line-height: 1rem;
+    font-weight: 400;
+    color: var(--color-text-muted);
+  }
+  .table-stack > tbody > tr > td[data-label-inline]::before {
+    display: inline;
+    margin-bottom: 0;
+    font-size: inherit;
+    line-height: inherit;
+  }
 }

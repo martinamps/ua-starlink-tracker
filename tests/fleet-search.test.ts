@@ -1,0 +1,451 @@
+/**
+ * /fleet?q=: one box for a tail, a type or a flight number.
+ *
+ * The resolver is pinned on synthetic deps (every United type page served, a
+ * made-up tail list), so each rule holds whatever the snapshot carries; the
+ * routing is pinned on the snapshot, with tails and types read from the page
+ * itself rather than named here.
+ */
+import type { Database } from "bun:sqlite";
+import { beforeAll, describe, expect, test } from "bun:test";
+import { aircraftPagesFor } from "../src/airlines/aircraft-pages";
+import { AIRLINES, SITES } from "../src/airlines/registry";
+import { createApp } from "../src/server/app";
+import {
+  FLEET_QUERY_MAX,
+  type FleetSearchDeps,
+  TAIL_PREFIX_LIMIT,
+  resolveFleetQuery,
+} from "../src/server/fleet-search";
+import { openSnapshot, req } from "./helpers";
+
+const TAILS = ["N101UA", "N102UA", "N37252", "N37253", "N130SY", "A7-BEA"];
+const deps = (over: Partial<FleetSearchDeps> = {}): FleetSearchDeps => ({
+  pinned: AIRLINES.UA,
+  types: aircraftPagesFor("UA"),
+  tailUrl: (typed) => {
+    const t = typed.startsWith("N") ? typed : `N${typed}`;
+    return TAILS.includes(t) ? `https://unitedstarlinktracker.com/fleet/${t}` : null;
+  },
+  tails: TAILS,
+  listedTailHref: (t) => `/fleet/${t}`,
+  ...over,
+});
+/** ASCII as a CJK keyboard's fullwidth forms ("UA 123" → "ＵＡ　１２３"). */
+const fullwidth = (s: string) =>
+  s.replace(/[!-~ ]/g, (c) =>
+    c === " " ? "\u3000" : String.fromCharCode(c.charCodeAt(0) + 0xfee0)
+  );
+const go = (q: string, d = deps()) => {
+  const r = resolveFleetQuery(q, d);
+  return r.kind === "go" ? r.href : r;
+};
+
+describe("resolveFleetQuery: tails", () => {
+  test("a tail, any case, with or without the N, lands on its page", () => {
+    for (const q of ["N130SY", "n130sy", "130SY", " 130-sy "]) {
+      expect(go(q)).toBe("https://unitedstarlinktracker.com/fleet/N130SY");
+    }
+  });
+
+  test("a listed tail spelled without its hyphen goes to its row", () => {
+    expect(go("a7bea")).toBe("/fleet/A7-BEA");
+  });
+
+  test("the start of a tail lists the tails it starts, bounded", () => {
+    const r = resolveFleetQuery("N372", deps());
+    expect(r.kind).toBe("list");
+    if (r.kind !== "list") return;
+    expect(r.partial).toBe(true);
+    expect(r.hits.map((h) => h.label)).toEqual(["N37252", "N37253"]);
+    const many = Array.from({ length: 60 }, (_, i) => `N70${String(i).padStart(3, "0")}`);
+    const big = resolveFleetQuery("N7", deps({ tails: many, tailUrl: () => null }));
+    // Two characters list nothing; three list at most the cap.
+    expect(big.kind).toBe("none");
+    const capped = resolveFleetQuery("N70", deps({ tails: many, tailUrl: () => null }));
+    expect(capped).toMatchObject({ kind: "list", partial: true, total: 60 });
+    expect(capped.kind === "list" && capped.hits.length).toBe(TAIL_PREFIX_LIMIT);
+  });
+
+  test("N and digits stay a tail, never flight N1", () => {
+    const r = resolveFleetQuery("N12345", deps({ pinned: null, types: [] }));
+    expect(r.kind).toBe("none");
+  });
+});
+
+describe("resolveFleetQuery: types", () => {
+  test("a type by slug, name, short name or alias lands on its page", () => {
+    const max8 = aircraftPagesFor("UA").find((d) => d.family === "B737-MAX8");
+    expect(max8).toBeDefined();
+    for (const q of ["737 MAX 8", "Boeing 737 MAX 8", "737max8", max8?.slug ?? ""]) {
+      expect(go(q)).toBe(`/fleet/${max8?.slug}`);
+    }
+  });
+
+  test("a two-way name offers both pages", () => {
+    const r = resolveFleetQuery("737-8", deps());
+    expect(r.kind).toBe("list");
+    expect(r.kind === "list" && r.hits.every((h) => h.kind === "type")).toBe(true);
+    expect(r.kind === "list" && r.hits.length).toBe(2);
+  });
+
+  test("a word out of a type's name lists the types it names, any case or spacing", () => {
+    const maxes = aircraftPagesFor("UA").filter((d) => /MAX/.test(d.family));
+    expect(maxes.length).toBeGreaterThan(1);
+    for (const q of ["max", "MAX", "  Max ", "737 max", "max 737", "boeing max"]) {
+      const r = resolveFleetQuery(q, deps());
+      expect(r.kind, q).toBe("list");
+      if (r.kind !== "list") continue;
+      expect(r.partial, q).toBe(false);
+      expect(r.hits.map((h) => h.href).sort(), q).toEqual(
+        maxes.map((d) => `/fleet/${d.slug}`).sort()
+      );
+      expect(r.hits.every((h) => h.kind === "type")).toBe(true);
+    }
+  });
+
+  test("a name word that fits one type is still a list, never a silent hop", () => {
+    const neo = aircraftPagesFor("UA").filter((d) => /neo/i.test(d.name));
+    expect(neo.length).toBe(1);
+    const r = resolveFleetQuery("neo", deps());
+    expect(r).toMatchObject({ kind: "list", partial: false, total: 1 });
+    expect(r.kind === "list" && r.hits[0].href).toBe(`/fleet/${neo[0].slug}`);
+    // Only one MAX page served: "max" offers it, and does not pick it.
+    const one = aircraftPagesFor("UA").filter((d) => d.family === "B737-MAX9");
+    expect(resolveFleetQuery("max", deps({ types: one }))).toMatchObject({
+      kind: "list",
+      total: 1,
+    });
+  });
+
+  test("a maker or a family word lists every type that carries it", () => {
+    for (const [q, re] of [
+      ["airbus", /^Airbus /],
+      ["crj", /CRJ/],
+      ["boeing", /^Boeing /],
+    ] as const) {
+      const want = aircraftPagesFor("UA").filter((d) => re.test(d.name));
+      const r = resolveFleetQuery(q, deps());
+      expect(r.kind === "list" && r.hits.map((h) => h.label).sort(), q).toEqual(
+        want.map((d) => d.name).sort()
+      );
+    }
+  });
+
+  test("a model number offers its types beside the flight of that number", () => {
+    const r = resolveFleetQuery("787", deps());
+    expect(r.kind).toBe("list");
+    if (r.kind !== "list") return;
+    expect(r.hits.filter((h) => h.kind === "type").map((h) => h.href)).toEqual(["/fleet/787"]);
+    expect(r.hits.find((h) => h.kind === "flight")?.href).toBe("/check-flight/UA787");
+    const family = resolveFleetQuery("737", deps());
+    expect(family.kind === "list" && family.hits.filter((h) => h.kind === "type").length).toBe(
+      aircraftPagesFor("UA").filter((d) => d.name.includes("737")).length
+    );
+  });
+
+  test("a whole name still goes straight there, and a stray word matches nothing", () => {
+    expect(go("dreamliner")).toBe("/fleet/787");
+    expect(go("max 8")).toBe("/fleet/737-max-8");
+    // Too short to mean a type, a word no name has, and a name plus a stranger.
+    for (const q of ["er", "m", "maximum", "ma", "max zzzz", "express"]) {
+      expect(resolveFleetQuery(q, deps()).kind, q).toBe("none");
+    }
+    // A lone digit, or a number that is only part of a model's name, stays
+    // the flight of that number.
+    expect(go("8")).toBe("/check-flight/UA8");
+    expect(go("800")).toBe("/check-flight/UA800");
+    expect(go("300")).toBe("/check-flight/UA300");
+    // No type pages (the hub, or none served): a name word finds nothing.
+    expect(resolveFleetQuery("max", deps({ types: [] })).kind).toBe("none");
+    expect(resolveFleetQuery("max", deps({ pinned: null })).kind).toBe("none");
+  });
+
+  test("a type no page here serves is not offered", () => {
+    expect(resolveFleetQuery("dreamliner", deps({ types: [] })).kind).toBe("none");
+  });
+
+  test("a type the by-type list shows with no page is named, never called unknown", () => {
+    const noMax = aircraftPagesFor("UA").filter((d) => !/MAX/.test(d.family));
+    const listed = [
+      { label: "737 MAX 8", names: ["737 MAX 8", "737-max-8", "b38m"] },
+      { label: "737 MAX 9", names: ["737 MAX 9", "737-max-9", "b39m"] },
+    ];
+    const r = resolveFleetQuery("max", deps({ types: noMax, listed }));
+    expect(r).toEqual({
+      kind: "none",
+      query: "max",
+      reason: "listed_only",
+      listed: ["737 MAX 8", "737 MAX 9"],
+    });
+    const alias = resolveFleetQuery("B39M", deps({ types: noMax, listed }));
+    expect(alias.kind === "none" && alias.reason === "listed_only" && alias.listed).toEqual([
+      "737 MAX 9",
+    ]);
+    expect(resolveFleetQuery("zzzz", deps({ types: noMax, listed })).kind).toBe("none");
+    expect(resolveFleetQuery("max", deps({ pinned: null, types: [], listed }))).toMatchObject({
+      reason: "no_match",
+    });
+  });
+
+  test("one type with a page and one without: the page is offered, the other named", () => {
+    const onlyMax8 = aircraftPagesFor("UA").filter((d) => d.family !== "B737-MAX9");
+    const r = resolveFleetQuery(
+      "max",
+      deps({ types: onlyMax8, listed: [{ label: "737 MAX 9", names: ["737 MAX 9"] }] })
+    );
+    expect(r.kind).toBe("list");
+    if (r.kind !== "list") return;
+    expect(r.hits.map((h) => h.href)).toEqual(["/fleet/737-max-8"]);
+    expect(r.listed).toEqual(["737 MAX 9"]);
+  });
+
+  // "787" with no 787 page used to hop straight to flight UA787: a visitor who
+  // typed a model the list below shows is offered the flight, and told the
+  // type is in the list, as they are when the type has a page.
+  test("a model number with no page is never a silent hop to the flight", () => {
+    const no787 = aircraftPagesFor("UA").filter((d) => d.family !== "B787");
+    const r = resolveFleetQuery(
+      "787",
+      deps({ types: no787, listed: [{ label: "787", names: ["787", "B787"] }] })
+    );
+    expect(r.kind).toBe("list");
+    if (r.kind !== "list") return;
+    expect(r.hits.map((h) => h.href)).toEqual(["/check-flight/UA787"]);
+    expect(r.listed).toEqual(["787"]);
+    // A number that names no listed type is still the flight.
+    expect(go("800", deps({ types: no787, listed: [{ label: "787", names: ["787"] }] }))).toBe(
+      "/check-flight/UA800"
+    );
+  });
+
+  test("a number that is a type and a flight offers both", () => {
+    const r = resolveFleetQuery("738", deps());
+    expect(r.kind).toBe("list");
+    if (r.kind !== "list") return;
+    expect(r.hits.map((h) => h.kind).sort()).toEqual(["flight", "type"]);
+    expect(r.hits.find((h) => h.kind === "flight")?.href).toBe("/check-flight/UA738");
+  });
+});
+
+describe("resolveFleetQuery: flights", () => {
+  test("a flight number, as people type it, lands on its answer", () => {
+    for (const q of ["UA123", "ua 123", "UA0123", "UAL123", "123"]) {
+      expect(go(q)).toBe("/check-flight/UA123");
+    }
+  });
+
+  test("another airline's two-letter flight goes to /check-flight, which says where", () => {
+    expect(go("DL55")).toBe("/check-flight/DL55");
+  });
+
+  test("flight zero and type-shaped codes are no flight", () => {
+    expect(resolveFleetQuery("UA0", deps()).kind).toBe("none");
+    expect(resolveFleetQuery("E175", deps({ types: [] })).kind).toBe("none");
+  });
+
+  test("the hub takes a tracked airline's flight and no bare digits", () => {
+    const hub = deps({ pinned: null, types: [] });
+    expect(go("UA123", hub)).toBe("/check-flight/UA123");
+    expect(resolveFleetQuery("123", hub).kind).toBe("none");
+  });
+});
+
+describe("resolveFleetQuery: fullwidth input", () => {
+  test("a tail, type or flight typed fullwidth lands like its ASCII spelling", () => {
+    for (const q of ["N130SY", "130-sy", "a7bea", "UA123", "ua 0123", "123", "E175", "737 800"]) {
+      expect(go(fullwidth(q)), q).toEqual(go(q));
+    }
+    expect(go("Ｎ１３０ＳＹ")).toBe("https://unitedstarlinktracker.com/fleet/N130SY");
+    expect(go("ＵＡ１２３")).toBe("/check-flight/UA123");
+    expect(go("ｕａ　１２３")).toBe("/check-flight/UA123");
+  });
+
+  test("a fullwidth start of a tail lists the same tails", () => {
+    expect(resolveFleetQuery("Ｎ３７２", deps())).toEqual(resolveFleetQuery("N372", deps()));
+  });
+
+  test("a form that grows under NFKC is still bounded", () => {
+    // U+FDFA is one character that NFKC spells as eighteen.
+    const r = resolveFleetQuery("\ufdfa".repeat(FLEET_QUERY_MAX), deps());
+    expect(r).toMatchObject({ kind: "none", reason: "too_long" });
+    expect(r.kind === "none" && r.query.length).toBeLessThanOrEqual(25);
+  });
+});
+
+describe("resolveFleetQuery: no match and hostile input", () => {
+  test("nothing, blank and too long each say so", () => {
+    expect(resolveFleetQuery("zzzz", deps())).toMatchObject({ kind: "none", reason: "no_match" });
+    expect(resolveFleetQuery("   ", deps())).toMatchObject({ kind: "none", reason: "empty" });
+    const long = resolveFleetQuery("N".repeat(FLEET_QUERY_MAX + 1), deps());
+    expect(long).toMatchObject({ kind: "none", reason: "too_long" });
+    const essay = resolveFleetQuery("x".repeat(100_000), deps());
+    expect(essay.kind === "none" && essay.query.length).toBeLessThanOrEqual(25);
+  });
+
+  test("only our own paths come out, whatever is typed", () => {
+    const hostile = [
+      "https://evil.example",
+      "//evil.example",
+      "/\\evil.example",
+      "javascript:alert(1)",
+      "<script>alert(1)</script>",
+      "N130SY\r\nLocation: https://evil.example",
+      "%2F%2Fevil.example",
+      "../../etc/passwd",
+      "UA123/../../x",
+      "\u0000N130SY",
+      // Fullwidth spellings that NFKC turns into the attacks above.
+      "／／evil.example",
+      "ｈｔｔｐｓ：／／evil.example",
+      "／＼evil.example",
+      "ｊａｖａｓｃｒｉｐｔ：alert(1)",
+      "＜script＞alert(1)＜／script＞",
+      "Ｎ１３０ＳＹ／．．／．．／x",
+      "ＵＡ１２３％２Ｆ％２Ｆevil",
+      "N130SY\u2028Location: x",
+    ];
+    for (const q of hostile) {
+      const r = resolveFleetQuery(q, deps());
+      const hrefs = r.kind === "go" ? [r.href] : r.kind === "list" ? r.hits.map((h) => h.href) : [];
+      for (const href of hrefs) {
+        expect(href, q).toMatch(
+          /^(\/(fleet|check-flight)\/[A-Za-z0-9-]+|https:\/\/unitedstarlinktracker\.com\/fleet\/N[A-Z0-9]+)$/
+        );
+      }
+    }
+  });
+});
+
+describe("/fleet?q= on the live router", () => {
+  let db: Database;
+  let app: ReturnType<typeof createApp>;
+  const UA = SITES.united.canonicalHost;
+  const HUB = SITES.airline.canonicalHost;
+  let registryTail: string;
+  let typeSlug: string | undefined;
+
+  beforeAll(async () => {
+    db = openSnapshot();
+    app = createApp(db);
+    const html = await (await app.dispatch(req("/fleet", UA))).text();
+    registryTail = html.match(/id="t-(N[A-Z0-9]+)"/)?.[1] ?? "";
+    typeSlug = html.match(/href="\/fleet\/([a-z0-9-]+)"/)?.[1];
+  });
+
+  const get = (q: string, host = UA) =>
+    app.dispatch(req(`/fleet?q=${encodeURIComponent(q)}`, host));
+
+  test("/fleet has a plain GET search form and the registry still in the HTML", async () => {
+    const html = await (await app.dispatch(req("/fleet", UA))).text();
+    expect(html).toMatch(/<form method="GET" action="\/fleet"/);
+    expect(html).toContain('name="q"');
+    expect(html).toMatch(new RegExp(`maxlength="${FLEET_QUERY_MAX}"`, "i"));
+    expect(html).toMatch(/<details id="tail-registry" open=""/);
+    expect(html).toContain('href="#tail-registry"');
+    expect(html).toMatch(/<div class="tail-registry [^"]*" style="--tail-rows:\d+"/);
+    expect(html).not.toContain("noindex");
+  });
+
+  test("a tail from the registry, typed without its N, lands on its page", async () => {
+    expect(registryTail).toMatch(/^N/);
+    const res = await get(registryTail.slice(1).toLowerCase());
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe(`https://${UA}/fleet/${registryTail}`);
+  });
+
+  test("a type the page links lands on its type page", async () => {
+    if (!typeSlug) return;
+    const res = await get(typeSlug.toUpperCase());
+    expect([200, 302]).toContain(res.status);
+    if (res.status === 302)
+      expect(res.headers.get("location")).toBe(`https://${UA}/fleet/${typeSlug}`);
+    else expect(await res.text()).toContain(`href="/fleet/${typeSlug}"`);
+  });
+
+  test("a word out of a served type's name lists it, with a link to its page", async () => {
+    if (!typeSlug) return;
+    const def = aircraftPagesFor("UA").find((d) => d.slug === typeSlug);
+    const word = def?.name.toLowerCase().match(/[a-z]{3,}/)?.[0];
+    if (!word) return;
+    const res = await get(` ${word.toUpperCase()} `);
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    const answer = html.match(/id="fleet-search-result".*?<\/ul>/s)?.[0] ?? "";
+    expect(answer).toContain(`href="/fleet/${typeSlug}"`);
+    expect(html).toContain('content="noindex, follow"');
+  });
+
+  test("a flight lands on its answer, on the site's own host", async () => {
+    const res = await get("ua 0123");
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe(`https://${UA}/check-flight/UA123`);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+  });
+
+  test("the hub hands a tail to its airline's site", async () => {
+    const res = await get(registryTail, HUB);
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toMatch(new RegExp(`/fleet(/|#t-)${registryTail}$`));
+  });
+
+  // The answer sits right above the by-type bars: whatever the snapshot
+  // serves, it never says a type the bars show is unknown.
+  test("a word naming a type in the bars is never answered 'nothing matches'", async () => {
+    const plain = await (await app.dispatch(req("/fleet", UA))).text();
+    const bars = [...plain.matchAll(/class="truncate text-secondary[^"]*">([^<]+)</g)].map(
+      (m) => m[1]
+    );
+    for (const q of ["max", "787", "Embraer"]) {
+      const named = bars.filter((l) => l.toLowerCase().split(/\s+/).includes(q.toLowerCase()));
+      if (named.length === 0) continue;
+      const res = await get(q);
+      if (res.status === 302) continue;
+      const html = await res.text();
+      const answer = html.match(/id="fleet-search-result".*?<\/(p|div)>/s)?.[0] ?? "";
+      expect(answer).not.toContain("Nothing on this site matches");
+      for (const label of named) expect(answer).toContain(label);
+    }
+  });
+
+  test("no match says so, keeps the page, and stays out of the index", async () => {
+    const res = await get("zzzz");
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain("Nothing on this site matches");
+    expect(html).toContain('content="noindex, follow"');
+    expect(html).toContain('id="tail-registry"');
+  });
+
+  test("hostile input is escaped, bounded, and never redirects off-site", async () => {
+    for (const q of [
+      "<script>alert(1)</script>",
+      '"><img src=x onerror=alert(1)>',
+      "https://evil.example",
+      "//evil.example",
+      "x".repeat(5000),
+      "＜script＞alert(1)＜／script＞",
+      "＂＞＜img src=x onerror=alert(1)＞",
+      "／／evil.example",
+      "ｈｔｔｐｓ：／／evil.example",
+    ]) {
+      const res = await get(q);
+      const loc = res.headers.get("location");
+      if (loc) expect(loc.startsWith(`https://${UA}/`), q).toBe(true);
+      const html = await res.text();
+      expect(html).not.toContain("<script>alert(1)");
+      expect(html).not.toContain("<img src=x");
+      expect(html).not.toContain("x".repeat(FLEET_QUERY_MAX + 1));
+    }
+  });
+
+  test("a registry tail typed fullwidth lands on its page", async () => {
+    const res = await get(fullwidth(registryTail));
+    expect(res.status).toBe(302);
+    expect(res.headers.get("location")).toBe(`https://${UA}/fleet/${registryTail}`);
+  });
+
+  test("the search adds no route tag", () => {
+    expect(app.routeTags.filter((t) => /search|\?q/.test(t))).toEqual([]);
+  });
+});

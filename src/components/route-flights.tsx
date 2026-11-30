@@ -1,7 +1,7 @@
 import type React from "react";
 import type { RouteFlightBoard, RouteFlightRow } from "../api/route-flights";
 import { FIELD_CLASS } from "./flight-search-form";
-import { ClientScriptTag, LINK, Section, Td, Th, buttonClass } from "./layout";
+import { ClientScriptTag, DataTable, LINK, Section, Td, Th, buttonClass } from "./layout";
 import { oddsCellHtml } from "./odds-history";
 import {
   VERIFIED_LEGEND,
@@ -18,10 +18,7 @@ function FlightCell({ row, board }: { row: RouteFlightRow; board: RouteFlightBoa
   const marker = rowMarker(row, board);
   return (
     <Td className="pr-3">
-      <a
-        href={`/check-flight/${row.flight_number}`}
-        className="font-mono text-primary hover:text-accent transition-colors"
-      >
+      <a href={row.page} className="font-mono text-primary hover:text-accent transition-colors">
         {row.flight_number}
       </a>
       {row.departure_label && <span className="text-muted"> · {row.departure_label}</span>}
@@ -29,6 +26,7 @@ function FlightCell({ row, board }: { row: RouteFlightRow; board: RouteFlightBoa
         <span className="text-muted sm:hidden"> · {row.aircraft_types[0]}</span>
       )}
       {marker && <span className="text-xs text-muted"> · {marker}</span>}
+      {pill && " "}
       {pill && (
         <div className="mt-1">
           <Pill tone={row.assignment?.starlink === "none" ? "neutral" : "success"}>{pill}</Pill>
@@ -77,17 +75,17 @@ export function RouteFlightsSection({
               defaultValue={board.date ?? undefined}
               className={`${FIELD_CLASS} mt-1 sm:w-auto`}
             />
-          </label>
+          </label>{" "}
           <button type="submit" className={buttonClass("secondary", "sm")}>
             Filter
-          </button>
+          </button>{" "}
           {board.date && (
             <a href={path} className={`text-xs ${LINK}`}>
               Clear
             </a>
           )}
         </form>
-      )}
+      )}{" "}
       {empty ? (
         <p className="text-sm text-secondary">
           {empty}{" "}
@@ -96,7 +94,7 @@ export function RouteFlightsSection({
           </a>
         </p>
       ) : (
-        <table className="w-full text-sm" data-history-src={historySrc}>
+        <DataTable stackEarly data-history-src={historySrc}>
           <thead>
             <tr>
               <Th>Flight</Th>
@@ -120,8 +118,8 @@ export function RouteFlightsSection({
               </tr>
             ))}
           </tbody>
-        </table>
-      )}
+        </DataTable>
+      )}{" "}
       <p className="mt-4 text-xs text-muted">
         {board.note}
         {hasVerifiedRow(board) && ` ${VERIFIED_LEGEND}`}

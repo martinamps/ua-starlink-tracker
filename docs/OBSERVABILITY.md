@@ -76,8 +76,8 @@ All metrics are prefixed with `starlink.` for easy filtering in Datadog.
 | `starlink.verification.check` | `result:success\|error` | Verification attempt |
 | `starlink.verification.mismatch` | - | Spreadsheet/United.com WiFi mismatch |
 | `starlink.vendor.request` | `vendor:flightaware\|fr24\|united`, `type:flights\|fleet\|verification`, `status:success\|rate_limited\|error` | External API call. A live aircraft lookup refused by the request-path guard is `vendor:fr24 type:assignments status:shed`, with `reason:breaker\|bucket\|queue\|budget` and `caller:page\|api\|extension\|mcp\|other`. `reason:budget` is a caller past its own share of lookups (`src/api/lookup-budget.ts`: a few in hand at once, a burst, then six a minute, kept per limiter bucket and address, in memory only); it got the estimate without asking for a queue place, so it cost nobody else a lookup. The other three reasons are the guards everyone shares. `caller`: `page` is a browser on our own pages, `api` any other request with a browser's agent (the API opened directly, another site's page, a script dressed as a browser), `extension` our own store build, `mcp` a tool call on `/mcp`, `other` the rest (named tools and crawlers, bare scripts, copycat extensions). A script can forge `page` and `extension`. Requests that joined a lookup already under way are not counted, so `caller` names who asked for the refused slot. An MCP `check_flight` asks twice for one flight (the verdict, then the route's legs), so a refused one can count twice |
-| `starlink.vendor.request` (`vendor:indexnow`) | `type:ping`, `airline` (the airline whose list changed), `status:success\|rate_limited\|timeout\|error\|shed` | One IndexNow submission: the few pages that changed when a tail joined a list (or a United tail's status flipped), posted for one live site. `success` is a 200 or 202; `rate_limited` a 429, after which that site stays quiet for the time the engine asked; `timeout` no answer in 10 s; `error` any other answer (403 = key file not found or not matching, 422 = an address that is not the host's) or a network failure. After a `timeout` or `error` the site stays quiet for 10 minutes, doubling with each failure in a row up to 6 hours. `shed` refused by our own guard: the site's 40-addresses-a-day cap (a new tail's announcement goes whole or waits, so it is also shed when only part would fit), or a pause still running. A new tail whose announcement was not a `success` waits in `meta` (`indexnowWaiting`, at most 50 tails an airline, 7 days) and is tried again each 5-minute pass, so a steady run of `shed` with no `success` is a tail waiting; each retry that is sent is counted like any other submission. A hub submission carries the same `airline`. Nothing is counted when no page was due. The key file's fetches are in `http.request` as `route:unmatched status_code:200` |
-| `starlink.http.request` | `method`, `route`, `status_code`, `tenant`, `client_class`, `ext_version` (extension only), `visit_source` | HTTP request served (`route` is the matched route-table entry, or `unmatched`) |
+| `starlink.vendor.request` (`vendor:indexnow`) | `type:ping\|fact\|flight`, `airline` (the airline whose list changed; `all` for a hub fact send), `status:success\|rate_limited\|timeout\|error\|shed` | One IndexNow submission: the few pages that changed when a tail joined a list (or a United tail's status flipped), posted for one live site. `success` is a 200 or 202; `rate_limited` a 429, after which that site stays quiet for the time the engine asked; `timeout` no answer in 10 s; `error` any other answer (403 = key file not found or not matching, 422 = an address that is not the host's) or a network failure. After a `timeout` or `error` the site stays quiet for 10 minutes, doubling with each failure in a row up to 6 hours. `shed` refused by our own guard: the site's 40-addresses-a-day cap (a new tail's announcement goes whole or waits, so it is also shed when only part would fit), or a pause still running. A new tail whose announcement was not a `success` waits in `meta` (`indexnowWaiting`, at most 50 tails an airline, 7 days) and is tried again each 5-minute pass, so a steady run of `shed` with no `success` is a tail waiting; each retry that is sent is counted like any other submission. A hub submission carries the same `airline`. Nothing is counted when no page was due. The key file's fetches are in `http.request` as `route:unmatched status_code:200`. `type:fact` is a rollout fact that was added or replaced (hub `/timeline`, airline and type pages; at most 10 pages a pass, leaving 20 of the 40 for tails). `type:flight` is the hourly flight answer watcher handing over flight pages whose next plane on the same leg flipped between Starlink and not (never a first sighting, a new leg, a lead that appears or goes, verified ↔ likely, the usual band or the quiet note): one send per airline site per pass, each page at most once a day, at most 25 flight pages a site a day on a ledger of their own (`meta` `indexnowFlightSent:<site>`), so they never spend the tails' and facts' 40; what does not fit, and a send that failed, is left to the sitemap's lastmod, never retried. A pause set by any kind of send sheds the others too. |
+| `starlink.http.request` | `method`, `route`, `status_code`, `tenant`, `client_class`, `ext_version` (extension only), `visit_source`, `market`, `preload` | HTTP request served (`route` is the matched route-table entry, or `unmatched`) |
 | `starlink.http.bad_host` | `method`, `airline:unknown` | A request whose Host header is not a host (`a/b`, `x.com:abc`, empty) was answered 400. It has no tenant or route, so it is not in `http.request`. Cloudflare and the proxy refuse most of these first; a rise means something reaches the origin around them |
 | `starlink.http.rate_limited` | `route`, `tenant`, `airline`, `bucket:api\|ext\|mcp\|page`, `client_class`, `ext_version` (extension only) | Per-IP limiter returned a 429 (also counted in `http.request` as `status_code:429`). `/api/*` calls classified `client_class:extension` use the `ext` bucket (`EXTENSION_RATE_LIMIT`, 300/min); every other bucket allows `API_RATE_LIMIT` (100/min) |
 | `starlink.http.rate_limit_exempt` | the `http.rate_limited` tags plus `crawler:googlebot\|bingbot` | Over the `page` limit but served: the UA claims Googlebot/Bingbot and the IP's reverse DNS (forward-confirmed) is in the engine's domain. Cached per IP |
@@ -93,13 +93,14 @@ All metrics are prefixed with `starlink.` for easy filtering in Datadog.
 - **HTTP metrics** (`classifyRequest`): `extension`, `other-extension`, the named crawlers (`claude`, `googlebot`, `bingbot`, `meta-ai`, …), `social`, `scraper`, `bot`, `browser`, `unknown`.
   - `meta-ai` is Meta's AI crawlers (`meta-externalagent`, `meta-externalfetcher`, `meta-webindexer`). They were counted as `social` (and `meta-webindexer` as `bot`) until this class shipped, so `social` drops to link previews (`facebookexternalhit`, X, Slack, Discord) on that day.
   - `scraper` is a known scraper that sends a browser's agent, matched on the whole agent string (`KNOWN_SCRAPER_AGENTS`). Today that is one fixed Mac Chrome 139 agent, plus any agent that names itself `PageIndexer` (`NAMED_SCRAPER_AGENTS`: a name no browser carries, so the name alone is matched and a new version stays in the class). It was counted as `browser` until this class shipped. It only counts, nothing is blocked, and it is a floor: the scraper leaves the class when it changes its agent, other browser-dressed scrapers (rotating versions, proxies) are still `browser`, and a person on that exact Chrome build lands in `scraper`.
+  - `bot` also holds the team's own post-deploy live check, which names itself `ua-starlink-live-check` in a browser's agent (`OWN_MONITOR_AGENT`), in HTTP and MCP metrics alike, and sends no Plausible MCP event. Before this rule it was `browser` and MCP `other`. The name grants nothing: it is metered and budgeted like any other caller.
   - `browser` therefore still means "sends a browser's agent and isn't a scraper we know by name", not "a person". `browser` and `social` counts from before and after the deploy of these two classes are not comparable.
 - **MCP tool metrics** (`classifyMcpClient`): `claude`, `chatgpt` (includes Codex), `cursor`, `vscode`, `bot`, `other`, `unknown`. MCP here is stateless, so tool calls carry no `clientInfo`; the user agent is the only signal.
 - **`ext_version`** rides along only with `client_class:extension`, from the extension's `client=ext-<version>` param: `1.x`, `2.0`, `2.1`, `2.x` (2.2+), `other`, `none` (pre-2.0.1 builds, which sent no param). Graph adoption with `sum:starlink.http.request{client_class:extension} by {ext_version}`.
 
 ### Visit source (`http.request` only)
 
-`visit_source` says where a request came from, as one of nine fixed words
+`visit_source` says where a request came from, as one of ten fixed words
 (`classifyVisitSource` in `src/observability/metrics.ts`). The first rule that
 fires wins:
 
@@ -107,7 +108,8 @@ fires wins:
 |---|---|
 | `extension` | `client_class` is `extension` or `other-extension`: the extension's own marks (its version param or its origin) and nothing else |
 | `search` | Referer (else Origin) host is a search engine's results host, on any path but `/api/*`: `google.com` and Google's country hosts (bare or `www.`), Bing, DuckDuckGo, `search.yahoo.com` and its country hosts, Yandex, Baidu, Ecosia, Brave Search, Kagi, Startpage, Qwant, `search.naver.com`, `search.aol.com`, or the Google app on Android. Exact hosts: a portal's mail, news, finance, blog and forum hosts are `other` |
-| `assistant` | Referer host or `utm_source` names an assistant: ChatGPT, Claude, Perplexity, Gemini, Copilot, Grok, Meta AI, Mistral, DeepSeek, Poe, You, Phind |
+| `assistant` | Referer host or `utm_source` names an assistant: ChatGPT, Claude, Perplexity, Gemini, Copilot, Grok, Meta AI, Mistral, DeepSeek, Poe, You, Phind. This is the assistant's own citation of a page |
+| `mcp-link` | The URL carries the mark of the live-page link this site writes at the end of an MCP flight or route answer (`src/api/mcp-live-page.ts`): `utm_source=mcp`, spelled so and once in the query as sent. Another casing (`MCP`), an encoded spelling (`%6dcp`), padding or a repeated mark is not the mark and reads `other`. A second `utm_source` that names an assistant, in either order (`utm_source=mcp&utm_source=chatgpt.com`: an assistant adding its own word to our link), is still `mcp-link`; any other second value (empty, a social site, free text) reads `other`. An assistant's Referer on such a URL is still `mcp-link` (our link, shown inside that assistant); a search, social or own Referer outranks the mark, as it does any copied `utm_source` |
 | `social` | Referer host or `utm_source` names a social site or forum: Facebook, Instagram, Threads, X/Twitter, Reddit, LinkedIn, YouTube, TikTok, Bluesky, Pinterest, Hacker News, FlyerTalk |
 | `calendar` | `utm_source=cal`, the link this site writes into its own calendar events |
 | `own` | Referer/Origin is one of our hosts, or `Sec-Fetch-Site` is `same-origin`/`same-site`. Our pages send `Referrer-Policy: no-referrer`, so the fetch-metadata header is what marks in-site clicks, assets and our own scripts' API calls |
@@ -115,13 +117,23 @@ fires wins:
 | `direct` | `Sec-Fetch-Site: none`: typed, bookmarked, or opened from an app outside the browser |
 | `none` | No signal at all: most robots and scripts, and browsers too old to send fetch metadata |
 
-**Budget: 9 values, closed.** An unknown host or `utm_source` is `other`, never a
+**Budget: 10 values, closed.** An unknown host or `utm_source` is `other`, never a
 new value; to recognise a new site, add its host to one of the lists. The lists
 a visitor's value is looked up in are `Map`s and `Set`s, and
-`classifyVisitSource` turns anything outside the nine into `other` before it
+`classifyVisitSource` turns anything outside the ten into `other` before it
 returns.
 Only the word is emitted: the referrer's host, path and query are read inside
 `classifyVisitSource` and go to no metric, span or log.
+
+`assistant` and `mcp-link` are both a person sent by an assistant, split by
+whose link they followed. Until `mcp-link` shipped, both read `assistant`, so
+`visit_source:assistant` counts from before and after that deploy are not
+comparable; `visit_source:assistant OR visit_source:mcp-link` is the series
+that runs unbroken across it. The mark is a caller's to write, so `mcp-link`
+is a ceiling on real clicks of our link: read it with `client_class:browser`,
+on the routes the links point at (`/check-flight`, `/route-planner`). An assistant
+that replaces our mark with its own word leaves nothing of ours in the
+request, so that click reads `assistant` and cannot be told from a citation.
 
 A user agent alone never makes a request `assistant`. An assistant's fetcher is
 already `client_class:claude|gptbot|perplexity`; `visit_source:assistant` is a
@@ -135,6 +147,74 @@ that isn't a page needs its own `NOT route:` here.
 
 ```
 sum:starlink.http.request{client_class:browser AND method:get AND status_code:200 AND NOT route:unmatched AND NOT route:/api* AND NOT route:/static AND NOT route:/feed.xml AND NOT route:/robots.txt AND NOT route:/sitemap.xml AND NOT route:/llms.txt AND NOT route:/badge.svg AND NOT route:/data/starlink-tails.csv AND NOT route:/cal AND NOT route:/embed AND NOT route:/.well-known/mcp-registry-auth AND NOT visit_source:own} by {visit_source,tenant}.as_count().rollup(sum, 604800)
+```
+
+### Market (`http.request` only)
+
+`market` says whether a request came from the site's home market, as one of
+three words (`classifyMarket` in `src/observability/metrics.ts`):
+
+| Value | Rule |
+|---|---|
+| `home` | Came through Cloudflare, and Cloudflare's `cf-ipcountry` is one of the site's home countries |
+| `abroad` | Came through Cloudflare, with any other country |
+| `unknown` | Didn't come through Cloudflare, or no country, Cloudflare's `XX` (unknown) or `T1` (Tor), or anything that isn't two capital letters |
+
+A site's home countries are its airline's aircraft register
+(`registerCountries` in `src/airlines/registry.ts`, read by
+`homeMarketCountries`): United, Alaska and Hawaiian are `US`, Qatar `QA`. The
+hub's are every enabled airline's together (US, QA, FR, IE, GB, SE, NO, DK).
+
+"Came through Cloudflare" is read from the one hop a caller can't choose: the
+address that handed the request to our proxy, which the proxy writes as the
+last `x-forwarded-for` entry, must be in Cloudflare's published ranges
+(`cameThroughCloudflare` in `src/server/client-ip.ts`). A request sent straight
+to the origin can write `cf-ipcountry: US`; it is `unknown`. If Cloudflare's
+IP Geolocation setting is off, every request is `unknown`.
+
+**Budget: 3 values, closed.** Only the word is emitted: the country is read
+inside `classifyMarket` and goes to no metric, span or log.
+
+Weekly page arrivals from browsers, per site, home against abroad (proxy pools
+of one-page foreign addresses show up as `abroad`):
+
+```
+sum:starlink.http.request{client_class:browser AND method:get AND status_code:200 AND NOT route:unmatched AND NOT route:/api* AND NOT route:/static AND NOT route:/feed.xml AND NOT route:/robots.txt AND NOT route:/sitemap.xml AND NOT route:/llms.txt AND NOT route:/badge.svg AND NOT route:/data/starlink-tails.csv AND NOT route:/cal AND NOT route:/embed AND NOT route:/.well-known/mcp-registry-auth AND NOT visit_source:own} by {tenant,market}.as_count().rollup(sum, 604800)
+```
+
+### Preload (`http.request` only)
+
+`preload` says whether the browser made the request ahead of any click, as one
+of three words (`classifyPreload` in `src/observability/metrics.ts`):
+
+| Value | Rule |
+|---|---|
+| `prerender` | `Sec-Purpose` (or `Purpose`) carries the token `prerender`. Chrome sends `Sec-Purpose: prefetch;prerender` when it renders a page in the background: from speculation rules, or for the address bar's top suggestion |
+| `prefetch` | `Sec-Purpose` carries the token `prefetch` and not `prerender`: Chrome's speculation-rules prefetch, the prefetch a Google results page orders through Chrome's private prefetch proxy (`prefetch;anonymous-client-ip`), and `<link rel=prefetch>` in Chrome and Firefox. Also the older marks: `Purpose: prefetch` (Chrome before `Sec-Purpose`), `X-Moz: prefetch` (Firefox), `X-Purpose: preview` (Safari) |
+| `none` | None of those headers, or none of those tokens: an ordinary load |
+
+Only whole tokens count (`notprefetch` is `none`), only the first 128
+characters of a header are read, and only the word is emitted: the header's
+text goes to no metric, span or log. **Budget: 3 values, closed.** No response
+changes with it.
+
+`visit_source` is deliberately untouched: a search prefetch reads
+`visit_source:search, preload:prefetch`. If the person then clicks, the browser
+shows the copy it already has and sends **no second request**, so a preload is
+a possible arrival, neither a sure one nor a failed one. Counting them
+overstates arrivals; dropping them understates. Read both as a range: add
+`AND preload:none` to an arrivals query for the floor (loads that certainly
+followed a click), leave it off for the ceiling, and split `by {preload}` to
+see the share. Requests from before this tag shipped carry no `preload` at
+all, so `preload:none` matches nothing there.
+
+A robot can send the header like any other; it only moves its requests out of
+`preload:none`.
+
+Daily page arrivals on the United site from the US, by preload:
+
+```
+sum:starlink.http.request{tenant:ua AND client_class:browser AND market:home AND method:get AND status_code:200 AND (visit_source:search OR visit_source:assistant OR visit_source:mcp-link OR visit_source:social) AND NOT route:/api* AND NOT route:/static AND NOT route:unmatched AND NOT route:/feed.xml AND NOT route:/robots.txt AND NOT route:/sitemap.xml AND NOT route:/llms.txt AND NOT route:/badge.svg AND NOT route:/data/starlink-tails.csv AND NOT route:/cal AND NOT route:/embed} by {preload}.as_count().rollup(sum, 86400)
 ```
 
 ### Rate-limit log
@@ -176,6 +256,51 @@ card), `shed` a request over the process-wide drawing budget
 (`SHARE_PICTURE_LIMITS` in `src/server/app.ts`), and `error` a drawing that
 threw (logged; the request still gets the site's card). A rising `shed` count
 means something is enumerating picture addresses.
+
+The share control's tap beacon (`POST /static/share/tap`, body `sheet` or
+`copy`) rides the same family and tag. Read it with `share.control` (tags:
+`airline`, `action`): `shown` is a dated answer page served with the control
+to a browser that asked for the page itself (not a robot by its agent, not a
+preload); `sheet` and `copy` are taps, by how the tap was served. Taps over
+`shown` is the use rate on an airline site. The hub draws its control in the
+browser, so it has taps (`airline:all`) and no `shown`; set those against
+`http.request{route:/api/check-any-flight,visit_source:own}`. A tap is counted
+only for a POST with `Sec-Fetch-Site: same-origin` from a `client_class:browser`
+agent whose body is exactly one of the two words; every other POST gets the
+same empty 202 and no count. The flight, date and page are in neither the
+beacon nor the metric.
+
+"Your flights" on a homepage (the dated flights a browser checked, kept in
+that browser's localStorage; `src/client/recent-checks.ts`) rides the same
+family and tag with two addresses, both answered only for a `Sec-Fetch-Site:
+same-origin` request from a `client_class:browser` agent. `GET
+/static/recent/{FN}/{date}` returns the flight page's own headline for one
+row, from the database alone: it is not counted as a flight lookup, a share
+control shown or a calendar offer shown, and it makes no live aircraft lookup.
+`POST /static/recent/tap` (body `shown`, `opened` or `cleared`) feeds
+`recent.checks` (tags: `airline`, `action`): `shown` is a homepage that drew
+the list with at least one flight, `opened` a row's link followed, `cleared`
+the list emptied by its button. `opened` over `shown` is the use rate; `shown`
+over homepage visits is how many visitors come back with a flight kept. The
+hub's rows ask `/api/check-any-flight`, so they do appear in
+`http.request{route:/api/check-any-flight,visit_source:own}`. No flight, date
+or list is in the beacon or the metric, and the list itself never leaves the
+browser.
+
+"Tell me if this changes" on a dated flight page (`src/database/flight-notice.ts`)
+rides the same family and tag with three addresses, and only while the meta
+row `ALL:flight_notice_enabled` is `1`; otherwise each falls through to the
+static directory and answers as it always did. `GET /static/notice/sw.js` is
+the notice's service worker at a stable path (its bundle also has the usual
+hashed name). `POST /static/notice/subscribe` and `/unsubscribe` answer only a
+`Sec-Fetch-Site: same-origin` request from a `client_class:browser` agent on a
+pinned airline host, for that host's own flight number and a date up to 330
+days out. They feed `flight_notice` (tags: `airline`, `action`): `subscribed`
+and `unsubscribed` are taps; `sent`, `gone` and `failed` are the sender job's
+posts to a push service (`gone` removed every subscription of that browser;
+`failed` is retried up to five times); `expired` counts a sender tick that
+removed subscriptions whose flight had left, under `airline:all`. No flight,
+date, endpoint, address or agent is in the metric, a span or a log.
 
 To add a route, add it to `routes` (or `prefixRoutes`) in
 `src/server/app.ts` — the metric tag follows automatically. If a change would
@@ -243,6 +368,8 @@ that claim.
 | `starlink.consensus.disputed_tails` | `airline`: listed tails held on Starlink against a non-Starlink window by their established history (hourly reconcile) |
 | `starlink.community_guide.age_seconds` | Age of a frozen community fleet guide (AF), from its own date; tags `airline`, `stale`. Not a `data.freshness_seconds` job: it ages by design, so the freshness monitors would page forever |
 | `starlink.community_guide.tails` | Roster tails by what answers may still say under the aging policy; tags `airline`, `state` (`starlink_listed`, `not_starlink_current`, `not_starlink_expired`, `not_in_guide`) |
+| `starlink.outlook.route_backtest.error_points` | `airline`, `source:numbers\|placed`: the rollout outlook's route months replayed once a day on a fixed sample of routes (`ROUTE_BACKTEST_SAMPLE`, src/database/outlook.ts): each month's Starlink share projected from the month before (its type mix, each type's pace) against the share its departures had, mean absolute miss in points (0–100) pooled over the sample. `numbers` finds a route's departures by the flight numbers seen only on that pair (what the outlook reads); `placed` by the draws seen on the ground at both airports. One `route-backtest` log line per route and source gives the months, the type mix and each check. Not sent while no month was checked |
+| `starlink.outlook.route_backtest.checks` | `airline`, `source`: how many route months the error above pools |
 | `starlink.process.zombies` | `airline:all`: the server's exited children not yet reaped (5-min sweep). 0 while the image runs the server under `tini`; a climb means it is PID 1 again and every United check's orphaned Chromium helpers pile up as zombies toward the container's task limit |
 
 The Alaska tracker ingest also counts `starlink.scraper.sync{source:alaska_tracker}` with `status:success|error`; `error` means the page failed to fetch or its table no longer parses, and the last good chart keeps serving.
@@ -286,7 +413,17 @@ Background job spans:
 - `fleet_discovery.verify_plane` - Single plane discovery check
 
 HTTP spans:
-- `http.request` - All incoming HTTP requests (API routes and home page)
+- `web.request` - Every incoming HTTP request (`http.request` is dd-trace's outbound fetch span)
+
+### No visitor addresses
+
+No span, log line or metric carries a visitor's IP address or raw user agent.
+`web.request` spans carry `client_class` (and `ext_version` for the extension)
+from `requestClientTags`, the same words the request metric uses. The tracer is
+initialised with `clientIpEnabled: false` and `headerTags: []`, so neither
+`DD_TRACE_CLIENT_IP_ENABLED` nor `DD_TRACE_HEADER_TAGS` can turn collection back
+on. `tests/no-visitor-ips.test.ts` fails if a request's span or log line holds
+the caller's address or user agent again.
 
 ### Common Tags
 

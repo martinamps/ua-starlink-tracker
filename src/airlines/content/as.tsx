@@ -1,3 +1,4 @@
+import { TypeShareList } from "../../components/fleet/type-bars";
 import { RolloutPanel } from "../../components/home/rollout";
 import { LINK, StatInline } from "../../components/layout";
 import { fmt, pct } from "../../components/ui/format";
@@ -26,23 +27,74 @@ const chartMainline = (s: ContentStats) =>
     ? `Alaska's own chart counts ${fmt(s.chartGaps.mainline.connected)} mainline jets ${ownCountAsOf(s.chartGaps)} and doesn't say which. `
     : "";
 
-const ASHero = ({ stats }: HeroProps) => (
-  <RolloutPanel
-    stats={stats}
-    airline={AIRLINES.AS}
-    noun={stats.noun ?? "Alaska aircraft"}
-    segments={[
-      { label: "Regional E175s", n: regional(stats).starlink, total: regional(stats).total },
-      { label: "Mainline", n: mainline(stats).starlink, total: mainline(stats).total },
-      ...(stats.partners ?? []).map((p) => ({
-        label: p.label,
-        n: p.starlink,
-        total: p.total,
-        byType: partnerIsByType(AIRLINES.AS, p.label),
-      })),
-    ]}
-  />
-);
+const complete = (g: { starlink: number; total: number }) => g.total > 0 && g.starlink === g.total;
+
+/**
+ * How far the mainline jets are, by the larger of the tails named here and
+ * Alaska's chart: the chart names no aircraft, so it passes half long before
+ * the named count does. Over our own fleet list, which is the larger total
+ * (it keeps the 737-700s the chart leaves out), with a band around half so
+ * neither "most" is said on a margin the two totals disagree over.
+ */
+function mainlineProgress(s: ContentStats): {
+  state: "few" | "half" | "most" | "all";
+  /** Set where the chart's count, not the named tails, says "half" or "most". */
+  chart: { connected: number; asOf: string } | null;
+} {
+  const main = mainline(s);
+  if (complete(main)) return { state: "all", chart: null };
+  const gaps = s.chartGaps;
+  const charted = gaps?.mainline?.connected ?? 0;
+  const n = Math.max(main.starlink, charted);
+  const state = n * 5 < main.total * 2 ? "few" : n * 5 > main.total * 3 ? "most" : "half";
+  const chart =
+    gaps && charted > main.starlink && state !== "few"
+      ? { connected: charted, asOf: gaps.asOf }
+      : null;
+  return { state, chart };
+}
+
+const FREE_FOR_MEMBERS = `free for ${AIRLINES.AS.freeForMembersOf} members`;
+
+/** The fleets that are finished, in the words a traveller knows them by. */
+function finishedFleets(s: ContentStats): string[] {
+  return [
+    ...(complete(regional(s)) ? ["every regional E175"] : []),
+    ...(s.partners ?? []).filter(complete).map((p) => `every ${p.label.replace(" & ", " and ")}`),
+  ];
+}
+
+const ASHero = ({ stats, fleetTypes }: HeroProps) => {
+  const types = fleetTypes?.();
+  return (
+    <RolloutPanel
+      stats={stats}
+      airline={AIRLINES.AS}
+      noun={stats.noun ?? "Alaska aircraft"}
+      segments={[
+        { label: "Regional E175s", n: regional(stats).starlink, total: regional(stats).total },
+        { label: "Mainline", n: mainline(stats).starlink, total: mainline(stats).total },
+        ...(stats.partners ?? []).map((p) => ({
+          label: p.label,
+          n: p.starlink,
+          total: p.total,
+          byType: partnerIsByType(AIRLINES.AS, p.label),
+        })),
+      ]}
+    >
+      {types && (
+        // "Not yet" would contradict Alaska's own chart, which counts
+        // aircraft of some of these types that no source names by tail.
+        <TypeShareList
+          families={types.families}
+          typeLinks={new Map(types.typeLinks.map((l) => [l.family, l]))}
+          notYetLabel="None named by tail yet"
+          linkNotYet
+        />
+      )}
+    </RolloutPanel>
+  );
+};
 
 /** "All 93 regional E175s" once a group is finished, "12 of 254 mainline jets" before. */
 const share = (n: number, total: number, what: string, lead = false) => (
@@ -63,11 +115,34 @@ const share = (n: number, total: number, what: string, lead = false) => (
 export const content: AirlineContent = {
   headerStats: [],
 
-  intro: () => (
-    <>
-      Alaska Airlines is replacing its paid Intelsat Wi-Fi with Starlink, starting with its regional
-      E175s.
-    </>
+  // The search arrival's three questions in two sentences: is it there, is it
+  // free, which planes. No count: the panel below gives ours beside Alaska's.
+  intro: (s) => {
+    const done = finishedFleets(s);
+    const { state, chart } = mainlineProgress(s);
+    const byChart = chart ? ", by Alaska's own count" : "";
+    const rest = {
+      all: "",
+      few: "most mainline jets don't yet",
+      half: `about half the mainline jets do too${byChart}`,
+      most: `so do most mainline jets${byChart}`,
+    }[state];
+    return (
+      <>
+        Alaska Airlines is replacing its paid Intelsat Wi-Fi with Starlink, {FREE_FOR_MEMBERS}.{" "}
+        {done.length > 0 ? (
+          <>
+            {done.join(" and ").replace(/^e/, "E")} has it{rest ? `; ${rest}` : ""}.
+          </>
+        ) : (
+          <>It started with the regional E175s.</>
+        )}
+      </>
+    );
+  },
+
+  flightFormNote: (
+    <>Flying Hawaiian? Its flights carry AS numbers now, so this check answers them too.</>
   ),
 
   Hero: ASHero,
@@ -124,17 +199,39 @@ export const content: AirlineContent = {
       ),
     },
     {
+      q: "Is Alaska's Starlink Wi-Fi free?",
+      a: () => <p>Yes, for Atmos Rewards members, and joining is free. T-Mobile sponsors it.</p>,
+    },
+    {
       q: "Do all Alaska flights have Starlink?",
-      a: (s) => (
-        <p>
-          No.{" "}
-          {regional(s).total > 0 && regional(s).starlink === regional(s).total
-            ? "All"
-            : `${pct(regional(s).starlink, regional(s).total)} of`}{" "}
-          regional E175s have it, but we can name only {fmt(mainline(s).starlink)} of{" "}
-          {fmt(mainline(s).total)} mainline aircraft with it, so most 737 flights don't yet.
-        </p>
-      ),
+      a: (s) => {
+        const { state, chart } = mainlineProgress(s);
+        const main = mainline(s);
+        const named = `${fmt(main.starlink)} of ${fmt(main.total)}`;
+        const howMany = state === "most" ? "most of them" : "about half of them";
+        const soCheck =
+          state === "most"
+            ? "so check your flight: some 737 flights still don't"
+            : "so check your flight: a 737 may or may not have it yet";
+        return (
+          <p>
+            No.{" "}
+            {complete(regional(s)) ? "All" : `${pct(regional(s).starlink, regional(s).total)} of`}{" "}
+            {state === "few" ? (
+              <>
+                regional E175s have it, but we can name only {fmt(main.starlink)} of{" "}
+                {fmt(main.total)} mainline aircraft with it, so most 737 flights don't yet.
+              </>
+            ) : state === "all" ? (
+              `regional E175s have it, and so do all ${fmt(main.total)} mainline aircraft on our list. Hawaiian's Boeing 717s, which fly the short interisland hops, have no Wi-Fi.`
+            ) : chart ? (
+              `regional E175s have it, and Alaska's own chart counts ${fmt(chart.connected)} mainline jets with it ${ownCountAsOf(chart)}, ${howMany}. It doesn't say which, and we can name only ${named} by tail, ${soCheck}.`
+            ) : (
+              `regional E175s have it, and we can name ${named} mainline aircraft with it, ${howMany}, ${soCheck}.`
+            )}
+          </p>
+        );
+      },
     },
     {
       q: "How do I know if my Alaska flight has Starlink?",
@@ -146,6 +243,24 @@ export const content: AirlineContent = {
           </a>
           . Once Alaska assigns the aircraft, usually a day or two out, you get a yes or no for that
           plane.
+        </p>
+      ),
+    },
+    {
+      q: "What about Hawaiian Airlines flights?",
+      a: () => (
+        <p>
+          Hawaiian's A330s and A321neos all have Starlink, so every Hawaiian flight on one of them
+          has it. Its Boeing 717s, which fly the short interisland hops, have no Wi-Fi. Hawaiian
+          flights now carry AS numbers: enter the AS number on your booking in the{" "}
+          <a href="/check-flight" className={LINK}>
+            flight check
+          </a>{" "}
+          here. See{" "}
+          <a href={airlineHomeUrl("HA")} className={LINK}>
+            Hawaiian's aircraft
+          </a>
+          .
         </p>
       ),
     },
@@ -166,25 +281,6 @@ export const content: AirlineContent = {
     {
       title: "Flying Alaska",
       items: [
-        {
-          q: "Is Alaska's Starlink Wi-Fi free?",
-          a: () => (
-            <p>Yes, for Atmos Rewards members, and joining is free. T-Mobile sponsors it.</p>
-          ),
-        },
-        {
-          q: "What about Hawaiian Airlines flights?",
-          a: () => (
-            <p>
-              Hawaiian's A330s and A321neos all have Starlink. Its Boeing 717s, which fly the short
-              interisland hops, have no Wi-Fi. See{" "}
-              <a href={airlineHomeUrl("HA")} className={LINK}>
-                Hawaiian's aircraft
-              </a>
-              .
-            </p>
-          ),
-        },
         {
           q: "Do Horizon Air and SkyWest regional flights have Starlink?",
           a: (s) => {

@@ -47,6 +47,8 @@ import {
 } from "./fleet-progress";
 
 const TRACKER_URL = AIRLINES.AS.officialTracker?.url ?? "";
+/** How often the tracker is read. Alaska's methodology page words it from this. */
+export const ALASKA_TRACKER_INTERVAL_MS = 24 * 3600 * 1000;
 const USER_AGENT = "ua-starlink-tracker (+https://unitedstarlinktracker.com)";
 
 // Family → the fleet_progress type code the type pages already map
@@ -320,7 +322,7 @@ export function startAlaskaTrackerJob(db: Database): JobHandle | undefined {
   return startJob({
     name: "alaska_tracker",
     stamps: metaJobStamps(db),
-    intervalMs: 24 * 3600 * 1000,
+    intervalMs: ALASKA_TRACKER_INTERVAL_MS,
     initialDelayMs: 4 * 60 * 1000,
     run: async () => {
       // "error" covers the page that loads with no types on it, too.

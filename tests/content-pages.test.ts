@@ -180,18 +180,23 @@ describe("intent pages", () => {
   test("intent pages 404 where the feature is off", async () => {
     for (const path of ["/how-to-check", "/is-starlink-free"]) {
       expect((await getText(path, AS)).status, `${path} on alaska`).toBe(404);
-      expect((await getText(path, SITES.airline.canonicalHost)).status, `${path} on hub`).toBe(404);
     }
+    // The hub serves every airline's terms at /is-starlink-free
+    // (free-terms.test.ts), and still has no flight check to explain.
+    expect((await getText("/how-to-check", SITES.airline.canonicalHost)).status).toBe(404);
   });
 
   test("sitemap advertises intent pages only where they serve", async () => {
     for (const site of Object.values(SITES)) {
       const { text } = await getText("/sitemap.xml", site.canonicalHost);
-      for (const path of ["/how-to-check", "/is-starlink-free"]) {
+      for (const [path, feature] of [
+        ["/how-to-check", "intentPages"],
+        ["/is-starlink-free", "freePage"],
+      ] as const) {
         expect(
           text.includes(`https://${site.canonicalHost}${path}`),
           `${site.key} sitemap ${path}`
-        ).toBe(site.features.intentPages);
+        ).toBe(site.features[feature]);
       }
     }
   });
@@ -364,6 +369,30 @@ describe("structured data blocks", () => {
     expect(text).toContain('"@type":"Dataset"');
     expect(text).toContain(`https://${UA}/api/data`);
     expect(text).toContain('"@type":"DataDownload"');
+  });
+
+  test("Dataset variableMeasured names exactly the CSV's columns", async () => {
+    for (const site of Object.values(SITES).filter((s) => s.features.methodologyPage)) {
+      const host = site.canonicalHost;
+      const { text } = await getText("/methodology", host);
+      const block = [...text.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/gs)]
+        .map((m) => JSON.parse(m[1]))
+        .find((j) => j["@type"] === "Dataset");
+      expect(block, `${site.key} Dataset`).toBeDefined();
+      const csv = await getText("/data/starlink-tails.csv", host);
+      const header = csv.text.split("\r\n")[0].split(",");
+      const vars = block.variableMeasured as {
+        "@type": string;
+        name: string;
+        description: string;
+      }[];
+      expect(vars.map((v) => v.name)).toEqual(header);
+      for (const v of vars) {
+        expect(v["@type"]).toBe("PropertyValue");
+        expect(v.description.length).toBeGreaterThan(0);
+      }
+      expect(block.license).toBeUndefined();
+    }
   });
 
   test("the declared distribution is crawlable and visible on the page", async () => {
