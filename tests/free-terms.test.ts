@@ -173,6 +173,33 @@ describe("the hub's /is-starlink-free", () => {
     expect(page).toContain(`${iberia?.need}.`);
   });
 
+  test("Alaska and Hawaiian rows rest on Alaska's own June 25, 2026 release", () => {
+    const release =
+      "https://news.alaskaair.com/guest-experience/atmos-rewards-members-unlock-free-inflight-wi-fi-on-alaska-hawaiian-airlines-thanks-to-t-mobile/";
+    for (const slug of ["alaska", "hawaiian"]) {
+      const row = freeTermsFlying().find((r) => r.slug === slug);
+      expect(row?.access, slug).toBe("account");
+      expect(row?.sources, slug).toHaveLength(1);
+      expect(row?.sources[0], slug).toMatchObject({
+        url: release,
+        by: "airline",
+        stamp: "as of",
+        date: "2026-06-25",
+      });
+      expect(row?.freeFor, slug).toContain("Atmos Rewards members on Starlink-equipped");
+      expect(page, slug).toContain(`${row?.need}.`);
+      const held = AIRLINE_FACTS.find((e) => e.slug === slug)?.facts.find(
+        (f) => f.source.url === release
+      );
+      expect(held?.fact, slug).toContain("complimentary for Atmos Rewards members");
+      expect(held?.fact, slug).toContain("on all flights by mid-July");
+    }
+    expect(freeTermsFlying().find((r) => r.slug === "hawaiian")?.limit).toBe(
+      "Hawaiian's neighbor island flights have no Wi-Fi"
+    );
+    expect(freeTermsAnswer()).not.toContain("our sources leave it open");
+  });
+
   test("each source line says in words whose page it is, from the fact's own field", () => {
     const cited = new Set(FREE_TERMS_DEFS.flatMap((d) => d.facts));
     for (const entry of AIRLINE_FACTS) {

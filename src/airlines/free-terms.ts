@@ -77,22 +77,20 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "alaska",
     access: "account",
-    freeFor: "Atmos Rewards members, sponsored by T-Mobile",
-    need: "An Atmos Rewards account, which has no fee to join",
+    freeFor: "Atmos Rewards members on Starlink-equipped Alaska aircraft, thanks to T-Mobile",
+    need: "An Atmos Rewards account, which is free to join: needed on select flights from June 2026 and on all flights by mid-July. Guests under 18 are connected after entering their reservation details",
     facts: [
-      "https://airlinegeeks.com/2026/06/25/alaska-hawaiian-expand-starlink-wifi-to-around-150-aircraft/",
+      "https://news.alaskaair.com/guest-experience/atmos-rewards-members-unlock-free-inflight-wi-fi-on-alaska-hawaiian-airlines-thanks-to-t-mobile/",
     ],
   },
   {
     slug: "hawaiian",
-    access: "unsettled",
-    freeFor: "passengers on Hawaiian flights with Starlink",
-    // The two held sources call it free and name no membership for Hawaiian;
-    // the later one says a sign-up portal for Atmos Rewards was coming.
-    need: "Neither source names one for Hawaiian. The later one says Alaska and Hawaiian were to introduce a portal for joining Atmos Rewards",
+    access: "account",
+    freeFor: "Atmos Rewards members on Starlink-equipped Hawaiian aircraft, thanks to T-Mobile",
+    need: "An Atmos Rewards account, which is free to join: needed on select flights from June 2026 and on all flights by mid-July. Guests under 18 are connected after entering their reservation details",
+    limit: "Hawaiian's neighbor island flights have no Wi-Fi",
     facts: [
-      "https://airlinegeeks.com/2026/06/25/alaska-hawaiian-expand-starlink-wifi-to-around-150-aircraft/",
-      "https://news.alaskaair.com/releases/hawaiian-airlines-now-offering-fast-and-free-starlink-wi-fi-across-entire-airbus-fleet/",
+      "https://news.alaskaair.com/guest-experience/atmos-rewards-members-unlock-free-inflight-wi-fi-on-alaska-hawaiian-airlines-thanks-to-t-mobile/",
     ],
   },
   {
