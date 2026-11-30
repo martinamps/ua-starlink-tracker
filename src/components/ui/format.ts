@@ -362,10 +362,13 @@ export function formatDuration(sec: number | null | undefined): string | null {
   return m === 0 ? `${h}h` : `${h}h ${m}m`;
 }
 
-/** "today", "yesterday", "5 days ago". */
+/** "under an hour ago", "47 hours ago", "5 days ago": whole hours under two
+ * days, whole days after. Never "today" or "yesterday": a 24-hour block read
+ * as a calendar day made a read 47 h old sound one day back, and the page
+ * knows no reader's zone to count calendar days in. */
 export function ageLabel(checkedAtSec: number, nowSec: number): string {
-  const days = Math.floor((nowSec - checkedAtSec) / 86400);
-  if (days <= 0) return "today";
-  if (days === 1) return "yesterday";
-  return `${days} days ago`;
+  const hours = Math.floor((nowSec - checkedAtSec) / 3600);
+  if (hours < 1) return "under an hour ago";
+  if (hours < 48) return hours === 1 ? "1 hour ago" : `${hours} hours ago`;
+  return `${Math.floor(hours / 24)} days ago`;
 }
