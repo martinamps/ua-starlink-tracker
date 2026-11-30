@@ -49,10 +49,14 @@ describe("untrackedAirlineInfo", () => {
       const info = untrackedAirlineInfo(`${iata}12`);
       if (!info) throw new Error(`no info for ${iata}`);
       const current = entry.facts.filter((f) => !f.superseded);
+      const own = current.filter((f) => !f.brands || f.brands.includes(iata));
       const fact = current.find((f) => f.fact === info.fact);
       if (!fact) throw new Error(`${iata}: the fact printed is not a current fact of the entry`);
       const stamp = fact.asOf ?? fact.accessed;
-      expect(current.every((f) => (f.asOf ?? f.accessed ?? "") <= (stamp ?? ""))).toBe(true);
+      expect(own.length > 0 ? own : current).toContain(fact);
+      for (const f of own.length > 0 ? own : current) {
+        expect((f.asOf ?? f.accessed ?? "") <= (stamp ?? "")).toBe(true);
+      }
       expect([info.as_of, info.checked].filter(Boolean)).toEqual([stamp as string]);
       expect(Boolean(info.as_of)).toBe(Boolean(fact.asOf));
       expect(info.source.url).toBe(fact.source.url);
@@ -65,6 +69,30 @@ describe("untrackedAirlineInfo", () => {
       expect(info.summary).toContain(info.source.url);
     }
   );
+
+  test("a group entry answers a flight with its own brand's newest fact", () => {
+    const group = AIRLINE_FACTS.find((e) => e.slug === "cebu-pacific-indigo");
+    const info = untrackedAirlineInfo("5J100");
+    const newestOfGroup = group?.facts
+      .filter((f) => !f.superseded && f.asOf)
+      .reduce((a, b) => ((b.asOf as string) > (a.asOf as string) ? b : a));
+    // The group's newest word is Frontier's, which a Cebu Pacific flight must not quote.
+    expect(newestOfGroup?.fact).not.toContain("Cebu Pacific");
+    expect(info?.fact).toContain("Cebu Pacific");
+    expect(info?.source.url).toContain("cebu-pacific");
+    expect(info?.source.second_hand).toBeUndefined();
+  });
+
+  test("a brand tag names a code the group's entry answers or a brand it lists", () => {
+    for (const e of AIRLINE_FACTS) {
+      for (const f of e.facts) {
+        for (const code of f.brands ?? []) {
+          expect(code, e.slug).toMatch(/^([A-Z][A-Z0-9]|\d[A-Z])$/);
+          expect(e.aliases?.length ?? 0, `${e.slug}: brands on one brand`).toBeGreaterThan(0);
+        }
+      }
+    }
+  });
 
   test("an airline with nothing flying reads as a dated not yet", () => {
     for (const e of announced.filter((e) => !e.saysUnderway)) {

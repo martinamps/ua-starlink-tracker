@@ -96,11 +96,15 @@ export interface UntrackedAirlineInfo {
 }
 
 /** The current fact with the latest date, a source-dated one before a merely
- * checked one of the same day. */
-function newestCurrentFact(entry: AirlineFactsEntry): RolloutFact | null {
+ * checked one of the same day. In a group entry only facts that speak for the
+ * brand whose code the flight carries, or for the whole group, compete; the
+ * group's newest fact answers only where that brand has none. */
+function newestCurrentFact(entry: AirlineFactsEntry, iata: string): RolloutFact | null {
   const current = entry.facts.filter((f) => !f.superseded);
+  const ownBrand = current.filter((f) => !f.brands || f.brands.includes(iata));
+  const pool = ownBrand.length > 0 ? ownBrand : current;
   const rank = (f: RolloutFact) => `${factStamp(f).date}${f.asOf ? "1" : "0"}`;
-  return current.sort((a, b) => rank(b).localeCompare(rank(a)))[0] ?? null;
+  return pool.sort((a, b) => rank(b).localeCompare(rank(a)))[0] ?? null;
 }
 
 function iataPrefix(flightNumber: string): string | null {
@@ -162,7 +166,7 @@ function summaryOf(info: Omit<UntrackedAirlineInfo, "summary">): string {
 export function untrackedAirlineInfo(flightNumber: string): UntrackedAirlineInfo | null {
   const iata = iataPrefix(flightNumber);
   const entry = iata ? byIata.get(iata) : undefined;
-  const fact = entry ? newestCurrentFact(entry) : null;
+  const fact = entry && iata ? newestCurrentFact(entry, iata) : null;
   if (!entry || !fact) return null;
   const stamp = factStamp(fact);
   const own = OWN_CHECKS[entry.iata];
