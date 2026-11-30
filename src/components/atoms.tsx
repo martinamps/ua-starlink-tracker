@@ -9,7 +9,7 @@ import {
   typeSumParts,
 } from "../airlines/published-count";
 import { AIRLINES, type AirlineConfig, airlineHomeUrl } from "../airlines/registry";
-import type { RolloutFactsStatus } from "../airlines/rollout-facts";
+import type { AirlineFactsEntry } from "../airlines/rollout-facts";
 import type { PopularFlight } from "../database/database";
 import type { PerAirlineStat, RecentInstall } from "../types";
 import { routePlannerPath } from "../utils/airport-renames";
@@ -132,7 +132,13 @@ export const ROLLOUT_TONE: Record<AirlineConfig["rollout"]["status"], Tone> = {
  * Detail pages show the registry's statusLabel, which is one of these words
  * plus a scope ("Installing (regional done)"); lists and tables use the bare word.
  */
-type Stage = "Announced" | "Trial" | "Installing" | "Mostly done" | "Complete" | "Not Starlink";
+export type Stage =
+  | "Announced"
+  | "Trial"
+  | "Installing"
+  | "Mostly done"
+  | "Complete"
+  | "Not Starlink";
 
 const STAGE_TONE: Record<Stage, Tone> = {
   Announced: "warn",
@@ -179,15 +185,45 @@ export function trackedStage(cfg: AirlineConfig, stat: PerAirlineStat): StageInf
   return { stage, label: scope ? `${stage} (${scope})` : stage };
 }
 
-export function factsStage(status: RolloutFactsStatus): StageInfo {
-  const stage: Stage = {
+const STAGES: readonly Stage[] = Object.keys(STAGE_TONE) as Stage[];
+
+/** The stage word a label opens with, if any. "All transatlantic routes" names
+ * a scope, not a stage, and stands on its own. */
+function leadingStage(label: string): Stage | undefined {
+  return STAGES.find((s) => label.startsWith(s));
+}
+
+/**
+ * A facts entry's stage, from the same label its own page shows: an
+ * installing airline whose label says "Mostly done" (its own dated share
+ * past 60%, the line trackedStage draws) is listed as Mostly done too, so
+ * the list and the page never name two stages for one airline.
+ */
+export function factsStage(entry: Pick<AirlineFactsEntry, "status" | "statusLabel">): StageInfo {
+  const base: Stage = {
     announced: "Announced",
     trial: "Trial",
     installing: "Installing",
     complete: "Complete",
     not_starlink: "Not Starlink",
-  }[status] as Stage;
+  }[entry.status] as Stage;
+  const stage: Stage =
+    base === "Installing" && leadingStage(entry.statusLabel) === "Mostly done"
+      ? "Mostly done"
+      : base;
   return { stage, label: stage };
+}
+
+/**
+ * The label a tracked airline's own page shows: the registry's statusLabel
+ * while its stage word is the one the lists compute, else the computed stage.
+ * A share-based stage moves with the data; a fixed label would keep saying
+ * "Installing" on the page after the list moved on to "Mostly done".
+ */
+export function trackedPageLabel(cfg: AirlineConfig, stat: PerAirlineStat): string {
+  const named = leadingStage(cfg.rollout.statusLabel);
+  const tracked = trackedStage(cfg, stat);
+  return named && named !== tracked.stage ? tracked.label : cfg.rollout.statusLabel;
 }
 
 export function StagePill({ info }: { info: StageInfo }) {

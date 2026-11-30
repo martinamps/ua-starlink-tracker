@@ -42,6 +42,7 @@ import {
   StagePillAgain,
   factsStage,
   shareIsPublishable,
+  trackedPageLabel,
   trackedStage,
 } from "./atoms";
 import {
@@ -163,10 +164,16 @@ export function PhaseTable({
   );
 }
 
-export function StatusPill({ cfg, wrap }: { cfg: AirlineConfig; wrap?: boolean }) {
+/** With the airline's stats, the label agrees with the stage the lists show
+ * (trackedPageLabel); without them, the registry's own label. */
+export function StatusPill({
+  cfg,
+  stat,
+  wrap,
+}: { cfg: AirlineConfig; stat?: PerAirlineStat; wrap?: boolean }) {
   return (
     <Pill tone={ROLLOUT_TONE[cfg.rollout.status]} wrap={wrap}>
-      {cfg.rollout.statusLabel}
+      {stat ? trackedPageLabel(cfg, stat) : cfg.rollout.statusLabel}
     </Pill>
   );
 }
@@ -563,10 +570,10 @@ function RosterTable({ entries }: { entries: AirlineFactsEntry[] }) {
                   >
                     {e.name}
                   </a>
-                  <StageUnderName info={factsStage(e.status)} />
+                  <StageUnderName info={factsStage(e)} />
                 </Td>
                 <Td optional className="align-top">
-                  <StagePill info={factsStage(e.status)} />
+                  <StagePill info={factsStage(e)} />
                 </Td>
                 <Td optional className="align-top text-secondary">
                   {e.summary}
@@ -647,7 +654,7 @@ export function AirlineDetailPage({
             <Eyebrow as="span" className="min-w-0 flex-1 basis-24">
               Rollout status
             </Eyebrow>
-            <StatusPill cfg={cfg} wrap />
+            <StatusPill cfg={cfg} stat={stat} wrap />
           </div>
           {facts && (
             <p className="text-sm text-secondary leading-relaxed mb-3">{cfg.rollout.phaseNote}</p>
