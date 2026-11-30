@@ -454,6 +454,7 @@ import {
   indexableAirports,
 } from "../api/airport-board";
 import { buildAirportRanking } from "../api/airport-ranking";
+import { busyAirports } from "../components/airport-field";
 import AirportPage from "../components/airport-page";
 
 import {
@@ -7263,6 +7264,11 @@ const homePage: Handler = async (ctx) => {
       programme,
       fleetTypes: homeFleetTypes(ctx),
       inAir: content.inAirLine && site.features.fleetPage ? homeInAir(reader) : undefined,
+      // The planner's own list, so a city's airports come in one order on both forms.
+      routeSearchAirports:
+        content.homeRouteSearch && site.features.routePlannerPage
+          ? busyAirports(plannerPopularRoutes(ctx))
+          : undefined,
     })
   );
   // Page applies date overrides that never change counts, so the JSON-LD
