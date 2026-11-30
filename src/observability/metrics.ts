@@ -138,7 +138,7 @@
  *                    the log's own view                              (1)
  *   screen:          fleet_page.view, home_page.step: narrow | wide
  *                    (normalizeScreenWidth)                              (2)
- *   source:          source.* metrics only: SourceId in database/source-health.ts (17).
+ *   source:          source.* metrics only: SourceId in database/source-health.ts (18).
  *                    home_page.step: how the visit arrived, search |
  *                    assistant | social | link | extension | opensearch |
  *                    other | own | direct (normalizeHomeArrival; homeArrival
