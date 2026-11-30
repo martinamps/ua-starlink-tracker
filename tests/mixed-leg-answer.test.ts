@@ -298,7 +298,7 @@ describe("a dated page, no leg chosen, whose yes holds for one leg only", () => 
   test("the other leg's plane was read over a day ago: no flat no, the read and its age instead", async () => {
     const p = await page(`/check-flight/UA1750/${DATE}`);
     expect(p.heading).toMatch(
-      /^UA1750 on \w{3} \d{1,2} has Starlink on ORD → FLL \(N2YES, verified\); FLL → IAD was on N1NO when we last read it, yesterday$/
+      /^UA1750 on \w{3} \d{1,2} has Starlink on ORD → FLL \(N2YES, verified\); FLL → IAD was on N1NO when we last read it, 24 hours ago$/
     );
     // Nowhere else on the page does the old read stand as today's plane.
     for (const line of [p.heading, p.description, p.imageAlt, p.text]) {
