@@ -6578,7 +6578,7 @@ function hubAirlineExtras(ctx: RequestContext, slug: string): AirlinePageExtras 
         name: cfg.name,
         stage: trackedStage(cfg, airlineOverview(ctx.getReader, cfg).stat),
       })),
-    ...contentOnlyFacts().map((e) => ({ slug: e.slug, name: e.name, stage: factsStage(e.status) })),
+    ...contentOnlyFacts().map((e) => ({ slug: e.slug, name: e.name, stage: factsStage(e) })),
   ];
   const self = listed.find((a) => a.slug === slug);
   if (!self) return null;

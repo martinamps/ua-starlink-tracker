@@ -1,5 +1,11 @@
 import { Fragment } from "react";
-import { AirlineProgressList, RecentInstallsFeed, completeScope } from "../../components/atoms";
+import {
+  AirlineProgressList,
+  RecentInstallsFeed,
+  type Stage,
+  completeScope,
+  factsStage,
+} from "../../components/atoms";
 import { FlightSearchForm } from "../../components/flight-search-form";
 import {
   Chip,
@@ -25,7 +31,7 @@ import {
   typeSumFigure,
 } from "../published-count";
 import { AIRLINES, SITES, airlineHomeUrl, publicAirlines } from "../registry";
-import { AIRLINE_FACTS, type AirlineFactsEntry, type RolloutFactsStatus } from "../rollout-facts";
+import { AIRLINE_FACTS, type AirlineFactsEntry } from "../rollout-facts";
 import type { AirlineContent, HeroProps, HubHomeLinks } from "./index";
 
 // The hub answers cross-airline questions; United-specific intent belongs to
@@ -33,9 +39,16 @@ import type { AirlineContent, HeroProps, HubHomeLinks } from "./index";
 const UNITED_URL = airlineHomeUrl("UA");
 const UNITED_HOST = new URL(UNITED_URL).host;
 
-function namesWith(status: RolloutFactsStatus): string[] {
-  return AIRLINE_FACTS.filter((e: AirlineFactsEntry) => e.status === status).map((e) => {
-    const scope = status === "complete" ? completeScope(e.trackedCode) : undefined;
+/** Airlines at one stage, by the stage the /airlines list shows (factsStage),
+ * so this answer never files an airline under a stage its own row doesn't. */
+function namesAt(stage: Stage): string[] {
+  return AIRLINE_FACTS.filter((e: AirlineFactsEntry) => factsStage(e).stage === stage).map((e) => {
+    const scope =
+      stage === "Complete"
+        ? completeScope(e.trackedCode)
+        : stage === "Mostly done"
+          ? e.statusLabel.slice(stage.length).match(/^ \((.+)\)$/)?.[1]
+          : undefined;
     return scope ? `${e.shortName} (${scope})` : e.shortName;
   });
 }
@@ -73,9 +86,10 @@ function LinkChips({ links }: { links: Link[] }) {
 
 /** Crawlable inlinks to the hub's own URL families: most of its sitemap URLs
  * were discovered but never crawled while the homepage linked only /airlines.
- * Airlines that chose other Wi-Fi get their own row, never "with Starlink". */
-function HubLinkGrid({ links }: { links?: HubHomeLinks }) {
-  if (!links || (links.airlines.length === 0 && links.compares.length === 0)) return null;
+ * Airlines that chose other Wi-Fi get their own row, never "with Starlink".
+ * It sits under the rollout cards because it answers the page's question. */
+function HubAirlineGrid({ links }: { links?: HubHomeLinks }) {
+  if (!links || links.airlines.length === 0) return null;
   const without = links.airlines.filter((l) => NOT_STARLINK_PATHS.has(l.href));
   const withStarlink = links.airlines.filter((l) => !NOT_STARLINK_PATHS.has(l.href));
   return (
@@ -94,14 +108,16 @@ function HubLinkGrid({ links }: { links?: HubHomeLinks }) {
           <LinkChips links={without} />
         </>
       )}
-      {links.compares.length > 0 && (
-        <>
-          <Eyebrow as="h2" className="mt-4 mb-3">
-            Compare
-          </Eyebrow>
-          <LinkChips links={links.compares} />
-        </>
-      )}
+    </Panel>
+  );
+}
+
+function HubCompareGrid({ links }: { links?: HubHomeLinks }) {
+  if (!links || links.compares.length === 0) return null;
+  return (
+    <Panel as="nav" aria-label="Compare airlines">
+      <Eyebrow as="h2">Compare</Eyebrow>
+      <LinkChips links={links.compares} />
     </Panel>
   );
 }
@@ -214,9 +230,9 @@ const HubHero = ({ site, perAirlineStats = [], recentInstalls = [], hubLinks }: 
           </a>
         </p>
       </section>{" "}
-      <TrackerLinks /> <RouteComparePanel />
+      <HubAirlineGrid links={hubLinks} /> <TrackerLinks /> <RouteComparePanel />
       <RecentInstallsFeed items={recentInstalls} airlines={perAirlineStats} />
-      <HubLinkGrid links={hubLinks} />
+      <HubCompareGrid links={hubLinks} />
       <ClientScriptTag name="hub" />
     </div>
   );
@@ -245,8 +261,10 @@ export const content: AirlineContent = {
       a: () => (
         <p>
           {FLYING_COUNT} airlines fly Starlink or are installing it. Finished:{" "}
-          {list(namesWith("complete"))}. Installing: {list(namesWith("installing"))}. Announced, and
-          we hold no report of an aircraft flying with it: {list(namesWith("announced"))}. The{" "}
+          {list(namesAt("Complete"))}.{" "}
+          {namesAt("Mostly done").length > 0 && `Mostly done: ${list(namesAt("Mostly done"))}. `}
+          Installing: {list(namesAt("Installing"))}. Announced, and we hold no report of an aircraft
+          flying with it: {list(namesAt("Announced"))}. The{" "}
           <a href="/airlines" className={LINK}>
             full list
           </a>{" "}
