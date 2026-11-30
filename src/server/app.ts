@@ -4393,14 +4393,19 @@ type ShownVerdict = Exclude<
 >;
 
 /** The legs the card names, each with the plane it shows: a yes lists its
- * Starlink flights, a lookup's no its segments. */
-function shownLegs(body: DatedAnswer["body"]): ShownLeg[] {
+ * Starlink flights, then, for a yes on some legs only, the day's other legs
+ * as the card names them; a lookup's no lists its segments. */
+function shownLegs(body: DatedAnswer["body"], dayLegs: DayLeg[]): ShownLeg[] {
   if (body.hasStarlink === true) {
-    return (body.flights ?? []).map((f) => ({
-      dep: f.departure_airport,
-      tail: f.tail_number,
-      starlink: true,
-    }));
+    const flights = body.flights ?? [];
+    return [
+      ...flights.map((f) => ({ dep: f.departure_airport, tail: f.tail_number, starlink: true })),
+      ...unansweredLegs(flights, dayLegs).map((l) => ({
+        dep: l.origin,
+        tail: l.tail,
+        starlink: l.starlink,
+      })),
+    ];
   }
   return (body.fallback?.segments ?? []).map((s) => ({
     dep: s.origin,
@@ -4453,7 +4458,7 @@ async function datedShown(
     );
     const body = checkFlightBody(cfg, reader, verdict, date, {}) as DatedAnswer["body"];
     const dayLegs = datedDayLegs(cfg, reader, flightNumber, date, body, legParse);
-    const legSwaps = otherLegSwaps(reader, verdict, history, shownLegs(body));
+    const legSwaps = otherLegSwaps(reader, verdict, history, shownLegs(body, dayLegs));
     const assigned = assignedNoLeg(verdict, body);
     const dated: DatedAnswer = {
       flightNumber,
