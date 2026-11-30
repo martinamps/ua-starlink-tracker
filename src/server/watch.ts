@@ -31,6 +31,7 @@ import {
 } from "../database/assignment-log";
 import { unixNow } from "../database/sql/windows";
 import { COUNTERS, metrics, normalizeAirlineTag } from "../observability/metrics";
+import { toIata } from "../utils/airport-code";
 import { flightDateWindow, isRealIsoDate } from "../utils/airport-tz";
 import {
   type WatchVerdict,
@@ -144,7 +145,8 @@ const NONE: WatchVerdict = { state: "none", message: null };
  * the updater doesn't track. Tracked tails are skipped because this only runs
  * when upcoming_flights holds no equipped row for the flight, and a tracked
  * tail missing there has moved off it. null (no usable rows) falls through to
- * the prediction, exactly like a date outside FR24's window.
+ * the prediction, exactly like a date outside FR24's window. Legs key on the
+ * IATA spelling, since one leg's rows can carry KSFO and SFO.
  */
 export function loggedTailLookup(
   history: readonly AssignmentLogRow[]
@@ -154,8 +156,9 @@ export function loggedTailLookup(
     for (const r of history) {
       if (r.departure_time === null || r.arrival_time === null) continue;
       if (reader.assignedTails.getStarlinkPlaneByTail(r.tail_number)) continue;
-      const cur = byLeg.get(r.departure_airport);
-      if (!cur || r.last_seen > cur.last_seen) byLeg.set(r.departure_airport, r);
+      const dep = toIata(r.departure_airport);
+      const cur = byLeg.get(dep);
+      if (!cur || r.last_seen > cur.last_seen) byLeg.set(dep, r);
     }
     if (byLeg.size === 0) return null;
     return [...byLeg.values()]
