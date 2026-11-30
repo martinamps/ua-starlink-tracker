@@ -90,6 +90,11 @@ interface RolloutFactBase {
     by: string;
     types: ReadonlyArray<{ name: string; count: number }>;
   };
+  /** In a group entry, the IATA codes of the brands this fact speaks for.
+   * Absent = the whole group. A flight answer under one code picks only from
+   * facts that speak for it, so a Cebu Pacific flight never quotes Frontier's
+   * earnings call just because it is the group's newest word. */
+  brands?: readonly string[];
   /** Verbatim excerpt of `fact` a type page renders instead of the whole
    * claim, for facts whose other clauses are about a different fleet. */
   pageText?: string;
@@ -1519,6 +1524,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "Cebu Pacific will be Southeast Asia's first low-cost carrier with Starlink, part of an Indigo Partners portfolio deal (Frontier, Wizz Air, Volaris, JetSMART, Cebu Pacific) covering more than 1,000 aircraft.",
         asOf: "2026-07-14",
+        brands: ["5J"],
         source: {
           label: "PR Newswire",
           url: "https://www.prnewswire.com/apac/news-releases/cebu-pacific-to-become-southeast-asias-first-low-cost-airline-to-introduce-starlink-the-fastest-wi-fi-in-the-sky-302824918.html",
@@ -1529,6 +1535,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // claims — Frontier says "first US airline", with its own qualifier.
         fact: "Frontier plans to launch its first Starlink-equipped aircraft in early 2027 and says it will be the first US airline to offer passengers Starlink access through a new system managed directly by Starlink.",
         asOf: "2026-07-14",
+        brands: ["F9"],
         source: {
           label: "Frontier Airlines newsroom",
           url: "https://news.flyfrontier.com/frontier-airlines-to-offer-starlink-the-fastest-wifi-in-the-sky/",
@@ -1543,6 +1550,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // will roll that out aircraft by aircraft throughout 2027."
         fact: "On Frontier's October 28, 2026 earnings call, its chief executive said Starlink Wi-Fi installation begins in the first quarter, and its chief commercial officer said Frontier will roll Starlink out aircraft by aircraft throughout 2027.",
         asOf: "2026-10-28",
+        brands: ["F9"],
         source: {
           label: "Motley Fool (Frontier Q3 2026 earnings call transcript)",
           url: "https://www.fool.com/earnings/call-transcripts/2026/10/28/frontier-ulcc-q3-2026-earnings-call-transcript/",
