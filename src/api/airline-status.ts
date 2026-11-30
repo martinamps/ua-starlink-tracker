@@ -85,6 +85,9 @@ const withoutEnding = (key: string) => {
  */
 function aliasBrand(entry: AirlineFactsEntry, alias: string): AirlineMatch["brand"] {
   const key = flatKey(alias);
+  // The entry's own short name is the entry, as its IATA code is: "British
+  // Airways" and "BA" both name the entry whose headline British Airways leads.
+  if (key === flatKey(entry.shortName)) return undefined;
   for (const [code, brand] of Object.entries(entry.brandCodes ?? {})) {
     const held = flatKey(brand.name);
     if (held === key || withoutEnding(held) === key) return { ...brand, code };
@@ -95,6 +98,30 @@ function aliasBrand(entry: AirlineFactsEntry, alias: string): AirlineMatch["bran
   )?.[0];
   return spelled ? { name: spelled } : undefined;
 }
+
+function listWords(words: string[], joiner: "and" | "or"): string {
+  return words.length <= 1
+    ? words.join("")
+    : `${words.slice(0, -1).join(", ")} ${joiner} ${words.at(-1)}`;
+}
+
+/** ICAO codes exist only in the registry, so only its airlines have one. */
+function icaoEntries(): Array<{ icao: string; entry: AirlineFactsEntry }> {
+  return Object.values(AIRLINES).flatMap((cfg) => {
+    const entry = AIRLINE_FACTS.find((e) => e.trackedCode === cfg.code || e.iata === cfg.iata);
+    return entry ? [{ icao: cfg.icao, entry }] : [];
+  });
+}
+
+/**
+ * The ICAO codes an ask resolves by, spelled out wherever the tool says which
+ * it understands. Naming the codes keeps that set (the registry's airlines)
+ * apart from the smaller one whose stage follows our own counts.
+ */
+export const ICAO_CODES_HELD = listWords(
+  icaoEntries().map((e) => e.icao),
+  "or"
+);
 
 let lookup: Map<string, AirlineMatch> | null = null;
 
@@ -121,11 +148,7 @@ function lookupIndex(): Map<string, AirlineMatch> {
       put(flatKey(code), { entry, brand: { ...brand, code } });
     }
   }
-  // ICAO codes exist only in the registry, so only its airlines have one.
-  for (const cfg of Object.values(AIRLINES)) {
-    const entry = AIRLINE_FACTS.find((e) => e.trackedCode === cfg.code || e.iata === cfg.iata);
-    if (entry) put(flatKey(cfg.icao), { entry });
-  }
+  for (const { icao, entry } of icaoEntries()) put(flatKey(icao), { entry });
 
   const named = new Map<string, AirlineMatch[]>();
   const name = (raw: string | undefined, match: AirlineMatch) => {
@@ -166,6 +189,16 @@ export function resolveAirline(raw: string): AirlineMatch | null {
 function hubCfg(entry: AirlineFactsEntry): AirlineConfig | null {
   if (!entry.trackedCode) return null;
   return hubContentAirlines().find((a) => a.code === entry.trackedCode) ?? null;
+}
+
+/**
+ * Where the hub tracks the aircraft, the stage is the /airlines row's: from
+ * our own counts or the registry, not from a statement. The list's closing
+ * sentence names exactly these airlines.
+ */
+export function hubTracksAircraft(entry: AirlineFactsEntry, stat: TrackedStat): boolean {
+  const cfg = hubCfg(entry);
+  return cfg !== null && stat(cfg.code) !== undefined;
 }
 
 /** The stage the /airlines list shows for this airline: from our own counts
@@ -334,8 +367,7 @@ export function airlineStatusText(match: AirlineMatch, opts: AirlineAnswerOption
   return out.join("\n\n");
 }
 
-const listNames = (names: string[]) =>
-  names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+const listNames = (names: string[]) => listWords(names, "and");
 
 function newestWords(entry: AirlineFactsEntry): string {
   const stamp = factsStamp(entry);
@@ -368,15 +400,12 @@ export function airlineListText(stat: TrackedStat): string {
     sections.push([`${stage} (${members.length}):`, ...members.map(row)].join("\n"));
   }
 
-  // Where the hub tracks the aircraft, the stage is the /airlines row's: from
-  // our own counts or the registry, not from a statement.
-  const counted = staged.filter(({ entry }) => {
-    const cfg = hubCfg(entry);
-    return cfg !== null && stat(cfg.code) !== undefined;
-  });
+  // "Track", not "count": Qatar's stage is the /airlines row's too, but its
+  // aircraft are tracked by type, and get_fleet_stats holds no count of them.
+  const tracked = staged.filter(({ entry }) => hubTracksAircraft(entry, stat));
   const ownStages =
-    counted.length > 0
-      ? ` A stage comes from those statements too, except for ${listNames(counted.map((s) => s.entry.shortName))}: we track their aircraft ourselves, and their stage follows our own counts and programme notes, as on ${HUB}/airlines.`
+    tracked.length > 0
+      ? ` A stage comes from those statements too, except for ${listNames(tracked.map((s) => s.entry.shortName))}: we track their aircraft ourselves, and their stage follows our own counts and programme notes, as on ${HUB}/airlines.`
       : " A stage comes from those statements too.";
 
   return [
@@ -390,7 +419,7 @@ export function airlineListText(stat: TrackedStat): string {
 
 /** For an ask that names no airline held. Never a "no", and never the ask's
  * own text. */
-export const NOT_HELD_TEXT = `We hold no dated statement from an airline matching that name or code. That is not a "no": nothing held says either way. Call this tool with no airline for the ${AIRLINE_FACTS.length} airlines we do hold, then ask by the IATA code shown there: an ICAO code is understood only for the airlines whose aircraft we track. The list is also at ${HUB}/airlines.`;
+export const NOT_HELD_TEXT = `We hold no dated statement from an airline matching that name or code. That is not a "no": nothing held says either way. Call this tool with no airline for the ${AIRLINE_FACTS.length} airlines we do hold, then ask by the IATA code shown there: an ICAO code is understood only if it is ${ICAO_CODES_HELD}. The list is also at ${HUB}/airlines.`;
 
 /** Does get_fleet_stats on the hub's server count this airline? */
 export const hubCountsFleet = (cfg: AirlineConfig) =>

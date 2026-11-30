@@ -364,8 +364,9 @@ export const content: AirlineContent = {
       a: () => (
         <p>
           It varies. United's is free for MileagePlus members and Alaska's for Atmos Rewards
-          members. Qatar's is free for the whole journey with a Privilege Club login, and Emirates
-          asks for no login and no payment.{" "}
+          members. Qatar's is free for the whole journey with a Privilege Club login, though
+          gate-to-gate access can be unavailable at some airports. Emirates asks for no login and no
+          payment.{" "}
           <a href="/is-starlink-free" className={LINK}>
             Each airline's terms
           </a>{" "}
