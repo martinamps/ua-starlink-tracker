@@ -113,6 +113,29 @@ const share = (n: number, total: number, what: string, lead = false) => (
   </>
 );
 
+const whichPlanes = (s: ContentStats) => (
+  <p>
+    {share(regional(s).starlink, regional(s).total, "regional E175s", true)}
+    {s.partners?.length ? ", " : " and "}
+    {share(mainline(s).starlink, mainline(s).total, "mainline jets")}
+    {(s.partners ?? []).map((p) => (
+      <span key={p.label}>
+        {" "}
+        and {share(p.starlink, p.total, `${p.label.replace(" & ", " and ")} jets`)}, which also fly
+        Alaska flight numbers
+      </span>
+    ))}
+    {statsParts(AIRLINES.AS, s)
+      ? `. The Alaska figures count the tails we can name; the Hawaiian jets are ${BY_TYPE_METHOD}.`
+      : ", counting the tails we can name."}{" "}
+    Mainline installs started with the 737 MAX 8. {chartMainline(s)}The{" "}
+    <a href="/fleet" className={LINK}>
+      fleet page
+    </a>{" "}
+    shows Alaska's own count for each type.
+  </p>
+);
+
 export const content: AirlineContent = {
   headerStats: [],
 
@@ -165,6 +188,8 @@ export const content: AirlineContent = {
 
   Hero: ASHero,
 
+  planesAnswer: whichPlanes,
+
   answers: [
     {
       q: "Does Alaska Airlines have Starlink?",
@@ -193,28 +218,7 @@ export const content: AirlineContent = {
     },
     {
       q: "Which Alaska planes have Starlink?",
-      a: (s) => (
-        <p>
-          {share(regional(s).starlink, regional(s).total, "regional E175s", true)}
-          {s.partners?.length ? ", " : " and "}
-          {share(mainline(s).starlink, mainline(s).total, "mainline jets")}
-          {(s.partners ?? []).map((p) => (
-            <span key={p.label}>
-              {" "}
-              and {share(p.starlink, p.total, `${p.label.replace(" & ", " and ")} jets`)}, which
-              also fly Alaska flight numbers
-            </span>
-          ))}
-          {statsParts(AIRLINES.AS, s)
-            ? `. The Alaska figures count the tails we can name; the Hawaiian jets are ${BY_TYPE_METHOD}.`
-            : ", counting the tails we can name."}{" "}
-          Mainline installs started with the 737 MAX 8. {chartMainline(s)}The{" "}
-          <a href="/fleet" className={LINK}>
-            fleet page
-          </a>{" "}
-          shows Alaska's own count for each type.
-        </p>
-      ),
+      a: whichPlanes,
     },
     {
       q: "Is Alaska's Starlink Wi-Fi free?",

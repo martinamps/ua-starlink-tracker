@@ -2305,8 +2305,14 @@ const SITE_PAGES: SitePage[] = [
     feature: "intentPages",
     changefreq: "monthly",
     priority: "0.6",
-    llmsLine: (h) =>
-      `- [How to check a flight](https://${h}/how-to-check) — step-by-step guide to a verified answer`,
+    // "Verified" only where our check reads the Wi-Fi itself; elsewhere most
+    // answers about a known aircraft are listed, not verified.
+    llmsLine: (h) => {
+      const site = resolveSite(h);
+      return site && !verifierReadsWifi(siteAirline(site))
+        ? `- [How to check a flight](https://${h}/how-to-check) — step-by-step guide to checking a flight, and what each answer means`
+        : `- [How to check a flight](https://${h}/how-to-check) — step-by-step guide to a verified answer`;
+    },
   },
   {
     path: "/is-starlink-free",
@@ -6346,7 +6352,7 @@ const howToCheckPage: Handler = (ctx) => {
   const cfg = siteAirline(ctx.site);
   return renderSubPage(ctx, HowToCheckPage, "/how-to-check", {
     siteTitle: `How to Check If Your ${cfg.shortName} Flight Has Starlink Wi-Fi`,
-    siteDescription: `Enter your ${cfg.shortName} flight number and date to see if it has Starlink: verified once the aircraft is assigned, a probability before that. Also by tail number or route.`,
+    siteDescription: `Enter your ${cfg.shortName} flight number and date to see if it has Starlink: ${verifierReadsWifi(cfg) ? "verified once the aircraft is assigned" : "an answer about the aircraft once it is known"}, a probability before that. Also by tail number or route.`,
     keywords: `how to check ${cfg.shortName.toLowerCase()} starlink, how to know if my flight has starlink, does my ${cfg.shortName.toLowerCase()} flight have starlink, check flight wifi`,
     ogTitle: `How to Check If Your ${cfg.shortName} Flight Has Starlink`,
     ogDescription: `How to tell whether ${article(cfg.name)} ${cfg.name} flight has Starlink Wi-Fi: by flight number, tail number or route.`,
@@ -6407,7 +6413,7 @@ const isStarlinkFreePage: Handler = (ctx) => {
     {
       siteTitle: `Is ${cfg.shortName} Starlink Wi-Fi Free? Yes, with ${access.program}`,
       siteDescription: `${access.answer.replace(/^Yes\. /, "")} Only some ${cfg.shortName} planes have it, so check your flight.`,
-      keywords: `is ${cfg.shortName.toLowerCase()} starlink free, is ${cfg.shortName.toLowerCase()} wifi free, ${cfg.shortName.toLowerCase()} starlink cost, free wifi ${cfg.name.toLowerCase()}`,
+      keywords: `is ${cfg.shortName.toLowerCase()} starlink free, is ${cfg.shortName.toLowerCase()} wifi free, ${cfg.shortName.toLowerCase()} starlink cost, free wifi ${cfg.name.toLowerCase()}${access.partner ? `, ${access.partner.keywords}` : ""}`,
       ogTitle: `Is ${cfg.shortName} Starlink Wi-Fi Free?`,
       ogDescription: `Free for ${access.program} members on every ${cfg.shortName} plane with Starlink. How to connect and how to check your flight.`,
       ogType: "article",
@@ -6418,9 +6424,27 @@ const isStarlinkFreePage: Handler = (ctx) => {
       ...(ctx.site.features.flownAnswer
         ? { flownSince: ctx.reader.getOldestAssignmentDate() }
         : {}),
+      ...freePagePlanes(ctx),
     }
   );
 };
+
+/** Where the access copy is the airline's own words throughout, the planes
+ * sentence is the homepage's own answer from the homepage's own counts, so
+ * the two pages can't give two counts. */
+function freePagePlanes(ctx: RequestContext): { planes?: React.ReactNode } {
+  const answer = getContent(ctx.tenant).planesAnswer;
+  if (!answer || !freeAccess(siteAirline(ctx.site).code)?.sources) return {};
+  const { reader } = ctx;
+  const stats = buildContentStats({
+    starlinkCount: reader.getStarlinkPlanes().length,
+    totalCount: reader.getTotalCount(),
+    fleetStats: reader.getFleetStats(),
+    lastUpdated: reader.getLastUpdated(),
+    programme: reader.getProgrammeHeadline(),
+  });
+  return { planes: answer(stats) };
+}
 
 /** The second distribution the /methodology Dataset declares. Outside /api/
  * so the robots Disallow never shadows it. */
