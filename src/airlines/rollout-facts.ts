@@ -431,7 +431,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "complete",
     statusLabel: "Complete (Airbus fleet)",
     summary:
-      "Every A330 and A321neo has Starlink: Alaska's October 26, 2026 tracker lists both types as complete. Hawaiian was the first major U.S. carrier to debut Starlink, and its September 2024 release called it the first major airline to offer Starlink at no cost. It does not plan to offer connectivity on its 717 interisland jets.",
+      "Every A330 and A321neo has Starlink (Alaska's tracker, October 26, 2026). Hawaiian does not plan to offer connectivity on its 717 interisland jets. It was the first major U.S. carrier to debut Starlink, and its September 2024 release called it the first major airline to offer Starlink at no cost.",
     facts: [
       {
         fact: "Hawaiian completed Starlink installation across its 24 A330s, having become the first major U.S. carrier to debut Starlink in February 2024 on its A321neos. Per the same release, it was also the first major airline to offer travelers Starlink at no cost.",
@@ -2263,6 +2263,140 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Malaysia Airlines Wi-Fi page",
           url: "https://www.malaysiaairlines.com/us/en/experience/in-flight-offerings/wi-fi.html",
+          by: "airline",
+        },
+      },
+    ],
+  },
+  {
+    slug: "finnair",
+    name: "Finnair",
+    shortName: "Finnair",
+    iata: "AY",
+    status: "not_starlink",
+    negative: "unannounced",
+    statusLabel: "No Starlink deal announced",
+    insteadOf:
+      "Wi-Fi packages on long-haul and short-haul flights, complimentary for Finnair Plus Silver, Gold and Platinum members",
+    summary:
+      "Finnair Wi-Fi is complimentary for Finnair Plus Silver, Gold and Platinum members on every long-haul flight; others buy a package. Every Finnair Plus member can message free on A321, A320 and A319 flights.",
+    facts: [
+      {
+        // The page names no supplier, so neither does this.
+        fact: "Finnair offers internet packages for its long-haul and short-haul flights. Finnair Plus Silver, Gold, Platinum and Platinum Lumo members get a complimentary full-flight Browse package on all long-haul flights and on short-haul flights with A350 and A330 aircraft. On short-haul flights with A321, A320 and A319 aircraft, Finnair Plus Basic members get a complimentary full-flight Message package and the higher tiers a full-flight Stream package. Finnair Business Classic and Business Flex tickets carry the same package benefits.",
+        accessed: "2026-11-30",
+        source: {
+          label: "Finnair Wi-Fi page",
+          url: "https://www.finnair.com/en/in-flight-entertainment-and-wi-fi/wi-fi",
+          by: "airline",
+        },
+      },
+    ],
+  },
+  {
+    slug: "tap-air-portugal",
+    name: "TAP Air Portugal",
+    shortName: "TAP Air Portugal",
+    iata: "TP",
+    status: "not_starlink",
+    negative: "unannounced",
+    statusLabel: "No Starlink deal announced",
+    aliases: ["tap"],
+    insteadOf: "Wi-Fi on its A330neo and A321LR neo aircraft, with free messaging",
+    summary:
+      "TAP Air Portugal offers Wi-Fi with free messaging on its A330neo and A321LR neo aircraft. Browsing packages run for 1 hour, 3 hours or the full flight.",
+    facts: [
+      {
+        // The page names no supplier, prices no package, and doesn't say
+        // which packages are paid beyond calling messaging free.
+        fact: "TAP says that on its A330neo and A321LR neo aircraft passengers can stay connected. Its Wi-Fi offers Free Messaging on apps like iMessage, Facebook Messenger and WhatsApp, and Light (1 hour), Premium (3 hours) and Full Flight packages to browse the internet and social media.",
+        accessed: "2026-11-30",
+        source: {
+          label: "TAP Air Portugal Wi-Fi page",
+          url: "https://www.flytap.com/en-us/on-board/wi-fi",
+          by: "airline",
+        },
+      },
+    ],
+  },
+  {
+    slug: "lot-polish-airlines",
+    name: "LOT Polish Airlines",
+    shortName: "LOT Polish Airlines",
+    iata: "LO",
+    status: "not_starlink",
+    negative: "chose",
+    statusLabel: "Chose Viasat Amara",
+    aliases: ["lot"],
+    insteadOf:
+      "Viasat Amara, launched on its first 787-9 Dreamliner in March 2026 and coming to more of its 787s",
+    summary:
+      "LOT Polish Airlines chose Viasat Amara for its Wi-Fi, first on a 787-9 Dreamliner in March 2026, to be introduced gradually on more of its 787s. Business Class passengers get it free.",
+    facts: [
+      {
+        fact: "LOT Polish Airlines launched Wi-Fi on its first Boeing 787-9 Dreamliner (SP-LSA), supplied by Viasat's next-generation solution, Viasat Amara, and said it would be offered on two more aircraft by the end of April and introduced gradually on additional aircraft from its 787 fleet. LOT said it chose a partner with well-established experience in aviation.",
+        asOf: "2026-03-06",
+        source: {
+          label: "LOT Polish Airlines press office",
+          url: "https://pressoffice.lot.com/449219-lot-polish-airlines-commences-the-process-of-equipping-its-aircraft-with-in-flight-wi-fi",
+          by: "airline",
+        },
+      },
+      {
+        fact: "LOT offers two paid Wi-Fi packages, Chat ($7) for instant messaging and Streaming ($29) for browsing, video and working online. Complimentary access goes to LOT Business Class passengers and to members of the Miles & More programme from select airlines who hold specific statuses, regardless of travel class.",
+        asOf: "2026-03-06",
+        source: {
+          label: "LOT Polish Airlines press office",
+          url: "https://pressoffice.lot.com/449219-lot-polish-airlines-commences-the-process-of-equipping-its-aircraft-with-in-flight-wi-fi",
+          by: "airline",
+        },
+      },
+    ],
+  },
+  {
+    slug: "ethiopian-airlines",
+    name: "Ethiopian Airlines",
+    shortName: "Ethiopian Airlines",
+    iata: "ET",
+    status: "not_starlink",
+    negative: "unannounced",
+    statusLabel: "No Starlink deal announced",
+    aliases: ["ethiopian"],
+    insteadOf:
+      "ShebaSkyConnect Wi-Fi from Thales, SITA and Collins Aerospace on all its A350s, with most 777s and 787s being equipped",
+    summary:
+      "Ethiopian Airlines' ShebaSkyConnect Wi-Fi is on all its A350s, and most of its 777s and 787s are being equipped. It is free for Business Class travelers; others can buy passes from 5 USD for an hour.",
+    facts: [
+      {
+        fact: "Ethiopian Airlines says all its A350s have ShebaSkyConnect Wi-Fi and most of its 777s and 787s are being equipped, so a flight on an A350, a 777 or most 787s has a high chance of it. The service is provided by its partners Thales Avionics, SITA FOR AIRCRAFT and Collins Aerospace over a satellite link. Wi-Fi is free for Business Class travelers, Platinum ShebaMiles members get a complimentary 1-hour package, and passes cost 5 USD for 1 hour, 10 USD for 2 hours and 25 USD for the full flight.",
+        accessed: "2026-11-30",
+        source: {
+          label: "Ethiopian Airlines Wi-Fi page",
+          url: "https://www.ethiopianairlines.com/us/services/add-on-services/on-board-wifi",
+          by: "airline",
+        },
+      },
+    ],
+  },
+  {
+    slug: "vietnam-airlines",
+    name: "Vietnam Airlines",
+    shortName: "Vietnam Airlines",
+    iata: "VN",
+    status: "not_starlink",
+    negative: "unannounced",
+    statusLabel: "No Starlink deal announced",
+    insteadOf: "LotusConnect Wi-Fi on select A350s, with 15 minutes of free messaging",
+    summary:
+      "Vietnam Airlines offers LotusConnect Wi-Fi on select Airbus A350s, with 15 minutes of free messaging for every passenger. Paid plans add full-flight messaging and internet.",
+    facts: [
+      {
+        // The page names no supplier.
+        fact: "Vietnam Airlines says passengers can use its in-flight internet on select Airbus A350 aircraft, on a network called LotusConnect. Every passenger gets 15 minutes of free messaging on domestic and international flights, with paid plans for messaging for the entire flight and for internet access by the hour or for the full flight.",
+        accessed: "2026-11-30",
+        source: {
+          label: "Vietnam Airlines Wi-Fi page",
+          url: "https://www.vietnamairlines.com/us/en/experience/wifi-onboard",
           by: "airline",
         },
       },

@@ -250,6 +250,23 @@ describe("untrackedAirlineInfo", () => {
     }
   });
 
+  test("the second batch answers a flight with each airline's own words", () => {
+    const leads: Record<string, RegExp> = {
+      AY: /^We have found no Starlink deal announced by Finnair/,
+      TP: /^We have found no Starlink deal announced by TAP Air Portugal/,
+      LO: /^LOT Polish Airlines has no Starlink programme: it chose another system/,
+      ET: /^We have found no Starlink deal announced by Ethiopian Airlines/,
+      VN: /^We have found no Starlink deal announced by Vietnam Airlines/,
+    };
+    for (const [iata, lead] of Object.entries(leads)) {
+      const info = untrackedAirlineInfo(`${iata}100`);
+      if (!info) throw new Error(`no info for ${iata}`);
+      expect(info.lead).toMatch(lead);
+      const entry = AIRLINE_FACTS.find((e) => e.iata === iata);
+      expect(entry?.facts.map((f) => f.source.url)).toContain(info.source.url);
+    }
+  });
+
   test("a silence answer never denies an announcement its own fact quotes", () => {
     // An airline can name Starlink (say, as one bidder in a tender) without
     // announcing a deal. The lead and caveat speak of a deal, so the answer
