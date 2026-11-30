@@ -10,8 +10,9 @@
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { SITES } from "../src/airlines/registry";
-import { setAssignmentFetcher } from "../src/api/flight-verdict";
+import { AIRLINES, SITES } from "../src/airlines/registry";
+import { flightDayLegs } from "../src/api/check-flight-core";
+import { STORED_SIGHTING_MAX_AGE_SEC, setAssignmentFetcher } from "../src/api/flight-verdict";
 import {
   type AnswerContext,
   type DayLeg,
@@ -20,6 +21,7 @@ import {
   unansweredLegs,
 } from "../src/client/flight-answer";
 import { logFlightAssignments } from "../src/database/assignment-log";
+import { createReaderFactory } from "../src/database/reader";
 import { createApp } from "../src/server/app";
 import {
   addFleet,
@@ -35,6 +37,7 @@ import {
 const UA = SITES.united.canonicalHost;
 const HOUR = 3600;
 const DAY = 86400;
+const STALE_AFTER = STORED_SIGHTING_MAX_AGE_SEC;
 const now = Math.floor(Date.now() / 1000);
 const isoDay = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
 // Tomorrow by UTC; 15:00Z to 23:00Z fall on that same date at every US airport.
@@ -57,7 +60,14 @@ function addRoute(fn: string, origin: string, destination: string, seen: number,
 }
 
 /** A leg an earlier lookup found on a plane we hold no schedule for. */
-function addLogged(tail: string, fn: string, origin: string, destination: string, hour: number) {
+function addLogged(
+  tail: string,
+  fn: string,
+  origin: string,
+  destination: string,
+  hour: number,
+  seenAt = now - HOUR
+) {
   logFlightAssignments(
     db,
     "UA",
@@ -71,7 +81,7 @@ function addLogged(tail: string, fn: string, origin: string, destination: string
         arrival_time: at(hour) + 3 * HOUR,
       },
     ],
-    now - HOUR
+    seenAt
   );
 }
 
@@ -126,6 +136,17 @@ beforeAll(() => {
   addLogged("N1NO", "UA1700", "FLL", "IAD", 19);
   addRoute("UA1700", "ORD", "FLL", 40, now - HOUR);
   addRoute("UA1700", "FLL", "IAD", 38, now - HOUR);
+
+  // UA1750 and UA1760: UA1700's day, with the lookup that found the second
+  // leg's plane made just over a day ago, and just under.
+  addFlight(db, "N2YES", "UA1750", "ORD", at(15), { arrivalAirport: "FLL" });
+  addLogged("N1NO", "UA1750", "FLL", "IAD", 19, now - STALE_AFTER - 60);
+  addFlight(db, "N2YES", "UA1760", "ORD", at(15), { arrivalAirport: "FLL" });
+  addLogged("N1NO", "UA1760", "FLL", "IAD", 19, now - STALE_AFTER + HOUR);
+  for (const fn of ["UA1750", "UA1760"]) {
+    addRoute(fn, "ORD", "FLL", 40, now - HOUR);
+    addRoute(fn, "FLL", "IAD", 38, now - HOUR);
+  }
 
   // UA1710: the second leg is logged on a plane we have never checked.
   addFlight(db, "N3YES", "UA1710", "ORD", at(15), { arrivalAirport: "FLL" });
@@ -272,6 +293,32 @@ describe("a dated page, no leg chosen, whose yes holds for one leg only", () => 
     expect(p.description).toStartWith(`${p.heading}. `);
     expect(p.text).toContain("No Starlink");
     expect(p.flights).toEqual(["ORD-FLL", "FLL-IAD"]);
+  });
+
+  test("the other leg's plane was read over a day ago: no flat no, the read and its age instead", async () => {
+    const p = await page(`/check-flight/UA1750/${DATE}`);
+    expect(p.heading).toMatch(
+      /^UA1750 on \w{3} \d{1,2} has Starlink on ORD → FLL \(N2YES, verified\); FLL → IAD was on N1NO when we last read it, yesterday$/
+    );
+    // Nowhere else on the page does the old read stand as today's plane.
+    for (const line of [p.heading, p.description, p.imageAlt, p.text]) {
+      expect(line).not.toContain("not on FLL → IAD");
+      expect(line).not.toContain("No Starlink");
+      expect(line).not.toContain("which we haven't checked");
+    }
+    expect(p.text).toContain("Not confirmed now");
+    expect(p.tone).toBe("partial");
+    expect(p.flights).toEqual(["ORD-FLL", "FLL-IAD"]);
+    const legs = flightDayLegs(AIRLINES.UA, createReaderFactory(db)("UA"), "UA1750", DATE, now);
+    const iad = legs.find((l) => l.origin === "FLL");
+    expect(iad).toMatchObject({ tail: null, starlink: null, dated: true });
+    expect(iad?.lastRead).toMatchObject({ tail: "N1NO", starlink: false });
+  });
+
+  test("the same read just under a day old still gives the plain no", async () => {
+    const p = await page(`/check-flight/UA1760/${DATE}`);
+    expect(p.heading).toMatch(/, not on FLL → IAD \(N1NO\)$/);
+    expect(p.text).toContain("No Starlink");
   });
 
   test("the other leg is on a plane we never checked: it is named, and not called a no", async () => {
