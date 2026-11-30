@@ -3,9 +3,17 @@
  * REST answers and its MCP check_flight). The landed leg leaves the schedule
  * at its plane's next read, and its own log row is never newer than that
  * read, so the sightings' freshness test can't pass for it. It answers from
- * the flown record instead, by the dated page's rule (flownDepartureRecords):
- * the aircraft last seen on the departure, still assigned when it left, with
- * the Starlink flag stored beside it on the flight's day.
+ * the flown record instead, and only where the dated page would say the
+ * flight "had" Starlink (flownDepartureRecords' `near`): the date is over at
+ * the departure airport, and the aircraft last seen on the departure was seen
+ * within two hours of it, with the Starlink flag stored beside it on the
+ * flight's day. One test is stricter than the page: the plane's schedule
+ * still held the flight when its departure time passed (the departure
+ * archive), so a plane our own read saw leave the flight is never named.
+ *
+ * On the day itself the answer stays as it was. Every time we store is the
+ * scheduled one, so nothing tells a flight that left from one still at the
+ * gate whose plane was then swapped.
  *
  * Every case that the rule must not turn into a yes is here too, each seeded
  * through the real writers on a fresh database; no outside request.
@@ -13,7 +21,7 @@
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { setAssignmentFetcher } from "../src/api/flight-verdict";
+import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict";
 import { logFlightAssignments, withdrawUnreturnedSightings } from "../src/database/assignment-log";
 import { updateFlights, updateLastFlightCheck } from "../src/database/database";
 import { createApp } from "../src/server/app";
@@ -21,9 +29,10 @@ import { addPlane, bodyOf, makeFreshDb, mcpTool, utc } from "./helpers";
 
 const HUB = "airlinestarlinktracker.com";
 const HOUR = 3600;
-// The UTC date 30 hours back: its 18:00Z left between 6 and 30 hours ago, and
-// is the same local date at every US airport used here.
-const FLOWN = new Date(Date.now() - 30 * HOUR * 1000).toISOString().slice(0, 10);
+// The UTC date 32 hours back: its 18:00Z is the same local date at every US
+// airport used here, and that date is over at each of them (Denver, the
+// furthest west, is seven hours behind UTC).
+const FLOWN = new Date(Date.now() - 32 * HOUR * 1000).toISOString().slice(0, 10);
 const AHEAD = new Date(Date.now() + 3 * 86400_000).toISOString().slice(0, 10);
 const depOn = (date: string) => utc(`${date}T18:00:00Z`);
 const DEP = depOn(FLOWN);
@@ -110,6 +119,12 @@ const CASES: Case[] = [
         [leg("UA5295", "BHM", "DEN"), leg("UA5295", "DEN", "JAC", DEP + 3 * HOUR)],
         DEP - 2 * HOUR
       );
+      // In the air on the first leg: the read that sees the second close to it.
+      tailRead(
+        tail,
+        [leg("UA5295", "BHM", "DEN"), leg("UA5295", "DEN", "JAC", DEP + 3 * HOUR)],
+        DEP + 1.5 * HOUR
+      );
       readPastLanding(tail, DEP + 7 * HOUR);
       return tail;
     },
@@ -193,18 +208,182 @@ const CASES: Case[] = [
       return null;
     },
   },
+  {
+    // The review's W01: our own read saw the plane leave the flight.
+    name: "a plane held three hours out and gone at the next read, two hours out",
+    flight: "UA2462",
+    date: FLOWN,
+    seed: () => {
+      const tail = listed();
+      tailRead(tail, [leg("UA2462", "ORD", "EWR")], DEP - 3 * HOUR);
+      tailRead(tail, [leg("UA9102", "ORD", "DSM")], DEP - 2 * HOUR);
+      readPastLanding(tail);
+      return null;
+    },
+  },
+  {
+    // Inside the page's two hours, so the page would say "had"; our read
+    // still saw the plane leave before departure, and the archive holds none.
+    name: "a plane held 90 minutes out and gone at a read 30 minutes out",
+    flight: "UA2463",
+    date: FLOWN,
+    seed: () => {
+      const tail = listed();
+      tailRead(tail, [leg("UA2463", "ORD", "EWR")], DEP - 1.5 * HOUR);
+      tailRead(tail, [leg("UA9103", "ORD", "DSM", DEP + HOUR)], DEP - 0.5 * HOUR);
+      readPastLanding(tail);
+      return null;
+    },
+  },
+  {
+    // The archive keeps the plane, the airport and the minute, not the
+    // number: the other flight's departure must not stand in for this one.
+    name: "a plane moved 30 minutes out onto another flight leaving at the same minute",
+    flight: "UA2467",
+    date: FLOWN,
+    seed: () => {
+      const tail = listed();
+      tailRead(tail, [leg("UA2467", "ORD", "EWR")], DEP - 1.5 * HOUR);
+      tailRead(tail, [leg("UA9104", "ORD", "DSM")], DEP - 0.5 * HOUR);
+      readPastLanding(tail);
+      return null;
+    },
+  },
+  {
+    name: "a plane last seen on the flight two hours and a minute out",
+    flight: "UA2464",
+    date: FLOWN,
+    seed: () => {
+      const tail = listed();
+      tailRead(tail, [leg("UA2464", "ORD", "EWR")], DEP - 2 * HOUR - 60);
+      readPastLanding(tail);
+      return null;
+    },
+  },
+  {
+    name: "a plane only a lookup placed on the flight, never its own schedule",
+    flight: "UA2465",
+    date: FLOWN,
+    seed: () => {
+      const tail = listed();
+      logFlightAssignments(db, "UA", tail, [leg("UA2465", "ORD", "EWR")], DEP - HOUR);
+      readPastLanding(tail);
+      return null;
+    },
+  },
+  {
+    name: "a flown leg still held at a read after it left, dropped once landed",
+    flight: "UA2466",
+    date: FLOWN,
+    seed: () => {
+      const tail = listed();
+      tailRead(tail, [leg("UA2466", "ORD", "EWR")], DEP - 1.5 * HOUR);
+      tailRead(tail, [leg("UA2466", "ORD", "EWR")], DEP + HOUR);
+      readPastLanding(tail, DEP + 2.5 * HOUR);
+      return tail;
+    },
+  },
 ];
 
 const named = new Map<string, string | null>();
 
+// The day itself, on a pinned clock: noon in Chicago (18:00Z) of today's UTC
+// date, far from either end of the local day, so "today" can't end mid-run.
+const TODAY = new Date().toISOString().slice(0, 10);
+const NOON = depOn(TODAY);
+
+interface SameDay {
+  name: string;
+  flight: string;
+  seed: () => string;
+  /** When it is asked, and whether it may then name the seeded plane. */
+  asks: Array<{ at: number; when: string; names: boolean }>;
+}
+
+const SAME_DAY: SameDay[] = [
+  {
+    // The review's W03: a delay with a swap. It has not left.
+    name: "departure time 30 minutes past, plane dropped it after that time",
+    flight: "UA2470",
+    seed: () => {
+      const tail = listed();
+      tailRead(tail, [leg("UA2470", "ORD", "EWR", NOON - 0.5 * HOUR)], NOON - 2 * HOUR);
+      tailRead(tail, [leg("UA9110", "ORD", "DSM", NOON + 30 * HOUR)], NOON - HOUR / 6);
+      return tail;
+    },
+    asks: [{ at: NOON, when: "30 minutes after its departure time", names: false }],
+  },
+  {
+    // The review's W03c: the same rows asked twice, nothing new stored between.
+    name: "plane dropped it before a departure 30 minutes ahead",
+    flight: "UA2471",
+    seed: () => {
+      const tail = listed();
+      tailRead(tail, [leg("UA2471", "ORD", "EWR", NOON + 0.5 * HOUR)], NOON - 2 * HOUR);
+      tailRead(tail, [leg("UA9111", "ORD", "DSM", NOON + 30 * HOUR)], NOON - HOUR / 6);
+      return tail;
+    },
+    asks: [
+      { at: NOON, when: "30 minutes before its departure time", names: false },
+      { at: NOON + HOUR, when: "30 minutes after its departure time", names: false },
+      { at: NOON + 18 * HOUR, when: "the next morning", names: false },
+    ],
+  },
+  {
+    name: "still held at a read after its departure time, then dropped before its arrival time",
+    flight: "UA2472",
+    seed: () => {
+      const tail = listed();
+      tailRead(tail, [leg("UA2472", "ORD", "EWR", NOON - HOUR)], NOON - 2 * HOUR);
+      tailRead(tail, [leg("UA2472", "ORD", "EWR", NOON - HOUR)], NOON - 0.5 * HOUR);
+      tailRead(tail, [leg("UA9112", "ORD", "DSM", NOON + 30 * HOUR)], NOON - HOUR / 6);
+      return tail;
+    },
+    asks: [{ at: NOON, when: "an hour after its departure time", names: false }],
+  },
+  {
+    // A flight that truly flew today: blank on the day, named once the date
+    // is over in Chicago, from the same rows.
+    name: "flown this morning, read while in the air and dropped once landed",
+    flight: "UA2473",
+    seed: () => {
+      const tail = listed();
+      const flight = leg("UA2473", "ORD", "EWR", NOON - 5 * HOUR);
+      tailRead(tail, [flight], NOON - 6 * HOUR);
+      tailRead(tail, [flight], NOON - 4.5 * HOUR);
+      tailRead(tail, [leg("UA9113", "EWR", "SFO", NOON + 30 * HOUR)], NOON - 2.5 * HOUR);
+      return tail;
+    },
+    asks: [
+      { at: NOON, when: "three hours after it landed", names: false },
+      { at: NOON + 11 * HOUR, when: "an hour before midnight in Chicago", names: false },
+      { at: NOON + 13 * HOUR, when: "an hour after midnight in Chicago", names: true },
+    ],
+  },
+];
+
+/** Runs `ask` with the process clock at `at`, as the answer reads it. */
+async function askedAt<T>(at: number, ask: () => Promise<T>): Promise<T> {
+  const now = Date.now;
+  Date.now = () => at * 1000;
+  try {
+    return await ask();
+  } finally {
+    Date.now = now;
+  }
+}
+
 beforeAll(() => {
   setAssignmentFetcher(async () => []);
+  // The MCP tool looks a number's route up where none is stored.
+  setRouteFetcher(async () => []);
   db = makeFreshDb();
-  for (const c of CASES) named.set(c.flight, c.seed());
+  for (const c of [...CASES, ...SAME_DAY]) named.set(c.flight, c.seed());
   app = createApp(db);
 });
 afterAll(() => {
   setAssignmentFetcher(null);
+  setRouteFetcher(null);
   db.close();
 });
 
@@ -271,6 +450,35 @@ describe("a flown flight answers from the flown record where no lookup is made",
         expect(body.flights).toHaveLength(1);
         expect(body.flights[0].departure_airport).toBe(origin);
         expect(body.flights[0].tail_number).toBe(named.get(c.flight) ?? "");
+      });
+    }
+  }
+});
+
+describe("on the day itself a dropped leg stays unanswered; the date's end decides", () => {
+  for (const c of SAME_DAY) {
+    const q = `flight_number=${c.flight}&date=${TODAY}`;
+    for (const { at, when, names } of c.asks) {
+      test(`${c.flight}: ${c.name}, asked ${when}`, async () => {
+        const tail = named.get(c.flight) ?? "";
+        for (const path of ["/api/check-any-flight", "/api/check-flight"]) {
+          const r = await askedAt(at, () => bodyOf(app, `${path}?${q}`, HUB));
+          expect(r.status).toBe(200);
+          const body = JSON.parse(r.text) as Answer;
+          if (names) {
+            expect(body.hasStarlink).toBe(true);
+            expect(body.flights.map((f) => f.tail_number)).toEqual([tail]);
+          } else {
+            expect(body.hasStarlink).not.toBe(true);
+            expect(body.flights).toEqual([]);
+          }
+        }
+        const { text, isError } = await askedAt(at, () =>
+          mcpTool(app, HUB, "check_flight", { flight_number: c.flight, date: TODAY })
+        );
+        expect(isError).toBe(false);
+        expect(text.includes("verified Starlink aircraft")).toBe(names);
+        expect(text.includes(tail)).toBe(names);
       });
     }
   }

@@ -24,6 +24,14 @@ const SEPARATE_DEPARTURE_SEC = 12 * 3600;
  */
 const STATUS_READ_WITHIN_SEC = DAY_SEC;
 
+/**
+ * "Close to departure" in words. A tail with a departure inside six hours is
+ * re-read every 1 to 1.5 hours (flownConfirmed's note), so one still on the
+ * flight was seen inside two; a longer silence before departure is a missed
+ * read or a plane that moved off, and the page then says "was assigned".
+ */
+const CLOSE_TO_DEPARTURE_SEC = 2 * 3600;
+
 /** Was the row's flag read on the day of the departure it is told for. */
 export function readOnFlightDay(row: AssignmentLogRow, departure: number | null): boolean {
   if (departure === null) return false;
@@ -80,6 +88,9 @@ export interface FlownDepartureRecord {
   withdrawn: boolean;
   /** It was still the assignment at departure (flownConfirmed) and never withdrawn. */
   confirmed: boolean;
+  /** Confirmed, and last seen on the flight close to departure: the only
+   * record the page tells as what the flight "had", not "was assigned". */
+  near: boolean;
   /** The record's Starlink flag was read on the flight's day, so it speaks for the flight. */
   flagAsOfFlight: boolean;
   /** The airport holds more than one departure on the date. */
@@ -100,12 +111,17 @@ export function flownDepartureRecords(
     return cut.map((rows) => {
       const record = lastSeen(rows);
       const withdrawn = !!record.withdrawn_at;
+      const confirmed = flownConfirmed(record) && !withdrawn;
       return {
         dep,
         rows,
         record,
         withdrawn,
-        confirmed: flownConfirmed(record) && !withdrawn,
+        confirmed,
+        near:
+          confirmed &&
+          record.departure_time !== null &&
+          record.last_seen >= record.departure_time - CLOSE_TO_DEPARTURE_SEC,
         flagAsOfFlight: readOnFlightDay(record, record.departure_time),
         repeated: cut.length > 1,
       };

@@ -29,7 +29,7 @@ import {
   publicAirlines,
   verifierReadsWifi,
 } from "../airlines/registry";
-import type { DayLeg } from "../client/flight-answer";
+import { type DayLeg, datePassed } from "../client/flight-answer";
 import type { AssignmentLogRow } from "../database/assignment-log";
 import type {
   DepartureSlot,
@@ -1007,23 +1007,36 @@ function assignmentRowsOn(
   };
   // A leg that has left drops out of the schedule at its plane's next read,
   // and its own log row is never newer than that read, so the test above
-  // can't pass for it. It is read by the flown record's rule instead, the one
-  // the dated page and the calendar feed tell a flown flight by: the aircraft
-  // last seen on the departure, still its assignment when it left, where the
-  // flag stored beside it read Starlink on the flight's day. A leg still to
-  // fly keeps the sightings' test, which is what tells a fresh lookup from a
-  // swap's leftover.
+  // can't pass for it. It is read from the flown record instead, and only
+  // where the dated page would itself say the flight "had" Starlink:
+  //  - the date is over at every airport the number left from that day
+  //    (datePassed, the page's own gate). On the day itself nothing we store
+  //    tells a flight that flew from one still at the gate: every time held
+  //    is the scheduled one, and a delayed flight's plane can still be swapped;
+  //  - the aircraft last seen on the departure was seen close to it (near)
+  //    with a flag read on the flight's day, and was never withdrawn;
+  //  - and, stricter than the page, the plane's schedule still held the
+  //    flight when its departure time passed (getFlaggedLogRows), so a plane
+  //    our own read saw leave the flight is never told as having flown it.
+  // A leg still to fly keeps the sightings' test, which is what tells a fresh
+  // lookup from a swap's leftover.
   // A page's first paint (storedSightings) is left as it was: where a host
   // tells flown flights, the page does it in a card of its own (flownAnswerFor).
   const flown = (held: readonly FlightAssignmentRow[]) => {
     const heldFrom = new Set(held.map((r) => toIata(r.departure_airport)));
-    const records = flownDepartureRecords(reader.getAssignmentHistory(variants, date)).filter(
-      ({ dep, record, confirmed, flagAsOfFlight }) =>
-        confirmed &&
-        flagAsOfFlight &&
-        record.starlink === 1 &&
-        (record.departure_time ?? Number.POSITIVE_INFINITY) <= now &&
-        !heldFrom.has(dep)
+    const departures = flownDepartureRecords(reader.getAssignmentHistory(variants, date));
+    const dateOver = departures.every(({ dep }) =>
+      datePassed({
+        date,
+        daysOut: window.daysOut,
+        nowSec: now,
+        originZone: airportTimezone(dep) ?? null,
+      })
+    );
+    if (!dateOver) return [];
+    const records = departures.filter(
+      ({ dep, record, near, flagAsOfFlight }) =>
+        near && flagAsOfFlight && record.starlink === 1 && !heldFrom.has(dep)
     );
     if (records.length === 0) return [];
     const flagged = reader.getFlaggedLogRows(variants, date);

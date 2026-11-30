@@ -30,14 +30,6 @@ import { toIata } from "../utils/airport-code";
 import { airportTimezone } from "../utils/airport-tz";
 import type { RequestContext, ScopedReader } from "./context";
 
-/**
- * "Close to departure" in words. A tail with a departure inside six hours is
- * re-read every 1 to 1.5 hours (flownConfirmed's note), so one still on the
- * flight was seen inside two; a longer silence before departure is a missed
- * read or a plane that moved off, and the page then says "was assigned".
- */
-const CLOSE_TO_DEPARTURE_SEC = 2 * 3600;
-
 const flag = (starlink: number | null): boolean | null =>
   starlink === null ? null : starlink === 1;
 
@@ -98,7 +90,7 @@ export function flownDepartures(
   const groups = flownDepartureRecords(history);
   const several = groups.length > 1;
   const departures = groups
-    .map(({ dep, rows, record, withdrawn, confirmed, flagAsOfFlight }): FlownDeparture => {
+    .map(({ dep, rows, record, withdrawn, confirmed, near, flagAsOfFlight }): FlownDeparture => {
       const arr = record.arrival_airport ? toIata(record.arrival_airport) : null;
       const zone = airportTimezone(dep) ?? null;
       const starlink = flag(record.starlink);
@@ -115,10 +107,7 @@ export function flownDepartures(
         listedSince: flagAsOfFlight && starlink !== null ? null : listedSince(record.tail_number),
         lastSeen: record.last_seen,
         confirmed,
-        near:
-          confirmed &&
-          record.departure_time !== null &&
-          record.last_seen >= record.departure_time - CLOSE_TO_DEPARTURE_SEC,
+        near,
         withdrawn,
         swap: swapOf(rows, record, zone, several ? { dep, arr } : null),
       };

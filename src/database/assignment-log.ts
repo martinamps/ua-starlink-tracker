@@ -707,6 +707,15 @@ function listedSightings(
  * freshness, rivals or withdrawal is made here: which of them speaks for a
  * departure is flownDepartureRecords' to say, and `logAirline` keeps each
  * row's own airline so the caller can match it to that record.
+ *
+ * Only a departure the archive holds is returned (TAIL_RECENT_SQL's test):
+ * archivePastDepartures writes it when the departure time passes with the leg
+ * still in the plane's schedule, and a schedule read that no longer returns
+ * the leg deletes it first. So a plane our own read saw leave the flight
+ * before departure has no row here, however late it was last seen, and
+ * neither has one that only a lookup ever placed on the flight. The archive
+ * keeps no flight number, so a plane seen since on another number leaving at
+ * the same minute is left out too: that departure may be the other flight's.
  */
 export function getFlaggedLogRows(
   db: Database,
@@ -722,9 +731,20 @@ export function getFlaggedLogRows(
       `${listedLogRowSql(listed.sql, "l.airline AS logAirline,")}
        WHERE ${a.sql} AND l.flight_number IN (${placeholders(variants)}) AND l.dep_date = ?
          AND l.starlink = 1 AND l.arrival_time IS NOT NULL AND l.arrival_airport IS NOT NULL
+         AND EXISTS (
+           SELECT 1 FROM departure_log dl
+           WHERE dl.tail_number = l.tail_number AND dl.departed_at = l.departure_time
+             AND dl.airport = l.departure_airport
+         )
+         AND NOT EXISTS (
+           SELECT 1 FROM flight_assignment_log o
+           WHERE o.tail_number = l.tail_number AND o.departure_time = l.departure_time
+             AND o.last_seen > l.last_seen
+             AND o.flight_number NOT IN (${placeholders(variants)})
+         )
        ORDER BY l.last_seen DESC`
     )
-    .all(...listed.params, ...a.params, ...variants, depDate) as Array<
+    .all(...listed.params, ...a.params, ...variants, depDate, ...variants) as Array<
     FlightAssignmentRow & { logAirline: string }
   >;
   return rows.filter(printable);

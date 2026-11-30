@@ -488,7 +488,8 @@ export interface ScopedReader {
     end: number
   ): FlightAssignmentRow[];
   /** The date's logged rows flagged Starlink when logged, on tails still
-   * listed, as schedule rows; spans operatingPartners like getListedSightings. */
+   * listed, whose departure the archive holds, as schedule rows; spans
+   * operatingPartners like getListedSightings. */
   getFlaggedLogRows(
     variants: readonly string[],
     depDate: string
