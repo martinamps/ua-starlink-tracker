@@ -31,7 +31,7 @@ Everything below is open: no key, no account, CORS enabled, rate-limited per IP.
 
 ### MCP server
 
-A stateless Streamable HTTP server with seven tools: `check_flight`, `predict_flight_starlink`, `plan_starlink_itinerary`, `predict_route_starlink`, `search_starlink_flights`, `get_fleet_stats` and `list_starlink_aircraft`.
+A stateless Streamable HTTP server with eight tools: `check_flight`, `predict_flight_starlink`, `plan_starlink_itinerary`, `predict_route_starlink`, `search_starlink_flights`, `get_fleet_stats`, `list_starlink_aircraft` and `get_airline_starlink_status`.
 
 | Address | Scope |
 |---|---|
