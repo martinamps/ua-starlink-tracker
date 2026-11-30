@@ -2353,11 +2353,15 @@ const isHubSite = (ctx: RequestContext) => ctx.site.scope === "ALL";
 /** The hub timeline's airlines: exactly the /airlines pages the hub serves, so
  * each section's link lands on a page that exists. */
 function hubTimeline(ctx: RequestContext): HubTimelineAirline[] {
+  return hubTimelineAirlines(hubTimelineRoster(ctx));
+}
+
+function hubTimelineRoster(ctx: RequestContext): AirlineFactsEntry[] {
   const { trackedAirlines, factsRoster } = hubUrlFamilies(ctx.site, ctx.getReader);
   const tracked = trackedAirlines
     .map((cfg) => factsForCode(cfg.code))
     .filter((e): e is AirlineFactsEntry => e !== null);
-  return hubTimelineAirlines([...tracked, ...factsRoster]);
+  return [...tracked, ...factsRoster];
 }
 
 function sitePages(ctx: RequestContext): SitePage[] {
@@ -6296,19 +6300,28 @@ const hubTimelinePage: Handler = (ctx) => {
   const airlines = hubTimeline(ctx);
   if (airlines.length === 0) return notFound(ctx.site);
   const facts = airlines.reduce((n, a) => n + a.facts.length, 0);
+  // One airline's slice of the same feed, linked from its airline page. An
+  // unknown slug answers the whole feed: the URL is canonical to it anyway.
+  const slug = ctx.url.searchParams.get("airline");
+  const only = slug ? airlines.find((a) => a.entry.slug === slug)?.entry : undefined;
   return renderSubPage(
     ctx,
     HubTimelinePage,
     "/timeline",
     {
-      siteTitle: "Starlink Rollout Timeline by Airline, Dated and Sourced",
-      siteDescription: `${facts} dated Starlink facts from ${airlines.length} airlines, newest first, each linked to its source. Facts a later one replaced stay listed, marked.`,
+      siteTitle: only
+        ? `${only.shortName} Starlink Timeline, Dated and Sourced`
+        : "Starlink Rollout Timeline by Airline, Dated and Sourced",
+      siteDescription: only
+        ? `Every dated Starlink fact we hold for ${only.name}, newest first, each linked to its source.`
+        : `${facts} dated Starlink facts from ${airlines.length} airlines, newest first, each linked to its source. Facts a later one replaced stay listed, marked.`,
       keywords: "airline starlink timeline, starlink rollout by airline",
       ogTitle: "Starlink Rollout Timeline by Airline",
       ogDescription: `${facts} dated, sourced Starlink facts from ${airlines.length} airlines, newest first.`,
       ogType: "article",
+      ...(only ? { robotsMeta: "noindex, follow" } : {}),
     },
-    { airlines }
+    { airlines, roster: hubTimelineRoster(ctx), ...(only ? { only } : {}) }
   );
 };
 

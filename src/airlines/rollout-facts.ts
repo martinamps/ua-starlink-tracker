@@ -102,6 +102,11 @@ interface RolloutFactBase {
    * overtaken by events). Airline and type pages drop it so two answers never
    * sit side by side; /timeline keeps the dated record. */
   superseded?: true;
+  /** The later fact of the same airline that replaced this one: its date and
+   * the words it opens with, which together name exactly one of its facts (a
+   * test holds that). Set on every superseded fact, so /timeline can say which
+   * entry took its place rather than just that one did. */
+  replacedBy?: { asOf: string; opens: string };
   /** The fact is about another service of the same release (live TV), named
    * on the airline page so its figures are not read as Starlink counts. */
   topic?: "Live TV";
@@ -216,6 +221,10 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         asOf: "2026-07-15",
         // The Oct 3 post cut "nearly 1,000" to "more than 880".
         superseded: true,
+        replacedBy: {
+          asOf: "2026-10-03",
+          opens: "United says it will have more than 880 aircraft",
+        },
         source: {
           label: "United Q2 2026 results (PR Newswire)",
           url: "https://www.prnewswire.com/news-releases/united-posts-q2-results-above-wall-street-expectations-and-raises-full-year-2026-adjusted-eps-guidance-despite-a-nearly-6-billion-increase-in-anticipated-fuel-costs-302826793.html",
@@ -238,6 +247,10 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         asOf: "2026-09-17",
         // The Oct 20 Q3 release's "more than 640 aircraft" counts the same thing.
         superseded: true,
+        replacedBy: {
+          asOf: "2026-10-20",
+          opens: "United says Starlink is installed on more than 640",
+        },
         source: {
           label: "United press release (PR Newswire)",
           url: "https://www.prnewswire.com/news-releases/united-teams-up-with-dish-to-broadcast-professional-and-college-football-games-live-on-starlink-enabled-seatback-screens-302882330.html",
@@ -401,6 +414,10 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
         officialAll: ["e175"],
         superseded: true,
+        replacedBy: {
+          asOf: "2026-10-26",
+          opens: "Alaska's Starlink installation tracker shows 40%",
+        },
       },
       {
         fact: "Alaska's Starlink installation tracker shows 40% of aircraft equipped: all 93 Embraer 175s, all 18 Airbus A321-200neo and all 24 Airbus A330 aircraft, plus 12 Boeing 737-8 MAX (8 pending) and 4 Boeing 737-9 MAX (76 pending). No Boeing 737-800, 737-900 or Boeing 787 was connected yet.",
@@ -448,6 +465,10 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // Hawaiian's 787s now fly for Alaska, so "next in line" no longer
         // describes this airline.
         superseded: true,
+        replacedBy: {
+          asOf: "2026-09-29",
+          opens: "Alaska Air Group executives said at the September 29",
+        },
         source: {
           label: "One Mile at a Time",
           url: "https://onemileatatime.com/news/hawaiian-airlines-free-starlink-wi-fi/",
@@ -534,6 +555,10 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         fact: "Qatar Airways reached 150 Starlink-equipped widebodies, including the world's first Starlink-equipped Boeing 787-9 and the completed 787-8 sub-fleet, and remains on track to finish the 787 rollout by the end of 2026. The 777 programme was completed in nine months and the A350 programme in eight.",
         asOf: "2026-08-21",
         superseded: true,
+        replacedBy: {
+          asOf: "2026-11-16",
+          opens: "Qatar Airways has equipped 170 widebody aircraft",
+        },
         source: {
           label: "Qatar Airways press release",
           url: "https://www.qatarairways.com/press-releases/en-WW/269475-qatar-airways-150-starlink-equipped-widebody-aircraft-now-include-world-s-first-starlink-equipped-boeing-787-9/",
@@ -592,6 +617,10 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           url: "https://focus.hidubai.com/emirates-expands-starlink-connectivity-and-network-capacity-ahead-of-winter-season/",
         },
         superseded: true,
+        replacedBy: {
+          asOf: "2026-10-26",
+          opens: "Emirates has introduced Starlink on 65 aircraft",
+        },
       },
       {
         fact: "Emirates has introduced Starlink on 65 aircraft and plans to add the service to between 10 and 12 aircraft a month, Deputy President and Chief Commercial Officer Adnan Kazim told CNBC Arabia.",
@@ -914,6 +943,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         fact: "Nearly 60% of Air France's fleet has Starlink installed, with the airline hoping to complete the rollout by the end of 2026.",
         asOf: "2026-06-08",
         superseded: true,
+        replacedBy: { asOf: "2026-11-03", opens: "Air France says 70% of its fleet" },
         source: {
           label: "One Mile at a Time",
           url: "https://onemileatatime.com/news/air-france-free-starlink-wi-fi/",
@@ -923,6 +953,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         fact: "Air France expects to equip around a third of its aircraft with Starlink by the end of 2025 and its entire fleet by the end of 2026.",
         asOf: "2025-09-23",
         superseded: true,
+        replacedBy: { asOf: "2026-06-08", opens: "Nearly 60% of Air France's fleet" },
         source: {
           label: "Aviation Week",
           url: "https://aviationweek.com/air-transport/interiors-connectivity/air-france-pushes-ahead-starlink-connectivity-installations",
@@ -1129,6 +1160,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         fact: "At the July 2026 launch, Copa planned to complete Starlink implementation across its entire fleet during the first quarter of 2027.",
         asOf: "2026-07-06",
         superseded: true,
+        replacedBy: { asOf: "2026-11-18", opens: "About one-quarter of Copa's fleet" },
         source: {
           label: "Aviación al Día",
           url: "https://aviacionaldia.com/en/2026/07/copa-airlines-revolutionizes-inflight-connectivity-in-latin-america-first-starlink-high-speed-internet-equipped-aircraft-takes-off.html/amp",
@@ -1202,6 +1234,10 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           url: "https://upgradedpoints.com/news/southwest-airlines-first-starlink-equipped-flight/",
         },
         superseded: true,
+        replacedBy: {
+          asOf: "2026-10-15",
+          opens: "Southwest Airlines expects to install Starlink on every aircraft",
+        },
       },
       {
         fact: "Southwest's first Starlink service was flown by a Boeing 737. Wi-Fi is free for Rapid Rewards members under Southwest's T-Mobile partnership ($8 per device per flight otherwise). Aircraft not yet retrofitted keep Southwest's older Wi-Fi providers, Viasat and Anuvu.",
@@ -1223,6 +1259,10 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           url: "https://www.satellitetoday.com/mobility/2026/02/12/southwest-airlines-plans-to-put-starlink-on-more-than-300-aircraft/",
         },
         superseded: true,
+        replacedBy: {
+          asOf: "2026-10-15",
+          opens: "Southwest Airlines expects to install Starlink on every aircraft",
+        },
       },
       {
         fact: "Southwest Airlines expects to install Starlink on every aircraft by fall 2027, including its older Boeing 737-700s, replacing its Anuvu and Viasat Wi-Fi. COO Andrew Watterson said 47 aircraft had Starlink, with 70 expected by the end of October 2026 and more than 200 by the end of 2026.",
@@ -2485,6 +2525,33 @@ export function airlineOwnTypeSum(code: string): AirlineOwnTypeSum | null {
     asOf: fact.asOf,
     sourceLabel: fact.source.label,
     url: fact.source.url,
+  };
+}
+
+/** The fact named by a superseded fact's `replacedBy`; null when it names none. */
+export function replacingFact(entry: AirlineFactsEntry, fact: RolloutFact): RolloutFact | null {
+  const r = fact.replacedBy;
+  if (!r) return null;
+  return entry.facts.find((f) => f.asOf === r.asOf && f.fact.startsWith(r.opens)) ?? null;
+}
+
+/** How many airlines stand where, by status. `flying` is the hub home's
+ * "flying or installing" count; every page that prints that count takes it
+ * from here, so two pages never count the same roster two ways. */
+export function rolloutTally(entries: readonly Pick<AirlineFactsEntry, "status">[]): {
+  total: number;
+  flying: number;
+  announced: number;
+  trial: number;
+  notStarlink: number;
+} {
+  const n = (s: RolloutFactsStatus) => entries.filter((e) => e.status === s).length;
+  return {
+    total: entries.length,
+    flying: n("installing") + n("complete"),
+    announced: n("announced"),
+    trial: n("trial"),
+    notStarlink: n("not_starlink"),
   };
 }
 

@@ -36,6 +36,7 @@ import {
   type AirlineFactsEntry,
   formatFactDate,
   latestFactDate,
+  rolloutTally,
 } from "../rollout-facts";
 import type { AirlineContent, HeroProps, HubHomeLinks } from "./index";
 
@@ -73,9 +74,7 @@ const operatedBy = (code: string) => {
 
 const NEWEST_FACT = AIRLINE_FACTS.map(latestFactDate).sort().at(-1) ?? "";
 
-const FLYING_COUNT = AIRLINE_FACTS.filter(
-  (e) => e.status === "installing" || e.status === "complete"
-).length;
+const FLYING_COUNT = rolloutTally(AIRLINE_FACTS).flying;
 
 function LinkChips({ links }: { links: Link[] }) {
   return (
