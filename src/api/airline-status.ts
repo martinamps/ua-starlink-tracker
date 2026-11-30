@@ -27,7 +27,6 @@ import {
   type RolloutFact,
   factStamp,
   factsStamp,
-  formatFactDate,
   replacingFact,
 } from "../airlines/rollout-facts";
 import {
@@ -39,6 +38,7 @@ import {
 import { factsPageStage, factsStage, trackedPageLabel, trackedStage } from "../components/atoms";
 import { NEED_UNSTATED } from "../components/free-terms-page";
 import { hubTimelineAirlines, hubTimelineOpening } from "../components/hub-timeline-page";
+import { longSourceDate } from "../components/ui/format";
 import type { PerAirlineStat } from "../types";
 
 const HUB = `https://${SITES.airline.canonicalHost}`;
@@ -48,10 +48,10 @@ export type TrackedStat = (code: string) => PerAirlineStat | undefined;
 
 export interface AirlineMatch {
   entry: AirlineFactsEntry;
-  /** Set when the ask named a group entry's brand by its own code or name. */
-  brand?: GroupBrand & { code: string };
-  /** The ask named the entry by another name it covers (an alias or a brand). */
-  viaOtherName?: true;
+  /** Set when the ask named one brand of an entry that covers several, by
+   * its code, its name or the hub's alias for it. `name` is our stored
+   * spelling, never the caller's. */
+  brand?: { name: string; code?: string; standing?: GroupBrand["standing"] };
 }
 
 // Longer than any name held (a group entry's runs past 70); a longer ask is
@@ -77,6 +77,25 @@ const withoutEnding = (key: string) => {
   return cut.length >= 3 ? cut : key;
 };
 
+/**
+ * The brand a hub alias stands for, where the entry covers several brands
+ * (British Airways, Vueling and LEVEL in IAG's): the brand held under a code,
+ * else the alias as the entry's own name spells it. An alias that is only
+ * another spelling of a one-airline entry ("tap") is no brand.
+ */
+function aliasBrand(entry: AirlineFactsEntry, alias: string): AirlineMatch["brand"] {
+  const key = flatKey(alias);
+  for (const [code, brand] of Object.entries(entry.brandCodes ?? {})) {
+    const held = flatKey(brand.name);
+    if (held === key || withoutEnding(held) === key) return { ...brand, code };
+  }
+  if (!entry.brandCodes && !/[,&]/.test(entry.name)) return undefined;
+  const spelled = entry.name.match(
+    new RegExp(`(?<![A-Za-z])${alias.split("-").join("[ -]")}(?![A-Za-z])`, "i")
+  )?.[0];
+  return spelled ? { name: spelled } : undefined;
+}
+
 let lookup: Map<string, AirlineMatch> | null = null;
 
 /**
@@ -92,13 +111,20 @@ function lookupIndex(): Map<string, AirlineMatch> {
   };
   for (const entry of AIRLINE_FACTS) put(flatKey(entry.slug), { entry });
   for (const entry of AIRLINE_FACTS) {
-    for (const alias of entry.aliases ?? []) put(flatKey(alias), { entry, viaOtherName: true });
+    for (const alias of entry.aliases ?? []) {
+      put(flatKey(alias), { entry, brand: aliasBrand(entry, alias) });
+    }
   }
   for (const entry of AIRLINE_FACTS) put(flatKey(entry.iata), { entry });
   for (const entry of AIRLINE_FACTS) {
     for (const [code, brand] of Object.entries(entry.brandCodes ?? {})) {
-      put(flatKey(code), { entry, brand: { ...brand, code }, viaOtherName: true });
+      put(flatKey(code), { entry, brand: { ...brand, code } });
     }
+  }
+  // ICAO codes exist only in the registry, so only its airlines have one.
+  for (const cfg of Object.values(AIRLINES)) {
+    const entry = AIRLINE_FACTS.find((e) => e.trackedCode === cfg.code || e.iata === cfg.iata);
+    if (entry) put(flatKey(cfg.icao), { entry });
   }
 
   const named = new Map<string, AirlineMatch[]>();
@@ -117,7 +143,7 @@ function lookupIndex(): Map<string, AirlineMatch> {
       name(n, { entry });
     }
     for (const [code, brand] of Object.entries(entry.brandCodes ?? {})) {
-      name(brand.name, { entry, brand: { ...brand, code }, viaOtherName: true });
+      name(brand.name, { entry, brand: { ...brand, code } });
     }
   }
   for (const [key, held] of named) if (held.length === 1) exact.set(key, held[0]);
@@ -171,8 +197,8 @@ const sentence = (s: string) => (/[.!?]$/.test(s) ? s : `${s}.`);
 function stampWords(fact: RolloutFact): string {
   const stamp = factStamp(fact);
   return stamp.label === "as of"
-    ? `As of ${formatFactDate(stamp.date)}`
-    : `Checked ${formatFactDate(stamp.date)} (the source carries no date of its own)`;
+    ? `As of ${longSourceDate(stamp.date)}`
+    : `Checked ${longSourceDate(stamp.date)} (the source carries no date of its own)`;
 }
 
 /** Whose page the source is, only where the fact itself records it. */
@@ -204,7 +230,7 @@ function replacedLine(entry: AirlineFactsEntry, fact: RolloutFact): string {
   const by = replacingFact(entry, fact);
   const replaced =
     by?.asOf && fact.replacedBy
-      ? `Replaced by the statement dated ${formatFactDate(by.asOf)} that opens "${fact.replacedBy.opens}".`
+      ? `Replaced by the statement dated ${longSourceDate(by.asOf)} that opens "${fact.replacedBy.opens}".`
       : "Replaced by a later statement.";
   return `${factLine(entry, fact)} ${replaced}`;
 }
@@ -217,7 +243,7 @@ function freeTermsLines(entry: AirlineFactsEntry): string[] {
     const sources = row.sources
       .map(
         (s) =>
-          `${s.label} (${s.by === "airline" ? "the airline's own page or release" : "another publisher's report"}, ${s.stamp === "as of" ? "as of" : "checked"} ${formatFactDate(s.date)}): ${s.url}`
+          `${s.label} (${s.by === "airline" ? "the airline's own page or release" : "another publisher's report"}, ${s.stamp === "as of" ? "as of" : "checked"} ${longSourceDate(s.date)}): ${s.url}`
       )
       .join("; ");
     const bound = row.starts
@@ -241,18 +267,18 @@ export function airlineStatusText(match: AirlineMatch, opts: AirlineAnswerOption
   const cfg = hubCfg(entry);
   const out: string[] = [];
 
-  out.push(`${pageHeadline(entry, opts.stat)}`);
-  out.push(`${entry.name} (${entry.iata}). Stage: ${pagePill(entry, opts.stat)}.`);
+  // The brand asked for comes first: the headline below is the entry's, and
+  // read alone it would pass for the brand's own answer.
   if (brand) {
     const standing = brand.standing
-      ? ` ${brand.name}'s own stage: ${brand.standing.statusLabel}.`
+      ? ` The stage of ${brand.name} itself: ${brand.standing.statusLabel}.`
       : "";
     out.push(
-      `${brand.name} (${brand.code}) is answered from our ${entry.name} entry.${standing} A statement marked with brand codes speaks only for those brands.`
+      `${brand.name}${brand.code ? ` (${brand.code})` : ""} is covered by our ${entry.name} entry. What follows is the answer for that whole entry, not for ${brand.name} alone.${standing} A statement marked with brand codes speaks only for those brands.`
     );
-  } else if (match.viaOtherName) {
-    out.push(`The name asked for is covered by our ${entry.name} entry.`);
   }
+  out.push(`${pageHeadline(entry, opts.stat)}`);
+  out.push(`${entry.name} (${entry.iata}). Stage: ${pagePill(entry, opts.stat)}.`);
   out.push(`Summary, as its page gives it: ${sentence(entry.summary)}`);
   if (entry.status === "not_starlink") {
     if (entry.insteadOf) out.push(`What it runs instead: ${sentence(entry.insteadOf)}`);
@@ -308,12 +334,15 @@ export function airlineStatusText(match: AirlineMatch, opts: AirlineAnswerOption
   return out.join("\n\n");
 }
 
+const listNames = (names: string[]) =>
+  names.length <= 1 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+
 function newestWords(entry: AirlineFactsEntry): string {
   const stamp = factsStamp(entry);
   if (!stamp.date) return "no dated source";
   return stamp.label === "updated"
-    ? `newest dated source ${formatFactDate(stamp.date)}`
-    : `undated source, checked ${formatFactDate(stamp.date)}`;
+    ? `newest dated source ${longSourceDate(stamp.date)}`
+    : `undated source, checked ${longSourceDate(stamp.date)}`;
 }
 
 /** Every airline held, under the hub home's groups, each with its stage, the
@@ -339,10 +368,21 @@ export function airlineListText(stat: TrackedStat): string {
     sections.push([`${stage} (${members.length}):`, ...members.map(row)].join("\n"));
   }
 
+  // Where the hub tracks the aircraft, the stage is the /airlines row's: from
+  // our own counts or the registry, not from a statement.
+  const counted = staged.filter(({ entry }) => {
+    const cfg = hubCfg(entry);
+    return cfg !== null && stat(cfg.code) !== undefined;
+  });
+  const ownStages =
+    counted.length > 0
+      ? ` A stage comes from those statements too, except for ${listNames(counted.map((s) => s.entry.shortName))}: we track their aircraft ourselves, and their stage follows our own counts and programme notes, as on ${HUB}/airlines.`
+      : " A stage comes from those statements too.";
+
   return [
     opening,
     ...sections,
-    `Each stage and date comes from statements held with a source. Call this tool with an airline's name, IATA code or page slug for the statements themselves. An airline not listed is one we hold no dated statement from, which is not a "no".`,
+    `Each date is that of a statement held with a source.${ownStages} Call this tool with an airline's name, IATA code or page slug for the statements themselves. An airline not listed is one we hold no dated statement from, which is not a "no".`,
   ]
     .filter((s): s is string => Boolean(s))
     .join("\n\n");
@@ -350,7 +390,7 @@ export function airlineListText(stat: TrackedStat): string {
 
 /** For an ask that names no airline held. Never a "no", and never the ask's
  * own text. */
-export const NOT_HELD_TEXT = `We hold no dated statement from an airline matching that name or code. That is not a "no": nothing held says either way. Call this tool with no airline for the ${AIRLINE_FACTS.length} airlines we do hold, then ask by the IATA code shown there. The list is also at ${HUB}/airlines.`;
+export const NOT_HELD_TEXT = `We hold no dated statement from an airline matching that name or code. That is not a "no": nothing held says either way. Call this tool with no airline for the ${AIRLINE_FACTS.length} airlines we do hold, then ask by the IATA code shown there: an ICAO code is understood only for the airlines whose aircraft we track. The list is also at ${HUB}/airlines.`;
 
 /** Does get_fleet_stats on the hub's server count this airline? */
 export const hubCountsFleet = (cfg: AirlineConfig) =>

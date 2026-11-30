@@ -64,7 +64,7 @@
  *   confidence:      high | medium | low | none                      (4)
  *   outcome:         verified_yes | verified_no | type_yes | type_no |
  *                    predicted | no_data | error                     (7)
- *   tool:            7 MCP tool names (TOOL_NAMES) | unknown         (~8)
+ *   tool:            8 MCP tool names (TOOL_NAMES) | unknown         (~9)
  *   state:           watch.feed_fetch: prediction | yes | no | swap | none |
  *                    flown | flown_unknown                           (7)
  *   surface:         watch.cta_shown: check_flight                   (1)

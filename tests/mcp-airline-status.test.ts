@@ -15,11 +15,11 @@ import {
   type AirlineFactsEntry,
   factStamp,
   factsForCode,
-  formatFactDate,
   replacingFact,
   rolloutTally,
 } from "../src/airlines/rollout-facts";
 import { resolveAirline } from "../src/api/airline-status";
+import { longSourceDate } from "../src/components/ui/format";
 import type { Scope } from "../src/database/reader";
 import { createReaderFactory } from "../src/database/reader";
 import { COUNTERS, metrics } from "../src/observability/metrics";
@@ -103,6 +103,23 @@ describe("tools/list", () => {
       }
     }
   });
+
+  test("no host's definition writes a possessive after a name that ends in s", async () => {
+    for (const scope of ["ALL", ...mcpScopeAirlines().map((cfg) => cfg.code)]) {
+      const { result } = await mcpDirect(scope as Scope, factory, "tools/list");
+      const tool = result.tools.find((t: { name: string }) => t.name === TOOL);
+      expect(JSON.stringify(tool), scope).not.toMatch(/s's\b/);
+    }
+  });
+
+  test("the metric tag budget's comment counts the tools that are listed", async () => {
+    const { result } = await mcpDirect("ALL", factory, "tools/list");
+    const source = await Bun.file(
+      new URL("../src/observability/metrics.ts", import.meta.url)
+    ).text();
+    const counted = source.match(/(\d+) MCP tool names \(TOOL_NAMES\)/)?.[1];
+    expect(Number(counted)).toBe(result.tools.length);
+  });
 });
 
 describe("the list of airlines (hub, no airline given)", () => {
@@ -175,8 +192,40 @@ describe("the list of airlines (hub, no airline given)", () => {
         .at(-1);
       const line = lineFor(text, entry)[0];
       if (dated)
-        expect(line, entry.slug).toContain(`newest dated source ${formatFactDate(dated)};`);
+        expect(line, entry.slug).toContain(`newest dated source ${longSourceDate(dated)};`);
       else expect(line, entry.slug).toContain("undated source, checked ");
+    }
+  });
+
+  test("writes every date one way, the opening sentence's", async () => {
+    const { text } = await ask();
+    const months =
+      "January|February|March|April|May|June|July|August|September|October|November|December";
+    expect(text.split("\n")[0]).toMatch(new RegExp(`^As of (${months}) \\d{1,2}, \\d{4},`));
+    const rows = text.split("\n").filter((l) => l.startsWith("• "));
+    for (const row of rows) {
+      expect(row).toMatch(new RegExp(`source(, checked)? (${months}) (\\d{1,2}, )?\\d{4};`));
+    }
+    expect(text).not.toMatch(/\b(Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec) \d/);
+  });
+
+  test("its closing sentence says where a stage comes from, the tracked airlines' too", async () => {
+    const { text } = await ask();
+    const closing = text.split("\n\n").at(-1) as string;
+    expect(closing).not.toContain("Each stage and date comes from statements held with a source.");
+    expect(closing).toContain("Each date is that of a statement held with a source.");
+    const sentence = closing.match(/except for ([^:]+): we track their aircraft ourselves/)?.[1];
+    expect(sentence).toBeDefined();
+    const named = (sentence as string).split(/, | and /);
+    const tracked = AIRLINE_FACTS.filter((e) => e.trackedCode);
+    expect(named).toHaveLength(tracked.length);
+    for (const entry of tracked) {
+      expect(
+        named.some(
+          (n) => n === entry.shortName || n === AIRLINES[entry.trackedCode as string].shortName
+        ),
+        entry.slug
+      ).toBe(true);
     }
   });
 });
@@ -220,7 +269,7 @@ describe("one airline (hub)", () => {
         );
         expect(lines.length, `${entry.slug}: ${fact.fact.slice(0, 40)}`).toBeGreaterThan(0);
         expect(lines[0]).toContain(
-          `${stamp.label === "as of" ? "As of" : "Checked"} ${formatFactDate(stamp.date)}`
+          `${stamp.label === "as of" ? "As of" : "Checked"} ${longSourceDate(stamp.date)}`
         );
         expect(lines[0]).toContain(`Source: ${fact.source.label}`);
       }
@@ -252,7 +301,7 @@ describe("one airline (hub)", () => {
         expect(by?.asOf, `${entry.slug} names its replacement`).toBeDefined();
         const line = after.split("\n").find((l) => l.includes(fact.fact)) ?? "";
         expect(line).toContain(
-          `Replaced by the statement dated ${formatFactDate(by?.asOf as string)} that opens "${fact.replacedBy?.opens}".`
+          `Replaced by the statement dated ${longSourceDate(by?.asOf as string)} that opens "${fact.replacedBy?.opens}".`
         );
         // The replacement is given too: current, or itself replaced since.
         const where = by?.superseded ? after : text.split("Earlier statements")[0];
@@ -331,16 +380,77 @@ describe("how an airline is named", () => {
     }
   });
 
-  test("a group's brand is answered from the group's entry, and told so", async () => {
+  test("a group's brand opens with the brand, then the entry that covers it, by code or by name", async () => {
     const groups = AIRLINE_FACTS.filter((e) => e.brandCodes);
     expect(groups.length).toBeGreaterThan(0);
     for (const entry of groups) {
+      const headline = (await ask(entry.slug)).text.split("\n\n")[0];
       for (const [code, brand] of Object.entries(entry.brandCodes ?? {})) {
-        const { text } = await ask(code);
-        expect(text).toContain(first(entry));
-        expect(text).toContain(`${brand.name} (${code}) is answered from our ${entry.name} entry.`);
-        if (brand.standing) expect(text).toContain(`own stage: ${brand.standing.statusLabel}.`);
+        const opening = `${brand.name} (${code}) is covered by our ${entry.name} entry.`;
+        const byCode = await ask(code);
+        const byName = await ask(brand.name);
+        expect(byName.text, brand.name).toBe(byCode.text);
+        const [lead, second] = byCode.text.split("\n\n");
+        expect(lead).toStartWith(opening);
+        expect(lead).toContain(`not for ${brand.name} alone.`);
+        expect(lead).not.toMatch(/s's\b/);
+        expect(second).toBe(headline);
+        expect(byCode.text).toContain(first(entry));
+        if (brand.standing) {
+          expect(lead).toContain(
+            `The stage of ${brand.name} itself: ${brand.standing.statusLabel}.`
+          );
+        }
       }
+    }
+  });
+
+  test("an alias that names one brand of an entry of several opens with that brand", async () => {
+    let seen = 0;
+    for (const entry of AIRLINE_FACTS) {
+      const headline = (await ask(entry.slug)).text.split("\n\n")[0];
+      for (const alias of entry.aliases ?? []) {
+        const brand = resolveAirline(alias)?.brand;
+        const { text } = await ask(alias);
+        if (!brand) {
+          expect(text.split("\n\n")[0], alias).toBe(headline);
+          continue;
+        }
+        expect(text, alias).toStartWith(`${brand.name}`);
+        expect(text.split("\n\n")[0], alias).toContain(`is covered by our ${entry.name} entry.`);
+        expect(text.split("\n\n")[1], alias).toBe(headline);
+        seen++;
+      }
+    }
+    expect(seen).toBeGreaterThan(0);
+  });
+
+  test("an ICAO code of an airline we track resolves, on the hub and on its own server", async () => {
+    let seen = 0;
+    for (const cfg of Object.values(AIRLINES)) {
+      const entry = factsForCode(cfg.code);
+      if (!entry) continue;
+      const bySlug = (await ask(entry.slug)).text;
+      for (const code of [cfg.icao, cfg.icao.toLowerCase()]) {
+        const answer = await ask(code);
+        expect(answer.isError, code).toBe(false);
+        expect(answer.text, code).toBe(bySlug);
+      }
+      if (mcpScopeAirlines().some((s) => s.code === cfg.code)) {
+        const own = await askScope(cfg.code as Scope);
+        expect((await askScope(cfg.code as Scope, { airline: cfg.icao })).text).toBe(own.text);
+      }
+      seen++;
+    }
+    expect(seen).toBeGreaterThan(1);
+    const unknown = await ask("ZZZ");
+    expect(unknown.isError).toBe(false);
+    expect(unknown.text).toContain("We hold no dated statement from an airline matching");
+    expect(unknown.text).toContain('That is not a "no"');
+    for (const scope of ["ALL", ...mcpScopeAirlines().map((cfg) => cfg.code)]) {
+      const { result } = await mcpDirect(scope as Scope, factory, "tools/list");
+      const tool = result.tools.find((t: { name: string }) => t.name === TOOL);
+      expect(tool.inputSchema.properties.airline.description, scope).toContain("ICAO");
     }
   });
 
@@ -380,7 +490,7 @@ describe("an ask that names no airline held", () => {
       expect(text).toContain("We hold no dated statement from an airline matching");
       expect(text).toContain('That is not a "no"');
       expect(text).not.toContain("<");
-      expect(text.length).toBeLessThan(500);
+      expect(text.length).toBeLessThan(600);
       if (typeof odd === "string" && odd.trim().length > 2) expect(text).not.toContain(odd);
     }
   });

@@ -640,7 +640,7 @@ function buildTools(scope: Scope) {
             "Without: every airline we hold statements for, grouped by stage, each with the date of its newest source. " +
             "Each statement restates only what its cited source says (the airline's own page or release, or a named publisher's report); a statement a later one replaced is marked, with what replaced it. " +
             "No count or odds of ours, and no check of a flight — use check_flight for a flight and get_fleet_stats for our own aircraft counts."
-          : `Use when the user asks about ${carrier} as a whole, not one flight: "does ${carrier} have Starlink?", "what has it announced?", "who is it free for?". Returns ${carrier}'s rollout stage, every statement we hold for it, each with its date (the source's own, or the day an undated page was read), its source and link, and who Starlink is free for where a held statement says. Each statement restates only what its cited source says (the airline's own page or release, or a named publisher's report); a statement a later one replaced is marked, with what replaced it. This server answers for ${carrier} only. No check of a flight — use check_flight for that, and get_fleet_stats for our own aircraft counts.`,
+          : `Use when the user asks about ${carrier} as a whole, not one flight: "does ${carrier} have Starlink?", "what has it announced?", "who is it free for?". Returns the rollout stage of ${carrier}, every statement we hold for it, each with its date (the source's own, or the day an undated page was read), its source and link, and who Starlink is free for where a held statement says. Each statement restates only what its cited source says (the airline's own page or release, or a named publisher's report); a statement a later one replaced is marked, with what replaced it. This server answers for ${carrier} only. No check of a flight — use check_flight for that, and get_fleet_stats for our own aircraft counts.`,
       inputSchema: {
         type: "object",
         properties: {
@@ -648,8 +648,8 @@ function buildTools(scope: Scope) {
             type: "string",
             description:
               scope === "ALL"
-                ? "Optional. Airline name ('Finnair'), IATA code ('AY') or its airlinestarlinktracker.com/airlines page slug ('finnair'). Omit for the list of airlines by stage."
-                : `Optional, and not needed: this server answers for ${carrier}.`,
+                ? "Optional. Airline name ('Finnair'), IATA code ('AY') or its airlinestarlinktracker.com/airlines page slug ('finnair'); an ICAO code ('UAL') only for the airlines whose aircraft we track. Omit for the list of airlines by stage."
+                : `Optional, and not needed: this server answers for ${carrier}, under its name, IATA code or ICAO code.`,
             examples: scope === "ALL" ? ["Finnair", "AY"] : [scope],
           },
         },
