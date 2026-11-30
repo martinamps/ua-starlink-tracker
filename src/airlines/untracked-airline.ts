@@ -127,9 +127,10 @@ function leadWords(entry: AirlineFactsEntry, airline: string): string {
       : `We have found no Starlink deal announced by ${airline}`;
   }
   if (entry.status !== "announced") return `What we know about ${airline}`;
+  const noReport = `we hold no report of an aircraft flying with it${entry.trialAside ? ` ${entry.trialAside}` : ""}`;
   return entry.saysUnderway
-    ? `${airline} says its Starlink rollout is underway, and we hold no report of an aircraft flying with it`
-    : `Not yet: Starlink is announced for ${airline}, and we hold no report of an aircraft flying with it`;
+    ? `${airline} says its Starlink rollout is underway, and ${noReport}`
+    : `Not yet: Starlink is announced for ${airline}, and ${noReport}`;
 }
 
 const SCOPE_NOTE =

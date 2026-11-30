@@ -155,6 +155,11 @@ export interface AirlineFactsEntry {
    * with that, not with "Not yet", and does not call the fact a plan; nothing
    * is said to fly. */
   saysUnderway?: true;
+  /** announced only, where a fact here reports a trial aircraft flying
+   * Starlink: the words that bound "we hold no report of an aircraft flying
+   * with it" so it stays true beside that fact ("beyond the trial it began in
+   * June 2025"). Absent, the clause stands unbounded. */
+  trialAside?: string;
   /** Alternate slugs that 301 to the canonical one (constituent brands of a
    * group deal, common misspellings). Must not collide with any slug. */
   aliases?: string[];
@@ -1530,10 +1535,13 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
-        // The CEO's own words on the call, as the transcript prints them:
-        // "Starlink is gonna start installing in the first quarter, and we will
-        // roll that out aircraft by aircraft throughout 2027."
-        fact: "Frontier's chief executive said on the airline's October 28, 2026 earnings call that Starlink installation will start in the first quarter of 2027 and roll out aircraft by aircraft throughout 2027.",
+        // Two speakers. The CEO's prepared remarks: "Starlink Wi Fi installation
+        // beginning in the first quarter." The "aircraft by aircraft" line ends
+        // an answer the chief commercial officer gives (the analyst replies
+        // "Thanks, Bobby"), though the transcript prints a Dempsey label inside
+        // it: "Starlink is gonna start installing in the first quarter, and we
+        // will roll that out aircraft by aircraft throughout 2027."
+        fact: "On Frontier's October 28, 2026 earnings call, its chief executive said Starlink Wi-Fi installation begins in the first quarter, and its chief commercial officer said Frontier will roll Starlink out aircraft by aircraft throughout 2027.",
         asOf: "2026-10-28",
         source: {
           label: "Motley Fool (Frontier Q3 2026 earnings call transcript)",
@@ -1613,6 +1621,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     iata: "NZ",
     status: "announced",
     statusLabel: "Domestic jets from early 2027",
+    trialAside: "beyond the trial it began in June 2025",
     summary:
       "Air New Zealand said on November 30, 2026 that free Starlink Wi-Fi comes to its domestic jets from early 2027, with installs on international jets from mid-2027; its ATR and Q300 turboprops are not included. It had trialled Starlink since June 2025.",
     facts: [
