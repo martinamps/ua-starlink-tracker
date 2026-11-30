@@ -1,5 +1,11 @@
 import { Fragment } from "react";
-import { AirlineProgressList, RecentInstallsFeed, completeScope } from "../../components/atoms";
+import {
+  AirlineProgressList,
+  RecentInstallsFeed,
+  type Stage,
+  completeScope,
+  factsStage,
+} from "../../components/atoms";
 import { FlightSearchForm } from "../../components/flight-search-form";
 import {
   Chip,
@@ -25,7 +31,7 @@ import {
   typeSumFigure,
 } from "../published-count";
 import { AIRLINES, SITES, airlineHomeUrl, publicAirlines } from "../registry";
-import { AIRLINE_FACTS, type AirlineFactsEntry, type RolloutFactsStatus } from "../rollout-facts";
+import { AIRLINE_FACTS, type AirlineFactsEntry } from "../rollout-facts";
 import type { AirlineContent, HeroProps, HubHomeLinks } from "./index";
 
 // The hub answers cross-airline questions; United-specific intent belongs to
@@ -33,9 +39,16 @@ import type { AirlineContent, HeroProps, HubHomeLinks } from "./index";
 const UNITED_URL = airlineHomeUrl("UA");
 const UNITED_HOST = new URL(UNITED_URL).host;
 
-function namesWith(status: RolloutFactsStatus): string[] {
-  return AIRLINE_FACTS.filter((e: AirlineFactsEntry) => e.status === status).map((e) => {
-    const scope = status === "complete" ? completeScope(e.trackedCode) : undefined;
+/** Airlines at one stage, by the stage the /airlines list shows (factsStage),
+ * so this answer never files an airline under a stage its own row doesn't. */
+function namesAt(stage: Stage): string[] {
+  return AIRLINE_FACTS.filter((e: AirlineFactsEntry) => factsStage(e).stage === stage).map((e) => {
+    const scope =
+      stage === "Complete"
+        ? completeScope(e.trackedCode)
+        : stage === "Mostly done"
+          ? e.statusLabel.slice(stage.length).match(/^ \((.+)\)$/)?.[1]
+          : undefined;
     return scope ? `${e.shortName} (${scope})` : e.shortName;
   });
 }
@@ -248,8 +261,10 @@ export const content: AirlineContent = {
       a: () => (
         <p>
           {FLYING_COUNT} airlines fly Starlink or are installing it. Finished:{" "}
-          {list(namesWith("complete"))}. Installing: {list(namesWith("installing"))}. Announced, and
-          we hold no report of an aircraft flying with it: {list(namesWith("announced"))}. The{" "}
+          {list(namesAt("Complete"))}.{" "}
+          {namesAt("Mostly done").length > 0 && `Mostly done: ${list(namesAt("Mostly done"))}. `}
+          Installing: {list(namesAt("Installing"))}. Announced, and we hold no report of an aircraft
+          flying with it: {list(namesAt("Announced"))}. The{" "}
           <a href="/airlines" className={LINK}>
             full list
           </a>{" "}
