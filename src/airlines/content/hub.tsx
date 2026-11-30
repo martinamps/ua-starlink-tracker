@@ -31,7 +31,12 @@ import {
   typeSumFigure,
 } from "../published-count";
 import { AIRLINES, SITES, airlineHomeUrl, publicAirlines } from "../registry";
-import { AIRLINE_FACTS, type AirlineFactsEntry } from "../rollout-facts";
+import {
+  AIRLINE_FACTS,
+  type AirlineFactsEntry,
+  formatFactDate,
+  latestFactDate,
+} from "../rollout-facts";
 import type { AirlineContent, HeroProps, HubHomeLinks } from "./index";
 
 // The hub answers cross-airline questions; United-specific intent belongs to
@@ -65,6 +70,8 @@ const operatedBy = (code: string) => {
   const cfg = AIRLINES[code];
   return cfg?.programmePartners ? ` ${cfg.shortName}-operated` : "";
 };
+
+const NEWEST_FACT = AIRLINE_FACTS.map(latestFactDate).sort().at(-1) ?? "";
 
 const FLYING_COUNT = AIRLINE_FACTS.filter(
   (e) => e.status === "installing" || e.status === "complete"
@@ -249,6 +256,14 @@ export const content: AirlineContent = {
       installing Starlink
     </span>,
   ],
+
+  // The header strip's own count, out of the airlines the page lists. Both
+  // come from the dated facts, so the newest of those dates it, not the fleet
+  // data's stamp.
+  opening: () =>
+    NEWEST_FACT
+      ? `As of ${formatFactDate(NEWEST_FACT)}, the date of our newest airline source, ${FLYING_COUNT} of the ${AIRLINE_FACTS.length} airlines we follow fly Starlink Wi-Fi or are installing it.`
+      : null,
 
   intro: () => (
     <>
