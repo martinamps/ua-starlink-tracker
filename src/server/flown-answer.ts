@@ -16,6 +16,7 @@
  */
 
 import { type CompanionLeg, legPairKey } from "../api/check-flight-core";
+import { flownDepartureRecords, readOnFlightDay } from "../api/flown-record";
 import { type DayLeg, inTravelOrder, unansweredLegs } from "../client/flight-answer";
 import type {
   FlownAnswer,
@@ -25,86 +26,17 @@ import type {
 } from "../components/check-flight/types";
 import { tailHref } from "../components/tail-link";
 import { type AssignmentLogRow, flagReadAt } from "../database/assignment-log";
-import { DAY_SEC } from "../database/sql/windows";
 import { toIata } from "../utils/airport-code";
 import { airportTimezone } from "../utils/airport-tz";
-import { flownConfirmed } from "../utils/ics";
 import type { RequestContext, ScopedReader } from "./context";
-
-/**
- * Two departure times this far apart from one airport on one local date are
- * told as two departures, not as one delayed flight with a new aircraft. The
- * page says it cannot tell which, so the cut only decides how rows are shown.
- */
-const SEPARATE_DEPARTURE_SEC = 12 * 3600;
-
-/**
- * How long before the scheduled departure a flag still counts as read on the
- * flight's day. A listed plane on a coming flight is re-read every few hours,
- * so this only bites on a row a lookup wrote days ahead and nothing refreshed.
- */
-const STATUS_READ_WITHIN_SEC = DAY_SEC;
-
-/**
- * "Close to departure" in words. A tail with a departure inside six hours is
- * re-read every 1 to 1.5 hours (flownConfirmed's note), so one still on the
- * flight was seen inside two; a longer silence before departure is a missed
- * read or a plane that moved off, and the page then says "was assigned".
- */
-const CLOSE_TO_DEPARTURE_SEC = 2 * 3600;
 
 const flag = (starlink: number | null): boolean | null =>
   starlink === null ? null : starlink === 1;
-
-/** Was the row's flag read on the day of the departure it is told for. */
-function readOnFlightDay(row: AssignmentLogRow, departure: number | null): boolean {
-  if (departure === null) return false;
-  const readAt = flagReadAt(row);
-  return readAt <= departure && readAt >= departure - STATUS_READ_WITHIN_SEC;
-}
 
 function changeOf(from: boolean | null, to: boolean | null): SwapStarlinkChange {
   if (from === null || to === null) return "unknown";
   if (from === to) return "same";
   return to ? "gained" : "lost";
-}
-
-/** One airport's rows for the date, cut where the departure times part. */
-function departuresOf(rows: AssignmentLogRow[]): AssignmentLogRow[][] {
-  const timed = rows
-    .filter((r) => r.departure_time !== null)
-    .sort((a, b) => (a.departure_time ?? 0) - (b.departure_time ?? 0));
-  const groups: AssignmentLogRow[][] = [];
-  for (const r of timed) {
-    const last = groups[groups.length - 1];
-    const prev = last?.[last.length - 1];
-    if (
-      last &&
-      prev &&
-      (r.departure_time ?? 0) - (prev.departure_time ?? 0) <= SEPARATE_DEPARTURE_SEC
-    ) {
-      last.push(r);
-    } else {
-      groups.push([r]);
-    }
-  }
-  // A row with no time can't be placed; it rides with the first departure.
-  const untimed = rows.filter((r) => r.departure_time === null);
-  if (untimed.length > 0) {
-    if (groups.length === 0) groups.push(untimed);
-    else groups[0].push(...untimed);
-  }
-  return groups;
-}
-
-/** The aircraft last seen assigned, as the feed's flownRecord picks it. */
-function lastSeen(rows: AssignmentLogRow[]): AssignmentLogRow {
-  return rows.reduce((best, r) =>
-    r.last_seen > best.last_seen ||
-    (r.last_seen === best.last_seen && r.first_seen > best.first_seen)
-      ? r
-      : best
-  );
 }
 
 function swapOf(
@@ -155,24 +87,12 @@ export function flownDepartures(
   describe: (tail: string) => { aircraft: string | null; href: string | null },
   listedSince: (tail: string) => string | null = () => null
 ): { departures: FlownDeparture[]; repeated: string[] } {
-  const byAirport = new Map<string, AssignmentLogRow[]>();
-  for (const r of history) {
-    const dep = toIata(r.departure_airport);
-    byAirport.set(dep, [...(byAirport.get(dep) ?? []), r]);
-  }
-  const groups = [...byAirport].flatMap(([dep, rows]) => {
-    const cut = departuresOf(rows);
-    return cut.map((g) => ({ dep, rows: g, repeated: cut.length > 1 }));
-  });
+  const groups = flownDepartureRecords(history);
   const several = groups.length > 1;
   const departures = groups
-    .map(({ dep, rows }): FlownDeparture => {
-      const record = lastSeen(rows);
+    .map(({ dep, rows, record, withdrawn, confirmed, near, flagAsOfFlight }): FlownDeparture => {
       const arr = record.arrival_airport ? toIata(record.arrival_airport) : null;
       const zone = airportTimezone(dep) ?? null;
-      const withdrawn = !!record.withdrawn_at;
-      const confirmed = flownConfirmed(record) && !withdrawn;
-      const asOfFlight = readOnFlightDay(record, record.departure_time);
       const starlink = flag(record.starlink);
       return {
         origin: dep,
@@ -183,14 +103,11 @@ export function flownDepartures(
         ...describe(record.tail_number),
         starlink,
         starlinkReadAt: flagReadAt(record),
-        starlinkAsOfFlight: asOfFlight,
-        listedSince: asOfFlight && starlink !== null ? null : listedSince(record.tail_number),
+        starlinkAsOfFlight: flagAsOfFlight,
+        listedSince: flagAsOfFlight && starlink !== null ? null : listedSince(record.tail_number),
         lastSeen: record.last_seen,
         confirmed,
-        near:
-          confirmed &&
-          record.departure_time !== null &&
-          record.last_seen >= record.departure_time - CLOSE_TO_DEPARTURE_SEC,
+        near,
         withdrawn,
         swap: swapOf(rows, record, zone, several ? { dep, arr } : null),
       };

@@ -62,6 +62,7 @@ import {
   type SameDayAlternative,
   type SameDayAlternativesQuery,
   getAssignmentHistory,
+  getFlaggedLogRows,
   getFlownAssignmentHistory,
   getHeldLegDays,
   getListedSightings,
@@ -486,6 +487,13 @@ export interface ScopedReader {
     start: number,
     end: number
   ): FlightAssignmentRow[];
+  /** The date's logged rows flagged Starlink when logged, on tails still
+   * listed, whose departure the archive holds, as schedule rows; spans
+   * operatingPartners like getListedSightings. */
+  getFlaggedLogRows(
+    variants: readonly string[],
+    depDate: string
+  ): Array<FlightAssignmentRow & { logAirline: string }>;
   /** Those sightings for every flight departing in [start, end), on this
    * scope's own airlines (the rows getStarlinkEdgeRows reads, no partners). */
   getListedSightingsBetween(start: number, end: number): FlightAssignmentRow[];
@@ -831,6 +839,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getLoggedDepartures: (d) => getLoggedDepartures(db, withOperatingPartners(airlines), d),
     getListedSightings: (v, s, e) =>
       getListedSightings(db, withOperatingPartners(airlines), v, s, e),
+    getFlaggedLogRows: (v, d) => getFlaggedLogRows(db, withOperatingPartners(airlines), v, d),
     getListedSightingsBetween: (s, e) => getListedSightingsBetween(db, airlines, s, e),
     getAirlineTypeCount: (family) => (scope === "ALL" ? null : airlineTypeCount(db, scope, family)),
     getNamedOfType: (family) => (scope === "ALL" ? 0 : namedOfType(db, scope, family)),
