@@ -1,14 +1,15 @@
 /**
  * A flown flight reads final the day after, wherever a traveller looks: the
- * calendar feed turns final once every logged departure has left (not two
- * UTC dates on), and the past-date page names every leg the dated page
- * names, the ones we hold no aircraft for included.
+ * calendar feed turns final once every logged leg is over and the date has
+ * ended at each airport they touch (not two UTC dates on), and the past-date
+ * page names every leg the dated page names, the ones we hold no aircraft for
+ * included.
  *
  * Seeded on fresh databases: no outside request is made.
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { createApp } from "../src/server/app";
@@ -32,6 +33,7 @@ function log(
     tail: string;
     starlink: 1 | 0 | null;
     departure: number;
+    arrival?: number;
   }
 ): void {
   db.query(
@@ -47,7 +49,7 @@ function log(
     r.tail,
     r.starlink,
     r.departure,
-    r.departure + 2 * HOUR,
+    r.arrival ?? r.departure + 2 * HOUR,
     r.departure - 20 * HOUR,
     Math.min(r.departure - HOUR, now)
   );
@@ -64,29 +66,42 @@ beforeAll(() => setAssignmentFetcher(async () => []));
 afterAll(() => setAssignmentFetcher(null));
 
 describe("the calendar feed the day after", () => {
-  const yesterday = isoDay(now - DAY);
+  // The clock is pinned inside the UTC day after `date`, so each case sits at
+  // a known hour against the airports' local midnights whenever the suite runs.
+  const date = isoDay(now - DAY);
+  const next = isoDay(now);
+  const clock = (hourUtc: number) => setSystemTime(new Date(at(next, hourUtc) * 1000));
+  afterEach(() => setSystemTime());
 
-  test("is final once every logged departure has left", async () => {
+  async function feedSummary(db: Database, fn: string): Promise<string> {
+    const { status, text } = await bodyOf(createApp(db), `/cal/${fn}/${date}.ics`, UA);
+    expect(status).toBe(200);
+    return summaryOf(text);
+  }
+  const FINAL = /^(Flown|Date passed)/;
+
+  test("is final once the flight is over and its date has ended locally", async () => {
+    clock(9); // 01:00 PST: the date is over at DEN, SFO and SAN.
     const db = makeFreshDb();
     log(db, {
       fn: "UA1561",
-      date: yesterday,
+      date,
       dep: "DEN",
       arr: "SFO",
       tail: "N14553",
       starlink: 1,
-      departure: at(yesterday, 2),
+      departure: at(date, 15),
     });
     log(db, {
       fn: "UA1561",
-      date: yesterday,
+      date,
       dep: "SFO",
       arr: "SAN",
       tail: "N78285",
       starlink: 1,
-      departure: at(yesterday, 5),
+      departure: at(date, 18),
     });
-    const { status, text } = await bodyOf(createApp(db), `/cal/UA1561/${yesterday}.ics`, UA);
+    const { status, text } = await bodyOf(createApp(db), `/cal/UA1561/${date}.ics`, UA);
     expect(status).toBe(200);
     const summary = summaryOf(text);
     expect(summary).toMatch(/^Flown: UA1561/);
@@ -95,20 +110,86 @@ describe("the calendar feed the day after", () => {
   });
 
   test("stays live while a departure of that date is still to leave", async () => {
+    clock(1);
     const db = makeFreshDb();
     // A late-evening departure in the Americas leaves after 00:00Z.
     log(db, {
-      fn: "UA1561",
-      date: yesterday,
+      fn: "UA1562",
+      date,
       dep: "DEN",
       arr: "SFO",
       tail: "N14553",
       starlink: 1,
-      departure: now + 2 * HOUR,
+      departure: at(next, 3),
     });
-    const { status, text } = await bodyOf(createApp(db), `/cal/UA1561/${yesterday}.ics`, UA);
-    expect(status).toBe(200);
-    expect(summaryOf(text)).not.toMatch(/^(Flown|Date passed)/);
+    expect(await feedSummary(db, "UA1562")).not.toMatch(FINAL);
+  });
+
+  test("stays live for a delayed flight until the date ends at its airports", async () => {
+    // Scheduled 18:00 EST, so the logged time has passed; the plane may still
+    // be at the gate and swap.
+    const db = makeFreshDb();
+    log(db, {
+      fn: "UA1563",
+      date,
+      dep: "EWR",
+      arr: "ORD",
+      tail: "N11111",
+      starlink: 1,
+      departure: at(date, 23),
+    });
+    clock(2); // 21:00 EST
+    expect(await feedSummary(db, "UA1563")).not.toMatch(FINAL);
+    clock(7); // past midnight at EWR and ORD
+    expect(await feedSummary(db, "UA1563")).toMatch(/^Flown: UA1563/);
+  });
+
+  test("stays live while a later leg we hold no plane for can still fly", async () => {
+    // EWR→FLL and FLL→IAH logged; IAH→DFW leaves IAH later that evening.
+    const db = makeFreshDb();
+    log(db, {
+      fn: "UA1338",
+      date,
+      dep: "EWR",
+      arr: "FLL",
+      tail: "N39461",
+      starlink: 1,
+      departure: at(date, 19),
+    });
+    log(db, {
+      fn: "UA1338",
+      date,
+      dep: "FLL",
+      arr: "IAH",
+      tail: "N39461",
+      starlink: 1,
+      departure: at(next, 0),
+    });
+    clock(3); // both logged legs are in; 21:00 CST at IAH
+    expect(await feedSummary(db, "UA1338")).not.toMatch(FINAL);
+    clock(7); // the date is over at IAH too
+    expect(await feedSummary(db, "UA1338")).toMatch(/^Flown: UA1338/);
+  });
+
+  test("stays live through an overnight leg until it lands", async () => {
+    // A red-eye leaving SFO at 23:30 PST on the date, landing at EWR next morning.
+    const db = makeFreshDb();
+    log(db, {
+      fn: "UA1564",
+      date,
+      dep: "SFO",
+      arr: "EWR",
+      tail: "N22222",
+      starlink: 1,
+      departure: at(next, 7.5),
+      arrival: at(next, 13),
+    });
+    clock(7.75); // departed, 23:45 PST: SFO is still on the date
+    expect(await feedSummary(db, "UA1564")).not.toMatch(FINAL);
+    clock(9); // the date is over at SFO, the plane is still in the air
+    expect(await feedSummary(db, "UA1564")).not.toMatch(FINAL);
+    clock(14);
+    expect(await feedSummary(db, "UA1564")).toMatch(/^Flown: UA1564/);
   });
 });
 
