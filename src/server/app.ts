@@ -229,6 +229,7 @@ import ComparePage, { type CompareSide } from "../components/compare-page";
 import EmbedPage from "../components/embed-page";
 import { breadcrumbJsonLd, faqJsonLd, homeFaqJsonLd, jsonLdBlock } from "../components/faq";
 import FleetPage, { type FleetTypeLink } from "../components/fleet-page";
+import { familyLabel } from "../components/fleet/type-bars";
 import FreeTermsPage, { freeTermsAnswer } from "../components/free-terms-page";
 import { weeklyInstalls } from "../components/home/rollout";
 import HowToCheckPage from "../components/how-to-check-page";
@@ -399,7 +400,7 @@ import {
   tenantScope,
 } from "./context";
 import { type CrawlerDns, createCrawlerVerifier } from "./crawler-verify";
-import { FLEET_QUERY_MAX, resolveFleetQuery } from "./fleet-search";
+import { FLEET_QUERY_MAX, type ListedType, resolveFleetQuery } from "./fleet-search";
 import { NOTICE_PREFIX, countNotice, createNoticeHandler } from "./flight-notice";
 import { flownAnswerFor } from "./flown-answer";
 import {
@@ -5324,6 +5325,25 @@ function fleetItemListJsonLd(
 const fleetTypeLinks = (ctx: RequestContext): FleetTypeLink[] =>
   servedAircraftPages(ctx).map((d) => ({ family: d.family, slug: d.slug, short: d.short }));
 
+/** The by-type list's rows that have no type page here, named as the list
+ * names them, for the search box to point at instead of saying "no such type". */
+function listedWithoutPage(ctx: RequestContext, families: FleetPageData["families"]): ListedType[] {
+  const cfg = tenantConfig(ctx.tenant);
+  if (!cfg) return [];
+  const served = new Set(servedAircraftPages(ctx).map((d) => d.family));
+  const defs = aircraftPagesFor(cfg.code);
+  return families
+    .filter((f) => f.family !== "unknown" && !served.has(f.family))
+    .map((f) => {
+      const label = familyLabel(f.family);
+      const def = defs.find((d) => d.family === f.family);
+      return {
+        label,
+        names: def ? [label, def.slug, def.short, def.name, ...def.aliases] : [label, f.family],
+      };
+    });
+}
+
 const fleetPage: Handler = (ctx) => {
   const data = ctx.reader.getProgrammeFleetPageData();
   const cfg = tenantConfig(ctx.tenant);
@@ -5334,6 +5354,7 @@ const fleetPage: Handler = (ctx) => {
       : resolveFleetQuery(rawQuery, {
           pinned: cfg,
           types: servedAircraftPages(ctx),
+          listed: listedWithoutPage(ctx, data.families),
           tailUrl: (typed) => tailAnswerUrl(ctx, typed),
           tails: data.allTails.map((t) => t.tail),
           listedTailHref: (tail) => tailHref(ctx.site, tail) ?? `/fleet#t-${tail}`,
