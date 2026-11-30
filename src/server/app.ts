@@ -6609,11 +6609,20 @@ function trackedAirlineShare(
   return {
     slug: airlineSlug(cfg),
     preview: trackedAirlinePreview(cfg, stat, facts),
-    // A tracked airline with no data stamp yet still has its facts' date.
-    asOf:
-      sharePictureDate(ctx.getReader(cfg.code).getLastUpdatedRaw()) ??
-      (facts ? factsStamp(facts).date : null),
+    asOf: laterDate(
+      sharePictureDate(ctx.getReader(cfg.code).getLastUpdatedRaw()),
+      facts ? factsStamp(facts).date : null
+    ),
   };
+}
+
+/** A tracked airline's picture is stamped with the later of its data date
+ * and its facts' date, so a stalled data stamp never reads older than the
+ * dated sentence printed above it. Either may be missing. ISO dates (a facts
+ * date may be month-precision) order as strings. */
+function laterDate(a: string | null, b: string | null): string | null {
+  if (!a || !b) return a ?? b;
+  return a >= b ? a : b;
 }
 
 function factsAirlineShare(entry: AirlineFactsEntry): AirlineShare {

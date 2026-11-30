@@ -8,9 +8,16 @@
 
 import { beforeAll, describe, expect, test } from "bun:test";
 import { SITES, airlineSlug, hubContentAirlines } from "../src/airlines/registry";
-import { contentOnlyFacts, factsForCode } from "../src/airlines/rollout-facts";
-import { cutClean, pictureSentence, previewDescription } from "../src/api/airline-preview";
+import { contentOnlyFacts, factsForCode, factsStamp } from "../src/airlines/rollout-facts";
+import {
+  cutClean,
+  factsAirlinePreview,
+  pictureCaption,
+  pictureSentence,
+  previewDescription,
+} from "../src/api/airline-preview";
 import { parseSharePicturePath } from "../src/api/share-picture";
+import { factsPageStage } from "../src/components/atoms";
 import { createApp } from "../src/server/app";
 import { SHARE_CARD_HEIGHT, SHARE_CARD_WIDTH, sentenceLines } from "../src/share/card";
 import { openSnapshot, req } from "./helpers";
@@ -69,12 +76,14 @@ const pages = () => [
         slug: airlineSlug(cfg),
         names: [cfg.name, cfg.shortName, facts?.titleName ?? cfg.shortName],
         summary: facts?.summary ?? cfg.rollout.phaseNote,
+        factsDate: facts ? factsStamp(facts).date : null,
       };
     }),
   ...contentOnlyFacts().map((e) => ({
     slug: e.slug,
     names: [e.name, e.shortName, e.titleName ?? e.shortName],
     summary: e.summary,
+    factsDate: factsStamp(e).date as string | null,
   })),
 ];
 
@@ -121,7 +130,10 @@ describe("hub airline link previews", () => {
       const url = new URL(h.ogImage ?? "");
       expect(url.host, p.slug).toBe(HUB);
       expect(url.pathname, p.slug).toBe(`/static/share/airline/${p.slug}.png`);
-      expect(url.searchParams.get("d") ?? "", p.slug).toMatch(/^\d{4}-\d{2}(?:-\d{2})?$/);
+      const d = url.searchParams.get("d") ?? "";
+      expect(d, p.slug).toMatch(/^\d{4}-\d{2}(?:-\d{2})?$/);
+      // Never older than the dated sentence the picture prints.
+      if (p.factsDate) expect(d >= p.factsDate, `${p.slug}: ${d} < ${p.factsDate}`).toBe(true);
       expect(h.twitterImage, p.slug).toBe(h.ogImage);
       expect((h.alt ?? "").length, p.slug).toBeGreaterThan(0);
       seen.add(url.pathname);
@@ -155,6 +167,36 @@ describe("hub airline link previews", () => {
   });
 });
 
+describe("picture captions", () => {
+  test("a caption's detail opens with a word, never the label's punctuation", () => {
+    const labels = contentOnlyFacts().map((e) => factsPageStage(e));
+    labels.push({ stage: "Installing", label: "Installing; British Airways gives no count" });
+    labels.push({ stage: "Complete", label: "Complete (Airbus fleet)" });
+    for (const l of labels) {
+      const caption = pictureCaption(l);
+      const detail = caption.split(" · ")[1];
+      if (detail !== undefined) expect(detail, `${l.label} → ${caption}`).toMatch(/^[\p{L}\p{N}]/u);
+      expect(caption, l.label).not.toMatch(/[·;:,(]\s*$/);
+    }
+    expect(
+      pictureCaption({ stage: "Installing", label: "Installing; British Airways gives no count" })
+    ).toBe("Starlink rollout · British Airways gives no count");
+    expect(pictureCaption({ stage: "Complete", label: "Complete (Airbus fleet)" })).toBe(
+      "Starlink rollout · Airbus fleet"
+    );
+  });
+
+  test("an airline that has no Starlink is not captioned as a rollout", () => {
+    for (const e of contentOnlyFacts()) {
+      const { answer } = factsAirlinePreview(e);
+      const no = answer.figure === "Not Starlink" || answer.figure === "No deal announced";
+      expect(answer.caption?.startsWith(no ? "Starlink status" : "Starlink rollout"), e.slug).toBe(
+        true
+      );
+    }
+  });
+});
+
 describe("cutting a summary", () => {
   const long =
     "Starlink on more than 640 aircraft per the October 20, 2026 results, and on more than half of its daily flights as of November 12, 2026; it expects nearly 64% of daily flights by the end of 2026.";
@@ -165,6 +207,14 @@ describe("cutting a summary", () => {
       "Starlink on more than 640 aircraft per the October 20, 2026 results, and on more than half of its daily flights as of November 12, 2026…"
     );
     expect(cutClean("U.S. carriers fly it. Not mine.", 25)).toBe("U.S. carriers fly it.");
+    // A word cut would leave "new Airbus and Embraer…" hanging; the clause
+    // cut ends where a thought ends, and a comma inside parentheses is no clause.
+    expect(
+      cutClean(
+        "LATAM chose SES multi-orbit (GEO plus Eutelsat OneWeb LEO), investing over US$25 million to equip more than 60 new Airbus and Embraer aircraft.",
+        136
+      )
+    ).toBe("LATAM chose SES multi-orbit (GEO plus Eutelsat OneWeb LEO)…");
     const word = cutClean("alpha beta gamma delta epsilon", 20);
     expect(word).toBe("alpha beta gamma…");
   });

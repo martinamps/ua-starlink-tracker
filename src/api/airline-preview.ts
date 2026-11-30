@@ -29,10 +29,26 @@ const YEAR = /\b(?:19|20)\d{2}\b/;
 // capital: "U.S. carrier" and "united.com" stay whole.
 const SENTENCE_BREAK = /(?<=[a-z0-9%)”"][.!?])\s+(?=[A-Z0-9“"])/;
 
+/** Where a "; " or ", " ends a clause: never inside parentheses, where a
+ * comma only separates a list ("(Frontier, Wizz Air, …)"). */
+function lastClauseEnd(room: string): number {
+  let depth = 0;
+  let at = -1;
+  for (let i = 0; i < room.length - 1; i++) {
+    const ch = room[i];
+    if (ch === "(") depth++;
+    else if (ch === ")") depth = Math.max(0, depth - 1);
+    else if ((ch === ";" || ch === ",") && room[i + 1] === " " && depth === 0) at = i;
+  }
+  return at;
+}
+
 /**
  * The longest clean head of `text` within `max`: whole sentences where any
- * fit, else the first sentence up to its last "; " or ", " clause, else up to
- * a word. A cut head ends in an ellipsis.
+ * fit, else the first sentence up to its last clause (past a third of the
+ * room, so the head still says something), else up to a word. A word cut can
+ * leave a phrase hanging ("new Airbus and Embraer…"); a clause cut can't.
+ * A cut head ends in an ellipsis.
  */
 export function cutClean(text: string, max: number): string {
   if (text.length <= max) return text;
@@ -44,9 +60,9 @@ export function cutClean(text: string, max: number): string {
   }
   if (kept) return kept;
   const room = text.slice(0, max - 1);
-  const clause = Math.max(room.lastIndexOf("; "), room.lastIndexOf(", "));
+  const clause = lastClauseEnd(room);
   const word = room.lastIndexOf(" ");
-  const at = clause > max / 2 ? clause : word > max / 2 ? word : room.length;
+  const at = clause > max / 3 ? clause : word > max / 2 ? word : room.length;
   return `${room.slice(0, at).replace(/[\s,;:.—–-]+$/, "")}…`;
 }
 
@@ -66,14 +82,25 @@ export function previewDescription(
 
 /** The pill's words past its stage, for the picture's caption under that
  * stage: "Announced · From 2027" → "From 2027", "Complete (Airbus fleet)" →
- * "Airbus fleet". */
-function stageDetail({ stage, label }: { stage: string; label: string }): string {
+ * "Airbus fleet", "Installing; British Airways gives no count" → "British
+ * Airways gives no count". */
+export function stageDetail({ stage, label }: { stage: string; label: string }): string {
   if (!label.startsWith(stage)) return label;
   return label
     .slice(stage.length)
-    .replace(/^\s*[·(]?\s*/, "")
+    .replace(/^[\s·(;:,—–-]+/, "")
     .replace(/\)$/, "")
     .trim();
+}
+
+/** Under a no, the caption names a status, not a rollout. */
+const NO_ROLLOUT: readonly string[] = ["Not Starlink", "No deal announced"];
+
+export function pictureCaption(stage: { stage: string; label: string }): string {
+  const no = NO_ROLLOUT.includes(stage.stage);
+  const detail = stageDetail(stage);
+  if (!detail) return no ? "Starlink status" : "Starlink rollout status";
+  return `${no ? "Starlink status" : "Starlink rollout"} · ${detail}`;
 }
 
 /**
@@ -118,9 +145,7 @@ function preview(
       context: null,
       figure: stage.stage,
       tone: stageTone(stage.stage),
-      caption: stageDetail(stage)
-        ? `Starlink rollout · ${stageDetail(stage)}`
-        : "Starlink rollout status",
+      caption: pictureCaption(stage),
       sentence: pictureSentence(summary),
     },
   };
