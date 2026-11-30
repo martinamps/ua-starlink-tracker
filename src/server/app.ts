@@ -172,6 +172,7 @@ import {
 } from "../api/route-flights";
 import { clientScriptResponse } from "../client/bundle";
 import {
+  type AssignedLeg,
   type DayLeg,
   answerShown,
   datePassed,
@@ -410,7 +411,7 @@ import {
   isPassengerVerifyAudience,
   passengerVerifyEnabled,
 } from "./passenger-detect";
-import { planeSwapFor } from "./plane-swap";
+import { type ShownLeg, otherLegSwaps, planeSwapFor } from "./plane-swap";
 import { RECENT_PREFIX, RECENT_TAP_PATH, recentTap } from "./recent-checks";
 import { SHARE_TAP_PATH, fromOurPageInABrowser, recordShareShown, shareTap } from "./share-tap";
 import {
@@ -4391,6 +4392,36 @@ type ShownVerdict = Exclude<
   | { kind: "qatar_history" }
 >;
 
+/** The legs the card names, each with the plane it shows: a yes lists its
+ * Starlink flights, a lookup's no its segments. */
+function shownLegs(body: DatedAnswer["body"]): ShownLeg[] {
+  if (body.hasStarlink === true) {
+    return (body.flights ?? []).map((f) => ({
+      dep: f.departure_airport,
+      tail: f.tail_number,
+      starlink: true,
+    }));
+  }
+  return (body.fallback?.segments ?? []).map((s) => ({
+    dep: s.origin,
+    tail: s.tail_number,
+    starlink: s.hasStarlink,
+  }));
+}
+
+/** A no that names its plane in a sentence alone: the leg that plane is
+ * assigned to, from the verdict, for the card's rows. The body carries none,
+ * and the API's bytes stay as they are. */
+function assignedNoLeg(verdict: ShownVerdict, body: DatedAnswer["body"]): AssignedLeg | null {
+  if (body.hasStarlink !== false || (body.fallback?.segments?.length ?? 0) > 0) return null;
+  const a = verdictSummary(verdict).assignment;
+  if (!a) return null;
+  const origin = toIata(a.origin);
+  const destination = toIata(a.destination);
+  if (!/^[A-Z]{3}$/.test(origin) || !/^[A-Z]{3}$/.test(destination)) return null;
+  return { tail: a.tail, origin, destination, departure_time: a.departure || null };
+}
+
 /** datedAnswer, with the verdict it was rendered from. */
 async function datedShown(
   cfg: AirlineConfig,
@@ -4422,6 +4453,8 @@ async function datedShown(
     );
     const body = checkFlightBody(cfg, reader, verdict, date, {}) as DatedAnswer["body"];
     const dayLegs = datedDayLegs(cfg, reader, flightNumber, date, body, legParse);
+    const legSwaps = otherLegSwaps(reader, verdict, history, shownLegs(body));
+    const assigned = assignedNoLeg(verdict, body);
     const dated: DatedAnswer = {
       flightNumber,
       date,
@@ -4436,6 +4469,8 @@ async function datedShown(
         history,
         (body.flights ?? []).map((f) => f.departure_airport)
       ),
+      ...(legSwaps.length > 0 ? { legSwaps } : {}),
+      ...(assigned ? { assignedLeg: assigned } : {}),
     };
     return { verdict, dated };
   } catch (err) {

@@ -1,4 +1,4 @@
-import type { CheckFlightBody, DayLeg } from "../../client/flight-answer";
+import type { AssignedLeg, CheckFlightBody, DayLeg } from "../../client/flight-answer";
 import type { TypeOutlookRef } from "../outlook-copy";
 
 export interface FlightRouteFact {
@@ -147,6 +147,11 @@ export interface DatedAnswer {
   dayLegs?: DayLeg[];
   /** A change of aircraft on the answered departure, from our own log. */
   swap?: PlaneSwap | null;
+  /** Changes on the card's other legs (a number of two legs asked with no
+   * leg chosen), each naming its leg; absent when there are none. */
+  legSwaps?: PlaneSwap[];
+  /** A no that names its plane in a sentence: the leg that plane flies. */
+  assignedLeg?: AssignedLeg;
   /** The body's aircraft is a logged sighting read back (storedTailSightings),
    * last seen then: the card dates it and the browser still re-checks it. */
   seenAt?: number;
