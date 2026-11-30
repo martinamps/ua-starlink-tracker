@@ -83,12 +83,81 @@ describe("untrackedAirlineInfo", () => {
     expect(info?.source.second_hand).toBeUndefined();
   });
 
+  const brandCodes = AIRLINE_FACTS.flatMap((e) =>
+    Object.entries(e.brandCodes ?? {}).map(([code, brand]) => [code, brand, e] as const)
+  );
+
+  test("each group brand answers under its own code with its own newest fact, or not at all", () => {
+    expect(brandCodes.map(([code]) => code)).toEqual(
+      expect.arrayContaining(["F9", "LX", "OS", "SN", "OZ", "VY"])
+    );
+    for (const [code, brand, entry] of brandCodes) {
+      const pool = entry.facts.filter(
+        (f) => !f.superseded && (!f.brands || f.brands.includes(code))
+      );
+      const info = untrackedAirlineInfo(`${code}12`);
+      if (pool.length === 0) {
+        expect(info, `${code}: no fact of its own, yet answered`).toBeNull();
+        continue;
+      }
+      if (!info) throw new Error(`no info for ${code}`);
+      const fact = pool.find((f) => f.fact === info.fact);
+      if (!fact) throw new Error(`${code}: printed a fact that speaks for another brand`);
+      for (const f of pool) {
+        expect((f.asOf ?? f.accessed ?? "") <= (fact.asOf ?? fact.accessed ?? ""), code).toBe(true);
+      }
+      expect(info.airline).toBe(brand.name);
+      expect(info.iata).toBe(code);
+      expect(info.status).toBe(brand.standing?.status ?? entry.status);
+      expect(info.page).toBe(`https://${HUB}/airlines/${entry.slug}`);
+      expect(info.summary).toContain(info.fact);
+    }
+  });
+
+  test("a brand's own code quotes that brand, not the group's newest word", () => {
+    const quotes: Record<string, string> = {
+      F9: "Frontier",
+      LX: "SWISS",
+      OS: "Austrian Airlines",
+      SN: "Brussels Airlines",
+      OZ: "Asiana offers Starlink",
+      VY: "Vueling",
+    };
+    for (const [code, words] of Object.entries(quotes)) {
+      expect(untrackedAirlineInfo(`${code}100`)?.fact, code).toContain(words);
+    }
+    // Same day, same kind: Asiana's own page beats the two airlines' joint count.
+    expect(untrackedAirlineInfo("OZ100")?.source.url).toContain("flyasiana.com");
+    // Lufthansa's own code still answers with its newest word.
+    expect(untrackedAirlineInfo("LH100")?.fact).toContain("board letter");
+  });
+
+  test("a brand nothing reports flying reads as a dated not yet", () => {
+    const info = untrackedAirlineInfo("VY100");
+    expect(info?.flying).toBe(false);
+    expect(info?.lead).toBe(
+      "Not yet: Starlink is announced for Vueling, and we hold no report of an aircraft flying with it"
+    );
+    expect(info?.caveat).toBe("This is the airline's plan, not a check of this flight.");
+  });
+
+  test("a brand code is no other entry's code and no airline answered by flight", () => {
+    const entryCodes = new Set(AIRLINE_FACTS.map((e) => e.iata));
+    for (const [code, , entry] of brandCodes) {
+      expect(entryCodes.has(code), `${entry.slug}: ${code}`).toBe(false);
+      expect(lookupCodes.has(code), `${entry.slug}: ${code}`).toBe(false);
+      expect(code).toMatch(/^([A-Z][A-Z0-9]|\d[A-Z])$/);
+    }
+    expect(new Set(brandCodes.map(([code]) => code)).size).toBe(brandCodes.length);
+  });
+
   test("a brand tag names a code the group's entry answers or a brand it lists", () => {
     for (const e of AIRLINE_FACTS) {
       for (const f of e.facts) {
         for (const code of f.brands ?? []) {
           expect(code, e.slug).toMatch(/^([A-Z][A-Z0-9]|\d[A-Z])$/);
           expect(e.aliases?.length ?? 0, `${e.slug}: brands on one brand`).toBeGreaterThan(0);
+          expect([e.iata, ...Object.keys(e.brandCodes ?? {})], e.slug).toContain(code);
         }
       }
     }
@@ -239,6 +308,39 @@ describe("hub REST answers", () => {
     const r = await api(UA, "/api/check-flight", `${known.iata}100`);
     expect(r.status).toBe(404);
     expect(Object.keys(r.body)).toEqual(["error"]);
+  });
+});
+
+describe("a group brand's code on every surface", () => {
+  test("the hub's REST answer adds the brand's fact behind the unchanged error", async () => {
+    for (const path of ["/api/check-any-flight", "/api/check-flight"]) {
+      const plain = await api(HUB, path, `${NO_ENTRY}100`);
+      const brand = await api(HUB, path, "SN100");
+      expect(brand.status).toBe(plain.status);
+      expect(Object.keys(brand.body)).toEqual(["error", "airline_info"]);
+      expect(brand.body.error).toBe(plain.body.error as string);
+      expect(brand.body.airline_info).toEqual(untrackedAirlineInfo("SN100"));
+    }
+  });
+
+  test("MCP check_flight on the hub follows the refusal with it", async () => {
+    const plain = await mcpTool(app, HUB, "check_flight", {
+      flight_number: `${NO_ENTRY}100`,
+      date: DATE,
+    });
+    const brand = await mcpTool(app, HUB, "check_flight", { flight_number: "LX100", date: DATE });
+    expect(brand.text).toBe(`${plain.text}\n\n${untrackedAirlineInfo("LX100")?.summary}`);
+  });
+
+  test("United's site and server add nothing", async () => {
+    const r = await api(UA, "/api/check-flight", "OZ100");
+    expect(Object.keys(r.body)).toEqual(["error"]);
+    const a = await mcpTool(app, UA, "check_flight", { flight_number: "F9100", date: DATE });
+    const b = await mcpTool(app, UA, "check_flight", {
+      flight_number: `${NO_ENTRY}100`,
+      date: DATE,
+    });
+    expect(a.text).toBe(b.text);
   });
 });
 

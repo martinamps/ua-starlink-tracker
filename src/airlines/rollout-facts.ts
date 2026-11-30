@@ -168,6 +168,18 @@ export interface AirlineFactsEntry {
   /** Alternate slugs that 301 to the canonical one (constituent brands of a
    * group deal, common misspellings). Must not collide with any slug. */
   aliases?: string[];
+  /** A group entry's other brands that sell flights under their own code,
+   * keyed by that code. A lookup under one answers with the newest fact that
+   * speaks for that brand (`brands`) or for the whole group, never with
+   * another brand's, and with nothing where there is neither. */
+  brandCodes?: Readonly<Record<string, GroupBrand>>;
+}
+
+export interface GroupBrand {
+  name: string;
+  /** Where the brand's own standing is not the entry's: a brand no fact
+   * reports flying is "announced" inside an entry that is installing. */
+  standing?: { status: RolloutFactsStatus; statusLabel: string };
 }
 
 // Ordered roughly by how far along each program is; the index groups by
@@ -574,12 +586,18 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     summary:
       "First Starlink flight on August 19, 2026 (A320neo D-AINM, Frankfurt–Rome), followed by Austrian (A320neo OE-LXF) in September, SWISS (A320neo HB-JDM) on September 28 and Brussels Airlines (A320neo OO-SBA) on November 9. The first long-haul aircraft, Lufthansa's A350-1000 D-AIFA, flies with it from December 3; rolling out to some 850 aircraft group-wide by 2029.",
     aliases: ["austrian", "swiss", "brussels-airlines"],
+    brandCodes: {
+      LX: { name: "SWISS" },
+      OS: { name: "Austrian Airlines" },
+      SN: { name: "Brussels Airlines" },
+    },
     facts: [
       {
         // Internal letter, not a company announcement; Lufthansa declined to add
         // anything. It doesn't say how access will be charged, so neither do we.
         fact: "An internal Lufthansa Airlines board letter reported on November 20, 2026 says ten more aircraft a month are to get Starlink, and that the airline wants to earn revenue from Wi-Fi access. The letter doesn't say how; access is free with a Travel ID or Miles & More account for now.",
         asOf: "2026-11-20",
+        brands: ["LH"],
         source: {
           label: "airliners.de",
           url: "https://www.airliners.de/lufthansa-starlink-einbau-flugzeuge-monat-beschleunigen/91635",
@@ -589,6 +607,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "Brussels Airlines' first Starlink aircraft, A320neo OO-SBA, flew its first commercial flight with Wi-Fi on November 9, 2026 (SN2257 Brussels–Copenhagen). Brussels Airlines plans to have 15 aircraft equipped by the first half of 2027, free in all booking classes for passengers with a Travel ID or Miles & More account.",
         asOf: "2026-11-09",
+        brands: ["SN"],
         source: {
           label: "Brussels Airlines press release",
           url: "https://press.brusselsairlines.com/free-starlink-high-speed-wi-fi-takes-off-with-brussels-airlines",
@@ -598,6 +617,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "Lufthansa's first Airbus A350-1000, D-AIFA, is the group's first long-haul aircraft with Starlink Wi-Fi, starting with its first scheduled flight, Munich to Tokyo Haneda, on December 3, 2026.",
         asOf: "2026-11-11",
+        brands: ["LH"],
         source: {
           label: "Lufthansa Group newsroom",
           url: "https://newsroom.lufthansagroup.com/en/lufthansas-first-airbus-a350-1000-welcome-to-munich/",
@@ -606,6 +626,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "Lufthansa operated its first Starlink flight on August 19, 2026 (A320neo D-AINM on LH234 Frankfurt–Rome), with up to ten more A320-family aircraft planned for 2026 and a group-wide rollout to some 850 aircraft by 2029. Access is free for Miles & More members and Travel ID users.",
         asOf: "2026-08-19",
+        brands: ["LH"],
         source: {
           label: "Lufthansa Group newsroom",
           url: "https://newsroom.lufthansagroup.com/en/lufthansa-takes-off-with-starlink-high-speed-internet-for-the-first-time/",
@@ -615,6 +636,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "Austrian Airlines' first Starlink aircraft, A320neo OE-LXF, took off on its first scheduled flight to Porto in September 2026. Austrian aims to have 20 of its aircraft fitted with Lufthansa Group Wi-Fi powered by Starlink by the end of the 2026/27 winter flight schedule, free for all Miles & More members and Travel ID users across all travel classes.",
         asOf: "2026-09-08",
+        brands: ["OS"],
         source: {
           label: "PAX International (Austrian Airlines release)",
           url: "https://www.pax-intl.com/ife-connectivity/connectivity-and-satellites/2026/09/08/austrian-airlines-brings-starlink-high-speed-internet-onboard/",
@@ -624,6 +646,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "SWISS's first Starlink aircraft, A320neo HB-JDM, entered scheduled service on September 28, 2026 on LX1852 from Zurich to Thessaloniki. SWISS will soon equip three aircraft from the A320 family and expects its entire fleet to have the technology by the end of 2029.",
         asOf: "2026-09-28",
+        brands: ["LX"],
         source: {
           label: "PAX International (SWISS release)",
           url: "https://www.pax-intl.com/ife-connectivity/connectivity-and-satellites/2026/09/29/swiss-connects-passengers-with-starlink-wi-fi-onboard/",
@@ -661,6 +684,11 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     summary:
       "British Airways said on March 19, 2026 that it was fitting Starlink to its 787-8 fleet and that its whole fleet of more than 300 aircraft, not BA Cityflyer, would have it within two years, free in every cabin. It has published no count since. The IAG deal (announced November 2025) covers 500+ aircraft, including Aer Lingus and Iberia.",
     aliases: ["british-airways", "vueling", "level"],
+    // LEVEL sells its flights under Iberia's code, so only Vueling has one.
+    // IAG's deal is the one word held for Vueling; nothing reports it flying.
+    brandCodes: {
+      VY: { name: "Vueling", standing: { status: "announced", statusLabel: "Announced" } },
+    },
     facts: [
       {
         // The old wording's "no paid tiers or loyalty gates" was sourced to a
@@ -687,6 +715,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // this one is the fleet-wide answer.
         fact: "British Airways says Starlink is available to all customers, in every cabin, free of charge, and that its entire fleet of more than 300 aircraft will have it within two years, covering its long-haul and short-haul fleets but excluding BA Cityflyer. It said it was then fitting Starlink to its 787-8 fleet.",
         asOf: "2026-03-19",
+        brands: ["BA"],
         source: {
           label: "British Airways media centre",
           url: "https://mediacentre.britishairways.com/news/19032026/british-airways-first-starlink-flight-takes-off-making-the-airline-the-first-in-the-uk-to-launch-the-fastest-wi-fi-in-the-sky",
@@ -699,6 +728,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // airline's own words of the day.
         fact: "British Airways became the first UK airline to launch Starlink Wi-Fi on March 19, 2026, on a flight to Houston, Texas; the 787-8 bound for Houston was the first aircraft in its fleet to be connected.",
         asOf: "2026-03-19",
+        brands: ["BA"],
         source: {
           label: "British Airways media centre",
           url: "https://mediacentre.britishairways.com/news/19032026/british-airways-first-starlink-flight-takes-off-making-the-airline-the-first-in-the-uk-to-launch-the-fastest-wi-fi-in-the-sky",
@@ -1174,10 +1204,12 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     summary:
       "Free Starlink since September 15, 2026, now on 42 Korean Air and Asiana aircraft (about 20% of their combined fleet of 208), including 14 A350s and 7 A330s at Asiana. Every Korean Air and ex-Asiana aircraft is targeted by the end of 2027.",
     aliases: ["asiana"],
+    brandCodes: { OZ: { name: "Asiana Airlines" } },
     facts: [
       {
         fact: "Korean Air turned on free Starlink Wi-Fi as of September 15, 2026, initially on four widebody aircraft (three Airbus A350-900s and one Boeing 777-300ER) deployed on medium and long haul routes across the Americas, Europe, and Southeast Asia, with all Korean Air and ex-Asiana planes planned to have the service by the end of 2027.",
         asOf: "2026-09-15",
+        brands: ["KE"],
         source: {
           label: "One Mile at a Time",
           url: "https://onemileatatime.com/news/korean-air-free-starlink-wi-fi/",
@@ -1187,6 +1219,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "Asiana's day-one Starlink fleet is nine Airbus A350-900s and one A330-300, mainly on medium- and long-haul routes to the Americas, Europe, and Southeast Asia, with free access across all cabin classes.",
         asOf: "2026-09-15",
+        brands: ["OZ"],
         source: {
           label: "TeslaNorth",
           url: "https://teslanorth.com/2026/09/15/asiana-airlines-starlink-free-wifi-onboard/",
@@ -1204,6 +1237,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "Asiana offers Starlink on select routes flown by 14 A350s and 7 A330s, and says it cannot confirm in advance whether a given flight will have it because aircraft assignments can change.",
         accessed: "2026-11-17",
+        brands: ["OZ"],
         source: {
           label: "Asiana Airlines",
           url: "https://flyasiana.com/C/US/EN/contents/inflight-wi-fi",
@@ -1535,6 +1569,14 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     summary:
       "The Indigo Partners airlines (Frontier, Wizz Air, Volaris, JetSMART and Cebu Pacific) expect Starlink on more than 1,000 aircraft; Frontier says its installs start in the first quarter of 2027.",
     aliases: ["cebu-pacific", "frontier", "wizz-air", "volaris", "jetsmart"],
+    // Wizz Air, Volaris and JetSMART have no fact of their own here yet: only
+    // Cebu Pacific's release names them, so their lookups stay unanswered.
+    brandCodes: {
+      F9: { name: "Frontier" },
+      W6: { name: "Wizz Air" },
+      Y4: { name: "Volaris" },
+      JA: { name: "JetSMART" },
+    },
     facts: [
       {
         fact: "Cebu Pacific will be Southeast Asia's first low-cost carrier with Starlink, part of an Indigo Partners portfolio deal (Frontier, Wizz Air, Volaris, JetSMART, Cebu Pacific) covering more than 1,000 aircraft.",
