@@ -22,7 +22,7 @@ import {
 } from "../../components/layout";
 import type { Link } from "../../components/layout";
 import { TrackerLinks } from "../../components/tracker-links";
-import { fmt } from "../../components/ui/format";
+import { fmt, longDate } from "../../components/ui/format";
 import {
   byPublishedCount,
   countingMethodSentences,
@@ -31,12 +31,7 @@ import {
   typeSumFigure,
 } from "../published-count";
 import { AIRLINES, SITES, airlineHomeUrl, publicAirlines } from "../registry";
-import {
-  AIRLINE_FACTS,
-  type AirlineFactsEntry,
-  formatFactDate,
-  latestFactDate,
-} from "../rollout-facts";
+import { AIRLINE_FACTS, type AirlineFactsEntry, latestFactDate } from "../rollout-facts";
 import type { AirlineContent, HeroProps, HubHomeLinks } from "./index";
 
 // The hub answers cross-airline questions; United-specific intent belongs to
@@ -262,7 +257,7 @@ export const content: AirlineContent = {
   // data's stamp.
   opening: () =>
     NEWEST_FACT
-      ? `As of ${formatFactDate(NEWEST_FACT)}, the date of our newest airline source, ${FLYING_COUNT} of the ${AIRLINE_FACTS.length} airlines we follow fly Starlink Wi-Fi or are installing it.`
+      ? `As of ${longDate(NEWEST_FACT)}, the date of our newest airline source, ${FLYING_COUNT} of the ${AIRLINE_FACTS.length} airlines we follow fly Starlink Wi-Fi or are installing it.`
       : null,
 
   intro: () => (
