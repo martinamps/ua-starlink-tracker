@@ -1905,14 +1905,21 @@ export interface HubAirlineStat {
   installs30d: number;
 }
 
+/**
+ * Memoized per request on the airline codes, plus `now` only when a caller
+ * pins one. A defaulted clock stays out of the key: the first read fixes the
+ * visit's time, so a render that crosses a second boundary doesn't read again.
+ * The memo dies with the request, so the next visit still reads fresh.
+ */
 export function getHubStats(
   db: Database,
   codes: readonly string[],
-  now = unixNow()
+  now?: number
 ): HubAirlineStat[] {
-  return requestMemo(db, `hubStats:${codes.join(",")}:${now}`, () =>
-    readHubStats(db, codes, now)
-  ).map((s) => ({ ...s }));
+  const key = `hubStats:${codes.join(",")}${now === undefined ? "" : `:${now}`}`;
+  return requestMemo(db, key, () => readHubStats(db, codes, now ?? unixNow())).map((s) => ({
+    ...s,
+  }));
 }
 
 function readHubStats(db: Database, codes: readonly string[], now: number): HubAirlineStat[] {
