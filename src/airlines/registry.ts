@@ -1782,7 +1782,7 @@ export const SITES: Record<string, SiteConfig> = {
       routePlannerPage: false,
       fleetPage: true,
       routesPage: false,
-      mcpPage: false,
+      mcpPage: true,
       chromeExtension: false,
       airlinesPages: true,
       comparePages: true,

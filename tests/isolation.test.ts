@@ -581,7 +581,7 @@ describe("hub host shows enabled airlines only", () => {
     expect(text).toContain("<loc>https://airlinestarlinktracker.com/fleet</loc>");
     expect(text).not.toContain("/check-flight</loc>");
     expect(text).not.toContain("/route-planner</loc>");
-    expect(text).not.toContain("/mcp</loc>");
+    // /mcp is listed: the hub's setup page is its own (hub-mcp-advertised.test.ts).
   });
 });
 

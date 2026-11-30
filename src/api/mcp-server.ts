@@ -700,16 +700,36 @@ const TOOL_PARAMS: Record<string, string[]> = Object.fromEntries(
   buildTools("ALL").map((t) => [t.name, Object.keys(t.inputSchema.properties)])
 );
 
+// A description this short is printed whole in llms.txt: a cut would drop the
+// limit its later sentences state (the hub planner's "nonstop, per-carrier").
+const SUMMARY_WHOLE_MAX = 300;
+
+// A full stop after one of these closes an abbreviation, not a sentence.
+const ABBREVIATION_BEFORE_STOP = /(?:\b(?:e\.g|i\.e|etc|vs|approx|incl|U\.S|[A-Za-z])|\.)$/;
+
 /**
- * What llms.txt prints about a host's connector: each tool's name and the
- * sentence its own description opens with. Read from buildTools, so a tool
- * added, renamed or reworded there can't leave the file stating an old list.
+ * A tool's description as one line of llms.txt: whole when short, otherwise
+ * its opening sentence. A sentence ends at a full stop that follows no
+ * abbreviation and precedes no lower-case word, so "e.g. " never ends one;
+ * with no such stop the description is returned whole rather than cut.
  */
-export function mcpToolIndex(scope: Scope): { name: string; opens: string }[] {
-  return buildTools(scope).map((t) => ({
-    name: t.name,
-    opens: t.description.match(/^.*?\.(?=\s|$)/s)?.[0] ?? t.description,
-  }));
+export function toolSummary(description: string): string {
+  if (description.length <= SUMMARY_WHOLE_MAX) return description;
+  for (const stop of description.matchAll(/\.(?=\s+(\S))/g)) {
+    const before = description.slice(0, stop.index);
+    if (ABBREVIATION_BEFORE_STOP.test(before) || /^\p{Ll}/u.test(stop[1])) continue;
+    return `${before}.`;
+  }
+  return description;
+}
+
+/**
+ * What llms.txt prints about a host's connector: each tool's name and its
+ * summary. Read from buildTools, so a tool added, renamed or reworded there
+ * can't leave the file stating an old list.
+ */
+export function mcpToolIndex(scope: Scope): { name: string; summary: string }[] {
+  return buildTools(scope).map((t) => ({ name: t.name, summary: toolSummary(t.description) }));
 }
 
 // Cheap edit-distance for "did you mean" — tool names are short, so O(n*m) is fine.

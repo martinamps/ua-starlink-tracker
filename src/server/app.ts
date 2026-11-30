@@ -2093,7 +2093,7 @@ const mcp: Handler = async (ctx) => {
   if (req.method === "HEAD" || (req.method === "GET" && !mcpProtocolGet)) {
     // Every host serves the setup page: the address is the one MCP registries
     // print, so a person who opens it must not meet a 404. Only mcpPage hosts
-    // advertise it (sitemap, llms.txt, footer); elsewhere robots.txt keeps
+    // advertise it (sitemap, llms.txt, nav); elsewhere robots.txt keeps
     // disallowing /mcp and the page says noindex for anything that fetches it anyway.
     const short = tenantConfig(tenant)?.shortName ?? "Multi-Airline";
     const meta = {
@@ -2101,14 +2101,16 @@ const mcp: Handler = async (ctx) => {
       keywords: `claude starlink connector, ${short.toLowerCase()} starlink mcp, claude ${short.toLowerCase()} flights, starlink tracker claude, claude custom connector, ai assistant ${short.toLowerCase()} wifi`,
       ogTitle: "Add Starlink Tracker to Claude",
     };
-    if (!site.features.mcpPage) {
+    // The sentences below the branch promise odds and routing, which is the
+    // planner airlines' connector. The hub's is described by its own page copy.
+    if (!site.features.mcpPage || site.scope === "ALL") {
       const copy = mcpPageCopy(site);
       const description = `Paste one URL into Claude Desktop. ${copy.metaDek ?? copy.dek}`;
       return renderSubPage(ctx, McpPage, "/mcp", {
         ...meta,
         siteDescription: description,
         ogDescription: description,
-        robotsMeta: "noindex, follow",
+        ...(site.features.mcpPage ? {} : { robotsMeta: "noindex, follow" }),
       });
     }
     return renderSubPage(ctx, McpPage, "/mcp", {
@@ -2738,21 +2740,25 @@ function llmsChromeSection(host: string): string {
 }
 
 // The hub's connector, stated from the server's own tool list and scopes. The
-// hub's /mcp setup page is unadvertised (mcpPage off), so this names only the
-// protocol address, which every host answers.
+// protocol address answers on every host; the setup page is linked only while
+// the host advertises it (mcpPage), so the file never points at a noindex page.
 function hubLlmsMcpSection(site: SiteConfig): string {
   const pins = VALID_SCOPES.filter((s) => s !== site.scope);
+  const endpoint = `https://${site.canonicalHost}/mcp`;
+  const setup = site.features.mcpPage
+    ? `\n- **Setup page:** ${endpoint} (the same address in a browser: steps for Claude, ChatGPT, Claude Code, Cursor and VS Code)`
+    : "";
   return `## MCP connector
 
 A Model Context Protocol server for assistants that can connect to one: Streamable HTTP, stateless, no sign-in. It reads the same data as this site, so use it instead of answering from memory.
 
-- **Endpoint:** \`https://${site.canonicalHost}/mcp\`
-- **Scope:** this host's server is not tied to one airline. Append \`?scope=\` with ${pins.map((s) => `\`${s}\``).join(", ")} to pin one airline.
+- **Endpoint:** \`${endpoint}\`
+- **Scope:** this host's server is not tied to one airline. Append \`?scope=\` with ${pins.map((s) => `\`${s}\``).join(", ")} to pin one airline.${setup}
 
 Tools:
 
 ${mcpToolIndex(site.scope)
-  .map((t) => `- \`${t.name}\`: ${t.opens}`)
+  .map((t) => `- \`${t.name}\`: ${t.summary}`)
   .join("\n")}
 `;
 }

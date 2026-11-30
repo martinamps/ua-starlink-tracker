@@ -1,5 +1,5 @@
 import type React from "react";
-import type { SiteConfig } from "../../airlines/registry";
+import { type SiteConfig, hubLookupAirlines } from "../../airlines/registry";
 import { Panel, Section } from "../layout";
 
 function ToolCard({
@@ -140,8 +140,9 @@ export function ToolsSection({ site }: { site: SiteConfig }) {
             href="/mcp"
             cta="Setup instructions →"
           >
-            Ask your AI assistant to check a flight, estimate its Starlink odds or plan a route,
-            using this tracker's live data.
+            {site.scope === "ALL"
+              ? `Ask your AI assistant to check a flight on ${hubLookupAirlines().length} airlines, or compare airlines on a route, using this tracker's live data.`
+              : "Ask your AI assistant to check a flight, estimate its Starlink odds or plan a route, using this tracker's live data."}
           </ToolCard>
         )}
       </div>
