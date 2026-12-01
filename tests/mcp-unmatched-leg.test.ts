@@ -4,13 +4,13 @@
  * the leg's own local date where the held run has it. Never the per-number
  * prior (~2% with no history) while the date's run sits on a verified
  * Starlink tail, and never a yes the leg's aircraft may not carry. FR24 is
- * stubbed empty: no outside request.
+ * stubbed empty, tails and routes: no outside request.
  */
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
-import { setAssignmentFetcher } from "../src/api/flight-verdict";
+import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict";
 import { createApp } from "../src/server/app";
 import { addFleet, addPlane, jsonOf, makeFreshDb, postMcp } from "./helpers";
 
@@ -32,6 +32,8 @@ let app: ReturnType<typeof createApp>;
 
 beforeAll(() => {
   setAssignmentFetcher(async () => []);
+  // A number we hold nothing for is also asked for its route.
+  setRouteFetcher(async () => []);
   const db: Database = makeFreshDb();
   const leg = (tail: string, fn: string, from: string, to: string, dep: number, arr: number) =>
     db
@@ -58,7 +60,10 @@ beforeAll(() => {
   app = createApp(db);
 });
 
-afterAll(() => setAssignmentFetcher(null));
+afterAll(() => {
+  setAssignmentFetcher(null);
+  setRouteFetcher(null);
+});
 
 async function mcpText(host: string, args: Record<string, string>): Promise<string> {
   const r = await postMcp(app, host, "tools/call", { name: "check_flight", arguments: args });
