@@ -65,6 +65,9 @@ export interface TailGridParse {
   unknownColors: Array<{ color: string; count: number }>;
   /** Tails in a Verification/station shared color that their column didn't settle. */
   heldOut: Array<{ tail: string; type_code: string; station: string }>;
+  /** What the grid shows of the tab whatever the colors: its type columns and
+   * every tail under them. Both empty when no header row was found. */
+  listed: { types: string[]; tails: string[] };
 }
 
 function colorDistance(a: string, b: number[]): number {
@@ -144,7 +147,13 @@ function settleSharedColor(
 
 /** Decode one tab's grid into validated per-tail pipeline rows. */
 export function parseProgressTailGrid(grid: GridCell[][], segment: ProgressSegment): TailGridParse {
-  const empty: TailGridParse = { rows: [], rejected: [], unknownColors: [], heldOut: [] };
+  const empty: TailGridParse = {
+    rows: [],
+    rejected: [],
+    unknownColors: [],
+    heldOut: [],
+    listed: { types: [], tails: [] },
+  };
   const headerIdx = grid.findIndex((row) => row.some((c) => c.v === "Totals"));
   if (headerIdx === -1) return empty;
   const header = grid[headerIdx];
@@ -323,7 +332,31 @@ export function parseProgressTailGrid(grid: GridCell[][], segment: ProgressSegme
     rejected,
     unknownColors: [...unknown.entries()].map(([color, count]) => ({ color, count })),
     heldOut,
+    listed: { types: columns.map((col) => col.type), tails: [...seen] },
   };
+}
+
+/**
+ * Why a 200 answer is not a read of this tab, or null when it is. Google can
+ * answer with an empty grid, one cut above its header, or (the gid reused)
+ * another tab; writing that would delete the tab's rows and blank every plane
+ * on it until the next good read. A real tab lists every airframe of its fleet
+ * in every state, finished ones too, so a grid with no tail under a type
+ * column is never "the pipeline emptied". A grid that shares neither a tail
+ * nor a type column with what is stored is another tab's: either alone is
+ * enough, so deleted tails or renamed columns still land.
+ */
+export function refusedGridReason(
+  parse: TailGridParse,
+  stored: Array<Pick<FleetProgressTailRow, "tail" | "type_code">>
+): string | null {
+  if (parse.listed.types.length === 0) return "no header row with type columns";
+  if (parse.listed.tails.length === 0) return "no tail rows under the header";
+  if (stored.length === 0) return null;
+  const tails = new Set(parse.listed.tails);
+  const types = new Set(parse.listed.types);
+  if (stored.some((r) => tails.has(r.tail) || types.has(r.type_code))) return null;
+  return "none of the stored tails or type columns";
 }
 
 export type PipelineEventDraft = Omit<PipelineEventRow, "airline" | "observed_at">;
@@ -444,6 +477,18 @@ export async function runFleetProgressTailsSync(
             await fetchGrid(sheet.docId, sheet.gid, apiKey),
             sheet.segment
           );
+          const oldRows = getFleetProgressTails(db, "UA").filter(
+            (r) => r.segment === sheet.segment
+          );
+          const refused = refusedGridReason(parse, oldRows);
+          if (refused) {
+            failed++;
+            warn(
+              `fleet-progress-tails: ${sheet.segment} answer refused (${refused}); ` +
+                `kept ${oldRows.length} stored rows`
+            );
+            continue;
+          }
           for (const rej of parse.rejected) {
             warn(
               `fleet-progress-tails: ${sheet.segment} ${rej.state} failed the count gate ` +
@@ -458,9 +503,6 @@ export async function runFleetProgressTailsSync(
             const detail = parse.heldOut.map((h) => `${h.tail}@${h.station}?`).join(" ");
             warn(`fleet-progress-tails: ${sheet.segment} shared-color tails held out: ${detail}`);
           }
-          const oldRows = getFleetProgressTails(db, "UA").filter(
-            (r) => r.segment === sheet.segment
-          );
           replaceFleetProgressTails(db, "UA", sheet.segment, parse.rows);
           written += parse.rows.length;
 
