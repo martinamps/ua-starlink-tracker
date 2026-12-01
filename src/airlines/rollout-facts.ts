@@ -1932,14 +1932,13 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     summary:
       "The Indigo Partners airlines (Frontier, Wizz Air, Volaris, JetSMART and Cebu Pacific) expect Starlink on more than 1,000 aircraft; Frontier says its installs start in the first quarter of 2027.",
     aliases: ["cebu-pacific", "frontier", "wizz-air", "volaris", "jetsmart"],
-    // Wizz Air, Volaris and JetSMART answer with the one thing the releases
-    // say of them: named in the deal, with no date or aircraft of their own.
-    // Only each brand's main code: no release names their subsidiaries.
+    // Wizz Air, Volaris and JetSMART have no fact of their own here yet: only
+    // Cebu Pacific's release names them, so their lookups stay unanswered.
     brandCodes: {
       F9: { name: "Frontier" },
-      W6: { name: "Wizz Air", namedByGroup: true },
-      Y4: { name: "Volaris", namedByGroup: true },
-      JA: { name: "JetSMART", namedByGroup: true },
+      W6: { name: "Wizz Air" },
+      Y4: { name: "Volaris" },
+      JA: { name: "JetSMART" },
     },
     facts: [
       {
@@ -1960,19 +1959,6 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Frontier Airlines newsroom",
           url: "https://news.flyfrontier.com/frontier-airlines-to-offer-starlink-the-fastest-wifi-in-the-sky/",
-        },
-      },
-      {
-        // Frontier's release names its four fellow airlines and quotes Indigo
-        // Partners' managing partner on all five; Cebu Pacific's of the same
-        // day carries the same sentence and quote.
-        fact: "Frontier's release says it and fellow Indigo Partners portfolio airlines Wizz Air, Volaris, JetSMART and Cebu Pacific expect to install Starlink on over 1,000 aircraft, and quotes Indigo Partners' managing partner naming all five. It gives no date and no aircraft count for Wizz Air, Volaris or JetSMART alone.",
-        asOf: "2026-07-14",
-        brands: ["W6", "Y4", "JA"],
-        source: {
-          label: "Frontier Airlines newsroom",
-          url: "https://news.flyfrontier.com/frontier-airlines-to-offer-starlink-the-fastest-wifi-in-the-sky/",
-          by: "airline",
         },
       },
       {

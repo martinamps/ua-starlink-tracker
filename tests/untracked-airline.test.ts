@@ -90,7 +90,7 @@ describe("untrackedAirlineInfo", () => {
 
   test("each group brand answers under its own code with its own newest fact, or not at all", () => {
     expect(brandCodes.map(([code]) => code)).toEqual(
-      expect.arrayContaining(["F9", "LX", "OS", "SN", "OZ", "VY", "EW", "AZ", "VL", "LL", "W6"])
+      expect.arrayContaining(["F9", "LX", "OS", "SN", "OZ", "VY", "EW", "AZ", "VL", "LL"])
     );
     for (const [code, brand, entry] of brandCodes) {
       const pool = entry.facts.filter(
@@ -159,9 +159,6 @@ describe("untrackedAirlineInfo", () => {
       EN: ["Air Dolomiti", "lufthansa-group-launches-free-high-speed-internet"],
       VL: ["Lufthansa City Airlines", "lufthansa-takes-off-with-starlink"],
       LL: ["LEVEL", "headforpoints.com"],
-      W6: ["Wizz Air", "news.flyfrontier.com"],
-      Y4: ["Volaris", "news.flyfrontier.com"],
-      JA: ["JetSMART", "news.flyfrontier.com"],
     };
     for (const [code, [name, source]] of Object.entries(named)) {
       const info = untrackedAirlineInfo(`${code}100`);
@@ -177,6 +174,10 @@ describe("untrackedAirlineInfo", () => {
       expect(info.caveat, code).toBe("This is its group's plan, not a check of this flight.");
       // No tail, flight number or count that belongs to a sister airline.
       expect(info.fact, code).not.toMatch(/D-A[A-Z]{3}|OE-|HB-|OO-|\b[A-Z]{2}\d{3,4}\b/);
+    }
+    // Listed with no fact of their own, so their lookups stay unanswered.
+    for (const code of ["W6", "Y4", "JA"]) {
+      expect(untrackedAirlineInfo(`${code}100`), code).toBeNull();
     }
     // The group's own code and its flying brands answer as before.
     expect(untrackedAirlineInfo("LH100")?.fact).toContain("board letter");
