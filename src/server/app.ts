@@ -7926,7 +7926,8 @@ function corsPreflight(pathname: string): Response {
 
 export const API_RATE_LIMIT = 100;
 // One Google Flights results page fans out a lookup per card and leg, so our
-// own extension gets a bucket that a single busy search can't exhaust.
+// own extension gets a bucket that a single busy search can't exhaust. The
+// store's untagged build is counted in it too (limitBucket, in dispatch).
 export const EXTENSION_RATE_LIMIT = 300;
 const API_RATE_WINDOW_MS = 60_000;
 const RATE_LIMIT_LOG_INTERVAL_MS = 60_000;
@@ -8204,8 +8205,9 @@ export function createApp(
     // and /badge.svg, which is the one surface deliberately designed to be
     // fetched by other people's pages — CORS-open, cacheable, and embedded at
     // whatever rate a third party's traffic dictates.
-    const meterClass = url.pathname.startsWith("/api/")
-      ? classifyRequest(req, url) === "extension"
+    const apiClientClass = url.pathname.startsWith("/api/") ? classifyRequest(req, url) : null;
+    const meterClass = apiClientClass
+      ? apiClientClass === "extension"
         ? "ext"
         : "api"
       : url.pathname === "/mcp" && req.method !== "GET" && req.method !== "HEAD"
@@ -8218,10 +8220,26 @@ export function createApp(
             url.pathname === "/badge.svg"
           ? "page"
           : null;
+    // The store's extension (1.2.0) carries no mark of its own: a browser's
+    // agent, no referrer, no origin, no `client`. Telemetry already has a word
+    // for exactly that, `direct`, so the limiter reads the same classifier and
+    // the two cannot disagree. On United's flight check alone such a call is
+    // counted in the address's extension bucket, so tagged and untagged
+    // extension calls together stay within EXTENSION_RATE_LIMIT, and an
+    // address gets no more in total than a `client=ext-…` mark already bought.
+    // Only the count moves: the lookup share below still keys on meterClass.
+    const limitBucket =
+      apiClientClass === "browser" &&
+      site.scope === "UA" &&
+      url.pathname === "/api/check-flight" &&
+      req.method === "GET" &&
+      classifyVisitSource(req, url, apiClientClass) === "direct"
+        ? "ext"
+        : meterClass;
     const ip = clientIp(req);
     const local = isLocalCaller(ip, req, server);
-    if (meterClass && !local) {
-      if (rateLimited(ip, meterClass, Date.now())) {
+    if (limitBucket && !local) {
+      if (rateLimited(ip, limitBucket, Date.now())) {
         // metricRoute, not the span route: the span form is "/*", and Datadog
         // strips '*' from tag values (see metricRoute). Also counted in
         // HTTP_REQUEST — this early return previously bypassed the
@@ -8231,7 +8249,7 @@ export function createApp(
           route: metricRoute(m),
           tenant: tenantScope(tenant),
           airline: httpAirlineTag(tenant),
-          bucket: meterClass,
+          bucket: limitBucket,
           ...requestClientTags(req, url),
         };
         // Pages are what search engines index: a DNS-verified Googlebot or
