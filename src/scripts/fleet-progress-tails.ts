@@ -18,10 +18,12 @@ import {
   replaceFleetProgressTails,
 } from "../database/database";
 import { recordSyncOutcome } from "../database/source-health";
+import { unixNow } from "../database/sql/windows";
 import { COUNTERS, GAUGES, metrics, normalizeAirlineTag, withSpan } from "../observability";
 import type { FleetProgressTailRow, FleetProgressTailState, PipelineEventRow } from "../types";
 import { type JobHandle, startJob } from "../utils/job-runner";
 import { info, error as logError, warn } from "../utils/logger";
+import { SHEET_FETCH_TIMEOUT_MS } from "../utils/utils";
 import { PROGRESS_SHEETS, type ProgressSegment, cleanTypeCode } from "./fleet-progress";
 
 /** One cell: trimmed text plus background as "r,g,b" (0-255 ints), "" if unset. */
@@ -367,8 +369,10 @@ export async function fetchSheetGrid(
   gid: number,
   apiKey: string
 ): Promise<GridCell[][]> {
+  // A grid read now also ends an hourly sheet read, which must not hang on it.
   const metaRes = await fetch(
-    `${SHEETS_API}/${docId}?fields=sheets.properties(sheetId,title)&key=${apiKey}`
+    `${SHEETS_API}/${docId}?fields=sheets.properties(sheetId,title)&key=${apiKey}`,
+    { signal: AbortSignal.timeout(SHEET_FETCH_TIMEOUT_MS) }
   );
   if (!metaRes.ok) throw new Error(`sheets meta HTTP ${metaRes.status}`);
   const meta = (await metaRes.json()) as {
@@ -381,7 +385,8 @@ export async function fetchSheetGrid(
   // ~1000 formatted rows of mostly nothing.
   const range = encodeURIComponent(`'${title.replace(/'/g, "''")}'!A1:Z500`);
   const gridRes = await fetch(
-    `${SHEETS_API}/${docId}?ranges=${range}&fields=sheets(data(rowData(values(formattedValue,effectiveFormat.backgroundColor))))&key=${apiKey}`
+    `${SHEETS_API}/${docId}?ranges=${range}&fields=sheets(data(rowData(values(formattedValue,effectiveFormat.backgroundColor))))&key=${apiKey}`,
+    { signal: AbortSignal.timeout(SHEET_FETCH_TIMEOUT_MS) }
   );
   if (!gridRes.ok) throw new Error(`sheets grid HTTP ${gridRes.status}`);
   const doc = (await gridRes.json()) as {
@@ -505,6 +510,38 @@ export async function runFleetProgressTailsSync(
     },
     { "job.type": "background" }
   );
+}
+
+/**
+ * The sheet took a Starlink row back, so what it says of that tail has moved
+ * since the daily grid read: on 1 Dec 2026 N69840's page still said the sheet
+ * listed it as fitted, nineteen hours before the next read was due. Read the
+ * grid again now, then drop any row for these tails that the read did not
+ * write afresh (no key, a failed tab): a state the sheet may no longer hold
+ * is not shown as the sheet's. The next read restores a row the sheet keeps.
+ */
+export async function refreshPipelineAfterTakeBack(
+  db: Database,
+  tails: string[],
+  sync: (db: Database) => Promise<unknown> = runFleetProgressTailsSync
+): Promise<number> {
+  if (tails.length === 0) return 0;
+  const before = unixNow();
+  try {
+    await sync(db);
+  } catch (err) {
+    warn("fleet-progress-tails: re-read after a sheet take-back failed", err);
+  }
+  const dropped = db
+    .query(
+      `DELETE FROM fleet_progress_tails
+       WHERE airline = 'UA' AND fetched_at < ? AND tail IN (SELECT value FROM json_each(?))`
+    )
+    .run(before, JSON.stringify(tails)).changes;
+  if (dropped > 0) {
+    info("fleet-progress-tails: dropped pipeline rows read before a sheet take-back", { tails });
+  }
+  return dropped;
 }
 
 export function startFleetProgressTailsJob(db: Database): JobHandle {

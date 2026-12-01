@@ -22,6 +22,7 @@ import { COUNTERS, metrics, normalizeAirlineTag, withSpan } from "../observabili
 import type { JobRunContext } from "../utils/job-runner";
 import { info, error as logError } from "../utils/logger";
 import { fetchAllSheets } from "../utils/utils";
+import { refreshPipelineAfterTakeBack } from "./fleet-progress-tails";
 import { pingFirstRead } from "./indexnow";
 import { computePrecision, emitPrecisionGauges } from "./precision-backtest";
 import { computeSurfaceContradictions, emitSweepGauges } from "./surface-sweep";
@@ -36,7 +37,8 @@ export interface SheetScrapeResult {
 export async function runSheetScrape(
   db: Database,
   fetchSheets: typeof fetchAllSheets = fetchAllSheets,
-  ctx?: JobRunContext
+  ctx?: JobRunContext,
+  afterTakeBack: typeof refreshPipelineAfterTakeBack = refreshPipelineAfterTakeBack
 ): Promise<SheetScrapeResult> {
   return withSpan(
     "scraper.update_data",
@@ -63,13 +65,15 @@ export async function runSheetScrape(
           span.setTag("result", "abandoned");
           return { outcome: "abandoned", total: 0, starlinkCount: 0 };
         }
+        const takenBack: string[] = [];
         const refusal = updateDatabase(
           db,
           totalAircraftCount,
           starlinkAircraft,
           fleetStats,
           "UA",
-          modNotes
+          modNotes,
+          takenBack
         );
         if (refusal) {
           // Roster sanity floor tripped (e.g. 200-with-HTML parsed to ~0 rows)
@@ -146,6 +150,12 @@ export async function runSheetScrape(
 
         if (refusal) {
           return { outcome: "refused", refusal, total: 0, starlinkCount: 0 };
+        }
+        // Last, and never the scrape's failure: the healers above have run.
+        if (takenBack.length > 0) {
+          await afterTakeBack(db, takenBack).catch((err) =>
+            logError("Pipeline re-read after a sheet take-back failed", err)
+          );
         }
         return {
           outcome: "success",

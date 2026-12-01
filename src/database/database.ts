@@ -1169,7 +1169,10 @@ export function updateDatabase(
   fleetStats: FleetStats,
   airline: string,
   /** This read's hangar notes; omitted, the stored ones are left as they are. */
-  modNotes?: TailModNote[]
+  modNotes?: TailModNote[],
+  /** Filled with the tails whose sheet row read Starlink at the last accepted
+   * read and does not now. */
+  takenBack: string[] = []
 ): string | null {
   const existingSheetRows = (
     db
@@ -1185,6 +1188,7 @@ export function updateDatabase(
   }
 
   const listedBefore = new Set<string>();
+  const sheetListedBefore = new Set<string>();
   const newlyListed: Array<{ tail: string; fleet: string }> = [];
   let operatorOverrides: OperatorOverride[] = [];
   db.transaction(() => {
@@ -1202,10 +1206,11 @@ export function updateDatabase(
 
     const existingPlanes = db
       .query(
-        "SELECT TailNumber, DateFound, aircraft, last_flight_check, last_check_successful, consecutive_failures, verified_wifi, verified_at FROM starlink_planes WHERE airline = ?"
+        "SELECT TailNumber, sheet_gid, DateFound, aircraft, last_flight_check, last_check_successful, consecutive_failures, verified_wifi, verified_at FROM starlink_planes WHERE airline = ?"
       )
       .all(airline) as {
       TailNumber: string;
+      sheet_gid: string | null;
       DateFound: string;
       aircraft: string | null;
       last_flight_check: number;
@@ -1218,6 +1223,7 @@ export function updateDatabase(
     for (const plane of existingPlanes) {
       if (plane.TailNumber) {
         listedBefore.add(plane.TailNumber);
+        if (plane.sheet_gid !== "discovery") sheetListedBefore.add(plane.TailNumber);
         if (plane.DateFound) {
           existingDates.set(plane.TailNumber, plane.DateFound);
         }
@@ -1386,6 +1392,8 @@ export function updateDatabase(
       );
     }
 
+    for (const tail of sheetListedBefore) if (!written.has(tail)) takenBack.push(tail);
+
     // Purge discovery false-positives that have since verified as not-Starlink
     db.query(
       "DELETE FROM starlink_planes WHERE sheet_gid = 'discovery' AND verified_wifi IS NOT NULL AND verified_wifi != 'Starlink' AND airline = ?"
@@ -1393,6 +1401,11 @@ export function updateDatabase(
 
     if (airline === "UA") operatorOverrides = applyExpressOperatorsFromFlights(db);
   })();
+
+  // The only trace of a take-back: the row is simply gone from the next read.
+  if (takenBack.length > 0) {
+    info("Sheet no longer lists these tails with Starlink", { airline, tails: takenBack });
+  }
 
   for (const o of operatorOverrides) {
     info(`Operator from flights: ${o.tail} sheet says "${o.from}", its legs say "${o.to}"`);
