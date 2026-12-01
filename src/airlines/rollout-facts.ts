@@ -1350,7 +1350,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     // Asiana only: the Jin Air / Air Busan / Air Seoul scope rests on one
     // report no other source repeats, so those brands do not 301 here.
     summary:
-      "Free Starlink since September 15, 2026, now on 42 Korean Air and Asiana aircraft (about 20% of their combined fleet of 208), including 14 A350s and 7 A330s at Asiana. Every Korean Air and ex-Asiana aircraft is targeted by the end of 2027.",
+      "Free Starlink since September 15, 2026, now on 42 Korean Air and Asiana aircraft (about 20% of their combined fleet of 208), including 14 A350s and 7 A330s at Asiana. Korean Air said on October 26, 2026 that its goal is to finish fitting most aircraft, Asiana's included, by the first half of 2027.",
     aliases: ["asiana"],
     brandCodes: { OZ: { name: "Asiana Airlines" } },
     facts: [
@@ -1372,6 +1372,21 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           label: "TeslaNorth",
           url: "https://teslanorth.com/2026/09/15/asiana-airlines-starlink-free-wifi-onboard/",
           by: "report",
+        },
+      },
+      {
+        // Korean Air's own newsroom, an interview piece, in Korean: "향후
+        // 아시아나항공 기재를 포함해 2027년 상반기까지 대부분의 항공기에 장착을
+        // 완료한다는 목표를 갖고 있다."
+        // "Most" (대부분), not all: the September report above says all by
+        // the end of 2027, and the airline's later words do not repeat that.
+        // The article's own count is older than the November one below.
+        fact: "Korean Air says its goal is to finish fitting most aircraft, Asiana's included, by the first half of 2027.",
+        asOf: "2026-10-26",
+        source: {
+          label: "Korean Air newsroom (interview, in Korean)",
+          url: "https://news.koreanair.com/%ec%9d%b8%ed%84%b0%eb%b7%b0-%eb%8c%80%ed%95%9c%ed%95%ad%ea%b3%b5%ec%9d%98-%ec%8a%a4%ed%83%80%eb%a7%81%ed%81%ac-%ea%b8%b0%eb%b0%98-%ea%b8%b0%eb%82%b4-%ec%99%80%ec%9d%b4%ed%8c%8c%ec%9d%b4%eb%8a%94/",
+          by: "airline",
         },
       },
       {
@@ -1830,8 +1845,23 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     headline: "Does Air Canada Have Starlink? Only on Charter Jets and Some Regional Q400s",
     title: "Does Air Canada Have Starlink? Only Charter Jets, Some Q400s",
     summary:
-      "Not on the mainline fleet. Air Canada's four Jetz charter A320s have had Starlink since summer 2025. For Jazz-operated Dash 8-400s at Billy Bishop, Air Canada said on September 17, 2025 that free Wi-Fi sponsored by Bell would begin that October on select aircraft at first; PaxEx.Aero reported the plan as nine aircraft initially. We hold no later statement from the airline that it began.",
+      "Not on the mainline fleet. Air Canada's four Jetz charter A320s have had Starlink since summer 2025. For Jazz-operated Dash 8-400s at Billy Bishop, Air Canada said on September 17, 2025 that free Wi-Fi sponsored by Bell would begin that October on select aircraft at first; PaxEx.Aero reported the plan as nine aircraft initially. Air Canada's in-flight connectivity page, read on December 1, 2026, lists free Wi-Fi sponsored by Bell on its flights at Billy Bishop as available; it names neither Starlink nor a number of aircraft.",
     facts: [
+      {
+        // Air Canada's own page, which carries no date, so the date is the
+        // read. It answers the gap the summary used to name: the September
+        // 2025 release said the service would begin, and this lists it as on
+        // offer. Its listing names neither Starlink nor a count; the Starlink
+        // attribution stays with De Havilland's release below. The page's
+        // line on long-haul Wi-Fi in 2027 names no provider and is left out.
+        fact: 'Air Canada\'s in-flight entertainment and connectivity page lists "Fast, free Wi-Fi on flights at Billy Bishop Toronto City Airport. Sponsored by Bell." and says Air Canada customers can enjoy complimentary streaming-quality internet from gate to gate on its flights there. Its footnote says free Wi-Fi is available on flights equipped with high-speed in-flight connectivity. The listing names neither Starlink nor a number of aircraft.',
+        accessed: "2026-12-01",
+        source: {
+          label: "Air Canada (in-flight entertainment and connectivity)",
+          url: "https://www.aircanada.com/ca/en/aco/home/fly/onboard/in-flight-entertainment-and-connectivity.html",
+          by: "airline",
+        },
+      },
       {
         fact: "Air Canada's Jetz fleet, four A320s configured for charter operations, had Starlink inflight internet installed over the summer of 2025, with limited commercial availability.",
         asOf: "2025-09-11",
