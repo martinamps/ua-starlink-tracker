@@ -3,13 +3,17 @@
  * replayed through its own code, and days that did not happen with five to
  * eight new tails: every new tail's announcement goes at its first pass
  * while five or fewer came that day, nothing else is sent to a site a tail
- * waits for, and no site passes its cap. No send leaves the process.
+ * waits for, and no site passes its cap. Then the two gaps the look at that
+ * rule found: a day with a new page and five new tails, and a count that is
+ * taken back while pings and edits hold their share. No send leaves the
+ * process.
  */
 
 import { beforeAll, describe, expect, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { DAILY_URL_CAP, OWN_SITE_TAIL_RESERVE } from "../src/scripts/indexnow";
 import {
+  BEFORE_GAPS,
   MAIN_RULE,
   type MadeUpOrder,
   REAL_NEW_PAGES,
@@ -17,6 +21,7 @@ import {
   SCORE_FROM,
   type TailScore,
   WEIGHED,
+  gapDay,
   hoursLate,
   madeUpDay,
   replay,
@@ -40,6 +45,16 @@ let swept: ReplayResult[];
 let fiveMain: ReplayResult[];
 let fiveNow: ReplayResult[];
 let eightNow: ReplayResult[];
+/** The real days under the rule before the two gaps were closed. */
+let realBefore: ReplayResult;
+/** gapDay: a new page, then five tails; the same with the first tail's count
+ * taken back after 90 minutes; eight tails, the first taken back when the
+ * site's day is full. Each before and now. */
+let pageThenFive: [ReplayResult, ReplayResult];
+let fiveTakenBack: [ReplayResult, ReplayResult];
+let eightTakenBack: [ReplayResult, ReplayResult];
+/** Eight tails after a new page, no count taken back. */
+let eightNoTakeBack: ReplayResult;
 
 beforeAll(async () => {
   main = await replay(MAIN_RULE);
@@ -74,6 +89,15 @@ beforeAll(async () => {
     fiveNow.push(await replayMadeUp(madeUpDay(5, order)));
     eightNow.push(await replayMadeUp(madeUpDay(8, order)));
   }
+  realBefore = await replay(BEFORE_GAPS, { fixedPages: true, newPages: REAL_NEW_PAGES });
+  const both = async (day: ReturnType<typeof gapDay>): Promise<[ReplayResult, ReplayResult]> => [
+    await replayMadeUp(day, BEFORE_GAPS),
+    await replayMadeUp(day),
+  ];
+  pageThenFive = await both(gapDay(5));
+  fiveTakenBack = await both(gapDay(5, 90));
+  eightTakenBack = await both(gapDay(8, 200));
+  eightNoTakeBack = await replayMadeUp(gapDay(8));
 }, 300_000);
 
 const late = (r: ReplayResult, host: string) =>
@@ -253,5 +277,123 @@ describe("days that did not happen: new tails with edits, pings and new pages ar
       for (const t of r.tails) expect(t.announcedAt, `${r.rule} ${t.tail}`).not.toBeNull();
     }
     underCap([...fiveMain, ...fiveNow, ...eightNow]);
+  });
+});
+
+describe("the two gaps the look at the room rule found", () => {
+  const SUMMARY = ["/", "/fleet", "/newly-equipped", "/feed.xml"];
+  const DAY_MS = 24 * HOUR_MS;
+  const utcDay = (ms: number) => Math.floor(ms / DAY_MS);
+  const sendAt = (r: ReplayResult, host: string, at: number | null) =>
+    r.sends.filter((s) => s.host === host && s.at === at).flatMap((s) => s.paths);
+
+  test("on the real days no send changes: the same addresses at the same minutes as before", () => {
+    expect(realBefore.sends.length).toBeGreaterThan(40);
+    expect(withPages.sends).toEqual(realBefore.sends);
+    expect(withPages.tails).toEqual(realBefore.tails);
+  });
+
+  test("a new page, then five new tails: before, the fifth waited hours on United's site behind ten edits and the page", () => {
+    const [before] = pageThenFive;
+    expect(named(waited(before))).toEqual([`N70005 ${UA}`]);
+    const fifth = waited(before)[0];
+    expect(waitOf(fifth)).toBe("behind others");
+    expect([fifth.tailsHeld, fifth.othersHeld, fifth.needed]).toEqual([24, 11, 6]);
+    expect((fifth.announcedAt as number) - fifth.noticedAt).toBeGreaterThan(4 * HOUR_MS);
+  });
+
+  test("now each of the five goes at its first pass on both sites, the fifth without the one summary page it has no place for", () => {
+    const [, now5] = pageThenFive;
+    expect(now5.tails.length).toBe(10);
+    expect(named(waited(now5))).toEqual([]);
+    const fifth = now5.tails.find((t) => t.tail === "N70005" && t.host === UA) as TailScore;
+    expect(sendAt(now5, UA, fifth.announcedAt)).toEqual([
+      "/",
+      "/fleet",
+      "/newly-equipped",
+      "/fleet/737-900",
+      "/fleet/N70005",
+    ]);
+    // The four before it went whole.
+    for (const t of now5.tails.filter((o) => o.host === UA && o.tail !== "N70005")) {
+      expect(sendAt(now5, UA, t.announcedAt).length, t.tail).toBe(6);
+    }
+  });
+
+  test("the new page is told at the pass that lists it, as before, and no edit goes later", () => {
+    const [before, now5] = pageThenFive;
+    for (const p of now5.pages) expect(p.sentAt, p.host).toEqual([p.at]);
+    expect(now5.edits.length).toBe(before.edits.length);
+    now5.edits.forEach((e, i) => {
+      expect(e.sentAt, e.path).not.toBeNull();
+      expect(e.sentAt as number, e.path).toBeLessThanOrEqual(before.edits[i].sentAt as number);
+    });
+  });
+
+  test("every summary page is still told on every day a new tail is announced, on both sites", () => {
+    const runs = [now, withPages, ...fiveNow, ...eightNow, pageThenFive[1], fiveTakenBack[1]];
+    for (const r of runs) {
+      for (const host of [UA, HUB]) {
+        const days = new Set(
+          r.tails.filter((t) => t.host === host).map((t) => utcDay(t.announcedAt as number))
+        );
+        for (const day of days) {
+          const told = new Set(
+            r.sends.filter((s) => s.host === host && utcDay(s.at) === day).flatMap((s) => s.paths)
+          );
+          for (const page of SUMMARY)
+            expect(told.has(page), `${r.rule} ${host} ${page}`).toBe(true);
+        }
+      }
+    }
+  });
+
+  test("a count taken back while edits and the page hold the share: before, its ping was shed for good and the tail's own page never told", () => {
+    const [before] = fiveTakenBack;
+    const [back] = before.takeBacks;
+    expect(back.toldAt["/fleet/N70001"]).toBeNull();
+    // The summary pages were named again only by the next tail's announcement.
+    const next = before.tails.find((t) => t.tail === "N70004" && t.host === UA) as TailScore;
+    for (const page of SUMMARY) expect(back.toldAt[page], page).toBe(next.announcedAt);
+  });
+
+  test("now every page of it is told at the minute the count is taken back, the tail's own first", () => {
+    const [, now5] = fiveTakenBack;
+    const [back] = now5.takeBacks;
+    for (const told of Object.values(back.toldAt)) expect(told).toBe(back.at);
+    expect(sendAt(now5, UA, back.at)).toEqual(["/fleet/N70001", ...SUMMARY]);
+    // Told once: no later send names the tail's page again.
+    expect(now5.sends.filter((s) => s.paths.includes("/fleet/N70001")).length).toBe(2);
+  });
+
+  test("what that costs: its five places are the fifth tail's, which waits where it went at once without the take-back", () => {
+    const [, now5] = fiveTakenBack;
+    expect(named(waited(pageThenFive[1]))).toEqual([]);
+    expect(named(waited(now5))).toEqual([`N70005 ${UA}`]);
+    const fifth = waited(now5)[0];
+    expect(fifth.othersHeld).toBe(16);
+    expect(fifth.announcedAt).not.toBeNull();
+  });
+
+  test("taken back when the site's day is full: before, never told; now it waits and is told whole at the first pass with room", () => {
+    const [before, now8] = eightTakenBack;
+    expect(before.takeBacks[0].toldAt["/fleet/N70001"]).toBeNull();
+    const [back] = now8.takeBacks;
+    const told = Object.values(back.toldAt) as number[];
+    for (const at of told) expect(at).not.toBeNull();
+    expect(Math.max(...told) - back.at).toBeLessThan(DAY_MS);
+    // It took no place from the tails that waited with it: they went at the
+    // same pass, first.
+    const laterTails = (r: ReplayResult) =>
+      r.tails.filter((t) => t.tail !== "N70001").map((t) => [t.tail, t.host, t.announcedAt]);
+    expect(laterTails(now8)).toEqual(laterTails(eightNoTakeBack));
+  });
+
+  test("no site passes its cap and every tail still listed is announced in the end", () => {
+    const runs = [...pageThenFive, ...fiveTakenBack, ...eightTakenBack];
+    underCap(runs);
+    for (const r of runs) {
+      for (const t of r.tails) expect(t.announcedAt, `${r.rule} ${t.tail}`).not.toBeNull();
+    }
   });
 });
