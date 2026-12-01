@@ -1,9 +1,10 @@
 /**
  * Hourly UA spreadsheet scrape cycle: roster replace + the airline-agnostic
  * maintenance phases (fleet sync, contradiction sweep, consensus + type
- * reconcile, precision gauges). A refused roster replace skips ONLY the
- * replace — the maintenance phases don't depend on the just-parsed roster
- * and must keep healing on stale data.
+ * reconcile), after the precision score, which runs first so that no sheet
+ * outcome can skip it. A refused roster replace skips ONLY the replace — the
+ * maintenance phases don't depend on the just-parsed roster and must keep
+ * healing on stale data.
  */
 
 import type { Database } from "bun:sqlite";
@@ -24,7 +25,7 @@ import { info, error as logError } from "../utils/logger";
 import { fetchAllSheets } from "../utils/utils";
 import { refreshPipelineAfterTakeBack } from "./fleet-progress-tails";
 import { pingFirstRead } from "./indexnow";
-import { computePrecision, emitPrecisionGauges } from "./precision-backtest";
+import { runPrecisionStep } from "./precision-backtest";
 import { computeSurfaceContradictions, emitSweepGauges } from "./surface-sweep";
 
 export interface SheetScrapeResult {
@@ -44,6 +45,21 @@ export async function runSheetScrape(
     "scraper.update_data",
     async (span): Promise<SheetScrapeResult> => {
       span.setTag("job.type", "background");
+      // Before the sheet read, not after the healers: the score reads only
+      // the united.com check log, which nothing below writes, and behind the
+      // read a thrown, hung or abandoned one left it unsent while checks ran.
+      try {
+        const precision = runPrecisionStep(db, 14);
+        span.setTag("precision_yes_14d", precision.yes.precision);
+        span.setTag("precision_no_14d", precision.no.precision);
+        const pctOf = (b: { precision: number; n: number }) =>
+          `${(b.precision * 100).toFixed(1)}% n=${b.n}`;
+        info(
+          `Firm-call precision (14d): YES=${pctOf(precision.yes)} · NO=${pctOf(precision.no)} · flight YES=${pctOf(precision.flight.yes)} · flight NO=${pctOf(precision.flight.no)} · other aircraft on ${precision.swap.swaps} of ${precision.swap.identified} checks`
+        );
+      } catch (err) {
+        logError("Precision score failed; the sheet read goes on", err);
+      }
       try {
         const listedGids = new Set(
           (
@@ -139,14 +155,6 @@ export async function runSheetScrape(
 
         const typeReconciled = reconcileTypeDeterministicFleets(db);
         if (typeReconciled > 0) span.setTag("type_reconciled", typeReconciled);
-
-        const precision = computePrecision(db, 14);
-        emitPrecisionGauges(precision);
-        span.setTag("precision_yes_14d", precision.yes.precision);
-        span.setTag("precision_no_14d", precision.no.precision);
-        info(
-          `Firm-call precision (14d): YES=${(precision.yes.precision * 100).toFixed(1)}% n=${precision.yes.n} · NO=${(precision.no.precision * 100).toFixed(1)}% n=${precision.no.n}`
-        );
 
         if (refusal) {
           return { outcome: "refused", refusal, total: 0, starlinkCount: 0 };

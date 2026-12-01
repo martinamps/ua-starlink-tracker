@@ -1092,6 +1092,20 @@ export const GAUGES = {
   // Misses by cause — tags: airline, window, call, cause (swap|stale|unattributed)
   PRECISION_FIRM_CALL_MISS: "precision.firm_call.miss",
   PRECISION_LEGACY_PRIOR_PCT: "precision.legacy_prior_pct",
+  // The same calls scored per check of a flight, against the aircraft
+  // united.com showed on it (scripts/precision-backtest.ts) — tags as
+  // firm_call's. The share is not sent while its n is 0.
+  PRECISION_FLIGHT_CALL: "precision.flight_call",
+  PRECISION_FLIGHT_CALL_N: "precision.flight_call.n",
+  PRECISION_FLIGHT_CALL_MISS: "precision.flight_call.miss",
+  // Checks the flight score could not score — tags: airline, window,
+  //   cause (no_belief|no_reading|error|swap_no_reading)
+  PRECISION_FLIGHT_CALL_UNSCORED: "precision.flight_call.unscored",
+  // Checks that found another aircraft on the flight (swap.n) among those
+  // whose page named one (swap.checks) — tags: airline, window
+  PRECISION_SWAP_SHARE: "precision.swap_share",
+  PRECISION_SWAP_N: "precision.swap.n",
+  PRECISION_SWAP_CHECKS: "precision.swap.checks",
 
   // Headline equipped count (equippedSql over the listings) — tags: airline
   FLEET_EQUIPPED: "fleet.equipped",
