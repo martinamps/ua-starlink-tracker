@@ -30,6 +30,8 @@ interface RoutePlannerPageProps {
   pageLinks?: Link[];
   currentPath?: string;
   popularRoutes?: Array<{ origin: string; destination: string }>;
+  /** Of the airports a typed code is weighed against, the ones this airline serves. */
+  servedAirports?: string[];
   search?: PlannerSearch;
 }
 
@@ -61,6 +63,7 @@ export default function RoutePlannerPage({
   pageLinks,
   currentPath,
   popularRoutes = [],
+  servedAirports = [],
   search,
 }: RoutePlannerPageProps) {
   const cfg = siteAirline(site);
@@ -81,6 +84,7 @@ export default function RoutePlannerPage({
             className="space-y-4"
             data-picker-src={clientScriptSrc("airport-picker") ?? undefined}
             data-busy-airports={busyAirports(popularRoutes).join(" ") || undefined}
+            data-served-airports={servedAirports.join(" ") || undefined}
             data-drawn={search?.drawn ? "" : undefined}
           >
             <div className="flex flex-col sm:flex-row gap-4 items-start">

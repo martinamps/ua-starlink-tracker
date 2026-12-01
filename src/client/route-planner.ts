@@ -322,6 +322,8 @@ export function wireAirportNames(
   const asTyped = (box: HTMLInputElement) => Promise.resolve(box.value.trim().toUpperCase());
   if (!src) return asTyped;
   const prefer = (form.dataset.busyAirports ?? "").split(" ").filter(Boolean);
+  const servedHere = new Set((form.dataset.servedAirports ?? "").split(" ").filter(Boolean));
+  const served = (code: string) => servedHere.has(code);
   const status = document.getElementById("airport-status");
   const announce = (text: string) => {
     if (status) status.textContent = text;
@@ -359,7 +361,10 @@ export function wireAirportNames(
           const { list, hint } = parts(box);
           if (attach && list && hint) {
             const openNow = sentAsTyped.get(box) !== box.value;
-            attached.set(box, attach({ input: box, list, hint, announce, prefer, openNow }));
+            attached.set(
+              box,
+              attach({ input: box, list, hint, announce, prefer, openNow, served })
+            );
           }
         }
         done();

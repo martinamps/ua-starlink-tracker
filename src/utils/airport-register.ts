@@ -38,6 +38,11 @@ export interface RegisterAirport {
   zone: string;
 }
 
+/** Every code the register holds, in its own order. */
+export function registerCodes(): string[] {
+  return Object.keys(AIRPORT_REGISTER);
+}
+
 /** The register's row for a three-letter code, in either case; undefined when it has none. */
 export function registerAirport(iata: string): RegisterAirport | undefined {
   const code = iata.toUpperCase();
