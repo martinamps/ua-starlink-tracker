@@ -10,6 +10,8 @@ import { describe, expect, test } from "bun:test";
 import { AIRLINES, airlineSlug } from "../src/airlines/registry";
 import {
   AIRLINE_FACTS,
+  type AirlineFactsEntry,
+  type RolloutFact,
   contentOnlyFacts,
   factStamp,
   factsAliasTarget,
@@ -59,7 +61,7 @@ describe("rollout-facts structure", () => {
         expect(fact.fact.trim().length, `${entry.slug}: empty fact`).toBeGreaterThan(0);
       }
       // The visible stamp always resolves, even for entries built entirely on
-      // undated sources (those say "checked" and contribute no lastmod).
+      // undated sources (those say "checked").
       expect(Number.isFinite(Date.parse(factsStamp(entry).date)), entry.slug).toBe(true);
     }
   });
@@ -67,7 +69,7 @@ describe("rollout-facts structure", () => {
   // The lastmod bug this guards: dating a claim to the day you authored the
   // page makes every page advertise today's freshness for months-old sources,
   // then freezes that lie in place. An undated source gets `accessed` instead,
-  // which is rendered as "checked" and never reaches <lastmod>.
+  // which is rendered as "checked", never as the source's own date.
   // A release can truly be dated the day it is added; such a fact is named
   // here by its URL, and the entry is inert once that day has passed.
   const RELEASED_THE_DAY_ADDED = new Set([
@@ -95,15 +97,64 @@ describe("rollout-facts structure", () => {
     expect(copa?.summary).not.toMatch(/earnings call|executive/i);
   });
 
-  test("accessed-only entries contribute no lastmod and say 'checked'", () => {
+  const recorded = (f: RolloutFact) => f.asOf ?? f.firstAccessed ?? f.accessed ?? "";
+
+  test("an entry is dated by its newest fact, a fact read from an undated page included", () => {
+    const readLed: string[] = [];
     for (const entry of AIRLINE_FACTS) {
+      const dates = entry.facts.map(recorded).sort();
       const stamp = factsStamp(entry);
-      if (entry.facts.every((f) => !f.asOf)) {
-        expect(latestFactDate(entry), `${entry.slug} must not mint a lastmod`).toBe("");
-        expect(stamp.label, entry.slug).toBe("checked");
-      } else {
-        expect(stamp.label, entry.slug).toBe("updated");
-        expect(stamp.date, entry.slug).toBe(latestFactDate(entry));
+      expect(latestFactDate(entry), entry.slug).toBe(dates.at(-1) as string);
+      expect(stamp.date, entry.slug).toBe(latestFactDate(entry));
+      // The label says what the date is: "updated" only where a source's own
+      // date is the newest, "checked" where our read of an undated page is.
+      const sourceDated = entry.facts.some((f) => f.asOf === stamp.date);
+      expect(stamp.label, entry.slug).toBe(sourceDated ? "updated" : "checked");
+      if (!sourceDated) readLed.push(entry.slug);
+    }
+    // Entries of both kinds exist, or the loop above proved one branch only.
+    expect(readLed.length).toBeGreaterThan(0);
+    expect(readLed.length).toBeLessThan(AIRLINE_FACTS.length);
+    expect(readLed.some((slug) => factsBySlug(slug)?.facts.some((f) => f.asOf))).toBe(true);
+  });
+
+  test("a read newer than every dated fact moves the entry's date and words it 'checked'", () => {
+    const dated = AIRLINE_FACTS.find((e) => e.facts.every((f) => f.asOf));
+    expect(dated).toBeDefined();
+    const base = dated as AirlineFactsEntry;
+    const before = factsStamp(base);
+    expect(before.label).toBe("updated");
+    const read = { ...base.facts[0], asOf: undefined, accessed: "2099-01-01" } as RolloutFact;
+    const after = factsStamp({ ...base, facts: [...base.facts, read] });
+    expect(after).toEqual({ label: "checked", date: "2099-01-01" });
+    // An older read changes nothing, and on one day the source's date leads.
+    const older = { ...read, accessed: "1999-01-01" } as RolloutFact;
+    expect(factsStamp({ ...base, facts: [older, ...base.facts] })).toEqual(before);
+    const sameDay = { ...read, accessed: before.date } as RolloutFact;
+    expect(factsStamp({ ...base, facts: [sameDay, ...base.facts] })).toEqual(before);
+    expect(factsStamp({ ...base, facts: [...base.facts, sameDay] })).toEqual(before);
+  });
+
+  test("a re-read that found nothing new moves the fact's stamp, never the entry's date", () => {
+    const entry = AIRLINE_FACTS.find((e) => factsStamp(e).label === "checked");
+    expect(entry).toBeDefined();
+    const base = entry as AirlineFactsEntry;
+    const before = factsStamp(base);
+    const reread = base.facts.map((f) =>
+      f.accessed ? { ...f, firstAccessed: f.accessed, accessed: "2099-01-01" } : f
+    ) as RolloutFact[];
+    expect(reread.some((f) => factStamp(f).date === "2099-01-01")).toBe(true);
+    expect(factsStamp({ ...base, facts: reread })).toEqual(before);
+    expect(latestFactDate({ ...base, facts: reread })).toBe(before.date);
+  });
+
+  test("firstAccessed sits only on a read fact, on or before its accessed date", () => {
+    for (const entry of AIRLINE_FACTS) {
+      for (const fact of entry.facts) {
+        if (fact.firstAccessed === undefined) continue;
+        expect(fact.asOf, entry.slug).toBeUndefined();
+        expect(fact.firstAccessed, entry.slug).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+        expect(fact.firstAccessed <= (fact.accessed as string), entry.slug).toBe(true);
       }
     }
   });

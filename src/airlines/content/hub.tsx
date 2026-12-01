@@ -34,7 +34,7 @@ import { AIRLINES, SITES, airlineHomeUrl, publicAirlines } from "../registry";
 import {
   AIRLINE_FACTS,
   type AirlineFactsEntry,
-  latestFactDate,
+  latestSourceDate,
   rolloutTally,
 } from "../rollout-facts";
 import type { AirlineContent, HeroProps, HubHomeLinks } from "./index";
@@ -71,7 +71,7 @@ const operatedBy = (code: string) => {
   return cfg?.programmePartners ? ` ${cfg.shortName}-operated` : "";
 };
 
-const NEWEST_FACT = AIRLINE_FACTS.map(latestFactDate).sort().at(-1) ?? "";
+const NEWEST_FACT = AIRLINE_FACTS.map(latestSourceDate).sort().at(-1) ?? "";
 
 const FLYING_COUNT = rolloutTally(AIRLINE_FACTS).flying;
 

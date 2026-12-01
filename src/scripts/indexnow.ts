@@ -269,7 +269,8 @@ export type FactPrints = Record<string, Record<string, FactMark>>;
 const hashOf = (value: unknown) =>
   createHash("sha1").update(JSON.stringify(value)).digest("hex").slice(0, 16);
 
-/** The facts as they stand, one hash per fact. `accessed` is left out: a
+/** The facts as they stand, one hash per fact. `accessed` is left out, and
+ * `firstAccessed`, which only records where it stood before a re-read: a
  * re-read of an undated page changes nothing a reader sees. */
 export function factPrints(
   entries: readonly AirlineFactsEntry[],
@@ -279,7 +280,7 @@ export function factPrints(
   for (const entry of entries) {
     const group: Record<string, FactMark> = {};
     for (const fact of entry.facts) {
-      const { accessed: _accessed, ...shown } = fact;
+      const { accessed: _accessed, firstAccessed: _firstAccessed, ...shown } = fact;
       group[hashOf(shown)] = {
         dated: Boolean(fact.asOf),
         types: fact.superseded ? [] : [...(fact.aircraftPages ?? [])],

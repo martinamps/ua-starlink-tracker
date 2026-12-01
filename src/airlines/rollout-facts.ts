@@ -112,20 +112,26 @@ interface RolloutFactBase {
   topic?: "Live TV";
 }
 
-/** A claim the source itself dates. Only these move the page's lastmod. */
+/** A claim the source itself dates. */
 interface DatedFact extends RolloutFactBase {
   /** Date the claim was true per the source — YYYY-MM-DD, or YYYY-MM when the
    * source supports only month precision. Never the page-render date. */
   asOf: string;
   accessed?: never;
+  firstAccessed?: never;
 }
 
 /** A claim from an evergreen source that carries no date of its own (an
- * airline's own product page). Kept out of lastmod on purpose: re-reading a
- * page that never changed is not a content update, and stamping it as one is
- * exactly the dishonest-freshness signal this file exists to avoid. */
+ * airline's own product page), dated by the day we read it. */
 interface CheckedFact extends RolloutFactBase {
+  /** The day we last read the page and found it saying this. */
   accessed: string;
+  /** The earlier read these words were first taken from. Set it when a later
+   * read finds the same words and `accessed` moves on: the fact's own stamp
+   * then shows the later read, and the entry's date stays where it was,
+   * because re-reading a page that never changed is not a content update.
+   * Absent, `accessed` is that first read. */
+  firstAccessed?: string;
   asOf?: never;
 }
 
@@ -2655,11 +2661,38 @@ export function contentOnlyFacts(): AirlineFactsEntry[] {
   return AIRLINE_FACTS.filter((e) => !e.trackedCode);
 }
 
-/** Newest asOf across an entry's facts — the honest lastmod for its page (the
- * date its content last actually changed, never the request clock). Empty when
- * every fact rests on an undated source: `accessed` dates are deliberately
- * excluded, so re-reading an evergreen page can never fake a content update. */
+/** The day a fact's words entered this file: the source's own date, or the
+ * read they were first taken from where the source carries none. Never the day
+ * of a later read that found nothing new. */
+function recordedOn(fact: RolloutFact): string {
+  return fact.asOf ?? fact.firstAccessed ?? fact.accessed ?? "";
+}
+
+/** The fact that entered an entry last. On one day a source-dated fact leads,
+ * so a read never relabels a date the airline itself gave. */
+function newestFact(entry: AirlineFactsEntry): RolloutFact | undefined {
+  let lead: RolloutFact | undefined;
+  for (const fact of entry.facts) {
+    const [mine, theirs] = [recordedOn(fact), lead ? recordedOn(lead) : ""];
+    if (!lead || mine > theirs || (mine === theirs && fact.asOf && !lead.asOf)) lead = fact;
+  }
+  return lead;
+}
+
+/** The date an entry's content last changed: that of the fact that entered it
+ * last, a fact read from an undated page included. The one date behind the
+ * page's stamp, its lastmod and dateModified, its llms.txt line and its link
+ * preview. It moves only when a newer fact is stored, never with the request
+ * clock and never for a re-read that found the same words (`firstAccessed`). */
 export function latestFactDate(entry: AirlineFactsEntry): string {
+  const fact = newestFact(entry);
+  return fact ? recordedOn(fact) : "";
+}
+
+/** Newest date a source itself gives across an entry's facts; empty when every
+ * fact rests on an undated page. For sentences that name "the date of our
+ * newest airline source", which a read of an undated page is not. */
+export function latestSourceDate(entry: AirlineFactsEntry): string {
   return newest(entry.facts.map((f) => f.asOf));
 }
 
@@ -2685,17 +2718,16 @@ export function factStamp(fact: RolloutFact):
     : { label: "checked", date: fact.accessed as string };
 }
 
-/** The page's visible freshness stamp. "updated" only when a dated claim backs
- * it — an entry built entirely on undated sources says "checked" instead and
- * contributes no sitemap lastmod at all. */
+/** The entry's visible freshness stamp: `latestFactDate`, worded by what that
+ * date is. "updated" where the newest fact carries its source's own date;
+ * "checked" where it is one we read from an undated page, so the stamp never
+ * says an airline published something on the day we looked. */
 export function factsStamp(entry: AirlineFactsEntry): {
   label: "updated" | "checked";
   date: string;
 } {
-  const dated = latestFactDate(entry);
-  return dated
-    ? { label: "updated", date: dated }
-    : { label: "checked", date: newest(entry.facts.map((f) => f.accessed)) };
+  const fact = newestFact(entry);
+  return { label: fact?.asOf ? "updated" : "checked", date: fact ? recordedOn(fact) : "" };
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

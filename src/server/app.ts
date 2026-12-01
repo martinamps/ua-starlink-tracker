@@ -2795,8 +2795,8 @@ const sitemap: Handler = (ctx) => {
     priority: "0.7",
     lastmod: stampedIso(getReader(cfg.code).getLastUpdatedRaw()),
   }));
-  // Facts pages change when their newest dated claim changes — that date IS
-  // the honest lastmod (never the request clock; "YYYY-MM" parses to the 1st).
+  // A facts page changes when a fact enters it — that date IS the honest
+  // lastmod (never the request clock; "YYYY-MM" parses to the 1st).
   const factsEntries = hubUrls.factsRoster.map((e) => ({
     path: `/airlines/${e.slug}`,
     changefreq: "weekly",
@@ -7128,8 +7128,8 @@ const airlineDetailPage: Handler = (ctx) => {
     { ...factsPageMeta(entry), ...airlinePreviewMeta(ctx, factsAirlineShare(entry)) },
     { entry, trackedLinks: trackedFlightLinks() },
     200,
-    // A facts page changes when its newest dated claim does — the same date
-    // the sitemap publishes. Undated-source entries contribute neither.
+    // A facts page changes when a fact enters it — the same date the sitemap
+    // publishes.
     stampedIso(latestFactDate(entry))
   );
 };
