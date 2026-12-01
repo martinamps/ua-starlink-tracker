@@ -43,6 +43,7 @@ import {
   factChangePages,
   factPrints,
   indexNowOn,
+  pingFirstRead,
   pingIndexNow,
   readIndexNowKey,
   yieldingRoom,
@@ -2723,5 +2724,511 @@ describe("new-tail news has its own room", () => {
       minutes(31);
       expect(await indexNow.submit("UA", ["/fleet/N501GJ"])).toBe("success");
     });
+  });
+});
+
+describe("a first-read count that is taken back", () => {
+  const now = () => Math.floor(clock / 1000);
+  const OWN_SHARE = DAILY_URL_CAP - OWN_SITE_TAIL_RESERVE;
+  const SUMMARY = ["/", "/fleet", "/newly-equipped", "/feed.xml"];
+  /** United's ledger holding `others` addresses of pings and edits and
+   * `tails` of tails' announcements, sent `agoMin` minutes ago. */
+  const seed = (others: number, tails = 0, agoMin = 60) => {
+    const at = now() - agoMin * 60;
+    const of = (kind: string, n: number) =>
+      Array.from({ length: n }, (_, i) => [`https://${UA}/seed-${kind}-${i}`, at]);
+    const marked = of("tail", tails);
+    db.query("INSERT OR REPLACE INTO meta (key, value) VALUES ('ALL:indexnowSent:united', ?)").run(
+      JSON.stringify({ sent: [...marked, ...of("other", others)], tails: marked })
+    );
+  };
+  /** What the first-read rule writes when it takes a count back. */
+  const unCount = (tail: string) => {
+    db.query("UPDATE starlink_planes SET verified_wifi = 'Viasat' WHERE TailNumber = ?").run(tail);
+    db.query(
+      "UPDATE united_fleet SET starlink_status = 'negative', verified_wifi = 'Viasat' WHERE tail_number = ?"
+    ).run(tail);
+  };
+  const waiting = () =>
+    JSON.parse(
+      (
+        db.query("SELECT value FROM meta WHERE key = 'UA:indexnowTakenBack'").get() as {
+          value: string;
+        } | null
+      )?.value ?? "[]"
+    ) as Array<{ tail: string; at: number; paths: string[] }>;
+  const timesSent = (path: string) => pathsFor(UA).filter((p) => p === path).length;
+  const sentTo = (host: string) => forHost(host).reduce((n, s) => n + s.urlList.length, 0);
+  async function passes(n: number, sender: IndexNow = indexNow) {
+    for (let i = 0; i < n; i++) {
+      minutes(5);
+      await sender.announceNewTails();
+      await sender.announceFactChanges();
+    }
+  }
+
+  beforeEach(async () => {
+    listUnited("N502GJ");
+    await indexNow.announceNewTails();
+    await indexNow.announceFactChanges();
+    unCount("N502GJ");
+  });
+
+  test("the tail's own page reads noindex once its count is taken back", async () => {
+    const res = await app.dispatch(req("/fleet/N502GJ", UA));
+    expect(res.status).toBe(200);
+    expect(await res.text()).toMatch(/<meta name="robots" content="[^"]*noindex/);
+  });
+
+  test("its pages are told, the tail's own first though it reads noindex", async () => {
+    expect(await indexNow.takeBack("UA", "N502GJ")).toBe("success");
+    expect(pathsFor(UA)).toEqual(["/fleet/N502GJ", ...SUMMARY]);
+    expect(forHost(HUB)).toEqual([]);
+    expect(counted).toEqual([
+      { vendor: "indexnow", type: "ping", airline: "united", status: "success" },
+    ]);
+    expect(waiting()).toEqual([]);
+    await passes(3);
+    expect(received.length).toBe(1);
+  });
+
+  test("a status ping never names a noindex page, a take-back only the tail's own", async () => {
+    expect(await indexNow.submit("UA", ["/fleet/N502GJ"])).toBe("noop");
+    // A summary page that stopped indexing is not sent by a take-back either.
+    const sender = build({
+      dispatch: (request) =>
+        new URL(request.url).pathname === "/feed.xml"
+          ? Promise.resolve(new Response("", { headers: { "x-robots-tag": "noindex" } }))
+          : app.dispatch(request),
+    });
+    expect(await sender.takeBack("UA", "N502GJ")).toBe("success");
+    expect(pathsFor(UA)).toEqual(["/fleet/N502GJ", "/", "/fleet", "/newly-equipped"]);
+    expect(waiting()).toEqual([]);
+  });
+
+  test("it goes though pings and edits hold their whole share, where a status ping is shed", async () => {
+    seed(OWN_SHARE);
+    expect(await indexNow.submit("UA", ["/", "/fleet", "/fleet/N501GJ"])).toBe("shed");
+    expect(received).toEqual([]);
+    expect(await indexNow.takeBack("UA", "N502GJ")).toBe("success");
+    expect(pathsFor(UA)).toEqual(["/fleet/N502GJ", ...SUMMARY]);
+    expect(waiting()).toEqual([]);
+  });
+
+  test("what fits goes, the tail's own page first; the rest waits and goes when a place is free, once", async () => {
+    seed(DAILY_URL_CAP - 3);
+    const lines = await logged(async () => {
+      expect(await indexNow.takeBack("UA", "N502GJ")).toBe("success");
+    });
+    expect(pathsFor(UA)).toEqual(["/fleet/N502GJ", "/", "/fleet"]);
+    expect(waiting().map((w) => w.paths)).toEqual([["/newly-equipped", "/feed.xml"]]);
+    expect(lines).toContain(
+      `IndexNow: 3 page(s) submitted for ${UA}: count taken back: /fleet/N502GJ, /, /fleet`
+    );
+    expect(lines).toContain(
+      `IndexNow: 2 page(s) of 1 UA taken-back count(s) wait to be told for ${UA}`
+    );
+
+    await passes(3);
+    expect(received.length).toBe(1);
+    // The seeded day ages out an hour short of a day later.
+    minutes(22 * 60 + 50);
+    await passes(1);
+    expect(pathsFor(UA).slice(3)).toEqual(["/newly-equipped", "/feed.xml"]);
+    expect(waiting()).toEqual([]);
+    await passes(4);
+    expect(received.length).toBe(2);
+    for (const path of ["/fleet/N502GJ", ...SUMMARY]) expect(timesSent(path), path).toBe(1);
+  });
+
+  test("with no place at all it waits, renders nothing, survives a restart, and is told at the first pass with room", async () => {
+    let renders = 0;
+    const counting = build({
+      dispatch: (request) => {
+        renders++;
+        return app.dispatch(request);
+      },
+    });
+    seed(DAILY_URL_CAP);
+    expect(await counting.takeBack("UA", "N502GJ")).toBe("shed");
+    expect(renders).toBe(0);
+    expect(received).toEqual([]);
+    expect(counted).toEqual([
+      { vendor: "indexnow", type: "ping", airline: "united", status: "shed" },
+    ]);
+    expect(waiting().map((w) => w.tail)).toEqual(["N502GJ"]);
+
+    const restarted = build();
+    await passes(2, restarted);
+    expect(received).toEqual([]);
+    minutes(23 * 60);
+    await passes(1, restarted);
+    expect(pathsFor(UA)).toEqual(["/fleet/N502GJ", ...SUMMARY]);
+    expect(waiting()).toEqual([]);
+    await passes(3, restarted);
+    expect(received.length).toBe(1);
+  });
+
+  test("the site never passes its cap, whatever waits", async () => {
+    seed(DAILY_URL_CAP - 1);
+    expect(await indexNow.takeBack("UA", "N502GJ")).toBe("success");
+    expect(pathsFor(UA)).toEqual(["/fleet/N502GJ"]);
+    await passes(6);
+    expect(sentTo(UA)).toBe(1);
+    expect(waiting().map((w) => w.paths)).toEqual([SUMMARY]);
+  });
+
+  test("taken back in a pause, or answered with a failure: tried again and told once", async () => {
+    answer = { status: 429, headers: { "retry-after": "1800" } };
+    expect(await indexNow.submit("UA", ["/fleet/N501GJ"])).toBe("rate_limited");
+    answer = { status: 200 };
+    expect(await indexNow.takeBack("UA", "N502GJ")).toBe("shed");
+    expect(waiting().map((w) => w.paths.length)).toEqual([5]);
+    await passes(5);
+    expect(received.length).toBe(1);
+
+    // The pause ends; the first try is refused, and it is tried again.
+    answer = { status: 500 };
+    minutes(10);
+    await passes(1);
+    expect(received.length).toBe(2);
+    expect(waiting().map((w) => w.paths.length)).toEqual([5]);
+    answer = { status: 200 };
+    await passes(4);
+    expect(received.length).toBe(3);
+    expect(received[2].urlList.map((u) => new URL(u).pathname)).toEqual([
+      "/fleet/N502GJ",
+      ...SUMMARY,
+    ]);
+    expect(waiting()).toEqual([]);
+    await passes(3);
+    expect(received.length).toBe(3);
+  });
+
+  test("it goes while a new tail waits for the site, and takes places that tail then waits for", async () => {
+    // Four places free: the new tail's six do not fit, and none of its
+    // summary pages was told today.
+    seed(0, DAILY_URL_CAP - 4, 23 * 60);
+    listUnited("N503GJ");
+    await indexNow.announceNewTails();
+    expect(forHost(UA)).toEqual([]);
+    expect(await indexNow.submit("UA", ["/fleet/N501GJ"])).toBe("shed");
+
+    expect(await indexNow.takeBack("UA", "N502GJ")).toBe("success");
+    expect(pathsFor(UA)).toEqual(["/fleet/N502GJ", "/", "/fleet", "/newly-equipped"]);
+    // The day ages out: the tail goes, and its announcement names the page
+    // the take-back still owed, so nothing is sent twice.
+    minutes(61);
+    await passes(1);
+    expect(pathsFor(UA).slice(4)).toContain("/fleet/N503GJ");
+    expect(pathsFor(UA).slice(4)).toContain("/feed.xml");
+    expect(waiting()).toEqual([]);
+    expect(timesSent("/feed.xml")).toBe(1);
+  });
+
+  test("while its pages wait, a status ping and an edited page hold back, and go once it is told", async () => {
+    const timelines = structuredClone(ROLLOUT_TIMELINES);
+    const sender = build({ timelines: () => timelines });
+    await sender.announceFactChanges();
+    seed(0, DAILY_URL_CAP);
+    expect(await sender.takeBack("UA", "N502GJ")).toBe("shed");
+    // The tails' own addresses age out: places are free and the share unused.
+    minutes(23 * 60 + 1);
+    timelines.UA?.milestones.push({
+      date: "2026-11-26",
+      title: "A test milestone",
+      fact: "Something happened.",
+      source: { label: "Test", url: "https://example.com/m", published: "2026-11-26" },
+    });
+    counted.length = 0;
+    expect(await sender.submit("UA", ["/fleet/N501GJ"])).toBe("shed");
+    await sender.announceFactChanges();
+    expect(received).toEqual([]);
+    expect(counted.map((t) => `${t.type} ${t.status}`)).toEqual(["ping shed", "fact shed"]);
+
+    await sender.announceNewTails();
+    expect(pathsFor(UA)).toEqual(["/fleet/N502GJ", ...SUMMARY]);
+    await sender.announceFactChanges();
+    expect(pathsFor(UA).slice(5)).toEqual(["/timeline"]);
+    minutes(11);
+    expect(await sender.submit("UA", ["/fleet/N501GJ"])).toBe("success");
+  });
+
+  test("a page another accepted send named since is not sent again", async () => {
+    seed(DAILY_URL_CAP);
+    expect(await indexNow.takeBack("UA", "N502GJ")).toBe("shed");
+    // A new tail and just the places it needs: its announcement goes first
+    // in the pass and names every summary page.
+    minutes(5);
+    seed(DAILY_URL_CAP - 5);
+    listUnited("N503GJ");
+    await indexNow.announceNewTails();
+    expect(forHost(UA).length).toBe(1);
+    expect(pathsFor(UA)).toContain("/fleet/N503GJ");
+    expect(waiting().map((w) => w.paths)).toEqual([["/fleet/N502GJ"]]);
+    minutes(23 * 60);
+    await passes(1);
+    expect(pathsFor(UA).at(-1)).toBe("/fleet/N502GJ");
+    for (const path of SUMMARY) expect(timesSent(path), path).toBe(1);
+  });
+
+  test("a count made again and taken back again is one entry, from the later time", async () => {
+    seed(DAILY_URL_CAP);
+    await indexNow.takeBack("UA", "N502GJ");
+    const first = waiting()[0].at;
+    minutes(30);
+    await indexNow.takeBack("UA", "N502GJ");
+    expect(waiting().length).toBe(1);
+    expect(waiting()[0].at).toBe(first + 30 * 60);
+  });
+
+  test("what waits is bounded: by number, and by the longest wait", async () => {
+    seed(DAILY_URL_CAP);
+    for (let i = 0; i < WAITING_MAX_TAILS + 5; i++) await indexNow.takeBack("UA", `N${10000 + i}`);
+    expect(waiting().length).toBe(WAITING_MAX_TAILS);
+    expect(waiting().at(-1)?.tail).toBe(`N${10000 + WAITING_MAX_TAILS + 4}`);
+
+    // An engine that never answers for seven days: nothing is told, and the
+    // entries fall off.
+    answer = { status: 500 };
+    const lines = await logged(async () => {
+      for (let h = 0; h <= WAITING_MAX_AGE_SEC / 3600; h += 6) {
+        minutes(6 * 60);
+        await indexNow.announceNewTails();
+      }
+    });
+    expect(waiting()).toEqual([]);
+    expect(lines.some((l) => l.includes("taken-back count(s) no longer wait to be told"))).toBe(
+      true
+    );
+  });
+
+  test("a tail that is other people's text never becomes an address, and a broken row is survived", async () => {
+    for (const tail of ["N12/../../admin", "//evil.example/x", "N1 2", "N12?x=1", "N12#f", ""]) {
+      await indexNow.takeBack("UA", tail);
+    }
+    for (const s of received) {
+      for (const u of s.urlList) {
+        expect(new URL(u).host).toBe(UA);
+        expect(u).not.toMatch(/evil|admin|\s|\?|#|\.\./);
+      }
+    }
+    received = [];
+    minutes(24 * 60);
+    for (const row of [
+      "not json",
+      "{}",
+      '[{"tail":"N502GJ","at":"x","paths":["/"]}]',
+      `[{"tail":"N502GJ","at":${now()},"paths":["/admin","https://evil.example/","/check-flight/UA1"]}]`,
+    ]) {
+      db.query("INSERT OR REPLACE INTO meta (key, value) VALUES ('UA:indexnowTakenBack', ?)").run(
+        row
+      );
+      await indexNow.announceNewTails();
+    }
+    expect(received).toEqual([]);
+  });
+
+  test("a site that is not live is told nothing and keeps nothing", async () => {
+    expect(await indexNow.takeBack("HA", "N380HA")).toBe("noop");
+    expect(db.query("SELECT 1 FROM meta WHERE key = 'HA:indexnowTakenBack'").get()).toBeNull();
+    expect(received).toEqual([]);
+  });
+
+  test("the callers' hand-over: a count is a status ping, a take-back is queued, a second read is neither", async () => {
+    const calls: string[] = [];
+    const sender = {
+      submit: async (airline: string, paths: string[]) => {
+        calls.push(`submit ${airline} ${paths.join(" ")}`);
+        return "success" as const;
+      },
+      takeBack: async (airline: string, tail: string) => {
+        calls.push(`takeBack ${airline} ${tail}`);
+        return "success" as const;
+      },
+    };
+    pingFirstRead("UA", "N502GJ", "counted", sender);
+    pingFirstRead("UA", "N502GJ", "confirmed", sender);
+    pingFirstRead("UA", "N502GJ", "taken_back", sender);
+    expect(calls).toEqual([
+      "submit UA / /fleet /newly-equipped /feed.xml /fleet/N502GJ",
+      "takeBack UA N502GJ",
+    ]);
+    // No submitter was activated in this process: nothing is sent.
+    pingFirstRead("UA", "N502GJ", "taken_back");
+    await Bun.sleep(20);
+    expect(received).toEqual([]);
+  });
+});
+
+describe("an announcement that does not fit whole", () => {
+  const now = () => Math.floor(clock / 1000);
+  const SUMMARY = ["/", "/fleet", "/newly-equipped", "/feed.xml"];
+  const TYPE_PAGE = "/fleet/737-900";
+  const OTHERS = DAILY_URL_CAP - OWN_SITE_TAIL_RESERVE + 1;
+  /** A sender whose site serves the tails' type page, so an announcement on
+   * United's site is its whole six addresses (the fresh database has too few
+   * planes for the app to serve one). */
+  const sixPages = (overrides: Partial<Parameters<typeof createIndexNow>[0]> = {}) =>
+    build({
+      dispatch: (request) =>
+        new URL(request.url).pathname === TYPE_PAGE
+          ? Promise.resolve(
+              new Response("<title>ok</title>", { headers: { "content-type": "text/html" } })
+            )
+          : app.dispatch(request),
+      ...overrides,
+    });
+  /** `others` more addresses of pings and edits on `site`'s ledger, sent now. */
+  const spend = (site: SiteConfig, others: number) => {
+    const key = `ALL:indexnowSent:${site.key}`;
+    const row = db.query("SELECT value FROM meta WHERE key = ?").get(key) as {
+      value: string;
+    } | null;
+    const ledger = JSON.parse(row?.value ?? '{"sent":[]}') as { sent: Array<[string, number]> };
+    for (let i = 0; i < others; i++) {
+      ledger.sent.push([`https://${site.canonicalHost}/spent-${ledger.sent.length}`, now()]);
+    }
+    db.query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(
+      key,
+      JSON.stringify(ledger)
+    );
+  };
+  const sentTo = (host: string) => forHost(host).reduce((n, s) => n + s.urlList.length, 0);
+  const lastTo = (host: string) =>
+    (forHost(host).at(-1)?.urlList ?? []).map((u) => new URL(u).pathname);
+  const waitingTails = () =>
+    (
+      JSON.parse(
+        (
+          db.query("SELECT value FROM meta WHERE key = 'UA:indexnowWaiting'").get() as {
+            value: string;
+          } | null
+        )?.value ?? "[]"
+      ) as Array<{ tail: string; sites: string[] }>
+    ).map((w) => `${w.tail} ${w.sites.join(",")}`);
+  /** `n` new tails 15 minutes apart, each announced at its own pass. */
+  async function tails(sender: IndexNow, from: number, n: number) {
+    for (let i = from; i < from + n; i++) {
+      minutes(15);
+      listUnited(`N5${i}7GJ`);
+      await sender.announceNewTails();
+    }
+  }
+
+  test("ten edits, a new page and five new tails: the fifth goes at its first pass, without the summary page it has no place for", async () => {
+    const sender = sixPages();
+    await sender.announceNewTails();
+    spend(SITES.united, OTHERS);
+    await tails(sender, 0, 4);
+    expect(sentTo(UA)).toBe(24);
+    expect(lastTo(UA)).toEqual([...SUMMARY, TYPE_PAGE, "/fleet/N537GJ"]);
+
+    // Five places are left for six addresses.
+    await tails(sender, 4, 1);
+    expect(lastTo(UA)).toEqual(["/", "/fleet", "/newly-equipped", TYPE_PAGE, "/fleet/N547GJ"]);
+    expect(sentTo(UA) + OTHERS).toBe(DAILY_URL_CAP);
+    expect(waitingTails()).toEqual([]);
+    expect(counted.every((t) => t.status === "success")).toBe(true);
+    expect(forHost(HUB).map((s) => s.urlList.length)).toEqual([4, 4, 4, 4, 4]);
+  });
+
+  test("before, the fifth waited whole for a place to age out", async () => {
+    const before = sixPages({ wholeAnnouncements: true });
+    await before.announceNewTails();
+    spend(SITES.united, OTHERS);
+    await tails(before, 0, 5);
+    expect(sentTo(UA)).toBe(24);
+    expect(waitingTails()).toEqual(["N547GJ united"]);
+    expect(counted.at(-2)).toEqual({
+      vendor: "indexnow",
+      type: "ping",
+      airline: "united",
+      status: "shed",
+    });
+  });
+
+  test("only as many summary pages are spared as it takes, the last listed first", async () => {
+    const sender = sixPages();
+    await sender.announceNewTails();
+    await tails(sender, 0, 1);
+    spend(SITES.united, DAILY_URL_CAP - 6 - 3);
+    await tails(sender, 1, 1);
+    expect(lastTo(UA)).toEqual(["/", TYPE_PAGE, "/fleet/N517GJ"]);
+    expect(waitingTails()).toEqual([]);
+  });
+
+  test("the tail's own page and its type's are never spared: with one place it waits", async () => {
+    const sender = sixPages();
+    await sender.announceNewTails();
+    await tails(sender, 0, 1);
+    spend(SITES.united, DAILY_URL_CAP - 6 - 1);
+    await tails(sender, 1, 1);
+    expect(forHost(UA).length).toBe(1);
+    expect(waitingTails()).toEqual(["N517GJ united"]);
+    expect(forHost(HUB).length).toBe(2);
+  });
+
+  test("a summary page no send named that UTC day is never spared: the announcement waits whole", async () => {
+    const sender = sixPages();
+    await sender.announceNewTails();
+    clock = Date.parse("2026-11-25T23:35:00Z");
+    await tails(sender, 0, 1);
+    expect(lastTo(UA).length).toBe(6);
+    // Past midnight: three places, and what was told was told yesterday.
+    clock = Date.parse("2026-11-26T00:05:00Z");
+    spend(SITES.united, DAILY_URL_CAP - 6 - 3);
+    await tails(sender, 1, 1);
+    expect(forHost(UA).length).toBe(1);
+    expect(waitingTails()).toEqual(["N517GJ united"]);
+    // A day on it goes whole.
+    minutes(24 * 60);
+    await sender.announceNewTails();
+    expect(lastTo(UA)).toEqual([...SUMMARY, TYPE_PAGE, "/fleet/N517GJ"]);
+  });
+
+  test("a send the engine refused spares nothing: its pages were not told", async () => {
+    const sender = sixPages();
+    await sender.announceNewTails();
+    statusFor[UA] = 500;
+    await tails(sender, 0, 1);
+    expect(forHost(UA).length).toBe(1);
+    statusFor = {};
+    spend(SITES.united, DAILY_URL_CAP - 6 - 5);
+    // The back-off is over, and five places are free for its six.
+    minutes(15);
+    await sender.announceNewTails();
+    expect(forHost(UA).length).toBe(1);
+    expect(waitingTails()).toEqual(["N507GJ united"]);
+  });
+
+  test("on the hub every page of an announcement is a summary page: what was told that day is not told again for want of room", async () => {
+    const sender = sixPages();
+    await sender.announceNewTails();
+    await tails(sender, 0, 1);
+    expect(lastTo(HUB)).toEqual(SUMMARY);
+    spend(SITES.airline, DAILY_URL_CAP - 4 - 2);
+    await tails(sender, 1, 1);
+    expect(forHost(HUB).length).toBe(2);
+    expect(lastTo(HUB)).toEqual(["/", "/fleet"]);
+    expect(waitingTails()).toEqual([]);
+  });
+
+  test("an announcement that fits goes whole, as before, however often its summary pages were told that day", async () => {
+    const sender = sixPages();
+    await sender.announceNewTails();
+    await tails(sender, 0, 5);
+    expect(forHost(UA).map((s) => s.urlList.length)).toEqual([6, 6, 6, 6, 6]);
+    expect(forHost(HUB).map((s) => s.urlList.length)).toEqual([4, 4, 4, 4, 4]);
+  });
+
+  test("no site passes its cap", async () => {
+    const sender = sixPages();
+    await sender.announceNewTails();
+    spend(SITES.united, OTHERS);
+    spend(SITES.airline, DAILY_URL_CAP - FACT_TAIL_RESERVE + 1);
+    await tails(sender, 0, 9);
+    expect(sentTo(UA) + OTHERS).toBeLessThanOrEqual(DAILY_URL_CAP);
+    expect(sentTo(HUB) + DAILY_URL_CAP - FACT_TAIL_RESERVE + 1).toBeLessThanOrEqual(DAILY_URL_CAP);
   });
 });

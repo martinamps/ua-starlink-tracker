@@ -28,13 +28,17 @@
  * Alaska's two answer pages and the hub's MCP setup page, each at the time
  * its pull request was merged (the restart came a few minutes after).
  *
+ * A `takeback` event takes a counted tail's count back: the tail leaves the
+ * list, its own page turns noindex, and the sender is told as the scrape and
+ * the verifier tell it. None happened on the real days.
+ *
  * madeUpDay builds a day that did not happen: five to eight new tails in a
  * few hours on both sites, with edits, status pings and new pages before,
  * among or after them.
  *
  * `bun tests/indexnow-replay.ts` prints the table for main's rule and each
- * rule that was weighed; `--made-up` adds the made-up days, `--sends` every
- * send.
+ * rule that was weighed; `--made-up` adds the made-up days, `--gaps` the days
+ * built to the two gaps, `--sends` every send.
  */
 
 import { aircraftPagesFor } from "../src/airlines/aircraft-pages";
@@ -77,7 +81,8 @@ export type Event =
       timelineUA?: boolean;
       types?: "united" | "alaska";
     }
-  | { at: number; kind: "ping"; size: number; firstReadOf?: string };
+  | { at: number; kind: "ping"; size: number; firstReadOf?: string }
+  | { at: number; kind: "takeback"; tail: string };
 
 const facts = (
   stamp: string,
@@ -159,6 +164,7 @@ export const EVENTS: Event[] = [
 ];
 
 const HUB_NOINDEX = new Set(["/airlines/united", "/airlines/alaska"]);
+const SUMMARY_PAGES = ["/", "/fleet", "/newly-equipped", "/feed.xml"];
 
 export interface ReplayRule {
   name: string;
@@ -167,6 +173,12 @@ export interface ReplayRule {
   pingRoom?: (ask: { sent: number; tailSent: number; hub: boolean }) => number;
   /** Absent: they hold back, as the sender does. */
   yieldToWaitingTails?: boolean;
+  /** A taken-back count goes as a status ping, shed for good when it has no
+   * place (the sender before take-backs were queued). Absent: it is queued. */
+  takeBackAsPing?: boolean;
+  /** An announcement that does not fit whole waits (the sender before
+   * summary pages could be spared). */
+  wholeAnnouncements?: boolean;
 }
 
 const NEW_PAGE_SHARE = DAILY_URL_CAP - NEW_PAGE_TAIL_RESERVE;
@@ -183,6 +195,8 @@ export const MAIN_RULE: ReplayRule = {
     sent,
   pingRoom: ({ sent }) => DAILY_URL_CAP - sent,
   yieldToWaitingTails: false,
+  wholeAnnouncements: true,
+  takeBackAsPing: true,
 };
 
 /** This change's shape with other numbers: edits and status pings hold at
@@ -195,11 +209,22 @@ export const yielding = (own: number, hub: number, holdBack = true): ReplayRule 
     factRoom: (ask) => (ask.fresh ? NEW_PAGE_SHARE - ask.sent : room(ask)),
     pingRoom: room,
     yieldToWaitingTails: holdBack,
+    // Weighed when an announcement went whole or waited.
+    wholeAnnouncements: true,
   };
 };
 
 const OWN_SHARE = DAILY_URL_CAP - OWN_SITE_TAIL_RESERVE;
-export const CHOSEN_NAME = `this change: edits and pings hold at most ${OWN_SHARE} on United's site and ${EDIT_SHARE} on the hub, and none goes while a tail waits`;
+
+/** The rule before this change (#442): an announcement that does not fit
+ * whole waits, whatever it names, and a taken-back count is a status ping
+ * like any other. */
+export const BEFORE_GAPS: ReplayRule = {
+  name: "before: an announcement goes whole or waits, a taken-back count is a ping",
+  wholeAnnouncements: true,
+  takeBackAsPing: true,
+};
+export const CHOSEN_NAME = `the sender: edits and pings hold at most ${OWN_SHARE} on United's site and ${EDIT_SHARE} on the hub, none goes while a tail waits, a taken-back count is queued, and an announcement that does not fit may spare summary pages told that day`;
 
 /** The other rules that were weighed (the test holds the outcomes). The
  * first is this change without holding back for a waiting tail. The second
@@ -274,6 +299,17 @@ export interface TailScore {
   othersHeld: number;
   /** The addresses its announcement still had to send at that pass. */
   needed: number;
+  /** Its count was taken back before any announcement went. */
+  withdrawn?: boolean;
+}
+
+/** A count taken back, and when each of its pages was next told. */
+export interface TakeBackScore {
+  tail: string;
+  at: number;
+  /** Path → the first accepted send at or after the take-back that named
+   * it; null if none by the end. The tail's own page first. */
+  toldAt: Record<string, number | null>;
 }
 
 /** Why a tail's announcement went when it did. `behind` is a wait the
@@ -296,6 +332,7 @@ export interface ReplayResult {
   sends: Array<{ at: number; host: string; paths: string[] }>;
   /** The new fixed pages, with each send that named them. */
   pages: PageScore[];
+  takeBacks: TakeBackScore[];
 }
 
 export async function replay(
@@ -306,6 +343,8 @@ export async function replay(
   const db = makeFreshDb();
   let clock = REPLAY_START;
   const sends: ReplayResult["sends"] = [];
+  /** Tails whose count was taken back: their own page reads noindex. */
+  const takenBack = new Set<string>();
   const slugs = AIRLINE_FACTS.map((e) => ({ slug: e.slug, trackedCode: e.trackedCode }));
   const version = new Map<string, number>();
   let typesOf: Record<string, number> = { united: 0, alaska: 0 };
@@ -342,6 +381,7 @@ export async function replay(
       factRoom: rule.factRoom,
       pingRoom: rule.pingRoom,
       yieldToWaitingTails: rule.yieldToWaitingTails,
+      wholeAnnouncements: rule.wholeAnnouncements,
       ...(opts.fixedPages
         ? {
             fixedPages: (site: SiteConfig) => [
@@ -368,7 +408,9 @@ export async function replay(
       }),
       dispatch: async (req) => {
         const url = new URL(req.url);
-        const noindex = url.host === HUB && HUB_NOINDEX.has(url.pathname);
+        const noindex =
+          (url.host === HUB && HUB_NOINDEX.has(url.pathname)) ||
+          takenBack.has(url.pathname.replace("/fleet/", ""));
         return new Response(
           noindex ? '<meta name="robots" content="noindex">' : "<title>ok</title>",
           { headers: { "content-type": "text/html" } }
@@ -387,6 +429,7 @@ export async function replay(
 
     const edits: EditScore[] = [];
     const tails: TailScore[] = [];
+    const takeBacks: Array<{ tail: string; at: number }> = [];
     const waitingSites = (name: string): string[] => {
       const row = db
         .query("SELECT value FROM meta WHERE key LIKE '%indexnowWaiting'")
@@ -432,7 +475,7 @@ export async function replay(
       await indexNow.announceNewTails();
       await indexNow.announceFactChanges();
       for (const t of tails) {
-        if (t.announcedAt !== null) continue;
+        if (t.announcedAt !== null || t.withdrawn) continue;
         const key = t.host === UA ? SITES.united.key : SITES.airline.key;
         if (!waitingSites(t.tail).includes(key)) t.announcedAt = clock;
       }
@@ -467,7 +510,25 @@ export async function replay(
           }
           continue;
         }
-        if (event.kind === "page") {
+        if (event.kind === "takeback") {
+          takenBack.add(event.tail);
+          db.query("UPDATE starlink_planes SET verified_wifi = 'Viasat' WHERE TailNumber = ?").run(
+            event.tail
+          );
+          db.query(
+            "UPDATE united_fleet SET starlink_status = 'negative', verified_wifi = 'Viasat' WHERE tail_number = ?"
+          ).run(event.tail);
+          takeBacks.push({ tail: event.tail, at: event.at });
+          for (const t of tails) {
+            if (t.tail === event.tail && t.announcedAt === null) t.withdrawn = true;
+          }
+          // A build before take-backs were queued has no such call.
+          if (rule.takeBackAsPing || !("takeBack" in indexNow)) {
+            await indexNow.submit("UA", [...SUMMARY_PAGES, `/fleet/${event.tail}`]);
+          } else {
+            await indexNow.takeBack("UA", event.tail);
+          }
+        } else if (event.kind === "page") {
           // The list above gains it by the clock; the pass below notices.
         } else if (event.kind === "tail") {
           addPlane(db, event.tail, "Starlink");
@@ -549,6 +610,15 @@ export async function replay(
           .filter((s) => s.host === p.host && s.at >= p.at && s.paths.includes(p.path))
           .map((s) => s.at),
       })),
+      takeBacks: takeBacks.map((b) => ({
+        ...b,
+        toldAt: Object.fromEntries(
+          [`/fleet/${b.tail}`, ...SUMMARY_PAGES].map((path) => [
+            path,
+            sends.find((s) => s.host === UA && s.at >= b.at && s.paths.includes(path))?.at ?? null,
+          ])
+        ),
+      })),
     };
   } finally {
     db.close();
@@ -622,6 +692,39 @@ export function madeUpDay(tails: number, order: MadeUpOrder): MadeUpDay {
   };
 }
 
+/**
+ * A day built to the two gaps the look at #442 found. At 01:00Z all 16 type
+ * pages and /timeline of United's site are edited (ten go, the share), and
+ * five minutes later each site's sitemap gains a page. From 06:00Z `tails`
+ * new tails come 40 minutes apart, with no first-read ping, so each
+ * announcement is its whole six addresses on United's site. With
+ * `takeBackAfterMin` the first tail's count is taken back that long after it
+ * was made.
+ */
+export function gapDay(tails: number, takeBackAfterMin?: number): MadeUpDay {
+  const day = REPLAY_START + 2 * DAY_MS;
+  const MIN = 60_000;
+  const tailAt = (i: number) => day + 6 * HOUR_MS + i * 40 * MIN;
+  const events: Event[] = [
+    { at: day + HOUR_MS, kind: "facts", slugs: MADE_UP_SLUGS, timelineUA: true, types: "united" },
+  ];
+  for (let i = 0; i < tails; i++)
+    events.push({ at: tailAt(i), kind: "tail", tail: `N${70001 + i}` });
+  if (takeBackAfterMin !== undefined) {
+    events.push({ at: tailAt(0) + takeBackAfterMin * MIN, kind: "takeback", tail: "N70001" });
+  }
+  return {
+    name: `a new page, then ${tails} new tails${takeBackAfterMin === undefined ? "" : `, the first taken back after ${takeBackAfterMin} min`}`,
+    events,
+    newPages: [UA, HUB].map((host) => ({
+      at: day + HOUR_MS + 5 * MIN,
+      host,
+      path: "/made-up-page",
+    })),
+    day,
+  };
+}
+
 export const replayMadeUp = (day: MadeUpDay, rule?: ReplayRule, create?: typeof createIndexNow) =>
   replay(rule, {
     fixedPages: true,
@@ -667,12 +770,18 @@ export function summary(result: ReplayResult): string {
       (p) =>
         `  new page ${p.host} ${p.path}: listed ${stamp(p.at)}, sent ${p.sentAt.map(stamp).join(" and ") || "never"}`
     ),
+    ...result.takeBacks.map(
+      (b) =>
+        `  count of ${b.tail} taken back ${stamp(b.at)}: ${Object.entries(b.toldAt)
+          .map(([path, told]) => `${path} ${stamp(told)}`)
+          .join(", ")}`
+    ),
   ];
   return lines.join("\n");
 }
 
 if (import.meta.main) {
-  const rules = [MAIN_RULE, { name: CHOSEN_NAME }, ...WEIGHED];
+  const rules = [MAIN_RULE, BEFORE_GAPS, { name: CHOSEN_NAME }, ...WEIGHED];
   const printSends = (result: ReplayResult) => {
     if (!process.argv.includes("--sends")) return;
     for (const s of result.sends) {
@@ -700,6 +809,16 @@ if (import.meta.main) {
       { fixedPages: true, newPages: REAL_NEW_PAGES }
     );
     console.log(`${summary(real)}\n`);
+  }
+  if (process.argv.includes("--gaps")) {
+    for (const day of [gapDay(5), gapDay(5, 90), gapDay(8), gapDay(8, 200)]) {
+      console.log(`# Made up: ${day.name}\n`);
+      for (const rule of [BEFORE_GAPS, { name: CHOSEN_NAME }]) {
+        const result = await replayMadeUp(day, rule);
+        console.log(`${summary(result)}\n`);
+        printSends(result);
+      }
+    }
   }
   if (process.argv.includes("--made-up")) {
     for (const order of ["before", "among", "after"] as const) {
