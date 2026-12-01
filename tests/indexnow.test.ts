@@ -25,6 +25,7 @@ import {
 import { COUNTERS, metrics } from "../src/observability/metrics";
 import {
   DAILY_URL_CAP,
+  EDIT_TAIL_FLOOR,
   FACT_PAGES_PER_PASS,
   FACT_TAIL_RESERVE,
   FLIGHT_DAILY_CAP,
@@ -1473,8 +1474,8 @@ describe("a changed rollout fact", () => {
         sent: [
           ...fillers(9, hours(23.5), "a"),
           ...fillers(9, hours(12), "b"),
-          [`https://${HUB}/timeline`, hours(2)],
-          [`https://${HUB}${pages[0]}`, hours(2)],
+          [`https://${HUB}/timeline`, hours(16)],
+          [`https://${HUB}${pages[0]}`, hours(16)],
         ],
       });
 
@@ -1511,10 +1512,132 @@ describe("a changed rollout fact", () => {
       expect(waitingRow().ALL).toBeUndefined();
       // Room for part of a batch is used within the hour it frees.
       expect(Object.values(sentAtHour).some((at) => at[0] === 1)).toBe(true);
-      // The two pages the earlier build had sent two hours before the restart
-      // wait until that send is a day old.
-      expect(sentAtHour["/timeline"][0]).toBeGreaterThanOrEqual(22);
-      expect(sentAtHour[pages[0]][0]).toBeGreaterThanOrEqual(22);
+      // The two pages the earlier build had sent an hour before they changed
+      // again wait until that send is a day old.
+      expect(sentAtHour["/timeline"][0]).toBeGreaterThanOrEqual(8);
+      expect(sentAtHour[pages[0]][0]).toBeGreaterThanOrEqual(8);
+    });
+
+    describe("on a day of new tails", () => {
+      const ledgerRow = (site: "airline" | "united") =>
+        JSON.parse(
+          (
+            db.query("SELECT value FROM meta WHERE key = ?").get(`ALL:indexnowSent:${site}`) as {
+              value: string;
+            }
+          ).value
+        ) as { sent: unknown[]; tails?: unknown[] };
+      const newTail = async (tail: string) => {
+        listUnited(tail);
+        await indexNow.announceNewTails();
+      };
+
+      test("a tail's own addresses take none of the edits' room", async () => {
+        await factsNow.announceFactChanges();
+        await indexNow.announceNewTails();
+        spendHubRoom(EDIT_SHARE - 3);
+        await newTail("N502GJ");
+        const tailSent = pathsFor(HUB).length;
+        expect(tailSent).toBeGreaterThanOrEqual(4);
+        expect(ledgerRow("airline").tails?.length).toBe(tailSent);
+        // The whole count is past the edits' share, by the tail alone.
+        expect(ledgerRow("airline").sent.length).toBeGreaterThan(EDIT_SHARE);
+
+        const edited = untracked().slice(0, 4);
+        for (const e of edited) addDated(e.slug);
+        await factsNow.announceFactChanges();
+        // The three places the edits had before the tail are still theirs.
+        const went = pathsFor(HUB).slice(tailSent);
+        expect(went.length).toBe(3);
+        for (const p of went) expect(["/timeline", ...edited.map(pageOf)]).toContain(p);
+        minutes(5);
+        await factsNow.announceFactChanges();
+        expect(pathsFor(HUB).length).toBe(tailSent + 3);
+        expect(waitingRow().ALL?.paths.length).toBe(2);
+      });
+
+      test("with no tail announced, the edits leave the tails all 20", async () => {
+        await factsNow.announceFactChanges();
+        spendHubRoom(EDIT_SHARE);
+        addDated("emirates");
+        await factsNow.announceFactChanges();
+        expect(received).toEqual([]);
+        // A status ping is not a tail's announcement: it gives no room back.
+        await indexNow.submit("UA", ["/newly-equipped"]);
+        expect(ledgerRow("united").tails).toBeUndefined();
+      });
+
+      test("however many tails went, an edit leaves room for one more announcement", async () => {
+        await factsNow.announceFactChanges();
+        await indexNow.announceNewTails();
+        const at = Math.floor(clock / 1000) - 3600;
+        const tails = Array.from({ length: 24 }, (_, i) => [`https://${HUB}/seed-tail-${i}`, at]);
+        const others = Array.from({ length: 6 }, (_, i) => [`https://${HUB}/seed-${i}`, at]);
+        setMetaRow("indexnowSent:airline", { sent: [...tails, ...others], tails });
+        for (const e of untracked().slice(0, 9)) addDated(e.slug);
+        for (let i = 0; i < 3; i++) {
+          await factsNow.announceFactChanges();
+          minutes(5);
+        }
+        expect(hubSent()).toBe(DAILY_URL_CAP - EDIT_TAIL_FLOOR - 30);
+
+        const before = received.length;
+        await newTail("N502GJ");
+        const hub = received.slice(before).filter((r) => r.host === HUB);
+        expect(hub.length).toBe(1);
+        expect(ledgerRow("airline").sent.length).toBeLessThanOrEqual(DAILY_URL_CAP);
+      });
+
+      test("a ledger with no tails marked, as the earlier build wrote it, gives no room back", async () => {
+        await factsNow.announceFactChanges();
+        await indexNow.announceNewTails();
+        await newTail("N502GJ");
+        const tailSent = pathsFor(HUB).length;
+        // A revert rewrites the row in its own shape, and the next deploy
+        // reads that: main's rule until tails are marked again.
+        setMetaRow("indexnowSent:airline", {
+          sent: Array.from({ length: EDIT_SHARE }, (_, i) => [
+            `https://${HUB}/seed-${i}`,
+            Math.floor(clock / 1000),
+          ]),
+        });
+        addDated("emirates");
+        await factsNow.announceFactChanges();
+        expect(pathsFor(HUB).length).toBe(tailSent);
+      });
+    });
+
+    test("a waiting page that another send named after its change is not sent again", async () => {
+      for (let i = 0; i < 6; i++) listUnited(`N4${i}0UA`);
+      for (let i = 0; i < 6; i++) listUnited(`N8${i}0UA`, "Boeing 737-800");
+      await indexNow.announceNewTails();
+      await factsNow.announceFactChanges();
+      setMetaRow("indexnowSent:united", {
+        sent: Array.from({ length: EDIT_SHARE }, (_, i) => [
+          `https://${UA}/seed-${i}`,
+          Math.floor(clock / 1000),
+        ]),
+      });
+      addDated("united", { aircraftPages: ["737-900", "737-800"] });
+      await factsNow.announceFactChanges();
+      expect(pathsFor(UA)).toEqual([]);
+      const waitingUA = () =>
+        (waitingRow() as Record<string, { paths: unknown[] } | undefined>).UA?.paths;
+      expect(waitingUA()).toEqual(["/fleet/737-900", "/fleet/737-800"]);
+
+      // A new 737-900 is announced: its type page is named, after the edit.
+      minutes(5);
+      listUnited("N502GJ");
+      await indexNow.announceNewTails();
+      expect(pathsFor(UA)).toContain("/fleet/737-900");
+      await factsNow.announceFactChanges();
+      expect(waitingUA()).toEqual(["/fleet/737-800"]);
+
+      // A day on, only the page nobody told goes.
+      const before = pathsFor(UA).length;
+      minutes(25 * 60);
+      await factsNow.announceFactChanges();
+      expect(pathsFor(UA).slice(before)).toEqual(["/fleet/737-800"]);
     });
   });
 });
