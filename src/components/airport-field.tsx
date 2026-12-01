@@ -10,8 +10,12 @@ import { FIELD_CLASS } from "./flight-search-form";
 import { Eyebrow } from "./layout";
 
 const BUSY_AIRPORTS = 40;
+// On a phone the list takes its own room under the box and pushes the rest of
+// the form down: laid over the form it covered the next box and the search
+// button, and a tap aimed at the button chose an airport. From sm up the boxes
+// sit side by side and it floats over what is below its own box.
 const AIRPORT_LIST =
-  "absolute left-0 right-0 top-full z-20 mt-1 max-h-72 overflow-y-auto rounded border border-neutral bg-surface-elevated text-left shadow-lg";
+  "z-20 mt-1 rounded border border-neutral bg-surface-elevated text-left shadow-lg sm:absolute sm:left-0 sm:right-0 sm:top-full sm:max-h-72 sm:overflow-y-auto";
 
 /**
  * The airports an airline's popular routes touch most, busiest first: a city
