@@ -1508,11 +1508,22 @@ function sameDayAlternatives(
   return answersOtherLeg(verdict.leg) ? {} : sameDayAlternativesField(reader, verdict, date);
 }
 
-const hubOnly = (tenant: RequestContext["tenant"]): Response | null =>
-  tenant === "ALL" ? null : jsonError(404, "Not found");
+/**
+ * A hub API asked on an airline's host: the 404 the contract golden pins,
+ * body and all, with a Link header saying where the API lives. No redirect:
+ * a script that follows one across hosts never learns it had the wrong host.
+ */
+const hubOnly = ({ tenant, url }: Pick<RequestContext, "tenant" | "url">): Response | null =>
+  tenant === "ALL"
+    ? null
+    : jsonError(404, "Not found", {
+        headers: {
+          Link: `<https://${SITES.airline.canonicalHost}${url.pathname}>; rel="alternate"`,
+        },
+      });
 
 const apiCheckAnyFlight: Handler = async ({ req, url, reader, getReader, tenant }) => {
-  const guard = hubOnly(tenant);
+  const guard = hubOnly({ tenant, url });
   if (guard) return guard;
 
   const flightNumber = url.searchParams.get("flight_number");
@@ -1671,7 +1682,7 @@ const currentCode = (code: string | null): string | null =>
   code ? currentAirportCode(code) : null;
 
 const apiCompareRoute: Handler = ({ url, getReader, tenant }) => {
-  const guard = hubOnly(tenant);
+  const guard = hubOnly({ tenant, url });
   if (guard) return guard;
 
   const rawOrigin = url.searchParams.get("origin");
@@ -6122,6 +6133,30 @@ function typedTailOnFleet(ctx: RequestContext): Promise<Response> | Response | n
   return url && url !== here ? redirect(url) : notFound(ctx.site, "aircraft");
 }
 
+/**
+ * /aircraft/{tail}, /tail/{tail}, /plane/{tail}: addresses nothing of ours
+ * links to, which page fetchers guess for a plane. A tail this host can place
+ * goes straight to where typedTailOnFleet would send it; anything else is
+ * null, and stays the plain 404. Answered where an unmatched path 404s, not
+ * from the route table: the table is the `route` tag budget, which has no
+ * room for three families, so these count as `unmatched` with a 301 or 302.
+ */
+const GUESSED_TAIL_ADDRESS = /^\/(?:aircraft|tail|plane)\/([^/]+)\/?$/i;
+function guessedTailAddress(ctx: RequestContext): Response | null {
+  if (!READ_METHODS.some((m) => m === ctx.req.method)) return null;
+  const segment = ctx.url.pathname.match(GUESSED_TAIL_ADDRESS)?.[1];
+  const tail = segment ? typedTail(segment) : null;
+  if (!tail) return null;
+  const cfg = tenantConfig(ctx.tenant);
+  // A type's name wins under /fleet/, so a tail spelled like one has no page there.
+  if (cfg && resolveAircraftSlug(cfg.code, tail)) return null;
+  const url = tailAnswerUrl(ctx, tail);
+  if (!url) return null;
+  // The tail's own page is its lasting address; a row on /fleet is where the
+  // roster puts it today.
+  return redirect(url, url.endsWith(`/fleet/${tail}`) ? 301 : 302);
+}
+
 const fleetSubPage: Handler = (ctx) =>
   tailPage(ctx) ?? typedTailOnFleet(ctx) ?? aircraftTypePage(ctx);
 
@@ -8288,7 +8323,7 @@ export function createApp(
             ? await handle(m.entry)
             : keyFile
               ? text(keyFile, "text/plain", { cache: CACHE.day })
-              : await notFound(site);
+              : (guessedTailAddress(ctx) ?? (await notFound(site)));
           status = response.status;
           span.setTag("http.status_code", status);
           return response;
