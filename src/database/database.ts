@@ -4238,10 +4238,19 @@ export function getNextAlaskaVerifyTarget(
       WHERE uf.airline = ?
         AND (uf.verified_at IS NULL OR uf.verified_at < ?)
         AND EXISTS (SELECT 1 FROM upcoming_flights f WHERE f.tail_number = uf.tail_number AND f.departure_time > ?)
+        AND NOT EXISTS (
+          SELECT 1 FROM starlink_verification_log l
+          WHERE l.tail_number = uf.tail_number AND l.error = 'fetch_failed' AND l.checked_at > ?
+        )
       ORDER BY uf.verified_at IS NOT NULL, uf.verified_at ASC
       LIMIT 1
     `)
-    .get(airline, now - ALASKA_VERIFY_THRESHOLD_HOURS * 3600, now) as {
+    .get(
+      airline,
+      now - ALASKA_VERIFY_THRESHOLD_HOURS * 3600,
+      now,
+      now - ALASKA_FETCH_FAILED_HOLD_HOURS * 3600
+    ) as {
     tail_number: string;
     aircraft_type: string | null;
     fleet: string | null;
@@ -4249,6 +4258,12 @@ export function getNextAlaskaVerifyTarget(
 }
 
 const ALASKA_VERIFY_THRESHOLD_HOURS = 168;
+// A failed fetch leaves verified_at alone, so the same tail stays at the head
+// of the queue. When the failure belongs to that tail's flight (alaskaair.com
+// has no status page for a ferry flight number) and not to the site, retrying
+// it every tick starves the airline's whole queue and trips its outage
+// breaker. The failed tail steps aside and the next due tail takes the turn.
+const ALASKA_FETCH_FAILED_HOLD_HOURS = 6;
 
 export function getNextFlightForTail(
   db: Database,
