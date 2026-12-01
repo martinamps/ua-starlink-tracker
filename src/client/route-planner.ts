@@ -301,6 +301,31 @@ export function renderResults(
   out.innerHTML = `${baseline}${itins.map((it, i) => renderItinerary(it, i + 1)).join("")}`;
 }
 
+/** The status the server answers past its per-minute cap on API calls from one address. */
+const REFUSED_STATUS = 429;
+
+/**
+ * The plan call's answer. A call the server refused carries no plan, and read
+ * as one it drew "No same-day connection…": a sentence about the route, where
+ * nothing had been looked up.
+ */
+export async function readPlan(
+  r: Pick<Response, "status" | "json">
+): Promise<PlanBody | "refused"> {
+  if (r.status === REFUSED_STATUS) return "refused";
+  return (await r.json()) as PlanBody;
+}
+
+/**
+ * A refused search says so, and when to try again: the cap is counted over a
+ * minute. The nonstop board may still stand above it, from the browser's own
+ * copy of an earlier answer.
+ */
+export function renderRefused(out: Pick<HTMLElement, "innerHTML">): void {
+  out.innerHTML =
+    '<div class="bg-surface border border-subtle rounded-lg p-6 text-center" role="alert"><p class="text-sm text-secondary">Too many searches from your connection in the last minute, so this search was not finished. Please try again in a minute.</p></div>';
+}
+
 /** Three letters, or a four-letter ICAO spelling: what the boxes took before names. */
 const CODE_SHAPED = /^[A-Za-z]{3,4}$/;
 const NAME_MAX = 40;
@@ -382,6 +407,11 @@ export function wireAirportNames(
   };
   form.addEventListener("focusin", load, { once: true });
   form.addEventListener("pointerdown", load, { once: true });
+  // A press on the search button leaves the focus in the box, as a press on
+  // the list does. On a phone the open list holds the button down the page:
+  // were the box to blur, the list would close and the button move away from
+  // under the finger before the tap landed. Sending the form closes the list.
+  form.querySelector('[type="submit"]')?.addEventListener("mousedown", (e) => e.preventDefault());
   // The line under a box while the picker is not there to write it.
   const say = (box: HTMLInputElement, text: string, error = false) => {
     const { hint } = parts(box);
@@ -506,15 +536,14 @@ export function wireRoutePlanner(): void {
     const boardReq = fetch(`/api/route-flights?${query}&history=1`, { signal: ctrl.signal })
       .then((r) => (r.ok ? (r.json() as Promise<RouteFlightBoard>) : null))
       .catch(() => null);
-    const planReq = fetch(`/api/plan-route?${query}`, { signal: ctrl.signal }).then(
-      (r) => r.json() as Promise<PlanBody>
-    );
+    const planReq = fetch(`/api/plan-route?${query}`, { signal: ctrl.signal }).then(readPlan);
     Promise.all([boardReq, planReq])
       .then(([b, plan]) => {
         if (ctrl.signal.aborted) return;
         const rows = b ? renderRouteFlights(b) : "";
         if (board) board.innerHTML = rows;
-        renderResults(out, plan, rows !== "");
+        if (plan === "refused") renderRefused(out);
+        else renderResults(out, plan, rows !== "");
         bringAnswerIntoView(board, out, true);
       })
       .catch(() => {

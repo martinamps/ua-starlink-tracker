@@ -160,6 +160,8 @@ function pageWith(picker: "fails" | "never asked") {
   const form = {
     dataset: { pickerSrc: "/static/airport-picker.js", busyAirports: "" },
     addEventListener() {},
+    // The search button, which this stand-in page does not have.
+    querySelector: () => null,
   };
   const codeOf = wireAirportNames(
     form as unknown as HTMLFormElement,
