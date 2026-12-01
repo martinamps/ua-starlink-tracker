@@ -18,8 +18,9 @@
  * with what was last recorded and queues the pages of what differs. The
  * first pass only records, so a deploy of this feature announces nothing.
  * A page that is new (its airline had no facts before) goes ahead of edits
- * and may use most of the room kept for tails; an edited page keeps to its
- * share, and no fact page is sent twice in 24 hours.
+ * and may use most of the room kept for tails; an edited page leaves tails
+ * the half of the cap they have not used yet, and no fact page is sent twice
+ * in 24 hours.
  *
  * A flight page whose next plane on the same leg flipped between Starlink
  * and not (starlinkFlip in check-flight/answer-key.ts) is news for that page
@@ -101,11 +102,37 @@ export const FACT_PAGES_PER_PASS = 10;
  * are the news only this job carries, while a fact page also reaches the
  * sitemap's lastmod. */
 export const FACT_TAIL_RESERVE = 20;
+/** Room an edited fact page leaves whatever tails have used: one more
+ * announcement on the hub, which is five addresses at most. */
+export const EDIT_TAIL_FLOOR = 5;
 /** Room under the daily cap a new fact page leaves for new tails. A page no
  * engine has seen is this job's own news too, so it may use the rest of what
  * edits must leave; this much (two hub announcements) stays for tails, which
  * must never wait behind a page. */
 export const NEW_PAGE_TAIL_RESERVE = 8;
+/** What a fact page's room is worked out from. */
+export interface FactRoomAsk {
+  /** Addresses on the site's ledger (the last 24 hours), with those already
+   * chosen for this send. */
+  sent: number;
+  /** Those of them that new tails' announcements put there. */
+  tailSent: number;
+  /** A new page, not an edit. */
+  fresh: boolean;
+  /** Seconds since the page's change was noticed. */
+  waitedSec: number;
+}
+
+/** Places a fact page may still take under the daily cap; none when ≤ 0.
+ * The room an edit leaves for tails is what tails have not used yet: counted
+ * against the whole ledger, each tail announced took a place from the edits
+ * as well as its own, and on a day with four new tails no edit went at all. */
+export function factPageRoom({ sent, tailSent, fresh }: FactRoomAsk): number {
+  if (fresh) return DAILY_URL_CAP - NEW_PAGE_TAIL_RESERVE - sent;
+  const kept = Math.max(FACT_TAIL_RESERVE - tailSent, EDIT_TAIL_FLOOR);
+  return DAILY_URL_CAP - kept - sent;
+}
+
 /** Fact pages self-checked per pass at most: each is a page render, and one
  * that does not serve or index is dropped and frees its place for the next. */
 const FACT_CHECKS_PER_PASS = 2 * FACT_PAGES_PER_PASS;
@@ -229,6 +256,10 @@ interface Ledger {
    * spent their place under the cap, but the engine was not told: the
    * once-a-day rules must not hold a page back for a send that failed. */
   missed?: Array<[string, number]>;
+  /** Entries of `sent` that a new tail's announcement put there: the room
+   * kept for tails is counted against these, so a tail that used its place
+   * does not also take an edited page's. */
+  tails?: Array<[string, number]>;
 }
 
 interface SendOptions {
@@ -237,6 +268,8 @@ interface SendOptions {
   whole?: boolean;
   /** Paths left out when the engine was told of them in the last 24 hours. */
   oncePerDay?: readonly string[];
+  /** A new tail's announcement: its addresses are entered as tail news. */
+  tail?: boolean;
 }
 
 /** The summary pages every status ping names. Several flips in a day would
@@ -404,6 +437,9 @@ export interface IndexNowDeps {
   /** The rollout facts and timelines, as deployed. Tests pass their own. */
   facts?: () => readonly AirlineFactsEntry[];
   timelines?: () => Partial<Record<string, RolloutTimeline>>;
+  /** The room rule for fact pages. Only a replay passes its own, to weigh
+   * another rule on the same sends (tests/indexnow-replay.test.ts). */
+  factRoom?: (ask: FactRoomAsk) => number;
 }
 
 export interface IndexNow {
@@ -436,6 +472,7 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
   const doFetch = deps.fetch ?? fetch;
   const nowSec = () => Math.floor((deps.now?.() ?? Date.now()) / 1000);
   const timeoutMs = deps.timeoutMs ?? REQUEST_TIMEOUT_MS;
+  const factRoom = deps.factRoom ?? factPageRoom;
 
   function readLedger(site: SiteConfig, now: number): Ledger {
     try {
@@ -451,6 +488,7 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
             )
           : [];
       const missed = entries(raw.missed);
+      const tails = entries(raw.tails);
       return {
         sent: entries(raw.sent),
         ...(typeof raw.pausedUntil === "number" && raw.pausedUntil > now
@@ -460,6 +498,7 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
           ? { failures: Math.floor(raw.failures) }
           : {}),
         ...(missed.length > 0 ? { missed } : {}),
+        ...(tails.length > 0 ? { tails } : {}),
       };
     } catch {
       return { sent: [] };
@@ -613,7 +652,7 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
     paths: string[],
     opts: SendOptions = {}
   ): Promise<SubmitStatus> {
-    const { whole = false, oncePerDay = [] } = opts;
+    const { whole = false, oncePerDay = [], tail = false } = opts;
     const count = counter(airline, "ping");
     try {
       if (!site.live) return "noop";
@@ -637,8 +676,9 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
         count("shed");
         return "shed";
       }
-      // Room is looked at before any page is rendered: a send that cannot go
-      // costs no self-check.
+      // Room is looked at before any page is rendered: a send with no room at
+      // all costs no self-check. A whole announcement with room for part of
+      // it is rendered each pass: which pages serve decides whether it fits.
       const maybe = dueOf(wanted, first, started);
       if (maybe.length === 0) return "noop";
       if (first.sent.length >= DAILY_URL_CAP) {
@@ -664,7 +704,9 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
       const urlList = due.slice(0, room);
       // Counted before the answer: a submission that fails still spent an
       // attempt, so a retry stays inside the same daily cap.
-      ledger.sent.push(...urlList.map((a): [string, number] => [a, now]));
+      const entered = urlList.map((a): [string, number] => [a, now]);
+      ledger.sent.push(...entered);
+      if (tail) ledger.tails = [...(ledger.tails ?? []), ...entered];
       writeLedger(site, ledger);
 
       return await post(site, urlList, count, undefined, now);
@@ -827,7 +869,7 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
               ...shown.map((w) => `/fleet/${w.tail}`),
             ];
           }
-          const status = await submitToSite(site, cfg.code, paths, { whole: true });
+          const status = await submitToSite(site, cfg.code, paths, { whole: true, tail: true });
           // "noop" is nothing left to tell: every page was accepted inside the
           // last ten minutes, or none of them is served and indexable.
           if (status !== "success" && status !== "noop") continue;
@@ -910,7 +952,8 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
    * Send what fits of a scope's waiting fact pages, new pages first; returns
    * the paths that stop waiting (accepted, or not served and indexable).
    * A page the engine was told of in the last 24 hours is passed over and
-   * keeps waiting, so an edit goes at most once a day. Unlike a tail
+   * keeps waiting, so an edit goes at most once a day; one that another send
+   * named after its change stops waiting unsent. Unlike a tail
    * announcement this is not all or nothing: each page is its own news.
    */
   async function sendFactPages(
@@ -930,20 +973,30 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
         const accepted = acceptedAt(ledger);
         return list.filter((p) => at - (accepted.get(p.address) ?? 0) >= DAY_SEC);
       };
-      /** Places left for one more page of this kind, `taken` already chosen. */
-      const roomFor = (ledger: Ledger, fresh: boolean, taken: number) =>
-        DAILY_URL_CAP -
-        (fresh ? NEW_PAGE_TAIL_RESERVE : FACT_TAIL_RESERVE) -
-        ledger.sent.length -
-        taken;
-
       const started = nowSec();
       const first = readLedger(site, started);
-      const due = dueOf(addressed, first, started);
+      // Another send (a tail's announcement, a status ping) that named the
+      // page after its change has told the engine already.
+      const toldAt = acceptedAt(first);
+      const untold = addressed.filter((page) => {
+        const told = (toldAt.get(page.address) ?? 0) >= page.at;
+        if (told) done.add(page.path);
+        return !told;
+      });
+      /** Places left for one more page like `page`, `taken` already chosen. */
+      const roomFor = (ledger: Ledger, page: FactPage, taken: number, at: number) =>
+        factRoom({
+          sent: ledger.sent.length + taken,
+          tailSent: ledger.tails?.length ?? 0,
+          fresh: page.fresh,
+          waitedSec: at - page.at,
+        });
+
+      const due = dueOf(untold, first, started);
       if (due.length === 0) return done;
       // Room is looked at before any page is rendered: a pass that cannot
       // send costs no self-check.
-      if (first.pausedUntil || !due.some((p) => roomFor(first, p.fresh, 0) > 0)) {
+      if (first.pausedUntil || !due.some((p) => roomFor(first, p, 0, started) > 0)) {
         count("shed");
         return done;
       }
@@ -951,7 +1004,7 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
       let checks = 0;
       for (const page of due) {
         if (served.length >= FACT_PAGES_PER_PASS || checks >= FACT_CHECKS_PER_PASS) break;
-        if (roomFor(first, page.fresh, served.length) <= 0) continue;
+        if (roomFor(first, page, served.length, started) <= 0) continue;
         checks++;
         if (await serves(site, page.address)) served.push(page);
         else done.add(page.path);
@@ -963,7 +1016,7 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
       const ledger = readLedger(site, now);
       const going: typeof due = [];
       for (const page of dueOf(served, ledger, now)) {
-        if (roomFor(ledger, page.fresh, going.length) > 0) going.push(page);
+        if (roomFor(ledger, page, going.length, now) > 0) going.push(page);
       }
       if (ledger.pausedUntil || going.length === 0) {
         count("shed");
