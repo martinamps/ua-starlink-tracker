@@ -140,9 +140,9 @@ export async function checkOne(
     // published for the flight) — defer ~7 days.
     touchFleetVerifiedAt(db, target.tail_number);
   }
-  // Transport failure: leave verified_at untouched so the next tick retries —
-  // the whole queue fails equally during an outage, so nothing starves, and
-  // an outage hour must not cycle the roster 7 days out.
+  // Fetch failure: leave verified_at untouched, so an outage hour does not
+  // cycle the roster 7 days out. The fetch_failed log row holds this tail out
+  // of getNextAlaskaVerifyTarget for a few hours; the next due tail goes next.
 
   const result = fetchFailed
     ? "error"
