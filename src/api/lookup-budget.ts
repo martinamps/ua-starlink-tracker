@@ -52,13 +52,39 @@ export interface LookupAllowance {
 // again (flight-verdict.ts, FR24_REQUEST_MAX_QUEUE_MS).
 // tests/lookup-budget.test.ts walks that pass against the extension's numbers.
 export const FAN_OUT_ALLOWANCE: LookupAllowance = { atOnce: 3, burst: 34, perMin: 6 };
-// A person on our page checks one flight at a time, a handful in a minute. Two
-// at once leaves the third queue place to somebody else whatever this caller
-// sends. Six a minute is under half of the fifteen everyone shares.
+// A person on our page checks one flight at a time, a handful in a minute. Six
+// a minute is under half of the fifteen everyone shares. Two at once does not
+// by itself leave the third queue place free: a place is a time on the slot
+// clock, not a lookup in hand, so a caller that asks again each time one of
+// its two finishes always holds the two furthest places. queueReachMs is what
+// leaves the place.
 export const SINGLE_ALLOWANCE: LookupAllowance = { atOnce: 2, burst: 6, perMin: 6 };
 
 export function lookupAllowance(caller: LookupCaller): LookupAllowance {
   return caller === "extension" || caller === "mcp" ? FAN_OUT_ALLOWANCE : SINGLE_ALLOWANCE;
+}
+
+/**
+ * How long a caller's next lookup may wait for a queue place. With nothing in
+ * hand it may take any place. With a lookup already in hand it reaches only as
+ * far as the places it may hold at once, counted from now: for a single caller
+ * one place of wait, which leaves the furthest place to somebody with nothing
+ * in hand, whatever this caller sends and however fast its lookups finish. A
+ * fan-out caller's three are the whole queue, as before.
+ *
+ * On 1 Dec 2026 one address sent some 600 flight checks in three minutes, and
+ * a lookup from our own page found no place. The caller was inside its share
+ * throughout: each time one of its two lookups finished it took the place at
+ * the far end again. tests/flight-check-burst-replay.test.ts replays it.
+ */
+export function queueReachMs(
+  allowance: LookupAllowance,
+  inHand: number,
+  queueMs: number,
+  placeMs: number
+): number {
+  if (inHand <= 0) return queueMs;
+  return Math.min(queueMs, (allowance.atOnce - 1) * placeMs);
 }
 
 // ~200 bytes a caller. The flight check API sees about a thousand addresses a
@@ -102,6 +128,11 @@ export class LookupBudget {
     share.open += 1;
     share.takenAt = nowSec;
     return true;
+  }
+
+  /** Lookups this caller has claimed and not yet settled. */
+  inHand(key: string): number {
+    return this.shares.get(key)?.open ?? 0;
   }
 
   /**
