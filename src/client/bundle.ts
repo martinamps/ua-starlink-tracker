@@ -11,6 +11,7 @@
  */
 import path from "node:path";
 import { assetArchive } from "../server/asset-archive";
+import { codesOnRecordBeyondNames } from "../utils/airport-on-record";
 import { BASE_RESPONSE_HEADERS } from "../utils/constants";
 
 const ENTRIES = [
@@ -38,12 +39,17 @@ const codeByName = new Map<ClientScript, string>();
 const responses = new Map<string, Response>();
 
 async function buildAll(): Promise<void> {
+  // The picker's typed-code rule, as codes alone (entries/airport-picker.ts).
+  const define = {
+    AIRPORT_CODES_ON_RECORD: JSON.stringify(codesOnRecordBeyondNames().join(" ")),
+  };
   for (const name of ENTRIES) {
     const result = await Bun.build({
       entrypoints: [path.join(import.meta.dir, "entries", `${name}.ts`)],
       target: "browser",
       format: "iife",
       minify: true,
+      define,
     });
     const out = result.success ? result.outputs[0] : undefined;
     if (!out) {

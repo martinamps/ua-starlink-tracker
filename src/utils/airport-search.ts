@@ -13,9 +13,17 @@ import { currentAirportCode, formerAirportCodes, isRetiredAirportCode } from "./
 
 export interface AirportMatch {
   code: string;
-  /** "Chicago O'Hare": the place as airportPlaceName prints it. */
+  /** "Chicago O'Hare": the place as airportPlaceName prints it. Empty for a
+   * code on record that the table cannot name. */
   name: string;
 }
+
+/**
+ * Says whether three letters are an airport on record (airport-on-record.ts):
+ * the server passes that rule, the picker a set of the codes it was built
+ * with. Left out, a code the table lacks is read as text, as before.
+ */
+export type OnRecord = (code: string) => boolean;
 
 interface Row extends AirportMatch {
   /** Codes it went by before (DJT's PBI): typed, they find it. */
@@ -133,6 +141,16 @@ function tableCode(text: string): string | null {
   return null;
 }
 
+/**
+ * Three letters that are a code on record the table lacks: AZO is
+ * Kalamazoo, not the start of "Azores". A code the table holds is tableCode's.
+ */
+function recordCode(text: string, onRecord: OnRecord | undefined): string | null {
+  const upper = text.trim().toUpperCase();
+  if (!onRecord || !/^[A-Z]{3}$/.test(upper) || AIRPORT_NAMES[upper]) return null;
+  return onRecord(upper) && !isRetiredAirportCode(upper) ? upper : null;
+}
+
 /** The table's code for this text, under the airport's code now: "PBI" is DJT. */
 function currentTableCode(text: string): string | null {
   const code = tableCode(text);
@@ -155,15 +173,19 @@ const SQUASH_MIN = 6;
  * Within a rank, the airports in `prefer` come first in its order (the ones
  * this airline flies most, so "chicago" leads with O'Hare and "new york"
  * with Newark on United's site), then by name.
+ * A code on record that the table lacks, typed whole, leads as the typed
+ * code does; the names that start with those letters follow it.
  * `total` counts every match, so a caller can say how many it left out.
  */
 export function searchAirports(
   query: string,
   limit = 8,
-  prefer: readonly string[] = []
+  prefer: readonly string[] = [],
+  onRecord?: OnRecord
 ): { matches: AirportMatch[]; total: number } {
   const q = foldPlace(query);
   if (!q) return { matches: [], total: 0 };
+  const typedCode = recordCode(query, onRecord);
   const tokens = q.split(" ");
   const exact = currentTableCode(query);
   const codePrefix = tokens.length === 1 && q.length <= 3 ? q.toUpperCase() : null;
@@ -199,10 +221,9 @@ export function searchAirports(
       place(a.row.code) - place(b.row.code) ||
       a.row.name.localeCompare(b.row.name)
   );
-  return {
-    matches: ranked.slice(0, limit).map(({ row }) => ({ code: row.code, name: row.name })),
-    total: ranked.length,
-  };
+  const found = ranked.map(({ row }): AirportMatch => ({ code: row.code, name: row.name }));
+  const all = typedCode ? [{ code: typedCode, name: "" }, ...found] : found;
+  return { matches: all.slice(0, limit), total: all.length };
 }
 
 export type AirportResolution =
@@ -224,8 +245,14 @@ export type AirportResolution =
  * one it does not know. So does a K/P spelling of three such letters, which
  * the plan address reads by its own, wider table. Any other four letters that
  * match nothing are no code at all.
+ * Given `onRecord`, three letters that are a code on record the table lacks
+ * are that airport too, before any name: no name is printed for it here.
  */
-export function resolveAirport(text: string, prefer: readonly string[] = []): AirportResolution {
+export function resolveAirport(
+  text: string,
+  prefer: readonly string[] = [],
+  onRecord?: OnRecord
+): AirportResolution {
   const typed = text.trim();
   const upper = typed.toUpperCase();
   const code = tableCode(typed);
@@ -234,6 +261,8 @@ export function resolveAirport(text: string, prefer: readonly string[] = []): Ai
     return { kind: "code", code: now, name: table().find((r) => r.code === now)?.name ?? null };
   }
   if (code) return { kind: "code", code: upper, name: airportPlaceName(code) };
+  const recorded = recordCode(typed, onRecord);
+  if (recorded) return { kind: "code", code: recorded, name: null };
   const { matches, total } = searchAirports(typed, 8, prefer);
   if (total === 1) return { kind: "code", code: matches[0].code, name: matches[0].name };
   if (total > 1) return { kind: "choose", matches, total };

@@ -353,6 +353,7 @@ import { AIRCRAFT_SPECS } from "../utils/aircraft-specs";
 import { orList, placeCodeAirports } from "../utils/airport-aliases";
 import { toIata } from "../utils/airport-code";
 import { airportDistanceMiles } from "../utils/airport-geo";
+import { isAirportOnRecord } from "../utils/airport-on-record";
 import { airportCityWithCode, airportSpokenPlace, routePairLabel } from "../utils/airport-places";
 import { currentAirportCode } from "../utils/airport-renames";
 import { AIRPORT_QUERY_MAX, resolveAirport } from "../utils/airport-search";
@@ -1881,15 +1882,27 @@ function planRouteAnswer(
   if (!from || !to || unknown.length > 0) {
     // Only letters shaped like a code are said back.
     const named = unknown.filter((code) => /^[A-Z]{3,4}$/.test(code));
+    // An airport on record with no flights of this airline is one: say that,
+    // not that no such airport is on record (AZO, Kalamazoo).
+    const placed = named.filter(isAirportOnRecord);
+    const unplaced = named.filter((code) => !isAirportOnRecord(code));
     // A city code (NYC from an address, or typed before the page's names
     // file loaded) is offered that city's airports, from the alias list.
-    const offers = named.flatMap((code) => {
+    const offers = unplaced.flatMap((code) => {
       const airports = placeCodeAirports(code);
       return airports ? [` For ${code}, try ${orList(airports)}.`] : [];
     });
+    const said = [
+      ...(unplaced.length > 0
+        ? [`No airport on record with the code ${unplaced.join(" or ")}.${offers.join("")}`]
+        : []),
+      ...(placed.length > 0
+        ? [`No ${cfg.name} flights on record to or from ${placed.join(" or ")}.`]
+        : []),
+    ].join(" ");
     const message =
       named.length === unknown.length
-        ? `No airport on record with the code ${named.join(" or ")}.${offers.join("")} Enter a city or a 3-letter airport code.`
+        ? `${said} Enter a city or a 3-letter airport code.`
         : "Enter a 3-letter airport code for both airports.";
     return {
       body: { origin, destination, itineraries: [], baseline: null, message },
@@ -1970,10 +1983,10 @@ function plannerSearch(ctx: RequestContext, cfg: AirlineConfig): PlannerSearch |
   if (!typedOrigin && !typedDestination) return undefined;
   const box = (typed: string): PlannerSearch["origin"] => {
     const code = typed ? currentCode(normalizeAirportCode(typed)) : null;
-    // The name of that very code, or none: the picker reads text, and to it
-    // a code its table lacks is the start of another airport's name (AZO,
-    // Kalamazoo, finds the Azores).
-    const found = code ? resolveAirport(code) : null;
+    // The name of that very code, or none. A code on record that the names
+    // table lacks is read as that code, as the picker reads it, and gets no
+    // name; as text it would find another airport (AZO, Kalamazoo, the Azores).
+    const found = code ? resolveAirport(code, [], isAirportOnRecord) : null;
     const name = found?.kind === "code" && found.code === code ? found.name : null;
     return { value: code ?? typed, name };
   };
