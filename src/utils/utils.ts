@@ -41,7 +41,7 @@ export const FLEET_SHEETS = [
   },
 ] as const;
 
-const SHEET_FETCH_TIMEOUT_MS = 30_000;
+export const SHEET_FETCH_TIMEOUT_MS = 30_000;
 
 export interface SheetTab {
   gid: number;
