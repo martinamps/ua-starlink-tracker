@@ -18,6 +18,8 @@ import ChromePage, {
   CHROME_PAGE_URL,
   EXTENSION_MULTI_AIRLINE_LIVE,
   chromeMetaDescription,
+  chromeSoftwareJsonLd,
+  extensionCoverage,
 } from "../src/components/chrome-page";
 import { freeAccessAnswer } from "../src/components/is-starlink-free-page";
 import { getTimeline, hasTimeline } from "../src/components/timeline-page";
@@ -334,7 +336,7 @@ describe("/chrome extension page", () => {
     expect(html).toContain(
       "it sends only the flight number and the date to unitedstarlinktracker.com."
     );
-    expect(html).toContain("Next update");
+    expect(html).toContain("Next version");
     for (const v2 of ["weakest leg", "Hover a badge", "airport codes", "A small badge on every"]) {
       expect(html, v2).not.toContain(v2);
     }
@@ -347,7 +349,48 @@ describe("/chrome extension page", () => {
     expect(html).toContain("judged by its weakest leg");
     expect(html).toContain("Hover a badge for the full explanation.");
     expect(html).toContain("the departure and arrival airport codes and the extension's version");
-    expect(html).not.toContain("Next update");
+    expect(html).not.toContain("Next version");
+  });
+
+  // The page cannot know whether the next version was uploaded, is in review
+  // or when it lands: it once said "in Chrome Web Store review" while the
+  // upload still waited on a person. It says what is published, what the next
+  // version holds, and that it is not published, on every host and in the
+  // places that repeat the page (meta, JSON-LD, FAQ, llms.txt).
+  test("flag off: no word about an upload, a review, an approval or a date", async () => {
+    const PROMISE =
+      /\b(in|under|awaiting|pending)\s+(Chrome Web Store\s+|store\s+)?review\b|store review|\b(uploaded|submitted|approved)\b|\barriv(e|es|ing)\b|\bcoming soon\b|\bnext update\b|more airlines next/i;
+    for (const site of Object.values(SITES)) {
+      const html = visible(render(site, false));
+      expect(html.match(PROMISE)?.[0], site.key).toBeUndefined();
+      expect(html, site.key).toContain(
+        "The published version covers United and United Express. The next version adds Alaska, Hawaiian and Qatar. It is not published yet."
+      );
+      expect(html, site.key).toContain("odds before an aircraft is assigned");
+    }
+    for (const text of [
+      chromeMetaDescription(false),
+      extensionCoverage(false),
+      JSON.stringify(chromeSoftwareJsonLd(false)),
+    ]) {
+      expect(text.match(PROMISE)?.[0], text).toBeUndefined();
+    }
+    expect(extensionCoverage(false)).toContain("not published yet");
+    if (EXTENSION_MULTI_AIRLINE_LIVE) return;
+    for (const site of Object.values(SITES)) {
+      const host = site.canonicalHost;
+      const page = (await getText("/chrome", host)).text;
+      expect(page.match(PROMISE)?.[0], host).toBeUndefined();
+      const llms = await (await app.dispatch(req("/llms.txt", host))).text();
+      const section = llms.slice(llms.indexOf("## Chrome extension")).split("\n## ")[0];
+      expect(section, host).toContain(extensionCoverage(false));
+      expect(section.match(PROMISE)?.[0], host).toBeUndefined();
+    }
+  });
+
+  test("United's FAQ does not say the extension shows odds", async () => {
+    const { text } = await getText("/", UA);
+    expect(text).not.toContain("shows the same answer on Google Flights");
   });
 
   test("hub points visitors at real checkers, split by airline", () => {
