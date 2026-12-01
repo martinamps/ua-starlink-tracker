@@ -206,6 +206,63 @@ describe("untrackedAirlineInfo", () => {
     }
   });
 
+  // The newest fact alone can be a side note: one airport's Wi-Fi listing
+  // says nothing of a long-haul flight. The entry's summary is the one text
+  // written to say where Starlink stands across the airline's fleet.
+  test("a flying airline's answer opens with where it stands, before its newest fact", () => {
+    const own = answered.filter((e) => e.status !== "announced" && e.status !== "not_starlink");
+    expect(own.length).toBeGreaterThan(0);
+    for (const e of own) {
+      const info = untrackedAirlineInfo(`${e.iata}12`);
+      if (!info) throw new Error(`no info for ${e.iata}`);
+      const stands = e.summary.replace(/\.$/, "");
+      expect(info.lead, e.slug).toBe(`What we know about ${info.airline}: ${stands}`);
+      expect(info.summary.startsWith(`${info.lead}. ${info.dated}: `), e.slug).toBe(true);
+      expect(info.summary.indexOf(stands), e.slug).toBeLessThan(info.summary.indexOf(info.fact));
+      expect(`${info.lead}.`, e.slug).not.toMatch(/[.!?]\.$/);
+    }
+  });
+
+  test("a brand under its own code keeps the bare lead: the entry's summary is the group's", () => {
+    const flyingBrands = brandCodes.filter(
+      ([, brand, e]) => (brand.standing?.status ?? e.status) === "installing"
+    );
+    expect(flyingBrands.length).toBeGreaterThan(0);
+    for (const [code, brand] of flyingBrands) {
+      const info = untrackedAirlineInfo(`${code}12`);
+      if (info) expect(info.lead, code).toBe(`What we know about ${brand.name}`);
+    }
+  });
+
+  test("the other standings' leads carry no summary, and no answer gains or loses a key", () => {
+    const keys = (iata: string) =>
+      Object.keys(untrackedAirlineInfo(`${iata}12`) ?? {}).filter(
+        (k) => !["as_of", "checked", "how_to_check"].includes(k)
+      );
+    const expected = [
+      "airline",
+      "iata",
+      "status",
+      "status_label",
+      "flying",
+      "lead",
+      "dated",
+      "fact",
+      "source",
+      "caveat",
+      "page",
+      "summary",
+    ];
+    for (const e of answered) {
+      expect(keys(e.iata), e.slug).toEqual(expected);
+      if (e.status === "announced" || e.status === "not_starlink") {
+        expect(untrackedAirlineInfo(`${e.iata}12`)?.lead, e.slug).not.toContain(
+          e.summary.replace(/\.$/, "")
+        );
+      }
+    }
+  });
+
   test("it never states a verdict", () => {
     for (const e of answered) {
       const info = untrackedAirlineInfo(`${e.iata}12`) as unknown as Record<string, unknown>;
