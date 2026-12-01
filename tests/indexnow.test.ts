@@ -30,6 +30,7 @@ import {
   FLIGHT_DAILY_CAP,
   FLIGHT_PAGES_PER_PASS,
   type IndexNow,
+  NEW_PAGE_TAIL_RESERVE,
   WAITING_MAX_AGE_SEC,
   WAITING_MAX_TAILS,
   announceFlightPages,
@@ -141,6 +142,28 @@ afterEach(() => db.close());
 const forHost = (host: string) => received.filter((s) => s.host === host);
 const pathsFor = (host: string) =>
   forHost(host).flatMap((s) => s.urlList.map((u) => u.slice(`https://${host}`.length)));
+
+/** The `message` of each INFO line logged while `run` runs. */
+async function logged(run: () => Promise<unknown>): Promise<string[]> {
+  const lines: string[] = [];
+  const spy = spyOn(console, "log").mockImplementation((line: unknown) => {
+    lines.push(String(line));
+  });
+  try {
+    await run();
+  } finally {
+    spy.mockRestore();
+  }
+  return lines.flatMap((l) => {
+    try {
+      const m = (JSON.parse(l) as { message?: unknown }).message;
+      return typeof m === "string" ? [m] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+const SUBMITTED = /^IndexNow: (\d+) page\(s\) submitted for (\S+?)(?:: (.+))?$/;
 
 describe("the key", () => {
   test("is made once, kept in the database, and has the protocol's shape", () => {
@@ -777,12 +800,71 @@ describe("the daily cap", () => {
   });
 
   test("the same address is not sent twice within ten minutes", async () => {
-    expect(await indexNow.submit("UA", ["/", "/fleet"])).toBe("success");
+    expect(await indexNow.submit("UA", ["/", "/fleet/N501GJ"])).toBe("success");
     minutes(5);
-    expect(await indexNow.submit("UA", ["/", "/fleet"])).toBe("noop");
+    expect(await indexNow.submit("UA", ["/", "/fleet/N501GJ"])).toBe("noop");
     minutes(6);
-    expect(await indexNow.submit("UA", ["/"])).toBe("success");
+    expect(await indexNow.submit("UA", ["/fleet/N501GJ"])).toBe("success");
     expect(received.map((s) => s.urlList.length)).toEqual([2, 1]);
+  });
+
+  test("a send that cannot go renders no page", async () => {
+    let renders = 0;
+    const counting = build({
+      dispatch: (request) => {
+        renders++;
+        return app.dispatch(request);
+      },
+    });
+    const at = Math.floor(clock / 1000);
+    db.query("INSERT OR REPLACE INTO meta (key, value) VALUES ('ALL:indexnowSent:united', ?)").run(
+      JSON.stringify({
+        sent: Array.from({ length: DAILY_URL_CAP }, (_, i) => [`https://${UA}/seed-${i}`, at]),
+      })
+    );
+    expect(await counting.submit("UA", ["/fleet/N501GJ"])).toBe("shed");
+    expect(renders).toBe(0);
+  });
+});
+
+describe("a status ping", () => {
+  const ping = ["/", "/fleet", "/fleet/N501GJ"];
+
+  test("names the home page and /fleet once a day, the tail's own page each time", async () => {
+    expect(await indexNow.submit("UA", ping)).toBe("success");
+    minutes(30);
+    expect(await indexNow.submit("UA", ping)).toBe("success");
+    minutes(30);
+    expect(await indexNow.submit("UA", ["/", "/fleet"])).toBe("noop");
+    expect(received.map((s) => s.urlList)).toEqual([
+      ping.map((p) => `https://${UA}${p}`),
+      [`https://${UA}/fleet/N501GJ`],
+    ]);
+
+    minutes(24 * 60);
+    expect(await indexNow.submit("UA", ["/", "/fleet"])).toBe("success");
+    expect(received[2].urlList.length).toBe(2);
+  });
+
+  test("a new tail still names them the same day", async () => {
+    await indexNow.announceNewTails();
+    expect(await indexNow.submit("UA", ping)).toBe("success");
+    minutes(30);
+    listUnited("N502GJ");
+    await indexNow.announceNewTails();
+    const announced = forHost(UA).at(-1)?.urlList ?? [];
+    expect(announced).toContain(`https://${UA}/`);
+    expect(announced).toContain(`https://${UA}/fleet`);
+    expect(announced).toContain(`https://${UA}/fleet/N502GJ`);
+  });
+
+  test("a ping the engine did not accept does not hold them back", async () => {
+    answer = { status: 500 };
+    expect(await indexNow.submit("UA", ping)).toBe("error");
+    answer = { status: 200 };
+    minutes(11);
+    expect(await indexNow.submit("UA", ping)).toBe("success");
+    expect(received[1].urlList.length).toBe(3);
   });
 });
 
@@ -1173,6 +1255,268 @@ describe("a changed rollout fact", () => {
     } | null;
     expect(Object.keys(JSON.parse(stored?.value ?? "{}"))).toContain("facts:UA:united");
   });
+
+  describe("which pages get the day's few places", () => {
+    const hubSent = () => forHost(HUB).reduce((n, s) => n + s.urlList.length, 0);
+    const untracked = () => facts.filter((e) => !e.trackedCode);
+    const pageOf = (e: AirlineFactsEntry) => `/airlines/${e.slug}`;
+    const setMetaRow = (name: string, value: unknown) =>
+      db
+        .query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)")
+        .run(`ALL:${name}`, JSON.stringify(value));
+    /** `n` other addresses on the hub's ledger, sent `agoMin` minutes ago. */
+    const spendHubRoom = (n: number, agoMin = 0) =>
+      setMetaRow("indexnowSent:airline", {
+        sent: Array.from({ length: n }, (_, i) => [
+          `https://${HUB}/seed-${i}`,
+          Math.floor(clock / 1000) - agoMin * 60,
+        ]),
+      });
+    const waitingRow = () =>
+      JSON.parse(
+        (
+          db.query("SELECT value FROM meta WHERE key = 'ALL:indexnowFactsWaiting'").get() as {
+            value: string;
+          } | null
+        )?.value ?? "{}"
+      ) as Record<string, { at: unknown; paths: unknown[] } | undefined>;
+    /** Take `n` airlines out of the facts, to be put back the way a deploy
+     * that adds an airline would. Call before the first look. */
+    function notYetAdded(n: number): AirlineFactsEntry[] {
+      const held = untracked().slice(-n);
+      expect(held.length).toBe(n);
+      facts = facts.filter((e) => !held.includes(e));
+      return held;
+    }
+    const EDIT_SHARE = DAILY_URL_CAP - FACT_TAIL_RESERVE;
+
+    test("a new airline page goes out at the next pass, though edits have no room", async () => {
+      const added = notYetAdded(3);
+      await factsNow.announceFactChanges();
+      spendHubRoom(EDIT_SHARE);
+      for (const e of untracked().slice(0, 5)) addDated(e.slug);
+      await factsNow.announceFactChanges();
+      expect(received).toEqual([]);
+
+      minutes(5);
+      facts = [...facts, ...added];
+      await factsNow.announceFactChanges();
+      expect(received.length).toBe(1);
+      expect(pathsFor(HUB).sort()).toEqual(added.map(pageOf).sort());
+      // The edits still wait, none dropped.
+      expect(waitingRow().ALL?.paths.length).toBe(6);
+    });
+
+    test("new pages lead a send that also carries edits", async () => {
+      const added = notYetAdded(2);
+      await factsNow.announceFactChanges();
+      for (const e of untracked().slice(0, 3)) addDated(e.slug);
+      answer = { status: 500 };
+      await factsNow.announceFactChanges();
+      answer = { status: 200 };
+      minutes(11);
+      facts = [...facts, ...added];
+      await factsNow.announceFactChanges();
+      const sent = received[1].urlList.map((u) => u.slice(`https://${HUB}`.length));
+      expect(sent.slice(0, 2).sort()).toEqual(added.map(pageOf).sort());
+      expect(sent.length).toBe(6);
+    });
+
+    test("new pages use the tails' places, all but the few that are always kept", async () => {
+      const added = notYetAdded(DAILY_URL_CAP - NEW_PAGE_TAIL_RESERVE - EDIT_SHARE + 1);
+      await factsNow.announceFactChanges();
+      spendHubRoom(EDIT_SHARE);
+      facts = [...facts, ...added];
+      for (let i = 0; i < 4; i++) {
+        await factsNow.announceFactChanges();
+        minutes(5);
+      }
+      const sent = pathsFor(HUB);
+      expect(sent.length).toBe(added.length - 1);
+      for (const p of sent) expect(added.map(pageOf)).toContain(p);
+      for (const s of received) expect(s.urlList.length).toBeLessThanOrEqual(FACT_PAGES_PER_PASS);
+      expect(counted.some((t) => t.type === "fact" && t.status === "shed")).toBe(true);
+
+      // A new tail is still announced on both sites that day, whole.
+      await indexNow.announceNewTails();
+      listUnited("N502GJ");
+      await indexNow.announceNewTails();
+      expect(counted.filter((t) => t.type === "ping").map((t) => t.status)).toEqual([
+        "success",
+        "success",
+      ]);
+      expect(EDIT_SHARE + hubSent()).toBeLessThanOrEqual(DAILY_URL_CAP);
+    });
+
+    test("a send takes the places that are free, and the rest waits its turn", async () => {
+      await factsNow.announceFactChanges();
+      spendHubRoom(EDIT_SHARE - 4);
+      const edited = untracked().slice(0, 8);
+      for (const e of edited) addDated(e.slug);
+      await factsNow.announceFactChanges();
+      expect(received.map((s) => s.urlList.length)).toEqual([4]);
+      expect(counted.map((t) => t.status)).toEqual(["success"]);
+
+      minutes(5);
+      await factsNow.announceFactChanges();
+      expect(received.length).toBe(1);
+
+      minutes(25 * 60);
+      await factsNow.announceFactChanges();
+      const hub = pathsFor(HUB);
+      expect(new Set(hub).size).toBe(hub.length);
+      expect([...hub].sort()).toEqual(["/timeline", ...edited.map(pageOf)].sort());
+    });
+
+    test("an edited page is sent once in 24 hours, and again when its day is up", async () => {
+      await factsNow.announceFactChanges();
+      addDated("emirates");
+      await factsNow.announceFactChanges();
+      minutes(30);
+      addDated("emirates", { fact: "A second dated fact the same day." });
+      await factsNow.announceFactChanges();
+      minutes(30);
+      await factsNow.announceFactChanges();
+      expect(received.length).toBe(1);
+      // Held, not refused: nothing is counted, and both pages still wait.
+      expect(counted.map((t) => t.status)).toEqual(["success"]);
+      expect(waitingRow().ALL?.paths).toEqual(["/timeline", "/airlines/emirates"]);
+
+      minutes(24 * 60);
+      await factsNow.announceFactChanges();
+      minutes(30);
+      await factsNow.announceFactChanges();
+      expect(pathsFor(HUB)).toEqual([
+        "/timeline",
+        "/airlines/emirates",
+        "/timeline",
+        "/airlines/emirates",
+      ]);
+    });
+
+    test("the longest wait is each page's own: an old page falls off, a young one goes", async () => {
+      await factsNow.announceFactChanges();
+      answer = { status: 403 };
+      addDated("emirates");
+      await factsNow.announceFactChanges();
+      minutes(Math.floor((WAITING_MAX_AGE_SEC / 60) * 0.98));
+      addDated("lufthansa");
+      await factsNow.announceFactChanges();
+      minutes(Math.ceil((WAITING_MAX_AGE_SEC / 60) * 0.03));
+      answer = { status: 200 };
+      const before = received.length;
+      await factsNow.announceFactChanges();
+      expect(received.length).toBe(before + 1);
+      expect(received[before].urlList.map((u) => u.slice(`https://${HUB}`.length))).toEqual([
+        "/timeline",
+        "/airlines/lufthansa",
+      ]);
+      expect(waitingRow().ALL).toBeUndefined();
+    });
+
+    test("a pass with no room renders no page", async () => {
+      let renders = 0;
+      const counting = build({
+        facts: () => facts,
+        timelines: () => timelines,
+        dispatch: (request) => {
+          renders++;
+          return app.dispatch(request);
+        },
+      });
+      await counting.announceFactChanges();
+      spendHubRoom(EDIT_SHARE);
+      for (const e of untracked().slice(0, 5)) addDated(e.slug);
+      await counting.announceFactChanges();
+      minutes(5);
+      await counting.announceFactChanges();
+      expect(renders).toBe(0);
+      expect(counted.map((t) => [t.type, t.status])).toEqual([
+        ["fact", "shed"],
+        ["fact", "shed"],
+      ]);
+    });
+
+    test("the send's log line names each page it sent, and which are new", async () => {
+      const added = notYetAdded(1);
+      await factsNow.announceFactChanges();
+      addDated("emirates");
+      facts = [...facts, ...added];
+      const lines = await logged(() => factsNow.announceFactChanges());
+      const sent = lines.map((l) => l.match(SUBMITTED)).filter((m) => m !== null);
+      expect(sent.length).toBe(1);
+      const [, n, host, named] = sent[0];
+      expect(host).toBe(HUB);
+      const names = (named ?? "").split(", ");
+      expect(names.length).toBe(Number(n));
+      expect(names.length).toBe(received[0].urlList.length);
+      for (const [i, name] of names.entries()) {
+        expect(name).toMatch(/^\/\S*( \(new\))?$/);
+        expect(name.split(" ")[0]).toBe(new URL(received[0].urlList[i]).pathname);
+      }
+      expect(names.filter((x) => x.endsWith(" (new)"))).toEqual([`${pageOf(added[0])} (new)`]);
+    });
+
+    test("rows the build before this one wrote are read: none dropped, none sent twice", async () => {
+      // The facts as recorded (that row's shape is unchanged), then a queue
+      // and a ledger in the earlier shape: one `at` for the whole queue, no
+      // per-page age, no mark of what is new or what a send missed.
+      await factsNow.announceFactChanges();
+      const now = Math.floor(clock / 1000);
+      const hours = (n: number) => now - n * 3600;
+      const pages = untracked().slice(0, 25).map(pageOf);
+      const queued = ["/timeline", ...pages];
+      setMetaRow("indexnowFactsWaiting", { ALL: { at: hours(15), paths: queued } });
+      const fillers = (n: number, at: number, tag: string) =>
+        Array.from({ length: n }, (_, i) => [`https://${HUB}/seed-${tag}-${i}`, at]);
+      setMetaRow("indexnowSent:airline", {
+        sent: [
+          ...fillers(9, hours(23.5), "a"),
+          ...fillers(9, hours(12), "b"),
+          [`https://${HUB}/timeline`, hours(2)],
+          [`https://${HUB}${pages[0]}`, hours(2)],
+        ],
+      });
+
+      // A restart on the new build, at the day's cap for edits.
+      const restarted = build({ facts: () => facts, timelines: () => timelines });
+      await restarted.announceFactChanges();
+      expect(received).toEqual([]);
+      expect(waitingRow().ALL?.paths).toEqual(queued);
+
+      const sentAtHour: Record<string, number[]> = {};
+      let sawPartRow = false;
+      for (let hour = 1; hour <= 72; hour++) {
+        minutes(60);
+        const seen = received.length;
+        await restarted.announceFactChanges();
+        for (const s of received.slice(seen)) {
+          for (const u of s.urlList) {
+            const path = u.slice(`https://${HUB}`.length);
+            sentAtHour[path] = [...(sentAtHour[path] ?? []), hour];
+          }
+        }
+        // What is written back keeps the earlier shape's two fields, so a
+        // revert reads the queue too.
+        const row = waitingRow().ALL;
+        if (row) {
+          sawPartRow ||= received.length > 0;
+          expect(typeof row.at).toBe("number");
+          for (const p of row.paths) expect(typeof p).toBe("string");
+        }
+      }
+      expect(sawPartRow).toBe(true);
+      expect(Object.keys(sentAtHour).sort()).toEqual([...queued].sort());
+      for (const [path, at] of Object.entries(sentAtHour)) expect(at.length, path).toBe(1);
+      expect(waitingRow().ALL).toBeUndefined();
+      // Room for part of a batch is used within the hour it frees.
+      expect(Object.values(sentAtHour).some((at) => at[0] === 1)).toBe(true);
+      // The two pages the earlier build had sent two hours before the restart
+      // wait until that send is a day old.
+      expect(sentAtHour["/timeline"][0]).toBeGreaterThanOrEqual(22);
+      expect(sentAtHour[pages[0]][0]).toBeGreaterThanOrEqual(22);
+    });
+  });
 });
 
 describe("a flight page whose answer turned", () => {
@@ -1197,28 +1541,6 @@ describe("a flight page whose answer turned", () => {
     expect(pathsFor(UA)).toEqual(["/check-flight/UA123", "/check-flight/UA5212"]);
     expect(counted.map((t) => [t.type, t.status])).toEqual([["flight", "success"]]);
   });
-
-  /** The `message` of each INFO line logged while `run` runs. */
-  async function logged(run: () => Promise<unknown>): Promise<string[]> {
-    const lines: string[] = [];
-    const spy = spyOn(console, "log").mockImplementation((line: unknown) => {
-      lines.push(String(line));
-    });
-    try {
-      await run();
-    } finally {
-      spy.mockRestore();
-    }
-    return lines.flatMap((l) => {
-      try {
-        const m = (JSON.parse(l) as { message?: unknown }).message;
-        return typeof m === "string" ? [m] : [];
-      } catch {
-        return [];
-      }
-    });
-  }
-  const SUBMITTED = /^IndexNow: (\d+) page\(s\) submitted for (\S+?)(?:: (.+))?$/;
 
   test("the send's log line names each flight page it sent, and which way it flipped", async () => {
     const inx = servesAll();
