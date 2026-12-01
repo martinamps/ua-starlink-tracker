@@ -15,6 +15,7 @@ import {
   initializeDatabase,
   logVerification,
   needsVerification,
+  takeListingTurnFromVerifier,
   verificationWindowHours,
 } from "../database/database";
 import {
@@ -282,6 +283,16 @@ export async function verifyPlaneStarlink(
           aircraftType: result.aircraftType,
           log: verdictLog,
         });
+        // A discovery turn not taken because this job has just read the tail:
+        // the same fact discovery counts as just_read.
+        if (verdict.trusted && takeListingTurnFromVerifier(db, tailNumber) !== null) {
+          metrics.increment(COUNTERS.FLEET_CHECK_SKIPPED, {
+            reason: "just_read",
+            fleet: fleetTag,
+            airline: normalizeAirlineTag("UA"),
+          });
+          logger.debug(`${tailNumber}: listing's reading made here; discovery's turn set from it`);
+        }
 
         const wifiProviderTag = normalizeWifiProvider(result.wifiProvider);
         const checkTags = {
