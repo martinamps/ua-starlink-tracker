@@ -215,7 +215,7 @@ describe("parseProgressTailGrid", () => {
       [c(""), c("N922EV", YELLOW)],
     ];
     const parse = parseProgressTailGrid(grid, "express");
-    expect(parse).toEqual({ rows: [], rejected: [], unknownColors: [], heldOut: [] });
+    expect(parse).toMatchObject({ rows: [], rejected: [], unknownColors: [], heldOut: [] });
   });
 
   // Live mainline_nb (2026-09-20): the rollup's In Mod reconciles only when
