@@ -18,10 +18,17 @@
  * ping or an edit goes only into the places tails have left them (yieldingRoom).
  *
  * A first-read count that is taken back is a correction, not a ping: the
- * engine holds a copy that says the plane is counted. Its pages go into any
- * free place under the cap, the tail's own page first (it reads noindex now,
- * and that is the news), and what has no place waits in the database and is
- * tried again each pass until it is told.
+ * engine holds a copy that says the plane is counted. The tail's own page
+ * (it reads noindex now, and that is the news) goes into any free place
+ * under the cap; the summary pages go into the places pings and edits share.
+ * What has no place waits in the database and is tried again each pass until
+ * an engine has accepted it. A count that flickers names a plane's pages at
+ * most once in 24 hours.
+ *
+ * Every address is entered on a site's ledger before it is posted and reads
+ * as not accepted until the engine's answer says it was (Ledger.missed), so
+ * a second call, or a second process at a deploy, that looks while the POST
+ * is in flight never takes a page for told that the engine then refuses.
  *
  * A rollout fact (src/airlines/rollout-facts.ts) that was added, edited or
  * replaced is news too, for the hub's /timeline and the pages that show it.
@@ -117,6 +124,10 @@ export const WAITING_MAX_AGE_SEC = 7 * DAY_SEC;
  * only an outage during a bulk import gets near it; past it the newest are
  * not queued (the summary pages the others send carry them too). */
 export const WAITING_MAX_TAILS = 50;
+/** A taken-back tail's own page that did not answer 200 when it was checked
+ * is checked again after this long, until WAITING_MAX_AGE_SEC from the
+ * take-back: about 170 page renders at most for a page that never serves. */
+export const TAKEN_BACK_RECHECK_SEC = 3600;
 
 /** Fact pages one site sends in one pass. A deploy that touches many
  * airlines' facts goes out over a few passes instead of one burst. */
@@ -256,6 +267,11 @@ const WAITING_META = "indexnowWaiting";
 /** Per airline: first-read counts taken back whose pages wait to be told
  * (TakenBack[]). */
 const TAKEN_BACK_META = "indexnowTakenBack";
+/** Per airline: [tail, path, unix seconds] of every page an accepted send
+ * told for a taken-back count in the last 24 hours. A row of its own: the
+ * queue forgets an entry once it is told, and a count that flickers must
+ * still find when its pages last went. */
+const TAKEN_BACK_TOLD_META = "indexnowTakenBackTold";
 /** The rollout facts as last recorded (FactPrints). */
 const FACTS_META = "indexnowFacts";
 /** Per site scope: fact pages, and new fixed pages, whose send has not been
@@ -342,9 +358,10 @@ interface Ledger {
   pausedUntil?: number;
   /** Failed sends in a row (429s aside) since the last accepted one. */
   failures?: number;
-  /** Entries of `sent` whose send the engine did not accept. They still
-   * spent their place under the cap, but the engine was not told: the
-   * once-a-day rules must not hold a page back for a send that failed. */
+  /** Entries of `sent` the engine has not accepted: a send that failed, and
+   * one whose answer has not come yet (entered here with `sent`, taken off
+   * when the engine accepts). They still spent their place under the cap,
+   * but the engine was not told: no rule may take such a page for told. */
   missed?: Array<[string, number]>;
   /** Entries of `sent` that a new tail's announcement put there: the room
    * kept for tails is counted against these, so a tail that used its place
@@ -372,6 +389,8 @@ interface SendOptions {
   /** A status ping: it takes only the places pings and edits may (pingRoom),
    * what fits of it, and none while a new tail waits for the site. */
   yielding?: boolean;
+  /** What the send is, for its log line ("new tail(s) N12345"). */
+  what?: string;
 }
 
 /** The summary pages every status ping names. Several flips in a day would
@@ -393,6 +412,8 @@ interface TakenBack {
   at: number;
   /** The pages no accepted send has named since, the tail's own first. */
   paths: string[];
+  /** Unix seconds of the own page's last self-check that failed, if one did. */
+  checked?: number;
 }
 
 /** A new fixed page waiting to be told. */
@@ -576,15 +597,26 @@ export interface IndexNowDeps {
   /** An announcement that does not fit whole waits, whatever it names (the
    * rule before summary pages could be spared). Only a replay passes it. */
   wholeAnnouncements?: boolean;
+  /** What a taken-back count's home page and /fleet are held to. Absent
+   * ("since"): they wait only for a send after the take-back, as its other
+   * pages do. "daily": also not within 24 hours of any accepted send that
+   * named them, the status ping's rule. Only a replay passes it
+   * (tests/indexnow-replay.ts weighs both). */
+  takeBackHomePages?: "since" | "daily";
+  /** A taken-back count's summary pages take any free place under the cap,
+   * while a new tail waits too (the rule before they were kept inside the
+   * share). Only a replay passes it. */
+  takeBackOutsideShare?: boolean;
 }
 
 export interface IndexNow {
   /** Submit `paths` of the airline's own live site. Never rejects. */
   submit(airline: AirlineCode, paths: string[]): Promise<SubmitStatus>;
   /** A first-read count of `tail` was taken back: submit its pages on the
-   * airline's own live site, the tail's own page first, into any free place
-   * under the cap. What does not go waits and is tried again by every
-   * announceNewTails until it is told. Never rejects. */
+   * airline's own live site, the tail's own page into any free place under
+   * the cap, the summary pages into the places pings and edits share. What
+   * does not go waits and is tried again by every announceNewTails until an
+   * engine has accepted it. Never rejects. */
   takeBack(airline: AirlineCode, tail: string): Promise<SubmitStatus>;
   /** Submit the changed pages for every tail that joined a list since the
    * last call, and for every earlier one a site has not accepted yet; then
@@ -662,6 +694,21 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
   const writeLedger = (site: SiteConfig, ledger: Ledger) =>
     setMeta(db, sentMeta(site), JSON.stringify(ledger), META_SCOPE);
 
+  /** Enter `urlList` on `ledger` at `now` and write it, before the POST: a
+   * send that fails still spent an attempt, so a retry stays inside the same
+   * daily cap. Entered as not accepted: until `post` has the engine's yes,
+   * another call that reads the ledger (the five-minute pass beside an
+   * event's own call, the other process at a deploy) must not take these
+   * pages for told. A take-back's whole queue was once dropped that way
+   * while its POST was in flight, and the engine then refused it. */
+  function enter(site: SiteConfig, ledger: Ledger, urlList: string[], now: number, tail = false) {
+    const entered = urlList.map((a): [string, number] => [a, now]);
+    ledger.sent.push(...entered);
+    ledger.missed = [...(ledger.missed ?? []), ...entered];
+    if (tail) ledger.tails = [...(ledger.tails ?? []), ...entered];
+    writeLedger(site, ledger);
+  }
+
   /** The site's own absolute address for `path`, or null when the path would
    * leave the site (a tail or slug is other people's text). */
   function addressOf(site: SiteConfig, path: string): string | null {
@@ -703,6 +750,34 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
     }
   }
 
+  /** How many addresses of which kind a send names, then the paths: for the
+   * log line alone, so a send can be read back (an announcement that went
+   * without a summary page shows as one), never for a metric tag. */
+  function describe(airline: AirlineCode, urlList: string[]): string {
+    let types = new Set<string>();
+    try {
+      types = new Set(aircraftPagesFor(airline).map((d) => `/fleet/${d.slug}`));
+    } catch {
+      // No type pages known for this scope.
+    }
+    const summary: readonly string[] = SUMMARY_PAGES;
+    const paths = urlList.map((a) => new URL(a).pathname);
+    const kinds = new Map<string, number>();
+    for (const path of paths) {
+      const kind = summary.includes(path)
+        ? "summary"
+        : types.has(path)
+          ? "type"
+          : path.startsWith("/fleet/")
+            ? "tail"
+            : path.startsWith("/airlines/")
+              ? "airline"
+              : "other";
+      kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
+    }
+    return `${[...kinds].map(([kind, n]) => `${n} ${kind}`).join(", ")} (${paths.join(", ")})`;
+  }
+
   /** The vendor request counter for one kind of send. */
   function counter(airline: AirlineCode, kind: SendKind) {
     const tags = {
@@ -738,18 +813,13 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
     urlList: string[],
     count: (status: Exclude<SubmitStatus, "noop" | "shed">) => void,
     named?: string[],
-    /** The time these addresses were entered on the main ledger, when they
-     * were: a send that is not accepted is marked as missed there. */
-    ledgerAt?: number
+    /** The time these addresses were entered on the main ledger (`enter`),
+     * when they were: an accepted send takes its not-accepted marks off. */
+    ledgerAt?: number,
+    /** The log line says which code the engine accepted with: a 202 (key
+     * check pending) can then be told from a 200. */
+    logAnswer = false
   ): Promise<SubmitStatus> {
-    const miss = () => {
-      if (ledgerAt === undefined) return;
-      const ledger = readLedger(site, nowSec());
-      writeLedger(site, {
-        ...ledger,
-        missed: [...(ledger.missed ?? []), ...urlList.map((a): [string, number] => [a, ledgerAt])],
-      });
-    };
     let res: Response;
     try {
       res = await doFetch(endpoint, {
@@ -761,20 +831,25 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
     } catch (err) {
       const timedOut = err instanceof Error && /timeout|abort/i.test(`${err.name} ${err.message}`);
       count(timedOut ? "timeout" : "error");
-      miss();
       logError(`IndexNow: no answer for ${site.canonicalHost}, quiet for ${backOff(site)}s`, err);
       return timedOut ? "timeout" : "error";
     }
     // 200 = accepted; 202 = accepted, key check pending.
     if (res.status === 200 || res.status === 202) {
-      const { failures, ...settled } = readLedger(site, nowSec());
-      if (failures) writeLedger(site, settled);
+      const { failures, missed, ...settled } = readLedger(site, nowSec());
+      const mine = new Set(ledgerAt === undefined ? [] : urlList.map((a) => `${ledgerAt} ${a}`));
+      const stillMissed = (missed ?? []).filter(([a, at]) => !mine.has(`${at} ${a}`));
+      if (failures || mine.size > 0) {
+        writeLedger(site, {
+          ...settled,
+          ...(stillMissed.length > 0 ? { missed: stillMissed } : {}),
+        });
+      }
       count("success");
-      const sent = `IndexNow: ${urlList.length} page(s) submitted for ${site.canonicalHost}`;
+      const sent = `IndexNow: ${urlList.length} page(s) submitted for ${site.canonicalHost}${logAnswer ? ` (engine answered ${res.status})` : ""}`;
       info(named ? `${sent}: ${named.join(", ")}` : sent);
       return "success";
     }
-    miss();
     if (res.status === 429) {
       const asked = Number.parseInt(res.headers.get("retry-after") ?? "", 10);
       const pause = Number.isFinite(asked)
@@ -800,6 +875,7 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
     opts: SendOptions = {}
   ): Promise<SubmitStatus> {
     const { whole = false, oncePerDay = [], tail = false, yielding = false, spare = [] } = opts;
+    const what = opts.what ?? "ping";
     const count = counter(airline, "ping");
     const roomIn = (ledger: Ledger, at: number) => {
       const free = DAILY_URL_CAP - ledger.sent.length;
@@ -828,6 +904,21 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
             !(daily.has(a) && at - (accepted.get(a) ?? 0) < DAY_SEC)
         );
       };
+      /** Nothing is due. "noop" when that is because the engine was told;
+       * "shed" when a page is inside the resubmit gap of a send no engine
+       * has accepted yet (its POST is in flight in another call or the other
+       * process): a caller that takes "noop" for told would stop a new
+       * tail's wait for a send that may still be refused. Nothing is counted:
+       * the send in flight counts its own answer. */
+      const unanswered = (addresses: string[], ledger: Ledger, at: number): SubmitStatus => {
+        const lastSent = new Map(ledger.sent);
+        const accepted = acceptedAt(ledger);
+        const open = addresses.some((a) => {
+          const last = lastSent.get(a) ?? 0;
+          return at - last < RESUBMIT_GAP_SEC && accepted.get(a) !== last;
+        });
+        return open ? "shed" : "noop";
+      };
       // Before the gap check below: addresses of a send that just failed are
       // inside the resubmit gap, and "nothing due" must not pass for "told".
       const started = nowSec();
@@ -840,7 +931,7 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
       // all costs no self-check. A whole announcement with room for part of
       // it is rendered each pass: which pages serve decides whether it fits.
       const maybe = dueOf(wanted, first, started);
-      if (maybe.length === 0) return "noop";
+      if (maybe.length === 0) return unanswered(wanted, first, started);
       if (roomIn(first, started) <= 0) {
         count("shed");
         return "shed";
@@ -855,7 +946,7 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
       const now = nowSec();
       const ledger = readLedger(site, now);
       const due = dueOf(served, ledger, now);
-      if (due.length === 0) return "noop";
+      if (due.length === 0) return unanswered(wanted, ledger, now);
       const room = roomIn(ledger, now);
       if (whole && room > 0 && due.length > room) {
         // By a tail's announcement, not a ping or an edit: the day's first
@@ -877,14 +968,15 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
         return "shed";
       }
       const urlList = due.slice(0, room);
-      // Counted before the answer: a submission that fails still spent an
-      // attempt, so a retry stays inside the same daily cap.
-      const entered = urlList.map((a): [string, number] => [a, now]);
-      ledger.sent.push(...entered);
-      if (tail) ledger.tails = [...(ledger.tails ?? []), ...entered];
-      writeLedger(site, ledger);
-
-      return await post(site, urlList, count, undefined, now);
+      enter(site, ledger, urlList, now, tail);
+      return await post(
+        site,
+        urlList,
+        count,
+        [`${what}: ${describe(airline, urlList)}`],
+        now,
+        true
+      );
     } catch (err) {
       count("error");
       logError(`IndexNow: submission failed for ${site.canonicalHost}`, err);
@@ -955,18 +1047,29 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
     try {
       const raw = JSON.parse(getMeta(db, TAKEN_BACK_META, code) ?? "[]") as unknown;
       if (!Array.isArray(raw)) return [];
+      const pattern = AIRLINES[code]?.tailPattern;
       const seen = new Set<string>();
       return raw.flatMap((e: Partial<TakenBack> | null): TakenBack[] => {
         if (!e || typeof e.tail !== "string" || typeof e.at !== "number") return [];
         if (!Array.isArray(e.paths) || seen.has(e.tail)) return [];
-        // Only the pages a count changes, whatever the row holds.
+        // Only one of the airline's own tails, whatever the row holds: its
+        // own page is the one address sent although it reads noindex.
+        if (!pattern?.test(e.tail)) return [];
+        // Only the pages a count changes.
         const allowed = new Set(firstReadPages(e.tail));
         const paths = [...new Set(e.paths)].filter(
           (p): p is string => typeof p === "string" && allowed.has(p)
         );
         if (paths.length === 0) return [];
         seen.add(e.tail);
-        return [{ tail: e.tail, at: e.at, paths }];
+        return [
+          {
+            tail: e.tail,
+            at: e.at,
+            paths,
+            ...(typeof e.checked === "number" ? { checked: e.checked } : {}),
+          },
+        ];
       });
     } catch {
       return [];
@@ -976,64 +1079,164 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
   const writeTakenBack = (code: AirlineCode, waiting: TakenBack[]) =>
     setMeta(db, TAKEN_BACK_META, JSON.stringify(waiting), code);
 
-  /** A taken-back count's pages are waiting for `site`, for less than a day.
-   * A ping, an edit and a new page hold back for them as for a new tail, so
-   * the next place that comes free corrects the engine's copy. */
+  /** `${tail} ${path}` → when an accepted send last told that page for a
+   * take-back of that tail, within the last 24 hours. */
+  function readTakenBackTold(code: AirlineCode, now: number): Map<string, number> {
+    const told = new Map<string, number>();
+    try {
+      const raw = JSON.parse(getMeta(db, TAKEN_BACK_TOLD_META, code) ?? "[]") as unknown;
+      if (!Array.isArray(raw)) return told;
+      for (const e of raw) {
+        if (!Array.isArray(e) || typeof e[0] !== "string" || typeof e[1] !== "string") continue;
+        if (typeof e[2] !== "number" || now - e[2] >= DAY_SEC) continue;
+        const key = `${e[0]} ${e[1]}`;
+        told.set(key, Math.max(told.get(key) ?? 0, e[2]));
+      }
+    } catch {
+      // As for no row: nothing is known to have been told.
+    }
+    return told;
+  }
+
+  function writeTakenBackTold(code: AirlineCode, told: Map<string, number>) {
+    // Newest last; five pages for each of the tails that may wait is the most
+    // a day can hold.
+    const rows = [...told]
+      .map(([key, at]) => [...key.split(" "), at] as [string, string, number])
+      .sort((x, y) => x[2] - y[2])
+      .slice(-5 * WAITING_MAX_TAILS);
+    setMeta(db, TAKEN_BACK_TOLD_META, JSON.stringify(rows), code);
+  }
+
+  /** The queue row is read, changed and written back in one write
+   * transaction, so a second process (a deploy runs two for about a minute)
+   * cannot queue a take-back between this one's read and its write. */
+  const queueWrite = <T>(change: () => T): T => db.transaction(change).immediate();
+
+  /** A waiting page may be tried now, room aside. Not when an accepted send
+   * told it for a take-back of the same tail in the last 24 hours: a count
+   * that flickers (a sheet row that vanishes and returns hourly) is taken
+   * back again each time, and would name the same five pages each time until
+   * they filled the site's day. The plane's pages are told once a day; the
+   * later take-back waits for the day to pass and is told then. Nor the
+   * tail's own page inside an hour of a self-check it failed. */
+  function ready(
+    site: SiteConfig,
+    w: TakenBack,
+    path: string,
+    told: Map<string, number>,
+    accepted: Map<string, number>,
+    now: number,
+    /** Asked to hold other news back, not to send: an own page that failed
+     * a self-check holds nothing back while it waits for the next. */
+    holding = false
+  ): boolean {
+    if (now - (told.get(`${w.tail} ${path}`) ?? 0) < DAY_SEC) return false;
+    if (deps.takeBackHomePages === "daily" && PING_ONCE_PER_DAY.some((p) => p === path)) {
+      const address = addressOf(site, path);
+      if (address && now - (accepted.get(address) ?? 0) < DAY_SEC) return false;
+    }
+    if (path !== `/fleet/${w.tail}` || w.checked === undefined) return true;
+    return !holding && now - w.checked >= TAKEN_BACK_RECHECK_SEC;
+  }
+
+  /** A taken-back count's pages are waiting for `site`, for less than a day,
+   * and one of them may be tried now. A ping, an edit and a new page hold
+   * back for them as for a new tail, so the next place that comes free
+   * corrects the engine's copy. A page that waits for its plane's day to
+   * pass, or for its next self-check, holds nothing back. */
   function takenBackWaitsFor(site: SiteConfig, now: number): boolean {
     if (!yieldToWaitingTails) return false;
-    return enabledAirlines().some(
-      (cfg) =>
-        siteForAirline(cfg.code, true) === site &&
-        readTakenBack(cfg.code).some((w) => now - w.at < YIELD_TO_TAIL_SEC)
-    );
+    return enabledAirlines().some((cfg) => {
+      if (siteForAirline(cfg.code, true) !== site) return false;
+      const waiting = readTakenBack(cfg.code).filter((w) => now - w.at < YIELD_TO_TAIL_SEC);
+      if (waiting.length === 0) return false;
+      const told = readTakenBackTold(cfg.code, now);
+      const accepted = acceptedAt(readLedger(site, now));
+      return waiting.some((w) => w.paths.some((p) => ready(site, w, p, told, accepted, now, true)));
+    });
   }
 
   const newsWaitsFor = (site: SiteConfig, now: number) =>
     tailWaitsFor(site, now) || takenBackWaitsFor(site, now);
 
   /**
-   * Send what fits of the airline's taken-back pages under the site's cap:
-   * every tail's own page, then the summary pages. Not bound by the share
-   * pings and edits hold, and sent while a new tail waits too: the engine's
-   * copy is wrong until it is told. A page that another accepted send named
-   * since the count was taken back is told; one inside the resubmit gap, or
-   * with no place, keeps waiting.
+   * Send what fits of the airline's taken-back pages. Every tail's own page
+   * goes into any free place under the site's cap, outside the share and
+   * while a new tail waits too: the engine's copy of it is wrong until it is
+   * told. The summary pages go only into the places pings and edits share
+   * (pingRoom), and none while a new tail waits: the next tail's
+   * announcement names them anyway, and outside the share they took places
+   * a later tail then waited for. A page that another accepted send named
+   * since the count was taken back is told; one inside the resubmit gap,
+   * with no place, or whose send the engine did not accept keeps waiting.
    */
   async function sendTakenBack(site: SiteConfig, code: AirlineCode): Promise<SubmitStatus> {
     const count = counter(code, "ping");
+    const hub = site.scope === META_SCOPE;
     try {
-      /** The queue less `drop`, and less what the ledger shows as told. */
-      const settle = (ledger: Ledger, at: number, drop: ReadonlySet<string> = new Set()) => {
-        const before = readTakenBack(code);
-        const accepted = acceptedAt(ledger);
-        const old: string[] = [];
-        const waiting = before.flatMap((w): TakenBack[] => {
-          if (at - w.at >= WAITING_MAX_AGE_SEC) {
-            old.push(w.tail);
-            return [];
-          }
-          const paths = w.paths.filter((p) => {
-            const address = addressOf(site, p);
-            return address && !drop.has(address) && (accepted.get(address) ?? 0) < w.at;
+      /** The queue less what the ledger shows an engine accepted since each
+       * take-back, less the summary pages in `unserved`, and with the own
+       * pages in `unserved` marked as checked. */
+      const settle = (ledger: Ledger, at: number, unserved: ReadonlySet<string> = new Set()) =>
+        queueWrite(() => {
+          const before = readTakenBack(code);
+          const accepted = acceptedAt(ledger);
+          const told = readTakenBackTold(code, at);
+          let toldNow = false;
+          const old: string[] = [];
+          const waiting = before.flatMap((w): TakenBack[] => {
+            if (at - w.at >= WAITING_MAX_AGE_SEC) {
+              old.push(w.tail);
+              return [];
+            }
+            let checked = w.checked;
+            const paths = w.paths.filter((p) => {
+              const address = addressOf(site, p);
+              if (!address) return false;
+              const acceptedAtSec = accepted.get(address) ?? 0;
+              if (acceptedAtSec >= w.at) {
+                told.set(`${w.tail} ${p}`, acceptedAtSec);
+                toldNow = true;
+                return false;
+              }
+              if (!unserved.has(address)) return true;
+              // A summary page that does not serve and index is left to the
+              // next tail's announcement. The tail's own page is the
+              // correction itself: one bad answer (a 500, a timeout) must
+              // not lose it, so it waits and is checked again.
+              if (p !== `/fleet/${w.tail}`) return false;
+              checked = at;
+              return true;
+            });
+            if (paths.length === 0) return [];
+            return [
+              { tail: w.tail, at: w.at, paths, ...(checked !== undefined ? { checked } : {}) },
+            ];
           });
-          return paths.length > 0 ? [{ ...w, paths }] : [];
+          if (old.length > 0) {
+            info(
+              `IndexNow: ${old.length} ${code} taken-back count(s) no longer wait to be told (older than ${WAITING_MAX_AGE_SEC / DAY_SEC} days): ${old.join(", ")}`
+            );
+          }
+          if (toldNow) writeTakenBackTold(code, told);
+          if (JSON.stringify(waiting) !== JSON.stringify(before)) writeTakenBack(code, waiting);
+          return { waiting, told };
         });
-        if (old.length > 0) {
-          info(
-            `IndexNow: ${old.length} ${code} taken-back count(s) no longer wait to be told (older than ${WAITING_MAX_AGE_SEC / DAY_SEC} days): ${old.join(", ")}`
-          );
-        }
-        if (JSON.stringify(waiting) !== JSON.stringify(before)) writeTakenBack(code, waiting);
-        return waiting;
-      };
       /** What may be sent now, in sending order: address → its tail's own page or not. */
-      const dueOf = (waiting: TakenBack[], ledger: Ledger, at: number) => {
+      const dueOf = (
+        { waiting, told }: { waiting: TakenBack[]; told: Map<string, number> },
+        ledger: Ledger,
+        at: number
+      ) => {
         const lastSent = new Map(ledger.sent);
+        const accepted = acceptedAt(ledger);
         const due = new Map<string, boolean>();
         for (const own of [true, false]) {
           for (const w of waiting) {
             for (const p of w.paths) {
               if ((p === `/fleet/${w.tail}`) !== own) continue;
+              if (!ready(site, w, p, told, accepted, at)) continue;
               const address = addressOf(site, p) as string;
               if (at - (lastSent.get(address) ?? 0) >= RESUBMIT_GAP_SEC && !due.has(address)) {
                 due.set(address, own);
@@ -1043,50 +1246,77 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
         }
         return due;
       };
+      /** Those of `due` that have a place: the own pages under the cap, then
+       * the summary pages in what the share has left with them. */
+      const fitting = (due: Map<string, boolean>, ledger: Ledger, at: number) => {
+        const free = Math.max(0, DAILY_URL_CAP - ledger.sent.length);
+        const owns = [...due].flatMap(([a, own]) => (own ? [a] : [])).slice(0, free);
+        const summaries = [...due].flatMap(([a, own]) => (own ? [] : [a]));
+        const shared = deps.takeBackOutsideShare
+          ? free - owns.length
+          : tailWaitsFor(site, at)
+            ? 0
+            : Math.min(
+                free - owns.length,
+                pingRoom({
+                  sent: ledger.sent.length + owns.length,
+                  tailSent: ledger.tails?.length ?? 0,
+                  hub,
+                })
+              );
+        return { owns, summaries: summaries.slice(0, Math.max(0, shared)) };
+      };
 
       const started = nowSec();
       const first = readLedger(site, started);
       const maybe = dueOf(settle(first, started), first, started);
       if (maybe.size === 0) return "noop";
-      const free = DAILY_URL_CAP - first.sent.length;
-      if (first.pausedUntil || free <= 0) {
+      // Room is looked at before any page is rendered.
+      const wanted = fitting(maybe, first, started);
+      if (first.pausedUntil || wanted.owns.length + wanted.summaries.length === 0) {
         count("shed");
         return "shed";
       }
       const served = new Set<string>();
       const unserved = new Set<string>();
-      for (const [address, own] of maybe) {
-        if (served.size >= free) break;
+      for (const address of wanted.owns) {
         // The tail's own page reads noindex once its count is taken back.
-        if (await serves(site, address, own)) served.add(address);
+        if (await serves(site, address, true)) served.add(address);
         else unserved.add(address);
+      }
+      let summaries = 0;
+      for (const [address, own] of maybe) {
+        // A summary page that does not serve frees its place for the next.
+        if (own || summaries >= wanted.summaries.length) continue;
+        if (await serves(site, address)) {
+          served.add(address);
+          summaries++;
+        } else unserved.add(address);
       }
 
       // No await between reading the ledger and writing it back.
       const now = nowSec();
       const ledger = readLedger(site, now);
-      const due = [...dueOf(settle(ledger, now, unserved), ledger, now).keys()].filter((a) =>
-        served.has(a)
-      );
-      if (due.length === 0) return "noop";
-      const room = DAILY_URL_CAP - ledger.sent.length;
-      if (ledger.pausedUntil || room <= 0) {
+      const due = dueOf(settle(ledger, now, unserved), ledger, now);
+      for (const address of [...due.keys()]) if (!served.has(address)) due.delete(address);
+      if (due.size === 0) return "noop";
+      const going = fitting(due, ledger, now);
+      const urlList = [...going.owns, ...going.summaries];
+      if (ledger.pausedUntil || urlList.length === 0) {
         count("shed");
         return "shed";
       }
-      const urlList = due.slice(0, room);
-      ledger.sent.push(...urlList.map((a): [string, number] => [a, now]));
-      writeLedger(site, ledger);
-      const named = urlList.map((a) => new URL(a).pathname);
+      enter(site, ledger, urlList, now);
       const status = await post(
         site,
         urlList,
         count,
-        [`count taken back: ${named.join(", ")}`],
-        now
+        [`count taken back: ${describe(code, urlList)}`],
+        now,
+        true
       );
       const after = nowSec();
-      const left = settle(readLedger(site, after), after);
+      const left = settle(readLedger(site, after), after).waiting;
       if (left.length > 0) {
         info(
           `IndexNow: ${left.reduce((n, w) => n + w.paths.length, 0)} page(s) of ${left.length} ${code} taken-back count(s) wait to be told for ${site.canonicalHost}`
@@ -1104,15 +1334,24 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
     try {
       const site = siteForAirline(airline, true);
       if (!site?.live) return "noop";
+      // As a new tail is held to it before it is queued (noteNewTails): the
+      // own page goes through the one exception to "indexable", so a tail
+      // that is other text must never name another page there.
+      if (!AIRLINES[airline]?.tailPattern.test(tail)) {
+        warn(`IndexNow: a taken-back count of something that is no ${airline} tail is not queued`);
+        return "noop";
+      }
       const paths = [`/fleet/${tail}`, ...SUMMARY_PAGES].filter((p) => addressOf(site, p));
       if (paths.length === 0) return "noop";
-      const waiting = [
-        ...readTakenBack(airline).filter((w) => w.tail !== tail),
-        { tail, at: nowSec(), paths },
-      ];
-      // Past the most that may wait, the oldest go: the summary pages the
-      // others name carry their correction too.
-      writeTakenBack(airline, waiting.slice(-WAITING_MAX_TAILS));
+      queueWrite(() => {
+        const waiting = [
+          ...readTakenBack(airline).filter((w) => w.tail !== tail),
+          { tail, at: nowSec(), paths },
+        ];
+        // Past the most that may wait, the oldest go: the summary pages the
+        // others name carry their correction too.
+        writeTakenBack(airline, waiting.slice(-WAITING_MAX_TAILS));
+      });
       return await sendTakenBack(site, airline);
     } catch (err) {
       logError(`IndexNow: taken-back count could not be queued for ${airline}`, err);
@@ -1239,6 +1478,7 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
             whole: true,
             tail: true,
             spare: deps.wholeAnnouncements ? [] : SUMMARY_PAGES,
+            what: `new tail(s) ${batch.map((w) => w.tail).join(", ")}`,
           });
           // "noop" is nothing left to tell: every page was accepted inside the
           // last ten minutes, or none of them is served and indexable.
@@ -1350,7 +1590,14 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
       });
       const dueOf = <P extends { address: string }>(list: P[], ledger: Ledger, at: number) => {
         const accepted = acceptedAt(ledger);
-        return list.filter((p) => at - (accepted.get(p.address) ?? 0) >= DAY_SEC);
+        // The gap too: a page whose POST is in flight reads as not accepted,
+        // and a second pass in that moment must not send it again.
+        const lastSent = new Map(ledger.sent);
+        return list.filter(
+          (p) =>
+            at - (accepted.get(p.address) ?? 0) >= DAY_SEC &&
+            at - (lastSent.get(p.address) ?? 0) >= RESUBMIT_GAP_SEC
+        );
       };
       const started = nowSec();
       const first = readLedger(site, started);
@@ -1410,9 +1657,7 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
         return out;
       }
       const urlList = going.map((p) => p.address);
-      // Counted before the answer, as for any send on this ledger.
-      ledger.sent.push(...urlList.map((a): [string, number] => [a, now]));
-      writeLedger(site, ledger);
+      enter(site, ledger, urlList, now);
       // Named in the log line so a send can be read back page by page; never
       // in a metric tag.
       const named = going.map((p) => (p.fresh ? `${p.path} (new)` : p.path));
