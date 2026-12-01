@@ -21,12 +21,18 @@
  *   real five pages, so the ten-minute and once-a-day rules meet it;
  * - every changed page is an edit, none a new page.
  *
+ * With `fixedPages` the sender is also given each live site's fixed sitemap
+ * pages, a stand-in list that gains a page at each `newPages` entry's time.
+ * REAL_NEW_PAGES are the three fixed pages of 30 Nov that no rule told:
+ * Alaska's two answer pages and the hub's MCP setup page, each at the time
+ * its pull request was merged (the restart came a few minutes after).
+ *
  * `bun tests/indexnow-replay.ts` prints the table for main's rule and each
  * rule that was weighed.
  */
 
 import { aircraftPagesFor } from "../src/airlines/aircraft-pages";
-import { SITES } from "../src/airlines/registry";
+import { SITES, type SiteConfig } from "../src/airlines/registry";
 import { AIRLINE_FACTS, type AirlineFactsEntry } from "../src/airlines/rollout-facts";
 import {
   DAILY_URL_CAP,
@@ -41,6 +47,7 @@ import { addFleet, addPlane, makeFreshDb } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
+const AS = SITES.alaska.canonicalHost;
 const DAY_MS = 24 * 3600_000;
 const PASS_MS = 5 * 60_000;
 
@@ -52,6 +59,7 @@ const REPLAY_END = at("12-03T12:00:00");
 
 type Event =
   | { at: number; kind: "tail"; tail: string }
+  | { at: number; kind: "page"; host: string; path: string }
   /** `pages` are the hub's /airlines slugs; `timelineUA` United's /timeline;
    * `types` the airline whose type pages changed with it. */
   | {
@@ -182,6 +190,36 @@ export const WEIGHED: ReplayRule[] = [
   },
 ];
 
+/** A fixed page a site's sitemap gains at `at`. */
+export interface NewPage {
+  at: number;
+  host: string;
+  path: string;
+}
+
+/** #409 merged 30 Nov 15:50:45Z (Alaska's answer pages), #420 at 22:15:26Z
+ * (the hub lists /mcp). */
+export const REAL_NEW_PAGES: NewPage[] = [
+  { at: at("11-30T15:50:45"), host: AS, path: "/is-starlink-free" },
+  { at: at("11-30T15:50:45"), host: AS, path: "/how-to-check" },
+  { at: at("11-30T22:15:26"), host: HUB, path: "/mcp" },
+];
+
+/** What every site's stand-in sitemap lists from the start. */
+const FIXED_FROM_START = ["/", "/check-flight", "/fleet", "/timeline", "/methodology"];
+
+export interface ReplayOptions {
+  /** Hand the sender each site's fixed sitemap pages (the new-page rule). */
+  fixedPages?: boolean;
+  /** Pages those lists gain on the way; needs `fixedPages`. */
+  newPages?: NewPage[];
+}
+
+export interface PageScore extends NewPage {
+  /** Every accepted send that named it at or after it was listed. */
+  sentAt: number[];
+}
+
 export interface EditScore {
   host: string;
   path: string;
@@ -207,9 +245,15 @@ export interface ReplayResult {
   /** Per host: addresses sent from SCORE_FROM to LAST_EVENT_READ. */
   sent: Record<string, number>;
   sends: Array<{ at: number; host: string; paths: string[] }>;
+  /** The new fixed pages, with each send that named them. */
+  pages: PageScore[];
 }
 
-export async function replay(rule: ReplayRule = { name: "this change" }): Promise<ReplayResult> {
+export async function replay(
+  rule: ReplayRule = { name: "this change" },
+  opts: ReplayOptions = {}
+): Promise<ReplayResult> {
+  const newPages = opts.fixedPages ? (opts.newPages ?? []) : [];
   const db = makeFreshDb();
   let clock = REPLAY_START;
   const sends: ReplayResult["sends"] = [];
@@ -247,6 +291,16 @@ export async function replay(rule: ReplayRule = { name: "this change" }): Promis
       key: ensureIndexNowKey(db, {}) as string,
       now: () => clock,
       factRoom: rule.factRoom,
+      ...(opts.fixedPages
+        ? {
+            fixedPages: (site: SiteConfig) => [
+              ...FIXED_FROM_START,
+              ...newPages
+                .filter((p) => p.host === site.canonicalHost && p.at <= clock)
+                .map((p) => p.path),
+            ],
+          }
+        : {}),
       facts: currentFacts,
       timelines: () => ({
         UA: {
@@ -302,7 +356,10 @@ export async function replay(rule: ReplayRule = { name: "this change" }): Promis
     };
 
     let pings = 0;
-    const queue = [...EVENTS];
+    const queue = [
+      ...EVENTS,
+      ...newPages.map((p): Event => ({ at: p.at, kind: "page", host: p.host, path: p.path })),
+    ].sort((a, b) => a.at - b.at);
     // The job's first pass comes a minute after boot and only records the facts.
     for (let tick = REPLAY_START + 60_000; tick <= REPLAY_END; tick += PASS_MS) {
       while (queue.length > 0 && queue[0].at <= tick) {
@@ -318,7 +375,9 @@ export async function replay(rule: ReplayRule = { name: "this change" }): Promis
           );
           continue;
         }
-        if (event.kind === "tail") {
+        if (event.kind === "page") {
+          // The list above gains it by the clock; the pass below notices.
+        } else if (event.kind === "tail") {
           addPlane(db, event.tail, "Starlink");
           addFleet(db, event.tail, "confirmed", { verifiedWifi: "Starlink" });
           for (const host of [UA, HUB]) {
@@ -383,6 +442,12 @@ export async function replay(rule: ReplayRule = { name: "this change" }): Promis
       peak,
       sent,
       sends,
+      pages: newPages.map((p) => ({
+        ...p,
+        sentAt: sends
+          .filter((s) => s.host === p.host && s.at >= p.at && s.paths.includes(p.path))
+          .map((s) => s.at),
+      })),
     };
   } finally {
     db.close();
@@ -415,6 +480,10 @@ export function summary(result: ReplayResult): string {
     `sent 30 Nov 00:00 to 1 Dec 08:30: ${Object.entries(result.sent)
       .map(([h, n]) => `${h} ${n}`)
       .join(", ")}`,
+    ...result.pages.map(
+      (p) =>
+        `  new page ${p.host} ${p.path}: listed ${stamp(p.at)}, sent ${p.sentAt.map(stamp).join(" and ") || "never"}`
+    ),
   ];
   return lines.join("\n");
 }
@@ -429,5 +498,21 @@ if (import.meta.main) {
         console.log(`  ${stamp(s.at)} ${s.host} ${s.paths.length}: ${s.paths.join(" ")}`);
       }
     }
+  }
+  if (process.argv.includes("--pages")) {
+    const plain = await replay();
+    const listed = await replay(
+      { name: "this change, sitemap lists read, no new page" },
+      { fixedPages: true }
+    );
+    const same = JSON.stringify(listed.sends) === JSON.stringify(plain.sends);
+    console.log(
+      `${listed.rule}: ${listed.sends.length} sends, ${same ? "every one the same as without the lists" : "NOT the same as without the lists"}\n`
+    );
+    const real = await replay(
+      { name: "this change, with the three new pages of 30 Nov" },
+      { fixedPages: true, newPages: REAL_NEW_PAGES }
+    );
+    console.log(`${summary(real)}\n`);
   }
 }
