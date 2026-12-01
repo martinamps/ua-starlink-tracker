@@ -76,7 +76,7 @@
  *                    recent.checks: shown | opened | cleared (normalizeRecentAction) (3)
  *                    flight_notice: subscribed | unsubscribed | sent | gone |
  *                    failed | expired (normalizeNoticeAction)            (6)
- *   source:          source.* metrics only: SourceId in database/source-health.ts (15).
+ *   source:          source.* metrics only: SourceId in database/source-health.ts (16).
  *                    (scraper.sync and others carry their own `source` values)
  *   kind:            source.failure: error | timeout | blocked | empty | refused |
  *                    partial                                         (6)

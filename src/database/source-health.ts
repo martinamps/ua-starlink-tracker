@@ -31,6 +31,7 @@ export type SourceId =
   | "fleet_roster"
   | "alaska_site"
   | "alaska_tracker"
+  | "alaska_chart"
   | "qatar_schedule"
   | "fleet_progress"
   | "fleet_progress_tails"
@@ -127,6 +128,26 @@ export const SOURCES: Record<SourceId, SourceDef> = {
     quietAfterHours: DAILY_QUIET_HOURS,
     feedsPages: true,
     scopes: () => (AIRLINES.AS?.enabled && AIRLINES.AS.officialTracker?.url ? ["AS"] : []),
+  },
+  // The tracker read above succeeds every day whether or not Alaska has
+  // touched the chart, so it never ages on a chart left behind: the Oct 26
+  // 2026 chart was still up on Nov 29 though the page named Nov 19 for its
+  // next refresh. This clock runs from the chart's own date instead. The page
+  // says it is "updated every four weeks"; a week's grace on top.
+  alaska_chart: {
+    label: "Alaska install chart date",
+    cadence: "every four weeks",
+    quietAfterHours: 35 * 24,
+    scopes: () => (AIRLINES.AS?.enabled && AIRLINES.AS.officialTracker?.url ? ["AS"] : []),
+    lastSuccessFrom: (db) => {
+      const row = db
+        .query(
+          "SELECT MAX(sheet_updated) AS d FROM fleet_progress WHERE airline = 'AS' AND type_code = 'Totals'"
+        )
+        .get() as { d: string | null } | null;
+      const ms = row?.d ? Date.parse(row.d) : Number.NaN;
+      return Number.isFinite(ms) ? ms : null;
+    },
   },
   qatar_schedule: {
     label: "Qatar equipment schedule",

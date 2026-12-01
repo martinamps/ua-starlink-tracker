@@ -9,7 +9,7 @@ import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { enabledAirlines } from "../src/airlines/registry";
-import { setMeta } from "../src/database/database";
+import { replaceFleetProgress, setMeta } from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
 import {
   SOURCES,
@@ -24,6 +24,7 @@ import {
   watchedSources,
 } from "../src/database/source-health";
 import { COUNTERS, GAUGES, metrics } from "../src/observability/metrics";
+import { trackerProgressRows } from "../src/scripts/alaska-tracker";
 import { runSheetScrape } from "../src/scripts/sheet-scrape";
 import { syncShipNumbers } from "../src/scripts/sync-ship-numbers";
 import {
@@ -377,6 +378,36 @@ describe("what is watched", () => {
     expect(quiet?.quiet).toBe(true);
     sweep(T0 + 5 * HOUR, 12);
     expect((await adsb(T0 + 5 * HOUR))?.quiet).toBe(false);
+    db.close();
+  });
+
+  test("Alaska's chart ages from its own date, not from our daily read", async () => {
+    withoutWebhook();
+    const db = makeFreshDb();
+    const store = (asOf: string) =>
+      replaceFleetProgress(
+        db,
+        "AS",
+        trackerProgressRows({
+          asOf,
+          rows: [{ label: "737-8 MAX", family: "B737-MAX8", connected: 12, pending: 8 }],
+        }),
+        { wholeAirline: true }
+      );
+    const chart = async (now: number) =>
+      (await checkSourceHealth(db, { now })).find((r) => r.id === "alaska_chart");
+    const DAY = 24 * HOUR;
+    const oct26 = Date.UTC(2026, 9, 26);
+
+    store("2026-10-26");
+    expect((await chart(oct26 + 34 * DAY))?.quiet).toBe(false);
+    // Read again every day, the chart still dated Oct 26: the clock keeps running.
+    store("2026-10-26");
+    const late = await chart(oct26 + 36 * DAY);
+    expect(late?.hoursSinceSuccess).toBeCloseTo(36 * 24, 5);
+    expect(late?.quiet).toBe(true);
+    store("2026-11-30");
+    expect((await chart(oct26 + 36 * DAY))?.quiet).toBe(false);
     db.close();
   });
 
