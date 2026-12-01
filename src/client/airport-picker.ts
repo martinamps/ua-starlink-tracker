@@ -197,7 +197,9 @@ export function attachAirportBox({
   // moved what was pressed from under the finger, and the click landed on
   // nothing: a link below the form took a second tap. The list waits for the
   // click, then closes. A press that ends with no click (a right press) is
-  // let go a moment after its mouseup.
+  // let go a moment after its mouseup, and one that ends with neither (a
+  // link dragged off, a touch the browser took over) when the browser says
+  // so: left held, it kept the list open through the next Tab.
   let presses = 0;
   let pressed = false;
   let closeOnRelease = false;
@@ -214,7 +216,9 @@ export function attachAirportBox({
     },
     true
   );
-  document.addEventListener("click", release, true);
+  for (const over of ["click", "dragend", "pointercancel"]) {
+    document.addEventListener(over, release, true);
+  }
   document.addEventListener(
     "mouseup",
     () => {
