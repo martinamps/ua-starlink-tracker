@@ -90,6 +90,55 @@ describe("home warm", () => {
     });
   }
 
+  // #419 put the planner's airport list on United's home. That list lives
+  // 600 s, so the 60 s memos' test above never sees it expire: on 30 Nov one
+  // United home visit in 25 rebuilt it inline (~155 ms, ~130 ms of SQL).
+  test("a United home visit never rebuilds the planner's airport list", async () => {
+    const t0 = Date.parse("2026-11-29T18:00:00Z");
+    const { db, log } = loggedSnapshot();
+    const app = createApp(db);
+    const host = SITES.united.canonicalHost;
+    // The sitemap's route scan: only the list's rebuild runs it on a home visit.
+    const listRebuild = (sql: Set<string>) =>
+      [...sql].filter((q) => /MAX\(last_updated\) AS t\s+FROM upcoming_flights/.test(q));
+
+    // Unwarmed, the first visit builds the list, and so does one past its life.
+    const cold = createApp(db);
+    setSystemTime(t0);
+    expect(listRebuild(await sqlOf(log, () => home(cold, host))).length).toBeGreaterThan(0);
+    setSystemTime(t0 + 601_000);
+    expect(listRebuild(await sqlOf(log, () => home(cold, host))).length).toBeGreaterThan(0);
+
+    // With the warm ticking, neither visit pays for it.
+    setSystemTime(t0);
+    await app.warmHome(HOME_WARM_WITHIN_SEC);
+    expect(listRebuild(await sqlOf(log, () => home(app, host)))).toEqual([]);
+    for (let t = HOME_WARM_INTERVAL_SEC; t <= 600 + 60; t += HOME_WARM_INTERVAL_SEC) {
+      setSystemTime(t0 + t * 1000);
+      await app.warmHome(HOME_WARM_WITHIN_SEC);
+    }
+    setSystemTime(t0 + (600 + 60 + HOME_WARM_INTERVAL_SEC - 1) * 1000);
+    expect(listRebuild(await sqlOf(log, () => home(app, host)))).toEqual([]);
+  });
+
+  test("the airport list is rebuilt about once in its life, not every tick", async () => {
+    const t0 = Date.parse("2026-11-29T18:00:00Z");
+    const app = createApp(openSnapshot());
+    const at: number[] = [];
+    for (let t = 0; t < 1800; t += HOME_WARM_INTERVAL_SEC) {
+      setSystemTime(t0 + t * 1000);
+      const tick = await app.warmHome(HOME_WARM_WITHIN_SEC);
+      if (tick.find((s) => s.scope === "UA")?.rebuilt.includes("plannerRoutes")) at.push(t);
+    }
+    // Built at the first tick, then once each time it nears its 600 s end.
+    expect(at[0]).toBe(0);
+    for (let i = 1; i < at.length; i++) {
+      expect(at[i] - at[i - 1]).toBeGreaterThanOrEqual(600 - HOME_WARM_WITHIN_SEC);
+      expect(at[i] - at[i - 1]).toBeLessThan(600);
+    }
+    expect(at.length).toBe(4);
+  });
+
   test("one site's failure leaves the other sites warmed in the same tick", async () => {
     const db = openSnapshot();
     const query = db.query.bind(db);

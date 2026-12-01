@@ -5474,19 +5474,30 @@ const plannerRoutesMemo = perOwner<
  * every link serves 200. */
 function plannerPopularRoutes(ctx: RequestContext): RoutePair[] {
   return plannerRoutesMemo(ctx.getReader)(tenantScope(ctx.tenant), () =>
-    computePlannerPopularRoutes(ctx)
+    computePlannerPopularRoutes(ctx.reader, ctx.site)
   );
 }
 
-function computePlannerPopularRoutes(ctx: RequestContext): RoutePair[] {
-  const sitemapRoutes = ctx.reader.getSitemapRoutes();
-  const eligible = new Set(sitemapRoutes.map((r) => `${r.origin}-${r.destination}`));
-  const ranked = ctx.reader.getRankedStarlinkRoutePairs(
-    0,
-    ROUTES_PAGE_ROWS + PLANNER_POPULAR_ROUTES
+/** The home warm's rebuild of the list, so neither United's home (its From/To
+ * search) nor the bare planner page meets it expired. */
+function warmPlannerPopularRoutes(
+  getReader: RequestContext["getReader"],
+  site: SiteConfig,
+  withinSec: number
+): boolean {
+  return plannerRoutesMemo(getReader).warm(
+    site.scope,
+    () => computePlannerPopularRoutes(getReader(site.scope), site),
+    withinSec
   );
+}
+
+function computePlannerPopularRoutes(reader: ScopedReader, site: SiteConfig): RoutePair[] {
+  const sitemapRoutes = reader.getSitemapRoutes();
+  const eligible = new Set(sitemapRoutes.map((r) => `${r.origin}-${r.destination}`));
+  const ranked = reader.getRankedStarlinkRoutePairs(0, ROUTES_PAGE_ROWS + PLANNER_POPULAR_ROUTES);
   const onRoutesPage = new Set(
-    ctx.site.features.routesPage
+    site.features.routesPage
       ? ranked.slice(0, ROUTES_PAGE_ROWS).map((r) => `${r.origin}-${r.destination}`)
       : []
   );
@@ -8313,6 +8324,12 @@ export function createApp(
           popularFlights: site.features.checkFlightPage,
           airportHistory: site.features.airportPages,
         });
+        if (
+          site.features.routePlannerPage &&
+          warmPlannerPopularRoutes(getReader, site, withinSec)
+        ) {
+          rebuilt.push("plannerRoutes");
+        }
         out.push({ scope: site.scope, rebuilt });
       } catch (err) {
         logError(`Home warm failed for ${site.scope}`, err);
