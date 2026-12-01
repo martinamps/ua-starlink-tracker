@@ -7,7 +7,7 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { content as asContent } from "../src/airlines/content/as";
 import { SITES } from "../src/airlines/registry";
-import { AIRLINE_FACTS, latestFactDate } from "../src/airlines/rollout-facts";
+import { AIRLINE_FACTS, latestSourceDate } from "../src/airlines/rollout-facts";
 import { longSourceDate } from "../src/components/ui/format";
 import { createApp } from "../src/server/app";
 import { bodyOf, openSnapshot } from "./helpers";
@@ -19,7 +19,7 @@ const ALASKA = SITES.alaska.canonicalHost;
 // "As of November 30, 2026, ": every host writes the month in full.
 const DATED = /^As of [A-Z][a-z]+ \d{1,2}, \d{4}, /;
 
-const newestFact = AIRLINE_FACTS.map(latestFactDate).sort().at(-1) ?? "";
+const newestFact = AIRLINE_FACTS.map(latestSourceDate).sort().at(-1) ?? "";
 
 let app: ReturnType<typeof createApp>;
 beforeAll(() => {

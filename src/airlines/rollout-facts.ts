@@ -22,6 +22,8 @@
  * live counts.
  */
 
+import { createHash } from "node:crypto";
+import { READ_FACT_ENTERED } from "./read-fact-entries";
 import type { KnownAirlineCode } from "./registry";
 
 export type RolloutFactsStatus =
@@ -112,7 +114,7 @@ interface RolloutFactBase {
   topic?: "Live TV";
 }
 
-/** A claim the source itself dates. Only these move the page's lastmod. */
+/** A claim the source itself dates. */
 interface DatedFact extends RolloutFactBase {
   /** Date the claim was true per the source — YYYY-MM-DD, or YYYY-MM when the
    * source supports only month precision. Never the page-render date. */
@@ -121,10 +123,19 @@ interface DatedFact extends RolloutFactBase {
 }
 
 /** A claim from an evergreen source that carries no date of its own (an
- * airline's own product page). Kept out of lastmod on purpose: re-reading a
+ * airline's own product page).
+ *
+ * How a re-read is recorded: a later read that finds the same words moves
+ * `accessed` on, and that is the whole edit. The entry's date cannot follow,
+ * because it is not read from `accessed`: the day a read fact's words entered
+ * is kept in read-fact-entries.ts under the hash of those words. Re-reading a
  * page that never changed is not a content update, and stamping it as one is
- * exactly the dishonest-freshness signal this file exists to avoid. */
+ * exactly the dishonest-freshness signal this file exists to avoid. A new or
+ * reworded read fact has a new hash and needs its own line there; until it has
+ * one it dates nothing, and a test fails. */
 interface CheckedFact extends RolloutFactBase {
+  /** The day we last read the page and found it saying this. It dates the
+   * fact's own "checked" line and nothing else. */
   accessed: string;
   asOf?: never;
 }
@@ -2655,11 +2666,49 @@ export function contentOnlyFacts(): AirlineFactsEntry[] {
   return AIRLINE_FACTS.filter((e) => !e.trackedCode);
 }
 
-/** Newest asOf across an entry's facts — the honest lastmod for its page (the
- * date its content last actually changed, never the request clock). Empty when
- * every fact rests on an undated source: `accessed` dates are deliberately
- * excluded, so re-reading an evergreen page can never fake a content update. */
+/** A fact's words as one hash: everything a reader sees, so not `accessed`.
+ * A re-read keeps it; a reworded fact gets a new one. IndexNow tells changed
+ * facts apart by it, and read-fact-entries.ts keys on it. */
+export function factHash(fact: RolloutFact): string {
+  const { accessed: _accessed, ...shown } = fact;
+  return createHash("sha1").update(JSON.stringify(shown)).digest("hex").slice(0, 16);
+}
+
+/** The day a fact's words entered this file: the source's own date, or for a
+ * fact read from an undated page the day recorded for those words in
+ * read-fact-entries.ts. Never `accessed`, which a re-read moves. Empty for a
+ * read fact with no recorded day, which then dates nothing. */
+function enteredOn(entry: AirlineFactsEntry, fact: RolloutFact): string {
+  return fact.asOf ?? READ_FACT_ENTERED[entry.slug]?.[factHash(fact)] ?? "";
+}
+
+/** The fact that entered an entry last. On one day a source-dated fact leads,
+ * so a read never relabels a date the airline itself gave. */
+function newestFact(entry: AirlineFactsEntry): { fact: RolloutFact; date: string } | undefined {
+  let lead: { fact: RolloutFact; date: string } | undefined;
+  for (const fact of entry.facts) {
+    const date = enteredOn(entry, fact);
+    if (!date) continue;
+    if (!lead || date > lead.date || (date === lead.date && fact.asOf && !lead.fact.asOf)) {
+      lead = { fact, date };
+    }
+  }
+  return lead;
+}
+
+/** The date an entry's content last changed: that of the fact that entered it
+ * last, a fact read from an undated page included. The one date behind the
+ * page's stamp, its lastmod and dateModified, its llms.txt line and its link
+ * preview. It moves only when a fact with new words is stored, never with the
+ * request clock and never for a re-read that found the same words. */
 export function latestFactDate(entry: AirlineFactsEntry): string {
+  return newestFact(entry)?.date ?? "";
+}
+
+/** Newest date a source itself gives across an entry's facts; empty when every
+ * fact rests on an undated page. For sentences that name "the date of our
+ * newest airline source", which a read of an undated page is not. */
+export function latestSourceDate(entry: AirlineFactsEntry): string {
   return newest(entry.facts.map((f) => f.asOf));
 }
 
@@ -2685,17 +2734,19 @@ export function factStamp(fact: RolloutFact):
     : { label: "checked", date: fact.accessed as string };
 }
 
-/** The page's visible freshness stamp. "updated" only when a dated claim backs
- * it — an entry built entirely on undated sources says "checked" instead and
- * contributes no sitemap lastmod at all. */
+/** The entry's visible freshness stamp: `latestFactDate`, worded by what that
+ * date is. "updated" where the newest fact carries its source's own date;
+ * "checked" where it is one we read from an undated page, so the stamp never
+ * says an airline published something on the day we looked. */
 export function factsStamp(entry: AirlineFactsEntry): {
   label: "updated" | "checked";
   date: string;
 } {
-  const dated = latestFactDate(entry);
-  return dated
-    ? { label: "updated", date: dated }
-    : { label: "checked", date: newest(entry.facts.map((f) => f.accessed)) };
+  const lead = newestFact(entry);
+  if (lead) return { label: lead.fact.asOf ? "updated" : "checked", date: lead.date };
+  // No fact has an entry day (a test holds that none is left so). The stamp
+  // still resolves, to the last read, and the entry publishes no lastmod.
+  return { label: "checked", date: newest(entry.facts.map((f) => f.accessed)) };
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];

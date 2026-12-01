@@ -53,6 +53,7 @@ import {
   type AirlineFactsEntry,
   ROLLOUT_TIMELINES,
   type RolloutTimeline,
+  factHash,
 } from "../airlines/rollout-facts";
 import type { FlipSide } from "../components/check-flight/answer-key";
 import { getEquippedTails, getMeta, getRecentInstalls, setMeta } from "../database/database";
@@ -269,8 +270,8 @@ export type FactPrints = Record<string, Record<string, FactMark>>;
 const hashOf = (value: unknown) =>
   createHash("sha1").update(JSON.stringify(value)).digest("hex").slice(0, 16);
 
-/** The facts as they stand, one hash per fact. `accessed` is left out: a
- * re-read of an undated page changes nothing a reader sees. */
+/** The facts as they stand, one hash per fact (`factHash`, which leaves
+ * `accessed` out: a re-read of an undated page changes nothing a reader sees). */
 export function factPrints(
   entries: readonly AirlineFactsEntry[],
   timelines: Partial<Record<string, RolloutTimeline>>
@@ -279,8 +280,7 @@ export function factPrints(
   for (const entry of entries) {
     const group: Record<string, FactMark> = {};
     for (const fact of entry.facts) {
-      const { accessed: _accessed, ...shown } = fact;
-      group[hashOf(shown)] = {
+      group[factHash(fact)] = {
         dated: Boolean(fact.asOf),
         types: fact.superseded ? [] : [...(fact.aircraftPages ?? [])],
       };

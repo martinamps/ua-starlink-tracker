@@ -15,6 +15,7 @@ import {
   type AirlineFactsEntry,
   factStamp,
   factsForCode,
+  factsStamp,
   replacingFact,
   rolloutTally,
 } from "../src/airlines/rollout-facts";
@@ -184,17 +185,17 @@ describe("the list of airlines (hub, no airline given)", () => {
 
   test("dates each airline by its newest source, and an undated source as checked", async () => {
     const { text } = await ask();
+    let checked = 0;
     for (const entry of AIRLINE_FACTS) {
-      const dated = entry.facts
-        .map((f) => f.asOf)
-        .filter((d): d is string => Boolean(d))
-        .sort()
-        .at(-1);
+      // The newest fact dates the line, whichever kind it is: one read from an
+      // undated page after the last dated source reads "checked", on its day.
+      const stamp = factsStamp(entry);
       const line = lineFor(text, entry)[0];
-      if (dated)
-        expect(line, entry.slug).toContain(`newest dated source ${longSourceDate(dated)};`);
-      else expect(line, entry.slug).toContain("undated source, checked ");
+      const words = stamp.label === "updated" ? "newest dated source" : "undated source, checked";
+      expect(line, entry.slug).toContain(`${words} ${longSourceDate(stamp.date)};`);
+      if (stamp.label === "checked" && entry.facts.some((f) => f.asOf)) checked++;
     }
+    expect(checked, "no entry with a read newer than its dated sources").toBeGreaterThan(0);
   });
 
   test("writes every date one way, the opening sentence's", async () => {

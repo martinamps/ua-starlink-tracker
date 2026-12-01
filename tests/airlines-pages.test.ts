@@ -6,6 +6,7 @@
 
 import { beforeAll, describe, expect, test } from "bun:test";
 import { freeLineLimit, freeTermsFor } from "../src/airlines/free-terms";
+import { READ_FACT_ENTERED } from "../src/airlines/read-fact-entries";
 import {
   AIRLINES,
   type AirlineConfig,
@@ -18,9 +19,11 @@ import {
 import {
   AIRLINE_FACTS,
   contentOnlyFacts,
+  factHash,
   factStamp,
   factsBySlug,
   factsForCode,
+  factsStamp,
   formatFactDate,
 } from "../src/airlines/rollout-facts";
 import { factsHeadline, trackedHeadline } from "../src/components/airlines-page";
@@ -688,7 +691,7 @@ describe("sitemaps", () => {
     }
   });
 
-  test("facts pages carry a lastmod derived from their newest dated claim", async () => {
+  test("facts pages carry a lastmod derived from their newest fact", async () => {
     const xml = await (await get("/sitemap.xml", hub.canonicalHost)).text();
     // Shape, not values: each facts <url> block has exactly one lastmod and it
     // parses to a past instant (fact dates are by construction not in the future).
@@ -697,6 +700,39 @@ describe("sitemaps", () => {
     const stamps = [...blocks[0].matchAll(/<lastmod>([^<]+)<\/lastmod>/g)].map((m) => m[1]);
     expect(stamps.length).toBe(1);
     expect(Date.parse(stamps[0])).toBeLessThanOrEqual(Date.now());
+  });
+
+  // The entry's one date, on every surface that tells a reader, a search
+  // engine or an assistant when the page changed. An entry whose newest fact
+  // was read from an undated page is the case the old rule got wrong: it
+  // published an older source's date beside a newer fact.
+  test("sitemap, page and llms.txt give each facts entry the date of its newest fact", async () => {
+    const xml = await (await get("/sitemap.xml", hub.canonicalHost)).text();
+    const llms = await (await get("/llms.txt", hub.canonicalHost)).text();
+    let readLed = 0;
+    for (const entry of contentOnlyFacts()) {
+      const stamp = factsStamp(entry);
+      const newest = entry.facts
+        .map((f) => f.asOf ?? READ_FACT_ENTERED[entry.slug]?.[factHash(f)] ?? "")
+        .sort()
+        .at(-1) as string;
+      expect(stamp.date, entry.slug).toBe(newest);
+      const block = xml
+        .split("<url>")
+        .find((b) => b.includes(`<loc>https://${hub.canonicalHost}/airlines/${entry.slug}</loc>`));
+      const lastmod = block?.match(/<lastmod>([^<]+)<\/lastmod>/)?.[1];
+      expect(lastmod, entry.slug).toBe(new Date(Date.parse(newest)).toISOString());
+      const line = llms.split("\n").find((l) => l.endsWith(`/airlines/${entry.slug}`));
+      expect(line, entry.slug).toContain(`(${stamp.label} ${formatFactDate(newest)})`);
+      if (stamp.label !== "checked") continue;
+      readLed++;
+      const body = await (await get(`/airlines/${entry.slug}`, hub.canonicalHost)).text();
+      const header = body
+        .replace(/<!-- -->/g, "")
+        .match(/whitespace-nowrap">(updated|checked) ([^<]+)</);
+      expect(header?.slice(1), entry.slug).toEqual(["checked", formatFactDate(newest)]);
+    }
+    expect(readLed, "no entry led by a read fact was exercised").toBeGreaterThan(0);
   });
 
   // One URL must not tell crawlers two different stories about when it
@@ -725,10 +761,10 @@ describe("sitemaps", () => {
       const lastmod = lastmodFor(path);
       const body = await (await get(path, hub.canonicalHost)).text();
       const modified = body.match(/"dateModified":"([^"]+)"/)?.[1];
-      // Absence has to survive as absence. A page whose every claim rests on an
-      // undated source omits <lastmod>; the WebPage must omit dateModified too
-      // rather than fall through to the request clock, which is how the two
-      // unstamped roster pages came to assert they changed this second.
+      // Absence has to survive as absence. A page with no stamp omits
+      // <lastmod>; the WebPage must omit dateModified too rather than fall
+      // through to the request clock, which is how two unstamped roster pages
+      // once came to assert they changed this second.
       expect(modified, `${path} publishes a dateModified the sitemap does not`).toBe(lastmod);
       if (lastmod) checked++;
       else unstamped++;
