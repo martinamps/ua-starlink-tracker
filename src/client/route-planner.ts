@@ -474,6 +474,18 @@ function arrivedFresh(): boolean {
 
 /** The answer counts as in view once its top is this far up the screen. */
 const ANSWER_IN_VIEW = 0.8;
+/**
+ * After a search sent from the stacked form, only an answer already near the
+ * top stays put. The visitor has often scrolled down to reach the button (an
+ * open airport list holds it below the first screen), and the answer then
+ * starts in the lower third: "in view" by the measure above, with the form
+ * just used filling the rest of the screen.
+ */
+const ANSWER_AT_TOP = 0.25;
+/** The form's boxes sit side by side from Tailwind's sm up; under it they stack. */
+const SIDE_BY_SIDE = "(min-width: 40rem)";
+/** A screen worked by touch: its keyboard is drawn over the page while a box holds the focus. */
+const TOUCH_SCREEN = "(pointer: coarse)";
 
 /**
  * On a phone the filled form takes the first screen and the answer starts at
@@ -481,10 +493,15 @@ const ANSWER_IN_VIEW = 0.8;
  * brought to the top when it starts that low; where it already shows (a wide
  * screen, a short form) nothing moves.
  */
-function bringAnswerIntoView(board: HTMLElement | null, out: HTMLElement, smooth: boolean): void {
+function bringAnswerIntoView(
+  board: HTMLElement | null,
+  out: HTMLElement,
+  smooth: boolean,
+  inView = ANSWER_IN_VIEW
+): void {
   const target = board && board.childElementCount > 0 ? board : out;
   if (target.childElementCount === 0) return;
-  if (target.getBoundingClientRect().top < window.innerHeight * ANSWER_IN_VIEW) return;
+  if (target.getBoundingClientRect().top < window.innerHeight * inView) return;
   const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   target.scrollIntoView({ block: "start", behavior: smooth && !calm ? "smooth" : "auto" });
 }
@@ -525,6 +542,14 @@ export function wireRoutePlanner(): void {
     const origin = await codeOf(originInput);
     const dest = origin ? await codeOf(destInput) : null;
     if (!origin || !dest) return;
+    // The search is on its way, and the box has done its work. On a phone the
+    // keyboard stays up for as long as a box holds the focus, over the lower
+    // half of the answer. With a mouse the focus stays where it is: a
+    // keyboard user keeps their place in the form.
+    const held = document.activeElement;
+    if ((held === originInput || held === destInput) && window.matchMedia(TOUCH_SCREEN).matches) {
+      held.blur();
+    }
     inFlight?.abort();
     const ctrl = new AbortController();
     inFlight = ctrl;
@@ -544,7 +569,8 @@ export function wireRoutePlanner(): void {
         if (board) board.innerHTML = rows;
         if (plan === "refused") renderRefused(out);
         else renderResults(out, plan, rows !== "");
-        bringAnswerIntoView(board, out, true);
+        const stacked = !window.matchMedia(SIDE_BY_SIDE).matches;
+        bringAnswerIntoView(board, out, true, stacked ? ANSWER_AT_TOP : ANSWER_IN_VIEW);
       })
       .catch(() => {
         if (ctrl.signal.aborted) return;
