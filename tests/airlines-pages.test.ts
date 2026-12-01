@@ -6,6 +6,7 @@
 
 import { beforeAll, describe, expect, test } from "bun:test";
 import { freeLineLimit, freeTermsFor } from "../src/airlines/free-terms";
+import { READ_FACT_ENTERED } from "../src/airlines/read-fact-entries";
 import {
   AIRLINES,
   type AirlineConfig,
@@ -18,6 +19,7 @@ import {
 import {
   AIRLINE_FACTS,
   contentOnlyFacts,
+  factHash,
   factStamp,
   factsBySlug,
   factsForCode,
@@ -711,7 +713,7 @@ describe("sitemaps", () => {
     for (const entry of contentOnlyFacts()) {
       const stamp = factsStamp(entry);
       const newest = entry.facts
-        .map((f) => f.asOf ?? f.firstAccessed ?? f.accessed ?? "")
+        .map((f) => f.asOf ?? READ_FACT_ENTERED[entry.slug]?.[factHash(f)] ?? "")
         .sort()
         .at(-1) as string;
       expect(stamp.date, entry.slug).toBe(newest);

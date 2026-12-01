@@ -1101,17 +1101,6 @@ describe("a changed rollout fact", () => {
     expect(received).toEqual([]);
   });
 
-  test("a re-read that keeps the first read's date (firstAccessed) is not news either", async () => {
-    const checked = facts.flatMap((e) => e.facts).find((f) => f.accessed);
-    expect(checked).toBeDefined();
-    await factsNow.announceFactChanges();
-    const fact = checked as { accessed: string; firstAccessed?: string };
-    fact.firstAccessed = fact.accessed;
-    fact.accessed = "2099-01-01";
-    await factsNow.announceFactChanges();
-    expect(received).toEqual([]);
-  });
-
   test("a replaced fact announces the type pages it left and the one that replaced it", async () => {
     // Enough 737-900s that the type page serves.
     for (let i = 0; i < 6; i++) listUnited(`N4${i}0UA`);
