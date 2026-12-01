@@ -308,6 +308,12 @@ push the table past the budget, group the new URLs behind a prefix family
 rather than raising the number. Pure redirects (the www aliases, `/extension`
 → `/chrome`) are answered in `dispatch` before the table and take no tag.
 
+The addresses page fetchers guess for a plane (`/aircraft/{tail}`,
+`/tail/{tail}`, `/plane/{tail}`) are answered where an unmatched path would
+404, like the IndexNow key file, so they stay in `route:unmatched`: a tail the
+host can place is `status_code:301` (to its tail page) or `302` (to its row on
+`/fleet`), and every other guess is the `404` it was before.
+
 ### Discovery lag
 
 `starlink.discovery.lag_hours` (distribution; tags `first_source:own|sheet`,
