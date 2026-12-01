@@ -12,6 +12,8 @@
 import {
   AIRPORT_QUERY_MAX,
   type AirportMatch,
+  type OnRecord,
+  type Served,
   resolveAirport,
   searchAirports,
 } from "../utils/airport-search";
@@ -35,9 +37,15 @@ export interface AirportBoxParts {
   prefer: readonly string[];
   /** False when the box's text was already searched: no list opens over the results. */
   openNow: boolean;
+  /** Codes on record the names table lacks (entries/airport-picker.ts). */
+  onRecord?: OnRecord;
+  /** Airports this airline has flights on record for, as the page lists them. */
+  served?: Served;
 }
 
 const OPTIONS_SHOWN = 8;
+/** Longer than any browser takes from a mouseup to its click. */
+const RELEASE_MS = 100;
 
 const OPTION =
   "flex items-baseline justify-between gap-3 px-3 py-3 text-sm text-primary cursor-pointer border-l-2 border-transparent";
@@ -54,9 +62,19 @@ export function attachAirportBox({
   announce,
   prefer,
   openNow,
+  onRecord,
+  served,
 }: AirportBoxParts): AirportBox {
   let matches: AirportMatch[] = [];
   let active = -1;
+  // A code on record the table cannot name, once chosen from the list or
+  // already searched by the page, stays that airport when the form is sent:
+  // read again as typed text, "PHO" would be Phoenix.
+  const unnamed = (text: string) => {
+    const code = text.trim().toUpperCase();
+    return onRecord?.(code) ? code : null;
+  };
+  let chosen = openNow ? null : unnamed(input.value);
 
   const say = (text: string, error = false) => {
     hint.textContent = text;
@@ -77,7 +95,8 @@ export function attachAirportBox({
         row.className = i === active ? OPTION_ACTIVE : OPTION;
         const name = document.createElement("span");
         name.className = OPTION_NAME;
-        name.textContent = m.name;
+        // A code on record the table cannot name says what it is.
+        name.textContent = m.name || "Airport code";
         const code = document.createElement("span");
         code.className = i === active ? OPTION_CODE_ACTIVE : OPTION_CODE;
         code.textContent = m.code;
@@ -112,9 +131,10 @@ export function attachAirportBox({
 
   const choose = (m: AirportMatch) => {
     input.value = m.code;
+    chosen = m.name ? null : m.code;
     say(m.name);
     close();
-    announce(`${m.name}, ${m.code}, chosen.`);
+    announce(`${m.name ? `${m.name}, ` : ""}${m.code}, chosen.`);
   };
 
   const search = () => {
@@ -124,12 +144,13 @@ export function attachAirportBox({
       announce("");
       return close();
     }
-    const { matches: found, total } = searchAirports(text, OPTIONS_SHOWN, prefer);
+    const { matches: found, total } = searchAirports(text, OPTIONS_SHOWN, prefer, onRecord, served);
     show(found, total);
     if (total === 0 && text.length > 4) announce("No airport matches.");
   };
 
   input.addEventListener("input", () => {
+    chosen = null;
     say("");
     search();
   });
@@ -142,7 +163,13 @@ export function attachAirportBox({
     if (e.isComposing) return;
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
       if (matches.length === 0) {
-        const { matches: found, total } = searchAirports(input.value, OPTIONS_SHOWN, prefer);
+        const { matches: found, total } = searchAirports(
+          input.value,
+          OPTIONS_SHOWN,
+          prefer,
+          onRecord,
+          served
+        );
         if (total === 0) return;
         show(found, total);
       }
@@ -165,7 +192,47 @@ export function attachAirportBox({
     }
   });
 
-  input.addEventListener("blur", close);
+  // A press outside the box blurs it at mousedown, before the click is sent.
+  // Where the list takes its own room in the page (a phone), closing it there
+  // moved what was pressed from under the finger, and the click landed on
+  // nothing: a link below the form took a second tap. The list waits for the
+  // click, then closes. A press that ends with no click (a right press) is
+  // let go a moment after its mouseup, and one that ends with neither (a
+  // link dragged off, a touch the browser took over) when the browser says
+  // so: left held, it kept the list open through the next Tab.
+  let presses = 0;
+  let pressed = false;
+  let closeOnRelease = false;
+  const release = () => {
+    pressed = false;
+    if (closeOnRelease) close();
+    closeOnRelease = false;
+  };
+  document.addEventListener(
+    "mousedown",
+    () => {
+      presses++;
+      pressed = true;
+    },
+    true
+  );
+  for (const over of ["click", "dragend", "pointercancel"]) {
+    document.addEventListener(over, release, true);
+  }
+  document.addEventListener(
+    "mouseup",
+    () => {
+      const press = presses;
+      // A newer press is not let go by an older one's timer.
+      setTimeout(() => press === presses && release(), RELEASE_MS);
+    },
+    true
+  );
+  input.addEventListener("blur", () => {
+    if (pressed && !list.hidden && getComputedStyle(list).position !== "absolute") {
+      closeOnRelease = true;
+    } else close();
+  });
   // Keeps the focus in the box, so the tap that chooses is not also a blur
   // that closes the list first. Touch scrolling of the list is not a mousedown.
   list.addEventListener("mousedown", (e) => e.preventDefault());
@@ -178,7 +245,12 @@ export function attachAirportBox({
   return {
     resolve() {
       const typed = input.value.trim().slice(0, AIRPORT_QUERY_MAX);
-      const r = resolveAirport(typed, prefer);
+      if (chosen && chosen === unnamed(typed)) {
+        say("");
+        close();
+        return chosen;
+      }
+      const r = resolveAirport(typed, prefer, onRecord, served);
       if (r.kind === "code") {
         input.value = r.code;
         say(r.name ?? "");

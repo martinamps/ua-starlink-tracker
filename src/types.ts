@@ -1,6 +1,7 @@
 // Shared types for the application
 
 import type { SUBFLEET_KEY_LIST } from "./airlines/registry";
+import type { EquippedTier } from "./database/sql/equipped";
 import type { UncountedReason } from "./database/sql/listed-not-counted";
 
 // Derived from the registry's literal key list (which tests/vocabulary.test.ts
@@ -67,6 +68,8 @@ export interface RecentInstall {
   /** Unix seconds of the one Starlink read the tail is counted on, while that
    * count waits for the next read (database/first-read.ts); null otherwise. */
   first_read_at?: number | null;
+  /** The tier the one rule gives the counted tail (sql/equipped.ts equippedTier). */
+  tier?: EquippedTier;
 }
 
 /** A sheet listing our own check has not confirmed: shown apart, never counted. */
@@ -83,6 +86,9 @@ export interface ReportedInstall extends RecentInstall {
   first_read_taken_back_at?: number | null;
   /** Why it was: our later read named another provider, or the sheet dropped the row. */
   first_read_taken_back_reason?: "other_provider" | "sheet_delisted" | null;
+  /** DateFound is a bulk import's day, not a find, so the listing may be older
+   * (TailListing.foundApprox's rule). Set only where asked for: the page panel. */
+  found_approx?: boolean;
 }
 
 /** A newly equipped tail's first observed revenue departure (first_flights). */
@@ -197,12 +203,44 @@ export interface FleetCarrier {
   unattributed?: boolean;
 }
 
+/**
+ * One Starlink leg the stored schedule puts in the air at the pulse's asOf, or
+ * leaving within the hour after it (so a cached page can bring it in on time).
+ * Times are scheduled ones from the flight feed: no delay, diversion or
+ * cancellation shows here, and any position drawn from them is an estimate.
+ */
+export interface ScheduledAirborneLeg {
+  tail: string;
+  airline: string;
+  /** The marketed number ("UA5212"), as the rest of the site prints it. */
+  flightNumber: string;
+  /** /check-flight/{flightNumber} serves. */
+  linkable: boolean;
+  origin: string;
+  destination: string;
+  departure: number;
+  /** Cut back to the same tail's next departure where the stored legs overlap:
+   * one plane is never drawn twice. */
+  arrival: number;
+  aircraftType: string | null;
+}
+
 export interface FleetPulse {
+  /** Equipped tails the schedule has in the air at asOf, each counted once. */
   now: number;
+  /** In the air every half hour from asOf to `through`. */
   sparkline: number[];
+  /** The second of the line's last sample: asOf when there is no line. */
+  through: number;
   peak: number;
   trough: number;
   totalHours: number;
+  /** The second the pulse was computed for. */
+  asOf: number;
+  /** The last second `legs` covers: a departure after it isn't in them. */
+  until: number;
+  /** Departure order. */
+  legs: ScheduledAirborneLeg[];
 }
 
 export interface InstallPaceWeek {

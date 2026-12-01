@@ -25,7 +25,7 @@ import { type Browser, type Page, chromium } from "playwright";
 import { AIRLINES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { createApp } from "../src/server/app";
-import { addFlight, addPlane, makeFreshDb } from "./helpers";
+import { addFlight, addPlane, closeBrowser, makeFreshDb } from "./helpers";
 
 const extLib = require("../chrome-extension/lib.js");
 
@@ -231,7 +231,7 @@ describe.skipIf(!CHROMIUM)("content.js in a page", () => {
 
   afterAll(async () => {
     setAssignmentFetcher(null);
-    await browser?.close();
+    await closeBrowser(browser);
     db?.close();
   });
 

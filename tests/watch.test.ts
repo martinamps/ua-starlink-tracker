@@ -8,9 +8,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { renderFlightAnswer } from "../src/client/flight-answer";
-import { departureLocalDate } from "../src/database/assignment-log";
+import { type AssignmentLogRow, departureLocalDate } from "../src/database/assignment-log";
 import { archivePastDepartures, updateFlights } from "../src/database/database";
+import { createReaderFactory } from "../src/database/reader";
 import { createApp } from "../src/server/app";
+import { loggedTailLookup } from "../src/server/watch";
 import {
   type WatchIcsInput,
   buildFlownWatchIcs,
@@ -478,6 +480,9 @@ describe("assignment log and same-day alternatives (synthetic)", () => {
         arrival_time: 200,
         first_seen: 1,
         last_seen: 2,
+        withdrawn_at: null,
+        // A row from before the column took its flag at last_seen.
+        starlink_read_at: 2,
       },
     ]);
     // A second pass neither duplicates nor drops it.
@@ -833,5 +838,52 @@ describe("a past-dated feed answers from the stored record alone (synthetic)", (
     // Only DTSTAMP moves between polls of a final calendar.
     const stable = (ics: string) => icsLines(ics).filter((l) => !l.startsWith("DTSTAMP:"));
     expect(stable(flownB)).toEqual(stable(flownA));
+  });
+});
+
+describe("logged-tail fallback: one segment per leg (synthetic)", () => {
+  const now = Math.floor(Date.now() / 1000);
+  const row = (
+    departure_airport: string,
+    arrival_airport: string,
+    tail_number: string,
+    departure_time: number,
+    last_seen: number
+  ): AssignmentLogRow => ({
+    airline: "UA",
+    flight_number: "UA1234",
+    dep_date: "2026-12-01",
+    departure_airport,
+    arrival_airport,
+    tail_number,
+    starlink: 0,
+    departure_time,
+    arrival_time: departure_time + 7200,
+    first_seen: last_seen - 600,
+    last_seen,
+  });
+  const lookup = (rows: AssignmentLogRow[]) =>
+    loggedTailLookup(rows)(createReaderFactory(makeSyntheticDb())("UA"), "UA1234", "", 0, 0, now);
+
+  test("KSFO and SFO rows of one leg give one segment, the newest tail", async () => {
+    const dep = now + 86400;
+    const segs = await lookup([
+      row("KSFO", "KDEN", "N11111", dep, now - 3600),
+      row("SFO", "DEN", "N22222", dep, now - 60),
+    ]);
+    expect(segs?.map((s) => s.tail_number)).toEqual(["N22222"]);
+  });
+
+  test("a true two-leg flight keeps one segment per leg, in order; unmapped codes pass through", async () => {
+    const dep = now + 86400;
+    const segs = await lookup([
+      row("MMUN", "KIAH", "N33333", dep, now - 60),
+      row("IAH", "SFO", "N44444", dep + 4 * 3600, now - 60),
+      row("KIAH", "KSFO", "N55555", dep + 4 * 3600, now - 600),
+    ]);
+    expect(segs?.map((s) => [s.origin, s.tail_number])).toEqual([
+      ["MMUN", "N33333"],
+      ["IAH", "N44444"],
+    ]);
   });
 });

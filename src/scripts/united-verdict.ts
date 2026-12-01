@@ -27,7 +27,7 @@ import {
 } from "../database/database";
 import { failureKindOf, recordSourceFailure, recordSourceSuccess } from "../database/source-health";
 import { debug, info, warn } from "../utils/logger";
-import { pingIndexNow } from "./indexnow";
+import { pingFirstRead } from "./indexnow";
 import type { StarlinkCheckResult } from "./united-starlink-checker";
 
 export const UNITED_SOURCE = verifierSourceTag(AIRLINES.UA);
@@ -333,11 +333,11 @@ function settleConsensus(
  * and the tail's own page at once. A recrawl request cannot be recalled, but
  * it claims nothing: it names pages whose answer changed. So the same pages
  * are named when the count is made and again if it is taken back, and an
- * engine that came for the first sees the correction on the second.
+ * engine that came for the first sees the correction on the second
+ * (pingFirstRead keeps a take-back until it is told).
  */
 function announceFirstRead(event: FirstReadEvent): void {
-  if (event.outcome === "confirmed") return;
-  pingIndexNow("UA", ["/", "/fleet", "/newly-equipped", "/feed.xml", `/fleet/${event.tail}`]);
+  pingFirstRead("UA", event.tail, event.outcome);
 }
 
 /**

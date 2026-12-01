@@ -7,10 +7,14 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { READ_FACT_ENTERED } from "../src/airlines/read-fact-entries";
 import { AIRLINES, airlineSlug } from "../src/airlines/registry";
 import {
   AIRLINE_FACTS,
+  type AirlineFactsEntry,
+  type RolloutFact,
   contentOnlyFacts,
+  factHash,
   factStamp,
   factsAliasTarget,
   factsBySlug,
@@ -59,7 +63,7 @@ describe("rollout-facts structure", () => {
         expect(fact.fact.trim().length, `${entry.slug}: empty fact`).toBeGreaterThan(0);
       }
       // The visible stamp always resolves, even for entries built entirely on
-      // undated sources (those say "checked" and contribute no lastmod).
+      // undated sources (those say "checked").
       expect(Number.isFinite(Date.parse(factsStamp(entry).date)), entry.slug).toBe(true);
     }
   });
@@ -67,11 +71,18 @@ describe("rollout-facts structure", () => {
   // The lastmod bug this guards: dating a claim to the day you authored the
   // page makes every page advertise today's freshness for months-old sources,
   // then freezes that lie in place. An undated source gets `accessed` instead,
-  // which is rendered as "checked" and never reaches <lastmod>.
+  // which is rendered as "checked", never as the source's own date.
+  // A release can truly be dated the day it is added; such a fact is named
+  // here by its URL, and the entry is inert once that day has passed.
+  const RELEASED_THE_DAY_ADDED = new Set([
+    // Air New Zealand's release of November 30, 2026, added the same day.
+    "https://www.airnewzealandnewsroom.com/press-release-2026-air-new-zealand-takes-customer-experience-to-new-heights-with-starlink-wi-fi-new-cabins-and-more-choice",
+  ]);
   test("no asOf is the build date — asOf is the claim's date, not the access date", () => {
     const today = new Date().toISOString().slice(0, 10);
     for (const entry of AIRLINE_FACTS) {
       for (const fact of entry.facts) {
+        if (RELEASED_THE_DAY_ADDED.has(fact.source.url)) continue;
         expect(fact.asOf, `${entry.slug}: asOf is today's date — use accessed`).not.toBe(today);
       }
     }
@@ -88,17 +99,154 @@ describe("rollout-facts structure", () => {
     expect(copa?.summary).not.toMatch(/earnings call|executive/i);
   });
 
-  test("accessed-only entries contribute no lastmod and say 'checked'", () => {
+  const entered = (entry: AirlineFactsEntry, f: RolloutFact) =>
+    f.asOf ?? READ_FACT_ENTERED[entry.slug]?.[factHash(f)] ?? "";
+
+  /** Runs `body` with one more line in the record of entry days, as an editor
+   * adding or rewording a read fact would write it. */
+  const withLine = (slug: string, fact: RolloutFact, date: string, body: () => void) => {
+    const had = READ_FACT_ENTERED[slug];
+    READ_FACT_ENTERED[slug] = { ...had, [factHash(fact)]: date };
+    try {
+      body();
+    } finally {
+      if (had) READ_FACT_ENTERED[slug] = had;
+      else delete READ_FACT_ENTERED[slug];
+    }
+  };
+
+  test("an entry is dated by its newest fact, a fact read from an undated page included", () => {
+    const readLed: string[] = [];
     for (const entry of AIRLINE_FACTS) {
+      const dates = entry.facts.map((f) => entered(entry, f)).sort();
       const stamp = factsStamp(entry);
-      if (entry.facts.every((f) => !f.asOf)) {
-        expect(latestFactDate(entry), `${entry.slug} must not mint a lastmod`).toBe("");
-        expect(stamp.label, entry.slug).toBe("checked");
-      } else {
-        expect(stamp.label, entry.slug).toBe("updated");
-        expect(stamp.date, entry.slug).toBe(latestFactDate(entry));
+      expect(latestFactDate(entry), entry.slug).toBe(dates.at(-1) as string);
+      expect(stamp.date, entry.slug).toBe(latestFactDate(entry));
+      // The label says what the date is: "updated" only where a source's own
+      // date is the newest, "checked" where our read of an undated page is.
+      const sourceDated = entry.facts.some((f) => f.asOf === stamp.date);
+      expect(stamp.label, entry.slug).toBe(sourceDated ? "updated" : "checked");
+      if (!sourceDated) readLed.push(entry.slug);
+    }
+    // Entries of both kinds exist, or the loop above proved one branch only.
+    expect(readLed.length).toBeGreaterThan(0);
+    expect(readLed.length).toBeLessThan(AIRLINE_FACTS.length);
+    expect(readLed.some((slug) => factsBySlug(slug)?.facts.some((f) => f.asOf))).toBe(true);
+  });
+
+  // A read fact's entry day lives in read-fact-entries.ts, under the hash of
+  // its words. This is the catch for a new or reworded read fact: it has no
+  // line yet, so it dates nothing, and the editor is told the line to write.
+  test("every read fact has its entry day on record, and the record holds nothing else", () => {
+    const missing: string[] = [];
+    const live = new Set<string>();
+    let reads = 0;
+    for (const entry of AIRLINE_FACTS) {
+      for (const fact of entry.facts) {
+        if (fact.asOf) continue;
+        reads++;
+        const hash = factHash(fact);
+        live.add(`${entry.slug}:${hash}`);
+        const day = READ_FACT_ENTERED[entry.slug]?.[hash];
+        if (!day) {
+          missing.push(`"${entry.slug}": { "${hash}": "<the day these words entered>" }`);
+          continue;
+        }
+        expect(day, `${entry.slug} ${hash}`).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+        expect(Number.isFinite(Date.parse(day)), `${entry.slug} ${hash}`).toBe(true);
+        // Words cannot have entered after the last time we read them.
+        expect(day <= (fact.accessed as string), `${entry.slug} ${hash}: entered after read`).toBe(
+          true
+        );
       }
     }
+    expect(reads).toBeGreaterThan(0);
+    expect(missing, "read facts with no line in read-fact-entries.ts; add").toEqual([]);
+    const recorded = Object.entries(READ_FACT_ENTERED).flatMap(([slug, lines]) =>
+      Object.keys(lines).map((hash) => `${slug}:${hash}`)
+    );
+    // A line no fact has is a reworded or removed fact's: its date must not
+    // linger where a later edit could pick it up.
+    expect(recorded.filter((line) => !live.has(line))).toEqual([]);
+    expect(recorded.length).toBe(reads);
+  });
+
+  // The edit the 48-hour re-read makes: `accessed` moves on, no word changes.
+  // Run on every entry that holds a read fact, each fact alone and all at once.
+  test("a re-read that changes no word moves the fact's own stamp and no entry date", () => {
+    let entries = 0;
+    for (const base of AIRLINE_FACTS) {
+      const reads = base.facts.filter((f) => f.accessed);
+      if (reads.length === 0) continue;
+      entries++;
+      const before = { stamp: factsStamp(base), date: latestFactDate(base) };
+      for (const only of [...reads, undefined]) {
+        const reread = base.facts.map((f) =>
+          f.accessed && (!only || f === only) ? { ...f, accessed: "2099-01-01" } : f
+        ) as RolloutFact[];
+        expect(reread.some((f) => factStamp(f).date === "2099-01-01")).toBe(true);
+        const after = { ...base, facts: reread };
+        expect(factsStamp(after), base.slug).toEqual(before.stamp);
+        expect(latestFactDate(after), base.slug).toBe(before.date);
+      }
+    }
+    expect(entries).toBeGreaterThan(0);
+  });
+
+  test("a new read fact moves the entry's date once its entry day is recorded, not before", () => {
+    const dated = AIRLINE_FACTS.find((e) => e.facts.every((f) => f.asOf));
+    expect(dated).toBeDefined();
+    const base = dated as AirlineFactsEntry;
+    const before = factsStamp(base);
+    expect(before.label).toBe("updated");
+    const read = { ...base.facts[0], asOf: undefined, accessed: "2099-01-02" } as RolloutFact;
+    const grown = { ...base, facts: [...base.facts, read] };
+    // No line for it yet: whatever its `accessed` says, it dates nothing.
+    expect(factsStamp(grown)).toEqual(before);
+    expect(latestFactDate(grown)).toBe(before.date);
+    withLine(base.slug, read, "2099-01-01", () => {
+      expect(factsStamp(grown)).toEqual({ label: "checked", date: "2099-01-01" });
+      expect(latestFactDate(grown)).toBe("2099-01-01");
+    });
+    // An older read changes nothing, and on one day the source's date leads.
+    withLine(base.slug, read, "1999-01-01", () => {
+      expect(factsStamp({ ...base, facts: [read, ...base.facts] })).toEqual(before);
+    });
+    withLine(base.slug, read, before.date, () => {
+      expect(factsStamp({ ...base, facts: [read, ...base.facts] })).toEqual(before);
+      expect(factsStamp(grown)).toEqual(before);
+    });
+  });
+
+  test("a reworded read fact loses its old entry day and moves the date only by a new line", () => {
+    const entry = AIRLINE_FACTS.find(
+      (e) => factsStamp(e).label === "checked" && e.facts.some((f) => f.asOf)
+    );
+    expect(entry).toBeDefined();
+    const base = entry as AirlineFactsEntry;
+    const before = factsStamp(base);
+    const lead = base.facts.find((f) => !f.asOf && entered(base, f) === before.date) as RolloutFact;
+    const reworded = { ...lead, fact: `${lead.fact} Reworded.`, accessed: "2099-01-02" };
+    const facts = base.facts.map((f) =>
+      !f.asOf && entered(base, f) === before.date ? reworded : f
+    ) as RolloutFact[];
+    expect(factHash(reworded)).not.toBe(factHash(lead));
+    // Unrecorded, the new words date nothing: the entry falls back to what is
+    // still on record, never forward to the day of the read.
+    const fallen = factsStamp({ ...base, facts });
+    expect(fallen.date < before.date).toBe(true);
+    withLine(base.slug, reworded, "2099-01-01", () => {
+      expect(factsStamp({ ...base, facts })).toEqual({ label: "checked", date: "2099-01-01" });
+    });
+  });
+
+  test("an entry whose read facts are all unrecorded says 'checked' and publishes no date", () => {
+    const entry = AIRLINE_FACTS.find((e) => e.facts.every((f) => f.accessed));
+    expect(entry).toBeDefined();
+    const base = entry as AirlineFactsEntry;
+    const facts = base.facts.map((f) => ({ ...f, fact: `${f.fact} New.` })) as RolloutFact[];
+    expect(latestFactDate({ ...base, facts })).toBe("");
+    expect(factsStamp({ ...base, facts }).label).toBe("checked");
   });
 
   // summary and insteadOf are the widest-read strings in this file (sub-heading,
@@ -155,8 +303,8 @@ describe("rollout-facts structure", () => {
     }
   });
 
-  // Both used to alias to the BA page, whose "installs paused" answer is wrong
-  // for two airlines that are flying Starlink.
+  // Both used to alias to the BA page, whose answer is British Airways' alone and
+  // wrong for two airlines that are flying Starlink.
   test("IAG sister airlines own their pages instead of 301ing to British Airways", async () => {
     const app = createApp(openSnapshot());
     for (const slug of ["aer-lingus", "iberia"]) {

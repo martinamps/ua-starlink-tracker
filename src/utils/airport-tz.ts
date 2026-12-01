@@ -12,6 +12,8 @@
  */
 
 import { unixNow } from "../database/sql/windows";
+import { toIata } from "./airport-code";
+import { registerAirport } from "./airport-register";
 import { debug } from "./logger";
 
 export const AIRPORT_TZ: Record<string, string> = {
@@ -175,6 +177,10 @@ export const AIRPORT_TZ: Record<string, string> = {
   OMA: "America/Chicago",
   ORD: "America/Chicago",
   PAH: "America/Chicago",
+  ACT: "America/Chicago",
+  CLL: "America/Chicago",
+  MDH: "America/Chicago",
+  OWB: "America/Chicago",
   PIA: "America/Chicago",
   PNS: "America/Chicago",
   SAT: "America/Chicago",
@@ -259,6 +265,7 @@ export const AIRPORT_TZ: Record<string, string> = {
   LGA: "America/New_York",
   MCO: "America/New_York",
   MDT: "America/New_York",
+  LNS: "America/New_York",
   MIA: "America/New_York",
   MYR: "America/New_York",
   ORF: "America/New_York",
@@ -371,6 +378,8 @@ export const AIRPORT_TZ: Record<string, string> = {
   BQN: "America/Puerto_Rico",
   BDA: "Atlantic/Bermuda",
   BGI: "America/Barbados",
+  ANU: "America/Antigua",
+  SKB: "America/St_Kitts",
   BON: "America/Kralendijk",
   PLS: "America/Grand_Turk",
   POS: "America/Port_of_Spain",
@@ -379,6 +388,7 @@ export const AIRPORT_TZ: Record<string, string> = {
   XPL: "America/Tegucigalpa",
   // South America
   BOG: "America/Bogota",
+  GEO: "America/Guyana",
   EZE: "America/Argentina/Buenos_Aires",
   GIG: "America/Sao_Paulo",
   GRU: "America/Sao_Paulo",
@@ -407,6 +417,7 @@ export const AIRPORT_TZ: Record<string, string> = {
   LIS: "Europe/Lisbon",
   MAD: "Europe/Madrid",
   MAN: "Europe/London",
+  NCL: "Europe/London",
   MUC: "Europe/Berlin",
   MXP: "Europe/Rome",
   OSL: "Europe/Oslo",
@@ -422,6 +433,7 @@ export const AIRPORT_TZ: Record<string, string> = {
   OPO: "Europe/Lisbon",
   SMA: "Atlantic/Azores",
   SNN: "Europe/Dublin",
+  ORK: "Europe/Dublin",
   SVO: "Europe/Moscow",
   TLS: "Europe/Paris",
   WAW: "Europe/Warsaw",
@@ -431,6 +443,8 @@ export const AIRPORT_TZ: Record<string, string> = {
   // Middle East / Africa (Qatar network)
   DOH: "Asia/Qatar",
   TLV: "Asia/Jerusalem",
+  GYD: "Asia/Baku",
+  TAS: "Asia/Tashkent",
   AMM: "Asia/Amman",
   AUH: "Asia/Dubai",
   BAH: "Asia/Bahrain",
@@ -459,6 +473,7 @@ export const AIRPORT_TZ: Record<string, string> = {
   ALG: "Africa/Algiers",
   DAR: "Africa/Dar_es_Salaam",
   MPM: "Africa/Maputo",
+  LUN: "Africa/Lusaka",
   PZU: "Africa/Khartoum",
   RAK: "Africa/Casablanca",
   SEZ: "Indian/Mahe",
@@ -470,6 +485,7 @@ export const AIRPORT_TZ: Record<string, string> = {
   CCU: "Asia/Kolkata",
   COK: "Asia/Kolkata",
   DEL: "Asia/Kolkata",
+  GOX: "Asia/Kolkata",
   HYD: "Asia/Kolkata",
   MAA: "Asia/Kolkata",
   CMB: "Asia/Colombo",
@@ -478,6 +494,7 @@ export const AIRPORT_TZ: Record<string, string> = {
   KHI: "Asia/Karachi",
   KTM: "Asia/Kathmandu",
   LHE: "Asia/Karachi",
+  MUX: "Asia/Karachi",
   BKK: "Asia/Bangkok",
   CGK: "Asia/Jakarta",
   DPS: "Asia/Makassar",
@@ -491,7 +508,9 @@ export const AIRPORT_TZ: Record<string, string> = {
   CAN: "Asia/Shanghai",
   PEK: "Asia/Shanghai",
   PVG: "Asia/Shanghai",
+  XMN: "Asia/Shanghai",
   PKX: "Asia/Shanghai",
+  TFU: "Asia/Shanghai",
   HND: "Asia/Tokyo",
   KIX: "Asia/Tokyo",
   NRT: "Asia/Tokyo",
@@ -502,6 +521,7 @@ export const AIRPORT_TZ: Record<string, string> = {
   CKG: "Asia/Shanghai",
   HGH: "Asia/Shanghai",
   CEB: "Asia/Manila",
+  DVO: "Asia/Manila",
   KHH: "Asia/Taipei",
   NGO: "Asia/Tokyo",
   // Air France / HOP network (France, overseas departments, Africa, Europe)
@@ -643,8 +663,36 @@ function formatterFor(timeZone: string): Intl.DateTimeFormat {
   return fmt;
 }
 
+/**
+ * The airport's zone: the hand table's, else the register's
+ * (airport-register.ts) for a code the table lacks. Undefined when neither
+ * holds the code: never a guessed zone.
+ */
 export function airportTimezone(iata: string): string | undefined {
-  return AIRPORT_TZ[iata.toUpperCase()];
+  const code = iata.toUpperCase();
+  return Object.hasOwn(AIRPORT_TZ, code) ? AIRPORT_TZ[code] : registerAirport(code)?.zone;
+}
+
+/**
+ * A person placed this airport: the hand tables hold it. The zone, name and
+ * coordinate tables carry one set of codes (tests/unplaced-airports.test.ts),
+ * so the zone table answers for all three.
+ *
+ * This, not airportTimezone, is what lets a page about the airport into
+ * search. The register names an airport by its municipality, unchecked, and
+ * where it could be held against the hand names about one foreign airport in
+ * six came out as another place ("Zaventem" for Brussels, "Sepang" for Kuala
+ * Lumpur). A visitor still reads the register's name and local times on the
+ * page; search is offered the page only once someone has checked the code
+ * into the hand tables. A code neither holds was already kept out.
+ */
+export function isHandPlacedAirport(iata: string): boolean {
+  return Object.hasOwn(AIRPORT_TZ, iata.toUpperCase());
+}
+
+/** Both ends hand-placed: the route page's and the sitemap's rule for search. */
+export function isHandPlacedAirportPair(origin: string, destination: string): boolean {
+  return isHandPlacedAirport(origin) && isHandPlacedAirport(destination);
 }
 
 export { toIata as icaoToIata } from "./airport-code";
@@ -744,6 +792,89 @@ export function matchesLocalDate(
   }
   return departureTimeSec >= fallbackStart && departureTimeSec < fallbackEnd;
 }
+
+/**
+ * Longest ground stop between two legs of one through flight. The island
+ * hoppers stop 50 to 60 minutes; the same number flying out of that airport
+ * again after a night on the ground is the next day's flight.
+ */
+export const THROUGH_STOP_MAX_SEC = 3 * 3600;
+/** How far past the date's own window a through flight's last leg can depart. */
+export const THROUGH_SPAN_SEC = 18 * 3600;
+
+export interface DatedLeg {
+  departure_airport: string;
+  arrival_airport?: string | null;
+  departure_time: number;
+  arrival_time?: number | null;
+}
+
+/**
+ * The legs that fly on a flight's date: each leg departing on that local date
+ * at its own airport, and each later leg that continues one of them as the
+ * same through flight. An airline dates a through flight by its first
+ * departure, so UA176 of 29 Nov (GUM 20:20 → PNI → TKK → GUM) still flies
+ * PNI → TKK at 00:45 on 30 Nov, Pohnpei time. A continuation leg stays on its
+ * own local date too: that is the date on a ticket boarded there.
+ */
+export function throughLegsOnFlightDate<T extends DatedLeg>(
+  date: string,
+  legs: readonly T[],
+  fallbackStart: number,
+  fallbackEnd: number
+): Set<T> {
+  const on = new Set<T>();
+  const later: T[] = [];
+  for (const l of legs) {
+    if (matchesLocalDate(date, l.departure_airport, l.departure_time, fallbackStart, fallbackEnd)) {
+      on.add(l);
+    } else if (l.departure_time >= fallbackStart) {
+      later.push(l);
+    }
+  }
+  if (on.size === 0) return on;
+  const dated = [...on];
+  for (const l of later.sort((a, b) => a.departure_time - b.departure_time)) {
+    const continues = dated.some(
+      (p) =>
+        p.arrival_time != null &&
+        p.arrival_airport === l.departure_airport &&
+        l.departure_time >= p.arrival_time &&
+        l.departure_time - p.arrival_time <= THROUGH_STOP_MAX_SEC
+    );
+    if (continues) {
+      on.add(l);
+      dated.push(l);
+    }
+  }
+  return on;
+}
+
+/**
+ * throughLegsOnFlightDate, one night per pair. A daily through flight puts two
+ * nights on one date: the earlier night's later legs on their own local date,
+ * and this night's past midnight. Where a leg of the same pair departs on the
+ * date at its own airport, that leg is the date's and the continuation is left
+ * out. `blockers` can claim a pair this way but carry no flight on (a carrier's
+ * unequipped rows, where the answer doesn't read them).
+ */
+export function legsOnFlightDate<T extends DatedLeg>(
+  date: string,
+  legs: readonly T[],
+  fallbackStart: number,
+  fallbackEnd: number,
+  blockers: readonly DatedLeg[] = []
+): Set<T> {
+  const on = throughLegsOnFlightDate(date, legs, fallbackStart, fallbackEnd);
+  const ownDay = (l: DatedLeg) =>
+    matchesLocalDate(date, l.departure_airport, l.departure_time, fallbackStart, fallbackEnd);
+  const claimed = new Set([...legs, ...blockers].filter(ownDay).map(legPair));
+  for (const l of on) if (!ownDay(l) && claimed.has(legPair(l))) on.delete(l);
+  return on;
+}
+
+const legPair = (l: DatedLeg) =>
+  `${toIata(l.departure_airport)}>${l.arrival_airport ? toIata(l.arrival_airport) : ""}`;
 
 const wallCache = new Map<string, Intl.DateTimeFormat>();
 

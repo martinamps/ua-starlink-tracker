@@ -13,6 +13,7 @@ import {
   canonicalPermalinkFor,
   ensureAirlinePrefix,
   inferSubfleet,
+  marketingFlightNumber,
   permalinkFlightNumber,
   slotFlightKey,
   slotFlightPrefixes,
@@ -33,6 +34,7 @@ import {
   programTypeOf,
   programmeExclusionLabel,
   programmeExclusionReason,
+  verifierReadsWifi,
   verifierSourceTag,
 } from "../airlines/registry";
 import { instrumentDatabase } from "../observability/db-timing";
@@ -84,13 +86,20 @@ import type {
 } from "../types";
 import type { AircraftTypePageData } from "../types";
 import { airportCountry } from "../utils/airport-geo";
+import { isHandPlacedAirportPair } from "../utils/airport-tz";
 import { DB_PATH } from "../utils/constants";
 import { excludeMassWriteDays } from "../utils/install-rate";
 import type { JobStampStore } from "../utils/job-runner";
 import { debug, info, error as logError, warn } from "../utils/logger";
 import { isAirportCode } from "../utils/outside-text";
+import { requestMemo } from "../utils/ttl-cache";
 import { ensureAdsbFlightDrawsTable } from "./adsb-flight-draws";
-import { ASSIGNMENT_LOG_DDL, logFlightAssignments, pruneAssignmentLog } from "./assignment-log";
+import {
+  ASSIGNMENT_LOG_DDL,
+  departureLocalDate,
+  logFlightAssignments,
+  pruneAssignmentLog,
+} from "./assignment-log";
 import {
   BASELINE_RECHECK_DAYS,
   type CadenceGroup,
@@ -105,19 +114,29 @@ import {
 } from "./discovery-cadence";
 import { type FirstReadRule, type FirstReadTakeBackReason, firstReadDecision } from "./first-read";
 import { fleetRejectReason, recordFleetRejection } from "./fleet-admission";
+import { FLIGHT_ANSWERS_DDL, flightAnswerChanges } from "./flight-answers";
+import { FLIGHT_NOTICE_DDL, noteAssignmentWrites } from "./flight-notice";
+import {
+  type OperatorOverride,
+  alaskaOperatorFromRegistrant,
+  applyExpressOperatorsFromFlights,
+  faaRegistrant,
+} from "./operator-evidence";
 import { countRoster, fleetRoster, programmeRoster, tenantProgrammeRoster } from "./roster";
 import { type TailModNote, getSheetModNotes, replaceSheetModNotes } from "./sheet-mod-notes";
 import { readSourceState } from "./source-health";
 import {
   equippedSql,
+  equippedTier,
   fleetStatusFromWifi,
   isStarlinkProvider,
   modHoldSql,
+  observedStarlinkSql,
   rowEvidence,
   settledNegativeJoin,
-  verifiedEquippedSql,
 } from "./sql/equipped";
 
+import { isRetiredAirportCode, routePlannerPath } from "../utils/airport-renames";
 import {
   type AirlineFilter,
   ROUTE_AIRPORT_RE,
@@ -159,10 +178,26 @@ export { DEPARTURE_WINDOW_HOURS, ROUTE_AIRPORT_RE };
 type MetaRow = { value: string };
 
 /**
+ * How many distinct SQL strings `db.query()` keeps prepared, per handle.
+ * bun:sqlite's default is 20 and the cache never evicts: the first 20 strings a
+ * process sees stay prepared and every later one is prepared again on each
+ * call. The server issues a few hundred distinct strings (189 on a recorded
+ * call set across every endpoint family, 632 from src/ over the whole test
+ * suite), all built from fixed fragments and IN-lists of bounded length, never
+ * from interpolated values. 1000 holds all of them with room, and caps the
+ * worst case near 30-40 MB of prepared statements.
+ */
+export const QUERY_CACHE_SIZE = 1000;
+
+/**
  * Open a connection, no schema work. A process opens one handle and shares
  * it: every open re-prepares statements.
  */
 export function openDatabase(path = DB_PATH): Database {
+  // A static on the class, read at each query(): set before the first one.
+  if (Database.MAX_QUERY_CACHE_SIZE < QUERY_CACHE_SIZE) {
+    Database.MAX_QUERY_CACHE_SIZE = QUERY_CACHE_SIZE;
+  }
   const db = new Database(path);
   // busy_timeout first: switching to WAL needs a lock, and a boot that overlaps
   // the previous process (deploys) must wait for it rather than crash.
@@ -844,11 +879,20 @@ export function setupTables(db: Database) {
   migrateMultiAirline(db);
   ensureIndexes(db);
   dropRedundantIndexes(db);
-  runOnce(db, "backfill_alaska_skywest_operator", () => backfillAlaskaSkyWestOperator(db));
+  runOnce(db, "backfill_alaska_regional_operators", () => backfillAlaskaRegionalOperators(db));
   db.exec(ASSIGNMENT_LOG_DDL);
+  db.exec(FLIGHT_ANSWERS_DDL);
+  // Browser notices for a watched flight and date (flight-notice.ts).
+  db.exec(FLIGHT_NOTICE_DDL);
   // When a lookup last returned the row's departure without its tail
   // (withdrawUnreturnedSightings); cleared when the tail is seen there again.
   addColumn(db, "flight_assignment_log", "withdrawn_at", "INTEGER");
+  // Kept when the row moves to the flown record (pruneAssignmentLog).
+  addColumn(db, "flown_assignments", "withdrawn_at", "INTEGER");
+  // When the row's Starlink flag was read (logFlightAssignments): a flag read
+  // after departure says nothing of the plane on the flight's day.
+  addColumn(db, "flight_assignment_log", "starlink_read_at", "INTEGER");
+  addColumn(db, "flown_assignments", "starlink_read_at", "INTEGER");
   // When a lookup last returned the row's departure with no unread aircraft
   // on it (noteUnreadAircraft).
   addColumn(db, "unread_aircraft_log", "cleared_at", "INTEGER");
@@ -903,24 +947,57 @@ function migrateFirstFlightsKey(db: Database): void {
 }
 
 /**
- * Alaska's SkyWest-operated E175s (N…SY) were seeded from the Horizon roster
- * page and kept OperatedBy 'Horizon Air'. The SY suffix is SkyWest's
- * registration block, so the label follows the tail. Runs once (migrate);
- * addDiscoveredStarlinkPlane applies the same rule to new listings.
+ * Alaska's regional E175s are flown by Horizon (registrations N…QX) and
+ * SkyWest (N…SY); each carrier registers in its own suffix block, so the tail
+ * names its operator. FR24's as-asa page doesn't, and the type-rule settles
+ * passed the airline's own name, so new Horizon deliveries were listed as
+ * "Alaska Airlines" (N670QX–N672QX) and the hourly fleet sync copied that
+ * label into united_fleet. Null for any other tail: no operator is claimed
+ * where the registration can't show it.
  */
-const ALASKA_SKYWEST_OPERATOR = "SkyWest Airlines";
+const ALASKA_OPERATOR_BY_SUFFIX: ReadonlyArray<{ glob: string; re: RegExp; name: string }> = [
+  { glob: "N*SY", re: /^N.*SY$/, name: "SkyWest Airlines" },
+  { glob: "N*QX", re: /^N.*QX$/, name: "Horizon Air" },
+];
 
-export function backfillAlaskaSkyWestOperator(db: Database): number {
-  if (!tableExists(db, "starlink_planes")) return 0;
-  const res = db
-    .query(
-      `UPDATE starlink_planes SET OperatedBy = ?1
-       WHERE airline = 'AS' AND TailNumber GLOB 'N*SY'
-         AND (OperatedBy IS NULL OR OperatedBy <> ?1)`
-    )
-    .run(ALASKA_SKYWEST_OPERATOR);
-  if (res.changes > 0) info(`Backfilled OperatedBy on ${res.changes} Alaska SkyWest tails`);
-  return res.changes;
+export function alaskaOperatorFromTail(tail: string): string | null {
+  return ALASKA_OPERATOR_BY_SUFFIX.find((o) => o.re.test(tail))?.name ?? null;
+}
+
+/** The register's registrant first: a Horizon or SkyWest jet outside its
+ * carrier's suffix block (N652MK is Horizon's) would otherwise read null and
+ * fall back to the airline's own name. Then the suffix block, then null. */
+export function alaskaOperator(db: Database, tail: string): string | null {
+  return alaskaOperatorFromRegistrant(faaRegistrant(db, tail)) ?? alaskaOperatorFromTail(tail);
+}
+
+/** Relabels listed and rostered Alaska tails whose registration block names
+ * another operator. Runs once per rule set (migrate); addDiscoveredStarlinkPlane
+ * applies the same rule to new listings. */
+export function backfillAlaskaRegionalOperators(db: Database): number {
+  let changes = 0;
+  for (const { glob, name } of ALASKA_OPERATOR_BY_SUFFIX) {
+    if (tableExists(db, "starlink_planes")) {
+      changes += db
+        .query(
+          `UPDATE starlink_planes SET OperatedBy = ?1
+           WHERE airline = 'AS' AND TailNumber GLOB ?2
+             AND (OperatedBy IS NULL OR OperatedBy <> ?1)`
+        )
+        .run(name, glob).changes;
+    }
+    if (tableExists(db, "united_fleet")) {
+      changes += db
+        .query(
+          `UPDATE united_fleet SET operated_by = ?1
+           WHERE airline = 'AS' AND tail_number GLOB ?2
+             AND (operated_by IS NULL OR operated_by <> ?1)`
+        )
+        .run(name, glob).changes;
+    }
+  }
+  if (changes > 0) info(`Backfilled operator on ${changes} Alaska regional tail rows`);
+  return changes;
 }
 
 function hasColumn(db: Database, table: string, column: string): boolean {
@@ -1109,6 +1186,7 @@ export function updateDatabase(
 
   const listedBefore = new Set<string>();
   const newlyListed: Array<{ tail: string; fleet: string }> = [];
+  let operatorOverrides: OperatorOverride[] = [];
   db.transaction(() => {
     // Get existing data before clearing the table
     const existingDates = new Map<string, string>();
@@ -1312,7 +1390,17 @@ export function updateDatabase(
     db.query(
       "DELETE FROM starlink_planes WHERE sheet_gid = 'discovery' AND verified_wifi IS NOT NULL AND verified_wifi != 'Starlink' AND airline = ?"
     ).run(airline);
+
+    if (airline === "UA") operatorOverrides = applyExpressOperatorsFromFlights(db);
   })();
+
+  for (const o of operatorOverrides) {
+    info(`Operator from flights: ${o.tail} sheet says "${o.from}", its legs say "${o.to}"`);
+    metrics.increment(COUNTERS.OPERATOR_FROM_FLIGHTS, {
+      airline: normalizeAirlineTag(airline),
+      fleet: normalizeFleet("express"),
+    });
+  }
 
   // Overwrite the raw sheet tallies with roster-derived totals. united_fleet
   // (FR24-sourced) agrees with United's own pipeline sheet to within ~1%; the
@@ -1552,8 +1640,12 @@ export function getRecentInstalls(
   limit = 25,
   perAirlineCap?: number
 ): RecentInstall[] {
+  // The tier is the one rule's (equippedTier, by its SQL twin), so the log's
+  // "listed, not yet verified" mark is /fleet's and can't be a second rule.
   const cols = `airline, TailNumber, aircraft as Aircraft, OperatedBy, DateFound,
-    ${firstReadStampSql("starlink_planes")} AS first_read_at`;
+    ${firstReadStampSql("starlink_planes")} AS first_read_at,
+    CASE WHEN ${observedStarlinkSql("starlink_planes.TailNumber", "starlink_planes.airline")}
+      THEN 'verified' ELSE 'listed' END AS tier`;
   const filter = `${equippedSql("starlink_planes")} AND ${INSTALL_FILTER}`;
   if (perAirlineCap && perAirlineCap > 0) {
     const q = withAirline(
@@ -1563,7 +1655,7 @@ export function getRecentInstalls(
     );
     return db
       .query(
-        `SELECT airline, TailNumber, Aircraft, OperatedBy, DateFound, first_read_at FROM (${q.sql})
+        `SELECT airline, TailNumber, Aircraft, OperatedBy, DateFound, first_read_at, tier FROM (${q.sql})
          WHERE rn <= ? ORDER BY DateFound DESC LIMIT ?`
       )
       .all(...q.params, perAirlineCap, limit) as RecentInstall[];
@@ -1813,11 +1905,24 @@ export interface HubAirlineStat {
   installs30d: number;
 }
 
+/**
+ * Memoized per request on the airline codes, plus `now` only when a caller
+ * pins one. A defaulted clock stays out of the key: the first read fixes the
+ * visit's time, so a render that crosses a second boundary doesn't read again.
+ * The memo dies with the request, so the next visit still reads fresh.
+ */
 export function getHubStats(
   db: Database,
   codes: readonly string[],
-  now = unixNow()
+  now?: number
 ): HubAirlineStat[] {
+  const key = `hubStats:${codes.join(",")}${now === undefined ? "" : `:${now}`}`;
+  return requestMemo(db, key, () => readHubStats(db, codes, now ?? unixNow())).map((s) => ({
+    ...s,
+  }));
+}
+
+function readHubStats(db: Database, codes: readonly string[], now: number): HubAirlineStat[] {
   const ph = placeholders(codes);
   const fleet = [...countRoster(programmeRoster(db, codes), (t) => t.airline)]
     .map(([airline, c]) => ({ airline, total: c.total }))
@@ -1871,6 +1976,22 @@ export function countStarlinkPlanes(db: Database, airline?: AirlineFilter): numb
   return (db.query(q.sql).get(...q.params) as { n: number }).n;
 }
 
+/**
+ * The counted tails the one tier rule calls "listed": no settled reading of
+ * ours names Starlink on them (observedStarlinkSql, equippedTier's SQL twin).
+ * For a list that shows getStarlinkPlanes' rows and has to mark them as /fleet
+ * does; those rows are /api/data's own, so the tier can't ride on them.
+ */
+export function getListedTierTails(db: Database, airline?: AirlineFilter): string[] {
+  const q = withAirline(
+    `SELECT DISTINCT sp.TailNumber AS tail FROM starlink_planes sp
+     WHERE ${equippedSql("sp")} AND NOT ${observedStarlinkSql("sp.TailNumber", "sp.airline")}`,
+    airline,
+    "sp"
+  );
+  return (db.query(q.sql).all(...q.params) as Array<{ tail: string }>).map((r) => r.tail);
+}
+
 export function getStarlinkPlanes(db: Database, airline?: AirlineFilter): Aircraft[] {
   const q = withAirline(
     `SELECT aircraft as Aircraft,
@@ -1917,10 +2038,24 @@ export function getFleetStats(db: Database, airline: string): FleetStats {
   const mainlineTotal = getMetaValue(db, "mainlineTotal", 0, airline);
 
   // `starlink` is the per-fleet slice of getStarlinkPlanes() so the hero rings
-  // satisfy express + mainline = headline. The united_fleet JOIN only annotates
-  // how many of those rows still lack a 'confirmed' consensus (unverified).
+  // satisfy express + mainline = headline. `unverified` is how many of those
+  // rows are in the "listed" tier. Where our own check reads Wi-Fi that is the
+  // one tier rule (equippedTier), so the figure is /fleet's "listed, not yet
+  // verified". It once read the roster's status here too, and gave 6 where
+  // /fleet gave 7 (Nov 2026). An airline settled by aircraft type has no such
+  // tier (verifierReadsWifi), and keeps the roster's status.
+  const cfg = AIRLINES[airline];
+  const tiered = !!cfg && verifierReadsWifi(cfg);
+  const observed = observedStarlinkSql("sp.TailNumber", "sp.airline");
   const q = withAirline(
-    `SELECT
+    tiered
+      ? `SELECT
+       sp.fleet,
+       SUM(CASE WHEN ${observed} THEN 1 ELSE 0 END) as confirmed,
+       SUM(CASE WHEN ${observed} THEN 0 ELSE 1 END) as unverified
+     FROM starlink_planes sp
+     WHERE ${equippedSql("sp")}`
+      : `SELECT
        sp.fleet,
        SUM(CASE WHEN uf.starlink_status = 'confirmed' THEN 1 ELSE 0 END) as confirmed,
        SUM(CASE WHEN uf.starlink_status IS NOT 'confirmed' THEN 1 ELSE 0 END) as unverified
@@ -2048,6 +2183,24 @@ export function updateFlights(db: Database, tailNumber: string, given: FlightWri
   const cfg = AIRLINES[airline];
   db.transaction(() => {
     archivePastDepartures(db, now, tailNumber);
+    // A flight taken off this plane changes its dated page as much as one
+    // put on, and only the second reaches the aircraft log's writer.
+    const dropped = db
+      .query(
+        "SELECT flight_number, departure_airport, departure_time FROM upcoming_flights WHERE tail_number = ?"
+      )
+      .all(tailNumber) as Array<{
+      flight_number: string;
+      departure_airport: string;
+      departure_time: number;
+    }>;
+    noteAssignmentWrites(
+      db,
+      dropped.map((f) => ({
+        flight_number: f.flight_number,
+        dep_date: departureLocalDate(f.departure_airport, f.departure_time),
+      }))
+    );
     db.query("DELETE FROM upcoming_flights WHERE tail_number = ?").run(tailNumber);
 
     if (valid.length > 0) {
@@ -2138,6 +2291,19 @@ export function getUpcomingFlights(
   return db.query(`${q.sql} ORDER BY departure_time ASC`).all(...q.params) as Flight[];
 }
 
+/**
+ * When the flight updater last wrote this airline's schedule, as epoch
+ * seconds; null while it holds no flights. The freshness gauge's
+ * flight_updater anchor reads the same column (scripts/data-freshness.ts).
+ * It is the newest plane's write: every other plane's flights are older.
+ */
+export function getNewestScheduleWrite(db: Database, airline: string): number | null {
+  const row = db
+    .query("SELECT MAX(last_updated) AS ts FROM upcoming_flights WHERE airline = ?")
+    .get(airline) as { ts: number | null } | null;
+  return row?.ts && row.ts > 0 ? row.ts : null;
+}
+
 export type FlightAssignmentRow = Flight & {
   aircraft_type: string;
   OperatedBy: string;
@@ -2180,8 +2346,7 @@ export function getFlightAssignments(
      ${settledNegativeJoin("_neg", "sp.TailNumber", "sp.airline")}
      WHERE uf.flight_number IN (${ph})
        AND uf.departure_time >= ? AND uf.departure_time < ?
-       AND NOT (sp.verified_wifi IS NULL AND _neg.tail_number IS NULL
-         AND ${modHoldSql("sp.TailNumber", "sp.airline")})`,
+       AND ${notModHeldSql("sp", "_neg")}`,
     airline,
     "uf",
     [...flightNumberVariants, startOfDay, endOfDay]
@@ -2369,33 +2534,51 @@ export function getServedRoutePairs(db: Database, airline?: AirlineFilter): Set<
   return pairs;
 }
 
-export interface ConfirmedEdge {
+/** A schedule row whose listed tail is not under a mod hold while still
+ * unverified; getFlightAssignments drops the rest, so they never answer. */
+function notModHeldSql(sp: string, neg: string): string {
+  return `NOT (${sp}.verified_wifi IS NULL AND ${neg}.tail_number IS NULL
+         AND ${modHoldSql(`${sp}.TailNumber`, `${sp}.airline`)})`;
+}
+
+export interface StarlinkEdgeRow {
   flight_number: string;
   departure_airport: string;
   arrival_airport: string;
   departure_time: number;
+  last_updated: number;
   fleet: string;
+  /** The evidence columns rowEvidence reads, as getFlightAssignments returns them. */
+  verified_wifi: string | null;
+  settled_negative: number;
 }
 
-/** Bounds are the WIDENED window (flightDateWindow queryStart/queryEnd) —
+/** Every schedule row on a listed tail, the rows getFlightAssignments reads,
+ * so a caller can keep each departure's newest row (newestPerDeparture) before
+ * asking rowEvidence whether it is verified: an older row on a verified tail
+ * is a swap.
+ * Bounds are the WIDENED window (flightDateWindow queryStart/queryEnd) —
  * callers must filter rows by the departure airport's local date. */
-export function getConfirmedStarlinkEdges(
+export function getStarlinkEdgeRows(
   db: Database,
   queryStart: number,
   queryEnd: number,
   airline?: AirlineFilter
-): ConfirmedEdge[] {
+): StarlinkEdgeRow[] {
   const q = withAirline(
-    `SELECT DISTINCT uf.flight_number, uf.departure_airport, uf.arrival_airport, uf.departure_time, sp.fleet
+    `SELECT uf.flight_number, uf.departure_airport, uf.arrival_airport, uf.departure_time,
+       uf.last_updated, sp.fleet, sp.verified_wifi,
+       CASE WHEN _neg.tail_number IS NOT NULL THEN 1 ELSE 0 END AS settled_negative
      FROM upcoming_flights uf
      JOIN starlink_planes sp ON uf.tail_number = sp.TailNumber
-     WHERE ${verifiedEquippedSql("sp")}
-       AND uf.departure_time >= ? AND uf.departure_time < ?`,
+     ${settledNegativeJoin("_neg", "sp.TailNumber", "sp.airline")}
+     WHERE uf.departure_time >= ? AND uf.departure_time < ?
+       AND ${notModHeldSql("sp", "_neg")}`,
     airline,
     "uf",
     [queryStart, queryEnd]
   );
-  return db.query(q.sql).all(...q.params) as ConfirmedEdge[];
+  return db.query(q.sql).all(...q.params) as StarlinkEdgeRow[];
 }
 
 export interface SubfleetPenetration {
@@ -2503,6 +2686,32 @@ export function airlineServesAirports(
   return true;
 }
 
+/**
+ * Every airport the airline has flights on record to or from: the list form
+ * of airlineServesAirports, over the same two tables.
+ */
+export function airlineServedAirports(
+  db: Database,
+  airline: string,
+  prefixes: readonly string[]
+): string[] {
+  const glob = flightNumberGlob(prefixes);
+  const routes = glob.clause
+    ? `UNION SELECT origin FROM flight_routes WHERE ${glob.clause}
+       UNION SELECT destination FROM flight_routes WHERE ${glob.clause}`
+    : "";
+  const rows = db
+    .query(
+      `SELECT departure_airport AS airport FROM upcoming_flights WHERE airline = ?
+       UNION SELECT arrival_airport FROM upcoming_flights WHERE airline = ?
+       ${routes}`
+    )
+    .all(airline, airline, ...(glob.clause ? [...glob.params, ...glob.params] : [])) as {
+    airport: string | null;
+  }[];
+  return rows.flatMap((r) => (r.airport ? [r.airport] : []));
+}
+
 export interface DirectRouteEdge {
   flight_number: string;
   dur_sec: number;
@@ -2605,9 +2814,9 @@ export interface SitemapFlight {
   /** Latest data touch (unix sec); 0 when unknown. Ages entries out, never a lastmod:
    * every schedule refresh moves it. */
   last_touched: number;
-  /** When the page's flight set last changed (unix sec): the newest assignment
-   * first logged for it or the newest route first seen on it; 0 when unknown —
-   * emit no <lastmod> rather than lie. */
+  /** When the page's answer last changed (unix sec): the newest recorded
+   * change of its answer key (flight-answers.ts) or the newest route first
+   * seen on it; 0 when unknown — emit no <lastmod> rather than lie. */
   changed_at: number;
 }
 
@@ -2720,12 +2929,10 @@ export function getSitemapFlights(db: Database, airline: AirlineCode): SitemapFl
       touch(r.flight_number, r.t);
     }
   }
-  const assigned = assignmentFirstSeen(
-    db,
-    airline,
-    (r) => permalinkFlightNumber(cfg, slotFlightKey(r.flight_number, r.airline) ?? r.flight_number),
-    nowSec
-  );
+  // Not the assignment log: it gains a row for every departure, so its
+  // newest first_seen moved nearly every flight's date every day.
+  const answered = flightAnswerChanges(db, airline);
+  const pastOnly = (t: number | undefined) => (t && t <= nowSec ? t : 0);
   const cutoff = sitemapStaleCutoff(db, airline);
   return [...latest]
     .filter(([fn, t]) => inUpcoming.has(fn) || !isSitemapStale(t, cutoff))
@@ -2733,7 +2940,7 @@ export function getSitemapFlights(db: Database, airline: AirlineCode): SitemapFl
       flight_number,
       last_touched,
       changed_at: Math.max(
-        assigned.get(flight_number) ?? 0,
+        pastOnly(answered.get(flight_number)),
         routeFirstSeen.get(flight_number) ?? 0
       ),
     }))
@@ -2878,6 +3085,30 @@ export function getPopularFlights(db: Database, airline: AirlineCode, limit = 12
   return data;
 }
 
+/** getPopularFlights' entry rebuilt if missing or expiring within `withinMs`
+ * (warmFleetPageData's rule). Says whether it did. */
+export function warmPopularFlights(
+  db: Database,
+  airline: AirlineCode,
+  withinMs: number,
+  limit = 12
+): boolean {
+  const cfg = AIRLINES[airline];
+  if (!cfg) return false;
+  const key = `${airline}:${limit}`;
+  const now = Date.now();
+  const hit = popularFlightsCache.get(db)?.get(key);
+  if (hit && now - hit.at < POPULAR_FLIGHTS_TTL_MS - withinMs) return false;
+  const data = computePopularFlights(db, cfg, limit);
+  let perDb = popularFlightsCache.get(db);
+  if (!perDb) {
+    perDb = new Map();
+    popularFlightsCache.set(db, perDb);
+  }
+  perDb.set(key, { data, at: now });
+  return true;
+}
+
 function computePopularFlights(db: Database, cfg: AirlineConfig, limit: number): PopularFlight[] {
   const marketing = new RegExp(`^${cfg.iata}\\d+$`);
   const cached = db
@@ -2965,6 +3196,9 @@ export function getSitemapRoutes(db: Database, airline: string): SitemapRoute[] 
   const latest = new Map<string, number>();
   const touch = (origin: string, destination: string, t: number | null) => {
     if (!isCleanAirportPair(origin, destination)) return;
+    if (!isHandPlacedAirportPair(origin, destination)) return;
+    // A retired code's route (PBI-EWR) lives at its twin's address (DJT-EWR).
+    if (isRetiredAirportCode(origin) || isRetiredAirportCode(destination)) return;
     // Future timestamps are corrupt rows — treat as unknown, keep the route.
     const sane = t && t <= nowSec ? t : 0;
     const key = `${origin}-${destination}`;
@@ -3561,14 +3795,65 @@ export function getFleetEntryByTail(
   } | null;
 }
 
+/** Airlines whose listed tails are polled on their own slow lap. */
+function slowLapAirlines(): AirlineConfig[] {
+  return enabledAirlines().filter((a) => (a.flightPollLapHours ?? 0) > 0);
+}
+
+/** The main updater queue, stalest first. Slow-lap airlines are left out:
+ * getSlowLapTailDue hands their tails out one at a time. */
 export function getStarlinkTailsByCheckAge(db: Database): string[] {
+  const slow = slowLapAirlines().map((a) => a.code);
+  const skip = slow.length ? `AND airline NOT IN (${placeholders(slow)})` : "";
   return (
     db
       .query(
-        "SELECT TailNumber FROM starlink_planes WHERE TailNumber IS NOT NULL ORDER BY last_flight_check ASC"
+        `SELECT TailNumber FROM starlink_planes WHERE TailNumber IS NOT NULL ${skip} ORDER BY last_flight_check ASC`
       )
-      .all() as { TailNumber: string }[]
+      .all(...slow) as { TailNumber: string }[]
   ).map((r) => r.TailNumber);
+}
+
+/**
+ * The stalest listed tail of a slow-lap airline, when two things hold: that
+ * tail's own last poll is a lap old, and the airline's newest poll is a slot
+ * old (the lap divided by its tail count), less one updater tick.
+ *
+ * The first keeps the lap at its length: a slot alone waits for the next tick
+ * every time, and 136 such waits made a 24 h lap run 24.7 h. The second
+ * spreads the tails over the lap, after a deploy and after an outage alike,
+ * so they are never polled as one block: as a block they held every other
+ * airline's refresh for an hour a lap and left their own freshness gauge
+ * silent for the rest. The tick taken off the slot lets a tail whose turn has
+ * come go at its own tick, not one later.
+ *
+ * Both are read from the table, so a restart changes nothing. A stamp ahead
+ * of the clock (a clock set back, a bad write) is not counted as the newest
+ * poll: counted, it would hold the whole airline until the clock passed it.
+ * The tail that carries it waits, as it would in the main queue.
+ */
+export function getSlowLapTailDue(db: Database, now = unixNow(), tickSec = 0): string | null {
+  for (const a of slowLapAirlines()) {
+    const lapSec = (a.flightPollLapHours as number) * 3600;
+    const q = db
+      .query(
+        `SELECT COUNT(*) AS n,
+                MAX(CASE WHEN COALESCE(last_flight_check, 0) <= ?1
+                         THEN COALESCE(last_flight_check, 0) ELSE 0 END) AS newest
+         FROM starlink_planes WHERE airline = ?2 AND TailNumber IS NOT NULL`
+      )
+      .get(now, a.code) as { n: number; newest: number | null };
+    if (q.n === 0 || now - (q.newest ?? 0) < lapSec / q.n - tickSec) continue;
+    const row = db
+      .query(
+        `SELECT TailNumber, COALESCE(last_flight_check, 0) AS at
+         FROM starlink_planes WHERE airline = ? AND TailNumber IS NOT NULL
+         ORDER BY at ASC, TailNumber LIMIT 1`
+      )
+      .get(a.code) as { TailNumber: string; at: number } | null;
+    if (row && now - row.at >= lapSec) return row.TailNumber;
+  }
+  return null;
 }
 
 export function updateLastFlightCheck(db: Database, tailNumber: string, success = true) {
@@ -3901,6 +4186,7 @@ export interface UnequippedAssignment {
   departure_airport: string;
   arrival_airport: string;
   departure_time: number;
+  arrival_time: number | null;
   last_updated: number;
   aircraft_type: string | null;
   mark: GuideMark | null;
@@ -3920,7 +4206,7 @@ export function getUnequippedAssignments(
   if (flightNumberVariants.length === 0) return [];
   const q = withAirline(
     `SELECT u.tail_number, u.flight_number, u.departure_airport, u.arrival_airport,
-            u.departure_time, u.last_updated, f.aircraft_type, g.mark, g.guide_updated
+            u.departure_time, u.arrival_time, u.last_updated, f.aircraft_type, g.mark, g.guide_updated
      FROM upcoming_flights u
      INNER JOIN united_fleet f ON f.tail_number = u.tail_number
      LEFT JOIN fleet_guide_tails g
@@ -3952,10 +4238,19 @@ export function getNextAlaskaVerifyTarget(
       WHERE uf.airline = ?
         AND (uf.verified_at IS NULL OR uf.verified_at < ?)
         AND EXISTS (SELECT 1 FROM upcoming_flights f WHERE f.tail_number = uf.tail_number AND f.departure_time > ?)
+        AND NOT EXISTS (
+          SELECT 1 FROM starlink_verification_log l
+          WHERE l.tail_number = uf.tail_number AND l.error = 'fetch_failed' AND l.checked_at > ?
+        )
       ORDER BY uf.verified_at IS NOT NULL, uf.verified_at ASC
       LIMIT 1
     `)
-    .get(airline, now - ALASKA_VERIFY_THRESHOLD_HOURS * 3600, now) as {
+    .get(
+      airline,
+      now - ALASKA_VERIFY_THRESHOLD_HOURS * 3600,
+      now,
+      now - ALASKA_FETCH_FAILED_HOLD_HOURS * 3600
+    ) as {
     tail_number: string;
     aircraft_type: string | null;
     fleet: string | null;
@@ -3963,6 +4258,12 @@ export function getNextAlaskaVerifyTarget(
 }
 
 const ALASKA_VERIFY_THRESHOLD_HOURS = 168;
+// A failed fetch leaves verified_at alone, so the same tail stays at the head
+// of the queue. When the failure belongs to that tail's flight (alaskaair.com
+// has no status page for a ferry flight number) and not to the site, retrying
+// it every tick starves the airline's whole queue and trips its outage
+// breaker. The failed tail steps aside and the next due tail takes the turn.
+const ALASKA_FETCH_FAILED_HOLD_HOURS = 6;
 
 export function getNextFlightForTail(
   db: Database,
@@ -5449,7 +5750,9 @@ const WIFI_MISMATCH_PREDICATE = `verified_wifi IS NOT NULL
 /** A reported listing drops off the log after this long without our check
  * agreeing: a sheet row that never confirms is more likely a wrong listing
  * than a slow one (N77426 sat at 31 of 31 Viasat reads before the sheet
- * withdrew it), and a parked plane we cannot check is not news for months. */
+ * withdrew it), and a parked plane we cannot check is not news for months.
+ * It bounds what reads as news (the Atom feed). The /newly-equipped panel
+ * takes every listing, so an old one the sheet still keeps stays findable. */
 export const REPORTED_MAX_AGE_DAYS = 30;
 
 type ListedNotCountedRow = Omit<ReportedInstall, "reason" | "observed_wifi" | "observed_at"> & {
@@ -5477,7 +5780,7 @@ type ListedNotCountedRow = Omit<ReportedInstall, "reason" | "observed_wifi" | "o
 export function getListedNotCounted(
   db: Database,
   airline: AirlineFilter,
-  opts: { scope?: "log" | "tail"; limit?: number; now?: number } = {}
+  opts: { scope?: "log" | "tail"; limit?: number; now?: number; approxDates?: boolean } = {}
 ): ReportedInstall[] {
   const sp = "starlink_planes";
   const ofTail = `tail_number = ${sp}.TailNumber AND airline = ${sp}.airline`;
@@ -5516,6 +5819,17 @@ export function getListedNotCounted(
   const cutoff = new Date(((opts.now ?? unixNow()) - REPORTED_MAX_AGE_DAYS * DAY_SEC) * 1000)
     .toISOString()
     .slice(0, 10);
+  // A tab load stamps its day on every row under an ordinary gid; only the
+  // day's shape gives it away, as on the tail page (database/tails.ts).
+  const massDays = new Map<string, Set<string>>();
+  const massDaysOf = (code: string) => {
+    let days = massDays.get(code);
+    if (!days) {
+      days = new Set(excludeMassWriteDays(getDailyInstalls(db, code)).excluded.map((d) => d.day));
+      massDays.set(code, days);
+    }
+    return days;
+  };
   const seen = new Set<string>();
   const out: ReportedInstall[] = [];
   for (const r of rows) {
@@ -5544,6 +5858,11 @@ export function getListedNotCounted(
       checks_since_listed: r.checks_since_listed,
       first_read_taken_back_at: r.first_read_taken_back_at,
       first_read_taken_back_reason: r.first_read_taken_back_reason,
+      ...(opts.approxDates && {
+        found_approx:
+          /^\d{4}-\d{2}-\d{2}/.test(r.DateFound ?? "") &&
+          (r.dated === 0 || massDaysOf(r.airline).has(r.DateFound.slice(0, 10))),
+      }),
     });
   }
   out.sort(
@@ -6110,6 +6429,132 @@ export function getNextPlanesToVerify(
 const RTS_STREAK_THRESHOLD = 10;
 const RTS_GRACE_SECS = 7 * 24 * 3600;
 
+/** Discovery's wait after one of its checks, before the ±10% spread. */
+function discoveryRecheckDelaySecs(
+  db: Database,
+  tailNumber: string,
+  prev: { aircraft_type: string | null; check_attempts: number; airline: string | null } | null,
+  result: {
+    starlinkStatus: StarlinkStatus;
+    error?: string | null;
+    needsMoreObs?: boolean;
+    awaitingSettle?: boolean;
+  },
+  rtsUntil: number | null,
+  now: number
+): number {
+  let nextCheckDelay: number;
+  if (result.error) {
+    const attempts = (prev?.check_attempts ?? 0) + 1;
+    // 1h, 2h, 4h, 8h, max 24h — but 20+ consecutive failures means parked/stored,
+    // and weekly is enough to catch a return to service.
+    nextCheckDelay =
+      attempts >= 20 ? 7 * 24 * 3600 : Math.min(24 * 3600, 3600 * 2 ** (attempts - 1));
+  } else if (result.needsMoreObs) {
+    // Consensus is ambiguous/insufficient — re-check in ~36h so it converges
+    // within a few days instead of waiting 7-14 days between observations.
+    nextCheckDelay = UNSETTLED_RECHECK_SECS;
+  } else if (result.starlinkStatus === "confirmed") {
+    nextCheckDelay = 7 * 24 * 3600;
+  } else if (result.starlinkStatus === "negative" && prev?.airline) {
+    nextCheckDelay =
+      negativeRecheckPlan(db, prev.airline, now).daysFor(tailNumber, prev.aircraft_type) * DAY_SEC;
+  } else {
+    nextCheckDelay = BASELINE_RECHECK_DAYS * DAY_SEC;
+  }
+  if (!result.error && result.starlinkStatus !== "confirmed" && rtsUntil && rtsUntil > now)
+    nextCheckDelay = Math.min(nextCheckDelay, 24 * 3600);
+  // A tail whose older reads still outvote one Starlink read settles
+  // 'negative' here and would wait out the negative plan (N35407 waited 293
+  // hours for its second read); an undecided one would wait a day and a half.
+  if (!result.error && result.awaitingSettle)
+    nextCheckDelay = Math.min(nextCheckDelay, AWAITING_SETTLE_RECHECK_SECS);
+  return nextCheckDelay;
+}
+
+const jitteredRecheck = (delaySecs: number) => delaySecs + (Math.random() - 0.5) * 0.2 * delaySecs;
+
+/**
+ * The verifier has just made the first reading of a tail since the sheet
+ * listed it, while discovery's turn for that tail is still due. The listing
+ * moved that turn to now to buy one prompt reading, and this is it: left
+ * alone, discovery read the same page again a minute later (N37540, 30 Nov
+ * 2026), and its own pace then ran from the second reading. So discovery's
+ * turn is set where its own check would have set it, from this reading, and
+ * the listing's priority goes with it. It only puts a reading off.
+ *
+ * Nothing moves when discovery's turn is not yet due (its own pace stands),
+ * when the reading failed or found another aircraft, when another reading of
+ * the tail came after the listing (this one is not the listing's), or when
+ * the consensus now differs from the roster's status (discovery's check is
+ * what writes that change to the roster).
+ * Returns the turn it set, or null.
+ */
+export function takeListingTurnFromVerifier(
+  db: Database,
+  tailNumber: string,
+  now = unixNow()
+): number | null {
+  const row = db
+    .query(
+      `SELECT aircraft_type, check_attempts, rts_until, starlink_status, airline,
+              next_check_after, sheet_bumped_at
+       FROM united_fleet WHERE tail_number = ? AND airline = 'UA'`
+    )
+    .get(tailNumber) as {
+    aircraft_type: string | null;
+    check_attempts: number;
+    rts_until: number | null;
+    starlink_status: StarlinkStatus;
+    airline: string | null;
+    next_check_after: number | null;
+    sheet_bumped_at: number | null;
+  } | null;
+  if (!row || row.sheet_bumped_at === null) return null;
+  if ((row.next_check_after ?? 0) > now) return null;
+  const since = db
+    .query(
+      `SELECT COUNT(*) AS n, MAX(CASE WHEN ${CLEAN_OBSERVATION_WHERE} AND tail_confirmed = 1
+                                      THEN checked_at END) AS clean_at
+       FROM starlink_verification_log
+       WHERE tail_number = ? AND source = 'united' AND checked_at >= ?`
+    )
+    .get(tailNumber, row.sheet_bumped_at) as { n: number; clean_at: number | null };
+  if (since.n !== 1 || since.clean_at === null) return null;
+  const readAt = since.clean_at;
+  const last = db
+    .query(
+      `SELECT has_starlink FROM starlink_verification_log
+       WHERE tail_number = ? AND source = 'united' AND checked_at = ?`
+    )
+    .get(tailNumber, readAt) as { has_starlink: number };
+  const consensus = computeWifiConsensus(db, tailNumber, {
+    sources: OBSERVED_WIFI_SOURCES,
+    airline: "UA",
+  });
+  const settled = consensusToFleetStatus(consensus.verdict);
+  if (settled !== null && settled !== row.starlink_status) return null;
+  const status = row.starlink_status;
+  const delay = discoveryRecheckDelaySecs(
+    db,
+    tailNumber,
+    row,
+    {
+      starlinkStatus: status,
+      needsMoreObs: settled === null,
+      awaitingSettle: last.has_starlink === 1 && status !== "confirmed",
+    },
+    // As discovery's own clean check after an error streak would take it.
+    row.check_attempts >= RTS_STREAK_THRESHOLD ? now + RTS_GRACE_SECS : row.rts_until,
+    now
+  );
+  const turn = readAt + jitteredRecheck(delay);
+  db.query(
+    "UPDATE united_fleet SET next_check_after = ?, discovery_priority = ? WHERE tail_number = ? AND airline = 'UA'"
+  ).run(turn, calculateDiscoveryPriority(row.aircraft_type, status, tailNumber), tailNumber);
+  return turn;
+}
+
 /**
  * Update fleet verification result
  */
@@ -6144,35 +6589,8 @@ export function updateFleetVerificationResult(
   const returnedToService = !result.error && (prev?.check_attempts ?? 0) >= RTS_STREAK_THRESHOLD;
   const rtsUntil = returnedToService ? now + RTS_GRACE_SECS : (prev?.rts_until ?? null);
 
-  let nextCheckDelay: number;
-  if (result.error) {
-    const attempts = (prev?.check_attempts ?? 0) + 1;
-    // 1h, 2h, 4h, 8h, max 24h — but 20+ consecutive failures means parked/stored,
-    // and weekly is enough to catch a return to service.
-    nextCheckDelay =
-      attempts >= 20 ? 7 * 24 * 3600 : Math.min(24 * 3600, 3600 * 2 ** (attempts - 1));
-  } else if (result.needsMoreObs) {
-    // Consensus is ambiguous/insufficient — re-check in ~36h so it converges
-    // within a few days instead of waiting 7-14 days between observations.
-    nextCheckDelay = UNSETTLED_RECHECK_SECS;
-  } else if (result.starlinkStatus === "confirmed") {
-    nextCheckDelay = 7 * 24 * 3600;
-  } else if (result.starlinkStatus === "negative" && prev?.airline) {
-    nextCheckDelay =
-      negativeRecheckPlan(db, prev.airline, now).daysFor(tailNumber, prev.aircraft_type) * DAY_SEC;
-  } else {
-    nextCheckDelay = BASELINE_RECHECK_DAYS * DAY_SEC;
-  }
-  if (!result.error && result.starlinkStatus !== "confirmed" && rtsUntil && rtsUntil > now)
-    nextCheckDelay = Math.min(nextCheckDelay, 24 * 3600);
-  // A tail whose older reads still outvote one Starlink read settles
-  // 'negative' here and would wait out the negative plan (N35407 waited 293
-  // hours for its second read); an undecided one would wait a day and a half.
-  if (!result.error && result.awaitingSettle)
-    nextCheckDelay = Math.min(nextCheckDelay, AWAITING_SETTLE_RECHECK_SECS);
-
-  const jitter = (Math.random() - 0.5) * 0.2 * nextCheckDelay;
-  const nextCheckAfter = now + nextCheckDelay + jitter;
+  const nextCheckAfter =
+    now + jitteredRecheck(discoveryRecheckDelaySecs(db, tailNumber, prev, result, rtsUntil, now));
 
   const priority = calculateDiscoveryPriority(
     prev?.aircraft_type ?? null,
@@ -6392,9 +6810,8 @@ export function addDiscoveredStarlinkPlane(
     gid,
     typeRule ? null : (opts.dateFound ?? today),
     tailNumber,
-    opts.airline === "AS" && /^N.*SY$/.test(tailNumber)
-      ? ALASKA_SKYWEST_OPERATOR
-      : operatedBy || (AIRLINES[opts.airline]?.name ?? opts.airline),
+    (opts.airline === "AS" ? alaskaOperator(db, tailNumber) : null) ??
+      (operatedBy || (AIRLINES[opts.airline]?.name ?? opts.airline)),
     fleet,
     unverified ? null : wifiProvider,
     unverified ? null : unixNow(),
@@ -6581,6 +6998,28 @@ export function getFleetPageData(
   const data = computeFleetPageData(db, airline, opts.withPartners ?? false);
   perDb.set(key, { data, at: now });
   return data;
+}
+
+/** Rebuild getFleetPageData's entry if it is missing or expires within
+ * `withinMs`, so a timer pays for the pass, not a request. Says whether it did. */
+export function warmFleetPageData(
+  db: Database,
+  airline: AirlineFilter | undefined,
+  opts: { withPartners?: boolean },
+  withinMs: number
+): boolean {
+  const now = Date.now();
+  const key = `${filterKey(airline)}${opts.withPartners ? "+partners" : ""}`;
+  const cached = fleetPageCache.get(db)?.get(key);
+  if (cached && now - cached.at < FLEET_PAGE_TTL_MS - withinMs) return false;
+  const data = computeFleetPageData(db, airline, opts.withPartners ?? false);
+  let perDb = fleetPageCache.get(db);
+  if (!perDb) {
+    perDb = new Map();
+    fleetPageCache.set(db, perDb);
+  }
+  perDb.set(key, { data, at: now });
+  return true;
 }
 
 /** Replace an airline's install-pipeline rows, per segment, so types dropped
@@ -7622,7 +8061,8 @@ function computeFleetPageData(
       ? // Every equipped tail lands in a Starlink bucket, so the squares always
         // add up to the count the header, the type bars and MCP report. Without
         // an observation of its own it is "reported, not confirmed".
-        (rawProvider === "starlink" || r.listedVerified) && !byTypeAmongOthers
+        equippedTier({ listedVerified: r.listedVerified, fleetWifi: r.verified_wifi }) ===
+          "verified" && !byTypeAmongOthers
         ? "starlink"
         : "starlink_listed"
       : rawProvider === "other" || rawProvider === "starlink"
@@ -7765,28 +8205,113 @@ function computeFleetPageData(
   };
 }
 
-function computePulse(db: Database, airline?: AirlineFilter): FleetPageData["pulse"] {
-  const nowSec = unixNow();
+/** How far past asOf the pulse keeps legs that haven't left yet: a page
+ * cached that long still brings each departure into view on time. */
+export const PULSE_LEAD_SEC = 3600;
+/** No stored leg runs longer than this; a longer one is a bad row. */
+const MAX_LEG_SEC = 20 * 3600;
+
+interface PulseRow {
+  d: number;
+  a: number;
+  tail: string;
+  airline: string;
+  fn: string;
+  origin: string;
+  destination: string;
+  aircraft: string | null;
+}
+
+/**
+ * Each tail's legs as one plane can fly them: where a stored leg's arrival
+ * runs past the same tail's next departure (a stale row, an early swap), the
+ * earlier leg is cut back to that departure. Departure order.
+ */
+function oneLegAtATime(rows: PulseRow[]): PulseRow[] {
+  const byTail = new Map<string, PulseRow[]>();
+  for (const r of rows) {
+    const key = `${r.airline}|${r.tail}`;
+    const list = byTail.get(key) ?? [];
+    list.push({ ...r });
+    byTail.set(key, list);
+  }
+  const out: PulseRow[] = [];
+  for (const list of byTail.values()) {
+    list.sort((x, y) => x.d - y.d);
+    for (let i = 0; i < list.length - 1; i++) {
+      if (list[i].a > list[i + 1].d) list[i].a = list[i + 1].d;
+    }
+    out.push(...list.filter((r) => r.a > r.d));
+  }
+  return out.sort((x, y) => x.d - y.d || x.fn.localeCompare(y.fn));
+}
+
+/** How far ahead /fleet's in-air line runs at most. */
+export const PULSE_SPAN_SEC = 72 * 3600;
+/** The line's sample spacing. */
+export const PULSE_STEP_SEC = 1800;
+
+export function computePulse(
+  db: Database,
+  airline?: AirlineFilter,
+  nowSec = unixNow()
+): FleetPageData["pulse"] {
+  // Rows reach six hours back, so a schedule that ended this evening still
+  // reads as data ("none in the air"), not as no data. The line, its peak and
+  // its low start at now and run three days on: the caption's own words.
   const winStart = nowSec - 6 * 3600;
-  const winCap = nowSec + 66 * 3600;
+  const winCap = nowSec + PULSE_SPAN_SEC;
 
   // A flight airborne at winStart departed before it; no leg is longer than a day.
   const slots = departureSlots(airline, { from: winStart - DAY_SEC, to: winCap + 1 });
-  const flights = db
+  const rows = db
     .query(
-      `SELECT d.departure_time AS d, d.arrival_time AS a FROM ${slots.sql} d
+      `SELECT d.departure_time AS d, d.arrival_time AS a, d.tail_number AS tail,
+              d.airline AS airline, COALESCE(d.slot_flight, d.flight_number) AS fn,
+              d.departure_airport AS origin, d.arrival_airport AS destination,
+              d.aircraft_type AS aircraft
+       FROM ${slots.sql} d
        WHERE d.equipped = 1 AND d.arrival_time >= ?`
     )
-    .all(...slots.params, winStart) as Array<{ d: number; a: number }>;
+    .all(...slots.params, winStart) as PulseRow[];
 
-  if (flights.length === 0) {
-    return { now: 0, sparkline: [], peak: 0, trough: 0, totalHours: 0 };
+  const legs = oneLegAtATime(rows.filter((f) => f.a > f.d && f.a - f.d <= MAX_LEG_SEC))
+    .filter((f) => f.d <= nowSec + PULSE_LEAD_SEC && f.a > nowSec)
+    .map((f) => {
+      const cfg = AIRLINES[f.airline];
+      const flightNumber = cfg ? marketingFlightNumber(cfg, f.fn) : f.fn;
+      return {
+        tail: f.tail,
+        airline: f.airline,
+        flightNumber,
+        linkable: cfg ? canonicalPermalinkFor(cfg).test(flightNumber) : false,
+        origin: f.origin,
+        destination: f.destination,
+        departure: f.d,
+        arrival: f.a,
+        aircraftType: f.aircraft,
+      };
+    });
+  const airborneNow = legs.filter((l) => l.departure <= nowSec && l.arrival > nowSec).length;
+
+  if (rows.length === 0) {
+    return {
+      now: 0,
+      sparkline: [],
+      through: nowSec,
+      peak: 0,
+      trough: 0,
+      totalHours: 0,
+      asOf: nowSec,
+      until: nowSec + PULSE_LEAD_SEC,
+      legs: [],
+    };
   }
 
   const events: Array<[number, number]> = [];
   let totalSec = 0;
   let lastArrival = 0;
-  for (const f of flights) {
+  for (const f of rows) {
     events.push([f.d, 1], [f.a + 1, -1]);
     totalSec += f.a - f.d;
     if (f.a > lastArrival) lastArrival = f.a;
@@ -7794,15 +8319,14 @@ function computePulse(db: Database, airline?: AirlineFilter): FleetPageData["pul
   events.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
 
   const winEnd = Math.min(lastArrival, winCap);
-  const step = 1800;
+  const step = PULSE_STEP_SEC;
   const sparkline: number[] = [];
   let airborne = 0;
   let ei = 0;
   let peak = 0;
   let trough = Number.POSITIVE_INFINITY;
-  let airborneNow = 0;
 
-  for (let t = winStart; t <= winEnd; t += step) {
+  for (let t = nowSec; t <= Math.max(winEnd, nowSec); t += step) {
     while (ei < events.length && events[ei][0] <= t) {
       airborne += events[ei][1];
       ei++;
@@ -7810,10 +8334,20 @@ function computePulse(db: Database, airline?: AirlineFilter): FleetPageData["pul
     sparkline.push(airborne);
     if (airborne > peak) peak = airborne;
     if (airborne < trough) trough = airborne;
-    if (t <= nowSec && nowSec < t + step) airborneNow = airborne;
   }
 
-  return { now: airborneNow, sparkline, peak, trough, totalHours: totalSec / 3600 };
+  return {
+    now: airborneNow,
+    sparkline,
+    through: nowSec + Math.max(0, sparkline.length - 1) * step,
+    // The buckets sample every half hour; the exact count can sit above them.
+    peak: Math.max(peak, airborneNow),
+    trough: Math.min(trough, airborneNow),
+    totalHours: totalSec / 3600,
+    asOf: nowSec,
+    until: nowSec + PULSE_LEAD_SEC,
+    legs,
+  };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -8587,7 +9121,7 @@ function computeAircraftTypePages(
           origin,
           destination,
           departures,
-          href: servedRoutes.has(key) ? `/route-planner/${origin}/${destination}` : null,
+          href: servedRoutes.has(key) ? routePlannerPath(origin, destination) : null,
         };
       });
 

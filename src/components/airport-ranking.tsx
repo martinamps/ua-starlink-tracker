@@ -4,8 +4,9 @@ import {
   type AirportRankRow,
   type AirportRanking,
 } from "../api/airport-ranking";
-import { airportPlaceName } from "../utils/airport-names";
-import { Panel, SectionTitle, Td, Th } from "./layout";
+import { airportPlaceName } from "../utils/airport-places";
+import { DataTable, Panel, SectionTitle, Td, Th } from "./layout";
+import type { PageStamp } from "./page-stamp";
 import { fmt, monthDay, utcDateTime, weekdayDate } from "./ui/format";
 import { Meter } from "./ui/meter";
 
@@ -32,7 +33,7 @@ function PlaceName({ airport }: { airport: string }) {
   return (
     <span
       title={name}
-      className="ml-2 inline-block max-w-32 truncate align-bottom text-xs text-secondary sm:max-w-40"
+      className="rank-place ml-2 inline-block max-w-32 truncate align-bottom text-xs text-secondary sm:max-w-40"
     >
       {name}
     </span>
@@ -53,7 +54,7 @@ function RankTable({
   airportHref?: AirportHref;
 }) {
   return (
-    <table className="w-full text-sm">
+    <DataTable stackEarly>
       <thead className={head ? "" : "sr-only"}>
         <tr>
           <Th>
@@ -67,7 +68,9 @@ function RankTable({
       <tbody>
         {rows.map((r) => (
           <tr key={r.airport}>
-            <Td className="w-7 pr-2 text-muted tabular-nums">{fmt(r.rank)}</Td>
+            <Td label="#" labelInline className="w-7 pr-2 text-muted tabular-nums">
+              {fmt(r.rank)}
+            </Td>
             <Td className="pr-3">
               <AirportCode airport={r.airport} href={airportHref} />
               <PlaceName airport={r.airport} />
@@ -75,7 +78,7 @@ function RankTable({
                 <div className="whitespace-nowrap text-xs text-muted">{monthDay(r.date)}</div>
               )}
             </Td>
-            <Td className="w-full">
+            <Td label="Today" className="w-full">
               <div className="flex items-center gap-2">
                 <span className="w-8 shrink-0 text-right font-semibold text-primary tabular-nums">
                   {fmt(r.departures)}
@@ -87,13 +90,13 @@ function RankTable({
                 />
               </div>
             </Td>
-            <Td numeric className="pl-3 text-secondary tabular-nums">
+            <Td numeric label="Tomorrow" className="pl-3 text-secondary tabular-nums">
               {fmt(r.tomorrow)}
             </Td>
           </tr>
         ))}
       </tbody>
-    </table>
+    </DataTable>
   );
 }
 
@@ -103,9 +106,9 @@ function RankTable({
  */
 export function AirportRankingPanel({
   ranking,
-  updatedAt,
+  stamp,
   airportHref,
-}: { ranking: AirportRanking; updatedAt?: string | null; airportHref?: AirportHref }) {
+}: { ranking: AirportRanking; stamp?: PageStamp | null; airportHref?: AirportHref }) {
   const { rows, unranked, date } = ranking;
   if (rows.length === 0 || !date) return null;
   const max = rows[0].departures;
@@ -157,11 +160,11 @@ export function AirportRankingPanel({
         )}
         <p className="mt-4 text-xs text-muted text-pretty">
           A count of departures on planes we list as having Starlink
-          {updatedAt ? `, as we held the schedule at ${utcDateTime(updatedAt)}` : ""}. Today's adds
-          those that already left to those still scheduled. Tomorrow's is the schedule alone: it
-          reaches about two days ahead and is still being added to, so it can rise as the day nears,
-          and planes are swapped before departure. It is a count only: we hold no total of an
-          airport's departures to set it against.
+          {stamp ? `, as we held the schedule at ${utcDateTime(stamp.at)}` : ""}. Today's adds those
+          that already left to those still scheduled. Tomorrow's is the schedule alone: it reaches
+          about two days ahead and is still being added to, so it can rise as the day nears, and
+          planes are swapped before departure. It is a count only: we hold no total of an airport's
+          departures to set it against.
         </p>
       </Panel>
     </div>

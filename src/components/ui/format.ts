@@ -6,21 +6,90 @@
  * import it too.
  */
 
+// toLocaleString with options builds a new Intl.NumberFormat on every call
+// (~20 µs each); home calls fmt hundreds of times a render.
+const numberFormats = new Map<number, Intl.NumberFormat>();
+
 /** Thousands-separated integer or decimal, the one number format pages use. */
 export function fmt(n: number, maximumFractionDigits = 0): string {
-  return n.toLocaleString("en-US", { maximumFractionDigits });
+  let nf = numberFormats.get(maximumFractionDigits);
+  if (!nf) {
+    nf = new Intl.NumberFormat("en-US", { maximumFractionDigits });
+    numberFormats.set(maximumFractionDigits, nf);
+  }
+  return nf.format(n);
 }
 
-/** Share as "35%", floored so no page claims more than the data: "100%" only
- * when every aircraft has it, ">99%" and "<1%" at the edges. */
-export function pct(n: number, total: number): string {
-  if (total <= 0) return "0%";
-  if (n >= total) return "100%";
-  const p = (n / total) * 100;
-  if (p > 99) return ">99%";
-  if (p > 0 && p < 1) return "<1%";
-  return `${Math.floor(p)}%`;
+/**
+ * The one rule that turns a count into a percent, on every page, feed, JSON
+ * field and tool answer: the whole number below the share, so no surface says
+ * a share before it is reached. 100 only when every aircraft has it.
+ * Multiplied before dividing: (29 / 100) * 100 is 28.999… in floating point.
+ */
+export function pctWhole(n: number, total: number): number {
+  if (total <= 0 || n <= 0) return 0;
+  if (n >= total) return 100;
+  return Math.floor((n * 100) / total);
 }
+
+/** pctWhole as "35%" for people, with ">99%" and "<1%" at the edges where the
+ * bare number would read as all or none. */
+export function pct(n: number, total: number): string {
+  const whole = pctWhole(n, total);
+  if (whole === 99 && n * 100 > total * 99) return ">99%";
+  if (whole === 0 && n > 0 && total > 0) return "<1%";
+  return `${whole}%`;
+}
+
+/** pctWhole for a share that arrives as a ratio with no counts beside it (a
+ * subfleet's share inside a flight answer, a rule-set band). The nudge undoes
+ * the division: 29 / 100 * 100 is 28.999…, and no real share sits that close
+ * under a whole number. */
+export function shareWhole(p: number): number {
+  if (!(p > 0)) return 0;
+  if (p >= 1) return 100;
+  return Math.floor(p * 100 + 1e-9);
+}
+
+/** pct() for a share given as a ratio: the same number and the same edges, so
+ * a flight answered by its subfleet's share prints the fleet page's percent. */
+export function shareLabel(p: number): string {
+  if (p >= 1) return "100%";
+  if (!(p > 0)) return "0%";
+  const whole = shareWhole(p);
+  if (whole >= 99 && p * 100 - 99 > 1e-9) return ">99%";
+  if (whole === 0) return "<1%";
+  return `${whole}%`;
+}
+
+const inWords = (label: string, exact: boolean) =>
+  label.startsWith(">")
+    ? `over ${label.slice(1)}`
+    : label.startsWith("<")
+      ? `under ${label.slice(1)}`
+      : exact
+        ? label
+        : `about ${label}`;
+
+/** shareLabel in words, for prose: "about 32%", "over 99%", "under 1%". */
+export const sharePhrase = (p: number) => inWords(shareLabel(p), p >= 1 || !(p > 0));
+
+/** shareLabel with the "~" flight answers lead with: "~32%". "<1%" and ">99%"
+ * are bounds already and take none. */
+export function approxShare(p: number): string {
+  const label = shareLabel(p);
+  return /^\d/.test(label) ? `~${label}` : label;
+}
+
+/** A flight's own number. With history behind it (tracked > 0) it is odds, to
+ * the nearest percent; with none it is the share of the aircraft that fly such
+ * flights, and a share rounds down like every fleet percent on the site. */
+export const flightLabel = (p: number, tracked: number | null | undefined) =>
+  tracked ? probLabel(p) : shareLabel(p);
+
+/** flightLabel in words: "about 74%". */
+export const flightPhrase = (p: number, tracked: number | null | undefined) =>
+  tracked ? probPhrase(p) : sharePhrase(p);
 
 /** A 0..1 probability as a whole percent, clamped. */
 export const probPct = (p: number) => Math.round(Math.max(0, Math.min(1, p)) * 100);
@@ -36,13 +105,15 @@ export function probLabel(p: number): string {
   return `${Math.round(n)}%`;
 }
 
-/** probLabel in words, for prose: "about 74%", "over 99%", "under 1%". */
-export function probPhrase(p: number): string {
-  const label = probLabel(p);
-  if (label.startsWith(">")) return `over ${label.slice(1)}`;
-  if (label.startsWith("<")) return `under ${label.slice(1)}`;
-  return p > 0 && p < 1 ? `about ${label}` : label;
+/** A printed odds label back in words: "74%" → "about 74%", "≥40%" → "at
+ * least 40%", "<1%" → "under 1%". For a figure kept as it was shown. */
+export function labelPhrase(label: string): string {
+  if (label.startsWith("≥")) return `at least ${label.slice(1)}`;
+  return inWords(label, label === "100%" || label === "0%");
 }
+
+/** probLabel in words, for prose: "about 74%", "over 99%", "under 1%". */
+export const probPhrase = (p: number) => inWords(probLabel(p), !(p > 0 && p < 1));
 
 /** A flight number's history odds, worded and rounded one way on the page,
  * the card, the APIs and the calendar feed: "about 12% Starlink odds, weighted
@@ -56,7 +127,7 @@ export function flightShare(p: number, fn: string, n?: number): string {
 /** The estimate for a flight number with no history, never called an install
  * rate: the express prior sits far below express penetration on purpose. */
 export function coldShare(p: number, fn: string, group?: string): string {
-  return `No history for ${fn} yet; ${probPhrase(p)} is our estimate for new ${group ? `${group} ` : ""}flight numbers`;
+  return `No history for ${fn} yet; ${sharePhrase(p)} is our estimate for new ${group ? `${group} ` : ""}flight numbers`;
 }
 
 /** A subfleet label for prose: "Mainline (737/787)" → "mainline 737/787",
@@ -178,16 +249,26 @@ export function dateRuns(text: string): Array<{ text: string; date: boolean }> {
   return runs;
 }
 
+/** A source's date in a sentence: "September 20, 2026", or "September 2026"
+ * where the source gives only the month, never a made-up day. */
+export const longSourceDate = (asOf: string) =>
+  /^\d{4}-\d{2}$/.test(asOf)
+    ? utc(`${asOf}-01`, { month: "long", year: "numeric" })
+    : (longDate(asOf) ?? asOf);
+
 /** "Sep 2026" for a YYYY-MM month key. */
 export const monthYear = (month: string) => utc(`${month}-01`, { month: "short", year: "numeric" });
 
-/** "MON 14:30", always UTC: the homepage pill clock, 24-hour like the
- * permalink page. The caller names the zone. */
-export function formatPillTime(epochSec: number): string {
+/** "SAT 8:35 AM MST": the homepage pill clock, at the departure airport like
+ * the flight page's own time (zonedDeparture). A null zone reads UTC, named. */
+export function formatPillTime(epochSec: number, zone: string | null | undefined): string {
+  const tz = zone ?? "UTC";
   const d = new Date(epochSec * 1000);
-  const day = formatter("UTC", { weekday: "short" }).format(d).toUpperCase();
-  const hhmm = formatter("UTC", { hour: "2-digit", minute: "2-digit", hour12: false }).format(d);
-  return `${day} ${hhmm}`;
+  const day = formatter(tz, { weekday: "short" }).format(d).toUpperCase();
+  const time = formatter(tz, { hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(
+    d
+  );
+  return `${day} ${time}`;
 }
 
 /**
@@ -288,10 +369,13 @@ export function formatDuration(sec: number | null | undefined): string | null {
   return m === 0 ? `${h}h` : `${h}h ${m}m`;
 }
 
-/** "today", "yesterday", "5 days ago". */
+/** "under an hour ago", "47 hours ago", "5 days ago": whole hours under two
+ * days, whole days after. Never "today" or "yesterday": a 24-hour block read
+ * as a calendar day made a read 47 h old sound one day back, and the page
+ * knows no reader's zone to count calendar days in. */
 export function ageLabel(checkedAtSec: number, nowSec: number): string {
-  const days = Math.floor((nowSec - checkedAtSec) / 86400);
-  if (days <= 0) return "today";
-  if (days === 1) return "yesterday";
-  return `${days} days ago`;
+  const hours = Math.floor((nowSec - checkedAtSec) / 3600);
+  if (hours < 1) return "under an hour ago";
+  if (hours < 48) return hours === 1 ? "1 hour ago" : `${hours} hours ago`;
+  return `${Math.floor(hours / 24)} days ago`;
 }

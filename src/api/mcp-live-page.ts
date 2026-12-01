@@ -6,8 +6,8 @@
  * noindex: no gate passed, no link.
  *
  * `utm_source=mcp` is how the visit-source tag (observability/metrics.ts)
- * counts the person who follows one as sent by an assistant: most MCP
- * clients open links with no referrer.
+ * counts the person who follows one, as `mcp-link`: most MCP clients open
+ * links with no referrer. Only this exact spelling counts there.
  */
 import {
   CANONICAL_FLIGHT_PERMALINK,
@@ -21,6 +21,7 @@ import {
 import { type AirlineConfig, type SiteConfig, siteForAirline } from "../airlines/registry";
 import type { ScopedReader } from "../database/reader";
 import { ROUTE_AIRPORT_RE } from "../database/sql/fragments";
+import { routePlannerPath } from "../utils/airport-renames";
 import { airportTimezone, flightDateWindow, isRealIsoDate } from "../utils/airport-tz";
 
 const MCP_UTM_SOURCE = "mcp";
@@ -82,7 +83,7 @@ export function routeLivePage(
   if (!reader.routeHasData(origin, destination) || !reader.routeIsRecent(origin, destination)) {
     return null;
   }
-  return { kind: "route", url: pageUrl(site, `/route-planner/${origin}/${destination}`) };
+  return { kind: "route", url: pageUrl(site, routePlannerPath(origin, destination)) };
 }
 
 /**

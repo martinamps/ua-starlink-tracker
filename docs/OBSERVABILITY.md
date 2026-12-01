@@ -76,7 +76,7 @@ All metrics are prefixed with `starlink.` for easy filtering in Datadog.
 | `starlink.verification.check` | `result:success\|error` | Verification attempt |
 | `starlink.verification.mismatch` | - | Spreadsheet/United.com WiFi mismatch |
 | `starlink.vendor.request` | `vendor:flightaware\|fr24\|united`, `type:flights\|fleet\|verification`, `status:success\|rate_limited\|error` | External API call. A live aircraft lookup refused by the request-path guard is `vendor:fr24 type:assignments status:shed`, with `reason:breaker\|bucket\|queue\|budget` and `caller:page\|api\|extension\|mcp\|other`. `reason:budget` is a caller past its own share of lookups (`src/api/lookup-budget.ts`: a few in hand at once, a burst, then six a minute, kept per limiter bucket and address, in memory only); it got the estimate without asking for a queue place, so it cost nobody else a lookup. The other three reasons are the guards everyone shares. `caller`: `page` is a browser on our own pages, `api` any other request with a browser's agent (the API opened directly, another site's page, a script dressed as a browser), `extension` our own store build, `mcp` a tool call on `/mcp`, `other` the rest (named tools and crawlers, bare scripts, copycat extensions). A script can forge `page` and `extension`. Requests that joined a lookup already under way are not counted, so `caller` names who asked for the refused slot. An MCP `check_flight` asks twice for one flight (the verdict, then the route's legs), so a refused one can count twice |
-| `starlink.vendor.request` (`vendor:indexnow`) | `type:ping`, `airline` (the airline whose list changed), `status:success\|rate_limited\|timeout\|error\|shed` | One IndexNow submission: the few pages that changed when a tail joined a list (or a United tail's status flipped), posted for one live site. `success` is a 200 or 202; `rate_limited` a 429, after which that site stays quiet for the time the engine asked; `timeout` no answer in 10 s; `error` any other answer (403 = key file not found or not matching, 422 = an address that is not the host's) or a network failure. After a `timeout` or `error` the site stays quiet for 10 minutes, doubling with each failure in a row up to 6 hours. `shed` refused by our own guard: the site's 40-addresses-a-day cap (a new tail's announcement goes whole or waits, so it is also shed when only part would fit), or a pause still running. A new tail whose announcement was not a `success` waits in `meta` (`indexnowWaiting`, at most 50 tails an airline, 7 days) and is tried again each 5-minute pass, so a steady run of `shed` with no `success` is a tail waiting; each retry that is sent is counted like any other submission. A hub submission carries the same `airline`. Nothing is counted when no page was due. The key file's fetches are in `http.request` as `route:unmatched status_code:200` |
+| `starlink.vendor.request` (`vendor:indexnow`) | `type:ping\|fact\|flight`, `airline` (the airline whose list changed; `all` for a hub fact send), `status:success\|rate_limited\|timeout\|error\|shed` | One IndexNow submission: the few pages that changed when a tail joined a list (or a United tail's status flipped, or a first-read count was made: a status ping, which names the home page and `/fleet` at most once in 24 hours a site and the tail's own pages each time; or a first-read count was taken back, below), posted for one live site. `success` is a 200 or 202; `rate_limited` a 429, after which that site stays quiet for the time the engine asked; `timeout` no answer in 10 s; `error` any other answer (403 = key file not found or not matching, 422 = an address that is not the host's) or a network failure. After a `timeout` or `error` the site stays quiet for 10 minutes, doubling with each failure in a row up to 6 hours. `shed` refused by our own guard: the site's 40-addresses-a-day cap (a new tail's announcement goes whole or waits, so it is also shed when only part would fit, with the one exception below), the places kept for new tails, or a pause still running. A new tail's announcement may take any free place. A status ping may not: pings and edited fact pages together hold at most 10 of the 40 on an airline's own site and 20 on the hub, whatever tails' own announcements used (the ledger's `tails`), and never the last 5, so room for five announcements a day is the tails' alone (six addresses each on an airline's own site, four on the hub). A ping sends what fits of it and is `shed` when nothing does. An announcement that does not fit whole may go without summary pages (`/`, `/fleet`, `/newly-equipped`, `/feed.xml`) that another tail's accepted announcement named earlier the same UTC day: the last of those four first, only as many as it takes, never the tail's own page or its type page, and never a page no announcement named that day, so the day's first announcement on a site always names all four. It is then a `success` with fewer addresses, and the engine is not told of the spared pages again for that tail. A first-read count that is taken back is not a status ping: its pages (the tail's own page first, then the four summary pages) take any free place under the 40, outside the share and while a new tail waits too, and what has no place, or was sent in a pause or to an engine that did not accept it, waits in `meta` (`indexnowTakenBack`, per airline, at most 50 counts, 7 days) and is tried again each 5-minute pass after the new tails, until every page is told or another accepted send named it since. The tail's own page is sent although it reads `noindex` once the count is gone: that is the correction, and it is the one address this job sends that is not indexable (it must still answer 200). While such pages wait (less than a day) pings, edits and new pages for that site are `shed` as for a waiting tail. Its send's log line begins `count taken back:` and names its pages; `page(s) of N … taken-back count(s) wait to be told` is the queue. Up to five places a take-back uses come out of what a later new tail could have used that day. While a new tail's announcement waits for a site (one on its airline's list now, noticed less than 24 hours ago), every status ping, edited page and new page for that site is `shed` and nothing is rendered, so the places that come free add up to the announcement. So `type:ping status:shed` with no `success` near it is the pings' share spent, a tail waiting, or a taken-back count waiting at a full day, not a fault. The cap is looked at before any page is rendered for the self-check, so a `shed` at a full ledger, or under a pause, costs no page render. The one `shed` that does render is a new tail's announcement with some room left but not enough for all of it: which of its pages serve is known only once they are rendered, so each 5-minute pass renders them (its summary, type and tail pages, 14 at most) and sends nothing until the whole announcement fits. A new tail whose announcement was not a `success` waits in `meta` (`indexnowWaiting`, at most 50 tails an airline, 7 days) and is tried again each 5-minute pass, so a steady run of `shed` with no `success` is a tail waiting; each retry that is sent is counted like any other submission. A hub submission carries the same `airline`. Nothing is counted when no page was due. The key file's fetches are in `http.request` as `route:unmatched status_code:200`. `type:fact` is a rollout fact that was added or replaced (hub `/timeline`, airline and type pages; at most 10 pages a pass). A fact send takes the places that are free, not all or nothing. An edited page goes into the same places as a status ping (above: 10 on an airline's own site, 20 on the hub, shared with pings): a tail that went takes none of that room, so on a day of new tails an edit still goes. A new page (the hub page of an airline that had no facts before) goes ahead of edits and leaves 8. A fact page the engine accepted in the last 24 hours is not sent again that day: it waits in `meta` (`indexnowFactsWaiting`, at most 60 pages a site, each page 7 days from its own latest change), and a pass where every waiting page is held that way counts nothing. A waiting page that another accepted send (a tail's announcement, a status ping) named after its change stops waiting unsent. So `type:fact status:shed` is a pass where a page was due and none had room (or a pause ran, or a new tail waited for the site); a steady run of it is fact pages waiting for the day's ledger to age. The send's log line names its pages, new ones marked. `type:fact` also counts a fixed page that a live site's sitemap gained (an entry of the sitemap's fixed list such as `/mcp` or `/how-to-check`; never a flight, tail, type, airport, route or airline page): each pass compares that list with the paths recorded for the site (`meta` `indexnowFixedPages:<site>`, every fixed page the sitemap has ever listed, so a page that leaves and returns is not news again) and queues what is new in the same `indexnowFactsWaiting`, as a new page: ahead of edits, leaving 8, self-checked, told once, `airline` the site's own (`all` on the hub). Until an accepted send names it the page is also kept in `meta` `indexnowFixedUntold:<site>` (at most 3 a site, 7 days from when it was listed): one that did not answer 200 and indexable when it was checked is never sent as it is, and is queued and checked again an hour later, about 170 renders at most before it is given up (`no longer wait to be told`); one that a process on the earlier build dropped from the queue is queued again. One queue holds both kinds, so a page that a fact also changed is sent once. The first pass after a deploy of this rule, and any pass that finds a site's record missing, empty or unreadable, only records and logs `fixed page(s) recorded … none announced`; of more than 3 pages new at once on one site (or new while others still wait) the first 3 in the sitemap's order are told and the rest are recorded and never announced (a WARN line, `new at once`), so a lost record can never announce a sitemap. A queued page logs `new page(s) on <host>`. `type:flight` is the hourly flight answer watcher handing over flight pages whose next plane on the same leg flipped between Starlink and not (never a first sighting, a new leg, a lead that appears or goes, verified ↔ likely, the usual band or the quiet note): one send per airline site per pass, each page at most once a day, at most 25 flight pages a site a day on a ledger of their own (`meta` `indexnowFlightSent:<site>`), so they never spend the tails' and facts' 40; what does not fit, and a send that failed, is left to the sitemap's lastmod, never retried. A pause set by any kind of send sheds the others too. |
 | `starlink.http.request` | `method`, `route`, `status_code`, `tenant`, `client_class`, `ext_version` (extension only), `visit_source`, `market`, `preload` | HTTP request served (`route` is the matched route-table entry, or `unmatched`) |
 | `starlink.http.bad_host` | `method`, `airline:unknown` | A request whose Host header is not a host (`a/b`, `x.com:abc`, empty) was answered 400. It has no tenant or route, so it is not in `http.request`. Cloudflare and the proxy refuse most of these first; a rise means something reaches the origin around them |
 | `starlink.http.rate_limited` | `route`, `tenant`, `airline`, `bucket:api\|ext\|mcp\|page`, `client_class`, `ext_version` (extension only) | Per-IP limiter returned a 429 (also counted in `http.request` as `status_code:429`). `/api/*` calls classified `client_class:extension` use the `ext` bucket (`EXTENSION_RATE_LIMIT`, 300/min); every other bucket allows `API_RATE_LIMIT` (100/min) |
@@ -100,7 +100,7 @@ All metrics are prefixed with `starlink.` for easy filtering in Datadog.
 
 ### Visit source (`http.request` only)
 
-`visit_source` says where a request came from, as one of nine fixed words
+`visit_source` says where a request came from, as one of twenty fixed words
 (`classifyVisitSource` in `src/observability/metrics.ts`). The first rule that
 fires wins:
 
@@ -108,21 +108,84 @@ fires wins:
 |---|---|
 | `extension` | `client_class` is `extension` or `other-extension`: the extension's own marks (its version param or its origin) and nothing else |
 | `search` | Referer (else Origin) host is a search engine's results host, on any path but `/api/*`: `google.com` and Google's country hosts (bare or `www.`), Bing, DuckDuckGo, `search.yahoo.com` and its country hosts, Yandex, Baidu, Ecosia, Brave Search, Kagi, Startpage, Qwant, `search.naver.com`, `search.aol.com`, or the Google app on Android. Exact hosts: a portal's mail, news, finance, blog and forum hosts are `other` |
-| `assistant` | Referer host or `utm_source` names an assistant: ChatGPT, Claude, Perplexity, Gemini, Copilot, Grok, Meta AI, Mistral, DeepSeek, Poe, You, Phind. Also `utm_source=mcp`, the live-page link this site writes at the end of an MCP flight or route answer (`src/api/mcp-live-page.ts`) |
-| `social` | Referer host or `utm_source` names a social site or forum: Facebook, Instagram, Threads, X/Twitter, Reddit, LinkedIn, YouTube, TikTok, Bluesky, Pinterest, Hacker News, FlyerTalk |
+| `assistant` | Referer host or `utm_source` names an assistant: ChatGPT, Claude, Perplexity, Gemini, Copilot, Grok, Meta AI, Mistral, DeepSeek, Poe, You, Phind. This is the assistant's own citation of a page |
+| `mcp-link` | The URL carries the mark of the live-page link this site writes at the end of an MCP flight or route answer (`src/api/mcp-live-page.ts`): `utm_source=mcp`, spelled so and once in the query as sent. Another casing (`MCP`), an encoded spelling (`%6dcp`), padding or a repeated mark is not the mark and reads `other`. A second `utm_source` that names an assistant, in either order (`utm_source=mcp&utm_source=chatgpt.com`: an assistant adding its own word to our link), is still `mcp-link`; any other second value (empty, a social site, free text) reads `other`. An assistant's Referer on such a URL is still `mcp-link` (our link, shown inside that assistant); a search, social or own Referer outranks the mark, as it does any copied `utm_source` |
+| `social-<network>` | Referer host or `utm_source` names one of ten social sites or forums; the value carries which one. See [Social networks](#social-networks) for the ten and what names each |
+| `social` | Referer host or `utm_source` names a social site that is not one of the ten: TikTok, Pinterest |
 | `calendar` | `utm_source=cal`, the link this site writes into its own calendar events |
 | `own` | Referer/Origin is one of our hosts, or `Sec-Fetch-Site` is `same-origin`/`same-site`. Our pages send `Referrer-Policy: no-referrer`, so the fetch-metadata header is what marks in-site clicks, assets and our own scripts' API calls |
 | `other` | Any other referrer, origin or `utm_source`, or `Sec-Fetch-Site: cross-site` with nothing named. Also a search engine's page as referrer/origin of an `/api/*` call: some script on that page, which is neither a search visit nor our extension (the extension sends no referrer) |
 | `direct` | `Sec-Fetch-Site: none`: typed, bookmarked, or opened from an app outside the browser |
 | `none` | No signal at all: most robots and scripts, and browsers too old to send fetch metadata |
 
-**Budget: 9 values, closed.** An unknown host or `utm_source` is `other`, never a
-new value; to recognise a new site, add its host to one of the lists. The lists
-a visitor's value is looked up in are `Map`s and `Set`s, and
-`classifyVisitSource` turns anything outside the nine into `other` before it
-returns.
+**Budget: 20 values, closed** (ten words, plus ten `social-<network>`). An
+unknown host or `utm_source` is `other`, never a new value; to recognise a new
+site, add its host to one of the lists. The lists a visitor's value is looked
+up in are `Map`s and `Set`s, and `classifyVisitSource` turns anything outside
+the twenty into `other` before it returns.
 Only the word is emitted: the referrer's host, path and query are read inside
 `classifyVisitSource` and go to no metric, span or log.
+
+#### Social networks
+
+A social arrival is counted under its network's name when the network is one
+of ten. Nothing else about the visit is kept: not the post, the subreddit, the
+account or the referrer's address.
+
+| Value | Referer or Origin host (itself or any subdomain) | Android app referrer | `utm_source` |
+|---|---|---|---|
+| `social-reddit` | `reddit.com` (so `www.`, `old.`, `out.`) | `com.reddit.frontpage` | `reddit`, or the host |
+| `social-x` | `t.co`, `x.com`, `twitter.com` | `com.twitter.android` | `twitter`, or a host (`x.com`) |
+| `social-facebook` | `facebook.com` (so `l.`, `lm.`, `m.`) | `com.facebook.katana` | `facebook`, or the host |
+| `social-instagram` | `instagram.com` (so `l.`) | | the host (`instagram.com`) |
+| `social-threads` | `threads.net`, `threads.com` | | a host (`threads.net`) |
+| `social-linkedin` | `linkedin.com`, `lnkd.in` | `com.linkedin.android` | `linkedin`, or a host |
+| `social-youtube` | `youtube.com` | | the host (`youtube.com`) |
+| `social-bluesky` | `bsky.app` (so `go.`) | | the host (`bsky.app`) |
+| `social-hackernews` | `news.ycombinator.com` | | the host (`news.ycombinator.com`) |
+| `social-flyertalk` | `flyertalk.com` | | the host (`flyertalk.com`) |
+| `social` | `tiktok.com`, `pinterest.com` | | the host |
+
+These are the hosts, packages and words that read `social` before the networks
+were named, each moved under its network and none added. So every value of the
+family starts with `social`, and one filter sums them to what
+`visit_source:social` alone used to read:
+
+```
+sum:starlink.http.request{client_class:browser AND method:get AND status_code:200 AND visit_source:social* AND NOT route:unmatched AND NOT route:/api* AND NOT route:/static AND NOT route:/feed.xml AND NOT route:/robots.txt AND NOT route:/sitemap.xml AND NOT route:/llms.txt AND NOT route:/badge.svg AND NOT route:/data/starlink-tails.csv AND NOT route:/cal AND NOT route:/embed AND NOT route:/.well-known/mcp-registry-auth} by {tenant}.as_count().rollup(sum, 86400)
+```
+
+Split it `by {visit_source,tenant}` to read the networks apart. The series
+runs unbroken across the deploy that named them: before it everything is
+`social`, after it `social` is TikTok and Pinterest only. **A query that still
+filters on `visit_source:social` exactly reads only those two from that deploy
+on, and shows no error**; write `visit_source:social*`.
+
+A link's mark is how an arrival is named when the app sends no referrer, which
+most phone apps' built-in browsers do not. The mark is `utm_source` and the
+word after it is one from the table, in any case, with spaces around it
+dropped: `https://unitedstarlinktracker.com/?utm_source=reddit`. A page reached
+by a marked link is the same page, prints no mark and names the unmarked
+address as its canonical. A real referrer outranks a mark, so a marked link
+copied from one network to another counts where it was clicked. The mark is a
+caller's to write: anyone can send `utm_source=reddit`, so the value is a
+ceiling, read with `client_class:browser` like every other.
+
+What names nothing: a network's name inside another host
+(`reddit.com.example.net`, `notreddit.com`), in a referrer's path or query, or
+after a userinfo `@`; an app package or `utm_source` that is not in the table
+(`x`, `hn`, `bluesky`, `social-reddit`); Meta's `fbclid` parameter. Those read
+as they did before: `other`, or whatever the rest of the request says.
+
+`assistant` and `mcp-link` are both a person sent by an assistant, split by
+whose link they followed. Until `mcp-link` shipped, both read `assistant`, so
+`visit_source:assistant` counts from before and after that deploy are not
+comparable; `visit_source:assistant OR visit_source:mcp-link` is the series
+that runs unbroken across it. The mark is a caller's to write, so `mcp-link`
+is a ceiling on real clicks of our link: read it with `client_class:browser`,
+on the routes the links point at (`/check-flight`, `/route-planner`). An assistant
+that replaces our mark with its own word leaves nothing of ours in the
+request, so that click reads `assistant` and cannot be told from a citation.
 
 A user agent alone never makes a request `assistant`. An assistant's fetcher is
 already `client_class:claude|gptbot|perplexity`; `visit_source:assistant` is a
@@ -203,7 +266,7 @@ A robot can send the header like any other; it only moves its requests out of
 Daily page arrivals on the United site from the US, by preload:
 
 ```
-sum:starlink.http.request{tenant:ua AND client_class:browser AND market:home AND method:get AND status_code:200 AND (visit_source:search OR visit_source:assistant OR visit_source:social) AND NOT route:/api* AND NOT route:/static AND NOT route:unmatched AND NOT route:/feed.xml AND NOT route:/robots.txt AND NOT route:/sitemap.xml AND NOT route:/llms.txt AND NOT route:/badge.svg AND NOT route:/data/starlink-tails.csv AND NOT route:/cal AND NOT route:/embed} by {preload}.as_count().rollup(sum, 86400)
+sum:starlink.http.request{tenant:ua AND client_class:browser AND market:home AND method:get AND status_code:200 AND (visit_source:search OR visit_source:assistant OR visit_source:mcp-link OR visit_source:social*) AND NOT route:/api* AND NOT route:/static AND NOT route:unmatched AND NOT route:/feed.xml AND NOT route:/robots.txt AND NOT route:/sitemap.xml AND NOT route:/llms.txt AND NOT route:/badge.svg AND NOT route:/data/starlink-tails.csv AND NOT route:/cal AND NOT route:/embed} by {preload}.as_count().rollup(sum, 86400)
 ```
 
 ### Rate-limit log
@@ -235,8 +298,8 @@ surfaces (`/newly-equipped`, `/feed.xml`, `/badge.svg`, `/embed`,
 and was already exceeded by the routes it did not list. 40 leaves room for a new URL family without a
 re-audit while staying well inside a sane per-metric tag budget.
 
-The share pictures (`/static/share/{flight|tail|airport}/….png`, the og:image
-of a flight, tail or airport page) are drawn per request but ride the
+The share pictures (`/static/share/{flight|tail|airport|airline}/….png`, the
+og:image of a flight, tail or airport page, or a hub airline page) are drawn per request but ride the
 `/static` family and its tag, for that reason. Tell them apart with
 `share_picture.request` (tags: `airline`, `kind`, `outcome`): `drawn` and
 `cached` are pictures, `moved` a dated flight address answered by the undated
@@ -246,11 +309,62 @@ card), `shed` a request over the process-wide drawing budget
 threw (logged; the request still gets the site's card). A rising `shed` count
 means something is enumerating picture addresses.
 
+The share control's tap beacon (`POST /static/share/tap`, body `sheet` or
+`copy`) rides the same family and tag. Read it with `share.control` (tags:
+`airline`, `action`): `shown` is a dated answer page served with the control
+to a browser that asked for the page itself (not a robot by its agent, not a
+preload); `sheet` and `copy` are taps, by how the tap was served. Taps over
+`shown` is the use rate on an airline site. The hub draws its control in the
+browser, so it has taps (`airline:all`) and no `shown`; set those against
+`http.request{route:/api/check-any-flight,visit_source:own}`. A tap is counted
+only for a POST with `Sec-Fetch-Site: same-origin` from a `client_class:browser`
+agent whose body is exactly one of the two words; every other POST gets the
+same empty 202 and no count. The flight, date and page are in neither the
+beacon nor the metric.
+
+"Your flights" on a homepage (the dated flights a browser checked, kept in
+that browser's localStorage; `src/client/recent-checks.ts`) rides the same
+family and tag with two addresses, both answered only for a `Sec-Fetch-Site:
+same-origin` request from a `client_class:browser` agent. `GET
+/static/recent/{FN}/{date}` returns the flight page's own headline for one
+row, from the database alone: it is not counted as a flight lookup, a share
+control shown or a calendar offer shown, and it makes no live aircraft lookup.
+`POST /static/recent/tap` (body `shown`, `opened` or `cleared`) feeds
+`recent.checks` (tags: `airline`, `action`): `shown` is a homepage that drew
+the list with at least one flight, `opened` a row's link followed, `cleared`
+the list emptied by its button. `opened` over `shown` is the use rate; `shown`
+over homepage visits is how many visitors come back with a flight kept. The
+hub's rows ask `/api/check-any-flight`, so they do appear in
+`http.request{route:/api/check-any-flight,visit_source:own}`. No flight, date
+or list is in the beacon or the metric, and the list itself never leaves the
+browser.
+
+"Tell me if this changes" on a dated flight page (`src/database/flight-notice.ts`)
+rides the same family and tag with three addresses, and only while the meta
+row `ALL:flight_notice_enabled` is `1`; otherwise each falls through to the
+static directory and answers as it always did. `GET /static/notice/sw.js` is
+the notice's service worker at a stable path (its bundle also has the usual
+hashed name). `POST /static/notice/subscribe` and `/unsubscribe` answer only a
+`Sec-Fetch-Site: same-origin` request from a `client_class:browser` agent on a
+pinned airline host, for that host's own flight number and a date up to 330
+days out. They feed `flight_notice` (tags: `airline`, `action`): `subscribed`
+and `unsubscribed` are taps; `sent`, `gone` and `failed` are the sender job's
+posts to a push service (`gone` removed every subscription of that browser;
+`failed` is retried up to five times); `expired` counts a sender tick that
+removed subscriptions whose flight had left, under `airline:all`. No flight,
+date, endpoint, address or agent is in the metric, a span or a log.
+
 To add a route, add it to `routes` (or `prefixRoutes`) in
 `src/server/app.ts` — the metric tag follows automatically. If a change would
 push the table past the budget, group the new URLs behind a prefix family
 rather than raising the number. Pure redirects (the www aliases, `/extension`
 → `/chrome`) are answered in `dispatch` before the table and take no tag.
+
+The addresses page fetchers guess for a plane (`/aircraft/{tail}`,
+`/tail/{tail}`, `/plane/{tail}`) are answered where an unmatched path would
+404, like the IndexNow key file, so they stay in `route:unmatched`: a tail the
+host can place is `status_code:301` (to its tail page) or `302` (to its row on
+`/fleet`), and every other guess is the `404` it was before.
 
 ### Discovery lag
 
@@ -292,7 +406,7 @@ that claim.
 | `starlink.united_check.budget_used` (gauge) | `airline` | Checks started in the last 24 hours, sampled on every tick of either job. Never above the limit |
 | `starlink.united_check.budget_limit` (gauge) | `airline` | The ceiling itself, 364, so a dashboard can draw the line |
 | `starlink.united_check.held` (counter) | `job:verifier\|discovery`, `class:settle\|reconfirm`, `airline` | One per tick a job had an aircraft due and sat out. `class:reconfirm` (a settled Starlink tail looked at again) with `settle` at zero is the ceiling working. `class:settle` (an unknown, unequipped or disputed tail) above zero means even new aircraft are waiting: the one to alarm on |
-| `starlink.fleet.check_skipped` (counter) | `reason:no_flights\|verifier_fresh\|just_read`, `fleet`, `airline` | A discovery turn that made no check. `verifier_fresh`: a settled tail the verifier confirmed inside its own window, put off a week. `just_read`: a tail still being settled that either job read in the last 12 hours; its next reading waits the usual 36 hours from that one, so two jobs cannot read one page twice in a minute and count it as two |
+| `starlink.fleet.check_skipped` (counter) | `reason:no_flights\|verifier_fresh\|just_read`, `fleet`, `airline` | A discovery turn that made no check. `verifier_fresh`: a settled tail the verifier confirmed inside its own window, put off a week. `just_read`: a tail still being settled that either job read in the last 12 hours; its next reading waits the usual 36 hours from that one, so two jobs cannot read one page twice in a minute and count it as two. The verifier counts one too when its reading is the first since a sheet listing: it sets the turn the listing moved up to where discovery's own reading would have set it |
 
 `starlink.vendor.request{vendor:united}` is still the count of checks and means what it meant.
 

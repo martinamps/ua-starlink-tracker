@@ -11,12 +11,13 @@ import { aircraftName } from "../airlines/aircraft-families";
 import {
   ageLabel,
   capitalize,
+  flightLabel,
+  flightPhrase,
   flightShare,
   fmt,
   monthDay,
-  probLabel,
-  probPhrase,
   probTier,
+  utcDayTime,
   wholeDates,
   zonedDeparture,
   zonedIsoDate,
@@ -26,6 +27,7 @@ import { type SeatbackLiveTv, seatbackLiveTv } from "../utils/aircraft-specs";
 import { toIata } from "../utils/airport-code";
 import { esc } from "./esc";
 import { meterHtml } from "./meter";
+import { shareControlHtml } from "./share";
 
 interface WireFlight {
   tail_number?: string | null;
@@ -44,6 +46,7 @@ interface WireSegment {
   aircraft_model?: string | null;
   origin?: string | null;
   destination?: string | null;
+  departure_time?: number | null;
   hasStarlink: boolean | null;
   verified_wifi?: string | null;
   verified_at?: number | null;
@@ -79,7 +82,41 @@ export interface CheckFlightBody {
   sameDayAlternatives?: WireAlternative[];
 }
 
-type AnswerTone = "yes" | "no" | "likely" | "maybe" | "unlikely" | "unknown";
+export const ANSWER_TONES = [
+  "yes",
+  "partial",
+  "no",
+  "likely",
+  "maybe",
+  "unlikely",
+  "unknown",
+] as const;
+export type AnswerTone = (typeof ANSWER_TONES)[number];
+
+/** One leg of the number on the date asked, as the server's own tables hold it. */
+export interface DayLeg {
+  origin: string;
+  destination: string;
+  departure_time: number | null;
+  /** The aircraft we hold on the leg that date, if any. */
+  tail: string | null;
+  /** Null for an aircraft we haven't checked, and for a leg with none known. */
+  starlink: boolean | null;
+  /** Held for this date; false for a leg known only from the number's recent routes. */
+  dated: boolean;
+  /** A plane a read too old to name it now found on the leg (tail is then
+   * null): what that read said, and when it was made (unix seconds). */
+  lastRead?: { tail: string; starlink: boolean | null; at: number };
+}
+
+/** The leg a no's one plane is assigned to, from the server's verdict: the
+ * API body names the plane in a sentence and carries no route. */
+export interface AssignedLeg {
+  tail: string;
+  origin: string;
+  destination: string;
+  departure_time: number | null;
+}
 
 export interface AnswerContext {
   flightNumber: string;
@@ -103,8 +140,21 @@ export interface AnswerContext {
   routePlannerEnabled: boolean;
   /** /fleet/{tail} serves on this host, for the planes we list. */
   tailPages: boolean;
+  /** The date's legs beyond those a yes names, on a page with no leg chosen. */
+  dayLegs?: DayLeg[];
+  /** The route of a no whose body names its plane only in a sentence. */
+  assignedLeg?: AssignedLeg;
+  /** The answer's aircraft is a logged sighting read back, last seen then
+   * (unix seconds); absent for an answer made now. */
+  seenAt?: number;
   /** Host for webcal:// links. */
   host: string;
+  /** This answer's own page: canonical host, with its date and leg. Absent
+   * where the answer has no page of its own. */
+  shareUrl?: string;
+  /** The flight-change notice's public key, beside the calendar offer; absent
+   * while its switch is off, and the card is then the one it always was. */
+  noticeKey?: string;
 }
 
 export interface FlightAnswer {
@@ -114,6 +164,10 @@ export interface FlightAnswer {
   html: string;
   /** True when the answer names an assigned aircraft; a live re-check can't improve it. */
   firm: boolean;
+  /** A partial answer's Starlink legs ("ORD → FLL"), for surfaces that print a figure. */
+  yesLegs?: string[];
+  /** A forecast's figure as its headline prints it ("74%", "<1%"). */
+  odds?: string;
 }
 
 const WATCH_MAX_DAYS_OUT = 330;
@@ -145,6 +199,7 @@ function wifiPhrase(v: string | null | undefined): string {
 
 const ANSWER_TONE: Record<AnswerTone, Tone> = {
   yes: "success",
+  partial: "warn",
   likely: "success",
   maybe: "warn",
   no: "neutral",
@@ -162,8 +217,12 @@ const NEUTRAL_CARD = "border-subtle bg-surface-elevated";
 /** A no reads as plainly as a yes: neutral headlines stay primary, not muted. */
 const headlineClass = (tone: Tone) => (tone === "neutral" ? "text-primary" : TONE_TEXT[tone]);
 
+/** The card headline's colour for an answer, for a surface that prints the
+ * headline outside the card (the homepage's remembered flights). */
+export const answerHeadlineClass = (answer: AnswerTone) => headlineClass(ANSWER_TONE[answer]);
+
 function row(label: string, valueHtml: string): string {
-  return `<div class="flex gap-3"><dt class="w-24 shrink-0 text-muted">${esc(label)}</dt> <dd class="min-w-0 text-secondary">${valueHtml}</dd></div> `;
+  return `<div class="flex flex-wrap gap-x-3"><dt class="w-24 shrink-0 text-muted">${esc(label)}</dt> <dd class="min-w-0 flex-1 basis-40 text-secondary">${valueHtml}</dd></div> `;
 }
 
 const tail = (t: string | null | undefined) =>
@@ -173,8 +232,13 @@ const tail = (t: string | null | undefined) =>
  * Only for listed tails: a fallback segment's tail may be on no roster. */
 const listedTail = (t: string | null | undefined, ctx: AnswerContext) =>
   ctx.tailPages && t && /^N[A-Z0-9]{1,5}$/.test(t)
-    ? `<a href="/fleet/${esc(t)}" class="font-mono text-primary hover:text-accent transition-colors">${esc(t)}</a>`
+    ? `<a href="${tailPagePath(t)}" class="font-mono text-primary hover:text-accent transition-colors">${esc(t)}</a>`
     : tail(t);
+
+// Joined at run time: written as one template, the address sat whole in the
+// browser bundle, and crawlers that read scripts for links requested the
+// template itself as a page (a 404 each time).
+const tailPagePath = (t: string) => ["", "fleet", esc(t)].join("/");
 
 const typeName = (t: string | null | undefined) => (t ? ` · ${esc(aircraftName(t))}` : "");
 
@@ -194,6 +258,16 @@ function flightRows(f: WireFlight, ctx: AnswerContext): string {
   return ` <dl class="mt-3 space-y-1.5 text-sm">${rows.join("")}</dl>`;
 }
 
+/** A no's Route and Departs rows, labelled as a yes card's are. */
+function assignedRows(leg: AssignedLeg, ctx: AnswerContext): string {
+  const rows = [row("Route", `${esc(leg.origin)} → ${esc(leg.destination)}`)];
+  if (leg.departure_time) {
+    const when = departs(leg.departure_time, leg.origin, ctx);
+    rows.push(row("Departs", `${esc(when.day)}, ${esc(when.time)}`));
+  }
+  return ` <dl class="mt-3 space-y-1.5 text-sm">${rows.join("")}</dl>`;
+}
+
 function liveTvLine(f: WireFlight, ctx: AnswerContext, leg = "", link = true): string {
   if (!ctx.liveTv) return "";
   const tier = seatbackLiveTv(f.fleet_type, f.aircraft_type);
@@ -209,21 +283,186 @@ const legLabel = (f: WireFlight) => {
   return dep && arr ? `${dep} → ${arr}` : null;
 };
 
+type Pair = { origin: string; destination: string };
+
+const flightPair = (f: WireFlight): Pair | null => {
+  const origin = toIata(f.departure_airport);
+  const destination = toIata(f.arrival_airport);
+  return origin && destination ? { origin, destination } : null;
+};
+
+const pairLabel = (p: Pair) => `${p.origin} → ${p.destination}`;
+const samePair = (a: Pair, b: Pair) => a.origin === b.origin && a.destination === b.destination;
+
+/**
+ * How each flight's leg reads in the answer. One leg held twice that date on
+ * two planes (two departures, or a swap whose new row is minutes off the old)
+ * would print one label twice, so those carry their departure time.
+ */
+function legLabels(flights: WireFlight[], ctx: AnswerContext): (string | null)[] {
+  return flights.map((f) => {
+    const leg = legLabel(f);
+    if (!leg || !f.departure_time) return leg;
+    const twice = flights.some(
+      (o) => o !== f && legLabel(o) === leg && o.tail_number !== f.tail_number
+    );
+    return twice ? `${leg} ${departs(f.departure_time, f.departure_airport, ctx).time}` : leg;
+  });
+}
+
 /**
  * The aircraft a yes names. A number can fly two legs in a day on two planes,
  * and a traveller is on one of them: each leg then carries its own plane, in
  * departure order. One plane, on one leg or on all of them, is named alone.
  */
-function yesPlanes(flights: WireFlight[]): string | null {
+function yesPlanes(flights: WireFlight[], ctx: AnswerContext): string | null {
   const tails = new Set(flights.map((f) => f.tail_number).filter(Boolean));
   if (tails.size < 2) return flights[0]?.tail_number ?? null;
+  const labels = legLabels(flights, ctx);
   return flights
-    .filter((f) => f.tail_number)
-    .map((f) => {
-      const leg = legLabel(f);
-      return leg ? `${leg} on ${f.tail_number}` : f.tail_number;
-    })
+    .flatMap((f, i) =>
+      f.tail_number ? [labels[i] ? `${labels[i]} on ${f.tail_number}` : f.tail_number] : []
+    )
     .join(", ");
+}
+
+/**
+ * The date's legs a yes does not cover: a yes lists Starlink legs only, so a
+ * leg on another aircraft, or one whose aircraft we don't hold, is absent
+ * from it. Dated legs always count. A leg known only from the number's recent
+ * routes counts when it connects to a leg already held, and no held leg
+ * already fills that place: routes that don't connect are other days'
+ * routings. Empty when the yes names no leg to tell the others from.
+ */
+export function unansweredLegs(
+  flights: WireFlight[] | undefined,
+  dayLegs: DayLeg[] | undefined
+): DayLeg[] {
+  if (!flights?.length || !dayLegs?.length) return [];
+  const answered: Pair[] = [];
+  for (const f of flights) {
+    const p = flightPair(f);
+    if (!p) return [];
+    answered.push(p);
+  }
+  const others: DayLeg[] = [];
+  const held = () => [...answered, ...others];
+  const fresh = (l: DayLeg) => l.origin !== l.destination && !held().some((h) => samePair(h, l));
+  for (const l of dayLegs) if (l.dated && fresh(l)) others.push(l);
+  const connects = (l: DayLeg) =>
+    held().some(
+      (h) =>
+        (l.destination === h.origin && !held().some((o) => o.destination === h.origin)) ||
+        (l.origin === h.destination && !held().some((o) => o.origin === h.destination))
+    );
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const l of dayLegs) {
+      if (!l.dated && fresh(l) && connects(l)) {
+        others.push(l);
+        grew = true;
+      }
+    }
+  }
+  return others;
+}
+
+/**
+ * Legs in the order they are flown: by departure time where every leg has
+ * one, else by how they connect (a leg nothing else arrives at leads).
+ */
+export function inTravelOrder<T extends Pair & { departure_time?: number | null }>(legs: T[]): T[] {
+  if (legs.every((l) => l.departure_time)) {
+    return [...legs].sort((a, b) => (a.departure_time ?? 0) - (b.departure_time ?? 0));
+  }
+  const left = [...legs];
+  const out: T[] = [];
+  while (left.length > 0) {
+    const last = out[out.length - 1];
+    const i = Math.max(
+      0,
+      last
+        ? left.findIndex((l) => l.origin === last.destination)
+        : left.findIndex((l) => !left.some((o) => o !== l && o.destination === l.origin))
+    );
+    out.push(...left.splice(i, 1));
+  }
+  return out;
+}
+
+/** The legs a yes does not cover, placed in travel order around the legs it does. */
+function uncoveredInOrder(flights: WireFlight[], dayLegs: DayLeg[] | undefined): DayLeg[] {
+  const others = unansweredLegs(flights, dayLegs);
+  if (others.length < 2) return others;
+  const covered = flights.flatMap((f) => {
+    const p = flightPair(f);
+    return p ? [{ ...p, departure_time: f.departure_time }] : [];
+  });
+  return inTravelOrder<Pair & { departure_time?: number | null }>([...covered, ...others]).filter(
+    (l): l is DayLeg => others.includes(l as DayLeg)
+  );
+}
+
+/** What we hold of a leg the yes does not cover, as a clause of the headline. */
+function otherLegClause(l: DayLeg, nowSec: number): string {
+  const leg = pairLabel(l);
+  if (!l.tail && l.lastRead) {
+    return `${leg} was on ${l.lastRead.tail} when we last read it, ${ageLabel(l.lastRead.at, nowSec)}`;
+  }
+  if (!l.tail) return `we have no aircraft for ${leg} yet`;
+  return l.starlink === false
+    ? `not on ${leg} (${l.tail})`
+    : `${leg} is on ${l.tail}, which we haven't checked`;
+}
+
+/**
+ * The headline of a yes that holds for some of the date's legs only. It names
+ * the legs it is for and says what we hold of each other leg, and never
+ * opens with a yes: a traveller on the other leg would read it as theirs.
+ */
+function partialHeadline(
+  on: string,
+  flights: WireFlight[],
+  others: DayLeg[],
+  status: string,
+  ctx: AnswerContext
+): string {
+  const labels = legLabels(flights, ctx);
+  const tails = new Set(flights.map((f) => f.tail_number).filter(Boolean));
+  const [onlyTail] = tails;
+  const yes =
+    tails.size === 1
+      ? `${[...new Set(labels)].join(" and ")} (${onlyTail}, ${status})`
+      : `${flights.map((f, i) => (f.tail_number ? `${labels[i]} on ${f.tail_number}` : labels[i])).join(", ")} (${status})`;
+  const clauses = others.map((l) => otherLegClause(l, ctx.nowSec));
+  const nos = clauses.filter((c) => c.startsWith("not on "));
+  const rest = clauses.filter((c) => !c.startsWith("not on "));
+  return `${on} has Starlink on ${yes}${nos.map((c) => `, ${c}`).join("")}${rest.map((c) => `; ${c}`).join("")}`;
+}
+
+/** A leg's plane from a read too old to name it now: the read, dated, and no Wi-Fi answer. */
+function lastReadHtml(r: NonNullable<DayLeg["lastRead"]>): string {
+  const plane = r.starlink === false ? `${tail(r.tail)}, a plane without Starlink` : tail(r.tail);
+  return `Not confirmed now. Our last read, ${esc(utcDayTime(r.at))}, had ${plane}`;
+}
+
+/** The legs a partial yes does not cover, each with what we hold and its own page. */
+function otherLegsHtml(others: DayLeg[], ctx: AnswerContext): string {
+  const blocks = others
+    .map((l) => {
+      const href = `/check-flight/${encodeURIComponent(ctx.flightNumber)}/${encodeURIComponent(ctx.date)}?origin=${encodeURIComponent(l.origin)}&destination=${encodeURIComponent(l.destination)}`;
+      const rows = [
+        row("Route", esc(pairLabel(l))),
+        row(
+          "Aircraft",
+          l.tail ? tail(l.tail) : l.lastRead ? lastReadHtml(l.lastRead) : "Not known to us yet"
+        ),
+        ...(l.tail ? [row("Wi-Fi", l.starlink === false ? "No Starlink" : "Not checked yet")] : []),
+      ];
+      return ` <dl class="mt-3 space-y-1.5 text-sm">${rows.join("")}</dl> <p class="mt-3 text-sm"><a href="${esc(href)}" rel="nofollow" class="text-accent hover:underline">Check ${esc(pairLabel(l))} on its own</a></p>`;
+    })
+    .join("");
+  return ` <div class="mt-4"><h3 class="text-sm font-semibold text-primary">${others.length === 1 ? "The other leg" : "The other legs"} that day</h3>${blocks}</div>`;
 }
 
 /** Live TV goes by aircraft type: legs on types that differ each get their own line. */
@@ -231,12 +470,13 @@ function liveTvLines(flights: WireFlight[], ctx: AnswerContext): string {
   const first = flights[0] ?? {};
   if (!ctx.liveTv) return "";
   const tier = (f: WireFlight) => seatbackLiveTv(f.fleet_type, f.aircraft_type);
-  const labelled = flights.filter((f) => legLabel(f));
-  if (labelled.length < 2 || labelled.every((f) => tier(f) === tier(labelled[0]))) {
+  const labels = legLabels(flights, ctx);
+  const labelled = flights.flatMap((f, i) => (labels[i] ? [{ f, label: labels[i] }] : []));
+  if (labelled.length < 2 || labelled.every(({ f }) => tier(f) === tier(labelled[0].f))) {
     return liveTvLine(first, ctx);
   }
   return labelled
-    .map((f, i) => liveTvLine(f, ctx, `${legLabel(f)}: `, i === labelled.length - 1))
+    .map(({ f, label }, i) => liveTvLine(f, ctx, `${label}: `, i === labelled.length - 1))
     .join("");
 }
 
@@ -309,28 +549,119 @@ function watchRow(ctx: AnswerContext, firm: boolean): string {
   const google = `https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcal)}`;
   const heading = `${CALENDAR_OFFER_ID}-title`;
   const add = '<span class="sr-only">Add to </span>';
-  return ` <section id="${CALENDAR_OFFER_ID}" aria-labelledby="${heading}" class="mt-4 border-t border-subtle pt-4"><h3 id="${heading}" class="text-sm font-semibold text-primary">Add this flight to your calendar</h3> <p class="mt-1 text-sm text-secondary">${firm ? CALENDAR_LEAD_FIRM : CALENDAR_LEAD_PENDING}</p> <ul class="mt-3 flex flex-wrap gap-2"><li><a href="${esc(webcal)}" data-watch="webcal" class="${CALENDAR_BUTTON}">${add}Apple Calendar or Outlook</a></li> <li><a href="${esc(google)}" data-watch="google" target="_blank" rel="noopener noreferrer" class="${CALENDAR_BUTTON}">${add}Google Calendar</a></li></ul> <p class="mt-3 text-xs text-muted">${CALENDAR_LAG} Or <a href="${esc(path)}" data-watch="ics" download class="text-accent underline hover:no-underline">download the event as a file</a>, a one-time copy that will not update.</p></section>`;
+  return ` <section id="${CALENDAR_OFFER_ID}" aria-labelledby="${heading}" class="mt-4 border-t border-subtle pt-4"><h3 id="${heading}" class="text-sm font-semibold text-primary">Add this flight to your calendar</h3> <p class="mt-1 text-sm text-secondary">${firm ? CALENDAR_LEAD_FIRM : CALENDAR_LEAD_PENDING}</p> <ul class="mt-3 flex flex-wrap gap-2"><li><a href="${esc(webcal)}" data-watch="webcal" class="${CALENDAR_BUTTON}">${add}Apple Calendar or Outlook</a></li> <li><a href="${esc(google)}" data-watch="google" target="_blank" rel="noopener noreferrer" class="${CALENDAR_BUTTON}">${add}Google Calendar</a></li></ul> <p class="mt-3 text-xs text-muted">${CALENDAR_LAG} Or <a href="${esc(path)}" data-watch="ics" download class="text-accent underline hover:no-underline">download the event as a file</a>, a one-time copy that will not update.</p>${noticeRow(ctx)}</section>`;
 }
+
+/** The notice control's wrapper, found by the page script. */
+export const NOTICE_CONTROL_ID = "flight-notice";
+
+/**
+ * "Tell me if this changes", under the calendar offer. Drawn hidden: the
+ * page script shows it only where the browser can take a notice, and on an
+ * iPhone outside a home-screen site it shows the hint instead, so the
+ * calendar above stays the way to follow the flight there.
+ */
+function noticeRow(ctx: AnswerContext): string {
+  if (!ctx.noticeKey) return "";
+  return ` <div id="${NOTICE_CONTROL_ID}" data-notice-key="${esc(ctx.noticeKey)}" hidden class="mt-4"><button type="button" data-notice-toggle hidden class="${CALENDAR_BUTTON}">Tell me if this changes</button> <p data-notice-status hidden class="mt-2 text-xs text-muted">${NOTICE_LEAD}</p><p data-notice-ios hidden class="mt-2 text-xs text-muted">On an iPhone, notices work once this site is added to your Home Screen. The calendar above follows the flight without that.</p></div>`;
+}
+
+export const NOTICE_LEAD =
+  "A browser notice when we see a different aircraft on this flight or its Starlink answer changes, and once when the aircraft is first assigned. No account or email. It stops after departure.";
 
 /** The page's one swap caveat: firm cards carry it, nothing else repeats it. */
 const CHANGE_NOTE = "Aircraft can be swapped before departure.";
 
 /** The caveat with its remedy right under it: a calendar event that follows a swap. */
 const swapNote = (ctx: AnswerContext) =>
-  ` <p class="mt-3 text-sm text-muted">${CHANGE_NOTE}</p>${watchRow(ctx, true)}`;
+  ` <p class="mt-3 text-sm text-muted">${ctx.seenAt ? `${esc(seenNote(ctx.seenAt))} ` : ""}${CHANGE_NOTE}</p>${watchRow(ctx, true)}`;
+
+/** A read-back sighting dated in UTC: true however late the page is read. */
+export const seenNote = (seenAt: number) => `Aircraft as of ${utcDayTime(seenAt)}.`;
+
+/** A no's one aircraft and what it has instead, as the card's rows say it;
+ * null for any other answer, and for a no that names several aircraft. */
+export function noPlaneLine(body: CheckFlightBody): string | null {
+  const segments = body.fallback?.segments ?? [];
+  const [only] = segments;
+  if (body.hasStarlink !== false || segments.length !== 1 || only.hasStarlink !== false) {
+    return null;
+  }
+  const type = only.aircraft_model ? ` (${aircraftName(only.aircraft_model)})` : "";
+  return `${only.tail_number}${type} has ${wifiPhrase(only.verified_wifi)}.`;
+}
+
+const listed = (items: string[], last: string) =>
+  items.length < 3
+    ? items.join(` ${last} `)
+    : `${items.slice(0, -1).join(", ")} ${last} ${items[items.length - 1]}`;
+
+/**
+ * The headline of a lookup that found the number's aircraft and can't say no
+ * for all of them: at least one is a tail we hold no check for. It names that
+ * tail, with its leg where the legs are known, and says no only for the legs
+ * whose aircraft we did check. The API answers such a date `hasStarlink:
+ * false` once any leg is a checked no, so the unchecked tail can sit anywhere
+ * in the list.
+ */
+function uncheckedHeadline(on: string, segments: WireSegment[], ctx: AnswerContext): string {
+  const labels = legLabels(
+    segments.map((s) => ({
+      tail_number: s.tail_number,
+      departure_airport: s.origin,
+      arrival_airport: s.destination,
+      departure_time: s.departure_time,
+    })),
+    ctx
+  );
+  // One plane on one leg is the whole flight; a leg label would add nothing.
+  const byLeg = segments.length > 1 && labels.every(Boolean);
+  const legsOf = (checkedNo: boolean) => {
+    const legs = new Map<string, string[]>();
+    segments.forEach((s, i) => {
+      if ((s.hasStarlink === false) !== checkedNo) return;
+      const held = legs.get(s.tail_number) ?? [];
+      const label = labels[i];
+      if (byLeg && label && !held.includes(label)) held.push(label);
+      legs.set(s.tail_number, held);
+    });
+    return [...legs];
+  };
+  const unchecked = legsOf(false).map(([t, legs]) =>
+    byLeg ? `${t} for ${listed(legs, "and")}` : t
+  );
+  const nos = legsOf(true);
+  const no =
+    nos.length === 0
+      ? ""
+      : byLeg
+        ? `; no Starlink on ${listed(
+            nos.map(([t, legs]) => `${listed(legs, "or")} (${t})`),
+            "or"
+          )}`
+        : `; ${listed(
+            nos.map(([t]) => t),
+            "and"
+          )} ${nos.length === 1 ? "doesn't" : "don't"} have Starlink`;
+  return `Not sure yet — ${on} is on ${listed(unchecked, "and")}, which we haven't checked${no}`;
+}
 
 function card(answer: AnswerTone, headline: string, body: string): string {
   const tone = ANSWER_TONE[answer];
   return `<div class="rounded-lg border p-5 ${TONE_CARD[tone] ?? NEUTRAL_CARD}" data-tone="${answer}"><h2 class="font-display text-xl ${headlineClass(tone)} text-balance">${wholeDates(esc(headline))}</h2> ${body}</div>`;
 }
 
-function probabilityBar(p: number, answer: AnswerTone): string {
+/** The API's lead on a subfleet answer, "~4% Starlink probability: ", which
+ * the card's headline already says. The share's edges take no "~". */
+const SHARE_LEAD = /^(?:~\d+|<1|>99)% Starlink probability: /;
+
+function probabilityBar(p: number, answer: AnswerTone, tracked = 1): string {
   return meterHtml(p, {
     color: toneColor(ANSWER_TONE[answer]),
     size: "md",
     className: "mt-3",
     bg: "bg-base",
-    label: `${probLabel(p)} chance of Starlink`,
+    label: `${flightLabel(p, tracked)} chance of Starlink`,
   });
 }
 
@@ -391,7 +722,7 @@ function countedAnswer(
       ? `Not yet for ${on} — ${whose} has no ${c.aircraft} connected`
       : `Not yet for ${on}, by ${whose}`;
   const tone: AnswerTone = every ? "unknown" : probTier(0);
-  const said = capitalize((body.message ?? "").replace(/^~\d+% Starlink probability: /, ""));
+  const said = capitalize((body.message ?? "").replace(SHARE_LEAD, ""));
   const note = forecastNote(body, ctx);
   const html = card(
     tone,
@@ -401,7 +732,55 @@ function countedAnswer(
   return { tone, headline, html, firm: false };
 }
 
+/**
+ * What an answer said, as the homepage's "Your flights" keeps it and compares
+ * it later (src/client/recent-checks.ts). One builder for the flight page, its
+ * live re-check and the row's own answer, so all three keep the same facts.
+ */
+export function answerShown(answer: FlightAnswer, body: CheckFlightBody) {
+  return {
+    tone: answer.tone,
+    firm: answer.firm,
+    tails: answerTails(body),
+    headline: answer.headline,
+    ...(answer.odds ? { odds: answer.odds } : {}),
+  };
+}
+
+/**
+ * The aircraft an answer names, sorted: a yes's planes, a no's, or the one a
+ * type answer was scheduled on. Empty for an answer that names none.
+ */
+export function answerTails(body: CheckFlightBody): string[] {
+  const named =
+    body.hasStarlink === true
+      ? (body.flights ?? []).map((f) => f.tail_number)
+      : body.hasStarlink === false
+        ? [
+            ...(body.fallback?.segments ?? []).map((s) => s.tail_number),
+            body.message?.match(/assigned to tail (\S+),/)?.[1],
+          ]
+        : [body.assignment?.tail_number];
+  return [...new Set(named.filter((t): t is string => !!t))].sort();
+}
+
+/** The answer has a page worth passing on: not a failed lookup, and not a
+ * date already over, whose card says only that we can't tell. */
+export const shareOffered = (body: CheckFlightBody, ctx: AnswerContext) =>
+  !!ctx.shareUrl && !body.error && !datePassed(ctx);
+
+/** The answer card, with the share control as its last line for every verdict alike. */
 export function renderFlightAnswer(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
+  const answer = answerCard(body, ctx);
+  if (!ctx.shareUrl || !shareOffered(body, ctx)) return answer;
+  // card() closes with the one </div> this goes in front of.
+  return {
+    ...answer,
+    html: `${answer.html.slice(0, -"</div>".length)}${shareControlHtml(ctx.shareUrl)}</div>`,
+  };
+}
+
+function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   const fn = ctx.flightNumber;
   const on = `${fn} on ${monthDay(ctx.date, ctx.nowSec)}`;
 
@@ -423,14 +802,26 @@ export function renderFlightAnswer(body: CheckFlightBody, ctx: AnswerContext): F
     const flights = body.flights ?? [];
     const first = flights[0] ?? {};
     const verified = body.confidence !== "likely";
-    const headline = `Yes — ${on} has Starlink (${[yesPlanes(flights), verified ? "verified" : (ctx.listedStatus ?? "listed, not yet verified")].filter(Boolean).join(", ")})`;
+    const status = verified ? "verified" : (ctx.listedStatus ?? "listed, not yet verified");
+    const others = uncoveredInOrder(flights, ctx.dayLegs);
+    const partial = others.length > 0;
+    const headline = partial
+      ? partialHeadline(on, flights, others, status, ctx)
+      : `Yes — ${on} has Starlink (${[yesPlanes(flights, ctx), status].filter(Boolean).join(", ")})`;
     const legs = flights.map((f) => flightRows(f, ctx)).join("");
+    const tone: AnswerTone = partial ? "partial" : "yes";
     const html = card(
-      "yes",
+      tone,
       headline,
-      `${legs}${body.message ? ` <p class="mt-3 text-sm text-secondary">${esc(body.message)}</p>` : ""}${liveTvLines(flights, ctx)}${flightAwareLink(first, ctx)}${swapNote(ctx)}`
+      `${legs}${body.message ? ` <p class="mt-3 text-sm text-secondary">${esc(body.message)}</p>` : ""}${liveTvLines(flights, ctx)}${flightAwareLink(first, ctx)}${partial ? otherLegsHtml(others, ctx) : ""}${swapNote(ctx)}`
     );
-    return { tone: "yes", headline, html, firm: true };
+    return {
+      tone,
+      headline,
+      html,
+      firm: true,
+      ...(partial ? { yesLegs: [...new Set(flights.map((f) => legLabel(f) ?? ""))] } : {}),
+    };
   }
 
   const segments = body.fallback?.segments ?? [];
@@ -439,7 +830,7 @@ export function renderFlightAnswer(body: CheckFlightBody, ctx: AnswerContext): F
     const first = segments[0];
     const headline = firmNo
       ? `No — ${on} doesn't have Starlink`
-      : `Not sure yet — ${on} is on ${first.tail_number}, which we haven't checked`;
+      : uncheckedHeadline(on, segments, ctx);
     const segHtml = segments
       .map((s) => {
         const rows = [row("Aircraft", `${tail(s.tail_number)}${typeName(s.aircraft_model)}`)];
@@ -475,11 +866,14 @@ export function renderFlightAnswer(body: CheckFlightBody, ctx: AnswerContext): F
       body.message && /degraded/i.test(body.message)
         ? " We couldn't run the live swap check just now."
         : "";
-    const origin = body.flights?.[0]?.departure_airport ?? ctx.origin;
+    // Only for the plane the sentence names: a re-check that found another
+    // plane draws no route the server read for the first one.
+    const leg = m && ctx.assignedLeg?.tail === m[1] ? ctx.assignedLeg : null;
+    const origin = body.flights?.[0]?.departure_airport ?? leg?.origin ?? ctx.origin;
     const html = card(
       "no",
       headline,
-      `<p class="mt-2 text-sm text-secondary">${detail}${degraded}</p>${swapNote(ctx)}${alternativesHtml(body.sameDayAlternatives, ctx, origin)}`
+      `<p class="mt-2 text-sm text-secondary">${detail}${degraded}</p>${leg ? assignedRows(leg, ctx) : ""}${swapNote(ctx)}${alternativesHtml(body.sameDayAlternatives, ctx, origin)}${leg ? routePlannerCta(leg.origin, leg.destination, ctx) : ""}`
     );
     return { tone: "no", headline, html, firm: true };
   }
@@ -526,24 +920,26 @@ export function renderFlightAnswer(body: CheckFlightBody, ctx: AnswerContext): F
   }
 
   // A type rule is a yes for every aircraft that can fly the number, not a forecast.
+  const n = pred.n_observations ?? 0;
   const typeRule = body.confidence === "type" && pred.probability >= 1 && !body.airline_count;
   const tone: AnswerTone = typeRule ? "yes" : probTier(pred.probability);
   const headline = typeRule
     ? `Yes — every aircraft that flies ${fn} has Starlink`
-    : `${capitalize(probPhrase(pred.probability))} chance ${on} has Starlink`;
-  const n = pred.n_observations ?? 0;
+    : `${capitalize(flightPhrase(pred.probability, n))} chance ${on} has Starlink`;
   // The headline already gives the number, so the API's "~N% Starlink probability:" lead goes.
   const basis =
     body.confidence === "predicted"
       ? n > 0
         ? `Based on the aircraft on ${fmt(n)} recent ${fn} flights.`
         : `We haven't seen ${fn} yet, so this is our estimate for flights like it.`
-      : capitalize((body.message ?? "").replace(/^~\d+% Starlink probability: /, ""));
+      : capitalize((body.message ?? "").replace(SHARE_LEAD, ""));
   const note = forecastNote(body, ctx);
   // A type rule's headline is the whole answer; the API's sentence would repeat it.
   const detail = typeRule
     ? ""
-    : `${probabilityBar(pred.probability, tone)} <p class="mt-3 text-sm text-secondary">${esc(basis)} ${esc(note)}</p>`;
+    : `${probabilityBar(pred.probability, tone, n)} <p class="mt-3 text-sm text-secondary">${esc(basis)} ${esc(note)}</p>`;
   const html = card(tone, headline, `${detail}${watchRow(ctx, false)}`);
-  return { tone, headline, html, firm: false };
+  return typeRule
+    ? { tone, headline, html, firm: false }
+    : { tone, headline, html, firm: false, odds: flightLabel(pred.probability, n) };
 }

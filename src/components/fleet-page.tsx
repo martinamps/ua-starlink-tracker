@@ -13,18 +13,21 @@ import {
   trackingMethod,
   typeGapSentences,
 } from "../airlines/published-count";
-import { AIRLINES, type SiteConfig } from "../airlines/registry";
+import { AIRLINES, type AirlineConfig, type SiteConfig } from "../airlines/registry";
 import type { AirlineChartCount, AirlineChartGaps } from "../database/roster";
+import type { FleetSearchResult } from "../server/fleet-search";
 import type { FleetAnchorRow, FleetPageData } from "../types";
 import { ShareCardLink } from "./atoms";
 import { type CiteStat, CiteThis } from "./cite-this";
-import { HangarFloor, type TailMarks, TailRegistry } from "./fleet/hangar";
-import { InstallPaceSection, LivePulse } from "./fleet/pace";
+import { HangarFloor, TAIL_REGISTRY_ID, type TailMarks, TailRegistry } from "./fleet/hangar";
+import { InTheAir } from "./fleet/in-the-air";
+import { InstallPaceSection } from "./fleet/pace";
 import { InstallPipelineSection, type PipelineMap } from "./fleet/pipeline";
 import { providerLabels } from "./fleet/providers";
+import { FleetSearch } from "./fleet/search";
 import { CarrierSection, type FleetTypeLink, TypeBarsSection } from "./fleet/type-bars";
 import type { Link } from "./layout";
-import { EYEBROW, PANEL, PageHeader, PageShell, SECTION_WIDE } from "./layout";
+import { ClientScriptTag, EYEBROW, PANEL, PageHeader, PageShell, SECTION_WIDE } from "./layout";
 import { tailHref } from "./tail-link";
 import { TrackerLinks } from "./tracker-links";
 import { fmt, pct, shortDate } from "./ui/format";
@@ -111,6 +114,32 @@ function SubfleetLine({
   );
 }
 
+/** What the box answers for on this site, from its own rows: a tail it has,
+ * a type page it serves, and the shape of a flight number. */
+function searchExamples(
+  site: SiteConfig,
+  data: FleetPageData,
+  typeLinks: FleetTypeLink[]
+): string[] {
+  const code = site.scope !== "ALL" ? AIRLINES[site.scope] : null;
+  const tail = data.allTails.find((t) => t.provider === "starlink")?.tail ?? data.allTails[0]?.tail;
+  return [
+    ...(tail ? [`a tail like ${tail}`] : []),
+    ...(typeLinks[0] ? [`a type like ${typeLinks[0].short}`] : []),
+    ...(code ? [`a flight like ${code.iata}123`] : []),
+  ];
+}
+
+function searchPlaceholder(
+  site: SiteConfig,
+  data: FleetPageData,
+  typeLinks: FleetTypeLink[]
+): string {
+  const code = site.scope !== "ALL" ? AIRLINES[site.scope] : null;
+  const tail = data.allTails.find((t) => t.provider === "starlink")?.tail ?? data.allTails[0]?.tail;
+  return [tail, typeLinks[0]?.short, code ? `${code.iata}123` : null].filter(Boolean).join(", ");
+}
+
 interface FleetPageProps {
   data: FleetPageData;
   site: SiteConfig;
@@ -131,6 +160,31 @@ interface FleetPageProps {
   typeLinks?: FleetTypeLink[];
   /** /install-rate when this host serves it. */
   installRateHref?: string | null;
+  /** The /routes coastline image; without it the in-the-air block draws no map. */
+  basemapHref?: string | null;
+  /** The answer to /fleet?q=, when the visit carried one. */
+  search?: FleetSearchResult | null;
+  /** The query as typed, refilled into the box. */
+  searchValue?: string;
+  /** The data's own last-updated date, "November 30, 2026"; never the request clock. */
+  asOf?: string;
+}
+
+/**
+ * The header's count as one dated sentence that answers the page's question by
+ * itself, for an airline counted tail by tail with no chart of its own beside
+ * it (the header's plain case). llms.txt states the same sentence.
+ */
+export function fleetOpening(
+  cfg: AirlineConfig,
+  data: Pick<FleetPageData, "totalStarlink" | "totalFleet">,
+  asOf: string | undefined,
+  /** The header's other cases: a partner's parts, or the airline's own chart. */
+  other: { countParts?: string | null; airlineCount?: AirlineChartCount | null } = {}
+): string | null {
+  if (!asOf || data.totalFleet === 0 || other.countParts || other.airlineCount) return null;
+  if (trackingMethod(cfg) === "type") return null;
+  return `As of ${asOf}, ${fmt(data.totalStarlink)} of ${fmt(data.totalFleet)} ${cfg.shortName} aircraft (${pct(data.totalStarlink, data.totalFleet)}) have Starlink.`;
 }
 
 export default function FleetPage({
@@ -145,6 +199,10 @@ export default function FleetPage({
   countParts = null,
   typeLinks = [],
   installRateHref = null,
+  basemapHref = null,
+  search = null,
+  searchValue,
+  asOf,
 }: FleetPageProps) {
   const pipeline: PipelineMap = new Map(data.progressTails.map((r) => [r.tail, r]));
   const marks: TailMarks = {
@@ -215,10 +273,12 @@ export default function FleetPage({
               .
             </>
           ) : (
-            <>
-              {fmt(data.totalStarlink)} of {fmt(data.totalFleet)} aircraft (
-              {pct(data.totalStarlink, data.totalFleet)}) have Starlink.
-            </>
+            (scopeCode && fleetOpening(AIRLINES[scopeCode], data, asOf)) || (
+              <>
+                {fmt(data.totalStarlink)} of {fmt(data.totalFleet)} aircraft (
+                {pct(data.totalStarlink, data.totalFleet)}) have Starlink.
+              </>
+            )
           )
         }
       >
@@ -241,6 +301,13 @@ export default function FleetPage({
         />{" "}
         {typeGaps && <p className="mt-2 text-sm text-secondary text-pretty">{typeGaps}</p>}
       </PageHeader>{" "}
+      <FleetSearch
+        result={search}
+        examples={searchExamples(site, data, typeLinks)}
+        placeholder={searchPlaceholder(site, data, typeLinks)}
+        value={searchValue}
+        registryHref={data.allTails.length > 0 ? `#${TAIL_REGISTRY_ID}` : null}
+      />{" "}
       {!scopeCode && (
         <div className={SECTION_WIDE}>
           <TrackerLinks />
@@ -251,7 +318,7 @@ export default function FleetPage({
         typeLinks={typeLinkByFamily}
         unknownLabel={labels.unknown.toLowerCase()}
       />{" "}
-      <LivePulse pulse={data.pulse} />{" "}
+      <InTheAir pulse={data.pulse} site={site} basemapHref={basemapHref} />{" "}
       <InstallPaceSection pace={data.installPace} projectionHref={installRateHref} />{" "}
       <InstallPipelineSection
         progress={data.progress}
@@ -275,6 +342,7 @@ export default function FleetPage({
         tailHref={(tail) => tailHref(site, tail)}
       />{" "}
       <ShareCardLink path={shareCard} /> <CiteThis site={site} cite={cite} />{" "}
+      {(data.allTails.length > 0 || data.pulse.legs.length > 0) && <ClientScriptTag name="fleet" />}
     </PageShell>
   );
 }

@@ -635,7 +635,9 @@ describe("a stale sheet import neither makes nor ends a count", () => {
     expect(outcomes()).toEqual(["counted:first_read"]);
     const feed = await page(db, "/feed.xml");
     const entry = feed.split("<entry>").find((e) => e.includes("N16234")) ?? "";
-    expect(entry).toContain("now has Starlink");
+    // Counted on one read: in the feed, but not as an aircraft we have verified.
+    expect(entry).toContain("listed with Starlink, not yet verified");
+    expect(entry).not.toContain("now has Starlink");
     expect(feed).not.toContain("Correction");
     expect(await page(db, "/newly-equipped")).not.toContain("Correction");
 
@@ -900,7 +902,8 @@ describe("what a visitor is told while the count stands, and after it is taken b
     const feed = await get("/feed.xml");
     expect(feed.status).toBe(200);
     const entry = feed.body.split("<entry>").find((e) => e.includes("N673UA")) ?? "";
-    expect(entry).toContain("now has Starlink");
+    expect(entry).toContain("listed with Starlink, not yet verified");
+    expect(entry).not.toContain("now has Starlink");
     expect(entry).toContain("Counted on two sources");
 
     const page = await get("/fleet/N673UA");

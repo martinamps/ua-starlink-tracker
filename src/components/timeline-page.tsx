@@ -9,6 +9,7 @@ import {
 import type { InstallRateStats } from "../utils/install-rate";
 import { CumulativeInstallsChart, PaceBullets } from "./charts/cumulative-installs";
 import { nearestPaceGap, paceWindowSpan } from "./charts/rollout-math";
+import { whenAnswer } from "./install-rate-page";
 import type { Link } from "./layout";
 import { PageHeader, PageShell, Section, StatInline } from "./layout";
 import { pct } from "./ui/format";
@@ -64,6 +65,9 @@ export default function TimelinePage({
   const gap = nearestPaceGap(stats);
   const caveat = programmeExclusionCaveat(cfg.code);
   const showPace = site.features.installRatePage && stats.months.length > 0;
+  // The sentence that opens /install-rate, from the stats the chart below
+  // draws its dashed line from: one pace, so the two cannot name two months.
+  const when = whenAnswer({ code: cfg.code, shortName: cfg.shortName, stats });
   const links = [
     ...(site.features.fleetPage ? [{ href: "/fleet", label: "Fleet" }] : []),
     ...(site.features.checkFlightPage ? [{ href: "/check-flight", label: "Check a flight" }] : []),
@@ -78,7 +82,7 @@ export default function TimelinePage({
           <>
             <StatInline n={stats.equipped} /> of <StatInline n={stats.total} /> {cfg.shortName}{" "}
             aircraft{stats.rosterDisagrees ? "" : ` (${pct(stats.equipped, stats.total)})`} have
-            Starlink as of {asOfDate}.
+            Starlink as of {asOfDate}.{when && <> {when.dek}</>}
           </>
         }
       >

@@ -120,13 +120,11 @@ function SpecCard({ id, name, spec }: { id: string; name: string; spec: Aircraft
       <div className="flex justify-between gap-4">
         <dt className="text-muted">{label}</dt>{" "}
         <dd className="text-secondary text-right tabular-nums">
-          {value}
-          {unit && (
-            <>
-              <TextGap />
-              <span className="text-muted ml-0.5">{unit}</span>
-            </>
-          )}
+          {/* One text node with a real space in it, not a margin: a copy of
+              the card read "76.3ft", and so does a reader's description when
+              the space stands in a node by itself. */}
+          {unit ? `${value} ` : value}
+          {unit && <span className="text-muted">{unit}</span>}
         </dd>
       </div>{" "}
     </>
@@ -140,8 +138,15 @@ function SpecCard({ id, name, spec }: { id: string; name: string; spec: Aircraft
       aria-hidden="true"
       className="spec-card absolute top-full left-0 mt-1 w-64 bg-surface-elevated border border-subtle rounded-lg p-3 text-xs shadow-xl z-20 block"
     >
-      <span className="block font-display text-sm text-primary mb-2">{name}</span>{" "}
-      <dl className="space-y-1 mb-2">
+      {/* The block's own heading already says the name, just above, so the
+          card's copy is drawn by CSS from data-name: as text it doubled the
+          name in the page's plain text and the trigger's description
+          ("CRJ700 CRJ700 Seats 70"). */}
+      <span
+        data-name={name}
+        className="spec-card-name block font-display text-sm text-primary mb-2"
+      />
+      <dl id={`${id}-rows`} className="space-y-1 mb-2">
         {row("Seats", spec.seats)}
         {row("Wingspan", spec.wingspan_ft, "ft")}
         {row("Length", spec.length_ft, "ft")}
@@ -150,7 +155,10 @@ function SpecCard({ id, name, spec }: { id: string; name: string; spec: Aircraft
         {row("First flight", spec.first_flight)}
         {row("Engines", spec.engines)}
       </dl>{" "}
-      <span className="block text-xs text-secondary leading-snug pt-2 border-t border-subtle">
+      <span
+        id={`${id}-fact`}
+        className="block text-xs text-secondary leading-snug pt-2 border-t border-subtle"
+      >
         {spec.fun_fact}
       </span>
     </span>
@@ -196,7 +204,9 @@ function FamilyBlock({
               spec ? "text-secondary hover:text-accent cursor-help" : "text-secondary"
             }`}
             tabIndex={spec ? 0 : -1}
-            aria-describedby={spec ? specId : undefined}
+            // The rows and the fact, not the whole card: a description that
+            // opens with the name repeats what the trigger itself reads.
+            aria-describedby={spec ? `${specId}-rows ${specId}-fact` : undefined}
           >
             <span className="block truncate">{name}</span>{" "}
             {spec && <SpecCard id={specId} name={name} spec={spec} />}
@@ -278,7 +288,7 @@ export function HangarFloor({
           </>
         }
       />
-      <div className="fam-container gap-3">
+      <div className="fam-container">
         {hangarFamilies.map((fam) => (
           <Fragment key={fam.family}>
             <FamilyBlock
@@ -318,6 +328,9 @@ function registryDot(t: FleetTail, marks: TailMarks): { ch?: string; cls: string
   return { cls: "" };
 }
 
+/** The registry's fold, the target of /fleet's "jump to the registry" link. */
+export const TAIL_REGISTRY_ID = "tail-registry";
+
 export function TailRegistry({
   allTails,
   marks,
@@ -345,47 +358,56 @@ export function TailRegistry({
           : "to open it on FlightAware."}
       </p>{" "}
       <ProviderLegend counts={counts} labels={labels} className="mb-4" />
-      <div
-        className="tail-registry bg-surface border border-subtle rounded-lg p-4 font-mono text-xs leading-[2] columns-[20ch] gap-x-3"
-        style={{ "--tail-rows": allTails.length } as CSSProperties}
-      >
-        {allTails.map((t) => {
-          const dot = registryDot(t, marks);
-          const own = tailHref?.(t.tail) ?? null;
-          const abbr = t.family === "unknown" ? "—" : familyLabel(t.family, typeLinks);
-          // The space after each row draws nothing between these flex rows,
-          // but keeps one row's type from running into the next tail in the
-          // page's plain text ("E175N105SY"), as a crawler that doesn't
-          // render reads it. The glyph that used to sit there is CSS now.
-          return (
-            <Fragment key={t.tail}>
-              <a
-                id={`t-${t.tail}`}
-                {...(own
-                  ? { href: own }
-                  : {
-                      href: `https://flightaware.com/live/flight/${t.tail}`,
-                      target: "_blank",
-                      rel: "nofollow noreferrer noopener",
-                    })}
-                title={`${familyLabel(t.family, typeLinks)} · ${tailTitle(t, marks, labels)}`}
-                // The row shows a tail and a type; its Wi-Fi is colour and a
-                // glyph, so the name says it (a title alone is often skipped).
-                // It opens with the row's own text, space and all, as speech
-                // control expects (WCAG 2.5.3).
-                aria-label={`${t.tail} ${abbr} · ${wifiNote(t, marks, labels)}`}
-                // The glyph is drawn by CSS from data-dot (an empty box where
-                // there is none), as on a type page's list: one element fewer
-                // on each of 1.6k rows. The name above already says it.
-                data-dot={dot.ch}
-                className={`${registryClass(t, marks)}${dot.cls}`}
-              >
-                <span className="tail-num">{t.tail}</span> <span className="tail-abbr">{abbr}</span>
-              </a>{" "}
-            </Fragment>
-          );
-        })}
-      </div>
+      {/* Open in the HTML, as crawlers and a page with no script read it; on a
+          phone the fleet bundle folds it shut, since 1.6k rows there run
+          about 20,000px. A #t-{tail} jump or a find-in-page opens it again. */}
+      <details id={TAIL_REGISTRY_ID} open data-fold-narrow="">
+        <summary className="mb-3 cursor-pointer text-sm text-accent hover:underline">
+          All {fmt(allTails.length)} aircraft by tail
+        </summary>{" "}
+        <div
+          className="tail-registry bg-surface border border-subtle rounded-lg p-4 font-mono text-xs leading-[2] columns-[20ch] gap-x-3"
+          style={{ "--tail-rows": allTails.length } as CSSProperties}
+        >
+          {allTails.map((t) => {
+            const dot = registryDot(t, marks);
+            const own = tailHref?.(t.tail) ?? null;
+            const abbr = t.family === "unknown" ? "—" : familyLabel(t.family, typeLinks);
+            // The space after each row draws nothing between these flex rows,
+            // but keeps one row's type from running into the next tail in the
+            // page's plain text ("E175N105SY"), as a crawler that doesn't
+            // render reads it. The glyph that used to sit there is CSS now.
+            return (
+              <Fragment key={t.tail}>
+                <a
+                  id={`t-${t.tail}`}
+                  {...(own
+                    ? { href: own }
+                    : {
+                        href: `https://flightaware.com/live/flight/${t.tail}`,
+                        target: "_blank",
+                        rel: "nofollow noreferrer noopener",
+                      })}
+                  title={`${familyLabel(t.family, typeLinks)} · ${tailTitle(t, marks, labels)}`}
+                  // The row shows a tail and a type; its Wi-Fi is colour and a
+                  // glyph, so the name says it (a title alone is often skipped).
+                  // It opens with the row's own text, space and all, as speech
+                  // control expects (WCAG 2.5.3).
+                  aria-label={`${t.tail} ${abbr} · ${wifiNote(t, marks, labels)}`}
+                  // The glyph is drawn by CSS from data-dot (an empty box where
+                  // there is none), as on a type page's list: one element fewer
+                  // on each of 1.6k rows. The name above already says it.
+                  data-dot={dot.ch}
+                  className={`${registryClass(t, marks)}${dot.cls}`}
+                >
+                  <span className="tail-num">{t.tail}</span>{" "}
+                  <span className="tail-abbr">{abbr}</span>
+                </a>{" "}
+              </Fragment>
+            );
+          })}
+        </div>
+      </details>
       {allTails.length > 0 && (
         <SkipTarget id="tail-registry-end">End of the tail registry.</SkipTarget>
       )}

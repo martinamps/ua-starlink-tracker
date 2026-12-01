@@ -426,7 +426,12 @@ describe("the hub page", () => {
   test("a single-airline site's form has no route fields", async () => {
     const { text } = await bodyOf(app, "/", UA);
     expect(text).not.toMatch(/id="[^"]*-route"/);
-    expect(text).not.toContain('name="origin"');
+    // United's homepage has a route search of its own, a separate form: no
+    // airport box belongs to the flight form, inside it or by a form attribute.
+    const flightForm = text.match(/<form id="home-flight-search"[\s\S]*?<\/form>/)?.[0] ?? "";
+    expect(flightForm).toContain('name="flight_number"');
+    expect(flightForm).not.toContain('name="origin"');
+    expect(text).not.toContain('form="home-flight-search"');
   });
 
   const body = (a: ReturnType<typeof ask>) => ({

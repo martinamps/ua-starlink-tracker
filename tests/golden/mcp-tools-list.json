@@ -280,6 +280,29 @@
           "idempotentHint": true,
           "openWorldHint": false
         }
+      },
+      {
+        "name": "get_airline_starlink_status",
+        "description": "Use when the user asks about United Airlines as a whole, not one flight: \"does United Airlines have Starlink?\", \"what has it announced?\", \"who is it free for?\". Returns the rollout stage of United Airlines, every statement we hold for it, each with its date (the source's own, or the day an undated page was read), its source and link, and who Starlink is free for where a held statement says. Each statement restates only what its cited source says (the airline's own page or release, or a named publisher's report); a statement a later one replaced is marked, with what replaced it. This server answers for United Airlines only. No check of a flight — use check_flight for that, and get_fleet_stats for our own aircraft counts.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "airline": {
+              "type": "string",
+              "description": "Optional, and not needed: this server answers for United Airlines, under its name, IATA code or ICAO code.",
+              "examples": ["UA"]
+            }
+          },
+          "examples": [{}]
+        },
+        "title": "Airline Starlink status",
+        "annotations": {
+          "title": "Airline Starlink status",
+          "readOnlyHint": true,
+          "destructiveHint": false,
+          "idempotentHint": true,
+          "openWorldHint": false
+        }
       }
     ]
   }

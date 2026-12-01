@@ -170,28 +170,102 @@ describe("intent pages", () => {
   });
 
   test("llms.txt quotes the page's own access answer, not different fine print", async () => {
-    const { text } = await getText("/llms.txt", UA);
-    const answer = freeAccessAnswer("UA");
-    expect(answer).not.toBeNull();
-    expect(text).toContain(answer as string);
-    expect(text).toContain("/is-starlink-free");
+    for (const [host, code] of [
+      [UA, "UA"],
+      [AS, "AS"],
+    ] as const) {
+      const { text } = await getText("/llms.txt", host);
+      const answer = freeAccessAnswer(code);
+      expect(answer).not.toBeNull();
+      expect(text).toContain(answer as string);
+      expect(text).toContain(`https://${host}/is-starlink-free`);
+      expect(text).toContain(`https://${host}/how-to-check`);
+    }
+  });
+
+  // Alaska's page restates Alaska's and Hawaiian's own words and nothing
+  // else: every receipt is the airline's own page, dated, and no general
+  // line of ours about speeds or older systems stands in for them.
+  test("alaska /is-starlink-free: Atmos Rewards answer, Hawaiian section, every source the airline's own and dated", async () => {
+    const { status, text } = await getText("/is-starlink-free", AS);
+    expect(status).toBe(200);
+    expect(text).toContain("Atmos Rewards");
+    expect(text).toContain("Is it free on Hawaiian too?");
+    expect(text).toContain('href="/check-flight"');
+    expect(text).not.toContain("Fast enough to stream, with coverage over oceans.");
+    expect(text).not.toContain("Most of the rest have an older system");
+    const receipts = [...text.matchAll(/data-source-by="(\w+)"/g)].map((m) => m[1]);
+    expect(receipts.length).toBeGreaterThan(0);
+    expect(new Set(receipts)).toEqual(new Set(["airline"]));
+    // The receipts' own links: the site shell's outbound links aren't sources.
+    const links = [
+      ...text.matchAll(/<a href="(https:[^"]+)"[^>]*class="underline decoration-dotted/g),
+    ].map((m) => m[1]);
+    expect(links.length).toBe(receipts.length);
+    expect(links.length).toBeGreaterThan(0);
+    for (const url of links) expect(new URL(url).hostname).toBe("news.alaskaair.com");
+    const dates = [...text.matchAll(/<time dateTime="(\d{4}-\d{2}-\d{2})"/g)].map((m) => m[1]);
+    expect(dates.length).toBe(receipts.length);
+    expect(text).not.toContain('"@type":"FAQPage"');
+  });
+
+  test("alaska /how-to-check: HowTo steps, the flight check, and no word on when Alaska assigns aircraft", async () => {
+    const { status, text } = await getText("/how-to-check", AS);
+    expect(status).toBe(200);
+    expect(text).toContain('"@type":"HowTo"');
+    expect(text).toContain('href="/check-flight"');
+    expect(text).toContain('href="/methodology"');
+    expect(text).toContain('href="/is-starlink-free"');
+    expect(text).not.toMatch(/2 days/);
+  });
+
+  // An Alaska answer about a known aircraft is verified only for a type
+  // alaskaair.com settles; the lines a search result or an assistant shows
+  // must not promise more than the page body.
+  test("alaska /how-to-check summaries promise no verified answer; united's still do", async () => {
+    const descriptions = (html: string) =>
+      [
+        html.match(/<meta name="description" content="([^"]*)"/)?.[1],
+        html.match(/"@type":"HowTo"[\s\S]*?"description":"([^"]*)"/)?.[1],
+      ].filter((d): d is string => d !== undefined);
+    const alaska = descriptions((await getText("/how-to-check", AS)).text);
+    expect(alaska.length).toBe(2);
+    for (const d of alaska) expect(d).not.toMatch(/verified/i);
+    const united = descriptions((await getText("/how-to-check", UA)).text);
+    expect(united.length).toBe(2);
+    for (const d of united) expect(d).toMatch(/verified/i);
+
+    const line = (llms: string) => llms.split("\n").find((l) => l.includes("/how-to-check)")) ?? "";
+    expect(line((await getText("/llms.txt", AS)).text)).not.toMatch(/verified/i);
+    expect(line((await getText("/llms.txt", UA)).text)).toMatch(/verified/i);
   });
 
   test("intent pages 404 where the feature is off", async () => {
-    for (const path of ["/how-to-check", "/is-starlink-free"]) {
-      expect((await getText(path, AS)).status, `${path} on alaska`).toBe(404);
-      expect((await getText(path, SITES.airline.canonicalHost)).status, `${path} on hub`).toBe(404);
+    for (const site of Object.values(SITES)) {
+      if (site.features.intentPages) continue;
+      const { status } = await getText("/how-to-check", site.canonicalHost);
+      expect(status, `/how-to-check on ${site.key}`).toBe(404);
     }
+    for (const site of [SITES.hawaiian, SITES.qatar]) {
+      const { status } = await getText("/is-starlink-free", site.canonicalHost);
+      expect(status, `/is-starlink-free on ${site.key}`).toBe(404);
+    }
+    // The hub serves every airline's terms at /is-starlink-free
+    // (free-terms.test.ts), and still has no flight check to explain.
+    expect((await getText("/how-to-check", SITES.airline.canonicalHost)).status).toBe(404);
   });
 
   test("sitemap advertises intent pages only where they serve", async () => {
     for (const site of Object.values(SITES)) {
       const { text } = await getText("/sitemap.xml", site.canonicalHost);
-      for (const path of ["/how-to-check", "/is-starlink-free"]) {
+      for (const [path, feature] of [
+        ["/how-to-check", "intentPages"],
+        ["/is-starlink-free", "freePage"],
+      ] as const) {
         expect(
           text.includes(`https://${site.canonicalHost}${path}`),
           `${site.key} sitemap ${path}`
-        ).toBe(site.features.intentPages);
+        ).toBe(site.features[feature]);
       }
     }
   });
@@ -323,7 +397,11 @@ describe("/chrome extension page", () => {
     for (const site of Object.values(SITES)) {
       const { text: llms } = await getText("/llms.txt", site.canonicalHost);
       expect(llms.split(`https://${site.canonicalHost}/chrome`).length - 1, site.key).toBe(1);
-      if (site.features.mcpPage) expect(llms, site.key).toContain(`${API_RATE_LIMIT} req/min/IP`);
+      // The airline file's assistants section states the API's limit; the hub's
+      // connector section is its own (llms-mcp-section.test.ts).
+      if (site.features.mcpPage && site.scope !== "ALL") {
+        expect(llms, site.key).toContain(`${API_RATE_LIMIT} req/min/IP`);
+      }
     }
   });
 
@@ -364,6 +442,30 @@ describe("structured data blocks", () => {
     expect(text).toContain('"@type":"Dataset"');
     expect(text).toContain(`https://${UA}/api/data`);
     expect(text).toContain('"@type":"DataDownload"');
+  });
+
+  test("Dataset variableMeasured names exactly the CSV's columns", async () => {
+    for (const site of Object.values(SITES).filter((s) => s.features.methodologyPage)) {
+      const host = site.canonicalHost;
+      const { text } = await getText("/methodology", host);
+      const block = [...text.matchAll(/<script type="application\/ld\+json">(.*?)<\/script>/gs)]
+        .map((m) => JSON.parse(m[1]))
+        .find((j) => j["@type"] === "Dataset");
+      expect(block, `${site.key} Dataset`).toBeDefined();
+      const csv = await getText("/data/starlink-tails.csv", host);
+      const header = csv.text.split("\r\n")[0].split(",");
+      const vars = block.variableMeasured as {
+        "@type": string;
+        name: string;
+        description: string;
+      }[];
+      expect(vars.map((v) => v.name)).toEqual(header);
+      for (const v of vars) {
+        expect(v["@type"]).toBe("PropertyValue");
+        expect(v.description.length).toBeGreaterThan(0);
+      }
+      expect(block.license).toBeUndefined();
+    }
   });
 
   test("the declared distribution is crawlable and visible on the page", async () => {

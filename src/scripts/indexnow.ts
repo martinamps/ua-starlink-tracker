@@ -10,13 +10,48 @@
  *
  * A new tail counts as announced for a site only once the engine accepted the
  * send. Until then it waits in the database (so a restart keeps it) and goes
- * out, whole and once, at the first later pass the site has room for.
+ * out, whole and once, at the first later pass the site has room for. Only
+ * when the whole does not fit may it go without summary pages that another
+ * tail's accepted announcement named that UTC day (SendOptions.spare).
+ * Nothing else may take that room while it waits: an edited page, a status
+ * ping and a new page all hold back on a site a tail is waiting for, and a
+ * ping or an edit goes only into the places tails have left them (yieldingRoom).
+ *
+ * A first-read count that is taken back is a correction, not a ping: the
+ * engine holds a copy that says the plane is counted. Its pages go into any
+ * free place under the cap, the tail's own page first (it reads noindex now,
+ * and that is the news), and what has no place waits in the database and is
+ * tried again each pass until it is told.
  *
  * A rollout fact (src/airlines/rollout-facts.ts) that was added, edited or
  * replaced is news too, for the hub's /timeline and the pages that show it.
  * Facts live in code, so they change at a deploy: each pass compares them
  * with what was last recorded and queues the pages of what differs. The
  * first pass only records, so a deploy of this feature announces nothing.
+ * A page that is new (its airline had no facts before) goes ahead of edits
+ * and may use most of the room kept for tails; an edited page shares with
+ * status pings the places not kept for tails, and no fact page is sent twice
+ * in 24 hours.
+ *
+ * A fixed page (an entry of the sitemap's fixed list: /mcp, /how-to-check)
+ * that a live site's sitemap gains is news once. Each pass compares the list
+ * with the paths recorded for that site and queues what is new with the fact
+ * pages, as a new page: one queue, so no page is told twice by two rules.
+ * The first pass, and any pass that finds the record missing, empty or
+ * unreadable, only records. A page that left and came back was recorded, so
+ * it is not news again. Of several pages new at once the first few are told
+ * and the rest only recorded. A new page stays on a list of its own until an
+ * accepted send names it, so one that did not serve when it was checked is
+ * checked again later, for as long as a page may wait.
+ *
+ * A flight page whose next plane on the same leg flipped between Starlink
+ * and not (starlinkFlip in check-flight/answer-key.ts) is news for that page
+ * alone. The hourly answer watcher hands those over; a first sighting, a new
+ * plane with the same answer, a leg rotation, a lead that appears or goes,
+ * verified ↔ likely, the usual band and the quiet note never reach here
+ * (the last three still move the sitemap date). They go out in one small batch per pass, under a daily cap of
+ * their own, at most once a day per page, so tails and facts keep all of
+ * theirs.
  *
  * Off unless NODE_ENV=production with jobs enabled; INDEXNOW_DISABLED=1 (or
  * "true") turns it off there too, key file included.
@@ -30,6 +65,7 @@ import {
   AIRLINES,
   type AirlineCode,
   type AirlineConfig,
+  SITES,
   type SiteConfig,
   airlineSlug,
   enabledAirlines,
@@ -41,7 +77,9 @@ import {
   type AirlineFactsEntry,
   ROLLOUT_TIMELINES,
   type RolloutTimeline,
+  factHash,
 } from "../airlines/rollout-facts";
+import type { FlipSide } from "../components/check-flight/answer-key";
 import { getEquippedTails, getMeta, getRecentInstalls, setMeta } from "../database/database";
 import {
   COUNTERS,
@@ -83,13 +121,121 @@ export const WAITING_MAX_TAILS = 50;
 /** Fact pages one site sends in one pass. A deploy that touches many
  * airlines' facts goes out over a few passes instead of one burst. */
 export const FACT_PAGES_PER_PASS = 10;
-/** Room under the daily cap a fact send leaves for new tails: they are the
- * news only this job carries, while a fact page also reaches the sitemap's
- * lastmod. */
+/** Places of the hub's daily cap that only a new tail's announcement may
+ * take: five announcements of four addresses. An edited fact page or a
+ * status ping never uses them: tails are the news only this job carries,
+ * while a fact page also reaches the sitemap's lastmod and a ping names
+ * pages a crawl finds. */
 export const FACT_TAIL_RESERVE = 20;
+/** The same on an airline's own site, where an announcement is six
+ * addresses (the tail's own page and its type page with the four summary
+ * pages): five of them. Edits and status pings share the other ten. On the
+ * replay of 27 Nov to 1 Dec 2026 all nine announcements on United's site
+ * then go at their first pass; with twenty one of 1 Dec's five waits 4.2
+ * hours (tests/indexnow-replay.ts weighs 4, 10 and 20). */
+export const OWN_SITE_TAIL_RESERVE = 30;
+/** Room an edited fact page or a status ping leaves whatever tails have
+ * used: one more announcement on the hub, which is five addresses at most. */
+export const EDIT_TAIL_FLOOR = 5;
+/** An edit, a ping or a new page holds back on a site while a new tail waits
+ * for it, but only for a tail that has waited less than this: the ledger
+ * turns over in a day, so a tail still waiting after one waits for something
+ * other than room. */
+const YIELD_TO_TAIL_SEC = DAY_SEC;
+
+/** Room under the daily cap a new fact page leaves for new tails. A page no
+ * engine has seen is this job's own news too, so it may use the rest of what
+ * edits must leave; this much (two hub announcements) stays for tails, which
+ * must never wait behind a page. */
+export const NEW_PAGE_TAIL_RESERVE = 8;
+/** What a fact page's room is worked out from. */
+export interface FactRoomAsk {
+  /** Addresses on the site's ledger (the last 24 hours), with those already
+   * chosen for this send. */
+  sent: number;
+  /** Those of them that new tails' announcements put there. */
+  tailSent: number;
+  /** A new page, not an edit. */
+  fresh: boolean;
+  /** Seconds since the page's change was noticed. */
+  waitedSec: number;
+  /** The hub, not an airline's own site. */
+  hub: boolean;
+}
+
+export interface YieldingRoomAsk {
+  /** Addresses on the site's ledger (the last 24 hours), with those already
+   * chosen for this send. */
+  sent: number;
+  /** Those of them that new tails' announcements put there. */
+  tailSent: number;
+  /** The hub, not an airline's own site. */
+  hub: boolean;
+}
+
+/** Places an edited fact page or a status ping may still take under the
+ * daily cap; none when ≤ 0. Together they hold at most what the site's cap
+ * leaves after the places kept for tails, however few of those tails have
+ * used: a tail that went takes none of their room, and they take none of
+ * the room kept for the next one. Whatever tails have used they leave the
+ * last EDIT_TAIL_FLOOR.
+ *
+ * A status ping once took any free place: on 1 Dec 2026 pings and the day's
+ * edits held 37 of the 40 on United's site when its second new tail of the
+ * day was counted, and three announcements waited there up to 5.7 hours. */
+export function yieldingRoom({ sent, tailSent, hub }: YieldingRoomAsk): number {
+  const share = DAILY_URL_CAP - (hub ? FACT_TAIL_RESERVE : OWN_SITE_TAIL_RESERVE);
+  return Math.min(share - (sent - tailSent), DAILY_URL_CAP - EDIT_TAIL_FLOOR - sent);
+}
+
+/** Places a fact page may still take under the daily cap; none when ≤ 0. */
+export function factPageRoom({ sent, tailSent, fresh, hub }: FactRoomAsk): number {
+  if (fresh) return DAILY_URL_CAP - NEW_PAGE_TAIL_RESERVE - sent;
+  return yieldingRoom({ sent, tailSent, hub });
+}
+
+/** Fact pages self-checked per pass at most: each is a page render, and one
+ * that does not serve or index is dropped and frees its place for the next. */
+const FACT_CHECKS_PER_PASS = 2 * FACT_PAGES_PER_PASS;
 /** Fact pages one site may have waiting; past it the rest are left to the
  * sitemap. */
 export const FACT_WAITING_MAX_PAGES = 60;
+
+/** Fixed pages one site may gain in one look and have them told. A deploy
+ * adds one or two; more at once is a record that lost its entries, and a
+ * whole sitemap must never be announced: the first this many, in the
+ * sitemap's own order, are told, and the rest are recorded and left to the
+ * sitemap. On the replay of 30 Nov and 1 Dec 2026 up to four at once made no
+ * tail's announcement later, and five made the hub's fourth tail of the day
+ * wait an hour (tests/indexnow-replay.ts). */
+export const FIXED_PAGES_PER_LOOK = 3;
+/** A new fixed page that did not serve, 200 and indexable, when it was
+ * checked is checked again after this long, until WAITING_MAX_AGE_SEC from
+ * when it was listed: about 170 page renders at most for a page that never
+ * serves. */
+export const FIXED_PAGE_RECHECK_SEC = 3600;
+/** A fixed page's path: the root or one segment. A flight, tail, type,
+ * airport, route, airline or compare page has two or more, so none can be
+ * queued as a fixed page whatever the list holds. */
+const FIXED_PAGE_PATH = /^\/[a-z0-9-]*$/;
+
+/** Flight pages one site may submit in any 24 hours, on a ledger of their
+ * own. Engines take one or two URLs of a submission and leave the rest: of
+ * the flight pages sent on fleet-discovery flips since 30 Oct, Bing fetched 1
+ * in 16 within the hour, while it fetched the home page after most sends.
+ * Each address sent counts against the engine's crawl of the site, so only
+ * Starlink flips are sent, and few. Raise it only once a week of sends shows
+ * Bing fetching more than 1 in 5 sent flight pages within the hour. Past it
+ * the rest are left to the sitemap's lastmod, and a loop in the watcher costs
+ * no more. */
+export const FLIGHT_DAILY_CAP = 25;
+/** Flight pages one site sends in one pass (the watcher runs hourly): the
+ * day's cap goes out through the day, each pass's most telling turns first,
+ * instead of in one burst at the first pass after the window rolls. */
+export const FLIGHT_PAGES_PER_PASS = 5;
+/** Flight pages self-checked per pass at most: each is a page render, and
+ * one that no longer serves or indexes frees its place for the next. */
+const FLIGHT_CHECKS_PER_PASS = 4 * FLIGHT_PAGES_PER_PASS;
 
 /** The protocol's key alphabet and length. */
 const KEY_SHAPE = /^[A-Za-z0-9-]{8,128}$/;
@@ -99,15 +245,29 @@ const KEY_SHAPE = /^[A-Za-z0-9-]{8,128}$/;
 const META_SCOPE = "ALL";
 const KEY_META = "indexnowKey";
 const sentMeta = (site: SiteConfig) => `indexnowSent:${site.key}`;
+/** Per site: flight pages sent in the last 24 hours. Apart from sentMeta so
+ * flight sends never spend the room kept for tails and facts. */
+const flightSentMeta = (site: SiteConfig) => `indexnowFlightSent:${site.key}`;
 /** Every tail the job has ever noticed on an airline's list: what "new" is
  * measured against. Not the same as announced: see WAITING_META. */
 const ANNOUNCED_META = "indexnowAnnounced";
 /** Per airline: noticed tails whose send a site has not accepted yet. */
 const WAITING_META = "indexnowWaiting";
+/** Per airline: first-read counts taken back whose pages wait to be told
+ * (TakenBack[]). */
+const TAKEN_BACK_META = "indexnowTakenBack";
 /** The rollout facts as last recorded (FactPrints). */
 const FACTS_META = "indexnowFacts";
-/** Per site scope: fact pages whose send has not been accepted yet. */
+/** Per site scope: fact pages, and new fixed pages, whose send has not been
+ * accepted yet. */
 const FACTS_WAITING_META = "indexnowFactsWaiting";
+/** Per site: every fixed page its sitemap has ever listed, as a JSON array
+ * of paths. What "a new page" is measured against. */
+const fixedPagesMeta = (site: SiteConfig) => `indexnowFixedPages:${site.key}`;
+/** Per site: the new fixed pages no accepted send has named yet (path →
+ * FixedUntold). A row of its own, so a process running the build before it
+ * can drop such a page from the shared queue and it is queued again. */
+const fixedUntoldMeta = (site: SiteConfig) => `indexnowFixedUntold:${site.key}`;
 
 type Env = Record<string, string | undefined>;
 
@@ -182,17 +342,65 @@ interface Ledger {
   pausedUntil?: number;
   /** Failed sends in a row (429s aside) since the last accepted one. */
   failures?: number;
+  /** Entries of `sent` whose send the engine did not accept. They still
+   * spent their place under the cap, but the engine was not told: the
+   * once-a-day rules must not hold a page back for a send that failed. */
+  missed?: Array<[string, number]>;
+  /** Entries of `sent` that a new tail's announcement put there: the room
+   * kept for tails is counted against these, so a tail that used its place
+   * does not also take an edited page's. */
+  tails?: Array<[string, number]>;
 }
 
 interface SendOptions {
   /** All of what is due or none of it: an announcement that only half fits
-   * under the cap waits for room instead of being sent in pieces. */
+   * under the cap waits for room instead of being sent in pieces (but see
+   * `spare`). */
   whole?: boolean;
-  /** Room under the daily cap this send must leave untouched. */
-  reserve?: number;
-  /** The metric's `type` tag: "ping" for tails and callers, "fact" for a
-   * rollout fact that was added or replaced. */
-  kind?: "ping" | "fact";
+  /** Paths left out when the engine was told of them in the last 24 hours. */
+  oncePerDay?: readonly string[];
+  /** A new tail's announcement: its addresses are entered as tail news. */
+  tail?: boolean;
+  /** Paths a whole send may go without when it does not fit: those an
+   * accepted announcement of a new tail named earlier the same UTC day, the
+   * last listed first, and only as many as it takes. Ten edits, a new page
+   * and five announcements of six are 41, so the day's fifth new tail once
+   * waited for a place to age out (4.1 hours on one replayed day) with its
+   * own page untold. The engine was told of a spared page that day, after a
+   * new tail, and is not told of it again for this one. */
+  spare?: readonly string[];
+  /** A status ping: it takes only the places pings and edits may (pingRoom),
+   * what fits of it, and none while a new tail waits for the site. */
+  yielding?: boolean;
+}
+
+/** The summary pages every status ping names. Several flips in a day would
+ * name them each time; one recrawl a day shows the engine all of them. */
+const PING_ONCE_PER_DAY = ["/", "/fleet"] as const;
+
+/** The pages every new tail and every first-read count changes on a site,
+ * whichever tail it is. */
+const SUMMARY_PAGES = ["/", "/fleet", "/newly-equipped", "/feed.xml"] as const;
+/** The pages a first-read count changes, as its status ping names them. */
+const firstReadPages = (tail: string) => [...SUMMARY_PAGES, `/fleet/${tail}`];
+
+type SendKind = "ping" | "fact" | "flight";
+
+/** A first-read count that was taken back, until its pages are told. */
+interface TakenBack {
+  tail: string;
+  /** Unix seconds when the count was taken back. */
+  at: number;
+  /** The pages no accepted send has named since, the tail's own first. */
+  paths: string[];
+}
+
+/** A new fixed page waiting to be told. */
+interface FixedUntold {
+  /** Unix seconds when the sitemap was first seen listing it. */
+  at: number;
+  /** Unix seconds of its last self-check that failed, if one did. */
+  checked?: number;
 }
 
 interface WaitingTail {
@@ -220,8 +428,8 @@ export type FactPrints = Record<string, Record<string, FactMark>>;
 const hashOf = (value: unknown) =>
   createHash("sha1").update(JSON.stringify(value)).digest("hex").slice(0, 16);
 
-/** The facts as they stand, one hash per fact. `accessed` is left out: a
- * re-read of an undated page changes nothing a reader sees. */
+/** The facts as they stand, one hash per fact (`factHash`, which leaves
+ * `accessed` out: a re-read of an undated page changes nothing a reader sees). */
 export function factPrints(
   entries: readonly AirlineFactsEntry[],
   timelines: Partial<Record<string, RolloutTimeline>>
@@ -230,8 +438,7 @@ export function factPrints(
   for (const entry of entries) {
     const group: Record<string, FactMark> = {};
     for (const fact of entry.facts) {
-      const { accessed: _accessed, ...shown } = fact;
-      group[hashOf(shown)] = {
+      group[factHash(fact)] = {
         dated: Boolean(fact.asOf),
         types: fact.superseded ? [] : [...(fact.aircraftPages ?? [])],
       };
@@ -249,10 +456,19 @@ export function factPrints(
   return prints;
 }
 
+interface FactChanges {
+  /** The pages that changed, most read first. */
+  paths: string[];
+  /** Those of them that are new pages: the hub page of an airline that had
+   * no facts recorded before. */
+  fresh: Set<string>;
+}
+
 /** The pages that changed between two sets of prints, by site scope ("ALL"
- * for the hub, else the airline's code), most read first. */
-export function factChangePages(before: FactPrints, after: FactPrints): Map<string, string[]> {
+ * for the hub, else the airline's code). */
+function factChanges(before: FactPrints, after: FactPrints): Map<string, FactChanges> {
   const pages = new Map<string, Set<string>>();
+  const fresh = new Set<string>();
   const add = (scope: string, path: string) => {
     if (!pages.has(scope)) pages.set(scope, new Set());
     pages.get(scope)?.add(path);
@@ -278,6 +494,7 @@ export function factChangePages(before: FactPrints, after: FactPrints): Map<stri
     if (!cfg || isHubContent(cfg)) {
       if (changed.some((m) => m.dated)) add(META_SCOPE, "/timeline");
       add(META_SCOPE, `/airlines/${slug}`);
+      if (!(group in before)) fresh.add(`/airlines/${slug}`);
     }
     if (cfg) {
       for (const type of new Set(changed.flatMap((m) => m.types))) {
@@ -290,16 +507,47 @@ export function factChangePages(before: FactPrints, after: FactPrints): Map<stri
   return new Map(
     [...pages].map(([scope, set]) => [
       scope,
-      [...set].sort((a, b) => Number(b === "/timeline") - Number(a === "/timeline")),
+      {
+        paths: [...set].sort((a, b) => Number(b === "/timeline") - Number(a === "/timeline")),
+        fresh: scope === META_SCOPE ? fresh : new Set<string>(),
+      },
     ])
   );
 }
 
-interface FactWaiting {
-  /** Unix seconds when the oldest of these pages first waited. */
-  at: number;
-  paths: string[];
+/** The pages that changed between two sets of prints, by site scope ("ALL"
+ * for the hub, else the airline's code), most read first. */
+export function factChangePages(before: FactPrints, after: FactPrints): Map<string, string[]> {
+  return new Map([...factChanges(before, after)].map(([scope, c]) => [scope, c.paths]));
 }
+
+/** One fact page waiting for an accepted send. */
+interface FactPage {
+  path: string;
+  /** Unix seconds when its latest change was noticed. */
+  at: number;
+  /** A new page, not an edit to one engines already hold. */
+  fresh: boolean;
+}
+
+/** A scope's waiting fact pages as stored. `at` and `paths` are the whole
+ * row as the build before per-page ages wrote it, and are still written, so
+ * a row from either build is read by the other: a deploy or a revert keeps
+ * the queue. */
+interface StoredFactWaiting {
+  /** Unix seconds of the oldest page's change. */
+  at: number;
+  /** In sending order: new pages, then edits, each oldest first. */
+  paths: string[];
+  /** Unix seconds of each page's own latest change; a page absent here
+   * (a row from the earlier build) takes `at`. */
+  ats?: Record<string, number>;
+  /** The paths that are new pages. */
+  fresh?: string[];
+}
+
+const newPagesFirst = (pages: FactPage[]) =>
+  [...pages].sort((a, b) => Number(b.fresh) - Number(a.fresh));
 
 export interface IndexNowDeps {
   db: Database;
@@ -314,19 +562,50 @@ export interface IndexNowDeps {
   /** The rollout facts and timelines, as deployed. Tests pass their own. */
   facts?: () => readonly AirlineFactsEntry[];
   timelines?: () => Partial<Record<string, RolloutTimeline>>;
+  /** The fixed pages `site`'s sitemap lists now (App.fixedSitemapPages).
+   * Absent: no page is ever news for being new. */
+  fixedPages?: (site: SiteConfig) => readonly string[];
+  /** The room rule for fact pages. Only a replay passes its own, to weigh
+   * another rule on the same sends (tests/indexnow-replay.test.ts). */
+  factRoom?: (ask: FactRoomAsk) => number;
+  /** The room rule for status pings, and whether edits, pings and new pages
+   * hold back on a site a new tail waits for (absent: they do). Only a
+   * replay passes these, to set the rule before against this one. */
+  pingRoom?: (ask: YieldingRoomAsk) => number;
+  yieldToWaitingTails?: boolean;
+  /** An announcement that does not fit whole waits, whatever it names (the
+   * rule before summary pages could be spared). Only a replay passes it. */
+  wholeAnnouncements?: boolean;
 }
 
 export interface IndexNow {
   /** Submit `paths` of the airline's own live site. Never rejects. */
   submit(airline: AirlineCode, paths: string[]): Promise<SubmitStatus>;
+  /** A first-read count of `tail` was taken back: submit its pages on the
+   * airline's own live site, the tail's own page first, into any free place
+   * under the cap. What does not go waits and is tried again by every
+   * announceNewTails until it is told. Never rejects. */
+  takeBack(airline: AirlineCode, tail: string): Promise<SubmitStatus>;
   /** Submit the changed pages for every tail that joined a list since the
-   * last call, and for every earlier one a site has not accepted yet. Never
-   * rejects. */
+   * last call, and for every earlier one a site has not accepted yet; then
+   * the pages of a taken-back count that still wait. Never rejects. */
   announceNewTails(): Promise<void>;
   /** Submit the pages of every rollout fact added, edited or replaced since
-   * the last call, and of earlier ones not accepted yet. The first call only
-   * records the facts. Never rejects. */
+   * the last call, every fixed page a live site's sitemap gained since then,
+   * and earlier ones not accepted yet. The first call only records the facts
+   * and each site's fixed pages. Never rejects. */
   announceFactChanges(): Promise<void>;
+  /** Submit the pages of `flightNumbers` on the airline's own site: flights
+   * whose answer turned this pass, most telling first. At most
+   * FLIGHT_PAGES_PER_PASS go, each page at most once a day, under
+   * FLIGHT_DAILY_CAP; what does not fit is left to the sitemap, never
+   * queued. `sides` names the side each flight's next plane is now on, for
+   * the log line alone. Never rejects. */
+  announceFlightChanges(
+    airline: AirlineCode,
+    flightNumbers: string[],
+    sides?: Readonly<Record<string, FlipSide | null>>
+  ): Promise<SubmitStatus>;
 }
 
 export function createIndexNow(deps: IndexNowDeps): IndexNow {
@@ -335,28 +614,49 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
   const doFetch = deps.fetch ?? fetch;
   const nowSec = () => Math.floor((deps.now?.() ?? Date.now()) / 1000);
   const timeoutMs = deps.timeoutMs ?? REQUEST_TIMEOUT_MS;
+  const factRoom = deps.factRoom ?? factPageRoom;
+  const pingRoom = deps.pingRoom ?? yieldingRoom;
+  const yieldToWaitingTails = deps.yieldToWaitingTails ?? true;
 
   function readLedger(site: SiteConfig, now: number): Ledger {
     try {
       const raw = JSON.parse(getMeta(db, sentMeta(site), META_SCOPE) ?? "{}") as Partial<Ledger>;
-      const sent = Array.isArray(raw.sent)
-        ? raw.sent.filter(
-            (e): e is [string, number] =>
-              Array.isArray(e) && typeof e[0] === "string" && typeof e[1] === "number"
-          )
-        : [];
+      const entries = (list: unknown) =>
+        Array.isArray(list)
+          ? list.filter(
+              (e): e is [string, number] =>
+                Array.isArray(e) &&
+                typeof e[0] === "string" &&
+                typeof e[1] === "number" &&
+                now - e[1] < DAY_SEC
+            )
+          : [];
+      const missed = entries(raw.missed);
+      const tails = entries(raw.tails);
       return {
-        sent: sent.filter(([, at]) => now - at < DAY_SEC),
+        sent: entries(raw.sent),
         ...(typeof raw.pausedUntil === "number" && raw.pausedUntil > now
           ? { pausedUntil: raw.pausedUntil }
           : {}),
         ...(typeof raw.failures === "number" && raw.failures > 0
           ? { failures: Math.floor(raw.failures) }
           : {}),
+        ...(missed.length > 0 ? { missed } : {}),
+        ...(tails.length > 0 ? { tails } : {}),
       };
     } catch {
       return { sent: [] };
     }
+  }
+
+  /** When the engine last accepted each address, within the ledger's day. */
+  function acceptedAt(ledger: Ledger): Map<string, number> {
+    const missed = new Set((ledger.missed ?? []).map(([a, at]) => `${at} ${a}`));
+    const accepted = new Map<string, number>();
+    for (const [a, at] of ledger.sent) {
+      if (!missed.has(`${at} ${a}`) && at >= (accepted.get(a) ?? 0)) accepted.set(a, at);
+    }
+    return accepted;
   }
 
   const writeLedger = (site: SiteConfig, ledger: Ledger) =>
@@ -372,7 +672,9 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
     return url.origin === origin && !url.search && !url.hash ? url.href : null;
   }
 
-  async function serves(site: SiteConfig, address: string): Promise<boolean> {
+  /** `anyRobots`: a 200 is enough. Only for a page whose noindex is itself
+   * the news (a tail whose count was taken back). */
+  async function serves(site: SiteConfig, address: string, anyRobots = false): Promise<boolean> {
     let deadline: ReturnType<typeof setTimeout> | undefined;
     try {
       const res = await Promise.race([
@@ -390,6 +692,7 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
         }),
       ]);
       if (!res || res.status !== 200) return false;
+      if (anyRobots) return true;
       if (/noindex/i.test(res.headers.get("x-robots-tag") ?? "")) return false;
       if (!(res.headers.get("content-type") ?? "").includes("html")) return true;
       return !/<meta name="robots" content="[^"]*noindex/i.test(await res.text());
@@ -398,6 +701,17 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
     } finally {
       clearTimeout(deadline);
     }
+  }
+
+  /** The vendor request counter for one kind of send. */
+  function counter(airline: AirlineCode, kind: SendKind) {
+    const tags = {
+      vendor: "indexnow",
+      type: kind,
+      airline: airline === META_SCOPE ? normalizeScopeTag(airline) : normalizeAirlineTag(airline),
+    };
+    return (status: Exclude<SubmitStatus, "noop">) =>
+      metrics.increment(COUNTERS.VENDOR_REQUEST, { ...tags, status });
   }
 
   /** Record a failed send and quiet the site; returns the pause in seconds. */
@@ -417,32 +731,122 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
     return pause;
   }
 
+  /** POST `urlList` for `site` and settle the ledger by the answer: a 429
+   * pauses the site for what the engine asked, any other failure backs off. */
+  async function post(
+    site: SiteConfig,
+    urlList: string[],
+    count: (status: Exclude<SubmitStatus, "noop" | "shed">) => void,
+    named?: string[],
+    /** The time these addresses were entered on the main ledger, when they
+     * were: a send that is not accepted is marked as missed there. */
+    ledgerAt?: number
+  ): Promise<SubmitStatus> {
+    const miss = () => {
+      if (ledgerAt === undefined) return;
+      const ledger = readLedger(site, nowSec());
+      writeLedger(site, {
+        ...ledger,
+        missed: [...(ledger.missed ?? []), ...urlList.map((a): [string, number] => [a, ledgerAt])],
+      });
+    };
+    let res: Response;
+    try {
+      res = await doFetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json; charset=utf-8" },
+        body: JSON.stringify({ host: site.canonicalHost, key, urlList }),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (err) {
+      const timedOut = err instanceof Error && /timeout|abort/i.test(`${err.name} ${err.message}`);
+      count(timedOut ? "timeout" : "error");
+      miss();
+      logError(`IndexNow: no answer for ${site.canonicalHost}, quiet for ${backOff(site)}s`, err);
+      return timedOut ? "timeout" : "error";
+    }
+    // 200 = accepted; 202 = accepted, key check pending.
+    if (res.status === 200 || res.status === 202) {
+      const { failures, ...settled } = readLedger(site, nowSec());
+      if (failures) writeLedger(site, settled);
+      count("success");
+      const sent = `IndexNow: ${urlList.length} page(s) submitted for ${site.canonicalHost}`;
+      info(named ? `${sent}: ${named.join(", ")}` : sent);
+      return "success";
+    }
+    miss();
+    if (res.status === 429) {
+      const asked = Number.parseInt(res.headers.get("retry-after") ?? "", 10);
+      const pause = Number.isFinite(asked)
+        ? Math.min(Math.max(asked, RESUBMIT_GAP_SEC), DAY_SEC)
+        : DEFAULT_PAUSE_SEC;
+      const at = nowSec();
+      writeLedger(site, { ...readLedger(site, at), pausedUntil: at + pause });
+      count("rate_limited");
+      logError(`IndexNow: 429 for ${site.canonicalHost}, quiet for ${pause}s`);
+      return "rate_limited";
+    }
+    // 400 bad request, 403 key not found or not matching, 422 an address
+    // that is not the host's.
+    count("error");
+    logError(`IndexNow: ${res.status} for ${site.canonicalHost}, quiet for ${backOff(site)}s`);
+    return "error";
+  }
+
   async function submitToSite(
     site: SiteConfig,
     airline: AirlineCode,
     paths: string[],
     opts: SendOptions = {}
   ): Promise<SubmitStatus> {
-    const { whole = false, reserve = 0, kind = "ping" } = opts;
-    const tags = {
-      vendor: "indexnow",
-      type: kind,
-      airline: airline === META_SCOPE ? normalizeScopeTag(airline) : normalizeAirlineTag(airline),
+    const { whole = false, oncePerDay = [], tail = false, yielding = false, spare = [] } = opts;
+    const count = counter(airline, "ping");
+    const roomIn = (ledger: Ledger, at: number) => {
+      const free = DAILY_URL_CAP - ledger.sent.length;
+      if (!yielding) return free;
+      if (newsWaitsFor(site, at)) return 0;
+      return Math.min(
+        free,
+        pingRoom({
+          sent: ledger.sent.length,
+          tailSent: ledger.tails?.length ?? 0,
+          hub: site.scope === META_SCOPE,
+        })
+      );
     };
-    const count = (status: Exclude<SubmitStatus, "noop">) =>
-      metrics.increment(COUNTERS.VENDOR_REQUEST, { ...tags, status });
     try {
       if (!site.live) return "noop";
       const wanted = [...new Set(paths.flatMap((p) => addressOf(site, p) ?? []))];
       if (wanted.length === 0) return "noop";
+      const daily = new Set(oncePerDay.flatMap((p) => addressOf(site, p) ?? []));
+      const dueOf = (addresses: string[], ledger: Ledger, at: number) => {
+        const lastSent = new Map(ledger.sent);
+        const accepted = acceptedAt(ledger);
+        return addresses.filter(
+          (a) =>
+            at - (lastSent.get(a) ?? 0) >= RESUBMIT_GAP_SEC &&
+            !(daily.has(a) && at - (accepted.get(a) ?? 0) < DAY_SEC)
+        );
+      };
       // Before the gap check below: addresses of a send that just failed are
       // inside the resubmit gap, and "nothing due" must not pass for "told".
-      if (readLedger(site, nowSec()).pausedUntil) {
+      const started = nowSec();
+      const first = readLedger(site, started);
+      if (first.pausedUntil) {
+        count("shed");
+        return "shed";
+      }
+      // Room is looked at before any page is rendered: a send with no room at
+      // all costs no self-check. A whole announcement with room for part of
+      // it is rendered each pass: which pages serve decides whether it fits.
+      const maybe = dueOf(wanted, first, started);
+      if (maybe.length === 0) return "noop";
+      if (roomIn(first, started) <= 0) {
         count("shed");
         return "shed";
       }
       const served: string[] = [];
-      for (const address of wanted) {
+      for (const address of maybe) {
         if (await serves(site, address)) served.push(address);
       }
 
@@ -450,10 +854,24 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
       // submissions for one site can never both spend the same room.
       const now = nowSec();
       const ledger = readLedger(site, now);
-      const lastSent = new Map(ledger.sent);
-      const due = served.filter((a) => now - (lastSent.get(a) ?? 0) >= RESUBMIT_GAP_SEC);
+      const due = dueOf(served, ledger, now);
       if (due.length === 0) return "noop";
-      const room = DAILY_URL_CAP - reserve - ledger.sent.length;
+      const room = roomIn(ledger, now);
+      if (whole && room > 0 && due.length > room) {
+        // By a tail's announcement, not a ping or an edit: the day's first
+        // announcement then names every summary page, whatever went before.
+        const accepted = acceptedAt({ sent: ledger.tails ?? [], missed: ledger.missed });
+        const today = Math.floor(now / DAY_SEC);
+        for (const path of [...spare].reverse()) {
+          if (due.length <= room) break;
+          const address = addressOf(site, path);
+          const at = address ? due.indexOf(address) : -1;
+          if (at < 0 || Math.floor((accepted.get(address as string) ?? -1) / DAY_SEC) !== today) {
+            continue;
+          }
+          due.splice(at, 1);
+        }
+      }
       if (ledger.pausedUntil || room <= 0 || (whole && due.length > room)) {
         count("shed");
         return "shed";
@@ -461,48 +879,12 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
       const urlList = due.slice(0, room);
       // Counted before the answer: a submission that fails still spent an
       // attempt, so a retry stays inside the same daily cap.
-      ledger.sent.push(...urlList.map((a): [string, number] => [a, now]));
+      const entered = urlList.map((a): [string, number] => [a, now]);
+      ledger.sent.push(...entered);
+      if (tail) ledger.tails = [...(ledger.tails ?? []), ...entered];
       writeLedger(site, ledger);
 
-      let res: Response;
-      try {
-        res = await doFetch(endpoint, {
-          method: "POST",
-          headers: { "Content-Type": "application/json; charset=utf-8" },
-          body: JSON.stringify({ host: site.canonicalHost, key, urlList }),
-          signal: AbortSignal.timeout(timeoutMs),
-        });
-      } catch (err) {
-        const timedOut =
-          err instanceof Error && /timeout|abort/i.test(`${err.name} ${err.message}`);
-        count(timedOut ? "timeout" : "error");
-        logError(`IndexNow: no answer for ${site.canonicalHost}, quiet for ${backOff(site)}s`, err);
-        return timedOut ? "timeout" : "error";
-      }
-      // 200 = accepted; 202 = accepted, key check pending.
-      if (res.status === 200 || res.status === 202) {
-        const { failures, ...settled } = readLedger(site, nowSec());
-        if (failures) writeLedger(site, settled);
-        count("success");
-        info(`IndexNow: ${urlList.length} page(s) submitted for ${site.canonicalHost}`);
-        return "success";
-      }
-      if (res.status === 429) {
-        const asked = Number.parseInt(res.headers.get("retry-after") ?? "", 10);
-        const pause = Number.isFinite(asked)
-          ? Math.min(Math.max(asked, RESUBMIT_GAP_SEC), DAY_SEC)
-          : DEFAULT_PAUSE_SEC;
-        const at = nowSec();
-        writeLedger(site, { ...readLedger(site, at), pausedUntil: at + pause });
-        count("rate_limited");
-        logError(`IndexNow: 429 for ${site.canonicalHost}, quiet for ${pause}s`);
-        return "rate_limited";
-      }
-      // 400 bad request, 403 key not found or not matching, 422 an address
-      // that is not the host's.
-      count("error");
-      logError(`IndexNow: ${res.status} for ${site.canonicalHost}, quiet for ${backOff(site)}s`);
-      return "error";
+      return await post(site, urlList, count, undefined, now);
     } catch (err) {
       count("error");
       logError(`IndexNow: submission failed for ${site.canonicalHost}`, err);
@@ -512,7 +894,9 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
 
   async function submit(airline: AirlineCode, paths: string[]): Promise<SubmitStatus> {
     const site = siteForAirline(airline, true);
-    return site ? submitToSite(site, airline, paths) : "noop";
+    return site
+      ? submitToSite(site, airline, paths, { oncePerDay: PING_ONCE_PER_DAY, yielding: true })
+      : "noop";
   }
 
   /** The live sites a new tail of `cfg` is announced on: its own, and the hub
@@ -546,6 +930,195 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
 
   const writeWaiting = (code: AirlineCode, waiting: WaitingTail[]) =>
     setMeta(db, WAITING_META, JSON.stringify(waiting), code);
+
+  /** A new tail's announcement is waiting for `site`: one that is on its
+   * airline's list now (off it, its pages would not serve and nothing is
+   * tried) and has waited less than a day. While one does, nothing else is
+   * sent there, so the places that come free add up to the announcement
+   * instead of going one by one to pings and edits. */
+  function tailWaitsFor(site: SiteConfig, now: number): boolean {
+    if (!yieldToWaitingTails) return false;
+    for (const cfg of enabledAirlines()) {
+      const siteKeys = announceTargets(cfg).map((t) => t.site.key);
+      if (!siteKeys.includes(site.key)) continue;
+      const waiting = readWaiting(cfg.code, siteKeys).filter(
+        (w) => w.sites.includes(site.key) && now - w.at < YIELD_TO_TAIL_SEC
+      );
+      if (waiting.length === 0) continue;
+      const listed = new Set(getEquippedTails(db, cfg.code).map((t) => t.tail));
+      if (waiting.some((w) => listed.has(w.tail))) return true;
+    }
+    return false;
+  }
+
+  function readTakenBack(code: AirlineCode): TakenBack[] {
+    try {
+      const raw = JSON.parse(getMeta(db, TAKEN_BACK_META, code) ?? "[]") as unknown;
+      if (!Array.isArray(raw)) return [];
+      const seen = new Set<string>();
+      return raw.flatMap((e: Partial<TakenBack> | null): TakenBack[] => {
+        if (!e || typeof e.tail !== "string" || typeof e.at !== "number") return [];
+        if (!Array.isArray(e.paths) || seen.has(e.tail)) return [];
+        // Only the pages a count changes, whatever the row holds.
+        const allowed = new Set(firstReadPages(e.tail));
+        const paths = [...new Set(e.paths)].filter(
+          (p): p is string => typeof p === "string" && allowed.has(p)
+        );
+        if (paths.length === 0) return [];
+        seen.add(e.tail);
+        return [{ tail: e.tail, at: e.at, paths }];
+      });
+    } catch {
+      return [];
+    }
+  }
+
+  const writeTakenBack = (code: AirlineCode, waiting: TakenBack[]) =>
+    setMeta(db, TAKEN_BACK_META, JSON.stringify(waiting), code);
+
+  /** A taken-back count's pages are waiting for `site`, for less than a day.
+   * A ping, an edit and a new page hold back for them as for a new tail, so
+   * the next place that comes free corrects the engine's copy. */
+  function takenBackWaitsFor(site: SiteConfig, now: number): boolean {
+    if (!yieldToWaitingTails) return false;
+    return enabledAirlines().some(
+      (cfg) =>
+        siteForAirline(cfg.code, true) === site &&
+        readTakenBack(cfg.code).some((w) => now - w.at < YIELD_TO_TAIL_SEC)
+    );
+  }
+
+  const newsWaitsFor = (site: SiteConfig, now: number) =>
+    tailWaitsFor(site, now) || takenBackWaitsFor(site, now);
+
+  /**
+   * Send what fits of the airline's taken-back pages under the site's cap:
+   * every tail's own page, then the summary pages. Not bound by the share
+   * pings and edits hold, and sent while a new tail waits too: the engine's
+   * copy is wrong until it is told. A page that another accepted send named
+   * since the count was taken back is told; one inside the resubmit gap, or
+   * with no place, keeps waiting.
+   */
+  async function sendTakenBack(site: SiteConfig, code: AirlineCode): Promise<SubmitStatus> {
+    const count = counter(code, "ping");
+    try {
+      /** The queue less `drop`, and less what the ledger shows as told. */
+      const settle = (ledger: Ledger, at: number, drop: ReadonlySet<string> = new Set()) => {
+        const before = readTakenBack(code);
+        const accepted = acceptedAt(ledger);
+        const old: string[] = [];
+        const waiting = before.flatMap((w): TakenBack[] => {
+          if (at - w.at >= WAITING_MAX_AGE_SEC) {
+            old.push(w.tail);
+            return [];
+          }
+          const paths = w.paths.filter((p) => {
+            const address = addressOf(site, p);
+            return address && !drop.has(address) && (accepted.get(address) ?? 0) < w.at;
+          });
+          return paths.length > 0 ? [{ ...w, paths }] : [];
+        });
+        if (old.length > 0) {
+          info(
+            `IndexNow: ${old.length} ${code} taken-back count(s) no longer wait to be told (older than ${WAITING_MAX_AGE_SEC / DAY_SEC} days): ${old.join(", ")}`
+          );
+        }
+        if (JSON.stringify(waiting) !== JSON.stringify(before)) writeTakenBack(code, waiting);
+        return waiting;
+      };
+      /** What may be sent now, in sending order: address → its tail's own page or not. */
+      const dueOf = (waiting: TakenBack[], ledger: Ledger, at: number) => {
+        const lastSent = new Map(ledger.sent);
+        const due = new Map<string, boolean>();
+        for (const own of [true, false]) {
+          for (const w of waiting) {
+            for (const p of w.paths) {
+              if ((p === `/fleet/${w.tail}`) !== own) continue;
+              const address = addressOf(site, p) as string;
+              if (at - (lastSent.get(address) ?? 0) >= RESUBMIT_GAP_SEC && !due.has(address)) {
+                due.set(address, own);
+              }
+            }
+          }
+        }
+        return due;
+      };
+
+      const started = nowSec();
+      const first = readLedger(site, started);
+      const maybe = dueOf(settle(first, started), first, started);
+      if (maybe.size === 0) return "noop";
+      const free = DAILY_URL_CAP - first.sent.length;
+      if (first.pausedUntil || free <= 0) {
+        count("shed");
+        return "shed";
+      }
+      const served = new Set<string>();
+      const unserved = new Set<string>();
+      for (const [address, own] of maybe) {
+        if (served.size >= free) break;
+        // The tail's own page reads noindex once its count is taken back.
+        if (await serves(site, address, own)) served.add(address);
+        else unserved.add(address);
+      }
+
+      // No await between reading the ledger and writing it back.
+      const now = nowSec();
+      const ledger = readLedger(site, now);
+      const due = [...dueOf(settle(ledger, now, unserved), ledger, now).keys()].filter((a) =>
+        served.has(a)
+      );
+      if (due.length === 0) return "noop";
+      const room = DAILY_URL_CAP - ledger.sent.length;
+      if (ledger.pausedUntil || room <= 0) {
+        count("shed");
+        return "shed";
+      }
+      const urlList = due.slice(0, room);
+      ledger.sent.push(...urlList.map((a): [string, number] => [a, now]));
+      writeLedger(site, ledger);
+      const named = urlList.map((a) => new URL(a).pathname);
+      const status = await post(
+        site,
+        urlList,
+        count,
+        [`count taken back: ${named.join(", ")}`],
+        now
+      );
+      const after = nowSec();
+      const left = settle(readLedger(site, after), after);
+      if (left.length > 0) {
+        info(
+          `IndexNow: ${left.reduce((n, w) => n + w.paths.length, 0)} page(s) of ${left.length} ${code} taken-back count(s) wait to be told for ${site.canonicalHost}`
+        );
+      }
+      return status;
+    } catch (err) {
+      count("error");
+      logError(`IndexNow: taken-back count submission failed for ${site.canonicalHost}`, err);
+      return "error";
+    }
+  }
+
+  async function takeBack(airline: AirlineCode, tail: string): Promise<SubmitStatus> {
+    try {
+      const site = siteForAirline(airline, true);
+      if (!site?.live) return "noop";
+      const paths = [`/fleet/${tail}`, ...SUMMARY_PAGES].filter((p) => addressOf(site, p));
+      if (paths.length === 0) return "noop";
+      const waiting = [
+        ...readTakenBack(airline).filter((w) => w.tail !== tail),
+        { tail, at: nowSec(), paths },
+      ];
+      // Past the most that may wait, the oldest go: the summary pages the
+      // others name carry their correction too.
+      writeTakenBack(airline, waiting.slice(-WAITING_MAX_TAILS));
+      return await sendTakenBack(site, airline);
+    } catch (err) {
+      logError(`IndexNow: taken-back count could not be queued for ${airline}`, err);
+      return "error";
+    }
+  }
 
   /**
    * Notice the tails that joined `cfg`'s list since the last look and queue
@@ -662,7 +1235,11 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
               ...shown.map((w) => `/fleet/${w.tail}`),
             ];
           }
-          const status = await submitToSite(site, cfg.code, paths, { whole: true });
+          const status = await submitToSite(site, cfg.code, paths, {
+            whole: true,
+            tail: true,
+            spare: deps.wholeAnnouncements ? [] : SUMMARY_PAGES,
+          });
           // "noop" is nothing left to tell: every page was accepted inside the
           // last ten minutes, or none of them is served and indexable.
           if (status !== "success" && status !== "noop") continue;
@@ -677,6 +1254,12 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
       } catch (err) {
         logError(`IndexNow: new-tail check failed for ${cfg.code}`, err);
       }
+    }
+    // After the new tails: their announcement names the summary pages, which
+    // then need no place of their own here.
+    for (const cfg of enabledAirlines()) {
+      const site = siteForAirline(cfg.code, true);
+      if (site?.live && readTakenBack(cfg.code).length > 0) await sendTakenBack(site, cfg.code);
     }
   }
 
@@ -703,15 +1286,23 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
     }
   }
 
-  function readFactWaiting(): Record<string, FactWaiting> {
+  function readFactWaiting(): Record<string, FactPage[]> {
     try {
       const raw = JSON.parse(getMeta(db, FACTS_WAITING_META, META_SCOPE) ?? "{}") as unknown;
       if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
-      const waiting: Record<string, FactWaiting> = {};
-      for (const [scope, w] of Object.entries(raw as Record<string, Partial<FactWaiting>>)) {
+      const waiting: Record<string, FactPage[]> = {};
+      for (const [scope, w] of Object.entries(raw as Record<string, Partial<StoredFactWaiting>>)) {
         if (typeof w?.at !== "number" || !Array.isArray(w.paths)) continue;
-        const paths = w.paths.filter((p): p is string => typeof p === "string");
-        if (paths.length > 0) waiting[scope] = { at: w.at, paths };
+        const scopeAt = w.at;
+        const ats: Record<string, unknown> =
+          w.ats && typeof w.ats === "object" && !Array.isArray(w.ats) ? w.ats : {};
+        const fresh = new Set(Array.isArray(w.fresh) ? w.fresh : []);
+        const paths = [...new Set(w.paths.filter((p): p is string => typeof p === "string"))];
+        const pages = paths.map((path): FactPage => {
+          const at = Object.hasOwn(ats, path) ? ats[path] : undefined;
+          return { path, at: typeof at === "number" ? at : scopeAt, fresh: fresh.has(path) };
+        });
+        if (pages.length > 0) waiting[scope] = newPagesFirst(pages);
       }
       return waiting;
     } catch {
@@ -719,8 +1310,273 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
     }
   }
 
-  const writeFactWaiting = (waiting: Record<string, FactWaiting>) =>
-    setMeta(db, FACTS_WAITING_META, JSON.stringify(waiting), META_SCOPE);
+  function writeFactWaiting(waiting: Record<string, FactPage[]>) {
+    const stored: Record<string, StoredFactWaiting> = {};
+    for (const [scope, pages] of Object.entries(waiting)) {
+      if (pages.length === 0) continue;
+      stored[scope] = {
+        at: Math.min(...pages.map((p) => p.at)),
+        paths: pages.map((p) => p.path),
+        ats: Object.fromEntries(pages.map((p) => [p.path, p.at])),
+        fresh: pages.filter((p) => p.fresh).map((p) => p.path),
+      };
+    }
+    setMeta(db, FACTS_WAITING_META, JSON.stringify(stored), META_SCOPE);
+  }
+
+  /**
+   * Send what fits of a scope's waiting fact pages, new pages first; returns
+   * the paths that stop waiting (accepted, or not served and indexable).
+   * A page the engine was told of in the last 24 hours is passed over and
+   * keeps waiting, so an edit goes at most once a day; one that another send
+   * named after its change stops waiting unsent. Unlike a tail
+   * announcement this is not all or nothing: each page is its own news.
+   */
+  async function sendFactPages(
+    site: SiteConfig,
+    scope: AirlineCode,
+    pages: FactPage[]
+  ): Promise<{ done: Set<string>; unserved: Set<string> }> {
+    const done = new Set<string>();
+    /** Those of `done` that left because they did not serve or index. */
+    const unserved = new Set<string>();
+    const out = { done, unserved };
+    const count = counter(scope, "fact");
+    try {
+      const addressed = pages.flatMap((page) => {
+        const address = site.live ? addressOf(site, page.path) : null;
+        if (!address) done.add(page.path);
+        return address ? [{ ...page, address }] : [];
+      });
+      const dueOf = <P extends { address: string }>(list: P[], ledger: Ledger, at: number) => {
+        const accepted = acceptedAt(ledger);
+        return list.filter((p) => at - (accepted.get(p.address) ?? 0) >= DAY_SEC);
+      };
+      const started = nowSec();
+      const first = readLedger(site, started);
+      // Another send (a tail's announcement, a status ping) that named the
+      // page after its change has told the engine already.
+      const toldAt = acceptedAt(first);
+      const untold = addressed.filter((page) => {
+        const told = (toldAt.get(page.address) ?? 0) >= page.at;
+        if (told) done.add(page.path);
+        return !told;
+      });
+      /** Places left for one more page like `page`, `taken` already chosen. */
+      const roomFor = (ledger: Ledger, page: FactPage, taken: number, at: number) =>
+        factRoom({
+          sent: ledger.sent.length + taken,
+          tailSent: ledger.tails?.length ?? 0,
+          fresh: page.fresh,
+          waitedSec: at - page.at,
+          hub: site.scope === META_SCOPE,
+        });
+
+      const due = dueOf(untold, first, started);
+      if (due.length === 0) return out;
+      // Room is looked at before any page is rendered: a pass that cannot
+      // send costs no self-check.
+      if (
+        first.pausedUntil ||
+        newsWaitsFor(site, started) ||
+        !due.some((p) => roomFor(first, p, 0, started) > 0)
+      ) {
+        count("shed");
+        return out;
+      }
+      const served: typeof due = [];
+      let checks = 0;
+      for (const page of due) {
+        if (served.length >= FACT_PAGES_PER_PASS || checks >= FACT_CHECKS_PER_PASS) break;
+        if (roomFor(first, page, served.length, started) <= 0) continue;
+        checks++;
+        if (await serves(site, page.address)) served.push(page);
+        else {
+          done.add(page.path);
+          unserved.add(page.path);
+        }
+      }
+      if (served.length === 0) return out;
+
+      // No await between reading the ledger and writing it back.
+      const now = nowSec();
+      const ledger = readLedger(site, now);
+      const going: typeof due = [];
+      for (const page of dueOf(served, ledger, now)) {
+        if (roomFor(ledger, page, going.length, now) > 0) going.push(page);
+      }
+      if (ledger.pausedUntil || going.length === 0 || newsWaitsFor(site, now)) {
+        count("shed");
+        return out;
+      }
+      const urlList = going.map((p) => p.address);
+      // Counted before the answer, as for any send on this ledger.
+      ledger.sent.push(...urlList.map((a): [string, number] => [a, now]));
+      writeLedger(site, ledger);
+      // Named in the log line so a send can be read back page by page; never
+      // in a metric tag.
+      const named = going.map((p) => (p.fresh ? `${p.path} (new)` : p.path));
+      if ((await post(site, urlList, count, named, now)) === "success") {
+        for (const page of going) done.add(page.path);
+      }
+      return out;
+    } catch (err) {
+      count("error");
+      logError(`IndexNow: fact page submission failed for ${site.canonicalHost}`, err);
+      return out;
+    }
+  }
+
+  /** The paths recorded for `site`, or null when there is no usable record:
+   * no row, not JSON, not a list, an empty list, or an entry that is not a
+   * fixed page's path. */
+  function readFixedPages(site: SiteConfig): Set<string> | null {
+    try {
+      const raw = JSON.parse(getMeta(db, fixedPagesMeta(site), META_SCOPE) ?? "null") as unknown;
+      if (!Array.isArray(raw) || raw.length === 0) return null;
+      if (!raw.every((p) => typeof p === "string" && FIXED_PAGE_PATH.test(p))) return null;
+      return new Set(raw as string[]);
+    } catch {
+      return null;
+    }
+  }
+
+  /** `site`'s new fixed pages that no accepted send has named yet. A row
+   * that cannot be read holds none: those pages are left to the sitemap. */
+  function readFixedUntold(site: SiteConfig): Record<string, FixedUntold> {
+    const untold: Record<string, FixedUntold> = {};
+    try {
+      const raw = JSON.parse(getMeta(db, fixedUntoldMeta(site), META_SCOPE) ?? "{}") as unknown;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw)) return untold;
+      for (const [path, entry] of Object.entries(raw as Record<string, Partial<FixedUntold>>)) {
+        if (!FIXED_PAGE_PATH.test(path) || typeof entry?.at !== "number") continue;
+        untold[path] = {
+          at: entry.at,
+          ...(typeof entry.checked === "number" ? { checked: entry.checked } : {}),
+        };
+        // Never more than a look may add, whatever the row holds.
+        if (Object.keys(untold).length >= FIXED_PAGES_PER_LOOK) break;
+      }
+    } catch {
+      // As for no row.
+    }
+    return untold;
+  }
+
+  const writeFixedUntold = (site: SiteConfig, untold: Record<string, FixedUntold>) =>
+    setMeta(db, fixedUntoldMeta(site), JSON.stringify(untold), META_SCOPE);
+
+  /** The live sites whose fixed pages are read: the queue is kept by scope,
+   * so only a scope's own live site. */
+  const fixedPageSites = () =>
+    Object.values(SITES).filter((site) => site.live && siteForAirline(site.scope, true) === site);
+
+  /**
+   * Compare each live site's fixed sitemap pages with its record. Returns the
+   * untold new pages that are due a place in the queue, by site scope, and
+   * the rows to write with them (in the caller's transaction, so a page is
+   * never recorded without being queued). No usable record: the list is
+   * recorded and nothing is news. More new at once than a look allows: the
+   * first few in the sitemap's order are news, the rest only recorded.
+   */
+  function noteFixedPages(now: number): {
+    fresh: Map<string, FactPage[]>;
+    records: Array<{ site: SiteConfig; paths: string[] }>;
+    untold: Array<{ site: SiteConfig; pages: Record<string, FixedUntold> }>;
+  } {
+    const fresh = new Map<string, FactPage[]>();
+    const records: Array<{ site: SiteConfig; paths: string[] }> = [];
+    const untold: Array<{ site: SiteConfig; pages: Record<string, FixedUntold> }> = [];
+    const listOf = deps.fixedPages;
+    if (!listOf) return { fresh, records, untold };
+    for (const site of fixedPageSites()) {
+      try {
+        const listed = [
+          ...new Set(
+            listOf(site).filter(
+              (p) => typeof p === "string" && FIXED_PAGE_PATH.test(p) && addressOf(site, p)
+            )
+          ),
+        ];
+        // An empty list is a site that could not be read, not one that lost
+        // every page: nothing is recorded from it.
+        if (listed.length === 0) continue;
+        const seen = readFixedPages(site);
+        const before = readFixedUntold(site);
+        if (!seen) {
+          records.push({ site, paths: listed });
+          // With no record nothing is known to be new, a page noted as
+          // untold included.
+          if (Object.keys(before).length > 0) untold.push({ site, pages: {} });
+          info(
+            `IndexNow: ${listed.length} fixed page(s) recorded for ${site.canonicalHost}, none announced`
+          );
+          continue;
+        }
+        const pages: Record<string, FixedUntold> = {};
+        const gone: string[] = [];
+        for (const [path, entry] of Object.entries(before)) {
+          if (now - entry.at < WAITING_MAX_AGE_SEC) pages[path] = entry;
+          else gone.push(path);
+        }
+        if (gone.length > 0) {
+          info(
+            `IndexNow: ${gone.length} new page(s) on ${site.canonicalHost} no longer wait to be told (older than ${WAITING_MAX_AGE_SEC / DAY_SEC} days): ${gone.join(", ")}`
+          );
+        }
+        const added = listed.filter((p) => !seen.has(p));
+        if (added.length > 0) {
+          // Recorded for good: a page that leaves the sitemap and returns is
+          // not news again.
+          records.push({ site, paths: [...seen, ...added] });
+          const told = added.slice(
+            0,
+            Math.max(0, FIXED_PAGES_PER_LOOK - Object.keys(pages).length)
+          );
+          for (const path of told) pages[path] = { at: now };
+          if (told.length < added.length) {
+            warn(
+              `IndexNow: ${added.length} fixed page(s) new at once on ${site.canonicalHost}, and at most ${FIXED_PAGES_PER_LOOK} may wait to be told: ${added.length - told.length} recorded and not announced (${added.slice(told.length).join(", ")})`
+            );
+          }
+          if (told.length > 0) {
+            info(`IndexNow: new page(s) on ${site.canonicalHost}: ${told.join(", ")}`);
+          }
+        }
+        if (JSON.stringify(pages) !== JSON.stringify(before)) untold.push({ site, pages });
+        // A page whose check failed is queued again once the recheck gap has
+        // passed; one the sitemap no longer lists waits for it to return.
+        const due = Object.entries(pages)
+          .filter(
+            ([path, entry]) =>
+              listed.includes(path) &&
+              (entry.checked === undefined || now - entry.checked >= FIXED_PAGE_RECHECK_SEC)
+          )
+          .map(([path, entry]): FactPage => ({ path, at: entry.at, fresh: true }));
+        if (due.length > 0) fresh.set(site.scope, due);
+      } catch (err) {
+        logError(`IndexNow: fixed page check failed for ${site.canonicalHost}`, err);
+      }
+    }
+    return { fresh, records, untold };
+  }
+
+  /** Settle `site`'s untold new pages by what a send did with them: one an
+   * accepted send named is told, one that did not serve is checked again
+   * later. */
+  function settleFixedUntold(
+    site: SiteConfig,
+    sent: { done: Set<string>; unserved: Set<string> },
+    now: number
+  ) {
+    const before = readFixedUntold(site);
+    const pages: Record<string, FixedUntold> = {};
+    for (const [path, entry] of Object.entries(before)) {
+      if (sent.unserved.has(path)) pages[path] = { at: entry.at, checked: now };
+      else if (!sent.done.has(path)) pages[path] = entry;
+    }
+    if (JSON.stringify(pages) !== JSON.stringify(before)) writeFixedUntold(site, pages);
+  }
 
   async function announceFactChanges(): Promise<void> {
     try {
@@ -731,58 +1587,180 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
       );
       const before = readFactPrints();
       const stored = readFactWaiting();
-      const waiting: Record<string, FactWaiting> = {};
-      for (const [scope, w] of Object.entries(stored)) {
-        if (now - w.at < WAITING_MAX_AGE_SEC) waiting[scope] = w;
-        else info(`IndexNow: ${w.paths.length} fact page(s) for ${scope} no longer wait`);
+      const waiting: Record<string, FactPage[]> = {};
+      // Each page ages on its own: a queue that never empties must not take
+      // a page queued a minute ago down with one that waited a week.
+      for (const [scope, pages] of Object.entries(stored)) {
+        const young = pages.filter((p) => now - p.at < WAITING_MAX_AGE_SEC);
+        if (young.length > 0) waiting[scope] = young;
+        if (young.length < pages.length) {
+          const old = pages.filter((p) => !young.includes(p)).map((p) => p.path);
+          info(
+            `IndexNow: ${old.length} fact page(s) for ${scope} no longer wait (older than ${WAITING_MAX_AGE_SEC / DAY_SEC} days): ${old.join(", ")}`
+          );
+        }
       }
       // No record yet (this feature's first deploy, or a broken row): record
       // and send nothing, since what was already there is the sitemap's.
-      const changes = before ? factChangePages(before, after) : new Map<string, string[]>();
-      for (const [scope, paths] of changes) {
-        info(`IndexNow: rollout facts changed, ${scope} page(s): ${paths.join(", ")}`);
-        const merged = [...new Set([...(waiting[scope]?.paths ?? []), ...paths])];
+      const changes = before ? factChanges(before, after) : new Map<string, FactChanges>();
+      const fixed = noteFixedPages(now);
+      const queue = (scope: string, add: FactPage[]) => {
+        const byPath = new Map((waiting[scope] ?? []).map((p) => [p.path, p]));
+        for (const page of add) {
+          const was = byPath.get(page.path);
+          byPath.set(page.path, {
+            path: page.path,
+            at: Math.max(page.at, was?.at ?? 0),
+            fresh: (was?.fresh ?? false) || page.fresh,
+          });
+        }
+        // New pages lead, so past the most that may wait it is the newest
+        // edits that are not queued.
+        const merged = newPagesFirst([...byPath.values()]);
         const kept = merged.slice(0, FACT_WAITING_MAX_PAGES);
         if (kept.length < merged.length) {
           info(
             `IndexNow: ${merged.length - kept.length} ${scope} fact page(s) not queued (past ${FACT_WAITING_MAX_PAGES} waiting)`
           );
         }
-        waiting[scope] = { at: waiting[scope]?.at ?? now, paths: kept };
+        waiting[scope] = kept;
+      };
+      for (const [scope, c] of changes) {
+        info(`IndexNow: rollout facts changed, ${scope} page(s): ${c.paths.join(", ")}`);
+        queue(
+          scope,
+          c.paths.map((path) => ({ path, at: now, fresh: c.fresh.has(path) }))
+        );
       }
+      // After the facts' own pages, and into the same queue: a page both
+      // rules name waits once, as a new page.
+      for (const [scope, pages] of fixed.fresh) queue(scope, pages);
       db.transaction(() => {
         if (JSON.stringify(before) !== JSON.stringify(after)) {
           setMeta(db, FACTS_META, JSON.stringify(after), META_SCOPE);
         }
         if (JSON.stringify(waiting) !== JSON.stringify(stored)) writeFactWaiting(waiting);
+        for (const { site, paths } of fixed.records) {
+          setMeta(db, fixedPagesMeta(site), JSON.stringify(paths), META_SCOPE);
+        }
+        for (const { site, pages } of fixed.untold) writeFixedUntold(site, pages);
       })();
 
-      for (const [scope, w] of Object.entries(waiting)) {
+      for (const [scope, pages] of Object.entries(waiting)) {
         const site = siteForAirline(scope, true);
-        const batch = w.paths.slice(0, FACT_PAGES_PER_PASS);
-        const status = site
-          ? await submitToSite(site, scope, batch, {
-              whole: true,
-              reserve: FACT_TAIL_RESERVE,
-              kind: "fact",
-            })
-          : "noop";
-        // "noop": no live site, nothing it serves, or all sent in the last ten
-        // minutes. Each way there is nothing left to tell.
-        if (status !== "success" && status !== "noop") continue;
-        const sent = new Set(batch);
-        const current = readFactWaiting();
-        const left = (current[scope]?.paths ?? []).filter((p) => !sent.has(p));
-        if (left.length > 0) current[scope] = { at: current[scope]?.at ?? now, paths: left };
-        else delete current[scope];
-        writeFactWaiting(current);
+        // No live site: nothing to tell, and nothing to keep.
+        const sent = site
+          ? await sendFactPages(site, scope, pages)
+          : { done: new Set(pages.map((p) => p.path)), unserved: new Set<string>() };
+        if (sent.done.size === 0) continue;
+        db.transaction(() => {
+          const current = readFactWaiting();
+          const left = (current[scope] ?? []).filter((p) => !sent.done.has(p.path));
+          if (left.length > 0) current[scope] = left;
+          else delete current[scope];
+          writeFactWaiting(current);
+          if (site && deps.fixedPages) settleFixedUntold(site, sent, nowSec());
+        })();
       }
     } catch (err) {
       logError("IndexNow: rollout fact check failed", err);
     }
   }
 
-  return { submit, announceNewTails, announceFactChanges };
+  function readFlightSent(site: SiteConfig, now: number): Array<[string, number]> {
+    try {
+      const raw = JSON.parse(getMeta(db, flightSentMeta(site), META_SCOPE) ?? "[]") as unknown;
+      if (!Array.isArray(raw)) return [];
+      return raw.filter(
+        (e): e is [string, number] =>
+          Array.isArray(e) &&
+          typeof e[0] === "string" &&
+          typeof e[1] === "number" &&
+          now - e[1] < DAY_SEC
+      );
+    } catch {
+      return [];
+    }
+  }
+
+  async function announceFlightChanges(
+    airline: AirlineCode,
+    flightNumbers: string[],
+    sides: Readonly<Record<string, FlipSide | null>> = {}
+  ): Promise<SubmitStatus> {
+    const count = counter(airline, "flight");
+    try {
+      const site = siteForAirline(airline, true);
+      if (!site?.live) return "noop";
+      const flightOf = new Map<string, string>();
+      for (const fn of flightNumbers) {
+        const address = addressOf(site, `/check-flight/${encodeURIComponent(fn)}`);
+        if (address && !flightOf.has(address)) flightOf.set(address, fn);
+      }
+      const wanted = [...flightOf.keys()];
+      if (wanted.length === 0) return "noop";
+      const sentBefore = new Set(readFlightSent(site, nowSec()).map(([a]) => a));
+      // Once a day per page: an answer that flips back and forth hourly is
+      // one recrawl's worth of news, not many.
+      const fresh = wanted.filter((a) => !sentBefore.has(a));
+      if (fresh.length === 0) return "noop";
+      if (readLedger(site, nowSec()).pausedUntil) {
+        count("shed");
+        return "shed";
+      }
+      const room = Math.min(FLIGHT_PAGES_PER_PASS, FLIGHT_DAILY_CAP - sentBefore.size);
+      if (room <= 0) {
+        count("shed");
+        info(
+          `IndexNow: ${fresh.length} ${airline} flight page(s) past the ${FLIGHT_DAILY_CAP}-a-day cap, left to the sitemap`
+        );
+        return "shed";
+      }
+      const served: string[] = [];
+      for (const address of fresh.slice(0, FLIGHT_CHECKS_PER_PASS)) {
+        if (served.length >= room) break;
+        if (await serves(site, address)) served.push(address);
+      }
+      if (served.length === 0) return "noop";
+
+      // No await between reading the ledger and writing it back.
+      const now = nowSec();
+      const ledger = readFlightSent(site, now);
+      const already = new Set(ledger.map(([a]) => a));
+      const urlList = served
+        .filter((a) => !already.has(a))
+        .slice(0, Math.max(0, Math.min(room, FLIGHT_DAILY_CAP - ledger.length)));
+      if (urlList.length === 0) return "noop";
+      const left = fresh.length - urlList.length;
+      if (left > 0) {
+        info(
+          `IndexNow: ${left} ${airline} flight page(s) not sent this pass (cap, or not served), left to the sitemap`
+        );
+      }
+      // Counted before the answer, as on the main ledger: a failed send still
+      // spent its place, and is not retried.
+      setMeta(
+        db,
+        flightSentMeta(site),
+        JSON.stringify([...ledger, ...urlList.map((a): [string, number] => [a, now])]),
+        META_SCOPE
+      );
+      // Named in the log line so each send can be checked against the flip
+      // that caused it; never in a metric tag.
+      const named = urlList.map((a) => {
+        const fn = flightOf.get(a) ?? a;
+        const side = Object.hasOwn(sides, fn) ? sides[fn] : null;
+        return side ? `${fn} (${side === "starlink" ? "to Starlink" : "off Starlink"})` : fn;
+      });
+      return await post(site, urlList, count, named);
+    } catch (err) {
+      count("error");
+      logError(`IndexNow: flight page submission failed for ${airline}`, err);
+      return "error";
+    }
+  }
+
+  return { submit, takeBack, announceNewTails, announceFactChanges, announceFlightChanges };
 }
 
 let active: IndexNow | null = null;
@@ -793,6 +1771,30 @@ let active: IndexNow | null = null;
 export function activateIndexNow(deps: IndexNowDeps): IndexNow {
   active = createIndexNow(deps);
   return active;
+}
+
+/** The flight pages whose answer turned, to the process's submitter; a
+ * no-op until one is activated. Never rejects. */
+export async function announceFlightPages(
+  airline: AirlineCode,
+  flightNumbers: string[],
+  sides?: Readonly<Record<string, FlipSide | null>>
+): Promise<SubmitStatus> {
+  return active ? active.announceFlightChanges(airline, flightNumbers, sides) : "noop";
+}
+
+/** A first-read count was made or taken back: fire-and-forget. A count names
+ * its pages as a status ping, and a recrawl request claims nothing. A
+ * take-back corrects what that ping led an engine to store, so it is queued
+ * until it is told (IndexNow.takeBack). */
+export function pingFirstRead(
+  airline: AirlineCode,
+  tail: string,
+  outcome: "counted" | "confirmed" | "taken_back",
+  sender: Pick<IndexNow, "submit" | "takeBack"> | null = active
+): void {
+  if (outcome === "counted") void sender?.submit(airline, firstReadPages(tail));
+  else if (outcome === "taken_back") void sender?.takeBack(airline, tail);
 }
 
 /** Fire-and-forget submission of an airline site's changed pages. */

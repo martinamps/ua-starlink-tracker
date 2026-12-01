@@ -234,11 +234,11 @@ export function CommunityAirlinePage({
       <PageHeader title={`${cfg.name} Starlink Wi-Fi`} dek={cfg.rollout.phaseNote} />
       <section className={SECTION}>
         <Panel>
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <Eyebrow as="span" className="">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <Eyebrow as="span" className="min-w-0 flex-1 basis-24">
               Rollout status
             </Eyebrow>
-            <StatusPill cfg={cfg} />
+            <StatusPill cfg={cfg} wrap />
           </div>
           {total > 0 ? (
             <StatValue className="mb-2" unit={`of ${fmt(total)} aircraft`}>

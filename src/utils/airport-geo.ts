@@ -2,9 +2,21 @@
  * IATA -> [lat, lon] for every airport in the tracked route network, plus a
  * great-circle helper. Source: OurAirports (public domain). Used by the
  * itinerary planner's detour gate; coordinates are static facts, so an
- * unknown code means a new airport entered the network -- callers must treat
- * a null distance as "can't check" and keep the option, never drop it.
+ * unknown code means a new airport entered the network.
+ *
+ * A null distance means "can't check". For a connection the planner now
+ * drops what it can't check: no hub without coordinates, and no connection
+ * for a trip that starts or ends at such a code (its nonstops stay, they need
+ * no geography). The first rule here was the opposite, keep the option and
+ * never drop it, from when the table held 455 airports and an unknown code
+ * was common, so dropping would have emptied real answers. The tables now
+ * hold every airport the site names and a gauge counts the unplaced ones, so
+ * an unknown code is rare and new, and keeping it offered DEN->EWR by way of
+ * St. Kitts. Answers must say such a trip's connections went unchecked, not
+ * that none exists.
  */
+
+import { registerAirport } from "./airport-register";
 
 // biome-ignore format: one airport per line keeps the table diffable
 export const AIRPORT_COORDS: Record<string, readonly [number, number]> = {
@@ -16,6 +28,7 @@ export const AIRPORT_COORDS: Record<string, readonly [number, number]> = {
   ACA: [16.7571, -99.7531],
   ACC: [5.6052, -0.1668],
   ACK: [41.2531, -70.0602],
+  ACT: [31.6113, -97.2305],
   ACV: [40.9781, -124.1090],
   ADD: [8.9779, 38.7993],
   ADK: [51.8780, -176.6460],
@@ -35,6 +48,7 @@ export const AIRPORT_COORDS: Record<string, readonly [number, number]> = {
   AMM: [31.7226, 35.9932],
   AMS: [52.3086, 4.7639],
   ANC: [61.1790, -149.9926],
+  ANU: [17.1367, -61.7927],
   ARN: [59.6485, 17.9288],
   ASE: [39.2232, -106.8690],
   ATH: [37.9364, 23.9445],
@@ -126,6 +140,7 @@ export const AIRPORT_COORDS: Record<string, readonly [number, number]> = {
   CKY: [9.5769, -13.6119],
   CLD: [33.1283, -117.2800],
   CLE: [41.4117, -81.8498],
+  CLL: [30.5886, -96.3638],
   CLT: [35.2140, -80.9431],
   CLY: [42.5308, 8.7932],
   CMB: [7.1808, 79.8841],
@@ -179,6 +194,7 @@ export const AIRPORT_COORDS: Record<string, readonly [number, number]> = {
   DUR: [-29.6144, 31.1197],
   DUS: [51.2895, 6.7668],
   DVL: [48.1155, -98.9088],
+  DVO: [7.1255, 125.6460],
   DXB: [25.2498, 55.3710],
   EAR: [40.7270, -99.0068],
   EAT: [47.3989, -120.2070],
@@ -217,12 +233,14 @@ export const AIRPORT_COORDS: Record<string, readonly [number, number]> = {
   GCM: [19.2928, -81.3577],
   GDL: [20.5233, -103.3101],
   GEG: [47.6199, -117.5340],
+  GEO: [6.4986, -58.2541],
   GGE: [33.3117, -79.3196],
   GIG: [-22.8100, -43.2506],
   GJT: [39.1267, -108.5294],
   GNV: [29.6901, -82.2718],
   GOA: [44.4133, 8.8375],
   GOT: [57.6628, 12.2798],
+  GOX: [15.7443, 73.8606],
   GPT: [30.4056, -89.0698],
   GRB: [44.4835, -88.1308],
   GRR: [42.8808, -85.5228],
@@ -234,6 +252,7 @@ export const AIRPORT_COORDS: Record<string, readonly [number, number]> = {
   GUC: [38.5347, -106.9346],
   GUM: [13.4850, 144.7973],
   GVA: [46.2381, 6.1090],
+  GYD: [40.4728, 50.0509],
   HAJ: [52.4611, 9.6851],
   HAM: [53.6304, 9.9882],
   HAN: [21.2212, 105.8070],
@@ -325,10 +344,12 @@ export const AIRPORT_COORDS: Record<string, readonly [number, number]> = {
   LIT: [34.7292, -92.2236],
   LJU: [46.2237, 14.4576],
   LNK: [40.8449, -96.7618],
+  LNS: [40.1217, -76.2961],
   LOS: [6.5774, 3.3212],
   LRD: [27.5438, -99.4616],
   LRH: [46.1792, -1.1953],
   LTO: [25.9895, -111.3484],
+  LUN: [-15.3308, 28.4527],
   LUX: [49.6233, 6.2044],
   LYH: [37.3267, -79.2004],
   LYS: [45.7196, 5.0891],
@@ -344,6 +365,7 @@ export const AIRPORT_COORDS: Record<string, readonly [number, number]> = {
   MCO: [28.4294, -81.3090],
   MCT: [23.6002, 58.2853],
   MCW: [43.1598, -93.3297],
+  MDH: [37.7781, -89.2520],
   MDT: [40.1928, -76.7623],
   MDW: [41.7860, -87.7524],
   MED: [24.5534, 39.7051],
@@ -383,6 +405,7 @@ export const AIRPORT_COORDS: Record<string, readonly [number, number]> = {
   MTJ: [38.5098, -107.8940],
   MTY: [25.7785, -100.1070],
   MUC: [48.3538, 11.7861],
+  MUX: [30.2032, 71.4191],
   MVD: [-34.8384, -56.0308],
   MXP: [45.6306, 8.7281],
   MYR: [33.6797, -78.9283],
@@ -392,6 +415,7 @@ export const AIRPORT_COORDS: Record<string, readonly [number, number]> = {
   NBJ: [-9.0536, 13.4952],
   NBO: [-1.3189, 36.9282],
   NCE: [43.6584, 7.2159],
+  NCL: [55.0380, -1.6896],
   NDJ: [12.1337, 15.0340],
   NGO: [34.8584, 136.8050],
   NIM: [13.4815, 2.1836],
@@ -412,6 +436,7 @@ export const AIRPORT_COORDS: Record<string, readonly [number, number]> = {
   OPO: [41.2481, -8.6814],
   ORD: [41.9786, -87.9048],
   ORF: [36.8953, -76.2010],
+  ORK: [51.8413, -8.4911],
   ORN: [35.6239, -0.6212],
   ORY: [48.7233, 2.3797],
   OSL: [60.1939, 11.1004],
@@ -419,6 +444,7 @@ export const AIRPORT_COORDS: Record<string, readonly [number, number]> = {
   OTP: [44.5711, 26.0850],
   OTZ: [66.8847, -162.5990],
   OUA: [12.3532, -1.5124],
+  OWB: [37.7401, -87.1668],
   PAE: [47.9063, -122.2820],
   PAH: [37.0608, -88.7738],
   PAP: [18.5800, -72.2925],
@@ -516,6 +542,7 @@ export const AIRPORT_COORDS: Record<string, readonly [number, number]> = {
   SJD: [23.1519, -109.7207],
   SJO: [9.9939, -84.2088],
   SJU: [18.4394, -66.0018],
+  SKB: [17.3108, -62.7191],
   SKG: [40.5197, 22.9709],
   SLC: [40.7889, -111.9799],
   SLN: [38.7910, -97.6522],
@@ -547,8 +574,10 @@ export const AIRPORT_COORDS: Record<string, readonly [number, number]> = {
   SYD: [-33.9461, 151.1770],
   SYR: [43.1112, -76.1063],
   TAM: [22.2926, -97.8671],
+  TAS: [41.2579, 69.2812],
   TBS: [41.6692, 44.9547],
   TEV: [40.4103, -1.2174],
+  TFU: [30.3125, 104.4413],
   TGZ: [16.5636, -93.0225],
   TIA: [41.4147, 19.7206],
   TKK: [7.4619, 151.8430],
@@ -580,6 +609,7 @@ export const AIRPORT_COORDS: Record<string, readonly [number, number]> = {
   WRG: [56.4843, -132.3700],
   WYS: [44.6884, -111.1180],
   XFW: [53.5353, 9.8356],
+  XMN: [24.5439, 118.1275],
   XNA: [36.2819, -94.3068],
   XPL: [14.3824, -87.6212],
   XWA: [48.2609, -103.7512],
@@ -607,10 +637,19 @@ export const AIRPORT_COORDS: Record<string, readonly [number, number]> = {
 const EARTH_RADIUS_MI = 3959;
 const rad = (deg: number) => (deg * Math.PI) / 180;
 
+/**
+ * The airport's reference point: the hand table's, else the register's
+ * (airport-register.ts) for a code the table lacks. Undefined when neither
+ * holds the code.
+ */
+export function airportCoords(code: string): readonly [number, number] | undefined {
+  return Object.hasOwn(AIRPORT_COORDS, code) ? AIRPORT_COORDS[code] : registerAirport(code)?.coords;
+}
+
 /** Great-circle distance in statute miles; null when either code is unknown. */
 export function airportDistanceMiles(a: string, b: string): number | null {
-  const ca = AIRPORT_COORDS[a];
-  const cb = AIRPORT_COORDS[b];
+  const ca = airportCoords(a);
+  const cb = airportCoords(b);
   if (!ca || !cb) return null;
   return milesBetween(ca[0], ca[1], cb[0], cb[1]);
 }
@@ -625,8 +664,9 @@ function milesBetween(aLat: number, aLon: number, bLat: number, bLon: number): n
 
 /**
  * The airport whose reference point is nearest a position, when that is
- * within `withinMiles`; null otherwise. The table holds the route network
- * only, so a position at a field outside it (a maintenance base) names none.
+ * within `withinMiles`; null otherwise. The hand table holds the route network
+ * only, so a position at a field outside it (a maintenance base) names none;
+ * the register's thousands of fields are deliberately not searched.
  * Separate fields in it are at least 2.8 miles apart (SAN and NZY).
  */
 export function nearestAirport(lat: number, lon: number, withinMiles: number): string | null {
@@ -660,7 +700,9 @@ export function detourBoundMiles(directMiles: number): number {
 
 // ISO country for every non-US code in AIRPORT_COORDS; a mapped code with no
 // entry is US (territories included). Explicit rather than inferred from a
-// "Y" prefix, which would misfile YKM (Yakima, WA).
+// "Y" prefix, which would misfile YKM (Yakima, WA). A foreign airport placed
+// without a line here is silently domestic: tests/airport-country.test.ts
+// holds each code against the register's country and its own zone.
 // biome-ignore format: grouped by region keeps the table diffable
 export const AIRPORT_COUNTRY: Record<string, string> = {
   YEG: "CA", YHZ: "CA", YLW: "CA", YOW: "CA", YQB: "CA", YQG: "CA", YUL: "CA", YVR: "CA",
@@ -672,7 +714,9 @@ export const AIRPORT_COUNTRY: Record<string, string> = {
   AUA: "AW", BGI: "BB", BON: "BQ", BZE: "BZ", CUR: "CW", GCM: "KY", GUA: "GT", KIN: "JM",
   LIR: "CR", MBJ: "JM", MGA: "NI", NAS: "BS", PLS: "TC", PTY: "PA", PUJ: "DO", RTB: "HN",
   SAL: "SV", SAP: "HN", SDQ: "DO", SJO: "CR", STI: "DO", SXM: "SX", UVF: "LC",
+  ANU: "AG", SKB: "KN",
   BOG: "CO", EZE: "AR", GIG: "BR", GRU: "BR", LIM: "PE", SCL: "CL",
+  GEO: "GY",
   AGP: "ES", AMS: "NL", ARN: "SE", ATH: "GR", BCN: "ES", BER: "DE", BHX: "GB", BRU: "BE",
   BUD: "HU", CDG: "FR", CPH: "DK", DUB: "IE", EDI: "GB", FCO: "IT", FRA: "DE", GVA: "CH",
   HEL: "FI", IST: "TR", KEF: "IS", LCA: "CY", LGW: "GB", LHR: "GB", LIS: "PT", MAD: "ES",
@@ -688,6 +732,9 @@ export const AIRPORT_COUNTRY: Record<string, string> = {
   BKK: "TH", CAN: "CN", CGK: "ID", CKG: "CN", CRK: "PH", DPS: "ID", HAN: "VN", HGH: "CN",
   HKG: "HK", HKT: "TH", HND: "JP", ICN: "KR", KIX: "JP", KUL: "MY", MNL: "PH", NRT: "JP",
   PEK: "CN", PKX: "CN", PVG: "CN", SGN: "VN", SIN: "SG", TPE: "TW",
+  XMN: "CN",
+  TFU: "CN", DVO: "PH", MUX: "PK", GYD: "AZ", LUN: "ZM", NCL: "GB", ORK: "IE",
+  GOX: "IN", TAS: "UZ",
   ADL: "AU", AKL: "NZ", BNE: "AU", MEL: "AU", PER: "AU", PPT: "PF", RAR: "CK", SYD: "AU",
   KSA: "FM", PNI: "FM", TKK: "FM", YAP: "FM", KWA: "MH", MAJ: "MH", ROR: "PW",
   ORY: "FR", LYS: "FR", MRS: "FR", TLS: "FR", BOD: "FR", NTE: "FR", MPL: "FR", BIQ: "FR",
@@ -705,18 +752,29 @@ export const AIRPORT_COUNTRY: Record<string, string> = {
   ABV: "NG", BRI: "IT", BSL: "FR", CAG: "IT", CMF: "FR", CTA: "IT", DBV: "HR", FAO: "PT", HER: "GR",
   IBZ: "ES", JMK: "GR", JTR: "GR", MLH: "FR", OLB: "IT", PMO: "IT", POP: "DO", RAI: "CV", SID: "CV",
   SPU: "HR", ZNZ: "TZ",
+  // Placed with a point and a zone but no line here, so each read as US until
+  // tests/airport-country.test.ts compared this table with the register.
+  BDA: "BM", CEB: "PH", ESB: "TR", FAB: "GB", KHH: "TW", KTI: "KH", NGO: "JP", STN: "GB",
+  SVO: "RU", TGZ: "MX", XPL: "HN",
 };
 
-/** ISO country code: "US" for a mapped airport with no entry, null when the code is unknown. */
+/**
+ * ISO country code: "US" for an airport of the hand table with no entry, the
+ * register's country for a code that table lacks, null when the code is unknown.
+ */
 export function airportCountry(code: string): string | null {
-  return AIRPORT_COUNTRY[code] ?? (AIRPORT_COORDS[code] ? "US" : null);
+  if (Object.hasOwn(AIRPORT_COUNTRY, code)) return AIRPORT_COUNTRY[code];
+  if (Object.hasOwn(AIRPORT_COORDS, code)) return "US";
+  return registerAirport(code)?.country ?? null;
 }
 
 /**
  * May `hub` connect a US-domestic trip? Routing SFO→EWR via Halifax means a
  * passport, customs, and a fare nobody books. Only US↔US trips are gated: a
- * YVR→YYZ trip on United legitimately connects through a US hub. Unknown hub
- * codes pass (fail open, like the detour gate).
+ * YVR→YYZ trip on United legitimately connects through a US hub. A hub of
+ * unknown country passes here, but the planner never asks about one: it
+ * refuses a hub without coordinates before this gate, since an unknown
+ * country once let St. Kitts into a US-domestic trip.
  */
 export function hubAllowedForTrip(origin: string, destination: string, hub: string): boolean {
   if (airportCountry(origin) !== "US" || airportCountry(destination) !== "US") return true;

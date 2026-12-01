@@ -1,7 +1,7 @@
 import type React from "react";
 import type { RouteFlightBoard, RouteFlightRow } from "../api/route-flights";
 import { FIELD_CLASS } from "./flight-search-form";
-import { ClientScriptTag, LINK, Section, Td, Th, buttonClass } from "./layout";
+import { ClientScriptTag, DataTable, LINK, Section, Td, Th, buttonClass } from "./layout";
 import { oddsCellHtml } from "./odds-history";
 import {
   VERIFIED_LEGEND,
@@ -18,10 +18,7 @@ function FlightCell({ row, board }: { row: RouteFlightRow; board: RouteFlightBoa
   const marker = rowMarker(row, board);
   return (
     <Td className="pr-3">
-      <a
-        href={`/check-flight/${row.flight_number}`}
-        className="font-mono text-primary hover:text-accent transition-colors"
-      >
+      <a href={row.page} className="font-mono text-primary hover:text-accent transition-colors">
         {row.flight_number}
       </a>
       {row.departure_label && <span className="text-muted"> · {row.departure_label}</span>}
@@ -97,7 +94,7 @@ export function RouteFlightsSection({
           </a>
         </p>
       ) : (
-        <table className="w-full text-sm" data-history-src={historySrc}>
+        <DataTable stackEarly data-history-src={historySrc}>
           <thead>
             <tr>
               <Th>Flight</Th>
@@ -121,7 +118,7 @@ export function RouteFlightsSection({
               </tr>
             ))}
           </tbody>
-        </table>
+        </DataTable>
       )}{" "}
       <p className="mt-4 text-xs text-muted">
         {board.note}

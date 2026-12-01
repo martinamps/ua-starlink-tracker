@@ -1,6 +1,7 @@
 /**
- * What a page's share picture says: /share/{flight|tail|airport}/….png, the
- * og:image of a flight answer, a tail page and an airport page.
+ * What a page's share picture says: /share/{flight|tail|airport|airline}/….png,
+ * the og:image of a flight answer, a tail page, an airport page and a hub
+ * airline page (that one's answer is built in airline-preview.ts).
  *
  * A picture never says more than its page. Each builder here reads the model
  * the page itself renders and copies the page's own words: the figure is the
@@ -14,7 +15,7 @@ import { type FlightAnswer, datePassed, renderFlightAnswer } from "../client/fli
 import { answerContext } from "../components/check-flight-page";
 import type { DatedAnswer, FlightFacts } from "../components/check-flight/types";
 import { usualAnswer } from "../components/check-flight/usual";
-import { fmt, probLabel, shortDate } from "../components/ui/format";
+import { flightLabel, fmt, shortDate } from "../components/ui/format";
 import { PROB_TIER_TONE, type Tone } from "../components/ui/tone-classes";
 import type { ShareCard } from "../share/card";
 import { isRealIsoDate } from "../utils/airport-tz";
@@ -26,7 +27,7 @@ export type ShareAnswer = Pick<
   "subject" | "context" | "figure" | "tone" | "caption" | "sentence"
 >;
 
-export type SharePictureKind = "flight" | "tail" | "airport";
+export type SharePictureKind = "flight" | "tail" | "airport" | "airline";
 
 export interface SharePictureRequest {
   kind: SharePictureKind;
@@ -49,9 +50,16 @@ export interface ShareLeg {
 const SHARE_PATH =
   /^\/share\/(flight|tail|airport)\/([A-Za-z0-9-]{2,10})(?:\/(\d{4}-\d{2}-\d{2}))?(\/([A-Z]{3})?-([A-Z]{3})?)?\.png$/;
 
+/** A hub airline page's picture: its slug, lower case, as /airlines/{slug}. */
+const AIRLINE_SHARE_PATH = /^\/share\/airline\/([a-z0-9]+(?:-[a-z0-9]+)*)\.png$/;
+
 /** One spelling per picture: anything else (a suffix, an escape, a query-only
  * variant of the path, a date or a leg on a tail) is not a picture address. */
 export function parseSharePicturePath(pathname: string): SharePictureRequest | null {
+  const airline = AIRLINE_SHARE_PATH.exec(pathname);
+  if (airline && pathname.length <= 64) {
+    return { kind: "airline", id: airline[1] as string, date: null };
+  }
   const m = SHARE_PATH.exec(pathname);
   if (!m) return null;
   const kind = m[1] as SharePictureKind;
@@ -86,6 +94,8 @@ const ANSWER_FIGURE: Record<
   { figure: string | null; tone: Tone; caption: string }
 > = {
   yes: { figure: "Yes", tone: "success", caption: FLIGHT_QUESTION },
+  // A yes for some legs prints those legs, never a bare yes.
+  partial: { figure: null, tone: "warn", caption: "The leg we know has Starlink" },
   no: { figure: "No", tone: "neutral", caption: FLIGHT_QUESTION },
   // A forecast prints its odds, never a yes.
   likely: { figure: null, tone: PROB_TIER_TONE.likely, caption: ODDS_CAPTION },
@@ -111,14 +121,23 @@ function datedFlightShareAnswer(
   const answer = renderFlightAnswer(dated.body, ctx);
   const shape = ANSWER_FIGURE[answer.tone];
   const p = dated.body.prediction?.probability;
-  const figure = shape.figure ?? (typeof p === "number" ? probLabel(p) : null);
+  const legs = answer.yesLegs ?? [];
+  const figure =
+    shape.figure ??
+    (answer.tone === "partial"
+      ? legs.length === 1
+        ? legs[0]
+        : `${legs.length} legs`
+      : typeof p === "number"
+        ? flightLabel(p, dated.body.prediction?.n_observations)
+        : null);
   if (figure === null) return null;
   return {
     subject: dated.flightNumber,
     context: shortDate(dated.date),
     figure,
     tone: shape.tone,
-    caption: shape.caption,
+    caption: legs.length > 1 ? "Legs we know have Starlink" : shape.caption,
     sentence: answer.headline,
   };
 }

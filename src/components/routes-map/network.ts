@@ -1,5 +1,5 @@
 import type { RouteScheduleRow } from "../../types";
-import { AIRPORT_COORDS } from "../../utils/airport-geo";
+import { airportCoords } from "../../utils/airport-geo";
 import { greatCircleMidpoint, onMap, projectToMap } from "../../utils/map-projection";
 
 export interface MapArc {
@@ -36,7 +36,49 @@ export interface RouteNetwork {
   totalDepartures: number;
 }
 
+/** A quadratic from an airport's dot (x0, y0) to another's (x2, y2). */
+export interface LegCurve {
+  x0: number;
+  y0: number;
+  cx: number;
+  cy: number;
+  x2: number;
+  y2: number;
+}
+
 const r1 = (n: number) => Math.round(n * 10) / 10;
+
+/** An airport on the map, or null when it has no coordinates or sits beyond
+ * the frame (2 units in, as the /routes dots). */
+function mapPoint(code: string): [number, number] | null {
+  const c = airportCoords(code);
+  const p = c ? projectToMap(c[0], c[1]) : null;
+  return p && onMap(p, 2) ? p : null;
+}
+
+/**
+ * The curve /routes draws from a to b, unrounded: through the projected
+ * great-circle midpoint at its halfway mark. Null when either end is off the map.
+ */
+export function airportPairCurve(a: string, b: string): LegCurve | null {
+  const p0 = mapPoint(a);
+  const p2 = mapPoint(b);
+  if (!p0 || !p2) return null;
+  const [mLat, mLon] = greatCircleMidpoint(
+    airportCoords(a) as readonly [number, number],
+    airportCoords(b) as readonly [number, number]
+  );
+  const [mx, my] = projectToMap(mLat, mLon);
+  // The control point that puts the curve through the midpoint at t = 0.5.
+  return {
+    x0: p0[0],
+    y0: p0[1],
+    cx: 2 * mx - (p0[0] + p2[0]) / 2,
+    cy: 2 * my - (p0[1] + p2[1]) / 2,
+    x2: p2[0],
+    y2: p2[1],
+  };
+}
 
 /**
  * The /routes map from the same route rows the table counts: one arc per
@@ -48,11 +90,7 @@ const r1 = (n: number) => Math.round(n * 10) / 10;
 export function buildRouteNetwork(rows: RouteScheduleRow[]): RouteNetwork {
   const point = new Map<string, [number, number] | null>();
   const at = (code: string) => {
-    if (!point.has(code)) {
-      const c = AIRPORT_COORDS[code];
-      const p = c ? projectToMap(c[0], c[1]) : null;
-      point.set(code, p && onMap(p, 2) ? p : null);
-    }
+    if (!point.has(code)) point.set(code, mapPoint(code));
     return point.get(code) ?? null;
   };
 
@@ -69,7 +107,7 @@ export function buildRouteNetwork(rows: RouteScheduleRow[]): RouteNetwork {
     if (pb && !outbound.has(r.destination)) outbound.set(r.destination, 0);
     if (!pa || !pb) {
       for (const code of [r.origin, r.destination]) {
-        if (at(code) || !AIRPORT_COORDS[code]) continue;
+        if (at(code) || !airportCoords(code)) continue;
         const o = offMap.get(code) ?? { flights: 0, departs: false };
         o.flights += r.departures;
         o.departs ||= code === r.origin;
@@ -87,13 +125,7 @@ export function buildRouteNetwork(rows: RouteScheduleRow[]): RouteNetwork {
 
   const arcs: MapArc[] = [...pairs]
     .map(([key, { a, b, departures }]) => {
-      const [x0, y0] = at(a) as [number, number];
-      const [x2, y2] = at(b) as [number, number];
-      const [mLat, mLon] = greatCircleMidpoint(AIRPORT_COORDS[a], AIRPORT_COORDS[b]);
-      const [mx, my] = projectToMap(mLat, mLon);
-      // The control point that puts the curve through the midpoint at t = 0.5.
-      const cx = 2 * mx - (x0 + x2) / 2;
-      const cy = 2 * my - (y0 + y2) / 2;
+      const { x0, y0, cx, cy, x2, y2 } = airportPairCurve(a, b) as LegCurve;
       return {
         key,
         d: `M${Math.round(x0)} ${Math.round(y0)}Q${Math.round(cx)} ${Math.round(cy)} ${Math.round(x2)} ${Math.round(y2)}`,

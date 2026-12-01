@@ -1,23 +1,25 @@
 import React from "react";
 import { aircraftName } from "../airlines/aircraft-families";
 import {
-  byPublishedCount,
   ownCountCredit,
-  publishedCount,
+  trackedAirlineOrder,
   trackingMethod,
   typeSumCredit,
   typeSumParts,
 } from "../airlines/published-count";
 import { AIRLINES, type AirlineConfig, airlineHomeUrl } from "../airlines/registry";
-import type { RolloutFactsStatus } from "../airlines/rollout-facts";
+import type { AirlineFactsEntry } from "../airlines/rollout-facts";
 import type { PopularFlight } from "../database/database";
 import type { PerAirlineStat, RecentInstall } from "../types";
+import { routePlannerPath } from "../utils/airport-renames";
 import { denominatorIsPublishable } from "../utils/share-cards";
+import { PROVIDER_LABEL } from "./fleet/providers";
 import { operatorName } from "./home/aircraft-list";
 import { ButtonLink, Chip, Eyebrow, Panel } from "./layout";
+import { listedNotYetVerified } from "./newly-equipped-page";
 import { fmt, monthDay, pct } from "./ui/format";
 import { Meter } from "./ui/meter";
-import { DrawnPill, Pill, type Tone } from "./ui/tone";
+import { Pill, type Tone } from "./ui/tone";
 
 export type { PerAirlineStat };
 
@@ -108,7 +110,7 @@ export function PopularRoutesLinks({
         {routes.map((r) => (
           <Chip
             key={`${r.origin}-${r.destination}`}
-            href={`/route-planner/${r.origin}/${r.destination}`}
+            href={routePlannerPath(r.origin, r.destination)}
           >
             {r.origin} → {r.destination}
           </Chip>
@@ -118,27 +120,41 @@ export function PopularRoutesLinks({
   );
 }
 
-export const ROLLOUT_TONE: Record<AirlineConfig["rollout"]["status"], Tone> = {
-  complete: "success",
-  phase_done: "warn",
-  in_progress: "info",
-};
-
 /**
  * One status vocabulary for every airline on the hub, /airlines and /compare.
  * Detail pages show the registry's statusLabel, which is one of these words
  * plus a scope ("Installing (regional done)"); lists and tables use the bare word.
  */
-type Stage = "Announced" | "Trial" | "Installing" | "Mostly done" | "Complete" | "Not Starlink";
+export type Stage =
+  | "Announced"
+  | "Trial"
+  | "Installing"
+  | "Mostly done"
+  | "Complete"
+  /** Starlink only on flights a partner flies under the airline's own
+   * numbers, on the partner's aircraft: the airline installs nothing. */
+  | "Partner-operated"
+  | "Not Starlink"
+  | "No deal announced";
 
+/** Every surface colours a stage from here, so one airline never reads amber
+ * on its page and blue in a list. */
 const STAGE_TONE: Record<Stage, Tone> = {
   Announced: "warn",
   Trial: "trial",
   Installing: "info",
   "Mostly done": "info",
   Complete: "success",
+  "Partner-operated": "info",
   "Not Starlink": "danger",
+  // We found no deal, which is not the airline saying no: a bare "No" is
+  // claimed only where it announced another system (factsHeadline).
+  "No deal announced": "neutral",
 };
+
+export function stageTone(stage: Stage): Tone {
+  return STAGE_TONE[stage];
+}
 
 interface StageInfo {
   stage: Stage;
@@ -166,35 +182,91 @@ export function trackedStage(cfg: AirlineConfig, stat: PerAirlineStat): StageInf
     const stage: Stage = share >= 1 ? "Complete" : share >= 0.6 ? "Mostly done" : "Installing";
     return { stage, label: stage };
   }
-  const stage: Stage =
-    cfg.rollout.status === "complete"
-      ? "Complete"
-      : cfg.rollout.status === "phase_done"
-        ? "Mostly done"
-        : "Installing";
+  const stage = rolloutStage(cfg);
   const scope = stage === "Complete" ? COMPLETE_SCOPE[cfg.code] : undefined;
   return { stage, label: scope ? `${stage} (${scope})` : stage };
 }
 
-export function factsStage(status: RolloutFactsStatus): StageInfo {
-  const stage: Stage = {
+function rolloutStage(cfg: AirlineConfig): Stage {
+  return cfg.rollout.status === "complete"
+    ? "Complete"
+    : cfg.rollout.status === "phase_done"
+      ? "Mostly done"
+      : "Installing";
+}
+
+const STAGES: readonly Stage[] = Object.keys(STAGE_TONE) as Stage[];
+
+/** The stage word a label opens with, if any. "All transatlantic routes" names
+ * a scope, not a stage, and stands on its own. */
+function leadingStage(label: string): Stage | undefined {
+  return STAGES.find((s) => label.startsWith(s));
+}
+
+/**
+ * A facts entry's stage, from the same label its own page shows: an
+ * installing airline whose label says "Mostly done" (its own dated share
+ * past 60%, the line trackedStage draws) is listed as Mostly done too, so
+ * the list and the page never name two stages for one airline.
+ */
+export function factsStage(
+  entry: Pick<AirlineFactsEntry, "status" | "statusLabel" | "negative" | "partnerOperated">
+): StageInfo {
+  if (entry.partnerOperated) return { stage: "Partner-operated", label: "Partner-operated" };
+  const base: Stage = {
     announced: "Announced",
     trial: "Trial",
     installing: "Installing",
     complete: "Complete",
-    not_starlink: "Not Starlink",
-  }[status] as Stage;
+    not_starlink: entry.negative === "unannounced" ? "No deal announced" : "Not Starlink",
+  }[entry.status] as Stage;
+  const stage: Stage =
+    base === "Installing" && leadingStage(entry.statusLabel) === "Mostly done"
+      ? "Mostly done"
+      : base;
   return { stage, label: stage };
+}
+
+/**
+ * The pill on a facts entry's own page: its statusLabel where that opens with
+ * the stage the lists show ("Mostly done"), else that stage word before it
+ * ("Announced · From 2027"), so the page opens with the word and colour its
+ * list row shows and keeps its own detail after.
+ */
+export function factsPageStage(
+  entry: Pick<AirlineFactsEntry, "status" | "statusLabel" | "negative" | "partnerOperated">
+): StageInfo {
+  const info = factsStage(entry);
+  // Its labels ("No Starlink commitment") only say the stage again, so the
+  // pill read "No deal announced · No Starlink commitment": no, twice.
+  if (info.stage === "No deal announced") return info;
+  return leadingStage(entry.statusLabel) === info.stage
+    ? { stage: info.stage, label: entry.statusLabel }
+    : { stage: info.stage, label: `${info.label} · ${entry.statusLabel}` };
+}
+
+/**
+ * The label a tracked airline's own page shows: the registry's statusLabel
+ * while its stage word is the one the lists compute, else the computed stage.
+ * A share-based stage moves with the data; a fixed label would keep saying
+ * "Installing" on the page after the list moved on to "Mostly done".
+ */
+export function trackedPageLabel(cfg: AirlineConfig, stat: PerAirlineStat): string {
+  const named = leadingStage(cfg.rollout.statusLabel);
+  const tracked = trackedStage(cfg, stat);
+  return named && named !== tracked.stage ? tracked.label : cfg.rollout.statusLabel;
+}
+
+/** The stage a tracked airline's page pill colours by: the lists' stage when
+ * the stats are at hand, else the one its registry label or status names. */
+export function trackedPageStage(cfg: AirlineConfig, stat?: PerAirlineStat): Stage {
+  return stat
+    ? trackedStage(cfg, stat).stage
+    : (leadingStage(cfg.rollout.statusLabel) ?? rolloutStage(cfg));
 }
 
 export function StagePill({ info }: { info: StageInfo }) {
   return <Pill tone={STAGE_TONE[info.stage]}>{info.label}</Pill>;
-}
-
-/** The stage again for another layout of the same row, its words drawn by the
- * stylesheet (DrawnPill) so the row's markup says them once. */
-export function StagePillAgain({ info }: { info: StageInfo }) {
-  return <DrawnPill tone={STAGE_TONE[info.stage]} label={info.label} />;
 }
 
 /**
@@ -207,11 +279,10 @@ export function StagePillAgain({ info }: { info: StageInfo }) {
  * published-count.ts), and ranks by that.
  */
 export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
-  const rows = byPublishedCount(
+  const rows = trackedAirlineOrder(
     stats
       .map((stat) => ({ stat, cfg: AIRLINES[stat.code] }))
       .filter((r): r is { stat: PerAirlineStat; cfg: AirlineConfig } => Boolean(r.cfg))
-      .map((r) => ({ ...r, published: publishedCount(r.cfg, r.stat.starlink) }))
   );
   return (
     <ul className="divide-y divide-subtle">
@@ -220,8 +291,14 @@ export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
         return (
           <React.Fragment key={cfg.code}>
             <li className="py-3 first:pt-0 last:pb-0">
-              <div className="flex items-center justify-between gap-3">
-                <span className="flex flex-wrap items-baseline gap-x-2">
+              {/* The name takes what the pill leaves and wraps inside itself,
+                  so every row keeps its pill on the first line at the right.
+                  Only when the name's longest word and the pill cannot share
+                  a line (a 320px phone at a 20px base font, where the row
+                  ran 4px past the page) does the pill take a line of its own,
+                  still at the right. */}
+              <div className="flex flex-wrap items-center justify-end gap-x-3 gap-y-1">
+                <span className="flex flex-1 flex-wrap items-baseline gap-x-2">
                   <a
                     href={stat.href || "#"}
                     className="font-display text-base text-primary hover:text-accent transition-colors"
@@ -340,6 +417,11 @@ export function RecentInstallsFeed({
                           {monthDay(r.DateFound)}
                         </span>
                       </a>{" "}
+                      {listedNotYetVerified(r) && (
+                        <div className="px-2 pb-1 text-xs text-secondary">
+                          {PROVIDER_LABEL.starlink_listed}
+                        </div>
+                      )}
                     </React.Fragment>
                   ))}
                 </div>

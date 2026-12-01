@@ -9,7 +9,7 @@
  */
 
 import type { SiteConfig } from "../airlines/registry";
-import { capitalize, coldShare, flightShare, probLabel } from "../components/ui/format";
+import { capitalize, coldShare, flightLabel, flightShare } from "../components/ui/format";
 import type { AssignmentLogRow, SameDayAlternative } from "../database/assignment-log";
 import { toIata } from "./airport-code";
 import { airportTimezone } from "./airport-tz";
@@ -77,9 +77,22 @@ export function watchPermalink(canonicalHost: string, fn: string, date: string):
   return `https://${canonicalHost}/check-flight/${fn}/${date}?utm_source=cal`;
 }
 
+/**
+ * The log rows of the leg departing `dep`; all of them with none. Compared as
+ * IATA, since one leg's rows can carry KDEN and DEN.
+ */
+export function legRows(
+  history: readonly AssignmentLogRow[],
+  dep: string | null | undefined
+): readonly AssignmentLogRow[] {
+  if (!dep) return history;
+  const at = toIata(dep);
+  return history.filter((h) => toIata(h.departure_airport) === at);
+}
+
 /** Tails seen on the leg, in first-seen order. */
 function legTails(history: readonly AssignmentLogRow[], dep: string | null): string[] {
-  const rows = dep ? history.filter((h) => h.departure_airport === dep) : history;
+  const rows = legRows(history, dep);
   const tails: string[] = [];
   for (const r of rows) if (!tails.includes(r.tail_number)) tails.push(r.tail_number);
   return tails;
@@ -125,7 +138,7 @@ export function watchSummary(input: WatchIcsInput): string {
       body =
         verdict.probability === null
           ? `${fn} · Starlink status pending`
-          : `${fn} · ${probLabel(verdict.probability)} chance of Starlink`;
+          : `${fn} · ${flightLabel(verdict.probability, verdict.observations)} chance of Starlink`;
       break;
     case "yes": {
       const route = dep && arr ? ` ${toIata(dep)}→${toIata(arr)}` : "";
@@ -172,11 +185,11 @@ function formatLocalTime(unixSec: number, airport: string | null): string {
 export function watchDescription(input: WatchIcsInput): string[] {
   const { fn, verdict, history, alternatives, dep } = input;
   const lines: string[] = [];
-  const legRows = dep ? history.filter((h) => h.departure_airport === dep) : history;
+  const onLeg = legRows(history, dep);
   // Rows for the date mean a tail was seen and has since moved off: the
   // current one is unknown, not unassigned.
   const pending =
-    legRows.length > 0 ? "Current aircraft not confirmed." : "No aircraft assigned yet.";
+    onLeg.length > 0 ? "Current aircraft not confirmed." : "No aircraft assigned yet.";
   switch (verdict.state) {
     case "prediction":
       lines.push(
@@ -202,9 +215,9 @@ export function watchDescription(input: WatchIcsInput): string[] {
       break;
   }
 
-  if (legRows.length > 0) {
+  if (onLeg.length > 0) {
     lines.push("", "Assignment history:");
-    for (const r of legRows) {
+    for (const r of onLeg) {
       lines.push(`${r.tail_number} first seen assigned ${formatLocal(r.first_seen, dep)}`);
     }
   }
@@ -367,14 +380,12 @@ export function flownRecord(history: readonly AssignmentLogRow[]): AssignmentLog
       (b.departure_time ?? Number.POSITIVE_INFINITY)
   )[0];
   if (!first) return null;
-  return history
-    .filter((h) => h.departure_airport === first.departure_airport)
-    .reduce((best, h) =>
-      h.last_seen > best.last_seen ||
-      (h.last_seen === best.last_seen && h.first_seen > best.first_seen)
-        ? h
-        : best
-    );
+  return legRows(history, first.departure_airport).reduce((best, h) =>
+    h.last_seen > best.last_seen ||
+    (h.last_seen === best.last_seen && h.first_seen > best.first_seen)
+      ? h
+      : best
+  );
 }
 
 export function flownFeedState(history: readonly AssignmentLogRow[]): WatchFeedState {
@@ -454,9 +465,8 @@ export function flownDescription(input: FlownWatchInput): string[] {
         `Last aircraft we saw assigned: ${record.tail_number}${gap ? `, ${gap} before departure` : ""}; ${had}. Another aircraft may have flown the flight.`
       );
     }
-    const legRows = history.filter((h) => h.departure_airport === record.departure_airport);
     lines.push("", "Assignment history:");
-    for (const r of legRows) {
+    for (const r of legRows(history, record.departure_airport)) {
       lines.push(
         `${r.tail_number} first seen assigned ${formatLocal(r.first_seen, record.departure_airport)}`
       );

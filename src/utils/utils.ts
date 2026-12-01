@@ -9,6 +9,10 @@ import type { SheetOrderRow } from "./subfleet-order";
  * CSV Fetch & Parse Logic
  */
 
+/** The mainline workbook's "Starlink Summary" tab: per-type counts only, never
+ * read for tails (src/scripts/sheet-watch.ts looks at it between reads). */
+export const SHEET_SUMMARY_GID = 636589161;
+
 /** The community fleet spreadsheets and the tabs we read from each. A tab the
  * owner adds is logged, not read, until someone classifies it here: into
  * `gids` to read it, or into `ignoredGids` (keyed by gid, which survives a
@@ -32,7 +36,7 @@ export const FLEET_SHEETS = [
       1855629492, // "FutureMAX": 737 MAX 9 / MAX 10 order book
       735685210, // "Future321": A321neo/XLR future deliveries and leases
       1151318329, // "FutureWB": 787 / A350 / Boom orders
-      636589161, // "Starlink Summary": monthly equipped count per type
+      SHEET_SUMMARY_GID, // "Starlink Summary": monthly equipped count per type
     ],
   },
 ] as const;
@@ -391,8 +395,12 @@ export async function fetchAllSheets(
           aircraft.TailNumber = tailNumber;
         }
 
-        // Get the "Operated By" field if it exists, otherwise use "United Airlines"
-        aircraft.OperatedBy = aircraft["Operated By"] || "United Airlines";
+        // The sheet spells SkyWest two ways ("Skywest dba UAX", "SkyWest dba
+        // UAX"); store one so every surface and the CSV agree.
+        aircraft.OperatedBy = (aircraft["Operated By"] || "United Airlines").replace(
+          /^Skywest\b/,
+          "SkyWest"
+        );
 
         // Don't overwrite DateFound - let database preserve existing dates
 

@@ -14,6 +14,7 @@
 import type { Database } from "bun:sqlite";
 import { SHEET_CODE_TO_FAMILY } from "../airlines/aircraft-pages";
 import { AIRLINES } from "../airlines/registry";
+import { requestMemo } from "../utils/ttl-cache";
 import {
   CHART_MAX_HEADLINE_AGE_DAYS,
   type ChartProblem,
@@ -58,6 +59,10 @@ type ChartRead =
  * no date or fail the date or count bounds.
  */
 function storedChart(db: Database, code: string, today: string): ChartRead {
+  return requestMemo(db, `storedChart:${code}:${today}`, () => readStoredChart(db, code, today));
+}
+
+function readStoredChart(db: Database, code: string, today: string): ChartRead {
   const none: ChartRead = { chart: null, problem: null };
   if (!AIRLINES[code]?.officialTracker) return none;
   const rows = getFleetProgress(db, code).filter((r) => r.type_code !== "Totals");

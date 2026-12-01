@@ -22,7 +22,7 @@ import { COUNTERS, metrics, normalizeAirlineTag, withSpan } from "../observabili
 import type { JobRunContext } from "../utils/job-runner";
 import { info, error as logError } from "../utils/logger";
 import { fetchAllSheets } from "../utils/utils";
-import { pingIndexNow } from "./indexnow";
+import { pingFirstRead } from "./indexnow";
 import { computePrecision, emitPrecisionGauges } from "./precision-backtest";
 import { computeSurfaceContradictions, emitSweepGauges } from "./surface-sweep";
 
@@ -126,16 +126,7 @@ export async function runSheetScrape(
         const healed = reconcileConsensus(db, undefined, firstReads);
         // The same pages when a first-read count is made and when one is
         // taken back (united-verdict.ts announceFirstRead).
-        for (const e of firstReads) {
-          if (e.outcome === "confirmed") continue;
-          pingIndexNow(e.airline as AirlineCode, [
-            "/",
-            "/fleet",
-            "/newly-equipped",
-            "/feed.xml",
-            `/fleet/${e.tail}`,
-          ]);
-        }
+        for (const e of firstReads) pingFirstRead(e.airline as AirlineCode, e.tail, e.outcome);
         if (firstReads.length > 0) span.setTag("first_read_events", firstReads.length);
         if (healed > 0) {
           info(`Consensus reconciliation healed ${healed} tails`);
