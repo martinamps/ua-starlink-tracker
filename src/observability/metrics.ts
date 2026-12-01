@@ -952,7 +952,9 @@ export const COUNTERS = {
   // scrape), verifier_fresh (a settled-Starlink tail the verifier confirmed
   // inside its own re-check window, so discovery put its turn off unspent) or
   // just_read (a tail still being settled that either job read within the
-  // last half day; a second reading that soon is not an independent one)
+  // last half day; a second reading that soon is not an independent one;
+  // also counted by the verifier when its reading is the first since a sheet
+  // listing and it sets discovery's moved-up turn to discovery's own pace)
   // tags: fleet, reason (no_flights|verifier_fresh|just_read), airline
   FLEET_CHECK_SKIPPED: "fleet.check_skipped",
 

@@ -4,7 +4,7 @@
  * job clock.
  */
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import {
   SHEET_WATCH_INTERVAL_MS,
   SHEET_WATCH_MIN_READ_GAP_MS,
@@ -234,7 +234,7 @@ describe("startSheetWatch", () => {
     h.set(summary(16, 69));
     const editedAt = fc.now();
 
-    const every = fc.intervals[0].ms;
+    const every = SHEET_WATCH_INTERVAL_MS;
     let pickedUpAt: number | null = null;
     while (pickedUpAt === null && fc.now() - editedAt < 2 * 3600 * 1000) {
       fc.advance(every);
@@ -243,8 +243,176 @@ describe("startSheetWatch", () => {
     }
     job.stop();
 
-    expect(every).toBe(SHEET_WATCH_INTERVAL_MS);
     expect(pickedUpAt).not.toBeNull();
     expect((pickedUpAt as number) - editedAt).toBeLessThanOrEqual(10 * 60 * 1000);
+  });
+});
+
+// ── The watch's pace across restarts ────────────────────────────────────────
+
+/**
+ * A clock whose timers fire in time order as it is walked forward. Timers due
+ * at the same moment fire back to back with no await between them, as two
+ * real timers for one instant do; awaits settle between distinct moments.
+ */
+function runningClock(startMs: number) {
+  let now = startMs;
+  let seq = 0;
+  const timers = new Map<number, { at: number; every: number | null; fn: () => void }>();
+  const arm = (fn: () => void, ms: number, every: number | null) => {
+    const id = ++seq;
+    timers.set(id, { at: now + ms, every, fn });
+    return id as unknown as ReturnType<typeof setTimeout>;
+  };
+  const clear = (id: unknown) => {
+    timers.delete(id as number);
+  };
+  const clock: JobClock = {
+    now: () => now,
+    setTimeout: (fn, ms) => arm(fn, ms, null),
+    setInterval: (fn, ms) => arm(fn, ms, ms),
+    clearTimeout: clear,
+    clearInterval: clear,
+  };
+  const settle = async () => {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  };
+  return {
+    clock,
+    now: () => now,
+    async walkTo(ms: number) {
+      for (;;) {
+        const due = [...timers.entries()]
+          .filter(([, t]) => t.at <= ms)
+          .sort((a, b) => a[1].at - b[1].at || a[0] - b[0]);
+        if (due.length === 0) break;
+        const at = due[0][1].at;
+        now = at;
+        for (const [id, t] of due.filter(([, x]) => x.at === at)) {
+          if (t.every === null) timers.delete(id);
+          else t.at += t.every;
+          t.fn();
+        }
+        await settle();
+      }
+      now = ms;
+    },
+  };
+}
+
+describe("the sheet watch's pace", () => {
+  const MIN = 60 * 1000;
+  const BOOT = Date.UTC(2026, 10, 30, 23, 38, 27);
+
+  /** Looks made (summary fetches) and skipped-tick warnings, over a run of boots. */
+  function watched() {
+    const h = harness();
+    const rc = runningClock(BOOT);
+    const looks: number[] = [];
+    const skipped: string[] = [];
+    const deps = {
+      ...h.deps,
+      fetchSummary: async () => {
+        looks.push(rc.now());
+        // A look takes a moment: still running when a second timer for the
+        // same instant fires.
+        await Promise.resolve();
+        return summary(15, 69);
+      },
+      now: () => rc.now(),
+    };
+    const quiet = spyOn(console, "error").mockImplementation((line: unknown) => {
+      if (String(line).includes("skipping tick")) skipped.push(String(line));
+    });
+    let job: ReturnType<typeof startSheetWatch> | null = null;
+    return {
+      db: h.db,
+      looks,
+      skipped,
+      rc,
+      boot(extra: Partial<Parameters<typeof startSheetWatch>[1]> = {}) {
+        job?.stop();
+        job = startSheetWatch(h.db, { ...deps, clock: rc.clock, ...extra });
+      },
+      halt() {
+        job?.stop();
+        job = null;
+      },
+      done() {
+        job?.stop();
+        quiet.mockRestore();
+      },
+    };
+  }
+
+  const gaps = (xs: number[]) => xs.slice(1).map((x, i) => x - xs[i]);
+
+  test("after a boot, each moment starts one look and no tick is reported skipped", async () => {
+    const w = watched();
+    w.boot();
+    await w.rc.walkTo(BOOT + 60 * MIN);
+    w.done();
+    expect(w.skipped).toEqual([]);
+    expect(w.looks.length).toBeGreaterThan(0);
+    for (const g of gaps(w.looks)) expect(g).toBe(SHEET_WATCH_INTERVAL_MS);
+  });
+
+  test("a restart keeps the ten-minute pace from the last look", async () => {
+    const w = watched();
+    w.boot();
+    await w.rc.walkTo(BOOT + 23 * MIN);
+    const before = w.looks.length;
+    expect(before).toBeGreaterThan(0);
+    const lastLook = w.looks[before - 1];
+    w.boot();
+    await w.rc.walkTo(BOOT + 60 * MIN);
+    w.done();
+    expect(w.looks.length).toBeGreaterThan(before);
+    expect(w.looks[before] - lastLook).toBe(SHEET_WATCH_INTERVAL_MS);
+    expect(w.skipped).toEqual([]);
+  });
+
+  test("restarts every few minutes neither stop the looks nor bring them closer than ten minutes", async () => {
+    // A crash loop, or a run of deploys: a boot every three minutes for two
+    // hours, after a process that made its first look.
+    const w = watched();
+    w.boot();
+    await w.rc.walkTo(BOOT + 12 * MIN);
+    for (let t = 12; t < 120; t += 3) {
+      await w.rc.walkTo(BOOT + t * MIN);
+      w.boot();
+    }
+    await w.rc.walkTo(BOOT + 120 * MIN);
+    w.done();
+    for (const g of gaps(w.looks)) expect(g).toBeGreaterThanOrEqual(SHEET_WATCH_INTERVAL_MS);
+    // About one look in every ten minutes, as without the restarts.
+    expect(w.looks.length).toBeGreaterThanOrEqual(10);
+  });
+
+  test("a long stop is followed by a look at once; a stamp it cannot use waits a whole interval", async () => {
+    const w = watched();
+    w.boot();
+    await w.rc.walkTo(BOOT + 15 * MIN);
+    // Down for an hour: the next boot looks without waiting.
+    w.halt();
+    await w.rc.walkTo(BOOT + 75 * MIN);
+    w.looks.length = 0;
+    w.boot();
+    await w.rc.walkTo(BOOT + 75 * MIN);
+    expect(w.looks).toEqual([BOOT + 75 * MIN]);
+
+    // No stamp it can read: as before this change, ten minutes after boot.
+    w.looks.length = 0;
+    w.boot({
+      stamps: {
+        read: () => {
+          throw new Error("meta unreadable");
+        },
+        write: () => {},
+      },
+    });
+    await w.rc.walkTo(BOOT + 95 * MIN);
+    w.done();
+    expect(w.looks[0]).toBe(BOOT + 85 * MIN);
   });
 });

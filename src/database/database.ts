@@ -6388,6 +6388,132 @@ export function getNextPlanesToVerify(
 const RTS_STREAK_THRESHOLD = 10;
 const RTS_GRACE_SECS = 7 * 24 * 3600;
 
+/** Discovery's wait after one of its checks, before the ±10% spread. */
+function discoveryRecheckDelaySecs(
+  db: Database,
+  tailNumber: string,
+  prev: { aircraft_type: string | null; check_attempts: number; airline: string | null } | null,
+  result: {
+    starlinkStatus: StarlinkStatus;
+    error?: string | null;
+    needsMoreObs?: boolean;
+    awaitingSettle?: boolean;
+  },
+  rtsUntil: number | null,
+  now: number
+): number {
+  let nextCheckDelay: number;
+  if (result.error) {
+    const attempts = (prev?.check_attempts ?? 0) + 1;
+    // 1h, 2h, 4h, 8h, max 24h — but 20+ consecutive failures means parked/stored,
+    // and weekly is enough to catch a return to service.
+    nextCheckDelay =
+      attempts >= 20 ? 7 * 24 * 3600 : Math.min(24 * 3600, 3600 * 2 ** (attempts - 1));
+  } else if (result.needsMoreObs) {
+    // Consensus is ambiguous/insufficient — re-check in ~36h so it converges
+    // within a few days instead of waiting 7-14 days between observations.
+    nextCheckDelay = UNSETTLED_RECHECK_SECS;
+  } else if (result.starlinkStatus === "confirmed") {
+    nextCheckDelay = 7 * 24 * 3600;
+  } else if (result.starlinkStatus === "negative" && prev?.airline) {
+    nextCheckDelay =
+      negativeRecheckPlan(db, prev.airline, now).daysFor(tailNumber, prev.aircraft_type) * DAY_SEC;
+  } else {
+    nextCheckDelay = BASELINE_RECHECK_DAYS * DAY_SEC;
+  }
+  if (!result.error && result.starlinkStatus !== "confirmed" && rtsUntil && rtsUntil > now)
+    nextCheckDelay = Math.min(nextCheckDelay, 24 * 3600);
+  // A tail whose older reads still outvote one Starlink read settles
+  // 'negative' here and would wait out the negative plan (N35407 waited 293
+  // hours for its second read); an undecided one would wait a day and a half.
+  if (!result.error && result.awaitingSettle)
+    nextCheckDelay = Math.min(nextCheckDelay, AWAITING_SETTLE_RECHECK_SECS);
+  return nextCheckDelay;
+}
+
+const jitteredRecheck = (delaySecs: number) => delaySecs + (Math.random() - 0.5) * 0.2 * delaySecs;
+
+/**
+ * The verifier has just made the first reading of a tail since the sheet
+ * listed it, while discovery's turn for that tail is still due. The listing
+ * moved that turn to now to buy one prompt reading, and this is it: left
+ * alone, discovery read the same page again a minute later (N37540, 30 Nov
+ * 2026), and its own pace then ran from the second reading. So discovery's
+ * turn is set where its own check would have set it, from this reading, and
+ * the listing's priority goes with it. It only puts a reading off.
+ *
+ * Nothing moves when discovery's turn is not yet due (its own pace stands),
+ * when the reading failed or found another aircraft, when another reading of
+ * the tail came after the listing (this one is not the listing's), or when
+ * the consensus now differs from the roster's status (discovery's check is
+ * what writes that change to the roster).
+ * Returns the turn it set, or null.
+ */
+export function takeListingTurnFromVerifier(
+  db: Database,
+  tailNumber: string,
+  now = unixNow()
+): number | null {
+  const row = db
+    .query(
+      `SELECT aircraft_type, check_attempts, rts_until, starlink_status, airline,
+              next_check_after, sheet_bumped_at
+       FROM united_fleet WHERE tail_number = ? AND airline = 'UA'`
+    )
+    .get(tailNumber) as {
+    aircraft_type: string | null;
+    check_attempts: number;
+    rts_until: number | null;
+    starlink_status: StarlinkStatus;
+    airline: string | null;
+    next_check_after: number | null;
+    sheet_bumped_at: number | null;
+  } | null;
+  if (!row || row.sheet_bumped_at === null) return null;
+  if ((row.next_check_after ?? 0) > now) return null;
+  const since = db
+    .query(
+      `SELECT COUNT(*) AS n, MAX(CASE WHEN ${CLEAN_OBSERVATION_WHERE} AND tail_confirmed = 1
+                                      THEN checked_at END) AS clean_at
+       FROM starlink_verification_log
+       WHERE tail_number = ? AND source = 'united' AND checked_at >= ?`
+    )
+    .get(tailNumber, row.sheet_bumped_at) as { n: number; clean_at: number | null };
+  if (since.n !== 1 || since.clean_at === null) return null;
+  const readAt = since.clean_at;
+  const last = db
+    .query(
+      `SELECT has_starlink FROM starlink_verification_log
+       WHERE tail_number = ? AND source = 'united' AND checked_at = ?`
+    )
+    .get(tailNumber, readAt) as { has_starlink: number };
+  const consensus = computeWifiConsensus(db, tailNumber, {
+    sources: OBSERVED_WIFI_SOURCES,
+    airline: "UA",
+  });
+  const settled = consensusToFleetStatus(consensus.verdict);
+  if (settled !== null && settled !== row.starlink_status) return null;
+  const status = row.starlink_status;
+  const delay = discoveryRecheckDelaySecs(
+    db,
+    tailNumber,
+    row,
+    {
+      starlinkStatus: status,
+      needsMoreObs: settled === null,
+      awaitingSettle: last.has_starlink === 1 && status !== "confirmed",
+    },
+    // As discovery's own clean check after an error streak would take it.
+    row.check_attempts >= RTS_STREAK_THRESHOLD ? now + RTS_GRACE_SECS : row.rts_until,
+    now
+  );
+  const turn = readAt + jitteredRecheck(delay);
+  db.query(
+    "UPDATE united_fleet SET next_check_after = ?, discovery_priority = ? WHERE tail_number = ? AND airline = 'UA'"
+  ).run(turn, calculateDiscoveryPriority(row.aircraft_type, status, tailNumber), tailNumber);
+  return turn;
+}
+
 /**
  * Update fleet verification result
  */
@@ -6422,35 +6548,8 @@ export function updateFleetVerificationResult(
   const returnedToService = !result.error && (prev?.check_attempts ?? 0) >= RTS_STREAK_THRESHOLD;
   const rtsUntil = returnedToService ? now + RTS_GRACE_SECS : (prev?.rts_until ?? null);
 
-  let nextCheckDelay: number;
-  if (result.error) {
-    const attempts = (prev?.check_attempts ?? 0) + 1;
-    // 1h, 2h, 4h, 8h, max 24h — but 20+ consecutive failures means parked/stored,
-    // and weekly is enough to catch a return to service.
-    nextCheckDelay =
-      attempts >= 20 ? 7 * 24 * 3600 : Math.min(24 * 3600, 3600 * 2 ** (attempts - 1));
-  } else if (result.needsMoreObs) {
-    // Consensus is ambiguous/insufficient — re-check in ~36h so it converges
-    // within a few days instead of waiting 7-14 days between observations.
-    nextCheckDelay = UNSETTLED_RECHECK_SECS;
-  } else if (result.starlinkStatus === "confirmed") {
-    nextCheckDelay = 7 * 24 * 3600;
-  } else if (result.starlinkStatus === "negative" && prev?.airline) {
-    nextCheckDelay =
-      negativeRecheckPlan(db, prev.airline, now).daysFor(tailNumber, prev.aircraft_type) * DAY_SEC;
-  } else {
-    nextCheckDelay = BASELINE_RECHECK_DAYS * DAY_SEC;
-  }
-  if (!result.error && result.starlinkStatus !== "confirmed" && rtsUntil && rtsUntil > now)
-    nextCheckDelay = Math.min(nextCheckDelay, 24 * 3600);
-  // A tail whose older reads still outvote one Starlink read settles
-  // 'negative' here and would wait out the negative plan (N35407 waited 293
-  // hours for its second read); an undecided one would wait a day and a half.
-  if (!result.error && result.awaitingSettle)
-    nextCheckDelay = Math.min(nextCheckDelay, AWAITING_SETTLE_RECHECK_SECS);
-
-  const jitter = (Math.random() - 0.5) * 0.2 * nextCheckDelay;
-  const nextCheckAfter = now + nextCheckDelay + jitter;
+  const nextCheckAfter =
+    now + jitteredRecheck(discoveryRecheckDelaySecs(db, tailNumber, prev, result, rtsUntil, now));
 
   const priority = calculateDiscoveryPriority(
     prev?.aircraft_type ?? null,

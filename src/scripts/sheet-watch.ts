@@ -27,8 +27,15 @@
 
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
-import { getMeta, setMeta } from "../database/database";
-import { type JobClock, type JobHandle, type JobRunContext, startJob } from "../utils/job-runner";
+import { getMeta, metaJobStamps, setMeta } from "../database/database";
+import {
+  type JobClock,
+  type JobHandle,
+  type JobRunContext,
+  type JobStampStore,
+  startJob,
+  usableStampMs,
+} from "../utils/job-runner";
 import { info, warn } from "../utils/logger";
 import { FLEET_SHEETS, SHEET_SUMMARY_GID, fetchSheetCsv } from "../utils/utils";
 
@@ -107,14 +114,34 @@ export async function lookAtSheet(
   return "changed";
 }
 
+const JOB_NAME = "sheet_watch";
+
+/**
+ * The watch's last look is stamped in meta, beside the hourly read's own, so a
+ * restart picks up the ten-minute pace where it left it: about forty restarts
+ * a day each set a fresh ten-minute wait, and some 24 of 144 looks a day were
+ * never made (30 Nov 2026). With the stamp, the first look after a boot comes
+ * ten minutes after the last one, or at once if that is past. Without a usable
+ * stamp (none yet, unreadable, or ahead of the clock) it waits a whole interval,
+ * so no restart can bring a look sooner than ten minutes after the one before.
+ */
 export function startSheetWatch(
   db: Database,
-  deps: SheetWatchDeps & { clock?: JobClock }
+  deps: SheetWatchDeps & { clock?: JobClock; stamps?: JobStampStore }
 ): JobHandle {
+  const stamps = deps.stamps ?? metaJobStamps(db);
+  let last: number | null = null;
+  try {
+    last = stamps.read(JOB_NAME);
+  } catch {
+    // startJob reads it again, and logs the failure there.
+  }
+  const now = deps.clock?.now() ?? Date.now();
   return startJob({
-    name: "sheet_watch",
+    name: JOB_NAME,
     intervalMs: SHEET_WATCH_INTERVAL_MS,
-    initialDelayMs: SHEET_WATCH_INTERVAL_MS,
+    initialDelayMs: usableStampMs(last, now) === null ? SHEET_WATCH_INTERVAL_MS : 0,
+    stamps,
     clock: deps.clock,
     run: (ctx) => lookAtSheet(db, { now: deps.clock?.now, ...deps }, ctx),
   });
