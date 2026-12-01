@@ -2535,6 +2535,14 @@ function sitePages(ctx: RequestContext): SitePage[] {
   );
 }
 
+/** The site's fixed pages as its sitemap lists them: the entries of
+ * SITE_PAGES that are on, have something on them and index. */
+function sitemapFixedPages(ctx: RequestContext): SitePage[] {
+  // A noindex page in the sitemap is a contradiction the crawler resolves
+  // against us: it is advertised as worth indexing and then refuses.
+  return sitePages(ctx).filter((p) => p.indexable !== false);
+}
+
 /** Footer nav for the secondary URL families, minus the page you're on. Built
  * from the same sitePages() filter the sitemap uses, so an internal link can
  * never outlive the page it points at. */
@@ -2818,16 +2826,12 @@ const sitemap: Handler = (ctx) => {
     };
   });
   const entries: Array<{ path: string; changefreq: string; priority: string; lastmod?: string }> = [
-    // A noindex page in the sitemap is a contradiction the crawler resolves
-    // against us: it is advertised as worth indexing and then refuses.
-    ...sitePages(ctx)
-      .filter((p) => p.indexable !== false)
-      .map((p) => ({
-        path: p.path,
-        changefreq: p.changefreq,
-        priority: p.priority,
-        lastmod: sitePageIso(ctx, p),
-      })),
+    ...sitemapFixedPages(ctx).map((p) => ({
+      path: p.path,
+      changefreq: p.changefreq,
+      priority: p.priority,
+      lastmod: sitePageIso(ctx, p),
+    })),
     ...airlineEntries,
     ...factsEntries,
     ...compareEntries,
@@ -7836,6 +7840,10 @@ export interface App {
   /** Rebuilds each live site's homepage reads before they expire under a
    * request (ScopedReader.warmHomeReads). */
   warmHome(withinSec: number): Promise<Array<{ scope: string; rebuilt: string[]; failed?: true }>>;
+  /** The paths of the fixed pages `site`'s sitemap lists now, by the sitemap's
+   * own filter: never a flight, tail, type, airport, route or airline page.
+   * What IndexNow measures "a new page" against (src/scripts/indexnow.ts). */
+  fixedSitemapPages(site: SiteConfig): string[];
 }
 
 function finalizeResponse(res: Response, varyHost: boolean): Response {
@@ -8424,10 +8432,26 @@ export function createApp(
     return out;
   };
 
+  const fixedSitemapPages = (site: SiteConfig): string[] => {
+    const tenant: Tenant = site.scope === "ALL" ? "ALL" : AIRLINES[site.scope];
+    const url = new URL(`https://${site.canonicalHost}/sitemap.xml`);
+    return sitemapFixedPages({
+      req: new Request(url),
+      url,
+      ip: "",
+      site,
+      tenant,
+      reader: getReader(tenantScope(tenant)),
+      getReader,
+      onStarlinkIp: false,
+    }).map((p) => p.path);
+  };
+
   return {
     routes,
     routeTags,
     dispatch,
+    fixedSitemapPages,
     noticeAnswer,
     recordFlightAnswers: recordAnswers,
     warmPlanner: warmPlanners,

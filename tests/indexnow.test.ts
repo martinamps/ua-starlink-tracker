@@ -15,7 +15,7 @@ import {
   spyOn,
   test,
 } from "bun:test";
-import { SITES } from "../src/airlines/registry";
+import { SITES, type SiteConfig } from "../src/airlines/registry";
 import {
   AIRLINE_FACTS,
   type AirlineFactsEntry,
@@ -28,6 +28,7 @@ import {
   EDIT_TAIL_FLOOR,
   FACT_PAGES_PER_PASS,
   FACT_TAIL_RESERVE,
+  FIXED_PAGES_PER_LOOK,
   FLIGHT_DAILY_CAP,
   FLIGHT_PAGES_PER_PASS,
   type IndexNow,
@@ -1855,5 +1856,440 @@ describe("a flight page whose answer turned", () => {
       "{not json"
     );
     expect(await inx.announceFlightChanges("UA", ["UA1"])).toBe("success");
+  });
+});
+
+describe("a page new in a site's sitemap", () => {
+  const sites = [SITES.united, SITES.airline, SITES.alaska];
+  let features: Array<SiteConfig["features"]>;
+  /** A page the list names that the app does not serve, per host. */
+  let extra: Record<string, string[]>;
+  let pagesNow: IndexNow;
+
+  const listed = (site: SiteConfig) => [
+    ...app.fixedSitemapPages(site),
+    ...(extra[site.canonicalHost] ?? []),
+  ];
+  /** A sender as a restart or a deploy builds it: the same database. */
+  const boot = (overrides: Partial<Parameters<typeof createIndexNow>[0]> = {}) =>
+    build({ fixedPages: listed, ...overrides });
+  const row = (name: string) =>
+    (
+      db.query("SELECT value FROM meta WHERE key = ?").get(`ALL:${name}`) as {
+        value: string;
+      } | null
+    )?.value ?? null;
+  const setRow = (name: string, value: string) =>
+    db.query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(`ALL:${name}`, value);
+  const record = (site: SiteConfig) =>
+    JSON.parse(row(`indexnowFixedPages:${site.key}`) ?? "null") as string[] | null;
+  const waiting = () =>
+    Object.values(
+      JSON.parse(row("indexnowFactsWaiting") ?? "{}") as Record<string, { paths: string[] }>
+    ).flatMap((w) => w.paths);
+  const spend = (site: SiteConfig, n: number) =>
+    setRow(
+      `indexnowSent:${site.key}`,
+      JSON.stringify({
+        sent: Array.from({ length: n }, (_, i) => [
+          `https://${site.canonicalHost}/seed-${i}`,
+          Math.floor(clock / 1000),
+        ]),
+      })
+    );
+
+  beforeEach(() => {
+    features = sites.map((s) => s.features);
+    for (const s of sites) s.features = { ...s.features };
+    extra = {};
+    pagesNow = boot();
+  });
+  afterEach(() => {
+    sites.forEach((s, i) => {
+      s.features = features[i];
+    });
+  });
+
+  test("the app's list is the sitemap's fixed entries, and only those", async () => {
+    for (const site of sites) {
+      const xml = await (await app.dispatch(req("/sitemap.xml", site.canonicalHost))).text();
+      const locs = [...xml.matchAll(/<loc>https:\/\/[^/]+([^<]*)<\/loc>/g)].map((m) => m[1]);
+      const fixed = app.fixedSitemapPages(site);
+      expect(fixed.length).toBeGreaterThan(3);
+      // One segment at most: every other family of the sitemap has two.
+      expect(locs.filter((l) => /^\/[^/]*$/.test(l)).sort()).toEqual([...fixed].sort());
+      expect(fixed).not.toContain("/embed");
+    }
+    expect(app.fixedSitemapPages(SITES.airline)).toContain("/mcp");
+    expect(app.fixedSitemapPages(SITES.alaska)).not.toContain("/mcp");
+  });
+
+  test("the first pass records each live site's pages and sends nothing", async () => {
+    const lines = await logged(async () => {
+      await pagesNow.announceFactChanges();
+      minutes(10);
+      await pagesNow.announceFactChanges();
+    });
+    expect(received).toEqual([]);
+    expect(counted).toEqual([]);
+    expect(waiting()).toEqual([]);
+    for (const site of sites) expect(record(site)).toEqual(app.fixedSitemapPages(site));
+    expect(lines.filter((l) => l.includes("fixed page(s) recorded")).length).toBe(sites.length);
+    expect(row(`indexnowFixedPages:${SITES.hawaiian.key}`)).toBeNull();
+  });
+
+  test("a restart with the same pages sends nothing", async () => {
+    await pagesNow.announceFactChanges();
+    minutes(10);
+    await boot().announceFactChanges();
+    minutes(10);
+    await boot().announceFactChanges();
+    expect(received).toEqual([]);
+  });
+
+  test("a deploy that adds a page tells engines of it once, on that site alone", async () => {
+    SITES.airline.features.mcpPage = false;
+    await pagesNow.announceFactChanges();
+    expect(record(SITES.airline)).not.toContain("/mcp");
+    expect(received).toEqual([]);
+
+    // The deploy: a new process whose sitemap lists the page.
+    SITES.airline.features.mcpPage = true;
+    minutes(10);
+    const lines = await logged(() => boot().announceFactChanges());
+    expect(received.length).toBe(1);
+    expect(pathsFor(HUB)).toEqual(["/mcp"]);
+    expect(counted).toEqual([
+      { vendor: "indexnow", type: "fact", airline: "all", status: "success" },
+    ]);
+    expect(lines).toContain(`IndexNow: new page(s) on ${HUB}: /mcp`);
+    expect(lines.some((l) => l.endsWith(`submitted for ${HUB}: /mcp (new)`))).toBe(true);
+    expect(waiting()).toEqual([]);
+
+    for (let i = 0; i < 3; i++) {
+      minutes(24 * 60);
+      await boot().announceFactChanges();
+    }
+    expect(received.length).toBe(1);
+  });
+
+  test("two answer pages switched on for an airline's site go in one send, once", async () => {
+    SITES.alaska.features.intentPages = false;
+    SITES.alaska.features.freePage = false;
+    await pagesNow.announceFactChanges();
+    SITES.alaska.features.intentPages = true;
+    SITES.alaska.features.freePage = true;
+    minutes(5);
+    await pagesNow.announceFactChanges();
+    expect(received.length).toBe(1);
+    expect(pathsFor(AS).sort()).toEqual(["/how-to-check", "/is-starlink-free"]);
+    expect(counted).toEqual([
+      { vendor: "indexnow", type: "fact", airline: "alaska", status: "success" },
+    ]);
+    minutes(5);
+    await pagesNow.announceFactChanges();
+    expect(received.length).toBe(1);
+  });
+
+  test("a page behind a flag that is off is neither recorded nor queued", async () => {
+    SITES.airline.features.mcpPage = false;
+    await pagesNow.announceFactChanges();
+    minutes(10);
+    await pagesNow.announceFactChanges();
+    expect(record(SITES.airline)).not.toContain("/mcp");
+    expect(waiting()).toEqual([]);
+    expect(received).toEqual([]);
+  });
+
+  test("a page that leaves the sitemap and comes back is not news again", async () => {
+    await pagesNow.announceFactChanges();
+    SITES.airline.features.mcpPage = false;
+    minutes(10);
+    await pagesNow.announceFactChanges();
+    expect(record(SITES.airline)).toContain("/mcp");
+    SITES.airline.features.mcpPage = true;
+    minutes(10);
+    await boot().announceFactChanges();
+    expect(received).toEqual([]);
+    expect(waiting()).toEqual([]);
+  });
+
+  for (const [name, value] of [
+    ["an empty row", ""],
+    ["a row that is not JSON", "{not json"],
+    ["an empty list", "[]"],
+    ["null", "null"],
+    ["an object", '{"paths":["/"]}'],
+    ["a string", '"/"'],
+    ["a list of numbers", "[1,2,3]"],
+    ["a list with one entry that is no path", '["/","/fleet",7]'],
+    ["a list that holds a flight page", '["/","/check-flight/UA1"]'],
+    ["a list that holds another site's address", '["/","https://example.com/"]'],
+  ] as const) {
+    test(`an unreadable record (${name}) is recorded again and nothing is sent`, async () => {
+      await pagesNow.announceFactChanges();
+      setRow(`indexnowFixedPages:${SITES.airline.key}`, value);
+      minutes(10);
+      const lines = await logged(() => boot().announceFactChanges());
+      expect(received).toEqual([]);
+      expect(counted).toEqual([]);
+      expect(waiting()).toEqual([]);
+      expect(record(SITES.airline)).toEqual(app.fixedSitemapPages(SITES.airline));
+      expect(lines.filter((l) => l.includes("none announced")).length).toBe(1);
+      minutes(10);
+      await boot().announceFactChanges();
+      expect(received).toEqual([]);
+    });
+  }
+
+  test("a missing record on one site sends nothing there and leaves the others be", async () => {
+    SITES.alaska.features.freePage = false;
+    await pagesNow.announceFactChanges();
+    db.query("DELETE FROM meta WHERE key = ?").run(`ALL:indexnowFixedPages:${SITES.airline.key}`);
+    SITES.alaska.features.freePage = true;
+    minutes(10);
+    await boot().announceFactChanges();
+    expect(forHost(HUB)).toEqual([]);
+    expect(pathsFor(AS)).toEqual(["/is-starlink-free"]);
+    expect(record(SITES.airline)).toEqual(app.fixedSitemapPages(SITES.airline));
+  });
+
+  test("a record that lost most of its pages never announces the sitemap", async () => {
+    await pagesNow.announceFactChanges();
+    const full = app.fixedSitemapPages(SITES.united);
+    expect(full.length).toBeGreaterThan(FIXED_PAGES_PER_LOOK + 1);
+    setRow(`indexnowFixedPages:${SITES.united.key}`, JSON.stringify(["/"]));
+    minutes(10);
+    const warned: string[] = [];
+    const spy = spyOn(console, "error").mockImplementation((line: unknown) => {
+      warned.push(String(line));
+    });
+    try {
+      await boot().announceFactChanges();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(received).toEqual([]);
+    expect(waiting()).toEqual([]);
+    expect(record(SITES.united)?.sort()).toEqual([...full].sort());
+    expect(warned.filter((l) => l.includes("new at once")).length).toBe(1);
+    minutes(10);
+    await boot().announceFactChanges();
+    expect(received).toEqual([]);
+  });
+
+  test("as many pages as one look allows are all told", async () => {
+    await pagesNow.announceFactChanges();
+    const real = app.fixedSitemapPages(SITES.united);
+    setRow(
+      `indexnowFixedPages:${SITES.united.key}`,
+      JSON.stringify(real.slice(0, real.length - FIXED_PAGES_PER_LOOK))
+    );
+    minutes(10);
+    await boot().announceFactChanges();
+    expect(pathsFor(UA).sort()).toEqual(real.slice(-FIXED_PAGES_PER_LOOK).sort());
+  });
+
+  test("one page more than a look allows and none is told", async () => {
+    await pagesNow.announceFactChanges();
+    const real = app.fixedSitemapPages(SITES.united);
+    setRow(
+      `indexnowFixedPages:${SITES.united.key}`,
+      JSON.stringify(real.slice(0, real.length - FIXED_PAGES_PER_LOOK - 1))
+    );
+    minutes(10);
+    await boot().announceFactChanges();
+    minutes(10);
+    await boot().announceFactChanges();
+    expect(received).toEqual([]);
+    expect(waiting()).toEqual([]);
+    expect(record(SITES.united)?.sort()).toEqual([...real].sort());
+  });
+
+  test("no flight, tail, type, airport, route or airline page is ever queued by this rule", async () => {
+    SITES.united.features.mcpPage = false;
+    await pagesNow.announceFactChanges();
+    SITES.united.features.mcpPage = true;
+    extra[UA] = [
+      "/check-flight/UA1",
+      "/fleet/N501GJ",
+      "/fleet/737",
+      "/routes/ORD",
+      "/route-planner/ORD/DEN",
+      "/airlines/united",
+      "/compare/united-vs-alaska",
+      "//example.com",
+      "https://example.com/",
+      "/?page=2",
+      "/Fleet",
+      7 as unknown as string,
+    ];
+    minutes(10);
+    const hostile = boot();
+    const queued: string[] = [];
+    const spy = spyOn(console, "log").mockImplementation((line: unknown) => {
+      const text = String(line);
+      if (text.includes("new page(s) on")) queued.push(text);
+    });
+    try {
+      await hostile.announceFactChanges();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(pathsFor(UA)).toEqual(["/mcp"]);
+    expect(queued.length).toBe(1);
+    expect(record(SITES.united)?.every((p) => /^\/[a-z0-9-]*$/.test(p))).toBe(true);
+    expect(waiting()).toEqual([]);
+
+    // The flight page itself is real and serves: only this rule passes it by.
+    expect((await app.dispatch(req("/fleet/N501GJ", UA))).status).toBe(200);
+  });
+
+  test("a listed page that does not serve, or does not index, is dropped unsent", async () => {
+    await pagesNow.announceFactChanges();
+    extra[UA] = ["/no-such-page", "/embed"];
+    minutes(10);
+    await pagesNow.announceFactChanges();
+    expect(received).toEqual([]);
+    expect(waiting()).toEqual([]);
+    minutes(10);
+    await pagesNow.announceFactChanges();
+    expect(received).toEqual([]);
+    expect(record(SITES.united)).toContain("/no-such-page");
+  });
+
+  test("an empty or failing list records nothing and sends nothing", async () => {
+    await build({ fixedPages: () => [] }).announceFactChanges();
+    expect(record(SITES.united)).toBeNull();
+    await build({
+      fixedPages: () => {
+        throw new Error("no list");
+      },
+    }).announceFactChanges();
+    expect(record(SITES.united)).toBeNull();
+    expect(received).toEqual([]);
+    // The facts were still recorded: one site's list failing stops nothing else.
+    expect(row("indexnowFacts")).not.toBeNull();
+  });
+
+  test("a sender with no list keeps no record and behaves as before", async () => {
+    await indexNow.announceFactChanges();
+    minutes(10);
+    await indexNow.announceFactChanges();
+    expect(db.query("SELECT key FROM meta WHERE key LIKE '%indexnowFixedPages%'").all()).toEqual(
+      []
+    );
+    expect(received).toEqual([]);
+  });
+
+  test("a new page waits while fewer than the tails' places would be left, then goes once", async () => {
+    SITES.airline.features.mcpPage = false;
+    await pagesNow.announceFactChanges();
+    SITES.airline.features.mcpPage = true;
+    spend(SITES.airline, DAILY_URL_CAP - NEW_PAGE_TAIL_RESERVE);
+    minutes(10);
+    await pagesNow.announceFactChanges();
+    expect(received).toEqual([]);
+    expect(counted).toEqual([{ vendor: "indexnow", type: "fact", airline: "all", status: "shed" }]);
+    expect(waiting()).toEqual(["/mcp"]);
+
+    spend(SITES.airline, DAILY_URL_CAP - NEW_PAGE_TAIL_RESERVE - 1);
+    minutes(5);
+    await pagesNow.announceFactChanges();
+    expect(pathsFor(HUB)).toEqual(["/mcp"]);
+
+    // What it left is enough for a tail's whole announcement on the hub.
+    listUnited("N502GJ");
+    await pagesNow.announceNewTails();
+    listUnited("N503GJ");
+    minutes(5);
+    await pagesNow.announceNewTails();
+    expect(forHost(HUB).length).toBe(2);
+    expect(pathsFor(HUB).slice(1)).toEqual(["/", "/fleet", "/newly-equipped", "/feed.xml"]);
+  });
+
+  test("a send the engine refused is tried again, and the page is told once", async () => {
+    SITES.airline.features.mcpPage = false;
+    await pagesNow.announceFactChanges();
+    SITES.airline.features.mcpPage = true;
+    answer = { status: 500 };
+    minutes(10);
+    await pagesNow.announceFactChanges();
+    expect(received.length).toBe(1);
+    expect(waiting()).toEqual(["/mcp"]);
+    answer = { status: 200 };
+    minutes(24 * 60);
+    await boot().announceFactChanges();
+    expect(received.length).toBe(2);
+    expect(waiting()).toEqual([]);
+    minutes(24 * 60);
+    await boot().announceFactChanges();
+    expect(received.length).toBe(2);
+  });
+
+  test("a page the fact rule names in the same pass is told once, not twice", async () => {
+    const facts = structuredClone(AIRLINE_FACTS);
+    SITES.airline.features.timelinePage = false;
+    const both = () => boot({ facts: () => facts, timelines: () => ROLLOUT_TIMELINES });
+    await both().announceFactChanges();
+    expect(record(SITES.airline)).not.toContain("/timeline");
+
+    SITES.airline.features.timelinePage = true;
+    (facts.find((e) => e.slug === "emirates") as AirlineFactsEntry).facts.push({
+      fact: "A new dated fact.",
+      asOf: "2026-11-26",
+      source: { label: "Test", url: "https://example.com/ek" },
+    } as AirlineFactsEntry["facts"][number]);
+    minutes(10);
+    await both().announceFactChanges();
+    expect(received.length).toBe(1);
+    expect(pathsFor(HUB).sort()).toEqual(["/airlines/emirates", "/timeline"]);
+    for (let i = 0; i < 2; i++) {
+      minutes(24 * 60);
+      await both().announceFactChanges();
+    }
+    expect(received.length).toBe(1);
+  });
+
+  test("a page a tail's announcement named after it was queued is not sent again", async () => {
+    await pagesNow.announceFactChanges();
+    // "/fleet" drops off the record, as if it were new, with no room to send it.
+    const rest = (record(SITES.united) as string[]).filter((p) => p !== "/fleet");
+    setRow(`indexnowFixedPages:${SITES.united.key}`, JSON.stringify(rest));
+    spend(SITES.united, DAILY_URL_CAP - NEW_PAGE_TAIL_RESERVE);
+    minutes(10);
+    await pagesNow.announceFactChanges();
+    expect(waiting()).toEqual(["/fleet"]);
+
+    listUnited("N502GJ");
+    minutes(5);
+    await pagesNow.announceNewTails();
+    listUnited("N503GJ");
+    minutes(5);
+    await pagesNow.announceNewTails();
+    expect(pathsFor(UA).filter((p) => p === "/fleet").length).toBe(1);
+    minutes(5);
+    await pagesNow.announceFactChanges();
+    expect(waiting()).toEqual([]);
+    expect(pathsFor(UA).filter((p) => p === "/fleet").length).toBe(1);
+  });
+
+  test("the site's 40 a day holds with new pages waiting", async () => {
+    await pagesNow.announceFactChanges();
+    const real = app.fixedSitemapPages(SITES.united);
+    setRow(
+      `indexnowFixedPages:${SITES.united.key}`,
+      JSON.stringify(real.slice(0, real.length - FIXED_PAGES_PER_LOOK))
+    );
+    spend(SITES.united, DAILY_URL_CAP - NEW_PAGE_TAIL_RESERVE - 2);
+    minutes(10);
+    await pagesNow.announceFactChanges();
+    expect(pathsFor(UA).length).toBe(2);
+    for (let i = 0; i < 6; i++) {
+      minutes(5);
+      await pagesNow.announceFactChanges();
+    }
+    expect(pathsFor(UA).length).toBe(2);
+    expect(waiting().length).toBe(FIXED_PAGES_PER_LOOK - 2);
   });
 });

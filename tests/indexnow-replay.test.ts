@@ -10,7 +10,9 @@ import { SITES } from "../src/airlines/registry";
 import { DAILY_URL_CAP } from "../src/scripts/indexnow";
 import {
   MAIN_RULE,
+  REAL_NEW_PAGES,
   type ReplayResult,
+  SCORE_FROM,
   type TailScore,
   WEIGHED,
   hoursLate,
@@ -23,13 +25,39 @@ const HUB = SITES.airline.canonicalHost;
 let main: ReplayResult;
 let now: ReplayResult;
 let weighed: ReplayResult[];
+let listed: ReplayResult;
+let withPages: ReplayResult;
+let swept: ReplayResult[];
+
+const AS = SITES.alaska.canonicalHost;
+const HOUR_MS = 3600_000;
 
 beforeAll(async () => {
   main = await replay(MAIN_RULE);
   now = await replay();
   weighed = [];
   for (const rule of WEIGHED) weighed.push(await replay(rule));
-}, 120_000);
+  listed = await replay({ name: "sitemap lists read, no new page" }, { fixedPages: true });
+  withPages = await replay(
+    { name: "the three new pages of 30 Nov" },
+    { fixedPages: true, newPages: REAL_NEW_PAGES }
+  );
+  // A new fixed page on United's own site and on the hub at once, at every
+  // fourth hour of the scored days: the hours before and between the tails.
+  swept = [];
+  for (let h = 0; h <= 32; h += 4) {
+    const at = SCORE_FROM + h * HOUR_MS;
+    swept.push(
+      await replay(
+        { name: `a new page on both sites at hour ${h}` },
+        {
+          fixedPages: true,
+          newPages: [UA, HUB].map((host) => ({ at, host, path: "/new-page" })),
+        }
+      )
+    );
+  }
+}, 240_000);
 
 const late = (r: ReplayResult, host: string) =>
   r.edits.filter((e) => e.host === host && hoursLate(e) > 24);
@@ -99,5 +127,45 @@ describe("30 Nov and 1 Dec 2026, replayed", () => {
     expect(late(floorEight, HUB).length).toBeGreaterThan(0);
     expect(laterThanMain(noFloor)).toEqual([]);
     expect(late(noFloor, HUB)).toEqual([]);
+  });
+});
+
+describe("the same days with the sitemap's fixed pages read", () => {
+  test("with no new page every send is the same, to the address and the minute", () => {
+    expect(listed.sends.length).toBeGreaterThan(40);
+    expect(listed.sends).toEqual(now.sends);
+    expect(listed.tails).toEqual(now.tails);
+    expect(listed.pages).toEqual([]);
+  });
+
+  test("the three pages of 30 Nov that no rule told each go once, at the pass that lists them", () => {
+    expect(withPages.pages.length).toBe(3);
+    for (const p of withPages.pages) expect(p.sentAt, `${p.host} ${p.path}`).toEqual([p.at]);
+    expect(
+      withPages.sends
+        .filter((s) => s.host === AS && s.at >= SCORE_FROM)
+        .map((s) => [...s.paths].sort())
+    ).toEqual([["/how-to-check", "/is-starlink-free"]]);
+  });
+
+  test("on those days no new tail is announced later than under main's rule, or than without the pages", () => {
+    expect(laterThanMain(withPages)).toEqual([]);
+    expect(withPages.tails).toEqual(now.tails);
+  });
+
+  test("a new page at any of the swept hours makes no tail later than main, and goes once", () => {
+    expect(swept.length).toBe(9);
+    for (const r of swept) {
+      expect(laterThanMain(r), r.rule).toEqual([]);
+      for (const p of r.pages) expect(p.sentAt.length, `${r.rule} ${p.host}`).toBe(1);
+    }
+  });
+
+  test("no site passes the cap with new pages either", () => {
+    for (const r of [listed, withPages, ...swept]) {
+      for (const [host, peak] of Object.entries(r.peak)) {
+        expect(peak, `${r.rule} ${host}`).toBeLessThanOrEqual(DAILY_URL_CAP);
+      }
+    }
   });
 });

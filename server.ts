@@ -285,9 +285,16 @@ if (JOBS_ENABLED) {
   // The timer only reads the database; a submission happens when a tail has
   // newly joined a list, and for the pages that changed with it. The same
   // pass compares the deployed rollout facts with the last recorded ones and
-  // submits the hub /timeline and airline pages of any that changed.
+  // submits the hub /timeline and airline pages of any that changed, and
+  // compares each live site's fixed sitemap pages with the ones recorded and
+  // submits a page that is new there, once.
   if (indexNowKey) {
-    const indexNow = activateIndexNow({ db, key: indexNowKey, dispatch: app.dispatch });
+    const indexNow = activateIndexNow({
+      db,
+      key: indexNowKey,
+      dispatch: app.dispatch,
+      fixedPages: app.fixedSitemapPages,
+    });
     track(
       startJob({
         name: "indexnow_new_tails",

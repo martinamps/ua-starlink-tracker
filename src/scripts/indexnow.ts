@@ -22,6 +22,14 @@
  * the half of the cap they have not used yet, and no fact page is sent twice
  * in 24 hours.
  *
+ * A fixed page (an entry of the sitemap's fixed list: /mcp, /how-to-check)
+ * that a live site's sitemap gains is news once. Each pass compares the list
+ * with the paths recorded for that site and queues what is new with the fact
+ * pages, as a new page: one queue, so no page is told twice by two rules.
+ * The first pass, and any pass that finds the record missing, empty or
+ * unreadable, only records. A page that left and came back was recorded, so
+ * it is not news again.
+ *
  * A flight page whose next plane on the same leg flipped between Starlink
  * and not (starlinkFlip in check-flight/answer-key.ts) is news for that page
  * alone. The hourly answer watcher hands those over; a first sighting, a new
@@ -43,6 +51,7 @@ import {
   AIRLINES,
   type AirlineCode,
   type AirlineConfig,
+  SITES,
   type SiteConfig,
   airlineSlug,
   enabledAirlines,
@@ -140,6 +149,18 @@ const FACT_CHECKS_PER_PASS = 2 * FACT_PAGES_PER_PASS;
  * sitemap. */
 export const FACT_WAITING_MAX_PAGES = 60;
 
+/** Fixed pages one site may gain in one look and have them told. A deploy
+ * adds one or two; more at once is a record that lost its entries, and a
+ * whole sitemap must never be announced: they are recorded and left to the
+ * sitemap. On the replay of 30 Nov and 1 Dec 2026 up to four at once made no
+ * tail's announcement later, and five made the hub's fourth tail of the day
+ * wait an hour (tests/indexnow-replay.ts). */
+export const FIXED_PAGES_PER_LOOK = 3;
+/** A fixed page's path: the root or one segment. A flight, tail, type,
+ * airport, route, airline or compare page has two or more, so none can be
+ * queued as a fixed page whatever the list holds. */
+const FIXED_PAGE_PATH = /^\/[a-z0-9-]*$/;
+
 /** Flight pages one site may submit in any 24 hours, on a ledger of their
  * own. Engines take one or two URLs of a submission and leave the rest: of
  * the flight pages sent on fleet-discovery flips since 30 Oct, Bing fetched 1
@@ -176,8 +197,12 @@ const ANNOUNCED_META = "indexnowAnnounced";
 const WAITING_META = "indexnowWaiting";
 /** The rollout facts as last recorded (FactPrints). */
 const FACTS_META = "indexnowFacts";
-/** Per site scope: fact pages whose send has not been accepted yet. */
+/** Per site scope: fact pages, and new fixed pages, whose send has not been
+ * accepted yet. */
 const FACTS_WAITING_META = "indexnowFactsWaiting";
+/** Per site: every fixed page its sitemap has ever listed, as a JSON array
+ * of paths. What "a new page" is measured against. */
+const fixedPagesMeta = (site: SiteConfig) => `indexnowFixedPages:${site.key}`;
 
 type Env = Record<string, string | undefined>;
 
@@ -437,6 +462,9 @@ export interface IndexNowDeps {
   /** The rollout facts and timelines, as deployed. Tests pass their own. */
   facts?: () => readonly AirlineFactsEntry[];
   timelines?: () => Partial<Record<string, RolloutTimeline>>;
+  /** The fixed pages `site`'s sitemap lists now (App.fixedSitemapPages).
+   * Absent: no page is ever news for being new. */
+  fixedPages?: (site: SiteConfig) => readonly string[];
   /** The room rule for fact pages. Only a replay passes its own, to weigh
    * another rule on the same sends (tests/indexnow-replay.test.ts). */
   factRoom?: (ask: FactRoomAsk) => number;
@@ -450,8 +478,9 @@ export interface IndexNow {
    * rejects. */
   announceNewTails(): Promise<void>;
   /** Submit the pages of every rollout fact added, edited or replaced since
-   * the last call, and of earlier ones not accepted yet. The first call only
-   * records the facts. Never rejects. */
+   * the last call, every fixed page a live site's sitemap gained since then,
+   * and earlier ones not accepted yet. The first call only records the facts
+   * and each site's fixed pages. Never rejects. */
   announceFactChanges(): Promise<void>;
   /** Submit the pages of `flightNumbers` on the airline's own site: flights
    * whose answer turned this pass, most telling first. At most
@@ -1040,6 +1069,76 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
     }
   }
 
+  /** The paths recorded for `site`, or null when there is no usable record:
+   * no row, not JSON, not a list, an empty list, or an entry that is not a
+   * fixed page's path. */
+  function readFixedPages(site: SiteConfig): Set<string> | null {
+    try {
+      const raw = JSON.parse(getMeta(db, fixedPagesMeta(site), META_SCOPE) ?? "null") as unknown;
+      if (!Array.isArray(raw) || raw.length === 0) return null;
+      if (!raw.every((p) => typeof p === "string" && FIXED_PAGE_PATH.test(p))) return null;
+      return new Set(raw as string[]);
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Compare each live site's fixed sitemap pages with its record. Returns the
+   * newly listed paths by site scope, and the records to write with them (in
+   * the caller's transaction, so a page is never recorded without being
+   * queued). No usable record: the list is recorded and nothing is news.
+   */
+  function noteFixedPages(): {
+    fresh: Map<string, string[]>;
+    records: Array<{ site: SiteConfig; paths: string[] }>;
+  } {
+    const fresh = new Map<string, string[]>();
+    const records: Array<{ site: SiteConfig; paths: string[] }> = [];
+    const listOf = deps.fixedPages;
+    if (!listOf) return { fresh, records };
+    for (const site of Object.values(SITES)) {
+      // The queue is kept by scope: only the scope's own live site is read.
+      if (!site.live || siteForAirline(site.scope, true) !== site) continue;
+      try {
+        const listed = [
+          ...new Set(
+            listOf(site).filter(
+              (p) => typeof p === "string" && FIXED_PAGE_PATH.test(p) && addressOf(site, p)
+            )
+          ),
+        ];
+        // An empty list is a site that could not be read, not one that lost
+        // every page: nothing is recorded from it.
+        if (listed.length === 0) continue;
+        const seen = readFixedPages(site);
+        if (!seen) {
+          records.push({ site, paths: listed });
+          info(
+            `IndexNow: ${listed.length} fixed page(s) recorded for ${site.canonicalHost}, none announced`
+          );
+          continue;
+        }
+        const added = listed.filter((p) => !seen.has(p));
+        if (added.length === 0) continue;
+        // Recorded for good: a page that leaves the sitemap and returns is
+        // not news again.
+        records.push({ site, paths: [...seen, ...added] });
+        if (added.length > FIXED_PAGES_PER_LOOK) {
+          warn(
+            `IndexNow: ${added.length} fixed pages new at once on ${site.canonicalHost}, more than ${FIXED_PAGES_PER_LOOK}: recorded, none announced`
+          );
+          continue;
+        }
+        info(`IndexNow: new page(s) on ${site.canonicalHost}: ${added.join(", ")}`);
+        fresh.set(site.scope, added);
+      } catch (err) {
+        logError(`IndexNow: fixed page check failed for ${site.canonicalHost}`, err);
+      }
+    }
+    return { fresh, records };
+  }
+
   async function announceFactChanges(): Promise<void> {
     try {
       const now = nowSec();
@@ -1065,8 +1164,16 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
       // No record yet (this feature's first deploy, or a broken row): record
       // and send nothing, since what was already there is the sitemap's.
       const changes = before ? factChanges(before, after) : new Map<string, FactChanges>();
-      for (const [scope, { paths, fresh }] of changes) {
-        info(`IndexNow: rollout facts changed, ${scope} page(s): ${paths.join(", ")}`);
+      const fixed = noteFixedPages();
+      const news: Array<[string, FactChanges]> = [...changes].map(([scope, c]) => {
+        info(`IndexNow: rollout facts changed, ${scope} page(s): ${c.paths.join(", ")}`);
+        return [scope, c];
+      });
+      // After the facts' own pages, and into the same queue: a page both
+      // rules name waits once, as a new page.
+      for (const [scope, paths] of fixed.fresh)
+        news.push([scope, { paths, fresh: new Set(paths) }]);
+      for (const [scope, { paths, fresh }] of news) {
         const byPath = new Map((waiting[scope] ?? []).map((p) => [p.path, p]));
         for (const path of paths) {
           const was = byPath.get(path);
@@ -1088,6 +1195,9 @@ export function createIndexNow(deps: IndexNowDeps): IndexNow {
           setMeta(db, FACTS_META, JSON.stringify(after), META_SCOPE);
         }
         if (JSON.stringify(waiting) !== JSON.stringify(stored)) writeFactWaiting(waiting);
+        for (const { site, paths } of fixed.records) {
+          setMeta(db, fixedPagesMeta(site), JSON.stringify(paths), META_SCOPE);
+        }
       })();
 
       for (const [scope, pages] of Object.entries(waiting)) {
