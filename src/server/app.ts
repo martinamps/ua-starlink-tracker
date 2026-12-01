@@ -511,7 +511,8 @@ function serve(entry: Route, ctx: RequestContext): Response | Promise<Response> 
 interface PageMeta {
   siteTitle: string;
   siteDescription: string;
-  keywords: string;
+  /** null: the page carries no keywords tag at all (see withoutKeywordsTag). */
+  keywords: string | null;
   ogTitle: string;
   ogDescription: string;
   /** Optional page-specific JSON-LD block (e.g. schema.org Flight). */
@@ -578,6 +579,14 @@ function withClampedMeta(vars: Record<string, string>): Record<string, string> {
     siteDescription: vars.metaDescription || clampMetaDescription(vars.siteDescription ?? ""),
     ogDescription: clampMetaDescription(vars.ogDescription ?? ""),
   };
+}
+
+/** The template without its keywords line, for a page that has no list of
+ * its own to put there: left in, the tag would fall back to the brand's list,
+ * and filled from a template it is the same phrases with one word swapped per
+ * site. */
+function withoutKeywordsTag(template: string): string {
+  return template.replace(/^[ \t]*<meta name="keywords"[^>]*>\r?\n/m, "");
 }
 
 /** index.html's look without its page machinery: the theme block (which
@@ -2196,7 +2205,7 @@ const mcp: Handler = async (ctx) => {
     const short = tenantConfig(tenant)?.shortName ?? "Multi-Airline";
     const meta = {
       siteTitle: `Add Starlink Tracker to Claude — ${short} Starlink MCP Connector`,
-      keywords: `claude starlink connector, ${short.toLowerCase()} starlink mcp, claude ${short.toLowerCase()} flights, starlink tracker claude, claude custom connector, ai assistant ${short.toLowerCase()} wifi`,
+      keywords: null,
       ogTitle: "Add Starlink Tracker to Claude",
     };
     // The sentences below the branch promise odds and routing, which is the
@@ -2265,6 +2274,10 @@ interface SitePage {
   /** A fixed last-changed date for copy that doesn't move with the fleet data;
    * pages without one take the site-wide data stamp. */
   lastmod?: string;
+  /** The page shows no fleet data and has no date of its own: it publishes no
+   * <lastmod> and no dateModified rather than borrow the data stamp, which
+   * would say the page changed at every refresh. */
+  undated?: true;
   /** The same, where the date depends on the host; undefined falls back. */
   lastmodFor?: (ctx: RequestContext) => string | undefined;
   /** llms.txt line for the hub, where the page's subject differs. */
@@ -2452,7 +2465,9 @@ const SITE_PAGES: SitePage[] = [
     hubLlmsLine: (h) =>
       `- [Is Starlink Wi-Fi free, by airline](https://${h}/is-starlink-free) — who each airline's Starlink is free for, what you need to join, any limit, each with its source and date`,
   },
-  { path: "/mcp", feature: "mcpPage", changefreq: "monthly", priority: "0.6" },
+  // Setup steps and example prompts, written in the code: nothing on the page
+  // moves when the fleet data refreshes.
+  { path: "/mcp", feature: "mcpPage", changefreq: "monthly", priority: "0.6", undated: true },
   // Served on every host but canonical on United's, so only United lists it.
   // llms.txt covers it in its own Chrome section, not the Pages list.
   {
@@ -2687,10 +2702,17 @@ function stampedIso(raw: string | null): string | undefined {
   return Number.isFinite(t) ? new Date(t).toISOString() : undefined;
 }
 
+/** A SITE_PAGES entry's last-changed date: its own where it has one, the
+ * tenant's data stamp otherwise, none for an undated page. The one answer for
+ * the entry's <lastmod> and its WebPage dateModified. */
+function sitePageIso(ctx: RequestContext, page: SitePage): string | undefined {
+  if (page.undated) return undefined;
+  return page.lastmodFor?.(ctx) ?? page.lastmod ?? stampedIso(ctx.reader.getLastUpdatedRaw());
+}
+
 const sitemap: Handler = (ctx) => {
   const { reader, site, tenant, getReader } = ctx;
   const baseUrl = `https://${site.canonicalHost}`;
-  const lastUpdated = stampedIso(reader.getLastUpdatedRaw());
   // Per-flight and per-route lastmod is when the page's flight set last
   // changed, not the last refresh: a stamp that moves every few minutes
   // teaches crawlers to ignore it.
@@ -2780,7 +2802,7 @@ const sitemap: Handler = (ctx) => {
         path: p.path,
         changefreq: p.changefreq,
         priority: p.priority,
-        lastmod: p.lastmodFor?.(ctx) ?? p.lastmod ?? lastUpdated,
+        lastmod: sitePageIso(ctx, p),
       })),
     ...airlineEntries,
     ...factsEntries,
@@ -3819,9 +3841,11 @@ async function renderSubPage<P extends { site: SiteConfig }>(
       ...(props ?? {}),
     } as unknown as P)
   );
+  const { keywords, ...pageMeta } = meta;
   const htmlVariables: Record<string, string> = {
     ...buildBaseTemplateVars(ctx, reactHtml, canonicalPath),
-    ...meta,
+    ...pageMeta,
+    ...(keywords === null ? {} : { keywords }),
   };
   // 404s go to shared caches (see notFoundHtml), so nothing that varies by
   // client IP may ride along. The onboard probe is a live-visitor affordance
@@ -3837,18 +3861,22 @@ async function renderSubPage<P extends { site: SiteConfig }>(
   // own touch time — publishes no dateModified rather than a second, different
   // date for the same URL.
   const sitePage = sitePages(ctx).find((p) => p.path === canonicalPath);
-  const sitePageIso = sitePage
-    ? (sitePage.lastmodFor?.(ctx) ?? sitePage.lastmod ?? stampedIso(ctx.reader.getLastUpdatedRaw()))
-    : undefined;
+  const pageIso = sitePage ? sitePageIso(ctx, sitePage) : undefined;
   htmlVariables.webPageJsonLd = sitePageJsonLd(ctx.site, {
     path: canonicalPath,
     name: htmlVariables.siteTitle,
     description: htmlVariables.siteDescription,
-    isoDate: contentIso ?? sitePageIso,
+    isoDate: contentIso ?? pageIso,
   });
 
   const template = await getHtmlTemplate();
-  return html(renderHtml(template, withClampedMeta(htmlVariables)), status);
+  return html(
+    renderHtml(
+      keywords === null ? withoutKeywordsTag(template) : template,
+      withClampedMeta(htmlVariables)
+    ),
+    status
+  );
 }
 
 function subPageMeta(
