@@ -1358,8 +1358,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     iata: "KE",
     status: "installing",
     statusLabel: "Installing",
-    // Asiana only: the Jin Air / Air Busan / Air Seoul scope rests on one
-    // report no other source repeats, so those brands do not 301 here.
+    // Asiana only: Jin Air, Air Busan and Air Seoul have their own entry
+    // (jin-air), dated by Korean Air's December 5, 2025 release.
     summary:
       "Free Starlink is on 42 Korean Air and Asiana aircraft, about 20% of their combined fleet of 208, per a report read November 17, 2026; it began on September 15, 2026. Asiana's page lists 14 A350s and 7 A330s with it. Korean Air said on October 26, 2026 that its goal is to finish fitting most aircraft, Asiana's included, by the first half of 2027.",
     aliases: ["asiana"],
@@ -1720,6 +1720,58 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Vietjet news",
           url: "https://www.vietjetair.com/en/pages/news-1697697232035/vietjet-signs-agreement-with-starlink-to-bring-high-speed-internet-to-flights-across-its-global-network-1790214783295",
+          by: "airline",
+        },
+      },
+    ],
+  },
+  {
+    // Hanjin Group's three low-cost airlines. Korean Air's own release names
+    // all three, so they are held here and not left to the single report the
+    // korean-air entry once had. No page read names an aircraft of theirs
+    // fitted or flying, and Jin Air has given no service date: a plan. The
+    // release's end-of-2027 finish is said of Korean Air and Asiana ("양사"),
+    // so it is not repeated for these three.
+    slug: "jin-air",
+    name: "Jin Air, Air Busan & Air Seoul",
+    shortName: "Jin Air",
+    iata: "LJ",
+    status: "announced",
+    statusLabel: "Announced, no start date",
+    summary:
+      "Korean Air said on December 5, 2025 that Starlink would be fitted to all aircraft of its Hanjin Group sister airlines Jin Air, Air Busan and Air Seoul, at Jin Air first on the Boeing 737-8. In a report of November 16, 2026 a Jin Air official said fitting within the year was still the plan; Jin Air had given no service start date.",
+    aliases: ["air-busan", "air-seoul"],
+    brandCodes: {
+      BX: { name: "Air Busan" },
+      RS: { name: "Air Seoul" },
+    },
+    facts: [
+      {
+        fact: "A Jin Air official said the plan to fit Starlink to its aircraft in sequence within 2026 was unchanged, that the service would launch on the aircraft fitted by then, and that tests would come first. Jin Air had not given a service start date.",
+        asOf: "2026-11-16",
+        brands: ["LJ"],
+        source: {
+          label: "EconomyTalk News (Korean)",
+          url: "https://www.economytalk.kr/news/articleView.html?idxno=425348",
+          secondHand: true,
+          by: "report",
+        },
+      },
+      {
+        fact: "Jin Air plans to begin installing Starlink on its Boeing 737-8 aircraft, and Air Busan and Air Seoul are reviewing suitable aircraft for it. The three airlines are to be merged into one Jin Air.",
+        asOf: "2026-09-30",
+        source: {
+          label: "The Korea Times",
+          url: "https://www.koreatimes.co.kr/business/companies/20260930/starlink-wi-fi-raises-cost-dilemma-for-lccs",
+          by: "report",
+        },
+      },
+      {
+        fact: "Korean Air said Starlink in-flight Wi-Fi would be introduced in sequence on all aircraft of the five Hanjin Group airlines: Korean Air, Asiana Airlines, Jin Air, Air Busan and Air Seoul. Jin Air starts with the Boeing 737-8, the type on which it already offered Wi-Fi; Air Busan and Air Seoul were reviewing which type to fit first. The start of service differs by airline and was expected from the third quarter of 2026 at the earliest.",
+        asOf: "2025-12-05",
+        source: {
+          label: "Korean Air newsroom (Korean)",
+          url: "https://news.koreanair.com/%ed%95%9c%ec%a7%84%ea%b7%b8%eb%a3%b9-%ec%86%8c%ec%86%8d-5%ea%b0%9c-%ed%95%ad%ea%b3%b5%ec%82%ac-%ec%8a%a4%ed%83%80%eb%a7%81%ed%81%acstarlink-%eb%8f%84%ec%9e%85%ed%95%9c%eb%8b%a4/",
           by: "airline",
         },
       },
