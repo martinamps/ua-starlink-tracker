@@ -323,7 +323,11 @@ describe("a flight of an airline this site does not check", () => {
     const plain = await page("/check-flight/DL649", HUB);
     expectDeadEnd(plain.res, plain.body, "hub DL649");
     expect(plain.body).toContain("No flight page here");
-    expect(plain.body).toContain("flights of the airlines we track, and no others");
+    // The hub's form does give a listed, untracked airline a dated fact, so
+    // the page may not say it answers no others.
+    expect(plain.body).toContain("answers flights of the airlines we track.");
+    expect(plain.body).toContain("a dated, sourced note on where Starlink stands at that airline");
+    expect(plain.body).not.toContain("and no others");
     expect(plain.body).toContain('href="/airlines"');
     // Static per host: nothing typed reaches the page.
     for (const seg of ["DELTA649", "HA50", "QR1", "null", "banana", "%3Cscript%3E"]) {

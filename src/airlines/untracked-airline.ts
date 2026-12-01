@@ -185,15 +185,17 @@ function standingOf(entry: AirlineFactsEntry, brand: GroupBrand | undefined): St
 const SCOPE_NOTE =
   "This is the airline-wide picture, not an answer for this flight: nothing we hold names the aircraft on it.";
 const PLAN_NOTE = "This is the airline's plan, not a check of this flight.";
+const GROUP_PLAN_NOTE = "This is its group's plan, not a check of this flight.";
 const CHOICE_NOTE = "This is the airline's own choice of system, not a check of this flight.";
 const SILENCE_NOTE =
   "Finding no announced deal is not proof there is none, and this is not a check of this flight.";
 
-function caveatFor(entry: Standing): string {
+function caveatFor(entry: Standing, brand?: GroupBrand): string {
   if (entry.status === "not_starlink") {
     return entry.negative === "chose" ? CHOICE_NOTE : SILENCE_NOTE;
   }
-  return entry.status === "announced" && !entry.saysUnderway ? PLAN_NOTE : SCOPE_NOTE;
+  if (entry.status !== "announced" || entry.saysUnderway) return SCOPE_NOTE;
+  return brand?.namedByGroup ? GROUP_PLAN_NOTE : PLAN_NOTE;
 }
 
 function summaryOf(info: Omit<UntrackedAirlineInfo, "summary">): string {
@@ -235,7 +237,7 @@ export function untrackedAirlineInfo(flightNumber: string): UntrackedAirlineInfo
       url: fact.source.url,
       ...(fact.source.secondHand ? { second_hand: true as const } : {}),
     },
-    caveat: caveatFor(standing),
+    caveat: caveatFor(standing, brand),
     page: `https://${SITES.airline.canonicalHost}/airlines/${entry.slug}`,
     ...(own ? { how_to_check: { text: own.text, checked: own.checked, source: own.source } } : {}),
   };

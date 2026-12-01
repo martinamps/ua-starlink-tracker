@@ -21,9 +21,16 @@ export function notFoundCopy(site: SiteConfig, kind: NotFoundKind): { title: str
     };
   }
   if (kind === "flight") {
+    // The hub's form gives most airlines it lists but doesn't track a dated
+    // fact (Virgin Australia's own flights get none); a single-airline site's
+    // form names no other airline.
+    const others =
+      site.scope === "ALL"
+        ? ". For most other airlines we list, it gives a dated, sourced note on where Starlink stands at that airline, and no answer for the flight."
+        : ", and no others.";
     return {
       title: "No flight page here",
-      dek: `The flight check on the homepage answers flights of the airlines we track, and no others.${site.features.airlinesPages ? " The airlines page lists them." : ""}`,
+      dek: `The flight check on the homepage answers flights of the airlines we track${others}${site.features.airlinesPages ? " The airlines page lists them." : ""}`,
     };
   }
   return { title: "Page not found", dek: "That page doesn't exist, or it has moved." };
