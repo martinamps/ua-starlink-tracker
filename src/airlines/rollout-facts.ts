@@ -1856,7 +1856,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     headline: "Does Air Canada Have Starlink? Only on Charter Jets and Some Regional Q400s",
     title: "Does Air Canada Have Starlink? Only Charter Jets, Some Q400s",
     summary:
-      "Not on the mainline fleet. Air Canada's four Jetz charter A320s have had Starlink since summer 2025. For Jazz-operated Dash 8-400s at Billy Bishop, Air Canada said on September 17, 2025 that free Wi-Fi sponsored by Bell would begin that October on select aircraft at first; PaxEx.Aero reported the plan as nine aircraft initially. Air Canada's in-flight connectivity page, read on December 1, 2026, lists free Wi-Fi sponsored by Bell on its flights at Billy Bishop as available; it names neither Starlink nor a number of aircraft.",
+      "Starlink is on Air Canada's four Jetz charter A320s, installed over summer 2025; we have found no report of it on the mainline fleet. On September 17, 2025, the day De Havilland Canada announced Starlink for the Dash 8-400, Air Canada said free Wi-Fi sponsored by Bell would begin that October on select Jazz-operated Dash 8-400s flying from Billy Bishop. Its connectivity page now lists that Wi-Fi; neither it nor the release names Starlink.",
     facts: [
       {
         // Air Canada's own page, which carries no date, so the date is the
