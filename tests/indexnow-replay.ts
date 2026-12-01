@@ -36,6 +36,8 @@
  * few hours on both sites, with edits, status pings and new pages before,
  * among or after them.
  *
+ * loneTakeBack is a day whose only news is a count made and taken back.
+ *
  * `bun tests/indexnow-replay.ts` prints the table for main's rule and each
  * rule that was weighed; `--made-up` adds the made-up days, `--gaps` the days
  * built to the two gaps, `--sends` every send.
@@ -179,6 +181,12 @@ export interface ReplayRule {
   /** An announcement that does not fit whole waits (the sender before
    * summary pages could be spared). */
   wholeAnnouncements?: boolean;
+  /** A queued take-back's summary pages take any free place, while a tail
+   * waits too (the sender before they were kept inside the share). */
+  takeBackOutsideShare?: boolean;
+  /** A take-back's home page and /fleet are also held to once in 24 hours,
+   * the status ping's rule (weighed, not chosen). */
+  takeBackHomePages?: "since" | "daily";
 }
 
 const NEW_PAGE_SHARE = DAILY_URL_CAP - NEW_PAGE_TAIL_RESERVE;
@@ -224,7 +232,19 @@ export const BEFORE_GAPS: ReplayRule = {
   wholeAnnouncements: true,
   takeBackAsPing: true,
 };
-export const CHOSEN_NAME = `the sender: edits and pings hold at most ${OWN_SHARE} on United's site and ${EDIT_SHARE} on the hub, none goes while a tail waits, a taken-back count is queued, and an announcement that does not fit may spare summary pages told that day`;
+/** The rule before a take-back's summary pages were kept inside the share
+ * (#444): all five of its pages take any free place. */
+export const TAKE_BACK_ANYWHERE: ReplayRule = {
+  name: "before: a taken-back count's summary pages take any free place",
+  takeBackOutsideShare: true,
+};
+/** Weighed and not chosen: a take-back's home page and /fleet held to once
+ * in 24 hours, as a status ping's are. */
+export const TAKE_BACK_HOME_DAILY: ReplayRule = {
+  name: "weighed: a taken-back count's home page and /fleet at most once in 24 hours",
+  takeBackHomePages: "daily",
+};
+export const CHOSEN_NAME = `the sender: edits and pings hold at most ${OWN_SHARE} on United's site and ${EDIT_SHARE} on the hub, none goes while a tail waits, a taken-back count is queued (its own page into any free place, its summary pages into the share), and an announcement that does not fit may spare summary pages told that day`;
 
 /** The other rules that were weighed (the test holds the outcomes). The
  * first is this change without holding back for a waiting tail. The second
@@ -382,6 +402,8 @@ export async function replay(
       pingRoom: rule.pingRoom,
       yieldToWaitingTails: rule.yieldToWaitingTails,
       wholeAnnouncements: rule.wholeAnnouncements,
+      takeBackOutsideShare: rule.takeBackOutsideShare,
+      takeBackHomePages: rule.takeBackHomePages,
       ...(opts.fixedPages
         ? {
             fixedPages: (site: SiteConfig) => [
@@ -725,6 +747,27 @@ export function gapDay(tails: number, takeBackAfterMin?: number): MadeUpDay {
   };
 }
 
+/**
+ * A day with one piece of news: a tail is counted at 06:00Z (its first-read
+ * ping two minutes before) and the count is taken back `takeBackAfterMin`
+ * later. No other tail comes, so only the take-back itself can tell the
+ * engine that the home page and /fleet changed back.
+ */
+export function loneTakeBack(takeBackAfterMin: number): MadeUpDay {
+  const day = REPLAY_START + 2 * DAY_MS;
+  const counted = day + 6 * HOUR_MS;
+  return {
+    name: `one new tail, taken back after ${takeBackAfterMin} min, nothing else`,
+    events: [
+      { at: counted - 2 * 60_000, kind: "ping", size: 5, firstReadOf: "N70001" },
+      { at: counted, kind: "tail", tail: "N70001" },
+      { at: counted + takeBackAfterMin * 60_000, kind: "takeback", tail: "N70001" },
+    ],
+    newPages: [],
+    day,
+  };
+}
+
 export const replayMadeUp = (day: MadeUpDay, rule?: ReplayRule, create?: typeof createIndexNow) =>
   replay(rule, {
     fixedPages: true,
@@ -811,9 +854,14 @@ if (import.meta.main) {
     console.log(`${summary(real)}\n`);
   }
   if (process.argv.includes("--gaps")) {
-    for (const day of [gapDay(5), gapDay(5, 90), gapDay(8), gapDay(8, 200)]) {
+    for (const day of [gapDay(5), gapDay(5, 90), gapDay(8), gapDay(8, 200), loneTakeBack(90)]) {
       console.log(`# Made up: ${day.name}\n`);
-      for (const rule of [BEFORE_GAPS, { name: CHOSEN_NAME }]) {
+      for (const rule of [
+        BEFORE_GAPS,
+        TAKE_BACK_ANYWHERE,
+        TAKE_BACK_HOME_DAILY,
+        { name: CHOSEN_NAME },
+      ]) {
         const result = await replayMadeUp(day, rule);
         console.log(`${summary(result)}\n`);
         printSends(result);

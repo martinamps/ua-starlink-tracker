@@ -19,10 +19,13 @@ import {
   REAL_NEW_PAGES,
   type ReplayResult,
   SCORE_FROM,
+  TAKE_BACK_ANYWHERE,
+  TAKE_BACK_HOME_DAILY,
   type TailScore,
   WEIGHED,
   gapDay,
   hoursLate,
+  loneTakeBack,
   madeUpDay,
   replay,
   replayMadeUp,
@@ -55,6 +58,13 @@ let fiveTakenBack: [ReplayResult, ReplayResult];
 let eightTakenBack: [ReplayResult, ReplayResult];
 /** Eight tails after a new page, no count taken back. */
 let eightNoTakeBack: ReplayResult;
+/** gapDay(5, 90) under the rule before a take-back's summary pages were kept
+ * inside the share. */
+let fiveTakenBackAnywhere: ReplayResult;
+/** loneTakeBack(90): as the sender does, and with the home page and /fleet
+ * held to once in 24 hours. */
+let loneNow: ReplayResult;
+let loneDaily: ReplayResult;
 
 beforeAll(async () => {
   main = await replay(MAIN_RULE);
@@ -98,6 +108,9 @@ beforeAll(async () => {
   fiveTakenBack = await both(gapDay(5, 90));
   eightTakenBack = await both(gapDay(8, 200));
   eightNoTakeBack = await replayMadeUp(gapDay(8));
+  fiveTakenBackAnywhere = await replayMadeUp(gapDay(5, 90), TAKE_BACK_ANYWHERE);
+  loneNow = await replayMadeUp(loneTakeBack(90));
+  loneDaily = await replayMadeUp(loneTakeBack(90), TAKE_BACK_HOME_DAILY);
 }, 300_000);
 
 const late = (r: ReplayResult, host: string) =>
@@ -357,22 +370,51 @@ describe("the two gaps the look at the room rule found", () => {
     for (const page of SUMMARY) expect(back.toldAt[page], page).toBe(next.announcedAt);
   });
 
-  test("now every page of it is told at the minute the count is taken back, the tail's own first", () => {
+  test("now the tail's own page is told at the minute the count is taken back; its summary pages have no place in the spent share and go with the next tail's announcement", () => {
     const [, now5] = fiveTakenBack;
     const [back] = now5.takeBacks;
-    for (const told of Object.values(back.toldAt)) expect(told).toBe(back.at);
-    expect(sendAt(now5, UA, back.at)).toEqual(["/fleet/N70001", ...SUMMARY]);
+    expect(back.toldAt["/fleet/N70001"]).toBe(back.at);
+    expect(sendAt(now5, UA, back.at)).toEqual(["/fleet/N70001"]);
+    const next = now5.tails.find((t) => t.tail === "N70004" && t.host === UA) as TailScore;
+    expect(next.announcedAt).toBe(next.noticedAt);
+    for (const page of SUMMARY) expect(back.toldAt[page], page).toBe(next.announcedAt);
+    expect((next.announcedAt as number) - back.at).toBe(30 * 60_000);
     // Told once: no later send names the tail's page again.
     expect(now5.sends.filter((s) => s.paths.includes("/fleet/N70001")).length).toBe(2);
   });
 
-  test("what that costs: its five places are the fifth tail's, which waits where it went at once without the take-back", () => {
+  test("kept inside the share it takes no tail's place: the fifth tail, which waited while a take-back's summary pages took any free place, goes at its first pass", () => {
     const [, now5] = fiveTakenBack;
     expect(named(waited(pageThenFive[1]))).toEqual([]);
-    expect(named(waited(now5))).toEqual([`N70005 ${UA}`]);
-    const fifth = waited(now5)[0];
-    expect(fifth.othersHeld).toBe(16);
-    expect(fifth.announcedAt).not.toBeNull();
+    // Before: all five pages at the minute of the take-back, and the fifth
+    // tail then waited for a place to age out.
+    const [back] = fiveTakenBackAnywhere.takeBacks;
+    expect(sendAt(fiveTakenBackAnywhere, UA, back.at)).toEqual(["/fleet/N70001", ...SUMMARY]);
+    expect(named(waited(fiveTakenBackAnywhere))).toEqual([`N70005 ${UA}`]);
+    const fifth = waited(fiveTakenBackAnywhere)[0];
+    expect((fifth.announcedAt as number) - fifth.noticedAt).toBeGreaterThan(4 * HOUR_MS);
+    // Now: the take-back's one place is one the cut announcement makes up.
+    expect(named(waited(now5))).toEqual([]);
+    for (const t of now5.tails.filter((o) => o.tail !== "N70001")) {
+      expect(t.announcedAt, `${t.tail} ${t.host}`).toBe(t.noticedAt);
+    }
+  });
+
+  test("a take-back is not held to the home page and /fleet once in 24 hours: with no later tail, both go at the take-back, where that rule would keep the engine's copy wrong for most of a day", () => {
+    const [back] = loneNow.takeBacks;
+    for (const page of ["/fleet/N70001", ...SUMMARY]) expect(back.toldAt[page], page).toBe(back.at);
+    // Weighed and not chosen: the count's own ping named both 92 minutes
+    // before, so they wait for its day to pass. The other three go at once.
+    const [held] = loneDaily.takeBacks;
+    for (const page of ["/fleet/N70001", "/newly-equipped", "/feed.xml"]) {
+      expect(held.toldAt[page], page).toBe(held.at);
+    }
+    for (const page of ["/", "/fleet"]) {
+      const waitedMs = (held.toldAt[page] as number) - held.at;
+      expect(waitedMs, page).toBeGreaterThan(22 * HOUR_MS);
+      expect(waitedMs, page).toBeLessThan(23 * HOUR_MS);
+    }
+    underCap([loneNow, loneDaily]);
   });
 
   test("taken back when the site's day is full: before, never told; now it waits and is told whole at the first pass with room", () => {
@@ -390,7 +432,7 @@ describe("the two gaps the look at the room rule found", () => {
   });
 
   test("no site passes its cap and every tail still listed is announced in the end", () => {
-    const runs = [...pageThenFive, ...fiveTakenBack, ...eightTakenBack];
+    const runs = [...pageThenFive, ...fiveTakenBack, ...eightTakenBack, fiveTakenBackAnywhere];
     underCap(runs);
     for (const r of runs) {
       for (const t of r.tails) expect(t.announcedAt, `${r.rule} ${t.tail}`).not.toBeNull();
