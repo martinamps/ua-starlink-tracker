@@ -30,7 +30,13 @@ import {
   Fr24UnavailableError,
   MIN_REQUEST_INTERVAL,
 } from "./flightradar24-api";
-import { LookupBudget, currentLookupAsker, lookupAllowance, queueReachMs } from "./lookup-budget";
+import {
+  LookupBudget,
+  NO_STANDING,
+  currentLookupAsker,
+  lookupAllowance,
+  queueReachMs,
+} from "./lookup-budget";
 
 const fr24 = new FlightRadar24API();
 type Assignment = Awaited<ReturnType<FlightRadar24API["getFlightAssignments"]>>;
@@ -101,16 +107,17 @@ export function cachedFlightAssignments(
   const caller = callerOverride ?? asker?.caller ?? "other";
   const shareKey = asker?.key ?? null;
   const allowance = lookupAllowance(caller);
-  // Read before the claim: what this caller already holds decides how far
-  // into the queue this lookup may reach.
-  const inHand = shareKey === null ? 0 : lookupBudget.inHand(shareKey);
+  // Read before the claim: what this caller already holds and has taken
+  // decides how far into the queue this lookup may reach.
+  const standing =
+    shareKey === null ? NO_STANDING : lookupBudget.standing(shareKey, allowance, now);
   if (shareKey !== null && !lookupBudget.take(shareKey, allowance, now)) {
     countShed(flightNumber, "budget", caller);
     return Promise.reject(new Fr24UnavailableError("shed: budget"));
   }
   const maxWaitMs = queueReachMs(
     allowance,
-    inHand,
+    standing,
     FR24_REQUEST_MAX_QUEUE_MS,
     MIN_REQUEST_INTERVAL
   );

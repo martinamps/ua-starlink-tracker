@@ -4,8 +4,13 @@
  * One address in the store extension's dress (a browser's agent, no referrer,
  * no origin) sent some 600 United flight checks in lumps. It stayed inside its
  * share of live lookups the whole time, and still a lookup from our own page
- * found no queue place at 17:13:50: each time one of the caller's two lookups
- * finished, it took the place at the far end of the queue again.
+ * found no queue place at 17:13:50 (on the Alaska site: the queue is one for
+ * every site): each time one of the caller's two lookups finished, it took the
+ * place at the far end of the queue again.
+ *
+ * The second half of the file is the other side of the same rule: an address
+ * that asks two or three flights together is no burst, and gets every lookup
+ * it got before the rule.
  *
  * The counts are Datadog's, in ten-second lumps
  * (starlink.http.request{tenant:ua,route:/api/check-flight} by status_code,
@@ -75,8 +80,17 @@ const FETCH_MS = 250;
 const UPDATER_EVERY_MS = 22_500;
 // Read off the module so this file still loads on the rule before the mend,
 // where the replays below fail on what they measure, not on an import.
-const queueReachMs = (allowance: lookupBudget.LookupAllowance, inHand: number) =>
-  lookupBudget.queueReachMs(allowance, inHand, FR24_REQUEST_MAX_QUEUE_MS, MIN_REQUEST_INTERVAL);
+const queueReachMs = (allowance: lookupBudget.LookupAllowance, inHand: number, taken: number) =>
+  lookupBudget.queueReachMs(
+    allowance,
+    { inHand, taken },
+    FR24_REQUEST_MAX_QUEUE_MS,
+    MIN_REQUEST_INTERVAL
+  );
+// A burst's first three lookups are no different from three flights asked by
+// one honest address, and get the same three places. Until the first of them
+// has gone, a person's lookup at these seconds of the replay finds none.
+const OPENING_SECONDS = [0, 1];
 
 afterEach(() => {
   setAssignmentFetcher(null);
@@ -107,7 +121,10 @@ const drain = () => new Promise<void>((resolve) => setImmediate(resolve));
  * it is asked, is shed if none is in reach, and otherwise answers FETCH_MS
  * after its slot comes.
  */
-async function replay(calls: Call[], opts: { updater?: boolean } = {}): Promise<Replayed> {
+async function replay(
+  calls: Call[],
+  opts: { updater?: boolean; slotsAtMs?: number[] } = {}
+): Promise<Replayed> {
   resetFr24SlotClock();
   let nowMs = T0_MS;
   const due: { atMs: number; run: () => void }[] = [];
@@ -142,6 +159,11 @@ async function replay(calls: Call[], opts: { updater?: boolean } = {}): Promise<
     for (let at = T0_MS + 1_000; at <= last; at += UPDATER_EVERY_MS) {
       steps.push({ atMs: at, run: () => void reserveFr24Slot(nowMs) });
     }
+  }
+  // Anyone else's slot (the updater, the verifier, another visitor), taken
+  // before the calls that share its instant.
+  for (const at of opts.slotsAtMs ?? []) {
+    steps.unshift({ atMs: at, run: () => void reserveFr24Slot(nowMs) });
   }
   steps.sort((a, b) => a.atMs - b.atMs);
 
@@ -222,12 +244,13 @@ describe("the 1 Dec burst and the lookup queue", () => {
     expect(BURST_CALLS).toBe(601 + 34);
   });
 
-  test("a person on our page gets a live lookup at any second of the burst", async () => {
+  test("a person on our page gets a live lookup at any second of the burst past its first three lookups", async () => {
     const { shedAt, reasons } = await personAtEachSecond(burster);
     console.log(
       `burst replay, page lookup at each of ${BURST_SEC} seconds: ${JSON.stringify(reasons)}; shed at seconds [${shedAt.join(",")}]`
     );
-    expect(shedAt).toEqual([]);
+    // Before the rule this replay shed the person at 17 of the 230 seconds.
+    expect(shedAt).toEqual(OPENING_SECONDS);
   }, 120_000);
 
   test("the burst caller is asked for as often as before: its share, not the queue, is its limit", async () => {
@@ -249,30 +272,42 @@ describe("the 1 Dec burst and the lookup queue", () => {
     expect(sorted.length).toBe(counts.asked);
   });
 
-  test("the mechanism, alone: a caller that asks again as each lookup ends leaves the far place", async () => {
+  test("the mechanism, alone: past its first three, a caller that asks again as each lookup ends leaves the far place", async () => {
     const calls: Call[] = [
       { atMs: T0_MS, asker: burster, flight: "UA1" },
       { atMs: T0_MS, asker: burster, flight: "UA2" },
-      // UA1 has answered (FETCH_MS), UA2 still waits for its slot: one in
-      // hand. Before the mend this took the third place, 3.7 s out.
+      // UA1 has answered: the third of a run takes the third place, as three
+      // flights from any one address do.
       { atMs: T0_MS + FETCH_MS + 50, asker: burster, flight: "UA3" },
-      { atMs: T0_MS + FETCH_MS + 100, asker: person, flight: "UA7" },
-      // Once its slot is one place away the same caller is asked again.
-      { atMs: T0_MS + 2 * MIN_REQUEST_INTERVAL + 100, asker: burster, flight: "UA4" },
+      // UA2 has answered and UA3 still waits for its slot: one in hand, three
+      // taken. Before the rule this took the far place again, 3.7 s out.
+      { atMs: T0_MS + MIN_REQUEST_INTERVAL + FETCH_MS + 50, asker: burster, flight: "UA4" },
+      { atMs: T0_MS + MIN_REQUEST_INTERVAL + FETCH_MS + 100, asker: person, flight: "UA7" },
+      { atMs: T0_MS + 2 * MIN_REQUEST_INTERVAL + 100, asker: burster, flight: "UA5" },
+      // With nothing in hand the same caller is asked again, behind the person.
+      { atMs: T0_MS + 2 * MIN_REQUEST_INTERVAL + FETCH_MS + 50, asker: burster, flight: "UA6" },
     ];
     const { outcomes, askedAtMs } = await replay(calls);
-    expect(outcomes).toEqual(["asked", "asked", "queue", "asked", "asked"]);
-    expect(askedAtMs).toEqual([0, 2000, 4000, 6000]);
+    expect(outcomes).toEqual(["asked", "asked", "asked", "queue", "asked", "queue", "asked"]);
+    expect(askedAtMs).toEqual([0, 2000, 4000, 6000, 8000]);
 
-    expect(queueReachMs(SINGLE_ALLOWANCE, 0)).toBe(FR24_REQUEST_MAX_QUEUE_MS);
-    expect(queueReachMs(SINGLE_ALLOWANCE, 1)).toBe(
-      FR24_REQUEST_MAX_QUEUE_MS - MIN_REQUEST_INTERVAL
-    );
+    const full = FR24_REQUEST_MAX_QUEUE_MS;
+    const held = FR24_REQUEST_MAX_QUEUE_MS - MIN_REQUEST_INTERVAL;
+    expect(lookupBudget.FULL_REACH_LOOKUPS).toBe(3);
+    // The second and third lookup of a run, each with one in hand.
+    expect(queueReachMs(SINGLE_ALLOWANCE, 1, 1)).toBe(full);
+    expect(queueReachMs(SINGLE_ALLOWANCE, 1, 2)).toBe(full);
+    // The fourth and every later one, until the share has refilled.
+    expect(queueReachMs(SINGLE_ALLOWANCE, 1, 2.1)).toBe(held);
+    expect(queueReachMs(SINGLE_ALLOWANCE, 1, 3)).toBe(held);
+    expect(queueReachMs(SINGLE_ALLOWANCE, 1, SINGLE_ALLOWANCE.burst)).toBe(held);
+    // Nothing in hand: any place, however much it has taken.
+    expect(queueReachMs(SINGLE_ALLOWANCE, 0, SINGLE_ALLOWANCE.burst)).toBe(full);
   });
 
   test("a caller asking one flight at a time, as the store extension does, is asked as before", async () => {
     // Build 1.2.0 awaits each card before the next, so it never holds two and
-    // the reach never applies: six flights, each asked 100 ms after the last
+    // the reach never narrows: six flights, each asked 100 ms after the last
     // answer, all get a lookup, one place apart.
     const calls: Call[] = [];
     for (let i = 0, at = 0; i < SINGLE_ALLOWANCE.burst; i++) {
@@ -282,7 +317,10 @@ describe("the 1 Dec burst and the lookup queue", () => {
     const { outcomes, askedAtMs } = await replay(calls);
     expect(outcomes).toEqual(calls.map(() => "asked"));
     expect(askedAtMs).toEqual(calls.map((_, i) => i * MIN_REQUEST_INTERVAL));
-    expect(new lookupBudget.LookupBudget().inHand("api:nobody")).toBe(0);
+    expect(new lookupBudget.LookupBudget().standing("api:nobody", SINGLE_ALLOWANCE, 0)).toEqual({
+      inHand: 0,
+      taken: 0,
+    });
   });
 
   test("the flight updater's own place is the one thing that can still shut a person out, briefly", async () => {
@@ -291,9 +329,10 @@ describe("the 1 Dec burst and the lookup queue", () => {
       `burst replay with the updater, page lookup at each of ${BURST_SEC} seconds: ${JSON.stringify(reasons)}; shed at seconds [${shedAt.join(",")}]`
     );
     // The updater waits as long as it must, so its place lands behind the
-    // burst caller's two: three taken, for at most one place's length.
-    // Before the mend this replay shed the person at 22 of the 230 seconds.
-    expect(shedAt.length).toBeLessThanOrEqual(5);
+    // burst caller's: at the opening behind its first three (seconds 0 to 5),
+    // later behind its two, for at most one place's length.
+    // Before the rule this replay shed the person at 22 of the 230 seconds.
+    expect(shedAt.length).toBeLessThanOrEqual(7);
   }, 120_000);
 });
 
@@ -303,7 +342,7 @@ describe("hostile shapes of the same burst", () => {
     // the address and by what it holds, not by the name.
     const dressed: LookupAsker = { caller: "page", key: `api:${BURSTER}` };
     const { shedAt } = await personAtEachSecond(dressed);
-    expect(shedAt).toEqual([]);
+    expect(shedAt).toEqual(OPENING_SECONDS);
   }, 120_000);
 
   test("a second address in the same burst takes the place a person would have had", async () => {
@@ -335,9 +374,115 @@ describe("hostile shapes of the same burst", () => {
 
   test("our own extension and an assistant keep the whole queue: three cards at once", () => {
     for (const inHand of [0, 1, 2]) {
-      expect(queueReachMs(FAN_OUT_ALLOWANCE, inHand)).toBe(FR24_REQUEST_MAX_QUEUE_MS);
+      for (const taken of [0, 2, 3, FAN_OUT_ALLOWANCE.burst]) {
+        expect(queueReachMs(FAN_OUT_ALLOWANCE, inHand, taken)).toBe(FR24_REQUEST_MAX_QUEUE_MS);
+      }
     }
     expect(FAN_OUT_ALLOWANCE.atOnce).toBe(QUEUE_PLACES);
+  });
+});
+
+describe("one address asking two or three flights together is no burst", () => {
+  // Both legs of a connection, out and back, two people behind one address,
+  // two tabs: each page asks once and never again, so a refused lookup is an
+  // estimate kept. Every lookup here was given before the rule.
+  const START_MS = T0_MS + 30_000;
+  const flights = (count: number, gapMs: number): Call[] =>
+    Array.from({ length: count }, (_, k) => ({
+      atMs: START_MS + k * gapMs,
+      asker: person,
+      flight: `UA${k + 1}`,
+    }));
+  // Somebody else's slot, taken from this long before the first flight to
+  // the same instant.
+  const SLOT_BEFORE_MS = [0, 100, 500, 1000, 1500, 1900, 2000];
+
+  for (const gapMs of [0, 500, 1000]) {
+    test(`two flights ${gapMs} ms apart, behind a slot taken just before, both get a lookup`, async () => {
+      for (const before of SLOT_BEFORE_MS) {
+        const { outcomes, askedAtMs } = await replay(flights(2, gapMs), {
+          slotsAtMs: [START_MS - before],
+        });
+        expect({ before, outcomes }).toEqual({ before, outcomes: ["asked", "asked"] });
+        const first = START_MS - before + MIN_REQUEST_INTERVAL - T0_MS;
+        expect(askedAtMs).toEqual([first, first + MIN_REQUEST_INTERVAL]);
+      }
+    });
+  }
+
+  test("two flights at any gap get both lookups with the updater or a slot every six seconds behind them", async () => {
+    for (const everyMs of [UPDATER_EVERY_MS, 6_000]) {
+      const slotsAtMs: number[] = [];
+      for (let at = T0_MS + 1_000; at <= START_MS + 50_000; at += everyMs) slotsAtMs.push(at);
+      for (const gapMs of [0, 100, 500, 1000, 1900]) {
+        const refused: number[] = [];
+        for (let offset = 0; offset < 45_000; offset += 500) {
+          const calls = flights(2, gapMs).map((c) => ({ ...c, atMs: c.atMs + offset }));
+          const { outcomes } = await replay(calls, { slotsAtMs });
+          if (outcomes.some((o) => o !== "asked")) refused.push(offset);
+        }
+        expect({ everyMs, gapMs, refused }).toEqual({ everyMs, gapMs, refused: [] });
+      }
+    }
+  }, 60_000);
+
+  test("three flights half a second apart all get a lookup, one place apart", async () => {
+    const { outcomes, askedAtMs } = await replay(flights(3, 500));
+    expect(outcomes).toEqual(["asked", "asked", "asked"]);
+    const first = START_MS - T0_MS;
+    expect(askedAtMs).toEqual([first, first + 2000, first + 4000]);
+  });
+
+  test("three flights a second apart, and three with the first two at once, all get a lookup", async () => {
+    expect((await replay(flights(3, 1000))).outcomes).toEqual(["asked", "asked", "asked"]);
+    const calls = flights(3, 0);
+    // The third page loads once the first has its answer.
+    calls[2].atMs += FETCH_MS + 50;
+    expect((await replay(calls)).outcomes).toEqual(["asked", "asked", "asked"]);
+  });
+
+  test("an address that was quiet for a while is a quiet caller again", async () => {
+    // Three, then three more a minute later: the share has refilled.
+    const later = flights(3, 500).map((c, k) => ({
+      ...c,
+      atMs: c.atMs + 60_000,
+      flight: `UA${k + 11}`,
+    }));
+    const { outcomes } = await replay([...flights(3, 500), ...later]);
+    expect(outcomes).toEqual(["asked", "asked", "asked", "asked", "asked", "asked"]);
+  });
+});
+
+describe("what a caller holds as its next lookup arrives", () => {
+  test("lookups taken are counted until the share refills them", () => {
+    const budget = new lookupBudget.LookupBudget();
+    const key = "api:198.51.100.23";
+    for (let i = 0; i < 3; i++) expect(budget.take(key, FAN_OUT_ALLOWANCE, 100)).toBe(true);
+    expect(budget.standing(key, FAN_OUT_ALLOWANCE, 100)).toEqual({ inHand: 3, taken: 3 });
+    // One comes back every ten seconds.
+    expect(budget.standing(key, FAN_OUT_ALLOWANCE, 110).taken).toBeCloseTo(2, 9);
+    expect(budget.standing(key, FAN_OUT_ALLOWANCE, 400).taken).toBe(0);
+  });
+
+  test("a lookup refused a queue place is given back, and no longer counts as taken", () => {
+    const budget = new lookupBudget.LookupBudget();
+    const key = "api:198.51.100.23";
+    budget.take(key, SINGLE_ALLOWANCE, 100);
+    budget.take(key, SINGLE_ALLOWANCE, 100);
+    budget.settle(key, { asked: false });
+    expect(budget.standing(key, SINGLE_ALLOWANCE, 100)).toEqual({ inHand: 1, taken: 1 });
+  });
+
+  test("a lookup that never reported back is not in hand, read the way take() counts it", () => {
+    const budget = new lookupBudget.LookupBudget();
+    const key = "api:198.51.100.23";
+    budget.take(key, SINGLE_ALLOWANCE, 100);
+    const stale = 100 + lookupBudget.LOOKUP_IN_HAND_MAX_SEC;
+    expect(budget.standing(key, SINGLE_ALLOWANCE, stale).inHand).toBe(1);
+    expect(budget.standing(key, SINGLE_ALLOWANCE, stale + 1).inHand).toBe(0);
+    // Reading changed nothing: the claim that follows sees the same share.
+    expect(budget.take(key, SINGLE_ALLOWANCE, stale + 1)).toBe(true);
+    expect(budget.standing(key, SINGLE_ALLOWANCE, stale + 1).inHand).toBe(1);
   });
 });
 

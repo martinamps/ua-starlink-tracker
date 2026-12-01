@@ -64,26 +64,49 @@ export function lookupAllowance(caller: LookupCaller): LookupAllowance {
   return caller === "extension" || caller === "mcp" ? FAN_OUT_ALLOWANCE : SINGLE_ALLOWANCE;
 }
 
+/** What a caller holds as its next lookup arrives, before that lookup is claimed. */
+export interface LookupStanding {
+  /** Lookups claimed and not yet settled. */
+  inHand: number;
+  /** Lookups taken from its burst and not yet refilled; fractional as the share refills. */
+  taken: number;
+}
+
+export const NO_STANDING: LookupStanding = { inHand: 0, taken: 0 };
+
+// The queue is three places (now, +2s, +4s), so three lookups in a row is the
+// most one quiet address can be given at once whatever the rule: both legs of
+// a connection and the return, three tabs, three people behind one address.
+// Those three reach the whole queue, as they always have. Only the fourth and
+// later of a run are held back, and the share refills one every ten seconds,
+// so a caller that keeps asking stays held back until it has been quiet.
+export const FULL_REACH_LOOKUPS = 3;
+
 /**
- * How long a caller's next lookup may wait for a queue place. With nothing in
- * hand it may take any place. With a lookup already in hand it reaches only as
- * far as the places it may hold at once, counted from now: for a single caller
- * one place of wait, which leaves the furthest place to somebody with nothing
- * in hand, whatever this caller sends and however fast its lookups finish. A
+ * How long a caller's next lookup may wait for a queue place.
+ *
+ * A quiet caller's first FULL_REACH_LOOKUPS lookups, and any lookup of a
+ * caller with nothing in hand, may take any place. Past those, with a lookup
+ * already in hand, a caller reaches only as far as the places it may hold at
+ * once, counted from now: for a single caller one place of wait, which leaves
+ * the furthest place to somebody else however fast its lookups finish. A
  * fan-out caller's three are the whole queue, as before.
  *
  * On 1 Dec 2026 one address sent some 600 flight checks in three minutes, and
  * a lookup from our own page found no place. The caller was inside its share
  * throughout: each time one of its two lookups finished it took the place at
- * the far end again. tests/flight-check-burst-replay.test.ts replays it.
+ * the far end again. Holding back every lookup made with one in hand stopped
+ * that, and also took the second answer from an address asking two flights
+ * together whenever anyone had just taken a slot; hence the first three.
+ * tests/flight-check-burst-replay.test.ts replays both.
  */
 export function queueReachMs(
   allowance: LookupAllowance,
-  inHand: number,
+  standing: LookupStanding,
   queueMs: number,
   placeMs: number
 ): number {
-  if (inHand <= 0) return queueMs;
+  if (standing.inHand <= 0 || standing.taken <= FULL_REACH_LOOKUPS - 1) return queueMs;
   return Math.min(queueMs, (allowance.atOnce - 1) * placeMs);
 }
 
@@ -130,9 +153,18 @@ export class LookupBudget {
     return true;
   }
 
-  /** Lookups this caller has claimed and not yet settled. */
-  inHand(key: string): number {
-    return this.shares.get(key)?.open ?? 0;
+  /**
+   * What this caller holds at `nowSec`, read without claiming anything. It
+   * counts as take() would: a lookup that never reported back is dropped, and
+   * the share is refilled to now.
+   */
+  standing(key: string, allowance: LookupAllowance, nowSec: number): LookupStanding {
+    const share = this.shares.get(key);
+    if (!share) return NO_STANDING;
+    return {
+      inHand: inHandAt(share, nowSec),
+      taken: Math.max(0, allowance.burst - tokensAt(share, allowance, nowSec)),
+    };
   }
 
   /**
@@ -175,12 +207,17 @@ export class LookupBudget {
   }
 }
 
-function refill(share: Share, nowSec: number): void {
-  if (nowSec - share.takenAt > LOOKUP_IN_HAND_MAX_SEC) share.open = 0;
+function inHandAt(share: Share, nowSec: number): number {
+  return nowSec - share.takenAt > LOOKUP_IN_HAND_MAX_SEC ? 0 : share.open;
+}
+
+function tokensAt(share: Share, allowance: LookupAllowance, nowSec: number): number {
   const elapsed = Math.max(0, nowSec - share.at);
-  share.tokens = Math.min(
-    share.allowance.burst,
-    share.tokens + (elapsed * share.allowance.perMin) / 60
-  );
+  return Math.min(allowance.burst, share.tokens + (elapsed * allowance.perMin) / 60);
+}
+
+function refill(share: Share, nowSec: number): void {
+  share.open = inHandAt(share, nowSec);
+  share.tokens = tokensAt(share, share.allowance, nowSec);
   share.at = Math.max(share.at, nowSec);
 }
