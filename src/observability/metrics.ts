@@ -57,6 +57,10 @@
  *   visit_source:    http.request only (classifyVisitSource): extension |
  *                    search | assistant | mcp-link | social | calendar |
  *                    own | direct | other | none                     (10)
+ *                    plus social-<network> for the ten SOCIAL_NETWORKS:
+ *                    reddit | x | facebook | instagram | threads |
+ *                    linkedin | youtube | bluesky | hackernews |
+ *                    flyertalk                                       (+10)
  *   market:          http.request only (classifyMarket): home | abroad |
  *                    unknown, against the site's home market      (3)
  *   preload:         http.request only (classifyPreload): none | prefetch |
@@ -281,9 +285,14 @@ export function requestClientTags(req: Request, url: URL): Tags {
 // ============ Visit source ============
 
 /**
- * Where a request came from, as one of ten fixed words. The referrer, origin
+ * Where a request came from, as one of twenty fixed words. The referrer, origin
  * and utm_source are read here and nowhere else, and only the word leaves:
  * no host, path or query of the referring page reaches a metric, span or log.
+ *
+ * A social arrival carries its network's name when the network is one of
+ * ten, as `social-<network>`; every other social site stays `social`. All of
+ * them start with "social", so `visit_source:social*` sums what the single
+ * value `social` held before the networks were named.
  */
 export const VISIT_SOURCES = [
   "extension",
@@ -291,6 +300,16 @@ export const VISIT_SOURCES = [
   "assistant",
   "mcp-link",
   "social",
+  "social-reddit",
+  "social-x",
+  "social-facebook",
+  "social-instagram",
+  "social-threads",
+  "social-linkedin",
+  "social-youtube",
+  "social-bluesky",
+  "social-hackernews",
+  "social-flyertalk",
   "calendar",
   "own",
   "direct",
@@ -299,9 +318,13 @@ export const VISIT_SOURCES = [
 ] as const;
 export type VisitSource = (typeof VISIT_SOURCES)[number];
 const VISIT_SOURCE_SET: ReadonlySet<string> = new Set(VISIT_SOURCES);
-type OutsideSource = "search" | "assistant" | "social";
+type SocialSource = Extract<VisitSource, `social${string}`>;
+type OutsideSource = "search" | "assistant" | SocialSource;
 
 // Registrable domains; a host matches as the domain itself or any subdomain.
+// The social rows hold the hosts that read "social" before the networks were
+// named, each under its network; a host added here is a new social arrival,
+// not a renamed one.
 const SOURCE_DOMAINS: ReadonlyArray<
   readonly [Exclude<OutsideSource, "search">, readonly string[]]
 > = [
@@ -323,27 +346,20 @@ const SOURCE_DOMAINS: ReadonlyArray<
       "phind.com",
     ],
   ],
-  [
-    "social",
-    [
-      "facebook.com",
-      "instagram.com",
-      "threads.net",
-      "threads.com",
-      "t.co",
-      "twitter.com",
-      "x.com",
-      "reddit.com",
-      "linkedin.com",
-      "lnkd.in",
-      "youtube.com",
-      "tiktok.com",
-      "bsky.app",
-      "pinterest.com",
-      "news.ycombinator.com",
-      "flyertalk.com",
-    ],
-  ],
+  ["social-reddit", ["reddit.com"]],
+  // t.co is the page X puts between a post and the link, so that the
+  // destination sees a referrer at all.
+  ["social-x", ["t.co", "twitter.com", "x.com"]],
+  ["social-facebook", ["facebook.com"]],
+  ["social-instagram", ["instagram.com"]],
+  ["social-threads", ["threads.net", "threads.com"]],
+  ["social-linkedin", ["linkedin.com", "lnkd.in"]],
+  ["social-youtube", ["youtube.com"]],
+  ["social-bluesky", ["bsky.app"]],
+  ["social-hackernews", ["news.ycombinator.com"]],
+  ["social-flyertalk", ["flyertalk.com"]],
+  // Social, but not one of the ten named networks.
+  ["social", ["tiktok.com", "pinterest.com"]],
 ];
 
 // "search" is watched week by week, so it has to mean a results page as far
@@ -384,10 +400,10 @@ const GOOGLE_SEARCH_HOST = /^google\.(?:com|[a-z]{2}|com?\.[a-z]{2}|cat)$/;
 // An Android app's referrer names its package where a site would name a host.
 const ANDROID_PACKAGES: ReadonlyMap<string, OutsideSource> = new Map([
   ["com.google.android.googlequicksearchbox", "search"],
-  ["com.reddit.frontpage", "social"],
-  ["com.twitter.android", "social"],
-  ["com.facebook.katana", "social"],
-  ["com.linkedin.android", "social"],
+  ["com.reddit.frontpage", "social-reddit"],
+  ["com.twitter.android", "social-x"],
+  ["com.facebook.katana", "social-facebook"],
+  ["com.linkedin.android", "social-linkedin"],
 ]);
 
 // utm_source is free text; a bare product name counts like its host.
@@ -398,10 +414,10 @@ const UTM_ALIASES: ReadonlyMap<string, OutsideSource> = new Map([
   ["claude", "assistant"],
   ["copilot", "assistant"],
   ["gemini", "assistant"],
-  ["reddit", "social"],
-  ["twitter", "social"],
-  ["facebook", "social"],
-  ["linkedin", "social"],
+  ["reddit", "social-reddit"],
+  ["twitter", "social-x"],
+  ["facebook", "social-facebook"],
+  ["linkedin", "social-linkedin"],
 ]);
 // The utm_sources this site writes itself: the link inside a calendar event
 // (utils/ics.ts), and the live-page line that ends an MCP answer
@@ -441,7 +457,7 @@ function outsideSourceOfHost(host: string): OutsideSource | null {
   return search ? "search" : null;
 }
 
-/** own | search | assistant | social | other for a Referer or Origin value, null when it names nothing. */
+/** own | search | assistant | social[-network] | other for a Referer or Origin value, null when it names nothing. */
 function sourceOfReferrer(raw: string | null): VisitSource | null {
   if (!raw || raw === "null") return null;
   let parsed: URL;
@@ -482,7 +498,7 @@ function sourceOfUtm(raw: string | null): VisitSource | null {
  *  3. Referer/Origin is one of our own hosts                         → own
  *  4. utm_source: our MCP link's exact mark, alone or beside an
  *     assistant's own (carriesOwnMcpMark), our calendar's, an
- *     assistant's or a social site's                                 → mcp-link | calendar | assistant | social
+ *     assistant's or a social site's                                 → mcp-link | calendar | assistant | social[-network]
  *  5. Sec-Fetch-Site same-origin/same-site. Our pages send no
  *     referrer (Referrer-Policy: no-referrer), so this is how
  *     in-site clicks and our own scripts' calls are seen             → own
@@ -501,7 +517,7 @@ function sourceOfUtm(raw: string | null): VisitSource | null {
  * the live-page link this site writes into its own MCP answers.
  */
 export function classifyVisitSource(req: Request, url: URL, clientClass: string): VisitSource {
-  // The type promises one of ten words; this holds it at run time too,
+  // The type promises one of twenty words; this holds it at run time too,
   // whatever a later edit to the rules or lists lets through.
   const source: unknown = visitSourceByRule(req, url, clientClass);
   return typeof source === "string" && VISIT_SOURCE_SET.has(source)

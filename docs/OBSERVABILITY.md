@@ -100,7 +100,7 @@ All metrics are prefixed with `starlink.` for easy filtering in Datadog.
 
 ### Visit source (`http.request` only)
 
-`visit_source` says where a request came from, as one of ten fixed words
+`visit_source` says where a request came from, as one of twenty fixed words
 (`classifyVisitSource` in `src/observability/metrics.ts`). The first rule that
 fires wins:
 
@@ -110,20 +110,72 @@ fires wins:
 | `search` | Referer (else Origin) host is a search engine's results host, on any path but `/api/*`: `google.com` and Google's country hosts (bare or `www.`), Bing, DuckDuckGo, `search.yahoo.com` and its country hosts, Yandex, Baidu, Ecosia, Brave Search, Kagi, Startpage, Qwant, `search.naver.com`, `search.aol.com`, or the Google app on Android. Exact hosts: a portal's mail, news, finance, blog and forum hosts are `other` |
 | `assistant` | Referer host or `utm_source` names an assistant: ChatGPT, Claude, Perplexity, Gemini, Copilot, Grok, Meta AI, Mistral, DeepSeek, Poe, You, Phind. This is the assistant's own citation of a page |
 | `mcp-link` | The URL carries the mark of the live-page link this site writes at the end of an MCP flight or route answer (`src/api/mcp-live-page.ts`): `utm_source=mcp`, spelled so and once in the query as sent. Another casing (`MCP`), an encoded spelling (`%6dcp`), padding or a repeated mark is not the mark and reads `other`. A second `utm_source` that names an assistant, in either order (`utm_source=mcp&utm_source=chatgpt.com`: an assistant adding its own word to our link), is still `mcp-link`; any other second value (empty, a social site, free text) reads `other`. An assistant's Referer on such a URL is still `mcp-link` (our link, shown inside that assistant); a search, social or own Referer outranks the mark, as it does any copied `utm_source` |
-| `social` | Referer host or `utm_source` names a social site or forum: Facebook, Instagram, Threads, X/Twitter, Reddit, LinkedIn, YouTube, TikTok, Bluesky, Pinterest, Hacker News, FlyerTalk |
+| `social-<network>` | Referer host or `utm_source` names one of ten social sites or forums; the value carries which one. See [Social networks](#social-networks) for the ten and what names each |
+| `social` | Referer host or `utm_source` names a social site that is not one of the ten: TikTok, Pinterest |
 | `calendar` | `utm_source=cal`, the link this site writes into its own calendar events |
 | `own` | Referer/Origin is one of our hosts, or `Sec-Fetch-Site` is `same-origin`/`same-site`. Our pages send `Referrer-Policy: no-referrer`, so the fetch-metadata header is what marks in-site clicks, assets and our own scripts' API calls |
 | `other` | Any other referrer, origin or `utm_source`, or `Sec-Fetch-Site: cross-site` with nothing named. Also a search engine's page as referrer/origin of an `/api/*` call: some script on that page, which is neither a search visit nor our extension (the extension sends no referrer) |
 | `direct` | `Sec-Fetch-Site: none`: typed, bookmarked, or opened from an app outside the browser |
 | `none` | No signal at all: most robots and scripts, and browsers too old to send fetch metadata |
 
-**Budget: 10 values, closed.** An unknown host or `utm_source` is `other`, never a
-new value; to recognise a new site, add its host to one of the lists. The lists
-a visitor's value is looked up in are `Map`s and `Set`s, and
-`classifyVisitSource` turns anything outside the ten into `other` before it
-returns.
+**Budget: 20 values, closed** (ten words, plus ten `social-<network>`). An
+unknown host or `utm_source` is `other`, never a new value; to recognise a new
+site, add its host to one of the lists. The lists a visitor's value is looked
+up in are `Map`s and `Set`s, and `classifyVisitSource` turns anything outside
+the twenty into `other` before it returns.
 Only the word is emitted: the referrer's host, path and query are read inside
 `classifyVisitSource` and go to no metric, span or log.
+
+#### Social networks
+
+A social arrival is counted under its network's name when the network is one
+of ten. Nothing else about the visit is kept: not the post, the subreddit, the
+account or the referrer's address.
+
+| Value | Referer or Origin host (itself or any subdomain) | Android app referrer | `utm_source` |
+|---|---|---|---|
+| `social-reddit` | `reddit.com` (so `www.`, `old.`, `out.`) | `com.reddit.frontpage` | `reddit`, or the host |
+| `social-x` | `t.co`, `x.com`, `twitter.com` | `com.twitter.android` | `twitter`, or a host (`x.com`) |
+| `social-facebook` | `facebook.com` (so `l.`, `lm.`, `m.`) | `com.facebook.katana` | `facebook`, or the host |
+| `social-instagram` | `instagram.com` (so `l.`) | | the host (`instagram.com`) |
+| `social-threads` | `threads.net`, `threads.com` | | a host (`threads.net`) |
+| `social-linkedin` | `linkedin.com`, `lnkd.in` | `com.linkedin.android` | `linkedin`, or a host |
+| `social-youtube` | `youtube.com` | | the host (`youtube.com`) |
+| `social-bluesky` | `bsky.app` (so `go.`) | | the host (`bsky.app`) |
+| `social-hackernews` | `news.ycombinator.com` | | the host (`news.ycombinator.com`) |
+| `social-flyertalk` | `flyertalk.com` | | the host (`flyertalk.com`) |
+| `social` | `tiktok.com`, `pinterest.com` | | the host |
+
+These are the hosts, packages and words that read `social` before the networks
+were named, each moved under its network and none added. So every value of the
+family starts with `social`, and one filter sums them to what
+`visit_source:social` alone used to read:
+
+```
+sum:starlink.http.request{client_class:browser AND method:get AND status_code:200 AND visit_source:social* AND NOT route:unmatched AND NOT route:/api* AND NOT route:/static AND NOT route:/feed.xml AND NOT route:/robots.txt AND NOT route:/sitemap.xml AND NOT route:/llms.txt AND NOT route:/badge.svg AND NOT route:/data/starlink-tails.csv AND NOT route:/cal AND NOT route:/embed AND NOT route:/.well-known/mcp-registry-auth} by {tenant}.as_count().rollup(sum, 86400)
+```
+
+Split it `by {visit_source,tenant}` to read the networks apart. The series
+runs unbroken across the deploy that named them: before it everything is
+`social`, after it `social` is TikTok and Pinterest only. **A query that still
+filters on `visit_source:social` exactly reads only those two from that deploy
+on, and shows no error**; write `visit_source:social*`.
+
+A link's mark is how an arrival is named when the app sends no referrer, which
+most phone apps' built-in browsers do not. The mark is `utm_source` and the
+word after it is one from the table, in any case, with spaces around it
+dropped: `https://unitedstarlinktracker.com/?utm_source=reddit`. A page reached
+by a marked link is the same page, prints no mark and names the unmarked
+address as its canonical. A real referrer outranks a mark, so a marked link
+copied from one network to another counts where it was clicked. The mark is a
+caller's to write: anyone can send `utm_source=reddit`, so the value is a
+ceiling, read with `client_class:browser` like every other.
+
+What names nothing: a network's name inside another host
+(`reddit.com.example.net`, `notreddit.com`), in a referrer's path or query, or
+after a userinfo `@`; an app package or `utm_source` that is not in the table
+(`x`, `hn`, `bluesky`, `social-reddit`); Meta's `fbclid` parameter. Those read
+as they did before: `other`, or whatever the rest of the request says.
 
 `assistant` and `mcp-link` are both a person sent by an assistant, split by
 whose link they followed. Until `mcp-link` shipped, both read `assistant`, so
@@ -214,7 +266,7 @@ A robot can send the header like any other; it only moves its requests out of
 Daily page arrivals on the United site from the US, by preload:
 
 ```
-sum:starlink.http.request{tenant:ua AND client_class:browser AND market:home AND method:get AND status_code:200 AND (visit_source:search OR visit_source:assistant OR visit_source:mcp-link OR visit_source:social) AND NOT route:/api* AND NOT route:/static AND NOT route:unmatched AND NOT route:/feed.xml AND NOT route:/robots.txt AND NOT route:/sitemap.xml AND NOT route:/llms.txt AND NOT route:/badge.svg AND NOT route:/data/starlink-tails.csv AND NOT route:/cal AND NOT route:/embed} by {preload}.as_count().rollup(sum, 86400)
+sum:starlink.http.request{tenant:ua AND client_class:browser AND market:home AND method:get AND status_code:200 AND (visit_source:search OR visit_source:assistant OR visit_source:mcp-link OR visit_source:social*) AND NOT route:/api* AND NOT route:/static AND NOT route:unmatched AND NOT route:/feed.xml AND NOT route:/robots.txt AND NOT route:/sitemap.xml AND NOT route:/llms.txt AND NOT route:/badge.svg AND NOT route:/data/starlink-tails.csv AND NOT route:/cal AND NOT route:/embed} by {preload}.as_count().rollup(sum, 86400)
 ```
 
 ### Rate-limit log
