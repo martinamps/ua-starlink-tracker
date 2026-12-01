@@ -10,7 +10,14 @@ import { clientScriptSrc } from "../../client/bundle";
 import { AirportField } from "../airport-field";
 import { Eyebrow, buttonClass } from "../layout";
 
-export function HomeRouteSearch({ busyAirports = [] }: { busyAirports?: string[] }) {
+export function HomeRouteSearch({
+  busyAirports = [],
+  servedAirports = [],
+}: {
+  busyAirports?: string[];
+  /** Of the airports a typed code is weighed against, the ones this airline serves. */
+  servedAirports?: string[];
+}) {
   return (
     <form
       id="home-route-search"
@@ -19,6 +26,7 @@ export function HomeRouteSearch({ busyAirports = [] }: { busyAirports?: string[]
       className="mt-3 border-t border-subtle pt-3"
       data-picker-src={clientScriptSrc("airport-picker") ?? undefined}
       data-busy-airports={busyAirports.join(" ") || undefined}
+      data-served-airports={servedAirports.join(" ") || undefined}
     >
       <Eyebrow as="h2" className="mb-2 text-center">
         Or search a route

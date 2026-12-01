@@ -353,7 +353,7 @@ import { AIRCRAFT_SPECS } from "../utils/aircraft-specs";
 import { orList, placeCodeAirports } from "../utils/airport-aliases";
 import { toIata } from "../utils/airport-code";
 import { airportDistanceMiles } from "../utils/airport-geo";
-import { isAirportOnRecord } from "../utils/airport-on-record";
+import { isAirportOnRecord, typedCodeRivals } from "../utils/airport-on-record";
 import { airportCityWithCode, airportSpokenPlace, routePairLabel } from "../utils/airport-places";
 import { currentAirportCode } from "../utils/airport-renames";
 import { AIRPORT_QUERY_MAX, resolveAirport } from "../utils/airport-search";
@@ -1992,10 +1992,10 @@ function plannerSearch(ctx: RequestContext, cfg: AirlineConfig): PlannerSearch |
   if (!typedOrigin && !typedDestination) return undefined;
   const box = (typed: string): PlannerSearch["origin"] => {
     const code = typed ? currentCode(normalizeAirportCode(typed)) : null;
-    // The name of that very code, or none. A code on record that the names
-    // table lacks is read as that code, as the picker reads it, and gets no
-    // name; as text it would find another airport (AZO, Kalamazoo, the Azores).
-    const found = code ? resolveAirport(code, [], isAirportOnRecord) : null;
+    // The name of that very code, or none: the picker reads text, and to it
+    // a code its table lacks is the start of another airport's name (AZO,
+    // Kalamazoo, finds the Azores).
+    const found = code ? resolveAirport(code) : null;
     const name = found?.kind === "code" && found.code === code ? found.name : null;
     return { value: code ?? typed, name };
   };
@@ -5476,19 +5476,50 @@ const PLANNER_POPULAR_ROUTES = 60;
 // getSitemapRoutes scans flight_routes (~20ms on prod data); the link block
 // only needs to track the schedule, so it is rebuilt at most every 10 minutes.
 type RoutePair = { origin: string; destination: string };
+/** What a From/To form needs of the network beside its picker: the planner's
+ * links, and the served airports a typed code is weighed against. */
+type PlannerLists = { routes: RoutePair[]; served: string[] };
 const plannerRoutesMemo = perOwner<
   RequestContext["getReader"],
-  ReturnType<typeof memo<RoutePair[]>>
->(() => memo<RoutePair[]>({ ttlSec: 600, maxEntries: 16 }));
+  ReturnType<typeof memo<PlannerLists>>
+>(() => memo<PlannerLists>({ ttlSec: 600, maxEntries: 16 }));
+
+function plannerLists(ctx: RequestContext): PlannerLists {
+  return plannerRoutesMemo(ctx.getReader)(tenantScope(ctx.tenant), () =>
+    computePlannerLists(ctx.reader, ctx.site)
+  );
+}
+
+function computePlannerLists(reader: ScopedReader, site: SiteConfig): PlannerLists {
+  return {
+    routes: computePlannerPopularRoutes(reader, site),
+    served: computeTypedCodeServedAirports(reader, siteAirline(site)),
+  };
+}
+
+/**
+ * The airports this airline has flights on record for, of those that can
+ * change how the picker reads a typed code (typedCodeRivals): served ones
+ * lead a choice, and a code that is itself served is that airport.
+ */
+function computeTypedCodeServedAirports(reader: ScopedReader, cfg: AirlineConfig): string[] {
+  const rivals = typedCodeRivals();
+  return reader
+    .airlineServedAirports([cfg.iata, cfg.icao, ...cfg.carrierPrefixes])
+    .filter((code) => rivals.has(code))
+    .sort();
+}
+
+function typedCodeServedAirports(ctx: RequestContext): string[] {
+  return plannerLists(ctx).served;
+}
 
 /** Route permalinks for the bare planner: /routes' next page of rankings, so
  * the two hubs link different pairs, topped up from the sitemap's most recently
  * seen routes when the live window is thin. Only sitemap-eligible pairs, so
  * every link serves 200. */
 function plannerPopularRoutes(ctx: RequestContext): RoutePair[] {
-  return plannerRoutesMemo(ctx.getReader)(tenantScope(ctx.tenant), () =>
-    computePlannerPopularRoutes(ctx.reader, ctx.site)
-  );
+  return plannerLists(ctx).routes;
 }
 
 /** The home warm's rebuild of the list, so neither United's home (its From/To
@@ -5500,7 +5531,7 @@ function warmPlannerPopularRoutes(
 ): boolean {
   return plannerRoutesMemo(getReader).warm(
     site.scope,
-    () => computePlannerPopularRoutes(getReader(site.scope), site),
+    () => computePlannerLists(getReader(site.scope), site),
     withinSec
   );
 }
@@ -5627,6 +5658,7 @@ const routePlannerPage: Handler = (ctx) => {
   }
   return renderSubPage(ctx, RoutePlannerPage, "/route-planner", subPageMeta(ctx, "route-planner"), {
     popularRoutes: plannerPopularRoutes(ctx),
+    servedAirports: typedCodeServedAirports(ctx),
     search: plannerSearch(ctx, siteAirline(ctx.site)),
   });
 };
@@ -7446,6 +7478,10 @@ const homePage: Handler = async (ctx) => {
       routeSearchAirports:
         content.homeRouteSearch && site.features.routePlannerPage
           ? busyAirports(plannerPopularRoutes(ctx))
+          : undefined,
+      routeSearchServedAirports:
+        content.homeRouteSearch && site.features.routePlannerPage
+          ? typedCodeServedAirports(ctx)
           : undefined,
     })
   );

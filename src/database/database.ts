@@ -2686,6 +2686,32 @@ export function airlineServesAirports(
   return true;
 }
 
+/**
+ * Every airport the airline has flights on record to or from: the list form
+ * of airlineServesAirports, over the same two tables.
+ */
+export function airlineServedAirports(
+  db: Database,
+  airline: string,
+  prefixes: readonly string[]
+): string[] {
+  const glob = flightNumberGlob(prefixes);
+  const routes = glob.clause
+    ? `UNION SELECT origin FROM flight_routes WHERE ${glob.clause}
+       UNION SELECT destination FROM flight_routes WHERE ${glob.clause}`
+    : "";
+  const rows = db
+    .query(
+      `SELECT departure_airport AS airport FROM upcoming_flights WHERE airline = ?
+       UNION SELECT arrival_airport FROM upcoming_flights WHERE airline = ?
+       ${routes}`
+    )
+    .all(airline, airline, ...(glob.clause ? [...glob.params, ...glob.params] : [])) as {
+    airport: string | null;
+  }[];
+  return rows.flatMap((r) => (r.airport ? [r.airport] : []));
+}
+
 export interface DirectRouteEdge {
   flight_number: string;
   dur_sec: number;

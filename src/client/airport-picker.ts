@@ -13,6 +13,7 @@ import {
   AIRPORT_QUERY_MAX,
   type AirportMatch,
   type OnRecord,
+  type Served,
   resolveAirport,
   searchAirports,
 } from "../utils/airport-search";
@@ -38,6 +39,8 @@ export interface AirportBoxParts {
   openNow: boolean;
   /** Codes on record the names table lacks (entries/airport-picker.ts). */
   onRecord?: OnRecord;
+  /** Airports this airline has flights on record for, as the page lists them. */
+  served?: Served;
 }
 
 const OPTIONS_SHOWN = 8;
@@ -58,9 +61,18 @@ export function attachAirportBox({
   prefer,
   openNow,
   onRecord,
+  served,
 }: AirportBoxParts): AirportBox {
   let matches: AirportMatch[] = [];
   let active = -1;
+  // A code on record the table cannot name, once chosen from the list or
+  // already searched by the page, stays that airport when the form is sent:
+  // read again as typed text, "PHO" would be Phoenix.
+  const unnamed = (text: string) => {
+    const code = text.trim().toUpperCase();
+    return onRecord?.(code) ? code : null;
+  };
+  let chosen = openNow ? null : unnamed(input.value);
 
   const say = (text: string, error = false) => {
     hint.textContent = text;
@@ -117,6 +129,7 @@ export function attachAirportBox({
 
   const choose = (m: AirportMatch) => {
     input.value = m.code;
+    chosen = m.name ? null : m.code;
     say(m.name);
     close();
     announce(`${m.name ? `${m.name}, ` : ""}${m.code}, chosen.`);
@@ -129,12 +142,13 @@ export function attachAirportBox({
       announce("");
       return close();
     }
-    const { matches: found, total } = searchAirports(text, OPTIONS_SHOWN, prefer, onRecord);
+    const { matches: found, total } = searchAirports(text, OPTIONS_SHOWN, prefer, onRecord, served);
     show(found, total);
     if (total === 0 && text.length > 4) announce("No airport matches.");
   };
 
   input.addEventListener("input", () => {
+    chosen = null;
     say("");
     search();
   });
@@ -151,7 +165,8 @@ export function attachAirportBox({
           input.value,
           OPTIONS_SHOWN,
           prefer,
-          onRecord
+          onRecord,
+          served
         );
         if (total === 0) return;
         show(found, total);
@@ -188,7 +203,12 @@ export function attachAirportBox({
   return {
     resolve() {
       const typed = input.value.trim().slice(0, AIRPORT_QUERY_MAX);
-      const r = resolveAirport(typed, prefer, onRecord);
+      if (chosen && chosen === unnamed(typed)) {
+        say("");
+        close();
+        return chosen;
+      }
+      const r = resolveAirport(typed, prefer, onRecord, served);
       if (r.kind === "code") {
         input.value = r.code;
         say(r.name ?? "");
