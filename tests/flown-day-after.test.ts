@@ -34,6 +34,8 @@ function log(
     starlink: 1 | 0 | null;
     departure: number;
     arrival?: number;
+    /** When the row was last refreshed; an hour before departure unless given. */
+    seen?: number;
   }
 ): void {
   db.query(
@@ -51,7 +53,10 @@ function log(
     r.departure,
     r.arrival ?? r.departure + 2 * HOUR,
     r.departure - 20 * HOUR,
-    Math.min(r.departure - HOUR, now)
+    // Never the real clock: the feed holds last_seen against the departure, so
+    // a stamp that moved with the hour the suite ran made a flown leg read
+    // "not confirmed" for the first ninety minutes of each UTC day.
+    r.seen ?? r.departure - HOUR
   );
 }
 
@@ -121,6 +126,7 @@ describe("the calendar feed the day after", () => {
       tail: "N14553",
       starlink: 1,
       departure: at(next, 3),
+      seen: at(next, 0.5),
     });
     expect(await feedSummary(db, "UA1562")).not.toMatch(FINAL);
   });
