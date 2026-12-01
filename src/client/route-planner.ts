@@ -442,7 +442,12 @@ export function wireAirportNames(
     }
     await load();
     const picker = attached.get(box);
-    if (picker) return picker.resolve();
+    if (picker) {
+      const code = picker.resolve();
+      // The count of matches from the typing is not left behind a settled box.
+      if (code) announce("");
+      return code;
+    }
     // Without the list, the city's airports are still known: one is searched,
     // several are named for the visitor to type.
     if (cityAirports?.length === 1) {
@@ -536,6 +541,17 @@ export function wireRoutePlanner(): void {
   }
   // A newer search aborts the one in flight, so a slow answer can't land last.
   let inFlight: AbortController | null = null;
+  // A slow answer finds a visitor who has gone back into the form: a press on
+  // a box, or more typing. Scrolling then took the box they were in off the
+  // top of the screen. The focus alone can't tell: with a mouse the box keeps
+  // it from before the search, and that answer is still brought into view.
+  let backInForm = false;
+  const cameBack = () => {
+    backInForm = true;
+  };
+  form.addEventListener("pointerdown", cameBack);
+  form.addEventListener("focusin", cameBack);
+  form.addEventListener("input", cameBack);
   const search = async () => {
     if (!originInput.value.trim() || !destInput.value.trim()) return;
     // One box at a time: a box that needs a choice takes the focus.
@@ -550,6 +566,7 @@ export function wireRoutePlanner(): void {
     if ((held === originInput || held === destInput) && window.matchMedia(TOUCH_SCREEN).matches) {
       held.blur();
     }
+    backInForm = false;
     inFlight?.abort();
     const ctrl = new AbortController();
     inFlight = ctrl;
@@ -569,6 +586,7 @@ export function wireRoutePlanner(): void {
         if (board) board.innerHTML = rows;
         if (plan === "refused") renderRefused(out);
         else renderResults(out, plan, rows !== "");
+        if (backInForm) return;
         const stacked = !window.matchMedia(SIDE_BY_SIDE).matches;
         bringAnswerIntoView(board, out, true, stacked ? ANSWER_AT_TOP : ANSWER_IN_VIEW);
       })

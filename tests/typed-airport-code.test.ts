@@ -316,6 +316,7 @@ function boxWith(lists: { prefer: string[]; served: string[] }, prefilled = "") 
   const before = g.document;
   g.document = {
     activeElement: null,
+    addEventListener() {},
     createElement: (): Record<string, unknown> => {
       const el: Record<string, unknown> = {
         dataset: {},

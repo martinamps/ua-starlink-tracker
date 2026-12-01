@@ -44,6 +44,8 @@ export interface AirportBoxParts {
 }
 
 const OPTIONS_SHOWN = 8;
+/** Longer than any browser takes from a mouseup to its click. */
+const RELEASE_MS = 100;
 
 const OPTION =
   "flex items-baseline justify-between gap-3 px-3 py-3 text-sm text-primary cursor-pointer border-l-2 border-transparent";
@@ -190,7 +192,43 @@ export function attachAirportBox({
     }
   });
 
-  input.addEventListener("blur", close);
+  // A press outside the box blurs it at mousedown, before the click is sent.
+  // Where the list takes its own room in the page (a phone), closing it there
+  // moved what was pressed from under the finger, and the click landed on
+  // nothing: a link below the form took a second tap. The list waits for the
+  // click, then closes. A press that ends with no click (a right press) is
+  // let go a moment after its mouseup.
+  let presses = 0;
+  let pressed = false;
+  let closeOnRelease = false;
+  const release = () => {
+    pressed = false;
+    if (closeOnRelease) close();
+    closeOnRelease = false;
+  };
+  document.addEventListener(
+    "mousedown",
+    () => {
+      presses++;
+      pressed = true;
+    },
+    true
+  );
+  document.addEventListener("click", release, true);
+  document.addEventListener(
+    "mouseup",
+    () => {
+      const press = presses;
+      // A newer press is not let go by an older one's timer.
+      setTimeout(() => press === presses && release(), RELEASE_MS);
+    },
+    true
+  );
+  input.addEventListener("blur", () => {
+    if (pressed && !list.hidden && getComputedStyle(list).position !== "absolute") {
+      closeOnRelease = true;
+    } else close();
+  });
   // Keeps the focus in the box, so the tap that chooses is not also a blur
   // that closes the list first. Touch scrolling of the list is not a mousedown.
   list.addEventListener("mousedown", (e) => e.preventDefault());
