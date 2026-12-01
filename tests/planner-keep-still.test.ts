@@ -26,9 +26,9 @@ const DESKTOP = { width: 1280, height: 900, touch: false };
 interface Sent {
   screen: { width: number; height: number; touch: boolean };
   /** What the visitor does in the form while the plan call is out. */
-  meanwhile?: "pointerdown" | "focusin" | "input";
+  meanwhile?: "click" | "focusin" | "input" | "pointerdown";
   /** The same, but before the form is sent rather than after. */
-  before?: "pointerdown" | "focusin" | "input";
+  before?: "click" | "focusin" | "input";
   /** The airport list's script arrives and leaves a count in the status line. */
   withList?: boolean;
 }
@@ -61,6 +61,9 @@ async function send(opts: Sent) {
   });
   const results = el("route-results");
   Object.defineProperty(results, "childElementCount", { get: () => (results.innerHTML ? 1 : 0) });
+  Object.defineProperty(results, "textContent", {
+    get: () => results.innerHTML.replace(/<[^>]*>/g, ""),
+  });
   const els: Record<string, ReturnType<typeof el>> = {
     "route-form": el("route-form", {
       dataset: opts.withList ? { pickerSrc: "/static/app/airport-picker.js" } : {},
@@ -113,6 +116,7 @@ async function send(opts: Sent) {
     return { ok: plan, status: plan ? 200 : 404, json: async () => ({ itineraries: [] }) };
   };
   let statusOnceSent = "";
+  let statusOnceAnswered = "";
   try {
     wireRoutePlanner();
     els.origin.value = opts.withList ? "san diego" : "SAN";
@@ -124,10 +128,16 @@ async function send(opts: Sent) {
     if (opts.meanwhile) fire(opts.meanwhile);
     answer();
     await Bun.sleep(10);
+    statusOnceAnswered = els["airport-status"].textContent;
   } finally {
     Object.assign(g, before);
   }
-  return { scrolls: did.filter((d) => d.startsWith("scroll")), statusOnceSent, results };
+  return {
+    scrolls: did.filter((d) => d.startsWith("scroll")),
+    statusOnceSent,
+    statusOnceAnswered,
+    results,
+  };
 }
 
 describe("an answer that arrives while the visitor is back in the form", () => {
@@ -138,9 +148,9 @@ describe("an answer that arrives while the visitor is back in the form", () => {
     expect(results.innerHTML).toContain("No same-day connection");
   });
 
-  test("moves nothing after typing or a press in the box that kept the focus, with a mouse", async () => {
+  test("moves nothing after typing or a click in the box that kept the focus, with a mouse", async () => {
     for (const screen of [NARROW_WINDOW, DESKTOP]) {
-      for (const meanwhile of ["input", "pointerdown"] as const) {
+      for (const meanwhile of ["input", "click"] as const) {
         expect((await send({ screen, meanwhile })).scrolls).toEqual([]);
       }
     }
@@ -154,13 +164,36 @@ describe("an answer that arrives while the visitor is back in the form", () => {
 
   test("is brought into view when the form was only used before the search was sent", async () => {
     // The press on the search button itself is one of these.
-    for (const before of ["pointerdown", "focusin", "input"] as const) {
+    for (const before of ["click", "focusin", "input"] as const) {
       expect((await send({ screen: PHONE, before })).scrolls).toEqual(["scroll route-results"]);
     }
   });
 });
 
+describe("a finger that scrolls the page from the form", () => {
+  test("is no return to the form: a pointerdown alone leaves the answer to be brought up", async () => {
+    // A scroll sends pointerdown and pointercancel, and no click. Counted as
+    // a return, it left the late answer at 747 px of an 844 px screen.
+    const fired = await send({ screen: PHONE, meanwhile: "pointerdown" });
+    expect(fired.scrolls).toEqual(["scroll route-results"]);
+  });
+});
+
 describe("the hidden status line", () => {
+  test("says the answer has come: the one sentence drawn in its place, when that is all there is", async () => {
+    for (const screen of [PHONE, DESKTOP]) {
+      const { statusOnceAnswered, results } = await send({ screen });
+      expect(statusOnceAnswered).toContain("No same-day connection");
+      expect(statusOnceAnswered).toBe(results.textContent);
+    }
+  });
+
+  test("says so to a visitor who is back in the form too, where nothing is scrolled", async () => {
+    const { scrolls, statusOnceAnswered } = await send({ screen: PHONE, meanwhile: "focusin" });
+    expect(scrolls).toEqual([]);
+    expect(statusOnceAnswered).toContain("No same-day connection");
+  });
+
   test("holds no count of matches once both boxes have settled and the search is sent", async () => {
     expect((await send({ screen: PHONE, withList: true })).statusOnceSent).toBe("");
   });
@@ -245,6 +278,26 @@ describe("an open airport list and a press outside the form", () => {
       b.restore();
     }
   });
+
+  for (const over of ["dragend", "pointercancel"]) {
+    test(`a press that ends with no mouseup and no click is let go at ${over}`, () => {
+      const b = box("static");
+      try {
+        b.type("san");
+        b.page("mousedown");
+        b.blur();
+        expect(b.open()).toBe(true);
+        b.page(over);
+        expect(b.open()).toBe(false);
+        // Left held, the next Tab found the list still open.
+        b.type("san");
+        b.blur();
+        expect(b.open()).toBe(false);
+      } finally {
+        b.restore();
+      }
+    });
+  }
 
   test("floating over the page, it closes with the blur as before: nothing moves", () => {
     const b = box("absolute");

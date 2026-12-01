@@ -268,6 +268,9 @@ function baselineHtml(b: Baseline | null | undefined): string {
   return `<div class="text-xs text-muted mb-3 leading-relaxed">${label}${flightLabel(b.probability, b.n_observations ?? 1)} Starlink · ~${fmtHours(b.expected_starlink_hours)} Starlink of ~${fmtHours(b.duration_hours)} flying</div>`;
 }
 
+/** The card a one-sentence answer is drawn in. */
+const NOTE_CARD = '<div class="bg-surface border border-subtle rounded-lg p-6 text-center"';
+
 /**
  * Itineraries ranked as the API ranks them. When the nonstop board above has
  * rows, an empty plan says nothing more: the board already answers.
@@ -294,7 +297,7 @@ export function renderResults(
       (soft
         ? "No connection between these airports has Starlink on its legs."
         : "No same-day connection adds meaningful Starlink time without a long detour.");
-    out.innerHTML = `<div class="bg-surface border border-subtle rounded-lg p-6 text-center"><p class="text-sm text-muted">${esc(message)}</p>${baselineHtml(data.baseline)}</div>`;
+    out.innerHTML = `${NOTE_CARD}><p class="text-sm text-muted">${esc(message)}</p>${baselineHtml(data.baseline)}</div>`;
     return;
   }
   const baseline = itins.some((i) => i.via.length === 0) ? "" : baselineHtml(data.baseline);
@@ -322,8 +325,7 @@ export async function readPlan(
  * copy of an earlier answer.
  */
 export function renderRefused(out: Pick<HTMLElement, "innerHTML">): void {
-  out.innerHTML =
-    '<div class="bg-surface border border-subtle rounded-lg p-6 text-center" role="alert"><p class="text-sm text-secondary">Too many searches from your connection in the last minute, so this search was not finished. Please try again in a minute.</p></div>';
+  out.innerHTML = `${NOTE_CARD} role="alert"><p class="text-sm text-secondary">Too many searches from your connection in the last minute, so this search was not finished. Please try again in a minute.</p></div>`;
 }
 
 /** Three letters, or a four-letter ICAO spelling: what the boxes took before names. */
@@ -518,11 +520,14 @@ export function wireRoutePlanner(): void {
   const destInput = document.getElementById("destination") as HTMLInputElement | null;
   const dateInput = document.getElementById("travel-date") as HTMLInputElement | null;
   const board = document.getElementById("route-flights");
+  // Hidden, and in the page from the start: what a screen reader is told.
+  const status = document.getElementById("airport-status");
   if (!form || !out || !originInput || !destInput) return;
   // The server drew this address's search: the page already holds its answer.
   const drawn = form.dataset.drawn !== undefined;
   const codeOf = wireAirportNames(form, [originInput, destInput], drawn);
   const params = new URLSearchParams(window.location.search);
+  const named = (params.get("origin") ?? "").toUpperCase().slice(0, NAME_MAX);
   if (drawn) {
     // A reload can restore text typed after the search; the boxes say what
     // the answer below is for.
@@ -531,12 +536,12 @@ export function wireRoutePlanner(): void {
     if (dateInput) dateInput.value = dateInput.defaultValue;
     if (arrivedFresh()) bringAnswerIntoView(board, out, false);
   } else if (params.get("origin") && params.get("destination")) {
-    originInput.value = (params.get("origin") ?? "").toUpperCase().slice(0, NAME_MAX);
+    originInput.value = named;
     destInput.value = (params.get("destination") ?? "").slice(0, NAME_MAX);
     if (dateInput) dateInput.value = params.get("date") ?? "";
-  } else if (params.get("origin")) {
+  } else if (named) {
     // An airport page's "plan a trip from here": the origin arrives filled in.
-    originInput.value = (params.get("origin") ?? "").toUpperCase().slice(0, NAME_MAX);
+    originInput.value = named;
     destInput.focus();
   }
   // A newer search aborts the one in flight, so a slow answer can't land last.
@@ -545,13 +550,14 @@ export function wireRoutePlanner(): void {
   // a box, or more typing. Scrolling then took the box they were in off the
   // top of the screen. The focus alone can't tell: with a mouse the box keeps
   // it from before the search, and that answer is still brought into view.
+  // A click, not a pointerdown: a finger that scrolls the page starts on the
+  // form more often than not, and is no return to it.
   let backInForm = false;
-  const cameBack = () => {
-    backInForm = true;
-  };
-  form.addEventListener("pointerdown", cameBack);
-  form.addEventListener("focusin", cameBack);
-  form.addEventListener("input", cameBack);
+  for (const back of ["click", "focusin", "input"]) {
+    form.addEventListener(back, () => {
+      backInForm = true;
+    });
+  }
   const search = async () => {
     if (!originInput.value.trim() || !destInput.value.trim()) return;
     // One box at a time: a box that needs a choice takes the focus.
@@ -585,7 +591,18 @@ export function wireRoutePlanner(): void {
         const rows = b ? renderRouteFlights(b) : "";
         if (board) board.innerHTML = rows;
         if (plan === "refused") renderRefused(out);
-        else renderResults(out, plan, rows !== "");
+        else {
+          renderResults(out, plan, rows !== "");
+          // The answer is drawn far from the focus, and silently: say that it
+          // has come, or the one sentence that stands in its place. A refusal
+          // and a failure speak for themselves, as alerts.
+          if (status) {
+            status.textContent =
+              rows || plan.itineraries?.length
+                ? `Flights from ${origin} to ${dest} are listed below the form.`
+                : out.textContent;
+          }
+        }
         if (backInForm) return;
         const stacked = !window.matchMedia(SIDE_BY_SIDE).matches;
         bringAnswerIntoView(board, out, true, stacked ? ANSWER_AT_TOP : ANSWER_IN_VIEW);
@@ -593,7 +610,7 @@ export function wireRoutePlanner(): void {
       .catch(() => {
         if (ctrl.signal.aborted) return;
         out.innerHTML =
-          '<div class="text-sm text-danger text-center">Something went wrong. Please try again.</div>';
+          '<div class="text-sm text-danger text-center" role="alert">Something went wrong. Please try again.</div>';
       });
   };
   form.addEventListener("submit", (e) => {

@@ -77,17 +77,20 @@ export default function RoutePlannerPage({
         dek={<>Search {airlineName} nonstops and connections between any two airports.</>}
       />
 
-      <div className="relative max-w-2xl mx-auto w-full mb-8">
+      <div className="relative max-w-3xl mx-auto w-full mb-8">
         <Panel className="glow-accent">
           <form
             id="route-form"
-            className="space-y-4"
+            // From sm up the date and the button stand beside the boxes, not
+            // under them: an open airport list floats over what is below its
+            // box, and it lay over the button.
+            className="flex flex-col gap-4 sm:grid sm:grid-cols-[minmax(0,1fr)_11rem] sm:items-start"
             data-picker-src={clientScriptSrc("airport-picker") ?? undefined}
             data-busy-airports={busyAirports(popularRoutes).join(" ") || undefined}
             data-served-airports={servedAirports.join(" ") || undefined}
             data-drawn={search?.drawn ? "" : undefined}
           >
-            <div className="flex flex-col sm:flex-row gap-4 items-start">
+            <div className="flex flex-col sm:flex-row gap-4 items-start sm:row-span-2">
               <AirportField
                 id="origin"
                 name="origin"
@@ -96,7 +99,7 @@ export default function RoutePlannerPage({
                 value={search?.origin.value}
                 hint={search?.origin.name}
               />
-              <div className="hidden sm:flex items-center pt-11 text-muted">
+              <div className="hidden md:flex items-center pt-11 text-muted">
                 <svg
                   width="32"
                   height="12"
@@ -127,7 +130,7 @@ export default function RoutePlannerPage({
                 id="travel-date"
                 name="date"
                 defaultValue={search?.date || undefined}
-                className="w-full bg-base border border-neutral rounded px-3 py-2 text-primary focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/30"
+                className="w-full bg-base border border-neutral rounded px-3 py-2 sm:h-13.5 text-primary focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/30"
               />
             </div>{" "}
             <button type="submit" className={`${buttonClass("primary", "lg")} w-full`}>
@@ -142,7 +145,6 @@ export default function RoutePlannerPage({
 
       <section
         id="route-flights"
-        aria-live="polite"
         className="relative max-w-3xl mx-auto w-full scroll-mt-4 empty:hidden"
         // biome-ignore lint/security/noDangerouslySetInnerHtml: renderRouteFlights escapes every value; the planner's bundle draws the same board
         dangerouslySetInnerHTML={{ __html: answer.board }}
