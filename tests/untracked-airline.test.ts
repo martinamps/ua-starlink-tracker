@@ -223,6 +223,18 @@ describe("untrackedAirlineInfo", () => {
     }
   });
 
+  // The lead joins the airline's name to the summary with a colon, so a
+  // summary holding one would open the answer with two.
+  test("a flying airline's summary holds no colon, so its lead holds exactly one", () => {
+    const own = answered.filter((e) => e.status !== "announced" && e.status !== "not_starlink");
+    expect(own.length).toBeGreaterThan(0);
+    for (const e of own) {
+      expect(e.summary, e.slug).not.toContain(":");
+      const lead = untrackedAirlineInfo(`${e.iata}12`)?.lead ?? "";
+      expect(lead.split(":").length, e.slug).toBe(2);
+    }
+  });
+
   test("a brand under its own code keeps the bare lead: the entry's summary is the group's", () => {
     const flyingBrands = brandCodes.filter(
       ([, brand, e]) => (brand.standing?.status ?? e.status) === "installing"
