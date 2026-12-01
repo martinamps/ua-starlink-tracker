@@ -29,10 +29,12 @@ import {
   FACT_PAGES_PER_PASS,
   FACT_TAIL_RESERVE,
   FIXED_PAGES_PER_LOOK,
+  FIXED_PAGE_RECHECK_SEC,
   FLIGHT_DAILY_CAP,
   FLIGHT_PAGES_PER_PASS,
   type IndexNow,
   NEW_PAGE_TAIL_RESERVE,
+  OWN_SITE_TAIL_RESERVE,
   WAITING_MAX_AGE_SEC,
   WAITING_MAX_TAILS,
   announceFlightPages,
@@ -43,6 +45,7 @@ import {
   indexNowOn,
   pingIndexNow,
   readIndexNowKey,
+  yieldingRoom,
 } from "../src/scripts/indexnow";
 import { createApp } from "../src/server/app";
 import { addFleet, addPlane, makeFreshDb, openSnapshot, req } from "./helpers";
@@ -1887,6 +1890,31 @@ describe("a page new in a site's sitemap", () => {
     Object.values(
       JSON.parse(row("indexnowFactsWaiting") ?? "{}") as Record<string, { paths: string[] }>
     ).flatMap((w) => w.paths);
+  /** The new pages of `site` that no accepted send has named yet. */
+  const untold = (site: SiteConfig) =>
+    JSON.parse(row(`indexnowFixedUntold:${site.key}`) ?? "{}") as Record<
+      string,
+      { at: number; checked?: number }
+    >;
+  /** A sender whose app serves `path` on United's site only once `serving`
+   * says so, and counts how often it was asked for. */
+  const servedLater = (path: string, serving: () => "404" | "noindex" | "ok") => {
+    const asked = { count: 0 };
+    const sender = boot({
+      dispatch: async (request) => {
+        const url = new URL(request.url);
+        if (url.host !== UA || url.pathname !== path) return app.dispatch(request);
+        asked.count++;
+        const state = serving();
+        if (state === "404") return new Response("gone", { status: 404 });
+        return new Response(
+          state === "noindex" ? '<meta name="robots" content="noindex">' : "<title>ok</title>",
+          { headers: { "content-type": "text/html" } }
+        );
+      },
+    });
+    return { sender, asked };
+  };
   const spend = (site: SiteConfig, n: number) =>
     setRow(
       `indexnowSent:${site.key}`,
@@ -2054,10 +2082,10 @@ describe("a page new in a site's sitemap", () => {
     expect(record(SITES.airline)).toEqual(app.fixedSitemapPages(SITES.airline));
   });
 
-  test("a record that lost most of its pages never announces the sitemap", async () => {
+  test("a record that lost most of its pages never announces the sitemap: a look's few at most", async () => {
     await pagesNow.announceFactChanges();
     const full = app.fixedSitemapPages(SITES.united);
-    expect(full.length).toBeGreaterThan(FIXED_PAGES_PER_LOOK + 1);
+    expect(full.length).toBeGreaterThan(FIXED_PAGES_PER_LOOK + 2);
     setRow(`indexnowFixedPages:${SITES.united.key}`, JSON.stringify(["/"]));
     minutes(10);
     const warned: string[] = [];
@@ -2069,13 +2097,17 @@ describe("a page new in a site's sitemap", () => {
     } finally {
       spy.mockRestore();
     }
-    expect(received).toEqual([]);
+    const lost = full.filter((p) => p !== "/");
+    expect(pathsFor(UA)).toEqual(lost.slice(0, FIXED_PAGES_PER_LOOK));
     expect(waiting()).toEqual([]);
     expect(record(SITES.united)?.sort()).toEqual([...full].sort());
     expect(warned.filter((l) => l.includes("new at once")).length).toBe(1);
-    minutes(10);
-    await boot().announceFactChanges();
-    expect(received).toEqual([]);
+    for (let i = 0; i < 4; i++) {
+      minutes(i === 3 ? 25 * 60 : 10);
+      await boot().announceFactChanges();
+    }
+    expect(pathsFor(UA).length).toBe(FIXED_PAGES_PER_LOOK);
+    expect(untold(SITES.united)).toEqual({});
   });
 
   test("as many pages as one look allows are all told", async () => {
@@ -2090,20 +2122,39 @@ describe("a page new in a site's sitemap", () => {
     expect(pathsFor(UA).sort()).toEqual(real.slice(-FIXED_PAGES_PER_LOOK).sort());
   });
 
-  test("one page more than a look allows and none is told", async () => {
+  test("one page more than a look allows: the first few are told, in the sitemap's order, the last never", async () => {
     await pagesNow.announceFactChanges();
     const real = app.fixedSitemapPages(SITES.united);
+    const added = real.slice(-(FIXED_PAGES_PER_LOOK + 1));
     setRow(
       `indexnowFixedPages:${SITES.united.key}`,
-      JSON.stringify(real.slice(0, real.length - FIXED_PAGES_PER_LOOK - 1))
+      JSON.stringify(real.slice(0, real.length - added.length))
     );
     minutes(10);
     await boot().announceFactChanges();
-    minutes(10);
-    await boot().announceFactChanges();
-    expect(received).toEqual([]);
-    expect(waiting()).toEqual([]);
+    expect(pathsFor(UA)).toEqual(added.slice(0, FIXED_PAGES_PER_LOOK));
     expect(record(SITES.united)?.sort()).toEqual([...real].sort());
+    for (let i = 0; i < 3; i++) {
+      minutes(i === 2 ? 25 * 60 : 10);
+      await boot().announceFactChanges();
+    }
+    expect(pathsFor(UA)).not.toContain(added[FIXED_PAGES_PER_LOOK]);
+    expect(received.length).toBe(1);
+    expect(waiting()).toEqual([]);
+  });
+
+  test("new pages on later looks never add up to more than a look's few waiting", async () => {
+    await pagesNow.announceFactChanges();
+    spend(SITES.united, DAILY_URL_CAP);
+    for (let i = 0; i < FIXED_PAGES_PER_LOOK + 2; i++) {
+      extra[UA] = [...(extra[UA] ?? []), `/made-up-${i}`];
+      minutes(5);
+      await pagesNow.announceFactChanges();
+    }
+    expect(received).toEqual([]);
+    expect(Object.keys(untold(SITES.united))).toEqual(["/made-up-0", "/made-up-1", "/made-up-2"]);
+    expect(waiting()).toEqual(["/made-up-0", "/made-up-1", "/made-up-2"]);
+    expect(record(SITES.united)).toContain(`/made-up-${FIXED_PAGES_PER_LOOK + 1}`);
   });
 
   test("no flight, tail, type, airport, route or airline page is ever queued by this rule", async () => {
@@ -2291,5 +2342,386 @@ describe("a page new in a site's sitemap", () => {
     }
     expect(pathsFor(UA).length).toBe(2);
     expect(waiting().length).toBe(FIXED_PAGES_PER_LOOK - 2);
+  });
+
+  test("a new page that did not serve when it was checked is checked again an hour later, and told once it serves", async () => {
+    let state: "404" | "noindex" | "ok" = "404";
+    const { sender, asked } = servedLater("/later-page", () => state);
+    await sender.announceFactChanges();
+    extra[UA] = ["/later-page"];
+    minutes(5);
+    await sender.announceFactChanges();
+    expect(asked.count).toBe(1);
+    expect(received).toEqual([]);
+    expect(waiting()).toEqual([]);
+    expect(untold(SITES.united)["/later-page"]?.checked).toBe(Math.floor(clock / 1000));
+
+    // Not again inside the hour, however many passes run.
+    for (let i = 0; i < 11; i++) {
+      minutes(5);
+      await sender.announceFactChanges();
+    }
+    expect(asked.count).toBe(1);
+
+    // Still not indexable an hour on: checked, not sent, kept.
+    state = "noindex";
+    minutes(5);
+    await sender.announceFactChanges();
+    expect(asked.count).toBe(2);
+    expect(received).toEqual([]);
+
+    state = "ok";
+    minutes(FIXED_PAGE_RECHECK_SEC / 60);
+    const lines = await logged(() => sender.announceFactChanges());
+    expect(pathsFor(UA)).toEqual(["/later-page"]);
+    expect(lines.some((l) => l.includes("/later-page (new)"))).toBe(true);
+    expect(untold(SITES.united)).toEqual({});
+    for (let i = 0; i < 3; i++) {
+      minutes(i === 2 ? 25 * 60 : 30);
+      await sender.announceFactChanges();
+    }
+    expect(received.length).toBe(1);
+    expect(counted.map((t) => Object.keys(t).sort().join())).toEqual([
+      "airline,status,type,vendor",
+    ]);
+  });
+
+  test("a new page that never serves, or never indexes, is never sent and is given up after the longest wait", async () => {
+    for (const state of ["404", "noindex"] as const) {
+      const path = `/never-${state}`;
+      const { sender, asked } = servedLater(path, () => state);
+      await sender.announceFactChanges();
+      extra[UA] = [...(extra[UA] ?? []), path];
+      const passes = (WAITING_MAX_AGE_SEC / 3600) * 2 + 4;
+      const lines = await logged(async () => {
+        for (let i = 0; i < passes; i++) {
+          minutes(30);
+          await sender.announceFactChanges();
+        }
+      });
+      expect(received).toEqual([]);
+      expect(asked.count).toBeGreaterThan(100);
+      expect(asked.count).toBeLessThanOrEqual(WAITING_MAX_AGE_SEC / FIXED_PAGE_RECHECK_SEC);
+      expect(untold(SITES.united)).toEqual({});
+      expect(lines.filter((l) => l.includes("no longer wait to be told")).length).toBe(1);
+      const before = asked.count;
+      minutes(120);
+      await sender.announceFactChanges();
+      expect(asked.count).toBe(before);
+    }
+  });
+
+  test("a process on the build before this one drops the page from the queue: it is queued again and told once", async () => {
+    SITES.airline.features.mcpPage = false;
+    await pagesNow.announceFactChanges();
+    SITES.airline.features.mcpPage = true;
+    spend(SITES.airline, DAILY_URL_CAP);
+    minutes(5);
+    await pagesNow.announceFactChanges();
+    expect(waiting()).toEqual(["/mcp"]);
+    // The old process checked the page against its own code, got a refusal
+    // and wrote the queue back without it.
+    db.query("DELETE FROM meta WHERE key = 'ALL:indexnowFactsWaiting'").run();
+    minutes(25 * 60);
+    await boot().announceFactChanges();
+    expect(pathsFor(HUB)).toEqual(["/mcp"]);
+    minutes(25 * 60);
+    await boot().announceFactChanges();
+    expect(received.length).toBe(1);
+    expect(untold(SITES.airline)).toEqual({});
+  });
+
+  test("a page the other process already sent is not sent again", async () => {
+    SITES.airline.features.mcpPage = false;
+    await pagesNow.announceFactChanges();
+    SITES.airline.features.mcpPage = true;
+    spend(SITES.airline, DAILY_URL_CAP);
+    minutes(5);
+    await pagesNow.announceFactChanges();
+    expect(Object.keys(untold(SITES.airline))).toEqual(["/mcp"]);
+    // The old process sent it a minute later and took it off the queue.
+    minutes(1);
+    setRow(
+      `indexnowSent:${SITES.airline.key}`,
+      JSON.stringify({ sent: [[`https://${HUB}/mcp`, Math.floor(clock / 1000)]] })
+    );
+    db.query("DELETE FROM meta WHERE key = 'ALL:indexnowFactsWaiting'").run();
+    minutes(4);
+    await boot().announceFactChanges();
+    minutes(25 * 60);
+    await boot().announceFactChanges();
+    expect(received).toEqual([]);
+    expect(untold(SITES.airline)).toEqual({});
+    expect(waiting()).toEqual([]);
+  });
+
+  test("two processes that pass at once tell the first few of four new pages, once", async () => {
+    await pagesNow.announceFactChanges();
+    const real = app.fixedSitemapPages(SITES.united);
+    const added = real.slice(-(FIXED_PAGES_PER_LOOK + 1));
+    setRow(
+      `indexnowFixedPages:${SITES.united.key}`,
+      JSON.stringify(real.slice(0, real.length - added.length))
+    );
+    answer = { status: 200, delayMs: 60 };
+    minutes(5);
+    const [first, second] = [boot(), boot()];
+    await Promise.all([first.announceFactChanges(), second.announceFactChanges()]);
+    minutes(5);
+    await Promise.all([first.announceFactChanges(), second.announceFactChanges()]);
+    expect(pathsFor(UA)).toEqual(added.slice(0, FIXED_PAGES_PER_LOOK));
+    expect(untold(SITES.united)).toEqual({});
+  });
+
+  test("a lost record forgets the pages noted as untold, and a broken note is survived", async () => {
+    await pagesNow.announceFactChanges();
+    spend(SITES.united, DAILY_URL_CAP);
+    extra[UA] = ["/made-up"];
+    minutes(5);
+    await pagesNow.announceFactChanges();
+    expect(Object.keys(untold(SITES.united))).toEqual(["/made-up"]);
+    db.query("DELETE FROM meta WHERE key = ?").run(`ALL:indexnowFixedPages:${SITES.united.key}`);
+    db.query("DELETE FROM meta WHERE key = 'ALL:indexnowFactsWaiting'").run();
+    minutes(25 * 60);
+    await boot().announceFactChanges();
+    minutes(5);
+    await boot().announceFactChanges();
+    expect(received).toEqual([]);
+    expect(untold(SITES.united)).toEqual({});
+
+    for (const broken of ["{", "[1,2]", '"x"', "null", '{"/a/b":{"at":1},"/ok":{"at":"soon"}}']) {
+      setRow(`indexnowFixedUntold:${SITES.united.key}`, broken);
+      minutes(5);
+      await boot().announceFactChanges();
+    }
+    expect(received).toEqual([]);
+  });
+
+  test("a note that holds more pages than a look allows queues only that many", async () => {
+    await pagesNow.announceFactChanges();
+    const real = app.fixedSitemapPages(SITES.united);
+    const at = Math.floor(clock / 1000);
+    setRow(
+      `indexnowFixedUntold:${SITES.united.key}`,
+      JSON.stringify(Object.fromEntries(real.map((p) => [p, { at }])))
+    );
+    minutes(5);
+    await boot().announceFactChanges();
+    expect(pathsFor(UA).length).toBe(FIXED_PAGES_PER_LOOK);
+  });
+});
+
+describe("new-tail news has its own room", () => {
+  const OWN_SHARE = DAILY_URL_CAP - OWN_SITE_TAIL_RESERVE;
+  const now = () => Math.floor(clock / 1000);
+  /** A ledger for `site` holding `tails` addresses of tails' announcements
+   * and `others` of anything else, sent an hour ago. */
+  const seed = (site: SiteConfig, tails: number, others: number) => {
+    const at = now() - 3600;
+    const of = (kind: string, n: number) =>
+      Array.from({ length: n }, (_, i) => [`https://${site.canonicalHost}/seed-${kind}-${i}`, at]);
+    const marked = of("tail", tails);
+    db.query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)").run(
+      `ALL:indexnowSent:${site.key}`,
+      JSON.stringify({ sent: [...marked, ...of("other", others)], tails: marked })
+    );
+  };
+  const sentTo = (host: string) => forHost(host).reduce((n, s) => n + s.urlList.length, 0);
+
+  test("the rule: on an airline's own site edits and pings hold ten, on the hub twenty, whatever tails used", () => {
+    expect(OWN_SHARE).toBe(10);
+    expect(yieldingRoom({ sent: 0, tailSent: 0, hub: false })).toBe(OWN_SHARE);
+    expect(yieldingRoom({ sent: 0, tailSent: 0, hub: true })).toBe(
+      DAILY_URL_CAP - FACT_TAIL_RESERVE
+    );
+    // Thirty of the forty are tails' own on an airline's site: five
+    // announcements of six addresses.
+    expect(yieldingRoom({ sent: OWN_SHARE, tailSent: 0, hub: false })).toBe(0);
+    expect(yieldingRoom({ sent: OWN_SHARE + 18, tailSent: 18, hub: false })).toBe(0);
+    // A tail that went takes none of their room.
+    expect(yieldingRoom({ sent: 24, tailSent: 24, hub: false })).toBe(OWN_SHARE);
+    // The last places are never theirs.
+    expect(yieldingRoom({ sent: 33, tailSent: 33, hub: false })).toBe(2);
+    expect(yieldingRoom({ sent: DAILY_URL_CAP - EDIT_TAIL_FLOOR, tailSent: 35, hub: false })).toBe(
+      0
+    );
+  });
+
+  test("a status ping leaves the tails their places: past the pings' and edits' ten it is shed", async () => {
+    seed(SITES.united, 0, OWN_SHARE);
+    expect(await indexNow.submit("UA", ["/fleet/N501GJ"])).toBe("shed");
+    expect(received).toEqual([]);
+    expect(counted).toEqual([
+      { vendor: "indexnow", type: "ping", airline: "united", status: "shed" },
+    ]);
+    // A tail's own addresses take none of the pings' room.
+    seed(SITES.united, 24, OWN_SHARE - 3);
+    expect(await indexNow.submit("UA", ["/", "/fleet", "/fleet/N501GJ"])).toBe("success");
+    expect(sentTo(UA)).toBe(3);
+  });
+
+  test("a ping sends what fits of it, and renders nothing when none does", async () => {
+    let renders = 0;
+    const counting = build({
+      dispatch: (request) => {
+        renders++;
+        return app.dispatch(request);
+      },
+    });
+    seed(SITES.united, 0, OWN_SHARE - 2);
+    expect(await counting.submit("UA", ["/", "/fleet", "/fleet/N501GJ"])).toBe("success");
+    expect(pathsFor(UA)).toEqual(["/", "/fleet"]);
+    renders = 0;
+    minutes(11);
+    expect(await counting.submit("UA", ["/fleet/N501GJ"])).toBe("shed");
+    expect(renders).toBe(0);
+  });
+
+  test("five new tails in a day go at their first pass on both sites, through a day's pings and edits", async () => {
+    const timelines = structuredClone(ROLLOUT_TIMELINES);
+    const sender = build({ timelines: () => timelines });
+    await sender.announceNewTails();
+    await sender.announceFactChanges();
+    // The day's other news first: an edit, and more pings than may go.
+    timelines.UA?.milestones.push({
+      date: "2026-11-26",
+      title: "A test milestone",
+      fact: "Something happened.",
+      source: { label: "Test", url: "https://example.com/m", published: "2026-11-26" },
+    });
+    await sender.announceFactChanges();
+    for (let i = 0; i < 8; i++) {
+      minutes(20);
+      await sender.submit("UA", ["/", "/fleet", `/check-flight/UA${100 + i}`, "/fleet/N501GJ"]);
+    }
+    const before = sentTo(UA);
+    expect(before).toBeLessThanOrEqual(OWN_SHARE);
+
+    for (let i = 0; i < 5; i++) {
+      const name = `N5${i}7GJ`;
+      minutes(38);
+      listUnited(name);
+      // The first-read ping that comes just before the tail is counted.
+      await sender.submit("UA", ["/", "/fleet", "/newly-equipped", "/feed.xml", `/fleet/${name}`]);
+      minutes(2);
+      await sender.announceNewTails();
+      await sender.announceFactChanges();
+      expect(pathsFor(UA), name).toContain(`/fleet/${name}`);
+      expect(forHost(HUB).length, name).toBe(i + 1);
+    }
+    expect(
+      JSON.parse(
+        (
+          db.query("SELECT value FROM meta WHERE key = 'UA:indexnowWaiting'").get() as {
+            value: string;
+          } | null
+        )?.value ?? "[]"
+      )
+    ).toEqual([]);
+    expect(sentTo(UA)).toBeLessThanOrEqual(DAILY_URL_CAP);
+    expect(sentTo(HUB)).toBeLessThanOrEqual(DAILY_URL_CAP);
+  });
+
+  describe("while a tail's announcement waits for room", () => {
+    /** United's site with six places free (so a ping or an edit has one),
+     * and three new tails, whose announcement needs more than that. */
+    const tailWaits = async (sender: IndexNow) => {
+      await sender.announceNewTails();
+      seed(SITES.united, DAILY_URL_CAP - 6, 0);
+      listUnited("N502GJ", "Boeing 737-900");
+      listUnited("N503GJ", "Boeing 787-9");
+      listUnited("N504GJ", "Airbus A321neo");
+      await sender.announceNewTails();
+      expect(forHost(UA)).toEqual([]);
+      expect(forHost(HUB).length).toBe(1);
+      counted.length = 0;
+    };
+
+    test("a status ping is shed, though places are free and the pings' share is unused", async () => {
+      await tailWaits(indexNow);
+      expect(await indexNow.submit("UA", ["/fleet/N501GJ"])).toBe("shed");
+      expect(forHost(UA)).toEqual([]);
+      expect(counted).toEqual([
+        { vendor: "indexnow", type: "ping", airline: "united", status: "shed" },
+      ]);
+      // Off their airline's list the tails' pages would not serve and
+      // nothing is tried for them: they hold nothing back.
+      for (const name of ["N502GJ", "N503GJ", "N504GJ"]) {
+        db.query("DELETE FROM starlink_planes WHERE TailNumber = ?").run(name);
+        db.query("DELETE FROM united_fleet WHERE tail_number = ?").run(name);
+      }
+      expect(await indexNow.submit("UA", ["/fleet/N501GJ"])).toBe("success");
+    });
+
+    test("an edited page and a new page wait, render nothing, and go at the pass the tail goes", async () => {
+      const timelines = structuredClone(ROLLOUT_TIMELINES);
+      const facts = structuredClone(AIRLINE_FACTS);
+      let renders = 0;
+      const extra: string[] = [];
+      const sender = build({
+        facts: () => facts,
+        timelines: () => timelines,
+        fixedPages: (site) => [
+          ...app.fixedSitemapPages(site),
+          ...(site === SITES.united ? extra : []),
+        ],
+        dispatch: (request) => {
+          renders++;
+          const url = new URL(request.url);
+          return url.pathname === "/made-up"
+            ? Promise.resolve(
+                new Response("<title>ok</title>", { headers: { "content-type": "text/html" } })
+              )
+            : app.dispatch(request);
+        },
+      });
+      await sender.announceFactChanges();
+      await tailWaits(sender);
+      timelines.UA?.milestones.push({
+        date: "2026-11-26",
+        title: "A test milestone",
+        fact: "Something happened.",
+        source: { label: "Test", url: "https://example.com/m", published: "2026-11-26" },
+      });
+      extra.push("/made-up");
+      renders = 0;
+      await sender.announceFactChanges();
+      expect(forHost(UA)).toEqual([]);
+      expect(renders).toBe(0);
+      expect(counted).toEqual([
+        { vendor: "indexnow", type: "fact", airline: "united", status: "shed" },
+      ]);
+
+      // The hub is not held back by a tail that waits for United's site alone.
+      const entry = facts.find((e) => !e.trackedCode) as AirlineFactsEntry;
+      entry.facts.push({
+        fact: "A new dated fact.",
+        asOf: "2026-11-26",
+        source: { label: "Test", url: "https://example.com/f" },
+      } as AirlineFactsEntry["facts"][number]);
+      await sender.announceFactChanges();
+      expect(pathsFor(HUB)).toContain(`/airlines/${entry.slug}`);
+
+      // The seeded day ages out: the tails go first, then what held back.
+      minutes(23 * 60 + 5);
+      await sender.announceNewTails();
+      await sender.announceFactChanges();
+      const sends = forHost(UA).map((s) => s.urlList.map((u) => new URL(u).pathname));
+      expect(sends.length).toBe(2);
+      expect(sends[0]).toContain("/fleet/N502GJ");
+      expect(sends[1].sort()).toEqual(["/made-up", "/timeline"]);
+    });
+
+    test("a tail that has waited a day holds nothing back", async () => {
+      await tailWaits(indexNow);
+      // Tails' own news keeps the day full, so it still waits a day on.
+      minutes(23 * 60 + 30);
+      seed(SITES.united, DAILY_URL_CAP - 6, 0);
+      await indexNow.announceNewTails();
+      expect(forHost(UA)).toEqual([]);
+      expect(await indexNow.submit("UA", ["/fleet/N501GJ"])).toBe("shed");
+      minutes(31);
+      expect(await indexNow.submit("UA", ["/fleet/N501GJ"])).toBe("success");
+    });
   });
 });

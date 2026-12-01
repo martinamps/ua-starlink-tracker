@@ -1,14 +1,15 @@
 /**
- * A replay of what the IndexNow sender was asked to carry from 29 Nov 2026
- * 00:00Z to 1 Dec 2026 08:30Z, through the sender's own code with a stand-in
+ * A replay of what the IndexNow sender was asked to carry from 27 Nov 2026
+ * 00:00Z to 1 Dec 2026 10:45Z, through the sender's own code with a stand-in
  * engine and a stand-in page server. Nothing is fetched and nothing is sent.
  *
  * The events are the sender's own log lines for those hours (Datadog, read
  * 1 Dec 2026): every "new UA tail(s)" line, every "rollout facts changed"
  * line with the pages it named, and every status ping on United's site at
- * the size it was logged. 29 Nov only fills the ledgers; the score starts at
- * 30 Nov 00:00Z. After the last event the clock runs on with no news, so
- * what still waits is seen going out.
+ * the size it was logged. The first three days fill the ledgers and are
+ * scored for their tails; edits are scored from 30 Nov 00:00Z. After the
+ * last event the clock runs on with no news, so what still waits is seen
+ * going out.
  *
  * What the replay cannot know, and assumes:
  * - a pass every five minutes, and one at each event's own second;
@@ -27,8 +28,13 @@
  * Alaska's two answer pages and the hub's MCP setup page, each at the time
  * its pull request was merged (the restart came a few minutes after).
  *
+ * madeUpDay builds a day that did not happen: five to eight new tails in a
+ * few hours on both sites, with edits, status pings and new pages before,
+ * among or after them.
+ *
  * `bun tests/indexnow-replay.ts` prints the table for main's rule and each
- * rule that was weighed.
+ * rule that was weighed; `--made-up` adds the made-up days, `--sends` every
+ * send.
  */
 
 import { aircraftPagesFor } from "../src/airlines/aircraft-pages";
@@ -40,6 +46,7 @@ import {
   FACT_TAIL_RESERVE,
   type FactRoomAsk,
   NEW_PAGE_TAIL_RESERVE,
+  OWN_SITE_TAIL_RESERVE,
   createIndexNow,
   ensureIndexNowKey,
 } from "../src/scripts/indexnow";
@@ -52,12 +59,13 @@ const DAY_MS = 24 * 3600_000;
 const PASS_MS = 5 * 60_000;
 
 const at = (stamp: string) => Date.parse(`2026-${stamp}Z`);
-export const REPLAY_START = at("11-29T00:00:00");
+export const REPLAY_START = at("11-27T00:00:00");
 export const SCORE_FROM = at("11-30T00:00:00");
-export const LAST_EVENT_READ = at("12-01T08:30:00");
+export const LAST_EVENT_READ = at("12-01T10:45:00");
 const REPLAY_END = at("12-03T12:00:00");
+const HOUR_MS = 3600_000;
 
-type Event =
+export type Event =
   | { at: number; kind: "tail"; tail: string }
   | { at: number; kind: "page"; host: string; path: string }
   /** `pages` are the hub's /airlines slugs; `timelineUA` United's /timeline;
@@ -91,6 +99,17 @@ const tail = (stamp: string, name: string): Event => ({ at: at(stamp), kind: "ta
 
 /** Every hub line named /timeline, so every changed fact is a dated one. */
 export const EVENTS: Event[] = [
+  ping("11-27T00:38:01", 5, "N76288"),
+  tail("11-27T00:38:55", "N76288"),
+  ping("11-27T19:12:14", 3),
+  ping("11-27T19:46:10", 3),
+  facts("11-28T02:55:51", "iag westjet"),
+  ping("11-28T07:34:32", 5, "N76532"),
+  tail("11-28T07:35:26", "N76532"),
+  ping("11-28T16:11:35", 2),
+  ping("11-28T17:23:16", 3),
+  ping("11-28T21:13:04", 5, "N37536"),
+  tail("11-28T21:15:44", "N37536"),
   ping("11-29T00:18:27", 3),
   ping("11-29T01:50:01", 5, "N17301"),
   tail("11-29T01:51:55", "N17301"),
@@ -135,6 +154,8 @@ export const EVENTS: Event[] = [
   tail("12-01T03:04:58", "N17408"),
   tail("12-01T03:44:07", "N27205"),
   facts("12-01T03:45:04", "air-canada korean-air"),
+  ping("12-01T10:29:04", 5, "N17425"),
+  tail("12-01T10:33:58", "N17425"),
 ];
 
 const HUB_NOINDEX = new Set(["/airlines/united", "/airlines/alaska"]);
@@ -143,51 +164,56 @@ export interface ReplayRule {
   name: string;
   /** Absent: the sender's own rule. */
   factRoom?: (ask: FactRoomAsk) => number;
+  pingRoom?: (ask: { sent: number; tailSent: number; hub: boolean }) => number;
+  /** Absent: they hold back, as the sender does. */
+  yieldToWaitingTails?: boolean;
 }
-
-/** Main's rule before this change: an edit goes only while the site's whole
- * count is under 20, a new page while it is under 32. */
-export const MAIN_RULE: ReplayRule = {
-  name: "main: an edit only while the site's count is under 20",
-  factRoom: ({ sent, fresh }) =>
-    DAILY_URL_CAP - (fresh ? NEW_PAGE_TAIL_RESERVE : FACT_TAIL_RESERVE) - sent,
-};
 
 const NEW_PAGE_SHARE = DAILY_URL_CAP - NEW_PAGE_TAIL_RESERVE;
 const EDIT_SHARE = DAILY_URL_CAP - FACT_TAIL_RESERVE;
-const HOUR_SEC = 3600;
 
-/** The other rules that were weighed, and why each lost (the test holds the
- * outcomes): the first two send more edits and each makes a tail wait longer
- * than main does; the third spares the tails and leaves hub pages late; the
- * last two are this change with more room always left for tails, where four
- * hub pages miss the day by up to an hour, and with none, which does no
- * better on these days and keeps nothing for a sixth tail. */
+/** Main's rule before this change: an edit leaves tails 20 less what tails
+ * used, never under 5; a status ping takes any free place; and nothing holds
+ * back for a tail that waits. */
+export const MAIN_RULE: ReplayRule = {
+  name: "main: an edit leaves tails 20 less what they used, a ping takes any place, nothing holds back",
+  factRoom: ({ sent, tailSent, fresh }) =>
+    DAILY_URL_CAP -
+    (fresh ? NEW_PAGE_TAIL_RESERVE : Math.max(FACT_TAIL_RESERVE - tailSent, EDIT_TAIL_FLOOR)) -
+    sent,
+  pingRoom: ({ sent }) => DAILY_URL_CAP - sent,
+  yieldToWaitingTails: false,
+};
+
+/** This change's shape with other numbers: edits and status pings hold at
+ * most `own` places on an airline's own site and `hub` on the hub. */
+export const yielding = (own: number, hub: number, holdBack = true): ReplayRule => {
+  const room = ({ sent, tailSent, hub: onHub }: { sent: number; tailSent: number; hub: boolean }) =>
+    Math.min((onHub ? hub : own) - (sent - tailSent), DAILY_URL_CAP - EDIT_TAIL_FLOOR - sent);
+  return {
+    name: `edits and pings hold at most ${own} on United's site and ${hub} on the hub${holdBack ? "" : ", and nothing holds back"}`,
+    factRoom: (ask) => (ask.fresh ? NEW_PAGE_SHARE - ask.sent : room(ask)),
+    pingRoom: room,
+    yieldToWaitingTails: holdBack,
+  };
+};
+
+const OWN_SHARE = DAILY_URL_CAP - OWN_SITE_TAIL_RESERVE;
+export const CHOSEN_NAME = `this change: edits and pings hold at most ${OWN_SHARE} on United's site and ${EDIT_SHARE} on the hub, and none goes while a tail waits`;
+
+/** The other rules that were weighed (the test holds the outcomes). The
+ * first is this change without holding back for a waiting tail. The second
+ * leaves United's site the hub's twenty (#437's rule with pings under it).
+ * The next three keep more of the hub for tails: six, seven and eight
+ * announcements instead of five. The last keeps six on United's site too,
+ * which is all its cap can hold. */
 export const WEIGHED: ReplayRule[] = [
-  {
-    name: "edits like new pages: while the site's count is under 32",
-    factRoom: ({ sent }) => NEW_PAGE_SHARE - sent,
-  },
-  {
-    name: "an edit that waited 6 h goes while the count is under 32",
-    factRoom: ({ sent, fresh, waitedSec }) =>
-      (fresh || waitedSec >= 6 * HOUR_SEC ? NEW_PAGE_SHARE : EDIT_SHARE) - sent,
-  },
-  {
-    name: "an edit that waited 12 h goes while the count is under 32",
-    factRoom: ({ sent, fresh, waitedSec }) =>
-      (fresh || waitedSec >= 12 * HOUR_SEC ? NEW_PAGE_SHARE : EDIT_SHARE) - sent,
-  },
-  {
-    name: "this change, but 8 always left for tails",
-    factRoom: ({ sent, tailSent, fresh }) =>
-      (fresh ? NEW_PAGE_SHARE : Math.min(NEW_PAGE_SHARE, EDIT_SHARE + tailSent)) - sent,
-  },
-  {
-    name: "this change, but nothing always left for tails",
-    factRoom: ({ sent, tailSent, fresh }) =>
-      (fresh ? NEW_PAGE_SHARE : Math.min(DAILY_URL_CAP, EDIT_SHARE + tailSent)) - sent,
-  },
+  yielding(OWN_SHARE, EDIT_SHARE, false),
+  yielding(EDIT_SHARE, EDIT_SHARE),
+  yielding(OWN_SHARE, 16),
+  yielding(OWN_SHARE, 12),
+  yielding(OWN_SHARE, 8),
+  yielding(4, 8),
 ];
 
 /** A fixed page a site's sitemap gains at `at`. */
@@ -213,6 +239,14 @@ export interface ReplayOptions {
   fixedPages?: boolean;
   /** Pages those lists gain on the way; needs `fixedPages`. */
   newPages?: NewPage[];
+  /** The news to carry instead of the real days'. */
+  events?: Event[];
+  /** News on top of it. */
+  moreEvents?: Event[];
+  /** Another build of the sender (main's own file, for a before and after). */
+  create?: typeof createIndexNow;
+  /** Edits from here on are scored; absent, from SCORE_FROM. */
+  scoreFrom?: number;
 }
 
 export interface PageScore extends NewPage {
@@ -234,7 +268,20 @@ export interface TailScore {
   noticedAt: number;
   /** When the site's announcement was accepted (or had nothing left to tell). */
   announcedAt: number | null;
+  /** The site's ledger at the pass that noticed it, before that pass sent:
+   * addresses tails' announcements put there, and all the others. */
+  tailsHeld: number;
+  othersHeld: number;
+  /** The addresses its announcement still had to send at that pass. */
+  needed: number;
 }
+
+/** Why a tail's announcement went when it did. `behind` is a wait the
+ * others' addresses caused: without them it fitted under the cap at once. */
+export const waitOf = (t: TailScore): "at once" | "day full of tail news" | "behind others" => {
+  if (t.announcedAt !== null && t.announcedAt - t.noticedAt < PASS_MS) return "at once";
+  return t.tailsHeld + t.needed > DAILY_URL_CAP ? "day full of tail news" : "behind others";
+};
 
 export interface ReplayResult {
   rule: string;
@@ -244,6 +291,8 @@ export interface ReplayResult {
   peak: Record<string, number>;
   /** Per host: addresses sent from SCORE_FROM to LAST_EVENT_READ. */
   sent: Record<string, number>;
+  /** Status pings asked for and addresses they named, and what went. */
+  pings: { asked: number; askedAddresses: number; sent: number; sentAddresses: number };
   sends: Array<{ at: number; host: string; paths: string[] }>;
   /** The new fixed pages, with each send that named them. */
   pages: PageScore[];
@@ -286,11 +335,13 @@ export async function replay(
   try {
     addPlane(db, "N501GJ", "Starlink");
     addFleet(db, "N501GJ", "confirmed", { verifiedWifi: "Starlink" });
-    const indexNow = createIndexNow({
+    const indexNow = (opts.create ?? createIndexNow)({
       db,
       key: ensureIndexNowKey(db, {}) as string,
       now: () => clock,
       factRoom: rule.factRoom,
+      pingRoom: rule.pingRoom,
+      yieldToWaitingTails: rule.yieldToWaitingTails,
       ...(opts.fixedPages
         ? {
             fixedPages: (site: SiteConfig) => [
@@ -345,7 +396,39 @@ export async function replay(
       );
       return all.find((w) => w.tail === name)?.sites ?? [];
     };
+    const ledgerOf = (host: string) => {
+      const key = host === UA ? SITES.united.key : SITES.airline.key;
+      const row = db
+        .query("SELECT value FROM meta WHERE key = ?")
+        .get(`ALL:indexnowSent:${key}`) as {
+        value: string;
+      } | null;
+      const ledger = JSON.parse(row?.value ?? "{}") as {
+        sent?: Array<[string, number]>;
+        tails?: Array<[string, number]>;
+      };
+      const live = (list?: Array<[string, number]>) =>
+        (list ?? []).filter(([, sentAt]) => clock / 1000 - sentAt < DAY_MS / 1000);
+      return { sent: live(ledger.sent), tails: live(ledger.tails) };
+    };
+    /** What the tail's announcement on `host` has to send now: its pages
+     * less those sent inside the ten-minute gap. */
+    const neededFor = (host: string, name: string, ledger: ReturnType<typeof ledgerOf>) => {
+      const pages =
+        host === UA
+          ? ["/", "/fleet", "/newly-equipped", "/feed.xml", "/fleet/737-900", `/fleet/${name}`]
+          : ["/", "/fleet", "/newly-equipped", "/feed.xml"];
+      const last = new Map(ledger.sent.map(([a, sentAt]) => [new URL(a).pathname, sentAt]));
+      return pages.filter((p) => clock / 1000 - (last.get(p) ?? 0) >= 600).length;
+    };
     const pass = async () => {
+      for (const t of tails) {
+        if (t.needed >= 0) continue;
+        const ledger = ledgerOf(t.host);
+        t.tailsHeld = ledger.tails.length;
+        t.othersHeld = ledger.sent.length - ledger.tails.length;
+        t.needed = neededFor(t.host, t.tail, ledger);
+      }
       await indexNow.announceNewTails();
       await indexNow.announceFactChanges();
       for (const t of tails) {
@@ -356,8 +439,10 @@ export async function replay(
     };
 
     let pings = 0;
+    const pinged = { asked: 0, askedAddresses: 0, sent: 0, sentAddresses: 0 };
     const queue = [
-      ...EVENTS,
+      ...(opts.events ?? EVENTS),
+      ...(opts.moreEvents ?? []),
       ...newPages.map((p): Event => ({ at: p.at, kind: "page", host: p.host, path: p.path })),
     ].sort((a, b) => a.at - b.at);
     // The job's first pass comes a minute after boot and only records the facts.
@@ -367,12 +452,19 @@ export async function replay(
         clock = event.at;
         if (event.kind === "ping") {
           const n = ++pings;
+          const before = sends.length;
           await indexNow.submit(
             "UA",
             event.firstReadOf
               ? ["/", "/fleet", "/newly-equipped", "/feed.xml", `/fleet/${event.firstReadOf}`]
               : Array.from({ length: event.size }, (_, i) => `/replay-ping/${n}-${i}`)
           );
+          pinged.asked++;
+          pinged.askedAddresses += event.size;
+          if (sends.length > before) {
+            pinged.sent++;
+            pinged.sentAddresses += sends[sends.length - 1].paths.length;
+          }
           continue;
         }
         if (event.kind === "page") {
@@ -381,7 +473,15 @@ export async function replay(
           addPlane(db, event.tail, "Starlink");
           addFleet(db, event.tail, "confirmed", { verifiedWifi: "Starlink" });
           for (const host of [UA, HUB]) {
-            tails.push({ tail: event.tail, host, noticedAt: event.at, announcedAt: null });
+            tails.push({
+              tail: event.tail,
+              host,
+              noticedAt: event.at,
+              announcedAt: null,
+              tailsHeld: 0,
+              othersHeld: 0,
+              needed: -1,
+            });
           }
         } else {
           for (const slug of event.slugs) {
@@ -437,10 +537,11 @@ export async function replay(
     }
     return {
       rule: rule.name,
-      edits: edits.filter((e) => e.editedAt >= SCORE_FROM),
-      tails: tails.filter((t) => t.noticedAt >= SCORE_FROM),
+      edits: edits.filter((e) => e.editedAt >= (opts.scoreFrom ?? SCORE_FROM)),
+      tails,
       peak,
       sent,
+      pings: pinged,
       sends,
       pages: newPages.map((p) => ({
         ...p,
@@ -457,27 +558,109 @@ export async function replay(
 export const hoursLate = (e: EditScore) =>
   e.sentAt === null ? Number.POSITIVE_INFINITY : (e.sentAt - e.editedAt) / 3600_000;
 
+/** Hub pages whose facts a made-up day edits: twelve the hub indexes. */
+const MADE_UP_SLUGS =
+  "aer-lingus air-france airbaltic copa emirates gulf-air iag iberia jsx klm korean-air lufthansa".split(
+    " "
+  );
+
+export type MadeUpOrder = "before" | "among" | "after";
+
+export interface MadeUpDay {
+  name: string;
+  events: Event[];
+  newPages: NewPage[];
+  /** 00:00Z of the day the tails come. */
+  day: number;
+}
+
+/**
+ * A day that did not happen: `tails` new United tails 40 minutes apart from
+ * 06:00Z, each with its first-read ping two minutes before, on both sites.
+ * The other news of the day is 16 edited type pages and /timeline on
+ * United's site, 12 edited airline pages and /timeline on the hub, four
+ * status pings of three addresses an hour apart, and one new fixed page a
+ * site. It comes `before` the tails (from 01:00Z), `among` them (from ten
+ * minutes after the first) or `after` them (from an hour after the last).
+ * The day before is an ordinary one: six pings of three.
+ */
+export function madeUpDay(tails: number, order: MadeUpOrder): MadeUpDay {
+  const day = REPLAY_START + 2 * DAY_MS;
+  const MIN = 60_000;
+  const firstTail = day + 6 * HOUR_MS;
+  const tailAt = (i: number) => firstTail + i * 40 * MIN;
+  const others =
+    order === "before"
+      ? day + HOUR_MS
+      : order === "among"
+        ? firstTail + 10 * MIN
+        : tailAt(tails - 1) + HOUR_MS;
+  const events: Event[] = [];
+  for (let i = 0; i < 6; i++) {
+    events.push({ at: day - DAY_MS + (2 + 4 * i) * HOUR_MS, kind: "ping", size: 3 });
+  }
+  for (let i = 0; i < tails; i++) {
+    const name = `N${70001 + i}`;
+    events.push({ at: tailAt(i) - 2 * MIN, kind: "ping", size: 5, firstReadOf: name });
+    events.push({ at: tailAt(i), kind: "tail", tail: name });
+  }
+  events.push({
+    at: others,
+    kind: "facts",
+    slugs: MADE_UP_SLUGS,
+    timelineUA: true,
+    types: "united",
+  });
+  for (let i = 0; i < 4; i++) {
+    events.push({ at: others + 10 * MIN + i * HOUR_MS, kind: "ping", size: 3 });
+  }
+  return {
+    name: `${tails} new tails, the other news ${order} them`,
+    events,
+    newPages: [UA, HUB].map((host) => ({ at: others + 5 * MIN, host, path: "/made-up-page" })),
+    day,
+  };
+}
+
+export const replayMadeUp = (day: MadeUpDay, rule?: ReplayRule, create?: typeof createIndexNow) =>
+  replay(rule, {
+    fixedPages: true,
+    events: day.events,
+    newPages: day.newPages,
+    scoreFrom: day.day,
+    create,
+  });
+
 const stamp = (ms: number | null) =>
   ms === null ? "never" : new Date(ms).toISOString().slice(5, 16);
 
+const tailLine = (t: TailScore) => {
+  const why = waitOf(t);
+  const waited =
+    t.announcedAt === null ? "never" : `${((t.announcedAt - t.noticedAt) / HOUR_MS).toFixed(1)} h`;
+  return `  tail ${t.tail} on ${t.host}: noticed ${stamp(t.noticedAt)}, announced ${stamp(t.announcedAt)}${
+    why === "at once"
+      ? ""
+      : ` (waited ${waited}, ${why}: needed ${t.needed}, tails held ${t.tailsHeld}, others ${t.othersHeld})`
+  }`;
+};
+
 export function summary(result: ReplayResult): string {
   const late = result.edits.filter((e) => hoursLate(e) > 24);
-  const worst = Math.max(...result.edits.map(hoursLate));
+  const worst = Math.max(0, ...result.edits.map(hoursLate));
+  const waits = result.tails.map(waitOf);
+  const count = (why: ReturnType<typeof waitOf>) => waits.filter((w) => w === why).length;
   const lines = [
     `## ${result.rule}`,
+    `tail announcements: ${result.tails.length}; at their first pass: ${count("at once")}; waited behind others: ${count("behind others")}; waited on a day full of tail news: ${count("day full of tail news")}`,
+    ...result.tails.map(tailLine),
     `edits scored: ${result.edits.length}; later than 24 h: ${late.length}; longest wait: ${worst.toFixed(1)} h`,
     ...late.map(
       (e) =>
         `  late: ${e.host} ${e.path} edited ${stamp(e.editedAt)} sent ${stamp(e.sentAt)} (${hoursLate(e).toFixed(1)} h)`
     ),
-    ...result.tails.map(
-      (t) =>
-        `  tail ${t.tail} on ${t.host}: noticed ${stamp(t.noticedAt)}, announced ${stamp(t.announcedAt)}`
-    ),
+    `status pings: ${result.pings.sent} of ${result.pings.asked} sent, ${result.pings.sentAddresses} of ${result.pings.askedAddresses} addresses`,
     `most in any 24 h: ${Object.entries(result.peak)
-      .map(([h, n]) => `${h} ${n}`)
-      .join(", ")}`,
-    `sent 30 Nov 00:00 to 1 Dec 08:30: ${Object.entries(result.sent)
       .map(([h, n]) => `${h} ${n}`)
       .join(", ")}`,
     ...result.pages.map(
@@ -489,15 +672,18 @@ export function summary(result: ReplayResult): string {
 }
 
 if (import.meta.main) {
-  const chosen = `this change: an edit leaves tails ${FACT_TAIL_RESERVE} less what tails used, never under ${EDIT_TAIL_FLOOR}`;
-  for (const rule of [MAIN_RULE, { name: chosen }, ...WEIGHED]) {
+  const rules = [MAIN_RULE, { name: CHOSEN_NAME }, ...WEIGHED];
+  const printSends = (result: ReplayResult) => {
+    if (!process.argv.includes("--sends")) return;
+    for (const s of result.sends) {
+      console.log(`  ${stamp(s.at)} ${s.host} ${s.paths.length}: ${s.paths.join(" ")}`);
+    }
+  };
+  console.log("# The real days, 27 Nov to 1 Dec 2026\n");
+  for (const rule of rules) {
     const result = await replay(rule);
     console.log(`${summary(result)}\n`);
-    if (process.argv.includes("--sends")) {
-      for (const s of result.sends.filter((x) => x.at >= SCORE_FROM)) {
-        console.log(`  ${stamp(s.at)} ${s.host} ${s.paths.length}: ${s.paths.join(" ")}`);
-      }
-    }
+    printSends(result);
   }
   if (process.argv.includes("--pages")) {
     const plain = await replay();
@@ -514,5 +700,18 @@ if (import.meta.main) {
       { fixedPages: true, newPages: REAL_NEW_PAGES }
     );
     console.log(`${summary(real)}\n`);
+  }
+  if (process.argv.includes("--made-up")) {
+    for (const order of ["before", "among", "after"] as const) {
+      for (const tails of [5, 6, 7, 8]) {
+        const day = madeUpDay(tails, order);
+        console.log(`# Made up: ${day.name}\n`);
+        for (const rule of rules) {
+          const result = await replayMadeUp(day, rule);
+          console.log(`${summary(result)}\n`);
+          printSends(result);
+        }
+      }
+    }
   }
 }
