@@ -76,6 +76,7 @@ interface PageProps {
   inAir?: HomeInAirData;
   /** The planner's busy airports, where the homepage has the route search. */
   routeSearchAirports?: string[];
+  routeSearchServedAirports?: string[];
 }
 
 /** The one ContentStats the homepage body and its FAQPage JSON-LD both render from. */
@@ -215,6 +216,7 @@ export default function Page({
   fleetTypes,
   inAir,
   routeSearchAirports,
+  routeSearchServedAirports,
 }: PageProps) {
   const aircraft = orderedAircraft(starlink, flightsByTail);
   const stats = buildContentStats({
@@ -275,7 +277,10 @@ export default function Page({
             )}{" "}
             {features.routePlannerPage &&
               (content.homeRouteSearch ? (
-                <HomeRouteSearch busyAirports={routeSearchAirports} />
+                <HomeRouteSearch
+                  busyAirports={routeSearchAirports}
+                  servedAirports={routeSearchServedAirports}
+                />
               ) : (
                 <p className="mt-2 text-center text-xs">
                   <a href="/route-planner" className={LINK} id="home-route-board-link">

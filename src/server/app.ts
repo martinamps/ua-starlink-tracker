@@ -353,6 +353,7 @@ import { AIRCRAFT_SPECS } from "../utils/aircraft-specs";
 import { orList, placeCodeAirports } from "../utils/airport-aliases";
 import { toIata } from "../utils/airport-code";
 import { airportDistanceMiles } from "../utils/airport-geo";
+import { isAirportOnRecord, typedCodeRivals } from "../utils/airport-on-record";
 import { airportCityWithCode, airportSpokenPlace, routePairLabel } from "../utils/airport-places";
 import { currentAirportCode } from "../utils/airport-renames";
 import { AIRPORT_QUERY_MAX, resolveAirport } from "../utils/airport-search";
@@ -1901,15 +1902,27 @@ function planRouteAnswer(
   if (!from || !to || unknown.length > 0) {
     // Only letters shaped like a code are said back.
     const named = unknown.filter((code) => /^[A-Z]{3,4}$/.test(code));
+    // An airport on record with no flights of this airline is one: say that,
+    // not that no such airport is on record (AZO, Kalamazoo).
+    const placed = named.filter(isAirportOnRecord);
+    const unplaced = named.filter((code) => !isAirportOnRecord(code));
     // A city code (NYC from an address, or typed before the page's names
     // file loaded) is offered that city's airports, from the alias list.
-    const offers = named.flatMap((code) => {
+    const offers = unplaced.flatMap((code) => {
       const airports = placeCodeAirports(code);
       return airports ? [` For ${code}, try ${orList(airports)}.`] : [];
     });
+    const said = [
+      ...(unplaced.length > 0
+        ? [`No airport on record with the code ${unplaced.join(" or ")}.${offers.join("")}`]
+        : []),
+      ...(placed.length > 0
+        ? [`No ${cfg.name} flights on record to or from ${placed.join(" or ")}.`]
+        : []),
+    ].join(" ");
     const message =
       named.length === unknown.length
-        ? `No airport on record with the code ${named.join(" or ")}.${offers.join("")} Enter a city or a 3-letter airport code.`
+        ? `${said} Enter a city or a 3-letter airport code.`
         : "Enter a 3-letter airport code for both airports.";
     return {
       body: { origin, destination, itineraries: [], baseline: null, message },
@@ -5474,19 +5487,50 @@ const PLANNER_POPULAR_ROUTES = 60;
 // getSitemapRoutes scans flight_routes (~20ms on prod data); the link block
 // only needs to track the schedule, so it is rebuilt at most every 10 minutes.
 type RoutePair = { origin: string; destination: string };
+/** What a From/To form needs of the network beside its picker: the planner's
+ * links, and the served airports a typed code is weighed against. */
+type PlannerLists = { routes: RoutePair[]; served: string[] };
 const plannerRoutesMemo = perOwner<
   RequestContext["getReader"],
-  ReturnType<typeof memo<RoutePair[]>>
->(() => memo<RoutePair[]>({ ttlSec: 600, maxEntries: 16 }));
+  ReturnType<typeof memo<PlannerLists>>
+>(() => memo<PlannerLists>({ ttlSec: 600, maxEntries: 16 }));
+
+function plannerLists(ctx: RequestContext): PlannerLists {
+  return plannerRoutesMemo(ctx.getReader)(tenantScope(ctx.tenant), () =>
+    computePlannerLists(ctx.reader, ctx.site)
+  );
+}
+
+function computePlannerLists(reader: ScopedReader, site: SiteConfig): PlannerLists {
+  return {
+    routes: computePlannerPopularRoutes(reader, site),
+    served: computeTypedCodeServedAirports(reader, siteAirline(site)),
+  };
+}
+
+/**
+ * The airports this airline has flights on record for, of those that can
+ * change how the picker reads a typed code (typedCodeRivals): served ones
+ * lead a choice, and a code that is itself served is that airport.
+ */
+function computeTypedCodeServedAirports(reader: ScopedReader, cfg: AirlineConfig): string[] {
+  const rivals = typedCodeRivals();
+  return reader
+    .airlineServedAirports([cfg.iata, cfg.icao, ...cfg.carrierPrefixes])
+    .filter((code) => rivals.has(code))
+    .sort();
+}
+
+function typedCodeServedAirports(ctx: RequestContext): string[] {
+  return plannerLists(ctx).served;
+}
 
 /** Route permalinks for the bare planner: /routes' next page of rankings, so
  * the two hubs link different pairs, topped up from the sitemap's most recently
  * seen routes when the live window is thin. Only sitemap-eligible pairs, so
  * every link serves 200. */
 function plannerPopularRoutes(ctx: RequestContext): RoutePair[] {
-  return plannerRoutesMemo(ctx.getReader)(tenantScope(ctx.tenant), () =>
-    computePlannerPopularRoutes(ctx.reader, ctx.site)
-  );
+  return plannerLists(ctx).routes;
 }
 
 /** The home warm's rebuild of the list, so neither United's home (its From/To
@@ -5498,7 +5542,7 @@ function warmPlannerPopularRoutes(
 ): boolean {
   return plannerRoutesMemo(getReader).warm(
     site.scope,
-    () => computePlannerPopularRoutes(getReader(site.scope), site),
+    () => computePlannerLists(getReader(site.scope), site),
     withinSec
   );
 }
@@ -5625,6 +5669,7 @@ const routePlannerPage: Handler = (ctx) => {
   }
   return renderSubPage(ctx, RoutePlannerPage, "/route-planner", subPageMeta(ctx, "route-planner"), {
     popularRoutes: plannerPopularRoutes(ctx),
+    servedAirports: typedCodeServedAirports(ctx),
     search: plannerSearch(ctx, siteAirline(ctx.site)),
   });
 };
@@ -7468,6 +7513,10 @@ const homePage: Handler = async (ctx) => {
       routeSearchAirports:
         content.homeRouteSearch && site.features.routePlannerPage
           ? busyAirports(plannerPopularRoutes(ctx))
+          : undefined,
+      routeSearchServedAirports:
+        content.homeRouteSearch && site.features.routePlannerPage
+          ? typedCodeServedAirports(ctx)
           : undefined,
     })
   );
