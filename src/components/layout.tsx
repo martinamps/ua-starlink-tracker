@@ -424,6 +424,7 @@ export function PageHeader({
   answer,
   dek,
   children,
+  phoneLead,
 }: {
   eyebrow?: React.ReactNode;
   title: React.ReactNode;
@@ -432,28 +433,55 @@ export function PageHeader({
   dek?: React.ReactNode;
   /** Anything that belongs to the header but isn't prose — a stat strip. */
   children?: React.ReactNode;
+  /**
+   * What follows the header, which a phone shows straight after the answer:
+   * a form a first screen would otherwise cut off under the dek. The HTML
+   * keeps header, dek, then this; only a phone's drawing order differs, so
+   * from `sm` up nothing moves. It relies on the page's <main> being a flex
+   * column (PageShell).
+   */
+  phoneLead?: React.ReactNode;
 }) {
   const heading = headingWords(title);
+  const top = (
+    <>
+      {eyebrow && <Eyebrow className="mb-2">{eyebrow}</Eyebrow>}
+      {eyebrow && " "}
+      <h1 className={H1} aria-label={heading.label}>
+        {heading.words}
+      </h1>{" "}
+      {answer && (
+        <>
+          <p className="mx-auto mt-2 max-w-2xl text-base text-primary text-pretty">{answer}</p>{" "}
+        </>
+      )}
+    </>
+  );
+  const rest = (
+    <>
+      {dek && <p className="mx-auto mt-2 max-w-2xl text-base text-secondary text-pretty">{dek}</p>}{" "}
+      {children && <div className="mt-3">{children}</div>}
+    </>
+  );
+  if (!phoneLead) {
+    return (
+      <>
+        <header className="relative mx-auto w-full max-w-3xl pt-6 pb-5 sm:pt-8 sm:pb-6 text-center">
+          {top}
+          {rest}
+        </header>{" "}
+      </>
+    );
+  }
   return (
     <>
-      <header className="relative mx-auto w-full max-w-3xl pt-6 pb-5 sm:pt-8 sm:pb-6 text-center">
-        {eyebrow && <Eyebrow className="mb-2">{eyebrow}</Eyebrow>}
-        {eyebrow && " "}
-        <h1 className={H1} aria-label={heading.label}>
-          {heading.words}
-        </h1>{" "}
-        {answer && (
-          <>
-            <p className="mx-auto mt-2 max-w-2xl text-base text-primary text-pretty">
-              {answer}
-            </p>{" "}
-          </>
-        )}
-        {dek && (
-          <p className="mx-auto mt-2 max-w-2xl text-base text-secondary text-pretty">{dek}</p>
-        )}{" "}
-        {children && <div className="mt-3">{children}</div>}
+      <header className="relative mx-auto w-full max-w-3xl pt-6 text-center max-sm:-order-2 max-sm:pb-4 sm:pt-8">
+        {top}
       </header>{" "}
+      <div className="relative mx-auto w-full max-w-3xl pb-5 text-center max-sm:-mt-2 sm:pb-6">
+        {rest}
+      </div>{" "}
+      <div className="max-sm:-order-1">{phoneLead}</div>
     </>
   );
 }
