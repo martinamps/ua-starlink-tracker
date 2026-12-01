@@ -10,8 +10,18 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  setSystemTime,
+  test,
+} from "bun:test";
 import { SITES } from "../src/airlines/registry";
+import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import {
   type FirstReadEvent,
   computeWifiConsensus,
@@ -865,6 +875,12 @@ describe("how a first-read count is told, until the next read", () => {
 describe("what a visitor is told while the count stands, and after it is taken back", () => {
   const HOST = SITES.united.canonicalHost;
   const day = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
+
+  // While the tail is not counted, the check asks the lookup vendor which
+  // plane flies UA100. The answers held below come from our own rows, so the
+  // vendor is a stand-in that knows nothing.
+  beforeAll(() => setAssignmentFetcher(async () => []));
+  afterAll(() => setAssignmentFetcher(null));
 
   test("check-flight, the tail's page and the feed say how it is known; the feed corrects itself", async () => {
     const db = makeFreshDb();

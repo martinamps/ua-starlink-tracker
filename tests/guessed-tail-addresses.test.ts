@@ -11,8 +11,9 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
+import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { createApp } from "../src/server/app";
 import { addFleet, addPlane, makeFreshDb, req } from "./helpers";
 
@@ -124,6 +125,13 @@ describe("a guessed address for a plane", () => {
 });
 
 describe("a hub API asked on an airline's host", () => {
+  // The flight checks below name one fixed day. From three days before it
+  // until a day after, a check of a flight we hold no row for asks the lookup
+  // vendor which plane flies it; only status and headers are held here, so
+  // the vendor is a stand-in that knows nothing.
+  beforeAll(() => setAssignmentFetcher(async () => []));
+  afterAll(() => setAssignmentFetcher(null));
+
   const CALLS = [
     ["/api/check-any-flight", "?flight_number=AS100&date=2026-12-05"],
     ["/api/compare-route", "?origin=SFO&destination=HNL"],

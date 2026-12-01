@@ -9,7 +9,8 @@
  * Everything here is about how wide that room is, and that it is no wider.
  */
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { classifyVisitSource, metrics } from "../src/observability/metrics";
 import { API_RATE_LIMIT, EXTENSION_RATE_LIMIT, createApp } from "../src/server/app";
 import { openSnapshot, req } from "./helpers";
@@ -21,6 +22,12 @@ const CHROME_UA =
 /** What Chrome puts on a service worker's plain fetch to a host it holds permission for. */
 const STORE_EXTENSION = { "User-Agent": CHROME_UA, "Sec-Fetch-Site": "none" };
 const CHECK = "/api/check-flight?flight_number=UA123&date=2026-12-01";
+
+// An answered check of a flight we hold no row for asks the lookup vendor
+// which plane flies it. Only the count of answers matters here, so the vendor
+// is a stand-in that knows nothing.
+beforeAll(() => setAssignmentFetcher(async () => []));
+afterAll(() => setAssignmentFetcher(null));
 
 let nextAddress = 0;
 function address(): string {
