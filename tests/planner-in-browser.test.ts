@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { type Browser, type BrowserContext, type Page, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
 import { createApp } from "../src/server/app";
-import { openSnapshot } from "./helpers";
+import { closeBrowser, openSnapshot } from "./helpers";
 
 function chromiumPath(): string | null {
   const named = process.env.EXTENSION_TEST_CHROMIUM;
@@ -159,7 +159,7 @@ describe.skipIf(!CHROMIUM)("the planner's form in a browser", () => {
   }, 40_000);
 
   afterAll(async () => {
-    await browser?.close();
+    await closeBrowser(browser);
     db?.close();
   });
 

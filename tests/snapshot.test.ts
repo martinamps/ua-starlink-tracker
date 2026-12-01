@@ -1,8 +1,9 @@
 /**
  * The shared snapshot stays in rollback-journal mode. Under WAL a readonly
  * handle still opens -wal and -shm read-write and shares state through them;
- * CI's random "disk I/O error" on snapshot reads came from there. test:setup
- * puts the file back to DELETE after the migration switches it to WAL.
+ * CI's random "disk I/O error" on snapshot reads was laid to that. test:setup
+ * puts the file back to DELETE after the migration switches it to WAL. The
+ * error outlived this: its traced cause is closeBrowser's, in helpers.ts.
  */
 
 import { Database } from "bun:sqlite";
