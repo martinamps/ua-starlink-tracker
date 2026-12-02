@@ -262,6 +262,11 @@ export interface StatedCount {
    * or another publisher's report of what the airline said, which the credit
    * then names. Agrees with the fact's `source.by` wherever that is set. */
   by: "airline" | "report";
+  /** Under an entry named for several airlines: whose aircraft the fact says
+   * it counts, one brand's code or "group" for all of them together. Set only
+   * where the fact itself says. Absent, /airlines prints no count under that
+   * name: a reader takes a number beside two names as the two airlines'. */
+  of?: string;
   fact: { asOf: string; opens: string };
 }
 
@@ -1690,7 +1695,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     // Korean Air's own count. The interview does not say whether Asiana's
     // aircraft are among the 15, and the 42 for both airlines is a press
     // report from an undated page: a later figure, not a dated count of the
-    // airline's, so it stays in the summary.
+    // airline's, so it stays in the summary. No `of`, for the first reason:
+    // the list, where this entry carries both names, prints no count.
     statedCount: {
       count: 15,
       counts: "aircraft",

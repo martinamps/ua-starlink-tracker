@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chartLedTypeSum } from "../src/airlines/chart-fact";
 import {
   leadCountCredit,
+  listedLead,
   ownCountAsOf,
   statedLead,
   statesCount,
@@ -252,8 +253,10 @@ describe("the hub's /airlines list", () => {
     const until = html.indexOf("Airlines without Starlink");
     const table = html.slice(from, until === -1 ? undefined : until);
     expect(table).toMatch(/<th[^>]*>With Starlink<\/th>/);
-    for (const entry of withCount.filter((e) => !e.trackedCode)) {
-      const lead = statedLead(entry);
+    const listed = withCount.filter((e) => !e.trackedCode && listedLead(e));
+    expect(listed.length).toBeGreaterThan(0);
+    for (const entry of listed) {
+      const lead = listedLead(entry);
       if (!lead) throw new Error(`${entry.slug}: no lead`);
       const row = table.split("<tr").find((r) => r.includes(`href="/airlines/${entry.slug}"`));
       if (!row) throw new Error(`${entry.slug}: no row`);
@@ -277,6 +280,81 @@ describe("the hub's /airlines list", () => {
     const negatives = html.slice(html.indexOf("Airlines without Starlink"));
     expect(negatives).not.toContain("With Starlink");
     expect(negatives).not.toContain("data-roster-count");
+  });
+});
+
+// The list's row carries the entry's whole name. Under "Korean Air & Asiana
+// Airlines" a bare 15 read as the two airlines' count, beside a summary that
+// says 42 for the two.
+describe("a count under a name of several airlines", () => {
+  const several = (e: AirlineFactsEntry) => Boolean(e.brandCodes || e.sharedCodeBrands?.length);
+  const group = AIRLINE_FACTS.find((e) => several(e) && e.statedCount && statedLead(e));
+  if (!group?.statedCount) throw new Error("no entry named for several airlines holds a count");
+  const held = group.statedCount;
+  const [otherCode, other] = Object.entries(group.brandCodes ?? {})[0] ?? [];
+  const lead = statedLead(group);
+  if (!lead) throw new Error(`${group.slug}: no lead`);
+  const withOf = (of?: string): AirlineFactsEntry => ({
+    ...group,
+    statedCount: { ...held, of },
+  });
+
+  test("an entry named for one airline lists its count as it stands", () => {
+    for (const entry of withCount.filter((e) => !several(e))) {
+      expect(listedLead(entry), entry.slug).toEqual(statedLead(entry));
+    }
+  });
+
+  test("prints nothing in the list unless it says whose aircraft it counts", () => {
+    expect(listedLead(withOf(undefined))).toBeNull();
+    expect(listedLead(withOf("ZZ"))).toBeNull();
+  });
+
+  test("names the one airline it counts, or stands as the group's whole", () => {
+    expect(listedLead(withOf(group.iata))?.counts).toBe(`${lead.counts} at ${group.shortName}`);
+    if (otherCode && other) {
+      expect(listedLead(withOf(otherCode))?.counts).toBe(`${lead.counts} at ${other.name}`);
+    }
+    expect(listedLead(withOf("group"))).toEqual(lead);
+  });
+
+  test("no row of the list gives several airlines a count that does not say whose it is", async () => {
+    const html = await page("/airlines");
+    for (const entry of AIRLINE_FACTS.filter((e) => several(e) && !e.trackedCode)) {
+      const row = html.split("<tr").find((r) => r.includes(`href="/airlines/${entry.slug}"`));
+      if (!row) throw new Error(`${entry.slug}: no row`);
+      const shown = listedLead(entry);
+      if (!shown) {
+        expect(row, entry.slug).not.toContain("data-roster-count");
+        expect(row, entry.slug).toContain(">–</span>");
+      } else {
+        expect(entry.statedCount?.of, entry.slug).toBeDefined();
+        expect(readableText(row), entry.slug).toContain(`${fmt(shown.count)} ${shown.counts}`);
+      }
+    }
+  });
+
+  test("the entry's own page keeps the figure, credited to the one who gave it", async () => {
+    const block = readableText(leadBlock(await page(`/airlines/${group.slug}`)));
+    expect(block).toContain(fmt(lead.count));
+    expect(block).toContain(leadCountCredit(group, lead));
+  });
+});
+
+describe("the note under the tracked table", () => {
+  test("names the publisher where a tracked airline's figure came through one", async () => {
+    const html = (await page("/airlines")).replace(/<!-- -->/g, "").replace(/&#x27;/g, "'");
+    const reported = hubLookupAirlines().flatMap((cfg) => {
+      const own = airlineOwnCount(cfg.code);
+      return own?.reportedBy ? [{ name: cfg.shortName, by: own.reportedBy }] : [];
+    });
+    expect(reported.length).toBeGreaterThan(0);
+    for (const { name, by } of reported) {
+      expect(html, name).toContain(
+        `${name}'s figure is the airline's own as reported by ${escapeHtml(by)}, with its date.`
+      );
+      expect(html, name).not.toContain(`${name}'s figure is the airline's own, with its date.`);
+    }
   });
 });
 

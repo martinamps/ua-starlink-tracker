@@ -23,6 +23,7 @@ import {
   checkedPlaneByPlane,
   countingMethodSentences,
   leadCountCredit,
+  listedLead,
   ownCountAsOf,
   partlyByType,
   publishedCount,
@@ -850,9 +851,18 @@ export function AirlinesIndexPage({
   const byType = airlines
     .filter((o) => trackingMethod(o.cfg) === "type")
     .map((o) => o.cfg.shortName);
-  const ownFigure = airlines
-    .filter((o) => publishedCount(o.cfg, o.stat.starlink).basis === "airline")
-    .map((o) => o.cfg.shortName);
+  // Apart, so the note never calls a publisher's report the airline's page.
+  const ownFigure: string[] = [];
+  const reportedFigure: string[] = [];
+  for (const o of airlines) {
+    const published = publishedCount(o.cfg, o.stat.starlink);
+    if (published.basis !== "airline") continue;
+    if (published.reportedBy) {
+      reportedFigure.push(
+        `${o.cfg.shortName}'s figure is the airline's own as reported by ${published.reportedBy}, with its date. `
+      );
+    } else ownFigure.push(o.cfg.shortName);
+  }
   const summed = airlines
     .filter((o) => publishedCount(o.cfg, o.stat.starlink).basis === "type-sum")
     .map((o) => o.cfg.shortName);
@@ -922,6 +932,7 @@ export function AirlinesIndexPage({
               `${byType.join(" and ")} ${byType.length === 1 ? "is" : "are"} counted by aircraft type, so no fleet share is shown: adding up aircraft types is not a count of installs. `}
             {ownFigure.length > 0 &&
               `${ownFigure.join(" and ")}'s figure is the airline's own, with its date. `}
+            {reportedFigure.join("")}
             {summed.length > 0 &&
               `${summed.join(" and ")}'s figure is our sum of the per-type counts its source gives, with their date. `}
             {scopeNotes.join(" ")}
@@ -971,7 +982,7 @@ export function AirlinesIndexPage({
  * figure, what it counts, its date, and the publisher where it came through
  * one. A dash where the entry holds none. */
 function StatedCountCell({ entry }: { entry: AirlineFactsEntry }) {
-  const lead = statedLead(entry);
+  const lead = listedLead(entry);
   if (!lead) return <span className="text-muted">–</span>;
   return (
     <>
@@ -991,7 +1002,7 @@ function StatedCountCell({ entry }: { entry: AirlineFactsEntry }) {
  * figure sits under the airline's name: a third column left the summary a
  * few words wide on a phone. */
 function CountUnderName({ entry }: { entry: AirlineFactsEntry }) {
-  const lead = statedLead(entry);
+  const lead = listedLead(entry);
   if (!lead) return null;
   return (
     <span className="mt-1.5 block sm:hidden text-primary" data-roster-count="">

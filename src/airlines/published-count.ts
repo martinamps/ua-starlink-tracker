@@ -375,6 +375,26 @@ export function statedLead(entry: AirlineFactsEntry): LeadCount | null {
   };
 }
 
+/**
+ * The stated count as /airlines prints it under the entry's name. An entry
+ * named for one airline: its count as it stands. An entry named for several
+ * (Korean Air & Asiana Airlines): only a count that says whose aircraft it
+ * counts, the group's whole or one named brand's ("15 aircraft at Korean
+ * Air"); a count that does not say prints nothing there, since under two
+ * names a bare number reads as both airlines'.
+ */
+export function listedLead(entry: AirlineFactsEntry): LeadCount | null {
+  const lead = statedLead(entry);
+  if (!lead || !(entry.brandCodes || entry.sharedCodeBrands?.length)) return lead;
+  const of = entry.statedCount?.of;
+  if (of === "group") return lead;
+  const brand =
+    of === entry.iata
+      ? (entry.ownBrand?.name ?? entry.titleName ?? entry.shortName)
+      : of && entry.brandCodes?.[of]?.name;
+  return brand ? { ...lead, counts: `${lead.counts} at ${brand}` } : null;
+}
+
 const COUNT_WORDS = [
   "zero",
   "one",
