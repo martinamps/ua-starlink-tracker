@@ -339,6 +339,52 @@ hub's rows ask `/api/check-any-flight`, so they do appear in
 or list is in the beacon or the metric, and the list itself never leaves the
 browser.
 
+What people looked at (`src/client/view-count.ts`, `src/server/view-count.ts`)
+rides the same family and tag with one address, `POST /static/seen/tap`. The
+page's own script sends one line once an answer is on a screen, so these two
+counts do not move with where an answer is drawn (by the server, by a live
+re-check, from an API call), which the request counts on `/api/check-flight`
+and `/api/plan-route` do.
+
+- `flight_answer.view` (tags: `airline`, `answer`): a dated flight answer,
+  body `answer yes|no|likely|unknown|not_found`. `likely` is any estimate with
+  odds, high or low; a yes on some legs is `yes`; `not_found` is an answer
+  that was an error. On an airline site it is the dated page, counted after
+  its live re-check settles (with what the re-check drew) or when the visitor
+  leaves first (with what was on the screen). On the hub (`airline:all`) it
+  is each answered search of the form with a date.
+- `plan.view` (tags: `airline`, `via`, `found`): a plan, body
+  `plan link|form found|none`. `via:link` is the planner opened at an address
+  that names two airports, as a link or the homepage's route search does;
+  `via:form` a search sent from the planner's form. `found` says whether it
+  listed any flight. A refused or failed search, and the note that asks for
+  two different airports, are no plan.
+
+Once per view: sent the first time the page is visible and not a prerender;
+an answer or plan the page arrived with is not sent again on a reload or a
+step back (the browser's navigation type), while each search a visitor sends
+from a form is. "Your flights" rows, preloads and prefetches send nothing.
+
+Who is counted. A count needs a POST with `Sec-Fetch-Site: same-origin` from a
+`client_class:browser` agent whose body is exactly one of the lines; every
+other POST gets the same empty 202 and no count. The beacon is not metered:
+the page limit is counted per address, which passengers on one aircraft
+share, and a beacon per answer would spend their pages' budget. So:
+
+- A plain fetch of a page or an API address counts nothing: no script runs.
+  A GET of the beacon's address is a 405.
+- A browser that declares itself automated (`navigator.webdriver`) sends
+  nothing, and a headless browser under its stock agent is `client_class:bot`.
+  That covers the team's own page draws unless they hide both.
+- A script that reads our bundle for the address and the words, and writes a
+  browser's agent and `Sec-Fetch-Site` by hand, is counted. So is a driven
+  browser that hides that it is driven. Nothing on the server can tell either
+  from a person, and no fingerprint is taken to try.
+
+No flight, airport, date, page, address, agent or cookie is in the beacon or
+the metric, and nothing about a reader is stored in the browser or on the
+server.
+
 "Tell me if this changes" on a dated flight page (`src/database/flight-notice.ts`)
 rides the same family and tag with three addresses, and only while the meta
 row `ALL:flight_notice_enabled` is `1`; otherwise each falls through to the
@@ -422,6 +468,7 @@ that claim.
 | `starlink.fleet_progress.unattributed` | `aircraft_type`, `airline`: aircraft Alaska counts as connected that we can't yet name by registration (its connected count minus our equipped listings). Persistently above 0 = manual tail attribution backlog |
 | `starlink.fleet_progress.chart_rejected` | Counter. `stage` (`parse`/`sync`/`settle`/`read`), `reason`, `airline`: Alaska's chart failed its bounds (a date that is no real day, in the future or too old; a count out of range; a type or total far from our fleet list). At `parse` the last good chart is kept; at `sync` and `read` the chart is stored but leaves the headline, and our named count leads. `settle` counts beside `sync` when that refused chart also called a type "Update complete": no tail of any type is settled from it. Any value above 0 wants a look at Alaska's page and our fleet list |
 | `starlink.fleet.equipped` | `airline`: the headline equipped count (5-min sweep) |
+| `starlink.alaska_status.unknown_fields`, `.new_fields`, `.wifi_like_fields` | `airline:alaska`, once a day (`alaska_field_report`, src/scripts/alaska-field-report.ts): field names in Alaska's flight-status data that our reader does not use, those first seen in the last day, and those whose name reads like Wi-Fi. The names come from answers the verifier already fetched (no request of its own), are kept in the `meta` row `AS:alaska_status_fields` with when each was first seen, and are listed in the job's log lines (`alaska-fields: …`); a value is never read, stored or logged. `new_fields` above 0 after the first day, or `wifi_like_fields` above 0 at any time, wants a look: it is how a per-aircraft Wi-Fi field would first show |
 | `starlink.precision.firm_call` | `airline` (United only), `window` (`14d`), `call:yes\|no`. Plane level, each hour at the start of the sheet job, whatever the sheet answers: of the clean united.com readings in the window, the share that agreed with the newest earlier confirmed reading of the same aircraft. It re-reads one aircraft and says nothing of whether that aircraft flew the flight |
 | `starlink.precision.firm_call.n` | Same tags: the readings that share is of |
 | `starlink.precision.firm_call.miss` | Same tags plus `cause:swap\|stale\|unattributed`. `stale` is the same aircraft reading differently. `swap` stays 0 here: a check that found another aircraft is stored with an error and is no clean reading |

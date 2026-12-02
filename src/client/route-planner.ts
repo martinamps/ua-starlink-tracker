@@ -21,11 +21,13 @@ import {
   seenOnDays,
   weekdayName,
 } from "../components/ui/format";
+import type { PlanVia } from "../observability/view-words";
 import { orList, placeCodeAirports } from "../utils/airport-aliases";
 import type { AirportBox, attachAirportBox } from "./airport-picker";
 import { esc } from "./esc";
 import { HINT_ERROR, HINT_PLAIN } from "./hint-classes";
 import { renderRouteFlights } from "./route-flights";
+import { arrivedFresh, arrivedPlanView, countPlanView, onceLookedAt } from "./view-count";
 
 interface Leg {
   /** Usual local times at each end ("8:15 AM"), when on record. */
@@ -79,6 +81,8 @@ export interface PlanBody {
   itineraries?: Itinerary[];
   baseline?: Baseline | null;
   message?: string;
+  /** The API's refusal of the search itself (an airport it does not know). */
+  error?: string;
 }
 
 const TIER_COLOR = {
@@ -473,12 +477,6 @@ export function wireAirportNames(
   };
 }
 
-/** A fresh arrival, not a reload or a step back: those keep their own scroll position. */
-function arrivedFresh(): boolean {
-  const [nav] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
-  return !nav || nav.type === "navigate";
-}
-
 /** The answer counts as in view once its top is this far up the screen. */
 const ANSWER_IN_VIEW = 0.8;
 /**
@@ -535,6 +533,7 @@ export function wireRoutePlanner(): void {
     destInput.value = destInput.defaultValue;
     if (dateInput) dateInput.value = dateInput.defaultValue;
     if (arrivedFresh()) bringAnswerIntoView(board, out, false);
+    if (form.dataset.plan) arrivedPlanView(form.dataset.plan === "found");
   } else if (params.get("origin") && params.get("destination")) {
     originInput.value = named;
     destInput.value = (params.get("destination") ?? "").slice(0, NAME_MAX);
@@ -558,7 +557,7 @@ export function wireRoutePlanner(): void {
       backInForm = true;
     });
   }
-  const search = async () => {
+  const search = async (via: PlanVia) => {
     if (!originInput.value.trim() || !destInput.value.trim()) return;
     // One box at a time: a box that needs a choice takes the focus.
     const origin = await codeOf(originInput);
@@ -593,6 +592,14 @@ export function wireRoutePlanner(): void {
         if (plan === "refused") renderRefused(out);
         else {
           renderResults(out, plan, rows !== "");
+          // An answer to the search, whatever it lists; a refusal and a
+          // failure are none. The search the page ran for its own address is
+          // a view only on a fresh arrival, like an answer the server drew.
+          if (!plan.error) {
+            const found = rows !== "" || (plan.itineraries?.length ?? 0) > 0;
+            if (via === "form") onceLookedAt(() => countPlanView(via, found));
+            else arrivedPlanView(found);
+          }
           // The answer is drawn far from the focus, and silently: say that it
           // has come, or the one sentence that stands in its place. A refusal
           // and a failure speak for themselves, as alerts.
@@ -615,7 +622,7 @@ export function wireRoutePlanner(): void {
   };
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    search();
+    search("form");
   });
-  if (!drawn && originInput.value && destInput.value) search();
+  if (!drawn && originInput.value && destInput.value) search("link");
 }
