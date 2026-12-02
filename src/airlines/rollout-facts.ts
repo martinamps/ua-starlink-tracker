@@ -659,11 +659,12 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
-        // Zawya carries the text of Emirates' release on its first million
-        // connections; emirates.com, where the release itself sits, was not
-        // read. Current beside the December count because it is the newest
-        // split by type: no later source here gives one.
-        fact: "Emirates' Starlink service was available on 33 Boeing 777 aircraft and three Airbus A380s when it passed one million customer connections, with more aircraft with Starlink taking flight every week.",
+        // A Zawya item bylined "Staff Writer, WAM (Emirates News Agency)". Not
+        // shown to be the text of a release of Emirates' own, so it is worded
+        // as a report: emirates.com was not read. Current beside the December
+        // count because it is the newest split by type: no later source here
+        // gives one.
+        fact: "Emirates' Starlink service was available on 33 Boeing 777 aircraft and three Airbus A380s when it passed one million customer connections, with more aircraft with Starlink taking flight every week, Zawya reported in an item bylined to WAM, the Emirates News Agency.",
         asOf: "2026-07-02",
         source: {
           label: "Zawya",
@@ -1433,21 +1434,15 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
-        // The date in Southwest's own words; neither release gives a count.
+        // The date in Southwest's own words; the release gives no count. Its
+        // November 12, 2026 release on a gaming flight repeats "fall 2027" and
+        // adds only that Southwest expects to be the first major U.S. airline
+        // to equip its whole fleet: no fact for this page, so it is not held.
         fact: "Southwest said in its third-quarter 2026 results that it continued installing Starlink across all aircraft, with fleet-wide installation expected to be complete in fall 2027.",
         asOf: "2026-10-21",
         source: {
           label: "Southwest Airlines (Q3 2026 results)",
           url: "https://investors.southwest.com/news-events/press-releases/detail/1947/southwest-airlines-reports-third-quarter-2026-results-record-revenue-performance-drives-year-over-year-margin-expansion",
-          by: "airline",
-        },
-      },
-      {
-        fact: "Southwest said it expects to become the first major U.S. airline to equip its entire fleet with Starlink in fall 2027.",
-        asOf: "2026-11-12",
-        source: {
-          label: "Southwest Airlines",
-          url: "https://investors.southwest.com/news-events/press-releases/detail/1950/southwest-airlines-brings-live-gaming-to-35000-feet-powered-by-starlink",
           by: "airline",
         },
       },
@@ -1507,9 +1502,14 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // 예정이다. 이들 항공기는 미주·유럽·동남아 등 중장거리 노선에 우선
         // 투입되며, 일부 단거리 노선에도 배치된다. 대한항공은 2027년 말까지 운항
         // 중인 대부분의 자사 항공기로 해당 서비스를 확대 적용할 계획이다."
-        // "Most" (대부분) of its own aircraft, and some short-haul routes: the
-        // report this fact replaced said "all" and medium and long haul only.
-        fact: "Korean Air said its free Starlink Wi-Fi would begin on September 15, 2026 on four converted aircraft, three Airbus A350-900s and one Boeing 777-300ER, flying medium- and long-haul routes to the Americas, Europe and Southeast Asia first, and some short-haul routes too. It planned to extend the service to most of its own aircraft by the end of 2027. The service is free in every cabin class.",
+        // That target, most of its own aircraft by the end of 2027, is left
+        // out of the fact: Korean Air's October 26 words below give a later
+        // one (most aircraft, Asiana's included, by the first half of 2027),
+        // and the page gives one current target.
+        // On joining: "탑승권에 기재된 승객 이름과 좌석번호를 입력하고 광고를
+        // 시청하면 접속이 완료된다. 별도의 회원가입 절차는 없다." The free-terms
+        // row for Korean Air restates this sentence.
+        fact: "Korean Air said its free Starlink Wi-Fi would begin on September 15, 2026 on four converted aircraft, three Airbus A350-900s and one Boeing 777-300ER, flying medium- and long-haul routes to the Americas, Europe and Southeast Asia first, and some short-haul routes too. The service is free in every cabin class with no separate sign-up: the Korean Air Wi-Fi portal asks for the passenger name and seat number on the boarding pass and shows an advert.",
         asOf: "2026-09-11",
         brands: ["KE"],
         source: {
@@ -1533,7 +1533,12 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         replacedBy: { asOf: "2026-10-26", opens: "Korean Air says its goal" },
       },
       {
-        fact: "Asiana's day-one Starlink fleet is nine Airbus A350-900s and one A330-300, mainly on medium- and long-haul routes to the Americas, Europe, and Southeast Asia, with free access across all cabin classes.",
+        // The last sentence is the writer's own advice, attributed to nobody:
+        // "expect the LEO-class speeds [...] with the usual onboard portal flow
+        // rather than a separate membership signup." Held as the writer's, so
+        // the free-terms row for Asiana can say what the report says and no
+        // more. Nothing held gives Asiana's own words on joining.
+        fact: "Asiana's day-one Starlink fleet is nine Airbus A350-900s and one A330-300, mainly on medium- and long-haul routes to the Americas, Europe, and Southeast Asia, with free access across all cabin classes. The report's writer tells travellers to expect the usual onboard portal flow rather than a separate membership signup, and does not say that Asiana said so.",
         asOf: "2026-09-15",
         brands: ["OZ"],
         source: {

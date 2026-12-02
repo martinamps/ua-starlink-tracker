@@ -27,6 +27,9 @@ import {
  * source says it in words:
  * - "no-login": the source says no login or account is needed. "Free for all
  *   customers" or "in all cabins" is not that: it says who, not how.
+ * - "no-signup": the source says there is no sign-up, and names a portal step
+ *   that takes details from the boarding pass. Not "no-login": its words are
+ *   about joining, and the portal still asks who you are.
  * - "account": an account with the airline or its loyalty programme.
  * - "sign-in": a sign-in step that takes an email address or a member number,
  *   so no membership is required.
@@ -36,6 +39,7 @@ import {
  * Silence is never filed under an answer nobody gave. */
 export type FreeTermsAccess =
   | "no-login"
+  | "no-signup"
   | "account"
   | "sign-in"
   | "some"
@@ -226,15 +230,25 @@ const DEFS: readonly FreeTermsDef[] = [
     limit: "$8 per device per flight otherwise",
     facts: ["https://simpleflying.com/southwest-first-starlink-wifi-flight-300-jets-2026/"],
   },
+  // One entry, two airlines, a row each: Korean Air's release speaks for its
+  // own portal alone, and the report held for Asiana is not the airline's word.
   {
     slug: "korean-air",
-    access: "unstated",
+    name: "Korean Air",
+    access: "no-signup",
     freeFor: "passengers in every cabin class on Starlink aircraft",
-    need: null,
+    need: "No sign-up. The Korean Air Wi-Fi portal asks for the passenger name and seat number on your boarding pass and shows an advert",
     facts: [
       "https://news.koreanair.com/%eb%8c%80%ed%95%9c%ed%95%ad%ea%b3%b5-9%ec%9b%94-15%ec%9d%bc%eb%b6%80%ed%84%b0-%ec%8a%a4%ed%83%80%eb%a7%81%ed%81%ac-%ea%b8%b0%eb%b0%98-%ea%b8%b0%eb%82%b4-%ec%99%80%ec%9d%b4%ed%8c%8c%ec%9d%b4-%ec%84%9c/",
-      "https://teslanorth.com/2026/09/15/asiana-airlines-starlink-free-wifi-onboard/",
     ],
+  },
+  {
+    slug: "korean-air",
+    name: "Asiana Airlines",
+    access: "unsettled",
+    freeFor: "passengers in all cabin classes",
+    need: "Not stated by Asiana in the report cited here. Its writer tells travellers to expect the usual onboard portal flow rather than a separate membership signup",
+    facts: ["https://teslanorth.com/2026/09/15/asiana-airlines-starlink-free-wifi-onboard/"],
   },
   {
     slug: "gulf-air",
@@ -383,7 +397,7 @@ function resolve(def: FreeTermsDef): FreeTermsRow | null {
 }
 
 /** The slugs and fact URLs as written, for the test that holds each to a fact. */
-export const FREE_TERMS_DEFS: ReadonlyArray<Pick<FreeTermsDef, "slug" | "facts">> = DEFS;
+export const FREE_TERMS_DEFS: ReadonlyArray<Pick<FreeTermsDef, "slug" | "name" | "facts">> = DEFS;
 
 const ROWS: readonly FreeTermsRow[] = DEFS.map(resolve).filter(
   (r): r is FreeTermsRow => r !== null
