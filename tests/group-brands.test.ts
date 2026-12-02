@@ -5,7 +5,13 @@
  */
 
 import { beforeAll, describe, expect, test } from "bun:test";
-import { brandAnchor, brandGroups, brandLines } from "../src/airlines/group-brands";
+import {
+  type BrandLine,
+  brandAnchor,
+  brandFactIds,
+  brandGroups,
+  brandLines,
+} from "../src/airlines/group-brands";
 import { SITES } from "../src/airlines/registry";
 import {
   AIRLINE_FACTS,
@@ -35,6 +41,26 @@ const words = (markup: string) => markup.replace(/<[^>]+>/g, "");
 const panelOf = (body: string) =>
   body.match(/<section[^>]*data-group-brands=""[^>]*>([\s\S]*?)<\/section>/)?.[1];
 
+/** The panel's rows as the stylesheet counts them: own lines and group rows,
+ * in markup order. A receipt is a nested <li> with no attribute. */
+const panelRows = (panel: string) =>
+  [...panel.matchAll(/<li (id="([^"]+)" data-brand-own=""|data-brand-group="[^"]*")[^>]*>/g)].map(
+    (m) => ({ own: m[2] as string | undefined, at: m.index as number, tag: m[0] })
+  );
+/** One group row's markup, from its opening tag to the next row or the end. */
+function groupRowOf(panel: string, firstBrand: string): string {
+  const rows = panelRows(panel);
+  for (const [i, row] of rows.entries()) {
+    if (row.own) continue;
+    const markup = panel.slice(row.at, rows[i + 1]?.at ?? panel.length);
+    if (words(markup).includes(firstBrand)) return markup;
+  }
+  throw new Error(`no group row holds ${firstBrand}`);
+}
+/** How many rows after a brand's own line its group's row is. */
+const hopsOf = (brands: BrandLine[], b: BrandLine) =>
+  1 + brands.slice(brands.indexOf(b) + 1).filter((x) => x.anchor).length;
+
 const groupEntries = () =>
   contentOnlyFacts().filter(
     (e) => Object.keys(e.brandCodes ?? {}).length + (e.sharedCodeBrands ?? []).length > 0
@@ -56,9 +82,14 @@ describe("each airline in the group", () => {
       expect(groups.length, entry.slug).toBeGreaterThan(0);
       expect(groups.length, entry.slug).toBeLessThanOrEqual(3);
       for (const g of groups) {
-        expect(panel, entry.slug).toContain(escaped(g.brands.map((b) => b.name).join(", ")));
+        expect(words(panel), entry.slug).toContain(escaped(g.brands.map((b) => b.name).join(", ")));
         expect(panel, entry.slug).toContain(escaped(g.text));
       }
+      // A reader's words: none of the team's shorthand, and no sentence that
+      // points "below" at a date and a link.
+      expect(words(panel), entry.slug).not.toMatch(
+        /fact of (its|their) own|dated fact below|is below\./
+      );
     }
   });
 
@@ -106,6 +137,49 @@ describe("each airline in the group", () => {
     expect(lines).toBeGreaterThan(15);
   });
 
+  test("each date in the panel links to its dated row, which is on the page, open, with the fact's words", async () => {
+    let linked = 0;
+    for (const entry of groupEntries()) {
+      const body = await page(entry.slug);
+      const panel = panelOf(body) as string;
+      const ids = brandFactIds(entry);
+      const rested = brandLines(entry).flatMap((b) =>
+        b.groupPlan ? [b.fact, b.groupPlan] : [b.fact]
+      );
+      expect(new Set(ids.values()).size, entry.slug).toBe(ids.size);
+      expect([...ids.keys()].sort(), entry.slug).toEqual([...new Set(rested)].sort());
+      const list = body.slice(body.indexOf(`${escaped(entry.name)}: sources`));
+      const fold = list.indexOf("<details");
+      for (const [fact, id] of ids) {
+        linked++;
+        expect(id, entry.slug).toMatch(/^fact-\d{4}-\d{2}(-\d{2})?(-\d+)?$/);
+        expect(panel, id).toContain(`<a href="#${id}"`);
+        // One element with that id, and it is the row that holds the words.
+        expect(body.split(` id="${id}"`).length, id).toBe(2);
+        const row = list.match(new RegExp(`<li id="${id}"[^>]*>([\\s\\S]*?)</li>`));
+        if (!row) throw new Error(`${entry.slug}: no row with id ${id}`);
+        expect(row[1], id).toContain(escaped(fact.fact).replace(/"/g, "&quot;"));
+        // A link into a closed fold would lead nowhere a reader can see.
+        if (fold > -1) expect(list.indexOf(row[0]), id).toBeLessThan(fold);
+      }
+      // Every date the panel shows is such a link, with its arrow.
+      const dates = [...panel.matchAll(/(as of|checked) <span class="text-primary">/g)].length;
+      expect([...panel.matchAll(/<a href="#fact-[^"]+"[^>]*>(as of|checked) /g)].length).toBe(
+        dates
+      );
+      expect(dates, entry.slug).toBeGreaterThan(0);
+    }
+    expect(linked).toBeGreaterThan(12);
+    // No other page gives a row an id: two lists share /compare pages.
+    for (const path of [
+      "/airlines/air-france",
+      "/airlines/emirates",
+      "/compare/alaska-vs-united",
+    ]) {
+      expect(await (await get(path)).text(), path).not.toContain('id="fact-');
+    }
+  });
+
   test("a brand with a flight code stands where a lookup under that code puts it", () => {
     let checked = 0;
     for (const entry of groupEntries()) {
@@ -123,15 +197,31 @@ describe("each airline in the group", () => {
           expect(line.kind, name).toBe("named");
           expect(line.fact.fact, name).toContain(name);
           expect(line.fact.brands ?? [], name).not.toContain(code);
-          expect(line.own, name).toContain("no dated fact of");
+          expect(line.own, name).toStartWith(
+            `We hold no Starlink announcement from ${name} itself. `
+          );
+          // Then whose announcement names it, and that fact's own words.
+          const speaker = Object.entries(entry.brandCodes ?? {}).find(([c]) =>
+            line.fact.brands?.includes(c)
+          )?.[1].name;
+          expect(line.fact.brands?.length, name).toBe(1);
+          expect(line.own, name).toContain(
+            `${speaker ?? brandLines(entry)[0].name}'s announcement of ${formatFactDate(line.fact.asOf as string)} names it: `
+          );
+          expect(line.own, name).toEndWith(line.fact.fact);
           continue;
         }
         checked++;
         expect(line.status, name).toBe(info.status);
         expect(line.fact.fact, name).toBe(info.fact);
         expect(line.kind === "flying", name).toBe(info.flying);
-        if (line.kind === "flying") expect(line.own, name).toBe(info.fact);
-        else expect(line.own, name).toStartWith(`${info.lead.replace(info.airline, name)}.`);
+        if (line.kind === "flying") {
+          // The answer first, then the lookup's own fact, whole. "Part of
+          // its fleet" is said only of a standing that is still installing.
+          expect(line.own, name).toEndWith(info.fact);
+          expect(info.status, name).toBe("installing");
+          expect(line.own, name).toBe(`Yes, on part of its fleet. ${info.fact}`);
+        } else expect(line.own, name).toStartWith(`${info.lead.replace(info.airline, name)}.`);
         // "Its group's plan" exactly where the lookup's caveat says so.
         expect(line.own.includes("The plan is its group's."), name).toBe(
           info.caveat.includes("its group's plan")
@@ -155,6 +245,8 @@ describe("each airline in the group", () => {
             `Not yet: Starlink is announced for ${b.name}, and we hold no report of an aircraft flying with it.`
           );
           expect(g.text.includes("their group's"), b.name).toBe(b.own.includes("its group's"));
+          expect(g.text.includes("at either of them"), b.name).toBe(g.brands.length === 2);
+          expect(g.text.includes("at any of them"), b.name).toBe(g.brands.length > 2);
         }
       }
     }
@@ -196,10 +288,19 @@ describe("each airline in the group", () => {
   test("the panel links to no other airline page", async () => {
     for (const entry of groupEntries()) {
       const panel = panelOf(await page(entry.slug)) as string;
+      const rowIds = new Set(brandFactIds(entry).values());
+      let rows = 0;
       for (const [, href] of panel.matchAll(/href="([^"]+)"/g)) {
+        // A dated row of this same page, or a source.
+        if (href.startsWith("#")) {
+          rows++;
+          expect(rowIds.has(href.slice(1)), `${entry.slug} ${href}`).toBe(true);
+          continue;
+        }
         expect(href, entry.slug).toMatch(/^https?:\/\//);
         expect(href, entry.slug).not.toContain(hub.canonicalHost);
       }
+      expect(rows, entry.slug).toBeGreaterThan(0);
     }
   });
 });
@@ -240,11 +341,21 @@ describe("a brand's redirect opens the panel on its own line", () => {
     expect(brands).toBeGreaterThan(15);
   });
 
-  test("the anchored line is in the page, hidden until targeted, ahead of the grouped lines, with the brand's own words", async () => {
+  test("the anchored line is in the page, hidden until targeted, drawn first, directly before its group's row, with the brand's own words", async () => {
     for (const entry of groupEntries()) {
       const body = await page(entry.slug);
       const panel = panelOf(body) as string;
-      const firstGroup = panel.indexOf("data-brand-group=");
+      // In the markup each group's own lines stand directly before its row,
+      // in the group's order: the stylesheet counts rows from one to the other.
+      expect(
+        panelRows(panel).map((r) => r.own ?? "group"),
+        entry.slug
+      ).toEqual(
+        brandGroups(entry).flatMap((g) => [
+          ...g.brands.flatMap((b) => (b.anchor ? [b.anchor] : [])),
+          "group",
+        ])
+      );
       for (const line of brandLines(entry)) {
         if (!line.anchor) continue;
         const own = panel.match(
@@ -252,9 +363,8 @@ describe("a brand's redirect opens the panel on its own line", () => {
         );
         if (!own) throw new Error(`${entry.slug}: no own line for ${line.anchor}`);
         expect(own[1].split(" "), line.anchor).toEqual(
-          expect.arrayContaining(["hidden", "target:block"])
+          expect.arrayContaining(["hidden", "target:block", "order-first"])
         );
-        expect(panel.indexOf(own[0]), line.anchor).toBeLessThan(firstGroup);
         expect(own[2], line.anchor).toContain(escaped(line.name));
         expect(own[2], line.anchor).toContain(escaped(line.own));
         expect(own[2], line.anchor).toContain(`href="${escaped(line.fact.source.url)}"`);
@@ -270,8 +380,102 @@ describe("a brand's redirect opens the panel on its own line", () => {
     if (!href) throw new Error("no stylesheet link");
     const css = await (await get(href)).text();
     expect(css).toContain(".target\\:block:target{display:block}");
+    expect(css).toContain(".order-first{order:-");
     const panel = panelOf(body) as string;
     expect(panel).not.toMatch(/<script|onclick|onload/i);
+  });
+
+  test("a brand that arrives by its own name is not said a second time in its group's row", async () => {
+    const css = await (async () => {
+      const href = (await page("lufthansa")).match(
+        /<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"/
+      )?.[1];
+      return (await get(href as string)).text();
+    })();
+    const hide = css.match(
+      /\[data-brand-own\]:target\+\[data-brand-group\]\[data-solo\][^{]*\{display:none\}/
+    )?.[0];
+    if (!hide) throw new Error("no rule hides a targeted brand's second mention");
+    const show = css.match(
+      /\[data-brand-own\]:target\+li \[data-alone\][^{]*\{display:inline\}/
+    )?.[0];
+    if (!show) throw new Error("no rule shows the other brand's own sentence");
+    const rule = (hops: number, attr: string) =>
+      `[data-brand-own]:target${"+li".repeat(hops)} ${attr}`;
+    let named = 0;
+    let solo = 0;
+    let pairs = 0;
+    for (const entry of groupEntries()) {
+      const panel = panelOf(await page(entry.slug)) as string;
+      for (const g of brandGroups(entry)) {
+        const row = groupRowOf(panel, g.brands[0].name);
+        const anchored = g.brands.filter((b) => b.anchor);
+        // A row that holds only that brand goes whole.
+        expect(row.startsWith('<li data-brand-group="'), entry.slug).toBe(true);
+        expect(/^<li[^>]* data-solo=""/.test(row), g.brands[0].name).toBe(
+          g.brands.length === 1 && anchored.length === 1
+        );
+        if (g.brands.length === 1) {
+          solo += anchored.length;
+          continue;
+        }
+        for (const b of anchored) {
+          named++;
+          const hops = hopsOf(g.brands, b);
+          // Its name, wherever the row says it, is marked with the count the
+          // stylesheet holds a rule for.
+          const marked = [
+            ...row.matchAll(
+              new RegExp(
+                `<span data-hops="(\\d)">(?:<span[^>]*>, </span>)?${escaped(b.name)}</span>`,
+                "g"
+              )
+            ),
+          ];
+          expect(marked.length, b.name).toBeGreaterThan(0);
+          // Outside those marks, the hidden sentences and the source links'
+          // own labels, the row does not say it.
+          const rest = row
+            .replace(/<a [\s\S]*?<\/a>/g, "")
+            .replace(/<span class="hidden"[\s\S]*?<\/span>/g, "")
+            .replace(/<span data-hops="\d">(?:<span[^>]*>, <\/span>)?[^<]*<\/span>/g, "");
+          expect(words(rest), b.name).not.toContain(escaped(b.name));
+          for (const m of marked) expect(Number(m[1]), b.name).toBe(hops);
+          expect(hide, b.name).toContain(rule(hops, `[data-hops="${hops}"]`));
+        }
+        // The first name's comma goes with it.
+        if (anchored.includes(g.brands[0])) {
+          expect(row, g.brands[0].name).toContain(
+            `<span data-hops="${hopsOf(g.brands, g.brands[0])}">, </span>`
+          );
+        }
+        // Two brands less one is one brand: the sentence said of both gives
+        // way to the other's own sentence.
+        const alone = [
+          ...row.matchAll(/<span class="hidden" data-alone="" data-hops="(\d)">([^<]*)<\/span>/g),
+        ];
+        if (g.brands.length !== 2) {
+          expect(alone.length, entry.slug).toBe(0);
+          expect(row, entry.slug).not.toContain("data-plural");
+          continue;
+        }
+        pairs++;
+        expect(row).toContain(`<span data-plural="">${escaped(g.text)}</span>`);
+        expect(alone.map((m) => [Number(m[1]), m[2]])).toEqual(
+          anchored.map((b) => [
+            hopsOf(g.brands, b),
+            escaped((g.brands.find((x) => x !== b) as BrandLine).own),
+          ])
+        );
+        for (const m of alone) {
+          expect(show).toContain(rule(Number(m[1]), `[data-alone][data-hops="${m[1]}"]`));
+          expect(hide).toContain(rule(Number(m[1]), "[data-plural]"));
+        }
+      }
+    }
+    expect(named).toBeGreaterThan(10);
+    expect(solo).toBeGreaterThan(1);
+    expect(pairs).toBeGreaterThan(2);
   });
 
   test("a page with anchored lines keeps its one slug as its address for search engines", async () => {
@@ -302,10 +506,12 @@ describe("a brand's redirect opens the panel on its own line", () => {
 });
 
 describe("the dated rows read on a phone", () => {
-  const rows = (markup: string) => markup.split('<li class="py-3 border-b').length - 1;
+  const rows = (markup: string) =>
+    markup.split(/<li (?:id="[^"]*" )?class="py-3 border-b/).length - 1;
 
-  test("a long list keeps its newest three open and folds the rest under one line that says how many and back to when", async () => {
+  test("a long list keeps its newest three open, and the rows the group panel links to, and folds the rest under one line that says how many and back to when", async () => {
     let folded = 0;
+    let kept = 0;
     for (const entry of contentOnlyFacts()) {
       const facts = currentFacts(entry.facts);
       const body = await page(entry.slug);
@@ -315,22 +521,33 @@ describe("the dated rows read on a phone", () => {
         expect(fold, entry.slug).toBeNull();
         continue;
       }
+      // A row the group panel links to stays open with the newest three.
+      const linked = brandFactIds(entry);
+      const open = facts.filter((f, i) => i < 3 || linked.has(f));
+      if (linked.size > 0) kept += open.length - 3;
       folded++;
       if (!fold) throw new Error(`${entry.slug}: ${facts.length} rows and no fold`);
       expect(fold[0], entry.slug).not.toMatch(/<details[^>]* open/);
       const summary = words(fold[1].match(/<summary[^>]*>([\s\S]*?)<\/summary>/)?.[1] ?? "");
-      const oldest = formatFactDate(factStamp(facts[facts.length - 1]).date);
-      expect(summary, entry.slug).toBe(`Earlier: ${facts.length - 3} more, back to ${oldest}`);
-      expect(rows(fold[1]), entry.slug).toBe(facts.length - 3);
-      expect(rows(list.slice(0, list.indexOf("<details"))), entry.slug).toBe(3);
-      // The newest three are the open ones; nothing is dropped.
+      const hidden = facts.filter((f) => !open.includes(f));
+      const oldest = formatFactDate(factStamp(hidden[hidden.length - 1]).date);
+      expect(summary, entry.slug).toBe(`Earlier: ${hidden.length} more, back to ${oldest}`);
+      expect(rows(fold[1]), entry.slug).toBe(hidden.length);
+      expect(rows(list.slice(0, list.indexOf("<details"))), entry.slug).toBe(open.length);
+      // Nothing is dropped, and the open rows keep the list's order.
+      const places = facts.map((f) => list.indexOf(escaped(f.fact).replace(/"/g, "&quot;")));
       for (const [i, f] of facts.entries()) {
-        const at = list.indexOf(escaped(f.fact).replace(/"/g, "&quot;"));
-        expect(at, `${entry.slug} row ${i}`).toBeGreaterThan(-1);
-        expect(at < list.indexOf("<details"), `${entry.slug} row ${i}`).toBe(i < 3);
+        expect(places[i], `${entry.slug} row ${i}`).toBeGreaterThan(-1);
+        expect(places[i] < list.indexOf("<details"), `${entry.slug} row ${i}`).toBe(
+          open.includes(f)
+        );
       }
+      const openPlaces = open.map((f) => places[facts.indexOf(f)]);
+      expect(openPlaces, entry.slug).toEqual([...openPlaces].sort((a, b) => a - b));
     }
     expect(folded).toBeGreaterThan(0);
+    // Somewhere the panel does hold a row out of the fold.
+    expect(kept).toBeGreaterThan(0);
   });
 
   test("a source link's arrow is held to the label's last word", async () => {
@@ -393,5 +610,115 @@ describe("Air Busan and Air Seoul", () => {
     ]);
     expect(groups[0].text).not.toContain("group's");
     expect(groups[1].text).toContain("The plan is their group's.");
+  });
+
+  test('"the plan is their group\'s" is cited to the fact in which the group speaks, beside the report that names them', async () => {
+    let cited = 0;
+    for (const entry of groupEntries()) {
+      const panel = panelOf(await page(entry.slug)) as string;
+      for (const [code, brand] of Object.entries(entry.brandCodes ?? {})) {
+        const line = brandLines(entry).find((b) => b.name === brand.name);
+        if (!brand.groupFact) {
+          expect(line?.groupPlan, brand.name).toBeUndefined();
+          continue;
+        }
+        cited++;
+        expect(brand.namedByGroup, brand.name).toBe(true);
+        const plan = line?.groupPlan;
+        if (!plan) throw new Error(`${brand.name}: no group plan fact`);
+        // A current fact of this entry, the group's own words (not a report),
+        // which names the brand; and not the fact the lookup answers with.
+        expect(currentFacts(entry.facts), brand.name).toContain(plan);
+        expect(plan.source.url, brand.name).toBe(brand.groupFact);
+        expect(plan.source.secondHand, brand.name).toBeUndefined();
+        expect(plan.fact, brand.name).toContain(brand.name);
+        expect(plan, brand.name).not.toBe(line?.fact);
+        expect(untrackedAirlineInfo(`${code}100`)?.fact, brand.name).toBe(line?.fact.fact);
+        // Shown under the brand's own line and once in its group's row.
+        const own = panel.match(new RegExp(`<li id="${brand.alias}"[\\s\\S]*?</li>`))?.[0] ?? "";
+        const row = groupRowOf(panel, brand.name);
+        for (const markup of [own, row]) {
+          expect(words(markup), brand.name).toContain(escaped("The group's plan: "));
+          expect(markup.split(`href="${escaped(plan.source.url)}"`).length, brand.name).toBe(2);
+        }
+        const group = brandGroups(entry).find((g) => g.brands.some((b) => b.name === brand.name));
+        expect(group?.sources.filter((s) => s.groupPlan).map((s) => s.fact)).toEqual([plan]);
+      }
+    }
+    expect(cited).toBeGreaterThan(1);
+  });
+});
+
+describe("the panel says one state for one airline, in a reader's words", () => {
+  test("a flying group's pill and sentence agree, and neither is the stage word of the page", async () => {
+    let flying = 0;
+    for (const entry of groupEntries()) {
+      const panel = panelOf(await page(entry.slug)) as string;
+      for (const g of brandGroups(entry).filter((x) => x.kind === "flying")) {
+        flying++;
+        expect(g.statusLabel).toBe("Part of the fleet");
+        expect(g.text).toStartWith(
+          g.brands.length > 1
+            ? "Yes, on part of each airline's fleet, "
+            : "Yes, on part of its fleet, "
+        );
+        const row = groupRowOf(panel, g.brands[0].name);
+        expect(words(row)).toContain("Part of the fleet");
+        expect(words(row)).not.toMatch(/Installing|Flying with Starlink/);
+      }
+    }
+    expect(flying).toBeGreaterThan(2);
+  });
+
+  test("where a group rests on several facts, each receipt is one run of text: the brands, the date, the source", async () => {
+    let lists = 0;
+    for (const entry of groupEntries()) {
+      const panel = panelOf(await page(entry.slug)) as string;
+      for (const g of brandGroups(entry)) {
+        const row = groupRowOf(panel, g.brands[0].name);
+        const receipts = row.match(/<ul[^>]*data-brand-receipts=""[^>]*>([\s\S]*?)<\/ul>/)?.[1];
+        if (!receipts) throw new Error(`${entry.slug}: no receipts`);
+        const items = receipts.split(/<li[^>]*>/).slice(1);
+        expect(items.length, entry.slug).toBe(g.sources.length);
+        for (const [i, s] of g.sources.entries()) {
+          const stamp = factStamp(s.fact);
+          const label = s.groupPlan
+            ? "The group's plan: "
+            : g.sources.length > 1
+              ? `${s.names.join(", ")}: `
+              : "";
+          // No block inside: name, date and link wrap as one line of text.
+          expect(items[i], entry.slug).not.toMatch(/<(div|p|li)\b/);
+          expect(words(items[i]), entry.slug).toStartWith(
+            escaped(`${label}${stamp.label} ${formatFactDate(stamp.date)} ↓ · `)
+          );
+          expect(items[i], entry.slug).toContain(`href="${escaped(s.fact.source.url)}"`);
+        }
+        if (g.sources.length > 1) lists++;
+      }
+    }
+    expect(lists).toBeGreaterThan(3);
+  });
+
+  test("the Indigo panel gives no airline a year, and says in plain words that three have announced nothing themselves", async () => {
+    const indigo = AIRLINE_FACTS.find((e) => e.slug === "cebu-pacific-indigo");
+    if (!indigo) throw new Error("no cebu-pacific-indigo entry");
+    // Every held fact that names 2027 is Frontier's own, so no shared
+    // sentence of the panel may give the year.
+    const dated = currentFacts(indigo.facts).filter((f) => /2027/.test(f.fact));
+    expect(dated.length).toBeGreaterThan(0);
+    for (const f of dated) expect(f.brands).toEqual(["F9"]);
+    const body = await page(indigo.slug);
+    const panel = words(
+      (panelOf(body) as string).replace(/<li id="[^"]*" data-brand-own=""[\s\S]*?<\/li>/g, "")
+    );
+    expect(panel).not.toMatch(/\b20(2[7-9]|3\d)\b/);
+    expect(panel).toContain("Named only");
+    expect(panel).toContain(
+      "We hold no Starlink announcement from any of these airlines themselves. Cebu Pacific&#x27;s announcement of Jul 14, 2026 names each of them, and is linked below."
+    );
+    const named = brandGroups(indigo).find((g) => g.kind === "named");
+    expect(named?.brands.map((b) => b.name)).toEqual(["Wizz Air", "Volaris", "JetSMART"]);
+    for (const code of ["W6", "Y4", "JA"]) expect(untrackedAirlineInfo(`${code}100`)).toBeNull();
   });
 });

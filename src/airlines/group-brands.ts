@@ -16,6 +16,7 @@ import {
   type RolloutFactsStatus,
   factStamp,
   factsBySlug,
+  formatFactDate,
 } from "./rollout-facts";
 import { untrackedAirlineInfo } from "./untracked-airline";
 
@@ -38,6 +39,9 @@ export interface BrandLine {
   byGroup: boolean;
   /** The dated fact the line rests on. */
   fact: RolloutFact;
+  /** Where `byGroup`: the entry's fact in which the group itself speaks, when
+   * `fact` is a report that names no announcer. */
+  groupPlan?: RolloutFact;
   /** The brand's line where it stands alone. */
   own: string;
   /** False where `own` is worded for this brand alone and no shared sentence
@@ -51,18 +55,41 @@ export interface BrandGroup {
   statusLabel?: string;
   brands: BrandLine[];
   text: string;
-  /** Each distinct fact the group's brands rest on, with the brands it is for. */
-  sources: Array<{ fact: RolloutFact; names: string[] }>;
+  /** Each distinct fact the group's brands rest on, with the brands it is
+   * for. `groupPlan` marks the fact that carries "the plan is their group's",
+   * which is for all of them. */
+  sources: Array<{ fact: RolloutFact; names: string[]; groupPlan?: true }>;
 }
 
 const NO_REPORT = "we hold no report of an aircraft flying with it";
+
+/** A flying brand's answer in a reader's words. The lookup holds none for a
+ * flying code (its lead is "What we know about …"), so the answer is worded
+ * from the standing alone: an airline still installing flies Starlink on part
+ * of its fleet. Any other flying standing keeps the stage word and no opener. */
+const FLYING_ANSWER: Partial<Record<RolloutFactsStatus, { pill: string; opens: string }>> = {
+  installing: { pill: "Part of the fleet", opens: "Yes, on part of" },
+};
+
+/** "Cebu Pacific's announcement of Jul 14, 2026": whose a fact is, where it
+ * speaks for exactly one brand of the entry and carries its source's date. */
+function announcementOf(entry: AirlineFactsEntry, fact: RolloutFact): string | null {
+  const [code, ...others] = fact.brands ?? [];
+  if (!code || others.length > 0 || !fact.asOf) return null;
+  const speaker =
+    code === entry.iata
+      ? (entry.ownBrand?.name ?? entry.titleName ?? entry.shortName)
+      : entry.brandCodes?.[code]?.name;
+  return speaker ? `${speaker}'s announcement of ${formatFactDate(fact.asOf)}` : null;
+}
 
 function codeBrand(
   entry: AirlineFactsEntry,
   code: string,
   name: string,
   alias: string | undefined,
-  byGroup: boolean
+  byGroup: boolean,
+  groupFact?: string
 ): BrandLine | null {
   const info = untrackedAirlineInfo(`${code}1`);
   if (!info) {
@@ -70,16 +97,19 @@ function codeBrand(
     const naming = entry.facts
       .filter((f) => !f.superseded && f.fact.includes(name))
       .sort((a, b) => factStamp(b).date.localeCompare(factStamp(a).date))[0];
-    if (!naming) return null;
+    const announcement = naming && announcementOf(entry, naming);
+    if (!naming || !announcement) return null;
     return {
       name,
       anchor: alias,
       kind: "named",
       status: entry.status,
-      statusLabel: "No fact of its own",
+      // Short: a pill does not wrap, and a longer one is wider than a phone
+      // at a large text size. The sentence beside it says the rest.
+      statusLabel: "Named only",
       byGroup: false,
       fact: naming,
-      own: `${name} is named in the dated fact below, which speaks for another airline of its group. We hold no dated fact of ${name}'s own.`,
+      own: `We hold no Starlink announcement from ${name} itself. ${announcement} names it: ${naming.fact}`,
       shares: true,
     };
   }
@@ -89,15 +119,29 @@ function codeBrand(
   // a page titled after several brands is not the one brand's name.
   const lead = info.lead.replace(info.airline, name);
   const base = { name, anchor: alias, status: info.status, fact };
-  if (info.flying) return { ...base, kind: "flying", byGroup: false, own: fact.fact, shares: true };
+  if (info.flying) {
+    const answer = FLYING_ANSWER[info.status];
+    return {
+      ...base,
+      kind: "flying",
+      statusLabel: answer?.pill,
+      byGroup: false,
+      own: answer ? `${answer.opens} its fleet. ${fact.fact}` : fact.fact,
+      shares: true,
+    };
+  }
   if (info.status !== "announced") {
     return { ...base, kind: "other", byGroup: false, own: `${lead}.`, shares: false };
   }
   const groups = byGroup ? " The plan is its group's." : "";
+  const groupPlan = byGroup
+    ? entry.facts.find((f) => !f.superseded && f.source.url === groupFact && f !== fact)
+    : undefined;
   return {
     ...base,
     kind: "announced",
     byGroup,
+    ...(groupPlan ? { groupPlan } : {}),
     own: `${lead}.${groups}`,
     // Only the plain "not yet" is said of several at once: a lead that says a
     // rollout is underway, or bounds the clause by a trial, is one brand's.
@@ -121,7 +165,14 @@ export function brandLines(entry: AirlineFactsEntry): BrandLine[] {
   if (!own || own.kind === "named") return [];
   const lines: BrandLine[] = [own];
   for (const [code, brand] of coded) {
-    const line = codeBrand(entry, code, brand.name, brand.alias, Boolean(brand.namedByGroup));
+    const line = codeBrand(
+      entry,
+      code,
+      brand.name,
+      brand.alias,
+      Boolean(brand.namedByGroup),
+      brand.groupFact
+    );
     if (line) lines.push(line);
   }
   for (const brand of shared) {
@@ -142,18 +193,23 @@ export function brandLines(entry: AirlineFactsEntry): BrandLine[] {
   return lines.length > 1 ? lines : [];
 }
 
-function sharedText(kind: BrandKind, byGroup: boolean, brands: BrandLine[]): string {
+function sharedText(entry: AirlineFactsEntry, byGroup: boolean, brands: BrandLine[]): string {
+  const [first] = brands;
+  const { kind } = first;
   const many = brands.length > 1;
   if (kind === "flying") {
-    return `Flying with Starlink, by the dated facts we hold. The newest ${many ? "for each is" : "is"} below.`;
+    const answer = FLYING_ANSWER[first.status];
+    const opens = answer
+      ? `${answer.opens} ${many ? "each airline's" : "its"} fleet`
+      : "Flying with Starlink";
+    return `${opens}, by the dated facts we hold. The newest ${many ? "for each is" : "is"} linked below.`;
   }
+  if (!many) return first.own;
   if (kind === "named") {
-    return many
-      ? "Each is named in the dated fact below, which speaks for another airline of the group. We hold no dated fact of their own."
-      : brands[0].own;
+    const announcement = announcementOf(entry, first.fact);
+    return `We hold no Starlink announcement from any of these airlines themselves. ${announcement} names each of them, and is linked below.`;
   }
-  if (!many) return brands[0].own;
-  return `Not yet: Starlink is announced for each, and ${NO_REPORT} at any of them.${byGroup ? " The plan is their group's." : ""}`;
+  return `Not yet: Starlink is announced for each, and ${NO_REPORT} at ${brands.length === 2 ? "either" : "any"} of them.${byGroup ? " The plan is their group's." : ""}`;
 }
 
 /** The brands grouped by where they stand, in the order they are listed. */
@@ -173,15 +229,38 @@ export function brandGroups(entry: AirlineFactsEntry): BrandGroup[] {
       if (held) held.names.push(b.name);
       else sources.push({ fact: b.fact, names: [b.name] });
     }
+    // Said once for the group, after the facts its brands rest on.
+    for (const b of brands) {
+      if (b.groupPlan && !sources.some((s) => s.fact === b.groupPlan)) {
+        sources.push({ fact: b.groupPlan, names: [], groupPlan: true });
+      }
+    }
     return {
       kind: first.kind,
       status: first.status,
       statusLabel: first.statusLabel,
       brands,
-      text: sharedText(first.kind, first.byGroup, brands),
+      text: sharedText(entry, first.byGroup, brands),
       sources,
     };
   });
+}
+
+/**
+ * The page id of each dated row a brand's line rests on, so the panel can
+ * lead to the row itself: "fact-" and the row's date, numbered where two
+ * linked rows share a date. Empty for a page with no panel.
+ */
+export function brandFactIds(entry: AirlineFactsEntry): Map<RolloutFact, string> {
+  const ids = new Map<RolloutFact, string>();
+  const facts = brandLines(entry).flatMap((b) => (b.groupPlan ? [b.fact, b.groupPlan] : [b.fact]));
+  for (const fact of facts) {
+    if (ids.has(fact)) continue;
+    const base = `fact-${factStamp(fact).date}`;
+    const taken = [...ids.values()].filter((id) => id === base || id.startsWith(`${base}-`)).length;
+    ids.set(fact, taken ? `${base}-${taken + 1}` : base);
+  }
+  return ids;
 }
 
 /** The page anchor an alias's redirect carries: the alias itself where the
