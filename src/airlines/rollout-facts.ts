@@ -100,6 +100,12 @@ interface RolloutFactBase {
   /** Verbatim excerpt of `fact` a type page renders instead of the whole
    * claim, for facts whose other clauses are about a different fleet. */
   pageText?: string;
+  /** The fact is a goal the airline gave before the newest count held for
+   * it (Emirates' January "about 150 by the end of 2026" beside its December
+   * count). The airline page labels the row "Earlier target". Nothing here
+   * says the goal was changed or dropped: no later fact restates it, which is
+   * why it is not `superseded`. */
+  earlierTarget?: true;
   /** A later fact replaces this one's figures (a revised target, a plan
    * overtaken by events). Airline and type pages drop it so two answers never
    * sit side by side; /timeline keeps the dated record. */
@@ -212,6 +218,13 @@ export interface AirlineFactsEntry {
    * speaks for that brand (`brands`) or for the whole group, never with
    * another brand's, and with nothing where there is neither. */
   brandCodes?: Readonly<Record<string, GroupBrand>>;
+  /** A group entry's own brand as its page's group panel names it, where
+   * `shortName` is not that one brand's name, and the alias that redirects
+   * here for it. */
+  ownBrand?: { name?: string; alias?: string };
+  /** Brands that sell their flights under this entry's own code, so no flight
+   * lookup tells them apart, and whose standing is not the entry's. */
+  sharedCodeBrands?: readonly SharedCodeBrand[];
   /** false: no flight number under `iata` is answered from these facts.
    * Virgin Australia's Starlink is on the flights Qatar Airways flies for it,
    * answered in qatar-operated.ts; its own flights keep the bare refusal. */
@@ -225,6 +238,9 @@ export interface AirlineFactsEntry {
 
 export interface GroupBrand {
   name: string;
+  /** The alias of the entry that redirects here for this brand. The redirect
+   * carries it as the page anchor of the brand's own line. */
+  alias?: string;
   /** Where the brand's own standing is not the entry's: a brand no fact
    * reports flying is "announced" inside an entry that is installing. */
   standing?: { status: RolloutFactsStatus; statusLabel: string };
@@ -232,6 +248,18 @@ export interface GroupBrand {
    * airline's release that names it: it has announced nothing itself. A
    * flight answer then calls the plan its group's, not the airline's. */
   namedByGroup?: true;
+}
+
+/** A brand with no code of its own (KLM Cityhopper flies under KL). Held to
+ * the facts' rule: `line` says only what the entry's fact at `fact` (its
+ * source URL) says, and that no fact held announces Starlink for the brand. */
+export interface SharedCodeBrand {
+  name: string;
+  alias: string;
+  /** The pill's words. Never a "no": silence is not the airline's refusal. */
+  statusLabel: string;
+  line: string;
+  fact: string;
 }
 
 // Ordered roughly by how far along each program is; the index groups by
@@ -641,6 +669,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "Emirates expects about 150 aircraft to carry free Starlink Wi-Fi by the end of 2026; the rollout began with the installation of Starlink on 10 Boeing 777s.",
         asOf: "2026-01-28",
+        earlierTarget: true,
         source: {
           label: "Gulf News",
           url: "https://gulfnews.com/business/aviation/dubais-emirates-to-offer-free-starlink-wi-fi-on-150-aircraft-by-end-of-2026-1.500423320",
@@ -769,36 +798,42 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     // code is the brand's own: flights another airline flies for one of them
     // under that code get the same airline-wide line, never a flight answer.
     brandCodes: {
-      LX: { name: "SWISS" },
-      OS: { name: "Austrian Airlines" },
-      SN: { name: "Brussels Airlines" },
+      LX: { name: "SWISS", alias: "swiss" },
+      OS: { name: "Austrian Airlines", alias: "austrian" },
+      SN: { name: "Brussels Airlines", alias: "brussels-airlines" },
       AZ: {
         name: "ITA Airways",
+        alias: "ita-airways",
         standing: { status: "announced", statusLabel: "Announced" },
         namedByGroup: true,
       },
       EW: {
         name: "Eurowings",
+        alias: "eurowings",
         standing: { status: "announced", statusLabel: "Announced" },
         namedByGroup: true,
       },
       WK: {
         name: "Edelweiss",
+        alias: "edelweiss",
         standing: { status: "announced", statusLabel: "Announced" },
         namedByGroup: true,
       },
       "4Y": {
         name: "Discover Airlines",
+        alias: "discover-airlines",
         standing: { status: "announced", statusLabel: "Announced" },
         namedByGroup: true,
       },
       EN: {
         name: "Air Dolomiti",
+        alias: "air-dolomiti",
         standing: { status: "announced", statusLabel: "Announced" },
         namedByGroup: true,
       },
       VL: {
         name: "Lufthansa City Airlines",
+        alias: "lufthansa-city-airlines",
         standing: { status: "announced", statusLabel: "Announced" },
         namedByGroup: true,
       },
@@ -925,6 +960,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     summary:
       "British Airways said on March 19, 2026 that it was fitting Starlink to its 787-8 fleet and that its whole fleet of more than 300 aircraft, not BA Cityflyer, would have it within two years, free in every cabin. We hold no count of fitted aircraft from British Airways. The IAG deal (announced November 2025) covers 500+ aircraft, including Aer Lingus and Iberia.",
     aliases: ["british-airways", "vueling", "level"],
+    ownBrand: { alias: "british-airways" },
     // IAG's deal is the one word held for Vueling and for LEVEL; nothing
     // reports either flying. LEVEL has flown under its own LL code since
     // December 1, 2025 (Travel Extra, December 8, 2025); before that its
@@ -932,11 +968,13 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     brandCodes: {
       VY: {
         name: "Vueling",
+        alias: "vueling",
         standing: { status: "announced", statusLabel: "Announced" },
         namedByGroup: true,
       },
       LL: {
         name: "LEVEL",
+        alias: "level",
         standing: { status: "announced", statusLabel: "Announced" },
         namedByGroup: true,
       },
@@ -1571,7 +1609,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       },
     },
     aliases: ["asiana"],
-    brandCodes: { OZ: { name: "Asiana Airlines" } },
+    brandCodes: { OZ: { name: "Asiana Airlines", alias: "asiana" } },
     facts: [
       {
         // Korean Air and Asiana's first word on order, in Korean Air's own
@@ -2018,9 +2056,12 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     summary:
       "Korean Air said on December 5, 2025 that Starlink would be fitted to all aircraft of its Hanjin Group sister airlines Jin Air, Air Busan and Air Seoul, at Jin Air first on the Boeing 737-8. In a report of November 16, 2026 a Jin Air official said fitting within the year was still the plan; Jin Air had given no service start date.",
     aliases: ["air-busan", "air-seoul"],
+    // Neither has announced anything itself: the words held for both are
+    // Korean Air's release and a newspaper's report, so the plan is called
+    // their group's.
     brandCodes: {
-      BX: { name: "Air Busan" },
-      RS: { name: "Air Seoul" },
+      BX: { name: "Air Busan", alias: "air-busan", namedByGroup: true },
+      RS: { name: "Air Seoul", alias: "air-seoul", namedByGroup: true },
     },
     facts: [
       {
@@ -2035,7 +2076,12 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
-        fact: "The Korea Times reported that Jin Air's plan is to start installing Starlink on its Boeing 737-8s, while Air Busan and Air Seoul were still reviewing which of their aircraft suit the system. It said the three will be merged into one Jin Air after Korean Air and Asiana are integrated.",
+        // Our words for the report's: "Jin Air plans to begin installing
+        // Starlink on its Boeing 737-8 aircraft, while Air Busan and Air Seoul
+        // are reviewing suitable aircraft for the system. The three LCCs will
+        // be merged into converged Jin Air following the integration of
+        // Korean Air and Asiana Airlines."
+        fact: "Jin Air plans to start its Starlink installs with its Boeing 737-8s, and Air Busan and Air Seoul had not yet settled which of their aircraft would take the system, The Korea Times reported. It also reported that the three airlines are to become one Jin Air once Korean Air and Asiana are integrated.",
         asOf: "2026-09-30",
         source: {
           label: "The Korea Times",
@@ -2122,11 +2168,12 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     aliases: ["cebu-pacific", "frontier", "wizz-air", "volaris", "jetsmart"],
     // Wizz Air, Volaris and JetSMART have no fact of their own here yet: only
     // Cebu Pacific's release names them, so their lookups stay unanswered.
+    ownBrand: { name: "Cebu Pacific", alias: "cebu-pacific" },
     brandCodes: {
-      F9: { name: "Frontier" },
-      W6: { name: "Wizz Air" },
-      Y4: { name: "Volaris" },
-      JA: { name: "JetSMART" },
+      F9: { name: "Frontier", alias: "frontier" },
+      W6: { name: "Wizz Air", alias: "wizz-air" },
+      Y4: { name: "Volaris", alias: "volaris" },
+      JA: { name: "JetSMART", alias: "jetsmart" },
     },
     facts: [
       {
@@ -2439,6 +2486,17 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     // KLM Cityhopper sells its flights under KLM's code; Viasat's release
     // below names it with KLM's European fleet.
     aliases: ["klm-cityhopper"],
+    // KLM's Starlink release speaks of intercontinental flights alone, and
+    // nothing held announces Starlink for Cityhopper's regional aircraft.
+    sharedCodeBrands: [
+      {
+        name: "KLM Cityhopper",
+        alias: "klm-cityhopper",
+        statusLabel: "No Starlink announced",
+        line: "Viasat names KLM Cityhopper in its in-flight connectivity rollout across KLM's narrowbody and regional fleets, free for Flying Blue members. We hold no Starlink announcement for KLM Cityhopper.",
+        fact: "https://www.viasat.com/news/latest-news/aviation/2026/klm-to-accelerate-free-in-flight-wi-fi-offering-across-europe--p/",
+      },
+    ],
     summary:
       "KLM chose Starlink for free Wi-Fi on intercontinental flights from mid-2027, rolled out in phases, for Flying Blue members. Its European fleet keeps Viasat, free for Flying Blue members on 68 narrowbody and regional aircraft.",
     facts: [

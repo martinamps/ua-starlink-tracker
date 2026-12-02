@@ -10,6 +10,7 @@
 
 import { aircraftName } from "../airlines/aircraft-families";
 import { freeLineLimit, freeTermsFor, heldFact } from "../airlines/free-terms";
+import { type BrandGroup, type BrandLine, brandGroups } from "../airlines/group-brands";
 import {
   checkedPlaneByPlane,
   countingMethodSentences,
@@ -204,10 +205,32 @@ function FactRow({ fact }: { fact: RolloutFact }) {
             {" · "}
           </>
         )}
+        {/* Said, so a goal given before the newest count is not read beside
+            that count as a second current figure. */}
+        {fact.earlierTarget && (
+          <>
+            <span className="font-mono text-xs uppercase tracking-wider text-primary">
+              Earlier target
+            </span>
+            {" · "}
+          </>
+        )}
         {fact.fact}
       </p>
       <SourceLine stamp={stamp} source={fact.source} />
     </li>
+  );
+}
+
+/** A link's label with its arrow held to the last word: at 360px the arrow
+ * otherwise broke onto a line of its own. */
+function Arrowed({ label }: { label: string }) {
+  const cut = label.lastIndexOf(" ") + 1;
+  return (
+    <>
+      {label.slice(0, cut)}
+      <span className="whitespace-nowrap">{label.slice(cut)} →</span>
+    </>
   );
 }
 
@@ -229,7 +252,7 @@ function SourceLine({
         rel="noopener noreferrer"
         className="text-accent hover:underline"
       >
-        {source.label} →
+        <Arrowed label={source.label} />
       </a>
       {source.mirror && (
         <>
@@ -271,6 +294,86 @@ function FlyerCheckPanel({ check }: { check: FlyerCheck }) {
   );
 }
 
+const BRAND_PILL: Record<BrandLine["kind"], Tone | null> = {
+  flying: null,
+  announced: null,
+  other: null,
+  named: "neutral",
+  written: "neutral",
+};
+
+/** The stage word and colour the lists give that standing, or the roster's
+ * own words where it gives them. Short, so it never wraps: the page's own
+ * status pill stays the one wrapping pill on the page. */
+function BrandPill({ of }: { of: Pick<BrandLine, "kind" | "status" | "statusLabel"> }) {
+  const stage = factsStage({ status: of.status, statusLabel: of.statusLabel ?? "" });
+  return (
+    <Pill tone={BRAND_PILL[of.kind] ?? stageTone(stage.stage)}>
+      {of.statusLabel ?? stage.label}
+    </Pill>
+  );
+}
+
+function BrandGroupRow({ group }: { group: BrandGroup }) {
+  return (
+    <li className="py-3 border-b border-subtle last:border-0" data-brand-group={group.kind}>
+      <p className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-1 text-sm text-primary">
+        <BrandPill of={group} />
+        <span className="min-w-0">{group.brands.map((b) => b.name).join(", ")}</span>
+      </p>
+      <p className="text-sm text-secondary leading-relaxed mb-1">{group.text}</p>
+      {group.sources.map(({ fact, names }) => (
+        <div key={fact.fact} className="flex flex-wrap gap-x-2 font-mono text-xs text-muted">
+          {group.sources.length > 1 && <span className="text-primary">{names.join(", ")}:</span>}
+          <SourceLine stamp={factStamp(fact)} source={fact.source} />
+        </div>
+      ))}
+    </li>
+  );
+}
+
+/**
+ * Where each brand of a group page stands, under the summary: the headline
+ * names one brand, and a reader who typed another's name is redirected here.
+ * That redirect carries the brand as the page anchor, and the brand's own
+ * line, hidden otherwise, then opens the panel. The stylesheet does it
+ * (`target:`); the page runs no script for it and keeps one address.
+ */
+function GroupBrandsPanel({ entry }: { entry: AirlineFactsEntry }) {
+  const groups = brandGroups(entry);
+  if (groups.length === 0) return null;
+  const anchored = groups.flatMap((g) => g.brands).filter((b) => b.anchor);
+  return (
+    <section className={SECTION} data-group-brands="">
+      <Panel>
+        <Eyebrow as="h2" className="mb-2">
+          Each airline in the group
+        </Eyebrow>
+        <ul className="list-none p-0 m-0">
+          {anchored.map((b) => (
+            <li
+              key={b.anchor}
+              id={b.anchor}
+              data-brand-own=""
+              className="hidden target:block scroll-mt-14 mb-1 rounded-lg border border-accent p-3"
+            >
+              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-1 text-sm font-semibold text-primary">
+                <span className="min-w-0">{b.name}</span>
+                <BrandPill of={b} />
+              </p>
+              <p className="text-sm text-secondary leading-relaxed mb-1">{b.own}</p>
+              <SourceLine stamp={factStamp(b.fact)} source={b.fact.source} />
+            </li>
+          ))}
+          {groups.map((g) => (
+            <BrandGroupRow key={g.brands[0].name} group={g} />
+          ))}
+        </ul>
+      </Panel>
+    </section>
+  );
+}
+
 /** Newest first, without the facts a later one replaced (/timeline keeps those). */
 export function currentFacts(facts: readonly RolloutFact[]): RolloutFact[] {
   return facts
@@ -285,6 +388,10 @@ export function hubTimelineHref(site: SiteConfig, entry: AirlineFactsEntry): str
   return entry.facts.some((f) => f.asOf) ? `/timeline?airline=${entry.slug}` : null;
 }
 
+/** A list longer than FOLD_OVER rows keeps its newest FOLD_KEEPS open. */
+const FOLD_OVER = 4;
+const FOLD_KEEPS = 3;
+
 export function FactsList({
   entry,
   timelineHref,
@@ -296,6 +403,11 @@ export function FactsList({
   heading?: boolean;
 }) {
   const stamp = factsStamp(entry);
+  const facts = currentFacts(entry.facts);
+  // A long list reads as a wall with the newest count no heavier than the
+  // first announcement: the newest rows stay open and the rest fold.
+  const folded = facts.length > FOLD_OVER ? facts.slice(FOLD_KEEPS) : [];
+  const open = facts.slice(0, facts.length - folded.length);
   return (
     <Panel>
       {/* Wraps whole: where the name and the date don't fit on one line (a
@@ -310,10 +422,25 @@ export function FactsList({
         </span>
       </div>
       <ul className="list-none p-0 m-0">
-        {currentFacts(entry.facts).map((f) => (
+        {open.map((f) => (
           <FactRow key={f.fact} fact={f} />
         ))}
       </ul>
+      {folded.length > 0 && (
+        <details className="border-t border-subtle" data-earlier-facts="">
+          <summary className="cursor-pointer py-3 text-sm text-secondary">
+            Earlier: {fmt(folded.length)} more, back to{" "}
+            <span className="whitespace-nowrap">
+              {formatFactDate(factStamp(folded[folded.length - 1]).date)}
+            </span>
+          </summary>
+          <ul className="list-none p-0 m-0">
+            {folded.map((f) => (
+              <FactRow key={f.fact} fact={f} />
+            ))}
+          </ul>
+        </details>
+      )}
       {timelineHref && (
         <p className="mt-3 text-xs">
           <a href={timelineHref} className="text-accent hover:underline">
@@ -348,7 +475,7 @@ function NewestSource({ entry }: { entry: AirlineFactsEntry }) {
         rel="noopener noreferrer"
         className="text-accent hover:underline"
       >
-        {newest.source.label} →
+        <Arrowed label={newest.source.label} />
       </a>
       {" · "}
       {stamp.label}{" "}
@@ -934,6 +1061,7 @@ export function AirlineFactsPage({
   return (
     <PageShell site={site} pageLinks={pageLinks} currentPath={currentPath}>
       <PageHeader title={factsHeadline(entry)} dek={entry.summary} />
+      <GroupBrandsPanel entry={entry} />
       {entry.status === "not_starlink" && entry.insteadOf && (
         <section className={SECTION}>
           <Panel>

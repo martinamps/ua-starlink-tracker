@@ -678,7 +678,9 @@ describe("hub /airlines/{slug} facts pages (content-level roster)", () => {
       for (const alias of entry.aliases ?? []) {
         const res = await get(`/airlines/${alias}`, hub.canonicalHost);
         expect(res.status, alias).toBe(301);
-        expect(res.headers.get("Location"), alias).toBe(
+        // A brand's alias carries the brand as the page anchor, and nothing
+        // else after the slug (tests/group-brands.test.ts says which do).
+        expect(res.headers.get("Location")?.split("#")[0], alias).toBe(
           `https://${hub.canonicalHost}/airlines/${entry.slug}`
         );
       }
