@@ -266,6 +266,7 @@ export function storedMainlineEvidence(
         ? "refused"
         : "none",
     named,
+    ...(chart ? { charted: { asOf: chart.asOf, types: chart.types } } : {}),
   };
 }
 

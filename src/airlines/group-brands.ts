@@ -89,7 +89,8 @@ function codeBrand(
   name: string,
   alias: string | undefined,
   byGroup: boolean,
-  groupFact?: string
+  groupFact?: string,
+  starts?: string
 ): BrandLine | null {
   const info = untrackedAirlineInfo(`${code}1`);
   if (!info) {
@@ -140,6 +141,10 @@ function codeBrand(
   return {
     ...base,
     kind: "announced",
+    // The brand's own start, where its own fact gives one: the page's pill
+    // names a year, and the panel must not leave it out for the brands it
+    // holds for.
+    ...(starts ? { statusLabel: starts } : {}),
     byGroup,
     ...(groupPlan ? { groupPlan } : {}),
     own: `${lead}.${groups}`,
@@ -160,7 +165,9 @@ export function brandLines(entry: AirlineFactsEntry): BrandLine[] {
     entry.iata,
     entry.ownBrand?.name ?? entry.titleName ?? entry.shortName,
     entry.ownBrand?.alias,
-    false
+    false,
+    undefined,
+    entry.ownBrand?.starts
   );
   if (!own || own.kind === "named") return [];
   const lines: BrandLine[] = [own];
@@ -171,7 +178,8 @@ export function brandLines(entry: AirlineFactsEntry): BrandLine[] {
       brand.name,
       brand.alias,
       Boolean(brand.namedByGroup),
-      brand.groupFact
+      brand.groupFact,
+      brand.starts
     );
     if (line) lines.push(line);
   }

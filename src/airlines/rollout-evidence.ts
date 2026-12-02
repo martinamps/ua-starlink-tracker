@@ -20,6 +20,12 @@ export interface MainlineEvidence {
   chart: "none" | "refused" | ReadonlyMap<string, number>;
   /** Aircraft per family this site lists as equipped, tail by tail. */
   named: ReadonlyMap<string, number>;
+  /** With a chart that passes: its own "last updated" date and its rows, for
+   * the readers that word a dated fact from it (chart-fact.ts). */
+  charted?: {
+    asOf: string;
+    types: ReadonlyArray<{ family: string; segment: string; connected: number; total: number }>;
+  };
 }
 
 const scope = new AsyncLocalStorage<{ read: () => MainlineEvidence; value?: MainlineEvidence }>();

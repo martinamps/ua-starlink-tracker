@@ -32,6 +32,7 @@ import {
   typeFactsFor,
 } from "../airlines/aircraft-pages";
 import { CALL_POLICY } from "../airlines/call-policy";
+import { chartLedEntry } from "../airlines/chart-fact";
 import { type HeroProps, type HubHomeLinks, allFaqEntries, getContent } from "../airlines/content";
 import {
   CANONICAL_FLIGHT_PERMALINK,
@@ -2599,7 +2600,7 @@ function llmsOpeningSection(ctx: RequestContext): string {
   const airlinePages = hubUrlFamilies(site, ctx.getReader)
     .trackedAirlines.filter(hubAirlinePageIndexable)
     .flatMap((a) => {
-      const entry = factsForCode(a.code);
+      const entry = hubFacts(a.code);
       return entry
         ? [`- [${a.name}](https://${host}/airlines/${airlineSlug(a)}): ${entry.summary}`]
         : [];
@@ -6171,6 +6172,81 @@ function guessedTailAddress(ctx: RequestContext): Response | null {
   return redirect(url, url.endsWith(`/fleet/${tail}`) ? 301 : 302);
 }
 
+/**
+ * /flight/{number}, /flights/{number}, /route/{pair}, /airport/{code} and
+ * /airports/{code}: addresses an assistant guesses for a person, where ours
+ * are /check-flight/, /route-planner/ and /routes/. Each goes in one permanent
+ * hop to the page that already answers it, and only where that page serves: a
+ * flight this host's check takes (the hub sends one to its airline's own
+ * site), a pair with data here, an airport with a board here. Anything else
+ * is null and stays the plain 404. Answered beside guessedTailAddress, for
+ * its reason: no room in the `route` tag budget.
+ */
+const GUESSED_FLIGHT_ADDRESS = /^\/flights?\/([^/]+)(?:\/([^/]+))?\/?$/i;
+const GUESSED_ROUTE_ADDRESS = /^\/route\/([^/]+)(?:\/([^/]+))?\/?$/i;
+const GUESSED_AIRPORT_ADDRESS = /^\/airports?\/([^/]+)\/?$/i;
+
+function guessedFlightPage(ctx: RequestContext, number: string, day?: string): string | null {
+  const parsed = parseCheckFlightPath(`/check-flight/${number}${day ? `/${day}` : ""}`);
+  // A second segment that is no real day is not a dated flight's address.
+  if (parsed.kind !== "flight" || (day !== undefined && !parsed.date)) return null;
+  const pinned = tenantConfig(ctx.tenant);
+  if (ctx.site.features.checkFlightPage) {
+    if (!pinned || !permalinkCarrier(pinned, parsed.fn)) return null;
+    return `https://${ctx.site.canonicalHost}/check-flight/${parsed.fn}${parsed.date ? `/${parsed.date}` : ""}`;
+  }
+  if (pinned) return null;
+  const flight = typedFlight(parsed.raw);
+  return flight && !flight.spelled ? checkPageFor(flight, parsed.date) : null;
+}
+
+function guessedRoutePage(ctx: RequestContext, first: string, second?: string): string | null {
+  let typed: string;
+  try {
+    typed = decodeURIComponent(second === undefined ? first : `${first}-${second}`);
+  } catch {
+    return null;
+  }
+  const pair = typedAirportPair(typed);
+  if (!pair) return null;
+  const here = `https://${ctx.site.canonicalHost}`;
+  if (isHubSite(ctx)) {
+    return hubRouteHasData(ctx.getReader, pair.origin, pair.destination)
+      ? `${here}/routes/${pair.origin}-${pair.destination}`
+      : null;
+  }
+  return ctx.site.features.routePlannerPage &&
+    ctx.reader.routeHasData(pair.origin, pair.destination)
+    ? `${here}/route-planner/${pair.origin}/${pair.destination}`
+    : null;
+}
+
+function guessedAirportPage(ctx: RequestContext, code: string): string | null {
+  if (isHubSite(ctx) || !ctx.site.features.airportPages) return null;
+  const airport = code.toUpperCase();
+  // The code as typed: a retired code's page is its own redirect to make.
+  if (!ROUTE_AIRPORT_RE.test(airport) || currentAirportCode(airport) !== airport) return null;
+  return ctx.reader.airportHasData(airport)
+    ? `https://${ctx.site.canonicalHost}/routes/${airport}`
+    : null;
+}
+
+function guessedPageAddress(ctx: RequestContext): Response | null {
+  if (!READ_METHODS.some((m) => m === ctx.req.method)) return null;
+  const { pathname } = ctx.url;
+  const flight = pathname.match(GUESSED_FLIGHT_ADDRESS);
+  const route = flight ? null : pathname.match(GUESSED_ROUTE_ADDRESS);
+  const airport = flight || route ? null : pathname.match(GUESSED_AIRPORT_ADDRESS);
+  const url = flight
+    ? guessedFlightPage(ctx, flight[1], flight[2])
+    : route
+      ? guessedRoutePage(ctx, route[1], route[2])
+      : airport
+        ? guessedAirportPage(ctx, airport[1])
+        : null;
+  return url ? redirect(url, 301) : null;
+}
+
 const fleetSubPage: Handler = (ctx) =>
   tailPage(ctx) ?? typedTailOnFleet(ctx) ?? aircraftTypePage(ctx);
 
@@ -7034,6 +7110,14 @@ function airlinePreviewMeta(ctx: RequestContext, share: AirlineShare): Partial<P
   };
 }
 
+/** A tracked airline's dated facts as the hub's own pages print them: the
+ * chart fact follows the stored chart (chart-fact.ts), as the airline-status
+ * tool's does. An airline's own site keeps the typed entry. */
+function hubFacts(code: string): AirlineFactsEntry | null {
+  const typed = factsForCode(code);
+  return typed && chartLedEntry(typed);
+}
+
 /** The share a hub /airlines/{slug} address stands for, by the page's own
  * lookup: tracked airlines first, then dated-facts entries. A community-source
  * airline's page keeps its brand card. */
@@ -7045,7 +7129,7 @@ function hubAirlineShare(ctx: RequestContext, slug: string): AirlineShare | null
       ctx,
       cfg,
       airlineOverview(ctx.getReader, cfg).stat,
-      factsForCode(cfg.code)
+      hubFacts(cfg.code)
     );
   }
   const entry = contentOnlyFacts().find((e) => e.slug === slug);
@@ -7095,7 +7179,7 @@ const airlineDetailPage: Handler = (ctx) => {
     const overview = airlineOverview(ctx.getReader, cfg);
     const liveTracker = siteForAirline(cfg.code, true);
     const indexable = hubAirlinePageIndexable(cfg);
-    const facts = factsForCode(cfg.code);
+    const facts = hubFacts(cfg.code);
     const shared = trackedAirlineShare(ctx, cfg, overview.stat, facts);
     return renderSubPage(
       ctx,
@@ -7282,7 +7366,7 @@ function buildCompareSide(ctx: RequestContext, cfg: AirlineConfig): CompareSide 
     typeProgressStale:
       typeProgress !== null &&
       isGuideStale(reader.getMeta(COMMUNITY_SOURCE_UPDATED_META), Date.now()),
-    facts: factsForCode(cfg.code),
+    facts: hubFacts(cfg.code),
     scopeNote: phases || typeProgress ? null : programmeScopeNote(ctx.getReader, cfg),
     checkFlightUrl: liveSite?.features.checkFlightPage
       ? `https://${liveSite.canonicalHost}/check-flight`
@@ -8369,7 +8453,7 @@ export function createApp(
             ? await handle(m.entry)
             : keyFile
               ? text(keyFile, "text/plain", { cache: CACHE.day })
-              : (guessedTailAddress(ctx) ?? (await notFound(site)));
+              : (guessedTailAddress(ctx) ?? guessedPageAddress(ctx) ?? (await notFound(site)));
           status = response.status;
           span.setTag("http.status_code", status);
           return response;

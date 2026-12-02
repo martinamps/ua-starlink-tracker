@@ -220,8 +220,13 @@ export interface AirlineFactsEntry {
   brandCodes?: Readonly<Record<string, GroupBrand>>;
   /** A group entry's own brand as its page's group panel names it, where
    * `shortName` is not that one brand's name, and the alias that redirects
-   * here for it. */
-  ownBrand?: { name?: string; alias?: string };
+   * here for it. `starts` as on GroupBrand. */
+  ownBrand?: { name?: string; alias?: string; starts?: string };
+  /** The clause of `summary` that restates the airline's own chart as the
+   * newest typed chart fact gives it, word for word. Where a newer chart is
+   * stored, the hub's airline page and the airline-status tool word this
+   * clause and that fact from the stored rows instead (chart-fact.ts). */
+  chartClause?: string;
   /** Brands that sell their flights under this entry's own code, so no flight
    * lookup tells them apart, and whose standing is not the entry's. */
   sharedCodeBrands?: readonly SharedCodeBrand[];
@@ -253,6 +258,11 @@ export interface GroupBrand {
    * itself speaks. Its page's panel cites that fact beside "the plan is its
    * group's"; no flight answer reads it. */
   groupFact?: string;
+  /** The panel pill of an announced brand whose own fact gives a start
+   * ("From 2027"). Says no more than a fact that speaks for this brand alone:
+   * a test holds that one such fact carries each year named here. Shown on
+   * the page's panel only; no flight answer reads it. */
+  starts?: string;
 }
 
 /** A brand with no code of its own (KLM Cityhopper flies under KL). Held to
@@ -406,6 +416,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     statusLabel: "Installing (regional done)",
     summary:
       "More than 40% of the Alaska Air Group fleet had Starlink as of the September 29, 2026 investor day, including every Alaska regional aircraft and Hawaiian's long-haul fleet. On Alaska's October 26, 2026 tracker, 12 737-8 MAX and 4 737-9 MAX were connected and no 737-800, 737-900 or 787 yet, with the announced E175, 737, and 787 program targeted to finish in early 2027. Free for Atmos Rewards members via T-Mobile.",
+    chartClause:
+      "On Alaska's October 26, 2026 tracker, 12 737-8 MAX and 4 737-9 MAX were connected and no 737-800, 737-900 or 787 yet",
     ownFigure: {
       words: "more than 40% of the Alaska Air Group fleet",
       source:
@@ -1591,10 +1603,10 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       text: 'Before you fly, Southwest says a trip viewed in the Southwest app shows "WiFi Powered by Starlink", and that all flights are subject to last-minute aircraft changes. On board, SouthwestWiFi.com shows messaging about WiFi powered by Starlink before you connect. On aircraft with Starlink there is no entertainment through Southwest\'s onboard portal: you stream from your own services.',
       accessed: "2026-12-01",
       source: {
-        // Southwest's own name for it. The flight lookup's copy of the label
-        // (untracked-airline.ts) still reads "help centre".
+        // Southwest's own name for it, and the address its older "/s/"
+        // spelling redirects to.
         label: "Southwest Help Center",
-        url: "https://support.southwest.com/helpcenter/s/article/starlink-wifi",
+        url: "https://support.southwest.com/helpcenter/article/starlink-wifi",
       },
     },
   },
@@ -1612,7 +1624,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       "Korean Air began free Starlink on September 15, 2026 with three Airbus A350-900s and one Boeing 777-300ER, and said on October 26, 2026 that 15 aircraft were fitted, with a goal of most aircraft, Asiana's included, by the first half of 2027. A press report read November 17, 2026 put Korean Air and Asiana together at 42 aircraft, about 20% of their combined fleet of 208. Asiana's page lists 14 A350s and 7 A330s with it.",
     // Korean Air's own words only: nothing held says how Asiana's portal works.
     flyerCheck: {
-      text: "On a Korean Air aircraft with Starlink, you join the cabin network (wifi.koreanair.com) and the Korean Air Wi-Fi portal lets you on once you enter the name and seat number on your boarding pass and watch an advert, with no sign-up. A Korean Air aircraft not yet converted keeps the airline's older paid Wi-Fi for the time being.",
+      text: "On a Korean Air aircraft with Starlink, you join the cabin network (wifi.koreanair.com) and the Korean Air Wi-Fi portal lets you on once you enter the name and seat number on your boarding pass and watch an advert. A Korean Air aircraft not yet converted keeps the airline's older paid Wi-Fi for the time being.",
       asOf: "2026-09-11",
       source: {
         label: "Korean Air newsroom (in Korean)",
@@ -2183,22 +2195,28 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     iata: "5J",
     status: "announced",
     statusLabel: "From 2027",
-    headline: "Do Frontier, Wizz Air & Cebu Pacific Have Starlink? Not Yet — From 2027",
+    // The year is said of the two airlines whose own release gives one. The
+    // other three are named in those releases with no date of their own.
+    headline:
+      "Do Frontier, Wizz Air & Cebu Pacific Have Starlink? Not Yet — Frontier & Cebu Pacific From 2027",
     summary:
-      "The Indigo Partners airlines (Frontier, Wizz Air, Volaris, JetSMART and Cebu Pacific) expect Starlink on more than 1,000 aircraft; Frontier says its installs start in the first quarter of 2027.",
+      "The Indigo Partners airlines (Frontier, Wizz Air, Volaris, JetSMART and Cebu Pacific) expect Starlink on more than 1,000 aircraft; Frontier says its installs start in the first quarter of 2027, and Cebu Pacific expects its rollout to begin in 2027.",
     aliases: ["cebu-pacific", "frontier", "wizz-air", "volaris", "jetsmart"],
     // Wizz Air, Volaris and JetSMART have no fact of their own here yet: only
     // Cebu Pacific's release names them, so their lookups stay unanswered.
-    ownBrand: { name: "Cebu Pacific", alias: "cebu-pacific" },
+    ownBrand: { name: "Cebu Pacific", alias: "cebu-pacific", starts: "From 2027" },
     brandCodes: {
-      F9: { name: "Frontier", alias: "frontier" },
+      F9: { name: "Frontier", alias: "frontier", starts: "From 2027" },
       W6: { name: "Wizz Air", alias: "wizz-air" },
       Y4: { name: "Volaris", alias: "volaris" },
       JA: { name: "JetSMART", alias: "jetsmart" },
     },
     facts: [
       {
-        fact: "Cebu Pacific will be Southeast Asia's first low-cost carrier with Starlink, part of an Indigo Partners portfolio deal (Frontier, Wizz Air, Volaris, JetSMART, Cebu Pacific) covering more than 1,000 aircraft.",
+        // The release's second sentence, about Cebu Pacific's own introduction
+        // of Starlink: "The rollout is expected to begin in 2027." It comes
+        // before the paragraph that names the other four airlines.
+        fact: "Cebu Pacific will be Southeast Asia's first low-cost carrier with Starlink and expects its rollout to begin in 2027, part of an Indigo Partners portfolio deal (Frontier, Wizz Air, Volaris, JetSMART, Cebu Pacific) covering more than 1,000 aircraft.",
         asOf: "2026-07-14",
         brands: ["5J"],
         source: {

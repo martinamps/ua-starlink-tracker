@@ -106,9 +106,10 @@ describe("a guessed address for a plane", () => {
     }
   });
 
-  test("a tail's guessed address moves, a flight's is left as it was", async () => {
+  // A flight's guessed address is answered too (guessed-page-addresses.test.ts),
+  // and a tail under it stays a 404: one family, one kind of page.
+  test("a tail's guessed address moves, and a tail under a flight's family does not", async () => {
     expect((await get("/tail/N1UA", UA)).status).toBe(301);
-    expect((await get("/flight/UA123", UA)).status).toBe(404);
     expect((await get("/flight/N1UA", UA)).status).toBe(404);
   });
 

@@ -763,7 +763,7 @@ describe("sitemaps", () => {
       const body = await (await get(`/airlines/${entry.slug}`, hub.canonicalHost)).text();
       const header = body
         .replace(/<!-- -->/g, "")
-        .match(/whitespace-nowrap">(updated|checked) ([^<]+)</);
+        .match(/text-muted">(updated|checked) <span class="whitespace-nowrap">([^<]+)</);
       expect(header?.slice(1), entry.slug).toEqual(["checked", formatFactDate(newest)]);
     }
     expect(readLed, "no entry led by a read fact was exercised").toBeGreaterThan(0);
