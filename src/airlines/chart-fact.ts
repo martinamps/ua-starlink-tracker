@@ -15,7 +15,7 @@
 
 import { longSourceDate } from "../components/ui/format";
 import { type MainlineEvidence, mainlineEvidence } from "./rollout-evidence";
-import type { AirlineFactsEntry, RolloutFact } from "./rollout-facts";
+import type { AirlineFactsEntry, AirlineOwnTypeSum, RolloutFact } from "./rollout-facts";
 
 type ChartType = NonNullable<MainlineEvidence["charted"]>["types"][number];
 
@@ -109,5 +109,33 @@ export function chartLedEntry(
       ),
       stored,
     ],
+  };
+}
+
+/**
+ * A sum of whole types typed from the chart (Hawaiian's A321neos and A330s),
+ * brought to the stored chart for the hub's /airlines list: its counts and its
+ * date, where that chart is newer and still shows every one of those types
+ * wholly connected. Otherwise the typed sum stands, with its own date: a type
+ * the newer chart no longer calls complete is a change for a person to read,
+ * not one to word from rows.
+ */
+export function chartLedTypeSum(
+  sum: AirlineOwnTypeSum,
+  e: MainlineEvidence | null = mainlineEvidence()
+): AirlineOwnTypeSum {
+  const charted = e?.charted;
+  if (!charted || charted.asOf <= sum.asOf) return sum;
+  const parts: Array<{ name: string; count: number }> = [];
+  for (const part of sum.parts) {
+    const row = charted.types.find((t) => CHART_NAMES[t.family]?.short === part.name);
+    if (!row || row.connected <= 0 || row.connected !== row.total) return sum;
+    parts.push({ name: part.name, count: row.connected });
+  }
+  return {
+    ...sum,
+    asOf: charted.asOf,
+    parts,
+    count: parts.reduce((total, p) => total + p.count, 0),
   };
 }

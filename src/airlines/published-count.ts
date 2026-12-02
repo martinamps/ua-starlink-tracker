@@ -20,6 +20,7 @@ import type { AirlineChartCount, AirlineChartGaps, ProgrammeHeadline } from "../
 import { aircraftName } from "./aircraft-families";
 import { AIRLINES, type AirlineConfig, heldBackCount, wifiPhaseFamilies } from "./registry";
 import {
+  type AirlineFactsEntry,
   type AirlineOwnCount,
   type AirlineOwnTypeSum,
   type RolloutFact,
@@ -334,6 +335,78 @@ export function ownCountCredit(cfg: AirlineConfig, own: AirlineOwnCount): string
   return own.reportedBy
     ? `the airline's own figure ${ownCountAsOf(own)}, as reported by`
     : `per ${cfg.name} ${ownCountAsOf(own)}`;
+}
+
+/** The one figure a hub airline page sets apart, and /airlines repeats: the
+ * airline's own count as one of its current dated facts states it. */
+export interface LeadCount {
+  count: number;
+  counts: string;
+  whole?: string;
+  /** The fact's own date: the figure never shows without it. */
+  asOf: string;
+  source: RolloutFact["source"];
+  /** The publisher, where the fact cites its report and not the airline's
+   * own page. Named in the credit. */
+  reportedBy?: string;
+}
+
+/**
+ * Null unless the entry names a count and the fact it names still stands:
+ * dated, not replaced, opening with the same words and stating that number.
+ * So a count goes with its fact. Once a later fact replaces that one, the
+ * page shows no figure until someone reads the new fact and names its count;
+ * it never keeps an old number under a new date, and never works one out.
+ */
+export function statedLead(entry: AirlineFactsEntry): LeadCount | null {
+  const held = entry.statedCount;
+  if (!held) return null;
+  const fact = entry.facts.find(
+    (f) => !f.superseded && f.asOf === held.fact.asOf && f.fact.startsWith(held.fact.opens)
+  );
+  if (!fact?.asOf || !statesCount(fact.fact, held.count)) return null;
+  return {
+    count: held.count,
+    counts: held.counts,
+    ...(held.whole ? { whole: held.whole } : {}),
+    asOf: fact.asOf,
+    source: fact.source,
+    ...(held.by === "report" ? { reportedBy: fact.source.label } : {}),
+  };
+}
+
+const COUNT_WORDS = [
+  "zero",
+  "one",
+  "two",
+  "three",
+  "four",
+  "five",
+  "six",
+  "seven",
+  "eight",
+  "nine",
+];
+
+/** Whether `text` states `n` as a number of its own: in digits that are not
+ * part of a longer figure, a date's year or a percentage, or, under ten, as a
+ * word. */
+export function statesCount(text: string, n: number): boolean {
+  if (new RegExp(`(?<![\\d,.])${fmt(n)}(?![\\d,%]|\\.\\d)`).test(text)) return true;
+  const word = COUNT_WORDS[n];
+  return word !== undefined && new RegExp(`\\b${word}\\b`, "i").test(text);
+}
+
+/** The words before the source link: "per Emirates as of Dec 1, 2026", or,
+ * through another publisher, "as of Sep 3, 2026, as reported by", where the
+ * link that follows is that publisher's name. */
+export function leadCountCredit(
+  entry: Pick<AirlineFactsEntry, "shortName">,
+  lead: LeadCount
+): string {
+  return lead.reportedBy
+    ? `${ownCountAsOf(lead)}, as reported by`
+    : `per ${entry.shortName} ${ownCountAsOf(lead)}`;
 }
 
 export const listed = (parts: string[]) =>

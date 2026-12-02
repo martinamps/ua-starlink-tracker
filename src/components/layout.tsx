@@ -421,6 +421,7 @@ export function Chip({
 export function PageHeader({
   eyebrow,
   title,
+  figure,
   answer,
   dek,
   children,
@@ -428,6 +429,9 @@ export function PageHeader({
 }: {
   eyebrow?: React.ReactNode;
   title: React.ReactNode;
+  /** One figure set apart under the title, before any prose: the number a
+   * reader takes in at a glance, with its own date and credit. */
+  figure?: React.ReactNode;
   /** A short line the reader came for (is it free?), between title and dek. */
   answer?: React.ReactNode;
   dek?: React.ReactNode;
@@ -450,6 +454,11 @@ export function PageHeader({
       <h1 className={H1} aria-label={heading.label}>
         {heading.words}
       </h1>{" "}
+      {figure && (
+        <>
+          <div className="mt-3">{figure}</div>{" "}
+        </>
+      )}
       {answer && (
         <>
           <p className="mx-auto mt-2 max-w-2xl text-base text-primary text-pretty">{answer}</p>{" "}
