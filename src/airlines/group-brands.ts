@@ -271,10 +271,15 @@ export function brandFactIds(entry: AirlineFactsEntry): Map<RolloutFact, string>
   return ids;
 }
 
-/** The page anchor an alias's redirect carries: the alias itself where the
- * target page holds a line for that brand, else none. */
+/** The page anchor an alias's redirect carries: the line of the brand the
+ * alias names, by its anchor or by its full name ("asiana-airlines" opens
+ * Asiana's line), where the target page holds one, else none. */
 export function brandAnchor(alias: string, targetSlug: string): string | null {
   const entry = factsBySlug(targetSlug);
   if (!entry) return null;
-  return brandLines(entry).some((b) => b.anchor === alias) ? alias : null;
+  const spelled = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  const line =
+    brandLines(entry).find((b) => b.anchor === alias) ??
+    brandLines(entry).find((b) => b.anchor && spelled(b.name) === alias);
+  return line?.anchor ?? null;
 }

@@ -9,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import {
+  type CountPoint,
   type CountSeries,
   EARLIER_COUNTS,
   type EarlierCount,
@@ -26,6 +27,7 @@ import {
 import { StatedCountsSection } from "../src/components/charts/count-lines";
 import {
   MIN_LINES,
+  TICK_GAP,
   VARIANTS,
   type VariantKey,
   chartDescription,
@@ -36,6 +38,7 @@ import {
   setApart,
   worthDrawing,
 } from "../src/components/charts/count-lines-math";
+import { fmt } from "../src/components/ui/format";
 import { createApp } from "../src/server/app";
 import { bodyOf, openSnapshot, readableText } from "./helpers";
 
@@ -383,6 +386,45 @@ describe("the layout", () => {
         expect(top % step, where).toBe(0);
         expect(top / step, where).toBeGreaterThanOrEqual(1);
         expect(top / step, where).toBeLessThanOrEqual(5);
+      }
+    }
+  });
+
+  // United's next statement is expected to pass 695, which tops its scale at
+  // 1,000: the four-figure number must still fit left of the plot. A browser
+  // measures the drawn text in tests/stated-counts-in-browser.test.ts; this
+  // holds the room against a width per character wider than any figure.
+  test("the room left of the plot fits every scale number, and today's stays as it was", () => {
+    const united = (count: number) =>
+      series.map((s) =>
+        s.slug === "united"
+          ? {
+              ...s,
+              points: [
+                ...s.points,
+                { ...(s.points.at(-1) as CountPoint), on: "2026-12-10", count },
+              ],
+            }
+          : s
+      );
+    for (const key of variants) {
+      const { font } = VARIANTS[key];
+      expect(chartLayout(series, VARIANTS[key]).left, key).toBe(32);
+      for (const count of [700, 1200, 12_000]) {
+        const layout = chartLayout(united(count), VARIANTS[key]);
+        for (const tick of layout.panels.flatMap((p) => p.ticks)) {
+          const wide = fmt(tick.value).length * 0.6 * (font - 1);
+          expect(
+            layout.left - TICK_GAP,
+            `${key}, United at ${count}: ${fmt(tick.value)}`
+          ).toBeGreaterThan(wide);
+        }
+        for (const s of layout.panels.flatMap((p) => p.series)) {
+          expect(
+            s.marks.every((m) => m.x > layout.left),
+            `${key}: ${s.series.name}`
+          ).toBe(true);
+        }
       }
     }
   });

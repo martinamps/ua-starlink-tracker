@@ -250,6 +250,20 @@ describe("hub /airlines index", () => {
     }
   });
 
+  // An airline with no Starlink deal announced has not chosen anything we
+  // know of: the list's description counts the two kinds of no apart.
+  test("the list's description counts a choice of another system apart from no deal announced", async () => {
+    const body = await (await get("/airlines", hub.canonicalHost)).text();
+    const described = body.match(/"@type":"WebPage"[^}]*?"description":"([^"]*)"/)?.[1] ?? "";
+    const noes = contentOnlyFacts().filter((e) => e.status === "not_starlink");
+    const unannounced = noes.filter((e) => e.negative === "unannounced").length;
+    expect(unannounced).toBeGreaterThan(0);
+    expect(noes.length - unannounced).toBeGreaterThan(0);
+    expect(described).toContain(`${noes.length - unannounced} airlines that chose another system`);
+    expect(described).toContain(`${unannounced} airlines with no Starlink deal announced`);
+    expect(described).not.toContain("something else");
+  });
+
   test("each roster row's summary sits in the name cell, which phones show", async () => {
     const body = await (await get("/airlines", hub.canonicalHost)).text();
     const firstCells = body
@@ -702,6 +716,30 @@ describe("hub /airlines/{slug} facts pages (content-level roster)", () => {
           `https://${hub.canonicalHost}/airlines/${entry.slug}`
         );
       }
+    }
+  });
+
+  // A reader or an assistant that guesses an airline's address writes its
+  // full name; each of these answered 404 before it was an alias.
+  test("an airline's full name leads to its page", async () => {
+    const fullNames: Array<[string, string]> = [
+      ["united-airlines", "united"],
+      ["alaska-airlines", "alaska"],
+      ["hawaiian-airlines", "hawaiian"],
+      ["qatar-airways", "qatar"],
+      ["turkish-airlines", "turkish"],
+      ["delta-air-lines", "delta"],
+      ["asiana-airlines", "korean-air"],
+      ["american-airlines", "american"],
+    ];
+    for (const [path, slug] of fullNames) {
+      const res = await get(`/airlines/${path}`, hub.canonicalHost);
+      expect(res.status, path).toBe(301);
+      const to = res.headers.get("Location") ?? "";
+      expect(to.split("#")[0], path).toBe(`https://${hub.canonicalHost}/airlines/${slug}`);
+      expect((await get(new URL(to).pathname, hub.canonicalHost)).status, path).toBe(200);
+      const upper = await get(`/airlines/${path.toUpperCase()}/`, hub.canonicalHost);
+      expect(upper.headers.get("Location"), `${path} in capitals`).toBe(to);
     }
   });
 

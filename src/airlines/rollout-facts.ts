@@ -329,6 +329,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
   // ── Tracked at tail level (registry airlines) ──────────────────────────────
   {
     slug: "united",
+    aliases: ["united-airlines"],
     name: "United Airlines",
     shortName: "United",
     iata: "UA",
@@ -448,6 +449,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
   },
   {
     slug: "alaska",
+    aliases: ["alaska-airlines"],
     name: "Alaska Airlines",
     shortName: "Alaska",
     iata: "AS",
@@ -571,6 +573,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
   },
   {
     slug: "hawaiian",
+    aliases: ["hawaiian-airlines"],
     name: "Hawaiian Airlines",
     shortName: "Hawaiian",
     iata: "HA",
@@ -663,6 +666,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
   },
   {
     slug: "qatar",
+    aliases: ["qatar-airways"],
     name: "Qatar Airways",
     shortName: "Qatar",
     iata: "QR",
@@ -1481,6 +1485,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
   },
   {
     slug: "copa",
+    aliases: ["copa-airlines"],
     name: "Copa Airlines",
     shortName: "Copa",
     titleName: "Copa Airlines",
@@ -1580,6 +1585,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
   },
   {
     slug: "southwest",
+    aliases: ["southwest-airlines"],
     name: "Southwest Airlines",
     shortName: "Southwest",
     iata: "WN",
@@ -1695,7 +1701,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         url: "https://news.koreanair.com/%eb%8c%80%ed%95%9c%ed%95%ad%ea%b3%b5-9%ec%9b%94-15%ec%9d%bc%eb%b6%80%ed%84%b0-%ec%8a%a4%ed%83%80%eb%a7%81%ed%81%ac-%ea%b8%b0%eb%b0%98-%ea%b8%b0%eb%82%b4-%ec%99%80%ec%9d%b4%ed%8c%8c%ec%9d%b4-%ec%84%9c/",
       },
     },
-    aliases: ["asiana"],
+    aliases: ["asiana", "asiana-airlines"],
     brandCodes: { OZ: { name: "Asiana Airlines", alias: "asiana" } },
     facts: [
       {
@@ -2038,6 +2044,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
   },
   {
     slug: "american",
+    aliases: ["american-airlines"],
     name: "American Airlines",
     shortName: "American",
     titleName: "American Airlines",
@@ -2105,6 +2112,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
   },
   {
     slug: "singapore",
+    aliases: ["singapore-airlines"],
     name: "Singapore Airlines",
     shortName: "Singapore Airlines",
     iata: "SQ",
@@ -2482,6 +2490,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
   // ── Not Starlink — the negative pages ──────────────────────────────────────
   {
     slug: "delta",
+    aliases: ["delta-air-lines", "delta-airlines"],
     name: "Delta Air Lines",
     shortName: "Delta",
     iata: "DL",
@@ -2533,6 +2542,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
   },
   {
     slug: "latam",
+    aliases: ["latam-airlines"],
     name: "LATAM Airlines",
     shortName: "LATAM",
     iata: "LA",
@@ -2604,6 +2614,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
   },
   {
     slug: "etihad",
+    aliases: ["etihad-airways"],
     name: "Etihad Airways",
     shortName: "Etihad",
     iata: "EY",
@@ -2637,7 +2648,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     statusLabel: "Long-haul from mid-2027",
     // KLM Cityhopper sells its flights under KLM's code; Viasat's release
     // below names it with KLM's European fleet.
-    aliases: ["klm-cityhopper"],
+    aliases: ["klm-cityhopper", "klm-royal-dutch-airlines"],
     // KLM's Starlink release speaks of intercontinental flights alone, and
     // nothing held announces Starlink for Cityhopper's regional aircraft.
     sharedCodeBrands: [
@@ -2681,6 +2692,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
   },
   {
     slug: "turkish",
+    aliases: ["turkish-airlines"],
     name: "Turkish Airlines",
     shortName: "Turkish",
     titleName: "Turkish Airlines",
@@ -2813,6 +2825,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
   },
   {
     slug: "qantas",
+    aliases: ["qantas-airways"],
     name: "Qantas",
     shortName: "Qantas",
     iata: "QF",

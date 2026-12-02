@@ -16,6 +16,7 @@ import { fmt } from "../ui/format";
 import {
   type ChartLayout,
   type PlacedSeries,
+  TICK_GAP,
   VARIANTS,
   type VariantKey,
   byPeak,
@@ -142,7 +143,7 @@ function Plot({
             <g key={t.value}>
               <line x1={left} x2={gridRight} y1={t.y} y2={t.y} style={HAIRLINE} strokeWidth={1} />
               <text
-                x={left - 6}
+                x={left - TICK_GAP}
                 y={t.y + small * 0.35}
                 textAnchor="end"
                 fontSize={small}

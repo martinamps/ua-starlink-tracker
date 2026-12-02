@@ -6976,6 +6976,12 @@ function trackedFlightLinks(): TrackedLink[] {
   });
 }
 
+/** "A, B and C". */
+const andList = (parts: readonly string[]) =>
+  parts.length > 1
+    ? `${parts.slice(0, -1).join(", ")} and ${parts[parts.length - 1]}`
+    : (parts[0] ?? "");
+
 const airlinesIndexPage: Handler = (ctx) => {
   const overviews = hubContentAirlines().map((cfg) => airlineOverview(ctx.getReader, cfg));
   const named = (method: ReturnType<typeof trackingMethod>) =>
@@ -6988,7 +6994,16 @@ const airlinesIndexPage: Handler = (ctx) => {
   );
   const roster = contentOnlyFacts();
   const others = roster.filter((e) => e.status !== "not_starlink").length;
-  const negatives = roster.length - others;
+  // Two kinds of no, counted apart: an airline that announced another system,
+  // and one with no Starlink deal we have found announced.
+  const noes = roster.filter((e) => e.status === "not_starlink");
+  const unannounced = noes.filter((e) => e.negative === "unannounced").length;
+  const chose = noes.length - unannounced;
+  const airlines = (n: number) => `${n} ${n === 1 ? "airline" : "airlines"}`;
+  const negatives = [
+    ...(chose ? [`${airlines(chose)} that chose another system`] : []),
+    ...(unannounced ? [`${airlines(unannounced)} with no Starlink deal announced`] : []),
+  ];
   // "Which airlines have Starlink" is the hub HOMEPAGE's query — titling this
   // page for it too would cannibalize it, so this one takes the list angle.
   return renderSubPage(
@@ -6997,7 +7012,7 @@ const airlinesIndexPage: Handler = (ctx) => {
     "/airlines",
     {
       siteTitle: "Starlink Wi-Fi by Airline: Full List & Rollout Comparison",
-      siteDescription: `Every airline with Starlink Wi-Fi. ${methods}${byType ? ` ${byType} by aircraft type alone.` : ""} Plus ${others} more rollouts and ${negatives} airlines that chose something else.`,
+      siteDescription: `Every airline with Starlink Wi-Fi. ${methods}${byType ? ` ${byType} by aircraft type alone.` : ""} Plus ${andList([`${others} more rollouts`, ...negatives])}.`,
       keywords:
         "starlink wifi airlines list, airlines with starlink, airline starlink comparison, starlink rollout by airline, airlines without starlink",
       ogTitle: "Starlink Wi-Fi by Airline: Full List & Comparison",
