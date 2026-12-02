@@ -165,7 +165,14 @@ const MAX_NAME_ROOM = 0.35;
 const MIN_DATES_WIDTH = 64;
 /** Between a stem and the name it carries in a row above the plot. */
 const STEM_GAP = 3;
+/** The least room left of the plot; a scale with a four-figure number gets more. */
 const LEFT = 32;
+/** Between a scale number's right end and the plot. */
+export const TICK_GAP = 6;
+/** A scale number's width per character, in ems: a little over what a
+ * browser's own sans-serif draws figures and commas at, so the estimate is
+ * never the narrower of the two. */
+const TICK_EM = 0.62;
 const RIGHT = 8;
 const CAPTION_BAND = 20;
 const PANEL_GAP = 12;
@@ -195,6 +202,13 @@ export function countScale(max: number, height: number): { top: number; step: nu
     if (!best || top < best.top || (top === best.top && n > best.n)) best = { top, step, n };
   }
   return best ?? { top: niceStep(max * 1.08), step: niceStep(max * 1.08) };
+}
+
+/** The room left of the plot that every scale number needs to be drawn whole,
+ * at the scales' own size (`font - 1`), and never less than LEFT. */
+function leftFor(ticks: readonly number[], font: number): number {
+  const widest = Math.max(0, ...ticks.map((t) => fmt(t).length)) * TICK_EM * (font - 1);
+  return Math.max(LEFT, Math.ceil(widest + TICK_GAP + 2));
 }
 
 const labelWidth = (s: CountSeries, font: number) =>
@@ -487,23 +501,28 @@ function layoutWith(
   nameRoom: number
 ): ChartLayout & { cramped: boolean } {
   const { width, font } = variant;
-  const left = LEFT;
   const gridRight = width - RIGHT;
   const apart = setApart(series);
-  const groups = apart
-    ? [
-        {
-          members: [apart],
-          height: variant.apartHeight,
-          caption: `${apart.name}, on its own scale`,
-        },
-        {
-          members: series.filter((s) => s !== apart),
-          height: variant.height,
-          caption: "Every other airline",
-        },
-      ]
-    : [{ members: [...series], height: variant.height, caption: null }];
+  const groups = (
+    apart
+      ? [
+          {
+            members: [apart],
+            height: variant.apartHeight,
+            caption: `${apart.name}, on its own scale`,
+          },
+          {
+            members: series.filter((s) => s !== apart),
+            height: variant.height,
+            caption: "Every other airline",
+          },
+        ]
+      : [{ members: [...series], height: variant.height, caption: null }]
+  ).map((g) => ({ ...g, scale: countScale(Math.max(...g.members.map(peak)), g.height) }));
+  const left = leftFor(
+    groups.map((g) => g.scale.top),
+    font
+  );
 
   const days = series.flatMap((s) => s.points.map((p) => dayMs(p.on)));
   const [first, final] = [Math.min(...days), Math.max(...days)];
@@ -527,7 +546,7 @@ function layoutWith(
   for (const group of groups) {
     // Laid out from the plot's own top, then set down under its caption and
     // under any rows its names needed.
-    const scale = countScale(Math.max(...group.members.map(peak)), group.height);
+    const { scale } = group;
     const y = (count: number) => group.height - (count / scale.top) * group.height;
     const drawn = group.members.map((s) => ({
       series: s,
@@ -576,6 +595,6 @@ export function chartLayout(series: readonly CountSeries[], variant: Variant): C
   // A name carried above the plot starts right of its stem; where the usual
   // room at the right is too little for that, the dates give up more.
   if (cramped)
-    ({ cramped, ...layout } = layoutWith(series, variant, width - LEFT - MIN_DATES_WIDTH));
+    ({ cramped, ...layout } = layoutWith(series, variant, width - layout.left - MIN_DATES_WIDTH));
   return layout;
 }

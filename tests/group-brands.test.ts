@@ -308,16 +308,23 @@ describe("each airline in the group", () => {
 describe("a brand's redirect opens the panel on its own line", () => {
   test("a brand alias redirects to its group's page with the brand as the anchor; a plain alias carries none", async () => {
     let anchored = 0;
+    let byName = 0;
+    const spelled = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
     for (const entry of AIRLINE_FACTS) {
-      const brands = new Set(brandLines(entry).map((b) => b.anchor));
+      const lines = brandLines(entry);
       for (const alias of entry.aliases ?? []) {
         const res = await get(`/airlines/${alias}`);
         expect(res.status, alias).toBe(301);
         const target = `https://${hub.canonicalHost}/airlines/${entry.slug}`;
-        if (brands.has(alias)) {
+        // The brand's own anchor, or the line whose full name the alias spells.
+        const anchor =
+          lines.find((b) => b.anchor === alias)?.anchor ??
+          lines.find((b) => b.anchor && spelled(b.name) === alias)?.anchor;
+        if (anchor) {
           anchored++;
-          expect(res.headers.get("Location"), alias).toBe(`${target}#${alias}`);
-          expect(brandAnchor(alias, entry.slug)).toBe(alias);
+          if (anchor !== alias) byName++;
+          expect(res.headers.get("Location"), alias).toBe(`${target}#${anchor}`);
+          expect(brandAnchor(alias, entry.slug)).toBe(anchor);
         } else {
           expect(res.headers.get("Location"), alias).toBe(target);
           expect(brandAnchor(alias, entry.slug)).toBeNull();
@@ -325,6 +332,7 @@ describe("a brand's redirect opens the panel on its own line", () => {
       }
     }
     expect(anchored).toBeGreaterThan(15);
+    expect(byName).toBeGreaterThan(0);
   });
 
   test("every brand of a group entry that an alias redirects for is anchored", () => {
