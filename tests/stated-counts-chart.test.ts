@@ -221,10 +221,73 @@ describe("the counts the chart reads", () => {
 });
 
 describe("the layout", () => {
-  const boxesOverlap = (
-    a: { x0: number; y0: number; x1: number; y1: number },
-    b: { x0: number; y0: number; x1: number; y1: number }
-  ) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+  type Layout = ReturnType<typeof chartLayout>;
+  type Rect = { x0: number; y0: number; x1: number; y1: number };
+  const rectsOverlap = (a: Rect, b: Rect) =>
+    a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+  /** Whether the straight line from p to q passes inside the box, walked a pixel at a time. */
+  const passesInside = (p: { x: number; y: number }, q: { x: number; y: number }, box: Rect) => {
+    const steps = Math.ceil(Math.hypot(q.x - p.x, q.y - p.y)) + 1;
+    for (let i = 0; i <= steps; i++) {
+      const x = p.x + ((q.x - p.x) * i) / steps;
+      const y = p.y + ((q.y - p.y) * i) / steps;
+      if (x > box.x0 && x < box.x1 && y > box.y0 && y < box.y1) return true;
+    }
+    return false;
+  };
+
+  /**
+   * Everything wrong with where the names sit, as sentences; none is the
+   * pass. A name must be its line's own, inside the chart and its panel, and
+   * on no other name, no marked count, no line and no other name's stem. A
+   * stem is a plumb line up from its own line's last count, so it can never
+   * read as that line going on in time.
+   */
+  function nameFaults(layout: Layout): string[] {
+    const faults: string[] = [];
+    const all = layout.panels.flatMap((panel) => panel.series.map((s) => ({ panel, s })));
+    const edge = 0.02;
+    for (const { panel, s } of all) {
+      const { label } = s;
+      const end = s.marks[s.marks.length - 1];
+      if (label.name !== s.series.name || label.value !== countLabel(end.point)) {
+        faults.push(`${s.series.slug} is named "${label.name} ${label.value}"`);
+      }
+      if (label.box.x0 < layout.left - edge || label.box.x1 > layout.width + edge) {
+        faults.push(`${label.name} runs off the side`);
+      }
+      if (label.box.y0 < panel.namesTop - edge || label.box.y1 > panel.bottom + edge) {
+        faults.push(`${label.name} is outside its panel`);
+      }
+      if (label.leader) {
+        const [x0, y0, x1, y1] = label.leader;
+        if (x0 !== end.x || x1 !== end.x || y0 > end.y || y1 > y0) {
+          faults.push(`${label.name}'s stem is not straight up from its last count`);
+        }
+      }
+      for (const { s: o } of all) {
+        if (o !== s && rectsOverlap(label.box, o.label.box)) {
+          faults.push(`${label.name} on ${o.label.name}`);
+        }
+        if (o !== s && o.label.leader) {
+          const [x, y0, , y1] = o.label.leader;
+          const stem = { x0: x - 0.5, y0: Math.min(y0, y1), x1: x + 0.5, y1: Math.max(y0, y1) };
+          if (rectsOverlap(label.box, stem))
+            faults.push(`${o.label.name}'s stem through ${label.name}`);
+        }
+        for (const [i, m] of o.marks.entries()) {
+          const mark = { x0: m.x - 4, y0: m.y - 4, x1: m.x + 4, y1: m.y + 4 };
+          if (rectsOverlap(label.box, mark))
+            faults.push(`${label.name} on a ${o.label.name} count`);
+          if (i > 0 && passesInside(o.marks[i - 1], m, label.box)) {
+            faults.push(`${label.name} on ${o.label.name}'s line`);
+          }
+        }
+      }
+    }
+    return faults;
+  }
+  const usesRows = (layout: Layout) => layout.panels.some((p) => p.namesTop < p.top - 4);
 
   for (const key of variants) {
     const layout = chartLayout(series, VARIANTS[key]);
@@ -271,27 +334,7 @@ describe("the layout", () => {
     });
 
     test(`${key}: every line is named, in the plot, clear of the others`, () => {
-      for (const { panel, s } of placed) {
-        const { label } = s;
-        expect(label.name).toBe(s.series.name);
-        expect(label.value).toBe(countLabel(s.series.points[s.series.points.length - 1]));
-        expect(label.box.x0, label.name).toBeGreaterThanOrEqual(layout.left);
-        expect(label.box.x1, label.name).toBeLessThanOrEqual(layout.width);
-        expect(label.box.y0, label.name).toBeGreaterThanOrEqual(panel.top - 4);
-        expect(label.box.y1, label.name).toBeLessThanOrEqual(panel.bottom);
-        const others = panel.series.filter((o) => o !== s);
-        for (const o of others) {
-          expect(boxesOverlap(label.box, o.label.box), `${label.name} on ${o.label.name}`).toBe(
-            false
-          );
-          for (const m of o.marks) {
-            const mark = { x0: m.x - 4, y0: m.y - 4, x1: m.x + 4, y1: m.y + 4 };
-            expect(boxesOverlap(label.box, mark), `${label.name} on a ${o.label.name} count`).toBe(
-              false
-            );
-          }
-        }
-      }
+      expect(nameFaults(layout)).toEqual([]);
     });
 
     test(`${key}: an airline far ahead of the rest gets the first panel to itself`, () => {
@@ -344,18 +387,161 @@ describe("the layout", () => {
     }
   });
 
-  test("many airlines ending on one day still get a name each", () => {
-    const crowd = Array.from({ length: 10 }, (_, i) =>
-      standIn(`airline-${i}`, [
-        ["2026-06-01", 10 + i * 3],
-        ["2026-11-01", 40 + i * 4],
-      ])
+  // A fact changes most days. Whatever the counts become, no name may land on
+  // another: these feed the layout what today's entries do not hold.
+  const DAYS = ["2026-05-08", "2026-07-29", "2026-09-03", "2026-09-11", "2026-10-26", "2026-12-01"];
+  const laterDay = (day: string, by: number) =>
+    new Date(Date.parse(`${day}T00:00:00Z`) + by * 86_400_000).toISOString().slice(0, 10);
+  const lastDay = series
+    .flatMap((s) => s.points.map((p) => p.on))
+    .sort()
+    .at(-1) as string;
+
+  test("one more airline's first count, wherever it falls, leaves every name clear", () => {
+    for (const on of [...DAYS, lastDay, laterDay(lastDay, 1), laterDay(lastDay, 30)]) {
+      for (const count of [1, 4, 7, 15, 47, 84, 150, 400]) {
+        const more = [...series, standIn("Newcomer", [[on, count]])];
+        for (const key of variants) {
+          expect(nameFaults(chartLayout(more, VARIANTS[key])), `${key}: ${count} on ${on}`).toEqual(
+            []
+          );
+        }
+      }
+    }
+  });
+
+  test("a newer count on any one line leaves every name clear", () => {
+    for (const s of series) {
+      const last = s.points[s.points.length - 1];
+      for (const [days, rise] of [
+        [1, 0],
+        [1, 3],
+        [20, 25],
+        [45, 120],
+      ]) {
+        const newer = { ...last, on: laterDay(lastDay, days), count: last.count + rise };
+        const moved = series.map((o) => (o === s ? { ...o, points: [...o.points, newer] } : o));
+        for (const key of variants) {
+          expect(
+            nameFaults(chartLayout(moved, VARIANTS[key])),
+            `${key}: ${s.slug} ${newer.count} on ${newer.on}`
+          ).toEqual([]);
+        }
+      }
+    }
+  });
+
+  test("a crowd of lines ending on one day: every name clear, on rows above the plot where there is no room among the lines", () => {
+    let rows = 0;
+    for (const n of [6, 10, 16, 24]) {
+      const crowds = {
+        "lines ending together": Array.from({ length: n }, (_, i) =>
+          standIn(`Airline ${i + 1}`, [
+            ["2026-06-01", 10 + i * 3],
+            ["2026-11-01", 40 + i * 4],
+          ])
+        ),
+        "single counts a few aircraft apart": Array.from({ length: n }, (_, i) =>
+          standIn(`Airline ${i + 1}`, [["2026-11-01", 3 + (i % 7)]])
+        ),
+        "the same count on the same day": Array.from({ length: n }, (_, i) =>
+          standIn(`Airline ${i + 1}`, [["2026-11-01", 8]])
+        ),
+        "lines ending days apart at one count": Array.from({ length: n }, (_, i) =>
+          standIn(`Airline ${i + 1}`, [
+            ["2026-06-01", 2 + i],
+            [laterDay("2026-11-01", i), 30],
+          ])
+        ),
+      };
+      for (const [what, crowd] of Object.entries(crowds)) {
+        for (const key of variants) {
+          const layout = chartLayout(crowd, VARIANTS[key]);
+          expect(
+            layout.panels.flatMap((p) => p.series),
+            `${key}: ${n} ${what}`
+          ).toHaveLength(n);
+          expect(nameFaults(layout), `${key}: ${n} ${what}`).toEqual([]);
+          if (usesRows(layout)) rows++;
+        }
+      }
+    }
+    // The crowds above are past what fits among the lines, so the rows are used.
+    expect(rows).toBeGreaterThan(0);
+  });
+
+  test("rows above the plot make the chart taller, and move no count", () => {
+    const crowd = Array.from({ length: 16 }, (_, i) =>
+      standIn(`Airline ${i + 1}`, [["2026-11-01", 3 + (i % 7)]])
     );
+    const roomy = chartLayout(crowd.slice(0, 2), VARIANTS.phone);
+    const packed = chartLayout(crowd, VARIANTS.phone);
+    expect(usesRows(roomy)).toBe(false);
+    expect(usesRows(packed)).toBe(true);
+    expect(packed.height).toBeGreaterThan(roomy.height);
+    for (const panel of packed.panels) {
+      expect(panel.bottom - panel.top).toBe(VARIANTS.phone.height);
+      expect(panel.ticks[0]).toEqual({ value: 0, y: panel.bottom });
+      for (const s of panel.series) {
+        for (const m of s.marks) {
+          expect(m.y).toBeGreaterThanOrEqual(panel.top);
+          expect(m.y).toBeLessThanOrEqual(panel.bottom);
+        }
+      }
+    }
+  });
+
+  test("any counts at all: two hundred made-up fleets, every name clear at every width", () => {
+    // A fixed seed, so a failure names a case that fails again.
+    let seed = 20261202;
+    const random = () => {
+      seed = (seed + 0x6d2b79f5) | 0;
+      let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const whole = (below: number) => Math.floor(random() * below);
+    for (let round = 0; round < 200; round++) {
+      const span = 20 + whole(400);
+      const ceiling = [12, 60, 200, 900][whole(4)];
+      const fleets = Array.from({ length: 2 + whole(13) }, (_, i) => {
+        const days = [...new Set(Array.from({ length: 1 + whole(5) }, () => whole(span)))].sort(
+          (a, b) => a - b
+        );
+        let count = 1 + whole(ceiling);
+        return standIn(
+          `${"Air".padEnd(3 + whole(12), "line")} ${i + 1}`,
+          days.map((day) => {
+            count += whole(1 + Math.floor(ceiling / 4));
+            return [laterDay("2026-01-01", day), count] as [string, number];
+          })
+        );
+      });
+      for (const key of variants) {
+        expect(nameFaults(chartLayout(fleets, VARIANTS[key])), `${key}: round ${round}`).toEqual(
+          []
+        );
+      }
+    }
+  });
+
+  test("a name too long for a phone still stays inside the chart", () => {
+    const long = "Jin Air, Air Busan & Air Seoul";
+    const crowd = [
+      standIn(long, [["2026-11-01", 1234]]),
+      ...Array.from({ length: 12 }, (_, i) =>
+        standIn(`Airline ${i + 1}`, [["2026-11-01", 1200 + i]])
+      ),
+    ];
     for (const key of variants) {
       const layout = chartLayout(crowd, VARIANTS[key]);
-      const labels = layout.panels.flatMap((p) => p.series.map((s) => s.label));
-      expect(labels).toHaveLength(crowd.length);
-      for (const l of labels) expect(Number.isFinite(l.x) && Number.isFinite(l.y)).toBe(true);
+      for (const panel of layout.panels) {
+        for (const s of panel.series) {
+          expect(s.label.box.x1, `${key}: ${s.label.name}`).toBeLessThanOrEqual(layout.width);
+          expect(s.label.box.y0, `${key}: ${s.label.name}`).toBeGreaterThanOrEqual(panel.namesTop);
+        }
+        expect(panel.series.every((s) => s.marks.every((m) => m.x >= layout.left))).toBe(true);
+      }
     }
   });
 });

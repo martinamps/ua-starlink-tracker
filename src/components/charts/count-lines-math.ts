@@ -132,6 +132,9 @@ export interface PlacedSeries {
 export interface Panel {
   top: number;
   bottom: number;
+  /** The highest a name may sit: just above the plot, or higher where rows
+   * were added for names that had no free place among the lines. */
+  namesTop: number;
   caption: string | null;
   captionY: number;
   ticks: Array<{ value: number; y: number }>;
@@ -158,6 +161,10 @@ const MARK_R = 4;
 const LABEL_GAP = MARK_R + 4;
 /** The most of the width given up to names at the right-hand end. */
 const MAX_NAME_ROOM = 0.35;
+/** The least width the dates keep when names need more room than that. */
+const MIN_DATES_WIDTH = 64;
+/** Between a stem and the name it carries in a row above the plot. */
+const STEM_GAP = 3;
 const LEFT = 32;
 const RIGHT = 8;
 const CAPTION_BAND = 20;
@@ -228,7 +235,17 @@ const grow = (box: Box, by: number): Box => ({
 });
 
 /** How many spots the search for a clash-free set of names may try. */
-const SEARCH_BUDGET = 4000;
+const SEARCH_BUDGET = 8000;
+
+type Drawn = Omit<PlacedSeries, "label">;
+
+interface Named {
+  series: PlacedSeries[];
+  /** Height added above the plot for names carried there on stems. */
+  rowsHeight: number;
+  /** A name in those rows did not fit to the right of its stem. */
+  cramped: boolean;
+}
 
 /**
  * A name for each line, beside its last count: to the right where there is
@@ -237,12 +254,16 @@ const SEARCH_BUDGET = 4000;
  * plot and off every line, every marked count, every other name and every
  * stem. The names are placed together: where one airline's best spot leaves
  * another none, the first gives way.
+ *
+ * Where no such set exists (too many lines end close together), no name is
+ * left on another. Each name that has a free spot takes it, and the rest go
+ * to rows added above the plot, where nothing is drawn, each on a stem
+ * straight up from its line's last count. Every name there starts just right
+ * of its stem, and a line ending further right gets a row no higher, so a
+ * stem never has a name to pass through; a new row is always free, so this
+ * cannot fail.
  */
-function placeLabels(
-  drawn: Array<Omit<PlacedSeries, "label">>,
-  bounds: Box,
-  font: number
-): PlacedSeries[] {
+function placeLabels(drawn: Drawn[], bounds: Box, font: number): Named {
   const height = font + 3;
   const gap = LABEL_GAP;
   const markBox = (m: { x: number; y: number }): Box => ({
@@ -268,13 +289,16 @@ function placeLabels(
     x1: x + 1,
     y1: Math.max(y0, y1),
   });
+  // The room at the right is worked out to fit the widest name exactly, so a
+  // name may touch the edge to within rounding.
+  const SLACK = 0.01;
   const inside = (c: PlacedLabel) =>
-    c.box.x0 >= bounds.x0 &&
-    c.box.x1 <= bounds.x1 &&
-    c.box.y0 >= bounds.y0 &&
-    c.box.y1 <= bounds.y1;
+    c.box.x0 >= bounds.x0 - SLACK &&
+    c.box.x1 <= bounds.x1 + SLACK &&
+    c.box.y0 >= bounds.y0 - SLACK &&
+    c.box.y1 <= bounds.y1 + SLACK;
 
-  const spotsFor = (d: Omit<PlacedSeries, "label">): PlacedLabel[] => {
+  const spotsFor = (d: Drawn): PlacedLabel[] => {
     const end = d.marks[d.marks.length - 1];
     const before = d.marks[d.marks.length - 2];
     const width = labelWidth(d.series, font);
@@ -288,8 +312,11 @@ function placeLabels(
     });
     const above = end.y - gap - height;
     const below = end.y + gap;
+    // Level with the count, or as near as the plot's floor and ceiling allow:
+    // a count of a few aircraft sits lower than half a name's height.
+    const level = Math.min(Math.max(end.y - height / 2, bounds.y0), bounds.y1 - height);
     return [
-      at(end.x + gap, end.y - height / 2),
+      at(end.x + gap, level),
       at(end.x + MARK_R - width, above),
       at(end.x - MARK_R, above),
       at(end.x - width / 2, above),
@@ -298,7 +325,7 @@ function placeLabels(
         : []),
       at(end.x + MARK_R - width, below),
       at(end.x - MARK_R, below),
-      at(end.x - gap - width, end.y - height / 2),
+      at(end.x - gap - width, level),
       ...[1, 2, 3, 4].flatMap((k) => {
         const y = above - k * (height + 2);
         return [at(end.x + MARK_R - width, y, true), at(end.x - width / 2, y, true)];
@@ -308,7 +335,7 @@ function placeLabels(
 
   // Names keep a pixel of air from each other; a name may come right up to a
   // line or a mark, whose boxes already carry their rings.
-  const clashes = (d: Omit<PlacedSeries, "label">, c: PlacedLabel, taken: readonly Box[]) => {
+  const clashes = (d: Drawn, c: PlacedLabel, taken: readonly Box[]) => {
     const roomy = grow(c.box, 1);
     const stem = c.leader ? stemBox(c.leader) : null;
     const hits = (b: Box) => overlaps(roomy, b) || (stem !== null && overlaps(stem, b));
@@ -342,20 +369,75 @@ function placeLabels(
     }
     return null;
   };
-  let chosen = search(0, []);
-  if (!chosen) {
-    // No clash-free set within the budget: each name takes its least bad spot.
-    const taken: Box[] = [];
-    chosen = order.map((d) => {
-      // With no spot inside the plot at all, the first choice stands.
-      const all = spots.get(d)?.length ? (spots.get(d) as PlacedLabel[]) : spotsFor(d).slice(0, 1);
-      const c = [...all].sort((a, b) => clashes(d, a, taken) - clashes(d, b, taken))[0];
-      taken.push(...taking(c));
-      return c;
+  const named = (labels: Map<Drawn, PlacedLabel>, rowsHeight = 0, cramped = false): Named => ({
+    series: drawn.map((d) => ({ ...d, label: labels.get(d) as PlacedLabel })),
+    rowsHeight,
+    cramped,
+  });
+  const found = search(0, []);
+  if (found) return named(new Map(order.map((d, i) => [d, found[i]])));
+
+  // A name with no free spot among the lines goes above the plot, on a stem
+  // from its last count. The others are then placed again around that stem,
+  // so a name moves aside for a stem where it can and follows it up only
+  // where it cannot.
+  const endOf = (d: Drawn) => d.marks[d.marks.length - 1];
+  const stemTo = (d: Drawn, y: number): [number, number, number, number] => [
+    endOf(d).x,
+    endOf(d).y - MARK_R - 1,
+    endOf(d).x,
+    y,
+  ];
+  const above: Drawn[] = [];
+  let labels = new Map<Drawn, PlacedLabel>();
+  for (;;) {
+    labels = new Map();
+    const stemsUp = above.map((u) => stemBox(stemTo(u, bounds.y0)));
+    const homeless = order
+      .filter((d) => !above.includes(d))
+      .find((d) => {
+        const taken = [...stemsUp, ...[...labels.values()].flatMap(taking)];
+        const free = spots.get(d)?.find((c) => clashes(d, c, taken) === 0);
+        if (free) labels.set(d, free);
+        return !free;
+      });
+    if (!homeless) break;
+    above.push(homeless);
+  }
+  // Furthest right first, and of two lines ending on one day the lower first:
+  // each takes the lowest row where its name meets no name and no stem.
+  above.sort((a, b) => endOf(b).x - endOf(a).x || endOf(b).y - endOf(a).y);
+  const pitch = height + 2;
+  const rows: Array<Array<{ x0: number; x1: number }>> = [];
+  const stems: Array<{ x: number; row: number }> = [];
+  let cramped = false;
+  for (const d of above) {
+    const end = endOf(d);
+    const width = labelWidth(d.series, font);
+    const fits = end.x + STEM_GAP + width <= bounds.x1 + SLACK;
+    cramped ||= !fits;
+    const x0 = fits ? end.x + STEM_GAP : Math.max(bounds.x0, bounds.x1 - width);
+    const x1 = x0 + width;
+    let row = 0;
+    while (
+      rows[row]?.some((n) => x0 < n.x1 + 4 && n.x0 < x1 + 4) ||
+      stems.some((t) => t.row >= row && t.x > x0 - 2 && t.x < x1 + 2)
+    ) {
+      row++;
+    }
+    rows[row] = [...(rows[row] ?? []), { x0, x1 }];
+    stems.push({ x: end.x, row });
+    const y0 = bounds.y0 - 2 - row * pitch - height;
+    labels.set(d, {
+      name: d.series.name,
+      value: countLabel(end.point),
+      x: x0,
+      y: y0 + height - 4,
+      box: { x0, y0, x1, y1: y0 + height },
+      leader: stemTo(d, y0 + 2),
     });
   }
-  const labels = new Map(order.map((d, i) => [d, (chosen as PlacedLabel[])[i]]));
-  return drawn.map((d) => ({ ...d, label: labels.get(d) as PlacedLabel }));
+  return named(labels, rows.length * pitch + 2, cramped);
 }
 
 /** Month starts across the dates drawn, labelled as often as they fit. */
@@ -381,7 +463,29 @@ function monthTicks(from: number, to: number, x: (ms: number) => number, font: n
   });
 }
 
-export function chartLayout(series: readonly CountSeries[], variant: Variant): ChartLayout {
+const lowered = (s: PlacedSeries, by: number): PlacedSeries => ({
+  ...s,
+  marks: s.marks.map((m) => ({ ...m, y: m.y + by })),
+  label: {
+    ...s.label,
+    y: s.label.y + by,
+    box: { ...s.label.box, y0: s.label.box.y0 + by, y1: s.label.box.y1 + by },
+    leader: s.label.leader && [
+      s.label.leader[0],
+      s.label.leader[1] + by,
+      s.label.leader[2],
+      s.label.leader[3] + by,
+    ],
+  },
+});
+
+/** The chart with at most `nameRoom` of its width kept clear, right of the
+ * dates, for the names of the lines that end last. */
+function layoutWith(
+  series: readonly CountSeries[],
+  variant: Variant,
+  nameRoom: number
+): ChartLayout & { cramped: boolean } {
   const { width, font } = variant;
   const left = LEFT;
   const gridRight = width - RIGHT;
@@ -407,45 +511,49 @@ export function chartLayout(series: readonly CountSeries[], variant: Variant): C
   const [from, to] = [first - pad, final + pad];
   // The dates stop short of the right edge by as much as it takes for every
   // line's name to fit to the right of its last count.
-  const nameRoom = Math.max(
+  const wanted = Math.max(
     ...series.map((s) => {
       const along = (dayMs(s.points[s.points.length - 1].on) - from) / (to - from);
       const over = left + along * (width - left) + LABEL_GAP + labelWidth(s, font) - (width - 1);
       return over / along;
     })
   );
-  const right = width - Math.min(Math.max(nameRoom, RIGHT), width * MAX_NAME_ROOM);
+  const right = width - Math.min(Math.max(wanted, RIGHT), nameRoom);
   const x = (ms: number) => left + ((ms - from) / (to - from)) * (right - left);
 
   const panels: Panel[] = [];
+  let cramped = false;
   let cursor = 0;
   for (const group of groups) {
-    const top = cursor + CAPTION_BAND;
-    const bottom = top + group.height;
+    // Laid out from the plot's own top, then set down under its caption and
+    // under any rows its names needed.
     const scale = countScale(Math.max(...group.members.map(peak)), group.height);
-    const y = (count: number) => bottom - (count / scale.top) * (bottom - top);
-    const ticks = Array.from({ length: scale.top / scale.step + 1 }, (_, i) => ({
-      value: i * scale.step,
-      y: y(i * scale.step),
-    }));
+    const y = (count: number) => group.height - (count / scale.top) * group.height;
     const drawn = group.members.map((s) => ({
       series: s,
       color: seriesColor(series.indexOf(s)),
       marks: s.points.map((point) => ({ x: x(dayMs(point.on)), y: y(point.count), point })),
     }));
+    const names = placeLabels(
+      drawn,
+      { x0: left + 2, y0: -4, x1: width - 1, y1: group.height - 2 },
+      font
+    );
+    cramped ||= names.cramped;
+    const top = cursor + CAPTION_BAND + names.rowsHeight;
     panels.push({
       top,
-      bottom,
+      bottom: top + group.height,
+      namesTop: top - 4 - names.rowsHeight,
       caption: group.caption,
-      captionY: top - 7,
-      ticks,
-      series: placeLabels(
-        drawn,
-        { x0: left + 2, y0: top - 4, x1: width - 1, y1: bottom - 2 },
-        font
-      ),
+      captionY: cursor + CAPTION_BAND - 7,
+      ticks: Array.from({ length: scale.top / scale.step + 1 }, (_, i) => ({
+        value: i * scale.step,
+        y: top + y(i * scale.step),
+      })),
+      series: names.series.map((s) => lowered(s, top)),
     });
-    cursor = bottom + PANEL_GAP;
+    cursor = top + group.height + PANEL_GAP;
   }
   const axisY = cursor - PANEL_GAP;
   return {
@@ -458,5 +566,16 @@ export function chartLayout(series: readonly CountSeries[], variant: Variant): C
     months: monthTicks(from, to, x, font),
     axisY,
     panels,
+    cramped,
   };
+}
+
+export function chartLayout(series: readonly CountSeries[], variant: Variant): ChartLayout {
+  const { width } = variant;
+  let { cramped, ...layout } = layoutWith(series, variant, width * MAX_NAME_ROOM);
+  // A name carried above the plot starts right of its stem; where the usual
+  // room at the right is too little for that, the dates give up more.
+  if (cramped)
+    ({ cramped, ...layout } = layoutWith(series, variant, width - LEFT - MIN_DATES_WIDTH));
+  return layout;
 }
