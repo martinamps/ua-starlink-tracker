@@ -3100,6 +3100,109 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       },
     ],
   },
+  // The entries from here to the end were picked by size, not by measured
+  // demand: the largest airlines by passengers carried that this list lacked,
+  // each with dated words of its own that opened. None of their sources
+  // mentions Starlink.
+  {
+    slug: "norwegian",
+    name: "Norwegian Air Shuttle",
+    shortName: "Norwegian",
+    iata: "DY",
+    status: "not_starlink",
+    negative: "chose",
+    statusLabel: "Chose Anuvu",
+    aliases: ["norwegian-air", "norwegian-air-shuttle"],
+    insteadOf:
+      "High-speed Wi-Fi from Anuvu, chosen in April 2023 for its new aircraft deliveries and then the rest of its fleet",
+    summary:
+      "Norwegian chose Anuvu in April 2023 to supply new high-speed Wi-Fi, to be installed on its new aircraft deliveries and rolled out gradually across the fleet.",
+    facts: [
+      {
+        // The release's closing "about Norwegian" lines were rewritten later
+        // (they give 2025 figures), so nothing here is taken from them.
+        fact: "Norwegian renewed its partnership with Anuvu and said it had chosen Anuvu to provide new high-speed Wi-Fi on board its fleet, at speeds up to twenty times faster than what was then available. Norwegian expected to start rolling out the new solution within the next year: it is to be installed on Norwegian's new aircraft deliveries in the years to come and gradually rolled out across the fleet.",
+        asOf: "2023-04-20",
+        source: {
+          label: "Norwegian press release",
+          url: "https://media.uk.norwegian.com/pressreleases/norwegian-signs-agreement-to-improve-onboard-wifi-service-3247547",
+          by: "airline",
+        },
+      },
+    ],
+  },
+  {
+    slug: "tui",
+    name: "TUI Airline",
+    shortName: "TUI",
+    iata: "BY",
+    status: "not_starlink",
+    negative: "unannounced",
+    statusLabel: "No Starlink deal announced",
+    aliases: ["tui-airline", "tui-airways", "tui-fly"],
+    insteadOf:
+      "An inflight platform with paid WhatsApp messaging over the Iridium Certus network, on 59 short- and medium-haul Boeing aircraft in July 2025",
+    summary:
+      "TUI's inflight platform offers paid WhatsApp messaging over the Iridium Certus network and was on 59 short- and medium-haul Boeing aircraft in July 2025. TUI said then that it was exploring high-speed connectivity.",
+    facts: [
+      {
+        // The release never says "Wi-Fi", names no aircraft type beyond
+        // "Boeing" and no single TUI airline, so neither does this.
+        fact: "TUI Airline's new inflight platform, used on a passenger's own smartphone or tablet, was available on 59 short- and medium-haul Boeing aircraft, with another 15 planes to be equipped later in the year. TUI said it was the first airline worldwide to enable WhatsApp messaging during flights via the Iridium Certus network, bookable by the hour or for the entire flight, with other messaging services like iMessage to be integrated in the coming months.",
+        asOf: "2025-07-17",
+        source: {
+          label: "TUI Group newsroom",
+          url: "https://www.tuigroup.com/en/newsroom/news/stream-chat-plan-tui-airline-starts-digital-inflight-experience",
+          by: "airline",
+        },
+      },
+      {
+        fact: "Access to the platform's movies, series and podcasts costs from €3.90 or £3.35 per device, and WhatsApp messaging starts at €3.50 for one hour or €6.00 for the entire flight, depending on flight duration. TUI Airline's director of inflight services said it was already exploring next steps such as the use of high-speed connectivity; the release calls the platform a narrowband inflight solution.",
+        asOf: "2025-07-17",
+        source: {
+          label: "TUI Group newsroom",
+          url: "https://www.tuigroup.com/en/newsroom/news/stream-chat-plan-tui-airline-starts-digital-inflight-experience",
+          by: "airline",
+        },
+      },
+    ],
+  },
+  {
+    slug: "airasia",
+    name: "AirAsia",
+    shortName: "AirAsia",
+    iata: "AK",
+    status: "not_starlink",
+    negative: "unannounced",
+    statusLabel: "No Starlink deal announced",
+    aliases: ["air-asia"],
+    insteadOf: "AirAsia WiFi on GX Aviation from Inmarsat, which it began fitting in 2019",
+    summary:
+      "AirAsia began moving its AirAsia WiFi to Inmarsat's GX Aviation in September 2019, and its engineering arm completed a first installation in November 2021. That is the newest word of AirAsia's on its Wi-Fi that we have read.",
+    facts: [
+      {
+        // Both releases are years old and AirAsia's Wi-Fi site did not open,
+        // so this entry is "unannounced", not "chose": it claims no more of
+        // today than that we have found no Starlink deal.
+        fact: "Inmarsat announced the first installation of Inmarsat's GX Aviation inflight broadband by Asia Digital Engineering, a wholly-owned AirAsia Group subsidiary, completed on board an AirAsia Airbus A320. Asia Digital Engineering's chief executive said it looked forward to continuing the rollout across AirAsia Group's fleet.",
+        asOf: "2021-11-25",
+        source: {
+          label: "AirAsia newsroom",
+          url: "https://newsroom.airasia.com/news/ade-completes-its-first-installation-of-inmarsats-gx-aviation-inflight-broadband-solution",
+          by: "airline",
+        },
+      },
+      {
+        fact: "AirAsia said it was upgrading its AirAsia WiFi service to provide high-speed inflight connectivity. Six aircraft operated by AirAsia Malaysia (carrier code AK) and two operated by AirAsia Thailand (carrier code FD) had been equipped with Inmarsat's Ka-band platform, GX Aviation, to be rolled out to the rest of the fleet over the next year.",
+        asOf: "2019-09-20",
+        source: {
+          label: "AirAsia newsroom",
+          url: "https://newsroom.airasia.com/news/one-click-and-chill-airasias-inflight-wifi-just-got-faster",
+          by: "airline",
+        },
+      },
+    ],
+  },
 ];
 
 const bySlug = new Map<string, AirlineFactsEntry>();
