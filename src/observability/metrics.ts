@@ -76,6 +76,10 @@
  *                    recent.checks: shown | opened | cleared (normalizeRecentAction) (3)
  *                    flight_notice: subscribed | unsubscribed | sent | gone |
  *                    failed | expired (normalizeNoticeAction)            (6)
+ *   answer:          flight_answer.view: yes | no | likely | unknown |
+ *                    not_found (normalizeAnswerKind)                     (5)
+ *   via:             plan.view: link | form (normalizePlanVia)           (2)
+ *   found:           plan.view: found | none (normalizePlanFound)        (2)
  *   source:          source.* metrics only: SourceId in database/source-health.ts (15).
  *                    (scraper.sync and others carry their own `source` values)
  *   kind:            source.failure: error | timeout | blocked | empty | refused |
@@ -86,6 +90,14 @@ import { detectAirline } from "../airlines/flight-number";
 import { AIRLINES, SUBFLEET_KEYS, operatorIatas, resolveSite } from "../airlines/registry";
 import { CHROME_EXTENSION_ID } from "../utils/chrome-extension";
 import { tracer } from "./tracer";
+import {
+  ANSWER_KINDS,
+  type AnswerKind,
+  PLAN_FOUNDS,
+  PLAN_VIAS,
+  type PlanFound,
+  type PlanVia,
+} from "./view-words";
 
 export type Tags = Record<string, string | number>;
 
@@ -755,6 +767,20 @@ export function normalizeRecentAction(raw: string | null | undefined): RecentAct
   return RECENT_ACTIONS.find((a) => a === raw) ?? null;
 }
 
+// flight_answer.view and plan.view (server/view-count.ts): every word is one a
+// browser sends; any other text is refused, never counted.
+export function normalizeAnswerKind(raw: string | null | undefined): AnswerKind | null {
+  return ANSWER_KINDS.find((k) => k === raw) ?? null;
+}
+
+export function normalizePlanVia(raw: string | null | undefined): PlanVia | null {
+  return PLAN_VIAS.find((v) => v === raw) ?? null;
+}
+
+export function normalizePlanFound(raw: string | null | undefined): PlanFound | null {
+  return PLAN_FOUNDS.find((f) => f === raw) ?? null;
+}
+
 // flight_notice: every word is the server's own; a browser sends none of them.
 export const NOTICE_ACTIONS = [
   "subscribed",
@@ -1059,6 +1085,20 @@ export const COUNTERS = {
   //   a row's link followed; cleared: the list emptied by its one button).
   //   Opened over shown is the use rate. Never a flight, a date or the list.
   RECENT_CHECKS: "recent.checks",
+  // A dated flight answer looked at in a browser (client/view-count.ts,
+  // server/view-count.ts) — tags: airline (the site: the hub is `all`),
+  //   answer (yes | no | likely | unknown | not_found). Sent by our own script
+  //   once per view, wherever the answer was drawn: the dated page, with or
+  //   without its live re-check, and the hub's form. Never for a "Your
+  //   flights" row, a preload, a reload or a step back. Never the flight, the
+  //   date or the page.
+  FLIGHT_ANSWER_VIEW: "flight_answer.view",
+  // A plan looked at in a browser — tags: airline, via (link: the planner
+  //   opened at an address naming two airports, as a link or the homepage's
+  //   route search does; form: a search sent from the planner's form), found
+  //   (found | none: whether it listed any flight). Once per view, wherever
+  //   the plan was drawn. Never the airports or the date.
+  PLAN_VIEW: "plan.view",
   // "Tell me if this changes" (database/flight-notice.ts) — tags: airline,
   //   action (subscribed | unsubscribed: a browser's tap; sent: a notice the
   //   push service took; gone: the browser had dropped the subscription, so
@@ -1085,6 +1125,14 @@ export const GAUGES = {
   // 1 while that source is past its own quiet threshold, else 0: one monitor
   // covers every source without repeating the thresholds. tags: source, airline
   SOURCE_QUIET: "source.quiet",
+  // Field names in Alaska's flight-status data (api/alaska-fields.ts), from the
+  // answers the verifier already reads, sampled once a day — tags: airline.
+  //   unknown: names our code does not read; new: of those, first seen in the
+  //   last day; wifi_like: of those, names that read like Wi-Fi. The names are
+  //   in the job's log lines, never in a tag; no value is read.
+  ALASKA_STATUS_UNKNOWN_FIELDS: "alaska_status.unknown_fields",
+  ALASKA_STATUS_NEW_FIELDS: "alaska_status.new_fields",
+  ALASKA_STATUS_WIFI_LIKE_FIELDS: "alaska_status.wifi_like_fields",
 
   // Backtest precision of firm "yes/no Starlink" calls — tags: airline, window, call
   PRECISION_FIRM_CALL: "precision.firm_call",

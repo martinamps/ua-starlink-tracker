@@ -240,10 +240,10 @@ describe("the planner page", () => {
     // The page's own script grew by the loader, the legs' page links and
     // their usual times, the plan's certainty line, the ranking figure and
     // verified legs' "Yes", and the arrival on a search the server drew (some
-    // 600 bytes), and a refused plan call's own words and the search
-    // button's press (some 430 bytes) alone; the names table would add some
-    // 17 KB.
-    expect(ownCode.length).toBeLessThan(23_500);
+    // 600 bytes), a refused plan call's own words and the search button's
+    // press (some 430 bytes), and the count of a plan looked at (some 800
+    // bytes) alone; the names table would add some 17 KB.
+    expect(ownCode.length).toBeLessThan(24_300);
   });
 
   test("the airports the airline flies lead the list: codes only, from the page's own routes", () => {

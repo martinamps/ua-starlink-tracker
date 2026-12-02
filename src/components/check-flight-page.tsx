@@ -9,6 +9,7 @@ import {
   datePassed,
   renderFlightAnswer,
 } from "../client/flight-answer";
+import { type AnswerKind, answerKind } from "../client/view-count";
 import type { PopularFlight } from "../database/database";
 import { SEATBACK_LIVE_TV_COPY } from "../utils/aircraft-specs";
 import { toIata } from "../utils/airport-code";
@@ -236,6 +237,16 @@ function InvalidQueryNotice({
   );
 }
 
+/** A flown date's panel as the view count's word: a Starlink plane on any
+ * leg is a yes, as a partial answer is for a date ahead. */
+function flownKind(flown: FlownAnswer): AnswerKind {
+  if (flown.state !== "record") return "unknown";
+  if (flown.departures.some((d) => d.starlink === true)) return "yes";
+  return flown.departures.length > 0 && flown.departures.every((d) => d.starlink === false)
+    ? "no"
+    : "unknown";
+}
+
 export default function CheckFlightPage({
   site,
   flight,
@@ -274,6 +285,13 @@ export default function CheckFlightPage({
   const seen =
     dated && ctx && answer && !dated.body.error && !datePassed(ctx)
       ? answerShown(answer, dated.body)
+      : null;
+
+  // What the page's one answer says, for the view count (src/client/view-count.ts).
+  const viewKind = flown
+    ? flownKind(flown)
+    : answer && dated
+      ? answerKind(answer.tone, !!dated.body.error)
       : null;
 
   const accuracyCopy =
@@ -528,6 +546,7 @@ export default function CheckFlightPage({
                 : {},
               ...(dated.leg ? { leg: dated.leg } : {}),
               ...(seen ? { seen } : {}),
+              ...(viewKind ? { kind: viewKind } : {}),
             }),
           }}
         />

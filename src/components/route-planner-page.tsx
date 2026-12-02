@@ -23,6 +23,9 @@ export interface PlannerSearch {
    * Unset while an airport is not on record: the script may still read that
    * text as a city's name. */
   drawn?: true;
+  /** `plan` is the answer to a search of two airports, not a note that asks
+   * for one: what the view count takes for a plan (src/client/view-count.ts). */
+  answered?: true;
 }
 
 interface RoutePlannerPageProps {
@@ -89,6 +92,13 @@ export default function RoutePlannerPage({
             data-busy-airports={busyAirports(popularRoutes).join(" ") || undefined}
             data-served-airports={servedAirports.join(" ") || undefined}
             data-drawn={search?.drawn ? "" : undefined}
+            data-plan={
+              search?.drawn && search.answered
+                ? answer.board !== "" || (search.plan?.itineraries?.length ?? 0) > 0
+                  ? "found"
+                  : "none"
+                : undefined
+            }
           >
             <div className="flex flex-col sm:flex-row gap-4 items-start sm:row-span-2">
               <AirportField

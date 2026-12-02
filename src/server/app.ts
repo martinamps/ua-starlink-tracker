@@ -440,6 +440,7 @@ import {
   typedFlight,
   typedTail,
 } from "./typed-dead-ends";
+import { VIEW_TAP_PATH, viewTap } from "./view-count";
 import { recordWatchCtaShown, sameDayAlternativesField, watchFeed } from "./watch";
 
 import {
@@ -2042,7 +2043,13 @@ function plannerSearch(ctx: RequestContext, cfg: AirlineConfig): PlannerSearch |
       ? buildRouteFlightBoard(cfg, ctx.reader, from, to, { date: date || null })
       : null;
   if (board) recordRouteFlightsView(cfg, "page", board);
-  return { ...search, board, plan: answer.body as PlannerSearch["plan"], drawn: true };
+  return {
+    ...search,
+    board,
+    plan: answer.body as PlannerSearch["plan"],
+    drawn: true,
+    answered: true,
+  };
 }
 
 function recordRouteFlightsView(
@@ -7987,11 +7994,13 @@ export function createApp(
       ? shareTap(ctx)
       : ctx.url.pathname === RECENT_TAP_PATH
         ? recentTap(ctx)
-        : ctx.url.pathname.startsWith(RECENT_PREFIX)
-          ? recentCheckAnswer(ctx)
-          : ctx.url.pathname.startsWith("/static/share/")
-            ? sharePicture(ctx)
-            : staticDir(ctx, archive));
+        : ctx.url.pathname === VIEW_TAP_PATH
+          ? viewTap(ctx)
+          : ctx.url.pathname.startsWith(RECENT_PREFIX)
+            ? recentCheckAnswer(ctx)
+            : ctx.url.pathname.startsWith("/static/share/")
+              ? sharePicture(ctx)
+              : staticDir(ctx, archive));
   const verifiedCrawler = createCrawlerVerifier(opts.crawlerDns);
   const detector = passengerVerifyEnabled ? new StarlinkIpDetector(db) : null;
   const ipHits = new Map<string, number[]>();

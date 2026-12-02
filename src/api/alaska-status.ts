@@ -19,6 +19,7 @@ import { hawaiianStarlinkPhase, phaseToStatus, providerLabel } from "../airlines
 import { COUNTERS, DISTRIBUTIONS, metrics, normalizeAirlineTag } from "../observability";
 import { BROWSER_USER_AGENT } from "../utils/constants";
 import { error as logError, warn } from "../utils/logger";
+import { fieldPaths } from "./alaska-fields";
 
 export interface AlaskaFlightStatus {
   flightNumber: string;
@@ -60,7 +61,9 @@ function hydrate(data: unknown[], idx: number): unknown {
 export async function fetchAlaskaFlightStatus(
   flightNumber: number | string,
   dateISO: string,
-  airline: string
+  airline: string,
+  /** Given the field names of an answer that parsed, never a value (alaska-fields.ts). */
+  onFieldNames?: (paths: string[]) => void
 ): Promise<AlaskaFlightStatus | null> {
   const url = `https://www.alaskaair.com/status/${flightNumber}/${dateISO}/__data.json`;
   const start = Date.now();
@@ -87,6 +90,14 @@ export async function fetchAlaskaFlightStatus(
       flightNumber?: string;
       flights?: Record<string, unknown>[];
     };
+    if (onFieldNames) {
+      try {
+        onFieldNames(fieldPaths(root));
+      } catch (err) {
+        // The names are a side note: a failure to keep them costs no answer.
+        warn(`alaska-status field names not kept: ${String(err)}`);
+      }
+    }
     const f = root.flights?.[0];
     if (!f) {
       status = "success";

@@ -18,6 +18,7 @@ import {
 import { sendFlightNotices } from "./src/database/flight-notice";
 import { startSourceHealthJob } from "./src/database/source-health";
 import { startAdsbSweepJob } from "./src/scripts/adsb-sweep";
+import { startAlaskaFieldReportJob } from "./src/scripts/alaska-field-report";
 import { startAlaskaTrackerJob } from "./src/scripts/alaska-tracker";
 import { startAlaskaVerifier } from "./src/scripts/alaska-verifier";
 import { startBtsSyncJob } from "./src/scripts/bts-sync";
@@ -159,6 +160,9 @@ if (JOBS_ENABLED) {
   // alaska-json verifier: serves HA (type-deterministic confirmation) and AS
   // (tail/type oracle until alaskaair.com exposes per-tail wifi).
   track(startAlaskaVerifier(db));
+  // Daily list of the field names in Alaska's flight data that our code does
+  // not read, from the verifier's own answers: no request of its own.
+  track(startAlaskaFieldReportJob(db, jobStamps));
   // Daily read of Alaska's own per-type install tracker (newsroom, refreshed
   // monthly): official per-type counts, and complete types settled per tail.
   track(startAlaskaTrackerJob(db));
