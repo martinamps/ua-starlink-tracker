@@ -322,18 +322,20 @@ describe("hub /airlines/{slug} detail pages (tracked airlines)", () => {
     }
   });
 
-  // Only where the hub answers the airline's flights and has no tracker site
-  // to send the reader to. A statement-only or untracked airline gets no
-  // per-flight offer, and neither does a facts page.
-  test("the flight-check lead stands on Qatar's page alone, and points at the hub's form", async () => {
+  // Qatar's page once led to the hub home's form with a button. It carries
+  // the form itself now (tests/number-first.test.ts holds which pages do), so
+  // no page's header sends the reader away for it, and Qatar's keeps the
+  // sentence on what its answer rests on beside the form.
+  test("no header links to the hub home's form, and Qatar's sentence stands beside its own", async () => {
     for (const cfg of trackedRoster()) {
       const body = await (await get(`/airlines/${airlineSlug(cfg)}`, hub.canonicalHost)).text();
       const header = body.slice(body.indexOf("<header"), body.indexOf("</header>"));
+      expect(header, cfg.code).not.toContain('href="/#check"');
       if (cfg.code === "QR") {
-        expect(header).toContain('href="/#check"');
-        expect(header).toMatch(/never by single aircraft/);
+        const box = body.slice(body.indexOf("data-flight-box"));
+        expect(box.slice(0, box.indexOf("<form"))).toMatch(/never by single aircraft/);
       } else {
-        expect(header, cfg.code).not.toContain('href="/#check"');
+        expect(body, cfg.code).not.toMatch(/never by single aircraft/);
       }
     }
     for (const e of contentOnlyFacts()) {

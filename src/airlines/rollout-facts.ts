@@ -207,6 +207,15 @@ export interface AirlineFactsEntry {
    * source URL), whose figure it is, and what it counts where that differs
    * from the card. The page joins the two numbers with these. */
   ownFigure?: { words: string; source: string; owner: string; counts?: string };
+  /** The count the airline itself gives of its aircraft with Starlink, set
+   * apart at the top of its hub page and in the /airlines list. Held to the
+   * facts' rule: it is the number one current dated fact of this entry states,
+   * named by that fact's date and the words it opens with, and it says no more
+   * than that fact does. The date and the source shown with it are the
+   * fact's. Kept off the fact itself so the fact's words, and its hash, stay
+   * what they were. Absent where the airline states no count, and where the
+   * newest count held is a sum, a share or a figure of this site's. */
+  statedCount?: StatedCount;
   /** Shown on this airline's page under its own heading, only where an
    * opened page of the airline says how. Absent, the page prints nothing. */
   flyerCheck?: FlyerCheck;
@@ -239,6 +248,26 @@ export interface AirlineFactsEntry {
    * airlines flying Starlink, but staged "Partner-operated", never
    * "Installing": the airline itself installs nothing. */
   partnerOperated?: true;
+}
+
+export interface StatedCount {
+  count: number;
+  /** What the fact counts, as the page prints it after the number
+   * ("Boeing 777s and A380s"). */
+  counts: string;
+  /** Where the fact calls the count every aircraft of that kind ("all 81
+   * A320neo aircraft", "its entire fleet of eight"): how far "all" reaches. */
+  whole?: string;
+  /** Whose page the fact cites, set by what that page is: the airline's own,
+   * or another publisher's report of what the airline said, which the credit
+   * then names. Agrees with the fact's `source.by` wherever that is set. */
+  by: "airline" | "report";
+  /** Under an entry named for several airlines: whose aircraft the fact says
+   * it counts, one brand's code or "group" for all of them together. Set only
+   * where the fact itself says. Absent, /airlines prints no count under that
+   * name: a reader takes a number beside two names as the two airlines'. */
+  of?: string;
+  fact: { asOf: string; opens: string };
 }
 
 export interface GroupBrand {
@@ -630,6 +659,12 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     statusLabel: "Mostly done (widebodies)",
     summary:
       "170 Starlink widebodies as of November 2026, more than 95% of the planned widebody rollout, with up to 373 Starlink flights a day across 777s, 787s and A350s. As of August 27, 2026, Qatar had not confirmed whether its A330s and A380s will get it.",
+    statedCount: {
+      count: 170,
+      counts: "widebody aircraft",
+      by: "report",
+      fact: { asOf: "2026-11-16", opens: "Qatar Airways has equipped 170 widebody aircraft" },
+    },
     facts: [
       {
         fact: "Qatar Airways has equipped 170 widebody aircraft with Starlink, more than 95 percent of its planned widebody deployment, across the Boeing 777-300ER, 777-200LR, 787-8 and 787-9 and the Airbus A350-900 and A350-1000. It operates up to 373 Starlink-enabled flights a day, and more than 31 million passengers have used the free service since it launched on October 22, 2024.",
@@ -677,6 +712,14 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     statusLabel: "Installing",
     summary:
       "Emirates had Starlink on 84 Boeing 777s and A380s as at December 1, 2026, by its own count, which gave no split between the two types. The newest split we hold is 33 Boeing 777s and three A380s, reported on July 2, 2026. Installs began in November 2025, when Emirates said it would equip all 232 of its 777s and A380s by mid-2027. Free in every cabin, no login.",
+    // The December release gives one figure for both types and no fleet total
+    // beside it, so the count stands alone: the 232 is a year-old release's.
+    statedCount: {
+      count: 84,
+      counts: "Boeing 777s and A380s",
+      by: "airline",
+      fact: { asOf: "2026-12-01", opens: "As at December 1, 2026, 84 Boeing 777" },
+    },
     facts: [
       {
         fact: "Emirates began Starlink installs on its Boeing 777s in November 2025 and will equip its entire in-service fleet of 232 777s and A380s by mid-2027, at roughly 14 aircraft per month, with installation on the A380 fleet commencing in February 2026. Access is free in all cabins with no payment or Skywards login required.",
@@ -1227,6 +1270,13 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     statusLabel: "A320neo fleet done",
     summary:
       "All 81 A320neos, around 70% of the SAS fleet, had Starlink as of September 1, 2026, with further installations, on the remaining aircraft types, planned before the end of 2026. Free gate-to-gate for EuroBonus members.",
+    statedCount: {
+      count: 81,
+      counts: "A320neos",
+      whole: "its whole A320neo fleet",
+      by: "airline",
+      fact: { asOf: "2026-09-01", opens: "SAS completed Starlink installation across its entire" },
+    },
     facts: [
       {
         fact: "SAS went live with Starlink on March 24, 2026, the first airline in Europe to introduce it on an Airbus A320, rolling out across the A320 fleet first, with additional aircraft types to follow later in the year subject to regulatory approvals.",
@@ -1532,6 +1582,15 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     headline: "Does Southwest Have Starlink? Rolling Out — Whole Fleet by Fall 2027",
     summary:
       "47 aircraft had Starlink on October 15, 2026, with more than 200 expected by the end of 2026 and every aircraft, including the older 737-700s, by fall 2027. Free for Rapid Rewards members via T-Mobile.",
+    statedCount: {
+      count: 47,
+      counts: "aircraft",
+      by: "report",
+      fact: {
+        asOf: "2026-10-15",
+        opens: "Southwest Airlines expects to install Starlink on every",
+      },
+    },
     facts: [
       {
         // The type is not in this source — Upgraded Points names the tail and
@@ -1633,6 +1692,20 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     },
     aliases: ["asiana"],
     brandCodes: { OZ: { name: "Asiana Airlines", alias: "asiana" } },
+    // Korean Air's own count. The interview does not say whether Asiana's
+    // aircraft are among the 15, and the 42 for both airlines is a press
+    // report from an undated page: a later figure, not a dated count of the
+    // airline's, so it stays in the summary. No `of`, for the first reason:
+    // the list, where this entry carries both names, prints no count.
+    statedCount: {
+      count: 15,
+      counts: "aircraft",
+      by: "airline",
+      fact: {
+        asOf: "2026-10-26",
+        opens: "Korean Air said equipment had been fitted on 15 aircraft",
+      },
+    },
     facts: [
       {
         // Korean Air and Asiana's first word on order, in Korean Air's own
@@ -1759,6 +1832,15 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     headline: "Does Gulf Air Have Starlink? Rolling Out — Six Aircraft Reported in September 2026",
     summary:
       "Six Starlink aircraft as of September 3, 2026, as reported by TradeArabia after five more Airbus A320neo family aircraft were fitted; the first entered service on May 12, 2026, free in all cabins. Its chief executive expects 16 aircraft before the end of 2026, with the Boeing 787 fleet to follow pending certification in 2027, per an interview reported in July 2026. Gulf Air plans Starlink across its entire fleet of roughly 45 aircraft.",
+    statedCount: {
+      count: 6,
+      counts: "aircraft",
+      by: "report",
+      fact: {
+        asOf: "2026-09-03",
+        opens: "TradeArabia reported on September 3, 2026 that Gulf Air",
+      },
+    },
     facts: [
       {
         fact: "Gulf Air plans to introduce free Starlink Wi-Fi across its entire fleet, gate to gate and regardless of cabin or ticket type. The first Airbus A320-family aircraft was expected to get the service as of mid-2026, and it is not yet known how long fitting the entire fleet will take; the airline has roughly 45 aircraft, including Airbus A320-family and Boeing 787 planes.",
@@ -1814,6 +1896,13 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     statusLabel: "Complete",
     summary:
       "ZIPAIR's chief executive said it finished installing Starlink on its entire fleet of eight Boeing 787s (reported July 29, 2026). Free in every cabin.",
+    statedCount: {
+      count: 8,
+      counts: "Boeing 787s",
+      whole: "its entire fleet",
+      by: "report",
+      fact: { asOf: "2026-07-29", opens: "ZIPAIR CEO Yasuhiro Fukada said the airline completed" },
+    },
     facts: [
       {
         // The March source is a forecast ("will be completed"), so it cannot

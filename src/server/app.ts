@@ -202,7 +202,7 @@ import {
   AirlineFactsPage,
   type AirlineOverview,
   AirlinesIndexPage,
-  type FlightCheckLead,
+  type FlightBox,
   type TrackedLink,
   type TypePhase,
   factsHeadline,
@@ -253,7 +253,6 @@ import IsStarlinkFreePage, {
   freeAccessAnswer,
   freeAccess,
 } from "../components/is-starlink-free-page";
-import { HUB_CHECK_ANCHOR } from "../components/layout";
 import type { Link as PageLink } from "../components/layout";
 import { firstReadNote, firstReadTakenBackNote } from "../database/first-read";
 import { recordFlightAnswers } from "../database/flight-answers";
@@ -7044,15 +7043,35 @@ function factsPageMeta(entry: AirlineFactsEntry): PageMeta {
   };
 }
 
-/** Qatar is the one airline with a hub page and no site of its own whose
- * flights the hub answers, so its page says what that answer rests on and
- * leads to the hub's form. The limits are the lookup's own constants. */
-function hubFlightCheckLead(cfg: AirlineConfig): FlightCheckLead | null {
-  if (cfg.code !== "QR") return null;
+/** A flight number to show in the form on each such airline's hub page.
+ * Hawaiian's is an AS number: its own code no longer sells a flight, and the
+ * form says so to anyone who types one (RETIRED_CODE_NOTES). */
+const HUB_BOX_EXAMPLE: Readonly<Record<string, string>> = {
+  QR: "QR1",
+  EI: "EI105",
+  VS: "VS3",
+  SK: "SK925",
+  HA: "AS850",
+};
+
+/**
+ * The hub's flight form on an airline's own hub page: for each airline whose
+ * flights the hub's lookup answers and that has no site of its own with a
+ * check page to send the reader to (United and Alaska have one). Qatar's
+ * says what its answer rests on; the limits are the lookup's own constants.
+ */
+function hubFlightBox(code: string): FlightBox | null {
+  const cfg = hubLookupAirlines().find((a) => a.code === code);
+  const example = HUB_BOX_EXAMPLE[code];
+  if (!cfg || !example || siteForAirline(cfg.code, true)?.features.checkFlightPage) return null;
   return {
-    text: `For one flight, on the Qatar routes we follow: we go by the aircraft type Qatar publishes about ${QATAR_PUBLISHED_DAYS_FORWARD} days ahead, and further out by the types flown in the last ${QATAR_HISTORY_WINDOW_DAYS} days. By type, never by single aircraft.`,
-    href: `/#${HUB_CHECK_ANCHOR}`,
-    label: "Check a Qatar flight →",
+    label: `Check ${indefiniteArticle(cfg.shortName)} ${cfg.shortName} flight`,
+    example,
+    ...(cfg.code === "QR"
+      ? {
+          text: `For one flight, on the Qatar routes we follow: we go by the aircraft type Qatar publishes about ${QATAR_PUBLISHED_DAYS_FORWARD} days ahead, and further out by the types flown in the last ${QATAR_HISTORY_WINDOW_DAYS} days. By type, never by single aircraft.`,
+        }
+      : {}),
   };
 }
 
@@ -7208,7 +7227,7 @@ const airlineDetailPage: Handler = (ctx) => {
         overview,
         facts,
         phases: passengerPhases(cfg.code, ctx.getReader(cfg.code)),
-        flightCheck: hubFlightCheckLead(cfg),
+        flightBox: hubFlightBox(cfg.code),
       },
       200,
       // Same stamp the sitemap gives this URL when indexable; noindex pages still
@@ -7233,7 +7252,12 @@ const airlineDetailPage: Handler = (ctx) => {
     AirlineFactsPage,
     `/airlines/${entry.slug}`,
     { ...factsPageMeta(entry), ...airlinePreviewMeta(ctx, factsAirlineShare(entry)) },
-    { entry, trackedLinks: trackedFlightLinks() },
+    {
+      entry,
+      trackedLinks: trackedFlightLinks(),
+      // An entry's code is an airline's own only where the registry has it.
+      flightBox: hubFlightBox(entry.iata),
+    },
     200,
     // A facts page changes when a fact enters it — the same date the sitemap
     // publishes.

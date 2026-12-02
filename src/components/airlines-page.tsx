@@ -10,6 +10,7 @@
 
 import { Fragment, type ReactNode } from "react";
 import { aircraftName } from "../airlines/aircraft-families";
+import { chartLedTypeSum } from "../airlines/chart-fact";
 import { freeLineLimit, freeTermsFor, heldFact } from "../airlines/free-terms";
 import {
   type BrandGroup,
@@ -18,11 +19,15 @@ import {
   brandGroups,
 } from "../airlines/group-brands";
 import {
+  type LeadCount,
   checkedPlaneByPlane,
   countingMethodSentences,
+  leadCountCredit,
+  listedLead,
   ownCountAsOf,
   partlyByType,
   publishedCount,
+  statedLead,
   trackedAirlineOrder,
   trackingMethod,
   typeSumCredit,
@@ -57,9 +62,11 @@ import {
   trackedPageStage,
   trackedStage,
 } from "./atoms";
+import { FlightSearchForm } from "./flight-search-form";
 import {
   ButtonLink,
   Chip,
+  ClientScriptTag,
   Eyebrow,
   type Link,
   PageHeader,
@@ -71,7 +78,7 @@ import {
   Td,
   Th,
 } from "./layout";
-import { dateRuns, fmt, pct } from "./ui/format";
+import { capitalize, dateRuns, fmt, pct } from "./ui/format";
 import { Pill, TONE_TEXT, type Tone } from "./ui/tone";
 
 export interface AirlineOverview {
@@ -628,11 +635,64 @@ export function FactsList({
   );
 }
 
-/** What the hub can say about one flight of this airline, and where it says it. */
-export interface FlightCheckLead {
-  text: string;
-  href: string;
+/** The hub's flight check on the page of an airline whose flights it answers
+ * and that has no site of its own to send the reader to. */
+export interface FlightBox {
+  /** "Check a Qatar flight" */
   label: string;
+  /** A flight number of the airline's, as the form's example. */
+  example: string;
+  /** What the answer rests on, where the page should say so beside the form. */
+  text?: string;
+}
+
+/** The one flight form, as on the hub's home page, under the page's header.
+ * The page that shows it also ships the hub bundle, which gives it its
+ * behaviour. */
+function FlightBoxPanel({ site, box }: { site: SiteConfig; box: FlightBox }) {
+  return (
+    <section className={SECTION} data-flight-box="">
+      <Panel>
+        <Eyebrow className="mb-2">{box.label}</Eyebrow>
+        {box.text && <p className="text-sm text-secondary leading-relaxed mb-3">{box.text}</p>}
+        <FlightSearchForm
+          site={site}
+          id="airline-check-flight"
+          mode="check-any"
+          placeholder={box.example}
+          prefillDate
+          hideLabels
+          withScript={false}
+        />
+      </Panel>
+    </section>
+  );
+}
+
+/** The header's figure for an entry, or null so the header keeps no empty slot. */
+function leadFigure(entry: AirlineFactsEntry | null | undefined): ReactNode {
+  const lead = entry ? statedLead(entry) : null;
+  return entry && lead ? <LeadFigure entry={entry} lead={lead} /> : null;
+}
+
+/**
+ * The airline's own count, set apart under the page's title: the number, what
+ * it counts, its date, and whose figure it is, with the source. Nothing where
+ * the entry holds no stated count (published-count.ts `statedLead`): no sum,
+ * share or bar is ever worked out for this place.
+ */
+function LeadFigure({ entry, lead }: { entry: AirlineFactsEntry; lead: LeadCount }) {
+  return (
+    <div data-lead-count="">
+      <StatValue unit={`${lead.counts} with Starlink`}>{fmt(lead.count)}</StatValue>
+      <p className="mt-2 font-mono text-xs text-muted text-balance">
+        {lead.whole && `${capitalize(lead.whole)} · `}
+        <Dated text={leadCountCredit(entry, lead)} />
+        {lead.reportedBy ? " " : " · "}
+        <SourceLink source={lead.source} />
+      </p>
+    </div>
+  );
 }
 
 /** Under a tracked airline's first line: where its newest dated fact comes
@@ -742,11 +802,14 @@ function EquippedCell({ o }: { o: AirlineOverview }) {
     );
   }
   if (published.basis === "type-sum") {
+    // The typed sum is of the chart as it stood when typed; this list prints
+    // the stored chart's, as the airline's own page does for the chart fact.
+    const sum = chartLedTypeSum(published);
     return (
       <>
-        {fmt(published.count)}
+        {fmt(sum.count)}
         <span className="block text-xs text-muted text-balance">
-          <Dated text={`${typeSumParts(published)}, ${typeSumCredit(published)}`} />
+          <Dated text={`${typeSumParts(sum)}, ${typeSumCredit(sum)}`} />
         </span>
       </>
     );
@@ -788,9 +851,18 @@ export function AirlinesIndexPage({
   const byType = airlines
     .filter((o) => trackingMethod(o.cfg) === "type")
     .map((o) => o.cfg.shortName);
-  const ownFigure = airlines
-    .filter((o) => publishedCount(o.cfg, o.stat.starlink).basis === "airline")
-    .map((o) => o.cfg.shortName);
+  // Apart, so the note never calls a publisher's report the airline's page.
+  const ownFigure: string[] = [];
+  const reportedFigure: string[] = [];
+  for (const o of airlines) {
+    const published = publishedCount(o.cfg, o.stat.starlink);
+    if (published.basis !== "airline") continue;
+    if (published.reportedBy) {
+      reportedFigure.push(
+        `${o.cfg.shortName}'s figure is the airline's own as reported by ${published.reportedBy}, with its date. `
+      );
+    } else ownFigure.push(o.cfg.shortName);
+  }
   const summed = airlines
     .filter((o) => publishedCount(o.cfg, o.stat.starlink).basis === "type-sum")
     .map((o) => o.cfg.shortName);
@@ -860,6 +932,7 @@ export function AirlinesIndexPage({
               `${byType.join(" and ")} ${byType.length === 1 ? "is" : "are"} counted by aircraft type, so no fleet share is shown: adding up aircraft types is not a count of installs. `}
             {ownFigure.length > 0 &&
               `${ownFigure.join(" and ")}'s figure is the airline's own, with its date. `}
+            {reportedFigure.join("")}
             {summed.length > 0 &&
               `${summed.join(" and ")}'s figure is our sum of the per-type counts its source gives, with their date. `}
             {scopeNotes.join(" ")}
@@ -888,7 +961,7 @@ export function AirlinesIndexPage({
           dek="Status from airline announcements and press reports, dated and sourced on each page."
           wide
         >
-          <RosterTable entries={programmes} />
+          <RosterTable entries={programmes} counts />
         </Section>
       )}
 
@@ -905,7 +978,52 @@ export function AirlinesIndexPage({
   );
 }
 
-function RosterTable({ entries }: { entries: AirlineFactsEntry[] }) {
+/** The airline's own count in the list, as its page sets it apart: the
+ * figure, what it counts, its date, and the publisher where it came through
+ * one. A dash where the entry holds none. */
+function StatedCountCell({ entry }: { entry: AirlineFactsEntry }) {
+  const lead = listedLead(entry);
+  if (!lead) return <span className="text-muted">–</span>;
+  return (
+    <>
+      {fmt(lead.count)}
+      <span className="block text-xs text-muted whitespace-nowrap">{lead.counts}</span>
+      <span className="block text-xs text-muted whitespace-nowrap">{ownCountAsOf(lead)}</span>
+      {lead.reportedBy && (
+        <span className="block text-xs text-muted text-balance">
+          as reported by {lead.reportedBy}
+        </span>
+      )}
+    </>
+  );
+}
+
+/** Below sm the count column is hidden, as the status column is, and the
+ * figure sits under the airline's name: a third column left the summary a
+ * few words wide on a phone. */
+function CountUnderName({ entry }: { entry: AirlineFactsEntry }) {
+  const lead = listedLead(entry);
+  if (!lead) return null;
+  return (
+    <span className="mt-1.5 block sm:hidden text-primary" data-roster-count="">
+      {fmt(lead.count)} {lead.counts}{" "}
+      <span className="text-xs text-muted">
+        <Dated
+          text={`${ownCountAsOf(lead)}${lead.reportedBy ? `, as reported by ${lead.reportedBy}` : ""}`}
+        />
+      </span>
+    </span>
+  );
+}
+
+function RosterTable({
+  entries,
+  counts = false,
+}: {
+  entries: AirlineFactsEntry[];
+  /** A "With Starlink" column, for the airlines that have a programme. */
+  counts?: boolean;
+}) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
@@ -913,6 +1031,11 @@ function RosterTable({ entries }: { entries: AirlineFactsEntry[] }) {
           <tr>
             <Th>Airline</Th>
             <Th optional>Status</Th>
+            {counts && (
+              <Th numeric optional>
+                With Starlink
+              </Th>
+            )}
             <Th numeric>As of</Th>
           </tr>
         </thead>
@@ -929,6 +1052,7 @@ function RosterTable({ entries }: { entries: AirlineFactsEntry[] }) {
                     {e.name}
                   </a>
                   <StageUnderName info={factsStage(e)} />
+                  {counts && <CountUnderName entry={e} />}
                   {/* Under the name at every width: as its own column it was
                       hidden on phones, so no phone row said whether Wi-Fi is free.
                       Whole, not clamped: most summaries end on the price. */}
@@ -939,6 +1063,12 @@ function RosterTable({ entries }: { entries: AirlineFactsEntry[] }) {
                 <Td optional className="align-top">
                   <StagePill info={factsStage(e)} />
                 </Td>
+                {/* Padded: the cells have none, and a dash sat against the date. */}
+                {counts && (
+                  <Td numeric optional className="align-top text-primary pl-3 pr-3">
+                    <StatedCountCell entry={e} />
+                  </Td>
+                )}
                 <Td numeric className="align-top whitespace-nowrap text-muted">
                   {formatFactDate(stamp.date)}
                 </Td>
@@ -1053,7 +1183,7 @@ export function AirlineDetailPage({
   overview,
   facts,
   phases,
-  flightCheck,
+  flightBox,
   pageLinks,
   currentPath,
 }: {
@@ -1063,7 +1193,7 @@ export function AirlineDetailPage({
   facts?: AirlineFactsEntry | null;
   /** Set where the hub answers this airline's flights and it has no site of
    * its own to send the reader to. */
-  flightCheck?: FlightCheckLead | null;
+  flightBox?: FlightBox | null;
   /** Type→phase table for type-determined programs; null otherwise. Present →
    * this page publishes it INSTEAD of a blended fleet percentage. */
   phases?: TypePhase[] | null;
@@ -1081,23 +1211,15 @@ export function AirlineDetailPage({
           Our own phase note moves down beside the by-type table it is derived with. */}
       <PageHeader
         title={trackedHeadline(cfg, stat, facts) ?? `${cfg.name} Starlink Wi-Fi`}
+        // Where the page's own count card follows (showBlended), that card is
+        // the figure: two numbers at the top would be one too many.
+        figure={showBlended ? null : leadFigure(facts)}
         answer={facts ? freeLine(facts) : null}
         dek={facts?.summary ?? cfg.rollout.phaseNote}
       >
         {facts && <NewestSource entry={facts} />}
-        {flightCheck && (
-          <>
-            <p className="mx-auto mt-3 max-w-2xl text-sm text-secondary text-pretty">
-              {flightCheck.text}
-            </p>
-            <div className="mt-3">
-              <ButtonLink href={flightCheck.href} wrap>
-                {flightCheck.label}
-              </ButtonLink>
-            </div>
-          </>
-        )}
       </PageHeader>
+      {flightBox && <FlightBoxPanel site={site} box={flightBox} />}
       <section className={SECTION}>
         <Panel>
           <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
@@ -1162,6 +1284,7 @@ export function AirlineDetailPage({
       <section className={`${SECTION} text-center`}>
         <TrackerCta overview={overview} />
       </section>
+      {flightBox && <ClientScriptTag name="hub" />}
     </PageShell>
   );
 }
@@ -1225,19 +1348,23 @@ export function AirlineFactsPage({
   site,
   entry,
   trackedLinks,
+  flightBox,
   pageLinks,
   currentPath,
 }: {
   site: SiteConfig;
   entry: AirlineFactsEntry;
   trackedLinks: TrackedLink[];
+  /** Set where the hub answers this airline's flights. */
+  flightBox?: FlightBox | null;
   pageLinks?: Link[];
   currentPath?: string;
 }) {
   const rowIds = brandFactIds(entry);
   return (
     <PageShell site={site} pageLinks={pageLinks} currentPath={currentPath}>
-      <PageHeader title={factsHeadline(entry)} dek={entry.summary} />
+      <PageHeader title={factsHeadline(entry)} figure={leadFigure(entry)} dek={entry.summary} />
+      {flightBox && <FlightBoxPanel site={site} box={flightBox} />}
       <GroupBrandsPanel entry={entry} rowIds={rowIds} />
       {entry.status === "not_starlink" && entry.insteadOf && (
         <section className={SECTION}>
@@ -1289,6 +1416,7 @@ export function AirlineFactsPage({
           </Panel>
         </section>
       )}
+      {flightBox && <ClientScriptTag name="hub" />}
     </PageShell>
   );
 }
