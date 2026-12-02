@@ -6,6 +6,7 @@
  * count he gave, and stops before aircraft he never counted are due.
  */
 import { describe, expect, test } from "bun:test";
+import { statedLead } from "../src/airlines/published-count";
 import {
   AIRLINES,
   hubContentAirlines,
@@ -389,8 +390,9 @@ describe("the entries", () => {
     expect(may?.fact).toMatch(/all 8 of its Boeing 787-8/);
     expect(may?.source.by).toBe("report");
     // The count on its page still comes from the July fact.
-    expect(entry?.statedCount?.count).toBe(8);
-    expect(entry?.statedCount?.fact.asOf).toBe("2026-07-29");
+    const lead = entry ? statedLead(entry) : null;
+    expect(lead?.count).toBe(8);
+    expect(lead?.asOf).toBe("2026-07-29");
   });
 
   test("JSX's jets rest on a 2026 statement, and its summary no longer leads with 2023's 40", () => {
@@ -400,6 +402,6 @@ describe("the entries", () => {
     expect(jan?.fact).toMatch(/all flights since May 2023/);
     expect(entry?.summary).toMatch(/51 Embraer jets/);
     expect(entry?.summary).not.toMatch(/40 Embraer jets/);
-    expect(entry?.statedCount).toBeUndefined();
+    expect(entry?.facts.some((f) => f.statedCount)).toBe(false);
   });
 });

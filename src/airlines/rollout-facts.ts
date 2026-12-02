@@ -118,6 +118,19 @@ interface RolloutFactBase {
   /** The fact is about another service of the same release (live TV), named
    * on the airline page so its figures are not read as Starlink counts. */
   topic?: "Live TV";
+  /** The count of its aircraft with Starlink that `fact` gives as the
+   * airline's own, where it is the figure the airline's hub page sets apart
+   * and /airlines repeats. Held to the facts' rule: it is a number `fact`
+   * states and says no more than `fact` does; the date and the source shown
+   * with it are the fact's. The page takes it from the newest current dated
+   * fact that carries one (published-count.ts `statedLead`), so the count is
+   * typed with the fact that states it and moves when that fact is replaced:
+   * named apart on the entry, the figure went blank at every replacement
+   * until someone named the new fact. Absent where the fact states no count
+   * of the airline's, and where the count is a sum, a share or a figure of
+   * this site's. Left out of `factHash`, as it was when the entry held it:
+   * the fact's words are what a reader of the row sees. */
+  statedCount?: StatedCount;
 }
 
 /** A claim the source itself dates. */
@@ -207,15 +220,12 @@ export interface AirlineFactsEntry {
    * source URL), whose figure it is, and what it counts where that differs
    * from the card. The page joins the two numbers with these. */
   ownFigure?: { words: string; source: string; owner: string; counts?: string };
-  /** The count the airline itself gives of its aircraft with Starlink, set
-   * apart at the top of its hub page and in the /airlines list. Held to the
-   * facts' rule: it is the number one current dated fact of this entry states,
-   * named by that fact's date and the words it opens with, and it says no more
-   * than that fact does. The date and the source shown with it are the
-   * fact's. Kept off the fact itself so the fact's words, and its hash, stay
-   * what they were. Absent where the airline states no count, and where the
-   * newest count held is a sum, a share or a figure of this site's. */
-  statedCount?: StatedCount;
+  /** The older way to hold the airline's own count: on the entry, naming its
+   * fact by that fact's date and the words it opens with. Still read, as if
+   * the named fact carried the count, so an entry written this way keeps its
+   * figure. A new count goes on its fact (RolloutFact.statedCount), where it
+   * moves with the fact; this form shows nothing once its fact is replaced. */
+  statedCount?: StatedCount & { fact: { asOf: string; opens: string } };
   /** Shown on this airline's page under its own heading, only where an
    * opened page of the airline says how. Absent, the page prints nothing. */
   flyerCheck?: FlyerCheck;
@@ -232,9 +242,11 @@ export interface AirlineFactsEntry {
    * here for it. `starts` as on GroupBrand. */
   ownBrand?: { name?: string; alias?: string; starts?: string };
   /** The clause of `summary` that restates the airline's own chart as the
-   * newest typed chart fact gives it, word for word. Where a newer chart is
-   * stored, the hub's airline page and the airline-status tool word this
-   * clause and that fact from the stored rows instead (chart-fact.ts). */
+   * newest typed chart fact gives it, word for word, or, where the summary
+   * only cites the chart, the citation with that fact's date (Hawaiian).
+   * Where a newer chart is stored, the hub's airline page and the
+   * airline-status tool word this clause and that fact from the stored rows
+   * instead (chart-fact.ts). */
   chartClause?: string;
   /** Brands that sell their flights under this entry's own code, so no flight
    * lookup tells them apart, and whose standing is not the entry's. */
@@ -267,7 +279,6 @@ export interface StatedCount {
    * where the fact itself says. Absent, /airlines prints no count under that
    * name: a reader takes a number beside two names as the two airlines'. */
   of?: string;
-  fact: { asOf: string; opens: string };
 }
 
 export interface GroupBrand {
@@ -566,6 +577,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     trackedCode: "HA",
     status: "complete",
     statusLabel: "Complete (Airbus fleet)",
+    chartClause: "Alaska's tracker, October 26, 2026",
     summary:
       "Every A330 and A321neo has Starlink (Alaska's tracker, October 26, 2026). Hawaiian does not plan to offer connectivity on its 717 interisland jets. It was the first major U.S. carrier to debut Starlink, and its September 2024 release called it the first major airline to offer Starlink at no cost.",
     facts: [
@@ -659,16 +671,15 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     statusLabel: "Mostly done (widebodies)",
     summary:
       "170 Starlink widebodies as of November 2026, more than 95% of the planned widebody rollout, with up to 373 Starlink flights a day across 777s, 787s and A350s. As of August 27, 2026, Qatar had not confirmed whether its A330s and A380s will get it.",
-    statedCount: {
-      count: 170,
-      counts: "widebody aircraft",
-      by: "report",
-      fact: { asOf: "2026-11-16", opens: "Qatar Airways has equipped 170 widebody aircraft" },
-    },
     facts: [
       {
         fact: "Qatar Airways has equipped 170 widebody aircraft with Starlink, more than 95 percent of its planned widebody deployment, across the Boeing 777-300ER, 777-200LR, 787-8 and 787-9 and the Airbus A350-900 and A350-1000. It operates up to 373 Starlink-enabled flights a day, and more than 31 million passengers have used the free service since it launched on October 22, 2024.",
         asOf: "2026-11-16",
+        statedCount: {
+          count: 170,
+          counts: "widebody aircraft",
+          by: "report",
+        },
         source: {
           label: "The Peninsula",
           url: "https://thepeninsulaqatar.com/article/17/11/2026/qatar-airways-starlink-benefits-over-31-million-passengers",
@@ -712,14 +723,6 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     statusLabel: "Installing",
     summary:
       "Emirates had Starlink on 84 Boeing 777s and A380s as at December 1, 2026, by its own count, which gave no split between the two types. The newest split we hold is 33 Boeing 777s and three A380s, reported on July 2, 2026. Installs began in November 2025, when Emirates said it would equip all 232 of its 777s and A380s by mid-2027. Free in every cabin, no login.",
-    // The December release gives one figure for both types and no fleet total
-    // beside it, so the count stands alone: the 232 is a year-old release's.
-    statedCount: {
-      count: 84,
-      counts: "Boeing 777s and A380s",
-      by: "airline",
-      fact: { asOf: "2026-12-01", opens: "As at December 1, 2026, 84 Boeing 777" },
-    },
     facts: [
       {
         fact: "Emirates began Starlink installs on its Boeing 777s in November 2025 and will equip its entire in-service fleet of 232 777s and A380s by mid-2027, at roughly 14 aircraft per month, with installation on the A380 fleet commencing in February 2026. Access is free in all cabins with no payment or Skywards login required.",
@@ -827,6 +830,13 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // The release names both types and gives one figure for the two.
         fact: "As at December 1, 2026, 84 Boeing 777 and Airbus A380 aircraft at Emirates have been equipped with Starlink, with more aircraft being upgraded every week, Emirates said, giving no split between the two types. The Wi-Fi is complimentary across all cabin classes.",
         asOf: "2026-12-01",
+        // The December release gives one figure for both types and no fleet total
+        // beside it, so the count stands alone: the 232 is a year-old release's.
+        statedCount: {
+          count: 84,
+          counts: "Boeing 777s and A380s",
+          by: "airline",
+        },
         source: {
           label: "Emirates (release distributed by APO Group)",
           url: "https://emirates.africa-newsroom.com/press/emirates-crowned-worlds-best-for-inflight-entertainment-and-groundbreaking-connectivity-innovation?lang=en",
@@ -1270,13 +1280,6 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     statusLabel: "A320neo fleet done",
     summary:
       "All 81 A320neos, around 70% of the SAS fleet, had Starlink as of September 1, 2026, with further installations, on the remaining aircraft types, planned before the end of 2026. Free gate-to-gate for EuroBonus members.",
-    statedCount: {
-      count: 81,
-      counts: "A320neos",
-      whole: "its whole A320neo fleet",
-      by: "airline",
-      fact: { asOf: "2026-09-01", opens: "SAS completed Starlink installation across its entire" },
-    },
     facts: [
       {
         fact: "SAS went live with Starlink on March 24, 2026, the first airline in Europe to introduce it on an Airbus A320, rolling out across the A320 fleet first, with additional aircraft types to follow later in the year subject to regulatory approvals.",
@@ -1302,6 +1305,12 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "SAS completed Starlink installation across its entire Airbus A320neo fleet in just six months, with all 81 A320neo aircraft now equipped. The A320neo fleet represents around 70% of SAS' total fleet; installation preparations are progressing for the remaining aircraft types, with further installations planned before the end of the year.",
         asOf: "2026-09-01",
+        statedCount: {
+          count: 81,
+          counts: "A320neos",
+          whole: "its whole A320neo fleet",
+          by: "airline",
+        },
         source: {
           label: "SAS Group press release",
           url: "https://www.sasgroup.net/newsroom/press-releases/2026/sas-completes-starlink-installation-across-entire-airbus-a320neo-fleet-in-just-six-months/",
@@ -1582,15 +1591,6 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     headline: "Does Southwest Have Starlink? Rolling Out — Whole Fleet by Fall 2027",
     summary:
       "47 aircraft had Starlink on October 15, 2026, with more than 200 expected by the end of 2026 and every aircraft, including the older 737-700s, by fall 2027. Free for Rapid Rewards members via T-Mobile.",
-    statedCount: {
-      count: 47,
-      counts: "aircraft",
-      by: "report",
-      fact: {
-        asOf: "2026-10-15",
-        opens: "Southwest Airlines expects to install Starlink on every",
-      },
-    },
     facts: [
       {
         // The type is not in this source — Upgraded Points names the tail and
@@ -1637,6 +1637,11 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "Southwest Airlines expects to install Starlink on every aircraft by fall 2027, including its older Boeing 737-700s, replacing its Anuvu and Viasat Wi-Fi. COO Andrew Watterson said 47 aircraft had Starlink, with 70 expected by the end of October 2026 and more than 200 by the end of 2026.",
         asOf: "2026-10-15",
+        statedCount: {
+          count: 47,
+          counts: "aircraft",
+          by: "report",
+        },
         source: {
           label: "CAPA, reporting Aviation Week",
           url: "https://centreforaviation.com/news/southwest-airlines-to-complete-starlink-wifi-installation-by-autumn-2027-1376299",
@@ -1692,20 +1697,6 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     },
     aliases: ["asiana"],
     brandCodes: { OZ: { name: "Asiana Airlines", alias: "asiana" } },
-    // Korean Air's own count. The interview does not say whether Asiana's
-    // aircraft are among the 15, and the 42 for both airlines is a press
-    // report from an undated page: a later figure, not a dated count of the
-    // airline's, so it stays in the summary. No `of`, for the first reason:
-    // the list, where this entry carries both names, prints no count.
-    statedCount: {
-      count: 15,
-      counts: "aircraft",
-      by: "airline",
-      fact: {
-        asOf: "2026-10-26",
-        opens: "Korean Air said equipment had been fitted on 15 aircraft",
-      },
-    },
     facts: [
       {
         // Korean Air and Asiana's first word on order, in Korean Air's own
@@ -1794,6 +1785,16 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // aircraft are among the 15, so the fact speaks for no one brand.
         fact: "Korean Air said equipment had been fitted on 15 aircraft a month and ten days after the service began, at two to three days of work per aircraft on average, and that fitted aircraft would fly domestic routes as well as short-, medium- and long-haul international ones.",
         asOf: "2026-10-26",
+        // Korean Air's own count. The interview does not say whether Asiana's
+        // aircraft are among the 15, and the 42 for both airlines is a press
+        // report from an undated page: a later figure, not a dated count of the
+        // airline's, so it stays in the summary. No `of`, for the first reason:
+        // the list, where this entry carries both names, prints no count.
+        statedCount: {
+          count: 15,
+          counts: "aircraft",
+          by: "airline",
+        },
         source: {
           label: "Korean Air newsroom (interview, in Korean)",
           url: "https://news.koreanair.com/%ec%9d%b8%ed%84%b0%eb%b7%b0-%eb%8c%80%ed%95%9c%ed%95%ad%ea%b3%b5%ec%9d%98-%ec%8a%a4%ed%83%80%eb%a7%81%ed%81%ac-%ea%b8%b0%eb%b0%98-%ea%b8%b0%eb%82%b4-%ec%99%80%ec%9d%b4%ed%8c%8c%ec%9d%b4%eb%8a%94/",
@@ -1829,18 +1830,12 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     // The six is TradeArabia's report, not a page of Gulf Air's own: its press
     // page turns automated clients away. So the count is worded as a report
     // everywhere it shows, and carries no officialFleetCount.
-    headline: "Does Gulf Air Have Starlink? Rolling Out — Six Aircraft Reported in September 2026",
+    // The headline once ended "— Six Aircraft Reported in September 2026":
+    // four lines on a phone, straight above the figure that says the same
+    // with its date and source. The page's <title> was already cut there.
+    headline: "Does Gulf Air Have Starlink? Rolling Out",
     summary:
       "Six Starlink aircraft as of September 3, 2026, as reported by TradeArabia after five more Airbus A320neo family aircraft were fitted; the first entered service on May 12, 2026, free in all cabins. Its chief executive expects 16 aircraft before the end of 2026, with the Boeing 787 fleet to follow pending certification in 2027, per an interview reported in July 2026. Gulf Air plans Starlink across its entire fleet of roughly 45 aircraft.",
-    statedCount: {
-      count: 6,
-      counts: "aircraft",
-      by: "report",
-      fact: {
-        asOf: "2026-09-03",
-        opens: "TradeArabia reported on September 3, 2026 that Gulf Air",
-      },
-    },
     facts: [
       {
         fact: "Gulf Air plans to introduce free Starlink Wi-Fi across its entire fleet, gate to gate and regardless of cabin or ticket type. The first Airbus A320-family aircraft was expected to get the service as of mid-2026, and it is not yet known how long fitting the entire fleet will take; the airline has roughly 45 aircraft, including Airbus A320-family and Boeing 787 planes.",
@@ -1876,6 +1871,11 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // verify-citations sets aside in favour of the element's own text.
         fact: "TradeArabia reported on September 3, 2026 that Gulf Air has six Starlink-equipped aircraft after fitting five more Airbus A320neo family aircraft, with 75% of its A320neo fleet now fitted. Gulf Air said it will continue the phased installation of Starlink across its fleet in the coming months.",
         asOf: "2026-09-03",
+        statedCount: {
+          count: 6,
+          counts: "aircraft",
+          by: "report",
+        },
         source: {
           label: "TradeArabia",
           url: "https://tradearabia.com/News/467516/Gulf-Air-equips-75pc-of-A320neo-fleet-with-Starlink-connectivity",
@@ -1896,13 +1896,6 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     statusLabel: "Complete",
     summary:
       "ZIPAIR's chief executive said it finished installing Starlink on its entire fleet of eight Boeing 787s (reported July 29, 2026). Free in every cabin.",
-    statedCount: {
-      count: 8,
-      counts: "Boeing 787s",
-      whole: "its entire fleet",
-      by: "report",
-      fact: { asOf: "2026-07-29", opens: "ZIPAIR CEO Yasuhiro Fukada said the airline completed" },
-    },
     facts: [
       {
         // The March source is a forecast ("will be completed"), so it cannot
@@ -1930,6 +1923,12 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "ZIPAIR CEO Yasuhiro Fukada said the airline completed Starlink installation across its entire fleet of eight Boeing 787s, giving passengers in all cabin classes free high-speed Wi-Fi.",
         asOf: "2026-07-29",
+        statedCount: {
+          count: 8,
+          counts: "Boeing 787s",
+          whole: "its entire fleet",
+          by: "report",
+        },
         source: {
           label: "CAPA — Centre for Aviation",
           url: "https://centreforaviation.com/news/zipair-ceo-we-completed-installation-of-starlink-inflight-connectivity-on-entire-fleet-1367868",
@@ -3222,11 +3221,13 @@ export function contentOnlyFacts(): AirlineFactsEntry[] {
   return AIRLINE_FACTS.filter((e) => !e.trackedCode);
 }
 
-/** A fact's words as one hash: everything a reader sees, so not `accessed`.
+/** A fact's words as one hash: everything a reader of the fact's row sees, so
+ * not `accessed`, and not `statedCount`, which names a number those words
+ * already state.
  * A re-read keeps it; a reworded fact gets a new one. IndexNow tells changed
  * facts apart by it, and read-fact-entries.ts keys on it. */
 export function factHash(fact: RolloutFact): string {
-  const { accessed: _accessed, ...shown } = fact;
+  const { accessed: _accessed, statedCount: _statedCount, ...shown } = fact;
   return createHash("sha1").update(JSON.stringify(shown)).digest("hex").slice(0, 16);
 }
 

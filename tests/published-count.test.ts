@@ -527,8 +527,9 @@ describe("hub /airlines", () => {
       if (airlineOwnCount(cfg.code))
         expect(row).toMatch(/[\d,]+<span[^>]*>as of (?:<span[^>]*>)?\w+ \d/);
       else if (airlineOwnTypeSum(cfg.code)) {
+        // Three short lines under the sum: its parts, whose counts, the date.
         expect(row).toMatch(
-          /[\d,]+<span[^>]*>[\d,]+ [^<]*, per [^<]+ as of (?:<span[^>]*>)?\w+ \d/
+          /[\d,]+<span[^>]*>[\d,]+ [^<]*<\/span><span[^>]*>per [^<]+<\/span><span[^>]*>as of (?:<span[^>]*>)?\w+ \d/
         );
         expect(text).toContain("our sum of the per-type counts");
       } else expect(row).toContain("By type");

@@ -325,15 +325,18 @@ describe("hub /airlines/{slug} detail pages (tracked airlines)", () => {
   // Qatar's page once led to the hub home's form with a button. It carries
   // the form itself now (tests/number-first.test.ts holds which pages do), so
   // no page's header sends the reader away for it, and Qatar's keeps the
-  // sentence on what its answer rests on beside the form.
+  // sentence on what its answer rests on beside the form: under it, so a
+  // phone's reader reaches the field first.
   test("no header links to the hub home's form, and Qatar's sentence stands beside its own", async () => {
     for (const cfg of trackedRoster()) {
       const body = await (await get(`/airlines/${airlineSlug(cfg)}`, hub.canonicalHost)).text();
       const header = body.slice(body.indexOf("<header"), body.indexOf("</header>"));
       expect(header, cfg.code).not.toContain('href="/#check"');
       if (cfg.code === "QR") {
-        const box = body.slice(body.indexOf("data-flight-box"));
-        expect(box.slice(0, box.indexOf("<form"))).toMatch(/never by single aircraft/);
+        const box = body.slice(body.indexOf('data-flight-box=""'));
+        const panel = box.slice(0, box.indexOf("</section>"));
+        expect(panel.slice(0, panel.indexOf("<form"))).not.toMatch(/never by single aircraft/);
+        expect(panel.slice(panel.indexOf("</form>"))).toMatch(/never by single aircraft/);
       } else {
         expect(body, cfg.code).not.toMatch(/never by single aircraft/);
       }

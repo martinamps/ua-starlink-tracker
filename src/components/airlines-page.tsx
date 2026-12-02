@@ -22,7 +22,9 @@ import {
   type LeadCount,
   checkedPlaneByPlane,
   countingMethodSentences,
+  leadCountAge,
   leadCountCredit,
+  leadCountUnit,
   listedLead,
   ownCountAsOf,
   partlyByType,
@@ -30,7 +32,6 @@ import {
   statedLead,
   trackedAirlineOrder,
   trackingMethod,
-  typeSumCredit,
   typeSumParts,
 } from "../airlines/published-count";
 import {
@@ -642,7 +643,10 @@ export interface FlightBox {
   label: string;
   /** A flight number of the airline's, as the form's example. */
   example: string;
-  /** What the answer rests on, where the page should say so beside the form. */
+  /** What a reader must know before typing (which code the airline's flights
+   * are sold under today), above the field. */
+  hint?: string;
+  /** What the answer rests on, under the form: the field comes first. */
   text?: string;
 }
 
@@ -654,7 +658,11 @@ function FlightBoxPanel({ site, box }: { site: SiteConfig; box: FlightBox }) {
     <section className={SECTION} data-flight-box="">
       <Panel>
         <Eyebrow className="mb-2">{box.label}</Eyebrow>
-        {box.text && <p className="text-sm text-secondary leading-relaxed mb-3">{box.text}</p>}
+        {box.hint && (
+          <p className="text-sm text-secondary leading-relaxed mb-3" data-flight-box-hint="">
+            {box.hint}
+          </p>
+        )}
         <FlightSearchForm
           site={site}
           id="airline-check-flight"
@@ -664,30 +672,66 @@ function FlightBoxPanel({ site, box }: { site: SiteConfig; box: FlightBox }) {
           hideLabels
           withScript={false}
         />
+        {/* Under the form: above it, five lines of method stood between a
+            phone's reader and the field. */}
+        {box.text && (
+          <p className="text-sm text-secondary leading-relaxed mt-3" data-flight-box-method="">
+            {box.text}
+          </p>
+        )}
       </Panel>
     </section>
   );
 }
 
 /** The header's figure for an entry, or null so the header keeps no empty slot. */
-function leadFigure(entry: AirlineFactsEntry | null | undefined): ReactNode {
+function leadFigure(entry: AirlineFactsEntry | null | undefined, today?: string): ReactNode {
   const lead = entry ? statedLead(entry) : null;
-  return entry && lead ? <LeadFigure entry={entry} lead={lead} /> : null;
+  return entry && lead ? <LeadFigure entry={entry} lead={lead} today={today} /> : null;
+}
+
+/** A credit with "as reported by" held on one line: at 360px it broke after
+ * "as", and the publisher's name stood under a stray word. */
+function Credit({ text }: { text: string }) {
+  const phrase = "as reported by";
+  const at = text.indexOf(phrase);
+  if (at === -1) return <Dated text={text} />;
+  return (
+    <>
+      <Dated text={text.slice(0, at)} />
+      <span className="whitespace-nowrap">{phrase}</span>
+      <Dated text={text.slice(at + phrase.length)} />
+    </>
+  );
 }
 
 /**
  * The airline's own count, set apart under the page's title: the number, what
  * it counts, its date, and whose figure it is, with the source. Nothing where
  * the entry holds no stated count (published-count.ts `statedLead`): no sum,
- * share or bar is ever worked out for this place.
+ * share or bar is ever worked out for this place. With `today`, a count of
+ * installs still under way says its age in words once it is weeks old
+ * (`leadCountAge`).
  */
-function LeadFigure({ entry, lead }: { entry: AirlineFactsEntry; lead: LeadCount }) {
+function LeadFigure({
+  entry,
+  lead,
+  today,
+}: { entry: AirlineFactsEntry; lead: LeadCount; today?: string }) {
+  const age = today ? leadCountAge(lead, today) : null;
   return (
     <div data-lead-count="">
-      <StatValue unit={`${lead.counts} with Starlink`}>{fmt(lead.count)}</StatValue>
-      <p className="mt-2 font-mono text-xs text-muted text-balance">
+      <StatValue unit={leadCountUnit(entry, lead)}>{fmt(lead.count)}</StatValue>
+      {age && (
+        <p className="mt-2 text-sm text-primary" data-lead-age="">
+          This count is {age}.
+        </p>
+      )}
+      {/* text-secondary, not text-muted: whose figure it is was the greyest
+          type on the page. */}
+      <p className="mt-2 font-mono text-xs text-secondary text-balance">
         {lead.whole && `${capitalize(lead.whole)} · `}
-        <Dated text={leadCountCredit(entry, lead)} />
+        <Credit text={leadCountCredit(entry, lead)} />
         {lead.reportedBy ? " " : " · "}
         <SourceLink source={lead.source} />
       </p>
@@ -698,10 +742,14 @@ function LeadFigure({ entry, lead }: { entry: AirlineFactsEntry; lead: LeadCount
 /** Under a tracked airline's first line: where its newest dated fact comes
  * from. The first line is our summary of several dated facts, so this names
  * the newest one and claims no more than that. */
-function NewestSource({ entry }: { entry: AirlineFactsEntry }) {
+function NewestSource({ entry, figure }: { entry: AirlineFactsEntry; figure: boolean }) {
   const newest = currentFacts(entry.facts)[0];
   if (!newest) return null;
   const stamp = factStamp(newest);
+  // The figure's own line names its source and date. Where that is this same
+  // fact, a second line said both again on one screen (Qatar).
+  const lead = figure ? statedLead(entry) : null;
+  if (lead && lead.source.url === newest.source.url && lead.asOf === stamp.date) return null;
   return (
     <p className="font-mono text-xs text-muted">
       Newest dated source:{" "}
@@ -808,8 +856,12 @@ function EquippedCell({ o }: { o: AirlineOverview }) {
     return (
       <>
         {fmt(sum.count)}
-        <span className="block text-xs text-muted text-balance">
-          <Dated text={`${typeSumParts(sum)}, ${typeSumCredit(sum)}`} />
+        {/* Short lines, as the cell above it stacks: as one run it was a
+            single long line reaching far left of the column at 1280px. */}
+        <span className="block text-xs text-muted text-balance">{typeSumParts(sum)}</span>
+        <span className="block text-xs text-muted text-balance">per {sum.by}</span>
+        <span className="block text-xs text-muted">
+          <Dated text={ownCountAsOf(sum)} />
         </span>
       </>
     );
@@ -859,7 +911,7 @@ export function AirlinesIndexPage({
     if (published.basis !== "airline") continue;
     if (published.reportedBy) {
       reportedFigure.push(
-        `${o.cfg.shortName}'s figure is the airline's own as reported by ${published.reportedBy}, with its date. `
+        `${o.cfg.shortName}'s figure is its own count, as reported by ${published.reportedBy}, with its date. `
       );
     } else ownFigure.push(o.cfg.shortName);
   }
@@ -978,9 +1030,16 @@ export function AirlinesIndexPage({
   );
 }
 
+/** Whether the count's date is the row's own date, printed in the next
+ * column. The count then prints no date of its own: the same day stood twice
+ * side by side. */
+const countDatedAsRow = (lead: LeadCount, entry: AirlineFactsEntry) =>
+  lead.asOf === factsStamp(entry).date;
+
 /** The airline's own count in the list, as its page sets it apart: the
- * figure, what it counts, its date, and the publisher where it came through
- * one. A dash where the entry holds none. */
+ * figure, what it counts, whose count it is (the airline's, or the publisher
+ * it came through), and its date where that is not the row's. A dash where
+ * the entry holds none. */
 function StatedCountCell({ entry }: { entry: AirlineFactsEntry }) {
   const lead = listedLead(entry);
   if (!lead) return <span className="text-muted">–</span>;
@@ -988,7 +1047,12 @@ function StatedCountCell({ entry }: { entry: AirlineFactsEntry }) {
     <>
       {fmt(lead.count)}
       <span className="block text-xs text-muted whitespace-nowrap">{lead.counts}</span>
-      <span className="block text-xs text-muted whitespace-nowrap">{ownCountAsOf(lead)}</span>
+      {!lead.reportedBy && (
+        <span className="block text-xs text-muted whitespace-nowrap">per {entry.shortName}</span>
+      )}
+      {!countDatedAsRow(lead, entry) && (
+        <span className="block text-xs text-muted whitespace-nowrap">{ownCountAsOf(lead)}</span>
+      )}
       {lead.reportedBy && (
         <span className="block text-xs text-muted text-balance">
           as reported by {lead.reportedBy}
@@ -1004,13 +1068,20 @@ function StatedCountCell({ entry }: { entry: AirlineFactsEntry }) {
 function CountUnderName({ entry }: { entry: AirlineFactsEntry }) {
   const lead = listedLead(entry);
   if (!lead) return null;
+  const credit = [
+    lead.reportedBy ? null : `per ${entry.shortName}`,
+    countDatedAsRow(lead, entry) ? null : ownCountAsOf(lead),
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const said = [credit, lead.reportedBy ? `as reported by ${lead.reportedBy}` : null]
+    .filter(Boolean)
+    .join(", ");
   return (
     <span className="mt-1.5 block sm:hidden text-primary" data-roster-count="">
       {fmt(lead.count)} {lead.counts}{" "}
       <span className="text-xs text-muted">
-        <Dated
-          text={`${ownCountAsOf(lead)}${lead.reportedBy ? `, as reported by ${lead.reportedBy}` : ""}`}
-        />
+        <Dated text={said} />
       </span>
     </span>
   );
@@ -1042,6 +1113,7 @@ function RosterTable({
         <tbody>
           {entries.map((e) => {
             const stamp = factsStamp(e);
+            const lead = counts ? listedLead(e) : null;
             return (
               <tr key={e.slug}>
                 <Td className="align-top">
@@ -1070,6 +1142,13 @@ function RosterTable({
                   </Td>
                 )}
                 <Td numeric className="align-top whitespace-nowrap text-muted">
+                  {/* Two dates in one row: the count's says "as of", so this
+                      one says what it is, the entry's newest fact. */}
+                  {lead && !countDatedAsRow(lead, e) && (
+                    <span className="block text-xs" data-row-date-label="">
+                      {stamp.label}
+                    </span>
+                  )}
                   {formatFactDate(stamp.date)}
                 </Td>
               </tr>
@@ -1184,11 +1263,14 @@ export function AirlineDetailPage({
   facts,
   phases,
   flightBox,
+  today,
   pageLinks,
   currentPath,
 }: {
   site: SiteConfig;
   overview: AirlineOverview;
+  /** The request's UTC day (YYYY-MM-DD): what the figure's age is told from. */
+  today?: string;
   /** Dated, sourced milestones for this airline (rollout-facts entry). */
   facts?: AirlineFactsEntry | null;
   /** Set where the hub answers this airline's flights and it has no site of
@@ -1213,11 +1295,11 @@ export function AirlineDetailPage({
         title={trackedHeadline(cfg, stat, facts) ?? `${cfg.name} Starlink Wi-Fi`}
         // Where the page's own count card follows (showBlended), that card is
         // the figure: two numbers at the top would be one too many.
-        figure={showBlended ? null : leadFigure(facts)}
+        figure={showBlended ? null : leadFigure(facts, today)}
         answer={facts ? freeLine(facts) : null}
         dek={facts?.summary ?? cfg.rollout.phaseNote}
       >
-        {facts && <NewestSource entry={facts} />}
+        {facts && <NewestSource entry={facts} figure={!showBlended} />}
       </PageHeader>
       {flightBox && <FlightBoxPanel site={site} box={flightBox} />}
       <section className={SECTION}>
@@ -1349,11 +1431,14 @@ export function AirlineFactsPage({
   entry,
   trackedLinks,
   flightBox,
+  today,
   pageLinks,
   currentPath,
 }: {
   site: SiteConfig;
   entry: AirlineFactsEntry;
+  /** The request's UTC day (YYYY-MM-DD): what the figure's age is told from. */
+  today?: string;
   trackedLinks: TrackedLink[];
   /** Set where the hub answers this airline's flights. */
   flightBox?: FlightBox | null;
@@ -1363,7 +1448,11 @@ export function AirlineFactsPage({
   const rowIds = brandFactIds(entry);
   return (
     <PageShell site={site} pageLinks={pageLinks} currentPath={currentPath}>
-      <PageHeader title={factsHeadline(entry)} figure={leadFigure(entry)} dek={entry.summary} />
+      <PageHeader
+        title={factsHeadline(entry)}
+        figure={leadFigure(entry, today)}
+        dek={entry.summary}
+      />
       {flightBox && <FlightBoxPanel site={site} box={flightBox} />}
       <GroupBrandsPanel entry={entry} rowIds={rowIds} />
       {entry.status === "not_starlink" && entry.insteadOf && (

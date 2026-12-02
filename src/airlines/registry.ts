@@ -228,6 +228,10 @@ export interface TypeStatementRule extends StatementRuleBase {
   typeName: string;
   /** Reads a stated type strictly (src/airlines/stated-type.ts). */
   matchType: (stated: string) => StatedTypeMatch;
+  /** The type as a booking prints it, for the example in the form's field
+   * where that is not the form's own ("Airbus A350-1000"). A spelling
+   * `matchType` calls "covered". */
+  typeExample?: string;
   /** Said of a stated type `matchType` calls "unclear", as a sentence. */
   unclearNote?: string;
   /** The airline's own caution about the very aircraft its claim covers, as
@@ -1108,6 +1112,7 @@ const AIRLINE_DEFS = {
         "It called the A320neo the first aircraft type in its fleet to be fully equipped, and said that for the remaining types installation preparations were progressing, with further installations planned before the end of the year",
       typeName: "an A320neo",
       matchType: sasA320neo,
+      typeExample: "Airbus A320neo",
       unclearNote:
         "A booking that says only A320 can mean an A320neo or an older A320, and SAS's statement is about the A320neo alone: check whether yours says A320neo",
       // Our own choice: the release counts the A320neos of September 1, 2026,

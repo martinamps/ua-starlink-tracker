@@ -159,6 +159,118 @@ describe("the entry read with a stored chart", () => {
   });
 });
 
+// Hawaiian's summary cites the same chart by date for its two whole types.
+// The stored chart was refreshed on December 1, 2026 with the same two counts,
+// and the hub's summary kept "October 26, 2026".
+describe("an entry of whole types read with a stored chart", () => {
+  const hawaiian = (): AirlineFactsEntry => {
+    const entry = factsForCode("HA");
+    if (!entry) throw new Error("no Hawaiian entry");
+    return entry;
+  };
+  /** The newest typed fact of whole types: the one the stored chart may replace. */
+  const typedWhole = (entry: AirlineFactsEntry) => {
+    const typed = entry.facts
+      .filter((f) => !f.superseded && f.asOf && f.wholeTypes)
+      .sort((a, b) => (b.asOf ?? "").localeCompare(a.asOf ?? ""))[0];
+    if (!typed?.asOf || !typed.wholeTypes) throw new Error("no typed fact of whole types");
+    return typed as typeof typed & {
+      asOf: string;
+      wholeTypes: NonNullable<typeof typed.wholeTypes>;
+    };
+  };
+  const withAirbus = (a321: [number, number], a330: [number, number]): Row[] => [
+    ...ROWS.filter(([family]) => family !== "A321" && family !== "A330"),
+    ["A321", "partner", ...a321],
+    ["A330", "partner", ...a330],
+  ];
+
+  test("the chart clause is the summary's own words, and carries the typed fact's date", () => {
+    const entry = hawaiian();
+    const typed = typedWhole(entry);
+    expect(entry.chartClause).toBeDefined();
+    expect(entry.summary).toContain(entry.chartClause as string);
+    expect(entry.chartClause).toContain(longSourceDate(typed.asOf));
+    expect(typed.source.url).toBe(AIRLINES.AS.officialTracker?.url as string);
+    // It has no per-type chart fact of its own: that reading is Alaska's.
+    expect(entry.facts.some((f) => f.officialCounts)).toBe(false);
+  });
+
+  test("a newer chart with each type still whole gives the summary and the fact its date", () => {
+    const entry = hawaiian();
+    const typed = typedWhole(entry);
+    const asOf = "2099-01-01";
+    const led = chartLedEntry(entry, evidence(asOf));
+    expect(led).not.toBe(entry);
+    // The date in the clause, and nothing else of the summary.
+    expect(led.summary).toBe(
+      entry.summary.replace(longSourceDate(typed.asOf), longSourceDate(asOf))
+    );
+    expect(led.summary).not.toContain(longSourceDate(typed.asOf));
+    expect(led.summary.length - longSourceDate(asOf).length).toBe(
+      entry.summary.length - longSourceDate(typed.asOf).length
+    );
+
+    const stored = led.facts.find((f) => f.asOf === asOf);
+    if (!stored) throw new Error("no fact from the stored chart");
+    expect(stored.fact).toBe(
+      "Alaska's Starlink installation tracker lists all 18 Airbus A321-200neo and all 24 Airbus A330 aircraft as connected."
+    );
+    expect(stored.source).toEqual(typed.source);
+    expect(stored.superseded).toBeUndefined();
+    // The same types, by the same counter, with the stored rows' counts.
+    expect(stored.wholeTypes?.by).toBe(typed.wholeTypes.by);
+    expect(stored.wholeTypes?.types.map((t) => t.name)).toEqual(
+      typed.wholeTypes.types.map((t) => t.name)
+    );
+    expect(stored.wholeTypes?.types.map((t) => t.count)).toEqual([18, 24]);
+
+    const old = led.facts.find((f) => f.fact === typed.fact);
+    expect(old?.superseded).toBe(true);
+    expect(replacingFact(led, old as NonNullable<typeof old>)).toBe(stored);
+    // Nothing else of the entry moves, and the typed entry is left as typed.
+    expect(led.facts.length).toBe(entry.facts.length + 1);
+    for (const f of entry.facts) {
+      if (f !== typed) expect(led.facts).toContain(f);
+    }
+    expect(typed.superseded).toBeUndefined();
+    expect(hawaiian().summary).toContain(entry.chartClause as string);
+  });
+
+  test("the fact's counts are the stored rows', when a type has grown and is still whole", () => {
+    const led = chartLedEntry(hawaiian(), evidence("2099-01-01", withAirbus([19, 19], [25, 25])));
+    expect(led.facts.at(-1)?.fact).toBe(
+      "Alaska's Starlink installation tracker lists all 19 Airbus A321-200neo and all 25 Airbus A330 aircraft as connected."
+    );
+    expect(led.facts.at(-1)?.wholeTypes?.types.map((t) => t.count)).toEqual([19, 25]);
+  });
+
+  test("without a newer chart on which each type is whole, the entry is the typed one itself", () => {
+    const entry = hawaiian();
+    const typed = typedWhole(entry);
+    expect(chartLedEntry(entry, null)).toBe(entry);
+    expect(chartLedEntry(entry, { chart: "none", named: new Map() })).toBe(entry);
+    expect(chartLedEntry(entry, { chart: "refused", named: new Map() })).toBe(entry);
+    expect(chartLedEntry(entry, evidence(typed.asOf))).toBe(entry);
+    expect(chartLedEntry(entry, evidence("2026-01-01"))).toBe(entry);
+    // A type the chart no longer calls whole, has dropped, or lists empty is
+    // a change for a person to read: the typed date stays with the typed fact.
+    const later = "2099-01-01";
+    expect(chartLedEntry(entry, evidence(later, withAirbus([18, 18], [23, 24])))).toBe(entry);
+    expect(chartLedEntry(entry, evidence(later, withAirbus([17, 18], [24, 24])))).toBe(entry);
+    expect(chartLedEntry(entry, evidence(later, withAirbus([0, 0], [24, 24])))).toBe(entry);
+    expect(
+      chartLedEntry(
+        entry,
+        evidence(
+          later,
+          ROWS.filter(([family]) => family !== "A330")
+        )
+      )
+    ).toBe(entry);
+  });
+});
+
 describe("the hub's Alaska page and the airline-status tool", () => {
   const TYPES: Array<[type: string, chartName: string, n: number, prefix: string, k: number]> = [
     ["Boeing 737 MAX 8", "Boeing 737-8 MAX", 20, "8", 12],
@@ -168,7 +280,12 @@ describe("the hub's Alaska page and the airline-status tool", () => {
     ["Boeing 787-9 Dreamliner", "Boeing 787 Dreamliner", 6, "7", 0],
   ];
 
-  async function fleet(): Promise<Database> {
+  /** `hawaiian`: its two Airbus types as [connected, total], on the chart and
+   * in the fleet list the chart's bounds read. */
+  async function fleet(hawaiian?: {
+    a321: [number, number];
+    a330: [number, number];
+  }): Promise<Database> {
     const db = makeSyntheticDb();
     const now = Math.floor(Date.now() / 1000);
     const q = db.query(
@@ -181,9 +298,28 @@ describe("the hub's Alaska page and the airline-status tool", () => {
     };
     roster("Embraer E175LR", 3, "6", "horizon");
     for (const [type, , n, prefix] of TYPES) roster(type, n, prefix, "mainline");
+    const partner = hawaiian
+      ? ([
+          ["Airbus A321neo", "Airbus A321-200neo", "2", ...hawaiian.a321],
+          ["Airbus A330-200", "Airbus A330", "3", ...hawaiian.a330],
+        ] as Array<[string, string, string, number, number]>)
+      : [];
+    const ha = db.query(
+      `INSERT INTO united_fleet (tail_number, aircraft_type, first_seen_source, first_seen_at, last_seen_at, fleet, starlink_status, airline)
+       VALUES (?, ?, 'fr24', ?, ?, 'mainline', 'unknown', 'HA')`
+    );
+    for (const [type, , prefix, , total] of partner) {
+      for (let i = 0; i < total; i++)
+        ha.run(`N${prefix}${String(i).padStart(2, "0")}HA`, type, now, now);
+    }
     const rows = [
       ["Embraer 175", "3", "Update complete"],
       ...TYPES.map(([, chartName, n, , k]) => [chartName, k ? String(k) : "-", String(n - k)]),
+      ...partner.map(([, chartName, , k, total]) => [
+        chartName,
+        String(k),
+        k === total ? "Update complete" : String(total - k),
+      ]),
     ];
     const html = `<p>This chart was last updated on ${newsroom(day(-1))}, and is refreshed monthly.</p>
 <table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
@@ -275,6 +411,45 @@ describe("the hub's Alaska page and the airline-status tool", () => {
     const text = await get(createApp(db), HUB_HOST, "/timeline?airline=alaska");
     expect(text).toContain(typed.fact);
     expect(text).not.toContain("lists as connected");
+  });
+
+  test("Hawaiian's hub page and the tool date its summary by the stored chart", async () => {
+    const entry = factsForCode("HA");
+    if (!entry?.chartClause) throw new Error("no Hawaiian chart clause");
+    const typedDate = entry.chartClause.match(/[A-Z][a-z]+ \d{1,2}, \d{4}/)?.[0] as string;
+    expect(typedDate).toBeDefined();
+    const clause = (date: string) => (entry.chartClause as string).replace(typedDate, date);
+    const NEW_WHOLE =
+      "Alaska's Starlink installation tracker lists all 18 Airbus A321-200neo and all 24 Airbus A330 aircraft as connected.";
+    const read = async (db: Database) => {
+      const app = createApp(db);
+      return {
+        hubPage: await get(app, HUB_HOST, "/airlines/hawaiian"),
+        tool: (await mcpTool(app, HUB_HOST, "get_airline_starlink_status", { airline: "Hawaiian" }))
+          .text,
+      };
+    };
+
+    const whole = await fleet({ a321: [18, 18], a330: [24, 24] });
+    const charted = storedMainlineEvidence(whole, "AS").charted;
+    expect(charted?.asOf).toBe(day(-1));
+    expect(charted?.types.filter((t) => t.segment === "partner").length).toBe(2);
+    for (const [where, text] of Object.entries(await read(whole))) {
+      expect(text, where).toContain(clause(longSourceDate(day(-1))));
+      expect(text, where).not.toContain(entry.chartClause);
+      expect(text.replace(/\s+/g, " "), where).toContain(NEW_WHOLE);
+    }
+
+    // A chart that no longer calls a type whole, or holds no Hawaiian row:
+    // the typed date stays, with the typed fact.
+    const partial = await fleet({ a321: [18, 18], a330: [23, 24] });
+    expect(storedMainlineEvidence(partial, "AS").charted?.asOf).toBe(day(-1));
+    for (const db of [partial, await fleet()]) {
+      for (const [where, text] of Object.entries(await read(db))) {
+        expect(text, where).toContain(entry.chartClause);
+        expect(text, where).not.toContain(NEW_WHOLE);
+      }
+    }
   });
 
   test("Alaska's own pages keep the typed entry", async () => {

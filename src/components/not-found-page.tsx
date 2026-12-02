@@ -1,5 +1,6 @@
 import { Fragment } from "react";
-import { type SiteConfig, siteAirline } from "../airlines/registry";
+import { listed } from "../airlines/published-count";
+import { type SiteConfig, hubLookupAirlines, siteAirline } from "../airlines/registry";
 import { ButtonLink, type Link, PageHeader, PageShell, primaryNavLinks } from "./layout";
 
 /** What the dead address looked like: a tail we don't track, or a flight on a
@@ -21,16 +22,24 @@ export function notFoundCopy(site: SiteConfig, kind: NotFoundKind): { title: str
     };
   }
   if (kind === "flight") {
-    // The hub's form gives most airlines it lists but doesn't track a dated
-    // fact (Virgin Australia's own flights get none); a single-airline site's
-    // form names no other airline.
-    const others =
-      site.scope === "ALL"
-        ? ". For most other airlines we list, it gives a dated, sourced note on where Starlink stands at that airline, and no answer for the flight."
-        : ", and no others.";
+    const listsThem = site.features.airlinesPages ? " The airlines page lists them." : "";
+    // A single-airline site's form names no other airline.
+    if (site.scope !== "ALL") {
+      return {
+        title: "No flight page here",
+        dek: `The flight check on the homepage answers flights of the airlines we track, and no others.${listsThem}`,
+      };
+    }
+    // Named, each one: "the airlines we track" told the reader of
+    // /check-flight/ZG24 or /check-flight/EI105 nothing about ZIPAIR or Aer
+    // Lingus, whose flights the homepage's form answers. The names are the
+    // form's own list, so the page stays the same for every address typed.
+    // For most airlines it lists but doesn't answer, the form gives a dated
+    // fact (Virgin Australia's own flights get none).
+    const answered = listed(hubLookupAirlines().map((a) => a.shortName));
     return {
       title: "No flight page here",
-      dek: `The flight check on the homepage answers flights of the airlines we track${others}${site.features.airlinesPages ? " The airlines page lists them." : ""}`,
+      dek: `This site has no page for a single flight. The flight check on the homepage answers ${answered} flights: enter the flight number and its date there. For most other airlines we list, it gives a dated, sourced note on where Starlink stands at that airline, and no answer for the flight.${listsThem}`,
     };
   }
   return { title: "Page not found", dek: "That page doesn't exist, or it has moved." };
@@ -55,6 +64,10 @@ export default function NotFoundPage({
       ? [...nav].sort((a, b) => +(b.href === "/fleet") - +(a.href === "/fleet"))
       : nav;
   const { title, dek } = notFoundCopy(site, kind);
+  // For a flight, the way to the form that answers it comes first, said as
+  // that: "Go to the homepage" didn't say the check is there.
+  const check = kind === "flight" ? nav.find((l) => l.href.startsWith("/#")) : undefined;
+  const rest = links.filter((l) => l !== check);
   return (
     <PageShell site={site}>
       <PageHeader title={title} dek={dek} />
@@ -68,8 +81,12 @@ export default function NotFoundPage({
         </div>
       )}
       <div className="relative mx-auto mb-12 flex flex-wrap justify-center gap-3 text-sm">
-        <ButtonLink href="/">Go to the homepage</ButtonLink>{" "}
-        {links.slice(0, 2).map((l) => (
+        {check ? (
+          <ButtonLink href={check.href}>Check a flight on the homepage</ButtonLink>
+        ) : (
+          <ButtonLink href="/">Go to the homepage</ButtonLink>
+        )}{" "}
+        {rest.slice(0, 2).map((l) => (
           <Fragment key={l.href}>
             <ButtonLink href={l.href} variant="secondary">
               {l.label}
