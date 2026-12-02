@@ -3099,6 +3099,142 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       },
     ],
   },
+  // The entries from here to the end were picked by size, not by measured
+  // demand: the largest airlines by passengers carried that this list lacked,
+  // each with dated words of its own that opened. None of their sources
+  // mentions Starlink.
+  {
+    slug: "norwegian",
+    name: "Norwegian Air Shuttle",
+    shortName: "Norwegian",
+    titleName: "Norwegian Air",
+    iata: "DY",
+    status: "not_starlink",
+    negative: "chose",
+    statusLabel: "Chose Anuvu",
+    aliases: ["norwegian-air", "norwegian-air-shuttle"],
+    insteadOf:
+      "High-speed Wi-Fi from Anuvu, chosen in April 2023 for its new aircraft deliveries and then the rest of its fleet",
+    summary:
+      "Norwegian chose Anuvu in April 2023 to supply new high-speed Wi-Fi, to be installed on its new aircraft deliveries and rolled out gradually across the fleet.",
+    facts: [
+      {
+        // The release's closing "about Norwegian" lines were rewritten later
+        // (they give 2025 figures), so nothing here is taken from them.
+        fact: "Norwegian renewed its partnership with Anuvu and said it had chosen Anuvu to provide new high-speed Wi-Fi on board its fleet, at speeds up to twenty times faster than what was then available. Norwegian expected to start rolling out the new solution within the next year: it is to be installed on Norwegian's new aircraft deliveries in the years to come and gradually rolled out across the fleet.",
+        asOf: "2023-04-20",
+        source: {
+          label: "Norwegian press release",
+          url: "https://media.uk.norwegian.com/pressreleases/norwegian-signs-agreement-to-improve-onboard-wifi-service-3247547",
+          by: "airline",
+        },
+      },
+    ],
+  },
+  {
+    slug: "tui",
+    name: "TUI Airline",
+    shortName: "TUI",
+    titleName: "TUI Airline",
+    iata: "BY",
+    status: "not_starlink",
+    negative: "unannounced",
+    statusLabel: "No Starlink deal announced",
+    aliases: ["tui-airline", "tui-airways", "tui-fly"],
+    insteadOf:
+      "An inflight platform with paid WhatsApp messaging over the Iridium Certus network, on 59 short- and medium-haul Boeing aircraft in July 2025",
+    summary:
+      "TUI Airline's inflight platform offers paid WhatsApp messaging over the Iridium Certus network and was on 59 short- and medium-haul Boeing aircraft in July 2025. TUI Airline said then that it was exploring high-speed connectivity.",
+    facts: [
+      {
+        // The release never says "Wi-Fi", names no aircraft type beyond
+        // "Boeing" and no single TUI airline, so neither does this.
+        fact: "TUI Airline's new inflight platform, used on a passenger's own smartphone or tablet, was available on 59 short- and medium-haul Boeing aircraft, with another 15 planes to be equipped later in the year. TUI said it was the first airline worldwide to enable WhatsApp messaging during flights via the Iridium Certus network, bookable by the hour or for the entire flight, with other messaging services like iMessage to be integrated in the coming months.",
+        asOf: "2025-07-17",
+        source: {
+          label: "TUI Group newsroom",
+          url: "https://www.tuigroup.com/en/newsroom/news/stream-chat-plan-tui-airline-starts-digital-inflight-experience",
+          by: "airline",
+        },
+      },
+      {
+        fact: "Access to the platform's movies, series and podcasts costs from €3.90 or £3.35 per device, and WhatsApp messaging starts at €3.50 for one hour or €6.00 for the entire flight, depending on flight duration. TUI Airline's director of inflight services said it was already exploring next steps such as the use of high-speed connectivity; the release calls the platform a narrowband inflight solution.",
+        asOf: "2025-07-17",
+        source: {
+          label: "TUI Group newsroom",
+          url: "https://www.tuigroup.com/en/newsroom/news/stream-chat-plan-tui-airline-starts-digital-inflight-experience",
+          by: "airline",
+        },
+      },
+    ],
+  },
+  // The two below rest on a release their supplier, Viasat, issued. Azul's
+  // is a joint announcement. In Aeromexico's the airline's own words are
+  // its officer's quote alone: the retrofit, the counts and the dates are
+  // Viasat's, and each fact, the summary and insteadOf say so.
+  {
+    slug: "azul",
+    name: "Azul Brazilian Airlines",
+    shortName: "Azul",
+    iata: "AD",
+    status: "not_starlink",
+    negative: "chose",
+    statusLabel: "Chose Viasat",
+    aliases: ["azul-airlines", "azul-brazilian-airlines", "azul-linhas-aereas"],
+    insteadOf:
+      "Viasat Ka-band Wi-Fi, which Azul and Viasat say they began providing in Brazil in 2021 and announced in August 2024 for seven new Airbus A330-900neo aircraft",
+    summary:
+      "Azul and Viasat announced in August 2024, in a joint release that Viasat issued, Viasat's Ka-band Wi-Fi for seven new Airbus A330-900neo aircraft. The release says the two began providing in-flight connectivity in Brazil in 2021.",
+    facts: [
+      {
+        fact: "In a joint release that Viasat issued, Azul and Viasat announced that seven aircraft in Azul's new Airbus A330-900neo fleet will be equipped with Viasat's Ka-band in-flight connectivity, with the first aircraft scheduled to enter service the next year. As on Azul's other aircraft types equipped with Viasat's solution, passengers will be able to acquire packages for streaming audio and video, web browsing and messaging. Azul's Chief People and Customer Officer said Azul looked forward to continuing to work closely with Viasat as it builds on its in-flight Wi-Fi experience.",
+        asOf: "2024-08-20",
+        source: {
+          label: "Azul and Viasat joint release, issued by Viasat (PR Newswire)",
+          url: "https://www.prnewswire.com/news-releases/azul-entrusts-viasat-to-deliver-advanced-in-flight-connectivity-to-airbus-a330-900neo-fleet-302225743.html",
+        },
+      },
+      {
+        fact: "The release says Azul and Viasat are expanding on a collaboration that began providing in-flight connectivity in Brazil in 2021, and that Azul was the first South American airline to select Viasat's in-flight internet service. It adds that Azul is working with Viasat to add ad-supported streaming sessions.",
+        asOf: "2024-08-20",
+        source: {
+          label: "Azul and Viasat joint release, issued by Viasat (PR Newswire)",
+          url: "https://www.prnewswire.com/news-releases/azul-entrusts-viasat-to-deliver-advanced-in-flight-connectivity-to-airbus-a330-900neo-fleet-302225743.html",
+        },
+      },
+    ],
+  },
+  {
+    slug: "aeromexico",
+    name: "Aeromexico",
+    shortName: "Aeromexico",
+    iata: "AM",
+    status: "not_starlink",
+    negative: "chose",
+    statusLabel: "Chose Viasat",
+    insteadOf:
+      "Viasat Wi-Fi, which Viasat says it has provided on certain Aeromexico aircraft since 2018 and was selected in February 2025 to fit on its 17 Boeing 787 aircraft",
+    summary:
+      "Viasat said in February 2025 that Aeromexico had selected it to retrofit its 17 Boeing 787 aircraft with new in-flight Wi-Fi, and that it has provided connectivity on certain Aeromexico aircraft since 2018. An Aeromexico officer called Viasat a trusted provider for the airline.",
+    facts: [
+      {
+        fact: "Viasat announced that Aeromexico selected it to retrofit the airline's Boeing 787 fleet, 17 aircraft (eight 787-8s and nine 787-9s), with Viasat's in-flight Wi-Fi, replacing the current system. Viasat said the 787-8s are to be equipped first, with the first Viasat-equipped aircraft set to enter service later in 2025, and that it has provided in-flight connectivity on certain Aeromexico aircraft since 2018.",
+        asOf: "2025-02-20",
+        source: {
+          label: "Viasat press release",
+          url: "https://www.viasat.com/news/latest-news/aviation/2025/aeromexico-selects-viasat-to-upgrade-in-flight-connectivity/",
+        },
+      },
+      {
+        fact: "An Aeromexico executive vice president said in the release that Viasat is a trusted provider for Aeromexico and that the airline looks forward to continuing to work together to bring high-quality in-flight Wi-Fi to its customers. Viasat's release adds that Aeromexico uses the Viasat Ads platform to offer passengers free, ad-supported connectivity sessions.",
+        asOf: "2025-02-20",
+        source: {
+          label: "Viasat press release",
+          url: "https://www.viasat.com/news/latest-news/aviation/2025/aeromexico-selects-viasat-to-upgrade-in-flight-connectivity/",
+        },
+      },
+    ],
+  },
 ];
 
 const bySlug = new Map<string, AirlineFactsEntry>();
