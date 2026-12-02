@@ -232,9 +232,11 @@ export interface AirlineFactsEntry {
    * here for it. `starts` as on GroupBrand. */
   ownBrand?: { name?: string; alias?: string; starts?: string };
   /** The clause of `summary` that restates the airline's own chart as the
-   * newest typed chart fact gives it, word for word. Where a newer chart is
-   * stored, the hub's airline page and the airline-status tool word this
-   * clause and that fact from the stored rows instead (chart-fact.ts). */
+   * newest typed chart fact gives it, word for word, or, where the summary
+   * only cites the chart, the citation with that fact's date (Hawaiian).
+   * Where a newer chart is stored, the hub's airline page and the
+   * airline-status tool word this clause and that fact from the stored rows
+   * instead (chart-fact.ts). */
   chartClause?: string;
   /** Brands that sell their flights under this entry's own code, so no flight
    * lookup tells them apart, and whose standing is not the entry's. */
@@ -566,6 +568,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     trackedCode: "HA",
     status: "complete",
     statusLabel: "Complete (Airbus fleet)",
+    chartClause: "Alaska's tracker, October 26, 2026",
     summary:
       "Every A330 and A321neo has Starlink (Alaska's tracker, October 26, 2026). Hawaiian does not plan to offer connectivity on its 717 interisland jets. It was the first major U.S. carrier to debut Starlink, and its September 2024 release called it the first major airline to offer Starlink at no cost.",
     facts: [

@@ -11,6 +11,12 @@
  * reworded to match. Nothing else of the entry changes, and nothing changes
  * without a stored chart that passes its bounds and is newer than the typed
  * fact. The typed entry stays what every other reader gets.
+ *
+ * Hawaiian's entry rests on the same chart for two whole types, and its
+ * summary cites the chart by date. While both types stay whole on a newer
+ * stored chart, that date and the fact follow the chart the same way: the
+ * summary kept "October 26, 2026" after the chart was refreshed on December 1
+ * with the same two counts.
  */
 
 import { longSourceDate } from "../components/ui/format";
@@ -72,6 +78,75 @@ function chartClause(asOf: string, types: readonly ChartType[]): string | null {
   )} ${one ? "was" : "were"} connected${none.length > 0 ? ` and no ${list(none, "or")} yet` : ""}`;
 }
 
+type Charted = NonNullable<MainlineEvidence["charted"]>;
+
+/** The stored chart's row for each of `parts`, a type named as the typed
+ * facts name it ("A321neo"). Null unless the chart still shows every one of
+ * them wholly connected: a type it no longer calls complete is a change for
+ * a person to read, not one to word from rows. */
+function wholeRows(parts: ReadonlyArray<{ name: string }>, charted: Charted): ChartType[] | null {
+  const rows: ChartType[] = [];
+  for (const part of parts) {
+    const row = charted.types.find((t) => CHART_NAMES[t.family]?.short === part.name);
+    if (!row || row.connected <= 0 || row.connected !== row.total) return null;
+    rows.push(row);
+  }
+  return rows;
+}
+
+/** How the fact worded from stored rows opens for an entry of whole types. */
+const WHOLE_OPENS = "Alaska's Starlink installation tracker lists all";
+
+/**
+ * An entry whose chart fact is a list of whole types (Hawaiian), read with a
+ * newer stored chart on which each of them is still whole: the fact is worded
+ * from the stored rows under the chart's date, and the date in the summary's
+ * chart clause becomes the chart's. The typed fact says the chart's pending
+ * column reads "update complete"; that column is not stored, so the stored
+ * fact does not say it.
+ */
+function wholeTypesLed(
+  entry: AirlineFactsEntry,
+  clause: string,
+  charted: Charted
+): AirlineFactsEntry {
+  const typed = entry.facts
+    .filter((f) => !f.superseded && f.asOf && f.wholeTypes)
+    .sort((a, b) => (b.asOf ?? "").localeCompare(a.asOf ?? ""))[0];
+  if (!typed?.asOf || !typed.wholeTypes || charted.asOf <= typed.asOf) return entry;
+  const typedDate = longSourceDate(typed.asOf);
+  const rows = wholeRows(typed.wholeTypes.types, charted);
+  if (!rows || rows.length === 0 || !clause.includes(typedDate)) return entry;
+  const stored: RolloutFact = {
+    fact: `${WHOLE_OPENS.replace(/ all$/, "")} ${list(
+      rows.map((t) => `all ${t.connected} ${CHART_NAMES[t.family].long}`),
+      "and"
+    )} aircraft as connected.`,
+    asOf: charted.asOf,
+    source: typed.source,
+    wholeTypes: {
+      by: typed.wholeTypes.by,
+      types: rows.map((t) => ({ name: CHART_NAMES[t.family].short, count: t.connected })),
+    },
+  };
+  return {
+    ...entry,
+    summary: entry.summary.replace(clause, clause.replace(typedDate, longSourceDate(charted.asOf))),
+    facts: [
+      ...entry.facts.map((f) =>
+        f === typed
+          ? {
+              ...f,
+              superseded: true as const,
+              replacedBy: { asOf: charted.asOf, opens: WHOLE_OPENS },
+            }
+          : f
+      ),
+      stored,
+    ],
+  };
+}
+
 /**
  * `entry` as the hub's airline page and the airline-status tool print it.
  * Unchanged unless the entry names its chart clause, the request holds a
@@ -89,6 +164,7 @@ export function chartLedEntry(
   const typed = entry.facts
     .filter((f) => !f.superseded && f.asOf && f.officialCounts)
     .sort((a, b) => (b.asOf ?? "").localeCompare(a.asOf ?? ""))[0];
+  if (!typed) return wholeTypesLed(entry, clause, charted);
   if (!typed?.asOf || charted.asOf <= typed.asOf) return entry;
   if (charted.types.some((t) => !CHART_NAMES[t.family])) return entry;
   const reworded = chartClause(charted.asOf, charted.types);
@@ -126,12 +202,9 @@ export function chartLedTypeSum(
 ): AirlineOwnTypeSum {
   const charted = e?.charted;
   if (!charted || charted.asOf <= sum.asOf) return sum;
-  const parts: Array<{ name: string; count: number }> = [];
-  for (const part of sum.parts) {
-    const row = charted.types.find((t) => CHART_NAMES[t.family]?.short === part.name);
-    if (!row || row.connected <= 0 || row.connected !== row.total) return sum;
-    parts.push({ name: part.name, count: row.connected });
-  }
+  const rows = wholeRows(sum.parts, charted);
+  if (!rows) return sum;
+  const parts = rows.map((row, i) => ({ name: sum.parts[i].name, count: row.connected }));
   return {
     ...sum,
     asOf: charted.asOf,
