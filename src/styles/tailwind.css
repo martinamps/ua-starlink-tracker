@@ -94,6 +94,31 @@
   display: inline;
 }
 
+/* "Each airline in the group" on a hub airline page. A reader who came by a
+   brand's own address sees that brand's own line (the page's :target), which
+   stands in the markup directly before its group's row. While it shows, the
+   brand would read twice, so its name leaves the group's row, and a row that
+   holds only that brand goes whole. A name is found by counting rows: its
+   data-hops says how many rows after its own line the group's row is.
+   Unlayered, so the rules beat the display utilities on those elements. */
+[data-brand-own]:target + [data-brand-group][data-solo],
+[data-brand-own]:target + li [data-hops="1"],
+[data-brand-own]:target + li + li [data-hops="2"],
+[data-brand-own]:target + li + li + li [data-hops="3"],
+[data-brand-own]:target + li + li + li + li [data-hops="4"],
+[data-brand-own]:target + li + li + li + li + li [data-hops="5"],
+[data-brand-own]:target + li + li + li + li + li + li [data-hops="6"],
+[data-brand-own]:target + li [data-plural],
+[data-brand-own]:target + li + li [data-plural] {
+  display: none;
+}
+/* A row of two brands, less the one whose own line shows, is one brand: the
+   sentence said of both gives way (above) to the other brand's own. */
+[data-brand-own]:target + li [data-alone][data-hops="1"],
+[data-brand-own]:target + li + li [data-alone][data-hops="2"] {
+  display: inline;
+}
+
 /* /fleet and /fleet/{slug}. Unlayered, like the inline <style> blocks they
    replace, so a swatch beats the size/shape utilities it sits beside. The
    wifi-* names are built from a provider key at render time, which is why they

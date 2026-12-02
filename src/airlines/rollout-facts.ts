@@ -248,6 +248,11 @@ export interface GroupBrand {
    * airline's release that names it: it has announced nothing itself. A
    * flight answer then calls the plan its group's, not the airline's. */
   namedByGroup?: true;
+  /** With `namedByGroup`, where the brand's newest fact is a report that
+   * names no announcer: the source URL of the entry's fact in which the group
+   * itself speaks. Its page's panel cites that fact beside "the plan is its
+   * group's"; no flight answer reads it. */
+  groupFact?: string;
 }
 
 /** A brand with no code of its own (KLM Cityhopper flies under KL). Held to
@@ -261,6 +266,12 @@ export interface SharedCodeBrand {
   line: string;
   fact: string;
 }
+
+/** Korean Air's release of December 5, 2025 for the five Hanjin Group
+ * airlines: the one page held in which the group itself says Air Busan and
+ * Air Seoul are to get Starlink. */
+const HANJIN_GROUP_RELEASE =
+  "https://news.koreanair.com/%ed%95%9c%ec%a7%84%ea%b7%b8%eb%a3%b9-%ec%86%8c%ec%86%8d-5%ea%b0%9c-%ed%95%ad%ea%b3%b5%ec%82%ac-%ec%8a%a4%ed%83%80%eb%a7%81%ed%81%acstarlink-%eb%8f%84%ec%9e%85%ed%95%9c%eb%8b%a4/";
 
 // Ordered roughly by how far along each program is; the index groups by
 // status, so order only matters within a group.
@@ -2060,8 +2071,18 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     // Korean Air's release and a newspaper's report, so the plan is called
     // their group's.
     brandCodes: {
-      BX: { name: "Air Busan", alias: "air-busan", namedByGroup: true },
-      RS: { name: "Air Seoul", alias: "air-seoul", namedByGroup: true },
+      BX: {
+        name: "Air Busan",
+        alias: "air-busan",
+        namedByGroup: true,
+        groupFact: HANJIN_GROUP_RELEASE,
+      },
+      RS: {
+        name: "Air Seoul",
+        alias: "air-seoul",
+        namedByGroup: true,
+        groupFact: HANJIN_GROUP_RELEASE,
+      },
     },
     facts: [
       {
@@ -2094,7 +2115,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         asOf: "2025-12-05",
         source: {
           label: "Korean Air newsroom (Korean)",
-          url: "https://news.koreanair.com/%ed%95%9c%ec%a7%84%ea%b7%b8%eb%a3%b9-%ec%86%8c%ec%86%8d-5%ea%b0%9c-%ed%95%ad%ea%b3%b5%ec%82%ac-%ec%8a%a4%ed%83%80%eb%a7%81%ed%81%acstarlink-%eb%8f%84%ec%9e%85%ed%95%9c%eb%8b%a4/",
+          url: HANJIN_GROUP_RELEASE,
           by: "airline",
         },
       },

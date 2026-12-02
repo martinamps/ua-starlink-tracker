@@ -8,9 +8,15 @@
  * pages funnel to it rather than compete with it.
  */
 
+import { Fragment, type ReactNode } from "react";
 import { aircraftName } from "../airlines/aircraft-families";
 import { freeLineLimit, freeTermsFor, heldFact } from "../airlines/free-terms";
-import { type BrandGroup, type BrandLine, brandGroups } from "../airlines/group-brands";
+import {
+  type BrandGroup,
+  type BrandLine,
+  brandFactIds,
+  brandGroups,
+} from "../airlines/group-brands";
 import {
   checkedPlaneByPlane,
   countingMethodSentences,
@@ -191,10 +197,17 @@ function FactsStatusPill({ entry }: { entry: AirlineFactsEntry }) {
 }
 
 /** One dated, sourced claim — the "as of" stamp is the product. */
-function FactRow({ fact }: { fact: RolloutFact }) {
+function FactRow({ fact, id }: { fact: RolloutFact; id?: string }) {
   const stamp = factStamp(fact);
   return (
-    <li className="py-3 border-b border-subtle last:border-0">
+    <li
+      id={id}
+      className={
+        id
+          ? "py-3 border-b border-subtle last:border-0 scroll-mt-4 target:bg-surface-elevated"
+          : "py-3 border-b border-subtle last:border-0"
+      }
+    >
       <p className="text-sm text-secondary leading-relaxed mb-1">
         {/* Named, so a release's other figures are never read as Starlink counts. */}
         {fact.topic && (
@@ -234,18 +247,33 @@ function Arrowed({ label }: { label: string }) {
   );
 }
 
-/** The receipt under a claim: its date, said for what it is, and its source. */
-function SourceLine({
-  stamp,
-  source,
-}: {
-  stamp: ReturnType<typeof factStamp>;
-  source: { label: string; url: string; mirror?: string };
-}) {
+/** A fact's date, said for what it is. With `rowId`, the page id of the dated
+ * row that holds the fact's words, it links there, with an arrow that says the
+ * row is further down; the arrow is held to the year. */
+function StampDate({ stamp, rowId }: { stamp: ReturnType<typeof factStamp>; rowId?: string }) {
+  const date = formatFactDate(stamp.date);
+  if (!rowId) {
+    return (
+      <>
+        {stamp.label} <span className="text-primary">{date}</span>
+      </>
+    );
+  }
+  const cut = date.lastIndexOf(" ") + 1;
   return (
-    <div className="font-mono text-xs text-muted">
-      {stamp.label} <span className="text-primary">{formatFactDate(stamp.date)}</span>
-      {" · "}
+    <a href={`#${rowId}`} className="underline underline-offset-2">
+      {stamp.label}{" "}
+      <span className="text-primary">
+        {date.slice(0, cut)}
+        <span className="whitespace-nowrap">{date.slice(cut)} ↓</span>
+      </span>
+    </a>
+  );
+}
+
+function SourceLink({ source }: { source: { label: string; url: string; mirror?: string } }) {
+  return (
+    <>
       <a
         href={source.url}
         target="_blank"
@@ -267,6 +295,23 @@ function SourceLine({
           </a>
         </>
       )}
+    </>
+  );
+}
+
+/** The receipt under a claim: its date, said for what it is, and its source. */
+function SourceLine({
+  stamp,
+  source,
+}: {
+  stamp: ReturnType<typeof factStamp>;
+  source: { label: string; url: string; mirror?: string };
+}) {
+  return (
+    <div className="font-mono text-xs text-muted">
+      <StampDate stamp={stamp} />
+      {" · "}
+      <SourceLink source={source} />
     </div>
   );
 }
@@ -314,20 +359,126 @@ function BrandPill({ of }: { of: Pick<BrandLine, "kind" | "status" | "statusLabe
   );
 }
 
-function BrandGroupRow({ group }: { group: BrandGroup }) {
+/** How many rows after a brand's own line its group's row is: one, plus one
+ * for each later brand of the group with a line of its own. The stylesheet
+ * (src/styles/tailwind.css) holds a rule for each count up to MAX_HOPS. */
+const MAX_HOPS = 6;
+function hopsOf(brands: BrandLine[], i: number): number | undefined {
+  if (!brands[i].anchor) return undefined;
+  const hops = 1 + brands.slice(i + 1).filter((b) => b.anchor).length;
+  return hops <= MAX_HOPS ? hops : undefined;
+}
+
+/** The brands' names, each leaving the list while its own line is the page's
+ * target; the comma before the second name goes with the first. */
+function BrandNames({ brands, all }: { brands: BrandLine[]; all: BrandLine[] }) {
+  const hops = (b: BrandLine) => hopsOf(all, all.indexOf(b));
   return (
-    <li className="py-3 border-b border-subtle last:border-0" data-brand-group={group.kind}>
+    <>
+      {brands.map((b, i) => (
+        <span key={b.name} data-hops={hops(b)}>
+          {i > 0 && <span data-hops={i === 1 ? hops(brands[0]) : undefined}>, </span>}
+          {b.name}
+        </span>
+      ))}
+    </>
+  );
+}
+
+/** A receipt in the panel: whom it is for where several stand in one list,
+ * the fact's date as a link to its dated row, and the source. Set smaller and
+ * in the text face, not the rows' monospace: on a phone a brand's name, date
+ * and source then share a line or two, where each took a line of its own. */
+function BrandReceipt({
+  fact,
+  rowIds,
+  children,
+}: { fact: RolloutFact; rowIds: Map<RolloutFact, string>; children?: ReactNode }) {
+  return (
+    <>
+      {children && (
+        <>
+          <span className="text-primary">{children}</span>
+          {": "}
+        </>
+      )}
+      <StampDate stamp={factStamp(fact)} rowId={rowIds.get(fact)} />
+      {" · "}
+      <SourceLink source={fact.source} />
+    </>
+  );
+}
+const RECEIPT = "text-xs text-muted leading-relaxed";
+/** The receipt under "the plan is its group's": the fact in which the group
+ * itself speaks. Worded for one brand or several alike. */
+const GROUP_PLAN = "The group's plan";
+
+function BrandGroupRow({ group, rowIds }: { group: BrandGroup; rowIds: Map<RolloutFact, string> }) {
+  const { brands, sources } = group;
+  // A group of two, less the brand whose own line is the target, is one
+  // brand, and the sentence said of both ("each", "either of them") no longer
+  // fits it. The stylesheet then shows the other brand's own sentence
+  // instead: each is in the markup, keyed by the hops of the brand whose
+  // arrival shows it.
+  const pair =
+    brands.length === 2
+      ? [0, 1].flatMap((i): Array<[BrandLine, number]> => {
+          const hops = hopsOf(brands, i);
+          return hops ? [[brands[1 - i], hops]] : [];
+        })
+      : [];
+  return (
+    <li
+      data-brand-group={group.kind}
+      // A group of one says what that brand's own line says: shown beside it,
+      // the brand read twice, so the stylesheet hides this row while the own
+      // line (the row before it) is the page's target.
+      data-solo={brands.length === 1 && brands[0].anchor ? "" : undefined}
+    >
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-1 text-sm text-primary">
         <BrandPill of={group} />
-        <span className="min-w-0">{group.brands.map((b) => b.name).join(", ")}</span>
+        <span className="min-w-0">
+          <BrandNames brands={brands} all={brands} />
+        </span>
       </p>
-      <p className="text-sm text-secondary leading-relaxed mb-1">{group.text}</p>
-      {group.sources.map(({ fact, names }) => (
-        <div key={fact.fact} className="flex flex-wrap gap-x-2 font-mono text-xs text-muted">
-          {group.sources.length > 1 && <span className="text-primary">{names.join(", ")}:</span>}
-          <SourceLine stamp={factStamp(fact)} source={fact.source} />
-        </div>
-      ))}
+      <p className="text-sm text-secondary leading-relaxed mb-1">
+        {pair.length > 0 ? (
+          <>
+            <span data-plural="">{group.text}</span>
+            {pair.map(([shown, hops]) => (
+              <span key={shown.name} className="hidden" data-alone="" data-hops={hops}>
+                {shown.own}
+              </span>
+            ))}
+          </>
+        ) : (
+          group.text
+        )}
+      </p>
+      <ul className={`list-none p-0 m-0 ${RECEIPT}`} data-brand-receipts="">
+        {sources.map(({ fact, names, groupPlan }) => {
+          const of = brands.filter((b) => names.includes(b.name));
+          return (
+            <li
+              key={fact.fact}
+              // A receipt for one brand of several goes with that brand's name.
+              data-hops={
+                sources.length > 1 && of.length === 1
+                  ? hopsOf(brands, brands.indexOf(of[0]))
+                  : undefined
+              }
+            >
+              <BrandReceipt fact={fact} rowIds={rowIds}>
+                {groupPlan ? (
+                  GROUP_PLAN
+                ) : sources.length > 1 ? (
+                  <BrandNames brands={of} all={brands} />
+                ) : null}
+              </BrandReceipt>
+            </li>
+          );
+        })}
+      </ul>
     </li>
   );
 }
@@ -337,36 +488,54 @@ function BrandGroupRow({ group }: { group: BrandGroup }) {
  * names one brand, and a reader who typed another's name is redirected here.
  * That redirect carries the brand as the page anchor, and the brand's own
  * line, hidden otherwise, then opens the panel. The stylesheet does it
- * (`target:`); the page runs no script for it and keeps one address.
+ * (`target:`, `order-first`); the page runs no script for it and keeps one
+ * address. Each own line stands in the markup directly before its group's
+ * row, which is how the stylesheet takes the brand out of that row while its
+ * own line shows.
  */
-function GroupBrandsPanel({ entry }: { entry: AirlineFactsEntry }) {
+function GroupBrandsPanel({
+  entry,
+  rowIds,
+}: { entry: AirlineFactsEntry; rowIds: Map<RolloutFact, string> }) {
   const groups = brandGroups(entry);
   if (groups.length === 0) return null;
-  const anchored = groups.flatMap((g) => g.brands).filter((b) => b.anchor);
   return (
     <section className={SECTION} data-group-brands="">
       <Panel>
         <Eyebrow as="h2" className="mb-2">
           Each airline in the group
         </Eyebrow>
-        <ul className="list-none p-0 m-0">
-          {anchored.map((b) => (
-            <li
-              key={b.anchor}
-              id={b.anchor}
-              data-brand-own=""
-              className="hidden target:block scroll-mt-14 mb-1 rounded-lg border border-accent p-3"
-            >
-              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-1 text-sm font-semibold text-primary">
-                <span className="min-w-0">{b.name}</span>
-                <BrandPill of={b} />
-              </p>
-              <p className="text-sm text-secondary leading-relaxed mb-1">{b.own}</p>
-              <SourceLine stamp={factStamp(b.fact)} source={b.fact.source} />
-            </li>
-          ))}
+        <ul className="list-none p-0 m-0 flex flex-col gap-4">
           {groups.map((g) => (
-            <BrandGroupRow key={g.brands[0].name} group={g} />
+            <Fragment key={g.brands[0].name}>
+              {g.brands
+                .filter((b) => b.anchor)
+                .map((b) => (
+                  <li
+                    key={b.anchor}
+                    id={b.anchor}
+                    data-brand-own=""
+                    className="hidden target:block order-first scroll-mt-14 rounded-lg border border-accent p-3"
+                  >
+                    <p className="flex flex-wrap items-center gap-x-2 gap-y-1 mb-1 text-sm font-semibold text-primary">
+                      <span className="min-w-0">{b.name}</span>
+                      <BrandPill of={b} />
+                    </p>
+                    <p className="text-sm text-secondary leading-relaxed mb-1">{b.own}</p>
+                    <div className={RECEIPT}>
+                      <BrandReceipt fact={b.fact} rowIds={rowIds} />
+                    </div>
+                    {b.groupPlan && (
+                      <div className={RECEIPT}>
+                        <BrandReceipt fact={b.groupPlan} rowIds={rowIds}>
+                          {GROUP_PLAN}
+                        </BrandReceipt>
+                      </div>
+                    )}
+                  </li>
+                ))}
+              <BrandGroupRow group={g} rowIds={rowIds} />
+            </Fragment>
           ))}
         </ul>
       </Panel>
@@ -396,18 +565,23 @@ export function FactsList({
   entry,
   timelineHref,
   heading = false,
+  rowIds,
 }: {
   entry: AirlineFactsEntry;
   timelineHref?: string | null;
   /** A section heading of the page's outline, where the list is one. */
   heading?: boolean;
+  /** The page id of each row something on the page links to. Such a row
+   * never folds: a link into a closed fold leads nowhere a reader can see. */
+  rowIds?: Map<RolloutFact, string>;
 }) {
   const stamp = factsStamp(entry);
   const facts = currentFacts(entry.facts);
   // A long list reads as a wall with the newest count no heavier than the
   // first announcement: the newest rows stay open and the rest fold.
-  const folded = facts.length > FOLD_OVER ? facts.slice(FOLD_KEEPS) : [];
-  const open = facts.slice(0, facts.length - folded.length);
+  const folded =
+    facts.length > FOLD_OVER ? facts.slice(FOLD_KEEPS).filter((f) => !rowIds?.has(f)) : [];
+  const open = facts.filter((f) => !folded.includes(f));
   return (
     <Panel>
       {/* Wraps whole: where the name and the date don't fit on one line (a
@@ -423,7 +597,7 @@ export function FactsList({
       </div>
       <ul className="list-none p-0 m-0">
         {open.map((f) => (
-          <FactRow key={f.fact} fact={f} />
+          <FactRow key={f.fact} fact={f} id={rowIds?.get(f)} />
         ))}
       </ul>
       {folded.length > 0 && (
@@ -1058,10 +1232,11 @@ export function AirlineFactsPage({
   pageLinks?: Link[];
   currentPath?: string;
 }) {
+  const rowIds = brandFactIds(entry);
   return (
     <PageShell site={site} pageLinks={pageLinks} currentPath={currentPath}>
       <PageHeader title={factsHeadline(entry)} dek={entry.summary} />
-      <GroupBrandsPanel entry={entry} />
+      <GroupBrandsPanel entry={entry} rowIds={rowIds} />
       {entry.status === "not_starlink" && entry.insteadOf && (
         <section className={SECTION}>
           <Panel>
@@ -1088,7 +1263,12 @@ export function AirlineFactsPage({
             <FactsStatusPill entry={entry} />
           </div>
         )}
-        <FactsList entry={entry} timelineHref={hubTimelineHref(site, entry)} heading />
+        <FactsList
+          entry={entry}
+          timelineHref={hubTimelineHref(site, entry)}
+          heading
+          rowIds={rowIds}
+        />
       </section>
 
       {trackedLinks.length > 0 && (
