@@ -57,7 +57,8 @@ export interface CheckAnyBody {
   airline_statement?: {
     answer: string;
     source: { label: string; url: string };
-    /** "aircraft_type" when the statement is about one type, not routes. */
+    /** "aircraft_type" when the statement is about one type, "fleet" when
+     * it is about the whole fleet; absent for a statement about routes. */
     by?: string;
   };
   hasStarlink?: boolean | null;
@@ -351,10 +352,12 @@ function wireCheckAny(form: HTMLFormElement, onChecked?: OnChecked): void {
     fetch(`/api/check-any-flight?${params}`)
       .then(async (r) => [(await r.json()) as CheckAnyBody, r.status] as const)
       .then(([d, status]) => {
-        const byType = d.airline_statement?.by === "aircraft_type";
+        // A route rule's key carries no `by`; a whole-fleet rule asks for
+        // neither airports nor a type.
+        const by = d.airline_statement?.by;
         const code = d.airline_statement ? carrierCode(typed) : null;
-        route.show(byType ? null : code);
-        type.show(byType ? code : null);
+        route.show(by === undefined ? code : null);
+        type.show(by === "aircraft_type" ? code : null);
         out.innerHTML =
           checkAnyHtml(d, community, tracked) +
           (d.error ? shapeHint(typed, example) : numberNoteHtml(notes, typed)) +

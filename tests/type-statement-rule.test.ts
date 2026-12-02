@@ -513,7 +513,7 @@ describe("the hub page", () => {
 
   test("the hub's MCP page names every lookup airline, and its description is not cut short", async () => {
     const { text } = await bodyOf(app, "/mcp", HUB, { headers: { Accept: "text/html" } });
-    expect(text).toContain("Aer Lingus, Virgin Atlantic or SAS flight has Starlink");
+    expect(text).toContain("Aer Lingus, Virgin Atlantic, SAS or ZIPAIR flight has Starlink");
     const description = text.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? "";
     expect(description).toMatch(/on \d+ airlines/);
     expect(description).not.toContain("…");

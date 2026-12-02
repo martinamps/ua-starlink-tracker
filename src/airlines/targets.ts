@@ -149,6 +149,7 @@ const ROLLOUT_TARGETS: Record<KnownAirlineCode, RolloutTargetDef[]> = {
   EI: [],
   VS: [],
   SK: [],
+  ZG: [],
 };
 
 /**

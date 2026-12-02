@@ -7051,6 +7051,7 @@ const HUB_BOX_EXAMPLE: Readonly<Record<string, string>> = {
   EI: "EI105",
   VS: "VS3",
   SK: "SK925",
+  ZG: "ZG24",
   HA: "AS850",
 };
 
