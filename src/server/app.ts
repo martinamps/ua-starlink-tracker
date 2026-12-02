@@ -50,6 +50,7 @@ import {
   stripFlightNumberZeros,
 } from "../airlines/flight-number";
 import { freeTermsFlying, freeTermsLatest } from "../airlines/free-terms";
+import { brandAnchor } from "../airlines/group-brands";
 import {
   BY_TYPE_METHOD,
   byTypeBadgeValue,
@@ -7056,8 +7057,11 @@ const airlineDetailPage: Handler = (ctx) => {
     return notFound(ctx.site);
   }
   const lower = seg.toLowerCase();
-  const canonical301 = (slug: string) =>
-    Response.redirect(`https://${ctx.site.canonicalHost}/airlines/${slug}`, 301);
+  const canonical301 = (slug: string, anchor?: string | null) =>
+    Response.redirect(
+      `https://${ctx.site.canonicalHost}/airlines/${slug}${anchor ? `#${anchor}` : ""}`,
+      301
+    );
   // Compare the RAW path, not the trimmed segment: a trailing slash is a
   // second spelling of the same page and has to collapse to one indexable URL.
   const canonicalOrRedirect = (slug: string) =>
@@ -7066,7 +7070,9 @@ const airlineDetailPage: Handler = (ctx) => {
   // Constituent brands of group deals (BA under IAG, Frontier under the
   // Indigo deal) 301 to the entry that owns the facts — never a thin page.
   const aliasTarget = factsAliasTarget(lower);
-  if (aliasTarget) return canonical301(aliasTarget);
+  // A brand's alias carries the brand as the page anchor, so the group page
+  // opens on that brand's own line; the page's address stays the one slug.
+  if (aliasTarget) return canonical301(aliasTarget, brandAnchor(lower, aliasTarget));
 
   // Tracked airlines first: live stats + dated facts on one URL.
   const cfg = hubContentAirlines().find(
