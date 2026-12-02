@@ -412,6 +412,22 @@ The addresses page fetchers guess for a plane (`/aircraft/{tail}`,
 host can place is `status_code:301` (to its tail page) or `302` (to its row on
 `/fleet`), and every other guess is the `404` it was before.
 
+The addresses an assistant guesses for a page ride the same place and the same
+tag, `route:unmatched`, each a `status_code:301` in one hop to the page that
+already answers it, and only where that page serves:
+
+| Guessed address | Goes to | Where |
+|---|---|---|
+| `/flight/{number}[/{date}]`, `/flights/{number}[/{date}]` | `/check-flight/{number}[/{date}]` | a site with flight pages, for a flight it checks; the hub sends one to its airline's own site |
+| `/route/{origin}-{destination}`, `/route/{origin}/{destination}` | `/route-planner/{origin}/{destination}` (the hub: `/routes/{origin}-{destination}`) | a pair with data on that site |
+| `/airport/{code}`, `/airports/{code}` | `/routes/{code}` | a site with airport pages, for an airport with a board; never the hub |
+
+Every other guess under those five stays the `404` it was. So
+`http.request{route:unmatched,status_code:301}` is guessed addresses that
+landed (tails and pages together) and `status_code:404` the rest; neither
+family has a tag of its own, and none of these addresses is in a sitemap,
+llms.txt or a page.
+
 ### Discovery lag
 
 `starlink.discovery.lag_hours` (distribution; tags `first_source:own|sheet`,
@@ -468,7 +484,7 @@ that claim.
 | `starlink.fleet_progress.unattributed` | `aircraft_type`, `airline`: aircraft Alaska counts as connected that we can't yet name by registration (its connected count minus our equipped listings). Persistently above 0 = manual tail attribution backlog |
 | `starlink.fleet_progress.chart_rejected` | Counter. `stage` (`parse`/`sync`/`settle`/`read`), `reason`, `airline`: Alaska's chart failed its bounds (a date that is no real day, in the future or too old; a count out of range; a type or total far from our fleet list). At `parse` the last good chart is kept; at `sync` and `read` the chart is stored but leaves the headline, and our named count leads. `settle` counts beside `sync` when that refused chart also called a type "Update complete": no tail of any type is settled from it. Any value above 0 wants a look at Alaska's page and our fleet list |
 | `starlink.fleet.equipped` | `airline`: the headline equipped count (5-min sweep) |
-| `starlink.alaska_status.unknown_fields`, `.new_fields`, `.wifi_like_fields` | `airline:alaska`, once a day (`alaska_field_report`, src/scripts/alaska-field-report.ts): field names in Alaska's flight-status data that our reader does not use, those first seen in the last day, and those whose name reads like Wi-Fi. The names come from answers the verifier already fetched (no request of its own), are kept in the `meta` row `AS:alaska_status_fields` with when each was first seen, and are listed in the job's log lines (`alaska-fields: …`); a value is never read, stored or logged. `new_fields` above 0 after the first day, or `wifi_like_fields` above 0 at any time, wants a look: it is how a per-aircraft Wi-Fi field would first show |
+| `starlink.alaska_status.unknown_fields`, `.new_fields`, `.wifi_like_fields` | `airline:alaska`, once a day (`alaska_field_report`, src/scripts/alaska-field-report.ts): field names in Alaska's flight-status data that our reader does not use, those first seen in the last day, and those whose name reads like Wi-Fi. The names come from answers the verifier already fetched (no request of its own), are kept in the `meta` row `AS:alaska_status_fields` with when each was first seen, and are listed in the job's log lines (`alaska-fields: …`); a value is never read, stored or logged. `new_fields` above 0 after the first day, or `wifi_like_fields` above 0 at any time, wants a look: it is how a per-aircraft Wi-Fi field would first show. An object keyed by data (airports, tails, days) is one path, `name{}`, so its keys are not kept as names. The row holds at most 500 names; at 500 the job warns each day (`alaska-fields: the list holds its 500 names and keeps no new one…`), since a full row would drop the new name it exists to show. The reader itself (`src/api/alaska-status.ts`) warns once for an answer with no data node (`alaska-status {flight}/{date}: no data node; top-level keys: …; nodes: …`): key names and node types, no value, beside the `status:parse_error` count on `vendor.request{vendor:alaska}` |
 | `starlink.precision.firm_call` | `airline` (United only), `window` (`14d`), `call:yes\|no`. Plane level, each hour at the start of the sheet job, whatever the sheet answers: of the clean united.com readings in the window, the share that agreed with the newest earlier confirmed reading of the same aircraft. It re-reads one aircraft and says nothing of whether that aircraft flew the flight |
 | `starlink.precision.firm_call.n` | Same tags: the readings that share is of |
 | `starlink.precision.firm_call.miss` | Same tags plus `cause:swap\|stale\|unattributed`. `stale` is the same aircraft reading differently. `swap` stays 0 here: a check that found another aircraft is stored with an error and is no clean reading |

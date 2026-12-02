@@ -12,7 +12,7 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { KNOWN_ALASKA_FIELDS, fieldPaths } from "../src/api/alaska-fields";
-import { fetchAlaskaFlightStatus } from "../src/api/alaska-status";
+import { fetchAlaskaFlightStatus, payloadShape } from "../src/api/alaska-status";
 import { getMeta } from "../src/database/database";
 import { GAUGES, metrics } from "../src/observability/metrics";
 import {
@@ -122,6 +122,138 @@ describe("the names in an answer", () => {
   });
 });
 
+describe("an object keyed by data", () => {
+  const keyed = {
+    flightNumber: "12",
+    byAirport: { SEA: { gate: "N7" }, SFO: { gate: "B2", wifiType: SECRET_WIFI } },
+    byTail: { N644AS: { seats: 124 } },
+    byFlight: { as330: { status: "OnTime" } },
+    byDay: { "2026-12-02": { count: 3 }, "2026-12-03": { count: 4 } },
+    flights: [{ tailNumber: SECRET_TAIL, legs: { 1: { origin: "SEA" } } }],
+  };
+
+  test("its keys are kept out, and the names inside its entries are kept", () => {
+    const paths = fieldPaths(keyed);
+    expect(paths).toEqual([
+      "byAirport",
+      "byAirport{}.gate",
+      "byAirport{}.wifiType",
+      "byDay",
+      "byDay{}.count",
+      "byFlight",
+      "byFlight{}.status",
+      "byTail",
+      "byTail{}.seats",
+      "flightNumber",
+      "flights",
+      "flights[].legs",
+      "flights[].legs{}.origin",
+      "flights[].tailNumber",
+    ]);
+    const text = JSON.stringify(paths);
+    for (const key of ["SEA", "SFO", "N644AS", "as330", "2026-12", SECRET_TAIL, SECRET_WIFI]) {
+      expect(text).not.toContain(key);
+    }
+  });
+
+  test("a thousand days of such answers add no name, and a new field is still noticed", () => {
+    const db = makeFreshDb();
+    try {
+      const answer = (i: number, extra: object = {}) => ({
+        byAirport: { [`A${String(i).padStart(2, "0")}`]: { gate: "N7", ...extra } },
+        byTail: { [`N${100 + i}AS`]: { seats: 124 } },
+      });
+      const first = noteAlaskaFields(db, fieldPaths(answer(0)), NOW);
+      expect(first.length).toBeGreaterThan(0);
+      for (let i = 1; i < 1_000; i++) {
+        expect(noteAlaskaFields(db, fieldPaths(answer(i)), NOW + i)).toEqual([]);
+      }
+      expect(alaskaFieldReport(db, NOW).seen).toBe(first.length);
+      expect(noteAlaskaFields(db, fieldPaths(answer(7, { starlinkEquipped: true })), NOW)).toEqual([
+        "byAirport{}.starlinkEquipped",
+      ]);
+    } finally {
+      db.close();
+    }
+  });
+
+  test("an object of field names is read as before, one all-capitals name among them too", () => {
+    expect(fieldPaths({ flights: [{ ETA: "x", status: "y", address2: "z" }] })).toEqual([
+      "flights",
+      "flights[].ETA",
+      "flights[].address2",
+      "flights[].status",
+    ]);
+    for (const known of KNOWN_ALASKA_FIELDS) expect(fieldPaths(today)).toContain(known);
+  });
+});
+
+describe("an answer with no data node", () => {
+  const answer = (body: unknown) =>
+    spyOn(globalThis, "fetch").mockImplementation(
+      (async () =>
+        new Response(JSON.stringify(body), {
+          headers: { "Content-Type": "application/json" },
+        })) as unknown as typeof fetch
+    );
+
+  test("is warned of once, by its key names and node types, with no value", async () => {
+    const fetched = answer({
+      type: "data",
+      nodes: [null, { type: "skip" }, { type: "error", error: { message: SECRET_WIFI } }],
+      redirectedTo: `/status/${SECRET_TAIL}`,
+      "<b>": 1,
+    });
+    const warned = spyOn(logger, "warn");
+    const failed = spyOn(logger, "error").mockImplementation(() => {});
+    try {
+      await expect(fetchAlaskaFlightStatus(9980, "2026-12-01", "HA")).rejects.toThrow(
+        "unparseable payload"
+      );
+      const lines = warned.mock.calls.map(([line]) => String(line));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("9980/2026-12-01: no data node");
+      expect(lines[0]).toContain("top-level keys: type, nodes, redirectedTo");
+      expect(lines[0]).toContain("nodes: null, skip, error");
+      for (const value of [SECRET_WIFI, SECRET_TAIL, "<b>", "/status/"]) {
+        expect(lines[0]).not.toContain(value);
+      }
+    } finally {
+      fetched.mockRestore();
+      warned.mockRestore();
+      failed.mockRestore();
+    }
+  });
+
+  test("a stranger's payload cannot make the line long or odd", () => {
+    expect(payloadShape(null)).toBe("payload is null");
+    expect(payloadShape([1])).toBe("payload is a list");
+    expect(payloadShape("x")).toBe("payload is string");
+    expect(payloadShape({})).toBe("top-level keys: none; nodes: not a list");
+    const wide = {
+      ...Object.fromEntries(Array.from({ length: 300 }, (_, i) => [`k${i}`, i])),
+      nodes: Array.from({ length: 300 }, () => ({ type: `<script>${SECRET_WIFI}` })),
+    };
+    const line = payloadShape(wide);
+    expect(line.length).toBeLessThan(300);
+    expect(line).not.toContain("script");
+    expect(line).toContain("other");
+  });
+
+  test("an answer that parses is warned of nothing", async () => {
+    const fetched = spyOn(globalThis, "fetch").mockImplementation((async () =>
+      payload(today)) as unknown as typeof fetch);
+    const warned = spyOn(logger, "warn");
+    try {
+      expect(await fetchAlaskaFlightStatus(12, "2026-12-02", "AS")).not.toBeNull();
+      expect(warned).not.toHaveBeenCalled();
+    } finally {
+      fetched.mockRestore();
+      warned.mockRestore();
+    }
+  });
+});
+
 describe("the reader", () => {
   test("hands over the names of the answer it fetched, with one request and the same answer", async () => {
     const fetched = spyOn(globalThis, "fetch").mockImplementation((async () =>
@@ -196,7 +328,13 @@ describe("the verifier", () => {
 
 describe("the stored names and the daily report", () => {
   test("with nothing read yet, the report is empty and says so", () => {
-    expect(alaskaFieldReport(db, NOW)).toEqual({ seen: 0, unknown: [], fresh: [], wifiLike: [] });
+    expect(alaskaFieldReport(db, NOW)).toEqual({
+      seen: 0,
+      full: false,
+      unknown: [],
+      fresh: [],
+      wifiLike: [],
+    });
   });
 
   test("a name is kept once, with when it was first seen, and never a value", () => {
@@ -276,6 +414,33 @@ describe("the stored names and the daily report", () => {
     const many = Array.from({ length: 2_000 }, (_, i) => `f${i}`);
     noteAlaskaFields(db, many, NOW);
     expect(alaskaFieldReport(db, NOW).seen).toBe(500);
+  });
+
+  test("a full store says so in the log, once a day, and one with room does not", () => {
+    const warned = spyOn(logger, "warn");
+    const told = spyOn(logger, "info");
+    const full = () =>
+      warned.mock.calls.map(([line]) => String(line)).filter((l) => l.includes("keeps no new one"));
+    try {
+      noteAlaskaFields(db, fieldPaths(today), NOW - 10 * DAY);
+      expect(reportAlaskaFields(db, NOW).full).toBe(false);
+      expect(full()).toEqual([]);
+      noteAlaskaFields(
+        db,
+        Array.from({ length: 2_000 }, (_, i) => `f${i}`),
+        NOW - 10 * DAY
+      );
+      // What the silence cost: a new name arrives and is dropped.
+      expect(noteAlaskaFields(db, ["flights[].starlinkEquipped"], NOW)).toEqual([]);
+      const report = reportAlaskaFields(db, NOW);
+      expect(report.full).toBe(true);
+      expect(full()).toHaveLength(1);
+      expect(full()[0]).toContain("500 names");
+      expect(full()[0]).toContain("AS:alaska_status_fields");
+    } finally {
+      warned.mockRestore();
+      told.mockRestore();
+    }
   });
 
   test("the daily job reads the store and asks nobody", async () => {

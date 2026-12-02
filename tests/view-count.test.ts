@@ -14,7 +14,7 @@ import type { Database } from "bun:sqlite";
 import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { ANSWER_TONES } from "../src/client/flight-answer";
-import { answerKind, checkAnyKind } from "../src/client/view-count";
+import { answerKind, checkAnyKind, planFound, searchAnswered } from "../src/client/view-count";
 import {
   COUNTERS,
   metrics,
@@ -118,6 +118,20 @@ describe("the words", () => {
     expect(checkAnyKind({ airline_statement: { answer: "likely" } })).toBe("likely");
     expect(checkAnyKind({ airline_statement: { answer: "needs_route" } })).toBe("unknown");
     expect(checkAnyKind({ hasStarlink: null })).toBe("unknown");
+  });
+
+  test("a refused or failed search is no answer; an unknown flight's error is one", () => {
+    for (const status of [429, 500, 502, 503])
+      expect(searchAnswered(status), `${status}`).toBe(false);
+    for (const status of [200, 400, 404]) expect(searchAnswered(status), `${status}`).toBe(true);
+  });
+
+  test("a plan is 'none' only when the nonstop board answered too", () => {
+    expect(planFound(true, 0)).toBe(true);
+    expect(planFound(false, 2)).toBe(true);
+    expect(planFound(null, 1)).toBe(true);
+    expect(planFound(false, 0)).toBe(false);
+    expect(planFound(null, 0)).toBeNull();
   });
 });
 

@@ -275,11 +275,14 @@ export function shapeHint(raw: string, example: string): string {
   return `<span class="block text-muted">Type the airline code and number together, like ${esc(example)}.</span>`;
 }
 
-/** A check-any form's answer, as it was asked: for a page that keeps the visitor's checks. */
+/** A check-any form's answer, as it was asked: for a page that keeps the
+ * visitor's checks. `status` is the HTTP status the body came with: a refusal
+ * and a failure carry an `error` too. */
 export type OnChecked = (
   form: HTMLFormElement,
   asked: URLSearchParams,
-  answer: CheckAnyBody
+  answer: CheckAnyBody,
+  status: number
 ) => void;
 
 function wireCheckAny(form: HTMLFormElement, onChecked?: OnChecked): void {
@@ -346,8 +349,8 @@ function wireCheckAny(form: HTMLFormElement, onChecked?: OnChecked): void {
     out.setAttribute("aria-busy", "true");
     if (button) button.disabled = true;
     fetch(`/api/check-any-flight?${params}`)
-      .then((r) => r.json() as Promise<CheckAnyBody>)
-      .then((d) => {
+      .then(async (r) => [(await r.json()) as CheckAnyBody, r.status] as const)
+      .then(([d, status]) => {
         const byType = d.airline_statement?.by === "aircraft_type";
         const code = d.airline_statement ? carrierCode(typed) : null;
         route.show(byType ? null : code);
@@ -357,7 +360,7 @@ function wireCheckAny(form: HTMLFormElement, onChecked?: OnChecked): void {
           (d.error ? shapeHint(typed, example) : numberNoteHtml(notes, typed)) +
           checkPageLink(d, pages, typed, params.get("date") ?? "") +
           checkPageShare(d, pages, typed, params.get("date") ?? "");
-        onChecked?.(form, params, d);
+        onChecked?.(form, params, d, status);
       })
       .catch(() => {
         out.textContent = "Couldn't get an answer. Check your connection and try again.";

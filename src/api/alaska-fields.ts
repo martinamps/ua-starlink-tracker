@@ -33,13 +33,23 @@ export const WIFI_LIKE_FIELD =
 // The data is a stranger's: a name is kept only if it is shaped like one, and
 // the walk and the store both stop at a size no real payload comes near.
 const NAME_SHAPE = /^[A-Za-z_$][A-Za-z0-9_$-]{0,47}$/;
+/** How a name must look to be kept: also the reader's rule for a top-level key it logs. */
+export const isFieldName = (name: string): boolean => NAME_SHAPE.test(name);
+// A key that is a piece of data: an airport, a tail, a flight number, a day
+// ("SEA", "N644AS", "as330", "2026-12-02"). No field our reader has met is
+// written without a lower-case letter or with two digits in a row.
+const DATA_KEY = /^[^a-z]*$|\d\d/;
 const MAX_DEPTH = 5;
 const MAX_NODES = 5_000;
 const MAX_ITEMS_PER_LIST = 5;
 
 /**
  * Every field name in `root`, as a path ("flights[].tailNumber"). A list's
- * items share one path. Values are not returned.
+ * items share one path. So do the entries of an object keyed by data (every
+ * key an airport, a tail, a day): its keys are values, not names, and each
+ * new one would otherwise be kept as a "name" until the store was full. Such
+ * an object reads as "byAirport{}", and the names inside its entries are kept.
+ * Values are not returned.
  */
 export function fieldPaths(root: unknown): string[] {
   const paths = new Set<string>();
@@ -51,7 +61,15 @@ export function fieldPaths(root: unknown): string[] {
       return;
     }
     if (typeof value !== "object") return;
-    for (const [name, inner] of Object.entries(value)) {
+    const entries = Object.entries(value);
+    if (entries.length > 0 && entries.every(([name]) => DATA_KEY.test(name))) {
+      for (const [, inner] of entries.slice(0, MAX_ITEMS_PER_LIST)) {
+        if (++visited > MAX_NODES) return;
+        walk(inner, `${path}{}`, depth + 1);
+      }
+      return;
+    }
+    for (const [name, inner] of entries) {
       if (++visited > MAX_NODES) return;
       if (!NAME_SHAPE.test(name)) continue;
       const here = path ? `${path}.${name}` : name;

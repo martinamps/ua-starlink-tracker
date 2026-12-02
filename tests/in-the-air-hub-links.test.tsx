@@ -78,16 +78,20 @@ describe("the hub's board links each flight on its airline's own site", () => {
     expect(svg).toContain(`href="${first.flightSite}/check-flight/${first.flight}"`);
   });
 
-  test("an airline with no flight pages of its own keeps the address that says where it is checked", () => {
-    expect(rows.HA50).toContain('<a href="/check-flight/HA50"');
+  test("a leg whose airline has no flight pages anywhere is plain text, on the board and the map", () => {
+    expect(rows.HA50).toContain("HA50");
+    expect(rows.HA50).not.toContain("check-flight");
     expect(rows.SKW9999).not.toContain("check-flight");
+    const ha = expandAir(data).filter((l) => l.flight === "HA50");
+    expect(ha[0].flightPage).toBe(false);
+    expect(airPlanesSvg(ha, NOW)).not.toContain("<a ");
   });
 
   test("the data block names a site once, however many legs it has", () => {
     const flags = data.legs.map((l) => l[1]).sort();
     const ua = (data.sites ?? []).indexOf(`https://${UA}`) + 2;
     const as = (data.sites ?? []).indexOf(`https://${AS}`) + 2;
-    expect(flags).toEqual([0, 1, ua, ua, as].sort());
+    expect(flags).toEqual([0, 0, ua, ua, as].sort());
     expect(JSON.stringify(data).split(UA).length - 1).toBe(1);
   });
 });
@@ -136,6 +140,7 @@ describe("served pages", () => {
     };
     fly("N127SY", "UA5212", "UA");
     fly("N6005QX", "AS2304", "AS");
+    fly("N380HA", "HA50", "HA");
     return db;
   }
   const get = (app: ReturnType<typeof createApp>, path: string, host: string) =>
@@ -161,6 +166,13 @@ describe("served pages", () => {
       expect((await get(app, to.pathname, to.host)).status, link).toBe(200);
     }
     expect(block(html).sites?.length).toBe(2);
+    // Hawaiian has no flight pages on any site: its leg is on the board, unlinked.
+    expect(board).toContain("HA50");
+    expect((await get(app, "/check-flight/HA50", HUB)).status).toBe(404);
+    expect(block(html).legs.find((l) => l[0] === "HA50")?.[1]).toBe(0);
+    // No relative flight address is left anywhere in the board or its data.
+    expect(board).not.toContain('href="/check-flight/');
+    expect(block(html).legs.map((l) => l[1])).not.toContain(1);
     // The hub's own address for a flight still answers as it did.
     const hop = await get(app, "/check-flight/UA5212", HUB);
     expect(hop.status).toBe(302);

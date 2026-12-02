@@ -27,7 +27,13 @@ import type { AirportBox, attachAirportBox } from "./airport-picker";
 import { esc } from "./esc";
 import { HINT_ERROR, HINT_PLAIN } from "./hint-classes";
 import { renderRouteFlights } from "./route-flights";
-import { arrivedFresh, arrivedPlanView, countPlanView, onceLookedAt } from "./view-count";
+import {
+  arrivedFresh,
+  arrivedPlanView,
+  countPlanView,
+  onceLookedAt,
+  planFound,
+} from "./view-count";
 
 interface Leg {
   /** Usual local times at each end ("8:15 AM"), when on record. */
@@ -593,10 +599,14 @@ export function wireRoutePlanner(): void {
         else {
           renderResults(out, plan, rows !== "");
           // An answer to the search, whatever it lists; a refusal and a
-          // failure are none. The search the page ran for its own address is
-          // a view only on a fresh arrival, like an answer the server drew.
-          if (!plan.error) {
-            const found = rows !== "" || (plan.itineraries?.length ?? 0) > 0;
+          // failure are none, of the nonstop board too: with that unanswered
+          // and no connection listed, nobody looked and found none. The
+          // search the page ran for its own address is a view only on a
+          // fresh arrival, like an answer the server drew.
+          const found = plan.error
+            ? null
+            : planFound(b ? rows !== "" : null, plan.itineraries?.length ?? 0);
+          if (found !== null) {
             if (via === "form") onceLookedAt(() => countPlanView(via, found));
             else arrivedPlanView(found);
           }

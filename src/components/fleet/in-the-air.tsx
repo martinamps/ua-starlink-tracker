@@ -53,15 +53,15 @@ export function airData(pulse: FleetPulse, site: SiteConfig, withMap: boolean): 
   };
   // A site with no flight pages (the hub) links a leg straight to the page on
   // its airline's own site, where its own /check-flight address would only
-  // redirect. An airline with no such site keeps the relative address, whose
-  // answer says where its flights are checked.
+  // redirect. An airline with no such site gets no link: the hub's address
+  // for its flight answers 404, and a board never links to one.
   const sites: string[] = [];
   const flightPage = (l: FleetPulse["legs"][number]): number => {
     if (!l.linkable) return 0;
     if (site.features.checkFlightPage) return 1;
     const cfg = AIRLINES[l.airline];
     const own = cfg ? siteForAirline(cfg.code, true) : null;
-    if (!own?.features.checkFlightPage) return 1;
+    if (!own?.features.checkFlightPage) return 0;
     const origin = `https://${own.canonicalHost}`;
     let i = sites.indexOf(origin);
     if (i < 0) i = sites.push(origin) - 1;
