@@ -451,6 +451,30 @@ describe("hub airline pages answer first", () => {
     }
   });
 
+  test("a page says how to tell on your own flight only where its entry holds the airline's way, with its source and date", async () => {
+    let shown = 0;
+    for (const entry of contentOnlyFacts()) {
+      const body = await (await get(`/airlines/${entry.slug}`, hub.canonicalHost)).text();
+      const panel = body.match(/<section[^>]*data-flyer-check=""[^>]*>([\s\S]*?)<\/section>/)?.[1];
+      if (!entry.flyerCheck) {
+        expect(panel, entry.slug).toBeUndefined();
+        continue;
+      }
+      shown++;
+      const check = entry.flyerCheck;
+      expect(panel, entry.slug).toBeDefined();
+      expect(panel, entry.slug).toMatch(/<h2[^>]*>On your own flight<\/h2>/);
+      const text = (panel as string).replace(/<!-- -->/g, "");
+      expect(text, entry.slug).toContain(prose(check.text).replace(/"/g, "&quot;"));
+      expect(text, entry.slug).toContain(`href="${html(check.source.url)}"`);
+      const stamp = factStamp(check);
+      expect(text.replace(/<[^>]+>/g, ""), entry.slug).toContain(
+        `${stamp.label} ${formatFactDate(stamp.date)}`
+      );
+    }
+    expect(shown).toBeGreaterThan(0);
+  });
+
   test("every airline page's sections are headings, so a screen reader can jump between them", async () => {
     const pages = [
       ...trackedRoster()
