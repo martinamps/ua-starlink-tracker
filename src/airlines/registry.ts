@@ -32,7 +32,10 @@ const QATAR_TAIL = tailPatterns("A7-[A-Z]{3}", ["QA"]);
 const FRANCE_TAIL = tailPatterns("F-[GH][A-Z]{3}", ["FR"]);
 const IRELAND_TAIL = tailPatterns("EI-[A-Z]{3}", ["IE"]);
 const UK_TAIL = tailPatterns("G-[A-Z]{4}", ["GB"]);
-const JAPAN_TAIL = tailPatterns("JA[0-9]{3}[0-9A-Z]", ["JP"]);
+// Ends in a letter, as ZIPAIR's JA822J does. JA is also JetSMART's flight
+// code, and every site tries every airline's pattern on typed text, so JA and
+// four digits has to stay a flight number.
+const JAPAN_TAIL = tailPatterns("JA[0-9]{3}[A-Z]", ["JP"]);
 // Sweden, Norway and Denmark.
 const SCANDINAVIA_TAIL = tailPatterns("(?:SE|LN|OY)-[A-Z]{3}", ["SE", "NO", "DK"]);
 

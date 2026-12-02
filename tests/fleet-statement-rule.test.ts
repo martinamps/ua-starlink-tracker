@@ -6,7 +6,12 @@
  * count he gave, and stops before aircraft he never counted are due.
  */
 import { describe, expect, test } from "bun:test";
-import { AIRLINES, hubContentAirlines, publicAirlines } from "../src/airlines/registry";
+import {
+  AIRLINES,
+  hubContentAirlines,
+  looksLikeValidTailNumber,
+  publicAirlines,
+} from "../src/airlines/registry";
 import { factsBySlug } from "../src/airlines/rollout-facts";
 import { statementAnswer } from "../src/airlines/statement-rule";
 import { type FlightVerdict, resolveFlightVerdict } from "../src/api/check-flight-core";
@@ -14,7 +19,7 @@ import { VALID_SCOPES } from "../src/api/mcp-server";
 import { checkAnyHtml } from "../src/client/flight-search";
 import { createReaderFactory } from "../src/database/reader";
 import { createApp } from "../src/server/app";
-import { bodyOf, jsonOf, makeFreshDb, mcpTool, postMcp } from "./helpers";
+import { bodyOf, jsonOf, makeFreshDb, mcpTool, postMcp, readableText } from "./helpers";
 
 const HUB = "airlinestarlinktracker.com";
 const UA = "unitedstarlinktracker.com";
@@ -290,6 +295,56 @@ describe("codes other than ZG", () => {
     expect(body).toHaveProperty("error");
     expect(body).not.toHaveProperty("airline_statement");
   });
+});
+
+describe("ZIPAIR's tail pattern beside JetSMART's flight code, JA", () => {
+  const SITES_BY_HOST = [
+    UA,
+    HUB,
+    "alaskastarlinktracker.com",
+    "hawaiianstarlinktracker.com",
+    "qatarstarlinktracker.com",
+  ];
+  // The dead end for a typed registration, on a flight page and on a fleet page.
+  const TAIL_WORDS = /looks like an aircraft tail number|Aircraft not found|aircraft we track/;
+  const day = new Date().toISOString().slice(0, 10);
+
+  test("JA and four digits is a flight number to every airline's pattern", () => {
+    for (const typed of ["JA1234", "JA3071", "JA1171", "JA0001", "JA9999"]) {
+      expect(looksLikeValidTailNumber(typed)).toBe(false);
+      expect(`flight ${typed} today`.match(ZG.tailScanPattern)).toBeNull();
+    }
+  });
+
+  test("a ZIPAIR registration is still a tail", () => {
+    expect(ZG.tailPattern.test("JA822J")).toBe(true);
+    expect(looksLikeValidTailNumber("JA822J")).toBe(true);
+    expect("saw JA822J at the gate".match(ZG.tailScanPattern)).toEqual(["JA822J"]);
+  });
+
+  test.each(SITES_BY_HOST)("%s: a JA1234 flight page is not read as a tail", async (host) => {
+    for (const path of ["/check-flight/JA1234", `/check-flight/JA1234/${day}`]) {
+      const { status, text } = await bodyOf(app, path, host);
+      expect(status).toBe(404);
+      expect(readableText(text)).not.toMatch(TAIL_WORDS);
+    }
+  });
+
+  test("United's site still calls JA1234 a flight of another airline", async () => {
+    const { text } = await bodyOf(app, "/check-flight/JA1234", UA);
+    expect(readableText(text)).toMatch(/JA1234.{0,40}isn't a United flight number/);
+  });
+
+  test.each(SITES_BY_HOST)(
+    "%s: a JA822J address is read as a tail we do not track",
+    async (host) => {
+      for (const path of ["/check-flight/JA822J", "/fleet/JA822J"]) {
+        const { status, text } = await bodyOf(app, path, host);
+        expect(status).toBe(404);
+        expect(readableText(text)).toMatch(TAIL_WORDS);
+      }
+    }
+  );
 });
 
 describe("the hub's pages", () => {
