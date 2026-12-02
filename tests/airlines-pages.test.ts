@@ -130,9 +130,14 @@ describe("hub /airlines index", () => {
     for (const cell of figureCells) expect(cell).not.toContain("whitespace-nowrap");
   });
 
+  // The airline lists: every table but the stated counts' own, whose rows are
+  // dated counts and carry no stage.
+  const listTables = (body: string) =>
+    (body.match(/<table[\s\S]*?<\/table>/g) ?? []).filter((t) => !t.includes("data-count-rows="));
+
   test("on a phone the stage sits under the airline's name, in every table: a third column cut the figures off at 360px", async () => {
     const body = await (await get("/airlines", hub.canonicalHost)).text();
-    const tables = body.match(/<table[\s\S]*?<\/table>/g) ?? [];
+    const tables = listTables(body);
     expect(tables.length).toBeGreaterThanOrEqual(2);
     for (const table of tables) {
       const status = table.match(/<th[^>]*>Status<\/th>/)?.[0] ?? "";
@@ -194,7 +199,7 @@ describe("hub /airlines index", () => {
   test("a row's stage is real text in both layouts, each hidden at the other's widths", async () => {
     const body = await (await get("/airlines", hub.canonicalHost)).text();
     expect(body).not.toContain("data-label=");
-    const tables = body.match(/<table[\s\S]*?<\/table>/g) ?? [];
+    const tables = listTables(body);
     expect(tables.length).toBeGreaterThanOrEqual(2);
     let rowsRead = 0;
     for (const table of tables) {
