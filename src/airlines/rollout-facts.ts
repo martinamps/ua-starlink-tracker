@@ -3108,6 +3108,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     slug: "norwegian",
     name: "Norwegian Air Shuttle",
     shortName: "Norwegian",
+    titleName: "Norwegian Air",
     iata: "DY",
     status: "not_starlink",
     negative: "chose",
@@ -3135,6 +3136,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     slug: "tui",
     name: "TUI Airline",
     shortName: "TUI",
+    titleName: "TUI Airline",
     iata: "BY",
     status: "not_starlink",
     negative: "unannounced",
@@ -3143,7 +3145,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     insteadOf:
       "An inflight platform with paid WhatsApp messaging over the Iridium Certus network, on 59 short- and medium-haul Boeing aircraft in July 2025",
     summary:
-      "TUI's inflight platform offers paid WhatsApp messaging over the Iridium Certus network and was on 59 short- and medium-haul Boeing aircraft in July 2025. TUI said then that it was exploring high-speed connectivity.",
+      "TUI Airline's inflight platform offers paid WhatsApp messaging over the Iridium Certus network and was on 59 short- and medium-haul Boeing aircraft in July 2025. TUI Airline said then that it was exploring high-speed connectivity.",
     facts: [
       {
         // The release never says "Wi-Fi", names no aircraft type beyond
