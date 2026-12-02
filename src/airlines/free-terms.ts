@@ -111,7 +111,7 @@ const DEFS: readonly FreeTermsDef[] = [
     need: "Nothing: no payment and no Skywards login",
     facts: [
       "https://www.emirates.com/media-centre/gaining-speed-at-40000-feet-emirates-set-to-operate-the-worlds-largest-starlink-enabled-international-wide-body-fleet-bringing-ultra-fast-connectivity-on-232-boeing-777-and-a380-aircraft/",
-      "https://gulfnews.com/business/aviation/emirates-named-worlds-best-airline-for-2027-by-time-1.500753417",
+      "https://emirates.africa-newsroom.com/press/emirates-crowned-worlds-best-for-inflight-entertainment-and-groundbreaking-connectivity-innovation?lang=en",
     ],
   },
   {
@@ -229,10 +229,10 @@ const DEFS: readonly FreeTermsDef[] = [
   {
     slug: "korean-air",
     access: "unstated",
-    freeFor: "passengers on Starlink aircraft; Asiana's is stated for all cabin classes",
+    freeFor: "passengers in every cabin class on Starlink aircraft",
     need: null,
     facts: [
-      "https://onemileatatime.com/news/korean-air-free-starlink-wi-fi/",
+      "https://news.koreanair.com/%eb%8c%80%ed%95%9c%ed%95%ad%ea%b3%b5-9%ec%9b%94-15%ec%9d%bc%eb%b6%80%ed%84%b0-%ec%8a%a4%ed%83%80%eb%a7%81%ed%81%ac-%ea%b8%b0%eb%b0%98-%ea%b8%b0%eb%82%b4-%ec%99%80%ec%9d%b4%ed%8c%8c%ec%9d%b4-%ec%84%9c/",
       "https://teslanorth.com/2026/09/15/asiana-airlines-starlink-free-wifi-onboard/",
     ],
   },

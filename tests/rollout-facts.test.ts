@@ -22,6 +22,7 @@ import {
   formatFactDate,
   latestFactDate,
 } from "../src/airlines/rollout-facts";
+import { untrackedAirlineInfo } from "../src/airlines/untracked-airline";
 import { createApp } from "../src/server/app";
 import { openSnapshot, req } from "./helpers";
 
@@ -65,6 +66,31 @@ describe("rollout-facts structure", () => {
       // The visible stamp always resolves, even for entries built entirely on
       // undated sources (those say "checked").
       expect(Number.isFinite(Date.parse(factsStamp(entry).date)), entry.slug).toBe(true);
+    }
+  });
+
+  // A flyer check is a claim like any fact, held outside `facts`: it needs the
+  // same receipt. Where the flight lookup already tells a traveller how the
+  // airline says to check, the page must rest on that same page of the
+  // airline's, so the two can't come to say different things.
+  test("a flyer check carries a dated, sourced line, and cites the page the flight answer cites", () => {
+    const held = AIRLINE_FACTS.filter((e) => e.flyerCheck);
+    expect(held.length).toBeGreaterThan(0);
+    for (const entry of held) {
+      const check = entry.flyerCheck as NonNullable<AirlineFactsEntry["flyerCheck"]>;
+      expect(check.text.trim().length, entry.slug).toBeGreaterThan(0);
+      expect([check.asOf, check.accessed].filter(Boolean).length, entry.slug).toBe(1);
+      const { date } = factStamp(check);
+      expect(AS_OF_RE.test(date), `${entry.slug}: bad date ${date}`).toBe(true);
+      expect(Date.parse(date), `${entry.slug}: future-dated ${date}`).toBeLessThanOrEqual(
+        Date.now()
+      );
+      const url = new URL(check.source.url);
+      expect(url.protocol, entry.slug).toBe("https:");
+      expect(url.pathname.length, `${entry.slug}: cites a bare host`).toBeGreaterThan(1);
+      expect(check.source.label.length, entry.slug).toBeGreaterThan(0);
+      const answered = untrackedAirlineInfo(`${entry.iata}12`)?.how_to_check;
+      if (answered) expect(check.source.url, entry.slug).toBe(answered.source.url);
     }
   });
 

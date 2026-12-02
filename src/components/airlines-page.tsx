@@ -30,6 +30,7 @@ import {
 } from "../airlines/registry";
 import {
   type AirlineFactsEntry,
+  type FlyerCheck,
   type RolloutFact,
   type RolloutFactsStatus,
   factStamp,
@@ -205,32 +206,61 @@ function FactRow({ fact }: { fact: RolloutFact }) {
         )}
         {fact.fact}
       </p>
-      <div className="font-mono text-xs text-muted">
-        {stamp.label} <span className="text-primary">{formatFactDate(stamp.date)}</span>
-        {" · "}
-        <a
-          href={fact.source.url}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="text-accent hover:underline"
-        >
-          {fact.source.label} →
-        </a>
-        {fact.source.mirror && (
-          <>
-            {" · "}
-            <a
-              href={fact.source.mirror}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-secondary hover:underline"
-            >
-              archived copy
-            </a>
-          </>
-        )}
-      </div>
+      <SourceLine stamp={stamp} source={fact.source} />
     </li>
+  );
+}
+
+/** The receipt under a claim: its date, said for what it is, and its source. */
+function SourceLine({
+  stamp,
+  source,
+}: {
+  stamp: ReturnType<typeof factStamp>;
+  source: { label: string; url: string; mirror?: string };
+}) {
+  return (
+    <div className="font-mono text-xs text-muted">
+      {stamp.label} <span className="text-primary">{formatFactDate(stamp.date)}</span>
+      {" · "}
+      <a
+        href={source.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-accent hover:underline"
+      >
+        {source.label} →
+      </a>
+      {source.mirror && (
+        <>
+          {" · "}
+          <a
+            href={source.mirror}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-secondary hover:underline"
+          >
+            archived copy
+          </a>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** What the airline's own page tells a flyer to look for, where the entry
+ * holds one. It says how to tell; it is no answer for any one flight. */
+function FlyerCheckPanel({ check }: { check: FlyerCheck }) {
+  return (
+    <section className={SECTION} data-flyer-check="">
+      <Panel>
+        <Eyebrow as="h2" className="mb-2">
+          On your own flight
+        </Eyebrow>
+        <p className="text-sm text-secondary leading-relaxed mb-1">{check.text}</p>
+        <SourceLine stamp={factStamp(check)} source={check.source} />
+      </Panel>
+    </section>
   );
 }
 
@@ -811,6 +841,8 @@ export function AirlineDetailPage({
         </Panel>
       </section>
 
+      {facts?.flyerCheck && <FlyerCheckPanel check={facts.flyerCheck} />}
+
       {facts && (
         <section className={SECTION}>
           <FactsList entry={facts} timelineHref={hubTimelineHref(site, facts)} heading />
@@ -908,6 +940,8 @@ export function AirlineFactsPage({
           </Panel>
         </section>
       )}
+
+      {entry.flyerCheck && <FlyerCheckPanel check={entry.flyerCheck} />}
 
       <section className={SECTION}>
         {/* Labelled: alone at the right it read as a stray tag. */}
