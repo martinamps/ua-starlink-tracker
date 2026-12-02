@@ -1453,7 +1453,9 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       text: 'Before you fly, Southwest says a trip viewed in the Southwest app shows "WiFi Powered by Starlink", and that all flights are subject to last-minute aircraft changes. On board, SouthwestWiFi.com shows messaging about WiFi powered by Starlink before you connect. On aircraft with Starlink there is no entertainment through Southwest\'s onboard portal: you stream from your own services.',
       accessed: "2026-12-01",
       source: {
-        label: "Southwest help centre",
+        // Southwest's own name for it. The flight lookup's copy of the label
+        // (untracked-airline.ts) still reads "help centre".
+        label: "Southwest Help Center",
         url: "https://support.southwest.com/helpcenter/s/article/starlink-wifi",
       },
     },

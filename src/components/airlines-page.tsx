@@ -257,8 +257,15 @@ function FlyerCheckPanel({ check }: { check: FlyerCheck }) {
         <Eyebrow as="h2" className="mb-2">
           On your own flight
         </Eyebrow>
-        <p className="text-sm text-secondary leading-relaxed mb-1">{check.text}</p>
-        <SourceLine stamp={factStamp(check)} source={check.source} />
+        {/* A figure, so the source link takes the underline index.html gives a
+            link in a caption or a list row: bare in the panel it had none, and
+            on a phone, with no hover, did not read as a link. */}
+        <figure className="m-0">
+          <p className="text-sm text-secondary leading-relaxed mb-1">{check.text}</p>
+          <figcaption>
+            <SourceLine stamp={factStamp(check)} source={check.source} />
+          </figcaption>
+        </figure>
       </Panel>
     </section>
   );
