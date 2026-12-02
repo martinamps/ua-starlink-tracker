@@ -213,6 +213,10 @@ export interface GroupBrand {
   /** Where the brand's own standing is not the entry's: a brand no fact
    * reports flying is "announced" inside an entry that is installing. */
   standing?: { status: RolloutFactsStatus; statusLabel: string };
+  /** The only words held for this brand are its group's, or a sister
+   * airline's release that names it: it has announced nothing itself. A
+   * flight answer then calls the plan its group's, not the airline's. */
+  namedByGroup?: true;
 }
 
 // Ordered roughly by how far along each program is; the index groups by
@@ -677,11 +681,56 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     headline: "Does Lufthansa Have Starlink? Just Started — First Aircraft Flying",
     summary:
       "Lufthansa flew its first Starlink flight on August 19, 2026 (A320neo D-AINM, Frankfurt–Rome), with a group-wide rollout to some 850 aircraft planned by 2029. First aircraft followed at Austrian (A320neo OE-LXF) in September, SWISS (A320neo HB-JDM) on September 28 and Brussels Airlines (A320neo OO-SBA) on November 9. On November 11, 2026, Lufthansa said its A350-1000 D-AIFA would be the group's first long-haul aircraft with it, starting with its first scheduled flight on December 3, 2026.",
-    aliases: ["austrian", "swiss", "brussels-airlines"],
+    aliases: [
+      "austrian",
+      "swiss",
+      "brussels-airlines",
+      "ita-airways",
+      "eurowings",
+      "edelweiss",
+      "discover-airlines",
+      "air-dolomiti",
+      "lufthansa-city-airlines",
+    ],
+    // The last six are named once by the group, in its August 10, 2026
+    // release, as preparing to roll Starlink out; no page read reports an
+    // aircraft of theirs flying with it, so each stands as announced. Each
+    // code is the brand's own: flights another airline flies for one of them
+    // under that code get the same airline-wide line, never a flight answer.
     brandCodes: {
       LX: { name: "SWISS" },
       OS: { name: "Austrian Airlines" },
       SN: { name: "Brussels Airlines" },
+      AZ: {
+        name: "ITA Airways",
+        standing: { status: "announced", statusLabel: "Announced" },
+        namedByGroup: true,
+      },
+      EW: {
+        name: "Eurowings",
+        standing: { status: "announced", statusLabel: "Announced" },
+        namedByGroup: true,
+      },
+      WK: {
+        name: "Edelweiss",
+        standing: { status: "announced", statusLabel: "Announced" },
+        namedByGroup: true,
+      },
+      "4Y": {
+        name: "Discover Airlines",
+        standing: { status: "announced", statusLabel: "Announced" },
+        namedByGroup: true,
+      },
+      EN: {
+        name: "Air Dolomiti",
+        standing: { status: "announced", statusLabel: "Announced" },
+        namedByGroup: true,
+      },
+      VL: {
+        name: "Lufthansa City Airlines",
+        standing: { status: "announced", statusLabel: "Announced" },
+        namedByGroup: true,
+      },
     },
     facts: [
       {
@@ -722,6 +771,35 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Lufthansa Group newsroom",
           url: "https://newsroom.lufthansagroup.com/en/lufthansa-takes-off-with-starlink-high-speed-internet-for-the-first-time/",
+          by: "airline",
+        },
+      },
+      {
+        // The same release as Lufthansa's first flight, said apart for
+        // Lufthansa City Airlines: the only dated plan that names it. The
+        // release gives one figure for the two airlines together.
+        fact: "Lufthansa said up to ten more A320-family aircraft operated by Lufthansa and Lufthansa City Airlines were scheduled to receive Starlink before the end of 2026. The release gives no figure for Lufthansa City Airlines alone and names none of its aircraft.",
+        asOf: "2026-08-19",
+        brands: ["VL"],
+        source: {
+          label: "Lufthansa Group newsroom",
+          url: "https://newsroom.lufthansagroup.com/en/lufthansa-takes-off-with-starlink-high-speed-internet-for-the-first-time/",
+          by: "airline",
+        },
+      },
+      {
+        // The one release that names these six. It says they are preparing,
+        // and nothing more of any of them: "In addition to Lufthansa, the
+        // other Group airlines SWISS, Austrian Airlines, Brussels Airlines,
+        // ITA Airways, Edelweiss, Discover Airlines, Air Dolomiti, Lufthansa
+        // City Airlines, and Eurowings are currently preparing to roll out
+        // the new technology."
+        fact: "Lufthansa Group said ITA Airways, Edelweiss, Discover Airlines, Air Dolomiti, Lufthansa City Airlines and Eurowings were preparing to roll out Lufthansa Group Wi-Fi powered by Starlink, as were SWISS, Austrian Airlines and Brussels Airlines, and that all of the group's approximately 850 aircraft would have it by 2029. The release names no aircraft and no start date for any of those six.",
+        asOf: "2026-08-10",
+        brands: ["AZ", "WK", "4Y", "EN", "VL", "EW"],
+        source: {
+          label: "Lufthansa Group newsroom",
+          url: "https://newsroom.lufthansagroup.com/en/lufthansa-group-launches-free-high-speed-internet-from-starlink/",
           by: "airline",
         },
       },
@@ -776,10 +854,21 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     summary:
       "British Airways said on March 19, 2026 that it was fitting Starlink to its 787-8 fleet and that its whole fleet of more than 300 aircraft, not BA Cityflyer, would have it within two years, free in every cabin. We hold no count of fitted aircraft from British Airways. The IAG deal (announced November 2025) covers 500+ aircraft, including Aer Lingus and Iberia.",
     aliases: ["british-airways", "vueling", "level"],
-    // LEVEL sells its flights under Iberia's code, so only Vueling has one.
-    // IAG's deal is the one word held for Vueling; nothing reports it flying.
+    // IAG's deal is the one word held for Vueling and for LEVEL; nothing
+    // reports either flying. LEVEL has flown under its own LL code since
+    // December 1, 2025 (Travel Extra, December 8, 2025); before that its
+    // flights carried Iberia's.
     brandCodes: {
-      VY: { name: "Vueling", standing: { status: "announced", statusLabel: "Announced" } },
+      VY: {
+        name: "Vueling",
+        standing: { status: "announced", statusLabel: "Announced" },
+        namedByGroup: true,
+      },
+      LL: {
+        name: "LEVEL",
+        standing: { status: "announced", statusLabel: "Announced" },
+        namedByGroup: true,
+      },
     },
     facts: [
       {
@@ -1747,7 +1836,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     },
     facts: [
       {
-        fact: "A Jin Air official said the plan to fit Starlink to its aircraft in sequence within 2026 was unchanged, that the service would launch on the aircraft fitted by then, and that tests would come first. Jin Air had not given a service start date.",
+        fact: "A Jin Air official said the plan to fit Starlink to its aircraft in sequence within 2026 was unchanged, that the service would launch on the aircraft fitted by then, and that Jin Air plans to go through various tests for a stable introduction. Jin Air had not given a service start date.",
         asOf: "2026-11-16",
         brands: ["LJ"],
         source: {
@@ -1758,7 +1847,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
-        fact: "Jin Air plans to begin installing Starlink on its Boeing 737-8 aircraft, and Air Busan and Air Seoul are reviewing suitable aircraft for it. The three airlines are to be merged into one Jin Air.",
+        fact: "The Korea Times reported that Jin Air's plan is to start installing Starlink on its Boeing 737-8s, while Air Busan and Air Seoul were still reviewing which of their aircraft suit the system. It said the three will be merged into one Jin Air after Korean Air and Asiana are integrated.",
         asOf: "2026-09-30",
         source: {
           label: "The Korea Times",
@@ -2159,6 +2248,9 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     iata: "KL",
     status: "announced",
     statusLabel: "Long-haul from mid-2027",
+    // KLM Cityhopper sells its flights under KLM's code; Viasat's release
+    // below names it with KLM's European fleet.
+    aliases: ["klm-cityhopper"],
     summary:
       "KLM chose Starlink for free Wi-Fi on intercontinental flights from mid-2027, rolled out in phases, for Flying Blue members. Its European fleet keeps Viasat, free for Flying Blue members on 68 narrowbody and regional aircraft.",
     facts: [
