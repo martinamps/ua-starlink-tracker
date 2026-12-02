@@ -15,7 +15,7 @@
  * write, not by a cf-connecting-ip sent straight to the origin.
  */
 import type { Database } from "bun:sqlite";
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { logResolvedAssignments } from "../src/database/assignment-log";
 import { updateFlights } from "../src/database/database";
@@ -67,7 +67,11 @@ beforeEach(() => {
     },
   });
 });
-afterEach(() => db.close());
+afterEach(() => {
+  // A test that held the clock gives it back even when it fails.
+  setSystemTime();
+  db.close();
+});
 
 const switchOn = () =>
   db.query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, '1')").run(NOTICE_SWITCH_KEY);
@@ -180,6 +184,16 @@ const subs = () =>
   db.query("SELECT * FROM flight_notice_subscriptions ORDER BY id").all() as Array<
     Record<string, unknown>
   >;
+
+/** The second each plane's row for the flight was written in. */
+const stamps = () =>
+  Object.fromEntries(
+    (
+      db
+        .query("SELECT tail_number, last_updated FROM upcoming_flights WHERE flight_number = ?")
+        .all(FN) as Array<{ tail_number: string; last_updated: number }>
+    ).map((r) => [r.tail_number, r.last_updated])
+  );
 
 describe("with the switch off", () => {
   test("the dated page is the same page and carries no control", async () => {
@@ -536,10 +550,18 @@ describe("with the switch on", () => {
     const service = pushService();
     const send = () =>
       sendFlightNotices(db, { fetch: service.fetch, decide: app.noticeAnswer, nowSec: now });
+    // A row is stamped with the second it was written in, and the page
+    // answers from the newest row. Both writes are held to one second, so
+    // N37502's row is no older than the other plane's. On the running clock
+    // a tick between the two made N77525's the newer row about once in a
+    // hundred runs, and the page moved a step early (the next test's case).
+    setSystemTime(new Date(now * 1000));
     updateFlights(db, "N37502", [leg(DEP)]);
     await send();
     // The other plane's refresh lists the flight too; the page still answers N37502.
     updateFlights(db, "N77525", [leg(DEP)]);
+    setSystemTime();
+    expect(stamps()).toEqual({ N37502: now, N77525: now });
     await send();
     expect(service.calls.length).toBe(1);
     expect((await pageSays()).tails).toEqual(["N37502"]);
@@ -551,6 +573,36 @@ describe("with the switch on", () => {
     const swap = await open(b, service.calls[1].body);
     expect(swap.body).toContain("Plane changed from N37502 to N77525");
     await expectAgrees(swap);
+  });
+
+  test("another plane's refresh a second later is the newer row: the page moves then, and is told once", async () => {
+    const b = await browser();
+    await subscribed(b);
+    const service = pushService();
+    const send = () =>
+      sendFlightNotices(db, { fetch: service.fetch, decide: app.noticeAnswer, nowSec: now });
+    setSystemTime(new Date(now * 1000));
+    updateFlights(db, "N37502", [leg(DEP)]);
+    await send();
+    expect(service.calls.length).toBe(1);
+    // The clock ticks before the other plane's refresh lists the flight.
+    setSystemTime(new Date((now + 1) * 1000));
+    updateFlights(db, "N77525", [leg(DEP)]);
+    setSystemTime();
+    expect(stamps()).toEqual({ N37502: now, N77525: now + 1 });
+    await send();
+    expect((await pageSays()).tails).toEqual(["N77525"]);
+    expect(service.calls.length).toBe(2);
+    const swap = await open(b, service.calls[1].body);
+    expect(swap.body).toContain("Plane changed from N37502 to N77525");
+    await expectAgrees(swap);
+    // N37502's refresh drops the flight: the page already answers N77525,
+    // so it is decided again and nothing more is sent.
+    updateFlights(db, "N37502", []);
+    await send();
+    await send();
+    expect(service.calls.length).toBe(2);
+    expect((await pageSays()).tails).toEqual(["N77525"]);
   });
 
   test("a lookup that logs another plane the page doesn't show sends nothing", async () => {
