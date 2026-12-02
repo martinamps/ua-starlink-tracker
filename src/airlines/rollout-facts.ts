@@ -3203,6 +3203,72 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       },
     ],
   },
+  // The two below rest on a release their supplier issued. Each carries the
+  // airline's own words: Azul's is a joint announcement, and Aeromexico's
+  // quotes the airline's officer naming Viasat as its provider.
+  {
+    slug: "azul",
+    name: "Azul Brazilian Airlines",
+    shortName: "Azul",
+    iata: "AD",
+    status: "not_starlink",
+    negative: "chose",
+    statusLabel: "Chose Viasat",
+    aliases: ["azul-airlines", "azul-brazilian-airlines", "azul-linhas-aereas"],
+    insteadOf:
+      "Viasat Ka-band Wi-Fi, flying with Azul since 2021 and announced in August 2024 for seven new Airbus A330-900neo aircraft",
+    summary:
+      "Azul chose Viasat for its in-flight Wi-Fi. The two began providing it in Brazil in 2021, and in August 2024 announced Viasat's Ka-band system for seven new Airbus A330-900neo aircraft.",
+    facts: [
+      {
+        fact: "Azul and Viasat announced that seven aircraft in Azul's new Airbus A330-900neo fleet will be equipped with Viasat's Ka-band in-flight connectivity, with the first aircraft scheduled to enter service the next year. As on Azul's other aircraft types equipped with Viasat's solution, passengers will be able to acquire packages for streaming audio and video, web browsing and messaging. Azul's Chief People and Customer Officer said Azul looked forward to continuing to work closely with Viasat as it builds on its in-flight Wi-Fi experience.",
+        asOf: "2024-08-20",
+        source: {
+          label: "Azul and Viasat joint release (PR Newswire)",
+          url: "https://www.prnewswire.com/news-releases/azul-entrusts-viasat-to-deliver-advanced-in-flight-connectivity-to-airbus-a330-900neo-fleet-302225743.html",
+        },
+      },
+      {
+        fact: "The release says Azul and Viasat are expanding on a collaboration that began providing in-flight connectivity in Brazil in 2021, and that Azul was the first South American airline to select Viasat's in-flight internet service. It adds that Azul is working with Viasat to add ad-supported streaming sessions.",
+        asOf: "2024-08-20",
+        source: {
+          label: "Azul and Viasat joint release (PR Newswire)",
+          url: "https://www.prnewswire.com/news-releases/azul-entrusts-viasat-to-deliver-advanced-in-flight-connectivity-to-airbus-a330-900neo-fleet-302225743.html",
+        },
+      },
+    ],
+  },
+  {
+    slug: "aeromexico",
+    name: "Aeromexico",
+    shortName: "Aeromexico",
+    iata: "AM",
+    status: "not_starlink",
+    negative: "chose",
+    statusLabel: "Chose Viasat",
+    insteadOf:
+      "Viasat Wi-Fi, on certain Aeromexico aircraft since 2018 and selected in February 2025 to replace the system on its 17 Boeing 787 aircraft",
+    summary:
+      "Aeromexico selected Viasat in February 2025 to retrofit its 17 Boeing 787 aircraft with new in-flight Wi-Fi, the first due in service later in 2025. Viasat has supplied Wi-Fi on certain Aeromexico aircraft since 2018.",
+    facts: [
+      {
+        fact: "Viasat announced that Aeromexico selected it to retrofit the airline's Boeing 787 fleet, 17 aircraft (eight 787-8s and nine 787-9s), with Viasat's in-flight Wi-Fi, replacing the current system. The 787-8s are to be equipped first, and the first Viasat-equipped aircraft was set to enter service later in 2025. Viasat has provided in-flight connectivity on certain Aeromexico aircraft since 2018.",
+        asOf: "2025-02-20",
+        source: {
+          label: "Viasat press release",
+          url: "https://www.viasat.com/news/latest-news/aviation/2025/aeromexico-selects-viasat-to-upgrade-in-flight-connectivity/",
+        },
+      },
+      {
+        fact: "An Aeromexico executive vice president said in the release that Viasat is a trusted provider for Aeromexico and that the airline looks forward to continuing to work together to bring high-quality in-flight Wi-Fi to its customers. The release adds that Aeromexico uses the Viasat Ads platform to offer passengers free, ad-supported connectivity sessions.",
+        asOf: "2025-02-20",
+        source: {
+          label: "Viasat press release",
+          url: "https://www.viasat.com/news/latest-news/aviation/2025/aeromexico-selects-viasat-to-upgrade-in-flight-connectivity/",
+        },
+      },
+    ],
+  },
 ];
 
 const bySlug = new Map<string, AirlineFactsEntry>();
