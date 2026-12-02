@@ -695,6 +695,15 @@ export function flightAirlineTag(flightNumber: string): string {
   return detectAirline(flightNumber)?.metricTag ?? "unmapped";
 }
 
+/** The methods the site answers or a browser sends; Bun hands a handler some
+ * thirty more (PROPFIND, MKCOL, PURGE…) that only scanners use. */
+const HTTP_METHODS = new Set(["GET", "HEAD", "POST", "OPTIONS", "PUT", "PATCH", "DELETE"]);
+
+/** `method` tag: one of seven, as sent (Datadog lowercases it), else OTHER. */
+export function normalizeHttpMethod(method: string | null | undefined): string {
+  return method && HTTP_METHODS.has(method) ? method : "OTHER";
+}
+
 /** airline tag for a reader/tenant scope: the hub scope is `all`, not an airline. */
 export function normalizeScopeTag(scope: string): string {
   return scope === "ALL" ? "all" : normalizeAirlineTag(scope);

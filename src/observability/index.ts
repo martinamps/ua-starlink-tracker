@@ -18,6 +18,7 @@ export {
   normalizeAirlineTag,
   normalizeChartRejectReason,
   normalizeScopeTag,
+  normalizeHttpMethod,
   flightAirlineTag,
   normalizeCarrierPrefix,
   normalizeOpCarrier,
