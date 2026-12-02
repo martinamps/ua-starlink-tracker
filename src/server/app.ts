@@ -122,8 +122,10 @@ import {
   qatarOperatedVaNumber,
 } from "../api/qatar-operated";
 import { storedMainlineEvidence } from "../database/airline-count";
+import { utcDay } from "../database/chart-bounds";
 
 import {
+  RETIRED_CODE_NOTES,
   retiredCodeNote,
   retiredCodeNoteFor,
   untrackedAirlineInfo,
@@ -7068,6 +7070,9 @@ function hubFlightBox(code: string): FlightBox | null {
   return {
     label: `Check ${indefiniteArticle(cfg.shortName)} ${cfg.shortName} flight`,
     example,
+    // Said before the reader types: the example under a Hawaiian heading is an
+    // AS number, and an HA number typed there gets the same note afterwards.
+    ...(RETIRED_CODE_NOTES[cfg.iata] ? { hint: RETIRED_CODE_NOTES[cfg.iata] } : {}),
     ...(cfg.code === "QR"
       ? {
           text: `For one flight, on the Qatar routes we follow: we go by the aircraft type Qatar publishes about ${QATAR_PUBLISHED_DAYS_FORWARD} days ahead, and further out by the types flown in the last ${QATAR_HISTORY_WINDOW_DAYS} days. By type, never by single aircraft.`,
@@ -7229,6 +7234,7 @@ const airlineDetailPage: Handler = (ctx) => {
         facts,
         phases: passengerPhases(cfg.code, ctx.getReader(cfg.code)),
         flightBox: hubFlightBox(cfg.code),
+        today: utcDay(),
       },
       200,
       // Same stamp the sitemap gives this URL when indexable; noindex pages still
@@ -7258,6 +7264,7 @@ const airlineDetailPage: Handler = (ctx) => {
       trackedLinks: trackedFlightLinks(),
       // An entry's code is an airline's own only where the registry has it.
       flightBox: hubFlightBox(entry.iata),
+      today: utcDay(),
     },
     200,
     // A facts page changes when a fact enters it — the same date the sitemap
