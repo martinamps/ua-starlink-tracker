@@ -63,6 +63,7 @@ import {
   trackedPageStage,
   trackedStage,
 } from "./atoms";
+import { StatedCountsSection } from "./charts/count-lines";
 import { FlightSearchForm } from "./flight-search-form";
 import {
   ButtonLink,
@@ -991,6 +992,8 @@ export function AirlinesIndexPage({
           </p>
         )}
       </Section>
+
+      <StatedCountsSection />
 
       {comparisons.length > 0 && (
         <Section
