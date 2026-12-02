@@ -10,6 +10,7 @@
  * two cannot drift (tests/mcp-airline-status.test.ts renders both).
  */
 
+import { chartLedEntry } from "../airlines/chart-fact";
 import { GRID_GROUPS } from "../airlines/content/hub";
 import { type FreeTermsRow, freeTermsAnnounced, freeTermsFlying } from "../airlines/free-terms";
 import {
@@ -296,7 +297,9 @@ export interface AirlineAnswerOptions {
 
 /** One airline's stage, dated statements, free terms and page. */
 export function airlineStatusText(match: AirlineMatch, opts: AirlineAnswerOptions): string {
-  const { entry, brand } = match;
+  const { brand } = match;
+  // Its page's own reading: the chart fact follows the stored chart there.
+  const entry = chartLedEntry(match.entry);
   const cfg = hubCfg(entry);
   const out: string[] = [];
 

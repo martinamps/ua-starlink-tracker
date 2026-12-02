@@ -38,8 +38,8 @@ const OWN_CHECKS: Readonly<Record<string, OwnCheck>> = {
   WN: {
     text: 'Southwest says a trip viewed in the Southwest app shows "WiFi Powered by Starlink", and that all flights are subject to last-minute aircraft changes.',
     source: {
-      label: "Southwest help centre",
-      url: "https://support.southwest.com/helpcenter/s/article/starlink-wifi",
+      label: "Southwest Help Center",
+      url: "https://support.southwest.com/helpcenter/article/starlink-wifi",
     },
     checked: "2026-11-25",
   },
@@ -219,7 +219,9 @@ export function untrackedAirlineInfo(flightNumber: string): UntrackedAirlineInfo
   if (!fact) return null;
   const stamp = factStamp(fact);
   const own = OWN_CHECKS[iata];
-  const airline = brand?.name ?? entry.titleName ?? entry.shortName;
+  // An entry titled after several brands ("Frontier + Cebu Pacific") answers
+  // its own code under that code's one airline.
+  const airline = brand?.name ?? entry.ownBrand?.name ?? entry.titleName ?? entry.shortName;
   const standing = standingOf(entry, brand);
   const flying = standing.status !== "announced" && standing.status !== "not_starlink";
   const info: Omit<UntrackedAirlineInfo, "summary"> = {

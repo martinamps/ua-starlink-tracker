@@ -591,8 +591,10 @@ export function FactsList({
         <Eyebrow as={heading ? "h2" : "span"} className="">
           {entry.name}: sources
         </Eyebrow>
-        <span className="font-mono text-xs text-muted whitespace-nowrap">
-          {stamp.label} {formatFactDate(stamp.date)}
+        {/* Only the date holds together: at a large text size the whole
+            stamp on one line is wider than a phone. */}
+        <span className="font-mono text-xs text-muted">
+          {stamp.label} <span className="whitespace-nowrap">{formatFactDate(stamp.date)}</span>
         </span>
       </div>
       <ul className="list-none p-0 m-0">

@@ -9,12 +9,14 @@ import { zonedDeparture } from "../components/ui/format";
 import { esc } from "./esc";
 import { meterHtml } from "./meter";
 
-/** One leg as shipped: [flight, flight page?, tail, tail page?, origin,
+/** One leg as shipped: [flight, flight page, tail, tail page?, origin,
  * destination, departure and arrival in seconds from asOf, index into
- * `types` or -1, the curve's control point or 0 when the leg is off the map]. */
+ * `types` or -1, the curve's control point or 0 when the leg is off the map].
+ * Flight page: 0 for none, 1 for this site's own /check-flight/{flight}, and
+ * from 2 up the page on `sites[n - 2]`, the airline's own site. */
 export type AirWireLeg = [
   string,
-  0 | 1,
+  number,
   string,
   0 | 1,
   string,
@@ -38,12 +40,19 @@ export interface AirData {
   /** Each on-map airport's dot, in map units. */
   dots: Record<string, [number, number]>;
   aircraftTypes: string[];
+  /** Origins of the airlines' own sites, on a site that has no flight pages
+   * and so links each leg to the page on its airline's site. Absent where
+   * every flight page is this site's own. */
+  sites?: string[];
 }
 
 /** A leg as the drawing code reads it. */
 export interface AirLeg {
   flight: string;
   flightPage: boolean;
+  /** The origin whose /check-flight/{flight} the leg links, where that is
+   * another site's; absent for this site's own page. */
+  flightSite?: string;
   tail: string;
   tailPage: boolean;
   origin: string;
@@ -65,9 +74,11 @@ export function expandAir(data: AirData): AirLeg[] {
   return data.legs.map(([flight, fp, tail, tp, origin, destination, d, a, ti, ctl]) => {
     const p0 = data.dots[origin];
     const p2 = data.dots[destination];
+    const flightSite = fp >= 2 ? data.sites?.[fp - 2] : undefined;
     return {
       flight,
-      flightPage: fp === 1,
+      flightPage: fp === 1 || flightSite !== undefined,
+      ...(flightSite === undefined ? {} : { flightSite }),
       tail,
       tailPage: tp === 1,
       origin,
@@ -79,6 +90,9 @@ export function expandAir(data: AirData): AirLeg[] {
     };
   });
 }
+
+/** The leg's flight page: on its airline's own site where this one has none. */
+const flightHref = (l: AirLeg) => `${esc(l.flightSite ?? "")}/check-flight/${esc(l.flight)}`;
 
 export const airAloft = (l: AirLeg, now: number) => l.departure <= now && now < l.arrival;
 
@@ -101,7 +115,7 @@ export function airRowHtml(l: AirLeg, zones: Record<string, string>, at: number)
   const due = zonedDeparture(l.arrival, zones[l.destination]).time;
   const left = zonedDeparture(l.departure, zones[l.origin]).time;
   const flight = l.flightPage
-    ? `<a href="/check-flight/${esc(l.flight)}" class="text-accent hover:underline">${esc(l.flight)}</a>`
+    ? `<a href="${flightHref(l)}" class="text-accent hover:underline">${esc(l.flight)}</a>`
     : esc(l.flight);
   const plane = l.tailPage
     ? `<a href="/fleet/${esc(l.tail)}" class="font-mono text-secondary hover:text-accent">${esc(l.tail)}</a>`
@@ -220,7 +234,7 @@ function airMarkSvg(m: AirMark, size: AirGlyph): string {
   const title = `<title>${esc(legTitle(l))}</title>`;
   const glyph = `<use href="#air-plane-${size}"/>`;
   const body = l.flightPage
-    ? `<a href="/check-flight/${esc(l.flight)}" tabindex="-1" class="pointer-events-none sm:pointer-events-auto">${title}<circle r="14" class="fill-transparent stroke-none"/>${glyph}</a>`
+    ? `<a href="${flightHref(l)}" tabindex="-1" class="pointer-events-none sm:pointer-events-auto">${title}<circle r="14" class="fill-transparent stroke-none"/>${glyph}</a>`
     : `${title}${glyph}`;
   return `<g transform="${at} rotate(${m.deg})">${body}</g>`;
 }
