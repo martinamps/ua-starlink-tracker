@@ -102,6 +102,7 @@ import {
   verifierReadsWifi,
   wifiPhaseFamilies,
 } from "../airlines/registry";
+import { withMainlineEvidence } from "../airlines/rollout-evidence";
 import {
   AIRLINE_FACTS,
   type AirlineFactsEntry,
@@ -119,6 +120,7 @@ import {
   qatarOperatedTelemetry,
   qatarOperatedVaNumber,
 } from "../api/qatar-operated";
+import { storedMainlineEvidence } from "../database/airline-count";
 
 import {
   retiredCodeNote,
@@ -8348,7 +8350,10 @@ export function createApp(
           const readOnly = req.method === "GET" || req.method === "HEAD";
           const handle = (entry: Route) => {
             const run = () => serve(entry, ctx);
-            const scoped = () => (readOnly ? withRequestMemo(run) : run());
+            const memoed = () => (readOnly ? withRequestMemo(run) : run());
+            // Every method: MCP answers are POSTs and quote the same line.
+            const scoped = () =>
+              withMainlineEvidence(() => storedMainlineEvidence(db, "AS"), memoed);
             return asker ? asLookupAsker(asker, scoped) : scoped();
           };
           const response = m

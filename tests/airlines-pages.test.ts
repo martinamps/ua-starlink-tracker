@@ -16,6 +16,7 @@ import {
   isHubContent,
   siteForAirline,
 } from "../src/airlines/registry";
+import { withMainlineEvidence } from "../src/airlines/rollout-evidence";
 import {
   AIRLINE_FACTS,
   contentOnlyFacts,
@@ -29,15 +30,17 @@ import {
 import { factsHeadline, trackedHeadline } from "../src/components/airlines-page";
 import { factsPageStage } from "../src/components/atoms";
 import { dateRuns } from "../src/components/ui/format";
+import { storedMainlineEvidence } from "../src/database/airline-count";
 import { createReaderFactory } from "../src/database/reader";
 import { createApp, hubAirlinePageIndexable, hubUrlFamilies } from "../src/server/app";
 import { openSnapshot, req } from "./helpers";
 
 let app: ReturnType<typeof createApp>;
 let getReader: ReturnType<typeof createReaderFactory>;
+let db: ReturnType<typeof openSnapshot>;
 
 beforeAll(() => {
-  const db = openSnapshot();
+  db = openSnapshot();
   app = createApp(db);
   getReader = createReaderFactory(db);
 });
@@ -310,7 +313,12 @@ describe("hub /airlines/{slug} detail pages (tracked airlines)", () => {
       expect(header, `${cfg.code} newest source`).toContain(`href="${html(newest.source.url)}"`);
       expect(header, `${cfg.code} newest date`).toContain(formatFactDate(factStamp(newest).date));
       const after = body.slice(body.indexOf("</header>"));
-      expect(after, `${cfg.code} phase note`).toContain(prose(cfg.rollout.phaseNote));
+      // Read as the request reads it: Alaska's note follows the stored chart.
+      const note = withMainlineEvidence(
+        () => storedMainlineEvidence(db, "AS"),
+        () => cfg.rollout.phaseNote
+      );
+      expect(after, `${cfg.code} phase note`).toContain(prose(note));
     }
   });
 

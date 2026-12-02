@@ -7,6 +7,7 @@ import type { VerificationSource } from "../database/database";
 import type { RolloutStatus, StarlinkStatus } from "../types";
 import { airportCountry } from "../utils/airport-geo";
 import { isFreighterFamily, normalizeAircraftType } from "./aircraft-families";
+import { alaskaPhaseNote } from "./rollout-evidence";
 import { type StatedTypeMatch, sasA320neo, virginAtlanticA350 } from "./stated-type";
 
 // Registration patterns are stored as unanchored bodies; the anchored
@@ -702,12 +703,14 @@ const AIRLINE_DEFS = {
     },
     typeDeterministicWifi: alaskaTypeToWifi,
     // Alaska's own tracker (Oct. 26, 2026 fact in rollout-facts): E175s done,
-    // mainline on the 737-8 MAX and 737-9 MAX; no 737-800, 737-900 or 787.
+    // mainline on the 737-8 MAX and 737-9 MAX. Which types have none connected
+    // is read per request from the stored chart and the named tails.
     rollout: {
       status: "phase_done",
       statusLabel: "Installing (regional done)",
-      phaseNote:
-        "Every regional E175 has Starlink. Mainline has started with the 737-8 MAX and 737-9 MAX; no 737-800, 737-900 or 787 is connected yet.",
+      get phaseNote() {
+        return alaskaPhaseNote();
+      },
       // Mainline is in the programme too — the whole roster is the denominator.
       rosterIsProgramScope: true,
     },

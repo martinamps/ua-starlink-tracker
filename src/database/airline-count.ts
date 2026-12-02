@@ -14,6 +14,7 @@
 import type { Database } from "bun:sqlite";
 import { SHEET_CODE_TO_FAMILY } from "../airlines/aircraft-pages";
 import { AIRLINES } from "../airlines/registry";
+import type { MainlineEvidence } from "../airlines/rollout-evidence";
 import { requestMemo } from "../utils/ttl-cache";
 import {
   CHART_MAX_HEADLINE_AGE_DAYS,
@@ -243,6 +244,31 @@ export function airlineChartGaps(
   return { asOf: chart.asOf, types, mainline: mainlineGap };
 }
 
+/**
+ * The stored chart and the named tails by family, for the rollout sentence
+ * that names the types with nothing connected (rollout-evidence.ts). Under
+ * the headline's bounds: a chart refused there says nothing here either.
+ */
+export function storedMainlineEvidence(
+  db: Database,
+  code: string,
+  today = utcDay()
+): MainlineEvidence {
+  const { chart, problem } = boundedChart(db, code, today);
+  const named = new Map<string, number>();
+  for (const [family, n] of countRoster(programmeRoster(db, code), (t) => t.family)) {
+    named.set(family, n.equipped);
+  }
+  return {
+    chart: chart
+      ? new Map(chart.types.map((t) => [t.family, t.connected]))
+      : problem
+        ? "refused"
+        : "none",
+    named,
+  };
+}
+
 /** programmeHeadline with the airline's own chart attached where it applies. */
 export function programmeHeadlineWithChart(
   db: Database,
@@ -255,5 +281,6 @@ export function programmeHeadlineWithChart(
     ...headline,
     airlineCount: airlineChartCount(db, code, headline, today),
     chartGaps: airlineChartGaps(db, code, today),
+    chartRefused: boundedChart(db, code, today).problem !== null,
   };
 }
