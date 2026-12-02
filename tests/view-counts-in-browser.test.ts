@@ -417,6 +417,89 @@ describe.skipIf(!CHROMIUM)("counts sent by a browser", () => {
     });
   });
 
+  describe("a search that was refused or failed", () => {
+    const formAnswered = async (page: Page, id: string) => {
+      await page.waitForFunction((resultId) => {
+        const el = document.getElementById(resultId);
+        return !!el && !el.hasAttribute("aria-busy") && el.textContent !== "Checking…";
+      }, `${id}-result`);
+      await settle(page);
+    };
+
+    flow(
+      "the hub's form counts neither as 'not found', and still counts the next answer",
+      async () => {
+        const t = await open("airline", "/");
+        try {
+          let status = 429;
+          await t.context.route("**/api/check-any-flight?*", async (route) => {
+            if (status === 200) return route.fallback();
+            await route.fulfill({
+              status,
+              contentType: "application/json",
+              body: JSON.stringify({
+                error: status === 429 ? "rate limit exceeded" : "Internal error",
+              }),
+            });
+          });
+          const form = t.page.locator('form[data-flight-search="check-any"]').first();
+          const id = (await form.getAttribute("id")) as string;
+          const check = async (flight: string) => {
+            await form.locator('input[name="flight_number"]').fill(flight);
+            await form.locator('input[name="date"]').fill(SOON);
+            await form.locator('button[type="submit"]').click();
+            await formAnswered(t.page, id);
+          };
+          await check("UA1932");
+          // The refusal's own words are on the screen: the page is unchanged by this.
+          expect(await t.page.locator(`#${id}-result`).textContent()).toContain(
+            "rate limit exceeded"
+          );
+          status = 500;
+          await check("UA1932");
+          expect(answers()).toEqual([]);
+          expect(asked).not.toContain(VIEW_TAP);
+          status = 200;
+          await check("ZZ1");
+          expect(answers()).toEqual([{ airline: "all", answer: "not_found" }]);
+        } finally {
+          await t.close();
+        }
+      }
+    );
+
+    flow("a plan whose nonstop board was refused is not counted as 'none'", async () => {
+      const t = await open("united", "/route-planner");
+      try {
+        let refuse = true;
+        await t.context.route("**/api/route-flights?*", async (route) => {
+          if (!refuse) return route.fallback();
+          await route.fulfill({
+            status: 429,
+            contentType: "application/json",
+            body: JSON.stringify({ error: "rate limit exceeded" }),
+          });
+        });
+        const search = async (from: string, to: string) => {
+          await t.page.locator("#origin").fill(from);
+          await t.page.locator("#destination").fill(to);
+          await t.page.keyboard.press("Enter");
+          await t.page.waitForFunction(
+            () => !document.getElementById("route-results")?.textContent?.includes("Finding")
+          );
+          await settle(t.page);
+        };
+        await search("IAH", "EWR");
+        expect(plans()).toEqual([]);
+        refuse = false;
+        await search("IAH", "EWR");
+        expect(plans()).toEqual([{ airline: "united", via: "form", found: "none" }]);
+      } finally {
+        await t.close();
+      }
+    });
+  });
+
   describe("a plan", () => {
     flow("opened by its address, it is counted once as a link", async () => {
       const t = await open("united", "/route-planner?origin=DEN&destination=ORD");

@@ -50,6 +50,24 @@ export function checkAnyKind(d: {
   return "unknown";
 }
 
+/**
+ * Whether a search's HTTP answer was an answer to the search. A refusal (429)
+ * and a server's failure carry a JSON `error` like an unknown flight does,
+ * and are no "not found": nothing was looked for.
+ */
+export const searchAnswered = (status: number): boolean => status !== 429 && status < 500;
+
+/**
+ * Whether a plan listed any flight, or null where that cannot be said: the
+ * nonstop board went unanswered (refused or failed, `nonstops` null) and the
+ * plan lists no connection, so "none" would count a search that was not
+ * finished.
+ */
+export function planFound(nonstops: boolean | null, connections: number): boolean | null {
+  if (nonstops || connections > 0) return true;
+  return nonstops === null ? null : false;
+}
+
 /** A fresh arrival, not a reload or a step back. A browser that cannot say counts as fresh. */
 export function arrivedFresh(): boolean {
   const [nav] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];

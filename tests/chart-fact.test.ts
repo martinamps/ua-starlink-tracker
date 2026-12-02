@@ -243,6 +243,40 @@ describe("the hub's Alaska page and the airline-status tool", () => {
     if (llms.includes("/airlines/alaska):")) expect(llms).toContain(NEW_CLAUSE);
   });
 
+  test("the hub's timeline holds the stored chart's entry, dated, and marks the typed one replaced", async () => {
+    const app = createApp(await fleet());
+    const typed = typedChartFact(alaska());
+    const tool = (
+      await mcpTool(app, HUB_HOST, "get_airline_starlink_status", { airline: "Alaska" })
+    ).text;
+    expect(tool).toContain("/timeline?airline=alaska");
+    for (const path of ["/timeline?airline=alaska", "/timeline"]) {
+      const r = await app.dispatch(new Request(`http://x${path}`, { headers: { Host: HUB_HOST } }));
+      expect(r.status, path).toBe(200);
+      const html = await r.text();
+      const row = (id: string) =>
+        html.match(new RegExp(`<li id="${id}"[^>]*>[\\s\\S]*?</li>`))?.[0] ?? "";
+      const stored = row(`alaska-${day(-1)}`);
+      expect(strip(stored), path).toContain(NEW_FACT);
+      expect(stored, path).toContain(`dateTime="${day(-1)}"`);
+      expect(stored, path).not.toContain('data-superseded="true"');
+      const old = html
+        .match(/<li id="alaska-[^"]*"[^>]*>[\s\S]*?<\/li>/g)
+        ?.find((li) => strip(li).includes(typed.fact));
+      expect(old, path).toContain('data-superseded="true"');
+      expect(old, path).toContain(`data-replaced-by="alaska-${day(-1)}"`);
+    }
+  });
+
+  test("with no chart newer than the typed fact, the hub's timeline is the typed record", async () => {
+    const db = await fleet();
+    const typed = typedChartFact(alaska());
+    db.run(`UPDATE fleet_progress SET sheet_updated = '${typed.asOf}' WHERE airline = 'AS'`);
+    const text = await get(createApp(db), HUB_HOST, "/timeline?airline=alaska");
+    expect(text).toContain(typed.fact);
+    expect(text).not.toContain("lists as connected");
+  });
+
   test("Alaska's own pages keep the typed entry", async () => {
     const app = createApp(await fleet());
     for (const path of ["/", "/fleet", "/fleet/737-max-9", "/llms.txt", "/methodology"]) {

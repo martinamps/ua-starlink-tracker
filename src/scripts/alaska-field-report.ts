@@ -56,6 +56,8 @@ export function noteAlaskaFields(db: Database, paths: string[], nowSec: number):
 export interface AlaskaFieldReport {
   /** Paths ever seen, known ones included. */
   seen: number;
+  /** The store holds all it will: a name not seen before is no longer kept. */
+  full: boolean;
   /** Paths our code does not read, by name. */
   unknown: string[];
   /** Of those, the ones first seen in the last `windowSec`. */
@@ -76,6 +78,7 @@ export function alaskaFieldReport(
     .sort();
   return {
     seen: Object.keys(seen).length,
+    full: Object.keys(seen).length >= MAX_STORED,
     unknown,
     fresh: unknown.filter((path) => seen[path] > nowSec - windowSec),
     wifiLike: unknown.filter((path) => WIFI_LIKE_FIELD.test(path)),
@@ -93,6 +96,12 @@ export function reportAlaskaFields(db: Database, nowSec: number): AlaskaFieldRep
   if (report.seen === 0) {
     info("alaska-fields: no flight-status answer has been read yet, so no field names are held");
     return report;
+  }
+  if (report.full) {
+    // A full store is silent about the one thing it exists for.
+    warn(
+      `alaska-fields: the list holds its ${MAX_STORED} names and keeps no new one, so a new field would go unseen: clear meta row ${META_AIRLINE}:${META_KEY} once the names below are read`
+    );
   }
   if (report.wifiLike.length > 0) {
     warn(

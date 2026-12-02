@@ -2531,10 +2531,14 @@ function hubTimeline(ctx: RequestContext): HubTimelineAirline[] {
   return hubTimelineAirlines(hubTimelineRoster(ctx));
 }
 
+/** A tracked airline's entry is the one its hub page prints (hubFacts): the
+ * airline-status tool names this page as the dated record, so a chart fact
+ * the tool and that page lead with has its row here, and the typed fact it
+ * replaced stays, marked. */
 function hubTimelineRoster(ctx: RequestContext): AirlineFactsEntry[] {
   const { trackedAirlines, factsRoster } = hubUrlFamilies(ctx.site, ctx.getReader);
   const tracked = trackedAirlines
-    .map((cfg) => factsForCode(cfg.code))
+    .map((cfg) => hubFacts(cfg.code))
     .filter((e): e is AirlineFactsEntry => e !== null);
   return [...tracked, ...factsRoster];
 }

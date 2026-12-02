@@ -170,3 +170,30 @@ describe("the guessed families as a whole", () => {
     }
   });
 });
+
+describe("the notes on metrics", () => {
+  test("name each guessed address, its tag and its status, and the count's own address", async () => {
+    const doc = await Bun.file(new URL("../docs/OBSERVABILITY.md", import.meta.url)).text();
+    for (const address of [
+      "/flight/{number}",
+      "/flights/{number}",
+      "/route/{origin}-{destination}",
+      "/route/{origin}/{destination}",
+      "/airport/{code}",
+      "/airports/{code}",
+    ]) {
+      expect(doc, address).toContain(`\`${address}`);
+    }
+    expect(doc).toContain("http.request{route:unmatched,status_code:301}");
+    expect(doc).toContain("`POST /static/seen/tap`");
+  });
+
+  test("what they say of the tag is what a request gets", async () => {
+    const tags = app.routeTags;
+    for (const family of ["/flight", "/flights", "/route", "/airport", "/airports"]) {
+      expect(tags, family).not.toContain(family);
+    }
+    expect(tags).toContain("unmatched");
+    expect(tags).toContain("/static");
+  });
+});
