@@ -592,14 +592,14 @@ describe("the dated rows read on a phone", () => {
 });
 
 describe("Air Busan and Air Seoul", () => {
-  test("their plan is called their group's, on the page and in a lookup; Jin Air's stays its own", () => {
+  test("their plan is called their group's, on the page and in a lookup; Jin Air, now flying it, is not", () => {
     for (const code of ["BX", "RS"]) {
       expect(untrackedAirlineInfo(`${code}100`)?.caveat, code).toBe(
         "This is its group's plan, not a check of this flight."
       );
     }
     expect(untrackedAirlineInfo("LJ100")?.caveat).toBe(
-      "This is the airline's plan, not a check of this flight."
+      "This is the airline-wide picture, not an answer for this flight: nothing we hold names the aircraft on it."
     );
     const jin = AIRLINE_FACTS.find((e) => e.slug === "jin-air");
     if (!jin) throw new Error("no jin-air entry");
