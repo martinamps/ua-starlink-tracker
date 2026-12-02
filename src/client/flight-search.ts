@@ -331,6 +331,16 @@ function wireCheckAny(form: HTMLFormElement, onChecked?: OnChecked): void {
   };
   const route = askBlock("route");
   const type = askBlock("type");
+  // The type field's example is the asking airline's own type where the page
+  // holds one (SAS's A320neo), else the one it was served with.
+  let typeExamples: Record<string, string> = {};
+  try {
+    typeExamples = JSON.parse(form.dataset.typeExamples ?? "{}");
+  } catch {
+    // The served example stays.
+  }
+  const typeInput = document.getElementById(`${form.id}-aircraft-type`) as HTMLInputElement | null;
+  const servedTypeExample = typeInput?.placeholder ?? "";
   // The placeholder lists real examples ("UA1736, AS118…"); the first one is the hint.
   const example = number?.placeholder.split(",")[0].replace(/…$/, "").trim() ?? "";
   form.addEventListener("submit", (e) => {
@@ -358,6 +368,9 @@ function wireCheckAny(form: HTMLFormElement, onChecked?: OnChecked): void {
         const code = d.airline_statement ? carrierCode(typed) : null;
         route.show(by === undefined ? code : null);
         type.show(by === "aircraft_type" ? code : null);
+        if (typeInput && by === "aircraft_type" && code) {
+          typeInput.placeholder = typeExamples[code] ?? servedTypeExample;
+        }
         out.innerHTML =
           checkAnyHtml(d, community, tracked) +
           (d.error ? shapeHint(typed, example) : numberNoteHtml(notes, typed)) +

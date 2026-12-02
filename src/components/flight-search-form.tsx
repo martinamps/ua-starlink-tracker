@@ -30,6 +30,21 @@ export const FIELD_CLASS =
   "w-full min-w-0 min-h-11 rounded border border-neutral bg-base px-3 py-2 text-base text-primary placeholder-muted focus:border-accent focus:outline-none sm:text-sm";
 const LABEL = "mb-1 block text-xs text-muted";
 
+/** The example in the aircraft-type field, where no airline's own is known. */
+const TYPE_EXAMPLE = "Airbus A350-1000";
+
+/** Airline code → the aircraft type its statement is about, as a booking
+ * prints it. SAS's field once showed an A350-1000, a type SAS's answer never
+ * mentions. */
+function typeExamplesByCode(): Record<string, string> {
+  const examples: Record<string, string> = {};
+  for (const a of hubLookupAirlines()) {
+    const rule = a.statementRule;
+    if (rule?.by === "type" && rule.typeExample) examples[a.iata] = rule.typeExample;
+  }
+  return examples;
+}
+
 /** Airline name (as /api/check-any-flight spells it) → that airline's own
  * check page, which names the aircraft and re-checks close to departure. */
 function checkPagesByAirline(): Record<string, { url: string; site: string }> {
@@ -102,6 +117,8 @@ export function FlightSearchForm({
   // error lists them by code, which the page writes out.
   const trackedAirlines =
     mode === "check-any" ? JSON.stringify(hubLookupAirlines().map((a) => a.shortName)) : undefined;
+  const typeExamples =
+    mode === "check-any" && answer === "tracked" ? JSON.stringify(typeExamplesByCode()) : undefined;
   return (
     <>
       <form
@@ -115,6 +132,7 @@ export function FlightSearchForm({
         data-check-pages={checkPages}
         data-number-notes={numberNotes}
         data-tracked-airlines={trackedAirlines}
+        data-type-examples={typeExamples}
         data-prefill-date={prefillDate ? "" : undefined}
         className={`flex gap-3 sm:flex-row sm:items-end ${pairDate ? "flex-wrap items-end" : "flex-col"} ${className}`}
       >
@@ -165,12 +183,26 @@ export function FlightSearchForm({
           {submitLabel}
         </button>
       </form>{" "}
+      {/* The answer is fetched and printed by the page's script. With scripts
+          off, pressing Check reloaded the page and showed nothing, with no
+          word why. */}
       {mode === "check-any" && (
-        <div
-          id={`${id}-result`}
-          aria-live="polite"
-          className="mt-3 hidden text-sm leading-relaxed text-secondary"
-        />
+        <>
+          <noscript>
+            <p
+              className="mt-3 text-sm leading-relaxed text-secondary"
+              data-flight-search-noscript=""
+            >
+              This flight check needs JavaScript, which is off in your browser: pressing Check shows
+              no answer here. Turn it on for this site to check a flight.
+            </p>
+          </noscript>{" "}
+          <div
+            id={`${id}-result`}
+            aria-live="polite"
+            className="mt-3 hidden text-sm leading-relaxed text-secondary"
+          />
+        </>
       )}{" "}
       {mode === "check-any" && answer === "tracked" && (
         <div id={`${id}-route`} className="mt-3 hidden">
@@ -224,7 +256,7 @@ export function FlightSearchForm({
                 form={id}
                 disabled
                 maxLength={40}
-                placeholder="Airbus A350-1000"
+                placeholder={TYPE_EXAMPLE}
                 autoComplete="off"
                 autoCorrect="off"
                 spellCheck={false}
