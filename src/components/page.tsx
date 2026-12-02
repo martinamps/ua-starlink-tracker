@@ -99,6 +99,7 @@ export function buildContentStats(input: {
     noun: programme?.noun,
     airlineCount: programme?.airlineCount,
     chartGaps: programme?.chartGaps,
+    chartRefused: programme?.chartRefused,
     partners: programme?.partners.map((p) => ({
       label: p.label,
       starlink: p.equipped,

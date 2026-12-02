@@ -446,7 +446,7 @@ describe("Alaska's own chart beside the named tails", () => {
       expect(stat).toMatch(chart.leads ? /We can name/ : /own count<\/a> is/);
       expect(html).toContain("Named by tail:");
       expect(unnamedSentence(AIRLINES.AS, chart)).toMatch(
-        /^Alaska counts \d+ 737 MAX 9s? that no source names/
+        /^Alaska counts \d+ 737 MAX 9s? that we don't name/
       );
       expect(rosterDiffSentence(AIRLINES.AS, chart)).toMatch(
         /leaves out the \d+ 737-700s on our fleet list/

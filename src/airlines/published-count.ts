@@ -371,10 +371,10 @@ export function leadCount(c: {
     : { n: c.starlinkCount, total: c.totalCount, own: null };
 }
 
-/** "Alaska counts 4 737 MAX 9s that no source names by tail yet." */
+/** "Alaska counts 4 737 MAX 9s that we don't name by tail yet." */
 export function unnamedSentence(cfg: AirlineConfig, c: AirlineChartCount): string | null {
   if (c.unnamed.length === 0) return null;
-  return `${cfg.shortName} counts ${listed(c.unnamed.map((u) => typeCount(u.count, u.family)))} that no source names by tail yet.`;
+  return `${cfg.shortName} counts ${listed(c.unnamed.map((u) => typeCount(u.count, u.family)))} that we don't name by tail yet.`;
 }
 
 /** Why the two denominators differ, from the two lists themselves: "Alaska's

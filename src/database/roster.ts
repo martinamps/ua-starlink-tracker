@@ -142,6 +142,9 @@ export interface ProgrammeHeadline extends RosterCount {
   airlineCount?: AirlineChartCount | null;
   /** Set alongside airlineCount; null or absent when no type runs ahead. */
   chartGaps?: AirlineChartGaps | null;
+  /** Set alongside airlineCount: a chart is stored and fails its bounds
+   * today, so no figure of it shows and nothing may be said in its place. */
+  chartRefused?: boolean;
 }
 
 /** The tenant headline over tenantProgrammeRoster; null for an airline with no
