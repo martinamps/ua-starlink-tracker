@@ -32,6 +32,7 @@ const QATAR_TAIL = tailPatterns("A7-[A-Z]{3}", ["QA"]);
 const FRANCE_TAIL = tailPatterns("F-[GH][A-Z]{3}", ["FR"]);
 const IRELAND_TAIL = tailPatterns("EI-[A-Z]{3}", ["IE"]);
 const UK_TAIL = tailPatterns("G-[A-Z]{4}", ["GB"]);
+const JAPAN_TAIL = tailPatterns("JA[0-9]{3}[0-9A-Z]", ["JP"]);
 // Sweden, Norway and Denmark.
 const SCANDINAVIA_TAIL = tailPatterns("(?:SE|LN|OY)-[A-Z]{3}", ["SE", "NO", "DK"]);
 
@@ -177,7 +178,8 @@ export interface SiteConfig {
  * others (src/airlines/statement-rule.ts words it).
  */
 interface StatementRuleBase {
-  /** The airline's sentence, word for word, as read on `source.url`. */
+  /** The airline's sentence, word for word, as read on `source.url`; for a
+   * statement held only as a publisher's report (`saidBy`), the report's. */
   quote: string;
   /** The day the airline said it; for a page that carries no date of its own
    * (`asOfKind: "checked"`), the day it was last read. */
@@ -230,7 +232,27 @@ export interface TypeStatementRule extends StatementRuleBase {
   caution?: string;
 }
 
-export type StatementRule = RouteStatementRule | TypeStatementRule;
+/**
+ * A statement about the airline's whole fleet, counted. Every flight under
+ * the airline's own number gets the same answer, so the caller is asked for
+ * nothing. The count is part of the claim: it is what lets a reader see that
+ * the statement has aged once the fleet outgrows it, and `validThrough` ends
+ * the answer before aircraft the statement never counted are due.
+ */
+export interface FleetStatementRule extends Omit<StatementRuleBase, "beyond"> {
+  by: "fleet";
+  /** Set when the statement is held as a publisher's report of a named
+   * person speaking, not as the airline's own page or release. The answer
+   * then credits `who` ("ZIPAIR's chief executive"), never the airline,
+   * names `reportedBy` ("CAPA") as a report, and `quote` is the report's
+   * sentence. */
+  saidBy?: { who: string; reportedBy: string };
+  /** What the statement does not speak for, as a sentence: the yes ends on
+   * it. */
+  caution?: string;
+}
+
+export type StatementRule = RouteStatementRule | TypeStatementRule | FleetStatementRule;
 
 export type LastUpdatedOwner =
   | "fleet-meta"
@@ -1104,6 +1126,81 @@ const AIRLINE_DEFS = {
       ogTitle: "SAS Starlink",
       ogDescription: "SAS says all 81 of its A320neo aircraft are equipped with Starlink.",
       keywords: "sas starlink, sas wifi",
+      accentColor: "#0ea5e9",
+      accentColorDim: "#0284c7",
+      socialImagePath: "/static/social-image-hub.webp",
+      analyticsDomain: "airlinestarlinktracker.com",
+    },
+  },
+  ZG: {
+    code: "ZG",
+    name: "ZIPAIR",
+    shortName: "ZIPAIR",
+    enabled: true,
+    // Hub flight lookup only, and only from its chief executive's statement
+    // as CAPA reported it: no aircraft is counted and no flight tracker is
+    // read, so it joins no homepage, fleet or content surface. Its hub page
+    // stays the dated-facts page (rollout-facts.ts).
+    publicInHub: false,
+    hubFlightLookup: true,
+    iata: "ZG",
+    icao: "TZP",
+    operators: [{ icao: "TZP", iata: "ZG" }],
+    subfleets: [{ key: "mainline", label: "ZIPAIR", match: () => true }],
+    metricTag: "zipair",
+    ...JAPAN_TAIL,
+    // No roster is pulled (no fr24Slug), so there is nothing to sanity-check.
+    minFleetSanity: 0,
+    verifierBackend: null,
+    flightHistoryModel: false,
+    verifySite: "zipair.net",
+    statementRule: {
+      by: "fleet",
+      // CAPA's sentence, not the chief executive's in quotation marks: the
+      // page reports him speaking at its own summit. zipair.net refuses
+      // automated readers, so ZIPAIR's own notice of May 8, 2026 is unread.
+      quote:
+        "ZIPAIR CEO Yasuhiro Fukada, speaking at the CAPA Airline Leader Summit Australia Pacific, reported (29-Jul-2026) the LCC completed installation of Starlink inflight connectivity across its entire fleet of eight Boeing 787s, enabling passengers in all cabin classes to access free high-speed inflight WiFi.",
+      asOf: "2026-07-29",
+      source: {
+        label: "CAPA — Centre for Aviation",
+        url: "https://centreforaviation.com/news/zipair-ceo-we-completed-installation-of-starlink-inflight-connectivity-on-entire-fleet-1367868",
+      },
+      saidBy: { who: "ZIPAIR's chief executive", reportedBy: "CAPA" },
+      // "eight" stays: once ZIPAIR flies a ninth aircraft the sentence shows
+      // its own age.
+      claim: "it completed Starlink installation across its entire fleet of eight Boeing 787s",
+      // Aviation Wire, October 12, 2026: two new-build 787-8s are to be
+      // received within the fiscal year (to March 31, 2027), making ten. The
+      // same page says, in the reporter's words, that they arrive fitted;
+      // that is not ZIPAIR's sentence, so it carries no answer here.
+      caution:
+        "Aviation Wire reported on Oct 12, 2026 that ZIPAIR is due two more 787s by the end of March 2027, and the statement does not speak for them",
+      // The last day of the winter 2026-27 schedule, and before the fiscal
+      // year in which the two aircraft are due runs out. Sooner if a ninth
+      // aircraft is reported in service: the rule is then removed by hand.
+      validThrough: "2027-03-27",
+      validThroughReason: "the end of the winter schedule we last read it in",
+    },
+    rollout: {
+      status: "in_progress",
+      statusLabel: "Whole fleet, per its chief executive",
+      phaseNote:
+        "ZIPAIR's chief executive said on July 29, 2026 that it completed Starlink installation across its entire fleet of eight Boeing 787s, as CAPA reported. Two more 787s are due by the end of March 2027, and the statement does not speak for them.",
+      // No roster at all, so no count is ever shown beside a denominator.
+      rosterIsProgramScope: true,
+    },
+    // No tenant site: the hub's own card and colours stand in wherever a
+    // brand is read.
+    brand: {
+      title: "ZIPAIR Starlink",
+      siteTitle: "Does ZIPAIR Have Starlink?",
+      description:
+        "ZIPAIR's chief executive said it completed Starlink installation across its entire fleet of eight Boeing 787s.",
+      ogTitle: "ZIPAIR Starlink",
+      ogDescription:
+        "ZIPAIR's chief executive said it completed Starlink installation across its entire fleet of eight Boeing 787s.",
+      keywords: "zipair starlink, zipair wifi",
       accentColor: "#0ea5e9",
       accentColorDim: "#0284c7",
       socialImagePath: "/static/social-image-hub.webp",

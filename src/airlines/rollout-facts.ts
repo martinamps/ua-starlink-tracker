@@ -1915,6 +1915,19 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
+        // ZIPAIR's own notice of this day sits on zipair.net, which refuses
+        // automated readers, so the announcement is held as Aviation Wire's
+        // report of it (in Japanese: "全8機への…搭載を完了したと発表した",
+        // "5日に全機完了した").
+        fact: "ZIPAIR announced that it had finished fitting Starlink to all 8 of its Boeing 787-8 aircraft, the work having been completed three days earlier.",
+        asOf: "2026-05-08",
+        source: {
+          label: "Aviation Wire",
+          url: "https://www.aviationwire.jp/archives/343142",
+          by: "report",
+        },
+      },
+      {
         fact: "ZIPAIR CEO Yasuhiro Fukada said the airline completed Starlink installation across its entire fleet of eight Boeing 787s, giving passengers in all cabin classes free high-speed Wi-Fi.",
         asOf: "2026-07-29",
         source: {
@@ -1933,7 +1946,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "complete",
     statusLabel: "Complete",
     summary:
-      "JSX had Starlink across its entire active fleet, then 40 Embraer jets, by May 2023, and across its ATR 42-600 turboprops by April 2026, on all their flights. It became the first air carrier to adopt Starlink in April 2022. Free with no login.",
+      "JSX said in January 2026, when it flew 51 Embraer jets, that it had offered Starlink free on all flights since May 2023. Its ATR 42-600 turboprops had Starlink on all their flights by April 2026. It became the first air carrier to adopt Starlink in April 2022. Free with no login.",
     facts: [
       {
         // Was "first airline in the world to COMPLETE a Starlink rollout",
@@ -1945,6 +1958,18 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "SpaceNews (JSX/SpaceX release)",
           url: "https://spacenews.com/hop-on-jet-service-jsx-becomes-the-first-air-carrier-to-adopt-revolutionary-starlink-high-speed-internet-service/",
+          by: "report",
+        },
+      },
+      {
+        // JSX's description of itself ("About JSX") in a release on the
+        // aircraft maker's site. On that day its two ATRs flew without
+        // Starlink, which the same sentence says.
+        fact: "JSX described itself as serving 29 airports with a fleet of 51 Embraer jets and 2 ATR turboprops, and said it has offered Starlink free of charge on all flights since May 2023, with Starlink on ATR flights expected in spring 2026.",
+        asOf: "2026-01-13",
+        source: {
+          label: "ATR press release (JSX's own description)",
+          url: "https://www.atr-aircraft.com/presspost/jsx-starts-atr-public-charter-operations/",
           by: "report",
         },
       },
