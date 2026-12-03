@@ -102,18 +102,27 @@ export async function scrapeFlightRadar24Fleet(
   let page: Page | null = null;
   const ownsBrowser = !sharedBrowser;
 
+  // Every page call that takes no timeout of its own goes through this, so a
+  // stalled renderer fails the scrape by name instead of running to
+  // fleet-sync's 120 s deadline.
+  const step = <T>(label: string, p: Promise<T>) =>
+    withTimeout(p, stepTimeoutMs, `FR24 ${slug} ${label}`);
+
   try {
     console.log("Starting FlightRadar24 fleet scrape...");
 
     browser = sharedBrowser ?? (await launchFR24Browser());
 
-    context = await browser.newContext({
-      userAgent: BROWSER_USER_AGENT,
-      viewport: { width: 1920, height: 1080 },
-      locale: "en-US",
-    });
+    context = await step(
+      "new context",
+      browser.newContext({
+        userAgent: BROWSER_USER_AGENT,
+        viewport: { width: 1920, height: 1080 },
+        locale: "en-US",
+      })
+    );
 
-    page = await context.newPage();
+    page = await step("new page", context.newPage());
 
     // Navigate to fleet page
     console.log("Navigating to FlightRadar24...");
@@ -134,11 +143,14 @@ export async function scrapeFlightRadar24Fleet(
     console.log("Handling consent popups...");
     for (let i = 0; i < 5; i++) {
       try {
-        const hasPopup = await page
-          .locator('.didomi-popup, [class*="consent"], [class*="cookie"]')
-          .isVisible({ timeout: 1000 });
+        // isVisible ignores its timeout option and answers at once, unless the
+        // renderer is stuck.
+        const hasPopup = await step(
+          "consent check",
+          page.locator('.didomi-popup, [class*="consent"], [class*="cookie"]').isVisible()
+        );
         if (hasPopup) {
-          await page.keyboard.press("Escape");
+          await step("consent escape", page.keyboard.press("Escape"));
           await page.waitForTimeout(500);
           try {
             await page.click('button:has-text("Save")', { timeout: 1000 });
@@ -170,9 +182,6 @@ export async function scrapeFlightRadar24Fleet(
       { timeout: 15000 }
     );
 
-    const step = <T>(label: string, p: Promise<T>) =>
-      withTimeout(p, stepTimeoutMs, `FR24 ${slug} ${label}`);
-
     // Scroll to load all content
     await step(
       "scroll",
@@ -192,11 +201,13 @@ export async function scrapeFlightRadar24Fleet(
 
     // The old table hid each type's tails behind a clickable header row; the
     // redesign renders every row up front, collapsed panels included.
-    const visible = await page.locator('a[href*="/data/aircraft/"]').count();
+    const visible = await step("count", page.locator('a[href*="/data/aircraft/"]').count());
     if (totalExpected > 0 && visible < totalExpected) {
-      for (const row of await page.$$("table tbody tr")) {
-        const tds = await row.$$("td");
-        const secondCell = tds.length >= 2 ? await tds[1].textContent() : null;
+      // Each read is bounded on its own; click carries Playwright's 30 s default.
+      for (const row of await step("expand rows", page.$$("table tbody tr"))) {
+        const tds = await step("expand cells", row.$$("td"));
+        const secondCell =
+          tds.length >= 2 ? await step("expand cell text", tds[1].textContent()) : null;
         if (secondCell && /^\d+$/.test(secondCell.trim())) {
           await row.click();
           await page.waitForTimeout(500);

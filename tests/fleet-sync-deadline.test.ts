@@ -114,13 +114,52 @@ describe("syncFullFleet deadline", () => {
     expect(h.browsers.map((b) => b.closes)).toEqual([1]);
   });
 
-  test("a throwing airline is recorded and the loop goes on", async () => {
+  test("a throwing airline is recorded, its browser closes, and the loop goes on", async () => {
     const h = harness(async (cfg) => {
       if (cfg.code === "A1") throw new Error("boom");
       return ok(cfg);
     });
     const result = await syncFullFleet(db, h.deps);
     expect(result.fr24.map((r) => r.error ?? null)).toEqual(["boom", null, null]);
+    expect(h.browsers.map((b) => b.closes)).toEqual([1, 1]);
+  });
+
+  test("a page step that fails in its own time closes the browser; the next airline gets a fresh one", async () => {
+    const seen: Array<[string, number]> = [];
+    const h = harness(async (cfg, b) => {
+      seen.push([cfg.code, b.id]);
+      return cfg.code === "A2"
+        ? { ...ok(cfg), success: false, total: 0, error: "FR24 a2 page text did not return in 20s" }
+        : ok(cfg);
+    });
+    const result = await syncFullFleet(db, h.deps);
+    expect(seen).toEqual([
+      ["A1", 0],
+      ["A2", 0],
+      ["A3", 1],
+    ]);
+    expect(result.fr24.map((r) => [r.airline, r.success])).toEqual([
+      ["A1", true],
+      ["A2", false],
+      ["A3", true],
+    ]);
+    expect(h.signals.get("A2")?.aborted).toBe(false);
+    expect(h.browsers.map((b) => b.closes)).toEqual([1, 1]);
+  });
+
+  test("a failed last airline leaves no browser for the finally to close twice", async () => {
+    const h = harness(async (cfg) =>
+      cfg.code === "A3" ? { ...ok(cfg), success: false, error: "Suspiciously low" } : ok(cfg)
+    );
+    await syncFullFleet(db, h.deps);
+    expect(h.browsers.map((b) => b.closes)).toEqual([1]);
+  });
+
+  test("a partial airline (a regional page missing) keeps the browser", async () => {
+    const h = harness(async (cfg) =>
+      cfg.code === "A1" ? { ...ok(cfg), error: "partial: a1-regional boom" } : ok(cfg)
+    );
+    await syncFullFleet(db, h.deps);
     expect(h.browsers.map((b) => b.closes)).toEqual([1]);
   });
 
@@ -200,14 +239,16 @@ describe("syncFullFleet retry pass", () => {
       return Promise.resolve(ok(cfg));
     }, 1);
     const result = await syncFullFleet(db, h.deps);
+    // A1's failure closed browser 0; A2 and A3 shared browser 1, which the
+    // retry pass closed before opening browser 2.
     expect(seen).toEqual([
       ["A1", 0],
-      ["A2", 0],
-      ["A3", 0],
-      ["A1", 1],
+      ["A2", 1],
+      ["A3", 1],
+      ["A1", 2],
     ]);
     expect(result.fr24.every((r) => r.success)).toBe(true);
-    expect(h.browsers.map((b) => b.closes)).toEqual([1, 1]);
+    expect(h.browsers.map((b) => b.closes)).toEqual([1, 1, 1]);
   });
 
   test("an airline that fails twice is retried once only and keeps the retry's error", async () => {
