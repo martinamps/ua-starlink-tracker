@@ -89,6 +89,10 @@ export const MAX_HELD_SHEET_TABS = 2;
  * while listings still cite it, or its export failed this read. */
 export type SheetHoldReason = "vanished" | "failed";
 
+/** Columns a tab's export must have for its rows to say anything: every
+ * one of the 22 read tabs has both (3 Dec 2026). */
+const REQUIRED_SHEET_COLUMNS = ["Reg #", "WiFi"] as const;
+
 export const sheetTabKey = (fleet: string, gid: number | string) => `${fleet}:${gid}`;
 
 export interface HeldSheetTab {
@@ -362,13 +366,24 @@ export async function fetchAllSheets(
       // rows with no Starlink in them and would take back every tail on it.
       if (/^\s*</.test(body)) throw new Error("export answered with a web page, not CSV");
       const { headers, rows } = parseCSV(body);
-
-      // Add to the appropriate fleet total
-      if (sheet.fleet === "express") {
-        expressTotal += rows.length;
-      } else {
-        mainlineTotal += rows.length;
+      // An empty body, a plain-text error or a renamed column parses the same
+      // way: no row names a tail or reads Starlink, so every tail stored from
+      // the tab would read as taken back.
+      const named = new Set(headers.map((h) => h.replace(/"/g, "").trim()));
+      const missing = REQUIRED_SHEET_COLUMNS.filter((c) => !named.has(c));
+      if (missing.length > 0) {
+        throw new Error(
+          `export has no ${missing.map((c) => JSON.stringify(c)).join(" or ")} column`
+        );
       }
+
+      // Gathered for this tab alone and merged once the tab is read whole:
+      // a tab that fails partway is held, and its half-read tails must not
+      // count as read (updateDatabase drops a held row the read met).
+      const tabTails = new Set<string>();
+      const tabNotes = new Map<string, ParsedModNote & { tail: string }>();
+      const tabOrder: SheetOrderRow[] = [];
+      const tabStarlink: Record<string, string>[] = [];
 
       // Identify "sheetType" from first row's "Aircraft" col if present
       let sheetType = "";
@@ -381,21 +396,26 @@ export async function fetchAllSheets(
       for (const row of rows) {
         const tail = sheetRowTail(row);
         if (!tail) continue;
-        readTails.add(tail);
+        tabTails.add(tail);
         const note = parseModNote(
           { note: statusCell(row), toReceiveStarlink: row["To Rcv Starlink"] },
           today
         );
-        if (note && !modNotes.has(tail)) modNotes.set(tail, { ...note, tail });
+        if (note && !tabNotes.has(tail)) tabNotes.set(tail, { ...note, tail });
         const fleetNumber = (row["AC #"] ?? "").trim();
         if (/^\d{1,5}$/.test(fleetNumber)) {
-          sheetOrder.push({
+          tabOrder.push({
             tail,
             group: `${sheet.gid}:${Object.values(row)[0] ?? ""}`,
             fleetNumber: Number(fleetNumber),
             listed: normalizeSheetWifi(row.WiFi, sheet.fleet) !== null,
           });
         }
+      }
+      // A tab its stored listings cite that now names no tail at all (a
+      // header row and nothing under it) has not been read, only reached.
+      if (tabTails.size === 0 && listedTabs.has(sheetTabKey(sheet.fleet, sheet.gid))) {
+        throw new Error("export names no tail, but stored listings cite this tab");
       }
 
       // Filter for Starlink WiFi (both "StrLnk" for express and "Starlink" for mainline)
@@ -411,13 +431,6 @@ export async function fetchAllSheets(
         }
         return false;
       });
-
-      // Count Starlink aircraft by fleet type
-      if (sheet.fleet === "express") {
-        expressStarlink += filtered.length;
-      } else {
-        mainlineStarlink += filtered.length;
-      }
 
       for (const aircraft of filtered) {
         aircraft.sheet_gid = String(sheet.gid);
@@ -462,8 +475,20 @@ export async function fetchAllSheets(
 
         // Don't overwrite DateFound - let database preserve existing dates
 
-        starlinkAircraft.push(aircraft);
+        tabStarlink.push(aircraft);
       }
+
+      if (sheet.fleet === "express") {
+        expressTotal += rows.length;
+        expressStarlink += filtered.length;
+      } else {
+        mainlineTotal += rows.length;
+        mainlineStarlink += filtered.length;
+      }
+      for (const tail of tabTails) readTails.add(tail);
+      for (const [tail, note] of tabNotes) if (!modNotes.has(tail)) modNotes.set(tail, note);
+      sheetOrder.push(...tabOrder);
+      starlinkAircraft.push(...tabStarlink);
     } catch (err) {
       logError(`Failed to fetch sheet with gid=${sheet.gid}`, err);
       held.push({ gid: sheet.gid, fleet: sheet.fleet, reason: "failed" });
