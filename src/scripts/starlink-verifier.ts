@@ -6,11 +6,9 @@
 
 import type { Database } from "bun:sqlite";
 import {
-  type SwapRetry,
   getAllStarlinkPlanes,
   getLastCheckTimes,
   getSettledStarlinkTails,
-  getSwapRetry,
   getUpcomingFlights,
   getVerificationStats,
   getWifiMismatches,
@@ -131,8 +129,6 @@ interface PlaneToVerify {
   flight: Flight;
   recheckHours?: number;
   budgetClass: UnitedCheckClass;
-  /** Due only by the swap retry: the check before it found another aircraft. */
-  swapRetry?: boolean;
 }
 
 /**
@@ -158,19 +154,10 @@ export function verifierOrder<T extends OrderRow>(rows: T[]): T[] {
   );
 }
 
-/** When the tail falls due (unix sec): from its newest row, or from a swap retry's earlier one. */
-export function dueAtOf(
-  last: number | undefined,
-  windowHours: number,
-  retry: Pick<SwapRetry, "clockFrom"> | null = null
-): number {
-  const from = retry ? retry.clockFrom : last;
-  return from === undefined ? 0 : from + windowHours * 3600;
+/** When the tail falls due (unix sec): its newest row plus its window; 0 with no row. */
+export function dueAtOf(last: number | undefined, windowHours: number): number {
+  return last === undefined ? 0 : last + windowHours * 3600;
 }
-
-/** A flight number with its carrier spelling taken off, so UA2361 and 2361 are one flight. */
-const sameFlight = (a: string, b: string | null) =>
-  b !== null && extractFlightNumber(a) === extractFlightNumber(b);
 
 /**
  * `open` is what the check budget allows this tick. A due plane whose class
@@ -195,13 +182,6 @@ function getPlanesNeedingVerification(
   // tail's due moves a window on, so no fixed head of the list is re-read for ever.
   const disputed = new Set(getWifiMismatches(db, "UA").map((m) => m.TailNumber));
   const lastCheck = getLastCheckTimes(db, UNITED_SOURCE, now - LAST_CHECK_LOOKBACK_SECS);
-  // Only a disputed tail retries after a swap: a held tail is wrong on the page
-  // until read, a counted one is only re-confirmed. A handful of tails, a query each.
-  const retries = new Map<string, SwapRetry>();
-  for (const tail of disputed) {
-    const r = getSwapRetry(db, tail, UNITED_SOURCE);
-    if (r) retries.set(tail, r);
-  }
   const recheckOf = (tail: string) => (disputed.has(tail) ? DISPUTED_RECHECK_HOURS : undefined);
   const windowOf = (tail: string) => verificationWindowHours(tail, UNITED_SOURCE, recheckOf(tail));
   const planes = order(
@@ -210,22 +190,12 @@ function getPlanesNeedingVerification(
       tail: plane.TailNumber,
       disputed: disputed.has(plane.TailNumber),
       lastAt: lastCheck.get(plane.TailNumber) ?? 0,
-      dueAt: dueAtOf(
-        lastCheck.get(plane.TailNumber),
-        windowOf(plane.TailNumber),
-        retries.get(plane.TailNumber)
-      ),
+      dueAt: dueAtOf(lastCheck.get(plane.TailNumber), windowOf(plane.TailNumber)),
     }))
   ).map((r) => r.plane);
   // needsVerification's own test, answered from the one read above: it rules
-  // most planes out without a query each. A swap retry is due on the earlier row.
-  const isDue = (tail: string) =>
-    dueAtOf(lastCheck.get(tail), windowOf(tail), retries.get(tail)) <= now;
-  // Due by the retry alone: the full window from the swap has not run.
-  const isRetryOnly = (tail: string) => {
-    const retry = retries.get(tail);
-    return !!retry && retry.swappedAt + windowOf(tail) * 3600 > now;
-  };
+  // most planes out without a query each.
+  const isDue = (tail: string) => dueAtOf(lastCheck.get(tail), windowOf(tail)) <= now;
   const allFlights = getUpcomingFlights(db, undefined, "UA");
   // A disputed tail is still being settled, whatever verified_wifi says.
   const settled = getSettledStarlinkTails(db, "UA");
@@ -242,13 +212,9 @@ function getPlanesNeedingVerification(
   for (const plane of planes) {
     if (result.length >= limit) break;
 
-    const swapRetry = !forceAll && isRetryOnly(plane.TailNumber);
-    // A retry is gated as a re-confirmation: it takes only a slot that class
-    // could have used (that class waits every hour), never one of the reserve,
-    // so it moves a check from one tail to another and never adds one.
     const budgetClass: UnitedCheckClass = forceAll
       ? "manual"
-      : swapRetry || (settled.has(plane.TailNumber) && !disputed.has(plane.TailNumber))
+      : settled.has(plane.TailNumber) && !disputed.has(plane.TailNumber)
         ? "reconfirm"
         : "settle";
     const closed = budgetClass !== "manual" && !open[budgetClass];
@@ -259,11 +225,8 @@ function getPlanesNeedingVerification(
     const flights = flightsByTail.get(plane.TailNumber) || [];
     // Skip flights united.com can't resolve yet (lookup date too far out) —
     // checking them is a guaranteed "redirected to search page" error.
-    // A retry goes on another flight: the one that showed another aircraft
-    // would most likely show it again.
-    const swapFlight = swapRetry ? (retries.get(plane.TailNumber)?.swapFlight ?? null) : null;
     const candidate = pickVerifiableFlight(
-      flights.filter((f) => f.departure_time > now && !sameFlight(f.flight_number, swapFlight)),
+      flights.filter((f) => f.departure_time > now),
       now
     );
     if (!candidate) continue;
@@ -275,7 +238,7 @@ function getPlanesNeedingVerification(
     if (
       !forceAll &&
       (!isDue(plane.TailNumber) ||
-        !needsVerification(db, plane.TailNumber, UNITED_SOURCE, recheckHours, swapRetry))
+        !needsVerification(db, plane.TailNumber, UNITED_SOURCE, recheckHours))
     ) {
       continue;
     }
@@ -284,7 +247,7 @@ function getPlanesNeedingVerification(
       continue;
     }
 
-    result.push({ plane, flight: candidate, recheckHours, budgetClass, swapRetry });
+    result.push({ plane, flight: candidate, recheckHours, budgetClass });
   }
 
   return { toVerify: result, held };
@@ -304,15 +267,11 @@ export async function verifyPlaneStarlink(
     recheckHours?: number;
     /** Unforced callers that do not say are held to the stricter class. */
     budgetClass?: UnitedCheckClass;
-    swapRetry?: boolean;
   },
   deps: VerifyPlaneStarlinkDeps = {}
 ): Promise<StarlinkCheckResult | null> {
   const checker = deps.checker ?? checkStarlinkStatusSubprocess;
-  if (
-    !forceCheck &&
-    !needsVerification(db, tailNumber, UNITED_SOURCE, context?.recheckHours, context?.swapRetry)
-  ) {
+  if (!forceCheck && !needsVerification(db, tailNumber, UNITED_SOURCE, context?.recheckHours)) {
     return null;
   }
   // The claim is the last thing before the check: nothing below can decline to
@@ -332,7 +291,6 @@ export async function verifyPlaneStarlink(
       span.setTag("tail_number", tailNumber);
       span.setTag("aircraft_type", aircraftTypeTag);
       span.setTag("fleet", fleetTag);
-      if (context?.swapRetry) span.setTag("swap_retry", true);
 
       const departureDate = unitedLookupDate(flight.departure_time, flight.departure_airport);
       const flightNumber = extractFlightNumber(flight.flight_number);
@@ -498,13 +456,13 @@ async function verifyPicked(
   logger.debug(`${toVerify.length} plane(s) need verification`);
 
   for (let i = 0; i < toVerify.length; i++) {
-    const { plane, flight, recheckHours, budgetClass, swapRetry } = toVerify[i];
+    const { plane, flight, recheckHours, budgetClass } = toVerify[i];
     const result = await verifyPlaneStarlink(
       db,
       plane.TailNumber,
       flight,
       forceAll,
-      { aircraftType: plane.Aircraft, fleet: plane.fleet, recheckHours, budgetClass, swapRetry },
+      { aircraftType: plane.Aircraft, fleet: plane.fleet, recheckHours, budgetClass },
       deps
     );
 

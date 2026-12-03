@@ -1,16 +1,14 @@
 /**
- * The order the verifier takes due tails in, and the one retry a disputed
- * tail gets after a plane swap (src/scripts/starlink-verifier.ts). Both move
- * checks of united.com between tails; neither may add one. Everything runs
- * against a stand-in checker and a fake clock: no test here reaches any host.
+ * The order the verifier takes due tails in (src/scripts/starlink-verifier.ts).
+ * It chooses which due tail takes a slot of the check budget, and may never
+ * add a check of united.com. Everything runs against a stand-in checker and a
+ * fake clock: no test here reaches any host.
  *
  * Why: from 1 to 3 Dec 2026 only 46 of 605 re-reads of counted tails came on
  * time. Oldest row first left 48-hour tails a median 15 h late behind 90-hour
- * ones, and a swap cost a disputed tail its whole window
- * (reports/re-read-lateness-2026-12-03.md).
+ * ones (reports/re-read-lateness-2026-12-03.md).
  */
 
-import type { Database } from "bun:sqlite";
 import {
   afterAll,
   afterEach,
@@ -21,13 +19,7 @@ import {
   spyOn,
   test,
 } from "bun:test";
-import {
-  getLastCheckTimes,
-  getSwapRetry,
-  needsVerification,
-  setMeta,
-  verificationWindowHours,
-} from "../src/database/database";
+import { getLastCheckTimes, setMeta, verificationWindowHours } from "../src/database/database";
 import {
   type OrderRow,
   dueAtOf,
@@ -38,9 +30,7 @@ import {
   UNITED_DAILY_CHECK_BUDGET,
   UNITED_RECONFIRM_HOURLY_PACE,
   UNITED_SETTLE_RESERVE,
-  claimUnitedCheck,
 } from "../src/scripts/united-check-budget";
-import type { StarlinkCheckResult } from "../src/scripts/united-starlink-checker";
 import { makeFreshDb, utc } from "./helpers";
 import { DAY, HOUR, runClock, seedFleet } from "./united-check-sim";
 
@@ -226,141 +216,4 @@ describe("a day of dues under the ceiling, both orders", () => {
       `  48-60 h tails, median late (h) ${shortLate(before).toFixed(1)} / ${shortLate(after).toFixed(1)}`,
     ]);
   }, 180_000);
-});
-
-describe("a plane swap on a disputed tail", () => {
-  const TAIL = "N17429";
-  const OTHER = "N77592";
-
-  let db: Database;
-  let asked: string[];
-  /** What the stand-in shows on each flight number: the tail it names. */
-  let onFlight: Map<string, string>;
-
-  const checker = async (
-    flightNumber: string,
-    date: string,
-    origin: string,
-    destination: string
-  ): Promise<StarlinkCheckResult> => {
-    asked.push(flightNumber);
-    return {
-      hasStarlink: false,
-      tailNumber: onFlight.get(flightNumber) ?? TAIL,
-      shipNumber: null,
-      aircraftType: "Boeing 737-900",
-      wifiProvider: "Viasat",
-      flightNumber,
-      date,
-      origin,
-      destination,
-    };
-  };
-
-  function logRow(at: number, opts: { flight: string; swappedWith?: string }) {
-    db.query(
-      `INSERT INTO starlink_verification_log
-         (tail_number, source, checked_at, has_starlink, wifi_provider, aircraft_type, flight_number, error, tail_confirmed, airline)
-       VALUES (?, 'united', ?, ?, ?, 'Boeing 737-900', ?, ?, ?, 'UA')`
-    ).run(
-      TAIL,
-      at,
-      opts.swappedWith ? null : 0,
-      opts.swappedWith ? null : "Viasat",
-      opts.flight,
-      opts.swappedWith ? `Aircraft mismatch: flight has ${opts.swappedWith}` : null,
-      opts.swappedWith ? 0 : 1
-    );
-  }
-
-  function addFlight(tail: string, flight: string, departsIn: number) {
-    db.query(
-      `INSERT INTO upcoming_flights (tail_number, flight_number, departure_airport, arrival_airport, departure_time, arrival_time, last_updated, airline)
-       VALUES (?, ?, 'KORD', 'KLAX', ?, ?, ?, 'UA')`
-    ).run(tail, flight, T0 + departsIn, T0 + departsIn + 4 * HOUR, T0);
-  }
-
-  /** Sheet says Starlink, our reads say Viasat: disputed, on the 24 h pace. */
-  function setup(disputed = true) {
-    db = makeFreshDb();
-    setSystemTime(new Date(T0_MS));
-    asked = [];
-    onFlight = new Map();
-    db.query(
-      `INSERT INTO starlink_planes (aircraft, wifi, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, verified_at, airline)
-       VALUES ('Boeing 737-900', 'StrLnk', '2026-11-30', ?, 'United Airlines', 'mainline', ?, ?, 'UA')`
-    ).run(TAIL, disputed ? "Viasat" : "Starlink", T0 - 2 * DAY);
-    setMeta(db, "united_check_budget", "[]", "UA");
-    // A clean read 40 h ago, past any 24 h window (16-32 h), then a swap an
-    // hour ago on UA2361: the full window from the swap has hours to run.
-    logRow(T0 - 40 * HOUR, { flight: "UA547" });
-    logRow(T0 - HOUR, { flight: "UA2361", swappedWith: OTHER });
-  }
-  afterEach(() => db?.close());
-
-  test("it is read again at once, on another flight", async () => {
-    setup();
-    addFlight(TAIL, "UA2361", 3 * HOUR);
-    addFlight(TAIL, "UA1020", 6 * HOUR);
-    expect(getSwapRetry(db, TAIL, "united")).toEqual({
-      clockFrom: T0 - 40 * HOUR,
-      swappedAt: T0 - HOUR,
-      swapFlight: "UA2361",
-    });
-    // The rule without the retry still says not due: the swap row restarted it.
-    expect(needsVerification(db, TAIL, "united", 24)).toBe(false);
-    expect(needsVerification(db, TAIL, "united", 24, true)).toBe(true);
-
-    expect(await runVerifierTick(db, { checker })).toEqual({ checked: 1, held: null });
-    expect(asked).toEqual(["1020"]);
-  });
-
-  test("only once: a second swap in a row waits the full window", async () => {
-    setup();
-    addFlight(TAIL, "UA1020", 3 * HOUR);
-    addFlight(TAIL, "UA446", 6 * HOUR);
-    onFlight.set("1020", "N99999");
-    expect(await runVerifierTick(db, { checker })).toEqual({ checked: 1, held: null });
-    expect(getSwapRetry(db, TAIL, "united")).toBeNull();
-
-    // A tick a minute later, and every tick for the next 15 h: nothing.
-    for (const minutes of [1, 60, 15 * 60]) {
-      setSystemTime(new Date(T0_MS + minutes * 60_000));
-      expect(await runVerifierTick(db, { checker })).toEqual({ checked: 0, held: null });
-    }
-    expect(asked).toEqual(["1020"]);
-  });
-
-  test("with no other flight it waits, as before", async () => {
-    setup();
-    addFlight(TAIL, "UA2361", 3 * HOUR);
-    expect(await runVerifierTick(db, { checker })).toEqual({ checked: 0, held: null });
-    expect(asked).toEqual([]);
-  });
-
-  test("the retry takes a re-confirmation's slot, never the settle reserve", async () => {
-    setup();
-    addFlight(TAIL, "UA1020", 3 * HOUR);
-    // The day's re-confirmations are spent; the reserve above them is open.
-    for (let i = 0; i < RECONFIRM_LINE; i++) {
-      expect(claimUnitedCheck(db, "settle", T0_MS - DAY * 1000 + 60_000 + i * 200_000)).toBe(true);
-    }
-    expect(await runVerifierTick(db, { checker })).toEqual({ checked: 0, held: "reconfirm" });
-    expect(asked).toEqual([]);
-  });
-
-  test("a counted tail gets no retry: only a disputed one is wrong on the page until read", async () => {
-    setup(false);
-    addFlight(TAIL, "UA1020", 3 * HOUR);
-    expect(await runVerifierTick(db, { checker })).toEqual({ checked: 0, held: null });
-    expect(asked).toEqual([]);
-  });
-
-  test("a swap on a tail's first row retries from nothing, and still only once", () => {
-    setup();
-    db.query("DELETE FROM starlink_verification_log WHERE error IS NULL").run();
-    expect(getSwapRetry(db, TAIL, "united")?.clockFrom).toBe(0);
-    logRow(T0, { flight: "UA1020", swappedWith: OTHER });
-    expect(getSwapRetry(db, TAIL, "united")).toBeNull();
-  });
 });

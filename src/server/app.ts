@@ -2191,7 +2191,7 @@ const MISMATCH_NOTES = {
   verified_at:
     "When the verdict on the row was last written, which can be later than the check it rests on. last_checked_at is our newest clean check of the aircraft, the time its /fleet/{tail} page gives as the latest check; null when we hold none.",
   last_attempt_at:
-    "Our newest attempt to check the aircraft, clean or not; null when we hold none. last_attempt_result says what it gave: read (a clean check, so last_checked_at is the same time), other_aircraft (the flight we looked up had another aircraft, so nothing was learned), error, or no_reading (the page named no provider or no aircraft). The next re-check is timed from this attempt, whatever it gave, except that a disputed aircraft whose attempt found another aircraft is tried once more soon, on another flight.",
+    "Our newest attempt to check the aircraft, clean or not; null when we hold none. last_attempt_result says what it gave: read (a clean check, so last_checked_at is the same time), other_aircraft (the flight we looked up had another aircraft, so nothing was learned), error, or no_reading (the page named no provider or no aircraft). The next re-check is timed from this attempt, whatever it gave.",
 };
 
 const apiMismatches: Handler = ({ reader, tenant }) => {
