@@ -332,6 +332,7 @@ import {
   classifyPreload,
   classifyRequest,
   classifyVisitSource,
+  landingTags,
   metrics,
   normalizeAircraftType,
   normalizeAirlineTag,
@@ -721,7 +722,7 @@ function countRequest(
   server?: SocketPeer
 ): void {
   const client = requestClientTags(req, url);
-  metrics.increment(COUNTERS.HTTP_REQUEST, {
+  const tags = {
     method: normalizeHttpMethod(req.method),
     route: metricRoute(m),
     status_code: status,
@@ -731,7 +732,30 @@ function countRequest(
     visit_source: classifyVisitSource(req, url, String(client.client_class)),
     market: requestMarket(req, tenant, server),
     preload: classifyPreload(req),
-  });
+  };
+  metrics.increment(COUNTERS.HTTP_REQUEST, tags);
+  // Read from the very tags http.request just carried, so the landing count
+  // is a subset of it by construction and can never disagree on a word.
+  const landing = landingTags(
+    {
+      method: tags.method,
+      status,
+      family: tags.route,
+      pathname: url.pathname,
+      clientClass: String(tags.client_class),
+      visitSource: tags.visit_source,
+      preload: tags.preload,
+    },
+    Date.now()
+  );
+  if (landing) {
+    metrics.increment(COUNTERS.LANDING, {
+      tenant: tags.tenant,
+      airline: tags.airline,
+      ...landing,
+      market: tags.market,
+    });
+  }
 }
 
 function analyticsSnippet(site: SiteConfig): string {
