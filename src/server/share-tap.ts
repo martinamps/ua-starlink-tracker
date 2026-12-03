@@ -29,17 +29,17 @@ const MAX_TAP_BODY = 16;
 const count = (scope: string, action: ShareAction) =>
   metrics.increment(COUNTERS.SHARE_CONTROL, { airline: normalizeScopeTag(scope), action });
 
-/** The body when it is at most MAX_TAP_BODY bytes; a longer one is dropped
- * unread past that, whatever length it declared or did not. */
-export async function shortBody(req: Request): Promise<string | null> {
-  if (Number(req.headers.get("content-length") ?? "0") > MAX_TAP_BODY || !req.body) return null;
+/** The body when it is at most `max` bytes; a longer one is dropped unread
+ * past that, whatever length it declared or did not. */
+export async function shortBody(req: Request, max = MAX_TAP_BODY): Promise<string | null> {
+  if (Number(req.headers.get("content-length") ?? "0") > max || !req.body) return null;
   const reader = req.body.getReader();
   const bytes: number[] = [];
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      if (bytes.length + value.length > MAX_TAP_BODY) {
+      if (bytes.length + value.length > max) {
         await reader.cancel();
         return null;
       }

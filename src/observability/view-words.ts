@@ -19,3 +19,7 @@ export type PlanVia = (typeof PLAN_VIAS)[number];
 /** Whether the plan listed any flight: a nonstop or a connection. */
 export const PLAN_FOUNDS = ["found", "none"] as const;
 export type PlanFound = (typeof PLAN_FOUNDS)[number];
+
+/** A traveller's answer on a flown flight: it had Starlink, or it didn't. */
+export const FLOWN_SAID = ["had", "didnt"] as const;
+export type FlownSaid = (typeof FLOWN_SAID)[number];

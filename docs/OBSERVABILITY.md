@@ -454,6 +454,49 @@ posts to a push service (`gone` removed every subscription of that browser;
 removed subscriptions whose flight had left, under `airline:all`. No flight,
 date, endpoint, address or agent is in the metric, a span or a log.
 
+"Did it have Starlink?" on a flown flight (`src/server/flown-report.ts`,
+`src/database/flown-reports.ts`) rides the same family and tag with one
+address, `POST /static/flown/report`, body `had|didnt {flight} {date}
+{airport} {scope origin|-} {scope destination|-}`. The buttons are on a dated
+page of United's and Alaska's sites, per leg, from two hours after the leg's
+scheduled arrival to two weeks after it; the count of answers shows beside the
+answer, marked as travellers' word. Alaska's answer card names the plane only
+while `flight_assignment_log` holds the flight (a week), so on Alaska's site the
+buttons and the count go after that week. A leg with twenty answers shows no
+buttons. A POST gets an empty 202 when the
+answer is held (`stored`, `duplicate`) and an empty 204 otherwise, and the
+page thanks the traveller only on a 202. The tap is under the `page` meter,
+like the dated page it works out again. It feeds `flown.report` (tags:
+`airline`, `action`, `outcome`, `answer`):
+
+- `action`: `had` or `didnt`; `other` for a POST refused before its body was read.
+- `outcome`: `stored`; `duplicate` (this address already answered this leg);
+  `limited` (this address made its ten taps in the last day: a tap that
+  reached the page's legs counts whether or not it was stored); `full` (the
+  leg holds twenty answers, or the site 500 in the last day); `closed` (the
+  page names no such leg open for answers now: not yet two hours past
+  arrival, past two weeks, or no leg there; a date no leg could be open on
+  is turned away before the page is worked out; and a tap whose page could
+  not be worked out); `invalid` (not one of the
+  lines); `refused` (not a `Sec-Fetch-Site: same-origin` POST from a
+  `client_class:browser` agent on United's or Alaska's site).
+- `answer`: what our page said of the leg when the tap came (`yes`, `no`,
+  `unsaid`), `none` where no leg was found. `stored` taps by `action` over
+  `answer` is the first accuracy figure from outside our own data.
+
+The server works the page's legs out again from the database for each tap
+(no live lookup) and takes the plane, the leg and the time from that, never
+from the caller. An address is the IPv4 address or IPv6 /64 the caller cannot
+write (`ctx.peerIp`), kept only as a keyed hash in the process's memory and
+forgotten on restart; the browser also keeps its own answers
+(`flown_reports_v1` in localStorage) and shows them instead of the buttons.
+A stored row holds the flight, date, leg, the plane we named, what we said,
+the traveller's word and the hour: nothing about the traveller. Nothing reads
+the rows but the count on the same page: no verdict, fleet count, consensus,
+API or MCP answer changes with them. A forger with many addresses can move a
+leg's shown count up to twenty and no further; read `stored` beside browser
+page loads of past dated pages, as for the view counts.
+
 To add a route, add it to `routes` (or `prefixRoutes`) in
 `src/server/app.ts` — the metric tag follows automatically. If a change would
 push the table past the budget, group the new URLs behind a prefix family
