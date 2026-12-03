@@ -95,6 +95,10 @@ export interface AirlineContent {
    * site's question by itself, so it can be quoted whole; llms.txt states the
    * same sentence. Null where the figures or their date aren't there to state. */
   opening?: (s: ContentStats, site: SiteConfig) => string | null;
+  /** One short line under the opening, above a phone's flight form: what a
+   * search reader asks next, each part linked to the page that answers it.
+   * Not part of the opening, which stays one sentence. */
+  openingNote?: (s: ContentStats, site: SiteConfig) => ReactNode;
   /** Header dek under the H1: inline content, one or two sentences. */
   intro: (s: ContentStats) => ReactNode;
   /** Stat strip under the dek (each entry rendered with · separators). */
