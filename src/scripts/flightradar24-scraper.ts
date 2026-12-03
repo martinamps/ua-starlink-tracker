@@ -8,6 +8,7 @@ import { chromium } from "playwright-extra";
 import StealthPlugin from "puppeteer-extra-plugin-stealth";
 import { AIRLINES } from "../airlines/registry";
 import { BROWSER_USER_AGENT } from "../utils/constants";
+import { withTimeout } from "../utils/sleep";
 
 chromium.use(StealthPlugin());
 
@@ -33,6 +34,12 @@ export async function launchFR24Browser(): Promise<Browser> {
     ],
   });
 }
+
+/** page.evaluate has no timeout. On 24 Nov (Qatar) and 3 Dec (Hawaiian, then
+ * Qatar) one hung after the fleet page's ready signal until fleet-sync's 120 s
+ * deadline closed the browser, and the log never said which call it was. */
+const PAGE_STEP_TIMEOUT_MS = 20_000;
+const PAGE_CLOSE_TIMEOUT_MS = 10_000;
 
 export interface FleetPageRow {
   links: { text: string; href: string }[];
@@ -81,7 +88,8 @@ export function parseFleetRows(rows: FleetPageRow[]): FR24Aircraft[] {
  */
 export async function scrapeFlightRadar24Fleet(
   slug = AIRLINES.UA.fr24Slug as string,
-  sharedBrowser?: Browser
+  sharedBrowser?: Browser,
+  { stepTimeoutMs = PAGE_STEP_TIMEOUT_MS }: { stepTimeoutMs?: number } = {}
 ): Promise<FR24ScrapeResult> {
   const result: FR24ScrapeResult = {
     success: false,
@@ -109,10 +117,15 @@ export async function scrapeFlightRadar24Fleet(
 
     // Navigate to fleet page
     console.log("Navigating to FlightRadar24...");
-    await page.goto(`https://www.flightradar24.com/data/airlines/${slug}/fleet`, {
+    const response = await page.goto(`https://www.flightradar24.com/data/airlines/${slug}/fleet`, {
       waitUntil: "domcontentloaded",
       timeout: 45000,
     });
+    // A Cloudflare challenge answers 403 with cf-mitigated and "Just a moment...".
+    const title = await withTimeout(page.title(), stepTimeoutMs, "title").catch(() => "(no title)");
+    console.log(
+      `FR24 ${slug} page: HTTP ${response?.status() ?? "none"}, cf-mitigated ${response?.headers()["cf-mitigated"] ?? "none"}, title ${JSON.stringify(title)}`
+    );
 
     // Wait for initial load
     await page.waitForTimeout(3000);
@@ -157,14 +170,23 @@ export async function scrapeFlightRadar24Fleet(
       { timeout: 15000 }
     );
 
+    const step = <T>(label: string, p: Promise<T>) =>
+      withTimeout(p, stepTimeoutMs, `FR24 ${slug} ${label}`);
+
     // Scroll to load all content
-    await page.evaluate(() => window.scrollTo(0, 500));
+    await step(
+      "scroll",
+      page.evaluate(() => window.scrollTo(0, 500))
+    );
     await page.waitForTimeout(1000);
 
     // "Number of aircraft in fleet: 1644" before the 2026-11 redesign,
     // "Number of aircraft1644" after.
     const totalExpected = parseExpectedFleetSize(
-      await page.evaluate(() => document.body?.textContent ?? "")
+      await step(
+        "page text",
+        page.evaluate(() => document.body?.textContent ?? "")
+      )
     );
     console.log(`Expected fleet size: ${totalExpected}`);
 
@@ -184,18 +206,21 @@ export async function scrapeFlightRadar24Fleet(
     }
 
     console.log("Extracting aircraft data...");
-    const rows: FleetPageRow[] = await page.evaluate(() =>
-      Array.from(document.querySelectorAll('tr, [role="row"]'))
-        .map((row) => ({
-          links: Array.from(row.querySelectorAll('a[href*="/data/aircraft/"]')).map((a) => ({
-            text: a.textContent?.trim() ?? "",
-            href: a.getAttribute("href") ?? "",
-          })),
-          cells: Array.from(row.querySelectorAll('td, [role="cell"]')).map(
-            (td) => td.textContent?.trim() ?? ""
-          ),
-        }))
-        .filter((r) => r.links.length > 0)
+    const rows: FleetPageRow[] = await step(
+      "row extraction",
+      page.evaluate(() =>
+        Array.from(document.querySelectorAll('tr, [role="row"]'))
+          .map((row) => ({
+            links: Array.from(row.querySelectorAll('a[href*="/data/aircraft/"]')).map((a) => ({
+              text: a.textContent?.trim() ?? "",
+              href: a.getAttribute("href") ?? "",
+            })),
+            cells: Array.from(row.querySelectorAll('td, [role="cell"]')).map(
+              (td) => td.textContent?.trim() ?? ""
+            ),
+          }))
+          .filter((r) => r.links.length > 0)
+      )
     );
     const aircraft = parseFleetRows(rows);
     if (totalExpected > 0 && aircraft.length !== totalExpected) {
@@ -210,11 +235,14 @@ export async function scrapeFlightRadar24Fleet(
     result.error = error instanceof Error ? error.message : String(error);
     console.error("Scrape error:", result.error);
   } finally {
-    if (page) await page.close().catch(() => {});
+    // A hung renderer can hold a close too; fleet-sync's deadline is the backstop.
+    const close = (p: Promise<void>) =>
+      withTimeout(p, Math.min(stepTimeoutMs, PAGE_CLOSE_TIMEOUT_MS), "close").catch(() => {});
+    if (page) await close(page.close());
     // A shared browser outlives this call: without this, every slug's context
     // stays open in it until the whole fleet sync ends.
-    if (context) await context.close().catch(() => {});
-    if (browser && ownsBrowser) await browser.close().catch(() => {});
+    if (context) await close(context.close());
+    if (browser && ownsBrowser) await close(browser.close());
   }
 
   return result;

@@ -271,6 +271,7 @@ export async function syncFromSpreadsheet(db: Database): Promise<{
 /** The slowest healthy airline takes about 20 s. */
 export const FR24_AIRLINE_DEADLINE_MS = 120_000;
 const BROWSER_CLOSE_GRACE_MS = 10_000;
+const FR24_RETRY_GAP_MS = 30_000;
 
 export interface FullFleetDeps {
   launch?: () => Promise<Browser>;
@@ -283,6 +284,8 @@ export interface FullFleetDeps {
   airlines?: AirlineConfig[];
   deadlineMs?: number;
   gapMs?: number;
+  /** Pause before the retry pass; 0 turns the pass off. */
+  retryGapMs?: number;
   spreadsheet?: typeof syncFromSpreadsheet;
 }
 
@@ -316,6 +319,11 @@ async function closeBrowser(browser: Browser): Promise<void> {
  * browser's ~1.7 GB stays held (24 Nov, Qatar). Each airline races a deadline;
  * when it trips, the browser is closed (which rejects the hung call) and the
  * next airline launches a fresh one.
+ *
+ * Airlines that failed get one more try, after the others, in a fresh browser.
+ * On 3 Dec Hawaiian and Qatar each hung to the deadline while the airline
+ * after each passed at once in a fresh browser; without a retry both rosters
+ * waited a day.
  */
 export async function syncFullFleet(
   db: Database,
@@ -330,55 +338,75 @@ export async function syncFullFleet(
     airlines = enabledAirlines(),
     deadlineMs = FR24_AIRLINE_DEADLINE_MS,
     gapMs = 5000,
+    retryGapMs = FR24_RETRY_GAP_MS,
     spreadsheet = syncFromSpreadsheet,
   } = deps;
-  const fr24: FR24SyncResult[] = [];
   let browser: Browser | null = null;
+
+  const attempt = async (cfg: AirlineConfig): Promise<FR24SyncResult> => {
+    try {
+      browser ??= await launch();
+    } catch (err) {
+      logError(`fleet-sync: FR24 browser launch failed (${cfg.code})`, err);
+      return failedSync(cfg, err);
+    }
+
+    const abort = new AbortController();
+    const run = syncOne(db, cfg, browser, abort.signal).catch((err) => failedSync(cfg, err));
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const outcome = await Promise.race([
+      run,
+      new Promise<typeof FR24_DEADLINE_ERROR>((resolve) => {
+        timer = setTimeout(() => resolve(FR24_DEADLINE_ERROR), deadlineMs);
+      }),
+    ]);
+    clearTimeout(timer);
+
+    if (outcome !== FR24_DEADLINE_ERROR) return outcome;
+
+    abort.abort();
+    logError(
+      `fleet-sync: FR24 ${cfg.code} (${cfg.fr24Slug}) exceeded ${deadlineMs / 1000}s; closing browser`
+    );
+    metrics.increment(COUNTERS.SCRAPER_SYNC, {
+      source: "fr24",
+      airline: normalizeAirlineTag(cfg.code),
+      status: "timeout",
+    });
+    const hung = browser;
+    browser = null;
+    await closeBrowser(hung);
+    return failedSync(cfg, FR24_DEADLINE_ERROR);
+  };
+
+  const tried: Array<{ cfg: AirlineConfig; result: FR24SyncResult }> = [];
   try {
-    for (const [i, cfg] of airlines.entries()) {
+    for (const cfg of airlines) {
       if (!cfg.fr24Slug) continue;
-      if (i > 0) await sleep(gapMs);
-      try {
-        browser ??= await launch();
-      } catch (err) {
-        logError(`fleet-sync: FR24 browser launch failed (${cfg.code})`, err);
-        fr24.push(failedSync(cfg, err));
-        continue;
+      if (tried.length > 0) await sleep(gapMs);
+      tried.push({ cfg, result: await attempt(cfg) });
+    }
+
+    const failed = tried.filter((t) => !t.result.success);
+    if (retryGapMs > 0 && failed.length > 0) {
+      if (browser) {
+        await closeBrowser(browser);
+        browser = null;
       }
-
-      const abort = new AbortController();
-      const run = syncOne(db, cfg, browser, abort.signal).catch((err) => failedSync(cfg, err));
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      const outcome = await Promise.race([
-        run,
-        new Promise<typeof FR24_DEADLINE_ERROR>((resolve) => {
-          timer = setTimeout(() => resolve(FR24_DEADLINE_ERROR), deadlineMs);
-        }),
-      ]);
-      clearTimeout(timer);
-
-      if (outcome !== FR24_DEADLINE_ERROR) {
-        fr24.push(outcome);
-        continue;
+      for (const [i, t] of failed.entries()) {
+        await sleep(i === 0 ? retryGapMs : gapMs);
+        info(
+          `fleet-sync: retrying FR24 ${t.cfg.code} (${t.cfg.fr24Slug}) once in a fresh browser; first try: ${t.result.error}`
+        );
+        t.result = await attempt(t.cfg);
+        if (t.result.success) info(`fleet-sync: FR24 ${t.cfg.code} retry succeeded`);
+        else logError(`fleet-sync: FR24 ${t.cfg.code} retry failed`, t.result.error);
       }
-
-      abort.abort();
-      logError(
-        `fleet-sync: FR24 ${cfg.code} (${cfg.fr24Slug}) exceeded ${deadlineMs / 1000}s; closing browser`
-      );
-      metrics.increment(COUNTERS.SCRAPER_SYNC, {
-        source: "fr24",
-        airline: normalizeAirlineTag(cfg.code),
-        status: "timeout",
-      });
-      fr24.push(failedSync(cfg, FR24_DEADLINE_ERROR));
-      const hung = browser;
-      browser = null;
-      await closeBrowser(hung);
     }
   } finally {
     if (browser) await closeBrowser(browser);
   }
+  const fr24 = tried.map((t) => t.result);
 
   // Spreadsheet sync remains UA-only — no other airline has a community sheet.
   const spreadsheetResult = await spreadsheet(db);
