@@ -14,6 +14,7 @@ import {
   fetchAllSheets,
   parseSheetTabs,
   reconcileSheetTabs,
+  sheetTabKey,
 } from "../src/utils/utils";
 import { addPlane, makeSyntheticDb } from "./helpers";
 
@@ -229,25 +230,28 @@ describe("sheet tab reconciliation", () => {
     expect(result.starlinkAircraft.length).toBeGreaterThan(0);
   });
 
-  test("a deleted tab that still has listings refuses", async () => {
-    await expect(
-      fetchAllSheets({
-        listedGids: new Set([String(goneGid)]),
-        fetchTabs: liveMinus(goneGid),
-        fetchCsv: async () => csv,
-      })
-    ).rejects.toThrow(/deleted upstream/);
+  // The hold itself, end to end through the roster replace, is in
+  // tests/sheet-tab-hold.test.ts.
+  test("a deleted tab that still has listings is held, not read", async () => {
+    const result = await fetchAllSheets({
+      listedTabs: new Set([sheetTabKey("express", goneGid)]),
+      fetchTabs: liveMinus(goneGid),
+      fetchCsv: async () => csv,
+    });
+    expect(result.held).toEqual([{ gid: goneGid, fleet: "express", reason: "vanished" }]);
+    expect(result.starlinkAircraft.length).toBeGreaterThan(0);
   });
 
-  test("a transient error on a live tab still aborts the whole run", async () => {
-    await expect(
-      fetchAllSheets({
-        fetchTabs: liveMinus(-1),
-        fetchCsv: async (_doc, gid) => {
-          if (gid === 13) throw new Error("HTTP error! Status: 503");
-          return csv;
-        },
-      })
-    ).rejects.toThrow(/partial DELETE/);
+  test("an error on a live tab holds that tab, not the whole run", async () => {
+    const result = await fetchAllSheets({
+      fetchTabs: liveMinus(-1),
+      fetchCsv: async (_doc, gid) => {
+        if (gid === 13) throw new Error("HTTP error! Status: 503");
+        return csv;
+      },
+    });
+    expect(result.held).toContainEqual({ gid: 13, fleet: "express", reason: "failed" });
+    expect(result.held.every((h) => h.gid === 13 && h.reason === "failed")).toBe(true);
+    expect(result.starlinkAircraft.length).toBeGreaterThan(0);
   });
 });

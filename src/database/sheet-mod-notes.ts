@@ -22,9 +22,18 @@ export function replaceSheetModNotes(
   db: Database,
   airline: string,
   notes: TailModNote[],
-  nowSec = unixNow()
+  nowSec = unixNow(),
+  /** Replace only these tails' notes and keep the rest: the read could not
+   * see every tab, so a note it didn't meet may still stand. */
+  onlyTails?: ReadonlySet<string>
 ): void {
-  db.query("DELETE FROM sheet_mod_notes WHERE airline = ?").run(airline);
+  if (onlyTails) {
+    const drop = db.query("DELETE FROM sheet_mod_notes WHERE airline = ? AND tail_number = ?");
+    for (const tail of new Set([...onlyTails, ...notes.map((n) => n.tail)]))
+      drop.run(airline, tail);
+  } else {
+    db.query("DELETE FROM sheet_mod_notes WHERE airline = ?").run(airline);
+  }
   const insert = db.query(
     `INSERT OR IGNORE INTO sheet_mod_notes
        (airline, tail_number, station, started, due_back, unsure, holds_until, read_at)
