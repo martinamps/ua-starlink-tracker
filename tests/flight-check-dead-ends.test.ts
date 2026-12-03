@@ -84,13 +84,13 @@ describe("a tail number typed where a flight goes", () => {
     expect((await get("/fleet/N1UA", UA)).status).toBe(200);
   });
 
-  test("Alaska: no tail pages, so a tail we track goes to its row on the fleet page", async () => {
-    for (const path of ["/check-flight/N7AS", "/check-flight/n7as/2026-11-25", "/fleet/N7AS"]) {
+  test("Alaska: a tail we track goes to its own page, as on United", async () => {
+    for (const path of ["/check-flight/N7AS", "/check-flight/n7as/2026-11-25"]) {
       const res = await get(path, AS);
       expect(res.status, path).toBe(302);
-      expect(res.headers.get("location"), path).toBe(`https://${AS}/fleet#t-N7AS`);
+      expect(res.headers.get("location"), path).toBe(`https://${AS}/fleet/N7AS`);
     }
-    expect((await page("/fleet", AS)).body).toContain('id="t-N7AS"');
+    expect((await get("/fleet/N7AS", AS)).status).toBe(200);
   });
 
   test("the hub: to the airline's tail page where it has one, else the hub's own fleet row", async () => {
@@ -99,11 +99,13 @@ describe("a tail number typed where a flight goes", () => {
       expect(res.status, path).toBe(302);
       expect(res.headers.get("location"), path).toBe(`https://${UA}/fleet/N1UA`);
     }
-    for (const [path, tail] of [
-      ["/check-flight/N7AS", "N7AS"],
-      ["/fleet/N7AS", "N7AS"],
-      ["/fleet/N2HA", "N2HA"],
-    ]) {
+    for (const path of ["/check-flight/N7AS", "/fleet/N7AS"]) {
+      const res = await get(path, HUB);
+      expect(res.status, path).toBe(302);
+      expect(res.headers.get("location"), path).toBe(`https://${AS}/fleet/N7AS`);
+    }
+    // Hawaiian's site has no tail pages, so the hub keeps its row.
+    for (const [path, tail] of [["/fleet/N2HA", "N2HA"]]) {
       const res = await get(path, HUB);
       expect(res.status, path).toBe(302);
       expect(res.headers.get("location"), path).toBe(`https://${HUB}/fleet#t-${tail}`);

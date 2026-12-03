@@ -3224,11 +3224,16 @@ The homepage element with HTML id \`starlink-stat\` gives the count: how many ${
   // An airport whose page indexes, so the example is one the sitemap lists.
   const boardAirport = features.airportPages ? busiestIndexableAirport(reader) : undefined;
   // The newest find whose page indexes, so the example is one the sitemap lists.
-  const exampleTail = features.tailPages
-    ? indexableTails(reader)
-        .filter((t) => t.found)
-        .sort((a, b) => (b.found ?? "").localeCompare(a.found ?? ""))[0]?.tail
-    : undefined;
+  // An airline whose planes all came in bulk (Alaska) has no dated find: any
+  // page the sitemap lists will do.
+  const tailIndex = features.tailPages ? indexableTails(reader) : [];
+  const exampleTail =
+    tailIndex.filter((t) => t.found).sort((a, b) => (b.found ?? "").localeCompare(a.found ?? ""))[0]
+      ?.tail ?? tailIndex[0]?.tail;
+  // Where the airline's site shows no Wi-Fi, no check of ours "read" anything.
+  const tailAnswers = verifierReadsWifi(cfg)
+    ? "whether it has Starlink, when it joined the list, what our last check of it read, and its coming flights"
+    : "whether it has Starlink and what that rests on, when the airline's site last showed it on a flight, and its coming flights";
   const checkFlightExampleUrl = sampleFlight
     ? `https://${host}/check-flight/${sampleFlight}/${exampleDate}`
     : `https://${host}/check-flight`;
@@ -3246,7 +3251,7 @@ The homepage element with HTML id \`starlink-stat\` gives the count: how many ${
       ? `**"Which flights from ${boardAirport} have Starlink?"** → https://${host}/routes/${boardAirport} lists every ${name} departure from ${boardAirport} with a Starlink plane assigned in the next ${DEPARTURE_WINDOW_HOURS} hours, by destination, and how many Starlink planes flew from there in the last few days.`
       : null,
     exampleTail
-      ? `**"Does plane ${exampleTail} have Starlink?"** → https://${host}/fleet/${exampleTail} answers for that one aircraft: whether it has Starlink, when it joined the list, what our last check of it read, and its coming flights. Every ${name} aircraft has one, at the same address with its own tail number.`
+      ? `**"Does plane ${exampleTail} have Starlink?"** → https://${host}/fleet/${exampleTail} answers for that one aircraft: ${tailAnswers}. Every ${name} aircraft has one, at the same address with its own tail number.`
       : null,
     // A past flight, for "it wasn't working": the aircraft is all we can
     // speak to, and the line says so before an assistant fills the gap.

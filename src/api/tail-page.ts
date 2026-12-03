@@ -9,8 +9,9 @@
  * Starlink shows none.
  */
 
-import { aircraftName } from "../airlines/aircraft-families";
-import { type AirlineConfig, VERIFIER_SITE } from "../airlines/registry";
+import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
+import { typeGapSentences } from "../airlines/published-count";
+import { type AirlineConfig, VERIFIER_SITE, verifierReadsWifi } from "../airlines/registry";
 import { fittingPhrase, pipelinePhrase } from "../components/fleet/pipeline";
 import { firstFlightLabel, operatorLabel } from "../components/newly-equipped-page";
 import { capitalize, fmt, shortDate, zonedDeparture } from "../components/ui/format";
@@ -18,7 +19,7 @@ import type { Tone } from "../components/ui/tone-classes";
 import { firstReadNote } from "../database/first-read";
 import type { ScopedReader } from "../database/reader";
 import { unixNow } from "../database/sql/windows";
-import type { TailAnswerKind, TailFlight, TailRecord } from "../database/tails";
+import type { TailAnswerKind, TailFlight, TailListingOrigin, TailRecord } from "../database/tails";
 import { TAIL_RECENT_DAYS, tailFlightPair } from "../database/tails";
 import type { FleetProgressTailRow } from "../types";
 import { routePlannerPath } from "../utils/airport-renames";
@@ -26,6 +27,7 @@ import { airportTimezone } from "../utils/airport-tz";
 import { article } from "../utils/grammar";
 import { wifiPhrase } from "../utils/reported-reason";
 import { utcToday } from "../utils/sheet-mod-note";
+import { siteShowsAircraftNotWifi } from "./check-flight-core";
 
 /** Rows in each flight list; a tail flies six or more legs a day. */
 export const TAIL_FLIGHT_ROWS = 12;
@@ -378,6 +380,150 @@ function flightRow(f: TailFlight, opts: TailPageOptions): TailFlightRow {
   };
 }
 
+/**
+ * An airline whose site shows which aircraft flies a flight and never its
+ * Wi-Fi (Alaska): no check of ours reads Starlink there, so nothing on the
+ * page may say one did, or that one will. The answer rests on what names the
+ * plane instead: a rule the airline states for the whole type, a list, or the
+ * airline's own chart for the type when it counts planes it doesn't name.
+ */
+interface SiteOnly {
+  cfg: AirlineConfig;
+  /** "alaskaair.com shows which aircraft flies a flight, not its Wi-Fi". */
+  limit: string;
+  site: string;
+  typeName: string | null;
+  /** Every plane of this type is counted by the airline's own rule. */
+  byType: boolean;
+  /** The chart's sentence for this plane's type, where it counts planes we can't name. */
+  gap: string | null;
+}
+
+const LISTED_BY: Record<TailListingOrigin, string | null> = {
+  sheet: "A fleet list names it with Starlink.",
+  community: "A community list names it with Starlink.",
+  discovery: null,
+  type_rule: null,
+};
+
+const LISTED_FROM: Record<TailListingOrigin, string> = {
+  sheet: "from a fleet list",
+  community: "from a community list",
+  discovery: "found by our own check",
+  type_rule: "by its type",
+};
+
+function siteOnlyVerdict(r: TailRecord, s: SiteOnly): { verdict: string; tone: Tone } {
+  switch (r.kind) {
+    case "verified":
+    case "listed":
+      return s.byType ? VERDICT.verified : { verdict: "Likely yes", tone: "success" };
+    case "unchecked":
+      return { verdict: s.gap ? "Can't tell yet" : "Not on our list", tone: "neutral" };
+    default:
+      return VERDICT[r.kind];
+  }
+}
+
+function siteOnlyAnswer(
+  r: TailRecord,
+  s: SiteOnly,
+  nowSec: number
+): { answer: string; note: string | null } {
+  const { tail } = r;
+  const { cfg, typeName } = s;
+  switch (r.kind) {
+    case "verified":
+    case "listed": {
+      if (s.byType && typeName) {
+        return {
+          answer: `${tail} has Starlink.`,
+          note: `${cfg.shortName} counts every ${cfg.shortName} ${typeName} as connected to Starlink, and ${tail} is one. It is in our count.`,
+        };
+      }
+      const by = r.listing ? LISTED_BY[r.listing.origin] : null;
+      return {
+        answer: `${tail} is on our list of Starlink aircraft.`,
+        note: `${by ? `${by} ` : ""}Our checks can't confirm it: ${s.limit}. It is in our count.`,
+      };
+    }
+    case "observed":
+      return {
+        answer: `Our roster marks ${tail} with Starlink, but no list we read names the plane yet.`,
+        note: "It is not in our count until a listing stands behind it.",
+      };
+    case "unchecked":
+      return s.gap
+        ? {
+            answer: `We can't tell whether ${tail} has Starlink yet.`,
+            note: `${s.gap} Our checks can't tell which: ${s.limit}.`,
+          }
+        : {
+            answer: `${tail} is not on any Starlink list we read.`,
+            note: `A check of ours can't add it: ${s.limit}.`,
+          };
+    default:
+      return answerFor(r, s.site, nowSec);
+  }
+}
+
+/** "How we know", without a reading: the check sees the plane, not its Wi-Fi. */
+function siteOnlyEvidence(r: TailRecord, s: SiteOnly): TailFact[] {
+  const facts: TailFact[] = [];
+  const { listing, checks } = r;
+  const equipped = r.kind === "verified" || r.kind === "listed";
+  if (equipped && s.byType && s.typeName) {
+    facts.push({
+      label: "Why it counts",
+      value: `${s.cfg.shortName} counts every ${s.typeName} it flies as connected`,
+    });
+  } else if (equipped && listing?.found) {
+    facts.push({
+      label: "On our list since",
+      value: `${shortDate(listing.found)}${listing.foundApprox ? " or earlier" : ""}, ${LISTED_FROM[listing.origin]}`,
+    });
+  }
+  if (checks.last) {
+    facts.push({
+      label: `Last seen on ${s.site}`,
+      value: `${shortDate(checks.last.checked_at)}${checks.last.flight_number ? `, as the aircraft on ${checks.last.flight_number}` : ""}`,
+    });
+    facts.push({
+      label: `Times ${s.site} named it on a flight`,
+      value: `${fmt(checks.total)}${checks.since ? `, since ${shortDate(checks.since)}` : ""}`,
+    });
+  }
+  if (r.firstFlight) {
+    facts.push({
+      label: "First seen flying Starlink",
+      value: `${firstFlightLabel(r.firstFlight)}, ${shortDate(r.firstFlight.departed_at)}`,
+    });
+  }
+  return facts;
+}
+
+function siteOnlyDated(r: TailRecord, s: SiteOnly): string | null {
+  const equipped = r.kind === "verified" || r.kind === "listed";
+  const parts = [
+    equipped && !s.byType && r.listing?.found
+      ? `on our list since ${shortDate(r.listing.found)}${r.listing.foundApprox ? " or earlier" : ""}`
+      : null,
+    r.checks.last ? `last seen on ${s.site} ${shortDate(r.checks.last.checked_at)}` : null,
+  ].filter(Boolean);
+  return parts.length > 0 ? `${capitalize(parts.join(", "))}.` : null;
+}
+
+/** The chart's sentence for one type: "Alaska counts 24 of its 79 737 MAX 9s
+ * with Starlink (…). It doesn't say which aircraft, so we list none by tail
+ * yet." Null where the chart names no more of the type than we do. */
+function typeGap(cfg: AirlineConfig, reader: ScopedReader, raw: string | null): string | null {
+  if (!raw) return null;
+  const gaps = reader.getProgrammeHeadline()?.chartGaps;
+  const family = normalizeAircraftType(raw);
+  const types = gaps?.types.filter((t) => t.family === family) ?? [];
+  return gaps && types.length > 0 ? typeGapSentences(cfg, { ...gaps, types }) : null;
+}
+
 export function buildTailPage(
   cfg: AirlineConfig,
   reader: ScopedReader,
@@ -400,6 +546,16 @@ export function buildTailPage(
   const typeHref = raw ? (opts.typeHrefFor?.(raw) ?? null) : null;
   const inPipeline = pipelineAnswer(r);
   const fitting = fittingAnswer(r);
+  const siteOnly: SiteOnly | null = verifierReadsWifi(cfg)
+    ? null
+    : {
+        cfg,
+        limit: siteShowsAircraftNotWifi(cfg),
+        site,
+        typeName: raw ? aircraftName(raw) : null,
+        byType: !!raw && cfg.typeDeterministicWifi?.(raw) === "confirmed",
+        gap: r.kind === "unchecked" ? typeGap(cfg, reader, raw) : null,
+      };
   return {
     tail,
     airline: cfg.shortName,
@@ -408,7 +564,9 @@ export function buildTailPage(
     ...VERDICT[r.kind],
     ...(inPipeline ? { verdict: inPipeline.verdict, tone: inPipeline.tone } : {}),
     ...(fitting ? { verdict: "Not yet", tone: "neutral" as const } : {}),
-    ...answerFor(r, site, nowSec),
+    ...(siteOnly && !inPipeline && !fitting
+      ? { ...siteOnlyVerdict(r, siteOnly), ...siteOnlyAnswer(r, siteOnly, nowSec) }
+      : answerFor(r, site, nowSec)),
     installStatus: fitting
       ? "being fitted"
       : inPipeline && r.pipeline
@@ -416,9 +574,9 @@ export function buildTailPage(
         : null,
     typeName: raw ? aircraftName(raw) : null,
     typeHref,
-    evidence: evidenceFacts(r, site, nowSec),
+    evidence: siteOnly ? siteOnlyEvidence(r, siteOnly) : evidenceFacts(r, site, nowSec),
     plane: planeFacts(r, cfg, typeHref),
-    dated: datedSentence(r),
+    dated: siteOnly ? siteOnlyDated(r, siteOnly) : datedSentence(r),
     faaRead: r.faa ? shortDate(r.faa.last_refreshed) : null,
     upcoming: upcoming
       .filter((f) => f.departure_time >= nowSec)

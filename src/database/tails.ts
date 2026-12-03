@@ -152,6 +152,22 @@ export interface TailListing {
   foundApprox: boolean;
   /** Written by our own discovery rather than the airline's fleet sheet. */
   ownDiscovery: boolean;
+  /** What wrote the listing, for an airline whose own check can't say. */
+  origin: TailListingOrigin;
+}
+
+/**
+ * Who named the plane: the fleet sheet, our discovery, a rule that settles a
+ * whole type (Alaska's E175s: "type_deterministic", or a seed's "*_seed"), or
+ * a curated community list ("flyertalk_*").
+ */
+export type TailListingOrigin = "sheet" | "discovery" | "type_rule" | "community";
+
+export function listingOrigin(sheetGid: string | null): TailListingOrigin {
+  if (sheetGid === "discovery") return "discovery";
+  if (sheetGid === "type_deterministic" || /_seed$/.test(sheetGid ?? "")) return "type_rule";
+  if (/^flyertalk_/.test(sheetGid ?? "")) return "community";
+  return "sheet";
 }
 
 export interface TailFleetRow {
@@ -287,7 +303,9 @@ export function getTailRecord(
        ORDER BY ${LISTING_ORDER} LIMIT 1`
     )
     .get(tail, airline) as
-    | (Omit<TailListing, "foundApprox" | "ownDiscovery"> & { sheet_gid: string | null })
+    | (Omit<TailListing, "foundApprox" | "ownDiscovery" | "origin"> & {
+        sheet_gid: string | null;
+      })
     | null;
   if (!fleet && !row) return null;
 
@@ -307,6 +325,7 @@ export function getTailRecord(
           (isBulkRow(row.sheet_gid, found, flyertalkFirstSyncDays(db)) ||
             massImportDays(db, airline).has(found)),
         ownDiscovery: row.sheet_gid === "discovery",
+        origin: listingOrigin(row.sheet_gid),
       }
     : null;
 

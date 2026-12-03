@@ -1947,6 +1947,9 @@ export const SITES: Record<string, SiteConfig> = {
       ...AIRLINE_SITE_FEATURES,
       methodologyPage: true,
       aircraftPages: true,
+      // One page per plane on Alaska's roster; what each may say follows
+      // what Alaska's site shows (api/tail-page.ts, verifierReadsWifi).
+      tailPages: true,
       intentPages: true,
       freePage: true,
       flownReports: true,

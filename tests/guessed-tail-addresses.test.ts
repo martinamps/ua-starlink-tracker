@@ -68,20 +68,15 @@ describe("a guessed address for a plane", () => {
     expect((await get("/aircraft/N1UA", UA, "POST")).status).toBe(404);
   });
 
-  test("Alaska: no tail pages, so the tail goes straight to its row on the fleet page", async () => {
+  test("Alaska: the tail goes straight to its own page, as on United", async () => {
     for (const family of FAMILIES) {
-      const res = await get(`/${family}/N7AS`, AS);
-      expect(res.status, family).toBe(302);
-      expect(res.headers.get("location"), family).toBe(`https://${AS}/fleet#t-N7AS`);
+      await expectOneHop(`/${family}/N7AS`, AS, 301, `https://${AS}/fleet/N7AS`);
     }
-    expect(await (await get("/fleet", AS)).text()).toContain('id="t-N7AS"');
   });
 
   test("the hub places a tail where its /fleet/ address does", async () => {
     await expectOneHop("/aircraft/N1UA", HUB, 301, `https://${UA}/fleet/N1UA`);
-    const row = await get("/tail/N7AS", HUB);
-    expect(row.status).toBe(302);
-    expect(row.headers.get("location")).toBe(`https://${HUB}/fleet#t-N7AS`);
+    await expectOneHop("/tail/N7AS", HUB, 301, `https://${AS}/fleet/N7AS`);
   });
 
   test("only a tail the host can place moves: every other guess stays a 404", async () => {
