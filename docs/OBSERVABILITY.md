@@ -288,7 +288,7 @@ metric tag. `data` holds:
 |---|---|
 | `kind` | `flight` (a flight number) or `status` (the airline-status tool) |
 | `code` | `flight` only: the designator typed, three letters as ICAO (`DAL`), else two characters as IATA (`DY`, `3K`); `unparsed` when the input isn't a flight number's shape. Never the number or the raw input |
-| `name` | `status` only: the name asked, lowercased, letters, digits and `space - ' & .` only, a run of four or more digits as `#`, at most 40 characters; `blank` or `non_string` |
+| `name` | `status` only: the name asked, lowercased, letters, digits and `space - ' & .` only, a run of four or more digits as `#`, at most 40 characters; `blank` (empty after cleaning, or holding an `@` or a domain such as `example.com`) or `non_string` |
 | `route` | `check_flight`, `check_any_flight`, `predict_flight` or `mcp` |
 | `site` | the tenant or MCP scope asked: `UA`, `HA`, `AS`, `QR`, … or `ALL` (the hub) |
 | `asker` | `people` (our own page or our store extension; a script can forge either), `unsure` (a browser's agent off our pages: the API opened directly, another site, a script dressed as a browser), `assistant` (an MCP client other than a bot), `robot` (named crawlers, bare scripts, our own live check, an MCP call with no or a bot agent) |
@@ -299,21 +299,33 @@ lines a minute; past that it counts what it left out and says so once, in a
 `warn` line from the same logger the next minute it writes (the metric still
 counts every ask). Logs keep 15 days.
 
-Read a week back by airline, people and robots apart (Datadog log analytics,
-or `analyze_datadog_logs`), from `now-7d`:
+Read a week back by site and airline, people and robots apart (Datadog log
+analytics, or `analyze_datadog_logs`), from `now-7d`:
 
 ```
 filter:        service:ua-starlink-tracker @logger:asked-airline @data.kind:*
-extra_columns: @data.kind, @data.code, @data.name, @data.asker, @data.site (varchar)
-SELECT "@data.kind", "@data.code", "@data.name", "@data.asker", count(*)
+extra_columns: @data.kind, @data.site, @data.code, @data.name, @data.asker (varchar)
+SELECT "@data.site", "@data.kind", "@data.code", "@data.name", "@data.asker", count(*)
 FROM logs
-GROUP BY "@data.kind", "@data.code", "@data.name", "@data.asker"
+GROUP BY "@data.site", "@data.kind", "@data.code", "@data.name", "@data.asker"
 ORDER BY count(*) DESC
 ```
 
-Add `"@data.site"` to the `SELECT` and `GROUP BY` to keep the hub apart from
-the airline sites. In the Log Explorer the same filter, grouped by
-`@data.code` and `@data.asker`, draws it.
+A line says the asked site, or the asked route, lacks the code, not that we
+hold nothing on it. A flight number of an airline we hold writes a line when
+it is asked on another airline's site, or on a route that doesn't answer it
+(the hub's `/api/check-flight` answers United only). To list only absent
+airlines, add this to the filter. It holds every code in
+`src/airlines/registry.ts`: each airline's `iata` and `icao`, and its
+`operators` and `sharedOperators` (United's regionals among them).
+`tests/asked-airline.test.ts` fails when the registry and this list differ.
+
+```
+held-codes:    -@data.code:(AF OR AFR OR AS OR ASA OR ASH OR AWI OR C5 OR EI OR EIN OR G7 OR GJS OR HA OR HAL OR OO OR QR OR QTR OR QX OR QXE OR RPA OR SAS OR SK OR SKW OR TZP OR UA OR UAL OR UCA OR VIR OR VS OR YV OR YX OR ZG OR ZW)
+```
+
+In the Log Explorer the same filter, grouped by `@data.site`, `@data.code` and
+`@data.asker`, draws it.
 
 ### Route Tag Cardinality (`http.request` and friends)
 

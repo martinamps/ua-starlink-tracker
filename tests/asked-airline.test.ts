@@ -7,6 +7,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { AIRLINES } from "../src/airlines/registry";
 import { createReaderFactory } from "../src/database/reader";
 import {
   askedAirlineLog,
@@ -105,10 +106,30 @@ describe("askedAirlineName", () => {
     expect(askedAirlineName("Tui-Airways & Co.")).toBe("tui-airways & co.");
   });
 
-  test("keeps no long number, mail address or long text", () => {
+  test("keeps no long number or long text", () => {
     expect(askedAirlineName("Delta 4155551234")).toBe("delta #");
-    expect(askedAirlineName("me@example.com")).toBe("me example.com");
     expect(askedAirlineName("x".repeat(200)).length).toBe(40);
+  });
+
+  test.each([
+    "me@example.com",
+    "Ryanair me@example.com",
+    "Ryanair, write to me @ example",
+    "me\uFF20example.com",
+    "example.com",
+    "Book at WWW.RYANAIR.COM",
+    "mail.co.uk please",
+    "ryanair.ie",
+    "jet2.com",
+    "flyｅｘａｍｐｌｅ．ｃｏｍ",
+  ])("a name holding a mail address or a domain is blank: %p", (raw) => {
+    expect(askedAirlineName(raw)).toBe("blank");
+  });
+
+  test("dotted names that aren't a domain are kept", () => {
+    expect(askedAirlineName("U.S. Airways")).toBe("u.s. airways");
+    expect(askedAirlineName("St. Kitts Air")).toBe("st. kitts air");
+    expect(askedAirlineName("Air 2.0")).toBe("air 2.0");
   });
 
   test("blank and non-string asks", () => {
@@ -271,6 +292,19 @@ describe("airline-status asks for an airline we hold nothing on", () => {
     expect(reasons).toEqual(["none", "none"]);
   });
 
+  test("a mail address asked as the airline is logged blank", async () => {
+    await tool(
+      HUB_HOST,
+      "get_airline_starlink_status",
+      { airline: "me@example.com" },
+      "Claude-User"
+    );
+    expect(lines).toEqual([
+      expect.objectContaining({ kind: "status", name: "blank", site: "ALL" }),
+    ]);
+    expect(JSON.stringify(lines)).not.toContain("example");
+  });
+
   test("an airline's own server: an unknown name is logged with its site", async () => {
     await tool(UA_HOST, "get_airline_starlink_status", { airline: "Nobody Air" });
     expect(lines).toEqual([
@@ -290,5 +324,24 @@ describe("airline-status asks for an airline we hold nothing on", () => {
     );
     expect(r.status).toBe(200);
     expect(lines[0]).toMatchObject({ name: "nobody air", site: "ALL" });
+  });
+});
+
+describe("the read-back's held-code filter", () => {
+  test("lists exactly the codes the airline registry holds", async () => {
+    const doc = await Bun.file(new URL("../docs/OBSERVABILITY.md", import.meta.url)).text();
+    const filter = doc.match(/^held-codes:\s+-@data\.code:\(([^)]*)\)$/m);
+    expect(filter).not.toBeNull();
+    const listed = (filter?.[1] ?? "").split(" OR ").map((c) => c.trim());
+    const held = new Set<string>();
+    for (const a of Object.values(AIRLINES)) {
+      held.add(a.iata);
+      held.add(a.icao);
+      for (const o of [...a.operators, ...(a.sharedOperators ?? [])]) {
+        held.add(o.iata);
+        held.add(o.icao);
+      }
+    }
+    expect(listed).toEqual([...held].sort());
   });
 });
