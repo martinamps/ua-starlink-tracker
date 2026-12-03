@@ -2545,6 +2545,18 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           by: "airline",
         },
       },
+      {
+        // A note to SkyMiles members on Wi-Fi in general. It names Viasat's
+        // satellites as boosting speeds meanwhile, and neither Amazon Leo nor
+        // Starlink.
+        fact: "Delta's chief executive wrote to SkyMiles members that more than 95% of Delta's aircraft are now equipped with fast, free global Wi-Fi, that coverage reached its trans-Pacific routes the month before, and that early next year Delta will offer free Wi-Fi on its entire fleet.",
+        asOf: "2026-11-21",
+        source: {
+          label: "Delta News Hub",
+          url: "https://news.delta.com/update-ed-bastian-skymiles-members-whats-new-and-whats-next-delta",
+          by: "airline",
+        },
+      },
     ],
   },
   {
