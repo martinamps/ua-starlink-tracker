@@ -68,17 +68,23 @@ export function askedCarrierCode(flightNumber: string | null | undefined): strin
 
 const NAME_MAX = 40;
 
+// An "@" anywhere, or two labels joined by a dot ending in a 2+-letter label
+// (example.com, mail.co.uk), is a mail address or a site, never an airline's
+// name. "u.s. air" and "tui & co." don't match.
+const ADDRESS_SHAPE = /@|[\p{L}\p{M}\p{N}_-]\.\p{L}{2,}/u;
+
 /**
  * An airline name as asked, made safe to keep: lowercased, letters, digits and
  * the marks airline names use (space - ' & .) only, a run of four or more
  * digits blanked to "#" (no phone or booking number survives), 40 characters
- * at most. Empty after cleaning is "blank"; a non-string argument "non_string".
+ * at most. A name holding a mail address or a domain is "blank", as is one
+ * empty after cleaning; a non-string argument is "non_string".
  */
 export function askedAirlineName(raw: unknown): string {
   if (typeof raw !== "string") return "non_string";
-  const cleaned = raw
-    .normalize("NFKC")
-    .toLowerCase()
+  const folded = raw.normalize("NFKC").toLowerCase();
+  if (ADDRESS_SHAPE.test(folded)) return "blank";
+  const cleaned = folded
     .replace(/[^\p{L}\p{N} &'.-]/gu, " ")
     .replace(/\d{4,}/g, "#")
     .replace(/\s+/g, " ")
