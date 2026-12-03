@@ -14,6 +14,7 @@ import type { RolloutTargetDef } from "../src/airlines/targets";
 import { getDailyInstalls, getInstallsBetween } from "../src/database/database";
 import { createApp } from "../src/server/app";
 import type { RecentInstall } from "../src/types";
+import { computeInstallRate } from "../src/utils/install-rate";
 import {
   FIRST_ACCOUNT_MONTH,
   MIN_ACCOUNT_LISTINGS,
@@ -227,8 +228,41 @@ describe("the month's account", () => {
     expect(account.firsts.map((f) => f.name)).toEqual(["777", "737 MAX 9"]);
   });
 
-  test("a day of one batch of listings is named, as /install-rate leaves it out", () => {
+  test("a day of one batch of listings is named", () => {
     expect(account.batchDays).toEqual([{ day: "2026-11-17", installs: 22 }]);
+  });
+
+  test("a batch no bigger than a month before it is a late listing, as /install-rate counts it", () => {
+    const daily = dailyOf([...before, ...nov]);
+    const stats = computeInstallRate({
+      daily,
+      equipped: 630,
+      total: 1639,
+      targets: [],
+      nowMs: Date.UTC(2026, 11, 3),
+    });
+    expect(account.lateDays).toEqual([{ day: "2026-11-17", installs: 22 }]);
+    expect(stats.lateDays).toEqual(account.lateDays);
+    expect(stats.excludedDays).toEqual([]);
+  });
+
+  test("an import far bigger than the months before it stays left out", () => {
+    const early = Array.from({ length: 30 }, (_, i) => ({
+      DateFound: new Date(Date.UTC(2026, 7, 1) + i * 86_400_000).toISOString().slice(0, 10),
+    }));
+    const batch = Array.from({ length: 121 }, () => ({ DateFound: "2026-11-17" }));
+    const imported = computeMonthAccount({
+      month: "2026-11",
+      listings: [],
+      planes: [],
+      daily: dailyOf([...early, ...batch]),
+      targets: [],
+      rosterTotal: 1639,
+      firstFlights: [],
+      milestones: [],
+    });
+    expect(imported.batchDays).toEqual([{ day: "2026-11-17", installs: 121 }]);
+    expect(imported.lateDays).toEqual([]);
   });
 
   test("pace: what each target needed a month from the month's first day", () => {
