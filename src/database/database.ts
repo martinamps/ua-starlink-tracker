@@ -1338,13 +1338,18 @@ export function updateDatabase(
       written.add(tailNumber);
 
       // Sheet value wins if present; otherwise preserve what we had; otherwise
-      // fall back to united_fleet (FR24-sourced). Prevents blank sheet cells
-      // from wiping a known type every hour.
+      // fall back to united_fleet (FR24-sourced); last, the type the row's
+      // mainline tab names. Prevents blank sheet cells from wiping a known type
+      // every hour, and a plane FR24 doesn't know yet from listing with none.
+      // A stored tab type yields to FR24's fuller name once there is one.
+      const tabType = aircraft.tab_aircraft ?? "";
+      const stored = existingAircraft.get(tailNumber);
       const aircraftType =
         aircraft.Aircraft ||
-        existingAircraft.get(tailNumber) ||
+        (stored !== tabType && stored) ||
         fleetAircraftTypes.get(tailNumber) ||
-        "";
+        stored ||
+        tabType;
 
       if (discoveredTails.has(tailNumber)) {
         updateDiscoveredStmt.run(
