@@ -311,7 +311,7 @@ describe("the page", () => {
     const page = readableText(res.text).replace(/<!-- -->/g, "");
     expect(page).toContain("United Starlink rollout: November 2026");
     expect(page).toContain(
-      "13 United aircraft joined our Starlink list in November 2026, against 40 in October 2026."
+      "13 United aircraft we listed with Starlink in November 2026 are in our count today, against 40 in October 2026. In all, 54 counted aircraft had been listed by November 30."
     );
     for (let i = 0; i < 12; i++) expect(page).toContain(`N${200 + i}NV`);
     expect(page).not.toContain("N9SEED");

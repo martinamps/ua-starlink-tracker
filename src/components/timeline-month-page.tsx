@@ -41,7 +41,7 @@ export function monthLead(a: MonthAccount, airlineName: string): string {
   const prev = a.previous
     ? `, against ${fmt(a.previous.listed)} in ${monthTitle(a.previous.month)}`
     : "";
-  return `${fmt(listed)} ${airlineName} aircraft joined our Starlink list in ${name}${prev}. By ${dayOf(a.toDay)}, ${fmt(a.onListAtEnd)} were on it.`;
+  return `${fmt(listed)} ${airlineName} aircraft we listed with Starlink in ${name} are in our count today${prev}. In all, ${fmt(a.onListAtEnd)} counted aircraft had been listed by ${dayOf(a.toDay)}.`;
 }
 
 interface TimelineMonthPageProps {
@@ -116,23 +116,25 @@ export default function TimelineMonthPage({
       <Section title="The month in numbers" bare>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <div className="rounded-lg border border-subtle bg-surface p-4">
-            <Eyebrow>Listed in {name}</Eyebrow>
+            <Eyebrow>Counted, listed in {name}</Eyebrow>
             <StatValue accent>{fmt(listed)}</StatValue>
           </div>
           <div className="rounded-lg border border-subtle bg-surface p-4">
-            <Eyebrow>On our list {dayOf(a.toDay)}</Eyebrow>
+            <Eyebrow>Counted, listed by {dayOf(a.toDay)}</Eyebrow>
             <StatValue>{fmt(a.onListAtEnd)}</StatValue>
           </div>
           {a.previous && (
             <div className="rounded-lg border border-subtle bg-surface p-4">
-              <Eyebrow>Listed in {monthTitle(a.previous.month)}</Eyebrow>
+              <Eyebrow>Counted, listed in {monthTitle(a.previous.month)}</Eyebrow>
               <StatValue>{fmt(a.previous.listed)}</StatValue>
             </div>
           )}
         </div>
         <p className="mt-4 text-sm text-secondary leading-relaxed text-pretty">
-          Each plane is dated by the day we listed it with Starlink, not the day its antenna went
-          on.{" "}
+          Every figure here counts the aircraft in our count today, each dated by the day we listed
+          it with Starlink, not the day its antenna went on. That is not always the count shown on
+          the day: a plane listed late in a month can enter the count only once our checks settle
+          it, and a plane taken out of the count leaves these figures.{" "}
           {verifySite && listedTier > 0 && (
             <>
               Our own check of {verifySite} had read Starlink on <StatInline n={a.verified} /> of
@@ -194,14 +196,15 @@ export default function TimelineMonthPage({
                 <p className="mt-1 text-secondary leading-relaxed text-pretty">
                   {p.neededPerMonth === null ? (
                     <>
-                      Already met by {dayOf(a.fromDay)}: {fmt(a.onListAtStart)} on our list against{" "}
+                      Already met: {fmt(a.onListAtStart)} listed before {dayOf(a.fromDay)} against{" "}
                       {fmt(p.targetCount)}.
                     </>
                   ) : (
                     <>
-                      From the {fmt(a.onListAtStart)} on our list on {dayOf(a.fromDay)}, that took
+                      From the {fmt(a.onListAtStart)} listed before {dayOf(a.fromDay)}, that took
                       about <StatInline n={p.neededPerMonth} /> a month for {fmt(p.monthsLeft)}{" "}
-                      month{p.monthsLeft === 1 ? "" : "s"}. {name} added <StatInline n={listed} />
+                      month{p.monthsLeft === 1 ? "" : "s"}. Of the aircraft listed in {name},{" "}
+                      <StatInline n={listed} /> are in our count
                       {batch > 0 && (
                         // No verdict word: a batch day holds installs from
                         // earlier months, so the month's count against a
@@ -214,7 +217,7 @@ export default function TimelineMonthPage({
                       )}
                       .{" "}
                       {p.remainingAtEnd > 0
-                        ? `${fmt(p.remainingAtEnd)} were still to go on ${dayOf(a.toDay)}.`
+                        ? `${fmt(p.remainingAtEnd)} to go from the ${fmt(a.onListAtEnd)} listed by ${dayOf(a.toDay)}.`
                         : `The list reached ${fmt(p.targetCount)} by ${dayOf(a.toDay)}.`}
                     </>
                   )}
@@ -246,14 +249,14 @@ export default function TimelineMonthPage({
       {a.byType.length > 0 && (
         <Section
           title="By type"
-          dek={`Aircraft listed in ${name}, and each type's total on our list at the month's end.`}
+          dek={`Aircraft listed in ${name}, and each type's total listed by the month's end.`}
         >
           <DataTable>
             <thead>
               <tr>
                 <Th>Type</Th>
                 <Th numeric>Listed</Th>
-                <Th numeric>On list by {monthDay(a.toDay)}</Th>
+                <Th numeric>Listed by {monthDay(a.toDay)}</Th>
               </tr>
             </thead>
             <tbody>
@@ -263,7 +266,7 @@ export default function TimelineMonthPage({
                   <Td numeric label="Listed">
                     {fmt(t.listed)}
                   </Td>
-                  <Td numeric label={`On list by ${monthDay(a.toDay)}`} className="text-secondary">
+                  <Td numeric label={`Listed by ${monthDay(a.toDay)}`} className="text-secondary">
                     {fmt(t.onListAtEnd)}
                   </Td>
                 </tr>
