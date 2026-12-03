@@ -252,7 +252,8 @@ describe("/routes/{airport}", () => {
     expect(slash.headers.get("location")).toBe(`https://${UA}/routes`);
   });
 
-  test("the family is United's only: Alaska and the hub 404", async () => {
+  test("another airline's site has no page for United's airport, and the hub 404s", async () => {
+    // Alaska's own pages: tests/alaska-airport-pages.test.ts.
     expect((await get("/routes/DEN", SITES.alaska.canonicalHost)).status).toBe(404);
     expect((await get("/routes/DEN", SITES.airline.canonicalHost)).status).toBe(404);
   });

@@ -448,6 +448,6 @@ describe("/routes/{airport}", () => {
 describe("home page", () => {
   test("links the ranking from its airport panel", async () => {
     expect(await page("/")).toContain('href="/routes#airports"');
-    expect(await page("/", AS)).not.toContain('href="/routes#airports"');
+    expect(await page("/", AS)).toContain('href="/routes#airports"');
   });
 });
