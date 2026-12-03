@@ -74,6 +74,8 @@ const SHOWN: Record<string, UncountedReason> = {
   N4SEED: "other_provider",
   N4NODT: "other_provider",
   N7NEWR: "awaiting_check",
+  N94IND: "fit_pending",
+  N95MOD: "fit_pending",
 };
 /** Shown, but not in the dated log: past its window, or on a tab it never dates. */
 const OFF_LOG = ["N4OLD", "N4OLDN", "N4SEED", "N4NODT", "N5OLDA"];
@@ -141,6 +143,22 @@ beforeAll(() => {
   addFleet(db, "N7NEWR", "negative", { verifiedWifi: "Viasat", verifiedAt: now - DAY });
   for (const d of [3, 2, 1]) read("N7NEWR", "Viasat", d);
 
+  // The sheet's own note says the work is still ahead, or under way: held,
+  // and on this list with that reason, not on neither.
+  const note = (tail: string, induction: boolean, started: string, holdsUntil: string) =>
+    db
+      .query(
+        `INSERT INTO sheet_mod_notes (airline, tail_number, station, started, due_back, unsure, holds_until, read_at, induction)
+         VALUES ('UA', ?, 'TPA', ?, NULL, 0, ?, 1, ?)`
+      )
+      .run(tail, started, holdsUntil, induction ? 1 : 0);
+  list("N94IND", { verified: null, foundDaysAgo: 1, aircraft: "Airbus A321neo" });
+  addFleet(db, "N94IND", "unknown", { verifiedAt: null });
+  note("N94IND", true, isoDay(-1), isoDay(-1));
+  list("N95MOD", { verified: null, foundDaysAgo: 5 });
+  addFleet(db, "N95MOD", "unknown", { verifiedAt: null });
+  note("N95MOD", false, isoDay(5), isoDay(-20));
+
   // Ours, not the sheet's.
   list("N6DISC", { verified: "Viasat", foundDaysAgo: 1, gid: "discovery" });
   addFleet(db, "N6DISC", "negative", { verifiedWifi: "Viasat", verifiedAt: now - DAY });
@@ -200,6 +218,16 @@ describe("uncountedReason", () => {
       { listingWifi: "Starlink", settledWifi: "Viasat", everReadStarlink: true },
       "other_provider",
     ],
+    [
+      "no verdict, the sheet's note holds the listing",
+      { listingWifi: null, settledWifi: null, everReadStarlink: false, noteHolds: true },
+      "fit_pending",
+    ],
+    [
+      "a verdict of ours outranks the note",
+      { listingWifi: "Viasat", settledWifi: "Viasat", everReadStarlink: false, noteHolds: true },
+      "other_provider",
+    ],
   ];
   test.each(cases)("%s", (_name, input, expected) => {
     expect(uncountedReason(input)?.reason ?? null).toBe(expected);
@@ -208,7 +236,11 @@ describe("uncountedReason", () => {
   test("only a contrary reading carries a provider", () => {
     for (const [, input] of cases) {
       const r = uncountedReason(input);
-      if (r) expect(r.observedWifi === null).toBe(r.reason === "awaiting_check");
+      if (r) {
+        expect(r.observedWifi === null).toBe(
+          r.reason === "awaiting_check" || r.reason === "fit_pending"
+        );
+      }
     }
   });
 });
@@ -222,7 +254,7 @@ describe("getListedNotCounted", () => {
 
   test("a row awaiting our check names no provider and no date", () => {
     for (const r of getListedNotCounted(db, "UA")) {
-      if (r.reason === "awaiting_check") {
+      if (r.reason === "awaiting_check" || r.reason === "fit_pending") {
         expect(r.observed_wifi).toBeNull();
         expect(r.observed_at).toBeNull();
       } else {
@@ -299,7 +331,13 @@ describe("the count stays as it was", () => {
   test("deleting every row the rule returns moves no figure", async () => {
     const before = await figures(app);
     const copy = makeFreshDb();
-    for (const table of ["starlink_planes", "united_fleet", "starlink_verification_log", "meta"]) {
+    for (const table of [
+      "starlink_planes",
+      "united_fleet",
+      "starlink_verification_log",
+      "sheet_mod_notes",
+      "meta",
+    ]) {
       const rows = db.query(`SELECT * FROM ${table}`).all() as Record<string, unknown>[];
       for (const row of rows) {
         const cols = Object.keys(row);
@@ -418,9 +456,14 @@ describe("/fleet", () => {
   test("every shown tail carries the mark and its reason", async () => {
     const { status, text } = await bodyOf(app, "/fleet", UA);
     expect(status).toBe(200);
-    for (const tail of Object.keys(SHOWN)) {
-      expect(titleOf(text, tail), tail).toContain("sheet lists Starlink, not counted: ");
+    for (const [tail, reason] of Object.entries(SHOWN)) {
+      // The sheet's own note speaks first on a tail it holds.
+      expect(titleOf(text, tail), tail).toContain(
+        reason === "fit_pending" ? " at TPA (Tampa, FL)" : "sheet lists Starlink, not counted: "
+      );
     }
+    expect(titleOf(text, "N94IND")).toContain("due in a hangar at TPA");
+    expect(titleOf(text, "N95MOD")).toContain("being fitted with Starlink at TPA");
     expect(titleOf(text, "N17AWT")).toContain("we have not checked it");
     expect(titleOf(text, "N4OLD")).toContain("our check still reads Viasat");
   });
@@ -524,8 +567,11 @@ describe("/fleet/{tail}", () => {
   test("every tail /fleet marks names the sheet on its own page", async () => {
     for (const r of getListedNotCounted(db, "UA")) {
       expect(await page(r.TailNumber), r.TailNumber).toContain(
-        `The community fleet sheet lists ${r.TailNumber} with Starlink`
+        r.reason === "fit_pending"
+          ? "per the community fleet sheet. Not in our count yet."
+          : `The community fleet sheet lists ${r.TailNumber} with Starlink`
       );
     }
+    expect(await page("N94IND")).toContain("N94IND is due in a hangar at TPA (Tampa, FL) about");
   });
 });

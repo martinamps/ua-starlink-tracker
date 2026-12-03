@@ -631,9 +631,11 @@ export function setupTables(db: Database) {
       unsure INTEGER NOT NULL DEFAULT 0,
       holds_until TEXT NOT NULL,
       read_at INTEGER NOT NULL,
+      induction INTEGER NOT NULL DEFAULT 0,
       PRIMARY KEY (airline, tail_number)
     );
   `).run();
+  addColumn(db, "sheet_mod_notes", "induction", "INTEGER NOT NULL DEFAULT 0");
 
   // Observed pipeline transitions (diffed between daily grid reads) — the
   // spine of the movements feed.
@@ -5942,6 +5944,7 @@ type ListedNotCountedRow = Omit<ReportedInstall, "reason" | "observed_wifi" | "o
   settled_at: number | null;
   ever_starlink: number;
   dated: number;
+  note_holds: number;
 };
 
 /**
@@ -5986,7 +5989,8 @@ export function getListedNotCounted(
             (SELECT uf.first_read_taken_back_reason FROM united_fleet uf
              WHERE uf.tail_number = ${sp}.TailNumber AND uf.airline = ${sp}.airline
             ) AS first_read_taken_back_reason,
-            (${INSTALL_FILTER}) AS dated
+            (${INSTALL_FILTER}) AS dated,
+            ${modHoldSql(`${sp}.TailNumber`, `${sp}.airline`)} AS note_holds
      FROM ${sp}
      WHERE ${listedNotCountedSql(sp)}`,
     // Only a sheet-fed airline has a sheet to disagree with.
@@ -6020,11 +6024,13 @@ export function getListedNotCounted(
       listingWifi: r.listing_wifi,
       settledWifi: r.settled_wifi,
       everReadStarlink: r.ever_starlink === 1,
+      noteHolds: r.note_holds === 1,
     });
     if (!why) continue;
     const inLog = r.dated === 1 && (r.DateFound ?? "").slice(0, 10) >= cutoff;
     if (opts.scope === "log" && !inLog) continue;
-    if (opts.scope === "tail" && !inLog && why.reason !== "awaiting_check") continue;
+    const uncontradicted = why.reason === "awaiting_check" || why.reason === "fit_pending";
+    if (opts.scope === "tail" && !inLog && !uncontradicted) continue;
     const fromListing = why.observedWifi !== null && why.observedWifi === r.listing_wifi;
     out.push({
       airline: r.airline,

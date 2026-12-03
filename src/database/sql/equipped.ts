@@ -11,10 +11,12 @@
  *     observed on something else.
  *  3. starlink_planes.verified_wifi = 'Starlink': listed and observed.
  *  4. listed and never observed, while the sheet's own hangar note says the
- *     jet is in for its Starlink fit (sheet_mod_notes, holding). The listing
- *     ran ahead of the install: not equipped until the note lapses or we
- *     observe Starlink. A note never outranks an observation, so a stranger's
- *     cell can only withdraw the sheet's own unobserved listing.
+ *     jet is in for its Starlink fit, or due in for it on a day still to come
+ *     (sheet_mod_notes, holding). The listing ran ahead of the install: not
+ *     equipped until the note lapses or we observe Starlink. A note never
+ *     outranks an observation, so a stranger's cell can only withdraw the
+ *     sheet's own unobserved listing; a note of a fit still ahead yields to a
+ *     single Starlink read, since the jet can't be flying with it otherwise.
  *  5. listed (sheet, discovery, type rule, community guide), not yet observed.
  *  6. not listed, but united_fleet says 'confirmed' (a settle the listing
  *     hasn't caught up with). Evidence, not equipped: every count starts
@@ -104,24 +106,49 @@ export function fleetStatusFromWifi(verifiedWifi: string | null): StarlinkStatus
 const NEG = "_neg";
 
 /**
+ * SQL over starlink_verification_log (unqualified columns): a clean Starlink
+ * read of the tail on united.com.
+ */
+export const UNITED_STARLINK_READ_WHERE = `tail_confirmed = 1 AND has_starlink = 1
+  AND source = 'united' AND error IS NULL`;
+
+/**
+ * SQL: the sheet_mod_notes row aliased `n` still speaks for its tail on
+ * `today` (a SQL date expression, UTC). An induction note's fit is still
+ * ahead, so any Starlink read of ours ends it; a hangar note's doesn't.
+ * getSheetModNotes reads notes through it, so the JS twin modNoteHolds sees
+ * only notes that stand.
+ */
+export function modNoteStandsSql(n: string, today = "date('now')"): string {
+  return `${n}.holds_until >= ${today}
+        AND (${n}.induction = 0 OR NOT EXISTS (
+          SELECT 1 FROM starlink_verification_log _slr
+          WHERE _slr.tail_number = ${n}.tail_number AND _slr.airline = ${n}.airline
+            AND ${UNITED_STARLINK_READ_WHERE}
+        ))`;
+}
+
+/**
  * SQL: a hangar note holds for the tail (evidence 4's condition): the sheet is
- * sure it is a Starlink fit, and the note has not lapsed. date('now') is UTC,
- * as holds_until is.
+ * sure it is a Starlink fit, and the note stands. date('now') is UTC, as
+ * holds_until is.
  */
 export function modHoldSql(tailExpr: string, airlineExpr: string): string {
   return `EXISTS (
       SELECT 1 FROM sheet_mod_notes _mod
       WHERE _mod.tail_number = ${tailExpr} AND _mod.airline = ${airlineExpr}
-        AND _mod.unsure = 0 AND _mod.holds_until >= date('now')
+        AND _mod.unsure = 0 AND ${modNoteStandsSql("_mod")}
     )`;
 }
 
 /**
  * SQL: the starlink_planes row aliased `sp` is equipped (evidence 3 or 5).
- * Correlated on the tail, so it embeds anywhere `sp` is in scope.
+ * Correlated on the tail, so it embeds anywhere `sp` is in scope. Never NULL:
+ * `IS`, not `=`, so a held listing with no verdict reads 0, and NOT of it
+ * (listed-not-counted.ts) puts that listing on the uncounted list.
  */
 export function equippedSql(sp: string): string {
-  return `(${sp}.verified_wifi = 'Starlink'
+  return `(${sp}.verified_wifi IS 'Starlink'
       OR (${sp}.verified_wifi IS NULL AND NOT ${modHoldSql(`${sp}.TailNumber`, `${sp}.airline`)}))
     AND NOT EXISTS (
       SELECT 1 FROM united_fleet ${NEG}

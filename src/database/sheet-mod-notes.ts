@@ -11,7 +11,7 @@ import type { Database } from "bun:sqlite";
 import type { SheetModNote } from "../types";
 import { type ParsedModNote, modHoldsUntil, modNoteHolds, utcToday } from "../utils/sheet-mod-note";
 import { type SheetOrderRow, subfleetOrderScores } from "../utils/subfleet-order";
-import { tailEquippedSql } from "./sql/equipped";
+import { modNoteStandsSql, tailEquippedSql } from "./sql/equipped";
 import { unixNow } from "./sql/windows";
 
 export type TailModNote = ParsedModNote & { tail: string };
@@ -36,8 +36,8 @@ export function replaceSheetModNotes(
   }
   const insert = db.query(
     `INSERT OR IGNORE INTO sheet_mod_notes
-       (airline, tail_number, station, started, due_back, unsure, holds_until, read_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+       (airline, tail_number, station, started, due_back, unsure, holds_until, read_at, induction)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
   for (const n of notes) {
     insert.run(
@@ -48,12 +48,14 @@ export function replaceSheetModNotes(
       n.due_back,
       n.unsure ? 1 : 0,
       modHoldsUntil(n),
-      nowSec
+      nowSec,
+      n.induction ? 1 : 0
     );
   }
 }
 
-/** Notes that still speak for their tail on `today` (UTC, YYYY-MM-DD). */
+/** Notes that still speak for their tail on `today` (UTC, YYYY-MM-DD):
+ * not lapsed, and for an induction note, no Starlink read of ours since. */
 export function getSheetModNotes(
   db: Database,
   airline: string,
@@ -62,11 +64,15 @@ export function getSheetModNotes(
   return (
     db
       .query(
-        `SELECT airline, tail_number AS tail, station, started, due_back, unsure, holds_until, read_at
-         FROM sheet_mod_notes WHERE airline = ? AND holds_until >= ? ORDER BY tail_number`
+        `SELECT airline, tail_number AS tail, station, started, due_back, unsure, induction,
+                holds_until, read_at
+         FROM sheet_mod_notes n WHERE airline = ?1 AND ${modNoteStandsSql("n", "?2")}
+         ORDER BY tail_number`
       )
-      .all(airline, today) as Array<Omit<SheetModNote, "unsure"> & { unsure: number }>
-  ).map((r) => ({ ...r, unsure: r.unsure === 1 }));
+      .all(airline, today) as Array<
+      Omit<SheetModNote, "unsure" | "induction"> & { unsure: number; induction: number }
+    >
+  ).map((r) => ({ ...r, unsure: r.unsure === 1, induction: r.induction === 1 }));
 }
 
 export function getSheetModNote(
