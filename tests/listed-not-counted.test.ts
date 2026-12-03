@@ -371,6 +371,8 @@ describe("/api/mismatches", () => {
       expect(Object.keys(m).sort()).toEqual([
         "aircraft",
         "date_found",
+        "last_attempt_at",
+        "last_attempt_result",
         "last_checked_at",
         "operated_by",
         "spreadsheet_says",

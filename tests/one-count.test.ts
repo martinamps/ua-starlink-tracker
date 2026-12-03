@@ -246,6 +246,7 @@ describe("United's surfaces give one split of the count", () => {
     expect(notes.summary).not.toContain("once a check of ours has read");
     expect(notes.summary).toContain("listing rows");
     expect(notes.verified_at).toContain("last_checked_at");
+    expect(notes.last_attempt_at).toContain("last_attempt_result");
   });
 });
 
@@ -346,6 +347,33 @@ describe("a tail's last check is one time everywhere", () => {
     }
   });
 
+  test("each row's last attempt is never before its last clean check, and a clean one is the same time", async () => {
+    const body = await jsonOf(app, "/api/mismatches", UA);
+    const rows = [...body.mismatches, ...body.listed_not_counted] as Array<{
+      tail_number: string;
+      last_checked_at: string | null;
+      last_attempt_at: string | null;
+      last_attempt_result: string | null;
+    }>;
+    const results = new Set(["read", "other_aircraft", "error", "no_reading"]);
+    for (const r of rows) {
+      const tag = `${r.tail_number} ${r.last_attempt_result} ${r.last_attempt_at} ${r.last_checked_at}`;
+      if (r.last_attempt_at === null) {
+        expect(`${tag} ${r.last_attempt_result}`).toBe(`${tag} null`);
+        continue;
+      }
+      expect(`${tag} ${results.has(r.last_attempt_result ?? "")}`).toBe(`${tag} true`);
+      if (r.last_checked_at !== null) {
+        expect(`${tag} ${Date.parse(r.last_attempt_at) >= Date.parse(r.last_checked_at)}`).toBe(
+          `${tag} true`
+        );
+      }
+      if (r.last_attempt_result === "read") {
+        expect(`${tag} ${r.last_attempt_at}`).toBe(`${tag} ${r.last_checked_at}`);
+      }
+    }
+  });
+
   test("a verdict written after its check does not pass for the check", async () => {
     const body = await jsonOf(app, "/api/mismatches", UA);
     const row = body.mismatches.find(
@@ -354,6 +382,9 @@ describe("a tail's last check is one time everywhere", () => {
     expect(row).toBeDefined();
     expect(row.verified_at).toBe(new Date((now - 12 * DAY) * 1000).toISOString());
     expect(row.last_checked_at).toBe(new Date((now - 20 * DAY) * 1000).toISOString());
+    // The newer read found another aircraft: tried, and nothing learned.
+    expect(row.last_attempt_at).toBe(new Date((now - 2 * DAY) * 1000).toISOString());
+    expect(row.last_attempt_result).toBe("other_aircraft");
     const page = await html(`/fleet/${STALE_VERDICT}`);
     expect(page).toContain("Latest check");
   });
@@ -367,6 +398,7 @@ describe("hosts with no verified tier are left as they were", () => {
       expect(Object.keys(body.summary).some((k) => k.startsWith("counted_"))).toBe(false);
       for (const r of [...body.mismatches, ...body.listed_not_counted]) {
         expect(r).not.toHaveProperty("last_checked_at");
+        expect(r).not.toHaveProperty("last_attempt_at");
       }
     });
   }

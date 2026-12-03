@@ -4526,12 +4526,17 @@ export function needsVerification(
   db: Database,
   tailNumber: string,
   source: VerificationSource,
-  hoursThreshold?: number
+  hoursThreshold?: number,
+  /** Let a swap retry (see getSwapRetry) count the clock from the row before the swap. */
+  allowSwapRetry = false
 ): boolean {
   const threshold = verificationWindowHours(tailNumber, source, hoursThreshold);
 
   const now = unixNow();
   const cutoff = now - threshold * 3600;
+
+  const retry = allowSwapRetry ? getSwapRetry(db, tailNumber, source) : null;
+  if (retry) return retry.clockFrom <= cutoff;
 
   // A tail is "recently checked" if we've logged ANY attempt for it, not
   // just clean ones. Persistent errors (aircraft mismatch, subprocess crash,
@@ -4549,6 +4554,46 @@ export function needsVerification(
     .get(tailNumber, source, cutoff) as { checked_at: number } | null;
 
   return !lastCheck;
+}
+
+/**
+ * A tail whose newest check from `source` found another aircraft on the
+ * flight, where the check before it did not. That read learned nothing about
+ * the tail, so one retry may count the clock from the row before it, on any
+ * flight but `swapFlight`. A second swap in a row is no retry: the full
+ * window runs from it, which keeps the retry-storm guard above.
+ */
+export interface SwapRetry {
+  /** checked_at of the row before the swap; 0 when there is none. */
+  clockFrom: number;
+  swappedAt: number;
+  swapFlight: string | null;
+}
+
+export function getSwapRetry(
+  db: Database,
+  tailNumber: string,
+  source: VerificationSource
+): SwapRetry | null {
+  const rows = db
+    .query(`
+    SELECT checked_at, tail_confirmed, flight_number FROM starlink_verification_log
+    WHERE tail_number = ? AND source = ?
+    ORDER BY checked_at DESC, id DESC
+    LIMIT 2
+  `)
+    .all(tailNumber, source) as {
+    checked_at: number;
+    tail_confirmed: number | null;
+    flight_number: string | null;
+  }[];
+  const [swap, before] = rows;
+  if (swap?.tail_confirmed !== 0 || before?.tail_confirmed === 0) return null;
+  return {
+    clockFrom: before?.checked_at ?? 0,
+    swappedAt: swap.checked_at,
+    swapFlight: swap.flight_number,
+  };
 }
 
 /**

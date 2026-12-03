@@ -2190,6 +2190,8 @@ const MISMATCH_NOTES = {
     "total_planes, verified_count, unverified_count and the verified_* keys count listing rows by the verdict stored on the row, whether or not the aircraft is in our count. counted_planes, counted_verified and counted_unverified are the aircraft in our count, as /fleet and /api/data's fleetStats give them: verified while a settled reading of ours names Starlink on the aircraft, on its listing or on our fleet list; one Starlink read alone does not settle it, so an aircraft counted on its first read is unverified. listed_not_counted_count is the length of listed_not_counted.",
   verified_at:
     "When the verdict on the row was last written, which can be later than the check it rests on. last_checked_at is our newest clean check of the aircraft, the time its /fleet/{tail} page gives as the latest check; null when we hold none.",
+  last_attempt_at:
+    "Our newest attempt to check the aircraft, clean or not; null when we hold none. last_attempt_result says what it gave: read (a clean check, so last_checked_at is the same time), other_aircraft (the flight we looked up had another aircraft, so nothing was learned), error, or no_reading (the page named no provider or no aircraft). The next re-check is timed from this attempt, whatever it gave, except that a disputed aircraft whose attempt found another aircraft is tried once more soon, on another flight.",
 };
 
 const apiMismatches: Handler = ({ reader, tenant }) => {
@@ -2200,13 +2202,18 @@ const apiMismatches: Handler = ({ reader, tenant }) => {
   // and a check to date (United). Every other host's feed is unchanged.
   const cfg = tenantConfig(tenant);
   const fleetStats = cfg && verifierReadsWifi(cfg) ? reader.getFleetStats() : null;
-  const lastChecks = fleetStats
-    ? reader.getLastCheckTimes([...mismatches, ...listedNotCounted].map((r) => r.TailNumber))
-    : null;
+  const feedTails = [...mismatches, ...listedNotCounted].map((r) => r.TailNumber);
+  const lastChecks = fleetStats ? reader.getLastCheckTimes(feedTails) : null;
+  const lastAttempts = fleetStats ? reader.getLastAttempts(feedTails) : null;
+  const iso = (at: number | undefined) => (at ? new Date(at * 1000).toISOString() : null);
   const lastChecked = (tail: string) => {
-    if (!lastChecks) return {};
-    const at = lastChecks.get(tail);
-    return { last_checked_at: at ? new Date(at * 1000).toISOString() : null };
+    if (!lastChecks || !lastAttempts) return {};
+    const attempt = lastAttempts.get(tail);
+    return {
+      last_checked_at: iso(lastChecks.get(tail)),
+      last_attempt_at: iso(attempt?.at),
+      last_attempt_result: attempt?.result ?? null,
+    };
   };
   const counted = fleetStats
     ? {
