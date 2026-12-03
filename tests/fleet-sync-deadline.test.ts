@@ -39,7 +39,8 @@ interface FakeBrowser {
 }
 
 function harness(
-  syncOne: (cfg: AirlineConfig, b: FakeBrowser, signal: AbortSignal) => Promise<FR24SyncResult>
+  syncOne: (cfg: AirlineConfig, b: FakeBrowser, signal: AbortSignal) => Promise<FR24SyncResult>,
+  retryGapMs = 0
 ) {
   const browsers: FakeBrowser[] = [];
   const attempts: string[] = [];
@@ -48,6 +49,7 @@ function harness(
     airlines: AIRLINES_3,
     deadlineMs: 50,
     gapMs: 0,
+    retryGapMs,
     spreadsheet: async () => ({ success: true, synced: 0 }),
     launch: async () => {
       const b: FakeBrowser = { id: browsers.length, closes: 0, onClose: [] };
@@ -153,5 +155,73 @@ describe("syncFullFleet deadline", () => {
     } as unknown as Browser;
     const result = await syncFleetFromFR24(db, airline("A1"), browser, abort.signal);
     expect(result).toMatchObject({ success: false, error: FR24_DEADLINE_ERROR, total: 0 });
+  });
+});
+
+describe("syncFullFleet retry pass", () => {
+  const hangsInto = (b: FakeBrowser) =>
+    new Promise<FR24SyncResult>((_, reject) =>
+      b.onClose.push(() => reject(new Error("Target closed")))
+    );
+
+  test("3 Dec: two airlines hang once; each gets one retry in a fresh browser and lands", async () => {
+    const tries = new Map<string, number>();
+    const h = harness((cfg, b) => {
+      const n = (tries.get(cfg.code) ?? 0) + 1;
+      tries.set(cfg.code, n);
+      return cfg.code !== "A2" && n === 1 ? hangsInto(b) : Promise.resolve(ok(cfg));
+    }, 1);
+    const result = await syncFullFleet(db, h.deps);
+
+    expect(h.attempts).toEqual(["A1", "A2", "A3", "A1", "A3"]);
+    expect(result.fr24.map((r) => [r.airline, r.success, r.error ?? null])).toEqual([
+      ["A1", true, null],
+      ["A2", true, null],
+      ["A3", true, null],
+    ]);
+    // A1 hung in browser 0; A2 and the hanging A3 shared browser 1; the retry
+    // pass opened browser 2. Every browser closed exactly once.
+    expect(h.browsers.map((b) => b.closes)).toEqual([1, 1, 1]);
+  });
+
+  test("the retry pass starts in a fresh browser even when the first pass ended healthy", async () => {
+    let first = true;
+    const seen: Array<[string, number]> = [];
+    const h = harness((cfg, b) => {
+      seen.push([cfg.code, b.id]);
+      if (cfg.code === "A1" && first) {
+        first = false;
+        return Promise.resolve({
+          ...ok(cfg),
+          success: false,
+          error: "FR24 a1 scroll did not return in 20s",
+        });
+      }
+      return Promise.resolve(ok(cfg));
+    }, 1);
+    const result = await syncFullFleet(db, h.deps);
+    expect(seen).toEqual([
+      ["A1", 0],
+      ["A2", 0],
+      ["A3", 0],
+      ["A1", 1],
+    ]);
+    expect(result.fr24.every((r) => r.success)).toBe(true);
+    expect(h.browsers.map((b) => b.closes)).toEqual([1, 1]);
+  });
+
+  test("an airline that fails twice is retried once only and keeps the retry's error", async () => {
+    const h = harness((cfg, b) => (cfg.code === "A2" ? hangsInto(b) : Promise.resolve(ok(cfg))), 1);
+    const result = await syncFullFleet(db, h.deps);
+    expect(h.attempts).toEqual(["A1", "A2", "A3", "A2"]);
+    expect(result.fr24.map((r) => r.error ?? null)).toEqual([null, FR24_DEADLINE_ERROR, null]);
+    expect(h.browsers.map((b) => b.closes)).toEqual([1, 1, 1]);
+  });
+
+  test("no failures, no retry: one browser, one try each", async () => {
+    const h = harness(async (cfg) => ok(cfg), 1);
+    await syncFullFleet(db, h.deps);
+    expect(h.attempts).toEqual(["A1", "A2", "A3"]);
+    expect(h.browsers.map((b) => b.closes)).toEqual([1]);
   });
 });
