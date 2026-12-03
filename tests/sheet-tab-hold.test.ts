@@ -7,13 +7,14 @@
  * the sheet is read, and the hold is loud until a person sorts it.
  */
 import type { Database } from "bun:sqlite";
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { updateDatabase } from "../src/database/database";
 import { getSheetModNotes } from "../src/database/sheet-mod-notes";
 import { readSourceState } from "../src/database/source-health";
 import { COUNTERS, metrics } from "../src/observability/metrics";
 import { runSheetScrape } from "../src/scripts/sheet-scrape";
 import type { FleetStats } from "../src/types";
+import * as modNote from "../src/utils/sheet-mod-note";
 import { FLEET_SHEETS, MAX_HELD_SHEET_TABS, fetchAllSheets, sheetTabKey } from "../src/utils/utils";
 import { makeSyntheticDb } from "./helpers";
 
@@ -410,11 +411,138 @@ describe("what a hold gives way to", () => {
       (EXPRESS.gids as readonly number[]).includes(g)
     );
     if (shared === undefined) throw new Error("the workbooks no longer share a gid");
+    const exports = exportsOf({ [LIVE]: ["N811SK"] });
     const result = await fetchAllSheets({
       listedTabs: new Set([sheetTabKey("mainline", shared)]),
       fetchTabs: tabsWithout(shared),
+      // The mainline tab still lists its tail; only the express one is gone.
+      fetchCsv: async (doc, gid) =>
+        doc !== EXPRESS.docId && gid === shared ? csvOf(["N37502"]) : exports(doc, gid),
+    });
+    expect(result.held).toEqual([]);
+  });
+});
+
+describe("an export that is no tab's rows", () => {
+  /** LIVE answers `body`; OTHER is read as usual. */
+  const liveAnswers = (body: string) => {
+    const exports = exportsOf({ [OTHER]: ["N821SK"] });
+    return sheetWith(tabsWithout(), async (doc, gid) =>
+      doc === EXPRESS.docId && gid === LIVE ? body : exports(doc, gid)
+    );
+  };
+
+  test.each([
+    ["an empty body", ""],
+    ["a plain-text error", "Rate limit exceeded. Try again later."],
+    ["a renamed tail column", "Aircraft,Registration,WiFi\nERJ-175,N811SK,StrLnk"],
+    ["a renamed Wi-Fi column", "Aircraft,Reg #,Internet\nERJ-175,N811SK,StrLnk"],
+  ])("%s is a failed load, held, not an empty tab", async (_what, body) => {
+    const db = seeded({ [LIVE]: ["N811SK", "N812SK"], [OTHER]: ["N821SK"] });
+    const result = await runSheetScrape(db, liveAnswers(body), undefined, neverTakesBack);
+    expect(result.outcome).toBe("success");
+    expect(result.held).toBe(1);
+    expect(listedBy(db)[String(LIVE)]).toEqual(["N811SK", "N812SK"]);
+    expect(counted.find((c) => c.name === COUNTERS.SHEET_TAB_HELD)?.tags.reason).toBe("failed");
+    db.close();
+  });
+
+  test("a header row and nothing under it, on a tab listings cite, is a failed load", async () => {
+    const db = seeded({ [LIVE]: ["N811SK", "N812SK"], [OTHER]: ["N821SK"] });
+    const result = await runSheetScrape(db, liveAnswers(csvOf([])), undefined, neverTakesBack);
+    expect(result.held).toBe(1);
+    expect(listedBy(db)[String(LIVE)]).toEqual(["N811SK", "N812SK"]);
+    db.close();
+  });
+
+  test("a header row alone, on a tab no listing cites, is an empty tab", async () => {
+    const result = await fetchAllSheets({
+      listedTabs: new Set([sheetTabKey("express", OTHER)]),
+      fetchTabs: tabsWithout(),
+      fetchCsv: exportsOf({ [OTHER]: ["N821SK"] }),
+    });
+    expect(result.held).toEqual([]);
+  });
+
+  test("every column the read needs is on every tab's header the fixtures use", async () => {
+    const result = await fetchAllSheets({
+      fetchTabs: tabsWithout(),
       fetchCsv: exportsOf({ [LIVE]: ["N811SK"] }),
     });
     expect(result.held).toEqual([]);
+    expect(result.starlinkAircraft.map((a) => a.TailNumber)).toEqual(["N811SK"]);
+  });
+});
+
+describe("a tab that fails partway through its rows", () => {
+  test("adds none of its tails to the read, so none of its held rows is dropped", async () => {
+    const db = seeded({ [LIVE]: ["N811SK", "N812SK"], [OTHER]: ["N821SK"] });
+    const live = [
+      "Aircraft,Reg #,WiFi,Status - Mod",
+      "ERJ-175,N811SK,StrLnk,",
+      "ERJ-175,N812SK,StrLnk,BOOM",
+    ].join("\n");
+    const exports = exportsOf({ [OTHER]: ["N821SK"] });
+    const real = modNote.parseModNote;
+    const spy = spyOn(modNote, "parseModNote").mockImplementation((cell, today) => {
+      if (cell.note === "BOOM") throw new Error("a row the loop could not read");
+      return real(cell, today);
+    });
+    try {
+      const result = await runSheetScrape(
+        db,
+        sheetWith(tabsWithout(), async (doc, gid) =>
+          doc === EXPRESS.docId && gid === LIVE ? live : exports(doc, gid)
+        ),
+        undefined,
+        neverTakesBack
+      );
+      expect(spy).toHaveBeenCalled();
+      expect(result.held).toBe(1);
+      expect(listedBy(db)[String(LIVE)]).toEqual(["N811SK", "N812SK"]);
+    } finally {
+      spy.mockRestore();
+    }
+    db.close();
+  });
+
+  test("its rows reach no total, Starlink list, order or note", async () => {
+    const spy = spyOn(modNote, "parseModNote").mockImplementation(() => {
+      throw new Error("a row the loop could not read");
+    });
+    try {
+      const result = await fetchAllSheets({
+        fetchTabs: tabsWithout(),
+        fetchCsv: async (doc, gid) =>
+          doc === EXPRESS.docId && gid === LIVE
+            ? "Aircraft,Reg #,AC #,WiFi\nERJ-175,N811SK,101,StrLnk"
+            : csvOf([]),
+      });
+      expect(result.held).toEqual([{ gid: LIVE, fleet: "express", reason: "failed" }]);
+      expect(result.readTails.size).toBe(0);
+      expect(result.starlinkAircraft).toEqual([]);
+      expect(result.sheetOrder).toEqual([]);
+      expect(result.totalAircraftCount).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe("a refused read", () => {
+  test("counts no held tab: it read nothing in, so it held nothing", async () => {
+    const live = Array.from({ length: 30 }, (_, i) => `N8${String(i).padStart(2, "0")}SK`);
+    const db = seeded({ [GONE]: ["N901SK"], [LIVE]: live });
+    const before = listedBy(db);
+    const result = await runSheetScrape(
+      db,
+      sheetWith(tabsWithout(GONE), exportsOf({ [LIVE]: live.slice(0, 2) })),
+      undefined,
+      neverTakesBack
+    );
+    expect(result.outcome).toBe("refused");
+    expect(listedBy(db)).toEqual(before);
+    expect(counted.filter((c) => c.name === COUNTERS.SHEET_TAB_HELD)).toEqual([]);
+    db.close();
   });
 });

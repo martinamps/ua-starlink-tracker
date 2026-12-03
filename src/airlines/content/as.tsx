@@ -365,7 +365,11 @@ export const content: AirlineContent = {
               <a href="/fleet" className={LINK}>
                 fleet page
               </a>{" "}
-              shows both counts for each type.
+              shows both counts for each type, and the{" "}
+              <a href="/timeline" className={LINK}>
+                rollout timeline
+              </a>{" "}
+              lists each dated reading of Alaska's chart.
             </p>
           ),
         },

@@ -77,6 +77,11 @@ interface RolloutFactBase {
    * ("all 93 Embraer 175s"). A bare count has no denominator, so without this
    * a short roster would read the count as "every one". */
   officialAll?: readonly string[];
+  /** The share of its charted aircraft that an airline's own tracker prints,
+   * as a whole percent exactly as `fact` states it ("shows 40% of aircraft
+   * equipped"). The chart's own figure, never one worked out here: /timeline
+   * shows it beside the chart's date. */
+  officialShare?: number;
   /** The airline's own fleet-wide count of aircraft with Starlink, exactly as
    * `fact` states it ("150 Starlink-equipped widebodies"). Where this site
    * only knows an airline by aircraft type, this dated figure is the one count
@@ -531,6 +536,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // "last updated" stamp, so a later refresh means a new fact, not an edit.
         fact: "Alaska's Starlink installation tracker shows 38% of aircraft equipped: all 93 Embraer 175s, all 18 Airbus A321-200neo and all 24 Airbus A330 aircraft, plus 12 Boeing 737-8 MAX with 8 more pending. No Boeing 737-800, 737-900, 737-9 MAX or Boeing 787 was connected yet.",
         asOf: "2026-09-25",
+        officialShare: 38,
         source: {
           label: "Alaska Airlines newsroom — Starlink tracker",
           url: "https://news.alaskaair.com/alaska-airlines-wifi-connectivity/",
@@ -554,6 +560,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "Alaska's Starlink installation tracker shows 40% of aircraft equipped: all 93 Embraer 175s, all 18 Airbus A321-200neo and all 24 Airbus A330 aircraft, plus 12 Boeing 737-8 MAX (8 pending) and 4 Boeing 737-9 MAX (76 pending). No Boeing 737-800, 737-900 or Boeing 787 was connected yet.",
         asOf: "2026-10-26",
+        officialShare: 40,
         source: {
           label: "Alaska Airlines newsroom — Starlink tracker",
           url: "https://news.alaskaair.com/alaska-airlines-wifi-connectivity/",

@@ -93,6 +93,7 @@ import type { JobStampStore } from "../utils/job-runner";
 import { debug, info, error as logError, warn } from "../utils/logger";
 import { isAirportCode } from "../utils/outside-text";
 import { requestMemo } from "../utils/ttl-cache";
+import { sheetTabKey } from "../utils/utils";
 import { ensureAdsbFlightDrawsTable } from "./adsb-flight-draws";
 import {
   ASSIGNMENT_LOG_DDL,
@@ -601,6 +602,22 @@ export function setupTables(db: Database) {
       );
     `).run();
   }
+
+  // Every dated chart an airline's own tracker has shown (Alaska's, refreshed
+  // monthly). fleet_progress holds only the newest, so a refresh would wipe
+  // the reading before it; /timeline reads the dated record from here.
+  db.query(`
+    CREATE TABLE IF NOT EXISTS fleet_progress_history (
+      airline TEXT NOT NULL,
+      segment TEXT NOT NULL,
+      type_code TEXT NOT NULL,
+      chart_date TEXT NOT NULL,
+      total INTEGER,
+      starlink_complete INTEGER,
+      first_stored_at INTEGER NOT NULL,
+      PRIMARY KEY (airline, type_code, chart_date)
+    );
+  `).run();
 
   // The mainline sheet's Starlink hangar notes, strictly parsed
   // (utils/sheet-mod-note.ts); replaced whole on every accepted sheet read.
@@ -1178,6 +1195,24 @@ export interface SheetHold {
   readTails: ReadonlySet<string>;
 }
 
+/** Meta key of the tabs the last accepted read held, as a JSON array of
+ * sheetTabKey(fleet, gid). Their rows say what the sheet said when each tab
+ * was last read, which may be weeks back, so they are not a current listing
+ * (sheetRowCurrent). A refused read writes nothing and leaves it as it was. */
+const SHEET_HELD_TABS_META = "sheetHeldTabs";
+
+/** The tabs the airline's last accepted sheet read held. */
+function sheetHeldTabs(db: Database, airline: string): ReadonlySet<string> {
+  const raw = getMeta(db, SHEET_HELD_TABS_META, airline);
+  if (!raw) return new Set();
+  try {
+    const keys: unknown = JSON.parse(raw);
+    return new Set(Array.isArray(keys) ? keys.map(String) : []);
+  } catch {
+    return new Set();
+  }
+}
+
 /** Returns the refusal reason when the parsed roster fails the sanity floor
  * (nothing written), or null when the replace proceeded. */
 export function updateDatabase(
@@ -1320,6 +1355,12 @@ export function updateDatabase(
       ...heldParams
     );
     stampLastUpdated(db, airline, "sheet-scrape");
+    setMeta(
+      db,
+      SHEET_HELD_TABS_META,
+      JSON.stringify(heldTabs.map((t) => sheetTabKey(t.fleet, t.gid))),
+      airline
+    );
 
     // Raw sheet tallies. These are a FALLBACK floor, not the published number:
     // refreshFleetMeta() below overwrites every total with roster-derived
@@ -4998,12 +5039,23 @@ function sheetImportCurrent(db: Database, airline: string, now: number): boolean
   return last !== null && last / 1000 > now - SHEET_LISTING_CURRENT_SECS;
 }
 
+/** One sheet row is the sheet listing its tail now: the import is current
+ * and the row's tab was read by it, not held. Rows are written with fleet
+ * `?? "express"`; an older NULL reads the same. */
+function sheetRowCurrent(
+  importCurrent: boolean,
+  held: ReadonlySet<string>,
+  row: { sheet_gid: string | null; fleet: string | null }
+): boolean {
+  return importCurrent && !held.has(sheetTabKey(row.fleet ?? "express", row.sheet_gid ?? ""));
+}
+
 /** What the first-read rule needs to know of a tail beyond its reads. */
 interface FirstReadFacts {
   /** The community sheet's own row lists the tail with Starlink. A row our
    * discovery or a type rule wrote is our own word, not the sheet's. */
   sheetRow: boolean;
-  /** That row is from a current import. */
+  /** That row is from a current import that read its tab. */
   importCurrent: boolean;
   /** A first-read count stands on the tail. */
   standing: boolean;
@@ -5025,16 +5077,25 @@ function firstReadFacts(
     if (!sheetFed(code)) continue;
     const row = db
       .query(
-        `SELECT (SELECT uf.first_read_counted_at FROM united_fleet uf
+        `SELECT sp.sheet_gid, sp.fleet,
+                (SELECT uf.first_read_counted_at FROM united_fleet uf
                  WHERE uf.tail_number = sp.TailNumber AND uf.airline = sp.airline) AS stamp
          FROM starlink_planes sp
          WHERE sp.TailNumber = ? AND sp.airline = ? AND ${independentListingSql("sp")}`
       )
-      .get(tail, code) as { stamp: number | null } | null;
+      .get(tail, code) as {
+      sheet_gid: string | null;
+      fleet: string | null;
+      stamp: number | null;
+    } | null;
     if (row) {
       return {
         sheetRow: true,
-        importCurrent: sheetImportCurrent(db, code, now),
+        importCurrent: sheetRowCurrent(
+          sheetImportCurrent(db, code, now),
+          sheetHeldTabs(db, code),
+          row
+        ),
         standing: row.stamp !== null,
       };
     }
@@ -5588,7 +5649,7 @@ function reconcileAirlineConsensus(
   const listed = db
     .query(
       `SELECT TailNumber AS tail, verified_wifi AS current, verified_at AS current_at,
-              (${INDEPENDENT_LISTING_WHERE}) AS sheet_row
+              (${INDEPENDENT_LISTING_WHERE}) AS sheet_row, sheet_gid, fleet
        FROM starlink_planes WHERE airline = ?`
     )
     .all(airline) as Array<{
@@ -5596,8 +5657,11 @@ function reconcileAirlineConsensus(
     current: string | null;
     current_at: number | null;
     sheet_row: number;
+    sheet_gid: string | null;
+    fleet: string | null;
   }>;
   const sheetCurrent = sheetFed(airline) && sheetImportCurrent(db, airline, now);
+  const heldTabs = sheetCurrent ? sheetHeldTabs(db, airline) : new Set<string>();
   const stamped = new Set(
     (
       db
@@ -5618,7 +5682,7 @@ function reconcileAirlineConsensus(
   // Every first-read verdict, and every verdict on a tail that carries the
   // stamp, goes to applyFirstRead: it makes, confirms or takes back the count.
   const firstRead: Array<{ tail: string; settled: WifiConsensus }> = [];
-  const heal = listed.flatMap(({ tail, current, current_at, sheet_row }) => {
+  const heal = listed.flatMap(({ tail, current, current_at, sheet_row, sheet_gid, fleet }) => {
     const window = obsByTail.get(tail);
     if (!window) return [];
     const obs = discountRegionalFlaps(window, () => hasPriorUnitedStarlink(db, tail, airline));
@@ -5630,7 +5694,7 @@ function reconcileAirlineConsensus(
       now,
       () => ({
         sheetRow: sheet_row === 1,
-        importCurrent: sheetCurrent,
+        importCurrent: sheetRowCurrent(sheetCurrent, heldTabs, { sheet_gid, fleet }),
         standing: stamped.has(tail),
       })
     );
@@ -7320,6 +7384,59 @@ export function getFleetProgress(db: Database, airline?: AirlineFilter): FleetPr
     airline
   );
   return db.query(`${q.sql} ORDER BY segment, type_code`).all(...q.params) as FleetProgressRow[];
+}
+
+/** Keep one dated chart's rows for good. A re-read of a chart date already
+ * kept replaces that date's rows, so a correction Alaska makes without moving
+ * its "last updated" line reaches /timeline; the date's first-stored time
+ * stays. Only a chart that passed its bounds gets here (alaska-tracker.ts). */
+export function recordChartReading(
+  db: Database,
+  airline: string,
+  chartDate: string,
+  rows: ReadonlyArray<
+    Pick<FleetProgressRow, "segment" | "type_code" | "total" | "starlink_complete">
+  >
+): void {
+  db.transaction(() => {
+    const kept = db
+      .query(
+        "SELECT MIN(first_stored_at) AS t FROM fleet_progress_history WHERE airline = ? AND chart_date = ?"
+      )
+      .get(airline, chartDate) as { t: number | null } | null;
+    const firstStored = kept?.t ?? unixNow();
+    db.query("DELETE FROM fleet_progress_history WHERE airline = ? AND chart_date = ?").run(
+      airline,
+      chartDate
+    );
+    for (const r of rows) {
+      if (r.type_code === "Totals") continue;
+      db.query(`
+        INSERT OR REPLACE INTO fleet_progress_history
+          (airline, segment, type_code, chart_date, total, starlink_complete, first_stored_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(airline, r.segment, r.type_code, chartDate, r.total, r.starlink_complete, firstStored);
+    }
+  })();
+}
+
+export interface ChartHistoryRow {
+  segment: string;
+  type_code: string;
+  chart_date: string;
+  total: number | null;
+  starlink_complete: number | null;
+}
+
+/** Every kept chart row of an airline, oldest chart first. */
+export function getChartHistory(db: Database, airline: string): ChartHistoryRow[] {
+  if (!tableExists(db, "fleet_progress_history")) return [];
+  return db
+    .query(
+      `SELECT segment, type_code, chart_date, total, starlink_complete
+       FROM fleet_progress_history WHERE airline = ? ORDER BY chart_date, segment, type_code`
+    )
+    .all(airline) as ChartHistoryRow[];
 }
 
 /** Replace the FAA registry slice with the latest pull (full refresh, one transaction). */

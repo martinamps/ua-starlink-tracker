@@ -172,7 +172,7 @@ function FactSource({ fact }: { fact: RolloutFact }) {
   );
 }
 
-function FactEntry({ row, filtered }: { row: HubTimelineRow; filtered: boolean }) {
+export function FactEntry({ row, filtered }: { row: HubTimelineRow; filtered: boolean }) {
   const { entry, fact, replacedBy } = row;
   const stage = factsStage(entry).stage;
   return (
