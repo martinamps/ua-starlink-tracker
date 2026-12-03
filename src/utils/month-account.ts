@@ -18,7 +18,7 @@ import {
 import type { TimelineMilestone } from "../airlines/rollout-facts";
 import type { RolloutTargetDef } from "../airlines/targets";
 import type { FirstFlight, RecentInstall } from "../types";
-import { type DailyInstalls, excludeMassWriteDays } from "./install-rate";
+import { type DailyInstalls, excludeMassWriteDays, lateListingDays } from "./install-rate";
 
 /** The account starts here: the first month the team set out to write up.
  * Earlier months' dates carry a one-day import of 121 tails (Dec 3, 2025)
@@ -129,8 +129,11 @@ export interface MonthAccount {
   untyped: number;
   byType: MonthTypeRow[];
   firsts: MonthFirst[];
-  /** Days inside the month the install pace leaves out as one batch of listings. */
+  /** Days inside the month that hold one batch of listings arriving at once. */
   batchDays: DailyInstalls[];
+  /** Of the batch days, the late listings /install-rate counts in this month
+   * (lateListingDays); the others it leaves out as an import. */
+  lateDays: DailyInstalls[];
   previous: { month: string; listed: number } | null;
   /** Dated planes on the list before the month began, and at its end. */
   onListAtStart: number;
@@ -242,8 +245,10 @@ export function computeMonthAccount(opts: {
     .map(([key, r]) => ({ name: r.name, listed: r.listed, onListAtEnd: familyAtEnd.get(key) ?? 0 }))
     .sort((a, b) => b.listed - a.listed || a.name.localeCompare(b.name));
 
-  const { excluded } = excludeMassWriteDays(opts.daily);
-  const batchDays = excluded.filter((d) => d.day >= fromDay && d.day <= toDay);
+  const split = excludeMassWriteDays(opts.daily);
+  const inMonth = (d: DailyInstalls) => d.day >= fromDay && d.day <= toDay;
+  const batchDays = split.excluded.filter(inMonth);
+  const lateDays = lateListingDays(split.excluded, split.kept).late.filter(inMonth);
 
   const prevMonth = addMonths(month, -1);
   const prevListed = opts.daily
@@ -294,6 +299,7 @@ export function computeMonthAccount(opts: {
     byType,
     firsts: monthFirsts(planes, fromDay, toDay),
     batchDays,
+    lateDays,
     previous,
     onListAtStart,
     onListAtEnd,

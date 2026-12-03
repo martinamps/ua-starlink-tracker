@@ -168,8 +168,9 @@ export default function TimelineMonthPage({
                 <a href="/install-rate" className={LINK}>
                   install pace
                 </a>{" "}
-                leaves such a day out of its monthly rate; this page lists them by the date we
-                listed them.{" "}
+                {a.lateDays.some((l) => l.day === d.day)
+                  ? "counts a catch-up like this one in the month we listed it, as this page does."
+                  : "leaves such a day out of its monthly rate; this page lists them by the date we listed them."}{" "}
               </React.Fragment>
             ))}
         </p>
@@ -225,8 +226,7 @@ export default function TimelineMonthPage({
                       {batch > 0 && (
                         // No verdict word: a batch day holds installs from
                         // earlier months, so the month's count against a
-                        // monthly need would overstate its pace, and
-                        // /install-rate's pace leaves those days out.
+                        // monthly need would overstate its pace.
                         <>
                           , <StatInline n={listed - batch} /> of them outside the batch day
                           {a.batchDays.length === 1 ? "" : "s"}
