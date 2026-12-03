@@ -433,6 +433,7 @@ export function PageHeader({
   title,
   figure,
   answer,
+  answerNote,
   dek,
   children,
   phoneLead,
@@ -444,6 +445,9 @@ export function PageHeader({
   figure?: React.ReactNode;
   /** A short line the reader came for (is it free?), between title and dek. */
   answer?: React.ReactNode;
+  /** One short line under the answer for what the reader asks next, each part
+   * linked to its page. It stays with the answer, above a phone's lead. */
+  answerNote?: React.ReactNode;
   dek?: React.ReactNode;
   /** Anything that belongs to the header but isn't prose — a stat strip. */
   children?: React.ReactNode;
@@ -474,6 +478,11 @@ export function PageHeader({
           <p className="mx-auto mt-2 max-w-2xl text-base text-primary text-pretty">{answer}</p>{" "}
         </>
       )}
+      {answerNote && (
+        <>
+          <p className="mx-auto mt-1.5 max-w-2xl text-sm text-secondary">{answerNote}</p>{" "}
+        </>
+      )}
     </>
   );
   const rest = (
@@ -494,7 +503,11 @@ export function PageHeader({
   }
   return (
     <>
-      <header className="relative mx-auto w-full max-w-3xl pt-6 text-center max-sm:-order-2 max-sm:pb-4 sm:pt-8">
+      <header
+        // A note is one more line above a phone's lead, so the header gives
+        // some of its own padding back and the lead keeps most of its place.
+        className={`relative mx-auto w-full max-w-3xl pt-6 text-center max-sm:-order-2 sm:pt-8 ${answerNote ? "max-sm:pt-3 max-sm:pb-3" : "max-sm:pb-4"}`}
+      >
         {top}
       </header>{" "}
       <div className="relative mx-auto w-full max-w-3xl pb-5 text-center max-sm:-mt-2 sm:pb-6">

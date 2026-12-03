@@ -246,6 +246,7 @@ export default function Page({
       <PageHeader
         title={<HomeTitle site={site} stats={stats} />}
         answer={content.opening?.(stats, site)}
+        answerNote={content.openingNote?.(stats, site)}
         dek={content.intro(stats)}
         phoneLead={
           airline && (

@@ -25,6 +25,10 @@ const UA_WIDEBODY_RELEASE =
 // The address United's 2026-10-15 release links for its own tracker.
 const UA_OWN_TRACKER = "https://starlinktracker.united.com/program/starlink";
 
+// Inline, so its padding widens what a finger can hit and leaves the line's
+// height alone.
+const NOTE_LINK = `${LINK} py-1`;
+
 const UAHero = ({ site, stats, fleetTypes }: HeroProps) => {
   const types = fleetTypes?.();
   return (
@@ -65,6 +69,28 @@ export const content: AirlineContent = {
     const headline = homeHeadline(siteAirline(site), s.starlinkCount, s.totalCount);
     if (!headline || !s.asOf) return null;
     return `As of ${s.asOf}, ${fmt(s.starlinkCount)} of the ${fmt(s.totalCount)} United aircraft in the Starlink rollout (${headline.share}) have Starlink Wi-Fi.`;
+  },
+
+  // The two things a search reader asks after "how many": is it free, and
+  // which planes. Above the flight form on a phone, where the FAQ's answer on
+  // price is a dozen screens down. Only where both pages are served.
+  openingNote: (_s, site) => {
+    const programme = siteAirline(site).freeForMembersOf;
+    if (!programme || !site.features.freePage || !site.features.fleetPage) return null;
+    return (
+      <>
+        <a id="home-free-link" href="/is-starlink-free" className={NOTE_LINK}>
+          Free for {programme} members
+        </a>
+        {/* The dot holds to the first link, so a wrapped line never starts with it. */}
+        <span className="text-subtle" aria-hidden="true">
+          {"\u00a0·"}
+        </span>{" "}
+        <a id="home-fleet-link" href="/fleet" className={`${NOTE_LINK} whitespace-nowrap`}>
+          Whole fleet →
+        </a>
+      </>
+    );
   },
 
   intro: () => (
