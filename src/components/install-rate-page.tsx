@@ -16,6 +16,7 @@ import {
 import { type CiteStat, CiteThis } from "./cite-this";
 import type { Link } from "./layout";
 import { EYEBROW, PANEL, PageHeader, PageShell, SECTION, StatInline } from "./layout";
+import { MonthAccountLinks, type MonthSummary } from "./month-account-links";
 import { fmt, monthYear, pct, probLabel } from "./ui/format";
 import { Pill, type Tone } from "./ui/tone";
 
@@ -48,6 +49,8 @@ interface InstallRatePageProps {
   pageLinks?: Link[];
   currentPath?: string;
   cite?: CiteStat | null;
+  /** Finished months with an account (/timeline/{YYYY-MM}), oldest first. */
+  accountMonths?: MonthSummary[];
 }
 
 const VERDICT_TONE: Record<TargetVerdict, { label: string; tone: Tone }> = {
@@ -312,6 +315,7 @@ export default function InstallRatePage({
   pageLinks,
   currentPath,
   cite,
+  accountMonths,
 }: InstallRatePageProps) {
   const single = airlines.length === 1 ? airlines[0] : null;
   // A tenant's own page only: the hub's page is several airlines' pace, and
@@ -335,6 +339,7 @@ export default function InstallRatePage({
           <AirlineSection key={a.code} a={a} />
         ))}
         {leftOut && <p className="text-sm text-secondary">{leftOut}</p>}
+        <MonthAccountLinks months={accountMonths} />
       </section>
 
       <section className={SECTION}>
