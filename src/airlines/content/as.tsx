@@ -36,22 +36,29 @@ const complete = (g: { starlink: number; total: number }) => g.total > 0 && g.st
  * the named count does. Over our own fleet list, which is the larger total
  * (it keeps the 737-700s the chart leaves out), with a band around half so
  * neither "most" is said on a margin the two totals disagree over.
+ *
+ * "unknown" is said where no share can be: no mainline jet is on the fleet
+ * list, or the named tails alone read "few" while a stored chart is refused
+ * (three missed refreshes, or a misread). The named count is a floor, and the
+ * chart that last topped it may have counted most.
  */
 function mainlineProgress(s: ContentStats): {
-  state: "few" | "half" | "most" | "all";
-  /** Set where the chart's count, not the named tails, says "half" or "most". */
+  state: "unknown" | "few" | "half" | "most" | "all";
+  /** Set where the chart's count moves the answer past what the named tails
+   * alone say: only then is the sentence Alaska's count and not ours. */
   chart: { connected: number; asOf: string } | null;
 } {
   const main = mainline(s);
+  if (main.total === 0) return { state: "unknown", chart: null };
   if (complete(main)) return { state: "all", chart: null };
+  const band = (n: number) =>
+    n * 5 < main.total * 2 ? "few" : n * 5 > main.total * 3 ? "most" : "half";
   const gaps = s.chartGaps;
   const charted = gaps?.mainline?.connected ?? 0;
-  const n = Math.max(main.starlink, charted);
-  const state = n * 5 < main.total * 2 ? "few" : n * 5 > main.total * 3 ? "most" : "half";
-  const chart =
-    gaps && charted > main.starlink && state !== "few"
-      ? { connected: charted, asOf: gaps.asOf }
-      : null;
+  const named = band(main.starlink);
+  const state = band(Math.max(main.starlink, charted));
+  if (state === "few" && s.chartRefused) return { state: "unknown", chart: null };
+  const chart = gaps && state !== named ? { connected: charted, asOf: gaps.asOf } : null;
   return { state, chart };
 }
 
@@ -171,6 +178,7 @@ export const content: AirlineContent = {
     const byChart = chart ? ", by Alaska's own count" : "";
     const rest = {
       all: "",
+      unknown: "mainline jets are still being fitted",
       few: "most mainline jets don't yet",
       half: `about half the mainline jets do too${byChart}`,
       most: `so do most mainline jets${byChart}`,
@@ -251,6 +259,12 @@ export const content: AirlineContent = {
                 regional E175s have it, but we can name only {fmt(main.starlink)} of{" "}
                 {fmt(main.total)} mainline aircraft with it, so most 737 flights don't yet.
               </>
+            ) : state === "unknown" ? (
+              main.total === 0 ? (
+                "regional E175s have it, but mainline jets are still being fitted, so check your flight."
+              ) : (
+                `regional E175s have it, and we can name ${named} mainline aircraft with it. Alaska's chart on file is too old or unreadable to say how many more have it, so check your flight: a 737 may or may not have it yet.`
+              )
             ) : state === "all" ? (
               `regional E175s have it, and so do all ${fmt(main.total)} mainline aircraft on our list. Hawaiian's Boeing 717s, which fly the short interisland hops, have no Wi-Fi.`
             ) : chart ? (
@@ -343,15 +357,19 @@ export const content: AirlineContent = {
           a: () => (
             <p>
               Alaska counts by aircraft type and names no aircraft; we count the tails we can name.
-              So Alaska's figure runs ahead of ours whenever it connects an aircraft that no source
-              has named yet. Both count the same fleets, Hawaiian's A321neos and A330s included, and
+              So Alaska's figure runs ahead of ours whenever it connects an aircraft that we haven't
+              named yet. Both count the same fleets, Hawaiian's A321neos and A330s included, and
               both count those by aircraft type. Alaska's list leaves out the 737-700s, which stay
               on our fleet list as not having Starlink. Our list can also differ from Alaska's by an
               aircraft or two in a type, and we round shares down. The{" "}
               <a href="/fleet" className={LINK}>
                 fleet page
               </a>{" "}
-              shows both counts for each type.
+              shows both counts for each type, and the{" "}
+              <a href="/timeline" className={LINK}>
+                rollout timeline
+              </a>{" "}
+              lists each dated reading of Alaska's chart.
             </p>
           ),
         },

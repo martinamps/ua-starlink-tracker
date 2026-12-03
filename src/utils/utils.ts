@@ -41,7 +41,65 @@ export const FLEET_SHEETS = [
   },
 ] as const;
 
-const SHEET_FETCH_TIMEOUT_MS = 30_000;
+/**
+ * The mainline tabs have no Aircraft column: each tab is one type, and a row's
+ * first cell is United's subfleet code ("21C", "37X"). A tail's type came only
+ * from FR24's fleet sync, so a plane new to FR24 was listed with none (N94750,
+ * an A321neo listed 3 Dec 2026, empty in the public CSV). This is the type it
+ * falls back to; FR24's fuller name still wins when there is one.
+ */
+export const MAINLINE_TAB_AIRCRAFT: Readonly<Record<number, string>> = {
+  0: "Airbus A319",
+  1: "Airbus A320",
+  948315825: "Airbus A321neo",
+  3: "Boeing 737-700",
+  4: "Boeing 737-800",
+  6: "Boeing 737 MAX 8",
+  5: "Boeing 737-900",
+  70572532: "Boeing 737 MAX 9",
+  7: "Boeing 757-200",
+  8: "Boeing 757-300",
+  10: "Boeing 767",
+  12: "Boeing 777-200",
+  15: "Boeing 777-300ER",
+  // -8 and -10 share a tab; the row's code is the variant itself ("787-10").
+  13: "Boeing 787",
+  2098141434: "Boeing 787-9",
+};
+
+/** The type a mainline sheet row names by its tab and subfleet code, or "". */
+export function mainlineTabAircraft(gid: number, subfleetCode: string | undefined): string {
+  const code = (subfleetCode ?? "").trim();
+  if (/^787-(8|9|10)$/.test(code)) return `Boeing ${code}`;
+  return MAINLINE_TAB_AIRCRAFT[gid] ?? "";
+}
+
+export const SHEET_FETCH_TIMEOUT_MS = 30_000;
+
+/** Tabs one read may hold (of the 22 it reads). A held tab's stored listings
+ * stand as they are while every other tab is read, so one deleted or broken
+ * tab no longer stops new tails everywhere (27 Oct to 17 Nov 2026, a deleted
+ * tab stopped them all for three weeks). More than this at once is not one
+ * tab's trouble but the sheet's or ours (Google refusing us, a tab list that
+ * parsed wrong); holding most of the roster under a fresh stamp would hide
+ * that, so such a read still fails closed. */
+export const MAX_HELD_SHEET_TABS = 2;
+
+/** Why a tab's stored listings are held: it is gone from the live tab list
+ * while listings still cite it, or its export failed this read. */
+export type SheetHoldReason = "vanished" | "failed";
+
+/** Columns a tab's export must have for its rows to say anything: every
+ * one of the 22 read tabs has both (3 Dec 2026). */
+const REQUIRED_SHEET_COLUMNS = ["Reg #", "WiFi"] as const;
+
+export const sheetTabKey = (fleet: string, gid: number | string) => `${fleet}:${gid}`;
+
+export interface HeldSheetTab {
+  gid: number;
+  fleet: string;
+  reason: SheetHoldReason;
+}
 
 export interface SheetTab {
   gid: number;
@@ -81,8 +139,8 @@ export interface TabReconciliation {
   fetch: number[];
   /** Deleted upstream and nothing listed from it: safe to skip. */
   vanishedEmpty: number[];
-  /** Deleted upstream while listings still cite it: replacing the roster
-   * would delete those listings, so the scrape refuses. */
+  /** Deleted upstream while listings still cite it: the scrape holds those
+   * listings (MAX_HELD_SHEET_TABS) until a person sorts the tab's tails. */
   vanishedListed: number[];
   added: SheetTab[];
 }
@@ -120,12 +178,8 @@ function reportTabDrift(fleet: string, r: TabReconciliation): void {
       warn(`Sheet tab gid=${gid} (${fleet}) no longer exists and lists nothing; skipping it`)
     );
   }
-  for (const gid of r.vanishedListed) {
-    count("vanished_listed");
-    logError(
-      `Sheet tab gid=${gid} (${fleet}) no longer exists but starlink_planes still lists tails from it; refusing the roster replace`
-    );
-  }
+  // Logged by the scrape with the hold it causes (sheet-scrape.ts).
+  for (const _ of r.vanishedListed) count("vanished_listed");
   for (const tab of r.added) {
     count("new");
     once(`new:${tab.gid}`, () =>
@@ -260,8 +314,9 @@ function statusCell(row: Record<string, string>): string | undefined {
 // Function to fetch all CSV data and filter for Starlink WiFi
 export async function fetchAllSheets(
   opts: {
-    /** sheet_gid values starlink_planes currently lists from. */
-    listedGids?: ReadonlySet<string>;
+    /** Tabs starlink_planes currently lists from, as sheetTabKey(fleet, gid):
+     * the two workbooks reuse small gids. */
+    listedTabs?: ReadonlySet<string>;
     fetchTabs?: typeof fetchSheetTabs;
     fetchCsv?: typeof fetchSheetCsv;
     /** UTC YYYY-MM-DD the hangar notes' year-less dates are read against. */
@@ -269,31 +324,32 @@ export async function fetchAllSheets(
   } = {}
 ) {
   const {
-    listedGids = new Set<string>(),
+    listedTabs = new Set<string>(),
     fetchTabs = fetchSheetTabs,
     fetchCsv = fetchSheetCsv,
     today = utcToday(),
   } = opts;
   const modNotes = new Map<string, ParsedModNote & { tail: string }>();
   const sheetOrder: SheetOrderRow[] = [];
+  const readTails = new Set<string>();
   const exportUrls: Array<{ gid: number; fleet: string; docId: string }> = [];
-  const blockingGids: number[] = [];
+  const held: HeldSheetTab[] = [];
+  const tooManyHeld = () =>
+    new Error(
+      `fetchAllSheets: ${held.length} tab(s) unreadable (${held.map((h) => `gid ${h.gid} ${h.reason}`).join(", ")}), more than the ${MAX_HELD_SHEET_TABS} a read may hold; aborting to avoid a partial DELETE in updateDatabase`
+    );
   for (const sheet of FLEET_SHEETS) {
     const r = reconcileSheetTabs(
       sheet.gids,
       await fetchTabs(sheet.docId),
-      listedGids,
+      new Set(sheet.gids.filter((g) => listedTabs.has(sheetTabKey(sheet.fleet, g))).map(String)),
       sheet.ignoredGids
     );
     reportTabDrift(sheet.fleet, r);
-    blockingGids.push(...r.vanishedListed);
+    for (const gid of r.vanishedListed) held.push({ gid, fleet: sheet.fleet, reason: "vanished" });
     for (const gid of r.fetch) exportUrls.push({ gid, fleet: sheet.fleet, docId: sheet.docId });
   }
-  if (blockingGids.length > 0) {
-    throw new Error(
-      `fetchAllSheets: tab(s) ${blockingGids.join(", ")} deleted upstream while still listed; aborting to avoid deleting their listings`
-    );
-  }
+  if (held.length > MAX_HELD_SHEET_TABS) throw tooManyHeld();
   const warnedWifi = new Set<string>();
   const starlinkAircraft: Record<string, string>[] = [];
 
@@ -303,18 +359,31 @@ export async function fetchAllSheets(
   let expressStarlink = 0;
   let mainlineStarlink = 0;
 
-  const failedGids: string[] = [];
-
   for (const sheet of exportUrls) {
     try {
-      const { rows } = parseCSV(await fetchCsv(sheet.docId, sheet.gid));
-
-      // Add to the appropriate fleet total
-      if (sheet.fleet === "express") {
-        expressTotal += rows.length;
-      } else {
-        mainlineTotal += rows.length;
+      const body = await fetchCsv(sheet.docId, sheet.gid);
+      // A tab made private answers 200 with a sign-in page, which parses to
+      // rows with no Starlink in them and would take back every tail on it.
+      if (/^\s*</.test(body)) throw new Error("export answered with a web page, not CSV");
+      const { headers, rows } = parseCSV(body);
+      // An empty body, a plain-text error or a renamed column parses the same
+      // way: no row names a tail or reads Starlink, so every tail stored from
+      // the tab would read as taken back.
+      const named = new Set(headers.map((h) => h.replace(/"/g, "").trim()));
+      const missing = REQUIRED_SHEET_COLUMNS.filter((c) => !named.has(c));
+      if (missing.length > 0) {
+        throw new Error(
+          `export has no ${missing.map((c) => JSON.stringify(c)).join(" or ")} column`
+        );
       }
+
+      // Gathered for this tab alone and merged once the tab is read whole:
+      // a tab that fails partway is held, and its half-read tails must not
+      // count as read (updateDatabase drops a held row the read met).
+      const tabTails = new Set<string>();
+      const tabNotes = new Map<string, ParsedModNote & { tail: string }>();
+      const tabOrder: SheetOrderRow[] = [];
+      const tabStarlink: Record<string, string>[] = [];
 
       // Identify "sheetType" from first row's "Aircraft" col if present
       let sheetType = "";
@@ -327,20 +396,26 @@ export async function fetchAllSheets(
       for (const row of rows) {
         const tail = sheetRowTail(row);
         if (!tail) continue;
+        tabTails.add(tail);
         const note = parseModNote(
           { note: statusCell(row), toReceiveStarlink: row["To Rcv Starlink"] },
           today
         );
-        if (note && !modNotes.has(tail)) modNotes.set(tail, { ...note, tail });
+        if (note && !tabNotes.has(tail)) tabNotes.set(tail, { ...note, tail });
         const fleetNumber = (row["AC #"] ?? "").trim();
         if (/^\d{1,5}$/.test(fleetNumber)) {
-          sheetOrder.push({
+          tabOrder.push({
             tail,
             group: `${sheet.gid}:${Object.values(row)[0] ?? ""}`,
             fleetNumber: Number(fleetNumber),
             listed: normalizeSheetWifi(row.WiFi, sheet.fleet) !== null,
           });
         }
+      }
+      // A tab its stored listings cite that now names no tail at all (a
+      // header row and nothing under it) has not been read, only reached.
+      if (tabTails.size === 0 && listedTabs.has(sheetTabKey(sheet.fleet, sheet.gid))) {
+        throw new Error("export names no tail, but stored listings cite this tab");
       }
 
       // Filter for Starlink WiFi (both "StrLnk" for express and "Starlink" for mainline)
@@ -357,17 +432,13 @@ export async function fetchAllSheets(
         return false;
       });
 
-      // Count Starlink aircraft by fleet type
-      if (sheet.fleet === "express") {
-        expressStarlink += filtered.length;
-      } else {
-        mainlineStarlink += filtered.length;
-      }
-
       for (const aircraft of filtered) {
         aircraft.sheet_gid = String(sheet.gid);
         aircraft.sheet_type = sheetType;
         aircraft.fleet = sheet.fleet;
+        if (sheet.fleet === "mainline") {
+          aircraft.tab_aircraft = mainlineTabAircraft(sheet.gid, aircraft[headers[0]]);
+        }
 
         // Use the "Reg #" column for tail number if available
         if (aircraft["Reg #"]) {
@@ -404,19 +475,27 @@ export async function fetchAllSheets(
 
         // Don't overwrite DateFound - let database preserve existing dates
 
-        starlinkAircraft.push(aircraft);
+        tabStarlink.push(aircraft);
       }
+
+      if (sheet.fleet === "express") {
+        expressTotal += rows.length;
+        expressStarlink += filtered.length;
+      } else {
+        mainlineTotal += rows.length;
+        mainlineStarlink += filtered.length;
+      }
+      for (const tail of tabTails) readTails.add(tail);
+      for (const [tail, note] of tabNotes) if (!modNotes.has(tail)) modNotes.set(tail, note);
+      sheetOrder.push(...tabOrder);
+      starlinkAircraft.push(...tabStarlink);
     } catch (err) {
       logError(`Failed to fetch sheet with gid=${sheet.gid}`, err);
-      failedGids.push(String(sheet.gid));
+      held.push({ gid: sheet.gid, fleet: sheet.fleet, reason: "failed" });
     }
   }
 
-  if (failedGids.length > 0) {
-    throw new Error(
-      `fetchAllSheets: ${failedGids.length} sheet(s) failed (gids: ${failedGids.join(", ")}); aborting to avoid partial DELETE in updateDatabase`
-    );
-  }
+  if (held.length > MAX_HELD_SHEET_TABS) throw tooManyHeld();
 
   // Total counts across both fleets
   const totalAircraftCount = expressTotal + mainlineTotal;
@@ -427,6 +506,10 @@ export async function fetchAllSheets(
     starlinkAircraft,
     modNotes: [...modNotes.values()],
     sheetOrder,
+    /** Tabs whose stored listings stand this read (updateDatabase's hold). */
+    held,
+    /** Every tail on a tab this read did read, Starlink or not. */
+    readTails,
     fleetStats: {
       express: {
         total: expressTotal,

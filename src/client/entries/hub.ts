@@ -7,10 +7,16 @@ import { browserStore, rememberHubCheck } from "../recent-checks";
 import { wireRouteCompare } from "../route-compare";
 import { wireShareControls } from "../share";
 import { wireTailFilter } from "../tail-filter";
+import { checkAnyKind, countAnswerView, onceLookedAt, searchAnswered } from "../view-count";
 
 onReady(() => {
-  wireFlightSearchForms((form, asked, answer) => {
+  wireFlightSearchForms((form, asked, answer, status) => {
     rememberHubCheck(browserStore(), form, asked, answer, Math.floor(Date.now() / 1000));
+    // A search the visitor sent: each answered one is a view, on a reloaded
+    // page too. A refused or failed search is no answer, and no "not found".
+    if (searchAnswered(status) && /^\d{4}-\d{2}-\d{2}$/.test(asked.get("date") ?? "")) {
+      onceLookedAt(() => countAnswerView(checkAnyKind(answer)));
+    }
   });
   wireShareControls();
   wireRouteCompare();

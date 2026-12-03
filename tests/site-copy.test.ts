@@ -180,7 +180,9 @@ describe("homepage install pace", () => {
     sdb.close();
     expect(status).toBe(200);
     const html = text.replace(/<!-- -->/g, "");
-    const headerEnd = html.indexOf("</header>");
+    // The header block runs to the flight form: on an airline home the dek and
+    // the strip follow </header> in a block of their own (PageHeader's phoneLead).
+    const headerEnd = html.indexOf('<div class="max-sm:-order-1">');
     expect(headerEnd).toBeGreaterThan(0);
     const header = html.slice(html.lastIndexOf("<header", headerEnd), headerEnd);
     expect(header).toContain(`~${Math.round(pace ?? 0)}</span> installs a month`);

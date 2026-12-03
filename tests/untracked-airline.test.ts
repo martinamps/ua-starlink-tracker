@@ -90,7 +90,7 @@ describe("untrackedAirlineInfo", () => {
 
   test("each group brand answers under its own code with its own newest fact, or not at all", () => {
     expect(brandCodes.map(([code]) => code)).toEqual(
-      expect.arrayContaining(["F9", "LX", "OS", "SN", "OZ", "VY"])
+      expect.arrayContaining(["F9", "LX", "OS", "SN", "OZ", "VY", "EW", "AZ", "VL", "LL"])
     );
     for (const [code, brand, entry] of brandCodes) {
       const pool = entry.facts.filter(
@@ -139,7 +139,51 @@ describe("untrackedAirlineInfo", () => {
     expect(info?.lead).toBe(
       "Not yet: Starlink is announced for Vueling, and we hold no report of an aircraft flying with it"
     );
-    expect(info?.caveat).toBe("This is the airline's plan, not a check of this flight.");
+    // IAG's deal is the one word held for Vueling: the plan is its group's.
+    expect(info?.caveat).toBe("This is its group's plan, not a check of this flight.");
+    // An airline with its own announcement keeps the plan as its own.
+    expect(untrackedAirlineInfo("U2100")?.caveat).toBe(
+      "This is the airline's plan, not a check of this flight."
+    );
+  });
+
+  test("a brand its group only names gets the group's dated words about it, as a not yet", () => {
+    // Each of these is named in one release of its group and has no aircraft
+    // or date of its own there: the answer is that release, not the group's
+    // newest news about another airline.
+    const named: Record<string, [string, string]> = {
+      AZ: ["ITA Airways", "lufthansa-group-launches-free-high-speed-internet"],
+      EW: ["Eurowings", "lufthansa-group-launches-free-high-speed-internet"],
+      WK: ["Edelweiss", "lufthansa-group-launches-free-high-speed-internet"],
+      "4Y": ["Discover Airlines", "lufthansa-group-launches-free-high-speed-internet"],
+      EN: ["Air Dolomiti", "lufthansa-group-launches-free-high-speed-internet"],
+      VL: ["Lufthansa City Airlines", "lufthansa-takes-off-with-starlink"],
+      LL: ["LEVEL", "headforpoints.com"],
+    };
+    for (const [code, [name, source]] of Object.entries(named)) {
+      const info = untrackedAirlineInfo(`${code}100`);
+      if (!info) throw new Error(`no info for ${code}`);
+      expect(info.airline, code).toBe(name);
+      expect(info.fact, code).toContain(name);
+      expect(info.source.url, code).toContain(source);
+      expect(info.status, code).toBe("announced");
+      expect(info.flying, code).toBe(false);
+      expect(info.lead, code).toBe(
+        `Not yet: Starlink is announced for ${name}, and we hold no report of an aircraft flying with it`
+      );
+      expect(info.caveat, code).toBe("This is its group's plan, not a check of this flight.");
+      // No tail, flight number or count that belongs to a sister airline.
+      expect(info.fact, code).not.toMatch(/D-A[A-Z]{3}|OE-|HB-|OO-|\b[A-Z]{2}\d{3,4}\b/);
+    }
+    // Listed with no fact of their own, so their lookups stay unanswered.
+    for (const code of ["W6", "Y4", "JA"]) {
+      expect(untrackedAirlineInfo(`${code}100`), code).toBeNull();
+    }
+    // The group's own code and its flying brands answer as before.
+    expect(untrackedAirlineInfo("LH100")?.fact).toContain("board letter");
+    expect(untrackedAirlineInfo("VY100")?.fact).toContain("Vueling");
+    expect(untrackedAirlineInfo("F9100")?.fact).toContain("earnings call");
+    expect(untrackedAirlineInfo("5J100")?.fact).toContain("Cebu Pacific will be");
   });
 
   test("a brand code is no other entry's code and no airline answered by flight", () => {
@@ -202,6 +246,75 @@ describe("untrackedAirlineInfo", () => {
         expect(lead.endsWith(`flying with it ${e.trialAside}`)).toBe(true);
       } else {
         expect(lead.endsWith("flying with it")).toBe(true);
+      }
+    }
+  });
+
+  // The newest fact alone can be a side note: one airport's Wi-Fi listing
+  // says nothing of a long-haul flight. The entry's summary is the one text
+  // written to say where Starlink stands across the airline's fleet.
+  test("a flying airline's answer opens with where it stands, before its newest fact", () => {
+    const own = answered.filter((e) => e.status !== "announced" && e.status !== "not_starlink");
+    expect(own.length).toBeGreaterThan(0);
+    for (const e of own) {
+      const info = untrackedAirlineInfo(`${e.iata}12`);
+      if (!info) throw new Error(`no info for ${e.iata}`);
+      const stands = e.summary.replace(/\.$/, "");
+      expect(info.lead, e.slug).toBe(`What we know about ${info.airline}: ${stands}`);
+      expect(info.summary.startsWith(`${info.lead}. ${info.dated}: `), e.slug).toBe(true);
+      expect(info.summary.indexOf(stands), e.slug).toBeLessThan(info.summary.indexOf(info.fact));
+      expect(`${info.lead}.`, e.slug).not.toMatch(/[.!?]\.$/);
+    }
+  });
+
+  // The lead joins the airline's name to the summary with a colon, so a
+  // summary holding one would open the answer with two.
+  test("a flying airline's summary holds no colon, so its lead holds exactly one", () => {
+    const own = answered.filter((e) => e.status !== "announced" && e.status !== "not_starlink");
+    expect(own.length).toBeGreaterThan(0);
+    for (const e of own) {
+      expect(e.summary, e.slug).not.toContain(":");
+      const lead = untrackedAirlineInfo(`${e.iata}12`)?.lead ?? "";
+      expect(lead.split(":").length, e.slug).toBe(2);
+    }
+  });
+
+  test("a brand under its own code keeps the bare lead: the entry's summary is the group's", () => {
+    const flyingBrands = brandCodes.filter(
+      ([, brand, e]) => (brand.standing?.status ?? e.status) === "installing"
+    );
+    expect(flyingBrands.length).toBeGreaterThan(0);
+    for (const [code, brand] of flyingBrands) {
+      const info = untrackedAirlineInfo(`${code}12`);
+      if (info) expect(info.lead, code).toBe(`What we know about ${brand.name}`);
+    }
+  });
+
+  test("the other standings' leads carry no summary, and no answer gains or loses a key", () => {
+    const keys = (iata: string) =>
+      Object.keys(untrackedAirlineInfo(`${iata}12`) ?? {}).filter(
+        (k) => !["as_of", "checked", "how_to_check"].includes(k)
+      );
+    const expected = [
+      "airline",
+      "iata",
+      "status",
+      "status_label",
+      "flying",
+      "lead",
+      "dated",
+      "fact",
+      "source",
+      "caveat",
+      "page",
+      "summary",
+    ];
+    for (const e of answered) {
+      expect(keys(e.iata), e.slug).toEqual(expected);
+      if (e.status === "announced" || e.status === "not_starlink") {
+        expect(untrackedAirlineInfo(`${e.iata}12`)?.lead, e.slug).not.toContain(
+          e.summary.replace(/\.$/, "")
+        );
       }
     }
   });

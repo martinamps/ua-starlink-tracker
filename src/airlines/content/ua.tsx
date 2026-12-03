@@ -139,7 +139,8 @@ export const content: AirlineContent = {
           <a href="/chrome" className={LINK}>
             Chrome extension
           </a>{" "}
-          shows the same answer on Google Flights. United also has its own{" "}
+          marks flights whose assigned aircraft has Starlink on Google Flights. United also has its
+          own{" "}
           <a href={UA_OWN_TRACKER} className={LINK} target="_blank" rel="noopener noreferrer">
             Starlink tracker
           </a>

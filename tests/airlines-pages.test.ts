@@ -6,6 +6,7 @@
 
 import { beforeAll, describe, expect, test } from "bun:test";
 import { freeLineLimit, freeTermsFor } from "../src/airlines/free-terms";
+import { READ_FACT_ENTERED } from "../src/airlines/read-fact-entries";
 import {
   AIRLINES,
   type AirlineConfig,
@@ -15,26 +16,31 @@ import {
   isHubContent,
   siteForAirline,
 } from "../src/airlines/registry";
+import { withMainlineEvidence } from "../src/airlines/rollout-evidence";
 import {
   AIRLINE_FACTS,
   contentOnlyFacts,
+  factHash,
   factStamp,
   factsBySlug,
   factsForCode,
+  factsStamp,
   formatFactDate,
 } from "../src/airlines/rollout-facts";
 import { factsHeadline, trackedHeadline } from "../src/components/airlines-page";
 import { factsPageStage } from "../src/components/atoms";
 import { dateRuns } from "../src/components/ui/format";
+import { storedMainlineEvidence } from "../src/database/airline-count";
 import { createReaderFactory } from "../src/database/reader";
 import { createApp, hubAirlinePageIndexable, hubUrlFamilies } from "../src/server/app";
 import { openSnapshot, req } from "./helpers";
 
 let app: ReturnType<typeof createApp>;
 let getReader: ReturnType<typeof createReaderFactory>;
+let db: ReturnType<typeof openSnapshot>;
 
 beforeAll(() => {
-  const db = openSnapshot();
+  db = openSnapshot();
   app = createApp(db);
   getReader = createReaderFactory(db);
 });
@@ -124,9 +130,14 @@ describe("hub /airlines index", () => {
     for (const cell of figureCells) expect(cell).not.toContain("whitespace-nowrap");
   });
 
+  // The airline lists: every table but the stated counts' own, whose rows are
+  // dated counts and carry no stage.
+  const listTables = (body: string) =>
+    (body.match(/<table[\s\S]*?<\/table>/g) ?? []).filter((t) => !t.includes("data-count-rows="));
+
   test("on a phone the stage sits under the airline's name, in every table: a third column cut the figures off at 360px", async () => {
     const body = await (await get("/airlines", hub.canonicalHost)).text();
-    const tables = body.match(/<table[\s\S]*?<\/table>/g) ?? [];
+    const tables = listTables(body);
     expect(tables.length).toBeGreaterThanOrEqual(2);
     for (const table of tables) {
       const status = table.match(/<th[^>]*>Status<\/th>/)?.[0] ?? "";
@@ -188,7 +199,7 @@ describe("hub /airlines index", () => {
   test("a row's stage is real text in both layouts, each hidden at the other's widths", async () => {
     const body = await (await get("/airlines", hub.canonicalHost)).text();
     expect(body).not.toContain("data-label=");
-    const tables = body.match(/<table[\s\S]*?<\/table>/g) ?? [];
+    const tables = listTables(body);
     expect(tables.length).toBeGreaterThanOrEqual(2);
     let rowsRead = 0;
     for (const table of tables) {
@@ -237,6 +248,20 @@ describe("hub /airlines index", () => {
     for (const entry of contentOnlyFacts().filter((e) => e.status === "not_starlink")) {
       expect(body, `negatives section missing ${entry.name}`).toContain(html(entry.name));
     }
+  });
+
+  // An airline with no Starlink deal announced has not chosen anything we
+  // know of: the list's description counts the two kinds of no apart.
+  test("the list's description counts a choice of another system apart from no deal announced", async () => {
+    const body = await (await get("/airlines", hub.canonicalHost)).text();
+    const described = body.match(/"@type":"WebPage"[^}]*?"description":"([^"]*)"/)?.[1] ?? "";
+    const noes = contentOnlyFacts().filter((e) => e.status === "not_starlink");
+    const unannounced = noes.filter((e) => e.negative === "unannounced").length;
+    expect(unannounced).toBeGreaterThan(0);
+    expect(noes.length - unannounced).toBeGreaterThan(0);
+    expect(described).toContain(`${noes.length - unannounced} airlines that chose another system`);
+    expect(described).toContain(`${unannounced} airlines with no Starlink deal announced`);
+    expect(described).not.toContain("something else");
   });
 
   test("each roster row's summary sits in the name cell, which phones show", async () => {
@@ -307,22 +332,32 @@ describe("hub /airlines/{slug} detail pages (tracked airlines)", () => {
       expect(header, `${cfg.code} newest source`).toContain(`href="${html(newest.source.url)}"`);
       expect(header, `${cfg.code} newest date`).toContain(formatFactDate(factStamp(newest).date));
       const after = body.slice(body.indexOf("</header>"));
-      expect(after, `${cfg.code} phase note`).toContain(prose(cfg.rollout.phaseNote));
+      // Read as the request reads it: Alaska's note follows the stored chart.
+      const note = withMainlineEvidence(
+        () => storedMainlineEvidence(db, "AS"),
+        () => cfg.rollout.phaseNote
+      );
+      expect(after, `${cfg.code} phase note`).toContain(prose(note));
     }
   });
 
-  // Only where the hub answers the airline's flights and has no tracker site
-  // to send the reader to. A statement-only or untracked airline gets no
-  // per-flight offer, and neither does a facts page.
-  test("the flight-check lead stands on Qatar's page alone, and points at the hub's form", async () => {
+  // Qatar's page once led to the hub home's form with a button. It carries
+  // the form itself now (tests/number-first.test.ts holds which pages do), so
+  // no page's header sends the reader away for it, and Qatar's keeps the
+  // sentence on what its answer rests on beside the form: under it, so a
+  // phone's reader reaches the field first.
+  test("no header links to the hub home's form, and Qatar's sentence stands beside its own", async () => {
     for (const cfg of trackedRoster()) {
       const body = await (await get(`/airlines/${airlineSlug(cfg)}`, hub.canonicalHost)).text();
       const header = body.slice(body.indexOf("<header"), body.indexOf("</header>"));
+      expect(header, cfg.code).not.toContain('href="/#check"');
       if (cfg.code === "QR") {
-        expect(header).toContain('href="/#check"');
-        expect(header).toMatch(/never by single aircraft/);
+        const box = body.slice(body.indexOf('data-flight-box=""'));
+        const panel = box.slice(0, box.indexOf("</section>"));
+        expect(panel.slice(0, panel.indexOf("<form"))).not.toMatch(/never by single aircraft/);
+        expect(panel.slice(panel.indexOf("</form>"))).toMatch(/never by single aircraft/);
       } else {
-        expect(header, cfg.code).not.toContain('href="/#check"');
+        expect(body, cfg.code).not.toMatch(/never by single aircraft/);
       }
     }
     for (const e of contentOnlyFacts()) {
@@ -446,6 +481,30 @@ describe("hub airline pages answer first", () => {
       expect(text, entry.slug).toContain(prose(own.words));
       expect(text, entry.slug).toContain(formatFactDate(factStamp(fact!).date));
     }
+  });
+
+  test("a page says how to tell on your own flight only where its entry holds the airline's way, with its source and date", async () => {
+    let shown = 0;
+    for (const entry of contentOnlyFacts()) {
+      const body = await (await get(`/airlines/${entry.slug}`, hub.canonicalHost)).text();
+      const panel = body.match(/<section[^>]*data-flyer-check=""[^>]*>([\s\S]*?)<\/section>/)?.[1];
+      if (!entry.flyerCheck) {
+        expect(panel, entry.slug).toBeUndefined();
+        continue;
+      }
+      shown++;
+      const check = entry.flyerCheck;
+      expect(panel, entry.slug).toBeDefined();
+      expect(panel, entry.slug).toMatch(/<h2[^>]*>On your own flight<\/h2>/);
+      const text = (panel as string).replace(/<!-- -->/g, "");
+      expect(text, entry.slug).toContain(prose(check.text).replace(/"/g, "&quot;"));
+      expect(text, entry.slug).toContain(`href="${html(check.source.url)}"`);
+      const stamp = factStamp(check);
+      expect(text.replace(/<[^>]+>/g, ""), entry.slug).toContain(
+        `${stamp.label} ${formatFactDate(stamp.date)}`
+      );
+    }
+    expect(shown).toBeGreaterThan(0);
   });
 
   test("every airline page's sections are headings, so a screen reader can jump between them", async () => {
@@ -651,10 +710,36 @@ describe("hub /airlines/{slug} facts pages (content-level roster)", () => {
       for (const alias of entry.aliases ?? []) {
         const res = await get(`/airlines/${alias}`, hub.canonicalHost);
         expect(res.status, alias).toBe(301);
-        expect(res.headers.get("Location"), alias).toBe(
+        // A brand's alias carries the brand as the page anchor, and nothing
+        // else after the slug (tests/group-brands.test.ts says which do).
+        expect(res.headers.get("Location")?.split("#")[0], alias).toBe(
           `https://${hub.canonicalHost}/airlines/${entry.slug}`
         );
       }
+    }
+  });
+
+  // A reader or an assistant that guesses an airline's address writes its
+  // full name; each of these answered 404 before it was an alias.
+  test("an airline's full name leads to its page", async () => {
+    const fullNames: Array<[string, string]> = [
+      ["united-airlines", "united"],
+      ["alaska-airlines", "alaska"],
+      ["hawaiian-airlines", "hawaiian"],
+      ["qatar-airways", "qatar"],
+      ["turkish-airlines", "turkish"],
+      ["delta-air-lines", "delta"],
+      ["asiana-airlines", "korean-air"],
+      ["american-airlines", "american"],
+    ];
+    for (const [path, slug] of fullNames) {
+      const res = await get(`/airlines/${path}`, hub.canonicalHost);
+      expect(res.status, path).toBe(301);
+      const to = res.headers.get("Location") ?? "";
+      expect(to.split("#")[0], path).toBe(`https://${hub.canonicalHost}/airlines/${slug}`);
+      expect((await get(new URL(to).pathname, hub.canonicalHost)).status, path).toBe(200);
+      const upper = await get(`/airlines/${path.toUpperCase()}/`, hub.canonicalHost);
+      expect(upper.headers.get("Location"), `${path} in capitals`).toBe(to);
     }
   });
 
@@ -688,7 +773,7 @@ describe("sitemaps", () => {
     }
   });
 
-  test("facts pages carry a lastmod derived from their newest dated claim", async () => {
+  test("facts pages carry a lastmod derived from their newest fact", async () => {
     const xml = await (await get("/sitemap.xml", hub.canonicalHost)).text();
     // Shape, not values: each facts <url> block has exactly one lastmod and it
     // parses to a past instant (fact dates are by construction not in the future).
@@ -697,6 +782,39 @@ describe("sitemaps", () => {
     const stamps = [...blocks[0].matchAll(/<lastmod>([^<]+)<\/lastmod>/g)].map((m) => m[1]);
     expect(stamps.length).toBe(1);
     expect(Date.parse(stamps[0])).toBeLessThanOrEqual(Date.now());
+  });
+
+  // The entry's one date, on every surface that tells a reader, a search
+  // engine or an assistant when the page changed. An entry whose newest fact
+  // was read from an undated page is the case the old rule got wrong: it
+  // published an older source's date beside a newer fact.
+  test("sitemap, page and llms.txt give each facts entry the date of its newest fact", async () => {
+    const xml = await (await get("/sitemap.xml", hub.canonicalHost)).text();
+    const llms = await (await get("/llms.txt", hub.canonicalHost)).text();
+    let readLed = 0;
+    for (const entry of contentOnlyFacts()) {
+      const stamp = factsStamp(entry);
+      const newest = entry.facts
+        .map((f) => f.asOf ?? READ_FACT_ENTERED[entry.slug]?.[factHash(f)] ?? "")
+        .sort()
+        .at(-1) as string;
+      expect(stamp.date, entry.slug).toBe(newest);
+      const block = xml
+        .split("<url>")
+        .find((b) => b.includes(`<loc>https://${hub.canonicalHost}/airlines/${entry.slug}</loc>`));
+      const lastmod = block?.match(/<lastmod>([^<]+)<\/lastmod>/)?.[1];
+      expect(lastmod, entry.slug).toBe(new Date(Date.parse(newest)).toISOString());
+      const line = llms.split("\n").find((l) => l.endsWith(`/airlines/${entry.slug}`));
+      expect(line, entry.slug).toContain(`(${stamp.label} ${formatFactDate(newest)})`);
+      if (stamp.label !== "checked") continue;
+      readLed++;
+      const body = await (await get(`/airlines/${entry.slug}`, hub.canonicalHost)).text();
+      const header = body
+        .replace(/<!-- -->/g, "")
+        .match(/text-muted">(updated|checked) <span class="whitespace-nowrap">([^<]+)</);
+      expect(header?.slice(1), entry.slug).toEqual(["checked", formatFactDate(newest)]);
+    }
+    expect(readLed, "no entry led by a read fact was exercised").toBeGreaterThan(0);
   });
 
   // One URL must not tell crawlers two different stories about when it
@@ -725,10 +843,10 @@ describe("sitemaps", () => {
       const lastmod = lastmodFor(path);
       const body = await (await get(path, hub.canonicalHost)).text();
       const modified = body.match(/"dateModified":"([^"]+)"/)?.[1];
-      // Absence has to survive as absence. A page whose every claim rests on an
-      // undated source omits <lastmod>; the WebPage must omit dateModified too
-      // rather than fall through to the request clock, which is how the two
-      // unstamped roster pages came to assert they changed this second.
+      // Absence has to survive as absence. A page with no stamp omits
+      // <lastmod>; the WebPage must omit dateModified too rather than fall
+      // through to the request clock, which is how two unstamped roster pages
+      // once came to assert they changed this second.
       expect(modified, `${path} publishes a dateModified the sitemap does not`).toBe(lastmod);
       if (lastmod) checked++;
       else unstamped++;

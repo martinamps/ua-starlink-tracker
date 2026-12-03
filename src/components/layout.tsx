@@ -397,6 +397,13 @@ const CHIP = {
 
 export const chipClass = (size: keyof typeof CHIP = "md") => CHIP[size];
 
+/** A chip that is a toggle button: the chip's look, with its pressed state
+ * (aria-pressed) drawn in the accent, as the fleet filters draw theirs. Its
+ * edge is a control's (border-neutral, 3:1), not a link chip's. Words in the
+ * body face, not the chip's code face: these are words, not codes. */
+export const TOGGLE_CHIP =
+  "inline-flex min-h-8 items-center justify-center rounded border border-neutral bg-surface-elevated px-1 py-1 text-center text-xs leading-tight text-secondary transition-colors hover:border-accent hover:text-accent aria-pressed:border-accent aria-pressed:bg-accent/20 aria-pressed:text-accent";
+
 /** A small link tag: flight numbers, routes, airline pairs. */
 export function Chip({
   href,
@@ -421,39 +428,76 @@ export function Chip({
 export function PageHeader({
   eyebrow,
   title,
+  figure,
   answer,
   dek,
   children,
+  phoneLead,
 }: {
   eyebrow?: React.ReactNode;
   title: React.ReactNode;
+  /** One figure set apart under the title, before any prose: the number a
+   * reader takes in at a glance, with its own date and credit. */
+  figure?: React.ReactNode;
   /** A short line the reader came for (is it free?), between title and dek. */
   answer?: React.ReactNode;
   dek?: React.ReactNode;
   /** Anything that belongs to the header but isn't prose — a stat strip. */
   children?: React.ReactNode;
+  /**
+   * What follows the header, which a phone shows straight after the answer:
+   * a form a first screen would otherwise cut off under the dek. The HTML
+   * keeps header, dek, then this; only a phone's drawing order differs, so
+   * from `sm` up nothing moves. It relies on the page's <main> being a flex
+   * column (PageShell).
+   */
+  phoneLead?: React.ReactNode;
 }) {
   const heading = headingWords(title);
+  const top = (
+    <>
+      {eyebrow && <Eyebrow className="mb-2">{eyebrow}</Eyebrow>}
+      {eyebrow && " "}
+      <h1 className={H1} aria-label={heading.label}>
+        {heading.words}
+      </h1>{" "}
+      {figure && (
+        <>
+          <div className="mt-3">{figure}</div>{" "}
+        </>
+      )}
+      {answer && (
+        <>
+          <p className="mx-auto mt-2 max-w-2xl text-base text-primary text-pretty">{answer}</p>{" "}
+        </>
+      )}
+    </>
+  );
+  const rest = (
+    <>
+      {dek && <p className="mx-auto mt-2 max-w-2xl text-base text-secondary text-pretty">{dek}</p>}{" "}
+      {children && <div className="mt-3">{children}</div>}
+    </>
+  );
+  if (!phoneLead) {
+    return (
+      <>
+        <header className="relative mx-auto w-full max-w-3xl pt-6 pb-5 sm:pt-8 sm:pb-6 text-center">
+          {top}
+          {rest}
+        </header>{" "}
+      </>
+    );
+  }
   return (
     <>
-      <header className="relative mx-auto w-full max-w-3xl pt-6 pb-5 sm:pt-8 sm:pb-6 text-center">
-        {eyebrow && <Eyebrow className="mb-2">{eyebrow}</Eyebrow>}
-        {eyebrow && " "}
-        <h1 className={H1} aria-label={heading.label}>
-          {heading.words}
-        </h1>{" "}
-        {answer && (
-          <>
-            <p className="mx-auto mt-2 max-w-2xl text-base text-primary text-pretty">
-              {answer}
-            </p>{" "}
-          </>
-        )}
-        {dek && (
-          <p className="mx-auto mt-2 max-w-2xl text-base text-secondary text-pretty">{dek}</p>
-        )}{" "}
-        {children && <div className="mt-3">{children}</div>}
+      <header className="relative mx-auto w-full max-w-3xl pt-6 text-center max-sm:-order-2 max-sm:pb-4 sm:pt-8">
+        {top}
       </header>{" "}
+      <div className="relative mx-auto w-full max-w-3xl pb-5 text-center max-sm:-mt-2 sm:pb-6">
+        {rest}
+      </div>{" "}
+      <div className="max-sm:-order-1">{phoneLead}</div>
     </>
   );
 }

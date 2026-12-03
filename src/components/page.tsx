@@ -76,6 +76,7 @@ interface PageProps {
   inAir?: HomeInAirData;
   /** The planner's busy airports, where the homepage has the route search. */
   routeSearchAirports?: string[];
+  routeSearchServedAirports?: string[];
 }
 
 /** The one ContentStats the homepage body and its FAQPage JSON-LD both render from. */
@@ -98,6 +99,7 @@ export function buildContentStats(input: {
     noun: programme?.noun,
     airlineCount: programme?.airlineCount,
     chartGaps: programme?.chartGaps,
+    chartRefused: programme?.chartRefused,
     partners: programme?.partners.map((p) => ({
       label: p.label,
       starlink: p.equipped,
@@ -215,6 +217,7 @@ export default function Page({
   fleetTypes,
   inAir,
   routeSearchAirports,
+  routeSearchServedAirports,
 }: PageProps) {
   const aircraft = orderedAircraft(starlink, flightsByTail);
   const stats = buildContentStats({
@@ -244,6 +247,42 @@ export default function Page({
         title={<HomeTitle site={site} stats={stats} />}
         answer={content.opening?.(stats, site)}
         dek={content.intro(stats)}
+        phoneLead={
+          airline && (
+            <div className="relative max-w-xl mx-auto w-full mb-6">
+              <Panel pad="sm">
+                <Eyebrow as="h2" className="mb-2 text-center">
+                  Does your flight have Starlink?
+                </Eyebrow>
+                <FlightSearchForm
+                  site={site}
+                  id="home-flight-search"
+                  prefillDate
+                  hideLabels
+                  withScript={false}
+                />
+                {content.flightFormNote && (
+                  <p id="home-flight-form-note" className="mt-2 text-center text-xs text-secondary">
+                    {content.flightFormNote}
+                  </p>
+                )}{" "}
+                {features.routePlannerPage &&
+                  (content.homeRouteSearch ? (
+                    <HomeRouteSearch
+                      busyAirports={routeSearchAirports}
+                      servedAirports={routeSearchServedAirports}
+                    />
+                  ) : (
+                    <p className="mt-2 text-center text-xs">
+                      <a href="/route-planner" className={LINK} id="home-route-board-link">
+                        Or see which flights on a route have Starlink →
+                      </a>
+                    </p>
+                  ))}
+              </Panel>
+            </div>
+          )
+        }
       >
         <HeaderStatStrip
           items={
@@ -254,38 +293,6 @@ export default function Page({
         />
         {inAir && <HomeInAir data={inAir} />}
       </PageHeader>
-
-      {airline && (
-        <div className="relative max-w-xl mx-auto w-full mb-6">
-          <Panel pad="sm">
-            <Eyebrow as="h2" className="mb-2 text-center">
-              Does your flight have Starlink?
-            </Eyebrow>
-            <FlightSearchForm
-              site={site}
-              id="home-flight-search"
-              prefillDate
-              hideLabels
-              withScript={false}
-            />
-            {content.flightFormNote && (
-              <p id="home-flight-form-note" className="mt-2 text-center text-xs text-secondary">
-                {content.flightFormNote}
-              </p>
-            )}{" "}
-            {features.routePlannerPage &&
-              (content.homeRouteSearch ? (
-                <HomeRouteSearch busyAirports={routeSearchAirports} />
-              ) : (
-                <p className="mt-2 text-center text-xs">
-                  <a href="/route-planner" className={LINK} id="home-route-board-link">
-                    Or see which flights on a route have Starlink →
-                  </a>
-                </p>
-              ))}
-          </Panel>
-        </div>
-      )}
 
       <content.Hero
         site={site}

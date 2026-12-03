@@ -20,9 +20,11 @@ import type { AirlineChartCount, AirlineChartGaps, ProgrammeHeadline } from "../
 import { aircraftName } from "./aircraft-families";
 import { AIRLINES, type AirlineConfig, heldBackCount, wifiPhaseFamilies } from "./registry";
 import {
+  type AirlineFactsEntry,
   type AirlineOwnCount,
   type AirlineOwnTypeSum,
   type RolloutFact,
+  type StatedCount,
   airlineOwnCount,
   airlineOwnTypeSum,
   airlineOwnTypeTotal,
@@ -336,6 +338,179 @@ export function ownCountCredit(cfg: AirlineConfig, own: AirlineOwnCount): string
     : `per ${cfg.name} ${ownCountAsOf(own)}`;
 }
 
+/** The one figure a hub airline page sets apart, and /airlines repeats: the
+ * airline's own count as one of its current dated facts states it. */
+export interface LeadCount {
+  count: number;
+  counts: string;
+  whole?: string;
+  /** The fact's own date: the figure never shows without it. */
+  asOf: string;
+  source: RolloutFact["source"];
+  /** The publisher, where the fact cites its report and not the airline's
+   * own page. Named in the credit. */
+  reportedBy?: string;
+  /** Under an entry named for several airlines: whose aircraft the fact says
+   * it counts (StatedCount.of). */
+  of?: string;
+}
+
+export type CountedFact = RolloutFact & { asOf: string; statedCount: StatedCount };
+
+/**
+ * The entry's current dated facts that carry a count, newest first. A count
+ * the entry still names by its fact's date and opening words (the older
+ * form, AirlineFactsEntry.statedCount) is read as carried by that fact.
+ */
+export function countedFacts(entry: AirlineFactsEntry): CountedFact[] {
+  const older = entry.statedCount;
+  const counted: CountedFact[] = [];
+  for (const f of entry.facts) {
+    if (f.superseded || !f.asOf) continue;
+    const named = older && f.asOf === older.fact.asOf && f.fact.startsWith(older.fact.opens);
+    const held = f.statedCount ?? (named ? countAlone(older) : undefined);
+    if (held) counted.push({ ...f, asOf: f.asOf, statedCount: held });
+  }
+  return counted.sort((a, b) => b.asOf.localeCompare(a.asOf));
+}
+
+const countAlone = ({
+  fact: _named,
+  ...count
+}: NonNullable<AirlineFactsEntry["statedCount"]>): StatedCount => count;
+
+/**
+ * The count of the newest current dated fact that carries one, with that
+ * fact's own date and source. The count is typed on the fact that states it,
+ * so the figure moves to a later fact the day that fact is stored with its
+ * count, and a fact a later one replaced never answers: the page keeps no
+ * old number beside the fact that retired it. Null where no current fact
+ * carries a count, and where the newest that does no longer states the
+ * number in its words: the figure is never worked out.
+ */
+export function statedLead(entry: AirlineFactsEntry): LeadCount | null {
+  const [fact] = countedFacts(entry);
+  const held = fact?.statedCount;
+  if (!held || !statesCount(fact.fact, held.count)) return null;
+  return {
+    count: held.count,
+    counts: held.counts,
+    ...(held.whole ? { whole: held.whole } : {}),
+    asOf: fact.asOf,
+    source: fact.source,
+    ...(held.by === "report" ? { reportedBy: fact.source.label } : {}),
+    ...(held.of ? { of: held.of } : {}),
+  };
+}
+
+/** An entry named for several airlines (Korean Air & Asiana Airlines). */
+const namedForSeveral = (entry: AirlineFactsEntry) =>
+  Boolean(entry.brandCodes || entry.sharedCodeBrands?.length);
+
+/**
+ * The stated count as /airlines prints it under the entry's name. An entry
+ * named for one airline: its count as it stands. An entry named for several
+ * (Korean Air & Asiana Airlines): only a count that says whose aircraft it
+ * counts, the group's whole or one named brand's ("15 aircraft at Korean
+ * Air"); a count that does not say prints nothing there, since under two
+ * names a bare number reads as both airlines'.
+ */
+export function listedLead(entry: AirlineFactsEntry): LeadCount | null {
+  const lead = statedLead(entry);
+  if (!lead || !namedForSeveral(entry)) return lead;
+  const { of } = lead;
+  if (of === "group") return lead;
+  const brand =
+    of === entry.iata
+      ? (entry.ownBrand?.name ?? entry.titleName ?? entry.shortName)
+      : of && entry.brandCodes?.[of]?.name;
+  return brand ? { ...lead, counts: `${lead.counts} at ${brand}` } : null;
+}
+
+/**
+ * Whose count the page's figure says it is, in the figure's own line, or null
+ * where the small credit under it is enough. Set for an entry named for
+ * several airlines whose count does not say whose aircraft it counts: Korean
+ * Air's 15 led a page whose next paragraph gives 42 for Korean Air and Asiana
+ * together, and the source doesn't say whether Asiana's are among the 15. "By
+ * Korean Air's count" says who counted and nothing about whose aircraft.
+ */
+export function leadCountOwner(entry: AirlineFactsEntry, lead: LeadCount): string | null {
+  return namedForSeveral(entry) && !lead.of && !lead.reportedBy ? entry.shortName : null;
+}
+
+/** "aircraft with Starlink", or "aircraft with Starlink, by Korean Air's
+ * count": what follows the page's figure on its own line. */
+export function leadCountUnit(entry: AirlineFactsEntry, lead: LeadCount): string {
+  const owner = leadCountOwner(entry, lead);
+  return `${lead.counts} with Starlink${owner ? `, by ${owner}'s count` : ""}`;
+}
+
+const COUNT_WORDS = [
+  "zero",
+  "one",
+  "two",
+  "three",
+  "four",
+  "five",
+  "six",
+  "seven",
+  "eight",
+  "nine",
+];
+
+/** Whether `text` states `n` as a number of its own: in digits that are not
+ * part of a longer figure, a date's year or a percentage, or, under ten, as a
+ * word. */
+export function statesCount(text: string, n: number): boolean {
+  if (new RegExp(`(?<![\\d,.])${fmt(n)}(?![\\d,%]|\\.\\d)`).test(text)) return true;
+  const word = COUNT_WORDS[n];
+  return word !== undefined && new RegExp(`\\b${word}\\b`, "i").test(text);
+}
+
+/** The words before the source link: "per Emirates as of Dec 1, 2026", or,
+ * through another publisher, "as of Sep 3, 2026, as reported by", where the
+ * link that follows is that publisher's name. Where the figure's own line
+ * already says whose count it is (leadCountOwner), the date alone. */
+export function leadCountCredit(entry: AirlineFactsEntry, lead: LeadCount): string {
+  if (lead.reportedBy) return `${ownCountAsOf(lead)}, as reported by`;
+  return leadCountOwner(entry, lead)
+    ? ownCountAsOf(lead)
+    : `per ${entry.shortName} ${ownCountAsOf(lead)}`;
+}
+
+/** A count of installs still under way reads as today's until the reader does
+ * the sum on its date: Southwest's 47 of October 15 led its page nearly seven
+ * weeks on, though its own source expected 70 by the end of that month. From
+ * this many days the page says the count's age in words beside it. */
+export const LEAD_AGE_SAID_FROM_DAYS = 28;
+
+const DAY_MS = 86_400_000;
+
+/** A fact date as a UTC day; a month-precision date as its last day, so an
+ * age is never overstated. */
+function factDay(asOf: string): number {
+  const [y, m, d] = asOf.split("-").map(Number);
+  return d ? Date.UTC(y, m - 1, d) : Date.UTC(y, m, 0);
+}
+
+/**
+ * "6 weeks old", "3 months old": the age of a count on `today` (YYYY-MM-DD),
+ * in whole weeks up to eight and whole 30-day months from there, rounded
+ * down. Null under LEAD_AGE_SAID_FROM_DAYS, and for a count its fact calls
+ * every aircraft of a kind (`whole`): a finished set is not a running total
+ * that the next install overtakes.
+ */
+export function leadCountAge(lead: LeadCount, today: string): string | null {
+  if (lead.whole) return null;
+  const days = Math.floor((factDay(today) - factDay(lead.asOf)) / DAY_MS);
+  if (!(days >= LEAD_AGE_SAID_FROM_DAYS)) return null;
+  const weeks = Math.floor(days / 7);
+  if (weeks <= 8) return `${weeks} weeks old`;
+  const months = Math.floor(days / 30);
+  return `${months} months old`;
+}
+
 export const listed = (parts: string[]) =>
   parts.length > 2 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts.join(" and ");
 
@@ -371,10 +546,10 @@ export function leadCount(c: {
     : { n: c.starlinkCount, total: c.totalCount, own: null };
 }
 
-/** "Alaska counts 4 737 MAX 9s that no source names by tail yet." */
+/** "Alaska counts 4 737 MAX 9s that we don't name by tail yet." */
 export function unnamedSentence(cfg: AirlineConfig, c: AirlineChartCount): string | null {
   if (c.unnamed.length === 0) return null;
-  return `${cfg.shortName} counts ${listed(c.unnamed.map((u) => typeCount(u.count, u.family)))} that no source names by tail yet.`;
+  return `${cfg.shortName} counts ${listed(c.unnamed.map((u) => typeCount(u.count, u.family)))} that we don't name by tail yet.`;
 }
 
 /** Why the two denominators differ, from the two lists themselves: "Alaska's

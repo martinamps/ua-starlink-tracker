@@ -1,7 +1,8 @@
 /**
  * What a flight lookup may say about an airline this site doesn't answer by
- * flight: the newest current rollout fact it holds, with its date and source,
- * and the airline's own way to check a flight where one is on file. Never a
+ * flight: where the airline stands, the newest current rollout fact it holds,
+ * with its date and source, and the airline's own way to check a flight where
+ * one is on file. Never a
  * yes, a no or odds of ours: nothing held names the aircraft on such a flight.
  * An airline with no Starlink programme gets its dated fact too, worded as the
  * airline's choice (or as nothing found), not as a check of the flight.
@@ -37,8 +38,8 @@ const OWN_CHECKS: Readonly<Record<string, OwnCheck>> = {
   WN: {
     text: 'Southwest says a trip viewed in the Southwest app shows "WiFi Powered by Starlink", and that all flights are subject to last-minute aircraft changes.',
     source: {
-      label: "Southwest help centre",
-      url: "https://support.southwest.com/helpcenter/s/article/starlink-wifi",
+      label: "Southwest Help Center",
+      url: "https://support.southwest.com/helpcenter/article/starlink-wifi",
     },
     checked: "2026-11-25",
   },
@@ -84,9 +85,11 @@ export interface UntrackedAirlineInfo {
   /** False when nothing flies with Starlink: announced and not yet flying, or
    * no Starlink programme at all. */
   flying: boolean;
-  /** The words that open the fact: a dated "not yet" when Starlink is
+  /** The words that open the answer: a dated "not yet" when Starlink is
    * announced and nothing flies, the airline's other choice when it has made
-   * one, and "no Starlink deal announced" when it has announced none. */
+   * one, "no Starlink deal announced" when it has announced none, and for an
+   * airline flying Starlink its entry's summary, which says where it stands
+   * across its fleet. */
   lead: string;
   /** "As of Oct 8, 2026", or "Checked Nov 17, 2026" for an undated page. */
   dated: string;
@@ -141,17 +144,34 @@ function stampWords(stamp: ReturnType<typeof factStamp>): string {
  * absence of evidence (rollout-facts.ts, `negative`). The words are about a
  * deal, not about any mention of Starlink: an airline that names Starlink as
  * one bidder in a tender has still announced no deal. */
-function leadWords(entry: Standing, airline: string): string {
+function leadWords(entry: Standing, airline: string, standingSummary?: string): string {
   if (entry.status === "not_starlink") {
     return entry.negative === "chose"
       ? `${airline} has no Starlink programme: it chose another system`
       : `We have found no Starlink deal announced by ${airline}`;
   }
-  if (entry.status !== "announced") return `What we know about ${airline}`;
+  if (entry.status !== "announced") {
+    const opens = `What we know about ${airline}`;
+    // Every surface ends the lead with a full stop of its own.
+    return standingSummary ? `${opens}: ${standingSummary.replace(/\.$/, "")}` : opens;
+  }
   const noReport = `we hold no report of an aircraft flying with it${entry.trialAside ? ` ${entry.trialAside}` : ""}`;
   return entry.saysUnderway
     ? `${airline} says its Starlink rollout is underway, and ${noReport}`
     : `Not yet: Starlink is announced for ${airline}, and ${noReport}`;
+}
+
+/**
+ * What a flying airline's lead says after its name: the entry's summary, the
+ * one text here written to say where Starlink stands across the airline's
+ * fleet. The newest fact alone can be a side note (one airport's Wi-Fi
+ * listing, a subsidiary's plan), and the other standings' leads already say
+ * where the airline stands. A group brand answering under its own code has no
+ * summary of its own: the entry's is the group's, and it keeps the bare lead
+ * before its own fact.
+ */
+function standingSummaryOf(entry: AirlineFactsEntry, brand: GroupBrand | undefined) {
+  return brand ? undefined : entry.summary;
 }
 
 /** What the lead and caveat are worded from: the entry's own, or a group
@@ -165,15 +185,17 @@ function standingOf(entry: AirlineFactsEntry, brand: GroupBrand | undefined): St
 const SCOPE_NOTE =
   "This is the airline-wide picture, not an answer for this flight: nothing we hold names the aircraft on it.";
 const PLAN_NOTE = "This is the airline's plan, not a check of this flight.";
+const GROUP_PLAN_NOTE = "This is its group's plan, not a check of this flight.";
 const CHOICE_NOTE = "This is the airline's own choice of system, not a check of this flight.";
 const SILENCE_NOTE =
   "Finding no announced deal is not proof there is none, and this is not a check of this flight.";
 
-function caveatFor(entry: Standing): string {
+function caveatFor(entry: Standing, brand?: GroupBrand): string {
   if (entry.status === "not_starlink") {
     return entry.negative === "chose" ? CHOICE_NOTE : SILENCE_NOTE;
   }
-  return entry.status === "announced" && !entry.saysUnderway ? PLAN_NOTE : SCOPE_NOTE;
+  if (entry.status !== "announced" || entry.saysUnderway) return SCOPE_NOTE;
+  return brand?.namedByGroup ? GROUP_PLAN_NOTE : PLAN_NOTE;
 }
 
 function summaryOf(info: Omit<UntrackedAirlineInfo, "summary">): string {
@@ -197,7 +219,9 @@ export function untrackedAirlineInfo(flightNumber: string): UntrackedAirlineInfo
   if (!fact) return null;
   const stamp = factStamp(fact);
   const own = OWN_CHECKS[iata];
-  const airline = brand?.name ?? entry.titleName ?? entry.shortName;
+  // An entry titled after several brands ("Frontier + Cebu Pacific") answers
+  // its own code under that code's one airline.
+  const airline = brand?.name ?? entry.ownBrand?.name ?? entry.titleName ?? entry.shortName;
   const standing = standingOf(entry, brand);
   const flying = standing.status !== "announced" && standing.status !== "not_starlink";
   const info: Omit<UntrackedAirlineInfo, "summary"> = {
@@ -206,7 +230,7 @@ export function untrackedAirlineInfo(flightNumber: string): UntrackedAirlineInfo
     status: standing.status,
     status_label: brand?.standing?.statusLabel ?? entry.statusLabel,
     flying,
-    lead: leadWords(standing, airline),
+    lead: leadWords(standing, airline, standingSummaryOf(entry, brand)),
     dated: stampWords(stamp),
     fact: fact.fact,
     ...(stamp.label === "as of" ? { as_of: stamp.date } : { checked: stamp.date }),
@@ -215,7 +239,7 @@ export function untrackedAirlineInfo(flightNumber: string): UntrackedAirlineInfo
       url: fact.source.url,
       ...(fact.source.secondHand ? { second_hand: true as const } : {}),
     },
-    caveat: caveatFor(standing),
+    caveat: caveatFor(standing, brand),
     page: `https://${SITES.airline.canonicalHost}/airlines/${entry.slug}`,
     ...(own ? { how_to_check: { text: own.text, checked: own.checked, source: own.source } } : {}),
   };

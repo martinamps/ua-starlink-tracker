@@ -10,8 +10,12 @@ import { FIELD_CLASS } from "./flight-search-form";
 import { Eyebrow } from "./layout";
 
 const BUSY_AIRPORTS = 40;
+// On a phone the list takes its own room under the box and pushes the rest of
+// the form down: laid over the form it covered the next box and the search
+// button, and a tap aimed at the button chose an airport. From sm up the boxes
+// sit side by side and it floats over what is below its own box.
 const AIRPORT_LIST =
-  "absolute left-0 right-0 top-full z-20 mt-1 max-h-72 overflow-y-auto rounded border border-neutral bg-surface-elevated text-left shadow-lg";
+  "z-20 mt-1 rounded border border-neutral bg-surface-elevated text-left shadow-lg sm:absolute sm:left-0 sm:right-0 sm:top-full sm:max-h-72 sm:overflow-y-auto";
 
 /**
  * The airports an airline's popular routes touch most, busiest first: a city
@@ -34,6 +38,8 @@ export function AirportField({
   label,
   placeholder,
   compact = false,
+  value,
+  hint,
 }: {
   id: string;
   name: string;
@@ -41,6 +47,10 @@ export function AirportField({
   placeholder: string;
   /** Sized like the flight form's fields, for a row that shares their panel. */
   compact?: boolean;
+  /** A code the page's address already names, and that airport's name for the
+   * line under the box: what the picker writes there after a choice by hand. */
+  value?: string;
+  hint?: string | null;
 }) {
   return (
     <>
@@ -61,6 +71,7 @@ export function AirportField({
             name={name}
             placeholder={placeholder}
             maxLength={4}
+            defaultValue={value || undefined}
             className={
               compact
                 ? `airport-input ${FIELD_CLASS} font-mono`
@@ -72,7 +83,9 @@ export function AirportField({
             spellCheck={false}
           />
           {/* Above the list, so "choose one" is not covered by the choices. */}
-          <p id={`${id}-hint`} className="mt-1 text-xs text-muted empty:hidden" />{" "}
+          <p id={`${id}-hint`} className="mt-1 text-xs text-muted empty:hidden">
+            {hint || undefined}
+          </p>{" "}
           {/* Out of the Tab order: a list long enough to scroll is a Tab stop of
             its own in Chromium and Firefox, and Tab from the box would land on
             it as it hides, dropping the focus and the next keys. */}

@@ -128,8 +128,9 @@ describe("the United homepage's in-the-air line", () => {
     equipped(db, "N100SY");
     const home = await bodyOf(createApp(db), "/", UA);
     expect(line(home)).toBeNull();
-    // Nothing is left where the line would be: the strip closes the header, as on main.
-    const header = home.slice(0, home.indexOf("</header>"));
+    // Nothing is left where the line would be: the strip closes the header
+    // block, which on an airline home ends where the flight form's box begins.
+    const header = home.slice(0, home.indexOf('<div class="max-sm:-order-1">')).trimEnd();
     expect(header).toEndWith("</div></div>");
   });
 

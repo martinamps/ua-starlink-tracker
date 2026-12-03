@@ -1,5 +1,5 @@
 import { aircraftName, normalizeAircraftType } from "../../airlines/aircraft-families";
-import type { SiteConfig } from "../../airlines/registry";
+import { AIRLINES, type SiteConfig, siteForAirline } from "../../airlines/registry";
 import {
   AIR_DATA_ID,
   AIR_GLYPH,
@@ -85,6 +85,22 @@ export function airData(pulse: FleetPulse, site: SiteConfig, withMap: boolean): 
     if (i < 0) i = aircraftTypes.push(t) - 1;
     return i;
   };
+  // A site with no flight pages (the hub) links a leg straight to the page on
+  // its airline's own site, where its own /check-flight address would only
+  // redirect. An airline with no such site gets no link: the hub's address
+  // for its flight answers 404, and a board never links to one.
+  const sites: string[] = [];
+  const flightPage = (l: FleetPulse["legs"][number]): number => {
+    if (!l.linkable) return 0;
+    if (site.features.checkFlightPage) return 1;
+    const cfg = AIRLINES[l.airline];
+    const own = cfg ? siteForAirline(cfg.code, true) : null;
+    if (!own?.features.checkFlightPage) return 0;
+    const origin = `https://${own.canonicalHost}`;
+    let i = sites.indexOf(origin);
+    if (i < 0) i = sites.push(origin) - 1;
+    return i + 2;
+  };
   const legs: AirWireLeg[] = [...pulse.legs]
     .sort((a, b) => a.arrival - b.arrival || a.flightNumber.localeCompare(b.flightNumber))
     .map((l) => {
@@ -99,7 +115,7 @@ export function airData(pulse: FleetPulse, site: SiteConfig, withMap: boolean): 
       }
       return [
         l.flightNumber,
-        l.linkable ? 1 : 0,
+        flightPage(l),
         l.tail,
         tailHref(site, l.tail, l.airline) ? 1 : 0,
         l.origin,
@@ -110,7 +126,15 @@ export function airData(pulse: FleetPulse, site: SiteConfig, withMap: boolean): 
         c ? [Math.round(c.cx), Math.round(c.cy)] : 0,
       ];
     });
-  return { asOf: pulse.asOf, until: pulse.until, legs, zones, dots, aircraftTypes };
+  return {
+    asOf: pulse.asOf,
+    until: pulse.until,
+    legs,
+    zones,
+    dots,
+    aircraftTypes,
+    ...(sites.length > 0 ? { sites } : {}),
+  };
 }
 
 function AirMap({ basemapHref }: { basemapHref: string }) {

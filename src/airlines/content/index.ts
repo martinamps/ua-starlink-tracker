@@ -39,6 +39,9 @@ export interface ContentStats {
   airlineCount?: AirlineChartCount | null;
   /** Types and mainline jets that chart counts beyond the named tails. */
   chartGaps?: AirlineChartGaps | null;
+  /** A chart is stored and fails its bounds today (too old among them): the
+   * named tails are then all this page knows, and they are a floor. */
+  chartRefused?: boolean;
 }
 
 /**

@@ -123,6 +123,28 @@ export function aircraftName(raw: string | null | undefined): string {
   return FAMILY_DISPLAY[family] ?? family;
 }
 
+/**
+ * The sub-variant a raw type string names, where a programme told the two
+ * apart and the string itself says which: "777-300ER" and "777-200" (United's
+ * Polaris 777-300ERs are a fleet of their own), "787-8/-9/-10". Null when the
+ * family has no such split or the string doesn't name one, so a bare "Boeing
+ * 787" is never taken for a new variant. Display and "first of its kind"
+ * only; grouping keys on normalizeAircraftType.
+ */
+export function aircraftVariantName(raw: string | null | undefined): string | null {
+  const family = normalizeAircraftType(raw);
+  if (family === "B777") {
+    if (/777-?3/.test(raw ?? "")) return "777-300ER";
+    if (/777-?2/.test(raw ?? "")) return "777-200";
+    return null;
+  }
+  if (family === "B787") {
+    const variant = raw?.match(/787-?(8|9|10)\b/);
+    return variant ? `787-${variant[1]}` : null;
+  }
+  return null;
+}
+
 /** The matcher as data, for inline page scripts that must classify a type
  * string exactly as the server does (a hand-written second copy drifts). */
 export function aircraftFamilyPatterns(): Array<[source: string, flags: string, family: string]> {

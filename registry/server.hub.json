@@ -2,9 +2,9 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "com.airlinestarlinktracker/starlink-tracker",
   "title": "Airline Starlink Tracker",
-  "description": "Starlink WiFi for United, Alaska, Hawaiian, Qatar, Aer Lingus, Virgin Atlantic and SAS flights.",
+  "description": "Starlink WiFi for United, Alaska, Hawaiian, Qatar, Aer Lingus, Virgin Atlantic, SAS, ZIPAIR flights.",
   "websiteUrl": "https://airlinestarlinktracker.com",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "remotes": [
     {
       "type": "streamable-http",

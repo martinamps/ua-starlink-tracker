@@ -2,7 +2,8 @@
 preload = ["./src/playwright-env.ts"]
 
 [test]
-preload = ["./src/playwright-env.ts"]
+# The second one refuses any attempt by a test to reach a host that is not this machine.
+preload = ["./src/playwright-env.ts", "./tests/no-outside-hosts.ts"]
 
 [install]
 registry = "https://registry.npmjs.org/"

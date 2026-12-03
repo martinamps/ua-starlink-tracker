@@ -75,16 +75,18 @@ All metrics are prefixed with `starlink.` for easy filtering in Datadog.
 | `starlink.planes.starlink_detected` | `fleet`, `aircraft_type`, `airline` | Trusted positive Starlink verification — fires on every positive re-check, not just new installs. For installs use `starlink.fleet.status_change{to:confirmed}` |
 | `starlink.verification.check` | `result:success\|error` | Verification attempt |
 | `starlink.verification.mismatch` | - | Spreadsheet/United.com WiFi mismatch |
-| `starlink.vendor.request` | `vendor:flightaware\|fr24\|united`, `type:flights\|fleet\|verification`, `status:success\|rate_limited\|error` | External API call. A live aircraft lookup refused by the request-path guard is `vendor:fr24 type:assignments status:shed`, with `reason:breaker\|bucket\|queue\|budget` and `caller:page\|api\|extension\|mcp\|other`. `reason:budget` is a caller past its own share of lookups (`src/api/lookup-budget.ts`: a few in hand at once, a burst, then six a minute, kept per limiter bucket and address, in memory only); it got the estimate without asking for a queue place, so it cost nobody else a lookup. The other three reasons are the guards everyone shares. `caller`: `page` is a browser on our own pages, `api` any other request with a browser's agent (the API opened directly, another site's page, a script dressed as a browser), `extension` our own store build, `mcp` a tool call on `/mcp`, `other` the rest (named tools and crawlers, bare scripts, copycat extensions). A script can forge `page` and `extension`. Requests that joined a lookup already under way are not counted, so `caller` names who asked for the refused slot. An MCP `check_flight` asks twice for one flight (the verdict, then the route's legs), so a refused one can count twice |
-| `starlink.vendor.request` (`vendor:indexnow`) | `type:ping\|fact\|flight`, `airline` (the airline whose list changed; `all` for a hub fact send), `status:success\|rate_limited\|timeout\|error\|shed` | One IndexNow submission: the few pages that changed when a tail joined a list (or a United tail's status flipped), posted for one live site. `success` is a 200 or 202; `rate_limited` a 429, after which that site stays quiet for the time the engine asked; `timeout` no answer in 10 s; `error` any other answer (403 = key file not found or not matching, 422 = an address that is not the host's) or a network failure. After a `timeout` or `error` the site stays quiet for 10 minutes, doubling with each failure in a row up to 6 hours. `shed` refused by our own guard: the site's 40-addresses-a-day cap (a new tail's announcement goes whole or waits, so it is also shed when only part would fit), or a pause still running. A new tail whose announcement was not a `success` waits in `meta` (`indexnowWaiting`, at most 50 tails an airline, 7 days) and is tried again each 5-minute pass, so a steady run of `shed` with no `success` is a tail waiting; each retry that is sent is counted like any other submission. A hub submission carries the same `airline`. Nothing is counted when no page was due. The key file's fetches are in `http.request` as `route:unmatched status_code:200`. `type:fact` is a rollout fact that was added or replaced (hub `/timeline`, airline and type pages; at most 10 pages a pass, leaving 20 of the 40 for tails). `type:flight` is the hourly flight answer watcher handing over flight pages whose next plane on the same leg flipped between Starlink and not (never a first sighting, a new leg, a lead that appears or goes, verified ↔ likely, the usual band or the quiet note): one send per airline site per pass, each page at most once a day, at most 25 flight pages a site a day on a ledger of their own (`meta` `indexnowFlightSent:<site>`), so they never spend the tails' and facts' 40; what does not fit, and a send that failed, is left to the sitemap's lastmod, never retried. A pause set by any kind of send sheds the others too. |
-| `starlink.http.request` | `method`, `route`, `status_code`, `tenant`, `client_class`, `ext_version` (extension only), `visit_source`, `market`, `preload` | HTTP request served (`route` is the matched route-table entry, or `unmatched`) |
-| `starlink.http.bad_host` | `method`, `airline:unknown` | A request whose Host header is not a host (`a/b`, `x.com:abc`, empty) was answered 400. It has no tenant or route, so it is not in `http.request`. Cloudflare and the proxy refuse most of these first; a rise means something reaches the origin around them |
-| `starlink.http.rate_limited` | `route`, `tenant`, `airline`, `bucket:api\|ext\|mcp\|page`, `client_class`, `ext_version` (extension only) | Per-IP limiter returned a 429 (also counted in `http.request` as `status_code:429`). `/api/*` calls classified `client_class:extension` use the `ext` bucket (`EXTENSION_RATE_LIMIT`, 300/min); every other bucket allows `API_RATE_LIMIT` (100/min) |
+| `starlink.vendor.request` | `vendor:flightaware\|fr24\|united`, `type:flights\|fleet\|verification`, `status:success\|rate_limited\|error` | External API call. A live aircraft lookup refused by the request-path guard is `vendor:fr24 type:assignments status:shed`, with `reason:breaker\|bucket\|queue\|budget` and `caller:page\|api\|extension\|mcp\|other`. `reason:budget` is a caller past its own share of lookups (`src/api/lookup-budget.ts`: a few in hand at once, a burst, then six a minute, kept per limiter bucket and address, in memory only); it got the estimate without asking for a queue place, so it cost nobody else a lookup. The other three reasons are the guards everyone shares. `reason:queue` is also what a `page`, `api` or `other` caller reads from its fourth lookup in a row onward (until its share has refilled, one every ten seconds) when it already has a lookup in hand and the next one would need the furthest queue place (`queueReachMs`); its first three in a row reach the whole queue, so two or three flights asked together from one address are refused only when the queue is full for anyone. Like every queue refusal it took no place and is given back to the caller's share. `caller`: `page` is a browser on our own pages, `api` any other request with a browser's agent (the API opened directly, another site's page, a script dressed as a browser), `extension` our own store build, `mcp` a tool call on `/mcp`, `other` the rest (named tools and crawlers, bare scripts, copycat extensions). A script can forge `page` and `extension`. Requests that joined a lookup already under way are not counted, so `caller` names who asked for the refused slot. An MCP `check_flight` asks twice for one flight (the verdict, then the route's legs), so a refused one can count twice |
+| `starlink.vendor.request` (`vendor:indexnow`) | `type:ping\|fact\|flight`, `airline` (the airline whose list changed; `all` for a hub fact send), `status:success\|rate_limited\|timeout\|error\|shed` | One IndexNow submission: the few pages that changed when a tail joined a list (or a United tail's status flipped, or a first-read count was made: a status ping, which names the home page and `/fleet` at most once in 24 hours a site and the tail's own pages each time; or a first-read count was taken back, below), posted for one live site. `success` is a 200 or 202; `rate_limited` a 429, after which that site stays quiet for the time the engine asked; `timeout` no answer in 10 s; `error` any other answer (403 = key file not found or not matching, 422 = an address that is not the host's) or a network failure. After a `timeout` or `error` the site stays quiet for 10 minutes, doubling with each failure in a row up to 6 hours. `shed` refused by our own guard: the site's 40-addresses-a-day cap (a new tail's announcement goes whole or waits, so it is also shed when only part would fit, with the one exception below), the places kept for new tails, or a pause still running. A new tail's announcement may take any free place. A status ping may not: pings and edited fact pages together hold at most 10 of the 40 on an airline's own site and 20 on the hub, whatever tails' own announcements used (the ledger's `tails`), and never the last 5, so room for five announcements a day is the tails' alone (six addresses each on an airline's own site, four on the hub). A ping sends what fits of it and is `shed` when nothing does. An announcement that does not fit whole may go without summary pages (`/`, `/fleet`, `/newly-equipped`, `/feed.xml`) that another tail's accepted announcement named earlier the same UTC day: the last of those four first, only as many as it takes, never the tail's own page or its type page, and never a page no announcement named that day, so the day's first announcement on a site always names all four. It is then a `success` with fewer addresses, and the engine is not told of the spared pages again for that tail. A first-read count that is taken back is not a status ping. The tail's own page takes any free place under the 40, outside the share and while a new tail waits too; its four summary pages go only into the places pings and edits share (10 on an airline's own site, 20 on the hub, never the last 5) and none while a new tail waits, since the next tail's announcement names them anyway. They are not held to the ping's once-in-24-hours rule for the home page and `/fleet`: only a send after the take-back tells the correction. What has no place, or was sent in a pause or to an engine that did not accept it, waits in `meta` (`indexnowTakenBack`, per airline, at most 50 counts, 7 days) and is tried again each 5-minute pass after the new tails, until an engine has accepted every page or another accepted send named it since. The tail's own page is sent although it reads `noindex` once the count is gone: that is the correction, and it is the one address this job sends that is not indexable (it must still answer 200). If it does not answer 200 when it is checked it keeps waiting and is checked again an hour later, about 170 renders at most before the 7 days are up; a summary page that does not serve and index is dropped. Only a tail that matches the airline's tail pattern is queued (a WARN line otherwise). A count that flickers is bounded: each page is told for one plane's take-backs at most once in 24 hours (`meta` `indexnowTakenBackTold`, per airline), so a later take-back of the same plane waits for that day to pass and is told then. While a take-back's pages wait (less than a day) pings, edits and new pages for that site are `shed` as for a waiting tail, but not for a page that waits out its plane's 24 hours or its next self-check. `type:ping status:shed` each pass with no `success` is then its summary pages waiting for the share. Its send's log line reads `N page(s) submitted for <host> (engine answered 200): count taken back: 1 tail, 2 summary (<paths>)`; `page(s) of N … taken-back count(s) wait to be told` is the queue. A status ping's and a new tail's announcement's lines have the same shape (`ping: …`, `new tail(s) N12345: 3 summary, 1 type, 1 tail (<paths>)`), so an announcement that went without a summary page shows as one, and a 202 can be told from a 200. Every address is entered on the ledger as not accepted (`missed`) before its POST and marked accepted only at a 200 or 202, so a second call, or the other process during a deploy, that looks while the POST is in flight never takes the page for told; a pass that finds a new tail's pages inside the ten-minute gap of such an unanswered send counts nothing (the send in flight counts its own answer) and leaves the tail waiting. While a new tail's announcement waits for a site (one on its airline's list now, noticed less than 24 hours ago), every status ping, edited page and new page for that site is `shed` and nothing is rendered, so the places that come free add up to the announcement. So `type:ping status:shed` with no `success` near it is the pings' share spent, a tail waiting, or a taken-back count waiting for a place, not a fault. The cap is looked at before any page is rendered for the self-check, so a `shed` at a full ledger, or under a pause, costs no page render. The one `shed` that does render is a new tail's announcement with some room left but not enough for all of it: which of its pages serve is known only once they are rendered, so each 5-minute pass renders them (its summary, type and tail pages, 14 at most) and sends nothing until the whole announcement fits. A new tail whose announcement was not a `success` waits in `meta` (`indexnowWaiting`, at most 50 tails an airline, 7 days) and is tried again each 5-minute pass, so a steady run of `shed` with no `success` is a tail waiting; each retry that is sent is counted like any other submission. A hub submission carries the same `airline`. Nothing is counted when no page was due. The key file's fetches are in `http.request` as `route:unmatched status_code:200`. `type:fact` is a rollout fact that was added or replaced (hub `/timeline`, airline and type pages; at most 10 pages a pass). A fact send takes the places that are free, not all or nothing. An edited page goes into the same places as a status ping (above: 10 on an airline's own site, 20 on the hub, shared with pings): a tail that went takes none of that room, so on a day of new tails an edit still goes. A new page (the hub page of an airline that had no facts before) goes ahead of edits and leaves 8. A fact page the engine accepted in the last 24 hours is not sent again that day: it waits in `meta` (`indexnowFactsWaiting`, at most 60 pages a site, each page 7 days from its own latest change), and a pass where every waiting page is held that way counts nothing. A waiting page that another accepted send (a tail's announcement, a status ping) named after its change stops waiting unsent. So `type:fact status:shed` is a pass where a page was due and none had room (or a pause ran, or a new tail waited for the site); a steady run of it is fact pages waiting for the day's ledger to age. The send's log line names its pages, new ones marked. `type:fact` also counts a fixed page that a live site's sitemap gained (an entry of the sitemap's fixed list such as `/mcp` or `/how-to-check`; never a flight, tail, type, airport, route or airline page): each pass compares that list with the paths recorded for the site (`meta` `indexnowFixedPages:<site>`, every fixed page the sitemap has ever listed, so a page that leaves and returns is not news again) and queues what is new in the same `indexnowFactsWaiting`, as a new page: ahead of edits, leaving 8, self-checked, told once, `airline` the site's own (`all` on the hub). Until an accepted send names it the page is also kept in `meta` `indexnowFixedUntold:<site>` (at most 3 a site, 7 days from when it was listed): one that did not answer 200 and indexable when it was checked is never sent as it is, and is queued and checked again an hour later, about 170 renders at most before it is given up (`no longer wait to be told`); one that a process on the earlier build dropped from the queue is queued again. One queue holds both kinds, so a page that a fact also changed is sent once. The first pass after a deploy of this rule, and any pass that finds a site's record missing, empty or unreadable, only records and logs `fixed page(s) recorded … none announced`; of more than 3 pages new at once on one site (or new while others still wait) the first 3 in the sitemap's order are told and the rest are recorded and never announced (a WARN line, `new at once`), so a lost record can never announce a sitemap. A queued page logs `new page(s) on <host>`. `type:flight` is the hourly flight answer watcher handing over flight pages whose next plane on the same leg flipped between Starlink and not (never a first sighting, a new leg, a lead that appears or goes, verified ↔ likely, the usual band or the quiet note): one send per airline site per pass, each page at most once a day, at most 25 flight pages a site a day on a ledger of their own (`meta` `indexnowFlightSent:<site>`), so they never spend the tails' and facts' 40; what does not fit, and a send that failed, is left to the sitemap's lastmod, never retried. A pause set by any kind of send sheds the others too. |
+| `starlink.http.request` | `method`, `route`, `status_code`, `tenant`, `client_class`, `ext_version` (extension only), `visit_source`, `market`, `preload` | HTTP request served (`route` is the matched route-table entry, or `unmatched`; `method` is GET, HEAD, POST, OPTIONS, PUT, PATCH, DELETE or OTHER) |
+| `starlink.landing` | `tenant`, `airline`, `family` (the `http.request` route), `page`, `source:search\|assistant\|social\|link\|other`, `market` | One clicked arrival on a page, with which page it was. Emitted beside `http.request` for the subset of it described in [Landing](#landing-starlinklanding) |
+| `starlink.http.bad_host` | `method` (as on `http.request`), `airline:unknown` | A request whose Host header is not a host (`a/b`, `x.com:abc`, empty) was answered 400. It has no tenant or route, so it is not in `http.request`. Cloudflare and the proxy refuse most of these first; a rise means something reaches the origin around them |
+| `starlink.http.rate_limited` | `route`, `tenant`, `airline`, `bucket:api\|ext\|mcp\|page`, `client_class`, `ext_version` (extension only) | Per-IP limiter returned a 429 (also counted in `http.request` as `status_code:429`). `/api/*` calls classified `client_class:extension` use the `ext` bucket (`EXTENSION_RATE_LIMIT`, 300/min); every other bucket allows `API_RATE_LIMIT` (100/min). One more kind of call is counted in `ext`: a `GET` of United's `/api/check-flight` (the `ua` tenant only, never the hub's) that is `client_class:browser` and `visit_source:direct` in `http.request`, which is what the store's extension 1.2.0 sends (a browser's agent, no referrer, no origin, no `client`). The limiter reads those two words from the same classifiers the metric does. Such a 429 is `bucket:ext client_class:browser`, with no `ext_version`; a tagged extension's is `bucket:ext client_class:extension`. Tagged and untagged calls from one address share the one 300, so an address is answered at most 300 in `ext` and 100 in `api` a minute, as before. Only the count moves: these calls keep `caller:api` and their own share of live lookups (`starlink.vendor.request`, above) |
 | `starlink.http.rate_limit_exempt` | the `http.rate_limited` tags plus `crawler:googlebot\|bingbot` | Over the `page` limit but served: the UA claims Googlebot/Bingbot and the IP's reverse DNS (forward-confirmed) is in the engine's domain. Cached per IP |
 | `starlink.route_flights.view` | `airline`, `surface:api\|page`, `outcome:nonstop\|no_nonstop`, `dated:true\|false` | "Every flight on this route" board served (`/api/route-flights`, route pages) |
 | `starlink.consensus.settle_transition` | `direction:to_starlink\|from_starlink\|first_settle`, `reason` (settle rule), `path:reconcile\|verifier`, `airline` | A listing's settled wifi crossed the equipped line. Normal is ~0–1 `from_starlink` a day; a burst means upstream feed noise. `first_settle` is a never-settled listing's first settle off Starlink (a new sheet row read as another provider), not a move; the hourly job logs each change with its tail |
 | `starlink.consensus.first_read_count` | `outcome:counted\|confirmed\|taken_back`, `reason:first_read\|second_read\|other_provider\|sheet_delisted`, `path:reconcile\|verifier`, `airline` | A sheet-listed tail counted on our first Starlink read (`src/database/first-read.ts`), and how that count ended. `taken_back` over `counted` is the rule's error rate: zero of 24 in the 30-day backtest, so any `taken_back` with `reason:other_provider` is worth a look. A stale sheet import takes no count back, and neither does a read of "no Wi-Fi" |
-| `starlink.mcp.tool_call` | `tool`, `airline`, `outcome:success\|error\|unknown_tool`, `reason:none\|missing_argument\|invalid_argument\|unknown_airport\|same_airport\|not_tracked\|config\|exception`, `client_class` (MCP enum below) | MCP tool dispatched; `starlink.mcp.tool_duration_ms` carries the same tags. `reason` says why an `outcome:error` call failed: only `config` and `exception` are the server's fault, the rest are correct refusals of a bad call (registry crawlers call every tool with no arguments daily, which is `missing_argument`). Read a tool's health as `outcome:error AND reason:(config OR exception)` |
+| `starlink.mcp.tool_call` | `tool`, `airline`, `outcome:success\|error\|unknown_tool`, `reason:none\|missing_argument\|invalid_argument\|unknown_airport\|same_airport\|not_tracked\|config\|exception\|not_held`, `client_class` (MCP enum below) | MCP tool dispatched; `starlink.mcp.tool_duration_ms` carries the same tags. `reason` says why an `outcome:error` call failed: only `config` and `exception` are the server's fault, the rest are correct refusals of a bad call (registry crawlers call every tool with no arguments daily, which is `missing_argument`). Read a tool's health as `outcome:error AND reason:(config OR exception)`. `reason:not_held` rides on an `outcome:success`: `get_airline_starlink_status` answered for an airline no entry holds (its answer says so and is unchanged); the name asked is in the asked-airline log |
+| `starlink.flight_lookup.untracked` | `prefix` (`normalizeCarrierPrefix`: registry codes plus 27 named, else `other`), `route:check_flight\|check_any_flight\|predict_flight\|mcp`, `caller:page\|api\|extension\|other\|mcp` (`classifyLookupCaller`; `mcp` for a tool call), `airline:unmapped` | A flight number whose carrier the asked site doesn't answer. `prefix` is bounded, so most absent airlines read `other`; the code itself, for every one, is in the asked-airline log below |
 
 ### Client tags
 
@@ -100,7 +102,7 @@ All metrics are prefixed with `starlink.` for easy filtering in Datadog.
 
 ### Visit source (`http.request` only)
 
-`visit_source` says where a request came from, as one of ten fixed words
+`visit_source` says where a request came from, as one of twenty fixed words
 (`classifyVisitSource` in `src/observability/metrics.ts`). The first rule that
 fires wins:
 
@@ -110,20 +112,72 @@ fires wins:
 | `search` | Referer (else Origin) host is a search engine's results host, on any path but `/api/*`: `google.com` and Google's country hosts (bare or `www.`), Bing, DuckDuckGo, `search.yahoo.com` and its country hosts, Yandex, Baidu, Ecosia, Brave Search, Kagi, Startpage, Qwant, `search.naver.com`, `search.aol.com`, or the Google app on Android. Exact hosts: a portal's mail, news, finance, blog and forum hosts are `other` |
 | `assistant` | Referer host or `utm_source` names an assistant: ChatGPT, Claude, Perplexity, Gemini, Copilot, Grok, Meta AI, Mistral, DeepSeek, Poe, You, Phind. This is the assistant's own citation of a page |
 | `mcp-link` | The URL carries the mark of the live-page link this site writes at the end of an MCP flight or route answer (`src/api/mcp-live-page.ts`): `utm_source=mcp`, spelled so and once in the query as sent. Another casing (`MCP`), an encoded spelling (`%6dcp`), padding or a repeated mark is not the mark and reads `other`. A second `utm_source` that names an assistant, in either order (`utm_source=mcp&utm_source=chatgpt.com`: an assistant adding its own word to our link), is still `mcp-link`; any other second value (empty, a social site, free text) reads `other`. An assistant's Referer on such a URL is still `mcp-link` (our link, shown inside that assistant); a search, social or own Referer outranks the mark, as it does any copied `utm_source` |
-| `social` | Referer host or `utm_source` names a social site or forum: Facebook, Instagram, Threads, X/Twitter, Reddit, LinkedIn, YouTube, TikTok, Bluesky, Pinterest, Hacker News, FlyerTalk |
+| `social-<network>` | Referer host or `utm_source` names one of ten social sites or forums; the value carries which one. See [Social networks](#social-networks) for the ten and what names each |
+| `social` | Referer host or `utm_source` names a social site that is not one of the ten: TikTok, Pinterest |
 | `calendar` | `utm_source=cal`, the link this site writes into its own calendar events |
 | `own` | Referer/Origin is one of our hosts, or `Sec-Fetch-Site` is `same-origin`/`same-site`. Our pages send `Referrer-Policy: no-referrer`, so the fetch-metadata header is what marks in-site clicks, assets and our own scripts' API calls |
 | `other` | Any other referrer, origin or `utm_source`, or `Sec-Fetch-Site: cross-site` with nothing named. Also a search engine's page as referrer/origin of an `/api/*` call: some script on that page, which is neither a search visit nor our extension (the extension sends no referrer) |
 | `direct` | `Sec-Fetch-Site: none`: typed, bookmarked, or opened from an app outside the browser |
 | `none` | No signal at all: most robots and scripts, and browsers too old to send fetch metadata |
 
-**Budget: 10 values, closed.** An unknown host or `utm_source` is `other`, never a
-new value; to recognise a new site, add its host to one of the lists. The lists
-a visitor's value is looked up in are `Map`s and `Set`s, and
-`classifyVisitSource` turns anything outside the ten into `other` before it
-returns.
+**Budget: 20 values, closed** (ten words, plus ten `social-<network>`). An
+unknown host or `utm_source` is `other`, never a new value; to recognise a new
+site, add its host to one of the lists. The lists a visitor's value is looked
+up in are `Map`s and `Set`s, and `classifyVisitSource` turns anything outside
+the twenty into `other` before it returns.
 Only the word is emitted: the referrer's host, path and query are read inside
 `classifyVisitSource` and go to no metric, span or log.
+
+#### Social networks
+
+A social arrival is counted under its network's name when the network is one
+of ten. Nothing else about the visit is kept: not the post, the subreddit, the
+account or the referrer's address.
+
+| Value | Referer or Origin host (itself or any subdomain) | Android app referrer | `utm_source` |
+|---|---|---|---|
+| `social-reddit` | `reddit.com` (so `www.`, `old.`, `out.`) | `com.reddit.frontpage` | `reddit`, or the host |
+| `social-x` | `t.co`, `x.com`, `twitter.com` | `com.twitter.android` | `twitter`, or a host (`x.com`) |
+| `social-facebook` | `facebook.com` (so `l.`, `lm.`, `m.`) | `com.facebook.katana` | `facebook`, or the host |
+| `social-instagram` | `instagram.com` (so `l.`) | | the host (`instagram.com`) |
+| `social-threads` | `threads.net`, `threads.com` | | a host (`threads.net`) |
+| `social-linkedin` | `linkedin.com`, `lnkd.in` | `com.linkedin.android` | `linkedin`, or a host |
+| `social-youtube` | `youtube.com` | | the host (`youtube.com`) |
+| `social-bluesky` | `bsky.app` (so `go.`) | | the host (`bsky.app`) |
+| `social-hackernews` | `news.ycombinator.com` | | the host (`news.ycombinator.com`) |
+| `social-flyertalk` | `flyertalk.com` | | the host (`flyertalk.com`) |
+| `social` | `tiktok.com`, `pinterest.com` | | the host |
+
+These are the hosts, packages and words that read `social` before the networks
+were named, each moved under its network and none added. So every value of the
+family starts with `social`, and one filter sums them to what
+`visit_source:social` alone used to read:
+
+```
+sum:starlink.http.request{client_class:browser AND method:get AND status_code:200 AND visit_source:social* AND NOT route:unmatched AND NOT route:/api* AND NOT route:/static AND NOT route:/feed.xml AND NOT route:/robots.txt AND NOT route:/sitemap.xml AND NOT route:/llms.txt AND NOT route:/badge.svg AND NOT route:/data/starlink-tails.csv AND NOT route:/cal AND NOT route:/embed AND NOT route:/.well-known/mcp-registry-auth} by {tenant}.as_count().rollup(sum, 86400)
+```
+
+Split it `by {visit_source,tenant}` to read the networks apart. The series
+runs unbroken across the deploy that named them: before it everything is
+`social`, after it `social` is TikTok and Pinterest only. **A query that still
+filters on `visit_source:social` exactly reads only those two from that deploy
+on, and shows no error**; write `visit_source:social*`.
+
+A link's mark is how an arrival is named when the app sends no referrer, which
+most phone apps' built-in browsers do not. The mark is `utm_source` and the
+word after it is one from the table, in any case, with spaces around it
+dropped: `https://unitedstarlinktracker.com/?utm_source=reddit`. A page reached
+by a marked link is the same page, prints no mark and names the unmarked
+address as its canonical. A real referrer outranks a mark, so a marked link
+copied from one network to another counts where it was clicked. The mark is a
+caller's to write: anyone can send `utm_source=reddit`, so the value is a
+ceiling, read with `client_class:browser` like every other.
+
+What names nothing: a network's name inside another host
+(`reddit.com.example.net`, `notreddit.com`), in a referrer's path or query, or
+after a userinfo `@`; an app package or `utm_source` that is not in the table
+(`x`, `hn`, `bluesky`, `social-reddit`); Meta's `fbclid` parameter. Those read
+as they did before: `other`, or whatever the rest of the request says.
 
 `assistant` and `mcp-link` are both a person sent by an assistant, split by
 whose link they followed. Until `mcp-link` shipped, both read `assistant`, so
@@ -214,12 +268,110 @@ A robot can send the header like any other; it only moves its requests out of
 Daily page arrivals on the United site from the US, by preload:
 
 ```
-sum:starlink.http.request{tenant:ua AND client_class:browser AND market:home AND method:get AND status_code:200 AND (visit_source:search OR visit_source:assistant OR visit_source:mcp-link OR visit_source:social) AND NOT route:/api* AND NOT route:/static AND NOT route:unmatched AND NOT route:/feed.xml AND NOT route:/robots.txt AND NOT route:/sitemap.xml AND NOT route:/llms.txt AND NOT route:/badge.svg AND NOT route:/data/starlink-tails.csv AND NOT route:/cal AND NOT route:/embed} by {preload}.as_count().rollup(sum, 86400)
+sum:starlink.http.request{tenant:ua AND client_class:browser AND market:home AND method:get AND status_code:200 AND (visit_source:search OR visit_source:assistant OR visit_source:mcp-link OR visit_source:social*) AND NOT route:/api* AND NOT route:/static AND NOT route:unmatched AND NOT route:/feed.xml AND NOT route:/robots.txt AND NOT route:/sitemap.xml AND NOT route:/llms.txt AND NOT route:/badge.svg AND NOT route:/data/starlink-tails.csv AND NOT route:/cal AND NOT route:/embed} by {preload}.as_count().rollup(sum, 86400)
 ```
+
+### Landing (`starlink.landing`)
+
+`http.request` counts every arrival, but by route only: every hub airline
+page sums under `route:/airlines`, every flight page under `/check-flight`,
+so no single page's draw can be read. `starlink.landing` counts the team's
+clicked arrivals once more, with a closed `page` word
+(`src/observability/landing.ts`). It is emitted in `countRequest` right
+after `http.request`, from the very tags that request carried, so it is a
+subset of `http.request` by construction.
+
+A request is counted when all of these hold on its `http.request` tags:
+`method:GET`, `status_code:200`, `client_class:browser`, `preload:none`,
+`route` one of the HTML page families below, and `visit_source` one of
+`search`, `assistant`, `social*`, `mcp-link` or `other`. `own`, `direct`,
+`none`, `extension` and `calendar` are never counted.
+
+| Tag | Values |
+|---|---|
+| `family` | The route of a page: `/`, `/check-flight`, `/route-planner`, `/fleet`, `/routes`, `/methodology`, `/timeline`, `/how-to-check`, `/is-starlink-free`, `/live-tv`, `/chrome`, `/airlines`, `/compare`, `/newly-equipped`, `/embed`, `/install-rate`, `/mcp` (its GET is the setup page). Never the API, `/static`, `/cal`, feeds, the badge, the CSV, robots, `llms.txt`, sitemaps or `unmatched` |
+| `page` | `/airlines`: `index`, or the airline's slug when the airline facts list (`AIRLINE_FACTS` in `src/airlines/rollout-facts.ts`) holds it, else `unknown`. `/check-flight`: `index`, `undated`, `dated`, or `flown` when the address's date is before the UTC day it was asked on. `/fleet`: `index`, `type` (a lowercase type slug) or `tail`. `/routes`: `index`, `airport` or `pair`. `/timeline`: `index` or `month`. `/route-planner`: `index` or `pair`. Everything else, the home page included: `page` |
+| `source` | `search`, `assistant`, `social` (every `social-<network>` and `social`), `link` (`mcp-link`, our MCP answer's link), `other` (another site, or a cross-site click with nothing named). `other` is kept apart so it can be left out: the team's clicked arrivals are the other four |
+| `tenant`, `airline`, `market` | As on `http.request` |
+
+**Budget: `page` 65 values, closed** (eleven words plus the 54 airline facts
+slugs; a new facts entry adds one). No flight number, tail, airport code,
+date or any other piece of the address is ever a value: a slug is emitted
+only when it is already in the facts list, and a tail page is the word
+`tail`. `family` is 17 of `route`'s 39, `source` 5, `market` 3. Airline
+slugs only occur on the hub, so the series in use stay near
+17 × 4 × 5 × 3 per airline site and (17 + 55) × 5 × 3 on the hub.
+
+Clicked arrivals per hub airline page, a day:
+
+```
+sum:starlink.landing{tenant:all AND family:/airlines AND NOT source:other} by {page}.as_count().rollup(sum, 86400)
+```
+
+The same total from `http.request`, to check one against the other:
+
+```
+sum:starlink.http.request{client_class:browser AND method:get AND status_code:200 AND preload:none AND (visit_source:search OR visit_source:assistant OR visit_source:mcp-link OR visit_source:social*) AND NOT route:/api* AND NOT route:/static AND NOT route:unmatched AND NOT route:/cal AND NOT route:/feed.xml AND NOT route:/robots.txt AND NOT route:/sitemap.xml AND NOT route:/llms.txt AND NOT route:/badge.svg AND NOT route:/data/starlink-tails.csv AND NOT route:/.well-known/mcp-registry-auth} by {tenant}.as_count().rollup(sum, 86400)
+```
+
+Requests from before this counter shipped have no `starlink.landing`.
 
 ### Rate-limit log
 
 Each 429 also writes a `warn` line, message `rate limited`, carrying the `http.rate_limited` tags plus `suppressed`. It's throttled to one line per distinct tag set per minute; `suppressed` counts the 429s folded into that line since the previous one. IPs and raw user agents are never logged.
+
+### Asked-airline log
+
+Which airlines readers ask about that we lack. Each flight look-up for a
+carrier the asked site doesn't answer (`flight_lookup.untracked`, every
+surface), and each `get_airline_starlink_status` call that names nothing held
+(`reason:not_held` on the hub; any unheld name on an airline's own server),
+writes one `info` line, logger `asked-airline` (`src/observability/asked-airline.ts`).
+The code space is open (any two letters), so it is a log attribute, never a
+metric tag. `data` holds:
+
+| Key | Values |
+|---|---|
+| `kind` | `flight` (a flight number) or `status` (the airline-status tool) |
+| `code` | `flight` only: the designator typed, three letters as ICAO (`DAL`), else two characters as IATA (`DY`, `3K`); `unparsed` when the input isn't a flight number's shape. Never the number or the raw input |
+| `name` | `status` only: the name asked, lowercased, letters, digits and `space - ' & .` only, a run of four or more digits as `#`, at most 40 characters; `blank` (empty after cleaning, or holding an `@` or a domain such as `example.com`) or `non_string` |
+| `route` | `check_flight`, `check_any_flight`, `predict_flight` or `mcp` |
+| `site` | the tenant or MCP scope asked: `UA`, `HA`, `AS`, `QR`, … or `ALL` (the hub) |
+| `asker` | `people` (our own page or our store extension; a script can forge either), `unsure` (a browser's agent off our pages: the API opened directly, another site, a script dressed as a browser), `assistant` (an MCP client other than a bot), `robot` (named crawlers, bare scripts, our own live check, an MCP call with no or a bot agent) |
+| `caller`, `client_class` | the words behind `asker`: `classifyLookupCaller` and `classifyRequest`, or `mcp` and `classifyMcpClient` |
+
+No address, agent or other query text is kept. A process writes at most 120
+lines a minute; past that it counts what it left out and says so once, in a
+`warn` line from the same logger the next minute it writes (the metric still
+counts every ask). Logs keep 15 days.
+
+Read a week back by site and airline, people and robots apart (Datadog log
+analytics, or `analyze_datadog_logs`), from `now-7d`:
+
+```
+filter:        service:ua-starlink-tracker @logger:asked-airline @data.kind:*
+extra_columns: @data.kind, @data.site, @data.code, @data.name, @data.asker (varchar)
+SELECT "@data.site", "@data.kind", "@data.code", "@data.name", "@data.asker", count(*)
+FROM logs
+GROUP BY "@data.site", "@data.kind", "@data.code", "@data.name", "@data.asker"
+ORDER BY count(*) DESC
+```
+
+A line says the asked site, or the asked route, lacks the code, not that we
+hold nothing on it. A flight number of an airline we hold writes a line when
+it is asked on another airline's site, or on a route that doesn't answer it
+(the hub's `/api/check-flight` answers United only). To list only absent
+airlines, add this to the filter. It holds every code in
+`src/airlines/registry.ts`: each airline's `iata` and `icao`, and its
+`operators` and `sharedOperators` (United's regionals among them).
+`tests/asked-airline.test.ts` fails when the registry and this list differ.
+
+```
+held-codes:    -@data.code:(AF OR AFR OR AS OR ASA OR ASH OR AWI OR C5 OR EI OR EIN OR G7 OR GJS OR HA OR HAL OR OO OR QR OR QTR OR QX OR QXE OR RPA OR SAS OR SK OR SKW OR TZP OR UA OR UAL OR UCA OR VIR OR VS OR YV OR YX OR ZG OR ZW)
+```
+
+In the Log Explorer the same filter, grouped by `@data.site`, `@data.code` and
+`@data.asker`, draws it.
 
 ### Route Tag Cardinality (`http.request` and friends)
 
@@ -287,6 +439,52 @@ hub's rows ask `/api/check-any-flight`, so they do appear in
 or list is in the beacon or the metric, and the list itself never leaves the
 browser.
 
+What people looked at (`src/client/view-count.ts`, `src/server/view-count.ts`)
+rides the same family and tag with one address, `POST /static/seen/tap`. The
+page's own script sends one line once an answer is on a screen, so these two
+counts do not move with where an answer is drawn (by the server, by a live
+re-check, from an API call), which the request counts on `/api/check-flight`
+and `/api/plan-route` do.
+
+- `flight_answer.view` (tags: `airline`, `answer`): a dated flight answer,
+  body `answer yes|no|likely|unknown|not_found`. `likely` is any estimate with
+  odds, high or low; a yes on some legs is `yes`; `not_found` is an answer
+  that was an error. On an airline site it is the dated page, counted after
+  its live re-check settles (with what the re-check drew) or when the visitor
+  leaves first (with what was on the screen). On the hub (`airline:all`) it
+  is each answered search of the form with a date.
+- `plan.view` (tags: `airline`, `via`, `found`): a plan, body
+  `plan link|form found|none`. `via:link` is the planner opened at an address
+  that names two airports, as a link or the homepage's route search does;
+  `via:form` a search sent from the planner's form. `found` says whether it
+  listed any flight. A refused or failed search, and the note that asks for
+  two different airports, are no plan.
+
+Once per view: sent the first time the page is visible and not a prerender;
+an answer or plan the page arrived with is not sent again on a reload or a
+step back (the browser's navigation type), while each search a visitor sends
+from a form is. "Your flights" rows, preloads and prefetches send nothing.
+
+Who is counted. A count needs a POST with `Sec-Fetch-Site: same-origin` from a
+`client_class:browser` agent whose body is exactly one of the lines; every
+other POST gets the same empty 202 and no count. The beacon is not metered:
+the page limit is counted per address, which passengers on one aircraft
+share, and a beacon per answer would spend their pages' budget. So:
+
+- A plain fetch of a page or an API address counts nothing: no script runs.
+  A GET of the beacon's address is a 405.
+- A browser that declares itself automated (`navigator.webdriver`) sends
+  nothing, and a headless browser under its stock agent is `client_class:bot`.
+  That covers the team's own page draws unless they hide both.
+- A script that reads our bundle for the address and the words, and writes a
+  browser's agent and `Sec-Fetch-Site` by hand, is counted. So is a driven
+  browser that hides that it is driven. Nothing on the server can tell either
+  from a person, and no fingerprint is taken to try.
+
+No flight, airport, date, page, address, agent or cookie is in the beacon or
+the metric, and nothing about a reader is stored in the browser or on the
+server.
+
 "Tell me if this changes" on a dated flight page (`src/database/flight-notice.ts`)
 rides the same family and tag with three addresses, and only while the meta
 row `ALL:flight_notice_enabled` is `1`; otherwise each falls through to the
@@ -302,11 +500,76 @@ posts to a push service (`gone` removed every subscription of that browser;
 removed subscriptions whose flight had left, under `airline:all`. No flight,
 date, endpoint, address or agent is in the metric, a span or a log.
 
+"Did it have Starlink?" on a flown flight (`src/server/flown-report.ts`,
+`src/database/flown-reports.ts`) rides the same family and tag with one
+address, `POST /static/flown/report`, body `had|didnt {flight} {date}
+{airport} {scope origin|-} {scope destination|-}`. The buttons are on a dated
+page of United's and Alaska's sites, per leg, from two hours after the leg's
+scheduled arrival to two weeks after it; the count of answers shows beside the
+answer, marked as travellers' word. Alaska's answer card names the plane only
+while `flight_assignment_log` holds the flight (a week), so on Alaska's site the
+buttons and the count go after that week. A leg with twenty answers shows no
+buttons. A POST gets an empty 202 when the
+answer is held (`stored`, `duplicate`) and an empty 204 otherwise, and the
+page thanks the traveller only on a 202. The tap is under the `page` meter,
+like the dated page it works out again. It feeds `flown.report` (tags:
+`airline`, `action`, `outcome`, `answer`):
+
+- `action`: `had` or `didnt`; `other` for a POST refused before its body was read.
+- `outcome`: `stored`; `duplicate` (this address already answered this leg);
+  `limited` (this address made its ten taps in the last day: a tap that
+  reached the page's legs counts whether or not it was stored); `full` (the
+  leg holds twenty answers, or the site 500 in the last day); `closed` (the
+  page names no such leg open for answers now: not yet two hours past
+  arrival, past two weeks, or no leg there; a date no leg could be open on
+  is turned away before the page is worked out; and a tap whose page could
+  not be worked out); `invalid` (not one of the
+  lines); `refused` (not a `Sec-Fetch-Site: same-origin` POST from a
+  `client_class:browser` agent on United's or Alaska's site).
+- `answer`: what our page said of the leg when the tap came (`yes`, `no`,
+  `unsaid`), `none` where no leg was found. `stored` taps by `action` over
+  `answer` is the first accuracy figure from outside our own data.
+
+The server works the page's legs out again from the database for each tap
+(no live lookup) and takes the plane, the leg and the time from that, never
+from the caller. An address is the IPv4 address or IPv6 /64 the caller cannot
+write (`ctx.peerIp`), kept only as a keyed hash in the process's memory and
+forgotten on restart; the browser also keeps its own answers
+(`flown_reports_v1` in localStorage) and shows them instead of the buttons.
+A stored row holds the flight, date, leg, the plane we named, what we said,
+the traveller's word and the hour: nothing about the traveller. Nothing reads
+the rows but the count on the same page: no verdict, fleet count, consensus,
+API or MCP answer changes with them. A forger with many addresses can move a
+leg's shown count up to twenty and no further; read `stored` beside browser
+page loads of past dated pages, as for the view counts.
+
 To add a route, add it to `routes` (or `prefixRoutes`) in
 `src/server/app.ts` — the metric tag follows automatically. If a change would
 push the table past the budget, group the new URLs behind a prefix family
 rather than raising the number. Pure redirects (the www aliases, `/extension`
 → `/chrome`) are answered in `dispatch` before the table and take no tag.
+
+The addresses page fetchers guess for a plane (`/aircraft/{tail}`,
+`/tail/{tail}`, `/plane/{tail}`) are answered where an unmatched path would
+404, like the IndexNow key file, so they stay in `route:unmatched`: a tail the
+host can place is `status_code:301` (to its tail page) or `302` (to its row on
+`/fleet`), and every other guess is the `404` it was before.
+
+The addresses an assistant guesses for a page ride the same place and the same
+tag, `route:unmatched`, each a `status_code:301` in one hop to the page that
+already answers it, and only where that page serves:
+
+| Guessed address | Goes to | Where |
+|---|---|---|
+| `/flight/{number}[/{date}]`, `/flights/{number}[/{date}]` | `/check-flight/{number}[/{date}]` | a site with flight pages, for a flight it checks; the hub sends one to its airline's own site |
+| `/route/{origin}-{destination}`, `/route/{origin}/{destination}` | `/route-planner/{origin}/{destination}` (the hub: `/routes/{origin}-{destination}`) | a pair with data on that site |
+| `/airport/{code}`, `/airports/{code}` | `/routes/{code}` | a site with airport pages, for an airport with a board; never the hub |
+
+Every other guess under those five stays the `404` it was. So
+`http.request{route:unmatched,status_code:301}` is guessed addresses that
+landed (tails and pages together) and `status_code:404` the rest; neither
+family has a tag of its own, and none of these addresses is in a sitemap,
+llms.txt or a page.
 
 ### Discovery lag
 
@@ -348,7 +611,7 @@ that claim.
 | `starlink.united_check.budget_used` (gauge) | `airline` | Checks started in the last 24 hours, sampled on every tick of either job. Never above the limit |
 | `starlink.united_check.budget_limit` (gauge) | `airline` | The ceiling itself, 364, so a dashboard can draw the line |
 | `starlink.united_check.held` (counter) | `job:verifier\|discovery`, `class:settle\|reconfirm`, `airline` | One per tick a job had an aircraft due and sat out. `class:reconfirm` (a settled Starlink tail looked at again) with `settle` at zero is the ceiling working. `class:settle` (an unknown, unequipped or disputed tail) above zero means even new aircraft are waiting: the one to alarm on |
-| `starlink.fleet.check_skipped` (counter) | `reason:no_flights\|verifier_fresh\|just_read`, `fleet`, `airline` | A discovery turn that made no check. `verifier_fresh`: a settled tail the verifier confirmed inside its own window, put off a week. `just_read`: a tail still being settled that either job read in the last 12 hours; its next reading waits the usual 36 hours from that one, so two jobs cannot read one page twice in a minute and count it as two |
+| `starlink.fleet.check_skipped` (counter) | `reason:no_flights\|verifier_fresh\|just_read`, `fleet`, `airline` | A discovery turn that made no check. `verifier_fresh`: a settled tail the verifier confirmed inside its own window, put off a week. `just_read`: a tail still being settled that either job read in the last 12 hours; its next reading waits the usual 36 hours from that one, so two jobs cannot read one page twice in a minute and count it as two. The verifier counts one too when its reading is the first since a sheet listing: it sets the turn the listing moved up to where discovery's own reading would have set it |
 
 `starlink.vendor.request{vendor:united}` is still the count of checks and means what it meant.
 
@@ -364,6 +627,17 @@ that claim.
 | `starlink.fleet_progress.unattributed` | `aircraft_type`, `airline`: aircraft Alaska counts as connected that we can't yet name by registration (its connected count minus our equipped listings). Persistently above 0 = manual tail attribution backlog |
 | `starlink.fleet_progress.chart_rejected` | Counter. `stage` (`parse`/`sync`/`settle`/`read`), `reason`, `airline`: Alaska's chart failed its bounds (a date that is no real day, in the future or too old; a count out of range; a type or total far from our fleet list). At `parse` the last good chart is kept; at `sync` and `read` the chart is stored but leaves the headline, and our named count leads. `settle` counts beside `sync` when that refused chart also called a type "Update complete": no tail of any type is settled from it. Any value above 0 wants a look at Alaska's page and our fleet list |
 | `starlink.fleet.equipped` | `airline`: the headline equipped count (5-min sweep) |
+| `starlink.alaska_status.unknown_fields`, `.new_fields`, `.wifi_like_fields` | `airline:alaska`, once a day (`alaska_field_report`, src/scripts/alaska-field-report.ts): field names in Alaska's flight-status data that our reader does not use, those first seen in the last day, and those whose name reads like Wi-Fi. The names come from answers the verifier already fetched (no request of its own), are kept in the `meta` row `AS:alaska_status_fields` with when each was first seen, and are listed in the job's log lines (`alaska-fields: …`); a value is never read, stored or logged. `new_fields` above 0 after the first day, or `wifi_like_fields` above 0 at any time, wants a look: it is how a per-aircraft Wi-Fi field would first show. An object keyed by data (airports, tails, days) is one path, `name{}`, so its keys are not kept as names. The row holds at most 500 names; at 500 the job warns each day (`alaska-fields: the list holds its 500 names and keeps no new one…`), since a full row would drop the new name it exists to show. The reader itself (`src/api/alaska-status.ts`) warns once for an answer with no data node (`alaska-status {flight}/{date}: no data node; top-level keys: …; nodes: …`): key names and node types, no value, beside the `status:parse_error` count on `vendor.request{vendor:alaska}` |
+| `starlink.precision.firm_call` | `airline` (United only), `window` (`14d`), `call:yes\|no`. Plane level, each hour at the start of the sheet job, whatever the sheet answers: of the clean united.com readings in the window, the share that agreed with the newest earlier confirmed reading of the same aircraft. It re-reads one aircraft and says nothing of whether that aircraft flew the flight |
+| `starlink.precision.firm_call.n` | Same tags: the readings that share is of |
+| `starlink.precision.firm_call.miss` | Same tags plus `cause:swap\|stale\|unattributed`. `stale` is the same aircraft reading differently. `swap` stays 0 here: a check that found another aircraft is stored with an error and is no clean reading |
+| `starlink.precision.legacy_prior_pct` | `airline`, `window`: share of those calls whose earlier reading predates the tail-confirmed column |
+| `starlink.precision.flight_call` | `airline`, `window`, `call`. Flight level, same hour and window: one count per check of a flight. The call is the same earlier reading, for the aircraft we expected; the outcome is what the aircraft united.com showed on the flight read as. Another aircraft with the same answer is right. Not sent while its n is 0 |
+| `starlink.precision.flight_call.n` | Same tags: the checks scored. A swap-captured reading belongs to the check that found it and is not a second check |
+| `starlink.precision.flight_call.miss` | Same tags plus `cause`: `swap` another aircraft with the other answer, `stale` the expected aircraft reading differently, `unattributed` a Starlink reading on a page that named no aircraft |
+| `starlink.precision.flight_call.unscored` | `airline`, `window`, `cause`: checks in the window the flight level could not score, never counted as right. `no_belief` the expected aircraft had no earlier confirmed reading; `swap_no_reading` another aircraft, and no reading of it stored; `error` the check failed or its reading could not be attributed; `no_reading` a page with no provider on it |
+| `starlink.precision.swap_share` | `airline`, `window`: `swap.n` over `swap.checks`. Not sent while `swap.checks` is 0 |
+| `starlink.precision.swap.n` / `.swap.checks` | `airline`, `window`: checks that found another aircraft on the flight than the schedule gave, and all checks whose page named the aircraft |
 | `starlink.consensus.conflicting_tails` | `airline`: tails with both a Starlink and a named other-provider read in the last 7 days (5-min sweep) |
 | `starlink.consensus.disputed_tails` | `airline`: listed tails held on Starlink against a non-Starlink window by their established history (hourly reconcile) |
 | `starlink.community_guide.age_seconds` | Age of a frozen community fleet guide (AF), from its own date; tags `airline`, `stale`. Not a `data.freshness_seconds` job: it ages by design, so the freshness monitors would page forever |
@@ -371,6 +645,8 @@ that claim.
 | `starlink.outlook.route_backtest.error_points` | `airline`, `source:numbers\|placed`: the rollout outlook's route months replayed once a day on a fixed sample of routes (`ROUTE_BACKTEST_SAMPLE`, src/database/outlook.ts): each month's Starlink share projected from the month before (its type mix, each type's pace) against the share its departures had, mean absolute miss in points (0–100) pooled over the sample. `numbers` finds a route's departures by the flight numbers seen only on that pair (what the outlook reads); `placed` by the draws seen on the ground at both airports. One `route-backtest` log line per route and source gives the months, the type mix and each check. Not sent while no month was checked |
 | `starlink.outlook.route_backtest.checks` | `airline`, `source`: how many route months the error above pools |
 | `starlink.process.zombies` | `airline:all`: the server's exited children not yet reaped (5-min sweep). 0 while the image runs the server under `tini`; a climb means it is PID 1 again and every United check's orphaned Chromium helpers pile up as zombies toward the container's task limit |
+
+The hourly precision step also stores its counts for United under one `meta` row (`readPrecisionScore`, src/database/precision-store.ts), with the time computed and the time of the newest check in it. Both levels compare united.com with united.com: they show how well our list keeps up with that site, not what worked on board.
 
 The Alaska tracker ingest also counts `starlink.scraper.sync{source:alaska_tracker}` with `status:success|error`; `error` means the page failed to fetch or its table no longer parses, and the last good chart keeps serving.
 
@@ -384,7 +660,9 @@ Every outside source a job reads on a schedule keeps a record in `meta` (`<scope
 | `starlink.source.quiet` | Gauge, same sweep and tags. `1` while the source is past its own threshold, else `0` |
 | `starlink.source.failure` | Count. Tags `source`, `airline`, `kind:error\|timeout\|blocked\|empty\|refused\|partial`. One per failed read. `source:flight_schedule,kind:empty` includes parked tails that have no schedule, so read that pair as a rate, not as errors |
 
-Thresholds, in hours: `sheet_scrape` 6, `united_site` 6, `flight_schedule` 3, `adsb` 3, `qatar_schedule` 6, `alaska_site` 72 (its good reads come in bursts with ordinary gaps of about two days), `bts` 1488 (62 days; the file is monthly), and 72 for the daily jobs (`fleet_roster`, `alaska_tracker`, `fleet_progress`, `fleet_progress_tails`, `ship_numbers`, `faa_registry`, `sec_filings`, `starlink_geofeed`).
+Thresholds, in hours: `sheet_scrape` 6, `sheet_tabs` 6, `united_site` 6, `flight_schedule` 3, `adsb` 3, `qatar_schedule` 6, `alaska_site` 72 (its good reads come in bursts with ordinary gaps of about two days), `bts` 1488 (62 days; the file is monthly), and 72 for the daily jobs (`fleet_roster`, `alaska_tracker`, `fleet_progress`, `fleet_progress_tails`, `ship_numbers`, `faa_registry`, `sec_filings`, `starlink_geofeed`).
+
+`sheet_tabs` is good only when the hourly sheet read read every tab. A read may hold up to two tabs it could not read (deleted upstream while listings still cite it, or failing to load, which includes an export with no `Reg #` or `WiFi` column): their stored listings stand while every other tab's new tails come in, and the read still counts for `sheet_scrape`, though a held tab's rows are not a current listing for a first-read count. Each held tab counts `starlink.sheet.tab_held{reason:vanished|failed}` on a read that was not refused and logs one error line each read, and the run counts `starlink.scraper.sync{source:sheet,status:partial}`; `sheet_tabs` fails with kind `partial`, so a hold that lasts past six hours raises the quiet notice below. A vanished tab stays held until a person sorts its tails and drops its gid from `FLEET_SHEETS` (src/utils/utils.ts). Three or more unreadable tabs at once fail the whole read (before holds, one was enough).
 
 When a source passes its threshold the server posts one notice to `SLACK_WEBHOOK_URL`, and one more when the source returns. Without the webhook nothing is posted; the outage is still logged once at error level (`source-health: … Data source quiet …`) and shows in the gauges. A Datadog monitor that does not depend on Slack:
 

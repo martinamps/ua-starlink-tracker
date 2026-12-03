@@ -7,6 +7,7 @@ import type { VerificationSource } from "../database/database";
 import type { RolloutStatus, StarlinkStatus } from "../types";
 import { airportCountry } from "../utils/airport-geo";
 import { isFreighterFamily, normalizeAircraftType } from "./aircraft-families";
+import { alaskaPhaseNote } from "./rollout-evidence";
 import { type StatedTypeMatch, sasA320neo, virginAtlanticA350 } from "./stated-type";
 
 // Registration patterns are stored as unanchored bodies; the anchored
@@ -31,6 +32,10 @@ const QATAR_TAIL = tailPatterns("A7-[A-Z]{3}", ["QA"]);
 const FRANCE_TAIL = tailPatterns("F-[GH][A-Z]{3}", ["FR"]);
 const IRELAND_TAIL = tailPatterns("EI-[A-Z]{3}", ["IE"]);
 const UK_TAIL = tailPatterns("G-[A-Z]{4}", ["GB"]);
+// Ends in a letter, as ZIPAIR's JA822J does. JA is also JetSMART's flight
+// code, and every site tries every airline's pattern on typed text, so JA and
+// four digits has to stay a flight number.
+const JAPAN_TAIL = tailPatterns("JA[0-9]{3}[A-Z]", ["JP"]);
 // Sweden, Norway and Denmark.
 const SCANDINAVIA_TAIL = tailPatterns("(?:SE|LN|OY)-[A-Z]{3}", ["SE", "NO", "DK"]);
 
@@ -154,6 +159,10 @@ export interface SiteFeatures {
    * where the airline's access story is written (/is-starlink-free): the
    * answer ends with those connection steps. */
   flownAnswer: boolean;
+  /** "It had Starlink" / "It didn't" on a dated flight page from two hours
+   * after the leg's scheduled arrival, and the travellers' count beside the
+   * answer (server/flown-report.ts). Needs flight pages. */
+  flownReports: boolean;
 }
 
 export interface SiteConfig {
@@ -176,7 +185,8 @@ export interface SiteConfig {
  * others (src/airlines/statement-rule.ts words it).
  */
 interface StatementRuleBase {
-  /** The airline's sentence, word for word, as read on `source.url`. */
+  /** The airline's sentence, word for word, as read on `source.url`; for a
+   * statement held only as a publisher's report (`saidBy`), the report's. */
   quote: string;
   /** The day the airline said it; for a page that carries no date of its own
    * (`asOfKind: "checked"`), the day it was last read. */
@@ -222,6 +232,10 @@ export interface TypeStatementRule extends StatementRuleBase {
   typeName: string;
   /** Reads a stated type strictly (src/airlines/stated-type.ts). */
   matchType: (stated: string) => StatedTypeMatch;
+  /** The type as a booking prints it, for the example in the form's field
+   * where that is not the form's own ("Airbus A350-1000"). A spelling
+   * `matchType` calls "covered". */
+  typeExample?: string;
   /** Said of a stated type `matchType` calls "unclear", as a sentence. */
   unclearNote?: string;
   /** The airline's own caution about the very aircraft its claim covers, as
@@ -229,7 +243,27 @@ export interface TypeStatementRule extends StatementRuleBase {
   caution?: string;
 }
 
-export type StatementRule = RouteStatementRule | TypeStatementRule;
+/**
+ * A statement about the airline's whole fleet, counted. Every flight under
+ * the airline's own number gets the same answer, so the caller is asked for
+ * nothing. The count is part of the claim: it is what lets a reader see that
+ * the statement has aged once the fleet outgrows it, and `validThrough` ends
+ * the answer before aircraft the statement never counted are due.
+ */
+export interface FleetStatementRule extends Omit<StatementRuleBase, "beyond"> {
+  by: "fleet";
+  /** Set when the statement is held as a publisher's report of a named
+   * person speaking, not as the airline's own page or release. The answer
+   * then credits `who` ("ZIPAIR's chief executive"), never the airline,
+   * names `reportedBy` ("CAPA") as a report, and `quote` is the report's
+   * sentence. */
+  saidBy?: { who: string; reportedBy: string };
+  /** What the statement does not speak for, as a sentence: the yes ends on
+   * it. */
+  caution?: string;
+}
+
+export type StatementRule = RouteStatementRule | TypeStatementRule | FleetStatementRule;
 
 export type LastUpdatedOwner =
   | "fleet-meta"
@@ -702,12 +736,14 @@ const AIRLINE_DEFS = {
     },
     typeDeterministicWifi: alaskaTypeToWifi,
     // Alaska's own tracker (Oct. 26, 2026 fact in rollout-facts): E175s done,
-    // mainline on the 737-8 MAX and 737-9 MAX; no 737-800, 737-900 or 787.
+    // mainline on the 737-8 MAX and 737-9 MAX. Which types have none connected
+    // is read per request from the stored chart and the named tails.
     rollout: {
       status: "phase_done",
       statusLabel: "Installing (regional done)",
-      phaseNote:
-        "Every regional E175 has Starlink. Mainline has started with the 737-8 MAX and 737-9 MAX; no 737-800, 737-900 or 787 is connected yet.",
+      get phaseNote() {
+        return alaskaPhaseNote();
+      },
       // Mainline is in the programme too — the whole roster is the denominator.
       rosterIsProgramScope: true,
     },
@@ -1080,6 +1116,7 @@ const AIRLINE_DEFS = {
         "It called the A320neo the first aircraft type in its fleet to be fully equipped, and said that for the remaining types installation preparations were progressing, with further installations planned before the end of the year",
       typeName: "an A320neo",
       matchType: sasA320neo,
+      typeExample: "Airbus A320neo",
       unclearNote:
         "A booking that says only A320 can mean an A320neo or an older A320, and SAS's statement is about the A320neo alone: check whether yours says A320neo",
       // Our own choice: the release counts the A320neos of September 1, 2026,
@@ -1101,6 +1138,81 @@ const AIRLINE_DEFS = {
       ogTitle: "SAS Starlink",
       ogDescription: "SAS says all 81 of its A320neo aircraft are equipped with Starlink.",
       keywords: "sas starlink, sas wifi",
+      accentColor: "#0ea5e9",
+      accentColorDim: "#0284c7",
+      socialImagePath: "/static/social-image-hub.webp",
+      analyticsDomain: "airlinestarlinktracker.com",
+    },
+  },
+  ZG: {
+    code: "ZG",
+    name: "ZIPAIR",
+    shortName: "ZIPAIR",
+    enabled: true,
+    // Hub flight lookup only, and only from its chief executive's statement
+    // as CAPA reported it: no aircraft is counted and no flight tracker is
+    // read, so it joins no homepage, fleet or content surface. Its hub page
+    // stays the dated-facts page (rollout-facts.ts).
+    publicInHub: false,
+    hubFlightLookup: true,
+    iata: "ZG",
+    icao: "TZP",
+    operators: [{ icao: "TZP", iata: "ZG" }],
+    subfleets: [{ key: "mainline", label: "ZIPAIR", match: () => true }],
+    metricTag: "zipair",
+    ...JAPAN_TAIL,
+    // No roster is pulled (no fr24Slug), so there is nothing to sanity-check.
+    minFleetSanity: 0,
+    verifierBackend: null,
+    flightHistoryModel: false,
+    verifySite: "zipair.net",
+    statementRule: {
+      by: "fleet",
+      // CAPA's sentence, not the chief executive's in quotation marks: the
+      // page reports him speaking at its own summit. zipair.net refuses
+      // automated readers, so ZIPAIR's own notice of May 8, 2026 is unread.
+      quote:
+        "ZIPAIR CEO Yasuhiro Fukada, speaking at the CAPA Airline Leader Summit Australia Pacific, reported (29-Jul-2026) the LCC completed installation of Starlink inflight connectivity across its entire fleet of eight Boeing 787s, enabling passengers in all cabin classes to access free high-speed inflight WiFi.",
+      asOf: "2026-07-29",
+      source: {
+        label: "CAPA — Centre for Aviation",
+        url: "https://centreforaviation.com/news/zipair-ceo-we-completed-installation-of-starlink-inflight-connectivity-on-entire-fleet-1367868",
+      },
+      saidBy: { who: "ZIPAIR's chief executive", reportedBy: "CAPA" },
+      // "eight" stays: once ZIPAIR flies a ninth aircraft the sentence shows
+      // its own age.
+      claim: "it completed Starlink installation across its entire fleet of eight Boeing 787s",
+      // Aviation Wire, October 12, 2026: two new-build 787-8s are to be
+      // received within the fiscal year (to March 31, 2027), making ten. The
+      // same page says, in the reporter's words, that they arrive fitted;
+      // that is not ZIPAIR's sentence, so it carries no answer here.
+      caution:
+        "Aviation Wire reported on Oct 12, 2026 that ZIPAIR is due two more 787s by the end of March 2027, and the statement does not speak for them",
+      // The last day of the winter 2026-27 schedule, and before the fiscal
+      // year in which the two aircraft are due runs out. Sooner if a ninth
+      // aircraft is reported in service: the rule is then removed by hand.
+      validThrough: "2027-03-27",
+      validThroughReason: "the end of the winter schedule we last read it in",
+    },
+    rollout: {
+      status: "in_progress",
+      statusLabel: "Whole fleet, per its chief executive",
+      phaseNote:
+        "ZIPAIR's chief executive said on July 29, 2026 that it completed Starlink installation across its entire fleet of eight Boeing 787s, as CAPA reported. Two more 787s are due by the end of March 2027, and the statement does not speak for them.",
+      // No roster at all, so no count is ever shown beside a denominator.
+      rosterIsProgramScope: true,
+    },
+    // No tenant site: the hub's own card and colours stand in wherever a
+    // brand is read.
+    brand: {
+      title: "ZIPAIR Starlink",
+      siteTitle: "Does ZIPAIR Have Starlink?",
+      description:
+        "ZIPAIR's chief executive said it completed Starlink installation across its entire fleet of eight Boeing 787s.",
+      ogTitle: "ZIPAIR Starlink",
+      ogDescription:
+        "ZIPAIR's chief executive said it completed Starlink installation across its entire fleet of eight Boeing 787s.",
+      keywords: "zipair starlink, zipair wifi",
       accentColor: "#0ea5e9",
       accentColorDim: "#0284c7",
       socialImagePath: "/static/social-image-hub.webp",
@@ -1735,6 +1847,7 @@ const AIRLINE_SITE_FEATURES: SiteFeatures = {
   airportPages: false,
   tailPages: false,
   flownAnswer: false,
+  flownReports: false,
 };
 
 export const SITES: Record<string, SiteConfig> = {
@@ -1763,6 +1876,7 @@ export const SITES: Record<string, SiteConfig> = {
       airportPages: true,
       tailPages: true,
       flownAnswer: true,
+      flownReports: true,
     },
   },
   airline: {
@@ -1782,7 +1896,7 @@ export const SITES: Record<string, SiteConfig> = {
       routePlannerPage: false,
       fleetPage: true,
       routesPage: false,
-      mcpPage: false,
+      mcpPage: true,
       chromeExtension: false,
       airlinesPages: true,
       comparePages: true,
@@ -1800,6 +1914,7 @@ export const SITES: Record<string, SiteConfig> = {
       airportPages: false,
       tailPages: false,
       flownAnswer: false,
+      flownReports: false,
     },
   },
   hawaiian: {
@@ -1831,9 +1946,12 @@ export const SITES: Record<string, SiteConfig> = {
     features: {
       ...AIRLINE_SITE_FEATURES,
       methodologyPage: true,
+      // Alaska's own chart, reading by reading (components/chart-timeline-page.tsx).
+      timelinePage: true,
       aircraftPages: true,
       intentPages: true,
       freePage: true,
+      flownReports: true,
     },
   },
   qatar: {
