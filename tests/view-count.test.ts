@@ -11,7 +11,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { ANSWER_TONES } from "../src/client/flight-answer";
 import { answerKind, checkAnyKind, planFound, searchAnswered } from "../src/client/view-count";
@@ -64,6 +64,7 @@ beforeAll(() => {
 
 const spy = spyOn(metrics, "increment");
 afterEach(() => spy.mockClear());
+afterAll(() => spy.mockRestore());
 const counted = (name: string) =>
   spy.mock.calls.filter(([n]) => n === name).map(([, tags]) => tags as Record<string, unknown>);
 const views = () => [...counted(COUNTERS.FLIGHT_ANSWER_VIEW), ...counted(COUNTERS.PLAN_VIEW)];

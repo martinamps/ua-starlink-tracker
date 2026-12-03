@@ -13,7 +13,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import {
   FRESH_SEC,
@@ -999,6 +999,7 @@ describe("a row's answer", () => {
 describe("the count", () => {
   const spy = spyOn(metrics, "increment");
   afterEach(() => spy.mockClear());
+  afterAll(() => spy.mockRestore());
   const counted = (name: string) =>
     spy.mock.calls.filter(([n]) => n === name).map(([, tags]) => tags as Record<string, unknown>);
   const tap = (host: string, body: string | null, headers: Record<string, string> = {}) =>
