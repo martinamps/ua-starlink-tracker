@@ -139,6 +139,14 @@ function stampWords(stamp: ReturnType<typeof factStamp>): string {
   return `${stamp.label === "as of" ? "As of" : "Checked"} ${formatFactDate(stamp.date)}`;
 }
 
+/** The system a `chose` entry's status label names ("Chose Amazon Leo"). The
+ * lead carries it because the newest fact need not name it: a later note on
+ * Wi-Fi in general would otherwise leave the answer saying only "another
+ * system". */
+function chosenSystem(entry: Standing): string {
+  return entry.statusLabel?.match(/^Chose (.+)$/)?.[1] ?? "another system";
+}
+
 /** The words that open the fact: a dated "not yet" where nothing flies. An
  * airline we found no Starlink deal from is never called a no: silence is an
  * absence of evidence (rollout-facts.ts, `negative`). The words are about a
@@ -147,7 +155,7 @@ function stampWords(stamp: ReturnType<typeof factStamp>): string {
 function leadWords(entry: Standing, airline: string, standingSummary?: string): string {
   if (entry.status === "not_starlink") {
     return entry.negative === "chose"
-      ? `${airline} has no Starlink programme: it chose another system`
+      ? `${airline} has no Starlink programme: it chose ${chosenSystem(entry)}`
       : `We have found no Starlink deal announced by ${airline}`;
   }
   if (entry.status !== "announced") {
@@ -176,7 +184,9 @@ function standingSummaryOf(entry: AirlineFactsEntry, brand: GroupBrand | undefin
 
 /** What the lead and caveat are worded from: the entry's own, or a group
  * brand's where it has a standing of its own. */
-type Standing = Pick<AirlineFactsEntry, "status" | "negative" | "saysUnderway" | "trialAside">;
+type Standing = Pick<AirlineFactsEntry, "status" | "negative" | "saysUnderway" | "trialAside"> & {
+  statusLabel?: string;
+};
 
 function standingOf(entry: AirlineFactsEntry, brand: GroupBrand | undefined): Standing {
   return brand?.standing ? { status: brand.standing.status } : entry;

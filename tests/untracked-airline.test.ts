@@ -337,7 +337,11 @@ describe("untrackedAirlineInfo", () => {
       expect(info.flying).toBe(false);
       expect(info.caveat).toContain("not a check of this flight");
       if (e.negative === "chose") {
-        expect(info.lead).toContain("chose another system");
+        // The lead names the system the status label names, whatever the
+        // newest fact is about.
+        const system = e.statusLabel.replace(/^Chose /, "");
+        expect(e.statusLabel).toStartWith("Chose ");
+        expect(info.lead).toEndWith(`has no Starlink programme: it chose ${system}`);
       } else {
         // Silence is an absence of evidence: it is never worded as a no.
         expect(info.lead).toStartWith("We have found no Starlink deal announced");
@@ -347,11 +351,21 @@ describe("untrackedAirlineInfo", () => {
     }
   });
 
+  test("a chosen system stays named when the newest fact is about Wi-Fi in general", () => {
+    // Delta's newest fact is a note on free Wi-Fi that names neither Amazon
+    // Leo nor Starlink; the answer still says what Delta chose.
+    const info = untrackedAirlineInfo("DL100");
+    if (!info) throw new Error("no info for DL");
+    expect(info.lead).toBe("Delta has no Starlink programme: it chose Amazon Leo");
+    expect(info.summary).toContain("it chose Amazon Leo.");
+    expect(info.summary).not.toMatch(/Starlink (?!programme)/);
+  });
+
   test("the asked-about airlines answer a flight with their own dated words", () => {
     const leads: Record<string, RegExp> = {
       CX: /^We have found no Starlink deal announced by Cathay Pacific/,
       QF: /^We have found no Starlink deal announced by Qantas/,
-      JQ: /^Jetstar has no Starlink programme: it chose another system/,
+      JQ: /^Jetstar has no Starlink programme: it chose Viasat/,
       CI: /^We have found no Starlink deal announced by China Airlines/,
       MH: /^We have found no Starlink deal announced by Malaysia Airlines/,
     };
@@ -368,7 +382,7 @@ describe("untrackedAirlineInfo", () => {
     const leads: Record<string, RegExp> = {
       AY: /^We have found no Starlink deal announced by Finnair/,
       TP: /^We have found no Starlink deal announced by TAP Air Portugal/,
-      LO: /^LOT Polish Airlines has no Starlink programme: it chose another system/,
+      LO: /^LOT Polish Airlines has no Starlink programme: it chose Viasat Amara/,
       ET: /^We have found no Starlink deal announced by Ethiopian Airlines/,
       VN: /^We have found no Starlink deal announced by Vietnam Airlines/,
     };
