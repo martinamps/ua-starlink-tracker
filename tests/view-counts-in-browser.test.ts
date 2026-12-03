@@ -68,6 +68,7 @@ const servers: Array<ReturnType<typeof Bun.serve>> = [];
 const origin = {} as Record<SiteKey, string>;
 
 const spy = spyOn(metrics, "increment");
+afterAll(() => spy.mockRestore());
 const counted = (name: string) =>
   spy.mock.calls.filter(([n]) => n === name).map(([, tags]) => tags as Record<string, unknown>);
 /** Every request the servers were sent, as "METHOD path". */
