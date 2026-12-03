@@ -427,7 +427,7 @@ describe("where the aircraft comes from", () => {
     expect(mixed.aircraft?.basis).toBe("logged");
     expect(mixed.aircraft?.count).toBeNull();
     const said = describeCarrierPrediction(AS, mixed);
-    expect(said).toContain("more than one aircraft type across the 2 departures");
+    expect(said).toContain(": AS416 is on more than one aircraft type across the 2 departures");
     expect(said).toContain("none of its 6 737-800s");
     expect(said).toContain("4 of its 6 737 MAX 8s");
     expect(said).toContain("Each of those departures counts at its type's share");

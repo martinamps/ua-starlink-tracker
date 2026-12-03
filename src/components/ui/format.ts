@@ -137,6 +137,12 @@ export const bandLabel = (label: string) =>
 
 export const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+/** A sentence's first letter lowered so it reads mid-sentence, unless its first
+ * word is a code or name that keeps its capitals: a flight number (AS11), an
+ * airport (SEA), a tail (N491AS). Only a plain capitalized word, or "A", is lowered. */
+export const lowerFirst = (s: string) =>
+  /^[A-Z][a-z'’]*(?![\w])/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s;
+
 export type ProbTier = "likely" | "maybe" | "unlikely";
 
 /** The one likely / maybe / unlikely cut: 70% and 40%. */

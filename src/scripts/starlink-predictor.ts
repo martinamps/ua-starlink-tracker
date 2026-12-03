@@ -53,6 +53,7 @@ import {
   approxShare,
   bandLabel,
   capitalize,
+  lowerFirst,
   zonedClock,
   zonedMinutes,
   zonedWeekday,
@@ -2084,7 +2085,7 @@ export function describeCarrierPrediction(
   const lead = `${approxShare(pen.pct)} Starlink probability`;
   if (answer.aircraft) {
     const said = answer.aircraft.sentence;
-    return `${lead}: ${said.charAt(0).toLowerCase()}${said.slice(1)}`;
+    return `${lead}: ${lowerFirst(said)}`;
   }
   // bandLabel drops the label's parentheses, so the hint is the only parenthetical.
   const band = `${bandLabel(sf.label)} aircraft${sf.flightNumberHint ? ` (${sf.flightNumberHint})` : ""}`;
