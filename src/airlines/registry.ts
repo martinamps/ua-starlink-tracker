@@ -1946,6 +1946,8 @@ export const SITES: Record<string, SiteConfig> = {
     features: {
       ...AIRLINE_SITE_FEATURES,
       methodologyPage: true,
+      // Alaska's own chart, reading by reading (components/chart-timeline-page.tsx).
+      timelinePage: true,
       aircraftPages: true,
       intentPages: true,
       freePage: true,

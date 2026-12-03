@@ -33,6 +33,7 @@ import {
 } from "../airlines/aircraft-pages";
 import { CALL_POLICY } from "../airlines/call-policy";
 import { chartLedEntry } from "../airlines/chart-fact";
+import { type ChartTimeline, chartTimeline } from "../airlines/chart-timeline";
 import { type HeroProps, type HubHomeLinks, allFaqEntries, getContent } from "../airlines/content";
 import {
   CANONICAL_FLIGHT_PERMALINK,
@@ -121,6 +122,10 @@ import {
   qatarOperatedTelemetry,
   qatarOperatedVaNumber,
 } from "../api/qatar-operated";
+import ChartTimelinePage, {
+  type ChartTimelineNamed,
+  shareWords,
+} from "../components/chart-timeline-page";
 import { storedMainlineEvidence } from "../database/airline-count";
 import { utcDay } from "../database/chart-bounds";
 
@@ -274,6 +279,7 @@ import HubTimelinePage, {
   type HubTimelineAirline,
   hubTimelineAirlines,
   hubTimelineLatest,
+  hubTimelineRows,
 } from "../components/hub-timeline-page";
 import LiveTvPage, { liveTvTypeRows } from "../components/live-tv-page";
 import McpPage, { mcpPageCopy } from "../components/mcp-page";
@@ -2543,9 +2549,18 @@ const SITE_PAGES: SitePage[] = [
     navLabel: "Timeline",
     // The hub's page is every airline's dated facts: it changed when the newest
     // of them is dated, not whenever fleet data refreshed.
-    hasData: (ctx) => !isHubSite(ctx) || hubTimeline(ctx).length > 0,
+    // An airline's page needs its typed story or its own chart's readings.
+    hasData: (ctx) =>
+      isHubSite(ctx)
+        ? hubTimeline(ctx).length > 0
+        : hasTimeline(siteAirline(ctx.site).code) || siteChartTimeline(ctx) !== null,
+    // A chart-only page changed when the chart's newest reading is dated.
     lastmodFor: (ctx) =>
-      isHubSite(ctx) ? stampedIso(hubTimelineLatest(hubTimeline(ctx)) ?? null) : undefined,
+      isHubSite(ctx)
+        ? stampedIso(hubTimelineLatest(hubTimeline(ctx)) ?? null)
+        : hasTimeline(siteAirline(ctx.site).code)
+          ? undefined
+          : stampedIso(siteChartTimeline(ctx)?.readings.at(-1)?.asOf ?? null),
     llmsLine: (h) =>
       `- [Rollout timeline](https://${h}/timeline) — every dated milestone plus the airline's stated targets`,
     hubLlmsLine: (h) =>
@@ -2620,6 +2635,87 @@ function hubTimelineRoster(ctx: RequestContext): AirlineFactsEntry[] {
     .filter((e): e is AirlineFactsEntry => e !== null);
   return [...tracked, ...factsRoster];
 }
+
+/** An airline site's chart readings, where the airline publishes its rollout
+ * by aircraft type and has no typed timeline story (Alaska); null otherwise. */
+function siteChartTimeline(ctx: RequestContext): ChartTimeline | null {
+  if (isHubSite(ctx)) return null;
+  const cfg = siteAirline(ctx.site);
+  if (hasTimeline(cfg.code) || !cfg.officialTracker) return null;
+  return chartTimeline(cfg.code, ctx.reader.getChartReadings(), cfg.officialTracker);
+}
+
+/** Type-rule and seed writes list a whole type at once: no day of their own. */
+const LISTED_BY_TYPE = /_seed$|^type_deterministic$/;
+
+/** The airline's tails named one by one, by the day each was first listed. */
+function namedTailDays(ctx: RequestContext): ChartTimelineNamed {
+  const cfg = siteAirline(ctx.site);
+  const short = new Map(aircraftPagesFor(cfg.code).map((d) => [d.family, d.short]));
+  const typeOf = (raw: string) => short.get(normalizeAircraftType(raw)) ?? raw;
+  const byDay = new Map<string, Array<{ tail: string; type: string }>>();
+  const byType: string[] = [];
+  for (const p of ctx.reader.getStarlinkPlanes()) {
+    const day = p.DateFound?.slice(0, 10);
+    if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day) || LISTED_BY_TYPE.test(p.sheet_gid ?? "")) {
+      byType.push(typeOf(p.Aircraft));
+      continue;
+    }
+    byDay.set(day, [...(byDay.get(day) ?? []), { tail: p.TailNumber, type: typeOf(p.Aircraft) }]);
+  }
+  const gap = ctx.reader.getProgrammeHeadline()?.chartGaps;
+  return {
+    days: [...byDay]
+      .sort(([a], [b]) => b.localeCompare(a))
+      .map(([date, tails]) => ({
+        date,
+        tails: tails.sort((a, b) => a.tail.localeCompare(b.tail)),
+      })),
+    byType: { count: byType.length, types: [...new Set(byType)].sort() },
+    mainlineGap: gap?.mainline ? { asOf: gap.asOf, ...gap.mainline } : null,
+  };
+}
+
+const chartTimelinePage = (ctx: RequestContext, timeline: ChartTimeline) => {
+  const cfg = siteAirline(ctx.site);
+  const entry = hubFacts(cfg.code);
+  const facts = entry ? hubTimelineRows(hubTimelineAirlines([entry])) : [];
+  const latest = timeline.readings[timeline.readings.length - 1];
+  const first = timeline.readings[0];
+  const latestShare = shareWords(latest);
+  return renderSubPage(
+    ctx,
+    ChartTimelinePage,
+    "/timeline",
+    {
+      siteTitle: `${cfg.shortName} Starlink Rollout Timeline: Every Chart Reading, Dated`,
+      siteDescription: `${cfg.shortName}'s Starlink rollout from its own tracker, chart by chart since ${formatFactDate(first.asOf)}${latestShare ? `: ${latestShare} connected on ${formatFactDate(latest.asOf)}` : ""}, and what changed between readings.`,
+      keywords: `${cfg.name.toLowerCase()} starlink rollout, ${cfg.shortName.toLowerCase()} starlink timeline, ${cfg.shortName.toLowerCase()} starlink tracker, when will ${cfg.shortName.toLowerCase()} have starlink`,
+      ogTitle: `${cfg.shortName} Starlink Rollout Timeline`,
+      ogDescription: `Every dated reading of ${cfg.shortName}'s own Starlink installation tracker, with what changed between them.`,
+      ogType: "article",
+      pageJsonLd: jsonLdBlock({
+        "@context": "https://schema.org",
+        "@type": "ItemList",
+        name: `${cfg.name} Starlink installation tracker readings`,
+        numberOfItems: timeline.readings.length,
+        itemListElement: [...timeline.readings].reverse().map((r, i) => ({
+          "@type": "ListItem",
+          position: i + 1,
+          name: `${r.asOf}: ${shareWords(r) ?? "per-type counts"} connected`,
+        })),
+      }),
+    },
+    {
+      timeline,
+      named: namedTailDays(ctx),
+      facts,
+      partnerLabels: (cfg.programmePartners?.partners ?? []).map((p) => p.label),
+    },
+    200,
+    latest.asOf
+  );
+};
 
 function sitePages(ctx: RequestContext): SitePage[] {
   const { site } = ctx;
@@ -6871,7 +6967,10 @@ const timelinePage: Handler = (ctx) => {
   const cfg = siteAirline(ctx.site);
   // Gate on content, not just the flag — mirrors /methodology's hasMethodology.
   const timeline = getTimeline(cfg.code);
-  if (!hasTimeline(cfg.code) || !timeline) return notFound(ctx.site);
+  if (!hasTimeline(cfg.code) || !timeline) {
+    const charted = siteChartTimeline(ctx);
+    return charted ? chartTimelinePage(ctx, charted) : notFound(ctx.site);
+  }
   const pace = airlineInstallRate(ctx.getReader, cfg, Date.now());
   const starlinkCount = pace.stats.equipped;
   const first = timeline.milestones[0];
