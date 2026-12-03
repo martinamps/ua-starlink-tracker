@@ -311,7 +311,7 @@ describe("the page", () => {
     const page = readableText(res.text).replace(/<!-- -->/g, "");
     expect(page).toContain("United Starlink rollout: November 2026");
     expect(page).toContain(
-      "13 United aircraft we listed with Starlink in November 2026 are in our count today, against 40 in October 2026. In all, 54 counted aircraft had been listed by November 30."
+      "13 United aircraft we listed with Starlink in November 2026 are in our count today, against 40 in October 2026. Each is dated by the day we listed it."
     );
     for (let i = 0; i < 12; i++) expect(page).toContain(`N${200 + i}NV`);
     expect(page).not.toContain("N9SEED");
@@ -321,6 +321,27 @@ describe("the page", () => {
     expect(page).toContain("More than 880 aircraft equipped");
     expect(res.text).not.toContain('name="robots" content="noindex');
     expect(res.text).not.toMatch(/<meta name="keywords"/);
+  });
+
+  test("the headline strings name their basis and state no month-end total", async () => {
+    // The title and snippet travel without the page: "added" or a bare sum by
+    // listing date reads as the month's gain and the count on its last day,
+    // which no stored row gives.
+    const res = await bodyOf(app, `/timeline/${MONTH}`, UA);
+    const meta = (attr: string) =>
+      res.text.match(new RegExp(`<meta (?:name|property)="${attr}" content="([^"]*)"`))?.[1];
+    const title = res.text.match(/<title>([^<]*)<\/title>/)?.[1] ?? "";
+    expect(title).toBe("United Starlink, November 2026: 13 Listed and Counted");
+    expect(title.length).toBeLessThanOrEqual(60);
+    expect(title).not.toMatch(/\badded\b/i);
+    const lead =
+      "13 United aircraft we listed with Starlink in November 2026 are in our count today, against 40 in October 2026. Each is dated by the day we listed it.";
+    expect(meta("description")).toBe(lead);
+    expect(meta("og:description")).toBe(lead);
+    for (const s of [title, lead]) {
+      expect(s).not.toContain("54");
+      expect(s).not.toMatch(/\bby November 30\b/);
+    }
   });
 
   test("the month in progress, a month before the first and a bad key answer 404", async () => {

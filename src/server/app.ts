@@ -292,7 +292,11 @@ import RoutePlannerPage, { type PlannerSearch } from "../components/route-planne
 import { BASEMAP_SVG } from "../components/routes-map/basemap-svg";
 import { type RouteNetwork, buildRouteNetwork } from "../components/routes-map/network";
 import RoutesPage from "../components/routes-page";
-import TimelineMonthPage, { monthLead, monthTitle } from "../components/timeline-month-page";
+import TimelineMonthPage, {
+  monthLead,
+  monthPageTitle,
+  monthTitle,
+} from "../components/timeline-month-page";
 import TimelinePage, { getTimeline, hasTimeline } from "../components/timeline-page";
 import {
   approxShare,
@@ -6837,8 +6841,8 @@ const timelineMonthPage: Handler = (ctx) => {
     TimelineMonthPage,
     `/timeline/${month}`,
     {
-      siteTitle: `${cfg.shortName} Starlink Rollout, ${name}: ${fmt(listings.length)} Aircraft Added`,
-      siteDescription: `${lead} Each plane named, by type, with the month's firsts and its pace against ${cfg.shortName}'s stated targets.`,
+      siteTitle: monthPageTitle(account, cfg.shortName, TITLE_MAX),
+      siteDescription: lead,
       keywords: null,
       ogTitle: `${cfg.shortName} Starlink rollout, ${name}`,
       ogDescription: lead,

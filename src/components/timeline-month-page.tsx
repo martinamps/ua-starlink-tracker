@@ -34,14 +34,31 @@ const dayOf = (day: string) =>
   });
 
 /** The sentence a reader, a forum post or an assistant takes away: also the
- * page's meta description, so the quote and the page say one thing. */
+ * page's meta description, so the quote and the page say one thing. It names
+ * one figure and its basis (listed in the month, counted today). No stored row
+ * gives the count as it stood on the month's last day, so the lead states no
+ * month-end total: a sum by listing date quoted bare reads as one, and runs
+ * above it by every plane listed late and counted after the month ended. */
 export function monthLead(a: MonthAccount, airlineName: string): string {
   const name = monthTitle(a.month);
   const listed = a.listings.length;
   const prev = a.previous
     ? `, against ${fmt(a.previous.listed)} in ${monthTitle(a.previous.month)}`
     : "";
-  return `${fmt(listed)} ${airlineName} aircraft we listed with Starlink in ${name} are in our count today${prev}. In all, ${fmt(a.onListAtEnd)} counted aircraft had been listed by ${dayOf(a.toDay)}.`;
+  return `${fmt(listed)} ${airlineName} aircraft we listed with Starlink in ${name} are in our count today${prev}. Each is dated by the day we listed it.`;
+}
+
+/** The <title>: the month's figure with its basis in the words, never "added",
+ * which reads as the month's gain in the count. The longest that fits. */
+export function monthPageTitle(a: MonthAccount, airlineName: string, max: number): string {
+  const name = monthTitle(a.month);
+  const figure = `${fmt(a.listings.length)} Listed and Counted`;
+  return (
+    [
+      `${airlineName} Starlink Rollout, ${name}: ${figure}`,
+      `${airlineName} Starlink, ${name}: ${figure}`,
+    ].find((t) => t.length <= max) ?? `${airlineName} Starlink Rollout, ${name}`
+  );
 }
 
 interface TimelineMonthPageProps {
