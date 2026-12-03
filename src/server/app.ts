@@ -7342,9 +7342,17 @@ function indefiniteArticle(shortName: string): "a" | "an" {
 
 /** Flight-level links for facts pages: point brand intent at a surface that
  * can actually answer per-flight — a live tracker's check-flight page, or the
- * hub detail page when no dedicated site is live. */
-function trackedFlightLinks(): TrackedLink[] {
-  return hubContentAirlines().map((cfg) => {
+ * hub detail page when no dedicated site is live. In the order the hub's home
+ * page and /airlines list these airlines, so a reader never meets them in a
+ * third order. */
+function trackedFlightLinks(getReader: RequestContext["getReader"]): TrackedLink[] {
+  const ordered = trackedAirlineOrder(
+    hubContentAirlines().map((cfg) => ({
+      cfg,
+      stat: getReader(cfg.code).getPerAirlineStats()[0] ?? { starlink: 0 },
+    }))
+  );
+  return ordered.map(({ cfg }) => {
     const liveSite = siteForAirline(cfg.code, true);
     return liveSite?.features.checkFlightPage
       ? {
@@ -7655,7 +7663,7 @@ const airlineDetailPage: Handler = (ctx) => {
     { ...factsPageMeta(entry), ...airlinePreviewMeta(ctx, factsAirlineShare(entry)) },
     {
       entry,
-      trackedLinks: trackedFlightLinks(),
+      trackedLinks: trackedFlightLinks(ctx.getReader),
       // An entry's code is an airline's own only where the registry has it.
       flightBox: hubFlightBox(entry.iata),
       today: utcDay(),

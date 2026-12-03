@@ -46,6 +46,25 @@ describe("page shell", () => {
   }
 });
 
+describe("site bar", () => {
+  // Fault 13 of the 30 Nov phone read: the menu's links were 17px tall, under
+  // the 24px WCAG 2.5.8 asks. Padded inline, a tap target grows and the bar
+  // keeps its height; a block or inline-block link would push the rows apart.
+  for (const host of LIVE_HOSTS) {
+    test(`${host}: every menu link is padded to a tap target, inline`, async () => {
+      const { text } = await bodyOf(app, "/", host);
+      const bar = text.slice(text.indexOf('aria-label="Primary"'));
+      const menu = bar.slice(bar.indexOf("<ul"), bar.indexOf("</ul>"));
+      const links = [...menu.matchAll(/<a [^>]*class="([^"]*)"/g)].map((m) => m[1].split(" "));
+      expect(links.length).toBeGreaterThan(0);
+      for (const cls of links) {
+        expect(cls).toContain("py-1");
+        expect(cls.some((c) => /^(inline-block|block|flex)$/.test(c))).toBe(false);
+      }
+    });
+  }
+});
+
 describe("states told to assistive technology", () => {
   test("the home list's chosen filter is a pressed button", async () => {
     const { text } = await bodyOf(app, "/", UNITED);
