@@ -206,6 +206,7 @@ import {
   type TailFlight,
   type TailIndexEntry,
   type TailRecord,
+  getLastAttempts,
   getLastCheckTimes,
   getTailDepartures,
   getTailIndex,
@@ -441,6 +442,8 @@ export interface ScopedReader {
   getTailRecord(tail: string): TailRecord | null;
   /** Each tail's newest check, as its page's "Latest check" row dates it. */
   getLastCheckTimes(tails: readonly string[]): Map<string, number>;
+  /** Each tail's newest attempt by the verifier, clean or not, and what it gave. */
+  getLastAttempts(tails: readonly string[]): ReturnType<typeof getLastAttempts>;
   getTailUpcomingFlights(tail: string): TailFlight[];
   getTailRecentFlights(tail: string): TailFlight[];
   getTailDepartures(tail: string): TailDepartures;
@@ -822,6 +825,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     resolveTail: (segment) => resolveTail(db, soleAirline(), segment),
     getTailRecord: (tail) => getTailRecord(db, soleAirline(), tail),
     getLastCheckTimes: (tails) => getLastCheckTimes(db, soleAirline(), tails),
+    getLastAttempts: (tails) => getLastAttempts(db, soleAirline(), tails),
     getTailUpcomingFlights: (tail) => getTailUpcomingFlights(db, soleAirline(), tail),
     getTailRecentFlights: (tail) => getTailRecentFlights(db, soleAirline(), tail),
     getTailDepartures: (tail) => getTailDepartures(db, soleAirline(), tail),

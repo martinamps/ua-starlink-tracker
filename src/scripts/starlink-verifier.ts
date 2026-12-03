@@ -55,6 +55,8 @@ const VERIFICATION_DELAY_MS = 5000; // 5 seconds between checks to be polite
 
 export interface VerifyPlaneStarlinkDeps {
   checker?: typeof checkStarlinkStatusSubprocess;
+  /** The order due tails are taken in; a test passes another to measure against. */
+  order?: typeof verifierOrder;
 }
 
 // Wrappers (not method refs) so shared verdict-core log lines keep this
@@ -130,6 +132,34 @@ interface PlaneToVerify {
 }
 
 /**
+ * The order due tails are taken in: disputed tails first, then the tail that
+ * fell due first (its newest row plus its own window). Oldest row first put a
+ * 48-hour tail behind every 90-hour tail read before it, so under the check
+ * budget short windows waited longest (median 15 h late, 1-3 Dec 2026).
+ * A tail with no row in the lookback is due from the start.
+ */
+export interface OrderRow {
+  tail: string;
+  disputed: boolean;
+  /** When the tail falls due (unix sec); 0 with no row in the lookback. */
+  dueAt: number;
+  /** Its newest row (unix sec); 0 with none. */
+  lastAt: number;
+}
+
+export function verifierOrder<T extends OrderRow>(rows: T[]): T[] {
+  return [...rows].sort(
+    (a, b) =>
+      Number(b.disputed) - Number(a.disputed) || a.dueAt - b.dueAt || a.tail.localeCompare(b.tail)
+  );
+}
+
+/** When the tail falls due (unix sec): its newest row plus its window; 0 with no row. */
+export function dueAtOf(last: number | undefined, windowHours: number): number {
+  return last === undefined ? 0 : last + windowHours * 3600;
+}
+
+/**
  * `open` is what the check budget allows this tick. A due plane whose class
  * is closed is passed over, not returned: `held` names the class of the first
  * one, so a tick that returns nothing can tell "nothing due" from "sat out".
@@ -138,7 +168,8 @@ function getPlanesNeedingVerification(
   db: Database,
   limit: number,
   forceAll = false,
-  open: UnitedBudgetState["open"] = UNITED_BUDGET_UNGATED
+  open: UnitedBudgetState["open"] = UNITED_BUDGET_UNGATED,
+  order: typeof verifierOrder = verifierOrder
 ): { toVerify: PlaneToVerify[]; held: "settle" | "reconfirm" | null } {
   const result: PlaneToVerify[] = [];
   let held: "settle" | "reconfirm" | null = null;
@@ -147,23 +178,24 @@ function getPlanesNeedingVerification(
   // Pull ALL planes from starlink_planes (including mismatches) — UA only;
   // HA is type-deterministic and AS uses alaska-json, neither needs united.com checks.
   // Disputed tails (sheet vs verified_wifi mismatch) go first so they self-heal
-  // ahead of routine re-checks. After them, the tail left longest goes first:
-  // under the check budget more tails can be due than slots free, and a fixed
-  // order would re-check the head of the list for ever and never reach its end.
+  // ahead of routine re-checks; then due-time order (verifierOrder). A checked
+  // tail's due moves a window on, so no fixed head of the list is re-read for ever.
   const disputed = new Set(getWifiMismatches(db, "UA").map((m) => m.TailNumber));
   const lastCheck = getLastCheckTimes(db, UNITED_SOURCE, now - LAST_CHECK_LOOKBACK_SECS);
-  const planes = (getAllStarlinkPlanes(db, "UA") as Plane[]).sort(
-    (a, b) =>
-      Number(disputed.has(b.TailNumber)) - Number(disputed.has(a.TailNumber)) ||
-      (lastCheck.get(a.TailNumber) ?? 0) - (lastCheck.get(b.TailNumber) ?? 0)
-  );
+  const recheckOf = (tail: string) => (disputed.has(tail) ? DISPUTED_RECHECK_HOURS : undefined);
+  const windowOf = (tail: string) => verificationWindowHours(tail, UNITED_SOURCE, recheckOf(tail));
+  const planes = order(
+    (getAllStarlinkPlanes(db, "UA") as Plane[]).map((plane) => ({
+      plane,
+      tail: plane.TailNumber,
+      disputed: disputed.has(plane.TailNumber),
+      lastAt: lastCheck.get(plane.TailNumber) ?? 0,
+      dueAt: dueAtOf(lastCheck.get(plane.TailNumber), windowOf(plane.TailNumber)),
+    }))
+  ).map((r) => r.plane);
   // needsVerification's own test, answered from the one read above: it rules
   // most planes out without a query each.
-  const isDue = (tail: string, recheckHours?: number) => {
-    const last = lastCheck.get(tail);
-    const windowSecs = verificationWindowHours(tail, UNITED_SOURCE, recheckHours) * 3600;
-    return last === undefined || last <= now - windowSecs;
-  };
+  const isDue = (tail: string) => dueAtOf(lastCheck.get(tail), windowOf(tail)) <= now;
   const allFlights = getUpcomingFlights(db, undefined, "UA");
   // A disputed tail is still being settled, whatever verified_wifi says.
   const settled = getSettledStarlinkTails(db, "UA");
@@ -199,13 +231,13 @@ function getPlanesNeedingVerification(
     );
     if (!candidate) continue;
 
-    const recheckHours = disputed.has(plane.TailNumber) ? DISPUTED_RECHECK_HOURS : undefined;
+    const recheckHours = recheckOf(plane.TailNumber);
     // isDue reads UA rows only; needsVerification is the rule itself, and a
     // plane it would refuse must not be picked (it would hold the tick's one
     // place and never be checked).
     if (
       !forceAll &&
-      (!isDue(plane.TailNumber, recheckHours) ||
+      (!isDue(plane.TailNumber) ||
         !needsVerification(db, plane.TailNumber, UNITED_SOURCE, recheckHours))
     ) {
       continue;
@@ -395,7 +427,8 @@ export async function runVerificationBatch(
     db,
     maxPlanes,
     forceAll,
-    forceAll ? UNITED_BUDGET_UNGATED : unitedBudgetState(db).open
+    forceAll ? UNITED_BUDGET_UNGATED : unitedBudgetState(db).open,
+    deps.order
   );
   return verifyPicked(db, toVerify, delayMs, forceAll, deps);
 }
@@ -519,7 +552,8 @@ export async function runVerifierTick(
     db,
     PLANES_PER_RUN,
     false,
-    unitedBudgetState(db).open
+    unitedBudgetState(db).open,
+    deps.order
   );
   if (toVerify.length === 0) {
     if (held) recordUnitedCheckHeld("verifier", held);

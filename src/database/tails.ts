@@ -14,7 +14,7 @@
 
 import type { Database } from "bun:sqlite";
 import { canonicalPermalinkFor, marketingFlightNumber } from "../airlines/flight-number";
-import { AIRLINES } from "../airlines/registry";
+import { AIRLINES, verifierSourceTag } from "../airlines/registry";
 import { normalizeWifiProvider } from "../observability/metrics";
 import type {
   FaaRegistryRow,
@@ -251,6 +251,48 @@ export function getLastCheckTimes(
     )
     .all(airline, ...wanted) as Array<{ tail_number: string; at: number }>;
   return new Map(rows.map((r) => [r.tail_number, r.at]));
+}
+
+/** What the newest attempt gave: "read" is a check getLastCheckTimes counts. */
+export type AttemptResult = "read" | "other_aircraft" | "error" | "no_reading";
+
+/**
+ * Each tail's newest attempt by the airline's own verifier (unix sec), clean
+ * or not, and what it gave. A read that found another aircraft on the flight
+ * restarts the re-read clock but never moves getLastCheckTimes, so without
+ * this a feed shows a tail as unread when it was tried on time. Absent: none.
+ */
+export function getLastAttempts(
+  db: Database,
+  airline: string,
+  tails: readonly string[]
+): Map<string, { at: number; result: AttemptResult }> {
+  const cfg = AIRLINES[airline];
+  const wanted = [...new Set(tails)];
+  if (!cfg?.verifierBackend || wanted.length === 0) return new Map();
+  const rows = db
+    .query(
+      `SELECT tail_number, checked_at AS at,
+              CASE WHEN tail_confirmed = 0 THEN 'other_aircraft'
+                   WHEN error IS NOT NULL THEN 'error'
+                   WHEN ${TAIL_CHECK_WHERE} THEN 'read'
+                   ELSE 'no_reading' END AS result
+       FROM (
+         SELECT *, ROW_NUMBER() OVER (
+           PARTITION BY tail_number ORDER BY checked_at DESC, id DESC
+         ) AS n
+         FROM starlink_verification_log
+         WHERE airline = ? AND source = ?
+           AND tail_number IN (${wanted.map(() => "?").join(", ")})
+       )
+       WHERE n = 1`
+    )
+    .all(airline, verifierSourceTag(cfg), ...wanted) as Array<{
+    tail_number: string;
+    at: number;
+    result: AttemptResult;
+  }>;
+  return new Map(rows.map((r) => [r.tail_number, { at: r.at, result: r.result }]));
 }
 
 /** The verifier's own readings of the tail: clean, and confirmed to be this plane. */

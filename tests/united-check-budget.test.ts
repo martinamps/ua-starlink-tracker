@@ -1626,7 +1626,7 @@ describe("two guards the ceiling leans on", () => {
     db.close();
   });
 
-  test("the verifier takes the tail left longest first, whatever order the roster lists them in", async () => {
+  test("the verifier takes the tail that fell due first, whatever order the roster lists them in", async () => {
     const db = makeFreshDb();
     setSystemTime(new Date(T0_MS));
     const fleet = seedFleet(db, T0, { equipped: 6, unequipped: 0, noFlightEvery: 0 });
