@@ -194,7 +194,8 @@ export function airportShareAnswer(board: AirportBoard): ShareAnswer | null {
     context: `${board.airline} departures`,
     figure: fmt(n),
     tone: n > 0 ? "success" : "neutral",
-    caption: `Starlink ${n === 1 ? "departure" : "departures"} assigned in the next ${board.windowHours} hours`,
+    // While the chart counts planes we can't name, the figure is ours alone.
+    caption: `Starlink ${n === 1 ? "departure" : "departures"}${board.unnamed ? " we can name" : ""} assigned in the next ${board.windowHours} hours`,
     sentence: airportDek(board),
   };
 }

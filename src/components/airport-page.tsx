@@ -6,6 +6,7 @@ import {
   type AirportBoardDeparture,
   type AirportBoardDestination,
   airportDek,
+  airportUnnamedNote,
   perDayLabel,
 } from "../api/airport-board";
 import { airportCity, airportPlaceName } from "../utils/airport-places";
@@ -121,6 +122,20 @@ function Stats({ board }: { board: AirportBoard }) {
           {airport}'s departures to set either against.
         </p>
       )}
+    </Panel>
+  );
+}
+
+/** The planes the airline counts and we can't name: what the board can't hold. */
+function Unnamed({ board }: { board: AirportBoard }) {
+  const note = airportUnnamedNote(board);
+  if (!note) return null;
+  return (
+    <Panel as="section" aria-labelledby="unnamed-title" className={SECTION}>
+      <h2 id="unnamed-title" className="text-base font-semibold text-primary">
+        Why a flight may be missing
+      </h2>
+      <p className="mt-1.5 text-sm text-secondary text-pretty">{note}</p>
     </Panel>
   );
 }
@@ -263,6 +278,8 @@ export default function AirportPage({
       <PageHeader title={`Which flights from ${place} have Starlink?`} dek={airportDek(board)} />
 
       <Stats board={board} />
+
+      <Unnamed board={board} />
 
       {departures.length > 0 && (
         <NextDepartures board={board} tailPages={site.features.tailPages} />

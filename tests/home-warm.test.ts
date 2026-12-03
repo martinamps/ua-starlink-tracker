@@ -142,16 +142,20 @@ describe("home warm", () => {
   test("one site's failure leaves the other sites warmed in the same tick", async () => {
     const db = openSnapshot();
     const query = db.query.bind(db);
-    // United's airport history is the only warm read that scans the flown
-    // departures this way; make it fail.
+    // The airport history is the only warm read that scans the flown
+    // departures this way; make United's fail (its first parameter is the airline).
     db.query = ((sql: string) => {
       const stmt = query(sql);
       if (!sql.includes("dl.departed_at AS departure_time")) return stmt;
       return new Proxy(stmt, {
         get: (target, key) =>
           key === "all" || key === "get" || key === "iterate" || key === "values"
-            ? () => {
-                throw new Error("disk I/O error");
+            ? (...args: unknown[]) => {
+                if (args[0] === "UA") throw new Error("disk I/O error");
+                return (Reflect.get(target, key) as (...a: unknown[]) => unknown).apply(
+                  target,
+                  args
+                );
               }
             : Reflect.get(target, key),
       });

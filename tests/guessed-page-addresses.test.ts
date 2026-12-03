@@ -123,6 +123,7 @@ describe("a guessed address for a route or an airport", () => {
     for (const path of ["/airports/LAX", "/airport/LAX", "/airports/lax", "/airports/LAX/"]) {
       await expectOneHop(path, UA, `https://${UA}/routes/LAX`);
     }
+    await expectOneHop("/airports/SEA", AS, `https://${AS}/routes/SEA`);
   });
 
   test("a pair or an airport with no page here stays a 404", async () => {
@@ -138,8 +139,8 @@ describe("a guessed address for a route or an airport", () => {
       ["/airports/SEA", UA],
       ["/airports/ZZZ", UA],
       ["/airports/LAX", HUB],
-      // Alaska's site has no airport boards.
-      ["/airports/SEA", AS],
+      // An airport Alaska has no departure from.
+      ["/airports/DEN", AS],
       ["/airports/LAX/SFO", UA],
       ["/airports", UA],
     ] as const) {
