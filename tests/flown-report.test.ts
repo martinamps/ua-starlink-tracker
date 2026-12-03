@@ -275,13 +275,13 @@ describe("a tap", () => {
   test("is counted with the site and fixed words only", async () => {
     const spy = spyOn(metrics, "increment");
     restore.push(() => spy.mockRestore());
-    // Another file's spy can still sit on metrics.increment (bun hands that same
-    // mock back, calls and all), so read only the calls these taps make.
-    const from = spy.mock.calls.length;
+    // Bun hands back a spy another file left on increment, with every call
+    // since its last clear: this file's earlier taps among them.
+    spy.mockClear();
     await tap(`had UA1234 ${cases.date} DEN - -`, "198.51.100.50");
     await tap(`had UA1234 ${cases.date} DEN - -`, "198.51.100.50");
     await tap("had nonsense", "198.51.100.51");
-    const calls = spy.mock.calls.slice(from).filter(([name]) => name === COUNTERS.FLOWN_REPORT);
+    const calls = spy.mock.calls.filter(([name]) => name === COUNTERS.FLOWN_REPORT);
     expect(calls.map(([, tags]) => tags)).toEqual([
       { airline: "united", action: "had", outcome: "stored", answer: "no" },
       { airline: "united", action: "had", outcome: "duplicate", answer: "none" },
