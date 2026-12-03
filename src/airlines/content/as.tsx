@@ -13,6 +13,7 @@ import {
 import { AIRLINES, airlineHomeUrl } from "../registry";
 import { fleetTargetSentence } from "./fleet-target";
 import type { AirlineContent, ContentStats, HeroProps } from "./index";
+import { freeAndFleetNote } from "./opening-note";
 
 const regional = (s: ContentStats) => s.fleetStats?.express ?? { starlink: 0, total: 0 };
 const mainline = (s: ContentStats) => s.fleetStats?.mainline ?? { starlink: 0, total: 0 };
@@ -61,8 +62,6 @@ function mainlineProgress(s: ContentStats): {
   const chart = gaps && state !== named ? { connected: charted, asOf: gaps.asOf } : null;
   return { state, chart };
 }
-
-const FREE_FOR_MEMBERS = `free for ${AIRLINES.AS.freeForMembersOf} members`;
 
 /** The fleets that are finished, in the words a traveller knows them by. */
 function finishedFleets(s: ContentStats): string[] {
@@ -170,8 +169,14 @@ export const content: AirlineContent = {
     return `As of ${s.asOf}, we count ${fmt(s.starlinkCount)} of the ${fmt(s.totalCount)} ${noun} on our fleet list${share} with Starlink Wi-Fi${parts}${own}.`;
   },
 
-  // The search arrival's three questions in two sentences: is it there, is it
-  // free, which planes. No count: the panel below gives ours beside Alaska's.
+  // "Atmos Rewards" with "Whole fleet" wraps at 360 px, where the answer
+  // sentence already runs eight rows; the menu's own word keeps it one row.
+  openingNote: (_s, site) => freeAndFleetNote(site, "Fleet"),
+
+  // Is it there, and which planes, in two sentences. Who it is free for is
+  // the note's, one line up at every width: said here too, a phone would read
+  // it on both sides of the form and a laptop on two lines running. No count:
+  // the panel below gives ours beside Alaska's.
   intro: (s) => {
     const done = finishedFleets(s);
     const { state, chart } = mainlineProgress(s);
@@ -185,7 +190,7 @@ export const content: AirlineContent = {
     }[state];
     return (
       <>
-        Alaska Airlines is replacing its paid Intelsat Wi-Fi with Starlink, {FREE_FOR_MEMBERS}.{" "}
+        Alaska Airlines is replacing its paid Intelsat Wi-Fi with Starlink.{" "}
         {done.length > 0 ? (
           <>
             {done.join(" and ").replace(/^e/, "E")} has it{rest ? `; ${rest}` : ""}.

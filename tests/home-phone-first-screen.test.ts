@@ -5,7 +5,7 @@
  * and from `sm` up the page is laid out as before. Shapes, not counts.
  */
 import { beforeAll, describe, expect, test } from "bun:test";
-import { AIRLINES, SITES } from "../src/airlines/registry";
+import { SITES, siteAirline } from "../src/airlines/registry";
 import { createApp } from "../src/server/app";
 import { bodyOf, openSnapshot } from "./helpers";
 
@@ -56,8 +56,13 @@ describe("an airline home's flight form on a phone", () => {
   });
 });
 
-describe("United's home says whether it is free and links the fleet above the form", () => {
-  const UNITED = SITES.united.canonicalHost;
+// The homes that say it: each airline site whose airline names a programme and
+// that serves both pages the line points at.
+const noteSites = airlineSites.filter(
+  (s) => siteAirline(s).freeForMembersOf && s.features.freePage && s.features.fleetPage
+);
+
+describe("a home says who Starlink is free for and links the fleet above the form", () => {
   const headerOf = (text: string) => {
     const main = text.slice(text.indexOf("<main"), text.indexOf("</main>"));
     return main.match(/<header class="[^"]*">([\s\S]*?)<\/header>/)?.[1] ?? "";
@@ -68,36 +73,45 @@ describe("United's home says whether it is free and links the fleet above the fo
       ?.slice(1)
       .map((part) => part.replace(/<!-- -->/g, ""));
 
-  test("one line after the answer sentence: the programme it is free for, then the fleet", async () => {
-    const { text } = await bodyOf(app, "/", UNITED);
-    const header = headerOf(text);
-    const programme = AIRLINES.UA.freeForMembersOf;
-    expect(programme).toBeTruthy();
-    expect(linkText(header, "home-free-link")).toEqual([
-      "/is-starlink-free",
-      `Free for ${programme} members`,
-    ]);
-    expect(linkText(header, "home-fleet-link")?.[0]).toBe("/fleet");
-    // After the dated sentence, which stays the first paragraph and one sentence.
-    const paragraphs = header.match(/<p[ >][\s\S]*?<\/p>/g) ?? [];
-    expect(paragraphs).toHaveLength(2);
-    expect(paragraphs[0]).not.toContain("<a ");
-    expect(paragraphs[1]).toContain('id="home-free-link"');
-    // Both pages it points at answer on this host.
-    for (const path of ["/is-starlink-free", "/fleet"]) {
-      expect((await bodyOf(app, path, UNITED)).status).toBe(200);
-    }
+  test("United's and Alaska's homes are the ones that say it", () => {
+    expect(noteSites.map((s) => s.key).sort()).toEqual(["alaska", "united"]);
   });
 
-  test("the programme named is the one the page's own FAQ names", async () => {
-    const { text } = await bodyOf(app, "/", UNITED);
-    const faq = text.slice(text.indexOf('id="faq"'));
-    expect(faq).toContain(`free for ${AIRLINES.UA.freeForMembersOf} members`);
-  });
+  test.each(noteSites.map((s) => [s.canonicalHost, s] as const))(
+    "%s: one line after the answer sentence, the programme it is free for, then the fleet",
+    async (host, site) => {
+      const { text } = await bodyOf(app, "/", host);
+      const header = headerOf(text);
+      const programme = siteAirline(site).freeForMembersOf;
+      expect(linkText(header, "home-free-link")).toEqual([
+        "/is-starlink-free",
+        `Free for ${programme} members`,
+      ]);
+      expect(linkText(header, "home-fleet-link")?.[0]).toBe("/fleet");
+      // After the dated sentence, which stays the first paragraph and one sentence.
+      const paragraphs = header.match(/<p[ >][\s\S]*?<\/p>/g) ?? [];
+      expect(paragraphs).toHaveLength(2);
+      expect(paragraphs[0]).not.toContain("<a ");
+      expect(paragraphs[1]).toContain('id="home-free-link"');
+      // Both pages it points at answer on this host.
+      for (const path of ["/is-starlink-free", "/fleet"]) {
+        expect((await bodyOf(app, path, host)).status).toBe(200);
+      }
+    }
+  );
+
+  test.each(noteSites.map((s) => [s.canonicalHost, s] as const))(
+    "%s: the programme named is the one the page's own answer on price names",
+    async (host, site) => {
+      const { text } = await bodyOf(app, "/", host);
+      const main = text.slice(text.indexOf("</header>"), text.indexOf("</main>"));
+      expect(main).toContain(`for ${siteAirline(site).freeForMembersOf} members`);
+    }
+  );
 
   test("no other home carries the line", async () => {
     for (const site of Object.values(SITES)) {
-      if (site === SITES.united) continue;
+      if (noteSites.includes(site)) continue;
       const { text } = await bodyOf(app, "/", site.canonicalHost);
       expect(text).not.toContain('id="home-free-link"');
       expect(text).not.toContain('id="home-fleet-link"');
