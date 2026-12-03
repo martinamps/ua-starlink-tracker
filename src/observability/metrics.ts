@@ -1004,6 +1004,16 @@ export const COUNTERS = {
   //   preload (classifyPreload)
   HTTP_REQUEST: "http.request",
 
+  // One per clicked arrival on a page (observability/landing.ts): a
+  // browser-class GET of an HTML page answered 200, preload none, from
+  // search, an assistant, a social site, our MCP link or another site.
+  // Emitted beside HTTP_REQUEST in countRequest, never instead of it —
+  // tags: tenant, airline, family (http.request's route), page (closed set:
+  // index | undated | dated | flown | type | tail | airport | pair | month |
+  // unknown | page, plus hub airline slugs), source (search | assistant |
+  // social | link | other), market
+  LANDING: "landing",
+
   // A Host header that is not a host at all, answered 400 before any tenant
   // or route exists to tag — tags: method, airline (always "unknown").
   // A well-formed Host we don't serve is a 421 and is not counted here.
