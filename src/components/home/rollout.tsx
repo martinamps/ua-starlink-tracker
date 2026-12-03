@@ -36,7 +36,9 @@ const mondayOf = (dayIndex: number) => dayIndex - ((dayIndex + 3) % 7);
 /**
  * Installs per calendar week (Monday start, UTC), oldest first, the last one
  * the current partial week: the same buckets as /fleet's install-pace bars.
- * Bulk-import days are dropped, as on /install-rate.
+ * Mass-write days are dropped. /install-rate counts a late-listing day back
+ * into its month (lateListingDays), where a three-month pace absorbs it; one
+ * week's bar can't, and would show weeks of installs as one week's.
  */
 export function weeklyInstalls(
   daily: { day: string; installs: number }[],

@@ -94,6 +94,10 @@ export interface InstallRateStats {
   /** Same-day mass writes dropped before charting and pacing — surfaced so the
    * page can say it excluded them instead of silently disagreeing with itself. */
   excludedDays: DailyInstalls[];
+  /** Mass-write days kept as late listings (lateListingDays): in `days` and
+   * `months` like any other day, named so the page can say why one day holds
+   * so many. */
+  lateDays: DailyInstalls[];
 }
 
 /** Complete months averaged for the current pace. */
@@ -181,6 +185,40 @@ export function excludeMassWriteDays(daily: DailyInstalls[]): {
   return { kept, excluded };
 }
 
+/**
+ * Of the mass-write days, the late listings: a day holding no more than an
+ * average month of the PACE_WINDOW months before it. Listings are dated by the
+ * day we list them, so a stretch of slow sheet reads arrives as one catch-up
+ * day of installs from the weeks before; 17 Nov 2026 held 22 (sheet install
+ * dates 27 Oct to 17 Nov) after the read ran ~6 times a day, not ~33, from
+ * 30 Oct. Counted in the month listed, it moves installs by weeks, which the
+ * three-month pace absorbs; left out, the pace lost all 22. An import loads
+ * months of history at once and outweighs a month several times over:
+ * 2025-12-03's 121 against ~23 a month before it. A day with no month before it
+ * has nothing to be weighed against and stays an import.
+ */
+export function lateListingDays(
+  excluded: DailyInstalls[],
+  kept: DailyInstalls[]
+): { late: DailyInstalls[]; imports: DailyInstalls[] } {
+  const byMonth = new Map<string, number>();
+  for (const d of kept) {
+    const m = d.day.slice(0, 7);
+    byMonth.set(m, (byMonth.get(m) ?? 0) + d.installs);
+  }
+  const late: DailyInstalls[] = [];
+  const imports: DailyInstalls[] = [];
+  for (const d of excluded) {
+    const month = d.day.slice(0, 7);
+    let before = 0;
+    for (let n = 1; n <= PACE_WINDOW; n++) before += byMonth.get(addMonths(month, -n)) ?? 0;
+    const monthBefore = before / PACE_WINDOW;
+    if (monthBefore > 0 && d.installs <= monthBefore) late.push(d);
+    else imports.push(d);
+  }
+  return { late, imports };
+}
+
 /** Roll a daily series up to calendar months. */
 export function monthsFromDays(daily: DailyInstalls[]): MonthlyInstalls[] {
   const byMonth = new Map<string, number>();
@@ -220,7 +258,9 @@ export function computeInstallRate(opts: {
   nowMs: number;
 }): InstallRateStats {
   const { equipped, total, targets, nowMs } = opts;
-  const { kept, excluded } = excludeMassWriteDays(opts.daily.filter((d) => isCalendarDay(d.day)));
+  const split = excludeMassWriteDays(opts.daily.filter((d) => isCalendarDay(d.day)));
+  const { late, imports } = lateListingDays(split.excluded, split.kept);
+  const kept = [...split.kept, ...late];
   const months = zeroFillMonths(monthsFromDays(kept), nowMs);
 
   const currentMonth = monthOf(nowMs);
@@ -286,7 +326,8 @@ export function computeInstallRate(opts: {
     paceMonthly,
     paceWindowMonths: paceMonthly === null ? 0 : window.length,
     projections,
-    excludedDays: excluded,
+    excludedDays: imports,
+    lateDays: [...late].sort((a, b) => a.day.localeCompare(b.day)),
   };
 }
 

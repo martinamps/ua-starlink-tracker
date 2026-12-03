@@ -161,6 +161,8 @@ export interface ChartModel {
   years: number[];
   halfYears: number[];
   milestones: Array<{ m: TimelineMilestone; ms: number }>;
+  /** Days of late listings, drawn in the line on the day listed. */
+  lateDays: InstallRateStats["lateDays"];
   xPct: (ms: number) => number;
   yPct: (v: number) => number;
 }
@@ -224,9 +226,16 @@ export function chartModel(
     milestones: milestones
       .map((m) => ({ m, ms: isoMs(m.date) }))
       .filter((x) => x.ms >= series.start && x.ms <= end),
+    lateDays: stats.lateDays,
     xPct: (ms) => ((ms - series.start) / (end - series.start)) * 100,
     yPct: (v) => 100 - (v / yMax) * 100,
   };
+}
+
+/** One day of late listings, said as what it is: listed on one day, installed
+ * over the weeks before, counted in the month listed like every listing. */
+export function lateListingSentence(d: { day: string; installs: number }): string {
+  return `${fmt(d.installs)} aircraft were listed late, all on ${formatFactDate(d.day)}: installs from the weeks before that reached our list together, counted in the month we listed them.`;
 }
 
 /** The chart's spoken summary: the line, any import, and each target with the
@@ -247,6 +256,7 @@ export function chartDescription(
       (i) =>
         `${fmt(i.installs)} aircraft were added by a one-day data import on ${formatFactDate(new Date(i.ms).toISOString().slice(0, 10))}.`
     ),
+    ...model.lateDays.map((d) => lateListingSentence(d)),
     paceText !== null ? `If ${paceText} holds:` : "",
     ...targets.map(
       ({ p }) =>

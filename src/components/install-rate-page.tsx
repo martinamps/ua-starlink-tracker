@@ -8,6 +8,7 @@ import {
   PaceBullets,
 } from "./charts/cumulative-installs";
 import {
+  lateListingSentence,
   measuredPaceText,
   nearestPaceGap,
   paceWindowSpan,
@@ -208,6 +209,11 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
                 .
               </p>
             )}
+            {stats.lateDays.map((d) => (
+              <p key={d.day} className="mt-2 text-xs text-muted">
+                {lateListingSentence(d)}
+              </p>
+            ))}
           </div>
         </>
       ) : (
