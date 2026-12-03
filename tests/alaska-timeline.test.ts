@@ -195,7 +195,7 @@ describe("the tracker job keeps each dated chart", () => {
     expect(changes).toMatch(/737 MAX 9\s*:\s*4 to 24 connected \(\+20\)\./);
     expect(changes).toContain("We hold no earlier reading");
     const named = plain(sectionOf(html, "Planes we name by tail"));
-    expect(named).toContain("N800AS (737 MAX 8)");
+    expect(named).toContain("1 plane, 737 MAX 8: N800AS");
     expect(named).toContain("it is not the day it was fitted");
     // The chart's 36 mainline jets beside the one tail we name.
     expect(named).toMatch(/counts 36 mainline jets connected; we name 1 by tail/);

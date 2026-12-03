@@ -49,6 +49,10 @@ interface ChartTimelinePageProps {
   currentPath?: string;
 }
 
+/** The one type every tail of a day shares, if they share one. */
+const oneType = (d: NamedDay): string | null =>
+  d.tails.every((t) => t.type === d.tails[0]?.type) ? (d.tails[0]?.type ?? null) : null;
+
 /** The newest readings the by-type table shows; older ones stay in the share
  * list and the changes. */
 const TABLE_READINGS = 4;
@@ -70,7 +74,7 @@ const shareFraction = (r: ChartReading): number =>
 function ShareNote({ r }: { r: ChartReading }) {
   if (!r.share) return null;
   return r.share.kind === "stated" ? (
-    <>the chart's own figure</>
+    <>The chart's own figure</>
   ) : (
     <>
       {fmt(r.share.connected)} of {fmt(r.share.total)}, its rows added up
@@ -354,9 +358,10 @@ export default function ChartTimelinePage({
                   </time>
                   <p>
                     <span className="font-semibold text-primary">
-                      {fmt(d.tails.length)} {d.tails.length === 1 ? "plane" : "planes"}:
+                      {fmt(d.tails.length)} {d.tails.length === 1 ? "plane" : "planes"}
+                      {oneType(d) ? `, ${oneType(d)}` : ""}:
                     </span>{" "}
-                    {d.tails.map((t) => `${t.tail} (${t.type})`).join(", ")}
+                    {d.tails.map((t) => (oneType(d) ? t.tail : `${t.tail} (${t.type})`)).join(", ")}
                   </p>
                 </li>
               ))}
