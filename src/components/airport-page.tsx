@@ -135,13 +135,7 @@ function Unnamed({ board }: { board: AirportBoard }) {
       <h2 id="unnamed-title" className="text-base font-semibold text-primary">
         Why a flight may be missing
       </h2>
-      <p className="mt-1.5 text-sm text-secondary text-pretty">
-        {note}{" "}
-        <a href={`/route-planner?origin=${board.airport}`} className={LINK}>
-          Each route's page
-        </a>{" "}
-        gives every flight's odds by aircraft type.
-      </p>
+      <p className="mt-1.5 text-sm text-secondary text-pretty">{note}</p>
     </Panel>
   );
 }

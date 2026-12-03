@@ -14,7 +14,13 @@ import { AIRLINES } from "../airlines/registry";
 import { airportLocalDate } from "../utils/airport-tz";
 import { getDepartureSlots, getObservationAnchor, slotScope } from "./database";
 import { tailEquippedSql } from "./sql/equipped";
-import { ROUTE_AIRPORT_RE, isCleanAirportPair, prefixGlob } from "./sql/fragments";
+import {
+  ROUTE_AIRPORT_RE,
+  airlineIn,
+  flightNumberGlob,
+  isCleanAirportPair,
+  prefixGlob,
+} from "./sql/fragments";
 import { DAY_SEC, DEPARTURE_WINDOW_SEC, unixNow } from "./sql/windows";
 
 /**
@@ -126,7 +132,9 @@ const LEFT_LOOKBACK_SEC = 26 * 3600;
  * tail last was (the (airport, time) index finds them): the newest sighting
  * is the plane that flew it.
  */
-export const STARLINK_FLOWN_SQL = `SELECT dl.airport AS origin, dl.tail_number AS tail, dl.departed_at AS departure_time,
+const starlinkFlownSql = (
+  scope: string
+) => `SELECT dl.airport AS origin, dl.tail_number AS tail, dl.departed_at AS departure_time,
        fal.flight_number AS flight_number, fal.arrival_airport AS destination,
        (SELECT group_concat(fal2.flight_number, ' ') FROM flight_assignment_log fal2
          WHERE fal2.departure_airport = fal.departure_airport
@@ -137,8 +145,33 @@ export const STARLINK_FLOWN_SQL = `SELECT dl.airport AS origin, dl.tail_number A
   CROSS JOIN flight_assignment_log fal
     ON fal.tail_number = dl.tail_number AND fal.departure_time = dl.departed_at
    AND fal.departure_airport = dl.airport AND fal.airline = dl.airline
-  WHERE dl.airline = ? AND dl.departed_at >= ? AND dl.departed_at < ?
+  WHERE ${scope} AND dl.departed_at >= ? AND dl.departed_at < ?
     AND ${tailEquippedSql("dl.tail_number", "dl.airline")}`;
+
+/** The flown reader for an airline with no operating partner: its own rows. */
+export const STARLINK_FLOWN_SQL = starlinkFlownSql("dl.airline = ?");
+
+/**
+ * Whose departures count as the airline's: the scope the schedule's slots use
+ * (slotScope with partners). Its own rows, and an operating partner's rows
+ * logged under a number the airline sells: a Hawaiian A330 flying AS810 is
+ * stored under HA, and Alaska's board lists it, so Alaska's flown counts take
+ * it too. Bound before the window's two times.
+ */
+export function starlinkFlownQuery(airline: string): { sql: string; params: string[] } {
+  const cfg = AIRLINES[airline];
+  const partners = cfg?.operatingPartners ?? [];
+  if (!cfg || partners.length === 0) return { sql: STARLINK_FLOWN_SQL, params: [airline] };
+  const partner = airlineIn(partners, "dl.airline");
+  const marketed = flightNumberGlob(
+    [...new Set([cfg.iata, cfg.icao, ...cfg.carrierPrefixes])],
+    "fal.flight_number"
+  );
+  return {
+    sql: starlinkFlownSql(`(dl.airline = ? OR (${partner.sql} AND (${marketed.clause})))`),
+    params: [airline, ...partner.params, ...marketed.params],
+  };
+}
 
 export interface StarlinkDepartureFlown {
   origin: string;
@@ -165,9 +198,10 @@ function getStarlinkDeparturesFlown(
   const cfg = AIRLINES[airline];
   if (!cfg) return [];
   const permalink = canonicalPermalinkFor(cfg);
+  const scope = starlinkFlownQuery(airline);
   const rows = db
-    .query(origin ? `${STARLINK_FLOWN_SQL} AND dl.airport = ?` : STARLINK_FLOWN_SQL)
-    .all(...(origin ? [airline, from, to, origin] : [airline, from, to])) as Array<{
+    .query(origin ? `${scope.sql} AND dl.airport = ?` : scope.sql)
+    .all(...scope.params, from, to, ...(origin ? [origin] : [])) as Array<{
     origin: string;
     tail: string;
     departure_time: number;

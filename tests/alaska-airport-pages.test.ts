@@ -7,7 +7,8 @@
 import type { Database } from "bun:sqlite";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
-import { buildAirportBoard } from "../src/api/airport-board";
+import { AIRPORT_INDEX_MIN_DEPARTURES, buildAirportBoard } from "../src/api/airport-board";
+import { STARLINK_FLOWN_SQL, starlinkFlownQuery } from "../src/database/airports";
 import { logFlightAssignments } from "../src/database/assignment-log";
 import { utcDay } from "../src/database/chart-bounds";
 import { refreshFleetMeta } from "../src/database/database";
@@ -61,12 +62,13 @@ function addFlown(
   origin: string,
   destination: string,
   daysAgo: number,
-  hour: number
+  hour: number,
+  airline = "AS"
 ) {
   const departure_time = now - daysAgo * DAY + hour * HOUR;
   logFlightAssignments(
     db,
-    "AS",
+    airline,
     tail,
     [
       {
@@ -80,8 +82,8 @@ function addFlown(
     now
   );
   db.query(
-    "INSERT INTO departure_log (tail_number, airport, departed_at, airline) VALUES (?, ?, ?, 'AS')"
-  ).run(tail, origin, departure_time);
+    "INSERT INTO departure_log (tail_number, airport, departed_at, airline) VALUES (?, ?, ?, ?)"
+  ).run(tail, origin, departure_time, airline);
 }
 
 async function seeded(): Promise<Database> {
@@ -107,6 +109,24 @@ async function seeded(): Promise<Database> {
     addFlown(db, "N662QX", "AS2248", "SEA", "PDX", d, -4);
     addFlown(db, "N801AK", "AS488", "SEA", "LAX", d, -2);
   }
+  // HNL: a Hawaiian A330 flying legs sold as AS, stored as production stores
+  // them, under HA. Three a day flown for five days, one still to come; and an
+  // HA-numbered leg on the same plane, which isn't Alaska's.
+  db.query(
+    `INSERT INTO starlink_planes (aircraft, wifi, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, airline)
+     VALUES ('Airbus A330-243','Starlink','2024-09-24','N383HA','Hawaiian Airlines','mainline','Starlink','HA')`
+  ).run();
+  for (let d = 0; d < 5; d++) {
+    for (const [fn, h] of [
+      ["AS810", -7],
+      ["AS812", -5],
+      ["AS814", -3],
+    ] as const) {
+      addFlown(db, "N383HA", fn, "HNL", "LAX", d, h, "HA");
+    }
+    addFlown(db, "N383HA", "HA22", "HNL", "OGG", d, -1, "HA");
+  }
+  addFlight(db, "N383HA", "AS810", "HNL", now + 3 * HOUR, { arrivalAirport: "LAX", airline: "HA" });
   // GEG: only an unnamed MAX 9 leaves here.
   addFlight(db, "N902AK", "AS2111", "GEG", now + 2 * HOUR, {
     arrivalAirport: "SEA",
@@ -174,7 +194,12 @@ describe("Alaska /routes/{airport}", () => {
     expect(text).toContain(
       "so an Alaska 737 MAX 9 flight from SEA that isn't on this page may still have Starlink."
     );
-    expect(await (await get("/routes/SEA")).text()).toContain('href="/route-planner?origin=SEA"');
+  });
+
+  test("the note sends nobody to the route pages' odds as if they were per type", async () => {
+    const html = await (await get("/routes/SEA")).text();
+    const note = html.slice(html.indexOf("Why a flight may be missing"));
+    expect(note.slice(0, note.indexOf("</section>"))).not.toContain("odds");
   });
 
   test("an airport with no named plane leaving says none of ours, not none at all", async () => {
@@ -205,6 +230,37 @@ describe("Alaska /routes/{airport}", () => {
     const body = await (await app.dispatch(req("/llms.txt", AS))).text();
     expect(body).toContain(`https://${AS}/routes/SEA`);
     expect(body).toContain("with a plane we can name as having Starlink assigned");
+  });
+});
+
+describe("legs a partner flies under Alaska's numbers", () => {
+  // The board lists them (slotScope with partners), so what flew counts them too.
+  test("are counted as flown, in the six days, today's gone and the index floor", () => {
+    const reader = createReaderFactory(db)("AS");
+    const board = buildAirportBoard(AIRLINES.AS, reader, "HNL");
+    expect(board.departures.map((d) => d.flight_number)).toEqual(["AS810"]);
+    // Fifteen AS-numbered legs; the HA-numbered ones aren't Alaska's.
+    expect(board.history.starlink).toBe(15);
+    expect(board.history.starlink).toBeGreaterThanOrEqual(AIRPORT_INDEX_MIN_DEPARTURES);
+    expect(board.indexable).toBe(true);
+    // "Gone today" reads this over the airport's local day.
+    expect(reader.getStarlinkDeparturesLeft("HNL").length).toBe(3);
+  });
+
+  test("put the airport in the sitemap, and its page says they flew", async () => {
+    expect(await sitemapAirports()).toContain("HNL");
+    const text = strip(await (await get("/routes/HNL")).text());
+    expect(text).toContain("15 in the last 6 days");
+    expect(text).not.toContain("none we name flew");
+  });
+
+  test("leave United's flown reader as it was, and scan no table", () => {
+    expect(starlinkFlownQuery("UA")).toEqual({ sql: STARLINK_FLOWN_SQL, params: ["UA"] });
+    const q = starlinkFlownQuery("AS");
+    const plan = (
+      db.query(`EXPLAIN QUERY PLAN ${q.sql}`).all(...q.params, 0, now) as { detail: string }[]
+    ).map((r) => r.detail);
+    expect(plan.filter((d) => /\bSCAN\b/.test(d))).toEqual([]);
   });
 });
 
