@@ -11,12 +11,13 @@
  *     observed on something else.
  *  3. starlink_planes.verified_wifi = 'Starlink': listed and observed.
  *  4. listed and never observed, while the sheet's own hangar note says the
- *     jet is in for its Starlink fit, or due in for it on a day still to come
- *     (sheet_mod_notes, holding). The listing ran ahead of the install: not
+ *     jet is in for its Starlink fit, or that it is due in for a shop visit
+ *     (an induction note, held from then through the visit) (sheet_mod_notes,
+ *     holding). The listing ran ahead of the install: not
  *     equipped until the note lapses or we observe Starlink. A note never
  *     outranks an observation, so a stranger's cell can only withdraw the
- *     sheet's own unobserved listing; a note of a fit still ahead yields to a
- *     single Starlink read, since the jet can't be flying with it otherwise.
+ *     sheet's own unobserved listing; an induction note yields to a single
+ *     Starlink read, since the jet can't be flying with it otherwise.
  *  5. listed (sheet, discovery, type rule, community guide), not yet observed.
  *  6. not listed, but united_fleet says 'confirmed' (a settle the listing
  *     hasn't caught up with). Evidence, not equipped: every count starts

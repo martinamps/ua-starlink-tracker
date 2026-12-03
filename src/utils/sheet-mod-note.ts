@@ -138,14 +138,20 @@ export function parseModNote(
   return { station, started, due_back, unsure: !starlinkSure };
 }
 
-/** The last day a note speaks for its tail. An induction note speaks until
- * its day has passed: from then the jet may be in the shop, and the listing
- * counts as any other does until the sheet writes the visit as a mod. */
+/** The last day a note speaks for its tail.
+ *
+ * An induction note speaks through the shop visit it announces, not just to
+ * its day: once the jet is in, it doesn't fly, so no read of ours can settle
+ * the listing, and the sheet's own dated visits ran 12 to 75 days (median 38,
+ * 3 Dec 2026). From its day it is a hangar visit with no return date, held as
+ * long as an undated mod note is. It ends sooner when the sheet writes the
+ * visit as a mod note (which replaces it), drops the listing, or when one of
+ * our reads says Starlink (sql/equipped.ts, modNoteStandsSql). */
 export function modHoldsUntil(
   n: Pick<SheetModNote, "started" | "due_back"> & { induction?: boolean }
 ): string {
-  if (n.induction) return n.started;
-  return n.due_back ? addDays(n.due_back, MOD_GRACE_DAYS) : addDays(n.started, MOD_UNDATED_DAYS);
+  if (n.induction || !n.due_back) return addDays(n.started, MOD_UNDATED_DAYS);
+  return addDays(n.due_back, MOD_GRACE_DAYS);
 }
 
 /** YYYY-MM-DD in UTC, the clock SQL's date('now') reads. */

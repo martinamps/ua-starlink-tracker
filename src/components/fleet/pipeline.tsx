@@ -91,11 +91,16 @@ export function pipelinePhrase(state: FleetProgressTailRow["state"], loc: string
  * MIA (Miami, FL), due back about Dec 17". The date is the sheet's own month
  * and day; with none, the phrase carries none. A note the sheet itself doubts
  * says so and claims no fit. An induction note claims no fit either: the jet
- * is only due in ("due in a hangar at TPA (Tampa, FL) about Dec 4").
+ * is due in ("due in a hangar at TPA (Tampa, FL) about Dec 4"), and past that
+ * day we know only that the visit was due, not that it began.
  */
 export function fittingPhrase(n: SheetModNote, today = utcToday()): string {
   const where = `at ${stationPhrase(n.station)}`;
-  if (n.induction) return `due in a hangar ${where} about ${monthDay(n.started)}`;
+  if (n.induction) {
+    return n.started < today
+      ? `listed for a hangar visit ${where} from about ${monthDay(n.started)}`
+      : `due in a hangar ${where} about ${monthDay(n.started)}`;
+  }
   const lead = n.unsure
     ? `in a hangar ${where}, possibly for Starlink`
     : `being fitted with Starlink ${where}`;

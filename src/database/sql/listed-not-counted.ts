@@ -17,7 +17,7 @@ export type UncountedReason =
   /** No verdict of ours stands on the listing: never read since it appeared, or too few reads. */
   | "awaiting_check"
   /** No verdict of ours stands, and the sheet's own note says the jet is in
-   * the shop for its fit, or due in on a day still to come (equipped.ts, evidence 4). */
+   * the shop for its fit, or due in for a shop visit (equipped.ts, evidence 4). */
   | "fit_pending"
   /** Our check reads a named other provider. */
   | "other_provider"
