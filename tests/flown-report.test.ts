@@ -321,9 +321,35 @@ describe("the limits, on a stand-in page", () => {
 
   test(`a leg keeps ${REPORTS_PER_LEG} answers, so its shown count stops there`, async () => {
     const store = makeFreshDb();
-    await standIn(store, { had: REPORTS_PER_LEG - 1, didnt: 0 })("UA100", "192.0.2.2");
+    const send = standIn(store);
+    for (let i = 0; i < REPORTS_PER_LEG + 5; i++) await send("UA100", `192.0.2.${i + 10}`);
+    expect(count(store)).toBe(REPORTS_PER_LEG);
+  });
+
+  test("taps sent together are held to the same limits", async () => {
+    const store = makeFreshDb();
+    const send = standIn(store);
+    await Promise.all([send("UA100", "192.0.2.2"), send("UA100", "192.0.2.2")]);
     expect(count(store)).toBe(1);
-    await standIn(store, { had: REPORTS_PER_LEG, didnt: 0 })("UA101", "192.0.2.3");
+    await Promise.all(
+      Array.from({ length: REPORTS_PER_LEG + 5 }, (_, i) => send("UA101", `198.18.0.${i + 1}`))
+    );
+    expect(
+      (
+        store
+          .query("SELECT COUNT(*) AS n FROM flown_reports WHERE flight_number = 'UA101'")
+          .get() as {
+          n: number;
+        }
+      ).n
+    ).toBe(REPORTS_PER_LEG);
+  });
+
+  test("a refused tap gives back its address's place", async () => {
+    const store = makeFreshDb();
+    const send = standIn(store);
+    for (let i = 0; i < REPORTS_PER_ADDRESS_PER_DAY; i++) await send(`UA${200 + i}9`, "192.0.2.3");
+    await send("UA300", "192.0.2.3");
     expect(count(store)).toBe(1);
   });
 

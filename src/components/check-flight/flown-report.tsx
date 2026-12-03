@@ -52,18 +52,20 @@ function LegReport({
       )}
       {leg.open && (
         <>
-          <p className="text-sm text-secondary text-pretty">
-            Were you on it? Tell us what you found on board.
-          </p>
-          <div className="mt-2 flex flex-wrap gap-2" data-flown-buttons="">
-            <button type="button" className={buttonClass("secondary", "sm")} data-said="had">
-              It had Starlink
-            </button>
-            <button type="button" className={buttonClass("secondary", "sm")} data-said="didnt">
-              It didn't
-            </button>
+          <div data-flown-buttons="">
+            <p className="text-sm text-secondary text-pretty">
+              Were you on it? Tell us what you found on board.
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              <button type="button" className={buttonClass("secondary", "sm")} data-said="had">
+                It had Starlink
+              </button>
+              <button type="button" className={buttonClass("secondary", "sm")} data-said="didnt">
+                It didn't
+              </button>
+            </div>
           </div>
-          <p className="mt-2 text-sm text-secondary" data-flown-thanks="" hidden />
+          <p className="text-sm text-secondary" aria-live="polite" data-flown-thanks="" hidden />
         </>
       )}
       {total > 0 && (

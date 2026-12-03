@@ -31,7 +31,12 @@
 
 import { createHmac, randomBytes } from "node:crypto";
 import type { AssignmentLogRow } from "../database/assignment-log";
-import { type LegCounts, flownReportsSince, recordFlownReport } from "../database/flown-reports";
+import {
+  type LegCounts,
+  flownReportCounts,
+  flownReportsSince,
+  recordFlownReport,
+} from "../database/flown-reports";
 import type { Database } from "../database/reader";
 import {
   COUNTERS,
@@ -283,17 +288,30 @@ export function createFlownReportHandler(
       countFlownReport(scope, line.said, "limited");
       return accepted;
     }
+    // Held before the page is worked out, so a second tap sent while the
+    // first waits is a duplicate too; handed back unless the tap is stored.
+    memory.taken.push(now);
+    memory.legs.set(legKey, now);
+    const release = () => {
+      memory.taken.splice(memory.taken.indexOf(now), 1);
+      memory.legs.delete(legKey);
+    };
     const page = await legsFor(ctx, line.flightNumber, line.date, line.scope);
     const leg = page?.legs.find((l) => l.origin === line.origin && l.open);
     if (!page || !leg) {
+      release();
       countFlownReport(scope, line.said, "closed");
       return accepted;
     }
     const nowSec = Math.floor(now / 1000);
+    // Read again here: taps from other addresses may have landed while the
+    // page was worked out, and nothing between this read and the insert waits.
+    const held = flownReportCounts(db, page.airline, line.flightNumber, line.date).get(leg.origin);
     if (
-      leg.counts.had + leg.counts.didnt >= REPORTS_PER_LEG ||
+      (held?.had ?? 0) + (held?.didnt ?? 0) >= REPORTS_PER_LEG ||
       flownReportsSince(db, page.airline, nowSec - 86400) >= REPORTS_PER_SITE_PER_DAY
     ) {
+      release();
       countFlownReport(scope, line.said, "full", leg.answer);
       return accepted;
     }
@@ -313,11 +331,10 @@ export function createFlownReportHandler(
         nowSec
       );
     } catch (err) {
+      release();
       logError("flown report not stored", err);
       return accepted;
     }
-    memory.taken.push(now);
-    memory.legs.set(legKey, now);
     countFlownReport(scope, line.said, "stored", leg.answer);
     return accepted;
   };
