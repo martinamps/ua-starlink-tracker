@@ -7,6 +7,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { AIRLINES } from "../src/airlines/registry";
 import { createReaderFactory } from "../src/database/reader";
 import {
   askedAirlineLog,
@@ -323,5 +324,24 @@ describe("airline-status asks for an airline we hold nothing on", () => {
     );
     expect(r.status).toBe(200);
     expect(lines[0]).toMatchObject({ name: "nobody air", site: "ALL" });
+  });
+});
+
+describe("the read-back's held-code filter", () => {
+  test("lists exactly the codes the airline registry holds", async () => {
+    const doc = await Bun.file(new URL("../docs/OBSERVABILITY.md", import.meta.url)).text();
+    const filter = doc.match(/^held-codes:\s+-@data\.code:\(([^)]*)\)$/m);
+    expect(filter).not.toBeNull();
+    const listed = (filter?.[1] ?? "").split(" OR ").map((c) => c.trim());
+    const held = new Set<string>();
+    for (const a of Object.values(AIRLINES)) {
+      held.add(a.iata);
+      held.add(a.icao);
+      for (const o of [...a.operators, ...(a.sharedOperators ?? [])]) {
+        held.add(o.iata);
+        held.add(o.icao);
+      }
+    }
+    expect(listed).toEqual([...held].sort());
   });
 });

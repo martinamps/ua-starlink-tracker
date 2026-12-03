@@ -311,11 +311,21 @@ GROUP BY "@data.site", "@data.kind", "@data.code", "@data.name", "@data.asker"
 ORDER BY count(*) DESC
 ```
 
-A line says the asked site lacks the code, not that every site does: `UA`,
-`HA`, `AS` or `QR` asked on another airline's site, and the regional operating
-codes that fly for those airlines (`SKW`, `OO`, `QX`, `G7`, `GJS`), are not
-absent airlines. In the Log Explorer the same filter, grouped by `@data.site`,
-`@data.code` and `@data.asker`, draws it.
+A line says the asked site, or the asked route, lacks the code, not that we
+hold nothing on it. A flight number of an airline we hold writes a line when
+it is asked on another airline's site, or on a route that doesn't answer it
+(the hub's `/api/check-flight` answers United only). To list only absent
+airlines, add this to the filter. It holds every code in
+`src/airlines/registry.ts`: each airline's `iata` and `icao`, and its
+`operators` and `sharedOperators` (United's regionals among them).
+`tests/asked-airline.test.ts` fails when the registry and this list differ.
+
+```
+held-codes:    -@data.code:(AF OR AFR OR AS OR ASA OR ASH OR AWI OR C5 OR EI OR EIN OR G7 OR GJS OR HA OR HAL OR OO OR QR OR QTR OR QX OR QXE OR RPA OR SAS OR SK OR SKW OR TZP OR UA OR UAL OR UCA OR VIR OR VS OR YV OR YX OR ZG OR ZW)
+```
+
+In the Log Explorer the same filter, grouped by `@data.site`, `@data.code` and
+`@data.asker`, draws it.
 
 ### Route Tag Cardinality (`http.request` and friends)
 
