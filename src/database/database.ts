@@ -116,7 +116,7 @@ import { type FirstReadRule, type FirstReadTakeBackReason, firstReadDecision } f
 import { fleetRejectReason, recordFleetRejection } from "./fleet-admission";
 import { FLIGHT_ANSWERS_DDL, flightAnswerChanges } from "./flight-answers";
 import { FLIGHT_NOTICE_DDL, noteAssignmentWrites } from "./flight-notice";
-import { FLOWN_REPORTS_DDL } from "./flown-reports";
+import { FLOWN_REPORTS_DDL, dropLaunchTestReports } from "./flown-reports";
 import {
   type OperatorOverride,
   alaskaOperatorFromRegistrant,
@@ -885,6 +885,10 @@ export function setupTables(db: Database) {
   ensureIndexes(db);
   dropRedundantIndexes(db);
   runOnce(db, "backfill_alaska_regional_operators", () => backfillAlaskaRegionalOperators(db));
+  runOnce(db, "drop_flown_launch_test_reports", () => {
+    const n = dropLaunchTestReports(db);
+    if (n > 0) info(`Database migration: ${n} flown-report test rows dropped`);
+  });
   db.exec(ASSIGNMENT_LOG_DDL);
   db.exec(FLIGHT_ANSWERS_DDL);
   // Browser notices for a watched flight and date (flight-notice.ts).
@@ -1386,13 +1390,18 @@ export function updateDatabase(
       if (heldTails.delete(tailNumber)) dropHeldRow?.run(tailNumber, airline, ...heldParams);
 
       // Sheet value wins if present; otherwise preserve what we had; otherwise
-      // fall back to united_fleet (FR24-sourced). Prevents blank sheet cells
-      // from wiping a known type every hour.
+      // fall back to united_fleet (FR24-sourced); last, the type the row's
+      // mainline tab names. Prevents blank sheet cells from wiping a known type
+      // every hour, and a plane FR24 doesn't know yet from listing with none.
+      // A stored tab type yields to FR24's fuller name once there is one.
+      const tabType = aircraft.tab_aircraft ?? "";
+      const stored = existingAircraft.get(tailNumber);
       const aircraftType =
         aircraft.Aircraft ||
-        existingAircraft.get(tailNumber) ||
+        (stored !== tabType && stored) ||
         fleetAircraftTypes.get(tailNumber) ||
-        "";
+        stored ||
+        tabType;
 
       if (discoveredTails.has(tailNumber)) {
         updateDiscoveredStmt.run(
@@ -1713,18 +1722,20 @@ export function isBulkRow(
   return !found || found.slice(0, 10) === firstSyncDays.get(gid);
 }
 
+// The tier is the one rule's (equippedTier, by its SQL twin), so the log's
+// "listed, not yet verified" mark is /fleet's and can't be a second rule.
+const installCols = () => `airline, TailNumber, aircraft as Aircraft, OperatedBy, DateFound,
+    ${firstReadStampSql("starlink_planes")} AS first_read_at,
+    CASE WHEN ${observedStarlinkSql("starlink_planes.TailNumber", "starlink_planes.airline")}
+      THEN 'verified' ELSE 'listed' END AS tier`;
+
 export function getRecentInstalls(
   db: Database,
   airline: AirlineFilter,
   limit = 25,
   perAirlineCap?: number
 ): RecentInstall[] {
-  // The tier is the one rule's (equippedTier, by its SQL twin), so the log's
-  // "listed, not yet verified" mark is /fleet's and can't be a second rule.
-  const cols = `airline, TailNumber, aircraft as Aircraft, OperatedBy, DateFound,
-    ${firstReadStampSql("starlink_planes")} AS first_read_at,
-    CASE WHEN ${observedStarlinkSql("starlink_planes.TailNumber", "starlink_planes.airline")}
-      THEN 'verified' ELSE 'listed' END AS tier`;
+  const cols = installCols();
   const filter = `${equippedSql("starlink_planes")} AND ${INSTALL_FILTER}`;
   if (perAirlineCap && perAirlineCap > 0) {
     const q = withAirline(
@@ -1743,6 +1754,32 @@ export function getRecentInstalls(
   return db
     .query(`${q.sql} ORDER BY DateFound DESC LIMIT ?`)
     .all(...q.params, limit) as RecentInstall[];
+}
+
+/**
+ * The install log's rows listed from `fromDay` to `toDay` (YYYY-MM-DD, both
+ * inclusive), oldest first: what a month's account names. Same rows and tier
+ * as getRecentInstalls, with no window, so the two pages can't disagree on
+ * which planes a day added.
+ */
+export function getInstallsBetween(
+  db: Database,
+  airline: AirlineFilter,
+  fromDay: string,
+  toDay: string
+): RecentInstall[] {
+  const q = withAirline(
+    `SELECT ${installCols()} FROM starlink_planes
+     WHERE ${equippedSql("starlink_planes")} AND ${INSTALL_FILTER}
+       AND substr(DateFound, 1, 10) BETWEEN ? AND ?
+       AND substr(DateFound, 1, 10) = date(substr(DateFound, 1, 10))`,
+    airline,
+    undefined,
+    [fromDay, toDay]
+  );
+  return db
+    .query(`${q.sql} ORDER BY substr(DateFound, 1, 10), TailNumber`)
+    .all(...q.params) as RecentInstall[];
 }
 
 /** Every equipped tail of one airline with its listed aircraft type, one row per tail. */

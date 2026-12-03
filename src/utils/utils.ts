@@ -41,6 +41,39 @@ export const FLEET_SHEETS = [
   },
 ] as const;
 
+/**
+ * The mainline tabs have no Aircraft column: each tab is one type, and a row's
+ * first cell is United's subfleet code ("21C", "37X"). A tail's type came only
+ * from FR24's fleet sync, so a plane new to FR24 was listed with none (N94750,
+ * an A321neo listed 3 Dec 2026, empty in the public CSV). This is the type it
+ * falls back to; FR24's fuller name still wins when there is one.
+ */
+export const MAINLINE_TAB_AIRCRAFT: Readonly<Record<number, string>> = {
+  0: "Airbus A319",
+  1: "Airbus A320",
+  948315825: "Airbus A321neo",
+  3: "Boeing 737-700",
+  4: "Boeing 737-800",
+  6: "Boeing 737 MAX 8",
+  5: "Boeing 737-900",
+  70572532: "Boeing 737 MAX 9",
+  7: "Boeing 757-200",
+  8: "Boeing 757-300",
+  10: "Boeing 767",
+  12: "Boeing 777-200",
+  15: "Boeing 777-300ER",
+  // -8 and -10 share a tab; the row's code is the variant itself ("787-10").
+  13: "Boeing 787",
+  2098141434: "Boeing 787-9",
+};
+
+/** The type a mainline sheet row names by its tab and subfleet code, or "". */
+export function mainlineTabAircraft(gid: number, subfleetCode: string | undefined): string {
+  const code = (subfleetCode ?? "").trim();
+  if (/^787-(8|9|10)$/.test(code)) return `Boeing ${code}`;
+  return MAINLINE_TAB_AIRCRAFT[gid] ?? "";
+}
+
 export const SHEET_FETCH_TIMEOUT_MS = 30_000;
 
 /** Tabs one read may hold (of the 22 it reads). A held tab's stored listings
@@ -328,7 +361,7 @@ export async function fetchAllSheets(
       // A tab made private answers 200 with a sign-in page, which parses to
       // rows with no Starlink in them and would take back every tail on it.
       if (/^\s*</.test(body)) throw new Error("export answered with a web page, not CSV");
-      const { rows } = parseCSV(body);
+      const { headers, rows } = parseCSV(body);
 
       // Add to the appropriate fleet total
       if (sheet.fleet === "express") {
@@ -390,6 +423,9 @@ export async function fetchAllSheets(
         aircraft.sheet_gid = String(sheet.gid);
         aircraft.sheet_type = sheetType;
         aircraft.fleet = sheet.fleet;
+        if (sheet.fleet === "mainline") {
+          aircraft.tab_aircraft = mainlineTabAircraft(sheet.gid, aircraft[headers[0]]);
+        }
 
         // Use the "Reg #" column for tail number if available
         if (aircraft["Reg #"]) {

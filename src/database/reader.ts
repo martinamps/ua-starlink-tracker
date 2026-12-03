@@ -137,6 +137,7 @@ import {
   getFlightHistorySummary,
   getFlightRoutePairs,
   getHubStats,
+  getInstallsBetween,
   getLastUpdated,
   getListedNotCounted,
   getListedTierTails,
@@ -260,6 +261,8 @@ export interface ScopedReader {
   countStarlinkPlanes(): number;
   getAirlineByTail(): Record<string, string>;
   getRecentInstalls(limit?: number, perAirlineCap?: number): RecentInstall[];
+  /** The install log's rows dated fromDay..toDay (YYYY-MM-DD, inclusive), oldest first. */
+  getInstallsBetween(fromDay: string, toDay: string): RecentInstall[];
   /** Sheet listings our check has not confirmed; disjoint from getRecentInstalls. */
   getReportedInstalls(limit?: number): ReportedInstall[];
   /** Every sheet-listed tail no count includes, with its reason; no log window. */
@@ -661,6 +664,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getAirlineByTail: () => getAirlineByTail(db, airlines),
     getRecentInstalls: (limit, perAirlineCap) =>
       getRecentInstalls(db, airlines, limit, perAirlineCap),
+    getInstallsBetween: (fromDay, toDay) => getInstallsBetween(db, airlines, fromDay, toDay),
     getReportedInstalls: (limit) => getReportedInstalls(db, airlines, limit),
     getListedNotCounted: () => getListedNotCounted(db, airlines),
     getReportedPanel: () => getListedNotCounted(db, airlines, { approxDates: true }),

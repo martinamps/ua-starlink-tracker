@@ -278,6 +278,7 @@ import HubTimelinePage, {
 import LiveTvPage, { liveTvTypeRows } from "../components/live-tv-page";
 import McpPage, { mcpPageCopy } from "../components/mcp-page";
 import MethodologyPage, { hasMethodology } from "../components/methodology-page";
+import type { MonthSummary } from "../components/month-account-links";
 import NewlyEquippedPage, {
   firstFlightLabel,
   listedNotYetVerified,
@@ -297,6 +298,11 @@ import RoutePlannerPage, { type PlannerSearch } from "../components/route-planne
 import { BASEMAP_SVG } from "../components/routes-map/basemap-svg";
 import { type RouteNetwork, buildRouteNetwork } from "../components/routes-map/network";
 import RoutesPage from "../components/routes-page";
+import TimelineMonthPage, {
+  monthLead,
+  monthPageTitle,
+  monthTitle,
+} from "../components/timeline-month-page";
 import TimelinePage, { getTimeline, hasTimeline } from "../components/timeline-page";
 import {
   approxShare,
@@ -389,6 +395,14 @@ import { article } from "../utils/grammar";
 import { computeInstallRate, hasInstallRateContent } from "../utils/install-rate";
 import { createLogThrottle } from "../utils/log-throttle";
 import { error as logError, info as logInfo, warn as logWarn } from "../utils/logger";
+import {
+  MIN_ACCOUNT_LISTINGS,
+  addMonths,
+  computeMonthAccount,
+  finishedMonths,
+  isFinishedMonth,
+  lastDayOf,
+} from "../utils/month-account";
 import { sleep } from "../utils/sleep";
 import { lruCache, memo, perOwner, withRequestMemo } from "../utils/ttl-cache";
 import {
@@ -2400,6 +2414,32 @@ function hasInstallRate(ctx: RequestContext): boolean {
   );
 }
 
+/** Month accounts (/timeline/{YYYY-MM}) live where an airline's own /timeline
+ * does: a dated install log under it, never on the hub. */
+function servesMonthAccounts(ctx: RequestContext): boolean {
+  return (
+    !isHubSite(ctx) &&
+    ctx.site.features.timelinePage &&
+    hasTimeline(siteAirline(ctx.site).code) &&
+    hasInstallLog(ctx)
+  );
+}
+
+/** Finished months whose account says enough to read (MIN_ACCOUNT_LISTINGS),
+ * oldest first, with how many each listed: the one list the sitemap and every
+ * link to an account read, so no link points at a noindexed month. Counted
+ * from the install log's daily series, the rows each account lists. */
+function accountMonths(ctx: RequestContext, nowMs = Date.now()): MonthSummary[] {
+  if (!servesMonthAccounts(ctx)) return [];
+  const daily = ctx.reader.getDailyInstalls();
+  return finishedMonths(nowMs)
+    .map((month) => ({
+      month,
+      listed: daily.filter((d) => d.day.startsWith(month)).reduce((n, d) => n + d.installs, 0),
+    }))
+    .filter((m) => m.listed >= MIN_ACCOUNT_LISTINGS);
+}
+
 const SITE_PAGES: SitePage[] = [
   {
     path: "/",
@@ -2884,6 +2924,13 @@ const sitemap: Handler = (ctx) => {
       changefreq: p.changefreq,
       priority: p.priority,
       lastmod: sitePageIso(ctx, p),
+    })),
+    // A month's account is final once the month is over: that day is its lastmod.
+    ...accountMonths(ctx).map(({ month }) => ({
+      path: `/timeline/${month}`,
+      changefreq: "monthly",
+      priority: "0.6",
+      lastmod: `${addMonths(month, 1)}-01`,
     })),
     ...airlineEntries,
     ...factsEntries,
@@ -3496,6 +3543,7 @@ const newlyEquippedPage: Handler = (ctx) => {
     reported: reportedPanelFor(ctx),
     airlines: ctx.reader.getPerAirlineStats(),
     firstFlights: firstFlightsFor(ctx.reader, installs),
+    accountMonths: accountMonths(ctx),
   });
 };
 
@@ -3653,6 +3701,7 @@ const installRatePage: Handler = (ctx) => {
     airlines,
     ...hub,
     cite: citeStat(ctx),
+    accountMonths: accountMonths(ctx),
   });
 };
 
@@ -6849,7 +6898,64 @@ const timelinePage: Handler = (ctx) => {
         })),
       }),
     },
-    { stats: pace.stats, asOfDate: pace.asOfDate, accent: pace.accentColor }
+    {
+      stats: pace.stats,
+      asOfDate: pace.asOfDate,
+      accent: pace.accentColor,
+      accountMonths: accountMonths(ctx),
+    }
+  );
+};
+
+/**
+ * /timeline/{YYYY-MM}: one finished month of an airline's rollout, from the
+ * install log's stored rows. Rides the /timeline route tag through the
+ * "/timeline/" prefix, so it adds no tag. The month in progress, a month
+ * before FIRST_ACCOUNT_MONTH and a month with no listing answer 404; a month
+ * with fewer than MIN_ACCOUNT_LISTINGS answers, noindexed and unlinked.
+ */
+const timelineMonthPage: Handler = (ctx) => {
+  const month = ctx.url.pathname.slice("/timeline/".length);
+  if (month === "") return redirect("/timeline", 301);
+  const nowMs = Date.now();
+  if (!servesMonthAccounts(ctx) || !isFinishedMonth(month, nowMs)) return notFound(ctx.site);
+  const cfg = siteAirline(ctx.site);
+  const { reader } = ctx;
+  const listings = reader.getInstallsBetween(`${month}-01`, lastDayOf(month));
+  if (listings.length === 0) return notFound(ctx.site);
+  const programme = reader.getProgrammeHeadline();
+  const account = computeMonthAccount({
+    month,
+    listings,
+    planes: reader.getStarlinkPlanes(),
+    daily: reader.getDailyInstalls(),
+    targets: rolloutTargets(cfg.code),
+    rosterTotal: programme?.total ?? reader.getTotalCount(),
+    firstFlights: reader.getFirstFlights(listings.map((l) => l.TailNumber)),
+    milestones: getTimeline(cfg.code)?.milestones ?? [],
+  });
+  const name = monthTitle(month);
+  const lead = monthLead(account, cfg.shortName);
+  return renderSubPage(
+    ctx,
+    TimelineMonthPage,
+    `/timeline/${month}`,
+    {
+      siteTitle: monthPageTitle(account, cfg.shortName, TITLE_MAX),
+      siteDescription: lead,
+      keywords: null,
+      ogTitle: `${cfg.shortName} Starlink rollout, ${name}`,
+      ogDescription: lead,
+      ogType: "article",
+      ...(account.indexable ? {} : { robotsMeta: "noindex, follow" }),
+    },
+    {
+      account,
+      months: accountMonths(ctx, nowMs).map((m) => m.month),
+      asOf: asOfLabel(reader.getLastUpdatedRaw(), nowMs),
+    },
+    200,
+    `${addMonths(month, 1)}-01`
   );
 };
 
@@ -8390,6 +8496,8 @@ export function createApp(
     ["/compare/", read(comparePage, "comparePages")],
     ["/static/", { handler: staticFamily }],
     ["/fleet/", read(fleetSubPage)],
+    // Month accounts share /timeline's route tag (the set dedupes it).
+    ["/timeline/", read(timelineMonthPage, "timelinePage")],
   ];
 
   function match(pathname: string): { entry: Route; route: string } | null {

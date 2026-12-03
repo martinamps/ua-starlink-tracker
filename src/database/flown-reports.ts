@@ -95,3 +95,47 @@ export function flownReportsSince(db: Database, airline: string, sinceSec: numbe
     .get(airline, hourOf(sinceSec)) as { n: number };
   return row.n;
 }
+
+/**
+ * The two rows the live check of 3 Dec 2026 stored after #474 went live: two
+ * taps of "It had Starlink" on UA5212 25 Nov, the SFO leg, sent by the team
+ * from a machine whose address changed between them, so both were kept. They
+ * are the team's word, not travellers', and made the page say "2 travellers".
+ * Every column is pinned, the hour too (05:00Z on 3 Dec, past before this
+ * shipped, so no later tap can carry it), and at most two rows go.
+ */
+export const LAUNCH_TEST_REPORTS = {
+  airline: "UA",
+  flightNumber: "UA5212",
+  depDate: "2026-11-25",
+  origin: "SFO",
+  tail: "N627SY",
+  ourAnswer: "unsaid",
+  said: "had",
+  reportedHour: 1796274000,
+  max: 2,
+} as const;
+
+export function dropLaunchTestReports(db: Database): number {
+  const t = LAUNCH_TEST_REPORTS;
+  return db
+    .query(
+      `DELETE FROM flown_reports WHERE id IN (
+         SELECT id FROM flown_reports
+         WHERE airline = ? AND flight_number = ? AND dep_date = ? AND origin = ?
+           AND tail_number = ? AND our_answer = ? AND said = ? AND reported_hour = ?
+         ORDER BY id LIMIT ?
+       )`
+    )
+    .run(
+      t.airline,
+      t.flightNumber,
+      t.depDate,
+      t.origin,
+      t.tail,
+      t.ourAnswer,
+      t.said,
+      t.reportedHour,
+      t.max
+    ).changes;
+}

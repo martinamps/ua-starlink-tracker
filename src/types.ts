@@ -18,6 +18,9 @@ export interface Aircraft {
   TailNumber: string;
   OperatedBy: string;
   fleet: SubfleetKey;
+  /** Sheet read only, never stored: the type a mainline row's tab names
+   * (mainlineTabAircraft), the last fallback for a tail with no other type. */
+  tab_aircraft?: string;
 }
 
 export interface Flight {
