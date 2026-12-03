@@ -12,9 +12,69 @@ import { longDate, probLabel, shareLabel, shortDate } from "../components/ui/for
 import { esc } from "./esc";
 import { shareControlHtml } from "./share";
 
-/** The viewer's local calendar day; toISOString() is the UTC day, which is
- * already tomorrow for US evenings. */
-const localToday = () => new Date().toLocaleDateString("en-CA");
+/** The viewer's local calendar day, `offset` days on; toISOString() is the
+ * UTC day, which is already tomorrow for US evenings. */
+export function localDay(offset = 0, now = new Date()): string {
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+  return day.toLocaleDateString("en-CA");
+}
+
+/** Which day chip a date field's value is: today and tomorrow by the viewer's
+ * own calendar, any other date "other", and an empty field none. */
+export function dayChipFor(value: string, now = new Date()): "today" | "tomorrow" | "other" | null {
+  if (!value) return null;
+  if (value === localDay(0, now)) return "today";
+  if (value === localDay(1, now)) return "tomorrow";
+  return "other";
+}
+
+type Plausible = (event: string, options: { props: Record<string, string> }) => void;
+
+/**
+ * The day chips before a form's date (FlightSearchForm). Today and Tomorrow
+ * set the date by the viewer's calendar; Other day hands over to the date
+ * field and opens its picker. The pressed chip follows the field, so a date
+ * typed or picked there presses the chip it is. Each tap is counted in
+ * Plausible as "Day chip", with the day and the form's id.
+ */
+function wireDayChips(form: HTMLFormElement, date: HTMLInputElement): void {
+  const chips = Array.from(form.querySelectorAll<HTMLButtonElement>("button[data-day]"));
+  if (chips.length === 0) return;
+  // Other day stays pressed while the field is still empty after its tap.
+  let chosenOther = false;
+  const press = (day: string | null) => {
+    for (const chip of chips) chip.setAttribute("aria-pressed", String(chip.dataset.day === day));
+  };
+  const sync = () => {
+    const day = dayChipFor(date.value);
+    if (day) chosenOther = false;
+    press(day ?? (chosenOther ? "other" : null));
+  };
+  for (const chip of chips) {
+    chip.addEventListener("click", () => {
+      const day = chip.dataset.day ?? "";
+      const plausible = (window as unknown as { plausible?: Plausible }).plausible;
+      plausible?.("Day chip", { props: { day, form: form.id } });
+      if (day === "today" || day === "tomorrow") {
+        date.value = localDay(day === "today" ? 0 : 1);
+        sync();
+        return;
+      }
+      chosenOther = true;
+      press("other");
+      date.focus();
+      // Opens the calendar where the browser can; elsewhere the focus is enough.
+      try {
+        date.showPicker?.();
+      } catch {
+        // Not allowed here (a cross-origin frame, an old browser).
+      }
+    });
+  }
+  date.addEventListener("input", sync);
+  date.addEventListener("change", sync);
+  sync();
+}
 
 function permalinkFor(rules: FlightInputRules, raw: string, date: string): string {
   // An unparseable entry still goes to the router, which explains itself.
@@ -398,7 +458,8 @@ export function wireFlightSearchForms(onChecked?: OnChecked): void {
     const number = form.querySelector('input[name="flight_number"]') as HTMLInputElement | null;
     const date = form.querySelector('input[name="date"]') as HTMLInputElement | null;
     if (!number) continue;
-    if (date && !date.value && form.dataset.prefillDate !== undefined) date.value = localToday();
+    if (date && !date.value && form.dataset.prefillDate !== undefined) date.value = localDay();
+    if (date) wireDayChips(form, date);
     const mode = form.dataset.flightSearch;
     if (mode === "check-any") {
       wireCheckAny(form, onChecked);

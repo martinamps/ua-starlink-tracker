@@ -13,6 +13,10 @@
  *    under the answer stay hidden and disabled until it does.
  *  - "report" (onboard banner): no date, no navigation; the banner module
  *    owns the submit.
+ *
+ * Before the date sit three day chips, Today, Tomorrow and Other day, so a
+ * traveller picks the day in one tap. Not on a form for a flight already
+ * taken (`requireDate`), where tomorrow can't be the answer.
  */
 import { Fragment, type ReactNode } from "react";
 import { flightInputRules } from "../airlines/flight-number";
@@ -23,12 +27,21 @@ import {
   siteAirline,
 } from "../airlines/registry";
 import { RETIRED_CODE_NOTES } from "../airlines/untracked-airline";
-import { ClientScriptTag, buttonClass } from "./layout";
+import { ClientScriptTag, TOGGLE_CHIP, buttonClass } from "./layout";
 
 /** The form's input look, for `extra` fields (a select) that must match it. */
 export const FIELD_CLASS =
   "w-full min-w-0 min-h-11 rounded border border-neutral bg-base px-3 py-2 text-base text-primary placeholder-muted focus:border-accent focus:outline-none sm:text-sm";
 const LABEL = "mb-1 block text-xs text-muted";
+
+/** The day chips before the date field: the browser sets the date from the
+ * viewer's own calendar (src/client/flight-search.ts), so with scripts off
+ * they would do nothing, and a browser that runs none hides them. */
+const DAY_CHIPS = [
+  ["today", "Today"],
+  ["tomorrow", "Tomorrow"],
+  ["other", "Other day"],
+] as const;
 
 /** The example in the aircraft-type field, where no airline's own is known. */
 const TYPE_EXAMPLE = "Airbus A350-1000";
@@ -104,6 +117,9 @@ export function FlightSearchForm({
   // saves a field's height; where the date can't keep its 10rem (a large root
   // font), the button drops under it, full width. Not where another field joins.
   const pairDate = mode !== "report" && !extra;
+  const dayChips = mode !== "report" && !requireDate;
+  // A prefilled empty date becomes the viewer's today, so Today starts pressed.
+  const pressedAtLoad = prefillDate && !date ? "today" : null;
   const rules = mode === "permalink" && cfg ? JSON.stringify(flightInputRules(cfg)) : undefined;
   const checkPages =
     mode === "check-any" && answer === "tracked"
@@ -159,12 +175,39 @@ export function FlightSearchForm({
         {mode !== "report" && (
           <div
             className={
-              pairDate ? "min-w-[min(10rem,100%)] max-sm:flex-[999_1_0%] sm:w-44" : "sm:w-44"
+              pairDate
+                ? `min-w-[min(10rem,100%)] max-sm:flex-[999_1_0%] ${dayChips ? "sm:w-52" : "sm:w-44"}`
+                : dayChips
+                  ? "sm:w-52"
+                  : "sm:w-44"
             }
           >
             <label htmlFor={`${id}-date`} className={label}>
               Date
-            </label>
+            </label>{" "}
+            {/* Three to a row while each holds 4rem ("Tomorrow" in its chip),
+                fewer under a large font, so a word never spills its chip. */}
+            {dayChips && (
+              <fieldset
+                id={`${id}-days`}
+                data-day-chips=""
+                className="mb-1.5 grid grid-cols-[repeat(auto-fit,minmax(min(4rem,100%),1fr))] gap-1 [@media(scripting:none)]:hidden"
+              >
+                <legend className="sr-only">Day</legend>{" "}
+                {DAY_CHIPS.map(([day, text]) => (
+                  <Fragment key={day}>
+                    <button
+                      type="button"
+                      data-day={day}
+                      aria-pressed={pressedAtLoad === day ? "true" : "false"}
+                      className={TOGGLE_CHIP}
+                    >
+                      {text}
+                    </button>{" "}
+                  </Fragment>
+                ))}
+              </fieldset>
+            )}{" "}
             <input
               type="date"
               id={`${id}-date`}
