@@ -317,8 +317,8 @@ async function closeBrowser(browser: Browser): Promise<void> {
  *
  * page.evaluate has no timeout, so a hung FR24 page never returns and the
  * browser's ~1.7 GB stays held (24 Nov, Qatar). Each airline races a deadline;
- * when it trips, the browser is closed (which rejects the hung call) and the
- * next airline launches a fresh one.
+ * when it trips, the browser is closed (which rejects the hung call). Any other
+ * failed airline closes it too, so the next airline launches a fresh one.
  *
  * Airlines that failed get one more try, after the others, in a fresh browser.
  * On 3 Dec Hawaiian and Qatar each hung to the deadline while the airline
@@ -362,7 +362,22 @@ export async function syncFullFleet(
     ]);
     clearTimeout(timer);
 
-    if (outcome !== FR24_DEADLINE_ERROR) return outcome;
+    const dropBrowser = async () => {
+      const used = browser;
+      browser = null;
+      if (used) await closeBrowser(used);
+    };
+
+    if (outcome !== FR24_DEADLINE_ERROR) {
+      // A page step that fails in its own time leaves behind the browser that
+      // stalled it; on 3 Dec both hangs were the second page in one browser,
+      // and the airlines after them passed only in a fresh one.
+      if (!outcome.success) {
+        info(`fleet-sync: FR24 ${cfg.code} failed; closing browser before the next airline`);
+        await dropBrowser();
+      }
+      return outcome;
+    }
 
     abort.abort();
     logError(
@@ -373,9 +388,7 @@ export async function syncFullFleet(
       airline: normalizeAirlineTag(cfg.code),
       status: "timeout",
     });
-    const hung = browser;
-    browser = null;
-    await closeBrowser(hung);
+    await dropBrowser();
     return failedSync(cfg, FR24_DEADLINE_ERROR);
   };
 
