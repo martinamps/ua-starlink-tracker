@@ -12,6 +12,7 @@
 
 import { aircraftName } from "../airlines/aircraft-families";
 import { TITLE_MAX } from "../airlines/aircraft-pages";
+import { listed, typeGapSentences } from "../airlines/published-count";
 import type { AirlineConfig } from "../airlines/registry";
 import { fmt, zonedDeparture } from "../components/ui/format";
 import { countOnLocalDay, nextLocalDay } from "../database/airports";
@@ -91,7 +92,22 @@ export interface AirportBoard {
   } | null;
   /** The airport's local tomorrow and the departures in `departures` on it. */
   tomorrow: { date: string; departures: number } | null;
+  /**
+   * Types the airline's own chart counts with Starlink beyond the planes we
+   * name (Alaska's 737 MAX 9s): their departures can't be on this board, so
+   * its counts are a floor and its "none" only covers the planes we name.
+   * Null where the named planes cover the chart, or there is no chart.
+   */
+  unnamed: { sentence: string; types: string[] } | null;
   indexable: boolean;
+}
+
+/** The chart's types we can't name by tail, as the page words them. */
+function unnamedTypes(cfg: AirlineConfig, reader: ScopedReader): AirportBoard["unnamed"] {
+  const gaps = reader.getProgrammeHeadline()?.chartGaps;
+  const sentence = gaps ? typeGapSentences(cfg, gaps) : null;
+  if (!gaps || !sentence) return null;
+  return { sentence, types: gaps.types.map((t) => aircraftName(t.family)) };
 }
 
 export function buildAirportBoard(
@@ -173,6 +189,7 @@ export function buildAirportBoard(
     tomorrow: tomorrowDate
       ? { date: tomorrowDate, departures: countOnLocalDay(airport, tomorrowDate, departures) }
       : null,
+    unnamed: unnamedTypes(cfg, reader),
     indexable: meetsIndexBar(airport, flown?.starlink ?? 0),
   };
 }
@@ -261,19 +278,34 @@ export const perDayLabel = (n: number) => fmt(n, n >= 10 ? 0 : 1);
  * has to make room.
  */
 export function airportDek(board: AirportBoard, { destinations = true } = {}): string {
-  const { place, airline, windowHours, history } = board;
+  const { place, airline, windowHours, history, unnamed } = board;
   const n = board.departures.length;
   const window = `the next ${windowHours} hours`;
   if (n > 0) {
     const m = board.destinations.filter((d) => d.departures.length > 0).length;
     const to = destinations ? `, to ${fmt(m)} ${plural(m, "destination")}` : "";
-    return `${fmt(n)} ${airline} ${plural(n, "departure")} from ${place} in ${window} ${n === 1 ? "is on a Starlink plane" : "are on Starlink planes"}${to}.`;
+    // Planes the chart counts and we can't name may fly more: a floor.
+    const count = unnamed ? `At least ${fmt(n)}` : fmt(n);
+    return `${count} ${airline} ${plural(n, "departure")} from ${place} in ${window} ${n === 1 ? "is on a Starlink plane" : "are on Starlink planes"}${to}.`;
   }
-  const none = `No Starlink plane is assigned to ${article(airline)} ${airline} departure from ${place} in ${window}`;
+  // A "none" can only speak for the planes we name.
+  const plane = unnamed ? "plane we can name as having Starlink" : "Starlink plane";
+  const none = `No ${plane} is assigned to ${article(airline)} ${airline} departure from ${place} in ${window}`;
   if (history.starlink > 0) {
     return `${none}. Starlink planes flew ${fmt(history.starlink)} from here in the last ${history.days} days.`;
   }
-  return `${none}, and none flew from here in the last ${history.days} days.`;
+  return `${none}, and none${unnamed ? " we name" : ""} flew from here in the last ${history.days} days.`;
+}
+
+/**
+ * Why a flight may be missing from the board: the chart's sentence, then what
+ * it means at this airport. Null where nothing is missing by type.
+ */
+export function airportUnnamedNote(board: AirportBoard): string | null {
+  const { unnamed, airline, airport } = board;
+  if (!unnamed) return null;
+  const types = listed(unnamed.types).replace(/ and /g, " or ");
+  return `${unnamed.sentence} Their departures can't be listed here, so ${article(airline)} ${airline} ${types} flight from ${airport} that isn't on this page may still have Starlink.`;
 }
 
 /**

@@ -3243,7 +3243,7 @@ The homepage element with HTML id \`starlink-stat\` gives the count: how many ${
       ? `**"Which ${boardPair.origin} to ${boardPair.destination} flight should I book for Starlink?"** → https://${host}/route-planner/${boardPair.origin}/${boardPair.destination} lists every recent nonstop with its Starlink odds, departure time, aircraft and assigned plane (\`GET https://${host}/api/route-flights?origin=${boardPair.origin}&destination=${boardPair.destination}\`, optional \`&date=YYYY-MM-DD\`). Planes can be swapped before departure.`
       : null,
     boardAirport
-      ? `**"Which flights from ${boardAirport} have Starlink?"** → https://${host}/routes/${boardAirport} lists every ${name} departure from ${boardAirport} with a Starlink plane assigned in the next ${DEPARTURE_WINDOW_HOURS} hours, by destination, and how many Starlink planes flew from there in the last few days.`
+      ? `**"Which flights from ${boardAirport} have Starlink?"** → https://${host}/routes/${boardAirport} lists every ${name} departure from ${boardAirport} with ${programme?.chartGaps?.types.length ? "a plane we can name as having Starlink" : "a Starlink plane"} assigned in the next ${DEPARTURE_WINDOW_HOURS} hours, by destination, and how many Starlink planes flew from there in the last few days.`
       : null,
     exampleTail
       ? `**"Does plane ${exampleTail} have Starlink?"** → https://${host}/fleet/${exampleTail} answers for that one aircraft: whether it has Starlink, when it joined the list, what our last check of it read, and its coming flights. Every ${name} aircraft has one, at the same address with its own tail number.`

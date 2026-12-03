@@ -1950,6 +1950,9 @@ export const SITES: Record<string, SiteConfig> = {
       intentPages: true,
       freePage: true,
       flownReports: true,
+      // Departures on the planes we name; the page says which types the
+      // chart counts that we can't (api/airport-board.ts, unnamed).
+      airportPages: true,
     },
   },
   qatar: {
