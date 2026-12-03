@@ -88,7 +88,10 @@ describe("a listed tail FR24 doesn't know yet", () => {
     // N14502 is in FR24's fleet under its full name; N94750 is not.
     addFleet(db, "N14502", "unknown", { aircraftType: "Airbus A321-271NX" });
     const read = await readSheet();
-    expect(updateDatabase(db, 900, read.starlinkAircraft, STATS, "UA", read.modNotes)).toBeNull();
+    // N94750's own induction note would hold it out of the CSV until its day
+    // has passed (sheet-induction-hold.test.ts); the type is this test's business.
+    expect(read.modNotes.map((n) => n.tail)).toEqual(["N94750"]);
+    expect(updateDatabase(db, 900, read.starlinkAircraft, STATS, "UA", [])).toBeNull();
 
     expect(storedType(db, "N94750")).toBe("Airbus A321neo");
     expect(storedType(db, "N14502")).toBe("Airbus A321-271NX");

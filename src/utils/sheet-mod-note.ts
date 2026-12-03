@@ -1,7 +1,8 @@
 /**
  * The mainline fleet sheet's hangar notes ("MIA Mod SL 11/2/26 ERS 12/17"):
  * station, "Mod", what is being fitted, the day it went in, and the sheet's
- * estimated return to service.
+ * estimated return to service. Also its induction notes ("Enroute TPA
+ * Induction 12/4/26"): a jet on its way to the shop, its work still ahead.
  *
  * The cells are typed by hand by people we don't know, so this reads one
  * grammar and nothing else. A cell that strays from it ("11/1626", a trailing
@@ -17,6 +18,12 @@ const KNOWN_WORK = new Set(["NEXT", "SL", "STC"]);
 
 const NOTE_RE =
   /^([A-Z]{3}) MOD ([A-Z]+\?*(?:\/[A-Z]+\?*)*) ?(\d{1,2})\/(\d{1,2})(?:\/(\d{2}))?(?: ERS(?: (\d{1,2})\/(\d{1,2}))?)?$/;
+
+/** The induction notes as the sheet types them (3 Dec 2026): "Enroute TPA
+ * Induction 12/4/26" and "Expected TPA Induction 12/5/26" on the A321neo tab,
+ * and a bare "PDX Induction 11/30/26" on the 737 MAX 9 tab. */
+const INDUCTION_RE =
+  /^(?:(?:ENROUTE|EXPECTED) )?([A-Z]{3}) INDUCTION (\d{1,2})\/(\d{1,2})(?:\/(\d{2}))?$/;
 
 const DAY_MS = 86_400_000;
 
@@ -74,7 +81,10 @@ function returnDate(month: number, day: number, start: string): string | null {
   return null;
 }
 
-export type ParsedModNote = Pick<SheetModNote, "station" | "started" | "due_back" | "unsure">;
+export type ParsedModNote = Pick<SheetModNote, "station" | "started" | "due_back" | "unsure"> & {
+  /** An induction note: `started` is the day the jet is due in, not a day it went in. */
+  induction?: true;
+};
 
 /**
  * A Starlink hangar note, or null for anything else: another kind of mod, a
@@ -83,9 +93,17 @@ export type ParsedModNote = Pick<SheetModNote, "station" | "started" | "due_back
  * `unsure` is the sheet's own doubt, kept as doubt: "SL?" with its question
  * mark, or the 757's "STC", which is a Starlink fit only on the word of the
  * row's "To Rcv Starlink" cell.
+ *
+ * An induction note names no work, so it is a Starlink note only on the word
+ * of the row's own Wi-Fi cell (`listsStarlink`): on any other row it is a shop
+ * visit for something else, and yields null.
  */
 export function parseModNote(
-  cell: { note: string | null | undefined; toReceiveStarlink?: string | null },
+  cell: {
+    note: string | null | undefined;
+    toReceiveStarlink?: string | null;
+    listsStarlink?: boolean;
+  },
   today: string
 ): ParsedModNote | null {
   const text = (cell.note ?? "")
@@ -93,6 +111,13 @@ export function parseModNote(
     .trim()
     .toUpperCase();
   if (text.length === 0 || text.length > 60) return null;
+  const inducted = INDUCTION_RE.exec(text);
+  if (inducted) {
+    if (!cell.listsStarlink) return null;
+    const [, station, im, id, iyy] = inducted;
+    const due = startDate(Number(im), Number(id), iyy, today);
+    return due ? { station, started: due, due_back: null, unsure: false, induction: true } : null;
+  }
   const m = NOTE_RE.exec(text);
   if (!m) return null;
   const [, station, work, sm, sd, syy, rm, rd] = m;
@@ -113,8 +138,13 @@ export function parseModNote(
   return { station, started, due_back, unsure: !starlinkSure };
 }
 
-/** The last day a note speaks for its tail. */
-export function modHoldsUntil(n: Pick<SheetModNote, "started" | "due_back">): string {
+/** The last day a note speaks for its tail. An induction note speaks until
+ * its day has passed: from then the jet may be in the shop, and the listing
+ * counts as any other does until the sheet writes the visit as a mod. */
+export function modHoldsUntil(
+  n: Pick<SheetModNote, "started" | "due_back"> & { induction?: boolean }
+): string {
+  if (n.induction) return n.started;
   return n.due_back ? addDays(n.due_back, MOD_GRACE_DAYS) : addDays(n.started, MOD_UNDATED_DAYS);
 }
 

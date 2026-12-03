@@ -50,6 +50,8 @@ const STATION_NAMES: Record<string, string> = {
   VCV: "Victorville, CA",
   CWF: "Lake Charles, LA",
   SAT: "San Antonio, TX",
+  TPA: "Tampa, FL",
+  PDX: "Portland, OR",
 };
 
 // "MLB (Melbourne, FL)" — the code stays first so the vocabulary gets taught,
@@ -88,10 +90,12 @@ export function pipelinePhrase(state: FleetProgressTailRow["state"], loc: string
  * The fleet sheet's hangar note as a phrase: "being fitted with Starlink at
  * MIA (Miami, FL), due back about Dec 17". The date is the sheet's own month
  * and day; with none, the phrase carries none. A note the sheet itself doubts
- * says so and claims no fit.
+ * says so and claims no fit. An induction note claims no fit either: the jet
+ * is only due in ("due in a hangar at TPA (Tampa, FL) about Dec 4").
  */
 export function fittingPhrase(n: SheetModNote, today = utcToday()): string {
   const where = `at ${stationPhrase(n.station)}`;
+  if (n.induction) return `due in a hangar ${where} about ${monthDay(n.started)}`;
   const lead = n.unsure
     ? `in a hangar ${where}, possibly for Starlink`
     : `being fitted with Starlink ${where}`;

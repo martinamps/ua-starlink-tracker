@@ -398,7 +398,11 @@ export async function fetchAllSheets(
         if (!tail) continue;
         tabTails.add(tail);
         const note = parseModNote(
-          { note: statusCell(row), toReceiveStarlink: row["To Rcv Starlink"] },
+          {
+            note: statusCell(row),
+            toReceiveStarlink: row["To Rcv Starlink"],
+            listsStarlink: normalizeSheetWifi(row.WiFi, sheet.fleet) !== null,
+          },
           today
         );
         if (note && !tabNotes.has(tail)) tabNotes.set(tail, { ...note, tail });

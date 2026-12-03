@@ -328,11 +328,14 @@ export interface SheetModNote {
   tail: string;
   /** Three-letter station code as the sheet types it. */
   station: string;
+  /** The day the jet went in; for an induction note, the day it is due in. */
   started: string;
   /** The sheet's estimated return to service; null when it gives none. */
   due_back: string | null;
   /** The sheet itself doubts this is a Starlink fit ("SL?", "STC"). */
   unsure: boolean;
+  /** The jet is due in for induction on `started`: its work has not begun. */
+  induction?: boolean;
   /** The last day the note speaks for the tail. */
   holds_until: string;
   read_at: number;

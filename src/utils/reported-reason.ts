@@ -22,6 +22,8 @@ export function reportedClause(r: Reported, who: "our" | "this tracker's" = "our
       return `${check} still reads ${r.observed_wifi}`;
     case "no_wifi":
       return `${check} reads no Wi-Fi, and has never read Starlink on it`;
+    case "fit_pending":
+      return "the sheet's own note says the install is under way or still to come";
     default:
       return r.checks_since_listed === 0
         ? `${we} not checked it since first seeing the listing`
