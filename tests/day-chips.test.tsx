@@ -72,6 +72,17 @@ describe("which forms carry the day chips", () => {
     expect(form({ requireDate: true })).not.toContain("data-day-chips");
   });
 
+  // Air France's form shares its row with an aircraft-type select: a wider date
+  // there squeezed the flight number to 45 px at 640.
+  test("the date column widens for the chips only where no other field shares the row", () => {
+    const dateColumn = (html: string) =>
+      html.match(/<div class="([^"]*)"><label for="f-date"/)?.[1] ?? "";
+    expect(dateColumn(form())).toContain("sm:w-52");
+    const withExtra = form({ extra: <select name="x" /> });
+    expect(withExtra).toContain("data-day-chips");
+    expect(dateColumn(withExtra)).toBe("sm:w-44");
+  });
+
   test("Today arrives pressed only where the page fills in the viewer's today", () => {
     expect(pressed(form({ prefillDate: true }))).toEqual(["today"]);
     expect(pressed(form({ prefillDate: true, date: "2026-12-20" }))).toEqual([]);
@@ -225,6 +236,23 @@ describe.skipIf(!CHROMIUM)("the chips in a browser", () => {
     expect(await date.inputValue()).toBe(TODAY);
     await page.getByRole("button", { name: "Other day" }).click();
     expect(await page.evaluate(() => document.activeElement?.id)).toBe("check-flight-form-date");
+    // The picker closed with nothing picked: the field, and so the form, still
+    // say today, and so does the pressed chip.
+    await page.keyboard.press("Escape");
+    expect(await date.inputValue()).toBe(TODAY);
+    expect(await states(page, "check-flight-form")).toEqual({
+      today: "true",
+      tomorrow: "false",
+      other: "false",
+    });
+    // An empty field has no day yet: Other day stays pressed after its tap.
+    await date.fill("");
+    expect(await states(page, "check-flight-form")).toEqual({
+      today: "false",
+      tomorrow: "false",
+      other: "false",
+    });
+    await page.getByRole("button", { name: "Other day" }).click();
     expect((await states(page, "check-flight-form")).other).toBe("true");
     // A date set in the field presses the chip it is.
     await date.fill(LATER);

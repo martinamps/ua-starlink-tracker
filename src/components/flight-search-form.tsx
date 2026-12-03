@@ -175,11 +175,11 @@ export function FlightSearchForm({
         {mode !== "report" && (
           <div
             className={
+              // Wider for the chips only where the number field has the row's
+              // room to give; beside an `extra` field the chips wrap instead.
               pairDate
                 ? `min-w-[min(10rem,100%)] max-sm:flex-[999_1_0%] ${dayChips ? "sm:w-52" : "sm:w-44"}`
-                : dayChips
-                  ? "sm:w-52"
-                  : "sm:w-44"
+                : "sm:w-44"
             }
           >
             <label htmlFor={`${id}-date`} className={label}>

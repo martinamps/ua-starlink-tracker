@@ -398,10 +398,11 @@ const CHIP = {
 export const chipClass = (size: keyof typeof CHIP = "md") => CHIP[size];
 
 /** A chip that is a toggle button: the chip's look, with its pressed state
- * (aria-pressed) drawn in the accent, as the fleet filters draw theirs. Words
- * in the body face, not the chip's code face: these are words, not codes. */
+ * (aria-pressed) drawn in the accent, as the fleet filters draw theirs. Its
+ * edge is a control's (border-neutral, 3:1), not a link chip's. Words in the
+ * body face, not the chip's code face: these are words, not codes. */
 export const TOGGLE_CHIP =
-  "inline-flex min-h-8 items-center justify-center rounded border border-subtle bg-surface-elevated px-1 py-1 text-center text-xs leading-tight text-secondary transition-colors hover:border-accent hover:text-accent aria-pressed:border-accent aria-pressed:bg-accent/20 aria-pressed:text-accent";
+  "inline-flex min-h-8 items-center justify-center rounded border border-neutral bg-surface-elevated px-1 py-1 text-center text-xs leading-tight text-secondary transition-colors hover:border-accent hover:text-accent aria-pressed:border-accent aria-pressed:bg-accent/20 aria-pressed:text-accent";
 
 /** A small link tag: flight numbers, routes, airline pairs. */
 export function Chip({

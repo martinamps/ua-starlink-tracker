@@ -40,7 +40,8 @@ type Plausible = (event: string, options: { props: Record<string, string> }) => 
 function wireDayChips(form: HTMLFormElement, date: HTMLInputElement): void {
   const chips = Array.from(form.querySelectorAll<HTMLButtonElement>("button[data-day]"));
   if (chips.length === 0) return;
-  // Other day stays pressed while the field is still empty after its tap.
+  // Other day stays pressed after its tap only while the field is empty: a
+  // field that still holds today's date says Today, whatever was tapped.
   let chosenOther = false;
   const press = (day: string | null) => {
     for (const chip of chips) chip.setAttribute("aria-pressed", String(chip.dataset.day === day));
@@ -60,8 +61,8 @@ function wireDayChips(form: HTMLFormElement, date: HTMLInputElement): void {
         sync();
         return;
       }
-      chosenOther = true;
-      press("other");
+      chosenOther = !date.value;
+      sync();
       date.focus();
       // Opens the calendar where the browser can; elsewhere the focus is enough.
       try {
