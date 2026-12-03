@@ -323,6 +323,7 @@ import {
   metrics,
   normalizeAircraftType,
   normalizeAirlineTag,
+  normalizeHttpMethod,
   normalizeScopeTag,
   requestClientTags,
   withSpan,
@@ -692,7 +693,7 @@ function countRequest(
 ): void {
   const client = requestClientTags(req, url);
   metrics.increment(COUNTERS.HTTP_REQUEST, {
-    method: req.method,
+    method: normalizeHttpMethod(req.method),
     route: metricRoute(m),
     status_code: status,
     tenant: tenantScope(tenant),
@@ -1978,14 +1979,25 @@ function planRouteAnswer(
   };
 }
 
+/** `max_stops` as the planner takes it: 0 to 3, read as before for any
+ * whole number from zero up, and the default for anything else. A negative
+ * or wordy value answered "within -1 stops" and "within NaN stops"; a bad
+ * value is ignored, never an error, so no caller that sent one breaks. */
+export function planMaxStops(param: string | null): number {
+  const asked = param ? Number.parseInt(param, 10) : Number.NaN;
+  // "-0.5" parses to -0, which passes `>= 0`.
+  return Number.isInteger(asked) && asked >= 0 && !Object.is(asked, -0)
+    ? Math.min(asked, 3)
+    : PLAN_MAX_STOPS;
+}
+
 const apiPlanRoute: Handler = (ctx) => {
   const params = ctx.url.searchParams;
-  const maxStopsParam = params.get("max_stops");
   const answer = planRouteAnswer(ctx, {
     origin: params.get("origin"),
     destination: params.get("destination"),
     date: params.get("date"),
-    maxStops: maxStopsParam ? Math.min(Number.parseInt(maxStopsParam, 10), 3) : PLAN_MAX_STOPS,
+    maxStops: planMaxStops(params.get("max_stops")),
   });
   return "error" in answer ? jsonError(answer.status, answer.error) : json(answer.body);
 };
@@ -8290,7 +8302,10 @@ export function createApp(
         ? new URL(req.url)
         : null;
     if (!url) {
-      metrics.increment(COUNTERS.HTTP_BAD_HOST, { method: req.method, airline: "unknown" });
+      metrics.increment(COUNTERS.HTTP_BAD_HOST, {
+        method: normalizeHttpMethod(req.method),
+        airline: "unknown",
+      });
       return finalizeResponse(
         text("Bad Request", "text/plain", { status: 400, cache: CACHE.noStore }),
         true

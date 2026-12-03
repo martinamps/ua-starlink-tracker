@@ -394,7 +394,9 @@ describe("the layout", () => {
   // 1,000: the four-figure number must still fit left of the plot. A browser
   // measures the drawn text in tests/stated-counts-in-browser.test.ts; this
   // holds the room against a width per character wider than any figure.
-  test("the room left of the plot fits every scale number, and today's stays as it was", () => {
+  // It asserts the rule, never today's room: the facts change most days, and
+  // the commit that adds United's next count must not have to edit this test.
+  test("the room left of the plot fits every scale number, and stays 32 while they are short", () => {
     const united = (count: number) =>
       series.map((s) =>
         s.slug === "united"
@@ -409,7 +411,19 @@ describe("the layout", () => {
       );
     for (const key of variants) {
       const { font } = VARIANTS[key];
-      expect(chartLayout(series, VARIANTS[key]).left, key).toBe(32);
+      for (const [label, drawn] of [
+        ["today", series],
+        ...[100, 400, 700, 1200, 12_000].map((n) => [`United at ${n}`, united(n)] as const),
+      ] as const) {
+        const layout = chartLayout(drawn, VARIANTS[key]);
+        const ticks = layout.panels.flatMap((p) => p.ticks);
+        const where = `${key}, ${label}`;
+        expect(layout.left, where).toBeGreaterThanOrEqual(32);
+        // Three characters ("750") always fitted in 32: the room grows only
+        // for a longer number, so a chart under 1,000 is drawn as it was.
+        if (ticks.every((t) => fmt(t.value).length <= 3)) expect(layout.left, where).toBe(32);
+        else expect(layout.left, where).toBeGreaterThan(32);
+      }
       for (const count of [700, 1200, 12_000]) {
         const layout = chartLayout(united(count), VARIANTS[key]);
         for (const tick of layout.panels.flatMap((p) => p.ticks)) {
