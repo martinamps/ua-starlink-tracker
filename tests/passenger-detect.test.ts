@@ -239,7 +239,8 @@ describe("banner privacy sentence matches what a report stores", () => {
         }),
       })
     );
-    expect(res.status).toBe(202);
+    // A typed flight is answered with our stored plane (onboard-answer.test.ts).
+    expect(res.status).toBe(200);
     const rows = db.query("SELECT * FROM passenger_reports").all() as Row[];
     expect(rows).toHaveLength(1);
     return { row: rows[0], db };
