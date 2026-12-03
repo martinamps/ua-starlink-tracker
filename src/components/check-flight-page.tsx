@@ -1,4 +1,4 @@
-import { type SiteConfig, siteAirline } from "../airlines/registry";
+import { AIRLINES, type SiteConfig, siteAirline } from "../airlines/registry";
 import { listedWording } from "../api/check-flight-core";
 import {
   type AnswerContext,
@@ -123,6 +123,7 @@ export function answerContext(
 ): AnswerContext {
   const cfg = siteAirline(site);
   const origin = dated.leg?.origin ?? flight?.routes[0]?.departure_airport ?? null;
+  const partners = site.features.tailPages ? (cfg.operatingPartners ?? []) : [];
   return {
     flightNumber: dated.flightNumber,
     date: dated.date,
@@ -137,6 +138,7 @@ export function answerContext(
     watchEnabled: watchFeedEnabled(site),
     routePlannerEnabled: site.features.routePlannerPage,
     tailPages: site.features.tailPages,
+    ...(partners.length ? { partnerOperators: partners.map((p) => AIRLINES[p].name) } : {}),
     host: site.canonicalHost,
     shareUrl: datedAnswerUrl(site, dated),
     ...(dated.dayLegs?.length ? { dayLegs: dated.dayLegs } : {}),

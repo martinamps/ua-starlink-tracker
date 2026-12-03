@@ -4315,6 +4315,7 @@ function buildFlightFacts(
         departure_tz: airportTimezone(f.departure_airport) ?? null,
         tail_number: f.tail_number,
         aircraft_type: f.aircraft_type ?? null,
+        airline: f.airline,
         starlink,
         wifiLabel: starlink ? "Starlink" : upcomingWifiLabel(contradictingWifi(f)),
       };
@@ -5970,7 +5971,9 @@ const fleetPage: Handler = (ctx) => {
           listed: listedWithoutPage(ctx, data.families),
           tailUrl: (typed) => tailAnswerUrl(ctx, typed),
           tails: data.allTails.map((t) => t.tail),
-          listedTailHref: (tail) => tailHref(ctx.site, tail) ?? `/fleet#t-${tail}`,
+          listedTailHref: (tail) =>
+            tailHref(ctx.site, tail, data.allTails.find((t) => t.tail === tail)?.airline) ??
+            `/fleet#t-${tail}`,
         });
   if (search?.kind === "go") {
     const href = search.href.startsWith("/")

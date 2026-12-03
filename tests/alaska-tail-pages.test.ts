@@ -8,6 +8,7 @@
 import type { Database } from "bun:sqlite";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
+import { buildAirportBoard } from "../src/api/airport-board";
 import { siteShowsAircraftNotWifi } from "../src/api/check-flight-core";
 import { buildTailPage } from "../src/api/tail-page";
 import { utcDay } from "../src/database/chart-bounds";
@@ -66,7 +67,14 @@ beforeAll(async () => {
   seedRoster(db, "Embraer E175LR", ["N661QX", "N662QX", "N663QX"], "horizon");
   seedRoster(db, "Boeing 737 MAX 8", ["N801AK", "N802AK", "N803AK"], "mainline");
   seedRoster(db, "Boeing 737 MAX 9", ["N901AK", "N902AK", "N903AK"], "mainline");
-  seedRoster(db, "Airbus A321neo", ["N202HA"], "mainline", "HA");
+  // Hawaiian's A321neos are in Alaska's programme, so Alaska's /fleet lists them.
+  seedRoster(db, "Airbus A321neo", ["N202HA", "N205HA"], "mainline", "HA");
+  for (const t of ["N202HA", "N205HA"]) {
+    db.query(
+      `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, airline)
+       VALUES ('Airbus A321neo', 'Starlink', 'ha_seed', '2024-09-24', ?, 'Hawaiian Airlines', 'mainline', 'Starlink', 'HA')`
+    ).run(t);
+  }
   await runAlaskaTrackerSync(db, async () => chartHtml());
   nameFromList(db, "N801AK", "Boeing 737 MAX 8");
   nameFromList(db, "N802AK", "Boeing 737 MAX 8");
@@ -93,6 +101,8 @@ beforeAll(async () => {
     airline: "AS",
   });
   addFlight(db, "N801AK", "AS488", "SEA", now + 5 * HOUR, { arrivalAirport: "LAX", airline: "AS" });
+  // An Alaska number on Hawaiian metal.
+  addFlight(db, "N202HA", "AS811", "SEA", now + 3 * HOUR, { arrivalAirport: "HNL", airline: "HA" });
   db.query("INSERT OR REPLACE INTO meta (key, value) VALUES ('AS:lastUpdated', ?)").run(
     new Date((now - HOUR) * 1000).toISOString()
   );
@@ -139,7 +149,7 @@ describe("an Alaska plane's page", () => {
     const m = model("N801AK");
     expect(m?.verdict).toBe("Likely yes");
     expect(m?.answer).toBe("N801AK is on our list of Starlink aircraft.");
-    expect(m?.note).toContain("A community list names it with Starlink.");
+    expect(m?.note).toContain("A community list named it with Starlink.");
     expect(m?.note).toContain(siteShowsAircraftNotWifi(AIRLINES.AS));
     expect(m?.evidence.map((f) => f.value).join(" ")).toContain("from a community list");
     const html = await page("/fleet/N801AK");
@@ -172,6 +182,27 @@ describe("an Alaska plane's page", () => {
     expect(createReaderFactory(db)("AS").resolveTail("N202HA")).toBeNull();
     const res = await get("/fleet/N202HA");
     expect(res.status).not.toBe(200);
+  });
+
+  test("a Hawaiian plane the Alaska site lists is never linked to a page it doesn't have", async () => {
+    const ownLinks = (html: string) =>
+      [...html.matchAll(/href="\/fleet\/(N[A-Z0-9]+)"/g)].map((m) => m[1]);
+    const fleet = await page("/fleet");
+    expect(fleet).toContain('id="t-N202HA"');
+    expect(ownLinks(fleet)).toContain("N661QX");
+    expect(ownLinks(fleet).filter((t) => t.endsWith("HA"))).toEqual([]);
+    const search = await get("/fleet?q=N202HA");
+    expect(search.status).toBe(302);
+    expect(search.headers.get("location")).toBe(`https://${AS}/fleet#t-N202HA`);
+    const answer = await page(`/check-flight/AS811/${day(0)}`);
+    expect(answer).toContain("N202HA");
+    expect(ownLinks(answer)).not.toContain("N202HA");
+    const own = await page(`/check-flight/AS2238/${day(0)}`);
+    expect(ownLinks(own)).toContain("N661QX");
+    // The airport board, once Alaska's airport pages are on, marks the partner's plane.
+    const board = buildAirportBoard(AIRLINES.AS, createReaderFactory(db)("AS"), "SEA", now);
+    const partner = Object.fromEntries(board.departures.map((d) => [d.tail_number, !!d.partner]));
+    expect(partner).toMatchObject({ N202HA: true, N661QX: false });
   });
 
   test("the sitemap lists the planes with Starlink and none that can't be told", async () => {

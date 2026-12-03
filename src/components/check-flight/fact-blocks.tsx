@@ -58,9 +58,9 @@ export function FlightFactBlocks({
                       </span>
                     </div>{" "}
                     <div className="text-muted">
-                      {u.starlink && tailHref(site, u.tail_number) ? (
+                      {u.starlink && tailHref(site, u.tail_number, u.airline) ? (
                         <a
-                          href={tailHref(site, u.tail_number) ?? undefined}
+                          href={tailHref(site, u.tail_number, u.airline) ?? undefined}
                           className="font-mono hover:text-accent transition-colors"
                         >
                           {u.tail_number}

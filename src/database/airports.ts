@@ -33,6 +33,8 @@ export interface AirportDepartureRow {
   tail_number: string;
   aircraft_type: string | null;
   verified: boolean;
+  /** The slot's operating airline: a partner's (Hawaiian on an AS number) may differ. */
+  airline: string;
 }
 
 /**
@@ -69,6 +71,7 @@ function bookableStarlinkDepartures(
             tail_number: r.tail_number,
             aircraft_type: r.aircraft_type ?? null,
             verified: r.verified_wifi === "Starlink",
+            airline: r.airline,
           },
         ]
       : []

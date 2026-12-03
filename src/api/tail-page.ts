@@ -400,8 +400,8 @@ interface SiteOnly {
 }
 
 const LISTED_BY: Record<TailListingOrigin, string | null> = {
-  sheet: "A fleet list names it with Starlink.",
-  community: "A community list names it with Starlink.",
+  sheet: "A fleet list named it with Starlink.",
+  community: "A community list named it with Starlink.",
   discovery: null,
   type_rule: null,
 };

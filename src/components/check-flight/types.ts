@@ -23,6 +23,9 @@ export interface FlightUpcomingDeparture {
   departure_tz?: string | null;
   tail_number: string;
   aircraft_type: string | null;
+  /** The slot's operating airline: a partner's plane (Hawaiian's, on an
+   * Alaska number) has no page on this host. Absent on a stored sighting. */
+  airline?: string;
   /** The slot's current tail passes the equipped test the verdict uses. */
   starlink: boolean;
   wifiLabel: string;

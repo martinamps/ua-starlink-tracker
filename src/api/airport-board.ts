@@ -46,6 +46,8 @@ export interface AirportBoardDeparture {
   aircraft: string | null;
   /** "verified": Starlink confirmed on that plane; "listed": listed as installed. */
   starlink: "verified" | "listed";
+  /** A partner flies it (Hawaiian, on an Alaska number): no page for the plane here. */
+  partner?: true;
 }
 
 export interface AirportBoardDestination {
@@ -115,6 +117,7 @@ export function buildAirportBoard(
         tail_number: d.tail_number,
         aircraft: d.aircraft_type ? aircraftName(d.aircraft_type) : null,
         starlink: d.verified ? "verified" : "listed",
+        ...(d.airline !== cfg.code ? { partner: true as const } : {}),
       };
     });
 
