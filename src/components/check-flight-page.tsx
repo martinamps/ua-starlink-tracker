@@ -43,7 +43,7 @@ import {
   Section,
   SectionTitle,
 } from "./layout";
-import { monthDay, wholeDates, zonedIsoDate } from "./ui/format";
+import { lowerFirst, monthDay, wholeDates, zonedIsoDate } from "./ui/format";
 
 export type {
   AssignedDeparture,
@@ -113,8 +113,6 @@ const typeSettled = (flight: FlightFacts) =>
 /** The flight has a number to quote for other dates, not just "no history yet". */
 const hasUsualFigure = (flight: FlightFacts) =>
   !!flight.prediction?.n_observations || !!flight.typeRule || flight.observedTotal > 0;
-
-const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 export function answerContext(
   site: SiteConfig,

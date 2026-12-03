@@ -1590,6 +1590,7 @@ async function verdictFromRows(
           aircraftType: deps.aircraftType,
           nowMs: now * 1000,
           scheduled: scheduledAircraft(cfg, reader, normalized, date, live, leg),
+          onLeg: legFilter(leg),
           // With no lookup's answer in hand, the mark the last one left stands in.
           unreadAircraft:
             unreadAircraft(raw) > 0 ||
@@ -1650,13 +1651,18 @@ function scheduledAircraft(
       equipped: s.hasStarlink === true,
     }));
   }
-  const onLeg = (r: { departure_airport: string; arrival_airport: string | null }) =>
-    !leg ||
-    ((!leg.origin || rowDeparture(r) === leg.origin) &&
-      (!leg.destination || rowArrival(r) === leg.destination));
+  const onLeg = legFilter(leg);
   return logged
-    .filter((r) => onLeg(r) && !r.equipped)
+    .filter((r) => (!onLeg || onLeg(r.departure_airport, r.arrival_airport)) && !r.equipped)
     .map((r) => ({ tail: r.tail_number, aircraftType: r.aircraft_type, equipped: false }));
+}
+
+/** Whether a logged departure flies the asked leg; undefined when none was asked. */
+export function legFilter(leg?: LegQuery) {
+  if (!leg) return undefined;
+  return (departure: string, arrival: string | null) =>
+    (!leg.origin || normalizeAirportCode(departure) === leg.origin) &&
+    (!leg.destination || normalizeAirportCode(arrival) === leg.destination);
 }
 
 function scopeSegments(segments: FallbackSegment[], leg: LegQuery): LegSelection<FallbackSegment> {

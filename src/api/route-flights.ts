@@ -11,6 +11,7 @@
  */
 
 import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
+import { buildAirlineFlightNumberVariants } from "../airlines/flight-number";
 import type { AirlineConfig } from "../airlines/registry";
 import { formatFactDate } from "../airlines/rollout-facts";
 import { recentFlights } from "../components/route-flights-copy";
@@ -44,13 +45,14 @@ import {
 import {
   USUAL_TIME_DAYS,
   carrierPrediction,
+  chartDaysShare,
   flownPairs,
   legAsPrediction,
   predictLeg,
   predictLegDraws,
 } from "../scripts/starlink-predictor";
 import { airportTimezone, flightDateWindow, isRealIsoDate } from "../utils/airport-tz";
-import { verdictSummary } from "./check-flight-core";
+import { normalizeAirportCode, verdictSummary } from "./check-flight-core";
 
 /** Below this many draws on the leg, its odds are the share of its aircraft types. */
 export const ROUTE_BOARD_MIN_OBSERVATIONS = LEG_MIN_DRAWS;
@@ -260,7 +262,10 @@ function legOdds(
     kind: "no_model",
     window,
     normalized: flightNumber,
-    answer: carrierPrediction(cfg, reader, flightNumber),
+    answer: carrierPrediction(cfg, reader, flightNumber, {
+      onLeg: (o, d) =>
+        normalizeAirportCode(o) === origin && normalizeAirportCode(d) === destination,
+    }),
     fr24Error: false,
   });
   if (byChart !== null) {
@@ -291,16 +296,12 @@ function legOdds(
   };
 }
 
-// One logged day on a type is a swap as easily as a habit.
-const CHART_MIN_TYPED_DAYS = 2;
-
 /**
  * A leg's odds by aircraft type from the airline's own chart, for a number
  * whose band mixes types the chart counts apart (Alaska's mainline: 737-9 MAX
- * 24 of 80, 737-800 none). Each day on the leg whose type we know weighs that
- * type's connected share, named tails included, since the leg flies them too.
- * Null, leaving the flight's own answer, for a fixed band, a type the chart
- * doesn't count, or fewer than two typed days.
+ * 24 of 80, 737-800 none): chartDaysShare over the leg's days, the rule the
+ * flight answer prices the number by. Null, leaving the flight's own answer,
+ * for a fixed band, a type the chart doesn't count, or fewer than two typed days.
  */
 function chartLegShare(
   cfg: AirlineConfig,
@@ -311,18 +312,11 @@ function chartLegShare(
   if (!cfg.officialTracker || cfg.flightHistoryModel) return null;
   const band = cfg.subfleets.find((s) => s.match(flightNumber));
   if (!band?.families || band.penetrationOverride != null) return null;
-  const shares: number[] = [];
-  let asOf = "";
-  for (const d of days) {
-    const family = normalizeAircraftType(d.aircraft_type);
-    if (family === "unknown" || family === "other") continue;
-    const line = typeLine(family);
-    if (!line) return null;
-    shares.push(Math.min(line.connected, line.total) / line.total);
-    asOf = line.asOf;
-  }
-  if (shares.length < CHART_MIN_TYPED_DAYS) return null;
-  return { share: shares.reduce((a, b) => a + b, 0) / shares.length, asOf };
+  const families = days
+    .map((d) => normalizeAircraftType(d.aircraft_type))
+    .filter((f) => f !== "unknown" && f !== "other");
+  const byType = chartDaysShare(families, typeLine);
+  return byType ? { share: byType.share, asOf: byType.lines[0].asOf } : null;
 }
 
 /** A row's answer page: the board's date, and this leg's scope for a number
@@ -338,8 +332,18 @@ function flightPage(
 ): string {
   const base = `/check-flight/${flightNumber}${date ? `/${date}` : ""}`;
   const here = `${origin}-${destination}`;
-  const elsewhere =
-    cfg.flightHistoryModel && flownPairs(reader, flightNumber, nowSec).some((p) => p !== here);
+  // An airline priced by its chart answers a scoped page from that leg's
+  // logged departures alone, so any other pair the log holds, flown or to come.
+  const elsewhere = cfg.flightHistoryModel
+    ? flownPairs(reader, flightNumber, nowSec).some((p) => p !== here)
+    : !!cfg.officialTracker &&
+      reader
+        .getLoggedAircraft(buildAirlineFlightNumberVariants(cfg, flightNumber))
+        .some(
+          (r) =>
+            `${normalizeAirportCode(r.departure_airport)}-${normalizeAirportCode(r.arrival_airport)}` !==
+            here
+        );
   return elsewhere ? `${base}?${new URLSearchParams({ origin, destination })}` : base;
 }
 

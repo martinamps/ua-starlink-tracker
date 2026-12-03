@@ -402,7 +402,7 @@ describe("where the aircraft comes from", () => {
     db.close();
   });
 
-  test("undated, a mainline number narrows only on two or more untracked departures of one type", async () => {
+  test("undated, a mainline number is priced by the types of two or more departures, each at its chart share", async () => {
     const db = await fleetDb();
     logged(db, "AS121", UNLISTED.b787, 1);
     expect(penetration(undated(db, "AS121")).aircraft).toBeUndefined();
@@ -413,12 +413,24 @@ describe("where the aircraft comes from", () => {
     expect(narrowed.aircraft?.count?.family).toBe("B787");
     expect(narrowed.pen.pct).toBe(0);
 
+    // A listed tail's departures count at its type's share, as on the route board.
     for (const back of [1, 2, 3]) logged(db, "AS414", tail("max8", 0), back, ["SEA", "LAX"]);
-    expect(penetration(undated(db, "AS414")).aircraft).toBeUndefined();
+    const max8 = penetration(undated(db, "AS414"));
+    expect(max8.aircraft?.count?.family).toBe("B737-MAX8");
+    expect(max8.pen.pct).toBeCloseTo(4 / 6, 6);
 
+    // Two types: each departure weighs its own type's share; no one type's count is quoted.
     logged(db, "AS416", UNLISTED.b738, 1, ["SEA", "SFO"]);
     logged(db, "AS416", UNLISTED.max8, 2, ["SEA", "SFO"]);
-    expect(penetration(undated(db, "AS416")).aircraft).toBeUndefined();
+    const mixed = penetration(undated(db, "AS416"));
+    expect(mixed.pen.pct).toBeCloseTo((0 + 4 / 6) / 2, 6);
+    expect(mixed.aircraft?.basis).toBe("logged");
+    expect(mixed.aircraft?.count).toBeNull();
+    const said = describeCarrierPrediction(AS, mixed);
+    expect(said).toContain(": AS416 is on more than one aircraft type across the 2 departures");
+    expect(said).toContain("none of its 6 737-800s");
+    expect(said).toContain("4 of its 6 737 MAX 8s");
+    expect(said).toContain("Each of those departures counts at its type's share");
     db.close();
   });
 
@@ -609,36 +621,92 @@ const card = (flightNumber: string, body: CheckFlightBody) =>
 const datedBody = (app: ReturnType<typeof createApp>, fn: string) =>
   jsonOf(app, `/api/check-flight?flight_number=${fn}&date=${DATE}`, AS_HOST);
 
-describe("the log never raises a share for a type we name tails of", () => {
-  test("a mainline number seen only on unlisted aircraft of such a type keeps its own answer", async () => {
+describe("a type we name tails of is priced at its chart share, as on the route board", () => {
+  test("a mainline number seen on such a type reads the type's share, dated or not", async () => {
     const db = await fleetDb();
-    const before = undated(db, "AS432");
-    const datedBefore = (await typeAnswer(db, "AS432")).answer;
+    const before = penetration(undated(db, "AS432"));
     logged(db, "AS432", UNLISTED.max8, 1, ["SEA", "SAN"]);
     logged(db, "AS432", tail("max8", 4), 2, ["SEA", "SAN"]);
-    // Undated, and dated with no aircraft for the day: the log is all there is.
-    expect(undated(db, "AS432")).toEqual(before);
-    expect((await typeAnswer(db, "AS432")).answer).toEqual(datedBefore);
-    // More sightings, and a listed one beside them, change nothing.
-    logged(db, "AS432", tail("max8", 3), 3, ["SEA", "SAN"]);
-    expect(undated(db, "AS432")).toEqual(before);
-    logged(db, "AS432", tail("max8", 0), 4, ["SEA", "SAN"]);
-    expect(undated(db, "AS432")).toEqual(before);
+    const said = penetration(undated(db, "AS432"));
+    expect(said.pen.pct).toBeCloseTo(4 / 6, 6);
+    expect(said.pen.pct).not.toBe(before.pen.pct);
+    expect(said.aircraft?.count?.named).toBe(TYPES.max8.listed);
+    expect(describeCarrierPrediction(AS, said)).toContain(
+      `We name ${TYPES.max8.listed} of them by tail`
+    );
+    // Dated with no aircraft for the day: the log is all there is.
+    expect((await typeAnswer(db, "AS432")).answer).toEqual(undated(db, "AS432"));
+    // A listed departure beside them counts at the same type share.
+    logged(db, "AS432", tail("max8", 0), 3, ["SEA", "SAN"]);
+    expect(penetration(undated(db, "AS432")).pen.pct).toBeCloseTo(4 / 6, 6);
     db.close();
   });
 
-  test("the undated answer never reads above the dated answer for the same aircraft", async () => {
+  test("an unlisted aircraft on the asked date reads below its type's share", async () => {
     const db = await fleetDb();
     logged(db, "AS432", UNLISTED.max8, 1, ["SEA", "SAN"]);
     logged(db, "AS432", tail("max8", 4), 2, ["SEA", "SAN"]);
     const dated = await typeAnswer(db, "AS432", live(UNLISTED.max8, "Boeing 737 MAX 8"));
     const count = penetration(dated.answer).aircraft?.count;
     if (!count) throw new Error("no count");
-    const datedShare = verdictSummary(dated).probability ?? 1;
-    expect(datedShare).toBeLessThan(count.connected / count.total);
+    expect(verdictSummary(dated).probability).toBeLessThan(count.connected / count.total);
+    expect(penetration(undated(db, "AS432")).pen.pct).toBeCloseTo(count.connected / count.total);
+    db.close();
+  });
+
+  test("tails we name beyond the chart's count raise the type's share to ours", async () => {
+    const db = await fleetDb(CHART_DATE, chartWith("737-8 MAX", "1", "5"));
+    logged(db, "AS432", UNLISTED.max8, 1, ["SEA", "SAN"]);
+    logged(db, "AS432", tail("max8", 4), 2, ["SEA", "SAN"]);
     const said = penetration(undated(db, "AS432"));
-    expect(said.pen.pct).toBeLessThan(count.connected / count.total);
-    expect(said.aircraft).toBeUndefined();
+    expect(said.aircraft?.count?.connected).toBe(1);
+    expect(said.pen.pct).toBeCloseTo(TYPES.max8.listed / TYPES.max8.n, 6);
+    expect(describeCarrierPrediction(AS, said)).toContain("more than that chart counts");
+    db.close();
+  });
+
+  test("tails we name of every aircraft of a type give no number, and no chart-only wording", async () => {
+    const db = await fleetDb();
+    for (let i = TYPES.max8.listed; i < TYPES.max8.n; i++) {
+      db.run(
+        `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, airline)
+         VALUES (?, 'Starlink', 'test', 'test', '2026-01-01', ?, 'test', 'mainline', NULL, 'AS')`,
+        [TYPES.max8.type, tail("max8", i)]
+      );
+    }
+    logged(db, "AS432", tail("max8", 1), 1, ["SEA", "SAN"]);
+    logged(db, "AS432", tail("max8", 2), 2, ["SEA", "SAN"]);
+    const answer = noModel(undated(db, "AS432"));
+    expect(answer.reason).toContain(
+      `We name ${TYPES.max8.n} 737 MAX 8s by tail, more than that chart counts`
+    );
+    expect(answer.reason).toContain("We have not confirmed which aircraft flies yours");
+    expect(answer.reason).not.toContain("not ours");
+    db.close();
+  });
+
+  test("an unread aircraft on the asked date leaves a mainline number its type odds, not the blend", async () => {
+    const db = await fleetDb();
+    logged(db, "AS432", UNLISTED.max8, 1, ["SEA", "SAN"]);
+    logged(db, "AS432", tail("max8", 4), 2, ["SEA", "SAN"]);
+    const reader = createReaderFactory(db)("AS");
+    const unread = carrierPrediction(AS, reader, "AS432", { unreadAircraft: true });
+    expect(penetration(unread).pen.pct).toBeCloseTo(4 / 6, 6);
+    expect(unread).toEqual(undated(db, "AS432"));
+    db.close();
+  });
+
+  test("a fixed band's leg-scoped answer still sees a stray type flown on another leg", async () => {
+    const db = await fleetDb();
+    for (const back of [1, 2]) logged(db, "AS2100", tail("e175", back), back, ["SEA", "PDX"]);
+    logged(db, "AS2100", UNLISTED.b738, 3, ["BOI", "SEA"]);
+    const unscoped = await typeAnswer(db, "AS2100");
+    expect(unscoped.answer.kind).toBe("no_model");
+    const scoped = await typeAnswer(db, "AS2100", {
+      lookupTail: null,
+      leg: { origin: "SEA", destination: "PDX" },
+    });
+    expect(scoped.answer).toEqual(unscoped.answer);
     db.close();
   });
 

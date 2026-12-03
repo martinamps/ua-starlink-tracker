@@ -149,6 +149,7 @@ import {
   fr24DegradedNote,
   isPlausibleFlightNumber,
   legField,
+  legFilter,
   legNote,
   legOffRoute,
   legPairKey,
@@ -4496,7 +4497,7 @@ function buildFlightFacts(
     observedStarlink: history.starlink,
     observedSince: history.first_checked_at,
     prediction: permalinkPrediction(reader, cfg, flightNumber, leg),
-    typeRule: permalinkTypeRule(reader, cfg, flightNumber),
+    typeRule: permalinkTypeRule(reader, cfg, flightNumber, leg),
     aircraftTypes: history.aircraft_types,
     lastStarlink: history.last_starlink
       ? { tail: history.last_starlink.tail_number, checked_at: history.last_starlink.checked_at }
@@ -4612,11 +4613,12 @@ const quotedCount = (c: { connected: number; total: number; asOf: string }) => (
 function permalinkTypeRule(
   reader: ScopedReader,
   cfg: AirlineConfig,
-  flightNumber: string
+  flightNumber: string,
+  leg?: LegQuery
 ): FlightFacts["typeRule"] {
   if (cfg.flightHistoryModel) return null;
   try {
-    const answer = carrierPrediction(cfg, reader, flightNumber);
+    const answer = carrierPrediction(cfg, reader, flightNumber, { onLeg: legFilter(leg) });
     if (answer.kind === "penetration") {
       const { aircraft } = answer;
       return {
@@ -4682,7 +4684,8 @@ function flightMetaAnswer(
   reader: ScopedReader,
   cfg: AirlineConfig,
   flightNumber: string,
-  facts: FlightFacts
+  facts: FlightFacts,
+  leg?: LegQuery
 ): string {
   // The model's figure first, so meta, page and APIs quote one number; the
   // raw check tally is checks, not departures.
@@ -4704,8 +4707,9 @@ function flightMetaAnswer(
       }
     } else {
       // Model-less carriers: only a uniform subfleet penetration is an honest
-      // number for meta copy; split/no-model carriers get none.
-      const answer = carrierPrediction(cfg, reader, flightNumber);
+      // number for meta copy; split/no-model carriers get none. Scoped to the
+      // page's leg, as its own answer is.
+      const answer = carrierPrediction(cfg, reader, flightNumber, { onLeg: legFilter(leg) });
       if (answer.kind === "penetration" && answer.pen.pct > 0) {
         return ` ${capitalize(sharePhrase(answer.pen.pct))} of the aircraft that fly it have Starlink.`;
       }
@@ -4805,7 +4809,7 @@ function flightPageMeta(
 ): PageMeta {
   const route = facts.routes[0] ?? null;
   const routeLabel = route ? ` (${route.departure_airport} → ${route.arrival_airport})` : "";
-  const answer = flightMetaAnswer(reader, cfg, flightNumber, facts);
+  const answer = flightMetaAnswer(reader, cfg, flightNumber, facts, leg);
   // The undated page opens with the assigned aircraft's answer when it has
   // one (check-flight-page.tsx), and the description then says that, not odds
   // the page no longer leads with. A dated URL canonicalizes to the undated
