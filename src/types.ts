@@ -184,6 +184,9 @@ export interface FleetTail {
   provider: WifiProvider;
   fleet: SubfleetKey;
   verified_at: number | null;
+  /** The roster's airline, where it can differ from the page's: Alaska's
+   * /fleet lists Hawaiian's partner jets, which have no page on its host. */
+  airline?: string;
 }
 
 export interface FleetFamily {

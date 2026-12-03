@@ -8310,6 +8310,7 @@ function computeFleetPageData(
       provider,
       fleet: normalizeFleet(r.fleet) as FleetTail["fleet"],
       verified_at: r.verified_at,
+      airline: r.airline,
     };
     allTails.push(tail);
 

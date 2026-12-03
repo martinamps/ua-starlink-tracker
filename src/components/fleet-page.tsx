@@ -339,7 +339,7 @@ export default function FleetPage({
         marks={marks}
         typeLinks={typeLinkByFamily}
         labels={labels}
-        tailHref={(tail) => tailHref(site, tail)}
+        tailHref={(tail, airline) => tailHref(site, tail, airline)}
       />{" "}
       <ShareCardLink path={shareCard} /> <CiteThis site={site} cite={cite} />{" "}
       {(data.allTails.length > 0 || data.pulse.legs.length > 0) && <ClientScriptTag name="fleet" />}

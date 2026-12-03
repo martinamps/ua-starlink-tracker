@@ -343,10 +343,10 @@ export function TailRegistry({
   typeLinks: Map<string, FleetTypeLink>;
   labels?: Record<WifiProvider, string>;
   /** The tail's own page where this host has one; otherwise the row opens FlightAware. */
-  tailHref?: (tail: string) => string | null;
+  tailHref?: (tail: string, airline?: string) => string | null;
 }) {
   const counts = providerCounts(allTails);
-  const ownPages = allTails.length > 0 && allTails.every((t) => tailHref?.(t.tail));
+  const ownPages = allTails.length > 0 && allTails.every((t) => tailHref?.(t.tail, t.airline));
   return (
     <section className={SECTION_WIDE}>
       {allTails.length > 0 && <SkipLink to="tail-registry-end">Skip the tail registry</SkipLink>}{" "}
@@ -371,7 +371,7 @@ export function TailRegistry({
         >
           {allTails.map((t) => {
             const dot = registryDot(t, marks);
-            const own = tailHref?.(t.tail) ?? null;
+            const own = tailHref?.(t.tail, t.airline) ?? null;
             const abbr = t.family === "unknown" ? "—" : familyLabel(t.family, typeLinks);
             // The space after each row draws nothing between these flex rows,
             // but keeps one row's type from running into the next tail in the

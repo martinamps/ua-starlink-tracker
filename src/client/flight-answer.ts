@@ -140,6 +140,9 @@ export interface AnswerContext {
   routePlannerEnabled: boolean;
   /** /fleet/{tail} serves on this host, for the planes we list. */
   tailPages: boolean;
+  /** Partners that fly this airline's numbers on their own planes (Hawaiian,
+   * on Alaska's AS800-999): a plane they operate has no page on this host. */
+  partnerOperators?: string[];
   /** The date's legs beyond those a yes names, on a page with no leg chosen. */
   dayLegs?: DayLeg[];
   /** The route of a no whose body names its plane only in a sentence. */
@@ -230,8 +233,15 @@ const tail = (t: string | null | undefined) =>
 
 /** A plane on our Starlink list, linked to its page where the host has them.
  * Only for listed tails: a fallback segment's tail may be on no roster. */
-const listedTail = (t: string | null | undefined, ctx: AnswerContext) =>
-  ctx.tailPages && t && /^N[A-Z0-9]{1,5}$/.test(t)
+const listedTail = (
+  t: string | null | undefined,
+  ctx: AnswerContext,
+  operatedBy?: string | null
+) =>
+  ctx.tailPages &&
+  t &&
+  /^N[A-Z0-9]{1,5}$/.test(t) &&
+  !(operatedBy && ctx.partnerOperators?.includes(operatedBy))
     ? `<a href="${tailPagePath(t)}" class="font-mono text-primary hover:text-accent transition-colors">${esc(t)}</a>`
     : tail(t);
 
@@ -252,7 +262,12 @@ function flightRows(f: WireFlight, ctx: AnswerContext): string {
     rows.push(row("Departs", `${esc(when.day)}, ${esc(when.time)}`));
   }
   if (f.tail_number) {
-    rows.push(row("Aircraft", `${listedTail(f.tail_number, ctx)}${typeName(f.aircraft_type)}`));
+    rows.push(
+      row(
+        "Aircraft",
+        `${listedTail(f.tail_number, ctx, f.operated_by)}${typeName(f.aircraft_type)}`
+      )
+    );
   }
   if (f.operated_by) rows.push(row("Operated by", esc(f.operated_by)));
   return ` <dl class="mt-3 space-y-1.5 text-sm">${rows.join("")}</dl>`;

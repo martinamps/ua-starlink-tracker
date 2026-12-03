@@ -46,7 +46,7 @@ const ROW_LINK = "whitespace-nowrap text-accent hover:underline";
 /** The plane, linked to its own page where the site has tail pages. */
 function Plane({ d, tailPages }: { d: AirportBoardDeparture; tailPages: boolean }) {
   const mark = d.starlink === "verified" && ` ${VERIFIED_MARK}`;
-  return tailPages ? (
+  return tailPages && !d.partner ? (
     <a href={`/fleet/${d.tail_number}`} className={`${FLIGHT_LINK} whitespace-nowrap`}>
       {d.tail_number}
       {mark}

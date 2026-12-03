@@ -1949,6 +1949,9 @@ export const SITES: Record<string, SiteConfig> = {
       // Alaska's own chart, reading by reading (components/chart-timeline-page.tsx).
       timelinePage: true,
       aircraftPages: true,
+      // One page per plane on Alaska's roster; what each may say follows
+      // what Alaska's site shows (api/tail-page.ts, verifierReadsWifi).
+      tailPages: true,
       intentPages: true,
       freePage: true,
       flownReports: true,
