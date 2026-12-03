@@ -7,6 +7,7 @@ import { reportedClause } from "../utils/reported-reason";
 import { PROVIDER_LABEL } from "./fleet/providers";
 import type { Link } from "./layout";
 import { EYEBROW, PANEL, PageHeader, PageShell, SECTION } from "./layout";
+import { MonthAccountLinks, type MonthSummary } from "./month-account-links";
 import { tailHref } from "./tail-link";
 import { fmt, monthDay, shortDate } from "./ui/format";
 
@@ -19,6 +20,8 @@ interface NewlyEquippedPageProps {
   airlines: PerAirlineStat[];
   /** First observed departure per tail; sparse — most tails have none yet. */
   firstFlights: Record<string, FirstFlight>;
+  /** Finished months with an account (/timeline/{YYYY-MM}), oldest first. */
+  accountMonths?: MonthSummary[];
   pageLinks?: Link[];
   currentPath?: string;
 }
@@ -180,6 +183,7 @@ export default function NewlyEquippedPage({
   reported,
   airlines,
   firstFlights,
+  accountMonths,
   pageLinks,
   currentPath,
 }: NewlyEquippedPageProps) {
@@ -193,7 +197,9 @@ export default function NewlyEquippedPage({
 
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
-      <PageHeader title="Newly equipped aircraft" dek={dek} />
+      <PageHeader title="Newly equipped aircraft" dek={dek}>
+        <MonthAccountLinks months={accountMonths} />
+      </PageHeader>
 
       <section className={SECTION}>
         <div className={PANEL}>
