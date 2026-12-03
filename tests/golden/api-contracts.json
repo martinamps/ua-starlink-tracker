@@ -1030,17 +1030,17 @@
         "status": "not_starlink",
         "status_label": "Chose Amazon Leo",
         "flying": false,
-        "lead": "Delta has no Starlink programme: it chose another system",
-        "dated": "As of Oct 21, 2026",
-        "fact": "Delta plans to begin bringing Amazon Leo connectivity to aircraft starting in 2028, subject to technical, certification and deployment milestones. More than 1,300 Delta aircraft, over 95% of the fleet, already have free Wi-Fi for SkyMiles members.",
-        "as_of": "2026-10-21",
+        "lead": "Delta has no Starlink programme: it chose Amazon Leo",
+        "dated": "As of Nov 21, 2026",
+        "fact": "Delta's chief executive wrote to SkyMiles members that more than 95% of Delta's aircraft are now equipped with fast, free global Wi-Fi, that coverage reached its trans-Pacific routes the month before, and that early next year Delta will offer free Wi-Fi on its entire fleet.",
+        "as_of": "2026-11-21",
         "source": {
-          "label": "Delta media kit",
-          "url": "https://news.delta.com/mediakit/delta-sync-wi-fi-and-seatback-deltas-connected-onboard-experience"
+          "label": "Delta News Hub",
+          "url": "https://news.delta.com/update-ed-bastian-skymiles-members-whats-new-and-whats-next-delta"
         },
         "caveat": "This is the airline's own choice of system, not a check of this flight.",
         "page": "https://airlinestarlinktracker.com/airlines/delta",
-        "summary": "Delta has no Starlink programme: it chose another system. As of Oct 21, 2026: Delta plans to begin bringing Amazon Leo connectivity to aircraft starting in 2028, subject to technical, certification and deployment milestones. More than 1,300 Delta aircraft, over 95% of the fleet, already have free Wi-Fi for SkyMiles members. (Source: Delta media kit, https://news.delta.com/mediakit/delta-sync-wi-fi-and-seatback-deltas-connected-onboard-experience.) This is the airline's own choice of system, not a check of this flight. More: https://airlinestarlinktracker.com/airlines/delta"
+        "summary": "Delta has no Starlink programme: it chose Amazon Leo. As of Nov 21, 2026: Delta's chief executive wrote to SkyMiles members that more than 95% of Delta's aircraft are now equipped with fast, free global Wi-Fi, that coverage reached its trans-Pacific routes the month before, and that early next year Delta will offer free Wi-Fi on its entire fleet. (Source: Delta News Hub, https://news.delta.com/update-ed-bastian-skymiles-members-whats-new-and-whats-next-delta.) This is the airline's own choice of system, not a check of this flight. More: https://airlinestarlinktracker.com/airlines/delta"
       }
     }
   },
@@ -2721,7 +2721,7 @@
         "content": [
           {
             "type": "text",
-            "text": "Airline not tracked. Tracked carriers: UA (United Airlines), HA (Hawaiian Airlines), AS (Alaska Airlines), QR (Qatar Airways), EI (Aer Lingus), VS (Virgin Atlantic), SK (SAS), ZG (ZIPAIR). Prefix the flight number with the carrier code, e.g. UA123.\n\nDelta has no Starlink programme: it chose another system. As of Oct 21, 2026: Delta plans to begin bringing Amazon Leo connectivity to aircraft starting in 2028, subject to technical, certification and deployment milestones. More than 1,300 Delta aircraft, over 95% of the fleet, already have free Wi-Fi for SkyMiles members. (Source: Delta media kit, https://news.delta.com/mediakit/delta-sync-wi-fi-and-seatback-deltas-connected-onboard-experience.) This is the airline's own choice of system, not a check of this flight. More: https://airlinestarlinktracker.com/airlines/delta"
+            "text": "Airline not tracked. Tracked carriers: UA (United Airlines), HA (Hawaiian Airlines), AS (Alaska Airlines), QR (Qatar Airways), EI (Aer Lingus), VS (Virgin Atlantic), SK (SAS), ZG (ZIPAIR). Prefix the flight number with the carrier code, e.g. UA123.\n\nDelta has no Starlink programme: it chose Amazon Leo. As of Nov 21, 2026: Delta's chief executive wrote to SkyMiles members that more than 95% of Delta's aircraft are now equipped with fast, free global Wi-Fi, that coverage reached its trans-Pacific routes the month before, and that early next year Delta will offer free Wi-Fi on its entire fleet. (Source: Delta News Hub, https://news.delta.com/update-ed-bastian-skymiles-members-whats-new-and-whats-next-delta.) This is the airline's own choice of system, not a check of this flight. More: https://airlinestarlinktracker.com/airlines/delta"
           }
         ],
         "isError": true
