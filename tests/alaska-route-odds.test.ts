@@ -1,10 +1,12 @@
 // Alaska's route boards price a mainline flight by the type it flies, from
 // Alaska's own chart: a 737-9 MAX leg at the chart's 737-9 MAX share, a
-// 737-800 leg at none, not one blended mainline share for every 737.
+// 737-800 leg at none, not one blended mainline share for every 737. The
+// flight answer a row links to prices the number by the same rule.
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
+import { resolveFlightVerdict, verdictSummary } from "../src/api/check-flight-core";
 import { buildRouteFlightBoard } from "../src/api/route-flights";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { utcDay } from "../src/database/chart-bounds";
@@ -100,6 +102,10 @@ function seed(d: Database): void {
   log(d, "AS400", "N401AS", at(-1, 20), sea);
   // A single day: a swap as easily as a habit.
   log(d, "AS500", "N903AS", at(-1, 21), sea);
+  // Two MAX 9 days on the pair, and tomorrow logged on another pair on a -800.
+  log(d, "AS600", "N904AS", at(-3, 22), sea);
+  log(d, "AS600", "N903AS", at(-2, 22), sea);
+  log(d, "AS600", "N500AS", at(1, 22), ["SEA", "SFO"]);
   // The route page serves only pairs the route cache knows.
   d.query(
     `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)
@@ -203,5 +209,73 @@ describe("Alaska route board: odds by aircraft type from Alaska's chart", () => 
       body.flights.find((f: { flight_number: string }) => f.flight_number === fn)?.probability;
     expect(odds("AS100")).toBeCloseTo(0.4, 6);
     expect(odds("AS200")).toBe(0);
+  });
+});
+
+// A board row links to its flight's page; the two print one figure.
+describe("Alaska flight answers match the route board's odds", () => {
+  const DATE = day(1);
+  const legOf = (page: string) => {
+    const q = new URL(page, "https://x").searchParams;
+    const origin = q.get("origin");
+    const destination = q.get("destination");
+    return origin && destination ? { origin, destination } : undefined;
+  };
+  const flightOdds = async (fn: string, page: string) => {
+    const v = await resolveFlightVerdict(AIRLINES.AS, createReaderFactory(db)("AS"), fn, DATE, {
+      lookupTail: null,
+      leg: legOf(page),
+    });
+    return verdictSummary(v).probability;
+  };
+
+  test("every chart-priced row's flight answer gives the row's odds", async () => {
+    const b = board(db);
+    for (const fn of ["AS100", "AS200", "AS300", "AS400", "AS600"]) {
+      const r = row(b, fn);
+      expect(await flightOdds(fn, r.page)).toBeCloseTo(r.probability ?? -1, 6);
+    }
+  });
+
+  test("a number that flies another pair links to its leg, priced from that leg's days", async () => {
+    const r = row(board(db), "AS100");
+    expect(legOf(r.page)).toEqual({ origin: "SEA", destination: "LAX" });
+    expect(await flightOdds("AS100", r.page)).toBeCloseTo(2 / 5, 6);
+    // Across both legs the number mixes its MAX 9 and -800 days.
+    expect(await flightOdds("AS100", "/check-flight/AS100")).toBeCloseTo((3 * (2 / 5)) / 5, 6);
+    expect(legOf(row(board(db), "AS200").page)).toBeUndefined();
+  });
+
+  test("a pair logged only ahead still scopes the link", async () => {
+    const r = row(board(db), "AS600");
+    expect(r.probability).toBeCloseTo(2 / 5, 6);
+    expect(legOf(r.page)).toEqual({ origin: "SEA", destination: "LAX" });
+    expect(await flightOdds("AS600", r.page)).toBeCloseTo(2 / 5, 6);
+  });
+
+  test("one typed day and fixed bands answer as the board does", async () => {
+    const b = board(db);
+    for (const fn of ["AS500", "AS2100"]) {
+      expect(await flightOdds(fn, row(b, fn).page)).toBe(row(b, fn).probability);
+    }
+  });
+
+  test("without the chart, the flight answer keeps the mainline blend", async () => {
+    const reader = createReaderFactory(noChart)("AS");
+    const v = await resolveFlightVerdict(AIRLINES.AS, reader, "AS300", DATE, { lookupTail: null });
+    expect(verdictSummary(v).probability).toBe(row(board(noChart), "AS300").probability);
+  });
+
+  test("the undated flight page a row links to prints the row's odds", async () => {
+    const r = row(board(db), "AS100");
+    const res = await createApp(db).dispatch(
+      req(r.page, AS_HOST, { headers: { Accept: "text/html" } })
+    );
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain("About 40% of the aircraft that fly it have Starlink.");
+    const text = readableText(html);
+    expect(text).toContain("The 737 MAX 9 is on all 3 departures whose aircraft type we know.");
+    expect(text).toContain("counts 2 of its 5 737 MAX 9s as connected");
   });
 });

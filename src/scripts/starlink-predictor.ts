@@ -1423,6 +1423,8 @@ export function carrierPrediction(
      * statement: only the route places such a flight. */
     route?: { origin?: string; destination?: string };
     date?: string;
+    /** The asked leg: the number's logged departures off it say nothing of it. */
+    onLeg?: (departure: string, arrival: string | null) => boolean;
   } = {}
 ): CarrierPrediction {
   // Reads nothing: no roster or schedule is held for such an airline.
@@ -1457,11 +1459,13 @@ export function carrierPrediction(
   if (groups) return { kind: "type_split", groups };
 
   const sf = cfg.subfleets.find((s) => s.match(flightNumber));
+  const fixed = sf?.penetrationOverride != null;
   // An aircraft we could not read may be any type. A fixed band's answer
-  // presumes the band's own aircraft, so it is withdrawn; a blended band keeps
-  // its blend, un-narrowed by whatever else was read beside it.
+  // presumes the band's own aircraft, so it is withdrawn; a blended band is
+  // not narrowed by whatever else was read beside it, and keeps the answer it
+  // gives with no aircraft for the day.
   if (sf?.families && ctx.unreadAircraft) {
-    if (sf.penetrationOverride != null) return unreadAircraftAnswer(flightNumber, sf);
+    if (fixed) return unreadAircraftAnswer(flightNumber, sf);
   } else if (sf?.families) {
     // The aircraft on the asked date, where we know it, speaks for that date;
     // the number's other departures speak only where we don't.
@@ -1469,7 +1473,7 @@ export function carrierPrediction(
     const scheduled = typedSightings(unlisted);
     // A tail we read, don't hold as equipped and can't type is not known to
     // be the band's aircraft, and a fixed band's answer presumes it is.
-    if (sf.penetrationOverride != null && scheduled.length < unlisted.length) {
+    if (fixed && scheduled.length < unlisted.length) {
       const typed = new Set(scheduled.map((a) => a.tail));
       return untypedAircraftAnswer(
         flightNumber,
@@ -1480,18 +1484,37 @@ export function carrierPrediction(
     const byAircraft =
       scheduled.length > 0
         ? aircraftAnswer(cfg, reader, flightNumber, sf, "scheduled", scheduled)
-        : aircraftAnswer(
-            cfg,
-            reader,
-            flightNumber,
-            sf,
-            "logged",
-            typedSightings(loggedSightings(cfg, reader, flightNumber))
-          );
+        : fixed
+          ? aircraftAnswer(
+              cfg,
+              reader,
+              flightNumber,
+              sf,
+              "logged",
+              typedSightings(loggedSightings(cfg, reader, flightNumber))
+            )
+          : null;
     if (byAircraft) return byAircraft;
+    if (scheduled.length > 0) return blendOrNoModel(reader, sf, noModel);
   }
-  const pen = sf ? subfleetPenetration(reader.getSubfleetPenetration(), sf) : null;
-  if (sf && pen && (pen.synthetic || pen.total >= MIN_PENETRATION_TOTAL)) {
+  // A blended band's number with no aircraft for the day: priced by the types
+  // it has flown on the asked leg, each at its share on the airline's chart,
+  // as the route board prices the leg.
+  if (sf?.families && !fixed) {
+    const logged = typedSightings(loggedSightings(cfg, reader, flightNumber, ctx.onLeg));
+    const byType = chartDaysAnswer(cfg, reader, flightNumber, sf, logged);
+    if (byType) return byType;
+  }
+  return sf ? blendOrNoModel(reader, sf, noModel) : noModel;
+}
+
+function blendOrNoModel(
+  reader: ScopedReader,
+  sf: SubfleetDef,
+  noModel: CarrierPrediction
+): CarrierPrediction {
+  const pen = subfleetPenetration(reader.getSubfleetPenetration(), sf);
+  if (pen && (pen.synthetic || pen.total >= MIN_PENETRATION_TOTAL)) {
     return { kind: "penetration", sf, pen };
   }
   return noModel;
@@ -1558,10 +1581,12 @@ function untypedAircraftAnswer(
 function loggedSightings(
   cfg: AirlineConfig,
   reader: ScopedReader,
-  flightNumber: string
+  flightNumber: string,
+  onLeg?: (departure: string, arrival: string | null) => boolean
 ): AircraftSighting[] {
   return reader
     .getLoggedAircraft(buildAirlineFlightNumberVariants(cfg, flightNumber))
+    .filter((r) => !onLeg || onLeg(r.departure_airport, r.arrival_airport))
     .map((r) => ({ tail: r.tail_number, aircraftType: r.aircraft_type, equipped: r.equipped }));
 }
 
@@ -1580,6 +1605,39 @@ const KNOWN_DEPARTURES = "departures whose aircraft type we know";
 
 // One logged departure on a type is a swap as easily as a habit.
 const MIN_LOGGED_FOR_TYPE = 2;
+
+/**
+ * A type's share on the airline's chart: its connected aircraft, or the tails
+ * we name of it where we name more. The chart is refreshed monthly and our
+ * list daily, so a tail found since the chart's date still counts.
+ */
+export function chartTypeShare(c: Pick<AirlineTypeCount, "connected" | "named" | "total">): number {
+  return Math.min(Math.max(c.connected, c.named), c.total) / c.total;
+}
+
+/**
+ * Odds by aircraft type for departures whose types we know (unknown and other
+ * left out by the caller): each departure weighs its type's chart share. Null,
+ * leaving the band's own answer, for fewer than two such departures or a type
+ * the chart doesn't count. The route board prices a leg with this and the
+ * flight answer its number, so a board row and the flight page it links to
+ * print one figure.
+ */
+export function chartDaysShare(
+  families: readonly string[],
+  typeLine: (family: string) => AirlineTypeCount | null
+): { share: number; lines: AirlineTypeCount[] } | null {
+  if (families.length < MIN_LOGGED_FOR_TYPE) return null;
+  const lines = new Map<string, AirlineTypeCount>();
+  let sum = 0;
+  for (const family of families) {
+    const line = lines.get(family) ?? typeLine(family);
+    if (!line) return null;
+    lines.set(family, line);
+    sum += chartTypeShare(line);
+  }
+  return { share: sum / families.length, lines: [...lines.values()] };
+}
 
 const article = (label: string) => (/^[AE]/.test(label) ? "an" : "a");
 
@@ -1620,7 +1678,8 @@ function overruledClause(sf: SubfleetDef): string {
  * The aircraft can withdraw a band's fixed answer and can narrow a blended
  * band to one type's count. It never grants a fixed yes the number did not
  * already give: a tail is a yes only by being listed, which is settled before
- * this is reached.
+ * this is reached. A blended band's logged departures go to chartDaysAnswer
+ * instead, so a "logged" basis here is always a fixed band's.
  */
 function aircraftAnswer(
   cfg: AirlineConfig,
@@ -1679,27 +1738,19 @@ function aircraftAnswer(
         : `the ${label(family)} is on ${typed.length === 2 ? "both" : `all ${typed.length}`} ${KNOWN_DEPARTURES}`;
   const subject = strays.length > 0 ? `${who}, ${overruledClause(sf)}` : who;
 
-  // A band of mixed types: the log can only narrow it on departures nobody
-  // tracked for having Starlink, and on more than one of them.
-  if (!fixed && !scheduled) {
-    if (typed.length < MIN_LOGGED_FOR_TYPE || typed.some((a) => a.equipped)) return null;
-  }
-
   const line = home ? reader.getAirlineTypeCount(family) : null;
   const count: QuotedCount | null = line
     ? { ...line, airline: cfg.shortName, aircraft: aircraftName(family) }
     : null;
   if (home && count) {
     const chart = chartCountClause(cfg, count);
-    // The log leans toward the tails we name: the flight updater logs those on
-    // its own, other tails only when someone looked the flight up. For a type
-    // we name tails of, the answer turns on which tail flies, and the log
-    // can't say how often a named one does. So no share is drawn from it: a
-    // blended band keeps its own answer, a fixed band keeps no number.
+    // A stray type on a fixed band's number: for a type we name tails of, the
+    // answer turns on which tail flies, and the log can't say how often a
+    // named one does (the flight updater logs those on its own, other tails
+    // only when someone looked the flight up). So the band keeps no number.
     // A line the chart marks complete leaves nothing to depend on which tail
     // flies: it falls through to the complete-line answer below.
-    if (!scheduled && count.named > 0 && !(fixed && count.connected >= count.total)) {
-      if (!fixed) return null;
+    if (!scheduled && count.named > 0 && count.connected < count.total) {
       const sentence = joinSentences(
         capitalize(subject),
         chart,
@@ -1762,6 +1813,80 @@ function aircraftAnswer(
     capitalize(familyClause(cfg, reader, family) ?? "we have no Starlink count for that aircraft")
   );
   return { kind: "no_model", reason: sentence, aircraft: { ...base, sentence, count: null } };
+}
+
+/**
+ * A blended band's answer from the types its number's logged departures flew,
+ * each at its chart share (chartDaysShare), or null where the band's own blend
+ * stands. Departures of tails we name count with the rest, as on the route
+ * board: the share is the type's, not the tail's.
+ */
+function chartDaysAnswer(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  sf: SubfleetDef,
+  typed: readonly TypedSighting[]
+): CarrierPrediction | null {
+  if (!cfg.officialTracker) return null;
+  const byType = chartDaysShare(
+    typed.map((a) => a.family),
+    (f) => reader.getAirlineTypeCount(f)
+  );
+  if (!byType) return null;
+  const flown = (family: string) => typed.filter((a) => a.family === family).length;
+  const lines = [...byType.lines].sort((a, b) => flown(b.family) - flown(a.family));
+  const label = (family: string) =>
+    aircraftName(typed.find((a) => a.family === family)?.aircraftType ?? family);
+  const strays = typed.some((a) => !sf.families?.includes(a.family));
+  const counts = lines.map((c) => ({
+    ...c,
+    airline: cfg.shortName,
+    aircraft: aircraftName(c.family),
+  }));
+  const one = counts.length === 1 ? counts[0] : null;
+
+  const who = one
+    ? `the ${label(one.family)} is on ${typed.length === 2 ? "both" : `all ${typed.length}`} ${KNOWN_DEPARTURES}`
+    : `${flightNumber} is on more than one aircraft type across the ${typed.length} ${KNOWN_DEPARTURES}: ${lines.map((c) => `the ${label(c.family)} on ${flown(c.family)}`).join(" and ")}`;
+  const subject = strays ? `${who}, ${overruledClause(sf)}` : who;
+  const named = one
+    ? [namedClause(one, null)]
+    : counts.filter((c) => c.named > c.connected).map((c) => namedClause(c, null));
+  const charts = counts.map((c) => capitalize(chartCountClause(cfg, c)));
+  const base = { basis: "logged" as const, tail: null, aircraftType: null, count: one };
+
+  // Every aircraft of these types counted as connected is no yes for a flight
+  // either (aircraftAnswer): the chart is the airline's count, and a list of
+  // ours that names them all can still miss a swap. So no number.
+  if (byType.share >= 1) {
+    const chartOnly = counts.every((c) => c.connected >= c.total);
+    const sentence = joinSentences(
+      capitalize(subject),
+      ...charts,
+      ...(chartOnly
+        ? []
+        : counts.filter((c) => c.named > c.connected).map((c) => namedClause(c, null))),
+      chartOnly
+        ? `That is ${cfg.shortName}'s count, not ours: we have not confirmed these aircraft tail by tail`
+        : "We have not confirmed which aircraft flies yours"
+    );
+    return { kind: "no_model", reason: sentence, aircraft: { ...base, sentence } };
+  }
+  const sentence = joinSentences(
+    capitalize(subject),
+    ...charts,
+    ...named,
+    one ? null : "Each of those departures counts at its type's share"
+  );
+  const equipped = counts.reduce((s, c) => s + Math.round(chartTypeShare(c) * c.total), 0);
+  const total = counts.reduce((s, c) => s + c.total, 0);
+  return {
+    kind: "penetration",
+    sf,
+    pen: { synthetic: false, equipped, total, pct: byType.share },
+    aircraft: { ...base, sentence },
+  };
 }
 
 /** What we can say of one family on its own: its band's fixed answer, or the
