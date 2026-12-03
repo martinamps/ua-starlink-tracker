@@ -290,9 +290,9 @@ export function programmeHeadlineWithChart(
 /**
  * Every dated chart of the airline's that this site has kept, oldest first:
  * the kept record (fleet_progress_history, written only for a chart that
- * passed its bounds), plus today's stored chart where it passes them now and
- * is not kept yet. A kept chart whose date is not a real day before today, or
- * with a row that fails the count bounds, is left out whole.
+ * passed its bounds), with today's stored chart in place of its date's kept
+ * rows wherever it passes them now. A kept chart whose date is not a real day
+ * before today, or with a row that fails the count bounds, is left out whole.
  */
 export function storedChartReadings(db: Database, code: string, today = utcDay()): StoredChart[] {
   if (!AIRLINES[code]?.officialTracker) return [];
@@ -314,8 +314,9 @@ export function storedChartReadings(db: Database, code: string, today = utcDay()
     } else chart.types.push({ ...sized, segment: r.segment });
     byDate.set(r.chart_date, chart);
   }
+  // Today's chart, where it passes its bounds, is the newest word on its date.
   const current = boundedChart(db, code, today).chart;
-  if (current && !byDate.has(current.asOf)) byDate.set(current.asOf, current);
+  if (current) byDate.set(current.asOf, current);
   return [...byDate.values()]
     .filter((c): c is StoredChart => c !== null && c.types.length > 0)
     .sort((a, b) => a.asOf.localeCompare(b.asOf));

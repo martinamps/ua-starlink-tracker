@@ -2655,7 +2655,8 @@ function namedTailDays(ctx: RequestContext): ChartTimelineNamed {
   const typeOf = (raw: string) => short.get(normalizeAircraftType(raw)) ?? raw;
   const byDay = new Map<string, Array<{ tail: string; type: string }>>();
   const byType: string[] = [];
-  for (const p of ctx.reader.getStarlinkPlanes()) {
+  const planes = ctx.reader.getStarlinkPlanes();
+  for (const p of planes) {
     const day = p.DateFound?.slice(0, 10);
     if (!day || !/^\d{4}-\d{2}-\d{2}$/.test(day) || LISTED_BY_TYPE.test(p.sheet_gid ?? "")) {
       byType.push(typeOf(p.Aircraft));
@@ -2663,7 +2664,10 @@ function namedTailDays(ctx: RequestContext): ChartTimelineNamed {
     }
     byDay.set(day, [...(byDay.get(day) ?? []), { tail: p.TailNumber, type: typeOf(p.Aircraft) }]);
   }
+  // The chart's mainline count beside the mainline planes this section lists,
+  // so the sentence counts the same planes as the list under it.
   const gap = ctx.reader.getProgrammeHeadline()?.chartGaps;
+  const listedMainline = planes.filter((p) => p.fleet === "mainline").length;
   return {
     days: [...byDay]
       .sort(([a], [b]) => b.localeCompare(a))
@@ -2672,7 +2676,10 @@ function namedTailDays(ctx: RequestContext): ChartTimelineNamed {
         tails: tails.sort((a, b) => a.tail.localeCompare(b.tail)),
       })),
     byType: { count: byType.length, types: [...new Set(byType)].sort() },
-    mainlineGap: gap?.mainline ? { asOf: gap.asOf, ...gap.mainline } : null,
+    mainlineGap:
+      gap?.mainline && gap.mainline.connected > listedMainline
+        ? { asOf: gap.asOf, connected: gap.mainline.connected, named: listedMainline }
+        : null,
   };
 }
 

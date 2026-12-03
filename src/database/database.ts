@@ -7338,8 +7338,10 @@ export function getFleetProgress(db: Database, airline?: AirlineFilter): FleetPr
   return db.query(`${q.sql} ORDER BY segment, type_code`).all(...q.params) as FleetProgressRow[];
 }
 
-/** Keep one dated chart's rows for good. A chart date already kept is left as
- * first stored: the daily read sees the same monthly chart about 30 times. */
+/** Keep one dated chart's rows for good. A re-read of a chart date already
+ * kept replaces that date's rows, so a correction Alaska makes without moving
+ * its "last updated" line reaches /timeline; the date's first-stored time
+ * stays. Only a chart that passed its bounds gets here (alaska-tracker.ts). */
 export function recordChartReading(
   db: Database,
   airline: string,
@@ -7348,15 +7350,24 @@ export function recordChartReading(
     Pick<FleetProgressRow, "segment" | "type_code" | "total" | "starlink_complete">
   >
 ): void {
-  const now = unixNow();
   db.transaction(() => {
+    const kept = db
+      .query(
+        "SELECT MIN(first_stored_at) AS t FROM fleet_progress_history WHERE airline = ? AND chart_date = ?"
+      )
+      .get(airline, chartDate) as { t: number | null } | null;
+    const firstStored = kept?.t ?? unixNow();
+    db.query("DELETE FROM fleet_progress_history WHERE airline = ? AND chart_date = ?").run(
+      airline,
+      chartDate
+    );
     for (const r of rows) {
       if (r.type_code === "Totals") continue;
       db.query(`
-        INSERT OR IGNORE INTO fleet_progress_history
+        INSERT OR REPLACE INTO fleet_progress_history
           (airline, segment, type_code, chart_date, total, starlink_complete, first_stored_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run(airline, r.segment, r.type_code, chartDate, r.total, r.starlink_complete, now);
+      `).run(airline, r.segment, r.type_code, chartDate, r.total, r.starlink_complete, firstStored);
     }
   })();
 }

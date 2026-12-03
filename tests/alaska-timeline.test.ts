@@ -171,6 +171,41 @@ describe("the tracker job keeps each dated chart", () => {
     expect(readings[1].types.find((t) => t.family === "B737-MAX9")?.connected).toBe(24);
   });
 
+  test("a re-read of a kept date replaces its rows; its first-stored time stays", async () => {
+    const db = roster();
+    await runAlaskaTrackerSync(db, async () => chartHtml(day(-2), 20));
+    db.query("UPDATE fleet_progress_history SET first_stored_at = 1 WHERE airline = 'AS'").run();
+    // Alaska corrects the chart without moving its "last updated" date.
+    await runAlaskaTrackerSync(db, async () => chartHtml(day(-2), 24));
+    const kept = getChartHistory(db, "AS");
+    expect([...new Set(kept.map((r) => r.chart_date))]).toEqual([day(-2)]);
+    expect(kept.find((r) => r.type_code === "39M")?.starlink_complete).toBe(24);
+    expect(kept).toHaveLength(6);
+    const stamps = db
+      .query("SELECT DISTINCT first_stored_at AS t FROM fleet_progress_history")
+      .all() as Array<{ t: number }>;
+    expect(stamps).toEqual([{ t: 1 }]);
+    const [reading] = storedChartReadings(db, "AS").filter((r) => r.asOf === day(-2));
+    expect(reading.types.find((t) => t.family === "B737-MAX9")?.connected).toBe(24);
+    // A refused re-read of the same date leaves the kept rows as they were.
+    await runAlaskaTrackerSync(db, async () =>
+      chartHtml(day(-2), 24).replace(">24<", ">900<").replace(">6<", ">0<")
+    );
+    expect(getChartHistory(db, "AS").find((r) => r.type_code === "39M")?.starlink_complete).toBe(
+      24
+    );
+  });
+
+  test("today's passing chart wins over its date's kept rows", async () => {
+    const db = roster();
+    await runAlaskaTrackerSync(db, async () => chartHtml(day(-2), 24));
+    db.query(
+      "UPDATE fleet_progress_history SET starlink_complete = 3 WHERE airline = 'AS' AND type_code = '39M'"
+    ).run();
+    const [reading] = storedChartReadings(db, "AS").filter((r) => r.asOf === day(-2));
+    expect(reading.types.find((t) => t.family === "B737-MAX9")?.connected).toBe(24);
+  });
+
   test("a chart that fails its bounds is not kept", async () => {
     const db = roster();
     // 900 MAX 9s against a fleet list of 30: refused by the roster bounds.
@@ -183,6 +218,10 @@ describe("the tracker job keeps each dated chart", () => {
   // Both charts postdate every typed one, so they are the two newest readings.
   test("the page dates each change by the readings around it and keeps named tails apart", async () => {
     const db = roster();
+    db.query(
+      `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, airline)
+       VALUES ('Boeing 737 MAX 9', 'Starlink', 'discovery', 'AS-mainline', '2026-06-01', 'N999ZZ', 'Alaska Airlines', 'mainline', NULL, 'AS')`
+    ).run();
     await runAlaskaTrackerSync(db, async () => chartHtml(day(-5), 4));
     await runAlaskaTrackerSync(db, async () => chartHtml(day(-2), 24));
     refreshFleetMeta(db, "AS");
@@ -198,7 +237,9 @@ describe("the tracker job keeps each dated chart", () => {
     expect(named).toContain("1 plane, 737 MAX 8: N800AS");
     expect(named).toContain("it is not the day it was fitted");
     // The chart's 36 mainline jets beside the one tail we name.
-    expect(named).toMatch(/counts 36 mainline jets connected; we name 1 by tail/);
+    // The sentence counts the planes the list shows, a tail off the roster included.
+    expect(named).toMatch(/counts 36 mainline jets connected; we name 2 by tail/);
+    expect(named).toContain("N999ZZ");
     expect(html).toContain(`href="${TRACKER.url}"`);
     expect(text).toContain("Alaska Starlink Rollout Timeline");
     expect(html).toContain('"@type":"ItemList"');

@@ -29,7 +29,7 @@ export interface NamedDay {
 export interface ChartTimelineNamed {
   /** Newest day first. */
   days: NamedDay[];
-  /** Aircraft listed by type rule rather than one by one, which carry no day
+  /** Aircraft listed with their whole type at once (a seed or type rule), which carry no day
    * of their own, and the types they are. */
   byType: { count: number; types: string[] };
   /** The chart's mainline count beside the mainline tails named here, where
@@ -372,8 +372,9 @@ export default function ChartTimelinePage({
           {named.byType.count > 0 && (
             <p data-named-by-type>
               {namedCount > 0 ? "Another " : ""}
-              {fmt(named.byType.count)} {named.byType.count === 1 ? "is" : "are"} listed by type
-              rather than one by one ({named.byType.types.join(", ")}), so{" "}
+              {fmt(named.byType.count)} ({named.byType.types.join(", ")}){" "}
+              {named.byType.count === 1 ? "was" : "were"} listed with the whole of{" "}
+              {named.byType.types.length === 1 ? "its" : "their"} type at once, so{" "}
               {named.byType.count === 1 ? "it carries" : "they carry"} no date of{" "}
               {named.byType.count === 1 ? "its" : "their"} own.
             </p>

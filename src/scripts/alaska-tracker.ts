@@ -10,6 +10,9 @@
  *    mainline_wb, and partner for Hawaiian's A321neo/A330, which Alaska's
  *    chart counts too), read by /fleet, the type pages' official counts, the
  *    freshness gauge and the fleet_progress.count gauges;
+ *  - the same rows under the chart's own date in fleet_progress_history, once
+ *    the chart passes chart-bounds.ts, a re-read of that date replacing them
+ *    (/timeline's readings);
  *  - for a type Alaska marks "Update complete", a type-rule listing for every
  *    roster tail of that type in its operator's roster
  *    (settleOfficiallyCompleteType's guard applies), and only from a chart
