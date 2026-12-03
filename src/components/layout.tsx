@@ -110,10 +110,13 @@ function SiteBar({ site, currentPath }: { site: SiteConfig; currentPath?: string
                 <a
                   href={l.href}
                   aria-current={isCurrent(l.href) ? "page" : undefined}
+                  // A 25px target: bare, a link was 17px tall, under the 24px
+                  // WCAG 2.5.8 asks. Padding on an inline box widens what a
+                  // tap hits and moves no line, so the bar keeps its height.
                   className={
                     isCurrent(l.href)
-                      ? "text-primary"
-                      : "text-secondary hover:text-accent transition-colors"
+                      ? "py-1 text-primary"
+                      : "py-1 text-secondary hover:text-accent transition-colors"
                   }
                 >
                   {l.label}

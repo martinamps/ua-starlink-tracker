@@ -191,6 +191,22 @@ describe("hub /airlines index", () => {
       return inGroup;
     });
     expect(chipped.sort()).toEqual([...homeOrder].sort());
+
+    // And every facts page's "Airlines we track" chips, which name each
+    // airline by its short name.
+    const short = (name: string) => hubContentAirlines().find((c) => c.name === name)?.shortName;
+    const shortOrder = homeOrder.map((n) => short(n as string));
+    const shorts = hubContentAirlines().map((c) => c.shortName);
+    for (const entry of contentOnlyFacts()) {
+      const page = await (await get(`/airlines/${entry.slug}`, hub.canonicalHost)).text();
+      const panel = page.slice(page.indexOf("Airlines we track"));
+      const chips = panel
+        .slice(0, panel.indexOf("</section>"))
+        .split("<a")
+        .slice(1)
+        .map((chip) => shorts.find((n) => new RegExp(`\\b${n}\\b`).test(chip)));
+      expect(chips, entry.slug).toEqual(shortOrder);
+    }
   });
 
   // Fault 13 of the 30 Nov phone read: drawn by the stylesheet (content:), the
@@ -627,6 +643,22 @@ describe("hub /airlines/{slug} facts pages (content-level roster)", () => {
     }
     const body = await (await get("/airlines/turkish", hub.canonicalHost)).text();
     expect(body).toContain("<title>Does Turkish Airlines Have Starlink?");
+  });
+
+  // Fault 9 of the 30 Nov phone read: the Indigo Partners page asked about
+  // three of the five airlines it answers for, as if the group were those three.
+  test("a headline that asks about several airlines asks about every one its page answers for", () => {
+    const listing = AIRLINE_FACTS.filter((e) => e.brandCodes && factsHeadline(e).startsWith("Do "));
+    expect(listing.length).toBeGreaterThan(0);
+    for (const entry of listing) {
+      const names = [
+        entry.ownBrand?.name,
+        ...Object.values(entry.brandCodes ?? {}).map((b) => b.name),
+      ];
+      for (const name of names.filter(Boolean)) {
+        expect(factsHeadline(entry), entry.slug).toContain(name as string);
+      }
+    }
   });
 
   test("the American page states the mainline scope and 2027 start", async () => {

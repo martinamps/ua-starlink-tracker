@@ -2324,9 +2324,14 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "announced",
     statusLabel: "From 2027",
     // The year is said of the two airlines whose own release gives one. The
-    // other three are named in those releases with no date of their own.
+    // other three are named in those releases with no date of their own. All
+    // five are asked about: the page answers for each, and naming three read
+    // as if the group were those three.
     headline:
-      "Do Frontier, Wizz Air & Cebu Pacific Have Starlink? Not Yet — Frontier & Cebu Pacific From 2027",
+      "Do Frontier, Wizz Air, Volaris, JetSMART & Cebu Pacific Have Starlink? Not Yet — Frontier & Cebu Pacific From 2027",
+    // Five names and the answer don't fit in 60 characters; the count of the
+    // rest says there are five.
+    title: "Frontier, Wizz Air, Cebu Pacific & 2 More: Starlink? Not Yet",
     summary:
       "The Indigo Partners airlines (Frontier, Wizz Air, Volaris, JetSMART and Cebu Pacific) expect Starlink on more than 1,000 aircraft; Frontier says its installs start in the first quarter of 2027, and Cebu Pacific expects its rollout to begin in 2027.",
     aliases: ["cebu-pacific", "frontier", "wizz-air", "volaris", "jetsmart"],
