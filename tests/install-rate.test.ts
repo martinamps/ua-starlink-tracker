@@ -345,8 +345,8 @@ describe("excludeMassWriteDays", () => {
 });
 
 describe("late listings", () => {
-  // 17 Nov 2026: our sheet read ran ~6 times a day, not ~33, from 30 Oct to
-  // 16 Nov, and 22 tails installed from 27 Oct on were listed in one day. The
+  // 17 Nov 2026: our sheet read had failed every hour since 27 Oct, and its
+  // first good read listed 22 tails installed from 27 Oct on, in one day. The
   // page called that a one-day data import and left the 22 out of its pace.
   const lateNov = [
     ...daily(["2026-08", 57], ["2026-09", 53], ["2026-10", 56], ["2026-11", 55]),

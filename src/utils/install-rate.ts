@@ -190,8 +190,8 @@ export function excludeMassWriteDays(daily: DailyInstalls[]): {
  * average month of the PACE_WINDOW months before it. Listings are dated by the
  * day we list them, so a stretch of slow sheet reads arrives as one catch-up
  * day of installs from the weeks before; 17 Nov 2026 held 22 (sheet install
- * dates 27 Oct to 17 Nov) after the read ran ~6 times a day, not ~33, from
- * 30 Oct. Counted in the month listed, it moves installs by weeks, which the
+ * dates 27 Oct to 17 Nov), the first good sheet read after none from 27 Oct
+ * (a tab deleted upstream failed every read until #171 went live). Counted in the month listed, it moves installs by weeks, which the
  * three-month pace absorbs; left out, the pace lost all 22. An import loads
  * months of history at once and outweighs a month several times over:
  * 2025-12-03's 121 against ~23 a month before it. A day with no month before it
