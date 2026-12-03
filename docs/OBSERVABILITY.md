@@ -84,7 +84,8 @@ All metrics are prefixed with `starlink.` for easy filtering in Datadog.
 | `starlink.route_flights.view` | `airline`, `surface:api\|page`, `outcome:nonstop\|no_nonstop`, `dated:true\|false` | "Every flight on this route" board served (`/api/route-flights`, route pages) |
 | `starlink.consensus.settle_transition` | `direction:to_starlink\|from_starlink\|first_settle`, `reason` (settle rule), `path:reconcile\|verifier`, `airline` | A listing's settled wifi crossed the equipped line. Normal is ~0–1 `from_starlink` a day; a burst means upstream feed noise. `first_settle` is a never-settled listing's first settle off Starlink (a new sheet row read as another provider), not a move; the hourly job logs each change with its tail |
 | `starlink.consensus.first_read_count` | `outcome:counted\|confirmed\|taken_back`, `reason:first_read\|second_read\|other_provider\|sheet_delisted`, `path:reconcile\|verifier`, `airline` | A sheet-listed tail counted on our first Starlink read (`src/database/first-read.ts`), and how that count ended. `taken_back` over `counted` is the rule's error rate: zero of 24 in the 30-day backtest, so any `taken_back` with `reason:other_provider` is worth a look. A stale sheet import takes no count back, and neither does a read of "no Wi-Fi" |
-| `starlink.mcp.tool_call` | `tool`, `airline`, `outcome:success\|error\|unknown_tool`, `reason:none\|missing_argument\|invalid_argument\|unknown_airport\|same_airport\|not_tracked\|config\|exception`, `client_class` (MCP enum below) | MCP tool dispatched; `starlink.mcp.tool_duration_ms` carries the same tags. `reason` says why an `outcome:error` call failed: only `config` and `exception` are the server's fault, the rest are correct refusals of a bad call (registry crawlers call every tool with no arguments daily, which is `missing_argument`). Read a tool's health as `outcome:error AND reason:(config OR exception)` |
+| `starlink.mcp.tool_call` | `tool`, `airline`, `outcome:success\|error\|unknown_tool`, `reason:none\|missing_argument\|invalid_argument\|unknown_airport\|same_airport\|not_tracked\|config\|exception\|not_held`, `client_class` (MCP enum below) | MCP tool dispatched; `starlink.mcp.tool_duration_ms` carries the same tags. `reason` says why an `outcome:error` call failed: only `config` and `exception` are the server's fault, the rest are correct refusals of a bad call (registry crawlers call every tool with no arguments daily, which is `missing_argument`). Read a tool's health as `outcome:error AND reason:(config OR exception)`. `reason:not_held` rides on an `outcome:success`: `get_airline_starlink_status` answered for an airline no entry holds (its answer says so and is unchanged); the name asked is in the asked-airline log |
+| `starlink.flight_lookup.untracked` | `prefix` (`normalizeCarrierPrefix`: registry codes plus 27 named, else `other`), `route:check_flight\|check_any_flight\|predict_flight\|mcp`, `caller:page\|api\|extension\|other\|mcp` (`classifyLookupCaller`; `mcp` for a tool call), `airline:unmapped` | A flight number whose carrier the asked site doesn't answer. `prefix` is bounded, so most absent airlines read `other`; the code itself, for every one, is in the asked-airline log below |
 
 ### Client tags
 
@@ -272,6 +273,47 @@ sum:starlink.http.request{tenant:ua AND client_class:browser AND market:home AND
 ### Rate-limit log
 
 Each 429 also writes a `warn` line, message `rate limited`, carrying the `http.rate_limited` tags plus `suppressed`. It's throttled to one line per distinct tag set per minute; `suppressed` counts the 429s folded into that line since the previous one. IPs and raw user agents are never logged.
+
+### Asked-airline log
+
+Which airlines readers ask about that we lack. Each flight look-up for a
+carrier the asked site doesn't answer (`flight_lookup.untracked`, every
+surface), and each `get_airline_starlink_status` call that names nothing held
+(`reason:not_held` on the hub; any unheld name on an airline's own server),
+writes one `info` line, logger `asked-airline` (`src/observability/asked-airline.ts`).
+The code space is open (any two letters), so it is a log attribute, never a
+metric tag. `data` holds:
+
+| Key | Values |
+|---|---|
+| `kind` | `flight` (a flight number) or `status` (the airline-status tool) |
+| `code` | `flight` only: the designator typed, three letters as ICAO (`DAL`), else two characters as IATA (`DY`, `3K`); `unparsed` when the input isn't a flight number's shape. Never the number or the raw input |
+| `name` | `status` only: the name asked, lowercased, letters, digits and `space - ' & .` only, a run of four or more digits as `#`, at most 40 characters; `blank` or `non_string` |
+| `route` | `check_flight`, `check_any_flight`, `predict_flight` or `mcp` |
+| `site` | the tenant or MCP scope asked: `UA`, `HA`, `AS`, `QR`, … or `ALL` (the hub) |
+| `asker` | `people` (our own page or our store extension; a script can forge either), `unsure` (a browser's agent off our pages: the API opened directly, another site, a script dressed as a browser), `assistant` (an MCP client other than a bot), `robot` (named crawlers, bare scripts, our own live check, an MCP call with no or a bot agent) |
+| `caller`, `client_class` | the words behind `asker`: `classifyLookupCaller` and `classifyRequest`, or `mcp` and `classifyMcpClient` |
+
+No address, agent or other query text is kept. A process writes at most 120
+lines a minute; past that it counts what it left out and says so once, in a
+`warn` line from the same logger the next minute it writes (the metric still
+counts every ask). Logs keep 15 days.
+
+Read a week back by airline, people and robots apart (Datadog log analytics,
+or `analyze_datadog_logs`), from `now-7d`:
+
+```
+filter:        service:ua-starlink-tracker @logger:asked-airline @data.kind:*
+extra_columns: @data.kind, @data.code, @data.name, @data.asker, @data.site (varchar)
+SELECT "@data.kind", "@data.code", "@data.name", "@data.asker", count(*)
+FROM logs
+GROUP BY "@data.kind", "@data.code", "@data.name", "@data.asker"
+ORDER BY count(*) DESC
+```
+
+Add `"@data.site"` to the `SELECT` and `GROUP BY` to keep the hub apart from
+the airline sites. In the Log Explorer the same filter, grouped by
+`@data.code` and `@data.asker`, draws it.
 
 ### Route Tag Cardinality (`http.request` and friends)
 

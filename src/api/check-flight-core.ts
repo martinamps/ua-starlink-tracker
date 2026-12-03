@@ -55,6 +55,7 @@ import {
   normalizeLegReason,
   normalizeScopeTag,
 } from "../observability";
+import { type AskedBy, askedCarrierCode, logAskedAirline } from "../observability/asked-airline";
 import {
   type AircraftSighting,
   type CarrierPrediction,
@@ -210,16 +211,22 @@ function malformedNumberCarrier(
 }
 
 /** Count a not_tracked lookup by the prefix asked for — every renderer of a
- * not_tracked decision calls this, so REST and MCP demand land in one series. */
+ * not_tracked decision calls this, so REST and MCP demand land in one series.
+ * The metric's prefix is bounded; the asked-airline log line keeps every code,
+ * with who asked, for the by-airline read. */
 export function recordUntrackedLookup(
   flightNumber: string,
-  route: "check_flight" | "check_any_flight" | "predict_flight" | "mcp"
+  route: "check_flight" | "check_any_flight" | "predict_flight" | "mcp",
+  site: string,
+  by: AskedBy
 ): void {
   metrics.increment(COUNTERS.FLIGHT_LOOKUP_UNTRACKED, {
     airline: "unmapped",
     prefix: normalizeCarrierPrefix(flightNumber),
     route,
+    caller: by.caller,
   });
+  logAskedAirline({ kind: "flight", code: askedCarrierCode(flightNumber), route, site, by });
 }
 
 /**

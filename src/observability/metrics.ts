@@ -26,7 +26,8 @@
  *   reason:          breaker | bucket | queue | budget — fr24 assignments|routes
  *                    status:shed only (normalizeLookupShedReason)      (4)
  *   caller:          page | api | extension | mcp | other — fr24 assignments|routes
- *                    status:shed only (classifyLookupCaller; mcp from the route) (5)
+ *                    status:shed and flight_lookup.untracked only
+ *                    (classifyLookupCaller; mcp from the route)          (5)
  *   job, class:      united_check.held only: verifier | discovery, and
  *                    settle | reconfirm (closed unions in united-check-budget.ts) (2, 2)
  *   bucket:          api | mcp | page — http.rate_limited only (the limiter's meter) (3)
@@ -717,9 +718,11 @@ const MCP_ERROR_REASONS = new Set([
   "not_tracked",
   "config",
   "exception",
+  "not_held",
 ]);
 
-/** `reason` on mcp.tool_call: why a call ended in an error, `none` otherwise. */
+/** `reason` on mcp.tool_call: why a call ended in an error, `none` otherwise;
+ * `not_held` marks a success that held nothing on the airline asked for. */
 export function normalizeMcpErrorReason(raw: string | null | undefined): string {
   if (!raw) return "none";
   return MCP_ERROR_REASONS.has(raw) ? raw : "other";
@@ -1048,7 +1051,8 @@ export const COUNTERS = {
   // A flight-number lookup for a carrier we don't answer (web, REST, MCP) —
   // demand for the next airline. tags: airline (always unmapped),
   // prefix (normalizeCarrierPrefix), route (check_flight|check_any_flight|
-  // predict_flight|mcp)
+  // predict_flight|mcp), caller (classifyLookupCaller | mcp). The open-ended
+  // code asked is in the asked-airline log line, not a tag.
   FLIGHT_LOOKUP_UNTRACKED: "flight_lookup.untracked",
   // A request-path live FR24 assignment lookup that reached FR24 (queue sheds
   // are refunded and not counted) — each airline's share. tags: airline
