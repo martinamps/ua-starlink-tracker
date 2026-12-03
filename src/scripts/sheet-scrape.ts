@@ -55,10 +55,14 @@ function reportSheetHolds(
   if (!refusal && held.length === 0) recordSourceSuccess(db, "sheet_tabs", "UA");
   if (!refusal && held.length > 0) recordSourceFailure(db, "sheet_tabs", "UA", "partial");
   for (const h of held) {
-    metrics.increment(COUNTERS.SHEET_TAB_HELD, {
-      airline: normalizeAirlineTag("UA"),
-      reason: normalizeSheetHoldReason(h.reason),
-    });
+    // The counter is tabs held while the others were read: a refused read
+    // read nothing in, so it held nothing either.
+    if (!refusal) {
+      metrics.increment(COUNTERS.SHEET_TAB_HELD, {
+        airline: normalizeAirlineTag("UA"),
+        reason: normalizeSheetHoldReason(h.reason),
+      });
+    }
     const stored =
       listed.find((r) => r.sheet_gid === String(h.gid) && (r.fleet ?? "express") === h.fleet)?.n ??
       0;
