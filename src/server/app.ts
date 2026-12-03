@@ -225,7 +225,12 @@ import {
   starlinkFlip,
 } from "../components/check-flight/answer-key";
 import { firmDescription } from "../components/check-flight/firm-lead";
-import { flownHeadline, flownPlaneLine } from "../components/check-flight/flown-answer";
+import {
+  type FlownVerdict,
+  flownHeadline,
+  flownPlaneLine,
+  flownVerdict,
+} from "../components/check-flight/flown-answer";
 import type { FlownAnswer } from "../components/check-flight/types";
 import ChromePage, {
   CHROME_OG_IMAGE_ALT,
@@ -258,6 +263,7 @@ import IsStarlinkFreePage, {
 import type { Link as PageLink } from "../components/layout";
 import { firstReadNote, firstReadTakenBackNote } from "../database/first-read";
 import { recordFlightAnswers } from "../database/flight-answers";
+import { flownReportCounts as readFlownReportCounts } from "../database/flown-reports";
 import type { AirlineChartCount } from "../database/roster";
 import { reportedClause } from "../utils/reported-reason";
 import { type AssetArchive, FINGERPRINTED_ASSET, assetArchive } from "./asset-archive";
@@ -422,6 +428,14 @@ import { type CrawlerDns, createCrawlerVerifier } from "./crawler-verify";
 import { FLEET_QUERY_MAX, type ListedType, resolveFleetQuery } from "./fleet-search";
 import { NOTICE_PREFIX, countNotice, createNoticeHandler } from "./flight-notice";
 import { flownAnswerFor, unheldLegs } from "./flown-answer";
+import {
+  FLOWN_REPORT_PATH,
+  type NamedLeg,
+  type ReportLeg,
+  type ReportLegsFor,
+  createFlownReportHandler,
+  reportLegs,
+} from "./flown-report";
 import {
   PROBE_SNIPPET,
   StarlinkIpDetector,
@@ -5159,9 +5173,11 @@ const checkFlightPage: Handler = async (ctx) => {
       ctx.url.searchParams.get("origin"),
       ctx.url.searchParams.get("destination")
     );
-    const dated = date ? await datedAnswer(cfg, reader, fn, date, legParse) : undefined;
+    const shown = date ? await datedShown(cfg, reader, fn, date, legParse) : undefined;
+    const dated = shown?.dated;
     if (!reader.flightNumberHasData(variants)) {
       const flown = flownAnswer(ctx, cfg, reader, dated);
+      const flownReports = pageReportLegs(ctx, cfg, reader, shown, flown);
       countShareShown(ctx, dated);
       // The card can still answer the date from stored data; its lines go with it.
       const ownDate = datedPageLines(ctx.site, undefined, dated);
@@ -5185,6 +5201,7 @@ const checkFlightPage: Handler = async (ctx) => {
           noindex: true,
           dated,
           flown,
+          ...(flownReports.length > 0 ? { flownReports } : {}),
           unknownFlight: fn,
           noticeKey: pageNoticeKey(ctx, dated),
         }
@@ -5203,6 +5220,7 @@ const checkFlightPage: Handler = async (ctx) => {
     );
     countShareShown(ctx, dated, facts);
     const flown = flownAnswer(ctx, cfg, reader, dated, facts);
+    const flownReports = pageReportLegs(ctx, cfg, reader, shown, flown);
     return renderSubPage(
       ctx,
       CheckFlightPage,
@@ -5223,6 +5241,7 @@ const checkFlightPage: Handler = async (ctx) => {
         },
         dated,
         flown,
+        ...(flownReports.length > 0 ? { flownReports } : {}),
         noticeKey: pageNoticeKey(ctx, dated),
       }
     );
@@ -5277,6 +5296,87 @@ function flownAnswer(
     return undefined;
   }
 }
+
+const FLOWN_OUR_ANSWER: Record<FlownVerdict, NamedLeg["answer"]> = {
+  yes: "yes",
+  assigned_yes: "yes",
+  no: "no",
+  assigned_no: "no",
+  unknown: "unsaid",
+  undated: "unsaid",
+  unconfirmed: "unsaid",
+};
+
+/**
+ * The legs a dated page asks "Did it have Starlink?" about, or shows
+ * travellers' answers for (server/flown-report.ts): the planes the page
+ * names, the flown answer's where it shows one, else the answer card's. Read
+ * after the answer is made, and from nothing the answer reads back.
+ */
+function pageReportLegs(
+  ctx: RequestContext,
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  shown: { verdict: ShownVerdict; dated: DatedAnswer } | undefined,
+  flown: FlownAnswer | undefined
+): ReportLeg[] {
+  if (!ctx.site.features.flownReports || !ctx.flownReportCounts) return [];
+  if (!shown || shown.dated.body.error) return [];
+  const { verdict, dated } = shown;
+  try {
+    const named: NamedLeg[] = flown
+      ? flown.state === "record"
+        ? flown.departures.map((d) => ({
+            origin: d.origin,
+            destination: d.destination,
+            tail: d.tail,
+            answer: FLOWN_OUR_ANSWER[flownVerdict(d)],
+          }))
+        : []
+      : shownNoticeLegs(verdict, dated, dated.leg?.origin ?? null).map((l) => ({
+          origin: l.dep,
+          destination: l.arr,
+          tail: l.tail,
+          answer: l.starlink === true ? "yes" : l.starlink === false ? "no" : "unsaid",
+        }));
+    if (named.length === 0) return [];
+    const variants = buildAirlineFlightNumberVariants(cfg, dated.flightNumber);
+    const history = flown
+      ? reader.getFlownAssignmentHistory(variants, dated.date)
+      : reader.getAssignmentHistory(variants, dated.date);
+    return reportLegs(
+      named,
+      history,
+      ctx.flownReportCounts(cfg.code, dated.flightNumber, dated.date),
+      unixNow()
+    );
+  } catch (err) {
+    logError(`Flown report legs failed for ${dated.flightNumber} ${dated.date}`, err);
+    return [];
+  }
+}
+
+/** The same legs for a tap: the page worked out again from the flight, the
+ * date and the page's leg scope, as the page itself would draw it now. */
+const flownReportLegs: ReportLegsFor = async (ctx, fn, date, scope) => {
+  const pinned = tenantConfig(ctx.tenant);
+  if (!pinned) return null;
+  const parsed = parseCheckFlightPath(`/check-flight/${fn}/${date}`);
+  if (parsed.kind !== "flight" || parsed.fn !== fn || parsed.date !== date) return null;
+  const cfg = permalinkCarrier(pinned, fn);
+  if (!cfg) return null;
+  const legParse = parseLegQuery(scope.origin, scope.destination);
+  const shown = await datedShown(cfg, ctx.reader, fn, date, legParse);
+  if (!shown) return null;
+  const variants = buildFlightLookupVariants(cfg, fn);
+  const facts = ctx.reader.flightNumberHasData(variants)
+    ? buildFlightFacts(ctx.reader, cfg, fn, variants, legParse.leg, datedAnswerLegs(shown.dated), {
+        storedSightings: true,
+      })
+    : undefined;
+  const flown = flownAnswer(ctx, cfg, ctx.reader, shown.dated, facts);
+  return { airline: cfg.code, legs: pageReportLegs(ctx, cfg, ctx.reader, shown, flown) };
+};
 
 /** A past date's own title and description: what a person or an assistant
  * who opened this date reads. The page still canonicalizes to the undated one. */
@@ -8146,19 +8246,30 @@ export function createApp(
     onResult: countNotice,
   });
   const notice = createNoticeHandler(notices, noticeFlight);
+  const flownReport = createFlownReportHandler(db, flownReportLegs);
+  // A database without the table (a snapshot from before it) shows no count.
+  const flownReportCounts: RequestContext["flownReportCounts"] = (airline, fn, date) => {
+    try {
+      return readFlownReportCounts(db, airline, fn, date);
+    } catch {
+      return new Map();
+    }
+  };
   const staticFamily: Handler = (ctx) =>
     notice(ctx) ??
     (ctx.url.pathname === SHARE_TAP_PATH
       ? shareTap(ctx)
-      : ctx.url.pathname === RECENT_TAP_PATH
-        ? recentTap(ctx)
-        : ctx.url.pathname === VIEW_TAP_PATH
-          ? viewTap(ctx)
-          : ctx.url.pathname.startsWith(RECENT_PREFIX)
-            ? recentCheckAnswer(ctx)
-            : ctx.url.pathname.startsWith("/static/share/")
-              ? sharePicture(ctx)
-              : staticDir(ctx, archive));
+      : ctx.url.pathname === FLOWN_REPORT_PATH
+        ? flownReport(ctx)
+        : ctx.url.pathname === RECENT_TAP_PATH
+          ? recentTap(ctx)
+          : ctx.url.pathname === VIEW_TAP_PATH
+            ? viewTap(ctx)
+            : ctx.url.pathname.startsWith(RECENT_PREFIX)
+              ? recentCheckAnswer(ctx)
+              : ctx.url.pathname.startsWith("/static/share/")
+                ? sharePicture(ctx)
+                : staticDir(ctx, archive));
   const verifiedCrawler = createCrawlerVerifier(opts.crawlerDns);
   const detector = passengerVerifyEnabled ? new StarlinkIpDetector(db) : null;
   const ipHits = new Map<string, number[]>();
@@ -8471,13 +8582,17 @@ export function createApp(
       req,
       url,
       ip,
-      peerIp: url.pathname.startsWith(NOTICE_PREFIX) ? unforgeableIp(req, server) : undefined,
+      peerIp:
+        url.pathname.startsWith(NOTICE_PREFIX) || url.pathname === FLOWN_REPORT_PATH
+          ? unforgeableIp(req, server)
+          : undefined,
       site,
       tenant,
       reader,
       getReader,
       onStarlinkIp,
       noticeKey: notices.offerKey,
+      flownReportCounts,
     };
     // The surfaces that can start a live FR24 lookup keep a share of them per
     // caller, and a caller is what the limiter above counts: its meter and the

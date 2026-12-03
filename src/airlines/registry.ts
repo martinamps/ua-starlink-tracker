@@ -159,6 +159,10 @@ export interface SiteFeatures {
    * where the airline's access story is written (/is-starlink-free): the
    * answer ends with those connection steps. */
   flownAnswer: boolean;
+  /** "It had Starlink" / "It didn't" on a dated flight page from two hours
+   * after the leg's scheduled arrival, and the travellers' count beside the
+   * answer (server/flown-report.ts). Needs flight pages. */
+  flownReports: boolean;
 }
 
 export interface SiteConfig {
@@ -1843,6 +1847,7 @@ const AIRLINE_SITE_FEATURES: SiteFeatures = {
   airportPages: false,
   tailPages: false,
   flownAnswer: false,
+  flownReports: false,
 };
 
 export const SITES: Record<string, SiteConfig> = {
@@ -1871,6 +1876,7 @@ export const SITES: Record<string, SiteConfig> = {
       airportPages: true,
       tailPages: true,
       flownAnswer: true,
+      flownReports: true,
     },
   },
   airline: {
@@ -1908,6 +1914,7 @@ export const SITES: Record<string, SiteConfig> = {
       airportPages: false,
       tailPages: false,
       flownAnswer: false,
+      flownReports: false,
     },
   },
   hawaiian: {
@@ -1942,6 +1949,7 @@ export const SITES: Record<string, SiteConfig> = {
       aircraftPages: true,
       intentPages: true,
       freePage: true,
+      flownReports: true,
     },
   },
   qatar: {

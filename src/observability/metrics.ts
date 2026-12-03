@@ -94,6 +94,8 @@ import { tracer } from "./tracer";
 import {
   ANSWER_KINDS,
   type AnswerKind,
+  FLOWN_SAID,
+  type FlownSaid,
   PLAN_FOUNDS,
   PLAN_VIAS,
   type PlanFound,
@@ -793,6 +795,36 @@ export function normalizePlanFound(raw: string | null | undefined): PlanFound | 
   return PLAN_FOUNDS.find((f) => f === raw) ?? null;
 }
 
+// flown.report (server/flown-report.ts): `action` is the one word a browser
+// sends; `outcome` and `answer` are the server's own.
+export function normalizeFlownSaid(raw: string | null | undefined): FlownSaid | null {
+  return FLOWN_SAID.find((s) => s === raw) ?? null;
+}
+
+export const FLOWN_REPORT_OUTCOMES = [
+  "stored",
+  "duplicate",
+  "limited",
+  "full",
+  "closed",
+  "invalid",
+  "refused",
+] as const;
+export type FlownReportOutcome = (typeof FLOWN_REPORT_OUTCOMES)[number];
+
+/** What our page said of the leg: a yes, a no, or neither (an estimate, or a
+ * plane whose Wi-Fi we didn't hold for that day). */
+export const FLOWN_OUR_ANSWERS = ["yes", "no", "unsaid"] as const;
+export type FlownOurAnswer = (typeof FLOWN_OUR_ANSWERS)[number];
+
+export function normalizeFlownOutcome(raw: string | null | undefined): FlownReportOutcome {
+  return FLOWN_REPORT_OUTCOMES.find((o) => o === raw) ?? "invalid";
+}
+
+export function normalizeFlownOurAnswer(raw: string | null | undefined): FlownOurAnswer | "none" {
+  return FLOWN_OUR_ANSWERS.find((a) => a === raw) ?? "none";
+}
+
 // flight_notice: every word is the server's own; a browser sends none of them.
 export const NOTICE_ACTIONS = [
   "subscribed",
@@ -1119,6 +1151,17 @@ export const COUNTERS = {
   //   expired: subscriptions removed after their flight left, counted per
   //   sender tick under airline:all). Never the flight, date or endpoint.
   FLIGHT_NOTICE: "flight_notice",
+  // "Did it have Starlink?" on a flown flight's dated page
+  //   (server/flown-report.ts) — tags: airline, action (had | didnt: the
+  //   traveller's tap; other: a refused POST, its body unread), outcome
+  //   (stored | duplicate: this address already answered this leg | limited:
+  //   this address's day of answers is used | full: the leg's or the site's
+  //   day cap is reached | closed: no leg of that flight is open for answers |
+  //   invalid: not one of the lines | refused: not our page in a browser),
+  //   answer (yes | no | unsaid: what our page said of the leg; none when no
+  //   leg was found). Stored with action over answer is the first accuracy
+  //   figure from outside our data. Never the flight, date or plane.
+  FLOWN_REPORT: "flown.report",
 } as const;
 
 /**

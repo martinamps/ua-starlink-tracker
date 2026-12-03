@@ -11,6 +11,7 @@ import {
 } from "../client/flight-answer";
 import { type AnswerKind, answerKind } from "../client/view-count";
 import type { PopularFlight } from "../database/database";
+import type { ReportLeg } from "../server/flown-report";
 import { SEATBACK_LIVE_TV_COPY } from "../utils/aircraft-specs";
 import { toIata } from "../utils/airport-code";
 import { AIRPORT_TZ, airportTimezone, flightDateWindow } from "../utils/airport-tz";
@@ -20,6 +21,7 @@ import { PopularFlightsLinks } from "./atoms";
 import { FlightFactBlocks } from "./check-flight/fact-blocks";
 import { SWAP_CAVEAT, firmAnswer, firmLead } from "./check-flight/firm-lead";
 import { FlownAnswerPanel, NotWorkingNote } from "./check-flight/flown-answer";
+import { FlownReportPanel } from "./check-flight/flown-report";
 import { PlaneSwapNote } from "./check-flight/plane-swap";
 import type {
   DatedAnswer,
@@ -70,6 +72,8 @@ interface CheckFlightPageProps {
   noindex?: boolean;
   /** The flight-change notice's public key; absent while its switch is off. */
   noticeKey?: string;
+  /** Legs that take "Did it have Starlink?" answers or show them; absent for none. */
+  flownReports?: ReportLeg[];
 }
 
 /** Zone → concatenated IATA codes; a third the bytes of the flat map, and the
@@ -259,6 +263,7 @@ export default function CheckFlightPage({
   currentPath,
   noindex = false,
   noticeKey,
+  flownReports,
 }: CheckFlightPageProps) {
   const cfg = siteAirline(site);
   const airlineName = flight?.airlineName ?? cfg.name;
@@ -269,6 +274,21 @@ export default function CheckFlightPage({
 
   const pageNowSec = Math.floor(Date.now() / 1000);
   const access = flown ? freeAccess(cfg.code) : null;
+  // Beside the answer, never in it: travellers' own word on a flown leg.
+  const reports =
+    flownReports && dated ? (
+      <Section bare id="flown-reports">
+        <FlownReportPanel
+          legs={flownReports}
+          flightNumber={dated.flightNumber}
+          date={dated.date}
+          scope={{
+            origin: dated.leg?.origin ?? null,
+            destination: dated.leg?.destination ?? null,
+          }}
+        />
+      </Section>
+    ) : null;
   const ctx = dated
     ? { ...answerContext(site, dated, flight), ...(noticeKey ? { noticeKey } : {}) }
     : null;
@@ -407,6 +427,7 @@ export default function CheckFlightPage({
           <FlownAnswerPanel flown={flown} nowSec={pageNowSec} />
         </Section>
       )}
+      {flown && reports}
       {flown && access && (
         <Section title="If Starlink wasn't working for you" id="not-working">
           <NotWorkingNote
@@ -436,6 +457,7 @@ export default function CheckFlightPage({
           />
         </Section>
       )}
+      {!flown && reports}
 
       <Section bare>
         {answer && <SectionTitle className="mb-3">Check another date or flight</SectionTitle>}

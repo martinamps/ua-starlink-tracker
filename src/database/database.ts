@@ -116,6 +116,7 @@ import { type FirstReadRule, type FirstReadTakeBackReason, firstReadDecision } f
 import { fleetRejectReason, recordFleetRejection } from "./fleet-admission";
 import { FLIGHT_ANSWERS_DDL, flightAnswerChanges } from "./flight-answers";
 import { FLIGHT_NOTICE_DDL, noteAssignmentWrites } from "./flight-notice";
+import { FLOWN_REPORTS_DDL } from "./flown-reports";
 import {
   type OperatorOverride,
   alaskaOperatorFromRegistrant,
@@ -806,6 +807,10 @@ export function setupTables(db: Database) {
       CREATE INDEX idx_passenger_reports_at ON passenger_reports(reported_at);
     `);
   }
+
+  // Travellers' "It had Starlink" / "It didn't" on a flown flight's page:
+  // src/database/flown-reports.ts says what a row holds, and what it never does.
+  db.exec(FLOWN_REPORTS_DDL);
 
   if (tableExists(db, "starlink_planes")) {
     const columns = db.query("PRAGMA table_info(starlink_planes)").all();

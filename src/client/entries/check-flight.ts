@@ -7,6 +7,7 @@
 import { type AnswerContext, answerShown, renderFlightAnswer } from "../flight-answer";
 import { wireFlightNotice } from "../flight-notice";
 import { wireFlightSearchForms } from "../flight-search";
+import { wireFlownReports } from "../flown-report";
 import { fetchRecheck, sentAnswerStands } from "../live-recheck";
 import { onReady } from "../ready";
 import { type Shown, browserStore, rememberCheck } from "../recent-checks";
@@ -115,6 +116,7 @@ function init(): void {
   wireFlightSearchForms();
   // The dated page is the answer shared, so its title goes to the share sheet.
   wireShareControls(() => document.title);
+  wireFlownReports();
   const answer = document.getElementById("flight-answer");
   answer?.addEventListener("click", (e) => {
     const link = (e.target as Element | null)?.closest?.("[data-watch]");
