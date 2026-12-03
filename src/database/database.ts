@@ -116,7 +116,7 @@ import { type FirstReadRule, type FirstReadTakeBackReason, firstReadDecision } f
 import { fleetRejectReason, recordFleetRejection } from "./fleet-admission";
 import { FLIGHT_ANSWERS_DDL, flightAnswerChanges } from "./flight-answers";
 import { FLIGHT_NOTICE_DDL, noteAssignmentWrites } from "./flight-notice";
-import { FLOWN_REPORTS_DDL } from "./flown-reports";
+import { FLOWN_REPORTS_DDL, dropLaunchTestReports } from "./flown-reports";
 import {
   type OperatorOverride,
   alaskaOperatorFromRegistrant,
@@ -885,6 +885,10 @@ export function setupTables(db: Database) {
   ensureIndexes(db);
   dropRedundantIndexes(db);
   runOnce(db, "backfill_alaska_regional_operators", () => backfillAlaskaRegionalOperators(db));
+  runOnce(db, "drop_flown_launch_test_reports", () => {
+    const n = dropLaunchTestReports(db);
+    if (n > 0) info(`Database migration: ${n} flown-report test rows dropped`);
+  });
   db.exec(ASSIGNMENT_LOG_DDL);
   db.exec(FLIGHT_ANSWERS_DDL);
   // Browser notices for a watched flight and date (flight-notice.ts).
