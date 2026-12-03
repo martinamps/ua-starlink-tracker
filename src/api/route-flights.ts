@@ -2,15 +2,17 @@
  * "Every flight on this route": the nonstop board behind the route pages, the
  * planner and GET /api/route-flights. For each marketed number seen on a pair
  * recently it gives that leg's Starlink odds (the same answer /api/check-flight
- * gives scoped to the leg), when it leaves, what it flies on this leg, and the
- * plane already assigned when there is one.
+ * gives scoped to the leg; for an airline priced by its own per-type chart, the
+ * chart's share for the types this leg flies), when it leaves, what it flies on
+ * this leg, and the plane already assigned when there is one.
  *
  * Served from the DB only. The odds are a forecast, never a promise; the
  * board's one-line note says so once, not every row.
  */
 
-import { aircraftName } from "../airlines/aircraft-families";
+import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
 import type { AirlineConfig } from "../airlines/registry";
+import { formatFactDate } from "../airlines/rollout-facts";
 import { recentFlights } from "../components/route-flights-copy";
 import {
   approxShare,
@@ -22,6 +24,7 @@ import {
   zonedMinutes,
   zonedWeekday,
 } from "../components/ui/format";
+import type { AirlineTypeCount } from "../database/airline-count";
 import type { ScopedReader } from "../database/reader";
 import type { RouteFlightLeg } from "../database/route-flights";
 import {
@@ -222,7 +225,8 @@ function legOdds(
   origin: string,
   destination: string,
   windowDate: string,
-  nowSec: number
+  nowSec: number,
+  byChart: number | null
 ): Odds {
   const window = flightDateWindow(windowDate, nowSec);
   if (!window) return NO_HISTORY;
@@ -259,6 +263,20 @@ function legOdds(
     answer: carrierPrediction(cfg, reader, flightNumber),
     fr24Error: false,
   });
+  if (byChart !== null) {
+    return {
+      probability: byChart,
+      n_observations: s.observations,
+      n_effective: null,
+      trend: null,
+      draws: null,
+      confidence: s.confidence,
+      basis: "aircraft_type",
+      enough_history: true,
+      odds_label: byChart > 0 ? approxShare(byChart) : "None",
+      aircraft: null,
+    };
+  }
   return {
     probability: s.probability,
     n_observations: s.observations,
@@ -271,6 +289,40 @@ function legOdds(
     odds_label: s.probability === null ? "Depends on aircraft" : approxShare(s.probability),
     aircraft: null,
   };
+}
+
+// One logged day on a type is a swap as easily as a habit.
+const CHART_MIN_TYPED_DAYS = 2;
+
+/**
+ * A leg's odds by aircraft type from the airline's own chart, for a number
+ * whose band mixes types the chart counts apart (Alaska's mainline: 737-9 MAX
+ * 24 of 80, 737-800 none). Each day on the leg whose type we know weighs that
+ * type's connected share, named tails included, since the leg flies them too.
+ * Null, leaving the flight's own answer, for a fixed band, a type the chart
+ * doesn't count, or fewer than two typed days.
+ */
+function chartLegShare(
+  cfg: AirlineConfig,
+  flightNumber: string,
+  days: readonly RouteFlightLeg[],
+  typeLine: (family: string) => AirlineTypeCount | null
+): { share: number; asOf: string } | null {
+  if (!cfg.officialTracker || cfg.flightHistoryModel) return null;
+  const band = cfg.subfleets.find((s) => s.match(flightNumber));
+  if (!band?.families || band.penetrationOverride != null) return null;
+  const shares: number[] = [];
+  let asOf = "";
+  for (const d of days) {
+    const family = normalizeAircraftType(d.aircraft_type);
+    if (family === "unknown" || family === "other") continue;
+    const line = typeLine(family);
+    if (!line) return null;
+    shares.push(Math.min(line.connected, line.total) / line.total);
+    asOf = line.asOf;
+  }
+  if (shares.length < CHART_MIN_TYPED_DAYS) return null;
+  return { share: shares.reduce((a, b) => a + b, 0) / shares.length, asOf };
 }
 
 /** A row's answer page: the board's date, and this leg's scope for a number
@@ -405,6 +457,12 @@ export function buildRouteFlightBoard(
   const numbers = new Set<string>([...legsByFlight.keys(), ...sightings.keys()]);
 
   const today = zone ? zonedIsoDate(nowSec, zone) : isoDateDaysAgo(0, nowSec);
+  const typeLines = new Map<string, AirlineTypeCount | null>();
+  const typeLine = (family: string) => {
+    if (!typeLines.has(family)) typeLines.set(family, reader.getAirlineTypeCount(family));
+    return typeLines.get(family) ?? null;
+  };
+  let chartDate: string | null = null;
   const rows: Array<RouteFlightRow & { minutes: number }> = [];
   for (const fn of numbers) {
     const days = latestPerDay(legsByFlight.get(fn) ?? []);
@@ -427,7 +485,18 @@ export function buildRouteFlightBoard(
           (d) => d.departure_time > nowSec && d.departure_time <= nowSec + DEPARTURE_WINDOW_SEC
         );
     const assignment = shown ? assignmentOf(shown, zone, nowSec) : null;
-    const odds = legOdds(cfg, reader, fn, origin, destination, date ?? today, nowSec);
+    const chart = chartLegShare(cfg, fn, days, typeLine);
+    if (chart) chartDate = chart.asOf;
+    const odds = legOdds(
+      cfg,
+      reader,
+      fn,
+      origin,
+      destination,
+      date ?? today,
+      nowSec,
+      chart?.share ?? null
+    );
     const row: Omit<RouteFlightRow, "summary"> = {
       flight_number: fn,
       typical_departure: clock,
@@ -487,7 +556,9 @@ export function buildRouteFlightBoard(
     nonstop: numbers.size > 0,
     min_observations: ROUTE_BOARD_MIN_OBSERVATIONS,
     flights: rows.map(({ minutes: _, ...r }) => r),
-    note: `Odds come from ${source}. Planes can be swapped before departure.`,
+    note: chartDate
+      ? `Odds come from ${source}; by type, from ${cfg.shortName}'s own chart (${formatFactDate(chartDate)}). Planes can be swapped before departure.`
+      : `Odds come from ${source}. Planes can be swapped before departure.`,
     ...(zone ? {} : { utc_times: true as const }),
   };
 }
