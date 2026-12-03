@@ -275,6 +275,9 @@ describe("a tap", () => {
   test("is counted with the site and fixed words only", async () => {
     const spy = spyOn(metrics, "increment");
     restore.push(() => spy.mockRestore());
+    // Bun hands back a spy another file left on increment, with every call
+    // since its last clear: this file's earlier taps among them.
+    spy.mockClear();
     await tap(`had UA1234 ${cases.date} DEN - -`, "198.51.100.50");
     await tap(`had UA1234 ${cases.date} DEN - -`, "198.51.100.50");
     await tap("had nonsense", "198.51.100.51");
