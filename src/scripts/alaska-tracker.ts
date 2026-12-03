@@ -10,6 +10,9 @@
  *    mainline_wb, and partner for Hawaiian's A321neo/A330, which Alaska's
  *    chart counts too), read by /fleet, the type pages' official counts, the
  *    freshness gauge and the fleet_progress.count gauges;
+ *  - the same rows under the chart's own date in fleet_progress_history, once
+ *    the chart passes chart-bounds.ts, a re-read of that date replacing them
+ *    (/timeline's readings);
  *  - for a type Alaska marks "Update complete", a type-rule listing for every
  *    roster tail of that type in its operator's roster
  *    (settleOfficiallyCompleteType's guard applies), and only from a chart
@@ -33,6 +36,7 @@ import {
   equippedCountByFamily,
   initializeDatabase,
   metaJobStamps,
+  recordChartReading,
   replaceFleetProgress,
   settleOfficiallyCompleteType,
 } from "../database/database";
@@ -252,6 +256,9 @@ export async function runAlaskaTrackerSync(
       // read and reported here once a day, where the job's log is read.
       const offList = validateChartAgainstRoster(db, "AS", today);
       if (offList) reportChartRejected("AS", "sync", offList);
+      // The dated record /timeline reads: only a dated chart that passes its
+      // bounds, the same test that lets it reach a headline.
+      else if (parsed.asOf) recordChartReading(db, "AS", parsed.asOf, rows);
 
       const complete = parsed.rows.filter(
         (r) => FAMILY_CODE[r.family] && r.pending === 0 && r.connected > 0

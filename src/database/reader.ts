@@ -37,9 +37,11 @@ import {
 } from "./adsb-flight-draws";
 import {
   type AirlineTypeCount,
+  type StoredChart,
   airlineTypeCount,
   namedOfType,
   programmeHeadlineWithChart,
+  storedChartReadings,
 } from "./airline-count";
 import {
   type AirportDayCount,
@@ -328,6 +330,9 @@ export interface ScopedReader {
   /** The tenant headline over its programme partners too; null when it has
    * none (the headline then stays on getStarlinkPlanes/getTotalCount). */
   getProgrammeHeadline(): ProgrammeHeadline | null;
+  /** Every dated chart of the airline's own tracker this site has kept,
+   * oldest first; empty on the hub and for an airline with no tracker. */
+  getChartReadings(): StoredChart[];
   /** Physical departures in a window, newest row per slot, with the equipped
    * test the headline counts use. `partners` adds operatingPartners' rows that
    * carry this scope's marketed numbers. */
@@ -720,6 +725,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getProgrammeFleetPageData: () =>
       getFleetPageData(db, airlines, { withPartners: programmePartners }),
     getProgrammeHeadline: () => (scope === "ALL" ? null : programmeHeadlineWithChart(db, scope)),
+    getChartReadings: () => (scope === "ALL" ? [] : storedChartReadings(db, scope)),
     getDepartureSlots: (q) => getDepartureSlots(db, airlines, q),
     getAirportDepartures: () => airportsMemo("", () => getAirportDepartures(db, airlines)),
     getRouteStarlinkSchedule: () => scheduleMemo("", () => getRouteStarlinkSchedule(db, airlines)),

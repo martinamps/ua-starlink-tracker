@@ -603,6 +603,22 @@ export function setupTables(db: Database) {
     `).run();
   }
 
+  // Every dated chart an airline's own tracker has shown (Alaska's, refreshed
+  // monthly). fleet_progress holds only the newest, so a refresh would wipe
+  // the reading before it; /timeline reads the dated record from here.
+  db.query(`
+    CREATE TABLE IF NOT EXISTS fleet_progress_history (
+      airline TEXT NOT NULL,
+      segment TEXT NOT NULL,
+      type_code TEXT NOT NULL,
+      chart_date TEXT NOT NULL,
+      total INTEGER,
+      starlink_complete INTEGER,
+      first_stored_at INTEGER NOT NULL,
+      PRIMARY KEY (airline, type_code, chart_date)
+    );
+  `).run();
+
   // The mainline sheet's Starlink hangar notes, strictly parsed
   // (utils/sheet-mod-note.ts); replaced whole on every accepted sheet read.
   db.query(`
@@ -7368,6 +7384,59 @@ export function getFleetProgress(db: Database, airline?: AirlineFilter): FleetPr
     airline
   );
   return db.query(`${q.sql} ORDER BY segment, type_code`).all(...q.params) as FleetProgressRow[];
+}
+
+/** Keep one dated chart's rows for good. A re-read of a chart date already
+ * kept replaces that date's rows, so a correction Alaska makes without moving
+ * its "last updated" line reaches /timeline; the date's first-stored time
+ * stays. Only a chart that passed its bounds gets here (alaska-tracker.ts). */
+export function recordChartReading(
+  db: Database,
+  airline: string,
+  chartDate: string,
+  rows: ReadonlyArray<
+    Pick<FleetProgressRow, "segment" | "type_code" | "total" | "starlink_complete">
+  >
+): void {
+  db.transaction(() => {
+    const kept = db
+      .query(
+        "SELECT MIN(first_stored_at) AS t FROM fleet_progress_history WHERE airline = ? AND chart_date = ?"
+      )
+      .get(airline, chartDate) as { t: number | null } | null;
+    const firstStored = kept?.t ?? unixNow();
+    db.query("DELETE FROM fleet_progress_history WHERE airline = ? AND chart_date = ?").run(
+      airline,
+      chartDate
+    );
+    for (const r of rows) {
+      if (r.type_code === "Totals") continue;
+      db.query(`
+        INSERT OR REPLACE INTO fleet_progress_history
+          (airline, segment, type_code, chart_date, total, starlink_complete, first_stored_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(airline, r.segment, r.type_code, chartDate, r.total, r.starlink_complete, firstStored);
+    }
+  })();
+}
+
+export interface ChartHistoryRow {
+  segment: string;
+  type_code: string;
+  chart_date: string;
+  total: number | null;
+  starlink_complete: number | null;
+}
+
+/** Every kept chart row of an airline, oldest chart first. */
+export function getChartHistory(db: Database, airline: string): ChartHistoryRow[] {
+  if (!tableExists(db, "fleet_progress_history")) return [];
+  return db
+    .query(
+      `SELECT segment, type_code, chart_date, total, starlink_complete
+       FROM fleet_progress_history WHERE airline = ? ORDER BY chart_date, segment, type_code`
+    )
+    .all(airline) as ChartHistoryRow[];
 }
 
 /** Replace the FAA registry slice with the latest pull (full refresh, one transaction). */
