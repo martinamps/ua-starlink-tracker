@@ -455,7 +455,10 @@ describe("/api/check-flight boundary + contract through dispatch (synthetic DB)"
     addPlane(db, "N1001", "Starlink");
     addFlight(db, "N1001", "UA111", "SFO", utc("2027-06-10T05:35:00Z"));
     app = createApp(db);
+    // The dates below stay out of the lookup's window only until June 2027.
+    setAssignmentFetcher(async () => []);
   });
+  afterAll(() => setAssignmentFetcher(null));
 
   const get = (path: string) =>
     app.dispatch(new Request(`http://x${path}`, { headers: { Host: UA_HOST } }));
@@ -474,7 +477,6 @@ describe("/api/check-flight boundary + contract through dispatch (synthetic DB)"
   });
 
   test("UTC date does NOT match the wrong day's flight; contract fields intact", async () => {
-    // Far-future date keeps FR24 out of its lookup window — no network.
     const res = await get("/api/check-flight?flight_number=UA111&date=2027-06-10");
     expect(res.status).toBe(200);
     const body = (await res.json()) as { hasStarlink: boolean | null; flights: unknown[] };

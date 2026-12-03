@@ -3,7 +3,7 @@
  * (content/), the answer block, the aircraft list, airports, tools, popular
  * flights and the FAQ. The pieces live in home/; this file orders them.
  */
-import type { AirlineContent, ContentStats, HubHomeLinks } from "../airlines/content";
+import type { AirlineContent, ContentStats, HeroProps, HubHomeLinks } from "../airlines/content";
 import {
   BY_TYPE_METHOD,
   BY_TYPE_SUM_LABEL,
@@ -27,7 +27,9 @@ import { Faq, homeFaqItems, homeFaqSections } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
 import { AircraftList } from "./home/aircraft-list";
 import { homeHeadline } from "./home/headline";
+import { HomeInAir, type HomeInAirData } from "./home/in-air";
 import { AirportBars } from "./home/rollout";
+import { HomeRouteSearch } from "./home/route-search";
 import { ToolsSection } from "./home/tools";
 import { ClientScriptTag } from "./layout";
 import type { Link } from "./layout";
@@ -45,6 +47,8 @@ interface PageProps {
   airlineByTail?: Record<string, string>;
   perAirlineStats?: PerAirlineStat[];
   recentInstalls?: RecentInstall[];
+  /** Counted tails the tier rule calls "listed"; the aircraft list marks them as /fleet does. */
+  listedTails?: readonly string[];
   flightsByTail?: Record<string, Flight[]>;
   airportDepartures?: AirportDepartures;
   /** An airport's page where it indexes, else null (plain text). */
@@ -66,6 +70,13 @@ interface PageProps {
   /** The tenant's programme headline (with partner fleets); replaces the
    * starlink/total pair in every count the page states. */
   programme?: ProgrammeHeadline | null;
+  /** /fleet's type rows, for the hero's by-type block. */
+  fleetTypes?: HeroProps["fleetTypes"];
+  /** /fleet's in-the-air count, where the content draws the line for it. */
+  inAir?: HomeInAirData;
+  /** The planner's busy airports, where the homepage has the route search. */
+  routeSearchAirports?: string[];
+  routeSearchServedAirports?: string[];
 }
 
 /** The one ContentStats the homepage body and its FAQPage JSON-LD both render from. */
@@ -88,6 +99,7 @@ export function buildContentStats(input: {
     noun: programme?.noun,
     airlineCount: programme?.airlineCount,
     chartGaps: programme?.chartGaps,
+    chartRefused: programme?.chartRefused,
     partners: programme?.partners.map((p) => ({
       label: p.label,
       starlink: p.equipped,
@@ -187,6 +199,7 @@ export default function Page({
   airlineByTail = {},
   perAirlineStats,
   recentInstalls,
+  listedTails,
   flightsByTail = {},
   airportDepartures,
   airportHref,
@@ -201,6 +214,10 @@ export default function Page({
   popularRoutes = [],
   hubLinks,
   programme,
+  fleetTypes,
+  inAir,
+  routeSearchAirports,
+  routeSearchServedAirports,
 }: PageProps) {
   const aircraft = orderedAircraft(starlink, flightsByTail);
   const stats = buildContentStats({
@@ -226,7 +243,47 @@ export default function Page({
       pageLinks={pageLinks}
       before={showPassengerBanner ? <PassengerBanner site={site} /> : null}
     >
-      <PageHeader title={<HomeTitle site={site} stats={stats} />} dek={content.intro(stats)}>
+      <PageHeader
+        title={<HomeTitle site={site} stats={stats} />}
+        answer={content.opening?.(stats, site)}
+        dek={content.intro(stats)}
+        phoneLead={
+          airline && (
+            <div className="relative max-w-xl mx-auto w-full mb-6">
+              <Panel pad="sm">
+                <Eyebrow as="h2" className="mb-2 text-center">
+                  Does your flight have Starlink?
+                </Eyebrow>
+                <FlightSearchForm
+                  site={site}
+                  id="home-flight-search"
+                  prefillDate
+                  hideLabels
+                  withScript={false}
+                />
+                {content.flightFormNote && (
+                  <p id="home-flight-form-note" className="mt-2 text-center text-xs text-secondary">
+                    {content.flightFormNote}
+                  </p>
+                )}{" "}
+                {features.routePlannerPage &&
+                  (content.homeRouteSearch ? (
+                    <HomeRouteSearch
+                      busyAirports={routeSearchAirports}
+                      servedAirports={routeSearchServedAirports}
+                    />
+                  ) : (
+                    <p className="mt-2 text-center text-xs">
+                      <a href="/route-planner" className={LINK} id="home-route-board-link">
+                        Or see which flights on a route have Starlink →
+                      </a>
+                    </p>
+                  ))}
+              </Panel>
+            </div>
+          )
+        }
+      >
         <HeaderStatStrip
           items={
             typeof content.headerStats === "function"
@@ -234,31 +291,8 @@ export default function Page({
               : content.headerStats
           }
         />
+        {inAir && <HomeInAir data={inAir} />}
       </PageHeader>
-
-      {airline && (
-        <div className="relative max-w-xl mx-auto w-full mb-6">
-          <Panel pad="sm">
-            <Eyebrow as="h2" className="mb-2 text-center">
-              Does your flight have Starlink?
-            </Eyebrow>
-            <FlightSearchForm
-              site={site}
-              id="home-flight-search"
-              prefillDate
-              hideLabels
-              withScript={false}
-            />
-            {features.routePlannerPage && (
-              <p className="mt-2 text-center text-xs">
-                <a href="/route-planner" className={LINK} id="home-route-board-link">
-                  Or see which flights on a route have Starlink →
-                </a>
-              </p>
-            )}
-          </Panel>
-        </div>
-      )}
 
       <content.Hero
         site={site}
@@ -267,6 +301,7 @@ export default function Page({
         perAirlineStats={perAirlineStats}
         recentInstalls={recentInstalls}
         hubLinks={hubLinks}
+        fleetTypes={fleetTypes}
         statSentence={site.scope !== "ALL" ? <StatSentence site={site} stats={stats} /> : null}
       />
 
@@ -284,11 +319,13 @@ export default function Page({
       <AircraftList
         aircraft={aircraft}
         content={content}
+        listedTails={listedTails}
         airlineByTail={airlineByTail}
         flightsByTail={flightsByTail}
         permalinkAirline={airline}
         showFleetLink={features.fleetPage}
         tailPages={features.tailPages}
+        readableClock={site.scope === "ALL"}
         // /fleet lists the programme roster, partner jets included.
         fleetTotal={programme?.total ?? total}
         title={
@@ -361,6 +398,9 @@ export default function Page({
 
       <ShareCardLink path={shareCard} />
       <ClientScriptTag name="home" />
+      {features.routePlannerPage && content.homeRouteSearch && (
+        <ClientScriptTag name="home-route-search" />
+      )}
     </PageShell>
   );
 }

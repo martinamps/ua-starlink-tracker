@@ -18,10 +18,12 @@ import {
   replaceFleetProgressTails,
 } from "../database/database";
 import { recordSyncOutcome } from "../database/source-health";
+import { unixNow } from "../database/sql/windows";
 import { COUNTERS, GAUGES, metrics, normalizeAirlineTag, withSpan } from "../observability";
 import type { FleetProgressTailRow, FleetProgressTailState, PipelineEventRow } from "../types";
 import { type JobHandle, startJob } from "../utils/job-runner";
 import { info, error as logError, warn } from "../utils/logger";
+import { SHEET_FETCH_TIMEOUT_MS } from "../utils/utils";
 import { PROGRESS_SHEETS, type ProgressSegment, cleanTypeCode } from "./fleet-progress";
 
 /** One cell: trimmed text plus background as "r,g,b" (0-255 ints), "" if unset. */
@@ -63,6 +65,9 @@ export interface TailGridParse {
   unknownColors: Array<{ color: string; count: number }>;
   /** Tails in a Verification/station shared color that their column didn't settle. */
   heldOut: Array<{ tail: string; type_code: string; station: string }>;
+  /** What the grid shows of the tab whatever the colors: its type columns and
+   * every tail under them. Both empty when no header row was found. */
+  listed: { types: string[]; tails: string[] };
 }
 
 function colorDistance(a: string, b: number[]): number {
@@ -142,7 +147,13 @@ function settleSharedColor(
 
 /** Decode one tab's grid into validated per-tail pipeline rows. */
 export function parseProgressTailGrid(grid: GridCell[][], segment: ProgressSegment): TailGridParse {
-  const empty: TailGridParse = { rows: [], rejected: [], unknownColors: [], heldOut: [] };
+  const empty: TailGridParse = {
+    rows: [],
+    rejected: [],
+    unknownColors: [],
+    heldOut: [],
+    listed: { types: [], tails: [] },
+  };
   const headerIdx = grid.findIndex((row) => row.some((c) => c.v === "Totals"));
   if (headerIdx === -1) return empty;
   const header = grid[headerIdx];
@@ -321,7 +332,31 @@ export function parseProgressTailGrid(grid: GridCell[][], segment: ProgressSegme
     rejected,
     unknownColors: [...unknown.entries()].map(([color, count]) => ({ color, count })),
     heldOut,
+    listed: { types: columns.map((col) => col.type), tails: [...seen] },
   };
+}
+
+/**
+ * Why a 200 answer is not a read of this tab, or null when it is. Google can
+ * answer with an empty grid, one cut above its header, or (the gid reused)
+ * another tab; writing that would delete the tab's rows and blank every plane
+ * on it until the next good read. A real tab lists every airframe of its fleet
+ * in every state, finished ones too, so a grid with no tail under a type
+ * column is never "the pipeline emptied". A grid that shares neither a tail
+ * nor a type column with what is stored is another tab's: either alone is
+ * enough, so deleted tails or renamed columns still land.
+ */
+export function refusedGridReason(
+  parse: TailGridParse,
+  stored: Array<Pick<FleetProgressTailRow, "tail" | "type_code">>
+): string | null {
+  if (parse.listed.types.length === 0) return "no header row with type columns";
+  if (parse.listed.tails.length === 0) return "no tail rows under the header";
+  if (stored.length === 0) return null;
+  const tails = new Set(parse.listed.tails);
+  const types = new Set(parse.listed.types);
+  if (stored.some((r) => tails.has(r.tail) || types.has(r.type_code))) return null;
+  return "none of the stored tails or type columns";
 }
 
 export type PipelineEventDraft = Omit<PipelineEventRow, "airline" | "observed_at">;
@@ -367,8 +402,10 @@ export async function fetchSheetGrid(
   gid: number,
   apiKey: string
 ): Promise<GridCell[][]> {
+  // A grid read now also ends an hourly sheet read, which must not hang on it.
   const metaRes = await fetch(
-    `${SHEETS_API}/${docId}?fields=sheets.properties(sheetId,title)&key=${apiKey}`
+    `${SHEETS_API}/${docId}?fields=sheets.properties(sheetId,title)&key=${apiKey}`,
+    { signal: AbortSignal.timeout(SHEET_FETCH_TIMEOUT_MS) }
   );
   if (!metaRes.ok) throw new Error(`sheets meta HTTP ${metaRes.status}`);
   const meta = (await metaRes.json()) as {
@@ -381,7 +418,8 @@ export async function fetchSheetGrid(
   // ~1000 formatted rows of mostly nothing.
   const range = encodeURIComponent(`'${title.replace(/'/g, "''")}'!A1:Z500`);
   const gridRes = await fetch(
-    `${SHEETS_API}/${docId}?ranges=${range}&fields=sheets(data(rowData(values(formattedValue,effectiveFormat.backgroundColor))))&key=${apiKey}`
+    `${SHEETS_API}/${docId}?ranges=${range}&fields=sheets(data(rowData(values(formattedValue,effectiveFormat.backgroundColor))))&key=${apiKey}`,
+    { signal: AbortSignal.timeout(SHEET_FETCH_TIMEOUT_MS) }
   );
   if (!gridRes.ok) throw new Error(`sheets grid HTTP ${gridRes.status}`);
   const doc = (await gridRes.json()) as {
@@ -439,6 +477,18 @@ export async function runFleetProgressTailsSync(
             await fetchGrid(sheet.docId, sheet.gid, apiKey),
             sheet.segment
           );
+          const oldRows = getFleetProgressTails(db, "UA").filter(
+            (r) => r.segment === sheet.segment
+          );
+          const refused = refusedGridReason(parse, oldRows);
+          if (refused) {
+            failed++;
+            warn(
+              `fleet-progress-tails: ${sheet.segment} answer refused (${refused}); ` +
+                `kept ${oldRows.length} stored rows`
+            );
+            continue;
+          }
           for (const rej of parse.rejected) {
             warn(
               `fleet-progress-tails: ${sheet.segment} ${rej.state} failed the count gate ` +
@@ -453,9 +503,6 @@ export async function runFleetProgressTailsSync(
             const detail = parse.heldOut.map((h) => `${h.tail}@${h.station}?`).join(" ");
             warn(`fleet-progress-tails: ${sheet.segment} shared-color tails held out: ${detail}`);
           }
-          const oldRows = getFleetProgressTails(db, "UA").filter(
-            (r) => r.segment === sheet.segment
-          );
           replaceFleetProgressTails(db, "UA", sheet.segment, parse.rows);
           written += parse.rows.length;
 
@@ -505,6 +552,38 @@ export async function runFleetProgressTailsSync(
     },
     { "job.type": "background" }
   );
+}
+
+/**
+ * The sheet took a Starlink row back, so what it says of that tail has moved
+ * since the daily grid read: on 1 Dec 2026 N69840's page still said the sheet
+ * listed it as fitted, nineteen hours before the next read was due. Read the
+ * grid again now, then drop any row for these tails that the read did not
+ * write afresh (no key, a failed tab): a state the sheet may no longer hold
+ * is not shown as the sheet's. The next read restores a row the sheet keeps.
+ */
+export async function refreshPipelineAfterTakeBack(
+  db: Database,
+  tails: string[],
+  sync: (db: Database) => Promise<unknown> = runFleetProgressTailsSync
+): Promise<number> {
+  if (tails.length === 0) return 0;
+  const before = unixNow();
+  try {
+    await sync(db);
+  } catch (err) {
+    warn("fleet-progress-tails: re-read after a sheet take-back failed", err);
+  }
+  const dropped = db
+    .query(
+      `DELETE FROM fleet_progress_tails
+       WHERE airline = 'UA' AND fetched_at < ? AND tail IN (SELECT value FROM json_each(?))`
+    )
+    .run(before, JSON.stringify(tails)).changes;
+  if (dropped > 0) {
+    info("fleet-progress-tails: dropped pipeline rows read before a sheet take-back", { tails });
+  }
+  return dropped;
 }
 
 export function startFleetProgressTailsJob(db: Database): JobHandle {

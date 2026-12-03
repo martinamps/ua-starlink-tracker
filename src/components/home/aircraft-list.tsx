@@ -20,12 +20,15 @@ import {
   splitByMethod,
   trackingMethod,
 } from "../../airlines/published-count";
-import { AIRLINES, type AirlineConfig } from "../../airlines/registry";
+import { AIRLINES, type AirlineConfig, verifierReadsWifi } from "../../airlines/registry";
 import { FILTER_ACTIVE, FILTER_BUTTON, FILTER_INACTIVE } from "../../client/aircraft-list";
 import type { Aircraft, Flight } from "../../types";
 import { toIata } from "../../utils/airport-code";
+import { airportTimezone } from "../../utils/airport-tz";
+import { PROVIDER_LABEL } from "../fleet/providers";
 import { Panel, SECTION_WIDE, SectionTitle, SkipLink, SkipTarget } from "../layout";
 import { fmt, formatPillTime } from "../ui/format";
+import { Pill } from "../ui/tone";
 
 // SSR'ing every fleet row made the homepage a ~5 MB document with thousands of
 // outbound links. The list is sorted freshest-first, so the first rows carry
@@ -96,12 +99,15 @@ function FlightPills({
   flights,
   permalink,
   rowAirline,
+  readableClock,
 }: {
   tailNumber: string;
   flights: Flight[];
   permalink: (tail: string, fn: string) => string | null;
   /** The row's airline, whose marketing number each pill shows. */
   rowAirline: AirlineConfig | undefined;
+  /** The time at the pill's own size, not 10px. */
+  readableClock: boolean;
 }) {
   if (flights.length === 0) {
     return <span className="text-muted text-xs italic font-mono">No flights scheduled</span>;
@@ -138,10 +144,9 @@ function FlightPills({
         // operating callsign OO4757): the one the permalink is filed under, and
         // the one the list's search index holds.
         const number = rowMarketingNumber(rowAirline, flight.flight_number);
-        // departure_time is a UTC epoch; the clock is pinned to UTC and named,
-        // 24-hour like /check-flight/{fn}, so the two read as one clock. From md
-        // up the column header names the zone, so the pill drops it.
-        const clock = formatPillTime(flight.departure_time);
+        // The departure airport's own clock, zone named, as /check-flight/{fn}
+        // states it, so a pill matches the booking and the page it links to.
+        const clock = formatPillTime(flight.departure_time, airportTimezone(dep));
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: a tail can fly one number twice
           <Fragment key={idx}>
@@ -151,16 +156,15 @@ function FlightPills({
               // The label speaks the visible words as a sentence ("STL to EWR"
               // rather than an arrow) and keeps every one of them, so speech
               // input can name the pill by what it shows (WCAG 2.5.3).
-              aria-label={`Flight ${number}, ${dep} to ${arr}, departs ${clock} UTC`}
+              aria-label={`Flight ${number}, ${dep} to ${arr}, departs ${clock}`}
               className={`flight-pill ${visibility}`}
             >
               {/* A bare <b>: ~1,000 pills a page, styled once under .flight-pill. */}
               <b>{number}</b> <span className="text-accent font-medium">{dep}</span>{" "}
               <span className="text-muted">→</span>{" "}
               <span className="text-accent font-medium">{arr}</span>{" "}
-              <span className="text-muted text-[10px]">
+              <span className={`text-muted ${readableClock ? "text-xs" : "text-[10px]"}`}>
                 {clock}
-                <span className="md:hidden"> UTC</span>
               </span>
             </a>{" "}
           </Fragment>
@@ -255,7 +259,16 @@ export function AircraftList({
   fleetTotal,
   tailPages = false,
   title = "Aircraft with Starlink",
+  listedTails,
+  readableClock = false,
 }: {
+  /** Departure times at the pill's 12px rather than 10px. The hub's only, for
+   * now: the airline sites keep theirs until they are looked at on a phone. */
+  readableClock?: boolean;
+  /** Counted tails the tier rule calls "listed" (getListedTierTails): each
+   * such row carries /fleet's own label, where its airline's check reads
+   * Wi-Fi. Absent where no check does. */
+  listedTails?: readonly string[];
   /** Every equipped tail, freshest flight data first. */
   aircraft: Aircraft[];
   content: AirlineContent;
@@ -272,6 +285,8 @@ export function AircraftList({
   title?: string;
 }) {
   const airlineOf = (p: Aircraft) => airlineByTail[p.TailNumber] || "UA";
+  const listedTier = new Set(listedTails);
+  const readsWifi = (code: string) => !!AIRLINES[code] && verifierReadsWifi(AIRLINES[code]);
   const permalink = permalinker(permalinkAirline, airlineByTail);
   const shown = aircraft.slice(0, AIRCRAFT_LIST_CAP);
   const capped = aircraft.length > shown.length;
@@ -349,7 +364,18 @@ export function AircraftList({
           >
             {countLabel || null}
           </div>{" "}
-          <div className="flex gap-1.5 sm:gap-2">
+          {/* The filters fit side by side, each label on two lines, down to
+              23rem when there are four (the hub's) and 17.25rem when three;
+              narrower, the last ran past the panel's edge and out of sight,
+              so there the row wraps. In rem, so the line moves with a larger
+              font set in the browser: at the default size three always fit. */}
+          <div
+            className={
+              content.subfleetFilters.length > 2
+                ? "flex max-[22.9rem]:flex-wrap gap-1.5 sm:gap-2"
+                : "flex max-[17.25rem]:flex-wrap gap-1.5 sm:gap-2"
+            }
+          >
             <button
               type="button"
               id="filter-all"
@@ -385,7 +411,7 @@ export function AircraftList({
       <div className="hidden md:grid md:grid-cols-12 gap-4 px-6 py-2.5 border-b border-subtle bg-surface-elevated/50 text-xs font-mono text-muted uppercase tracking-widest">
         <div className="col-span-2">Aircraft</div> <div className="col-span-2">Type</div>{" "}
         <div className="col-span-2">Operator</div>{" "}
-        <div className="col-span-6">Upcoming flights (UTC)</div>
+        <div className="col-span-6">Upcoming flights (local times)</div>
       </div>{" "}
       <div className="overflow-auto" style={{ maxHeight: "65vh" }}>
         {aircraft.length === 0 ? (
@@ -451,6 +477,14 @@ export function AircraftList({
                         {badge && plane.OperatedBy === AIRLINES[airline]?.name
                           ? null
                           : operatorName(plane.OperatedBy) || "—"}
+                        {listedTier.has(plane.TailNumber) && readsWifi(airline) && (
+                          // A flex item, so the wrapping pill stays one rounded box.
+                          <div className="mt-1 flex">
+                            <Pill tone="neutral" wrap>
+                              {PROVIDER_LABEL.starlink_listed}
+                            </Pill>
+                          </div>
+                        )}
                       </div>{" "}
                       <div className="md:col-span-6 pt-3 md:pt-0 border-t md:border-t-0 border-subtle">
                         <FlightPills
@@ -458,6 +492,7 @@ export function AircraftList({
                           flights={flights}
                           permalink={permalink}
                           rowAirline={AIRLINES[airline]}
+                          readableClock={readableClock}
                         />
                       </div>
                     </div>

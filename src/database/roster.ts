@@ -17,6 +17,7 @@
 import type { Database } from "bun:sqlite";
 import { AIRLINES, isOutsideProgramme } from "../airlines/registry";
 import { normalizeAircraftType } from "../observability/metrics";
+import { requestMemo } from "../utils/ttl-cache";
 import { listedVerifiedSql, tailEquippedSql } from "./sql/equipped";
 import { type AirlineFilter, withAirline } from "./sql/fragments";
 
@@ -37,8 +38,14 @@ export interface RosterTail {
   listedVerified: boolean;
 }
 
-/** Every roster row in scope, in-programme or not, tail order. */
+/** Every roster row in scope, in-programme or not, tail order. Read once per
+ * request: a hub home asks for it about twenty times. */
 export function fleetRoster(db: Database, airline: AirlineFilter): RosterTail[] {
+  const scope = typeof airline === "string" || airline === undefined ? airline : airline.join(",");
+  return requestMemo(db, `fleetRoster:${scope ?? "*"}`, () => readFleetRoster(db, airline)).slice();
+}
+
+function readFleetRoster(db: Database, airline: AirlineFilter): RosterTail[] {
   const q = withAirline(
     `SELECT uf.airline, uf.tail_number, uf.aircraft_type, uf.fleet, uf.operated_by,
             uf.starlink_status, uf.verified_wifi, uf.verified_at,
@@ -135,6 +142,9 @@ export interface ProgrammeHeadline extends RosterCount {
   airlineCount?: AirlineChartCount | null;
   /** Set alongside airlineCount; null or absent when no type runs ahead. */
   chartGaps?: AirlineChartGaps | null;
+  /** Set alongside airlineCount: a chart is stored and fails its bounds
+   * today, so no figure of it shows and nothing may be said in its place. */
+  chartRefused?: boolean;
 }
 
 /** The tenant headline over tenantProgrammeRoster; null for an airline with no

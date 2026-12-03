@@ -6,7 +6,14 @@
 import React from "react";
 import { AIRLINES, SITES, type SiteConfig, liveAirlineSites } from "../airlines/registry";
 import { type ClientScript, clientScriptSrc } from "../client/bundle";
-import { EYEBROW_TEXT, PANEL_PAD, SURFACE } from "./ui/box-classes";
+import {
+  EYEBROW_TEXT,
+  PANEL_PAD,
+  SURFACE,
+  TABLE,
+  TABLE_FRAME,
+  TABLE_FRAME_EARLY,
+} from "./ui/box-classes";
 import { fmt } from "./ui/format";
 import { SLASHED_AIRPORT_WORDS } from "./ui/slashed-airport-words";
 
@@ -21,6 +28,9 @@ export interface Link {
   label: string;
 }
 
+/** The hub home's flight-check panel: the menu's "Check a flight" lands on it. */
+export const HUB_CHECK_ANCHOR = "check";
+
 /** Inline prose link. */
 export const LINK = "text-accent hover:underline";
 
@@ -32,12 +42,18 @@ export function primaryNavLinks(site: SiteConfig): Link[] {
   const f = site.features;
   return [
     ...(f.checkFlightPage ? [{ href: "/check-flight", label: "Check a flight" }] : []),
+    // The hub has no flight page: its check is the home page's first panel.
+    ...(!f.checkFlightPage && site.scope === "ALL"
+      ? [{ href: `/#${HUB_CHECK_ANCHOR}`, label: "Check a flight" }]
+      : []),
     ...(f.routePlannerPage ? [{ href: "/route-planner", label: "Route planner" }] : []),
     ...(f.airlinesPages ? [{ href: "/airlines", label: "Airlines" }] : []),
     ...(f.fleetPage ? [{ href: "/fleet", label: "Fleet" }] : []),
     ...(f.routesPage ? [{ href: "/routes", label: "Live routes" }] : []),
     ...(f.timelinePage ? [{ href: "/timeline", label: "Timeline" }] : []),
-    ...(f.mcpPage ? [{ href: "/mcp", label: "MCP" }] : []),
+    ...(f.chromeExtension ? [{ href: "/chrome", label: "Extension" }] : []),
+    // The page sets the tracker up in Claude and other AI assistants; "MCP" named the protocol.
+    ...(f.mcpPage ? [{ href: "/mcp", label: "AI assistants" }] : []),
   ];
 }
 
@@ -58,6 +74,12 @@ export function independenceLine(site: SiteConfig): string {
   return `Independent, community-oriented and open source. Not affiliated with ${airline} or SpaceX.`;
 }
 
+// A menu this short fits beside the name on a 390px phone (Qatar's three).
+const SHORT_MENU = 3;
+const WRAPPING_MENU = "flex min-w-0 flex-wrap gap-x-4 gap-y-1 whitespace-nowrap sm:gap-x-5";
+const SCROLLING_MENU =
+  "flex min-w-0 gap-x-4 whitespace-nowrap max-sm:-mx-4 max-sm:w-[calc(100%+2rem)] max-sm:overflow-x-auto max-sm:pr-10 max-sm:pl-4 max-sm:py-1.5 max-sm:[mask-image:linear-gradient(to_right,#000_calc(100%-2.5rem),transparent)] max-sm:[scrollbar-width:none] max-sm:has-[:focus-visible]:flex-wrap max-sm:has-[:focus-visible]:[mask-image:none] sm:flex-wrap sm:gap-x-5 sm:gap-y-1";
+
 function SiteBar({ site, currentPath }: { site: SiteConfig; currentPath?: string }) {
   const links = primaryNavLinks(site);
   const isCurrent = (href: string) =>
@@ -65,7 +87,7 @@ function SiteBar({ site, currentPath }: { site: SiteConfig; currentPath?: string
   return (
     <nav
       aria-label="Primary"
-      className="relative mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-subtle py-3 text-sm"
+      className={`relative mx-auto flex w-full max-w-6xl flex-wrap items-center justify-between gap-x-6 border-b border-subtle text-sm ${links.length > SHORT_MENU ? "pt-3 sm:gap-y-2 sm:py-3" : "gap-y-2 py-3"}`}
     >
       <a
         href="/"
@@ -74,8 +96,14 @@ function SiteBar({ site, currentPath }: { site: SiteConfig; currentPath?: string
       >
         {brandName(site)}
       </a>{" "}
+      {/* On a phone a longer menu is one row that scrolls sideways, edge to
+          edge, instead of two that wrap: every link stays in the HTML, and the
+          faded right edge says there is more. Keyboard focus in it unrolls the
+          row (a browser scrolls a half-shown link only partly into view);
+          :focus-visible, so a tap never moves a link under the finger. From
+          sm up the links wrap beside the name as before. */}
       {links.length > 0 && (
-        <ul className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 whitespace-nowrap sm:gap-x-5">
+        <ul className={links.length > SHORT_MENU ? SCROLLING_MENU : WRAPPING_MENU}>
           {links.map((l) => (
             <React.Fragment key={l.href}>
               <li>
@@ -343,15 +371,20 @@ export function buttonClass(variant: ButtonVariant = "primary", size: ButtonSize
 export function ButtonLink({
   variant = "primary",
   size = "md",
+  wrap = false,
   className = "",
   children,
   ...rest
 }: React.AnchorHTMLAttributes<HTMLAnchorElement> & {
   variant?: ButtonVariant;
   size?: ButtonSize;
+  /** A long label may run to a second line instead of past the screen's edge. */
+  wrap?: boolean;
 }) {
+  const base = buttonClass(variant, size);
+  const cls = wrap ? base.replace("whitespace-nowrap", "max-w-full text-center") : base;
   return (
-    <a className={`${buttonClass(variant, size)} ${className}`} {...rest}>
+    <a className={`${cls} ${className}`} {...rest}>
       {children}
     </a>
   );
@@ -363,6 +396,13 @@ const CHIP = {
 } as const;
 
 export const chipClass = (size: keyof typeof CHIP = "md") => CHIP[size];
+
+/** A chip that is a toggle button: the chip's look, with its pressed state
+ * (aria-pressed) drawn in the accent, as the fleet filters draw theirs. Its
+ * edge is a control's (border-neutral, 3:1), not a link chip's. Words in the
+ * body face, not the chip's code face: these are words, not codes. */
+export const TOGGLE_CHIP =
+  "inline-flex min-h-8 items-center justify-center rounded border border-neutral bg-surface-elevated px-1 py-1 text-center text-xs leading-tight text-secondary transition-colors hover:border-accent hover:text-accent aria-pressed:border-accent aria-pressed:bg-accent/20 aria-pressed:text-accent";
 
 /** A small link tag: flight numbers, routes, airline pairs. */
 export function Chip({
@@ -388,29 +428,76 @@ export function Chip({
 export function PageHeader({
   eyebrow,
   title,
+  figure,
+  answer,
   dek,
   children,
+  phoneLead,
 }: {
   eyebrow?: React.ReactNode;
   title: React.ReactNode;
+  /** One figure set apart under the title, before any prose: the number a
+   * reader takes in at a glance, with its own date and credit. */
+  figure?: React.ReactNode;
+  /** A short line the reader came for (is it free?), between title and dek. */
+  answer?: React.ReactNode;
   dek?: React.ReactNode;
   /** Anything that belongs to the header but isn't prose — a stat strip. */
   children?: React.ReactNode;
+  /**
+   * What follows the header, which a phone shows straight after the answer:
+   * a form a first screen would otherwise cut off under the dek. The HTML
+   * keeps header, dek, then this; only a phone's drawing order differs, so
+   * from `sm` up nothing moves. It relies on the page's <main> being a flex
+   * column (PageShell).
+   */
+  phoneLead?: React.ReactNode;
 }) {
   const heading = headingWords(title);
+  const top = (
+    <>
+      {eyebrow && <Eyebrow className="mb-2">{eyebrow}</Eyebrow>}
+      {eyebrow && " "}
+      <h1 className={H1} aria-label={heading.label}>
+        {heading.words}
+      </h1>{" "}
+      {figure && (
+        <>
+          <div className="mt-3">{figure}</div>{" "}
+        </>
+      )}
+      {answer && (
+        <>
+          <p className="mx-auto mt-2 max-w-2xl text-base text-primary text-pretty">{answer}</p>{" "}
+        </>
+      )}
+    </>
+  );
+  const rest = (
+    <>
+      {dek && <p className="mx-auto mt-2 max-w-2xl text-base text-secondary text-pretty">{dek}</p>}{" "}
+      {children && <div className="mt-3">{children}</div>}
+    </>
+  );
+  if (!phoneLead) {
+    return (
+      <>
+        <header className="relative mx-auto w-full max-w-3xl pt-6 pb-5 sm:pt-8 sm:pb-6 text-center">
+          {top}
+          {rest}
+        </header>{" "}
+      </>
+    );
+  }
   return (
     <>
-      <header className="relative mx-auto w-full max-w-3xl pt-8 pb-6 text-center">
-        {eyebrow && <Eyebrow className="mb-2">{eyebrow}</Eyebrow>}
-        {eyebrow && " "}
-        <h1 className={H1} aria-label={heading.label}>
-          {heading.words}
-        </h1>{" "}
-        {dek && (
-          <p className="mx-auto mt-2 max-w-2xl text-base text-secondary text-pretty">{dek}</p>
-        )}{" "}
-        {children && <div className="mt-3">{children}</div>}
+      <header className="relative mx-auto w-full max-w-3xl pt-6 text-center max-sm:-order-2 max-sm:pb-4 sm:pt-8">
+        {top}
       </header>{" "}
+      <div className="relative mx-auto w-full max-w-3xl pb-5 text-center max-sm:-mt-2 sm:pb-6">
+        {rest}
+      </div>{" "}
+      <div className="max-sm:-order-1">{phoneLead}</div>
     </>
   );
 }
@@ -463,6 +550,27 @@ export function StatInline({ n, children }: { n?: number; children?: React.React
 const TH = `border-b border-subtle pb-2 pr-3 last:pr-0 text-left ${EYEBROW_TEXT}`;
 const TD = "border-b border-subtle py-2 tabular-nums";
 
+/** A data table. In a column narrower than 15rem, which a phone gives at a
+ * larger browser font, each row becomes a line of its cells that wraps, so
+ * the table never pushes the page sideways; wider, it is a plain table.
+ * `stackEarly` moves that to 17.5rem, for a table whose cells need more than
+ * 15rem side by side (a long airport name, a date and time, a bar), which a
+ * phone under about 350px wide gives at the default font. */
+export function DataTable({
+  className = "",
+  stackEarly = false,
+  children,
+  ...rest
+}: React.TableHTMLAttributes<HTMLTableElement> & { stackEarly?: boolean }) {
+  return (
+    <div className={stackEarly ? TABLE_FRAME_EARLY : TABLE_FRAME}>
+      <table className={className ? `${TABLE} ${className}` : TABLE} {...rest}>
+        {children}
+      </table>
+    </div>
+  );
+}
+
 export function Th({
   numeric = false,
   optional = false,
@@ -490,11 +598,20 @@ export function Th({
 export function Td({
   numeric = false,
   optional = false,
+  label,
+  labelInline = false,
   className = "",
   children,
 }: {
   numeric?: boolean;
   optional?: boolean;
+  /** Shown above the cell only once DataTable stacks its rows and hides the
+   * headings; give it to a cell whose value doesn't say what it is (a bare
+   * count). Screen readers keep the heading and skip this. */
+  label?: string;
+  /** Draw the label just before the value on its line, not above it: for a
+   * one-character mark such as "#" before a rank. */
+  labelInline?: boolean;
   className?: string;
   children?: React.ReactNode;
 }) {
@@ -502,6 +619,8 @@ export function Td({
     <>
       <td
         className={`${TD} ${numeric ? "text-right" : ""} ${optional ? "hidden sm:table-cell" : ""} ${className}`}
+        data-label={label}
+        data-label-inline={label && labelInline ? "" : undefined}
       >
         {children}
       </td>{" "}
@@ -633,7 +752,7 @@ function SiteFooter({ site, pageLinks }: { site: SiteConfig; pageLinks?: Link[] 
           ·
         </span>
         <ChromeExtensionLink site={site} />
-        {site.features.intentPages && (
+        {site.features.freePage && (
           <>
             <span className="text-subtle" aria-hidden="true">
               ·

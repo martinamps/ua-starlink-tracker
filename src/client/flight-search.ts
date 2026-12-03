@@ -8,13 +8,74 @@ import {
   canonicalFlightFor,
   canonicalFlightInput,
 } from "../airlines/flight-input";
-import { probLabel, shareLabel } from "../components/ui/format";
+import { longDate, probLabel, shareLabel, shortDate } from "../components/ui/format";
 import { esc } from "./esc";
 import { shareControlHtml } from "./share";
 
-/** The viewer's local calendar day; toISOString() is the UTC day, which is
- * already tomorrow for US evenings. */
-const localToday = () => new Date().toLocaleDateString("en-CA");
+/** The viewer's local calendar day, `offset` days on; toISOString() is the
+ * UTC day, which is already tomorrow for US evenings. */
+export function localDay(offset = 0, now = new Date()): string {
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+  return day.toLocaleDateString("en-CA");
+}
+
+/** Which day chip a date field's value is: today and tomorrow by the viewer's
+ * own calendar, any other date "other", and an empty field none. */
+export function dayChipFor(value: string, now = new Date()): "today" | "tomorrow" | "other" | null {
+  if (!value) return null;
+  if (value === localDay(0, now)) return "today";
+  if (value === localDay(1, now)) return "tomorrow";
+  return "other";
+}
+
+type Plausible = (event: string, options: { props: Record<string, string> }) => void;
+
+/**
+ * The day chips before a form's date (FlightSearchForm). Today and Tomorrow
+ * set the date by the viewer's calendar; Other day hands over to the date
+ * field and opens its picker. The pressed chip follows the field, so a date
+ * typed or picked there presses the chip it is. Each tap is counted in
+ * Plausible as "Day chip", with the day and the form's id.
+ */
+function wireDayChips(form: HTMLFormElement, date: HTMLInputElement): void {
+  const chips = Array.from(form.querySelectorAll<HTMLButtonElement>("button[data-day]"));
+  if (chips.length === 0) return;
+  // Other day stays pressed after its tap only while the field is empty: a
+  // field that still holds today's date says Today, whatever was tapped.
+  let chosenOther = false;
+  const press = (day: string | null) => {
+    for (const chip of chips) chip.setAttribute("aria-pressed", String(chip.dataset.day === day));
+  };
+  const sync = () => {
+    const day = dayChipFor(date.value);
+    if (day) chosenOther = false;
+    press(day ?? (chosenOther ? "other" : null));
+  };
+  for (const chip of chips) {
+    chip.addEventListener("click", () => {
+      const day = chip.dataset.day ?? "";
+      const plausible = (window as unknown as { plausible?: Plausible }).plausible;
+      plausible?.("Day chip", { props: { day, form: form.id } });
+      if (day === "today" || day === "tomorrow") {
+        date.value = localDay(day === "today" ? 0 : 1);
+        sync();
+        return;
+      }
+      chosenOther = !date.value;
+      sync();
+      date.focus();
+      // Opens the calendar where the browser can; elsewhere the focus is enough.
+      try {
+        date.showPicker?.();
+      } catch {
+        // Not allowed here (a cross-origin frame, an old browser).
+      }
+    });
+  }
+  date.addEventListener("input", sync);
+  date.addEventListener("change", sync);
+  sync();
+}
 
 function permalinkFor(rules: FlightInputRules, raw: string, date: string): string {
   // An unparseable entry still goes to the router, which explains itself.
@@ -57,7 +118,8 @@ export interface CheckAnyBody {
   airline_statement?: {
     answer: string;
     source: { label: string; url: string };
-    /** "aircraft_type" when the statement is about one type, not routes. */
+    /** "aircraft_type" when the statement is about one type, "fleet" when
+     * it is about the whole fleet; absent for a statement about routes. */
     by?: string;
   };
   hasStarlink?: boolean | null;
@@ -101,11 +163,59 @@ export function airlineInfoHtml(info: AirlineInfo): string {
 const fleetFigure = (d: CheckAnyBody) =>
   d.confidence === "type" || /No history for \S+ yet/.test(d.reason ?? "");
 
-export function checkAnyHtml(d: CheckAnyBody, community: boolean): string {
+type Rewrite = (match: string, ...groups: string[]) => string;
+
+/**
+ * The API's sentences in a traveller's words, for this page only: the API
+ * keeps its own, which the goldens pin byte for byte. Each rule names one
+ * sentence the server writes (tests/hub-plain-words.test.ts holds it to the
+ * server's text), and a date left in machine form is written out. The label
+ * and the airline's name lead the sentence, so the rules don't repeat them.
+ */
+const PLAIN_WORDS: Array<[RegExp, Rewrite]> = [
+  [
+    /No per-flight prediction model exists for .+? — Starlink status is determined by aircraft type, not flight-number history\./,
+    () => "We can't answer by flight number: it depends on the aircraft type.",
+  ],
+  [
+    /Starlink on .+? is determined by aircraft type — /,
+    () => "Which aircraft type flies it decides. ",
+  ],
+  [/: Starlink \(rollout complete\)/g, () => ": all have Starlink"],
+  [/: mid-installation/g, () => ": being fitted now"],
+  [
+    /No aircraft schedule is on file for this flight on (\d{4}-\d{2}-\d{2}) yet; aircraft are assigned about two days before departure/,
+    (_, date) =>
+      `We don't know yet which plane flies it on ${longDate(date) ?? date}: airlines assign planes about two days before departure`,
+  ],
+  [/\b\d{4}-\d{2}-\d{2}\b/g, (date) => shortDate(date)],
+];
+
+export function plainWords(sentence: string): string {
+  return PLAIN_WORDS.reduce((text, [rule, to]) => text.replace(rule, to), sentence);
+}
+
+const andList = (names: string[]) =>
+  names.length <= 1
+    ? names.join("")
+    : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+
+/** The API's "Airline not tracked. Tracked: UA, HA…" in words: which airline,
+ * when the API names it, and the tracked ones by name, not by code. */
+function plainError(d: CheckAnyBody, tracked: string[]): string {
+  const error = d.error ?? "";
+  if (!error.startsWith("Airline not tracked.") || tracked.length === 0) return error;
+  const ours = `We check flights on ${andList(tracked)}.`;
+  return d.airline_info
+    ? `We don't check ${d.airline_info.airline} flights. ${ours}`
+    : `That isn't a flight of an airline we check. ${ours}`;
+}
+
+export function checkAnyHtml(d: CheckAnyBody, community: boolean, tracked: string[] = []): string {
   if (d.error) {
-    return `<span class="text-warn">${esc(d.error)}</span>${d.airline_info ? airlineInfoHtml(d.airline_info) : ""}`;
+    return `<span class="text-warn">${esc(plainError(d, tracked))}</span>${d.airline_info ? airlineInfoHtml(d.airline_info) : ""}`;
   }
-  const sentence = esc(d.reason || d.message || "");
+  const sentence = esc(plainWords(d.reason || d.message || ""));
   if (community) {
     return `${d.hasStarlink === true ? '<span class="text-success">Starlink (listed, not yet verified)</span> · ' : ""}${sentence}`;
   }
@@ -114,24 +224,53 @@ export function checkAnyHtml(d: CheckAnyBody, community: boolean): string {
     const reason = d.reason ?? "";
     const lead = SAID_BY_LABEL.find((l) => reason.startsWith(l)) ?? "";
     const rest = reason.slice(lead.length);
-    return `<span class="${stated[1]}">${stated[0]}</span> · ${esc(d.airline || "")} · ${esc(rest)} (${sourceLink(d.airline_statement.source)})`;
+    return `<span class="${stated[1]}">${stated[0]}</span> · ${esc(d.airline || "")} · ${esc(plainWords(rest))} (${sourceLink(d.airline_statement.source)})`;
   }
-  const p = typeof d.probability === "number" ? d.probability : null;
-  const [label, cls] =
-    d.hasStarlink === true
-      ? ["Starlink", "text-success"]
-      : d.hasStarlink === false
-        ? ["No Starlink", "text-muted"]
-        : p !== null && d.basis && p === 0
-          ? ["Unlikely", "text-muted"]
-          : p !== null && d.basis
-            ? [`≥${Math.floor(p * 100)}% Starlink`, "text-accent"]
-            : p !== null
-              ? [`${fleetFigure(d) ? shareLabel(p) : probLabel(p)} Starlink`, "text-accent"]
-              : d.confidence === "type"
-                ? ["Depends on aircraft", "text-muted"]
-                : ["Unknown", "text-muted"];
+  const { label, cls } = verdictLabel(d);
   return `<span class="${cls}">${label}</span> · ${esc(d.airline || "")} · ${sentence}`;
+}
+
+/** The colours a check-any label takes; "Your flights" keeps one by name. */
+export const LEAD_CLASSES = ["text-success", "text-muted", "text-accent"] as const;
+export type LeadClass = (typeof LEAD_CLASSES)[number];
+
+export interface AnswerLead {
+  label: string;
+  cls: LeadClass;
+  /** The figure the label prints ("≥40%", "32%"), for a forecast. */
+  odds?: string;
+}
+
+function verdictLabel(d: CheckAnyBody): AnswerLead {
+  const p = typeof d.probability === "number" ? d.probability : null;
+  if (d.hasStarlink === true) return { label: "Starlink", cls: "text-success" };
+  if (d.hasStarlink === false) return { label: "No Starlink", cls: "text-muted" };
+  if (p !== null && d.basis && p === 0) return { label: "Unlikely", cls: "text-muted" };
+  if (p !== null) {
+    const odds = d.basis
+      ? `≥${Math.floor(p * 100)}%`
+      : fleetFigure(d)
+        ? shareLabel(p)
+        : probLabel(p);
+    return { label: `${odds} Starlink`, cls: "text-accent", odds };
+  }
+  return d.confidence === "type"
+    ? { label: "Depends on aircraft", cls: "text-muted" }
+    : { label: "Unknown", cls: "text-muted" };
+}
+
+/**
+ * A check-any answer's label alone, as checkAnyHtml leads with it: an
+ * airline's dated statement, or the verdict. For a surface with room for one
+ * line ("Your flights" on the hub); null for an error or a community answer.
+ */
+export function checkAnyLead(d: CheckAnyBody, community: boolean): AnswerLead | null {
+  if (d.error || community) return null;
+  const stated = d.airline_statement ? STATEMENT_LABELS[d.airline_statement.answer] : undefined;
+  if (d.airline_statement && stated) {
+    return { label: stated[0], cls: stated[1] === "text-accent" ? "text-accent" : "text-muted" };
+  }
+  return verdictLabel(d);
 }
 
 export type CheckPages = Record<string, { url: string; site: string }>;
@@ -140,7 +279,7 @@ export type CheckPages = Record<string, { url: string; site: string }>;
  * The hub answers from stored schedules alone; the airline's own page names
  * the aircraft and re-checks close to departure, so a hub answer hands off to it.
  */
-function checkPageHref(d: CheckAnyBody, pages: CheckPages, raw: string, date: string) {
+export function checkPageHref(d: CheckAnyBody, pages: CheckPages, raw: string, date: string) {
   const page = d.airline ? pages[d.airline] : undefined;
   const fn = canonicalFlightInput(raw);
   if (!page || d.error || !/^[A-Z0-9]+$/.test(fn)) return null;
@@ -198,11 +337,14 @@ export function shapeHint(raw: string, example: string): string {
   return `<span class="block text-muted">Type the airline code and number together, like ${esc(example)}.</span>`;
 }
 
-/** A check-any form's answer, as it was asked: for a page that keeps the visitor's checks. */
+/** A check-any form's answer, as it was asked: for a page that keeps the
+ * visitor's checks. `status` is the HTTP status the body came with: a refusal
+ * and a failure carry an `error` too. */
 export type OnChecked = (
   form: HTMLFormElement,
   asked: URLSearchParams,
-  answer: CheckAnyBody
+  answer: CheckAnyBody,
+  status: number
 ) => void;
 
 function wireCheckAny(form: HTMLFormElement, onChecked?: OnChecked): void {
@@ -220,6 +362,12 @@ function wireCheckAny(form: HTMLFormElement, onChecked?: OnChecked): void {
     notes = JSON.parse(form.dataset.numberNotes ?? "{}");
   } catch {
     // No notes; the answer itself still prints.
+  }
+  let tracked: string[] = [];
+  try {
+    tracked = JSON.parse(form.dataset.trackedAirlines ?? "[]");
+  } catch {
+    // The API's own words print instead.
   }
   const number = form.querySelector('input[name="flight_number"]') as HTMLInputElement | null;
   const button = form.querySelector('button[type="submit"]') as HTMLButtonElement | null;
@@ -244,6 +392,16 @@ function wireCheckAny(form: HTMLFormElement, onChecked?: OnChecked): void {
   };
   const route = askBlock("route");
   const type = askBlock("type");
+  // The type field's example is the asking airline's own type where the page
+  // holds one (SAS's A320neo), else the one it was served with.
+  let typeExamples: Record<string, string> = {};
+  try {
+    typeExamples = JSON.parse(form.dataset.typeExamples ?? "{}");
+  } catch {
+    // The served example stays.
+  }
+  const typeInput = document.getElementById(`${form.id}-aircraft-type`) as HTMLInputElement | null;
+  const servedTypeExample = typeInput?.placeholder ?? "";
   // The placeholder lists real examples ("UA1736, AS118…"); the first one is the hint.
   const example = number?.placeholder.split(",")[0].replace(/…$/, "").trim() ?? "";
   form.addEventListener("submit", (e) => {
@@ -263,18 +421,23 @@ function wireCheckAny(form: HTMLFormElement, onChecked?: OnChecked): void {
     out.setAttribute("aria-busy", "true");
     if (button) button.disabled = true;
     fetch(`/api/check-any-flight?${params}`)
-      .then((r) => r.json() as Promise<CheckAnyBody>)
-      .then((d) => {
-        const byType = d.airline_statement?.by === "aircraft_type";
+      .then(async (r) => [(await r.json()) as CheckAnyBody, r.status] as const)
+      .then(([d, status]) => {
+        // A route rule's key carries no `by`; a whole-fleet rule asks for
+        // neither airports nor a type.
+        const by = d.airline_statement?.by;
         const code = d.airline_statement ? carrierCode(typed) : null;
-        route.show(byType ? null : code);
-        type.show(byType ? code : null);
+        route.show(by === undefined ? code : null);
+        type.show(by === "aircraft_type" ? code : null);
+        if (typeInput && by === "aircraft_type" && code) {
+          typeInput.placeholder = typeExamples[code] ?? servedTypeExample;
+        }
         out.innerHTML =
-          checkAnyHtml(d, community) +
+          checkAnyHtml(d, community, tracked) +
           (d.error ? shapeHint(typed, example) : numberNoteHtml(notes, typed)) +
           checkPageLink(d, pages, typed, params.get("date") ?? "") +
           checkPageShare(d, pages, typed, params.get("date") ?? "");
-        onChecked?.(form, params, d);
+        onChecked?.(form, params, d, status);
       })
       .catch(() => {
         out.textContent = "Couldn't get an answer. Check your connection and try again.";
@@ -296,7 +459,8 @@ export function wireFlightSearchForms(onChecked?: OnChecked): void {
     const number = form.querySelector('input[name="flight_number"]') as HTMLInputElement | null;
     const date = form.querySelector('input[name="date"]') as HTMLInputElement | null;
     if (!number) continue;
-    if (date && !date.value && form.dataset.prefillDate !== undefined) date.value = localToday();
+    if (date && !date.value && form.dataset.prefillDate !== undefined) date.value = localDay();
+    if (date) wireDayChips(form, date);
     const mode = form.dataset.flightSearch;
     if (mode === "check-any") {
       wireCheckAny(form, onChecked);

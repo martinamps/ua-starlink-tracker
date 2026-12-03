@@ -1,10 +1,17 @@
 import { Fragment } from "react";
-import { AirlineProgressList, RecentInstallsFeed, completeScope } from "../../components/atoms";
+import {
+  AirlineProgressList,
+  RecentInstallsFeed,
+  type Stage,
+  completeScope,
+  factsStage,
+} from "../../components/atoms";
 import { FlightSearchForm } from "../../components/flight-search-form";
 import {
   Chip,
   ClientScriptTag,
   Eyebrow,
+  HUB_CHECK_ANCHOR,
   LINK,
   Panel,
   SECTION_WIDE,
@@ -15,7 +22,7 @@ import {
 } from "../../components/layout";
 import type { Link } from "../../components/layout";
 import { TrackerLinks } from "../../components/tracker-links";
-import { fmt } from "../../components/ui/format";
+import { fmt, longSourceDate } from "../../components/ui/format";
 import {
   byPublishedCount,
   countingMethodSentences,
@@ -24,7 +31,12 @@ import {
   typeSumFigure,
 } from "../published-count";
 import { AIRLINES, SITES, airlineHomeUrl, publicAirlines } from "../registry";
-import { AIRLINE_FACTS, type AirlineFactsEntry, type RolloutFactsStatus } from "../rollout-facts";
+import {
+  AIRLINE_FACTS,
+  type AirlineFactsEntry,
+  latestSourceDate,
+  rolloutTally,
+} from "../rollout-facts";
 import type { AirlineContent, HeroProps, HubHomeLinks } from "./index";
 
 // The hub answers cross-airline questions; United-specific intent belongs to
@@ -32,9 +44,18 @@ import type { AirlineContent, HeroProps, HubHomeLinks } from "./index";
 const UNITED_URL = airlineHomeUrl("UA");
 const UNITED_HOST = new URL(UNITED_URL).host;
 
-function namesWith(status: RolloutFactsStatus): string[] {
-  return AIRLINE_FACTS.filter((e: AirlineFactsEntry) => e.status === status).map((e) => {
-    const scope = status === "complete" ? completeScope(e.trackedCode) : undefined;
+/** Airlines at one stage, by the stage the /airlines list shows (factsStage),
+ * so this answer never files an airline under a stage its own row doesn't. */
+function namesAt(stage: Stage): string[] {
+  return AIRLINE_FACTS.filter((e: AirlineFactsEntry) => factsStage(e).stage === stage).map((e) => {
+    const scope =
+      stage === "Complete"
+        ? completeScope(e.trackedCode)
+        : stage === "Mostly done"
+          ? e.statusLabel.slice(stage.length).match(/^ \((.+)\)$/)?.[1]
+          : stage === "Announced"
+            ? e.trialAside
+            : undefined;
     return scope ? `${e.shortName} (${scope})` : e.shortName;
   });
 }
@@ -50,13 +71,9 @@ const operatedBy = (code: string) => {
   return cfg?.programmePartners ? ` ${cfg.shortName}-operated` : "";
 };
 
-const FLYING_COUNT = AIRLINE_FACTS.filter(
-  (e) => e.status === "installing" || e.status === "complete"
-).length;
+const NEWEST_FACT = AIRLINE_FACTS.map(latestSourceDate).sort().at(-1) ?? "";
 
-const NOT_STARLINK_PATHS = new Set(
-  AIRLINE_FACTS.filter((e) => e.status === "not_starlink").map((e) => `/airlines/${e.slug}`)
-);
+const FLYING_COUNT = rolloutTally(AIRLINE_FACTS).flying;
 
 function LinkChips({ links }: { links: Link[] }) {
   return (
@@ -70,37 +87,49 @@ function LinkChips({ links }: { links: Link[] }) {
   );
 }
 
+/** The home grid's groups, in page order. The first holds exactly the
+ * airlines FLYING_COUNT counts, so the list and the subtitle agree; each
+ * airline sits under the stage its own page and /airlines row show. */
+export const GRID_GROUPS: { heading: string; stages: Stage[] }[] = [
+  {
+    heading: "Flying or installing Starlink",
+    stages: ["Complete", "Mostly done", "Installing", "Partner-operated"],
+  },
+  { heading: "Trial aircraft only", stages: ["Trial"] },
+  { heading: "Announced, not flying yet", stages: ["Announced"] },
+  { heading: "Chose other Wi-Fi", stages: ["Not Starlink"] },
+  { heading: "No Starlink deal announced", stages: ["No deal announced"] },
+];
+
 /** Crawlable inlinks to the hub's own URL families: most of its sitemap URLs
  * were discovered but never crawled while the homepage linked only /airlines.
- * Airlines that chose other Wi-Fi get their own row, never "with Starlink". */
-function HubLinkGrid({ links }: { links?: HubHomeLinks }) {
-  if (!links || (links.airlines.length === 0 && links.compares.length === 0)) return null;
-  const without = links.airlines.filter((l) => NOT_STARLINK_PATHS.has(l.href));
-  const withStarlink = links.airlines.filter((l) => !NOT_STARLINK_PATHS.has(l.href));
+ * It sits under the rollout cards because it answers the page's question. */
+function HubAirlineGrid({ links }: { links?: HubHomeLinks }) {
+  if (!links || links.airlines.length === 0) return null;
+  const groups = GRID_GROUPS.map((g) => ({
+    heading: g.heading,
+    links: links.airlines.filter((l) => g.stages.includes(l.stage)),
+  })).filter((g) => g.links.length > 0);
   return (
     <Panel as="nav" aria-label="Airlines">
-      {withStarlink.length > 0 && (
-        <>
-          <Eyebrow as="h2">Airlines with Starlink</Eyebrow>
-          <LinkChips links={withStarlink} />
-        </>
-      )}
-      {without.length > 0 && (
-        <>
-          <Eyebrow as="h2" className="mt-4 mb-3">
-            Chose other Wi-Fi
+      {groups.map((g, i) => (
+        <Fragment key={g.heading}>
+          <Eyebrow as="h2" className={i > 0 ? "mt-4 mb-3" : undefined}>
+            {g.heading}
           </Eyebrow>
-          <LinkChips links={without} />
-        </>
-      )}
-      {links.compares.length > 0 && (
-        <>
-          <Eyebrow as="h2" className="mt-4 mb-3">
-            Compare
-          </Eyebrow>
-          <LinkChips links={links.compares} />
-        </>
-      )}
+          <LinkChips links={g.links} />
+        </Fragment>
+      ))}
+    </Panel>
+  );
+}
+
+function HubCompareGrid({ links }: { links?: HubHomeLinks }) {
+  if (!links || links.compares.length === 0) return null;
+  return (
+    <Panel as="nav" aria-label="Compare airlines">
+      <Eyebrow as="h2">Compare</Eyebrow>
+      <LinkChips links={links.compares} />
     </Panel>
   );
 }
@@ -127,7 +156,7 @@ function RouteComparePanel() {
           aria-label="From airport code"
           placeholder="From (SFO)"
           maxLength={3}
-          className="flex-1 font-mono text-sm px-3 py-2 bg-surface-elevated border border-neutral rounded text-primary placeholder-muted focus:outline-none focus:border-accent uppercase"
+          className="flex-1 min-w-0 font-mono text-sm px-3 py-2 bg-surface-elevated border border-neutral rounded text-primary placeholder-muted focus:outline-none focus:border-accent uppercase"
           required
         />
         <input
@@ -136,7 +165,7 @@ function RouteComparePanel() {
           aria-label="To airport code"
           placeholder="To (HNL)"
           maxLength={3}
-          className="flex-1 font-mono text-sm px-3 py-2 bg-surface-elevated border border-neutral rounded text-primary placeholder-muted focus:outline-none focus:border-accent uppercase"
+          className="flex-1 min-w-0 font-mono text-sm px-3 py-2 bg-surface-elevated border border-neutral rounded text-primary placeholder-muted focus:outline-none focus:border-accent uppercase"
           required
         />
         <button type="submit" className={buttonClass()}>
@@ -181,6 +210,27 @@ function RouteComparePanel() {
 const HubHero = ({ site, perAirlineStats = [], recentInstalls = [], hubLinks }: HeroProps) => {
   return (
     <div className={`${SECTION_WIDE} space-y-6`}>
+      {/* First: most visitors come to ask about one flight, and on a phone the
+          rollout list below it is two screens tall. The menu links here. */}
+      <Panel
+        pad="sm"
+        as="section"
+        id={HUB_CHECK_ANCHOR}
+        className="mx-auto w-full max-w-xl scroll-mt-4"
+      >
+        <Eyebrow as="h2" className="mb-2 text-center">
+          Does your flight have Starlink?
+        </Eyebrow>
+        <FlightSearchForm
+          site={site}
+          id="hub-check-flight"
+          mode="check-any"
+          placeholder="UA1736, AS118, QR1…"
+          prefillDate
+          hideLabels
+          withScript={false}
+        />
+      </Panel>
       <section>
         <SectionTitle>Where each tracked rollout stands</SectionTitle>
         <Panel className="mt-4">
@@ -192,21 +242,9 @@ const HubHero = ({ site, perAirlineStats = [], recentInstalls = [], hubLinks }: 
           </a>
         </p>
       </section>{" "}
-      <TrackerLinks /> <RouteComparePanel />
-      <Panel pad="sm">
-        <Eyebrow className="mb-2">Check a flight</Eyebrow>
-        <FlightSearchForm
-          site={site}
-          id="hub-check-flight"
-          mode="check-any"
-          placeholder="UA1736, AS118, QR1…"
-          prefillDate
-          hideLabels
-          withScript={false}
-        />
-      </Panel>
+      <HubAirlineGrid links={hubLinks} /> <TrackerLinks /> <RouteComparePanel />
       <RecentInstallsFeed items={recentInstalls} airlines={perAirlineStats} />
-      <HubLinkGrid links={hubLinks} />
+      <HubCompareGrid links={hubLinks} />
       <ClientScriptTag name="hub" />
     </div>
   );
@@ -219,6 +257,14 @@ export const content: AirlineContent = {
       installing Starlink
     </span>,
   ],
+
+  // The header strip's own count, out of the airlines the page lists. Both
+  // come from the dated facts, so the newest of those dates it, not the fleet
+  // data's stamp.
+  opening: () =>
+    NEWEST_FACT
+      ? `As of ${longSourceDate(NEWEST_FACT)}, the date of our newest airline source, ${FLYING_COUNT} of the ${AIRLINE_FACTS.length} airlines we follow fly Starlink Wi-Fi or are installing it.`
+      : null,
 
   intro: () => (
     <>
@@ -235,8 +281,13 @@ export const content: AirlineContent = {
       a: () => (
         <p>
           {FLYING_COUNT} airlines fly Starlink or are installing it. Finished:{" "}
-          {list(namesWith("complete"))}. Installing: {list(namesWith("installing"))}. Announced but
-          not flying yet: {list(namesWith("announced"))}. The{" "}
+          {list(namesAt("Complete"))}.{" "}
+          {namesAt("Mostly done").length > 0 && `Mostly done: ${list(namesAt("Mostly done"))}. `}
+          Installing: {list(namesAt("Installing"))}.{" "}
+          {namesAt("Partner-operated").length > 0 &&
+            `Only on flights a partner airline operates for it: ${list(namesAt("Partner-operated"))}. `}
+          Announced, and we hold no report of an aircraft flying with it:{" "}
+          {list(namesAt("Announced"))}. The{" "}
           <a href="/airlines" className={LINK}>
             full list
           </a>{" "}
@@ -312,13 +363,14 @@ export const content: AirlineContent = {
       q: "Is Starlink Wi-Fi free on every airline?",
       a: () => (
         <p>
-          It varies. United's is free for MileagePlus members, and Alaska's and Hawaiian's for Atmos
-          Rewards members. Qatar gives everyone 45 minutes, and the whole flight with a Privilege
-          Club login. All three programmes are free to join. Each airline's page on the{" "}
-          <a href="/airlines" className={LINK}>
-            full list
+          It varies. United's is free for MileagePlus members and Alaska's for Atmos Rewards
+          members. Qatar's is free for the whole journey with a Privilege Club login, though
+          gate-to-gate access can be unavailable at some airports. Emirates asks for no login and no
+          payment.{" "}
+          <a href="/is-starlink-free" className={LINK}>
+            Each airline's terms
           </a>{" "}
-          gives its terms with a source.
+          are on one page, with the source and date for each.
         </p>
       ),
     },
@@ -326,8 +378,8 @@ export const content: AirlineContent = {
       q: "How do I check if my flight has Starlink?",
       a: () => (
         <p>
-          Enter the flight number and date in the flight check above; it covers every airline we
-          track. For United flights,{" "}
+          Enter the flight number and date in the flight check at the top of this page; it covers
+          every airline we track. For United flights,{" "}
           <a href={UNITED_URL} className={LINK}>
             {UNITED_HOST}
           </a>{" "}

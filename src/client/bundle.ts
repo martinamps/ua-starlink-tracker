@@ -10,6 +10,8 @@
  * reason a missing stylesheet is: pages would silently lose their behavior.
  */
 import path from "node:path";
+import { assetArchive } from "../server/asset-archive";
+import { codesOnRecordBeyondNames } from "../utils/airport-on-record";
 import { BASE_RESPONSE_HEADERS } from "../utils/constants";
 
 const ENTRIES = [
@@ -17,25 +19,37 @@ const ENTRIES = [
   "check-flight",
   "hub",
   "home",
+  // Only on a homepage with the route search, so the others' markup is untouched.
+  "home-route-search",
   "route-planner",
   // Not a page's own script: the planner fetches it when a box is first touched.
   "airport-picker",
   "route-board",
   "routes-map",
   "mcp",
+  "fleet",
+  // The flight-change notice's service worker: also served at a stable path
+  // (server/flight-notice.ts), since a worker's address is its identity.
+  "notice-sw",
 ] as const;
 export type ClientScript = (typeof ENTRIES)[number];
 
 const srcByName = new Map<ClientScript, string>();
+const codeByName = new Map<ClientScript, string>();
 const responses = new Map<string, Response>();
 
 async function buildAll(): Promise<void> {
+  // The picker's typed-code rule, as codes alone (entries/airport-picker.ts).
+  const define = {
+    AIRPORT_CODES_ON_RECORD: JSON.stringify(codesOnRecordBeyondNames().join(" ")),
+  };
   for (const name of ENTRIES) {
     const result = await Bun.build({
       entrypoints: [path.join(import.meta.dir, "entries", `${name}.ts`)],
       target: "browser",
       format: "iife",
       minify: true,
+      define,
     });
     const out = result.success ? result.outputs[0] : undefined;
     if (!out) {
@@ -47,6 +61,8 @@ async function buildAll(): Promise<void> {
     const code = await out.text();
     const href = `/static/${name}.${Bun.hash(code).toString(36)}.js`;
     srcByName.set(name, href);
+    codeByName.set(name, code);
+    assetArchive?.keep(href, code);
     responses.set(
       href,
       new Response(code, {
@@ -70,4 +86,9 @@ export function clientScriptSrc(name: ClientScript): string | null {
 /** The bundle served at `pathname`, or null. Tenant-agnostic like other static assets. */
 export function clientScriptResponse(pathname: string): Response | null {
   return responses.get(pathname)?.clone() ?? null;
+}
+
+/** A bundle's code, for the one script served at a stable path (the notice worker). */
+export function clientScriptCode(name: ClientScript): string | null {
+  return codeByName.get(name) ?? null;
 }

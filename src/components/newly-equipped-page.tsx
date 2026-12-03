@@ -1,13 +1,15 @@
 import { aircraftName } from "../airlines/aircraft-families";
 import { marketingFlightNumber } from "../airlines/flight-number";
-import { AIRLINES, type SiteConfig } from "../airlines/registry";
+import { AIRLINES, type SiteConfig, verifierReadsWifi } from "../airlines/registry";
 import { firstReadNote, firstReadTakenBackNote } from "../database/first-read";
 import type { FirstFlight, PerAirlineStat, RecentInstall, ReportedInstall } from "../types";
 import { reportedClause } from "../utils/reported-reason";
+import { PROVIDER_LABEL } from "./fleet/providers";
 import type { Link } from "./layout";
 import { EYEBROW, PANEL, PageHeader, PageShell, SECTION } from "./layout";
+import { MonthAccountLinks, type MonthSummary } from "./month-account-links";
 import { tailHref } from "./tail-link";
-import { monthDay, shortDate } from "./ui/format";
+import { fmt, monthDay, shortDate } from "./ui/format";
 
 interface NewlyEquippedPageProps {
   site: SiteConfig;
@@ -18,6 +20,8 @@ interface NewlyEquippedPageProps {
   airlines: PerAirlineStat[];
   /** First observed departure per tail; sparse — most tails have none yet. */
   firstFlights: Record<string, FirstFlight>;
+  /** Finished months with an account (/timeline/{YYYY-MM}), oldest first. */
+  accountMonths?: MonthSummary[];
   pageLinks?: Link[];
   currentPath?: string;
 }
@@ -64,6 +68,25 @@ function TailName({
   );
 }
 
+/**
+ * A counted aircraft the one tier rule calls "listed": no settled reading of
+ * ours names Starlink on it. Only where our own check reads Wi-Fi off the
+ * airline's site; elsewhere nothing may say "not yet" (verifierReadsWifi).
+ */
+export function listedNotYetVerified(install: RecentInstall): boolean {
+  const cfg = AIRLINES[install.airline];
+  return install.tier === "listed" && !!cfg && verifierReadsWifi(cfg);
+}
+
+/** What the mark means, for a row that carries no first-read note of its own. */
+export function listedNote(site = "united.com"): string {
+  return `Listed with Starlink and in our count. Our checks of ${site} have not settled on Starlink for this aircraft yet.`;
+}
+
+/** The footer's second sentence, shown while a marked row is on the page. */
+export const LISTED_DATE_NOTE =
+  "For an aircraft marked not yet verified, the date is when we first saw it listed.";
+
 function InstallRow({
   site,
   install,
@@ -76,6 +99,7 @@ function InstallRow({
   airlineName: string;
 }) {
   const operator = operatorLabel(install.OperatedBy, airlineName);
+  const listed = listedNotYetVerified(install);
   return (
     <div
       id={install.TailNumber}
@@ -86,6 +110,7 @@ function InstallRow({
         <TailName site={site} row={install} tone="text-accent" />
         <span className="text-xs text-secondary">{aircraftName(install.Aircraft)}</span>
         {operator && <span className="text-xs text-muted hidden sm:inline">{operator}</span>}
+        {listed && <span className="text-xs text-secondary">{PROVIDER_LABEL.starlink_listed}</span>}
         <span className="text-xs text-muted tabular-nums ml-auto">
           Found {shortDate(install.DateFound.slice(0, 10))}
         </span>
@@ -104,10 +129,19 @@ function InstallRow({
         <div className="text-xs text-muted mt-1">
           {firstReadNote(install.first_read_at, AIRLINES[install.airline]?.verifySite)}
         </div>
+      ) : listed ? (
+        <div className="text-xs text-muted mt-1">
+          {listedNote(AIRLINES[install.airline]?.verifySite)}
+        </div>
       ) : null}
     </div>
   );
 }
+
+/** The panel's rows, newest first. A sheet tab misread in bulk would list every
+ * tail on it; past this the panel says how many more and points at the full
+ * list, so one bad scrape can't bury the page. */
+export const REPORTED_PANEL_ROWS = 20;
 
 function ReportedRow({
   site,
@@ -125,9 +159,12 @@ function ReportedRow({
         <TailName site={site} row={row} tone="text-secondary" />
         <span className="text-xs text-secondary">{aircraftName(row.Aircraft)}</span>
         {operator && <span className="text-xs text-muted hidden sm:inline">{operator}</span>}
-        <span className="text-xs text-muted tabular-nums ml-auto">
-          First seen {shortDate(row.DateFound.slice(0, 10))}
-        </span>
+        {row.DateFound ? (
+          <span className="text-xs text-muted tabular-nums ml-auto">
+            First seen {shortDate(row.DateFound.slice(0, 10))}
+            {row.found_approx ? " or earlier" : ""}
+          </span>
+        ) : null}
       </div>
       <div className="text-xs text-muted mt-1">
         Not confirmed: {reportedClause(row)}
@@ -143,9 +180,10 @@ function ReportedRow({
 export default function NewlyEquippedPage({
   site,
   installs,
-  reported = [],
+  reported,
   airlines,
   firstFlights,
+  accountMonths,
   pageLinks,
   currentPath,
 }: NewlyEquippedPageProps) {
@@ -159,7 +197,9 @@ export default function NewlyEquippedPage({
 
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
-      <PageHeader title="Newly equipped aircraft" dek={dek} />
+      <PageHeader title="Newly equipped aircraft" dek={dek}>
+        <MonthAccountLinks months={accountMonths} />
+      </PageHeader>
 
       <section className={SECTION}>
         <div className={PANEL}>
@@ -204,6 +244,7 @@ export default function NewlyEquippedPage({
           )}
           <p className="text-xs text-muted mt-4">
             Dates are when we first saw Starlink on the aircraft.
+            {installs.some(listedNotYetVerified) && <> {LISTED_DATE_NOTE}</>}
             {site.features.methodologyPage && (
               <>
                 {" "}
@@ -216,28 +257,49 @@ export default function NewlyEquippedPage({
         </div>
       </section>
 
-      {reported.length > 0 && (
+      {reported && (
         <section className={SECTION}>
           <div className={PANEL}>
             <div className={EYEBROW}>Reported, not yet confirmed</div>
-            <p className="text-sm text-muted mb-3">
-              The community fleet sheet lists these aircraft with Starlink, but our own check of the
-              airline's site has not confirmed them: it reads something else, or has not read the
-              plane since the listing. They are not in our count. An airline's site can take several
-              days to show a new install; each one moves to the list above when our check agrees.
-            </p>
-            {reported.map((r) => (
-              <ReportedRow
-                site={site}
-                key={r.TailNumber}
-                row={r}
-                airlineName={airlines.find((a) => a.code === r.airline)?.name ?? r.airline}
-              />
-            ))}
-            <p className="text-xs text-muted mt-4">
-              Dates are when we first saw the listing on the sheet, which can be later than the day
-              it was added.
-            </p>
+            {reported.length === 0 ? (
+              <p className="text-sm text-muted">
+                None right now. When the community fleet sheet lists an aircraft with Starlink while
+                our own check of the airline's site holds a different reading of it, it shows here
+                until our check agrees.
+              </p>
+            ) : (
+              <>
+                <p className="text-sm text-muted mb-3">
+                  The community fleet sheet lists these aircraft with Starlink, but our own check of
+                  the airline's site has not confirmed them: it reads something else, or has not
+                  read the plane since the listing. They are not in our count. An airline's site can
+                  take several days to show a new install; each one moves to the list above when our
+                  check agrees.
+                </p>
+                {reported.slice(0, REPORTED_PANEL_ROWS).map((r) => (
+                  <ReportedRow
+                    site={site}
+                    key={r.TailNumber}
+                    row={r}
+                    airlineName={airlines.find((a) => a.code === r.airline)?.name ?? r.airline}
+                  />
+                ))}
+                {reported.length > REPORTED_PANEL_ROWS && (
+                  <p className="text-sm text-secondary mt-3">
+                    And {fmt(reported.length - REPORTED_PANEL_ROWS)} more, all in{" "}
+                    <a href="/api/mismatches" className="text-accent hover:underline">
+                      the full list
+                    </a>
+                    .
+                  </p>
+                )}
+                <p className="text-xs text-muted mt-4">
+                  Dates are when we first saw the listing on the sheet, which can be later than the
+                  day it was added; "or earlier" marks a date a bulk import set. A listing stays
+                  here for as long as the sheet keeps it and our check has not agreed.
+                </p>
+              </>
+            )}
           </div>
         </section>
       )}

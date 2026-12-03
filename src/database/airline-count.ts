@@ -14,16 +14,19 @@
 import type { Database } from "bun:sqlite";
 import { SHEET_CODE_TO_FAMILY } from "../airlines/aircraft-pages";
 import { AIRLINES } from "../airlines/registry";
+import type { MainlineEvidence } from "../airlines/rollout-evidence";
+import { requestMemo } from "../utils/ttl-cache";
 import {
   CHART_MAX_HEADLINE_AGE_DAYS,
   type ChartProblem,
   chartCountProblem,
   chartDateProblem,
   chartRosterProblem,
+  isCalendarDay,
   reportChartRejected,
   utcDay,
 } from "./chart-bounds";
-import { getFleetProgress } from "./database";
+import { getChartHistory, getFleetProgress } from "./database";
 import {
   type AirlineChartCount,
   type AirlineChartGaps,
@@ -35,7 +38,7 @@ import {
 } from "./roster";
 import { equippedSql } from "./sql/equipped";
 
-interface ChartType {
+export interface ChartType {
   family: string;
   /** The tracker's own grouping: express, mainline_nb, mainline_wb, partner. */
   segment: string;
@@ -43,7 +46,7 @@ interface ChartType {
   total: number;
 }
 
-interface StoredChart {
+export interface StoredChart {
   asOf: string;
   types: ChartType[];
 }
@@ -58,6 +61,10 @@ type ChartRead =
  * no date or fail the date or count bounds.
  */
 function storedChart(db: Database, code: string, today: string): ChartRead {
+  return requestMemo(db, `storedChart:${code}:${today}`, () => readStoredChart(db, code, today));
+}
+
+function readStoredChart(db: Database, code: string, today: string): ChartRead {
   const none: ChartRead = { chart: null, problem: null };
   if (!AIRLINES[code]?.officialTracker) return none;
   const rows = getFleetProgress(db, code).filter((r) => r.type_code !== "Totals");
@@ -238,6 +245,32 @@ export function airlineChartGaps(
   return { asOf: chart.asOf, types, mainline: mainlineGap };
 }
 
+/**
+ * The stored chart and the named tails by family, for the rollout sentence
+ * that names the types with nothing connected (rollout-evidence.ts). Under
+ * the headline's bounds: a chart refused there says nothing here either.
+ */
+export function storedMainlineEvidence(
+  db: Database,
+  code: string,
+  today = utcDay()
+): MainlineEvidence {
+  const { chart, problem } = boundedChart(db, code, today);
+  const named = new Map<string, number>();
+  for (const [family, n] of countRoster(programmeRoster(db, code), (t) => t.family)) {
+    named.set(family, n.equipped);
+  }
+  return {
+    chart: chart
+      ? new Map(chart.types.map((t) => [t.family, t.connected]))
+      : problem
+        ? "refused"
+        : "none",
+    named,
+    ...(chart ? { charted: { asOf: chart.asOf, types: chart.types } } : {}),
+  };
+}
+
 /** programmeHeadline with the airline's own chart attached where it applies. */
 export function programmeHeadlineWithChart(
   db: Database,
@@ -250,5 +283,41 @@ export function programmeHeadlineWithChart(
     ...headline,
     airlineCount: airlineChartCount(db, code, headline, today),
     chartGaps: airlineChartGaps(db, code, today),
+    chartRefused: boundedChart(db, code, today).problem !== null,
   };
+}
+
+/**
+ * Every dated chart of the airline's that this site has kept, oldest first:
+ * the kept record (fleet_progress_history, written only for a chart that
+ * passed its bounds), with today's stored chart in place of its date's kept
+ * rows wherever it passes them now. A kept chart whose date is not a real day
+ * before today, or with a row that fails the count bounds, is left out whole.
+ */
+export function storedChartReadings(db: Database, code: string, today = utcDay()): StoredChart[] {
+  if (!AIRLINES[code]?.officialTracker) return [];
+  const byDate = new Map<string, StoredChart | null>();
+  for (const r of getChartHistory(db, code)) {
+    if (byDate.get(r.chart_date) === null) continue;
+    const family = SHEET_CODE_TO_FAMILY[r.type_code];
+    if (!family) continue;
+    const sized = { family, connected: r.starlink_complete ?? -1, total: r.total ?? -1 };
+    if (!isCalendarDay(r.chart_date) || r.chart_date > today || chartCountProblem([sized])) {
+      byDate.set(r.chart_date, null);
+      continue;
+    }
+    const chart = byDate.get(r.chart_date) ?? { asOf: r.chart_date, types: [] };
+    const t = chart.types.find((x) => x.family === family);
+    if (t) {
+      t.connected += sized.connected;
+      t.total += sized.total;
+    } else chart.types.push({ ...sized, segment: r.segment });
+    byDate.set(r.chart_date, chart);
+  }
+  // Today's chart, where it passes its bounds, is the newest word on its date.
+  const current = boundedChart(db, code, today).chart;
+  if (current) byDate.set(current.asOf, current);
+  return [...byDate.values()]
+    .filter((c): c is StoredChart => c !== null && c.types.length > 0)
+    .sort((a, b) => a.asOf.localeCompare(b.asOf));
 }

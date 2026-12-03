@@ -5,6 +5,7 @@
  * `nowSec` so a test's injected clock and the TTL compare share a timebase.
  */
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { unixNow } from "../database/sql/windows";
 
 interface MemoOptions {
@@ -13,19 +14,34 @@ interface MemoOptions {
   maxEntries: number;
 }
 
-/** A synchronous value memo. A key recomputes once its entry is `ttlSec` old. */
+/**
+ * A synchronous value memo. A key recomputes once its entry is `ttlSec` old.
+ * `warm` recomputes a key that is missing or will expire within `withinSec`,
+ * so a timer can pay for the rebuild before a request finds the entry
+ * expired; it says whether it did.
+ */
 export function memo<T>(opts: MemoOptions) {
   const entries = new Map<string, { value: T; at: number }>();
-  return (key: string, compute: () => T, nowSec = unixNow()): T => {
-    const hit = entries.get(key);
-    if (hit && nowSec - hit.at < opts.ttlSec) return hit.value;
-    const value = compute();
+  const put = (key: string, value: T, nowSec: number) => {
     if (entries.size >= opts.maxEntries) {
       for (const [k, e] of entries) if (nowSec - e.at >= opts.ttlSec) entries.delete(k);
     }
     entries.set(key, { value, at: nowSec });
+  };
+  const read = (key: string, compute: () => T, nowSec = unixNow()): T => {
+    const hit = entries.get(key);
+    if (hit && nowSec - hit.at < opts.ttlSec) return hit.value;
+    const value = compute();
+    put(key, value, nowSec);
     return value;
   };
+  const warm = (key: string, compute: () => T, withinSec: number, nowSec = unixNow()): boolean => {
+    const hit = entries.get(key);
+    if (hit && nowSec - hit.at < opts.ttlSec - withinSec) return false;
+    put(key, compute(), nowSec);
+    return true;
+  };
+  return Object.assign(read, { warm });
 }
 
 /**
@@ -165,4 +181,35 @@ export function memoPromise<T>(opts: MemoOptions) {
       entries.clear();
     },
   };
+}
+
+const requestScope = new AsyncLocalStorage<WeakMap<object, Map<string, unknown>>>();
+
+/**
+ * Runs one read-only request with its own memo for `requestMemo`. A page that
+ * asks the same question several times (the hub's per-airline rows, its
+ * compare links and its stat sentence each read every airline's stats) reads
+ * the database once, and nothing outlives the response.
+ */
+export function withRequestMemo<T>(run: () => T): T {
+  return requestScope.run(new WeakMap(), run);
+}
+
+/**
+ * `compute()` once per owner and key inside a `withRequestMemo` run; outside
+ * one (jobs, scripts, writes) it always computes. The owner is the database
+ * handle, so two apps in one process never share an answer.
+ */
+export function requestMemo<T>(owner: object, key: string, compute: () => T): T {
+  const scope = requestScope.getStore();
+  if (!scope) return compute();
+  let entries = scope.get(owner);
+  if (!entries) {
+    entries = new Map();
+    scope.set(owner, entries);
+  }
+  if (entries.has(key)) return entries.get(key) as T;
+  const value = compute();
+  entries.set(key, value);
+  return value;
 }

@@ -42,6 +42,7 @@ import {
   startJob,
 } from "../utils/job-runner";
 import { info, error as logError } from "../utils/logger";
+import { noteAlaskaFields } from "./alaska-field-report";
 
 const INTERVAL_MS = 90_000;
 const OUTAGE_FAILURE_THRESHOLD = 5;
@@ -87,13 +88,17 @@ export async function checkOne(
   const tz = mappedTz ?? "America/Los_Angeles";
   const dateLocal = localDateISO(flight.departure_time, tz);
 
+  // The answer's field names alone, so a new one is noticed (alaska-fields.ts).
+  const keepNames = (paths: string[]) => {
+    noteAlaskaFields(db, paths, Math.floor(Date.now() / 1000));
+  };
   // fetchStatus throws on transport failure and returns null when the fetch
   // succeeded but no flight is published — two different states.
   let status: Awaited<ReturnType<typeof fetchAlaskaFlightStatus>> = null;
   let dateUsed = dateLocal;
   let fetchFailed = false;
   try {
-    status = await fetchStatus(flightNum, dateLocal, airline);
+    status = await fetchStatus(flightNum, dateLocal, airline, keepNames);
     if (!status) {
       // Schedule-vs-published date skew: try the prior local day. The +1
       // probe is the unmapped-fallback strategy only — the LA default
@@ -103,7 +108,7 @@ export async function checkOne(
       const deltas = mappedTz ? [-1] : [-1, +1];
       for (const delta of deltas) {
         const shifted = shiftDate(dateLocal, delta);
-        status = await fetchStatus(flightNum, shifted, airline);
+        status = await fetchStatus(flightNum, shifted, airline, keepNames);
         if (status) {
           dateUsed = shifted;
           break;
@@ -140,9 +145,9 @@ export async function checkOne(
     // published for the flight) — defer ~7 days.
     touchFleetVerifiedAt(db, target.tail_number);
   }
-  // Transport failure: leave verified_at untouched so the next tick retries —
-  // the whole queue fails equally during an outage, so nothing starves, and
-  // an outage hour must not cycle the roster 7 days out.
+  // Fetch failure: leave verified_at untouched, so an outage hour does not
+  // cycle the roster 7 days out. The fetch_failed log row holds this tail out
+  // of getNextAlaskaVerifyTarget for a few hours; the next due tail goes next.
 
   const result = fetchFailed
     ? "error"

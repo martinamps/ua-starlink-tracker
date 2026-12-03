@@ -402,7 +402,7 @@ describe("airlines counted by tail read as before", () => {
         expect(header).toMatch(/Hawaiian A321neo & A330 [\d,]+ of [\d,]+, by type/);
       } else {
         expect(header).toMatch(
-          /[\d,]+ of [\d,]+ aircraft \( ?\d+% ?\) have Starlink\.|We can name [\d,]+ of [\d,]+ aircraft \( ?\d+% ?\) with Starlink\./
+          /[\d,]+ of [\d,]+ (?:[A-Z][\w-]* )?aircraft \( ?\d+% ?\) have Starlink\.|We can name [\d,]+ of [\d,]+ aircraft \( ?\d+% ?\) with Starlink\./
         );
         expect(header).not.toContain("on our fleet list");
       }

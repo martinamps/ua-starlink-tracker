@@ -4,16 +4,15 @@
  * answers from the database alone; /api/check-flight may also find the tail
  * from a live schedule lookup close to departure, which can firm the answer up.
  */
-import {
-  type AnswerContext,
-  type CheckFlightBody,
-  answerTails,
-  renderFlightAnswer,
-} from "../flight-answer";
+import { type AnswerContext, answerShown, renderFlightAnswer } from "../flight-answer";
+import { wireFlightNotice } from "../flight-notice";
 import { wireFlightSearchForms } from "../flight-search";
+import { wireFlownReports } from "../flown-report";
+import { fetchRecheck, sentAnswerStands } from "../live-recheck";
 import { onReady } from "../ready";
 import { type Shown, browserStore, rememberCheck } from "../recent-checks";
 import { wireShareControls } from "../share";
+import { type AnswerKind, answerKind, arrivedAnswerView } from "../view-count";
 
 interface CheckFlightConfig extends Omit<AnswerContext, "zoneFor" | "nowSec"> {
   refresh: boolean;
@@ -24,6 +23,18 @@ interface CheckFlightConfig extends Omit<AnswerContext, "zoneFor" | "nowSec"> {
   /** What the served answer said, for the homepage's "Your flights"; absent
    * for an answer not worth coming back to (an error, a date already over). */
   seen?: Shown;
+  /** The served answer as the view count's word (src/client/view-count.ts). */
+  kind?: AnswerKind;
+}
+
+/** The notice control, where the card carries one (its switch is on). */
+function notice(config: CheckFlightConfig): void {
+  if (!config.noticeKey) return;
+  wireFlightNotice({
+    f: config.flightNumber,
+    d: config.date,
+    ...(config.leg?.origin ? { o: config.leg.origin } : {}),
+  });
 }
 
 /** Keep this flight, and what its answer just said, in this browser. */
@@ -37,7 +48,12 @@ function remember(config: CheckFlightConfig, shown: Shown): void {
         o: config.leg?.origin,
         a: config.leg?.destination,
         h: shown.headline,
-        seen: { tone: shown.tone, firm: shown.firm, tails: shown.tails },
+        seen: {
+          tone: shown.tone,
+          firm: shown.firm,
+          tails: shown.tails,
+          ...(shown.odds ? { odds: shown.odds } : {}),
+        },
       },
       Math.floor(Date.now() / 1000)
     );
@@ -55,11 +71,19 @@ function zoneLookup(zones: Record<string, string>): (airport: string) => string 
   return (airport) => byCode[airport];
 }
 
-function refreshAnswer(config: CheckFlightConfig): void {
+function refreshAnswer(
+  config: CheckFlightConfig,
+  view?: ReturnType<typeof arrivedAnswerView>
+): void {
   const target = document.getElementById("flight-answer");
-  if (!target) return;
+  if (!target) {
+    view?.settle();
+    return;
+  }
   const ctx: AnswerContext = {
     ...config,
+    // The answer fetched below is made now; the served one's sighting date goes.
+    seenAt: undefined,
     zoneFor: zoneLookup(config.zones),
     nowSec: Math.floor(Date.now() / 1000),
   };
@@ -67,30 +91,32 @@ function refreshAnswer(config: CheckFlightConfig): void {
   const query = new URLSearchParams({ flight_number: config.flightNumber, date: config.date });
   if (config.leg?.origin) query.set("origin", config.leg.origin);
   if (config.leg?.destination) query.set("destination", config.leg.destination);
-  fetch(`/api/check-flight?${query}`)
-    .then((res) => res.json() as Promise<CheckFlightBody>)
+  fetchRecheck(`/api/check-flight?${query}`)
     .then((body) => {
-      // A failed live check keeps the server's answer rather than replacing it with an error.
-      if (body.error) return;
+      // No answer, or an estimate made without a lookup over a plane the page
+      // already names: the server's answer stands, with its own seen time.
+      if (!body || sentAnswerStands(config, body)) return;
       const answer = renderFlightAnswer(body, ctx);
       target.innerHTML = answer.html;
+      view?.settle(answerKind(answer.tone, false));
+      notice(config);
       if (config.seen) {
-        remember(config, {
-          tone: answer.tone,
-          firm: answer.firm,
-          tails: answerTails(body),
-          headline: answer.headline,
-        });
+        remember(config, answerShown(answer, body));
       }
     })
     .catch(() => {})
-    .finally(() => target.removeAttribute("aria-busy"));
+    .finally(() => {
+      target.removeAttribute("aria-busy");
+      // Left as sent: the count carries the served answer.
+      view?.settle();
+    });
 }
 
 function init(): void {
   wireFlightSearchForms();
   // The dated page is the answer shared, so its title goes to the share sheet.
   wireShareControls(() => document.title);
+  wireFlownReports();
   const answer = document.getElementById("flight-answer");
   answer?.addEventListener("click", (e) => {
     const link = (e.target as Element | null)?.closest?.("[data-watch]");
@@ -104,7 +130,9 @@ function init(): void {
   try {
     const config = JSON.parse(raw) as CheckFlightConfig;
     if (config.seen) remember(config, config.seen);
-    if (config.refresh) refreshAnswer(config);
+    notice(config);
+    const view = config.kind ? arrivedAnswerView(config.kind, !config.refresh) : undefined;
+    if (config.refresh) refreshAnswer(config, view);
   } catch {
     // Server-rendered answer stands.
   }

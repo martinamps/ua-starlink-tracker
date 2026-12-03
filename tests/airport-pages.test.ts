@@ -252,7 +252,8 @@ describe("/routes/{airport}", () => {
     expect(slash.headers.get("location")).toBe(`https://${UA}/routes`);
   });
 
-  test("the family is United's only: Alaska and the hub 404", async () => {
+  test("another airline's site has no page for United's airport, and the hub 404s", async () => {
+    // Alaska's own pages: tests/alaska-airport-pages.test.ts.
     expect((await get("/routes/DEN", SITES.alaska.canonicalHost)).status).toBe(404);
     expect((await get("/routes/DEN", SITES.airline.canonicalHost)).status).toBe(404);
   });
@@ -495,3 +496,14 @@ describe("links into the family", () => {
 function visibleText(html: string): string {
   return html.replace(/<(script|style)[\s\S]*?<\/\1>/g, " ").replace(/<[^>]+>/g, " ");
 }
+
+describe("the departures board's controls read as links", () => {
+  test("each plane links to its own page, and every link on the board is drawn as one", async () => {
+    const html = await app.dispatch(req("/routes/DEN", UA)).then((r) => r.text());
+    const board = sectionOf(html, "Next Starlink departures");
+    expect(board).toContain('href="/fleet/N1VER"');
+    const links = [...board.matchAll(/<a\b[^>]*>/g)].map((m) => m[0]);
+    expect(links.length).toBeGreaterThan(0);
+    for (const tag of links) expect(tag).toContain("text-accent");
+  });
+});

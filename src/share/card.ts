@@ -121,6 +121,12 @@ export function wrapSentences(text: string, perLine: number, maxLines: number): 
   return lines;
 }
 
+/** The sentence lines as the card draws them (the font is monospaced). */
+export function sentenceLines(text: string): string[] {
+  const perLine = Math.floor(INNER / textWidth(loadFonts().medium, "0", SENTENCE_SIZE));
+  return wrapSentences(text, perLine, SENTENCE_LINES);
+}
+
 export function drawShareCard(card: ShareCard): Uint8Array {
   const { bold, medium } = loadFonts();
   const canvas = new Canvas(SHARE_CARD_WIDTH, SHARE_CARD_HEIGHT, BG);
@@ -156,8 +162,7 @@ export function drawShareCard(card: ShareCard): Uint8Array {
     y += 42;
   }
 
-  const perLine = Math.floor(INNER / textWidth(medium, "0", SENTENCE_SIZE));
-  for (const line of wrapSentences(printable(medium, card.sentence), perLine, SENTENCE_LINES)) {
+  for (const line of sentenceLines(printable(medium, card.sentence))) {
     canvas.text(medium, line, MARGIN, y, SENTENCE_SIZE, SECONDARY);
     y += 34;
   }

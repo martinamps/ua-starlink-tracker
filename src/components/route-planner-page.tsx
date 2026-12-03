@@ -1,66 +1,64 @@
 import { type SiteConfig, siteAirline } from "../airlines/registry";
+import type { RouteFlightBoard } from "../api/route-flights";
 import { clientScriptSrc } from "../client/bundle";
+import { renderRouteFlights } from "../client/route-flights";
+import { type PlanBody, renderResults } from "../client/route-planner";
+import { routePlannerPath } from "../utils/airport-renames";
+import { AirportField, busyAirports } from "./airport-field";
 import { ClientScriptTag } from "./layout";
 import type { Link } from "./layout";
 import { Chip, Eyebrow, PageHeader, PageShell, Panel, SectionTitle, buttonClass } from "./layout";
+
+/** A search the address names (?origin=&destination=), answered on the server. */
+export interface PlannerSearch {
+  origin: { value: string; name: string | null };
+  destination: { value: string; name: string | null };
+  /** YYYY-MM-DD, or "" for an undated search. */
+  date: string;
+  /** The pair's nonstops; null when an airport is unknown or not placed. */
+  board: RouteFlightBoard | null;
+  /** /api/plan-route's body for the search; null when one box is empty. */
+  plan: PlanBody | null;
+  /** The answer below is the search's own, so the script does not ask again.
+   * Unset while an airport is not on record: the script may still read that
+   * text as a city's name. */
+  drawn?: true;
+  /** `plan` is the answer to a search of two airports, not a note that asks
+   * for one: what the view count takes for a plan (src/client/view-count.ts). */
+  answered?: true;
+}
 
 interface RoutePlannerPageProps {
   site: SiteConfig;
   pageLinks?: Link[];
   currentPath?: string;
   popularRoutes?: Array<{ origin: string; destination: string }>;
+  /** Of the airports a typed code is weighed against, the ones this airline serves. */
+  servedAirports?: string[];
+  search?: PlannerSearch;
 }
 
-const BUSY_AIRPORTS = 40;
-const AIRPORT_LIST =
-  "absolute left-0 right-0 top-full z-20 mt-1 max-h-72 overflow-y-auto rounded border border-neutral bg-surface-elevated text-left shadow-lg";
-
 /**
- * A box of the planner's form. As served it takes a code, four characters at
- * most, and that is all it does with no script. The planner's script opens it
- * to city and airport names and fills the list (src/client/airport-picker.ts).
+ * The search's answer in the script's own markup (the two string renderers
+ * its bundle draws with), so a visitor with no script, a link preview and an
+ * assistant read what a browser shows. History cards stay out of the page, as
+ * on the route page: the first one opened is fetched.
  */
-function AirportField({
-  id,
-  name,
-  label,
-  placeholder,
-}: { id: string; name: string; label: string; placeholder: string }) {
-  return (
-    <>
-      <div className="flex-1 w-full min-w-0">
-        <Eyebrow as="label" htmlFor={id} className="mb-2 block">
-          {label}
-        </Eyebrow>{" "}
-        <div className="relative">
-          <input
-            type="text"
-            id={id}
-            name={name}
-            placeholder={placeholder}
-            maxLength={4}
-            className="airport-input w-full bg-base border border-neutral rounded px-3 py-3 text-primary font-mono text-lg focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/30"
-            required
-            autoComplete="off"
-            autoCorrect="off"
-            spellCheck={false}
-          />
-          {/* Above the list, so "choose one" is not covered by the choices. */}
-          <p id={`${id}-hint`} className="mt-1 text-xs text-muted empty:hidden" />{" "}
-          {/* Out of the Tab order: a list long enough to scroll is a Tab stop of
-            its own in Chromium and Firefox, and Tab from the box would land on
-            it as it hides, dropping the focus and the next keys. */}
-          <div
-            id={`${id}-list`}
-            data-label={`${label}: matching airports`}
-            className={AIRPORT_LIST}
-            tabIndex={-1}
-            hidden
-          />
-        </div>
-      </div>{" "}
-    </>
-  );
+function drawnAnswer(search: PlannerSearch | undefined): { board: string; results: string } {
+  if (!search?.plan) return { board: "", results: "" };
+  const { board: b, date } = search;
+  const historySrc = b
+    ? `/api/route-flights?${new URLSearchParams({
+        origin: b.origin,
+        destination: b.destination,
+        ...(date ? { date } : {}),
+        history: "1",
+      })}`
+    : undefined;
+  const board = b ? renderRouteFlights(b, "", historySrc) : "";
+  const out = { innerHTML: "" };
+  renderResults(out, search.plan, board !== "");
+  return { board, results: out.innerHTML };
 }
 
 export default function RoutePlannerPage({
@@ -68,21 +66,13 @@ export default function RoutePlannerPage({
   pageLinks,
   currentPath,
   popularRoutes = [],
+  servedAirports = [],
+  search,
 }: RoutePlannerPageProps) {
   const cfg = siteAirline(site);
   const airlineName = cfg.name;
   const shortName = cfg.shortName;
-  // The airports this airline's popular routes touch most, busiest first: a
-  // city with several airports offers the one it flies from before the rest.
-  const touches = new Map<string, number>();
-  for (const r of popularRoutes) {
-    for (const code of [r.origin, r.destination]) touches.set(code, (touches.get(code) ?? 0) + 1);
-  }
-  const busyAirports = [...touches]
-    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
-    .slice(0, BUSY_AIRPORTS)
-    .map(([code]) => code);
-
+  const answer = drawnAnswer(search);
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader
@@ -90,17 +80,36 @@ export default function RoutePlannerPage({
         dek={<>Search {airlineName} nonstops and connections between any two airports.</>}
       />
 
-      <div className="relative max-w-2xl mx-auto w-full mb-8">
+      <div className="relative max-w-3xl mx-auto w-full mb-8">
         <Panel className="glow-accent">
           <form
             id="route-form"
-            className="space-y-4"
+            // From sm up the date and the button stand beside the boxes, not
+            // under them: an open airport list floats over what is below its
+            // box, and it lay over the button.
+            className="flex flex-col gap-4 sm:grid sm:grid-cols-[minmax(0,1fr)_11rem] sm:items-start"
             data-picker-src={clientScriptSrc("airport-picker") ?? undefined}
-            data-busy-airports={busyAirports.join(" ") || undefined}
+            data-busy-airports={busyAirports(popularRoutes).join(" ") || undefined}
+            data-served-airports={servedAirports.join(" ") || undefined}
+            data-drawn={search?.drawn ? "" : undefined}
+            data-plan={
+              search?.drawn && search.answered
+                ? answer.board !== "" || (search.plan?.itineraries?.length ?? 0) > 0
+                  ? "found"
+                  : "none"
+                : undefined
+            }
           >
-            <div className="flex flex-col sm:flex-row gap-4 items-start">
-              <AirportField id="origin" name="origin" label="From" placeholder="SFO" />
-              <div className="hidden sm:flex items-center pt-11 text-muted">
+            <div className="flex flex-col sm:flex-row gap-4 items-start sm:row-span-2">
+              <AirportField
+                id="origin"
+                name="origin"
+                label="From"
+                placeholder="SFO"
+                value={search?.origin.value}
+                hint={search?.origin.name}
+              />
+              <div className="hidden md:flex items-center pt-11 text-muted">
                 <svg
                   width="32"
                   height="12"
@@ -112,7 +121,14 @@ export default function RoutePlannerPage({
                   <path d="M0 6h28M24 2l6 4-6 4" stroke="currentColor" strokeWidth="1.5" />
                 </svg>
               </div>{" "}
-              <AirportField id="destination" name="destination" label="To" placeholder="JAX" />
+              <AirportField
+                id="destination"
+                name="destination"
+                label="To"
+                placeholder="JAX"
+                value={search?.destination.value}
+                hint={search?.destination.name}
+              />
             </div>{" "}
             <div id="airport-status" role="status" className="sr-only" />{" "}
             <div>
@@ -123,7 +139,8 @@ export default function RoutePlannerPage({
                 type="date"
                 id="travel-date"
                 name="date"
-                className="w-full bg-base border border-neutral rounded px-3 py-2 text-primary focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/30"
+                defaultValue={search?.date || undefined}
+                className="w-full bg-base border border-neutral rounded px-3 py-2 sm:h-13.5 text-primary focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/30"
               />
             </div>{" "}
             <button type="submit" className={`${buttonClass("primary", "lg")} w-full`}>
@@ -138,19 +155,42 @@ export default function RoutePlannerPage({
 
       <section
         id="route-flights"
-        aria-live="polite"
-        className="relative max-w-3xl mx-auto w-full empty:hidden"
+        className="relative max-w-3xl mx-auto w-full scroll-mt-4 empty:hidden"
+        // biome-ignore lint/security/noDangerouslySetInnerHtml: renderRouteFlights escapes every value; the planner's bundle draws the same board
+        dangerouslySetInnerHTML={{ __html: answer.board }}
       />
-      <div id="route-results" className="relative max-w-3xl mx-auto w-full mb-10" />
+      <div
+        id="route-results"
+        className="relative max-w-3xl mx-auto w-full mb-10 scroll-mt-4"
+        // biome-ignore lint/security/noDangerouslySetInnerHtml: renderResults escapes every value; the planner's bundle draws the same cards
+        dangerouslySetInnerHTML={{ __html: answer.results }}
+      />
 
       <div className="relative max-w-2xl mx-auto w-full mb-10">
         <Panel>
           <SectionTitle className="mb-3">How it works</SectionTitle>
           <div className="space-y-3 text-sm text-secondary leading-relaxed">
-            <p>
-              Odds come from which aircraft each {shortName} flight has used recently. A connection
-              can beat the nonstop when the nonstop usually gets an aircraft without Starlink.
-            </p>{" "}
+            {cfg.flightHistoryModel ? (
+              <p>
+                Odds come from which aircraft each {shortName} flight has used recently. A
+                connection can beat the nonstop when the nonstop usually gets an aircraft without
+                Starlink.
+              </p>
+            ) : (
+              // No flight-history model: carrierPrediction answers a number by
+              // its subfleet's share, and carrierRouteAnswer a route by its
+              // type rule or, with none, by compareRouteForAirline, whose
+              // mixed-route figure is (lo + hi) / 2: over the kinds seen when
+              // two or more are, and over the one seen and a sibling under
+              // half equipped when only the best-equipped kind is.
+              <p>
+                Odds come from the aircraft type, not from each flight's own history. On {shortName}
+                , a flight's number or route tells us the kind of aircraft that flies it, and its
+                odds follow the share of that kind with Starlink.
+                {!cfg.routeTypeRule &&
+                  " Where we have seen more than one kind on a route, or only the best-equipped kind while a kind less than half equipped may fly it too, the route shows the midpoint between the lowest and highest of those kinds' shares, so go by the odds on each flight."}
+              </p>
+            )}{" "}
             <p>
               Aircraft can change.{" "}
               <a href="/check-flight" className="text-accent hover:underline">
@@ -170,7 +210,7 @@ export default function RoutePlannerPage({
               {popularRoutes.map((r) => (
                 <Chip
                   key={`${r.origin}-${r.destination}`}
-                  href={`/route-planner/${r.origin}/${r.destination}`}
+                  href={routePlannerPath(r.origin, r.destination)}
                 >
                   {r.origin} → {r.destination}
                 </Chip>

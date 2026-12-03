@@ -19,6 +19,7 @@ import { hawaiianStarlinkPhase, phaseToStatus, providerLabel } from "../airlines
 import { COUNTERS, DISTRIBUTIONS, metrics, normalizeAirlineTag } from "../observability";
 import { BROWSER_USER_AGENT } from "../utils/constants";
 import { error as logError, warn } from "../utils/logger";
+import { fieldPaths, isFieldName } from "./alaska-fields";
 
 export interface AlaskaFlightStatus {
   flightNumber: string;
@@ -53,6 +54,30 @@ function hydrate(data: unknown[], idx: number): unknown {
 }
 
 /**
+ * An answer with no data node, as its shape alone: the top-level key names and
+ * each node's type, never a value. It tells a page Alaska has not published
+ * (a flight not yet on sale) from a site that changed what it sends.
+ */
+export function payloadShape(body: unknown): string {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) {
+    return `payload is ${body === null ? "null" : Array.isArray(body) ? "a list" : typeof body}`;
+  }
+  const keys = Object.keys(body).filter(isFieldName).slice(0, 12);
+  const nodes = (body as { nodes?: unknown }).nodes;
+  const types = Array.isArray(nodes)
+    ? nodes.slice(0, 12).map((n) => {
+        const type = (n as { type?: unknown } | null)?.type;
+        return n === null
+          ? "null"
+          : typeof type === "string" && /^[a-z_]{1,16}$/.test(type)
+            ? type
+            : "other";
+      })
+    : null;
+  return `top-level keys: ${keys.join(", ") || "none"}; nodes: ${types ? types.join(", ") || "none" : "not a list"}`;
+}
+
+/**
  * Returns null only when the fetch SUCCEEDED but no flight is published for
  * that number/date — that is a real observation. Transport/HTTP/parse
  * failures THROW so callers can leave verification state untouched and retry.
@@ -60,7 +85,9 @@ function hydrate(data: unknown[], idx: number): unknown {
 export async function fetchAlaskaFlightStatus(
   flightNumber: number | string,
   dateISO: string,
-  airline: string
+  airline: string,
+  /** Given the field names of an answer that parsed, never a value (alaska-fields.ts). */
+  onFieldNames?: (paths: string[]) => void
 ): Promise<AlaskaFlightStatus | null> {
   const url = `https://www.alaskaair.com/status/${flightNumber}/${dateISO}/__data.json`;
   const start = Date.now();
@@ -81,12 +108,21 @@ export async function fetchAlaskaFlightStatus(
     const node = [...(body.nodes ?? [])].reverse().find((n) => n?.type === "data");
     if (!node?.data) {
       status = "parse_error";
+      warn(`alaska-status ${flightNumber}/${dateISO}: no data node; ${payloadShape(body)}`);
       throw new Error(`alaska-status ${flightNumber}/${dateISO}: unparseable payload`);
     }
     const root = hydrate(node.data, 0) as {
       flightNumber?: string;
       flights?: Record<string, unknown>[];
     };
+    if (onFieldNames) {
+      try {
+        onFieldNames(fieldPaths(root));
+      } catch (err) {
+        // The names are a side note: a failure to keep them costs no answer.
+        warn(`alaska-status field names not kept: ${String(err)}`);
+      }
+    }
     const f = root.flights?.[0];
     if (!f) {
       status = "success";

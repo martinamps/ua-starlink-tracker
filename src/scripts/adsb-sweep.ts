@@ -37,7 +37,6 @@ import {
 } from "../observability";
 import type { AdsbObservationRecord } from "../types";
 import { nearestAirport } from "../utils/airport-geo";
-import { BROWSER_USER_AGENT } from "../utils/constants";
 import { type JobHandle, createOutageBreaker, startJob } from "../utils/job-runner";
 import { debug, info, error as logError, warn } from "../utils/logger";
 import { sleep } from "../utils/sleep";
@@ -72,7 +71,12 @@ const PROVIDERS: AdsbProvider[] = [
   },
 ];
 
-const SWEEP_INTERVAL_MS = 5 * 60 * 1000;
+// The three feeds are free community services: we ask under our own name and
+// address, never a browser's, so their operators can see who is asking.
+const ADSB_CLIENT_USER_AGENT =
+  "ua-starlink-tracker (+https://unitedstarlinktracker.com; https://github.com/martinamps/ua-starlink-tracker)";
+
+export const ADSB_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
 const PROVIDER_RATE_GAP_MS = 1100;
 /** Per-request ceiling. Failover is serial across three providers and each may
  * page through the fleet, so an unbounded request is what let one slow upstream
@@ -110,7 +114,7 @@ async function queryProvider(
     if (i > 0) await sleep(PROVIDER_RATE_GAP_MS);
     const chunk = tails.slice(i, i + provider.maxRegsPerRequest);
     const res = await fetcher(provider.buildUrl(chunk), {
-      headers: { "User-Agent": BROWSER_USER_AGENT, Accept: "application/json" },
+      headers: { "User-Agent": ADSB_CLIENT_USER_AGENT, Accept: "application/json" },
       // Without this a hung upstream parked the whole sweep. Failover is serial,
       // so one unresponsive provider could push a sweep past its own interval
       // and then past the 15-minute job watchdog.
@@ -392,7 +396,7 @@ export async function runAdsbSweepShadow(
           "UA",
           observations.filter((o) => o.airborne === 1).map((o) => o.tail_number),
           now,
-          SWEEP_INTERVAL_MS / 1000
+          ADSB_SWEEP_INTERVAL_MS / 1000
         );
         if (returned.length > 0) {
           info("adsb-shadow: airborne after a ground gap, discovery re-check pulled forward", {
@@ -490,7 +494,7 @@ export function startAdsbSweepJob(db: Database): JobHandle {
   const breaker = createOutageBreaker(ADSB_OUTAGE_FAILURES, ADSB_OUTAGE_SKIP_TICKS);
   return startJob({
     name: "adsb_sweep",
-    intervalMs: SWEEP_INTERVAL_MS,
+    intervalMs: ADSB_SWEEP_INTERVAL_MS,
     initialDelayMs: 2 * 60 * 1000,
     // A sweep now has a bounded worst case: 3 providers x their paging, each
     // request capped at PROVIDER_REQUEST_TIMEOUT_MS. The default 15-minute

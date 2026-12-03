@@ -12,7 +12,7 @@ import { factsBySlug } from "../src/airlines/rollout-facts";
 import { renderFlightAnswer } from "../src/client/flight-answer";
 import CheckFlightPage, { type FlightFacts } from "../src/components/check-flight-page";
 import { LIVE_TV_TARGET_FACT } from "../src/components/live-tv-page";
-import { monthYear } from "../src/components/ui/format";
+import { longSourceDate, monthYear } from "../src/components/ui/format";
 import {
   flyertalkFirstSyncDays,
   getDailyInstalls,
@@ -39,6 +39,11 @@ afterAll(() => db.close());
 describe("install-rate dates", () => {
   test("month labels carry a four-digit year", () => {
     expect(monthYear("2027-05")).toBe("May 2027");
+  });
+
+  test("a source's date in a sentence spells the month and invents no day", () => {
+    expect(longSourceDate("2026-11-30")).toBe("November 30, 2026");
+    expect(longSourceDate("2026-11")).toBe("November 2026");
   });
 });
 
@@ -175,7 +180,9 @@ describe("homepage install pace", () => {
     sdb.close();
     expect(status).toBe(200);
     const html = text.replace(/<!-- -->/g, "");
-    const headerEnd = html.indexOf("</header>");
+    // The header block runs to the flight form: on an airline home the dek and
+    // the strip follow </header> in a block of their own (PageHeader's phoneLead).
+    const headerEnd = html.indexOf('<div class="max-sm:-order-1">');
     expect(headerEnd).toBeGreaterThan(0);
     const header = html.slice(html.lastIndexOf("<header", headerEnd), headerEnd);
     expect(header).toContain(`~${Math.round(pace ?? 0)}</span> installs a month`);

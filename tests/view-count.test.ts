@@ -1,0 +1,342 @@
+/**
+ * The view counts' server half: POST /static/seen/tap, the words it takes,
+ * who it counts, and what the pages carry for the script that sends it.
+ * What a real browser sends, and when, is tests/view-counts-in-browser.test.ts.
+ *
+ * Pinned here: a count is the site and fixed words; any other text is
+ * answered and dropped; a request with no script behind it is never counted;
+ * a caller that writes a browser's two marks by hand and knows the words is
+ * counted, which is the limit of what a server can tell and is stated in
+ * docs/OBSERVABILITY.md; and the beacon adds no route and no reader data.
+ */
+
+import type { Database } from "bun:sqlite";
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { SITES } from "../src/airlines/registry";
+import { ANSWER_TONES } from "../src/client/flight-answer";
+import { answerKind, checkAnyKind, planFound, searchAnswered } from "../src/client/view-count";
+import {
+  COUNTERS,
+  metrics,
+  normalizeAnswerKind,
+  normalizePlanFound,
+  normalizePlanVia,
+} from "../src/observability/metrics";
+import { ANSWER_KINDS } from "../src/observability/view-words";
+import { API_RATE_LIMIT, createApp } from "../src/server/app";
+import { VIEW_TAP_PATH, readViewLine } from "../src/server/view-count";
+import {
+  addFleet,
+  addFlight,
+  addPlane,
+  elementAttrs,
+  jsonIsland,
+  makeFreshDb,
+  req,
+} from "./helpers";
+
+const UA = SITES.united.canonicalHost;
+const AS = SITES.alaska.canonicalHost;
+const HUB = SITES.airline.canonicalHost;
+const DAY = 86400;
+const now = Math.floor(Date.now() / 1000);
+const isoDay = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
+const SOON = isoDay(now + 2 * DAY);
+const FAR = isoDay(now + 40 * DAY);
+const SOON_DEP = Date.parse(`${SOON}T18:00:00Z`) / 1000;
+const BROWSER =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1";
+
+let db: Database;
+let app: ReturnType<typeof createApp>;
+
+beforeAll(() => {
+  db = makeFreshDb();
+  addPlane(db, "N37529", "Starlink", { aircraft: "Boeing 737 MAX 9" });
+  addFleet(db, "N37529", "confirmed", {
+    aircraftType: "Boeing 737 MAX 9",
+    verifiedWifi: "Starlink",
+    verifiedAt: now - DAY,
+  });
+  addFlight(db, "N37529", "UA1932", "DEN", SOON_DEP, { arrivalAirport: "ORD" });
+  app = createApp(db);
+});
+
+const spy = spyOn(metrics, "increment");
+afterEach(() => spy.mockClear());
+afterAll(() => spy.mockRestore());
+const counted = (name: string) =>
+  spy.mock.calls.filter(([n]) => n === name).map(([, tags]) => tags as Record<string, unknown>);
+const views = () => [...counted(COUNTERS.FLIGHT_ANSWER_VIEW), ...counted(COUNTERS.PLAN_VIEW)];
+
+const tap = (host: string, body: string | null, headers: Record<string, string> = {}) =>
+  app.dispatch(
+    req(VIEW_TAP_PATH, host, {
+      method: "POST",
+      body,
+      headers: { "sec-fetch-site": "same-origin", "user-agent": BROWSER, ...headers },
+    })
+  );
+
+describe("the words", () => {
+  test("an answer is one of five words, a plan two of four", () => {
+    expect(readViewLine("answer yes")).toEqual({
+      counter: COUNTERS.FLIGHT_ANSWER_VIEW,
+      tags: { answer: "yes" },
+    });
+    expect(readViewLine("plan link none")).toEqual({
+      counter: COUNTERS.PLAN_VIEW,
+      tags: { via: "link", found: "none" },
+    });
+    for (const kind of ANSWER_KINDS) expect(normalizeAnswerKind(kind)).toBe(kind);
+    for (const bad of [null, undefined, "", "Yes", "maybe", "constructor", "yes "]) {
+      expect(normalizeAnswerKind(bad)).toBeNull();
+      expect(normalizePlanVia(bad)).toBeNull();
+      expect(normalizePlanFound(bad)).toBeNull();
+    }
+  });
+
+  test("every line fits the beacon's sixteen bytes", () => {
+    for (const kind of ANSWER_KINDS) expect(`answer ${kind}`.length).toBeLessThanOrEqual(16);
+    expect("plan form found".length).toBeLessThanOrEqual(16);
+  });
+
+  test("every tone a flight card can take has a word, and an error is not found", () => {
+    for (const tone of ANSWER_TONES) expect(ANSWER_KINDS).toContain(answerKind(tone, false));
+    expect(answerKind("yes", false)).toBe("yes");
+    expect(answerKind("partial", false)).toBe("yes");
+    expect(answerKind("no", false)).toBe("no");
+    expect(answerKind("unlikely", false)).toBe("likely");
+    expect(answerKind("unknown", false)).toBe("unknown");
+    expect(answerKind("unknown", true)).toBe("not_found");
+  });
+
+  test("the hub's answer is read from the API's own fields", () => {
+    expect(checkAnyKind({ error: "Airline not tracked." })).toBe("not_found");
+    expect(checkAnyKind({ hasStarlink: true })).toBe("yes");
+    expect(checkAnyKind({ hasStarlink: false })).toBe("no");
+    expect(checkAnyKind({ hasStarlink: null, probability: 0 })).toBe("likely");
+    expect(checkAnyKind({ airline_statement: { answer: "likely" } })).toBe("likely");
+    expect(checkAnyKind({ airline_statement: { answer: "needs_route" } })).toBe("unknown");
+    expect(checkAnyKind({ hasStarlink: null })).toBe("unknown");
+  });
+
+  test("a refused or failed search is no answer; an unknown flight's error is one", () => {
+    for (const status of [429, 500, 502, 503])
+      expect(searchAnswered(status), `${status}`).toBe(false);
+    for (const status of [200, 400, 404]) expect(searchAnswered(status), `${status}`).toBe(true);
+  });
+
+  test("a plan is 'none' only when the nonstop board answered too", () => {
+    expect(planFound(true, 0)).toBe(true);
+    expect(planFound(false, 2)).toBe(true);
+    expect(planFound(null, 1)).toBe(true);
+    expect(planFound(false, 0)).toBe(false);
+    expect(planFound(null, 0)).toBeNull();
+  });
+});
+
+describe("the count", () => {
+  test.each([
+    [UA, "answer yes", COUNTERS.FLIGHT_ANSWER_VIEW, { airline: "united", answer: "yes" }],
+    [
+      AS,
+      "answer not_found",
+      COUNTERS.FLIGHT_ANSWER_VIEW,
+      { airline: "alaska", answer: "not_found" },
+    ],
+    [HUB, "answer likely", COUNTERS.FLIGHT_ANSWER_VIEW, { airline: "all", answer: "likely" }],
+    [UA, "plan link found", COUNTERS.PLAN_VIEW, { airline: "united", via: "link", found: "found" }],
+    [AS, "plan form none", COUNTERS.PLAN_VIEW, { airline: "alaska", via: "form", found: "none" }],
+  ])("%s %s is the site and the words", async (host, body, counter, tags) => {
+    const res = await tap(host, body);
+    expect(res.status).toBe(202);
+    expect(await res.text()).toBe("");
+    expect(res.headers.get("Access-Control-Allow-Origin")).toBeNull();
+    expect(res.headers.get("Set-Cookie")).toBeNull();
+    expect(counted(counter)).toEqual([tags]);
+    expect(views()).toHaveLength(1);
+  });
+
+  test("the request counter files it under /static: no new route, no new tag key", async () => {
+    const before = await app.dispatch(req("/static/nothing-here.png", UA));
+    const keys = Object.keys(counted(COUNTERS.HTTP_REQUEST)[0]).sort();
+    spy.mockClear();
+    await tap(UA, "answer yes");
+    const [request] = counted(COUNTERS.HTTP_REQUEST);
+    expect(before.status).toBe(404);
+    expect(request.route).toBe("/static");
+    expect(Object.keys(request).sort()).toEqual(keys);
+    expect(app.routeTags).not.toContain(VIEW_TAP_PATH);
+    expect(app.routeTags.some((t) => t.includes("seen"))).toBe(false);
+  });
+
+  test("nothing but the words is counted", async () => {
+    for (const body of [
+      "",
+      "yes",
+      "answer",
+      "answer  yes",
+      "answer yes ",
+      "answer YES",
+      "answer UA1932",
+      "answer yes no",
+      "plan link",
+      "plan home found",
+      "plan link found x",
+      "copy",
+      "x".repeat(10_000),
+      '{"answer":"yes"}',
+    ]) {
+      expect((await tap(UA, body)).status, body.slice(0, 20)).toBe(202);
+    }
+    expect((await tap(UA, null)).status).toBe(202);
+    // A length that lies is not believed.
+    expect((await tap(UA, "x".repeat(10_000), { "content-length": "10" })).status).toBe(202);
+    expect(views()).toEqual([]);
+  });
+
+  test("a caller that is not a browser on our own page is answered and not counted", async () => {
+    const callers: Array<Record<string, string>> = [
+      // A plain fetch: an agent, or none, and no mark of where it came from.
+      { "sec-fetch-site": "" },
+      { "sec-fetch-site": "", "user-agent": "" },
+      { "user-agent": "curl/8.5.0" },
+      { "user-agent": "python-requests/2.32" },
+      // Another site's page, an address typed in, a sister site.
+      { "sec-fetch-site": "cross-site" },
+      { "sec-fetch-site": "none" },
+      { "sec-fetch-site": "same-site" },
+      // Robots that say so.
+      { "user-agent": "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)" },
+      { "user-agent": "meta-externalagent/1.1" },
+      {
+        "user-agent":
+          "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/142.0.0.0 Safari/537.36",
+      },
+      { "user-agent": "Mozilla/5.0 (compatible; ua-starlink-live-check)" },
+      { origin: "chrome-extension://abcdefghijklmnopabcdefghijklmnop" },
+    ];
+    for (const headers of callers) {
+      expect((await tap(UA, "answer yes", headers)).status, JSON.stringify(headers)).toBe(202);
+      expect((await tap(UA, "plan link found", headers)).status).toBe(202);
+    }
+    expect(views()).toEqual([]);
+  });
+
+  test("the limit of it: both marks written by hand, with the right words, is counted", async () => {
+    // What a script must do to be counted: read our bundle for the address
+    // and the words, POST, and write the header a browser will not let a page
+    // set. Nothing on a server can tell that from a browser.
+    await tap(UA, "answer yes", { "sec-fetch-site": "same-origin", "user-agent": BROWSER });
+    expect(views()).toEqual([{ airline: "united", answer: "yes" }]);
+  });
+
+  test("an address lifted from somewhere and fetched is a 405, counted nowhere", async () => {
+    for (const method of ["GET", "HEAD"]) {
+      const res = await app.dispatch(
+        req(VIEW_TAP_PATH, UA, {
+          method,
+          headers: { "sec-fetch-site": "same-origin", "user-agent": BROWSER },
+        })
+      );
+      expect(res.status).toBe(405);
+      expect(res.headers.get("Allow")).toBe("POST");
+    }
+    expect(views()).toEqual([]);
+  });
+
+  test("the pages themselves count no view: fetching one sends nothing", async () => {
+    for (const path of [
+      `/check-flight/UA1932/${SOON}`,
+      "/route-planner?origin=DEN&destination=ORD",
+      "/",
+    ]) {
+      const res = await app.dispatch(
+        req(path, UA, { headers: { "user-agent": BROWSER, "sec-fetch-site": "none" } })
+      );
+      expect(res.status, path).toBe(200);
+    }
+    expect(views()).toEqual([]);
+  });
+
+  test("the beacon spends none of an address's page budget", async () => {
+    // Passengers on one aircraft share an address: their pages must not be
+    // refused for the counts those pages sent.
+    const fresh = createApp(db);
+    const from = { "cf-connecting-ip": "203.0.113.77", "x-forwarded-for": "203.0.113.77" };
+    for (let i = 0; i < API_RATE_LIMIT + 20; i++) {
+      const res = await fresh.dispatch(
+        req(VIEW_TAP_PATH, UA, {
+          method: "POST",
+          body: "answer yes",
+          headers: { "sec-fetch-site": "same-origin", "user-agent": BROWSER, ...from },
+        })
+      );
+      expect(res.status).toBe(202);
+    }
+    const page = await fresh.dispatch(
+      req(`/check-flight/UA1932/${SOON}`, UA, { headers: { "user-agent": BROWSER, ...from } })
+    );
+    expect(page.status).toBe(200);
+  });
+});
+
+describe("what the pages carry for the script", () => {
+  const html = async (host: string, path: string) =>
+    (await app.dispatch(req(path, host, { headers: { "user-agent": BROWSER } }))).text();
+
+  test("a dated flight page names its answer's word, and an undated one none", async () => {
+    const yes = jsonIsland(await html(UA, `/check-flight/UA1932/${SOON}`), "check-flight-config");
+    expect(yes.kind).toBe("yes");
+    const estimate = jsonIsland(
+      await html(UA, `/check-flight/UA1932/${FAR}`),
+      "check-flight-config"
+    );
+    expect(estimate.kind).toBe("likely");
+    expect(await html(UA, "/check-flight/UA1932")).not.toContain('id="check-flight-config"');
+  });
+
+  test("the planner marks a drawn plan, and only a plan", async () => {
+    const plan = (page: string) => elementAttrs(page, "route-form")["data-plan"];
+    expect(plan(await html(UA, "/route-planner?origin=DEN&destination=ORD"))).toBe("found");
+    expect(plan(await html(UA, "/route-planner?origin=DEN&destination=BOI"))).toMatch(
+      /^(found|none)$/
+    );
+    expect(plan(await html(UA, "/route-planner"))).toBeUndefined();
+    expect(plan(await html(UA, "/route-planner?origin=DEN"))).toBeUndefined();
+    // Drawn, and no plan: the note that asks for two different airports.
+    const same = await html(UA, "/route-planner?origin=DEN&destination=DEN");
+    expect(elementAttrs(same, "route-form")["data-drawn"]).toBeDefined();
+    expect(plan(same)).toBeUndefined();
+  });
+});
+
+describe("the browser bundles", () => {
+  const bundle = async (host: string, path: string, name: string) => {
+    const page = await (await app.dispatch(req(path, host))).text();
+    const src = page.match(new RegExp(`src="(/static/${name}\\.[a-z0-9]+\\.js)"`))?.[1];
+    expect(src, `${name} on ${host}${path}`).toBeDefined();
+    return (await app.dispatch(req(src as string, host))).text();
+  };
+
+  test("send the count and hold no beacon address a crawler could lift and request", async () => {
+    for (const code of [
+      await bundle(UA, `/check-flight/UA1932/${SOON}`, "check-flight"),
+      await bundle(UA, "/route-planner", "route-planner"),
+      await bundle(HUB, "/", "hub"),
+    ]) {
+      expect(code.includes('"seen"')).toBe(true);
+      expect(code.includes("webdriver")).toBe(true);
+      expect(code.includes("/static/seen")).toBe(false);
+      expect(code.includes("seen/tap")).toBe(false);
+    }
+  });
+
+  test('the homepage\'s script, which draws "Your flights", sends no view', async () => {
+    const code = await bundle(UA, "/", "home");
+    // The marks of the view beacon's sender, as the other bundles carry them.
+    expect(code.includes('"seen"')).toBe(false);
+    expect(code.includes("webdriver")).toBe(false);
+  });
+});

@@ -1,5 +1,5 @@
 /**
- * `visit_source` on the request counter: one of ten fixed words for where a
+ * `visit_source` on the request counter: one of twenty fixed words for where a
  * request came from. What this pins: the set stays closed whatever a caller
  * sends, the boundary cases land where docs/OBSERVABILITY.md says, nothing of
  * the referrer but the word is emitted, and no response changes with it.
@@ -56,9 +56,10 @@ describe("classifyVisitSource", () => {
       ["https://www.perplexity.ai/search/abc", "assistant"],
       ["https://claude.ai/chat/123", "assistant"],
       ["https://gemini.google.com/app", "assistant"],
-      ["https://www.reddit.com/r/unitedairlines/comments/x", "social"],
-      ["https://t.co/abc", "social"],
-      ["https://www.flyertalk.com/forum/united", "social"],
+      ["https://www.reddit.com/r/unitedairlines/comments/x", "social-reddit"],
+      ["https://t.co/abc", "social-x"],
+      ["https://www.flyertalk.com/forum/united", "social-flyertalk"],
+      ["https://www.tiktok.com/@someone", "social"],
       ["https://mail.google.com/mail/u/0/", "other"],
       ["https://example.org/blog/post", "other"],
       ["android-app://com.example.reader/", "other"],
@@ -131,7 +132,7 @@ describe("classifyVisitSource", () => {
   test("utm_source counts only for what it names, and never as search", () => {
     expect(source("/?utm_source=chatgpt.com")).toBe("assistant");
     expect(source("/?utm_source=Perplexity")).toBe("assistant");
-    expect(source("/?utm_source=reddit")).toBe("social");
+    expect(source("/?utm_source=reddit")).toBe("social-reddit");
     expect(source("/check-flight/UA1/2026-06-01?utm_source=cal")).toBe("calendar");
     expect(source("/?utm_source=google")).toBe("other");
     expect(source("/?utm_source=newsletter")).toBe("other");
@@ -141,7 +142,7 @@ describe("classifyVisitSource", () => {
     expect(source("/?utm_source=chatgpt.com", { "Sec-Fetch-Site": "none" })).toBe("assistant");
     // A named referrer outranks a utm copied along with a shared link.
     expect(source("/?utm_source=chatgpt.com", { Referer: "https://www.reddit.com/" })).toBe(
-      "social"
+      "social-reddit"
     );
   });
 
@@ -164,7 +165,7 @@ describe("classifyVisitSource", () => {
     expect(source("/check-flight/UA1/2026-06-01?utm_source=chatgpt.com")).toBe("assistant");
     expect(source("/check-flight/UA1/2026-06-01?utm_source=claude")).toBe("assistant");
     // Copied on: a named search, social or own referrer outranks the mark.
-    expect(source(flight, { Referer: "https://www.reddit.com/" })).toBe("social");
+    expect(source(flight, { Referer: "https://www.reddit.com/" })).toBe("social-reddit");
     expect(source(flight, { Referer: "https://www.google.com/" })).toBe("search");
     expect(source(flight, { Referer: `https://${HUB_HOST}/` })).toBe("own");
     // An unnamed referrer says nothing against it.
@@ -184,8 +185,17 @@ describe("classifyVisitSource", () => {
       "utm_source=%6D%63%70",
       "utm_source=mcp%00",
       "utm_source=mcp&utm_source=mcp",
-      "utm_source=mcp&utm_source=chatgpt.com",
       "utm_source=mcp&utm_source=",
+      "utm_source=mcp&utm_source=reddit",
+      "utm_source=mcp&utm_source=newsletter",
+      "utm_source=mcp&utm_source=google",
+      "utm_source=mcp&utm_source=chatgpt.com&utm_source=mcp",
+      "utm_source=mcp&utm_source=chatgpt.com&utm_source=%6dcp",
+      "utm_source=mcp&utm_source=chatgpt.com&utm_source=",
+      "utm_source=mcp&utm_source=chatgpt.com&utm_source=reddit",
+      "utm_source=MCP&utm_source=chatgpt.com",
+      "utm_source=mcp&utm_source=chatgpt.com.evil.example",
+      "utm_source=mcp&utm_source=notchatgpt.com",
       "utm%5Fsource=mcp",
       "utm_source=mcp&utm%5Fsource=mcp",
       "UTM_SOURCE=mcp",
@@ -218,8 +228,6 @@ describe("classifyVisitSource", () => {
         expect(VISIT_SOURCES).toContain(got);
       }
     }
-    // A repeat that leads with an assistant's name reads as that assistant's, as before.
-    expect(source("/check-flight/UA1?utm_source=chatgpt.com&utm_source=mcp")).toBe("assistant");
     // A fragment never reaches the server, and other parameters don't unmake the mark.
     for (const query of [
       "utm_source=mcp",
@@ -233,6 +241,44 @@ describe("classifyVisitSource", () => {
     expect(source("/check-flight/utm_source=mcp")).toBe("none");
     expect(source("/?q=utm_source=mcp")).toBe("none");
     expect(source("/?next=%3Futm_source%3Dmcp")).toBe("none");
+  });
+
+  test("our mark beside an assistant's own utm_source is still our link, never other", () => {
+    const decorated = [
+      "utm_source=mcp&utm_source=chatgpt.com",
+      "utm_source=chatgpt.com&utm_source=mcp",
+      "utm_source=mcp&utm_source=ChatGPT",
+      "utm_source=mcp&utm_source=perplexity",
+      "utm_source=mcp&utm_source=claude.ai&utm_medium=referral",
+      "origin=SFO&destination=EWR&utm_source=mcp&utm_source=chatgpt.com",
+      "utm_source=mcp&utm_source=chatgpt.com&utm_source=openai",
+    ];
+    const settings: Array<Record<string, string>> = [
+      {},
+      { "Sec-Fetch-Site": "none" },
+      { "Sec-Fetch-Site": "cross-site" },
+      { Referer: "https://example.org/" },
+      { Referer: "https://chatgpt.com/" },
+    ];
+    for (const query of decorated) {
+      for (const path of ["/check-flight/UA1/2026-06-01", "/route-planner"]) {
+        for (const headers of settings) {
+          expect(source(`${path}?${query}`, headers), query).toBe("mcp-link");
+        }
+      }
+    }
+    // A named search, social or own referrer still outranks it, as it does the bare mark.
+    const both = "/check-flight/UA1?utm_source=mcp&utm_source=chatgpt.com";
+    expect(source(both, { Referer: "https://www.reddit.com/" })).toBe("social-reddit");
+    expect(source(both, { Referer: "https://www.google.com/" })).toBe("search");
+    expect(source(both, { Referer: `https://${HUB_HOST}/` })).toBe("own");
+    expect(source(both, {}, "extension")).toBe("extension");
+    // The mark replaced, not kept: nothing in the address says it was our link.
+    expect(source("/check-flight/UA1?utm_source=chatgpt.com")).toBe("assistant");
+    // Many repeats stay inside the set and cost one pass.
+    const long = `utm_source=mcp${"&utm_source=chatgpt.com".repeat(3000)}`;
+    expect(source(`/check-flight/UA1?${long}`)).toBe("mcp-link");
+    expect(VISIT_SOURCES).toContain(source(`/check-flight/UA1?${long}&utm_source=x`));
   });
 
   test("fetch metadata splits a user-started visit from an unnamed outside one and from no signal", () => {
@@ -301,6 +347,422 @@ describe("classifyVisitSource", () => {
   });
 });
 
+/**
+ * A social arrival carries its network's name, from a list of ten. What this
+ * pins: each network is named by referrer and by link mark; the family is
+ * exactly what read "social" before the networks were named, so
+ * `visit_source:social*` sums to the old `visit_source:social`; and nothing a
+ * caller sends can put a word outside the list on the counter.
+ */
+describe("the network behind a social arrival", () => {
+  const NETWORKS = [
+    "reddit",
+    "x",
+    "facebook",
+    "instagram",
+    "threads",
+    "linkedin",
+    "youtube",
+    "bluesky",
+    "hackernews",
+    "flyertalk",
+  ] as const;
+  type Network = (typeof NETWORKS)[number];
+
+  // The hosts, Android packages and bare utm words that read "social" before
+  // this split, each with the network it now names (null: still plain "social").
+  const SOCIAL_HOSTS: Array<[string, Network | null]> = [
+    ["facebook.com", "facebook"],
+    ["instagram.com", "instagram"],
+    ["threads.net", "threads"],
+    ["threads.com", "threads"],
+    ["t.co", "x"],
+    ["twitter.com", "x"],
+    ["x.com", "x"],
+    ["reddit.com", "reddit"],
+    ["linkedin.com", "linkedin"],
+    ["lnkd.in", "linkedin"],
+    ["youtube.com", "youtube"],
+    ["tiktok.com", null],
+    ["bsky.app", "bluesky"],
+    ["pinterest.com", null],
+    ["news.ycombinator.com", "hackernews"],
+    ["flyertalk.com", "flyertalk"],
+  ];
+  const SOCIAL_PACKAGES: Array<[string, Network]> = [
+    ["com.reddit.frontpage", "reddit"],
+    ["com.twitter.android", "x"],
+    ["com.facebook.katana", "facebook"],
+    ["com.linkedin.android", "linkedin"],
+  ];
+  const SOCIAL_UTM_WORDS: Array<[string, Network]> = [
+    ["reddit", "reddit"],
+    ["twitter", "x"],
+    ["facebook", "facebook"],
+    ["linkedin", "linkedin"],
+  ];
+  const word = (network: Network | null) => (network ? `social-${network}` : "social");
+  const family = (value: string) => (value.startsWith("social") ? "social" : value);
+
+  test("the set holds social, one value per network, and nothing else that starts with social", () => {
+    const social = VISIT_SOURCES.filter((v) => v.startsWith("social"));
+    expect([...social].sort()).toEqual(["social", ...NETWORKS.map((n) => `social-${n}`)].sort());
+    expect(VISIT_SOURCES.length).toBe(20);
+    for (const value of VISIT_SOURCES) expect(value).toMatch(/^[a-z-]{3,17}$/);
+  });
+
+  test("a referrer names its network: the host itself, a subdomain, any path, either header", () => {
+    for (const [host, network] of SOCIAL_HOSTS) {
+      const referrers = [
+        `https://${host}/`,
+        `https://www.${host}/some/post/123?share=abc`,
+        `http://m.${host}`,
+        `https://${host.toUpperCase()}/`,
+      ];
+      for (const referrer of referrers) {
+        expect(source("/", { Referer: referrer }), referrer).toBe(word(network));
+        expect(source("/", { Origin: referrer }), referrer).toBe(word(network));
+      }
+    }
+    // The hosts real links come through: old and new Reddit, the click-through
+    // hosts Facebook and Instagram put between a post and its link, X's t.co page,
+    // Bluesky's redirect and LinkedIn's safety page.
+    const seen: Array<[string, Network]> = [
+      ["https://old.reddit.com/r/unitedairlines/", "reddit"],
+      ["https://out.reddit.com/", "reddit"],
+      ["https://l.facebook.com/l.php?u=x", "facebook"],
+      ["https://lm.facebook.com/", "facebook"],
+      ["https://l.instagram.com/", "instagram"],
+      ["https://l.threads.com/", "threads"],
+      ["https://t.co/AbCdEf", "x"],
+      ["https://mobile.twitter.com/", "x"],
+      ["https://go.bsky.app/redirect?u=x", "bluesky"],
+      ["https://www.linkedin.com/safety/go?url=x", "linkedin"],
+      ["https://lnkd.in/", "linkedin"],
+      ["https://m.youtube.com/", "youtube"],
+    ];
+    for (const [referrer, network] of seen) {
+      expect(source("/", { Referer: referrer }), referrer).toBe(`social-${network}`);
+    }
+  });
+
+  test("an Android app's referrer names its network, and an unlisted app is still other", () => {
+    for (const [pkg, network] of SOCIAL_PACKAGES) {
+      expect(source("/", { Referer: `android-app://${pkg}/` }), pkg).toBe(`social-${network}`);
+      expect(source("/", { Referer: `android-app://${pkg}` }), pkg).toBe(`social-${network}`);
+    }
+    const unlisted = [
+      "com.instagram.android",
+      "com.instagram.barcelona",
+      "xyz.blueskyweb.app",
+      "com.google.android.youtube",
+      "com.reddit.frontpage.evil",
+      "evil.com.reddit.frontpage",
+      "reddit.com",
+      "x.com",
+    ];
+    for (const pkg of unlisted) {
+      expect(source("/", { Referer: `android-app://${pkg}/` }), pkg).toBe("other");
+    }
+  });
+
+  test("a link's mark names its network when the app sends no referrer", () => {
+    // What an in-app browser sends: a navigation with no Referer at all.
+    const stripped = { "Sec-Fetch-Site": "none" };
+    for (const [mark, network] of SOCIAL_UTM_WORDS) {
+      expect(source(`/?utm_source=${mark}`, stripped), mark).toBe(`social-${network}`);
+      expect(source(`/check-flight/UA1?utm_source=${mark.toUpperCase()}`), mark).toBe(
+        `social-${network}`
+      );
+    }
+    for (const [host, network] of SOCIAL_HOSTS) {
+      expect(source(`/?utm_source=${host}`, stripped), host).toBe(word(network));
+    }
+  });
+
+  test("every listed network can be reached both ways", () => {
+    const byReferrer = new Set(
+      SOCIAL_HOSTS.map(([host]) => source("/", { Referer: `https://${host}/` }))
+    );
+    const byMark = new Set(SOCIAL_HOSTS.map(([host]) => source(`/?utm_source=${host}`)));
+    for (const network of NETWORKS) {
+      expect(byReferrer.has(`social-${network}`), network).toBe(true);
+      expect(byMark.has(`social-${network}`), network).toBe(true);
+    }
+  });
+
+  test("a referrer outranks a mark, so a link copied from one network to another counts where it was clicked", () => {
+    expect(source("/?utm_source=reddit", { Referer: "https://news.ycombinator.com/" })).toBe(
+      "social-hackernews"
+    );
+    expect(source("/?utm_source=twitter", { Referer: "https://www.google.com/" })).toBe("search");
+    // A repeated mark is read by its first value, as before.
+    expect(source("/?utm_source=reddit&utm_source=facebook")).toBe("social-reddit");
+  });
+
+  const LOOKALIKE_REFERRERS = [
+    "https://reddit.com.evil.example/",
+    "https://www.reddit.com.evil.example/r/united",
+    "https://notreddit.com/",
+    "https://evilreddit.com/",
+    "https://reddit.com-login.example/",
+    "https://reddit.co/",
+    "https://reddit.com./",
+    "https://evil.example/reddit.com",
+    "https://evil.example/?utm_source=reddit&ref=reddit.com",
+    "https://evil.example/#reddit.com",
+    "https://reddit.com@evil.example/",
+    "https://reddit.com:pw@evil.example/",
+    "https://evil.example\\@reddit.com.evil.example/",
+    "https://xn--rddit-6of.com/",
+    // A Cyrillic "е" as the bytes a header carries it in.
+    "https://r\u00d0\u00b5ddit.com/",
+    "https://ax.com/",
+    "https://x.com.evil.example/",
+    "https://x.co/",
+    "https://xt.co/",
+    "https://t.co.uk/",
+    "https://t.com/",
+    "https://bsky.app.evil.example/",
+    "https://bsky.social/",
+    "https://ycombinator.com/",
+    "https://www.ycombinator.com/",
+    "https://news.ycombinator.com.evil.example/",
+    "https://fakenews.ycombinator.com.evil.example/",
+    "https://facebook.com.evil.example/",
+    "https://facebook.evil.example/",
+    "https://fb.com/",
+    "https://flyertalk.com.evil.example/",
+    "https://flyertalk.org/",
+    "https://linkedin.com.cn.evil.example/",
+    "https://lnkd.in.evil.example/",
+    "https://youtube.com.evil.example/",
+    "https://threads.net.evil.example/",
+    "https://instagram.com.evil.example/",
+    "https://social-reddit/",
+    "https://social-reddit.example/",
+    "https://social/",
+    "android-app://social-reddit/",
+    "android-app://com.reddit.frontpage.evil/",
+    "android-app://com.twitter.android.x/",
+    "android-app://reddit/",
+    "ftp://evil.example/reddit.com",
+    "file:///reddit.com",
+    "data:text/html,https://reddit.com/",
+    "javascript:'https://reddit.com/'",
+    "reddit.com",
+    "//reddit.com/",
+    "https:reddit",
+    " https://reddit.com.evil.example/ ",
+    `https://${"reddit.com.".repeat(40)}evil.example/`,
+    `https://${"a".repeat(6000)}.reddit.com.evil.example/`,
+    `https://evil.example/${"reddit.com/".repeat(2000)}`,
+  ];
+
+  test("a look-alike referrer names no network", () => {
+    for (const referrer of LOOKALIKE_REFERRERS) {
+      for (const header of ["Referer", "Origin"]) {
+        const got = source("/", { [header]: referrer });
+        expect(got.startsWith("social"), `${header} ${referrer.slice(0, 80)} -> ${got}`).toBe(
+          false
+        );
+        expect(VISIT_SOURCES).toContain(got);
+      }
+    }
+  });
+
+  const HOSTILE_MARKS = [
+    "social",
+    "social-reddit",
+    "social-x",
+    "social-",
+    "social-evil",
+    "social-reddit.com",
+    "x",
+    "hn",
+    "bluesky",
+    "hackernews",
+    "instagram",
+    "threads",
+    "youtube",
+    "flyertalk",
+    "tiktok",
+    "redd.it",
+    "reddit.com.evil.example",
+    "notreddit.com",
+    "reddit,facebook",
+    "reddit facebook",
+    "reddit/",
+    "reddit.",
+    "reddit.com.",
+    "reddit.com/r/united",
+    "https://reddit.com",
+    "reddit\u0000",
+    "\u0000reddit",
+    "red\u0000dit",
+    "reddit\u0007",
+    "red­dit",
+    "red​dit",
+    "reddit‮",
+    "rеddit",
+    "ｒｅｄｄｉｔ",
+    "REDDİT",
+    "reddit\r\nX-Injected: 1",
+    "reddit\nvisit_source:search",
+    "reddit|visit_source:search",
+    "reddit,visit_source:search",
+    "reddit#visit_source:search",
+    `${"reddit".repeat(3000)}`,
+    `reddit${"a".repeat(9000)}`,
+    `${"x.com.".repeat(500)}`,
+    "constructor",
+    "__proto__",
+  ];
+
+  test("a hostile mark names no network", () => {
+    for (const mark of HOSTILE_MARKS) {
+      for (const path of ["/", "/check-flight/UA1", "/api/check-flight"]) {
+        const got = source(`${path}?utm_source=${encodeURIComponent(mark)}`);
+        expect(got, JSON.stringify(mark.slice(0, 60))).toBe("other");
+      }
+    }
+    // Only the first 64 characters are read, so a word pushed past them is no mark at all.
+    expect(source(`/?utm_source=${" ".repeat(70)}reddit`)).toBe("none");
+    // Not the parameter at all.
+    for (const query of [
+      "UTM_SOURCE=reddit",
+      "utm_source[]=reddit",
+      "utm_source%00=reddit",
+      "xutm_source=reddit",
+      "utm_medium=reddit",
+      "ref=reddit",
+      "source=reddit",
+      "reddit",
+      "utm_source",
+    ]) {
+      expect(source(`/?${query}`), query).toBe("none");
+    }
+    // A mark with padding or another case is the same word, and still only the word.
+    for (const mark of [
+      " reddit ",
+      "Reddit",
+      "REDDIT",
+      "reddit\r\n",
+      "\treddit",
+      "X.com",
+      "T.CO",
+    ]) {
+      const got = source(`/?utm_source=${encodeURIComponent(mark)}`);
+      expect(VISIT_SOURCES).toContain(got);
+      expect(got, JSON.stringify(mark)).toMatch(/^social-(reddit|x)$/);
+    }
+  });
+
+  test("whatever is sent, the counter records a word from the list", async () => {
+    const calls = captureIncrements();
+    const hostile: Array<[string, Record<string, string>]> = [];
+    for (const referrer of LOOKALIKE_REFERRERS) {
+      hostile.push(["/", { Referer: referrer }]);
+    }
+    for (const mark of HOSTILE_MARKS)
+      hostile.push([`/?utm_source=${encodeURIComponent(mark)}`, {}]);
+    hostile.push([
+      "/?utm_source=reddit",
+      { Referer: "https://www.reddit.com/r/private/comments/SECRETPOST" },
+    ]);
+    hostile.push(["/?utm_source=bsky.app", {}]);
+    for (const [path, headers] of hostile) {
+      await app.dispatch(req(path, UA_HOST, { headers: { "User-Agent": CHROME_UA, ...headers } }));
+    }
+    const http = calls.filter((c) => c.name === "http.request");
+    expect(http.length).toBe(hostile.length);
+    for (const call of http) {
+      expect(VISIT_SOURCES).toContain(call.tags.visit_source as (typeof VISIT_SOURCES)[number]);
+    }
+    expect(http.at(-2)?.tags.visit_source).toBe("social-reddit");
+    expect(http.at(-1)?.tags.visit_source).toBe("social-bluesky");
+    // Same tag keys on a named arrival as on any other: a value was added, not a key.
+    expect(new Set(http.map((c) => Object.keys(c.tags).sort().join())).size).toBe(1);
+    const emitted = JSON.stringify(calls);
+    for (const leak of ["SECRETPOST", "private", "evil", "utm_source", "reddit.com", "bsky.app"]) {
+      expect(emitted.includes(leak), leak).toBe(false);
+    }
+  });
+
+  test("the social family is what read social before: same inputs, one prefix", () => {
+    // Every source that read "social" is in the family, and the family holds no other.
+    for (const [host] of SOCIAL_HOSTS) {
+      expect(family(source("/", { Referer: `https://${host}/` })), host).toBe("social");
+      expect(family(source(`/?utm_source=${host}`)), host).toBe("social");
+    }
+    for (const [pkg] of SOCIAL_PACKAGES) {
+      expect(family(source("/", { Referer: `android-app://${pkg}/` })), pkg).toBe("social");
+    }
+    for (const [mark] of SOCIAL_UTM_WORDS) {
+      expect(family(source(`/?utm_source=${mark}`)), mark).toBe("social");
+    }
+    // Nothing that read another word moved into it.
+    const others: Array<[string, Record<string, string>, string]> = [
+      ["/", { Referer: "https://www.google.com/" }, "search"],
+      ["/", { Referer: "https://chatgpt.com/" }, "assistant"],
+      ["/check-flight/UA1?utm_source=mcp", {}, "mcp-link"],
+      ["/?utm_source=cal", {}, "calendar"],
+      ["/", { Referer: `https://${HUB_HOST}/` }, "own"],
+      ["/", { Referer: "https://www.milepoint.com/" }, "other"],
+      ["/", { Referer: "https://www.airliners.net/forum/" }, "other"],
+      ["/", { Referer: "https://mastodon.social/" }, "other"],
+      ["/", { Referer: "https://www.messenger.com/" }, "other"],
+      ["/", { Referer: "https://youtu.be/" }, "other"],
+      ["/", { Referer: "https://redd.it/" }, "other"],
+      ["/?fbclid=IwAR0abc", { "Sec-Fetch-Site": "none" }, "direct"],
+      ["/", { "Sec-Fetch-Site": "none" }, "direct"],
+      ["/", {}, "none"],
+    ];
+    for (const [path, headers, expected] of others) {
+      expect(source(path, headers), `${path} ${JSON.stringify(headers)}`).toBe(expected);
+    }
+    // Our own MCP link beside a social word is still nobody's mark.
+    expect(source("/check-flight/UA1?utm_source=mcp&utm_source=reddit")).toBe("other");
+  });
+
+  test("a marked link is the page itself and names the unmarked address as canonical", async () => {
+    const marks = [
+      "reddit",
+      "twitter",
+      "facebook",
+      "linkedin",
+      "bsky.app",
+      "news.ycombinator.com",
+      "flyertalk.com",
+    ];
+    const pages: Array<[string, string]> = [
+      ["/", ""],
+      ["/fleet", ""],
+      ["/routes", ""],
+      ["/check-flight", ""],
+      ["/check-flight/UA1", ""],
+      ["/route-planner", "origin=SFO&destination=EWR"],
+    ];
+    for (const [path, query] of pages) {
+      const plain = await app.dispatch(req(query ? `${path}?${query}` : path, UA_HOST));
+      const plainBody = await plain.text();
+      const canonical = (html: string) => html.match(/<link rel="canonical"[^>]*>/)?.[0];
+      const robots = (html: string) => html.match(/<meta name="robots"[^>]*>/)?.[0];
+      expect(canonical(plainBody), path).toBeDefined();
+      for (const mark of marks) {
+        const marked = await app.dispatch(
+          req(`${path}?${query ? `${query}&` : ""}utm_source=${mark}`, UA_HOST)
+        );
+        const markedBody = await marked.text();
+        expect(marked.status, path).toBe(plain.status);
+        expect(markedBody.includes("utm_source"), `${path} ${mark}`).toBe(false);
+        expect(canonical(markedBody), `${path} ${mark}`).toBe(canonical(plainBody));
+        expect(robots(markedBody), `${path} ${mark}`).toBe(robots(plainBody));
+      }
+    }
+  });
+});
+
 describe("the request counter", () => {
   const SECRET_REFERER = "https://www.google.com/search?q=private+words&sxsrf=TOKEN123";
 
@@ -357,12 +819,16 @@ describe("the request counter", () => {
       })
     );
     await app.dispatch(req("/check-flight/UA1?utm_source=MCP", UA_HOST, { headers: browser }));
+    await app.dispatch(
+      req("/check-flight/UA1?utm_source=mcp&utm_source=chatgpt.com", UA_HOST, { headers: browser })
+    );
     const http = calls.filter((c) => c.name === "http.request");
     expect(http.map((c) => c.tags.visit_source)).toEqual([
       "mcp-link",
       "assistant",
       "assistant",
       "other",
+      "mcp-link",
     ]);
     // Same tag keys with and without the mark: the split adds a value, not a key.
     const keys = http.map((c) => Object.keys(c.tags).sort().join());

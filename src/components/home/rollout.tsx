@@ -2,7 +2,7 @@
  * The airline homepage's rollout panel: one headline number, one stacked bar
  * that splits it by fleet segment, and a 12-week install sparkline.
  */
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import type { ContentStats } from "../../airlines/content";
 import {
   BY_TYPE_TAB_NOTE,
@@ -36,7 +36,9 @@ const mondayOf = (dayIndex: number) => dayIndex - ((dayIndex + 3) % 7);
 /**
  * Installs per calendar week (Monday start, UTC), oldest first, the last one
  * the current partial week: the same buckets as /fleet's install-pace bars.
- * Bulk-import days are dropped, as on /install-rate.
+ * Mass-write days are dropped. /install-rate counts a late-listing day back
+ * into its month (lateListingDays), where a three-month pace absorbs it; one
+ * week's bar can't, and would show weeks of installs as one week's.
  */
 export function weeklyInstalls(
   daily: { day: string; installs: number }[],
@@ -80,7 +82,7 @@ function WeeklySparkline({ values }: { values: number[] }) {
   if (values.length < 2 || values.every((v) => v === 0)) return null;
   const last = values[values.length - 1];
   return (
-    <figure className="w-full sm:w-72">
+    <figure className="mt-5 w-full sm:col-start-2 sm:row-start-1 sm:mt-0 sm:self-end">
       <Sparkline
         values={values}
         label={`Aircraft added per week, last ${values.length} weeks: ${values.join(", ")}`}
@@ -102,19 +104,27 @@ export function RolloutPanel({
   segments,
   noun = "aircraft",
   airline,
+  countInTitle = false,
+  children,
 }: {
   stats: ContentStats;
   segments: RolloutSegment[];
   /** "United aircraft" etc. */
   noun?: string;
+  /** The page's heading already states this same count: a phone, where the
+   * two would share one screen, shows only the share line here. */
+  countInTitle?: boolean;
   /** Names the airline's own chart figure, where stats carries one. */
   airline?: AirlineConfig;
+  /** Drawn under the segment split, inside the panel. */
+  children?: ReactNode;
 }) {
   const { starlinkCount: n, totalCount: total, installs30d, weeklyInstalls: weekly } = stats;
   // Two honest numbers: the airline's own dated chart and the tails named
   // here. Each is labelled with whose it is; neither is added to the other.
   const chart = airline ? (stats.airlineCount ?? null) : null;
   const lead = leadCount({ ...stats, airlineCount: chart });
+  const echo = countInTitle && !lead.own && !chart;
   // A headline that adds a partner's by-type aircraft to the airline's own
   // says its two parts apart, and gives no share of the whole.
   const parts = airline ? statsParts(airline, stats) : null;
@@ -130,10 +140,21 @@ export function RolloutPanel({
     </>
   ) : null;
   return (
-    <Panel as="section" aria-label="Rollout progress" className={SECTION_WIDE}>
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+    // From sm up a grid puts the sparkline beside the count, as a flex row did.
+    // On a phone it follows the type list, so the first screen reaches the
+    // types; nothing in it is interactive, so the reading order still fits.
+    // The count keeps 12rem and the sparkline gives way below its 18rem, so
+    // large text never stands the count one word per line.
+    <Panel
+      as="section"
+      aria-label="Rollout progress"
+      className={`${SECTION_WIDE} sm:grid sm:grid-cols-[minmax(min(12rem,100%),1fr)_minmax(0,18rem)] sm:gap-x-4`}
+    >
+      <div className="sm:self-end">
         <div id="starlink-stat">
-          <p className="font-display text-4xl text-primary tabular-nums">
+          <p
+            className={`font-display text-4xl text-primary tabular-nums${echo ? " max-sm:sr-only" : ""}`}
+          >
             {fmt(lead.n)}{" "}
             <span className="text-xl text-secondary">
               of {fmt(lead.total)} {noun}
@@ -179,10 +200,9 @@ export function RolloutPanel({
                 .join(" ")}
             </p>
           )}
-        </div>{" "}
-        {weekly && <WeeklySparkline values={weekly} />}
+        </div>
       </div>{" "}
-      <div className="mt-5">
+      <div className="mt-5 sm:col-span-2">
         {chart && (
           <p className="mb-2 text-xs text-muted">
             {parts ? "On our fleet list" : "Named by tail"}: {fmt(n)} of {fmt(total)}
@@ -190,16 +210,20 @@ export function RolloutPanel({
           </p>
         )}{" "}
         <StackedBar segments={segments} total={total} />{" "}
-        <ul className="mt-3 flex flex-col gap-1 text-sm text-secondary sm:flex-row sm:flex-wrap sm:gap-x-6">
+        <ul className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-sm text-secondary sm:gap-x-6">
           {segments.map((s, i) => (
             <Fragment key={s.label}>
               <li className="flex items-center gap-2">
                 <span
-                  className={`inline-block h-2.5 w-2.5 rounded-sm ${SEGMENT_FILL[i % SEGMENT_FILL.length]}`}
+                  className={`inline-block h-2.5 w-2.5 shrink-0 rounded-sm ${SEGMENT_FILL[i % SEGMENT_FILL.length]}`}
                   aria-hidden="true"
                 />
-                {s.label}: <StatInline n={s.n} /> of {fmt(s.total)}
-                {s.byType ? `, ${BY_TYPE_TAB_NOTE}` : ` (${pct(s.n, s.total)})`}
+                {/* One run of text, so a long label wraps as a sentence on a
+                    phone and not as three ragged flex columns. */}
+                <span>
+                  {s.label}: <StatInline n={s.n} /> of {fmt(s.total)}
+                  {s.byType ? `, ${BY_TYPE_TAB_NOTE}` : ` (${pct(s.n, s.total)})`}
+                </span>
               </li>{" "}
             </Fragment>
           ))}
@@ -212,7 +236,9 @@ export function RolloutPanel({
             {fmt(Math.max(0, total - segments.reduce((a, s) => a + s.n, 0)))}
           </li>
         </ul>
-      </div>
+      </div>{" "}
+      {children && <div className="sm:col-span-2">{children}</div>}{" "}
+      {weekly && <WeeklySparkline values={weekly} />}
     </Panel>
   );
 }
@@ -236,7 +262,7 @@ export function AirportBars({
   if (top.length === 0) return null;
   const max = top[0].count;
   return (
-    <ol className={columns === 2 ? "grid gap-x-8 sm:grid-cols-2" : ""}>
+    <ol className={columns === 2 ? "grid grid-cols-1 gap-x-8 sm:grid-cols-2" : ""}>
       {top.map((r) => {
         const place = airportPlaceName(r.airport);
         const href = airportHref?.(r.airport);
@@ -254,7 +280,9 @@ export function AirportBars({
                 ) : (
                   <span className="font-mono text-primary">{r.airport}</span>
                 )}{" "}
-                {place && <span className="min-w-0 text-xs text-secondary">{place}</span>}{" "}
+                {place && (
+                  <span className="min-w-0 wrap-break-word text-xs text-secondary">{place}</span>
+                )}{" "}
                 <span className="ml-auto shrink-0 text-secondary tabular-nums">{fmt(r.count)}</span>
               </div>{" "}
               <Meter

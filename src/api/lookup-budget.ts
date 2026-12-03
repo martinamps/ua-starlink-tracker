@@ -52,13 +52,62 @@ export interface LookupAllowance {
 // again (flight-verdict.ts, FR24_REQUEST_MAX_QUEUE_MS).
 // tests/lookup-budget.test.ts walks that pass against the extension's numbers.
 export const FAN_OUT_ALLOWANCE: LookupAllowance = { atOnce: 3, burst: 34, perMin: 6 };
-// A person on our page checks one flight at a time, a handful in a minute. Two
-// at once leaves the third queue place to somebody else whatever this caller
-// sends. Six a minute is under half of the fifteen everyone shares.
+// A person on our page checks one flight at a time, a handful in a minute. Six
+// a minute is under half of the fifteen everyone shares. Two at once does not
+// by itself leave the third queue place free: a place is a time on the slot
+// clock, not a lookup in hand, so a caller that asks again each time one of
+// its two finishes always holds the two furthest places. queueReachMs is what
+// leaves the place.
 export const SINGLE_ALLOWANCE: LookupAllowance = { atOnce: 2, burst: 6, perMin: 6 };
 
 export function lookupAllowance(caller: LookupCaller): LookupAllowance {
   return caller === "extension" || caller === "mcp" ? FAN_OUT_ALLOWANCE : SINGLE_ALLOWANCE;
+}
+
+/** What a caller holds as its next lookup arrives, before that lookup is claimed. */
+export interface LookupStanding {
+  /** Lookups claimed and not yet settled. */
+  inHand: number;
+  /** Lookups taken from its burst and not yet refilled; fractional as the share refills. */
+  taken: number;
+}
+
+export const NO_STANDING: LookupStanding = { inHand: 0, taken: 0 };
+
+// The queue is three places (now, +2s, +4s), so three lookups in a row is the
+// most one quiet address can be given at once whatever the rule: both legs of
+// a connection and the return, three tabs, three people behind one address.
+// Those three reach the whole queue, as they always have. Only the fourth and
+// later of a run are held back, and the share refills one every ten seconds,
+// so a caller that keeps asking stays held back until it has been quiet.
+export const FULL_REACH_LOOKUPS = 3;
+
+/**
+ * How long a caller's next lookup may wait for a queue place.
+ *
+ * A quiet caller's first FULL_REACH_LOOKUPS lookups, and any lookup of a
+ * caller with nothing in hand, may take any place. Past those, with a lookup
+ * already in hand, a caller reaches only as far as the places it may hold at
+ * once, counted from now: for a single caller one place of wait, which leaves
+ * the furthest place to somebody else however fast its lookups finish. A
+ * fan-out caller's three are the whole queue, as before.
+ *
+ * On 1 Dec 2026 one address sent some 600 flight checks in three minutes, and
+ * a lookup from our own page found no place. The caller was inside its share
+ * throughout: each time one of its two lookups finished it took the place at
+ * the far end again. Holding back every lookup made with one in hand stopped
+ * that, and also took the second answer from an address asking two flights
+ * together whenever anyone had just taken a slot; hence the first three.
+ * tests/flight-check-burst-replay.test.ts replays both.
+ */
+export function queueReachMs(
+  allowance: LookupAllowance,
+  standing: LookupStanding,
+  queueMs: number,
+  placeMs: number
+): number {
+  if (standing.inHand <= 0 || standing.taken <= FULL_REACH_LOOKUPS - 1) return queueMs;
+  return Math.min(queueMs, (allowance.atOnce - 1) * placeMs);
 }
 
 // ~200 bytes a caller. The flight check API sees about a thousand addresses a
@@ -105,6 +154,20 @@ export class LookupBudget {
   }
 
   /**
+   * What this caller holds at `nowSec`, read without claiming anything. It
+   * counts as take() would: a lookup that never reported back is dropped, and
+   * the share is refilled to now.
+   */
+  standing(key: string, allowance: LookupAllowance, nowSec: number): LookupStanding {
+    const share = this.shares.get(key);
+    if (!share) return NO_STANDING;
+    return {
+      inHand: inHandAt(share, nowSec),
+      taken: Math.max(0, allowance.burst - tokensAt(share, allowance, nowSec)),
+    };
+  }
+
+  /**
    * Ends a claimed lookup. `asked: false` gives the lookup back: it was shed
    * before FR24 was asked, so it took nobody's place.
    */
@@ -144,12 +207,17 @@ export class LookupBudget {
   }
 }
 
-function refill(share: Share, nowSec: number): void {
-  if (nowSec - share.takenAt > LOOKUP_IN_HAND_MAX_SEC) share.open = 0;
+function inHandAt(share: Share, nowSec: number): number {
+  return nowSec - share.takenAt > LOOKUP_IN_HAND_MAX_SEC ? 0 : share.open;
+}
+
+function tokensAt(share: Share, allowance: LookupAllowance, nowSec: number): number {
   const elapsed = Math.max(0, nowSec - share.at);
-  share.tokens = Math.min(
-    share.allowance.burst,
-    share.tokens + (elapsed * share.allowance.perMin) / 60
-  );
+  return Math.min(allowance.burst, share.tokens + (elapsed * allowance.perMin) / 60);
+}
+
+function refill(share: Share, nowSec: number): void {
+  share.open = inHandAt(share, nowSec);
+  share.tokens = tokensAt(share, share.allowance, nowSec);
   share.at = Math.max(share.at, nowSec);
 }

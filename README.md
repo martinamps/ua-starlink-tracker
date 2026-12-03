@@ -31,7 +31,7 @@ Everything below is open: no key, no account, CORS enabled, rate-limited per IP.
 
 ### MCP server
 
-A stateless Streamable HTTP server with seven tools: `check_flight`, `predict_flight_starlink`, `plan_starlink_itinerary`, `predict_route_starlink`, `search_starlink_flights`, `get_fleet_stats` and `list_starlink_aircraft`.
+A stateless Streamable HTTP server with eight tools: `check_flight`, `predict_flight_starlink`, `plan_starlink_itinerary`, `predict_route_starlink`, `search_starlink_flights`, `get_fleet_stats`, `list_starlink_aircraft` and `get_airline_starlink_status`.
 
 | Address | Scope |
 |---|---|
@@ -51,15 +51,15 @@ Open any of those addresses in a browser for setup steps for Claude, ChatGPT, Cu
 GET https://unitedstarlinktracker.com/api/check-flight?flight_number=UA4680&date=YYYY-MM-DD
 ```
 
-returns `{ "hasStarlink": true, "flights": [...] }`. The main endpoints:
+returns `{ "hasStarlink": true, "flights": [...] }`. The main endpoints are below. A bare path is served on each airline's own site (United's, Alaska's); the two written with a host are served on the hub only, and are a 404 on an airline's site.
 
 | Endpoint | Answers |
 |---|---|
 | `/api/check-flight` | One flight on one date, on that site's airline |
-| `/api/check-any-flight` (hub) | The same for any tracked airline, detected from the flight number |
+| `https://airlinestarlinktracker.com/api/check-any-flight` | The same for any tracked airline, detected from the flight number |
 | `/api/predict-flight` | Odds for a flight number before an aircraft is assigned |
 | `/api/plan-route` | Itineraries between two airports, ranked by Starlink coverage |
-| `/api/compare-route` (hub) | Odds per airline on one route |
+| `https://airlinestarlinktracker.com/api/compare-route` | Odds per airline on one route |
 | `/api/routes` | Routes flown by Starlink aircraft in the current schedule window |
 | `/api/data`, `/api/fleet-summary` | The equipped fleet and its totals |
 
@@ -73,10 +73,11 @@ returns `{ "hasStarlink": true, "flights": [...] }`. The main endpoints:
 
 The full account, per airline, is the [methodology page](https://unitedstarlinktracker.com/methodology) ([Alaska's](https://alaskastarlinktracker.com/methodology)). In short:
 
-- **United** — the tracker checks one aircraft a minute against the Wi-Fi United.com lists for its upcoming flight. Only that check marks an aircraft verified. A community-kept fleet spreadsheet is read hourly, and its Starlink entries count as reports until the tracker's own check confirms or contradicts them.
+- **United** — the tracker checks an aircraft against the Wi-Fi United.com lists for its upcoming flight, with at most 364 scheduled checks in any 24 hours across the fleet. An aircraft on the Starlink list comes due for a fresh check two to four days after its last one, and waits longer when the day's checks are used up. Only that check marks an aircraft verified, and one Starlink read is not enough: it takes at least two, and more where earlier checks read another Wi-Fi system. A community-kept fleet spreadsheet is read hourly, and its Starlink entries count as reports until the tracker's own check confirms or contradicts them. A reported aircraft is in the count, as not yet verified, when the tracker's checks hold no settled reading against it. It is not in the count when the tracker's checks hold a settled reading of another Wi-Fi system or of none, or when the sheet's own note says the aircraft is still being fitted. The tracker's checks also cover aircraft the sheet does not list, so an aircraft can be verified and counted before the sheet lists it.
 - **Alaska and Horizon** — alaskaair.com shows which aircraft flies a flight; Alaska's own newsroom tracker gives counts per aircraft type.
 - **Hawaiian and Qatar Airways** — Starlink follows the aircraft type, so the answer comes from the type scheduled on the flight. Qatar publishes that about a week ahead.
 - **Schedules and fleet lists** — [Flightradar24](https://www.flightradar24.com/), for every airline.
+- **Which aircraft flew which flight** — the ADS-B feeds of [adsb.fi](https://adsb.fi/), airplanes.live and [adsb.lol](https://adsb.lol/), read every 5 minutes for United's fleet. The tracker uses the flight number each aircraft broadcasts to check schedule assignments, to build the flight history behind predictions, and to see whether a flight number usually changes aircraft on the way. When an aircraft without Starlink flies again after a long time on the ground, the tracker may check it for a new install sooner. It never shows the positions. adsb.lol's data is made available under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 
 "Equipped" has one definition in the code, `src/database/sql/equipped.ts`, which the pages, the API and the MCP server share.
 

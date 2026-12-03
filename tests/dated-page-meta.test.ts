@@ -131,13 +131,13 @@ describe("a dated page's title and description give that date's answer", () => {
     expect(p.title).toMatch(/^Does UA100 on \w{3} \d{1,2} Have Starlink Wi-Fi\?$/);
   });
 
-  test("a date already over keeps the pre-dated lines: no answer, no date", async () => {
-    const undated = await page("/check-flight/UA100");
+  test("a date already over names the date flown and promises no live answer", async () => {
     const past = await page(`/check-flight/UA100/${isoDay(now - 6 * DAY)}`);
     expect(past.status).toBe(200);
-    expect(past.title).toBe(undated.title);
+    // United's host answers a past date from stored rows (tests/flown-answer.test.ts).
+    expect(past.title).toMatch(/^Did UA100 on \w{3} \d{1,2} Have Starlink Wi-Fi\?$/);
     expect(past.description).not.toMatch(/^(Yes|No) — /);
-    expect(past.description).not.toContain(" on ");
+    expect(past.description).not.toMatch(/ has Starlink/);
   });
 
   test("the undated page is unchanged: no date in its title", async () => {

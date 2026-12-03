@@ -1,4 +1,4 @@
-import type { CheckFlightBody, DayLeg } from "../../client/flight-answer";
+import type { AssignedLeg, CheckFlightBody, DayLeg } from "../../client/flight-answer";
 import type { TypeOutlookRef } from "../outlook-copy";
 
 export interface FlightRouteFact {
@@ -29,7 +29,9 @@ export interface FlightUpcomingDeparture {
 }
 
 /** The next departure our own rows name an aircraft for, with that aircraft's
- * settled answer: what the undated page opens with instead of odds. */
+ * settled answer: what the undated page opens with instead of odds. The rows
+ * are the schedule's or, for a plane the schedule never holds, an earlier
+ * lookup's log (always a no). */
 export interface AssignedDeparture {
   hasStarlink: boolean;
   /** Observed on Starlink, as against listed and not yet observed. Always true on a no. */
@@ -43,7 +45,7 @@ export interface AssignedDeparture {
   departure: number;
   /** IANA zone of the departure airport: the date printed is the traveller's. */
   departureZone: string;
-  /** When our schedule data last showed this aircraft on the departure (unix seconds). */
+  /** When our data last showed this aircraft on the departure (unix seconds). */
   seenAt: number;
 }
 
@@ -82,7 +84,8 @@ export interface FlightFacts {
   lastStarlink: { tail: string; checked_at: number } | null;
   routes: FlightRouteFact[];
   upcoming: FlightUpcomingDeparture[];
-  /** The first of `upcoming`, when its aircraft's status is settled. */
+  /** The soonest departure whose aircraft's status is settled: the first
+   * slot's, or a logged lookup's where that departs sooner. */
   nextAssigned?: AssignedDeparture | null;
   /** Other marketing flight numbers on this flight's primary route — sibling
    * permalinks, so the corpus links laterally instead of only via /routes. */
@@ -113,6 +116,9 @@ export interface InvalidFlightQuery {
   /** This site's own flight that a look-alike code most likely meant (US852 → UA852):
    * a canonical permalink the server built, offered as a link. */
   didYouMean?: string;
+  /** A retired code this site's airline sells today (HA on Alaska's): the note
+   * that says which number to use stands in for the plain refusal. */
+  numberNote?: string;
   /** Five digits behind the site's code: longer than any flight number. */
   tooManyDigits?: boolean;
   /** The airport the segment names, on record, for the planner link's origin. */
@@ -141,6 +147,14 @@ export interface DatedAnswer {
   dayLegs?: DayLeg[];
   /** A change of aircraft on the answered departure, from our own log. */
   swap?: PlaneSwap | null;
+  /** Changes on the card's other legs (a number of two legs asked with no
+   * leg chosen), each naming its leg; absent when there are none. */
+  legSwaps?: PlaneSwap[];
+  /** A no that names its plane in a sentence: the leg that plane flies. */
+  assignedLeg?: AssignedLeg;
+  /** The body's aircraft is a logged sighting read back (storedTailSightings),
+   * last seen then: the card dates it and the browser still re-checks it. */
+  seenAt?: number;
 }
 
 /** "gained"/"lost" when one side is known to have Starlink and the other known
@@ -164,4 +178,64 @@ export interface PlaneSwap {
   /** The swapped leg's airports (IATA), set only when the flight flies more
    * than one leg that day, so the note can say which one changed. */
   leg?: { dep: string; arr: string | null } | null;
+}
+
+/** One departure of a past flight, from our stored assignment rows. */
+export interface FlownDeparture {
+  /** IATA. */
+  origin: string;
+  destination: string | null;
+  /** Scheduled departure as last logged (unix seconds). */
+  departure: number | null;
+  /** IANA zone of the departure airport; null renders UTC. */
+  zone: string | null;
+  /** The aircraft we last saw assigned. */
+  tail: string;
+  aircraft: string | null;
+  /** Its page on this host, for a plane the host has one for. */
+  href: string | null;
+  /** The Starlink flag stored with the row, as our tables read when it was
+   * written; null for an aircraft we had no record of in either fleet table. */
+  starlink: boolean | null;
+  /** When that flag was read (unix seconds). */
+  starlinkReadAt: number;
+  /** The flag was read on the flight's day: no later than the scheduled
+   * departure and within a day before it. Only then does it say what the
+   * plane was on the flight; a later reading can be of a later install. */
+  starlinkAsOfFlight: boolean;
+  /** The day we found the aircraft on a Starlink list, from its listing as it
+   * stands now; set only where the flag does not settle the flight's day. */
+  listedSince: string | null;
+  /** When we last saw it assigned (unix seconds). */
+  lastSeen: number;
+  /** Still the assignment close to departure, by the calendar feed's rule,
+   * and not withdrawn by a later lookup. */
+  confirmed: boolean;
+  /** Confirmed, and last seen close enough to departure to say so in words:
+   * inside the flight updater's own re-read interval, or after departure. */
+  near: boolean;
+  /** A later lookup returned the departure without this aircraft. */
+  withdrawn: boolean;
+  swap: PlaneSwap | null;
+}
+
+/**
+ * What a dated page says once its date has passed. "none": the date is inside
+ * our records and the number is known, but no aircraft was logged for it.
+ */
+export interface FlownAnswer {
+  flightNumber: string;
+  date: string;
+  state: "record" | "none" | "before_records" | "unknown_number";
+  /** Earliest first; empty unless `state` is "record". */
+  departures: FlownDeparture[];
+  /** Airports the number left more than once that date, by our rows. */
+  repeated: string[];
+  /** Earliest local date our assignment rows reach; null on an empty store. */
+  recordsSince: string | null;
+  /**
+   * Legs the dated page names beside these that we hold no aircraft for on
+   * the date, in travel order. Absent on a page asked about one leg.
+   */
+  unheld?: { origin: string; destination: string }[];
 }

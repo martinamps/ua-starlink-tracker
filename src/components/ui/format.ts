@@ -6,9 +6,18 @@
  * import it too.
  */
 
+// toLocaleString with options builds a new Intl.NumberFormat on every call
+// (~20 µs each); home calls fmt hundreds of times a render.
+const numberFormats = new Map<number, Intl.NumberFormat>();
+
 /** Thousands-separated integer or decimal, the one number format pages use. */
 export function fmt(n: number, maximumFractionDigits = 0): string {
-  return n.toLocaleString("en-US", { maximumFractionDigits });
+  let nf = numberFormats.get(maximumFractionDigits);
+  if (!nf) {
+    nf = new Intl.NumberFormat("en-US", { maximumFractionDigits });
+    numberFormats.set(maximumFractionDigits, nf);
+  }
+  return nf.format(n);
 }
 
 /**
@@ -94,6 +103,13 @@ export function probLabel(p: number): string {
   if (n > 99) return ">99%";
   if (n < 1) return "<1%";
   return `${Math.round(n)}%`;
+}
+
+/** A printed odds label back in words: "74%" → "about 74%", "≥40%" → "at
+ * least 40%", "<1%" → "under 1%". For a figure kept as it was shown. */
+export function labelPhrase(label: string): string {
+  if (label.startsWith("≥")) return `at least ${label.slice(1)}`;
+  return inWords(label, label === "100%" || label === "0%");
 }
 
 /** probLabel in words, for prose: "about 74%", "over 99%", "under 1%". */
@@ -233,16 +249,26 @@ export function dateRuns(text: string): Array<{ text: string; date: boolean }> {
   return runs;
 }
 
+/** A source's date in a sentence: "September 20, 2026", or "September 2026"
+ * where the source gives only the month, never a made-up day. */
+export const longSourceDate = (asOf: string) =>
+  /^\d{4}-\d{2}$/.test(asOf)
+    ? utc(`${asOf}-01`, { month: "long", year: "numeric" })
+    : (longDate(asOf) ?? asOf);
+
 /** "Sep 2026" for a YYYY-MM month key. */
 export const monthYear = (month: string) => utc(`${month}-01`, { month: "short", year: "numeric" });
 
-/** "MON 14:30", always UTC: the homepage pill clock, 24-hour like the
- * permalink page. The caller names the zone. */
-export function formatPillTime(epochSec: number): string {
+/** "SAT 8:35 AM MST": the homepage pill clock, at the departure airport like
+ * the flight page's own time (zonedDeparture). A null zone reads UTC, named. */
+export function formatPillTime(epochSec: number, zone: string | null | undefined): string {
+  const tz = zone ?? "UTC";
   const d = new Date(epochSec * 1000);
-  const day = formatter("UTC", { weekday: "short" }).format(d).toUpperCase();
-  const hhmm = formatter("UTC", { hour: "2-digit", minute: "2-digit", hour12: false }).format(d);
-  return `${day} ${hhmm}`;
+  const day = formatter(tz, { weekday: "short" }).format(d).toUpperCase();
+  const time = formatter(tz, { hour: "numeric", minute: "2-digit", timeZoneName: "short" }).format(
+    d
+  );
+  return `${day} ${time}`;
 }
 
 /**
@@ -343,10 +369,13 @@ export function formatDuration(sec: number | null | undefined): string | null {
   return m === 0 ? `${h}h` : `${h}h ${m}m`;
 }
 
-/** "today", "yesterday", "5 days ago". */
+/** "under an hour ago", "47 hours ago", "5 days ago": whole hours under two
+ * days, whole days after. Never "today" or "yesterday": a 24-hour block read
+ * as a calendar day made a read 47 h old sound one day back, and the page
+ * knows no reader's zone to count calendar days in. */
 export function ageLabel(checkedAtSec: number, nowSec: number): string {
-  const days = Math.floor((nowSec - checkedAtSec) / 86400);
-  if (days <= 0) return "today";
-  if (days === 1) return "yesterday";
-  return `${days} days ago`;
+  const hours = Math.floor((nowSec - checkedAtSec) / 3600);
+  if (hours < 1) return "under an hour ago";
+  if (hours < 48) return hours === 1 ? "1 hour ago" : `${hours} hours ago`;
+  return `${Math.floor(hours / 24)} days ago`;
 }

@@ -15,8 +15,10 @@ import {
   refreshSheetOwnedFleetMeta,
   warmAircraftTypePages,
 } from "./src/database/database";
+import { sendFlightNotices } from "./src/database/flight-notice";
 import { startSourceHealthJob } from "./src/database/source-health";
 import { startAdsbSweepJob } from "./src/scripts/adsb-sweep";
+import { startAlaskaFieldReportJob } from "./src/scripts/alaska-field-report";
 import { startAlaskaTrackerJob } from "./src/scripts/alaska-tracker";
 import { startAlaskaVerifier } from "./src/scripts/alaska-verifier";
 import { startBtsSyncJob } from "./src/scripts/bts-sync";
@@ -26,15 +28,24 @@ import { startFleetDiscovery } from "./src/scripts/fleet-discovery";
 import { startFleetProgressJob } from "./src/scripts/fleet-progress";
 import { startFleetProgressTailsJob } from "./src/scripts/fleet-progress-tails";
 import { startFleetSync } from "./src/scripts/fleet-sync";
-import { activateIndexNow, ensureIndexNowKey, indexNowOn } from "./src/scripts/indexnow";
+import {
+  activateIndexNow,
+  announceFlightPages,
+  ensureIndexNowKey,
+  indexNowOn,
+} from "./src/scripts/indexnow";
 import { startQatarScheduleIngester } from "./src/scripts/qatar-schedule-ingester";
 import { startRouteBacktestJob } from "./src/scripts/route-backtest";
 import { startSecAnchorsJob } from "./src/scripts/sec-anchors";
 import { runSheetScrape } from "./src/scripts/sheet-scrape";
+import { startSheetWatch } from "./src/scripts/sheet-watch";
 import { startGeofeedJob } from "./src/scripts/starlink-geofeed";
+import { PLANNER_WARM_INTERVAL_SEC } from "./src/scripts/starlink-predictor";
 import { startStarlinkVerifier } from "./src/scripts/starlink-verifier";
 import { syncShipNumbers } from "./src/scripts/sync-ship-numbers";
-import { createApp } from "./src/server/app";
+import { HOME_WARM_INTERVAL_SEC, HOME_WARM_WITHIN_SEC, createApp } from "./src/server/app";
+import { countNotice } from "./src/server/flight-notice";
+import { createLifecycle, createShutdown } from "./src/server/lifecycle";
 import { passengerVerifyEnabled } from "./src/server/passenger-detect";
 import {
   DEDUPE_KEY_SWEEP_INTERVAL_SEC,
@@ -43,7 +54,6 @@ import {
 import { type JobHandle, type JobRunContext, startJob } from "./src/utils/job-runner";
 import { info, error as logError } from "./src/utils/logger";
 import { BUILD_COMMIT, PROCESS_STARTED } from "./src/utils/running-build";
-import { sleep } from "./src/utils/sleep";
 
 process.on("unhandledRejection", (reason) => {
   const err = reason instanceof Error ? reason : new Error(String(reason));
@@ -66,9 +76,10 @@ info(
   `Server starting on port ${PORT}. Environment: ${process.env.NODE_ENV || "development"}. Commit: ${BUILD_COMMIT}, started ${PROCESS_STARTED}`
 );
 
-Bun.serve({
+const lifecycle = createLifecycle();
+const server = Bun.serve({
   port: PORT,
-  fetch: app.dispatch,
+  fetch: (req, srv) => lifecycle.health(req) ?? app.dispatch(req, srv),
 });
 
 // Off the listen path; after this, stale-while-revalidate keeps it warm.
@@ -84,14 +95,32 @@ setTimeout(() => {
 // Background jobs (raw db; not request-scoped)
 // ─────────────────────────────────────────────────────────────────────────────
 
+// The hourly job and the sheet watch share one read: never two at once. A
+// read older than the job runner's stuck limit no longer holds the next one
+// back, as the hourly job alone allowed.
+const SHEET_READ_STUCK_MS = 15 * 60 * 1000;
+let sheetReadStartedAt: number | null = null;
+const sheetReadRunning = () =>
+  sheetReadStartedAt !== null && Date.now() - sheetReadStartedAt < SHEET_READ_STUCK_MS;
+
 async function updateStarlinkData(ctx?: JobRunContext) {
-  const result = await runSheetScrape(db, undefined, ctx);
-  // A refused roster replace still scanned/healed; only a hard error (sheet
-  // fetch threw) or an abandoned (stuck-escaped) run skips the discovery pass.
-  if (result.outcome === "success" || result.outcome === "refused") {
-    await checkNewPlanes(db).catch((err) => logError("Error checking new planes", err));
+  if (sheetReadRunning()) {
+    info("Sheet read already running; this one skipped");
+    return null;
   }
-  return result;
+  const startedAt = Date.now();
+  sheetReadStartedAt = startedAt;
+  try {
+    const result = await runSheetScrape(db, undefined, ctx);
+    // A refused roster replace still scanned/healed; only a hard error (sheet
+    // fetch threw) or an abandoned (stuck-escaped) run skips the discovery pass.
+    if (result.outcome === "success" || result.outcome === "refused") {
+      await checkNewPlanes(db).catch((err) => logError("Error checking new planes", err));
+    }
+    return result;
+  } finally {
+    if (sheetReadStartedAt === startedAt) sheetReadStartedAt = null;
+  }
 }
 
 const jobs: JobHandle[] = [];
@@ -115,6 +144,14 @@ if (JOBS_ENABLED) {
       },
     })
   );
+  // Between those reads: the sheet's summary tab, every ten minutes, and a
+  // read as soon as it moves (src/scripts/sheet-watch.ts).
+  track(
+    startSheetWatch(db, {
+      scrape: (ctx) => updateStarlinkData(ctx),
+      scrapeRunning: sheetReadRunning,
+    })
+  );
 
   track(startFlightUpdater(db));
   // United verifier + discovery: UA-only Playwright path.
@@ -123,6 +160,9 @@ if (JOBS_ENABLED) {
   // alaska-json verifier: serves HA (type-deterministic confirmation) and AS
   // (tail/type oracle until alaskaair.com exposes per-tail wifi).
   track(startAlaskaVerifier(db));
+  // Daily list of the field names in Alaska's flight data that our code does
+  // not read, from the verifier's own answers: no request of its own.
+  track(startAlaskaFieldReportJob(db, jobStamps));
   // Daily read of Alaska's own per-type install tracker (newsroom, refreshed
   // monthly): official per-type counts, and complete types settled per tail.
   track(startAlaskaTrackerJob(db));
@@ -140,6 +180,24 @@ if (JOBS_ENABLED) {
   // one Slack notice when a source passes its quiet threshold, one when it
   // returns (the freshness gauges above have no memory and no voice).
   track(startSourceHealthJob(db));
+
+  // "Tell me if this changes": posts notices the aircraft log's writer left
+  // waiting. Sends nothing unless meta ALL:flight_notice_enabled is "1".
+  // A tick with the switch off only drops departed subscriptions.
+  track(
+    startJob({
+      name: "flight_notice_sender",
+      intervalMs: 30 * 1000,
+      initialDelayMs: 30 * 1000,
+      run: async () => {
+        const tally = await sendFlightNotices(db, {
+          decide: app.noticeAnswer,
+          onResult: countNotice,
+        });
+        if (tally.expired > 0) countNotice("ALL", "expired");
+      },
+    })
+  );
 
   track(
     startJob({
@@ -167,14 +225,80 @@ if (JOBS_ENABLED) {
     })
   );
 
+  // The planner's in-memory tables, rebuilt here before they expire so that
+  // no visitor's plan waits for the rebuild (warmPlanner). The first run is a
+  // few seconds after listen: a deploy's first answers go out before it.
+  let plannerWarmed = false;
+  track(
+    startJob({
+      name: "planner_warm",
+      intervalMs: PLANNER_WARM_INTERVAL_SEC * 1000,
+      initialDelayMs: 3000,
+      run: async () => {
+        const started = performance.now();
+        const passes = await app.warmPlanner();
+        if (plannerWarmed) return;
+        plannerWarmed = true;
+        for (const p of passes) {
+          info(
+            `Planner warm-up ${p.airline}: ${p.rebuilt.join(", ") || "nothing"} rebuilt, ${p.priced} legs priced, ${Math.round(performance.now() - started)} ms with yields`
+          );
+        }
+      },
+    })
+  );
+
+  // Each site's homepage reads, rebuilt before they expire (app.warmHome), so
+  // a visit never pays for a 60 s memo's rebuild. Yields between sites.
+  track(
+    startJob({
+      name: "home_warm",
+      intervalMs: HOME_WARM_INTERVAL_SEC * 1000,
+      initialDelayMs: 2000,
+      run: async () => {
+        await app.warmHome(HOME_WARM_WITHIN_SEC);
+      },
+    })
+  );
+
+  // Each flight page's answer key, rebuilt with the page's own reads: the
+  // sitemap dates a flight by when its key last changed, so the date moves
+  // when the page says something new, not on every schedule refresh. A pass
+  // took ~17 s for 2,500 flights on a stand-in, in batches that yield. The
+  // pages whose answer turned go to IndexNow, capped (src/scripts/indexnow.ts).
+  track(
+    startJob({
+      name: "flight_answer_watch",
+      intervalMs: 60 * 60 * 1000,
+      initialDelayMs: 5 * 60 * 1000,
+      run: async () => {
+        for (const r of await app.recordFlightAnswers()) {
+          info(
+            `Flight answers ${r.airline}: ${r.changed} changed of ${r.seen}, ${r.turned.length} turned`
+          );
+          // Only Starlink flips on the same leg, never a first sighting or a new leg:
+          // a no-op unless the IndexNow submitter below is active.
+          if (r.turned.length > 0) await announceFlightPages(r.airline, r.turned, r.sides);
+        }
+      },
+    })
+  );
+
   // IndexNow: every source that lists a tail (sheet, discovery, verifiers,
   // fleet sync) writes the same table, so one look at it catches them all.
   // The timer only reads the database; a submission happens when a tail has
   // newly joined a list, and for the pages that changed with it. The same
   // pass compares the deployed rollout facts with the last recorded ones and
-  // submits the hub /timeline and airline pages of any that changed.
+  // submits the hub /timeline and airline pages of any that changed, and
+  // compares each live site's fixed sitemap pages with the ones recorded and
+  // submits a page that is new there, once.
   if (indexNowKey) {
-    const indexNow = activateIndexNow({ db, key: indexNowKey, dispatch: app.dispatch });
+    const indexNow = activateIndexNow({
+      db,
+      key: indexNowKey,
+      dispatch: app.dispatch,
+      fixedPages: app.fixedSitemapPages,
+    });
     track(
       startJob({
         name: "indexnow_new_tails",
@@ -258,16 +382,24 @@ if (JOBS_ENABLED) {
   info("Background jobs disabled (DISABLE_JOBS=1)");
 }
 
-// Container deploys send SIGTERM: clear all job timers (in-flight runs aren't
-// awaited — they're cut with the process) and exit cleanly.
-// The FR24 browser transport is a child Chromium; close it so a deploy
-// doesn't leave it orphaned, but never let a hung close block the exit.
-const shutdown = async (signal: string) => {
-  info(`${signal} received — stopping ${jobs.length} background jobs and exiting`);
-  for (const job of jobs) job.stop();
-  await Promise.race([closeFR24Transport().catch(() => {}), sleep(2000)]);
-  process.exit(0);
-};
+// Container deploys send SIGTERM about five seconds after the new container
+// starts (src/server/lifecycle.ts has why each step is here). Job timers are
+// cleared at once; a run already in flight keeps the drain's seconds to finish
+// and is otherwise cut with the process, as before. The FR24 browser transport
+// is a child Chromium; close it so a deploy doesn't leave it orphaned, but
+// never let a hung close hold the exit. SIGINT (a local Ctrl-C) skips the
+// drain, and a second signal exits at once.
+const shutdown = createShutdown({
+  lifecycle,
+  server,
+  stopJobs: () => {
+    for (const job of jobs) job.stop();
+    return jobs.length;
+  },
+  closeTransport: closeFR24Transport,
+  log: info,
+  exit: (code) => process.exit(code),
+});
 process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
 

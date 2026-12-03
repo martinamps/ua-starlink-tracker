@@ -1023,7 +1023,7 @@
       "vary": "Host"
     },
     "json": {
-      "error": "Airline not tracked. Tracked: UA, HA, AS, QR, EI, VS, SK",
+      "error": "Airline not tracked. Tracked: UA, HA, AS, QR, EI, VS, SK, ZG",
       "airline_info": {
         "airline": "Delta",
         "iata": "DL",
@@ -1031,16 +1031,16 @@
         "status_label": "Chose Amazon Leo",
         "flying": false,
         "lead": "Delta has no Starlink programme: it chose another system",
-        "dated": "As of Mar 31, 2026",
-        "fact": "Delta signed with Amazon Leo (Amazon's low-Earth-orbit constellation, formerly Project Kuiper) rather than Starlink, with an initial installation on 500 aircraft beginning in 2028.",
-        "as_of": "2026-03-31",
+        "dated": "As of Oct 21, 2026",
+        "fact": "Delta plans to begin bringing Amazon Leo connectivity to aircraft starting in 2028, subject to technical, certification and deployment milestones. More than 1,300 Delta aircraft, over 95% of the fleet, already have free Wi-Fi for SkyMiles members.",
+        "as_of": "2026-10-21",
         "source": {
-          "label": "Delta News Hub",
-          "url": "https://news.delta.com/delta-amazon-leo-sign-agreement-deliver-next-era-connected-travel-and-digital-experiences"
+          "label": "Delta media kit",
+          "url": "https://news.delta.com/mediakit/delta-sync-wi-fi-and-seatback-deltas-connected-onboard-experience"
         },
         "caveat": "This is the airline's own choice of system, not a check of this flight.",
         "page": "https://airlinestarlinktracker.com/airlines/delta",
-        "summary": "Delta has no Starlink programme: it chose another system. As of Mar 31, 2026: Delta signed with Amazon Leo (Amazon's low-Earth-orbit constellation, formerly Project Kuiper) rather than Starlink, with an initial installation on 500 aircraft beginning in 2028. (Source: Delta News Hub, https://news.delta.com/delta-amazon-leo-sign-agreement-deliver-next-era-connected-travel-and-digital-experiences.) This is the airline's own choice of system, not a check of this flight. More: https://airlinestarlinktracker.com/airlines/delta"
+        "summary": "Delta has no Starlink programme: it chose another system. As of Oct 21, 2026: Delta plans to begin bringing Amazon Leo connectivity to aircraft starting in 2028, subject to technical, certification and deployment milestones. More than 1,300 Delta aircraft, over 95% of the fleet, already have free Wi-Fi for SkyMiles members. (Source: Delta media kit, https://news.delta.com/mediakit/delta-sync-wi-fi-and-seatback-deltas-connected-onboard-experience.) This is the airline's own choice of system, not a check of this flight. More: https://airlinestarlinktracker.com/airlines/delta"
       }
     }
   },
@@ -2233,7 +2233,7 @@
         "content": [
           {
             "type": "text",
-            "text": "**UA1007 on 2026-09-20**: ~2% Starlink probability (no flight history). No assignment published — this is unusual for a near-term flight. The tail may not be in our Starlink-tracked set yet.\n\n<present_verbatim>\n| Segment | Flights | Via | Stops | Starlink % | Starlink hrs | Total hrs |\n|---|---|---|---|---|---|---|\n| IAH→SFO | UA1007 | direct — your flight | 0 | ~2% | ~4m | 3.0h |\n\nIAH→SFO: no Starlink routing within +2.5h of the nonstop.\n</present_verbatim>\n\nRender the table above in your response EXACTLY — do not summarize it into prose, do not drop columns. This is the complete answer: no more tool calls, no \"download offline\" / \"use legacy WiFi\" / \"mobile hotspot\" tips (non-responsive — they asked for better FLIGHTS). Connections are built from route history, not same-day schedules — verify they connect on united.com before rebooking. Starlink % = coverage ratio (Starlink hrs / total hrs); Total hrs is flying time, excluding layovers.\n\nLive answer, updated if the aircraft is swapped: https://unitedstarlinktracker.com/check-flight/UA1007/2026-09-20?utm_source=mcp"
+            "text": "⚠️ Not sure yet — UA1007 on 2026-09-20 is on tail N3999 for IAH → SFO, which we haven't checked, so we can't say whether that leg has Starlink. Aircraft swaps can happen.\n\nLive answer, updated if the aircraft is swapped: https://unitedstarlinktracker.com/check-flight/UA1007/2026-09-20?utm_source=mcp"
           }
         ]
       }
@@ -2721,7 +2721,7 @@
         "content": [
           {
             "type": "text",
-            "text": "Airline not tracked. Tracked carriers: UA (United Airlines), HA (Hawaiian Airlines), AS (Alaska Airlines), QR (Qatar Airways), EI (Aer Lingus), VS (Virgin Atlantic), SK (SAS). Prefix the flight number with the carrier code, e.g. UA123.\n\nDelta has no Starlink programme: it chose another system. As of Mar 31, 2026: Delta signed with Amazon Leo (Amazon's low-Earth-orbit constellation, formerly Project Kuiper) rather than Starlink, with an initial installation on 500 aircraft beginning in 2028. (Source: Delta News Hub, https://news.delta.com/delta-amazon-leo-sign-agreement-deliver-next-era-connected-travel-and-digital-experiences.) This is the airline's own choice of system, not a check of this flight. More: https://airlinestarlinktracker.com/airlines/delta"
+            "text": "Airline not tracked. Tracked carriers: UA (United Airlines), HA (Hawaiian Airlines), AS (Alaska Airlines), QR (Qatar Airways), EI (Aer Lingus), VS (Virgin Atlantic), SK (SAS), ZG (ZIPAIR). Prefix the flight number with the carrier code, e.g. UA123.\n\nDelta has no Starlink programme: it chose another system. As of Oct 21, 2026: Delta plans to begin bringing Amazon Leo connectivity to aircraft starting in 2028, subject to technical, certification and deployment milestones. More than 1,300 Delta aircraft, over 95% of the fleet, already have free Wi-Fi for SkyMiles members. (Source: Delta media kit, https://news.delta.com/mediakit/delta-sync-wi-fi-and-seatback-deltas-connected-onboard-experience.) This is the airline's own choice of system, not a check of this flight. More: https://airlinestarlinktracker.com/airlines/delta"
           }
         ],
         "isError": true
