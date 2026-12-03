@@ -29,9 +29,11 @@ const BOARDING_LEAD_SEC = 60 * 60;
 const LATE_ARRIVAL_SEC = 90 * 60;
 /** The longest leg we look back over for a departure still in the air. */
 const LONGEST_LEG_SEC = 20 * 60 * 60;
-/** The updater re-reads every listed tail's schedule within hours; a row whose
- * last read is older than this means reads of that plane have stopped, and the
- * plane on the flight may have changed since. */
+/** The updater re-reads every listed tail's schedule within one lap (about
+ * 7.4 h for United); a row whose last read is older than this means reads of
+ * that plane have stopped. It does not bound a swap onto an unlisted plane,
+ * which nothing reads: that row looks fresh until the listed plane's next read,
+ * which is why every answer says planes can be swapped. */
 export const ONBOARD_STALE_SEC = 12 * 60 * 60;
 
 export type OnboardStatus = "plane" | "none" | "stale" | "invalid" | "not_tracked";
@@ -69,15 +71,27 @@ const answer = (
   ...extra,
 });
 
-/** The departure a visitor typing the number now is on: boarded, in the air,
- * or just landed late. Of two, the later one to leave is the current leg. */
+const onlyOne = <T>(xs: readonly T[]): T | null => (xs.length === 1 ? xs[0] : null);
+
+/**
+ * The departure a visitor typing the number now is on. A leg between its
+ * scheduled times answers first: on a through flight with a short stop, the
+ * next leg's boarding window overlaps the leg still in the air, and the
+ * visitor is on the one in the air. Only with none between its times do the
+ * boarding hour and a late landing count. Two legs that still both qualify
+ * name none: we can't tell which plane the visitor is on.
+ */
 export function legInAir(slots: readonly DepartureSlot[], now: number): DepartureSlot | null {
-  const on = slots.filter(
-    (s) => s.departure_time - BOARDING_LEAD_SEC <= now && now <= s.arrival_time + LATE_ARRIVAL_SEC
+  const flying = slots.filter((s) => s.departure_time <= now && now <= s.arrival_time);
+  if (flying.length > 0) return onlyOne(flying);
+  return onlyOne(
+    slots.filter(
+      (s) => s.departure_time - BOARDING_LEAD_SEC <= now && now <= s.arrival_time + LATE_ARRIVAL_SEC
+    )
   );
-  if (on.length === 0) return null;
-  return on.reduce((a, b) => (b.departure_time > a.departure_time ? b : a));
 }
+
+const SWAP_NOTE = "Planes can be swapped, so the one you're on may differ.";
 
 function sinceListed(reader: ScopedReader, tail: string): string | null {
   const listing = reader.getTailRecord(tail)?.listing;
@@ -140,7 +154,7 @@ export function onboardAnswer(
       `Our stored schedule has no ${flight} in the air right now, so we can't name your plane.`
     );
   }
-  const record = `From our stored schedule, read ${ageLabel(slot.last_updated, now)}.`;
+  const record = `From our stored schedule, read ${ageLabel(slot.last_updated, now)}. ${SWAP_NOTE}`;
   if (now - slot.last_updated > ONBOARD_STALE_SEC) {
     return answer(
       "stale",
@@ -152,8 +166,10 @@ export function onboardAnswer(
   const route = `${slot.departure_airport} to ${slot.arrival_airport}`;
   const verdict = slotVerdict(cfg, reader, flight, slot, now);
   if (!verdict) {
-    // The slot names a plane our Starlink list doesn't hold. A slot that is
-    // equipped yet gives no verdict is rows disagreeing: name nothing.
+    // A slot that is equipped yet gives no verdict is rows disagreeing: name
+    // nothing. Otherwise the plane isn't counted: either our list doesn't hold
+    // it, or it holds it and the count doesn't (held for its fit by a hangar
+    // note, say), and the two read differently.
     if (slot.equipped === 1) {
       return answer(
         "none",
@@ -163,15 +179,19 @@ export function onboardAnswer(
       );
     }
     const type = typeClause(slot.aircraft_type);
+    const listed = reader.assignedTails.getStarlinkPlaneByTail(slot.tail_number) !== null;
+    const status = listed
+      ? "It is on our Starlink list, but our records don't count it as equipped yet."
+      : "It is not on our Starlink list.";
     return answer(
       "plane",
       flight,
-      `${slot.tail_number}${type} is on ${flight} (${route}). It is not on our Starlink list.`,
+      `Our schedule has ${slot.tail_number}${type} on ${flight} (${route}). ${status}`,
       {
         record,
         tail: slot.tail_number,
         tail_href: pageFor(site, reader, slot.tail_number, slot.airline),
-        // Not a no: we hold no reading of the plane, only its absence from the list.
+        // Not a no: we hold no settled reading of the plane, only how it is listed.
         has_starlink: null,
       }
     );
@@ -184,7 +204,7 @@ export function onboardAnswer(
     });
   }
   const type = typeClause(a.aircraft);
-  const lead = `${a.tail}${type} is on ${flight} (${a.origin} to ${a.destination}).`;
+  const lead = `Our schedule has ${a.tail}${type} on ${flight} (${a.origin} to ${a.destination}).`;
   const since = sinceListed(reader, a.tail);
   let status: string;
   if (summary.hasStarlink) {

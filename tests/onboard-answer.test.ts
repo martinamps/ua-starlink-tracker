@@ -17,6 +17,8 @@ const UA = AIRLINES.UA;
 const SITE = SITES.united;
 const UA_HOST = "unitedstarlinktracker.com";
 const HUB_HOST = "airlinestarlinktracker.com";
+const AS_HOST = "alaskastarlinktracker.com";
+const HA_HOST = "hawaiianstarlinktracker.com";
 const NOW = Math.floor(Date.now() / 1000);
 const ONBOARD_IP = "74.244.242.158";
 
@@ -64,10 +66,11 @@ describe("onboard answer", () => {
     expect(a.flight).toBe("UA2019");
     expect(a.tail).toBe("N37502");
     expect(a.has_starlink).toBe(true);
-    expect(a.text).toContain("N37502, a 737 MAX 9,");
+    expect(a.text).toContain("Our schedule has N37502, a 737 MAX 9, on UA2019");
     expect(a.text).toContain("ORD to DEN");
     expect(a.text).toContain("It has Starlink, on our list since");
     expect(a.record).toContain("stored schedule");
+    expect(a.record).toContain("Planes can be swapped");
     expect(a.tail_href).toBe("/fleet/N37502");
     db.close();
   });
@@ -106,6 +109,43 @@ describe("onboard answer", () => {
     expect(a.tail).toBe("N37505");
     expect(a.has_starlink).toBeNull();
     expect(a.text).toContain("not on our Starlink list");
+    db.close();
+  });
+
+  test("a listed plane held for its fit is on our list, not counted, and never 'not listed'", () => {
+    const db = makeSyntheticDb();
+    addPlane(db, "N37601", null, { aircraft: "Embraer E175" });
+    addFleet(db, "N37601", "unknown", { aircraftType: "Embraer E175" });
+    db.query(
+      `INSERT INTO sheet_mod_notes (airline, tail_number, station, started, unsure, holds_until, read_at)
+       VALUES ('UA', 'N37601', 'TUL', '2026-12-01', 0, '2099-01-01', ?)`
+    ).run(NOW);
+    leg(db, "N37601", "UA5480", NOW - 3600);
+    const a = ask(db, "UA5480");
+    expect(a.status).toBe("plane");
+    expect(a.tail).toBe("N37601");
+    expect(a.has_starlink).toBeNull();
+    expect(a.text).toContain("on our Starlink list, but our records don't count it");
+    expect(a.text).not.toContain("not on our Starlink list");
+    db.close();
+  });
+
+  test("on a through flight, a visitor still in the air gets the leg in the air, not the next", () => {
+    const db = makeSyntheticDb();
+    starlinkTail(db, "N37602");
+    starlinkTail(db, "N37603");
+    // Leg 1 lands in 15 min; leg 2 boards now and leaves in 45 min.
+    leg(db, "N37602", "UA2100", NOW - 2 * 3600, { from: "EWR", to: "ORD", hours: 2.25 });
+    leg(db, "N37603", "UA2100", NOW + 45 * 60, { from: "ORD", to: "SFO", hours: 4.5 });
+    const a = ask(db, "UA2100");
+    expect(a.tail).toBe("N37602");
+    expect(a.text).toContain("EWR to ORD");
+    // Between leg 1's landing and leg 2's departure, either could be the
+    // visitor's: name neither. Once leg 2 is up, it answers.
+    const between = ask(db, "UA2100", NOW + 30 * 60);
+    expect(between.status).toBe("none");
+    expect(between.tail).toBeNull();
+    expect(ask(db, "UA2100", NOW + 50 * 60).tail).toBe("N37603");
     db.close();
   });
 
@@ -170,18 +210,25 @@ describe("onboard answer", () => {
     expect(legInAir([slot(NOW - 4 * 3600, NOW - 60 * 60)], NOW)).not.toBeNull();
     expect(legInAir([slot(NOW + 2 * 3600, NOW + 5 * 3600)], NOW)).toBeNull();
     expect(legInAir([slot(NOW - 6 * 3600, NOW - 3 * 3600)], NOW)).toBeNull();
+    // Between its times beats a boarding or late window; two either way name none.
+    const flying = slot(NOW - 2 * 3600, NOW + 15 * 60);
+    expect(legInAir([flying, slot(NOW + 45 * 60, NOW + 5 * 3600)], NOW)).toBe(flying);
+    expect(legInAir([flying, slot(NOW - 3600, NOW + 3600)], NOW)).toBeNull();
+    expect(
+      legInAir([slot(NOW + 30 * 60, NOW + 3 * 3600), slot(NOW - 4 * 3600, NOW - 3600)], NOW)
+    ).toBeNull();
   });
 });
 
 describe("the probe route answers the banner", () => {
   const FEED = "74.244.242.0/24,US,US-IL,Chicago,\n";
 
-  async function post(db: Db, host: string, body: Record<string, unknown>) {
+  async function post(db: Db, host: string, body: Record<string, unknown>, ip = ONBOARD_IP) {
     replaceStarlinkPrefixes(db, parseGeofeed(FEED));
     return createApp(db).dispatch(
       new Request(`https://${host}/api/passenger-probe`, {
         method: "POST",
-        headers: { host, "cf-connecting-ip": ONBOARD_IP },
+        headers: { host, "cf-connecting-ip": ip },
         body: JSON.stringify(body),
       })
     );
@@ -217,6 +264,25 @@ describe("the probe route answers the banner", () => {
       claimed_flight: "UA2026",
     });
     expect(hub.status).toBe(202);
+    db.close();
+  });
+
+  test("only the banner's audience is answered: United's site, from a Starlink address", async () => {
+    const db = makeSyntheticDb();
+    starlinkTail(db, "N37511");
+    leg(db, "N37511", "UA2027", NOW - 3600);
+    const typed = { source: "manual", outcome: "manual_report", claimed_flight: "UA2027" };
+    const ground = await post(db, UA_HOST, typed, "8.8.8.8");
+    expect(ground.status).toBe(202);
+    expect(await ground.text()).toBe("");
+    for (const host of [AS_HOST, HA_HOST]) {
+      const other = await post(db, host, typed);
+      expect(other.status).toBe(202);
+      expect(await other.text()).toBe("");
+    }
+    // Each of those reports is still kept.
+    const kept = db.query("SELECT COUNT(*) AS n FROM passenger_reports").get() as { n: number };
+    expect(kept.n).toBeGreaterThanOrEqual(1);
     db.close();
   });
 

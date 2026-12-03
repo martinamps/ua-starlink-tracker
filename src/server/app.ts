@@ -8395,10 +8395,16 @@ export function createApp(
     }
     handlePassengerProbe(db, ip, onStarlinkIp, body);
     // The banner's typed flight gets the plane our schedule stores for it,
-    // from this airline's own reader. The page-load probe and the hub get
-    // the bare 202 they always did.
+    // from this airline's own reader, and only for the banner's own audience
+    // (the gate that shows it). The page-load probe, the hub and every other
+    // caller get the bare 202 they always did.
     const cfg = tenantConfig(ctx.tenant);
-    if (body.source !== "manual" || typeof body.claimed_flight !== "string" || !cfg) {
+    if (
+      body.source !== "manual" ||
+      typeof body.claimed_flight !== "string" ||
+      !cfg ||
+      !isPassengerVerifyAudience(onStarlinkIp, ctx.site.scope)
+    ) {
       return empty(202, SECURITY_HEADERS.api);
     }
     return json(
