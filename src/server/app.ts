@@ -457,6 +457,7 @@ import {
   createFlownReportHandler,
   reportLegs,
 } from "./flown-report";
+import { onboardAnswer } from "./onboard-answer";
 import {
   PROBE_SNIPPET,
   StarlinkIpDetector,
@@ -8512,16 +8513,34 @@ export function createApp(
   let lastSweep = 0;
   const rateLimitLog = createLogThrottle(RATE_LIMIT_LOG_INTERVAL_MS);
 
-  const apiPassengerProbe: Handler = async ({ req, ip, onStarlinkIp }) => {
-    let body: unknown;
+  const apiPassengerProbe: Handler = async (ctx) => {
+    const { req, ip, onStarlinkIp } = ctx;
+    let body: Record<string, unknown>;
     try {
       // sendBeacon posts text/plain; req.json() handles that.
-      body = await req.json();
+      const parsed = await req.json();
+      body = parsed && typeof parsed === "object" ? parsed : {};
     } catch {
       body = {};
     }
-    handlePassengerProbe(db, ip, onStarlinkIp, (body ?? {}) as Record<string, unknown>);
-    return empty(202, SECURITY_HEADERS.api);
+    handlePassengerProbe(db, ip, onStarlinkIp, body);
+    // The banner's typed flight gets the plane our schedule stores for it,
+    // from this airline's own reader, and only for the banner's own audience
+    // (the gate that shows it). The page-load probe, the hub and every other
+    // caller get the bare 202 they always did.
+    const cfg = tenantConfig(ctx.tenant);
+    if (
+      body.source !== "manual" ||
+      typeof body.claimed_flight !== "string" ||
+      !cfg ||
+      !isPassengerVerifyAudience(onStarlinkIp, ctx.site.scope)
+    ) {
+      return empty(202, SECURITY_HEADERS.api);
+    }
+    return json(
+      { answer: onboardAnswer(cfg, ctx.site, ctx.reader, body.claimed_flight, unixNow()) },
+      { cache: CACHE.noStore }
+    );
   };
 
   function rateLimited(ip: string, bucket: string, now: number): boolean {
