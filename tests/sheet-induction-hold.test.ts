@@ -1,18 +1,21 @@
 /**
  * A sheet row can list a jet with Starlink while its own note says the jet is
  * only due in for the work ("Enroute TPA Induction 12/4/26", N94750 on 3 Dec
- * 2026). Such a listing is held out of the count until the note's day has
- * passed or one of our reads says Starlink; every other listing counts as
- * before, so new tails are not slowed.
+ * 2026). Such a listing is held out of the count through the shop visit: from
+ * the note's day it holds as an undated hangar visit does, and it outlives the
+ * sheet clearing or rewording its cell. It ends at that cap, at a new note
+ * for the tail, when the sheet drops the listing, or at one Starlink read of
+ * ours. Every other listing counts as before, so new tails are not slowed.
  */
 
 import { describe, expect, test } from "bun:test";
 import { fittingPhrase } from "../src/components/fleet/pipeline";
 import { countStarlinkPlanes, getListedNotCounted, updateDatabase } from "../src/database/database";
-import { getSheetModNotes } from "../src/database/sheet-mod-notes";
+import { getSheetModNotes, replaceSheetModNotes } from "../src/database/sheet-mod-notes";
 import { getTailRecord } from "../src/database/tails";
 import { reportedClause } from "../src/utils/reported-reason";
 import {
+  MOD_UNDATED_DAYS,
   type ParsedModNote,
   addDays,
   modHoldsUntil,
@@ -74,9 +77,13 @@ describe("parseModNote: induction notes", () => {
     });
   });
 
-  test("holds through its own day, and no longer", () => {
+  test("holds through the visit: as long as an undated hangar note from its day", () => {
     const n = onStarlinkRow("Enroute TPA Induction 12/4/26") as ParsedModNote;
-    expect(modHoldsUntil(n)).toBe("2026-12-04");
+    expect(modHoldsUntil(n)).toBe(addDays("2026-12-04", MOD_UNDATED_DAYS));
+    const mod = onStarlinkRow("TPA Mod SL 12/4/26 ERS") as ParsedModNote;
+    expect(modHoldsUntil(n)).toBe(modHoldsUntil(mod));
+    // The sheet's longest dated visit on 3 Dec 2026 was 75 days.
+    expect(MOD_UNDATED_DAYS).toBeGreaterThanOrEqual(75);
   });
 });
 
@@ -97,6 +104,25 @@ describe("fittingPhrase: induction notes", () => {
       TODAY
     );
     expect(phrase).toBe("due in a hangar at TPA (Tampa, FL) about Dec 4");
+    expect(phrase).not.toContain("fitted");
+  });
+
+  test("past its day says only that the visit was listed, not that it began", () => {
+    const phrase = fittingPhrase(
+      {
+        airline: "UA",
+        tail: "N94750",
+        station: "TPA",
+        started: "2026-12-04",
+        due_back: null,
+        unsure: false,
+        induction: true,
+        holds_until: addDays("2026-12-04", MOD_UNDATED_DAYS),
+        read_at: 1,
+      },
+      "2026-12-09"
+    );
+    expect(phrase).toBe("listed for a hangar visit at TPA (Tampa, FL) from about Dec 4");
     expect(phrase).not.toContain("fitted");
   });
 });
@@ -206,12 +232,95 @@ describe("the hold", () => {
     db.close();
   });
 
-  test("a date that has passed counts as before", () => {
+  test("past its day the jet is in the shop: the hold stands", () => {
     const { db, rows } = seeded();
     updateDatabase(db, 2, rows, STATS, "UA", [induction(addDays(utcToday(), -1))]);
+    expect(countStarlinkPlanes(db, "UA")).toBe(1);
+    expect(heldReason(db)).toBe("fit_pending");
+    db.close();
+  });
+
+  test("ends at its cap, counting as before", () => {
+    const { db, rows } = seeded();
+    updateDatabase(db, 2, rows, STATS, "UA", [induction(addDays(utcToday(), -MOD_UNDATED_DAYS))]);
+    expect(countStarlinkPlanes(db, "UA")).toBe(1);
+    updateDatabase(db, 2, rows, STATS, "UA", [
+      induction(addDays(utcToday(), -MOD_UNDATED_DAYS - 1)),
+    ]);
     expect(countStarlinkPlanes(db, "UA")).toBe(2);
     expect(getSheetModNotes(db, "UA")).toEqual([]);
     expect(heldReason(db)).toBeNull();
+    db.close();
+  });
+
+  test("outlives the sheet clearing or rewording its cell", () => {
+    const { db, rows } = seeded();
+    updateDatabase(db, 2, rows, STATS, "UA", [induction(addDays(utcToday(), -2))]);
+    // The next reads carry no note for the tail: blank, or words we don't parse.
+    updateDatabase(db, 2, rows, STATS, "UA", []);
+    updateDatabase(db, 2, rows, STATS, "UA", []);
+    expect(countStarlinkPlanes(db, "UA")).toBe(1);
+    expect(heldReason(db)).toBe("fit_pending");
+    expect(getSheetModNotes(db, "UA").map((n) => [n.tail, n.induction])).toEqual([
+      ["N94750", true],
+    ]);
+    db.close();
+  });
+
+  test("a note stored under the old one-day rule gets the visit's cap when kept", () => {
+    const { db, rows } = seeded();
+    const started = addDays(utcToday(), -1);
+    db.query(
+      `INSERT INTO sheet_mod_notes (airline, tail_number, station, started, due_back, unsure, holds_until, read_at, induction)
+       VALUES ('UA', 'N94750', 'TPA', ?, NULL, 0, ?, 1, 1)`
+    ).run(started, started);
+    expect(countStarlinkPlanes(db, "UA")).toBe(2);
+    updateDatabase(db, 2, rows, STATS, "UA", []);
+    expect(getSheetModNotes(db, "UA").map((n) => n.holds_until)).toEqual([
+      addDays(started, MOD_UNDATED_DAYS),
+    ]);
+    expect(countStarlinkPlanes(db, "UA")).toBe(1);
+    db.close();
+  });
+
+  test("a mod note the sheet writes for the visit takes its place", () => {
+    const { db, rows } = seeded();
+    const today = utcToday();
+    updateDatabase(db, 2, rows, STATS, "UA", [induction(addDays(today, -2))]);
+    const mod = {
+      tail: "N94750",
+      station: "TPA",
+      started: addDays(today, -2),
+      due_back: addDays(today, -10),
+      unsure: false,
+    };
+    // A return date already 10 days gone: the mod note has lapsed, and with it the hold.
+    updateDatabase(db, 2, rows, STATS, "UA", [mod]);
+    expect(getSheetModNotes(db, "UA")).toEqual([]);
+    expect(countStarlinkPlanes(db, "UA")).toBe(2);
+    // A later read with no note does not bring the induction note back.
+    updateDatabase(db, 2, rows, STATS, "UA", []);
+    expect(countStarlinkPlanes(db, "UA")).toBe(2);
+    db.close();
+  });
+
+  test("ends when the sheet drops the listing", () => {
+    const { db, rows } = seeded();
+    updateDatabase(db, 2, rows, STATS, "UA", [induction(addDays(utcToday(), -2))]);
+    const others = rows.filter((r) => r.TailNumber !== "N94750");
+    updateDatabase(db, 2, others, STATS, "UA", []);
+    expect(getSheetModNotes(db, "UA")).toEqual([]);
+    // Listed again later, with no note: it counts as any listing does.
+    updateDatabase(db, 2, rows, STATS, "UA", []);
+    expect(countStarlinkPlanes(db, "UA")).toBe(2);
+    db.close();
+  });
+
+  test("an unreadable tab keeps the stored note, as for any note", () => {
+    const { db, rows } = seeded();
+    updateDatabase(db, 2, rows, STATS, "UA", [induction(addDays(utcToday(), -2))]);
+    replaceSheetModNotes(db, "UA", [], undefined, new Set(["N44550"]), new Set(["N44550"]));
+    expect(getSheetModNotes(db, "UA").map((n) => n.tail)).toEqual(["N94750"]);
     db.close();
   });
 
@@ -225,15 +334,29 @@ describe("the hold", () => {
   });
 
   test("a Starlink read wins; a read of something else does not", () => {
-    const { db, rows } = seeded();
-    updateDatabase(db, 2, rows, STATS, "UA", [induction(addDays(utcToday(), 1))]);
-    read(db, "N94750", 0);
-    expect(countStarlinkPlanes(db, "UA")).toBe(1);
-    read(db, "N94750", 1);
+    for (const day of [1, -3]) {
+      const { db, rows } = seeded();
+      updateDatabase(db, 2, rows, STATS, "UA", [induction(addDays(utcToday(), day))]);
+      read(db, "N94750", 0);
+      expect(countStarlinkPlanes(db, "UA")).toBe(1);
+      read(db, "N94750", 1);
+      expect(countStarlinkPlanes(db, "UA")).toBe(2);
+      expect(getSheetModNotes(db, "UA")).toEqual([]);
+      expect(heldReason(db)).toBeNull();
+      expect(getTailRecord(db, "UA", "N94750")?.fitting).toBeNull();
+      // Nor does the kept note come back on later reads.
+      updateDatabase(db, 2, rows, STATS, "UA", []);
+      expect(countStarlinkPlanes(db, "UA")).toBe(2);
+      db.close();
+    }
+  });
+
+  test("a listing with no note is untouched, however it reads", () => {
+    // N47343 on 1 and 2 Dec 2026: listed, read Viasat twice, then Starlink.
+    const { db } = seeded();
+    read(db, "N44550", 0);
     expect(countStarlinkPlanes(db, "UA")).toBe(2);
     expect(getSheetModNotes(db, "UA")).toEqual([]);
-    expect(heldReason(db)).toBeNull();
-    expect(getTailRecord(db, "UA", "N94750")?.fitting).toBeNull();
     db.close();
   });
 

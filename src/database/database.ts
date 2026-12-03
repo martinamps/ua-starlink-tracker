@@ -1346,7 +1346,8 @@ export function updateDatabase(
         airline,
         modNotes,
         undefined,
-        heldTabs.length > 0 ? hold?.readTails : undefined
+        heldTabs.length > 0 ? hold?.readTails : undefined,
+        new Set(starlinkAircraft.map((a) => (a.TailNumber ?? "").trim().toUpperCase()))
       );
     }
 

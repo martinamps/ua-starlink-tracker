@@ -23,14 +23,21 @@ import {
   tailEquippedSql,
   tailEvidence,
 } from "../src/database/sql/equipped";
-import { addDays, modHoldsUntil, modNoteHolds, utcToday } from "../src/utils/sheet-mod-note";
+import {
+  MOD_UNDATED_DAYS,
+  addDays,
+  modHoldsUntil,
+  modNoteHolds,
+  utcToday,
+} from "../src/utils/sheet-mod-note";
 import { makeSyntheticDb } from "./helpers";
 
 const LISTINGS = [undefined, null, "Starlink", "Viasat", "None", ""] as const;
 const SETTLES = [undefined, null, "unknown", "confirmed", "negative"] as const;
 // The sheet's hangar note: none, one that holds, one the sheet doubts, one
-// lapsed; and an induction note due ahead, one whose day has passed, and one
-// due ahead on a tail we have read Starlink on once.
+// lapsed; and an induction note due ahead, one whose day has passed (the jet
+// in the shop), one past its cap, and one due ahead on a tail we have read
+// Starlink on once.
 const NOTES = [
   "none",
   "holds",
@@ -38,9 +45,10 @@ const NOTES = [
   "lapsed",
   "induction",
   "induction_past",
+  "induction_lapsed",
   "induction_read",
 ] as const;
-const NOTE_HOLDS = new Set<(typeof NOTES)[number]>(["holds", "induction"]);
+const NOTE_HOLDS = new Set<(typeof NOTES)[number]>(["holds", "induction", "induction_past"]);
 
 function seeded() {
   const db = makeSyntheticDb();
@@ -60,7 +68,14 @@ function seeded() {
           const n = {
             tail,
             station: "TPA",
-            started: addDays(today, note === "induction_past" ? -1 : 1),
+            started: addDays(
+              today,
+              note === "induction_past"
+                ? -1
+                : note === "induction_lapsed"
+                  ? -MOD_UNDATED_DAYS - 1
+                  : 1
+            ),
             due_back: null,
             unsure: false,
             induction: true,
