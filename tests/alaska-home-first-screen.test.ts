@@ -1,5 +1,5 @@
 /**
- * Alaska's home, as a search arrival meets it: the lines above the count say
+ * Alaska's home, as a search arrival meets it: the lines under the heading say
  * whether it is free and which fleets are finished, the flight form says it
  * takes Hawaiian flights, and the free and Hawaiian answers are open on the
  * page. Shapes and places, not counts: the snapshot's data drifts.
@@ -18,14 +18,21 @@ const ALASKA = SITES.alaska.canonicalHost;
 const NOTE = 'id="home-flight-form-note"';
 
 describe("Alaska's home for a search arrival", () => {
-  test("the lines under the heading say who gets it free, before the flight form", async () => {
+  test("the heading's own lines say who gets it free, once, before the flight form", async () => {
     const { status, text } = await bodyOf(app, "/", ALASKA);
     expect(status).toBe(200);
-    const main = readableText(text.slice(text.indexOf("<main")));
-    const terms = main.indexOf(`free for ${AIRLINES.AS.freeForMembersOf} members`);
-    const form = main.indexOf('id="home-flight-search"');
-    expect(terms).toBeGreaterThan(-1);
-    expect(form).toBeGreaterThan(terms);
+    const main = text.slice(text.indexOf("<main"));
+    // In the header, which a phone draws above the form: the paragraph under
+    // it is drawn after the form there.
+    const lower = (html: string) =>
+      readableText(html)
+        .replace(/<!-- -->/g, "")
+        .toLowerCase();
+    const terms = `free for ${AIRLINES.AS.freeForMembersOf} members`.toLowerCase();
+    expect(lower(main.slice(0, main.indexOf("</header>")))).toContain(terms);
+    // And once: the paragraph leaves it to the line above.
+    const aboveForm = lower(main.slice(0, main.indexOf('id="home-flight-search"')));
+    expect(aboveForm.split(terms).length).toBe(2);
   });
 
   test("the flight form says it answers Hawaiian flights, inside the form's panel", async () => {
