@@ -12,7 +12,7 @@ import { SITES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { flownReportCounts } from "../src/database/flown-reports";
 import { COUNTERS, metrics } from "../src/observability/metrics";
-import { createApp } from "../src/server/app";
+import { API_RATE_LIMIT, createApp } from "../src/server/app";
 import type { RequestContext } from "../src/server/context";
 import {
   REPORTS_PER_ADDRESS_PER_DAY,
@@ -40,17 +40,26 @@ let cases: FlownCases;
 /** Alaska flights on the answer card's path (no flown answer there). */
 let landed: string;
 let justLanded: string;
+/** Ten days past arrival: the log's week is over, the two weeks are not. */
+let pruned: string;
 
-function alaskaLeg(fn: string, tail: string, arrivedAgo: number): string {
+function alaskaLeg(
+  fn: string,
+  tail: string,
+  arrivedAgo: number,
+  table: "flight_assignment_log" | "flown_assignments" = "flight_assignment_log"
+): string {
   const arrival = now - arrivedAgo;
   const dep = arrival - 2.5 * HOUR;
   const date = isoDay(dep - 8 * HOUR);
   db.query(
-    `INSERT INTO flight_assignment_log
+    `INSERT INTO ${table}
        (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
         starlink, departure_time, arrival_time, first_seen, last_seen)
      VALUES ('AS', ?, ?, 'SEA', 'SAN', ?, 1, ?, ?, ?, ?)`
   ).run(fn, date, tail, dep, arrival, dep - 86400, dep - 600);
+  // The week-old log moves to flown_assignments; upcoming_flights is long gone.
+  if (table === "flown_assignments") return date;
   db.query(
     `INSERT INTO upcoming_flights
        (tail_number, flight_number, departure_airport, arrival_airport, departure_time,
@@ -74,6 +83,7 @@ beforeAll(() => {
   addPlane(db, "N645AS", "Starlink", { airline: "AS", aircraft: "737-900" });
   landed = alaskaLeg("AS118", "N644AS", 3 * HOUR);
   justLanded = alaskaLeg("AS120", "N645AS", 1 * HOUR);
+  pruned = alaskaLeg("AS122", "N644AS", 10 * 86400, "flown_assignments");
   app = createApp(db);
 });
 afterAll(() => setAssignmentFetcher(null));
@@ -143,6 +153,11 @@ describe("the buttons on a dated page", () => {
     expect(block(await page(`/check-flight/AS120/${justLanded}`, AS))).toBe("");
   });
 
+  test("Alaska's go after the assignment log's week, with the answer card's legs", async () => {
+    // The card names no plane once the log has moved on, so there is no leg to ask about.
+    expect(block(await page(`/check-flight/AS122/${pruned}`, AS))).toBe("");
+  });
+
   test("an undated page and a flight with no logged plane carry no block", async () => {
     expect(block(await page("/check-flight/UA4775"))).toBe("");
     expect(block(await page(`/check-flight/UA9876/${cases.date}`))).toBe("");
@@ -150,7 +165,7 @@ describe("the buttons on a dated page", () => {
 
   test("the hub has no flight pages and takes no answer", async () => {
     const res = await tap(`had UA4775 ${cases.date} CPR - -`, "203.0.113.200", HUB);
-    expect(res.status).toBe(202);
+    expect(res.status).toBe(204);
     expect(rows()).toHaveLength(0);
   });
 });
@@ -184,9 +199,10 @@ describe("a tap", () => {
   });
 
   test("one answer per leg from one address; another address is heard", async () => {
-    await tap(`didnt UA4775 ${cases.date} CPR - -`, "203.0.113.1");
+    // A 202 says the address's answer is held, so the page thanks it.
+    expect((await tap(`didnt UA4775 ${cases.date} CPR - -`, "203.0.113.1")).status).toBe(202);
     expect(rows()).toHaveLength(1);
-    await tap(`didnt UA4775 ${cases.date} CPR - -`, "203.0.113.2");
+    expect((await tap(`didnt UA4775 ${cases.date} CPR - -`, "203.0.113.2")).status).toBe(202);
     expect(rows()).toHaveLength(2);
     const text = readableText(block(await page(`/check-flight/UA4775/${cases.date}`)));
     expect(text).toContain("1 traveller said it had Starlink; 1 said it didn't.");
@@ -217,7 +233,7 @@ describe("a tap", () => {
       `had UA1234 ${cases.date} ORD${" ".repeat(60)} - -`,
     ]) {
       const res = await tap(line, "203.0.113.7", line.startsWith("had AS") ? AS : UA);
-      expect(res.status).toBe(202);
+      expect(res.status).toBe(204);
     }
     expect(rows()).toHaveLength(before);
   });
@@ -271,6 +287,30 @@ describe("a tap", () => {
   });
 });
 
+describe("what a tap can cost", () => {
+  test("taps on a leg that isn't open stop at the page meter, like the page itself", async () => {
+    const statuses: number[] = [];
+    for (let i = 0; i < API_RATE_LIMIT + 1; i++) {
+      statuses.push((await tap(`had UA1234 ${cases.date} LAX - -`, "198.51.100.200")).status);
+    }
+    expect(statuses.at(-1)).toBe(429);
+    expect(statuses.filter((s) => s !== 429).length).toBeLessThanOrEqual(API_RATE_LIMIT);
+    expect(rows().filter((r) => r.origin === "LAX")).toHaveLength(0);
+  });
+
+  test("a full leg shows no buttons and says its count stops there", async () => {
+    const insert = db.query(
+      `INSERT INTO flown_reports
+         (airline, flight_number, dep_date, origin, destination, tail_number, our_answer, said, reported_hour)
+       VALUES ('AS', 'AS118', ?, 'SEA', 'SAN', 'N644AS', 'yes', 'had', ?)`
+    );
+    for (let i = 0; i < REPORTS_PER_LEG; i++) insert.run(landed, Math.floor(now / 3600) * 3600);
+    const html = await page(`/check-flight/AS118/${landed}`, AS);
+    expect(keys(html)).toEqual([]);
+    expect(readableText(block(html))).toContain(`We keep the first ${REPORTS_PER_LEG}.`);
+  });
+});
+
 describe("the limits, on a stand-in page", () => {
   const leg = (origin: string, counts = { had: 0, didnt: 0 }): ReportLeg => ({
     origin,
@@ -282,16 +322,19 @@ describe("the limits, on a stand-in page", () => {
     counts,
   });
 
+  const flown = isoDay(now - 3 * 86400);
+  let pagesWorkedOut = 0;
+
   function standIn(store: Database, legCounts = { had: 0, didnt: 0 }) {
-    const handler = createFlownReportHandler(store, async (_ctx, fn) => ({
-      airline: "UA",
-      legs: [leg(fn.endsWith("9") ? "XXX" : "ORD", legCounts)],
-    }));
-    return (fn: string, ip: string) =>
+    const handler = createFlownReportHandler(store, async (_ctx, fn) => {
+      pagesWorkedOut++;
+      return { airline: "UA", legs: [leg(fn.endsWith("9") ? "XXX" : "ORD", legCounts)] };
+    });
+    return (fn: string, ip: string, date = flown) =>
       handler({
         req: new Request("http://x/static/flown/report", {
           method: "POST",
-          body: `had ${fn} 2026-11-30 ORD - -`,
+          body: `had ${fn} ${date} ORD - -`,
           headers: { "user-agent": BROWSER, "sec-fetch-site": "same-origin" },
         }),
         url: new URL(`https://${UA}/static/flown/report`),
@@ -307,7 +350,7 @@ describe("the limits, on a stand-in page", () => {
     const store = makeFreshDb();
     const send = standIn(store);
     for (let i = 0; i < REPORTS_PER_ADDRESS_PER_DAY + 5; i++)
-      await send(`UA${100 + i}`, "192.0.2.1");
+      await send(`UA${100 + i * 10}`, "192.0.2.1");
     expect(count(store)).toBe(REPORTS_PER_ADDRESS_PER_DAY);
   });
 
@@ -345,12 +388,37 @@ describe("the limits, on a stand-in page", () => {
     ).toBe(REPORTS_PER_LEG);
   });
 
-  test("a refused tap gives back its address's place", async () => {
+  test("a tap that reached the page keeps its place in the day, stored or not", async () => {
     const store = makeFreshDb();
     const send = standIn(store);
-    for (let i = 0; i < REPORTS_PER_ADDRESS_PER_DAY; i++) await send(`UA${200 + i}9`, "192.0.2.3");
+    pagesWorkedOut = 0;
+    for (let i = 0; i < 200; i++) await send(`UA${200 + i}9`, "192.0.2.3");
+    expect(pagesWorkedOut).toBe(REPORTS_PER_ADDRESS_PER_DAY);
     await send("UA300", "192.0.2.3");
-    expect(count(store)).toBe(1);
+    expect(count(store)).toBe(0);
+  });
+
+  test("a date no leg could be open on never reaches the page", async () => {
+    const store = makeFreshDb();
+    const send = standIn(store);
+    pagesWorkedOut = 0;
+    for (const date of [
+      isoDay(now - 20 * 86400),
+      isoDay(now + 3 * 86400),
+      "2026-02-31",
+      "2025-06-01",
+    ]) {
+      expect((await send("UA100", "192.0.2.6", date)).status).toBe(204);
+    }
+    expect(pagesWorkedOut).toBe(0);
+    expect((await send("UA100", "192.0.2.6")).status).toBe(202);
+  });
+
+  test("a store that can't be read answers 204, not 500", async () => {
+    const store = makeFreshDb();
+    store.run("DROP TABLE flown_reports");
+    const res = await standIn(store)("UA100", "192.0.2.7");
+    expect(res.status).toBe(204);
   });
 
   test(`a site keeps ${REPORTS_PER_SITE_PER_DAY} answers a day`, async () => {

@@ -1,5 +1,5 @@
 import type { ReportLeg, ReportScope } from "../../server/flown-report";
-import { reportKey } from "../../server/flown-report";
+import { REPORTS_PER_LEG, reportKey } from "../../server/flown-report";
 import { routePairLabel } from "../../utils/airport-places";
 import { Eyebrow, Panel, buttonClass } from "../layout";
 import { fmt } from "../ui/format";
@@ -71,7 +71,7 @@ function LegReport({
       {total > 0 && (
         <p className="mt-2 text-sm text-secondary text-pretty">
           {countLine(leg.counts.had, leg.counts.didnt)} Their word, not checked by us: it doesn't
-          change our answer.
+          change our answer.{total >= REPORTS_PER_LEG && ` We keep the first ${REPORTS_PER_LEG}.`}
         </p>
       )}
     </div>

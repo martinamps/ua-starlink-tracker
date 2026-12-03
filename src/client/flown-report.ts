@@ -3,9 +3,9 @@
  * (src/components/check-flight/flown-report.tsx, src/server/flown-report.ts).
  * A tap sends one short line to our own host: the traveller's word, then the
  * words the page put on the leg (flight, date, airport, the page's scope).
- * This browser keeps which legs it answered, so the buttons give way to the
- * answer on a later visit; nothing else is kept, and nothing about the
- * traveller is sent.
+ * This browser keeps which legs the server took its answer for, so the
+ * buttons give way to the answer on a later visit; nothing else is kept, and
+ * nothing about the traveller is sent.
  */
 import { FLOWN_SAID, type FlownSaid } from "../observability/view-words";
 
@@ -19,6 +19,8 @@ const THANKS: Record<FlownSaid, string> = {
   had: "Thanks. You said it had Starlink.",
   didnt: "Thanks. You said it didn't have Starlink.",
 };
+/** The server answers 202 only when it holds this connection's answer. */
+const UNHEARD = "Thanks, but we couldn't count that answer.";
 
 const isSaid = (v: unknown): v is FlownSaid => FLOWN_SAID.some((s) => s === v);
 
@@ -46,28 +48,30 @@ function keep(key: string, said: FlownSaid): void {
   }
 }
 
-function send(line: string): void {
+/** Whether the server holds the answer: a 202, and nothing else. */
+async function send(line: string): Promise<boolean> {
   try {
     // The browser's own word that a program is driving it (WebDriver).
-    if (navigator.webdriver) return;
-    void fetch(TAP_PATH.join("/"), {
+    if (navigator.webdriver) return false;
+    const res = await fetch(TAP_PATH.join("/"), {
       method: "POST",
       body: line,
       headers: { "Content-Type": "text/plain" },
       credentials: "omit",
       keepalive: true,
-    }).catch(() => {});
+    });
+    return res.status === 202;
   } catch {
-    // The answer stays on this page only.
+    return false;
   }
 }
 
-function showTold(leg: HTMLElement, said: FlownSaid): void {
+function showTold(leg: HTMLElement, words: string): void {
   const buttons = leg.querySelector<HTMLElement>("[data-flown-buttons]");
   const thanks = leg.querySelector<HTMLElement>("[data-flown-thanks]");
   if (buttons) buttons.hidden = true;
   if (thanks) {
-    thanks.textContent = THANKS[said];
+    thanks.textContent = words;
     thanks.hidden = false;
   }
 }
@@ -80,16 +84,19 @@ export function wireFlownReports(): void {
     const key = leg.getAttribute("data-flown-report") ?? "";
     const before = answered[key];
     if (before) {
-      showTold(leg, before);
+      showTold(leg, THANKS[before]);
       continue;
     }
+    let sent = false;
     leg.addEventListener("click", (e: Event) => {
       const button = (e.target as Element | null)?.closest?.("[data-said]");
       const said = button?.getAttribute("data-said");
-      if (!isSaid(said) || told()[key]) return;
-      keep(key, said);
-      send(`${said} ${key}`);
-      showTold(leg, said);
+      if (!isSaid(said) || sent || told()[key]) return;
+      sent = true;
+      void send(`${said} ${key}`).then((heard) => {
+        if (heard) keep(key, said);
+        showTold(leg, heard ? THANKS[said] : UNHEARD);
+      });
     });
   }
 }

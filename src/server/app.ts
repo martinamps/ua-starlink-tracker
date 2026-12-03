@@ -8491,6 +8491,7 @@ export function createApp(
     // budget — GET is the HTML setup page and stays unmetered like other
     // pages); /check-flight/{fn} permalink SSR (runs predictions per request);
     // /static/share/* pictures, which read the same rows and draw a PNG;
+    // the flown-report tap, which works a dated page's legs out again;
     // and /badge.svg, which is the one surface deliberately designed to be
     // fetched by other people's pages — CORS-open, cacheable, and embedded at
     // whatever rate a third party's traffic dictates.
@@ -8505,6 +8506,7 @@ export function createApp(
             url.pathname.startsWith("/static/share/") ||
             url.pathname.startsWith(RECENT_PREFIX) ||
             url.pathname.startsWith(NOTICE_PREFIX) ||
+            url.pathname === FLOWN_REPORT_PATH ||
             url.pathname.startsWith("/cal/") ||
             url.pathname === "/badge.svg"
           ? "page"

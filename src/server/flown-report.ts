@@ -19,7 +19,11 @@
  *   server works the page's legs out again and takes nothing about the
  *   plane, the leg or the time from the caller.
  * - One answer per leg from one address (an IPv4 address or an IPv6 /64, as
- *   the caller cannot write it: ctx.peerIp), and ten in a day.
+ *   the caller cannot write it: ctx.peerIp), and ten taps in a day. A tap
+ *   that reached the page's legs keeps its place in the ten whether or not it
+ *   was stored: working the legs out costs a page build, so one address gets
+ *   ten such builds a day here, under the page meter that also counts the tap.
+ * - A date that no leg could be open on is turned away before any of that.
  * - Twenty per leg, so a leg's shown count can never pass twenty; and a day
  *   cap per site, so a flood across many addresses fills no disk.
  *
@@ -121,6 +125,18 @@ function arrivalOf(leg: NamedLeg, history: readonly AssignmentLogRow[]): number 
   return pick?.arrival_time ?? null;
 }
 
+/** Whether any leg of a flight on this local date could be open at `nowMs`.
+ * A flight leaving on that local date leaves between 14 h before and 36 h
+ * after that UTC midnight, and lands within a day after it leaves. */
+export function dateCanBeOpen(date: string, nowMs: number): boolean {
+  const day = Date.parse(`${date}T00:00:00Z`);
+  if (Number.isNaN(day) || new Date(day).toISOString().slice(0, 10) !== date) return false;
+  return (
+    day <= nowMs - REPORT_OPENS_AFTER_SEC * 1000 + 14 * 3600 * 1000 &&
+    day >= nowMs - REPORT_CLOSES_AFTER_SEC * 1000 - 3 * DAY_MS
+  );
+}
+
 export function reportOpen(arrival: number | null, nowSec: number): boolean {
   return (
     arrival !== null &&
@@ -146,8 +162,8 @@ export function reportLegs(
     if (!/^[A-Z]{3}$/.test(leg.origin) || seen.has(leg.origin)) continue;
     seen.add(leg.origin);
     const arrival = arrivalOf(leg, history);
-    const open = reportOpen(arrival, nowSec);
     const c = counts.get(leg.origin) ?? { had: 0, didnt: 0 };
+    const open = reportOpen(arrival, nowSec) && c.had + c.didnt < REPORTS_PER_LEG;
     if (open || c.had + c.didnt > 0) out.push({ ...leg, arrival, open, counts: c });
   }
   return out;
@@ -215,8 +231,9 @@ interface AddressMemory {
 
 /**
  * POST /static/flown/report, body "{had|didnt} {flight} {date} {airport}
- * {scope origin|-} {scope destination|-}". Always 202 for a POST, taken or
- * not, so the answer tells a prober nothing; any other method is a 405.
+ * {scope origin|-} {scope destination|-}". 202 when this address's answer
+ * for the leg is held (stored now or before), 204 when it is not, so the
+ * page thanks only a traveller who was heard; any other method is a 405.
  */
 export function createFlownReportHandler(
   db: Database,
@@ -260,19 +277,25 @@ export function createFlownReportHandler(
 
   return async (ctx) => {
     if (ctx.req.method !== "POST") return methodNotAllowed(["POST"]);
-    const accepted = empty(202, { ...BASE_RESPONSE_HEADERS, "Cache-Control": "no-store" });
+    const headers = { ...BASE_RESPONSE_HEADERS, "Cache-Control": "no-store" };
+    const heard = empty(202, headers);
+    const unheard = empty(204, headers);
     const scope = tenantScope(ctx.tenant);
     const pinned = tenantConfig(ctx.tenant);
     if (!pinned || !ctx.site.features.flownReports || !fromOurPageInABrowser(ctx.req, ctx.url)) {
       countFlownReport(scope, "other", "refused");
-      return accepted;
+      return unheard;
     }
     const line = parseReportLine(await shortBody(ctx.req, MAX_LINE));
     if (!line) {
       countFlownReport(scope, "other", "invalid");
-      return accepted;
+      return unheard;
     }
     const now = clock();
+    if (!dateCanBeOpen(line.date, now)) {
+      countFlownReport(scope, line.said, "closed");
+      return unheard;
+    }
     sweep(now);
     const memory = memoryOf(keyOf(ctx));
     const legKey = reportKey(line.flightNumber, line.date, line.origin, {
@@ -281,41 +304,41 @@ export function createFlownReportHandler(
     });
     if (memory.legs.has(legKey)) {
       countFlownReport(scope, line.said, "duplicate");
-      return accepted;
+      return heard;
     }
     memory.taken = memory.taken.filter((t) => now - t < DAY_MS);
     if (memory.taken.length >= REPORTS_PER_ADDRESS_PER_DAY) {
       countFlownReport(scope, line.said, "limited");
-      return accepted;
+      return unheard;
     }
     // Held before the page is worked out, so a second tap sent while the
-    // first waits is a duplicate too; handed back unless the tap is stored.
+    // first waits is a duplicate too. The leg is handed back unless the tap
+    // is stored; the day's place is not, since the page work is done.
     memory.taken.push(now);
     memory.legs.set(legKey, now);
-    const release = () => {
-      memory.taken.splice(memory.taken.indexOf(now), 1);
-      memory.legs.delete(legKey);
-    };
-    const page = await legsFor(ctx, line.flightNumber, line.date, line.scope);
-    const leg = page?.legs.find((l) => l.origin === line.origin && l.open);
-    if (!page || !leg) {
-      release();
-      countFlownReport(scope, line.said, "closed");
-      return accepted;
-    }
-    const nowSec = Math.floor(now / 1000);
-    // Read again here: taps from other addresses may have landed while the
-    // page was worked out, and nothing between this read and the insert waits.
-    const held = flownReportCounts(db, page.airline, line.flightNumber, line.date).get(leg.origin);
-    if (
-      (held?.had ?? 0) + (held?.didnt ?? 0) >= REPORTS_PER_LEG ||
-      flownReportsSince(db, page.airline, nowSec - 86400) >= REPORTS_PER_SITE_PER_DAY
-    ) {
-      release();
-      countFlownReport(scope, line.said, "full", leg.answer);
-      return accepted;
-    }
+    const releaseLeg = () => memory.legs.delete(legKey);
     try {
+      const page = await legsFor(ctx, line.flightNumber, line.date, line.scope);
+      const leg = page?.legs.find((l) => l.origin === line.origin && l.open);
+      if (!page || !leg) {
+        releaseLeg();
+        countFlownReport(scope, line.said, "closed");
+        return unheard;
+      }
+      const nowSec = Math.floor(now / 1000);
+      // Read again here: taps from other addresses may have landed while the
+      // page was worked out, and nothing between this read and the insert waits.
+      const held = flownReportCounts(db, page.airline, line.flightNumber, line.date).get(
+        leg.origin
+      );
+      if (
+        (held?.had ?? 0) + (held?.didnt ?? 0) >= REPORTS_PER_LEG ||
+        flownReportsSince(db, page.airline, nowSec - 86400) >= REPORTS_PER_SITE_PER_DAY
+      ) {
+        releaseLeg();
+        countFlownReport(scope, line.said, "full", leg.answer);
+        return unheard;
+      }
       recordFlownReport(
         db,
         {
@@ -330,12 +353,13 @@ export function createFlownReportHandler(
         },
         nowSec
       );
+      countFlownReport(scope, line.said, "stored", leg.answer);
+      return heard;
     } catch (err) {
-      release();
+      releaseLeg();
       logError("flown report not stored", err);
-      return accepted;
+      countFlownReport(scope, line.said, "closed");
+      return unheard;
     }
-    countFlownReport(scope, line.said, "stored", leg.answer);
-    return accepted;
   };
 }
