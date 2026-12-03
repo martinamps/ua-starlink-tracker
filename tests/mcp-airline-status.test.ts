@@ -562,9 +562,11 @@ describe("the call counter", () => {
     await askScope("ALL");
     await askScope("ALL", { airline: "zz-no-such" });
     await askScope("UA");
+    // An ask that names nothing held is still answered (success), but reads
+    // apart from a held airline's answer.
     expect(calls.map((c) => `${c.tool}:${c.airline}:${c.outcome}:${c.reason}`)).toEqual([
       `${TOOL}:all:success:none`,
-      `${TOOL}:all:success:none`,
+      `${TOOL}:all:success:not_held`,
       `${TOOL}:united:success:none`,
     ]);
   });

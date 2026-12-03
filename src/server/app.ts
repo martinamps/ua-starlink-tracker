@@ -328,6 +328,7 @@ import {
   requestClientTags,
   withSpan,
 } from "../observability";
+import { askedByRequest } from "../observability/asked-airline";
 import { indexNowKeyFile, readIndexNowKey } from "../scripts/indexnow";
 import {
   carrierPrediction,
@@ -1268,17 +1269,21 @@ function withHubNumberNote(handler: Handler): Handler {
 
 /** REST renderer over decideCarrier (check-flight-core owns the policy). */
 function resolveCarrier(
-  tenant: Tenant,
+  ctx: Pick<RequestContext, "req" | "url" | "tenant" | "reader" | "getReader">,
   flightNumber: string,
-  reader: ScopedReader,
-  getReader: RequestContext["getReader"],
   route: "check_flight" | "check_any_flight" | "predict_flight",
   notTrackedStatus: 200 | 404 = 404,
   pool: "public" | "lookup" = "public"
 ): { cfg: AirlineConfig; reader: ScopedReader } | Response {
+  const { tenant, reader, getReader } = ctx;
   const decision = decideCarrier(tenantConfig(tenant), flightNumber, { pool });
   if (decision.outcome === "not_tracked") {
-    recordUntrackedLookup(flightNumber, route);
+    recordUntrackedLookup(
+      flightNumber,
+      route,
+      tenant === "ALL" ? "ALL" : tenant.code,
+      askedByRequest(ctx.req, ctx.url)
+    );
     return notTrackedResponse(
       notTrackedStatus,
       notTrackedMessage(decision.pinnedCfg, decision.tracked, flightNumber),
@@ -1296,7 +1301,11 @@ const apiCheckFlight: Handler = async ({ req, url, reader, getReader, tenant, si
     return jsonError(400, "Missing required parameters: flight_number and date");
   }
 
-  const carrier = resolveCarrier(tenant, flightNumber, reader, getReader, "check_flight");
+  const carrier = resolveCarrier(
+    { req, url, tenant, reader, getReader },
+    flightNumber,
+    "check_flight"
+  );
   if (carrier instanceof Response) return carrier;
   const { cfg } = carrier;
   const isHub = tenant === "ALL";
@@ -1562,10 +1571,8 @@ const apiCheckAnyFlight: Handler = async ({ req, url, reader, getReader, tenant 
   // hub MCP flight tools answer them; hub /api/check-flight and
   // /api/predict-flight stay on the public pool.
   const carrier = resolveCarrier(
-    tenant,
+    { req, url, tenant, reader, getReader },
     flightNumber,
-    reader,
-    getReader,
     "check_any_flight",
     200,
     "lookup"
@@ -1718,12 +1725,16 @@ const apiCompareRoute: Handler = ({ url, getReader, tenant }) => {
   });
 };
 
-const apiPredictFlight: Handler = ({ url, reader, getReader, tenant }) => {
+const apiPredictFlight: Handler = ({ req, url, reader, getReader, tenant }) => {
   const flightNumber = url.searchParams.get("flight_number");
   if (!flightNumber) {
     return jsonError(400, "Missing flight_number");
   }
-  const carrier = resolveCarrier(tenant, flightNumber, reader, getReader, "predict_flight");
+  const carrier = resolveCarrier(
+    { req, url, tenant, reader, getReader },
+    flightNumber,
+    "predict_flight"
+  );
   if (carrier instanceof Response) return carrier;
   const { cfg } = carrier;
   // Same shape gate resolveFlightVerdict applies — /api/predict-flight had none,

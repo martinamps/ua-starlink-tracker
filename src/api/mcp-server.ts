@@ -86,6 +86,7 @@ import {
   normalizeMcpErrorReason,
   normalizeScopeTag,
 } from "../observability";
+import { askedAirlineName, askedByMcp, logAskedAirline } from "../observability/asked-airline";
 import {
   ENFORCE_ITINERARY_TIME_BUDGET,
   carrierPrediction,
@@ -286,10 +287,23 @@ type ToolErrorReason =
   | "unknown_airport"
   | "same_airport"
   | "not_tracked"
-  | "config";
+  | "config"
+  // An answer, not an error: the airline-status tool holds nothing on the
+  // airline asked for, so it reads apart from a held airline's answer.
+  | "not_held";
 
 // Kept beside the result, not on it: the result object is the wire shape.
 const toolErrorReasons = new WeakMap<ToolResult, ToolErrorReason>();
+
+// What an answer for an airline we lack was asked with, noted where the tool
+// knows it; the dispatcher, which knows the caller, records it.
+type AskedOf = { kind: "flight"; flightNumber: string } | { kind: "status"; name: unknown };
+const askedAirlines = new WeakMap<ToolResult, AskedOf>();
+
+function notedAsked(result: ToolResult, asked: AskedOf): ToolResult {
+  askedAirlines.set(result, asked);
+  return result;
+}
 
 function toolError(text: string, reason: ToolErrorReason): ToolResult {
   const result: ToolResult = { content: [{ type: "text", text }], isError: true };
@@ -797,7 +811,6 @@ function resolveFlightToolCarrier(
   }
   const decision = decideCarrier(pinnedCfg, flightNumber, { pool });
   if (decision.outcome === "not_tracked") {
-    recordUntrackedLookup(flightNumber, "mcp");
     // Single-airline surface: name only the pinned carrier — never list
     // competitor brands on its server. The hub is multi-airline, so its
     // refusal legitimately enumerates the tracked carriers.
@@ -816,7 +829,10 @@ function resolveFlightToolCarrier(
     const known = decision.pinnedCfg
       ? retiredCodeNote(flightNumber)
       : untrackedAirlineInfo(flightNumber)?.summary;
-    return toolError(known ? `${text}\n\n${known}` : text, "not_tracked");
+    return notedAsked(toolError(known ? `${text}\n\n${known}` : text, "not_tracked"), {
+      kind: "flight",
+      flightNumber,
+    });
   }
   return { cfg: decision.cfg, reader: carrierReader(decision, reader, getReader) };
 }
@@ -2970,7 +2986,7 @@ function toolGetAirlineStarlinkStatus(
   if (reader.scope === "ALL") {
     const stat = (code: string) => getReader(code as Scope).getPerAirlineStats()[0];
     if (none) return textResult(airlineListText(stat));
-    if (!match) return textResult(NOT_HELD_TEXT);
+    if (!match) return notHeld(textResult(NOT_HELD_TEXT), raw);
     return textResult(airlineStatusText(match, { stat, fleetStatsCountsIt: hubCountsFleet }));
   }
 
@@ -2982,7 +2998,7 @@ function toolGetAirlineStarlinkStatus(
     const text = `This server covers ${cfg.name} only. ${elsewhere}`;
     // Another airline we hold is demand for the hub's answer, counted like a
     // flight number this server doesn't cover. Anything else is just answered.
-    return match ? toolError(text, "not_tracked") : textResult(text);
+    return match ? toolError(text, "not_tracked") : notHeld(textResult(text), raw);
   }
   if (!own) {
     return textResult(`We hold no dated statement from ${cfg.name}. That is not a "no".`);
@@ -2993,6 +3009,13 @@ function toolGetAirlineStarlinkStatus(
       { stat: () => reader.getPerAirlineStats()[0], fleetStatsCountsIt: () => true }
     )
   );
+}
+
+/** A status answer for an airline no entry holds: counted as `not_held` and
+ * its name logged. The answer itself is unchanged. */
+function notHeld(result: ToolResult, asked: unknown): ToolResult {
+  toolErrorReasons.set(result, "not_held");
+  return notedAsked(result, { kind: "status", name: asked });
 }
 
 function rpcError(id: string | number | null, code: number, message: string): JsonRpcError {
@@ -3148,6 +3171,23 @@ function routeToolLivePage(
   return routeLivePage(cfg, reader, airports.origin, airports.destination);
 }
 
+function recordAskedAirline(result: ToolResult, scope: Scope, clientClass: string): void {
+  const asked = askedAirlines.get(result);
+  if (!asked) return;
+  const by = askedByMcp(clientClass);
+  if (asked.kind === "flight") {
+    recordUntrackedLookup(asked.flightNumber, "mcp", scope, by);
+  } else {
+    logAskedAirline({
+      kind: "status",
+      name: askedAirlineName(asked.name),
+      route: "mcp",
+      site: scope,
+      by,
+    });
+  }
+}
+
 async function handleToolsCall(
   reader: ScopedReader,
   getReader: GetReader,
@@ -3222,6 +3262,7 @@ async function handleToolsCall(
     clientClass,
     toolErrorReasons.get(result)
   );
+  recordAskedAirline(result, scope, clientClass);
   return rpcResult(id, result);
 }
 
