@@ -354,13 +354,13 @@ function placeLabels(drawn: Drawn[], bounds: Box, font: number): Named {
     const stem = c.leader ? stemBox(c.leader) : null;
     const hits = (b: Box) => overlaps(roomy, b) || (stem !== null && overlaps(stem, b));
     return (
-      taken.filter(hits).length +
-      marks.filter(
+      taken.some(hits) ||
+      marks.some(
         (m) =>
           overlaps(c.box, m.box) ||
           (stem !== null && !(m.of === d && m.last) && overlaps(stem, m.box))
-      ).length +
-      segments.filter(([p, q]) => crosses(p, q, c.box)).length
+      ) ||
+      segments.some(([p, q]) => crosses(p, q, c.box))
     );
   };
   const taking = (c: PlacedLabel) => [c.box, ...(c.leader ? [stemBox(c.leader)] : [])];
@@ -377,7 +377,7 @@ function placeLabels(drawn: Drawn[], bounds: Box, font: number): Named {
     if (i === order.length) return [];
     for (const c of spots.get(order[i]) ?? []) {
       if (budget-- <= 0) return null;
-      if (clashes(order[i], c, taken) > 0) continue;
+      if (clashes(order[i], c, taken)) continue;
       const rest = search(i + 1, [...taken, ...taking(c)]);
       if (rest) return [c, ...rest];
     }
@@ -411,7 +411,7 @@ function placeLabels(drawn: Drawn[], bounds: Box, font: number): Named {
       .filter((d) => !above.includes(d))
       .find((d) => {
         const taken = [...stemsUp, ...[...labels.values()].flatMap(taking)];
-        const free = spots.get(d)?.find((c) => clashes(d, c, taken) === 0);
+        const free = spots.get(d)?.find((c) => !clashes(d, c, taken));
         if (free) labels.set(d, free);
         return !free;
       });
