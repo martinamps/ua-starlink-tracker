@@ -26,6 +26,7 @@ import { placeholders } from "./sql/fragments";
 
 export type SourceId =
   | "sheet_scrape"
+  | "sheet_tabs"
   | "united_site"
   | "flight_schedule"
   | "fleet_roster"
@@ -83,6 +84,16 @@ export const SOURCES: Record<SourceId, SourceDef> = {
     cadence: "hourly",
     quietAfterHours: HOURLY_QUIET_HOURS,
     feedsPages: true,
+    scopes: only("UA"),
+  },
+  // A read can succeed while holding a tab it could not read (deleted
+  // upstream, or failing to load), so sheet_scrape stays fresh. This one is
+  // good only when every tab was read: a hold that outlasts the threshold
+  // alarms, and a person sorts that tab's tails.
+  sheet_tabs: {
+    label: "Community sheet, every tab read",
+    cadence: "hourly",
+    quietAfterHours: HOURLY_QUIET_HOURS,
     scopes: only("UA"),
   },
   united_site: {

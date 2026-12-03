@@ -24,7 +24,9 @@
  *                    exit_error | parse_error | spawn_error | partial |
  *                    aborted | scrape_error | noop | shed            (~13)
  *   reason:          breaker | bucket | queue | budget — fr24 assignments|routes
- *                    status:shed only (normalizeLookupShedReason)      (4)
+ *                    status:shed only (normalizeLookupShedReason)      (4);
+ *                    vanished | failed — sheet.tab_held only
+ *                    (normalizeSheetHoldReason)                          (2)
  *   caller:          page | api | extension | mcp | other — fr24 assignments|routes
  *                    status:shed and flight_lookup.untracked only
  *                    (classifyLookupCaller; mcp from the route)          (5)
@@ -81,7 +83,7 @@
  *                    not_found (normalizeAnswerKind)                     (5)
  *   via:             plan.view: link | form (normalizePlanVia)           (2)
  *   found:           plan.view: found | none (normalizePlanFound)        (2)
- *   source:          source.* metrics only: SourceId in database/source-health.ts (15).
+ *   source:          source.* metrics only: SourceId in database/source-health.ts (16).
  *                    (scraper.sync and others carry their own `source` values)
  *   kind:            source.failure: error | timeout | blocked | empty | refused |
  *                    partial                                         (6)
@@ -936,6 +938,10 @@ export function normalizeChartRejectReason(raw: string | null | undefined): stri
   return raw && CHART_REJECT_REASONS.has(raw) ? raw : "other";
 }
 
+export function normalizeSheetHoldReason(raw: string | null | undefined): string {
+  return raw === "vanished" || raw === "failed" ? raw : "other";
+}
+
 // ============ Metric Names ============
 
 /**
@@ -956,6 +962,10 @@ export const COUNTERS = {
   // Sheet tab list drifted from the gids we know (utils.ts reconcileSheetTabs) —
   // tags: state (vanished_empty|vanished_listed|new), airline
   SHEET_TAB_DRIFT: "sheet.tab_drift",
+  // One per held tab per read: its stored listings stood while the other tabs
+  // were read (database.ts updateDatabase, utils.ts MAX_HELD_SHEET_TABS) —
+  // tags: reason (vanished|failed), airline
+  SHEET_TAB_HELD: "sheet.tab_held",
   // A United Express listing whose scheduled legs all name another regional
   // carrier than the sheet's, so the legs' carrier is shown
   // (database/operator-evidence.ts) — tags: fleet, airline

@@ -1165,6 +1165,15 @@ export function getSheetListedTails(db: Database): {
   };
 }
 
+/** Tabs a read could not read (fetchAllSheets' `held`), whose stored rows
+ * stand as they are instead of being replaced. A tab is its gid and its
+ * workbook (`fleet`): the two workbooks reuse small gids. */
+export interface SheetHold {
+  tabs: ReadonlyArray<{ gid: string; fleet: string }>;
+  /** Every tail the read saw on a tab it did read, Starlink or not. */
+  readTails: ReadonlySet<string>;
+}
+
 /** Returns the refusal reason when the parsed roster fails the sanity floor
  * (nothing written), or null when the replace proceeded. */
 export function updateDatabase(
@@ -1177,12 +1186,23 @@ export function updateDatabase(
   modNotes?: TailModNote[],
   /** Filled with the tails whose sheet row read Starlink at the last accepted
    * read and does not now. */
-  takenBack: string[] = []
+  takenBack: string[] = [],
+  hold?: SheetHold
 ): string | null {
+  // A held tab's rows are neither replaced nor counted in the floor: the floor
+  // weighs this read against the rows it replaces, so a held tab can't lift a
+  // read whose other tabs came back mostly empty past it.
+  const heldTabs = hold?.tabs ?? [];
+  // Rows are written with fleet `?? "express"`; an older NULL reads the same.
+  const isHeld = heldTabs
+    .map(() => "(sheet_gid = ? AND COALESCE(fleet, 'express') = ?)")
+    .join(" OR ");
+  const heldParams = heldTabs.flatMap((t) => [t.gid, t.fleet]);
+  const notHeld = heldTabs.length > 0 ? ` AND NOT (${isHeld})` : "";
   const existingSheetRows = (
     db
-      .query(`SELECT COUNT(*) AS n FROM starlink_planes WHERE ${SHEET_ROSTER_WHERE}`)
-      .get(airline) as { n: number }
+      .query(`SELECT COUNT(*) AS n FROM starlink_planes WHERE ${SHEET_ROSTER_WHERE}${notHeld}`)
+      .get(airline, ...heldParams) as { n: number }
   ).n;
   const refusal = rosterReplaceRefusal(starlinkAircraft.length, existingSheetRows);
   if (refusal) {
@@ -1260,12 +1280,41 @@ export function updateDatabase(
       fleetAircraftTypes.set(row.tail_number, row.aircraft_type);
     }
 
-    if (modNotes) replaceSheetModNotes(db, airline, modNotes);
+    const heldTails = new Set(
+      heldTabs.length > 0
+        ? (
+            db
+              .query(
+                `SELECT TailNumber FROM starlink_planes WHERE ${SHEET_ROSTER_WHERE} AND (${isHeld})`
+              )
+              .all(airline, ...heldParams) as { TailNumber: string }[]
+          ).map((r) => r.TailNumber)
+        : []
+    );
+    // The tail now on a tab this read did read: that row speaks for it.
+    const dropHeldRow =
+      heldTails.size > 0
+        ? db.query(
+            `DELETE FROM starlink_planes WHERE TailNumber = ? AND ${SHEET_ROSTER_WHERE} AND (${isHeld})`
+          )
+        : null;
+
+    if (modNotes) {
+      replaceSheetModNotes(
+        db,
+        airline,
+        modNotes,
+        undefined,
+        heldTabs.length > 0 ? hold?.readTails : undefined
+      );
+    }
 
     // Update meta data
     // Only delete spreadsheet planes, preserve discovered ones (sheet_gid = 'discovery')
-    db.query(`DELETE FROM starlink_planes WHERE ${SHEET_ROSTER_WHERE}`).run(airline);
-    setMeta(db, "totalAircraftCount", totalAircraftCount, airline);
+    db.query(`DELETE FROM starlink_planes WHERE ${SHEET_ROSTER_WHERE}${notHeld}`).run(
+      airline,
+      ...heldParams
+    );
     stampLastUpdated(db, airline, "sheet-scrape");
 
     // Raw sheet tallies. These are a FALLBACK floor, not the published number:
@@ -1275,8 +1324,10 @@ export function updateDatabase(
     // entire operation (their Delta/American/Alaska flying included), which
     // inflated the published UA fleet to 1,818 against a real roster of ~1,641
     // and United's own pipeline sheet's 1,623, understating coverage by ~3.5
-    // points (and express by ~18).
-    for (const [fleetType, stats] of Object.entries(fleetStats)) {
+    // points (and express by ~18). A read that held a tab summed only part of
+    // the sheet, so the last whole read's floor stands.
+    if (heldTabs.length === 0) setMeta(db, "totalAircraftCount", totalAircraftCount, airline);
+    for (const [fleetType, stats] of heldTabs.length > 0 ? [] : Object.entries(fleetStats)) {
       for (const [metric, value] of Object.entries(stats)) {
         const key = `${fleetType}${metric.charAt(0).toUpperCase() + metric.slice(1)}`;
         setMeta(
@@ -1332,6 +1383,7 @@ export function updateDatabase(
         continue;
       }
       written.add(tailNumber);
+      if (heldTails.delete(tailNumber)) dropHeldRow?.run(tailNumber, airline, ...heldParams);
 
       // Sheet value wins if present; otherwise preserve what we had; otherwise
       // fall back to united_fleet (FR24-sourced). Prevents blank sheet cells
@@ -1397,7 +1449,16 @@ export function updateDatabase(
       );
     }
 
-    for (const tail of sheetListedBefore) if (!written.has(tail)) takenBack.push(tail);
+    // A held row is no take-back: nobody has read its tab. Unless the read
+    // met the tail on a tab it did read, without Starlink: that row speaks.
+    for (const tail of heldTails) {
+      if (!hold?.readTails.has(tail)) continue;
+      heldTails.delete(tail);
+      dropHeldRow?.run(tail, airline, ...heldParams);
+    }
+    for (const tail of sheetListedBefore) {
+      if (!written.has(tail) && !heldTails.has(tail)) takenBack.push(tail);
+    }
 
     // Purge discovery false-positives that have since verified as not-Starlink
     db.query(

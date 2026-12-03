@@ -43,6 +43,27 @@ export const FLEET_SHEETS = [
 
 export const SHEET_FETCH_TIMEOUT_MS = 30_000;
 
+/** Tabs one read may hold (of the 22 it reads). A held tab's stored listings
+ * stand as they are while every other tab is read, so one deleted or broken
+ * tab no longer stops new tails everywhere (27 Oct to 17 Nov 2026, a deleted
+ * tab stopped them all for three weeks). More than this at once is not one
+ * tab's trouble but the sheet's or ours (Google refusing us, a tab list that
+ * parsed wrong); holding most of the roster under a fresh stamp would hide
+ * that, so such a read still fails closed. */
+export const MAX_HELD_SHEET_TABS = 2;
+
+/** Why a tab's stored listings are held: it is gone from the live tab list
+ * while listings still cite it, or its export failed this read. */
+export type SheetHoldReason = "vanished" | "failed";
+
+export const sheetTabKey = (fleet: string, gid: number | string) => `${fleet}:${gid}`;
+
+export interface HeldSheetTab {
+  gid: number;
+  fleet: string;
+  reason: SheetHoldReason;
+}
+
 export interface SheetTab {
   gid: number;
   name: string;
@@ -81,8 +102,8 @@ export interface TabReconciliation {
   fetch: number[];
   /** Deleted upstream and nothing listed from it: safe to skip. */
   vanishedEmpty: number[];
-  /** Deleted upstream while listings still cite it: replacing the roster
-   * would delete those listings, so the scrape refuses. */
+  /** Deleted upstream while listings still cite it: the scrape holds those
+   * listings (MAX_HELD_SHEET_TABS) until a person sorts the tab's tails. */
   vanishedListed: number[];
   added: SheetTab[];
 }
@@ -120,12 +141,8 @@ function reportTabDrift(fleet: string, r: TabReconciliation): void {
       warn(`Sheet tab gid=${gid} (${fleet}) no longer exists and lists nothing; skipping it`)
     );
   }
-  for (const gid of r.vanishedListed) {
-    count("vanished_listed");
-    logError(
-      `Sheet tab gid=${gid} (${fleet}) no longer exists but starlink_planes still lists tails from it; refusing the roster replace`
-    );
-  }
+  // Logged by the scrape with the hold it causes (sheet-scrape.ts).
+  for (const _ of r.vanishedListed) count("vanished_listed");
   for (const tab of r.added) {
     count("new");
     once(`new:${tab.gid}`, () =>
@@ -260,8 +277,9 @@ function statusCell(row: Record<string, string>): string | undefined {
 // Function to fetch all CSV data and filter for Starlink WiFi
 export async function fetchAllSheets(
   opts: {
-    /** sheet_gid values starlink_planes currently lists from. */
-    listedGids?: ReadonlySet<string>;
+    /** Tabs starlink_planes currently lists from, as sheetTabKey(fleet, gid):
+     * the two workbooks reuse small gids. */
+    listedTabs?: ReadonlySet<string>;
     fetchTabs?: typeof fetchSheetTabs;
     fetchCsv?: typeof fetchSheetCsv;
     /** UTC YYYY-MM-DD the hangar notes' year-less dates are read against. */
@@ -269,31 +287,32 @@ export async function fetchAllSheets(
   } = {}
 ) {
   const {
-    listedGids = new Set<string>(),
+    listedTabs = new Set<string>(),
     fetchTabs = fetchSheetTabs,
     fetchCsv = fetchSheetCsv,
     today = utcToday(),
   } = opts;
   const modNotes = new Map<string, ParsedModNote & { tail: string }>();
   const sheetOrder: SheetOrderRow[] = [];
+  const readTails = new Set<string>();
   const exportUrls: Array<{ gid: number; fleet: string; docId: string }> = [];
-  const blockingGids: number[] = [];
+  const held: HeldSheetTab[] = [];
+  const tooManyHeld = () =>
+    new Error(
+      `fetchAllSheets: ${held.length} tab(s) unreadable (${held.map((h) => `gid ${h.gid} ${h.reason}`).join(", ")}), more than the ${MAX_HELD_SHEET_TABS} a read may hold; aborting to avoid a partial DELETE in updateDatabase`
+    );
   for (const sheet of FLEET_SHEETS) {
     const r = reconcileSheetTabs(
       sheet.gids,
       await fetchTabs(sheet.docId),
-      listedGids,
+      new Set(sheet.gids.filter((g) => listedTabs.has(sheetTabKey(sheet.fleet, g))).map(String)),
       sheet.ignoredGids
     );
     reportTabDrift(sheet.fleet, r);
-    blockingGids.push(...r.vanishedListed);
+    for (const gid of r.vanishedListed) held.push({ gid, fleet: sheet.fleet, reason: "vanished" });
     for (const gid of r.fetch) exportUrls.push({ gid, fleet: sheet.fleet, docId: sheet.docId });
   }
-  if (blockingGids.length > 0) {
-    throw new Error(
-      `fetchAllSheets: tab(s) ${blockingGids.join(", ")} deleted upstream while still listed; aborting to avoid deleting their listings`
-    );
-  }
+  if (held.length > MAX_HELD_SHEET_TABS) throw tooManyHeld();
   const warnedWifi = new Set<string>();
   const starlinkAircraft: Record<string, string>[] = [];
 
@@ -303,11 +322,13 @@ export async function fetchAllSheets(
   let expressStarlink = 0;
   let mainlineStarlink = 0;
 
-  const failedGids: string[] = [];
-
   for (const sheet of exportUrls) {
     try {
-      const { rows } = parseCSV(await fetchCsv(sheet.docId, sheet.gid));
+      const body = await fetchCsv(sheet.docId, sheet.gid);
+      // A tab made private answers 200 with a sign-in page, which parses to
+      // rows with no Starlink in them and would take back every tail on it.
+      if (/^\s*</.test(body)) throw new Error("export answered with a web page, not CSV");
+      const { rows } = parseCSV(body);
 
       // Add to the appropriate fleet total
       if (sheet.fleet === "express") {
@@ -327,6 +348,7 @@ export async function fetchAllSheets(
       for (const row of rows) {
         const tail = sheetRowTail(row);
         if (!tail) continue;
+        readTails.add(tail);
         const note = parseModNote(
           { note: statusCell(row), toReceiveStarlink: row["To Rcv Starlink"] },
           today
@@ -408,15 +430,11 @@ export async function fetchAllSheets(
       }
     } catch (err) {
       logError(`Failed to fetch sheet with gid=${sheet.gid}`, err);
-      failedGids.push(String(sheet.gid));
+      held.push({ gid: sheet.gid, fleet: sheet.fleet, reason: "failed" });
     }
   }
 
-  if (failedGids.length > 0) {
-    throw new Error(
-      `fetchAllSheets: ${failedGids.length} sheet(s) failed (gids: ${failedGids.join(", ")}); aborting to avoid partial DELETE in updateDatabase`
-    );
-  }
+  if (held.length > MAX_HELD_SHEET_TABS) throw tooManyHeld();
 
   // Total counts across both fleets
   const totalAircraftCount = expressTotal + mainlineTotal;
@@ -427,6 +445,10 @@ export async function fetchAllSheets(
     starlinkAircraft,
     modNotes: [...modNotes.values()],
     sheetOrder,
+    /** Tabs whose stored listings stand this read (updateDatabase's hold). */
+    held,
+    /** Every tail on a tab this read did read, Starlink or not. */
+    readTails,
     fleetStats: {
       express: {
         total: expressTotal,

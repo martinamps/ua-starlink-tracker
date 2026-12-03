@@ -19,10 +19,16 @@ import {
 } from "../database/database";
 import { applySubfleetOrder } from "../database/sheet-mod-notes";
 import { failureKindOf, recordSourceFailure, recordSourceSuccess } from "../database/source-health";
-import { COUNTERS, metrics, normalizeAirlineTag, withSpan } from "../observability";
+import {
+  COUNTERS,
+  metrics,
+  normalizeAirlineTag,
+  normalizeSheetHoldReason,
+  withSpan,
+} from "../observability";
 import type { JobRunContext } from "../utils/job-runner";
 import { info, error as logError } from "../utils/logger";
-import { fetchAllSheets } from "../utils/utils";
+import { type HeldSheetTab, fetchAllSheets, sheetTabKey } from "../utils/utils";
 import { refreshPipelineAfterTakeBack } from "./fleet-progress-tails";
 import { pingFirstRead } from "./indexnow";
 import { runPrecisionStep } from "./precision-backtest";
@@ -32,7 +38,38 @@ export interface SheetScrapeResult {
   outcome: "success" | "refused" | "error" | "abandoned";
   refusal?: string;
   total: number;
+  /** Tabs whose stored listings stood this read. */
+  held?: number;
   starlinkCount: number;
+}
+
+/** A held tab is a person's to sort: say so every read, loudly, and keep
+ * the "every tab read" source failing so a hold that lasts alarms. A refused
+ * read wrote nothing, so it says nothing about the tabs. */
+function reportSheetHolds(
+  db: Database,
+  held: readonly HeldSheetTab[],
+  listed: ReadonlyArray<{ sheet_gid: string | null; fleet: string | null; n: number }>,
+  refusal: string | null
+): void {
+  if (!refusal && held.length === 0) recordSourceSuccess(db, "sheet_tabs", "UA");
+  if (!refusal && held.length > 0) recordSourceFailure(db, "sheet_tabs", "UA", "partial");
+  for (const h of held) {
+    metrics.increment(COUNTERS.SHEET_TAB_HELD, {
+      airline: normalizeAirlineTag("UA"),
+      reason: normalizeSheetHoldReason(h.reason),
+    });
+    const stored =
+      listed.find((r) => r.sheet_gid === String(h.gid) && (r.fleet ?? "express") === h.fleet)?.n ??
+      0;
+    const what =
+      h.reason === "vanished"
+        ? "no longer exists upstream; once its tails are sorted, drop its gid from FLEET_SHEETS"
+        : "failed to load";
+    logError(
+      `Sheet tab gid=${h.gid} (${h.fleet}) ${what}. ${refusal ? "The read was refused, so nothing changed" : `Holding its ${stored} stored listings as they are; every other tab was read`}`
+    );
+  }
 }
 
 export async function runSheetScrape(
@@ -61,17 +98,26 @@ export async function runSheetScrape(
         logError("Precision score failed; the sheet read goes on", err);
       }
       try {
-        const listedGids = new Set(
-          (
-            db
-              .query(`SELECT DISTINCT sheet_gid FROM starlink_planes WHERE ${SHEET_ROSTER_WHERE}`)
-              .all("UA") as { sheet_gid: string | null }[]
-          ).flatMap((r) => (r.sheet_gid ? [r.sheet_gid] : []))
-        );
-        const { totalAircraftCount, starlinkAircraft, fleetStats, modNotes, sheetOrder } =
-          await fetchSheets({
-            listedGids,
-          });
+        const listed = (
+          db
+            .query(
+              `SELECT sheet_gid, fleet, COUNT(*) AS n FROM starlink_planes WHERE ${SHEET_ROSTER_WHERE} GROUP BY sheet_gid, fleet`
+            )
+            .all("UA") as { sheet_gid: string | null; fleet: string | null; n: number }[]
+        ).filter((r) => r.sheet_gid);
+        const {
+          totalAircraftCount,
+          starlinkAircraft,
+          fleetStats,
+          modNotes,
+          sheetOrder,
+          held = [],
+          readTails = new Set<string>(),
+        } = await fetchSheets({
+          listedTabs: new Set(
+            listed.map((r) => sheetTabKey(r.fleet ?? "express", r.sheet_gid as string))
+          ),
+        });
         // A run the job runner has abandoned (stuck escape) can still have its
         // sheet fetch resolve minutes later. Its DELETE/re-INSERT + lastUpdated
         // stamp would silently regress the successor's roster under a fresh
@@ -89,8 +135,11 @@ export async function runSheetScrape(
           fleetStats,
           "UA",
           modNotes,
-          takenBack
+          takenBack,
+          { tabs: held.map((h) => ({ gid: String(h.gid), fleet: h.fleet })), readTails }
         );
+        reportSheetHolds(db, held, listed, refusal);
+        span.setTag("sheet_tabs_held", held.length);
         if (refusal) {
           // Roster sanity floor tripped (e.g. 200-with-HTML parsed to ~0 rows)
           // — same observable shape as fleet-sync's aborted path.
@@ -106,7 +155,7 @@ export async function runSheetScrape(
           metrics.increment(COUNTERS.SCRAPER_SYNC, {
             source: "sheet",
             airline: normalizeAirlineTag("UA"),
-            status: "success",
+            status: held.length > 0 ? "partial" : "success",
           });
           recordSourceSuccess(db, "sheet_scrape", "UA");
           span.setTag("total_aircraft", totalAircraftCount);
@@ -167,6 +216,7 @@ export async function runSheetScrape(
         }
         return {
           outcome: "success",
+          held: held.length,
           total: totalAircraftCount,
           starlinkCount: starlinkAircraft.length,
         };
