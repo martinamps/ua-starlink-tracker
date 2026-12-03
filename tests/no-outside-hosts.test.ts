@@ -177,7 +177,9 @@ describe.skipIf(!CHROMIUM)("a browser Playwright launches", () => {
     const context = await (await launched()).newContext();
     try {
       const page = await context.newPage();
-      await expect(page.goto("https://vendor.example/page", { timeout: 10_000 })).rejects.toThrow();
+      // The page's own fetch goes first, from about:blank. After a refused
+      // navigation Chromium commits its error page a moment later, and under a
+      // full run's load that commit could destroy an evaluate's context midway.
       const fetched = await page.evaluate(() =>
         fetch("https://vendor.example/data").then(
           () => "sent",
@@ -185,9 +187,10 @@ describe.skipIf(!CHROMIUM)("a browser Playwright launches", () => {
         )
       );
       expect(fetched).toBe("refused");
+      await expect(page.goto("https://vendor.example/page", { timeout: 10_000 })).rejects.toThrow();
       expect(takeRefusals()).toEqual([
-        { way: "browser", url: "https://vendor.example/page" },
         { way: "browser", url: "https://vendor.example/data" },
+        { way: "browser", url: "https://vendor.example/page" },
       ]);
     } finally {
       await context.close();
