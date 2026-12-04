@@ -5,6 +5,8 @@
  * and from `sm` up the page is laid out as before. Shapes, not counts.
  */
 import { beforeAll, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { SITES, siteAirline } from "../src/airlines/registry";
 import { createApp } from "../src/server/app";
 import { bodyOf, openSnapshot } from "./helpers";
@@ -108,6 +110,52 @@ describe("a home says who Starlink is free for and links the fleet above the for
       expect(main).toContain(`for ${siteAirline(site).freeForMembersOf} members`);
     }
   );
+
+  // An inline link's padding widens what a finger can hit and adds nothing to
+  // its row's height. On rows shorter than a link's box, two wrapped rows of
+  // links share a strip, and a tap there opens the lower one. Read from the
+  // classes and the compiled stylesheet, since a test has no layout to measure.
+  const css = readFileSync(join(import.meta.dir, "..", "static", "tailwind.css"), "utf8");
+  const rem = (name: string) => Number(css.match(new RegExp(`--${name}:([\\d.]+)rem`))?.[1]);
+  const step = (classes: string[], prefix: string) => {
+    const hit = classes.find((c) => c.startsWith(prefix));
+    return hit ? Number(hit.slice(prefix.length)) * rem("spacing") : Number.NaN;
+  };
+  // Segoe UI's glyph box, the tallest in the body font stack, is 1.33 em.
+  const TALLEST_GLYPH_BOX_EM = 1.4;
+  const TEXT_SM_ROW_REM = 1.25;
+
+  test.each(noteSites.map((s) => [s.canonicalHost] as const))(
+    "%s: a row of the line holds a whole link, and one row takes no more of the page than before",
+    async (host) => {
+      const { text } = await bodyOf(app, "/", host);
+      const note = (headerOf(text).match(/<p[ >][\s\S]*?<\/p>/g) ?? [])[1] ?? "";
+      expect(note).toMatch(/^<p class="[^"]*\btext-sm\b/);
+      const rows = note.match(/^<p[^>]*><span class="([^"]*)">/)?.[1].split(" ") ?? [];
+      expect(rows).toContain("block");
+      const row = step(rows, "leading-");
+      const links = [...note.matchAll(/<a id="home-[a-z]+-link" [^>]*class="([^"]*)"/g)];
+      expect(links).toHaveLength(2);
+      for (const [, classes] of links) {
+        const padding = step(classes.split(" "), "py-");
+        expect(padding).toBeGreaterThan(0);
+        expect(row).toBeGreaterThanOrEqual(rem("text-sm") * TALLEST_GLYPH_BOX_EM + 2 * padding);
+      }
+      // The negative margin gives back what the taller row adds.
+      expect(row - 2 * step(rows, "-my-")).toBe(TEXT_SM_ROW_REM);
+    }
+  );
+
+  test("a label that drops a word on a narrow phone capitalizes what is left, from the same width", async () => {
+    for (const site of noteSites) {
+      const { text } = await bodyOf(app, "/", site.canonicalHost);
+      const link = headerOf(text).match(/<a id="home-fleet-link" [^>]*class="([^"]*)">(.*?)<\/a>/);
+      expect(link?.[2].replace(/<[^>]+>/g, "")).toMatch(/^(Whole fleet|Fleet) →$/);
+      const dropped = link?.[2].match(/<span class="(max-\[\d+px\]):hidden">/)?.[1];
+      const capitalized = link?.[1].split(" ").find((c) => c.endsWith(":capitalize"));
+      expect(capitalized).toBe(dropped ? `${dropped}:capitalize` : undefined);
+    }
+  });
 
   test("no other home carries the line", async () => {
     for (const site of Object.values(SITES)) {
