@@ -116,11 +116,12 @@ describe("where the sentence goes", () => {
       expect(stoodAt, slug).toBeGreaterThanOrEqual(2 * stored);
       if (stored === 0) expect(stoodAt, slug).toBe(0);
       expect(readBack, slug).toBeGreaterThanOrEqual(2 * (over.length - stored));
+      // The source follows United's words, then our count.
       const answer = plain(html.slice(html.indexOf(fleetWide)));
       expect(answer, slug).toMatch(
         closingCount(dayCounts, "2026-12-31") === null
-          ? /by the end of 2027\. The end of 2026 has passed: we stored no count for Dec 31, 2026; read back from today's list by listing date, it comes to [\d,]+ for the whole fleet, /
-          : /by the end of 2027\. The end of 2026 has passed: our count for the whole fleet stood at [\d,]+ on Dec 31, 2026, /
+          ? /by the end of 2027\. Source: [^.]+\. The end of 2026 has passed: we stored no count for Dec 31, 2026; read back from today's list by listing date, it comes to [\d,]+ for the whole fleet, /
+          : /by the end of 2027\. Source: [^.]+\. The end of 2026 has passed: our count for the whole fleet stood at [\d,]+ on Dec 31, 2026, /
       );
     }
     db.close();
