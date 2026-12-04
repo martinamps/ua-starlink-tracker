@@ -58,11 +58,15 @@ export interface AssignedDeparture {
  * on while the page's settled answer is a later departure's.
  */
 export interface UnheldDeparture {
-  origin: string;
-  destination: string;
-  /** When we expect it to leave (unix seconds). */
+  /** Both null when the days we know do not agree on the route this day
+   * flies: the day is named and no airport is. */
+  origin: string | null;
+  destination: string | null;
+  /** When we expect it to leave (unix seconds); with no route, the soonest
+   * of the times it may. */
   expected: number;
-  /** IANA zone of the departure airport. */
+  /** IANA zone of the departure airport; with no route, of the airport that
+   * `expected` is read at. */
   zone: string;
   /** YYYY-MM-DD at the departure airport: the dated page that looks it up. */
   date: string;
@@ -74,6 +78,11 @@ export interface UnheldDeparture {
    * page has no settled answer to open with; the dated page says what we
    * hold of that plane. Never set without `scheduled`. */
   named: boolean;
+  /** On a row with no route, on a date we hold another departure of the
+   * number for: the leg its airport last flew, which our days no longer
+   * settle. Its check asks about this leg, since the date alone answers the
+   * held one and looks nothing up. */
+  sameDayLeg?: { origin: string; destination: string };
 }
 
 /** Server-assembled facts for a /check-flight/{fn} permalink — the page's
