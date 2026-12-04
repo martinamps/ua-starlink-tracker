@@ -627,6 +627,10 @@ that claim.
 | `starlink.fleet_progress.unattributed` | `aircraft_type`, `airline`: aircraft Alaska counts as connected that we can't yet name by registration (its connected count minus our equipped listings). Persistently above 0 = manual tail attribution backlog |
 | `starlink.fleet_progress.chart_rejected` | Counter. `stage` (`parse`/`sync`/`settle`/`read`), `reason`, `airline`: Alaska's chart failed its bounds (a date that is no real day, in the future or too old; a count out of range; a type or total far from our fleet list). At `parse` the last good chart is kept; at `sync` and `read` the chart is stored but leaves the headline, and our named count leads. `settle` counts beside `sync` when that refused chart also called a type "Update complete": no tail of any type is settled from it. Any value above 0 wants a look at Alaska's page and our fleet list |
 | `starlink.fleet.equipped` | `airline`: the headline equipped count (5-min sweep) |
+| `starlink.day_count.age_seconds` | `airline` (every enabled airline): seconds since the last write to that airline's newest row in `equipped_by_day`, which the 5-min sweep writes just before it sends this. Normally under 300. With no row stored it is the age since the epoch, so a monitor fires. A passed target's day is stated from the row written in that day's last half hour UTC (`closingCount`), so an age over ~10 minutes late in a UTC day means that day will read "not stored" on the pages |
+| `starlink.day_count.days_behind` | `airline`: UTC days from the newest stored day to today's; 0 normally, 1 for the minutes after midnight before the first run. Not sent with no row |
+| `starlink.day_count.yesterday_closed` | `airline`: `1` where yesterday's row was written in its last half hour UTC, so the pages can state that day's count; `0` where they will say no count was stored. The sweep also logs one line a day per process, at its first run of the day: a warning naming each airline whose day did not close, with its last write (`No count stored in the last half hour of …`), or an info line that all closed |
+| `starlink.day_count.equipped` | `airline`: the count on the newest stored row, to set beside `fleet.equipped`. Alaska's row is its own list's count, not the programme figure its pages show; no Alaska page states it. Not sent with no row |
 | `starlink.alaska_status.unknown_fields`, `.new_fields`, `.wifi_like_fields` | `airline:alaska`, once a day (`alaska_field_report`, src/scripts/alaska-field-report.ts): field names in Alaska's flight-status data that our reader does not use, those first seen in the last day, and those whose name reads like Wi-Fi. The names come from answers the verifier already fetched (no request of its own), are kept in the `meta` row `AS:alaska_status_fields` with when each was first seen, and are listed in the job's log lines (`alaska-fields: …`); a value is never read, stored or logged. `new_fields` above 0 after the first day, or `wifi_like_fields` above 0 at any time, wants a look: it is how a per-aircraft Wi-Fi field would first show. An object keyed by data (airports, tails, days) is one path, `name{}`, so its keys are not kept as names. The row holds at most 500 names; at 500 the job warns each day (`alaska-fields: the list holds its 500 names and keeps no new one…`), since a full row would drop the new name it exists to show. The reader itself (`src/api/alaska-status.ts`) warns once for an answer with no data node (`alaska-status {flight}/{date}: no data node; top-level keys: …; nodes: …`): key names and node types, no value, beside the `status:parse_error` count on `vendor.request{vendor:alaska}` |
 | `starlink.precision.firm_call` | `airline` (United only), `window` (`14d`), `call:yes\|no`. Plane level, each hour at the start of the sheet job, whatever the sheet answers: of the clean united.com readings in the window, the share that agreed with the newest earlier confirmed reading of the same aircraft. It re-reads one aircraft and says nothing of whether that aircraft flew the flight |
 | `starlink.precision.firm_call.n` | Same tags: the readings that share is of |
@@ -671,6 +675,17 @@ max(last_15m):max:starlink.source.quiet{*} by {source,airline} >= 1
 ```
 
 Set it to notify on missing data after 30 minutes: the sweep emits every 5, so silence means the server or its jobs are down.
+
+### The stored day's count
+
+`equipped_by_day` holds each airline's count once a day, written on every 5-min sweep; a passed target's day (United's 880 by 31 Dec 2026) is stated from the row written in that day's last half hour UTC. Two monitors show a miss before the pages do:
+
+```
+max(last_15m):max:starlink.day_count.age_seconds{airline:united} > 900
+max(last_1h):min:starlink.day_count.yesterday_closed{airline:united} < 1
+```
+
+The first fires the evening a write stops (set it to notify on missing data after 30 minutes too); the second the morning after a day that did not close. A run whose counting crosses midnight writes nothing, and the row from the run before stands.
 
 While a source behind an airline's pages is quiet (`sheet_scrape`, `united_site`, `flight_schedule`, `fleet_roster`, `alaska_site`, `alaska_tracker`, `qatar_schedule`), that airline's "last updated" date is held at the source's last good read.
 

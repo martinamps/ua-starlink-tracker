@@ -350,7 +350,7 @@ describe("a target whose day is over says where our count stood that day", () =>
     const late = answer(CLOCKS.y2028);
     expect(late).toMatch(/^United said its whole fleet would have Starlink Wi-Fi/);
     expect(late).toMatch(
-      /; our count stood at [\d,]+ on Dec 31, 2027, [\d,]+ short of all 1,639 on our fleet list; our count reaches the whole fleet in \w{3} 2028 if .* holds\.$/
+      /; our count stood at [\d,]+ on Dec 31, 2027, [\d,]+ short of all 1,639 on our fleet list today; our count reaches the whole fleet in \w{3} 2028 if .* holds\.$/
     );
     expect(late).not.toMatch(/says its whole fleet will/);
   });
@@ -483,7 +483,7 @@ describe("a day with no stored count: the read-back, said as one", () => {
     const late = plain(renderToStaticMarkup(React.createElement("p", null, when.dek)));
     expect(late).toMatch(/^United said its whole fleet would have Starlink Wi-Fi/);
     expect(late).toMatch(
-      /; we stored no count for Dec 31, 2027; read back from today's list by listing date, it comes to [\d,]+, [\d,]+ short of all 1,639 on our fleet list; /
+      /; we stored no count for Dec 31, 2027; read back from today's list by listing date, it comes to [\d,]+, [\d,]+ short of all 1,639 on our fleet list today; /
     );
     expect(late).not.toContain("stood at");
   });

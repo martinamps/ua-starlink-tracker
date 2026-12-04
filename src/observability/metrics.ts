@@ -1233,6 +1233,20 @@ export const GAUGES = {
 
   // Headline equipped count (equippedSql over the listings) — tags: airline
   FLEET_EQUIPPED: "fleet.equipped",
+  // The day's count as stored in equipped_by_day (database/day-counts.ts),
+  // sampled after each five-minute write. A passed target's day is stated
+  // from the row written in its last half hour UTC; these show a missed
+  // evening before a page does. tags: airline (every enabled airline)
+  //   age_seconds: since the newest row's last write, from the epoch where no
+  //     row is stored (so a monitor fires); over ~10 minutes, writes stopped
+  //   days_behind: UTC days from the newest row's day to today's (0 normally)
+  //   yesterday_closed: 1 where yesterday's row was written in its last half
+  //     hour, so the pages can state it; 0 where they will say "not stored"
+  //   equipped: the newest row's count, to set beside fleet.equipped
+  DAY_COUNT_AGE_SECONDS: "day_count.age_seconds",
+  DAY_COUNT_DAYS_BEHIND: "day_count.days_behind",
+  DAY_COUNT_YESTERDAY_CLOSED: "day_count.yesterday_closed",
+  DAY_COUNT_EQUIPPED: "day_count.equipped",
 
   // united.com checks started in the last 24 hours, against the fixed ceiling
   // (scripts/united-check-budget.ts), sampled on every verifier and discovery

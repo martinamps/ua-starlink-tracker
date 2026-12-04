@@ -24,12 +24,15 @@ export interface PassedTarget {
 }
 
 /** "United's more than 880" for a figure the airline stated; for a share of
- * the fleet, the count it comes to on our list, said as ours. */
+ * the fleet, the count it comes to on our list, said as ours. Once the day is
+ * over that list is today's, not the one the day's stored count stood
+ * against, and the words say so. */
 export function targetQuantity(p: PassedTarget, shortName: string): string {
   if (!p.derived) return `${shortName}'s ${p.target.countWords ?? fmt(p.targetCount)}`;
+  const list = p.over ? "on our fleet list today" : "on our fleet list";
   return p.target.fractionOfTracked === 1
-    ? `all ${fmt(p.targetCount)} on our fleet list`
-    : `the ${fmt(p.targetCount)} it comes to on our fleet list`;
+    ? `all ${fmt(p.targetCount)} ${list}`
+    : `the ${fmt(p.targetCount)} it comes to ${list}`;
 }
 
 /** What a read-back is, in the words every page gives with one. */

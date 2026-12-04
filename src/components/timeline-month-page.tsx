@@ -42,9 +42,14 @@ function monthResult(p: MonthPace, a: MonthAccount, shortName: string): string {
   // The basis is said with the figure: a stored count here, and a read-back
   // carries its own in the sentence.
   if (stood) {
-    return p.atDeadline?.basis === "stored"
-      ? `${stood} That is the count this site stored at the end of that day, UTC.`
-      : stood;
+    if (p.atDeadline?.basis !== "stored") return stood;
+    const said = `${stood} That is the count this site stored at the end of that day, UTC.`;
+    // The stat "Counted, listed by <the month's last day>" is today's count
+    // by listing date: beside the stored figure for the same day, it can read
+    // otherwise, and the page says why rather than leave two counts for one day.
+    return p.target.deadline === a.toDay && p.atDeadline.count !== a.onListAtEnd
+      ? `${said} The ${fmt(a.onListAtEnd)} counted and listed by ${dayOf(a.toDay)} is today's count by listing date: it holds planes listed by then and counted only later, and leaves out any taken out of the count since.`
+      : said;
   }
   const by = `by ${dayOf(a.toDay)}`;
   if (p.remainingAtEnd === 0) return `The list reached ${fmt(p.targetCount)} ${by}.`;
