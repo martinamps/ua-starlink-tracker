@@ -184,8 +184,11 @@ describe("a listing dated with something that is not a day", () => {
 });
 
 describe("a listing dated after today", () => {
+  // One read of the clock for the rows and the assertions alike, so a UTC
+  // midnight between the beforeAll and a test cannot part them.
+  const NOW_MS = Date.now();
   const iso = (offsetDays: number) =>
-    new Date(Date.now() + offsetDays * DAY_MS).toISOString().slice(0, 10);
+    new Date(NOW_MS + offsetDays * DAY_MS).toISOString().slice(0, 10);
   const AHEAD: Array<[string, string]> = [
     ["N501FT", iso(1)],
     ["N502FT", iso(30)],

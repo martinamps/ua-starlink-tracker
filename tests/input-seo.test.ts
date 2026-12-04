@@ -136,9 +136,10 @@ describe("route pages noindex once nobody flew them this week", () => {
   const robots = (page: string) => page.match(/<meta name="robots" content="([^"]+)"/)?.[1];
   const DAY = 86400;
 
-  function syntheticRoutes() {
+  // The caller's anchor when it compares to it: a second read of the clock can
+  // land a second later and fail an exact comparison.
+  function syntheticRoutes(anchor = Math.floor(Date.now() / 1000) - DAY) {
     const sdb = makeSyntheticDb();
-    const anchor = Math.floor(Date.now() / 1000) - DAY;
     const route = (fn: string, o: string, d: string, lastSeen: number, seen = 1) =>
       sdb
         .query(
@@ -183,8 +184,8 @@ describe("route pages noindex once nobody flew them this week", () => {
   });
 
   test("a new assignment row alone does not move a flight's lastmod", () => {
-    const sdb = syntheticRoutes();
     const anchor = Math.floor(Date.now() / 1000) - DAY;
+    const sdb = syntheticRoutes(anchor);
     sdb
       .query(
         `INSERT INTO flight_assignment_log
@@ -200,8 +201,8 @@ describe("route pages noindex once nobody flew them this week", () => {
   });
 
   test("flight lastmod is the last recorded change of the page's answer", () => {
-    const sdb = syntheticRoutes();
     const anchor = Math.floor(Date.now() / 1000) - DAY;
+    const sdb = syntheticRoutes(anchor);
     const changedAt = () =>
       getSitemapFlights(sdb, "UA").find((x) => x.flight_number === "UA1")?.changed_at;
     const routeOnly = changedAt();
