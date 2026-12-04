@@ -488,3 +488,76 @@ describe("a day with no stored count: the read-back, said as one", () => {
     expect(late).not.toContain("stood at");
   });
 });
+
+describe("the two smaller rules", () => {
+  /** The look's case: seven listings in spring, then none (or one a quarter). */
+  const slow = (lastQuarter: number) =>
+    computeInstallRate({
+      daily: [
+        { day: "2026-03-10", installs: 5 },
+        { day: "2026-04-10", installs: 2 },
+        ...(lastQuarter ? [{ day: "2026-10-10", installs: lastQuarter }] : []),
+      ],
+      equipped: 100,
+      total: 1000,
+      targets: rolloutTargets("UA"),
+      nowMs: CLOCKS.dec4,
+    });
+
+  test("no 'four years out' at a pace under half an aircraft a month", () => {
+    for (const perQuarter of [0, 1]) {
+      const stats = slow(perQuarter);
+      expect(stats.paceMonthly).toBeLessThan(0.5);
+      for (const p of stats.projections) {
+        expect(p.verdict).toBe("no_data");
+        expect(p.beyondHorizon).toBe(false);
+        const line = targetStatus(p, stats, "United");
+        expect(line).not.toContain("four years out");
+        expect(line).not.toContain("a month");
+      }
+    }
+  });
+
+  test("a measured pace that is too slow still says so, before and after the date", () => {
+    const stats = slow(3);
+    expect(stats.paceMonthly).toBeGreaterThanOrEqual(0.5);
+    for (const p of stats.projections) {
+      expect(p.beyondHorizon).toBe(true);
+      expect(targetStatus(p, stats, "United")).toMatch(
+        / · more than four years out at .*about 1 a month$/
+      );
+    }
+    const later = computeInstallRate({
+      daily: [
+        { day: "2026-03-10", installs: 5 },
+        { day: "2026-11-10", installs: 3 },
+      ],
+      equipped: 100,
+      total: 1000,
+      targets: rolloutTargets("UA"),
+      nowMs: CLOCKS.jan1,
+    });
+    const passed = year2026(later);
+    expect(passed.over).toBe(true);
+    expect(passed.beyondHorizon).toBe(true);
+    expect(targetStatus(passed, later, "United")).toContain(" · more than four years out at ");
+  });
+
+  test("the whole-fleet answer's tense turns on the date, with or without a count for it", () => {
+    const daily = listings(CLOCKS.y2028);
+    const noCount = computeInstallRate({
+      daily,
+      equipped: 192 + daily.reduce((n, d) => n + d.installs, 0),
+      total: 1639,
+      targets: rolloutTargets("UA"),
+      datedRoster: false,
+      nowMs: CLOCKS.y2028,
+    });
+    expect(noCount.projections.every((p) => p.atDeadline === null)).toBe(true);
+    const when = whenAnswer({ code: "UA", shortName: "United", stats: noCount });
+    if (!when) throw new Error("United has no whole-fleet answer: nothing is tested");
+    const late = plain(renderToStaticMarkup(React.createElement("p", null, when.dek)));
+    expect(late).toMatch(/^United said its whole fleet would have Starlink Wi-Fi/);
+    expect(late).not.toMatch(/says its whole fleet will|stood at|read back/);
+  });
+});

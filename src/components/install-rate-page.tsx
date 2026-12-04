@@ -104,7 +104,7 @@ export function targetStatus(
   const pace = measuredPaceText(stats);
   if (p.projectedMonth && pace) {
     parts.push(`reached in ${monthYear(p.projectedMonth)} if ${pace} holds`);
-  } else if (pace && p.remaining / (stats.paceMonthly ?? 0) > 48) {
+  } else if (p.beyondHorizon && pace) {
     parts.push(`more than four years out at ${pace}`);
   }
   return parts.join(" · ");
@@ -341,7 +341,9 @@ export function whenAnswer(
         ? `our count reaches the whole fleet in ${monthYear(p.projectedMonth)} if ${pace} holds`
         : null;
   // Once the target's day is over the airline's statement is in the past
-  // tense and our count for that day follows it; the month, if any, after.
+  // tense, by the date alone, whether or not we hold a count for that day.
+  // Our count for the day follows it where we hold one; the month, if any,
+  // after.
   const stood = stoodAtDeadline(p, a.shortName);
   const ours = [stood, stood ? reachedSince(p) : null, month]
     .filter(Boolean)
@@ -351,7 +353,7 @@ export function whenAnswer(
     heading: `When will ${a.shortName} have free Wi-Fi on every plane?`,
     dek: (
       <>
-        {a.shortName} {stood ? "said its whole fleet would" : "says its whole fleet will"} have
+        {a.shortName} {p.over ? "said its whole fleet would" : "says its whole fleet will"} have
         Starlink Wi-Fi
         {programme ? `, free for ${programme} members,` : ""} by {deadlineWords(p.target.deadline)}{" "}
         (stated {formatFactDate(p.target.statedOn)},{" "}

@@ -93,6 +93,10 @@ export interface TargetProjection {
   /** YYYY-MM straight-line arrival month; null when the pace can't honestly
    * be extrapolated (verdict no_data, or beyond the 4-year noise horizon). */
   projectedMonth: string | null;
+  /** A measured pace (half an aircraft a month or more) puts the target
+   * further out than a straight line is carried. False with no such pace:
+   * "more than four years out at about 0 a month" is then no finding. */
+  beyondHorizon: boolean;
   /** The target's day is over (utils/deadline.ts). */
   over: boolean;
   /** Null until the target's day is over, where the counts disagree, and
@@ -400,7 +404,7 @@ export function computeInstallRate(opts: {
             dayCounts: opts.dayCounts,
           })
         : null;
-    const common = { ...scoped, over, atDeadline };
+    const common = { ...scoped, over, atDeadline, beyondHorizon: false };
     // Impossible inputs project nothing. `equipped` is a live row count and
     // `total` a separately scraped meta value; mid-reconcile they can disagree,
     // and a fixture roster of 6 with 102 installs rendered a confident
@@ -428,7 +432,7 @@ export function computeInstallRate(opts: {
     }
     const monthsLeft = remaining / paceMonthly;
     if (monthsLeft > MAX_PROJECTION_MONTHS) {
-      return { ...common, verdict: passed ?? "behind", projectedMonth: null };
+      return { ...common, beyondHorizon: true, verdict: passed ?? "behind", projectedMonth: null };
     }
     const projectedMonth = addMonths(currentMonth, Math.ceil(monthsLeft));
     const verdict: TargetVerdict =
