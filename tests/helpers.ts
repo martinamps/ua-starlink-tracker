@@ -407,6 +407,18 @@ export function addQatarRow(
 }
 
 /**
+ * The clock for a test that stores a chart dated `day` and reads it where a
+ * chart can lead: noon of the day after (for setSystemTime). A chart leaves
+ * the headline for its age alone, CHART_MAX_HEADLINE_AGE_DAYS after its date.
+ * On the real clock a test of "a chart no newer than the typed fact does not
+ * lead" therefore passes for nothing once the typed fact is that old: no
+ * chart leads then, whatever the rule under test says.
+ */
+export function clockForChartDated(day: string): Date {
+  return new Date(Date.parse(`${day}T12:00:00Z`) + 86400_000);
+}
+
+/**
  * The date a test gives a stored chart that must lead a typed entry, and the
  * clock to run under. The chart has to be newer than every fact typed for the
  * entry, or the typed fact stands, and no later than the clock's day, or the

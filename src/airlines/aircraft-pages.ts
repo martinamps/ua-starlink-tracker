@@ -771,6 +771,9 @@ export function countDay(
 
 export const TYPE_INVITATION = " See every tail and where they fly.";
 
+/** The install sheet named in two words, as the page's own line on it opens. */
+const SHEET_LABEL = "Progress sheet:";
+
 /**
  * Every sentence of the answer that a snippet opening with `day` may shorten.
  * The install sentence names the day its sheet was fetched, and a shorter
@@ -778,7 +781,12 @@ export const TYPE_INVITATION = " See every tail and where they fly.";
  * own day stands in for it. Behind any other, the short form says the fetch
  * day itself: the sheet is kept for up to two weeks after its last fetch, and
  * "one is being installed" behind today's date would date its news later
- * than the sheet was read.
+ * than the sheet was read. "As of" that day, never "on" it: it is the day the
+ * sheet was read, not the day of the install.
+ *
+ * The figure is the community sheet's, so a form that names the sheet in
+ * fewer words ("Progress sheet: one is being installed.") stands between the
+ * one that says "per the progress sheet" and the bare figure.
  */
 export function shortFormsFor(
   answer: Pick<AircraftAnswer, "shortForms" | "installNews">,
@@ -790,10 +798,15 @@ export function shortFormsFor(
   const installing =
     news.fetched === day
       ? `${n === 1 ? "One is" : `${n} are`} being installed`
-      : `${n === 1 ? "One was" : `${n} were`} being installed on ${news.fetched}`;
+      : `${n === 1 ? "One was" : `${n} were`} being installed as of ${news.fetched}`;
   return [
     ...answer.shortForms,
-    [news.sentence, `${installing} per the progress sheet.`, `${installing}.`],
+    [
+      news.sentence,
+      `${installing} per the progress sheet.`,
+      `${SHEET_LABEL} ${lowerFirst(installing)}.`,
+      `${installing}.`,
+    ],
   ];
 }
 
@@ -801,23 +814,25 @@ export function shortFormsFor(
  * What the install sheet adds to a count in the meta description: the tails
  * being installed and those awaiting verification. Null when it adds nothing.
  * The shorter forms keep both figures and drop the sheet's full name, then
- * the sheet. The long form states no fetch day, so none is lost.
+ * name it as a label ("Progress sheet: 5 more being installed, 2 awaiting
+ * verification."), and only then drop the sheet: the figures are a community
+ * sheet's, not ours. The long form states no fetch day, so none is lost.
  */
 export function pipelineClauseForms(
   pipeline: AircraftTypePageData["pipeline"],
   kind: AircraftVerdictKind
 ): SentenceForms | null {
   if (!pipeline || !SHARE_KINDS.has(kind)) return null;
-  const pending = [
+  const parts = [
     pipeline.in_mod > 0 ? `${pipeline.in_mod} more being installed` : "",
     pipeline.verification_needed > 0 ? `${pipeline.verification_needed} awaiting verification` : "",
-  ]
-    .filter(Boolean)
-    .join(" and ");
-  if (!pending) return null;
+  ].filter(Boolean);
+  if (parts.length === 0) return null;
+  const pending = parts.join(" and ");
   return [
     `${pending} per the United fleet progress sheet.`,
     `${pending} per the progress sheet.`,
+    `${SHEET_LABEL} ${parts.join(", ")}.`,
     `${pending}.`,
   ];
 }

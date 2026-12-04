@@ -4,7 +4,7 @@
 // date, and every other reader keeps the typed entry.
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { chartLedEntry } from "../src/airlines/chart-fact";
 import { AIRLINES } from "../src/airlines/registry";
 import type { MainlineEvidence } from "../src/airlines/rollout-evidence";
@@ -14,7 +14,7 @@ import { storedMainlineEvidence } from "../src/database/airline-count";
 import { refreshFleetMeta } from "../src/database/database";
 import { runAlaskaTrackerSync } from "../src/scripts/alaska-tracker";
 import { createApp } from "../src/server/app";
-import { makeSyntheticDb, mcpTool, storedChartDay } from "./helpers";
+import { clockForChartDated, makeSyntheticDb, mcpTool, storedChartDay } from "./helpers";
 
 const AS_HOST = "alaskastarlinktracker.com";
 const HUB_HOST = "airlinestarlinktracker.com";
@@ -322,11 +322,18 @@ describe("the hub's Alaska page and the airline-status tool", () => {
     ["AS", "HA"].flatMap((code) => factsForCode(code)?.facts.map((f) => f.asOf) ?? [])
   );
   const CHART_DAY = CHART.day;
+  const blockClock = () => (CHART.clock ? setSystemTime(CHART.clock) : setSystemTime());
+  let clockMoved = false;
   beforeAll(() => {
     if (CHART.clock) setSystemTime(CHART.clock);
   });
+  afterEach(() => {
+    if (clockMoved) blockClock();
+    clockMoved = false;
+  });
+  // Only a clock this block set is put back: one a harness set stays.
   afterAll(() => {
-    setSystemTime();
+    if (CHART.clock) setSystemTime();
   });
 
   const TYPES: Array<[type: string, chartName: string, n: number, prefix: string, k: number]> = [
@@ -338,11 +345,14 @@ describe("the hub's Alaska page and the airline-status tool", () => {
   ];
 
   /** `hawaiian`: its two Airbus types as [connected, total], on the chart and
-   * in the fleet list the chart's bounds read. */
-  async function fleet(hawaiian?: {
-    a321: [number, number];
-    a330: [number, number];
-  }): Promise<Database> {
+   * in the fleet list the chart's bounds read. `chartDay`: the chart's date. */
+  async function fleet(
+    hawaiian?: {
+      a321: [number, number];
+      a330: [number, number];
+    },
+    chartDay = CHART_DAY
+  ): Promise<Database> {
     const db = makeSyntheticDb();
     const now = Math.floor(Date.now() / 1000);
     const q = db.query(
@@ -378,11 +388,27 @@ describe("the hub's Alaska page and the airline-status tool", () => {
         k === total ? "Update complete" : String(total - k),
       ]),
     ];
-    const html = `<p>This chart was last updated on ${newsroom(CHART_DAY)}, and is refreshed monthly.</p>
+    const html = `<p>This chart was last updated on ${newsroom(chartDay)}, and is refreshed monthly.</p>
 <table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
 <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     await runAlaskaTrackerSync(db, async () => html);
     refreshFleetMeta(db, "AS");
+    return db;
+  }
+
+  /**
+   * The same chart dated the typed fact's own day, read with the clock a day
+   * past it. On the real clock that chart is out of the headline for its age
+   * from 92 days after the typed fact (26 Jan 2027 for the fact of 26 Oct
+   * 2026), and "the typed entry stands" would then hold whatever the rule
+   * did. The chart is first shown to be one that could lead, so only "no
+   * newer than the typed fact" keeps it from leading.
+   */
+  async function fleetChartedOn(typedDay: string): Promise<Database> {
+    clockMoved = true;
+    setSystemTime(clockForChartDated(typedDay));
+    const db = await fleet(undefined, typedDay);
+    expect(storedMainlineEvidence(db, "AS").charted?.asOf).toBe(typedDay);
     return db;
   }
 
@@ -462,9 +488,8 @@ describe("the hub's Alaska page and the airline-status tool", () => {
   });
 
   test("with no chart newer than the typed fact, the hub's timeline is the typed record", async () => {
-    const db = await fleet();
     const typed = typedChartFact(alaska());
-    db.run(`UPDATE fleet_progress SET sheet_updated = '${typed.asOf}' WHERE airline = 'AS'`);
+    const db = await fleetChartedOn(typed.asOf);
     const text = await get(createApp(db), HUB_HOST, "/timeline?airline=alaska");
     expect(text).toContain(typed.fact);
     expect(text).not.toContain("lists as connected");
@@ -519,10 +544,9 @@ describe("the hub's Alaska page and the airline-status tool", () => {
   });
 
   test("a stored chart no newer than the typed fact changes neither", async () => {
-    const db = await fleet();
     const entry = alaska();
     const typed = typedChartFact(entry);
-    db.run(`UPDATE fleet_progress SET sheet_updated = '${typed.asOf}' WHERE airline = 'AS'`);
+    const db = await fleetChartedOn(typed.asOf);
     const app = createApp(db);
     const hubPage = await get(app, HUB_HOST, "/airlines/alaska");
     const tool = (await mcpTool(app, HUB_HOST, "get_airline_starlink_status", { airline: "AS" }))

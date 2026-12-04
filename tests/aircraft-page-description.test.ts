@@ -320,10 +320,12 @@ describe("a long answer", () => {
     db.close();
   });
 
-  test("keeps the install sheet's clause without the sheet's name where only that fits", async () => {
-    // A count, a tail not checked yet, and two figures from the sheet: with
-    // the sheet's name, even the short one, the clause is a character or two
-    // past the limit on every day of the year.
+  test('names the install sheet in a label where "per the progress sheet" does not fit', async () => {
+    // A count, a tail not checked yet, and two figures from the sheet. "Per
+    // the progress sheet" puts the clause a character or two past the limit
+    // on every day of the year; the label fits on every one, and the figures
+    // stay the sheet's, not ours. (Where the label does not fit either, the
+    // clause stands bare: tests/aircraft-pages.test.ts, the 737 MAX 9's line.)
     const db = united(NOW - 3600);
     addFleet(db, "N106SY", "unknown", { aircraftType: "ERJ-175", verifiedWifi: null });
     sheet(db);
@@ -331,8 +333,15 @@ describe("a long answer", () => {
     expect(page.status).toBe(200);
     expect(page.opening).toBe(page.day);
     expect(page.description).toBe(
-      `As of ${page.day}, 2 of United's 6 E175s have Starlink (33%). 1 tail not checked yet. 11 more being installed and 12 awaiting verification.`
+      `As of ${page.day}, 2 of United's 6 E175s have Starlink (33%). 1 tail not checked yet. Progress sheet: 11 more being installed, 12 awaiting verification.`
     );
+    expect(page.description.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
+    const perTheSheet = page.description.replace(
+      /Progress sheet: (.*), (.*)\.$/,
+      "$1 and $2 per the progress sheet."
+    );
+    expect(perTheSheet).toEndWith("awaiting verification per the progress sheet.");
+    expect(perTheSheet.length).toBeGreaterThan(DESCRIPTION_MAX);
     expect(page.structured).toBe(
       "2 of United's 6 E175s have Starlink (33%). 1 tail not checked yet. 11 more being installed and 12 awaiting verification per the United fleet progress sheet. See every tail and where they fly."
     );
@@ -372,7 +381,7 @@ describe("a long answer", () => {
     expect(page.day).not.toBe(fetched);
     expect(page.structured).toContain(`progress sheet (fetched ${fetched}).`);
     expect(page.description).toBe(
-      `As of ${page.day}, not yet: 0 of 5. None of United's 5 E175s has Starlink yet (each checked on united.com). One was being installed on ${fetched}.`
+      `As of ${page.day}, not yet: 0 of 5. None of United's 5 E175s has Starlink yet (each checked on united.com). One was being installed as of ${fetched}.`
     );
     expect(page.description.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
     db.close();

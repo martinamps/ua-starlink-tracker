@@ -74,6 +74,25 @@ export function independenceLine(site: SiteConfig): string {
   return `Independent, community-oriented and open source. Not affiliated with ${airline} or SpaceX.`;
 }
 
+/**
+ * Page chrome a search engine should not show as the text under a result: on
+ * Bing our home page's snippet was the menu, and /routes' was the independence
+ * line. `data-nosnippet` keeps the words out of snippets (and, by both
+ * engines' accounts, out of AI answers) while they stay indexed. Google
+ * honours it only on `div`, `span` and `section`, so `nav`, `p` and `footer`
+ * cannot carry it themselves. `contents` gives the wrapper no box: its
+ * children lay out as the children of its parent, as they did without it.
+ * Never around a heading, a count, a verdict or anything else a page answers
+ * with.
+ */
+function NoSnippet({ children }: { children: React.ReactNode }) {
+  return (
+    <div data-nosnippet="" className="contents">
+      {children}
+    </div>
+  );
+}
+
 // A menu this short fits beside the name on a 390px phone (Qatar's three).
 const SHORT_MENU = 3;
 const WRAPPING_MENU = "flex min-w-0 flex-wrap gap-x-4 gap-y-1 whitespace-nowrap sm:gap-x-5";
@@ -807,20 +826,27 @@ export function PageShell({
       <div className="absolute inset-0 grid-pattern opacity-50 pointer-events-none" />
       {/* First in the tab order, shown only on focus: the site bar's links
           repeat on every page, and /fleet puts hundreds more before its end. */}
-      <SkipLink to="main">Skip to content</SkipLink> {before}
-      <SiteBar site={site} currentPath={currentPath} />{" "}
-      <p
-        data-independence
-        className="relative mx-auto w-full max-w-6xl pt-2 text-xs text-muted text-balance"
-      >
-        {independenceLine(site)}
-      </p>{" "}
+      <NoSnippet>
+        <SkipLink to="main">Skip to content</SkipLink>
+      </NoSnippet>{" "}
+      {before}
+      <NoSnippet>
+        <SiteBar site={site} currentPath={currentPath} />{" "}
+        <p
+          data-independence
+          className="relative mx-auto w-full max-w-6xl pt-2 text-xs text-muted text-balance"
+        >
+          {independenceLine(site)}
+        </p>
+      </NoSnippet>{" "}
       {/* A column like its parent, so each page's header and sections lay out
           exactly as they did as the shell's own children. */}
       <main id="main" tabIndex={-1} className="flex w-full flex-1 flex-col outline-none">
         {children}
       </main>{" "}
-      <SiteFooter site={site} pageLinks={pageLinks} />
+      <NoSnippet>
+        <SiteFooter site={site} pageLinks={pageLinks} />
+      </NoSnippet>
     </div>
   );
 }
