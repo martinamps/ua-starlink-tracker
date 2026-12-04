@@ -34,18 +34,21 @@ export function targetQuantity(p: PassedTarget, shortName: string): string {
 /**
  * "our count stood at 807 on Dec 31, 2026, 73 short of United's more than
  * 880"; "…, against United's more than 880" where the count had reached it.
- * `day` words the date where the sentence has just given it ("that day").
- * Null while the target's day is still ahead.
+ * `day` words the date where the sentence has just given it ("that day");
+ * `subject` names the count where the page is about something narrower (a
+ * type page: "our count for the whole fleet"). Null while the target's day is
+ * still ahead, and where we hold no count for it.
  */
 export function stoodAtDeadline(
   p: PassedTarget,
   shortName: string,
-  day = `on ${formatFactDate(p.target.deadline)}`
+  opts: { day?: string; subject?: string } = {}
 ): string | null {
   const at = p.atDeadline;
   if (!at) return null;
+  const day = opts.day ?? `on ${formatFactDate(p.target.deadline)}`;
   const quantity = targetQuantity(p, shortName);
-  return `our count stood at ${fmt(at.count)} ${day}, ${
+  return `${opts.subject ?? "our count"} stood at ${fmt(at.count)} ${day}, ${
     at.short > 0 ? `${fmt(at.short)} short of ${quantity}` : `against ${quantity}`
   }`;
 }
@@ -123,4 +126,27 @@ export function statedTargetsAnswer(
       }.`;
     });
   return [first, ...passed].join(" ");
+}
+
+/**
+ * For a page that prints the airline's fleet-wide target as a dated fact (a
+ * type page): one sentence for each such target whose day is over and that we
+ * hold a count for. "The end of 2026 has passed: our count for the whole
+ * fleet stood at 804 on Dec 31, 2026, 76 short of United's more than 880."
+ * It stands after the fact, which stays the airline's words as stated.
+ */
+export function passedTargetNotes(
+  targets: ReadonlyArray<PassedTarget & { remaining: number }>,
+  shortName: string
+): string[] {
+  return targets.flatMap((p) => {
+    if (!p.over || p.target.fractionSpans) return [];
+    const stood = stoodAtDeadline(p, shortName, { subject: "our count for the whole fleet" });
+    if (!stood) return [];
+    const when = deadlineWords(p.target.deadline);
+    const since = reachedSince(p);
+    return [
+      `${when.charAt(0).toUpperCase()}${when.slice(1)} has passed: ${stood}${since ? `, ${since}` : ""}.`,
+    ];
+  });
 }

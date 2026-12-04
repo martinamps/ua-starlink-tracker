@@ -87,7 +87,7 @@ export function targetStatus(
   // equipped is a live row count and total a separately scraped meta value;
   // mid-reconcile they can disagree, and nothing is projected from that.
   if (p.rosterDisagrees) return `${due} · no projection (fleet counts out of sync)`;
-  const stood = stoodAtDeadline(p, shortName, "that day");
+  const stood = stoodAtDeadline(p, shortName, { day: "that day" });
   if (stood && p.atDeadline?.short === 0) return `${due} · ${stood}`;
   const since = reachedSince(p);
   if (stood && since) return `${due} · ${stood} · ${since}`;

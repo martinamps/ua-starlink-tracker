@@ -7,6 +7,7 @@ import {
   SHARE_KINDS,
   type TypeFaqItem,
   factText,
+  fleetTargetNotes,
   sheetComparison,
   targetFact,
   tenantCopy,
@@ -81,6 +82,8 @@ interface AircraftTypePageProps {
   /** Install pace and the next two months; absent where there's nothing
    * backtested to say (a complete type, an airline without dated installs). */
   outlook?: TypeOutlookRef | null;
+  /** One sentence for each fleet-wide target whose day is over. */
+  targetNotes?: readonly string[];
 }
 
 const VERDICT_CLASS: Record<AircraftVerdictKind, string> = {
@@ -165,6 +168,7 @@ function Header({
   airline,
   lastUpdated,
   target,
+  targetNotes,
   flightCardId,
 }: {
   site: SiteConfig;
@@ -174,6 +178,7 @@ function Header({
   airline: string;
   lastUpdated: string | null;
   target: RolloutFact | null;
+  targetNotes?: readonly string[];
   flightCardId: string | null;
 }) {
   const official: OfficialCount | null = answer.official;
@@ -205,6 +210,7 @@ function Header({
       {target?.asOf && (
         <p className="text-sm text-muted mt-3">
           {airline}'s stated target ({formatFactDate(target.asOf)}): {factText(target)}
+          {fleetTargetNotes(target, def.slug, targetNotes)}
         </p>
       )}{" "}
       <TailMatrix def={def} data={data} airline={airline} official={official} />
@@ -622,6 +628,7 @@ export default function AircraftTypePage({
   checkFlight,
   spec,
   outlook = null,
+  targetNotes,
 }: AircraftTypePageProps) {
   const airline = tenantCopy(data.airline).airline;
   const target = targetFact(facts, def.slug);
@@ -658,6 +665,7 @@ export default function AircraftTypePage({
           airline={airline}
           lastUpdated={lastUpdated}
           target={headerTarget}
+          targetNotes={targetNotes}
           flightCardId={flightCardId}
         />{" "}
         {answer.shareLine && (

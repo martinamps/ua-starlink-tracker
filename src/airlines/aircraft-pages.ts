@@ -979,6 +979,18 @@ export function targetFact(facts: RolloutFact[], slug: string): RolloutFact | nu
   return targets.find((f) => f.aircraftPages?.includes(slug)) ?? targets[0] ?? null;
 }
 
+/** The passed-target sentences that follow a target fact, with their leading
+ * space: only after the airline's fleet-wide target, since they speak of the
+ * whole fleet. A target stated for this type alone gets none. */
+export function fleetTargetNotes(
+  target: RolloutFact,
+  slug: string,
+  notes: readonly string[] | undefined
+): string {
+  if (!notes?.length || target.aircraftPages?.includes(slug)) return "";
+  return ` ${notes.join(" ")}`;
+}
+
 export interface TypeFaqItem {
   q: string;
   a: string;
@@ -991,6 +1003,10 @@ export interface TypeFaqOptions {
   freeAccess?: string | null;
   /** /is-starlink-free where that page serves. */
   freeHref?: string | null;
+  /** One sentence for each fleet-wide target whose day is over
+   * (passedTargetNotes): said after the airline's fleet-wide target, so a
+   * date that has passed is never left standing as the plan. */
+  targetNotes?: readonly string[];
 }
 
 /**
@@ -1038,12 +1054,14 @@ export function aircraftTypeFaq(
       ? null
       : targetFact(facts, def.slug);
   if (target?.asOf) {
-    const scope = target.aircraftPages?.includes(def.slug)
+    const ownType = target.aircraftPages?.includes(def.slug);
+    const scope = ownType
       ? `${copy.possessive} stated target for the ${short}`
       : `${copy.possessive} fleet-wide target, which covers the ${short}`;
+    const notes = fleetTargetNotes(target, def.slug, opts.targetNotes);
     items.push({
       q: `When will every ${copy.airline} ${short} have Starlink?`,
-      a: `${scope} (${formatFactDate(target.asOf)}): ${factText(target)} Source: ${target.source.label}.`,
+      a: `${scope} (${formatFactDate(target.asOf)}): ${factText(target)}${notes} Source: ${target.source.label}.`,
     });
   }
 

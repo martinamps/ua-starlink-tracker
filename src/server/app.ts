@@ -404,6 +404,7 @@ import {
   MCP_CORS_HEADERS,
   SECURITY_HEADERS,
 } from "../utils/constants";
+import { deadlinePassed } from "../utils/deadline";
 import { article } from "../utils/grammar";
 import { computeInstallRate, hasInstallRateContent } from "../utils/install-rate";
 import { createLogThrottle } from "../utils/log-throttle";
@@ -526,6 +527,7 @@ import {
 } from "../api/tail-page";
 import { tailHref } from "../components/tail-link";
 import TailPage from "../components/tail-page";
+import { passedTargetNotes } from "../components/target-words";
 import { drawShareCard } from "../share/card";
 import { DAILY_PICTURE_CACHE, isDailyPicture, versionedPicture } from "./picture-version";
 
@@ -6345,7 +6347,21 @@ const aircraftTypePage: Handler = (ctx) => {
     freeAccessAnswer(cfg.code) ??
     factsForCode(cfg.code)?.facts.find((f) => /\bis free for\b/i.test(f.fact))?.fact ??
     null;
-  const faq = aircraftTypeFaq(data, def, facts, answer.official, { freeAccess, freeHref });
+  // The pace page's own reading of each stated target: one whose day is over
+  // is said so after the airline's fleet-wide target, with our count that day.
+  // Read only once a target's day is over: until then there is nothing to say.
+  const clockMs = Date.now();
+  const targetNotes = rolloutTargets(cfg.code).some((t) => deadlinePassed(t.deadline, clockMs))
+    ? passedTargetNotes(
+        airlineInstallRate(ctx.getReader, cfg, clockMs, true).stats.projections,
+        cfg.shortName
+      )
+    : [];
+  const faq = aircraftTypeFaq(data, def, facts, answer.official, {
+    freeAccess,
+    freeHref,
+    targetNotes,
+  });
   const siblings = servedAircraftPages(ctx)
     .filter((d) => d.slug !== def.slug)
     .flatMap((d) => {
@@ -6386,6 +6402,7 @@ const aircraftTypePage: Handler = (ctx) => {
       // Specs describe United's configurations; Alaska's cabins differ.
       spec: cfg.code === "UA" ? (AIRCRAFT_SPECS[def.family] ?? null) : null,
       outlook: typeOutlookRef(ctx, ctx.reader, cfg, def.family),
+      targetNotes,
     },
     200,
     data.lastmodIso
