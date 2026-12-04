@@ -365,9 +365,11 @@ describe("the page", () => {
     }
     expect(res.status).toBe(200);
     const page = readableText(res.text).replace(/<!-- -->/g, "");
+    // This database stored no day's count: a read-back, said as one.
     expect(page).toMatch(
-      /Our count stood at [\d,]+ on Dec 31, 2026, [\d,]+ short of United's more than 880\. It counts each aircraft from the day we listed it\./
+      /We stored no count for Dec 31, 2026; read back from today's list by listing date, it comes to [\d,]+, [\d,]+ short of United's more than 880\./
     );
+    expect(page).not.toMatch(/stood at/i);
     expect(page).not.toMatch(/a month for 1 month/);
   });
 

@@ -18,6 +18,7 @@ import {
 import type { TimelineMilestone } from "../airlines/rollout-facts";
 import type { RolloutTargetDef } from "../airlines/targets";
 import type { FirstFlight, RecentInstall } from "../types";
+import type { DayCount } from "./day-counts";
 import {
   type DailyInstalls,
   type DeadlineStanding,
@@ -126,9 +127,10 @@ export interface MonthPace {
    * once its month has ended, so that day is over on every page that shows
    * it: the row gives a result, not a rate still needed. */
   over: boolean;
-  /** Where our count stood on that day, by the install pace page's own
-   * reading (standingOn); null while the day is ahead of the month, and
-   * where the count adds aircraft the listings never dated. */
+  /** Our count for that day, by the install pace page's own reading
+   * (standingOn: stored, or a read-back said as one); null while the day is
+   * ahead of the month, and where the count adds aircraft the listings never
+   * dated. */
   atDeadline: DeadlineStanding | null;
   /** Still to go today; 0 once met. */
   remaining: number;
@@ -221,6 +223,8 @@ export function computeMonthAccount(opts: {
   /** False where the count adds aircraft whose listings are not in `daily`
    * (a partner known by type): no count is then read back for a target's day. */
   datedRoster?: boolean;
+  /** The airline's stored count for each day (equipped_by_day). */
+  dayCounts?: readonly DayCount[];
   firstFlights: FirstFlight[];
   milestones: readonly TimelineMilestone[];
 }): MonthAccount {
@@ -292,7 +296,13 @@ export function computeMonthAccount(opts: {
         over,
         atDeadline:
           over && opts.datedRoster !== false
-            ? standingOn(planes.length, opts.daily, target.deadline, targetCount)
+            ? standingOn({
+                equippedNow: planes.length,
+                daily: opts.daily,
+                deadline: target.deadline,
+                targetCount,
+                dayCounts: opts.dayCounts,
+              })
             : null,
         remaining: Math.max(0, targetCount - planes.length),
         target,

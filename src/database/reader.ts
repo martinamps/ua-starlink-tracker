@@ -29,6 +29,7 @@ import type {
   ReportedInstall,
   RouteSchedule,
 } from "../types";
+import type { DayCount } from "../utils/day-counts";
 import { lruCache, memo } from "../utils/ttl-cache";
 import {
   type AdsbFlightDraw,
@@ -188,6 +189,7 @@ import {
   warmFleetPageData,
   warmPopularFlights,
 } from "./database";
+import { getDayCounts } from "./day-counts";
 import {
   type AirlineOutlook,
   ROUTE_DEPARTURES_PLACED_BY_PAIR,
@@ -276,6 +278,9 @@ export interface ScopedReader {
   getFirstFlights(tails: readonly string[]): FirstFlight[];
   /** Organic installs per calendar day (labelled bulk seeds excluded); ascending. */
   getDailyInstalls(): { day: string; installs: number }[];
+  /** This airline's stored count for each UTC day (equipped_by_day), oldest
+   * first; empty on the hub, where no one count is stored. */
+  getDayCounts(): DayCount[];
   getPerAirlineStats(): PerAirlineStat[];
   getUpcomingFlights(tailNumber?: string): Flight[];
   /** Per-airline subfleet split; null on the hub (no cross-airline aggregate exists). */
@@ -678,6 +683,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getReportedPanel: () => getListedNotCounted(db, airlines, { approxDates: true }),
     getFirstFlights: (tails) => getFirstFlights(db, tails, airlines),
     getDailyInstalls: () => getDailyInstalls(db, airlines),
+    getDayCounts: () => (scope === "ALL" ? [] : getDayCounts(db, scope)),
     getPerAirlineStats: () => buildPerAirlineStats(db, airlines),
     getUpcomingFlights: (t) => getUpcomingFlights(db, t, airlines),
     // FleetStats shape is subfleet-specific (express/mainline); there is no

@@ -681,11 +681,15 @@ describe("/install-rate with a running pace", () => {
     expect(page).toContain("that pace carried forward unchanged, not a forecast");
     for (const t of rolloutTargets("UA")) expect(page).toContain(t.source.url);
     // A date still ahead is "Due"; one whose day is over is "Was due", with
-    // our count on that day in place of a verdict.
+    // our count for that day in place of a verdict. This database stored no
+    // day's count, so the figure is a read-back and is said as one.
     for (const t of rolloutTargets("UA")) {
       const row = rows.find((r) => r.includes(formatFactDate(t.deadline)));
       if (deadlinePassed(t.deadline, clock)) {
-        expect(row).toStartWith(`Was due ${formatFactDate(t.deadline)} · our count stood at `);
+        expect(row).toStartWith(
+          `Was due ${formatFactDate(t.deadline)} · we stored no count for that day; read back from today's list by listing date, it comes to `
+        );
+        expect(row).not.toContain("stood at");
       } else {
         expect(row).toStartWith(`Due ${formatFactDate(t.deadline)} · `);
       }
@@ -701,8 +705,12 @@ describe("/install-rate with a running pace", () => {
     expect(dek).toStartWith(
       `United ${over ? "said its whole fleet would" : "says its whole fleet will"} have Starlink Wi-Fi, free for MileagePlus members, by the end of 2027 (stated `
     );
-    if (over) expect(dek).toMatch(/\); our count stood at [\d,]+ on Dec 31, 2027, /);
-    else expect(dek).not.toContain("stood at");
+    if (over) {
+      expect(dek).toMatch(
+        /\); we stored no count for Dec 31, 2027; read back from today's list by listing date, it comes to [\d,]+, /
+      );
+    } else expect(dek).not.toContain("read back");
+    expect(dek).not.toContain("stood at");
     expect(dek).toContain(whole?.source.title ?? "no whole-fleet target");
     expect(page).toContain(`href="${whole?.source.url}"`);
     // Our month is the same one the target's row gives, said the same way.

@@ -3781,6 +3781,7 @@ function airlineInstallRate(
             : { ...own, label: null },
       // A programme count adds a partner's aircraft that `daily` never listed.
       datedRoster: !programme,
+      dayCounts: r.getDayCounts(),
       nowMs,
     }),
   };
@@ -7125,6 +7126,7 @@ const timelineMonthPage: Handler = (ctx) => {
     targets: rolloutTargets(cfg.code),
     rosterTotal: programme?.total ?? reader.getTotalCount(),
     datedRoster: !programme,
+    dayCounts: reader.getDayCounts(),
     firstFlights: reader.getFirstFlights(listings.map((l) => l.TailNumber)),
     milestones: getTimeline(cfg.code)?.milestones ?? [],
   });

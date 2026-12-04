@@ -292,17 +292,26 @@ export function chartDescription(
         `${fmt(i.installs)} aircraft were added by a one-day data import on ${formatFactDate(new Date(i.ms).toISOString().slice(0, 10))}.`
     ),
     ...model.lateDays.map((d) => lateListingSentence(d)),
-    // A target whose day is over is no condition on the pace: our count on
+    // A target whose day is over is no condition on the pace: our count for
     // that day, said before the "if".
     ...passed.map(({ p }) => {
       const at = p.atDeadline;
       const was = `${fmt(p.targetCount)} was targeted by ${formatFactDate(p.target.deadline)}`;
       // No count of ours for that day: the date alone, and whether it is met now.
       if (!at) return `${was}${p.remaining === 0 ? "; our count has reached it" : ""}.`;
+      const short = at.short > 0 ? `, ${fmt(at.short)} short` : "";
       const since = at.short > 0 && p.remaining === 0;
-      return `${was}: our count stood at ${fmt(at.count)} that day${
-        at.short > 0 ? `, ${fmt(at.short)} short` : ""
-      }${since ? (at.reachedOn ? `, and reached it on ${formatFactDate(at.reachedOn)}` : ", and has reached it since") : ""}.`;
+      // No stored count: the read-back, said as one (target-words.ts).
+      if (at.basis !== "stored") {
+        return `${was}: we stored no count for that day; read back from today's list by listing date, it comes to ${fmt(at.count)}${short}${since ? "; today's count has reached it" : ""}.`;
+      }
+      return `${was}: our count stood at ${fmt(at.count)} that day${short}${
+        since
+          ? at.reachedOn
+            ? `, and reached it on ${formatFactDate(at.reachedOn)}`
+            : ", and has reached it since"
+          : ""
+      }.`;
     }),
     paceText !== null && (conditional.length > 0 || targets.length === 0)
       ? `If ${paceText} holds:`

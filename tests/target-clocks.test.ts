@@ -28,7 +28,17 @@ import {
   monthsToDeadline,
 } from "../src/utils/deadline";
 import { computeInstallRate } from "../src/utils/install-rate";
-import { CLOCKS, at, listings, plain, unitedAt, unitedPage } from "./target-fixture";
+import {
+  CLOCKS,
+  afternoonRow,
+  at,
+  closingRow,
+  listings,
+  plain,
+  storedDays,
+  unitedAt,
+  unitedPage,
+} from "./target-fixture";
 
 const HOUR = 3_600_000;
 
@@ -162,6 +172,11 @@ function row(page: string, label: string): string {
   return page.slice(from, stated < 0 ? undefined : stated);
 }
 const ROW_2026 = "More than 880 aircraft equipped";
+const STORED_BASIS =
+  "A count for a past day is the one this site stored in the last half hour of that day, UTC";
+const READ_BACK_BASIS = "Where no count was stored for a day, the figure given is read back";
+/** A read-back, in the words every place gives it. */
+const READ_BACK = "read back from today's list by listing date, it comes to";
 /** Words that would judge the airline by our count, or leave the date "due". */
 const JUDGED = /missed|behind pace|on track|too early|(?<!Was )\b[Dd]ue /i;
 
@@ -175,27 +190,30 @@ describe("a target whose day is over says where our count stood that day", () =>
     const stats = unitedAt(CLOCKS.jan1);
     const p = year2026(stats);
     expect(p.verdict).toBe("date_passed");
-    expect(p.atDeadline).toEqual({ count: 804, short: 76, reachedOn: null });
+    // The count stored that day, not the 804 a later list reads back.
+    expect(p.atDeadline).toEqual({ basis: "stored", count: 802, short: 78, reachedOn: null });
     const after = row(unitedPage(CLOCKS.jan1), ROW_2026);
     expect(after).toContain(
-      "Was due Dec 31, 2026 · our count stood at 804 that day, 76 short of United's more than 880"
+      "Was due Dec 31, 2026 · our count stood at 802 that day, 78 short of United's more than 880"
     );
     expect(after).toContain(`${p.remaining} to go now`);
     expect(after).toContain("Date passed");
     expect(after).not.toMatch(JUDGED);
     // The figure's basis is on the page with it, and only with it.
-    const basis = "A count for a past day is read back from today's list";
-    expect(unitedPage(CLOCKS.jan1)).toContain(basis);
-    expect(unitedPage(CLOCKS.dec31late)).not.toContain(basis);
+    expect(unitedPage(CLOCKS.jan1)).toContain(STORED_BASIS);
+    expect(unitedPage(CLOCKS.jan1)).not.toContain(READ_BACK_BASIS);
+    expect(unitedPage(CLOCKS.dec31late)).not.toContain(STORED_BASIS);
+    expect(unitedPage(CLOCKS.dec31late)).not.toContain(READ_BACK_BASIS);
   });
 
-  test("the count that day is the chart's own line at that day, at every later clock", () => {
+  test("the stored count does not move with the list: the same figure at every later clock", () => {
     for (const clock of [CLOCKS.jan1, CLOCKS.feb1, CLOCKS.y2028]) {
       const stats = unitedAt(clock);
+      // The chart's line is the list by listing date, and reads 804 there.
       const points = (cumulativeSeries(stats)?.actual ?? []).flat();
       const drawn = points.filter(([ms]) => ms <= isoMs(END_2026)).pop();
       expect(drawn?.[1]).toBe(804);
-      expect(year2026(stats).atDeadline?.count).toBe(804);
+      expect(year2026(stats).atDeadline).toMatchObject({ basis: "stored", count: 802, short: 78 });
     }
   });
 
@@ -203,7 +221,7 @@ describe("a target whose day is over says where our count stood that day", () =>
     const stats = unitedAt(CLOCKS.feb1);
     const line = targetStatus(year2026(stats), stats, "United");
     expect(line).toMatch(
-      /^Was due Dec 31, 2026 · our count stood at 804 that day, 76 short of United's more than 880 · \d+ to go now · reached in \w{3} 2027 if .* holds$/
+      /^Was due Dec 31, 2026 · our count stood at 802 that day, 78 short of United's more than 880 · \d+ to go now · reached in \w{3} 2027 if .* holds$/
     );
     expect(row(unitedPage(CLOCKS.feb1), ROW_2026)).not.toMatch(JUDGED);
     // The target still ahead keeps its ordinary row.
@@ -214,11 +232,16 @@ describe("a target whose day is over says where our count stood that day", () =>
     const stats = unitedAt(CLOCKS.feb1, 5);
     const p = year2026(stats);
     expect(p.remaining).toBe(0);
-    expect(p.atDeadline).toEqual({ count: 804, short: 76, reachedOn: "2027-01-16" });
+    expect(p.atDeadline).toEqual({
+      basis: "stored",
+      count: 802,
+      short: 78,
+      reachedOn: "2027-01-16",
+    });
     const line = row(unitedPage(CLOCKS.feb1, 5), ROW_2026);
     expect(line).toContain("Reached after its date");
     expect(line).toContain(
-      "our count stood at 804 that day, 76 short of United's more than 880 · reached Jan 16, 2027"
+      "our count stood at 802 that day, 78 short of United's more than 880 · reached Jan 16, 2027"
     );
     expect(line.replace("Reached after its date", "")).not.toMatch(/\breached\b(?! Jan 16, 2027)/i);
     expect(line).not.toMatch(JUDGED);
@@ -232,7 +255,7 @@ describe("a target whose day is over says where our count stood that day", () =>
             ...p,
             remaining: 0,
             verdict: "reached" as const,
-            atDeadline: { count: 893, short: 0, reachedOn: null },
+            atDeadline: { basis: "stored" as const, count: 893, short: 0, reachedOn: null },
           }
         : p
     );
@@ -274,12 +297,12 @@ describe("a target whose day is over says where our count stood that day", () =>
     expect(said(CLOCKS.dec31late)).toContain("880 targeted by Dec 31, 2026, reached around");
     const jan = said(CLOCKS.jan1);
     expect(jan).toContain(
-      "880 was targeted by Dec 31, 2026: our count stood at 804 that day, 76 short."
+      "880 was targeted by Dec 31, 2026: our count stood at 802 that day, 78 short."
     );
     expect(jan).not.toContain("880 targeted by");
     expect(jan.indexOf("880 was targeted")).toBeLessThan(jan.indexOf(" holds:"));
     expect(jan.indexOf("880 reached around")).toBeGreaterThan(jan.indexOf(" holds:"));
-    expect(said(CLOCKS.feb1, 5)).toContain("76 short, and reached it on Jan 16, 2027.");
+    expect(said(CLOCKS.feb1, 5)).toContain("78 short, and reached it on Jan 16, 2027.");
   });
 
   test("with no count for the day, the summary still puts the passed date before the 'if'", () => {
@@ -330,5 +353,138 @@ describe("a target whose day is over says where our count stood that day", () =>
       /; our count stood at [\d,]+ on Dec 31, 2027, [\d,]+ short of all 1,639 on our fleet list; our count reaches the whole fleet in \w{3} 2028 if .* holds\.$/
     );
     expect(late).not.toMatch(/says its whole fleet will/);
+  });
+});
+
+describe("a day with no stored count: the read-back, said as one", () => {
+  const notStored = { stored: false };
+
+  test("the row gives the read-back with its basis, and never says the count stood there", () => {
+    const stats = unitedAt(CLOCKS.jan1, 2, notStored);
+    const p = year2026(stats);
+    expect(p.atDeadline).toEqual({ basis: "read_back", count: 804, short: 76, reachedOn: null });
+    expect(p.verdict).toBe("date_passed");
+    const page = unitedPage(CLOCKS.jan1, 2, notStored);
+    const line = row(page, ROW_2026);
+    expect(line).toContain(
+      `Was due Dec 31, 2026 · we stored no count for that day; ${READ_BACK} 804, 76 short of United's more than 880 · ${p.remaining} to go now`
+    );
+    expect(line).toContain("Date passed");
+    expect(page).not.toContain("stood at");
+    expect(page).toContain(READ_BACK_BASIS);
+    expect(page).toContain("it can run above what this page showed that day");
+    expect(page).not.toContain(STORED_BASIS);
+  });
+
+  test("a read-back never makes a target reached by its day, nor dates the day it was met", () => {
+    // Met since, by today's count: no "Reached after its date", no day given.
+    const stats = unitedAt(CLOCKS.feb1, 5, notStored);
+    const p = year2026(stats);
+    expect(p.remaining).toBe(0);
+    expect(p.atDeadline?.reachedOn).toBeNull();
+    expect(p.verdict).toBe("date_passed");
+    const line = row(unitedPage(CLOCKS.feb1, 5, notStored), ROW_2026);
+    expect(line).toContain("Date passed");
+    expect(line).not.toContain("Reached");
+    expect(line).toEndWith(
+      `${READ_BACK} 804, 76 short of United's more than 880 · today's count has reached it`
+    );
+    // A read-back at or over the target is still a read-back, not "reached".
+    const over = computeInstallRate({
+      daily: listings(CLOCKS.jan1, 3),
+      equipped: 192 + listings(CLOCKS.jan1, 3).reduce((n, d) => n + d.installs, 0),
+      total: 1639,
+      targets: rolloutTargets("UA"),
+      nowMs: CLOCKS.jan1,
+    });
+    const met = year2026(over);
+    expect(met.atDeadline).toMatchObject({ basis: "read_back", short: 0 });
+    expect(met.verdict).toBe("date_passed");
+    expect(targetStatus(met, over, "United")).toMatch(
+      /^Was due Dec 31, 2026 · we stored no count for that day; read back from today's list by listing date, it comes to [\d,]+, against United's more than 880$/
+    );
+  });
+
+  test("a row written in the afternoon, or for a later day, is no count for the day", () => {
+    const daily = listings(CLOCKS.feb1);
+    const equipped = 192 + daily.reduce((n, d) => n + d.installs, 0);
+    const withRows = (rows: ReturnType<typeof storedDays>) =>
+      year2026(
+        computeInstallRate({
+          daily,
+          equipped,
+          total: 1639,
+          targets: rolloutTargets("UA"),
+          dayCounts: rows,
+          nowMs: CLOCKS.feb1,
+        })
+      ).atDeadline;
+    const others = storedDays(CLOCKS.feb1, daily).filter((r) => r.day !== END_2026);
+    // The server was down from the afternoon of 31 Dec: that row is not the day's end.
+    expect(withRows([...others, afternoonRow(END_2026, 790)])).toMatchObject({
+      basis: "read_back",
+      count: 804,
+    });
+    // No row for 31 Dec at all: never filled from 30 Dec or 1 Jan.
+    expect(withRows(others)).toMatchObject({ basis: "read_back", count: 804 });
+    expect(withRows([closingRow(END_2026, 802)])).toMatchObject({ basis: "stored", count: 802 });
+  });
+
+  test("the day a target was met is given only where every day up to it is stored", () => {
+    const daily = listings(CLOCKS.feb1, 2, 5);
+    const equipped = 192 + daily.reduce((n, d) => n + d.installs, 0);
+    const reachedOn = (rows: ReturnType<typeof storedDays>) => {
+      const stats = computeInstallRate({
+        daily,
+        equipped,
+        total: 1639,
+        targets: rolloutTargets("UA"),
+        dayCounts: rows,
+        nowMs: CLOCKS.feb1,
+      });
+      return {
+        on: year2026(stats).atDeadline?.reachedOn,
+        line: targetStatus(year2026(stats), stats, "United"),
+      };
+    };
+    const all = storedDays(CLOCKS.feb1, daily);
+    expect(reachedOn(all).on).toBe("2027-01-16");
+    // 10 Jan was not stored: the count may have got there that day.
+    const gap = reachedOn(all.filter((r) => r.day !== "2027-01-10"));
+    expect(gap.on).toBeNull();
+    expect(gap.line).toEndWith("78 short of United's more than 880 · reached since");
+    // A gap after the day it was met changes nothing.
+    expect(reachedOn(all.filter((r) => r.day !== "2027-01-20")).on).toBe("2027-01-16");
+  });
+
+  test("the chart's spoken summary gives the read-back with its basis", () => {
+    const said = (clock: number, after = 2) => {
+      const model = chartModel(unitedAt(clock, after, notStored));
+      if (!model) throw new Error("no chart model: nothing is tested");
+      return chartDescription(model, "United Airlines");
+    };
+    const jan = said(CLOCKS.jan1);
+    expect(jan).toContain(
+      `880 was targeted by Dec 31, 2026: we stored no count for that day; ${READ_BACK} 804, 76 short.`
+    );
+    expect(jan).not.toContain("stood at");
+    expect(jan.indexOf("880 was targeted")).toBeLessThan(jan.indexOf(" holds:"));
+    expect(said(CLOCKS.feb1, 5)).toContain("804, 76 short; today's count has reached it.");
+    expect(said(CLOCKS.feb1, 5)).not.toMatch(/reached it on|stood at/);
+  });
+
+  test("the whole-fleet answer gives the read-back in its own words", () => {
+    const when = whenAnswer({
+      code: "UA",
+      shortName: "United",
+      stats: unitedAt(CLOCKS.y2028, 2, notStored),
+    });
+    if (!when) throw new Error("United has no whole-fleet answer: nothing is tested");
+    const late = plain(renderToStaticMarkup(React.createElement("p", null, when.dek)));
+    expect(late).toMatch(/^United said its whole fleet would have Starlink Wi-Fi/);
+    expect(late).toMatch(
+      /; we stored no count for Dec 31, 2027; read back from today's list by listing date, it comes to [\d,]+, [\d,]+ short of all 1,639 on our fleet list; /
+    );
+    expect(late).not.toContain("stood at");
   });
 });

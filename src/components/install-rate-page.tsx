@@ -65,18 +65,20 @@ const VERDICT_TONE: Record<TargetVerdict, { label: string; tone: Tone }> = {
   date_passed: { label: "Date passed", tone: "neutral" },
 };
 
-/** The pill: a target short on its day and met since says so, never a bare
- * "Reached". */
+/** The pill: a target our stored count shows short on its day and met since
+ * says so, never a bare "Reached". A read-back shows neither, and keeps
+ * "Date passed". */
 function verdictPill(p: TargetProjection): { label: string; tone: Tone } {
-  return reachedSince(p)
+  return p.atDeadline?.basis === "stored" && reachedSince(p)
     ? { label: "Reached after its date", tone: "neutral" }
     : VERDICT_TONE[p.verdict];
 }
 
 /** A month of ours is never stated flat: it is the measured pace carried
  * forward, so the pace and the months it was measured over sit beside it.
- * Once the target's day is over the row gives our count on that day and how
- * far it stood from the target, in place of a date still "due". */
+ * Once the target's day is over the row gives our count for that day (the
+ * stored one, or a read-back said as one) and how far it was from the
+ * target, in place of a date still "due". */
 export function targetStatus(
   p: TargetProjection,
   stats: InstallRateStats,
@@ -87,11 +89,13 @@ export function targetStatus(
   // equipped is a live row count and total a separately scraped meta value;
   // mid-reconcile they can disagree, and nothing is projected from that.
   if (p.rosterDisagrees) return `${due} · no projection (fleet counts out of sync)`;
-  const stood = stoodAtDeadline(p, shortName, { day: "that day" });
-  if (stood && p.atDeadline?.short === 0) return `${due} · ${stood}`;
+  const stood = stoodAtDeadline(p, shortName, { dayNamed: true });
+  if (stood && p.verdict === "reached") return `${due} · ${stood}`;
   const since = reachedSince(p);
   if (stood && since) return `${due} · ${stood} · ${since}`;
-  if (p.verdict === "reached") {
+  // Met today and met by a read-back of the day: the read-back says it all.
+  if (stood && p.remaining === 0) return `${due} · ${stood}`;
+  if (p.remaining === 0) {
     // Met, and no count of ours for the day itself: not said as met by it.
     return over ? `${due} · reached (we hold no count for that day)` : `${due} · reached`;
   }
@@ -268,11 +272,17 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
               />
             ))}
           </ul>
-          {stats.projections.some((p) => p.atDeadline) && (
+          {stats.projections.some((p) => p.atDeadline?.basis === "stored") && (
             <p className="mt-2 text-xs text-muted">
-              A count for a past day is read back from today's list by the day we listed each
-              aircraft. No count is stored by day, so an aircraft listed by then and checked later
-              is in it.
+              A count for a past day is the one this site stored in the last half hour of that day,
+              UTC: what its pages showed then.
+            </p>
+          )}
+          {stats.projections.some((p) => p.atDeadline?.basis === "read_back") && (
+            <p className="mt-2 text-xs text-muted">
+              Where no count was stored for a day, the figure given is read back from today's list
+              by the day we listed each aircraft. An aircraft listed by then and counted later is in
+              it, so it can run above what this page showed that day.
             </p>
           )}
         </div>
@@ -331,7 +341,7 @@ export function whenAnswer(
         ? `our count reaches the whole fleet in ${monthYear(p.projectedMonth)} if ${pace} holds`
         : null;
   // Once the target's day is over the airline's statement is in the past
-  // tense and our count on that day follows it; the month, if any, after.
+  // tense and our count for that day follows it; the month, if any, after.
   const stood = stoodAtDeadline(p, a.shortName);
   const ours = [stood, stood ? reachedSince(p) : null, month]
     .filter(Boolean)

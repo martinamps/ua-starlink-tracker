@@ -13,7 +13,7 @@ import { rolloutTargets } from "../src/airlines/targets";
 import TimelineMonthPage from "../src/components/timeline-month-page";
 import type { RecentInstall } from "../src/types";
 import { computeMonthAccount } from "../src/utils/month-account";
-import { CLOCKS, listings, plain, unitedAt } from "./target-fixture";
+import { CLOCKS, listings, plain, storedDays, unitedAt } from "./target-fixture";
 
 const END_2026 = "2026-12-31";
 
@@ -35,7 +35,7 @@ function planesAt(nowMs: number, after = 2) {
   return [...seed, ...listed];
 }
 
-function accountOf(month: string, nowMs: number, after = 2, datedRoster = true) {
+function accountOf(month: string, nowMs: number, after = 2, datedRoster = true, stored = true) {
   const planes = planesAt(nowMs, after);
   return computeMonthAccount({
     month,
@@ -55,6 +55,7 @@ function accountOf(month: string, nowMs: number, after = 2, datedRoster = true) 
     targets: rolloutTargets("UA"),
     rosterTotal: 1639,
     datedRoster,
+    dayCounts: stored ? storedDays(nowMs, listings(nowMs, 2, after)) : [],
     firstFlights: [],
     milestones: [],
   });
@@ -79,23 +80,42 @@ const row2026 = (account: ReturnType<typeof accountOf>) => {
 };
 
 describe("the month a target fell due in gives its result", () => {
-  test("December 2026: our count on 31 Dec, the same figure the pace page gives", () => {
+  test("December 2026: the count stored on 31 Dec, the same figure the pace page gives", () => {
     const account = accountOf("2026-12", CLOCKS.feb1);
     const p = row2026(account);
     expect(p.over).toBe(true);
-    expect(p.atDeadline).toEqual({ count: 804, short: 76, reachedOn: null });
+    expect(p.atDeadline).toEqual({ basis: "stored", count: 802, short: 78, reachedOn: null });
     const pace = unitedAt(CLOCKS.feb1).projections.find((x) => x.target.deadline === END_2026);
     expect(p.atDeadline).toEqual(pace?.atDeadline as NonNullable<typeof p.atDeadline>);
-    // The count read back is the list's own count by listing date.
-    expect(p.atDeadline?.count).toBe(account.onListAtEnd);
+    // Not the list's count by listing date, which holds two aircraft counted later.
+    expect(account.onListAtEnd).toBe(804);
 
     const text = page(account);
     expect(text).toContain(
-      "The target was 138 away from the 742 listed before December 1. Of the aircraft listed in December 2026, 62 are in our count. Our count stood at 804 on Dec 31, 2026, 76 short of United's more than 880. It counts each aircraft from the day we listed it."
+      "The target was 138 away from the 742 listed before December 1. Of the aircraft listed in December 2026, 62 are in our count. Our count stood at 802 on Dec 31, 2026, 78 short of United's more than 880. That is the count this site stored at the end of that day, UTC."
     );
     expect(text).not.toMatch(/that took about [\d,]+ a month for 1 month/);
-    expect(text).not.toMatch(/\b76 to go\b/);
+    expect(text).not.toMatch(/\b7[68] to go\b/);
     expect(text).not.toMatch(/missed|behind|failed/i);
+  });
+
+  test("with no count stored for 31 Dec: the read-back with its basis, never 'stood at'", () => {
+    const account = accountOf("2026-12", CLOCKS.feb1, 2, true, false);
+    const p = row2026(account);
+    expect(p.atDeadline).toEqual({ basis: "read_back", count: 804, short: 76, reachedOn: null });
+    const pace = unitedAt(CLOCKS.feb1, 2, { stored: false }).projections.find(
+      (x) => x.target.deadline === END_2026
+    );
+    expect(p.atDeadline).toEqual(pace?.atDeadline as NonNullable<typeof p.atDeadline>);
+    const text = page(account);
+    expect(text).toContain(
+      "Of the aircraft listed in December 2026, 62 are in our count. We stored no count for Dec 31, 2026; read back from today's list by listing date, it comes to 804, 76 short of United's more than 880."
+    );
+    expect(text).not.toMatch(/stood at|stored at the end of that day/);
+    // Met since: by today's count, with no day given.
+    expect(page(accountOf("2026-12", CLOCKS.feb1, 5, true, false))).toContain(
+      "it comes to 804, 76 short of United's more than 880; today's count has reached it."
+    );
   });
 
   test("the target still ahead keeps its rate and its count to go, in the same account", () => {
@@ -118,9 +138,14 @@ describe("the month a target fell due in gives its result", () => {
 
   test("met after its day: the account says when", () => {
     const account = accountOf("2026-12", CLOCKS.feb1, 5);
-    expect(row2026(account).atDeadline).toEqual({ count: 804, short: 76, reachedOn: "2027-01-16" });
+    expect(row2026(account).atDeadline).toEqual({
+      basis: "stored",
+      count: 802,
+      short: 78,
+      reachedOn: "2027-01-16",
+    });
     expect(page(account)).toContain(
-      "Our count stood at 804 on Dec 31, 2026, 76 short of United's more than 880, reached Jan 16, 2027."
+      "Our count stood at 802 on Dec 31, 2026, 78 short of United's more than 880, reached Jan 16, 2027."
     );
   });
 
@@ -134,6 +159,6 @@ describe("the month a target fell due in gives its result", () => {
     expect(row2026(account).atDeadline).toBeNull();
     const text = page(account);
     expect(text).toContain("76 were still to go from the 804 listed by December 31.");
-    expect(text).not.toContain("Our count stood at");
+    expect(text).not.toMatch(/Our count stood at|read back/);
   });
 });

@@ -35,12 +35,17 @@ const dayOf = (day: string) =>
   });
 
 /** A target row's last sentence. A target whose day fell in the month: our
- * count on that day, by the install pace page's own rule and wording. Any
+ * count for that day, by the install pace page's own rule and wording. Any
  * other: what was left at the month's end. */
 function monthResult(p: MonthPace, a: MonthAccount, shortName: string): string {
   const stood = p.over ? standingSentence(p, shortName) : null;
-  // No row stores the count as it stood on a day: the basis is said with it.
-  if (stood) return `${stood} It counts each aircraft from the day we listed it.`;
+  // The basis is said with the figure: a stored count here, and a read-back
+  // carries its own in the sentence.
+  if (stood) {
+    return p.atDeadline?.basis === "stored"
+      ? `${stood} That is the count this site stored at the end of that day, UTC.`
+      : stood;
+  }
   const by = `by ${dayOf(a.toDay)}`;
   if (p.remainingAtEnd === 0) return `The list reached ${fmt(p.targetCount)} ${by}.`;
   return p.over

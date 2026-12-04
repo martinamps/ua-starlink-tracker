@@ -45,8 +45,9 @@ const SourceLine = ({ source, date }: { source: TimelineSource; date?: string })
   </p>
 );
 
-/** What a passed row says of itself: our count on its day where the row is a
- * target we count toward, and plainly that we hold none where it is not. */
+/** What a passed row says of itself: our count for its day where the row is
+ * a target we count toward (the stored one, or a read-back said as one), and
+ * plainly that we hold none where it is not. */
 export function passedTargetLine(
   t: TimelineTarget,
   stats: InstallRateStats,
@@ -217,8 +218,9 @@ export default function TimelinePage({
           dek={
             <>
               {cfg.shortName}'s stated targets whose dates are over. Whether each was met is the
-              airline's to say; where we count toward one, our count on its day is beside it, read
-              back from today's list by the day we listed each aircraft.
+              airline's to say; where we count toward one, the count we stored at the end of its day
+              is beside it, or, where we stored none, a figure read back from today's list and said
+              as one.
             </>
           }
         >

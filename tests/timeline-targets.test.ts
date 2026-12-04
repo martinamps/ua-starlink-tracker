@@ -34,12 +34,12 @@ function sections(html: string): { next: string; passed: string } {
   return { next: cut(NEXT), passed: cut(PASSED) };
 }
 
-const drawn = (clock: number, after = 2) =>
+const drawn = (clock: number, after = 2, opts: { stored?: boolean } = {}) =>
   asSent(
     renderToStaticMarkup(
       React.createElement(TimelinePage, {
         site: SITES.united,
-        stats: unitedAt(clock, after),
+        stats: unitedAt(clock, after, opts),
         asOfDate: "a set day",
         accent: "#0b5",
       })
@@ -94,8 +94,9 @@ describe("a passed target leaves What's next", () => {
     expect(rows(passed).map((r) => r.by)).toEqual(["2026-12-31", "2026-12-31", "2026-12-31"]);
     const text = plain(passed);
     expect(text).toContain(
-      "More than 880 aircraft equipped with Starlink. Our count stood at 804 on Dec 31, 2026, 76 short of United's more than 880."
+      "More than 880 aircraft equipped with Starlink. Our count stood at 802 on Dec 31, 2026, 78 short of United's more than 880."
     );
+    expect(text).toContain("the count we stored at the end of its day is beside it");
     // The two we do not count: said so, with no figure made up for them.
     expect(text.split(NONE).length - 1).toBe(2);
     expect(text).not.toMatch(/missed|behind|failed|not met/i);
@@ -105,7 +106,19 @@ describe("a passed target leaves What's next", () => {
   test("met after its day: the row says when", () => {
     const text = plain(sections(drawn(CLOCKS.feb1, 5)).passed);
     expect(text).toContain(
-      "Our count stood at 804 on Dec 31, 2026, 76 short of United's more than 880, reached Jan 16, 2027."
+      "Our count stood at 802 on Dec 31, 2026, 78 short of United's more than 880, reached Jan 16, 2027."
+    );
+  });
+
+  test("with no count stored for the day: the read-back with its basis, never 'stood at'", () => {
+    const text = plain(sections(drawn(CLOCKS.jan1, 2, { stored: false })).passed);
+    expect(text).toContain(
+      "More than 880 aircraft equipped with Starlink. We stored no count for Dec 31, 2026; read back from today's list by listing date, it comes to 804, 76 short of United's more than 880."
+    );
+    expect(text).not.toMatch(/stood at/i);
+    expect(text.split(NONE).length - 1).toBe(2);
+    expect(plain(sections(drawn(CLOCKS.feb1, 5, { stored: false })).passed)).toContain(
+      "76 short of United's more than 880; today's count has reached it."
     );
   });
 
