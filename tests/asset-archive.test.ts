@@ -76,6 +76,12 @@ describe("previous builds' assets after a deploy", () => {
     const dir = tempDir();
     writeFileSync(join(dir, "secret.txt"), "no");
     writeFileSync(join(dir, "notes.js"), "no");
+    // Stamped by this process's clock: the archive drops what its clock calls
+    // a week old, and a run under a moved clock (libfaketime) left the disk's
+    // own stamp weeks behind, so both files were dropped before the listing.
+    for (const name of ["secret.txt", "notes.js"]) {
+      utimesSync(join(dir, name), new Date(), new Date());
+    }
     const archive = openAssetArchive(dir);
     const app = createApp(db, { assetArchive: archive });
     for (const path of [

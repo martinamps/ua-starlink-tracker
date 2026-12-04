@@ -6,7 +6,7 @@ import { ALASKA_TRACKER_INTERVAL_MS } from "../scripts/alaska-tracker";
 import { UNITED_DAILY_CHECK_BUDGET } from "../scripts/united-check-budget";
 import { ONBOARD_CHECK_NOTICE } from "../server/passenger-report-fields";
 import type { Link } from "./layout";
-import { PageHeader, PageShell, Section } from "./layout";
+import { PageHeader, PageShell, Section, independenceSentence } from "./layout";
 import { longDate } from "./ui/format";
 
 interface MethodologyPageProps {
@@ -400,6 +400,9 @@ export default function MethodologyPage({
             </a>{" "}
             is public.
           </p>
+          {/* The site bar's line is marked out of search snippets; this is the
+              one place a page says it in its own text. */}
+          <p>{independenceSentence(site)}</p>
         </Prose>
       </Section>
     </PageShell>

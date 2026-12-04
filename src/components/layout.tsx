@@ -69,9 +69,21 @@ function brandName(site: SiteConfig): string {
  * The hub names no airline; a tenant names only its own. "Community-oriented",
  * never "community-run": one person runs the site (README). */
 export function independenceLine(site: SiteConfig): string {
-  const airline =
-    site.scope === "ALL" ? "any airline" : (AIRLINES[site.scope]?.name ?? "the airline");
-  return `Independent, community-oriented and open source. Not affiliated with ${airline} or SpaceX.`;
+  return `Independent, community-oriented and open source. Not affiliated with ${independentOf(site)} or SpaceX.`;
+}
+
+const independentOf = (site: SiteConfig) =>
+  site.scope === "ALL" ? "any airline" : (AIRLINES[site.scope]?.name ?? "the airline");
+
+/**
+ * The line above as one sentence for a page's own text, and no more than it
+ * says. The line is page chrome and marked out of snippets (NoSnippet), which
+ * by the engines' accounts also keeps it out of AI answers, so nothing a
+ * search engine or an assistant may quote said the site is not the airline's.
+ * /methodology says it once, unmarked.
+ */
+export function independenceSentence(site: SiteConfig): string {
+  return `This site is independent, community-oriented and open source, and is not affiliated with ${independentOf(site)} or SpaceX.`;
 }
 
 /**

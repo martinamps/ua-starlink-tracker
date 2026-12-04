@@ -619,6 +619,20 @@ export function setupTables(db: Database) {
     );
   `).run();
 
+  // Each airline's headline count through a UTC day, the day's last write
+  // kept (database/day-counts.ts). A passed target's day is stated from this
+  // row; a count read back from today's list also holds what was listed by
+  // then and counted only later.
+  db.query(`
+    CREATE TABLE IF NOT EXISTS equipped_by_day (
+      airline TEXT NOT NULL,
+      day TEXT NOT NULL,
+      equipped INTEGER NOT NULL,
+      recorded_at INTEGER NOT NULL,
+      PRIMARY KEY (airline, day)
+    );
+  `).run();
+
   // The mainline sheet's Starlink hangar notes, strictly parsed
   // (utils/sheet-mod-note.ts); replaced whole on every accepted sheet read.
   db.query(`

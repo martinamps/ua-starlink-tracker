@@ -8,6 +8,7 @@ import {
   PaceBullets,
 } from "./charts/cumulative-installs";
 import {
+  closingTargets,
   lateListingSentence,
   measuredPaceText,
   nearestPaceGap,
@@ -18,6 +19,7 @@ import { type CiteStat, CiteThis } from "./cite-this";
 import type { Link } from "./layout";
 import { EYEBROW, PANEL, PageHeader, PageShell, SECTION, StatInline } from "./layout";
 import { MonthAccountLinks, type MonthSummary } from "./month-account-links";
+import { deadlineWords, reachedSince, stoodAtDeadline } from "./target-words";
 import { fmt, monthYear, pct, probLabel } from "./ui/format";
 import { Pill, type Tone } from "./ui/tone";
 
@@ -59,21 +61,50 @@ const VERDICT_TONE: Record<TargetVerdict, { label: string; tone: Tone }> = {
   on_track: { label: "On track", tone: "success" },
   behind: { label: "Behind pace", tone: "danger" },
   no_data: { label: "Too early to call", tone: "warn" },
+  // No verdict on the airline: the row says what our count was on the day.
+  date_passed: { label: "Date passed", tone: "neutral" },
 };
 
+/** The pill: a target our stored count shows short on its day and met since
+ * says so, never a bare "Reached". A read-back shows neither, and keeps
+ * "Date passed". */
+function verdictPill(p: TargetProjection): { label: string; tone: Tone } {
+  return p.atDeadline?.basis === "stored" && reachedSince(p)
+    ? { label: "Reached after its date", tone: "neutral" }
+    : VERDICT_TONE[p.verdict];
+}
+
 /** A month of ours is never stated flat: it is the measured pace carried
- * forward, so the pace and the months it was measured over sit beside it. */
-function targetStatus(p: TargetProjection, stats: InstallRateStats): string {
-  const due = `Due ${formatFactDate(p.target.deadline)}`;
+ * forward, so the pace and the months it was measured over sit beside it.
+ * Once the target's day is over the row gives our count for that day (the
+ * stored one, or a read-back said as one) and how far it was from the
+ * target, in place of a date still "due". */
+export function targetStatus(
+  p: TargetProjection,
+  stats: InstallRateStats,
+  shortName: string
+): string {
+  const { over } = p;
+  const due = `${over ? "Was due" : "Due"} ${formatFactDate(p.target.deadline)}`;
   // equipped is a live row count and total a separately scraped meta value;
   // mid-reconcile they can disagree, and nothing is projected from that.
   if (p.rosterDisagrees) return `${due} · no projection (fleet counts out of sync)`;
-  if (p.verdict === "reached") return `${due} · reached`;
-  const parts = [due, `${fmt(p.remaining)} to go`];
+  const stood = stoodAtDeadline(p, shortName, { dayNamed: true });
+  if (stood && p.verdict === "reached") return `${due} · ${stood}`;
+  const since = reachedSince(p);
+  if (stood && since) return `${due} · ${stood} · ${since}`;
+  // Met today and met by a read-back of the day: the read-back says it all.
+  if (stood && p.remaining === 0) return `${due} · ${stood}`;
+  if (p.remaining === 0) {
+    // Met, and no count of ours for the day itself: not said as met by it.
+    return over ? `${due} · reached (we hold no count for that day)` : `${due} · reached`;
+  }
+  const togo = `${fmt(p.remaining)} to go${over ? " now" : ""}`;
+  const parts = stood ? [due, stood, togo] : [due, togo];
   const pace = measuredPaceText(stats);
   if (p.projectedMonth && pace) {
     parts.push(`reached in ${monthYear(p.projectedMonth)} if ${pace} holds`);
-  } else if (p.verdict === "behind" && pace) {
+  } else if (p.beyondHorizon && pace) {
     parts.push(`more than four years out at ${pace}`);
   }
   return parts.join(" · ");
@@ -91,7 +122,7 @@ function TargetRow({
   /** Which types a whole-fleet target's count leaves out, where any are. */
   exclusionNote: string | null;
 }) {
-  const verdict = VERDICT_TONE[p.verdict];
+  const verdict = verdictPill(p);
   return (
     <li className="border-b border-subtle py-3 last:border-0">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -101,7 +132,7 @@ function TargetRow({
         </span>
         <Pill tone={verdict.tone}>{verdict.label}</Pill>
       </div>
-      <p className="mt-1 text-sm text-secondary">{targetStatus(p, stats)}</p>
+      <p className="mt-1 text-sm text-secondary">{targetStatus(p, stats, shortName)}</p>
       {/* A target stated over two carriers is measured over those two, both
           halves of the ratio, so the page names the roster. Where one of the
           two is known only by aircraft type, the sum is no count of aircraft
@@ -144,6 +175,8 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
   const statId = `install-rate-stat-${a.code.toLowerCase()}`;
   const hasHistory = stats.months.length >= 2;
   const gap = nearestPaceGap(stats);
+  // A target in its last month has a count to go and no rate a month.
+  const closing = stats.paceMonthly !== null && closingTargets(stats).length > 0;
   return (
     <div className={PANEL}>
       <div className="mb-3 flex items-center justify-between gap-2">
@@ -167,7 +200,7 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
         have Starlink.
         {a.headlineParts && ` That is ${a.headlineParts}.`}
         {/* With a target, the pace sits in the bullets below; say it once. */}
-        {stats.paceMonthly !== null && !gap && (
+        {stats.paceMonthly !== null && !gap && !closing && (
           <>
             {" "}
             Installs have averaged about <StatInline n={Math.round(stats.paceMonthly)} /> a month
@@ -191,9 +224,11 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
             combined={a.headlineParts ? { noun: a.noun, parts: a.headlineParts } : null}
             milestones={rolloutTimeline(a.code)?.milestones}
           />
-          {gap && (
+          {(gap || closing) && (
             <div className="mt-6 border-t border-subtle pt-5">
-              <div className={EYEBROW}>Pace needed vs. now ({paceWindowSpan(stats)})</div>
+              <div className={EYEBROW}>
+                {gap ? "Pace needed vs. now" : "Pace now"} ({paceWindowSpan(stats)})
+              </div>
               <PaceBullets stats={stats} accent={a.accentColor} />
             </div>
           )}
@@ -237,6 +272,19 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
               />
             ))}
           </ul>
+          {stats.projections.some((p) => p.atDeadline?.basis === "stored") && (
+            <p className="mt-2 text-xs text-muted">
+              A count for a past day is the one this site stored in the last half hour of that day,
+              UTC: what its pages showed then.
+            </p>
+          )}
+          {stats.projections.some((p) => p.atDeadline?.basis === "read_back") && (
+            <p className="mt-2 text-xs text-muted">
+              Where no count was stored for a day, the figure given is read back from today's list
+              by the day we listed each aircraft. An aircraft listed by then and counted later is in
+              it, so it can run above what this page showed that day.
+            </p>
+          )}
         </div>
       )}
     </div>
@@ -245,6 +293,10 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
 
 function singleDek(a: AirlineInstallRate): string {
   const gap = nearestPaceGap(a.stats);
+  const [closing] = closingTargets(a.stats);
+  if (closing && a.stats.paceMonthly !== null) {
+    return `${a.shortName} is installing about ${fmt(a.stats.paceMonthly)} aircraft a month. ${fmt(closing.targetCount)} by ${formatFactDate(closing.target.deadline)} is ${fmt(closing.remaining)} away.`;
+  }
   if (gap) {
     return `${a.shortName} is installing about ${fmt(gap.actual)} aircraft a month. ${fmt(gap.target.targetCount)} by ${formatFactDate(gap.target.target.deadline)} needs ${fmt(gap.needed)} a month.`;
   }
@@ -262,10 +314,6 @@ function wholeFleetTarget(stats: InstallRateStats): TargetProjection | null {
     null
   );
 }
-
-/** "the end of 2027" for a year-end deadline, as the statements say it. */
-const deadlineWords = (deadline: string) =>
-  deadline.endsWith("-12-31") ? `the end of ${deadline.slice(0, 4)}` : formatFactDate(deadline);
 
 /** Airlines whose sentence below was read against the target's own source.
  * The sentence joins a deadline, a programme name and "free" from three places
@@ -286,17 +334,27 @@ export function whenAnswer(
   if (!p) return null;
   const programme = AIRLINES[a.code]?.freeForMembersOf;
   const pace = measuredPaceText(a.stats);
-  const ours =
-    p.rosterDisagrees || p.verdict === "reached"
+  const month =
+    p.rosterDisagrees || p.remaining === 0
       ? null
       : p.projectedMonth && pace
-        ? `; our count reaches the whole fleet in ${monthYear(p.projectedMonth)} if ${pace} holds`
+        ? `our count reaches the whole fleet in ${monthYear(p.projectedMonth)} if ${pace} holds`
         : null;
+  // Once the target's day is over the airline's statement is in the past
+  // tense, by the date alone, whether or not we hold a count for that day.
+  // Our count for the day follows it where we hold one; the month, if any,
+  // after.
+  const stood = stoodAtDeadline(p, a.shortName);
+  const ours = [stood, stood ? reachedSince(p) : null, month]
+    .filter(Boolean)
+    .map((part) => `; ${part}`)
+    .join("");
   return {
     heading: `When will ${a.shortName} have free Wi-Fi on every plane?`,
     dek: (
       <>
-        {a.shortName} says its whole fleet will have Starlink Wi-Fi
+        {a.shortName} {p.over ? "said its whole fleet would" : "says its whole fleet will"} have
+        Starlink Wi-Fi
         {programme ? `, free for ${programme} members,` : ""} by {deadlineWords(p.target.deadline)}{" "}
         (stated {formatFactDate(p.target.statedOn)},{" "}
         <a

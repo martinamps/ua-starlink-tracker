@@ -404,6 +404,7 @@ import {
   MCP_CORS_HEADERS,
   SECURITY_HEADERS,
 } from "../utils/constants";
+import { deadlinePassed } from "../utils/deadline";
 import { article } from "../utils/grammar";
 import { computeInstallRate, hasInstallRateContent } from "../utils/install-rate";
 import { createLogThrottle } from "../utils/log-throttle";
@@ -527,6 +528,7 @@ import {
 } from "../api/tail-page";
 import { tailHref } from "../components/tail-link";
 import TailPage from "../components/tail-page";
+import { passedTargetNotes } from "../components/target-words";
 import { drawShareCard } from "../share/card";
 import { DAILY_PICTURE_CACHE, isDailyPicture, versionedPicture } from "./picture-version";
 
@@ -3778,6 +3780,9 @@ function airlineInstallRate(
                 label: spanLabel(t.fractionSpans),
               }
             : { ...own, label: null },
+      // A programme count adds a partner's aircraft that `daily` never listed.
+      datedRoster: !programme,
+      dayCounts: r.getDayCounts(),
       nowMs,
     }),
   };
@@ -6355,7 +6360,21 @@ const aircraftTypePage: Handler = (ctx) => {
     freeAccessAnswer(cfg.code) ??
     factsForCode(cfg.code)?.facts.find((f) => /\bis free for\b/i.test(f.fact))?.fact ??
     null;
-  const faq = aircraftTypeFaq(data, def, facts, answer.official, { freeAccess, freeHref });
+  // The pace page's own reading of each stated target: one whose day is over
+  // is said so after the airline's fleet-wide target, with our count that day.
+  // Read only once a target's day is over: until then there is nothing to say.
+  const clockMs = Date.now();
+  const targetNotes = rolloutTargets(cfg.code).some((t) => deadlinePassed(t.deadline, clockMs))
+    ? passedTargetNotes(
+        airlineInstallRate(ctx.getReader, cfg, clockMs, true).stats.projections,
+        cfg.shortName
+      )
+    : [];
+  const faq = aircraftTypeFaq(data, def, facts, answer.official, {
+    freeAccess,
+    freeHref,
+    targetNotes,
+  });
   const siblings = servedAircraftPages(ctx)
     .filter((d) => d.slug !== def.slug)
     .flatMap((d) => {
@@ -6396,6 +6415,7 @@ const aircraftTypePage: Handler = (ctx) => {
       // Specs describe United's configurations; Alaska's cabins differ.
       spec: cfg.code === "UA" ? (AIRCRAFT_SPECS[def.family] ?? null) : null,
       outlook: typeOutlookRef(ctx, ctx.reader, cfg, def.family),
+      targetNotes,
     },
     200,
     data.lastmodIso
@@ -7117,6 +7137,8 @@ const timelineMonthPage: Handler = (ctx) => {
     daily: reader.getDailyInstalls(),
     targets: rolloutTargets(cfg.code),
     rosterTotal: programme?.total ?? reader.getTotalCount(),
+    datedRoster: !programme,
+    dayCounts: reader.getDayCounts(),
     firstFlights: reader.getFirstFlights(listings.map((l) => l.TailNumber)),
     milestones: getTimeline(cfg.code)?.milestones ?? [],
   });
@@ -8041,6 +8063,13 @@ const homePage: Handler = async (ctx) => {
     : computeInstallRate({ daily, equipped: starlink.length, total, targets: [], nowMs });
   const installsPerMonth = installRate?.paceMonthly ?? null;
   const installsPaceWindow = installRate ? paceWindowSpan(installRate) : undefined;
+  // Each stated target as /install-rate reads it, so the home answer gives a
+  // passed date the same count that page does.
+  const targetsCfg = tenantConfig(tenant);
+  const targets =
+    targetsCfg && rolloutTargets(targetsCfg.code).length > 0
+      ? airlineInstallRate(ctx.getReader, targetsCfg, nowMs, true).stats.projections
+      : undefined;
   // The hub's rows are the /airlines roster, hub-content-only airlines (Qatar) included.
   const perAirlineStats = isHub
     ? hubContentAirlines()
@@ -8070,6 +8099,7 @@ const homePage: Handler = async (ctx) => {
       installs30d,
       installsPerMonth,
       installsPaceWindow,
+      targets,
       weeklyInstalls: weekly,
       flightsByTail,
       airportDepartures: reader.getAirportDepartures(),
@@ -8105,6 +8135,7 @@ const homePage: Handler = async (ctx) => {
     fleetStats,
     installsPerMonth,
     installsPaceWindow,
+    targets,
     installs30d,
     weeklyInstalls: weekly,
     lastUpdated,

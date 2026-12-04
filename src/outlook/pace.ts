@@ -12,6 +12,7 @@
  */
 
 import { DAY_SEC } from "../database/sql/windows";
+import { monthsToDeadline } from "../utils/deadline";
 
 export const MONTH_DAYS = 30.44;
 
@@ -105,8 +106,9 @@ export interface PublishedTarget {
 }
 
 export interface PublishedTargetPace extends PublishedTarget {
-  /** Installs a month still needed to meet it, from `now`; null once the
-   * deadline has passed. Arithmetic, not a forecast. */
+  /** Installs a month still needed to meet it, from `now`; null once under a
+   * month is left to the end of the deadline's day, or it has passed.
+   * Arithmetic, not a forecast. */
   requiredPerMonth: number | null;
   /** Observed rate (projection window) at or above the required one; null
    * when there is no rate or no time left. */
@@ -246,9 +248,11 @@ export function typeOutlook(input: TypeOutlookInput): TypeOutlook {
       projection.latest !== null &&
       projection.months <= OUTLOOK_BACKTEST.maxStatableMonths,
     published: (input.published ?? []).map((t) => {
-      const monthsLeft = (Date.parse(`${t.deadline}T23:59:59Z`) / 1000 - now) / MONTH_SEC;
+      // The deadline's one reading (utils/deadline.ts): to the end of its day,
+      // and no rate a month once under a month is left.
+      const monthsLeft = monthsToDeadline(t.deadline, now * 1000, MONTH_SEC * 1000);
       const needed = Math.max(0, (t.count ?? total) - equipped);
-      const requiredPerMonth = monthsLeft > 0 ? needed / monthsLeft : null;
+      const requiredPerMonth = monthsLeft !== null ? needed / monthsLeft : null;
       return {
         ...t,
         requiredPerMonth,

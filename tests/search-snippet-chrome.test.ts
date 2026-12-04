@@ -11,9 +11,11 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SITES } from "../src/airlines/registry";
-import { independenceLine } from "../src/components/layout";
+import { independenceLine, independenceSentence } from "../src/components/layout";
+import { replaceStarlinkPrefixes } from "../src/database/database";
+import { parseGeofeed } from "../src/scripts/starlink-geofeed";
 import { createApp } from "../src/server/app";
-import { bodyOf, openSnapshot } from "./helpers";
+import { bodyOf, makeSyntheticDb, openSnapshot } from "./helpers";
 
 /** Google's documentation honours the attribute on these three and no other;
  * Bing's says any element. */
@@ -172,6 +174,86 @@ describe("page chrome stays out of search snippets", () => {
       expect(read, host).toBeGreaterThanOrEqual(site.live ? 8 : 1);
     });
   }
+
+  test("the passenger banner, drawn for a visitor on a Starlink address, is outside every marked element", async () => {
+    // The banner sits between the skip link's wrapper and the menu's, and is
+    // drawn only for a visitor on a Starlink address: no sitemap page shows
+    // it, so the test above passed with the banner marked.
+    const host = SITES.united.canonicalHost;
+    const db = makeSyntheticDb();
+    replaceStarlinkPrefixes(db, parseGeofeed("74.244.242.0/24,US,US-IL,Chicago,\n"));
+    const seen = createApp(db);
+    const home = async (ip: string) =>
+      (
+        await seen.dispatch(
+          new Request(`https://${host}/`, { headers: { host, "cf-connecting-ip": ip } })
+        )
+      ).text();
+    expect(await home("203.0.113.9")).not.toContain('id="psgr-banner"');
+
+    const text = await home("74.244.242.158");
+    const open = text.match(/<section[^>]*\sid="psgr-banner"[^>]*>/);
+    expect(open).not.toBeNull();
+    const at = text.indexOf(open?.[0] as string);
+    const steps = /<section\b[^>]*>|<\/section>/g;
+    steps.lastIndex = at + (open?.[0].length as number);
+    let depth = 1;
+    let end = -1;
+    for (let s = steps.exec(text); s && end < 0; s = steps.exec(text)) {
+      depth += s[0].startsWith("</") ? -1 : 1;
+      if (depth === 0) end = s.index + s[0].length;
+    }
+    expect(end).toBeGreaterThan(at);
+    const banner = text.slice(at, end);
+    expect(plain(banner)).toContain("Are you on a Starlink flight?");
+
+    // No marked element holds any of it, and it holds none.
+    const ranges = marked(text);
+    expect(ranges.length).toBeGreaterThanOrEqual(3);
+    for (const r of ranges) {
+      expect(r.end <= at || r.start >= end, `marked ${r.start}-${r.end} meets the banner`).toBe(
+        true
+      );
+    }
+    expect(open?.[0]).not.toContain("data-nosnippet");
+    expect(banner).not.toContain("data-nosnippet");
+    // It comes after the skip link's wrapper and before the menu's.
+    expect(ranges[0].end).toBeLessThanOrEqual(at);
+    expect(text.indexOf('aria-label="Primary"')).toBeGreaterThan(end);
+    db.close();
+  });
+
+  test("/methodology says in its own text, unmarked, that the site is not the airline's", async () => {
+    let read = 0;
+    for (const site of sites) {
+      const { status, text } = await bodyOf(app, "/methodology", site.canonicalHost);
+      if (status !== 200) continue;
+      read++;
+      const where = `${site.canonicalHost}/methodology`;
+      const sentence = independenceSentence(site);
+      const mainAt = text.indexOf('<main id="main"');
+      const mainEnd = text.indexOf("</main>");
+      const main = plain(text.slice(mainAt, mainEnd));
+      expect(main, where).toContain(sentence);
+      const at = text.indexOf(sentence.replace(/&/g, "&amp;"));
+      expect(at, where).toBeGreaterThan(mainAt);
+      for (const r of marked(text)) {
+        expect(r.end <= at || r.start >= at + sentence.length, where).toBe(true);
+      }
+      // No claim the marked line does not make: the same words, as a sentence.
+      const line = independenceLine(site);
+      const claims = line.match(/Not affiliated with (.*) or SpaceX\./)?.[1];
+      expect(claims, where).toBeDefined();
+      expect(sentence, where).toBe(
+        `This site is independent, community-oriented and open source, and is not affiliated with ${claims} or SpaceX.`
+      );
+      expect(line, where).toStartWith("Independent, community-oriented and open source.");
+    }
+    // United's, at least, serves the page.
+    expect(read).toBeGreaterThan(0);
+    const united = await bodyOf(app, "/methodology", SITES.united.canonicalHost);
+    expect(plain(united.text)).toContain("is not affiliated with United Airlines or SpaceX.");
+  });
 
   test("the wrapper's one class is compiled, so it draws no box", () => {
     const css = join(import.meta.dir, "..", "static", "tailwind.css");

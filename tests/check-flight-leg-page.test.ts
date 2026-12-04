@@ -10,7 +10,7 @@ import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { updateFlights } from "../src/database/database";
 import { createApp } from "../src/server/app";
-import { addPlane, bodyOf, makeSyntheticDb } from "./helpers";
+import { addPlane, bodyOf, makeSyntheticDb, withDay } from "./helpers";
 
 const UA_HOST = "unitedstarlinktracker.com";
 
@@ -91,14 +91,16 @@ describe("leg-scoped flight page (synthetic)", () => {
     const sfoIah = await lines("?origin=SFO&destination=IAH");
     const sbaSfo = await lines("?origin=SBA&destination=SFO");
     expect(sfoIah.title).toMatch(
-      /^Does UA2305 \(SFO → IAH\) on \w{3} \d{1,2} Have Starlink Wi-Fi\?$/
+      withDay(/^Does UA2305 \(SFO → IAH\) on <day> Have Starlink Wi-Fi\?$/, date)
     );
     expect(sbaSfo.title).toMatch(
-      /^Does UA2305 \(SBA → SFO\) on \w{3} \d{1,2} Have Starlink Wi-Fi\?$/
+      withDay(/^Does UA2305 \(SBA → SFO\) on <day> Have Starlink Wi-Fi\?$/, date)
     );
-    expect(sfoIah.description).toMatch(/^Yes — UA2305 on \w{3} \d{1,2} has Starlink \(N11111/);
+    expect(sfoIah.description).toMatch(
+      withDay(/^Yes — UA2305 on <day> has Starlink \(N11111/, date)
+    );
     expect(sbaSfo.description).toMatch(
-      /^No — UA2305 on \w{3} \d{1,2} doesn(&#x27;|')t have Starlink/
+      withDay(/^No — UA2305 on <day> doesn(&#x27;|')t have Starlink/, date)
     );
     for (const l of [sfoIah, sbaSfo]) {
       expect(l.ogTitle).toBe(l.title);
@@ -106,7 +108,7 @@ describe("leg-scoped flight page (synthetic)", () => {
     }
     // A plain date names no leg.
     expect(title((await page(`/check-flight/UA2305/${date}`)).text)).toMatch(
-      /^Does UA2305 on \w{3} \d{1,2} Have Starlink Wi-Fi\?$/
+      withDay(/^Does UA2305 on <day> Have Starlink Wi-Fi\?$/, date)
     );
   });
 
@@ -125,7 +127,7 @@ describe("leg-scoped flight page (synthetic)", () => {
       for (const [, content] of text.matchAll(/<meta [^>]*content="([^"]*)"/g)) {
         expect(content).not.toMatch(/[<>]|script|img/);
       }
-      expect(title(text)).toMatch(/^Does UA2305 on \w{3} \d{1,2} Have Starlink Wi-Fi\?$/);
+      expect(title(text)).toMatch(withDay(/^Does UA2305 on <day> Have Starlink Wi-Fi\?$/, date));
     }
   });
 
