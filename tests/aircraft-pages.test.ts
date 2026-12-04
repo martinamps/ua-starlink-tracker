@@ -19,17 +19,21 @@ import {
   MIN_TYPE_TAILS,
   type OfficialCount,
   SHEET_CODE_TO_FAMILY,
+  TYPE_INVITATION,
   aircraftPageForFamily,
   aircraftPagesFor,
   aircraftTypeFaq,
   aircraftTypeTitle,
   answerFor,
   answerSummary,
+  countDay,
+  datedSnippet,
   officialCountFor,
   resolveAircraftSlug,
   typeFactsFor,
 } from "../src/airlines/aircraft-pages";
 import { AIRLINES, SITES } from "../src/airlines/registry";
+import { formatFactDate } from "../src/airlines/rollout-facts";
 import { pct } from "../src/components/ui/format";
 import {
   bodyClassOf,
@@ -375,6 +379,18 @@ describe("answerFor", () => {
     }
     expect(answerSummary(data, def, a)).toContain(def.short);
     expect(answerSummary(data, def, a)).toMatch(/\d/);
+    // The meta description lowers the summary's first word behind its day,
+    // so no summary may open with a name.
+    const summary = answerSummary(data, def, a);
+    expect(summary).not.toMatch(/^(United|Alaska|Horizon|Starlink)\b/);
+    const opening = "As of Dec 3, 2026, ";
+    const snippet = datedSnippet(summary, "Dec 3, 2026", 1000);
+    expect(snippet).toMatch(/^As of Dec 3, 2026, [a-z0-9]/);
+    expect(snippet.slice(opening.length + 1)).toBe(`${summary.slice(1)}${TYPE_INVITATION}`);
+    // None of these quotes a count the airline published: the day is the page's.
+    expect(a.perAirline).toBe(false);
+    expect(countDay(a, "Dec 3, 2026")).toBe("Dec 3, 2026");
+    expect(countDay(a, null)).toBeNull();
   });
 
   test("the listed-driven verifying case names the listing", () => {
@@ -540,6 +556,90 @@ describe("answerFor edge verdicts", () => {
       expect(first.a).toBe(summary);
     }
   );
+
+  describe("whose day leads the meta description", () => {
+    const alaska = (over: Partial<AircraftTypePageData>) => input({ airline: "AS", ...over });
+    const chart = official(12, "2026-08-28");
+    const ownDay = "Dec 3, 2026";
+
+    test.each<[string, AircraftTypePageData, AircraftPageDef, OfficialCount]>([
+      ["a share", alaska({ total: 20, starlink: 7, checked: 7, unchecked: 13 }), AS_MAX8, chart],
+      [
+        "a short roster",
+        alaska({ total: 12, starlink: 7, checked: 7, unchecked: 5 }),
+        AS_MAX8,
+        chart,
+      ],
+      [
+        "every one",
+        alaska({ total: 12, starlink: 7, checked: 7, unchecked: 5 }),
+        AS_E175,
+        official(12, "2026-08-28", true),
+      ],
+    ])("the airline's own date, for %s the airline counted", (_what, data, def, o) => {
+      const a = answerFor(data, def, o);
+      expect(answerSummary(data, def, a)).toMatch(/per Alaska|Alaska reports/);
+      expect(a.perAirline).toBe(true);
+      expect(countDay(a, ownDay)).toBe(formatFactDate(o.asOf));
+      // The airline's date stands even where the page prints no day of ours.
+      expect(countDay(a, null)).toBe(formatFactDate(o.asOf));
+    });
+
+    test.each<[string, AircraftTypePageData, AircraftPageDef, OfficialCount]>([
+      [
+        "our count reaches the airline's",
+        alaska({ total: 20, starlink: 12, checked: 12, unchecked: 8 }),
+        AS_MAX8,
+        chart,
+      ],
+      ["the airline counts none", alaska({ unchecked: 10, checked: 0 }), AS_738, official(0)],
+      [
+        "the type is outside the rollout",
+        input({
+          family: "ERJ-145",
+          total: 55,
+          knownOther: 55,
+          outsideProgramme: { label: "Not in the programme" },
+        }),
+        UA_ERJ145,
+        official(60),
+      ],
+    ])("the page's own day, when %s", (_what, data, def, o) => {
+      const a = answerFor(data, def, o);
+      expect(a.perAirline).toBe(false);
+      expect(countDay(a, ownDay)).toBe(ownDay);
+      expect(countDay(a, null)).toBeNull();
+    });
+  });
+
+  describe("the snippet's cut", () => {
+    const MAX = 158;
+    const opening = "As of Dec 3, 2026, ";
+    /** An answer whose dated lead is exactly `leadLength` characters. */
+    const answer = (leadLength: number) => `${"7".repeat(leadLength - opening.length - 1)}.`;
+
+    test("keeps the invitation while the whole text fits", () => {
+      const fits = MAX - TYPE_INVITATION.length;
+      for (const n of [60, fits]) {
+        const snippet = datedSnippet(answer(n), "Dec 3, 2026", MAX);
+        expect(snippet.endsWith(TYPE_INVITATION)).toBe(true);
+        expect(snippet.length).toBe(n + TYPE_INVITATION.length);
+      }
+    });
+
+    test("ends on the answer where the invitation would be cut", () => {
+      for (const n of [MAX - TYPE_INVITATION.length + 1, MAX]) {
+        const snippet = datedSnippet(answer(n), "Dec 3, 2026", MAX);
+        expect(snippet.length).toBe(n);
+        expect(snippet.endsWith(".")).toBe(true);
+      }
+    });
+
+    test("leaves an answer that cannot fit to the clamp, whole", () => {
+      const snippet = datedSnippet(answer(MAX + 1), "Dec 3, 2026", MAX);
+      expect(snippet.length).toBe(MAX + 1 + TYPE_INVITATION.length);
+    });
+  });
 
   test("a count short of our list still gets its share in the summary", () => {
     const data = input({ airline: "AS", total: 20, starlink: 7, checked: 7, unchecked: 13 });

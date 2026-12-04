@@ -8,7 +8,7 @@
  * here is unit-testable without a database.
  */
 
-import { pct } from "../components/ui/format";
+import { lowerFirst, pct } from "../components/ui/format";
 import type {
   AircraftTypePageData,
   AircraftTypePipeline,
@@ -447,6 +447,9 @@ export interface AircraftAnswer {
   /** The airline's bare count reaches our roster size, so the roster is
    * missing tails and a fleet share would be invented. */
   rosterShort: boolean;
+  /** The count quoted is the airline's own figure, so the date that belongs
+   * to it is the airline's (`official.asOf`), not the day of our newest check. */
+  perAirline: boolean;
 }
 
 type AnswerInput = Pick<
@@ -540,6 +543,7 @@ export function answerFor(
     effective: E,
     official: O,
     rosterShort,
+    perAirline: SHARE_KINDS.has(kind) && (attributed || rosterShort),
   });
 
   if (data.outsideProgramme) {
@@ -698,6 +702,33 @@ export function answerSummary(
   const per = answer.headline.endsWith(`per ${copy.airline}.`) ? `, per ${copy.airline}` : "";
   const count = `${E} of ${copy.possessive} ${T} ${def.short}s ${plural(E, "has", "have")} Starlink (${pct(E, T)})${per}.`;
   return `${count} ${answer.sentence}`.trim();
+}
+
+/** The day that belongs to the count the summary quotes, as the page prints
+ * it: the airline's own date beside the airline's own figure ("updated Dec 1,
+ * 2026"), else the page's "As of" day. Our check day in front of the airline's
+ * figure would date it later than the airline did. */
+export function countDay(
+  answer: Pick<AircraftAnswer, "perAirline" | "official">,
+  pageDay: string | null
+): string | null {
+  return answer.perAirline && answer.official ? formatFactDate(answer.official.asOf) : pageDay;
+}
+
+export const TYPE_INVITATION = " See every tail and where they fly.";
+
+/**
+ * The search snippet: the answer behind its count's day. It is read before
+ * the click, with no page around it to say how current the count is. The day
+ * costs a long answer its last words, so where the cut at `max` would land in
+ * the invitation, the answer ends whole without it. A verdict lowered behind
+ * the day must open with a plain word or a count, never an airline's name.
+ */
+export function datedSnippet(answer: string, day: string, max: number): string {
+  const lead = `As of ${day}, ${lowerFirst(answer)}`;
+  return lead.length <= max && lead.length + TYPE_INVITATION.length > max
+    ? lead
+    : `${lead}${TYPE_INVITATION}`;
 }
 
 export const TITLE_MAX = 60;
