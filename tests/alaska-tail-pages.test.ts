@@ -16,6 +16,7 @@ import { logVerification, refreshFleetMeta } from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
 import { runAlaskaTrackerSync } from "../src/scripts/alaska-tracker";
 import { createApp } from "../src/server/app";
+import { airportLocalDate } from "../src/utils/airport-tz";
 import { addFlight, makeSyntheticDb, req } from "./helpers";
 
 const AS = SITES.alaska.canonicalHost;
@@ -23,6 +24,10 @@ const HUB = SITES.airline.canonicalHost;
 const HOUR = 3600;
 const now = Math.floor(Date.now() / 1000);
 const day = (offset: number) => utcDay(Date.now() + offset * 86400_000);
+// A dated flight page answers by the departure airport's own day, which from
+// 00:00 to 05:00 UTC is still the UTC day before for a Seattle departure.
+const SEA_DEPARTS = now + 3 * HOUR;
+const SEA_DATE = airportLocalDate("SEA", SEA_DEPARTS);
 const MONTH_NAMES = "Jan. Feb. March April May June July Aug. Sept. Oct. Nov. Dec.".split(" ");
 const newsroom = (iso: string) =>
   `${MONTH_NAMES[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8))}, ${iso.slice(0, 4)}`;
@@ -96,13 +101,13 @@ beforeAll(async () => {
     "UPDATE united_fleet SET verified_wifi = 'Starlink', verified_at = ? WHERE tail_number = 'N661QX'"
   ).run(now - 2 * HOUR);
   refreshFleetMeta(db, "AS");
-  addFlight(db, "N661QX", "AS2238", "SEA", now + 3 * HOUR, {
+  addFlight(db, "N661QX", "AS2238", "SEA", SEA_DEPARTS, {
     arrivalAirport: "PDX",
     airline: "AS",
   });
   addFlight(db, "N801AK", "AS488", "SEA", now + 5 * HOUR, { arrivalAirport: "LAX", airline: "AS" });
   // An Alaska number on Hawaiian metal.
-  addFlight(db, "N202HA", "AS811", "SEA", now + 3 * HOUR, { arrivalAirport: "HNL", airline: "HA" });
+  addFlight(db, "N202HA", "AS811", "SEA", SEA_DEPARTS, { arrivalAirport: "HNL", airline: "HA" });
   db.query("INSERT OR REPLACE INTO meta (key, value) VALUES ('AS:lastUpdated', ?)").run(
     new Date((now - HOUR) * 1000).toISOString()
   );
@@ -194,10 +199,10 @@ describe("an Alaska plane's page", () => {
     const search = await get("/fleet?q=N202HA");
     expect(search.status).toBe(302);
     expect(search.headers.get("location")).toBe(`https://${AS}/fleet#t-N202HA`);
-    const answer = await page(`/check-flight/AS811/${day(0)}`);
+    const answer = await page(`/check-flight/AS811/${SEA_DATE}`);
     expect(answer).toContain("N202HA");
     expect(ownLinks(answer)).not.toContain("N202HA");
-    const own = await page(`/check-flight/AS2238/${day(0)}`);
+    const own = await page(`/check-flight/AS2238/${SEA_DATE}`);
     expect(ownLinks(own)).toContain("N661QX");
     // The airport board, once Alaska's airport pages are on, marks the partner's plane.
     const board = buildAirportBoard(AIRLINES.AS, createReaderFactory(db)("AS"), "SEA", now);
