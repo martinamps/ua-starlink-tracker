@@ -6221,10 +6221,11 @@ function aircraftTypeMeta(
       : "";
   const answerText = `${answerSummary(data, def, answer)}${pipelineClause}`;
   const description = `${answerText}${TYPE_INVITATION}`;
-  // Only the search snippet leads with the day. The share card and JSON-LD
-  // keep the undated text: a card outlives its day in a chat, and JSON-LD
-  // carries dateModified beside it.
+  // Only the search snippet leads with the day, and only where a whole
+  // answer fits behind it. The share card and JSON-LD keep the undated text:
+  // a card outlives its day in a chat, and JSON-LD carries dateModified.
   const dated = countDay(answer, day);
+  const snippet = dated ? datedSnippet(answerText, dated, META_DESCRIPTION_MAX, def.short) : null;
   const breadcrumb = jsonLdBlock(
     breadcrumbJsonLd(ctx.site.canonicalHost, [
       { name: "Home", path: "/" },
@@ -6240,13 +6241,7 @@ function aircraftTypeMeta(
   return {
     siteTitle: aircraftTypeTitle(data, def, answer),
     siteDescription: description,
-    ...(dated
-      ? {
-          metaDescription: clampMetaDescription(
-            datedSnippet(answerText, dated, META_DESCRIPTION_MAX)
-          ),
-        }
-      : {}),
+    ...(snippet ? { metaDescription: snippet } : {}),
     keywords: [
       `${brand} ${short} starlink`,
       `does the ${brand} ${short} have starlink`,
@@ -6373,7 +6368,7 @@ const aircraftTypePage: Handler = (ctx) => {
     ? new Date(data.dataClock * 1000).toISOString()
     : stampedIso(ctx.reader.getLastUpdatedRaw());
   // One string for the page's "As of" line and its meta description, so a
-  // search snippet can never name a later day than the page it leads to.
+  // search snippet never names a day for our count that the page doesn't print.
   const lastUpdated = clockIso ? shortDate(clockIso) : null;
   recordAircraftPageView(ctx, "ok", def, answer);
   return renderSubPage(

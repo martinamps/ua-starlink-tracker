@@ -720,15 +720,30 @@ export const TYPE_INVITATION = " See every tail and where they fly.";
 /**
  * The search snippet: the answer behind its count's day. It is read before
  * the click, with no page around it to say how current the count is. The day
- * costs a long answer its last words, so where the cut at `max` would land in
- * the invitation, the answer ends whole without it. A verdict lowered behind
- * the day must open with a plain word or a count, never an airline's name.
+ * costs a long answer its last words, so the snippet is cut by the sentence:
+ * the answer's sentences in order while each fits `max` whole, then the
+ * invitation if it fits too. A cut mid-sentence ends on a bare number or half
+ * a claim ("We've confirmed 0 on…").
+ *
+ * Null when the sentences that fit no longer name the type ("As of Dec 4,
+ * 2026, not verified yet." and nothing more): the day is not worth the
+ * answer, and the caller keeps the undated description. A verdict lowered
+ * behind the day must open with a plain word or a count, never a name.
  */
-export function datedSnippet(answer: string, day: string, max: number): string {
-  const lead = `As of ${day}, ${lowerFirst(answer)}`;
-  return lead.length <= max && lead.length + TYPE_INVITATION.length > max
-    ? lead
-    : `${lead}${TYPE_INVITATION}`;
+export function datedSnippet(
+  answer: string,
+  day: string,
+  max: number,
+  typeName: string
+): string | null {
+  const [first, ...rest] = `As of ${day}, ${lowerFirst(answer)}`.split(/(?<=[.!?])\s+(?=[A-Z0-9])/);
+  let kept = first;
+  for (const sentence of rest) {
+    if (kept.length + 1 + sentence.length > max) break;
+    kept = `${kept} ${sentence}`;
+  }
+  if (kept.length > max || !kept.includes(typeName)) return null;
+  return kept.length + TYPE_INVITATION.length <= max ? `${kept}${TYPE_INVITATION}` : kept;
 }
 
 export const TITLE_MAX = 60;

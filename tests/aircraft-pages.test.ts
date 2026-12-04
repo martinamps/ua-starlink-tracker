@@ -42,7 +42,7 @@ import {
   getSitemapFlights,
   getSitemapRoutes,
 } from "../src/database/database";
-import { createApp } from "../src/server/app";
+import { clampMetaDescription, createApp } from "../src/server/app";
 import type { AircraftTypePageData, AircraftVerdictKind, WifiProvider } from "../src/types";
 import { baseNormalizeAircraftType } from "./fixtures/aircraft-families-base";
 import { addFleet, addFlight, addPlane, makeSyntheticDb, openSnapshot, req } from "./helpers";
@@ -265,6 +265,8 @@ const UA_E175 = aircraftPagesFor("UA").find((d) => d.slug === "e175") as Aircraf
 const UA_ERJ145 = aircraftPagesFor("UA").find((d) => d.slug === "erj-145") as AircraftPageDef;
 const UA_787 = aircraftPagesFor("UA").find((d) => d.slug === "787") as AircraftPageDef;
 const AS_MAX8 = aircraftPagesFor("AS").find((d) => d.slug === "737-max-8") as AircraftPageDef;
+const AS_MAX9 = aircraftPagesFor("AS").find((d) => d.slug === "737-max-9") as AircraftPageDef;
+const UA_767 = aircraftPagesFor("UA").find((d) => d.slug === "767") as AircraftPageDef;
 const AS_E175 = aircraftPagesFor("AS").find((d) => d.slug === "e175") as AircraftPageDef;
 const AS_738 = aircraftPagesFor("AS").find((d) => d.slug === "737-800") as AircraftPageDef;
 
@@ -384,7 +386,7 @@ describe("answerFor", () => {
     const summary = answerSummary(data, def, a);
     expect(summary).not.toMatch(/^(United|Alaska|Horizon|Starlink)\b/);
     const opening = "As of Dec 3, 2026, ";
-    const snippet = datedSnippet(summary, "Dec 3, 2026", 1000);
+    const snippet = datedSnippet(summary, "Dec 3, 2026", 1000, def.short) ?? "";
     expect(snippet).toMatch(/^As of Dec 3, 2026, [a-z0-9]/);
     expect(snippet.slice(opening.length + 1)).toBe(`${summary.slice(1)}${TYPE_INVITATION}`);
     // None of these quotes a count the airline published: the day is the page's.
@@ -579,6 +581,8 @@ describe("answerFor edge verdicts", () => {
     ])("the airline's own date, for %s the airline counted", (_what, data, def, o) => {
       const a = answerFor(data, def, o);
       expect(answerSummary(data, def, a)).toMatch(/per Alaska|Alaska reports/);
+      // Lowered behind its day, so it may not open with a name either.
+      expect(answerSummary(data, def, a)).toMatch(/^(\d|Yes\b)/);
       expect(a.perAirline).toBe(true);
       expect(countDay(a, ownDay)).toBe(formatFactDate(o.asOf));
       // The airline's date stands even where the page prints no day of ours.
@@ -614,30 +618,110 @@ describe("answerFor edge verdicts", () => {
 
   describe("the snippet's cut", () => {
     const MAX = 158;
-    const opening = "As of Dec 3, 2026, ";
-    /** An answer whose dated lead is exactly `leadLength` characters. */
-    const answer = (leadLength: number) => `${"7".repeat(leadLength - opening.length - 1)}.`;
+    const DAY = "Dec 3, 2026";
+    const opening = `As of ${DAY}, `;
+    const room = MAX - opening.length;
+    /** A sentence of exactly `n` characters that opens with a count. */
+    const sentence = (n: number) => `${"7".repeat(n - 1)}.`;
+    /** The type's name, which every such sentence carries. */
+    const NAME = "7";
+    const cut = (answer: string) => datedSnippet(answer, DAY, MAX, NAME);
 
     test("keeps the invitation while the whole text fits", () => {
-      const fits = MAX - TYPE_INVITATION.length;
-      for (const n of [60, fits]) {
-        const snippet = datedSnippet(answer(n), "Dec 3, 2026", MAX);
-        expect(snippet.endsWith(TYPE_INVITATION)).toBe(true);
-        expect(snippet.length).toBe(n + TYPE_INVITATION.length);
+      for (const n of [40, room - TYPE_INVITATION.length]) {
+        expect(cut(sentence(n))).toBe(`${opening}${sentence(n)}${TYPE_INVITATION}`);
+      }
+      expect(cut(sentence(room - TYPE_INVITATION.length))?.length).toBe(MAX);
+    });
+
+    test("ends on the answer where the invitation would not fit whole", () => {
+      for (const n of [room - TYPE_INVITATION.length + 1, room]) {
+        expect(cut(sentence(n))).toBe(`${opening}${sentence(n)}`);
       }
     });
 
-    test("ends on the answer where the invitation would be cut", () => {
-      for (const n of [MAX - TYPE_INVITATION.length + 1, MAX]) {
-        const snippet = datedSnippet(answer(n), "Dec 3, 2026", MAX);
-        expect(snippet.length).toBe(n);
-        expect(snippet.endsWith(".")).toBe(true);
-      }
+    test("drops a sentence that does not fit whole, never part of one", () => {
+      const first = sentence(60);
+      const fits = sentence(room - 60 - 1);
+      expect(cut(`${first} ${fits}`)).toBe(`${opening}${first} ${fits}`);
+      const oneOver = sentence(room - 60);
+      expect(cut(`${first} ${oneOver}`)).toBe(`${opening}${first}${TYPE_INVITATION}`);
     });
 
-    test("leaves an answer that cannot fit to the clamp, whole", () => {
-      const snippet = datedSnippet(answer(MAX + 1), "Dec 3, 2026", MAX);
-      expect(snippet.length).toBe(MAX + 1 + TYPE_INVITATION.length);
+    test("takes no sentence after one it dropped", () => {
+      const answer = `${sentence(60)} ${sentence(120)} ${sentence(5)}`;
+      expect(cut(answer)).toBe(`${opening}${sentence(60)}${TYPE_INVITATION}`);
+    });
+
+    test("gives no dated snippet when not even the first sentence fits", () => {
+      expect(cut(`${sentence(room + 1)} ${sentence(5)}`)).toBeNull();
+    });
+
+    test("gives no dated snippet when what fits no longer names the type", () => {
+      expect(datedSnippet(`Not yet. ${sentence(150)}`, DAY, MAX, NAME)).toBeNull();
+      expect(datedSnippet(`Not yet. ${sentence(100)}`, DAY, MAX, NAME)).toBe(
+        `${opening}not yet. ${sentence(100)}`
+      );
+    });
+
+    test("at every length: whole sentences in order, nothing over the limit, or no snippet", () => {
+      let snippets = 0;
+      for (let n = 20; n <= 300; n++) {
+        const parts = [sentence(20), sentence(Math.max(2, n - 60)), sentence(40)];
+        const dated = `${opening}${parts.join(" ")}`;
+        const snippet = cut(parts.join(" "));
+        if (snippet === null) continue;
+        snippets++;
+        const answer = snippet.endsWith(TYPE_INVITATION)
+          ? snippet.slice(0, -TYPE_INVITATION.length)
+          : snippet;
+        expect(snippet.length).toBeLessThanOrEqual(MAX);
+        expect(dated.startsWith(answer)).toBe(true);
+        expect(answer.endsWith(".")).toBe(true);
+        expect(["", " "]).toContain(dated.charAt(answer.length));
+        expect(clampMetaDescription(snippet)).toBe(snippet);
+      }
+      expect(snippets).toBeGreaterThan(200);
+    });
+
+    // Live on 4 Dec 2026: 24 of 80, Alaska's chart of Dec 1, none confirmed by
+    // us. Dated, the answer is two characters over the limit.
+    test("Alaska's own count just over the limit ends on its last whole sentence", () => {
+      const data = input({ airline: "AS", total: 80, checked: 0, unchecked: 80 });
+      const a = answerFor(data, AS_MAX9, official(24, "2026-12-01"));
+      const summary = answerSummary(data, AS_MAX9, a);
+      const day = countDay(a, DAY) as string;
+      const dated = `As of ${day}, ${summary}`;
+      expect(dated.length).toBeGreaterThan(MAX);
+      const snippet = datedSnippet(summary, day, MAX, AS_MAX9.short) ?? "";
+      expect(snippet.length).toBeLessThanOrEqual(MAX);
+      expect(dated.startsWith(snippet)).toBe(true);
+      expect(snippet).toMatch(/ connected\.$/);
+    });
+
+    test("an install-sheet clause that cannot fit whole is left off whole", () => {
+      const answer =
+        "72 of United's 193 737 MAX 9s have Starlink (37%). 12 more being installed and 10 awaiting verification per the United fleet progress sheet.";
+      expect(`${opening}${answer}`.length).toBeGreaterThan(MAX);
+      expect(datedSnippet(answer, DAY, MAX, "737 MAX 9")).toBe(
+        `${opening}72 of United's 193 737 MAX 9s have Starlink (37%).${TYPE_INVITATION}`
+      );
+    });
+
+    // Live on 4 Dec 2026, United's 767: the one sentence that names the type
+    // is too long to follow a day, and it carries the sheet's own date.
+    test("a verdict whose only naming sentence cannot fit stays undated", () => {
+      const data = input({
+        family: "B767",
+        total: 53,
+        knownOther: 53,
+        pipeline: pipeline({ in_mod: 0, starlink_complete: 1 }),
+      });
+      const a = answerFor(data, UA_767, null);
+      const summary = answerSummary(data, UA_767, a);
+      expect(a.kind).toBe("verifying");
+      expect(summary).toContain(UA_767.short);
+      expect(datedSnippet(summary, DAY, MAX, UA_767.short)).toBeNull();
     });
   });
 
