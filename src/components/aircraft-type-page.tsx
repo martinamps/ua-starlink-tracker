@@ -12,6 +12,7 @@ import {
   targetFact,
   tenantCopy,
 } from "../airlines/aircraft-pages";
+import { passedGoalSuffix } from "../airlines/fact-goal";
 import {
   type ProgrammeExclusionCaveat,
   type SiteConfig,
@@ -210,6 +211,7 @@ function Header({
       {target?.asOf && (
         <p className="text-sm text-muted mt-3">
           {airline}'s stated target ({formatFactDate(target.asOf)}): {factText(target)}
+          {passedGoalSuffix(target)}
           {fleetTargetNotes(target, def.slug, targetNotes)}
         </p>
       )}{" "}
@@ -544,7 +546,8 @@ function FactsSection({
             {capitalize(factText(f))}{" "}
             <a href={f.source.url} className={LINK} rel="noopener noreferrer" target="_blank">
               {f.source.label}
-            </a>{" "}
+            </a>
+            {passedGoalSuffix(f)}{" "}
           </li>
         ))}
       </ul>{" "}

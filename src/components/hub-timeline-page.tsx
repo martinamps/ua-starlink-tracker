@@ -13,6 +13,7 @@
  * so they stay on the airline pages alone.
  */
 
+import { passedGoalNote } from "../airlines/fact-goal";
 import type { SiteConfig } from "../airlines/registry";
 import {
   type AirlineFactsEntry,
@@ -175,6 +176,8 @@ function FactSource({ fact }: { fact: RolloutFact }) {
 export function FactEntry({ row, filtered }: { row: HubTimelineRow; filtered: boolean }) {
   const { entry, fact, replacedBy } = row;
   const stage = factsStage(entry).stage;
+  // Ours, so below the source: what is held since a date the fact names.
+  const passed = passedGoalNote(fact);
   return (
     <li id={row.anchor} className={ENTRY} data-superseded={fact.superseded ? "true" : undefined}>
       <time dateTime={fact.asOf} className="text-sm text-muted tabular-nums">
@@ -212,6 +215,11 @@ export function FactEntry({ row, filtered }: { row: HubTimelineRow; filtered: bo
           </p>
         )}
         <FactSource fact={fact} />
+        {passed && (
+          <p className="mt-1 text-sm text-secondary" data-date-passed="">
+            {passed}
+          </p>
+        )}
       </div>
     </li>
   );
