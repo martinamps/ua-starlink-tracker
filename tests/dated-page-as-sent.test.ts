@@ -18,7 +18,7 @@ import { STORED_SIGHTING_MAX_AGE_SEC, setAssignmentFetcher } from "../src/api/fl
 import { type CheckFlightBody, renderFlightAnswer } from "../src/client/flight-answer";
 import { logFlightAssignments, noteUnreadAircraft } from "../src/database/assignment-log";
 import { createApp } from "../src/server/app";
-import { addFleet, addFlight, addPlane, makeFreshDb, readableText, req } from "./helpers";
+import { addFleet, addFlight, addPlane, makeFreshDb, readableText, req, withDay } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const HOUR = 3600;
@@ -235,8 +235,8 @@ describe("the page as sent and the browser's answer agree", () => {
     const path = `/check-flight/UA1/${DATE_UA1}`;
     const p = await sent(path);
     expect(p.status).toBe(200);
-    expect(p.title).toMatch(/^Does UA1 on \w{3} \d{1,2} Have Starlink Wi-Fi\?$/);
-    expect(p.firstLine).toMatch(/^No — UA1 on \w{3} \d{1,2} doesn't have Starlink$/);
+    expect(p.title).toMatch(withDay(/^Does UA1 on <day> Have Starlink Wi-Fi\?$/, DATE_UA1));
+    expect(p.firstLine).toMatch(withDay(/^No — UA1 on <day> doesn't have Starlink$/, DATE_UA1));
     expect(p.description).toMatch(/^Aircraft as of \w{3} \d{1,2}, \d\d:\d\d UTC\. /);
     expect(p.description).toContain(` ${p.firstLine}. `);
     expect(p.description).toContain("N81107");
@@ -291,7 +291,7 @@ describe("the page as sent and the browser's answer agree", () => {
 
   test("UA2: a sighting hours old is still named, with the time it was seen", async () => {
     const p = await sent(`/check-flight/UA2/${DATE_UA1}`);
-    expect(p.firstLine).toMatch(/^No — UA2 on \w{3} \d{1,2} doesn't have Starlink$/);
+    expect(p.firstLine).toMatch(withDay(/^No — UA2 on <day> doesn't have Starlink$/, DATE_UA1));
     expect(p.description).toContain("N2HOUR");
     const seen = new Date((now - 5 * HOUR) * 1000);
     const hhmm = `${String(seen.getUTCHours()).padStart(2, "0")}:${String(seen.getUTCMinutes()).padStart(2, "0")} UTC`;
@@ -304,7 +304,7 @@ describe("the page as sent and the browser's answer agree", () => {
 
   test("UA6: a Starlink leg in the schedule and a logged no leg: no bare yes", async () => {
     const p = await sent(`/check-flight/UA6/${DATE_UA1}`);
-    expect(p.firstLine).not.toMatch(/^Yes — UA6 on \w{3} \d{1,2} has Starlink \(/);
+    expect(p.firstLine).not.toMatch(/^Yes — UA6 on \w{3} \d{1,2}(, \d{4})? has Starlink \(/);
     expect(p.firstLine).toMatch(/SFO → DEN/);
   });
 

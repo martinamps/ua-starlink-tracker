@@ -447,3 +447,27 @@ export function storedChartDay(
   const day = afterTyped > yesterday ? afterTyped : yesterday;
   return { day, clock: day > dayOf(nowMs) ? new Date(`${day}T12:00:00Z`) : null };
 }
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * A calendar day as a page prints it beside a flight: "Dec 31", and
+ * "Jan 1, 2027" when the day is outside the clock's own UTC year. Spelled out
+ * here and not taken from the page's formatter, so a page that drops the year
+ * across a year turn, or adds one inside the year, fails. A pattern with no
+ * year in it failed every test of "tomorrow" on Dec 31, where the page was
+ * right. Call it after the page is drawn: it reads the clock then, unless
+ * `nowMs` gives the clock the answer was drawn with.
+ */
+export function printedDay(isoDate: string, nowMs = Date.now()): string {
+  const [year, month, day] = isoDate.split("-").map(Number);
+  if (!year || !MONTHS[month - 1] || !day) throw new Error(`printedDay: not a date: ${isoDate}`);
+  const otherYear = year !== new Date(nowMs).getUTCFullYear();
+  return `${MONTHS[month - 1]} ${day}${otherYear ? `, ${year}` : ""}`;
+}
+
+/** `pattern` with each `<day>` in it standing for `isoDate` as the page prints it. */
+export function withDay(pattern: RegExp, isoDate: string, nowMs?: number): RegExp {
+  if (!pattern.source.includes("<day>")) throw new Error("withDay: the pattern names no <day>");
+  return new RegExp(pattern.source.replaceAll("<day>", printedDay(isoDate, nowMs)), pattern.flags);
+}
