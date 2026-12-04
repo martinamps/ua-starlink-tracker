@@ -3,12 +3,22 @@
  * already assigned and its Wi-Fi settled. Assistants and crawlers quote this
  * sentence with nothing around it, so it carries everything that keeps it
  * true alone: the flight, the departure's date and airports, the tail, and
- * the time the assignment was last seen.
+ * the time the assignment was last seen. When the number is expected to fly
+ * sooner on a plane we have no answer for (types.ts, UnheldDeparture), it
+ * opens with that departure instead, and the assigned one follows under its
+ * date.
  */
 import { aircraftName } from "../../airlines/aircraft-families";
 import { article } from "../../utils/grammar";
-import { monthDay, utcDateTime, utcDayTime, zonedLongDate, zonedShortDate } from "../ui/format";
-import type { AssignedDeparture, FlightFacts } from "./types";
+import {
+  monthDay,
+  utcDateTime,
+  utcDayTime,
+  zonedDeparture,
+  zonedLongDate,
+  zonedShortDate,
+} from "../ui/format";
+import type { AssignedDeparture, FlightFacts, UnheldDeparture } from "./types";
 
 function aircraftPhrase(a: AssignedDeparture): string {
   const name = a.aircraft ? aircraftName(a.aircraft) : "aircraft";
@@ -23,13 +33,53 @@ function aircraftPhrase(a: AssignedDeparture): string {
   return `${plane} with ${a.wifi} Wi-Fi, not Starlink`;
 }
 
-/** The verdict word firmLead opens with; the page sets it apart as the answer. */
-export const firmAnswer = (a: AssignedDeparture) =>
-  a.hasStarlink ? (a.verified ? "Yes" : "Likely yes") : "No";
+/** The words that open the page in place of an answer (see firmAnswer). */
+const unheldWord = (u: UnheldDeparture) => (u.named ? "Not answered here" : "Not known yet");
 
-export function firmLead(flight: FlightFacts, a: AssignedDeparture): string {
-  const answer = firmAnswer(a);
-  return `${answer}: as of ${utcDateTime(a.seenAt)}, ${flight.airlineName} flight ${flight.flightNumber} from ${a.origin} to ${a.destination} on ${zonedLongDate(a.departure, a.departureZone)} is assigned ${a.tail}, ${aircraftPhrase(a)}.`;
+/**
+ * What we hold of the departure the page opens on instead of an answer. Its
+ * time is that day's own only when `scheduled`; another day's clock time does
+ * not show the number flies that day, so the sentence says it has no schedule
+ * for it and where the time comes from.
+ */
+function unheldReason(flight: FlightFacts, u: UnheldDeparture): string {
+  const { time } = zonedDeparture(u.expected, u.zone);
+  const that = `that day's ${flight.airlineName} flight ${flight.flightNumber}`;
+  if (u.named) {
+    return `an aircraft is on record for ${that}, scheduled to leave ${u.origin} at ${time}, and that day's page says what we know of it`;
+  }
+  return u.scheduled
+    ? `we have no aircraft for ${that}, scheduled to leave ${u.origin} at ${time}`
+    : `we have no schedule or aircraft for ${that}, which leaves ${u.origin} at about ${time} on other days`;
+}
+
+/**
+ * The words firmLead opens with; the page sets them apart as the answer. The
+ * assigned aircraft's verdict, unless the number is expected to fly sooner on
+ * a plane we have no answer for: then the opening names that leg and day and
+ * says we do not know, so a later departure's yes is never the first word
+ * read at the gate.
+ */
+export const firmAnswer = (a: AssignedDeparture, unheld?: UnheldDeparture | null) =>
+  unheld
+    ? `${unheldWord(unheld)} for ${unheld.origin} to ${unheld.destination} on ${zonedLongDate(unheld.expected, unheld.zone)}`
+    : a.hasStarlink
+      ? a.verified
+        ? "Yes"
+        : "Likely yes"
+      : "No";
+
+export function firmLead(
+  flight: FlightFacts,
+  a: AssignedDeparture,
+  unheld?: UnheldDeparture | null
+): string {
+  const answer = firmAnswer(a, unheld);
+  const on = zonedLongDate(a.departure, a.departureZone);
+  if (unheld) {
+    return `${answer}: ${unheldReason(flight, unheld)}. The next departure we have an answer for, from ${a.origin} to ${a.destination} on ${on}, is assigned ${a.tail}, ${aircraftPhrase(a)}, as of ${utcDateTime(a.seenAt)}.`;
+  }
+  return `${answer}: as of ${utcDateTime(a.seenAt)}, ${flight.airlineName} flight ${flight.flightNumber} from ${a.origin} to ${a.destination} on ${on} is assigned ${a.tail}, ${aircraftPhrase(a)}.`;
 }
 
 /** Said once, right under the lead: the one thing that can make it wrong. */
@@ -45,12 +95,47 @@ const SWAP_NOTE = "Aircraft can be swapped before departure.";
  * snippet for days, so it stays dated twice (when the assignment was seen, and
  * the departure's day) and is true however late it is read. Dates are short
  * to fit `max`, and the swap note is added only when the whole of it fits.
+ * Where the page opens on a departure we hold no answer for, so does this:
+ * that leg and day first, then the assigned one under its own date.
  */
-export function firmDescription(flight: FlightFacts, a: AssignedDeparture, max: number): string {
+export function firmDescription(
+  flight: FlightFacts,
+  a: AssignedDeparture,
+  max: number,
+  unheld?: UnheldDeparture | null
+): string {
+  if (unheld) return unheldDescription(flight, a, max, unheld);
   const said = (seen: string) =>
     `${firmAnswer(a)}: as of ${seen}, ${flight.flightNumber} ${a.origin}–${a.destination} on ${zonedShortDate(a.departure, a.departureZone)} is assigned ${a.tail}, ${aircraftPhrase(a)}.`;
   const full = said(utcDayTime(a.seenAt));
   if (`${full} ${SWAP_NOTE}`.length <= max) return `${full} ${SWAP_NOTE}`;
   // A long aircraft name gives up the hour before it gives up its last words.
   return full.length <= max ? full : said(monthDay(a.seenAt));
+}
+
+function unheldDescription(
+  flight: FlightFacts,
+  a: AssignedDeparture,
+  max: number,
+  unheld: UnheldDeparture
+): string {
+  // The year rides on the assigned date alone; the unheld day is at most two before it.
+  const day = zonedDeparture(unheld.expected, unheld.zone).date;
+  const word = unheldWord(unheld);
+  const leg = `${flight.flightNumber} ${unheld.origin}–${unheld.destination}`;
+  const why = unheld.named ? "see that date" : "no aircraft yet";
+  const assigned = `${zonedShortDate(a.departure, a.departureZone)}: ${a.origin}–${a.destination} is assigned ${a.tail}, ${aircraftPhrase(a)}`;
+  const seen = monthDay(a.seenAt);
+  // Every form names the flight and both legs: the title beside it names the
+  // assigned leg alone. A long aircraft phrase gives up the hour it was seen
+  // at, then the reason, then the day it was seen, and nothing else.
+  const forms = [
+    `${word} for ${leg} on ${day}: ${why}. ${assigned}, as of ${utcDayTime(a.seenAt)}.`,
+    `${word} for ${leg} on ${day}: ${why}. ${assigned}, as of ${seen}.`,
+    `${word} for ${leg} on ${day}. ${assigned}, as of ${seen}.`,
+    `${leg}, ${day}: ${word.toLowerCase()}. ${assigned}, as of ${seen}.`,
+  ];
+  return (
+    forms.find((f) => f.length <= max) ?? `${leg}, ${day}: ${word.toLowerCase()}. ${assigned}.`
+  );
 }

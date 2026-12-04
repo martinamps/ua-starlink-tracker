@@ -486,6 +486,7 @@ import {
   typedFlight,
   typedTail,
 } from "./typed-dead-ends";
+import { unheldBeforeLead } from "./unheld-departures";
 import { VIEW_TAP_PATH, viewTap } from "./view-count";
 import { recordWatchCtaShown, sameDayAlternativesField, watchFeed } from "./watch";
 
@@ -4373,6 +4374,11 @@ interface FlightFactsOptions {
    * opens does. Off for the sitemap's answer pass: a logged aircraft comes
    * and goes with who last asked, which is not a change to date a page by. */
   storedSightings?: boolean;
+  /** Work out the departures expected before the assigned one that we have
+   * no answer for: the undated page's opening. Off elsewhere: the answer
+   * key leaves a departure's date out on purpose, and a dated page answers
+   * for its own date. */
+  unheldDepartures?: boolean;
 }
 
 function buildFlightFacts(
@@ -4477,6 +4483,10 @@ function buildFlightFacts(
         ? slotAssigned
         : storedNext
       : (slotAssigned ?? storedNext);
+  const unheld =
+    opts.unheldDepartures && nextAssigned
+      ? unheldBeforeLead(reader, variants, nextAssigned, leg, now)
+      : [];
   if (!leg && nextAssigned) {
     const opened = legOf({
       departure_airport: nextAssigned.origin,
@@ -4517,6 +4527,7 @@ function buildFlightFacts(
     routes,
     upcoming,
     nextAssigned,
+    ...(unheld.length > 0 ? { unheld } : {}),
     siblings,
     notObservedSince: notObservedSince(reader, routes, slots.length > 0, now),
   };
@@ -4828,7 +4839,7 @@ function flightPageMeta(
   // page, so its own description is not what a search engine keeps.
   const firm =
     !dated && facts.nextAssigned
-      ? firmDescription(facts, facts.nextAssigned, META_DESCRIPTION_MAX)
+      ? firmDescription(facts, facts.nextAssigned, META_DESCRIPTION_MAX, facts.unheld?.[0])
       : null;
   // A search engine keeps the undated page these canonicalize to; a person
   // or assistant who opened this date reads this date's answer.
@@ -5415,6 +5426,7 @@ const checkFlightPage: Handler = async (ctx) => {
       datedAnswerLegs(dated),
       {
         storedSightings: true,
+        unheldDepartures: !dated,
       }
     );
     countShareShown(ctx, dated, facts);

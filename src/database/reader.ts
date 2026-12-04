@@ -59,6 +59,7 @@ import {
   type HeldLegDay,
   type LoggedAircraft,
   type LoggedDepartureRow,
+  type LoggedDepartureTime,
   type ResolvedLeg,
   type ReturnedDeparture,
   type SameDayAlternative,
@@ -71,6 +72,7 @@ import {
   getListedSightingsBetween,
   getListedSince,
   getLoggedAircraft,
+  getLoggedDepartureTimes,
   getLoggedDepartures,
   getOldestAssignmentDate,
   getSameDayStarlinkAlternatives,
@@ -527,6 +529,12 @@ export interface ScopedReader {
   getListedSince(tail: string): string | null;
   /** The flight's held legs by local date, in [fromDate, toDate]. */
   getHeldLegDays(variants: readonly string[], fromDate: string, toDate: string): HeldLegDay[];
+  /** Scheduled times of the flight's logged departures, in [fromDate, toDate]. */
+  getLoggedDepartureTimes(
+    variants: readonly string[],
+    fromDate: string,
+    toDate: string
+  ): LoggedDepartureTime[];
   /** A route, a scheduled leg or a logged assignment exists under one of the spellings. */
   isKnownFlightNumber(variants: readonly string[]): boolean;
   getSameDayStarlinkAlternatives(q: SameDayAlternativesQuery): SameDayAlternative[];
@@ -867,6 +875,8 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getListedSince: (tail) => getListedSince(db, withOperatingPartners(airlines), tail),
     getHeldLegDays: (v, from, to) =>
       getHeldLegDays(db, withOperatingPartners(airlines), v, from, to),
+    getLoggedDepartureTimes: (v, from, to) =>
+      getLoggedDepartureTimes(db, withOperatingPartners(airlines), v, from, to),
     isKnownFlightNumber: (v) => isKnownFlightNumber(db, airlines, v),
     getSameDayStarlinkAlternatives: (q) => getSameDayStarlinkAlternatives(db, airlines, q),
     logResolvedAssignments: (fn, legs, now, flagReadAt) =>

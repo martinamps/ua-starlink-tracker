@@ -12,7 +12,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { STORED_SIGHTING_MAX_AGE_SEC, setAssignmentFetcher } from "../src/api/flight-verdict";
 import { type CheckFlightBody, renderFlightAnswer } from "../src/client/flight-answer";
@@ -23,6 +23,12 @@ import { addFleet, addFlight, addPlane, makeFreshDb, readableText, req } from ".
 const UA = SITES.united.canonicalHost;
 const HOUR = 3600;
 const DAY = 86400;
+// The undated page's opening turns on the hour: while a departure's clock
+// time is still to come on the day before it, that earlier day opens the page
+// (tests/undated-lead-unheld.test.ts). These cases are about the plane the
+// log holds, so the suite keeps its own clock: today at 10:00 UTC, when the
+// 08:00 Los Angeles departure below is today's and nothing can come before it.
+setSystemTime(new Date(Math.floor(Date.now() / 86_400_000) * 86_400_000 + 10 * 3_600_000));
 const now = Math.floor(Date.now() / 1000);
 
 let db: Database;
@@ -228,7 +234,10 @@ beforeAll(() => {
   app = createApp(db);
 });
 
-afterAll(() => setAssignmentFetcher(null));
+afterAll(() => {
+  setAssignmentFetcher(null);
+  setSystemTime();
+});
 
 describe("the page as sent and the browser's answer agree", () => {
   test("UA1: a stored, untracked plane is named as sent, in all three places", async () => {
