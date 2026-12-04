@@ -595,7 +595,9 @@ describe("the dated rows read on a phone", () => {
     }
     expect(seen).toBeGreaterThan(0);
     const emirates = words(await page("emirates"));
-    expect(emirates).toContain("Earlier target · Emirates expects about 150 aircraft");
+    expect(emirates).toContain(
+      "Earlier target · Emirates said on January 28, 2026, through its chief operations officer, that 150 aircraft"
+    );
   });
 });
 

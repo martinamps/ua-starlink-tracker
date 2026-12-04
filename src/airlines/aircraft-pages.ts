@@ -16,6 +16,7 @@ import type {
   WifiProvider,
 } from "../types";
 import { article } from "../utils/grammar";
+import { passedGoalSuffix } from "./fact-goal";
 import { type RolloutFact, factsForCode, formatFactDate } from "./rollout-facts";
 
 export type AircraftPageTenant = "UA" | "AS";
@@ -1069,7 +1070,7 @@ export function aircraftTypeFaq(
     const notes = fleetTargetNotes(target, def.slug, opts.targetNotes);
     items.push({
       q: `When will every ${copy.airline} ${short} have Starlink?`,
-      a: `${scope} (${formatFactDate(target.asOf)}): ${factText(target)}${notes} Source: ${target.source.label}.`,
+      a: `${scope} (${formatFactDate(target.asOf)}): ${factText(target)}${passedGoalSuffix(target)}${notes} Source: ${target.source.label}.`,
     });
   }
 
