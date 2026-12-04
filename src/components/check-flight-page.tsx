@@ -19,7 +19,7 @@ import { article } from "../utils/grammar";
 import { watchFeedEnabled } from "../utils/ics";
 import { PopularFlightsLinks } from "./atoms";
 import { FlightFactBlocks } from "./check-flight/fact-blocks";
-import { SWAP_CAVEAT, firmAnswer, firmLead } from "./check-flight/firm-lead";
+import { SWAP_CAVEAT, firmAnswer, firmLead, unheldDateHref } from "./check-flight/firm-lead";
 import { FlownAnswerPanel, NotWorkingNote } from "./check-flight/flown-answer";
 import { FlownReportPanel } from "./check-flight/flown-report";
 import { PlaneSwapNote } from "./check-flight/plane-swap";
@@ -421,7 +421,7 @@ export default function CheckFlightPage({
               <>
                 <a
                   id="check-unheld-date"
-                  href={`/check-flight/${fn}/${unheld.date}`}
+                  href={unheldDateHref(fn, unheld)}
                   rel="nofollow"
                   className={LINK}
                 >

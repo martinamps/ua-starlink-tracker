@@ -53,6 +53,11 @@ function unheldReason(flight: FlightFacts, u: UnheldDeparture): string {
     : `we have no schedule or aircraft for ${that}, which leaves ${u.origin} at about ${time} on other days`;
 }
 
+/** That day's check, for the leg the opening names: without the leg the
+ * dated page answers the day's other, held, leg and looks nothing up. */
+export const unheldDateHref = (flightNumber: string, u: UnheldDeparture) =>
+  `/check-flight/${flightNumber}/${u.date}?origin=${u.origin}&destination=${u.destination}`;
+
 /**
  * The words firmLead opens with; the page sets them apart as the answer. The
  * assigned aircraft's verdict, unless the number is expected to fly sooner on

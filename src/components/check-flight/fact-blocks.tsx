@@ -12,6 +12,7 @@ import { Chip, LINK, Section, StatInline } from "../layout";
 import { countSentence, followSentence } from "../outlook-copy";
 import { tailHref } from "../tail-link";
 import { fmt, formatDuration, shortDate, zonedDeparture } from "../ui/format";
+import { unheldDateHref } from "./firm-lead";
 import type { FlightFacts, FlightUpcomingDeparture, UnheldDeparture } from "./types";
 
 function lastSeenLabel(sec: number | null): string | null {
@@ -263,7 +264,7 @@ function UnheldRow({ fn, d }: { fn: string; d: UnheldDeparture }) {
           </div>
         </div>{" "}
         <a
-          href={`/check-flight/${fn}/${d.date}`}
+          href={unheldDateHref(fn, d)}
           rel="nofollow"
           className="shrink-0 whitespace-nowrap text-accent hover:underline"
         >
