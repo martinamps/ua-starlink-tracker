@@ -4,11 +4,11 @@
  * No JSX, so tests and copy can use the same numbers the chart plots.
  */
 import { type TimelineMilestone, formatFactDate } from "../../airlines/rollout-facts";
+import { MONTH_MS, inLastMonth, monthsToDeadline } from "../../utils/deadline";
 import type { InstallRateStats, TargetProjection } from "../../utils/install-rate";
 import { fmt, monthYear } from "../ui/format";
 
 const DAY_MS = 86_400_000;
-const MONTH_MS = 30.4375 * DAY_MS;
 
 /** Noon UTC of an ISO day; a month-precision date lands mid-month. */
 export function isoMs(iso: string): number {
@@ -23,13 +23,24 @@ function monthStartMs(ms: number): number {
 
 export const monthKey = (ms: number) => new Date(ms).toISOString().slice(0, 7);
 
-/** Installs a month needed from now to meet a target on its deadline; null
- * once it is met, past due, or the inputs disagree. */
+/** Installs a month needed from now to meet a target by the end of its
+ * deadline's day; null once it is met, past due, in its last month (no
+ * monthly rate over a fraction of a month: closingTargets) or the inputs
+ * disagree. */
 export function requiredMonthlyPace(p: TargetProjection, nowMs: number): number | null {
   if (p.verdict === "reached" || p.rosterDisagrees || p.remaining <= 0) return null;
-  const months = (isoMs(p.target.deadline) - nowMs) / MONTH_MS;
-  if (months <= 0) return null;
-  return p.remaining / months;
+  const months = monthsToDeadline(p.target.deadline, nowMs);
+  return months === null ? null : p.remaining / months;
+}
+
+/** Open targets with under a month to run, nearest first: said as a count to
+ * go by the date, never as a rate a month. */
+export function closingTargets(stats: InstallRateStats): TargetProjection[] {
+  return stats.projections
+    .filter(
+      (p) => !p.rosterDisagrees && p.remaining > 0 && inLastMonth(p.target.deadline, stats.asOfMs)
+    )
+    .sort((a, b) => a.target.deadline.localeCompare(b.target.deadline));
 }
 
 /** The nearest open target with its required pace — what a headline compares

@@ -8,6 +8,7 @@ import {
   PaceBullets,
 } from "./charts/cumulative-installs";
 import {
+  closingTargets,
   lateListingSentence,
   measuredPaceText,
   nearestPaceGap,
@@ -144,6 +145,8 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
   const statId = `install-rate-stat-${a.code.toLowerCase()}`;
   const hasHistory = stats.months.length >= 2;
   const gap = nearestPaceGap(stats);
+  // A target in its last month has a count to go and no rate a month.
+  const closing = stats.paceMonthly !== null && closingTargets(stats).length > 0;
   return (
     <div className={PANEL}>
       <div className="mb-3 flex items-center justify-between gap-2">
@@ -167,7 +170,7 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
         have Starlink.
         {a.headlineParts && ` That is ${a.headlineParts}.`}
         {/* With a target, the pace sits in the bullets below; say it once. */}
-        {stats.paceMonthly !== null && !gap && (
+        {stats.paceMonthly !== null && !gap && !closing && (
           <>
             {" "}
             Installs have averaged about <StatInline n={Math.round(stats.paceMonthly)} /> a month
@@ -191,9 +194,11 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
             combined={a.headlineParts ? { noun: a.noun, parts: a.headlineParts } : null}
             milestones={rolloutTimeline(a.code)?.milestones}
           />
-          {gap && (
+          {(gap || closing) && (
             <div className="mt-6 border-t border-subtle pt-5">
-              <div className={EYEBROW}>Pace needed vs. now ({paceWindowSpan(stats)})</div>
+              <div className={EYEBROW}>
+                {gap ? "Pace needed vs. now" : "Pace now"} ({paceWindowSpan(stats)})
+              </div>
               <PaceBullets stats={stats} accent={a.accentColor} />
             </div>
           )}
@@ -245,6 +250,10 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
 
 function singleDek(a: AirlineInstallRate): string {
   const gap = nearestPaceGap(a.stats);
+  const [closing] = closingTargets(a.stats);
+  if (closing && a.stats.paceMonthly !== null) {
+    return `${a.shortName} is installing about ${fmt(a.stats.paceMonthly)} aircraft a month. ${fmt(closing.targetCount)} by ${formatFactDate(closing.target.deadline)} is ${fmt(closing.remaining)} away.`;
+  }
   if (gap) {
     return `${a.shortName} is installing about ${fmt(gap.actual)} aircraft a month. ${fmt(gap.target.targetCount)} by ${formatFactDate(gap.target.target.deadline)} needs ${fmt(gap.needed)} a month.`;
   }

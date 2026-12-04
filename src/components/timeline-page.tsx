@@ -8,7 +8,7 @@ import {
 } from "../airlines/rollout-facts";
 import type { InstallRateStats } from "../utils/install-rate";
 import { CumulativeInstallsChart, PaceBullets } from "./charts/cumulative-installs";
-import { nearestPaceGap, paceWindowSpan } from "./charts/rollout-math";
+import { closingTargets, nearestPaceGap, paceWindowSpan } from "./charts/rollout-math";
 import { whenAnswer } from "./install-rate-page";
 import type { Link } from "./layout";
 import { LINK, PageHeader, PageShell, Section, StatInline } from "./layout";
@@ -126,7 +126,7 @@ export default function TimelinePage({
             airlineName={cfg.name}
             milestones={timeline.milestones}
           />
-          {gap && (
+          {(gap || closingTargets(stats).length > 0) && (
             <div className="mt-6 border-t border-subtle pt-5">
               <PaceBullets stats={stats} accent={accent} />
             </div>
