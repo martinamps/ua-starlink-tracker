@@ -19,6 +19,7 @@ import type { FleetSearchResult } from "../server/fleet-search";
 import type { FleetAnchorRow, FleetPageData } from "../types";
 import { ShareCardLink } from "./atoms";
 import { type CiteStat, CiteThis } from "./cite-this";
+import { FleetAnswerNote } from "./fleet/answer-note";
 import { HangarFloor, TAIL_REGISTRY_ID, type TailMarks, TailRegistry } from "./fleet/hangar";
 import { InTheAir } from "./fleet/in-the-air";
 import { InstallPaceSection } from "./fleet/pace";
@@ -300,6 +301,12 @@ export default function FleetPage({
           )}
         />{" "}
         {typeGaps && <p className="mt-2 text-sm text-secondary text-pretty">{typeGaps}</p>}
+        <FleetAnswerNote
+          site={site}
+          idPrefix="fleet"
+          free={data.totalStarlink > 0}
+          className="mt-2 max-sm:items-center"
+        />
       </PageHeader>{" "}
       <FleetSearch
         result={search}

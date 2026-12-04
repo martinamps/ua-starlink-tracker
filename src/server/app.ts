@@ -6101,12 +6101,24 @@ const fleetPage: Handler = (ctx) => {
   // Structured data points only at pages the index may carry.
   const indexed = new Set(indexableAircraftPages(ctx).map(({ def }) => def.slug));
   const ldLinks = typeLinks.filter((l) => indexed.has(l.slug));
+  const asOf = longDate(ctx.reader.getLastUpdatedRaw());
+  const countParts = cfg && programme ? programmePartsText(cfg, programme) : null;
+  const airlineCount = programme?.airlineCount ?? null;
+  // The header's dated count leads the description where the header has that
+  // one sentence: a searcher asking which planes have Starlink reads how many
+  // before the click, in the words the page opens with.
+  const opening = cfg ? fleetOpening(cfg, data, asOf, { countParts, airlineCount }) : null;
   return renderSubPage(
     ctx,
     FleetPage,
     "/fleet",
     {
       ...subPageMeta(ctx, "fleet"),
+      ...(cfg && opening
+        ? {
+            siteDescription: `${opening} Every ${cfg.name} plane by type and tail, with its Wi-Fi provider.`,
+          }
+        : {}),
       pageJsonLd: fleetItemListJsonLd(ctx, data, ldLinks),
       // A search answer is the fleet page under a query: one indexed /fleet.
       ...(search ? { robotsMeta: "noindex, follow" } : {}),
@@ -6115,16 +6127,16 @@ const fleetPage: Handler = (ctx) => {
       data,
       shareCard: resolveShareCard(ctx.site.scope),
       cite: citeStat(ctx),
-      airlineCount: programme?.airlineCount ?? null,
+      airlineCount,
       chartGaps: programme?.chartGaps ?? null,
-      countParts: cfg && programme ? programmePartsText(cfg, programme) : null,
+      countParts,
       typeLinks,
       installRateHref:
         ctx.site.features.installRatePage && hasInstallRate(ctx) ? "/install-rate" : null,
       basemapHref: ROUTES_BASEMAP_HREF,
       search,
       searchValue: rawQuery?.replace(/\s+/g, " ").trim().slice(0, FLEET_QUERY_MAX),
-      asOf: longDate(ctx.reader.getLastUpdatedRaw()),
+      asOf,
     }
   );
 };

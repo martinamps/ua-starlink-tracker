@@ -23,6 +23,7 @@ import type { AircraftTypePageData, AircraftVerdictKind, WifiProvider } from "..
 import type { AircraftSpec } from "../utils/aircraft-specs";
 import { article } from "../utils/grammar";
 import { Faq } from "./faq";
+import { FleetAnswerNote, hasFleetAnswerNote } from "./fleet/answer-note";
 import { TailGrid, TypeTailList } from "./fleet/hangar";
 import {
   MovementsPanel,
@@ -154,20 +155,26 @@ function TailMatrix({
   );
 }
 
+const FLIGHT_CARD_ID = "check-your-flight";
+
 function Header({
+  site,
   def,
   data,
   answer,
   airline,
   lastUpdated,
   target,
+  flightCardId,
 }: {
+  site: SiteConfig;
   def: AircraftPageDef;
   data: AircraftTypePageData;
   answer: AircraftAnswer;
   airline: string;
   lastUpdated: string | null;
   target: RolloutFact | null;
+  flightCardId: string | null;
 }) {
   const official: OfficialCount | null = answer.official;
   return (
@@ -176,7 +183,16 @@ function Header({
         <strong className="font-display text-lg text-primary">{answer.headline}</strong>{" "}
         {answer.sentence}
         {lastUpdated && <span className="text-muted text-sm"> As of {lastUpdated}.</span>}
-      </p>{" "}
+      </p>
+      <FleetAnswerNote
+        site={site}
+        idPrefix="type"
+        // The FAQ's rule for its own "is it free" row: only a type with
+        // Starlink aircraft to be free on.
+        free={SHARE_KINDS.has(answer.kind)}
+        formId={flightCardId}
+        className="mt-2 max-sm:items-start"
+      />{" "}
       {official && (
         <p className="text-sm text-muted mt-3">
           {airline}'s own count: <StatInline n={official.count} />, from{" "}
@@ -612,6 +628,9 @@ export default function AircraftTypePage({
   // Above the fold only where the answer is "not yet"; it then leaves the
   // facts list so the page states it once besides the FAQ.
   const headerTarget = target?.asOf && TARGET_IN_HEADER.has(answer.kind) ? target : null;
+  // The flight form's card, as the answer's line jumps to it.
+  const flightCardId =
+    answer.shareLine && checkFlight && hasFleetAnswerNote(site) ? FLIGHT_CARD_ID : null;
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader
@@ -632,15 +651,20 @@ export default function AircraftTypePage({
 
       <div className="relative max-w-3xl mx-auto w-full mb-8">
         <Header
+          site={site}
           def={def}
           data={data}
           answer={answer}
           airline={airline}
           lastUpdated={lastUpdated}
           target={headerTarget}
+          flightCardId={flightCardId}
         />{" "}
         {answer.shareLine && (
-          <section className={CARD}>
+          <section
+            className={flightCardId ? `${CARD} scroll-mt-4` : CARD}
+            id={flightCardId ?? undefined}
+          >
             <h2 className={H2_CARD}>
               Flying on {article(def.short)} {def.short}?
             </h2>{" "}
