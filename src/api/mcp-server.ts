@@ -89,6 +89,7 @@ import {
 import { askedAirlineName, askedByMcp, logAskedAirline } from "../observability/asked-airline";
 import {
   ENFORCE_ITINERARY_TIME_BUDGET,
+  type RouteFlightPrediction,
   carrierPrediction,
   carrierPredictionTelemetry,
   carrierRouteAnswer,
@@ -184,6 +185,7 @@ import {
   qatarHistoryReason,
   qatarNoDataReason,
 } from "./qatar-verdict";
+import { buildRouteFlightBoard } from "./route-flights";
 
 // Protocol versions we support (newest first)
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26"];
@@ -2556,8 +2558,18 @@ function toolPredictRouteStarlink(
   }
 
   const result = predictRoute(reader, origin || null, destination || null);
+  // predictRoute only sees numbers a Starlink plane is scheduled on right now.
+  // For a pair, add the other nonstops the route page lists, so a 10% flight
+  // isn't missing while a 4% one is ranked first.
+  const pair =
+    origin && destination ? { o: origin.toUpperCase(), d: destination.toUpperCase() } : null;
+  const flights = pair
+    ? [...result.flights, ...otherNonstops(cfg, reader, result.flights, pair.o, pair.d)].sort(
+        (a, b) => b.probability - a.probability
+      )
+    : result.flights;
 
-  if (result.flights.length === 0) {
+  if (flights.length === 0) {
     recordFlightLookup("mcp", "no_data", "none", reader.scope);
     // No DIRECT Starlink flights on this route. If both endpoints given,
     // inline the connection-based alternatives so the agent never sees a
@@ -2575,7 +2587,7 @@ function toolPredictRouteStarlink(
     );
   }
 
-  const shown = result.flights.slice(0, limit);
+  const shown = flights.slice(0, limit);
   // Top-ranked flight is the headline answer; per-flight points feed the
   // probability distribution so MCP-served route predictions are visible.
   recordFlightLookup("mcp", "predicted", shown[0].confidence, reader.scope);
@@ -2599,15 +2611,50 @@ function toolPredictRouteStarlink(
         ? `from ${result.origin}`
         : `to ${result.destination}`;
 
+  const note = pair
+    ? `${flights.length} nonstop flight number(s) seen ${routeDesc} recently. Each figure is how often that flight gets a Starlink plane.`
+    : result.coverage_note;
+  // Every nonstop is a long shot: show the connections too, as check_flight does.
+  const alt =
+    pair && flights[0].probability < 0.2
+      ? `\n\n${buildAlternativesBlock(cfg, reader, [{ origin: pair.o, destination: pair.d }])}`
+      : "";
+
   const text = `**Starlink probability ${routeDesc}** (ranked highest-first):
 
 ${lines.join("\n")}
 
-${result.coverage_note}
+${note}
 
-Probability and confidence are independent: 92% with 4 obs (medium) is a *less certain* estimate than 79% with 10 obs (high), but still indicates higher Starlink likelihood.`;
+Probability and confidence are independent: 92% with 4 obs (medium) is a *less certain* estimate than 79% with 10 obs (high), but still indicates higher Starlink likelihood.${alt}`;
 
   return textResult(text);
+}
+
+/** Nonstops on the route page's board that predictRoute didn't list, priced as the board prices them. */
+function otherNonstops(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  listed: readonly RouteFlightPrediction[],
+  origin: string,
+  destination: string
+): RouteFlightPrediction[] {
+  const have = new Set(listed.map((f) => f.flight_number));
+  const out: RouteFlightPrediction[] = [];
+  for (const row of buildRouteFlightBoard(cfg, reader, origin, destination).flights) {
+    if (row.probability === null || have.has(row.flight_number)) continue;
+    const confidence = row.confidence;
+    out.push({
+      flight_number: row.flight_number,
+      probability: row.probability,
+      confidence: confidence === "high" || confidence === "medium" ? confidence : "low",
+      n_observations: row.n_observations ?? 0,
+      method: row.basis === "flight_history" ? "flight_history_smoothed" : "fleet_prior_unknown",
+      route: `${origin}-${destination}`,
+      route_observations: row.departures_logged,
+    });
+  }
+  return out;
 }
 
 /**
