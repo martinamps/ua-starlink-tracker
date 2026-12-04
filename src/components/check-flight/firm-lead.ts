@@ -46,7 +46,9 @@ function unheldReason(flight: FlightFacts, u: UnheldDeparture): string {
   const { time } = zonedDeparture(u.expected, u.zone);
   const that = `that day's ${flight.airlineName} flight ${flight.flightNumber}`;
   if (u.origin === null) {
-    return `we have no schedule or aircraft for ${that}, and it flies different routes on the days we know`;
+    return u.sameDayLeg
+      ? `we have no schedule, route or aircraft for another departure of ${that}, and the days we know do not settle whether it still makes one`
+      : `we have no schedule or aircraft for ${that}, and it flies different routes on the days we know`;
   }
   if (u.named) {
     return `an aircraft is on record for ${that}, scheduled to leave ${u.origin} at ${time}, and that day's page says what we know of it`;
@@ -58,11 +60,13 @@ function unheldReason(flight: FlightFacts, u: UnheldDeparture): string {
 
 /** That day's check, for the leg the opening names: without the leg the
  * dated page answers the day's other, held, leg and looks nothing up. A day
- * named with no route holds no leg, and its check asks about the day. */
-export const unheldDateHref = (flightNumber: string, u: UnheldDeparture) =>
-  u.origin === null
-    ? `/check-flight/${flightNumber}/${u.date}`
-    : `/check-flight/${flightNumber}/${u.date}?origin=${u.origin}&destination=${u.destination}`;
+ * named with no route asks about the day, or, where we hold another of its
+ * departures, about the leg its airport last flew. */
+export function unheldDateHref(flightNumber: string, u: UnheldDeparture): string {
+  const leg = u.origin === null ? u.sameDayLeg : { origin: u.origin, destination: u.destination };
+  const base = `/check-flight/${flightNumber}/${u.date}`;
+  return leg ? `${base}?origin=${leg.origin}&destination=${leg.destination}` : base;
+}
 
 /** "ROC to ORD on " before the day, or nothing where no route is named. */
 const unheldLeg = (u: UnheldDeparture) =>

@@ -23,7 +23,10 @@
  * cannot tell a new schedule from an odd weekday, and no route is better
  * than a wrong one. The same holds where the same weekday of an earlier week
  * flew another route in a schedule that has not changed since. An airport
- * its own route has since flown two days without has been dropped from it.
+ * its own route has since flown two days without may have been dropped from
+ * it, or may be a leg on a plane we do not follow (the first leg of a through
+ * flight whose second we hold): its day is named with no route, and a day
+ * whose route is named needs no such row.
  *
  * The rule was chosen by replay over the December 1, 2026 change: on 12,365
  * days we held, each hidden in turn, last week's weekday taken first named a
@@ -50,8 +53,10 @@ const REFERENCE_MAX_DAYS = 7;
 /** How far back the same weekday is looked for: four of them. */
 const WEEKDAY_REACH_DAYS = 28;
 
-/** Days its route has flown without an airport before the airport is taken
- * as dropped from it. One day is often the leg on a plane we do not follow. */
+/** Days its route has flown without an airport before the airport is no
+ * longer named for it. One day is often the leg on a plane we do not follow;
+ * so, day after day, is the first leg of a through flight whose second leg
+ * flies a plane we do, which is why the day is still listed. */
 const DROPPED_AFTER_DAYS = 2;
 
 const DAY_MS = 86_400_000;
@@ -148,6 +153,7 @@ export function unheldDeparturesBefore(q: {
   earlier?: readonly DepartureDay[];
 }): UnheldDeparture[] {
   const heldDays = originDays(q.held);
+  const heldDates = new Set([...heldDays].map((k) => k.slice(k.indexOf("|") + 1)));
   const namedDays = originDays(q.named ?? []);
   const flown = airportsByDay(q.known, q.earlier ?? []);
   const route = routesOf(flown);
@@ -192,9 +198,9 @@ export function unheldDeparturesBefore(q: {
     return { routes: both, agreed: true };
   };
   /** The last known day the number left the airport, where its own route has
-   * flown DROPPED_AFTER_DAYS known days since: the leg is no longer part of
-   * the route on any later day. Null while it still is. Days up to that last
-   * one are left alone: what was flown after a day cannot unfly it. */
+   * flown DROPPED_AFTER_DAYS known days since: on a later day the airport is
+   * not named. Null while it still is. Days up to that last one are left
+   * alone: what was flown after a day cannot unfly it. */
   const droppedAfter = (origin: string): number | null => {
     let last = Number.NEGATIVE_INFINITY;
     for (const [day, airports] of flown) if (airports.has(origin) && day > last) last = day;
@@ -225,7 +231,7 @@ export function unheldDeparturesBefore(q: {
     const first = dayNumber(localDateISO(q.now - UNHELD_GRACE_SEC, zone));
     const last = dayNumber(localDateISO(q.leadDeparture, zone));
     for (let day = first; day <= last; day++) {
-      if (gone !== null && day > gone) continue;
+      const unnamed = gone !== null && day > gone;
       const date = isoDay(day);
       if (heldDays.has(`${origin}|${date}`)) continue;
       const { routes, agreed } = expectedRoutes(day);
@@ -246,20 +252,27 @@ export function unheldDeparturesBefore(q: {
         ? ref.departure
         : zonedWallTimeSec(date, zonedMinutes(ref.departure, zone), zone);
       if (expected + UNHELD_GRACE_SEC <= q.now || expected >= q.leadDeparture) continue;
+      const routed = agreed && !unnamed;
       out.push({
-        origin: agreed ? origin : null,
-        destination: agreed ? ref.destination : null,
+        origin: routed ? origin : null,
+        destination: routed ? ref.destination : null,
         expected,
         zone,
         date,
         scheduled,
         named: scheduled && namedDays.has(`${origin}|${date}`),
+        ...(unnamed && heldDates.has(date)
+          ? { sameDayLeg: { origin, destination: ref.destination } }
+          : {}),
       });
     }
   }
-  // A day with no agreed route is one row, however many airports it may leave.
+  // A day with no agreed route is one row, however many airports it may
+  // leave, and none where a route is named for it.
+  const routedDates = new Set(out.filter((u) => u.origin !== null).map((u) => u.date));
   const unrouted = new Set<string>();
   return out
+    .filter((u) => u.origin !== null || !routedDates.has(u.date))
     .sort((a, b) => a.expected - b.expected)
     .filter((u) => {
       if (u.origin !== null) return true;

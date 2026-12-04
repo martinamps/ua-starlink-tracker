@@ -78,6 +78,11 @@ export interface UnheldDeparture {
    * page has no settled answer to open with; the dated page says what we
    * hold of that plane. Never set without `scheduled`. */
   named: boolean;
+  /** On a row with no route, on a date we hold another departure of the
+   * number for: the leg its airport last flew, which our days no longer
+   * settle. Its check asks about this leg, since the date alone answers the
+   * held one and looks nothing up. */
+  sameDayLeg?: { origin: string; destination: string };
 }
 
 /** Server-assembled facts for a /check-flight/{fn} permalink — the page's
