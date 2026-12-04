@@ -1069,7 +1069,8 @@ export function aircraftTypeFaq(
     const notes = fleetTargetNotes(target, def.slug, opts.targetNotes);
     items.push({
       q: `When will every ${copy.airline} ${short} have Starlink?`,
-      a: `${scope} (${formatFactDate(target.asOf)}): ${factText(target)}${notes} Source: ${target.source.label}.`,
+      // The source follows the airline's words it is for, then our count.
+      a: `${scope} (${formatFactDate(target.asOf)}): ${factText(target)} Source: ${target.source.label}.${notes}`,
     });
   }
 

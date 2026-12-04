@@ -44,7 +44,7 @@ describe("a sentence for each fleet-wide target whose day is over", () => {
     const late = notes(CLOCKS.y2028);
     expect(late).toHaveLength(2);
     expect(late[1]).toMatch(
-      /^The end of 2027 has passed: our count for the whole fleet stood at [\d,]+ on Dec 31, 2027, [\d,]+ short of all 1,639 on our fleet list\.$/
+      /^The end of 2027 has passed: our count for the whole fleet stood at [\d,]+ on Dec 31, 2027, [\d,]+ short of all 1,639 on our fleet list today\.$/
     );
     for (const n of late) expect(n).not.toMatch(/missed|behind|failed/i);
   });
