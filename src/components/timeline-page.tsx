@@ -15,7 +15,7 @@ import { whenAnswer } from "./install-rate-page";
 import type { Link } from "./layout";
 import { LINK, PageHeader, PageShell, Section, StatInline } from "./layout";
 import type { MonthSummary } from "./month-account-links";
-import { reachedSince, stoodAtDeadline } from "./target-words";
+import { standingSentence } from "./target-words";
 import { fmt, longSourceDate, pct } from "./ui/format";
 
 /** The /timeline handler 404s for an airline without a timeline, the same
@@ -55,11 +55,7 @@ export function passedTargetLine(
   const p = stats.projections.find(
     (x) => x.target.label === t.counted && x.target.deadline === t.by
   );
-  const stood = p && stoodAtDeadline(p, shortName);
-  if (!p || !stood) return "We hold no count of our own for this target.";
-  const since = reachedSince(p);
-  const sentence = `${stood}${since ? `, ${since}` : ""}.`;
-  return sentence.charAt(0).toUpperCase() + sentence.slice(1);
+  return (p && standingSentence(p, shortName)) ?? "We hold no count of our own for this target.";
 }
 
 const ENTRY = "grid gap-x-6 gap-y-1 py-4 first:pt-0 last:pb-0 sm:grid-cols-[8rem_1fr]";
@@ -221,7 +217,8 @@ export default function TimelinePage({
           dek={
             <>
               {cfg.shortName}'s stated targets whose dates are over. Whether each was met is the
-              airline's to say; where we count toward one, our count on its day is beside it.
+              airline's to say; where we count toward one, our count on its day is beside it, read
+              back from today's list by the day we listed each aircraft.
             </>
           }
         >

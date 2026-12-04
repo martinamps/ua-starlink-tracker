@@ -59,6 +59,19 @@ export function reachedSince(p: PassedTarget & { remaining: number }): string | 
   return at.reachedOn ? `reached ${formatFactDate(at.reachedOn)}` : "reached since";
 }
 
+/** The whole result as one sentence, for a row of its own: "Our count stood
+ * at 804 on Dec 31, 2026, 76 short of United's more than 880, reached Jan 16,
+ * 2027." Null with no count for the target's day. */
+export function standingSentence(
+  p: PassedTarget & { remaining: number },
+  shortName: string
+): string | null {
+  const stood = stoodAtDeadline(p, shortName);
+  if (!stood) return null;
+  const since = reachedSince(p);
+  return `O${stood.slice(1)}${since ? `, ${since}` : ""}.`;
+}
+
 /** "the end of 2027" for a year-end deadline, as the statements say it. */
 export const deadlineWords = (deadline: string) =>
   deadline.endsWith("-12-31") ? `the end of ${deadline.slice(0, 4)}` : formatFactDate(deadline);

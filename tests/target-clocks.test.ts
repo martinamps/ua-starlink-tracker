@@ -183,6 +183,10 @@ describe("a target whose day is over says where our count stood that day", () =>
     expect(after).toContain(`${p.remaining} to go now`);
     expect(after).toContain("Date passed");
     expect(after).not.toMatch(JUDGED);
+    // The figure's basis is on the page with it, and only with it.
+    const basis = "A count for a past day is read back from today's list";
+    expect(unitedPage(CLOCKS.jan1)).toContain(basis);
+    expect(unitedPage(CLOCKS.dec31late)).not.toContain(basis);
   });
 
   test("the count that day is the chart's own line at that day, at every later clock", () => {

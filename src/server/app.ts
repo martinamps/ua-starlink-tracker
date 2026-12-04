@@ -7107,6 +7107,7 @@ const timelineMonthPage: Handler = (ctx) => {
     daily: reader.getDailyInstalls(),
     targets: rolloutTargets(cfg.code),
     rosterTotal: programme?.total ?? reader.getTotalCount(),
+    datedRoster: !programme,
     firstFlights: reader.getFirstFlights(listings.map((l) => l.TailNumber)),
     milestones: getTimeline(cfg.code)?.milestones ?? [],
   });

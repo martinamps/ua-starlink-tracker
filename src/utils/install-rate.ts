@@ -253,7 +253,7 @@ export function countOnDay(equippedNow: number, daily: DailyInstalls[], day: str
   return Math.max(0, equippedNow - after);
 }
 
-/** The first day after `fromDay` on which that line holds `count` or more;
+/** The first day after `from.day` on which that line holds `count` or more;
  * null where the listings since never bring it there. */
 function firstDayAt(
   count: number,
@@ -267,6 +267,31 @@ function firstDayAt(
     if (held >= count) return d.day;
   }
   return null;
+}
+
+/**
+ * Where our count stood at the end of a target's day, for a day that is
+ * over: the count that day (countOnDay), how far it was from the target, and
+ * the day it got there where it has since. One reading for the pace page, the
+ * timeline, the month account and the home answer.
+ */
+export function standingOn(
+  equippedNow: number,
+  daily: DailyInstalls[],
+  deadline: string,
+  targetCount: number
+): DeadlineStanding {
+  const dated = daily.filter((d) => isCalendarDay(d.day));
+  const count = countOnDay(equippedNow, dated, deadline);
+  const short = Math.max(0, targetCount - count);
+  return {
+    count,
+    short,
+    reachedOn:
+      short > 0 && equippedNow >= targetCount
+        ? firstDayAt(targetCount, { day: deadline, count }, dated)
+        : null,
+  };
 }
 
 /** Roll a daily series up to calendar months. */
@@ -349,19 +374,10 @@ export function computeInstallRate(opts: {
     // listing counts here, an import day too: the chart's line includes them.
     const over = deadlinePassed(target.deadline, nowMs);
     const readBack = opts.datedRoster !== false && !target.fractionSpans;
-    let atDeadline: DeadlineStanding | null = null;
-    if (over && readBack && !rosterDisagrees) {
-      const count = countOnDay(scope.equipped, dated, target.deadline);
-      const short = Math.max(0, targetCount - count);
-      atDeadline = {
-        count,
-        short,
-        reachedOn:
-          short > 0 && remaining === 0
-            ? firstDayAt(targetCount, { day: target.deadline, count }, dated)
-            : null,
-      };
-    }
+    const atDeadline =
+      over && readBack && !rosterDisagrees
+        ? standingOn(scope.equipped, dated, target.deadline, targetCount)
+        : null;
     const common = { ...scoped, over, atDeadline };
     // Impossible inputs project nothing. `equipped` is a live row count and
     // `total` a separately scraped meta value; mid-reconcile they can disagree,

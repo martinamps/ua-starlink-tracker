@@ -268,6 +268,13 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
               />
             ))}
           </ul>
+          {stats.projections.some((p) => p.atDeadline) && (
+            <p className="mt-2 text-xs text-muted">
+              A count for a past day is read back from today's list by the day we listed each
+              aircraft. No count is stored by day, so an aircraft listed by then and checked later
+              is in it.
+            </p>
+          )}
         </div>
       )}
     </div>

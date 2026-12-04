@@ -357,6 +357,20 @@ describe("the page", () => {
     expect(res.text).not.toMatch(/<meta name="keywords"/);
   });
 
+  test("the month a target fell due in answers with its result, once that month is over", async () => {
+    const res = await bodyOf(app, "/timeline/2026-12", UA);
+    if (!isFinishedMonth("2026-12", Date.now())) {
+      expect(res.status).toBe(404);
+      return;
+    }
+    expect(res.status).toBe(200);
+    const page = readableText(res.text).replace(/<!-- -->/g, "");
+    expect(page).toMatch(
+      /Our count stood at [\d,]+ on Dec 31, 2026, [\d,]+ short of United's more than 880\. It counts each aircraft from the day we listed it\./
+    );
+    expect(page).not.toMatch(/a month for 1 month/);
+  });
+
   test("the headline strings name their basis and state no month-end total", async () => {
     // The title and snippet travel without the page: "added" or a bare sum by
     // listing date reads as the month's gain and the count on its last day,
