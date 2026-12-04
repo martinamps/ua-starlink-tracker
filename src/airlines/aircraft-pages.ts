@@ -782,7 +782,9 @@ const SHEET_LABEL = "Progress sheet:";
  * day itself: the sheet is kept for up to two weeks after its last fetch, and
  * "one is being installed" behind today's date would date its news later
  * than the sheet was read. "As of" that day, never "on" it: it is the day the
- * sheet was read, not the day of the install.
+ * sheet was read, not the day of the install. The last such form has no verb
+ * ("One being installed as of Dec 4, 2026."), so it is no longer than the
+ * "on" wording was.
  *
  * The figure is the community sheet's, so a form that names the sheet in
  * fewer words ("Progress sheet: one is being installed.") stands between the
@@ -799,6 +801,11 @@ export function shortFormsFor(
     news.fetched === day
       ? `${n === 1 ? "One is" : `${n} are`} being installed`
       : `${n === 1 ? "One was" : `${n} were`} being installed as of ${news.fetched}`;
+  // "As of" is three characters longer than the "on" it replaced, and a
+  // description that just fitted lost its install news to the invitation.
+  // Behind another day one last form drops the verb and gets them back.
+  const bare =
+    news.fetched === day ? [] : [`${n === 1 ? "One" : n} being installed as of ${news.fetched}.`];
   return [
     ...answer.shortForms,
     [
@@ -806,6 +813,7 @@ export function shortFormsFor(
       `${installing} per the progress sheet.`,
       `${SHEET_LABEL} ${lowerFirst(installing)}.`,
       `${installing}.`,
+      ...bare,
     ],
   ];
 }
