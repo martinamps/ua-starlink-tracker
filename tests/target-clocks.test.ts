@@ -282,6 +282,38 @@ describe("a target whose day is over says where our count stood that day", () =>
     expect(said(CLOCKS.feb1, 5)).toContain("76 short, and reached it on Jan 16, 2027.");
   });
 
+  test("with no count for the day, the summary still puts the passed date before the 'if'", () => {
+    const daily = listings(CLOCKS.jan1);
+    const stats = computeInstallRate({
+      daily,
+      equipped: 192 + daily.reduce((n, d) => n + d.installs, 0),
+      total: 1639,
+      targets: rolloutTargets("UA"),
+      datedRoster: false,
+      nowMs: CLOCKS.jan1,
+    });
+    const model = chartModel(stats);
+    if (!model) throw new Error("no chart model: nothing is tested");
+    const said = chartDescription(model, "United Airlines");
+    expect(said).toContain("880 was targeted by Dec 31, 2026.");
+    expect(said).not.toContain("880 targeted by");
+    expect(said).not.toContain("stood at");
+    expect(said.indexOf("880 was targeted")).toBeLessThan(said.indexOf(" holds:"));
+    expect(said.indexOf("880 reached around")).toBeGreaterThan(said.indexOf(" holds:"));
+    // Met by now: said as met now, never as met by its date.
+    const met = {
+      ...model,
+      targets: model.targets.map((t) =>
+        t.p.target.deadline === "2026-12-31"
+          ? { ...t, p: { ...t.p, remaining: 0, verdict: "reached" as const } }
+          : t
+      ),
+    };
+    expect(chartDescription(met, "United Airlines")).toContain(
+      "880 was targeted by Dec 31, 2026; our count has reached it."
+    );
+  });
+
   test("the whole-fleet answer turns to the past tense only when its own day is over", () => {
     const answer = (clock: number) => {
       const when = whenAnswer({ code: "UA", shortName: "United", stats: unitedAt(clock) });

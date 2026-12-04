@@ -5,11 +5,7 @@
  */
 import { type TimelineMilestone, formatFactDate } from "../../airlines/rollout-facts";
 import { MONTH_MS, inLastMonth, monthsToDeadline } from "../../utils/deadline";
-import type {
-  DeadlineStanding,
-  InstallRateStats,
-  TargetProjection,
-} from "../../utils/install-rate";
+import type { InstallRateStats, TargetProjection } from "../../utils/install-rate";
 import { fmt, monthYear } from "../ui/format";
 
 const DAY_MS = 86_400_000;
@@ -264,8 +260,11 @@ export function chartDescription(
 ): string {
   const { series, paceText, targets } = model;
   const [nowMs, nowValue] = series.now;
-  const passed = targets.filter(({ p }) => p.atDeadline !== null);
-  const open = targets.filter(({ p }) => p.atDeadline === null);
+  // By the date, not by whether we hold a count for it: a programme count
+  // (Alaska's) has none, and its passed target was still read out as "201
+  // targeted by Dec 31, 2026" after the if, as though the date were ahead.
+  const passed = targets.filter(({ p }) => p.over);
+  const open = targets.filter(({ p }) => !p.over);
   // What rests on the pace holding: a date ahead, or a count still short of a
   // target whose day is over.
   const conditional = [
@@ -296,9 +295,12 @@ export function chartDescription(
     // A target whose day is over is no condition on the pace: our count on
     // that day, said before the "if".
     ...passed.map(({ p }) => {
-      const at = p.atDeadline as DeadlineStanding;
+      const at = p.atDeadline;
+      const was = `${fmt(p.targetCount)} was targeted by ${formatFactDate(p.target.deadline)}`;
+      // No count of ours for that day: the date alone, and whether it is met now.
+      if (!at) return `${was}${p.remaining === 0 ? "; our count has reached it" : ""}.`;
       const since = at.short > 0 && p.remaining === 0;
-      return `${fmt(p.targetCount)} was targeted by ${formatFactDate(p.target.deadline)}: our count stood at ${fmt(at.count)} that day${
+      return `${was}: our count stood at ${fmt(at.count)} that day${
         at.short > 0 ? `, ${fmt(at.short)} short` : ""
       }${since ? (at.reachedOn ? `, and reached it on ${formatFactDate(at.reachedOn)}` : ", and has reached it since") : ""}.`;
     }),
