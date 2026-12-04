@@ -32,6 +32,7 @@ import {
   makeFreshDb,
   readableText,
   req,
+  withDay,
 } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
@@ -258,8 +259,10 @@ async function page(path: string, host = UA) {
 describe("a dated page, no leg chosen, whose yes holds for one leg only", () => {
   test("the other leg has no plane on record: the answer names its leg and says so", async () => {
     const p = await page(`/check-flight/UA403/${DATE}`);
-    const answer =
-      /^UA403 on \w{3} \d{1,2} has Starlink on FLL → ORD \(N1YES, verified\); we have no aircraft for DEN → FLL yet$/;
+    const answer = withDay(
+      /^UA403 on <day> has Starlink on FLL → ORD \(N1YES, verified\); we have no aircraft for DEN → FLL yet$/,
+      DATE
+    );
     expect(p.heading).toMatch(answer);
     expect(p.imageAlt).toMatch(answer);
     expect(p.description).toBe(`${p.heading}. Aircraft can be swapped before departure.`);
@@ -268,7 +271,7 @@ describe("a dated page, no leg chosen, whose yes holds for one leg only", () => 
     for (const line of [p.heading, p.description, p.imageAlt]) expect(line).not.toMatch(/^Yes/);
     expect(p.tone).toBe("partial");
     // The title asks about the date and names no leg: the page answers for both.
-    expect(p.title).toMatch(/^Does UA403 on \w{3} \d{1,2} Have Starlink Wi-Fi\?$/);
+    expect(p.title).toMatch(withDay(/^Does UA403 on <day> Have Starlink Wi-Fi\?$/, DATE));
   });
 
   test("the structured data lists both legs in travel order, and no stale routing", async () => {
@@ -288,7 +291,10 @@ describe("a dated page, no leg chosen, whose yes holds for one leg only", () => 
   test("the other leg is on a plane found without Starlink: a plain no for that leg", async () => {
     const p = await page(`/check-flight/UA1700/${DATE}`);
     expect(p.heading).toMatch(
-      /^UA1700 on \w{3} \d{1,2} has Starlink on ORD → FLL \(N2YES, verified\), not on FLL → IAD \(N1NO\)$/
+      withDay(
+        /^UA1700 on <day> has Starlink on ORD → FLL \(N2YES, verified\), not on FLL → IAD \(N1NO\)$/,
+        DATE
+      )
     );
     expect(p.description).toStartWith(`${p.heading}. `);
     expect(p.text).toContain("No Starlink");
@@ -298,7 +304,10 @@ describe("a dated page, no leg chosen, whose yes holds for one leg only", () => 
   test("the other leg's plane was read over a day ago: no flat no, the read and its age instead", async () => {
     const p = await page(`/check-flight/UA1750/${DATE}`);
     expect(p.heading).toMatch(
-      /^UA1750 on \w{3} \d{1,2} has Starlink on ORD → FLL \(N2YES, verified\); FLL → IAD was on N1NO when we last read it, 24 hours ago$/
+      withDay(
+        /^UA1750 on <day> has Starlink on ORD → FLL \(N2YES, verified\); FLL → IAD was on N1NO when we last read it, 24 hours ago$/,
+        DATE
+      )
     );
     // Nowhere else on the page does the old read stand as today's plane.
     for (const line of [p.heading, p.description, p.imageAlt, p.text]) {
@@ -339,7 +348,10 @@ describe("a dated page, no leg chosen, whose yes holds for one leg only", () => 
   test("Alaska's site gives the same answer for its own number", async () => {
     const p = await page(`/check-flight/AS1900/${DATE}`, SITES.alaska.canonicalHost);
     expect(p.heading).toMatch(
-      /^AS1900 on \w{3} \d{1,2} has Starlink on SEA → PDX \(N1ASYES, [^)]+\); we have no aircraft for PDX → SFO yet$/
+      withDay(
+        /^AS1900 on <day> has Starlink on SEA → PDX \(N1ASYES, [^)]+\); we have no aircraft for PDX → SFO yet$/,
+        DATE
+      )
     );
     expect(p.description).toStartWith(`${p.heading}. `);
     expect(p.flights).toEqual(["SEA-PDX", "PDX-SFO"]);
@@ -355,14 +367,18 @@ describe("a dated page, no leg chosen, whose yes holds for one leg only", () => 
 describe("pages whose answer already covers what it says keep their lines", () => {
   test("a leg-scoped page of the mixed day answers its own leg, as before", async () => {
     const p = await page(`/check-flight/UA403/${DATE}?origin=FLL&destination=ORD`);
-    expect(p.heading).toMatch(/^Yes — UA403 on \w{3} \d{1,2} has Starlink \(N1YES, verified\)$/);
+    expect(p.heading).toMatch(
+      withDay(/^Yes — UA403 on <day> has Starlink \(N1YES, verified\)$/, DATE)
+    );
     expect(p.tone).toBe("yes");
     expect(p.html).not.toContain("dayLegs");
   });
 
   test("a one-leg flight with an unconnected recent route stays a plain yes", async () => {
     const p = await page(`/check-flight/UA1720/${DATE}`);
-    expect(p.heading).toMatch(/^Yes — UA1720 on \w{3} \d{1,2} has Starlink \(N4YES, verified\)$/);
+    expect(p.heading).toMatch(
+      withDay(/^Yes — UA1720 on <day> has Starlink \(N4YES, verified\)$/, DATE)
+    );
     expect(p.flights).toEqual(["DEN-ORD"]);
     expect(p.html).not.toContain("dayLegs");
   });
@@ -370,7 +386,10 @@ describe("pages whose answer already covers what it says keep their lines", () =
   test("two legs that both have Starlink stay a yes naming each plane", async () => {
     const p = await page(`/check-flight/UA1730/${DATE}`);
     expect(p.heading).toMatch(
-      /^Yes — UA1730 on \w{3} \d{1,2} has Starlink \(ORD → FLL on N5YES, FLL → IAD on N6YES, verified\)$/
+      withDay(
+        /^Yes — UA1730 on <day> has Starlink \(ORD → FLL on N5YES, FLL → IAD on N6YES, verified\)$/,
+        DATE
+      )
     );
     expect(p.html).not.toContain("dayLegs");
   });
@@ -501,7 +520,7 @@ describe("the answer card's partial yes, from the API body and the page's legs",
   test("with no legs handed over, or a yes that names no leg, the yes reads as before", () => {
     const plain = renderFlightAnswer(yes([flight("N1YES", "FLL", "ORD", 21)]), ctx);
     expect(plain.headline).toMatch(
-      /^Yes — UA403 on \w{3} \d{1,2} has Starlink \(N1YES, verified\)$/
+      withDay(/^Yes — UA403 on <day> has Starlink \(N1YES, verified\)$/, DATE, now * 1000)
     );
     expect(plain.yesLegs).toBeUndefined();
     const unnamed = renderFlightAnswer(

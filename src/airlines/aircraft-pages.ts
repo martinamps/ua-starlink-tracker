@@ -782,7 +782,9 @@ const SHEET_LABEL = "Progress sheet:";
  * day itself: the sheet is kept for up to two weeks after its last fetch, and
  * "one is being installed" behind today's date would date its news later
  * than the sheet was read. "As of" that day, never "on" it: it is the day the
- * sheet was read, not the day of the install.
+ * sheet was read, not the day of the install. The last such form has no verb
+ * ("One being installed as of Dec 4, 2026."), so it is no longer than the
+ * "on" wording was.
  *
  * The figure is the community sheet's, so a form that names the sheet in
  * fewer words ("Progress sheet: one is being installed.") stands between the
@@ -799,6 +801,11 @@ export function shortFormsFor(
     news.fetched === day
       ? `${n === 1 ? "One is" : `${n} are`} being installed`
       : `${n === 1 ? "One was" : `${n} were`} being installed as of ${news.fetched}`;
+  // "As of" is three characters longer than the "on" it replaced, and a
+  // description that just fitted lost its install news to the invitation.
+  // Behind another day one last form drops the verb and gets them back.
+  const bare =
+    news.fetched === day ? [] : [`${n === 1 ? "One" : n} being installed as of ${news.fetched}.`];
   return [
     ...answer.shortForms,
     [
@@ -806,6 +813,7 @@ export function shortFormsFor(
       `${installing} per the progress sheet.`,
       `${SHEET_LABEL} ${lowerFirst(installing)}.`,
       `${installing}.`,
+      ...bare,
     ],
   ];
 }
@@ -979,6 +987,18 @@ export function targetFact(facts: RolloutFact[], slug: string): RolloutFact | nu
   return targets.find((f) => f.aircraftPages?.includes(slug)) ?? targets[0] ?? null;
 }
 
+/** The passed-target sentences that follow a target fact, with their leading
+ * space: only after the airline's fleet-wide target, since they speak of the
+ * whole fleet. A target stated for this type alone gets none. */
+export function fleetTargetNotes(
+  target: RolloutFact,
+  slug: string,
+  notes: readonly string[] | undefined
+): string {
+  if (!notes?.length || target.aircraftPages?.includes(slug)) return "";
+  return ` ${notes.join(" ")}`;
+}
+
 export interface TypeFaqItem {
   q: string;
   a: string;
@@ -991,6 +1011,10 @@ export interface TypeFaqOptions {
   freeAccess?: string | null;
   /** /is-starlink-free where that page serves. */
   freeHref?: string | null;
+  /** One sentence for each fleet-wide target whose day is over
+   * (passedTargetNotes): said after the airline's fleet-wide target, so a
+   * date that has passed is never left standing as the plan. */
+  targetNotes?: readonly string[];
 }
 
 /**
@@ -1038,12 +1062,14 @@ export function aircraftTypeFaq(
       ? null
       : targetFact(facts, def.slug);
   if (target?.asOf) {
-    const scope = target.aircraftPages?.includes(def.slug)
+    const ownType = target.aircraftPages?.includes(def.slug);
+    const scope = ownType
       ? `${copy.possessive} stated target for the ${short}`
       : `${copy.possessive} fleet-wide target, which covers the ${short}`;
+    const notes = fleetTargetNotes(target, def.slug, opts.targetNotes);
     items.push({
       q: `When will every ${copy.airline} ${short} have Starlink?`,
-      a: `${scope} (${formatFactDate(target.asOf)}): ${factText(target)} Source: ${target.source.label}.`,
+      a: `${scope} (${formatFactDate(target.asOf)}): ${factText(target)}${notes} Source: ${target.source.label}.`,
     });
   }
 

@@ -12,6 +12,7 @@ import {
   equippedCountsByAirline,
   getFleetGuideTails,
 } from "../database/database";
+import { recordDayCounts } from "../database/day-counts";
 import { GAUGES, metrics, normalizeAirlineTag } from "../observability/metrics";
 import { countZombieChildren } from "../observability/zombies";
 import { registerAirport } from "../utils/airport-register";
@@ -432,6 +433,16 @@ export function startFreshnessEmitter(db: Database): JobHandle {
     name: "data_freshness",
     intervalMs: EMIT_INTERVAL_MS,
     initialDelayMs: 0,
-    run: () => emitDataFreshness(db),
+    run: () => {
+      // The day's count is stored on this job's five-minute beat, so the row
+      // left at midnight UTC is within minutes of the day's end. Apart from
+      // the gauges: neither failing stops the other.
+      try {
+        recordDayCounts(db);
+      } catch (err) {
+        logError("Storing the day's counts failed", err);
+      }
+      emitDataFreshness(db);
+    },
   });
 }

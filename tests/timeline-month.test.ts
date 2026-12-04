@@ -357,6 +357,22 @@ describe("the page", () => {
     expect(res.text).not.toMatch(/<meta name="keywords"/);
   });
 
+  test("the month a target fell due in answers with its result, once that month is over", async () => {
+    const res = await bodyOf(app, "/timeline/2026-12", UA);
+    if (!isFinishedMonth("2026-12", Date.now())) {
+      expect(res.status).toBe(404);
+      return;
+    }
+    expect(res.status).toBe(200);
+    const page = readableText(res.text).replace(/<!-- -->/g, "");
+    // This database stored no day's count: a read-back, said as one.
+    expect(page).toMatch(
+      /We stored no count for Dec 31, 2026; read back from today's list by listing date, it comes to [\d,]+, [\d,]+ short of United's more than 880\./
+    );
+    expect(page).not.toMatch(/stood at/i);
+    expect(page).not.toMatch(/a month for 1 month/);
+  });
+
   test("the headline strings name their basis and state no month-end total", async () => {
     // The title and snippet travel without the page: "added" or a bare sum by
     // listing date reads as the month's gain and the count on its last day,

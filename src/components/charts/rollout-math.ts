@@ -4,11 +4,11 @@
  * No JSX, so tests and copy can use the same numbers the chart plots.
  */
 import { type TimelineMilestone, formatFactDate } from "../../airlines/rollout-facts";
+import { MONTH_MS, inLastMonth, monthsToDeadline } from "../../utils/deadline";
 import type { InstallRateStats, TargetProjection } from "../../utils/install-rate";
 import { fmt, monthYear } from "../ui/format";
 
 const DAY_MS = 86_400_000;
-const MONTH_MS = 30.4375 * DAY_MS;
 
 /** Noon UTC of an ISO day; a month-precision date lands mid-month. */
 export function isoMs(iso: string): number {
@@ -23,13 +23,24 @@ function monthStartMs(ms: number): number {
 
 export const monthKey = (ms: number) => new Date(ms).toISOString().slice(0, 7);
 
-/** Installs a month needed from now to meet a target on its deadline; null
- * once it is met, past due, or the inputs disagree. */
+/** Installs a month needed from now to meet a target by the end of its
+ * deadline's day; null once it is met, past due, in its last month (no
+ * monthly rate over a fraction of a month: closingTargets) or the inputs
+ * disagree. */
 export function requiredMonthlyPace(p: TargetProjection, nowMs: number): number | null {
   if (p.verdict === "reached" || p.rosterDisagrees || p.remaining <= 0) return null;
-  const months = (isoMs(p.target.deadline) - nowMs) / MONTH_MS;
-  if (months <= 0) return null;
-  return p.remaining / months;
+  const months = monthsToDeadline(p.target.deadline, nowMs);
+  return months === null ? null : p.remaining / months;
+}
+
+/** Open targets with under a month to run, nearest first: said as a count to
+ * go by the date, never as a rate a month. */
+export function closingTargets(stats: InstallRateStats): TargetProjection[] {
+  return stats.projections
+    .filter(
+      (p) => !p.rosterDisagrees && p.remaining > 0 && inLastMonth(p.target.deadline, stats.asOfMs)
+    )
+    .sort((a, b) => a.target.deadline.localeCompare(b.target.deadline));
 }
 
 /** The nearest open target with its required pace — what a headline compares
@@ -249,16 +260,20 @@ export function chartDescription(
 ): string {
   const { series, paceText, targets } = model;
   const [nowMs, nowValue] = series.now;
-  return [
-    `${combined ? combined.noun : `${airlineName} aircraft`} with Starlink since ${monthYear(monthKey(series.start))}: ${fmt(nowValue)} as of ${monthYear(monthKey(nowMs))}.`,
-    combined ? `That is ${combined.parts}.` : "",
-    ...series.imports.map(
-      (i) =>
-        `${fmt(i.installs)} aircraft were added by a one-day data import on ${formatFactDate(new Date(i.ms).toISOString().slice(0, 10))}.`
+  // By the date, not by whether we hold a count for it: a programme count
+  // (Alaska's) has none, and its passed target was still read out as "201
+  // targeted by Dec 31, 2026" after the if, as though the date were ahead.
+  const passed = targets.filter(({ p }) => p.over);
+  const open = targets.filter(({ p }) => !p.over);
+  // What rests on the pace holding: a date ahead, or a count still short of a
+  // target whose day is over.
+  const conditional = [
+    ...passed.flatMap(({ p }) =>
+      p.remaining > 0 && p.projectedMonth && paceText !== null
+        ? [`${fmt(p.targetCount)} reached around ${monthYear(p.projectedMonth)}.`]
+        : []
     ),
-    ...model.lateDays.map((d) => lateListingSentence(d)),
-    paceText !== null ? `If ${paceText} holds:` : "",
-    ...targets.map(
+    ...open.map(
       ({ p }) =>
         `${fmt(p.targetCount)} targeted by ${formatFactDate(p.target.deadline)}${
           p.verdict === "reached"
@@ -268,6 +283,40 @@ export function chartDescription(
               : ""
         }.`
     ),
+  ];
+  return [
+    `${combined ? combined.noun : `${airlineName} aircraft`} with Starlink since ${monthYear(monthKey(series.start))}: ${fmt(nowValue)} as of ${monthYear(monthKey(nowMs))}.`,
+    combined ? `That is ${combined.parts}.` : "",
+    ...series.imports.map(
+      (i) =>
+        `${fmt(i.installs)} aircraft were added by a one-day data import on ${formatFactDate(new Date(i.ms).toISOString().slice(0, 10))}.`
+    ),
+    ...model.lateDays.map((d) => lateListingSentence(d)),
+    // A target whose day is over is no condition on the pace: our count for
+    // that day, said before the "if".
+    ...passed.map(({ p }) => {
+      const at = p.atDeadline;
+      const was = `${fmt(p.targetCount)} was targeted by ${formatFactDate(p.target.deadline)}`;
+      // No count of ours for that day: the date alone, and whether it is met now.
+      if (!at) return `${was}${p.remaining === 0 ? "; our count has reached it" : ""}.`;
+      const short = at.short > 0 ? `, ${fmt(at.short)} short` : "";
+      const since = at.short > 0 && p.remaining === 0;
+      // No stored count: the read-back, said as one (target-words.ts).
+      if (at.basis !== "stored") {
+        return `${was}: we stored no count for that day; read back from today's list by listing date, it comes to ${fmt(at.count)}${short}${since ? "; today's count has reached it" : ""}.`;
+      }
+      return `${was}: our count stood at ${fmt(at.count)} that day${short}${
+        since
+          ? at.reachedOn
+            ? `, and reached it on ${formatFactDate(at.reachedOn)}`
+            : ", and has reached it since"
+          : ""
+      }.`;
+    }),
+    paceText !== null && (conditional.length > 0 || targets.length === 0)
+      ? `If ${paceText} holds:`
+      : "",
+    ...conditional,
   ]
     .filter(Boolean)
     .join(" ");

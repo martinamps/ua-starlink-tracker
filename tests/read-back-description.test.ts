@@ -16,6 +16,7 @@ import { SITES } from "../src/airlines/registry";
 import { type CheckFlightBody, renderFlightAnswer, seenNote } from "../src/client/flight-answer";
 import type { DatedAnswer, FlightFacts, PlaneSwap } from "../src/components/check-flight/types";
 import { datedPageLines, readBackDescription } from "../src/server/app";
+import { printedDay, withDay } from "./helpers";
 
 const SITE = SITES.united;
 const HOUR = 3600;
@@ -24,6 +25,7 @@ const MAX = 158;
 const CAVEAT = "Aircraft can be swapped before departure.";
 const now = Math.floor(Date.now() / 1000);
 const dep = now + DAY;
+const DEP_DAY = new Date(dep * 1000).toISOString().slice(0, 10);
 
 type Segment = NonNullable<NonNullable<CheckFlightBody["fallback"]>["segments"]>[number];
 
@@ -71,7 +73,7 @@ function readBack(
 ) {
   const dated: DatedAnswer = {
     flightNumber,
-    date: new Date(dep * 1000).toISOString().slice(0, 10),
+    date: DEP_DAY,
     daysOut: 1,
     body: { hasStarlink: false, flights: [], fallback: { segments } },
     seenAt,
@@ -171,19 +173,31 @@ describe("a read-back description keeps its time and its swap caveat", () => {
       const kept = answer.replace(/…$/, "");
       expect(kept.length).toBeGreaterThan(40);
       expect(`${headline}.`).toStartWith(kept.slice(0, Math.min(kept.length, headline.length)));
-      expect(answer).toMatch(/^(No|Not sure yet) — UA457 on \w{3} \d{1,2} /);
+      expect(answer).toMatch(withDay(/^(No|Not sure yet) — UA457 on <day> /, DEP_DAY));
     });
   }
 
   test("a plain no that fits is said whole, with its plane", () => {
-    const { description, seen } = readBack([
-      { ...no("N3AAA", "LAX", "ORD"), aircraft_model: "Boeing 787-9" },
-    ]);
+    // A one-digit number, so the line fits on Dec 31 too: tomorrow is then
+    // named with its year ("Jan 1, 2027"), and UA457's line ran one character
+    // over the limit and was cut, as it should be.
+    const { description, seen } = readBack(
+      [{ ...no("N3AAA", "LAX", "ORD"), aircraft_model: "Boeing 787-9" }],
+      undefined,
+      {},
+      "UA7"
+    );
     expect(description).toMatch(
-      /UTC\. No — UA457 on \w{3} \d{1,2} doesn't have Starlink\. N3AAA \(.*\) has Panasonic Wi-Fi\. Aircraft can be swapped before departure\.$/
+      withDay(
+        /UTC\. No — UA7 on <day> doesn't have Starlink\. N3AAA \(.*\) has Panasonic Wi-Fi\. Aircraft can be swapped before departure\.$/,
+        DEP_DAY
+      )
     );
     expect(description).toStartWith(seen);
     expect(description).not.toContain("…");
+    // Room for the year on any other day, so this fails today and not on Dec 31.
+    const yearRoom = printedDay(DEP_DAY).includes(",") ? 0 : ", 2027".length;
+    expect(description.length).toBeLessThanOrEqual(MAX - yearRoom);
   });
 
   test("every day and hour of sighting, and a five-digit flight number", () => {
@@ -208,7 +222,7 @@ describe("a read-back description keeps its time and its swap caveat", () => {
 
   test("an answer with no sighting time is laid out as before", () => {
     const { description } = readBack([no("N3AAA", "LAX", "ORD")], 0, { seenAt: undefined });
-    expect(description).toMatch(/^No — UA457 on \w{3} \d{1,2} doesn't have Starlink\. /);
+    expect(description).toMatch(withDay(/^No — UA457 on <day> doesn't have Starlink\. /, DEP_DAY));
     expect(description).toEndWith(CAVEAT);
     expect(description).not.toContain("Aircraft as of");
   });

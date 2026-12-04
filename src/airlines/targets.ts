@@ -33,6 +33,9 @@ export interface RolloutTargetDef {
   /** Absolute aircraft count, when the statement gives one. Only ever the
    * airline's own figure — never arithmetic of ours. */
   count?: number;
+  /** The count in the statement's own words ("more than 880"), for a sentence
+   * that sets our count beside it: "73 short of United's more than 880". */
+  countWords?: string;
   /** Target as a share of the fleet this tracker counts (0–1), when the
    * statement is relative ("half the fleet", "all aircraft"). Resolved
    * against the live tracked total at render time. The resulting count is
@@ -91,6 +94,7 @@ const ROLLOUT_TARGETS: Record<KnownAirlineCode, RolloutTargetDef[]> = {
       label: "More than 880 aircraft equipped",
       deadline: "2026-12-31",
       count: 880,
+      countWords: "more than 880",
       statedOn: "2026-10-03",
       source: UA_X_2026_10_03,
     },
