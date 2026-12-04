@@ -8031,6 +8031,13 @@ const homePage: Handler = async (ctx) => {
     : computeInstallRate({ daily, equipped: starlink.length, total, targets: [], nowMs });
   const installsPerMonth = installRate?.paceMonthly ?? null;
   const installsPaceWindow = installRate ? paceWindowSpan(installRate) : undefined;
+  // Each stated target as /install-rate reads it, so the home answer gives a
+  // passed date the same count that page does.
+  const targetsCfg = tenantConfig(tenant);
+  const targets =
+    targetsCfg && rolloutTargets(targetsCfg.code).length > 0
+      ? airlineInstallRate(ctx.getReader, targetsCfg, nowMs, true).stats.projections
+      : undefined;
   // The hub's rows are the /airlines roster, hub-content-only airlines (Qatar) included.
   const perAirlineStats = isHub
     ? hubContentAirlines()
@@ -8060,6 +8067,7 @@ const homePage: Handler = async (ctx) => {
       installs30d,
       installsPerMonth,
       installsPaceWindow,
+      targets,
       weeklyInstalls: weekly,
       flightsByTail,
       airportDepartures: reader.getAirportDepartures(),
@@ -8095,6 +8103,7 @@ const homePage: Handler = async (ctx) => {
     fleetStats,
     installsPerMonth,
     installsPaceWindow,
+    targets,
     installs30d,
     weeklyInstalls: weekly,
     lastUpdated,

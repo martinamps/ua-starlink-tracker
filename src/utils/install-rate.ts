@@ -82,7 +82,9 @@ export interface TargetProjection {
   /** YYYY-MM straight-line arrival month; null when the pace can't honestly
    * be extrapolated (verdict no_data, or beyond the 4-year noise horizon). */
   projectedMonth: string | null;
-  /** Null until the target's day is over (utils/deadline.ts), where the
+  /** The target's day is over (utils/deadline.ts). */
+  over: boolean;
+  /** Null until the target's day is over, where the
    * counts disagree, and where no count can be read back for a past day
    * (datedRoster). Otherwise every sentence about the target then says what
    * our count was that day, never that the date is still ahead. */
@@ -360,7 +362,7 @@ export function computeInstallRate(opts: {
             : null,
       };
     }
-    const common = { ...scoped, atDeadline };
+    const common = { ...scoped, over, atDeadline };
     // Impossible inputs project nothing. `equipped` is a live row count and
     // `total` a separately scraped meta value; mid-reconcile they can disagree,
     // and a fixture roster of 6 with 102 installs rendered a confident

@@ -1,7 +1,6 @@
 import type React from "react";
 import { AIRLINES, type SiteConfig, programmeExclusionCaveat } from "../airlines/registry";
 import { formatFactDate, rolloutTimeline } from "../airlines/rollout-facts";
-import { deadlinePassed } from "../utils/deadline";
 import type { InstallRateStats, TargetProjection, TargetVerdict } from "../utils/install-rate";
 import {
   CumulativeInstallsChart,
@@ -20,7 +19,7 @@ import { type CiteStat, CiteThis } from "./cite-this";
 import type { Link } from "./layout";
 import { EYEBROW, PANEL, PageHeader, PageShell, SECTION, StatInline } from "./layout";
 import { MonthAccountLinks, type MonthSummary } from "./month-account-links";
-import { reachedSince, stoodAtDeadline } from "./target-words";
+import { deadlineWords, reachedSince, stoodAtDeadline } from "./target-words";
 import { fmt, monthYear, pct, probLabel } from "./ui/format";
 import { Pill, type Tone } from "./ui/tone";
 
@@ -83,7 +82,7 @@ export function targetStatus(
   stats: InstallRateStats,
   shortName: string
 ): string {
-  const over = deadlinePassed(p.target.deadline, stats.asOfMs);
+  const { over } = p;
   const due = `${over ? "Was due" : "Due"} ${formatFactDate(p.target.deadline)}`;
   // equipped is a live row count and total a separately scraped meta value;
   // mid-reconcile they can disagree, and nothing is projected from that.
@@ -298,10 +297,6 @@ function wholeFleetTarget(stats: InstallRateStats): TargetProjection | null {
     null
   );
 }
-
-/** "the end of 2027" for a year-end deadline, as the statements say it. */
-const deadlineWords = (deadline: string) =>
-  deadline.endsWith("-12-31") ? `the end of ${deadline.slice(0, 4)}` : formatFactDate(deadline);
 
 /** Airlines whose sentence below was read against the target's own source.
  * The sentence joins a deadline, a programme name and "free" from three places

@@ -14,6 +14,8 @@ import { fmt } from "./ui/format";
  * month account's row). */
 export interface PassedTarget {
   target: RolloutTargetDef;
+  /** The target's day is over. */
+  over: boolean;
   targetCount: number;
   /** The count is our arithmetic (a share of our fleet list), not the airline's figure. */
   derived: boolean;
@@ -55,4 +57,57 @@ export function reachedSince(p: PassedTarget & { remaining: number }): string | 
   const at = p.atDeadline;
   if (!at || at.short === 0 || p.remaining > 0) return null;
   return at.reachedOn ? `reached ${formatFactDate(at.reachedOn)}` : "reached since";
+}
+
+/** "the end of 2027" for a year-end deadline, as the statements say it. */
+export const deadlineWords = (deadline: string) =>
+  deadline.endsWith("-12-31") ? `the end of ${deadline.slice(0, 4)}` : formatFactDate(deadline);
+
+/** Our count on a passed target's day, for a sentence that has just named the
+ * target: "our count stood at 804 on Dec 31, 2026, 76 short", then the day it
+ * was reached where it has been since. Null with no count for that day. */
+function stoodBeside(p: PassedTarget & { remaining: number }): string | null {
+  const at = p.atDeadline;
+  if (!at) return null;
+  const since = reachedSince(p);
+  return `our count stood at ${fmt(at.count)} on ${formatFactDate(p.target.deadline)}${
+    at.short > 0 ? `, ${fmt(at.short)} short` : ""
+  }${since ? ` (${since})` : ""}`;
+}
+
+/**
+ * The airline's stated targets as one answer, each in the tense its own date
+ * gives it: "United's target is to finish the rollout by the end of 2027,
+ * with more than 880 expected by the end of 2026." while both dates are
+ * ahead; once the earlier one's day is over, "It expected more than 880 by
+ * the end of 2026: our count stood at 804 on Dec 31, 2026, 76 short." Built
+ * from the dated targets, so no sentence here outlives its date. Null where
+ * the airline has stated no whole-fleet target of its own.
+ */
+export function statedTargetsAnswer(
+  targets: ReadonlyArray<PassedTarget & { remaining: number }>,
+  shortName: string
+): string | null {
+  const whole = targets.find((p) => p.target.fractionOfTracked === 1 && !p.target.fractionSpans);
+  if (!whole) return null;
+  const interim = targets.filter(
+    (p) => p !== whole && p.target.countWords && p.target.deadline < whole.target.deadline
+  );
+  const ahead = interim.filter((p) => !p.over);
+  const finish = `to finish the rollout by ${deadlineWords(whole.target.deadline)}`;
+  const stoodWhole = stoodBeside(whole);
+  const first = whole.over
+    ? `${shortName}'s target was ${finish}${stoodWhole ? `: ${stoodWhole}` : ""}.`
+    : `${shortName}'s target is ${finish}${ahead
+        .map((p) => `, with ${p.target.countWords} expected by ${deadlineWords(p.target.deadline)}`)
+        .join("")}.`;
+  const passed = interim
+    .filter((p) => p.over)
+    .map((p) => {
+      const stood = stoodBeside(p);
+      return `It expected ${p.target.countWords} by ${deadlineWords(p.target.deadline)}${
+        stood ? `: ${stood}` : ""
+      }.`;
+    });
+  return [first, ...passed].join(" ");
 }
