@@ -111,12 +111,14 @@ describe("the programme state is read from the phase table and the held-back lis
     const full = qatarProgrammeState(phases, []);
     expect(full.doneExcept).toEqual([]);
     expect(full.held).toBe(0);
-    expect(qatarPhaseNote(full)).toBe(
-      "777, A350 and 787-8 fleets done; 787-9 installs due by the end of 2026. The A380, A330, narrowbodies and freighters are not in the announced programme."
+    // The 787-9's wording at each clock is held in year-turn-answers.test.ts.
+    expect(qatarPhaseNote(full)).toStartWith("777, A350 and 787-8 fleets done; 787-9 installs ");
+    expect(qatarPhaseNote(full)).toEndWith(
+      ". The A380, A330, narrowbodies and freighters are not in the announced programme."
     );
     const finished = qatarProgrammeState({ ...phases, "B787-9": "confirmed" }, []);
     expect(finished.installing).toEqual([]);
-    expect(qatarPhaseNote(finished)).not.toContain("installs due");
+    expect(qatarPhaseNote(finished)).not.toContain("787-9 installs");
     expect(qatarPhaseNote(finished)).toContain("787-9 fleets done");
   });
 

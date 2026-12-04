@@ -2741,9 +2741,12 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         // A note to SkyMiles members on Wi-Fi in general. It names Viasat's
         // satellites as boosting speeds meanwhile, and neither Amazon Leo nor
-        // Starlink.
-        fact: "Delta's chief executive wrote to SkyMiles members that more than 95% of Delta's aircraft are now equipped with fast, free global Wi-Fi, that coverage reached its trans-Pacific routes the month before, and that early next year Delta will offer free Wi-Fi on its entire fleet.",
+        // Starlink. Its "Early next year" is typed with the year: a flight
+        // answer repeats this fact for months, and from January 1 "next
+        // year" would have read as 2028.
+        fact: "Delta's chief executive wrote to SkyMiles members that more than 95% of Delta's aircraft are now equipped with fast, free global Wi-Fi, that coverage reached its trans-Pacific routes the month before, and that in early 2027 Delta will offer free Wi-Fi on its entire fleet.",
         asOf: "2026-11-21",
+        goals: [{ by: "2027-04-30" }],
         source: {
           label: "Delta News Hub",
           url: "https://news.delta.com/update-ed-bastian-skymiles-members-whats-new-and-whats-next-delta",

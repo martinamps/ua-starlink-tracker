@@ -19,7 +19,14 @@
  */
 
 import { zeroPaddedVariants } from "../airlines/flight-number";
-import { qatarEquipment, qatarEquipmentCodeOfType, qatarHeldBackTails } from "../airlines/registry";
+import {
+  QATAR_787_GOAL_SAID,
+  QATAR_787_NO_LATER_WORD,
+  qatar787GoalPassed,
+  qatarEquipment,
+  qatarEquipmentCodeOfType,
+  qatarHeldBackTails,
+} from "../airlines/registry";
 import type { QatarHistoryRow, QatarScheduleRow } from "../database/database";
 import type { ScopedReader } from "../database/reader";
 import {
@@ -629,8 +636,14 @@ export const QATAR_FAMILY_SENTENCE =
 export const QATAR_LOOKUP_LLMS_LINE =
   "/api/check-any-flight and MCP check_flight answer flight numbers on selected Qatar routes by Qatar's published aircraft type (~6 days out), then by the last 28 days of observed types. No tail-level check.";
 
-export const QATAR_ROLLING_NOTE =
-  "Qatar's 787-9 Starlink installs are under way (due end-2026); this aircraft may or may not be equipped yet.";
+/** What a 787-9 answer says of the type's installs: Qatar's goal as Qatar's,
+ * with its month, and from the day after the goal's date that no later word
+ * from Qatar is held (registry.ts, beside the phase table). */
+export function qatarRollingNote(nowMs: number = Date.now()): string {
+  return qatar787GoalPassed(nowMs)
+    ? `Qatar's 787-9 Starlink installs were ${QATAR_787_GOAL_SAID}, and ${QATAR_787_NO_LATER_WORD}; this aircraft may or may not be equipped.`
+    : `Qatar's 787-9 Starlink installs are under way (${QATAR_787_GOAL_SAID}); this aircraft may or may not be equipped yet.`;
+}
 
 function scheduleAnswer(
   rows: QatarLeg[],
@@ -705,7 +718,7 @@ function scheduleAnswer(
       ...base,
       hasStarlink: null,
       qclass: "rolling",
-      reason: `Scheduled ${types} ${routeText(active)}. ${QATAR_ROLLING_NOTE}`,
+      reason: `Scheduled ${types} ${routeText(active)}. ${qatarRollingNote()}`,
     };
   }
   return {
@@ -868,7 +881,7 @@ export function qatarHistoryReason(v: Extract<QatarVerdict, { kind: "qatar_histo
     const lead = v.scheduledRow
       ? `Scheduled ${qatarEquipmentName(v.scheduledRow.equipment_code)} (Starlink-fitted type), but`
       : "Qatar publishes the aircraft about a week ahead.";
-    return `${lead} ${lastDays} — mostly 787-9. ${QATAR_ROLLING_NOTE}${tail}`;
+    return `${lead} ${lastDays} — mostly 787-9. ${qatarRollingNote()}${tail}`;
   }
   if (v.swapRisk && v.scheduledRow && v.probability !== null) {
     const n = v.swapObserved ?? 0;
