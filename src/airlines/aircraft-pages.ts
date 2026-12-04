@@ -1070,7 +1070,9 @@ export function aircraftTypeFaq(
     const notes = fleetTargetNotes(target, def.slug, opts.targetNotes);
     items.push({
       q: `When will every ${copy.airline} ${short} have Starlink?`,
-      a: `${scope} (${formatFactDate(target.asOf)}): ${factText(target)}${passedGoalSuffix(target)}${notes} Source: ${target.source.label}.`,
+      // The source follows the airline's words alone: what comes after it
+      // (what is held since a passed date, our count on that day) is ours.
+      a: `${scope} (${formatFactDate(target.asOf)}): ${factText(target)} Source: ${target.source.label}.${passedGoalSuffix(target)}${notes}`,
     });
   }
 
