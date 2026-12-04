@@ -1,6 +1,7 @@
 import type React from "react";
 import { AIRLINES, type SiteConfig, programmeExclusionCaveat } from "../airlines/registry";
 import { formatFactDate, rolloutTimeline } from "../airlines/rollout-facts";
+import { deadlinePassed } from "../utils/deadline";
 import type { InstallRateStats, TargetProjection, TargetVerdict } from "../utils/install-rate";
 import {
   CumulativeInstallsChart,
@@ -19,6 +20,7 @@ import { type CiteStat, CiteThis } from "./cite-this";
 import type { Link } from "./layout";
 import { EYEBROW, PANEL, PageHeader, PageShell, SECTION, StatInline } from "./layout";
 import { MonthAccountLinks, type MonthSummary } from "./month-account-links";
+import { reachedSince, stoodAtDeadline } from "./target-words";
 import { fmt, monthYear, pct, probLabel } from "./ui/format";
 import { Pill, type Tone } from "./ui/tone";
 
@@ -60,21 +62,46 @@ const VERDICT_TONE: Record<TargetVerdict, { label: string; tone: Tone }> = {
   on_track: { label: "On track", tone: "success" },
   behind: { label: "Behind pace", tone: "danger" },
   no_data: { label: "Too early to call", tone: "warn" },
+  // No verdict on the airline: the row says what our count was on the day.
+  date_passed: { label: "Date passed", tone: "neutral" },
 };
 
+/** The pill: a target short on its day and met since says so, never a bare
+ * "Reached". */
+function verdictPill(p: TargetProjection): { label: string; tone: Tone } {
+  return reachedSince(p)
+    ? { label: "Reached after its date", tone: "neutral" }
+    : VERDICT_TONE[p.verdict];
+}
+
 /** A month of ours is never stated flat: it is the measured pace carried
- * forward, so the pace and the months it was measured over sit beside it. */
-function targetStatus(p: TargetProjection, stats: InstallRateStats): string {
-  const due = `Due ${formatFactDate(p.target.deadline)}`;
+ * forward, so the pace and the months it was measured over sit beside it.
+ * Once the target's day is over the row gives our count on that day and how
+ * far it stood from the target, in place of a date still "due". */
+export function targetStatus(
+  p: TargetProjection,
+  stats: InstallRateStats,
+  shortName: string
+): string {
+  const over = deadlinePassed(p.target.deadline, stats.asOfMs);
+  const due = `${over ? "Was due" : "Due"} ${formatFactDate(p.target.deadline)}`;
   // equipped is a live row count and total a separately scraped meta value;
   // mid-reconcile they can disagree, and nothing is projected from that.
   if (p.rosterDisagrees) return `${due} · no projection (fleet counts out of sync)`;
-  if (p.verdict === "reached") return `${due} · reached`;
-  const parts = [due, `${fmt(p.remaining)} to go`];
+  const stood = stoodAtDeadline(p, shortName, "that day");
+  if (stood && p.atDeadline?.short === 0) return `${due} · ${stood}`;
+  const since = reachedSince(p);
+  if (stood && since) return `${due} · ${stood} · ${since}`;
+  if (p.verdict === "reached") {
+    // Met, and no count of ours for the day itself: not said as met by it.
+    return over ? `${due} · reached (we hold no count for that day)` : `${due} · reached`;
+  }
+  const togo = `${fmt(p.remaining)} to go${over ? " now" : ""}`;
+  const parts = stood ? [due, stood, togo] : [due, togo];
   const pace = measuredPaceText(stats);
   if (p.projectedMonth && pace) {
     parts.push(`reached in ${monthYear(p.projectedMonth)} if ${pace} holds`);
-  } else if (p.verdict === "behind" && pace) {
+  } else if (pace && p.remaining / (stats.paceMonthly ?? 0) > 48) {
     parts.push(`more than four years out at ${pace}`);
   }
   return parts.join(" · ");
@@ -92,7 +119,7 @@ function TargetRow({
   /** Which types a whole-fleet target's count leaves out, where any are. */
   exclusionNote: string | null;
 }) {
-  const verdict = VERDICT_TONE[p.verdict];
+  const verdict = verdictPill(p);
   return (
     <li className="border-b border-subtle py-3 last:border-0">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -102,7 +129,7 @@ function TargetRow({
         </span>
         <Pill tone={verdict.tone}>{verdict.label}</Pill>
       </div>
-      <p className="mt-1 text-sm text-secondary">{targetStatus(p, stats)}</p>
+      <p className="mt-1 text-sm text-secondary">{targetStatus(p, stats, shortName)}</p>
       {/* A target stated over two carriers is measured over those two, both
           halves of the ratio, so the page names the roster. Where one of the
           two is known only by aircraft type, the sum is no count of aircraft
@@ -295,17 +322,25 @@ export function whenAnswer(
   if (!p) return null;
   const programme = AIRLINES[a.code]?.freeForMembersOf;
   const pace = measuredPaceText(a.stats);
-  const ours =
-    p.rosterDisagrees || p.verdict === "reached"
+  const month =
+    p.rosterDisagrees || p.remaining === 0
       ? null
       : p.projectedMonth && pace
-        ? `; our count reaches the whole fleet in ${monthYear(p.projectedMonth)} if ${pace} holds`
+        ? `our count reaches the whole fleet in ${monthYear(p.projectedMonth)} if ${pace} holds`
         : null;
+  // Once the target's day is over the airline's statement is in the past
+  // tense and our count on that day follows it; the month, if any, after.
+  const stood = stoodAtDeadline(p, a.shortName);
+  const ours = [stood, stood ? reachedSince(p) : null, month]
+    .filter(Boolean)
+    .map((part) => `; ${part}`)
+    .join("");
   return {
     heading: `When will ${a.shortName} have free Wi-Fi on every plane?`,
     dek: (
       <>
-        {a.shortName} says its whole fleet will have Starlink Wi-Fi
+        {a.shortName} {stood ? "said its whole fleet would" : "says its whole fleet will"} have
+        Starlink Wi-Fi
         {programme ? `, free for ${programme} members,` : ""} by {deadlineWords(p.target.deadline)}{" "}
         (stated {formatFactDate(p.target.statedOn)},{" "}
         <a

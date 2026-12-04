@@ -8,12 +8,18 @@
 import { describe, expect, test } from "bun:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { rolloutTargets } from "../src/airlines/targets";
 import { PaceBullets } from "../src/components/charts/cumulative-installs";
 import {
+  chartDescription,
+  chartModel,
   closingTargets,
+  cumulativeSeries,
+  isoMs,
   nearestPaceGap,
   requiredMonthlyPace,
 } from "../src/components/charts/rollout-math";
+import { targetStatus, whenAnswer } from "../src/components/install-rate-page";
 import { typeOutlook } from "../src/outlook/pace";
 import {
   deadlineEndMs,
@@ -21,16 +27,10 @@ import {
   inLastMonth,
   monthsToDeadline,
 } from "../src/utils/deadline";
-import { CLOCKS, at, unitedAt, unitedPage } from "./target-fixture";
+import { computeInstallRate } from "../src/utils/install-rate";
+import { CLOCKS, at, listings, plain, unitedAt, unitedPage } from "./target-fixture";
 
 const HOUR = 3_600_000;
-
-/** A drawn fragment as its words. */
-const plain = (html: string) =>
-  html
-    .replace(/<[^>]+>/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
 
 const END_2026 = "2026-12-31";
 const year2026 = (stats: ReturnType<typeof unitedAt>) => {
@@ -151,5 +151,148 @@ describe("the type pages' arithmetic on an airline's date", () => {
       expect(outlookAt(iso).requiredPerMonth).toBeNull();
       expect(outlookAt(iso).onPace).toBeNull();
     }
+  });
+});
+
+/** The page's row for one stated target: its label, its pill and its line. */
+function row(page: string, label: string): string {
+  const from = page.indexOf(label);
+  if (from < 0) throw new Error(`no row "${label}" on the page: nothing is tested`);
+  const stated = page.indexOf(" Stated ", from);
+  return page.slice(from, stated < 0 ? undefined : stated);
+}
+const ROW_2026 = "More than 880 aircraft equipped";
+/** Words that would judge the airline by our count, or leave the date "due". */
+const JUDGED = /missed|behind pace|on track|too early|(?<!Was )\b[Dd]ue /i;
+
+describe("a target whose day is over says where our count stood that day", () => {
+  test("to the end of its day the row is as before; the instant after, the count that day", () => {
+    const before = row(unitedPage(CLOCKS.dec31late), ROW_2026);
+    expect(before).toMatch(/Due Dec 31, 2026 · \d+ to go/);
+    expect(before).not.toContain("stood at");
+    expect(year2026(unitedAt(CLOCKS.dec31late)).atDeadline).toBeNull();
+
+    const stats = unitedAt(CLOCKS.jan1);
+    const p = year2026(stats);
+    expect(p.verdict).toBe("date_passed");
+    expect(p.atDeadline).toEqual({ count: 804, short: 76, reachedOn: null });
+    const after = row(unitedPage(CLOCKS.jan1), ROW_2026);
+    expect(after).toContain(
+      "Was due Dec 31, 2026 · our count stood at 804 that day, 76 short of United's more than 880"
+    );
+    expect(after).toContain(`${p.remaining} to go now`);
+    expect(after).toContain("Date passed");
+    expect(after).not.toMatch(JUDGED);
+  });
+
+  test("the count that day is the chart's own line at that day, at every later clock", () => {
+    for (const clock of [CLOCKS.jan1, CLOCKS.feb1, CLOCKS.y2028]) {
+      const stats = unitedAt(clock);
+      const points = (cumulativeSeries(stats)?.actual ?? []).flat();
+      const drawn = points.filter(([ms]) => ms <= isoMs(END_2026)).pop();
+      expect(drawn?.[1]).toBe(804);
+      expect(year2026(stats).atDeadline?.count).toBe(804);
+    }
+  });
+
+  test("a month later it still says so, with what is left now and no verdict on United", () => {
+    const stats = unitedAt(CLOCKS.feb1);
+    const line = targetStatus(year2026(stats), stats, "United");
+    expect(line).toMatch(
+      /^Was due Dec 31, 2026 · our count stood at 804 that day, 76 short of United's more than 880 · \d+ to go now · reached in \w{3} 2027 if .* holds$/
+    );
+    expect(row(unitedPage(CLOCKS.feb1), ROW_2026)).not.toMatch(JUDGED);
+    // The target still ahead keeps its ordinary row.
+    expect(row(unitedPage(CLOCKS.feb1), "Entire fleet equipped")).toMatch(/Due Dec 31, 2027 · /);
+  });
+
+  test("met after its day: the day it was met, never a bare Reached", () => {
+    const stats = unitedAt(CLOCKS.feb1, 5);
+    const p = year2026(stats);
+    expect(p.remaining).toBe(0);
+    expect(p.atDeadline).toEqual({ count: 804, short: 76, reachedOn: "2027-01-16" });
+    const line = row(unitedPage(CLOCKS.feb1, 5), ROW_2026);
+    expect(line).toContain("Reached after its date");
+    expect(line).toContain(
+      "our count stood at 804 that day, 76 short of United's more than 880 · reached Jan 16, 2027"
+    );
+    expect(line.replace("Reached after its date", "")).not.toMatch(/\breached\b(?! Jan 16, 2027)/i);
+    expect(line).not.toMatch(JUDGED);
+  });
+
+  test("met by its day: reached, with the count that day beside it", () => {
+    const early = { ...unitedAt(CLOCKS.jan1) };
+    const met = early.projections.map((p) =>
+      p.target.deadline === END_2026
+        ? {
+            ...p,
+            remaining: 0,
+            verdict: "reached" as const,
+            atDeadline: { count: 893, short: 0, reachedOn: null },
+          }
+        : p
+    );
+    const line = targetStatus(year2026({ ...early, projections: met }), early, "United");
+    expect(line).toBe(
+      "Was due Dec 31, 2026 · our count stood at 893 that day, against United's more than 880"
+    );
+  });
+
+  test("a count that adds aircraft the listings never dated gets no figure for the day", () => {
+    const daily = listings(CLOCKS.jan1);
+    const stats = computeInstallRate({
+      daily,
+      equipped: 192 + daily.reduce((n, d) => n + d.installs, 0),
+      total: 1639,
+      targets: rolloutTargets("UA"),
+      datedRoster: false,
+      nowMs: CLOCKS.jan1,
+    });
+    const p = year2026(stats);
+    expect(p.atDeadline).toBeNull();
+    expect(p.verdict).toBe("date_passed");
+    const line = targetStatus(p, stats, "United");
+    expect(line).toStartWith(`Was due Dec 31, 2026 · ${p.remaining} to go now`);
+    expect(line).not.toContain("stood at");
+    // Met now, with no count for the day: not said as met by its date.
+    const met = { ...p, remaining: 0, verdict: "reached" as const };
+    expect(targetStatus(met, stats, "United")).toBe(
+      "Was due Dec 31, 2026 · reached (we hold no count for that day)"
+    );
+  });
+
+  test("the chart's spoken summary puts a passed target before the 'if', in the past tense", () => {
+    const said = (clock: number, after = 2) => {
+      const model = chartModel(unitedAt(clock, after));
+      if (!model) throw new Error("no chart model: nothing is tested");
+      return chartDescription(model, "United Airlines");
+    };
+    expect(said(CLOCKS.dec31late)).toContain("880 targeted by Dec 31, 2026, reached around");
+    const jan = said(CLOCKS.jan1);
+    expect(jan).toContain(
+      "880 was targeted by Dec 31, 2026: our count stood at 804 that day, 76 short."
+    );
+    expect(jan).not.toContain("880 targeted by");
+    expect(jan.indexOf("880 was targeted")).toBeLessThan(jan.indexOf(" holds:"));
+    expect(jan.indexOf("880 reached around")).toBeGreaterThan(jan.indexOf(" holds:"));
+    expect(said(CLOCKS.feb1, 5)).toContain("76 short, and reached it on Jan 16, 2027.");
+  });
+
+  test("the whole-fleet answer turns to the past tense only when its own day is over", () => {
+    const answer = (clock: number) => {
+      const when = whenAnswer({ code: "UA", shortName: "United", stats: unitedAt(clock) });
+      if (!when) throw new Error("United has no whole-fleet answer: nothing is tested");
+      return plain(renderToStaticMarkup(React.createElement("p", null, when.dek)));
+    };
+    for (const clock of [CLOCKS.dec4, CLOCKS.jan1, CLOCKS.feb1]) {
+      expect(answer(clock)).toMatch(/^United says its whole fleet will have Starlink Wi-Fi/);
+      expect(answer(clock)).not.toContain("stood at");
+    }
+    const late = answer(CLOCKS.y2028);
+    expect(late).toMatch(/^United said its whole fleet would have Starlink Wi-Fi/);
+    expect(late).toMatch(
+      /; our count stood at [\d,]+ on Dec 31, 2027, [\d,]+ short of all 1,639 on our fleet list; our count reaches the whole fleet in \w{3} 2028 if .* holds\.$/
+    );
+    expect(late).not.toMatch(/says its whole fleet will/);
   });
 });

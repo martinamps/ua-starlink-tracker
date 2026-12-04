@@ -5,7 +5,11 @@
  */
 import { type TimelineMilestone, formatFactDate } from "../../airlines/rollout-facts";
 import { MONTH_MS, inLastMonth, monthsToDeadline } from "../../utils/deadline";
-import type { InstallRateStats, TargetProjection } from "../../utils/install-rate";
+import type {
+  DeadlineStanding,
+  InstallRateStats,
+  TargetProjection,
+} from "../../utils/install-rate";
 import { fmt, monthYear } from "../ui/format";
 
 const DAY_MS = 86_400_000;
@@ -260,16 +264,17 @@ export function chartDescription(
 ): string {
   const { series, paceText, targets } = model;
   const [nowMs, nowValue] = series.now;
-  return [
-    `${combined ? combined.noun : `${airlineName} aircraft`} with Starlink since ${monthYear(monthKey(series.start))}: ${fmt(nowValue)} as of ${monthYear(monthKey(nowMs))}.`,
-    combined ? `That is ${combined.parts}.` : "",
-    ...series.imports.map(
-      (i) =>
-        `${fmt(i.installs)} aircraft were added by a one-day data import on ${formatFactDate(new Date(i.ms).toISOString().slice(0, 10))}.`
+  const passed = targets.filter(({ p }) => p.atDeadline !== null);
+  const open = targets.filter(({ p }) => p.atDeadline === null);
+  // What rests on the pace holding: a date ahead, or a count still short of a
+  // target whose day is over.
+  const conditional = [
+    ...passed.flatMap(({ p }) =>
+      p.remaining > 0 && p.projectedMonth && paceText !== null
+        ? [`${fmt(p.targetCount)} reached around ${monthYear(p.projectedMonth)}.`]
+        : []
     ),
-    ...model.lateDays.map((d) => lateListingSentence(d)),
-    paceText !== null ? `If ${paceText} holds:` : "",
-    ...targets.map(
+    ...open.map(
       ({ p }) =>
         `${fmt(p.targetCount)} targeted by ${formatFactDate(p.target.deadline)}${
           p.verdict === "reached"
@@ -279,6 +284,28 @@ export function chartDescription(
               : ""
         }.`
     ),
+  ];
+  return [
+    `${combined ? combined.noun : `${airlineName} aircraft`} with Starlink since ${monthYear(monthKey(series.start))}: ${fmt(nowValue)} as of ${monthYear(monthKey(nowMs))}.`,
+    combined ? `That is ${combined.parts}.` : "",
+    ...series.imports.map(
+      (i) =>
+        `${fmt(i.installs)} aircraft were added by a one-day data import on ${formatFactDate(new Date(i.ms).toISOString().slice(0, 10))}.`
+    ),
+    ...model.lateDays.map((d) => lateListingSentence(d)),
+    // A target whose day is over is no condition on the pace: our count on
+    // that day, said before the "if".
+    ...passed.map(({ p }) => {
+      const at = p.atDeadline as DeadlineStanding;
+      const since = at.short > 0 && p.remaining === 0;
+      return `${fmt(p.targetCount)} was targeted by ${formatFactDate(p.target.deadline)}: our count stood at ${fmt(at.count)} that day${
+        at.short > 0 ? `, ${fmt(at.short)} short` : ""
+      }${since ? (at.reachedOn ? `, and reached it on ${formatFactDate(at.reachedOn)}` : ", and has reached it since") : ""}.`;
+    }),
+    paceText !== null && (conditional.length > 0 || targets.length === 0)
+      ? `If ${paceText} holds:`
+      : "",
+    ...conditional,
   ]
     .filter(Boolean)
     .join(" ");

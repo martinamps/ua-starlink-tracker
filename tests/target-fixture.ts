@@ -9,9 +9,17 @@ import { SITES } from "../src/airlines/registry";
 import { rolloutTargets } from "../src/airlines/targets";
 import InstallRatePage, { type AirlineInstallRate } from "../src/components/install-rate-page";
 import { type DailyInstalls, computeInstallRate } from "../src/utils/install-rate";
-import { readableText } from "./helpers";
 
 const DAY = 86_400_000;
+
+/** A drawn fragment as its words. */
+export const plain = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&#x27;/g, "'")
+    .replace(/&amp;/g, "&")
+    .replace(/\s+/g, " ")
+    .trim();
 export const at = (iso: string) => Date.parse(iso);
 const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 
@@ -55,7 +63,7 @@ export function unitedPage(nowMs: number, after = 2): string {
     noun: "United Airlines aircraft",
     stats: unitedAt(nowMs, after),
   };
-  return readableText(
+  return plain(
     renderToStaticMarkup(
       React.createElement(InstallRatePage, { site: SITES.united, airlines: [united] })
     )

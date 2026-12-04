@@ -3777,6 +3777,8 @@ function airlineInstallRate(
                 label: spanLabel(t.fractionSpans),
               }
             : { ...own, label: null },
+      // A programme count adds a partner's aircraft that `daily` never listed.
+      datedRoster: !programme,
       nowMs,
     }),
   };
