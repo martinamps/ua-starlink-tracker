@@ -1238,6 +1238,19 @@ describe("unheldDeparturesBefore", () => {
     ).toEqual(["ROC>ORD 2026-12-04"]);
   });
 
+  test("a day we know of speaks for itself, over the same weekday last week", () => {
+    // Held today on ROC to ORD; last Friday the number flew EWR to ATL.
+    const today = leg("ROC", "ORD", sec("2026-12-04T22:00:00Z"));
+    expect(
+      unheldDeparturesBefore({
+        now,
+        leadDeparture: today.departure,
+        known: [today, leg("EWR", "ATL", sec("2026-11-27T18:03:00Z"))],
+        held: [today],
+      })
+    ).toEqual([]);
+  });
+
   test("the asked leg narrows what is returned, not what a day is known to fly", () => {
     const lead = sec("2026-12-05T18:03:00Z");
     const known = [leg("ROC", "ORD", sec("2026-12-04T22:00:00Z")), leg("EWR", "ATL", lead)];
