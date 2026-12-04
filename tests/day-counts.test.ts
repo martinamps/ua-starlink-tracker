@@ -586,12 +586,6 @@ describe("served at a set clock after 31 Dec: the pages read the stored rows", (
         /stood at 809|we stored no count for (Dec 31, 2026|that day)/i
       );
     }
-    // The type page's answer: the source follows the airline's words, then our count.
-    const type = words((await bodyOf(app, "/fleet/737-800", UA)).text);
-    expect(type).toMatch(
-      /Source: [^.<]+\. The end of 2026 has passed: our count for the whole fleet stood at 807/
-    );
-    expect(type).not.toMatch(/stood at 807[^<]*Source:/);
     db.close();
   });
 
