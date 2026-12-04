@@ -3513,9 +3513,18 @@ export interface TimelineMilestone {
 
 /** A stated goal, kept apart from milestones so a plan never reads as done. */
 export interface TimelineTarget {
+  /** The date in the statement's own words ("End of 2026", "Summer 2027"). */
   when: string;
+  /** The last day those words cover, YYYY-MM-DD. Once that day is over the
+   * row leaves "What's next": a date in words alone stayed there for good.
+   * A season is read to its last day, as outlook/published.ts reads it. */
+  by: string;
   fact: string;
   source: TimelineSource;
+  /** The label of the stated target (airlines/targets.ts) this row repeats,
+   * where it is one we count toward: a passed row then gives our count on
+   * its day. Without one, the row says we hold no count for it. */
+  counted?: string;
 }
 
 export interface RolloutTimeline {
@@ -3652,28 +3661,35 @@ export const ROLLOUT_TIMELINES: Partial<Record<KnownAirlineCode, RolloutTimeline
     targets: [
       {
         when: "End of 2026",
+        by: "2026-12-31",
         fact: "More than 880 aircraft equipped with Starlink.",
         source: UA_TIMELINE_SOURCES.x880,
+        counted: "More than 880 aircraft equipped",
       },
       {
         when: "End of 2026",
+        by: "2026-12-31",
         fact: "Nearly 64% of daily flights.",
         source: UA_TIMELINE_SOURCES.dailyFlights,
       },
       {
         when: "End of 2026",
+        by: "2026-12-31",
         fact: "Nearly 60 widebodies.",
         source: UA_TIMELINE_SOURCES.firstWidebodyFlight,
       },
       {
         when: "Summer 2027",
+        by: "2027-09-22",
         fact: "The entire widebody fleet.",
         source: UA_TIMELINE_SOURCES.firstWidebodyFlight,
       },
       {
         when: "End of 2027",
+        by: "2027-12-31",
         fact: "The whole fleet, mainline and United Express.",
         source: UA_TIMELINE_SOURCES.q2y2026,
+        counted: "Entire fleet equipped",
       },
     ],
   },
