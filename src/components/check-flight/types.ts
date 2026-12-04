@@ -58,11 +58,15 @@ export interface AssignedDeparture {
  * on while the page's settled answer is a later departure's.
  */
 export interface UnheldDeparture {
-  origin: string;
-  destination: string;
-  /** When we expect it to leave (unix seconds). */
+  /** Both null when the days we know do not agree on the route this day
+   * flies: the day is named and no airport is. */
+  origin: string | null;
+  destination: string | null;
+  /** When we expect it to leave (unix seconds); with no route, the soonest
+   * of the times it may. */
   expected: number;
-  /** IANA zone of the departure airport. */
+  /** IANA zone of the departure airport; with no route, of the airport that
+   * `expected` is read at. */
   zone: string;
   /** YYYY-MM-DD at the departure airport: the dated page that looks it up. */
   date: string;

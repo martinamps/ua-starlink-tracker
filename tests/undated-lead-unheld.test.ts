@@ -11,13 +11,18 @@
 
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
-import { firmDescription, firmLead } from "../src/components/check-flight/firm-lead";
+import {
+  firmAnswer,
+  firmDescription,
+  firmLead,
+  unheldDateHref,
+} from "../src/components/check-flight/firm-lead";
 import type {
   AssignedDeparture,
   FlightFacts,
   UnheldDeparture,
 } from "../src/components/check-flight/types";
-import { logFlightAssignments } from "../src/database/assignment-log";
+import { logFlightAssignments, pruneAssignmentLog } from "../src/database/assignment-log";
 import { createApp } from "../src/server/app";
 import { unheldDeparturesBefore } from "../src/server/unheld-departures";
 import { addFleet, addFlight, addPlane, makeSyntheticDb, req, sectionOf } from "./helpers";
@@ -131,6 +136,40 @@ function expectUnheldOpening(
   expect(first).toMatch(/No (schedule or )?aircraft on record yet/);
   expect(first).toContain(`href="${href}" rel="nofollow"`);
   expect(first).toMatch(/rel="nofollow"[^>]*>Check [A-Z][a-z]{2} \d{1,2}</);
+}
+
+/** The opening is a day we hold nothing for and cannot name a route for. */
+function expectUnroutedOpening(
+  p: Awaited<ReturnType<typeof page>>,
+  want: { day: string; date: string; fn?: string }
+) {
+  const fn = want.fn ?? FN;
+  expect(p.status).toBe(200);
+  expect(p.opening).toStartWith(
+    `Not known yet for ${want.day}: we have no schedule or aircraft for that day's United Airlines flight ${fn}, and it flies different routes on the days we know. The next departure we have an answer for, from `
+  );
+  expect(p.header).toContain(
+    `data-verdict="unknown"><strong class="font-semibold">Not known yet for ${want.day}</strong>`
+  );
+  expect(p.header).not.toContain("text-success");
+  // No airport is named for the day anywhere: the assigned leg comes second.
+  expect(p.description).toMatch(
+    new RegExp(`^Not known yet for ${fn} on [A-Z][a-z]{2} \\d{1,2}[:.] `)
+  );
+  expect(p.description).toContain(" is assigned N");
+  expect(p.description.length).toBeLessThanOrEqual(158);
+  expect(p.ogDescription).toBe(p.description);
+  // With no leg to ask about, the check asks about the day.
+  const href = `/check-flight/${fn}/${want.date}`;
+  expect(p.header).toContain(`<a id="check-unheld-date" href="${href}" rel="nofollow"`);
+  const unrouted = rows(p, fn).filter((r) => r.includes("data-unheld-departure"));
+  expect(unrouted.length).toBe(1);
+  expect(rows(p, fn)[0]).toBe(unrouted[0]);
+  expect(rowText(unrouted[0])).toMatch(
+    /^[A-Z][a-z]{2}, [A-Z][a-z]{2} \d{1,2} No schedule, route or aircraft on record yet Check [A-Z][a-z]{2} \d{1,2}$/
+  );
+  expect(unrouted[0]).toContain(`href="${href}" rel="nofollow"`);
+  expect(p.html).not.toContain(`${want.date}?origin=`);
 }
 
 /** The rows of "Next departures", in order. */
@@ -849,11 +888,12 @@ describe("undated flight page: a number that flies another route on another day"
     expect(p.opening).toContain("from ROC to ORD on Tuesday, December 8, 2026 is assigned N601UX");
   });
 
-  test("a day we hold nothing for takes the nearest known day's route, not every airport of the week", async () => {
+  test("a day we hold nothing for takes the route the days either side of it share, not every airport of the week", async () => {
     const d = at(TUE);
     starlinkTail(d, "N601UX");
     starlinkTail(d, "N605UX");
     held(d, "N601UX", "ROC", "ORD", sec("2026-12-09T22:00:00Z"), TUE);
+    logged(d, "N601UX", "ROC", "ORD", sec("2026-12-07T22:00:00Z"));
     logged(d, "N605UX", "EWR", "ATL", sec("2026-12-05T18:03:00Z"));
     const p = await page(d);
     expectUnheldOpening(p, {
@@ -867,23 +907,17 @@ describe("undated flight page: a number that flies another route on another day"
     expect(rows(p).map(rowText).join(" ")).not.toContain("EWR");
   });
 
-  test("the same weekday a week back says which route a day flies, over the day next to it", async () => {
+  test("last week's same weekday on one route, tomorrow on another: the day is named, and no route", async () => {
     const d = at(FRI);
     starlinkTail(d, "N601UX");
     starlinkTail(d, "N605UX");
-    // Nothing held for Friday; Saturday's EWR to ATL is the next we hold.
+    // Nothing held for Friday; Saturday's EWR to ATL is the next we hold. Two
+    // days are all we know: a Saturday route, or a schedule changed since.
     held(d, "N605UX", "EWR", "ATL", sec("2026-12-05T18:03:00Z"), FRI);
     logged(d, "N601UX", "ROC", "ORD", sec("2026-11-27T22:00:00Z"));
     const p = await page(d);
-    expectUnheldOpening(p, {
-      day: "Friday, December 4, 2026",
-      date: "2026-12-04",
-      from: "ROC",
-      to: "ORD",
-    });
-    expect(p.opening).toContain("which leaves ROC at about 5:00 PM EST on other days.");
+    expectUnroutedOpening(p, { day: "Friday, December 4, 2026", date: "2026-12-04" });
     expect(p.opening).toContain("from EWR to ATL on Saturday, December 5, 2026, is assigned");
-    expect(p.html.match(/data-unheld-departure/g)?.length).toBe(1);
   });
 
   test("a day past the lead still says which airports go together", async () => {
@@ -922,6 +956,207 @@ describe("undated flight page: a number that flies another route on another day"
     expect(p.html.split(href).length - 1).toBe(2);
     // No link to the bare date, which would answer ORD to MKE's yes.
     expect(p.html).not.toContain('href="/check-flight/UA5763/2026-12-04"');
+  });
+});
+
+describe("undated flight page: a number moved to another route", () => {
+  // United moved many numbers on December 1, 2026. The log keeps a week, so
+  // for a week it holds days of both schedules.
+  const logged = (d: Database, tail: string, dep: string, arr: string, t: number) =>
+    logFlightAssignments(
+      d,
+      "UA",
+      tail,
+      [
+        {
+          flight_number: FN,
+          departure_airport: dep,
+          arrival_airport: arr,
+          departure_time: t,
+          arrival_time: t + 2 * HOUR,
+        },
+      ],
+      t - 6 * HOUR
+    );
+  /** UA2787's log on December 4: DEN to PHL at 2:00 PM through November 30,
+   * ORD to FLL at 8:58 AM from December 1, and Saturday's ORD to FLL held. */
+  function movedOnTheFirst(now: number): Database {
+    const d = at(now);
+    starlinkTail(d, "N601UX");
+    starlinkTail(d, "N605UX");
+    for (const day of ["2026-11-27", "2026-11-28", "2026-11-29", "2026-11-30"]) {
+      logged(d, "N605UX", "DEN", "PHL", sec(`${day}T21:00:00Z`));
+    }
+    for (const day of ["2026-12-01", "2026-12-02", "2026-12-03"]) {
+      logged(d, "N601UX", "ORD", "FLL", sec(`${day}T14:58:00Z`));
+    }
+    held(d, "N601UX", "ORD", "FLL", sec("2026-12-05T14:58:00Z"), now);
+    return d;
+  }
+
+  test("before today's departure: the route flown since the change is named, not last Friday's", async () => {
+    const p = await page(movedOnTheFirst(sec("2026-12-04T13:00:00Z")));
+    expectUnheldOpening(p, {
+      day: "Friday, December 4, 2026",
+      date: "2026-12-04",
+      from: "ORD",
+      to: "FLL",
+    });
+    expect(p.opening).toContain("which leaves ORD at about 8:58 AM CST on other days.");
+    expect(p.html.match(/data-unheld-departure/g)?.length).toBe(1);
+    expect(rows(p).map(rowText).join(" ")).not.toContain("DEN");
+    expect(p.html).not.toContain("origin=DEN");
+  });
+
+  test("after it: the page does not open on the route the number left on November 30", async () => {
+    // 11:45 AM in Denver, where the number last left at 2:00 PM four days ago.
+    const p = await page(movedOnTheFirst(sec("2026-12-04T18:45:00Z")));
+    expectVerdictOpening(p, "Yes");
+    expect(p.opening).toContain("from ORD to FLL on Saturday, December 5, 2026 is assigned N601UX");
+    expect(p.html).not.toContain("DEN to PHL");
+    expect(p.html).not.toContain("origin=DEN");
+  });
+
+  test("a leg dropped from a route that goes on is not named for a day its other leg flew", async () => {
+    // UA1297's shape: PHX to DEN to SJC through November 30, PHX to DEN alone since.
+    const now = sec("2026-12-04T18:45:00Z");
+    const d = at(now);
+    starlinkTail(d, "N601UX");
+    starlinkTail(d, "N605UX");
+    for (const day of ["2026-11-29", "2026-11-30"]) {
+      logged(d, "N605UX", "PHX", "DEN", sec(`${day}T16:00:00Z`));
+      logged(d, "N605UX", "DEN", "SJC", sec(`${day}T20:00:00Z`));
+    }
+    for (const day of ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]) {
+      logged(d, "N605UX", "PHX", "DEN", sec(`${day}T16:00:00Z`));
+    }
+    held(d, "N601UX", "PHX", "DEN", sec("2026-12-06T16:00:00Z"), now);
+    const p = await page(d);
+    // Friday's PHX to DEN left on a plane we held; Saturday's is the next unknown.
+    expectUnheldOpening(p, {
+      day: "Saturday, December 5, 2026",
+      date: "2026-12-05",
+      from: "PHX",
+      to: "DEN",
+    });
+    expect(p.html.match(/data-unheld-departure/g)?.length).toBe(1);
+    expect(p.html).not.toContain("DEN to SJC");
+    expect(rows(p).map(rowText).join(" ")).not.toContain("SJC");
+  });
+
+  test("the day between the old route's last day and the new one's first is named, and no route", async () => {
+    for (const lastFridayToo of [false, true]) {
+      const now = sec("2026-12-04T13:00:00Z");
+      const d = at(now);
+      starlinkTail(d, "N601UX");
+      starlinkTail(d, "N605UX");
+      for (const day of ["2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03"]) {
+        logged(d, "N605UX", "DEN", "PHL", sec(`${day}T21:00:00Z`));
+      }
+      if (lastFridayToo) logged(d, "N605UX", "DEN", "PHL", sec("2026-11-27T21:00:00Z"));
+      held(d, "N601UX", "ORD", "FLL", sec("2026-12-05T14:58:00Z"), now);
+      const p = await page(d);
+      expectUnroutedOpening(p, { day: "Friday, December 4, 2026", date: "2026-12-04" });
+      expect(p.opening).toContain(
+        "from ORD to FLL on Saturday, December 5, 2026, is assigned N601UX"
+      );
+      expect(p.description).toStartWith(
+        "Not known yet for UA5763 on Dec 4: no aircraft yet. Dec 5, 2026: ORD–FLL is assigned N601UX, "
+      );
+      expect(p.caveat).toStartWith("Check Fri, Dec 4 to look up that day's aircraft. ");
+      // Neither candidate's airport or hour is printed for Friday.
+      const friday = rows(p)[0];
+      expect(rowText(friday)).toBe(
+        "Fri, Dec 4 No schedule, route or aircraft on record yet Check Dec 4"
+      );
+      expect(p.html).not.toContain("DEN to PHL");
+      d.close();
+      db = undefined;
+    }
+  });
+
+  test("a Saturday whose last one flew another route between days of this one: named, and no route", async () => {
+    // UA3494's shape with a week of log: ROC to ORD on weekdays and Sunday,
+    // EWR to ATL last Saturday. Friday and Sunday agree; Saturday may not.
+    const now = sec("2026-12-05T12:00:00Z");
+    const d = at(now);
+    starlinkTail(d, "N601UX");
+    starlinkTail(d, "N605UX");
+    for (const day of ["2026-11-27", "2026-11-29", "2026-12-03", "2026-12-04"]) {
+      logged(d, "N601UX", "ROC", "ORD", sec(`${day}T22:00:00Z`));
+    }
+    logged(d, "N605UX", "EWR", "ATL", sec("2026-11-28T18:03:00Z"));
+    held(d, "N601UX", "ROC", "ORD", sec("2026-12-06T22:00:00Z"), now);
+    const p = await page(d);
+    expectUnroutedOpening(p, { day: "Saturday, December 5, 2026", date: "2026-12-05" });
+    expect(p.opening).toContain("from ROC to ORD on Sunday, December 6, 2026, is assigned N601UX");
+  });
+
+  test("the same weekday three weeks back is read from the flown record", async () => {
+    // As above, with the odd Saturday out of the log's week: November 14.
+    const now = sec("2026-12-05T12:00:00Z");
+    const d = at(now);
+    starlinkTail(d, "N601UX");
+    starlinkTail(d, "N605UX");
+    logged(d, "N601UX", "ROC", "ORD", sec("2026-11-13T22:00:00Z"));
+    logged(d, "N605UX", "EWR", "ATL", sec("2026-11-14T18:03:00Z"));
+    logged(d, "N601UX", "ROC", "ORD", sec("2026-12-04T22:00:00Z"));
+    pruneAssignmentLog(d, now);
+    expect(
+      d.query("SELECT COUNT(*) AS n FROM flown_assignments WHERE flight_number = ?").get(FN)
+    ).toEqual({ n: 2 });
+    held(d, "N601UX", "ROC", "ORD", sec("2026-12-06T22:00:00Z"), now);
+    expectUnroutedOpening(await page(d), { day: "Saturday, December 5, 2026", date: "2026-12-05" });
+  });
+
+  test("four weeks back, the days before that Saturday are read too", async () => {
+    // November 7 on EWR to ATL, and ROC to ORD two days before it: the same
+    // schedule as now, which only the days before that Saturday can show.
+    const now = sec("2026-12-05T12:00:00Z");
+    const d = at(now);
+    starlinkTail(d, "N601UX");
+    starlinkTail(d, "N605UX");
+    logged(d, "N601UX", "ROC", "ORD", sec("2026-11-05T22:00:00Z"));
+    logged(d, "N605UX", "EWR", "ATL", sec("2026-11-07T18:03:00Z"));
+    logged(d, "N601UX", "ROC", "ORD", sec("2026-12-04T22:00:00Z"));
+    pruneAssignmentLog(d, now);
+    held(d, "N601UX", "ROC", "ORD", sec("2026-12-06T22:00:00Z"), now);
+    expectUnroutedOpening(await page(d), { day: "Saturday, December 5, 2026", date: "2026-12-05" });
+  });
+
+  const clocks = [
+    "2026-12-04T00:10:00Z",
+    "2026-12-04T02:30:00Z",
+    "2026-12-04T04:59:00Z",
+    "2026-12-04T05:59:00Z",
+    "2026-12-04T12:00:00Z",
+    "2026-12-04T23:50:00Z",
+    "2026-12-31T22:30:00Z",
+    "2027-01-01T00:30:00Z",
+    "2027-03-14T06:30:00Z",
+    "2027-11-07T07:30:00Z",
+  ];
+
+  test.each(clocks)("at %s: a route left three days ago is not named for today", async (iso) => {
+    const now = sec(iso);
+    const d = at(now);
+    starlinkTail(d, "N601UX");
+    starlinkTail(d, "N605UX");
+    // The old route a week back to three days back, three hours from now by
+    // Denver's clock; the new one since, at the same hour by Chicago's.
+    for (const back of [7, 6, 5, 4, 3]) {
+      logged(d, "N605UX", "DEN", "PHL", now - back * DAY + 3 * HOUR);
+    }
+    for (const back of [2, 1]) logged(d, "N601UX", "ORD", "FLL", now - back * DAY + 2 * HOUR);
+    held(d, "N601UX", "ORD", "FLL", now + 26 * HOUR, now);
+    const p = await page(d);
+    expect(p.status).toBe(200);
+    expect(p.opening).toMatch(
+      /^Not known yet for ORD to FLL on [A-Z][a-z]+day, [A-Z][a-z]+ \d{1,2}, \d{4}: /
+    );
+    expect(p.html.match(/data-unheld-departure/g)?.length).toBe(1);
+    expect(p.html).not.toContain("DEN to PHL");
+    expect(p.html).not.toContain("origin=DEN");
   });
 });
 
@@ -1179,11 +1414,11 @@ describe("unheldDeparturesBefore", () => {
   test("airports the number has left on one same day are one route, through a chain of days", () => {
     const lead = sec("2026-12-05T02:00:00Z");
     const known = [
-      // Wednesday: ORD to DEN, DEN to SFO. Thursday: DEN to SFO, SFO to SEA.
-      leg("ORD", "DEN", sec("2026-12-02T16:30:00Z")),
+      // Wednesday: DEN to SFO, SFO to SEA. Thursday: ORD to DEN, DEN to SFO.
       leg("DEN", "SFO", sec("2026-12-02T21:00:00Z")),
+      leg("SFO", "SEA", sec("2026-12-03T02:00:00Z")),
+      leg("ORD", "DEN", sec("2026-12-03T16:30:00Z")),
       leg("DEN", "SFO", sec("2026-12-03T21:00:00Z")),
-      leg("SFO", "SEA", sec("2026-12-04T02:00:00Z")),
       // Tuesday, alone: another route.
       leg("EWR", "ATL", sec("2026-12-01T18:03:00Z")),
       leg("SFO", "SEA", lead),
@@ -1216,26 +1451,312 @@ describe("unheldDeparturesBefore", () => {
     ]);
   });
 
-  test("a day we know nothing of: last week's same weekday, else the nearest day, gives the route", () => {
+  const said = (out: UnheldDeparture[]) =>
+    out.map((u) => `${u.origin ?? "?"}>${u.destination ?? "?"} ${u.date}`);
+
+  test("a day we know nothing of takes a route only where the days either side of it agree", () => {
     const lead = sec("2026-12-05T18:03:00Z");
     const saturday = leg("EWR", "ATL", lead);
     const ask = (known: (typeof saturday)[]) =>
-      unheldDeparturesBefore({ now, leadDeparture: lead, known, held: [saturday] }).map(
-        (u) => `${u.origin}>${u.destination} ${u.date}`
-      );
+      said(unheldDeparturesBefore({ now, leadDeparture: lead, known, held: [saturday] }));
+    // One side known: it speaks.
     expect(ask([saturday])).toEqual(["EWR>ATL 2026-12-04"]);
-    // Yesterday and tomorrow are each a day off: tomorrow, still to fly, speaks.
-    expect(ask([saturday, leg("ROC", "ORD", sec("2026-12-03T22:00:00Z"))])).toEqual([
+    // Thursday and Saturday on one route: Friday's too.
+    expect(ask([saturday, leg("EWR", "ATL", sec("2026-12-03T18:03:00Z"))])).toEqual([
       "EWR>ATL 2026-12-04",
     ]);
-    // Last Friday outranks both.
+    // Thursday on another: an odd Saturday or a new schedule, and Friday is
+    // named with no route. The schedule still to fly does not outrank it.
+    expect(ask([saturday, leg("ROC", "ORD", sec("2026-12-03T22:00:00Z"))])).toEqual([
+      "?>? 2026-12-04",
+    ]);
+    // Nor does last Friday settle it: the week between may hold a change.
     expect(
       ask([
         saturday,
         leg("ROC", "ORD", sec("2026-12-03T22:00:00Z")),
         leg("ROC", "ORD", sec("2026-11-27T22:00:00Z")),
       ])
-    ).toEqual(["ROC>ORD 2026-12-04"]);
+    ).toEqual(["?>? 2026-12-04"]);
+  });
+
+  test("a route left at a schedule change is not read from last week's weekday", () => {
+    // UA2787's shape on December 4: DEN to PHL through November 30, ORD to
+    // FLL from December 1. Last Friday is the old schedule's.
+    const lead = sec("2026-12-05T14:58:00Z");
+    const early = sec("2026-12-04T13:00:00Z");
+    const old = ["2026-11-27", "2026-11-28", "2026-11-29", "2026-11-30"].map((d) =>
+      leg("DEN", "PHL", sec(`${d}T21:00:00Z`))
+    );
+    const since = ["2026-12-01", "2026-12-02", "2026-12-03"].map((d) =>
+      leg("ORD", "FLL", sec(`${d}T14:58:00Z`))
+    );
+    const known = [leg("ORD", "FLL", lead), ...since, ...old];
+    expect(
+      said(
+        unheldDeparturesBefore({
+          now: early,
+          leadDeparture: lead,
+          known,
+          held: [leg("ORD", "FLL", lead)],
+        })
+      )
+    ).toEqual(["ORD>FLL 2026-12-04"]);
+    // Past Friday's own departure nothing is left to name: not Denver's 2:00 PM.
+    expect(
+      unheldDeparturesBefore({
+        now: sec("2026-12-04T18:45:00Z"),
+        leadDeparture: lead,
+        known,
+        held: [leg("ORD", "FLL", lead)],
+      })
+    ).toEqual([]);
+  });
+
+  test("a day between two routes is returned once, with no airports, at the soonest time it may leave", () => {
+    const lead = sec("2026-12-05T14:58:00Z");
+    const known = [
+      leg("ORD", "FLL", lead),
+      leg("DEN", "PHL", sec("2026-12-03T21:00:00Z")),
+      leg("DEN", "PHL", sec("2026-12-02T21:00:00Z")),
+    ];
+    const ask = (at: number) =>
+      unheldDeparturesBefore({ now: at, leadDeparture: lead, known, held: [known[0]] });
+    expect(ask(sec("2026-12-04T13:00:00Z"))).toEqual([
+      {
+        origin: null,
+        destination: null,
+        expected: sec("2026-12-04T14:58:00Z"),
+        zone: "America/Chicago",
+        date: "2026-12-04",
+        scheduled: false,
+        named: false,
+      },
+    ]);
+    // Chicago's hour gone, Denver's is the one still to come.
+    expect(ask(sec("2026-12-04T18:45:00Z"))).toEqual([
+      {
+        origin: null,
+        destination: null,
+        expected: sec("2026-12-04T21:00:00Z"),
+        zone: "America/Denver",
+        date: "2026-12-04",
+        scheduled: false,
+        named: false,
+      },
+    ]);
+    expect(ask(sec("2026-12-04T22:30:00Z"))).toEqual([]);
+  });
+
+  test("the same weekday of an earlier week, on another route in an unchanged schedule, leaves the day without one", () => {
+    // Saturday, December 5. ROC to ORD on Friday and on Sunday; last Saturday
+    // the number flew EWR to ATL, between days of ROC to ORD.
+    const at = sec("2026-12-05T12:00:00Z");
+    const lead = sec("2026-12-06T22:00:00Z");
+    const known = [
+      leg("ROC", "ORD", lead),
+      leg("ROC", "ORD", sec("2026-12-04T22:00:00Z")),
+      leg("EWR", "ATL", sec("2026-11-28T18:03:00Z")),
+    ];
+    const ask = (earlier: { origin: string; date: string }[]) =>
+      said(
+        unheldDeparturesBefore({ now: at, leadDeparture: lead, known, held: [known[0]], earlier })
+      );
+    // ROC to ORD was flown before that Saturday too: nothing new since, so
+    // Saturdays may be EWR to ATL's, and no route is named.
+    expect(ask([{ origin: "ROC", date: "2026-11-27" }])).toEqual(["?>? 2026-12-05"]);
+    // Two Saturdays back counts the same when last Saturday is not known.
+    expect(
+      said(
+        unheldDeparturesBefore({
+          now: at,
+          leadDeparture: lead,
+          known: known.slice(0, 2),
+          held: [known[0]],
+          earlier: [
+            { origin: "ROC", date: "2026-11-20" },
+            { origin: "EWR", date: "2026-11-21" },
+          ],
+        })
+      )
+    ).toEqual(["?>? 2026-12-05"]);
+    // ROC to ORD first seen after it: a new schedule, and that Saturday is the old one's.
+    expect(ask([])).toEqual(["ROC>ORD 2026-12-05"]);
+    expect(ask([{ origin: "EWR", date: "2026-11-27" }])).toEqual(["ROC>ORD 2026-12-05"]);
+    // Four Saturdays back is the furthest read; a fifth is not.
+    const weeksBack = (friday: string, saturday: string) =>
+      said(
+        unheldDeparturesBefore({
+          now: at,
+          leadDeparture: lead,
+          known: known.slice(0, 2),
+          held: [known[0]],
+          earlier: [
+            { origin: "ROC", date: friday },
+            { origin: "EWR", date: saturday },
+          ],
+        })
+      );
+    expect(weeksBack("2026-11-06", "2026-11-07")).toEqual(["?>? 2026-12-05"]);
+    expect(weeksBack("2026-10-30", "2026-10-31")).toEqual(["ROC>ORD 2026-12-05"]);
+    // The nearest Saturday we know settles it: last week's on ROC to ORD
+    // outweighs an EWR to ATL two weeks before that.
+    expect(
+      said(
+        unheldDeparturesBefore({
+          now: at,
+          leadDeparture: lead,
+          known: known.slice(0, 2),
+          held: [known[0]],
+          earlier: [
+            { origin: "ROC", date: "2026-11-28" },
+            { origin: "EWR", date: "2026-11-14" },
+            { origin: "ROC", date: "2026-11-13" },
+          ],
+        })
+      )
+    ).toEqual(["ROC>ORD 2026-12-05"]);
+  });
+
+  test("a known day more than a week off says nothing of the day", () => {
+    // DEN to PHL eight days before Friday, December 4: only Saturday's ORD to FLL speaks.
+    const lead = sec("2026-12-05T14:58:00Z");
+    const ask = (date: string) =>
+      said(
+        unheldDeparturesBefore({
+          now: sec("2026-12-04T13:00:00Z"),
+          leadDeparture: lead,
+          known: [leg("ORD", "FLL", lead)],
+          held: [leg("ORD", "FLL", lead)],
+          earlier: [{ origin: "DEN", date }],
+        })
+      );
+    expect(ask("2026-11-26")).toEqual(["ORD>FLL 2026-12-04"]);
+    expect(ask("2026-11-27")).toEqual(["?>? 2026-12-04"]);
+  });
+
+  test("two days in a row with no agreed route are a row each, on a page asked about one leg too", () => {
+    const lead = sec("2026-12-06T14:58:00Z");
+    const known = [
+      leg("ORD", "FLL", lead),
+      leg("DEN", "PHL", sec("2026-12-03T21:00:00Z")),
+      leg("DEN", "PHL", sec("2026-12-02T21:00:00Z")),
+    ];
+    const ask = (asked?: (d: { origin: string }) => boolean) =>
+      unheldDeparturesBefore({
+        now: sec("2026-12-04T13:00:00Z"),
+        leadDeparture: lead,
+        known,
+        held: [known[0]],
+        asked,
+      });
+    expect(said(ask())).toEqual(["?>? 2026-12-04", "?>? 2026-12-05"]);
+    expect(ask().map((u) => u.expected)).toEqual([
+      sec("2026-12-04T14:58:00Z"),
+      sec("2026-12-05T14:58:00Z"),
+    ]);
+    // Asked about ORD to FLL: the days are still named, and still without it.
+    expect(said(ask((d) => d.origin === "ORD"))).toEqual(["?>? 2026-12-04", "?>? 2026-12-05"]);
+  });
+
+  test("an airport its route has flown two days without is dropped from it; one day is not enough", () => {
+    // UA1297's shape: PHX to DEN to SJC through November 30, PHX to DEN alone since.
+    const at = sec("2026-12-04T18:45:00Z");
+    const lead = sec("2026-12-06T16:00:00Z");
+    const both = ["2026-11-29", "2026-11-30"].flatMap((d) => [
+      leg("PHX", "DEN", sec(`${d}T16:00:00Z`)),
+      leg("DEN", "SJC", sec(`${d}T20:00:00Z`)),
+    ]);
+    const alone = (days: string[]) => days.map((d) => leg("PHX", "DEN", sec(`${d}T16:00:00Z`)));
+    const ask = (days: string[]) =>
+      said(
+        unheldDeparturesBefore({
+          now: at,
+          leadDeparture: lead,
+          known: [leg("PHX", "DEN", lead), ...alone(days), ...both],
+          held: [leg("PHX", "DEN", lead), ...alone(days.filter((d) => d === "2026-12-04"))],
+        })
+      );
+    expect(ask(["2026-12-04", "2026-12-03", "2026-12-02", "2026-12-01"])).toEqual([
+      "PHX>DEN 2026-12-05",
+    ]);
+    // Two days without it are enough: today's and the lead's.
+    expect(ask(["2026-12-04"])).toEqual(["PHX>DEN 2026-12-05"]);
+    // Seen without it on the lead's day alone, the leg may be on a plane we do not follow.
+    const once = unheldDeparturesBefore({
+      now: sec("2026-12-01T18:45:00Z"),
+      leadDeparture: sec("2026-12-02T16:00:00Z"),
+      known: [leg("PHX", "DEN", sec("2026-12-02T16:00:00Z")), ...both],
+      held: [leg("PHX", "DEN", sec("2026-12-02T16:00:00Z"))],
+    });
+    expect(said(once)).toEqual(["DEN>SJC 2026-12-01"]);
+  });
+
+  test("days after a departure do not take it away: a dropped airport is left out only on later days", () => {
+    // DEN to SJC is logged for today and on no day ahead: today's own departure still stands.
+    const at = sec("2026-12-04T17:30:00Z");
+    const ahead = [
+      leg("PHX", "DEN", sec("2026-12-05T16:00:00Z")),
+      leg("PHX", "DEN", sec("2026-12-06T16:00:00Z")),
+    ];
+    const today = unheldDeparturesBefore({
+      now: at,
+      leadDeparture: ahead[0].departure,
+      known: [
+        ...ahead,
+        leg("PHX", "DEN", sec("2026-12-04T16:00:00Z")),
+        leg("DEN", "SJC", sec("2026-12-04T20:00:00Z")),
+      ],
+      held: ahead,
+    });
+    expect(today.map((u) => [u.origin, u.destination, u.expected, u.scheduled])).toEqual([
+      ["DEN", "SJC", sec("2026-12-04T20:00:00Z"), true],
+    ]);
+    // The lead leaves PHX and the two days after it are held from DEN alone:
+    // a day before the lead, between two that left PHX, still expects it.
+    const lead = leg("PHX", "DEN", sec("2026-12-05T16:00:00Z"));
+    const after = ["2026-12-06", "2026-12-07"].map((d) => leg("DEN", "SJC", sec(`${d}T20:00:00Z`)));
+    const before = [
+      leg("PHX", "DEN", sec("2026-12-03T16:00:00Z")),
+      leg("DEN", "SJC", sec("2026-12-03T20:00:00Z")),
+    ];
+    expect(
+      said(
+        unheldDeparturesBefore({
+          now: sec("2026-12-04T14:00:00Z"),
+          leadDeparture: lead.departure,
+          known: [lead, ...after, ...before],
+          held: [lead, ...after],
+        })
+      )
+    ).toEqual(["PHX>DEN 2026-12-04", "DEN>SJC 2026-12-04"]);
+  });
+
+  test("an earlier day gives a route and never a time", () => {
+    const lead = sec("2026-12-05T18:03:00Z");
+    expect(
+      unheldDeparturesBefore({
+        now,
+        leadDeparture: lead,
+        known: [leg("EWR", "ATL", lead)],
+        held: [leg("EWR", "ATL", lead)],
+        earlier: [
+          { origin: "ROC", date: "2026-12-03" },
+          { origin: "XXX", date: "2026-12-03" },
+          { origin: "ROC", date: "not a date" },
+        ],
+      })
+    ).toEqual([
+      {
+        origin: null,
+        destination: null,
+        expected: sec("2026-12-04T18:03:00Z"),
+        zone: "America/New_York",
+        date: "2026-12-04",
+        scheduled: false,
+        named: false,
+      },
+    ]);
   });
 
   test("a day we know of speaks for itself, over the same weekday last week", () => {
@@ -1405,6 +1926,31 @@ describe("the opening sentence and its search description", () => {
       expect(firmDescription(flight, a, 158)).toMatch(/^(Yes|No|Likely yes): as of /);
     }
   );
+
+  test("a day named with no route: no airport of it in the sentence, the snippet or the link", () => {
+    const unrouted: UnheldDeparture = { ...unheld, origin: null, destination: null };
+    expect(firmAnswer(base, unrouted)).toBe("Not known yet for Monday, December 14, 2026");
+    expect(firmLead(flight, base, unrouted)).toBe(
+      "Not known yet for Monday, December 14, 2026: we have no schedule or aircraft for that day's United Airlines flight UA5763, and it flies different routes on the days we know. The next departure we have an answer for, from DEN to EWR on Tuesday, December 15, 2026, is assigned N601UX, an E175 with Starlink Wi-Fi, as of Dec 14, 2026, 14:00 UTC."
+    );
+    expect(unheldDateHref(FN, unrouted)).toBe("/check-flight/UA5763/2026-12-14");
+    expect(unheldDateHref(FN, unheld)).toBe(
+      "/check-flight/UA5763/2026-12-14?origin=ORD&destination=DEN"
+    );
+    const forms = wordings.map(([a]) => firmDescription(flight, a, 158, unrouted));
+    expect(forms[0]).toBe(
+      "Not known yet for UA5763 on Dec 14: no aircraft yet. Dec 15, 2026: DEN–EWR is assigned N601UX, an E175 with Starlink Wi-Fi, as of Dec 14, 14:00 UTC."
+    );
+    for (const said of forms) {
+      expect(said).toMatch(
+        /^(Not known yet for UA5763 on Dec 14[:.] |UA5763, Dec 14: not known yet\. )/
+      );
+      expect(said).toContain("Dec 15, 2026: DEN–EWR is assigned N");
+      expect(said).not.toContain("ORD");
+      expect(said).not.toContain("null");
+      expect(said.length).toBeLessThanOrEqual(158);
+    }
+  });
 
   test("a departure with an aircraft on record is not called unknown, in any form", () => {
     const named = { ...unheld, scheduled: true, named: true };

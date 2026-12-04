@@ -45,6 +45,9 @@ const unheldWord = (u: UnheldDeparture) => (u.named ? "Not answered here" : "Not
 function unheldReason(flight: FlightFacts, u: UnheldDeparture): string {
   const { time } = zonedDeparture(u.expected, u.zone);
   const that = `that day's ${flight.airlineName} flight ${flight.flightNumber}`;
+  if (u.origin === null) {
+    return `we have no schedule or aircraft for ${that}, and it flies different routes on the days we know`;
+  }
   if (u.named) {
     return `an aircraft is on record for ${that}, scheduled to leave ${u.origin} at ${time}, and that day's page says what we know of it`;
   }
@@ -54,9 +57,16 @@ function unheldReason(flight: FlightFacts, u: UnheldDeparture): string {
 }
 
 /** That day's check, for the leg the opening names: without the leg the
- * dated page answers the day's other, held, leg and looks nothing up. */
+ * dated page answers the day's other, held, leg and looks nothing up. A day
+ * named with no route holds no leg, and its check asks about the day. */
 export const unheldDateHref = (flightNumber: string, u: UnheldDeparture) =>
-  `/check-flight/${flightNumber}/${u.date}?origin=${u.origin}&destination=${u.destination}`;
+  u.origin === null
+    ? `/check-flight/${flightNumber}/${u.date}`
+    : `/check-flight/${flightNumber}/${u.date}?origin=${u.origin}&destination=${u.destination}`;
+
+/** "ROC to ORD on " before the day, or nothing where no route is named. */
+const unheldLeg = (u: UnheldDeparture) =>
+  u.origin === null ? "" : `${u.origin} to ${u.destination} on `;
 
 /**
  * The words firmLead opens with; the page sets them apart as the answer. The
@@ -67,7 +77,7 @@ export const unheldDateHref = (flightNumber: string, u: UnheldDeparture) =>
  */
 export const firmAnswer = (a: AssignedDeparture, unheld?: UnheldDeparture | null) =>
   unheld
-    ? `${unheldWord(unheld)} for ${unheld.origin} to ${unheld.destination} on ${zonedLongDate(unheld.expected, unheld.zone)}`
+    ? `${unheldWord(unheld)} for ${unheldLeg(unheld)}${zonedLongDate(unheld.expected, unheld.zone)}`
     : a.hasStarlink
       ? a.verified
         ? "Yes"
@@ -127,13 +137,17 @@ function unheldDescription(
   // The year rides on the assigned date alone; the unheld day is at most two before it.
   const day = zonedDeparture(unheld.expected, unheld.zone).date;
   const word = unheldWord(unheld);
-  const leg = `${flight.flightNumber} ${unheld.origin}–${unheld.destination}`;
+  const leg =
+    unheld.origin === null
+      ? flight.flightNumber
+      : `${flight.flightNumber} ${unheld.origin}–${unheld.destination}`;
   const why = unheld.named ? "see that date" : "no aircraft yet";
   const assigned = `${zonedShortDate(a.departure, a.departureZone)}: ${a.origin}–${a.destination} is assigned ${a.tail}, ${aircraftPhrase(a)}`;
   const seen = monthDay(a.seenAt);
-  // Every form names the flight and both legs: the title beside it names the
-  // assigned leg alone. A long aircraft phrase gives up the hour it was seen
-  // at, then the reason, then the day it was seen, and nothing else.
+  // Every form names the flight and both legs (the unheld one where a route
+  // is named for it): the title beside it names the assigned leg alone. A
+  // long aircraft phrase gives up the hour it was seen at, then the reason,
+  // then the day it was seen, and nothing else.
   const forms = [
     `${word} for ${leg} on ${day}: ${why}. ${assigned}, as of ${utcDayTime(a.seenAt)}.`,
     `${word} for ${leg} on ${day}: ${why}. ${assigned}, as of ${seen}.`,

@@ -52,7 +52,11 @@ export function FlightFactBlocks({
           <ul className="divide-y divide-subtle text-sm">
             {departures.map((row) =>
               "unheld" in row ? (
-                <UnheldRow key={`unheld-${row.unheld.origin}-${row.at}`} fn={fn} d={row.unheld} />
+                <UnheldRow
+                  key={`unheld-${row.unheld.origin ?? "day"}-${row.at}`}
+                  fn={fn}
+                  d={row.unheld}
+                />
               ) : (
                 <HeldRow key={`${row.held.tail_number}-${row.at}`} site={site} u={row.held} />
               )
@@ -248,19 +252,25 @@ function UnheldRow({ fn, d }: { fn: string; d: UnheldDeparture }) {
         className="flex flex-wrap items-start justify-between gap-x-3 py-2 first:pt-0 last:pb-0"
       >
         <div className="min-w-0 flex-1 basis-40">
-          <div className="text-primary">
-            {d.origin} → {d.destination}
-            <span className="text-secondary">
-              {" · "}
-              {d.scheduled ? when.full : `${when.day}, about ${when.time}`}
-            </span>
-          </div>{" "}
+          {d.origin === null ? (
+            <div className="text-primary">{when.day}</div>
+          ) : (
+            <div className="text-primary">
+              {d.origin} → {d.destination}
+              <span className="text-secondary">
+                {" · "}
+                {d.scheduled ? when.full : `${when.day}, about ${when.time}`}
+              </span>
+            </div>
+          )}{" "}
           <div className="text-muted">
             {d.named
               ? "An aircraft is on record: see that date"
-              : d.scheduled
-                ? "No aircraft on record yet"
-                : "No schedule or aircraft on record yet"}
+              : d.origin === null
+                ? "No schedule, route or aircraft on record yet"
+                : d.scheduled
+                  ? "No aircraft on record yet"
+                  : "No schedule or aircraft on record yet"}
           </div>
         </div>{" "}
         <a
