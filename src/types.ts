@@ -594,8 +594,13 @@ export interface AircraftTypePageData {
   /** "starlink_only" where the verifier logs Starlink tails only (Alaska). */
   flightNumbersScope: "all" | "starlink_only";
   lastmodIso?: string;
-  /** Newest verifier check for the airline (unix sec) — the page's own clock. */
+  /** The time the page states beside its count (unix sec): the airline's
+   * newest check its site answered, held back while a source behind the
+   * airline's pages is quiet. Null when no check has been answered yet. */
   dataClock: number | null;
+  /** Newest row in the airline's check log, failed checks included (unix
+   * sec): the log's own "now", for rules that measure how old something is. */
+  logClock: number | null;
   /** The type is outside the airline's Starlink programme. */
   outsideProgramme?: { label: string };
 }
