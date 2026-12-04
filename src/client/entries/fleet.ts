@@ -4,7 +4,7 @@ import {
   type AirData,
   type AirLeg,
   BOARD_OPEN,
-  airAloft,
+  airAloftAt,
   airFrame,
   airPlanesSvg,
   airRouteSvg,
@@ -78,8 +78,7 @@ function readAirData(): AirData | null {
 }
 
 function drawInTheAir(root: HTMLElement, data: AirData, legs: AirLeg[]): boolean {
-  const { at, stale } = airFrame(data, Math.floor(Date.now() / 1000));
-  const aloft = legs.filter((l) => airAloft(l, at));
+  const { at, stale, aloft } = airAloftAt(legs, data.until, Math.floor(Date.now() / 1000));
   const drawn = aloft.filter((l) => l.curve);
 
   const routes = root.querySelector(".js-air-routes");

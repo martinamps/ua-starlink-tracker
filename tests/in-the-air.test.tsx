@@ -14,7 +14,12 @@ import {
   airShare,
   expandAir,
 } from "../src/client/air-board";
-import { InTheAir, airData } from "../src/components/fleet/in-the-air";
+import {
+  IN_AIR_SCHEDULE_STALE_SEC,
+  InTheAir,
+  airData,
+  inAirNow,
+} from "../src/components/fleet/in-the-air";
 import { airportPairCurve } from "../src/components/routes-map/network";
 import { PULSE_LEAD_SEC, computePulse } from "../src/database/database";
 import type { FleetPulse } from "../src/types";
@@ -327,7 +332,13 @@ describe("the in-the-air words", () => {
   test("the panel is a heading, read apart from its number", () => {
     const db = seeded();
     const html = ReactDOMServer.renderToStaticMarkup(
-      <InTheAir pulse={computePulse(db, "UA", NOW)} site={site} basemapHref={null} />
+      <InTheAir
+        pulse={computePulse(db, "UA", NOW)}
+        site={site}
+        basemapHref={null}
+        scheduleAt={NOW}
+        now={NOW}
+      />
     );
     expect(html).toMatch(/<h2 class="[^"]*">In the air now<\/h2> <div/);
     expect(html).toMatch(/<h3 class="[^"]*">Landing soonest first<\/h3>/);
@@ -341,7 +352,7 @@ describe("the in-the-air words", () => {
     const pulse = computePulse(db, "UA", NOW);
     expect(pulse.through - NOW).toBe(30 * 60);
     const html = ReactDOMServer.renderToStaticMarkup(
-      <InTheAir pulse={pulse} site={site} basemapHref={null} />
+      <InTheAir pulse={pulse} site={site} basemapHref={null} scheduleAt={NOW} now={NOW} />
     );
     expect(html).not.toContain("next hour");
     expect(html).toContain("From now through the next 30 minutes: peak 1");
@@ -438,7 +449,13 @@ describe("the in-the-air line", () => {
     const site = Object.values(SITES).find((s) => s.scope === "UA");
     if (!site) throw new Error("no UA site");
     const html = ReactDOMServer.renderToStaticMarkup(
-      <InTheAir pulse={computePulse(db, "UA", NOW)} site={site} basemapHref={null} />
+      <InTheAir
+        pulse={computePulse(db, "UA", NOW)}
+        site={site}
+        basemapHref={null}
+        scheduleAt={NOW}
+        now={NOW}
+      />
     );
     expect(html).not.toContain("Next 3 days");
     expect(html).toContain("From now through the next 2 hours: peak 1, low 1");
@@ -461,7 +478,7 @@ describe("the in-the-air line", () => {
     const site = Object.values(SITES).find((s) => s.scope === "UA");
     if (!site) throw new Error("no UA site");
     const html = ReactDOMServer.renderToStaticMarkup(
-      <InTheAir pulse={pulse} site={site} basemapHref={null} />
+      <InTheAir pulse={pulse} site={site} basemapHref={null} scheduleAt={NOW} now={NOW} />
     );
     expect(html).toContain("From now through the next 3 days: peak 1, low 0");
     db.close();
@@ -471,9 +488,17 @@ describe("the in-the-air line", () => {
 describe("the in-the-air block", () => {
   const site = Object.values(SITES).find((s) => s.scope === "UA");
   if (!site) throw new Error("no UA site");
-  const render = (pulse: FleetPulse) =>
+  // By default the schedule was written as the pulse was computed, and the
+  // request comes at that same second.
+  const render = (pulse: FleetPulse, scheduleAt: number | null = pulse.asOf, now = pulse.asOf) =>
     ReactDOMServer.renderToStaticMarkup(
-      <InTheAir pulse={pulse} site={site} basemapHref="/static/routes-map.test.svg" />
+      <InTheAir
+        pulse={pulse}
+        site={site}
+        basemapHref="/static/routes-map.test.svg"
+        scheduleAt={scheduleAt}
+        now={now}
+      />
     );
   const shipped = (html: string): AirData => {
     const m = html.match(
@@ -533,6 +558,50 @@ describe("the in-the-air block", () => {
     expect(html).not.toContain("None of them");
     expect(html).not.toContain("glow-accent js-air");
     expect(html).not.toContain(AIR_DATA_ID);
+    db.close();
+  });
+
+  test("a schedule gone quiet gives its date, and no count, map, board or data", () => {
+    const db = seeded();
+    const pulse = computePulse(db, "UA", NOW);
+    const html = render(pulse, NOW - IN_AIR_SCHEDULE_STALE_SEC - 600);
+    expect(html).toContain("Flight schedules were last refreshed");
+    expect(html).toContain("no count of Starlink planes in the air right now");
+    // Still the page's heading for this panel, as when it counts.
+    expect(html).toMatch(/<h2 class="[^"]*">In the air now<\/h2>/);
+    expect(html).not.toContain("js-air-count");
+    expect(html).not.toContain("glow-accent js-air");
+    expect(html).not.toContain(AIR_DATA_ID);
+    expect(html).not.toContain("<li ");
+    // Just inside the limit it still counts.
+    expect(render(pulse, NOW - IN_AIR_SCHEDULE_STALE_SEC)).toContain('class="js-air-count">2<');
+    db.close();
+  });
+
+  test("the first frame counts at the request's second, as the script and home do", () => {
+    const db = seeded();
+    const pulse = computePulse(db, "UA", NOW);
+    // A request half an hour after the memo's moment: N103SY has left since.
+    const later = NOW + 30 * 60;
+    const html = render(pulse, NOW, later);
+    const expected = inAirNow(pulse, NOW, later).n;
+    expect(expected).toBe(pulse.now + 1);
+    expect(html).toContain(`class="js-air-count">${expected}<`);
+    expect(shipped(html).asOf).toBe(NOW);
+    db.close();
+  });
+
+  test("the range under the line takes in a count read after the line was sampled", () => {
+    const db = seeded();
+    const pulse = computePulse(db, "UA", NOW);
+    const later = NOW + 30 * 60;
+    const { n } = inAirNow(pulse, NOW, later);
+    // The line's own peak is behind the count here; the caption must not be.
+    const lagging = { ...pulse, peak: n - 1, trough: n + 1 };
+    const html = render(lagging, NOW, later);
+    expect(html).toContain(`class="js-air-count">${n}<`);
+    expect(html).toContain(`peak ${n}, low ${n} in the air at once`);
+    expect(html).toContain(`Peak ${n}.`);
     db.close();
   });
 

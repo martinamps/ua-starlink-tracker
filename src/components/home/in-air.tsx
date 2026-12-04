@@ -1,51 +1,45 @@
 import type { FleetPulse } from "../../types";
-import { IN_THE_AIR_ID } from "../fleet/in-the-air";
+import { IN_THE_AIR_ID, QuietSchedule, inAirNow } from "../fleet/in-the-air";
 import { LINK, StatInline } from "../layout";
-import { utcDayTime } from "../ui/format";
 
-/**
- * Past this since the newest schedule write, the updater has stopped: it
- * writes a plane every few seconds, so the stored legs only run out and a
- * count read from them falls toward zero while nothing flies less.
- */
-export const IN_AIR_SCHEDULE_STALE_SEC = 3 * 3600;
-
-/** What the homepage line reads: /fleet's own pulse, and when the schedule
- * under it was last written. */
+/** What the homepage line reads: /fleet's own pulse, when the schedule under
+ * it was last written, and the request's clock second. */
 export interface HomeInAirData {
-  pulse: Pick<FleetPulse, "now" | "asOf" | "sparkline" | "legs">;
+  pulse: Pick<FleetPulse, "until" | "sparkline" | "legs">;
   /** The newest schedule write, epoch seconds; null while none is held. */
   scheduleAt: number | null;
+  /** The second the line counts at; /fleet counts at its own request's. */
+  now: number;
 }
 
 /**
  * One line under the homepage header: how many Starlink planes the stored
  * schedule has in the air now, linked to /fleet's map and board of them. The
- * number is /fleet's own (`FleetPulse.now`), never counted again here. It
- * says it goes by schedule; with the schedule gone quiet it gives no count;
- * with no flight data at all it is not drawn.
+ * count is /fleet's own (`inAirNow` over the same memoised legs, at the
+ * request's second), so the two pages agree at the same moment. It says it
+ * goes by schedule; with the schedule gone quiet it gives no count; with no
+ * flight data at all it is not drawn.
  */
 export function HomeInAir({ data }: { data: HomeInAirData }) {
-  const { pulse, scheduleAt } = data;
+  const { pulse, scheduleAt, now } = data;
   if (scheduleAt === null || (pulse.sparkline.length === 0 && pulse.legs.length === 0)) {
     return null;
   }
   const href = `/fleet#${IN_THE_AIR_ID}`;
   const box = "mt-2 text-sm text-secondary text-pretty";
 
-  if (pulse.asOf - scheduleAt > IN_AIR_SCHEDULE_STALE_SEC) {
+  const { n, quiet } = inAirNow(pulse, scheduleAt, now);
+  if (quiet) {
     return (
       <>
         {" "}
         <p id="home-in-air" className={box}>
-          Flight schedules were last refreshed {utcDayTime(scheduleAt)}, so there is no count of
-          Starlink planes in the air right now.
+          <QuietSchedule scheduleAt={scheduleAt} />
         </p>
       </>
     );
   }
 
-  const n = pulse.now;
   // The space parts the line from the strip above, and only when the line is drawn.
   return (
     <>
