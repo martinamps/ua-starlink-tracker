@@ -18,6 +18,7 @@
 import { fmt } from "../components/ui/format";
 import type { AirlineChartCount, AirlineChartGaps, ProgrammeHeadline } from "../database/roster";
 import { aircraftName } from "./aircraft-families";
+import { chartLedTypeSum } from "./chart-fact";
 import { AIRLINES, type AirlineConfig, heldBackCount, wifiPhaseFamilies } from "./registry";
 import {
   type AirlineFactsEntry,
@@ -54,8 +55,10 @@ export function publishedCount(cfg: AirlineConfig, tracked: number): PublishedCo
   if (trackingMethod(cfg) !== "type") return { basis: "tracked", count: tracked };
   const own = airlineOwnCount(cfg.code);
   if (own) return { basis: "airline", ...own };
+  // Brought to the stored chart, so the hub home, its description and the
+  // /airlines list all print the same date.
   const sum = airlineOwnTypeSum(cfg.code);
-  return sum ? { basis: "type-sum", ...sum } : { basis: "type" };
+  return sum ? { basis: "type-sum", ...chartLedTypeSum(sum) } : { basis: "type" };
 }
 
 /** What a by-type airline's fleet-list sum is a sum of. A sentence that

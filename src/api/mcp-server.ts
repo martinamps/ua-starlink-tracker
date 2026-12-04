@@ -20,6 +20,7 @@
  *     from registry type rules / subfleet penetration — never UA priors.
  */
 
+import { chartLedTypeSum } from "../airlines/chart-fact";
 import {
   buildAirlineFlightNumberVariants,
   canonicalFlightInput,
@@ -2691,7 +2692,7 @@ function byTypeSourced(code: string): string | null {
   const own = airlineOwnCount(code);
   if (own) return `the airline's own figure is ${ownFigure(own)}`;
   const sum = airlineOwnTypeSum(code);
-  return sum ? typeSumLine(sum) : null;
+  return sum ? typeSumLine(chartLedTypeSum(sum)) : null;
 }
 
 function toolGetFleetStats(reader: ScopedReader): ToolResult {
@@ -2767,7 +2768,8 @@ ${lines.join("\n")}`;
   const headlineParts = programme && programmePartsText(cfg, programme);
   const ownLine = `${aircraftShare(starlinkPlanes.length, totalCount, inScope)} have Starlink WiFi`;
   const own = trackingMethod(cfg) === "type" ? airlineOwnCount(cfg.code) : null;
-  const sum = trackingMethod(cfg) === "type" && !own ? airlineOwnTypeSum(cfg.code) : null;
+  const typed = trackingMethod(cfg) === "type" && !own ? airlineOwnTypeSum(cfg.code) : null;
+  const sum = typed && chartLedTypeSum(typed);
   const text = [
     `${cfg.name} Starlink Installation Progress (as of ${lastUpdated}):`,
     trackingMethod(cfg) === "type"
