@@ -28,6 +28,7 @@ const day = (offset: number) => utcDay(Date.now() + offset * 86400_000);
 // 00:00 to 05:00 UTC is still the UTC day before for a Seattle departure.
 const SEA_DEPARTS = now + 3 * HOUR;
 const SEA_DATE = airportLocalDate("SEA", SEA_DEPARTS);
+const HNL_DEPARTS = now + 9 * HOUR;
 const MONTH_NAMES = "Jan. Feb. March April May June July Aug. Sept. Oct. Nov. Dec.".split(" ");
 const newsroom = (iso: string) =>
   `${MONTH_NAMES[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8))}, ${iso.slice(0, 4)}`;
@@ -108,6 +109,11 @@ beforeAll(async () => {
   addFlight(db, "N801AK", "AS488", "SEA", now + 5 * HOUR, { arrivalAirport: "LAX", airline: "AS" });
   // An Alaska number on Hawaiian metal.
   addFlight(db, "N202HA", "AS811", "SEA", SEA_DEPARTS, { arrivalAirport: "HNL", airline: "HA" });
+  // An Alaska number with a leg on each: AS811 is stored only as Hawaiian's, so
+  // the Alaska site draws it no "Next departures" list; this one has Alaska's
+  // own leg, so the list is drawn and the Hawaiian leg is a row in it.
+  addFlight(db, "N662QX", "AS813", "PDX", now + 4 * HOUR, { arrivalAirport: "SEA", airline: "AS" });
+  addFlight(db, "N205HA", "AS813", "SEA", HNL_DEPARTS, { arrivalAirport: "HNL", airline: "HA" });
   db.query("INSERT OR REPLACE INTO meta (key, value) VALUES ('AS:lastUpdated', ?)").run(
     new Date((now - HOUR) * 1000).toISOString()
   );
@@ -192,6 +198,12 @@ describe("an Alaska plane's page", () => {
   test("a Hawaiian plane the Alaska site lists is never linked to a page it doesn't have", async () => {
     const ownLinks = (html: string) =>
       [...html.matchAll(/href="\/fleet\/(N[A-Z0-9]+)"/g)].map((m) => m[1]);
+    // Each place a flight page names a plane, read alone: a link in one
+    // can't stand in for a link missing from the other.
+    const aircraftRows = (html: string) =>
+      [...html.matchAll(/>Aircraft<\/dt>\s*<dd[^>]*>(.*?)<\/dd>/g)].map((m) => m[1]);
+    const nextDepartures = (html: string, fn: string) =>
+      html.split(`>Next ${fn} departures</h2>`)[1]?.split("</section>")[0] ?? "";
     const fleet = await page("/fleet");
     expect(fleet).toContain('id="t-N202HA"');
     expect(ownLinks(fleet)).toContain("N661QX");
@@ -202,8 +214,19 @@ describe("an Alaska plane's page", () => {
     const answer = await page(`/check-flight/AS811/${SEA_DATE}`);
     expect(answer).toContain("N202HA");
     expect(ownLinks(answer)).not.toContain("N202HA");
+    expect(aircraftRows(answer).join(" ")).toContain("N202HA");
     const own = await page(`/check-flight/AS2238/${SEA_DATE}`);
-    expect(ownLinks(own)).toContain("N661QX");
+    expect(aircraftRows(own).map(ownLinks)).toEqual([["N661QX"]]);
+    expect(ownLinks(nextDepartures(own, "AS2238"))).toEqual(["N661QX"]);
+    const hnlDay = `/check-flight/AS813/${airportLocalDate("SEA", HNL_DEPARTS)}`;
+    for (const path of ["/check-flight/AS813", hnlDay]) {
+      const mixed = await page(path);
+      const list = nextDepartures(mixed, "AS813");
+      expect(list, path).toContain("N205HA");
+      expect(ownLinks(list), path).toEqual(["N662QX"]);
+      expect(ownLinks(mixed), path).not.toContain("N205HA");
+    }
+    expect(aircraftRows(await page(hnlDay)).join(" ")).toContain("N205HA");
     // The airport board, once Alaska's airport pages are on, marks the partner's plane.
     const board = buildAirportBoard(AIRLINES.AS, createReaderFactory(db)("AS"), "SEA", now);
     const partner = Object.fromEntries(board.departures.map((d) => [d.tail_number, !!d.partner]));
