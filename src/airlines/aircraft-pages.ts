@@ -459,7 +459,7 @@ type AnswerInput = Pick<
   | "unchecked"
   | "listedAwaitingVerification"
   | "pipeline"
-  | "dataClock"
+  | "logClock"
   | "outsideProgramme"
 >;
 
@@ -522,9 +522,7 @@ export function answerFor(
   const uncheckedTail =
     copy.checksEveryTail && U > 0 ? ` ${U} ${plural(U, "tail")} not checked yet.` : "";
   const staleOfficial =
-    O &&
-    data.dataClock &&
-    Date.parse(O.asOf) < (data.dataClock - OFFICIAL_STALE_DAYS * 86400) * 1000
+    O && data.logClock && Date.parse(O.asOf) < (data.logClock - OFFICIAL_STALE_DAYS * 86400) * 1000
       ? ` ${copy.possessive} tracker hasn't been updated since ${oDate}.`
       : "";
 
