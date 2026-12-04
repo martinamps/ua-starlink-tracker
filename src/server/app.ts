@@ -16,7 +16,6 @@ import { aircraftName } from "../airlines/aircraft-families";
 import {
   type AircraftAnswer,
   type AircraftPageDef,
-  SHARE_KINDS,
   TYPE_INVITATION,
   type TypeFaqItem,
   aircraftPageForFamily,
@@ -30,7 +29,9 @@ import {
   datedSnippet,
   newestOfficial,
   officialCountFor,
+  pipelineClauseForms,
   resolveAircraftSlug,
+  shortFormsFor,
   tenantCopy,
   typeFactsFor,
 } from "../airlines/aircraft-pages";
@@ -6208,24 +6209,19 @@ function aircraftTypeMeta(
   day: string | null
 ): PageMeta {
   const airline = tenantCopy(cfg.code).airline;
-  const p = data.pipeline;
-  const pending = p
-    ? [
-        p.in_mod > 0 ? `${p.in_mod} more being installed` : "",
-        p.verification_needed > 0 ? `${p.verification_needed} awaiting verification` : "",
-      ].filter(Boolean)
-    : [];
-  const pipelineClause =
-    SHARE_KINDS.has(answer.kind) && pending.length > 0
-      ? ` ${pending.join(" and ")} per the United fleet progress sheet.`
-      : "";
-  const answerText = `${answerSummary(data, def, answer)}${pipelineClause}`;
+  const pipelineClause = pipelineClauseForms(data.pipeline, answer.kind);
+  const answerText = `${answerSummary(data, def, answer)}${pipelineClause ? ` ${pipelineClause[0]}` : ""}`;
   const description = `${answerText}${TYPE_INVITATION}`;
   // Only the search snippet leads with the day, and only where a whole
   // answer fits behind it. The share card and JSON-LD keep the undated text:
   // a card outlives its day in a chat, and JSON-LD carries dateModified.
   const dated = countDay(answer, day);
-  const snippet = dated ? datedSnippet(answerText, dated, META_DESCRIPTION_MAX, def.short) : null;
+  const snippet = dated
+    ? datedSnippet(answerText, dated, META_DESCRIPTION_MAX, def.short, [
+        ...shortFormsFor(answer, dated),
+        ...(pipelineClause ? [pipelineClause] : []),
+      ])
+    : null;
   const breadcrumb = jsonLdBlock(
     breadcrumbJsonLd(ctx.site.canonicalHost, [
       { name: "Home", path: "/" },

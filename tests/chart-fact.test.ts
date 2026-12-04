@@ -4,22 +4,20 @@
 // date, and every other reader keeps the typed entry.
 
 import type { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { chartLedEntry } from "../src/airlines/chart-fact";
 import { AIRLINES } from "../src/airlines/registry";
 import type { MainlineEvidence } from "../src/airlines/rollout-evidence";
 import { type AirlineFactsEntry, factsForCode, replacingFact } from "../src/airlines/rollout-facts";
 import { longSourceDate } from "../src/components/ui/format";
 import { storedMainlineEvidence } from "../src/database/airline-count";
-import { utcDay } from "../src/database/chart-bounds";
 import { refreshFleetMeta } from "../src/database/database";
 import { runAlaskaTrackerSync } from "../src/scripts/alaska-tracker";
 import { createApp } from "../src/server/app";
-import { makeSyntheticDb, mcpTool } from "./helpers";
+import { makeSyntheticDb, mcpTool, storedChartDay } from "./helpers";
 
 const AS_HOST = "alaskastarlinktracker.com";
 const HUB_HOST = "airlinestarlinktracker.com";
-const day = (offset: number) => utcDay(Date.now() + offset * 86400_000);
 const MONTH_NAMES = "Jan. Feb. March April May June July Aug. Sept. Oct. Nov. Dec.".split(" ");
 const newsroom = (iso: string) =>
   `${MONTH_NAMES[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8))}, ${iso.slice(0, 4)}`;
@@ -271,7 +269,66 @@ describe("an entry of whole types read with a stored chart", () => {
   });
 });
 
+describe("the day a test's stored chart is given", () => {
+  const noon = (day: string) => Date.parse(`${day}T12:00:00Z`);
+
+  test("is yesterday while every typed fact is older", () => {
+    expect(storedChartDay(["2026-10-26", undefined, "2026-09-30"], noon("2026-12-04"))).toEqual({
+      day: "2026-12-03",
+      clock: null,
+    });
+    expect(storedChartDay([], noon("2027-01-01"))).toEqual({ day: "2026-12-31", clock: null });
+    expect(storedChartDay(["2026-12-02"], noon("2026-12-04")).day).toBe("2026-12-03");
+  });
+
+  test("is the day after a fact typed yesterday or today, with the clock held there if need be", () => {
+    // Typed yesterday: the chart takes today, which the real clock has reached.
+    expect(storedChartDay(["2026-10-26", "2026-12-03"], noon("2026-12-04"))).toEqual({
+      day: "2026-12-04",
+      clock: null,
+    });
+    // Typed today, or post-dated: the chart's day is ahead of the clock.
+    for (const [typed, day] of [
+      ["2026-12-04", "2026-12-05"],
+      ["2026-12-31", "2027-01-01"],
+    ]) {
+      const chart = storedChartDay([typed, "2026-10-26"], noon("2026-12-04"));
+      expect(chart.day).toBe(day);
+      expect(chart.clock?.toISOString()).toBe(`${day}T12:00:00.000Z`);
+    }
+  });
+
+  test("leads a fact dated only to its month from any day of that month", () => {
+    expect(storedChartDay(["2026-12"], noon("2026-12-04")).day).toBe("2026-12-03");
+    expect("2026-12-03" > "2026-12").toBe(true);
+    expect(storedChartDay(["2027-01"], noon("2026-12-04"))).toEqual({
+      day: "2027-01-01",
+      clock: new Date("2027-01-01T12:00:00Z"),
+    });
+  });
+
+  test("is one day either side of 00:00 UTC, whichever side the clock was read on", () => {
+    const before = storedChartDay(["2026-10-26"], Date.parse("2026-11-30T23:59:59.999Z"));
+    const after = storedChartDay(["2026-10-26"], Date.parse("2026-12-01T00:00:00Z"));
+    expect(before).toEqual({ day: "2026-11-29", clock: null });
+    expect(after).toEqual({ day: "2026-11-30", clock: null });
+  });
+});
+
 describe("the hub's Alaska page and the airline-status tool", () => {
+  // The stored chart is dated a day past the newest fact typed for Alaska or
+  // Hawaiian, so it leads on the very day such a fact is typed.
+  const CHART = storedChartDay(
+    ["AS", "HA"].flatMap((code) => factsForCode(code)?.facts.map((f) => f.asOf) ?? [])
+  );
+  const CHART_DAY = CHART.day;
+  beforeAll(() => {
+    if (CHART.clock) setSystemTime(CHART.clock);
+  });
+  afterAll(() => {
+    setSystemTime();
+  });
+
   const TYPES: Array<[type: string, chartName: string, n: number, prefix: string, k: number]> = [
     ["Boeing 737 MAX 8", "Boeing 737-8 MAX", 20, "8", 12],
     ["Boeing 737 MAX 9", "Boeing 737-9 MAX", 30, "9", 24],
@@ -321,7 +378,7 @@ describe("the hub's Alaska page and the airline-status tool", () => {
         k === total ? "Update complete" : String(total - k),
       ]),
     ];
-    const html = `<p>This chart was last updated on ${newsroom(day(-1))}, and is refreshed monthly.</p>
+    const html = `<p>This chart was last updated on ${newsroom(CHART_DAY)}, and is refreshed monthly.</p>
 <table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
 <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     await runAlaskaTrackerSync(db, async () => html);
@@ -342,13 +399,13 @@ describe("the hub's Alaska page and the airline-status tool", () => {
     return strip(await r.text());
   };
 
-  const NEW_CLAUSE = `On Alaska's ${longSourceDate(day(-1))} tracker, 12 737-8 MAX and 24 737-9 MAX were connected and no 737-800, 737-900 or 787 yet`;
+  const NEW_CLAUSE = `On Alaska's ${longSourceDate(CHART_DAY)} tracker, 12 737-8 MAX and 24 737-9 MAX were connected and no 737-800, 737-900 or 787 yet`;
   const NEW_FACT =
     "Alaska's Starlink installation tracker lists as connected: all 3 Embraer 175, 12 Boeing 737-8 MAX (8 pending) and 24 Boeing 737-9 MAX (6 pending). No Boeing 737-800, Boeing 737-900 or Boeing 787 is listed as connected. Its rows add up to 39 of 109 aircraft.";
 
   test("both lead with the stored chart, dated, and keep the typed fact as the record", async () => {
     const db = await fleet();
-    expect(storedMainlineEvidence(db, "AS").charted?.asOf).toBe(day(-1));
+    expect(storedMainlineEvidence(db, "AS").charted?.asOf).toBe(CHART_DAY);
     const app = createApp(db);
     const entry = alaska();
     const typed = typedChartFact(entry);
@@ -366,11 +423,11 @@ describe("the hub's Alaska page and the airline-status tool", () => {
     expect(hubPage).not.toContain(typed.fact);
     for (const text of [tool, ownTool]) {
       const [current, replaced] = text.split("Earlier statements that a later one replaced");
-      expect(current).toContain(`As of ${longSourceDate(day(-1))}: ${NEW_FACT}`);
+      expect(current).toContain(`As of ${longSourceDate(CHART_DAY)}: ${NEW_FACT}`);
       expect(current).not.toContain(typed.fact);
       expect(replaced).toContain(typed.fact);
       expect(replaced).toContain(
-        `Replaced by the statement dated ${longSourceDate(day(-1))} that opens "Alaska's Starlink installation tracker lists as connected".`
+        `Replaced by the statement dated ${longSourceDate(CHART_DAY)} that opens "Alaska's Starlink installation tracker lists as connected".`
       );
     }
     // The hub lists a tracked airline's summary only once its page is indexable.
@@ -392,15 +449,15 @@ describe("the hub's Alaska page and the airline-status tool", () => {
       const html = await r.text();
       const row = (id: string) =>
         html.match(new RegExp(`<li id="${id}"[^>]*>[\\s\\S]*?</li>`))?.[0] ?? "";
-      const stored = row(`alaska-${day(-1)}`);
+      const stored = row(`alaska-${CHART_DAY}`);
       expect(strip(stored), path).toContain(NEW_FACT);
-      expect(stored, path).toContain(`dateTime="${day(-1)}"`);
+      expect(stored, path).toContain(`dateTime="${CHART_DAY}"`);
       expect(stored, path).not.toContain('data-superseded="true"');
       const old = html
         .match(/<li id="alaska-[^"]*"[^>]*>[\s\S]*?<\/li>/g)
         ?.find((li) => strip(li).includes(typed.fact));
       expect(old, path).toContain('data-superseded="true"');
-      expect(old, path).toContain(`data-replaced-by="alaska-${day(-1)}"`);
+      expect(old, path).toContain(`data-replaced-by="alaska-${CHART_DAY}"`);
     }
   });
 
@@ -432,10 +489,10 @@ describe("the hub's Alaska page and the airline-status tool", () => {
 
     const whole = await fleet({ a321: [18, 18], a330: [24, 24] });
     const charted = storedMainlineEvidence(whole, "AS").charted;
-    expect(charted?.asOf).toBe(day(-1));
+    expect(charted?.asOf).toBe(CHART_DAY);
     expect(charted?.types.filter((t) => t.segment === "partner").length).toBe(2);
     for (const [where, text] of Object.entries(await read(whole))) {
-      expect(text, where).toContain(clause(longSourceDate(day(-1))));
+      expect(text, where).toContain(clause(longSourceDate(CHART_DAY)));
       expect(text, where).not.toContain(entry.chartClause);
       expect(text.replace(/\s+/g, " "), where).toContain(NEW_WHOLE);
     }
@@ -443,7 +500,7 @@ describe("the hub's Alaska page and the airline-status tool", () => {
     // A chart that no longer calls a type whole, or holds no Hawaiian row:
     // the typed date stays, with the typed fact.
     const partial = await fleet({ a321: [18, 18], a330: [23, 24] });
-    expect(storedMainlineEvidence(partial, "AS").charted?.asOf).toBe(day(-1));
+    expect(storedMainlineEvidence(partial, "AS").charted?.asOf).toBe(CHART_DAY);
     for (const db of [partial, await fleet()]) {
       for (const [where, text] of Object.entries(await read(db))) {
         expect(text, where).toContain(entry.chartClause);
