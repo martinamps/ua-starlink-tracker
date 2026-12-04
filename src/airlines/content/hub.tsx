@@ -23,6 +23,7 @@ import {
 import type { Link } from "../../components/layout";
 import { TrackerLinks } from "../../components/tracker-links";
 import { fmt, longSourceDate } from "../../components/ui/format";
+import { chartLedEntry } from "../chart-fact";
 import {
   byPublishedCount,
   countingMethodSentences,
@@ -71,7 +72,13 @@ const operatedBy = (code: string) => {
   return cfg?.programmePartners ? ` ${cfg.shortName}-operated` : "";
 };
 
-const NEWEST_FACT = AIRLINE_FACTS.map(latestSourceDate).sort().at(-1) ?? "";
+/** The newest source date of any airline, each entry read as the hub's pages
+ * print it: a stored chart newer than every typed fact dates /timeline's
+ * opening sentence, so it dates this one. Outside a request, the typed date. */
+const newestFact = () =>
+  AIRLINE_FACTS.map((e) => latestSourceDate(chartLedEntry(e)))
+    .sort()
+    .at(-1) ?? "";
 
 const FLYING_COUNT = rolloutTally(AIRLINE_FACTS).flying;
 
@@ -261,10 +268,12 @@ export const content: AirlineContent = {
   // The header strip's own count, out of the airlines the page lists. Both
   // come from the dated facts, so the newest of those dates it, not the fleet
   // data's stamp.
-  opening: () =>
-    NEWEST_FACT
-      ? `As of ${longSourceDate(NEWEST_FACT)}, the date of our newest airline source, ${FLYING_COUNT} of the ${AIRLINE_FACTS.length} airlines we follow fly Starlink Wi-Fi or are installing it.`
-      : null,
+  opening: () => {
+    const newest = newestFact();
+    return newest
+      ? `As of ${longSourceDate(newest)}, the date of our newest airline source, ${FLYING_COUNT} of the ${AIRLINE_FACTS.length} airlines we follow fly Starlink Wi-Fi or are installing it.`
+      : null;
+  },
 
   intro: () => (
     <>

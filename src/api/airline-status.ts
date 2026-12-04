@@ -383,8 +383,12 @@ function newestWords(entry: AirlineFactsEntry): string {
 /** Every airline held, under the hub home's groups, each with its stage, the
  * date of its newest source and its page. */
 export function airlineListText(stat: TrackedStat): string {
-  const opening = hubTimelineOpening(AIRLINE_FACTS, hubTimelineAirlines(AIRLINE_FACTS));
-  const staged = AIRLINE_FACTS.map((entry) => ({ entry, info: listedStage(entry, stat) }));
+  // Each entry as the one-airline answer and its page read it. The typed
+  // entries dated Alaska and Hawaiian by the chart fact typed on October 26
+  // while the answer for either one led with the stored chart of December 1.
+  const roster = AIRLINE_FACTS.map((entry) => chartLedEntry(entry));
+  const opening = hubTimelineOpening(roster, hubTimelineAirlines(roster));
+  const staged = roster.map((entry) => ({ entry, info: listedStage(entry, stat) }));
   const row = ({ entry, info }: (typeof staged)[number]) =>
     `• ${entry.name} (${entry.iata}): ${info.label}; ${newestWords(entry)}; ${airlinePageUrl(entry)}`;
 

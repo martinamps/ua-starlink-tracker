@@ -126,7 +126,7 @@ import {
 } from "./operator-evidence";
 import { countRoster, fleetRoster, programmeRoster, tenantProgrammeRoster } from "./roster";
 import { type TailModNote, getSheetModNotes, replaceSheetModNotes } from "./sheet-mod-notes";
-import { readSourceState } from "./source-health";
+import { capToQuietSources, readSourceState } from "./source-health";
 import {
   equippedSql,
   equippedTier,
@@ -9159,6 +9159,31 @@ function maxOf(db: Database, sql: string, airline: string): number | null {
   return (db.query(sql).get(airline) as { t: number | null } | null)?.t ?? null;
 }
 
+// A check the airline's site answered: a clean observation, or a read that
+// found the flight and says nothing of its Wi-Fi (Alaska's read of a mainline
+// tail). A check that threw writes a row too, and so does a united.com page
+// that loaded without its Wi-Fi section (has_starlink = 0, no provider).
+const ANSWERED_CHECK_WHERE = `(${CLEAN_OBSERVATION_WHERE})
+    OR (error IS NULL AND has_starlink IS NULL)`;
+
+/**
+ * The time a type page states beside its count (unix sec): the airline's
+ * newest answered check, held back while a source behind its pages is quiet,
+ * as /fleet's date is. The newest row alone read "as of today" through an
+ * outage of the airline's site, over a count that had stopped moving.
+ */
+function statedCheckClock(db: Database, airline: string): number | null {
+  const answered = maxOf(
+    db,
+    `SELECT MAX(checked_at) AS t FROM starlink_verification_log
+     WHERE airline = ? AND (${ANSWERED_CHECK_WHERE})`,
+    airline
+  );
+  if (answered === null) return null;
+  const held = capToQuietSources(db, airline, new Date(answered * 1000).toISOString());
+  return held ? Math.floor(Date.parse(held) / 1000) : answered;
+}
+
 function computeAircraftTypePages(
   db: Database,
   airline: string
@@ -9174,13 +9199,18 @@ function computeAircraftTypePages(
   const tailFamily = new Map(
     fleet.families.flatMap((f) => f.tails.map((t) => [t.tail, t.family] as const))
   );
-  const dataClock = maxOf(
+  // Every row, failed checks included: the log's own "now". The trailing
+  // window and the two staleness rules (the install sheet's here, the
+  // airline's own tracker's in answerFor) measure against it; the page
+  // states statedCheckClock instead.
+  const logClock = maxOf(
     db,
     "SELECT MAX(checked_at) AS t FROM starlink_verification_log WHERE airline = ?",
     airline
   );
+  const dataClock = statedCheckClock(db, airline);
   const nowSec = unixNow();
-  const clock = dataClock ?? nowSec;
+  const clock = logClock ?? nowSec;
 
   // A sheet-tab import stamps one DateFound on a hundred tails under an
   // ordinary gid, so "first seen" and lastmod must skip that day by shape.
@@ -9312,7 +9342,7 @@ function computeAircraftTypePages(
     if (sheetRows.length > 0) {
       const fetchedAt = Math.max(...sheetRows.map((r) => r.fetched_at));
       const asOf = sheetRows.find((r) => r.sheet_updated)?.sheet_updated ?? null;
-      if (dataClock !== null && dataClock - fetchedAt > SHEET_STALE_SEC) {
+      if (logClock !== null && logClock - fetchedAt > SHEET_STALE_SEC) {
         debug(`${airline} ${def.slug}: fleet-progress sheet stale, pipeline dropped`);
       } else if (tracker) {
         // The airline's own counts: an official figure, not a mod-line
@@ -9420,6 +9450,7 @@ function computeAircraftTypePages(
       flightNumbersScope,
       lastmodIso: lastmod > 0 ? new Date(lastmod).toISOString() : undefined,
       dataClock,
+      logClock,
       ...(fam.outsideProgramme ? { outsideProgramme: fam.outsideProgramme } : {}),
     });
   }
