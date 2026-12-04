@@ -71,8 +71,12 @@ ENTRYPOINT ["/usr/bin/tini", "--"]
 # The proxy routes only to a healthy container, so a new one gets no request
 # before it listens, and an old one that has received SIGTERM fails this check
 # and is taken out of the proxy while it still serves (src/server/lifecycle.ts).
-# No --start-interval: Docker Engine before 25 fails the build on it. At 2 s
-# a new container is healthy about 2-4 s after it starts (Bun listens in ~2 s).
+# No --start-interval: Docker Engine before 25 fails the build on it. Without
+# it, Docker 25 and later probe every 5 s during the start period (their
+# default), so a new container reads healthy about 5 s after it starts: 5.2 s
+# in rehearsal on Docker 29 with Bun answering at ~1 s, and production's first
+# answer came ~5.9 s after start on 29 Nov 2026. Older engines probe at the
+# 2 s interval: healthy about 2-4 s after start.
 # tests/server-lifecycle.test.ts keeps these numbers in step with the drain.
 HEALTHCHECK --interval=2s --timeout=2s --retries=2 --start-period=60s \
   CMD curl -fsS -o /dev/null http://127.0.0.1:3000/healthz || exit 1
