@@ -10,7 +10,6 @@
 
 import { Fragment, type ReactNode } from "react";
 import { aircraftName } from "../airlines/aircraft-families";
-import { chartLedTypeSum } from "../airlines/chart-fact";
 import { freeLineLimit, freeTermsFor, heldFact } from "../airlines/free-terms";
 import {
   type BrandGroup,
@@ -851,9 +850,7 @@ function EquippedCell({ o }: { o: AirlineOverview }) {
     );
   }
   if (published.basis === "type-sum") {
-    // The typed sum is of the chart as it stood when typed; this list prints
-    // the stored chart's, as the airline's own page does for the chart fact.
-    const sum = chartLedTypeSum(published);
+    const sum = published;
     return (
       <>
         {fmt(sum.count)}

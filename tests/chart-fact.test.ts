@@ -6,8 +6,9 @@
 import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { chartLedEntry } from "../src/airlines/chart-fact";
+import { publishedCount } from "../src/airlines/published-count";
 import { AIRLINES } from "../src/airlines/registry";
-import type { MainlineEvidence } from "../src/airlines/rollout-evidence";
+import { type MainlineEvidence, withMainlineEvidence } from "../src/airlines/rollout-evidence";
 import { type AirlineFactsEntry, factsForCode, replacingFact } from "../src/airlines/rollout-facts";
 import { longSourceDate } from "../src/components/ui/format";
 import { storedMainlineEvidence } from "../src/database/airline-count";
@@ -268,6 +269,26 @@ describe("an entry of whole types read with a stored chart", () => {
         )
       )
     ).toBe(entry);
+  });
+});
+
+// The hub's home and its description printed Hawaiian's sum under the typed
+// date (October 26) while its /airlines list printed the stored chart's.
+describe("Hawaiian's published sum", () => {
+  test("carries a newer stored chart's date for every reader", () => {
+    const typed = publishedCount(AIRLINES.HA, 0);
+    if (typed.basis !== "type-sum") throw new Error("Hawaiian has no type sum");
+    const led = withMainlineEvidence(
+      () => evidence("2099-01-01"),
+      () => publishedCount(AIRLINES.HA, 0)
+    );
+    expect(led).toMatchObject({ basis: "type-sum", asOf: "2099-01-01", count: 42 });
+    expect(
+      withMainlineEvidence(
+        () => evidence(typed.asOf),
+        () => publishedCount(AIRLINES.HA, 0)
+      )
+    ).toEqual(typed);
   });
 });
 
