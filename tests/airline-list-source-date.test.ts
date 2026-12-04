@@ -7,7 +7,7 @@
 // facts file and the chart hold, the surfaces agree.
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { chartLedEntry } from "../src/airlines/chart-fact";
 import { SITES } from "../src/airlines/registry";
 import { type MainlineEvidence, withMainlineEvidence } from "../src/airlines/rollout-evidence";
@@ -24,7 +24,14 @@ import { storedMainlineEvidence } from "../src/database/airline-count";
 import { refreshFleetMeta } from "../src/database/database";
 import { runAlaskaTrackerSync } from "../src/scripts/alaska-tracker";
 import { createApp } from "../src/server/app";
-import { bodyOf, makeSyntheticDb, mcpTool, readableText, storedChartDay } from "./helpers";
+import {
+  bodyOf,
+  clockForChartDated,
+  makeSyntheticDb,
+  mcpTool,
+  readableText,
+  storedChartDay,
+} from "./helpers";
 
 const HUB_HOST = SITES.airline.canonicalHost;
 const HUB_URL = `https://${HUB_HOST}`;
@@ -158,11 +165,17 @@ describe("the hub, with Alaska's chart stored", () => {
     chartTyped.flatMap((e) => [...e.facts.map((f) => f.asOf), factsStamp(e).date])
   );
   const CHART_DAY = CHART.day;
+  let clockMoved = false;
   beforeAll(() => {
     if (CHART.clock) setSystemTime(CHART.clock);
   });
+  afterEach(() => {
+    if (clockMoved) CHART.clock ? setSystemTime(CHART.clock) : setSystemTime();
+    clockMoved = false;
+  });
+  // Only a clock this block set is put back: one a harness set stays.
   afterAll(() => {
-    setSystemTime();
+    if (CHART.clock) setSystemTime();
   });
 
   const MONTH_NAMES = "Jan. Feb. March April May June July Aug. Sept. Oct. Nov. Dec.".split(" ");
@@ -179,9 +192,9 @@ describe("the hub, with Alaska's chart stored", () => {
   ];
   const HAWAIIAN = new Set(["Airbus A321neo", "Airbus A330-200"]);
 
-  /** A fleet list, and a chart dated CHART_DAY read through the tracker job:
+  /** A fleet list, and a chart dated `chartDay` read through the tracker job:
    * the Embraers and both Hawaiian types whole, two 737 types part done. */
-  async function withChart(): Promise<Database> {
+  async function withChart(chartDay = CHART_DAY): Promise<Database> {
     const db = makeSyntheticDb();
     const now = Math.floor(Date.now() / 1000);
     const add = db.query(
@@ -203,7 +216,7 @@ describe("the hub, with Alaska's chart stored", () => {
         k === n ? "Update complete" : String(n - k),
       ]),
     ];
-    const html = `<p>This chart was last updated on ${newsroom(CHART_DAY)}, and is refreshed monthly.</p>
+    const html = `<p>This chart was last updated on ${newsroom(chartDay)}, and is refreshed monthly.</p>
 <table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
 <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     await runAlaskaTrackerSync(db, async () => html);
@@ -254,9 +267,14 @@ describe("the hub, with Alaska's chart stored", () => {
   });
 
   test("a stored chart no newer than the typed facts leaves every line the typed entry's", async () => {
-    const db = await withChart();
     const oldest = chartTyped.map(chartFactDate).sort()[0];
-    db.run("UPDATE fleet_progress SET sheet_updated = ? WHERE airline = 'AS'", [oldest]);
+    // Read a day past that chart's date. On the real clock it leaves the
+    // headline for its age 92 days on, and this would then be a test of no
+    // chart at all. It is first shown to be a chart that could lead.
+    clockMoved = true;
+    setSystemTime(clockForChartDated(oldest));
+    const db = await withChart(oldest);
+    expect(storedMainlineEvidence(db, "AS").charted?.asOf).toBe(oldest);
     const list = await listOf(createApp(db));
     for (const entry of AIRLINE_FACTS) {
       expect(lineOf(list, entry), entry.slug).toContain(`; ${stampWords(entry)}; `);

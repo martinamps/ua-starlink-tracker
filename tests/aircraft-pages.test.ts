@@ -973,7 +973,7 @@ describe("answerFor edge verdicts", () => {
         expect(forms.length).toBeGreaterThan(0);
         const sentences = text.split(breaks);
         const numbers = (t: string) =>
-          (t.replace(/\bOne\b|\bfirst install\b/g, "1").match(/\d+/g) ?? []).map(Number).sort();
+          (t.replace(/\b[Oo]ne\b|\bfirst install\b/g, "1").match(/\d+/g) ?? []).map(Number).sort();
         for (const [long, ...shorter] of forms) {
           // Matched by its text: a long form that is not a sentence of the
           // answer would never be shortened, and nothing would say so.
@@ -987,8 +987,13 @@ describe("answerFor edge verdicts", () => {
             // A day in a short form is the day the long form says its sheet
             // was fetched, and it is there unless the snippet opens with it.
             const fetched = long.match(/\(fetched ([^)]*)\)/)?.[1];
-            const on = short.match(/ on ([A-Z][a-z]{2} \d{1,2}, \d{4})\b/)?.[1];
-            expect(on, short).toBe(fetched === undefined || fetched === DAY ? undefined : fetched);
+            // "As of" it: the day the sheet was read, which "on" would make
+            // the day of the install.
+            const asOf = short.match(/ as of ([A-Z][a-z]{2} \d{1,2}, \d{4})\b/)?.[1];
+            expect(asOf, short).toBe(
+              fetched === undefined || fetched === DAY ? undefined : fetched
+            );
+            expect(short, short).not.toMatch(/ on [A-Z][a-z]{2} \d/);
             // The same figures, bar that day; "none" is the long form's 0.
             const dateless = (t: string) => (fetched ? t.replace(fetched, "") : t);
             expect(numbers(dateless(short).replace(/\bnone\b/, "0")), short).toEqual(
@@ -996,8 +1001,9 @@ describe("answerFor edge verdicts", () => {
             );
             // A source it names is the long form's own, by words of its name,
             // and it never names the airline or the airline's site.
-            const source = short.match(/ per the ([a-z ]+)\.$/)?.[1];
-            if (source) expect(long, short).toContain(source);
+            const source =
+              short.match(/ per the ([a-z ]+)\.$/)?.[1] ?? short.match(/^([A-Z][a-z ]+): /)?.[1];
+            if (source) expect(long.toLowerCase(), short).toContain(source.toLowerCase());
             expect(short).not.toMatch(
               /sheet/.test(long) ? /united\.com|United|Alaska/ : /sheet|united\.com|United|Alaska/
             );
@@ -1053,7 +1059,7 @@ describe("answerFor edge verdicts", () => {
       expect(one.shortForms[0][1]).toBe("One more is listed, not yet verified.");
     });
 
-    test("install news keeps the sheet's name where that fits, and drops it before the news", () => {
+    test("install news keeps the sheet's name where that fits, then a label, and drops it before the news", () => {
       const first = answerFor(
         ...(carriers[3].slice(1) as [AircraftTypePageData, AircraftPageDef, null])
       );
@@ -1062,17 +1068,19 @@ describe("answerFor edge verdicts", () => {
         [
           "The first install is under way per the United fleet progress sheet (fetched Dec 4, 2026).",
           "One is being installed per the progress sheet.",
+          "Progress sheet: one is being installed.",
           "One is being installed.",
         ],
       ]);
       expect(pipelineClauseForms(pipeline({ in_mod: 5, verification_needed: 2 }), "some")).toEqual([
         "5 more being installed and 2 awaiting verification per the United fleet progress sheet.",
         "5 more being installed and 2 awaiting verification per the progress sheet.",
+        "Progress sheet: 5 more being installed, 2 awaiting verification.",
         "5 more being installed and 2 awaiting verification.",
       ]);
       expect(
-        pipelineClauseForms(pipeline({ in_mod: 0, verification_needed: 4 }), "most")?.[2]
-      ).toBe("4 awaiting verification.");
+        pipelineClauseForms(pipeline({ in_mod: 0, verification_needed: 4 }), "most")?.slice(2)
+      ).toEqual(["Progress sheet: 4 awaiting verification.", "4 awaiting verification."]);
     });
 
     test("install news from a sheet fetched on another day says that day, never the snippet's", () => {
@@ -1088,12 +1096,14 @@ describe("answerFor edge verdicts", () => {
       expect(shortFormsFor(three, DAY)).toEqual([
         [
           long,
-          "3 were being installed on Nov 30, 2026 per the progress sheet.",
-          "3 were being installed on Nov 30, 2026.",
+          "3 were being installed as of Nov 30, 2026 per the progress sheet.",
+          "Progress sheet: 3 were being installed as of Nov 30, 2026.",
+          "3 were being installed as of Nov 30, 2026.",
         ],
       ]);
       expect(shortFormsFor(three, "Nov 30, 2026")[0].slice(1)).toEqual([
         "3 are being installed per the progress sheet.",
+        "Progress sheet: 3 are being installed.",
         "3 are being installed.",
       ]);
       const [, data, def] = carriers[3];
@@ -1103,13 +1113,14 @@ describe("answerFor edge verdicts", () => {
         null
       );
       expect(shortFormsFor(one, DAY)[0].slice(1)).toEqual([
-        "One was being installed on Nov 30, 2026 per the progress sheet.",
-        "One was being installed on Nov 30, 2026.",
+        "One was being installed as of Nov 30, 2026 per the progress sheet.",
+        "Progress sheet: one was being installed as of Nov 30, 2026.",
+        "One was being installed as of Nov 30, 2026.",
       ]);
       // The 757's page of 4 Dec 2026, had its sheet last been read on 30 Nov.
       const summary = answerSummary(data, def, one);
       expect(datedSnippet(summary, DAY, MAX, def.short, shortFormsFor(one, DAY))).toBe(
-        "As of Dec 4, 2026, not yet: 0 of 61. None of United's 61 757s has Starlink yet (each checked on united.com). One was being installed on Nov 30, 2026."
+        "As of Dec 4, 2026, not yet: 0 of 61. None of United's 61 757s has Starlink yet (each checked on united.com). One was being installed as of Nov 30, 2026."
       );
       // The day a short form is matched against is the day the page prints.
       for (const iso of ["2026-01-01", "2026-05-05", "2026-11-30", "2027-02-28"]) {
@@ -1119,7 +1130,7 @@ describe("answerFor edge verdicts", () => {
           def,
           null
         );
-        expect(shortFormsFor(a, shortDate(new Date(sec * 1000).toISOString()))[0][2]).toBe(
+        expect(shortFormsFor(a, shortDate(new Date(sec * 1000).toISOString()))[0].at(-1)).toBe(
           "One is being installed."
         );
       }
@@ -1200,6 +1211,26 @@ describe("answerFor edge verdicts", () => {
       expect(`As of ${day}, ${text}`.length).toBeGreaterThan(MAX);
       expect(snippet).toBe(expected);
       expect((snippet as string).length).toBeLessThanOrEqual(MAX);
+    });
+
+    test("the sheet's figures take its name back in a label when a character is freed", () => {
+      // The 737 MAX 9 as it stood later on 4 Dec 2026, with one tail not
+      // checked where the line above has two. "Per the progress sheet" is ten
+      // characters past the limit; the label fits it to the character.
+      const [, two, def] = carriers[6];
+      const one = { ...two, unchecked: 1, knownOther: two.knownOther + 1 };
+      const { snippet, forms } = worded(one, def, null);
+      expect(snippet).toBe(
+        "As of Dec 4, 2026, 72 of United's 193 737 MAX 9s have Starlink (37%). 1 tail not checked yet. Progress sheet: 5 more being installed, 2 awaiting verification."
+      );
+      expect(snippet).toHaveLength(MAX);
+      // The caveat before it is whole in both: the sheet's name never costs one.
+      const clause = forms.at(-1) as SentenceForms;
+      for (const data of [one, two]) {
+        const cut = worded(data, def, null).snippet as string;
+        expect(cut).toContain(" not checked yet. ");
+        expect(clause.slice(2).some((form) => cut.endsWith(` ${form}`))).toBe(true);
+      }
     });
 
     test("United's CRJ550, live on 4 Dec 2026: one more listed", () => {
@@ -1292,7 +1323,7 @@ describe("answerFor edge verdicts", () => {
         const figures = (t: string) =>
           new Set(
             t
-              .replace(/\bOne\b|\bfirst install\b/g, "1")
+              .replace(/\b[Oo]ne\b|\bfirst install\b/g, "1")
               .replace(/\bnone\b/, "0")
               .match(/\d+/g)
           );
