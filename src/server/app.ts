@@ -17,6 +17,7 @@ import {
   type AircraftAnswer,
   type AircraftPageDef,
   SHARE_KINDS,
+  TYPE_INVITATION,
   type TypeFaqItem,
   aircraftPageForFamily,
   aircraftPagesFor,
@@ -25,6 +26,8 @@ import {
   ambiguousAircraftPages,
   answerFor,
   answerSummary,
+  countDay,
+  datedSnippet,
   newestOfficial,
   officialCountFor,
   resolveAircraftSlug,
@@ -322,6 +325,7 @@ import {
   pct as pctLabel,
   pctWhole,
   sharePhrase,
+  shortDate,
   zonedDeparture,
 } from "../components/ui/format";
 import {
@@ -6199,7 +6203,9 @@ function aircraftTypeMeta(
   def: AircraftPageDef,
   data: AircraftTypePageData,
   answer: AircraftAnswer,
-  faq: TypeFaqItem[]
+  faq: TypeFaqItem[],
+  /** The page's "As of" day; null when it prints none. */
+  day: string | null
 ): PageMeta {
   const airline = tenantCopy(cfg.code).airline;
   const p = data.pipeline;
@@ -6213,7 +6219,13 @@ function aircraftTypeMeta(
     SHARE_KINDS.has(answer.kind) && pending.length > 0
       ? ` ${pending.join(" and ")} per the United fleet progress sheet.`
       : "";
-  const description = `${answerSummary(data, def, answer)}${pipelineClause} See every tail and where they fly.`;
+  const answerText = `${answerSummary(data, def, answer)}${pipelineClause}`;
+  const description = `${answerText}${TYPE_INVITATION}`;
+  // Only the search snippet leads with the day, and only where a whole
+  // answer fits behind it. The share card and JSON-LD keep the undated text:
+  // a card outlives its day in a chat, and JSON-LD carries dateModified.
+  const dated = countDay(answer, day);
+  const snippet = dated ? datedSnippet(answerText, dated, META_DESCRIPTION_MAX, def.short) : null;
   const breadcrumb = jsonLdBlock(
     breadcrumbJsonLd(ctx.site.canonicalHost, [
       { name: "Home", path: "/" },
@@ -6229,6 +6241,7 @@ function aircraftTypeMeta(
   return {
     siteTitle: aircraftTypeTitle(data, def, answer),
     siteDescription: description,
+    ...(snippet ? { metaDescription: snippet } : {}),
     keywords: [
       `${brand} ${short} starlink`,
       `does the ${brand} ${short} have starlink`,
@@ -6354,12 +6367,15 @@ const aircraftTypePage: Handler = (ctx) => {
   const clockIso = data.dataClock
     ? new Date(data.dataClock * 1000).toISOString()
     : stampedIso(ctx.reader.getLastUpdatedRaw());
+  // One string for the page's "As of" line and its meta description, so a
+  // search snippet never names a day for our count that the page doesn't print.
+  const lastUpdated = clockIso ? shortDate(clockIso) : null;
   recordAircraftPageView(ctx, "ok", def, answer);
   return renderSubPage(
     ctx,
     AircraftTypePage,
     `/fleet/${def.slug}`,
-    aircraftTypeMeta(ctx, cfg, def, data, answer, faq),
+    aircraftTypeMeta(ctx, cfg, def, data, answer, faq, lastUpdated),
     {
       def,
       data,
@@ -6367,7 +6383,7 @@ const aircraftTypePage: Handler = (ctx) => {
       facts,
       faq,
       siblings,
-      lastUpdated: clockIso ? formatFactDate(clockIso.slice(0, 10)) : null,
+      lastUpdated,
       checkFlight: ctx.site.features.checkFlightPage,
       // Specs describe United's configurations; Alaska's cabins differ.
       spec: cfg.code === "UA" ? (AIRCRAFT_SPECS[def.family] ?? null) : null,
