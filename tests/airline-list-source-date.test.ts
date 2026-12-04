@@ -7,7 +7,7 @@
 // facts file and the chart hold, the surfaces agree.
 
 import type { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { chartLedEntry } from "../src/airlines/chart-fact";
 import { SITES } from "../src/airlines/registry";
 import { type MainlineEvidence, withMainlineEvidence } from "../src/airlines/rollout-evidence";
@@ -21,11 +21,10 @@ import {
 import { airlineListText, airlineStatusText } from "../src/api/airline-status";
 import { longSourceDate } from "../src/components/ui/format";
 import { storedMainlineEvidence } from "../src/database/airline-count";
-import { utcDay } from "../src/database/chart-bounds";
 import { refreshFleetMeta } from "../src/database/database";
 import { runAlaskaTrackerSync } from "../src/scripts/alaska-tracker";
 import { createApp } from "../src/server/app";
-import { bodyOf, makeSyntheticDb, mcpTool, readableText } from "./helpers";
+import { bodyOf, makeSyntheticDb, mcpTool, readableText, storedChartDay } from "./helpers";
 
 const HUB_HOST = SITES.airline.canonicalHost;
 const HUB_URL = `https://${HUB_HOST}`;
@@ -152,7 +151,20 @@ describe("the list of airlines, read with a stored chart", () => {
 });
 
 describe("the hub, with Alaska's chart stored", () => {
-  const day = (offset: number) => utcDay(Date.now() + offset * 86400_000);
+  // The stored chart is dated a day past the newest fact typed for the
+  // entries it can re-date, so it leads on the very day such a fact is typed.
+  // A fact read from an undated page counts by the day it was entered.
+  const CHART = storedChartDay(
+    chartTyped.flatMap((e) => [...e.facts.map((f) => f.asOf), factsStamp(e).date])
+  );
+  const CHART_DAY = CHART.day;
+  beforeAll(() => {
+    if (CHART.clock) setSystemTime(CHART.clock);
+  });
+  afterAll(() => {
+    setSystemTime();
+  });
+
   const MONTH_NAMES = "Jan. Feb. March April May June July Aug. Sept. Oct. Nov. Dec.".split(" ");
   const newsroom = (iso: string) =>
     `${MONTH_NAMES[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8))}, ${iso.slice(0, 4)}`;
@@ -167,7 +179,7 @@ describe("the hub, with Alaska's chart stored", () => {
   ];
   const HAWAIIAN = new Set(["Airbus A321neo", "Airbus A330-200"]);
 
-  /** A fleet list, and the chart of yesterday read through the tracker job:
+  /** A fleet list, and a chart dated CHART_DAY read through the tracker job:
    * the Embraers and both Hawaiian types whole, two 737 types part done. */
   async function withChart(): Promise<Database> {
     const db = makeSyntheticDb();
@@ -191,7 +203,7 @@ describe("the hub, with Alaska's chart stored", () => {
         k === n ? "Update complete" : String(n - k),
       ]),
     ];
-    const html = `<p>This chart was last updated on ${newsroom(day(-1))}, and is refreshed monthly.</p>
+    const html = `<p>This chart was last updated on ${newsroom(CHART_DAY)}, and is refreshed monthly.</p>
 <table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
 <tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
     await runAlaskaTrackerSync(db, async () => html);
@@ -206,11 +218,11 @@ describe("the hub, with Alaska's chart stored", () => {
   test("the list names the stored chart's date for Alaska and Hawaiian, as the tool does for each", async () => {
     const db = await withChart();
     const charted = storedMainlineEvidence(db, "AS").charted;
-    expect(charted?.asOf).toBe(day(-1));
+    expect(charted?.asOf).toBe(CHART_DAY);
     expect(charted?.types.filter((t) => t.segment === "partner").length).toBe(2);
     const app = createApp(db);
     const list = await listOf(app);
-    const chartDate = longSourceDate(day(-1));
+    const chartDate = longSourceDate(CHART_DAY);
     for (const entry of chartTyped) {
       expect(lineOf(list, entry), entry.slug).toContain(`; newest dated source ${chartDate}; `);
       const own = (await mcpTool(app, HUB_HOST, TOOL, { airline: entry.iata })).text;
@@ -227,7 +239,7 @@ describe("the hub, with Alaska's chart stored", () => {
   test("the opening sentence takes one date on the home, in llms.txt, on /timeline and in the tool", async () => {
     const app = createApp(await withChart());
     // The chart's, unless a fact typed since is dated later still.
-    const newest = [day(-1), ...AIRLINE_FACTS.map(latestSourceDate)].sort().at(-1) as string;
+    const newest = [CHART_DAY, ...AIRLINE_FACTS.map(latestSourceDate)].sort().at(-1) as string;
     const opens = `As of ${longSourceDate(newest)}, the date of our newest airline source, `;
     const list = await listOf(app);
     expect(list).toStartWith(opens);

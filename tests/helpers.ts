@@ -405,3 +405,33 @@ export function addQatarRow(
     departureTimeSec
   );
 }
+
+/**
+ * The date a test gives a stored chart that must lead a typed entry, and the
+ * clock to run under. The chart has to be newer than every fact typed for the
+ * entry, or the typed fact stands, and no later than the clock's day, or the
+ * chart's bounds refuse it. Yesterday is both until a fact is typed with
+ * yesterday's or today's date: then the chart takes the day after that fact,
+ * and where the real clock has not reached that day the test holds its own
+ * there (`clock`, for setSystemTime). Worked out once, since a second reading
+ * of the clock can fall on the other side of 00:00 UTC. A fact dated only to
+ * its month ("2026-10") is led by any day of that month, as the dates compare.
+ */
+export function storedChartDay(
+  typedDays: ReadonlyArray<string | undefined>,
+  nowMs = Date.now()
+): { day: string; clock: Date | null } {
+  const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const newestTyped = typedDays
+    .filter((d): d is string => Boolean(d))
+    .sort()
+    .at(-1);
+  const afterTyped = !newestTyped
+    ? ""
+    : newestTyped.length === 7
+      ? `${newestTyped}-01`
+      : dayOf(Date.parse(`${newestTyped}T00:00:00Z`) + 86400_000);
+  const yesterday = dayOf(nowMs - 86400_000);
+  const day = afterTyped > yesterday ? afterTyped : yesterday;
+  return { day, clock: day > dayOf(nowMs) ? new Date(`${day}T12:00:00Z`) : null };
+}

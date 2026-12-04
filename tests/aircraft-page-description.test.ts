@@ -8,6 +8,10 @@
  * - a count the airline published carries the airline's own date, which the
  *   page prints beside it ("updated Dec 1, 2026");
  * - a page that prints no day promises none.
+ *
+ * The day costs a long answer its last words. A caveat on the count and the
+ * install news then take a short form before they are left off, and the
+ * invitation never stands in their place.
  */
 
 import type { Database } from "bun:sqlite";
@@ -15,7 +19,7 @@ import { describe, expect, test } from "bun:test";
 import { aircraftPagesFor, officialCountFor } from "../src/airlines/aircraft-pages";
 import { SITES } from "../src/airlines/registry";
 import { formatFactDate } from "../src/airlines/rollout-facts";
-import { shortDate } from "../src/components/ui/format";
+import { lowerFirst, shortDate } from "../src/components/ui/format";
 import { setMeta } from "../src/database/database";
 import { checkSourceHealth, recordSourceSuccess } from "../src/database/source-health";
 import { createApp } from "../src/server/app";
@@ -59,6 +63,24 @@ async function draw(app: App, host: string, slug: string): Promise<Drawn> {
     social: meta('property="og:description"'),
     structured: html.match(/"@type":"WebPage"[^}]*?"description":"([^"]*)"/)?.[1] ?? null,
   };
+}
+
+/**
+ * Whether the sentence that names the type can follow `day` whole, within the
+ * limit, with every sentence before it. A dated description needs it to, and
+ * an undated one on a page that prints a day must be a page where it cannot.
+ * `undated` is the answer as the JSON-LD or the share card carries it; where
+ * only the clamped card is there, a name past the clamp is past the limit too.
+ */
+function namedBehind(day: string, undated: string, typeName: string): boolean {
+  let text = "";
+  for (const sentence of `As of ${day}, ${lowerFirst(undated)}`.split(
+    /(?<=[.!?])\s+(?=[A-Z0-9])/
+  )) {
+    text = text ? `${text} ${sentence}` : sentence;
+    if (sentence.includes(typeName)) return text.length <= DESCRIPTION_MAX;
+  }
+  return false;
 }
 
 function logRow(
@@ -121,14 +143,26 @@ describe("every type page on the data snapshot", () => {
           expect(page.description.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
           // The share card keeps the undated answer.
           expect(page.social).not.toMatch(/^As of /);
+          const undated = page.structured ?? page.social;
           if (page.opening === null) {
-            // Undated where the page prints no day, or where no whole answer
-            // fits behind one: then it is the text the share card carries.
-            if (page.day !== null) expect(page.description).toBe(page.social);
+            // Undated only where the page prints no day for its count, or
+            // where the sentence that names the type cannot follow the day.
+            // A page left undated with room for that sentence is a fault.
+            const days = [page.day, page.airlineDay].filter((d) => d !== null);
+            if (page.day !== null) {
+              // Undated, it is the share card's text.
+              expect(page.description).toBe(page.social);
+              expect(
+                days.map((d) => namedBehind(d, undated, def.short)),
+                `${def.slug}: undated, though "${undated}" can follow its day`
+              ).toContain(false);
+            }
             continue;
           }
           dated++;
           expect([page.day, page.airlineDay]).toContain(page.opening);
+          expect(page.description).toContain(def.short);
+          expect(namedBehind(page.opening, undated, def.short), def.slug).toBe(true);
           // The answer follows mid-sentence: a count, or a plain word lowered.
           expect(page.description.slice(`As of ${page.opening}, `.length)).toMatch(/^[a-z0-9]/);
           // Cut by the sentence, never inside one.
@@ -226,14 +260,24 @@ describe("a count the airline published carries the airline's date", () => {
 });
 
 describe("a long answer", () => {
-  const sheet = (db: Database) =>
+  const sheet = (db: Database, complete = 2, inMod = 11, awaiting = 12, fetchedAt = NOW - 3600) =>
     db
       .query(
         `INSERT INTO fleet_progress (airline, segment, type_code, total, starlink_complete, in_mod,
            verification_needed, sheet_updated, fetched_at)
-         VALUES ('UA', 'express', 'E175', 5, 2, 11, 12, '12/3 1am', ?)`
+         VALUES ('UA', 'express', 'E175', 5, ?, ?, ?, '12/3 1am', ?)`
       )
-      .run(NOW - 3600);
+      .run(complete, inMod, awaiting, fetchedAt);
+  const INVITATION = / See every tail and where they fly\.$/;
+  /** Every tail checked, none with Starlink: "Not yet". */
+  const noneYet = () => {
+    const db = makeSyntheticDb();
+    for (const tail of ["N101SY", "N102SY", "N103SY", "N104SY", "N105SY"]) {
+      addFleet(db, tail, "negative", { aircraftType: "ERJ-175", verifiedWifi: "Viasat" });
+    }
+    logRow(db, "UA", "N101SY", NOW - 3600, { provider: "Viasat" });
+    return db;
+  };
 
   test("ends on a whole sentence, not on a cut invitation", async () => {
     const db = united(NOW - 3600);
@@ -250,6 +294,90 @@ describe("a long answer", () => {
     db.close();
   });
 
+  test("keeps a short caveat, leaves the install clause off whole, and stays dated", async () => {
+    // Two verified, one more only listed, and a busy install sheet: the count
+    // includes a tail we have not verified, and the long sentence that says
+    // so cannot follow a day. Its short form can; the sheet's clause cannot
+    // in any form, and the invitation does not take its place.
+    const db = united(NOW - 3600);
+    addFleet(db, "N106SY", "unknown", { aircraftType: "ERJ-175", verifiedWifi: null });
+    addPlane(db, "N106SY", null, { aircraft: "ERJ-175" });
+    sheet(db);
+    const page = await draw(createApp(db), UNITED, "e175");
+    expect(page.status).toBe(200);
+    expect(page.day).not.toBeNull();
+    expect(page.opening).toBe(page.day);
+    expect(page.description).toBe(
+      `As of ${page.day}, 3 of United's 6 E175s have Starlink (50%). 2 of them are verified against united.com. One more is listed, not yet verified.`
+    );
+    expect(page.description.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
+    // Everywhere else the answer is whole, in its long wording, and undated.
+    const long =
+      "3 of United's 6 E175s have Starlink (50%). 2 of them are verified against united.com. One is listed by the fleet sheet, not yet verified on united.com. 11 more being installed and 12 awaiting verification per the United fleet progress sheet.";
+    expect(page.structured).toBe(`${long} See every tail and where they fly.`);
+    expect(page.social).not.toMatch(/^As of /);
+    expect(long.startsWith(page.social.replace(/…$/, ""))).toBe(true);
+    db.close();
+  });
+
+  test("keeps the install sheet's clause without the sheet's name where only that fits", async () => {
+    // A count, a tail not checked yet, and two figures from the sheet: with
+    // the sheet's name, even the short one, the clause is a character or two
+    // past the limit on every day of the year.
+    const db = united(NOW - 3600);
+    addFleet(db, "N106SY", "unknown", { aircraftType: "ERJ-175", verifiedWifi: null });
+    sheet(db);
+    const page = await draw(createApp(db), UNITED, "e175");
+    expect(page.status).toBe(200);
+    expect(page.opening).toBe(page.day);
+    expect(page.description).toBe(
+      `As of ${page.day}, 2 of United's 6 E175s have Starlink (33%). 1 tail not checked yet. 11 more being installed and 12 awaiting verification.`
+    );
+    expect(page.structured).toBe(
+      "2 of United's 6 E175s have Starlink (33%). 1 tail not checked yet. 11 more being installed and 12 awaiting verification per the United fleet progress sheet. See every tail and where they fly."
+    );
+    db.close();
+  });
+
+  test("keeps the install news in a short form, by the sheet's word, before the invitation", async () => {
+    // Every tail checked, none with Starlink, one in the hangar: "Not yet",
+    // and the install is the news the page's title promises.
+    const db = noneYet();
+    sheet(db, 0, 1, 0);
+    const page = await draw(createApp(db), UNITED, "e175");
+    expect(page.status).toBe(200);
+    expect(page.opening).toBe(page.day);
+    expect(page.description).toBe(
+      `As of ${page.day}, not yet: 0 of 5. None of United's 5 E175s has Starlink yet (each checked on united.com). One is being installed per the progress sheet.`
+    );
+    expect(page.description.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
+    expect(page.description).not.toMatch(INVITATION);
+    expect(page.structured).toMatch(
+      /\(each checked on united\.com\)\. The first install is under way per the United fleet progress sheet \(fetched [^)]+\)\. See every tail and where they fly\.$/
+    );
+    db.close();
+  });
+
+  test("dates the install news by its sheet's fetch when that is not the page's day", async () => {
+    // The sheet is kept for two weeks after its last fetch, and the page's
+    // day moves on without it. The long sentence says when the sheet was
+    // read; a short one behind the page's day says so too.
+    const fetchedAt = NOW - 3 * 86400;
+    const fetched = shortDate(new Date(fetchedAt * 1000).toISOString());
+    const db = noneYet();
+    sheet(db, 0, 1, 0, fetchedAt);
+    const page = await draw(createApp(db), UNITED, "e175");
+    expect(page.status).toBe(200);
+    expect(page.opening).toBe(page.day);
+    expect(page.day).not.toBe(fetched);
+    expect(page.structured).toContain(`progress sheet (fetched ${fetched}).`);
+    expect(page.description).toBe(
+      `As of ${page.day}, not yet: 0 of 5. None of United's 5 E175s has Starlink yet (each checked on united.com). One was being installed on ${fetched}.`
+    );
+    expect(page.description.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
+    db.close();
+  });
+
   test("stays undated when the one sentence that names the type cannot follow a day", async () => {
     // No tail verified, installs finished on the sheet: "Not verified yet."
     // and one long sentence, which already carries the sheet's own date.
@@ -261,6 +389,52 @@ describe("a long answer", () => {
     expect(page.opening).toBeNull();
     expect(page.description).toMatch(/^Not verified yet\. /);
     expect(page.description).toBe(page.social);
+    // The seeded page is of that kind: behind its day, the sentence that
+    // names the type runs past the limit. Were it not, the page above would
+    // have to be dated.
+    const undated = page.structured ?? page.social;
+    expect(undated).toContain("E175");
+    expect(namedBehind(page.day as string, undated, "E175")).toBe(false);
     db.close();
   });
+});
+
+describe("a count the airline published, with none confirmed by us", () => {
+  // The hand-kept count is typed in the facts file. Once Alaska reports the
+  // whole type connected the answer is "every one", with no such sentence,
+  // and there is nothing here to draw.
+  const figure = officialCountFor("AS", "737-max-9");
+  test.skipIf(!figure || figure.all)(
+    "says so in a short form behind the airline's date",
+    async () => {
+      // Alaska's count for a type we list in full and have confirmed nothing
+      // on. "We've confirmed 0 on flights." ran two characters past the limit
+      // on the live page of 4 Dec 2026 and was left off.
+      if (!figure) throw new Error("no hand-kept Alaska 737 MAX 9 count to test against");
+      // A list long enough that the long sentence overruns whatever the
+      // hand-kept count is, and short enough that the short one never does.
+      const total = 180;
+      expect(figure.count).toBeLessThan(total);
+      const db = makeSyntheticDb();
+      for (let i = 0; i < total; i++) {
+        addFleet(db, `N9${String(i).padStart(2, "0")}AK`, "unknown", {
+          airline: "AS",
+          aircraftType: "Boeing 737 MAX 9",
+          verifiedWifi: null,
+        });
+      }
+      const page = await draw(createApp(db), ALASKA, "737-max-9");
+      expect(page.status).toBe(200);
+      expect(page.airlineDay).toBe(formatFactDate(figure.asOf));
+      expect(page.opening).toBe(page.airlineDay);
+      const long = (page.structured as string).replace(/ See every tail and where they fly\.$/, "");
+      expect(long).toMatch(/ connected\. We've confirmed 0 on flights\.$/);
+      expect(`As of ${page.opening}, ${long}`.length).toBeGreaterThan(DESCRIPTION_MAX);
+      expect(page.description).toBe(
+        `As of ${page.opening}, ${long.replace("We've confirmed 0 on flights.", "We've confirmed none.")}`
+      );
+      expect(page.description.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
+      db.close();
+    }
+  );
 });
