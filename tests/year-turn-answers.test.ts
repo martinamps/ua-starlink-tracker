@@ -199,6 +199,45 @@ describe("Qatar's 787 goal is said as Qatar's, and as passed from January 1, 202
     }
   });
 
+  // Four more places on Qatar's page spoke of the 787-9 in the present with no
+  // date: its first line, the header strip, the status tile and the first
+  // answer. Each turns by the same rule, and its two short labels say only that
+  // a finish isn't confirmed.
+  test("Qatar's site: the first line, the header strip, the status tile and the first answer", async () => {
+    const dated = `787-9 installs were ${QATAR_787_GOAL_SAID}, and ${QATAR_787_NO_LATER_WORD}.`;
+    // The strip colours the type's name, so its label is counted with tags out.
+    const count = (text: string, words: string) =>
+      text.replace(/<[^>]+>/g, "").split(words).length - 1;
+    const structured = (html: string) =>
+      [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)]
+        .map((m) => m[1])
+        .join("\n");
+
+    const before = await page(qatarApp(BEFORE_TURN, "2027-01-01").app, "/", qrHost);
+    expect(before.text).toContain(
+      "aren't confirmed, and is fitting its 787-9s now. The A380, A330 and narrowbodies are not in the programme."
+    );
+    const beforeAnswer =
+      "its Boeing 787-8 fleet since August 2026. The 787-9 fleet is being fitted now. The A380, A330, A320-family narrowbodies and freighters are not in the programme.";
+    expect(before.text).toContain(beforeAnswer);
+    expect(structured(before.html)).toContain(beforeAnswer);
+    expect(count(before.text, "787-9 installing")).toBe(2);
+    expect(before.text).not.toContain("not confirmed finished");
+    expect(before.html).not.toContain(QATAR_787_NO_LATER_WORD);
+
+    const after = await page(qatarApp(AFTER_TURN, "2027-01-01").app, "/", qrHost);
+    expect(after.text).toContain(
+      `aren't confirmed. Its ${dated} The A380, A330 and narrowbodies are not in the programme.`
+    );
+    const afterAnswer = `its Boeing 787-8 fleet since August 2026. The ${dated} The A380, A330, A320-family narrowbodies and freighters are not in the programme.`;
+    expect(after.text).toContain(afterAnswer);
+    expect(structured(after.html)).toContain(afterAnswer);
+    expect(count(after.text, "787-9 not confirmed finished")).toBe(2);
+    for (const words of [after.text, structured(after.html)]) {
+      expect(words).not.toMatch(/787-9 installing|is fitting its|being fitted now|under way/);
+    }
+  });
+
   test("the hub's Qatar page and both llms.txt carry the rollout line of the day", async () => {
     for (const iso of [BEFORE_TURN, AFTER_TURN]) {
       const { app } = qatarApp(iso, "2027-01-01");
