@@ -27,6 +27,20 @@ describe("Dockerfile runs the server under an init", () => {
   });
 });
 
+// A tag is a label upstream can re-point, and a loose one ("slim", "1.4-slim")
+// takes whatever Bun is newest on build day: either way two builds of one
+// commit could run different runtimes.
+describe("Dockerfile's base image is one exact image", () => {
+  const from = readFileSync(join(import.meta.dir, "..", "Dockerfile"), "utf8")
+    .split("\n")
+    .filter((l) => /^FROM\s/.test(l));
+
+  test("a single FROM names an exact Bun version and its digest", () => {
+    expect(from).toHaveLength(1);
+    expect(from[0]).toMatch(/^FROM oven\/bun:\d+\.\d+\.\d+-slim@sha256:[0-9a-f]{64}$/);
+  });
+});
+
 // A plain install resolves package.json's ranges on build day, so production
 // ran package versions no test had run under.
 describe("Dockerfile installs what bun.lock holds", () => {
