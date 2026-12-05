@@ -8,6 +8,11 @@
  * orphan keeps awaiting but loses the flag, so the next tick proceeds and the
  * orphan's eventual settle can't clear its successor's flag); a throwing run
  * is logged and never kills the interval.
+ *
+ * Restarts: a run is stamped when it starts, so a boot inside the interval
+ * waits for the next due time. A run the restart cut is lost for that hour
+ * unless the job says how to tell (`resume`): then the new process finishes
+ * it, as a run that moves neither the stamp nor the schedule.
  */
 
 import { error, info, warn } from "./logger";
@@ -35,6 +40,26 @@ export interface JobRunContext {
    * settling late must not mutate state its successor reads — guard breaker
    * feeds and failure counters on this. */
   isCurrent(): boolean;
+  /** True on a run that finishes one a restart cut (JobOptions.resume). */
+  resuming?: boolean;
+  /** On such a run: when the next scheduled run is due, epoch ms. Still
+   * running then, it would make that run skip. */
+  nextRunAt?: number;
+}
+
+/** What a job with `resume` answers about the run its stamp records:
+ * "resume" = it was cut and nobody is at it; "wait" = it is unfinished but
+ * may still be running in the process this one replaces, so ask again;
+ * "none" = it finished, or can't be taken up. */
+export type ResumeVerdict = "resume" | "wait" | "none";
+
+export interface JobResume {
+  check(): ResumeVerdict;
+  /** How long after a "wait" to ask again. */
+  recheckMs: number;
+  /** No resume starts closer than this to the next scheduled run, which does
+   * the whole job anyway; a resume still running then would make it skip. */
+  minLeadMs: number;
 }
 
 export interface JobOptions {
@@ -49,6 +74,10 @@ export interface JobOptions {
    * the interval waits until last start + intervalMs instead of re-running at
    * initialDelayMs, and the interval counts from that first run. */
   stamps?: JobStampStore;
+  /** Only with `stamps`, and only asked on a boot the stamp holds back: the
+   * first question comes at the usual boot delay. A resumed run gets
+   * ctx.resuming and shares the no-overlap guard with scheduled runs. */
+  resume?: JobResume;
 }
 
 /** Last run start per job name, in epoch ms; null when never run or unreadable. */
@@ -99,7 +128,8 @@ export function startJob(opts: JobOptions): JobHandle {
   let runSeq = 0;
   let active: { id: number; startedAt: number } | null = null;
 
-  const tick = async (): Promise<void> => {
+  const tick = async (resumeBefore?: number): Promise<void> => {
+    const resuming = resumeBefore !== undefined;
     if (active) {
       const elapsed = clock.now() - active.startedAt;
       if (elapsed < stuckTimeoutMs) {
@@ -113,7 +143,9 @@ export function startJob(opts: JobOptions): JobHandle {
     const id = ++runSeq;
     active = { id, startedAt: clock.now() };
     // Stamped on start, not success, so a crash-looping deploy can't re-run it.
-    if (stamps) {
+    // A resumed run is the stamped run's remainder: it keeps that stamp, so the
+    // schedule's phase doesn't drift by the length of every restart.
+    if (stamps && !resuming) {
       try {
         stamps.write(name, active.startedAt);
       } catch (err) {
@@ -121,7 +153,7 @@ export function startJob(opts: JobOptions): JobHandle {
       }
     }
     try {
-      await run({ isCurrent: () => active?.id === id });
+      await run({ isCurrent: () => active?.id === id, resuming, nextRunAt: resumeBefore });
     } catch (err) {
       error(`[job:${name}] run failed`, err);
     } finally {
@@ -129,8 +161,8 @@ export function startJob(opts: JobOptions): JobHandle {
     }
   };
 
-  const safeTick = () => {
-    tick().catch((err) => error(`[job:${name}] scheduler error`, err));
+  const safeTick = (resumeBefore?: number) => {
+    tick(resumeBefore).catch((err) => error(`[job:${name}] scheduler error`, err));
   };
 
   if (stamps) {
@@ -158,23 +190,49 @@ export function startJob(opts: JobOptions): JobHandle {
     const initial = clock.setTimeout(() => {
       if (stopped) return;
       safeTick();
-      interval = clock.setInterval(safeTick, intervalMs);
+      interval = clock.setInterval(() => safeTick(), intervalMs);
     }, delay);
+
+    const baseDelay = initialDelayMs ?? intervalMs;
+    const resume = opts.resume;
+    let resumeTimer: ReturnType<typeof setTimeout> | null = null;
+    if (resume && last !== null && delay > baseDelay) {
+      const nextRunAt = bootNow + delay;
+      const ask = () => {
+        resumeTimer = null;
+        if (stopped || clock.now() + resume.minLeadMs > nextRunAt) return;
+        let verdict: ResumeVerdict = "none";
+        try {
+          verdict = resume.check();
+        } catch (err) {
+          error(`[job:${name}] could not tell whether the last run was cut`, err);
+        }
+        if (verdict === "wait") {
+          resumeTimer = clock.setTimeout(ask, resume.recheckMs);
+        } else if (verdict === "resume") {
+          info(`[job:${name}] last run was cut short; finishing it now`);
+          safeTick(nextRunAt);
+        }
+      };
+      resumeTimer = clock.setTimeout(ask, baseDelay);
+    }
     return {
-      tick,
+      tick: () => tick(),
       stop: () => {
         stopped = true;
         clock.clearTimeout(initial);
+        if (resumeTimer !== null) clock.clearTimeout(resumeTimer);
         if (interval !== null) clock.clearInterval(interval);
       },
     };
   }
 
-  const interval = clock.setInterval(safeTick, intervalMs);
-  const initial = initialDelayMs !== undefined ? clock.setTimeout(safeTick, initialDelayMs) : null;
+  const interval = clock.setInterval(() => safeTick(), intervalMs);
+  const initial =
+    initialDelayMs !== undefined ? clock.setTimeout(() => safeTick(), initialDelayMs) : null;
 
   return {
-    tick,
+    tick: () => tick(),
     stop: () => {
       clock.clearInterval(interval);
       if (initial !== null) clock.clearTimeout(initial);
