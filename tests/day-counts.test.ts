@@ -287,6 +287,7 @@ function everyPlace(db: Database, nowMs: number) {
 }
 
 describe("listed by the day, counted later: the built case", () => {
+  afterEach(() => setSystemTime());
   const JAN6 = at("2027-01-06T12:00:00Z");
 
   test("807 on the day; the stored 807 is what every place states on 6 Jan, never 809", () => {
@@ -328,7 +329,11 @@ describe("listed by the day, counted later: the built case", () => {
     db.close();
   });
 
-  test("served: the pages state the stored count once the day is over, by today's clock", async () => {
+  /**
+   * The five pages as one server serves them at the clock's reading, and how
+   * many state the stored count. `over`: 31 Dec 2026 has ended by that clock.
+   */
+  async function servedAt(over: boolean): Promise<number> {
     const db = builtCase();
     for (const t of rolloutTargets("UA")) {
       const end = at(`${t.deadline}T00:00:00Z`) + DAY;
@@ -338,13 +343,13 @@ describe("listed by the day, counted later: the built case", () => {
     }
     countBoth(db);
     const app = createApp(db);
-    const over = deadlinePassed(END_2026, Date.now());
     const UA = SITES.united.canonicalHost;
     let stated = 0;
     for (const path of ["/", "/install-rate", "/timeline", "/timeline/2026-12", "/fleet/737-800"]) {
       const res = await bodyOf(app, path, UA);
       // December's account is served only once December is over.
       if (path !== "/timeline/2026-12" || over) expect(res.status, path).toBe(200);
+      else expect(res.status, path).toBe(404);
       if (res.status !== 200) continue;
       const text = res.text.replace(/<!-- -->/g, "").replace(/&#x27;|\\u0027/g, "'");
       expect(text, path).not.toMatch(/stood at 809|we stored no count for Dec 31, 2026/);
@@ -355,8 +360,28 @@ describe("listed by the day, counted later: the built case", () => {
         expect(text, path).not.toContain("stood at 807");
       }
     }
-    if (over) expect(stated).toBe(5);
     db.close();
+    return stated;
+  }
+
+  // The clock is read once and held there. Left running, a start in the last
+  // seconds of 31 Dec 2026 read `over` before midnight and served pages after
+  // it, which rightly stated the count: the test failed on the clock alone.
+  test("served: the pages state the stored count once the day is over, by today's clock", async () => {
+    const now = Date.now();
+    setSystemTime(new Date(now));
+    const over = deadlinePassed(END_2026, now);
+    expect(await servedAt(over)).toBe(over ? 5 : 0);
+  });
+
+  // Both sides of that midnight on any day the suite runs, a millisecond
+  // apart: what is over is given here, never worked out from the clock.
+  test.each([
+    ["2026-12-31T23:59:59.999Z", "no page states it yet", false],
+    ["2027-01-01T00:00:00.000Z", "all five state the stored count", true],
+  ])("served at %s: %s", async (clock, _said, over) => {
+    setSystemTime(new Date(clock));
+    expect(await servedAt(over)).toBe(over ? 5 : 0);
   });
 });
 
@@ -820,6 +845,99 @@ describe("the job at a set clock: the value each gauge is sent", () => {
       expect(sentTo(calls, GAUGES.DAY_COUNT_YESTERDAY_CLOSED, code), code).toEqual([0]);
     }
     db.close();
+  });
+
+  // The job sends the count on the newest row. Yesterday's row holds another
+  // count here, so a figure read from the day before fails.
+  test("the stored count sent is today's row's, not yesterday's", async () => {
+    const db = makeFreshDb();
+    list(db, "N10001", "2026-12-01");
+    recordDayCounts(db, at("2026-12-31T23:55:00Z"));
+    list(db, "N10002", "2027-01-01");
+    setSystemTime(new Date("2027-01-01T00:05:00Z"));
+    const calls = await runJob(db);
+    expect(getDayCounts(db, "UA").map((r) => [r.day, r.equipped])).toEqual([
+      [END_2026, 1],
+      ["2027-01-01", 2],
+    ]);
+    expect(sentTo(calls, GAUGES.DAY_COUNT_EQUIPPED, "UA")).toEqual([2]);
+    // Yesterday's row is still read for what is its own: it closed its day.
+    expect(sentTo(calls, GAUGES.DAY_COUNT_YESTERDAY_CLOSED, "UA")).toEqual([1]);
+    db.close();
+  });
+
+  // The one case the age monitor's threshold reads (docs/OBSERVABILITY.md,
+  // "The stored day's count"): the job runs and its write fails. The age must
+  // still be sent, 300 more a run, or three failed writes show as nothing.
+  test("a write that fails: the run still sends the age, 300 older each run, and the day stays open", async () => {
+    const failures: string[] = [];
+    const err = spyOn(console, "error").mockImplementation((line: unknown) => {
+      try {
+        const record = JSON.parse(String(line));
+        if (record.level === "error") failures.push(record.message);
+      } catch {
+        // Not a log record.
+      }
+    });
+    const db = makeFreshDb();
+    try {
+      list(db, "N10001", "2026-12-01");
+      setSystemTime(new Date("2026-12-31T23:10:00Z"));
+      expect(sentTo(await runJob(db), GAUGES.DAY_COUNT_AGE_SECONDS, "UA")).toEqual([0]);
+      expect(failures).toEqual([]);
+
+      db.run(
+        "CREATE TRIGGER day_write_fails BEFORE INSERT ON equipped_by_day BEGIN SELECT RAISE(ABORT, 'made to fail'); END"
+      );
+      expect(() => recordDayCounts(db)).toThrow("made to fail");
+      // Listed after the last good write: the live count moves, the row cannot.
+      list(db, "N10002", "2026-12-31");
+
+      const runs: Array<[string, number]> = [
+        ["2026-12-31T23:15:00Z", 300],
+        ["2026-12-31T23:20:00Z", 600],
+        // The third failed write: the monitor's ">= 900".
+        ["2026-12-31T23:25:00Z", 900],
+        ["2026-12-31T23:59:59Z", 2999],
+      ];
+      for (const [clock, age] of runs) {
+        setSystemTime(new Date(clock));
+        const calls = await runJob(db);
+        for (const { code } of enabledAirlines()) {
+          expect(sentTo(calls, GAUGES.DAY_COUNT_AGE_SECONDS, code), `${code} ${clock}`).toEqual([
+            age,
+          ]);
+          expect(sentTo(calls, GAUGES.DAY_COUNT_DAYS_BEHIND, code), `${code} ${clock}`).toEqual([
+            0,
+          ]);
+        }
+        expect(sentTo(calls, GAUGES.DAY_COUNT_EQUIPPED, "UA"), clock).toEqual([1]);
+        // The other gauges of the run are sent as on any run.
+        expect(sentTo(calls, GAUGES.FLEET_EQUIPPED, "UA"), clock).toEqual([2]);
+        expect(
+          calls.some((c) => c.name === GAUGES.DB_TABLE_ROWS && c.tags?.table === "equipped_by_day"),
+          clock
+        ).toBe(true);
+      }
+
+      // Past midnight with the write still failing: 31 Dec was last written
+      // at 23:10, outside its last half hour, so the day did not close.
+      setSystemTime(new Date("2027-01-01T00:05:00Z"));
+      const next = await runJob(db);
+      for (const { code } of enabledAirlines()) {
+        expect(sentTo(next, GAUGES.DAY_COUNT_AGE_SECONDS, code), code).toEqual([3300]);
+        expect(sentTo(next, GAUGES.DAY_COUNT_DAYS_BEHIND, code), code).toEqual([1]);
+        expect(sentTo(next, GAUGES.DAY_COUNT_YESTERDAY_CLOSED, code), code).toEqual([0]);
+      }
+      expect(getDayCounts(db, "UA")).toEqual([
+        { day: END_2026, equipped: 1, recordedAt: sec("2026-12-31T23:10:00Z") },
+      ]);
+      // Each failed write is logged, once a run, and nothing else fails.
+      expect(failures).toEqual(new Array(5).fill("Storing the day's counts failed"));
+    } finally {
+      err.mockRestore();
+      db.close();
+    }
   });
 
   test("a run whose count crosses midnight: the job writes nothing and sends 1 day behind", async () => {
