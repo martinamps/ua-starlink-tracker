@@ -18,6 +18,7 @@ import {
   ROUTES,
   ingestQatarSchedule,
   qatarReadCut,
+  qatarReadResumable,
   startQatarScheduleIngester,
 } from "../src/scripts/qatar-schedule-ingester";
 import {
@@ -66,6 +67,18 @@ const keys = (calls: Call[]) => calls.map((c) => c.key);
 const farCursor = (db: Database) => Number(getMeta(db, "qatarFarOffsetCursor", "QR") ?? 0);
 const coverageRows = (db: Database) =>
   (db.query("SELECT COUNT(*) AS n FROM qatar_fetch_coverage").get() as { n: number }).n;
+const storedRead = (db: Database) => JSON.parse(getMeta(db, "qatarReadProgress", "QR") as string);
+
+/** The most calls any one rolling hour holds. */
+function busiestHour(times: number[]): number {
+  const sorted = [...times].sort((a, b) => a - b);
+  let most = 0;
+  for (let i = 0, from = 0; i < sorted.length; i++) {
+    while (sorted[i] - sorted[from] >= HOUR) from++;
+    most = Math.max(most, i - from + 1);
+  }
+  return most;
+}
 
 /** A wait the test steps through: each step moves the clock on by the
  * wait's length and lets the waiting run look again. */
@@ -166,10 +179,10 @@ describe("a Qatar read a restart cut is finished by the next process", () => {
 
     void ingestQatarSchedule(db, procs[0].fetch, live, { clock, delayMs: 0 });
     await procs[0].died;
-    now += 2 * MIN;
+    now += 40_000;
     void ingestQatarSchedule(db, procs[1].fetch, resuming, { clock, delayMs: 0 });
     await procs[1].died;
-    now += 2 * MIN;
+    now += 40_000;
     const last = await ingestQatarSchedule(db, procs[2].fetch, resuming, { clock, delayMs: 0 });
 
     const asked = procs.flatMap((p) => keys(p.calls));
@@ -188,15 +201,15 @@ describe("a Qatar read a restart cut is finished by the next process", () => {
 
   test("resumed after Doha's midnight, it asks the dates the read began with", async () => {
     const db = makeSyntheticDb();
-    // 23:50 in Doha; the resume lands at 00:02 the next day.
-    const start = Date.parse("2026-12-01T20:50:00Z");
+    // 23:59:30 in Doha; the resume lands at 00:00:30 the next day.
+    const start = Date.parse("2026-12-01T20:59:30Z");
     let now = start;
     const clock = () => now;
     const old = process_({ dieAtCall: 181 });
     void ingestQatarSchedule(db, old.fetch, live, { clock, delayMs: 0 });
     await old.died;
 
-    now = start + 12 * MIN;
+    now = start + MIN;
     const next = process_();
     await ingestQatarSchedule(db, next.fetch, resuming, { clock, delayMs: 0 });
 
@@ -224,7 +237,7 @@ describe("a Qatar read a restart cut is finished by the next process", () => {
       await old.died;
 
       expect(qatarReadCut(newDb, START + 5_000)).toBe("wait");
-      now = START + 2 * MIN;
+      now = START + MIN;
       expect(qatarReadCut(newDb, now)).toBe("resume");
       const next = process_();
       const stats = await ingestQatarSchedule(newDb, next.fetch, resuming, { clock, delayMs: 0 });
@@ -255,7 +268,7 @@ describe("a Qatar read a restart cut is finished by the next process", () => {
     await old.died;
 
     // The new process is mid-read when the old one's stalled call answers.
-    now = START + 2 * MIN;
+    now = START + MIN;
     const next = process_({ dieAtCall: 50 });
     void ingestQatarSchedule(db, next.fetch, resuming, { clock, delayMs: 0 });
     await next.died;
@@ -269,6 +282,56 @@ describe("a Qatar read a restart cut is finished by the next process", () => {
     db.close();
   });
 
+  test("relieved by a taker that stops before its first call, the old process takes no call back", async () => {
+    const db = makeSyntheticDb();
+    let now = START;
+    const clock = () => now;
+    const old = process_({ dieAtCall: 100 });
+    const oldRun = ingestQatarSchedule(db, old.fetch, live, {
+      clock,
+      delayMs: 0,
+      processId: "old",
+    });
+    await old.died;
+
+    // The taker takes the read over and is stopped before it takes a call, so
+    // the stored place is still the old process's next call: the one case in
+    // which the place alone would let the old process read on.
+    now = START + 40_000;
+    const taker = process_();
+    const takerStats = await ingestQatarSchedule(
+      db,
+      taker.fetch,
+      { isCurrent: () => false, resuming: true },
+      { clock, delayMs: 0, processId: "taker" }
+    );
+    expect(takerStats.outcome).toBe("abandoned");
+    expect(taker.calls).toHaveLength(0);
+    expect(storedRead(db).owner).toStartWith("taker/");
+    expect(storedRead(db).next).toBe(100);
+
+    // The old process's stalled call answers: the read is no longer its own.
+    old.answerHungCall([]);
+    expect((await oldRun).outcome).toBe("yielded");
+    expect(old.calls).toHaveLength(100);
+    // Nor does it count its late answer into a read another run holds.
+    expect(storedRead(db).ok).toBe(99);
+
+    now += 31_000;
+    const last = process_();
+    const stats = await ingestQatarSchedule(db, last.fetch, resuming, {
+      clock,
+      delayMs: 0,
+      processId: "last",
+    });
+    expect(stats.resumed_at).toBe(100);
+    const asked = [...keys(old.calls), ...keys(last.calls)];
+    expect(asked).toHaveLength(WHOLE_READ);
+    expect(new Set(asked).size).toBe(WHOLE_READ);
+    expect(storedRead(db).ok).toBe(WHOLE_READ - 1);
+    db.close();
+  });
+
   test("two runs can't both take a cut read: the second waits on the first", async () => {
     const db = makeSyntheticDb();
     let now = START;
@@ -277,7 +340,7 @@ describe("a Qatar read a restart cut is finished by the next process", () => {
     void ingestQatarSchedule(db, old.fetch, live, { clock, delayMs: 0 });
     await old.died;
 
-    now = START + 2 * MIN;
+    now = START + 40_000;
     const first = process_({ dieAtCall: 1 });
     void ingestQatarSchedule(db, first.fetch, resuming, { clock, delayMs: 0 });
     await first.died;
@@ -315,7 +378,7 @@ describe("a Qatar read a restart cut is finished by the next process", () => {
     await old.died;
     expect(farCursor(db)).toBe(cursorBefore);
 
-    now = START + 6 * MIN;
+    now = START + MIN;
     const next = process_();
     const stats = await ingestQatarSchedule(db, next.fetch, resuming, { clock, delayMs: 0 });
 
@@ -349,14 +412,14 @@ describe("a Qatar read a restart cut is finished by the next process", () => {
       .query("SELECT sql FROM sqlite_master WHERE name = 'qatar_equipment_history'")
       .get() as { sql: string };
     db.exec("DROP TABLE qatar_equipment_history");
-    now = START + 2 * MIN;
+    now = START + 40_000;
     const failing = ingestQatarSchedule(db, process_().fetch, resuming, { clock, delayMs: 0 });
     await expect(failing).rejects.toThrow();
     expect(farCursor(db)).toBe(cursorBefore);
     expect(getMeta(db, "lastUpdated", "QR")).toBe("2026-01-01T00:00:00.000Z");
 
     db.exec(ddl.sql);
-    now += MIN;
+    now += 40_000;
     expect(qatarReadCut(db, now)).toBe("resume");
     const stats = await ingestQatarSchedule(db, process_().fetch, resuming, { clock, delayMs: 0 });
     expect(stats.outcome).toBe("partial");
@@ -364,14 +427,31 @@ describe("a Qatar read a restart cut is finished by the next process", () => {
     db.close();
   });
 
+  /** A read Qatar slowed from its first call: cut at call 137, 39 min in. */
+  async function cutLateInItsHour(db: Database, clock: () => number, pass: (ms: number) => void) {
+    const old = process_({ dieAtCall: 137 });
+    const slowFetch = ((o: string, d: string, date: string) => {
+      const answer = old.fetch(o, d, date);
+      if (old.calls.length < 137) pass(17_400);
+      return answer;
+    }) as unknown as typeof fetchByRoute;
+    void ingestQatarSchedule(db, slowFetch, live, { clock, delayMs: 0 });
+    await old.died;
+    expect(clock()).toBeGreaterThan(START + 39 * MIN);
+  }
+
   test("a resumed read stops for the next whole read when its hour runs out", async () => {
     const db = makeSyntheticDb();
     let now = START;
-    const old = process_({ dieAtCall: 137 });
-    void ingestQatarSchedule(db, old.fetch, live, { clock: () => now, delayMs: 0 });
-    await old.died;
+    await cutLateInItsHour(
+      db,
+      () => now,
+      (ms) => {
+        now += ms;
+      }
+    );
 
-    // Qatar turns slow: every call of the resume takes a minute.
+    // Slower still: every call of the resume takes a minute.
     now = START + 40 * MIN;
     const slow = process_({ now: () => now });
     const slowFetch = ((o: string, d: string, date: string) => {
@@ -396,9 +476,13 @@ describe("a Qatar read a restart cut is finished by the next process", () => {
   test("a resumed read stops before the runner's next run, when that comes first", async () => {
     const db = makeSyntheticDb();
     let now = START;
-    const old = process_({ dieAtCall: 137 });
-    void ingestQatarSchedule(db, old.fetch, live, { clock: () => now, delayMs: 0 });
-    await old.died;
+    await cutLateInItsHour(
+      db,
+      () => now,
+      (ms) => {
+        now += ms;
+      }
+    );
 
     now = START + 40 * MIN;
     const slow = process_();
@@ -432,7 +516,7 @@ describe("a Qatar read a restart cut is finished by the next process", () => {
     await old.died;
     expect(db.query("SELECT COUNT(*) AS n FROM qatar_schedule").get()).toEqual({ n: 2 });
 
-    now = START + 2 * MIN;
+    now = START + MIN;
     const stats = await ingestQatarSchedule(db, process_().fetch, resuming, {
       clock,
       delayMs: 0,
@@ -478,12 +562,123 @@ describe("what a resumed read's close may prune", () => {
     await died;
 
     const stats = await ingestQatarSchedule(db, process_().fetch, resuming, {
-      now: START + 2 * MIN,
+      now: START + MIN,
       delayMs: 0,
     });
     expect(stats.outcome).toBe("partial");
     const left = db.query("SELECT flight_number FROM qatar_schedule").all();
     expect(left).toEqual([{ flight_number: "QR701" }]);
+    db.close();
+  });
+});
+
+describe("a boot finishes a cut read only while it is not far behind", () => {
+  const START = Date.parse("2026-12-01T19:49:55Z");
+
+  test("within a minute and a half of its last call, and not after", async () => {
+    const db = makeSyntheticDb();
+    const old = process_({ dieAtCall: 137 });
+    void ingestQatarSchedule(db, old.fetch, live, { now: START, delayMs: 0, processId: "old" });
+    await old.died;
+
+    expect(qatarReadResumable(db, START + 29_999)).toBe("wait");
+    expect(qatarReadResumable(db, START + 30_000)).toBe("resume");
+    expect(qatarReadResumable(db, START + 90_000)).toBe("resume");
+    // A minute and a half old, where a read 40 minutes old is finished above:
+    // what counts is how long it lay, not how old it is.
+    expect(qatarReadResumable(db, START + 90_001)).toBe("none");
+    expect(qatarReadResumable(db, START + 20 * MIN)).toBe("none");
+    // The stored read is a cut one all the same, as a scheduled run sees it.
+    expect(qatarReadCut(db, START + 90_001)).toBe("resume");
+
+    const before = getMeta(db, "qatarReadProgress", "QR") as string;
+    const late = process_();
+    const stats = await ingestQatarSchedule(db, late.fetch, resuming, {
+      now: START + 90_001,
+      delayMs: 0,
+      processId: "new",
+    });
+    expect(stats.outcome).toBe("yielded");
+    expect(late.calls).toHaveLength(0);
+    expect(getMeta(db, "qatarReadProgress", "QR")).toBe(before);
+
+    const inTime = process_();
+    const finished = await ingestQatarSchedule(db, inTime.fetch, resuming, {
+      now: START + 90_000,
+      delayMs: 0,
+      processId: "new",
+    });
+    expect(finished.resumed_at).toBe(137);
+    expect(inTime.calls).toHaveLength(WHOLE_READ - 137);
+    expect(storedRead(db).behindMs).toBe(90_000);
+    db.close();
+  });
+
+  test("the time it lay cut adds up over every cut", async () => {
+    const db = makeSyntheticDb();
+    let now = START;
+    const clock = () => now;
+    const first = process_({ dieAtCall: 50 });
+    void ingestQatarSchedule(db, first.fetch, live, { clock, delayMs: 0 });
+    await first.died;
+    expect(storedRead(db).behindMs).toBe(0);
+
+    now += 50_000;
+    const second = process_({ dieAtCall: 70 });
+    void ingestQatarSchedule(db, second.fetch, resuming, { clock, delayMs: 0 });
+    await second.died;
+    expect(storedRead(db).behindMs).toBe(50_000);
+
+    // Cut again: 40 s more is a minute and a half in all, 41 s is over it.
+    expect(qatarReadResumable(db, now + 40_000)).toBe("resume");
+    expect(qatarReadResumable(db, now + 41_000)).toBe("none");
+    now += 41_000;
+    const third = process_();
+    const stats = await ingestQatarSchedule(db, third.fetch, resuming, { clock, delayMs: 0 });
+    expect(stats.outcome).toBe("yielded");
+    expect(third.calls).toHaveLength(0);
+    expect(storedRead(db).done).toBe(false);
+    db.close();
+  });
+
+  test("a scheduled run that joins a read is not held to it: it finishes the part, and reads no whole one on top", async () => {
+    const db = makeSyntheticDb();
+    const first = process_({ dieAtCall: 15 });
+    void ingestQatarSchedule(db, first.fetch, live, { now: START, delayMs: 0, processId: "old" });
+    await first.died;
+
+    const second = process_();
+    const stats = await ingestQatarSchedule(db, second.fetch, live, {
+      now: START + 5 * MIN,
+      delayMs: 0,
+      processId: "new",
+    });
+    expect(stats.resumed_at).toBe(15);
+    const asked = [...keys(first.calls), ...keys(second.calls)];
+    expect(asked).toHaveLength(WHOLE_READ);
+    expect(new Set(asked).size).toBe(WHOLE_READ);
+    expect(storedRead(db).behindMs).toBe(5 * MIN);
+    db.close();
+  });
+
+  test("a read stored before the count existed starts it from nothing", async () => {
+    const db = makeSyntheticDb();
+    const old = process_({ dieAtCall: 137 });
+    void ingestQatarSchedule(db, old.fetch, live, { now: START, delayMs: 0 });
+    await old.died;
+    const { behindMs, ...asStoredBefore } = storedRead(db);
+    expect(behindMs).toBe(0);
+    setMeta(db, "qatarReadProgress", JSON.stringify(asStoredBefore), "QR");
+
+    expect(qatarReadResumable(db, START + MIN)).toBe("resume");
+    const next = process_();
+    const stats = await ingestQatarSchedule(db, next.fetch, resuming, {
+      now: START + MIN,
+      delayMs: 0,
+    });
+    expect(stats.resumed_at).toBe(137);
+    expect(next.calls).toHaveLength(WHOLE_READ - 137);
+    expect(storedRead(db).behindMs).toBe(MIN);
     db.close();
   });
 });
@@ -703,7 +898,7 @@ describe("what is never taken up again", () => {
     // Even asked to resume, a run finds nothing and asks Qatar nothing.
     const again = process_();
     const resumed = await ingestQatarSchedule(db, again.fetch, resuming, {
-      now: START + 5 * MIN,
+      now: START + MIN,
       delayMs: 0,
     });
     expect(resumed.outcome).toBe("yielded");
@@ -763,10 +958,10 @@ describe("what is never taken up again", () => {
     const stored = JSON.parse(getMeta(db, "qatarReadProgress", "QR") as string);
     setMeta(db, "qatarReadProgress", JSON.stringify({ ...stored, routesKey: "0ther1ist" }), "QR");
 
-    expect(qatarReadCut(db, START + 2 * MIN)).toBe("none");
+    expect(qatarReadCut(db, START + MIN)).toBe("none");
     const next = process_();
     const stats = await ingestQatarSchedule(db, next.fetch, resuming, {
-      now: START + 2 * MIN,
+      now: START + MIN,
       delayMs: 0,
     });
     expect(stats.outcome).toBe("yielded");
@@ -835,6 +1030,7 @@ describe("what is never taken up again", () => {
       ok: null,
       failed: "0",
       done: "false",
+      behindMs: "0",
     };
     expect(Object.keys(broken).sort()).toEqual(Object.keys(good).sort());
     for (const [field, value] of Object.entries(broken)) {
@@ -1006,6 +1202,25 @@ describe("startJob: finishing a run a restart cut", () => {
     expect(b.asked).toEqual([45]);
     expect(b.runs).toEqual([]);
   });
+
+  test("a resumed run is told when the next scheduled run is due; a scheduled run is told nothing", async () => {
+    const tl = timeline(BOOT);
+    const stamps = memoryStamps();
+    stamps.write("t_resume", BOOT - 64_000);
+    const told: Array<number | undefined> = [];
+    const job = startJob({
+      name: "t_resume",
+      intervalMs: HOUR,
+      initialDelayMs: 45_000,
+      stamps,
+      clock: tl.clock,
+      resume: { check: () => "resume", recheckMs: 15_000, minLeadMs: 10 * MIN },
+      run: (ctx) => void told.push(ctx.nextRunAt),
+    });
+    await tl.runUntil(BOOT + HOUR);
+    expect(told).toEqual([BOOT + HOUR - 64_000, undefined]);
+    job.stop();
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1078,6 +1293,9 @@ describe("the deploy of 1 Dec, replayed on the Qatar job", () => {
     expect((byNew.at(-1) as Call).at - at("19:52:03")).toBeLessThan(5 * MIN);
     // The stamp is still the cut read's start.
     expect(metaJobStamps(db).read("qatar_schedule_ingester")).toBe(readStart as number);
+    // Every answer of this stand-in holds no flights. A remainder without any
+    // says nothing about the source, so nothing is held against it.
+    expect(readSourceState(db, "qatar_schedule", "QR")?.lastFailureAt ?? null).toBeNull();
 
     // Nothing more until the hour is up; then one whole read, from that start.
     await tl.runUntil(at("20:49:54"));
@@ -1088,6 +1306,8 @@ describe("the deploy of 1 Dec, replayed on the Qatar job", () => {
     expect(new Set(secondRead.map((c) => c.key)).size).toBe(WHOLE_READ);
     expect(secondRead[0].at).toBe(at("20:49:55"));
     expect(secondRead.every((c) => c.by === "new")).toBe(true);
+    // A whole read without any is an empty source.
+    expect(readSourceState(db, "qatar_schedule", "QR")?.lastFailureKind).toBe("empty");
 
     newJob?.stop();
     db.close();
@@ -1216,6 +1436,157 @@ describe("the deploy of 1 Dec, replayed on the Qatar job", () => {
     db.close();
   }, 30_000);
 
+  /** One process's Qatar on a timeline: a call takes `callMs()` of it, and a
+   * killed process's calls never answer. */
+  function standIn(tl: ReturnType<typeof timeline>, callMs: () => number = () => CALL_MS) {
+    const calls: Array<{ by: string; key: string; at: number }> = [];
+    const qatarFor = (by: string) => {
+      const state = { killed: false };
+      const fetch = ((o: string, d: string, date: string) => {
+        if (state.killed) return new Promise<Answer>(() => {});
+        calls.push({ by, key: `${o}-${d}-${date}`, at: tl.clock.now() });
+        return new Promise<Answer>((resolve) => {
+          tl.clock.setTimeout(() => {
+            if (!state.killed) resolve([]);
+          }, callMs());
+        });
+      }) as unknown as typeof fetchByRoute;
+      return { fetch, state };
+    };
+    return { calls, qatarFor };
+  }
+
+  // The history that put 766 calls in one hour: a crash two seconds into the
+  // read, the server back ten minutes on, the whole remainder made then and
+  // the next whole read 50 minutes after it.
+  test("a crash at the read's start, back ten minutes on: the read is left, and no hour holds two reads", async () => {
+    const db = makeSyntheticDb();
+    const tl = timeline(Date.parse("2026-12-01T19:49:10Z"));
+    const at = (hms: string) => Date.parse(`2026-12-01T${hms}Z`);
+    const { calls, qatarFor } = standIn(tl);
+
+    const oldQatar = qatarFor("old");
+    const oldJob = startQatarScheduleIngester(db, {
+      clock: tl.clock,
+      fetchRoute: oldQatar.fetch,
+      delayMs: 0,
+    });
+    await tl.runUntil(at("19:49:57"));
+    oldQatar.state.killed = true;
+    oldJob?.stop();
+    const byOld = calls.length;
+    expect(byOld).toBeGreaterThan(0);
+    expect(byOld).toBeLessThan(10);
+
+    await tl.runUntil(at("19:59:12"));
+    const newJob = startQatarScheduleIngester(db, {
+      clock: tl.clock,
+      fetchRoute: qatarFor("new").fetch,
+      delayMs: 0,
+    });
+    // Nothing is asked until the hour is up; then one whole read.
+    await tl.runUntil(at("20:49:54"));
+    expect(calls).toHaveLength(byOld);
+    await tl.runUntil(at("20:59:00"));
+    const whole = calls.slice(byOld);
+    expect(whole).toHaveLength(WHOLE_READ);
+    expect(new Set(whole.map((c) => c.key)).size).toBe(WHOLE_READ);
+    expect(whole[0].at).toBe(at("20:49:55"));
+    expect(busiestHour(calls.map((c) => c.at))).toBe(WHOLE_READ);
+
+    newJob?.stop();
+    db.close();
+  }, 30_000);
+
+  test("the same crash, back within the minute: the read is finished, and the hour holds little more than one read", async () => {
+    const db = makeSyntheticDb();
+    const tl = timeline(Date.parse("2026-12-01T19:49:10Z"));
+    const at = (hms: string) => Date.parse(`2026-12-01T${hms}Z`);
+    const { calls, qatarFor } = standIn(tl);
+
+    const oldQatar = qatarFor("old");
+    const oldJob = startQatarScheduleIngester(db, {
+      clock: tl.clock,
+      fetchRoute: oldQatar.fetch,
+      delayMs: 0,
+    });
+    await tl.runUntil(at("19:49:57"));
+    oldQatar.state.killed = true;
+    oldJob?.stop();
+    const byOld = calls.length;
+
+    // Down 20 s; the first question comes 45 s after the boot.
+    await tl.runUntil(at("19:50:17"));
+    const newJob = startQatarScheduleIngester(db, {
+      clock: tl.clock,
+      fetchRoute: qatarFor("new").fetch,
+      delayMs: 0,
+    });
+    await tl.runUntil(at("20:00:00"));
+    expect(calls).toHaveLength(WHOLE_READ);
+    expect(new Set(calls.map((c) => c.key)).size).toBe(WHOLE_READ);
+    expect(calls[byOld].at).toBe(at("19:51:02"));
+
+    await tl.runUntil(at("20:59:00"));
+    expect(calls).toHaveLength(2 * WHOLE_READ);
+    // The remainder ran at most a minute and a half late, so an hour that
+    // holds it holds no more of the next read than a read asks in that time.
+    const busiest = busiestHour(calls.map((c) => c.at));
+    expect(busiest).toBeGreaterThan(WHOLE_READ);
+    expect(busiest).toBeLessThanOrEqual(WHOLE_READ + Math.ceil(90_000 / CALL_MS) + 1);
+
+    newJob?.stop();
+    db.close();
+  }, 30_000);
+
+  test("a hand-started read the server finishes stops for the server's own next run", async () => {
+    const db = makeSyntheticDb();
+    const tl = timeline(Date.parse("2026-12-01T19:30:00Z"));
+    const at = (hms: string) => Date.parse(`2026-12-01T${hms}Z`);
+    let callMs = CALL_MS;
+    const { calls, qatarFor } = standIn(tl, () => callMs);
+    // The server last read at 18:49:55, so its next read is due at 19:49:55.
+    // It is down when someone runs the read by hand, which writes no stamp,
+    // and stops it half a minute in.
+    metaJobStamps(db).write("qatar_schedule_ingester", at("18:49:55"));
+    const byHandQatar = qatarFor("hand");
+    void ingestQatarSchedule(db, byHandQatar.fetch, undefined, {
+      clock: () => tl.clock.now(),
+      delayMs: 0,
+      processId: "hand",
+    });
+    await tl.runUntil(at("19:30:30"));
+    byHandQatar.state.killed = true;
+    const byHand = calls.length;
+    expect(byHand).toBeGreaterThan(20);
+
+    // The server boots and finishes it, from a Qatar that now takes half a
+    // minute a call. The read's own hour runs to 20:30; the server's next
+    // run does not wait that long.
+    callMs = 30_000;
+    const job = startQatarScheduleIngester(db, {
+      clock: tl.clock,
+      fetchRoute: qatarFor("server").fetch,
+      delayMs: 0,
+      processId: "server",
+    });
+    await tl.runUntil(at("19:49:54"));
+    const finishing = calls.slice(byHand);
+    expect(finishing[0].at).toBe(at("19:31:15"));
+    expect(finishing.length).toBeGreaterThan(30);
+    expect((finishing.at(-1) as Call).at).toBeLessThan(at("19:48:55"));
+
+    // So that run comes on time, and whole.
+    callMs = CALL_MS;
+    await tl.runUntil(at("19:59:00"));
+    const whole = calls.slice(byHand + finishing.length);
+    expect(whole).toHaveLength(WHOLE_READ);
+    expect(whole[0].at).toBe(at("19:49:55"));
+
+    job?.stop();
+    db.close();
+  }, 30_000);
+
   test("a deploy after the read finished starts nothing", async () => {
     const db = makeSyntheticDb();
     const tl = timeline(Date.parse("2026-12-01T19:49:10Z"));
@@ -1272,13 +1643,14 @@ describe("real processes on one database file", () => {
     const log = (name: string) => join(dir, `${name}.log`);
     const lines = (name: string) =>
       existsSync(log(name)) ? readFileSync(log(name), "utf8").split("\n").filter(Boolean) : [];
+    const exits = new Map<string, number>();
     /** Runs one child to its exit. Bun 1.3.13 closes a child's descriptors a
      * second time when its handle is collected (tests/helpers.ts,
      * closeBrowser), so the collect follows every exit here. */
     const child = async (
       name: string,
       mode: "start" | "resume",
-      opts: { callMs: number; offsetMs?: number; started?: (kill: () => void) => void }
+      opts: { callMs: number; offsetMs?: number; dieAt?: string }
     ): Promise<number> => {
       const proc = Bun.spawn({
         cmd: [
@@ -1291,25 +1663,45 @@ describe("real processes on one database file", () => {
           mode,
           String(opts.callMs),
           String(opts.offsetMs ?? 0),
+          opts.dieAt ?? "never:0",
         ],
         env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" },
         stdin: "ignore",
         stdout: "ignore",
         stderr: "ignore",
       });
-      opts.started?.(() => proc.kill("SIGKILL"));
       const exit = await proc.exited;
+      exits.set(name, exit);
       await closeBrowser(undefined);
       return exit;
     };
-    const until = async (what: () => boolean) => {
+    /** Waits for every named child to have left its mark, and says at once
+     * which one exited without it rather than waiting the 20 s out. */
+    const reached = async (mark: string, names: string[]) => {
       const deadline = Date.now() + 20_000;
-      while (!what()) {
-        if (Date.now() > deadline) throw new Error("the child processes did not get there");
+      for (;;) {
+        const missing = names.filter((n) => !existsSync(`${log(n)}.${mark}`));
+        if (missing.length === 0) return;
+        const gone = missing.find((n) => exits.has(n));
+        if (gone)
+          throw new Error(`child ${gone} exited (${exits.get(gone)}) before it was ${mark}`);
+        if (Date.now() > deadline) throw new Error(`child ${missing.join(", ")} never was ${mark}`);
         await Bun.sleep(5);
       }
     };
-    return { dir, dbPath, go, log, lines, child, until };
+    const storedRead = () => {
+      const db = new Database(dbPath, { readonly: true });
+      try {
+        const row = db.query("SELECT value FROM meta WHERE key = 'QR:qatarReadProgress'").get();
+        return {
+          read: JSON.parse((row as { value: string }).value),
+          coverage: coverageRows(db),
+        };
+      } finally {
+        db.close();
+      }
+    };
+    return { dir, dbPath, go, log, lines, child, reached, storedRead };
   }
   const callsOf = (lines: string[]) => lines.filter((l) => !l.startsWith("#"));
   const closing = (lines: string[]) => lines.find((l) => l.startsWith("#"));
@@ -1319,8 +1711,20 @@ describe("real processes on one database file", () => {
     try {
       const a = s.child("a", "start", { callMs: 2 });
       const b = s.child("b", "start", { callMs: 2 });
-      await s.until(() => existsSync(`${s.log("a")}.ready`) && existsSync(`${s.log("b")}.ready`));
+      await s.reached("ready", ["a", "b"]);
+      // The database's write lock is held here while both come due, so neither
+      // can have written when the other reads: one instant to the database,
+      // however the two are scheduled. A start that is one immediate
+      // transaction queues on the lock, and whoever is second finds the
+      // first's read. A start that reads before it takes the lock has both
+      // read "none stored" by now, and both begin a read once the lock goes.
+      const gate = new Database(s.dbPath);
+      gate.exec("BEGIN IMMEDIATE");
       writeFileSync(s.go, "go");
+      await s.reached("due", ["a", "b"]);
+      await Bun.sleep(300);
+      gate.exec("COMMIT");
+      gate.close();
       expect(await Promise.all([a, b])).toEqual([0, 0]);
 
       const asked = [...callsOf(s.lines("a")), ...callsOf(s.lines("b"))];
@@ -1333,63 +1737,84 @@ describe("real processes on one database file", () => {
         0,
         WHOLE_READ,
       ]);
+      // "Asked nothing" alone can't tell a follower from a second starter
+      // whose own read was overwritten before its first call.
+      for (const name of ["a", "b"]) {
+        const followed = existsSync(`${s.log(name)}.followed`);
+        expect([name, followed]).toEqual([name, closing(s.lines(name)) === "# yielded null"]);
+      }
     } finally {
       rmSync(s.dir, { recursive: true, force: true });
     }
   }, 60_000);
 
-  test("a process killed outright mid-read: the next one makes the calls it had not taken", async () => {
-    const s = scene();
-    try {
-      writeFileSync(s.go, "go");
-      let kill = () => {};
-      const old = s.child("old", "start", {
-        callMs: 5,
-        started: (k) => {
-          kill = k;
-        },
-      });
-      await s.until(() => s.lines("old").length >= 100);
-      kill();
-      expect(await old).not.toBe(0);
-      const byOld = callsOf(s.lines("old"));
-      expect(closing(s.lines("old"))).toBeUndefined();
-      expect(byOld.length).toBeLessThan(WHOLE_READ);
+  // The child kills itself at a chosen place of its call 100 (index from 0):
+  // each of the three places a kill can land, every run. A kill sent from
+  // here landed where it landed: on the rare third place about once in a
+  // hundred runs, and not at all if this process was held up for the second
+  // and a half the child's read took.
+  const KILLED_AT = 100;
+  const kills = [
+    {
+      title: "with a call in flight: the next one makes the calls it had not taken",
+      dieAt: `flying:${KILLED_AT}`,
+      madeByOld: KILLED_AT + 1,
+      madeInAll: WHOLE_READ,
+      resumedAt: KILLED_AT + 1,
+      // The answer in flight is lost.
+      answered: WHOLE_READ - 1,
+      outcome: "partial",
+    },
+    {
+      title: "between taking a call and making it: that one call is made by no one",
+      dieAt: `taken:${KILLED_AT}`,
+      madeByOld: KILLED_AT,
+      madeInAll: WHOLE_READ - 1,
+      resumedAt: KILLED_AT + 1,
+      answered: WHOLE_READ - 1,
+      outcome: "partial",
+    },
+    {
+      title: "between two calls: nothing is lost, and the read the two made is whole",
+      dieAt: `between:${KILLED_AT}`,
+      madeByOld: KILLED_AT,
+      madeInAll: WHOLE_READ,
+      resumedAt: KILLED_AT,
+      answered: WHOLE_READ,
+      outcome: "success",
+    },
+  ];
+  for (const kill of kills) {
+    test(`a process killed outright mid-read, ${kill.title}`, async () => {
+      const s = scene();
+      try {
+        writeFileSync(s.go, "go");
+        expect(await s.child("old", "start", { callMs: 1, dieAt: kill.dieAt })).not.toBe(0);
+        const byOld = callsOf(s.lines("old"));
+        expect(closing(s.lines("old"))).toBeUndefined();
+        expect(byOld).toHaveLength(kill.madeByOld);
 
-      // The next process comes half a minute later by its own clock.
-      expect(await s.child("new", "resume", { callMs: 0, offsetMs: 31_000 })).toBe(0);
+        // The next process comes half a minute later by its own clock.
+        expect(await s.child("new", "resume", { callMs: 0, offsetMs: 31_000 })).toBe(0);
 
-      const byNew = callsOf(s.lines("new"));
-      const asked = [...byOld, ...byNew];
-      expect(new Set(asked).size).toBe(asked.length);
-      // Killed between taking a call and making it, that one call is never
-      // made by anyone; otherwise the two make the whole read.
-      expect([WHOLE_READ - 1, WHOLE_READ]).toContain(asked.length);
-      const end = closing(s.lines("new")) as string;
-      const resumedAt = Number(end.split(" ")[2]);
-      expect([byOld.length, byOld.length + 1]).toContain(resumedAt);
-      expect(byNew).toHaveLength(WHOLE_READ - resumedAt);
+        const byNew = callsOf(s.lines("new"));
+        const asked = [...byOld, ...byNew];
+        expect(new Set(asked).size).toBe(asked.length);
+        expect(asked).toHaveLength(kill.madeInAll);
+        expect(closing(s.lines("new"))).toBe(`# ${kill.outcome} ${kill.resumedAt}`);
+        expect(byNew).toHaveLength(WHOLE_READ - kill.resumedAt);
 
-      const db = new Database(s.dbPath, { readonly: true });
-      const stored = JSON.parse(
-        (
-          db.query("SELECT value FROM meta WHERE key = 'QR:qatarReadProgress'").get() as {
-            value: string;
-          }
-        ).value
-      );
-      expect(stored.done).toBe(true);
-      expect(stored.next).toBe(WHOLE_READ);
-      // The kill lands where it lands. Mostly a call is in flight and its
-      // answer is lost: partial. About once in a hundred it falls between one
-      // call's commit and the next one's take, nothing is lost, and the read
-      // the two made is whole.
-      expect(stored.failed).toBe(0);
-      expect([WHOLE_READ - 1, WHOLE_READ]).toContain(stored.ok);
-      expect(end.split(" ")[1]).toBe(stored.ok === WHOLE_READ ? "success" : "partial");
-      db.close();
-    } finally {
-      rmSync(s.dir, { recursive: true, force: true });
-    }
-  }, 60_000);
+        const { read, coverage } = s.storedRead();
+        expect(read.done).toBe(true);
+        expect(read.next).toBe(WHOLE_READ);
+        expect(read.failed).toBe(0);
+        expect(read.ok).toBe(kill.answered);
+        // An answered call stores its coverage row with its count: a second
+        // witness that the count is neither short nor padded.
+        expect(coverage).toBe(kill.answered);
+      } finally {
+        rmSync(s.dir, { recursive: true, force: true });
+      }
+    }, 60_000);
+  }
 });

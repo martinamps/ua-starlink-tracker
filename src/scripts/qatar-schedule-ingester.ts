@@ -18,6 +18,8 @@
  * (meta QR:qatarReadProgress), and a new process that finds the cursor short
  * and quiet makes the remaining calls. A call is taken once, by one process:
  * the whole read never asks a route and date twice, however often it is cut.
+ * A read that has lain cut too long is left to the next whole read instead
+ * (RESUME_MAX_BEHIND_MS): finished late, its calls would land beside that one's.
  * While a deploy has two processes running, the hour can come due in both;
  * the second follows the first's read instead of starting its own, and
  * finishes it if the first is stopped.
@@ -107,6 +109,21 @@ const RESUME_RECHECK_MS = 15_000;
 // A whole read is about five minutes; one resumed later than this would still
 // be running when the next hourly read is due, and make it skip.
 const RESUME_MIN_LEAD_MS = 10 * 60_000;
+// How far behind a cut read may be when a new process's boot takes it up: the
+// time it has lain between one run's last call and the next run's takeover,
+// added up over every cut. Each call still to make comes that much later than
+// its turn, and so that much nearer the next whole read, which the stamp keeps
+// on the hour: a rolling hour then holds a whole read and what a read asks in
+// that time. Uncapped that reached a second whole read (a crash at the read's
+// start, back ten minutes on: 766 calls in an hour). The read's age is no
+// measure of it: taken up at any age past one read's length, the remainder
+// lands whole in the next read's hour. A deploy costs under READ_QUIET_MS +
+// RESUME_RECHECK_MS, the new process being up and asking; a restart with
+// nothing running costs its gap and STARTUP_DELAY_MS. Their sum lets either
+// through, and holds what rides on an hour's 384 calls to 225 at the pacing
+// floor, about 120 at the usual pace. A read further behind is left, and the
+// next whole read covers it.
+const RESUME_MAX_BEHIND_MS = STARTUP_DELAY_MS + READ_QUIET_MS + RESUME_RECHECK_MS;
 // A scheduled run that meets another process's unfinished read joins it only
 // if it began this recently. In a deploy the two starts are seconds apart.
 const JOIN_MAX_AGE_MS = INTERVAL_MS / 2;
@@ -293,6 +310,9 @@ interface ReadProgress {
   failed: number;
   /** The run that owned it ended it itself, whole or by the breaker. */
   done: boolean;
+  /** How long it has lain cut before each takeover, in all. Absent from a
+   * read stored by the release before this field. */
+  behindMs?: number;
 }
 
 function readProgress(db: Database): ReadProgress | null {
@@ -308,7 +328,8 @@ function readProgress(db: Database): ReadProgress | null {
       !Array.isArray(p.dates) ||
       p.dates.length === 0 ||
       !p.dates.every((d) => typeof d === "string") ||
-      !numbers.every((n) => typeof n === "number" && Number.isFinite(n))
+      !numbers.every((n) => typeof n === "number" && Number.isFinite(n)) ||
+      (p.behindMs !== undefined && !(typeof p.behindMs === "number" && Number.isFinite(p.behindMs)))
     ) {
       return null;
     }
@@ -342,9 +363,7 @@ function changeOwnRead(
     .immediate();
 }
 
-/** Whether the stored read was cut by a restart and can be finished now. */
-export function qatarReadCut(db: Database, nowMs: number = Date.now()): ResumeVerdict {
-  const p = readProgress(db);
+function cutVerdict(p: ReadProgress | null, nowMs: number): ResumeVerdict {
   if (!p || p.done) return "none";
   if (p.routesKey !== ROUTES_KEY) return "none";
   // Past the hour the next whole read is due or running; calls made now would
@@ -355,6 +374,30 @@ export function qatarReadCut(db: Database, nowMs: number = Date.now()): ResumeVe
   if (Math.max(p.startedAt, p.touchedAt) > nowMs + STAMP_SKEW_TOLERANCE_MS) return "none";
   if (nowMs - p.touchedAt < READ_QUIET_MS) return "wait";
   return "resume";
+}
+
+/** What the read's `behindMs` becomes if it is taken over at `nowMs`. */
+function behindIfTakenUp(p: ReadProgress, nowMs: number): number {
+  return (p.behindMs ?? 0) + Math.max(0, nowMs - p.touchedAt);
+}
+
+function resumableVerdict(p: ReadProgress | null, nowMs: number): ResumeVerdict {
+  const verdict = cutVerdict(p, nowMs);
+  if (verdict !== "resume" || !p) return verdict;
+  return behindIfTakenUp(p, nowMs) > RESUME_MAX_BEHIND_MS ? "none" : "resume";
+}
+
+/** Whether the stored read was cut by a restart and can be finished now. */
+export function qatarReadCut(db: Database, nowMs: number = Date.now()): ResumeVerdict {
+  return cutVerdict(readProgress(db), nowMs);
+}
+
+/** The same for a booting process (JobOptions.resume), which finishes a cut
+ * read between two scheduled runs: not one further behind than
+ * RESUME_MAX_BEHIND_MS. A scheduled run that joins a read is an hour from the
+ * next and goes by qatarReadCut alone. */
+export function qatarReadResumable(db: Database, nowMs: number = Date.now()): ResumeVerdict {
+  return resumableVerdict(readProgress(db), nowMs);
 }
 
 /** YYYY-MM-DD in DOH local time (UTC+3, no DST) for an epoch-ms instant. */
@@ -479,7 +522,7 @@ export async function ingestQatarSchedule(
         (): { read: ReadProgress; at: number; resumed: boolean } | "follow" | "leave" => {
           const at = liveMs();
           const stored = readProgress(db);
-          const verdict = qatarReadCut(db, at);
+          const verdict = resuming ? resumableVerdict(stored, at) : cutVerdict(stored, at);
           // A scheduled run joins only another process's read (one this process
           // still holds is a run the runner abandoned) and only a young one:
           // last hour's cut read is a few ms short of an hour old when the run
@@ -491,11 +534,17 @@ export async function ingestQatarSchedule(
                 at - stored.startedAt < JOIN_MAX_AGE_MS));
           if (joinable && verdict === "wait") return "follow";
           if (joinable && verdict === "resume") {
-            const mine = { ...stored, owner: runId, touchedAt: at };
+            const mine = {
+              ...stored,
+              owner: runId,
+              touchedAt: at,
+              behindMs: behindIfTakenUp(stored, at),
+            };
             writeProgress(db, mine);
             return { read: mine, at, resumed: true };
           }
-          // The read it came for, or waited on, is closed or past its hour.
+          // The read it came for, or waited on, is closed, past its hour or
+          // too far behind.
           if (resuming || followed) return "leave";
           // A fresh read replaces whatever is stored: a run still holding the
           // old record yields at its next call.
@@ -512,6 +561,7 @@ export async function ingestQatarSchedule(
             ok: 0,
             failed: 0,
             done: false,
+            behindMs: 0,
           };
           writeProgress(db, fresh);
           return { read: fresh, at, resumed: false };
@@ -829,7 +879,16 @@ export function startQatarScheduleIngester(
     initialDelayMs: STARTUP_DELAY_MS,
     clock: jobClock,
     resume: {
-      check: () => qatarReadCut(db, nowMs()),
+      check: () => {
+        const at = nowMs();
+        const verdict = qatarReadResumable(db, at);
+        if (verdict === "none" && qatarReadCut(db, at) === "resume") {
+          warn(
+            "qatar-schedule-ingester: the cut read has lain too long to finish; leaving it to the next whole read"
+          );
+        }
+        return verdict;
+      },
       recheckMs: RESUME_RECHECK_MS,
       minLeadMs: RESUME_MIN_LEAD_MS,
     },
