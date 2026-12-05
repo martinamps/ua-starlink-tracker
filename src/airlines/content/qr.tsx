@@ -1,7 +1,14 @@
 import { Eyebrow, SECTION_WIDE, StatValue } from "../../components/layout";
 import { fmt } from "../../components/ui/format";
 import { BY_TYPE_SUM_LABEL, ownCountAsOf, ownFigureNote } from "../published-count";
-import { type QatarProgrammeState, listedTypes, qatarProgrammeState } from "../registry";
+import {
+  QATAR_787_GOAL_SAID,
+  QATAR_787_NO_LATER_WORD,
+  type QatarProgrammeState,
+  listedTypes,
+  qatar787GoalPassed,
+  qatarProgrammeState,
+} from "../registry";
 import { formatFactDate } from "../rollout-facts";
 import type { AirlineContent, HeroProps } from "./index";
 
@@ -17,6 +24,13 @@ const withMaker = (names: string[]) => names.map((n) => MAKER[n] ?? n);
 /** "777 and 787-8 done except 11 aircraft", or null when none is held back. */
 const exceptLine = (s: QatarProgrammeState) =>
   s.doneExcept.length > 0 ? `${typeNames(s)} done except ${fmt(s.held)} aircraft` : null;
+
+/** The 787-9 in the flight answer: Qatar's goal as Qatar's, and after its
+ * day that no later word is held (registry.ts, beside the phase table). */
+const rolling787Line = () =>
+  qatar787GoalPassed()
+    ? `A 787-9 may or may not: its installs were ${QATAR_787_GOAL_SAID}, and ${QATAR_787_NO_LATER_WORD}.`
+    : `A 787-9 may or may not yet: its installs were ${QATAR_787_GOAL_SAID}.`;
 
 /** The airline's own newest dated figure; a fact with no count is quoted whole. */
 function OwnFigure() {
@@ -208,9 +222,8 @@ export const content: AirlineContent = {
           q: "Does my Qatar Airways flight have Starlink?",
           a: () => (
             <p>
-              It depends on the aircraft type. <FittedTypes /> A 787-9 may or may not yet; Qatar
-              expects to finish them by the end of 2026. The A380, A330 and narrowbodies don't.
-              Check your flight number and date to see the scheduled type.
+              It depends on the aircraft type. <FittedTypes /> {rolling787Line()} The A380, A330 and
+              narrowbodies don't. Check your flight number and date to see the scheduled type.
             </p>
           ),
         },
