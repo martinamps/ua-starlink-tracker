@@ -171,7 +171,9 @@ type DueWithoutFlight = Record<GatedClass, number>;
  * `noFlight` counts the due planes with no flight united.com can be asked
  * about: the pick passes them without a trace, so a plane that is merely
  * parked read as a re-read that was missed (N74751, 4 Dec 2026). Null on a
- * manual run, and on a tick whose count could not be read.
+ * forced run, which takes no count, and where the count could not be read.
+ * Only the scheduler's tick reports it: a batch run by hand without --force
+ * takes the count and drops it.
  */
 function getPlanesNeedingVerification(
   db: Database,
