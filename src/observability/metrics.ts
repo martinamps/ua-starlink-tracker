@@ -1258,10 +1258,14 @@ export const GAUGES = {
   // Aircraft due a united.com check that the verifier cannot try, because we
   // hold no coming flight united.com can be asked about. Sampled on every
   // verifier tick, zero included; a tick whose count cannot be read sends
-  // none. No check is made or held for them, so nothing else in the telemetry
-  // shows the pass: an aircraft parked for days read as a re-check that was
-  // missed. A gauge, not a counter: the verifier meets the same aircraft on
-  // every tick until we hold a flight for it again.
+  // none. No check is made or held for them, so united_check.held and
+  // vendor.request stay flat: an aircraft parked for days read as a re-check
+  // that was missed. Two counts sit near this one and neither is it: the
+  // flight updater's source.failure{source:flight_schedule, kind:empty} is
+  // each empty schedule answer, any airline's tail, due or not; discovery's
+  // fleet.check_skipped{reason:no_flights} is its own turns. A gauge, not a
+  // counter: the verifier meets the same aircraft on every tick until we hold
+  // a flight for it again.
   // tags: class (settle|reconfirm), airline
   UNITED_CHECK_DUE_NO_FLIGHT: "united_check.due_no_flight",
   // Tails with both a Starlink and a named other-provider clean read in the

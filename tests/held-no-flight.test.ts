@@ -31,6 +31,7 @@ import {
   getLastCheckTimes as getLastCleanChecks,
 } from "../src/database/tails";
 import { GAUGES, metrics } from "../src/observability";
+import { runDiscoveryBatch } from "../src/scripts/fleet-discovery";
 import { dueAtOf, runVerifierTick } from "../src/scripts/starlink-verifier";
 import { createApp } from "../src/server/app";
 import { jsonOf, makeFreshDb, utc } from "./helpers";
@@ -72,19 +73,34 @@ const hold = (db: Database, tail: string) =>
     .run(T0 - 3 * DAY, tail);
 const dropFlights = (db: Database, tail: string) =>
   db.query("DELETE FROM upcoming_flights WHERE tail_number = ?").run(tail);
-const addFlight = (db: Database, tail: string, number: string, departs: number) =>
+const addFlight = (
+  db: Database,
+  tail: string,
+  number: string | null,
+  departs: number,
+  airline = "UA"
+) =>
   db
     .query(
       `INSERT INTO upcoming_flights (tail_number, flight_number, departure_airport, arrival_airport, departure_time, arrival_time, last_updated, airline)
-       VALUES (?, ?, 'KSFO', 'KEWR', ?, ?, ?, 'UA')`
+       VALUES (?, ?, 'KSFO', 'KEWR', ?, ?, ?, ?)`
     )
-    .run(tail, number, departs, departs + 5 * HOUR, T0);
-const departed = (db: Database, tail: string, at: number) =>
+    .run(tail, number, departs, departs + 5 * HOUR, T0, airline);
+const departed = (db: Database, tail: string, at: number, airline = "UA") =>
   db
     .query(
-      "INSERT INTO departure_log (tail_number, airport, departed_at, airline) VALUES (?, 'KSFO', ?, 'UA')"
+      "INSERT INTO departure_log (tail_number, airport, departed_at, airline) VALUES (?, 'KSFO', ?, ?)"
     )
-    .run(tail, at);
+    .run(tail, at, airline);
+/** A second listing row of the tail, as a tail on two of the sheet's tabs has. */
+const listAgain = (db: Database, tail: string) =>
+  db
+    .query(
+      `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, verified_at, airline)
+       SELECT aircraft, wifi, 'second-tab', DateFound, TailNumber, OperatedBy, fleet, verified_wifi, verified_at, airline
+       FROM starlink_planes WHERE TailNumber = ? LIMIT 1`
+    )
+    .run(tail);
 
 /**
  * Twelve listed tails, none due, each with a flight in seven hours. Six are
@@ -111,12 +127,15 @@ function heldFleet() {
   dropFlights(db, farOut);
   departed(db, farOut, T0 - 20 * HOUR);
   addFlight(db, farOut, "UA1002", T0 + 4 * DAY);
-  // Never held a United flight. Another airline's row for the same tail is not one.
+  // Never held a United flight. Alaska's rows for the same tail are not
+  // United's, though each is numbered as a United flight would be: a coming
+  // one the verifier's number rule would take, one that has left and one
+  // archived. (Numbered AS118, the number rule alone refused the coming row,
+  // and the airline filter went untested.)
   dropFlights(db, never);
-  db.query(
-    `INSERT INTO upcoming_flights (tail_number, flight_number, departure_airport, arrival_airport, departure_time, arrival_time, last_updated, airline)
-     VALUES (?, 'AS118', 'KSEA', 'KSAN', ?, ?, ?, 'AS')`
-  ).run(never, T0 + 7 * HOUR, T0 + 10 * HOUR, T0);
+  addFlight(db, never, "UA118", T0 + 7 * HOUR, "AS");
+  addFlight(db, never, "UA117", T0 - 3 * HOUR, "AS");
+  departed(db, never, T0 - 9 * HOUR, "AS");
   // Flying, under an operator's callsign united.com has no page for.
   dropFlights(db, callsign);
   addFlight(db, callsign, "SKW578A", T0 + 7 * HOUR);
@@ -156,6 +175,53 @@ describe("/api/mismatches says whether a held tail can be tried", () => {
       last_scheduled_departure_at: null,
     });
     expect(typeof body.notes.has_flight_to_check).toBe("string");
+    f.db.close();
+  });
+
+  test("a coming flight stored with no number is no flight to look up, and the feed still answers", async () => {
+    const f = heldFleet();
+    // The flight vendor's reader drops a flight with no number, so no row
+    // like this is written today; the feed must not rest on that.
+    dropFlights(f.db, f.flying);
+    addFlight(f.db, f.flying, null, T0 + 7 * HOUR);
+    const body = await jsonOf(createApp(f.db), "/api/mismatches", UA);
+    expect(
+      (body.mismatches as Array<Record<string, unknown>>).find((m) => m.tail_number === f.flying)
+    ).toMatchObject({ has_flight_to_check: false, last_scheduled_departure_at: null });
+    f.db.close();
+  });
+
+  test("where false comes from flights we cannot look up, the last scheduled time is no end of schedule", async () => {
+    const f = heldFleet();
+    addFlight(f.db, f.callsign, "SKW579A", T0 + 11 * HOUR);
+    const rowAt = async (tail: string, sec: number) => {
+      setSystemTime(new Date(sec * 1000));
+      const body = await jsonOf(createApp(f.db), "/api/mismatches", UA);
+      const row = (body.mismatches as Array<Record<string, unknown>>).find(
+        (m) => m.tail_number === tail
+      );
+      return {
+        flag: row?.has_flight_to_check,
+        last: row?.last_scheduled_departure_at,
+        note: body.notes.has_flight_to_check as string,
+      };
+    };
+    // Under a callsign the aircraft goes on flying: the time moves with each
+    // departure and the flag never turns.
+    expect(await rowAt(f.callsign, T0)).toMatchObject({ flag: false, last: null });
+    expect(await rowAt(f.callsign, T0 + 8 * HOUR)).toMatchObject({
+      flag: false,
+      last: iso(T0 + 7 * HOUR),
+    });
+    expect(await rowAt(f.callsign, T0 + 12 * HOUR)).toMatchObject({
+      flag: false,
+      last: iso(T0 + 11 * HOUR),
+    });
+    // Dated too far ahead: a flight is held, so the schedule has not run out.
+    const farOut = await rowAt(f.farOut, T0);
+    expect(farOut).toMatchObject({ flag: false, last: iso(T0 - 20 * HOUR) });
+    expect(farOut.note).toMatch(/callsign/);
+    expect(farOut.note).toMatch(/dated after tomorrow/);
     f.db.close();
   });
 
@@ -323,6 +389,113 @@ describe("the verifier's tick and the feed agree", () => {
       { settle: 3, reconfirm: 0 },
     ]);
     f.db.close();
+  });
+
+  test("a tail on two listing rows is one aircraft in the count, in either class", async () => {
+    const f = heldFleet();
+    const gauge = gaugeSpy();
+    dropFlights(f.db, f.counted);
+    setLastRead(f.db, f.counted, T0 - 5 * DAY);
+    listAgain(f.db, f.parked);
+    listAgain(f.db, f.counted);
+    expect(
+      f.db
+        .query("SELECT TailNumber, COUNT(*) AS n FROM starlink_planes GROUP BY 1 HAVING n > 1")
+        .all()
+    ).toEqual([
+      { TailNumber: f.parked, n: 2 },
+      { TailNumber: f.counted, n: 2 },
+    ]);
+    await runVerifierTick(f.db, f.fleet.verifier);
+    expect(gauge.ticks()).toEqual([{ settle: 4, reconfirm: 1 }]);
+    expect(f.fleet.checks.map((c) => c.tail)).toEqual([f.flying]);
+    f.db.close();
+  });
+
+  describe("a fresh last attempt beside false, both ways the feed's note gives", () => {
+    const feed = async (db: Database) => {
+      const body = await jsonOf(createApp(db), "/api/mismatches", UA);
+      const row = (tail: string) =>
+        (body.mismatches as Array<Record<string, unknown>>).find((m) => m.tail_number === tail);
+      return { row, note: body.notes.has_flight_to_check as string };
+    };
+    /** The stand-in's answer, with the aircraft on the flight named as `tail` and read as Viasat. */
+    const answering = (deps: SimFleet["verifier"], tail: string): SimFleet["verifier"] => ({
+      ...deps,
+      checker: async (...asked) => ({
+        ...(await deps.checker(...asked)),
+        tailNumber: tail,
+        hasStarlink: false,
+        wifiProvider: "Viasat",
+      }),
+    });
+
+    test("the second job finds a flight for itself", async () => {
+      const f = heldFleet();
+      expect((await feed(f.db)).row(f.parked)).toMatchObject({
+        has_flight_to_check: false,
+        last_attempt_at: iso(T0 - 40 * HOUR),
+      });
+      // Every reading we hold of the parked tail says Viasat, so one more
+      // leaves it held. Discovery's turn for it comes first; it asks the flight
+      // vendor's stand-in, which knows a flight our table does not hold.
+      f.db
+        .query(
+          "UPDATE starlink_verification_log SET has_starlink = 0, wifi_provider = 'Viasat' WHERE tail_number = ?"
+        )
+        .run(f.parked);
+      f.db
+        .query("UPDATE united_fleet SET next_check_after = 0 WHERE tail_number = ?")
+        .run(f.parked);
+      const said = await runDiscoveryBatch(f.db, 1, answering(f.fleet.discovery, f.parked));
+      expect(said).toMatchObject({ checked: 1, noFlights: 0 });
+      expect(f.fleet.checks.map((c) => `${c.by} ${c.tail}`)).toEqual([`discovery ${f.parked}`]);
+
+      const after = await feed(f.db);
+      expect(after.row(f.parked)).toMatchObject({
+        has_flight_to_check: false,
+        last_attempt_at: iso(T0),
+        last_attempt_result: "read",
+      });
+      expect(after.note).toMatch(/second job finds flights for itself/);
+      f.db.close();
+    });
+
+    test.each(["verifier", "discovery"] as const)(
+      "met on another aircraft's flight, looked up by the %s job",
+      async (job) => {
+        const f = heldFleet();
+        // The one look-up is of the flying tail's flight; the stand-in answers
+        // that the parked tail is the aircraft on it.
+        if (job === "verifier") {
+          const said = await runVerifierTick(f.db, answering(f.fleet.verifier, f.parked));
+          expect(said).toEqual({ checked: 1, held: null });
+        } else {
+          f.db
+            .query("UPDATE united_fleet SET next_check_after = 0 WHERE tail_number = ?")
+            .run(f.flying);
+          const said = await runDiscoveryBatch(f.db, 1, answering(f.fleet.discovery, f.parked));
+          expect(said).toMatchObject({ checked: 1, noFlights: 0 });
+        }
+        expect(f.fleet.checks.map((c) => `${c.by} ${c.tail}`)).toEqual([`${job} ${f.flying}`]);
+
+        const after = await feed(f.db);
+        expect(after.row(f.parked)).toMatchObject({
+          has_flight_to_check: false,
+          last_attempt_at: iso(T0),
+          last_attempt_result: "read",
+        });
+        expect(after.row(f.flying)).toMatchObject({
+          has_flight_to_check: true,
+          last_attempt_at: iso(T0),
+          last_attempt_result: "other_aircraft",
+        });
+        expect(after.note).toMatch(
+          /either job looks up another aircraft's flight and finds this aircraft/
+        );
+        f.db.close();
+      }
+    );
   });
 });
 
