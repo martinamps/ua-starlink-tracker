@@ -11,7 +11,7 @@
  * same function the page uses; nothing is fetched.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { type CheckFlightBody, renderFlightAnswer, seenNote } from "../src/client/flight-answer";
 import type { DatedAnswer, FlightFacts, PlaneSwap } from "../src/components/check-flight/types";
@@ -23,7 +23,13 @@ const HOUR = 3600;
 const DAY = 86400;
 const MAX = 158;
 const CAVEAT = "Aircraft can be swapped before departure.";
-const now = Math.floor(Date.now() / 1000);
+// The clock is read once, here, and held at that reading while the file's
+// tests run. Left running, a year's turn between this reading and a page
+// parted them: one printed "Jan 1, 2027" where the other expected "Jan 1".
+const NOW_MS = Date.now();
+beforeAll(() => setSystemTime(new Date(NOW_MS)));
+afterAll(() => setSystemTime());
+const now = Math.floor(NOW_MS / 1000);
 const dep = now + DAY;
 const DEP_DAY = new Date(dep * 1000).toISOString().slice(0, 10);
 

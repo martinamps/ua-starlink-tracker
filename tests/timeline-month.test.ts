@@ -7,7 +7,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { aircraftVariantName } from "../src/airlines/aircraft-families";
 import { SITES } from "../src/airlines/registry";
 import type { RolloutTargetDef } from "../src/airlines/targets";
@@ -30,7 +30,6 @@ import { addFleet, bodyOf, makeFreshDb, readableText } from "./helpers";
 const UA = SITES.united.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
 const MONTH = FIRST_ACCOUNT_MONTH;
-const CURRENT = new Date().toISOString().slice(0, 7);
 
 describe("which months have an account", () => {
   test("finished months from the first, never the one in progress", () => {
@@ -330,6 +329,8 @@ describe("the page", () => {
     app = createApp(db);
   });
 
+  afterEach(() => setSystemTime());
+
   test("the reader's rows are the daily series' rows", () => {
     const rows = getInstallsBetween(db, "UA", "2026-11-01", "2026-11-30");
     const daily = getDailyInstalls(db, "UA").filter((d) => d.day.startsWith("2026-11"));
@@ -357,9 +358,13 @@ describe("the page", () => {
     expect(res.text).not.toMatch(/<meta name="keywords"/);
   });
 
-  test("the month a target fell due in answers with its result, once that month is over", async () => {
-    const res = await bodyOf(app, "/timeline/2026-12", UA);
-    if (!isFinishedMonth("2026-12", Date.now())) {
+  /**
+   * December 2026's page as `served` answers it at the clock's reading.
+   * `over`: that month has ended by that clock.
+   */
+  async function decemberAt(served: ReturnType<typeof createApp>, over: boolean) {
+    const res = await bodyOf(served, "/timeline/2026-12", UA);
+    if (!over) {
       expect(res.status).toBe(404);
       return;
     }
@@ -371,6 +376,26 @@ describe("the page", () => {
     );
     expect(page).not.toMatch(/stood at/i);
     expect(page).not.toMatch(/a month for 1 month/);
+  }
+
+  // The clock is read once and held there. Left running, a start in
+  // December's last second could ask for the page on one side of midnight
+  // and read whether the month was over on the other.
+  test("the month a target fell due in answers with its result, once that month is over", async () => {
+    const now = Date.now();
+    setSystemTime(new Date(now));
+    await decemberAt(app, isFinishedMonth("2026-12", now));
+  });
+
+  // Both sides of that month's turn on any day the suite runs, a millisecond
+  // apart: what is over is given here, never worked out from the clock. Each
+  // asks an app of its own, so none answers from what another kept at its clock.
+  test.each([
+    ["2026-12-31T23:59:59.999Z", "in progress, so 404", false],
+    ["2027-01-01T00:00:00.000Z", "over, so its result", true],
+  ])("December 2026 asked at %s: %s", async (clock, _said, over) => {
+    setSystemTime(new Date(clock));
+    await decemberAt(createApp(db), over);
   });
 
   test("the headline strings name their basis and state no month-end total", async () => {
@@ -395,8 +420,13 @@ describe("the page", () => {
   });
 
   test("the month in progress, a month before the first and a bad key answer 404", async () => {
+    // The month in progress is read from the clock here and the clock held.
+    // Read when the file loaded, it was a finished month to a page asked
+    // after the month's turn: December 2026, which has listings, answered 200.
+    const now = Date.now();
+    setSystemTime(new Date(now));
     for (const path of [
-      `/timeline/${CURRENT}`,
+      `/timeline/${new Date(now).toISOString().slice(0, 7)}`,
       `/timeline/${addMonths(FIRST_ACCOUNT_MONTH, -1)}`,
       "/timeline/2026-13",
       "/timeline/nov",

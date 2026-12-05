@@ -8,7 +8,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SITES } from "../src/airlines/registry";
@@ -24,7 +24,13 @@ import { addFleet, addPlane, makeFreshDb, readableText, req } from "./helpers";
 const UA = SITES.united.canonicalHost;
 const HOUR = 3600;
 const DAY = 86400;
-const now = Math.floor(Date.now() / 1000);
+// The clock is read once, here, and held at that reading while the file's
+// tests run. Left running, a UTC midnight between this reading and a check
+// put YESTERDAY outside the day a lookup answers for, and no lookup was made.
+const NOW_MS = Date.now();
+beforeAll(() => setSystemTime(new Date(NOW_MS)));
+afterAll(() => setSystemTime());
+const now = Math.floor(NOW_MS / 1000);
 const isoDay = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
 const at = (day: string, hourUtc: number) =>
   Math.floor(Date.parse(`${day}T00:00:00Z`) / 1000) + hourUtc * HOUR;

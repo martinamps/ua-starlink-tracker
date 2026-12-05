@@ -6,7 +6,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { REPORTED_PANEL_ROWS } from "../src/components/newly-equipped-page";
 import {
@@ -22,7 +22,13 @@ import { bodyOf, jsonOf, makeSyntheticDb, utc } from "./helpers";
 const UA = SITES.united.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
 
-const daysAgo = (n: number) => new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+// The clock is read once, here, and held at that reading while the file's
+// tests run. Read again at each call, a UTC midnight between the seeding and
+// a test made "a day ago" two different days.
+const NOW_MS = Date.now();
+beforeAll(() => setSystemTime(new Date(NOW_MS)));
+afterAll(() => setSystemTime());
+const daysAgo = (n: number) => new Date(NOW_MS - n * 86_400_000).toISOString().slice(0, 10);
 
 function seed(
   db: Database,

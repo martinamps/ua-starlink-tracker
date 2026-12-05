@@ -5,7 +5,7 @@
  * answer and in the FAQPage data alike. It is now built from the dated
  * targets, each in the tense its own date gives it.
  */
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { allFaqEntries } from "../src/airlines/content";
@@ -89,6 +89,7 @@ describe("United's stated targets as one answer, each in its own tense", () => {
 });
 
 describe("the home answer and its FAQPage data say the same sentence", () => {
+  afterEach(() => setSystemTime());
   const entry = allFaqEntries(uaContent).find((e) => e.q === Q);
   if (!entry) throw new Error(`no "${Q}" on United's home page: nothing is tested`);
   const stats = (clock: number, opts: { stored?: boolean }) => ({
@@ -130,7 +131,11 @@ describe("the home answer and its FAQPage data say the same sentence", () => {
 
   test("served: United's home page gives the sentence its own targets give today", async () => {
     const db = openSnapshot();
+    // The clock is read once and held: left running, a start in the target
+    // date's last second read `now` before midnight and served the page
+    // after it, and the test failed on the clock alone.
     const now = Date.now();
+    setSystemTime(new Date(now));
     const page = (await bodyOf(createApp(db), "/", SITES.united.canonicalHost)).text
       .replace(/<!-- -->/g, "")
       .replace(/&#x27;/g, "'");
