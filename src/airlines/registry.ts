@@ -1447,6 +1447,16 @@ export function qatar787GoalPassed(nowMs: number = Date.now()): boolean {
   return deadlinePassed(QATAR_787_GOAL_BY, nowMs);
 }
 
+const QATAR_787_INSTALLS_AFTER_GOAL = `installs were ${QATAR_787_GOAL_SAID}, and ${QATAR_787_NO_LATER_WORD}`;
+
+/** What a by-type flight answer says of an airline's "rolling" types in place
+ * of the shared "mid-installation", or null to keep it, as Hawaiian's 787s
+ * do. That word names no date, but said of Qatar's 787-9 after the day Qatar
+ * named it claims an install nobody has told us is still going. */
+export function rollingLabelOverride(code: AirlineCode, nowMs: number = Date.now()): string | null {
+  return code === "QR" && qatar787GoalPassed(nowMs) ? QATAR_787_INSTALLS_AFTER_GOAL : null;
+}
+
 export const listedTypes = (names: readonly string[]) =>
   names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
 
@@ -1464,7 +1474,7 @@ export function qatarPhaseNote(
       : null,
     state.installing.length > 0
       ? qatar787GoalPassed(nowMs)
-        ? `${listedTypes(state.installing)} installs were ${QATAR_787_GOAL_SAID}, and ${QATAR_787_NO_LATER_WORD}`
+        ? `${listedTypes(state.installing)} ${QATAR_787_INSTALLS_AFTER_GOAL}`
         : `${listedTypes(state.installing)} installs under way (${QATAR_787_GOAL_SAID})`
       : null,
   ].filter((p) => p !== null);
