@@ -17,6 +17,7 @@ import {
   qatar787GoalPassed,
   qatarPhaseNote,
   qatarProgrammeState,
+  rollingLabelOverride,
   wifiPhaseFamilies,
 } from "../src/airlines/registry";
 import { statementAnswer } from "../src/airlines/statement-rule";
@@ -30,10 +31,15 @@ import {
   qatarRollingRouteWords,
   qatarSomeRollingNote,
 } from "../src/api/qatar-verdict";
-import { upsertQatarEquipmentHistory, upsertQatarSchedule } from "../src/database/database";
+import { plainWords } from "../src/client/flight-search";
+import {
+  recordQatarFetchCoverage,
+  upsertQatarEquipmentHistory,
+  upsertQatarSchedule,
+} from "../src/database/database";
 import { createApp } from "../src/server/app";
 import { flightDateWindow } from "../src/utils/airport-tz";
-import { jsonOf, makeFreshDb, mcpTool, readableText, req, utc } from "./helpers";
+import { jsonOf, makeFreshDb, mcpReq, mcpTool, readableText, req, toolText, utc } from "./helpers";
 
 const BEFORE_TURN = "2026-12-31T23:59:59Z";
 const AFTER_TURN = "2027-01-01T00:00:00Z";
@@ -47,6 +53,7 @@ const AHEAD = /\bdue\b|\bexpects?\b|\bwill\b|\bunder way\b|\byet\b/;
 
 const hub = SITES.airline.canonicalHost;
 const qrHost = "qatarstarlinktracker.com";
+type Db = ReturnType<typeof makeFreshDb>;
 
 afterEach(() => setSystemTime());
 
@@ -290,11 +297,13 @@ describe("Qatar's other 787-9 lines turn with the same clock", () => {
   const DATED_NOTE =
     "installs were on track to finish by the end of 2026, Qatar said in August 2026, and we hold no later word from Qatar that they are finished";
   /** The present-tense words, none of which may outlive the goal's day. */
-  const PRESENT = /under way|mid-rollout|still being fitted|being fitted now/;
+  const PRESENT = /under way|mid-rollout|mid-installation|still being fitted|being fitted now/;
+  type Seed = (db: Db, now: number) => void;
 
   /** Schedule for tomorrow: QR9 on a 787-9, QR1 on an A350. Twenty past days:
-   * QR21 all 787-9, QR23 eight 787-9 and twelve A350, QR7 all A350. */
-  function historyApp(nowIso: string): ReturnType<typeof createApp> {
+   * QR21 all 787-9, QR23 eight 787-9 and twelve A350, QR7 all A350. `more`
+   * adds what one answer needs and the others must not see. */
+  function historyApp(nowIso: string, more?: Seed): ReturnType<typeof createApp> {
     setSystemTime(new Date(nowIso));
     const db = makeFreshDb();
     const now = utc(nowIso);
@@ -343,8 +352,42 @@ describe("Qatar's other 787-9 lines turn with the same clock", () => {
         );
       }
     }
+    more?.(db, now);
     return createApp(db);
   }
+
+  /** DOH to LHR read for the asked day and the day before, so a flight with
+   * past days there and no row on the asked day is absent, not unread. */
+  const routeRead: Seed = (db, now) => {
+    for (const date of ["2027-01-01", NEXT_DAY]) {
+      recordQatarFetchCoverage(db, "DOH", "LHR", date, now);
+    }
+  };
+
+  /** QR31, cancelled on each of its twenty past days. */
+  const cancelledDays: Seed = (db, now) => {
+    for (let i = 0; i < 20; i++) {
+      const date = `2026-12-${String(11 + i).padStart(2, "0")}`;
+      const dep = utc(`${date}T06:40:00Z`);
+      upsertQatarEquipmentHistory(
+        db,
+        {
+          flight_number: "QR31",
+          departure_airport: "DOH",
+          service_date: date,
+          arrival_airport: "LHR",
+          departure_time: dep,
+          arrival_time: dep + 7 * 3600,
+          equipment_code: "789",
+          flight_status: "CANCELLED",
+          fetch_origin: "DOH",
+          fetch_destination: "LHR",
+          fetch_date: date,
+        },
+        now
+      );
+    }
+  };
 
   /** One flight and date through every door a flight answer leaves by. */
   async function answers(app: ReturnType<typeof createApp>, flight: string, date: string) {
@@ -359,8 +402,14 @@ describe("Qatar's other 787-9 lines turn with the same clock", () => {
 
   /** Before the turn every door says `before`; after it, `after` and no
    * present-tense word; and no door's shape moves. */
-  async function expectTurn(flight: string, date: string, before: string, after: string) {
-    const b = await answers(historyApp(BEFORE_TURN), flight, date);
+  async function expectTurn(
+    flight: string,
+    date: string,
+    before: string,
+    after: string,
+    more?: Seed
+  ) {
+    const b = await answers(historyApp(BEFORE_TURN, more), flight, date);
     for (const [door, text] of [
       ["check-any-flight", b.any.reason],
       ["check-flight", b.own.reason],
@@ -370,7 +419,7 @@ describe("Qatar's other 787-9 lines turn with the same clock", () => {
       expect(text, `${flight} ${date} ${door}, before`).toContain(before);
       expect(text, `${flight} ${date} ${door}, before`).not.toContain(QATAR_787_NO_LATER_WORD);
     }
-    const a = await answers(historyApp(AFTER_TURN), flight, date);
+    const a = await answers(historyApp(AFTER_TURN, more), flight, date);
     for (const [door, text] of [
       ["check-any-flight", a.any.reason],
       ["check-flight", a.own.reason],
@@ -500,18 +549,23 @@ describe("Qatar's other 787-9 lines turn with the same clock", () => {
     }
   });
 
+  // The last two rows had no test: with either answer pinned to the
+  // before-turn sentence the whole suite once passed at a January clock.
   test.each([
-    ["QR8888", NEXT_DAY, "We haven't observed QR8888 on the Qatar routes we track yet"],
-    ["QR9", LONG_PAST, "No Qatar schedule on record for QR9 on this date."],
-    ["QR23", SEASONS_OUT, "More than a schedule season ahead"],
-  ])(
+    ["QR8888", NEXT_DAY, "We haven't observed QR8888 on the Qatar routes we track yet", undefined],
+    ["QR9", LONG_PAST, "No Qatar schedule on record for QR9 on this date.", undefined],
+    ["QR23", SEASONS_OUT, "More than a schedule season ahead", undefined],
+    ["QR7", NEXT_DAY, "Not in Qatar's published schedule for this date", routeRead],
+    ["QR31", WEEKS_OUT, "Qatar cancelled QR31 on every recent operating day", cancelledDays],
+  ] as const)(
     "with no aircraft to name, %s on %s closes with the sentence of the day",
-    async (flight, date, opens) => {
+    async (flight, date, opens, more) => {
       const { b, a } = await expectTurn(
         flight,
         date,
         qatarFamilySentence(ms(BEFORE_TURN)),
-        qatarFamilySentence(ms(AFTER_TURN))
+        qatarFamilySentence(ms(AFTER_TURN)),
+        more
       );
       expect(b.any.reason).toStartWith(opens);
       expect(a.any.reason).toStartWith(opens);
@@ -543,6 +597,135 @@ describe("Qatar's other 787-9 lines turn with the same clock", () => {
   // listing it as the one type installing, rewrite them: no clock does that.
   test("the 787-9 is the one type the phase table still lists as installing", () => {
     expect(qatarProgrammeState(wifiPhaseFamilies("QR") ?? {}, []).installing).toEqual(["787-9"]);
+  });
+});
+
+/**
+ * One more line: Qatar's forecast by flight number, which names every type's
+ * phase in a sentence shared with Hawaiian, said "B787-9: mid-installation"
+ * at every clock. It is what /api/predict-flight on Qatar's site and
+ * predict_flight_starlink on Qatar's scope answer every QR flight with. The
+ * word stays Hawaiian's, whose 787s it is true of and whose answers the
+ * golden pins, and turns for Qatar alone.
+ */
+describe("Qatar's forecast by type turns with the same clock; Hawaiian's does not", () => {
+  const DATED_NOTE = `installs were ${QATAR_787_GOAL_SAID}, and ${QATAR_787_NO_LATER_WORD}`;
+  const WORD = "mid-installation";
+  const haHost = SITES.hawaiian.canonicalHost;
+  const uaHost = SITES.united.canonicalHost;
+
+  function freshApp(nowIso: string): ReturnType<typeof createApp> {
+    setSystemTime(new Date(nowIso));
+    return createApp(makeFreshDb());
+  }
+
+  /** predict_flight_starlink, with the connector's scope set by its address. */
+  async function predictTool(
+    app: ReturnType<typeof createApp>,
+    host: string,
+    args: Record<string, unknown>,
+    query = ""
+  ) {
+    const params = { name: "predict_flight_starlink", arguments: args };
+    const res = await app.dispatch(mcpReq(host, "tools/call", params, { query }));
+    expect(res.status, `${host}/mcp${query}`).toBe(200);
+    return toolText(await res.json());
+  }
+
+  /** A QR flight through every door that answers it by the type sentence. */
+  async function qatarDoors(nowIso: string) {
+    const app = freshApp(nowIso);
+    const rest = "/api/predict-flight?flight_number=QR9";
+    return {
+      undated: await jsonOf(app, rest, qrHost),
+      dated: await jsonOf(app, `${rest}&date=2027-01-20`, qrHost),
+      own: await predictTool(app, qrHost, { flight_number: "QR9" }),
+      ownDated: await predictTool(app, qrHost, { flight_number: "QR9", date: "2027-01-20" }),
+      scoped: await predictTool(app, uaHost, { flight_number: "QR9" }, "?scope=QR"),
+    };
+  }
+
+  test("the override is Qatar's alone, and only once the goal's day is over", () => {
+    expect(rollingLabelOverride("QR", ms(BEFORE_TURN))).toBeNull();
+    expect(rollingLabelOverride("QR", ms(AFTER_TURN))).toBe(DATED_NOTE);
+    for (const code of Object.keys(AIRLINES).filter((c) => c !== "QR")) {
+      for (const iso of [BEFORE_TURN, AFTER_TURN, "2030-01-01T00:00:00Z"]) {
+        expect(rollingLabelOverride(code, ms(iso)), `${code} ${iso}`).toBeNull();
+      }
+    }
+  });
+
+  test("every door: the 787-9's label turns, and nothing else in the answer moves", async () => {
+    const b = await qatarDoors(BEFORE_TURN);
+    const a = await qatarDoors(AFTER_TURN);
+    const texts = (d: Awaited<ReturnType<typeof qatarDoors>>) =>
+      [
+        ["predict-flight", d.undated.message],
+        ["predict-flight, dated", d.dated.message],
+        ["predict_flight_starlink", d.own.text],
+        ["predict_flight_starlink, dated", d.ownDated.text],
+        ["predict_flight_starlink, ?scope=QR", d.scoped.text],
+      ] as const;
+    const after = texts(a);
+    for (const [i, [door, before]] of texts(b).entries()) {
+      expect(before, `${door}, before`).toContain(`; B787-9: ${WORD}; `);
+      expect(before, `${door}, before`).not.toContain(QATAR_787_NO_LATER_WORD);
+      expect(after[i][1], `${door}, after`).toBe(before.replace(WORD, DATED_NOTE));
+      expect(after[i][1], `${door}, after`).toContain(`; B787-9: ${DATED_NOTE}; `);
+      expect(after[i][1], `${door}, after`).not.toMatch(
+        /mid-installation|under way|being fitted|\bdue\b/
+      );
+    }
+    expect(shapeOf(a.undated)).toEqual(shapeOf(b.undated));
+    expect(shapeOf(a.dated)).toEqual(shapeOf(b.dated));
+    for (const door of ["own", "ownDated", "scoped"] as const) {
+      expect(a[door].isError, door).toBe(b[door].isError);
+    }
+  });
+
+  test("the sentence, word for word, either side of the turn", async () => {
+    const lead =
+      "Starlink on Qatar Airways is determined by aircraft type — B777/A350/B787-8: Starlink (rollout complete); B787-9: ";
+    const rest =
+      "; B777F/B747F/A380/A330/A320/B737: no Starlink. Check a specific flight and date to see which aircraft type is scheduled.";
+    expect((await qatarDoors(BEFORE_TURN)).undated.message).toBe(`${lead}${WORD}${rest}`);
+    expect((await qatarDoors(AFTER_TURN)).undated.message).toBe(
+      `${lead}installs were on track to finish by the end of 2026, Qatar said in August 2026, and we hold no later word from Qatar that they are finished${rest}`
+    );
+  });
+
+  test("Hawaiian's 787s stay mid-installation, byte for byte, at either clock", async () => {
+    const doors = async (iso: string) => {
+      const app = freshApp(iso);
+      return {
+        predict: await jsonOf(app, "/api/predict-flight?flight_number=HA50", haHost),
+        check: await jsonOf(app, "/api/check-flight?flight_number=HA50&date=2027-01-20", haHost),
+        any: await jsonOf(app, "/api/check-any-flight?flight_number=HA50&date=2027-01-20", hub),
+        tool: await mcpTool(app, haHost, "check_flight", {
+          flight_number: "HA50",
+          date: "2027-01-20",
+        }),
+      };
+    };
+    const b = await doors(BEFORE_TURN);
+    const a = await doors(AFTER_TURN);
+    for (const text of [b.predict.message, b.check.message, b.any.reason, b.tool.text]) {
+      expect(text).toContain(`; B787: ${WORD}; `);
+      expect(text).not.toContain("Qatar");
+    }
+    expect(a).toEqual(b);
+  });
+
+  // The hub's page rewrites "mid-installation" for a traveller. The dated
+  // words are already a traveller's, so they pass through as written.
+  test("the page's plain-words rules leave the dated label as it is", async () => {
+    const said = (await qatarDoors(AFTER_TURN)).undated.message as string;
+    const plain = plainWords(said);
+    expect(plain).toContain(`B787-9: ${DATED_NOTE}; `);
+    expect(plain).not.toMatch(/being fitted now|mid-installation/);
+    expect(plainWords((await qatarDoors(BEFORE_TURN)).undated.message)).toContain(
+      "B787-9: being fitted now; "
+    );
   });
 });
 

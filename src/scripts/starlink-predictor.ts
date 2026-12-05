@@ -43,6 +43,7 @@ import {
   isGuideStale,
   programTypeOf,
   publicAirlines,
+  rollingLabelOverride,
   siteForAirline,
   uiAccent,
   wifiPhaseFamilies,
@@ -2072,7 +2073,10 @@ export function describeCarrierPrediction(
     );
   }
   if (answer.kind === "type_split") {
-    const parts = answer.groups.map((g) => `${g.families.join("/")}: ${PHASE_LABEL[g.phase]}`);
+    const rolling = rollingLabelOverride(cfg.code) ?? PHASE_LABEL.rolling;
+    const parts = answer.groups.map(
+      (g) => `${g.families.join("/")}: ${g.phase === "rolling" ? rolling : PHASE_LABEL[g.phase]}`
+    );
     return joinSentences(
       `Starlink on ${cfg.name} is determined by aircraft type — ${parts.join("; ")}`,
       opts.date
