@@ -46,6 +46,15 @@ export const DEDUPE_KEY_SWEEP_INTERVAL_SEC = 6 * 3600;
 /** The promise in the sentence below; the test checks window + sweep fits inside it. */
 export const DEDUPE_KEY_MAX_LIFE_SEC = 24 * 3600;
 
+/**
+ * Reports the table takes in a day, from every network together: several
+ * times the busiest day of the month to 5 Dec 2026.
+ */
+export const MAX_REPORTS_PER_DAY = 1000;
+/** Rows the table keeps; the sweep drops the oldest past this. At least 250
+ * days of reports, and nothing reads a row once its dedupe window has passed. */
+export const MAX_REPORT_ROWS = 250_000;
+
 export const PASSENGER_REPORT_PRIVACY_NOTE = `Your report stores only ${FLIGHT}, ${TIME}, and ${IN_RANGE}. To block repeat reports we also keep ${DEDUPE_KEY}, and erase it within a day.`;
 
 /** The portal the automatic check tries, as a visitor would recognise it. */

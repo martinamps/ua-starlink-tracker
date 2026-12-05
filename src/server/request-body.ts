@@ -1,0 +1,115 @@
+/**
+ * How much a request may post, set once where the server starts.
+ *
+ * Bun holds a declared Content-Length to `maxRequestBodySize` and answers 413
+ * before any handler runs. A body sent with no declared length is counted
+ * here as well, whatever the runtime does with the option: `sizedBodies`
+ * stands before the app and reads such a body itself, up to the same limit.
+ * Within it the app gets the same request with a length; past it the caller
+ * is answered at once and nothing more of the body is kept. The answer asks
+ * for the connection to close: Bun 1.4 closes it, and Bun 1.3 does so only if
+ * the caller asked too, and otherwise reads what still arrives and drops it.
+ *
+ * The limit is far above anything our own callers send: a tap is a few bytes,
+ * a passenger report about 70, a notice sign-up at most 2,048, and an MCP
+ * `initialize` or tool call a few hundred to a couple of thousand
+ * (tests/request-body.test.ts builds the fullest MCP calls).
+ */
+
+import { BASE_RESPONSE_HEADERS } from "../utils/constants";
+import { createLogThrottle } from "../utils/log-throttle";
+import { warn } from "../utils/logger";
+import type { SocketPeer } from "./client-ip";
+import { CACHE, text } from "./respond";
+
+export const MAX_REQUEST_BODY_BYTES = 64 * 1024;
+
+/**
+ * Spread into every Bun.serve of this app. `development: false` keeps Bun's
+ * error page, which prints source, off whatever NODE_ENV says.
+ */
+export const SERVE_OPTIONS = {
+  maxRequestBodySize: MAX_REQUEST_BODY_BYTES,
+  development: false,
+} as const;
+
+type Fetch = (req: Request, server: SocketPeer) => Response | Promise<Response>;
+
+const REFUSAL_LOG_INTERVAL_MS = 60_000;
+const refusalLog = createLogThrottle(REFUSAL_LOG_INTERVAL_MS);
+
+function refuse(status: 400 | 411 | 413, words: string): Response {
+  // One line a minute per answer, with a count of the rest.
+  const suppressed = refusalLog(String(status), Date.now());
+  if (suppressed !== null) warn("request body refused", { status, suppressed });
+  return text(words, "text/plain", {
+    status,
+    cache: CACHE.noStore,
+    headers: { ...BASE_RESPONSE_HEADERS, Connection: "close" },
+  });
+}
+
+/** The body's bytes when it ends within `max`; "over" past it, read no further. */
+async function readWithin(
+  stream: ReadableStream<Uint8Array>,
+  max: number
+): Promise<Uint8Array | "over" | "broken"> {
+  const reader = stream.getReader();
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > max) {
+        void reader.cancel().catch(() => {});
+        return "over";
+      }
+      parts.push(value);
+    }
+  } catch {
+    return "broken";
+  }
+  const bytes = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) {
+    bytes.set(part, at);
+    at += part.byteLength;
+  }
+  return bytes;
+}
+
+/**
+ * Wraps the server's fetch. A request with a declared length, or no body,
+ * passes straight through untouched. One whose body has no declared length is
+ * read here first and reaches the app only if it ended within the limit.
+ */
+export function sizedBodies(next: Fetch, max: number = MAX_REQUEST_BODY_BYTES): Fetch {
+  return (req, server) => {
+    if (!req.headers.has("transfer-encoding")) return next(req, server);
+    // A Host that is no host leaves a bare path here; the app answers it 400
+    // before it waits on anything.
+    if (!URL.canParse(req.url)) return next(req, server);
+    // For some methods (GET and HEAD; OPTIONS and TRACE too on Bun 1.3) Bun
+    // hands over no body, so one sent anyway could not be counted here. No
+    // caller of ours sends one.
+    if (req.body === null) return refuse(411, "Length Required");
+    return readWithin(req.body, max).then((body) => {
+      if (body === "over") return refuse(413, "Payload Too Large");
+      if (body === "broken") return refuse(400, "Bad Request");
+      const headers = new Headers(req.headers);
+      headers.delete("transfer-encoding");
+      headers.set("content-length", String(body.byteLength));
+      let sized: Request;
+      try {
+        sized = new Request(req.url, { method: req.method, headers, body });
+      } catch {
+        // A method the Request constructor won't build.
+        return refuse(400, "Bad Request");
+      }
+      // The socket belongs to the request Bun handed over, not to its copy.
+      return next(sized, { requestIP: () => server.requestIP(req) });
+    });
+  };
+}

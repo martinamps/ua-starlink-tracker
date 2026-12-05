@@ -7585,25 +7585,45 @@ export function isFlightAirborne(
   );
 }
 
-/** Per-(prefix, source, tail) dedupe window — limits ballot-stuffing within
- * one flight without letting the page-load probe row swallow a later manual
- * submission from the same client. */
+/** Per-(network, source) dedupe window: one network's reports count once,
+ * without letting the page-load probe row swallow a later manual submission
+ * from the same client. What a report claims (flight, tail, date) is the
+ * caller's word and is no part of the key: a new claim is not a new report. */
 export function passengerReportSeenRecently(
   db: Database,
   dedupeKey: string,
   source: string,
-  tail: string | null,
   windowSec: number
 ): boolean {
   const since = unixNow() - windowSec;
   const row = db
     .query(
       `SELECT 1 FROM passenger_reports
-       WHERE ip_prefix = ? AND reported_at > ? AND source = ? AND claimed_tail IS ?
+       WHERE ip_prefix = ? AND reported_at > ? AND source = ?
        LIMIT 1`
     )
-    .get(dedupeKey, since, source, tail);
+    .get(dedupeKey, since, source);
   return row !== null;
+}
+
+/** Reports stored since `sinceSec`, from every network together. */
+export function passengerReportsSince(db: Database, sinceSec: number): number {
+  const row = db
+    .query("SELECT COUNT(*) AS n FROM passenger_reports WHERE reported_at > ?")
+    .get(sinceSec) as { n: number };
+  return row.n;
+}
+
+/** Drops the oldest rows past the newest `keep`. Nothing reads a row after
+ * its dedupe window, so the oldest are the ones no reader can miss. */
+export function prunePassengerReports(db: Database, keep: number): number {
+  return db
+    .query(
+      `DELETE FROM passenger_reports WHERE id <= (
+         SELECT id FROM passenger_reports ORDER BY id DESC LIMIT 1 OFFSET ?
+       )`
+    )
+    .run(keep).changes;
 }
 
 /** Upsert anchors keyed by (airline, metric, as-of date) — editing SEED_ANCHORS
