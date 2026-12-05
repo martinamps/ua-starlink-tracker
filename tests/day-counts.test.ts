@@ -10,7 +10,7 @@
  * stored row is said as not stored, with the read-back worded as one.
  */
 import type { Database } from "bun:sqlite";
-import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SITES, enabledAirlines } from "../src/airlines/registry";
@@ -21,6 +21,7 @@ import {
   passedTargetNotes,
   standingSentence,
   statedTargetsAnswer,
+  targetQuantity,
 } from "../src/components/target-words";
 import TimelineMonthPage from "../src/components/timeline-month-page";
 import { programmeHeadlineWithChart } from "../src/database/airline-count";
@@ -104,6 +105,8 @@ function list(db: Database, tail: string, found: string, verifiedWifi: string | 
 }
 
 describe("the day's count is stored by a job that already runs", () => {
+  afterEach(() => setSystemTime());
+
   test("the table is made by the migration, and again by setupTables alone", () => {
     const db = makeFreshDb();
     const cols = db.query("PRAGMA table_info(equipped_by_day)").all() as { name: string }[];
@@ -172,20 +175,22 @@ describe("the day's count is stored by a job that already runs", () => {
   });
 
   test("the five-minute freshness job writes today's row on each run", async () => {
+    // A set clock: at the real one, a run that met midnight would write nothing.
+    setSystemTime(new Date("2026-12-31T23:50:00Z"));
     const db = makeFreshDb();
     list(db, "N10001", "2026-12-01");
     const job = startFreshnessEmitter(db);
     try {
       await job.tick();
-      const today = new Date().toISOString().slice(0, 10);
-      const rows = getDayCounts(db, "UA");
-      expect(rows.map((r) => [r.day, r.equipped])).toEqual([[today, 1]]);
+      expect(getDayCounts(db, "UA")).toEqual([
+        { day: END_2026, equipped: 1, recordedAt: sec("2026-12-31T23:50:00Z") },
+      ]);
       list(db, "N10002", "2026-12-02");
+      setSystemTime(new Date("2026-12-31T23:55:00Z"));
       await job.tick();
-      const again = getDayCounts(db, "UA");
-      // One row still unless midnight fell between the two runs.
-      expect(again.at(-1)?.equipped).toBe(2);
-      expect(again.length).toBeLessThanOrEqual(2);
+      expect(getDayCounts(db, "UA")).toEqual([
+        { day: END_2026, equipped: 2, recordedAt: sec("2026-12-31T23:55:00Z") },
+      ]);
     } finally {
       job.stop();
       db.close();
@@ -407,6 +412,8 @@ describe("the writer's clock across midnight UTC", () => {
  * pages.
  */
 describe("the stored day, as the gauges read it", () => {
+  afterEach(() => setSystemTime());
+
   const ua = (db: Database, nowMs: number) => {
     const s = dayCountStates(db, nowMs).find((x) => x.airline === "UA");
     if (!s) throw new Error("United is not an enabled airline: nothing is tested");
@@ -493,6 +500,8 @@ describe("the stored day, as the gauges read it", () => {
   });
 
   test("the five-minute run sends the four gauges for every enabled airline, airline-tagged", async () => {
+    // A set clock: at the real one, a run that met midnight would send no count.
+    setSystemTime(new Date("2026-12-31T12:00:00Z"));
     const db = makeFreshDb();
     list(db, "N10001", "2026-12-01");
     const calls: Array<{ name: string; value: number; tags?: Record<string, string | number> }> =
@@ -673,12 +682,356 @@ describe("Alaska: the stored row is its own list, and no page states it", () => 
       "INSERT INTO equipped_by_day (airline, day, equipped, recorded_at) VALUES ('AS', '2027-12-31', 4321, ?)"
     ).run(sec("2027-12-31T23:57:00Z"));
     const app = createApp(db);
-    for (const path of ["/", "/install-rate"]) {
+    const read = sqlRun(db);
+    // Alaska serves no month account today (it has no timeline). The month
+    // of its one listing is asked for all the same, so the day it is served
+    // it is under the same watch.
+    for (const path of ["/", "/install-rate", "/timeline/2027-06"]) {
       const res = await bodyOf(app, path, SITES.alaska.canonicalHost);
-      expect(res.status, path).toBe(200);
+      if (!path.startsWith("/timeline/")) expect(res.status, path).toBe(200);
       expect(res.text, path).not.toContain("4,321");
       expect(res.text, path).not.toContain("stood at");
+      // The clock is past its whole-fleet date, and the page reads the clock.
+      if (path === "/") {
+        expect(res.text).toContain("Alaska planned to equip every plane by the end of 2027.");
+        expect(res.text).not.toContain("Alaska plans to equip");
+      }
     }
+    // The pages would read the same with the rows handed over and left unread
+    // (a programme count reads back no day), so the read itself is watched.
+    const ROWS_READ = /\bFROM equipped_by_day\b/;
+    expect(read().filter((sql) => ROWS_READ.test(sql))).toEqual([]);
+    // United's page on the same server does read them: the watch is not blind.
+    await bodyOf(app, "/install-rate", SITES.united.canonicalHost);
+    expect(read().some((sql) => ROWS_READ.test(sql))).toBe(true);
+    db.close();
+  });
+});
+
+type Sent = { name: string; value: number; tags?: Record<string, string | number> };
+
+/** One run of the five-minute job's own tick, with every gauge it sent. */
+async function runJob(db: Database): Promise<Sent[]> {
+  const calls: Sent[] = [];
+  const original = metrics.gauge;
+  metrics.gauge = (name, value, tags) => {
+    calls.push({ name, value, tags });
+  };
+  const job = startFreshnessEmitter(db);
+  try {
+    await job.tick();
+  } finally {
+    job.stop();
+    metrics.gauge = original;
+  }
+  return calls;
+}
+
+/** Every value one airline was sent for a gauge in a run: one, where it was sent. */
+const sentTo = (calls: Sent[], gauge: string, code: string) =>
+  calls
+    .filter((c) => c.name === gauge && c.tags?.airline === normalizeAirlineTag(code))
+    .map((c) => c.value);
+
+/** Every statement prepared on the database from here on, as its SQL. */
+function sqlRun(db: Database): () => string[] {
+  const query = db.query;
+  const seen: string[] = [];
+  db.query = function (this: Database, sql: string) {
+    seen.push(sql);
+    return query.call(this, sql);
+  } as typeof db.query;
+  return () => seen;
+}
+
+/**
+ * Calls `then` once, as a run's count first reads the list. That is where a
+ * real run reads SQLite's own clock (the hangar rule), so a clock moved here
+ * moves between the writer's two readings wherever in the code they sit.
+ */
+function onFirstCount(db: Database, then: () => void): () => boolean {
+  const query = db.query;
+  let fired = false;
+  db.query = function (this: Database, sql: string) {
+    if (!fired && /\bFROM starlink_planes\b/.test(sql)) {
+      fired = true;
+      then();
+    }
+    return query.call(this, sql);
+  } as typeof db.query;
+  return () => fired;
+}
+
+/**
+ * The four figures as the job sends them. The states are tested above; here
+ * the job's own run is read at metrics.gauge, so a figure sent upside down,
+ * or sent under another's name, fails. Every clock is set and stands still:
+ * no run here can meet a real midnight.
+ */
+describe("the job at a set clock: the value each gauge is sent", () => {
+  afterEach(() => setSystemTime());
+
+  test("1 Jan 2027 00:05 after a write at 23:55: closed 1, 0 days behind, age 0, for every airline", async () => {
+    const db = makeFreshDb();
+    list(db, "N10001", "2026-12-01");
+    recordDayCounts(db, at("2026-12-31T23:55:00Z"));
+    setSystemTime(new Date("2027-01-01T00:05:00Z"));
+    const calls = await runJob(db);
+    for (const { code } of enabledAirlines()) {
+      expect(sentTo(calls, GAUGES.DAY_COUNT_YESTERDAY_CLOSED, code), code).toEqual([1]);
+      expect(sentTo(calls, GAUGES.DAY_COUNT_DAYS_BEHIND, code), code).toEqual([0]);
+      expect(sentTo(calls, GAUGES.DAY_COUNT_AGE_SECONDS, code), code).toEqual([0]);
+    }
+    expect(sentTo(calls, GAUGES.DAY_COUNT_EQUIPPED, "UA")).toEqual([1]);
+    db.close();
+  });
+
+  // 31 Dec's last write, and what the run at 00:05 on 1 Jan sends for it. The
+  // edge is the pages' own half hour: 23:29:59 is outside it, 23:30:00 inside.
+  test.each([
+    ["15:00:00", 0],
+    ["23:29:59", 0],
+    ["23:30:00", 1],
+    ["23:59:59", 1],
+  ])("31 Dec last written at %s: yesterday_closed is sent as %d", async (time, closed) => {
+    const db = makeFreshDb();
+    list(db, "N10001", "2026-12-01");
+    recordDayCounts(db, at(`2026-12-31T${time}Z`));
+    setSystemTime(new Date("2027-01-01T00:05:00Z"));
+    const calls = await runJob(db);
+    for (const { code } of enabledAirlines()) {
+      expect(sentTo(calls, GAUGES.DAY_COUNT_YESTERDAY_CLOSED, code), code).toEqual([closed]);
+    }
+    // The run wrote 1 Jan's row itself, so nothing else shows the miss.
+    expect(sentTo(calls, GAUGES.DAY_COUNT_DAYS_BEHIND, "UA")).toEqual([0]);
+    expect(sentTo(calls, GAUGES.DAY_COUNT_AGE_SECONDS, "UA")).toEqual([0]);
+    // The gauge and the pages read one rule.
+    expect(closingCount(getDayCounts(db, "UA"), END_2026) !== null).toBe(closed === 1);
+    db.close();
+  });
+
+  test("no row at all for 31 Dec: yesterday_closed is sent as 0", async () => {
+    const db = makeFreshDb();
+    list(db, "N10001", "2026-12-01");
+    recordDayCounts(db, at("2026-12-30T23:55:00Z"));
+    setSystemTime(new Date("2027-01-01T00:05:00Z"));
+    const calls = await runJob(db);
+    for (const { code } of enabledAirlines()) {
+      expect(sentTo(calls, GAUGES.DAY_COUNT_YESTERDAY_CLOSED, code), code).toEqual([0]);
+    }
+    db.close();
+  });
+
+  test("a run whose count crosses midnight: the job writes nothing and sends 1 day behind", async () => {
+    const db = makeFreshDb();
+    list(db, "N10001", "2026-12-01");
+    recordDayCounts(db, at("2026-12-31T23:55:00Z"));
+    list(db, "N10002", "2026-12-31");
+    setSystemTime(new Date("2026-12-31T23:59:59.998Z"));
+    const crossed = onFirstCount(db, () => setSystemTime(new Date("2027-01-01T00:00:00.002Z")));
+    const calls = await runJob(db);
+    expect(crossed()).toBe(true);
+    // The job gives the writer the running clock, so its second reading saw
+    // the new day: the row of 23:55 stands, with the count it held.
+    expect(getDayCounts(db, "UA")).toEqual([
+      { day: END_2026, equipped: 1, recordedAt: sec("2026-12-31T23:55:00Z") },
+    ]);
+    // A skipped run is neither logged nor counted: these gauges are its trace.
+    expect(sentTo(calls, GAUGES.DAY_COUNT_DAYS_BEHIND, "UA")).toEqual([1]);
+    expect(sentTo(calls, GAUGES.DAY_COUNT_AGE_SECONDS, "UA")).toEqual([300]);
+    expect(sentTo(calls, GAUGES.DAY_COUNT_YESTERDAY_CLOSED, "UA")).toEqual([1]);
+    expect(sentTo(calls, GAUGES.DAY_COUNT_EQUIPPED, "UA")).toEqual([1]);
+    db.close();
+  });
+
+  test("the writer checks the day after its counts are in, not before them", () => {
+    const db = makeFreshDb();
+    list(db, "N10001", "2026-12-01");
+    expect(recordDayCounts(db, at("2026-12-31T23:55:00Z"))).toBe(true);
+    list(db, "N10002", "2026-12-31");
+    // Midnight falls while the count runs, wherever the readings sit around it.
+    const counted = onFirstCount(db, () => {});
+    const clock = () => at(counted() ? "2027-01-01T00:00:00.002Z" : "2026-12-31T23:59:59.998Z");
+    expect(recordDayCounts(db, clock)).toBe(false);
+    expect(counted()).toBe(true);
+    expect(getDayCounts(db, "UA")).toEqual([
+      { day: END_2026, equipped: 1, recordedAt: sec("2026-12-31T23:55:00Z") },
+    ]);
+    db.close();
+  });
+});
+
+/**
+ * Yesterday's result is logged by the first run of each UTC day and by no
+ * later one: a warning naming the airlines whose day did not close, or one
+ * line saying all did. The days here are ones no other test's clock reads,
+ * since the job remembers the last day it logged for the life of the process.
+ */
+describe("the day's log line", () => {
+  afterEach(() => setSystemTime());
+
+  test("once a day: the all-clear at info, a missed evening at warn, and no line on later runs", async () => {
+    const lines: Array<{ level: string; message: string }> = [];
+    const keep = (line: unknown) => {
+      try {
+        const record = JSON.parse(String(line));
+        if (
+          /^(Every airline's count for|No count stored in the last half hour of)/.test(
+            record.message
+          )
+        ) {
+          lines.push({ level: record.level, message: record.message });
+        }
+      } catch {
+        // Not a log record.
+      }
+    };
+    const out = spyOn(console, "log").mockImplementation(keep);
+    const err = spyOn(console, "error").mockImplementation(keep);
+    const db = makeFreshDb();
+    try {
+      recordDayCounts(db, at("2029-03-09T23:55:00Z"));
+      setSystemTime(new Date("2029-03-10T00:05:00Z"));
+      await runJob(db);
+      expect(lines).toEqual([
+        {
+          level: "info",
+          message:
+            "Every airline's count for 2029-03-09 was stored in the day's last half hour UTC",
+        },
+      ]);
+      for (const later of ["2029-03-10T00:10:00Z", "2029-03-10T12:00:00Z"]) {
+        setSystemTime(new Date(later));
+        await runJob(db);
+        expect(lines.length, later).toBe(1);
+      }
+
+      // Stopped from noon on the 10th until 00:05 on the 11th.
+      setSystemTime(new Date("2029-03-11T00:05:00Z"));
+      await runJob(db);
+      expect(lines.length).toBe(2);
+      expect(lines[1].level).toBe("warn");
+      expect(lines[1].message).toStartWith(
+        "No count stored in the last half hour of 2029-03-10 UTC for: UA (last write 12:00:00 UTC)"
+      );
+      setSystemTime(new Date("2029-03-11T00:10:00Z"));
+      await runJob(db);
+      expect(lines.length).toBe(2);
+    } finally {
+      out.mockRestore();
+      err.mockRestore();
+      db.close();
+    }
+  });
+});
+
+/**
+ * December's account sets a second sentence beside the stored figure only
+ * where the page shows two counts for one day that differ: the target's day
+ * is the month's last, and the stored count is not the listed-by count.
+ */
+describe("the month account's second sentence: only where two counts for one day differ", () => {
+  afterEach(() => setSystemTime());
+  const SECOND = "is today's count by listing date";
+  const STORED = "That is the count this site stored at the end of that day, UTC.";
+
+  test("served: where the stored count and the listed-by count agree, one figure and no second sentence", async () => {
+    const db = builtCase();
+    recordDayCounts(db, at("2026-12-31T23:57:00Z"));
+    // Nothing held on the day is counted later: both counts are 807.
+    setSystemTime(new Date("2027-01-06T12:00:00Z"));
+    const res = await bodyOf(createApp(db), "/timeline/2026-12", SITES.united.canonicalHost);
+    expect(res.status).toBe(200);
+    const text = plain(res.text.replace(/<!-- -->/g, ""));
+    expect(text).toContain("stood at 807 on Dec 31, 2026");
+    expect(text).toContain(STORED);
+    expect(text).not.toContain(SECOND);
+    db.close();
+  });
+
+  test("a target dated inside the month: the listed-by stat is another day's, and is not explained", () => {
+    const db = builtCase();
+    countBoth(db);
+    const midMonth = {
+      label: "A made-up figure dated mid-month",
+      deadline: "2026-12-15",
+      count: 800,
+      countWords: "800",
+      statedOn: "2026-10-03",
+      source: { title: "made up", url: "https://example.com/" },
+    };
+    const account = computeMonthAccount({
+      month: "2026-12",
+      listings: getInstallsBetween(db, "UA", "2026-12-01", END_2026),
+      planes: getStarlinkPlanes(db, "UA"),
+      daily: getDailyInstalls(db, "UA"),
+      targets: [midMonth],
+      rosterTotal: 1639,
+      dayCounts: [closingRow("2026-12-15", 795)],
+      firstFlights: [],
+      milestones: [],
+    });
+    // 795 stored on the 15th, 809 counted and listed by the 31st: they differ.
+    expect(account.onListAtEnd).toBe(809);
+    const text = plain(
+      renderToStaticMarkup(
+        React.createElement(TimelineMonthPage, {
+          site: SITES.united,
+          account,
+          months: ["2026-12"],
+          asOf: "a set day",
+        })
+      )
+    );
+    expect(text).toContain("stood at 795 on Dec 15, 2026, 5 short of United's 800");
+    expect(text).toContain(STORED);
+    expect(text).not.toContain(SECOND);
+    db.close();
+  });
+});
+
+describe("the fleet list as a target's measure: 'today' only once the day is over", () => {
+  // No page builds these words before the target's day is over (they stand
+  // beside a count for that day), so the function is read directly.
+  test("a share of our fleet list is said as today's list only after the target's day", () => {
+    const whole = rolloutTargets("UA").find((t) => t.fractionOfTracked === 1);
+    if (!whole) throw new Error("United has no whole-fleet target: nothing is tested");
+    const p = { target: whole, targetCount: 1639, derived: true, atDeadline: null };
+    expect(targetQuantity({ ...p, over: false }, "United")).toBe("all 1,639 on our fleet list");
+    expect(targetQuantity({ ...p, over: true }, "United")).toBe(
+      "all 1,639 on our fleet list today"
+    );
+  });
+});
+
+/**
+ * The home answer names the airline's whole-fleet date in the tense the clock
+ * gives it. The pages call it with no clock, so it has to read the clock on
+ * each request: one server, asked either side of the date.
+ */
+describe("the home answer's tense, as one running server serves it", () => {
+  afterEach(() => setSystemTime());
+
+  test("'plans' in the last minute of 2027, 'planned' from 2028, with no restart between", async () => {
+    const db = builtCase();
+    const app = createApp(db);
+    const home = async () => {
+      const res = await bodyOf(app, "/", SITES.united.canonicalHost);
+      expect(res.status).toBe(200);
+      return plain(res.text.replace(/<!-- -->/g, ""));
+    };
+    setSystemTime(new Date("2027-12-31T23:59:00Z"));
+    const before = await home();
+    expect(before).toContain(
+      "United plans to finish the rollout by the end of 2027. The ERJ-145s are not expected to be part of it."
+    );
+    expect(before).not.toContain("United planned to finish");
+    setSystemTime(new Date("2028-01-06T12:00:00Z"));
+    const after = await home();
+    expect(after).toContain(
+      "United planned to finish the rollout by the end of 2027. The ERJ-145s were not expected to be part of it."
+    );
+    expect(after).not.toContain("United plans to finish");
     db.close();
   });
 });
