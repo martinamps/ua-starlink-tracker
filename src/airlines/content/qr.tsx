@@ -32,6 +32,19 @@ const rolling787Line = () =>
     ? `A 787-9 may or may not: its installs were ${QATAR_787_GOAL_SAID}, and ${QATAR_787_NO_LATER_WORD}.`
     : `A 787-9 may or may not yet: its installs were ${QATAR_787_GOAL_SAID}.`;
 
+// The page's other words on the type still installing turn by the same rule.
+// "Installing", "is fitting … now" and "is being fitted now" name no date, but
+// said after the day Qatar named they claim an install that nobody has told us
+// is still going; from then the page says the goal as Qatar's and that no later
+// word is held, and its two short labels say only that a finish isn't confirmed.
+// Each stays one text node at either clock: React writes a marker between two,
+// so a line split in the source would move the page's bytes before the turn.
+const installsAfterGoal = (types: string) =>
+  `${types} installs were ${QATAR_787_GOAL_SAID}, and ${QATAR_787_NO_LATER_WORD}`;
+
+/** The header strip's and the status tile's word for the installing types. */
+const installingLabel = () => (qatar787GoalPassed() ? "not confirmed finished" : "installing");
+
 /** The airline's own newest dated figure; a fact with no count is quoted whole. */
 function OwnFigure() {
   const note = ownFigureNote("QR");
@@ -87,7 +100,7 @@ const QRHero = ({ stats, statSentence }: HeroProps) => {
   const s = qatarProgrammeState();
   const rest = [
     exceptLine(s),
-    s.installing.length > 0 ? `${listedTypes(s.installing)} installing` : null,
+    s.installing.length > 0 ? `${listedTypes(s.installing)} ${installingLabel()}` : null,
   ].filter((l) => l !== null);
   return (
     <div className={SECTION_WIDE}>
@@ -163,7 +176,8 @@ export const content: AirlineContent = {
       ) : null,
       s.installing.length > 0 ? (
         <span key="installing">
-          <span className="text-accent">{listedTypes(s.installing)}</span> installing
+          <span className="text-accent">{listedTypes(s.installing)}</span>
+          {` ${installingLabel()}`}
         </span>
       ) : null,
     ].filter((n) => n !== null);
@@ -171,6 +185,7 @@ export const content: AirlineContent = {
 
   intro: () => {
     const s = qatarProgrammeState();
+    const passed = qatar787GoalPassed();
     return (
       <>
         Qatar Airways has free Starlink Wi-Fi on every {listedTypes(withMaker(s.done))}
@@ -181,8 +196,8 @@ export const content: AirlineContent = {
             {s.heldGroups} aircraft that aren't confirmed
           </>
         )}
-        {s.installing.length > 0 && <>, and is fitting its {plural(s.installing)} now</>}. The A380,
-        A330 and narrowbodies are not in the programme.
+        {s.installing.length > 0 && !passed && <>, and is fitting its {plural(s.installing)} now</>}
+        {`.${s.installing.length > 0 && passed ? ` Its ${installsAfterGoal(listedTypes(s.installing))}.` : ""} The A380, A330 and narrowbodies are not in the programme.`}
       </>
     );
   },
@@ -201,10 +216,11 @@ export const content: AirlineContent = {
           q: "Which Qatar Airways aircraft have Starlink?",
           a: () => (
             <p>
-              Qatar Airways reports its passenger Boeing 777 and Airbus A350 fleets fully fitted
-              (both finished by December 2025) and its Boeing 787-8 fleet since August 2026. The
-              787-9 fleet is being fitted now. The A380, A330, A320-family narrowbodies and
-              freighters are not in the programme.
+              {`Qatar Airways reports its passenger Boeing 777 and Airbus A350 fleets fully fitted (both finished by December 2025) and its Boeing 787-8 fleet since August 2026. ${
+                qatar787GoalPassed()
+                  ? `The ${installsAfterGoal("787-9")}.`
+                  : "The 787-9 fleet is being fitted now."
+              } The A380, A330, A320-family narrowbodies and freighters are not in the programme.`}
               <HeldBackNote />
             </p>
           ),

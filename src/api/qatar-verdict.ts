@@ -630,8 +630,20 @@ function typesText(rows: readonly QatarLeg[]): string {
   return [...new Set(rows.map((r) => qatarEquipmentName(r.equipment_code)))].join(", ");
 }
 
-export const QATAR_FAMILY_SENTENCE =
-  "Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; A380, A330 and narrowbodies aren't in the program.";
+// Each place below that speaks of the 787-9's installs turns with the clock
+// rule beside the phase table (registry.ts): in the present until the day
+// Qatar named is over, then Qatar's goal as Qatar's and that no later word is
+// held. "Under way", "mid-rollout" and "still being fitted" name no date, but
+// said after that day they claim an install nobody has told us is still going.
+const INSTALLS_AFTER_GOAL = `installs were ${QATAR_787_GOAL_SAID}, and ${QATAR_787_NO_LATER_WORD}`;
+
+/** Qatar's programme by type, closing every answer with no aircraft to name. */
+export function qatarFamilySentence(nowMs: number = Date.now()): string {
+  const installs = qatar787GoalPassed(nowMs)
+    ? `787-9 ${INSTALLS_AFTER_GOAL}`
+    : "787-9 installs are under way";
+  return `Qatar reports its 777, A350 and 787-8 fleets fitted; ${installs}; A380, A330 and narrowbodies aren't in the program.`;
+}
 
 export const QATAR_LOOKUP_LLMS_LINE =
   "/api/check-any-flight and MCP check_flight answer flight numbers on selected Qatar routes by Qatar's published aircraft type (~6 days out), then by the last 28 days of observed types. No tail-level check.";
@@ -641,8 +653,31 @@ export const QATAR_LOOKUP_LLMS_LINE =
  * from Qatar is held (registry.ts, beside the phase table). */
 export function qatarRollingNote(nowMs: number = Date.now()): string {
   return qatar787GoalPassed(nowMs)
-    ? `Qatar's 787-9 Starlink installs were ${QATAR_787_GOAL_SAID}, and ${QATAR_787_NO_LATER_WORD}; this aircraft may or may not be equipped.`
+    ? `Qatar's 787-9 Starlink ${INSTALLS_AFTER_GOAL}; this aircraft may or may not be equipped.`
     : `Qatar's 787-9 Starlink installs are under way (${QATAR_787_GOAL_SAID}); this aircraft may or may not be equipped yet.`;
+}
+
+/** Said under a flight's past days when some, not most, were 787-9s. */
+export function qatarSomeRollingNote(nowMs: number = Date.now()): string {
+  return qatar787GoalPassed(nowMs)
+    ? `787-9 ${INSTALLS_AFTER_GOAL}.`
+    : "787-9 installs are mid-rollout.";
+}
+
+/** A route's departures on the 787-9, for the assistant's route line: `count`
+ * closes the tally and `sentence`, empty until the goal's day is over, follows
+ * the line's flight numbers, where its commas can't be read into the list. */
+export function qatarRollingRouteWords(
+  rolling: number,
+  nowMs: number = Date.now()
+): { count: string; sentence: string } {
+  if (rolling <= 0) return { count: "", sentence: "" };
+  return qatar787GoalPassed(nowMs)
+    ? {
+        count: `, ${rolling} more on the 787-9`,
+        sentence: ` Qatar's 787-9 Starlink ${INSTALLS_AFTER_GOAL}.`,
+      }
+    : { count: `, ${rolling} more on a type still being fitted`, sentence: "" };
 }
 
 function scheduleAnswer(
@@ -842,26 +877,33 @@ export function resolveQatarVerdict(
 
 // ── Shared copy (REST + MCP render the same sentences) ──────────────────────
 
-export function qatarNoDataReason(v: Extract<QatarVerdict, { kind: "qatar_no_data" }>): string {
+export function qatarNoDataReason(
+  v: Extract<QatarVerdict, { kind: "qatar_no_data" }>,
+  nowMs: number = Date.now()
+): string {
+  const family = qatarFamilySentence(nowMs);
   switch (v.reason) {
     case "not_scheduled":
-      return `Not in Qatar's published schedule for this date on the routes we track (selected Qatar routes only; Qatar publishes the aircraft about a week out). ${QATAR_FAMILY_SENTENCE}`;
+      return `Not in Qatar's published schedule for this date on the routes we track (selected Qatar routes only; Qatar publishes the aircraft about a week out). ${family}`;
     case "past":
-      return `No Qatar schedule on record for ${v.normalized} on this date. ${QATAR_FAMILY_SENTENCE}`;
+      return `No Qatar schedule on record for ${v.normalized} on this date. ${family}`;
     case "all_cancelled":
-      return `Qatar cancelled ${v.normalized} on every recent operating day we track (last ${QATAR_HISTORY_WINDOW_DAYS} days), so there's no aircraft pattern to estimate from. ${QATAR_FAMILY_SENTENCE}`;
+      return `Qatar cancelled ${v.normalized} on every recent operating day we track (last ${QATAR_HISTORY_WINDOW_DAYS} days), so there's no aircraft pattern to estimate from. ${family}`;
     case "not_on_leg":
       return `${v.normalized} doesn't operate ${v.asked ?? "that leg"} on this date${v.flies ? `; it flies ${v.flies}` : ""}.`;
     default:
-      return `We haven't observed ${v.normalized} on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft about a week out). ${QATAR_FAMILY_SENTENCE}`;
+      return `We haven't observed ${v.normalized} on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft about a week out). ${family}`;
   }
 }
 
 const pctFloor = (p: number) => Math.floor(p * 100);
 
-export function qatarHistoryReason(v: Extract<QatarVerdict, { kind: "qatar_history" }>): string {
+export function qatarHistoryReason(
+  v: Extract<QatarVerdict, { kind: "qatar_history" }>,
+  nowMs: number = Date.now()
+): string {
   const notes: string[] = [];
-  if (v.rollingDays > 0 && !v.mostlyRolling) notes.push("787-9 installs are mid-rollout.");
+  if (v.rollingDays > 0 && !v.mostlyRolling) notes.push(qatarSomeRollingNote(nowMs));
   const seasonStart = v.season.query ? iataSeasonStart(v.season.query) : null;
   if (v.season.shifted && seasonStart) {
     notes.push(`Schedule season changes ${seasonStart}; equipment may shift.`);
@@ -873,7 +915,7 @@ export function qatarHistoryReason(v: Extract<QatarVerdict, { kind: "qatar_histo
   const partly = v.partly?.length ? ` ${v.partly.map(qatarShareSentence).join(" ")}` : "";
 
   if (v.season.tooFar) {
-    return `More than a schedule season ahead; Qatar's equipment plans aren't observable yet. ${QATAR_FAMILY_SENTENCE}`;
+    return `More than a schedule season ahead; Qatar's equipment plans aren't observable yet. ${qatarFamilySentence(nowMs)}`;
   }
   const mix = qatarMixSentence(v.mix);
   const lastDays = `${v.normalized} over its last ${v.nDays} operating day${v.nDays === 1 ? "" : "s"} (flown and scheduled): ${mix}`;
@@ -881,7 +923,7 @@ export function qatarHistoryReason(v: Extract<QatarVerdict, { kind: "qatar_histo
     const lead = v.scheduledRow
       ? `Scheduled ${qatarEquipmentName(v.scheduledRow.equipment_code)} (Starlink-fitted type), but`
       : "Qatar publishes the aircraft about a week ahead.";
-    return `${lead} ${lastDays} — mostly 787-9. ${qatarRollingNote()}${tail}`;
+    return `${lead} ${lastDays} — mostly 787-9. ${qatarRollingNote(nowMs)}${tail}`;
   }
   if (v.swapRisk && v.scheduledRow && v.probability !== null) {
     const n = v.swapObserved ?? 0;
