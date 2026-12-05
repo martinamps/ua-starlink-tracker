@@ -1261,7 +1261,14 @@ describe("real processes on one database file", () => {
     const dir = mkdtempSync(join(tmpdir(), "qatar-read-procs-"));
     const dbPath = join(dir, "db.sqlite");
     const go = join(dir, "go");
-    openFileDb(dbPath).close();
+    // Left in WAL mode, as production's file has long been: two processes that
+    // both switch a fresh file to WAL in the same instant can deadlock on the
+    // lock upgrade, which SQLite answers with SQLITE_BUSY at once, whatever
+    // the busy_timeout. The loser died in openDatabase and the test waited
+    // out its 20 s for a child that was gone (main's run on #520's merge).
+    const made = openFileDb(dbPath);
+    made.exec("PRAGMA journal_mode = WAL");
+    made.close();
     const log = (name: string) => join(dir, `${name}.log`);
     const lines = (name: string) =>
       existsSync(log(name)) ? readFileSync(log(name), "utf8").split("\n").filter(Boolean) : [];
@@ -1360,7 +1367,6 @@ describe("real processes on one database file", () => {
       expect([WHOLE_READ - 1, WHOLE_READ]).toContain(asked.length);
       const end = closing(s.lines("new")) as string;
       const resumedAt = Number(end.split(" ")[2]);
-      expect(end.split(" ")[1]).toBe("partial");
       expect([byOld.length, byOld.length + 1]).toContain(resumedAt);
       expect(byNew).toHaveLength(WHOLE_READ - resumedAt);
 
@@ -1374,6 +1380,13 @@ describe("real processes on one database file", () => {
       );
       expect(stored.done).toBe(true);
       expect(stored.next).toBe(WHOLE_READ);
+      // The kill lands where it lands. Mostly a call is in flight and its
+      // answer is lost: partial. About once in a hundred it falls between one
+      // call's commit and the next one's take, nothing is lost, and the read
+      // the two made is whole.
+      expect(stored.failed).toBe(0);
+      expect([WHOLE_READ - 1, WHOLE_READ]).toContain(stored.ok);
+      expect(end.split(" ")[1]).toBe(stored.ok === WHOLE_READ ? "success" : "partial");
       db.close();
     } finally {
       rmSync(s.dir, { recursive: true, force: true });
