@@ -689,6 +689,8 @@ max(last_1h):min:starlink.day_count.yesterday_closed{airline:united} < 1
 
 The first query's threshold fires only while the sweep runs and its writes fail: the age then reads about 300, 600 and 900 after one, two and three failed writes. A stopped server or a stopped sweep sends no age, so that is seen only as missing data: set the first monitor to notify on missing data after 10 minutes (two missed sweeps, and twice its 5-minute window), so a stop at 23:25 UTC is told by 23:35, with time to restart before the day's last write. The second fires the morning after a day that did not close. A run whose counting crosses midnight writes nothing, and the row from the run before stands; that run sends an age of about 300 and 1 day behind, and nothing else records it.
 
+Each query's leading `max(...)` is the monitor's own evaluation over its window, a setting apart from the metric's aggregation after the colon (`max`, `min`); Datadog's screen starts it at the average. Both monitors are left on Datadog's default, "Do not require a full window of data". The first rests on it: the sweep sends one point every 5 minutes, and with "Require" a 5-minute window is full only with points in at least two of its minutes, so that monitor would not be evaluated.
+
 ## Tracing
 
 ### Span Names
