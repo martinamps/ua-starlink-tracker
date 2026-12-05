@@ -4823,24 +4823,16 @@ export function datedPageLines(
       ? ` ${forecastNote(dated.body, answerCtx)}`
       : "";
   const day = monthDay(dated.date, answerCtx.nowSec);
-  // The template inserts meta values as they are, and the headline carries a
-  // tail number read from outside feeds: nothing in it may close the attribute
-  // or open a tag. An apostrophe ("doesn't") is safe in both places. The
-  // description is cut to length first, so the cut never splits an entity.
-  const safe = (s: string) =>
-    s.replace(
-      /[&"<>]/g,
-      (c) => ({ "&": "&amp;", '"': "&quot;", "<": "&lt;", ">": "&gt;" })[c] as string
-    );
+  // Plain text, a tail number or type name from outside feeds included: the
+  // template escapes each value once as it fills the page (renderHtml), so
+  // an escape here would show its entities to the reader. Cut to length
+  // here, before that escape, so the cut never splits an entity.
   return {
-    title: safe(
-      `Does ${dated.flightNumber}${datedLegLabel(facts, dated.leg)} on ${day} Have Starlink Wi-Fi?`
-    ),
-    description: safe(
+    title: `Does ${dated.flightNumber}${datedLegLabel(facts, dated.leg)} on ${day} Have Starlink Wi-Fi?`,
+    description:
       answer.firm && dated.seenAt
         ? readBackDescription(seenNote(dated.seenAt), `${answer.headline}.`, plane)
-        : clampMetaDescription(`${answer.headline}.${after}`)
-    ),
+        : clampMetaDescription(`${answer.headline}.${after}`),
   };
 }
 
@@ -5648,13 +5640,10 @@ function flownPageLines(
   const nowSec = unixNow();
   const title = `Did ${flown.flightNumber} on ${monthDay(flown.date, nowSec)} Have Starlink Wi-Fi?`;
   const plane = flownPlaneLine(flown);
-  // The template inserts meta values as they are, and an aircraft type is
-  // text from an outside feed (datedPageLines's rule): cut first, then escape.
+  // Plain text, an aircraft type from an outside feed included, cut to
+  // length here and escaped once by the template (datedPageLines's rule).
   const description = clampMetaDescription(
     `${flownHeadline(flown, nowSec)}.${plane ? ` ${plane}` : ""} ${FLOWN_SCOPE_NOTE}`
-  ).replace(
-    /[&"<>]/g,
-    (c) => ({ "&": "&amp;", '"': "&quot;", "<": "&lt;", ">": "&gt;" })[c] as string
   );
   return {
     siteTitle: title,

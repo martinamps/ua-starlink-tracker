@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SITES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
+import { logFlightAssignments } from "../src/database/assignment-log";
 import { createApp, renderHtml } from "../src/server/app";
 import { addFleet, addFlight, addPlane, bodyOf, makeFreshDb, mcpTool } from "./helpers";
 
@@ -48,6 +49,9 @@ const metaOf = (head: string, attr: string, name: string) =>
 const NOW = Math.floor(Date.now() / 1000);
 const DEPARTS = Math.ceil((NOW + 6 * 3600 - 20 * 3600) / 86_400) * 86_400 + 20 * 3600;
 const DEPARTS_ON = new Date(DEPARTS * 1000).toISOString().slice(0, 10);
+// The same hour five days earlier: a date already over at the airport.
+const FLEW = DEPARTS - 5 * 86_400;
+const FLEW_ON = new Date(FLEW * 1000).toISOString().slice(0, 10);
 
 function seed(type: string, operator: string): Database {
   const db = makeFreshDb();
@@ -61,6 +65,37 @@ function seed(type: string, operator: string): Database {
   return db;
 }
 
+/**
+ * A plane read as another provider, seen assigned to UA49 on the coming date
+ * and on a date already flown: both dated pages name the plane with its type.
+ */
+function seedOtherProvider(type: string): Database {
+  const db = makeFreshDb();
+  addFleet(db, "N557ZZ", "negative", {
+    aircraftType: type,
+    verifiedWifi: "Viasat",
+    verifiedAt: NOW - 86_400,
+  });
+  for (const departure_time of [DEPARTS, FLEW]) {
+    logFlightAssignments(
+      db,
+      "UA",
+      "N557ZZ",
+      [
+        {
+          flight_number: "UA49",
+          departure_airport: "SFO",
+          arrival_airport: "LAX",
+          departure_time,
+          arrival_time: departure_time + 5400,
+        },
+      ],
+      NOW
+    );
+  }
+  return db;
+}
+
 beforeAll(() => {
   setAssignmentFetcher(async () => []);
 });
@@ -68,44 +103,89 @@ afterAll(() => {
   setAssignmentFetcher(null);
 });
 
+/**
+ * One page drawn from two databases that differ by one cell: the head opens
+ * the same elements either way, and every filled value reads back, decoded
+ * once as a browser decodes it, as the ordinary value with the cell swapped
+ * in. A value escaped twice reads back with an entity in it and fails here.
+ */
+async function sameHeadButTheCell(
+  plain: ReturnType<typeof createApp>,
+  marked: ReturnType<typeof createApp>,
+  path: string
+) {
+  const a = await bodyOf(plain, path, HOST);
+  const b = await bodyOf(marked, path, HOST);
+  expect(a.status).toBe(200);
+  expect(b.status).toBe(200);
+  const headA = headOf(a.text);
+  const headB = headOf(b.text);
+  // The cell is on the page at all, or the rest proves nothing.
+  expect(`${titleOf(headA)} ${metaOf(headA, "name", "description")}`).toContain(PLAIN_TYPE);
+
+  // Same elements either way: the cell opened none and closed none.
+  expect(elementsOf(headB)).toEqual(elementsOf(headA));
+  // And each filled value reads back as the ordinary one with the cell swapped in.
+  const swapped = (s: string) => decoded(s).replaceAll(PLAIN_TYPE, MARKUP_TYPE);
+  expect(decoded(titleOf(headB))).toBe(swapped(titleOf(headA)));
+  for (const [attr, name] of [
+    ["name", "description"],
+    ["property", "og:title"],
+    ["property", "og:description"],
+    ["name", "twitter:title"],
+    ["name", "twitter:description"],
+  ]) {
+    expect(decoded(metaOf(headB, attr, name)), name).toBe(swapped(metaOf(headA, attr, name)));
+  }
+}
+
+/** The page's JSON-LD blocks, parsed and written out again as one text. */
+function structuredData(html: string): string {
+  const blocks = [...html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)];
+  expect(blocks.length).toBeGreaterThan(0);
+  for (const [, body] of blocks) expect(body).not.toContain("<");
+  return blocks.map(([, body]) => JSON.stringify(JSON.parse(body))).join("\n");
+}
+
 describe("a page's head holds a cell with markup characters as text", () => {
   const plain = createApp(seed(PLAIN_TYPE, PLAIN_OPERATOR));
   const marked = createApp(seed(MARKUP_TYPE, PLAIN_OPERATOR));
 
-  test.each(["/fleet/N555ZZ", "/check-flight/UA4999"])("%s", async (path) => {
-    const a = await bodyOf(plain, path, HOST);
-    const b = await bodyOf(marked, path, HOST);
-    expect(a.status).toBe(200);
-    expect(b.status).toBe(200);
-    const headA = headOf(a.text);
-    const headB = headOf(b.text);
-    // The cell is on the page at all, or the rest proves nothing.
-    expect(`${titleOf(headA)} ${metaOf(headA, "name", "description")}`).toContain(PLAIN_TYPE);
-
-    // Same elements either way: the cell opened none and closed none.
-    expect(elementsOf(headB)).toEqual(elementsOf(headA));
-    // And each filled value reads back as the ordinary one with the cell swapped in.
-    const swapped = (s: string) => decoded(s).replaceAll(PLAIN_TYPE, MARKUP_TYPE);
-    expect(decoded(titleOf(headB))).toBe(swapped(titleOf(headA)));
-    for (const [attr, name] of [
-      ["name", "description"],
-      ["property", "og:title"],
-      ["property", "og:description"],
-      ["name", "twitter:title"],
-      ["name", "twitter:description"],
-    ]) {
-      expect(decoded(metaOf(headB, attr, name)), name).toBe(swapped(metaOf(headA, attr, name)));
-    }
-  });
+  test.each(["/fleet/N555ZZ", "/check-flight/UA4999"])("%s", (path) =>
+    sameHeadButTheCell(plain, marked, path)
+  );
 
   test("the structured data still parses, and carries the cell whole", async () => {
     const { text } = await bodyOf(marked, "/fleet/N555ZZ", HOST);
-    const blocks = [...text.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)];
-    expect(blocks.length).toBeGreaterThan(0);
-    for (const [, body] of blocks) expect(body).not.toContain("<");
-    expect(blocks.map(([, body]) => JSON.stringify(JSON.parse(body))).join("\n")).toContain(
-      JSON.stringify(MARKUP_TYPE).slice(1, -1)
-    );
+    expect(structuredData(text)).toContain(JSON.stringify(MARKUP_TYPE).slice(1, -1));
+  });
+});
+
+describe("a flight page for one date holds such a cell as text, escaped once", () => {
+  const plain = createApp(seedOtherProvider(PLAIN_TYPE));
+  const marked = createApp(seedOtherProvider(MARKUP_TYPE));
+  const pages = [
+    ["a date to come", `/check-flight/UA49/${DEPARTS_ON}`, /^Does UA49 on /],
+    ["a date already flown", `/check-flight/UA49/${FLEW_ON}`, /^Did UA49 on /],
+  ] as const;
+
+  test.each(pages)("%s", async (_, path, title) => {
+    // The date's own lines, not the undated page's: those are the ones at issue.
+    expect(titleOf(headOf((await bodyOf(plain, path, HOST)).text))).toMatch(title);
+    await sameHeadButTheCell(plain, marked, path);
+  });
+
+  test.each(pages)("%s: the description names the cell as it was stored", async (_, path) => {
+    const head = headOf((await bodyOf(marked, path, HOST)).text);
+    const written = metaOf(head, "name", "description");
+    // In the attribute, each of the four characters once as its entity.
+    expect(written).toContain("N557ZZ (Te&lt;b&gt;&quot;1&quot;&amp;lt;x)");
+    expect(decoded(written)).toContain(`N557ZZ (${MARKUP_TYPE})`);
+  });
+
+  test.each(pages)("%s: its structured data carries the cell whole", async (_, path) => {
+    const { text } = await bodyOf(marked, path, HOST);
+    expect(structuredData(text)).toContain(JSON.stringify(MARKUP_TYPE).slice(1, -1));
   });
 });
 
@@ -243,6 +323,78 @@ describe("the plane list an assistant reads keeps every cell on its own line", (
     expect(long.text).toBe(
       plain.text.replace(`on ${PLAIN_TYPE} tail`, `on ${longModel.slice(0, 47)}… tail`)
     );
+  });
+
+  // A firm no names its plane's type in four sentences: a plane on the
+  // schedule, whose type is the sheet's cell, or one the lookup alone names,
+  // whose type is the lookup's own name for it; each alone, or beside a leg
+  // whose plane no check has read.
+  const LONG_TYPE = `Testliner 100 ${"(ER) ".repeat(9)}`.trim();
+  const leg = (origin: string, destination: string, after: number, tail: string, type: string) => ({
+    origin,
+    destination,
+    departure_time: DEPARTS + after,
+    arrival_time: DEPARTS + after + 5400,
+    tail_number: tail,
+    aircraft_model: type,
+  });
+  const UNCHECKED_LEG = leg("LAX", "DEN", 3 * 3600, "N900XX", "Boeing 737-800");
+
+  test.each([
+    [
+      "the schedule's plane",
+      { scheduled: true, beside: [] },
+      "❌ No Starlink: UA49 on DATE is assigned to tail N557ZZ (Testliner 100), verified as Viasat WiFi — NOT Starlink.",
+    ],
+    [
+      "the schedule's plane, beside an unchecked leg",
+      { scheduled: true, beside: [UNCHECKED_LEG] },
+      "No Starlink on SFO → LAX: tail N557ZZ (Testliner 100), verified as Viasat WiFi — NOT Starlink.",
+    ],
+    [
+      "the lookup's plane",
+      { scheduled: false, beside: [] },
+      "❌ No Starlink: UA49 on DATE is assigned to tail N557ZZ (Testliner 100, Viasat WiFi) — NOT Starlink.",
+    ],
+    [
+      "the lookup's plane, beside an unchecked leg",
+      { scheduled: false, beside: [UNCHECKED_LEG] },
+      "No Starlink on SFO → LAX: tail N557ZZ (Testliner 100, Viasat WiFi) — NOT Starlink.",
+    ],
+  ])("a firm no keeps the type in its sentence: %s", async (_, { scheduled, beside }, sentence) => {
+    const answerFor = async (type: string) => {
+      const db = makeFreshDb();
+      addFleet(db, "N557ZZ", "negative", {
+        aircraftType: type,
+        verifiedWifi: "Viasat",
+        verifiedAt: NOW - 86_400,
+      });
+      if (scheduled) {
+        addPlane(db, "N557ZZ", "Viasat", { aircraft: type });
+        addFlight(db, "N557ZZ", "UA49", "SFO", DEPARTS, { arrivalAirport: "LAX" });
+      }
+      setAssignmentFetcher(async () =>
+        scheduled ? beside : [leg("SFO", "LAX", 0, "N557ZZ", type), ...beside]
+      );
+      try {
+        return await mcpTool(createApp(db), HOST, "check_flight", {
+          flight_number: "UA49",
+          date: DEPARTS_ON,
+        });
+      } finally {
+        setAssignmentFetcher(async () => []);
+      }
+    };
+    const plain = await answerFor(PLAIN_TYPE);
+    expect(plain.text).toContain(sentence.replace("DATE", DEPARTS_ON));
+    // The sheet's cell can hold anything; the lookup's name is a plain one,
+    // checked on the way in, that can still run long.
+    const [odd, cleaned] = scheduled
+      ? [BROKEN_TYPE, PLAIN_TYPE]
+      : [LONG_TYPE, `${LONG_TYPE.slice(0, 47)}…`];
+    const answer = await answerFor(odd);
+    // The whole answer is the ordinary one, but for the cleaned name in that sentence.
+    expect(answer.text).toBe(plain.text.replace(`(${PLAIN_TYPE}`, `(${cleaned}`));
   });
 });
 
