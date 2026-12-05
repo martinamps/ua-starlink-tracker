@@ -250,14 +250,19 @@ describe("United's goals for the end of 2026", () => {
   });
 
   test("a widebody page, whose target is its own: the same order, and its own note", () => {
-    // Each time is typed with its year: the release's "during the year" and
-    // "the following summer" would each have read a year late from January 1.
+    // "During 2026" is the release's "this year", which its own date prints.
+    // Its "next summer" stays its own, beside the month United said it: the
+    // release prints no 2027, so the citation check would refuse that year.
     const during = "expected to have Starlink during 2026.";
+    const summer =
+      "United said in June 2026 that it expected its entire widebody fleet to have it by the following summer.";
     const before = targetAnswer("777", BEFORE_TURN);
     expect(before).toContain(during);
-    expect(before).toMatch(/by the summer of 2027\. Source: [^.]+\.$/);
+    expect(before).toContain(`${summer} Source: `);
+    expect(before).toMatch(/by the following summer\. Source: [^.]+\.$/);
+    expect(before).not.toContain("2027");
     const after = targetAnswer("777", AFTER_TURN);
-    expect(after).toMatch(/by the summer of 2027\. Source: [^.]+\. We hold no statement/);
+    expect(after).toMatch(/by the following summer\. Source: [^.]+\. We hold no statement/);
     expect(after.endsWith(WIDEBODY_NOTE)).toBe(true);
     // The summer of 2027 is read to its last day.
     const SUMMER = "We hold no statement from United that its whole widebody fleet has Starlink.";

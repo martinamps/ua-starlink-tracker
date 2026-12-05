@@ -398,10 +398,14 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         // The whole-fleet-by-2027 clause lives on fact 1: it is in the Q2
         // release, not this one.
-        fact: "United's first Starlink widebody entered transatlantic service in June 2026, the first of nearly 60 United widebody aircraft expected to have Starlink during 2026. The entire widebody fleet is expected to have it by the summer of 2027.",
+        fact: "United's first Starlink widebody entered transatlantic service in June 2026, the first of nearly 60 United widebody aircraft expected to have Starlink during 2026. United said in June 2026 that it expected its entire widebody fleet to have it by the following summer.",
         asOf: "2026-06-22",
-        // The release's "during the year" and "the following summer", typed
-        // with their years: from January 1 each would have read a year late.
+        // The release, dated June 22, 2026, says "this year" and "by next
+        // summer". The first is typed as its year, which the release's own
+        // date prints. The second stays the release's, beside the month it
+        // was said in: the release prints no 2027, and the citation check
+        // holds a fact to the numbers its source prints. The second goal
+        // reads it as the summer of 2027.
         goals: [
           {
             by: "2026-12-31",
@@ -3525,9 +3529,12 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       "Azul and Viasat announced in August 2024, in a joint release that Viasat issued, Viasat's Ka-band Wi-Fi for seven new Airbus A330-900neo aircraft. The release says the two began providing in-flight connectivity in Brazil in 2021.",
     facts: [
       {
-        fact: "In a joint release that Viasat issued, Azul and Viasat announced that seven aircraft in Azul's new Airbus A330-900neo fleet will be equipped with Viasat's Ka-band in-flight connectivity, with the first aircraft scheduled to enter service in 2025. As on Azul's other aircraft types equipped with Viasat's solution, passengers will be able to acquire packages for streaming audio and video, web browsing and messaging. Azul's Chief People and Customer Officer said Azul looked forward to continuing to work closely with Viasat as it builds on its in-flight Wi-Fi experience.",
+        fact: "In a joint release that Viasat issued in August 2024, Azul and Viasat announced that seven aircraft in Azul's new Airbus A330-900neo fleet will be equipped with Viasat's Ka-band in-flight connectivity, with the first aircraft scheduled to enter service the following year. As on Azul's other aircraft types equipped with Viasat's solution, passengers will be able to acquire packages for streaming audio and video, web browsing and messaging. Azul's Chief People and Customer Officer said Azul looked forward to continuing to work closely with Viasat as it builds on its in-flight Wi-Fi experience.",
         asOf: "2024-08-20",
-        // The release's "next year", said on August 20, 2024.
+        // The release, dated August 20, 2024, says "next year" and prints no
+        // 2025, so no year of ours is typed (the citation check holds a fact
+        // to the numbers its source prints): the words sit beside the month
+        // they were said in, and the goal reads them as the end of 2025.
         goals: [{ by: "2025-12-31" }],
         source: {
           label: "Azul and Viasat joint release, issued by Viasat (PR Newswire)",

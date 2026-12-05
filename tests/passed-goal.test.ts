@@ -181,20 +181,38 @@ describe("a typed sentence names its year", () => {
   /** Text that matches and is left as it stands, with the reason. `opens`
    * is how the text begins; "" leaves the whole entry, for one an open pull
    * request of the owner's rewrites: its sentences are theirs to word, and a
-   * line naming today's words would fail the day theirs merge. */
-  const LEFT: Record<string, { opens: string; why: string }[]> = {
+   * line naming today's words would fail the day theirs merge. `by` is how
+   * the fact's goals read the words: with no year typed, the goal alone says
+   * which year they meant, so it is pinned here. */
+  const LEFT: Record<string, { opens: string; why: string; by?: string[] }[]> = {
     iberia: [{ opens: "", why: "left for the owner's open Iberia pull request" }],
     "jin-air": [{ opens: "", why: "left for the owner's open Jin Air pull request" }],
+    azul: [
+      {
+        opens: "In a joint release that Viasat issued",
+        why: "'the following year' is the release's 'next year', beside the month it was said in; the release prints no 2025, which the citation check would refuse",
+        by: ["2025-12-31"],
+      },
+    ],
     klm: [
       {
         opens: "KLM enabled the complimentary",
-        why: "'then due … in the months ahead' follows its own day, 22 January 2026, in the same clause, and carries a goal",
+        why: "'then due … in the months ahead' follows its own day, 22 January 2026, in the same clause",
+        by: ["2026-12-31"],
       },
     ],
     norwegian: [
       {
         opens: "Norwegian renewed its partnership",
-        why: "'within the next year' is the release's own, beside the month it was said in; it reads as twelve months or as 2024, so no year of ours is typed, and it carries a goal",
+        why: "'within the next year' is the release's own, beside the month it was said in; it reads as twelve months or as 2024, so no year of ours is typed",
+        by: ["2024-12-31"],
+      },
+    ],
+    united: [
+      {
+        opens: "United's first Starlink widebody",
+        why: "'by the following summer' is the release's 'next summer', beside the month it was said in; the release prints no 2027, which the citation check would refuse",
+        by: ["2026-12-31", "2027-09-22"],
       },
     ],
   };
@@ -231,6 +249,8 @@ describe("a typed sentence names its year", () => {
       "installation begins in the first quarter, and",
       "later this year",
       "due to roll out in the months ahead",
+      "to have it by the following summer",
+      "to enter service the following year",
     ]) {
       expect(YEARLESS.test(said), said).toBe(true);
     }
@@ -268,6 +288,8 @@ describe("a typed sentence names its year", () => {
         expect(sentence, `${entry.slug}: a sentence left as it stands names its year`).toMatch(
           /\b(?:19|20)\d\d\b/
         );
+        const goals = entry.facts.find((f) => f.fact === text)?.goals?.map((g) => g.by);
+        expect(goals, `${entry.slug}: the goals that read these words`).toEqual(left.by);
       }
     }
     expect(yearless, "write the year into these words, as the source's date gives it").toEqual([]);
