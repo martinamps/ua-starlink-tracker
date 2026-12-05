@@ -430,6 +430,27 @@ describe("the verifier's tick and the feed agree", () => {
       }),
     });
 
+    test("the note counts no ways: two usual ones, and rarer ones left open", async () => {
+      const f = heldFleet();
+      const { note } = await feed(f.db);
+      expect(note).toMatch(
+        /last_attempt_at can still move while this is false\. The two usual ways: /
+      );
+      expect(note).toMatch(/Rarer ways exist too, among them /);
+      expect(note).toMatch(/tidy-up that deletes a crashed attempt's record after a week/);
+      expect(note).toMatch(/can step the last attempt back to an older one/);
+      expect(note).toMatch(
+        /begun just before a flight leaves whose reading is stored just after it has left/
+      );
+      // A count of the ways is a claim the note cannot keep.
+      expect(note).not.toMatch(/\bin (\d+|one|two|three|four|both) ways?\b/i);
+      expect(note).not.toMatch(/\bonly (\d+|one|two|three|four) ways?\b/i);
+      // The swap is the job reaching an aircraft it did not pick.
+      expect(note).toMatch(/picks an aircraft to look up only through such a flight/);
+      expect(note).not.toMatch(/reaches an aircraft only/);
+      f.db.close();
+    });
+
     test("the second job finds a flight for itself", async () => {
       const f = heldFleet();
       expect((await feed(f.db)).row(f.parked)).toMatchObject({
