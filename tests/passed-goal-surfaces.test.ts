@@ -16,6 +16,7 @@ import {
   typeFactsFor,
 } from "../src/airlines/aircraft-pages";
 import { SITES } from "../src/airlines/registry";
+import { AIRLINE_FACTS, factStamp } from "../src/airlines/rollout-facts";
 import { untrackedAirlineInfo } from "../src/airlines/untracked-airline";
 import { airlineInfoHtml } from "../src/client/flight-search";
 import { createReaderFactory } from "../src/database/reader";
@@ -174,6 +175,134 @@ describe("the status tool and the hub pages", () => {
       "then expected its entire widebody fleet equipped by the fall of 2026."
     );
     expect(before).not.toContain(note);
-    expect(faq("2026-12-21T00:00:00Z")).toContain(`by the fall of 2026. ${note}`);
+    // Ours, so after the source: the note is no part of what AirlineGeeks wrote.
+    expect(faq("2026-12-21T00:00:00Z")).toContain(
+      `by the fall of 2026. Source: AirlineGeeks. ${note}`
+    );
+  });
+});
+
+// United's goals are dated like every airline's. Its type pages also say our
+// own count for the day (type-target-note.test.ts); these are the words on
+// what is held from United, which every surface that prints the fact prints.
+describe("United's goals for the end of 2026", () => {
+  const COUNT_NOTE =
+    "We hold no statement from United of how many aircraft had Starlink at the end of 2026.";
+  const FLIGHTS_NOTE =
+    "We hold no statement from United of the share of its daily flights that had Starlink at the end of 2026.";
+  const WIDEBODY_NOTE =
+    "We hold no statement from United of how many of its widebody aircraft had Starlink at the end of 2026.";
+  const WHOLE_FLEET_NOTE = "We hold no statement from United that its whole fleet has Starlink.";
+  const united = AIRLINE_FACTS.find((e) => e.slug === "united");
+  const facts = united?.facts ?? [];
+
+  const typeData = (total: number) => {
+    const clock = Date.parse("2026-12-01T00:00:00Z") / 1000;
+    return {
+      airline: "UA",
+      total,
+      starlink: 0,
+      providers: { starlink: 0, viasat: 0, panasonic: 0, thales: 0, none: 0, unknown: total },
+      checked: 0,
+      knownOther: 0,
+      unchecked: total,
+      tails: [],
+      starlinkTails: [],
+      variants: null,
+      listedAwaitingVerification: [],
+      firstSeen: null,
+      recentInstalls: [],
+      pipeline: null,
+      routes: [],
+      routeTotals: { departures: 0, pairs: 0 },
+      flightNumbers: [],
+      flightNumbersScope: "all",
+      dataClock: clock,
+      logClock: clock,
+    } as unknown as AircraftTypePageData;
+  };
+  const targetAnswer = (slug: string, iso: string, targetNotes?: string[]) => {
+    setSystemTime(new Date(iso));
+    const def = aircraftPagesFor("UA").find((d) => d.slug === slug) as AircraftPageDef;
+    const item = aircraftTypeFaq(typeData(40), def, typeFactsFor("UA", slug), null, {
+      targetNotes,
+    }).find((f) => f.q.startsWith("When will every"));
+    if (!item) throw new Error(`no target answer for ${slug}: nothing is tested`);
+    return item.a;
+  };
+
+  test("the type page's answer: United's words, their source, then what is ours", () => {
+    const words =
+      "more than 880 aircraft with Starlink by the end of 2026, and the whole fleet by the end of 2027.";
+    const before = targetAnswer("737-900", BEFORE_TURN);
+    expect(before.endsWith(`${words} Source: @united on X.`)).toBe(true);
+
+    const count =
+      "The end of 2026 has passed: our count for the whole fleet stood at 802 on Dec 31, 2026, 78 short of United's more than 880.";
+    const after = targetAnswer("737-900", AFTER_TURN, [count]);
+    expect(after.endsWith(`${words} Source: @united on X. ${COUNT_NOTE} ${count}`)).toBe(true);
+    // Each date of the fact once it is over, and neither before.
+    expect(after).not.toContain(WHOLE_FLEET_NOTE);
+    expect(targetAnswer("737-900", "2028-01-01T00:00:00Z")).toContain(
+      `Source: @united on X. ${COUNT_NOTE} ${WHOLE_FLEET_NOTE}`
+    );
+  });
+
+  test("a widebody page, whose target is its own: the same order, and its own note", () => {
+    const during = "expected to have Starlink during the year.";
+    const before = targetAnswer("777", BEFORE_TURN);
+    expect(before).toContain(during);
+    expect(before).toMatch(/by the following summer\. Source: [^.]+\.$/);
+    const after = targetAnswer("777", AFTER_TURN);
+    expect(after).toMatch(/by the following summer\. Source: [^.]+\. We hold no statement/);
+    expect(after.endsWith(WIDEBODY_NOTE)).toBe(true);
+    // "The following summer" is 2027's, read to its last day.
+    const SUMMER = "We hold no statement from United that its whole widebody fleet has Starlink.";
+    expect(targetAnswer("777", "2027-09-22T23:59:59Z")).not.toContain(SUMMER);
+    expect(targetAnswer("777", "2027-09-23T00:00:00Z").endsWith(`${WIDEBODY_NOTE} ${SUMMER}`)).toBe(
+      true
+    );
+  });
+
+  test("the hub's United page and the status tool print each note at the turn, not before", async () => {
+    const before = await text(at(BEFORE_TURN).app, "/airlines/united", hub);
+    const after = await text(at(AFTER_TURN).app, "/airlines/united", hub);
+    for (const note of [COUNT_NOTE, FLIGHTS_NOTE]) {
+      expect(before).not.toContain(note);
+      expect(after).toContain(note);
+    }
+    const ask = async (iso: string) => {
+      const { factory } = at(iso);
+      return toolText(
+        await mcpDirect("ALL", factory, "tools/call", {
+          name: "get_airline_starlink_status",
+          arguments: { airline: "United" },
+        })
+      ).text;
+    };
+    const untold = await ask(BEFORE_TURN);
+    const told = await ask(AFTER_TURN);
+    for (const note of [COUNT_NOTE, FLIGHTS_NOTE]) {
+      expect(untold).not.toContain(note);
+      expect(told).toContain(`Our note: ${note}`);
+    }
+  });
+
+  test("no note calls a goal missed, and each is true of the entry", () => {
+    const notes = facts.flatMap((f) => (f.goals ?? []).flatMap((g) => (g.since ? [g.since] : [])));
+    expect(notes).toContain(COUNT_NOTE);
+    for (const note of notes) {
+      expect(note).toMatch(/^We hold no statement from United /);
+      expect(note).not.toMatch(/missed|behind|failed|short/i);
+    }
+    // The notes say nothing is held from United on these dates. A United fact
+    // dated after the first of them may be that statement: read the notes
+    // again with it, reword what no longer holds, then move this day on.
+    const READ_THROUGH = "2026-12-31";
+    const later = facts.filter((f) => !f.superseded && factStamp(f).date > READ_THROUGH);
+    expect(
+      later.map((f) => f.fact),
+      "a United fact dated after the notes were last read: check each `since` on United's goals against it"
+    ).toEqual([]);
   });
 });

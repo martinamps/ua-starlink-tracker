@@ -116,7 +116,6 @@ describe("goals in the facts file", () => {
     /\b(by|in|during|from|before|until|as of|later in|end of)\b[^.;]{0,40}?\b(2024|2025|2026)\b/i;
   /** Sentences that match and carry no goal on purpose, with the reason. */
   const NOT_GOALS: Record<string, { opens: string; why: string }[]> = {
-    united: [{ opens: "", why: "United's tracked count says what came of each of its goals" }],
     alaska: [{ opens: "On Starlink-equipped Alaska", why: "a change of terms, not a goal" }],
     hawaiian: [{ opens: "On Starlink-equipped Hawaiian", why: "a change of terms, not a goal" }],
     lufthansa: [{ opens: "Austrian Airlines' first", why: "a flight that was scheduled, past" }],

@@ -397,6 +397,18 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // release, not this one.
         fact: "United's first Starlink widebody entered transatlantic service in June 2026, the first of nearly 60 United widebody aircraft expected to have Starlink during the year. The entire widebody fleet is expected to have it by the following summer.",
         asOf: "2026-06-22",
+        // "During the year" is 2026; "the following summer" is 2027's.
+        goals: [
+          {
+            by: "2026-12-31",
+            since:
+              "We hold no statement from United of how many of its widebody aircraft had Starlink at the end of 2026.",
+          },
+          {
+            by: "2027-09-22",
+            since: "We hold no statement from United that its whole widebody fleet has Starlink.",
+          },
+        ],
         source: {
           label: "United press release (PR Newswire)",
           url: "https://www.prnewswire.com/news-releases/united-accelerates-starlink-wi-fi-rollout-with-first-widebody-transatlantic-flight-302806746.html",
@@ -439,6 +451,20 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         pageText:
           "more than 880 aircraft with Starlink by the end of 2026, and the whole fleet by the end of 2027.",
         asOf: "2026-10-03",
+        // What our own count came to on each day is said beside this fact by
+        // the pages that hold one (target-words.ts); these say only what is
+        // held from United, and never that a figure was missed.
+        goals: [
+          {
+            by: "2026-12-31",
+            since:
+              "We hold no statement from United of how many aircraft had Starlink at the end of 2026.",
+          },
+          {
+            by: "2027-12-31",
+            since: "We hold no statement from United that its whole fleet has Starlink.",
+          },
+        ],
         source: {
           label: "@united on X",
           url: "https://x.com/united/status/2106516734148562984",
@@ -461,6 +487,17 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "United says Starlink is available on more than half of its daily flights as of November 12, 2026. It expects to have Starlink on nearly 64% of its daily flights by the end of 2026 and to complete installations by the end of 2027.",
         asOf: "2026-11-12",
+        goals: [
+          {
+            by: "2026-12-31",
+            since:
+              "We hold no statement from United of the share of its daily flights that had Starlink at the end of 2026.",
+          },
+          {
+            by: "2027-12-31",
+            since: "We hold no statement from United that its whole fleet has Starlink.",
+          },
+        ],
         source: {
           label: "United press release (PR Newswire)",
           url: "https://www.prnewswire.com/news-releases/more-than-half-of-uniteds-daily-flights-now-have-starlink-in-time-for-thanksgiving-travel-302937787.html",
