@@ -109,6 +109,24 @@ function steppedWait(advance: (ms: number) => void) {
   return { wait, step, waits: () => waits, isWaiting: () => isWaiting };
 }
 
+/** A read Qatar slowed from its first call: cut at call 137, 39 min in, or
+ * as far in as 136 answers of `callMs` each take. */
+async function cutLateInItsHour(
+  db: Database,
+  clock: () => number,
+  pass: (ms: number) => void,
+  callMs = 17_400
+) {
+  const old = process_({ dieAtCall: 137 });
+  const slowFetch = ((o: string, d: string, date: string) => {
+    const answer = old.fetch(o, d, date);
+    if (old.calls.length < 137) pass(callMs);
+    return answer;
+  }) as unknown as typeof fetchByRoute;
+  void ingestQatarSchedule(db, slowFetch, live, { clock, delayMs: 0 });
+  await old.died;
+}
+
 describe("a Qatar read a restart cut is finished by the next process", () => {
   // 1 Dec: the read began 19:49:55Z and the deploy cut it after 137 calls.
   const START = Date.parse("2026-12-01T19:49:55Z");
@@ -427,19 +445,6 @@ describe("a Qatar read a restart cut is finished by the next process", () => {
     db.close();
   });
 
-  /** A read Qatar slowed from its first call: cut at call 137, 39 min in. */
-  async function cutLateInItsHour(db: Database, clock: () => number, pass: (ms: number) => void) {
-    const old = process_({ dieAtCall: 137 });
-    const slowFetch = ((o: string, d: string, date: string) => {
-      const answer = old.fetch(o, d, date);
-      if (old.calls.length < 137) pass(17_400);
-      return answer;
-    }) as unknown as typeof fetchByRoute;
-    void ingestQatarSchedule(db, slowFetch, live, { clock, delayMs: 0 });
-    await old.died;
-    expect(clock()).toBeGreaterThan(START + 39 * MIN);
-  }
-
   test("a resumed read stops for the next whole read when its hour runs out", async () => {
     const db = makeSyntheticDb();
     let now = START;
@@ -450,6 +455,7 @@ describe("a Qatar read a restart cut is finished by the next process", () => {
         now += ms;
       }
     );
+    expect(now).toBeGreaterThan(START + 39 * MIN);
 
     // Slower still: every call of the resume takes a minute.
     now = START + 40 * MIN;
@@ -483,6 +489,7 @@ describe("a Qatar read a restart cut is finished by the next process", () => {
         now += ms;
       }
     );
+    expect(now).toBeGreaterThan(START + 39 * MIN);
 
     now = START + 40 * MIN;
     const slow = process_();
@@ -919,10 +926,20 @@ describe("what is never taken up again", () => {
 
   test("a cut read once its hour is over: the next whole read covers it", async () => {
     const db = makeSyntheticDb();
-    const old = process_({ dieAtCall: 137 });
-    void ingestQatarSchedule(db, old.fetch, live, { now: START, delayMs: 0, processId: "old" });
-    await old.died;
-    expect(qatarReadCut(db, START + 59 * MIN)).toBe("resume");
+    // Cut a minute before its hour ends: a boot then finds it not far behind,
+    // so nothing but the hour's end can refuse it.
+    let now = START;
+    await cutLateInItsHour(
+      db,
+      () => now,
+      (ms) => {
+        now += ms;
+      },
+      26_030
+    );
+    expect(now).toBeGreaterThan(START + 59 * MIN);
+    expect(qatarReadResumable(db, START + HOUR - 1)).toBe("resume");
+    expect(qatarReadResumable(db, START + HOUR)).toBe("none");
     expect(qatarReadCut(db, START + HOUR)).toBe("none");
 
     const late = process_();
@@ -1038,6 +1055,9 @@ describe("what is never taken up again", () => {
       expect([field, qatarReadCut(db, START + MIN)]).toEqual([field, "none"]);
     }
     setMeta(db, "qatarReadProgress", JSON.stringify({ ...good, dates: ["2026-12-01", 2] }), "QR");
+    expect(qatarReadCut(db, START + MIN)).toBe("none");
+    // A count below nothing would let a read be finished however late.
+    setMeta(db, "qatarReadProgress", JSON.stringify({ ...good, behindMs: -1 }), "QR");
     expect(qatarReadCut(db, START + MIN)).toBe("none");
     db.close();
   });
@@ -1719,12 +1739,17 @@ describe("real processes on one database file", () => {
       // first's read. A start that reads before it takes the lock has both
       // read "none stored" by now, and both begin a read once the lock goes.
       const gate = new Database(s.dbPath);
-      gate.exec("BEGIN IMMEDIATE");
-      writeFileSync(s.go, "go");
-      await s.reached("due", ["a", "b"]);
-      await Bun.sleep(300);
-      gate.exec("COMMIT");
-      gate.close();
+      try {
+        gate.exec("BEGIN IMMEDIATE");
+        writeFileSync(s.go, "go");
+        await s.reached("due", ["a", "b"]);
+        await Bun.sleep(300);
+        gate.exec("COMMIT");
+      } finally {
+        // Closed with the lock still held, it lets go of it: no child is left
+        // waiting on a test that has already failed.
+        gate.close();
+      }
       expect(await Promise.all([a, b])).toEqual([0, 0]);
 
       const asked = [...callsOf(s.lines("a")), ...callsOf(s.lines("b"))];

@@ -18,8 +18,9 @@
  * (meta QR:qatarReadProgress), and a new process that finds the cursor short
  * and quiet makes the remaining calls. A call is taken once, by one process:
  * the whole read never asks a route and date twice, however often it is cut.
- * A read that has lain cut too long is left to the next whole read instead
- * (RESUME_MAX_BEHIND_MS): finished late, its calls would land beside that one's.
+ * A read that has lain cut too long is left to the next scheduled run
+ * instead (RESUME_MAX_BEHIND_MS): finished late, its calls would land beside
+ * the next whole read's.
  * While a deploy has two processes running, the hour can come due in both;
  * the second follows the first's read instead of starting its own, and
  * finishes it if the first is stopped.
@@ -121,8 +122,12 @@ const RESUME_MIN_LEAD_MS = 10 * 60_000;
 // RESUME_RECHECK_MS, the new process being up and asking; a restart with
 // nothing running costs its gap and STARTUP_DELAY_MS. Their sum lets either
 // through, and holds what rides on an hour's 384 calls to 225 at the pacing
-// floor, about 120 at the usual pace. A read further behind is left, and the
-// next whole read covers it.
+// floor, about 120 at the usual pace, for a read the runner began (one begun
+// by hand keeps no hour). A read further behind is left to the next scheduled
+// run: a whole read, or of a read begun under JOIN_MAX_AGE_MS before it, the
+// rest. A scheduled run's takeover is counted like a boot's, though a run
+// that joins late has just set the hour anew: the count may then leave a read
+// it could have finished, never finish one it should have left.
 const RESUME_MAX_BEHIND_MS = STARTUP_DELAY_MS + READ_QUIET_MS + RESUME_RECHECK_MS;
 // A scheduled run that meets another process's unfinished read joins it only
 // if it began this recently. In a deploy the two starts are seconds apart.
@@ -329,7 +334,8 @@ function readProgress(db: Database): ReadProgress | null {
       p.dates.length === 0 ||
       !p.dates.every((d) => typeof d === "string") ||
       !numbers.every((n) => typeof n === "number" && Number.isFinite(n)) ||
-      (p.behindMs !== undefined && !(typeof p.behindMs === "number" && Number.isFinite(p.behindMs)))
+      (p.behindMs !== undefined &&
+        !(typeof p.behindMs === "number" && Number.isFinite(p.behindMs) && p.behindMs >= 0))
     ) {
       return null;
     }
