@@ -102,6 +102,16 @@ describe("the limit past Cloudflare goes by the connecting address", () => {
     expect(theirs).not.toContain(429);
   });
 
+  test("a proxy on loopback forwards no local exemption", async () => {
+    const s = await statuses(
+      freshApp(),
+      OVER,
+      () => ({ "cf-connecting-ip": "127.0.0.1", "x-forwarded-for": CONNECTS_FROM }),
+      peer("127.0.0.1")
+    );
+    expect(refused(s)).toBe(30);
+  });
+
   test("two connecting addresses are two callers", async () => {
     const app = freshApp();
     const first = await statuses(app, OVER, () => ({ "x-forwarded-for": CONNECTS_FROM }));
