@@ -3,8 +3,9 @@
  * day is over, by the clock and not by a hand edit: every surface that prints
  * the fact prints after it what this file holds on the goal since. Here: the
  * rule itself at the edge of a day, and the facts file's goals as data (real
- * days, notes backed by the entry's own facts, and every current fact that
- * names a date of 2024 to 2026 ahead carrying one). The surfaces are in
+ * days, notes backed by the entry's own facts, every current fact that
+ * names a date of 2024 to 2026 ahead carrying one, and no typed sentence
+ * naming a time with no year). The surfaces are in
  * passed-goal-surfaces.test.ts.
  */
 
@@ -13,6 +14,7 @@ import { NO_LATER_WORD, passedGoalNote, passedGoalSuffix } from "../src/airlines
 import {
   AIRLINE_FACTS,
   type FactGoal,
+  ROLLOUT_TIMELINES,
   type RolloutFact,
   factStamp,
   formatFactDate,
@@ -127,6 +129,12 @@ describe("goals in the facts file", () => {
       },
     ],
     "jin-air": [{ opens: "", why: "left for the owner's open Jin Air pull request" }],
+    "gulf-air": [
+      {
+        opens: "TradeArabia reported on September 3",
+        why: "installs said to go on from a month named, with no date ahead",
+      },
+    ],
     turkish: [
       { opens: "Turkish Airlines announced plans", why: "a plan announced, no date ahead" },
     ],
@@ -145,5 +153,129 @@ describe("goals in the facts file", () => {
       }
     }
     expect(missing, "add `goals` to these facts, or a reason to NOT_GOALS").toEqual([]);
+  });
+});
+
+// The guard above reads only a time that names its year. "Early next year",
+// said in September 2026, names none: it is 2027 on the day it is typed and
+// reads as 2028 from January 1, on a page that still prints it. A typed
+// sentence names the year it means, the way the source's date gives it, and
+// carries a goal where the guard above asks for one.
+describe("a typed sentence names its year", () => {
+  /** A time told from the day of speaking. Left out on purpose: a length of
+   * time ("within two years"), "soon", and "the coming years" or "the years
+   * to come", which name no time a year's turn moves. */
+  const YEARLESS = new RegExp(
+    [
+      "\\b(?:next|this|last) (?:year|quarter|month|week|spring|summer|fall|autumn|winter)\\b",
+      "\\b(?:end of|later in|earlier in|early in|within|during|throughout) the year\\b",
+      "\\b(?:earlier|later) this \\w+",
+      "\\bthe (?:next|following|coming|previous) (?:year|quarter|month|week|spring|summer|fall|autumn|winter)\\b",
+      "\\b(?:coming|next|following) (?:days|weeks|months)\\b",
+      "\\b(?:days|weeks|months) (?:ahead(?! of)|to come)\\b",
+      // "The first quarter", with no year after it.
+      "\\b(?:first|second|third|fourth|last) (?:quarter|half)\\b(?! of (?:the )?(?:19|20)\\d\\d)(?! (?:19|20)\\d\\d)",
+    ].join("|"),
+    "i"
+  );
+  /** Text that matches and is left as it stands, with the reason. `opens`
+   * is how the text begins; "" leaves the whole entry, for one an open pull
+   * request of the owner's rewrites: its sentences are theirs to word, and a
+   * line naming today's words would fail the day theirs merge. */
+  const LEFT: Record<string, { opens: string; why: string }[]> = {
+    iberia: [{ opens: "", why: "left for the owner's open Iberia pull request" }],
+    "jin-air": [{ opens: "", why: "left for the owner's open Jin Air pull request" }],
+    klm: [
+      {
+        opens: "KLM enabled the complimentary",
+        why: "'then due … in the months ahead' follows its own day, 22 January 2026, in the same clause, and carries a goal",
+      },
+    ],
+    norwegian: [
+      {
+        opens: "Norwegian renewed its partnership",
+        why: "'within the next year' is the release's own, beside the month it was said in; it reads as twelve months or as 2024, so no year of ours is typed, and it carries a goal",
+      },
+    ],
+  };
+
+  /** Every string of an entry that a page or an answer prints as typed. */
+  const typed = (entry: (typeof AIRLINE_FACTS)[number]): string[] => [
+    entry.summary,
+    entry.insteadOf ?? "",
+    entry.statusLabel,
+    entry.headline ?? "",
+    entry.title ?? "",
+    entry.trialAside ?? "",
+    entry.flyerCheck?.text ?? "",
+    ...entry.facts.flatMap((f) => [
+      f.fact,
+      f.pageText ?? "",
+      ...(f.goals ?? []).map((g) => g.since ?? ""),
+    ]),
+    // The airline's own /timeline, which prints these as typed too.
+    ...Object.values(
+      (entry.trackedCode && ROLLOUT_TIMELINES[entry.trackedCode]) || { milestones: [], targets: [] }
+    ).flatMap((lines) => lines.flatMap((l) => [l.fact, "title" in l ? l.title : l.when])),
+  ];
+
+  test("the pattern reads the phrases that went stale, and not a figure of speech", () => {
+    for (const said of [
+      "plans to reach 700 mainline planes early next year",
+      "expected to have Starlink during the year",
+      "by the following summer",
+      "to be equipped later in the year",
+      "in the coming months",
+      "scheduled to enter service the next year",
+      "within the next year",
+      "installation begins in the first quarter, and",
+      "later this year",
+      "due to roll out in the months ahead",
+    ]) {
+      expect(YEARLESS.test(said), said).toBe(true);
+    }
+    for (const said of [
+      "five months ahead of schedule",
+      "in early 2027",
+      "during 2026",
+      "by the summer of 2027",
+      "in the months from September 2026",
+      "the first year of service",
+      "in the first quarter of 2027",
+      "in the second half of 2026",
+    ]) {
+      expect(YEARLESS.test(said), said).toBe(false);
+    }
+  });
+
+  test("no typed fact, summary or note names a time with no year", () => {
+    const yearless: string[] = [];
+    const used = new Set<string>();
+    for (const entry of AIRLINE_FACTS) {
+      for (const text of typed(entry)) {
+        const found = text.match(YEARLESS);
+        if (!found) continue;
+        const left = LEFT[entry.slug]?.find((l) => text.startsWith(l.opens));
+        if (!left) {
+          yearless.push(`${entry.slug}: "${found[0]}" in: ${text}`);
+          continue;
+        }
+        used.add(`${entry.slug}: ${left.opens}`);
+        if (!left.opens) continue;
+        // A sentence left by name keeps the words of its own day beside the
+        // time it names: that is what it is left for.
+        const sentence = text.split(/(?<=\.)\s+/).find((s) => YEARLESS.test(s)) ?? "";
+        expect(sentence, `${entry.slug}: a sentence left as it stands names its year`).toMatch(
+          /\b(?:19|20)\d\d\b/
+        );
+      }
+    }
+    expect(yearless, "write the year into these words, as the source's date gives it").toEqual([]);
+    // A line of LEFT that names a text is removed once that text no longer
+    // needs it, so the list never excuses a sentence typed later.
+    const listed = Object.entries(LEFT).flatMap(([slug, lines]) =>
+      lines.filter((l) => l.opens).map((l) => `${slug}: ${l.opens}`)
+    );
+    expect(listed.filter((line) => !used.has(line))).toEqual([]);
   });
 });
