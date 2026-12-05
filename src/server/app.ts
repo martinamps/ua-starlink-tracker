@@ -417,6 +417,7 @@ import {
   isFinishedMonth,
   lastDayOf,
 } from "../utils/month-account";
+import { csvCell, escapeHeadMarkup, escapeHeadText } from "../utils/outside-text";
 import { sleep } from "../utils/sleep";
 import { lruCache, memo, perOwner, withRequestMemo } from "../utils/ttl-cache";
 import {
@@ -608,9 +609,42 @@ async function getHtmlTemplate(): Promise<string> {
 // Single pass over the template only, with a function replacement: data-sourced
 // values containing `{{...}}` or `$`-patterns ($&, $\`) pass through literally
 // instead of re-expanding or corrupting the document. Brand copy that embeds
-// count placeholders is pre-resolved in buildBaseTemplateVars.
-export function renderHtml(template: string, variables: Record<string, string>): string {
+// count placeholders is pre-resolved in buildBaseTemplateVars. Substitution
+// alone, for copy that is not yet in a page (renderHtml fills the page).
+function fillPlaceholders(template: string, variables: Record<string, string>): string {
   return template.replace(/{{(\w+)}}/g, (_, key) => variables[key] ?? "");
+}
+
+/** Slots whose value is markup by design, built by this server (React's
+ * render, tags from the registry, JSON-LD through jsonLdBlock, which escapes
+ * "<" for its script element): filled as given. */
+const MARKUP_SLOTS: ReadonlySet<string> = new Set([
+  "html",
+  "stylesheetTag",
+  "headSnippet",
+  "analyticsSnippet",
+  "passengerProbeSnippet",
+  "webSiteJsonLd",
+  "webPageJsonLd",
+  "faqJsonLd",
+  "pageJsonLd",
+]);
+
+/** Slots whose writers escape with escapeHtmlAttr before the fill; escaping
+ * them in full here would show their entities as text. */
+const ESCAPED_SLOTS: ReadonlySet<string> = new Set(["canonicalUrl", "canonicalPath", "ogImageAlt"]);
+
+/**
+ * Fills a page template. Every slot is text unless it is listed above, and
+ * text is escaped here, once, whatever page built it and wherever its words
+ * came from. A new slot is therefore escaped until someone lists it as markup.
+ */
+export function renderHtml(template: string, variables: Record<string, string>): string {
+  return template.replace(/{{(\w+)}}/g, (_, key) => {
+    const value = variables[key] ?? "";
+    if (MARKUP_SLOTS.has(key)) return value;
+    return ESCAPED_SLOTS.has(key) ? escapeHeadMarkup(value) : escapeHeadText(value);
+  });
 }
 
 const META_DESCRIPTION_MAX = 158;
@@ -785,7 +819,7 @@ function analyticsSnippet(site: SiteConfig): string {
 // pages resolve the same string against the full statVars in
 // buildBaseTemplateVars; unknown placeholders render empty on both paths.
 function resolveBrandDescription(brand: PageBrand, reader: ScopedReader): string {
-  return renderHtml(brand.description, {
+  return fillPlaceholders(brand.description, {
     starlinkCount: fmt(reader.getStarlinkPlanes().length),
     totalAircraftCount: fmt(reader.getTotalCount()),
   });
@@ -4071,7 +4105,7 @@ function buildBaseTemplateVars(
   // "{{starlinkCount}} Aircraft Have Starlink Today") — resolve them here so
   // renderHtml stays single-pass and data values never re-expand.
   const brandVars = Object.fromEntries(
-    Object.entries(brandMetadata(brand)).map(([k, v]) => [k, renderHtml(v, statVars)])
+    Object.entries(brandMetadata(brand)).map(([k, v]) => [k, fillPlaceholders(v, statVars)])
   ) as ReturnType<typeof brandMetadata>;
 
   return {
@@ -7294,18 +7328,13 @@ const CSV_COLUMN_MEANING: Record<(typeof CSV_COLUMNS)[number], string> = {
     "Date (YYYY-MM-DD) the tail was first found with Starlink, by this tracker or a source it reads; not the install date. Empty when unknown.",
 };
 
-function csvField(value: string | null): string {
-  const v = value ?? "";
-  return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
-}
-
 /** Equipped tails as CSV, straight from the DB (never a live scrape). Same
  * gate as the Dataset that advertises it: airline sites with /methodology. */
 const starlinkTailsCsv: Handler = (ctx) => {
   if (ctx.tenant === "ALL" || !ctx.site.features.methodologyPage) return notFound(ctx.site);
   const rows = ctx.reader
     .getStarlinkPlanes()
-    .map((p) => CSV_COLUMNS.map((c) => csvField(p[c])).join(","));
+    .map((p) => CSV_COLUMNS.map((c) => csvCell(p[c])).join(","));
   return text(`${[CSV_COLUMNS.join(","), ...rows].join("\r\n")}\r\n`, "text/csv; charset=utf-8", {
     cache: CACHE.hour,
   });
