@@ -3306,6 +3306,22 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           by: "airline",
         },
       },
+      {
+        // Finnair's own release, as its wire service carries it. It speaks of
+        // the 18 new E195-E2s alone: it names no supplier for the aircraft
+        // flying today, and does not mention Starlink, so the entry stays
+        // "No Starlink deal announced" and this is no "chose" for the airline.
+        // The arrival of the jets was ahead when it was said, so it is worded
+        // as then scheduled and carries its last day as a goal.
+        fact: "Finnair said on November 2, 2026 that it had selected SES to deliver in-flight internet connectivity for its 18 new Embraer E195-E2 aircraft, which were then scheduled to join the Finnair fleet starting in Q3 2027 and to operate on Finnair's European flights. Finnair said SES uses OneWeb Low Earth Orbit (LEO) satellites together with SES geostationary (GEO) satellite capacity.",
+        asOf: "2026-11-02",
+        goals: [{ by: "2027-09-30" }],
+        source: {
+          label: "Finnair press release",
+          url: "https://news.cision.com/finnair/r/finnair-chooses-ses-for-home-like-internet-connectivity-onboard-its-e195-e2-aircraft,c4418345",
+          by: "airline",
+        },
+      },
     ],
   },
   {
