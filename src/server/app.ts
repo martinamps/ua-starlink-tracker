@@ -2201,6 +2201,8 @@ const MISMATCH_NOTES = {
     "When the verdict on the row was last written, which can be later than the check it rests on. last_checked_at is our newest clean check of the aircraft, the time its /fleet/{tail} page gives as the latest check; null when we hold none.",
   last_attempt_at:
     "Our newest attempt to check the aircraft, clean or not; null when we hold none. last_attempt_result says what it gave: read (a clean check, so last_checked_at is the same time), other_aircraft (the flight we looked up had another aircraft, so nothing was learned), error, or no_reading (the page named no provider or no aircraft). The next re-check is timed from this attempt, whatever it gave.",
+  has_flight_to_check:
+    "Whether we hold a coming flight of the aircraft that our re-check job can look up now: one with a plain flight number, dated tomorrow or earlier. That job reaches an aircraft only through such a flight, so while this is false it makes no attempt: an old last attempt beside false is an aircraft with no flight we can look up, not a re-check that was missed. A second job finds flights for itself on its own slower turn, so last_attempt_at can still move while this is false. last_scheduled_departure_at is the newest scheduled departure we held for the aircraft whose time has passed, up to 30 days back; null when we hold none. It is a schedule time, not a take-off we saw: beside false it shows roughly when the aircraft's schedule ran out.",
 };
 
 const apiMismatches: Handler = ({ reader, tenant }) => {
@@ -2214,14 +2216,21 @@ const apiMismatches: Handler = ({ reader, tenant }) => {
   const feedTails = [...mismatches, ...listedNotCounted].map((r) => r.TailNumber);
   const lastChecks = fleetStats ? reader.getLastCheckTimes(feedTails) : null;
   const lastAttempts = fleetStats ? reader.getLastAttempts(feedTails) : null;
-  const iso = (at: number | undefined) => (at ? new Date(at * 1000).toISOString() : null);
+  const checkFlights = fleetStats ? reader.getCheckFlightStates(feedTails) : null;
+  const iso = (at: number | null | undefined) => (at ? new Date(at * 1000).toISOString() : null);
   const lastChecked = (tail: string) => {
     if (!lastChecks || !lastAttempts) return {};
     const attempt = lastAttempts.get(tail);
+    // Absent where the check does not go through a flight: no key, never a false.
+    const flight = checkFlights?.get(tail);
     return {
       last_checked_at: iso(lastChecks.get(tail)),
       last_attempt_at: iso(attempt?.at),
       last_attempt_result: attempt?.result ?? null,
+      ...(flight && {
+        has_flight_to_check: flight.hasFlight,
+        last_scheduled_departure_at: iso(flight.lastScheduledAt),
+      }),
     };
   };
   const counted = fleetStats

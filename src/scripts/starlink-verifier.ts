@@ -20,6 +20,7 @@ import {
 } from "../database/database";
 import {
   COUNTERS,
+  GAUGES,
   metrics,
   normalizeAircraftType,
   normalizeAirlineTag,
@@ -33,6 +34,7 @@ import { type JobHandle, startJob } from "../utils/job-runner";
 import { logger } from "../utils/logger";
 import { sleep } from "../utils/sleep";
 import {
+  type GatedClass,
   UNITED_BUDGET_UNGATED,
   type UnitedBudgetState,
   type UnitedCheckClass,
@@ -159,10 +161,17 @@ export function dueAtOf(last: number | undefined, windowHours: number): number {
   return last === undefined ? 0 : last + windowHours * 3600;
 }
 
+/** Due planes a tick could not try, by budget class: no flight to look them up by. */
+type DueWithoutFlight = Record<GatedClass, number>;
+
 /**
  * `open` is what the check budget allows this tick. A due plane whose class
  * is closed is passed over, not returned: `held` names the class of the first
  * one, so a tick that returns nothing can tell "nothing due" from "sat out".
+ * `noFlight` counts the due planes with no flight united.com can be asked
+ * about: the pick passes them without a trace, so a plane that is merely
+ * parked read as a re-read that was missed (N74751, 4 Dec 2026). Null on a
+ * manual run, and on a tick whose count could not be read.
  */
 function getPlanesNeedingVerification(
   db: Database,
@@ -170,9 +179,9 @@ function getPlanesNeedingVerification(
   forceAll = false,
   open: UnitedBudgetState["open"] = UNITED_BUDGET_UNGATED,
   order: typeof verifierOrder = verifierOrder
-): { toVerify: PlaneToVerify[]; held: "settle" | "reconfirm" | null } {
+): { toVerify: PlaneToVerify[]; held: GatedClass | null; noFlight: DueWithoutFlight | null } {
   const result: PlaneToVerify[] = [];
-  let held: "settle" | "reconfirm" | null = null;
+  let held: GatedClass | null = null;
   const now = Math.floor(Date.now() / 1000);
 
   // Pull ALL planes from starlink_planes (including mismatches) — UA only;
@@ -209,26 +218,26 @@ function getPlanesNeedingVerification(
     flightsByTail.get(f.tail_number)!.push(f);
   }
 
+  const classOf = (tail: string): GatedClass =>
+    settled.has(tail) && !disputed.has(tail) ? "reconfirm" : "settle";
+  // Skip flights united.com can't resolve yet (lookup date too far out) —
+  // checking them is a guaranteed "redirected to search page" error.
+  const flightFor = (tail: string) =>
+    pickVerifiableFlight(
+      (flightsByTail.get(tail) || []).filter((f) => f.departure_time > now),
+      now
+    );
+
   for (const plane of planes) {
     if (result.length >= limit) break;
 
-    const budgetClass: UnitedCheckClass = forceAll
-      ? "manual"
-      : settled.has(plane.TailNumber) && !disputed.has(plane.TailNumber)
-        ? "reconfirm"
-        : "settle";
+    const budgetClass: UnitedCheckClass = forceAll ? "manual" : classOf(plane.TailNumber);
     const closed = budgetClass !== "manual" && !open[budgetClass];
     // One held plane is all a sat-out tick needs to know about; the rest of
     // a closed class is not worth a query each.
     if (closed && held) continue;
 
-    const flights = flightsByTail.get(plane.TailNumber) || [];
-    // Skip flights united.com can't resolve yet (lookup date too far out) —
-    // checking them is a guaranteed "redirected to search page" error.
-    const candidate = pickVerifiableFlight(
-      flights.filter((f) => f.departure_time > now),
-      now
-    );
+    const candidate = flightFor(plane.TailNumber);
     if (!candidate) continue;
 
     const recheckHours = recheckOf(plane.TailNumber);
@@ -250,7 +259,27 @@ function getPlanesNeedingVerification(
     result.push({ plane, flight: candidate, recheckHours, budgetClass });
   }
 
-  return { toVerify: result, held };
+  // Its own pass over every plane, after the pick and apart from it: the
+  // pick stops at `limit` and skips a closed class, so a count taken inside
+  // it would move with the budget. Due is the pick's own rule, both halves.
+  // A count that cannot be read costs the tick its count, never its check.
+  let noFlight: DueWithoutFlight | null = null;
+  if (!forceAll) {
+    try {
+      const counted: DueWithoutFlight = { settle: 0, reconfirm: 0 };
+      // A tail can hold two listing rows; it is one aircraft.
+      for (const tail of new Set(planes.map((p) => p.TailNumber))) {
+        if (!isDue(tail) || flightFor(tail)) continue;
+        if (!needsVerification(db, tail, UNITED_SOURCE, recheckOf(tail))) continue;
+        counted[classOf(tail)]++;
+      }
+      noFlight = counted;
+    } catch (err) {
+      logger.warn(`Due aircraft with no flight not counted this tick: ${err}`);
+    }
+  }
+
+  return { toVerify: result, held, noFlight };
 }
 
 /**
@@ -538,6 +567,16 @@ export function logSpreadsheetVerification(
  */
 const PLANES_PER_RUN = 1;
 
+/** Both classes on every tick, zero included: a gauge left unsent keeps its last value. */
+function recordDueWithoutFlight(noFlight: DueWithoutFlight): void {
+  for (const cls of ["settle", "reconfirm"] as const) {
+    metrics.gauge(GAUGES.UNITED_CHECK_DUE_NO_FLIGHT, noFlight[cls], {
+      class: cls,
+      airline: normalizeAirlineTag("UA"),
+    });
+  }
+}
+
 /**
  * One scheduler tick: at most PLANES_PER_RUN checks, and none when the check
  * budget is closed to every plane that is due. A tick sat out is counted and
@@ -546,15 +585,16 @@ const PLANES_PER_RUN = 1;
 export async function runVerifierTick(
   db: Database,
   deps: VerifyPlaneStarlinkDeps = {}
-): Promise<{ checked: number; held: "settle" | "reconfirm" | null }> {
+): Promise<{ checked: number; held: GatedClass | null }> {
   // ~97% of ticks find nothing to do — skip span creation on no-op runs.
-  const { toVerify, held } = getPlanesNeedingVerification(
+  const { toVerify, held, noFlight } = getPlanesNeedingVerification(
     db,
     PLANES_PER_RUN,
     false,
     unitedBudgetState(db).open,
     deps.order
   );
+  if (noFlight) recordDueWithoutFlight(noFlight);
   if (toVerify.length === 0) {
     if (held) recordUnitedCheckHeld("verifier", held);
     return { checked: 0, held };
