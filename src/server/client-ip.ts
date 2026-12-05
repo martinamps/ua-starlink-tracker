@@ -24,14 +24,18 @@ export interface SocketPeer {
 /**
  * A local caller goes unmetered. The header alone can't say so: a request
  * that reaches the server without Cloudflare writes its own cf-connecting-ip.
- * So when there is a socket, its peer must be loopback too. In-process
- * dispatch (tests, IndexNow) has no socket and goes by the header.
+ * So when there is a socket, its peer must be loopback too, and so must the
+ * hop a proxy wrote, if one did: a proxy on this machine connects from
+ * loopback for everyone it forwards. In-process dispatch (tests, IndexNow)
+ * has no socket and goes by the header.
  */
 export function isLocalCaller(ip: string, req: Request, server?: SocketPeer): boolean {
   if (!LOOPBACK.has(ip)) return false;
   if (!server) return true;
   const peer = server.requestIP(req)?.address;
-  return peer !== undefined && LOOPBACK.has(peer);
+  if (peer === undefined || !LOOPBACK.has(peer)) return false;
+  const hop = req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
+  return !hop || LOOPBACK.has(hop);
 }
 
 // Cloudflare's published edge ranges (cloudflare.com/ips-v4 and /ips-v6, read

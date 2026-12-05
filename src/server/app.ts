@@ -8891,8 +8891,13 @@ export function createApp(
         : meterClass;
     const ip = clientIp(req);
     const local = isLocalCaller(ip, req, server);
+    // What the limiter, its crawler exemption and the lookup share count a
+    // caller by: the address no header of the caller's can set. Through
+    // Cloudflare that is `ip` itself; a request that reaches us any other way
+    // is counted by the address it connected from, whatever its headers say.
+    const callerIp = unforgeableIp(req, server);
     if (limitBucket && !local) {
-      if (rateLimited(ip, limitBucket, Date.now())) {
+      if (rateLimited(callerIp, limitBucket, Date.now())) {
         // metricRoute, not the span route: the span form is "/*", and Datadog
         // strips '*' from tag values (see metricRoute). Also counted in
         // HTTP_REQUEST — this early return previously bypassed the
@@ -8908,7 +8913,9 @@ export function createApp(
         // Pages are what search engines index: a DNS-verified Googlebot or
         // Bingbot crawls them past the per-IP budget. The API stays metered.
         const crawler =
-          meterClass === "page" ? await verifiedCrawler(ip, req.headers.get("user-agent")) : null;
+          meterClass === "page"
+            ? await verifiedCrawler(callerIp, req.headers.get("user-agent"))
+            : null;
         if (crawler) {
           metrics.increment(COUNTERS.HTTP_RATE_LIMIT_EXEMPT, { ...tags, crawler });
         } else {
@@ -8965,7 +8972,7 @@ export function createApp(
       meterClass === "api" || meterClass === "ext" || meterClass === "mcp"
         ? {
             caller: meterClass === "mcp" ? "mcp" : classifyLookupCaller(req, url),
-            key: local ? null : `${meterClass}:${ip}`,
+            key: local ? null : `${meterClass}:${callerIp}`,
           }
         : null;
 
