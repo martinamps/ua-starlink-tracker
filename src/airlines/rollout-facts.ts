@@ -2806,6 +2806,62 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     ],
   },
   {
+    slug: "jetblue",
+    name: "JetBlue Airways",
+    shortName: "JetBlue",
+    iata: "B6",
+    status: "not_starlink",
+    negative: "chose",
+    statusLabel: "Chose Amazon Leo",
+    headline: "Does JetBlue Have Starlink? No — It Chose Amazon Leo",
+    insteadOf: "Amazon Leo (LEO satellites) from 2027, upgrading its free Fly-Fi Wi-Fi",
+    summary: "JetBlue chose Amazon Leo to upgrade its free Fly-Fi Wi-Fi, starting in 2027.",
+    facts: [
+      {
+        fact: "JetBlue will be the first airline to use Amazon's low-Earth-orbit satellites (then called Project Kuiper), enhancing its free Fly-Fi service starting in 2027.",
+        asOf: "2025-09-04",
+        source: {
+          label: "Amazon announcement",
+          url: "https://www.aboutamazon.com/news/innovation-at-amazon/jetblue-amazon-project-kuiper-in-flight-wifi-partnership",
+        },
+      },
+    ],
+  },
+  {
+    slug: "allegiant",
+    aliases: ["allegiant-air", "sun-country", "sun-country-airlines"],
+    name: "Allegiant Air",
+    shortName: "Allegiant",
+    iata: "G4",
+    status: "not_starlink",
+    negative: "chose",
+    statusLabel: "Chose Amazon Leo",
+    headline: "Does Allegiant Have Starlink? No — It Chose Amazon Leo",
+    insteadOf: "Amazon Leo (LEO satellites) from early 2028; no Wi-Fi on board until then",
+    summary:
+      "Allegiant chose Amazon Leo for its first onboard Wi-Fi, free for Allways Rewards members, with deployment across the Allegiant and Sun Country fleet from early 2028.",
+    facts: [
+      {
+        fact: "Allegiant will introduce Amazon Leo Wi-Fi, free for Allways Rewards members, beginning in early 2028, with deployment expected across the combined Allegiant and Sun Country fleet of nearly 200 aircraft. Neither airline has offered onboard Wi-Fi before.",
+        asOf: "2026-12-02",
+        source: {
+          label: "Allegiant newsroom",
+          url: "https://newsroom.allegiantair.com/press-releases/press-release-details/2026/Fast-Free-Wi-Fi-Powered-by-Amazon-Leo-Is-Taking-Off-on-Allegiant-Flights-Beginning-in-2028/default.aspx",
+          by: "airline",
+        },
+      },
+      {
+        fact: "Sun Country says the Amazon Leo Wi-Fi rollout is expected to begin in early 2028 and take place over time across the combined fleet, complimentary for Rewards members.",
+        asOf: "2026-12-02",
+        source: {
+          label: "Sun Country",
+          url: "https://stories.suncountry.com/post/coming-aboard-fast-free-wi-fi",
+          by: "airline",
+        },
+      },
+    ],
+  },
+  {
     slug: "latam",
     aliases: ["latam-airlines"],
     name: "LATAM Airlines",
