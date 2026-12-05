@@ -7614,8 +7614,8 @@ export function passengerReportsSince(db: Database, sinceSec: number): number {
   return row.n;
 }
 
-/** Drops the oldest rows past the newest `keep`. Nothing reads a row after
- * its dedupe window, so the oldest are the ones no reader can miss. */
+/** Drops the oldest rows past the newest `keep`. Nothing reads a row once it
+ * is a day old, so the oldest are the ones no reader can miss. */
 export function prunePassengerReports(db: Database, keep: number): number {
   return db
     .query(

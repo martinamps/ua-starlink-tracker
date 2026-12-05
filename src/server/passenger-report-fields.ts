@@ -52,7 +52,7 @@ export const DEDUPE_KEY_MAX_LIFE_SEC = 24 * 3600;
  */
 export const MAX_REPORTS_PER_DAY = 1000;
 /** Rows the table keeps; the sweep drops the oldest past this. At least 250
- * days of reports, and nothing reads a row once its dedupe window has passed. */
+ * days of reports, and nothing reads a row once it is a day old. */
 export const MAX_REPORT_ROWS = 250_000;
 
 export const PASSENGER_REPORT_PRIVACY_NOTE = `Your report stores only ${FLIGHT}, ${TIME}, and ${IN_RANGE}. To block repeat reports we also keep ${DEDUPE_KEY}, and erase it within a day.`;

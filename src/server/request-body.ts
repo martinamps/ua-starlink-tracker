@@ -6,7 +6,8 @@
  * here as well, whatever the runtime does with the option: `sizedBodies`
  * stands before the app and reads such a body itself, up to the same limit.
  * Within it the app gets the same request with a length; past it the caller
- * is answered at once and nothing more of the body is kept. The answer asks
+ * is answered at once and nothing more of the body is kept. The same goes for
+ * a body cut into more pieces than its size allows. The answer asks
  * for the connection to close: Bun 1.4 closes it, and Bun 1.3 does so only if
  * the caller asked too, and otherwise reads what still arrives and drops it.
  *
@@ -49,41 +50,63 @@ function refuse(status: 400 | 411 | 413, words: string): Response {
   });
 }
 
-/** The body's bytes when it ends within `max`; "over" past it, read no further. */
+/** The first buffer a no-length body is copied into; it doubles as the body grows. */
+const FIRST_BUFFER_BYTES = 1024;
+
+/**
+ * How finely a no-length body may be cut: BODY_FREE_PIECES pieces, and one
+ * more for every BODY_PIECE_BYTES it has brought. A read costs the server the
+ * same whatever it brings, so pieces are counted as well as bytes. Our own
+ * callers' bodies come in one or two.
+ */
+export const BODY_FREE_PIECES = 16;
+export const BODY_PIECE_BYTES = 1024;
+
+/**
+ * The body's bytes when it ends within `max`. Past `max` it is "over", and cut
+ * finer than the rule above "shredded": either way it is read no further.
+ * Each piece is copied into one buffer of at most `max` bytes and let go at
+ * once. A runtime may hand over a small piece as a view on a far larger
+ * block, and a piece that is kept keeps its whole block.
+ */
 async function readWithin(
   stream: ReadableStream<Uint8Array>,
   max: number
-): Promise<Uint8Array | "over" | "broken"> {
+): Promise<Uint8Array | "over" | "shredded" | "broken"> {
   const reader = stream.getReader();
-  const parts: Uint8Array[] = [];
+  let bytes = new Uint8Array(Math.min(max, FIRST_BUFFER_BYTES));
   let size = 0;
+  let pieces = 0;
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      size += value.byteLength;
-      if (size > max) {
+      const end = size + value.byteLength;
+      pieces++;
+      const stop =
+        end > max ? "over" : pieces > BODY_FREE_PIECES + end / BODY_PIECE_BYTES ? "shredded" : null;
+      if (stop) {
         void reader.cancel().catch(() => {});
-        return "over";
+        return stop;
       }
-      parts.push(value);
+      if (end > bytes.byteLength) {
+        const grown = new Uint8Array(Math.min(max, Math.max(end, bytes.byteLength * 2)));
+        grown.set(bytes.subarray(0, size));
+        bytes = grown;
+      }
+      bytes.set(value, size);
+      size = end;
     }
   } catch {
     return "broken";
   }
-  const bytes = new Uint8Array(size);
-  let at = 0;
-  for (const part of parts) {
-    bytes.set(part, at);
-    at += part.byteLength;
-  }
-  return bytes;
+  return bytes.subarray(0, size);
 }
 
 /**
  * Wraps the server's fetch. A request with a declared length, or no body,
  * passes straight through untouched. One whose body has no declared length is
- * read here first and reaches the app only if it ended within the limit.
+ * read here first and reaches the app only if it ended within the limits.
  */
 export function sizedBodies(next: Fetch, max: number = MAX_REQUEST_BODY_BYTES): Fetch {
   return (req, server) => {
@@ -91,12 +114,14 @@ export function sizedBodies(next: Fetch, max: number = MAX_REQUEST_BODY_BYTES): 
     // A Host that is no host leaves a bare path here; the app answers it 400
     // before it waits on anything.
     if (!URL.canParse(req.url)) return next(req, server);
-    // For some methods (GET and HEAD; OPTIONS and TRACE too on Bun 1.3) Bun
+    // For some methods (GET, HEAD and TRACE; OPTIONS too on Bun 1.3) Bun
     // hands over no body, so one sent anyway could not be counted here. No
     // caller of ours sends one.
     if (req.body === null) return refuse(411, "Length Required");
     return readWithin(req.body, max).then((body) => {
       if (body === "over") return refuse(413, "Payload Too Large");
+      // A caller that states its length is never held to the piece rule.
+      if (body === "shredded") return refuse(411, "Length Required");
       if (body === "broken") return refuse(400, "Bad Request");
       const headers = new Headers(req.headers);
       headers.delete("transfer-encoding");

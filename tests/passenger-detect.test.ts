@@ -2,7 +2,7 @@
 // records its own geofeed verdict, never trusts client claims), and the
 // contract between the banner's privacy sentence and what a report stores.
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -556,6 +556,63 @@ describe("what a post to the report address can store", () => {
     expect(MAX_REPORTS_PER_DAY).toBeGreaterThanOrEqual(5 * 170);
   });
 
+  test("the day is a whole day: a report 23 hours old still counts", () => {
+    const { db } = seeded();
+    const now = Math.floor(Date.now() / 1000);
+    const insert = db.query(
+      `INSERT INTO passenger_reports (reported_at, ip, ip_prefix, in_geofeed, source, outcome)
+       VALUES (?, '', '', 1, 'probe', 'onboard_reachable')`
+    );
+    db.transaction(() => {
+      for (let i = 0; i < MAX_REPORTS_PER_DAY - 1; i++) insert.run(now - 23 * 3600);
+    })();
+    const probe = { source: "probe", outcome: "onboard_reachable" };
+    expect(handlePassengerProbe(db, ONBOARD_IP_V4, true, probe)).toBe("stored");
+    expect(handlePassengerProbe(db, ONBOARD_IP_V6, true, probe)).toBe("full");
+  });
+
+  test("a full day is one log line an hour, with a count of the rest", () => {
+    const lines: unknown[] = [];
+    const err = spyOn(console, "error").mockImplementation((line: unknown) => {
+      try {
+        const record = JSON.parse(String(line));
+        if (record.message.startsWith("passenger report not stored")) lines.push(record.data);
+      } catch {
+        // Not a log record.
+      }
+    });
+    try {
+      // Clear of the line an earlier test in this file may have written.
+      const start = Date.now() + 2 * 3600_000;
+      setSystemTime(new Date(start));
+      const { db } = seeded();
+      const insert = db.query(
+        `INSERT INTO passenger_reports (reported_at, ip, ip_prefix, in_geofeed, source, outcome)
+         VALUES (?, '', '', 1, 'probe', 'onboard_reachable')`
+      );
+      db.transaction(() => {
+        for (let i = 0; i < MAX_REPORTS_PER_DAY; i++) insert.run(Math.floor(start / 1000) - 60);
+      })();
+      const full = () =>
+        handlePassengerProbe(db, ONBOARD_IP_V4, true, {
+          source: "probe",
+          outcome: "onboard_reachable",
+        });
+      for (let i = 0; i < 12; i++) expect(full()).toBe("full");
+      expect(lines).toHaveLength(1);
+      setSystemTime(new Date(start + 59 * 60_000));
+      expect(full()).toBe("full");
+      expect(lines).toHaveLength(1);
+      setSystemTime(new Date(start + 61 * 60_000));
+      expect(full()).toBe("full");
+      expect(lines).toHaveLength(2);
+      expect(lines[1]).toEqual({ suppressed: 12 });
+    } finally {
+      setSystemTime();
+      err.mockRestore();
+    }
+  });
+
   test("the sweep holds the table to its row limit, oldest first", () => {
     const { db } = seeded();
     const insert = db.query(
@@ -570,8 +627,10 @@ describe("what a post to the report address can store", () => {
     expect(kept).toEqual([7, 8, 9, 10].map((reported_at) => ({ reported_at })));
     expect(prunePassengerReports(db, 4)).toBe(0);
 
-    // At least half a year of full days, and the server's sweep is what applies it.
+    // At least half a year of full days and no more than a whole one, and the
+    // server's sweep is what applies it.
     expect(MAX_REPORT_ROWS).toBeGreaterThanOrEqual(365 * MAX_REPORTS_PER_DAY * 0.5);
+    expect(MAX_REPORT_ROWS).toBeLessThanOrEqual(366 * MAX_REPORTS_PER_DAY);
     const server = readFileSync(join(ROOT, "server.ts"), "utf8");
     expect(server).toMatch(/^\s+const pruned = prunePassengerReports\(db, MAX_REPORT_ROWS\);$/m);
   });
