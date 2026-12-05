@@ -44,6 +44,7 @@ import {
   matchesLocalDate,
 } from "../utils/airport-tz";
 import { warn } from "../utils/logger";
+import { noStarlinkAirspaceSentence } from "../utils/no-starlink-airspace";
 import {
   QATAR_PUBLISHED_DAYS_FORWARD,
   type QatarClass,
@@ -664,6 +665,10 @@ function scheduleAnswer(
   }
   const classes = new Set(active.map((r) => r.klass));
   const types = typesText(active);
+  const airspace = noStarlinkAirspaceSentence(
+    active.flatMap((r) => [r.departure_airport, r.arrival_airport])
+  );
+  const withAirspace = (reason: string) => (airspace ? `${reason} ${airspace}` : reason);
   if (classes.has("unknown")) {
     const codes = [
       ...new Set(active.filter((r) => r.klass === "unknown").map((r) => r.equipment_code)),
@@ -695,14 +700,18 @@ function scheduleAnswer(
         hasStarlink: null,
         qclass: "partly",
         ...(share !== null ? { probability: share } : {}),
-        reason: `Scheduled ${types} ${routeText(active)}. ${partly.map(qatarShareSentence).join(" ")} Qatar doesn't publish which aircraft flies, and can change the aircraft before departure.`,
+        reason: withAirspace(
+          `Scheduled ${types} ${routeText(active)}. ${partly.map(qatarShareSentence).join(" ")} Qatar doesn't publish which aircraft flies, and can change the aircraft before departure.`
+        ),
       };
     }
     return {
       ...base,
       hasStarlink: true,
       qclass: "yes",
-      reason: `Scheduled ${types} ${routeText(active)}. Qatar reports ${fleetPhrase(active)} fully fitted with Starlink. Qatar can change the aircraft before departure.`,
+      reason: withAirspace(
+        `Scheduled ${types} ${routeText(active)}. Qatar reports ${fleetPhrase(active)} fully fitted with Starlink. Qatar can change the aircraft before departure.`
+      ),
     };
   }
   if (classes.size === 1 && classes.has("no")) {
@@ -718,7 +727,7 @@ function scheduleAnswer(
       ...base,
       hasStarlink: null,
       qclass: "rolling",
-      reason: `Scheduled ${types} ${routeText(active)}. ${qatarRollingNote()}`,
+      reason: withAirspace(`Scheduled ${types} ${routeText(active)}. ${qatarRollingNote()}`),
     };
   }
   return {
@@ -888,7 +897,11 @@ export function qatarHistoryReason(v: Extract<QatarVerdict, { kind: "qatar_histo
     const odds = v.partly?.length
       ? `at least ${pctFloor(v.probability)}% chance of a fitted aircraft`
       : `at least ${pctFloor(v.probability)}% chance it stays on a fitted type`;
-    return `Scheduled ${qatarEquipmentName(v.scheduledRow.equipment_code)} (Starlink-fitted type), but Qatar moved ${v.normalized} off a fitted type after publishing it on ${v.swapDays ?? 0} of its last ${n} flown day${n === 1 ? "" : "s"}; ${odds}.${partly}${tail}`;
+    const airspace = noStarlinkAirspaceSentence([
+      v.scheduledRow.departure_airport,
+      v.scheduledRow.arrival_airport,
+    ]);
+    return `Scheduled ${qatarEquipmentName(v.scheduledRow.equipment_code)} (Starlink-fitted type), but Qatar moved ${v.normalized} off a fitted type after publishing it on ${v.swapDays ?? 0} of its last ${n} flown day${n === 1 ? "" : "s"}; ${odds}.${partly}${tail}${airspace ? ` ${airspace}` : ""}`;
   }
   if (v.probability === null) {
     return `Qatar publishes the aircraft about a week ahead. ${lastDays} — too few to estimate yet.${tail}`;
