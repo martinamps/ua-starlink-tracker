@@ -26,7 +26,11 @@
  *   reason:          breaker | bucket | queue | budget — fr24 assignments|routes
  *                    status:shed only (normalizeLookupShedReason)      (4);
  *                    vanished | failed — sheet.tab_held only
- *                    (normalizeSheetHoldReason)                          (2)
+ *                    (normalizeSheetHoldReason)                          (2);
+ *                    checking_browser.dropped only: none | not_linux |
+ *                    not_root | no_user | no_setpriv | no_wrapper |
+ *                    no_binary | preflight_failed | not_taken | other
+ *                    (normalizeBrowserDropReason)                       (10)
  *   caller:          page | api | extension | mcp | other — fr24 assignments|routes
  *                    status:shed and flight_lookup.untracked only
  *                    (classifyLookupCaller; mcp from the route)          (5)
@@ -75,6 +79,7 @@
  *   tool:            8 MCP tool names (TOOL_NAMES) | unknown         (~9)
  *   state:           watch.feed_fetch: prediction | yes | no | swap | none |
  *                    flown | flown_unknown                           (7)
+ *                    checking_browser.dropped: dropped | same_user   (2)
  *   surface:         watch.cta_shown: check_flight                   (1)
  *   action:          share.control: shown | sheet | copy (normalizeShareAction) (3)
  *                    recent.checks: shown | opened | cleared (normalizeRecentAction) (3)
@@ -92,6 +97,7 @@
 
 import { detectAirline } from "../airlines/flight-number";
 import { AIRLINES, SUBFLEET_KEYS, operatorIatas, resolveSite } from "../airlines/registry";
+import { DROP_REASON_WORDS } from "../utils/checking-browser";
 import { CHROME_EXTENSION_ID } from "../utils/chrome-extension";
 import { tracer } from "./tracer";
 import {
@@ -943,6 +949,12 @@ export function normalizeSheetHoldReason(raw: string | null | undefined): string
   return raw === "vanished" || raw === "failed" ? raw : "other";
 }
 
+const BROWSER_DROP_REASONS: ReadonlySet<string> = new Set(["none", ...DROP_REASON_WORDS]);
+
+export function normalizeBrowserDropReason(raw: string | null | undefined): string {
+  return raw && BROWSER_DROP_REASONS.has(raw) ? raw : "other";
+}
+
 // ============ Metric Names ============
 
 /**
@@ -1356,6 +1368,14 @@ export const GAUGES = {
   // 0 under the image's tini init; a climb means the server is PID 1 again and
   // every United check's orphaned Chromium helpers pile up. tags: airline:all
   PROCESS_ZOMBIES: "process.zombies",
+
+  // Whether the browser that reads other sites' pages is started as the
+  // image's own unprivileged user (utils/checking-browser.ts): 1 while it is,
+  // 0 while it runs as the server's user. Sampled with the 5-min sweep.
+  // tags: state (dropped|same_user), reason (normalizeBrowserDropReason: why
+  //   not, or `not_taken` when a started process was found under another
+  //   user; `none` while dropped), airline:all
+  CHECKING_BROWSER_DROPPED: "checking_browser.dropped",
 } as const;
 
 /**

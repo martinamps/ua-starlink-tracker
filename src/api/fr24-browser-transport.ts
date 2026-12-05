@@ -7,6 +7,7 @@ import { COUNTERS, metrics, normalizeScopeTag } from "../observability";
 
 // The transport is shared by every airline's FR24 traffic.
 const TRANSPORT_AIRLINE = normalizeScopeTag("ALL");
+import { launchCheckingBrowser } from "../utils/checking-browser";
 import { BROWSER_USER_AGENT } from "../utils/constants";
 import { error, info, warn } from "../utils/logger";
 
@@ -77,7 +78,7 @@ async function launch(): Promise<Page> {
   let b: Browser | null = null;
   try {
     const chromium = await getChromium();
-    b = await chromium.launch({
+    b = await launchCheckingBrowser(chromium, {
       headless: true,
       args: [
         "--no-sandbox",
