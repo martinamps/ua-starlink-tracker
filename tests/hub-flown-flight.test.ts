@@ -25,6 +25,7 @@ import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict
 import { logFlightAssignments, withdrawUnreturnedSightings } from "../src/database/assignment-log";
 import { updateFlights, updateLastFlightCheck } from "../src/database/database";
 import { createApp } from "../src/server/app";
+import { localDayEndSec } from "../src/utils/airport-tz";
 import { addPlane, bodyOf, makeFreshDb, mcpTool, utc } from "./helpers";
 
 const HUB = "airlinestarlinktracker.com";
@@ -291,6 +292,11 @@ const named = new Map<string, string | null>();
 // date, far from either end of the local day, so "today" can't end mid-run.
 const TODAY = new Date().toISOString().slice(0, 10);
 const NOON = depOn(TODAY);
+// When that date ends in Chicago, by the zone's own rule. Twelve hours after
+// 18:00Z is Chicago's midnight in winter only: under summer time the ask "an
+// hour before midnight" fell on midnight itself, and the test failed on every
+// day whose end Chicago met on summer time (14 March to 6 November in 2027).
+const CHICAGO_DAY_END = localDayEndSec("ORD", TODAY);
 
 interface SameDay {
   name: string;
@@ -356,8 +362,8 @@ const SAME_DAY: SameDay[] = [
     },
     asks: [
       { at: NOON, when: "three hours after it landed", names: false },
-      { at: NOON + 11 * HOUR, when: "an hour before midnight in Chicago", names: false },
-      { at: NOON + 13 * HOUR, when: "an hour after midnight in Chicago", names: true },
+      { at: CHICAGO_DAY_END - HOUR, when: "an hour before midnight in Chicago", names: false },
+      { at: CHICAGO_DAY_END + HOUR, when: "an hour after midnight in Chicago", names: true },
     ],
   },
 ];

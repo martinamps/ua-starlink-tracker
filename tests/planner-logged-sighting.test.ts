@@ -26,9 +26,12 @@ import { addPlane, bodyOf, makeFreshDb, utc } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const HUB = "airlinestarlinktracker.com";
-// Three days out, so the fixture never ages into the past.
-const DATE = new Date(Date.now() + 3 * 86400_000).toISOString().slice(0, 10);
-const DAY_BEFORE = new Date(Date.now() + 2 * 86400_000).toISOString().slice(0, 10);
+// Three days out, so the fixture never ages into the past. Both days hang off
+// one reading of the clock: with two, a UTC midnight between them made the
+// day before the same day.
+const LOADED_MS = Date.now();
+const DATE = new Date(LOADED_MS + 3 * 86400_000).toISOString().slice(0, 10);
+const DAY_BEFORE = new Date(LOADED_MS + 2 * 86400_000).toISOString().slice(0, 10);
 const DEP = () => utc(`${DATE}T15:00:00Z`);
 
 let db: Database;

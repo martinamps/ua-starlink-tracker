@@ -12,7 +12,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { FR24_OUTAGE_NOTE, FR24_SHED_NOTE } from "../src/api/check-flight-core";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
@@ -217,6 +217,7 @@ afterEach(() => {
   globalThis.setTimeout = realTimeout;
   globals.document = undefined;
   globals.window = undefined;
+  setSystemTime();
 });
 afterAll(() => setAssignmentFetcher(null));
 
@@ -272,6 +273,9 @@ describe("a read-back no stands when the re-check gets no lookup's answer", () =
   }
 
   test("the page as sent again after a shed re-check is the same no", async () => {
+    // The clock is held while the page is sent twice: left running, a year's
+    // turn between the two parted their headlines, though no answer had moved.
+    setSystemTime(new Date());
     const w = world("shed");
     const first = await open(w);
     const again = await open(w);
