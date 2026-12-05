@@ -7,6 +7,7 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { trackingMethod } from "../src/airlines/published-count";
 import { AIRLINES, SITES, publicAirlines } from "../src/airlines/registry";
+import { formatFactDate } from "../src/airlines/rollout-facts";
 import { airlinesWithTargetEntry, rolloutTargets } from "../src/airlines/targets";
 import {
   chartDescription,
@@ -18,6 +19,7 @@ import {
   requiredMonthlyPace,
 } from "../src/components/charts/rollout-math";
 import { createApp } from "../src/server/app";
+import { deadlinePassed } from "../src/utils/deadline";
 import {
   type DailyInstalls,
   type MonthlyInstalls,
@@ -612,6 +614,7 @@ describe("/install-rate with a running pace", () => {
   let page: string;
   let fleet: string;
   let rows: string[];
+  let clock: number;
 
   // 40 dated installs in each of the last six full months, on a fleet of 1,000.
   beforeAll(async () => {
@@ -644,21 +647,28 @@ describe("/install-rate with a running pace", () => {
     const text = (html: string) => html.replace(/<!-- -->/g, "").replace(/&#x27;/g, "'");
     page = text((await bodyOf(app, "/install-rate", UA)).text);
     fleet = text((await bodyOf(app, "/fleet", UA)).text);
-    rows = [...page.matchAll(/<p class="mt-1 text-sm text-secondary">(Due [^<]*)<\/p>/g)].map(
-      (m) => m[1]
-    );
+    rows = [
+      ...page.matchAll(/<p class="mt-1 text-sm text-secondary">((?:Due|Was due) [^<]*)<\/p>/g),
+    ].map((m) => m[1]);
+    clock = now.getTime();
     db.close();
   });
 
-  test("the fixture has open targets with a month of ours beside them", () => {
-    expect(rows.length).toBeGreaterThan(0);
+  test("every stated target has its row, with a month of ours beside one", () => {
+    expect(rows.length).toBe(rolloutTargets("UA").length);
     expect(rows.some((r) => /reached in [A-Z][a-z]{2} \d{4}/.test(r))).toBe(true);
   });
 
   test("each month of ours carries the pace and the months it was measured over", () => {
-    // "Due <date> · N to go" is the airline's date and our count; anything
-    // after that is ours to qualify.
-    for (const ours of rows.flatMap((r) => r.split(" · ").slice(2))) {
+    // "Due <date> · N to go" is the airline's date and our count (after the
+    // date: our count that day, then "N to go now"); anything after that is
+    // ours to qualify.
+    const qualified = (r: string) => {
+      const parts = r.split(" · ");
+      return parts.slice(parts.findIndex((x) => /^[\d,]+ to go( now)?$/.test(x)) + 1);
+    };
+    expect(rows.flatMap(qualified).length).toBeGreaterThan(0);
+    for (const ours of rows.flatMap(qualified)) {
       expect(ours).toMatch(
         /^(reached in [A-Z][a-z]{2} \d{4} if|more than four years out at) the [A-Z][a-z]{2}.*\d{4} pace of about [\d,]+ a month( holds)?$/
       );
@@ -670,7 +680,20 @@ describe("/install-rate with a running pace", () => {
   test("the page says the month is no forecast, and an airline's own date stays credited", () => {
     expect(page).toContain("that pace carried forward unchanged, not a forecast");
     for (const t of rolloutTargets("UA")) expect(page).toContain(t.source.url);
-    expect(rows.every((r) => r.startsWith("Due "))).toBe(true);
+    // A date still ahead is "Due"; one whose day is over is "Was due", with
+    // our count for that day in place of a verdict. This database stored no
+    // day's count, so the figure is a read-back and is said as one.
+    for (const t of rolloutTargets("UA")) {
+      const row = rows.find((r) => r.includes(formatFactDate(t.deadline)));
+      if (deadlinePassed(t.deadline, clock)) {
+        expect(row).toStartWith(
+          `Was due ${formatFactDate(t.deadline)} · we stored no count for that day; read back from today's list by listing date, it comes to `
+        );
+        expect(row).not.toContain("stood at");
+      } else {
+        expect(row).toStartWith(`Due ${formatFactDate(t.deadline)} · `);
+      }
+    }
   });
 
   test("the page opens with the traveller's question, United's target and our month", () => {
@@ -678,14 +701,21 @@ describe("/install-rate with a running pace", () => {
     expect(h1).toBe("When will United have free Wi-Fi on every plane?");
     const dek = page.match(/<\/h1>\s*<p[^>]*>([\s\S]*?)<\/p>/)?.[1].replace(/<[^>]+>/g, "") ?? "";
     const whole = rolloutTargets("UA").find((t) => t.fractionOfTracked === 1);
+    const over = deadlinePassed(whole?.deadline ?? "", clock);
     expect(dek).toStartWith(
-      "United says its whole fleet will have Starlink Wi-Fi, free for MileagePlus members, by the end of 2027 (stated "
+      `United ${over ? "said its whole fleet would" : "says its whole fleet will"} have Starlink Wi-Fi, free for MileagePlus members, by the end of 2027 (stated `
     );
+    if (over) {
+      expect(dek).toMatch(
+        /\); we stored no count for Dec 31, 2027; read back from today's list by listing date, it comes to [\d,]+, /
+      );
+    } else expect(dek).not.toContain("read back");
+    expect(dek).not.toContain("stood at");
     expect(dek).toContain(whole?.source.title ?? "no whole-fleet target");
     expect(page).toContain(`href="${whole?.source.url}"`);
     // Our month is the same one the target's row gives, said the same way.
-    const row = rows.find((r) => r.startsWith("Due Dec 31, 2027"));
-    const ours = row?.split(" · ")[2];
+    const row = rows.find((r) => r.includes("ue Dec 31, 2027"));
+    const ours = row?.split(" · ").find((x) => x.startsWith("reached in "));
     expect(ours).toMatch(/^reached in [A-Z][a-z]{2} \d{4} if /);
     expect(dek).toEndWith(
       `; our count reaches the whole fleet in ${ours?.replace(/^reached in /, "")}.`

@@ -33,6 +33,7 @@ import {
 import { createReaderFactory } from "../src/database/reader";
 import { API_RATE_LIMIT, createApp } from "../src/server/app";
 import { CHROME_EXTENSION_URL } from "../src/utils/chrome-extension";
+import { deadlinePassed } from "../src/utils/deadline";
 import { makeSyntheticDb, openSnapshot, req } from "./helpers";
 
 let app: ReturnType<typeof createApp>;
@@ -80,8 +81,14 @@ describe("/timeline", () => {
     for (const m of getTimeline("UA")?.milestones ?? []) {
       expect(text, m.title).toContain(`dateTime="${m.date}"`);
     }
-    // Targets stay in their own section, never among the milestones.
-    expect(text).toContain("What&#x27;s next");
+    // Targets stay in their own sections, never among the milestones: those
+    // still ahead under "What's next", those whose day is over under their own.
+    const stated = getTimeline("UA")?.targets ?? [];
+    const over = stated.filter((t) => deadlinePassed(t.by, Date.now()));
+    if (over.length < stated.length) expect(text).toContain("What&#x27;s next");
+    else expect(text).not.toContain("What&#x27;s next");
+    if (over.length > 0) expect(text).toContain("Target dates that have passed");
+    else expect(text).not.toContain("Target dates that have passed");
     // Leads with the live number, not a hardcoded one.
     const count = getReader("UA").getStarlinkPlanes().length;
     expect(text.replace(/<!-- -->/g, "")).toMatch(

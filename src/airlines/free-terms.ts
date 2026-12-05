@@ -82,7 +82,7 @@ const DEFS: readonly FreeTermsDef[] = [
     slug: "alaska",
     access: "account",
     freeFor: "Atmos Rewards members on Starlink-equipped Alaska aircraft, thanks to T-Mobile",
-    need: "An Atmos Rewards account, which is free to join: needed on select flights from June 2026 and on all flights by mid-July. Guests under 18 are connected after entering their reservation details",
+    need: "An Atmos Rewards account, which is free to join: needed on select flights from June 2026 and on all flights by mid-July 2026, Alaska said. Guests under 18 are connected after entering their reservation details",
     facts: [
       "https://news.alaskaair.com/guest-experience/atmos-rewards-members-unlock-free-inflight-wi-fi-on-alaska-hawaiian-airlines-thanks-to-t-mobile/",
     ],
@@ -91,7 +91,7 @@ const DEFS: readonly FreeTermsDef[] = [
     slug: "hawaiian",
     access: "account",
     freeFor: "Atmos Rewards members on Starlink-equipped Hawaiian aircraft, thanks to T-Mobile",
-    need: "An Atmos Rewards account, which is free to join: needed on select flights from June 2026 and on all flights by mid-July. Guests under 18 are connected after entering their reservation details",
+    need: "An Atmos Rewards account, which is free to join: needed on select flights from June 2026 and on all flights by mid-July 2026, Alaska said. Guests under 18 are connected after entering their reservation details",
     limit: "Hawaiian's neighbor island flights have no Wi-Fi",
     facts: [
       "https://news.alaskaair.com/guest-experience/atmos-rewards-members-unlock-free-inflight-wi-fi-on-alaska-hawaiian-airlines-thanks-to-t-mobile/",

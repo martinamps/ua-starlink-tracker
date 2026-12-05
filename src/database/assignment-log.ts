@@ -849,6 +849,77 @@ export function getHeldLegDays(
     .all(...params, ...params) as HeldLegDay[];
 }
 
+/** One departure the log holds a scheduled time for. */
+export interface LoggedDepartureTime {
+  dep_date: string;
+  departure_airport: string;
+  arrival_airport: string;
+  departure_time: number;
+  /** The newest tail logged on the departure was returned by a later lookup no more. */
+  withdrawn: boolean;
+  /** That tail was read as a Starlink plane: one whose schedule we follow. */
+  starlink: boolean;
+  /** That tail's schedule as we hold it was read before the departure and
+   * after this row was last seen: the read no longer held the flight, so the
+   * plane was taken off it. (A schedule read stamps its rows and the log's
+   * with one clock, so a flight still on the plane has the two equal.) */
+  droppedBeforeDeparture: boolean;
+}
+
+/**
+ * The scheduled time of every departure logged under the flight for local
+ * dates in [fromDate, toDate], once per departure, from the newest tail
+ * logged on it. The clock times a number keeps from day to day are the only
+ * trace we hold of a departure flown by a plane we do not follow.
+ */
+export function getLoggedDepartureTimes(
+  db: Database,
+  airlines: readonly string[],
+  variants: readonly string[],
+  fromDate: string,
+  toDate: string
+): LoggedDepartureTime[] {
+  if (variants.length === 0) return [];
+  const a = airlineIn(airlines, "l.airline");
+  const rows = db
+    .query(
+      `SELECT l.dep_date, l.departure_airport, l.arrival_airport, l.departure_time,
+              l.withdrawn_at, l.starlink, l.last_seen,
+              (SELECT MAX(uf.last_updated) FROM upcoming_flights uf
+                WHERE uf.tail_number = l.tail_number) AS schedule_read_at
+       FROM flight_assignment_log l
+       WHERE ${a.sql} AND l.flight_number IN (${placeholders(variants)})
+         AND l.dep_date >= ? AND l.dep_date <= ?
+         AND l.departure_time IS NOT NULL AND l.arrival_airport IS NOT NULL
+       ORDER BY l.dep_date ASC, l.last_seen DESC, l.first_seen DESC`
+    )
+    .all(...a.params, ...variants, fromDate, toDate) as Array<{
+    dep_date: string;
+    departure_airport: string;
+    arrival_airport: string;
+    departure_time: number;
+    withdrawn_at: number | null;
+    starlink: number | null;
+    last_seen: number;
+    schedule_read_at: number | null;
+  }>;
+  const seen = new Set<string>();
+  return rows.flatMap(({ withdrawn_at, starlink, last_seen, schedule_read_at, ...r }) => {
+    const key = `${r.dep_date}|${r.departure_airport}`;
+    if (seen.has(key)) return [];
+    seen.add(key);
+    const reread = schedule_read_at ?? 0;
+    return [
+      {
+        ...r,
+        withdrawn: withdrawn_at != null,
+        starlink: starlink === 1,
+        droppedBeforeDeparture: reread > last_seen && reread < r.departure_time,
+      },
+    ];
+  });
+}
+
 /**
  * Has this airline's flight number ever reached our store: a cached route, a
  * scheduled leg, or a logged assignment on any date. Gates the answers we give

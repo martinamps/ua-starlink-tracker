@@ -38,6 +38,9 @@ export const READ_FACT_ENTERED: Record<string, Record<string, string>> = {
   "air-canada": {
     "86ad637ed0c0e8ff": "2026-12-01",
   },
+  ana: {
+    "9216ee74d37f8fbc": "2026-12-04",
+  },
   qantas: {
     "99333b608a2c7abc": "2026-11-30",
   },
@@ -55,6 +58,9 @@ export const READ_FACT_ENTERED: Record<string, Record<string, string>> = {
   },
   "tap-air-portugal": {
     "8384a3fe88ed9e7f": "2026-11-30",
+  },
+  "lot-polish-airlines": {
+    "540c84335caeb5ac": "2026-12-04",
   },
   "ethiopian-airlines": {
     aa22a97e2fa2b66f: "2026-11-30",

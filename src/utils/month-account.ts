@@ -18,7 +18,14 @@ import {
 import type { TimelineMilestone } from "../airlines/rollout-facts";
 import type { RolloutTargetDef } from "../airlines/targets";
 import type { FirstFlight, RecentInstall } from "../types";
-import { type DailyInstalls, excludeMassWriteDays, lateListingDays } from "./install-rate";
+import type { DayCount } from "./day-counts";
+import {
+  type DailyInstalls,
+  type DeadlineStanding,
+  excludeMassWriteDays,
+  lateListingDays,
+  standingOn,
+} from "./install-rate";
 
 /** The account starts here: the first month the team set out to write up.
  * Earlier months' dates carry a one-day import of 121 tails (Dec 3, 2025)
@@ -116,6 +123,17 @@ export interface MonthPace {
   neededPerMonth: number | null;
   /** Still to go at the month's end; 0 once met. */
   remainingAtEnd: number;
+  /** The target's day falls inside this month. An account is written only
+   * once its month has ended, so that day is over on every page that shows
+   * it: the row gives a result, not a rate still needed. */
+  over: boolean;
+  /** Our count for that day, by the install pace page's own reading
+   * (standingOn: stored, or a read-back said as one); null while the day is
+   * ahead of the month, and where the count adds aircraft the listings never
+   * dated. */
+  atDeadline: DeadlineStanding | null;
+  /** Still to go today; 0 once met. */
+  remaining: number;
 }
 
 export interface MonthAccount {
@@ -202,6 +220,11 @@ export function computeMonthAccount(opts: {
   targets: RolloutTargetDef[];
   /** Today's fleet list (programmeRoster's count), for a target stated as a share. */
   rosterTotal: number;
+  /** False where the count adds aircraft whose listings are not in `daily`
+   * (a partner known by type): no count is then read back for a target's day. */
+  datedRoster?: boolean;
+  /** The airline's stored count for each day (equipped_by_day). */
+  dayCounts?: readonly DayCount[];
   firstFlights: FirstFlight[];
   milestones: readonly TimelineMilestone[];
 }): MonthAccount {
@@ -268,7 +291,20 @@ export function computeMonthAccount(opts: {
       const targetCount = target.count ?? Math.ceil((target.fractionOfTracked ?? 1) * base);
       const monthsLeft = monthsInclusive(month, target.deadline.slice(0, 7));
       const toGo = targetCount - onListAtStart;
+      const over = target.deadline <= toDay;
       return {
+        over,
+        atDeadline:
+          over && opts.datedRoster !== false
+            ? standingOn({
+                equippedNow: planes.length,
+                daily: opts.daily,
+                deadline: target.deadline,
+                targetCount,
+                dayCounts: opts.dayCounts,
+              })
+            : null,
+        remaining: Math.max(0, targetCount - planes.length),
         target,
         targetCount,
         derived,

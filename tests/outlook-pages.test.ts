@@ -29,6 +29,7 @@ import { type TypeOutlook, typeOutlook } from "../src/outlook/pace";
 import { publishedTargets } from "../src/outlook/published";
 import { routeMonths, routeOutlook } from "../src/outlook/route";
 import { createApp } from "../src/server/app";
+import { monthsToDeadline } from "../src/utils/deadline";
 import { addFlight, bodyOf, makeFreshDb, utc } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
@@ -154,10 +155,37 @@ describe("sentences", () => {
     expect(o.status).toBe("no_pace");
     expect(forecastSentence(o, now)).toBeNull();
     expect(foundSentence(o, "787")).toBe("No 787 installs were found in the last 90 days.");
-    // The date in it is the day the airline spoke, never a finish date.
-    expect(targetSentence(o, "United")).toMatch(
-      /^United's target is .+ \(stated [A-Z][a-z]{2} \d{1,2}, 20\d\d\); from here that needs about \d+ a month\.$/
-    );
+    // The date in it is the day the airline spoke, never a finish date. It is
+    // arithmetic to a date, so it is said only while one of the airline's
+    // dates is a month or more ahead: at given clocks, each side of that.
+    const SAID =
+      /^United's target is .+ \(stated [A-Z][a-z]{2} \d{1,2}, 20\d\d\); from here that needs about \d+ a month\.$/;
+    const said = (iso: string) => {
+      const clock = Date.parse(iso) / 1000;
+      return targetSentence(
+        typeOutlook({
+          family: "B787",
+          equipped: 3,
+          total: 98,
+          installedAt: [200, 150, 120].map((d) => clock - d * DAY),
+          now: clock,
+          published: publishedTargets("UA", "B787"),
+        }),
+        "United"
+      );
+    };
+    expect(said("2026-12-04T00:00:00Z")).toMatch(SAID);
+    expect(said("2026-12-04T00:00:00Z")).toContain("its entire widebody fleet by summer 2027");
+    // Summer's own date in its last month: the next date ahead is the one said.
+    expect(said("2027-09-01T00:00:00Z")).toMatch(SAID);
+    expect(said("2027-09-01T00:00:00Z")).toContain("every aircraft by the end of 2027");
+    // No date a month ahead: no sentence, never arithmetic to a passed date.
+    expect(said("2027-12-15T00:00:00Z")).toBeNull();
+    expect(said("2028-01-01T00:00:00Z")).toBeNull();
+    // And today's, whichever side of those it falls.
+    const today = targetSentence(o, "United");
+    if (o.published.some((t) => t.says && t.requiredPerMonth !== null)) expect(today).toMatch(SAID);
+    else expect(today).toBeNull();
   });
 
   test("a target without the airline's own phrase builds no sentence", () => {
@@ -300,7 +328,13 @@ describe("pages", () => {
     const pace = section((await bodyOf(app, "/fleet/787", UA)).text, "pace")!;
     expect(pace).toContain("No 787 installs were found in the last 90 days.");
     expect(pace).not.toContain("likely in the next two months");
-    expect(pace).toContain("United's target is its entire widebody fleet by summer 2027");
+    // The airline's date is in the card while it is a month or more ahead:
+    // the widebody one, then the whole fleet's, then none.
+    const ahead = publishedTargets("UA", "B787")
+      .filter((t) => t.says && monthsToDeadline(t.deadline, Date.now()) !== null)
+      .sort((a, b) => a.deadline.localeCompare(b.deadline))[0];
+    if (ahead) expect(pace).toContain(`United's target is ${ahead.says}`);
+    else expect(pace).not.toContain("United's target is");
   });
 
   test("type page: a finished type shows nothing", async () => {

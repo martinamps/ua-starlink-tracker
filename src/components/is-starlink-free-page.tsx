@@ -83,7 +83,7 @@ const ACCESS: Record<string, FreeAccess> = {
       "Yes. Alaska's Starlink Wi-Fi is free for Atmos Rewards members, thanks to T-Mobile, and joining Atmos Rewards is free.",
     program: "Atmos Rewards",
     access:
-      "On a Starlink plane, an onboard portal lets you sign in to Atmos Rewards, or join, in a few taps, and existing members connect automatically. Alaska said in June 2026 that this portal would be standard on all its Starlink flights by mid-July. Travelers under 18 get the free Wi-Fi by entering their reservation details. Alaska's tracker page says members who are also T-Mobile customers will soon get an ad-free sign-on.",
+      "On a Starlink plane, an onboard portal lets you sign in to Atmos Rewards, or join, in a few taps, and existing members connect automatically. Alaska said in June 2026 that this portal would be standard on all its Starlink flights by mid-July 2026. Travelers under 18 get the free Wi-Fi by entering their reservation details. Alaska's tracker page says members who are also T-Mobile customers will soon get an ad-free sign-on.",
     sources: [ALASKA_ATMOS_RELEASE, ALASKA_TRACKER_PAGE],
     gets: {
       text: "Alaska says Starlink works from gate to gate, for streaming live sports and shows, gaming and messaging, at speeds up to 500 Mbps.",
@@ -94,7 +94,7 @@ const ACCESS: Record<string, FreeAccess> = {
       keywords: "is hawaiian starlink free, hawaiian airlines free wifi",
       paragraphs: [
         {
-          text: "Yes, on the same terms. Alaska's June 2026 announcement covers Starlink-equipped Alaska and Hawaiian aircraft alike: the Wi-Fi is free for Atmos Rewards members, and Alaska said that from mid-July you would need to be a member to get online.",
+          text: "Yes, on the same terms. Alaska's June 2026 announcement covers Starlink-equipped Alaska and Hawaiian aircraft alike: the Wi-Fi is free for Atmos Rewards members, and Alaska said that from mid-July 2026 you would need to be a member to get online.",
           sources: [ALASKA_ATMOS_RELEASE],
         },
         {

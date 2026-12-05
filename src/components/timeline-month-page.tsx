@@ -3,7 +3,7 @@ import { aircraftName, aircraftVariantName } from "../airlines/aircraft-families
 import { AIRLINES, type SiteConfig, siteAirline } from "../airlines/registry";
 import { formatFactDate } from "../airlines/rollout-facts";
 import { airportCityWithCode } from "../utils/airport-places";
-import { type MonthAccount, addMonths } from "../utils/month-account";
+import { type MonthAccount, type MonthPace, addMonths } from "../utils/month-account";
 import { PROVIDER_LABEL } from "./fleet/providers";
 import type { Link } from "./layout";
 import {
@@ -20,6 +20,7 @@ import {
 } from "./layout";
 import { listedNotYetVerified, operatorLabel } from "./newly-equipped-page";
 import { tailHref } from "./tail-link";
+import { standingSentence } from "./target-words";
 import { fmt, longDate, longSourceDate, monthDay, shortDate } from "./ui/format";
 
 /** "November 2026". */
@@ -32,6 +33,30 @@ const dayOf = (day: string) =>
     day: "numeric",
     timeZone: "UTC",
   });
+
+/** A target row's last sentence. A target whose day fell in the month: our
+ * count for that day, by the install pace page's own rule and wording. Any
+ * other: what was left at the month's end. */
+function monthResult(p: MonthPace, a: MonthAccount, shortName: string): string {
+  const stood = p.over ? standingSentence(p, shortName) : null;
+  // The basis is said with the figure: a stored count here, and a read-back
+  // carries its own in the sentence.
+  if (stood) {
+    if (p.atDeadline?.basis !== "stored") return stood;
+    const said = `${stood} That is the count this site stored at the end of that day, UTC.`;
+    // The stat "Counted, listed by <the month's last day>" is today's count
+    // by listing date: beside the stored figure for the same day, it can read
+    // otherwise, and the page says why rather than leave two counts for one day.
+    return p.target.deadline === a.toDay && p.atDeadline.count !== a.onListAtEnd
+      ? `${said} The ${fmt(a.onListAtEnd)} counted and listed by ${dayOf(a.toDay)} is today's count by listing date: it holds planes listed by then and counted only later, and leaves out any taken out of the count since.`
+      : said;
+  }
+  const by = `by ${dayOf(a.toDay)}`;
+  if (p.remainingAtEnd === 0) return `The list reached ${fmt(p.targetCount)} ${by}.`;
+  return p.over
+    ? `${fmt(p.remainingAtEnd)} were still to go from the ${fmt(a.onListAtEnd)} listed ${by}.`
+    : `${fmt(p.remainingAtEnd)} to go from the ${fmt(a.onListAtEnd)} listed ${by}.`;
+}
 
 /** The sentence a reader, a forum post or an assistant takes away: also the
  * page's meta description, so the quote and the page say one thing. It names
@@ -219,10 +244,21 @@ export default function TimelineMonthPage({
                     </>
                   ) : (
                     <>
-                      From the {fmt(a.onListAtStart)} listed before {dayOf(a.fromDay)}, that took
-                      about <StatInline n={p.neededPerMonth} /> a month for {fmt(p.monthsLeft)}{" "}
-                      month{p.monthsLeft === 1 ? "" : "s"}. Of the aircraft listed in {name},{" "}
-                      <StatInline n={listed} /> are in our count
+                      {p.over ? (
+                        // The target's day fell in this month and is over: what
+                        // was left at its start, then the result, not a rate.
+                        <>
+                          The target was <StatInline n={p.targetCount - a.onListAtStart} /> away
+                          from the {fmt(a.onListAtStart)} listed before {dayOf(a.fromDay)}.
+                        </>
+                      ) : (
+                        <>
+                          From the {fmt(a.onListAtStart)} listed before {dayOf(a.fromDay)}, that
+                          took about <StatInline n={p.neededPerMonth} /> a month for{" "}
+                          {fmt(p.monthsLeft)} month{p.monthsLeft === 1 ? "" : "s"}.
+                        </>
+                      )}{" "}
+                      Of the aircraft listed in {name}, <StatInline n={listed} /> are in our count
                       {batch > 0 && (
                         // No verdict word: a batch day holds installs from
                         // earlier months, so the month's count against a
@@ -232,10 +268,7 @@ export default function TimelineMonthPage({
                           {a.batchDays.length === 1 ? "" : "s"}
                         </>
                       )}
-                      .{" "}
-                      {p.remainingAtEnd > 0
-                        ? `${fmt(p.remainingAtEnd)} to go from the ${fmt(a.onListAtEnd)} listed by ${dayOf(a.toDay)}.`
-                        : `The list reached ${fmt(p.targetCount)} by ${dayOf(a.toDay)}.`}
+                      . {monthResult(p, a, cfg.shortName)}
                     </>
                   )}
                   {p.derived && p.derivedFrom !== null && (

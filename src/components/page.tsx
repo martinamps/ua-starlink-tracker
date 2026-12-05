@@ -21,6 +21,7 @@ import type {
   PerAirlineStat,
   RecentInstall,
 } from "../types";
+import type { TargetProjection } from "../utils/install-rate";
 import { denominatorIsPublishable } from "../utils/share-cards";
 import { HeaderStatStrip, PopularFlightsLinks, PopularRoutesLinks, ShareCardLink } from "./atoms";
 import { Faq, homeFaqItems, homeFaqSections } from "./faq";
@@ -57,6 +58,8 @@ interface PageProps {
   installs30d?: number;
   installsPerMonth?: number | null;
   installsPaceWindow?: string;
+  /** Each stated target as the install pace page reads it today. */
+  targets?: TargetProjection[];
   /** Installs per calendar week, oldest first (rollout sparkline). */
   weeklyInstalls?: number[];
   /** Pre-rendered share card path; null until the nightly batch produced one. */
@@ -86,6 +89,8 @@ export function buildContentStats(input: {
   fleetStats?: FleetStats | null;
   installsPerMonth?: number | null;
   installsPaceWindow?: string;
+  /** Each stated target as the install pace page reads it today. */
+  targets?: TargetProjection[];
   installs30d?: number;
   weeklyInstalls?: number[];
   lastUpdated?: string;
@@ -108,6 +113,7 @@ export function buildContentStats(input: {
     fleetStats: input.fleetStats,
     installsPerMonth: input.installsPerMonth,
     installsPaceWindow: input.installsPaceWindow,
+    targets: input.targets,
     installs30d: input.installs30d,
     weeklyInstalls: input.weeklyInstalls,
     asOf: longDate(input.lastUpdated),
@@ -207,6 +213,7 @@ export default function Page({
   installs30d,
   installsPerMonth,
   installsPaceWindow,
+  targets,
   weeklyInstalls,
   shareCard,
   pageLinks,
@@ -226,6 +233,7 @@ export default function Page({
     fleetStats,
     installsPerMonth,
     installsPaceWindow,
+    targets,
     installs30d,
     weeklyInstalls,
     lastUpdated,

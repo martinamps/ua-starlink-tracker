@@ -10,6 +10,7 @@
  * its line in the roster.
  */
 
+import { passedGoalSuffix } from "./fact-goal";
 import {
   type AirlineFactsEntry,
   type RolloutFact,
@@ -110,7 +111,7 @@ function codeBrand(
       statusLabel: "Named only",
       byGroup: false,
       fact: naming,
-      own: `We hold no Starlink announcement from ${name} itself. ${announcement} names it: ${naming.fact}`,
+      own: `We hold no Starlink announcement from ${name} itself. ${announcement} names it: ${naming.fact}${passedGoalSuffix(naming)}`,
       shares: true,
     };
   }
@@ -127,7 +128,7 @@ function codeBrand(
       kind: "flying",
       statusLabel: answer?.pill,
       byGroup: false,
-      own: answer ? `${answer.opens} its fleet. ${fact.fact}` : fact.fact,
+      own: `${answer ? `${answer.opens} its fleet. ${fact.fact}` : fact.fact}${passedGoalSuffix(fact)}`,
       shares: true,
     };
   }

@@ -17,6 +17,7 @@ import {
   type Point,
   chartDescription,
   chartModel,
+  closingTargets,
   monthKey,
   requiredMonthlyPace,
 } from "./rollout-math";
@@ -247,17 +248,33 @@ function LegendItem({ label, children }: { label: string; children: React.ReactN
   );
 }
 
-/** Observed pace against the pace each open target needs. */
+/** Observed pace against the pace each open target needs. A target in its
+ * last month gets no bar and no rate: what is left, by its date. */
 export function PaceBullets({ stats, accent }: { stats: InstallRateStats; accent: string }) {
   const actual = stats.paceMonthly;
   if (actual === null) return null;
   const rows = stats.projections
     .map((p) => ({ p, needed: requiredMonthlyPace(p, stats.asOfMs) }))
     .filter((r): r is { p: TargetProjection; needed: number } => r.needed !== null);
-  if (rows.length === 0) return null;
+  const closing = closingTargets(stats);
+  if (rows.length === 0 && closing.length === 0) return null;
   const scale = Math.max(actual, ...rows.map((r) => r.needed)) * 1.1;
   return (
     <ul className="space-y-4">
+      {closing.map((p) => (
+        <li
+          key={p.target.deadline}
+          className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm"
+        >
+          <span className="text-secondary">
+            {fmt(p.targetCount)} by {formatFactDate(p.target.deadline)}
+          </span>
+          <span className="text-muted">
+            <strong className="font-semibold text-primary tabular-nums">{fmt(p.remaining)}</strong>{" "}
+            to go
+          </span>
+        </li>
+      ))}
       {rows.map(({ p, needed }) => {
         const label = `${fmt(p.targetCount)} by ${formatFactDate(p.target.deadline)}`;
         return (
@@ -291,10 +308,12 @@ export function PaceBullets({ stats, accent }: { stats: InstallRateStats; accent
           <span className="block h-2 w-4 rounded-full" style={{ background: accent }} />
           Now: about {fmt(actual)} a month
         </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="block h-3 w-0.5 rounded-full bg-[var(--color-text-primary)]" />
-          Needed to hit the target
-        </span>
+        {rows.length > 0 && (
+          <span className="inline-flex items-center gap-1.5">
+            <span className="block h-3 w-0.5 rounded-full bg-[var(--color-text-primary)]" />
+            Needed to hit the target
+          </span>
+        )}
       </li>
     </ul>
   );

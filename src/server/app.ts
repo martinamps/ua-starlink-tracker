@@ -404,6 +404,7 @@ import {
   MCP_CORS_HEADERS,
   SECURITY_HEADERS,
 } from "../utils/constants";
+import { deadlinePassed } from "../utils/deadline";
 import { article } from "../utils/grammar";
 import { computeInstallRate, hasInstallRateContent } from "../utils/install-rate";
 import { createLogThrottle } from "../utils/log-throttle";
@@ -486,6 +487,7 @@ import {
   typedFlight,
   typedTail,
 } from "./typed-dead-ends";
+import { unheldBeforeLead } from "./unheld-departures";
 import { VIEW_TAP_PATH, viewTap } from "./view-count";
 import { recordWatchCtaShown, sameDayAlternativesField, watchFeed } from "./watch";
 
@@ -526,6 +528,7 @@ import {
 } from "../api/tail-page";
 import { tailHref } from "../components/tail-link";
 import TailPage from "../components/tail-page";
+import { passedTargetNotes } from "../components/target-words";
 import { drawShareCard } from "../share/card";
 import { DAILY_PICTURE_CACHE, isDailyPicture, versionedPicture } from "./picture-version";
 
@@ -2198,6 +2201,8 @@ const MISMATCH_NOTES = {
     "When the verdict on the row was last written, which can be later than the check it rests on. last_checked_at is our newest clean check of the aircraft, the time its /fleet/{tail} page gives as the latest check; null when we hold none.",
   last_attempt_at:
     "Our newest attempt to check the aircraft, clean or not; null when we hold none. last_attempt_result says what it gave: read (a clean check, so last_checked_at is the same time), other_aircraft (the flight we looked up had another aircraft, so nothing was learned), error, or no_reading (the page named no provider or no aircraft). The next re-check is timed from this attempt, whatever it gave.",
+  has_flight_to_check:
+    "Whether we hold a coming flight of the aircraft that our re-check job can look up now: one with a plain flight number, dated tomorrow or earlier. That job picks an aircraft to look up only through such a flight, so while this is false it looks up no flight of this aircraft: an old last attempt beside false is an aircraft with no flight we can look up, not a re-check that was missed. last_attempt_at can still move while this is false. The two usual ways: a second job finds flights for itself on its own slower turn; and when either job looks up another aircraft's flight and finds this aircraft flying it, the reading is stored as a read of this aircraft. Rarer ways exist too, among them a daily tidy-up that deletes a crashed attempt's record after a week, which can step the last attempt back to an older one, and a look-up begun just before a flight leaves whose reading is stored just after it has left. last_scheduled_departure_at is the newest scheduled departure we held for the aircraft whose time has passed, up to 30 days back; null when we hold none. It is a schedule time, not a take-off we saw. Beside false it shows roughly when the aircraft's schedule ran out only where we hold no coming flight of it at all. Where false comes from coming flights we cannot look up, under an operator's callsign or dated after tomorrow, the aircraft is still scheduled and this time moves on as those flights leave.",
 };
 
 const apiMismatches: Handler = ({ reader, tenant }) => {
@@ -2211,14 +2216,21 @@ const apiMismatches: Handler = ({ reader, tenant }) => {
   const feedTails = [...mismatches, ...listedNotCounted].map((r) => r.TailNumber);
   const lastChecks = fleetStats ? reader.getLastCheckTimes(feedTails) : null;
   const lastAttempts = fleetStats ? reader.getLastAttempts(feedTails) : null;
-  const iso = (at: number | undefined) => (at ? new Date(at * 1000).toISOString() : null);
+  const checkFlights = fleetStats ? reader.getCheckFlightStates(feedTails) : null;
+  const iso = (at: number | null | undefined) => (at ? new Date(at * 1000).toISOString() : null);
   const lastChecked = (tail: string) => {
     if (!lastChecks || !lastAttempts) return {};
     const attempt = lastAttempts.get(tail);
+    // Absent where the check does not go through a flight: no key, never a false.
+    const flight = checkFlights?.get(tail);
     return {
       last_checked_at: iso(lastChecks.get(tail)),
       last_attempt_at: iso(attempt?.at),
       last_attempt_result: attempt?.result ?? null,
+      ...(flight && {
+        has_flight_to_check: flight.hasFlight,
+        last_scheduled_departure_at: iso(flight.lastScheduledAt),
+      }),
     };
   };
   const counted = fleetStats
@@ -3777,6 +3789,11 @@ function airlineInstallRate(
                 label: spanLabel(t.fractionSpans),
               }
             : { ...own, label: null },
+      // A programme count adds a partner's aircraft that `daily` never listed.
+      datedRoster: !programme,
+      // The stored rows are the own-list count (database/day-counts.ts), not
+      // a programme's headline: such a site states no day from them.
+      dayCounts: programme ? [] : r.getDayCounts(),
       nowMs,
     }),
   };
@@ -4373,6 +4390,11 @@ interface FlightFactsOptions {
    * opens does. Off for the sitemap's answer pass: a logged aircraft comes
    * and goes with who last asked, which is not a change to date a page by. */
   storedSightings?: boolean;
+  /** Work out the departures expected before the assigned one that we have
+   * no answer for: the undated page's opening. Off elsewhere: the answer
+   * key leaves a departure's date out on purpose, and a dated page answers
+   * for its own date. */
+  unheldDepartures?: boolean;
 }
 
 function buildFlightFacts(
@@ -4477,6 +4499,10 @@ function buildFlightFacts(
         ? slotAssigned
         : storedNext
       : (slotAssigned ?? storedNext);
+  const unheld =
+    opts.unheldDepartures && nextAssigned
+      ? unheldBeforeLead(reader, variants, nextAssigned, leg, now)
+      : [];
   if (!leg && nextAssigned) {
     const opened = legOf({
       departure_airport: nextAssigned.origin,
@@ -4517,6 +4543,7 @@ function buildFlightFacts(
     routes,
     upcoming,
     nextAssigned,
+    ...(unheld.length > 0 ? { unheld } : {}),
     siblings,
     notObservedSince: notObservedSince(reader, routes, slots.length > 0, now),
   };
@@ -4828,7 +4855,7 @@ function flightPageMeta(
   // page, so its own description is not what a search engine keeps.
   const firm =
     !dated && facts.nextAssigned
-      ? firmDescription(facts, facts.nextAssigned, META_DESCRIPTION_MAX)
+      ? firmDescription(facts, facts.nextAssigned, META_DESCRIPTION_MAX, facts.unheld?.[0])
       : null;
   // A search engine keeps the undated page these canonicalize to; a person
   // or assistant who opened this date reads this date's answer.
@@ -5415,6 +5442,7 @@ const checkFlightPage: Handler = async (ctx) => {
       datedAnswerLegs(dated),
       {
         storedSightings: true,
+        unheldDepartures: !dated,
       }
     );
     countShareShown(ctx, dated, facts);
@@ -6343,7 +6371,21 @@ const aircraftTypePage: Handler = (ctx) => {
     freeAccessAnswer(cfg.code) ??
     factsForCode(cfg.code)?.facts.find((f) => /\bis free for\b/i.test(f.fact))?.fact ??
     null;
-  const faq = aircraftTypeFaq(data, def, facts, answer.official, { freeAccess, freeHref });
+  // The pace page's own reading of each stated target: one whose day is over
+  // is said so after the airline's fleet-wide target, with our count that day.
+  // Read only once a target's day is over: until then there is nothing to say.
+  const clockMs = Date.now();
+  const targetNotes = rolloutTargets(cfg.code).some((t) => deadlinePassed(t.deadline, clockMs))
+    ? passedTargetNotes(
+        airlineInstallRate(ctx.getReader, cfg, clockMs, true).stats.projections,
+        cfg.shortName
+      )
+    : [];
+  const faq = aircraftTypeFaq(data, def, facts, answer.official, {
+    freeAccess,
+    freeHref,
+    targetNotes,
+  });
   const siblings = servedAircraftPages(ctx)
     .filter((d) => d.slug !== def.slug)
     .flatMap((d) => {
@@ -6384,6 +6426,7 @@ const aircraftTypePage: Handler = (ctx) => {
       // Specs describe United's configurations; Alaska's cabins differ.
       spec: cfg.code === "UA" ? (AIRCRAFT_SPECS[def.family] ?? null) : null,
       outlook: typeOutlookRef(ctx, ctx.reader, cfg, def.family),
+      targetNotes,
     },
     200,
     data.lastmodIso
@@ -7105,6 +7148,8 @@ const timelineMonthPage: Handler = (ctx) => {
     daily: reader.getDailyInstalls(),
     targets: rolloutTargets(cfg.code),
     rosterTotal: programme?.total ?? reader.getTotalCount(),
+    datedRoster: !programme,
+    dayCounts: programme ? [] : reader.getDayCounts(),
     firstFlights: reader.getFirstFlights(listings.map((l) => l.TailNumber)),
     milestones: getTimeline(cfg.code)?.milestones ?? [],
   });
@@ -8029,6 +8074,13 @@ const homePage: Handler = async (ctx) => {
     : computeInstallRate({ daily, equipped: starlink.length, total, targets: [], nowMs });
   const installsPerMonth = installRate?.paceMonthly ?? null;
   const installsPaceWindow = installRate ? paceWindowSpan(installRate) : undefined;
+  // Each stated target as /install-rate reads it, so the home answer gives a
+  // passed date the same count that page does.
+  const targetsCfg = tenantConfig(tenant);
+  const targets =
+    targetsCfg && rolloutTargets(targetsCfg.code).length > 0
+      ? airlineInstallRate(ctx.getReader, targetsCfg, nowMs, true).stats.projections
+      : undefined;
   // The hub's rows are the /airlines roster, hub-content-only airlines (Qatar) included.
   const perAirlineStats = isHub
     ? hubContentAirlines()
@@ -8058,6 +8110,7 @@ const homePage: Handler = async (ctx) => {
       installs30d,
       installsPerMonth,
       installsPaceWindow,
+      targets,
       weeklyInstalls: weekly,
       flightsByTail,
       airportDepartures: reader.getAirportDepartures(),
@@ -8093,6 +8146,7 @@ const homePage: Handler = async (ctx) => {
     fleetStats,
     installsPerMonth,
     installsPaceWindow,
+    targets,
     installs30d,
     weeklyInstalls: weekly,
     lastUpdated,

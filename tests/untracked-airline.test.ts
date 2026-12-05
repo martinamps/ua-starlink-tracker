@@ -293,7 +293,8 @@ describe("untrackedAirlineInfo", () => {
   test("the other standings' leads carry no summary, and no answer gains or loses a key", () => {
     const keys = (iata: string) =>
       Object.keys(untrackedAirlineInfo(`${iata}12`) ?? {}).filter(
-        (k) => !["as_of", "checked", "how_to_check"].includes(k)
+        // date_passed is added only once a goal the fact names is over.
+        (k) => !["as_of", "checked", "how_to_check", "date_passed"].includes(k)
       );
     const expected = [
       "airline",

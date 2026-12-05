@@ -25,7 +25,7 @@ import {
 } from "../src/client/flight-answer";
 import { logFlightAssignments } from "../src/database/assignment-log";
 import { createApp } from "../src/server/app";
-import { addFleet, makeFreshDb, readableText, req } from "./helpers";
+import { addFleet, makeFreshDb, readableText, req, withDay } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const HOUR = 3600;
@@ -175,7 +175,9 @@ describe("the card's headline, drawn from an API body", () => {
 
   test("a plain no is unchanged: every plane checked", () => {
     const answer = draw([no("N3AAA", "LAX", "ORD"), no("N3BBB", "ORD", "CLE", dep + 4 * HOUR)]);
-    expect(answer.headline).toMatch(/^No — UA457 on \w{3} \d{1,2} doesn't have Starlink$/);
+    expect(answer.headline).toMatch(
+      withDay(/^No — UA457 on <day> doesn't have Starlink$/, ctx.date, now * 1000)
+    );
     expect(answer.tone).toBe("no");
   });
 

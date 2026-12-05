@@ -19,7 +19,7 @@ import { article } from "../utils/grammar";
 import { watchFeedEnabled } from "../utils/ics";
 import { PopularFlightsLinks } from "./atoms";
 import { FlightFactBlocks } from "./check-flight/fact-blocks";
-import { SWAP_CAVEAT, firmAnswer, firmLead } from "./check-flight/firm-lead";
+import { SWAP_CAVEAT, firmAnswer, firmLead, unheldDateHref } from "./check-flight/firm-lead";
 import { FlownAnswerPanel, NotWorkingNote } from "./check-flight/flown-answer";
 import { FlownReportPanel } from "./check-flight/flown-report";
 import { PlaneSwapNote } from "./check-flight/plane-swap";
@@ -43,7 +43,7 @@ import {
   Section,
   SectionTitle,
 } from "./layout";
-import { lowerFirst, monthDay, wholeDates, zonedIsoDate } from "./ui/format";
+import { lowerFirst, monthDay, wholeDates, zonedDeparture, zonedIsoDate } from "./ui/format";
 
 export type {
   AssignedDeparture,
@@ -354,12 +354,22 @@ export default function CheckFlightPage({
   const assigned = !invalid && !answer ? (flight?.nextAssigned ?? null) : null;
   // The verdict reads as one, in the answer card's colors, and not as the grey
   // of a description: the word first, then the sentence that keeps it true.
-  const lead = flight && assigned ? firmLead(flight, assigned) : null;
-  const verdict = assigned ? firmAnswer(assigned) : "";
+  // A departure expected sooner on a plane we have no answer for opens the page
+  // in the assigned one's place: a later day's yes must not be the first word.
+  const unheld = assigned ? (flight?.unheld?.[0] ?? null) : null;
+  const lead = flight && assigned ? firmLead(flight, assigned, unheld) : null;
+  const verdict = assigned ? firmAnswer(assigned, unheld) : "";
   const dek =
     invalid || answer ? undefined : lead && assigned ? (
-      <span className="text-primary" data-verdict={assigned.hasStarlink ? "yes" : "no"}>
-        <strong className={assigned.hasStarlink ? "font-semibold text-success" : "font-semibold"}>
+      <span
+        className="text-primary"
+        data-verdict={unheld ? "unknown" : assigned.hasStarlink ? "yes" : "no"}
+      >
+        <strong
+          className={
+            !unheld && assigned.hasStarlink ? "font-semibold text-success" : "font-semibold"
+          }
+        >
           {verdict}
         </strong>
         {lead.slice(verdict.length)}
@@ -407,13 +417,28 @@ export default function CheckFlightPage({
       <PageHeader title={title} dek={dek}>
         {assigned && (
           <p id="assignment-caveat" className="mx-auto max-w-2xl text-sm text-muted text-pretty">
+            {unheld && fn && (
+              <>
+                <a
+                  id="check-unheld-date"
+                  href={unheldDateHref(fn, unheld)}
+                  rel="nofollow"
+                  className={LINK}
+                >
+                  {`Check ${zonedDeparture(unheld.expected, unheld.zone).day}`}
+                </a>{" "}
+                to look up that day's aircraft.{" "}
+              </>
+            )}
             {SWAP_CAVEAT}
             {otherDates ? ` ${otherDates}` : ""}
             {calendarHref && (
               <>
                 {" "}
                 <a href={calendarHref} rel="nofollow" className={LINK}>
-                  Add this departure to your calendar
+                  {unheld && assigned
+                    ? `Add the ${assigned.origin} to ${assigned.destination} departure on ${zonedDeparture(assigned.departure, assigned.departureZone).date} to your calendar`
+                    : "Add this departure to your calendar"}
                 </a>
                 : the event changes if we see a different aircraft on the flight.
               </>

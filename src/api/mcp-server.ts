@@ -184,6 +184,7 @@ import {
   addDaysISO,
   qatarHistoryReason,
   qatarNoDataReason,
+  qatarRollingRouteWords,
 } from "./qatar-verdict";
 
 // Protocol versions we support (newest first)
@@ -2061,9 +2062,9 @@ function hubLookupRouteLines(getReader: GetReader, origin: string, destination: 
   const rolling = classes.filter((c) => c === "rolling").length;
   const flights = [...new Set(rows.map((r) => r.flight_number))];
   const shown = flights.slice(0, 5).join(", ") + (flights.length > 5 ? ", …" : "");
-  const rollingNote = rolling > 0 ? `, ${rolling} more on a type still being fitted` : "";
+  const rollingWords = qatarRollingRouteWords(rolling);
   return [
-    `- **Qatar Airways**: ${yes} of ${rows.length} scheduled departures in the next ~${QATAR_PUBLISHED_DAYS_FORWARD} days on Starlink-fitted aircraft types${rollingNote} (${shown}). Starlink follows the aircraft type, so use check_flight with the QR flight number and date for a per-flight answer.`,
+    `- **Qatar Airways**: ${yes} of ${rows.length} scheduled departures in the next ~${QATAR_PUBLISHED_DAYS_FORWARD} days on Starlink-fitted aircraft types${rollingWords.count} (${shown}).${rollingWords.sentence} Starlink follows the aircraft type, so use check_flight with the QR flight number and date for a per-flight answer.`,
   ];
 }
 

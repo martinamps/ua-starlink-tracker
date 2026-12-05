@@ -92,6 +92,8 @@ interface AirlineInfo {
   caveat: string;
   airline: string;
   source: { label: string; url: string };
+  /** Set once a date the fact names is over (untracked-airline.ts). */
+  date_passed?: string;
   page: string;
   how_to_check?: { text: string; source: { label: string; url: string } };
 }
@@ -150,6 +152,7 @@ export function airlineInfoHtml(info: AirlineInfo): string {
   return [
     `<span class="mt-2 block text-primary">${esc(info.lead)}.</span>`,
     `<p class="text-secondary">${esc(info.dated)}: ${esc(info.fact)} (${sourceLink(info.source)})</p>`,
+    info.date_passed ? `<p class="mt-1 text-secondary">${esc(info.date_passed)}</p>` : "",
     `<span class="mt-2 block text-muted">${esc(info.caveat)}</span>`,
     how,
     `<a href="${esc(info.page)}" class="mt-1 block py-2 text-accent hover:underline">${esc(info.airline)} and Starlink: every dated fact →</a>`,

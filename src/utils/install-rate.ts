@@ -7,6 +7,8 @@
  */
 
 import type { RolloutTargetDef } from "../airlines/targets";
+import { type DayCount, closingCount, firstStoredDayAt } from "./day-counts";
+import { deadlinePassed } from "./deadline";
 
 export interface DailyInstalls {
   /** YYYY-MM-DD */
@@ -20,7 +22,32 @@ export interface MonthlyInstalls {
   installs: number;
 }
 
-export type TargetVerdict = "reached" | "on_track" | "behind" | "no_data";
+/** `date_passed`: the target's day is over and our stored count was short of
+ * it on that day, or we stored none for that day (or the counts disagree, and
+ * no count is given for it). It is no judgement of the airline: the count is
+ * ours, and only the airline's own later figure can say whether it met its
+ * target. */
+export type TargetVerdict = "reached" | "on_track" | "behind" | "no_data" | "date_passed";
+
+/** Our count for the end of a target's day, once that day is over. */
+export interface DeadlineStanding {
+  /**
+   * `stored`: the count this site recorded at the end of that day
+   * (equipped_by_day): what its pages showed. `read_back`: no row closes that
+   * day, and the figure is today's count less the listings dated after it
+   * (countOnDay). A read-back also holds every aircraft listed by the day and
+   * counted only later, so it can run above what the pages showed and moves
+   * afterwards: no sentence may state it as where the count "stood".
+   */
+  basis: "stored" | "read_back";
+  count: number;
+  /** How far that was from the target; 0 when it had been met. */
+  short: number;
+  /** Stored, short on the day and met since: the first day whose stored
+   * count held the target's, where every day up to it is stored. Never set
+   * on a read-back. */
+  reachedOn: string | null;
+}
 
 /**
  * The roster ONE target is measured against. Numerator and denominator come
@@ -66,6 +93,17 @@ export interface TargetProjection {
   /** YYYY-MM straight-line arrival month; null when the pace can't honestly
    * be extrapolated (verdict no_data, or beyond the 4-year noise horizon). */
   projectedMonth: string | null;
+  /** A measured pace (half an aircraft a month or more) puts the target
+   * further out than a straight line is carried. False with no such pace:
+   * "more than four years out at about 0 a month" is then no finding. */
+  beyondHorizon: boolean;
+  /** The target's day is over (utils/deadline.ts). */
+  over: boolean;
+  /** Null until the target's day is over, where the counts disagree, and
+   * where the count is not this airline's own dated list (datedRoster).
+   * Otherwise every sentence about the target then gives our count for that
+   * day on the basis it names, never that the date is still ahead. */
+  atDeadline: DeadlineStanding | null;
 }
 
 export interface InstallRateStats {
@@ -219,6 +257,59 @@ export function lateListingDays(
   return { late, imports };
 }
 
+/**
+ * A count for the end of `day` read back from today's list: today's count
+ * less every listing dated after that day. The pace chart draws the same
+ * line. It is not the count the site showed that day: a tail taken off the
+ * list since is not in it, one listed late is counted from the day we listed
+ * it, and one listed by the day and counted only later is in it. Stated only
+ * where no count was stored for the day, and then worded as a read-back.
+ */
+export function countOnDay(equippedNow: number, daily: DailyInstalls[], day: string): number {
+  const after = daily.reduce((n, d) => (d.day > day ? n + d.installs : n), 0);
+  return Math.max(0, equippedNow - after);
+}
+
+/**
+ * Our count for the end of a target's day, for a day that is over: the
+ * stored count where a row closes that day, with the first stored day that
+ * held the target where it has been met since; a read-back from today's list
+ * where none does. One reading for the pace page, the timeline, the month
+ * account, the home answer and the type pages.
+ */
+export function standingOn(opts: {
+  equippedNow: number;
+  daily: DailyInstalls[];
+  deadline: string;
+  targetCount: number;
+  /** The airline's stored days (equipped_by_day). */
+  dayCounts?: readonly DayCount[];
+}): DeadlineStanding {
+  const { equippedNow, deadline, targetCount } = opts;
+  const rows = opts.dayCounts ?? [];
+  const stored = closingCount(rows, deadline);
+  if (stored !== null) {
+    const short = Math.max(0, targetCount - stored);
+    return {
+      basis: "stored",
+      count: stored,
+      short,
+      reachedOn:
+        short > 0 && equippedNow >= targetCount
+          ? firstStoredDayAt(rows, deadline, targetCount)
+          : null,
+    };
+  }
+  const dated = opts.daily.filter((d) => isCalendarDay(d.day));
+  const count = countOnDay(equippedNow, dated, deadline);
+  return {
+    basis: "read_back",
+    count,
+    short: Math.max(0, targetCount - count),
+    reachedOn: null,
+  };
+}
+
 /** Roll a daily series up to calendar months. */
 export function monthsFromDays(daily: DailyInstalls[]): MonthlyInstalls[] {
   const byMonth = new Map<string, number>();
@@ -255,10 +346,18 @@ export function computeInstallRate(opts: {
    * (AS+HA) resolves against their summed rosters, never one tenant's, and
    * never against a denominator from one set and a numerator from another. */
   scopeFor?: (target: RolloutTargetDef) => TargetScope;
+  /** False where `equipped` counts aircraft whose listings are not in `daily`
+   * (Alaska's count adds Hawaiian's, known by type): no count can then be
+   * read back for a past day, and none is given. */
+  datedRoster?: boolean;
+  /** The airline's stored count for each day (equipped_by_day), the same
+   * count as `equipped`: what a passed target's day is stated from. */
+  dayCounts?: readonly DayCount[];
   nowMs: number;
 }): InstallRateStats {
   const { equipped, total, targets, nowMs } = opts;
-  const split = excludeMassWriteDays(opts.daily.filter((d) => isCalendarDay(d.day)));
+  const dated = opts.daily.filter((d) => isCalendarDay(d.day));
+  const split = excludeMassWriteDays(dated);
   const { late, imports } = lateListingDays(split.excluded, split.kept);
   const kept = [...split.kept, ...late];
   const months = zeroFillMonths(monthsFromDays(kept), nowMs);
@@ -280,7 +379,7 @@ export function computeInstallRate(opts: {
     const derivedFromStated = derived && target.statedFleet !== undefined;
     const rosterDisagrees = scope.equipped > scope.total;
     const remaining = Math.max(0, targetCount - scope.equipped);
-    const common = {
+    const scoped = {
       target,
       targetCount,
       derived,
@@ -290,29 +389,54 @@ export function computeInstallRate(opts: {
       remaining,
       rosterDisagrees,
     };
+    // Once the target's day is over, our count for it: the stored one, or a
+    // read-back where none was stored. In a read-back every dated listing
+    // counts, an import day too: the chart's line includes them.
+    const over = deadlinePassed(target.deadline, nowMs);
+    const ownCount = opts.datedRoster !== false && !target.fractionSpans;
+    const atDeadline =
+      over && ownCount && !rosterDisagrees
+        ? standingOn({
+            equippedNow: scope.equipped,
+            daily: dated,
+            deadline: target.deadline,
+            targetCount,
+            dayCounts: opts.dayCounts,
+          })
+        : null;
+    const common = { ...scoped, over, atDeadline, beyondHorizon: false };
     // Impossible inputs project nothing. `equipped` is a live row count and
     // `total` a separately scraped meta value; mid-reconcile they can disagree,
     // and a fixture roster of 6 with 102 installs rendered a confident
     // "Reached — already there" that then travelled into third-party READMEs
     // via /badge.svg. Say the inputs disagree instead.
     if (rosterDisagrees) {
-      return { ...common, verdict: "no_data", projectedMonth: null };
+      return { ...common, verdict: over ? "date_passed" : "no_data", projectedMonth: null };
     }
+    // A passed date is never "behind pace" or "on track", and a target met
+    // only after its day is never a bare "reached": the verdict is where the
+    // stored count stood that day. A read-back is no such count, and never
+    // makes a target "reached" by its day. The month the pace reaches it is
+    // still carried. With no count for the day, only today's count says which.
+    const metByDay = atDeadline
+      ? atDeadline.basis === "stored" && atDeadline.short === 0
+      : remaining === 0;
+    const passed: TargetVerdict | null = over ? (metByDay ? "reached" : "date_passed") : null;
     if (remaining === 0) {
-      return { ...common, verdict: "reached", projectedMonth: null };
+      return { ...common, verdict: passed ?? "reached", projectedMonth: null };
     }
     // Honest abstention: no rate below half an aircraft a month, or with under
     // two complete months of organic history.
     if (paceMonthly === null || paceMonthly < 0.5) {
-      return { ...common, verdict: "no_data", projectedMonth: null };
+      return { ...common, verdict: passed ?? "no_data", projectedMonth: null };
     }
     const monthsLeft = remaining / paceMonthly;
     if (monthsLeft > MAX_PROJECTION_MONTHS) {
-      return { ...common, verdict: "behind", projectedMonth: null };
+      return { ...common, beyondHorizon: true, verdict: passed ?? "behind", projectedMonth: null };
     }
     const projectedMonth = addMonths(currentMonth, Math.ceil(monthsLeft));
     const verdict: TargetVerdict =
-      projectedMonth <= target.deadline.slice(0, 7) ? "on_track" : "behind";
+      passed ?? (projectedMonth <= target.deadline.slice(0, 7) ? "on_track" : "behind");
     return { ...common, verdict, projectedMonth };
   });
 

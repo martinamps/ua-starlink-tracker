@@ -76,7 +76,7 @@ const NO_ROW_KEY = "united_check_no_row";
 const MAX_UNDER_WAY = 3;
 
 export type UnitedCheckClass = "settle" | "reconfirm" | "manual";
-type GatedClass = Exclude<UnitedCheckClass, "manual">;
+export type GatedClass = Exclude<UnitedCheckClass, "manual">;
 export type UnitedCheckJob = "verifier" | "discovery";
 
 export interface UnitedBudgetState {

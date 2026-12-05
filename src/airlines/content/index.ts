@@ -4,6 +4,7 @@ import type { FleetTypeLink } from "../../components/fleet/type-bars";
 import type { Link } from "../../components/layout";
 import type { AirlineChartCount, AirlineChartGaps } from "../../database/roster";
 import type { Aircraft, FleetFamily, FleetStats, PerAirlineStat, RecentInstall } from "../../types";
+import type { TargetProjection } from "../../utils/install-rate";
 import type { AirlineCode, RosterAirlineCode, SiteConfig, Tenant } from "../registry";
 import { content as af } from "./af";
 import { content as as } from "./as";
@@ -39,6 +40,9 @@ export interface ContentStats {
   airlineCount?: AirlineChartCount | null;
   /** Types and mainline jets that chart counts beyond the named tails. */
   chartGaps?: AirlineChartGaps | null;
+  /** Each stated target as the install pace page reads it today: whether its
+   * day is over, and our count on that day. Absent where no page handed it. */
+  targets?: TargetProjection[];
   /** A chart is stored and fails its bounds today (too old among them): the
    * named tails are then all this page knows, and they are a floor. */
   chartRefused?: boolean;

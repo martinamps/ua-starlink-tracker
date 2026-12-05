@@ -6,6 +6,7 @@
 import type { VerificationSource } from "../database/database";
 import type { RolloutStatus, StarlinkStatus } from "../types";
 import { airportCountry } from "../utils/airport-geo";
+import { deadlinePassed } from "../utils/deadline";
 import { isFreighterFamily, normalizeAircraftType } from "./aircraft-families";
 import { alaskaPhaseNote } from "./rollout-evidence";
 import { type StatedTypeMatch, sasA320neo, virginAtlanticA350 } from "./stated-type";
@@ -908,7 +909,7 @@ const AIRLINE_DEFS = {
       statusLabel: "Mostly done",
       // Dated: an undated "has not started" outlives the rollout it describes.
       phaseNote:
-        "70% of the fleet had Air France's free Wi-Fi, which is Starlink, as of early November 2026; Air France expects 80% by the end of 2026 and the whole fleet in 2027.",
+        "70% of the fleet had Air France's free Wi-Fi, which is Starlink, as of early November 2026; Air France then expected 80% by the end of 2026 and the whole fleet in 2027.",
       // Freighters and programExclusions leave every AF denominator, so the
       // roster that remains is the programme's own.
       rosterIsProgramScope: true,
@@ -1112,8 +1113,10 @@ const AIRLINE_DEFS = {
       // be fully equipped", and "installation preparations progressing for
       // the remaining aircraft types and further installations planned before
       // the end of the year". It names no regional or partner-flown aircraft.
+      // The year is written in: "the end of the year" in an answer given
+      // after December 31 reads as the year of the answer.
       beyond:
-        "It called the A320neo the first aircraft type in its fleet to be fully equipped, and said that for the remaining types installation preparations were progressing, with further installations planned before the end of the year",
+        "It called the A320neo the first aircraft type in its fleet to be fully equipped, and said that for the remaining types installation preparations were progressing, with further installations planned before the end of 2026",
       typeName: "an A320neo",
       matchType: sasA320neo,
       typeExample: "Airbus A320neo",
@@ -1285,7 +1288,7 @@ export function withOperatingPartners(codes: readonly AirlineCode[]): readonly A
 
 export type WifiPhase = "confirmed" | "rolling" | "negative";
 
-// QR program truth. 787-9 completion (target end-2026): flip B787-9 to
+// QR program truth. 787-9 completion (Qatar's goal below): flip B787-9 to
 // "confirmed" — both the FR24-name path (typeDeterministicWifi) and the
 // IATA-code path (qatarEquipment) read this table. There is deliberately no
 // bare B787 row: a type string without the sub-variant resolves to no phase
@@ -1421,12 +1424,48 @@ export function qatarProgrammeState(
   };
 }
 
+// Qatar's goal for the 787-9, the one type still "rolling". Its release of
+// August 2026 (Zawya's copy is stamped the 20th and our entry dates it the
+// 21st, so the words name the month): "Qatar Airways remains on track to
+// complete the Starlink rollout across its Boeing 787 fleet by the end of
+// 2026", with the 787-8s already complete. Nothing newer on the 787-9 is
+// held: Qatar's count of November 16, 2026 gives no figure by type. So the
+// goal is said as Qatar's, with its month, never as this site's "due", and
+// once its day is over each place that prints it says no later word is held.
+// "(due end-2026)" stood in every 787-9 flight answer and would have gone on
+// naming a passed date as ahead until someone flipped the phase table.
+const QATAR_787_GOAL_BY = "2026-12-31";
+export const QATAR_787_GOAL_SAID =
+  "on track to finish by the end of 2026, Qatar said in August 2026";
+/** Said after the goal's day, of the installs. True of what this file holds
+ * while the 787-9 is "rolling" in the phase table: the count of November 16,
+ * 2026 is later than the goal and says nothing of the 787-9s being done. */
+export const QATAR_787_NO_LATER_WORD = "we hold no later word from Qatar that they are finished";
+
+/** The day Qatar named for its 787s is over. */
+export function qatar787GoalPassed(nowMs: number = Date.now()): boolean {
+  return deadlinePassed(QATAR_787_GOAL_BY, nowMs);
+}
+
+const QATAR_787_INSTALLS_AFTER_GOAL = `installs were ${QATAR_787_GOAL_SAID}, and ${QATAR_787_NO_LATER_WORD}`;
+
+/** What a by-type flight answer says of an airline's "rolling" types in place
+ * of the shared "mid-installation", or null to keep it, as Hawaiian's 787s
+ * do. That word names no date, but said of Qatar's 787-9 after the day Qatar
+ * named it claims an install nobody has told us is still going. */
+export function rollingLabelOverride(code: AirlineCode, nowMs: number = Date.now()): string | null {
+  return code === "QR" && qatar787GoalPassed(nowMs) ? QATAR_787_INSTALLS_AFTER_GOAL : null;
+}
+
 export const listedTypes = (names: readonly string[]) =>
   names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : (names[0] ?? "");
 
 /** Qatar's rollout in one line, for the hub, llms.txt, MCP and descriptions.
  * A type is called done only while none of its aircraft is held back. */
-export function qatarPhaseNote(state: QatarProgrammeState = qatarProgrammeState()): string {
+export function qatarPhaseNote(
+  state: QatarProgrammeState = qatarProgrammeState(),
+  nowMs: number = Date.now()
+): string {
   const fleets = (names: string[]) => `${listedTypes(names)} fleet${names.length === 1 ? "" : "s"}`;
   const parts = [
     state.done.length > 0 ? `${fleets(state.done)} done` : null,
@@ -1434,7 +1473,9 @@ export function qatarPhaseNote(state: QatarProgrammeState = qatarProgrammeState(
       ? `${fleets(state.doneExcept.map((t) => t.name))} done except ${state.held} ${state.heldGroups} aircraft that aren't confirmed`
       : null,
     state.installing.length > 0
-      ? `${listedTypes(state.installing)} installs due by the end of 2026`
+      ? qatar787GoalPassed(nowMs)
+        ? `${listedTypes(state.installing)} ${QATAR_787_INSTALLS_AFTER_GOAL}`
+        : `${listedTypes(state.installing)} installs under way (${QATAR_787_GOAL_SAID})`
       : null,
   ].filter((p) => p !== null);
   return `${parts.join("; ")}. The A380, A330, narrowbodies and freighters are not in the announced programme.`;

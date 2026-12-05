@@ -52,6 +52,39 @@ export interface AssignedDeparture {
   seenAt: number;
 }
 
+/**
+ * A departure the number's times on the days we hold put before the assigned
+ * one, for which we have no answer: the flight a reader at the gate may be
+ * on while the page's settled answer is a later departure's.
+ */
+export interface UnheldDeparture {
+  /** Both null when the days we know do not agree on the route this day
+   * flies: the day is named and no airport is. */
+  origin: string | null;
+  destination: string | null;
+  /** When we expect it to leave (unix seconds); with no route, the soonest
+   * of the times it may. */
+  expected: number;
+  /** IANA zone of the departure airport; with no route, of the airport that
+   * `expected` is read at. */
+  zone: string;
+  /** YYYY-MM-DD at the departure airport: the dated page that looks it up. */
+  date: string;
+  /** `expected` is this date's own logged time; otherwise the clock time the
+   * number leaves this airport at on its nearest known day, which does not
+   * show that it flies on this one. */
+  scheduled: boolean;
+  /** A lookup logged an aircraft off the Starlink list for it, which this
+   * page has no settled answer to open with; the dated page says what we
+   * hold of that plane. Never set without `scheduled`. */
+  named: boolean;
+  /** On a row with no route, on a date we hold another departure of the
+   * number for: the leg its airport last flew, which our days no longer
+   * settle. Its check asks about this leg, since the date alone answers the
+   * held one and looks nothing up. */
+  sameDayLeg?: { origin: string; destination: string };
+}
+
 /** Server-assembled facts for a /check-flight/{fn} permalink — the page's
  * unique crawlable substance; the client lookup flow layers on top. */
 export interface FlightFacts {
@@ -90,6 +123,9 @@ export interface FlightFacts {
   /** The soonest departure whose aircraft's status is settled: the first
    * slot's, or a logged lookup's where that departs sooner. */
   nextAssigned?: AssignedDeparture | null;
+  /** Departures expected before nextAssigned's that we have no answer for,
+   * soonest first. Set on the undated page only, and only beside nextAssigned. */
+  unheld?: UnheldDeparture[];
   /** Other marketing flight numbers on this flight's primary route — sibling
    * permalinks, so the corpus links laterally instead of only via /routes. */
   siblings: string[];
