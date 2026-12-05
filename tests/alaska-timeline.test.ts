@@ -6,7 +6,7 @@
 // the rest.
 
 import type { Database } from "bun:sqlite";
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { chartTimeline } from "../src/airlines/chart-timeline";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { AIRLINE_FACTS, factsForCode } from "../src/airlines/rollout-facts";
@@ -20,7 +20,14 @@ import { bodyOf, makeSyntheticDb, openSnapshot, readableText, sectionOf } from "
 
 const AS = SITES.alaska.canonicalHost;
 const TRACKER = AIRLINES.AS.officialTracker as { label: string; url: string };
-const day = (offset: number) => utcDay(Date.now() + offset * 86400_000);
+// The clock is read once, here, and held at that reading while the file's
+// tests run. Each call used to read it afresh; a UTC midnight between the
+// chart a test stored and the date it then looked for gave the two different
+// days for "two days ago".
+const LOADED_MS = Date.now();
+beforeAll(() => setSystemTime(new Date(LOADED_MS)));
+afterAll(() => setSystemTime());
+const day = (offset: number) => utcDay(LOADED_MS + offset * 86400_000);
 const MONTH_NAMES = "Jan. Feb. March April May June July Aug. Sept. Oct. Nov. Dec.".split(" ");
 const newsroom = (iso: string) =>
   `${MONTH_NAMES[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8))}, ${iso.slice(0, 4)}`;

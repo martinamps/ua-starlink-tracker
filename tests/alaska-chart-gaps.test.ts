@@ -3,7 +3,7 @@
 // saying it by themselves once the figures meet.
 
 import type { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { mainlineChartNote, typeGapSentences } from "../src/airlines/published-count";
 import { AIRLINES } from "../src/airlines/registry";
 import {
@@ -24,7 +24,14 @@ import { makeSyntheticDb, mcpTool } from "./helpers";
 
 const AS_HOST = "alaskastarlinktracker.com";
 const HUB_HOST = "airlinestarlinktracker.com";
-const day = (offset: number) => utcDay(Date.now() + offset * 86400_000);
+// The clock is read once, here, and held at that reading while the file's
+// tests run. Each call used to read it afresh; a UTC midnight between the
+// chart a test stored and the date it then looked for gave the two different
+// days for "30 days ago".
+const LOADED_MS = Date.now();
+beforeAll(() => setSystemTime(new Date(LOADED_MS)));
+afterAll(() => setSystemTime());
+const day = (offset: number) => utcDay(LOADED_MS + offset * 86400_000);
 const MONTH_NAMES = "Jan. Feb. March April May June July Aug. Sept. Oct. Nov. Dec.".split(" ");
 const newsroom = (iso: string) =>
   `${MONTH_NAMES[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8))}, ${iso.slice(0, 4)}`;
