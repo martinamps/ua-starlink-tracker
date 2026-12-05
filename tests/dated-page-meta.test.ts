@@ -10,7 +10,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import type { DatedAnswer, FlightFacts } from "../src/components/check-flight/types";
 import { logFlightAssignments } from "../src/database/assignment-log";
@@ -20,7 +20,13 @@ import { addFleet, addFlight, addPlane, makeFreshDb, readableText, req, withDay 
 const UA = SITES.united.canonicalHost;
 const HOUR = 3600;
 const DAY = 86400;
-const now = Math.floor(Date.now() / 1000);
+// The clock is read once, here, and held at that reading while the file's
+// tests run. Left running, a year's turn between this reading and a page
+// parted them: one printed "Jan 1, 2027" where the other expected "Jan 1".
+const NOW_MS = Date.now();
+beforeAll(() => setSystemTime(new Date(NOW_MS)));
+afterAll(() => setSystemTime());
+const now = Math.floor(NOW_MS / 1000);
 const isoDay = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
 const STAMP = new Date((now - HOUR) * 1000).toISOString();
 /** The date at Denver of an instant: a dated page answers by its airport's own day. */
