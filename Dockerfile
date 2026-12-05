@@ -31,12 +31,19 @@ RUN apt-get update && apt-get install -y \
 # two builds of one commit differed and a revert didn't bring its packages back.
 # --frozen-lockfile fails the build if package.json and bun.lock disagree.
 # tests/dockerfile-init.test.ts keeps these lines.
+# Some packages unpack with files any user may write; the bit is cleared in the
+# same step, so the image does not carry those files twice.
 COPY package.json bun.lock ./
-RUN bun install --frozen-lockfile
+RUN bun install --frozen-lockfile && find node_modules -perm -0002 ! -type l -exec chmod o-w {} +
 
 # Install Playwright's bundled Chromium to the same path used by scripts
 ENV PLAYWRIGHT_BROWSERS_PATH=/app/do_not_commit/playwright-browsers
 RUN bunx playwright install chromium
+
+# The browser that reads other sites' pages is started as this user, not as
+# root (src/utils/checking-browser.ts, scripts/browser-as-user.sh). The server
+# itself stays root: no USER line. tests/dockerfile-init.test.ts keeps this.
+RUN groupadd --gid 10001 browser && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin browser
 
 COPY . .
 
@@ -44,6 +51,12 @@ COPY . .
 # markup in this image, so a branch that adds a page can never ship without the
 # utilities it uses. server.ts refuses to boot in production if this is missing.
 RUN bun run build:css
+
+# Nothing under /app is the browser user's to change, however the files above
+# arrived. Last of the lines that write there: it finds nothing after the
+# install step's own sweep, and then adds nothing to the image.
+# tests/dockerfile-init.test.ts keeps this line.
+RUN find /app -xdev -perm -0002 ! -type l -exec chmod o-w {} +
 
 EXPOSE 3000
 

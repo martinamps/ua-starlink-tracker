@@ -4,6 +4,7 @@ import type { Browser, Page } from "playwright";
 import { chromium } from "playwright-extra";
 import StealthPlugin from "puppeteer-extra-plugin-stealth";
 import { looksLikeValidTailNumber } from "../airlines/registry";
+import { launchCheckingBrowser } from "../utils/checking-browser";
 import { BROWSER_USER_AGENT } from "../utils/constants";
 import { LOG_DIR, info, warn } from "../utils/logger";
 import { sleep } from "../utils/sleep";
@@ -13,6 +14,19 @@ chromium.use(StealthPlugin());
 
 // Raw HTML debug output directory
 const RAW_LOG_DIR = path.join(LOG_DIR, "raw");
+
+// Only a test passes another address: a stand-in on this machine.
+export const UNITED_SITE = "https://www.united.com";
+
+export function flightStatusUrl(
+  flightNumber: string,
+  date: string,
+  origin: string,
+  destination: string,
+  site = UNITED_SITE
+): string {
+  return `${site}/en/us/flightstatus/details/${flightNumber}/${date}/${origin}/${destination}/UA`;
+}
 
 export interface StarlinkCheckResult {
   // null when error is set — the page produced no observation
@@ -135,7 +149,8 @@ export async function checkStarlinkStatus(
   flightNumber: string,
   date: string, // YYYY-MM-DD
   origin: string,
-  destination: string
+  destination: string,
+  site = UNITED_SITE
 ): Promise<StarlinkCheckResult> {
   const result: StarlinkCheckResult = {
     hasStarlink: null,
@@ -153,7 +168,7 @@ export async function checkStarlinkStatus(
   let page: Page | null = null;
 
   try {
-    browser = await chromium.launch({
+    browser = await launchCheckingBrowser(chromium, {
       headless: true,
       handleSIGINT: false,
       handleSIGTERM: false,
@@ -184,7 +199,7 @@ export async function checkStarlinkStatus(
       "Upgrade-Insecure-Requests": "1",
     });
 
-    const url = `https://www.united.com/en/us/flightstatus/details/${flightNumber}/${date}/${origin}/${destination}/UA`;
+    const url = flightStatusUrl(flightNumber, date, origin, destination, site);
     // Only log when running directly, not as subprocess (parent already logs context)
     if (process.env.SUBPROCESS_MODE !== "1") {
       info(`Fetching: ${url}`);
@@ -395,7 +410,7 @@ if (import.meta.main) {
     process.exit(1);
   }
 
-  const [flightNumber, date, origin, destination] = args;
+  const [flightNumber, date, origin, destination, site] = args;
   // The subprocess parent reads result.error from stdout JSON. A non-zero exit
   // makes it discard that JSON and surface only "Process exited with code 1",
   // hiding the real reason (e.g. "Flight not found"). Reserve exit 1 for the
@@ -413,7 +428,7 @@ if (import.meta.main) {
     destination,
     error: errorMsg,
   });
-  checkStarlinkStatus(flightNumber, date, origin, destination)
+  checkStarlinkStatus(flightNumber, date, origin, destination, site)
     .then((result) => {
       console.log(JSON.stringify(result, null, 2));
       process.exit(isSubprocess ? 0 : result.error ? 1 : 0);

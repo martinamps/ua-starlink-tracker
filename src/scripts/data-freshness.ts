@@ -13,10 +13,16 @@ import {
   getFleetGuideTails,
 } from "../database/database";
 import { type DayCountState, dayCountStates, recordDayCounts } from "../database/day-counts";
-import { GAUGES, metrics, normalizeAirlineTag } from "../observability/metrics";
+import {
+  GAUGES,
+  metrics,
+  normalizeAirlineTag,
+  normalizeBrowserDropReason,
+} from "../observability/metrics";
 import { countZombieChildren } from "../observability/zombies";
 import { registerAirport } from "../utils/airport-register";
 import { isHandPlacedAirport } from "../utils/airport-tz";
+import { checkingBrowserState } from "../utils/checking-browser";
 import { type JobHandle, startJob } from "../utils/job-runner";
 import { info, error as logError, warn } from "../utils/logger";
 import { isAirportCode } from "../utils/outside-text";
@@ -201,6 +207,20 @@ export function emitDataFreshness(db: Database, queries = FRESHNESS_QUERIES): vo
   emitStoredFleetProgress(db);
   emitCommunityGuides(db);
   emitZombies();
+  emitCheckingBrowser();
+}
+
+function emitCheckingBrowser(): void {
+  try {
+    const { state, reason } = checkingBrowserState();
+    metrics.gauge(GAUGES.CHECKING_BROWSER_DROPPED, state === "dropped" ? 1 : 0, {
+      state,
+      reason: normalizeBrowserDropReason(reason),
+      airline: "all",
+    });
+  } catch (err) {
+    logError("Checking browser state failed", err);
+  }
 }
 
 function emitZombies(): void {
