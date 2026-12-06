@@ -11,6 +11,7 @@ import {
   migrate,
   openDatabase,
   pruneCrashRows,
+  prunePassengerReports,
   recordFirstFlights,
   refreshSheetOwnedFleetMeta,
   warmAircraftTypePages,
@@ -22,6 +23,10 @@ import { startAlaskaFieldReportJob } from "./src/scripts/alaska-field-report";
 import { startAlaskaTrackerJob } from "./src/scripts/alaska-tracker";
 import { startAlaskaVerifier } from "./src/scripts/alaska-verifier";
 import { startBtsSyncJob } from "./src/scripts/bts-sync";
+import {
+  loadStoredCloudflareRanges,
+  startCloudflareRangesJob,
+} from "./src/scripts/cloudflare-ranges";
 import { startFreshnessEmitter } from "./src/scripts/data-freshness";
 import { startFaaRegistryJob } from "./src/scripts/faa-registry";
 import { startFleetDiscovery } from "./src/scripts/fleet-discovery";
@@ -50,7 +55,9 @@ import { passengerVerifyEnabled } from "./src/server/passenger-detect";
 import {
   DEDUPE_KEY_SWEEP_INTERVAL_SEC,
   DEDUPE_WINDOW_SEC,
+  MAX_REPORT_ROWS,
 } from "./src/server/passenger-report-fields";
+import { SERVE_OPTIONS, sizedBodies } from "./src/server/request-body";
 import { prepareCheckingBrowser } from "./src/utils/checking-browser";
 import { ASSET_ARCHIVE_DIR, DB_PATH } from "./src/utils/constants";
 import { type JobHandle, type JobRunContext, startJob } from "./src/utils/job-runner";
@@ -76,6 +83,8 @@ prepareCheckingBrowser({
   alsoClosed: ASSET_ARCHIVE_DIR ? [ASSET_ARCHIVE_DIR] : [],
 });
 refreshSheetOwnedFleetMeta(db);
+// Before the first request: Cloudflare ranges earlier reads added.
+loadStoredCloudflareRanges(db);
 // Before createApp: the app reads the key once, to serve its key file.
 const indexNowKey = indexNowOn() ? ensureIndexNowKey(db) : null;
 const app = createApp(db);
@@ -87,7 +96,8 @@ info(
 const lifecycle = createLifecycle();
 const server = Bun.serve({
   port: PORT,
-  fetch: (req, srv) => lifecycle.health(req) ?? app.dispatch(req, srv),
+  ...SERVE_OPTIONS,
+  fetch: sizedBodies((req, srv) => lifecycle.health(req) ?? app.dispatch(req, srv)),
 });
 
 // Off the listen path; after this, stale-while-revalidate keeps it warm.
@@ -357,12 +367,17 @@ if (JOBS_ENABLED) {
   // BTS FGK monthly shadow ingest (daily check; ingests when a new month posts).
   track(startBtsSyncJob(db));
 
+  // Cloudflare's published edge ranges, read twice a day: a range Cloudflare
+  // adds is trusted without a deploy (src/server/cloudflare-ranges.ts).
+  track(startCloudflareRangesJob(db));
+
   // Starlink RFC 8805 geofeed → backs the passenger-verify dark-launch probe.
   if (passengerVerifyEnabled) track(startGeofeedJob(db));
 
   // Blanks report dedupe keys past their window when no new report has done
   // it; the banner tells visitors the key is gone within a day. Not gated on
   // PASSENGER_VERIFY: switching the probe off must not strand the last keys.
+  // The same pass holds the table to its row limit.
   track(
     startJob({
       name: "expire_passenger_dedupe_keys",
@@ -370,6 +385,8 @@ if (JOBS_ENABLED) {
       initialDelayMs: 5 * 60 * 1000,
       run: () => {
         expirePassengerDedupeKeys(db, DEDUPE_WINDOW_SEC);
+        const pruned = prunePassengerReports(db, MAX_REPORT_ROWS);
+        if (pruned > 0) info(`Pruned ${pruned} passenger reports past the row limit`);
       },
     })
   );

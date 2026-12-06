@@ -11,10 +11,12 @@
 
 import type { Database } from "bun:sqlite";
 import { beforeAll, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { SITES } from "../src/airlines/registry";
 import type { DatedAnswer, FlightFacts } from "../src/components/check-flight/types";
 import { logFlightAssignments } from "../src/database/assignment-log";
-import { createApp, datedPageLines } from "../src/server/app";
+import { createApp, datedPageLines, renderHtml } from "../src/server/app";
 import { addFleet, addFlight, addPlane, makeFreshDb, readableText, req, withDay } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
@@ -315,19 +317,37 @@ describe("each kind of dated answer, line by line", () => {
   });
 
   test("a tail number from the body can't close the attribute or open a tag", () => {
-    const lines = datedPageLines(
-      SITE,
-      facts(),
-      dated({
-        hasStarlink: true,
-        confidence: "verified",
-        flights: [{ tail_number: '"><script>alert(1)</script>&' }],
-      })
-    );
+    const linesFor = (tail: string) =>
+      datedPageLines(
+        SITE,
+        facts(),
+        dated({ hasStarlink: true, confidence: "verified", flights: [{ tail_number: tail }] })
+      );
+    // The lines as the page carries them: filled into the template the way
+    // the server fills it, which is where they are escaped, once.
+    const template = readFileSync(join(import.meta.dir, "..", "index.html"), "utf8");
+    const headFor = (lines: ReturnType<typeof datedPageLines>) => {
+      const page = renderHtml(template, {
+        siteTitle: lines?.title ?? "",
+        siteDescription: lines?.description ?? "",
+      });
+      return page.slice(0, page.indexOf("</head>"));
+    };
+    const elements = (head: string) => [...head.matchAll(/<([a-zA-Z][\w-]*)/g)].map((m) => m[1]);
+
+    const tail = '"><script>alert(1)</script>&';
+    const lines = linesFor(tail);
     expect(lines?.description).toStartWith("Yes — UA100");
-    expect(lines?.description).not.toMatch(/[<>"]/);
-    expect(lines?.description).toContain("&lt;script&gt;");
-    expect(lines?.description).toContain("&amp;");
+    expect(lines?.description).toContain(tail);
+    const head = headFor(lines);
+    // The head opens what it opens for an ordinary tail, and nothing more.
+    expect(elements(head)).toEqual(elements(headFor(linesFor("N1VER"))));
+    const written = head.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? "";
+    expect(written).not.toMatch(/[<>"]/);
+    expect(written).toContain("&quot;&gt;&lt;script&gt;");
+    // Read as a browser reads it, the attribute is the writer's line, whole:
+    // not cut short at a quote, and with no entity left over from a second escape.
+    expect(decode(written)).toBe(lines?.description ?? "");
   });
 });
 

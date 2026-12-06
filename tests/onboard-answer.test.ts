@@ -228,7 +228,13 @@ describe("the probe route answers the banner", () => {
     return createApp(db).dispatch(
       new Request(`https://${host}/api/passenger-probe`, {
         method: "POST",
-        headers: { host, "cf-connecting-ip": ip },
+        // The banner's own request: a browser's fetch to its own origin.
+        headers: {
+          host,
+          "cf-connecting-ip": ip,
+          "user-agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0) Safari/605.1.15",
+          "sec-fetch-site": "same-origin",
+        },
         body: JSON.stringify(body),
       })
     );
@@ -280,9 +286,10 @@ describe("the probe route answers the banner", () => {
       expect(other.status).toBe(202);
       expect(await other.text()).toBe("");
     }
-    // Each of those reports is still kept.
+    // None of them is the banner's audience, so none is kept
+    // (passenger-detect.test.ts: counted, never stored).
     const kept = db.query("SELECT COUNT(*) AS n FROM passenger_reports").get() as { n: number };
-    expect(kept.n).toBeGreaterThanOrEqual(1);
+    expect(kept.n).toBe(0);
     db.close();
   });
 

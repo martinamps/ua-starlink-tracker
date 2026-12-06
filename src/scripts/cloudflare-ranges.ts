@@ -1,0 +1,191 @@
+/**
+ * Keeps the trust list of Cloudflare's edge ranges (server/cloudflare-ranges.ts)
+ * up to date without a deploy. Twice a day it reads Cloudflare's published
+ * list, adds any range that passes the rule there, and stores the additions
+ * in `meta`, so a restart trusts them from boot. A failed or refused read
+ * changes nothing: the list held stays, the failure is counted
+ * (source.failure, source.hours_since_success) and logged, and the next
+ * hourly pass tries again.
+ *
+ * Every pass also gauges the held list against the last good read, so a
+ * range the rule left out (or Cloudflare dropped) stays visible until a
+ * person settles it.
+ */
+
+import type { Database } from "bun:sqlite";
+import { getMeta, setMeta } from "../database/database";
+import { failureKindOf, recordSourceFailure, recordSourceSuccess } from "../database/source-health";
+import { withSpan } from "../observability";
+import { COUNTERS, GAUGES, metrics, normalizeRangeDrift } from "../observability/metrics";
+import {
+  BUILT_IN_CLOUDFLARE_RANGES,
+  addedCloudflareRanges,
+  adoptCloudflareRanges,
+  cloudflareDrift,
+  parseCloudflareAnswer,
+  reviewCloudflareRead,
+} from "../server/cloudflare-ranges";
+import { type JobHandle, startJob } from "../utils/job-runner";
+import { info, error as logError, warn } from "../utils/logger";
+
+const CLOUDFLARE_IPS_URL = "https://api.cloudflare.com/client/v4/ips";
+const USER_AGENT =
+  "ua-starlink-tracker (+https://unitedstarlinktracker.com; https://github.com/martinamps/ua-starlink-tracker)";
+const META_KEY = "cloudflare_ranges";
+const META_SCOPE = "ALL";
+const HOUR_MS = 3600 * 1000;
+/** A good read older than this is due again; a failed one is retried at the
+ * next hourly pass. */
+const READ_EVERY_MS = 12 * HOUR_MS;
+const MAX_BODY_BYTES = 64 * 1024;
+const FETCH_TIMEOUT_MS = 15_000;
+
+export interface StoredCloudflareRanges {
+  /** Ranges held beyond the built-in list. */
+  added: string[];
+  /** Cloudflare's whole list at the last good read. */
+  published: string[];
+  etag: string | null;
+  /** Epoch ms of the last good read. */
+  readAt: number | null;
+}
+
+export function readStoredRanges(db: Database): StoredCloudflareRanges {
+  const empty = { added: [], published: [], etag: null, readAt: null };
+  const raw = getMeta(db, META_KEY, META_SCOPE);
+  if (!raw) return empty;
+  try {
+    const o = JSON.parse(raw) as Partial<StoredCloudflareRanges>;
+    const strings = (v: unknown): string[] =>
+      Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+    return {
+      added: strings(o.added),
+      published: strings(o.published),
+      etag: typeof o.etag === "string" ? o.etag : null,
+      readAt: typeof o.readAt === "number" ? o.readAt : null,
+    };
+  } catch {
+    return empty;
+  }
+}
+
+/** At boot: trust what earlier reads added. Each entry is checked again. */
+export function loadStoredCloudflareRanges(db: Database): readonly string[] {
+  try {
+    return adoptCloudflareRanges(readStoredRanges(db).added);
+  } catch (err) {
+    logError("cloudflare-ranges: stored list unreadable; built-in list only", err);
+    return adoptCloudflareRanges([]);
+  }
+}
+
+export type FetchCloudflareList = () => Promise<string>;
+
+const fetchCloudflareList: FetchCloudflareList = async () => {
+  const res = await fetch(CLOUDFLARE_IPS_URL, {
+    headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+  });
+  if (!res.ok) throw new Error(`Cloudflare's list answered HTTP ${res.status}`);
+  const body = await res.text();
+  if (body.length > MAX_BODY_BYTES)
+    throw new Error(`Cloudflare's list ran to ${body.length} bytes`);
+  return body;
+};
+
+export type CloudflareSyncOutcome = "success" | "refused" | "error" | "not_due";
+
+export interface CloudflareSyncResult {
+  outcome: CloudflareSyncOutcome;
+  /** Ranges this run added. */
+  adding: string[];
+  missing: number;
+  unpublished: number;
+}
+
+function emitGauges(published: readonly string[]): { missing: number; unpublished: number } {
+  const held = BUILT_IN_CLOUDFLARE_RANGES.length + addedCloudflareRanges().length;
+  metrics.gauge(GAUGES.CLOUDFLARE_RANGES_HELD, held, { airline: "all" });
+  // Before any good read there is nothing to compare against.
+  if (published.length === 0) return { missing: 0, unpublished: 0 };
+  const drift = cloudflareDrift(published);
+  for (const kind of ["missing", "unpublished"] as const) {
+    metrics.gauge(GAUGES.CLOUDFLARE_RANGES_DIFFER, drift[kind], {
+      kind: normalizeRangeDrift(kind),
+      airline: "all",
+    });
+  }
+  return drift;
+}
+
+/**
+ * One pass: read Cloudflare's list if a good read is due, add what passes
+ * the rule, and gauge the held list against the last good read.
+ */
+export async function runCloudflareRangesSync(
+  db: Database,
+  opts: { fetchList?: FetchCloudflareList; now?: number; force?: boolean } = {}
+): Promise<CloudflareSyncResult> {
+  const now = opts.now ?? Date.now();
+  const stored = readStoredRanges(db);
+  const due = opts.force || stored.readAt === null || now - stored.readAt >= READ_EVERY_MS;
+  if (!due) return { outcome: "not_due", adding: [], ...emitGauges(stored.published) };
+
+  return withSpan("scraper.cloudflare_ranges", async (span) => {
+    span.setTag("job.type", "background");
+    let body: string;
+    try {
+      body = await (opts.fetchList ?? fetchCloudflareList)();
+    } catch (err) {
+      logError("cloudflare-ranges: read failed; the list held stays", err);
+      recordSourceFailure(db, "cloudflare_ranges", META_SCOPE, failureKindOf(err), now);
+      span.setTag("error", true);
+      return { outcome: "error", adding: [], ...emitGauges(stored.published) };
+    }
+
+    const refuse = (why: string): CloudflareSyncResult => {
+      logError(`cloudflare-ranges: read refused (${why}); the list held stays`);
+      recordSourceFailure(db, "cloudflare_ranges", META_SCOPE, "refused", now);
+      return { outcome: "refused", adding: [], ...emitGauges(stored.published) };
+    };
+    const read = parseCloudflareAnswer(body);
+    if ("refused" in read) return refuse(read.refused);
+    const review = reviewCloudflareRead(read, addedCloudflareRanges());
+    if (review.refused) return refuse(review.refused);
+
+    adoptCloudflareRanges(review.added);
+    const published = [...read.ipv4, ...read.ipv6].map((cidr) => cidr.trim());
+    setMeta(
+      db,
+      META_KEY,
+      JSON.stringify({ added: review.added, published, etag: read.etag, readAt: now }),
+      META_SCOPE
+    );
+    recordSourceSuccess(db, "cloudflare_ranges", META_SCOPE, now);
+    for (const cidr of review.adding) {
+      metrics.increment(COUNTERS.CLOUDFLARE_RANGE_ADDED, { airline: "all" });
+      warn(`cloudflare-ranges: added ${cidr} from Cloudflare's published list`);
+    }
+    for (const { cidr, why } of review.leftOut) {
+      logError(
+        `cloudflare-ranges: Cloudflare lists ${cidr}, left out (${why}); add it by hand if it is right`
+      );
+    }
+    const drift = emitGauges(published);
+    info(
+      `cloudflare-ranges: read ${published.length} ranges (etag ${read.etag ?? "none"}); ${review.adding.length} added, ${review.added.length} held beyond the built-in list`
+    );
+    return { outcome: "success", adding: review.adding, ...drift };
+  });
+}
+
+export function startCloudflareRangesJob(db: Database): JobHandle {
+  return startJob({
+    name: "cloudflare_ranges",
+    intervalMs: HOUR_MS,
+    initialDelayMs: 90 * 1000,
+    run: async () => {
+      await runCloudflareRangesSync(db);
+    },
+  });
+}

@@ -80,8 +80,10 @@ All metrics are prefixed with `starlink.` for easy filtering in Datadog.
 | `starlink.http.request` | `method`, `route`, `status_code`, `tenant`, `client_class`, `ext_version` (extension only), `visit_source`, `market`, `preload` | HTTP request served (`route` is the matched route-table entry, or `unmatched`; `method` is GET, HEAD, POST, OPTIONS, PUT, PATCH, DELETE or OTHER) |
 | `starlink.landing` | `tenant`, `airline`, `family` (the `http.request` route), `page`, `source:search\|assistant\|social\|link\|other`, `market` | One clicked arrival on a page, with which page it was. Emitted beside `http.request` for the subset of it described in [Landing](#landing-starlinklanding) |
 | `starlink.http.bad_host` | `method` (as on `http.request`), `airline:unknown` | A request whose Host header is not a host (`a/b`, `x.com:abc`, empty) was answered 400. It has no tenant or route, so it is not in `http.request`. Cloudflare and the proxy refuse most of these first; a rise means something reaches the origin around them |
-| `starlink.http.rate_limited` | `route`, `tenant`, `airline`, `bucket:api\|ext\|mcp\|page`, `client_class`, `ext_version` (extension only) | Per-IP limiter returned a 429 (also counted in `http.request` as `status_code:429`). `/api/*` calls classified `client_class:extension` use the `ext` bucket (`EXTENSION_RATE_LIMIT`, 300/min); every other bucket allows `API_RATE_LIMIT` (100/min). One more kind of call is counted in `ext`: a `GET` of United's `/api/check-flight` (the `ua` tenant only, never the hub's) that is `client_class:browser` and `visit_source:direct` in `http.request`, which is what the store's extension 1.2.0 sends (a browser's agent, no referrer, no origin, no `client`). The limiter reads those two words from the same classifiers the metric does. Such a 429 is `bucket:ext client_class:browser`, with no `ext_version`; a tagged extension's is `bucket:ext client_class:extension`. Tagged and untagged calls from one address share the one 300, so an address is answered at most 300 in `ext` and 100 in `api` a minute, as before. Only the count moves: these calls keep `caller:api` and their own share of live lookups (`starlink.vendor.request`, above) |
+| `starlink.http.rate_limited` | `route`, `tenant`, `airline`, `bucket:api\|ext\|mcp\|page`, `client_class`, `ext_version` (extension only) | Per-address limiter returned a 429 (also counted in `http.request` as `status_code:429`). The address is the proxy-verified one (`unforgeableIp` in `src/server/client-ip.ts`; see [Market](#market-httprequest-only)). `/api/*` calls classified `client_class:extension` use the `ext` bucket (`EXTENSION_RATE_LIMIT`, 300/min); every other bucket allows `API_RATE_LIMIT` (100/min). One more kind of call is counted in `ext`: a `GET` of United's `/api/check-flight` (the `ua` tenant only, never the hub's) that is `client_class:browser` and `visit_source:direct` in `http.request`, which is what the store's extension 1.2.0 sends (a browser's agent, no referrer, no origin, no `client`). The limiter reads those two words from the same classifiers the metric does. Such a 429 is `bucket:ext client_class:browser`, with no `ext_version`; a tagged extension's is `bucket:ext client_class:extension`. Tagged and untagged calls from one address share the one 300, so an address is answered at most 300 in `ext` and 100 in `api` a minute, as before. Only the count moves: these calls keep `caller:api` and their own share of live lookups (`starlink.vendor.request`, above) |
 | `starlink.http.rate_limit_exempt` | the `http.rate_limited` tags plus `crawler:googlebot\|bingbot` | Over the `page` limit but served: the UA claims Googlebot/Bingbot and the IP's reverse DNS (forward-confirmed) is in the engine's domain. Cached per IP |
+| `starlink.http.unverified` | `reason:no_peer\|local\|no_hop\|unlisted_edge\|direct`, `tenant`, `airline`, `client_class`, `ext_version` (extension only) | A request that reached the socket without a hop in Cloudflare's ranges, so the limiter counts it by the address it connected from (`arrivalPath` in `src/server/client-ip.ts`). Emitted beside `http.request`, never instead of it. `no_peer`: the socket had closed before we asked who it was (a caller that hung up). `local`: a loopback socket with no forwarded entry, a call made on this machine. `no_hop`: our proxy forwarded it without writing the hop it saw. `unlisted_edge`: the hop is outside the ranges, yet the request carries Cloudflare's `cf-ray` (an edge in a range we don't hold, or a caller writing Cloudflare's headers). `direct`: outside the ranges and claiming nothing. In-process renders (IndexNow's self-checks) have no socket and are never counted. See [Market](#market-httprequest-only) for the monitor |
+| `starlink.cloudflare_ranges.added` | `airline:all` | A range from Cloudflare's published list added to the trust list without a deploy (`src/scripts/cloudflare-ranges.ts`). The range is in the WARN log line `cloudflare-ranges: added …`. Rare: Cloudflare's list has not changed in years, so every one is worth a look |
 | `starlink.route_flights.view` | `airline`, `surface:api\|page`, `outcome:nonstop\|no_nonstop`, `dated:true\|false` | "Every flight on this route" board served (`/api/route-flights`, route pages) |
 | `starlink.consensus.settle_transition` | `direction:to_starlink\|from_starlink\|first_settle`, `reason` (settle rule), `path:reconcile\|verifier`, `airline` | A listing's settled wifi crossed the equipped line. Normal is ~0–1 `from_starlink` a day; a burst means upstream feed noise. `first_settle` is a never-settled listing's first settle off Starlink (a new sheet row read as another provider), not a move; the hourly job logs each change with its tail |
 | `starlink.consensus.first_read_count` | `outcome:counted\|confirmed\|taken_back`, `reason:first_read\|second_read\|other_provider\|sheet_delisted`, `path:reconcile\|verifier`, `airline` | A sheet-listed tail counted on our first Starlink read (`src/database/first-read.ts`), and how that count ended. `taken_back` over `counted` is the rule's error rate: zero of 24 in the 30-day backtest, so any `taken_back` with `reason:other_provider` is worth a look. A stale sheet import takes no count back, and neither does a read of "no Wi-Fi" |
@@ -221,10 +223,62 @@ hub's are every enabled airline's together (US, QA, FR, IE, GB, SE, NO, DK).
 
 "Came through Cloudflare" is read from the one hop a caller can't choose: the
 address that handed the request to our proxy, which the proxy writes as the
-last `x-forwarded-for` entry, must be in Cloudflare's published ranges
+last `x-forwarded-for` entry, must be in Cloudflare's ranges
 (`cameThroughCloudflare` in `src/server/client-ip.ts`). A request sent straight
 to the origin can write `cf-ipcountry: US`; it is `unknown`. If Cloudflare's
 IP Geolocation setting is off, every request is `unknown`.
+
+The ranges are the built-in list in `src/server/cloudflare-ranges.ts` plus any
+the `cloudflare_ranges` job has added since. It reads Cloudflare's published
+list (`api.cloudflare.com/client/v4/ips`) twice a day, and at the next hourly
+pass after a failed read. A published range is added, at once and without a
+deploy, when it passes this rule; nothing is ever removed at run time:
+
+- It parses, and is a range's own start (no host bits).
+- It is no wider than the widest Cloudflare has published (IPv4 /13, IPv6 /29)
+  and no narrower than a routed block (/24, /48).
+- It touches no private, shared, loopback, link-local, documentation,
+  benchmarking, multicast or reserved space, and an IPv6 range lies in global
+  unicast (`2000::/3`).
+- The read as a whole is refused, and the list held kept, when it is not
+  Cloudflare's JSON with `success: true`, holds more than 64 entries, lists
+  fewer than half of the built-in ranges, would add more than 4 ranges at once,
+  or would hold more than 16 beyond the built-in list.
+
+An entry the rule refuses is left out, logged at error level
+(`cloudflare-ranges: Cloudflare lists …, left out (…)`), and counted in
+`cloudflare_ranges.differ{kind:missing}` until a person adds it by hand. The
+additions are stored in `meta` (`ALL:cloudflare_ranges`) and trusted from boot
+after a restart, each checked against the rule again.
+
+The per-address limiter reads the same hop (`unforgeableIp`, same file): a
+request that came through Cloudflare is counted by Cloudflare's
+`cf-connecting-ip`, any other by the address that reached our proxy. Every
+request with a socket that isn't counted by Cloudflare's header is counted in
+`starlink.http.unverified`, by `reason`. Two reasons mean visitors may be
+counted together: `unlisted_edge` (edges connecting from a range we don't
+hold) and `no_hop` (our proxy stopped writing the hop, so everyone behind it
+is counted as one). `no_peer` is a caller that hung up before the request was
+read, and `local` a call on this machine; leave both out. `market:unknown`
+outside `client_class:bot` was the earlier stand-in for this count (3 to 23 a
+day in the week to 5 Dec 2026, of about 100,000), but it counts hang-ups and
+Cloudflare's own `XX` and `T1` too, and leaves out bot-class callers, where
+the server's own in-process page checks (63 to 103 a day) hide a small rise.
+
+Monitors to set (Datadog settings; none is created by the code):
+
+```
+sum(last_1h):sum:starlink.http.unverified{reason:unlisted_edge OR reason:no_hop}.as_count() > 20
+max(last_1d):max:starlink.cloudflare_ranges.differ{kind:missing} > 0
+sum(last_1d):sum:starlink.cloudflare_ranges.added{*}.as_count() > 0
+```
+
+The first catches visitors counted together whatever the cause (warn at 5);
+the second a range Cloudflare publishes that the rule refused; the third every
+range added without a deploy. A read that keeps failing shows as
+`source.quiet{source:cloudflare_ranges}` after 30 hours (see
+[Source health](#source-health)), with each failure in
+`source.failure{source:cloudflare_ranges}`.
 
 **Budget: 3 values, closed.** Only the word is emitted: the country is read
 inside `classifyMarket` and goes to no metric, span or log.
@@ -651,6 +705,8 @@ that claim.
 | `starlink.outlook.route_backtest.checks` | `airline`, `source`: how many route months the error above pools |
 | `starlink.process.zombies` | `airline:all`: the server's exited children not yet reaped (5-min sweep). 0 while the image runs the server under `tini`; a climb means it is PID 1 again and every United check's orphaned Chromium helpers pile up as zombies toward the container's task limit |
 | `starlink.checking_browser.dropped` | `state:dropped\|same_user`, `reason`, `airline:all`: 1 while the browser that reads other sites' pages (United's flight status, the flight-tracking pages) is started as the image's unprivileged `browser` user with a short list of environment names, 0 while it runs as the server's own user (5-min sweep; `src/utils/checking-browser.ts`). `reason` says why not: `not_root`, `not_linux` (a laptop, CI), `no_user`, `no_setpriv`, `no_wrapper`, `no_binary` (the image lacks a piece), `preflight_failed` (the host refused the switch at boot, so launches stayed as they were), `not_taken` (a started browser or checker was found under another user); `none` while dropped. In production anything but `state:dropped` wants a look; the boot log line `Checking browser: …` says the same |
+| `starlink.cloudflare_ranges.held` | `airline:all`, hourly: Cloudflare ranges trusted, the built-in list plus those added at run time (22 built in) |
+| `starlink.cloudflare_ranges.differ` | `kind:missing\|unpublished`, `airline:all`, hourly, once a good read has been stored: `missing` counts ranges in Cloudflare's last good read that we don't trust (the rule refused them); `unpublished` counts ranges we trust that it no longer listed (kept until a deploy removes them). Both 0 when the lists agree |
 
 The hourly precision step also stores its counts for United under one `meta` row (`readPrecisionScore`, src/database/precision-store.ts), with the time computed and the time of the newest check in it. Both levels compare united.com with united.com: they show how well our list keeps up with that site, not what worked on board.
 
@@ -666,7 +722,7 @@ Every outside source a job reads on a schedule keeps a record in `meta` (`<scope
 | `starlink.source.quiet` | Gauge, same sweep and tags. `1` while the source is past its own threshold, else `0` |
 | `starlink.source.failure` | Count. Tags `source`, `airline`, `kind:error\|timeout\|blocked\|empty\|refused\|partial`. One per failed read. `source:flight_schedule,kind:empty` includes parked tails that have no schedule, so read that pair as a rate, not as errors |
 
-Thresholds, in hours: `sheet_scrape` 6, `sheet_tabs` 6, `united_site` 6, `flight_schedule` 3, `adsb` 3, `qatar_schedule` 6, `alaska_site` 72 (its good reads come in bursts with ordinary gaps of about two days), `bts` 1488 (62 days; the file is monthly), and 72 for the daily jobs (`fleet_roster`, `alaska_tracker`, `fleet_progress`, `fleet_progress_tails`, `ship_numbers`, `faa_registry`, `sec_filings`, `starlink_geofeed`).
+Thresholds, in hours: `sheet_scrape` 6, `sheet_tabs` 6, `united_site` 6, `flight_schedule` 3, `adsb` 3, `qatar_schedule` 6, `alaska_site` 72 (its good reads come in bursts with ordinary gaps of about two days), `bts` 1488 (62 days; the file is monthly), `cloudflare_ranges` 30 (read twice a day and retried hourly, so a day's failed reads), and 72 for the daily jobs (`fleet_roster`, `alaska_tracker`, `fleet_progress`, `fleet_progress_tails`, `ship_numbers`, `faa_registry`, `sec_filings`, `starlink_geofeed`).
 
 `sheet_tabs` is good only when the hourly sheet read read every tab. A read may hold up to two tabs it could not read (deleted upstream while listings still cite it, or failing to load, which includes an export with no `Reg #` or `WiFi` column): their stored listings stand while every other tab's new tails come in, and the read still counts for `sheet_scrape`, though a held tab's rows are not a current listing for a first-read count. Each held tab counts `starlink.sheet.tab_held{reason:vanished|failed}` on a read that was not refused and logs one error line each read, and the run counts `starlink.scraper.sync{source:sheet,status:partial}`; `sheet_tabs` fails with kind `partial`, so a hold that lasts past six hours raises the quiet notice below. A vanished tab stays held until a person sorts its tails and drops its gid from `FLEET_SHEETS` (src/utils/utils.ts). Three or more unreadable tabs at once fail the whole read (before holds, one was enough).
 

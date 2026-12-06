@@ -1,11 +1,18 @@
-FROM oven/bun:1.3.13-slim
+# The digest is the image the tests and the trial builds ran on; the tag beside
+# it only says which Bun that is, and can be re-pointed upstream. Move both
+# together: `docker buildx imagetools inspect oven/bun:<version>-slim` prints
+# the digest. tests/dockerfile-init.test.ts keeps this line.
+FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643
 
 WORKDIR /app
 
 # Install Chromium runtime dependencies (required for Playwright's browser)
 # plus curl + unzip (FAA registry job downloads and streams the daily bulk zip)
-# and tini (PID 1; see ENTRYPOINT)
-RUN apt-get update && apt-get install -y \
+# and tini (PID 1; see ENTRYPOINT).
+# `upgrade` comes first because the base image is frozen by its digest: without
+# it, every system package this list doesn't name stays as old as the base
+# (on 5 Dec 2026 that was ten packages, OpenSSL and glibc among them).
+RUN apt-get update && apt-get upgrade -y && apt-get install -y \
     tini \
     curl \
     libnss3 \

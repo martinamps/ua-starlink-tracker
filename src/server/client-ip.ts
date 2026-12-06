@@ -1,4 +1,5 @@
 import { PrefixSet, ipToBigint, parseCidr } from "../utils/ip-prefix";
+import { isCloudflareAddress } from "./cloudflare-ranges";
 
 /**
  * The caller's address. Cloudflare sets cf-connecting-ip and refuses a request
@@ -24,44 +25,19 @@ export interface SocketPeer {
 /**
  * A local caller goes unmetered. The header alone can't say so: a request
  * that reaches the server without Cloudflare writes its own cf-connecting-ip.
- * So when there is a socket, its peer must be loopback too. In-process
- * dispatch (tests, IndexNow) has no socket and goes by the header.
+ * So when there is a socket, its peer must be loopback too, and so must the
+ * hop a proxy wrote, if one did: a proxy on this machine connects from
+ * loopback for everyone it forwards. In-process dispatch (tests, IndexNow)
+ * has no socket and goes by the header.
  */
 export function isLocalCaller(ip: string, req: Request, server?: SocketPeer): boolean {
   if (!LOOPBACK.has(ip)) return false;
   if (!server) return true;
   const peer = server.requestIP(req)?.address;
-  return peer !== undefined && LOOPBACK.has(peer);
+  if (peer === undefined || !LOOPBACK.has(peer)) return false;
+  const hop = req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
+  return !hop || LOOPBACK.has(hop);
 }
-
-// Cloudflare's published edge ranges (cloudflare.com/ips-v4 and /ips-v6, read
-// 27 Nov 2026). Only a hop from one of these can have been through Cloudflare.
-const CLOUDFLARE_RANGES = new PrefixSet(
-  [
-    "173.245.48.0/20",
-    "103.21.244.0/22",
-    "103.22.200.0/22",
-    "103.31.4.0/22",
-    "141.101.64.0/18",
-    "108.162.192.0/18",
-    "190.93.240.0/20",
-    "188.114.96.0/20",
-    "197.234.240.0/22",
-    "198.41.128.0/17",
-    "162.158.0.0/15",
-    "104.16.0.0/13",
-    "104.24.0.0/14",
-    "172.64.0.0/13",
-    "131.0.72.0/22",
-    "2400:cb00::/32",
-    "2606:4700::/32",
-    "2803:f800::/32",
-    "2405:b500::/32",
-    "2405:8100::/32",
-    "2a06:98c0::/29",
-    "2c0f:f248::/32",
-  ].flatMap((cidr) => parseCidr(cidr) ?? [])
-);
 
 // Where our own reverse proxy (Coolify's) connects from: loopback and the
 // private ranges a container network uses.
@@ -75,25 +51,60 @@ function bareAddress(addr: string): string {
   return addr.startsWith("::ffff:") && addr.includes(".") ? addr.slice(7) : addr;
 }
 
+function lastHop(req: Request): string | undefined {
+  return req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim() || undefined;
+}
+
+/**
+ * How a request with a socket reached us, judged by the one hop nobody
+ * upstream can choose: the address that handed the request to our proxy.
+ * The proxy writes it as the last x-forwarded-for entry (a proxy appends the
+ * peer it saw, or replaces the header with it); with no proxy in front, the
+ * socket peer is that hop itself.
+ *
+ *   cloudflare     the hop is in Cloudflare's ranges (cloudflare-ranges.ts)
+ *   no_peer        the socket had closed before we asked who it was
+ *   local          a loopback socket that names no hop: a call on this machine
+ *   no_hop         our proxy forwarded it without writing the hop
+ *   unlisted_edge  the hop is outside the ranges, yet the request carries
+ *                  Cloudflare's cf-ray: an edge in a range we don't hold, or
+ *                  a caller who writes Cloudflare's headers
+ *   direct         the hop is outside the ranges and claims nothing
+ */
+export const ARRIVAL_PATHS = [
+  "cloudflare",
+  "no_peer",
+  "local",
+  "no_hop",
+  "unlisted_edge",
+  "direct",
+] as const;
+export type ArrivalPath = (typeof ARRIVAL_PATHS)[number];
+
+export function arrivalPath(req: Request, server: SocketPeer): ArrivalPath {
+  const peer = server.requestIP(req)?.address;
+  if (peer === undefined) return "no_peer";
+  const p = bareAddress(peer);
+  let hop = p;
+  if (!isCloudflareAddress(p) && PRIVATE_RANGES.contains(p)) {
+    const written = lastHop(req);
+    if (!written) return LOOPBACK.has(p) ? "local" : "no_hop";
+    hop = bareAddress(written);
+  }
+  if (isCloudflareAddress(hop)) return "cloudflare";
+  return req.headers.has("cf-ray") ? "unlisted_edge" : "direct";
+}
+
 /**
  * Did this request reach us through Cloudflare? Any header can be written by
- * a caller who skips Cloudflare and hits the origin, so this reads the one hop
- * nobody upstream can choose: the address that handed the request to our
- * proxy. The proxy writes it as the last x-forwarded-for entry (a proxy
- * appends the peer it saw, or replaces the header with it); with no proxy in
- * front, the socket peer is that hop itself. In-process dispatch (tests) has
- * no socket and goes by the header.
+ * a caller who skips Cloudflare and hits the origin, so this goes by
+ * arrivalPath. In-process dispatch (tests) has no socket and goes by the
+ * header.
  */
 export function cameThroughCloudflare(req: Request, server?: SocketPeer): boolean {
-  const peer = server ? server.requestIP(req)?.address : undefined;
-  if (server && peer === undefined) return false;
-  if (peer !== undefined) {
-    const p = bareAddress(peer);
-    if (CLOUDFLARE_RANGES.contains(p)) return true;
-    if (!PRIVATE_RANGES.contains(p)) return false;
-  }
-  const hop = req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
-  return hop ? CLOUDFLARE_RANGES.contains(bareAddress(hop)) : false;
+  if (server) return arrivalPath(req, server) === "cloudflare";
+  const hop = lastHop(req);
+  return hop ? isCloudflareAddress(bareAddress(hop)) : false;
 }
 
 /**
@@ -112,7 +123,7 @@ export function unforgeableIp(req: Request, server?: SocketPeer): string {
   if (peer === undefined) return "unknown";
   const p = bareAddress(peer);
   if (PRIVATE_RANGES.contains(p)) {
-    const hop = req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
+    const hop = lastHop(req);
     if (hop) return bareAddress(hop);
   }
   return p;

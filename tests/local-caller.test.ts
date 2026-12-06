@@ -34,6 +34,17 @@ describe("isLocalCaller", () => {
     expect(isLocalCaller("127.0.0.1", r())).toBe(true);
     expect(isLocalCaller("198.51.100.1", r())).toBe(false);
   });
+
+  test("behind a proxy on loopback, the hop the proxy wrote must be local too", () => {
+    const forwarded = (xff: string) =>
+      new Request("https://x.test/", { headers: { "x-forwarded-for": xff } });
+    expect(isLocalCaller("127.0.0.1", forwarded("198.51.100.1"), peer("127.0.0.1"))).toBe(false);
+    expect(isLocalCaller("127.0.0.1", forwarded("127.0.0.1, 198.51.100.1"), peer("::1"))).toBe(
+      false
+    );
+    expect(isLocalCaller("127.0.0.1", forwarded("127.0.0.1"), peer("127.0.0.1"))).toBe(true);
+    expect(isLocalCaller("::1", forwarded("198.51.100.1, ::1"), peer("::1"))).toBe(true);
+  });
 });
 
 describe("rate limit with a spoofed local address", () => {

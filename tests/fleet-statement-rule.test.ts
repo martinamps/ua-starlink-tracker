@@ -5,7 +5,7 @@
  * executive speaking, so the answer credits him, names the report, keeps the
  * count he gave, and stops before aircraft he never counted are due.
  */
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { statedLead } from "../src/airlines/published-count";
 import {
   AIRLINES,
@@ -164,7 +164,14 @@ describe("the flight verdict", () => {
 });
 
 describe("what the hub serves", () => {
-  const today = new Date().toISOString().slice(0, 10);
+  // The clock is read once and held at that reading while this block's tests
+  // run. Left running, the end of the rule's last day (its validThrough)
+  // between this reading and a request parted them: the app, a day on, said
+  // the statement had lapsed, and the test still expected the answer in force.
+  const NOW_MS = Date.now();
+  beforeAll(() => setSystemTime(new Date(NOW_MS)));
+  afterAll(() => setSystemTime());
+  const today = new Date(NOW_MS).toISOString().slice(0, 10);
   const want = () => statementAnswer(cfg, { date: today, today });
   const checkAny = (flight = "ZG24", extra = "") =>
     jsonOf(app, `/api/check-any-flight?flight_number=${flight}&date=${today}${extra}`, HUB);
