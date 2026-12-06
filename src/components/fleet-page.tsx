@@ -312,6 +312,15 @@ export default function FleetPage({
             }
           )}
         />
+        {/* Before the chips: under them, a 320 px phone's first screen loses
+            "free for members · Check your flight"; above them, it keeps that
+            line and the first chip both. */}
+        <FleetAnswerNote
+          site={site}
+          idPrefix="fleet"
+          free={data.totalStarlink > 0}
+          className="mt-2 max-sm:items-center"
+        />
         {/* A search's answer sits in the box's panel, which the chips would
             push below a phone's first screen: that visit keeps the old top. */}
         <FleetTypeChips
@@ -334,12 +343,6 @@ export default function FleetPage({
           className="mt-3"
         />{" "}
         {typeGaps && <p className="mt-2 text-sm text-secondary text-pretty">{typeGaps}</p>}
-        <FleetAnswerNote
-          site={site}
-          idPrefix="fleet"
-          free={data.totalStarlink > 0}
-          className="mt-2 max-sm:items-center"
-        />
       </PageHeader>{" "}
       <FleetSearch
         result={search}

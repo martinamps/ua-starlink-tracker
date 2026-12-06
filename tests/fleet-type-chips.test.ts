@@ -75,6 +75,12 @@ describe("every fleet list's first screen", () => {
         main.indexOf("Starlink by aircraft type</h2>")
       );
       expect(text.split(`id="${FLEET_TYPES_ID}"`).length).toBe(2);
+      // The free-for-members line and the flight check stay above the chips,
+      // so a 320 px phone's first screen keeps them.
+      for (const id of ["fleet-free-link", "fleet-check-link"]) {
+        const at = header.indexOf(`id="${id}"`);
+        if (at >= 0) expect(at).toBeLessThan(header.indexOf(FLEET_TYPES_ID));
+      }
       for (const c of chips) {
         expect(c.label.length).toBeGreaterThan(0);
         expect(c.figure).toMatch(
