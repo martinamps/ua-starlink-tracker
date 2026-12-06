@@ -195,13 +195,17 @@ describe("a newly listed tail, read by one job, is not read again by the other",
       .query("SELECT discovery_priority FROM united_fleet WHERE tail_number = ?")
       .get(t.tail) as { discovery_priority: number };
     expect(row.discovery_priority).toBeLessThan(0.9);
-    // When that turn comes, discovery reads: the stand-in is used once.
+    // When that turn comes, discovery reads: the stand-in is used once. (Had
+    // the verifier read the tail first in that tick, its reading would stand
+    // in again: no page is read twice within the hour.)
     const later = Math.ceil(t.dueAt()) + 1;
     at(later);
     t.fleet.refreshFlights(t.db, later);
-    await runVerifierTick(t.db, t.fleet.verifier);
+    const readsBefore = t.reads().length;
     await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    await runVerifierTick(t.db, t.fleet.verifier);
     expect(t.reads().filter((c) => c.by === "discovery").length).toBe(1);
+    expect(t.reads().length).toBe(readsBefore + 1);
     t.db.close();
   });
 });
@@ -215,8 +219,9 @@ describe("what the mend must not hold back", () => {
     t.db.close();
   });
 
-  test("a reading made minutes before the listing does not stand in for the listing's own", async () => {
+  test("a reading made minutes before the listing is the listing's look: no second reading in the hour", async () => {
     // Discovery read it on its own turn at 23:40; the sheet listed it at 00:00.
+    // Read again twenty minutes later the page is the same.
     const db = makeFreshDb();
     at(T0 - 20 * 60);
     const fleet = seedFleet(db, T0, { equipped: 0, unequipped: 1 });
@@ -228,6 +233,11 @@ describe("what the mend must not hold back", () => {
     );
     await runDiscoveryBatch(db, 1, fleet.discovery);
     expect(fleet.checks.length).toBe(1);
+    const turn = (
+      db.query("SELECT next_check_after FROM united_fleet WHERE tail_number = ?").get(tail) as {
+        next_check_after: number;
+      }
+    ).next_check_after;
 
     at(T0);
     const sheet = [
@@ -245,8 +255,12 @@ describe("what the mend must not hold back", () => {
     reconcileConsensus(db);
     at(T0 + 20);
     await runDiscoveryBatch(db, 1, fleet.discovery);
-    expect(fleet.checks.map((c) => c.by)).toEqual(["discovery", "discovery"]);
-    expect(fleet.checks[1].at - T0).toBeLessThanOrEqual(DISCOVERY_BEAT);
+    await runVerifierTick(db, fleet.verifier);
+    expect(fleet.checks.map((c) => c.by)).toEqual(["discovery"]);
+    // Its turn stays where discovery's own reading put it.
+    expect(
+      db.query("SELECT next_check_after FROM united_fleet WHERE tail_number = ?").get(tail)
+    ).toEqual({ next_check_after: turn });
     db.close();
   });
 
