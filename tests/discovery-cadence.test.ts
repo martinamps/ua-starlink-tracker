@@ -873,32 +873,16 @@ describe("discovery.lag_hours", () => {
       db.close();
     });
 
-    test("a look due within a day and a half moves to the listing too: every reading came before it", () => {
-      // N78448, 6 Dec 2026: listed at 02:10, its look left 20-odd hours off.
+    test("a look already due within a day and a half is left where it is", () => {
       const db = builtFleet();
       notDue(db);
       const soon = realNow() + 20 * 3600;
       db.query("UPDATE united_fleet SET next_check_after = ? WHERE tail_number = 'N100HT'").run(
         soon
       );
-      const before = realNow();
       updateDatabase(db, 900, sheetOf([...LISTED, "N100HT"]), STATS, "UA");
-      expect(fleetRow(db, "N100HT").next_check_after).toBeGreaterThanOrEqual(before);
-      expect(fleetRow(db, "N100HT").next_check_after).toBeLessThanOrEqual(realNow());
+      expect(fleetRow(db, "N100HT").next_check_after).toBe(soon);
       expect(fleetRow(db, "N100HT").discovery_priority).toBe(1);
-      db.close();
-    });
-
-    test("a look with no due time at all moves to the listing", () => {
-      const db = builtFleet();
-      notDue(db);
-      db.query(
-        "UPDATE united_fleet SET next_check_after = NULL WHERE tail_number = 'N100HT'"
-      ).run();
-      const before = realNow();
-      updateDatabase(db, 900, sheetOf([...LISTED, "N100HT"]), STATS, "UA");
-      expect(fleetRow(db, "N100HT").next_check_after).toBeGreaterThanOrEqual(before);
-      expect(fleetRow(db, "N100HT").next_check_after).toBeLessThanOrEqual(realNow());
       db.close();
     });
 

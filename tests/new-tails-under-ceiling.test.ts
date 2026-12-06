@@ -828,7 +828,7 @@ describe("the sheet's pull on the queue is bounded: strangers edit it", () => {
 
 // ── A listing after an old reading, and one page read twice ──────────────────
 
-describe("a listing after an old reading is read within minutes, and no page is read twice in an hour", () => {
+describe("a listing after a reading of ours, and no page read twice in an hour", () => {
   function listedSetup(opts: { lastReadHoursAgo: number; dueInHours: number }) {
     const db = makeFreshDb();
     setSystemTime(new Date(T0_MS));
@@ -852,19 +852,19 @@ describe("a listing after an old reading is read within minutes, and no page is 
     return { db, fleet, tail, sheet };
   }
 
-  test("N78448's case: discovery's turn due in 20 hours moves to the listing, and the next turn is timed from the reading", async () => {
+  test("N78448's case: a turn due within the day and a half stays where it was", async () => {
     // Listed 6 Dec 02:10; newest reading Viasat 12 hours before; discovery's
-    // own turn inside the day and a half, so the listing left it there.
+    // own turn inside the day and a half. Moved to the listing, every later
+    // reading of the tail ran that much earlier: in a burst of listings like
+    // it, 4 to 9 more checks of 20 tails over five to ten days.
     const { db, fleet, tail, sheet } = listedSetup({ lastReadHoursAgo: 12, dueInHours: 20 });
     hourlySheetJob(db, sheet);
-    expect(fleetRow(db, tail)).toMatchObject({ next_check_after: T0, discovery_priority: 1 });
-
-    const usedBefore = unitedBudgetState(db).used;
+    expect(fleetRow(db, tail)).toMatchObject({
+      next_check_after: T0 + 20 * HOUR,
+      discovery_priority: 1,
+    });
     await runDiscoveryBatch(db, 1, fleet.discovery);
-    expect(fleet.checks.map((c) => c.tail)).toEqual([tail]);
-    expect(unitedBudgetState(db).used).toBe(usedBefore + 1);
-    // The reading is discovery's own: its next turn is a full pace from it.
-    expect(fleetRow(db, tail).next_check_after).toBeGreaterThanOrEqual(T0 + 16 * HOUR);
+    expect(fleet.checks).toEqual([]);
     db.close();
   });
 
@@ -921,8 +921,11 @@ describe("a listing after an old reading is read within minutes, and no page is 
     }
   });
 
-  test("a listing that came over an hour after our newest reading is read at once", async () => {
-    const { db, fleet, tail, sheet } = listedSetup({ lastReadHoursAgo: 61 / 60, dueInHours: 30 });
+  test("a listing that came over an hour after our newest reading, its turn days off, is read at once", async () => {
+    const { db, fleet, tail, sheet } = listedSetup({
+      lastReadHoursAgo: 61 / 60,
+      dueInHours: 7 * 24,
+    });
     hourlySheetJob(db, sheet);
     expect(fleetRow(db, tail).next_check_after).toBe(T0);
     const stats = await runDiscoveryBatch(db, 1, fleet.discovery);
@@ -997,23 +1000,43 @@ describe("a listing after an old reading is read within minutes, and no page is 
   });
 
   /**
+   * The same week on main at ad55faf, case by case: hours to the first
+   * reading, the tail's readings in the week from it, its busiest 24 hours,
+   * and every check in the week from the listing.
+   */
+  const MAIN_WEEK_AFTER_LISTING: Record<
+    string,
+    { first: number; reads: number; busiest: number; all: number }
+  > = {
+    "12 20 false": { first: 4.45, reads: 11, busiest: 2, all: 15 },
+    "12 2 false": { first: 2.0, reads: 11, busiest: 2, all: 16 },
+    "30 6 false": { first: 0.0, reads: 11, busiest: 3, all: 16 },
+    "3 33 false": { first: 13.45, reads: 12, busiest: 3, all: 16 },
+    "20 34 false": { first: 0.0, reads: 12, busiest: 3, all: 17 },
+    "12 20 true": { first: 4.45, reads: 5, busiest: 2, all: 10 },
+    "12 2 true": { first: 2.0, reads: 5, busiest: 1, all: 10 },
+    "30 6 true": { first: 0.0, reads: 5, busiest: 1, all: 10 },
+    "3 33 true": { first: 13.45, reads: 5, busiest: 2, all: 10 },
+    "20 34 true": { first: 0.0, reads: 5, busiest: 1, all: 10 },
+  };
+
+  /**
    * One listed tail, newest reading `lastReadHoursAgo` before the listing,
    * discovery's own turn due `dueInHours` after it. Both jobs and the hourly
-   * sync run for a week. `oldRule` puts back what the listing did before this
-   * change: a turn due inside the day and a half stayed where it was.
+   * sync run for a week. `promptRead` moves the turn to the listing whenever
+   * it was due, the rule this pull request first had (291f7fb).
    */
   async function weekAfterListing(t: {
     lastReadHoursAgo: number;
     dueInHours: number;
     fitted: boolean;
-    oldRule: boolean;
+    promptRead: boolean;
   }) {
     const { db, fleet, tail, sheet } = listedSetup(t);
     if (t.fitted) fleet.retrofit(tail);
     hourlySheetJob(db, sheet);
-    const due = T0 + Math.floor(t.dueInHours * HOUR);
-    if (t.oldRule && due <= T0 + 36 * HOUR) {
-      db.query("UPDATE united_fleet SET next_check_after = ? WHERE tail_number = ?").run(due, tail);
+    if (t.promptRead) {
+      db.query("UPDATE united_fleet SET next_check_after = ? WHERE tail_number = ?").run(T0, tail);
     }
     await runClock({
       db,
@@ -1040,13 +1063,13 @@ describe("a listing after an old reading is read within minutes, and no page is 
     };
   }
 
-  test("replay: the listing's reading takes the place of one, so a week's checks and the busiest day do not rise", async () => {
+  test("replay: a week's checks and the busiest day do not rise; read at once, some cases would", async () => {
     // Discovery spreads its turns by Math.random: held at the middle, both
     // runs of a pair see the same spread and the table is the same every run.
     const random = spyOn(Math, "random").mockReturnValue(0.5);
     const lines = [
-      "[listing-recheck] one listed tail, a week of both jobs, before and after this change:",
-      "  newest read  own turn  fitted  first read h (before/after)  week's reads  busiest 24 h  all checks",
+      "[listing-recheck] one listed tail, a week of both jobs, now and with the turn moved to the listing:",
+      "  newest read  own turn  fitted  first read h (now/at once)  week's reads  busiest 24 h  all checks",
     ];
     for (const fitted of [false, true]) {
       for (const [lastReadHoursAgo, dueInHours] of [
@@ -1056,17 +1079,17 @@ describe("a listing after an old reading is read within minutes, and no page is 
         [3, 33],
         [20, 34],
       ]) {
-        const before = await weekAfterListing({
+        const now = await weekAfterListing({
           lastReadHoursAgo,
           dueInHours,
           fitted,
-          oldRule: true,
+          promptRead: false,
         });
-        const after = await weekAfterListing({
+        const atOnce = await weekAfterListing({
           lastReadHoursAgo,
           dueInHours,
           fitted,
-          oldRule: false,
+          promptRead: true,
         });
         const pair = (a: unknown, b: unknown, width: number) => `${a} / ${b}`.padEnd(width);
         lines.push(
@@ -1074,20 +1097,18 @@ describe("a listing after an old reading is read within minutes, and no page is 
             `  ${String(lastReadHoursAgo).padStart(4)} h ago`,
             `${String(dueInHours).padStart(4)} h`,
             String(fitted).padEnd(6),
-            pair(before.first?.toFixed(2), after.first?.toFixed(2), 27),
-            pair(before.reads, after.reads, 12),
-            pair(before.busiest, after.busiest, 12),
-            pair(before.all, after.all, 0),
+            pair(now.first?.toFixed(2), atOnce.first?.toFixed(2), 26),
+            pair(now.reads, atOnce.reads, 12),
+            pair(now.busiest, atOnce.busiest, 12),
+            pair(now.all, atOnce.all, 0),
           ].join("  ")
         );
-        expect(after.first as number).toBeLessThanOrEqual(0.05);
-        expect(after.first as number).toBeLessThanOrEqual(before.first as number);
-        expect(after.reads).toBeLessThanOrEqual(before.reads);
-        expect(after.busiest).toBeLessThanOrEqual(before.busiest);
-        expect(after.busiest).toBeLessThanOrEqual(2);
-        // Started earlier on the same pace, a fixed week can end on one more.
-        expect(after.all).toBeLessThanOrEqual(before.all + 1);
-        expect(after.closest).toBeGreaterThanOrEqual(HOUR);
+        const main = MAIN_WEEK_AFTER_LISTING[`${lastReadHoursAgo} ${dueInHours} ${fitted}`];
+        expect(now.first as number).toBeLessThanOrEqual(main.first);
+        expect(now.reads).toBeLessThanOrEqual(main.reads);
+        expect(now.busiest).toBeLessThanOrEqual(main.busiest);
+        expect(now.all).toBeLessThanOrEqual(main.all);
+        expect(now.closest).toBeGreaterThanOrEqual(HOUR);
       }
     }
     random.mockRestore();
@@ -1231,18 +1252,36 @@ describe("no more checks than main: a tail whose own checks fail, and a burst of
     };
   }
 
-  test("20 listings at once, each minutes after a reading of ours: no more checks than main, none twice in the hour", async () => {
+  /**
+   * Main's checks of the whole fleet by the end of days 4 to 8 of the same
+   * burst, and its busiest 24 hours.
+   */
+  const MAIN_BURST = {
+    // Turns 1 to 35 hours out, newest readings 2 to 29 hours before the listing.
+    older: { byDay: [180, 222, 264, 307, 344], busiest: 55 },
+    // Turns 24 to 35 hours out, newest readings 1 to 10 hours before.
+    recent: { byDay: [173, 215, 257, 298, 336], busiest: 59 },
+    // Turns 30 to 34 hours out, newest readings 10 to 40 minutes before.
+    justRead: { byDay: [155, 206, 240, 286, 322], busiest: 59 },
+  };
+
+  test("20 listings at once: no more checks than main by the end of any of days 4 to 8, none twice in the hour", async () => {
     const random = spyOn(Math, "random").mockReturnValue(0.5);
-    // Turns 30 to 34 hours out, read 10 to 40 minutes before the listing.
-    const run = await burst(
-      (j) => 30 + j * 0.2,
-      (j) => 0.17 + j * 0.025,
-      6
-    );
+    const cases = {
+      older: [(j: number) => 1 + j * 1.8, (j: number) => 2 + j * 1.4],
+      recent: [(j: number) => 24 + j * 0.55, (j: number) => 1 + j * 0.45],
+      justRead: [(j: number) => 30 + j * 0.2, (j: number) => 0.17 + j * 0.025],
+    } as const;
+    for (const [name, [turnH, lastReadH]] of Object.entries(cases)) {
+      const run = await burst(turnH, lastReadH, 8);
+      const main = MAIN_BURST[name as keyof typeof MAIN_BURST];
+      main.byDay.forEach((most, i) => {
+        const by = T0 + (4 + i) * DAY;
+        expect(run.at.filter((at) => at < by).length).toBeLessThanOrEqual(most);
+      });
+      expect(busiestDay(run.at)).toBeLessThanOrEqual(main.busiest);
+      if (name === "justRead") expect(run.closest).toBeGreaterThan(HOUR);
+    }
     random.mockRestore();
-    // Main at ad55faf: 240 checks in the six days, 59 in the busiest 24 hours.
-    expect(run.at.length).toBeLessThanOrEqual(240);
-    expect(busiestDay(run.at)).toBeLessThanOrEqual(59);
-    expect(run.closest).toBeGreaterThan(HOUR);
-  }, 120_000);
+  }, 300_000);
 });

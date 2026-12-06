@@ -1562,14 +1562,15 @@ export function updateDatabase(
   // such a tail is shown nowhere until our own reads agree, and left alone it
   // is read at the verifier's pace of two to four days between readings;
   // discovery's is a day and a half. It is the same check, sooner: it claims
-  // its slot from the check budget like any other, both jobs time their next
-  // reading from it, and the readings a contradicted listing needs are
-  // unchanged. A turn due within the day and a half moves too: left there,
-  // N78448 (listed 6 Dec 2026 02:10 UTC, newest reading Viasat twelve hours
-  // before) waited for it. A reading of either job under an hour old is the
-  // listing's look (sameLookReading), and the turn stays where it was: read
-  // again minutes later the page is the same, and a burst of 20 such
-  // listings cost 8 more checks in six days.
+  // its slot from the check budget like any other, and the readings a
+  // contradicted listing needs are unchanged. A look already due inside that
+  // day and a half stays where it is: both jobs time their next reading from
+  // the newest, so moved, every later reading of the tail runs earlier too
+  // (20 listings like N78448's, newest reading hours old and the turn a day
+  // off, cost 4 to 9 more checks over five to ten days). A reading of either
+  // job under an hour old is the listing's look (sameLookReading), and the
+  // turn stays where it was whatever its due time: read again minutes later
+  // the page is the same.
   // `listedBefore` makes it once per listing, not once per hourly read, and
   // the stamp on the fleet row makes a tail dropped and listed again the same
   // listing. Strangers edit the sheet, so the moves are also capped over a
@@ -1583,8 +1584,8 @@ export function updateDatabase(
   );
   const moveToFront = db.query(
     `UPDATE united_fleet
-     SET next_check_after = CASE WHEN ? THEN next_check_after
-                                 ELSE MIN(COALESCE(next_check_after, ?), ?) END,
+     SET next_check_after = CASE WHEN NOT ? AND COALESCE(next_check_after, 0) > ? THEN ?
+                                 ELSE next_check_after END,
          discovery_priority = 1.0,
          sheet_bumped_at = ?
      WHERE tail_number = ? AND airline = ?`
@@ -1613,7 +1614,7 @@ export function updateDatabase(
     recordDiscoveryLag(db, n.tail, airline, "sheet", n.fleet);
     if (movedToFront.length < movesLeft) {
       const justRead = sameLookReading(db, n.tail, now) !== null;
-      moveToFront.run(justRead ? 1 : 0, now, now, now, n.tail, airline);
+      moveToFront.run(justRead ? 1 : 0, now + UNSETTLED_RECHECK_SECS, now, now, n.tail, airline);
       movedToFront.push(n.tail);
     }
   }
