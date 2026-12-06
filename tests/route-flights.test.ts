@@ -22,6 +22,7 @@ import {
   bodyOf,
   jsonOf,
   makeFreshDb,
+  mcpTool,
   openSnapshot,
   readableText,
   req,
@@ -540,6 +541,18 @@ describe("board behavior (synthetic)", () => {
     // Seconds apart, so decay moves the fourth decimal at most.
     expect(check.prediction.probability).toBeCloseTo(r.probability ?? -1, 4);
     expect(leg?.probability).toBeCloseTo(r.probability ?? -1, 4);
+  });
+
+  test("MCP predict_route_starlink lists the board's nonstops, not only the scheduled Starlink one", async () => {
+    const { text, isError } = await mcpTool(sapp, UA, "predict_route_starlink", {
+      origin: "SFO",
+      destination: "ORD",
+    });
+    expect(isError).toBe(false);
+    // UA100 has a Starlink plane scheduled; UA600 doesn't, but the board prices it.
+    expect(text).toContain("UA100");
+    expect(text).toContain("UA600");
+    expect(text).toContain("nonstop flight number(s) seen SFO→ORD recently");
   });
 
   test("ADS-B replaces a logged tail only for a sighting that flew the whole leg", () => {
