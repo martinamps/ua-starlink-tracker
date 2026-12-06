@@ -58,8 +58,10 @@ import {
   MAX_REPORT_ROWS,
 } from "./src/server/passenger-report-fields";
 import { SERVE_OPTIONS, sizedBodies } from "./src/server/request-body";
+import { prepareCheckingBrowser } from "./src/utils/checking-browser";
+import { ASSET_ARCHIVE_DIR, DB_PATH } from "./src/utils/constants";
 import { type JobHandle, type JobRunContext, startJob } from "./src/utils/job-runner";
-import { info, error as logError } from "./src/utils/logger";
+import { LOG_DIR, info, error as logError } from "./src/utils/logger";
 import { BUILD_COMMIT, PROCESS_STARTED } from "./src/utils/running-build";
 
 process.on("unhandledRejection", (reason) => {
@@ -74,6 +76,12 @@ const JOBS_ENABLED = process.env.DISABLE_JOBS !== "1";
 // One handle for the server and every in-process job; migrations run once, here.
 const db = openDatabase();
 migrate(db);
+// After the open, so the database's side files exist; before any job launches a browser.
+prepareCheckingBrowser({
+  dbPath: DB_PATH,
+  logDir: LOG_DIR,
+  alsoClosed: ASSET_ARCHIVE_DIR ? [ASSET_ARCHIVE_DIR] : [],
+});
 refreshSheetOwnedFleetMeta(db);
 // Before the first request: Cloudflare ranges earlier reads added.
 loadStoredCloudflareRanges(db);

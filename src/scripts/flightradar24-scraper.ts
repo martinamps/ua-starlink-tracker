@@ -7,6 +7,7 @@ import type { Browser, BrowserContext, Page } from "playwright";
 import { chromium } from "playwright-extra";
 import StealthPlugin from "puppeteer-extra-plugin-stealth";
 import { AIRLINES } from "../airlines/registry";
+import { launchCheckingBrowser } from "../utils/checking-browser";
 import { BROWSER_USER_AGENT } from "../utils/constants";
 import { withTimeout } from "../utils/sleep";
 
@@ -25,7 +26,7 @@ export interface FR24ScrapeResult {
 }
 
 export async function launchFR24Browser(): Promise<Browser> {
-  return chromium.launch({
+  return launchCheckingBrowser(chromium, {
     headless: true,
     args: [
       "--no-sandbox",
@@ -84,7 +85,7 @@ export function parseFleetRows(rows: FleetPageRow[]): FR24Aircraft[] {
 /**
  * Scrape an airline's fleet roster from FlightRadar24.
  * Pass `sharedBrowser` when calling sequentially for multiple slugs — repeated
- * chromium.launch() in one process is unreliable under playwright-extra+stealth.
+ * launches in one process are unreliable under playwright-extra+stealth.
  */
 export async function scrapeFlightRadar24Fleet(
   slug = AIRLINES.UA.fr24Slug as string,

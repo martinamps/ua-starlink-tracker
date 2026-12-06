@@ -14,6 +14,8 @@
  *                    an airline, so http metrics carry tenant in addition to the
  *                    per-call default `airline:unmapped` injected by withDefaultAirline.
  *   fleet:           registry subfleet keys (SUBFLEET_KEYS) | unknown  (~5)
+ *   field:           sheet.cell_dropped only: tail | aircraft | operated_by |
+ *                    sheet_type (normalizeSheetCellField)            (4)
  *   aircraft_type:   normalized families (B737-800, E175, etc)      (~30)
  *   wifi_provider:   starlink | viasat | panasonic | thales | none | other | unknown  (7)
  *   starlink_status: confirmed | negative | unknown                  (3)
@@ -26,7 +28,11 @@
  *   reason:          breaker | bucket | queue | budget — fr24 assignments|routes
  *                    status:shed only (normalizeLookupShedReason)      (4);
  *                    vanished | failed — sheet.tab_held only
- *                    (normalizeSheetHoldReason)                          (2)
+ *                    (normalizeSheetHoldReason)                          (2);
+ *                    checking_browser.dropped only: none | not_linux |
+ *                    not_root | no_user | no_setpriv | no_wrapper |
+ *                    no_binary | preflight_failed | not_taken | other
+ *                    (normalizeBrowserDropReason)                       (10)
  *   caller:          page | api | extension | mcp | other — fr24 assignments|routes
  *                    status:shed and flight_lookup.untracked only
  *                    (classifyLookupCaller; mcp from the route)          (5)
@@ -75,6 +81,7 @@
  *   tool:            8 MCP tool names (TOOL_NAMES) | unknown         (~9)
  *   state:           watch.feed_fetch: prediction | yes | no | swap | none |
  *                    flown | flown_unknown                           (7)
+ *                    checking_browser.dropped: dropped | same_user   (2)
  *   surface:         watch.cta_shown: check_flight                   (1)
  *   action:          share.control: shown | sheet | copy (normalizeShareAction) (3)
  *                    recent.checks: shown | opened | cleared (normalizeRecentAction) (3)
@@ -97,6 +104,7 @@
 import { detectAirline } from "../airlines/flight-number";
 import { AIRLINES, SUBFLEET_KEYS, operatorIatas, resolveSite } from "../airlines/registry";
 import { ARRIVAL_PATHS } from "../server/client-ip";
+import { DROP_REASON_WORDS } from "../utils/checking-browser";
 import { CHROME_EXTENSION_ID } from "../utils/chrome-extension";
 import { tracer } from "./tracer";
 import {
@@ -742,6 +750,51 @@ export function normalizeMcpErrorReason(raw: string | null | undefined): string 
   return MCP_ERROR_REASONS.has(raw) ? raw : "other";
 }
 
+const MCP_ANSWERS = new Set([
+  "firm",
+  "estimate",
+  "fleet_guess",
+  "unknown",
+  "empty",
+  "refused",
+  "none",
+]);
+
+/** `answer` on mcp.tool_call: how much the answer said, one of seven words
+ * (docs/OBSERVABILITY.md); `none` for a tool whose answer is no verdict. */
+export function normalizeMcpAnswer(raw: string | null | undefined): string {
+  return raw && MCP_ANSWERS.has(raw) ? raw : "none";
+}
+
+/**
+ * A flight or route answer's `answer` word, from the outcome and confidence
+ * the same answer recorded on flight.lookup_result, so the two never disagree:
+ * a checked aircraft or a published type is firm, a guess from the fleet's or
+ * type's share is a fleet guess, any other estimate came from the flight's or
+ * route's own history, and no data is unknown.
+ */
+export function mcpAnswerFromLookup(outcome: string, confidence: string): string {
+  switch (outcome) {
+    case "verified_yes":
+    case "verified_no":
+    case "type_yes":
+    case "type_no":
+      return "firm";
+    case "predicted":
+      return confidence === "low" ? "fleet_guess" : "estimate";
+    default:
+      return "unknown";
+  }
+}
+
+const MCP_CALLED_AS = new Set(["listed", "alias", "unknown"]);
+
+/** `called_as` on mcp.tool_call: the name sent was listed, an alias answered
+ * as a listed tool, or unknown and refused. */
+export function normalizeMcpCalledAs(raw: string | null | undefined): string {
+  return raw && MCP_CALLED_AS.has(raw) ? raw : "listed";
+}
+
 const LEG_MATCHES = new Set(["exact", "origin", "unmatched", "no_data", "unscoped"]);
 const LEG_REASONS = new Set([
   "none",
@@ -958,8 +1011,22 @@ export function normalizeChartRejectReason(raw: string | null | undefined): stri
   return raw && CHART_REJECT_REASONS.has(raw) ? raw : "other";
 }
 
+const SHEET_CELL_FIELDS = ["tail", "aircraft", "operated_by", "sheet_type"] as const;
+export type SheetCellField = (typeof SHEET_CELL_FIELDS)[number];
+const SHEET_CELL_FIELD_SET: ReadonlySet<string> = new Set(SHEET_CELL_FIELDS);
+
+export function normalizeSheetCellField(raw: string | null | undefined): string {
+  return raw && SHEET_CELL_FIELD_SET.has(raw) ? raw : "other";
+}
+
 export function normalizeSheetHoldReason(raw: string | null | undefined): string {
   return raw === "vanished" || raw === "failed" ? raw : "other";
+}
+
+const BROWSER_DROP_REASONS: ReadonlySet<string> = new Set(["none", ...DROP_REASON_WORDS]);
+
+export function normalizeBrowserDropReason(raw: string | null | undefined): string {
+  return raw && BROWSER_DROP_REASONS.has(raw) ? raw : "other";
 }
 
 const ARRIVAL_PATH_SET: ReadonlySet<string> = new Set(ARRIVAL_PATHS);
@@ -999,6 +1066,14 @@ export const COUNTERS = {
   // were read (database.ts updateDatabase, utils.ts MAX_HELD_SHEET_TABS) —
   // tags: reason (vanished|failed), airline
   SHEET_TAB_HELD: "sheet.tab_held",
+  // A fleet sheet cell on a Starlink row the hourly read did not store, since
+  // it is not a plain registration, model or operator name: the row is kept
+  // by its registration and the store keeps the type or operator it had
+  // (utils.ts fetchAllSheets, database.ts updateDatabase; also a stored value
+  // of the wrong shape, set aside as a fallback); a tail cell that is no
+  // registration skips its row. Each value is logged once a process.
+  // tags: field (normalizeSheetCellField), airline
+  SHEET_CELL_DROPPED: "sheet.cell_dropped",
   // A United Express listing whose scheduled legs all name another regional
   // carrier than the sheet's, so the legs' carrier is shown
   // (database/operator-evidence.ts) — tags: fleet, airline
@@ -1417,6 +1492,14 @@ export const GAUGES = {
   // 0 under the image's tini init; a climb means the server is PID 1 again and
   // every United check's orphaned Chromium helpers pile up. tags: airline:all
   PROCESS_ZOMBIES: "process.zombies",
+
+  // Whether the browser that reads other sites' pages is started as the
+  // image's own unprivileged user (utils/checking-browser.ts): 1 while it is,
+  // 0 while it runs as the server's user. Sampled with the 5-min sweep.
+  // tags: state (dropped|same_user), reason (normalizeBrowserDropReason: why
+  //   not, or `not_taken` when a started process was found under another
+  //   user; `none` while dropped), airline:all
+  CHECKING_BROWSER_DROPPED: "checking_browser.dropped",
 } as const;
 
 /**
