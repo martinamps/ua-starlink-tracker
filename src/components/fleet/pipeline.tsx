@@ -202,7 +202,9 @@ function movementText(m: FleetMovement): string {
  * as a crawler and a page with no script read it; the fleet bundle closes
  * every `data-fold-narrow` fold under 768 px (src/client/entries/fleet.ts),
  * so the hangar below isn't pushed screens down by lists most visitors skip.
- * A wider screen keeps it open, and its toggle only shows on a phone.
+ * A wider screen starts it open. Its heading still folds it there, so the
+ * count and the plus (a cross while open) show at every width: a list closed
+ * by a click must say it holds rows and opens again.
  */
 export function FoldNarrowPanel({
   title,
@@ -216,9 +218,9 @@ export function FoldNarrowPanel({
 }) {
   return (
     <details open data-fold-narrow="" className={`${PANEL} mt-4 group/fold`}>
-      <summary className="flex cursor-pointer list-none items-baseline justify-between gap-3 group-open/fold:mb-3 md:cursor-default [&::-webkit-details-marker]:hidden">
+      <summary className="flex cursor-pointer list-none items-baseline justify-between gap-3 group-open/fold:mb-3 [&::-webkit-details-marker]:hidden">
         <span className={EYEBROW_TEXT}>{title}</span>{" "}
-        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-accent md:hidden">
+        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-accent">
           <span className="tabular-nums">{count}</span>
           <svg
             className="h-3.5 w-3.5 transition-transform group-open/fold:rotate-45"
