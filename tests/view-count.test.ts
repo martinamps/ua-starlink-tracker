@@ -21,8 +21,14 @@ import {
   normalizeAnswerKind,
   normalizePlanFound,
   normalizePlanVia,
+  normalizeRouteLineAction,
+  normalizeRouteLineAnswer,
 } from "../src/observability/metrics";
-import { ANSWER_KINDS } from "../src/observability/view-words";
+import {
+  ANSWER_KINDS,
+  ROUTE_LINE_ACTIONS,
+  ROUTE_LINE_ANSWERS,
+} from "../src/observability/view-words";
 import { API_RATE_LIMIT, createApp } from "../src/server/app";
 import { VIEW_TAP_PATH, readViewLine } from "../src/server/view-count";
 import {
@@ -96,9 +102,38 @@ describe("the words", () => {
     }
   });
 
+  test("the route line under an answer is two of four words", () => {
+    expect(readViewLine("next shown no")).toEqual({
+      counter: COUNTERS.FLIGHT_ANSWER_ROUTE_LINE,
+      tags: { action: "shown", answer: "no" },
+    });
+    expect(readViewLine("next opened odds")).toEqual({
+      counter: COUNTERS.FLIGHT_ANSWER_ROUTE_LINE,
+      tags: { action: "opened", answer: "odds" },
+    });
+    for (const bad of [
+      "next shown",
+      "next shown yes",
+      "next tapped no",
+      "next  no",
+      "route shown no",
+    ]) {
+      expect(readViewLine(bad)).toBeNull();
+    }
+    for (const bad of [null, undefined, "", "Shown", "constructor", "no "]) {
+      expect(normalizeRouteLineAction(bad)).toBeNull();
+      expect(normalizeRouteLineAnswer(bad)).toBeNull();
+    }
+  });
+
   test("every line fits the beacon's sixteen bytes", () => {
     for (const kind of ANSWER_KINDS) expect(`answer ${kind}`.length).toBeLessThanOrEqual(16);
     expect("plan form found".length).toBeLessThanOrEqual(16);
+    for (const action of ROUTE_LINE_ACTIONS) {
+      for (const answer of ROUTE_LINE_ANSWERS) {
+        expect(`next ${action} ${answer}`.length).toBeLessThanOrEqual(16);
+      }
+    }
   });
 
   test("every tone a flight card can take has a word, and an error is not found", () => {
@@ -156,6 +191,20 @@ describe("the count", () => {
     expect(res.headers.get("Set-Cookie")).toBeNull();
     expect(counted(counter)).toEqual([tags]);
     expect(views()).toHaveLength(1);
+  });
+
+  test("the route line's shown and opened are the site and the words, nothing more", async () => {
+    expect((await tap(UA, "next shown odds")).status).toBe(202);
+    expect((await tap(UA, "next opened no")).status).toBe(202);
+    expect(counted(COUNTERS.FLIGHT_ANSWER_ROUTE_LINE)).toEqual([
+      { airline: "united", action: "shown", answer: "odds" },
+      { airline: "united", action: "opened", answer: "no" },
+    ]);
+    expect(views()).toHaveLength(0);
+    spy.mockClear();
+    // Not from our page in a browser: answered alike, never counted.
+    await tap(UA, "next opened no", { "sec-fetch-site": "cross-site" });
+    expect(counted(COUNTERS.FLIGHT_ANSWER_ROUTE_LINE)).toHaveLength(0);
   });
 
   test("the request counter files it under /static: no new route, no new tag key", async () => {

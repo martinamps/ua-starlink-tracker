@@ -23,6 +23,10 @@ import { startAlaskaFieldReportJob } from "./src/scripts/alaska-field-report";
 import { startAlaskaTrackerJob } from "./src/scripts/alaska-tracker";
 import { startAlaskaVerifier } from "./src/scripts/alaska-verifier";
 import { startBtsSyncJob } from "./src/scripts/bts-sync";
+import {
+  loadStoredCloudflareRanges,
+  startCloudflareRangesJob,
+} from "./src/scripts/cloudflare-ranges";
 import { startFreshnessEmitter } from "./src/scripts/data-freshness";
 import { startFaaRegistryJob } from "./src/scripts/faa-registry";
 import { startFleetDiscovery } from "./src/scripts/fleet-discovery";
@@ -54,8 +58,10 @@ import {
   MAX_REPORT_ROWS,
 } from "./src/server/passenger-report-fields";
 import { SERVE_OPTIONS, sizedBodies } from "./src/server/request-body";
+import { prepareCheckingBrowser } from "./src/utils/checking-browser";
+import { ASSET_ARCHIVE_DIR, DB_PATH } from "./src/utils/constants";
 import { type JobHandle, type JobRunContext, startJob } from "./src/utils/job-runner";
-import { info, error as logError } from "./src/utils/logger";
+import { LOG_DIR, info, error as logError } from "./src/utils/logger";
 import { BUILD_COMMIT, PROCESS_STARTED } from "./src/utils/running-build";
 
 process.on("unhandledRejection", (reason) => {
@@ -70,7 +76,15 @@ const JOBS_ENABLED = process.env.DISABLE_JOBS !== "1";
 // One handle for the server and every in-process job; migrations run once, here.
 const db = openDatabase();
 migrate(db);
+// After the open, so the database's side files exist; before any job launches a browser.
+prepareCheckingBrowser({
+  dbPath: DB_PATH,
+  logDir: LOG_DIR,
+  alsoClosed: ASSET_ARCHIVE_DIR ? [ASSET_ARCHIVE_DIR] : [],
+});
 refreshSheetOwnedFleetMeta(db);
+// Before the first request: Cloudflare ranges earlier reads added.
+loadStoredCloudflareRanges(db);
 // Before createApp: the app reads the key once, to serve its key file.
 const indexNowKey = indexNowOn() ? ensureIndexNowKey(db) : null;
 const app = createApp(db);
@@ -354,6 +368,10 @@ if (JOBS_ENABLED) {
 
   // BTS FGK monthly shadow ingest (daily check; ingests when a new month posts).
   track(startBtsSyncJob(db));
+
+  // Cloudflare's published edge ranges, read twice a day: a range Cloudflare
+  // adds is trusted without a deploy (src/server/cloudflare-ranges.ts).
+  track(startCloudflareRangesJob(db));
 
   // Starlink RFC 8805 geofeed → backs the passenger-verify dark-launch probe.
   if (passengerVerifyEnabled) track(startGeofeedJob(db));

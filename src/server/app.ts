@@ -194,6 +194,7 @@ import {
   buildRouteFlightBoard,
   routeBoardDateOk,
 } from "../api/route-flights";
+import { routeNextFor } from "../api/route-next";
 import { clientScriptResponse } from "../client/bundle";
 import {
   type AssignedLeg,
@@ -348,6 +349,7 @@ import {
   metrics,
   normalizeAircraftType,
   normalizeAirlineTag,
+  normalizeArrivalPath,
   normalizeHttpMethod,
   normalizeScopeTag,
   requestClientTags,
@@ -439,6 +441,7 @@ import { type NoticeDecider, type NoticeLeg, noticeStore } from "../database/fli
 import { denominatorIsPublishable, shareCardFile, shareCardPath } from "../utils/share-cards";
 import {
   type SocketPeer,
+  arrivalPath,
   cameThroughCloudflare,
   clientIp,
   isLocalCaller,
@@ -692,8 +695,8 @@ function notFoundTemplate(template: string): string {
   return `<!DOCTYPE html>
 <html lang="en">
   <head>
-    <title>{{siteTitle}}</title>
     <meta charset="UTF-8" />
+    <title>{{siteTitle}}</title>
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="robots" content="noindex, nofollow" />
     <meta name="theme-color" content="{{accentColor}}" />
@@ -787,6 +790,20 @@ function countRequest(
     preload: classifyPreload(req),
   };
   metrics.increment(COUNTERS.HTTP_REQUEST, tags);
+  // A request with a socket whose hop isn't Cloudflare's: counted by the
+  // address it connected from. In-process renders have no socket and no
+  // address to verify, so they stay out of it.
+  if (server) {
+    const path = arrivalPath(req, server);
+    if (path !== "cloudflare") {
+      metrics.increment(COUNTERS.HTTP_UNVERIFIED, {
+        reason: normalizeArrivalPath(path),
+        tenant: tags.tenant,
+        airline: tags.airline,
+        ...client,
+      });
+    }
+  }
   // Read from the very tags http.request just carried, so the landing count
   // is a subset of it by construction and can never disagree on a word.
   const landing = landingTags(
@@ -5037,6 +5054,51 @@ function assignedNoLeg(verdict: ShownVerdict, body: DatedAnswer["body"]): Assign
   return { tail: a.tail, origin, destination, departure_time: a.departure || null };
 }
 
+/**
+ * A dated page's answer with the routes its no or odds line may point to
+ * (src/api/route-next.ts): the route its own plane flies, when it names one,
+ * and the page's own route. Pages only, where the route page serves; a yes
+ * and a date the route page can't take get none.
+ */
+function withRouteNext(
+  ctx: RequestContext,
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  dated: DatedAnswer | undefined,
+  facts?: FlightFacts
+): DatedAnswer | undefined {
+  if (!dated || dated.body.error || dated.body.hasStarlink === true) return dated;
+  if (!ctx.site.features.routePlannerPage || !routeBoardDateOk(dated.date)) return dated;
+  const pair = (o: string | null | undefined, d: string | null | undefined) => {
+    const origin = toIata(o);
+    const destination = toIata(d);
+    return /^[A-Z]{3}$/.test(origin) && /^[A-Z]{3}$/.test(destination)
+      ? { origin, destination }
+      : null;
+  };
+  const seg = dated.body.fallback?.segments?.[0];
+  const answered = seg
+    ? pair(seg.origin, seg.destination)
+    : dated.assignedLeg
+      ? pair(dated.assignedLeg.origin, dated.assignedLeg.destination)
+      : null;
+  const first = facts?.routes[0];
+  const lead = first
+    ? pair(first.departure_airport, first.arrival_airport)
+    : pair(dated.leg?.origin, dated.leg?.destination);
+  try {
+    const routeNext = routeNextFor(cfg, reader, dated.flightNumber, dated.date, {
+      answered,
+      lead,
+    });
+    return routeNext.length > 0 ? { ...dated, routeNext } : dated;
+  } catch (err) {
+    // The answer stands without its next step.
+    logError(`Route line failed for ${dated.flightNumber} ${dated.date}`, err);
+    return dated;
+  }
+}
+
 /** datedAnswer, with the verdict it was rendered from. */
 async function datedShown(
   cfg: AirlineConfig,
@@ -5429,8 +5491,8 @@ const checkFlightPage: Handler = async (ctx) => {
       ctx.url.searchParams.get("destination")
     );
     const shown = date ? await datedShown(cfg, reader, fn, date, legParse) : undefined;
-    const dated = shown?.dated;
     if (!reader.flightNumberHasData(variants)) {
+      const dated = withRouteNext(ctx, cfg, reader, shown?.dated);
       const flown = flownAnswer(ctx, cfg, reader, dated);
       const flownReports = pageReportLegs(ctx, cfg, reader, shown, flown);
       countShareShown(ctx, dated);
@@ -5468,12 +5530,13 @@ const checkFlightPage: Handler = async (ctx) => {
       fn,
       variants,
       legParse.leg,
-      datedAnswerLegs(dated),
+      datedAnswerLegs(shown?.dated),
       {
         storedSightings: true,
-        unheldDepartures: !dated,
+        unheldDepartures: !shown?.dated,
       }
     );
+    const dated = withRouteNext(ctx, cfg, reader, shown?.dated, facts);
     countShareShown(ctx, dated, facts);
     const flown = flownAnswer(ctx, cfg, reader, dated, facts);
     const flownReports = pageReportLegs(ctx, cfg, reader, shown, flown);

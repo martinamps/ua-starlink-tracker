@@ -1,0 +1,264 @@
+/**
+ * The line under a no or odds flight answer that links its route's likely
+ * Starlink flights (client/flight-answer.ts routeNextLine, api/route-next.ts).
+ *
+ * Pinned: a no counts every likely flight on its route, odds count those that
+ * beat its figure, and where none does there is no line, so it never links a
+ * page with nothing better on it; a yes gets none; the flight asked is never
+ * counted as its own alternative; the line rides the page's config so the
+ * browser re-check draws it too; and the public API body gains nothing.
+ */
+
+import type { Database } from "bun:sqlite";
+import { beforeAll, describe, expect, test } from "bun:test";
+import { AIRLINES, SITES } from "../src/airlines/registry";
+import { routeNextFor } from "../src/api/route-next";
+import {
+  type AnswerContext,
+  type CheckFlightBody,
+  type RouteNext,
+  renderFlightAnswer,
+  routeNextLine,
+} from "../src/client/flight-answer";
+import { departureLocalDate } from "../src/database/assignment-log";
+import { createReaderFactory } from "../src/database/reader";
+import { DAY_SEC, isoDateDaysAgo, unixNow } from "../src/database/sql/windows";
+import { createApp } from "../src/server/app";
+import { addFleet, addFlight, addPlane, jsonIsland, makeFreshDb, req } from "./helpers";
+
+const UA = SITES.united.canonicalHost;
+
+const ctxWith = (routeNext?: RouteNext[], over: Partial<AnswerContext> = {}): AnswerContext => ({
+  flightNumber: "UA100",
+  date: isoDateDaysAgo(-20),
+  daysOut: 20,
+  origin: "SFO",
+  originZone: "America/Los_Angeles",
+  nowSec: unixNow(),
+  airlineName: "United",
+  zoneFor: () => "America/Los_Angeles",
+  liveTv: null,
+  watchEnabled: false,
+  routePlannerEnabled: true,
+  tailPages: true,
+  host: UA,
+  ...(routeNext ? { routeNext } : {}),
+  ...over,
+});
+
+const SFO_ORD: RouteNext = {
+  origin: "SFO",
+  destination: "ORD",
+  date: "2026-12-26",
+  lead: true,
+  flights: [
+    { fn: "UA200", p: 0.95 },
+    { fn: "UA300", p: 0.75 },
+  ],
+};
+
+describe("routeNextLine", () => {
+  test("a no counts every likely flight on its own route, linked at the date", () => {
+    const line = routeNextLine(ctxWith([SFO_ORD]), {
+      no: true,
+      origin: "SFO",
+      destination: "ORD",
+    });
+    expect(line).toContain('data-route-next="no"');
+    expect(line).toContain('href="/route-planner/SFO/ORD?date=2026-12-26"');
+    expect(line).toContain("See 2 SFO → ORD flights likely to have Starlink");
+  });
+
+  test("odds count only the flights that beat them, and none beat means no line", () => {
+    const ctx = ctxWith([SFO_ORD]);
+    expect(routeNextLine(ctx, { odds: 0.2 })).toContain(
+      "See 2 SFO → ORD flights with better Starlink odds"
+    );
+    const one = routeNextLine(ctx, { odds: 0.8 });
+    expect(one).toContain('data-route-next="odds"');
+    expect(one).toContain("See the SFO → ORD flight with better Starlink odds");
+    expect(routeNextLine(ctx, { odds: 0.95 })).toBe("");
+  });
+
+  test("no line without a likely flight, a route of its own, or the planner", () => {
+    expect(routeNextLine(ctxWith(), { odds: 0 })).toBe("");
+    expect(routeNextLine(ctxWith([]), { no: true })).toBe("");
+    // A no that names another route doesn't borrow the page's.
+    expect(routeNextLine(ctxWith([SFO_ORD]), { no: true, origin: "ORD", destination: "IAD" })).toBe(
+      ""
+    );
+    expect(routeNextLine(ctxWith([SFO_ORD], { routePlannerEnabled: false }), { odds: 0 })).toBe("");
+    // A no that names no route goes by the page's.
+    expect(routeNextLine(ctxWith([SFO_ORD]), { no: true })).toContain("SFO → ORD");
+  });
+
+  test("no line under a day already over, nor under a no we haven't checked", () => {
+    const yesterday = ctxWith([SFO_ORD], {
+      date: isoDateDaysAgo(2),
+      daysOut: -2,
+      nowSec: unixNow(),
+    });
+    expect(routeNextLine(yesterday, { no: true, origin: "SFO", destination: "ORD" })).toBe("");
+    const unchecked: CheckFlightBody = {
+      hasStarlink: false,
+      fallback: {
+        segments: [{ tail_number: "N333UA", hasStarlink: null, origin: "SFO", destination: "ORD" }],
+      },
+    } as CheckFlightBody;
+    const card = renderFlightAnswer(unchecked, ctxWith([SFO_ORD]));
+    expect(card.tone).toBe("unknown");
+    expect(card.html).not.toContain("data-route-next");
+  });
+
+  test("the card puts it under a no and under odds, never under a yes", () => {
+    const ctx = ctxWith([SFO_ORD]);
+    const odds: CheckFlightBody = {
+      hasStarlink: null,
+      confidence: "predicted",
+      prediction: { probability: 0.1, n_observations: 12 },
+    };
+    const yes: CheckFlightBody = {
+      hasStarlink: true,
+      flights: [{ tail_number: "N111UA", departure_airport: "SFO", arrival_airport: "ORD" }],
+    };
+    const no: CheckFlightBody = {
+      hasStarlink: false,
+      fallback: {
+        segments: [
+          {
+            tail_number: "N222UA",
+            hasStarlink: false,
+            origin: "SFO",
+            destination: "ORD",
+            verified_wifi: "Viasat",
+          },
+        ],
+      },
+    } as CheckFlightBody;
+    expect(renderFlightAnswer(odds, ctx).html).toContain("data-route-next");
+    expect(renderFlightAnswer(no, ctx).html).toContain("data-route-next");
+    expect(renderFlightAnswer(yes, ctx).html).not.toContain("data-route-next");
+    // One link to the route, under the rows and ahead of the swap caveat.
+    const html = renderFlightAnswer(no, ctx).html;
+    expect(html.match(/\/route-planner\//g)).toHaveLength(1);
+    expect(html.indexOf("data-route-next")).toBeLessThan(html.indexOf("Aircraft can be swapped"));
+  });
+});
+
+// ── synthetic: what the server finds on a route it seeds ────────────────────
+
+describe("the page (synthetic)", () => {
+  const now = unixNow();
+  const dayStart = Math.floor(now / DAY_SEC) * DAY_SEC;
+  const at = (offsetDays: number, hourZ = 14) => dayStart + offsetDays * DAY_SEC + hourZ * 3600;
+  const FAR = isoDateDaysAgo(-20);
+  let db: Database;
+  let app: ReturnType<typeof createApp>;
+
+  function log(fn: string, tail: string, dep: number, pair: [string, string] = ["SFO", "ORD"]) {
+    db.query(
+      `INSERT INTO flight_assignment_log
+         (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
+          starlink, departure_time, arrival_time, first_seen, last_seen)
+       VALUES ('UA', ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`
+    ).run(
+      fn,
+      departureLocalDate(pair[0], dep),
+      pair[0],
+      pair[1],
+      tail,
+      dep,
+      dep + 4 * 3600,
+      now,
+      now
+    );
+  }
+
+  beforeAll(() => {
+    db = makeFreshDb();
+    addPlane(db, "N111UA", "Starlink", { aircraft: "Airbus A321-271NX" });
+    addFleet(db, "N111UA", "confirmed", { aircraftType: "Airbus A321-271NX" });
+    addPlane(db, "N112UA", "Starlink", { aircraft: "Airbus A321-271NX" });
+    addFleet(db, "N112UA", "confirmed", { aircraftType: "Airbus A321-271NX" });
+    addFleet(db, "N222UA", "negative", {
+      aircraftType: "Boeing 757-224",
+      verifiedWifi: "Viasat",
+      verifiedAt: now - DAY_SEC,
+    });
+    // SFO-ORD every day for two weeks: UA100 on a 757 without Starlink,
+    // UA200 and UA300 on Starlink A321neos.
+    for (let d = -14; d <= -1; d++) {
+      log("UA100", "N222UA", at(d, 14));
+      log("UA200", "N111UA", at(d, 17));
+      log("UA300", "N112UA", at(d, 20));
+      // SFO-DEN: UA400 alone, on the 757.
+      log("UA400", "N222UA", at(d, 15), ["SFO", "DEN"]);
+    }
+    // Each number's route, from the live schedule, as the page reads it.
+    addFlight(db, "N222UA", "UA100", "SFO", at(1, 14), { arrivalAirport: "ORD", lastUpdated: now });
+    addFlight(db, "N111UA", "UA200", "SFO", at(1, 17), { arrivalAirport: "ORD", lastUpdated: now });
+    addFlight(db, "N222UA", "UA400", "SFO", at(1, 15), { arrivalAirport: "DEN", lastUpdated: now });
+    app = createApp(db);
+  });
+
+  const html = async (path: string, host = UA) =>
+    (
+      await app.dispatch(
+        req(path, host, { headers: { Accept: "text/html", "x-forwarded-for": "127.0.0.1" } })
+      )
+    ).text();
+
+  test("the server finds the route's likely flights, never the one asked", () => {
+    const reader = createReaderFactory(db)("UA");
+    const [route] = routeNextFor(AIRLINES.UA, reader, "UA100", FAR, {
+      lead: { origin: "SFO", destination: "ORD" },
+    });
+    expect(route?.origin).toBe("SFO");
+    expect(route?.lead).toBe(true);
+    expect(route?.date).toBe(FAR);
+    expect(route?.flights.map((f) => f.fn).sort()).toEqual(["UA200", "UA300"]);
+    for (const f of route?.flights ?? []) expect(f.p).toBeGreaterThanOrEqual(0.7);
+    const own = routeNextFor(AIRLINES.UA, reader, "UA200", FAR, {
+      lead: { origin: "SFO", destination: "ORD" },
+    });
+    expect(own[0]?.flights.map((f) => f.fn)).toEqual(["UA300"]);
+  });
+
+  test("odds on a route with likelier flights: one line, one link, in the config too", async () => {
+    const page = await html(`/check-flight/UA100/${FAR}`);
+    const card = page.slice(page.indexOf('id="flight-answer"'));
+    expect(card).toContain('data-route-next="odds"');
+    expect(card).toContain(`/route-planner/SFO/ORD?date=${FAR}`);
+    expect(card).toContain("See 2 SFO → ORD flights with better Starlink odds");
+    const config = jsonIsland<{ routeNext?: RouteNext[] }>(page, "check-flight-config");
+    expect(config.routeNext?.[0]?.flights.length).toBe(2);
+  });
+
+  test("a route with no likelier flight shows no line", async () => {
+    const page = await html(`/check-flight/UA400/${FAR}`);
+    expect(page).not.toContain("data-route-next");
+    expect(
+      jsonIsland<{ routeNext?: unknown }>(page, "check-flight-config").routeNext
+    ).toBeUndefined();
+  });
+
+  test("a likely flight with nothing likelier shows no line", async () => {
+    const page = await html(`/check-flight/UA200/${FAR}`);
+    const card = page.slice(page.indexOf('id="flight-answer"'));
+    // UA300 is listed for it, but its odds don't beat UA200's own.
+    const config = jsonIsland<{ routeNext?: RouteNext[] }>(page, "check-flight-config");
+    expect(config.routeNext?.[0]?.flights.map((f) => f.fn)).toEqual(["UA300"]);
+    expect(card).not.toContain("data-route-next");
+  });
+
+  test("the public API answer is unchanged: no route line key in its body", async () => {
+    const res = await app.dispatch(
+      req(`/api/check-flight?flight_number=UA100&date=${FAR}`, UA, {
+        headers: { "x-forwarded-for": "127.0.0.2" },
+      })
+    );
+    const body = await res.json();
+    expect(body).not.toHaveProperty("routeNext");
+    expect(JSON.stringify(body)).not.toContain("route-planner");
+  });
+});

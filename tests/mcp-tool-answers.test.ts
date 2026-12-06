@@ -6,13 +6,20 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import type { Scope } from "../src/database/reader";
 import { createReaderFactory } from "../src/database/reader";
 import { addQatarRow, makeSyntheticDb, mcpDirect, toolText } from "./helpers";
 
 const DAY = 86400;
+// The clock is read once, here, and held at that reading while the file's
+// tests run. Left running, a UTC midnight between the seeding and a test gave
+// "tomorrow" two different days: the stubbed lookup flew SFO to PSP on one,
+// and the test asked about the next.
+const LOADED_MS = Date.now();
+beforeAll(() => setSystemTime(new Date(LOADED_MS)));
+afterAll(() => setSystemTime());
 const now = () => Math.floor(Date.now() / 1000);
 const isoDate = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
 

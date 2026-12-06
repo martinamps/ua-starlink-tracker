@@ -5,7 +5,7 @@
  * synthetic-DB tests own their data and may assert values.
  */
 
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { renderFlightAnswer } from "../src/client/flight-answer";
 import { type AssignmentLogRow, departureLocalDate } from "../src/database/assignment-log";
@@ -39,8 +39,15 @@ const UA_HOST = "unitedstarlinktracker.com";
 const HUB_HOST = "airlinestarlinktracker.com";
 const QR_HOST = "qatarstarlinktracker.com";
 
+// The clock is read once, here, and held at that reading while the file's
+// tests run. Each call used to read it afresh; a UTC midnight between two
+// calls inside one test gave it two different days for "20 days from now",
+// and the rows it had seeded no longer carried the dates it then expected.
+const LOADED_MS = Date.now();
+beforeAll(() => setSystemTime(new Date(LOADED_MS)));
+afterAll(() => setSystemTime());
 const isoDaysFromNow = (days: number) =>
-  new Date(Date.now() + days * 86400_000).toISOString().slice(0, 10);
+  new Date(LOADED_MS + days * 86400_000).toISOString().slice(0, 10);
 
 /** Unfolded content lines of an .ics body. */
 function icsLines(body: string): string[] {

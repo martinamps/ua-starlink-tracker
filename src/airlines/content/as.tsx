@@ -289,8 +289,8 @@ export const content: AirlineContent = {
           <a href="/check-flight" className={LINK}>
             flight check
           </a>
-          . Once Alaska assigns the aircraft, usually a day or two out, you get a yes or no for that
-          plane.
+          . Once we see the aircraft on your flight, usually a day or two out, you get a yes or no
+          for that plane.
         </p>
       ),
     },

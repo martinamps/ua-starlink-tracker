@@ -10,7 +10,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { pageStamp, stampSentence } from "../src/components/page-stamp";
 import { utcDateTime } from "../src/components/ui/format";
@@ -24,7 +24,19 @@ import { addFlight, addIndexingHistory, addPlane, bodyOf, makeFreshDb } from "./
 const UA = SITES.united.canonicalHost;
 const AS = SITES.alaska.canonicalHost;
 const HOUR = 3600;
-const now = Math.floor(Date.now() / 1000);
+// The clock is read once, here, and held while the file's tests run. Two
+// flights are seeded still to leave on Denver's local today, so the ranking
+// ranks it. Two things failed the file by the clock alone. Left running,
+// Denver's midnight before the page was asked for made them yesterday's, and
+// /routes had no ranking to carry the schedule's time. And a reading in the
+// last seconds of Denver's day leaves no room before midnight for the two.
+// A local midnight falls on the hour, so a reading within a minute of one is
+// held three minutes back.
+const READ_MS = Date.now();
+const NOW_MS = (READ_MS + 60_000) % 3_600_000 < 120_000 ? READ_MS - 180_000 : READ_MS;
+beforeAll(() => setSystemTime(new Date(NOW_MS)));
+afterAll(() => setSystemTime());
+const now = Math.floor(NOW_MS / 1000);
 
 // Whole minutes, far enough apart that no page can print one for the other.
 const minute = (sec: number) => sec - (sec % 60);

@@ -14,6 +14,8 @@
  *                    an airline, so http metrics carry tenant in addition to the
  *                    per-call default `airline:unmapped` injected by withDefaultAirline.
  *   fleet:           registry subfleet keys (SUBFLEET_KEYS) | unknown  (~5)
+ *   field:           sheet.cell_dropped only: tail | aircraft | operated_by |
+ *                    sheet_type (normalizeSheetCellField)            (4)
  *   aircraft_type:   normalized families (B737-800, E175, etc)      (~30)
  *   wifi_provider:   starlink | viasat | panasonic | thales | none | other | unknown  (7)
  *   starlink_status: confirmed | negative | unknown                  (3)
@@ -26,7 +28,11 @@
  *   reason:          breaker | bucket | queue | budget — fr24 assignments|routes
  *                    status:shed only (normalizeLookupShedReason)      (4);
  *                    vanished | failed — sheet.tab_held only
- *                    (normalizeSheetHoldReason)                          (2)
+ *                    (normalizeSheetHoldReason)                          (2);
+ *                    checking_browser.dropped only: none | not_linux |
+ *                    not_root | no_user | no_setpriv | no_wrapper |
+ *                    no_binary | preflight_failed | not_taken | other
+ *                    (normalizeBrowserDropReason)                       (10)
  *   caller:          page | api | extension | mcp | other — fr24 assignments|routes
  *                    status:shed and flight_lookup.untracked only
  *                    (classifyLookupCaller; mcp from the route)          (5)
@@ -77,6 +83,7 @@
  *   tool:            8 MCP tool names (TOOL_NAMES) | unknown         (~9)
  *   state:           watch.feed_fetch: prediction | yes | no | swap | none |
  *                    flown | flown_unknown                           (7)
+ *                    checking_browser.dropped: dropped | same_user   (2)
  *   surface:         watch.cta_shown: check_flight                   (1)
  *   action:          share.control: shown | sheet | copy (normalizeShareAction) (3)
  *                    recent.checks: shown | opened | cleared (normalizeRecentAction) (3)
@@ -86,15 +93,20 @@
  *                    not_found (normalizeAnswerKind)                     (5)
  *   via:             plan.view: link | form (normalizePlanVia)           (2)
  *   found:           plan.view: found | none (normalizePlanFound)        (2)
- *   source:          source.* metrics only: SourceId in database/source-health.ts (16).
+ *   source:          source.* metrics only: SourceId in database/source-health.ts (17).
  *                    (scraper.sync and others carry their own `source` values)
  *   kind:            source.failure: error | timeout | blocked | empty | refused |
- *                    partial                                         (6)
+ *                    partial                                         (6);
+ *                    missing | unpublished — cloudflare_ranges.differ only
+ *                    (normalizeRangeDrift)                            (2)
+ *   reason:          http.unverified only: no_peer | local | no_hop |
+ *                    unlisted_edge | direct (normalizeArrivalPath)    (5)
  */
 
 import { detectAirline } from "../airlines/flight-number";
 import { AIRLINES, SUBFLEET_KEYS, operatorIatas, resolveSite } from "../airlines/registry";
-import { ADDRESS_GROUPS, type AddressGroup } from "../server/client-ip";
+import { ADDRESS_GROUPS, ARRIVAL_PATHS, type AddressGroup } from "../server/client-ip";
+import { DROP_REASON_WORDS } from "../utils/checking-browser";
 import { CHROME_EXTENSION_ID } from "../utils/chrome-extension";
 import { tracer } from "./tracer";
 import {
@@ -106,6 +118,10 @@ import {
   PLAN_VIAS,
   type PlanFound,
   type PlanVia,
+  ROUTE_LINE_ACTIONS,
+  ROUTE_LINE_ANSWERS,
+  type RouteLineAction,
+  type RouteLineAnswer,
 } from "./view-words";
 
 export type Tags = Record<string, string | number>;
@@ -764,6 +780,51 @@ export function normalizeMcpErrorReason(raw: string | null | undefined): string 
   return MCP_ERROR_REASONS.has(raw) ? raw : "other";
 }
 
+const MCP_ANSWERS = new Set([
+  "firm",
+  "estimate",
+  "fleet_guess",
+  "unknown",
+  "empty",
+  "refused",
+  "none",
+]);
+
+/** `answer` on mcp.tool_call: how much the answer said, one of seven words
+ * (docs/OBSERVABILITY.md); `none` for a tool whose answer is no verdict. */
+export function normalizeMcpAnswer(raw: string | null | undefined): string {
+  return raw && MCP_ANSWERS.has(raw) ? raw : "none";
+}
+
+/**
+ * A flight or route answer's `answer` word, from the outcome and confidence
+ * the same answer recorded on flight.lookup_result, so the two never disagree:
+ * a checked aircraft or a published type is firm, a guess from the fleet's or
+ * type's share is a fleet guess, any other estimate came from the flight's or
+ * route's own history, and no data is unknown.
+ */
+export function mcpAnswerFromLookup(outcome: string, confidence: string): string {
+  switch (outcome) {
+    case "verified_yes":
+    case "verified_no":
+    case "type_yes":
+    case "type_no":
+      return "firm";
+    case "predicted":
+      return confidence === "low" ? "fleet_guess" : "estimate";
+    default:
+      return "unknown";
+  }
+}
+
+const MCP_CALLED_AS = new Set(["listed", "alias", "unknown"]);
+
+/** `called_as` on mcp.tool_call: the name sent was listed, an alias answered
+ * as a listed tool, or unknown and refused. */
+export function normalizeMcpCalledAs(raw: string | null | undefined): string {
+  return raw && MCP_CALLED_AS.has(raw) ? raw : "listed";
+}
+
 const LEG_MATCHES = new Set(["exact", "origin", "unmatched", "no_data", "unscoped"]);
 const LEG_REASONS = new Set([
   "none",
@@ -827,6 +888,16 @@ export function normalizePlanVia(raw: string | null | undefined): PlanVia | null
 
 export function normalizePlanFound(raw: string | null | undefined): PlanFound | null {
   return PLAN_FOUNDS.find((f) => f === raw) ?? null;
+}
+
+// flight_answer.route_line (server/view-count.ts): both words are ones a
+// browser sends; any other text is refused, never counted.
+export function normalizeRouteLineAction(raw: string | null | undefined): RouteLineAction | null {
+  return ROUTE_LINE_ACTIONS.find((a) => a === raw) ?? null;
+}
+
+export function normalizeRouteLineAnswer(raw: string | null | undefined): RouteLineAnswer | null {
+  return ROUTE_LINE_ANSWERS.find((a) => a === raw) ?? null;
 }
 
 // flown.report (server/flown-report.ts): `action` is the one word a browser
@@ -970,8 +1041,35 @@ export function normalizeChartRejectReason(raw: string | null | undefined): stri
   return raw && CHART_REJECT_REASONS.has(raw) ? raw : "other";
 }
 
+const SHEET_CELL_FIELDS = ["tail", "aircraft", "operated_by", "sheet_type"] as const;
+export type SheetCellField = (typeof SHEET_CELL_FIELDS)[number];
+const SHEET_CELL_FIELD_SET: ReadonlySet<string> = new Set(SHEET_CELL_FIELDS);
+
+export function normalizeSheetCellField(raw: string | null | undefined): string {
+  return raw && SHEET_CELL_FIELD_SET.has(raw) ? raw : "other";
+}
+
 export function normalizeSheetHoldReason(raw: string | null | undefined): string {
   return raw === "vanished" || raw === "failed" ? raw : "other";
+}
+
+const BROWSER_DROP_REASONS: ReadonlySet<string> = new Set(["none", ...DROP_REASON_WORDS]);
+
+export function normalizeBrowserDropReason(raw: string | null | undefined): string {
+  return raw && BROWSER_DROP_REASONS.has(raw) ? raw : "other";
+}
+
+const ARRIVAL_PATH_SET: ReadonlySet<string> = new Set(ARRIVAL_PATHS);
+
+/** http.unverified's `reason`: how a request with no verified address arrived. */
+export function normalizeArrivalPath(raw: string | null | undefined): string {
+  return raw && ARRIVAL_PATH_SET.has(raw) ? raw : "other";
+}
+
+/** cloudflare_ranges.differ's `kind`: published but not trusted (`missing`),
+ * or trusted but no longer published (`unpublished`). */
+export function normalizeRangeDrift(raw: string | null | undefined): string {
+  return raw === "missing" || raw === "unpublished" ? raw : "other";
 }
 
 // ============ Metric Names ============
@@ -998,6 +1096,14 @@ export const COUNTERS = {
   // were read (database.ts updateDatabase, utils.ts MAX_HELD_SHEET_TABS) —
   // tags: reason (vanished|failed), airline
   SHEET_TAB_HELD: "sheet.tab_held",
+  // A fleet sheet cell on a Starlink row the hourly read did not store, since
+  // it is not a plain registration, model or operator name: the row is kept
+  // by its registration and the store keeps the type or operator it had
+  // (utils.ts fetchAllSheets, database.ts updateDatabase; also a stored value
+  // of the wrong shape, set aside as a fallback); a tail cell that is no
+  // registration skips its row. Each value is logged once a process.
+  // tags: field (normalizeSheetCellField), airline
+  SHEET_CELL_DROPPED: "sheet.cell_dropped",
   // A United Express listing whose scheduled legs all name another regional
   // carrier than the sheet's, so the legs' carrier is shown
   // (database/operator-evidence.ts) — tags: fleet, airline
@@ -1067,6 +1173,16 @@ export const COUNTERS = {
   // Over the page limit but served: a reverse-DNS-verified search crawler —
   //   the http.rate_limited tags plus crawler (googlebot|bingbot)
   HTTP_RATE_LIMIT_EXEMPT: "http.rate_limit_exempt",
+  // A request that reached the socket with no hop in Cloudflare's ranges, so
+  //   the limiter counts it by the address it connected from
+  //   (client-ip.ts arrivalPath). In-process renders have no socket and are
+  //   never counted. tags: reason (no_peer|local|no_hop|unlisted_edge|direct,
+  //   normalizeArrivalPath), tenant, airline, client_class, ext_version
+  HTTP_UNVERIFIED: "http.unverified",
+  // A range from Cloudflare's published list added to the trust list at run
+  //   time (scripts/cloudflare-ranges.ts); the range itself is in the log
+  //   line. tags: airline:all
+  CLOUDFLARE_RANGE_ADDED: "cloudflare_ranges.added",
 
   // united_fleet.starlink_status changed (consensus verdict flipped)
   // tags: fleet, from (confirmed|negative|unknown), to, airline
@@ -1197,6 +1313,13 @@ export const COUNTERS = {
   //   flights" row, a preload, a reload or a step back. Never the flight, the
   //   date or the page.
   FLIGHT_ANSWER_VIEW: "flight_answer.view",
+  // The line under a no or odds flight answer that links its route's likely
+  //   Starlink flights (client/flight-answer.ts routeNextLine) — tags:
+  //   airline, action (shown: sent with the answer's own view count, on the
+  //   same rules, when the line was on the screen; opened: its link
+  //   followed), answer (no | odds: what the answer under it said).
+  //   Opened over shown is the use rate. Never the flight, route or date.
+  FLIGHT_ANSWER_ROUTE_LINE: "flight_answer.route_line",
   // A plan looked at in a browser — tags: airline, via (link: the planner
   //   opened at an address naming two airports, as a link or the homepage's
   //   route search does; form: a search sent from the planner's form), found
@@ -1350,6 +1473,14 @@ export const GAUGES = {
   // Starlink RFC 8805 geofeed prefix count — tags: airline:all
   GEOFEED_PREFIXES: "geofeed.prefixes",
 
+  // Cloudflare's edge ranges we trust: built-in plus added at run time —
+  //   tags: airline:all. And how that list differs from the last good read
+  //   of Cloudflare's published one, hourly — tags: kind (missing: published,
+  //   not trusted | unpublished: trusted, no longer published,
+  //   normalizeRangeDrift), airline:all
+  CLOUDFLARE_RANGES_HELD: "cloudflare_ranges.held",
+  CLOUDFLARE_RANGES_DIFFER: "cloudflare_ranges.differ",
+
   // ADS-B shadow KPIs per sweep. accuracy = match/(match+mismatch); blind_share
   // = no_assignment share of airborne tails that have any upcoming_flights row
   // (untracked non-Starlink tails can never match, so they'd swamp it). tags: airline
@@ -1398,6 +1529,14 @@ export const GAUGES = {
   // 0 under the image's tini init; a climb means the server is PID 1 again and
   // every United check's orphaned Chromium helpers pile up. tags: airline:all
   PROCESS_ZOMBIES: "process.zombies",
+
+  // Whether the browser that reads other sites' pages is started as the
+  // image's own unprivileged user (utils/checking-browser.ts): 1 while it is,
+  // 0 while it runs as the server's user. Sampled with the 5-min sweep.
+  // tags: state (dropped|same_user), reason (normalizeBrowserDropReason: why
+  //   not, or `not_taken` when a started process was found under another
+  //   user; `none` while dropped), airline:all
+  CHECKING_BROWSER_DROPPED: "checking_browser.dropped",
 } as const;
 
 /**

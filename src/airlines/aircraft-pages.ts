@@ -394,6 +394,10 @@ interface TenantCopy {
   evidence: string;
   /** The verifier records non-Starlink tails too, so "unchecked" means something. */
   checksEveryTail: boolean;
+  /** When to check a flight: only where our check reads the airline's own
+   * Wi-Fi listing does a line say when the airline assigns the aircraft
+   * (aircraft-timing.ts); elsewhere it says when we see it. */
+  swapNote: string;
 }
 
 const TENANT_COPY: Record<AircraftPageTenant, TenantCopy> = {
@@ -402,12 +406,14 @@ const TENANT_COPY: Record<AircraftPageTenant, TenantCopy> = {
     possessive: "United's",
     evidence: "verified against united.com",
     checksEveryTail: true,
+    swapNote: "The aircraft is usually assigned 1–2 days before departure. Check your flight then.",
   },
   AS: {
     airline: "Alaska",
     possessive: "Alaska's",
     evidence: "each confirmed on a flight",
     checksEveryTail: false,
+    swapNote: "We usually see the aircraft 1–2 days before departure. Check your flight then.",
   },
 };
 
@@ -503,9 +509,6 @@ export const SHARE_KINDS: ReadonlySet<AircraftVerdictKind> = new Set([
   "most",
   "some",
 ]);
-
-const SWAP_NOTE =
-  "The aircraft is usually assigned 1–2 days before departure. Check your flight then.";
 
 /**
  * The verdict a type page leads with. Decided on the tails actually checked:
@@ -604,13 +607,13 @@ export function answerFor(
       "most",
       `${O.count} do, per ${copy.airline}.`,
       `${copy.airline} reports ${connected}, but we list only ${T}, so no share is shown. ${confirmed}`,
-      `${copy.airline} reports ${connected} (${oDate}). We've confirmed ${s} on flights. ${SWAP_NOTE}`,
+      `${copy.airline} reports ${connected} (${oDate}). We've confirmed ${s} on flights. ${copy.swapNote}`,
       confirmedForms
     );
   }
 
   const attributedShare = () =>
-    `${copy.airline} reports ${O?.count} of its ${T} ${shorts} connected (${oDate}), about ${share}. We've confirmed ${s} on flights. ${SWAP_NOTE}`;
+    `${copy.airline} reports ${O?.count} of its ${T} ${shorts} connected (${oDate}), about ${share}. We've confirmed ${s} on flights. ${copy.swapNote}`;
 
   const everyTail = copy.checksEveryTail ? K === 0 && U === 0 : s === T || O?.all === true;
   if (E > 0 && E === T && everyTail) {
@@ -666,7 +669,7 @@ export function answerFor(
       L > 0
         ? `${s} of ${plural(s, "them is", "them are")} ${copy.evidence}.${listedTail}${uncheckedTail}`
         : uncheckedTail.trim(),
-      SWAP_NOTE,
+      copy.swapNote,
       listedForms(" more")
     );
   }

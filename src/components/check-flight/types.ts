@@ -1,4 +1,4 @@
-import type { AssignedLeg, CheckFlightBody, DayLeg } from "../../client/flight-answer";
+import type { AssignedLeg, CheckFlightBody, DayLeg, RouteNext } from "../../client/flight-answer";
 import type { TypeOutlookRef } from "../outlook-copy";
 
 export interface FlightRouteFact {
@@ -194,6 +194,9 @@ export interface DatedAnswer {
   /** The body's aircraft is a logged sighting read back (storedTailSightings),
    * last seen then: the card dates it and the browser still re-checks it. */
   seenAt?: number;
+  /** Routes with flights likely to have Starlink, for the line under a no or
+   * odds answer (src/api/route-next.ts); pages only, absent where none has one. */
+  routeNext?: RouteNext[];
 }
 
 /** "gained"/"lost" when one side is known to have Starlink and the other known

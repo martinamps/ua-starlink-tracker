@@ -22,6 +22,7 @@ export {
   normalizeHttpMethod,
   normalizeBodyOutcome,
   normalizeAddressGroup,
+  normalizeArrivalPath,
   flightAirlineTag,
   normalizeCarrierPrefix,
   normalizeOpCarrier,

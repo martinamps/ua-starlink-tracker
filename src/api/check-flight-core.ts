@@ -10,6 +10,7 @@
  * airport's local date; unmapped airports keep the strict UTC window.
  */
 
+import { type AircraftTiming, SOURCE_ASSIGNMENT_DAYS } from "../airlines/aircraft-timing";
 import {
   CANONICAL_FLIGHT_PERMALINK,
   buildAirlineFlightNumberVariants,
@@ -95,6 +96,7 @@ import {
 import { Fr24UnavailableError } from "./flightradar24-api";
 import { flownDepartureRecords } from "./flown-record";
 import { FR24_OUTAGE_NOTE, FR24_SHED_NOTE } from "./lookup-notes";
+import { QATAR_PUBLISHED_DAYS_FORWARD } from "./qatar-status";
 import {
   type QatarGrade,
   type QatarLeg,
@@ -540,6 +542,17 @@ export function siteShowsAircraftNotWifi(
 ): string {
   const site = cfg.verifierBackend ? VERIFIER_SITE[cfg.verifierBackend] : cfg.verifySite;
   return `${site} shows which aircraft flies a flight, not its Wi-Fi`;
+}
+
+/** Who names what a dated answer reads, and about when (aircraft-timing.ts):
+ * Qatar's answers read the type its schedule publishes (resolveFlightVerdict),
+ * United's check reads the Wi-Fi of the aircraft United assigns, and every
+ * other airline's aircraft is the one our flight source shows. */
+export function aircraftTiming(
+  cfg: Pick<AirlineConfig, "code" | "verifierBackend">
+): AircraftTiming {
+  if (cfg.code === "QR") return { by: "schedule", days: QATAR_PUBLISHED_DAYS_FORWARD };
+  return { by: verifierReadsWifi(cfg) ? "airline" : "source", days: SOURCE_ASSIGNMENT_DAYS };
 }
 
 export function listedWording(
