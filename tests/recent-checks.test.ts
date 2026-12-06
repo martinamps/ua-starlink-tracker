@@ -13,7 +13,16 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  setSystemTime,
+  spyOn,
+  test,
+} from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import {
   FRESH_SEC,
@@ -856,6 +865,11 @@ const cardHeadline = (html: string) =>
   plain(html.match(/id="flight-answer"[^>]*>.*?<h2[^>]*>(.*?)<\/h2>/s)?.[1] ?? "");
 
 describe("a row's answer", () => {
+  // Each test asks for a row's answer and then for the flight page, and
+  // expects one headline. Held at the file's one reading, so both are drawn
+  // at one clock: across a year's turn one named the year and one did not.
+  beforeAll(() => setSystemTime(new Date(now * 1000)));
+  afterAll(() => setSystemTime());
   const flights: Array<[string, string, string, string, string, number]> = [
     [UA, "UA1932", "America/Denver", "", "yes", now + 2 * DAY],
     [UA, "UA500", "America/Chicago", "", "no", now + 2 * DAY],

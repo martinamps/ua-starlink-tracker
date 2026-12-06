@@ -6,7 +6,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
 import { AIRCRAFT_FAMILY_KEYS } from "../src/airlines/aircraft-families";
 import { AIRLINES } from "../src/airlines/registry";
 import { formatFactDate } from "../src/airlines/rollout-facts";
@@ -51,7 +51,13 @@ const AS_HOST = "alaskastarlinktracker.com";
 const HUB_HOST = "airlinestarlinktracker.com";
 const UA_HOST = "unitedstarlinktracker.com";
 const DAY = 86400;
-const now = Math.floor(Date.now() / 1000);
+// The clock is read once, here, and held at that reading while the file's
+// tests run. Left running, a year's turn between this reading and a page
+// parted them: one printed "Jan 1, 2027" where the other expected "Jan 1".
+const NOW_MS = Date.now();
+beforeAll(() => setSystemTime(new Date(NOW_MS)));
+afterAll(() => setSystemTime());
+const now = Math.floor(NOW_MS / 1000);
 const DATE = utcDay((now + DAY) * 1000);
 // Midday in Seattle and morning in Honolulu, so every fixture leg departs on DATE locally.
 const DEPARTS = Math.floor(Date.parse(`${DATE}T21:00:00Z`) / 1000);

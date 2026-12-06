@@ -3,7 +3,7 @@
 // read it. Fixture mirrors the live markup (ninja_table, 2026-10).
 
 import type { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SHEET_CODE_TO_FAMILY, newestOfficial } from "../src/airlines/aircraft-pages";
 import {
@@ -44,7 +44,13 @@ import { makeSyntheticDb } from "./helpers";
 
 // Chart and listing dates hang off the real clock, since the pages read it: a
 // fixed date would walk out of the chart's age bound as the calendar moves.
-const day = (offset: number) => utcDay(Date.now() + offset * 86400_000);
+// The clock is read once, when the file loads, and held there while its tests
+// run. Left running, a UTC midnight between the load and a test made "a date
+// tomorrow" that day's date, and the sync stored the chart it should refuse.
+const LOADED_MS = Date.now();
+beforeAll(() => setSystemTime(new Date(LOADED_MS)));
+afterAll(() => setSystemTime());
+const day = (offset: number) => utcDay(LOADED_MS + offset * 86400_000);
 const chartDate = day(-30);
 const NAMED_BEFORE_CHART = day(-60);
 const NAMED_AFTER_CHART = day(-10);
