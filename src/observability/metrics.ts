@@ -979,9 +979,10 @@ export const COUNTERS = {
   SHEET_TAB_HELD: "sheet.tab_held",
   // A fleet sheet cell on a Starlink row the hourly read did not store, since
   // it is not a plain registration, model or operator name: the row is kept
-  // by its registration and the cell falls back as if it were empty
-  // (utils.ts fetchAllSheets); a tail cell that is no registration skips its
-  // row (database.ts updateDatabase). Each value is logged once a process.
+  // by its registration and the store keeps the type or operator it had
+  // (utils.ts fetchAllSheets, database.ts updateDatabase; also a stored value
+  // of the wrong shape, set aside as a fallback); a tail cell that is no
+  // registration skips its row. Each value is logged once a process.
   // tags: field (normalizeSheetCellField), airline
   SHEET_CELL_DROPPED: "sheet.cell_dropped",
   // A United Express listing whose scheduled legs all name another regional

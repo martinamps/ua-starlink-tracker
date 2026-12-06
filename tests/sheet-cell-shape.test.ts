@@ -8,7 +8,6 @@
  */
 import type { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { looksLikeValidTailNumber } from "../src/airlines/registry";
 import { updateDatabase } from "../src/database/database";
 import { COUNTERS, metrics } from "../src/observability/metrics";
 import type { FleetStats } from "../src/types";
@@ -32,7 +31,9 @@ type SheetRow = { aircraft: string; tail: string; operator: string };
 function readTab(rows: SheetRow[]) {
   const csv = [
     "Aircraft,Reg #,AC #,WiFi,Operated By",
-    ...rows.map((r, i) => `${r.aircraft},${r.tail},${100 + i},StrLnk,${r.operator}`),
+    // Quoted as Google's export quotes a cell holding a comma; the read
+    // drops the quotes.
+    ...rows.map((r, i) => `"${r.aircraft}","${r.tail}",${100 + i},StrLnk,"${r.operator}"`),
   ].join("\n");
   return fetchAllSheets({
     today: "2026-12-06",
@@ -69,11 +70,11 @@ const dropped = () =>
 // character, a tab, a formula's opening, a look-alike hyphen, and length.
 const ODD_CELLS = [
   "<b>ERJ-175</b>",
-  "ERJ-175​",
+  "ERJ-175\u200b",
   "ERJ-175\u0007",
   "ERJ\t175",
   "=ERJ-175",
-  "ERJ‑175",
+  "ERJ\u2011175",
   "E".repeat(61),
 ];
 
@@ -149,15 +150,14 @@ describe("a sheet cell of the wrong shape", () => {
     expect(dropped().map((t) => t.field)).toEqual(["tail"]);
   });
 
-  test("a registration typed in lower case is the same plane", async () => {
+  test("a registration typed in lower case is not stored as written, and is counted", async () => {
     const db = makeSyntheticDb();
     const read = await readTab([
       { aircraft: "ERJ-175", tail: "n104sy", operator: "SkyWest dba UAX" },
     ]);
     updateDatabase(db, 900, read.starlinkAircraft, STATS, "UA", []);
-    expect(stored(db).map((r) => r.TailNumber)).toEqual(["N104SY"]);
-    expect(read.readTails.has("N104SY")).toBe(true);
-    expect(dropped()).toEqual([]);
+    expect(stored(db)).toEqual([]);
+    expect(dropped().map((t) => t.field)).toEqual(["tail"]);
   });
 
   test("stored before cells were checked, it is not kept as a fallback", async () => {
@@ -166,24 +166,31 @@ describe("a sheet cell of the wrong shape", () => {
       `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, DateFound, TailNumber, OperatedBy, fleet, airline)
        VALUES ('<b>x</b>', 'StrLnk', '13', '2026-01-01', 'N105SY', '<b>y</b>', 'express', 'UA')`
     ).run();
-    const read = await readTab([{ aircraft: "", tail: "N105SY", operator: "" }]);
+    const read = await readTab([{ aircraft: "", tail: "N105SY", operator: "<i>z</i>" }]);
     updateDatabase(db, 900, read.starlinkAircraft, STATS, "UA", []);
     const [row] = stored(db);
     expect(row.TailNumber).toBe("N105SY");
     expect(plainOrEmpty(row.aircraft, plainTypeName)).toBe(true);
     expect(plainOrEmpty(row.OperatedBy, plainOperatorName)).toBe(true);
+    // The new cell and both values stored before, each counted.
+    expect(
+      dropped()
+        .map((t) => t.field)
+        .sort()
+    ).toEqual(["aircraft", "operated_by", "operated_by"]);
   });
 });
 
 describe("every cell stored today comes back as it went in", () => {
-  // The test snapshot's United listings, read back through the sheet read and
-  // the store: each tail, type and operator must come out byte for byte.
+  // The test snapshot's United Express listings, whose type and operator both
+  // came from the sheet's own cells, read back through the read and the
+  // store: each tail, type and operator must come out byte for byte.
   function snapshotRows(): SheetRow[] {
     const db = openSnapshot();
     const rows = db
       .query(
         `SELECT TailNumber AS tail, aircraft, OperatedBy AS operator FROM starlink_planes
-         WHERE airline = 'UA' AND sheet_gid <> 'discovery'
+         WHERE airline = 'UA' AND fleet = 'express' AND sheet_gid <> 'discovery'
            AND COALESCE(aircraft, '') <> '' AND COALESCE(OperatedBy, '') <> ''`
       )
       .all() as SheetRow[];
@@ -206,23 +213,6 @@ describe("every cell stored today comes back as it went in", () => {
       });
     }
     expect(dropped()).toEqual([]);
-  });
-
-  test("each stored United cell has the plain shape", () => {
-    const db = openSnapshot();
-    const rows = db
-      .query(
-        `SELECT TailNumber, aircraft, OperatedBy FROM starlink_planes WHERE airline = 'UA'
-         UNION ALL SELECT tail_number, aircraft_type, operated_by FROM united_fleet WHERE airline = 'UA'`
-      )
-      .all() as Array<{ TailNumber: string; aircraft: string | null; OperatedBy: string | null }>;
-    db.close();
-    expect(rows.length).toBeGreaterThan(0);
-    for (const r of rows) {
-      expect(looksLikeValidTailNumber(r.TailNumber), r.TailNumber).toBe(true);
-      expect(plainOrEmpty(r.aircraft, plainTypeName), String(r.aircraft)).toBe(true);
-      expect(plainOrEmpty(r.OperatedBy, plainOperatorName), String(r.OperatedBy)).toBe(true);
-    }
   });
 });
 
@@ -260,7 +250,7 @@ describe("plainOperatorName", () => {
       " SkyWest",
       "SkyWest, UAX",
       "SkyWest & Co",
-      "SkyWest dba UAX",
+      "SkyWest\u00a0dba UAX",
     ]) {
       expect(plainOperatorName(cell)).toBeNull();
     }

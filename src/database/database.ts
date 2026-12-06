@@ -1311,10 +1311,19 @@ export function updateDatabase(
         }
         // Fallbacks for a blank or unplain sheet cell, so only in a plain
         // shape: a value stored before the read checked cells is not kept.
-        const storedType = plainTypeName(plane.aircraft);
-        if (storedType) existingAircraft.set(plane.TailNumber, storedType);
-        const storedOperator = plainOperatorName(plane.OperatedBy);
-        if (storedOperator) existingOperators.set(plane.TailNumber, storedOperator);
+        for (const [field, value, plain, into] of [
+          ["aircraft", plane.aircraft, plainTypeName, existingAircraft],
+          ["operated_by", plane.OperatedBy, plainOperatorName, existingOperators],
+        ] as const) {
+          if (!value) continue;
+          if (plain(value)) into.set(plane.TailNumber, value);
+          else
+            reportOddSheetCell(field, value, {
+              tail: plane.TailNumber,
+              gid: plane.sheet_gid ?? "",
+              outcome: "the value stored before is not used",
+            });
+        }
         // Preserve flight check data to avoid resetting on every scraper run
         existingFlightChecks.set(plane.TailNumber, {
           last_flight_check: plane.last_flight_check || 0,
@@ -1337,8 +1346,7 @@ export function updateDatabase(
         "SELECT tail_number, aircraft_type FROM united_fleet WHERE aircraft_type IS NOT NULL AND aircraft_type <> '' AND airline = ?"
       )
       .all(airline) as Array<{ tail_number: string; aircraft_type: string }>) {
-      const type = plainTypeName(row.aircraft_type);
-      if (type) fleetAircraftTypes.set(row.tail_number, type);
+      fleetAircraftTypes.set(row.tail_number, row.aircraft_type);
     }
 
     const heldTails = new Set(

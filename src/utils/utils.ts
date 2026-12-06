@@ -307,6 +307,20 @@ export function looksLikeStarlinkTypo(raw: string | null | undefined): boolean {
 }
 
 const loggedOddCells = new Set<string>();
+/** Distinct values logged before the memory of them starts over: an editor
+ * changing cells every hour can repeat a line, never grow the set. */
+const MAX_LOGGED_ODD_CELLS = 500;
+
+/** A value for a log line: one line, cut short, with everything outside
+ * printable ASCII written as an escape, so nothing in it hides or reorders. */
+function loggableCell(value: string): string {
+  const chars = Array.from(value);
+  const cut = chars.length > 40 ? `${chars.slice(0, 40).join("")}...` : value;
+  return JSON.stringify(cut).replace(
+    /[^\x20-\x7e]/gu,
+    (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`
+  );
+}
 
 /**
  * A sheet cell this read does not store, since anyone who can edit the sheet
@@ -322,13 +336,14 @@ export function reportOddSheetCell(
     airline: normalizeAirlineTag("UA"),
     field: normalizeSheetCellField(field),
   });
-  const key = `${field}:${where.tail}:${value}`;
+  const tail = loggableCell(where.tail.slice(0, 12));
+  const shown = loggableCell(value);
+  const key = `${field}:${tail}:${shown}`;
   if (loggedOddCells.has(key)) return;
+  if (loggedOddCells.size >= MAX_LOGGED_ODD_CELLS) loggedOddCells.clear();
   loggedOddCells.add(key);
-  const shown = Array.from(value);
-  const cut = shown.length > 40 ? `${shown.slice(0, 40).join("")}…` : value;
   warn(
-    `Sheet ${field} cell for ${JSON.stringify(where.tail.slice(0, 12))} (gid ${where.gid}) is not of a plain shape; ${where.outcome}: ${JSON.stringify(cut)} (${shown.length} chars)`
+    `Sheet ${field} cell for ${tail} (gid ${where.gid}) is not of a plain shape; ${where.outcome}: ${shown} (${Array.from(value).length} chars)`
   );
 }
 
@@ -487,10 +502,7 @@ export async function fetchAllSheets(
 
         // Use the "Reg #" column for tail number if available
         if (aircraft["Reg #"]) {
-          // Upper-cased as sheetRowTail reads it: a registration typed in
-          // lower case is the same plane, and the store keeps only the form
-          // the registers use.
-          aircraft.TailNumber = aircraft["Reg #"].trim().toUpperCase();
+          aircraft.TailNumber = aircraft["Reg #"].trim();
         } else {
           // Fall back to extracting from Aircraft field if Reg # not available
           const aircraftStr = aircraft.Aircraft || "";
@@ -522,8 +534,9 @@ export async function fetchAllSheets(
         );
 
         // Kept only in a plain shape; else the row stands by its registration
-        // and the cell reads as empty, so updateDatabase falls back to what
-        // it would for a blank cell (the type and operator it stored before).
+        // and the cell is left empty for updateDatabase to fill: with the
+        // type or operator it stored before, else a looked-up type or the
+        // airline's name. (A blank Operated By cell is read as United.)
         if (aircraft.Aircraft && !plainTypeName(aircraft.Aircraft)) {
           reportOddSheetCell("aircraft", aircraft.Aircraft, {
             tail: aircraft.TailNumber,
@@ -536,7 +549,7 @@ export async function fetchAllSheets(
           reportOddSheetCell("operated_by", aircraft.OperatedBy, {
             tail: aircraft.TailNumber,
             gid: sheet.gid,
-            outcome: "the listing falls back to its stored operator",
+            outcome: "the listing falls back to its stored operator, else the airline's name",
           });
           aircraft.OperatedBy = "";
         }
