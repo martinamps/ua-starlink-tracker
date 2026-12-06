@@ -10,7 +10,14 @@ import {
   byTypeSumBasis,
   trackingMethod,
 } from "../airlines/published-count";
-import { AIRLINES, type SiteConfig, siteAirline } from "../airlines/registry";
+import {
+  AIRLINES,
+  type AirlineConfig,
+  type SiteConfig,
+  siteAirline,
+  verifierReadsWifi,
+  wifiPhaseFamilies,
+} from "../airlines/registry";
 import type { PopularFlight } from "../database/database";
 import type { ProgrammeHeadline } from "../database/roster";
 import type {
@@ -180,6 +187,27 @@ function orderedAircraft(starlink: Aircraft[], flightsByTail: Record<string, Fli
     .sort((a, b) => updated(b) - updated(a));
 }
 
+/**
+ * What the home form answers, said before a first-time reader types: any date,
+ * and when the answer firms up. Only where the verifier reads the airline's own
+ * Wi-Fi listing does a line say when the aircraft is assigned and the yes or no
+ * is firm (how-to-check-page.tsx keeps the same rule); elsewhere the answer is
+ * about the aircraft once flight data names it.
+ *
+ * "Odds" only where the check gives a number before the aircraft is known:
+ * UA's flight-history model and the subfleet penetration path. A type-by-type
+ * programme table (HA, QR) answers with the split by type, and QR's odds come
+ * only for numbers seen on the routes it tracks; a statement or a community
+ * guide answers per type too.
+ */
+export function homeFormReach(cfg: AirlineConfig): string {
+  if (verifierReadsWifi(cfg)) return "Odds for any date, firm yes or no about 2 days out.";
+  const odds = !wifiPhaseFamilies(cfg.code) && !cfg.statementRule && !cfg.communitySource;
+  return odds
+    ? "Odds for any date, firmer once the plane is known."
+    : "Any date, firmer once the plane is known.";
+}
+
 function HomeTitle({ site, stats }: { site: SiteConfig; stats: ContentStats }) {
   const cfg = site.scope === "ALL" ? undefined : AIRLINES[site.scope];
   const headline = cfg && homeHeadline(cfg, stats.starlinkCount, stats.totalCount);
@@ -260,9 +288,15 @@ export default function Page({
           airline && (
             <div className="relative max-w-xl mx-auto w-full mb-6">
               <Panel pad="sm">
-                <Eyebrow as="h2" className="mb-2 text-center">
+                <Eyebrow as="h2" className="mb-0.5 text-center">
                   Does your flight have Starlink?
-                </Eyebrow>
+                </Eyebrow>{" "}
+                <p
+                  id="home-flight-form-reach"
+                  className="mb-1.5 text-center text-xs text-secondary text-balance max-[360px]:mb-0.5 max-[360px]:leading-[0.875rem]"
+                >
+                  {homeFormReach(airline)}
+                </p>{" "}
                 <FlightSearchForm
                   site={site}
                   id="home-flight-search"
