@@ -635,3 +635,57 @@ describe("what a post to the report address can store", () => {
     expect(server).toMatch(/^\s+const pruned = prunePassengerReports\(db, MAX_REPORT_ROWS\);$/m);
   });
 });
+
+// The Starlink-visitor test goes by the address no header of the caller's can
+// set (client-ip.ts unforgeableIp), like the limiter and the report's store.
+describe("the Starlink-visitor test reads the proxy-verified address", () => {
+  const PROXY = "10.0.1.5";
+  const CF_EDGE = "172.71.10.10";
+  const CONNECTS_FROM = "198.51.100.77";
+  const peer = (address: string) => ({ requestIP: () => ({ address }) });
+
+  async function detected(headers: Record<string, string>, server: ReturnType<typeof peer>) {
+    const db = makeSyntheticDb();
+    replaceStarlinkPrefixes(db, parseGeofeed(FEED));
+    const app = createApp(db);
+    let seen = 0;
+    const original = metrics.increment;
+    metrics.increment = (name, tags) => {
+      if (name === COUNTERS.PASSENGER_DETECT) seen++;
+      return original.call(metrics, name, tags);
+    };
+    try {
+      const res = await app.dispatch(
+        new Request(`https://${SITES.united.canonicalHost}/api/fleet-summary`, {
+          headers: { host: SITES.united.canonicalHost, ...headers },
+        }),
+        server
+      );
+      expect(res.status).toBe(200);
+    } finally {
+      metrics.increment = original;
+    }
+    return seen;
+  }
+
+  test("an onboard visitor through Cloudflare is seen", async () => {
+    const viaCloudflare = {
+      "cf-connecting-ip": ONBOARD_IP_V4,
+      "x-forwarded-for": `${ONBOARD_IP_V4}, ${CF_EDGE}`,
+    };
+    expect(await detected(viaCloudflare, peer(PROXY))).toBe(1);
+  });
+
+  test("a written onboard address from past Cloudflare is not", async () => {
+    const written = {
+      "cf-connecting-ip": ONBOARD_IP_V4,
+      "x-forwarded-for": `${ONBOARD_IP_V4}, ${CONNECTS_FROM}`,
+    };
+    expect(await detected(written, peer(PROXY))).toBe(0);
+    expect(await detected({ "cf-connecting-ip": ONBOARD_IP_V4 }, peer(CONNECTS_FROM))).toBe(0);
+  });
+
+  test("an onboard address that connects with no proxy in front is seen", async () => {
+    expect(await detected({ "cf-connecting-ip": "203.0.113.5" }, peer(ONBOARD_IP_V4))).toBe(1);
+  });
+});

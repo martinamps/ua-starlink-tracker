@@ -2406,7 +2406,7 @@ const mcp: Handler = async (ctx) => {
     });
   }
   // Preflight is answered in dispatch (corsPreflight).
-  return handleMcpRequest(req, tenantScope(tenant), getReader, site.analytics);
+  return handleMcpRequest(req, tenantScope(tenant), getReader, site.analytics, ctx.peerIp);
 };
 
 // Cursor installs misconfigured as "<host>/mcp.com/mcp" polled it ~15/h, all
@@ -8970,7 +8970,8 @@ export function createApp(
       return response;
     }
 
-    const onStarlinkIp = detector?.match(ip) ?? false;
+    // By callerIp, like the limiter: through Cloudflare that is `ip` itself.
+    const onStarlinkIp = detector?.match(callerIp) ?? false;
     if (onStarlinkIp) {
       metrics.increment(COUNTERS.PASSENGER_DETECT, {
         tenant: tenantScope(tenant),
@@ -8983,12 +8984,7 @@ export function createApp(
       req,
       url,
       ip,
-      peerIp:
-        url.pathname.startsWith(NOTICE_PREFIX) ||
-        url.pathname === FLOWN_REPORT_PATH ||
-        url.pathname === PASSENGER_PROBE_PATH
-          ? unforgeableIp(req, server)
-          : undefined,
+      peerIp: callerIp,
       site,
       tenant,
       reader,
