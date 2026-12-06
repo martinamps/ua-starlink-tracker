@@ -5069,8 +5069,17 @@ function withRouteNext(
   const lead = first
     ? pair(first.departure_airport, first.arrival_airport)
     : pair(dated.leg?.origin, dated.leg?.destination);
-  const routeNext = routeNextFor(cfg, reader, dated.flightNumber, dated.date, { answered, lead });
-  return routeNext.length > 0 ? { ...dated, routeNext } : dated;
+  try {
+    const routeNext = routeNextFor(cfg, reader, dated.flightNumber, dated.date, {
+      answered,
+      lead,
+    });
+    return routeNext.length > 0 ? { ...dated, routeNext } : dated;
+  } catch (err) {
+    // The answer stands without its next step.
+    logError(`Route line failed for ${dated.flightNumber} ${dated.date}`, err);
+    return dated;
+  }
 }
 
 /** datedAnswer, with the verdict it was rendered from. */

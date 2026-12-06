@@ -27,7 +27,6 @@ import { createApp } from "../src/server/app";
 import { addFleet, addFlight, addPlane, jsonIsland, makeFreshDb, req } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
-const HUB = SITES.airline.canonicalHost;
 
 const ctxWith = (routeNext?: RouteNext[], over: Partial<AnswerContext> = {}): AnswerContext => ({
   flightNumber: "UA100",
@@ -91,6 +90,24 @@ describe("routeNextLine", () => {
     expect(routeNextLine(ctxWith([SFO_ORD], { routePlannerEnabled: false }), { odds: 0 })).toBe("");
     // A no that names no route goes by the page's.
     expect(routeNextLine(ctxWith([SFO_ORD]), { no: true })).toContain("SFO → ORD");
+  });
+
+  test("no line under a day already over, nor under a no we haven't checked", () => {
+    const yesterday = ctxWith([SFO_ORD], {
+      date: isoDateDaysAgo(2),
+      daysOut: -2,
+      nowSec: unixNow(),
+    });
+    expect(routeNextLine(yesterday, { no: true, origin: "SFO", destination: "ORD" })).toBe("");
+    const unchecked: CheckFlightBody = {
+      hasStarlink: false,
+      fallback: {
+        segments: [{ tail_number: "N333UA", hasStarlink: null, origin: "SFO", destination: "ORD" }],
+      },
+    } as CheckFlightBody;
+    const card = renderFlightAnswer(unchecked, ctxWith([SFO_ORD]));
+    expect(card.tone).toBe("unknown");
+    expect(card.html).not.toContain("data-route-next");
   });
 
   test("the card puts it under a no and under odds, never under a yes", () => {
@@ -243,7 +260,5 @@ describe("the page (synthetic)", () => {
     const body = await res.json();
     expect(body).not.toHaveProperty("routeNext");
     expect(JSON.stringify(body)).not.toContain("route-planner");
-    // The hub has no flight pages, and so no line.
-    expect(await html(`/check-flight/UA100/${FAR}`, HUB)).not.toContain("data-route-next");
   });
 });

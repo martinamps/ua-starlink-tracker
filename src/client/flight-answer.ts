@@ -554,7 +554,8 @@ export function routeNextLine(
   ctx: AnswerContext,
   answer: { no: true; origin?: string | null; destination?: string | null } | { odds: number }
 ): string {
-  if (!ctx.routePlannerEnabled || !ctx.routeNext?.length) return "";
+  // A day already over has no flight left to take instead.
+  if (!ctx.routePlannerEnabled || !ctx.routeNext?.length || datePassed(ctx)) return "";
   const routes = ctx.routeNext;
   const named =
     "no" in answer && answer.origin && answer.destination
@@ -912,7 +913,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const html = card(
       tone,
       headline,
-      `${segHtml}${routeNextLine(ctx, { no: true, origin: first.origin, destination: first.destination })}${swapNote(ctx)}${alternativesHtml(body.sameDayAlternatives, ctx, first.origin ?? ctx.origin)}`
+      `${segHtml}${firmNo ? routeNextLine(ctx, { no: true, origin: first.origin, destination: first.destination }) : ""}${swapNote(ctx)}${alternativesHtml(body.sameDayAlternatives, ctx, first.origin ?? ctx.origin)}`
     );
     return { tone, headline, html, firm: true };
   }

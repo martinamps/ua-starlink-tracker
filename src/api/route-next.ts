@@ -17,7 +17,8 @@ type Pair = { origin: string; destination: string };
 type Likely = Array<{ fn: string; p: number }>;
 
 /** A route's likely flights move with the schedule and the model, not by
- * the minute; a crawler walking a number's dates reads one board per route. */
+ * the minute. Keyed by route and date, so a crawler walking a number's
+ * dates builds one board per date; the ceiling bounds what that holds. */
 const BOARD_TTL_SEC = 600;
 const BOARD_MAX_ENTRIES = 2_000;
 

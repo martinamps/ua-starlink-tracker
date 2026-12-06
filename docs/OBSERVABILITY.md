@@ -476,7 +476,8 @@ and `/api/plan-route` do.
   route's page ("See 2 SFO → ORD flights likely to have Starlink"), body
   `next shown|opened no|odds`. `shown` is sent with the answer's own
   `flight_answer.view`, on its rules, when the answer then on the screen
-  carries the line; `opened` is its link followed. `answer` is what the card
+  carries the line; `opened` is its link followed, once per view and on
+  the same fresh-arrival rule. `answer` is what the card
   said: `no`, or `odds` (a forecast). The line is drawn only where the
   route's page lists a likely flight (70% or more, or a Starlink plane
   assigned) other than the one asked, that beats a forecast's own figure;
