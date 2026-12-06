@@ -91,9 +91,9 @@ import { DB_PATH } from "../utils/constants";
 import { excludeMassWriteDays } from "../utils/install-rate";
 import type { JobStampStore } from "../utils/job-runner";
 import { debug, info, error as logError, warn } from "../utils/logger";
-import { isAirportCode } from "../utils/outside-text";
+import { isAirportCode, plainOperatorName, plainTypeName } from "../utils/outside-text";
 import { requestMemo } from "../utils/ttl-cache";
-import { sheetTabKey } from "../utils/utils";
+import { reportOddSheetCell, sheetTabKey } from "../utils/utils";
 import { ensureAdsbFlightDrawsTable } from "./adsb-flight-draws";
 import {
   ASSIGNMENT_LOG_DDL,
@@ -1275,6 +1275,7 @@ export function updateDatabase(
     // Get existing data before clearing the table
     const existingDates = new Map<string, string>();
     const existingAircraft = new Map<string, string>();
+    const existingOperators = new Map<string, string>();
     const existingFlightChecks = new Map<
       string,
       { last_flight_check: number; last_check_successful: number; consecutive_failures: number }
@@ -1286,13 +1287,14 @@ export function updateDatabase(
 
     const existingPlanes = db
       .query(
-        "SELECT TailNumber, sheet_gid, DateFound, aircraft, last_flight_check, last_check_successful, consecutive_failures, verified_wifi, verified_at FROM starlink_planes WHERE airline = ?"
+        "SELECT TailNumber, sheet_gid, DateFound, aircraft, OperatedBy, last_flight_check, last_check_successful, consecutive_failures, verified_wifi, verified_at FROM starlink_planes WHERE airline = ?"
       )
       .all(airline) as {
       TailNumber: string;
       sheet_gid: string | null;
       DateFound: string;
       aircraft: string | null;
+      OperatedBy: string | null;
       last_flight_check: number;
       last_check_successful: number;
       consecutive_failures: number;
@@ -1307,9 +1309,12 @@ export function updateDatabase(
         if (plane.DateFound) {
           existingDates.set(plane.TailNumber, plane.DateFound);
         }
-        if (plane.aircraft) {
-          existingAircraft.set(plane.TailNumber, plane.aircraft);
-        }
+        // Fallbacks for a blank or unplain sheet cell, so only in a plain
+        // shape: a value stored before the read checked cells is not kept.
+        const storedType = plainTypeName(plane.aircraft);
+        if (storedType) existingAircraft.set(plane.TailNumber, storedType);
+        const storedOperator = plainOperatorName(plane.OperatedBy);
+        if (storedOperator) existingOperators.set(plane.TailNumber, storedOperator);
         // Preserve flight check data to avoid resetting on every scraper run
         existingFlightChecks.set(plane.TailNumber, {
           last_flight_check: plane.last_flight_check || 0,
@@ -1332,7 +1337,8 @@ export function updateDatabase(
         "SELECT tail_number, aircraft_type FROM united_fleet WHERE aircraft_type IS NOT NULL AND aircraft_type <> '' AND airline = ?"
       )
       .all(airline) as Array<{ tail_number: string; aircraft_type: string }>) {
-      fleetAircraftTypes.set(row.tail_number, row.aircraft_type);
+      const type = plainTypeName(row.aircraft_type);
+      if (type) fleetAircraftTypes.set(row.tail_number, type);
     }
 
     const heldTails = new Set(
@@ -1437,7 +1443,11 @@ export function updateDatabase(
     for (const aircraft of starlinkAircraft) {
       const tailNumber = aircraft.TailNumber || "";
       if (!looksLikeValidTailNumber(tailNumber)) {
-        warn(`skipping invalid tail '${tailNumber}' from sheet ${aircraft.sheet_gid}`);
+        reportOddSheetCell("tail", tailNumber, {
+          tail: tailNumber,
+          gid: aircraft.sheet_gid ?? "",
+          outcome: "its row is skipped",
+        });
         continue;
       }
       if (written.has(tailNumber)) {
@@ -1461,10 +1471,16 @@ export function updateDatabase(
         stored ||
         tabType;
 
+      const operatedBy =
+        aircraft.OperatedBy ||
+        existingOperators.get(tailNumber) ||
+        AIRLINES[airline]?.name ||
+        airline;
+
       if (discoveredTails.has(tailNumber)) {
         updateDiscoveredStmt.run(
           aircraftType,
-          aircraft.OperatedBy ?? AIRLINES[airline]?.name ?? airline,
+          operatedBy,
           aircraft.fleet ?? "express",
           aircraft.sheet_gid ?? "",
           aircraft.sheet_type ?? "",
@@ -1505,7 +1521,7 @@ export function updateDatabase(
         aircraft.sheet_type ?? "",
         dateFound,
         tailNumber,
-        aircraft.OperatedBy ?? AIRLINES[airline]?.name ?? airline,
+        operatedBy,
         aircraft.fleet ?? "express",
         flightCheckData.last_flight_check,
         flightCheckData.last_check_successful,

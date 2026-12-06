@@ -14,12 +14,21 @@ export function isRegistration(tail: string | null | undefined): tail is string 
   return typeof tail === "string" && REGISTRATION.test(tail);
 }
 
-// "Boeing 737-990(ER)", "Airbus A220-300 (BD-500-1A11)", "ATR 72-600".
-const TYPE_NAME = /^(?=.{1,60}$)[A-Za-z0-9][A-Za-z0-9 ()./-]*$/;
+// "Boeing 737-990(ER)", "Airbus A220-300 (BD-500-1A11)", "ATR 72-600"; and
+// operators, "SkyWest dba UAX", "Ex QX(Was N217AG)". Nothing in it can open
+// markup, start a formula, break a line or hide a character.
+const PLAIN_NAME = /^(?=.{1,60}$)[A-Za-z0-9][A-Za-z0-9 ()./-]*$/;
 
 /** The type name as given, or null where it isn't a plain model name. */
 export function plainTypeName(name: string | null | undefined): string | null {
-  return typeof name === "string" && TYPE_NAME.test(name) ? name : null;
+  return typeof name === "string" && PLAIN_NAME.test(name) ? name : null;
+}
+
+/** The operator as given, or null where it isn't a plain name. The longest
+ * Operated By cell on the fleet sheet, 25 Nov to 5 Dec 2026, was 51
+ * characters, on a row with no Starlink. */
+export function plainOperatorName(name: string | null | undefined): string | null {
+  return typeof name === "string" && PLAIN_NAME.test(name) ? name : null;
 }
 
 const AIRPORT = /^[A-Za-z0-9]{3,4}$/;
