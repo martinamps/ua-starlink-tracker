@@ -1407,7 +1407,7 @@ export async function renderCheckFlightVerdict(
     const dep = new Date(f.departure_time * 1000).toISOString();
     const arr = new Date(f.arrival_time * 1000).toISOString();
     const ac = typeCell(f.aircraft_type);
-    return `- ${normalizeAirlineFlightNumber(cfg, f.flight_number)} (${f.departure_airport}→${f.arrival_airport}) on ${ac} tail ${f.tail_number}, operated by ${toolCell(f.OperatedBy)}. Departs ${dep}, arrives ${arr}.`;
+    return `- ${toolCell(normalizeAirlineFlightNumber(cfg, f.flight_number))} (${toolCell(f.departure_airport)}→${toolCell(f.arrival_airport)}) on ${ac} tail ${toolCell(f.tail_number)}, operated by ${toolCell(f.OperatedBy)}. Departs ${dep}, arrives ${arr}.`;
   };
 
   const renderSeg = (s: FallbackSegment): string => {
@@ -1656,6 +1656,35 @@ const HUB_LOOKUP_INSTRUCTION = [
     ),
 ].join("");
 
+/**
+ * Qatar's own values (its aircraft code, which prints as given when we don't
+ * know it, its airports and flight number) sit inside reasons the JSON answers
+ * share, so they are cleaned here, where the tool prints them: each one that
+ * toolCell would change is swapped for its cell. Ordinary values are their own
+ * cell, and leave the text as it was.
+ */
+function qatarToolText(text: string, verdict: QatarVerdict): string {
+  const legs = [
+    ...(verdict.kind === "qatar" ? verdict.rows : []),
+    ...(verdict.kind === "qatar_history" && verdict.scheduledRow ? [verdict.scheduledRow] : []),
+  ];
+  const values = new Set<string>();
+  for (const l of legs) {
+    for (const v of [l.equipment_code, l.departure_airport, l.arrival_airport, l.flight_number]) {
+      if (v) values.add(v);
+    }
+  }
+  if (verdict.kind === "qatar_history") {
+    for (const m of verdict.mix) if (m.equipment_code) values.add(m.equipment_code);
+  }
+  let out = text;
+  for (const v of [...values].sort((a, b) => b.length - a.length)) {
+    const cell = toolCell(v);
+    if (cell !== v) out = out.split(v).join(cell);
+  }
+  return out;
+}
+
 function renderQatarCheckFlight(
   verdict: QatarVerdict & { leg?: LegResolution },
   date: string,
@@ -1663,7 +1692,7 @@ function renderQatarCheckFlight(
 ): ToolResult {
   const text = textResult;
   const legLine = (r: QatarLeg) =>
-    `- ${r.flight_number} (${r.departure_airport ?? "?"}→${r.arrival_airport ?? "?"}) on ${qatarEquipmentName(r.equipment_code)}. Departs ${new Date(r.departure_time * 1000).toISOString()}.`;
+    `- ${toolCell(r.flight_number)} (${toolCell(r.departure_airport ?? "?")}→${toolCell(r.arrival_airport ?? "?")}) on ${toolCell(qatarEquipmentName(r.equipment_code))}. Departs ${new Date(r.departure_time * 1000).toISOString()}.`;
 
   if (verdict.kind === "qatar_no_data") {
     return text(
@@ -1676,7 +1705,7 @@ function renderQatarCheckFlight(
     const subject = undated
       ? `${subjectBase} (recent pattern; no date given)`
       : `${subjectBase} on ${date}`;
-    const reason = qatarHistoryReason(verdict);
+    const reason = qatarToolText(qatarHistoryReason(verdict), verdict);
     if (verdict.mostlyRolling)
       return text(withLegNote(`**${subject}**: maybe — ${reason}`, verdict));
     if (verdict.probability === null) return text(withLegNote(`${subject}: ${reason}`, verdict));
@@ -1707,7 +1736,7 @@ function renderQatarCheckFlight(
             : `Maybe — ${subjectBase} on ${date}.`;
   return text(
     withLegNote(
-      `${headline} ${verdict.reason}${lines.length ? `\n\n${lines.join("\n")}` : ""}`,
+      `${headline} ${qatarToolText(verdict.reason, verdict)}${lines.length ? `\n\n${lines.join("\n")}` : ""}`,
       verdict
     )
   );
@@ -3118,7 +3147,7 @@ function toolSearchStarlinkFlights(
     const rowCfg = pinnedCfg ?? AIRLINES[f.airline] ?? null;
     const fn = rowCfg ? marketingFlightNumber(rowCfg, f.flight_number) : f.flight_number;
     const dep = new Date(f.departure_time * 1000).toISOString().slice(0, 16).replace("T", " ");
-    return `${fn} ${f.departure_airport}→${f.arrival_airport} dep ${dep}Z (tail ${f.tail_number})`;
+    return `${toolCell(fn)} ${toolCell(f.departure_airport)}→${toolCell(f.arrival_airport)} dep ${dep}Z (tail ${toolCell(f.tail_number)})`;
   });
 
   const routeDesc = origin && destination ? `${origin}→${destination}` : origin || destination;
