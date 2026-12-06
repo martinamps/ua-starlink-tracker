@@ -13,7 +13,14 @@ import { H2, SECTION_WIDE, SkipLink, SkipTarget, TextGap } from "../layout";
 import { fmt, pct } from "../ui/format";
 import { type PipelineMap, fittingPhrase, pipelinePhrase } from "./pipeline";
 import { PROVIDER_LABEL, PROVIDER_ORDER, ProviderLegend, WIFI_CLASS } from "./providers";
-import { type FleetTypeLink, familyLabel, providerCounts } from "./type-bars";
+import {
+  type AirlineTypeCount,
+  type FleetTypeLink,
+  airlineCountWords,
+  familyLabel,
+  providerCounts,
+  typeRowFigure,
+} from "./type-bars";
 
 /** Sheet-listed tails no count includes, by tail (FleetPageData.sheetReported). */
 export type ReportedMap = Map<string, ReportedInstall>;
@@ -171,14 +178,19 @@ function FamilyBlock({
   typeLink,
   typeLinks,
   labels,
+  airlineCounts,
 }: {
   fam: FleetFamily;
   marks: TailMarks;
   typeLink?: FleetTypeLink;
   typeLinks: Map<string, FleetTypeLink>;
   labels: Record<WifiProvider, string>;
+  airlineCounts?: ReadonlyMap<string, AirlineTypeCount>;
 }) {
   const spec = AIRCRAFT_SPECS[fam.family];
+  // The type page's own figure, as /fleet's bars give it; the squares below
+  // still light only the tails named here.
+  const { n, per } = typeRowFigure(fam, airlineCounts);
   const name = familyLabel(fam.family, typeLinks);
   const specId = `spec-${fam.family.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
   // One link per block, placed by CSS: beside the name on a phone, under the
@@ -212,11 +224,27 @@ function FamilyBlock({
             {spec && <SpecCard id={specId} name={name} spec={spec} />}
           </span>{" "}
           <span className="text-xs text-muted tabular-nums">
-            {fmt(fam.starlink)}/{fmt(fam.total)}
-            {fam.starlink > 0 && (
+            {per?.rosterShort ? (
               <>
-                <TextGap />
-                <span className="text-accent ml-1.5">{pct(fam.starlink, fam.total)}</span>
+                {fmt(per.count)} connected, per {per.owner}
+              </>
+            ) : (
+              <>
+                {fmt(n)}/{fmt(fam.total)}
+                {n > 0 && (
+                  <>
+                    <TextGap />
+                    <span className="text-accent ml-1.5">{pct(n, fam.total)}</span>
+                  </>
+                )}
+                {per && (
+                  <>
+                    {" "}
+                    <span className="block" title={airlineCountWords(per)}>
+                      per {per.owner}
+                    </span>
+                  </>
+                )}
               </>
             )}
           </span>
@@ -242,11 +270,14 @@ export function HangarFloor({
   marks,
   typeLinks,
   labels = PROVIDER_LABEL,
+  airlineCounts,
 }: {
   families: FleetFamily[];
   marks: TailMarks;
   typeLinks: Map<string, FleetTypeLink>;
   labels?: Record<WifiProvider, string>;
+  /** Types whose page leads with the airline's own figure. */
+  airlineCounts?: ReadonlyMap<string, AirlineTypeCount>;
 }) {
   const hangarFamilies = families.filter((f) => !f.outsideProgramme);
   const counts = providerCounts(hangarFamilies.flatMap((f) => f.tails));
@@ -303,6 +334,7 @@ export function HangarFloor({
               marks={marks}
               typeLink={typeLinks.get(fam.family)}
               typeLinks={typeLinks}
+              airlineCounts={airlineCounts}
             />{" "}
           </Fragment>
         ))}
