@@ -14,11 +14,18 @@ import type { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { ANSWER_TONES } from "../src/client/flight-answer";
-import { answerKind, checkAnyKind, planFound, searchAnswered } from "../src/client/view-count";
+import {
+  answerKind,
+  checkAnyKind,
+  planFound,
+  rowKind,
+  searchAnswered,
+} from "../src/client/view-count";
 import {
   COUNTERS,
   metrics,
   normalizeAnswerKind,
+  normalizeAnswerLine,
   normalizePlanFound,
   normalizePlanVia,
   normalizeRouteLineAction,
@@ -26,6 +33,7 @@ import {
 } from "../src/observability/metrics";
 import {
   ANSWER_KINDS,
+  ANSWER_LINE_SURFACES,
   ROUTE_LINE_ACTIONS,
   ROUTE_LINE_ANSWERS,
 } from "../src/observability/view-words";
@@ -102,6 +110,36 @@ describe("the words", () => {
     }
   });
 
+  test("an undated answer and a 'Your flights' row are the answer's words, with a surface", () => {
+    expect(readViewLine("nodate yes")).toEqual({
+      counter: COUNTERS.FLIGHT_ANSWER_VIEW,
+      tags: { answer: "yes", surface: "undated" },
+    });
+    expect(readViewLine("recent likely")).toEqual({
+      counter: COUNTERS.FLIGHT_ANSWER_VIEW,
+      tags: { answer: "likely", surface: "recent" },
+    });
+    // A dated answer keeps the tags it always had, so its series reads on unbroken.
+    expect(readViewLine("answer no")?.tags).toEqual({ answer: "no" });
+    expect(normalizeAnswerLine("answer")).toEqual({ surface: null });
+    for (const bad of [
+      "nodate",
+      "recent",
+      "recent  yes",
+      "recent maybe",
+      "undated yes",
+      "Recent yes",
+      "recent yes no",
+      "constructor yes",
+      "toString yes",
+    ]) {
+      expect(readViewLine(bad), bad).toBeNull();
+    }
+    for (const bad of [null, undefined, "", "Answer", "constructor", "__proto__", "recent "]) {
+      expect(normalizeAnswerLine(bad)).toBeNull();
+    }
+  });
+
   test("the route line under an answer is two of four words", () => {
     expect(readViewLine("next shown no")).toEqual({
       counter: COUNTERS.FLIGHT_ANSWER_ROUTE_LINE,
@@ -127,7 +165,9 @@ describe("the words", () => {
   });
 
   test("every line fits the beacon's sixteen bytes", () => {
-    for (const kind of ANSWER_KINDS) expect(`answer ${kind}`.length).toBeLessThanOrEqual(16);
+    for (const word of Object.keys(ANSWER_LINE_SURFACES)) {
+      for (const kind of ANSWER_KINDS) expect(`${word} ${kind}`.length).toBeLessThanOrEqual(16);
+    }
     expect("plan form found".length).toBeLessThanOrEqual(16);
     for (const action of ROUTE_LINE_ACTIONS) {
       for (const answer of ROUTE_LINE_ANSWERS) {
@@ -144,6 +184,13 @@ describe("the words", () => {
     expect(answerKind("unlikely", false)).toBe("likely");
     expect(answerKind("unknown", false)).toBe("unknown");
     expect(answerKind("unknown", true)).toBe("not_found");
+  });
+
+  test("a 'Your flights' row's tone is the flight card's word; a hub row's open is odds or neither", () => {
+    for (const tone of ANSWER_TONES) expect(rowKind(tone)).toBe(answerKind(tone, false));
+    expect(rowKind("open", "40%")).toBe("likely");
+    expect(rowKind("open")).toBe("unknown");
+    expect(rowKind("constructor")).toBe("unknown");
   });
 
   test("the hub's answer is read from the API's own fields", () => {
@@ -181,6 +228,18 @@ describe("the count", () => {
       { airline: "alaska", answer: "not_found" },
     ],
     [HUB, "answer likely", COUNTERS.FLIGHT_ANSWER_VIEW, { airline: "all", answer: "likely" }],
+    [
+      UA,
+      "nodate yes",
+      COUNTERS.FLIGHT_ANSWER_VIEW,
+      { airline: "united", answer: "yes", surface: "undated" },
+    ],
+    [
+      HUB,
+      "recent not_found",
+      COUNTERS.FLIGHT_ANSWER_VIEW,
+      { airline: "all", answer: "not_found", surface: "recent" },
+    ],
     [UA, "plan link found", COUNTERS.PLAN_VIEW, { airline: "united", via: "link", found: "found" }],
     [AS, "plan form none", COUNTERS.PLAN_VIEW, { airline: "alaska", via: "form", found: "none" }],
   ])("%s %s is the site and the words", async (host, body, counter, tags) => {
@@ -346,6 +405,23 @@ describe("what the pages carry for the script", () => {
     expect(await html(UA, "/check-flight/UA1932")).not.toContain('id="check-flight-config"');
   });
 
+  test("an undated flight page names its verdict's word, and no other page does", async () => {
+    // Here UA1932 has no route or history the undated page reads: "No Starlink
+    // history yet" is its answer. The assigned verdict's words are pinned
+    // beside that page's own tests (tests/undated-lead-unheld.test.ts).
+    const undated = jsonIsland(await html(UA, "/check-flight/UA1932"), "check-flight-undated");
+    expect(undated).toEqual({ kind: "unknown" });
+    for (const path of [
+      `/check-flight/UA1932/${SOON}`,
+      `/check-flight/UA1932/${FAR}`,
+      "/check-flight",
+      "/check-flight/AA100",
+      "/check-flight/NOTAFLIGHT",
+    ]) {
+      expect(await html(UA, path), path).not.toContain('id="check-flight-undated"');
+    }
+  });
+
   test("the planner marks a drawn plan, and only a plan", async () => {
     const plan = (page: string) => elementAttrs(page, "route-form")["data-plan"];
     expect(plan(await html(UA, "/route-planner?origin=DEN&destination=ORD"))).toBe("found");
@@ -374,18 +450,13 @@ describe("the browser bundles", () => {
       await bundle(UA, `/check-flight/UA1932/${SOON}`, "check-flight"),
       await bundle(UA, "/route-planner", "route-planner"),
       await bundle(HUB, "/", "hub"),
+      // The homepage's, for the answers "Your flights" draws.
+      await bundle(UA, "/", "home"),
     ]) {
       expect(code.includes('"seen"')).toBe(true);
       expect(code.includes("webdriver")).toBe(true);
       expect(code.includes("/static/seen")).toBe(false);
       expect(code.includes("seen/tap")).toBe(false);
     }
-  });
-
-  test('the homepage\'s script, which draws "Your flights", sends no view', async () => {
-    const code = await bundle(UA, "/", "home");
-    // The marks of the view beacon's sender, as the other bundles carry them.
-    expect(code.includes('"seen"')).toBe(false);
-    expect(code.includes("webdriver")).toBe(false);
   });
 });

@@ -81,6 +81,8 @@
  *                    flown | flown_unknown                           (7)
  *                    checking_browser.dropped: dropped | same_user   (2)
  *   surface:         watch.cta_shown: check_flight                   (1)
+ *                    flight_answer.view: undated | recent; none on a
+ *                    dated answer (normalizeAnswerLine)              (2)
  *   action:          share.control: shown | sheet | copy (normalizeShareAction) (3)
  *                    recent.checks: shown | opened | cleared (normalizeRecentAction) (3)
  *                    flight_notice: subscribed | unsubscribed | sent | gone |
@@ -107,7 +109,9 @@ import { CHROME_EXTENSION_ID } from "../utils/chrome-extension";
 import { tracer } from "./tracer";
 import {
   ANSWER_KINDS,
+  ANSWER_LINE_SURFACES,
   type AnswerKind,
+  type AnswerSurface,
   FLOWN_SAID,
   type FlownSaid,
   PLAN_FOUNDS,
@@ -850,6 +854,16 @@ export function normalizeAnswerKind(raw: string | null | undefined): AnswerKind 
   return ANSWER_KINDS.find((k) => k === raw) ?? null;
 }
 
+/** A flight answer beacon's first word as its `surface` tag (null: a dated
+ * answer, which carries none), or no match for any other text. */
+export function normalizeAnswerLine(
+  raw: string | null | undefined
+): { surface: AnswerSurface | null } | null {
+  return raw && Object.hasOwn(ANSWER_LINE_SURFACES, raw)
+    ? { surface: ANSWER_LINE_SURFACES[raw as keyof typeof ANSWER_LINE_SURFACES] }
+    : null;
+}
+
 export function normalizePlanVia(raw: string | null | undefined): PlanVia | null {
   return PLAN_VIAS.find((v) => v === raw) ?? null;
 }
@@ -1252,11 +1266,14 @@ export const COUNTERS = {
   RECENT_CHECKS: "recent.checks",
   // A dated flight answer looked at in a browser (client/view-count.ts,
   // server/view-count.ts) — tags: airline (the site: the hub is `all`),
-  //   answer (yes | no | likely | unknown | not_found). Sent by our own script
-  //   once per view, wherever the answer was drawn: the dated page, with or
-  //   without its live re-check, and the hub's form. Never for a "Your
-  //   flights" row, a preload, a reload or a step back. Never the flight, the
-  //   date or the page.
+  //   answer (yes | no | likely | unknown | not_found), and surface on an
+  //   answer that is not a dated one: undated (the undated flight page's
+  //   verdict) or recent (a "Your flights" row on a homepage, one per row).
+  //   A dated answer carries no surface, so its series reads as before those
+  //   two were counted. Sent by our own script once per view, wherever the
+  //   answer was drawn: the dated page, with or without its live re-check,
+  //   and the hub's form. Never for a preload, a reload or a step back.
+  //   Never the flight, the date or the page.
   FLIGHT_ANSWER_VIEW: "flight_answer.view",
   // The line under a no or odds flight answer that links its route's likely
   //   Starlink flights (client/flight-answer.ts routeNextLine) — tags:

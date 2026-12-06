@@ -42,6 +42,7 @@ import {
   checkAnyLead,
   checkPageHref,
 } from "./flight-search";
+import { countRowView, rowKind } from "./view-count";
 
 export const RECENT_KEY = "recent_checks_v1";
 /** Each row is one request when the homepage opens, so the list stays short. */
@@ -721,6 +722,7 @@ export function wireRecentChecks(): void {
       out.innerHTML = hub
         ? hubAnswerHtml(read, note, hubRowLink(airline, pages, c, true))
         : airlineAnswerHtml({ headline: read.h, tone: read.seen.tone }, note);
+      countRowView(rowKind(read.seen.tone, read.seen.odds));
     });
   };
 
