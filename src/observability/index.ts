@@ -20,6 +20,8 @@ export {
   normalizeSheetHoldReason,
   normalizeScopeTag,
   normalizeHttpMethod,
+  normalizeBodyOutcome,
+  normalizeAddressGroup,
   flightAirlineTag,
   normalizeCarrierPrefix,
   normalizeOpCarrier,
@@ -46,5 +48,5 @@ export {
   normalizeLegEffect,
   normalizeEquipmentCodeTag,
 } from "./metrics";
-export type { LookupCaller, LookupShedReason, Tags } from "./metrics";
+export type { BodyOutcome, LookupCaller, LookupShedReason, Tags } from "./metrics";
 export { landingTags } from "./landing";

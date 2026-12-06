@@ -477,6 +477,7 @@ import {
 } from "./passenger-detect";
 import { type ShownLeg, otherLegSwaps, planeSwapFor } from "./plane-swap";
 import { RECENT_PREFIX, RECENT_TAP_PATH, recentTap } from "./recent-checks";
+import type { BodyScope } from "./request-body";
 import { SHARE_TAP_PATH, fromOurPageInABrowser, recordShareShown, shareTap } from "./share-tap";
 import {
   bareDigitsFlight,
@@ -8465,6 +8466,9 @@ export interface App {
   /** Every value the `route` metric tag can take — the tag's cardinality budget. */
   routeTags: readonly string[];
   dispatch(req: Request, server?: SocketPeer): Promise<Response>;
+  /** The site and `route` tag a request would get from dispatch, for the
+   * body guard that stands before it (sizedBodies). */
+  bodyScope(req: Request): BodyScope;
   /** Builds each sitemap flight page's answer key with the page's own reads
    * and records the ones that changed: what the sitemap dates flights by.
    * `sides` names the side each turned flight's next plane is now on. */
@@ -8791,6 +8795,13 @@ export function createApp(
       if (pathname.startsWith(prefix)) return { entry, route: prefix.slice(0, -1) };
     }
     return null;
+  }
+
+  function bodyScope(req: Request): BodyScope {
+    const site = resolveSite(req.headers.get("host"));
+    const route = metricRoute(match(new URL(req.url).pathname));
+    if (!site) return { route, tenant: "unknown", airline: "unknown" };
+    return { route, tenant: site.scope, airline: normalizeScopeTag(site.scope) };
   }
 
   // Every response leaves through here exactly once. The wrapper makes the
@@ -9168,6 +9179,7 @@ export function createApp(
     routes,
     routeTags,
     dispatch,
+    bodyScope,
     fixedSitemapPages,
     noticeAnswer,
     recordFlightAnswers: recordAnswers,
