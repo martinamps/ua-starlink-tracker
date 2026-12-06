@@ -52,23 +52,33 @@ export interface StoredCloudflareRanges {
   readAt: number | null;
 }
 
-export function readStoredRanges(db: Database): StoredCloudflareRanges {
+type RowState = "ok" | "absent" | "unreadable";
+
+function readRow(db: Database): { stored: StoredCloudflareRanges; state: RowState } {
   const empty = { added: [], published: [], etag: null, readAt: null };
   const raw = getMeta(db, META_KEY, META_SCOPE);
-  if (!raw) return empty;
+  if (!raw) return { stored: empty, state: "absent" };
   try {
-    const o = JSON.parse(raw) as Partial<StoredCloudflareRanges>;
+    const o = JSON.parse(raw) as Partial<StoredCloudflareRanges> | null;
+    if (!o || !Array.isArray(o.added)) return { stored: empty, state: "unreadable" };
     const strings = (v: unknown): string[] =>
       Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
     return {
-      added: strings(o.added),
-      published: strings(o.published),
-      etag: typeof o.etag === "string" ? o.etag : null,
-      readAt: typeof o.readAt === "number" ? o.readAt : null,
+      stored: {
+        added: strings(o.added),
+        published: strings(o.published),
+        etag: typeof o.etag === "string" ? o.etag : null,
+        readAt: typeof o.readAt === "number" ? o.readAt : null,
+      },
+      state: "ok",
     };
   } catch {
-    return empty;
+    return { stored: empty, state: "unreadable" };
   }
+}
+
+export function readStoredRanges(db: Database): StoredCloudflareRanges {
+  return readRow(db).stored;
 }
 
 /** At boot: trust what earlier reads added. Each entry is checked again. */
@@ -154,11 +164,21 @@ function emitGauges(published: readonly string[]): { missing: number; unpublishe
   return drift;
 }
 
-/** Trust exactly what the stored row holds, checked by the rule again: the
- * row is what every process shares, and the only place a range is removed. */
-function takeInStored(storedAdded: readonly string[]): void {
+/**
+ * Trust exactly what the stored row holds, checked by the rule again: the
+ * row is what every process shares, and the only place a range is removed.
+ * A row that is missing or unreadable changes nothing here: dropping every
+ * added range on a bad edit would put their visitors behind one count, and
+ * past 4 held no read could add them back. The next good read rewrites it.
+ */
+function takeInStored(db: Database): StoredCloudflareRanges {
+  const { stored, state } = readRow(db);
+  if (state === "unreadable") {
+    logError("cloudflare-ranges: stored list unreadable; the list held stays");
+  }
+  if (state !== "ok") return stored;
   const before = addedCloudflareRanges();
-  const kept = adoptCloudflareRanges(storedAdded);
+  const kept = adoptCloudflareRanges(stored.added);
   const gained = kept.filter((cidr) => !before.includes(cidr));
   const lost = before.filter((cidr) => !kept.includes(cidr));
   if (gained.length > 0 || lost.length > 0) {
@@ -166,6 +186,7 @@ function takeInStored(storedAdded: readonly string[]): void {
       `cloudflare-ranges: took in the stored list; trusting ${gained.join(", ") || "nothing new"}, no longer trusting ${lost.join(", ") || "nothing"}`
     );
   }
+  return stored;
 }
 
 /**
@@ -178,8 +199,7 @@ export async function runCloudflareRangesSync(
   opts: { fetchList?: FetchCloudflareList; now?: number; force?: boolean } = {}
 ): Promise<CloudflareSyncResult> {
   const now = opts.now ?? Date.now();
-  const stored = readStoredRanges(db);
-  takeInStored(stored.added);
+  const stored = takeInStored(db);
   const due = opts.force || stored.readAt === null || now - stored.readAt >= READ_EVERY_MS;
   if (!due) return { outcome: "not_due", adding: [], ...emitGauges(stored.published) };
 
@@ -202,17 +222,26 @@ export async function runCloudflareRangesSync(
     };
     const read = parseCloudflareAnswer(body);
     if ("refused" in read) return refuse(read.refused);
-    const review = reviewCloudflareRead(read, addedCloudflareRanges());
+    const published = [...read.ipv4, ...read.ipv6].map((cidr) => cidr.trim());
+    // The row again, in the same write: a person's removal, or another
+    // process's read, during the fetch is kept, not written over.
+    const review = db
+      .transaction(() => {
+        takeInStored(db);
+        const r = reviewCloudflareRead(read, addedCloudflareRanges());
+        if (r.refused) return r;
+        adoptCloudflareRanges(r.added);
+        setMeta(
+          db,
+          META_KEY,
+          JSON.stringify({ added: r.added, published, etag: read.etag, readAt: now }),
+          META_SCOPE
+        );
+        return r;
+      })
+      .immediate();
     if (review.refused) return refuse(review.refused);
 
-    adoptCloudflareRanges(review.added);
-    const published = [...read.ipv4, ...read.ipv6].map((cidr) => cidr.trim());
-    setMeta(
-      db,
-      META_KEY,
-      JSON.stringify({ added: review.added, published, etag: read.etag, readAt: now }),
-      META_SCOPE
-    );
     recordSourceSuccess(db, "cloudflare_ranges", META_SCOPE, now);
     for (const cidr of review.adding) {
       metrics.increment(COUNTERS.CLOUDFLARE_RANGE_ADDED, { airline: "all" });

@@ -258,7 +258,8 @@ A range Cloudflare stops listing stays trusted, counted in
 `cloudflare_ranges.differ{kind:unpublished}`. A deploy does not remove an added
 one: the stored row outlives it. To remove one, take it out of the row's
 `added` list on the production database, with the range in place of
-`203.0.113.0/24`:
+`203.0.113.0/24`, copied exactly as the row spells it (the match is on the
+text, so another spelling of the same range removes nothing):
 
 <!-- remove-added-range -->
 ```sql
@@ -273,7 +274,9 @@ as `remove.sql` and run
 `bun -e 'new (require("bun:sqlite").Database)(require("./src/utils/constants").DB_PATH).run(require("fs").readFileSync("remove.sql", "utf8"))'`.
 
 Every running process stops trusting it at its next hourly pass, with no
-restart or deploy. If Cloudflare still lists the range, the next read (within
+restart or deploy, and a read in flight at the time keeps the edit. A row that
+is missing or no longer parses changes nothing held: it is logged at error
+level and the next good read writes it again. If Cloudflare still lists the range, the next read (within
 12 hours) adds it again; keeping it out then takes a code change. A built-in
 range goes only by editing the list in `src/server/cloudflare-ranges.ts` and
 deploying.
