@@ -8,6 +8,7 @@
  * dependency-free: this file is bundled for the browser.
  */
 import { aircraftName } from "../airlines/aircraft-families";
+import { AIRLINE_ASSIGNS, type AircraftTiming, checkAgainNote } from "../airlines/aircraft-timing";
 import {
   ageLabel,
   capitalize,
@@ -133,6 +134,9 @@ export interface AnswerContext {
   /** How a listed, unsettled tail reads for this airline (listedWording's
    * status); the united wording when absent. */
   listedStatus?: string;
+  /** Who names what the answer reads, and about when (aircraftTiming);
+   * United's when absent. */
+  aircraftTiming?: AircraftTiming;
   /** IANA zone for an airport code, undefined when unmapped. */
   zoneFor: (airport: string) => string | undefined;
   liveTv: Record<SeatbackLiveTv, string> | null;
@@ -693,15 +697,10 @@ function degradedNote(message: string | undefined): string | null {
 export function forecastNote(body: CheckFlightBody, ctx: AnswerContext): string {
   return (
     degradedNote(body.message) ??
-    (body.assignment?.tail_number ? CHANGE_NOTE : timingNote(ctx, ctx.airlineName))
+    (body.assignment?.tail_number
+      ? CHANGE_NOTE
+      : checkAgainNote(ctx.aircraftTiming ?? AIRLINE_ASSIGNS, ctx.airlineName, ctx.daysOut))
   );
-}
-
-function timingNote(ctx: AnswerContext, airlineName: string): string {
-  if (ctx.daysOut > 2) {
-    return `${airlineName} assigns aircraft about 2 days before departure. Check again then for a firm answer.`;
-  }
-  return "We don't have the aircraft assignment yet. Check again closer to departure.";
 }
 
 /**
