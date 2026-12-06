@@ -9,7 +9,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { flightDayLegs } from "../src/api/check-flight-core";
 import { STORED_SIGHTING_MAX_AGE_SEC, setAssignmentFetcher } from "../src/api/flight-verdict";
@@ -39,7 +39,13 @@ const UA = SITES.united.canonicalHost;
 const HOUR = 3600;
 const DAY = 86400;
 const STALE_AFTER = STORED_SIGHTING_MAX_AGE_SEC;
-const now = Math.floor(Date.now() / 1000);
+// The clock is read once, here, and held at that reading while the file's
+// tests run. Left running, a year's turn between this reading and a page
+// parted them: one printed "Jan 1, 2027" where the other expected "Jan 1".
+const NOW_MS = Date.now();
+beforeAll(() => setSystemTime(new Date(NOW_MS)));
+afterAll(() => setSystemTime());
+const now = Math.floor(NOW_MS / 1000);
 const isoDay = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
 // Tomorrow by UTC; 15:00Z to 23:00Z fall on that same date at every US airport.
 const DATE = isoDay(now + DAY);
