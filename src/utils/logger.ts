@@ -5,10 +5,14 @@ import { injectTraceContext } from "../observability/tracer";
 export const LOG_DIR = process.env.LOG_DIR || "./logs";
 const LOG_PATH = path.join(LOG_DIR, "app.log");
 
-// Ensure log directory exists
-if (!fs.existsSync(LOG_DIR)) {
-  fs.mkdirSync(LOG_DIR, { recursive: true });
-}
+// Ensure log directory exists. A process that cannot make or reach it (the
+// United check's helper runs as a user of its own) still logs to the console;
+// writeToFile fails quietly in the same way.
+try {
+  if (!fs.existsSync(LOG_DIR)) {
+    fs.mkdirSync(LOG_DIR, { recursive: true });
+  }
+} catch {}
 
 type LogLevel = "INFO" | "WARN" | "ERROR" | "DEBUG";
 
