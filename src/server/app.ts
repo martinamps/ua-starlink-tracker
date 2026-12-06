@@ -417,6 +417,7 @@ import {
   isFinishedMonth,
   lastDayOf,
 } from "../utils/month-account";
+import { csvCell, escapeHeadMarkup, escapeHeadText } from "../utils/outside-text";
 import { sleep } from "../utils/sleep";
 import { lruCache, memo, perOwner, withRequestMemo } from "../utils/ttl-cache";
 import {
@@ -608,9 +609,42 @@ async function getHtmlTemplate(): Promise<string> {
 // Single pass over the template only, with a function replacement: data-sourced
 // values containing `{{...}}` or `$`-patterns ($&, $\`) pass through literally
 // instead of re-expanding or corrupting the document. Brand copy that embeds
-// count placeholders is pre-resolved in buildBaseTemplateVars.
-export function renderHtml(template: string, variables: Record<string, string>): string {
+// count placeholders is pre-resolved in buildBaseTemplateVars. Substitution
+// alone, for copy that is not yet in a page (renderHtml fills the page).
+function fillPlaceholders(template: string, variables: Record<string, string>): string {
   return template.replace(/{{(\w+)}}/g, (_, key) => variables[key] ?? "");
+}
+
+/** Slots whose value is markup by design, built by this server (React's
+ * render, tags from the registry, JSON-LD through jsonLdBlock, which escapes
+ * "<" for its script element): filled as given. */
+const MARKUP_SLOTS: ReadonlySet<string> = new Set([
+  "html",
+  "stylesheetTag",
+  "headSnippet",
+  "analyticsSnippet",
+  "passengerProbeSnippet",
+  "webSiteJsonLd",
+  "webPageJsonLd",
+  "faqJsonLd",
+  "pageJsonLd",
+]);
+
+/** Slots whose writers escape with escapeHtmlAttr before the fill; escaping
+ * them in full here would show their entities as text. */
+const ESCAPED_SLOTS: ReadonlySet<string> = new Set(["canonicalUrl", "canonicalPath", "ogImageAlt"]);
+
+/**
+ * Fills a page template. Every slot is text unless it is listed above, and
+ * text is escaped here, once, whatever page built it and wherever its words
+ * came from. A new slot is therefore escaped until someone lists it as markup.
+ */
+export function renderHtml(template: string, variables: Record<string, string>): string {
+  return template.replace(/{{(\w+)}}/g, (_, key) => {
+    const value = variables[key] ?? "";
+    if (MARKUP_SLOTS.has(key)) return value;
+    return ESCAPED_SLOTS.has(key) ? escapeHeadMarkup(value) : escapeHeadText(value);
+  });
 }
 
 const META_DESCRIPTION_MAX = 158;
@@ -785,7 +819,7 @@ function analyticsSnippet(site: SiteConfig): string {
 // pages resolve the same string against the full statVars in
 // buildBaseTemplateVars; unknown placeholders render empty on both paths.
 function resolveBrandDescription(brand: PageBrand, reader: ScopedReader): string {
-  return renderHtml(brand.description, {
+  return fillPlaceholders(brand.description, {
     starlinkCount: fmt(reader.getStarlinkPlanes().length),
     totalAircraftCount: fmt(reader.getTotalCount()),
   });
@@ -2201,6 +2235,8 @@ const MISMATCH_NOTES = {
     "When the verdict on the row was last written, which can be later than the check it rests on. last_checked_at is our newest clean check of the aircraft, the time its /fleet/{tail} page gives as the latest check; null when we hold none.",
   last_attempt_at:
     "Our newest attempt to check the aircraft, clean or not; null when we hold none. last_attempt_result says what it gave: read (a clean check, so last_checked_at is the same time), other_aircraft (the flight we looked up had another aircraft, so nothing was learned), error, or no_reading (the page named no provider or no aircraft). The next re-check is timed from this attempt, whatever it gave.",
+  has_flight_to_check:
+    "Whether we hold a coming flight of the aircraft that our re-check job can look up now: one with a plain flight number, dated tomorrow or earlier. That job picks an aircraft to look up only through such a flight, so while this is false it looks up no flight of this aircraft: an old last attempt beside false is an aircraft with no flight we can look up, not a re-check that was missed. last_attempt_at can still move while this is false. The two usual ways: a second job finds flights for itself on its own slower turn; and when either job looks up another aircraft's flight and finds this aircraft flying it, the reading is stored as a read of this aircraft. Rarer ways exist too, among them a daily tidy-up that deletes a crashed attempt's record after a week, which can step the last attempt back to an older one, and a look-up begun just before a flight leaves whose reading is stored just after it has left. last_scheduled_departure_at is the newest scheduled departure we held for the aircraft whose time has passed, up to 30 days back; null when we hold none. It is a schedule time, not a take-off we saw. Beside false it shows roughly when the aircraft's schedule ran out only where we hold no coming flight of it at all. Where false comes from coming flights we cannot look up, under an operator's callsign or dated after tomorrow, the aircraft is still scheduled and this time moves on as those flights leave.",
 };
 
 const apiMismatches: Handler = ({ reader, tenant }) => {
@@ -2214,14 +2250,21 @@ const apiMismatches: Handler = ({ reader, tenant }) => {
   const feedTails = [...mismatches, ...listedNotCounted].map((r) => r.TailNumber);
   const lastChecks = fleetStats ? reader.getLastCheckTimes(feedTails) : null;
   const lastAttempts = fleetStats ? reader.getLastAttempts(feedTails) : null;
-  const iso = (at: number | undefined) => (at ? new Date(at * 1000).toISOString() : null);
+  const checkFlights = fleetStats ? reader.getCheckFlightStates(feedTails) : null;
+  const iso = (at: number | null | undefined) => (at ? new Date(at * 1000).toISOString() : null);
   const lastChecked = (tail: string) => {
     if (!lastChecks || !lastAttempts) return {};
     const attempt = lastAttempts.get(tail);
+    // Absent where the check does not go through a flight: no key, never a false.
+    const flight = checkFlights?.get(tail);
     return {
       last_checked_at: iso(lastChecks.get(tail)),
       last_attempt_at: iso(attempt?.at),
       last_attempt_result: attempt?.result ?? null,
+      ...(flight && {
+        has_flight_to_check: flight.hasFlight,
+        last_scheduled_departure_at: iso(flight.lastScheduledAt),
+      }),
     };
   };
   const counted = fleetStats
@@ -4062,7 +4105,7 @@ function buildBaseTemplateVars(
   // "{{starlinkCount}} Aircraft Have Starlink Today") — resolve them here so
   // renderHtml stays single-pass and data values never re-expand.
   const brandVars = Object.fromEntries(
-    Object.entries(brandMetadata(brand)).map(([k, v]) => [k, renderHtml(v, statVars)])
+    Object.entries(brandMetadata(brand)).map(([k, v]) => [k, fillPlaceholders(v, statVars)])
   ) as ReturnType<typeof brandMetadata>;
 
   return {
@@ -4780,24 +4823,16 @@ export function datedPageLines(
       ? ` ${forecastNote(dated.body, answerCtx)}`
       : "";
   const day = monthDay(dated.date, answerCtx.nowSec);
-  // The template inserts meta values as they are, and the headline carries a
-  // tail number read from outside feeds: nothing in it may close the attribute
-  // or open a tag. An apostrophe ("doesn't") is safe in both places. The
-  // description is cut to length first, so the cut never splits an entity.
-  const safe = (s: string) =>
-    s.replace(
-      /[&"<>]/g,
-      (c) => ({ "&": "&amp;", '"': "&quot;", "<": "&lt;", ">": "&gt;" })[c] as string
-    );
+  // Plain text, a tail number or type name from outside feeds included: the
+  // template escapes each value once as it fills the page (renderHtml), so
+  // an escape here would show its entities to the reader. Cut to length
+  // here, before that escape, so the cut never splits an entity.
   return {
-    title: safe(
-      `Does ${dated.flightNumber}${datedLegLabel(facts, dated.leg)} on ${day} Have Starlink Wi-Fi?`
-    ),
-    description: safe(
+    title: `Does ${dated.flightNumber}${datedLegLabel(facts, dated.leg)} on ${day} Have Starlink Wi-Fi?`,
+    description:
       answer.firm && dated.seenAt
         ? readBackDescription(seenNote(dated.seenAt), `${answer.headline}.`, plane)
-        : clampMetaDescription(`${answer.headline}.${after}`)
-    ),
+        : clampMetaDescription(`${answer.headline}.${after}`),
   };
 }
 
@@ -5605,13 +5640,10 @@ function flownPageLines(
   const nowSec = unixNow();
   const title = `Did ${flown.flightNumber} on ${monthDay(flown.date, nowSec)} Have Starlink Wi-Fi?`;
   const plane = flownPlaneLine(flown);
-  // The template inserts meta values as they are, and an aircraft type is
-  // text from an outside feed (datedPageLines's rule): cut first, then escape.
+  // Plain text, an aircraft type from an outside feed included, cut to
+  // length here and escaped once by the template (datedPageLines's rule).
   const description = clampMetaDescription(
     `${flownHeadline(flown, nowSec)}.${plane ? ` ${plane}` : ""} ${FLOWN_SCOPE_NOTE}`
-  ).replace(
-    /[&"<>]/g,
-    (c) => ({ "&": "&amp;", '"': "&quot;", "<": "&lt;", ">": "&gt;" })[c] as string
   );
   return {
     siteTitle: title,
@@ -7285,18 +7317,13 @@ const CSV_COLUMN_MEANING: Record<(typeof CSV_COLUMNS)[number], string> = {
     "Date (YYYY-MM-DD) the tail was first found with Starlink, by this tracker or a source it reads; not the install date. Empty when unknown.",
 };
 
-function csvField(value: string | null): string {
-  const v = value ?? "";
-  return /[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
-}
-
 /** Equipped tails as CSV, straight from the DB (never a live scrape). Same
  * gate as the Dataset that advertises it: airline sites with /methodology. */
 const starlinkTailsCsv: Handler = (ctx) => {
   if (ctx.tenant === "ALL" || !ctx.site.features.methodologyPage) return notFound(ctx.site);
   const rows = ctx.reader
     .getStarlinkPlanes()
-    .map((p) => CSV_COLUMNS.map((c) => csvField(p[c])).join(","));
+    .map((p) => CSV_COLUMNS.map((c) => csvCell(p[c])).join(","));
   return text(`${[CSV_COLUMNS.join(","), ...rows].join("\r\n")}\r\n`, "text/csv; charset=utf-8", {
     cache: CACHE.hour,
   });
@@ -8882,8 +8909,13 @@ export function createApp(
         : meterClass;
     const ip = clientIp(req);
     const local = isLocalCaller(ip, req, server);
+    // What the limiter, its crawler exemption and the lookup share count a
+    // caller by: the address no header of the caller's can set. Through
+    // Cloudflare that is `ip` itself; a request that reaches us any other way
+    // is counted by the address it connected from, whatever its headers say.
+    const callerIp = unforgeableIp(req, server);
     if (limitBucket && !local) {
-      if (rateLimited(ip, limitBucket, Date.now())) {
+      if (rateLimited(callerIp, limitBucket, Date.now())) {
         // metricRoute, not the span route: the span form is "/*", and Datadog
         // strips '*' from tag values (see metricRoute). Also counted in
         // HTTP_REQUEST — this early return previously bypassed the
@@ -8899,7 +8931,9 @@ export function createApp(
         // Pages are what search engines index: a DNS-verified Googlebot or
         // Bingbot crawls them past the per-IP budget. The API stays metered.
         const crawler =
-          meterClass === "page" ? await verifiedCrawler(ip, req.headers.get("user-agent")) : null;
+          meterClass === "page"
+            ? await verifiedCrawler(callerIp, req.headers.get("user-agent"))
+            : null;
         if (crawler) {
           metrics.increment(COUNTERS.HTTP_RATE_LIMIT_EXEMPT, { ...tags, crawler });
         } else {
@@ -8956,7 +8990,7 @@ export function createApp(
       meterClass === "api" || meterClass === "ext" || meterClass === "mcp"
         ? {
             caller: meterClass === "mcp" ? "mcp" : classifyLookupCaller(req, url),
-            key: local ? null : `${meterClass}:${ip}`,
+            key: local ? null : `${meterClass}:${callerIp}`,
           }
         : null;
 

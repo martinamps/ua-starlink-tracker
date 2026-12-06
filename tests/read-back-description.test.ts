@@ -8,14 +8,17 @@
  *
  * The time now leads and the caveat closes, and the cut falls on the answer
  * between them. Each mix below is drawn from an /api/check-flight body by the
- * same function the page uses; nothing is fetched.
+ * same function the page uses, filled into the page's template as the server
+ * fills it, and read back from the finished head; nothing is fetched.
  */
 
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { SITES } from "../src/airlines/registry";
 import { type CheckFlightBody, renderFlightAnswer, seenNote } from "../src/client/flight-answer";
 import type { DatedAnswer, FlightFacts, PlaneSwap } from "../src/components/check-flight/types";
-import { datedPageLines, readBackDescription } from "../src/server/app";
+import { datedPageLines, readBackDescription, renderHtml } from "../src/server/app";
 import { printedDay, withDay } from "./helpers";
 
 const SITE = SITES.united;
@@ -71,6 +74,28 @@ const decode = (s: string) =>
     .replace(/&gt;/g, ">")
     .replace(/&amp;/g, "&");
 
+const TEMPLATE = readFileSync(join(import.meta.dir, "..", "index.html"), "utf8");
+
+/**
+ * The description on the finished page: the writer's line filled into the
+ * template, and the attribute read as a browser reads it. The writer hands on
+ * plain text and the template escapes it, once. Whatever a tail holds, the
+ * attribute ends where the line ends and the line comes back whole: a value
+ * left unescaped is cut short at its first quote, and one escaped twice
+ * comes back with an entity in it.
+ */
+function onThePage(lines: { title: string; description: string } | null): string {
+  const page = renderHtml(TEMPLATE, {
+    siteTitle: lines?.title ?? "",
+    siteDescription: lines?.description ?? "",
+  });
+  const head = page.slice(0, page.indexOf("</head>"));
+  const written = head.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? "";
+  expect(written).not.toMatch(/[<>]/);
+  expect(decode(written)).toBe(lines?.description ?? "");
+  return decode(written);
+}
+
 function readBack(
   segments: Segment[],
   seenAt = now - 10 * 60,
@@ -87,7 +112,7 @@ function readBack(
   };
   const lines = datedPageLines(SITE, { ...facts, flightNumber }, dated);
   expect(lines).not.toBeNull();
-  return { description: decode(lines?.description ?? ""), seen: seenNote(seenAt), dated };
+  return { description: onThePage(lines), seen: seenNote(seenAt), dated };
 }
 
 const swap: PlaneSwap = {

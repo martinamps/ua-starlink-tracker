@@ -31,7 +31,8 @@
  *                    status:shed and flight_lookup.untracked only
  *                    (classifyLookupCaller; mcp from the route)          (5)
  *   job, class:      united_check.held only: verifier | discovery, and
- *                    settle | reconfirm (closed unions in united-check-budget.ts) (2, 2)
+ *                    settle | reconfirm (closed unions in united-check-budget.ts) (2, 2);
+ *                    united_check.due_no_flight carries class alone
  *   bucket:          api | mcp | page — http.rate_limited only (the limiter's meter) (3)
  *   http_status:     upstream HTTP status code on vendor.request error/
  *                    rate_limited emits (fr24 only)                  (~10)
@@ -1254,6 +1255,19 @@ export const GAUGES = {
   // holding. tags: airline
   UNITED_CHECK_BUDGET_USED: "united_check.budget_used",
   UNITED_CHECK_BUDGET_LIMIT: "united_check.budget_limit",
+  // Aircraft due a united.com check that the verifier cannot try, because we
+  // hold no coming flight united.com can be asked about. Sampled on every
+  // verifier tick, zero included; a tick whose count cannot be read sends
+  // none. No check is made or held for them, so united_check.held and
+  // vendor.request stay flat: an aircraft parked for days read as a re-check
+  // that was missed. Two counts sit near this one and neither is it: the
+  // flight updater's source.failure{source:flight_schedule, kind:empty} is
+  // each empty schedule answer, any airline's tail, due or not; discovery's
+  // fleet.check_skipped{reason:no_flights} is its own turns. A gauge, not a
+  // counter: the verifier meets the same aircraft on every tick until we hold
+  // a flight for it again.
+  // tags: class (settle|reconfirm), airline
+  UNITED_CHECK_DUE_NO_FLIGHT: "united_check.due_no_flight",
   // Tails with both a Starlink and a named other-provider clean read in the
   // last 7 days — upstream feed disagreement. tags: airline
   CONSENSUS_CONFLICTING_TAILS: "consensus.conflicting_tails",

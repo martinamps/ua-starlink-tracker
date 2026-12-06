@@ -15,6 +15,7 @@ import {
   aircraftTypeFaq,
   typeFactsFor,
 } from "../src/airlines/aircraft-pages";
+import { passedGoalNote } from "../src/airlines/fact-goal";
 import { SITES } from "../src/airlines/registry";
 import { AIRLINE_FACTS, factStamp } from "../src/airlines/rollout-facts";
 import { untrackedAirlineInfo } from "../src/airlines/untracked-airline";
@@ -249,14 +250,21 @@ describe("United's goals for the end of 2026", () => {
   });
 
   test("a widebody page, whose target is its own: the same order, and its own note", () => {
-    const during = "expected to have Starlink during the year.";
+    // "During 2026" is the release's "this year", which its own date prints.
+    // Its "next summer" stays its own, beside the month United said it: the
+    // release prints no 2027, so the citation check would refuse that year.
+    const during = "expected to have Starlink during 2026.";
+    const summer =
+      "United said in June 2026 that it expected its entire widebody fleet to have it by the following summer.";
     const before = targetAnswer("777", BEFORE_TURN);
     expect(before).toContain(during);
+    expect(before).toContain(`${summer} Source: `);
     expect(before).toMatch(/by the following summer\. Source: [^.]+\.$/);
+    expect(before).not.toContain("2027");
     const after = targetAnswer("777", AFTER_TURN);
     expect(after).toMatch(/by the following summer\. Source: [^.]+\. We hold no statement/);
     expect(after.endsWith(WIDEBODY_NOTE)).toBe(true);
-    // "The following summer" is 2027's, read to its last day.
+    // The summer of 2027 is read to its last day.
     const SUMMER = "We hold no statement from United that its whole widebody fleet has Starlink.";
     expect(targetAnswer("777", "2027-09-22T23:59:59Z")).not.toContain(SUMMER);
     expect(targetAnswer("777", "2027-09-23T00:00:00Z").endsWith(`${WIDEBODY_NOTE} ${SUMMER}`)).toBe(
@@ -286,6 +294,84 @@ describe("United's goals for the end of 2026", () => {
       expect(untold).not.toContain(note);
       expect(told).toContain(`Our note: ${note}`);
     }
+  });
+
+  // The November 12 release names two dates. Each is typed, so the fact gains
+  // each note on its own day: with the 2027 date cut, the fact would call the
+  // end of 2027 the future for good, and nothing else here would notice.
+  test("the daily-flights fact carries both its dates, and says each as it passes", () => {
+    const daily = facts.find((f) => f.asOf === "2026-11-12" && /daily flights/.test(f.fact));
+    if (!daily) throw new Error("United's November 12 fact is gone: nothing is tested");
+    expect(daily.fact).toContain("by the end of 2026");
+    expect(daily.fact).toContain("by the end of 2027");
+    expect(daily.goals?.map((g) => g.by)).toEqual(["2026-12-31", "2027-12-31"]);
+    expect(passedGoalNote(daily, Date.parse(BEFORE_TURN))).toBeNull();
+    expect(passedGoalNote(daily, Date.parse(AFTER_TURN))).toBe(FLIGHTS_NOTE);
+    expect(passedGoalNote(daily, Date.parse("2027-12-31T23:59:59Z"))).toBe(FLIGHTS_NOTE);
+    expect(passedGoalNote(daily, Date.parse("2028-01-01T00:00:00Z"))).toBe(
+      `${FLIGHTS_NOTE} ${WHOLE_FLEET_NOTE}`
+    );
+  });
+
+  // The summary is typed text with no goal, so no note can follow it: its
+  // own words have to be true at any clock. It prints as the hub page's lead
+  // and in the status tool's answer.
+  test("the summary dates United's plan and puts it in the past, at either side of the turn", async () => {
+    const summary = united?.summary ?? "";
+    expect(summary).toContain(united?.ownFigure?.words ?? "missing");
+    expect(summary).toContain(
+      "as of November 12, 2026; United then expected to have it on nearly 64% of daily flights by the end of 2026 and to complete installations by the end of 2027."
+    );
+    // No word that puts a date ahead of the reader.
+    expect(summary).not.toMatch(
+      /\b(expects?|plans?|aims?|will|targets?|is due|is on track|is set to|is scheduled|hopes?)\b/i
+    );
+    expect(summary).not.toMatch(/missed|behind|failed|short/i);
+    const ask = async (iso: string) => {
+      const { factory } = at(iso);
+      return toolText(
+        await mcpDirect("ALL", factory, "tools/call", {
+          name: "get_airline_starlink_status",
+          arguments: { airline: "United" },
+        })
+      ).text;
+    };
+    for (const iso of [BEFORE_TURN, AFTER_TURN, "2028-01-01T00:00:00Z"]) {
+      const page = await text(at(iso).app, "/airlines/united", hub);
+      expect(page, iso).toContain(summary);
+      expect(page, iso).not.toContain("United expects nearly 64%");
+      const told = await ask(iso);
+      expect(told, iso).toContain(`Summary, as its page gives it: ${summary}`);
+      expect(told, iso).not.toContain("United expects nearly 64%");
+    }
+  });
+
+  // The live-TV plan was typed "early next year" and printed on /live-tv with
+  // no date beside it.
+  test("the live-TV plan names 2027, is dated on /live-tv, and gains the note when early 2027 is over", async () => {
+    const tv = facts.find((f) => f.topic === "Live TV");
+    if (!tv) throw new Error("United's live-TV fact is gone: nothing is tested");
+    expect(tv.fact).toContain("with plans to reach 700 mainline planes in early 2027.");
+    expect(tv.goals?.map((g) => g.by)).toEqual(["2027-04-30"]);
+    const ua = SITES.united.canonicalHost;
+    // The source is a link, so the sentence is read with its tags taken out.
+    const liveTv = async (iso: string) =>
+      (await text(at(iso).app, "/live-tv", ua)).replace(/<[^>]+>/g, "");
+    const dated = `United's own figures, as of Sep 17, 2026: ${tv.fact} Source.`;
+    for (const iso of [BEFORE_TURN, AFTER_TURN, "2027-04-30T23:59:59Z"]) {
+      const page = await liveTv(iso);
+      expect(page, iso).toContain(dated);
+      expect(page, iso).not.toContain(DEFAULT_NOTE);
+    }
+    expect(await liveTv("2027-05-01T00:00:00Z")).toContain(`${dated} ${DEFAULT_NOTE}`);
+    // The hub's United page: no other goal of United's is without words of
+    // its own, so the default note there is this fact's.
+    expect(await text(at("2027-04-30T23:59:59Z").app, "/airlines/united", hub)).not.toContain(
+      DEFAULT_NOTE
+    );
+    expect(await text(at("2027-05-01T00:00:00Z").app, "/airlines/united", hub)).toContain(
+      DEFAULT_NOTE
+    );
   });
 
   test("no note calls a goal missed, and each is true of the entry", () => {

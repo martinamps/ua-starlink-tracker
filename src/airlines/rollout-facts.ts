@@ -368,8 +368,11 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     trackedCode: "UA",
     status: "installing",
     statusLabel: "Installing",
+    // The plan is dated and in the past tense, in the November 12 release's
+    // words: a summary has no goal to hang a note on, so "United expects …
+    // by the end of 2026" would have called that day the future for good.
     summary:
-      "Starlink on more than 640 aircraft per United's October 20, 2026 results, and on more than half of its daily flights as of November 12, 2026; United expects nearly 64% of daily flights by the end of 2026 and the whole fleet by the end of 2027.",
+      "Starlink on more than 640 aircraft per United's October 20, 2026 results, and on more than half of its daily flights as of November 12, 2026; United then expected to have it on nearly 64% of daily flights by the end of 2026 and to complete installations by the end of 2027.",
     ownFigure: {
       words: "more than 640 aircraft",
       source:
@@ -395,9 +398,14 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         // The whole-fleet-by-2027 clause lives on fact 1: it is in the Q2
         // release, not this one.
-        fact: "United's first Starlink widebody entered transatlantic service in June 2026, the first of nearly 60 United widebody aircraft expected to have Starlink during the year. The entire widebody fleet is expected to have it by the following summer.",
+        fact: "United's first Starlink widebody entered transatlantic service in June 2026, the first of nearly 60 United widebody aircraft expected to have Starlink during 2026. United said in June 2026 that it expected its entire widebody fleet to have it by the following summer.",
         asOf: "2026-06-22",
-        // "During the year" is 2026; "the following summer" is 2027's.
+        // The release, dated June 22, 2026, says "this year" and "by next
+        // summer". The first is typed as its year, which the release's own
+        // date prints. The second stays the release's, beside the month it
+        // was said in: the release prints no 2027, and the citation check
+        // holds a fact to the numbers its source prints. The second goal
+        // reads it as the summer of 2027.
         goals: [
           {
             by: "2026-12-31",
@@ -436,8 +444,10 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // Worded from the release's highlights (220 mainline, the same count the
         // /live-tv FAQ gives), not its body's rounder "more than 200 airplanes".
         topic: "Live TV",
-        fact: "United says live TV streaming on seatback screens is on board more than 220 mainline aircraft for customers in every class of service, up to 700 flights a day, with plans to reach 700 mainline planes early next year.",
+        fact: "United says live TV streaming on seatback screens is on board more than 220 mainline aircraft for customers in every class of service, up to 700 flights a day, with plans to reach 700 mainline planes in early 2027.",
         asOf: "2026-09-17",
+        // The release's "early next year", typed with its year.
+        goals: [{ by: "2027-04-30" }],
         source: {
           label: "United press release (PR Newswire)",
           url: "https://www.prnewswire.com/news-releases/united-teams-up-with-dish-to-broadcast-professional-and-college-football-games-live-on-starlink-enabled-seatback-screens-302882330.html",
@@ -2072,7 +2082,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // Dated by the dateline a reader sees, "Thu, 03 Sep 2026". The <time>
         // element around it carries a template's datetime="2018-03-09", which
         // verify-citations sets aside in favour of the element's own text.
-        fact: "TradeArabia reported on September 3, 2026 that Gulf Air has six Starlink-equipped aircraft after fitting five more Airbus A320neo family aircraft, with 75% of its A320neo fleet now fitted. Gulf Air said it will continue the phased installation of Starlink across its fleet in the coming months.",
+        fact: "TradeArabia reported on September 3, 2026 that Gulf Air has six Starlink-equipped aircraft after fitting five more Airbus A320neo family aircraft, with 75% of its A320neo fleet now fitted. Gulf Air said it would continue the phased installation of Starlink across its fleet in the months from September 2026.",
         asOf: "2026-09-03",
         statedCount: {
           count: 6,
@@ -2586,8 +2596,11 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // "Thanks, Bobby"), though the transcript prints a Dempsey label inside
         // it: "Starlink is gonna start installing in the first quarter, and we
         // will roll that out aircraft by aircraft throughout 2027."
-        fact: "On Frontier's October 28, 2026 earnings call, its chief executive said Starlink Wi-Fi installation begins in the first quarter, and its chief commercial officer said Frontier will roll Starlink out aircraft by aircraft throughout 2027.",
+        fact: "On Frontier's October 28, 2026 earnings call, its chief executive said Starlink Wi-Fi installation begins in the first quarter of 2027, and its chief commercial officer said Frontier will roll Starlink out aircraft by aircraft throughout 2027.",
         asOf: "2026-10-28",
+        // The call's "first quarter" is 2027's: it was held in October 2026,
+        // and the second speaker's sentence runs on into "throughout 2027".
+        goals: [{ by: "2027-03-31" }, { by: "2027-12-31" }],
         brands: ["F9"],
         source: {
           label: "Motley Fool (Frontier Q3 2026 earnings call transcript)",
@@ -3293,6 +3306,22 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           by: "airline",
         },
       },
+      {
+        // Finnair's own release, as its wire service carries it. It speaks of
+        // the 18 new E195-E2s alone: it names no supplier for the aircraft
+        // flying today, and does not mention Starlink, so the entry stays
+        // "No Starlink deal announced" and this is no "chose" for the airline.
+        // The arrival of the jets was ahead when it was said, so it is worded
+        // as then scheduled and carries its last day as a goal.
+        fact: "Finnair said on November 2, 2026 that it had selected SES to deliver in-flight internet connectivity for its 18 new Embraer E195-E2 aircraft, which were then scheduled to join the Finnair fleet starting in Q3 2027 and to operate on Finnair's European flights. Finnair said SES uses OneWeb Low Earth Orbit (LEO) satellites together with SES geostationary (GEO) satellite capacity.",
+        asOf: "2026-11-02",
+        goals: [{ by: "2027-09-30" }],
+        source: {
+          label: "Finnair press release",
+          url: "https://news.cision.com/finnair/r/finnair-chooses-ses-for-home-like-internet-connectivity-onboard-its-e195-e2-aircraft,c4418345",
+          by: "airline",
+        },
+      },
     ],
   },
   {
@@ -3443,8 +3472,13 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         // The release's closing "about Norwegian" lines were rewritten later
         // (they give 2025 figures), so nothing here is taken from them.
-        fact: "Norwegian renewed its partnership with Anuvu and said it had chosen Anuvu to provide new high-speed Wi-Fi on board its fleet, at speeds up to twenty times faster than what was then available. Norwegian expected to start rolling out the new solution within the next year: it is to be installed on Norwegian's new aircraft deliveries in the years to come and gradually rolled out across the fleet.",
+        fact: "Norwegian renewed its partnership with Anuvu and said it had chosen Anuvu to provide new high-speed Wi-Fi on board its fleet, at speeds up to twenty times faster than what was then available. Norwegian expected, in April 2023, to start rolling out the new solution within the next year: it is to be installed on Norwegian's new aircraft deliveries in the years to come and gradually rolled out across the fleet.",
         asOf: "2023-04-20",
+        // "Within the next year" is the release's, and reads as twelve months
+        // or as 2024: no month of ours is typed, the words sit beside the
+        // month they were said in, and the goal is read late, to the end of
+        // 2024, by when either reading is over.
+        goals: [{ by: "2024-12-31" }],
         source: {
           label: "Norwegian press release",
           url: "https://media.uk.norwegian.com/pressreleases/norwegian-signs-agreement-to-improve-onboard-wifi-service-3247547",
@@ -3471,8 +3505,10 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         // The release never says "Wi-Fi", names no aircraft type beyond
         // "Boeing" and no single TUI airline, so neither does this.
-        fact: "TUI Airline's new inflight platform, used on a passenger's own smartphone or tablet, was available on 59 short- and medium-haul Boeing aircraft, with another 15 planes to be equipped later in the year. TUI said it was the first airline worldwide to enable WhatsApp messaging during flights via the Iridium Certus network, bookable by the hour or for the entire flight, with other messaging services like iMessage to be integrated in the coming months.",
+        fact: "TUI Airline's new inflight platform, used on a passenger's own smartphone or tablet, was available on 59 short- and medium-haul Boeing aircraft, with another 15 planes to be equipped later in 2025. TUI said it was the first airline worldwide to enable WhatsApp messaging during flights via the Iridium Certus network, bookable by the hour or for the entire flight, with other messaging services like iMessage to be integrated in the months from July 2025.",
         asOf: "2025-07-17",
+        // The release's "later this year" and "in the coming months".
+        goals: [{ by: "2025-12-31" }],
         source: {
           label: "TUI Group newsroom",
           url: "https://www.tuigroup.com/en/newsroom/news/stream-chat-plan-tui-airline-starts-digital-inflight-experience",
@@ -3509,8 +3545,13 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       "Azul and Viasat announced in August 2024, in a joint release that Viasat issued, Viasat's Ka-band Wi-Fi for seven new Airbus A330-900neo aircraft. The release says the two began providing in-flight connectivity in Brazil in 2021.",
     facts: [
       {
-        fact: "In a joint release that Viasat issued, Azul and Viasat announced that seven aircraft in Azul's new Airbus A330-900neo fleet will be equipped with Viasat's Ka-band in-flight connectivity, with the first aircraft scheduled to enter service the next year. As on Azul's other aircraft types equipped with Viasat's solution, passengers will be able to acquire packages for streaming audio and video, web browsing and messaging. Azul's Chief People and Customer Officer said Azul looked forward to continuing to work closely with Viasat as it builds on its in-flight Wi-Fi experience.",
+        fact: "In a joint release that Viasat issued in August 2024, Azul and Viasat announced that seven aircraft in Azul's new Airbus A330-900neo fleet will be equipped with Viasat's Ka-band in-flight connectivity, with the first aircraft scheduled to enter service the following year. As on Azul's other aircraft types equipped with Viasat's solution, passengers will be able to acquire packages for streaming audio and video, web browsing and messaging. Azul's Chief People and Customer Officer said Azul looked forward to continuing to work closely with Viasat as it builds on its in-flight Wi-Fi experience.",
         asOf: "2024-08-20",
+        // The release, dated August 20, 2024, says "next year" and prints no
+        // 2025, so no year of ours is typed (the citation check holds a fact
+        // to the numbers its source prints): the words sit beside the month
+        // they were said in, and the goal reads them as the end of 2025.
+        goals: [{ by: "2025-12-31" }],
         source: {
           label: "Azul and Viasat joint release, issued by Viasat (PR Newswire)",
           url: "https://www.prnewswire.com/news-releases/azul-entrusts-viasat-to-deliver-advanced-in-flight-connectivity-to-airbus-a330-900neo-fleet-302225743.html",
