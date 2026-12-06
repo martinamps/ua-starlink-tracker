@@ -6,14 +6,18 @@
  */
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { SITES } from "../src/airlines/registry";
 import { getMeta, setMeta, setupTables } from "../src/database/database";
-import { readSourceState } from "../src/database/source-health";
+import { failureKindOf, readSourceState } from "../src/database/source-health";
 import { COUNTERS, GAUGES, metrics } from "../src/observability/metrics";
 import {
+  fetchCloudflareList,
   loadStoredCloudflareRanges,
   readStoredRanges,
   runCloudflareRangesSync,
+  startCloudflareRangesJob,
 } from "../src/scripts/cloudflare-ranges";
 import { API_RATE_LIMIT, createApp } from "../src/server/app";
 import { type SocketPeer, arrivalPath, cameThroughCloudflare } from "../src/server/client-ip";
@@ -26,6 +30,8 @@ import {
   isCloudflareAddress,
   rangeRefusal,
 } from "../src/server/cloudflare-ranges";
+import { type ParsedPrefix, PrefixSet, parseCidr } from "../src/utils/ip-prefix";
+import type { JobClock } from "../src/utils/job-runner";
 import { req } from "./helpers";
 
 // Stand-ins: public ranges outside the built-in list, playing a range
@@ -60,6 +66,20 @@ function freshDb(): Database {
   setupTables(db);
   return db;
 }
+
+/** The stored row as another process's read, or a person's edit, left it. */
+function storeRow(db: Database, added: string[], readAt: number, published = [...V4, ...V6]) {
+  setMeta(
+    db,
+    "cloudflare_ranges",
+    JSON.stringify({ added, published, etag: "stand-in", readAt }),
+    "ALL"
+  );
+}
+
+/** n public ranges outside the built-in list, one per /16. */
+const publicRanges = (n: number, from = 1) =>
+  Array.from({ length: n }, (_, i) => `45.${i + from}.0.0/16`);
 
 function captureMetrics() {
   const increments: Array<{ name: string; tags: Record<string, string | number> }> = [];
@@ -276,8 +296,9 @@ describe("a read of Cloudflare's list", () => {
 
   test("held ranges past the cap: the read that would pass it is refused", async () => {
     const db = freshDb();
-    const held = Array.from({ length: MAX_ADDED_HELD }, (_, i) => `45.${i + 1}.0.0/16`);
-    adoptCloudflareRanges(held);
+    const held = publicRanges(MAX_ADDED_HELD);
+    storeRow(db, held, T0 - 13 * HOUR);
+    loadStoredCloudflareRanges(db);
     const r = await runCloudflareRangesSync(db, {
       fetchList: serving(answer([...V4, ...held, NEW_V4])),
       now: T0,
@@ -373,6 +394,7 @@ describe("arrivalPath", () => {
       [plain({ "x-forwarded-for": `192.0.2.1, ${BUILT_IN_EDGE}` }), peer(PROXY), "cloudflare"],
       [plain({}), peer(BUILT_IN_EDGE), "cloudflare"],
       [plain({}), peer(`::ffff:${BUILT_IN_EDGE}`), "cloudflare"],
+      [plain({ "x-forwarded-for": `::ffff:${BUILT_IN_EDGE}` }), peer(PROXY), "cloudflare"],
       [plain({ "x-forwarded-for": BUILT_IN_EDGE }), peer(null), "no_peer"],
       [plain({}), peer("127.0.0.1"), "local"],
       [plain({}), peer("::1"), "local"],
@@ -428,5 +450,384 @@ describe("through the limiter: a range Cloudflare adds", () => {
     const app = createApp(freshDb());
     await app.dispatch(req("/api/fleet-summary", HOST));
     expect(captured.increments.some((i) => i.name === COUNTERS.HTTP_UNVERIFIED)).toBe(false);
+  });
+});
+
+describe("the caps and bounds, at their exact edges", () => {
+  async function readOnce(body: string, held: string[] = []) {
+    const db = freshDb();
+    if (held.length > 0) {
+      storeRow(db, held, T0 - 13 * HOUR);
+      loadStoredCloudflareRanges(db);
+    }
+    return runCloudflareRangesSync(db, { fetchList: serving(body), now: T0 });
+  }
+
+  test("a read adds 4 new ranges, and is refused whole at 5", async () => {
+    expect((await readOnce(answer([...V4, ...publicRanges(4)]))).adding).toHaveLength(4);
+    const five = await readOnce(answer([...V4, ...publicRanges(5)]));
+    expect(five.outcome).toBe("refused");
+    expect(addedCloudflareRanges()).toEqual([]);
+  });
+
+  test("16 ranges are held beyond the built-in list, and a read that would make 17 is refused", async () => {
+    const fifteen = publicRanges(15);
+    const ok = await readOnce(answer([...V4, ...fifteen, NEW_V4]), fifteen);
+    expect(ok.outcome).toBe("success");
+    expect(addedCloudflareRanges()).toHaveLength(16);
+
+    const sixteen = publicRanges(16);
+    const over = await readOnce(answer([...V4, ...sixteen, NEW_V4]), sixteen);
+    expect(over.outcome).toBe("refused");
+    expect(isCloudflareAddress(NEW_V4_EDGE)).toBe(false);
+  });
+
+  test("a read of 64 entries is taken, and one of 65 refused", async () => {
+    // Repeats of a built-in range: nothing new, so only the count decides.
+    const fill = (n: number) => answer([...V4, ...Array(n - 22).fill(V4[0])]);
+    expect((await readOnce(fill(64))).outcome).toBe("success");
+    const r65 = await readOnce(fill(65));
+    expect(r65.outcome).toBe("refused");
+  });
+
+  test("a read listing 11 of the 22 built-in ranges is taken, and one listing 10 refused", async () => {
+    const half = BUILT_IN_CLOUDFLARE_RANGES.slice(0, 11);
+    const v4 = (l: readonly string[]) => l.filter((c) => !c.includes(":"));
+    const v6 = (l: readonly string[]) => l.filter((c) => c.includes(":"));
+    expect((await readOnce(answer(v4(half), v6(half)))).outcome).toBe("success");
+    const ten = half.slice(0, 10);
+    expect((await readOnce(answer(v4(ten), v6(ten)))).outcome).toBe("refused");
+  });
+
+  test("small blocks at the built-in ranges' starts don't count as listing them", async () => {
+    const starts = BUILT_IN_CLOUDFLARE_RANGES.map((c) =>
+      c.includes(":") ? `${c.split("/")[0]}/48` : `${c.split("/")[0]}/24`
+    );
+    const r = await readOnce(
+      answer(
+        starts.filter((c) => !c.includes(":")),
+        starts.filter((c) => c.includes(":"))
+      )
+    );
+    expect(r.outcome).toBe("refused");
+    const prefix = (cidr: string) => parseCidr(cidr) as ParsedPrefix;
+    const small = new PrefixSet([prefix("104.16.0.0/24")]);
+    expect(small.containsPrefix(prefix("104.16.0.0/13"))).toBe(false);
+    expect(small.containsPrefix(prefix("104.16.0.0/25"))).toBe(true);
+  });
+
+  test("a good read is due at exactly twelve hours, and not a moment before", async () => {
+    const db = freshDb();
+    let reads = 0;
+    const counting = async () => {
+      reads++;
+      return answer();
+    };
+    await runCloudflareRangesSync(db, { fetchList: counting, now: T0 });
+    const early = await runCloudflareRangesSync(db, {
+      fetchList: counting,
+      now: T0 + 12 * HOUR - 1,
+    });
+    expect(early.outcome).toBe("not_due");
+    const onTime = await runCloudflareRangesSync(db, { fetchList: counting, now: T0 + 12 * HOUR });
+    expect(onTime.outcome).toBe("success");
+    expect(reads).toBe(2);
+  });
+
+  test("the 16 cap binds what is trusted, not only the list returned", () => {
+    const db = freshDb();
+    const twenty = publicRanges(20);
+    storeRow(db, twenty, T0);
+    expect(loadStoredCloudflareRanges(db)).toEqual(twenty.slice(0, 16));
+    expect(isCloudflareAddress("45.16.0.1")).toBe(true);
+    for (const n of [17, 18, 19, 20]) expect(isCloudflareAddress(`45.${n}.0.1`)).toBe(false);
+  });
+});
+
+describe("a second read with an addition held", () => {
+  test("adds nothing again, stores the range once, and counts it once", async () => {
+    const db = freshDb();
+    const list = serving(answer([...V4, NEW_V4]));
+    const first = await runCloudflareRangesSync(db, { fetchList: list, now: T0 });
+    expect(first.adding).toEqual([NEW_V4]);
+    const second = await runCloudflareRangesSync(db, { fetchList: list, now: T0 + 13 * HOUR });
+    expect(second).toMatchObject({ outcome: "success", adding: [], missing: 0, unpublished: 0 });
+    expect(readStoredRanges(db)).toMatchObject({ added: [NEW_V4], readAt: T0 + 13 * HOUR });
+    expect(addedCloudflareRanges()).toEqual([NEW_V4]);
+    expect(
+      captured.increments.filter((i) => i.name === COUNTERS.CLOUDFLARE_RANGE_ADDED)
+    ).toHaveLength(1);
+  });
+});
+
+describe("a pass that isn't due takes in the stored row", () => {
+  test("a range another process's read added is trusted at this process's next pass", async () => {
+    const db = freshDb();
+    // This process booted with nothing stored; another then read and stored NEW_V4.
+    loadStoredCloudflareRanges(db);
+    storeRow(db, [NEW_V4], T0, [...V4, NEW_V4, ...V6]);
+    expect(isCloudflareAddress(NEW_V4_EDGE)).toBe(false);
+
+    let reads = 0;
+    const r = await runCloudflareRangesSync(db, {
+      fetchList: async () => {
+        reads++;
+        return answer();
+      },
+      now: T0 + HOUR,
+    });
+    expect(r).toMatchObject({ outcome: "not_due", missing: 0, unpublished: 0 });
+    expect(reads).toBe(0);
+    expect(isCloudflareAddress(NEW_V4_EDGE)).toBe(true);
+  });
+
+  test("a range removed from the row by the documented edit stops being trusted, with no restart", async () => {
+    const db = freshDb();
+    await runCloudflareRangesSync(db, {
+      fetchList: serving(answer([...V4, NEW_V4], [...V6, NEW_V6])),
+      now: T0,
+    });
+    expect(isCloudflareAddress(NEW_V4_EDGE)).toBe(true);
+
+    const doc = readFileSync(join(import.meta.dir, "..", "docs/OBSERVABILITY.md"), "utf8");
+    const removal = doc.match(/<!-- remove-added-range -->\s*```sql\n([\s\S]*?)```/)?.[1];
+    expect(removal).toBeDefined();
+    expect(removal).toContain("'203.0.113.0/24'");
+    db.run((removal as string).replaceAll("203.0.113.0/24", NEW_V4));
+
+    const r = await runCloudflareRangesSync(db, { now: T0 + HOUR });
+    expect(r.outcome).toBe("not_due");
+    expect(isCloudflareAddress(NEW_V4_EDGE)).toBe(false);
+    expect(isCloudflareAddress(NEW_V6_EDGE)).toBe(true);
+    expect(readStoredRanges(db).added).toEqual([NEW_V6]);
+  });
+
+  test("a stored row widened by hand is checked again, so it can't widen the trust", async () => {
+    const db = freshDb();
+    storeRow(db, ["0.0.0.0/1", "10.0.0.0/8", NEW_V4, ...publicRanges(20)], T0);
+    await runCloudflareRangesSync(db, { now: T0 + HOUR });
+    expect(isCloudflareAddress("8.8.8.8")).toBe(false);
+    expect(isCloudflareAddress(PROXY)).toBe(false);
+    expect(isCloudflareAddress(NEW_V4_EDGE)).toBe(true);
+    expect(addedCloudflareRanges()).toHaveLength(16);
+  });
+});
+
+describe("the real read", () => {
+  type Seen = { url: string; init: RequestInit };
+  function fakeFetch(reply: () => Response) {
+    const seen: Seen[] = [];
+    const fetchImpl = async (url: string, init: RequestInit) => {
+      seen.push({ url, init });
+      return reply();
+    };
+    return { seen, fetchImpl };
+  }
+  const bytes = (n: number) => "x".repeat(n);
+  const LIMIT = 64 * 1024;
+
+  test("asks Cloudflare's own secure address, refuses redirects, and runs under a timeout", async () => {
+    const f = fakeFetch(() => new Response(answer()));
+    expect(await fetchCloudflareList({ fetchImpl: f.fetchImpl })).toBe(answer());
+    expect(f.seen).toHaveLength(1);
+    const [{ url, init }] = f.seen;
+    expect(url).toBe("https://api.cloudflare.com/client/v4/ips");
+    expect(init.redirect).toBe("error");
+    expect(init.signal).toBeInstanceOf(AbortSignal);
+    expect((init.signal as AbortSignal).aborted).toBe(false);
+    expect(new Headers(init.headers).get("user-agent")).toContain("ua-starlink-tracker");
+  });
+
+  test("an error status is thrown, and counted as the failure it is", async () => {
+    for (const [status, kind] of [
+      [503, "error"],
+      [403, "blocked"],
+      [429, "blocked"],
+    ] as const) {
+      const f = fakeFetch(() => new Response(answer(), { status }));
+      const err = await fetchCloudflareList({ fetchImpl: f.fetchImpl }).catch((e) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect(failureKindOf(err)).toBe(kind);
+    }
+  });
+
+  test("takes a body of exactly 64 KB, and refuses one byte more", async () => {
+    const at = fakeFetch(() => new Response(bytes(LIMIT)));
+    expect(await fetchCloudflareList({ fetchImpl: at.fetchImpl })).toHaveLength(LIMIT);
+    const over = fakeFetch(() => new Response(bytes(LIMIT + 1)));
+    await expect(fetchCloudflareList({ fetchImpl: over.fetchImpl })).rejects.toThrow("ran past");
+  });
+
+  test("counts bytes, not characters", async () => {
+    // 32,769 two-byte characters: under 64 K characters, over 64 KB.
+    const f = fakeFetch(() => new Response("é".repeat(LIMIT / 2 + 1)));
+    await expect(fetchCloudflareList({ fetchImpl: f.fetchImpl })).rejects.toThrow("ran past");
+    const ok = fakeFetch(() => new Response("é".repeat(LIMIT / 2)));
+    expect(await fetchCloudflareList({ fetchImpl: ok.fetchImpl })).toBe("é".repeat(LIMIT / 2));
+  });
+
+  test("a declared length past the limit is refused before the body is read", async () => {
+    let pulled = 0;
+    const body = new ReadableStream<Uint8Array>({
+      pull(c) {
+        if (pulled === 1024) return c.close();
+        pulled++;
+        c.enqueue(new Uint8Array(1024));
+      },
+    });
+    const f = fakeFetch(
+      () => new Response(body, { headers: { "content-length": String(LIMIT + 1) } })
+    );
+    await expect(fetchCloudflareList({ fetchImpl: f.fetchImpl })).rejects.toThrow("declared");
+    expect(pulled).toBeLessThanOrEqual(1);
+  });
+
+  describe("over a real socket, on this machine only", () => {
+    let server: ReturnType<typeof Bun.serve>;
+    let base: string;
+    const hits: string[] = [];
+    let sent = 0;
+    const TOTAL = 32 * 1024 * 1024;
+    const CHUNK = 16 * 1024;
+
+    beforeEach(() => {
+      hits.length = 0;
+      sent = 0;
+      server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: (r) => {
+          const path = new URL(r.url).pathname;
+          hits.push(path);
+          if (path === "/list") return new Response(answer());
+          if (path === "/redirect") {
+            return new Response(null, { status: 302, headers: { location: `${base}/list` } });
+          }
+          if (path === "/down") return new Response("down", { status: 503 });
+          if (path === "/huge") {
+            return new Response(
+              new ReadableStream<Uint8Array>({
+                async pull(c) {
+                  if (sent >= TOTAL) return c.close();
+                  // Paced, so what was sent when the read gave up is what it asked for.
+                  await new Promise((res) => setTimeout(res, 1));
+                  sent += CHUNK;
+                  c.enqueue(new Uint8Array(CHUNK).fill(120));
+                },
+              })
+            );
+          }
+          if (path === "/drip") {
+            return new Response(
+              new ReadableStream<Uint8Array>({
+                async pull(c) {
+                  c.enqueue(new TextEncoder().encode(" "));
+                  await new Promise((res) => setTimeout(res, 50));
+                },
+              })
+            );
+          }
+          if (path === "/silent") return new Promise<Response>(() => {});
+          return new Response("no", { status: 404 });
+        },
+      });
+      base = `http://127.0.0.1:${server.port}`;
+    });
+    afterEach(() => server.stop(true));
+
+    test("reads a plain answer", async () => {
+      expect(await fetchCloudflareList({ url: `${base}/list` })).toBe(answer());
+    });
+
+    test("a redirect is refused, and its target never asked", async () => {
+      const err = await fetchCloudflareList({ url: `${base}/redirect` }).catch((e) => e);
+      expect(err).toBeInstanceOf(Error);
+      expect(hits).toEqual(["/redirect"]);
+    });
+
+    test("an error status is thrown", async () => {
+      await expect(fetchCloudflareList({ url: `${base}/down` })).rejects.toThrow("HTTP 503");
+    });
+
+    test("a huge body is cut at the limit, not read whole", async () => {
+      const err = await fetchCloudflareList({ url: `${base}/huge` }).catch((e) => e);
+      const sentWhenRefused = sent;
+      expect(String(err)).toContain("ran past");
+      expect(sentWhenRefused).toBeLessThan(TOTAL / 4);
+    });
+
+    test("a body that never ends, or headers that never come, are cut at the timeout", async () => {
+      for (const path of ["/drip", "/silent"]) {
+        const started = Date.now();
+        const err = await fetchCloudflareList({ url: `${base}${path}`, timeoutMs: 300 }).catch(
+          (e) => e
+        );
+        expect(err).toBeInstanceOf(Error);
+        expect(failureKindOf(err)).toBe("timeout");
+        expect(Date.now() - started).toBeLessThan(5000);
+      }
+    });
+  });
+});
+
+describe("the wiring at boot", () => {
+  const boot = readFileSync(join(import.meta.dir, "..", "server.ts"), "utf8");
+  const at = (text: string) => boot.indexOf(text);
+
+  test("the stored ranges are trusted before the app serves, with or without jobs", () => {
+    const load = at("\nloadStoredCloudflareRanges(db);\n");
+    expect(load).toBeGreaterThan(at("migrate(db);"));
+    expect(load).toBeLessThan(at("createApp(db)"));
+    expect(load).toBeLessThan(at("Bun.serve("));
+    expect(load).toBeLessThan(at("if (JOBS_ENABLED)"));
+  });
+
+  test("the refresh job is started with the other jobs", () => {
+    const start = at("  track(startCloudflareRangesJob(db));\n");
+    expect(start).toBeGreaterThan(at("if (JOBS_ENABLED)"));
+    expect(start).toBeLessThan(at('info("Background jobs disabled (DISABLE_JOBS=1)")'));
+  });
+
+  test("the job reads 90 seconds after boot, then passes hourly", async () => {
+    let now = T0;
+    const timeouts: Array<{ fn: () => void; ms: number }> = [];
+    const intervals: Array<{ fn: () => void; ms: number }> = [];
+    const clock: JobClock = {
+      now: () => now,
+      setTimeout: (fn, ms) => {
+        timeouts.push({ fn, ms });
+        return 0 as unknown as ReturnType<typeof setTimeout>;
+      },
+      setInterval: (fn, ms) => {
+        intervals.push({ fn, ms });
+        return 0 as unknown as ReturnType<typeof setInterval>;
+      },
+      clearTimeout: () => {},
+      clearInterval: () => {},
+    };
+    const db = freshDb();
+    let reads = 0;
+    const handle = startCloudflareRangesJob(db, {
+      clock,
+      fetchList: async () => {
+        reads++;
+        return answer([...V4, NEW_V4]);
+      },
+    });
+    try {
+      expect(timeouts.map((t) => t.ms)).toEqual([90 * 1000]);
+      expect(intervals.map((i) => i.ms)).toEqual([HOUR]);
+      timeouts[0].fn();
+      await new Promise((r) => setTimeout(r, 10));
+      expect(reads).toBe(1);
+      expect(isCloudflareAddress(NEW_V4_EDGE)).toBe(true);
+      expect(readStoredRanges(db).readAt).toBe(T0);
+      now += HOUR;
+      intervals[0].fn();
+      await new Promise((r) => setTimeout(r, 10));
+      expect(reads).toBe(1);
+    } finally {
+      handle.stop();
+    }
   });
 });
