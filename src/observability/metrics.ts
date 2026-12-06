@@ -84,14 +84,19 @@
  *                    not_found (normalizeAnswerKind)                     (5)
  *   via:             plan.view: link | form (normalizePlanVia)           (2)
  *   found:           plan.view: found | none (normalizePlanFound)        (2)
- *   source:          source.* metrics only: SourceId in database/source-health.ts (16).
+ *   source:          source.* metrics only: SourceId in database/source-health.ts (17).
  *                    (scraper.sync and others carry their own `source` values)
  *   kind:            source.failure: error | timeout | blocked | empty | refused |
- *                    partial                                         (6)
+ *                    partial                                         (6);
+ *                    missing | unpublished — cloudflare_ranges.differ only
+ *                    (normalizeRangeDrift)                            (2)
+ *   reason:          http.unverified only: no_peer | local | no_hop |
+ *                    unlisted_edge | direct (normalizeArrivalPath)    (5)
  */
 
 import { detectAirline } from "../airlines/flight-number";
 import { AIRLINES, SUBFLEET_KEYS, operatorIatas, resolveSite } from "../airlines/registry";
+import { ARRIVAL_PATHS } from "../server/client-ip";
 import { CHROME_EXTENSION_ID } from "../utils/chrome-extension";
 import { tracer } from "./tracer";
 import {
@@ -943,6 +948,19 @@ export function normalizeSheetHoldReason(raw: string | null | undefined): string
   return raw === "vanished" || raw === "failed" ? raw : "other";
 }
 
+const ARRIVAL_PATH_SET: ReadonlySet<string> = new Set(ARRIVAL_PATHS);
+
+/** http.unverified's `reason`: how a request with no verified address arrived. */
+export function normalizeArrivalPath(raw: string | null | undefined): string {
+  return raw && ARRIVAL_PATH_SET.has(raw) ? raw : "other";
+}
+
+/** cloudflare_ranges.differ's `kind`: published but not trusted (`missing`),
+ * or trusted but no longer published (`unpublished`). */
+export function normalizeRangeDrift(raw: string | null | undefined): string {
+  return raw === "missing" || raw === "unpublished" ? raw : "other";
+}
+
 // ============ Metric Names ============
 
 /**
@@ -1029,6 +1047,16 @@ export const COUNTERS = {
   // Over the page limit but served: a reverse-DNS-verified search crawler —
   //   the http.rate_limited tags plus crawler (googlebot|bingbot)
   HTTP_RATE_LIMIT_EXEMPT: "http.rate_limit_exempt",
+  // A request that reached the socket with no hop in Cloudflare's ranges, so
+  //   the limiter counts it by the address it connected from
+  //   (client-ip.ts arrivalPath). In-process renders have no socket and are
+  //   never counted. tags: reason (no_peer|local|no_hop|unlisted_edge|direct,
+  //   normalizeArrivalPath), tenant, airline, client_class, ext_version
+  HTTP_UNVERIFIED: "http.unverified",
+  // A range from Cloudflare's published list added to the trust list at run
+  //   time (scripts/cloudflare-ranges.ts); the range itself is in the log
+  //   line. tags: airline:all
+  CLOUDFLARE_RANGE_ADDED: "cloudflare_ranges.added",
 
   // united_fleet.starlink_status changed (consensus verdict flipped)
   // tags: fleet, from (confirmed|negative|unknown), to, airline
@@ -1311,6 +1339,14 @@ export const GAUGES = {
 
   // Starlink RFC 8805 geofeed prefix count — tags: airline:all
   GEOFEED_PREFIXES: "geofeed.prefixes",
+
+  // Cloudflare's edge ranges we trust: built-in plus added at run time —
+  //   tags: airline:all. And how that list differs from the last good read
+  //   of Cloudflare's published one, hourly — tags: kind (missing: published,
+  //   not trusted | unpublished: trusted, no longer published,
+  //   normalizeRangeDrift), airline:all
+  CLOUDFLARE_RANGES_HELD: "cloudflare_ranges.held",
+  CLOUDFLARE_RANGES_DIFFER: "cloudflare_ranges.differ",
 
   // ADS-B shadow KPIs per sweep. accuracy = match/(match+mismatch); blind_share
   // = no_assignment share of airborne tails that have any upcoming_flights row

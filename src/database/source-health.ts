@@ -40,6 +40,7 @@ export type SourceId =
   | "sec_filings"
   | "bts"
   | "starlink_geofeed"
+  | "cloudflare_ranges"
   | "adsb";
 
 /** Closed set: it is a metric tag. */
@@ -191,6 +192,15 @@ export const SOURCES: Record<SourceId, SourceDef> = {
     quietAfterHours: DAILY_QUIET_HOURS,
     scopes: () => ["ALL"],
     optional: true,
+  },
+  // Read twice a day and retried hourly after a failure, so a day and a
+  // quarter quiet is a dozen failed reads: past the day within which a new
+  // Cloudflare range should be trusted.
+  cloudflare_ranges: {
+    label: "Cloudflare's published address ranges",
+    cadence: "twice a day",
+    quietAfterHours: 30,
+    scopes: () => ["ALL"],
   },
   // Some of a thousand-tail fleet is always in range of a receiver, so a
   // sweep that observed no aircraft was answered with nothing. Its failures

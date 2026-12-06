@@ -112,6 +112,24 @@ describe("the limit past Cloudflare goes by the connecting address", () => {
     expect(refused(s)).toBe(30);
   });
 
+  // The exemption is judged by the address the request names (clientIp) and
+  // then confirmed by the socket, never by the verified address alone: that
+  // address is the socket's own loopback for any call made on this machine,
+  // so judging by it would exempt every header-less local call.
+  test("a loopback socket that names no address is metered", async () => {
+    for (const own of ["127.0.0.1", "::1", "::ffff:127.0.0.1"]) {
+      const s = await statuses(freshApp(), OVER, () => ({}), peer(own));
+      expect(refused(s), own).toBe(30);
+    }
+  });
+
+  test("a loopback socket that names a loopback address is not", async () => {
+    for (const headers of [{ "x-forwarded-for": "127.0.0.1" }, { "x-real-ip": "::1" }]) {
+      const s = await statuses(freshApp(), OVER, () => headers, peer("127.0.0.1"));
+      expect(s).not.toContain(429);
+    }
+  });
+
   test("two connecting addresses are two callers", async () => {
     const app = freshApp();
     const first = await statuses(app, OVER, () => ({ "x-forwarded-for": CONNECTS_FROM }));

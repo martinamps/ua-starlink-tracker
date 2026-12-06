@@ -22,6 +22,10 @@ import { startAlaskaFieldReportJob } from "./src/scripts/alaska-field-report";
 import { startAlaskaTrackerJob } from "./src/scripts/alaska-tracker";
 import { startAlaskaVerifier } from "./src/scripts/alaska-verifier";
 import { startBtsSyncJob } from "./src/scripts/bts-sync";
+import {
+  loadStoredCloudflareRanges,
+  startCloudflareRangesJob,
+} from "./src/scripts/cloudflare-ranges";
 import { startFreshnessEmitter } from "./src/scripts/data-freshness";
 import { startFaaRegistryJob } from "./src/scripts/faa-registry";
 import { startFleetDiscovery } from "./src/scripts/fleet-discovery";
@@ -68,6 +72,8 @@ const JOBS_ENABLED = process.env.DISABLE_JOBS !== "1";
 const db = openDatabase();
 migrate(db);
 refreshSheetOwnedFleetMeta(db);
+// Before the first request: Cloudflare ranges earlier reads added.
+loadStoredCloudflareRanges(db);
 // Before createApp: the app reads the key once, to serve its key file.
 const indexNowKey = indexNowOn() ? ensureIndexNowKey(db) : null;
 const app = createApp(db);
@@ -348,6 +354,10 @@ if (JOBS_ENABLED) {
 
   // BTS FGK monthly shadow ingest (daily check; ingests when a new month posts).
   track(startBtsSyncJob(db));
+
+  // Cloudflare's published edge ranges, read twice a day: a range Cloudflare
+  // adds is trusted without a deploy (src/server/cloudflare-ranges.ts).
+  track(startCloudflareRangesJob(db));
 
   // Starlink RFC 8805 geofeed → backs the passenger-verify dark-launch probe.
   if (passengerVerifyEnabled) track(startGeofeedJob(db));
