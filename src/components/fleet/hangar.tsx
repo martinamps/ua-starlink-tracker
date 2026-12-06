@@ -1,4 +1,5 @@
 import { type CSSProperties, Fragment } from "react";
+import { HANGAR_ID } from "../../client/view-count";
 import { isStarlinkProvider } from "../../database/sql/equipped";
 import type {
   FleetFamily,
@@ -293,7 +294,7 @@ export function HangarFloor({
   const verifying =
     count("verification_needed") + [...reported.keys()].filter((t) => !fitting.has(t)).length;
   return (
-    <section className={SECTION_WIDE}>
+    <section id={HANGAR_ID} className={SECTION_WIDE}>
       <h2 className={H2}>Every aircraft</h2>{" "}
       <p className="mt-1 mb-3 text-sm text-secondary">
         One square per aircraft, colored by Wi-Fi system.

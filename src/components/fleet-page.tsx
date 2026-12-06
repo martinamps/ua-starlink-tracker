@@ -362,6 +362,15 @@ export default function FleetPage({
         unknownLabel={labels.unknown.toLowerCase()}
         airlineCounts={airlineCounts}
       />{" "}
+      {/* Straight after the type list: per type, then per aircraft. Below the
+          pipeline it sat 14 screens down an iPhone SE; here about 3. */}
+      <HangarFloor
+        families={data.families}
+        marks={marks}
+        typeLinks={typeLinkByFamily}
+        labels={labels}
+        airlineCounts={airlineCounts}
+      />{" "}
       <InTheAir pulse={data.pulse} site={site} basemapHref={basemapHref} />{" "}
       <InstallPaceSection pace={data.installPace} projectionHref={installRateHref} />{" "}
       <InstallPipelineSection
@@ -370,15 +379,7 @@ export default function FleetPage({
         movements={data.movements}
         fitting={data.sheetFitting}
       />{" "}
-      <OfficialAnchorsSection anchors={data.anchors} />{" "}
-      <HangarFloor
-        families={data.families}
-        marks={marks}
-        typeLinks={typeLinkByFamily}
-        labels={labels}
-        airlineCounts={airlineCounts}
-      />{" "}
-      <CarrierSection carriers={data.carriers} />{" "}
+      <OfficialAnchorsSection anchors={data.anchors} /> <CarrierSection carriers={data.carriers} />{" "}
       <TailRegistry
         allTails={data.allTails}
         marks={marks}

@@ -89,6 +89,8 @@
  *                    not_found (normalizeAnswerKind)                     (5)
  *   via:             plan.view: link | form (normalizePlanVia)           (2)
  *   found:           plan.view: found | none (normalizePlanFound)        (2)
+ *   part:            fleet_page.view: fleet | hangar (normalizeFleetPart) (2)
+ *   screen:          fleet_page.view: narrow | wide (normalizeScreenWidth) (2)
  *   source:          source.* metrics only: SourceId in database/source-health.ts (17).
  *                    (scraper.sync and others carry their own `source` values)
  *   kind:            source.failure: error | timeout | blocked | empty | refused |
@@ -108,7 +110,9 @@ import { tracer } from "./tracer";
 import {
   ANSWER_KINDS,
   type AnswerKind,
+  FLEET_PARTS,
   FLOWN_SAID,
+  type FleetPart,
   type FlownSaid,
   PLAN_FOUNDS,
   PLAN_VIAS,
@@ -118,6 +122,8 @@ import {
   ROUTE_LINE_ANSWERS,
   type RouteLineAction,
   type RouteLineAnswer,
+  SCREEN_WIDTHS,
+  type ScreenWidth,
 } from "./view-words";
 
 export type Tags = Record<string, string | number>;
@@ -868,6 +874,16 @@ export function normalizeRouteLineAnswer(raw: string | null | undefined): RouteL
   return ROUTE_LINE_ANSWERS.find((a) => a === raw) ?? null;
 }
 
+// fleet_page.view (server/view-count.ts): both words are ones a browser
+// sends; any other text is refused, never counted.
+export function normalizeFleetPart(raw: string | null | undefined): FleetPart | null {
+  return FLEET_PARTS.find((p) => p === raw) ?? null;
+}
+
+export function normalizeScreenWidth(raw: string | null | undefined): ScreenWidth | null {
+  return SCREEN_WIDTHS.find((w) => w === raw) ?? null;
+}
+
 // flown.report (server/flown-report.ts): `action` is the one word a browser
 // sends; `outcome` and `answer` are the server's own.
 export function normalizeFlownSaid(raw: string | null | undefined): FlownSaid | null {
@@ -1271,6 +1287,15 @@ export const COUNTERS = {
   //   (found | none: whether it listed any flight). Once per view, wherever
   //   the plan was drawn. Never the airports or the date.
   PLAN_VIEW: "plan.view",
+  // A fleet list (/fleet) looked at in a browser, and its hangar ("Every
+  //   aircraft", one square per plane) on a screen (client/view-count.ts
+  //   watchFleetViews) — tags: airline, part (fleet: the page on a screen;
+  //   hangar: at least 100 px of its squares on a screen, once per view),
+  //   screen (narrow: under 768 px, where the page folds its long lists;
+  //   wide). Hangar over fleet, per screen, is how many visits reach the
+  //   picture. Fresh arrivals only, like flight_answer.view. Never the page,
+  //   a tail or the visitor.
+  FLEET_PAGE_VIEW: "fleet_page.view",
   // "Tell me if this changes" (database/flight-notice.ts) — tags: airline,
   //   action (subscribed | unsubscribed: a browser's tap; sent: a notice the
   //   push service took; gone: the browser had dropped the subscription, so

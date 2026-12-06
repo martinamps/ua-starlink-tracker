@@ -33,3 +33,14 @@ export type RouteLineAnswer = (typeof ROUTE_LINE_ANSWERS)[number];
 /** A traveller's answer on a flown flight: it had Starlink, or it didn't. */
 export const FLOWN_SAID = ["had", "didnt"] as const;
 export type FlownSaid = (typeof FLOWN_SAID)[number];
+
+/** A part of a fleet list (/fleet) on a screen: `fleet` the page itself,
+ * `hangar` its picture of every aircraft. Hangar over fleet is how many
+ * visits reach the picture. */
+export const FLEET_PARTS = ["fleet", "hangar"] as const;
+export type FleetPart = (typeof FLEET_PARTS)[number];
+
+/** The screen it was on: `narrow` under 768 px, where the page folds its long
+ * lists (src/client/entries/fleet.ts), `wide` the rest. */
+export const SCREEN_WIDTHS = ["narrow", "wide"] as const;
+export type ScreenWidth = (typeof SCREEN_WIDTHS)[number];
