@@ -18,11 +18,13 @@
  * has both; a machine without one of them skips, and says so.
  */
 
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { type Browser, type BrowserContext, type Route, chromium } from "playwright";
 import { closeFR24Transport, fr24Fetch } from "../src/api/fr24-browser-transport";
 import { sleep } from "../src/utils/sleep";
+import { closeBrowser } from "./helpers";
 
 function whyNot(): string | null {
   if (!existsSync("/proc/self/stat")) return "no /proc on this system";
@@ -105,6 +107,13 @@ interface Launched {
 const launched: Launched[] = [];
 let vendorFails = false;
 
+// Playwright's profile and artifacts folders, and the stealth plugin's
+// profile, which its own "disconnected" listener deletes.
+const BROWSER_TEMP = /^(playwright[_-]|puppeteer_dev_profile-)/;
+const browserTemp = () => readdirSync(tmpdir()).filter((name) => BROWSER_TEMP.test(name));
+let tempBefore = new Set<string>();
+const tempLeft = () => browserTemp().filter((name) => !tempBefore.has(name));
+
 function newest(): Launched {
   const last = launched.at(-1);
   if (!last) throw new Error("the transport launched no browser");
@@ -162,17 +171,32 @@ beforeAll(() => {
   };
 });
 
+beforeEach(() => {
+  tempBefore = new Set(browserTemp());
+});
+
 afterEach(async () => {
   vendorFails = false;
-  // Inside the hook's own five seconds, so a close that hangs fails its test and not the hook.
+  // Well inside the hook's own timeout, so a close that hangs fails its test and not the hook.
   await Promise.race([closeFR24Transport().catch(() => {}), sleep(4_000)]);
   for (const { pid } of launched) {
     try {
       process.kill(-pid, "SIGKILL");
     } catch {}
   }
+  // The folders go once each browser has exited and reported it, a little
+  // after its processes: otherwise the file can end first and leave them.
+  const deadline = Date.now() + 5_000;
+  while (
+    (launched.some(({ browser }) => browser.isConnected()) || tempLeft().length > 0) &&
+    Date.now() < deadline
+  ) {
+    await sleep(50);
+  }
   launched.length = 0;
-});
+  await closeBrowser(undefined);
+  expect(tempLeft(), `temp folders left in ${tmpdir()}`).toEqual([]);
+}, 15_000);
 
 afterAll(() => {
   browserType.launch = launchUnderGuard;
@@ -288,9 +312,9 @@ describe.skipIf(WHY_NOT !== null)("closing the plane lookup's browser", () => {
 
     const started = performance.now();
     await closeFR24Transport();
-    // Ours is 3 s. Playwright's own close gives up at 30 s, and a caller that
-    // waited for that would be here no sooner.
-    expect(performance.now() - started).toBeLessThan(20_000);
+    // Ours is 3 s; 8 leaves a slow machine room and still fails a wait raised
+    // to 10 s, or Playwright's own 30 s.
+    expect(performance.now() - started).toBeLessThan(8_000);
     expect(aliveInGroup(pid).length).toBeGreaterThan(0);
 
     // Nobody waits on the stopped browser now. The close we left goes on
