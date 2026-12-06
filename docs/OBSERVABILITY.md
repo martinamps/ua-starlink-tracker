@@ -556,13 +556,23 @@ counts do not move with where an answer is drawn (by the server, by a live
 re-check, from an API call), which the request counts on `/api/check-flight`
 and `/api/plan-route` do.
 
-- `flight_answer.view` (tags: `airline`, `answer`): a dated flight answer,
-  body `answer yes|no|likely|unknown|not_found`. `likely` is any estimate with
-  odds, high or low; a yes on some legs is `yes`; `not_found` is an answer
-  that was an error. On an airline site it is the dated page, counted after
-  its live re-check settles (with what the re-check drew) or when the visitor
-  leaves first (with what was on the screen). On the hub (`airline:all`) it
-  is each answered search of the form with a date.
+- `flight_answer.view` (tags: `airline`, `answer`, and `surface` on an
+  answer that is not a dated one): a flight answer, body
+  `answer|nodate|recent yes|no|likely|unknown|not_found`. `likely` is any
+  estimate with odds, high or low; a yes on some legs is `yes`; `not_found`
+  is an answer that was an error. `answer` is a dated answer and carries no
+  `surface`: on an airline site the dated page, counted after its live
+  re-check settles (with what the re-check drew) or when the visitor leaves
+  first (with what was on the screen); on the hub (`airline:all`) each
+  answered search of the form with a date. `nodate` is `surface:undated`, the
+  undated flight page's verdict: the assigned departure's yes or no where it
+  leads the page (`unknown` where a sooner departure is unheld), else the
+  usual answer its opening prints (odds are `likely`, "no history yet"
+  `unknown`). `recent` is `surface:recent`, one per "Your flights" row whose
+  answer a homepage drew; a row that failed or whose date passed sends
+  nothing. The dated count as it read before the two were added is
+  `flight_answer.view{!surface:undated AND !surface:recent}`; the whole
+  count, every answer seen, is the metric unfiltered.
 - `plan.view` (tags: `airline`, `via`, `found`): a plan, body
   `plan link|form found|none`. `via:link` is the planner opened at an address
   that names two airports, as a link or the homepage's route search does;
@@ -579,13 +589,15 @@ and `/api/plan-route` do.
   said: `no`, or `odds` (a forecast). The line is drawn only where the
   route's page lists a likely flight (70% or more, or a Starlink plane
   assigned) other than the one asked, that beats a forecast's own figure;
-  so `shown` over `flight_answer.view{answer:no|likely}` is how many answers
-  had a better flight to offer, and `opened` over `shown` the use rate.
+  so `shown` over the dated `flight_answer.view{answer:no|likely}` (no
+  `surface`) is how many answers had a better flight to offer, and `opened` over `shown` the use rate.
 
 Once per view: sent the first time the page is visible and not a prerender;
 an answer or plan the page arrived with is not sent again on a reload or a
 step back (the browser's navigation type), while each search a visitor sends
-from a form is. "Your flights" rows, preloads and prefetches send nothing.
+from a form is. "Your flights" rows follow the same rule: counted on a fresh
+arrival at the homepage, not on its reload. Preloads and prefetches send
+nothing.
 
 Who is counted. A count needs a POST with `Sec-Fetch-Site: same-origin` from a
 `client_class:browser` agent whose body is exactly one of the lines; every
