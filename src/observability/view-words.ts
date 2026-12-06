@@ -20,6 +20,16 @@ export type PlanVia = (typeof PLAN_VIAS)[number];
 export const PLAN_FOUNDS = ["found", "none"] as const;
 export type PlanFound = (typeof PLAN_FOUNDS)[number];
 
+/** The route line under a no or odds answer: `shown` once the answer it sits
+ * under is counted as looked at, `opened` its link followed. */
+export const ROUTE_LINE_ACTIONS = ["shown", "opened"] as const;
+export type RouteLineAction = (typeof ROUTE_LINE_ACTIONS)[number];
+
+/** What the answer under it said: a no, or odds (the view count's `likely`).
+ * Words short enough that "next opened odds" fits the beacon's 16 bytes. */
+export const ROUTE_LINE_ANSWERS = ["no", "odds"] as const;
+export type RouteLineAnswer = (typeof ROUTE_LINE_ANSWERS)[number];
+
 /** A traveller's answer on a flown flight: it had Starlink, or it didn't. */
 export const FLOWN_SAID = ["had", "didnt"] as const;
 export type FlownSaid = (typeof FLOWN_SAID)[number];

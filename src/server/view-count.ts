@@ -26,6 +26,8 @@ import {
   normalizeAnswerKind,
   normalizePlanFound,
   normalizePlanVia,
+  normalizeRouteLineAction,
+  normalizeRouteLineAnswer,
   normalizeScopeTag,
 } from "../observability/metrics";
 import { BASE_RESPONSE_HEADERS } from "../utils/constants";
@@ -49,11 +51,19 @@ export function readViewLine(
     const found = normalizePlanFound(words[2]);
     return via && found ? { counter: COUNTERS.PLAN_VIEW, tags: { via, found } } : null;
   }
+  if (words[0] === "next" && words.length === 3) {
+    const action = normalizeRouteLineAction(words[1]);
+    const answer = normalizeRouteLineAnswer(words[2]);
+    return action && answer
+      ? { counter: COUNTERS.FLIGHT_ANSWER_ROUTE_LINE, tags: { action, answer } }
+      : null;
+  }
   return null;
 }
 
 /**
- * POST /static/seen/tap with the body "answer {kind}" or "plan {via} {found}".
+ * POST /static/seen/tap with the body "answer {kind}", "plan {via} {found}"
+ * or "next {shown|opened} {no|odds}".
  * Always 202 for a POST, counted or not, so the answer tells a prober nothing;
  * any other method is a 405.
  */

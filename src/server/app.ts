@@ -194,6 +194,7 @@ import {
   buildRouteFlightBoard,
   routeBoardDateOk,
 } from "../api/route-flights";
+import { routeNextFor } from "../api/route-next";
 import { clientScriptResponse } from "../client/bundle";
 import {
   type AssignedLeg,
@@ -5052,6 +5053,51 @@ function assignedNoLeg(verdict: ShownVerdict, body: DatedAnswer["body"]): Assign
   return { tail: a.tail, origin, destination, departure_time: a.departure || null };
 }
 
+/**
+ * A dated page's answer with the routes its no or odds line may point to
+ * (src/api/route-next.ts): the route its own plane flies, when it names one,
+ * and the page's own route. Pages only, where the route page serves; a yes
+ * and a date the route page can't take get none.
+ */
+function withRouteNext(
+  ctx: RequestContext,
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  dated: DatedAnswer | undefined,
+  facts?: FlightFacts
+): DatedAnswer | undefined {
+  if (!dated || dated.body.error || dated.body.hasStarlink === true) return dated;
+  if (!ctx.site.features.routePlannerPage || !routeBoardDateOk(dated.date)) return dated;
+  const pair = (o: string | null | undefined, d: string | null | undefined) => {
+    const origin = toIata(o);
+    const destination = toIata(d);
+    return /^[A-Z]{3}$/.test(origin) && /^[A-Z]{3}$/.test(destination)
+      ? { origin, destination }
+      : null;
+  };
+  const seg = dated.body.fallback?.segments?.[0];
+  const answered = seg
+    ? pair(seg.origin, seg.destination)
+    : dated.assignedLeg
+      ? pair(dated.assignedLeg.origin, dated.assignedLeg.destination)
+      : null;
+  const first = facts?.routes[0];
+  const lead = first
+    ? pair(first.departure_airport, first.arrival_airport)
+    : pair(dated.leg?.origin, dated.leg?.destination);
+  try {
+    const routeNext = routeNextFor(cfg, reader, dated.flightNumber, dated.date, {
+      answered,
+      lead,
+    });
+    return routeNext.length > 0 ? { ...dated, routeNext } : dated;
+  } catch (err) {
+    // The answer stands without its next step.
+    logError(`Route line failed for ${dated.flightNumber} ${dated.date}`, err);
+    return dated;
+  }
+}
+
 /** datedAnswer, with the verdict it was rendered from. */
 async function datedShown(
   cfg: AirlineConfig,
@@ -5444,8 +5490,8 @@ const checkFlightPage: Handler = async (ctx) => {
       ctx.url.searchParams.get("destination")
     );
     const shown = date ? await datedShown(cfg, reader, fn, date, legParse) : undefined;
-    const dated = shown?.dated;
     if (!reader.flightNumberHasData(variants)) {
+      const dated = withRouteNext(ctx, cfg, reader, shown?.dated);
       const flown = flownAnswer(ctx, cfg, reader, dated);
       const flownReports = pageReportLegs(ctx, cfg, reader, shown, flown);
       countShareShown(ctx, dated);
@@ -5483,12 +5529,13 @@ const checkFlightPage: Handler = async (ctx) => {
       fn,
       variants,
       legParse.leg,
-      datedAnswerLegs(dated),
+      datedAnswerLegs(shown?.dated),
       {
         storedSightings: true,
-        unheldDepartures: !dated,
+        unheldDepartures: !shown?.dated,
       }
     );
+    const dated = withRouteNext(ctx, cfg, reader, shown?.dated, facts);
     countShareShown(ctx, dated, facts);
     const flown = flownAnswer(ctx, cfg, reader, dated, facts);
     const flownReports = pageReportLegs(ctx, cfg, reader, shown, flown);

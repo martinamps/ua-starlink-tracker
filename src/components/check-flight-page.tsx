@@ -144,6 +144,7 @@ export function answerContext(
     ...(dated.dayLegs?.length ? { dayLegs: dated.dayLegs } : {}),
     ...(dated.seenAt ? { seenAt: dated.seenAt } : {}),
     ...(dated.assignedLeg ? { assignedLeg: dated.assignedLeg } : {}),
+    ...(dated.routeNext?.length ? { routeNext: dated.routeNext } : {}),
   };
 }
 
