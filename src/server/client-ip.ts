@@ -64,7 +64,9 @@ function lastHop(req: Request): string | undefined {
  *
  *   cloudflare     the hop is in Cloudflare's ranges (cloudflare-ranges.ts)
  *   no_peer        the socket had closed before we asked who it was
- *   local          a loopback socket that names no hop: a call on this machine
+ *   local          the call started on this machine or its container
+ *                  network: a loopback socket that names no hop, or a hop
+ *                  our proxy wrote that is itself a private address
  *   no_hop         our proxy forwarded it without writing the hop
  *   unlisted_edge  the hop is outside the ranges, yet the request carries
  *                  Cloudflare's cf-ray: an edge in a range we don't hold, or
@@ -90,6 +92,7 @@ export function arrivalPath(req: Request, server: SocketPeer): ArrivalPath {
     const written = lastHop(req);
     if (!written) return LOOPBACK.has(p) ? "local" : "no_hop";
     hop = bareAddress(written);
+    if (PRIVATE_RANGES.contains(hop)) return "local";
   }
   if (isCloudflareAddress(hop)) return "cloudflare";
   return req.headers.has("cf-ray") ? "unlisted_edge" : "direct";
@@ -135,25 +138,4 @@ export function capBucket(ip: string): string {
   const parsed = ipToBigint(bareAddress(ip));
   if (!parsed) return ip;
   return parsed.v6 ? `v6:${(parsed.value >> 64n).toString(16)}` : bareAddress(ip);
-}
-
-export const ADDRESS_GROUPS = ["cloudflare", "local", "direct", "unknown"] as const;
-export type AddressGroup = (typeof ADDRESS_GROUPS)[number];
-
-/**
- * Which way a request reached us, as one of four words, so a metric or log
- * can tell real callers from our own without carrying an address:
- * `cloudflare` came through Cloudflare's edge (every public visitor);
- * `local` came from this machine or its container network with no outside
- * hop in front (the proxy's health check, our own jobs); `direct` is a public
- * address that reached the origin around Cloudflare; `unknown` has no socket
- * address at all. The hop is read as `cameThroughCloudflare` reads it.
- */
-export function addressGroup(req: Request, server: SocketPeer): AddressGroup {
-  const peer = server.requestIP(req)?.address;
-  if (peer === undefined) return "unknown";
-  if (cameThroughCloudflare(req, server)) return "cloudflare";
-  if (!PRIVATE_RANGES.contains(bareAddress(peer))) return "direct";
-  const hop = req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
-  return !hop || PRIVATE_RANGES.contains(bareAddress(hop)) ? "local" : "direct";
 }

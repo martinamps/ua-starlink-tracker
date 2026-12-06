@@ -13,7 +13,7 @@ import { join } from "node:path";
 import { SITES } from "../src/airlines/registry";
 import { COUNTERS, metrics } from "../src/observability";
 import { createApp } from "../src/server/app";
-import { addressGroup } from "../src/server/client-ip";
+import { arrivalPath } from "../src/server/client-ip";
 import { NOTICE_PREFIX } from "../src/server/flight-notice";
 import { FLOWN_REPORT_PATH } from "../src/server/flown-report";
 import { PASSENGER_PROBE_PATH } from "../src/server/passenger-detect";
@@ -1028,18 +1028,19 @@ describe("what the guard counts", () => {
     }
   });
 
-  test("the address leaves only as its group", () => {
+  test("the address leaves only as its arrival path", () => {
     const cases: Array<[ReturnType<typeof at>, string]> = [
       [at("172.64.1.1"), "cloudflare"],
       [at("2606:4700::1"), "cloudflare"],
       [at("127.0.0.1", "172.64.1.1"), "cloudflare"],
       [at("10.0.1.5", "198.51.100.7, 172.64.1.1"), "cloudflare"],
       [at("127.0.0.1"), "local"],
-      [at("::ffff:10.0.1.5"), "local"],
       [at("10.0.1.5", "10.0.1.1"), "local"],
+      [at("127.0.0.1", "198.51.100.7, 10.0.1.1"), "local"],
+      [at("::ffff:10.0.1.5"), "no_hop"],
       [at("198.51.100.7"), "direct"],
       [at("10.0.1.5", "198.51.100.7"), "direct"],
-      [at(null), "unknown"],
+      [at(null), "no_peer"],
     ];
     for (const [{ peer, forwarded }, group] of cases) {
       const req = new Request(`https://${UA}/mcp`, {
@@ -1049,7 +1050,7 @@ describe("what the guard counts", () => {
           "cf-connecting-ip": "203.0.113.9",
         },
       });
-      expect([forwarded, addressGroup(req, peer)]).toEqual([forwarded, group]);
+      expect([forwarded, arrivalPath(req, peer)]).toEqual([forwarded, group]);
     }
   });
 

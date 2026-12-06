@@ -22,14 +22,14 @@ import {
   COUNTERS,
   classifyRequest,
   metrics,
-  normalizeAddressGroup,
+  normalizeArrivalPath,
   normalizeBodyOutcome,
   normalizeHttpMethod,
 } from "../observability";
 import { BASE_RESPONSE_HEADERS } from "../utils/constants";
 import { createLogThrottle } from "../utils/log-throttle";
 import { warn } from "../utils/logger";
-import { type AddressGroup, type SocketPeer, addressGroup } from "./client-ip";
+import { type ArrivalPath, type SocketPeer, arrivalPath } from "./client-ip";
 import { CACHE, text } from "./respond";
 
 export const MAX_REQUEST_BODY_BYTES = 64 * 1024;
@@ -60,16 +60,17 @@ const NO_SCOPE: BodyScope = { route: "unmatched", tenant: "unknown", airline: "u
 /** Who sent a no-length request and where to, read once as it arrives. */
 interface Caller {
   scope: BodyScope;
-  group: AddressGroup;
+  group: ArrivalPath | "other";
   clientClass: string;
 }
 
-const UNREAD_CALLER: Caller = { scope: NO_SCOPE, group: "unknown", clientClass: "unknown" };
+const UNREAD_CALLER: Caller = { scope: NO_SCOPE, group: "other", clientClass: "unknown" };
 
 /**
  * Read before the body: once a runtime cuts a body off, the socket and its
- * address are gone. Only the address group is kept, never the address. A
- * fault here must not change the answer, so it leaves the caller unknown.
+ * address are gone. Only the arrival path is kept, never the address. A
+ * fault here must not change the answer, so it leaves the caller unknown
+ * (group `other`).
  */
 function readCaller(
   req: Request,
@@ -79,7 +80,7 @@ function readCaller(
   try {
     return {
       scope: scopeOf(req),
-      group: normalizeAddressGroup(addressGroup(req, server)),
+      group: normalizeArrivalPath(arrivalPath(req, server)),
       clientClass: classifyRequest(req, new URL(req.url)),
     };
   } catch {
@@ -91,7 +92,7 @@ function readCaller(
 interface Settled {
   outcome: BodyOutcome;
   route: string;
-  group: AddressGroup;
+  group: ArrivalPath | "other";
 }
 
 /**

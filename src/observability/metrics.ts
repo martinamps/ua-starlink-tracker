@@ -40,8 +40,10 @@
  *                    settle | reconfirm (closed unions in united-check-budget.ts) (2, 2);
  *                    united_check.due_no_flight carries class alone
  *   bucket:          api | mcp | page — http.rate_limited only (the limiter's meter) (3)
- *   address_group:   cloudflare | local | direct | unknown — http.body_unsized
- *                    only (addressGroup in server/client-ip.ts)          (4)
+ *   address_group:   http.body_unsized only: cloudflare | no_peer | local |
+ *                    no_hop | unlisted_edge | direct | other
+ *                    (normalizeArrivalPath, the same words as
+ *                    http.unverified's reason)                           (7)
  *   http_status:     upstream HTTP status code on vendor.request error/
  *                    rate_limited emits (fr24 only)                  (~10)
  *   result:          three disjoint enums share this key, so a `sum by {result}`
@@ -100,12 +102,13 @@
  *                    missing | unpublished — cloudflare_ranges.differ only
  *                    (normalizeRangeDrift)                            (2)
  *   reason:          http.unverified only: no_peer | local | no_hop |
- *                    unlisted_edge | direct (normalizeArrivalPath)    (5)
+ *                    unlisted_edge | direct (normalizeArrivalPath; arrivalPath
+ *                    in server/client-ip.ts)                          (5)
  */
 
 import { detectAirline } from "../airlines/flight-number";
 import { AIRLINES, SUBFLEET_KEYS, operatorIatas, resolveSite } from "../airlines/registry";
-import { ADDRESS_GROUPS, ARRIVAL_PATHS, type AddressGroup } from "../server/client-ip";
+import { ARRIVAL_PATHS, type ArrivalPath } from "../server/client-ip";
 import { DROP_REASON_WORDS } from "../utils/checking-browser";
 import { CHROME_EXTENSION_ID } from "../utils/chrome-extension";
 import { tracer } from "./tracer";
@@ -751,12 +754,6 @@ export function normalizeBodyOutcome(raw: string | null | undefined): BodyOutcom
   return raw && BODY_OUTCOME_SET.has(raw) ? (raw as BodyOutcome) : "other";
 }
 
-const ADDRESS_GROUP_SET: ReadonlySet<string> = new Set(ADDRESS_GROUPS);
-
-export function normalizeAddressGroup(raw: string | null | undefined): AddressGroup {
-  return raw && ADDRESS_GROUP_SET.has(raw) ? (raw as AddressGroup) : "unknown";
-}
-
 /** airline tag for a reader/tenant scope: the hub scope is `all`, not an airline. */
 export function normalizeScopeTag(scope: string): string {
   return scope === "ALL" ? "all" : normalizeAirlineTag(scope);
@@ -1061,9 +1058,12 @@ export function normalizeBrowserDropReason(raw: string | null | undefined): stri
 
 const ARRIVAL_PATH_SET: ReadonlySet<string> = new Set(ARRIVAL_PATHS);
 
-/** http.unverified's `reason`: how a request with no verified address arrived. */
-export function normalizeArrivalPath(raw: string | null | undefined): string {
-  return raw && ARRIVAL_PATH_SET.has(raw) ? raw : "other";
+/**
+ * How a request with a socket arrived: http.unverified's `reason` and
+ * http.body_unsized's `address_group`, one list for both.
+ */
+export function normalizeArrivalPath(raw: string | null | undefined): ArrivalPath | "other" {
+  return raw && ARRIVAL_PATH_SET.has(raw) ? (raw as ArrivalPath) : "other";
 }
 
 /** cloudflare_ranges.differ's `kind`: published but not trusted (`missing`),
@@ -1160,7 +1160,8 @@ export const COUNTERS = {
   // A request that states no body length (Transfer-Encoding), as the body
   // guard (server/request-body.ts) settled it before the app ran — tags:
   //   outcome (passed | a refusal's reason, normalizeBodyOutcome), route,
-  //   method, tenant, airline, client_class, address_group. `passed` ones
+  //   method, tenant, airline, client_class, address_group (arrivalPath's
+  //   words, normalizeArrivalPath). `passed` ones
   //   also reach http.request; refused ones reach nothing else.
   HTTP_BODY_UNSIZED: "http.body_unsized",
 
