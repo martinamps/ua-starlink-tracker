@@ -163,6 +163,10 @@ interface FleetPageProps {
   installRateHref?: string | null;
   /** The /routes coastline image; without it the in-the-air block draws no map. */
   basemapHref?: string | null;
+  /** The schedule's own newest write and the request's second, for the
+   * in-the-air block's count and its quiet-schedule rule. */
+  scheduleAt: number | null;
+  now: number;
   /** The answer to /fleet?q=, when the visit carried one. */
   search?: FleetSearchResult | null;
   /** The query as typed, refilled into the box. */
@@ -201,6 +205,8 @@ export default function FleetPage({
   typeLinks = [],
   installRateHref = null,
   basemapHref = null,
+  scheduleAt,
+  now,
   search = null,
   searchValue,
   asOf,
@@ -325,7 +331,13 @@ export default function FleetPage({
         typeLinks={typeLinkByFamily}
         unknownLabel={labels.unknown.toLowerCase()}
       />{" "}
-      <InTheAir pulse={data.pulse} site={site} basemapHref={basemapHref} />{" "}
+      <InTheAir
+        pulse={data.pulse}
+        site={site}
+        basemapHref={basemapHref}
+        scheduleAt={scheduleAt}
+        now={now}
+      />{" "}
       <InstallPaceSection pace={data.installPace} projectionHref={installRateHref} />{" "}
       <InstallPipelineSection
         progress={data.progress}
