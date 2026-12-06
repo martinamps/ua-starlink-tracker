@@ -7,9 +7,11 @@
  * (source.failure, source.hours_since_success) and logged, and the next
  * hourly pass tries again.
  *
- * Every pass also gauges the held list against the last good read, so a
- * range the rule left out (or Cloudflare dropped) stays visible until a
- * person settles it.
+ * Every pass, due or not, first takes in the stored row, so a process trusts
+ * what another one's read added (a deploy's overlap) and drops what a person
+ * removed from the row by hand, within the hour and without a restart. Then
+ * it gauges the held list against the last good read, so a range the rule
+ * left out (or Cloudflare dropped) stays visible until a person settles it.
  */
 
 import type { Database } from "bun:sqlite";
@@ -25,7 +27,7 @@ import {
   parseCloudflareAnswer,
   reviewCloudflareRead,
 } from "../server/cloudflare-ranges";
-import { type JobHandle, startJob } from "../utils/job-runner";
+import { type JobClock, type JobHandle, startJob } from "../utils/job-runner";
 import { info, error as logError, warn } from "../utils/logger";
 
 const CLOUDFLARE_IPS_URL = "https://api.cloudflare.com/client/v4/ips";
@@ -50,23 +52,33 @@ export interface StoredCloudflareRanges {
   readAt: number | null;
 }
 
-export function readStoredRanges(db: Database): StoredCloudflareRanges {
+type RowState = "ok" | "absent" | "unreadable";
+
+function readRow(db: Database): { stored: StoredCloudflareRanges; state: RowState } {
   const empty = { added: [], published: [], etag: null, readAt: null };
   const raw = getMeta(db, META_KEY, META_SCOPE);
-  if (!raw) return empty;
+  if (!raw) return { stored: empty, state: "absent" };
   try {
-    const o = JSON.parse(raw) as Partial<StoredCloudflareRanges>;
+    const o = JSON.parse(raw) as Partial<StoredCloudflareRanges> | null;
+    if (!o || !Array.isArray(o.added)) return { stored: empty, state: "unreadable" };
     const strings = (v: unknown): string[] =>
       Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
     return {
-      added: strings(o.added),
-      published: strings(o.published),
-      etag: typeof o.etag === "string" ? o.etag : null,
-      readAt: typeof o.readAt === "number" ? o.readAt : null,
+      stored: {
+        added: strings(o.added),
+        published: strings(o.published),
+        etag: typeof o.etag === "string" ? o.etag : null,
+        readAt: typeof o.readAt === "number" ? o.readAt : null,
+      },
+      state: "ok",
     };
   } catch {
-    return empty;
+    return { stored: empty, state: "unreadable" };
   }
+}
+
+export function readStoredRanges(db: Database): StoredCloudflareRanges {
+  return readRow(db).stored;
 }
 
 /** At boot: trust what earlier reads added. Each entry is checked again. */
@@ -81,17 +93,51 @@ export function loadStoredCloudflareRanges(db: Database): readonly string[] {
 
 export type FetchCloudflareList = () => Promise<string>;
 
-const fetchCloudflareList: FetchCloudflareList = async () => {
-  const res = await fetch(CLOUDFLARE_IPS_URL, {
+export interface CloudflareReadOptions {
+  /** Stand-ins only: tests point the read at a local server or a fake fetch. */
+  url?: string;
+  timeoutMs?: number;
+  fetchImpl?: (url: string, init: RequestInit) => Promise<Response>;
+}
+
+/** The real read. The answer is believed only as Cloudflare's own over TLS,
+ * so a redirect is refused (it could lead to a plain address or another
+ * host), and a body is read no further than the size limit. */
+export async function fetchCloudflareList(opts: CloudflareReadOptions = {}): Promise<string> {
+  const res = await (opts.fetchImpl ?? fetch)(opts.url ?? CLOUDFLARE_IPS_URL, {
     headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    redirect: "error",
+    signal: AbortSignal.timeout(opts.timeoutMs ?? FETCH_TIMEOUT_MS),
   });
-  if (!res.ok) throw new Error(`Cloudflare's list answered HTTP ${res.status}`);
-  const body = await res.text();
-  if (body.length > MAX_BODY_BYTES)
-    throw new Error(`Cloudflare's list ran to ${body.length} bytes`);
-  return body;
-};
+  if (!res.ok) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`the list answered HTTP ${res.status}`);
+  }
+  return readCapped(res, MAX_BODY_BYTES);
+}
+
+async function readCapped(res: Response, maxBytes: number): Promise<string> {
+  const declared = Number(res.headers.get("content-length") ?? 0);
+  if (declared > maxBytes) {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`the list declared ${declared} bytes, more than ${maxBytes}`);
+  }
+  if (!res.body) return "";
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw new Error(`the list ran past ${maxBytes} bytes`);
+    }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
+}
 
 export type CloudflareSyncOutcome = "success" | "refused" | "error" | "not_due";
 
@@ -119,15 +165,41 @@ function emitGauges(published: readonly string[]): { missing: number; unpublishe
 }
 
 /**
- * One pass: read Cloudflare's list if a good read is due, add what passes
- * the rule, and gauge the held list against the last good read.
+ * Trust exactly what the stored row holds, checked by the rule again: the
+ * row is what every process shares, and the only place a range is removed.
+ * A row that is missing or unreadable changes nothing here: dropping every
+ * added range on a bad edit would put their visitors behind one count, and
+ * past 4 held no read could add them back. The next good read rewrites it.
+ */
+function takeInStored(db: Database): StoredCloudflareRanges {
+  const { stored, state } = readRow(db);
+  if (state === "unreadable") {
+    logError("cloudflare-ranges: stored list unreadable; the list held stays");
+  }
+  if (state !== "ok") return stored;
+  const before = addedCloudflareRanges();
+  const kept = adoptCloudflareRanges(stored.added);
+  const gained = kept.filter((cidr) => !before.includes(cidr));
+  const lost = before.filter((cidr) => !kept.includes(cidr));
+  if (gained.length > 0 || lost.length > 0) {
+    info(
+      `cloudflare-ranges: took in the stored list; trusting ${gained.join(", ") || "nothing new"}, no longer trusting ${lost.join(", ") || "nothing"}`
+    );
+  }
+  return stored;
+}
+
+/**
+ * One pass: take in the stored row, read Cloudflare's list if a good read is
+ * due, add what passes the rule, and gauge the held list against the last
+ * good read.
  */
 export async function runCloudflareRangesSync(
   db: Database,
   opts: { fetchList?: FetchCloudflareList; now?: number; force?: boolean } = {}
 ): Promise<CloudflareSyncResult> {
   const now = opts.now ?? Date.now();
-  const stored = readStoredRanges(db);
+  const stored = takeInStored(db);
   const due = opts.force || stored.readAt === null || now - stored.readAt >= READ_EVERY_MS;
   if (!due) return { outcome: "not_due", adding: [], ...emitGauges(stored.published) };
 
@@ -150,17 +222,26 @@ export async function runCloudflareRangesSync(
     };
     const read = parseCloudflareAnswer(body);
     if ("refused" in read) return refuse(read.refused);
-    const review = reviewCloudflareRead(read, addedCloudflareRanges());
+    const published = [...read.ipv4, ...read.ipv6].map((cidr) => cidr.trim());
+    // The row again, in the same write: a person's removal, or another
+    // process's read, during the fetch is kept, not written over.
+    const review = db
+      .transaction(() => {
+        takeInStored(db);
+        const r = reviewCloudflareRead(read, addedCloudflareRanges());
+        if (r.refused) return r;
+        adoptCloudflareRanges(r.added);
+        setMeta(
+          db,
+          META_KEY,
+          JSON.stringify({ added: r.added, published, etag: read.etag, readAt: now }),
+          META_SCOPE
+        );
+        return r;
+      })
+      .immediate();
     if (review.refused) return refuse(review.refused);
 
-    adoptCloudflareRanges(review.added);
-    const published = [...read.ipv4, ...read.ipv6].map((cidr) => cidr.trim());
-    setMeta(
-      db,
-      META_KEY,
-      JSON.stringify({ added: review.added, published, etag: read.etag, readAt: now }),
-      META_SCOPE
-    );
     recordSourceSuccess(db, "cloudflare_ranges", META_SCOPE, now);
     for (const cidr of review.adding) {
       metrics.increment(COUNTERS.CLOUDFLARE_RANGE_ADDED, { airline: "all" });
@@ -179,13 +260,17 @@ export async function runCloudflareRangesSync(
   });
 }
 
-export function startCloudflareRangesJob(db: Database): JobHandle {
+export function startCloudflareRangesJob(
+  db: Database,
+  opts: { clock?: JobClock; fetchList?: FetchCloudflareList } = {}
+): JobHandle {
   return startJob({
     name: "cloudflare_ranges",
     intervalMs: HOUR_MS,
     initialDelayMs: 90 * 1000,
+    clock: opts.clock,
     run: async () => {
-      await runCloudflareRangesSync(db);
+      await runCloudflareRangesSync(db, { fetchList: opts.fetchList, now: opts.clock?.now() });
     },
   });
 }
