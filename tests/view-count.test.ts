@@ -19,15 +19,19 @@ import {
   COUNTERS,
   metrics,
   normalizeAnswerKind,
+  normalizeFleetPart,
   normalizePlanFound,
   normalizePlanVia,
   normalizeRouteLineAction,
   normalizeRouteLineAnswer,
+  normalizeScreenWidth,
 } from "../src/observability/metrics";
 import {
   ANSWER_KINDS,
+  FLEET_PARTS,
   ROUTE_LINE_ACTIONS,
   ROUTE_LINE_ANSWERS,
+  SCREEN_WIDTHS,
 } from "../src/observability/view-words";
 import { API_RATE_LIMIT, createApp } from "../src/server/app";
 import { VIEW_TAP_PATH, readViewLine } from "../src/server/view-count";
@@ -126,7 +130,39 @@ describe("the words", () => {
     }
   });
 
+  test("a fleet list and its hangar are a part and a screen width", () => {
+    expect(readViewLine("fleet narrow")).toEqual({
+      counter: COUNTERS.FLEET_PAGE_VIEW,
+      tags: { part: "fleet", screen: "narrow" },
+    });
+    expect(readViewLine("hangar wide")).toEqual({
+      counter: COUNTERS.FLEET_PAGE_VIEW,
+      tags: { part: "hangar", screen: "wide" },
+    });
+    for (const bad of [
+      "hangar",
+      "fleet",
+      "hangar tall",
+      "hangar narrow wide",
+      "hangar  narrow",
+      "Hangar narrow",
+      "squares narrow",
+      "narrow hangar",
+    ]) {
+      expect(readViewLine(bad), bad).toBeNull();
+    }
+    for (const bad of [null, undefined, "", "Fleet", "constructor", "page", "narrow "]) {
+      expect(normalizeFleetPart(bad)).toBeNull();
+      expect(normalizeScreenWidth(bad)).toBeNull();
+    }
+  });
+
   test("every line fits the beacon's sixteen bytes", () => {
+    for (const part of FLEET_PARTS) {
+      for (const screen of SCREEN_WIDTHS) {
+        expect(`${part} ${screen}`.length).toBeLessThanOrEqual(16);
+      }
+    }
     for (const kind of ANSWER_KINDS) expect(`answer ${kind}`.length).toBeLessThanOrEqual(16);
     expect("plan form found".length).toBeLessThanOrEqual(16);
     for (const action of ROUTE_LINE_ACTIONS) {
@@ -191,6 +227,24 @@ describe("the count", () => {
     expect(res.headers.get("Set-Cookie")).toBeNull();
     expect(counted(counter)).toEqual([tags]);
     expect(views()).toHaveLength(1);
+  });
+
+  test.each([
+    [UA, "hangar narrow", { airline: "united", part: "hangar", screen: "narrow" }],
+    [UA, "fleet wide", { airline: "united", part: "fleet", screen: "wide" }],
+    [AS, "hangar wide", { airline: "alaska", part: "hangar", screen: "wide" }],
+    [HUB, "fleet narrow", { airline: "all", part: "fleet", screen: "narrow" }],
+  ])("%s %s is the site, the part and the screen", async (host, body, tags) => {
+    const res = await tap(host, body);
+    expect(res.status).toBe(202);
+    expect(await res.text()).toBe("");
+    expect(counted(COUNTERS.FLEET_PAGE_VIEW)).toEqual([tags]);
+    expect(views()).toHaveLength(0);
+    spy.mockClear();
+    // Not from our page in a browser: answered alike, never counted.
+    await tap(host, body, { "sec-fetch-site": "cross-site" });
+    await tap(host, body, { "user-agent": "curl/8.5.0" });
+    expect(counted(COUNTERS.FLEET_PAGE_VIEW)).toHaveLength(0);
   });
 
   test("the route line's shown and opened are the site and the words, nothing more", async () => {

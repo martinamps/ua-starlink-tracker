@@ -13,9 +13,11 @@
  */
 import type {
   AnswerKind,
+  FleetPart,
   PlanVia,
   RouteLineAction,
   RouteLineAnswer,
+  ScreenWidth,
 } from "../observability/view-words";
 import type { AnswerTone } from "./flight-answer";
 
@@ -191,4 +193,48 @@ export function arrivedAnswerView(
       flush();
     },
   };
+}
+
+/** A part of a fleet list on the screen: the page, or its hangar. */
+export function countFleetView(part: FleetPart, screen: ScreenWidth): void {
+  send(`${part} ${screen}`);
+}
+
+/** The fleet list's hangar section ("Every aircraft"), drawn by
+ * components/fleet/hangar.tsx. */
+export const HANGAR_ID = "hangar";
+
+/** How much of the hangar's squares must be on the screen for it to count as
+ * seen: a few rows, not a sliver at the screen's foot. */
+export const HANGAR_SEEN_PX = 100;
+
+/**
+ * The fleet list's two counts, on a fresh arrival: the page, the first time it
+ * is on a screen, and its hangar, the first time at least HANGAR_SEEN_PX of
+ * `squares` is on a screen after that. `screen` is read when the page is
+ * looked at. A browser with no IntersectionObserver counts the page alone.
+ */
+export function watchFleetViews(squares: Element | null, narrow: () => boolean): void {
+  if (!fresh()) return;
+  onceLookedAt(() => {
+    const screen: ScreenWidth = narrow() ? "narrow" : "wide";
+    countFleetView("fleet", screen);
+    if (!squares || typeof IntersectionObserver === "undefined") return;
+    try {
+      // The screen less its bottom 100 px: anything of the squares inside it
+      // puts at least that much of them in view, or all of a shorter block.
+      const seen = new IntersectionObserver(
+        (entries) => {
+          if (!entries.some((e) => e.isIntersecting)) return;
+          if (document.visibilityState !== "visible") return;
+          seen.disconnect();
+          countFleetView("hangar", screen);
+        },
+        { rootMargin: `0px 0px -${HANGAR_SEEN_PX}px 0px` }
+      );
+      seen.observe(squares);
+    } catch {
+      // Not counted.
+    }
+  });
 }

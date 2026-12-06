@@ -613,11 +613,21 @@ and `/api/plan-route` do.
   assigned) other than the one asked, that beats a forecast's own figure;
   so `shown` over `flight_answer.view{answer:no|likely}` is how many answers
   had a better flight to offer, and `opened` over `shown` the use rate.
+- `fleet_page.view` (tags: `airline`, `part`, `screen`): a fleet list
+  (`/fleet`) and its hangar ("Every aircraft", one square per plane), body
+  `fleet|hangar narrow|wide`. `part:fleet` is the page on a screen;
+  `part:hangar` is at least 100 px of the hangar's squares on a screen, sent
+  once per view, after the page's own. `screen:narrow` is under 768 px, where
+  the page folds the registry and the pipeline's hangar notes and last 14
+  days; `wide` the rest, read when the page is first looked at. So
+  `hangar` over `fleet`, per `screen`, is how many visits reach the picture.
+  A jump from a type chip into a hangar block counts, as it puts the squares
+  on the screen. A browser with no IntersectionObserver sends `fleet` alone.
 
 Once per view: sent the first time the page is visible and not a prerender;
-an answer or plan the page arrived with is not sent again on a reload or a
-step back (the browser's navigation type), while each search a visitor sends
-from a form is. "Your flights" rows, preloads and prefetches send nothing.
+an answer, plan or fleet list the page arrived with is not sent again on a
+reload or a step back (the browser's navigation type), while each search a
+visitor sends from a form is. "Your flights" rows, preloads and prefetches send nothing.
 
 Who is counted. A count needs a POST with `Sec-Fetch-Site: same-origin` from a
 `client_class:browser` agent whose body is exactly one of the lines; every
