@@ -2,29 +2,41 @@
 // records its own geofeed verdict, never trusts client claims), and the
 // contract between the banner's privacy sentence and what a report stores.
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, spyOn, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SITES } from "../src/airlines/registry";
 import { PassengerBanner } from "../src/components/passenger-banner";
-import { expirePassengerDedupeKeys, replaceStarlinkPrefixes } from "../src/database/database";
+import {
+  expirePassengerDedupeKeys,
+  prunePassengerReports,
+  replaceStarlinkPrefixes,
+} from "../src/database/database";
 import { COUNTERS, metrics, normalizeAirborneMatch } from "../src/observability";
 import { parseGeofeed, runGeofeedSync } from "../src/scripts/starlink-geofeed";
 import { createApp } from "../src/server/app";
 import {
   DEDUPE_KEY_PREFIX,
+  PASSENGER_PROBE_PATH,
   PROBE_SNIPPET,
   StarlinkIpDetector,
   handlePassengerProbe,
+  postedByOurPage,
 } from "../src/server/passenger-detect";
 import {
   DEDUPE_KEY_MAX_LIFE_SEC,
   DEDUPE_KEY_SWEEP_INTERVAL_SEC,
   DEDUPE_WINDOW_SEC,
+  MAX_REPORTS_PER_DAY,
+  MAX_REPORT_ROWS,
   PASSENGER_REPORT_COLUMNS,
   PASSENGER_REPORT_PRIVACY_NOTE,
 } from "../src/server/passenger-report-fields";
 import { PrefixSet, dedupePrefix, ipToBigint, parseCidr } from "../src/utils/ip-prefix";
 import { makeSyntheticDb } from "./helpers";
+
+const ROOT = join(import.meta.dir, "..");
 
 // The two prefixes observed live on UA2019 / N73275 (2026-06-13).
 const UA2019_V4 = "74.244.242.0/24";
@@ -174,13 +186,13 @@ describe("passenger-probe trust model", () => {
     }
   });
 
-  test("dedupes by /56 prefix + source + tail; auto-probe never swallows manual", () => {
+  test("dedupes by /56 prefix + source; auto-probe never swallows manual", () => {
     const { db } = seeded();
     const probe = { source: "probe", outcome: "onboard_unreachable" };
     handlePassengerProbe(db, ONBOARD_IP_V6, true, probe);
     expect(handlePassengerProbe(db, "2605:59ca:8015:b40::1", true, probe)).toBe("duplicate");
     // The page-load probe row must NOT dedupe out a manual banner submission
-    // seconds later (both have claimed_tail=null but different source).
+    // seconds later (same network, different source).
     const manual = handlePassengerProbe(db, ONBOARD_IP_V6, true, {
       source: "manual",
       outcome: "manual_report",
@@ -230,7 +242,12 @@ describe("banner privacy sentence matches what a report stores", () => {
     const res = await createApp(db).dispatch(
       new Request(`https://${UA_HOST}/api/passenger-probe`, {
         method: "POST",
-        headers: { host: UA_HOST, "cf-connecting-ip": ip, "user-agent": USER_AGENT },
+        headers: {
+          host: UA_HOST,
+          "cf-connecting-ip": ip,
+          "user-agent": USER_AGENT,
+          "sec-fetch-site": "same-origin",
+        },
         body: JSON.stringify({
           source: "manual",
           outcome: "manual_report",
@@ -327,5 +344,294 @@ describe("banner privacy sentence matches what a report stores", () => {
     expect(expirePassengerDedupeKeys(db, DEDUPE_WINDOW_SEC)).toBe(0);
     expect(db.query("SELECT * FROM passenger_reports").all()).toEqual(before);
     expect(DEDUPE_KEY_PREFIX).toBe("h:");
+  });
+});
+
+// What a caller that is not our page, or not the banner's audience, can leave
+// behind: nothing. And what the audience itself can leave: one row per
+// network and source in the window, a day's cap, and a row limit on the table.
+describe("what a post to the report address can store", () => {
+  const UA_HOST = SITES.united.canonicalHost;
+  const HUB_HOST = SITES.airline.canonicalHost;
+  const AS_HOST = SITES.alaska.canonicalHost;
+  const BROWSER = "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0) Safari/605.1.15";
+  const OUR_PAGE = { "user-agent": BROWSER, "sec-fetch-site": "same-origin" };
+  const CLOUDFLARE_EDGE = "173.245.48.10";
+  const peer = (address: string) => ({ requestIP: () => ({ address }) });
+  type Db = ReturnType<typeof makeSyntheticDb>;
+
+  function seeded() {
+    const db = makeSyntheticDb();
+    replaceStarlinkPrefixes(db, parseGeofeed(FEED));
+    return { db, app: createApp(db) };
+  }
+  const rows = (db: Db) =>
+    (db.query("SELECT COUNT(*) AS n FROM passenger_reports").get() as { n: number }).n;
+
+  interface Post {
+    host?: string;
+    ip?: string;
+    headers?: Record<string, string>;
+    body?: Record<string, unknown>;
+    server?: ReturnType<typeof peer>;
+  }
+  function post(app: ReturnType<typeof createApp>, opts: Post = {}) {
+    const { host = UA_HOST, ip = ONBOARD_IP_V4, headers = OUR_PAGE, server } = opts;
+    const body = opts.body ?? { source: "probe", outcome: "onboard_reachable" };
+    return app.dispatch(
+      new Request(`https://${host}${PASSENGER_PROBE_PATH}`, {
+        method: "POST",
+        headers: { host, "cf-connecting-ip": ip, ...headers },
+        body: JSON.stringify(body),
+      }),
+      server
+    );
+  }
+
+  test("our own page's probe and banner posts are both stored", async () => {
+    const { db, app } = seeded();
+    expect((await post(app)).status).toBe(202);
+    const manual = { source: "manual", outcome: "manual_report", claimed_flight: "UA2019" };
+    expect((await post(app, { body: manual })).status).toBe(200);
+    expect(db.query("SELECT source, in_geofeed FROM passenger_reports ORDER BY id").all()).toEqual([
+      { source: "probe", in_geofeed: 1 },
+      { source: "manual", in_geofeed: 1 },
+    ]);
+  });
+
+  test("a browser too old for Sec-Fetch-Site is known by its Origin", async () => {
+    const { db, app } = seeded();
+    const old = { "user-agent": BROWSER, origin: `https://${UA_HOST}` };
+    expect((await post(app, { headers: old })).status).toBe(202);
+    expect(rows(db)).toBe(1);
+  });
+
+  test("a post that is not from our own page gets the same answer and leaves nothing", async () => {
+    const { db, app } = seeded();
+    const seen: unknown[] = [];
+    const original = metrics.increment;
+    metrics.increment = (name, tags) => {
+      if (name === COUNTERS.PASSENGER_PROBE) seen.push(tags);
+    };
+    try {
+      const strangers: Array<Record<string, string>> = [
+        {},
+        { "user-agent": BROWSER },
+        { "user-agent": "curl/8.5.0", "sec-fetch-site": "same-origin" },
+        { "user-agent": "python-requests/2.32", origin: `https://${UA_HOST}` },
+        { "user-agent": BROWSER, "sec-fetch-site": "cross-site" },
+        { "user-agent": BROWSER, "sec-fetch-site": "none" },
+        { "user-agent": BROWSER, "sec-fetch-site": "same-site" },
+        { "user-agent": BROWSER, origin: "https://example.com" },
+        { "user-agent": BROWSER, origin: `https://${UA_HOST}.example.com` },
+        { "user-agent": BROWSER, origin: "null" },
+        // The newer header wins: an Origin of ours does not undo it.
+        { "user-agent": BROWSER, "sec-fetch-site": "cross-site", origin: `https://${UA_HOST}` },
+        { "user-agent": BROWSER, origin: `chrome-extension://${"a".repeat(32)}` },
+      ];
+      for (const [i, headers] of strangers.entries()) {
+        const tail = `N${10000 + i}`;
+        const probe = await post(app, { headers, body: { outcome: "x", claimed_tail: tail } });
+        expect([i, probe.status, await probe.text()]).toEqual([i, 202, ""]);
+        // The banner's answer is a read of our own record; it stays as it was.
+        const manual = { source: "manual", outcome: "manual_report", claimed_flight: "UA2019" };
+        expect([i, (await post(app, { headers, body: manual })).status]).toEqual([i, 200]);
+      }
+    } finally {
+      metrics.increment = original;
+    }
+    expect(rows(db)).toBe(0);
+    expect(seen).toEqual([]);
+  });
+
+  test("postedByOurPage reads the page's own marks and nothing else", () => {
+    const at = new URL(`https://${UA_HOST}${PASSENGER_PROBE_PATH}`);
+    const ask = (headers: Record<string, string>) =>
+      postedByOurPage(new Request(at, { method: "POST", headers }), at);
+    expect(ask(OUR_PAGE)).toBe(true);
+    expect(ask({ "user-agent": BROWSER, origin: `https://${UA_HOST}` })).toBe(true);
+    // Behind the proxy the request's own scheme is http; the host is what counts.
+    const plain = new URL(`http://${UA_HOST}${PASSENGER_PROBE_PATH}`);
+    expect(
+      postedByOurPage(
+        new Request(plain, {
+          method: "POST",
+          headers: { "user-agent": BROWSER, origin: `https://${UA_HOST}` },
+        }),
+        plain
+      )
+    ).toBe(true);
+    expect(ask({ "user-agent": BROWSER })).toBe(false);
+    expect(ask({ "user-agent": BROWSER, origin: "not a url" })).toBe(false);
+    expect(ask({ "sec-fetch-site": "same-origin" })).toBe(false);
+  });
+
+  test("a new made-up tail, flight or date is not a new report", async () => {
+    const { db, app } = seeded();
+    for (let i = 0; i < 60; i++) {
+      const res = await post(app, {
+        // Any seat of one aircraft's /24.
+        ip: `74.244.242.${i + 1}`,
+        body: {
+          source: "probe",
+          outcome: "onboard_reachable",
+          claimed_tail: `N${10000 + i}`,
+          claimed_flight: `UA${100 + i}`,
+          claimed_date: `2026-12-${String((i % 28) + 1).padStart(2, "0")}`,
+        },
+      });
+      expect(res.status).toBe(202);
+    }
+    expect(rows(db)).toBe(1);
+    // The handler's own word for it, whatever the claim.
+    const again = { source: "probe", outcome: "onboard_reachable", claimed_tail: "N99999" };
+    expect(handlePassengerProbe(db, "74.244.242.200", true, again)).toBe("duplicate");
+  });
+
+  test("outside the banner's audience a post is counted, never stored", async () => {
+    const { db, app } = seeded();
+    const seen: Array<Record<string, unknown> | undefined> = [];
+    const original = metrics.increment;
+    metrics.increment = (name, tags) => {
+      if (name === COUNTERS.PASSENGER_PROBE) seen.push(tags);
+    };
+    try {
+      // United's site from the ground, then the hub and Alaska's from the air.
+      expect((await post(app, { ip: "8.8.8.8" })).status).toBe(202);
+      expect((await post(app, { host: HUB_HOST })).status).toBe(202);
+      expect((await post(app, { host: AS_HOST })).status).toBe(202);
+    } finally {
+      metrics.increment = original;
+    }
+    expect(rows(db)).toBe(0);
+    expect(seen.map((t) => t?.in_geofeed)).toEqual(["0", "1", "1"]);
+    expect(handlePassengerProbe(db, "8.8.8.8", false, {}, { store: false })).toBe("counted");
+    expect(rows(db)).toBe(0);
+  });
+
+  test("the address is the one the caller cannot write", async () => {
+    const { db, app } = seeded();
+    // Straight to the server, a Starlink address in a header of the caller's own.
+    const direct = peer("203.0.113.9");
+    expect((await post(app, { server: direct })).status).toBe(202);
+    expect(
+      (
+        await post(app, {
+          server: direct,
+          headers: { ...OUR_PAGE, "x-forwarded-for": ONBOARD_IP_V4 },
+        })
+      ).status
+    ).toBe(202);
+    expect(rows(db)).toBe(0);
+    // Through Cloudflare the header is Cloudflare's word.
+    expect((await post(app, { server: peer(CLOUDFLARE_EDGE) })).status).toBe(202);
+    expect(rows(db)).toBe(1);
+    // A caller on a Starlink address is one network whatever others it
+    // names: its own is the dedupe key.
+    const onboard = peer(ONBOARD_IP_V4);
+    for (let i = 0; i < 10; i++) {
+      await post(app, { server: onboard, ip: `9.246.${i + 1}.7` });
+    }
+    expect(rows(db)).toBe(1);
+  });
+
+  test("a day takes no more than its cap, from every network together", () => {
+    const { db } = seeded();
+    const now = Math.floor(Date.now() / 1000);
+    const insert = db.query(
+      `INSERT INTO passenger_reports (reported_at, ip, ip_prefix, in_geofeed, source, outcome)
+       VALUES (?, '', '', 1, 'probe', 'onboard_reachable')`
+    );
+    db.transaction(() => {
+      for (let i = 0; i < MAX_REPORTS_PER_DAY - 1; i++) insert.run(now - 60);
+      // Yesterday's rows are no part of today's count.
+      for (let i = 0; i < 50; i++) insert.run(now - 86400 - 60);
+    })();
+    const probe = { source: "probe", outcome: "onboard_reachable" };
+    expect(handlePassengerProbe(db, ONBOARD_IP_V4, true, probe)).toBe("stored");
+    expect(handlePassengerProbe(db, ONBOARD_IP_V6, true, probe)).toBe("full");
+    expect(handlePassengerProbe(db, "9.246.0.7", true, probe)).toBe("full");
+    expect(rows(db)).toBe(MAX_REPORTS_PER_DAY + 50);
+    // Far above a real day: the busiest of the month to 5 Dec 2026 brought 170 posts.
+    expect(MAX_REPORTS_PER_DAY).toBeGreaterThanOrEqual(5 * 170);
+  });
+
+  test("the day is a whole day: a report 23 hours old still counts", () => {
+    const { db } = seeded();
+    const now = Math.floor(Date.now() / 1000);
+    const insert = db.query(
+      `INSERT INTO passenger_reports (reported_at, ip, ip_prefix, in_geofeed, source, outcome)
+       VALUES (?, '', '', 1, 'probe', 'onboard_reachable')`
+    );
+    db.transaction(() => {
+      for (let i = 0; i < MAX_REPORTS_PER_DAY - 1; i++) insert.run(now - 23 * 3600);
+    })();
+    const probe = { source: "probe", outcome: "onboard_reachable" };
+    expect(handlePassengerProbe(db, ONBOARD_IP_V4, true, probe)).toBe("stored");
+    expect(handlePassengerProbe(db, ONBOARD_IP_V6, true, probe)).toBe("full");
+  });
+
+  test("a full day is one log line an hour, with a count of the rest", () => {
+    const lines: unknown[] = [];
+    const err = spyOn(console, "error").mockImplementation((line: unknown) => {
+      try {
+        const record = JSON.parse(String(line));
+        if (record.message.startsWith("passenger report not stored")) lines.push(record.data);
+      } catch {
+        // Not a log record.
+      }
+    });
+    try {
+      // Clear of the line an earlier test in this file may have written.
+      const start = Date.now() + 2 * 3600_000;
+      setSystemTime(new Date(start));
+      const { db } = seeded();
+      const insert = db.query(
+        `INSERT INTO passenger_reports (reported_at, ip, ip_prefix, in_geofeed, source, outcome)
+         VALUES (?, '', '', 1, 'probe', 'onboard_reachable')`
+      );
+      db.transaction(() => {
+        for (let i = 0; i < MAX_REPORTS_PER_DAY; i++) insert.run(Math.floor(start / 1000) - 60);
+      })();
+      const full = () =>
+        handlePassengerProbe(db, ONBOARD_IP_V4, true, {
+          source: "probe",
+          outcome: "onboard_reachable",
+        });
+      for (let i = 0; i < 12; i++) expect(full()).toBe("full");
+      expect(lines).toHaveLength(1);
+      setSystemTime(new Date(start + 59 * 60_000));
+      expect(full()).toBe("full");
+      expect(lines).toHaveLength(1);
+      setSystemTime(new Date(start + 61 * 60_000));
+      expect(full()).toBe("full");
+      expect(lines).toHaveLength(2);
+      expect(lines[1]).toEqual({ suppressed: 12 });
+    } finally {
+      setSystemTime();
+      err.mockRestore();
+    }
+  });
+
+  test("the sweep holds the table to its row limit, oldest first", () => {
+    const { db } = seeded();
+    const insert = db.query(
+      `INSERT INTO passenger_reports (reported_at, ip, ip_prefix, in_geofeed, source, outcome)
+       VALUES (?, '', '', 1, 'probe', 'onboard_reachable')`
+    );
+    for (let i = 1; i <= 10; i++) insert.run(i);
+    expect(prunePassengerReports(db, 10)).toBe(0);
+    expect(prunePassengerReports(db, 25)).toBe(0);
+    expect(prunePassengerReports(db, 4)).toBe(6);
+    const kept = db.query("SELECT reported_at FROM passenger_reports ORDER BY id").all();
+    expect(kept).toEqual([7, 8, 9, 10].map((reported_at) => ({ reported_at })));
+    expect(prunePassengerReports(db, 4)).toBe(0);
+
+    // At least half a year of full days and no more than a whole one, and the
+    // server's sweep is what applies it.
+    expect(MAX_REPORT_ROWS).toBeGreaterThanOrEqual(365 * MAX_REPORTS_PER_DAY * 0.5);
+    expect(MAX_REPORT_ROWS).toBeLessThanOrEqual(366 * MAX_REPORTS_PER_DAY);
+    const server = readFileSync(join(ROOT, "server.ts"), "utf8");
+    expect(server).toMatch(/^\s+const pruned = prunePassengerReports\(db, MAX_REPORT_ROWS\);$/m);
   });
 });

@@ -11,6 +11,7 @@ import {
   migrate,
   openDatabase,
   pruneCrashRows,
+  prunePassengerReports,
   recordFirstFlights,
   refreshSheetOwnedFleetMeta,
   warmAircraftTypePages,
@@ -50,7 +51,9 @@ import { passengerVerifyEnabled } from "./src/server/passenger-detect";
 import {
   DEDUPE_KEY_SWEEP_INTERVAL_SEC,
   DEDUPE_WINDOW_SEC,
+  MAX_REPORT_ROWS,
 } from "./src/server/passenger-report-fields";
+import { SERVE_OPTIONS, sizedBodies } from "./src/server/request-body";
 import { type JobHandle, type JobRunContext, startJob } from "./src/utils/job-runner";
 import { info, error as logError } from "./src/utils/logger";
 import { BUILD_COMMIT, PROCESS_STARTED } from "./src/utils/running-build";
@@ -79,7 +82,8 @@ info(
 const lifecycle = createLifecycle();
 const server = Bun.serve({
   port: PORT,
-  fetch: (req, srv) => lifecycle.health(req) ?? app.dispatch(req, srv),
+  ...SERVE_OPTIONS,
+  fetch: sizedBodies((req, srv) => lifecycle.health(req) ?? app.dispatch(req, srv)),
 });
 
 // Off the listen path; after this, stale-while-revalidate keeps it warm.
@@ -355,6 +359,7 @@ if (JOBS_ENABLED) {
   // Blanks report dedupe keys past their window when no new report has done
   // it; the banner tells visitors the key is gone within a day. Not gated on
   // PASSENGER_VERIFY: switching the probe off must not strand the last keys.
+  // The same pass holds the table to its row limit.
   track(
     startJob({
       name: "expire_passenger_dedupe_keys",
@@ -362,6 +367,8 @@ if (JOBS_ENABLED) {
       initialDelayMs: 5 * 60 * 1000,
       run: () => {
         expirePassengerDedupeKeys(db, DEDUPE_WINDOW_SEC);
+        const pruned = prunePassengerReports(db, MAX_REPORT_ROWS);
+        if (pruned > 0) info(`Pruned ${pruned} passenger reports past the row limit`);
       },
     })
   );

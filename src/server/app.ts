@@ -467,11 +467,13 @@ import {
 } from "./flown-report";
 import { onboardAnswer } from "./onboard-answer";
 import {
+  PASSENGER_PROBE_PATH,
   PROBE_SNIPPET,
   StarlinkIpDetector,
   handlePassengerProbe,
   isPassengerVerifyAudience,
   passengerVerifyEnabled,
+  postedByOurPage,
 } from "./passenger-detect";
 import { type ShownLeg, otherLegSwaps, planeSwapFor } from "./plane-swap";
 import { RECENT_PREFIX, RECENT_TAP_PATH, recentTap } from "./recent-checks";
@@ -8646,7 +8648,17 @@ export function createApp(
     } catch {
       body = {};
     }
-    handlePassengerProbe(db, ip, onStarlinkIp, body);
+    // Heard only from our own page's script. Stored only from the audience
+    // the page shows the probe and the banner to, judged, like the dedupe, by
+    // the address no header of the caller's can set. Every other post gets
+    // the same answer and leaves nothing.
+    if (postedByOurPage(req, ctx.url)) {
+      const address = ctx.peerIp;
+      const inRange = address !== undefined && (detector?.match(address) ?? false);
+      handlePassengerProbe(db, address ?? ip, inRange, body, {
+        store: isPassengerVerifyAudience(inRange, ctx.site.scope),
+      });
+    }
     // The banner's typed flight gets the plane our schedule stores for it,
     // from this airline's own reader, and only for the banner's own audience
     // (the gate that shows it). The page-load probe, the hub and every other
@@ -8721,7 +8733,7 @@ export function createApp(
     "/api/route-flights": read(apiRouteFlights, "routePlannerPage"),
     "/api/mismatches": read(apiMismatches),
     "/api/fleet-discovery": read(apiFleetDiscovery),
-    "/api/passenger-probe": { handler: apiPassengerProbe, methods: ["POST"] },
+    [PASSENGER_PROBE_PATH]: { handler: apiPassengerProbe, methods: ["POST"] },
     "/mcp": { handler: mcp },
     "/robots.txt": { handler: robotsTxt },
     "/llms.txt": { handler: llmsTxt },
@@ -8972,7 +8984,9 @@ export function createApp(
       url,
       ip,
       peerIp:
-        url.pathname.startsWith(NOTICE_PREFIX) || url.pathname === FLOWN_REPORT_PATH
+        url.pathname.startsWith(NOTICE_PREFIX) ||
+        url.pathname === FLOWN_REPORT_PATH ||
+        url.pathname === PASSENGER_PROBE_PATH
           ? unforgeableIp(req, server)
           : undefined,
       site,
