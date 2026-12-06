@@ -2544,24 +2544,24 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     iata: "5J",
     status: "announced",
     statusLabel: "From 2027",
-    // The year is said of the two airlines whose own release gives one. The
-    // other three are named in those releases with no date of their own. All
-    // five are asked about: the page answers for each, and naming three read
-    // as if the group were those three.
+    // The year is said of the three airlines whose own words give one. The
+    // other two are named in Cebu Pacific's release with no date of their
+    // own. All five are asked about: the page answers for each, and naming
+    // three read as if the group were those three.
     headline:
-      "Do Frontier, Wizz Air, Volaris, JetSMART & Cebu Pacific Have Starlink? Not Yet — Frontier & Cebu Pacific From 2027",
+      "Do Frontier, Wizz Air, Volaris, JetSMART & Cebu Pacific Have Starlink? Not Yet — Frontier, Wizz Air & Cebu Pacific From 2027",
     // Five names and the answer don't fit in 60 characters; the count of the
     // rest says there are five.
     title: "Frontier, Wizz Air, Cebu Pacific & 2 More: Starlink? Not Yet",
     summary:
-      "The Indigo Partners airlines (Frontier, Wizz Air, Volaris, JetSMART and Cebu Pacific) expect Starlink on more than 1,000 aircraft; Frontier says its installs start in the first quarter of 2027, and Cebu Pacific expects its rollout to begin in 2027.",
+      "The Indigo Partners airlines (Frontier, Wizz Air, Volaris, JetSMART and Cebu Pacific) expect Starlink on more than 1,000 aircraft; Frontier says its installs start in the first quarter of 2027, Wizz Air expects to fit about 100 aircraft in 2027, and Cebu Pacific expects its rollout to begin in 2027.",
     aliases: ["cebu-pacific", "frontier", "wizz-air", "volaris", "jetsmart"],
-    // Wizz Air, Volaris and JetSMART have no fact of their own here yet: only
-    // Cebu Pacific's release names them, so their lookups stay unanswered.
+    // Volaris and JetSMART have no fact of their own here yet: only Cebu
+    // Pacific's release names them, so their lookups stay unanswered.
     ownBrand: { name: "Cebu Pacific", alias: "cebu-pacific", starts: "From 2027" },
     brandCodes: {
       F9: { name: "Frontier", alias: "frontier", starts: "From 2027" },
-      W6: { name: "Wizz Air", alias: "wizz-air" },
+      W6: { name: "Wizz Air", alias: "wizz-air", starts: "From 2027" },
       Y4: { name: "Volaris", alias: "volaris" },
       JA: { name: "JetSMART", alias: "jetsmart" },
     },
@@ -2606,6 +2606,29 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           label: "Motley Fool (Frontier Q3 2026 earnings call transcript)",
           url: "https://www.fool.com/earnings/call-transcripts/2026/10/28/frontier-ulcc-q3-2026-earnings-call-transcript/",
           secondHand: true,
+          by: "report",
+        },
+      },
+      {
+        fact: "Wizz Air said Starlink installs across its fleet begin in 2027, and that every new-generation Wizz Air aircraft is expected to have it.",
+        asOf: "2026-06-08",
+        brands: ["W6"],
+        source: {
+          label: "Wizz Air newsroom",
+          url: "https://www.wizzair.com/en-gb/information-and-services/about-us/news/2026/06/08/wizz-air-declares-the-beginning-of-the-end-for-airplane-mode",
+        },
+      },
+      {
+        // dpa, from a press briefing. In German: "2027 sollen rund 100
+        // Flugzeuge ausgerüstet werden, den Anfang machten die neueren
+        // Maschinen", "Der Einbau solle Anfang 2027 beginnen", "Für die
+        // Passagiere wird das Bordinternet kostenpflichtig sein".
+        fact: "Wizz Air's head of communications said about 100 aircraft are to get Starlink in 2027, the newer ones first, with installs starting early that year. Passengers will pay for access; he said the price will be very low.",
+        asOf: "2026-12-03",
+        brands: ["W6"],
+        source: {
+          label: "airliners.de",
+          url: "https://www.airliners.de/starlink-deal-kostet-wizz-air-nichts/91879",
           by: "report",
         },
       },

@@ -710,15 +710,15 @@ describe("the panel says one state for one airline, in a reader's words", () => 
     expect(lists).toBeGreaterThan(3);
   });
 
-  test("the Indigo panel gives a year only to the airlines whose own fact gives it, and says in plain words that three have announced nothing themselves", async () => {
+  test("the Indigo panel gives a year only to the airlines whose own fact gives it, and says in plain words that two have announced nothing themselves", async () => {
     const indigo = AIRLINE_FACTS.find((e) => e.slug === "cebu-pacific-indigo");
     if (!indigo) throw new Error("no cebu-pacific-indigo entry");
-    // Every held fact that names 2027 speaks for one airline alone, Frontier
-    // or Cebu Pacific, so only their row of the panel may give the year.
+    // Every held fact that names 2027 speaks for one airline alone, Frontier,
+    // Wizz Air or Cebu Pacific, so only their row of the panel may give the year.
     const dated = currentFacts(indigo.facts).filter((f) => /2027/.test(f.fact));
     expect(dated.length).toBeGreaterThan(1);
-    for (const f of dated) expect([["F9"], ["5J"]]).toContainEqual(f.brands as string[]);
-    expect(new Set(dated.flatMap((f) => f.brands))).toEqual(new Set(["F9", "5J"]));
+    for (const f of dated) expect([["F9"], ["W6"], ["5J"]]).toContainEqual(f.brands as string[]);
+    expect(new Set(dated.flatMap((f) => f.brands))).toEqual(new Set(["F9", "W6", "5J"]));
     const body = await page(indigo.slug);
     const panel = (panelOf(body) as string).replace(
       /<li id="[^"]*" data-brand-own=""[\s\S]*?<\/li>/g,
@@ -726,16 +726,20 @@ describe("the panel says one state for one airline, in a reader's words", () => 
     );
     const announced = words(groupRowOf(panel, "Frontier"));
     expect(announced).toContain("From 2027");
-    expect(announced).toContain("Cebu Pacific, Frontier");
-    const named = words(groupRowOf(panel, "Wizz Air"));
+    expect(announced).toContain("Cebu Pacific, Frontier, Wizz Air");
+    // A data-alone sentence shows only while one brand's own line is open,
+    // and quotes Cebu Pacific's fact, with its year, as Cebu Pacific's.
+    const named = words(
+      groupRowOf(panel, "Volaris").replace(/<span[^>]*data-alone=""[^>]*>[^<]*<\/span>/g, "")
+    );
     expect(named).not.toMatch(/\b20(2[7-9]|3\d)\b/);
     expect(named).toContain("Named only");
     expect(named).toContain(
       "We hold no Starlink announcement from any of these airlines themselves. Cebu Pacific&#x27;s announcement of Jul 14, 2026 names each of them, and is linked below."
     );
     const group = brandGroups(indigo).find((g) => g.kind === "named");
-    expect(group?.brands.map((b) => b.name)).toEqual(["Wizz Air", "Volaris", "JetSMART"]);
-    for (const code of ["W6", "Y4", "JA"]) expect(untrackedAirlineInfo(`${code}100`)).toBeNull();
+    expect(group?.brands.map((b) => b.name)).toEqual(["Volaris", "JetSMART"]);
+    for (const code of ["Y4", "JA"]) expect(untrackedAirlineInfo(`${code}100`)).toBeNull();
   });
 
   // The page's headline and pill name a year. They may, only for the brands
@@ -768,8 +772,8 @@ describe("the panel says one state for one airline, in a reader's words", () => 
     const indigo = AIRLINE_FACTS.find((e) => e.slug === "cebu-pacific-indigo");
     if (!indigo) throw new Error("no cebu-pacific-indigo entry");
     const [, tail] = (indigo.headline as string).split(" — ");
-    expect(tail).toBe("Frontier & Cebu Pacific From 2027");
-    for (const name of ["Wizz Air", "Volaris", "JetSMART"]) expect(tail).not.toContain(name);
+    expect(tail).toBe("Frontier, Wizz Air & Cebu Pacific From 2027");
+    for (const name of ["Volaris", "JetSMART"]) expect(tail).not.toContain(name);
     // The entry's own code answers under its one airline's name, not the page's.
     expect(untrackedAirlineInfo("5J100")?.airline).toBe("Cebu Pacific");
     expect(untrackedAirlineInfo("5J100")?.lead).not.toContain("Frontier");
