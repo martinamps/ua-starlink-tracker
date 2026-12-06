@@ -14,6 +14,9 @@
 
 import type { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { enabledAirlines } from "../src/airlines/registry";
 import { getMeta, setMeta } from "../src/database/database";
 import {
@@ -21,11 +24,12 @@ import {
   type FullFleetDeps,
   fleetSyncCut,
   rosterSources,
+  spendFleetSyncRetry,
   startFleetSync,
   type syncFullFleet,
 } from "../src/scripts/fleet-sync";
 import type { JobClock } from "../src/utils/job-runner";
-import { makeFreshDb } from "./helpers";
+import { closeBrowser, makeFreshDb, openFileDb } from "./helpers";
 
 const SEC = 1000;
 const MIN = 60 * SEC;
@@ -86,7 +90,12 @@ interface Run {
 
 /** One shared database and clock; processes boot, and die with whatever run
  * they hold (its sync never returns, as in a killed process). */
-function world(opts: { airlineMs: number; outcome?: () => Outcome; startMs?: number }) {
+function world(opts: {
+  /** Each airline's try; a function gives it per run (in start order) and step. */
+  airlineMs: number | ((run: number, step: number) => number);
+  outcome?: () => Outcome;
+  startMs?: number;
+}) {
   const db = makeFreshDb();
   const tl = timelineClock(opts.startMs ?? BOOT);
   // The day before's run, finished, as production's stamp stands.
@@ -97,13 +106,17 @@ function world(opts: { airlineMs: number; outcome?: () => Outcome; startMs?: num
   const syncFor = (proc: Proc): typeof syncFullFleet =>
     (async (_db: Database, deps: FullFleetDeps = {}) => {
       const run: Run = { proc: proc.id, startedAt: tl.now(), endedAt: null, pages: 0 };
+      const index = runs.length;
+      let steps = 0;
       runs.push(run);
       const outcome = opts.outcome?.() ?? "ok";
       const failed = new Set<string>();
       const step = async (code: string, pages: number) => {
         if (proc.dead) await new Promise(() => {});
         if (proc.browserGone) return void failed.add(code);
-        await new Promise((r) => tl.clock.setTimeout(r, opts.airlineMs));
+        const ms =
+          typeof opts.airlineMs === "number" ? opts.airlineMs : opts.airlineMs(index, steps++);
+        await new Promise((r) => tl.clock.setTimeout(r, ms));
         if (proc.dead) await new Promise(() => {});
         if (proc.browserGone) return void failed.add(code);
         run.pages += pages;
@@ -263,6 +276,19 @@ describe("a fleet sync a restart cuts", () => {
     expect(day[1].pages).toBe(PAGES_PER_PASS);
   });
 
+  test("is not tried again 6 h 10 min on, so a retry keeps to its own day", async () => {
+    // Pinned here, not read from the module: the retry must stay well clear
+    // of the next day's run whatever the constant is changed to.
+    const w = world({ airlineMs: 30 * SEC });
+    const p1 = w.boot();
+    await w.tl.runUntil(S + 40 * SEC);
+    kill(w, p1);
+    await w.tl.runUntil(S + 6 * HOUR + 10 * MIN);
+    w.boot();
+    await w.tl.runUntil(S + DAY - MIN);
+    expect(starts(w.runs, S, S + DAY).length).toBe(1);
+  });
+
   test("is left to the next day's run once it has lain cut too long", async () => {
     const w = world({ airlineMs: 30 * SEC });
     const p1 = w.boot();
@@ -359,6 +385,161 @@ describe("a fleet sync that ended by itself", () => {
     await w.tl.runUntil(S + 3 * DAY - MIN);
     expect(w.runs.map((r) => r.startedAt)).toEqual([S, S + DAY, S + 2 * DAY]);
   });
+});
+
+describe("a run another process opened", () => {
+  // The scheduler writes the stamp and the record in the tick that starts the
+  // run. A process that ticks a moment after another's stamp has no run of
+  // its own; it took any record opened within 60 s as its own once, so both
+  // pulled, and a second deploy that cut the new one earned it a retry too.
+  test("is never this tick's own: a 4.5 min deploy overlap, then a second deploy, pulls twice at most", async () => {
+    const w = world({ airlineMs: 15 * SEC });
+    const old = w.boot(); // ticks at S
+    await w.tl.runUntil(S - 4 * MIN - 30 * SEC);
+    const p2 = w.boot(); // first tick at boot + 5 min = S + 30 s
+    await w.tl.runUntil(S + 40 * SEC);
+    kill(w, old); // the deploy stops the old one, part way through its run
+    await w.tl.runUntil(S + 50 * SEC);
+    w.boot(); // a second deploy
+    await w.tl.runUntil(S + 60 * SEC);
+    kill(w, p2);
+    await w.tl.runUntil(S + DAY - MIN);
+
+    const day = starts(w.runs, S, S + DAY);
+    expect(day.length).toBe(2);
+    expect(day[0].endedAt).toBeNull();
+    expect(day[1].proc).toBe(3);
+    expect(day[1].endedAt).not.toBeNull();
+    expect(day[1].pages).toBe(PAGES_PER_PASS);
+  });
+
+  test("is left to the process at it: the same overlap with no cut is one pull, never two at once", async () => {
+    const w = world({ airlineMs: 15 * SEC });
+    const old = w.boot();
+    await w.tl.runUntil(S - 4 * MIN - 30 * SEC);
+    w.boot();
+    await w.tl.runUntil(S + 4 * MIN);
+    expect(w.runs[0].endedAt).not.toBeNull();
+    kill(w, old);
+    await w.tl.runUntil(S + DAY - MIN);
+    expect(w.runs.map((r) => r.proc)).toEqual([1]);
+  });
+
+  test("two processes due in the same instant pull once between them, day after day", async () => {
+    const w = world({ airlineMs: 15 * SEC });
+    w.boot();
+    w.boot();
+    await w.tl.runUntil(S + 3 * DAY - MIN);
+    expect(w.runs.map((r) => r.startedAt)).toEqual([S, S + DAY, S + 2 * DAY]);
+  });
+
+  test("a run stuck past its day is not taken up again when the next day's stamp is refused", async () => {
+    // The scheduler gives up on the stuck run and tries to open day two's;
+    // the database refuses it. The stuck run is still open in the record, and
+    // was this process's own a day ago: that is no claim on today.
+    const w = world({ airlineMs: (run) => (run === 0 ? 2 * DAY : MIN) });
+    w.boot();
+    await w.tl.runUntil(S + HOUR);
+    w.db.exec(`CREATE TRIGGER refuse_stamp BEFORE INSERT ON meta
+      WHEN NEW.key = 'ALL:fleetSyncStartedAt'
+      BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+    await w.tl.runUntil(S + 2 * DAY - MIN);
+    expect(w.runs.map((r) => r.startedAt)).toEqual([S]);
+  });
+
+  test("a run stuck past its day marks nothing of the next day's run when it ends", async () => {
+    // Day one's first try hangs a day and two minutes; the scheduler gives up
+    // on it and opens day two's run, which a restart then cuts. The stuck
+    // run's late end is not day two's, which still gets its retry.
+    const w = world({
+      airlineMs: (run, step) => (run === 0 ? (step === 0 ? DAY + 2 * MIN : 0) : MIN),
+    });
+    const p1 = w.boot();
+    await w.tl.runUntil(S + DAY + 150 * SEC);
+    expect(w.runs[0].endedAt).toBe(S + DAY + 2 * MIN);
+    expect(w.runs[1].startedAt).toBe(S + DAY);
+    expect(w.runs[1].endedAt).toBeNull();
+    kill(w, p1);
+    w.boot();
+    await w.tl.runUntil(S + 2 * DAY - MIN);
+    const day2 = starts(w.runs, S + DAY, S + 2 * DAY);
+    expect(day2.length).toBe(2);
+    expect(day2[1].proc).toBe(2);
+    expect(day2[1].startedAt - (S + DAY + 150 * SEC)).toBeLessThan(HOUR);
+  });
+});
+
+describe("the retry's own record", () => {
+  const record = (db: Database, run: Record<string, unknown>) => {
+    setMeta(db, "fleetSyncStartedAt", new Date(S).toISOString(), "ALL");
+    setMeta(db, "fleetSyncRun", JSON.stringify(run), "ALL");
+  };
+
+  test("touched ahead of now (the clock was ahead when it was written) is not tried again", () => {
+    const db = makeFreshDb();
+    record(db, { startedAt: S, touchedAt: S + 10 * MIN, finished: false, resumed: false });
+    expect(fleetSyncCut(db, S + 2 * MIN)).toBe("none");
+    expect(fleetSyncCut(db, S + 30 * MIN)).toBe("resume");
+  });
+
+  test("is spent once, and only while it is due", () => {
+    const db = makeFreshDb();
+    record(db, { startedAt: S, touchedAt: S + 40 * SEC, finished: false, resumed: false });
+    expect(spendFleetSyncRetry(db, S + 2 * MIN)).toBeNull(); // still quiet for too short
+    expect(spendFleetSyncRetry(db, S + 10 * MIN)).toBe(S);
+    expect(spendFleetSyncRetry(db, S + 11 * MIN)).toBeNull();
+    expect(JSON.parse(getMeta(db, "fleetSyncRun", "ALL") as string)).toMatchObject({
+      startedAt: S,
+      resumed: true,
+      finished: false,
+    });
+  });
+
+  // One JavaScript thread can only play two processes in turn, so this takes
+  // a second OS process: it spends the retry and holds its write lock, still
+  // uncommitted, while this process asks. Checked outside the transaction,
+  // this process read the retry still due, waited out the lock and spent it
+  // again.
+  test("is spent once when two processes ask in the same instant", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fleet-sync-retry-"));
+    const dbPath = join(dir, "db.sqlite");
+    const log = join(dir, "child.log");
+    const db = openFileDb(dbPath);
+    db.exec("PRAGMA journal_mode = WAL");
+    db.exec("PRAGMA busy_timeout = 20000");
+    record(db, { startedAt: S, touchedAt: S + 40 * SEC, finished: false, resumed: false });
+    const at = S + 10 * MIN;
+
+    const proc = Bun.spawn({
+      cmd: [
+        process.execPath,
+        join(import.meta.dir, "fixtures/fleet-sync-retry-child.ts"),
+        dbPath,
+        log,
+        String(at),
+        "1500",
+      ],
+      env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" },
+      stdin: "ignore",
+      stdout: "ignore",
+      stderr: "pipe",
+    });
+    const until = Date.now() + 20_000;
+    while (!existsSync(`${log}.held`) && Date.now() < until) {
+      if (proc.exitCode !== null) break;
+      await Bun.sleep(5);
+    }
+    expect(existsSync(`${log}.held`)).toBe(true);
+
+    const mine = spendFleetSyncRetry(db, at);
+    const exit = await proc.exited;
+    const stderr = await new Response(proc.stderr).text();
+    await closeBrowser(undefined);
+    expect({ exit, stderr: exit === 0 ? "" : stderr }).toEqual({ exit: 0, stderr: "" });
+    expect(readFileSync(log, "utf8").trim()).toBe(String(S));
+    expect(mine).toBeNull();
+    db.close();
+  }, 30_000);
 });
 
 /** A seeded generator, so a failing history can be replayed. */

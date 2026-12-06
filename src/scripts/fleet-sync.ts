@@ -464,8 +464,6 @@ const FLEET_SYNC_RESUME_MIN_LEAD_MS = 60 * 60_000;
 // first tick fixed from the stamp it read then) would otherwise pull again
 // minutes after the old process did.
 const FLEET_SYNC_MIN_GAP_MS = FLEET_SYNC_INTERVAL_MS - 10 * 60_000;
-// The scheduler stamps a run in the same tick that starts it.
-const FLEET_SYNC_OPEN_SLACK_MS = 60_000;
 
 /** Delay the boot run until 24h after the last one. Every deploy (the daily OG
  * refresh included) re-ran the full FR24 scrape 5 min after boot: 14 runs in
@@ -531,39 +529,52 @@ function changeRun(
     .immediate();
 }
 
-/** The start stamp, kept in the meta key the scheduler has always used, so
- * a deploy of this doesn't run the sync again. Each start also opens the
- * run's record, in the same transaction, so the two never name different
- * runs. A start under FLEET_SYNC_MIN_GAP_MS after the stored one writes
- * nothing, and its run then finds no record opened for it. */
-function fleetSyncStamps(db: Database): JobStampStore {
+/** Opens a run: stores its start stamp, in the meta key the scheduler has
+ * always used (so a deploy of this doesn't run the sync again), and a fresh
+ * record, in one transaction, so the two never name different runs. Its
+ * start as stored, or null, writing nothing, when a run began under
+ * FLEET_SYNC_MIN_GAP_MS before.
+ * IMMEDIATE takes the write lock before the read: two processes due in the
+ * same instant open one run between them. */
+function openRun(db: Database, ms: number): number | null {
+  return db
+    .transaction(() => {
+      const prev = usableStampMs(readStampMs(db), ms);
+      if (prev !== null && ms - prev < FLEET_SYNC_MIN_GAP_MS) return null;
+      // The stamp is stored to the millisecond: the record must match it.
+      const at = new Date(ms);
+      setMeta(db, FLEET_SYNC_META_KEY, at.toISOString(), "ALL");
+      writeRun(db, {
+        startedAt: at.getTime(),
+        touchedAt: at.getTime(),
+        finished: false,
+        resumed: false,
+      });
+      return at.getTime();
+    })
+    .immediate();
+}
+
+/** The scheduler's stamp store; `opened` hears the start of each run this
+ * process opened, once its transaction has committed. */
+function fleetSyncStamps(db: Database, opened: (ms: number) => void): JobStampStore {
   return {
     read: () => readStampMs(db),
-    write: (_name, ms) =>
-      db.transaction(() => {
-        const prev = usableStampMs(readStampMs(db), ms);
-        if (prev !== null && ms - prev < FLEET_SYNC_MIN_GAP_MS) return;
-        // The stamp is stored to the millisecond: the record must match it.
-        const at = new Date(ms);
-        setMeta(db, FLEET_SYNC_META_KEY, at.toISOString(), "ALL");
-        writeRun(db, {
-          startedAt: at.getTime(),
-          touchedAt: at.getTime(),
-          finished: false,
-          resumed: false,
-        });
-      })(),
+    write: (_name, ms) => {
+      const start = openRun(db, ms);
+      if (start !== null) opened(start);
+    },
   };
 }
 
-/** Whether the stored record was opened for a scheduled run starting now. */
-function openedForThisRun(db: Database, nowMs: number): number | null {
-  const stamp = readStampMs(db);
+/** The run this process opened for its tick, while the record is still that
+ * run's. A record another process opened is never this tick's, however close
+ * its stamp: a deploy's two processes would both pull it. */
+function ownRun(db: Database, opened: number | null): number | null {
+  if (opened === null || readStampMs(db) !== opened) return null;
   const run = readRun(db);
-  if (stamp === null || !run || run.startedAt !== stamp) return null;
-  if (run.finished || run.resumed) return null;
-  if (Math.abs(nowMs - stamp) > FLEET_SYNC_OPEN_SLACK_MS) return null;
-  return stamp;
+  if (!run || run.startedAt !== opened || run.finished || run.resumed) return null;
+  return opened;
 }
 
 /**
@@ -591,6 +602,22 @@ export function fleetSyncCut(db: Database, nowMs: number = Date.now()): ResumeVe
   return "resume";
 }
 
+/** Spends the cut run's one retry, if it is still due: its start, or null.
+ * The check and the mark are one IMMEDIATE transaction, so of two processes
+ * asking in the same instant the second waits for the lock and then finds
+ * the retry spent. */
+export function spendFleetSyncRetry(db: Database, nowMs: number = Date.now()): number | null {
+  return db
+    .transaction(() => {
+      if (fleetSyncCut(db, nowMs) !== "resume") return null;
+      const run = readRun(db);
+      if (!run) return null;
+      writeRun(db, { ...run, resumed: true, touchedAt: nowMs });
+      return run.startedAt;
+    })
+    .immediate();
+}
+
 export interface FleetSyncJobOptions {
   clock?: JobClock;
   sync?: typeof syncFullFleet;
@@ -609,13 +636,9 @@ export function startFleetSync(db: Database, opts: FleetSyncJobOptions = {}): Jo
   const pause = (ms: number) =>
     clock ? new Promise<void>((r) => clock.setTimeout(r, ms)) : sleep(ms);
 
-  /** Spends the cut run's one retry, if it is still due; its start, or null. */
-  const spendRetry = (): number | null => {
-    const at = nowMs();
-    const stamp = readStampMs(db);
-    if (stamp === null || fleetSyncCut(db, at) !== "resume") return null;
-    return changeRun(db, stamp, (r) => ({ ...r, resumed: true, touchedAt: at })) ? stamp : null;
-  };
+  // The start of the run this process's scheduler last opened, until its
+  // tick's run takes it.
+  let opened: number | null = null;
 
   /** For a tick with no run of its own: waits out a run another process may
    * still be at, then retries it once if it was cut. */
@@ -626,7 +649,7 @@ export function startFleetSync(db: Database, opts: FleetSyncJobOptions = {}): Jo
       await pause(FLEET_SYNC_RESUME_RECHECK_MS);
     }
     if (stopping) return null;
-    const stamp = spendRetry();
+    const stamp = spendFleetSyncRetry(db, nowMs());
     if (stamp === null) {
       info(
         "Fleet sync: the day's run is not this tick's (begun under a day ago, or its stamp was refused) and needs no retry; not pulling"
@@ -637,17 +660,20 @@ export function startFleetSync(db: Database, opts: FleetSyncJobOptions = {}): Jo
 
   const runSync = async (ctx: JobRunContext) => {
     // Every call below is made only once the record says whose run it is:
-    // a scheduled run's start written by the scheduler (as before, the guard
-    // against a crash-looping deploy), or a retry's one chance spent.
+    // a scheduled run's start written by this process's own scheduler (as
+    // before, the guard against a crash-looping deploy), or a retry's one
+    // chance spent.
+    const mine = opened;
+    opened = null;
     let startedAt: number | null;
     try {
       if (ctx.resuming) {
-        startedAt = spendRetry();
+        startedAt = spendFleetSyncRetry(db, nowMs());
       } else {
-        startedAt = openedForThisRun(db, nowMs());
-        // The day's run was begun by another process since this one booted,
-        // or the database refused the stamp: no run of this tick's own, but
-        // the other one may have been cut.
+        startedAt = ownRun(db, mine);
+        // The day's run was opened by another process, or the database
+        // refused the stamp: no run of this tick's own, but the other one
+        // may have been cut.
         if (startedAt === null) startedAt = await retryIfCut();
       }
     } catch (err) {
@@ -733,7 +759,9 @@ export function startFleetSync(db: Database, opts: FleetSyncJobOptions = {}): Jo
     name: "fleet_sync",
     intervalMs: FLEET_SYNC_INTERVAL_MS,
     initialDelayMs: FLEET_SYNC_MIN_DELAY_MS,
-    stamps: fleetSyncStamps(db),
+    stamps: fleetSyncStamps(db, (ms) => {
+      opened = ms;
+    }),
     clock,
     resume: {
       check: () => {
