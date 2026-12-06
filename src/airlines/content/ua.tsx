@@ -52,6 +52,7 @@ const UAHero = ({ site, stats, fleetTypes }: HeroProps) => {
         <TypeShareList
           families={types.families}
           typeLinks={new Map(types.typeLinks.map((l) => [l.family, l]))}
+          airlineCounts={types.airlineCounts}
         />
       )}
     </RolloutPanel>

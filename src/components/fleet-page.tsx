@@ -26,7 +26,12 @@ import { InstallPaceSection } from "./fleet/pace";
 import { InstallPipelineSection, type PipelineMap } from "./fleet/pipeline";
 import { providerLabels } from "./fleet/providers";
 import { FleetSearch } from "./fleet/search";
-import { CarrierSection, type FleetTypeLink, TypeBarsSection } from "./fleet/type-bars";
+import {
+  type AirlineTypeCount,
+  CarrierSection,
+  type FleetTypeLink,
+  TypeBarsSection,
+} from "./fleet/type-bars";
 import type { Link } from "./layout";
 import { ClientScriptTag, EYEBROW, PANEL, PageHeader, PageShell, SECTION_WIDE } from "./layout";
 import { tailHref } from "./tail-link";
@@ -159,6 +164,8 @@ interface FleetPageProps {
   countParts?: string | null;
   /** Served /fleet/{slug} pages. */
   typeLinks?: FleetTypeLink[];
+  /** By family: the types whose page leads with the airline's own figure. */
+  airlineCounts?: ReadonlyMap<string, AirlineTypeCount>;
   /** /install-rate when this host serves it. */
   installRateHref?: string | null;
   /** The /routes coastline image; without it the in-the-air block draws no map. */
@@ -199,6 +206,7 @@ export default function FleetPage({
   chartGaps = null,
   countParts = null,
   typeLinks = [],
+  airlineCounts,
   installRateHref = null,
   basemapHref = null,
   search = null,
@@ -324,6 +332,7 @@ export default function FleetPage({
         families={data.families}
         typeLinks={typeLinkByFamily}
         unknownLabel={labels.unknown.toLowerCase()}
+        airlineCounts={airlineCounts}
       />{" "}
       <InTheAir pulse={data.pulse} site={site} basemapHref={basemapHref} />{" "}
       <InstallPaceSection pace={data.installPace} projectionHref={installRateHref} />{" "}
@@ -339,6 +348,7 @@ export default function FleetPage({
         marks={marks}
         typeLinks={typeLinkByFamily}
         labels={labels}
+        airlineCounts={airlineCounts}
       />{" "}
       <CarrierSection carriers={data.carriers} />{" "}
       <TailRegistry
