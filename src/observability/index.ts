@@ -20,6 +20,7 @@ export {
   normalizeSheetHoldReason,
   normalizeScopeTag,
   normalizeHttpMethod,
+  normalizeArrivalPath,
   flightAirlineTag,
   normalizeCarrierPrefix,
   normalizeOpCarrier,

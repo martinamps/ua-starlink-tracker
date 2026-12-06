@@ -100,22 +100,33 @@ export class PrefixSet {
   contains(addr: string): boolean {
     const ip = ipToBigint(addr);
     if (!ip) return false;
-    const ranges = ip.v6 ? this.v6 : this.v4;
-    // Largest lo <= ip.value, then check hi. Ranges are pre-coalesced so this
-    // single check is total.
+    const range = this.rangeAt(ip.value, ip.v6);
+    return range !== null && ip.value <= range.hi;
+  }
+
+  /** Every address of the prefix is inside the set. */
+  containsPrefix(p: ParsedPrefix): boolean {
+    const range = this.rangeAt(p.lo, p.v6);
+    return range !== null && p.hi <= range.hi;
+  }
+
+  /** The range with the largest lo <= value. Ranges are pre-coalesced, so
+   * checking that one range's hi is total. */
+  private rangeAt(value: bigint, v6: boolean): ParsedPrefix | null {
+    const ranges = v6 ? this.v6 : this.v4;
     let lo = 0;
     let hi = ranges.length - 1;
     let found = -1;
     while (lo <= hi) {
       const mid = (lo + hi) >> 1;
-      if (ranges[mid].lo <= ip.value) {
+      if (ranges[mid].lo <= value) {
         found = mid;
         lo = mid + 1;
       } else {
         hi = mid - 1;
       }
     }
-    return found >= 0 && ip.value <= ranges[found].hi;
+    return found >= 0 ? ranges[found] : null;
   }
 }
 

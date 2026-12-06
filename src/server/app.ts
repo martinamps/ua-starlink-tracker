@@ -348,6 +348,7 @@ import {
   metrics,
   normalizeAircraftType,
   normalizeAirlineTag,
+  normalizeArrivalPath,
   normalizeHttpMethod,
   normalizeScopeTag,
   requestClientTags,
@@ -439,6 +440,7 @@ import { type NoticeDecider, type NoticeLeg, noticeStore } from "../database/fli
 import { denominatorIsPublishable, shareCardFile, shareCardPath } from "../utils/share-cards";
 import {
   type SocketPeer,
+  arrivalPath,
   cameThroughCloudflare,
   clientIp,
   isLocalCaller,
@@ -786,6 +788,20 @@ function countRequest(
     preload: classifyPreload(req),
   };
   metrics.increment(COUNTERS.HTTP_REQUEST, tags);
+  // A request with a socket whose hop isn't Cloudflare's: counted by the
+  // address it connected from. In-process renders have no socket and no
+  // address to verify, so they stay out of it.
+  if (server) {
+    const path = arrivalPath(req, server);
+    if (path !== "cloudflare") {
+      metrics.increment(COUNTERS.HTTP_UNVERIFIED, {
+        reason: normalizeArrivalPath(path),
+        tenant: tags.tenant,
+        airline: tags.airline,
+        ...client,
+      });
+    }
+  }
   // Read from the very tags http.request just carried, so the landing count
   // is a subset of it by construction and can never disagree on a word.
   const landing = landingTags(
