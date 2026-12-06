@@ -9,6 +9,7 @@ import { COUNTERS, metrics, normalizeScopeTag } from "../observability";
 const TRANSPORT_AIRLINE = normalizeScopeTag("ALL");
 import { BROWSER_USER_AGENT } from "../utils/constants";
 import { error, info, warn } from "../utils/logger";
+import { StepTimeoutError, withTimeout } from "../utils/sleep";
 
 type ChromiumLauncher = typeof import("playwright-extra")["chromium"];
 let chromiumLauncher: ChromiumLauncher | null = null;
@@ -56,13 +57,34 @@ function isAlive(): boolean {
   return !!browser?.isConnected() && !!page && !page.isClosed();
 }
 
+// Named so teardown() can take off this listener and no other. Playwright's
+// close() resolves from a once("disconnected") listener of its own on the same
+// emitter: removeAllListeners("disconnected") took that one too, and the close
+// of a live browser then never returned, though its process exited.
+function onDisconnected(): void {
+  warn("FR24 browser disconnected");
+  browser = null;
+  page = null;
+}
+
+// A browser that does not act on the close is killed by Playwright itself, but
+// only after 30 s. No caller of teardown() waits that long: the close goes on
+// behind them and still ends in Playwright's kill. A healthy close returns in
+// well under a second.
+const CLOSE_WAIT_MS = 3_000;
+
 async function teardown(): Promise<void> {
   const b = browser;
   browser = null;
   page = null;
-  if (b) {
-    b.removeAllListeners("disconnected");
-    await b.close().catch(() => {});
+  if (!b) return;
+  b.off("disconnected", onDisconnected);
+  try {
+    await withTimeout(b.close(), CLOSE_WAIT_MS, "FR24 browser close");
+  } catch (err) {
+    if (err instanceof StepTimeoutError) {
+      warn(`${err.message}; going on, Playwright kills the process if it stays up`);
+    }
   }
 }
 
@@ -104,11 +126,7 @@ async function launch(): Promise<Page> {
 
     if (gen !== launchGen) throw new Error("launch superseded");
 
-    b.on("disconnected", () => {
-      warn("FR24 browser disconnected");
-      browser = null;
-      page = null;
-    });
+    b.on("disconnected", onDisconnected);
     browser = b;
     page = pg;
     pendingBrowser = null;
@@ -205,8 +223,9 @@ export async function fr24Fetch(url: string, timeoutMs = 15000): Promise<FR24Fet
         status: "relaunch",
         airline: TRANSPORT_AIRLINE,
       });
-      await teardown();
+      // Before the wait: a browser launched meanwhile keeps its own count.
       consecutiveFailures = 0;
+      await teardown();
     }
     throw err;
   } finally {
