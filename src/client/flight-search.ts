@@ -189,7 +189,7 @@ const PLAIN_WORDS: Array<[RegExp, Rewrite]> = [
   [
     /No aircraft schedule is on file for this flight on (\d{4}-\d{2}-\d{2}) yet; aircraft are assigned about two days before departure/,
     (_, date) =>
-      `We don't know yet which plane flies it on ${longDate(date) ?? date}: airlines assign planes about two days before departure`,
+      `We don't know yet which plane flies it on ${longDate(date) ?? date}: we see the plane about two days before departure`,
   ],
   [/\b\d{4}-\d{2}-\d{2}\b/g, (date) => shortDate(date)],
 ];

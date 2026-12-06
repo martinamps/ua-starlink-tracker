@@ -1,5 +1,6 @@
+import { answerFromLine, undatedLine } from "../airlines/aircraft-timing";
 import { AIRLINES, type SiteConfig, siteAirline } from "../airlines/registry";
-import { listedWording } from "../api/check-flight-core";
+import { aircraftTiming, listedWording } from "../api/check-flight-core";
 import {
   type AnswerContext,
   CALENDAR_OFFER_ID,
@@ -131,6 +132,7 @@ export function answerContext(
     nowSec: Math.floor(Date.now() / 1000),
     airlineName: cfg.name,
     listedStatus: listedWording(cfg).status,
+    aircraftTiming: aircraftTiming(cfg),
     zoneFor: (code) => airportTimezone(code),
     liveTv: site.features.liveTvPage ? SEATBACK_LIVE_TV_COPY : null,
     watchEnabled: watchFeedEnabled(site),
@@ -271,6 +273,7 @@ export default function CheckFlightPage({
   const fn = flight?.flightNumber ?? dated?.flightNumber ?? unknownFlight;
   const flightExample = fn ?? `${cfg.iata}123`;
   const shortName = cfg.shortName;
+  const timing = aircraftTiming(cfg);
 
   const pageNowSec = Math.floor(Date.now() / 1000);
   const access = flown ? freeAccess(cfg.code) : null;
@@ -324,7 +327,7 @@ export default function CheckFlightPage({
     {
       q: `How do I check if ${fn ?? `my ${shortName} flight`} has Starlink?`,
       a: fn
-        ? `Pick your travel date above. ${airlineName} assigns the aircraft about 2 days before departure, and the answer then comes from that aircraft. Before that, you get ${cfg.flightHistoryModel ? `Starlink odds from recent ${fn} flights, weighted to the latest` : `the share of the aircraft flying ${fn} that have Starlink`}.`
+        ? `Pick your travel date above. ${answerFromLine(timing, airlineName)} Before that, you get ${cfg.flightHistoryModel ? `Starlink odds from recent ${fn} flights, weighted to the latest` : `the share of the aircraft flying ${fn} that have Starlink`}.`
         : `Enter your flight number (for example ${flightExample}) and travel date above. We check the aircraft scheduled for that flight against our list of Starlink aircraft.`,
     },
     {
@@ -375,7 +378,7 @@ export default function CheckFlightPage({
         {lead.slice(verdict.length)}
       </span>
     ) : flight ? (
-      `${wholeDates(usualSummary(flight))}${typeSettled(flight) ? "" : " A firm answer comes about 2 days before departure, once the aircraft is assigned."}`
+      `${wholeDates(usualSummary(flight))}${typeSettled(flight) ? "" : ` ${undatedLine(timing, airlineName)}`}`
     ) : fn ? (
       `Pick your travel date to check ${fn}.`
     ) : (
