@@ -25,6 +25,7 @@ import {
   COUNTERS,
   metrics,
   normalizeAnswerKind,
+  normalizeExtensionLineAction,
   normalizeFleetPart,
   normalizePlanFound,
   normalizePlanVia,
@@ -61,6 +62,10 @@ export function readViewLine(
       ? { counter: COUNTERS.FLIGHT_ANSWER_ROUTE_LINE, tags: { action, answer } }
       : null;
   }
+  if (words[0] === "ext" && words.length === 2) {
+    const action = normalizeExtensionLineAction(words[1]);
+    return action ? { counter: COUNTERS.FLIGHT_ANSWER_EXTENSION_LINE, tags: { action } } : null;
+  }
   const part = normalizeFleetPart(words[0]);
   if (part && words.length === 2) {
     const screen = normalizeScreenWidth(words[1]);
@@ -71,7 +76,7 @@ export function readViewLine(
 
 /**
  * POST /static/seen/tap with the body "answer {kind}", "plan {via} {found}",
- * "next {shown|opened} {no|odds}" or "{fleet|hangar} {narrow|wide}".
+ * "next {shown|opened} {no|odds}", "ext {shown|opened}" or "{fleet|hangar} {narrow|wide}".
  * Always 202 for a POST, counted or not, so the answer tells a prober nothing;
  * any other method is a 405.
  */

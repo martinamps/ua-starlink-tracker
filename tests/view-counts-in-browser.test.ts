@@ -138,6 +138,9 @@ async function open(
 const VIEW_TAP = "POST /static/seen/tap";
 const answers = () => counted(COUNTERS.FLIGHT_ANSWER_VIEW);
 const plans = () => counted(COUNTERS.PLAN_VIEW);
+/** The extension line beside a United answer, which a desktop screen shows. */
+const extensionLines = () => counted(COUNTERS.FLIGHT_ANSWER_EXTENSION_LINE);
+const UNITED_LINE = [{ airline: "united", action: "shown" }];
 
 /** Long enough for a beacon sent on this machine to arrive. */
 const settle = (page: Page) => page.waitForTimeout(400);
@@ -203,7 +206,9 @@ describe.skipIf(!CHROMIUM)("counts sent by a browser", () => {
         try {
           await settle(t.page);
           expect(answers()).toEqual([tags]);
-          expect(asked.filter((a) => a === VIEW_TAP)).toHaveLength(1);
+          // One line for the answer, and one for the extension line beside it on United's site.
+          expect(extensionLines()).toEqual(site === "united" ? UNITED_LINE : []);
+          expect(asked.filter((a) => a === VIEW_TAP)).toHaveLength(site === "united" ? 2 : 1);
           expect(plans()).toEqual([]);
         } finally {
           await t.close();
@@ -332,7 +337,8 @@ describe.skipIf(!CHROMIUM)("counts sent by a browser", () => {
         await t.page.waitForSelector('#flight-answer [data-tone="yes"]');
         await settle(t.page);
         expect(answers()).toEqual([{ airline: "united", answer: "yes" }]);
-        expect(asked.filter((a) => a === VIEW_TAP)).toHaveLength(1);
+        expect(extensionLines()).toEqual(UNITED_LINE);
+        expect(asked.filter((a) => a === VIEW_TAP)).toHaveLength(2);
       } finally {
         await t.close();
       }
@@ -414,6 +420,85 @@ describe.skipIf(!CHROMIUM)("counts sent by a browser", () => {
         ]);
       } finally {
         await t.close();
+      }
+    });
+  });
+
+  describe("the extension line beside a United answer", () => {
+    const line = (page: Page) => page.locator("#extension-line");
+
+    flow("a desktop shows it, counts it with the answer, and counts its link once", async () => {
+      const t = await open("united", `/check-flight/UA1932/${SOON}`);
+      try {
+        await settle(t.page);
+        expect(await line(t.page).isVisible()).toBe(true);
+        expect(extensionLines()).toEqual(UNITED_LINE);
+        const store = line(t.page).locator("a");
+        expect(await store.getAttribute("href")).toStartWith("https://chromewebstore.google.com/");
+        // A right click only shows the menu; a middle click opens a new tab,
+        // whose outside address the test never lets load.
+        await store.click({ button: "right" });
+        await t.page.keyboard.press("Escape");
+        await settle(t.page);
+        expect(extensionLines()).toEqual(UNITED_LINE);
+        await store.click({ button: "middle" });
+        await store.click();
+        await settle(t.page);
+        expect(extensionLines()).toEqual([...UNITED_LINE, { airline: "united", action: "opened" }]);
+        spy.mockClear();
+        // A reload shows the same answer again: neither shown nor opened is a second count.
+        await t.page.reload({ waitUntil: "load" });
+        await settle(t.page);
+        await store.click();
+        await settle(t.page);
+        expect(extensionLines()).toEqual([]);
+      } finally {
+        await t.close();
+      }
+    });
+
+    flow("the second mention lower on the page is hidden while the line shows", async () => {
+      const t = await open("united", `/check-flight/UA1932/${SOON}`);
+      try {
+        const lower = t.page.locator('main li:has(a[href="/chrome"])');
+        expect(await lower.isVisible()).toBe(false);
+      } finally {
+        await t.close();
+      }
+    });
+
+    flow("a phone is never shown it, and sends no count for it", async () => {
+      const t = await open("united", `/check-flight/UA1932/${SOON}`, { touch: true });
+      try {
+        await settle(t.page);
+        expect(await line(t.page).isVisible()).toBe(false);
+        expect(await t.page.locator('main li:has(a[href="/chrome"])').isVisible()).toBe(true);
+        expect(answers()).toEqual([{ airline: "united", answer: "yes" }]);
+        expect(extensionLines()).toEqual([]);
+      } finally {
+        await t.close();
+      }
+    });
+
+    flow("a wide touch tablet, which cannot add a Chrome extension, is not shown it", async () => {
+      const context = await browser.newContext({
+        viewport: { width: 1366, height: 1024 },
+        hasTouch: true,
+        isMobile: true,
+        serviceWorkers: "block",
+      });
+      try {
+        await context.route(
+          (url) => url.hostname !== "127.0.0.1",
+          (route) => route.abort()
+        );
+        const page = await context.newPage();
+        await page.goto(`${origin.united}/check-flight/UA1932/${SOON}`, { waitUntil: "load" });
+        await settle(page);
+        expect(await line(page).isVisible()).toBe(false);
+        expect(extensionLines()).toEqual([]);
+      } finally {
+        await context.close();
       }
     });
   });
