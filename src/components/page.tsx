@@ -96,6 +96,7 @@ export function buildContentStats(input: {
   lastUpdated?: string;
   perAirline?: PerAirlineStat[];
   programme?: ProgrammeHeadline | null;
+  widebody?: { starlink: number; total: number };
 }): ContentStats {
   const { programme } = input;
   return {
@@ -111,6 +112,7 @@ export function buildContentStats(input: {
       total: p.total,
     })),
     fleetStats: input.fleetStats,
+    widebody: input.widebody,
     installsPerMonth: input.installsPerMonth,
     installsPaceWindow: input.installsPaceWindow,
     targets: input.targets,
@@ -118,6 +120,21 @@ export function buildContentStats(input: {
     weeklyInstalls: input.weeklyInstalls,
     asOf: longDate(input.lastUpdated),
     perAirline: input.perAirline,
+  };
+}
+
+/** Widebody types summed from /fleet's type rows (families outside the
+ * programme left out, as /fleet leaves them out of every denominator). */
+export function widebodyCount(
+  fleetTypes: HeroProps["fleetTypes"]
+): { starlink: number; total: number } | undefined {
+  const families = fleetTypes?.().families.filter(
+    (f) => f.body === "widebody" && !f.outsideProgramme
+  );
+  if (!families?.length) return undefined;
+  return {
+    starlink: families.reduce((n, f) => n + f.starlink, 0),
+    total: families.reduce((n, f) => n + f.total, 0),
   };
 }
 
@@ -239,6 +256,7 @@ export default function Page({
     lastUpdated,
     perAirline: perAirlineStats,
     programme,
+    widebody: widebodyCount(fleetTypes),
   });
   const features = site.features;
   // The hub has checkFlightPage off and siteAirline() throws there.
