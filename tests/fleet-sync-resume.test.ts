@@ -92,17 +92,20 @@ function world(opts: { airlineMs: number; outcome?: () => Outcome; startMs?: num
   // The day before's run, finished, as production's stamp stands.
   setMeta(db, "fleetSyncStartedAt", new Date(S - DAY).toISOString(), "ALL");
   const runs: Run[] = [];
-  const procs: { id: number; dead: boolean; stop(): void }[] = [];
+  const procs: Proc[] = [];
 
-  const syncFor = (proc: { id: number; dead: boolean }): typeof syncFullFleet =>
+  const syncFor = (proc: Proc): typeof syncFullFleet =>
     (async (_db: Database, deps: FullFleetDeps = {}) => {
       const run: Run = { proc: proc.id, startedAt: tl.now(), endedAt: null, pages: 0 };
       runs.push(run);
       const outcome = opts.outcome?.() ?? "ok";
-      const step = async (pages: number) => {
+      const failed = new Set<string>();
+      const step = async (code: string, pages: number) => {
         if (proc.dead) await new Promise(() => {});
+        if (proc.browserGone) return void failed.add(code);
         await new Promise((r) => tl.clock.setTimeout(r, opts.airlineMs));
         if (proc.dead) await new Promise(() => {});
+        if (proc.browserGone) return void failed.add(code);
         run.pages += pages;
       };
       // A failing run tries every airline twice, the most syncFullFleet asks.
@@ -110,38 +113,63 @@ function world(opts: { airlineMs: number; outcome?: () => Outcome; startMs?: num
       for (let pass = 0; pass < passes; pass++) {
         for (const cfg of ROSTER_AIRLINES) {
           deps.onAttempt?.(cfg);
-          await step(rosterSources(cfg).length);
+          await step(cfg.code, rosterSources(cfg).length);
         }
       }
       run.endedAt = tl.now();
       if (outcome === "throw") throw new Error("the sync failed by itself");
-      const ok = outcome === "ok";
       return {
-        fr24: ROSTER_AIRLINES.map((a) => ({
-          airline: a.code,
-          success: ok,
-          total: ok ? 100 : 0,
-          new: 0,
-          updated: ok ? 100 : 0,
-          rejected: 0,
-          error: ok ? undefined : "stand-in failure",
-        })),
+        fr24: ROSTER_AIRLINES.map((a) => {
+          const ok = outcome === "ok" && !failed.has(a.code);
+          return {
+            airline: a.code,
+            success: ok,
+            total: ok ? 100 : 0,
+            new: 0,
+            updated: ok ? 100 : 0,
+            rejected: 0,
+            error: ok ? undefined : "stand-in failure",
+          };
+        }),
         spreadsheet: { success: true, synced: 0 },
       };
     }) as unknown as typeof syncFullFleet;
 
   const boot = () => {
-    const proc = { id: procs.length + 1, dead: false, stop: () => {} };
+    const proc: Proc = {
+      id: procs.length + 1,
+      dead: false,
+      browserGone: false,
+      bootAt: tl.now(),
+      diedAt: null,
+      stop: () => {},
+    };
     const handle = startFleetSync(db, { clock: tl.clock, sync: syncFor(proc) });
     proc.stop = () => handle.stop();
     procs.push(proc);
     return proc;
   };
-  const kill = (proc: { dead: boolean; stop(): void }) => {
+  const kill = (proc: Proc) => {
     proc.dead = true;
+    proc.diedAt ??= tl.now();
     proc.stop();
   };
-  return { db, tl, runs, procs, boot, kill };
+  /** SIGTERM's drain: the jobs are stopped and the run goes on, with its
+   * browser killed beside it when `browserGone`. */
+  const drain = (proc: Proc, browserGone: boolean) => {
+    proc.browserGone = browserGone;
+    proc.stop();
+  };
+  return { db, tl, runs, procs, boot, kill, drain };
+}
+
+interface Proc {
+  id: number;
+  dead: boolean;
+  browserGone: boolean;
+  bootAt: number;
+  diedAt: number | null;
+  stop(): void;
 }
 
 const starts = (runs: Run[], from: number, to: number) =>
@@ -204,6 +232,37 @@ describe("a fleet sync a restart cuts", () => {
     expect(starts(w.runs, S, S + DAY).length).toBe(1);
   });
 
+  test("is tried again when it ends short in the shutdown's drain, its browser gone", async () => {
+    const w = world({ airlineMs: 15 * SEC });
+    const p1 = w.boot();
+    await w.tl.runUntil(S + 40 * SEC);
+    w.drain(p1, true);
+    await w.tl.runUntil(S + 46 * SEC);
+    expect(w.runs[0].endedAt).not.toBeNull();
+    kill(w, p1);
+    w.boot();
+    await w.tl.runUntil(S + DAY - MIN);
+    const day = starts(w.runs, S, S + DAY);
+    expect(day.length).toBe(2);
+    expect(day[1].startedAt - (S + 46 * SEC)).toBeLessThan(HOUR);
+  });
+
+  test("is tried again when the new process booted just before it came due", async () => {
+    // The new process fixed its first run at boot + 5 min from the stamp it
+    // read, a day old then; the old process began the day's run meanwhile.
+    const w = world({ airlineMs: 30 * SEC });
+    const p1 = w.boot();
+    await w.tl.runUntil(S - 30 * SEC);
+    w.boot();
+    await w.tl.runUntil(S + 40 * SEC);
+    kill(w, p1);
+    await w.tl.runUntil(S + DAY - MIN);
+    const day = starts(w.runs, S, S + DAY);
+    expect(day.map((r) => r.proc)).toEqual([1, 2]);
+    expect(day[1].startedAt - (S + 40 * SEC)).toBeLessThan(HOUR);
+    expect(day[1].pages).toBe(PAGES_PER_PASS);
+  });
+
   test("is left to the next day's run once it has lain cut too long", async () => {
     const w = world({ airlineMs: 30 * SEC });
     const p1 = w.boot();
@@ -250,6 +309,46 @@ describe("a fleet sync that ended by itself", () => {
       expect(starts(w.runs, S, S + DAY).length).toBe(1);
     });
   }
+
+  test("is not pulled again when the new process booted just before it came due", async () => {
+    const w = world({ airlineMs: 15 * SEC });
+    const p1 = w.boot();
+    await w.tl.runUntil(S - 30 * SEC);
+    w.boot();
+    await w.tl.runUntil(S + 80 * SEC);
+    expect(w.runs[0].endedAt).not.toBeNull();
+    kill(w, p1);
+    await w.tl.runUntil(S + DAY - MIN);
+    expect(starts(w.runs, S, S + DAY).length).toBe(1);
+  });
+
+  test("is not tried again when it ended whole in the shutdown's drain", async () => {
+    const w = world({ airlineMs: 15 * SEC });
+    const p1 = w.boot();
+    await w.tl.runUntil(S + 70 * SEC);
+    w.drain(p1, false);
+    await w.tl.runUntil(S + 76 * SEC);
+    expect(w.runs[0].endedAt).not.toBeNull();
+    kill(w, p1);
+    w.boot();
+    await w.tl.runUntil(S + DAY - MIN);
+    expect(starts(w.runs, S, S + DAY).length).toBe(1);
+  });
+
+  test("a stamp the database refuses means no pull, at any restart", async () => {
+    const w = world({ airlineMs: 15 * SEC });
+    w.db.exec(`CREATE TRIGGER refuse_stamp BEFORE INSERT ON meta
+      WHEN NEW.key = 'ALL:fleetSyncStartedAt'
+      BEGIN SELECT RAISE(ABORT, 'disk full'); END`);
+    let live = w.boot();
+    for (const at of [S + 10 * MIN, S + 2 * HOUR, S + 9 * HOUR]) {
+      await w.tl.runUntil(at);
+      kill(w, live);
+      live = w.boot();
+    }
+    await w.tl.runUntil(S + DAY);
+    expect(w.runs.length).toBe(0);
+  });
 
   test("a process up for days runs it once a day, not again at the hour it booted", async () => {
     const w = world({ airlineMs: 15 * SEC });
@@ -310,10 +409,22 @@ describe("calls to the fleet source", () => {
         const day = starts(w.runs, d, d + DAY - MIN);
         const pages = day.reduce((n, r) => n + r.pages, 0);
         const cut = day[0].endedAt === null;
-        if (cut) cutDays++;
-        if (day.length === 2) retried++;
         expect(day.length).toBeLessThanOrEqual(cut ? 2 : 1);
         expect(pages).toBeLessThanOrEqual((cut ? 2 : 1) * MOST_PAGES_PER_RUN);
+        if (!cut) continue;
+        cutDays++;
+        if (day.length === 2) retried++;
+        // A process up from soon after the cut until well past it retries it.
+        const cutAt = w.procs[day[0].proc - 1].diedAt as number;
+        const keeper = w.procs.find(
+          (p) =>
+            p.bootAt <= cutAt + 30 * MIN &&
+            (p.diedAt ?? end) >= Math.max(p.bootAt, cutAt) + 12 * MIN
+        );
+        if (keeper) {
+          expect(day.length).toBe(2);
+          expect(day[1].startedAt - cutAt).toBeLessThan(HOUR);
+        }
       }
       // Never two pulls at once, across processes.
       const sorted = [...w.runs].sort((a, b) => a.startedAt - b.startedAt);
@@ -328,7 +439,7 @@ describe("calls to the fleet source", () => {
   }, 120_000);
 });
 
-function kill(w: ReturnType<typeof world>, proc: { dead: boolean; stop(): void }) {
+function kill(w: ReturnType<typeof world>, proc: Proc) {
   w.kill(proc);
 }
 

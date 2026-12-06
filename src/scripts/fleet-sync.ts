@@ -25,6 +25,7 @@ import {
   STAMP_SKEW_TOLERANCE_MS,
   bootDelayMs,
   startJob,
+  usableStampMs,
 } from "../utils/job-runner";
 import { info, error as logError, warn } from "../utils/logger";
 import { sleep } from "../utils/sleep";
@@ -458,6 +459,13 @@ const FLEET_SYNC_RESUME_RECHECK_MS = 60_000;
 // its own day and stays at least 18 h from the next day's run.
 export const FLEET_SYNC_RESUME_MAX_AGE_MS = 6 * 60 * 60_000;
 const FLEET_SYNC_RESUME_MIN_LEAD_MS = 60 * 60_000;
+// A scheduled run that finds the day's run begun more recently than this
+// leaves it be: a process that booted just before the run came due (its
+// first tick fixed from the stamp it read then) would otherwise pull again
+// minutes after the old process did.
+const FLEET_SYNC_MIN_GAP_MS = FLEET_SYNC_INTERVAL_MS - 10 * 60_000;
+// The scheduler stamps a run in the same tick that starts it.
+const FLEET_SYNC_OPEN_SLACK_MS = 60_000;
 
 /** Delay the boot run until 24h after the last one. Every deploy (the daily OG
  * refresh included) re-ran the full FR24 scrape 5 min after boot: 14 runs in
@@ -506,31 +514,56 @@ function writeRun(db: Database, run: FleetSyncRun): void {
   setMeta(db, FLEET_SYNC_RUN_META_KEY, JSON.stringify(run), "ALL");
 }
 
-/** Changes the record only while it is still the run that began at `startedAt`. */
+/** Changes the record only while it is still the run that began at
+ * `startedAt`; false when it is not. */
 function changeRun(
   db: Database,
   startedAt: number,
   change: (run: FleetSyncRun) => FleetSyncRun
-): void {
-  db.transaction(() => {
-    const run = readRun(db);
-    if (run && run.startedAt === startedAt) writeRun(db, change(run));
-  }).immediate();
+): boolean {
+  return db
+    .transaction(() => {
+      const run = readRun(db);
+      if (!run || run.startedAt !== startedAt) return false;
+      writeRun(db, change(run));
+      return true;
+    })
+    .immediate();
 }
 
 /** The start stamp, kept in the meta key the scheduler has always used, so
  * a deploy of this doesn't run the sync again. Each start also opens the
  * run's record, in the same transaction, so the two never name different
- * runs. */
+ * runs. A start under FLEET_SYNC_MIN_GAP_MS after the stored one writes
+ * nothing, and its run then finds no record opened for it. */
 function fleetSyncStamps(db: Database): JobStampStore {
   return {
     read: () => readStampMs(db),
     write: (_name, ms) =>
       db.transaction(() => {
-        setMeta(db, FLEET_SYNC_META_KEY, new Date(ms).toISOString(), "ALL");
-        writeRun(db, { startedAt: ms, touchedAt: ms, finished: false, resumed: false });
+        const prev = usableStampMs(readStampMs(db), ms);
+        if (prev !== null && ms - prev < FLEET_SYNC_MIN_GAP_MS) return;
+        // The stamp is stored to the millisecond: the record must match it.
+        const at = new Date(ms);
+        setMeta(db, FLEET_SYNC_META_KEY, at.toISOString(), "ALL");
+        writeRun(db, {
+          startedAt: at.getTime(),
+          touchedAt: at.getTime(),
+          finished: false,
+          resumed: false,
+        });
       })(),
   };
+}
+
+/** Whether the stored record was opened for a scheduled run starting now. */
+function openedForThisRun(db: Database, nowMs: number): number | null {
+  const stamp = readStampMs(db);
+  const run = readRun(db);
+  if (stamp === null || !run || run.startedAt !== stamp) return null;
+  if (run.finished || run.resumed) return null;
+  if (Math.abs(nowMs - stamp) > FLEET_SYNC_OPEN_SLACK_MS) return null;
+  return stamp;
 }
 
 /**
@@ -569,28 +602,79 @@ export function startFleetSync(db: Database, opts: FleetSyncJobOptions = {}): Jo
   const nowMs = () => (clock ? clock.now() : Date.now());
   const sync = opts.sync ?? syncFullFleet;
 
+  // Set when the server stops the job. A run that returns after that, in the
+  // shutdown's drain, may have lost its browser to the shutdown: only a
+  // whole success then counts as ended by itself.
+  let stopping = false;
+  const pause = (ms: number) =>
+    clock ? new Promise<void>((r) => clock.setTimeout(r, ms)) : sleep(ms);
+
+  /** Spends the cut run's one retry, if it is still due; its start, or null. */
+  const spendRetry = (): number | null => {
+    const at = nowMs();
+    const stamp = readStampMs(db);
+    if (stamp === null || fleetSyncCut(db, at) !== "resume") return null;
+    return changeRun(db, stamp, (r) => ({ ...r, resumed: true, touchedAt: at })) ? stamp : null;
+  };
+
+  /** For a tick with no run of its own: waits out a run another process may
+   * still be at, then retries it once if it was cut. */
+  const retryIfCut = async (): Promise<number | null> => {
+    // Long enough for a deploy's old process to finish or fall quiet.
+    const until = nowMs() + FLEET_SYNC_QUIET_MS + 30 * 60_000;
+    while (!stopping && fleetSyncCut(db, nowMs()) === "wait" && nowMs() < until) {
+      await pause(FLEET_SYNC_RESUME_RECHECK_MS);
+    }
+    if (stopping) return null;
+    const stamp = spendRetry();
+    if (stamp === null) {
+      info(
+        "Fleet sync: the day's run is not this tick's (begun under a day ago, or its stamp was refused) and needs no retry; not pulling"
+      );
+    }
+    return stamp;
+  };
+
   const runSync = async (ctx: JobRunContext) => {
-    // The scheduler wrote it as this run began; a retry keeps the run it retries.
-    const startedAt = readStampMs(db);
-    const touch = () => {
-      if (startedAt !== null) changeRun(db, startedAt, (r) => ({ ...r, touchedAt: nowMs() }));
-    };
+    // Every call below is made only once the record says whose run it is:
+    // a scheduled run's start written by the scheduler (as before, the guard
+    // against a crash-looping deploy), or a retry's one chance spent.
+    let startedAt: number | null;
     try {
-      if (ctx.resuming && startedAt !== null) {
-        changeRun(db, startedAt, (r) => ({ ...r, resumed: true, touchedAt: nowMs() }));
+      if (ctx.resuming) {
+        startedAt = spendRetry();
+      } else {
+        startedAt = openedForThisRun(db, nowMs());
+        // The day's run was begun by another process since this one booted,
+        // or the database refused the stamp: no run of this tick's own, but
+        // the other one may have been cut.
+        if (startedAt === null) startedAt = await retryIfCut();
       }
+    } catch (err) {
+      logError("Fleet sync: could not record the run's start; skipping it", err);
+      return;
+    }
+    if (startedAt === null) return;
+    const resumed = ctx.resuming === true || readRun(db)?.resumed === true;
+    const run = startedAt;
+    const touch = () => {
+      changeRun(db, run, (r) => ({ ...r, touchedAt: nowMs() }));
+    };
+    let whole = false;
+    try {
       await withSpan(
         "fleet_sync.run",
         async (span) => {
           span.setTag("job.type", "background");
-          span.setTag("resumed", ctx.resuming === true);
+          span.setTag("resumed", resumed);
 
           info(
-            ctx.resuming
+            resumed
               ? "Trying again, once, the FR24 fleet sync a restart cut..."
               : "Starting scheduled FR24 fleet sync..."
           );
           const result = await sync(db, { onAttempt: touch });
+          whole = result.fr24.every((r) => r.success && !r.error);
 
           for (const r of result.fr24) {
             span.setTag(`fr24.${r.airline}.success`, r.success ? 1 : 0);
@@ -618,13 +702,17 @@ export function startFleetSync(db: Database, opts: FleetSyncJobOptions = {}): Jo
     } catch (err) {
       logError("Scheduled fleet sync error", err);
     }
+    if (stopping && !whole) {
+      warn(
+        "Fleet sync: the run ended short while the server stopped; leaving it to be tried again"
+      );
+      return;
+    }
     // Reached only by a run that ended by itself, failed or not: a failing
     // sync is not tried again at the next restart. A cut process never gets
     // here.
     try {
-      if (startedAt !== null) {
-        changeRun(db, startedAt, (r) => ({ ...r, finished: true, touchedAt: nowMs() }));
-      }
+      changeRun(db, run, (r) => ({ ...r, finished: true, touchedAt: nowMs() }));
     } catch (err) {
       logError("Fleet sync: could not record the run's end", err);
     }
@@ -671,7 +759,13 @@ export function startFleetSync(db: Database, opts: FleetSyncJobOptions = {}): Jo
   info(
     `Fleet sync scheduled (every ${FLEET_SYNC_INTERVAL_MS / 1000 / 3600}h, first run in ${Math.round(initialDelayMs / 1000 / 60)}min)`
   );
-  return handle;
+  return {
+    tick: () => handle.tick(),
+    stop: () => {
+      stopping = true;
+      handle.stop();
+    },
+  };
 }
 
 // CLI usage
