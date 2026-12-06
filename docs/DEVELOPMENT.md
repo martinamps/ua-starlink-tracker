@@ -308,11 +308,19 @@ environment. On a laptop or in CI nothing switches user; the short environment
 still applies. All of it lives in `src/utils/checking-browser.ts`, the only
 file under `src/` that launches a browser.
 
-At boot the server tries the switch once (it starts no browser for this), then
-logs `Checking browser: dropped to user browser …` or `Checking browser: runs
-as the server's own user (reason)`. Every five minutes it sends
-`starlink.checking_browser.dropped` (docs/OBSERVABILITY.md). If the host
-refuses the switch, launches stay as they were and both say so.
+At boot the server tries the switch (it starts no browser for this), then
+logs `Checking browser: dropped to user browser …` or, where there is no such
+user, `Checking browser: runs as the server's own user (reason)`. Every five
+minutes it sends `starlink.checking_browser.dropped` (docs/OBSERVABILITY.md).
+Where the `browser` user exists and the switch fails, nothing falls back to
+root: the check runs a second time (after clearing what that user left in the
+temp folders, if it could not make one there), and if that fails too every
+launch and every United check is refused, with an error log line
+`Checking browser: refused (reason)` and `state:refused` on the gauge. United
+checks, fleet discovery and the flight-tracking reads then wait; the plan is
+worked out again on the first use ten minutes later. A browser or helper found
+running under another user is stopped, and nothing more starts until a
+restart.
 
 The data folder mounted at `/srv/ua-starlink-tracker` should not be writable
 by other users. At boot the server clears that write bit on the database, its
