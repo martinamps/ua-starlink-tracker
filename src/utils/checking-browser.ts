@@ -146,6 +146,9 @@ const DROP_REASONS = [
   "not_root",
   "no_user",
   // The image's user is there and the switch cannot be made: nothing launches.
+  // As root on Linux an unreadable user list is one of these: whether the user
+  // is there cannot be told, so nothing launches rather than as root.
+  "no_user_list",
   "no_setpriv",
   "no_wrapper",
   "no_binary",
@@ -187,6 +190,7 @@ export type PreflightOutcome = "passed" | "no_temp_folder" | "browser_refused" |
 export interface HostFacts {
   platform: string;
   uid: number | null;
+  /** /etc/passwd, or null where it could not be read (out of descriptors, say). */
   passwd: string | null;
   setpriv: string | null;
   /** The wrapper script, where it can be run. */
@@ -332,11 +336,15 @@ function clearLeftovers(candidate: Dropped): void {
   );
 }
 
-export function readHostFacts(browsersPath = process.env.PLAYWRIGHT_BROWSERS_PATH): HostFacts {
-  let passwd: string | null = null;
+function readUserList(): string | null {
   try {
-    passwd = fs.readFileSync("/etc/passwd", "utf8");
-  } catch {}
+    return fs.readFileSync("/etc/passwd", "utf8");
+  } catch {
+    return null;
+  }
+}
+
+export function readHostFacts(browsersPath = process.env.PLAYWRIGHT_BROWSERS_PATH): HostFacts {
   let wrapper: string | null = null;
   try {
     fs.accessSync(WRAPPER_PATH, fs.constants.X_OK);
@@ -345,7 +353,7 @@ export function readHostFacts(browsersPath = process.env.PLAYWRIGHT_BROWSERS_PAT
   return {
     platform: process.platform,
     uid: process.getuid?.() ?? null,
-    passwd,
+    passwd: readUserList(),
     setpriv: Bun.which("setpriv"),
     wrapper,
     binaries: headlessShells(browsersPath, headlessShellRevision()),
@@ -366,10 +374,17 @@ function homeOfBrowserUser(passwd: string | null): string | null {
   return null;
 }
 
-/** Why there is no browser user to switch to here, or null where there is one. */
-function noUserReason(facts: Pick<HostFacts, "platform" | "uid" | "passwd">): DropReason | null {
+type Identity = Pick<HostFacts, "platform" | "uid" | "passwd">;
+
+/**
+ * Why there is no browser user to switch to here, or null where there is one
+ * or, as root on Linux, where the user list could not be read: a moment out of
+ * file descriptors is no proof the user is gone, so it is never taken for one.
+ */
+function noUserReason(facts: Identity): DropReason | null {
   if (facts.platform !== "linux") return "not_linux";
   if (facts.uid !== 0) return "not_root";
+  if (facts.passwd === null) return null;
   return homeOfBrowserUser(facts.passwd) ? null : "no_user";
 }
 
@@ -383,6 +398,7 @@ export function planDrop(facts: HostFacts = readHostFacts()): DropPlan {
   // From here the image's user is there, so the drop is meant. A missing piece
   // or a failed check starts nothing: never the browser as root instead.
   const refuse = (reason: DropReason): DropPlan => ({ state: "refused", reason });
+  if (facts.passwd === null) return refuse("no_user_list");
   const home = homeOfBrowserUser(facts.passwd) as string;
   if (!facts.setpriv) return refuse("no_setpriv");
   if (!facts.wrapper) return refuse("no_wrapper");
@@ -431,7 +447,8 @@ export function useHostFacts(facts: (() => HostFacts) | null): void {
 
 export function checkingBrowserPlan(now = Date.now()): DropPlan {
   if (foundUnderAnotherUser) return { state: "refused", reason: "not_taken" };
-  const wasRefused = plan?.state === "refused";
+  const before = plan;
+  const wasRefused = before?.state === "refused";
   if (wasRefused && now - refusedAt >= REFUSED_RECHECK_MS) plan = undefined;
   if (!plan) {
     let facts: HostFacts | undefined;
@@ -440,10 +457,22 @@ export function checkingBrowserPlan(now = Date.now()): DropPlan {
       plan = planDrop(facts);
     } catch (err) {
       logError("Checking browser: could not work out the plan", err);
-      const noUser = noUserReason(facts ?? hostIdentity());
+      const identity = facts ?? hostIdentity();
+      const noUser = noUserReason(identity);
       plan = noUser
         ? { state: "same_user", reason: noUser }
-        : { state: "refused", reason: "preflight_failed" };
+        : {
+            state: "refused",
+            reason: identity.passwd === null ? "no_user_list" : "preflight_failed",
+          };
+    }
+    // The browser user was meant when this process refused, and nothing that
+    // a recheck reads can show it gone for good: stay refused, never as root.
+    if (wasRefused && plan.state === "same_user") {
+      warn(
+        `Checking browser: the recheck found no browser user (${plan.reason}); a plan refused in this process stays refused`
+      );
+      plan = before as DropPlan;
     }
     if (plan.state === "refused") {
       refusedAt = now;
@@ -460,12 +489,8 @@ export function checkingBrowserPlan(now = Date.now()): DropPlan {
 }
 
 /** The three facts that say whether a browser user is meant, read directly. */
-function hostIdentity(): Pick<HostFacts, "platform" | "uid" | "passwd"> {
-  let passwd: string | null = null;
-  try {
-    passwd = fs.readFileSync("/etc/passwd", "utf8");
-  } catch {}
-  return { platform: process.platform, uid: process.getuid?.() ?? null, passwd };
+function hostIdentity(): Identity {
+  return { platform: process.platform, uid: process.getuid?.() ?? null, passwd: readUserList() };
 }
 
 /**

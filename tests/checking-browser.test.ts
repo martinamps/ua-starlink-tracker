@@ -365,7 +365,12 @@ describe("the plan: when the browser is started as its own user", () => {
     ["another system", { platform: "darwin" }, "not_linux"],
     ["no such user", { passwd: "root:x:0:0:root:/root:/bin/bash\n" }, "no_user"],
     ["a user of that name with other ids", { passwd: passwd(1000, 1000) }, "no_user"],
-    ["no passwd file", { passwd: null }, "no_user"],
+    ["not root, and no user list to be read", { uid: 1001, passwd: null }, "not_root"],
+    [
+      "another system, and no user list to be read",
+      { platform: "darwin", passwd: null },
+      "not_linux",
+    ],
   ] as const)(
     "%s: no browser user, so as the current user, and it says why",
     (_name, change, reason) => {
@@ -390,6 +395,36 @@ describe("the plan: when the browser is started as its own user", () => {
       });
     }
   );
+
+  test("as root on Linux, a user list that cannot be read: refused, never taken for no user", () => {
+    expect(planDrop({ ...rootInTheImage, passwd: null })).toEqual({
+      state: "refused",
+      reason: "no_user_list",
+    });
+  });
+
+  test("out of file descriptors as the user list is read: the facts say unreadable, and root refuses", () => {
+    const read = fs.readFileSync;
+    const spy = spyOn(fs, "readFileSync").mockImplementation(((
+      file: fs.PathOrFileDescriptor,
+      ...rest: unknown[]
+    ) => {
+      if (file === "/etc/passwd") {
+        throw Object.assign(new Error("EMFILE: too many open files"), { code: "EMFILE" });
+      }
+      return (read as (...a: unknown[]) => unknown)(file, ...rest);
+    }) as typeof fs.readFileSync);
+    try {
+      const facts = readHostFacts();
+      expect(facts.passwd).toBeNull();
+      expect(planDrop({ ...rootInTheImage, ...facts, platform: "linux", uid: 0 })).toEqual({
+        state: "refused",
+        reason: "no_user_list",
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  });
 
   /** A preflight that answers from `outcomes` in turn and logs each call among the others'. */
   const scripted = (outcomes: PreflightOutcome[], calls: string[]): Partial<HostFacts> => ({
@@ -442,7 +477,7 @@ describe("the plan: when the browser is started as its own user", () => {
     for (const word of ["none", ...DROP_REASON_WORDS]) {
       expect(normalizeBrowserDropReason(word)).toBe(word);
     }
-    expect(DROP_REASON_WORDS).toHaveLength(8);
+    expect(DROP_REASON_WORDS).toHaveLength(9);
     expect(normalizeBrowserDropReason("anything else")).toBe("other");
   });
 
@@ -538,6 +573,42 @@ describe("a refused plan starts nothing, says so, and is worked out again later"
     // A plan that works is kept.
     expect(checkingBrowserPlan(t0 + 10 * REFUSED_RECHECK_MS).state).toBe("dropped");
     expect(checks).toBe(PREFLIGHT_TRIES + 1);
+  });
+
+  test("a refused plan never turns into running as the server's own user at a recheck", async () => {
+    let now: Partial<HostFacts> = { preflight: () => "browser_refused" };
+    useHostFacts(() => ({ ...rootInTheImage, ...now }));
+    const t0 = Date.now();
+    await errorLines(() => checkingBrowserPlan(t0));
+    expect(checkingBrowserPlan(t0)).toEqual(REFUSED);
+
+    // The recheck reads no browser user: what was meant at the refusal still is.
+    now = { passwd: "root:x:0:0:root:/root:/bin/bash\n" };
+    await errorLines(() => checkingBrowserPlan(t0 + REFUSED_RECHECK_MS));
+    expect(checkingBrowserPlan(t0 + REFUSED_RECHECK_MS)).toEqual(REFUSED);
+    await expect(
+      launchCheckingBrowser({ launch: async () => ({}) as Browser })
+    ).rejects.toBeInstanceOf(CheckingBrowserRefused);
+    expect(() => asBrowserUser(["true"])).toThrow(CheckingBrowserRefused);
+
+    // The recheck is out of file descriptors as it reads the user list.
+    now = { passwd: null };
+    await errorLines(() => checkingBrowserPlan(t0 + 2 * REFUSED_RECHECK_MS));
+    expect(checkingBrowserPlan(t0 + 2 * REFUSED_RECHECK_MS).state).toBe("refused");
+
+    // Its start-up check throws, and the host's own user list then reads as no browser user.
+    now = {
+      passwd: "root:x:0:0:root:/root:/bin/bash\n",
+      preflight: () => {
+        throw new Error("boom");
+      },
+    };
+    await errorLines(() => checkingBrowserPlan(t0 + 3 * REFUSED_RECHECK_MS));
+    expect(checkingBrowserPlan(t0 + 3 * REFUSED_RECHECK_MS).state).toBe("refused");
+
+    // Once the switch works, it drops as before.
+    now = {};
+    expect(checkingBrowserPlan(t0 + 4 * REFUSED_RECHECK_MS).state).toBe("dropped");
   });
 
   test("a start-up check that throws, with the browser user there: refused, not as root", async () => {

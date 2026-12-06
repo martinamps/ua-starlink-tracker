@@ -29,8 +29,8 @@
  *                    (normalizeSheetHoldReason)                          (2);
  *                    checking_browser.dropped only: none | not_linux |
  *                    not_root | no_user | no_setpriv | no_wrapper |
- *                    no_binary | preflight_failed | not_taken | other
- *                    (normalizeBrowserDropReason)                       (10)
+ *                    no_binary | no_user_list | preflight_failed |
+ *                    not_taken | other (normalizeBrowserDropReason)     (11)
  *   caller:          page | api | extension | mcp | other — fr24 assignments|routes
  *                    status:shed and flight_lookup.untracked only
  *                    (classifyLookupCaller; mcp from the route)          (5)
