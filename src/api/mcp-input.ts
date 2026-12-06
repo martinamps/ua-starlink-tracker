@@ -9,6 +9,7 @@
  * received, what form is wanted and what today's date is, so the retry works.
  */
 
+import { placeCodeAirports } from "../utils/airport-aliases";
 import { airportTimezone, isRealIsoDate, localDateISO } from "../utils/airport-tz";
 import { info, warn } from "../utils/logger";
 import { addDaysISO } from "./qatar-verdict";
@@ -326,4 +327,14 @@ export function splitAirportPair(raw: string): [string, string] | null {
   if (raw.length > 32) return null;
   const m = raw.trim().match(PAIR);
   return m ? [m[1], m[2]] : null;
+}
+
+/**
+ * A city code sent where one airport goes ("NYC", "chi"): the airports the
+ * site's own place list files under it, else null. Only three letters, so a
+ * place's name ("nola") is not read as a code.
+ */
+export function cityCodeAirports(raw: unknown): readonly string[] | null {
+  if (typeof raw !== "string" || !/^[a-z]{3}$/i.test(raw.trim())) return null;
+  return placeCodeAirports(raw);
 }

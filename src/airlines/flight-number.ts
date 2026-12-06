@@ -157,6 +157,20 @@ export function spelledOutFlight(
   return cfg ? { cfg, flightNumber: `${cfg.iata}${m[2]}` } : null;
 }
 
+// "UNITEDAIRLINESFLIGHT1234": the word between the airline's name and digits.
+const FLIGHT_WORD = /^([A-Z]{4,}?)(?:FLIGHT|FLT)(?=\d+$)/;
+
+/**
+ * A flight number as an assistant passes it to a tool: canonicalFlightInput,
+ * with a leading airline name read as that airline's code ("United 1234",
+ * "United Airlines flight 1234" → UA1234; "Alaska 50" → AS50). Anything
+ * spelledOutFlight doesn't recognise comes back as canonicalFlightInput gave it.
+ */
+export function toolFlightInput(input: string): string {
+  const fn = canonicalFlightInput(input);
+  return spelledOutFlight(fn.replace(FLIGHT_WORD, "$1"))?.flightNumber ?? fn;
+}
+
 /**
  * The airline a /check-flight permalink answers for. Deliberately looser than
  * check-flight-core's decideCarrier: a pinned host owns only its own IATA

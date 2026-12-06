@@ -23,12 +23,12 @@
 import {
   buildAirlineFlightNumberVariants,
   buildFlightLookupVariants,
-  canonicalFlightInput,
   detectAirline,
   ensureAirlinePrefix,
   inferSubfleet,
   marketingFlightNumber,
   normalizeAirlineFlightNumber,
+  toolFlightInput,
 } from "../airlines/flight-number";
 import {
   BY_TYPE_METHOD,
@@ -170,10 +170,11 @@ import {
   lookupAnswerBehind,
   lookupFlightTailVerdict,
 } from "./flight-verdict";
-import { noteAnswer, noteDateLine, withCallNotes } from "./mcp-answer";
+import { noteAnswer, noteDateLine, notedAnswer, withCallNotes } from "./mcp-answer";
 import {
   type ToolDate,
   aliasedToolName,
+  cityCodeAirports,
   dateErrorText,
   dateReadNote,
   logUnlistedToolName,
@@ -1052,7 +1053,7 @@ async function toolCheckFlight(
   opts: { undated?: boolean } = {}
 ): Promise<ToolResult> {
   const flightNumber =
-    typeof args.flight_number === "string" ? canonicalFlightInput(args.flight_number) : "";
+    typeof args.flight_number === "string" ? toolFlightInput(args.flight_number) : "";
   const sentDate = typeof args.date === "string" ? args.date.trim() : "";
 
   if (!flightNumber || !sentDate) {
@@ -2231,8 +2232,7 @@ async function toolPredictFlightStarlink(
   getReader: GetReader,
   args: { flight_number?: unknown; date?: unknown }
 ): Promise<ToolResult> {
-  const input =
-    typeof args.flight_number === "string" ? canonicalFlightInput(args.flight_number) : "";
+  const input = typeof args.flight_number === "string" ? toolFlightInput(args.flight_number) : "";
   if (!input) {
     return toolError("Error: flight_number is required.", "missing_argument");
   }
@@ -3366,12 +3366,113 @@ function recordAskedAirline(result: ToolResult, scope: Scope, clientClass: strin
   }
 }
 
+const ROUTE_TOOLS = new Set([
+  "predict_route_starlink",
+  "plan_starlink_itinerary",
+  "search_starlink_flights",
+]);
+
+// Every airport pair of two three-airport cities is nine full answers; past
+// this many the rest are named, not answered.
+const CITY_PAIRS_MAX = 6;
+
+// Most telling first: the call's answer word is the best any pair gave.
+const ANSWER_RANK = ["firm", "estimate", "fleet_guess", "unknown", "empty", "refused", "none"];
+
+/**
+ * A route tool sent a city code ("NYC") where an airport goes, answered for
+ * each of the city's airports that the airline has flights on record at, one
+ * section per airport pair, each the tool's own answer for that pair. Null
+ * when no end is such a code, or none of its airports has the airline's
+ * flights: that call is answered as before. A code the airline itself has
+ * flights on record at is an airport, never a city.
+ */
+async function cityCodeAnswer(
+  reader: ScopedReader,
+  getReader: GetReader,
+  args: Record<string, unknown>,
+  run: (args: Record<string, unknown>) => Promise<ToolResult>
+): Promise<ToolResult | null> {
+  const cfg = scopeCfg(reader.scope);
+  // The hub has no airline of its own: an airport counts when any airline
+  // its tools answer for has flights on record there.
+  const carriers = cfg
+    ? [{ cfg, reader }]
+    : mcpScopeAirlines().map((c) => ({ cfg: c, reader: getReader(c.code) }));
+  const served = (airport: string) =>
+    carriers.some((c) =>
+      c.reader.airlineServesAirports([c.cfg.iata, c.cfg.icao, ...c.cfg.carrierPrefixes], airport)
+    );
+  const cities: Partial<Record<AirportKey, { code: string; airports: string[] }>> = {};
+  for (const key of AIRPORT_KEYS) {
+    const airports = cityCodeAirports(args[key])?.filter(served) ?? [];
+    if (airports.length === 0) continue;
+    // cityCodeAirports read it, so it is three letters.
+    const code = String(args[key]).trim().toUpperCase();
+    if (!served(code)) cities[key] = { code, airports };
+  }
+  if (!cities.origin && !cities.destination) return null;
+  // NYC to NYC is the same place, refused as such.
+  if (cities.origin?.code === cities.destination?.code) return null;
+
+  // The end that isn't a city goes on as sent, so a bad value gets the
+  // tool's own error; a city airport it names ("NYC" to "jfk") is skipped.
+  const ends = (key: AirportKey): unknown[] => cities[key]?.airports ?? [args[key]];
+  const asCode = (end: unknown) => (typeof end === "string" ? normalizeAirportCode(end) : null);
+  const pairs = ends("origin").flatMap((origin) =>
+    ends("destination")
+      .filter((destination) => !asCode(origin) || asCode(origin) !== asCode(destination))
+      .map((destination) => ({ origin, destination }))
+  );
+  if (pairs.length === 0) return null;
+
+  const sections: string[] = [];
+  let best: string | undefined;
+  const rank = (word: string) => ANSWER_RANK.indexOf(word) >>> 0;
+  for (const pair of pairs.slice(0, CITY_PAIRS_MAX)) {
+    const result = await run({ ...args, ...pair });
+    // A bad date or limit is wrong for every pair alike: one error says it.
+    if (result.isError) return result;
+    const word = notedAnswer();
+    if (word && (!best || rank(word) < rank(best))) best = word;
+    const [o, d] = [asCode(pair.origin), asCode(pair.destination)];
+    const title = o && d ? `${o} → ${d}` : o ? `From ${o}` : `To ${d}`;
+    sections.push(`### ${title}\n\n${result.content.map((c) => c.text).join("\n\n")}`);
+  }
+  if (best) noteAnswer(best);
+
+  const where = cfg ? ` with ${cfg.name} flights on record` : "";
+  const read = Object.values(cities)
+    .map(
+      (c) =>
+        `${c.code} is a city code, not an airport; its airports${where}: ${c.airports.join(", ")}.`
+    )
+    .join(" ");
+  const left = pairs
+    .slice(CITY_PAIRS_MAX)
+    .map((p) => [asCode(p.origin), asCode(p.destination)].filter(Boolean).join(" → "));
+  // Said before the sections, so the answer still ends on a live page line.
+  const skipped =
+    left.length > 0
+      ? ` Not answered here, to keep this short: ${left.join(", ")}; ask for one by its airport codes.`
+      : "";
+  return textResult(
+    `${read} Each airport pair is answered below.${skipped}\n\n${sections.join("\n\n---\n\n")}`
+  );
+}
+
 async function runTool(
   tool: string,
   reader: ScopedReader,
   getReader: GetReader,
   args: Record<string, unknown>
 ): Promise<ToolResult> {
+  if (ROUTE_TOOLS.has(tool)) {
+    const city = await cityCodeAnswer(reader, getReader, args, (pair) =>
+      runTool(tool, reader, getReader, pair)
+    );
+    if (city) return city;
+  }
   switch (tool) {
     case "check_flight": {
       const answer = await toolCheckFlight(reader, getReader, args);
