@@ -97,6 +97,7 @@ const ASHero = ({ stats, fleetTypes }: HeroProps) => {
           typeLinks={new Map(types.typeLinks.map((l) => [l.family, l]))}
           notYetLabel="None named by tail yet"
           linkNotYet
+          airlineCounts={types.airlineCounts}
         />
       )}
     </RolloutPanel>

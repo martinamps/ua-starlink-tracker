@@ -30,6 +30,9 @@ interface Row {
   n: number | null;
   total: number | null;
   status: boolean;
+  /** A status that is the airline's own count ("4 connected, per Alaska"),
+   * where its type page gives that count and no share. */
+  airlineCount: boolean;
 }
 
 const decode = (s: string) =>
@@ -54,6 +57,7 @@ function rowsOf(html: string): Row[] {
       n: fig ? num(fig[1]) : null,
       total: fig ? num(fig[2]) : null,
       status: !fig,
+      airlineCount: !fig && /: [\d,]+ connected, per /.test(spoken),
     });
   }
   return rows;
@@ -87,10 +91,12 @@ describe("home's by-type block", () => {
         const f = fleetByLabel.get(r.label);
         expect(f).toBeDefined();
         expect(r).toEqual({ ...(f as Row) });
-        expect(r.n).toBeGreaterThan(0);
+        if (!r.airlineCount) expect(r.n).toBeGreaterThan(0);
       }
 
-      const lit = onFleet.filter((r) => !r.status && (r.n ?? 0) > 0).map((r) => r.label);
+      const lit = onFleet
+        .filter((r) => r.airlineCount || (!r.status && (r.n ?? 0) > 0))
+        .map((r) => r.label);
       expect(onHome.map((r) => r.label).sort()).toEqual([...lit].sort());
 
       // The rest of /fleet's counted types are named, once each, on one line
