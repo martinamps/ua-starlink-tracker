@@ -14,6 +14,8 @@
  *                    an airline, so http metrics carry tenant in addition to the
  *                    per-call default `airline:unmapped` injected by withDefaultAirline.
  *   fleet:           registry subfleet keys (SUBFLEET_KEYS) | unknown  (~5)
+ *   field:           sheet.cell_dropped only: tail | aircraft | operated_by |
+ *                    sheet_type (normalizeSheetCellField)            (4)
  *   aircraft_type:   normalized families (B737-800, E175, etc)      (~30)
  *   wifi_provider:   starlink | viasat | panasonic | thales | none | other | unknown  (7)
  *   starlink_status: confirmed | negative | unknown                  (3)
@@ -1009,6 +1011,14 @@ export function normalizeChartRejectReason(raw: string | null | undefined): stri
   return raw && CHART_REJECT_REASONS.has(raw) ? raw : "other";
 }
 
+const SHEET_CELL_FIELDS = ["tail", "aircraft", "operated_by", "sheet_type"] as const;
+export type SheetCellField = (typeof SHEET_CELL_FIELDS)[number];
+const SHEET_CELL_FIELD_SET: ReadonlySet<string> = new Set(SHEET_CELL_FIELDS);
+
+export function normalizeSheetCellField(raw: string | null | undefined): string {
+  return raw && SHEET_CELL_FIELD_SET.has(raw) ? raw : "other";
+}
+
 export function normalizeSheetHoldReason(raw: string | null | undefined): string {
   return raw === "vanished" || raw === "failed" ? raw : "other";
 }
@@ -1056,6 +1066,14 @@ export const COUNTERS = {
   // were read (database.ts updateDatabase, utils.ts MAX_HELD_SHEET_TABS) —
   // tags: reason (vanished|failed), airline
   SHEET_TAB_HELD: "sheet.tab_held",
+  // A fleet sheet cell on a Starlink row the hourly read did not store, since
+  // it is not a plain registration, model or operator name: the row is kept
+  // by its registration and the store keeps the type or operator it had
+  // (utils.ts fetchAllSheets, database.ts updateDatabase; also a stored value
+  // of the wrong shape, set aside as a fallback); a tail cell that is no
+  // registration skips its row. Each value is logged once a process.
+  // tags: field (normalizeSheetCellField), airline
+  SHEET_CELL_DROPPED: "sheet.cell_dropped",
   // A United Express listing whose scheduled legs all name another regional
   // carrier than the sheet's, so the legs' carrier is shown
   // (database/operator-evidence.ts) — tags: fleet, airline
