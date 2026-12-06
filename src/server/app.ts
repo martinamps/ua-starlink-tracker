@@ -23,6 +23,7 @@ import {
   aircraftTypeFaq,
   aircraftTypeTitle,
   ambiguousAircraftPages,
+  answerChipFigure,
   answerFor,
   answerSummary,
   countDay,
@@ -6219,8 +6220,9 @@ const fleetPage: Handler = (ctx) => {
   }
   const programme = ctx.reader.getProgrammeHeadline();
   const typeLinks = fleetTypeLinks(ctx);
+  const typeAnswers = servedAircraftAnswers(ctx);
   // Structured data points only at pages the index may carry.
-  const indexed = new Set(indexableAircraftPages(ctx).map(({ def }) => def.slug));
+  const indexed = new Set(typeAnswers.filter((t) => t.answer.indexable).map((t) => t.def.slug));
   const ldLinks = typeLinks.filter((l) => indexed.has(l.slug));
   const asOf = longDate(ctx.reader.getLastUpdatedRaw());
   const countParts = cfg && programme ? programmePartsText(cfg, programme) : null;
@@ -6252,6 +6254,9 @@ const fleetPage: Handler = (ctx) => {
       chartGaps: programme?.chartGaps ?? null,
       countParts,
       typeLinks,
+      typeFigures: new Map(
+        typeAnswers.map((t) => [t.def.family, answerChipFigure(t.answer, t.data.total)])
+      ),
       installRateHref:
         ctx.site.features.installRatePage && hasInstallRate(ctx) ? "/install-rate" : null,
       basemapHref: ROUTES_BASEMAP_HREF,
@@ -6299,6 +6304,18 @@ function aircraftAnswer(
   );
 }
 
+/** Every served type page with its data and answer, each read once. */
+function servedAircraftAnswers(
+  ctx: RequestContext
+): Array<{ def: AircraftPageDef; data: AircraftTypePageData; answer: AircraftAnswer }> {
+  const cfg = tenantConfig(ctx.tenant);
+  if (!cfg) return [];
+  return servedAircraftPages(ctx).flatMap((def) => {
+    const data = ctx.reader.getAircraftTypePage(def.slug);
+    return data ? [{ def, data, answer: aircraftAnswer(cfg.code, def, data) }] : [];
+  });
+}
+
 /** Served pages with a real signal — the sitemap and llms.txt list only
  * these. A zero-signal type stays served and linked (still useful to someone
  * booked on one) but noindex, so Google never classifies a thin cluster; the
@@ -6306,12 +6323,9 @@ function aircraftAnswer(
 function indexableAircraftPages(
   ctx: RequestContext
 ): Array<{ def: AircraftPageDef; data: AircraftTypePageData }> {
-  const cfg = tenantConfig(ctx.tenant);
-  if (!cfg) return [];
-  return servedAircraftPages(ctx).flatMap((def) => {
-    const data = ctx.reader.getAircraftTypePage(def.slug);
-    return data && aircraftAnswer(cfg.code, def, data).indexable ? [{ def, data }] : [];
-  });
+  return servedAircraftAnswers(ctx)
+    .filter((t) => t.answer.indexable)
+    .map(({ def, data }) => ({ def, data }));
 }
 
 function aircraftTypeMeta(

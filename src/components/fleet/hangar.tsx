@@ -195,7 +195,7 @@ function FamilyBlock({
   return (
     <div
       className="bg-surface border border-subtle rounded"
-      id={typeLink ? `fam-${typeLink.slug}` : undefined}
+      id={familyAnchor(fam.family, typeLink)}
     >
       <div className="fam-head flex items-start justify-between gap-2 p-2">
         <div className="fam-title min-w-0">
@@ -229,6 +229,12 @@ function FamilyBlock({
       </div>
     </div>
   );
+}
+
+/** A family block's id: its type page's slug where it has one, so /fleet's
+ * type chips can jump to a type with no page of its own. */
+export function familyAnchor(family: string, typeLink?: FleetTypeLink): string {
+  return `fam-${typeLink?.slug ?? family.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
 }
 
 export function HangarFloor({

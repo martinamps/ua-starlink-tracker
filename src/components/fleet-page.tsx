@@ -1,5 +1,5 @@
 import { Fragment } from "react";
-import { tenantCopy } from "../airlines/aircraft-pages";
+import { type TypeChipFigure, tenantCopy } from "../airlines/aircraft-pages";
 import {
   BY_TYPE_METHOD,
   BY_TYPE_TAB_NOTE,
@@ -27,6 +27,7 @@ import { InstallPipelineSection, type PipelineMap } from "./fleet/pipeline";
 import { providerLabels } from "./fleet/providers";
 import { FleetSearch } from "./fleet/search";
 import { CarrierSection, type FleetTypeLink, TypeBarsSection } from "./fleet/type-bars";
+import { FleetTypeChips, fleetTypeChips } from "./fleet/type-chips";
 import type { Link } from "./layout";
 import { ClientScriptTag, EYEBROW, PANEL, PageHeader, PageShell, SECTION_WIDE } from "./layout";
 import { tailHref } from "./tail-link";
@@ -159,6 +160,8 @@ interface FleetPageProps {
   countParts?: string | null;
   /** Served /fleet/{slug} pages. */
   typeLinks?: FleetTypeLink[];
+  /** Each served type page's own figure, by family, for its chip. */
+  typeFigures?: ReadonlyMap<string, TypeChipFigure>;
   /** /install-rate when this host serves it. */
   installRateHref?: string | null;
   /** The /routes coastline image; without it the in-the-air block draws no map. */
@@ -199,6 +202,7 @@ export default function FleetPage({
   chartGaps = null,
   countParts = null,
   typeLinks = [],
+  typeFigures,
   installRateHref = null,
   basemapHref = null,
   search = null,
@@ -299,6 +303,27 @@ export default function FleetPage({
               };
             }
           )}
+        />
+        {/* A search's answer sits in the box's panel, which the chips would
+            push below a phone's first screen: that visit keeps the old top. */}
+        <FleetTypeChips
+          chips={
+            search
+              ? []
+              : fleetTypeChips(data.families, typeLinkByFamily, {
+                  pageFigures: typeFigures,
+                  chartGaps,
+                  byType,
+                  byTypeAirlines: new Set(
+                    data.byAirline
+                      .filter(
+                        (a) => AIRLINES[a.code] && trackingMethod(AIRLINES[a.code]) === "type"
+                      )
+                      .map((a) => a.code)
+                  ),
+                })
+          }
+          className="mt-3"
         />{" "}
         {typeGaps && <p className="mt-2 text-sm text-secondary text-pretty">{typeGaps}</p>}
         <FleetAnswerNote
