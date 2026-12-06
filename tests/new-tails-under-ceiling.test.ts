@@ -903,14 +903,61 @@ describe("a listing after an old reading is read within minutes, and no page is 
     db.close();
   });
 
-  test("a listing that came after a reading under an hour old still gets a reading of its own at once", async () => {
-    // That reading was made before the sheet spoke: it is not the listing's.
-    const { db, fleet, tail, sheet } = listedSetup({ lastReadHoursAgo: 1 / 3, dueInHours: 30 });
+  test("a listing that came after a reading under an hour old takes that reading as its look: no check in the hour", async () => {
+    // Read again minutes later the page is the same: a burst of 20 such
+    // listings cost 8 more checks in six days when each was read at once.
+    for (const dueInHours of [0, 30, 7 * 24]) {
+      const { db, fleet, tail, sheet } = listedSetup({ lastReadHoursAgo: 1 / 3, dueInHours });
+      const turn = fleetRow(db, tail).next_check_after;
+      hourlySheetJob(db, sheet);
+      // Its turn stays where it was; the listing's priority is set as for any.
+      expect(fleetRow(db, tail)).toMatchObject({ next_check_after: turn, discovery_priority: 1 });
+      await runDiscoveryBatch(db, 1, fleet.discovery);
+      await runVerifierTick(db, fleet.verifier);
+      expect(fleet.checks).toEqual([]);
+      // A turn already due took the reading as its own and moved on from it.
+      expect(fleetRow(db, tail).next_check_after).toBeGreaterThan(T0 + DAY);
+      db.close();
+    }
+  });
+
+  test("a listing that came over an hour after our newest reading is read at once", async () => {
+    const { db, fleet, tail, sheet } = listedSetup({ lastReadHoursAgo: 61 / 60, dueInHours: 30 });
     hourlySheetJob(db, sheet);
     expect(fleetRow(db, tail).next_check_after).toBe(T0);
     const stats = await runDiscoveryBatch(db, 1, fleet.discovery);
     expect(stats.deferred).toBe(0);
     expect(fleet.checks.map((c) => c.tail)).toEqual([tail]);
+    db.close();
+  });
+
+  test("a stand-in keeps the count of discovery's failed checks, its last error and its return-to-service week", async () => {
+    // Discovery's own checks of this tail keep failing while the other job
+    // reads it cleanly; cleared by the stand-in, the failures were retried
+    // hourly again.
+    const { db, fleet, tail } = listedSetup({ lastReadHoursAgo: 300, dueInHours: 0 });
+    db.query(
+      "UPDATE united_fleet SET check_attempts = 12, last_check_error = 'Timeout waiting for page', rts_until = NULL WHERE tail_number = ?"
+    ).run(tail);
+    db.query(
+      `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink, wifi_provider, tail_confirmed, airline)
+       VALUES (?, 'united', ?, 0, 'Viasat', 1, 'UA')`
+    ).run(tail, T0 - 10 * 60);
+    const stats = await runDiscoveryBatch(db, 1, fleet.discovery);
+    expect(fleet.checks).toEqual([]);
+    expect(stats.deferred).toBe(1);
+    expect(
+      db
+        .query(
+          "SELECT check_attempts, last_check_error, rts_until, verified_at FROM united_fleet WHERE tail_number = ?"
+        )
+        .get(tail)
+    ).toEqual({
+      check_attempts: 12,
+      last_check_error: "Timeout waiting for page",
+      rts_until: null,
+      verified_at: T0 - 10 * 60,
+    });
     db.close();
   });
 
@@ -1046,4 +1093,156 @@ describe("a listing after an old reading is read within minutes, and no page is 
     random.mockRestore();
     report(lines);
   }, 300_000);
+});
+
+// ── Checks against main's own, from the same replays run on main at ad55faf ───
+
+describe("no more checks than main: a tail whose own checks fail, and a burst of listings", () => {
+  /**
+   * One sheet-listed tail (so the verifier reads it) whose discovery checks
+   * all fail while the verifier reads it cleanly as Viasat, with `attempts`
+   * failures on record and discovery's turn due at T0. `verifierReadMinAgo`
+   * null: the verifier's own first tick reads it at T0, and discovery's turn
+   * that tick meets that reading. Both jobs, a fortnight.
+   */
+  async function failingFortnight(attempts: number, verifierReadMinAgo: number | null) {
+    const db = makeFreshDb();
+    setSystemTime(new Date(T0_MS));
+    const fleet = seedFleet(db, T0, { equipped: 0, unequipped: 1 });
+    setMeta(db, "united_check_budget", "[]", "UA");
+    const [tail] = fleet.unequipped;
+    fleet.scheduleFlight(db, tail, T0);
+    db.query(
+      `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, airline)
+       VALUES (?, 'StrLnk', '100', 'B737', '2026-11-20', ?, 'United Airlines', 'mainline', 'Viasat', 'UA')`
+    ).run(HOT, tail);
+    db.query(
+      "UPDATE united_fleet SET check_attempts = ?, last_check_error = 'Timeout', next_check_after = ? WHERE tail_number = ?"
+    ).run(attempts, T0, tail);
+    if (verifierReadMinAgo !== null) {
+      db.query(
+        `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink, wifi_provider, tail_confirmed, airline)
+         VALUES (?, 'united', ?, 0, 'Viasat', 1, 'UA')`
+      ).run(tail, T0 - verifierReadMinAgo * 60);
+    }
+    const failing: typeof fleet.discovery = {
+      ...fleet.discovery,
+      checker: async (...args) => ({
+        ...(await fleet.discovery.checker(...args)),
+        hasStarlink: false,
+        wifiProvider: null,
+        error: "Timeout waiting for page",
+      }),
+    };
+    await runClock({
+      db,
+      fleet,
+      fromSec: T0,
+      toSec: T0 + 14 * DAY,
+      verifierEverySec: VERIFIER_BEAT,
+      discoveryEverySec: DISCOVERY_BEAT,
+      verifierTick: () => runVerifierTick(db, fleet.verifier),
+      discoveryTick: () => runDiscoveryBatch(db, 1, failing),
+    });
+    const at = fleet.checks.filter((c) => c.tail === tail).map((c) => c.at);
+    const row = db
+      .query("SELECT check_attempts FROM united_fleet WHERE tail_number = ?")
+      .get(tail) as { check_attempts: number };
+    db.close();
+    return { all: at.length, busiest: busiestDay(at), attempts: row.check_attempts };
+  }
+
+  /** Main's checks of that tail in the fortnight, and its busiest 24 hours. */
+  const MAIN_FAILING: Record<string, { all: number; busiest: number }> = {
+    "12 none": { all: 26, busiest: 3 },
+    "12 10": { all: 25, busiest: 2 },
+    "20 none": { all: 23, busiest: 3 },
+    "20 10": { all: 22, busiest: 3 },
+  };
+
+  test("a listed tail whose own checks keep failing keeps its count, and is checked no more than on main", async () => {
+    const random = spyOn(Math, "random").mockReturnValue(0.5);
+    for (const attempts of [12, 20]) {
+      for (const readMinAgo of [null, 10]) {
+        const run = await failingFortnight(attempts, readMinAgo);
+        const main = MAIN_FAILING[`${attempts} ${readMinAgo ?? "none"}`];
+        expect(run.all).toBeLessThanOrEqual(main.all);
+        expect(run.busiest).toBeLessThanOrEqual(main.busiest);
+        expect(run.attempts).toBeGreaterThanOrEqual(attempts);
+      }
+    }
+    random.mockRestore();
+  }, 120_000);
+
+  /**
+   * 30 Starlink and 40 other tails; 20 of the others listed in one sheet
+   * read, each after a reading of ours `lastReadH(j)` hours old, with its
+   * discovery turn `turnH(j)` hours out. Both jobs and the hourly sheet job.
+   * Returns every check's time.
+   */
+  async function burst(
+    turnH: (j: number) => number,
+    lastReadH: (j: number) => number,
+    days: number
+  ) {
+    const db = makeFreshDb();
+    setSystemTime(new Date(T0_MS));
+    const fleet = seedFleet(db, T0, { equipped: 30, unequipped: 40, noFlightEvery: 0 });
+    listingsFromSheet(db);
+    setMeta(db, "united_check_budget", "[]", "UA");
+    const listed = fleet.unequipped.slice(0, 20);
+    listed.forEach((tail, j) => {
+      db.query(
+        `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink, wifi_provider, tail_confirmed, airline)
+         VALUES (?, 'united', ?, 0, 'Viasat', 1, 'UA')`
+      ).run(tail, T0 - Math.floor(lastReadH(j) * HOUR));
+      db.query("UPDATE united_fleet SET next_check_after = ? WHERE tail_number = ?").run(
+        T0 + Math.floor(turnH(j) * HOUR),
+        tail
+      );
+      fleet.scheduleFlight(db, tail, T0);
+    });
+    const sheet = sheetOf([...fleet.equipped, ...listed]);
+    hourlySheetJob(db, sheet);
+    await runClock({
+      db,
+      fleet,
+      fromSec: T0,
+      toSec: T0 + days * DAY,
+      verifierEverySec: VERIFIER_BEAT,
+      discoveryEverySec: DISCOVERY_BEAT,
+      verifierTick: async () => {
+        if ((nowSec() - T0) % HOUR === 0 && nowSec() > T0) hourlySheetJob(db, sheet);
+        await runVerifierTick(db, fleet.verifier);
+      },
+      discoveryTick: () => runDiscoveryBatch(db, 1, fleet.discovery),
+    });
+    const listedSet = new Set(listed);
+    let closest = Number.POSITIVE_INFINITY;
+    for (const tail of listed) {
+      const t = fleet.checks.filter((c) => c.tail === tail).map((c) => c.at);
+      for (let i = 1; i < t.length; i++) closest = Math.min(closest, t[i] - t[i - 1]);
+    }
+    db.close();
+    return {
+      at: fleet.checks.map((c) => c.at).sort((a, b) => a - b),
+      listed: fleet.checks.filter((c) => listedSet.has(c.tail)).length,
+      closest,
+    };
+  }
+
+  test("20 listings at once, each minutes after a reading of ours: no more checks than main, none twice in the hour", async () => {
+    const random = spyOn(Math, "random").mockReturnValue(0.5);
+    // Turns 30 to 34 hours out, read 10 to 40 minutes before the listing.
+    const run = await burst(
+      (j) => 30 + j * 0.2,
+      (j) => 0.17 + j * 0.025,
+      6
+    );
+    random.mockRestore();
+    // Main at ad55faf: 240 checks in the six days, 59 in the busiest 24 hours.
+    expect(run.at.length).toBeLessThanOrEqual(240);
+    expect(busiestDay(run.at)).toBeLessThanOrEqual(59);
+    expect(run.closest).toBeGreaterThan(HOUR);
+  }, 120_000);
 });

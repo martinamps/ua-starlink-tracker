@@ -1564,9 +1564,12 @@ export function updateDatabase(
   // discovery's is a day and a half. It is the same check, sooner: it claims
   // its slot from the check budget like any other, both jobs time their next
   // reading from it, and the readings a contradicted listing needs are
-  // unchanged. Every reading we hold came before the listing, so a turn due
-  // within the day and a half moves too: left there, N78448 (listed 6 Dec
-  // 2026 02:10 UTC, newest reading Viasat twelve hours before) waited for it.
+  // unchanged. A turn due within the day and a half moves too: left there,
+  // N78448 (listed 6 Dec 2026 02:10 UTC, newest reading Viasat twelve hours
+  // before) waited for it. A reading of either job under an hour old is the
+  // listing's look (sameLookReading), and the turn stays where it was: read
+  // again minutes later the page is the same, and a burst of 20 such
+  // listings cost 8 more checks in six days.
   // `listedBefore` makes it once per listing, not once per hourly read, and
   // the stamp on the fleet row makes a tail dropped and listed again the same
   // listing. Strangers edit the sheet, so the moves are also capped over a
@@ -1580,7 +1583,8 @@ export function updateDatabase(
   );
   const moveToFront = db.query(
     `UPDATE united_fleet
-     SET next_check_after = MIN(COALESCE(next_check_after, ?), ?),
+     SET next_check_after = CASE WHEN ? THEN next_check_after
+                                 ELSE MIN(COALESCE(next_check_after, ?), ?) END,
          discovery_priority = 1.0,
          sheet_bumped_at = ?
      WHERE tail_number = ? AND airline = ?`
@@ -1608,7 +1612,8 @@ export function updateDatabase(
     noteListing.run(now, n.tail, airline);
     recordDiscoveryLag(db, n.tail, airline, "sheet", n.fleet);
     if (movedToFront.length < movesLeft) {
-      moveToFront.run(now, now, now, n.tail, airline);
+      const justRead = sameLookReading(db, n.tail, now) !== null;
+      moveToFront.run(justRead ? 1 : 0, now, now, now, n.tail, airline);
       movedToFront.push(n.tail);
     }
   }
@@ -6564,29 +6569,15 @@ export function settleReadNotBefore(
 const SAME_LOOK_SECS = 3600;
 
 /**
- * Discovery's turn has come for a tail that one of the two jobs read cleanly
- * less than SAME_LOOK_SECS ago. Reading it again would show the same page and
- * spend a slot of the check budget for nothing, so discovery takes that
- * reading as its own: the roster row is written from it, as discovery's own
- * check would have written it, and the next turn is timed from it.
- *
- * Returns the turn it set, or null when discovery should read now: no clean
- * reading of the tail itself in the hour; one made before the sheet listed
- * the tail (it is not the listing's reading); or one that moved the consensus
- * to Starlink while the roster does not hold the tail confirmed. That check
- * is the one that announces a find (the notice, the family's siblings moved
- * up, the search engines told), and none of that runs from here.
- *
- * A tail whose next reading may count it waits only out the hour
- * (nextReadingMayCount): put on the daily pace it waited 35 hours, nine of 25
- * new tails to 26 Nov 2026 (see settleReadNotBefore).
+ * The newest clean reading of the tail itself, by either job, made less than
+ * SAME_LOOK_SECS before `now`: a reading now would be the same look again.
  */
-export function takeTurnFromSameLook(
+function sameLookReading(
   db: Database,
   tailNumber: string,
-  now = unixNow()
-): number | null {
-  const last = db
+  now: number
+): { checked_at: number; has_starlink: number } | null {
+  return db
     .query(
       `SELECT checked_at, has_starlink FROM starlink_verification_log
        WHERE tail_number = ? AND source = 'united' AND tail_confirmed = 1
@@ -6597,15 +6588,39 @@ export function takeTurnFromSameLook(
     checked_at: number;
     has_starlink: number;
   } | null;
+}
+
+/**
+ * Discovery's turn has come for a tail that one of the two jobs read cleanly
+ * less than SAME_LOOK_SECS ago. Reading it again would show the same page and
+ * spend a slot of the check budget for nothing, so discovery takes that
+ * reading as its own: the roster row is written from it, as discovery's own
+ * check would have written it, and the next turn is timed from it. Discovery's
+ * own failing checks keep their count and back-off. A reading the sheet's
+ * listing came after is no exception: it is the listing's look
+ * (updateDatabase leaves the turn where it was for it).
+ *
+ * Returns the turn it set, or null when discovery should read now: no clean
+ * reading of the tail itself in the hour, or one that moved the consensus to
+ * Starlink while the roster does not hold the tail confirmed. That check is
+ * the one that announces a find (the notice, the family's siblings moved up,
+ * the search engines told), and none of that runs from here.
+ *
+ * A tail whose next reading may count it waits only out the hour
+ * (nextReadingMayCount): put on the daily pace it waited 35 hours, nine of 25
+ * new tails to 26 Nov 2026 (see settleReadNotBefore).
+ */
+export function takeTurnFromSameLook(
+  db: Database,
+  tailNumber: string,
+  now = unixNow()
+): number | null {
+  const last = sameLookReading(db, tailNumber, now);
   if (!last) return null;
   const row = db
-    .query(
-      "SELECT starlink_status, sheet_bumped_at FROM united_fleet WHERE tail_number = ? AND airline = 'UA'"
-    )
-    .get(tailNumber) as { starlink_status: StarlinkStatus; sheet_bumped_at: number | null } | null;
+    .query("SELECT starlink_status FROM united_fleet WHERE tail_number = ? AND airline = 'UA'")
+    .get(tailNumber) as { starlink_status: StarlinkStatus } | null;
   if (!row) return null;
-  // The sheet listed it since: that reading is not the listing's.
-  if (row.sheet_bumped_at !== null && row.sheet_bumped_at > last.checked_at) return null;
   const consensus = computeWifiConsensus(db, tailNumber, {
     sources: OBSERVED_WIFI_SOURCES,
     airline: "UA",
@@ -6626,6 +6641,10 @@ export function takeTurnFromSameLook(
       verifiedWifi: consensus.verdict,
       needsMoreObs: settled === null,
       awaitingSettle: last.has_starlink === 1 && status !== "confirmed",
+      // Written as discovery's own clean check, it cleared a listed tail's
+      // failing streak and opened the return-to-service week: the tail was
+      // retried hourly again, 31 checks in a fortnight against 23 to 26.
+      standIn: true,
     },
     last.checked_at
   );
@@ -6874,6 +6893,12 @@ export function updateFleetVerificationResult(
     needsMoreObs?: boolean;
     /** This check read Starlink and the tail is not settled Starlink yet. */
     awaitingSettle?: boolean;
+    /**
+     * Another job's reading stands in for discovery's own check
+     * (takeTurnFromSameLook). It says nothing of discovery's own checks: their
+     * count of failures, the last error and the return-to-service week stay.
+     */
+    standIn?: boolean;
   },
   now = unixNow()
 ): void {
@@ -6892,7 +6917,8 @@ export function updateFleetVerificationResult(
 
   // A long error streak clearing is a return-to-service: hold a tight re-check
   // window for a week so a retrofit isn't missed by the 14d negative cadence.
-  const returnedToService = !result.error && (prev?.check_attempts ?? 0) >= RTS_STREAK_THRESHOLD;
+  const returnedToService =
+    !result.error && !result.standIn && (prev?.check_attempts ?? 0) >= RTS_STREAK_THRESHOLD;
   const rtsUntil = returnedToService ? now + RTS_GRACE_SECS : (prev?.rts_until ?? null);
 
   const nextCheckAfter =
@@ -6919,8 +6945,8 @@ export function updateFleetVerificationResult(
       SET starlink_status = ?,
           verified_wifi = ?,
           verified_at = ?,
-          check_attempts = 0,
-          last_check_error = NULL,
+          check_attempts = CASE WHEN ? THEN check_attempts ELSE 0 END,
+          last_check_error = CASE WHEN ? THEN last_check_error ELSE NULL END,
           next_check_after = ?,
           discovery_priority = ?,
           rts_until = ?
@@ -6929,6 +6955,8 @@ export function updateFleetVerificationResult(
       result.starlinkStatus,
       result.verifiedWifi,
       now,
+      result.standIn ? 1 : 0,
+      result.standIn ? 1 : 0,
       nextCheckAfter,
       priority,
       rtsUntil,
