@@ -733,6 +733,51 @@ export function normalizeMcpErrorReason(raw: string | null | undefined): string 
   return MCP_ERROR_REASONS.has(raw) ? raw : "other";
 }
 
+const MCP_ANSWERS = new Set([
+  "firm",
+  "estimate",
+  "fleet_guess",
+  "unknown",
+  "empty",
+  "refused",
+  "none",
+]);
+
+/** `answer` on mcp.tool_call: how much the answer said, one of seven words
+ * (docs/OBSERVABILITY.md); `none` for a tool whose answer is no verdict. */
+export function normalizeMcpAnswer(raw: string | null | undefined): string {
+  return raw && MCP_ANSWERS.has(raw) ? raw : "none";
+}
+
+/**
+ * A flight or route answer's `answer` word, from the outcome and confidence
+ * the same answer recorded on flight.lookup_result, so the two never disagree:
+ * a checked aircraft or a published type is firm, a guess from the fleet's or
+ * type's share is a fleet guess, any other estimate came from the flight's or
+ * route's own history, and no data is unknown.
+ */
+export function mcpAnswerFromLookup(outcome: string, confidence: string): string {
+  switch (outcome) {
+    case "verified_yes":
+    case "verified_no":
+    case "type_yes":
+    case "type_no":
+      return "firm";
+    case "predicted":
+      return confidence === "low" ? "fleet_guess" : "estimate";
+    default:
+      return "unknown";
+  }
+}
+
+const MCP_CALLED_AS = new Set(["listed", "alias", "unknown"]);
+
+/** `called_as` on mcp.tool_call: the name sent was listed, an alias answered
+ * as a listed tool, or unknown and refused. */
+export function normalizeMcpCalledAs(raw: string | null | undefined): string {
+  return raw && MCP_CALLED_AS.has(raw) ? raw : "listed";
+}
+
 const LEG_MATCHES = new Set(["exact", "origin", "unmatched", "no_data", "unscoped"]);
 const LEG_REASONS = new Set([
   "none",

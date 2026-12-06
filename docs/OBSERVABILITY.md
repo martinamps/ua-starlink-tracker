@@ -85,7 +85,7 @@ All metrics are prefixed with `starlink.` for easy filtering in Datadog.
 | `starlink.route_flights.view` | `airline`, `surface:api\|page`, `outcome:nonstop\|no_nonstop`, `dated:true\|false` | "Every flight on this route" board served (`/api/route-flights`, route pages) |
 | `starlink.consensus.settle_transition` | `direction:to_starlink\|from_starlink\|first_settle`, `reason` (settle rule), `path:reconcile\|verifier`, `airline` | A listing's settled wifi crossed the equipped line. Normal is ~0–1 `from_starlink` a day; a burst means upstream feed noise. `first_settle` is a never-settled listing's first settle off Starlink (a new sheet row read as another provider), not a move; the hourly job logs each change with its tail |
 | `starlink.consensus.first_read_count` | `outcome:counted\|confirmed\|taken_back`, `reason:first_read\|second_read\|other_provider\|sheet_delisted`, `path:reconcile\|verifier`, `airline` | A sheet-listed tail counted on our first Starlink read (`src/database/first-read.ts`), and how that count ended. `taken_back` over `counted` is the rule's error rate: zero of 24 in the 30-day backtest, so any `taken_back` with `reason:other_provider` is worth a look. A stale sheet import takes no count back, and neither does a read of "no Wi-Fi" |
-| `starlink.mcp.tool_call` | `tool`, `airline`, `outcome:success\|error\|unknown_tool`, `reason:none\|missing_argument\|invalid_argument\|unknown_airport\|same_airport\|not_tracked\|config\|exception\|not_held`, `client_class` (MCP enum below) | MCP tool dispatched; `starlink.mcp.tool_duration_ms` carries the same tags. `reason` says why an `outcome:error` call failed: only `config` and `exception` are the server's fault, the rest are correct refusals of a bad call (registry crawlers call every tool with no arguments daily, which is `missing_argument`). Read a tool's health as `outcome:error AND reason:(config OR exception)`. `reason:not_held` rides on an `outcome:success`: `get_airline_starlink_status` answered for an airline no entry holds (its answer says so and is unchanged); the name asked is in the asked-airline log |
+| `starlink.mcp.tool_call` | `tool`, `airline`, `outcome:success\|error\|unknown_tool`, `reason:none\|missing_argument\|invalid_argument\|unknown_airport\|same_airport\|not_tracked\|config\|exception\|not_held`, `client_class` (MCP enum below), `answer:firm\|estimate\|fleet_guess\|unknown\|empty\|refused\|none`, `called_as:listed\|alias\|unknown` | MCP tool dispatched; `starlink.mcp.tool_duration_ms` carries the same tags but `answer` and `called_as`. `answer` says how much the answer said and `called_as` how the tool was named (both under "MCP answer tag" below). `reason` says why an `outcome:error` call failed: only `config` and `exception` are the server's fault, the rest are correct refusals of a bad call (registry crawlers call every tool with no arguments daily, which is `missing_argument`). Read a tool's health as `outcome:error AND reason:(config OR exception)`. `reason:not_held` rides on an `outcome:success`: `get_airline_starlink_status` answered for an airline no entry holds (its answer says so and is unchanged); the name asked is in the asked-airline log |
 | `starlink.flight_lookup.untracked` | `prefix` (`normalizeCarrierPrefix`: registry codes plus 27 named, else `other`), `route:check_flight\|check_any_flight\|predict_flight\|mcp`, `caller:page\|api\|extension\|other\|mcp` (`classifyLookupCaller`; `mcp` for a tool call), `airline:unmapped` | A flight number whose carrier the asked site doesn't answer. `prefix` is bounded, so most absent airlines read `other`; the code itself, for every one, is in the asked-airline log below |
 
 ### Client tags
@@ -384,6 +384,62 @@ held-codes:    -@data.code:(AF OR AFR OR AS OR ASA OR ASH OR AWI OR C5 OR EI OR 
 
 In the Log Explorer the same filter, grouped by `@data.site`, `@data.code` and
 `@data.asker`, draws it.
+
+### MCP answer tag
+
+`answer` on `starlink.mcp.tool_call` is how much a call's answer said, so a
+read counts empty and unknown answers per tool and caller without joining
+`flight.lookup_result` by the minute. Set in `src/api/mcp-server.ts` through
+`src/api/mcp-answer.ts`, normalized by `normalizeMcpAnswer`:
+
+| Value | When |
+|---|---|
+| `firm` | A checked aircraft is assigned (`flight.lookup_result` `verified_yes` / `verified_no`), a published aircraft type says it (`type_yes` / `type_no`), or a search listed published Starlink departures |
+| `estimate` | A percent from the flight's, the route's or the itinerary legs' own history |
+| `fleet_guess` | A percent from a fleet's or a type's share: a flight number with no history (its lookup records `no_data`, but the answer prints the fleet's share), or a carrier answered by its type rule or rollout share (`predicted` / `low` from `carrierPredictionTelemetry` or the hub) |
+| `unknown` | No percent and no verdict: no data on the flight or route, the live lookup failed, or the assigned aircraft is one we haven't checked ("Not sure yet") |
+| `empty` | The answer is that nothing is held: a search with no Starlink departure in its window, or `get_airline_starlink_status` for an airline no entry holds (`reason:not_held`) |
+| `refused` | Every `outcome:error` and `outcome:unknown_tool` call |
+| `none` | A success that is no flight or route verdict: `get_fleet_stats`, `list_starlink_aircraft`, a held airline's status |
+
+Where a tool records `flight.lookup_result`, `answer` follows the same
+outcome and confidence (`mcpAnswerFromLookup`), so the two read alike; the
+tools correct it only where the text says more than the outcome (the history
+and fleet-share splits above, and "Not sure yet"). `predict_route_starlink`
+follows the outcome alone: its headline flight reads `estimate` at high or
+medium confidence and `fleet_guess` at low, even when that low figure comes
+from a few departures of its own.
+
+`called_as` is `listed` for a name on the tools list, `alias` for one the
+server answered as the listed tool it plainly names (the client's own prefix
+such as `Starlink_Tracker__` or `starlink-tracker:` dropped, case and
+separators ignored, and then the word `starlink` ignored: `check-flight`,
+`checkFlight`, `search_flights`; never when the prefix itself names a tool,
+nor past 96 characters), and `unknown` for one it refused.
+Aliases are answered, never listed: `tools/list` is unchanged. Each alias and
+each unknown name also writes one `info` line, logger `mcp-tool-name`
+(`src/api/mcp-input.ts`), with `data.name` (lowercased, letters, digits and
+`_ - . : /` only, a run of three or more digits as `#`, at most 48
+characters; `freeform` for a name holding a space or an `@` or longer than 96
+characters, `blank` when nothing is left), `data.as` (the tool it was answered as, or `none`),
+`data.suggested` (the refusal's "Did you mean", or `none`), `data.site` (the
+MCP scope) and `data.client_class`. At most 60 lines a minute, the rest
+counted in one `warn` line. Read the names in use from `now-7d`:
+
+```
+filter:        service:ua-starlink-tracker @logger:mcp-tool-name
+SELECT "@data.name", "@data.as", "@data.client_class", count(*)
+FROM logs
+GROUP BY "@data.name", "@data.as", "@data.client_class"
+ORDER BY count(*) DESC
+```
+
+The date tools read more than YYYY-MM-DD since the same change: a time after
+the day, an unpadded or slash-separated day, a month by name, D/M/YYYY or
+M/D/YYYY when one part is over 12, and today, tomorrow or yesterday at the
+flight's departure airport (the planner's origin). Those answers open with a
+`Date: read "…" as YYYY-MM-DD` line and count as their own tool's answer;
+a date still refused counts `reason:invalid_argument`, as before.
 
 ### Route Tag Cardinality (`http.request` and friends)
 
