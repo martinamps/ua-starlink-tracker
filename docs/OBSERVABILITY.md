@@ -231,8 +231,10 @@ IP Geolocation setting is off, every request is `unknown`.
 The ranges are the built-in list in `src/server/cloudflare-ranges.ts` plus any
 the `cloudflare_ranges` job has added since. It reads Cloudflare's published
 list (`api.cloudflare.com/client/v4/ips`) twice a day, and at the next hourly
-pass after a failed read. The read refuses redirects, stops at 64 KB and gives
-up after 15 seconds. A published range is added, at once and without a deploy,
+pass after a failed read. The read refuses redirects, asks for the answer
+unencoded and refuses an encoded one (so the 64 KB stop counts what came over
+the wire, before anything is unpacked), stops at 64 KB and gives up after 15
+seconds. A published range is added, at once and without a deploy,
 when it passes this rule; a read never removes one:
 
 - It parses, and is a range's own start (no host bits).
@@ -249,37 +251,39 @@ when it passes this rule; a read never removes one:
 An entry the rule refuses is left out, logged at error level
 (`cloudflare-ranges: Cloudflare lists …, left out (…)`), and counted in
 `cloudflare_ranges.differ{kind:missing}` until a person adds it by hand. The
-additions are stored in `meta` (`ALL:cloudflare_ranges`) and trusted from boot
+additions are stored in `meta` (`ALL:cloudflare_ranges`, with a second copy
+under `ALL:cloudflare_ranges_copy`, both in one write) and trusted from boot
 after a restart, each checked against the rule again. Every hourly pass, due
 or not, takes in that row again, so a range another process's read added is
 trusted here within the hour, not at this process's own next read.
 
 A range Cloudflare stops listing stays trusted, counted in
 `cloudflare_ranges.differ{kind:unpublished}`. A deploy does not remove an added
-one: the stored row outlives it. To remove one, take it out of the row's
-`added` list on the production database, with the range in place of
-`203.0.113.0/24`, copied exactly as the row spells it (the match is on the
-text, so another spelling of the same range removes nothing):
+one: the stored rows outlive it. To remove one, run this in the app's
+container, with the range in place of `203.0.113.0/24` (another spelling of the
+same range works too):
 
 <!-- remove-added-range -->
-```sql
-UPDATE meta SET value = json_set(value, '$.added', json((
-  SELECT json_group_array(e.value) FROM json_each(meta.value, '$.added') AS e
-  WHERE e.value <> '203.0.113.0/24'
-))) WHERE key = 'ALL:cloudflare_ranges';
+```sh
+bun src/scripts/remove-cloudflare-range.ts 203.0.113.0/24
 ```
 
-The image has no `sqlite3` shell. In the app's container, save the statement
-as `remove.sql` and run
-`bun -e 'new (require("bun:sqlite").Database)(require("./src/utils/constants").DB_PATH).run(require("fs").readFileSync("remove.sql", "utf8"))'`.
+It takes the range out of both stored copies in one write and prints the range
+removed and the added ranges still held. When the range isn't held it changes
+nothing, says so, and exits 1; a built-in range it names as built in. Every
+running process stops trusting it at its next hourly pass, with no restart or
+deploy, and a read in flight at the time keeps the edit. If Cloudflare still
+lists the range, the command says so: the next read (within 12 hours) adds it
+again, and keeping it out then takes a code change. A built-in range goes only
+by editing the list in `src/server/cloudflare-ranges.ts` and deploying.
 
-Every running process stops trusting it at its next hourly pass, with no
-restart or deploy, and a read in flight at the time keeps the edit. A row that
-is missing or no longer parses changes nothing held: it is logged at error
-level and the next good read writes it again. If Cloudflare still lists the range, the next read (within
-12 hours) adds it again; keeping it out then takes a code change. A built-in
-range goes only by editing the list in `src/server/cloudflare-ranges.ts` and
-deploying.
+A stored row that is missing or no longer parses (or whose `added` holds
+anything but text) changes nothing a running process holds: it is logged at
+error level and the next good read writes it again. At a restart the copy
+stands in for it, logged the same way, so a bad edit can't drop the added
+ranges at the next boot; with more than 4 of them, no read could add them back.
+Only when both are missing or broken does a restart trust the built-in list
+alone.
 
 The per-address limiter reads the same hop (`unforgeableIp`, same file): a
 request that came through Cloudflare is counted by Cloudflare's
@@ -806,7 +810,7 @@ that claim.
 | `starlink.process.zombies` | `airline:all`: the server's exited children not yet reaped (5-min sweep). 0 while the image runs the server under `tini`; a climb means it is PID 1 again and every United check's orphaned Chromium helpers pile up as zombies toward the container's task limit |
 | `starlink.checking_browser.dropped` | `state:dropped\|same_user\|refused`, `reason`, `airline:all`: 1 while the browser that reads other sites' pages (United's flight status, the flight-tracking pages) is started as the image's unprivileged `browser` user with a short list of environment names, 0 otherwise (5-min sweep; `src/utils/checking-browser.ts`). `state:same_user` is a machine with no such user (`reason:not_root`, `not_linux`: a laptop, CI; `no_user`): browsers run as the server's own user, as they always did there. `state:refused` is the image's user present and the switch to it failing: **no browser and no United check starts at all**, never one as root, and a plan once refused never turns into `same_user` at a recheck, so United checks, fleet discovery and the flight-tracking reads stop until it works. Its `reason`: `no_setpriv`, `no_wrapper`, `no_binary` (the image lacks a piece), `no_user_list` (as root, the user list could not be read, so whether the user is there cannot be told; worked out again ten minutes later), `preflight_failed` (the start-up check failed twice, a second time after clearing the browser user's leftovers from the temp folders when the first failed for want of a temp folder; worked out again on the first use ten minutes later), `not_taken` (a started browser or checker was found under another user: it was stopped, and nothing more starts until the server restarts). `none` while dropped. In production anything but `state:dropped` wants a look; each refusal is also an error log line `Checking browser: refused (…)` |
 | `starlink.cloudflare_ranges.held` | `airline:all`, hourly: Cloudflare ranges trusted, the built-in list plus those added at run time (22 built in) |
-| `starlink.cloudflare_ranges.differ` | `kind:missing\|unpublished`, `airline:all`, hourly, once a good read has been stored: `missing` counts ranges in Cloudflare's last good read that we don't trust (the rule refused them); `unpublished` counts ranges we trust that it no longer listed (kept until a person removes them: an added one from the stored row, a built-in one by a deploy; see Market, above) Both 0 when the lists agree |
+| `starlink.cloudflare_ranges.differ` | `kind:missing\|unpublished`, `airline:all`, hourly, once a good read has been stored: `missing` counts ranges in Cloudflare's last good read that we don't trust (the rule refused them); `unpublished` counts ranges we trust that it no longer listed (kept until a person removes them: an added one from the stored row, a built-in one by a deploy; see [Market](#market-httprequest-only)). Both 0 when the lists agree |
 
 The hourly precision step also stores its counts for United under one `meta` row (`readPrecisionScore`, src/database/precision-store.ts), with the time computed and the time of the newest check in it. Both levels compare united.com with united.com: they show how well our list keeps up with that site, not what worked on board.
 

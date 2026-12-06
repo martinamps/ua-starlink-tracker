@@ -9,9 +9,15 @@
  *
  * Every pass, due or not, first takes in the stored row, so a process trusts
  * what another one's read added (a deploy's overlap) and drops what a person
- * removed from the row by hand, within the hour and without a restart. Then
- * it gauges the held list against the last good read, so a range the rule
- * left out (or Cloudflare dropped) stays visible until a person settles it.
+ * removed from the row (removeAddedCloudflareRange), within the hour and
+ * without a restart. Then it gauges the held list against the last good
+ * read, so a range the rule left out (or Cloudflare dropped) stays visible
+ * until a person settles it.
+ *
+ * The row is written twice, under two keys in one write: the second copy is
+ * what a restart trusts when the first is missing or no longer parses, so a
+ * bad edit can't drop every added range at the next boot. Past 4 of them, no
+ * read could add them back.
  */
 
 import type { Database } from "bun:sqlite";
@@ -27,6 +33,7 @@ import {
   parseCloudflareAnswer,
   reviewCloudflareRead,
 } from "../server/cloudflare-ranges";
+import { parseCidr } from "../utils/ip-prefix";
 import { type JobClock, type JobHandle, startJob } from "../utils/job-runner";
 import { info, error as logError, warn } from "../utils/logger";
 
@@ -34,11 +41,16 @@ const CLOUDFLARE_IPS_URL = "https://api.cloudflare.com/client/v4/ips";
 const USER_AGENT =
   "ua-starlink-tracker (+https://unitedstarlinktracker.com; https://github.com/martinamps/ua-starlink-tracker)";
 const META_KEY = "cloudflare_ranges";
+const META_COPY_KEY = "cloudflare_ranges_copy";
 const META_SCOPE = "ALL";
 const HOUR_MS = 3600 * 1000;
 /** A good read older than this is due again; a failed one is retried at the
  * next hourly pass. */
 const READ_EVERY_MS = 12 * HOUR_MS;
+/** Hourly passes count from boot and the boot read comes 90 s after it, so
+ * the pass twelve hours after a read can fall seconds short of twelve hours.
+ * Without this slack every read would come at thirteen. */
+const DUE_EARLY_MS = 5 * 60 * 1000;
 const MAX_BODY_BYTES = 64 * 1024;
 const FETCH_TIMEOUT_MS = 15_000;
 
@@ -54,13 +66,20 @@ export interface StoredCloudflareRanges {
 
 type RowState = "ok" | "absent" | "unreadable";
 
-function readRow(db: Database): { stored: StoredCloudflareRanges; state: RowState } {
+function readRow(
+  db: Database,
+  key = META_KEY
+): { stored: StoredCloudflareRanges; state: RowState } {
   const empty = { added: [], published: [], etag: null, readAt: null };
-  const raw = getMeta(db, META_KEY, META_SCOPE);
+  const raw = getMeta(db, key, META_SCOPE);
   if (!raw) return { stored: empty, state: "absent" };
   try {
     const o = JSON.parse(raw) as Partial<StoredCloudflareRanges> | null;
-    if (!o || !Array.isArray(o.added)) return { stored: empty, state: "unreadable" };
+    // An entry that isn't text is a broken edit, not a range: reading the row
+    // as fine would drop the rest of the additions with it.
+    if (!o || !Array.isArray(o.added) || !o.added.every((x) => typeof x === "string")) {
+      return { stored: empty, state: "unreadable" };
+    }
     const strings = (v: unknown): string[] =>
       Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
     return {
@@ -81,14 +100,83 @@ export function readStoredRanges(db: Database): StoredCloudflareRanges {
   return readRow(db).stored;
 }
 
+/** The row a restart trusts: the first copy, else the second, else none. */
+function rowToTrust(db: Database): StoredCloudflareRanges | null {
+  const first = readRow(db, META_KEY);
+  if (first.state === "ok") return first.stored;
+  const second = readRow(db, META_COPY_KEY);
+  if (second.state === "ok") {
+    logError(
+      `cloudflare-ranges: stored list ${first.state}; trusting its copy (${second.stored.added.length} added) until the next good read writes both`
+    );
+    return second.stored;
+  }
+  if (first.state === "unreadable" || second.state === "unreadable") {
+    logError(
+      `cloudflare-ranges: stored list ${first.state}, its copy ${second.state}; built-in list only`
+    );
+  }
+  return null;
+}
+
+function writeRows(db: Database, value: StoredCloudflareRanges): void {
+  const json = JSON.stringify(value);
+  setMeta(db, META_KEY, json, META_SCOPE);
+  setMeta(db, META_COPY_KEY, json, META_SCOPE);
+}
+
 /** At boot: trust what earlier reads added. Each entry is checked again. */
 export function loadStoredCloudflareRanges(db: Database): readonly string[] {
   try {
-    return adoptCloudflareRanges(readStoredRanges(db).added);
+    return adoptCloudflareRanges(rowToTrust(db)?.added ?? []);
   } catch (err) {
     logError("cloudflare-ranges: stored list unreadable; built-in list only", err);
     return adoptCloudflareRanges([]);
   }
+}
+
+export type RangeRemoval =
+  | { removed: string; added: string[]; stillPublished: boolean; readAt: number | null }
+  | { refused: string; added: string[] };
+
+/**
+ * A person's removal of an added range: takes it out of both stored copies
+ * in one write, so every running process stops trusting it at its next
+ * hourly pass and a restart doesn't bring it back. Matches the range itself,
+ * however it is spelled, and changes nothing when it isn't held.
+ */
+export function removeAddedCloudflareRange(db: Database, range: string): RangeRemoval {
+  return db
+    .transaction((): RangeRemoval => {
+      const row = rowToTrust(db);
+      if (!row) return { refused: "no stored list of added ranges", added: [] };
+      const { added } = row;
+      const wanted = range.trim();
+      const target = parseCidr(wanted);
+      const same = (cidr: string) => {
+        if (cidr.trim() === wanted) return true;
+        const p = target && parseCidr(cidr.trim());
+        return !!p && p.v6 === target.v6 && p.lo === target.lo && p.hi === target.hi;
+      };
+      const kept = added.filter((cidr) => !same(cidr));
+      if (kept.length === added.length) {
+        const builtIn = BUILT_IN_CLOUDFLARE_RANGES.some(same);
+        return {
+          refused: builtIn
+            ? `${wanted} is built in; it goes only by editing src/server/cloudflare-ranges.ts and deploying`
+            : `${wanted} is not among the added ranges`,
+          added,
+        };
+      }
+      writeRows(db, { ...row, added: kept });
+      return {
+        removed: added.find(same) as string,
+        added: kept,
+        stillPublished: row.published.some(same),
+        readAt: row.readAt,
+      };
+    })
+    .immediate();
 }
 
 export type FetchCloudflareList = () => Promise<string>;
@@ -102,13 +190,24 @@ export interface CloudflareReadOptions {
 
 /** The real read. The answer is believed only as Cloudflare's own over TLS,
  * so a redirect is refused (it could lead to a plain address or another
- * host), and a body is read no further than the size limit. */
+ * host), and a body is read no further than the size limit.
+ *
+ * The answer is asked for unencoded and taken as it comes over the wire.
+ * Bun unpacks a compressed body ahead of the reader, so the size limit would
+ * count unpacked bytes only after they were in memory: half a megabyte of
+ * gzip can unpack past 100 MB. Cloudflare's answer is about 500 bytes. */
 export async function fetchCloudflareList(opts: CloudflareReadOptions = {}): Promise<string> {
-  const res = await (opts.fetchImpl ?? fetch)(opts.url ?? CLOUDFLARE_IPS_URL, {
-    headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+  const init: RequestInit & { decompress: boolean } = {
+    headers: {
+      "User-Agent": USER_AGENT,
+      Accept: "application/json",
+      "Accept-Encoding": "identity",
+    },
     redirect: "error",
     signal: AbortSignal.timeout(opts.timeoutMs ?? FETCH_TIMEOUT_MS),
-  });
+    decompress: false,
+  };
+  const res = await (opts.fetchImpl ?? fetch)(opts.url ?? CLOUDFLARE_IPS_URL, init);
   if (!res.ok) {
     await res.body?.cancel().catch(() => {});
     throw new Error(`the list answered HTTP ${res.status}`);
@@ -117,6 +216,11 @@ export async function fetchCloudflareList(opts: CloudflareReadOptions = {}): Pro
 }
 
 async function readCapped(res: Response, maxBytes: number): Promise<string> {
+  const encoding = res.headers.get("content-encoding")?.trim().toLowerCase();
+  if (encoding && encoding !== "identity") {
+    await res.body?.cancel().catch(() => {});
+    throw new Error(`the list came encoded (${encoding.slice(0, 32)}), though none was asked for`);
+  }
   const declared = Number(res.headers.get("content-length") ?? 0);
   if (declared > maxBytes) {
     await res.body?.cancel().catch(() => {});
@@ -200,7 +304,8 @@ export async function runCloudflareRangesSync(
 ): Promise<CloudflareSyncResult> {
   const now = opts.now ?? Date.now();
   const stored = takeInStored(db);
-  const due = opts.force || stored.readAt === null || now - stored.readAt >= READ_EVERY_MS;
+  const due =
+    opts.force || stored.readAt === null || now - stored.readAt >= READ_EVERY_MS - DUE_EARLY_MS;
   if (!due) return { outcome: "not_due", adding: [], ...emitGauges(stored.published) };
 
   return withSpan("scraper.cloudflare_ranges", async (span) => {
@@ -224,23 +329,32 @@ export async function runCloudflareRangesSync(
     if ("refused" in read) return refuse(read.refused);
     const published = [...read.ipv4, ...read.ipv6].map((cidr) => cidr.trim());
     // The row again, in the same write: a person's removal, or another
-    // process's read, during the fetch is kept, not written over.
-    const review = db
-      .transaction(() => {
-        takeInStored(db);
-        const r = reviewCloudflareRead(read, addedCloudflareRanges());
-        if (r.refused) return r;
-        adoptCloudflareRanges(r.added);
-        setMeta(
-          db,
-          META_KEY,
-          JSON.stringify({ added: r.added, published, etag: read.etag, readAt: now }),
-          META_SCOPE
-        );
-        return r;
-      })
-      .immediate();
+    // process's read, during the fetch is kept, not written over. What the
+    // read adds is trusted only once it is stored.
+    let review: ReturnType<typeof reviewCloudflareRead>;
+    try {
+      review = db
+        .transaction(() => {
+          takeInStored(db);
+          const r = reviewCloudflareRead(read, addedCloudflareRanges());
+          if (!r.refused) {
+            writeRows(db, { added: r.added, published, etag: read.etag, readAt: now });
+          }
+          return r;
+        })
+        .immediate();
+    } catch (err) {
+      logError("cloudflare-ranges: storing the read failed; the list held stays", err);
+      try {
+        recordSourceFailure(db, "cloudflare_ranges", META_SCOPE, "error", now);
+      } catch {
+        // The same database refused the write above; the log line stands.
+      }
+      span.setTag("error", true);
+      return { outcome: "error", adding: [], ...emitGauges(stored.published) };
+    }
     if (review.refused) return refuse(review.refused);
+    adoptCloudflareRanges(review.added);
 
     recordSourceSuccess(db, "cloudflare_ranges", META_SCOPE, now);
     for (const cidr of review.adding) {
