@@ -8,7 +8,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { AIRLINES } from "../src/airlines/registry";
 import {
@@ -32,7 +32,14 @@ import { addFlight, addPlane, makeFreshDb, req, sectionOf } from "./helpers";
 const UA = SITES.united.canonicalHost;
 const HOUR = 3600;
 const DAY = 86400;
-const now = Math.floor(Date.now() / 1000);
+// The clock is read once, here, and held at that reading while the file's
+// tests run. Left running, Denver's midnight between the sitemap and the
+// test's own reading of the date, or between the sitemap and the page, parted
+// the two dates the sitemap tests compare.
+const NOW_MS = Date.now();
+beforeAll(() => setSystemTime(new Date(NOW_MS)));
+afterAll(() => setSystemTime());
+const now = Math.floor(NOW_MS / 1000);
 
 let db: Database;
 let app: ReturnType<typeof createApp>;

@@ -6,7 +6,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { AIRPORT_HISTORY_DAYS } from "../src/database/airports";
 import { logFlightAssignments } from "../src/database/assignment-log";
@@ -23,7 +23,13 @@ const UA = SITES.united.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
 const HOUR = 3600;
 const DAY = 86400;
-const now = Math.floor(Date.now() / 1000);
+// The clock is read once, here, and held at that reading while the file's
+// tests run. Two answers of one board are compared, PBI's and DJT's; left
+// running, the origin's local midnight between the two parted them.
+const NOW_MS = Date.now();
+beforeAll(() => setSystemTime(new Date(NOW_MS)));
+afterAll(() => setSystemTime());
+const now = Math.floor(NOW_MS / 1000);
 
 let db: Database;
 let app: ReturnType<typeof createApp>;

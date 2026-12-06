@@ -4,7 +4,7 @@
  * Page-level coverage (flags, tenancy) rides tenant-matrix + distribution.
  */
 
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { trackingMethod } from "../src/airlines/published-count";
 import { AIRLINES, SITES, publicAirlines } from "../src/airlines/registry";
 import { formatFactDate } from "../src/airlines/rollout-facts";
@@ -568,10 +568,14 @@ describe("/install-rate with a day of late listings", () => {
   let page: string;
 
   // 40 a month over the last three full months, then 30 listed on one day of
-  // the last: a stretch of slow reads caught up.
+  // the last: a stretch of slow reads caught up. The months are counted back
+  // from one reading of the clock, held while the page is drawn: left running,
+  // a month's turn between the seeding and the page moved "the last full
+  // month" on by one, and the pace was of other months.
   beforeAll(async () => {
     const db = makeSyntheticDb();
     const now = new Date();
+    setSystemTime(now);
     const listing = db.query(
       `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, airline)
        VALUES ('Boeing 737-900', 'Starlink', '5', '', ?, ?, 'United Airlines', 'mainline', 'Starlink', 'UA')`
@@ -601,6 +605,7 @@ describe("/install-rate with a day of late listings", () => {
       .replace(/&#x27;/g, "'");
     db.close();
   });
+  afterAll(() => setSystemTime());
 
   test("names the day as listed late and counts it in the pace", () => {
     expect(page).toContain("30 aircraft were listed late, all on ");
@@ -617,9 +622,13 @@ describe("/install-rate with a running pace", () => {
   let clock: number;
 
   // 40 dated installs in each of the last six full months, on a fleet of 1,000.
+  // One reading of the clock, held while the pages are drawn: `clock` below
+  // is that reading, and left running, the end of a target's day between it
+  // and the page turned that target's row from "Due" to "Was due".
   beforeAll(async () => {
     const db = makeSyntheticDb();
     const now = new Date();
+    setSystemTime(now);
     const listing = db.query(
       `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, airline)
        VALUES ('Boeing 737-900', 'StrLnk', '5', 'mainline', ?, ?, 'United Airlines', 'mainline', 'Starlink', 'UA')`
@@ -653,6 +662,7 @@ describe("/install-rate with a running pace", () => {
     clock = now.getTime();
     db.close();
   });
+  afterAll(() => setSystemTime());
 
   test("every stated target has its row, with a month of ours beside one", () => {
     expect(rows.length).toBe(rolloutTargets("UA").length);
