@@ -34,7 +34,7 @@ import {
 } from "../src/server/cloudflare-ranges";
 import { type ParsedPrefix, PrefixSet, parseCidr } from "../src/utils/ip-prefix";
 import type { JobClock } from "../src/utils/job-runner";
-import { req } from "./helpers";
+import { closeBrowser, req } from "./helpers";
 
 // Stand-ins: public ranges outside the built-in list, playing a range
 // Cloudflare adds; a container network's address for our proxy; visitors
@@ -611,13 +611,17 @@ describe("a pass that isn't due takes in the stored row", () => {
       const command = doc.match(/<!-- remove-added-range -->\s*```sh\n([^\n]*)\n```/)?.[1];
       expect(command).toBe("bun src/scripts/remove-cloudflare-range.ts 203.0.113.0/24");
       const argv = (command as string).replace("203.0.113.0/24", NEW_V4).split(" ").slice(1);
-      const run = (args: string[]) =>
-        Bun.spawnSync([process.execPath, ...args], {
+      // Collected straight after, like every spawn in the suite (tests/helpers.ts says why).
+      const run = async (args: string[]) => {
+        const r = Bun.spawnSync([process.execPath, ...args], {
           cwd: join(import.meta.dir, ".."),
           env: { ...process.env, DB_PATH: path, NODE_ENV: "test" },
         });
+        await closeBrowser(undefined);
+        return r;
+      };
 
-      const done = run(argv);
+      const done = await run(argv);
       const out = done.stdout.toString();
       expect(done.exitCode).toBe(0);
       expect(out).toContain(`Removed ${NEW_V4}`);
@@ -630,12 +634,12 @@ describe("a pass that isn't due takes in the stored row", () => {
       expect(isCloudflareAddress(NEW_V6_EDGE)).toBe(true);
       expect(readStoredRanges(db).added).toEqual([NEW_V6]);
 
-      const again = run(argv);
+      const again = await run(argv);
       expect(again.exitCode).toBe(1);
       expect(again.stdout.toString()).toContain(
         `Nothing changed: ${NEW_V4} is not among the added ranges`
       );
-      expect(run(argv.slice(0, 1)).exitCode).toBe(2);
+      expect((await run(argv.slice(0, 1))).exitCode).toBe(2);
     } finally {
       db.close();
       rmSync(dir, { recursive: true, force: true });
