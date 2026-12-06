@@ -3930,8 +3930,10 @@ export function getStarlinkPlaneByTail(
   tail: string,
   airline?: AirlineFilter
 ): { Aircraft: string; OperatedBy: string; fleet: string } | null {
+  // The column is declared `aircraft`, and a row is keyed by the declared
+  // name: without the alias the row has no `Aircraft`, and the type is lost.
   const q = withAirline(
-    "SELECT Aircraft, OperatedBy, fleet FROM starlink_planes WHERE TailNumber = ?",
+    "SELECT aircraft AS Aircraft, OperatedBy, fleet FROM starlink_planes WHERE TailNumber = ?",
     airline,
     "",
     [tail]
