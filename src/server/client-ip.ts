@@ -129,3 +129,24 @@ export function capBucket(ip: string): string {
   if (!parsed) return ip;
   return parsed.v6 ? `v6:${(parsed.value >> 64n).toString(16)}` : bareAddress(ip);
 }
+
+export const ADDRESS_GROUPS = ["cloudflare", "local", "direct", "unknown"] as const;
+export type AddressGroup = (typeof ADDRESS_GROUPS)[number];
+
+/**
+ * Which way a request reached us, as one of four words, so a metric or log
+ * can tell real callers from our own without carrying an address:
+ * `cloudflare` came through Cloudflare's edge (every public visitor);
+ * `local` came from this machine or its container network with no outside
+ * hop in front (the proxy's health check, our own jobs); `direct` is a public
+ * address that reached the origin around Cloudflare; `unknown` has no socket
+ * address at all. The hop is read as `cameThroughCloudflare` reads it.
+ */
+export function addressGroup(req: Request, server: SocketPeer): AddressGroup {
+  const peer = server.requestIP(req)?.address;
+  if (peer === undefined) return "unknown";
+  if (cameThroughCloudflare(req, server)) return "cloudflare";
+  if (!PRIVATE_RANGES.contains(bareAddress(peer))) return "direct";
+  const hop = req.headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
+  return !hop || PRIVATE_RANGES.contains(bareAddress(hop)) ? "local" : "direct";
+}

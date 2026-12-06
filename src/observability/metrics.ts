@@ -34,6 +34,8 @@
  *                    settle | reconfirm (closed unions in united-check-budget.ts) (2, 2);
  *                    united_check.due_no_flight carries class alone
  *   bucket:          api | mcp | page — http.rate_limited only (the limiter's meter) (3)
+ *   address_group:   cloudflare | local | direct | unknown — http.body_unsized
+ *                    only (addressGroup in server/client-ip.ts)          (4)
  *   http_status:     upstream HTTP status code on vendor.request error/
  *                    rate_limited emits (fr24 only)                  (~10)
  *   result:          three disjoint enums share this key, so a `sum by {result}`
@@ -92,6 +94,7 @@
 
 import { detectAirline } from "../airlines/flight-number";
 import { AIRLINES, SUBFLEET_KEYS, operatorIatas, resolveSite } from "../airlines/registry";
+import { ADDRESS_GROUPS, type AddressGroup } from "../server/client-ip";
 import { CHROME_EXTENSION_ID } from "../utils/chrome-extension";
 import { tracer } from "./tracer";
 import {
@@ -710,6 +713,34 @@ export function normalizeHttpMethod(method: string | null | undefined): string {
   return method && HTTP_METHODS.has(method) ? method : "OTHER";
 }
 
+/**
+ * What the body guard did with a body of no stated length: `passed` it on to
+ * the app, or refused it. `bodiless`: a method that carries no body here
+ * (411); `over`: past the size limit (413); `shredded`: cut into more pieces
+ * than its size allows (411); `broken`: the stream failed (400);
+ * `unbuildable`: a method the request copy can't carry (400).
+ */
+export const BODY_OUTCOMES = [
+  "passed",
+  "bodiless",
+  "over",
+  "shredded",
+  "broken",
+  "unbuildable",
+] as const;
+export type BodyOutcome = (typeof BODY_OUTCOMES)[number];
+const BODY_OUTCOME_SET: ReadonlySet<string> = new Set(BODY_OUTCOMES);
+
+export function normalizeBodyOutcome(raw: string | null | undefined): BodyOutcome | "other" {
+  return raw && BODY_OUTCOME_SET.has(raw) ? (raw as BodyOutcome) : "other";
+}
+
+const ADDRESS_GROUP_SET: ReadonlySet<string> = new Set(ADDRESS_GROUPS);
+
+export function normalizeAddressGroup(raw: string | null | undefined): AddressGroup {
+  return raw && ADDRESS_GROUP_SET.has(raw) ? (raw as AddressGroup) : "unknown";
+}
+
 /** airline tag for a reader/tenant scope: the hub scope is `all`, not an airline. */
 export function normalizeScopeTag(scope: string): string {
   return scope === "ALL" ? "all" : normalizeAirlineTag(scope);
@@ -1019,6 +1050,13 @@ export const COUNTERS = {
   // or route exists to tag — tags: method, airline (always "unknown").
   // A well-formed Host we don't serve is a 421 and is not counted here.
   HTTP_BAD_HOST: "http.bad_host",
+
+  // A request that states no body length (Transfer-Encoding), as the body
+  // guard (server/request-body.ts) settled it before the app ran — tags:
+  //   outcome (passed | a refusal's reason, normalizeBodyOutcome), route,
+  //   method, tenant, airline, client_class, address_group. `passed` ones
+  //   also reach http.request; refused ones reach nothing else.
+  HTTP_BODY_UNSIZED: "http.body_unsized",
 
   // A new SEC filing surfaced for anchor review — tags: company, form, airline
   SEC_FILING_SEEN: "sec.filing_seen",
