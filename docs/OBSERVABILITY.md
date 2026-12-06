@@ -348,7 +348,7 @@ A request is counted when all of these hold on its `http.request` tags:
 | `source` | `search`, `assistant`, `social` (every `social-<network>` and `social`), `link` (`mcp-link`, our MCP answer's link), `other` (another site, or a cross-site click with nothing named). `other` is kept apart so it can be left out: the team's clicked arrivals are the other four |
 | `tenant`, `airline`, `market` | As on `http.request` |
 
-**Budget: `page` 65 values, closed** (eleven words plus the 54 airline facts
+**Budget: `page` 67 values, closed** (eleven words plus the 56 airline facts
 slugs; a new facts entry adds one). No flight number, tail, airport code,
 date or any other piece of the address is ever a value: a slug is emitted
 only when it is already in the facts list, and a tail page is the word
