@@ -23,6 +23,7 @@ import {
   aircraftTypeFaq,
   aircraftTypeTitle,
   ambiguousAircraftPages,
+  answerChipFigure,
   answerFor,
   answerSummary,
   countDay,
@@ -261,7 +262,7 @@ import ComparePage, { type CompareSide } from "../components/compare-page";
 import EmbedPage from "../components/embed-page";
 import { breadcrumbJsonLd, faqJsonLd, homeFaqJsonLd, jsonLdBlock } from "../components/faq";
 import FleetPage, { type FleetTypeLink, fleetOpening } from "../components/fleet-page";
-import { familyLabel } from "../components/fleet/type-bars";
+import { type AirlineTypeCount, familyLabel, typeRowFigure } from "../components/fleet/type-bars";
 import FreeTermsPage, { freeTermsAnswer } from "../components/free-terms-page";
 import { weeklyInstalls } from "../components/home/rollout";
 import HowToCheckPage from "../components/how-to-check-page";
@@ -6139,7 +6140,8 @@ const routePlannerPage: Handler = (ctx) => {
 function fleetItemListJsonLd(
   ctx: RequestContext,
   data: FleetPageData,
-  typeLinks: FleetTypeLink[] = []
+  typeLinks: FleetTypeLink[] = [],
+  airlineCounts: ReadonlyMap<string, AirlineTypeCount> = new Map()
 ): string {
   const cfg = tenantConfig(ctx.tenant);
   const subject = cfg?.name ?? "Tracked airline";
@@ -6149,12 +6151,15 @@ function fleetItemListJsonLd(
   const itemListElement = useFamilies
     ? families.slice(0, 25).map((f, i) => {
         const slug = pageFor.get(f.family);
+        const { n, per } = typeRowFigure(f, airlineCounts);
         return {
           "@type": "ListItem",
           position: i + 1,
           name: f.outsideProgramme
             ? `${aircraftName(f.family)}: ${f.outsideProgramme.label}`
-            : `${aircraftName(f.family)}: ${f.starlink} of ${f.total} with Starlink`,
+            : per?.rosterShort
+              ? `${aircraftName(f.family)}: ${per.count} connected, per ${per.owner}`
+              : `${aircraftName(f.family)}: ${n} of ${f.total} with Starlink${per ? `, per ${per.owner}` : ""}`,
           ...(slug ? { url: `https://${ctx.site.canonicalHost}/fleet/${slug}` } : {}),
         };
       })
@@ -6219,8 +6224,10 @@ const fleetPage: Handler = (ctx) => {
   }
   const programme = ctx.reader.getProgrammeHeadline();
   const typeLinks = fleetTypeLinks(ctx);
+  const typeAnswers = servedAircraftAnswers(ctx);
+  const airlineCounts = typeAirlineCounts(ctx, typeAnswers);
   // Structured data points only at pages the index may carry.
-  const indexed = new Set(indexableAircraftPages(ctx).map(({ def }) => def.slug));
+  const indexed = new Set(typeAnswers.filter((t) => t.answer.indexable).map((t) => t.def.slug));
   const ldLinks = typeLinks.filter((l) => indexed.has(l.slug));
   const asOf = longDate(ctx.reader.getLastUpdatedRaw());
   const countParts = cfg && programme ? programmePartsText(cfg, programme) : null;
@@ -6240,7 +6247,7 @@ const fleetPage: Handler = (ctx) => {
             siteDescription: `${opening} Every ${cfg.name} plane by type and tail, with its Wi-Fi provider.`,
           }
         : {}),
-      pageJsonLd: fleetItemListJsonLd(ctx, data, ldLinks),
+      pageJsonLd: fleetItemListJsonLd(ctx, data, ldLinks, airlineCounts),
       // A search answer is the fleet page under a query: one indexed /fleet.
       ...(search ? { robotsMeta: "noindex, follow" } : {}),
     },
@@ -6252,6 +6259,10 @@ const fleetPage: Handler = (ctx) => {
       chartGaps: programme?.chartGaps ?? null,
       countParts,
       typeLinks,
+      typeFigures: new Map(
+        typeAnswers.map((t) => [t.def.family, answerChipFigure(t.answer, t.data.total)])
+      ),
+      airlineCounts,
       installRateHref:
         ctx.site.features.installRatePage && hasInstallRate(ctx) ? "/install-rate" : null,
       basemapHref: ROUTES_BASEMAP_HREF,
@@ -6299,6 +6310,68 @@ function aircraftAnswer(
   );
 }
 
+type ServedAircraftAnswer = {
+  def: AircraftPageDef;
+  data: AircraftTypePageData;
+  answer: AircraftAnswer;
+};
+
+/** Served type pages with their data and answer, each read once; `keep`
+ * skips a def before its page is read. */
+function servedAircraftAnswers(
+  ctx: RequestContext,
+  keep: (def: AircraftPageDef) => boolean = () => true
+): ServedAircraftAnswer[] {
+  const cfg = tenantConfig(ctx.tenant);
+  if (!cfg) return [];
+  return servedAircraftPages(ctx).flatMap((def) => {
+    if (!keep(def)) return [];
+    const data = ctx.reader.getAircraftTypePage(def.slug);
+    return data ? [{ def, data, answer: aircraftAnswer(cfg.code, def, data) }] : [];
+  });
+}
+
+/**
+ * By family, the served type pages that lead with the airline's own figure
+ * (Alaska's chart: 24 of 80 737 MAX 9s) rather than the tails named here.
+ * Every row that names such a type and links its page reads its count from
+ * here, so the row and the page give one number: /fleet's bars, its chips,
+ * its cards and its ItemList, home's by-type block, and each type page's list
+ * of the others. Elsewhere a row's count is the page's too: the tails named
+ * here. /fleet passes the answers its chips already read, so chips and rows
+ * share one pass; other callers read only for an airline that publishes
+ * figures of its own.
+ */
+function typeAirlineCounts(
+  ctx: RequestContext,
+  answers?: ServedAircraftAnswer[]
+): Map<string, AirlineTypeCount> {
+  const out = new Map<string, AirlineTypeCount>();
+  const cfg = tenantConfig(ctx.tenant);
+  if (!cfg) return out;
+  const owner = tenantCopy(cfg.code).airline;
+  // No figure of the airline's own: the row's count is the page's already,
+  // and a home visit (United's) mustn't read the type-page pass for nothing.
+  const hasOwnFigure = (def: AircraftPageDef) =>
+    Boolean(cfg.officialTracker || officialCountFor(cfg.code, def.slug));
+  const rows = answers
+    ? answers.filter((t) => hasOwnFigure(t.def))
+    : servedAircraftAnswers(ctx, hasOwnFigure);
+  for (const { def, data, answer } of rows) {
+    // Where the airline's figure is no more than the tails named here, the
+    // row's own count already is the page's.
+    if (!answer.perAirline || !answer.official) continue;
+    if (!answer.rosterShort && answer.effective <= data.equipped) continue;
+    out.set(def.family, {
+      count: answer.rosterShort ? answer.official.count : answer.effective,
+      owner,
+      asOf: answer.official.asOf,
+      rosterShort: answer.rosterShort,
+    });
+  }
+  return out;
+}
+
 /** Served pages with a real signal — the sitemap and llms.txt list only
  * these. A zero-signal type stays served and linked (still useful to someone
  * booked on one) but noindex, so Google never classifies a thin cluster; the
@@ -6306,12 +6379,9 @@ function aircraftAnswer(
 function indexableAircraftPages(
   ctx: RequestContext
 ): Array<{ def: AircraftPageDef; data: AircraftTypePageData }> {
-  const cfg = tenantConfig(ctx.tenant);
-  if (!cfg) return [];
-  return servedAircraftPages(ctx).flatMap((def) => {
-    const data = ctx.reader.getAircraftTypePage(def.slug);
-    return data && aircraftAnswer(cfg.code, def, data).indexable ? [{ def, data }] : [];
-  });
+  return servedAircraftAnswers(ctx)
+    .filter((t) => t.answer.indexable)
+    .map(({ def, data }) => ({ def, data }));
 }
 
 function aircraftTypeMeta(
@@ -6474,21 +6544,25 @@ const aircraftTypePage: Handler = (ctx) => {
     freeHref,
     targetNotes,
   });
+  const airlineCounts = typeAirlineCounts(ctx);
   const siblings = servedAircraftPages(ctx)
     .filter((d) => d.slug !== def.slug)
     .flatMap((d) => {
       const s = ctx.reader.getAircraftTypePage(d.slug);
-      return s
-        ? [
-            {
-              slug: d.slug,
-              short: d.short,
-              starlink: s.equipped,
-              total: s.total,
-              ...(s.outsideProgramme ? { outsideProgramme: s.outsideProgramme } : {}),
-            },
-          ]
-        : [];
+      if (!s) return [];
+      const { n, per } = typeRowFigure(
+        { family: d.family, starlink: s.equipped, total: s.total },
+        airlineCounts
+      );
+      return [
+        {
+          slug: d.slug,
+          short: d.short,
+          starlink: n,
+          total: s.total,
+          ...(s.outsideProgramme ? { outsideProgramme: s.outsideProgramme } : { per }),
+        },
+      ];
     });
   const clockIso = data.dataClock
     ? new Date(data.dataClock * 1000).toISOString()
@@ -8123,6 +8197,7 @@ function homeFleetTypes(ctx: RequestContext): HeroProps["fleetTypes"] {
   return () => ({
     families: ctx.reader.getProgrammeFleetPageData().families,
     typeLinks: fleetTypeLinks(ctx),
+    airlineCounts: typeAirlineCounts(ctx),
   });
 }
 
