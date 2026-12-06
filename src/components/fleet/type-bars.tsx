@@ -1,5 +1,6 @@
 import { Fragment } from "react";
 import { aircraftName } from "../../airlines/aircraft-families";
+import { formatFactDate } from "../../airlines/rollout-facts";
 import type { BodyClass, FleetCarrier, FleetFamily, FleetTail } from "../../types";
 import { Eyebrow, LINK, Section } from "../layout";
 import { fmt, pct } from "../ui/format";
@@ -26,6 +27,36 @@ export function familyLabel(family: string, typeLinks?: Map<string, FleetTypeLin
   return typeLinks?.get(family)?.short ?? aircraftName(family);
 }
 
+/**
+ * A type's count where its own /fleet/{slug} page leads with the airline's
+ * figure rather than the tails named here (app.ts typeAirlineCounts), so the
+ * row that links to the page gives the page's number.
+ */
+export interface AirlineTypeCount {
+  count: number;
+  /** The airline, as the page attributes the figure: "Alaska". */
+  owner: string;
+  /** The figure's own date, YYYY-MM-DD. */
+  asOf: string;
+  /** The airline counts more than the tails listed here, so the page gives
+   * no share and neither may the row. */
+  rosterShort: boolean;
+}
+
+/** A type row's figure: the type page's own where it quotes the airline. */
+export function typeRowFigure(
+  fam: Pick<FleetFamily, "family" | "starlink" | "total">,
+  airlineCounts?: ReadonlyMap<string, AirlineTypeCount>
+): { n: number; per: AirlineTypeCount | null } {
+  const own = airlineCounts?.get(fam.family) ?? null;
+  return own ? { n: Math.min(own.count, fam.total), per: own } : { n: fam.starlink, per: null };
+}
+
+/** "Alaska's own count, Dec 1, 2026": what a row's figure is, where it is the airline's. */
+export function airlineCountWords(per: AirlineTypeCount): string {
+  return `${per.owner}'s own count, ${formatFactDate(per.asOf)}`;
+}
+
 export function providerCounts(tails: FleetTail[]): ProviderCounts {
   const counts = emptyProviderCounts();
   for (const t of tails) counts[t.provider]++;
@@ -45,6 +76,7 @@ export function ShareBarRow({
   total,
   counts,
   status,
+  per,
 }: {
   label: string;
   href?: string;
@@ -53,18 +85,28 @@ export function ShareBarRow({
   counts?: ProviderCounts;
   /** Replaces the "n/total · pct" figure (types outside the programme). */
   status?: string;
+  /** `n` is the airline's own count, not tails named here: the row says
+   * whose, and fills in the color of Starlink not known plane by plane. */
+  per?: AirlineTypeCount | null;
 }) {
-  const segments = counts
-    ? PROVIDER_ORDER.filter((p) => p !== "none" && p !== "unknown" && counts[p] > 0).map((p) => ({
-        p,
-        n: counts[p],
-      }))
-    : [{ p: "starlink" as const, n }];
-  const detail = counts
-    ? PROVIDER_ORDER.filter((p) => counts[p] > 0)
-        .map((p) => `${fmt(counts[p])} ${PROVIDER_LABEL[p]}`)
-        .join(", ")
-    : "";
+  if (per?.rosterShort && !status) {
+    status = `${fmt(per.count)} connected, per ${per.owner}`;
+  }
+  const segments = per
+    ? [{ p: "starlink_listed" as const, n }]
+    : counts
+      ? PROVIDER_ORDER.filter((p) => p !== "none" && p !== "unknown" && counts[p] > 0).map((p) => ({
+          p,
+          n: counts[p],
+        }))
+      : [{ p: "starlink" as const, n }];
+  const detail = per
+    ? airlineCountWords(per)
+    : counts
+      ? PROVIDER_ORDER.filter((p) => counts[p] > 0)
+          .map((p) => `${fmt(counts[p])} ${PROVIDER_LABEL[p]}`)
+          .join(", ")
+      : "";
   // The spaces between the grid's cells, and after the row, draw nothing but
   // keep the label, the figure and the next row's label apart in the page's
   // plain text ("CRJ55099/104 · 95%E175").
@@ -110,6 +152,12 @@ export function ShareBarRow({
             <span className="text-right font-mono text-xs text-muted tabular-nums whitespace-nowrap">
               {fmt(n)}/{fmt(total)} ·{" "}
               <span className={n > 0 ? "text-accent" : ""}>{pct(n, total)}</span>
+              {per && (
+                <>
+                  {" "}
+                  <span className="block text-[0.7rem] leading-tight">per {per.owner}</span>
+                </>
+              )}
             </span>
           )}
         </div>
@@ -124,20 +172,47 @@ const BODY_GROUPS: Array<{ key: BodyClass; label: string }> = [
   { key: "widebody", label: "Widebody" },
 ];
 
+/** "The 737 MAX 9 row gives Alaska's own count (Dec 1, 2026), as its page
+ * does": said once under the rows whose figure is the airline's, since the
+ * squares further down light only the tails named here. */
+export function airlineRowsNote(
+  rows: Array<{ label: string; per: AirlineTypeCount }>
+): string | null {
+  if (rows.length === 0) return null;
+  const names = rows.map((r) => r.label);
+  const list =
+    names.length === 1
+      ? names[0]
+      : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+  const owners = [...new Set(rows.map((r) => r.per.owner))];
+  const days = [...new Set(rows.map((r) => formatFactDate(r.per.asOf)))];
+  const one = rows.length === 1;
+  return `The ${list} ${one ? "row gives" : "rows give"} ${owners.join(" and ")}'s own ${one ? "count" : "counts"} (${days.join(", ")}), as ${one ? "its type page does" : "their type pages do"}. ${owners.join(" and ")} ${owners.length === 1 ? "doesn't" : "don't"} say which aircraft, so the squares further down light only those we name by tail.`;
+}
+
 export function TypeBarsSection({
   families,
   typeLinks,
   unknownLabel = "not checked yet",
+  airlineCounts,
 }: {
   families: FleetFamily[];
   typeLinks: Map<string, FleetTypeLink>;
   /** What an unlit tail means on this host, lowercased for mid-sentence use. */
   unknownLabel?: string;
+  /** Types whose page leads with the airline's own figure. */
+  airlineCounts?: ReadonlyMap<string, AirlineTypeCount>;
 }) {
   const known = families.filter((f) => f.family !== "unknown");
   const unlisted = families.find((f) => f.family === "unknown");
+  const shown = (f: FleetFamily) => typeRowFigure(f, airlineCounts).n;
   const byShare = (a: FleetFamily, b: FleetFamily) =>
-    b.starlink / b.total - a.starlink / a.total || b.total - a.total;
+    shown(b) / b.total - shown(a) / a.total || b.total - a.total;
+  const perRows = known.flatMap((f) => {
+    const { per } = typeRowFigure(f, airlineCounts);
+    return per && !f.outsideProgramme ? [{ label: familyLabel(f.family, typeLinks), per }] : [];
+  });
+  const note = airlineRowsNote(perRows);
   const groups = BODY_GROUPS.map((g) => ({
     ...g,
     families: known.filter((f) => f.body === g.key).sort(byShare),
@@ -152,13 +227,26 @@ export function TypeBarsSection({
       <ProviderLegend
         className="mb-4"
         providers={["starlink", "viasat", "panasonic", "thales"]}
-        after={<li className="text-muted">Empty track: no Wi-Fi or {unknownLabel}</li>}
+        after={
+          <>
+            {perRows.length > 0 && (
+              <li className="inline-flex items-center gap-1.5">
+                <span
+                  aria-hidden="true"
+                  className={`${WIFI_CLASS.starlink_listed} inline-block w-2.5 h-2.5 rounded-[1px] shrink-0`}
+                />
+                Starlink, {perRows[0].per.owner}'s own count
+              </li>
+            )}{" "}
+            <li className="text-muted">Empty track: no Wi-Fi or {unknownLabel}</li>
+          </>
+        }
       />
       <div className="grid gap-x-8 gap-y-6 lg:grid-cols-3">
         {groups.map((g) => {
           const live = g.families.filter((f) => !f.outsideProgramme);
           const total = live.reduce((s, f) => s + f.total, 0);
-          const starlink = live.reduce((s, f) => s + f.starlink, 0);
+          const starlink = live.reduce((s, f) => s + shown(f), 0);
           return (
             <div key={g.key}>
               <h3 className="flex items-baseline justify-between gap-3 border-b border-subtle pb-2 text-sm">
@@ -170,15 +258,17 @@ export function TypeBarsSection({
               <ul className="mt-1">
                 {g.families.map((f) => {
                   const link = typeLinks.get(f.family);
+                  const { n, per } = typeRowFigure(f, airlineCounts);
                   return (
                     <ShareBarRow
                       key={f.family}
                       label={familyLabel(f.family, typeLinks)}
                       href={link ? `/fleet/${link.slug}` : undefined}
-                      n={f.starlink}
+                      n={n}
                       total={f.total}
                       counts={providerCounts(f.tails)}
                       status={f.outsideProgramme?.label}
+                      per={f.outsideProgramme ? null : per}
                     />
                   );
                 })}
@@ -187,6 +277,7 @@ export function TypeBarsSection({
           );
         })}
       </div>{" "}
+      {note && <p className="mt-4 text-xs text-muted text-pretty">{note}</p>}{" "}
       {unlisted && (
         <p className="mt-4 text-xs text-muted">
           {fmt(unlisted.total)} more aircraft have no type on record, {fmt(unlisted.starlink)} of
@@ -230,6 +321,7 @@ export function TypeShareList({
   typeLinks,
   notYetLabel = "Not yet",
   linkNotYet = false,
+  airlineCounts,
 }: {
   families: FleetFamily[];
   typeLinks: Map<string, FleetTypeLink>;
@@ -238,14 +330,17 @@ export function TypeShareList({
   notYetLabel?: string;
   /** Link each of those types to its page, where it has one. */
   linkNotYet?: boolean;
+  /** /fleet's rows that give the airline's own count, as their type pages do. */
+  airlineCounts?: ReadonlyMap<string, AirlineTypeCount>;
 }) {
   const shown = families.filter((f) => f.family !== "unknown" && !f.outsideProgramme);
+  const n = (f: FleetFamily) => typeRowFigure(f, airlineCounts).n;
   const lit = shown
-    .filter((f) => f.starlink > 0)
-    .sort((a, b) => b.starlink / b.total - a.starlink / a.total || b.total - a.total);
+    .filter((f) => n(f) > 0)
+    .sort((a, b) => n(b) / b.total - n(a) / a.total || b.total - a.total);
   if (lit.length === 0) return null;
   const notYet = shown
-    .filter((f) => f.starlink === 0)
+    .filter((f) => n(f) === 0)
     .map((f) => ({ label: familyLabel(f.family, typeLinks), link: typeLinks.get(f.family) }));
   return (
     <div id="home-type-shares" className="mt-6 border-t border-subtle pt-4">
@@ -260,13 +355,15 @@ export function TypeShareList({
       <ul className="grid gap-x-8 sm:grid-cols-2">
         {lit.map((f) => {
           const link = typeLinks.get(f.family);
+          const fig = typeRowFigure(f, airlineCounts);
           return (
             <ShareBarRow
               key={f.family}
               label={familyLabel(f.family, typeLinks)}
               href={link ? `/fleet/${link.slug}` : undefined}
-              n={f.starlink}
+              n={fig.n}
               total={f.total}
+              per={fig.per}
             />
           );
         })}

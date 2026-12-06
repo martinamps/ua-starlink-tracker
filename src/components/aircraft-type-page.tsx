@@ -35,7 +35,7 @@ import {
   stationKey,
 } from "./fleet/pipeline";
 import { ProviderLegend, providerLabels } from "./fleet/providers";
-import { ShareBarRow, providerCounts } from "./fleet/type-bars";
+import { type AirlineTypeCount, ShareBarRow, providerCounts } from "./fleet/type-bars";
 import { FlightSearchForm } from "./flight-search-form";
 import type { Link } from "./layout";
 import {
@@ -62,9 +62,12 @@ import { capitalize, fmt, shortDate } from "./ui/format";
 interface AircraftTypeSibling {
   slug: string;
   short: string;
+  /** The figure the sibling's own page leads with. */
   starlink: number;
   total: number;
   outsideProgramme?: { label: string };
+  /** Set where that figure is the airline's own count. */
+  per?: AirlineTypeCount | null;
 }
 
 interface AircraftTypePageProps {
@@ -610,6 +613,7 @@ function SiblingsSection({
             n={s.starlink}
             total={s.total}
             status={s.outsideProgramme?.label}
+            per={s.per}
           />
         ))}
       </ul>
