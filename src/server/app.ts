@@ -23,6 +23,7 @@ import {
   aircraftTypeFaq,
   aircraftTypeTitle,
   ambiguousAircraftPages,
+  answerChipFigure,
   answerFor,
   answerSummary,
   countDay,
@@ -6223,9 +6224,10 @@ const fleetPage: Handler = (ctx) => {
   }
   const programme = ctx.reader.getProgrammeHeadline();
   const typeLinks = fleetTypeLinks(ctx);
-  const airlineCounts = typeAirlineCounts(ctx);
+  const typeAnswers = servedAircraftAnswers(ctx);
+  const airlineCounts = typeAirlineCounts(ctx, typeAnswers);
   // Structured data points only at pages the index may carry.
-  const indexed = new Set(indexableAircraftPages(ctx).map(({ def }) => def.slug));
+  const indexed = new Set(typeAnswers.filter((t) => t.answer.indexable).map((t) => t.def.slug));
   const ldLinks = typeLinks.filter((l) => indexed.has(l.slug));
   const asOf = longDate(ctx.reader.getLastUpdatedRaw());
   const countParts = cfg && programme ? programmePartsText(cfg, programme) : null;
@@ -6257,6 +6259,9 @@ const fleetPage: Handler = (ctx) => {
       chartGaps: programme?.chartGaps ?? null,
       countParts,
       typeLinks,
+      typeFigures: new Map(
+        typeAnswers.map((t) => [t.def.family, answerChipFigure(t.answer, t.data.total)])
+      ),
       airlineCounts,
       installRateHref:
         ctx.site.features.installRatePage && hasInstallRate(ctx) ? "/install-rate" : null,
@@ -6305,28 +6310,54 @@ function aircraftAnswer(
   );
 }
 
+type ServedAircraftAnswer = {
+  def: AircraftPageDef;
+  data: AircraftTypePageData;
+  answer: AircraftAnswer;
+};
+
+/** Served type pages with their data and answer, each read once; `keep`
+ * skips a def before its page is read. */
+function servedAircraftAnswers(
+  ctx: RequestContext,
+  keep: (def: AircraftPageDef) => boolean = () => true
+): ServedAircraftAnswer[] {
+  const cfg = tenantConfig(ctx.tenant);
+  if (!cfg) return [];
+  return servedAircraftPages(ctx).flatMap((def) => {
+    if (!keep(def)) return [];
+    const data = ctx.reader.getAircraftTypePage(def.slug);
+    return data ? [{ def, data, answer: aircraftAnswer(cfg.code, def, data) }] : [];
+  });
+}
+
 /**
  * By family, the served type pages that lead with the airline's own figure
  * (Alaska's chart: 24 of 80 737 MAX 9s) rather than the tails named here.
  * Every row that names such a type and links its page reads its count from
- * here, so the row and the page give one number: /fleet's bars, its cards and
- * its ItemList, home's by-type block, and each type page's list of the others.
- * Elsewhere a row's count is the page's too: the tails named here. Reads the
- * type-page pass /fleet and the type pages already read, and only for an
- * airline that publishes figures of its own.
+ * here, so the row and the page give one number: /fleet's bars, its chips,
+ * its cards and its ItemList, home's by-type block, and each type page's list
+ * of the others. Elsewhere a row's count is the page's too: the tails named
+ * here. /fleet passes the answers its chips already read, so chips and rows
+ * share one pass; other callers read only for an airline that publishes
+ * figures of its own.
  */
-function typeAirlineCounts(ctx: RequestContext): Map<string, AirlineTypeCount> {
+function typeAirlineCounts(
+  ctx: RequestContext,
+  answers?: ServedAircraftAnswer[]
+): Map<string, AirlineTypeCount> {
   const out = new Map<string, AirlineTypeCount>();
   const cfg = tenantConfig(ctx.tenant);
   if (!cfg) return out;
   const owner = tenantCopy(cfg.code).airline;
-  for (const def of servedAircraftPages(ctx)) {
-    // No figure of the airline's own: the row's count is the page's already,
-    // and a home visit (United's) mustn't read the type-page pass for nothing.
-    if (!cfg.officialTracker && !officialCountFor(cfg.code, def.slug)) continue;
-    const data = ctx.reader.getAircraftTypePage(def.slug);
-    if (!data) continue;
-    const answer = aircraftAnswer(cfg.code, def, data);
+  // No figure of the airline's own: the row's count is the page's already,
+  // and a home visit (United's) mustn't read the type-page pass for nothing.
+  const hasOwnFigure = (def: AircraftPageDef) =>
+    Boolean(cfg.officialTracker || officialCountFor(cfg.code, def.slug));
+  const rows = answers
+    ? answers.filter((t) => hasOwnFigure(t.def))
+    : servedAircraftAnswers(ctx, hasOwnFigure);
+  for (const { def, data, answer } of rows) {
     // Where the airline's figure is no more than the tails named here, the
     // row's own count already is the page's.
     if (!answer.perAirline || !answer.official) continue;
@@ -6348,12 +6379,9 @@ function typeAirlineCounts(ctx: RequestContext): Map<string, AirlineTypeCount> {
 function indexableAircraftPages(
   ctx: RequestContext
 ): Array<{ def: AircraftPageDef; data: AircraftTypePageData }> {
-  const cfg = tenantConfig(ctx.tenant);
-  if (!cfg) return [];
-  return servedAircraftPages(ctx).flatMap((def) => {
-    const data = ctx.reader.getAircraftTypePage(def.slug);
-    return data && aircraftAnswer(cfg.code, def, data).indexable ? [{ def, data }] : [];
-  });
+  return servedAircraftAnswers(ctx)
+    .filter((t) => t.answer.indexable)
+    .map(({ def, data }) => ({ def, data }));
 }
 
 function aircraftTypeMeta(
