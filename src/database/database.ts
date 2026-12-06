@@ -1562,9 +1562,12 @@ export function updateDatabase(
   // such a tail is shown nowhere until our own reads agree, and left alone it
   // is read at the verifier's pace of two to four days between readings;
   // discovery's is a day and a half. It is the same check, sooner: it claims
-  // its slot from the check budget like any other, and the readings a
-  // contradicted listing needs are unchanged. A look already due inside that
-  // day and a half stays where it is (moving it would only reset the pace).
+  // its slot from the check budget like any other, both jobs time their next
+  // reading from it, and the readings a contradicted listing needs are
+  // unchanged. Every reading we hold came before the listing, so a turn due
+  // within the day and a half moves too: left there, N78448 (listed 6 Dec
+  // 2026 02:10 UTC, newest reading Viasat twelve hours before) waited for it.
+  // A reading under an hour old still stands for this one (takeTurnFromSameLook).
   // `listedBefore` makes it once per listing, not once per hourly read, and
   // the stamp on the fleet row makes a tail dropped and listed again the same
   // listing. Strangers edit the sheet, so the moves are also capped over a
@@ -1578,7 +1581,7 @@ export function updateDatabase(
   );
   const moveToFront = db.query(
     `UPDATE united_fleet
-     SET next_check_after = CASE WHEN COALESCE(next_check_after, 0) > ? THEN ? ELSE next_check_after END,
+     SET next_check_after = MIN(COALESCE(next_check_after, ?), ?),
          discovery_priority = 1.0,
          sheet_bumped_at = ?
      WHERE tail_number = ? AND airline = ?`
@@ -1606,7 +1609,7 @@ export function updateDatabase(
     noteListing.run(now, n.tail, airline);
     recordDiscoveryLag(db, n.tail, airline, "sheet", n.fleet);
     if (movedToFront.length < movesLeft) {
-      moveToFront.run(now + UNSETTLED_RECHECK_SECS, now, now, n.tail, airline);
+      moveToFront.run(now, now, now, n.tail, airline);
       movedToFront.push(n.tail);
     }
   }
@@ -6552,6 +6555,111 @@ export function settleReadNotBefore(
     last.checked_at +
     (last.has_starlink === 1 ? AWAITING_SETTLE_RECHECK_SECS : UNSETTLED_RECHECK_SECS)
   );
+}
+
+/**
+ * Two readings of a tail's united.com page closer than this, by either job,
+ * are one look at the same page: N94750 was read 30 seconds apart and N32404
+ * 20 minutes apart (3 to 5 Dec 2026), both times as Viasat.
+ */
+const SAME_LOOK_SECS = 3600;
+
+/**
+ * Discovery's turn has come for a tail that one of the two jobs read cleanly
+ * less than SAME_LOOK_SECS ago. Reading it again would show the same page and
+ * spend a slot of the check budget for nothing, so discovery takes that
+ * reading as its own: the roster row is written from it, as discovery's own
+ * check would have written it, and the next turn is timed from it.
+ *
+ * Returns the turn it set, or null when discovery should read now: no clean
+ * reading of the tail itself in the hour, or one that moved the consensus to
+ * Starlink while the roster does not hold the tail confirmed. That check is
+ * the one that announces a find (the notice, the family's siblings moved up,
+ * the search engines told), and none of that runs from here.
+ *
+ * Two cases wait only out the hour, so the reading they are owed comes an
+ * hour at most late: a reading made before the sheet listed the tail (it is
+ * not the listing's reading), and a tail whose next reading may count it
+ * (nextReadingMayCount; put on the daily pace it waited 35 hours, nine of 25
+ * new tails to 26 Nov 2026, see settleReadNotBefore).
+ */
+export function takeTurnFromSameLook(
+  db: Database,
+  tailNumber: string,
+  now = unixNow()
+): number | null {
+  const last = db
+    .query(
+      `SELECT checked_at, has_starlink FROM starlink_verification_log
+       WHERE tail_number = ? AND source = 'united' AND tail_confirmed = 1
+         AND ${CLEAN_OBSERVATION_WHERE} AND checked_at > ? AND checked_at <= ?
+       ORDER BY checked_at DESC, id DESC LIMIT 1`
+    )
+    .get(tailNumber, now - SAME_LOOK_SECS, now) as {
+    checked_at: number;
+    has_starlink: number;
+  } | null;
+  if (!last) return null;
+  const row = db
+    .query(
+      "SELECT starlink_status, sheet_bumped_at FROM united_fleet WHERE tail_number = ? AND airline = 'UA'"
+    )
+    .get(tailNumber) as { starlink_status: StarlinkStatus; sheet_bumped_at: number | null } | null;
+  if (!row) return null;
+  const consensus = computeWifiConsensus(db, tailNumber, {
+    sources: OBSERVED_WIFI_SOURCES,
+    airline: "UA",
+  });
+  const settled = consensusToFleetStatus(consensus.verdict);
+  if (settled === "confirmed" && row.starlink_status !== "confirmed") return null;
+  if (
+    (row.sheet_bumped_at !== null && row.sheet_bumped_at > last.checked_at) ||
+    nextReadingMayCount(db, tailNumber)
+  ) {
+    const turn = last.checked_at + SAME_LOOK_SECS;
+    postponeDiscoveryCheck(db, tailNumber, turn);
+    return turn;
+  }
+  const status = settled ?? row.starlink_status;
+  updateFleetVerificationResult(
+    db,
+    tailNumber,
+    {
+      starlinkStatus: status,
+      verifiedWifi: consensus.verdict,
+      needsMoreObs: settled === null,
+      awaitingSettle: last.has_starlink === 1 && status !== "confirmed",
+    },
+    last.checked_at
+  );
+  return (
+    db.query("SELECT next_check_after FROM united_fleet WHERE tail_number = ?").get(tailNumber) as {
+      next_check_after: number;
+    }
+  ).next_check_after;
+}
+
+/**
+ * A tail no count includes whose two newest clean readings are Starlink: the
+ * next reading is the one that can count it, so it waits only out the hour.
+ */
+function nextReadingMayCount(db: Database, tailNumber: string): boolean {
+  const counted =
+    db
+      .query(
+        `SELECT 1 FROM starlink_planes sp
+         WHERE sp.TailNumber = ? AND sp.airline = 'UA' AND ${equippedSql("sp")}`
+      )
+      .get(tailNumber) != null;
+  if (counted) return false;
+  const newest = db
+    .query(
+      `SELECT has_starlink FROM starlink_verification_log
+       WHERE tail_number = ? AND source = 'united' AND tail_confirmed = 1 AND ${CLEAN_OBSERVATION_WHERE}
+       ORDER BY checked_at DESC, id DESC LIMIT 2`
+    )
+    .all(tailNumber) as { has_starlink: number }[];
+  return newest.length === 2 && newest.every((r) => r.has_starlink === 1);
 }
 
 /** Put a tail's discovery turn off until `at`. Only the due time moves. */

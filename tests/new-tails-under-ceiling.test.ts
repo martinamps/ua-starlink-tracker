@@ -490,9 +490,10 @@ describe("discovery and a tail either job has just read", () => {
     db.close();
   });
 
-  test("a tail we do not count is read at once when its two newest readings are Starlink", async () => {
+  test("a tail we do not count is read once the hour is out when its two newest readings are Starlink", async () => {
     // The hourly job queues this reading the moment the pair is in: it is the
-    // one that counts the tail. Put off, it came 35 hours late.
+    // one that counts the tail. Put off a day, it came 35 hours late; a
+    // reading inside the hour would be the same page again.
     const { db, fleet, tail, addRead } = setup();
     fleet.retrofit(tail);
     addRead(300);
@@ -501,7 +502,12 @@ describe("discovery and a tail either job has just read", () => {
     addRead(0.5, { starlink: true });
     expect(isCounted(db, tail)).toBe(false);
     const stats = await runDiscoveryBatch(db, 1, fleet.discovery);
-    expect(stats.deferred).toBe(0);
+    expect(stats.deferred).toBe(1);
+    expect(fleet.checks).toEqual([]);
+    expect(fleetRow(db, tail).next_check_after).toBe(T0 + Math.floor(0.5 * HOUR));
+
+    setSystemTime(new Date((T0 + Math.floor(0.5 * HOUR)) * 1000));
+    await runDiscoveryBatch(db, 1, fleet.discovery);
     expect(fleet.checks.map((c) => c.tail)).toEqual([tail]);
     expect(fleetRow(db, tail).starlink_status).toBe("confirmed");
     expect(isCounted(db, tail)).toBe(true);
@@ -818,4 +824,231 @@ describe("the sheet's pull on the queue is bounded: strangers edit it", () => {
       db.close();
     }
   });
+});
+
+// ── A listing after an old reading, and one page read twice ──────────────────
+
+describe("a listing after an old reading is read within minutes, and no page is read twice in an hour", () => {
+  function listedSetup(opts: { lastReadHoursAgo: number; dueInHours: number }) {
+    const db = makeFreshDb();
+    setSystemTime(new Date(T0_MS));
+    const fleet = seedFleet(db, T0, { equipped: 3, unequipped: 4, noFlightEvery: 0 });
+    listingsFromSheet(db);
+    setMeta(db, "united_check_budget", "[]", "UA");
+    const [tail, ...others] = fleet.unequipped;
+    db.query(
+      `DELETE FROM united_fleet WHERE tail_number IN (${others.map(() => "?").join(",")})`
+    ).run(...others);
+    db.query(
+      `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink, wifi_provider, tail_confirmed, airline)
+       VALUES (?, 'united', ?, 0, 'Viasat', 1, 'UA')`
+    ).run(tail, T0 - Math.floor(opts.lastReadHoursAgo * HOUR));
+    db.query("UPDATE united_fleet SET next_check_after = ? WHERE tail_number = ?").run(
+      T0 + Math.floor(opts.dueInHours * HOUR),
+      tail
+    );
+    fleet.scheduleFlight(db, tail, T0);
+    const sheet = sheetOf([...fleet.equipped, tail]);
+    return { db, fleet, tail, sheet };
+  }
+
+  test("N78448's case: discovery's turn due in 20 hours moves to the listing, and the next turn is timed from the reading", async () => {
+    // Listed 6 Dec 02:10; newest reading Viasat 12 hours before; discovery's
+    // own turn inside the day and a half, so the listing left it there.
+    const { db, fleet, tail, sheet } = listedSetup({ lastReadHoursAgo: 12, dueInHours: 20 });
+    hourlySheetJob(db, sheet);
+    expect(fleetRow(db, tail)).toMatchObject({ next_check_after: T0, discovery_priority: 1 });
+
+    const usedBefore = unitedBudgetState(db).used;
+    await runDiscoveryBatch(db, 1, fleet.discovery);
+    expect(fleet.checks.map((c) => c.tail)).toEqual([tail]);
+    expect(unitedBudgetState(db).used).toBe(usedBefore + 1);
+    // The reading is discovery's own: its next turn is a full pace from it.
+    expect(fleetRow(db, tail).next_check_after).toBeGreaterThanOrEqual(T0 + 16 * HOUR);
+    db.close();
+  });
+
+  test("N94750's case: a reading 30 seconds old that settled the tail stands in for discovery's, with the roster written from it", async () => {
+    const { db, fleet, tail } = listedSetup({ lastReadHoursAgo: 300, dueInHours: 0 });
+    db.query("UPDATE united_fleet SET starlink_status = 'unknown' WHERE tail_number = ?").run(tail);
+    db.query(
+      `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink, wifi_provider, tail_confirmed, airline)
+       VALUES (?, 'united', ?, 0, 'Viasat', 1, 'UA')`
+    ).run(tail, T0 - 30);
+    const usedBefore = unitedBudgetState(db).used;
+    const skips = countSkips();
+    const stats = await runDiscoveryBatch(db, 1, fleet.discovery);
+    skips.stop();
+    expect(fleet.checks).toEqual([]);
+    expect(stats).toMatchObject({ checked: 0, deferred: 1, held: null });
+    expect(skips.by).toEqual({ just_read: 1 });
+    expect(unitedBudgetState(db).used).toBe(usedBefore);
+    const row = db
+      .query(
+        "SELECT starlink_status, verified_wifi, verified_at, next_check_after FROM united_fleet WHERE tail_number = ?"
+      )
+      .get(tail) as {
+      starlink_status: string;
+      verified_wifi: string;
+      verified_at: number;
+      next_check_after: number;
+    };
+    expect(row).toMatchObject({
+      starlink_status: "negative",
+      verified_wifi: "Viasat",
+      verified_at: T0 - 30,
+    });
+    // Discovery's own pace for a tail settled as another provider, from the reading.
+    expect(row.next_check_after).toBeGreaterThan(T0 + DAY);
+    db.close();
+  });
+
+  test("a listing that came after a reading under an hour old is read once that hour is out", async () => {
+    const { db, fleet, tail, sheet } = listedSetup({ lastReadHoursAgo: 1 / 3, dueInHours: 30 });
+    hourlySheetJob(db, sheet);
+    expect(fleetRow(db, tail).next_check_after).toBe(T0);
+    const stats = await runDiscoveryBatch(db, 1, fleet.discovery);
+    expect(stats.deferred).toBe(1);
+    expect(fleet.checks).toEqual([]);
+    const readAt = T0 - Math.floor(HOUR / 3);
+    expect(fleetRow(db, tail).next_check_after).toBe(readAt + HOUR);
+
+    setSystemTime(new Date((readAt + HOUR) * 1000));
+    await runDiscoveryBatch(db, 1, fleet.discovery);
+    expect(fleet.checks.map((c) => c.tail)).toEqual([tail]);
+    db.close();
+  });
+
+  test("while one job is reading a tail, the other leaves it, in either order", async () => {
+    for (const first of ["verifier", "discovery"] as const) {
+      const { db, fleet, tail, sheet } = listedSetup({ lastReadHoursAgo: 200, dueInHours: 0 });
+      hourlySheetJob(db, sheet);
+      let release: () => void = () => {};
+      const gate = new Promise<void>((r) => {
+        release = r;
+      });
+      const slow = (deps: typeof fleet.verifier): typeof fleet.verifier => ({
+        ...deps,
+        checker: async (...args) => {
+          await gate;
+          return deps.checker(...args);
+        },
+      });
+      const firstRun =
+        first === "verifier"
+          ? runVerifierTick(db, slow(fleet.verifier))
+          : runDiscoveryBatch(db, 1, slow(fleet.discovery));
+      // Let the first job reach its checker and wait there.
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      await new Promise((r) => setTimeout(r, 10));
+      if (first === "verifier") await runDiscoveryBatch(db, 1, fleet.discovery);
+      else await runVerifierTick(db, fleet.verifier);
+      release();
+      await firstRun;
+      // Then the second job's next tick finds the first one's row.
+      if (first === "verifier") await runDiscoveryBatch(db, 1, fleet.discovery);
+      else await runVerifierTick(db, fleet.verifier);
+      const mine = fleet.checks.filter((c) => c.tail === tail);
+      expect(mine.map((c) => c.by)).toEqual([first]);
+      db.close();
+    }
+  });
+
+  /**
+   * One listed tail, newest reading `lastReadHoursAgo` before the listing,
+   * discovery's own turn due `dueInHours` after it. Both jobs and the hourly
+   * sync run for a week. `oldRule` puts back what the listing did before this
+   * change: a turn due inside the day and a half stayed where it was.
+   */
+  async function weekAfterListing(t: {
+    lastReadHoursAgo: number;
+    dueInHours: number;
+    fitted: boolean;
+    oldRule: boolean;
+  }) {
+    const { db, fleet, tail, sheet } = listedSetup(t);
+    if (t.fitted) fleet.retrofit(tail);
+    hourlySheetJob(db, sheet);
+    const due = T0 + Math.floor(t.dueInHours * HOUR);
+    if (t.oldRule && due <= T0 + 36 * HOUR) {
+      db.query("UPDATE united_fleet SET next_check_after = ? WHERE tail_number = ?").run(due, tail);
+    }
+    await runClock({
+      db,
+      fleet,
+      fromSec: T0,
+      toSec: T0 + 8 * DAY,
+      verifierEverySec: VERIFIER_BEAT,
+      discoveryEverySec: DISCOVERY_BEAT,
+      verifierTick: async () => {
+        if ((nowSec() - T0) % HOUR === 0 && nowSec() > T0) hourlySheetJob(db, sheet);
+        await runVerifierTick(db, fleet.verifier);
+      },
+      discoveryTick: () => runDiscoveryBatch(db, 1, fleet.discovery),
+    });
+    const mine = fleet.checks.filter((c) => c.tail === tail).map((c) => c.at);
+    db.close();
+    return {
+      first: mine.length ? (mine[0] - T0) / HOUR : null,
+      // The pace: readings in the week that starts at the listing's reading.
+      reads: mine.filter((at) => at < mine[0] + 7 * DAY).length,
+      busiest: busiestDay(mine),
+      closest: Math.min(...mine.slice(1).map((at, i) => at - mine[i])),
+      all: fleet.checks.filter((c) => c.at < T0 + 7 * DAY).length,
+    };
+  }
+
+  test("replay: the listing's reading takes the place of one, so a week's checks and the busiest day do not rise", async () => {
+    // Discovery spreads its turns by Math.random: held at the middle, both
+    // runs of a pair see the same spread and the table is the same every run.
+    const random = spyOn(Math, "random").mockReturnValue(0.5);
+    const lines = [
+      "[listing-recheck] one listed tail, a week of both jobs, before and after this change:",
+      "  newest read  own turn  fitted  first read h (before/after)  week's reads  busiest 24 h  all checks",
+    ];
+    for (const fitted of [false, true]) {
+      for (const [lastReadHoursAgo, dueInHours] of [
+        [12, 20],
+        [12, 2],
+        [30, 6],
+        [3, 33],
+        [20, 34],
+      ]) {
+        const before = await weekAfterListing({
+          lastReadHoursAgo,
+          dueInHours,
+          fitted,
+          oldRule: true,
+        });
+        const after = await weekAfterListing({
+          lastReadHoursAgo,
+          dueInHours,
+          fitted,
+          oldRule: false,
+        });
+        const pair = (a: unknown, b: unknown, width: number) => `${a} / ${b}`.padEnd(width);
+        lines.push(
+          [
+            `  ${String(lastReadHoursAgo).padStart(4)} h ago`,
+            `${String(dueInHours).padStart(4)} h`,
+            String(fitted).padEnd(6),
+            pair(before.first?.toFixed(2), after.first?.toFixed(2), 27),
+            pair(before.reads, after.reads, 12),
+            pair(before.busiest, after.busiest, 12),
+            pair(before.all, after.all, 0),
+          ].join("  ")
+        );
+        expect(after.first as number).toBeLessThanOrEqual(0.05);
+        expect(after.first as number).toBeLessThanOrEqual(before.first as number);
+        expect(after.reads).toBeLessThanOrEqual(before.reads);
+        expect(after.busiest).toBeLessThanOrEqual(before.busiest);
+        expect(after.busiest).toBeLessThanOrEqual(2);
+        // Started earlier on the same pace, a fixed week can end on one more.
+        expect(after.all).toBeLessThanOrEqual(before.all + 1);
+        expect(after.closest).toBeGreaterThanOrEqual(HOUR);
+      }
+    }
+    random.mockRestore();
+    report(lines);
+  }, 300_000);
 });

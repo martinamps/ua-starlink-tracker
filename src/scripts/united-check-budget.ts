@@ -299,3 +299,23 @@ export function recordUnitedCheckHeld(job: UnitedCheckJob, cls: GatedClass): voi
     airline: normalizeAirlineTag("UA"),
   });
 }
+
+/**
+ * Tails one of the two jobs is deciding on or reading right now, in this
+ * process. A check's log row is written only when the page has loaded, so for
+ * the seconds in between the other job sees no reading and would make its
+ * own. Each job takes the tail before it asks the log whether the tail was
+ * just read, and lets it go once its row is written.
+ */
+const tailsBeingRead = new Set<string>();
+
+/** False when the other job holds `tail`: leave it, and ask again next tick. */
+export function startReadingTail(tail: string): boolean {
+  if (tailsBeingRead.has(tail)) return false;
+  tailsBeingRead.add(tail);
+  return true;
+}
+
+export function doneReadingTail(tail: string): void {
+  tailsBeingRead.delete(tail);
+}

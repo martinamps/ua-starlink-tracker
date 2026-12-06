@@ -1271,6 +1271,10 @@ describe("the jobs under the ceiling", () => {
             tail_confirmed: 1,
             error: null,
           });
+          // Past the hour in which it stands for discovery's own reading.
+          db.query(
+            "UPDATE starlink_verification_log SET checked_at = ? WHERE tail_number = ? AND has_starlink = 0"
+          ).run(T0 - 2 * HOUR, tail);
         },
       ],
       [

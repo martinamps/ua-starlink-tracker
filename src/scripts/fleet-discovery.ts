@@ -33,6 +33,7 @@ import {
   recordDiscoveryLag,
   setMeta,
   settleReadNotBefore,
+  takeTurnFromSameLook,
   updateFleetVerificationResult,
   updateFlights,
 } from "../database/database";
@@ -57,8 +58,10 @@ import { pingIndexNow } from "./indexnow";
 import {
   type UnitedCheckClass,
   claimUnitedCheck,
+  doneReadingTail,
   endUnitedCheck,
   recordUnitedCheckHeld,
+  startReadingTail,
   unitedBudgetState,
 } from "./united-check-budget";
 import type { StarlinkCheckResult } from "./united-starlink-checker";
@@ -566,45 +569,63 @@ export async function runDiscoveryBatch(
     stats.checked++;
   };
 
-  let held: "settle" | "reconfirm" | null = null;
-  for (const plane of planes) {
-    const budgetClass = budgetClassOf(db, plane);
-    // A deferral uses the plane's place in the batch: the tick that would have
-    // checked it checks nothing, so no other plane is reached sooner for it.
+  const skipped = (reason: "verifier_fresh" | "just_read", plane: FleetAircraft) => {
+    stats.deferred++;
+    metrics.increment(COUNTERS.FLEET_CHECK_SKIPPED, {
+      reason,
+      fleet: normalizeFleet(plane.fleet),
+      airline: normalizeAirlineTag("UA"),
+    });
+  };
+
+  /**
+   * True when a reading already made stands in for this plane's: its turn is
+   * then moved and no check is made. A deferral uses the plane's place in the
+   * batch: the tick that would have checked it checks nothing, so no other
+   * plane is reached sooner for it.
+   */
+  const alreadyRead = (plane: FleetAircraft, budgetClass: "settle" | "reconfirm"): boolean => {
     if (budgetClass === "reconfirm" && verifierHasItCovered(db, plane)) {
       deferConfirmedRecheck(db, plane.tail_number);
-      stats.deferred++;
-      metrics.increment(COUNTERS.FLEET_CHECK_SKIPPED, {
-        reason: "verifier_fresh",
-        fleet: normalizeFleet(plane.fleet),
-        airline: normalizeAirlineTag("UA"),
-      });
+      skipped("verifier_fresh", plane);
       debug(`${plane.tail_number}: verifier confirmed it within its window, re-check put off`);
-      continue;
+      return true;
     }
-    // Like the deferral above, this uses the plane's place in the batch.
+    if (takeTurnFromSameLook(db, plane.tail_number) !== null) {
+      skipped("just_read", plane);
+      debug(`${plane.tail_number}: read within the hour, that reading taken as discovery's`);
+      return true;
+    }
     const notBefore =
       budgetClass === "settle"
         ? settleReadNotBefore(db, plane, UNITED_SOURCE, JUST_READ_SECS)
         : null;
     if (notBefore !== null) {
       postponeDiscoveryCheck(db, plane.tail_number, notBefore);
-      stats.deferred++;
-      metrics.increment(COUNTERS.FLEET_CHECK_SKIPPED, {
-        reason: "just_read",
-        fleet: normalizeFleet(plane.fleet),
-        airline: normalizeAirlineTag("UA"),
-      });
+      skipped("just_read", plane);
       debug(
         `${plane.tail_number}: read within the last half day, next reading put on the unsettled pace`
       );
-      continue;
+      return true;
     }
-    if (!unitedBudgetState(db).open[budgetClass]) {
-      held ??= budgetClass;
-      continue;
+    return false;
+  };
+
+  let held: "settle" | "reconfirm" | null = null;
+  for (const plane of planes) {
+    // The verifier is reading it this moment: its row decides the next tick.
+    if (!startReadingTail(plane.tail_number)) continue;
+    try {
+      const budgetClass = budgetClassOf(db, plane);
+      if (alreadyRead(plane, budgetClass)) continue;
+      if (!unitedBudgetState(db).open[budgetClass]) {
+        held ??= budgetClass;
+        continue;
+      }
+      await verify(plane);
+    } finally {
+      doneReadingTail(plane.tail_number);
     }
-    await verify(plane);
   }
 
   // The queue puts unknown and negative tails first, but a confirmed tail that
@@ -613,9 +634,15 @@ export async function runDiscoveryBatch(
   // check could still settle goes in their place.
   if (held === "reconfirm" && stats.checked === 0 && stats.deferred === 0) {
     const [unsettled] = getNextPlanesToVerify(db, 1, "UA", undefined, { unsettledOnly: true });
-    if (unsettled && unitedBudgetState(db).open.settle) {
-      await verify(unsettled);
-      held = null;
+    if (unsettled && unitedBudgetState(db).open.settle && startReadingTail(unsettled.tail_number)) {
+      try {
+        if (!alreadyRead(unsettled, "settle")) {
+          await verify(unsettled);
+          held = null;
+        }
+      } finally {
+        doneReadingTail(unsettled.tail_number);
+      }
     }
   }
 
