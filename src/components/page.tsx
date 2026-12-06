@@ -302,6 +302,7 @@ export default function Page({
                   id="home-flight-search"
                   prefillDate
                   hideLabels
+                  showNumberCue
                   withScript={false}
                 />
                 {content.flightFormNote && (
