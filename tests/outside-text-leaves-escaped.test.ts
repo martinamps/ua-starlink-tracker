@@ -189,6 +189,45 @@ describe("a flight page for one date holds such a cell as text, escaped once", (
   });
 });
 
+/**
+ * A listed plane on the roster with no type of its own, seen on UA49 on a date
+ * already flown: the past date's page names it by its listing's stored cell.
+ */
+function seedListedFlown(type: string): Database {
+  const db = makeFreshDb();
+  addPlane(db, "N558ZZ", "Starlink", { aircraft: type });
+  logFlightAssignments(
+    db,
+    "UA",
+    "N558ZZ",
+    [
+      {
+        flight_number: "UA49",
+        departure_airport: "SFO",
+        arrival_airport: "LAX",
+        departure_time: FLEW,
+        arrival_time: FLEW + 5400,
+      },
+    ],
+    NOW
+  );
+  return db;
+}
+
+describe("a past date's page names a listed plane by its stored cell, as text", () => {
+  const plain = createApp(seedListedFlown(PLAIN_TYPE));
+  const marked = createApp(seedListedFlown(MARKUP_TYPE));
+  const path = `/check-flight/UA49/${FLEW_ON}`;
+
+  test("escaped once in every value the head fills", () => sameHeadButTheCell(plain, marked, path));
+
+  test("the description names the cell as it was stored", async () => {
+    const written = metaOf(headOf((await bodyOf(marked, path, HOST)).text), "name", "description");
+    expect(written).toContain("N558ZZ (Te&lt;b&gt;&quot;1&quot;&amp;lt;x)");
+    expect(decoded(written)).toContain(`N558ZZ (${MARKUP_TYPE})`);
+  });
+});
+
 describe("the page template's slots", () => {
   const template = readFileSync(join(import.meta.dir, "..", "index.html"), "utf8");
   const slots = [...new Set([...template.matchAll(/{{(\w+)}}/g)].map((m) => m[1]))];
@@ -292,11 +331,12 @@ describe("the plane list an assistant reads keeps every cell on its own line", (
     expect(odd.text).not.toMatch(/[\p{Cf}\p{Zl}\p{Zp}]|[^\P{Cc}\n]/u);
   });
 
-  test("a type name the flight-data source gives is cut like any other cell", async () => {
-    // A plain model name of 58 characters: the lookup's shape check lets it by.
-    const longModel = `Testliner 100 ${"(ER) ".repeat(9)}`.trim();
-    const answerFor = async (model: string) => {
-      const db = seed(PLAIN_TYPE, PLAIN_OPERATOR);
+  test("a listed plane the lookup finds is named by its stored cell, cleaned like any other", async () => {
+    // The lookup's own name for the plane, plain and long: a listed plane's
+    // answer must not carry it, whatever the stored cell holds.
+    const lookupName = `Testliner 100 ${"(ER) ".repeat(9)}`.trim();
+    const answerFor = async (cell: string) => {
+      const db = seed(cell, PLAIN_OPERATOR);
       db.query("DELETE FROM upcoming_flights").run();
       setAssignmentFetcher(async () => [
         {
@@ -305,7 +345,7 @@ describe("the plane list an assistant reads keeps every cell on its own line", (
           departure_time: DEPARTS,
           arrival_time: DEPARTS + 5400,
           tail_number: "N555ZZ",
-          aircraft_model: model,
+          aircraft_model: lookupName,
         },
       ]);
       try {
@@ -318,17 +358,16 @@ describe("the plane list an assistant reads keeps every cell on its own line", (
       }
     };
     const plain = await answerFor(PLAIN_TYPE);
-    const long = await answerFor(longModel);
     expect(plain.text).toContain(`on ${PLAIN_TYPE} tail N555ZZ`);
-    expect(long.text).toBe(
-      plain.text.replace(`on ${PLAIN_TYPE} tail`, `on ${longModel.slice(0, 47)}… tail`)
-    );
+    expect(plain.text).not.toContain("(ER)");
+    expect((await answerFor(BROKEN_TYPE)).text).toBe(plain.text);
   });
 
-  // A firm no names its plane's type in four sentences: a plane on the
-  // schedule, whose type is the sheet's cell, or one the lookup alone names,
-  // whose type is the lookup's own name for it; each alone, or beside a leg
-  // whose plane no check has read.
+  // A firm no names its plane's type in six sentences: a plane on the
+  // schedule, or a listed one the lookup alone finds, whose type is the
+  // sheet's cell; or an unlisted one the lookup alone names, whose type is the
+  // lookup's own name for it; each alone, or beside a leg whose plane no
+  // check has read.
   const LONG_TYPE = `Testliner 100 ${"(ER) ".repeat(9)}`.trim();
   const leg = (origin: string, destination: string, after: number, tail: string, type: string) => ({
     origin,
@@ -352,6 +391,16 @@ describe("the plane list an assistant reads keeps every cell on its own line", (
       "No Starlink on SFO → LAX: tail N557ZZ (Testliner 100), verified as Viasat WiFi — NOT Starlink.",
     ],
     [
+      "the lookup's listed plane",
+      { scheduled: false, listed: true, beside: [] },
+      "❌ No Starlink: UA49 on DATE is assigned to tail N557ZZ (Testliner 100, Viasat WiFi) — NOT Starlink.",
+    ],
+    [
+      "the lookup's listed plane, beside an unchecked leg",
+      { scheduled: false, listed: true, beside: [UNCHECKED_LEG] },
+      "No Starlink on SFO → LAX: tail N557ZZ (Testliner 100, Viasat WiFi) — NOT Starlink.",
+    ],
+    [
       "the lookup's plane",
       { scheduled: false, beside: [] },
       "❌ No Starlink: UA49 on DATE is assigned to tail N557ZZ (Testliner 100, Viasat WiFi) — NOT Starlink.",
@@ -361,20 +410,23 @@ describe("the plane list an assistant reads keeps every cell on its own line", (
       { scheduled: false, beside: [UNCHECKED_LEG] },
       "No Starlink on SFO → LAX: tail N557ZZ (Testliner 100, Viasat WiFi) — NOT Starlink.",
     ],
-  ])("a firm no keeps the type in its sentence: %s", async (_, { scheduled, beside }, sentence) => {
+  ])("a firm no keeps the type in its sentence: %s", async (_, scope, sentence) => {
+    const { scheduled, beside } = scope;
+    const listed = scheduled || ("listed" in scope && scope.listed);
     const answerFor = async (type: string) => {
+      // A listed plane's roster and lookup names differ from its cell, so the
+      // sentence shows which of them it reads.
+      const otherName = listed ? "Boeing 737-800" : type;
       const db = makeFreshDb();
       addFleet(db, "N557ZZ", "negative", {
-        aircraftType: type,
+        aircraftType: scheduled ? type : otherName,
         verifiedWifi: "Viasat",
         verifiedAt: NOW - 86_400,
       });
-      if (scheduled) {
-        addPlane(db, "N557ZZ", "Viasat", { aircraft: type });
-        addFlight(db, "N557ZZ", "UA49", "SFO", DEPARTS, { arrivalAirport: "LAX" });
-      }
+      if (listed) addPlane(db, "N557ZZ", "Viasat", { aircraft: type });
+      if (scheduled) addFlight(db, "N557ZZ", "UA49", "SFO", DEPARTS, { arrivalAirport: "LAX" });
       setAssignmentFetcher(async () =>
-        scheduled ? beside : [leg("SFO", "LAX", 0, "N557ZZ", type), ...beside]
+        scheduled ? beside : [leg("SFO", "LAX", 0, "N557ZZ", otherName), ...beside]
       );
       try {
         return await mcpTool(createApp(db), HOST, "check_flight", {
@@ -389,7 +441,7 @@ describe("the plane list an assistant reads keeps every cell on its own line", (
     expect(plain.text).toContain(sentence.replace("DATE", DEPARTS_ON));
     // The sheet's cell can hold anything; the lookup's name is a plain one,
     // checked on the way in, that can still run long.
-    const [odd, cleaned] = scheduled
+    const [odd, cleaned] = listed
       ? [BROKEN_TYPE, PLAIN_TYPE]
       : [LONG_TYPE, `${LONG_TYPE.slice(0, 47)}…`];
     const answer = await answerFor(odd);
