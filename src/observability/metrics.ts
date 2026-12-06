@@ -103,6 +103,10 @@ import {
   PLAN_VIAS,
   type PlanFound,
   type PlanVia,
+  ROUTE_LINE_ACTIONS,
+  ROUTE_LINE_ANSWERS,
+  type RouteLineAction,
+  type RouteLineAnswer,
 } from "./view-words";
 
 export type Tags = Record<string, string | number>;
@@ -798,6 +802,16 @@ export function normalizePlanFound(raw: string | null | undefined): PlanFound | 
   return PLAN_FOUNDS.find((f) => f === raw) ?? null;
 }
 
+// flight_answer.route_line (server/view-count.ts): both words are ones a
+// browser sends; any other text is refused, never counted.
+export function normalizeRouteLineAction(raw: string | null | undefined): RouteLineAction | null {
+  return ROUTE_LINE_ACTIONS.find((a) => a === raw) ?? null;
+}
+
+export function normalizeRouteLineAnswer(raw: string | null | undefined): RouteLineAnswer | null {
+  return ROUTE_LINE_ANSWERS.find((a) => a === raw) ?? null;
+}
+
 // flown.report (server/flown-report.ts): `action` is the one word a browser
 // sends; `outcome` and `answer` are the server's own.
 export function normalizeFlownSaid(raw: string | null | undefined): FlownSaid | null {
@@ -1159,6 +1173,13 @@ export const COUNTERS = {
   //   flights" row, a preload, a reload or a step back. Never the flight, the
   //   date or the page.
   FLIGHT_ANSWER_VIEW: "flight_answer.view",
+  // The line under a no or odds flight answer that links its route's likely
+  //   Starlink flights (client/flight-answer.ts routeNextLine) — tags:
+  //   airline, action (shown: sent with the answer's own view count, on the
+  //   same rules, when the line was on the screen; opened: its link
+  //   followed), answer (no | odds: what the answer under it said).
+  //   Opened over shown is the use rate. Never the flight, route or date.
+  FLIGHT_ANSWER_ROUTE_LINE: "flight_answer.route_line",
   // A plan looked at in a browser — tags: airline, via (link: the planner
   //   opened at an address naming two airports, as a link or the homepage's
   //   route search does; form: a search sent from the planner's form), found

@@ -109,6 +109,25 @@ export interface DayLeg {
   lastRead?: { tail: string; starlink: boolean | null; at: number };
 }
 
+/**
+ * The other flights on one route that are likely to have Starlink, as that
+ * route's page ranks them (src/api/route-next.ts): what a no or odds answer
+ * offers as its next step. The server reads it from its tables; the browser
+ * re-check keeps it, since its answer comes from an API that carries no route.
+ */
+export interface RouteNext {
+  origin: string;
+  destination: string;
+  /** The date the route page is opened at; absent when it can't take one. */
+  date?: string;
+  /** The page's own route (its leg, else the number's leading route), which
+   * an odds answer, naming no route of its own, is for. */
+  lead?: true;
+  /** Likely flights other than the one asked: number, and the chance the
+   * route page ranks it by (1 for a Starlink plane already assigned). */
+  flights: Array<{ fn: string; p: number }>;
+}
+
 /** The leg a no's one plane is assigned to, from the server's verdict: the
  * API body names the plane in a sentence and carries no route. */
 export interface AssignedLeg {
@@ -147,6 +166,9 @@ export interface AnswerContext {
   dayLegs?: DayLeg[];
   /** The route of a no whose body names its plane only in a sentence. */
   assignedLeg?: AssignedLeg;
+  /** Routes with flights likely to have Starlink, for the line under a no
+   * or odds answer; absent where no route has one. */
+  routeNext?: RouteNext[];
   /** The answer's aircraft is a logged sighting read back, last seen then
    * (unix seconds); absent for an answer made now. */
   seenAt?: number;
@@ -522,15 +544,39 @@ function alternativesHtml(
   return ` <div class="mt-4"><h3 class="text-sm font-semibold text-primary">Starlink flights on this route that day</h3> <ul class="mt-1 space-y-1 text-sm text-secondary">${items}</ul></div>`;
 }
 
-function routePlannerCta(
-  origin: string | null | undefined,
-  destination: string | null | undefined,
-  ctx: AnswerContext
-) {
-  const o = toIata(origin);
-  const d = toIata(destination);
-  if (!ctx.routePlannerEnabled || !/^[A-Z]{3}$/.test(o) || !/^[A-Z]{3}$/.test(d)) return "";
-  return ` <p class="mt-3 text-sm"><a href="/route-planner/${o}/${d}" rel="nofollow" class="text-accent hover:underline">Find Starlink flights from ${o} to ${d}</a></p>`;
+/**
+ * One line under a no or odds answer: the other flights on its route likely
+ * to have Starlink, on that route's page. A no counts every one; odds count
+ * those that beat its own figure. No line where none does, so it never
+ * leads to a page that has nothing better to show.
+ */
+export function routeNextLine(
+  ctx: AnswerContext,
+  answer: { no: true; origin?: string | null; destination?: string | null } | { odds: number }
+): string {
+  if (!ctx.routePlannerEnabled || !ctx.routeNext?.length) return "";
+  const routes = ctx.routeNext;
+  const named =
+    "no" in answer && answer.origin && answer.destination
+      ? routes.find(
+          (r) => r.origin === toIata(answer.origin) && r.destination === toIata(answer.destination)
+        )
+      : undefined;
+  // A no that names its route goes by that route alone.
+  const route = "no" in answer && answer.origin ? named : routes.find((r) => r.lead);
+  if (!route || !/^[A-Z]{3}$/.test(route.origin) || !/^[A-Z]{3}$/.test(route.destination)) {
+    return "";
+  }
+  const n =
+    "no" in answer ? route.flights.length : route.flights.filter((f) => f.p > answer.odds).length;
+  if (n === 0) return "";
+  const path = `/route-planner/${route.origin}/${route.destination}${route.date ? `?date=${encodeURIComponent(route.date)}` : ""}`;
+  const flights = `${n === 1 ? "the" : fmt(n)} ${route.origin} → ${route.destination} flight${n === 1 ? "" : "s"}`;
+  const text =
+    "no" in answer
+      ? `See ${flights} likely to have Starlink`
+      : `See ${flights} with better Starlink odds`;
+  return ` <p data-route-next="${"no" in answer ? "no" : "odds"}" class="mt-3 text-sm"><a href="${esc(path)}" rel="nofollow" class="text-accent hover:underline">${esc(text)}</a></p>`;
 }
 
 /** Anchor of the calendar offer, for links from the undated flight page. */
@@ -742,7 +788,7 @@ function countedAnswer(
   const html = card(
     tone,
     headline,
-    `<p class="mt-3 text-sm text-secondary">${wholeDates(esc(said))} ${esc(note)}</p>${watchRow(ctx, false)}`
+    `<p class="mt-3 text-sm text-secondary">${wholeDates(esc(said))} ${esc(note)}</p>${every ? "" : routeNextLine(ctx, { odds: 0 })}${watchRow(ctx, false)}`
   );
   return { tone, headline, html, firm: false };
 }
@@ -866,7 +912,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const html = card(
       tone,
       headline,
-      `${segHtml}${swapNote(ctx)}${alternativesHtml(body.sameDayAlternatives, ctx, first.origin ?? ctx.origin)}${routePlannerCta(first.origin, first.destination, ctx)}`
+      `${segHtml}${routeNextLine(ctx, { no: true, origin: first.origin, destination: first.destination })}${swapNote(ctx)}${alternativesHtml(body.sameDayAlternatives, ctx, first.origin ?? ctx.origin)}`
     );
     return { tone, headline, html, firm: true };
   }
@@ -888,7 +934,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
     const html = card(
       "no",
       headline,
-      `<p class="mt-2 text-sm text-secondary">${detail}${degraded}</p>${leg ? assignedRows(leg, ctx) : ""}${swapNote(ctx)}${alternativesHtml(body.sameDayAlternatives, ctx, origin)}${leg ? routePlannerCta(leg.origin, leg.destination, ctx) : ""}`
+      `<p class="mt-2 text-sm text-secondary">${detail}${degraded}</p>${leg ? assignedRows(leg, ctx) : ""}${routeNextLine(ctx, { no: true, origin: leg?.origin, destination: leg?.destination })}${swapNote(ctx)}${alternativesHtml(body.sameDayAlternatives, ctx, origin)}`
     );
     return { tone: "no", headline, html, firm: true };
   }
@@ -953,7 +999,8 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   const detail = typeRule
     ? ""
     : `${probabilityBar(pred.probability, tone, n)} <p class="mt-3 text-sm text-secondary">${esc(basis)} ${esc(note)}</p>`;
-  const html = card(tone, headline, `${detail}${watchRow(ctx, false)}`);
+  const next = typeRule ? "" : routeNextLine(ctx, { odds: pred.probability });
+  const html = card(tone, headline, `${detail}${next}${watchRow(ctx, false)}`);
   return typeRule
     ? { tone, headline, html, firm: false }
     : { tone, headline, html, firm: false, odds: flightLabel(pred.probability, n) };

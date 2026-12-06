@@ -11,7 +11,12 @@
  * arrival was a fresh one: a reload or a step back shows the same answer
  * again and is not a second view.
  */
-import type { AnswerKind, PlanVia } from "../observability/view-words";
+import type {
+  AnswerKind,
+  PlanVia,
+  RouteLineAction,
+  RouteLineAnswer,
+} from "../observability/view-words";
 import type { AnswerTone } from "./flight-answer";
 
 export type { AnswerKind };
@@ -126,6 +131,11 @@ export function countAnswerView(kind: AnswerKind): void {
   send(`answer ${kind}`);
 }
 
+/** The route line under a no or odds answer: on the screen, or followed. */
+export function countRouteLine(action: RouteLineAction, answer: RouteLineAnswer): void {
+  send(`next ${action} ${answer}`);
+}
+
 /** A plan now on the screen. */
 export function countPlanView(via: PlanVia, found: boolean): void {
   send(`plan ${via} ${found ? "found" : "none"}`);
@@ -143,7 +153,12 @@ export function arrivedPlanView(found: boolean): void {
  * it carries what the visitor ended up reading, and goes with what was on the
  * screen if they leave first. Sent once, however many times it is settled.
  */
-export function arrivedAnswerView(kind: AnswerKind, settled: boolean) {
+export function arrivedAnswerView(
+  kind: AnswerKind,
+  settled: boolean,
+  /** Runs once, right after the count is sent: what rides on the same view. */
+  counted?: () => void
+) {
   let current = kind;
   let done = settled;
   let looked = false;
@@ -152,6 +167,7 @@ export function arrivedAnswerView(kind: AnswerKind, settled: boolean) {
     if (sent || !looked) return;
     sent = true;
     countAnswerView(current);
+    counted?.();
   };
   onceLookedAt(() => {
     looked = true;

@@ -12,7 +12,7 @@ import { fetchRecheck, sentAnswerStands } from "../live-recheck";
 import { onReady } from "../ready";
 import { type Shown, browserStore, rememberCheck } from "../recent-checks";
 import { wireShareControls } from "../share";
-import { type AnswerKind, answerKind, arrivedAnswerView } from "../view-count";
+import { type AnswerKind, answerKind, arrivedAnswerView, countRouteLine } from "../view-count";
 
 interface CheckFlightConfig extends Omit<AnswerContext, "zoneFor" | "nowSec"> {
   refresh: boolean;
@@ -61,6 +61,14 @@ function remember(config: CheckFlightConfig, shown: Shown): void {
   const doc = document as Document & { prerendering?: boolean };
   if (doc.prerendering) document.addEventListener("prerenderingchange", keep, { once: true });
   else keep();
+}
+
+/** The route line under the answer on the screen now, by what the answer said. */
+function routeLineAnswer(): "no" | "odds" | null {
+  const word = document
+    .querySelector("#flight-answer [data-route-next]")
+    ?.getAttribute("data-route-next");
+  return word === "no" || word === "odds" ? word : null;
 }
 
 function zoneLookup(zones: Record<string, string>): (airport: string) => string | undefined {
@@ -119,6 +127,9 @@ function init(): void {
   wireFlownReports();
   const answer = document.getElementById("flight-answer");
   answer?.addEventListener("click", (e) => {
+    const next = (e.target as Element | null)?.closest?.("[data-route-next] a");
+    const said = next ? routeLineAnswer() : null;
+    if (said) countRouteLine("opened", said);
     const link = (e.target as Element | null)?.closest?.("[data-watch]");
     const plausible = (window as unknown as { plausible?: (n: string, o: unknown) => void })
       .plausible;
@@ -131,7 +142,13 @@ function init(): void {
     const config = JSON.parse(raw) as CheckFlightConfig;
     if (config.seen) remember(config, config.seen);
     notice(config);
-    const view = config.kind ? arrivedAnswerView(config.kind, !config.refresh) : undefined;
+    // The line is read when the view is counted: after a re-check, it is the one it drew.
+    const view = config.kind
+      ? arrivedAnswerView(config.kind, !config.refresh, () => {
+          const said = routeLineAnswer();
+          if (said) countRouteLine("shown", said);
+        })
+      : undefined;
     if (config.refresh) refreshAnswer(config, view);
   } catch {
     // Server-rendered answer stands.

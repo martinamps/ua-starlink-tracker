@@ -471,6 +471,17 @@ and `/api/plan-route` do.
   `via:form` a search sent from the planner's form. `found` says whether it
   listed any flight. A refused or failed search, and the note that asks for
   two different airports, are no plan.
+- `flight_answer.route_line` (tags: `airline`, `action`, `answer`): the one
+  line under a no or odds answer on a dated flight page that links its
+  route's page ("See 2 SFO → ORD flights likely to have Starlink"), body
+  `next shown|opened no|odds`. `shown` is sent with the answer's own
+  `flight_answer.view`, on its rules, when the answer then on the screen
+  carries the line; `opened` is its link followed. `answer` is what the card
+  said: `no`, or `odds` (a forecast). The line is drawn only where the
+  route's page lists a likely flight (70% or more, or a Starlink plane
+  assigned) other than the one asked, that beats a forecast's own figure;
+  so `shown` over `flight_answer.view{answer:no|likely}` is how many answers
+  had a better flight to offer, and `opened` over `shown` the use rate.
 
 Once per view: sent the first time the page is visible and not a prerender;
 an answer or plan the page arrived with is not sent again on a reload or a
