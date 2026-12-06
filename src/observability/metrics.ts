@@ -79,7 +79,8 @@
  *   tool:            8 MCP tool names (TOOL_NAMES) | unknown         (~9)
  *   state:           watch.feed_fetch: prediction | yes | no | swap | none |
  *                    flown | flown_unknown                           (7)
- *                    checking_browser.dropped: dropped | same_user   (2)
+ *                    checking_browser.dropped: dropped | same_user |
+ *                    refused                                         (3)
  *   surface:         watch.cta_shown: check_flight                   (1)
  *   action:          share.control: shown | sheet | copy (normalizeShareAction) (3)
  *                    recent.checks: shown | opened | cleared (normalizeRecentAction) (3)
@@ -1477,10 +1478,12 @@ export const GAUGES = {
 
   // Whether the browser that reads other sites' pages is started as the
   // image's own unprivileged user (utils/checking-browser.ts): 1 while it is,
-  // 0 while it runs as the server's user. Sampled with the 5-min sweep.
-  // tags: state (dropped|same_user), reason (normalizeBrowserDropReason: why
-  //   not, or `not_taken` when a started process was found under another
-  //   user; `none` while dropped), airline:all
+  // 0 otherwise. Sampled with the 5-min sweep.
+  // tags: state (dropped | same_user: no such user here, it runs as the
+  //   server's | refused: the user is there and the switch failed, so no
+  //   browser starts at all), reason (normalizeBrowserDropReason: why not, or
+  //   `not_taken` once a started process was found under another user;
+  //   `none` while dropped), airline:all
   CHECKING_BROWSER_DROPPED: "checking_browser.dropped",
 } as const;
 
