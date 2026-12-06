@@ -11,7 +11,7 @@
  */
 
 import { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -19,7 +19,8 @@ import { Glob } from "bun";
 import type { Browser } from "playwright";
 import { chromium } from "playwright-extra";
 import StealthPlugin from "puppeteer-extra-plugin-stealth";
-import { normalizeBrowserDropReason } from "../src/observability/metrics";
+import { metrics, normalizeBrowserDropReason } from "../src/observability/metrics";
+import { emitDataFreshness } from "../src/scripts/data-freshness";
 import {
   UNITED_SITE,
   checkStarlinkStatus,
@@ -28,10 +29,14 @@ import {
 import { checkStarlinkStatusSubprocess } from "../src/scripts/united-starlink-checker-subprocess";
 import {
   BROWSER_USER,
+  CheckingBrowserRefused,
   DROP_REASON_WORDS,
   type DropPlan,
   type Dropped,
   type HostFacts,
+  PREFLIGHT_TRIES,
+  type PreflightOutcome,
+  REFUSED_RECHECK_MS,
   asBrowserUser,
   browserLaunchEnv,
   checkerChildEnv,
@@ -43,8 +48,9 @@ import {
   planDrop,
   prepareCheckingBrowser,
   readHostFacts,
+  useHostFacts,
 } from "../src/utils/checking-browser";
-import { closeBrowser } from "./helpers";
+import { closeBrowser, makeFreshDb } from "./helpers";
 
 chromium.use(StealthPlugin());
 
@@ -88,6 +94,54 @@ const DROPPED: Dropped = {
   setpriv: "/usr/bin/setpriv",
 };
 const SAME_USER: DropPlan = { state: "same_user", reason: "not_root" };
+const REFUSED: DropPlan = { state: "refused", reason: "preflight_failed" };
+const WRAPPER = path.join(ROOT, "scripts/browser-as-user.sh");
+
+const passwdWith = (uid: number, gid: number, home = "/home/browser") =>
+  `root:x:0:0:root:/root:/bin/bash\nbrowser:x:${uid}:${gid}::${home}:/usr/sbin/nologin\n`;
+
+/** Root in the image with every piece present; each test changes what it is about. */
+const rootInTheImage: HostFacts = {
+  platform: "linux",
+  uid: 0,
+  passwd: passwdWith(BROWSER_USER.uid, BROWSER_USER.gid),
+  setpriv: "/usr/bin/setpriv",
+  wrapper: WRAPPER,
+  binaries: [DROPPED.binary],
+  preflight: () => "passed",
+  clearLeftovers: () => {},
+  pause: () => {},
+};
+
+/** The error lines the logger writes while `run` runs (it writes WARN and ERROR to stderr). */
+async function errorLines(run: () => unknown): Promise<string[]> {
+  const lines: string[] = [];
+  const spy = spyOn(console, "error").mockImplementation((line: unknown) => {
+    if (typeof line === "string" && line.includes('"level":"error"')) lines.push(line);
+  });
+  try {
+    await run();
+  } finally {
+    spy.mockRestore();
+  }
+  return lines.map((line) => JSON.parse(line).message as string);
+}
+
+/** What the five-minute sweep sends on the checking browser's gauge. */
+function gaugeSent(): { value: number; tags: Record<string, string> }[] {
+  const sent: { value: number; tags: Record<string, string> }[] = [];
+  const spy = spyOn(metrics, "gauge").mockImplementation((name, value, tags) => {
+    if (name === "checking_browser.dropped") {
+      sent.push({ value, tags: tags as Record<string, string> });
+    }
+  });
+  try {
+    emitDataFreshness(makeFreshDb());
+  } finally {
+    spy.mockRestore();
+  }
+  return sent;
+}
 
 /**
  * Read from the machine, not from the code under test: root, with the image's
@@ -196,8 +250,10 @@ describe("one launcher", () => {
   test("the checker's spawn takes its command and environment from the launcher's module", () => {
     const spawn = code("src/scripts/united-starlink-checker-subprocess.ts");
     expect(spawn).not.toContain("process.env");
-    expect(spawn).toMatch(/env:\s*checkerChildEnv\(\)/);
-    expect(spawn).toMatch(/asBrowserUser\(\[\s*"bun"/);
+    // Both from the one plan read for this check, so a refused plan spawns nothing.
+    expect(spawn).toMatch(/const plan = checkingBrowserPlan\(\);/);
+    expect(spawn).toMatch(/env:\s*checkerChildEnv\(undefined, plan\)/);
+    expect(spawn).toMatch(/asBrowserUser\(\s*\[\s*"bun",[\s\S]*?\],\s*plan\s*\)/);
     // Bun 1.3.13 ignores both on spawn without an error: the drop is a command.
     expect(spawn).not.toMatch(/\b[ug]id\s*:/);
   });
@@ -248,19 +304,10 @@ describe("one launcher", () => {
 });
 
 describe("the plan: when the browser is started as its own user", () => {
-  const passwd = (uid: number, gid: number) =>
-    `root:x:0:0:root:/root:/bin/bash\nbrowser:x:${uid}:${gid}::/home/browser:/usr/sbin/nologin\n`;
-  const rootInTheImage: HostFacts = {
-    platform: "linux",
-    uid: 0,
-    passwd: passwd(BROWSER_USER.uid, BROWSER_USER.gid),
-    setpriv: "/usr/bin/setpriv",
-    wrapperExecutable: true,
-    binaries: [DROPPED.binary],
-    preflight: () => true,
-  };
+  const passwd = passwdWith;
 
   test("root, with the user and every piece present: through the wrapper", () => {
+    expect(readHostFacts().wrapper).toBe(WRAPPER);
     const plan = planDrop(rootInTheImage);
     expect(plan).toMatchObject({
       state: "dropped",
@@ -278,7 +325,10 @@ describe("the plan: when the browser is started as its own user", () => {
 
   test("the preflight is asked once, about the very plan that would be used", () => {
     const asked: Dropped[] = [];
-    const plan = planDrop({ ...rootInTheImage, preflight: (c) => asked.push(c) > 0 });
+    const plan = planDrop({
+      ...rootInTheImage,
+      preflight: (c) => (asked.push(c) > 0 ? "passed" : "browser_refused"),
+    });
     expect(asked).toHaveLength(1);
     expect(asked[0]).toBe(plan as Dropped);
   });
@@ -315,20 +365,109 @@ describe("the plan: when the browser is started as its own user", () => {
     ["another system", { platform: "darwin" }, "not_linux"],
     ["no such user", { passwd: "root:x:0:0:root:/root:/bin/bash\n" }, "no_user"],
     ["a user of that name with other ids", { passwd: passwd(1000, 1000) }, "no_user"],
-    ["no passwd file", { passwd: null }, "no_user"],
+    ["not root, and no user list to be read", { uid: 1001, passwd: null }, "not_root"],
+    [
+      "another system, and no user list to be read",
+      { platform: "darwin", passwd: null },
+      "not_linux",
+    ],
+  ] as const)(
+    "%s: no browser user, so as the current user, and it says why",
+    (_name, change, reason) => {
+      expect(planDrop({ ...rootInTheImage, ...change })).toEqual({ state: "same_user", reason });
+    }
+  );
+
+  test.each([
     ["no setpriv", { setpriv: null }, "no_setpriv"],
-    ["a wrapper that cannot be run", { wrapperExecutable: false }, "no_wrapper"],
+    ["a wrapper that cannot be run", { wrapper: null }, "no_wrapper"],
     ["no headless shell", { binaries: [] }, "no_binary"],
     ["two headless shells", { binaries: [DROPPED.binary, `${DROPPED.binary}2`] }, "no_binary"],
-    ["a host that refuses the switch", { preflight: () => false }, "preflight_failed"],
-  ] as const)("%s: as the current user, and it says why", (_name, change, reason) => {
-    expect(planDrop({ ...rootInTheImage, ...change })).toEqual({ state: "same_user", reason });
+    ["a host that refuses the switch", { preflight: () => "browser_refused" }, "preflight_failed"],
+    ["a helper that cannot load", { preflight: () => "helper_refused" }, "preflight_failed"],
+    ["no temp folder to be had", { preflight: () => "no_temp_folder" }, "preflight_failed"],
+  ] as const)(
+    "%s, with the browser user there: refused, never as root",
+    (_name, change, reason) => {
+      expect(planDrop({ ...rootInTheImage, ...change } as HostFacts)).toEqual({
+        state: "refused",
+        reason,
+      });
+    }
+  );
+
+  test("as root on Linux, a user list that cannot be read: refused, never taken for no user", () => {
+    expect(planDrop({ ...rootInTheImage, passwd: null })).toEqual({
+      state: "refused",
+      reason: "no_user_list",
+    });
+  });
+
+  test("out of file descriptors as the user list is read: the facts say unreadable, and root refuses", () => {
+    const read = fs.readFileSync;
+    const spy = spyOn(fs, "readFileSync").mockImplementation(((
+      file: fs.PathOrFileDescriptor,
+      ...rest: unknown[]
+    ) => {
+      if (file === "/etc/passwd") {
+        throw Object.assign(new Error("EMFILE: too many open files"), { code: "EMFILE" });
+      }
+      return (read as (...a: unknown[]) => unknown)(file, ...rest);
+    }) as typeof fs.readFileSync);
+    try {
+      const facts = readHostFacts();
+      expect(facts.passwd).toBeNull();
+      expect(planDrop({ ...rootInTheImage, ...facts, platform: "linux", uid: 0 })).toEqual({
+        state: "refused",
+        reason: "no_user_list",
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  /** A preflight that answers from `outcomes` in turn and logs each call among the others'. */
+  const scripted = (outcomes: PreflightOutcome[], calls: string[]): Partial<HostFacts> => ({
+    preflight: () => {
+      calls.push("check");
+      return outcomes[calls.filter((c) => c === "check").length - 1] ?? "browser_refused";
+    },
+    clearLeftovers: () => {
+      calls.push("clear");
+    },
+    pause: (ms) => {
+      calls.push(`pause ${ms}`);
+    },
+  });
+
+  test("a check that fails once and then passes: dropped, after one pause", () => {
+    const calls: string[] = [];
+    const plan = planDrop({ ...rootInTheImage, ...scripted(["browser_refused", "passed"], calls) });
+    expect(plan.state).toBe("dropped");
+    expect(calls).toEqual(["check", "pause 1000", "check"]);
+  });
+
+  test("no temp folder to be had: the browser user's leftovers are cleared before the second try", () => {
+    const calls: string[] = [];
+    const plan = planDrop({ ...rootInTheImage, ...scripted(["no_temp_folder", "passed"], calls) });
+    expect(plan.state).toBe("dropped");
+    expect(calls).toEqual(["check", "clear", "pause 1000", "check"]);
+  });
+
+  test("a check that keeps failing is tried a set number of times, then refused", () => {
+    const calls: string[] = [];
+    const plan = planDrop({ ...rootInTheImage, ...scripted([], calls) });
+    expect(plan).toEqual({ state: "refused", reason: "preflight_failed" });
+    expect(PREFLIGHT_TRIES).toBe(2);
+    expect(calls.filter((c) => c === "check")).toHaveLength(PREFLIGHT_TRIES);
+    expect(calls).not.toContain("clear");
   });
 
   test("this process: dropped only as root, and the gauge's words follow the plan", () => {
     const plan = checkingBrowserPlan();
     const state = checkingBrowserState();
     if (process.getuid?.() !== 0) expect(plan.state).toBe("same_user");
+    if (EXPECT_DROP) expect(plan.state).toBe("dropped");
     expect(state.state).toBe(plan.state);
     expect(state.reason).toBe(plan.state === "dropped" ? "none" : plan.reason);
     expect(asBrowserUser(["true"]).at(-1)).toBe("true");
@@ -338,7 +477,7 @@ describe("the plan: when the browser is started as its own user", () => {
     for (const word of ["none", ...DROP_REASON_WORDS]) {
       expect(normalizeBrowserDropReason(word)).toBe(word);
     }
-    expect(DROP_REASON_WORDS).toHaveLength(8);
+    expect(DROP_REASON_WORDS).toHaveLength(9);
     expect(normalizeBrowserDropReason("anything else")).toBe("other");
   });
 
@@ -353,6 +492,134 @@ describe("the plan: when the browser is started as its own user", () => {
     // setpriv itself, a moment before it becomes the user.
     expect(otherUserOf(status(0, 0), "/usr/bin/setpriv\0--reuid=10001\0--\0bun\0")).toBeNull();
     expect(otherUserOf("", shell)).toBeNull();
+  });
+});
+
+describe("a refused plan starts nothing, says so, and is worked out again later", () => {
+  afterEach(() => useHostFacts(null));
+
+  // Root with the image's user, and a start-up check that fails every time.
+  const failing = (): HostFacts => ({ ...rootInTheImage, preflight: () => "browser_refused" });
+
+  test("the plan is refused, as an error line, and the gauge reads 0 with state refused", async () => {
+    useHostFacts(failing);
+    const said = await errorLines(() => checkingBrowserPlan());
+    expect(checkingBrowserPlan()).toEqual({ state: "refused", reason: "preflight_failed" });
+    expect(
+      said.filter((m) => m.startsWith("Checking browser: refused (preflight_failed)"))
+    ).toHaveLength(1);
+    expect(checkingBrowserState()).toEqual({ state: "refused", reason: "preflight_failed" });
+    expect(gaugeSent()).toEqual([
+      { value: 0, tags: { state: "refused", reason: "preflight_failed", airline: "all" } },
+    ]);
+  });
+
+  test("no launch: the launcher is never asked, and the error says why", async () => {
+    useHostFacts(failing);
+    const asked: unknown[] = [];
+    const launcher = {
+      launch: async (options?: unknown) => {
+        asked.push(options);
+        throw new Error("a browser was launched");
+      },
+    };
+    const launched = launchCheckingBrowser(launcher);
+    await expect(launched).rejects.toBeInstanceOf(CheckingBrowserRefused);
+    await expect(launched).rejects.toMatchObject({ reason: "preflight_failed" });
+    expect(asked).toEqual([]);
+  });
+
+  test("no United check helper: nothing is spawned", async () => {
+    useHostFacts(failing);
+    expect(() => asBrowserUser(["true"])).toThrow(CheckingBrowserRefused);
+    // Every helper that is spawned is counted once it ends, whatever its end.
+    const counted: unknown[] = [];
+    const spy = spyOn(metrics, "increment").mockImplementation((name, tags) => {
+      if (name === "vendor.request") counted.push(tags);
+    });
+    try {
+      const check = checkStarlinkStatusSubprocess(
+        "4680",
+        "2026-01-01",
+        "AUS",
+        "DEN",
+        "http://127.0.0.1:9"
+      );
+      await expect(check).rejects.toBeInstanceOf(CheckingBrowserRefused);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(counted).toEqual([]);
+  });
+
+  test("a refused plan is kept for ten minutes, then worked out again", () => {
+    let passes = false;
+    let checks = 0;
+    useHostFacts(() => ({
+      ...rootInTheImage,
+      preflight: () => {
+        checks++;
+        return passes ? "passed" : "browser_refused";
+      },
+    }));
+    const t0 = Date.now();
+    expect(checkingBrowserPlan(t0).state).toBe("refused");
+    expect(checks).toBe(PREFLIGHT_TRIES);
+    passes = true;
+    expect(checkingBrowserPlan(t0 + REFUSED_RECHECK_MS - 1).state).toBe("refused");
+    expect(checks).toBe(PREFLIGHT_TRIES);
+    expect(checkingBrowserPlan(t0 + REFUSED_RECHECK_MS).state).toBe("dropped");
+    expect(checks).toBe(PREFLIGHT_TRIES + 1);
+    // A plan that works is kept.
+    expect(checkingBrowserPlan(t0 + 10 * REFUSED_RECHECK_MS).state).toBe("dropped");
+    expect(checks).toBe(PREFLIGHT_TRIES + 1);
+  });
+
+  test("a refused plan never turns into running as the server's own user at a recheck", async () => {
+    let now: Partial<HostFacts> = { preflight: () => "browser_refused" };
+    useHostFacts(() => ({ ...rootInTheImage, ...now }));
+    const t0 = Date.now();
+    await errorLines(() => checkingBrowserPlan(t0));
+    expect(checkingBrowserPlan(t0)).toEqual(REFUSED);
+
+    // The recheck reads no browser user: what was meant at the refusal still is.
+    now = { passwd: "root:x:0:0:root:/root:/bin/bash\n" };
+    await errorLines(() => checkingBrowserPlan(t0 + REFUSED_RECHECK_MS));
+    expect(checkingBrowserPlan(t0 + REFUSED_RECHECK_MS)).toEqual(REFUSED);
+    await expect(
+      launchCheckingBrowser({ launch: async () => ({}) as Browser })
+    ).rejects.toBeInstanceOf(CheckingBrowserRefused);
+    expect(() => asBrowserUser(["true"])).toThrow(CheckingBrowserRefused);
+
+    // The recheck is out of file descriptors as it reads the user list.
+    now = { passwd: null };
+    await errorLines(() => checkingBrowserPlan(t0 + 2 * REFUSED_RECHECK_MS));
+    expect(checkingBrowserPlan(t0 + 2 * REFUSED_RECHECK_MS).state).toBe("refused");
+
+    // Its start-up check throws, and the host's own user list then reads as no browser user.
+    now = {
+      passwd: "root:x:0:0:root:/root:/bin/bash\n",
+      preflight: () => {
+        throw new Error("boom");
+      },
+    };
+    await errorLines(() => checkingBrowserPlan(t0 + 3 * REFUSED_RECHECK_MS));
+    expect(checkingBrowserPlan(t0 + 3 * REFUSED_RECHECK_MS).state).toBe("refused");
+
+    // Once the switch works, it drops as before.
+    now = {};
+    expect(checkingBrowserPlan(t0 + 4 * REFUSED_RECHECK_MS).state).toBe("dropped");
+  });
+
+  test("a start-up check that throws, with the browser user there: refused, not as root", async () => {
+    useHostFacts(() => ({
+      ...rootInTheImage,
+      preflight: () => {
+        throw new Error("boom");
+      },
+    }));
+    await errorLines(() => checkingBrowserPlan());
+    expect(checkingBrowserPlan()).toEqual({ state: "refused", reason: "preflight_failed" });
   });
 });
 
@@ -420,6 +687,17 @@ describe("the boot step that makes the files right for the browser user", () => 
     const me = { uid: process.getuid?.() ?? 0, gid: process.getgid?.() ?? 0 };
     prepareCheckingBrowser({ dbPath: db, logDir: path.join(data, "logs") }, { ...DROPPED, ...me });
     expect(mode(db)).toBe(0o666);
+  });
+
+  test("refused, the files are made right all the same, for the recheck that may pass", () => {
+    const data = path.join(dir, "refused");
+    fs.mkdirSync(data);
+    const db = path.join(data, "plane-data.sqlite");
+    fs.writeFileSync(db, "x");
+    fs.chmodSync(db, 0o666);
+    prepareCheckingBrowser({ dbPath: db, logDir: path.join(data, "logs") }, REFUSED);
+    expect(mode(db)).toBe(0o664);
+    expect(fs.statSync(path.join(data, "logs", "raw")).isDirectory()).toBe(true);
   });
 
   test("with no drop it touches nothing", () => {
@@ -785,6 +1063,130 @@ describe.skipIf(!SHELL || !LINUX)("the United check against a stand-in page", ()
   }, 90_000);
 });
 
+// ── The alarm: a browser or helper found under another user ─────────────────
+
+/**
+ * A setpriv and a wrapper that start what they are handed without switching,
+ * as a broken or swapped setpriv would. The plan says "dropped"; every process
+ * then runs as this test's own user, which is never the browser user.
+ */
+function brokenSwitch(): { dir: string; facts: () => HostFacts } {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cb-broken-"));
+  const setpriv = path.join(dir, "setpriv");
+  const wrapper = path.join(dir, "browser-as-user.sh");
+  const home = path.join(dir, "home");
+  fs.mkdirSync(home);
+  fs.writeFileSync(
+    setpriv,
+    '#!/bin/sh\nwhile [ "$#" -gt 0 ] && [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n',
+    { mode: 0o755 }
+  );
+  fs.writeFileSync(wrapper, '#!/bin/sh\nexec "$CHECKING_BROWSER_BIN" "$@"\n', { mode: 0o755 });
+  return {
+    dir,
+    facts: () => ({
+      ...rootInTheImage,
+      passwd: passwdWith(BROWSER_USER.uid, BROWSER_USER.gid, home),
+      setpriv,
+      wrapper,
+      binaries: [SHELL as string],
+    }),
+  };
+}
+
+const RUNS_AS_ANOTHER = /^Checking browser: (.+) runs as uid (\d+), not as the browser user/;
+
+describe.skipIf(!SHELL || !LINUX || process.getuid?.() === BROWSER_USER.uid)(
+  "a browser or helper found under another user",
+  () => {
+    let broken: ReturnType<typeof brokenSwitch>;
+    beforeAll(() => {
+      broken = brokenSwitch();
+    });
+    afterEach(() => useHostFacts(null));
+    afterAll(() => fs.rmSync(broken.dir, { recursive: true, force: true }));
+
+    test("a browser: an error line, stopped, the gauge reads refused (not_taken), and no further launch", async () => {
+      useHostFacts(broken.facts);
+      expect(checkingBrowserPlan().state).toBe("dropped");
+      let launched: Promise<Browser> | undefined;
+      const said = await errorLines(async () => {
+        launched = launchCheckingBrowser(chromium, checkerOptions());
+        await launched.catch(() => {});
+      });
+      await expect(launched!).rejects.toMatchObject({
+        name: "CheckingBrowserRefused",
+        reason: "not_taken",
+      });
+      const alarm = said.map((m) => m.match(RUNS_AS_ANOTHER)).filter(Boolean);
+      expect(alarm.map((m) => [m![1], Number(m![2])])).toEqual([
+        ["a browser", process.getuid?.() ?? -1],
+      ]);
+      expect(checkingBrowserState()).toEqual({ state: "refused", reason: "not_taken" });
+      expect(gaugeSent()).toEqual([
+        { value: 0, tags: { state: "refused", reason: "not_taken", airline: "all" } },
+      ]);
+      await Bun.sleep(500);
+      expect(browserProcesses().map((p) => p.argv.join(" "))).toEqual([]);
+
+      // Nothing more starts, a browser or a helper.
+      const asked: unknown[] = [];
+      const counting = {
+        launch: async (o?: unknown) => {
+          asked.push(o);
+          return {} as Browser;
+        },
+      };
+      await expect(launchCheckingBrowser(counting)).rejects.toMatchObject({ reason: "not_taken" });
+      expect(asked).toEqual([]);
+      expect(() => asBrowserUser(["true"])).toThrow(CheckingBrowserRefused);
+    }, 40_000);
+
+    test("the United check's helper: an error line, killed, and the check refused", async () => {
+      useHostFacts(broken.facts);
+      expect(checkingBrowserPlan().state).toBe("dropped");
+      // A page that keeps the helper busy well past the moment it is looked at.
+      const slow = Bun.serve({
+        port: 0,
+        hostname: "127.0.0.1",
+        fetch: async () => {
+          await Bun.sleep(20_000);
+          return new Response("late");
+        },
+      });
+      let check: Promise<unknown> | undefined;
+      const started = Date.now();
+      try {
+        const said = await errorLines(async () => {
+          check = checkStarlinkStatusSubprocess(
+            "4680",
+            "2026-01-01",
+            "AUS",
+            "DEN",
+            `http://127.0.0.1:${slow.port}`
+          );
+          await check.catch(() => {});
+        });
+        await expect(check!).rejects.toMatchObject({
+          name: "CheckingBrowserRefused",
+          reason: "not_taken",
+        });
+        expect(Date.now() - started).toBeLessThan(15_000);
+        const alarm = said.map((m) => m.match(RUNS_AS_ANOTHER)).filter(Boolean);
+        expect(alarm.map((m) => m![1])).toEqual(["the United check's helper"]);
+        expect(checkingBrowserState()).toEqual({ state: "refused", reason: "not_taken" });
+        const helpers = descendants().filter((p) =>
+          p.argv.some((a) => a.endsWith("united-starlink-checker.ts"))
+        );
+        expect(helpers).toEqual([]);
+      } finally {
+        slow.stop(true);
+        await closeBrowser(undefined);
+      }
+    }, 40_000);
+  }
+);
+
 // ── Only as root with the image's user: the path production takes ───────────
 
 if (!EXPECT_DROP && LINUX && process.getuid?.() === 0) {
@@ -806,7 +1208,7 @@ describe.skipIf(!EXPECT_DROP)("as root in the image", () => {
 
   test("the plan here is to drop, and the preflight is why", () => {
     const facts = readHostFacts();
-    expect(facts).toMatchObject({ uid: 0, wrapperExecutable: true, binaries: [SHELL as string] });
+    expect(facts).toMatchObject({ uid: 0, wrapper: WRAPPER, binaries: [SHELL as string] });
     expect(facts.setpriv).toBeTruthy();
     const plan = checkingBrowserPlan();
     expect(plan).toMatchObject({
@@ -815,8 +1217,10 @@ describe.skipIf(!EXPECT_DROP)("as root in the image", () => {
       home: "/home/browser",
     });
     // The real one, both ways: it passes here, and fails for a binary that is not there.
-    expect(facts.preflight(plan as Dropped)).toBe(true);
-    expect(facts.preflight({ ...(plan as Dropped), binary: `${SHELL}-missing` })).toBe(false);
+    expect(facts.preflight(plan as Dropped)).toBe("passed");
+    expect(facts.preflight({ ...(plan as Dropped), binary: `${SHELL}-missing` })).toBe(
+      "browser_refused"
+    );
   }, 40_000);
 
   test("every browser process is the browser user for good: no other id, group or capability", async () => {
@@ -935,6 +1339,63 @@ describe.skipIf(!EXPECT_DROP)("as root in the image", () => {
       expect(fs.lstatSync(path.join(dir, "logs", "raw")).uid).toBe(0);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("clearing leftovers removes the browser user's own, as that user, and nothing of root's", async () => {
+    const plan = checkingBrowserPlan() as Dropped;
+    const tag = `cb-left-${process.pid}`;
+    const rootsFile = path.join(os.tmpdir(), `${tag}-root`);
+    const rootsFolder = fs.mkdtempSync(path.join(os.tmpdir(), `${tag}-rootdir-`));
+    fs.writeFileSync(rootsFile, "x");
+    fs.writeFileSync(path.join(rootsFolder, "keep"), "x");
+    const as = (script: string) => Bun.spawnSync(asBrowserUser(["sh", "-c", script])).exitCode;
+    try {
+      // Its own file, its own folder, and links of its own to root's things.
+      expect(
+        as(
+          `cd /tmp && touch ${tag}-f && mkdir ${tag}-d && touch ${tag}-d/x && ` +
+            `ln -s ${rootsFolder} ${tag}-d/to-root && ln -s ${rootsFile} ${tag}-l`
+        )
+      ).toBe(0);
+      await closeBrowser(undefined);
+      // Root's own folder inside the user's: only root could remove what is in it,
+      // so it stays exactly when the removal runs as the user.
+      const nested = path.join("/tmp", `${tag}-d`, "roots");
+      fs.mkdirSync(nested, { mode: 0o755 });
+      fs.writeFileSync(path.join(nested, "keep"), "x");
+      readHostFacts().clearLeftovers(plan);
+      await closeBrowser(undefined);
+      const left = fs.readdirSync("/tmp").filter((n) => n.startsWith(tag));
+      expect(left.sort()).toEqual(
+        [path.basename(rootsFile), path.basename(rootsFolder), `${tag}-d`].sort()
+      );
+      expect(fs.readdirSync(path.join("/tmp", `${tag}-d`))).toEqual(["roots"]);
+      expect(fs.readdirSync(nested)).toEqual(["keep"]);
+      expect(fs.readdirSync(rootsFolder)).toEqual(["keep"]);
+    } finally {
+      fs.rmSync(path.join("/tmp", `${tag}-d`), { recursive: true, force: true });
+      fs.rmSync(rootsFile, { force: true });
+      fs.rmSync(rootsFolder, { recursive: true, force: true });
+    }
+  });
+
+  test("leftovers stay while any process of the browser user runs", async () => {
+    const plan = checkingBrowserPlan() as Dropped;
+    const mark = path.join("/tmp", `cb-busy-${process.pid}`);
+    const busy = Bun.spawn(asBrowserUser(["sh", "-c", `touch ${mark} && exec sleep 30`]), {
+      stdio: ["ignore", "ignore", "ignore"],
+    });
+    try {
+      for (let i = 0; i < 100 && !fs.existsSync(mark); i++) await Bun.sleep(20);
+      expect(fs.statSync(mark).uid).toBe(BROWSER_USER.uid);
+      readHostFacts().clearLeftovers(plan);
+      expect(fs.existsSync(mark)).toBe(true);
+    } finally {
+      busy.kill();
+      await busy.exited;
+      await closeBrowser(undefined);
+      fs.rmSync(mark, { force: true });
     }
   });
 
