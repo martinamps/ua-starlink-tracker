@@ -1567,7 +1567,6 @@ export function updateDatabase(
   // unchanged. Every reading we hold came before the listing, so a turn due
   // within the day and a half moves too: left there, N78448 (listed 6 Dec
   // 2026 02:10 UTC, newest reading Viasat twelve hours before) waited for it.
-  // A reading under an hour old still stands for this one (takeTurnFromSameLook).
   // `listedBefore` makes it once per listing, not once per hourly read, and
   // the stamp on the fleet row makes a tail dropped and listed again the same
   // listing. Strangers edit the sheet, so the moves are also capped over a
@@ -6572,16 +6571,15 @@ const SAME_LOOK_SECS = 3600;
  * check would have written it, and the next turn is timed from it.
  *
  * Returns the turn it set, or null when discovery should read now: no clean
- * reading of the tail itself in the hour, or one that moved the consensus to
- * Starlink while the roster does not hold the tail confirmed. That check is
- * the one that announces a find (the notice, the family's siblings moved up,
- * the search engines told), and none of that runs from here.
+ * reading of the tail itself in the hour; one made before the sheet listed
+ * the tail (it is not the listing's reading); or one that moved the consensus
+ * to Starlink while the roster does not hold the tail confirmed. That check
+ * is the one that announces a find (the notice, the family's siblings moved
+ * up, the search engines told), and none of that runs from here.
  *
- * Two cases wait only out the hour, so the reading they are owed comes an
- * hour at most late: a reading made before the sheet listed the tail (it is
- * not the listing's reading), and a tail whose next reading may count it
- * (nextReadingMayCount; put on the daily pace it waited 35 hours, nine of 25
- * new tails to 26 Nov 2026, see settleReadNotBefore).
+ * A tail whose next reading may count it waits only out the hour
+ * (nextReadingMayCount): put on the daily pace it waited 35 hours, nine of 25
+ * new tails to 26 Nov 2026 (see settleReadNotBefore).
  */
 export function takeTurnFromSameLook(
   db: Database,
@@ -6606,16 +6604,15 @@ export function takeTurnFromSameLook(
     )
     .get(tailNumber) as { starlink_status: StarlinkStatus; sheet_bumped_at: number | null } | null;
   if (!row) return null;
+  // The sheet listed it since: that reading is not the listing's.
+  if (row.sheet_bumped_at !== null && row.sheet_bumped_at > last.checked_at) return null;
   const consensus = computeWifiConsensus(db, tailNumber, {
     sources: OBSERVED_WIFI_SOURCES,
     airline: "UA",
   });
   const settled = consensusToFleetStatus(consensus.verdict);
   if (settled === "confirmed" && row.starlink_status !== "confirmed") return null;
-  if (
-    (row.sheet_bumped_at !== null && row.sheet_bumped_at > last.checked_at) ||
-    nextReadingMayCount(db, tailNumber)
-  ) {
+  if (nextReadingMayCount(db, tailNumber)) {
     const turn = last.checked_at + SAME_LOOK_SECS;
     postponeDiscoveryCheck(db, tailNumber, turn);
     return turn;

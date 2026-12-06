@@ -903,18 +903,13 @@ describe("a listing after an old reading is read within minutes, and no page is 
     db.close();
   });
 
-  test("a listing that came after a reading under an hour old is read once that hour is out", async () => {
+  test("a listing that came after a reading under an hour old still gets a reading of its own at once", async () => {
+    // That reading was made before the sheet spoke: it is not the listing's.
     const { db, fleet, tail, sheet } = listedSetup({ lastReadHoursAgo: 1 / 3, dueInHours: 30 });
     hourlySheetJob(db, sheet);
     expect(fleetRow(db, tail).next_check_after).toBe(T0);
     const stats = await runDiscoveryBatch(db, 1, fleet.discovery);
-    expect(stats.deferred).toBe(1);
-    expect(fleet.checks).toEqual([]);
-    const readAt = T0 - Math.floor(HOUR / 3);
-    expect(fleetRow(db, tail).next_check_after).toBe(readAt + HOUR);
-
-    setSystemTime(new Date((readAt + HOUR) * 1000));
-    await runDiscoveryBatch(db, 1, fleet.discovery);
+    expect(stats.deferred).toBe(0);
     expect(fleet.checks.map((c) => c.tail)).toEqual([tail]);
     db.close();
   });

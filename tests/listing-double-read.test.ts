@@ -195,13 +195,17 @@ describe("a newly listed tail, read by one job, is not read again by the other",
       .query("SELECT discovery_priority FROM united_fleet WHERE tail_number = ?")
       .get(t.tail) as { discovery_priority: number };
     expect(row.discovery_priority).toBeLessThan(0.9);
-    // When that turn comes, discovery reads: the stand-in is used once.
+    // When that turn comes, discovery reads: the stand-in is used once. (Had
+    // the verifier read the tail first in that tick, its reading would stand
+    // in again: no page is read twice within the hour.)
     const later = Math.ceil(t.dueAt()) + 1;
     at(later);
     t.fleet.refreshFlights(t.db, later);
-    await runVerifierTick(t.db, t.fleet.verifier);
+    const readsBefore = t.reads().length;
     await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    await runVerifierTick(t.db, t.fleet.verifier);
     expect(t.reads().filter((c) => c.by === "discovery").length).toBe(1);
+    expect(t.reads().length).toBe(readsBefore + 1);
     t.db.close();
   });
 });
