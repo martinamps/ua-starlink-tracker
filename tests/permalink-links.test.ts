@@ -93,10 +93,13 @@ describe("http.request airline tag", () => {
 });
 
 describe("permalink-only readers", () => {
-  // One sanctioned reader: lookupFlightRoutes' L4 stale fallback, which wants
-  // the tenant-scoped pairs (never Alaska's OO rows on a UA answer) and marks
-  // the result stale. Any other API/MCP use needs a deliberate exemption here.
-  const ROUTE_PAIR_READERS: Record<string, number> = { "mcp-server.ts": 1 };
+  // Two sanctioned readers, both in MCP: lookupFlightRoutes' L4 stale
+  // fallback, which wants the tenant-scoped pairs (never Alaska's OO rows on a
+  // UA answer) and marks the result stale; and flightDepartureAirport, which
+  // reads them only for a date sent as today, tomorrow or yesterday, to name
+  // the airport whose calendar that is. Any other API/MCP use needs a
+  // deliberate exemption here.
+  const ROUTE_PAIR_READERS: Record<string, number> = { "mcp-server.ts": 2 };
   // flightNumberHasData is the flight page's existence gate, so its one API
   // reader is the MCP answer's link to that page: no gate, no link, never a
   // different answer.
