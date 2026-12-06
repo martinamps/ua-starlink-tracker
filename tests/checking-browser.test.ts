@@ -1271,7 +1271,7 @@ describe.skipIf(!EXPECT_DROP)("as root in the image", () => {
     }
   });
 
-  test("clearing leftovers removes the browser user's own, as that user, and nothing of root's", () => {
+  test("clearing leftovers removes the browser user's own, as that user, and nothing of root's", async () => {
     const plan = checkingBrowserPlan() as Dropped;
     const tag = `cb-left-${process.pid}`;
     const rootsFile = path.join(os.tmpdir(), `${tag}-root`);
@@ -1287,12 +1287,14 @@ describe.skipIf(!EXPECT_DROP)("as root in the image", () => {
             `ln -s ${rootsFolder} ${tag}-d/to-root && ln -s ${rootsFile} ${tag}-l`
         )
       ).toBe(0);
+      await closeBrowser(undefined);
       // Root's own folder inside the user's: only root could remove what is in it,
       // so it stays exactly when the removal runs as the user.
       const nested = path.join("/tmp", `${tag}-d`, "roots");
       fs.mkdirSync(nested, { mode: 0o755 });
       fs.writeFileSync(path.join(nested, "keep"), "x");
       readHostFacts().clearLeftovers(plan);
+      await closeBrowser(undefined);
       const left = fs.readdirSync("/tmp").filter((n) => n.startsWith(tag));
       expect(left.sort()).toEqual(
         [path.basename(rootsFile), path.basename(rootsFolder), `${tag}-d`].sort()
@@ -1321,6 +1323,7 @@ describe.skipIf(!EXPECT_DROP)("as root in the image", () => {
     } finally {
       busy.kill();
       await busy.exited;
+      await closeBrowser(undefined);
       fs.rmSync(mark, { force: true });
     }
   });
