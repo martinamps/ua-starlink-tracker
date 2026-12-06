@@ -201,6 +201,7 @@ import {
   qatarHistoryReason,
   qatarNoDataReason,
   qatarRollingRouteWords,
+  qatarShortTypeName,
 } from "./qatar-verdict";
 
 // Protocol versions we support (newest first)
@@ -1675,7 +1676,13 @@ function qatarToolText(text: string, verdict: QatarVerdict): string {
     }
   }
   if (verdict.kind === "qatar_history") {
-    for (const m of verdict.mix) if (m.equipment_code) values.add(m.equipment_code);
+    // The mix sentence prints a type without its maker, so an unknown code
+    // that opens with one is printed shorter than it is stored.
+    for (const m of verdict.mix) {
+      if (m.equipment_code) values.add(m.equipment_code);
+      const short = qatarShortTypeName(m.aircraft_type);
+      if (short) values.add(short);
+    }
   }
   let out = text;
   for (const v of [...values].sort((a, b) => b.length - a.length)) {

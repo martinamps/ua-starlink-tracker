@@ -134,48 +134,61 @@ describe("Qatar's aircraft code, when it is one we don't know", () => {
     expect(marked).not.toMatch(NO_HIDDEN);
   });
 
-  test("the answer from past days prints it as one capped cell in the mix", async () => {
-    // 11:00 in Doha; history days before it, the date asked about after
-    // what Qatar publishes.
+  // 11:00 in Doha; history days before it, the date asked about after what
+  // Qatar publishes.
+  const historyAnswer = async (code: string) => {
     const now = utc("2026-09-19T08:00:00Z");
-    const answerFor = async (code: string) => {
-      const db = makeSyntheticDb();
-      for (let i = 1; i <= 12; i++) {
-        const day = addDaysISO("2026-09-19", -i);
-        const dep = utc(`${day}T06:40:00Z`);
-        upsertQatarEquipmentHistory(
-          db,
-          {
-            flight_number: "QR1",
-            departure_airport: "DOH",
-            service_date: airportLocalDate("DOH", dep) ?? day,
-            arrival_airport: "LHR",
-            departure_time: dep,
-            arrival_time: dep + 7 * 3600,
-            equipment_code: i % 3 === 0 ? code : "359",
-            flight_status: "ARRIVED",
-            fetch_origin: "DOH",
-            fetch_destination: "LHR",
-            fetch_date: day,
-          },
-          now
-        );
-      }
-      const reader = createReaderFactory(db)("QR");
-      const date = addDaysISO("2026-09-19", 10);
-      const verdict = await resolveFlightVerdict(AIRLINES.QR, reader, "QR1", date, {
-        now,
-        lookupTail: null,
-      });
-      expect(verdict.kind).toBe("qatar_history");
-      if (verdict.kind === "invalid_date" || verdict.kind === "invalid_flight_number") return "";
-      const res = await renderCheckFlightVerdict(AIRLINES.QR, reader, verdict, date);
-      return res.content[0].text;
-    };
-    const plain = await answerFor(PLAIN_CODE);
+    const db = makeSyntheticDb();
+    for (let i = 1; i <= 12; i++) {
+      const day = addDaysISO("2026-09-19", -i);
+      const dep = utc(`${day}T06:40:00Z`);
+      upsertQatarEquipmentHistory(
+        db,
+        {
+          flight_number: "QR1",
+          departure_airport: "DOH",
+          service_date: airportLocalDate("DOH", dep) ?? day,
+          arrival_airport: "LHR",
+          departure_time: dep,
+          arrival_time: dep + 7 * 3600,
+          equipment_code: i % 3 === 0 ? code : "359",
+          flight_status: "ARRIVED",
+          fetch_origin: "DOH",
+          fetch_destination: "LHR",
+          fetch_date: day,
+        },
+        now
+      );
+    }
+    const reader = createReaderFactory(db)("QR");
+    const date = addDaysISO("2026-09-19", 10);
+    const verdict = await resolveFlightVerdict(AIRLINES.QR, reader, "QR1", date, {
+      now,
+      lookupTail: null,
+    });
+    expect(verdict.kind).toBe("qatar_history");
+    if (verdict.kind === "invalid_date" || verdict.kind === "invalid_flight_number") return "";
+    const res = await renderCheckFlightVerdict(AIRLINES.QR, reader, verdict, date);
+    return res.content[0].text;
+  };
+
+  test("the answer from past days prints it as one capped cell in the mix", async () => {
+    const plain = await historyAnswer(PLAIN_CODE);
     expect(plain).toContain(`${PLAIN_CODE} ×`);
-    const marked = await answerFor(odd(PLAIN_CODE));
+    const marked = await historyAnswer(odd(PLAIN_CODE));
     expect(marked).toBe(plain.replaceAll(PLAIN_CODE, toolCell(odd(PLAIN_CODE))));
     expect(marked).not.toMatch(NO_HIDDEN);
+  });
+
+  test("a code that opens with a maker's name, which the mix drops, is cleaned too", async () => {
+    // The mix prints "Q9X ×4" for "Airbus Q9X", so the value it holds is the
+    // code without the maker.
+    for (const maker of ["Airbus", "Boeing"]) {
+      const plain = await historyAnswer(`${maker} ${PLAIN_CODE}`);
+      expect(plain).toContain(`, ${PLAIN_CODE} ×`);
+      const marked = await historyAnswer(`${maker} ${odd(PLAIN_CODE)}`);
+      expect(marked).toBe(plain.replaceAll(PLAIN_CODE, toolCell(odd(PLAIN_CODE))));
+      expect(marked).not.toMatch(NO_HIDDEN);
+    }
   });
 });

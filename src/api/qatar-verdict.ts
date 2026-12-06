@@ -131,7 +131,10 @@ export function qatarFittedShares(
   return out;
 }
 
-const shortType = (code: string) => qatarEquipmentName(code).replace(/^(Boeing|Airbus) /, "");
+/** "Airbus A350-900" → "A350-900": how the sentences below name a type. */
+export const qatarShortTypeName = (name: string) => name.replace(/^(Boeing|Airbus) /, "");
+
+const shortType = (code: string) => qatarShortTypeName(qatarEquipmentName(code));
 
 /** "48 of Qatar's 57 777-300ERs count as fitted with Starlink; 9 second-hand aircraft aren't confirmed." */
 export function qatarShareSentence(t: QatarTypeShare): string {
@@ -459,8 +462,7 @@ export function qatarSwapStats(
 
 /** "777-300ER ×6, A350-1000 ×4, 787-9 ×2" */
 export function qatarMixSentence(mix: readonly QatarMixEntry[]): string {
-  const short = (name: string) => name.replace(/^(Boeing|Airbus) /, "");
-  return mix.map((m) => `${short(m.aircraft_type)} ×${m.count}`).join(", ");
+  return mix.map((m) => `${qatarShortTypeName(m.aircraft_type)} ×${m.count}`).join(", ");
 }
 
 // Unknown codes are the one class a stale registry can produce silently.
