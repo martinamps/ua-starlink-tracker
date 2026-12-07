@@ -1,8 +1,9 @@
 /**
  * The flight score line on United's flight pages: the stored hourly score in
  * the five-day report's words, beside a yes or no only, and gone when there is
- * no row to quote, the row is stale, or either side has too few checks. The
- * methodology page carries the passage the line links to.
+ * no row to quote, the row is stale, its window ended over two days ago, or
+ * either side has too few checks. The methodology page carries the passage
+ * the line links to.
  */
 
 import { describe, expect, test } from "bun:test";
@@ -87,8 +88,20 @@ describe("the figures the page may quote", () => {
     expect(flightScoreFigures(score(), NOW)).not.toBeNull();
   });
 
+  test("a fresh row over checks that ended over two days ago quotes nothing", () => {
+    // The hourly job still runs, but United's site stopped answering the checker.
+    expect(flightScoreFigures(score({ windowEnd: NOW - 10 * 86400 }), NOW)).toBeNull();
+    expect(
+      flightScoreFigures(score({ windowEnd: NOW - FLIGHT_SCORE_MAX_AGE_SEC - 1 }), NOW)
+    ).toBeNull();
+    expect(
+      flightScoreFigures(score({ windowEnd: NOW - FLIGHT_SCORE_MAX_AGE_SEC }), NOW)
+    ).not.toBeNull();
+  });
+
   test("the words are the report's, with the stored n, share and date", () => {
-    const f = flightScoreFigures(score({ windowEnd: Date.UTC(2026, 11, 6, 21) / 1000 }), NOW);
+    const end = Date.UTC(2026, 11, 6, 21) / 1000;
+    const f = flightScoreFigures(score({ windowEnd: end }), end + 3600);
     if (!f) throw new Error("expected figures");
     expect(flightScoreText(f)).toBe(
       "Checked against United's site: of 3,374 recent checks where we expected a Starlink plane on a United flight, United showed one on 99.1%. Of 1,406 where we expected none, United showed none on 97.2%. 14 days to Dec 6, 2026."
@@ -126,8 +139,12 @@ describe("United's flight pages", () => {
     db.close();
   });
 
-  test("with no stored score, or a stale one, the line is not drawn", async () => {
-    for (const stored of [null, score({ computedAt: NOW - FLIGHT_SCORE_MAX_AGE_SEC - 60 })]) {
+  test("with no stored score, a stale one, or one over old checks, the line is not drawn", async () => {
+    for (const stored of [
+      null,
+      score({ computedAt: NOW - FLIGHT_SCORE_MAX_AGE_SEC - 60 }),
+      score({ windowEnd: NOW - 10 * 86400 }),
+    ]) {
       const db = makeSyntheticDb();
       verifiedTail(db, "N601UX");
       addFlight(db, "N601UX", FN, "DEN", T, { arrivalAirport: "EWR", lastUpdated: NOW - 1800 });
