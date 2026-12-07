@@ -4,6 +4,7 @@ import {
   type HangarReplayData,
   REPLAY_PATH,
   litThrough,
+  replayDate,
   spanDays,
 } from "../../client/hangar-replay";
 import { isStarlinkProvider } from "../../database/sql/equipped";
@@ -204,6 +205,8 @@ export function HangarReplayControl({ data }: { data: HangarReplayData }) {
       <p className="js-replay-note mb-4 text-xs text-muted" hidden>
         From {shortDate(data.from)} to today. Each aircraft lights on the day this tracker first
         listed it{data.undated > 0 ? `; ${fmt(data.undated)} with no listing date light last` : ""}.
+        {data.stop !== undefined &&
+          ` Play ends on ${replayDate(data.from, data.stop)}, the year's last day; the slider goes on to today.`}
         {imports && (
           <>
             {" "}
