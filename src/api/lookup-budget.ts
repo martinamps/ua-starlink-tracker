@@ -166,9 +166,24 @@ export function queueReachMs(
 // A burst address is refused behind other callers' places, and asks its
 // next while its last is in hand within seconds of being refused, so it is
 // held again. A fan-out caller asks three at once, so one in hand behind its
-// own slot is its ordinary pace: a burst in our extension's dress from one
-// address is no longer held throughout (34 of 230 seconds shed from a
-// person, against 95 with no hold).
+// own slot is its ordinary pace, and two in hand fill the queue with its own:
+// neither says anything about the caller. A burst in our extension's dress
+// from one address fills the queue with its own lookups, so it went unheld
+// between the refusals the flight updater's slot brought on, and shed a
+// person at 34 of 230 seconds (95 with no hold).
+//
+// What no pass does is keep at it. A pass is over in seconds: forty cards at
+// most, three at a time, each refused card answered at once and the next
+// asked a moment later (chrome-extension/content.js). So a caller refused a
+// queue place again and again, never quiet for more than REFUSED_RUN_GAP_SEC,
+// for REFUSED_RUN_SEC or longer, is held whatever it holds and whoever's slot
+// it was behind (refusalRunSec). Replayed at the extension's own pace, the
+// longest such run of an ordinary caller was 9 seconds, five extension users
+// behind one address; a pass that Google extended five times, 240 cards, ran
+// to 20 seconds with the updater and lost one lookup of 44
+// (tests/extension-pace-replay.test.ts). The extension-dressed burst from one
+// address now sheds a person at 5 of 230 seconds (1 Dec's own, 4); without
+// the updater, which nothing else then refuses, at 16 against 85.
 //
 // The cost falls on a caller refused that asks again within the minute while
 // others are in the queue: it waits for fewer places, and a refusal behind
@@ -188,6 +203,13 @@ export const OWN_TURN_QUIET_SEC = 2;
 // 4. A person asking two flights together more often than this stays
 // held.
 export const BURST_PACE_SEC = 20;
+// Whole seconds: a pause of more than three seconds always ends a run of
+// refusals, and one of two or less never does.
+export const REFUSED_RUN_GAP_SEC = 2;
+// 1 Dec's burst in our extension's dress kept its hold from one address with
+// 10 to 19 and lost it with 20 (30 of 230 seconds shed): its opening run
+// lasts 20 seconds, and the hold that run starts has to reach its next lump.
+export const REFUSED_RUN_SEC = 15;
 
 // ~200 bytes a caller. The flight check API sees about a thousand addresses a
 // week, so the cap is only ever met by a flood of new ones.
@@ -205,6 +227,9 @@ interface Share {
   takenAt: number;
   allowance: LookupAllowance;
   refusedAt: number;
+  /** The run of queue refusals (REFUSED_RUN_SEC): when it began, and its latest. */
+  runFrom: number;
+  runAt: number;
 }
 
 export class LookupBudget {
@@ -230,6 +255,8 @@ export class LookupBudget {
         takenAt: nowSec,
         allowance,
         refusedAt: Number.NEGATIVE_INFINITY,
+        runFrom: Number.NEGATIVE_INFINITY,
+        runAt: Number.NEGATIVE_INFINITY,
       };
     }
     this.shares.set(key, share);
@@ -270,14 +297,21 @@ export class LookupBudget {
    * given back, so what is still in hand is the caller's other lookups.
    * `heldBehind` is given when the lookup was held as it asked: whose lookup
    * took the last slot claimed (lastFr24SlotOwner), null for a job's own.
+   * Once refusals have run on for REFUSED_RUN_SEC, each holds the caller,
+   * whatever it holds and whoever's slot it was behind.
    */
   refused(key: string, nowSec: number, heldBehind?: { lastSlotOwner: string | null }): void {
     const share = this.shares.get(key);
     if (!share) return;
-    const inHand = inHandAt(share, nowSec);
-    if (inHand >= SELF_FILLED_PLACES) return;
-    if (heldBehind && !refusedWhileHeldCounts(key, share, inHand, heldBehind.lastSlotOwner, nowSec))
-      return;
+    if (refusalRunSec(share, nowSec) < REFUSED_RUN_SEC) {
+      const inHand = inHandAt(share, nowSec);
+      if (inHand >= SELF_FILLED_PLACES) return;
+      if (
+        heldBehind &&
+        !refusedWhileHeldCounts(key, share, inHand, heldBehind.lastSlotOwner, nowSec)
+      )
+        return;
+    }
     share.refusedAt = Math.max(share.refusedAt, nowSec);
   }
 
@@ -329,6 +363,15 @@ export class LookupBudget {
       this.shares.delete(oldest.value);
     }
   }
+}
+
+// Counts this queue refusal into the caller's run and says how long the run
+// has lasted (REFUSED_RUN_SEC). A pause past REFUSED_RUN_GAP_SEC starts a new
+// one.
+function refusalRunSec(share: Share, nowSec: number): number {
+  if (nowSec - share.runAt > REFUSED_RUN_GAP_SEC) share.runFrom = nowSec;
+  share.runAt = Math.max(share.runAt, nowSec);
+  return nowSec - share.runFrom;
 }
 
 // Whether a held caller's queue refusal holds it again (REFUSED_HOLD_SEC):

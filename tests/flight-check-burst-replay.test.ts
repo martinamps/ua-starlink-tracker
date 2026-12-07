@@ -445,22 +445,45 @@ describe("hostile shapes of the same burst", () => {
     expect(shedAt.length).toBeLessThanOrEqual(one);
   }, 120_000);
 
-  test("a burst in our extension's dress sheds a person less than before, and split as few times as 1 Dec's own", async () => {
+  test("a burst in our extension's dress sheds a person as few times as 1 Dec's own, from one address or split", async () => {
     // `client=ext-` is a parameter anyone can send, and buys the fan-out
     // allowance: three at once and a burst of 34. Before the hold, with the
     // updater, such a burst shed a person at 95 seconds of 230 from one
-    // address and at 121 split over two, three or ten. One lookup in hand
-    // behind its own slot is a fan-out caller's ordinary pace and renews no
-    // hold, so from one address the hold lapses now and then (34 seconds);
-    // split, each address is refused behind the others' places (5), about
-    // as few as 1 Dec's own from one address before any hold (7).
+    // address and at 121 split over two, three or ten. From one address it
+    // fills the queue with its own lookups, which says nothing about a
+    // caller, so it went unheld between the refusals the updater's slot
+    // brought on (34 seconds); refused for a long run it is held whatever it
+    // holds (REFUSED_RUN_SEC). Split, each address is refused behind the
+    // others' places. Either way 5: the opening seconds 1 Dec's own sheds
+    // too, and one where the updater's slot lands behind the held burst's two
+    // places. The updater test above holds 1 Dec's own to 7.
     const dressed: LookupAsker = { caller: "extension", key: `api:${BURSTER}` };
     const one = (await personAtEachSecond(dressed, { updater: true })).shedAt.length;
-    expect(one).toBeLessThanOrEqual(40);
+    const split: Record<number, number> = {};
     for (const count of [2, 3, 10]) {
-      const { shedAt } = await personAtEachSecond(splitOver(count, "extension"), { updater: true });
-      expect(shedAt.length).toBeLessThanOrEqual(Math.min(one, 7));
+      split[count] = (
+        await personAtEachSecond(splitOver(count, "extension"), { updater: true })
+      ).shedAt.length;
     }
+    console.log(
+      `burst replay in our extension's dress, page lookup at each of ${BURST_SEC} seconds with the updater: one address ${one}, split ${JSON.stringify(split)}`
+    );
+    expect(one).toBeLessThanOrEqual(7);
+    for (const count of [2, 3, 10]) expect(split[count]).toBeLessThanOrEqual(Math.min(one, 7));
+  }, 120_000);
+
+  test("with nothing else refusing it, a burst in our extension's dress is held by its own long run", async () => {
+    // Without the updater no other slot ever refuses it: every refusal finds
+    // the queue full of its own lookups, and once held, behind its own slot.
+    // Before the long run counted, it shed a person at 85 seconds of 230;
+    // now only until its opening run has lasted REFUSED_RUN_SEC.
+    const dressed: LookupAsker = { caller: "extension", key: `api:${BURSTER}` };
+    const { shedAt } = await personAtEachSecond(dressed);
+    console.log(
+      `burst replay in our extension's dress, no updater: shed at seconds [${shedAt.join(",")}]`
+    );
+    expect(shedAt.length).toBeLessThanOrEqual(lookupBudget.REFUSED_RUN_SEC + 1);
+    expect(shedAt.filter((second) => second > lookupBudget.REFUSED_RUN_SEC)).toEqual([]);
   }, 120_000);
 
   test("split over ten addresses, the burst is asked for no faster, and within the bucket", async () => {
@@ -808,6 +831,57 @@ describe("what a caller holds as its next lookup arrives", () => {
     expect(budget.held(paired, end, false)).toBe(false);
     expect(budget.held(again, end, false)).toBe(true);
     expect(budget.held(crowded, end, false)).toBe(true);
+  });
+
+  test("a caller refused again and again for a long run is held, whatever it holds and whoever's slot it was behind", () => {
+    const budget = new lookupBudget.LookupBudget();
+    const key = "ext:203.0.113.7";
+    // Two of its own in hand: each refusal alone is the caller's own doing.
+    for (let i = 0; i < 3; i++) budget.take(key, FAN_OUT_ALLOWANCE, 100);
+    budget.settle(key, { asked: false });
+    const run = lookupBudget.REFUSED_RUN_SEC;
+    for (let at = 100; at < 100 + run; at++) {
+      budget.refused(key, at);
+      budget.refused(key, at, { lastSlotOwner: key });
+      budget.refused(key, at, { lastSlotOwner: null });
+      expect(budget.held(key, at, false)).toBe(false);
+    }
+    budget.refused(key, 100 + run, { lastSlotOwner: null });
+    expect(budget.held(key, 100 + run, false)).toBe(true);
+    // Held, it stays held while the run goes on, behind its own slot too.
+    budget.refused(key, 100 + run + lookupBudget.REFUSED_RUN_GAP_SEC, { lastSlotOwner: key });
+    const renewed = 100 + run + lookupBudget.REFUSED_RUN_GAP_SEC;
+    expect(budget.held(key, renewed + lookupBudget.REFUSED_HOLD_SEC - 1, false)).toBe(true);
+  });
+
+  test("a pause of more than REFUSED_RUN_GAP_SEC ends a run: passes seconds apart are no long run", () => {
+    const budget = new lookupBudget.LookupBudget();
+    const [paused, steady] = ["ext:198.51.100.23", "ext:198.51.100.24"];
+    // Two of its own in hand from `at` on, as a pass holds between refusals.
+    const twoInHand = (key: string, at: number) => {
+      while (budget.standing(key, FAN_OUT_ALLOWANCE, at).inHand < 3) {
+        budget.take(key, FAN_OUT_ALLOWANCE, at);
+      }
+      budget.settle(key, { asked: false });
+    };
+    const run = lookupBudget.REFUSED_RUN_SEC;
+    const gap = lookupBudget.REFUSED_RUN_GAP_SEC;
+    // A refusal every `gap` seconds keeps one run going.
+    twoInHand(steady, 100);
+    let at = 100;
+    for (; at < 100 + run; at += gap) budget.refused(steady, at);
+    expect(budget.held(steady, at - gap, false)).toBe(false);
+    budget.refused(steady, at);
+    expect(budget.held(steady, at, false)).toBe(true);
+    // Refused for most of a run, quiet a moment longer, and again: two runs.
+    twoInHand(paused, 100);
+    for (at = 100; at < 100 + run - 1; at++) budget.refused(paused, at);
+    const next = at - 1 + gap + 1;
+    twoInHand(paused, next);
+    for (at = next; at < next + run; at++) budget.refused(paused, at);
+    expect(budget.held(paused, at - 1, false)).toBe(false);
+    budget.refused(paused, at);
+    expect(budget.held(paused, at, false)).toBe(true);
   });
 
   test("an address refused lately is kept past the sweep, so its hold is not forgotten", () => {
