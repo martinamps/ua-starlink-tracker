@@ -5,7 +5,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { syncSpreadsheetToFleet, upsertFleetAircraft } from "../src/database/database";
+import { keepsCrj550, syncSpreadsheetToFleet, upsertFleetAircraft } from "../src/database/database";
 import { fleetRejectReason, isAirlinerModel } from "../src/database/fleet-admission";
 import { parseExpectedFleetSize, parseFleetRows } from "../src/scripts/flightradar24-scraper";
 import {
@@ -151,6 +151,58 @@ describe("fleet admission", () => {
     ).map((r) => r.tail_number);
     expect(tails).toEqual(["N99975"]);
     db.close();
+  });
+});
+
+describe("FR24 does not undo a CRJ-550", () => {
+  const typeOf = (db: ReturnType<typeof makeSyntheticDb>, tail: string) =>
+    (
+      db.query("SELECT aircraft_type FROM united_fleet WHERE tail_number = ?").get(tail) as {
+        aircraft_type: string | null;
+      }
+    ).aircraft_type;
+
+  test("FR24's airframe name leaves a sheet CRJ-550 as it is, across sync and re-sync", () => {
+    const db = makeSyntheticDb();
+    addPlane(db, "N779SK", "Starlink", { aircraft: "CRJ-550" });
+    syncSpreadsheetToFleet(db, "UA");
+    expect(typeOf(db, "N779SK")).toBe("CRJ-550");
+    expect(
+      upsertFleetAircraft(db, "N779SK", "Mitsubishi CRJ-701ER", "fr24", "express", null, "UA")
+    ).toBe(true);
+    expect(typeOf(db, "N779SK")).toBe("CRJ-550");
+    syncSpreadsheetToFleet(db, "UA");
+    expect(typeOf(db, "N779SK")).toBe("CRJ-550");
+    db.close();
+  });
+
+  test("every other type change from FR24 still lands", () => {
+    const db = makeSyntheticDb();
+    upsertFleetAircraft(db, "N517GJ", "Mitsubishi CRJ-701ER", "fr24", "express", null, "UA");
+    upsertFleetAircraft(db, "N517GJ", "Mitsubishi CRJ-550", "fr24", "express", null, "UA");
+    expect(typeOf(db, "N517GJ")).toBe("Mitsubishi CRJ-550");
+    upsertFleetAircraft(db, "N99976", "Boeing 737-924", "fr24", "mainline", null, "UA");
+    upsertFleetAircraft(db, "N99976", "Boeing 737-924(ER)", "fr24", "mainline", null, "UA");
+    expect(typeOf(db, "N99976")).toBe("Boeing 737-924(ER)");
+    db.close();
+  });
+
+  test("a sheet that moves a tail back to CRJ-700 still wins", () => {
+    const db = makeSyntheticDb();
+    upsertFleetAircraft(db, "N99977", "Mitsubishi CRJ-550", "fr24", "express", null, "UA");
+    addPlane(db, "N99977", "Starlink", { aircraft: "CRJ-700" });
+    syncSpreadsheetToFleet(db, "UA");
+    expect(typeOf(db, "N99977")).toBe("CRJ-700");
+    db.close();
+  });
+
+  test("keepsCrj550 is the one narrow case", () => {
+    expect(keepsCrj550("CRJ-550", "Mitsubishi CRJ-701ER")).toBe(true);
+    expect(keepsCrj550("Bombardier CRJ-550", "CRJ-700")).toBe(true);
+    expect(keepsCrj550("Mitsubishi CRJ-701ER", "CRJ-550")).toBe(false);
+    expect(keepsCrj550(null, "Mitsubishi CRJ-701ER")).toBe(false);
+    expect(keepsCrj550("CRJ-550", "Mitsubishi CRJ-200")).toBe(false);
+    expect(keepsCrj550("CRJ-550", null)).toBe(false);
   });
 });
 
