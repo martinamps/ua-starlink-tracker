@@ -64,6 +64,11 @@
  *                    unknown                                         (+3 new)
  *   ext_version:     1.x | 2.0 | 2.x | other | none — only when
  *                    client_class:extension                          (5)
+ *   fetch_purpose:   person | index | training | other — only when
+ *                    client_class is an assistant company's fetcher
+ *                    (claude | gptbot | perplexity | meta-ai), read from
+ *                    the same agent names NAMED_CRAWLERS matches
+ *                    (classifyFetchPurpose)                          (4)
  *   visit_source:    http.request only (classifyVisitSource): extension |
  *                    search | assistant | mcp-link | social | calendar |
  *                    own | direct | other | none                     (10)
@@ -290,6 +295,89 @@ export function classifyUserAgent(raw: string | null | undefined): string {
   return "unknown";
 }
 
+// ============ What an assistant's fetcher was fetching for ============
+
+export const FETCH_PURPOSES = ["person", "index", "training", "other"] as const;
+export type FetchPurpose = (typeof FETCH_PURPOSES)[number];
+
+/**
+ * Each assistant company sends its crawling and its fetches for a person under
+ * one `client_class`, because the class is the company. From 27 Nov 2026 that
+ * made the one channel we care about unreadable: ChatGPT-User (a page fetched
+ * because someone asked a question) and GPTBot (training crawl) both read
+ * `gptbot`, so a fall in people's fetches had to be estimated from route
+ * shares. This splits the class by the agent name NAMED_CRAWLERS already
+ * matched — still a fixed word, never the agent string, and no address.
+ *
+ * Within a class, most-specific first; the names are the companies' own
+ * published fetchers:
+ *   person   — fetched now because a person asked (Claude-User, ChatGPT-User,
+ *              Perplexity-User, meta-externalfetcher)
+ *   index    — building a search index the assistant answers from
+ *              (Claude-SearchBot, OAI-SearchBot, PerplexityBot,
+ *              meta-webindexer)
+ *   training — collecting pages for model training (ClaudeBot, GPTBot,
+ *              meta-externalagent, which Meta documents as training and
+ *              product indexing together)
+ *   other    — the class matched on a looser name (bare "anthropic"), or the
+ *              company shipped a fetcher we don't know yet. A run of `other`
+ *              is the signal to look at a new agent name.
+ */
+const ASSISTANT_FETCH_PURPOSES: ReadonlyMap<
+  string,
+  ReadonlyArray<readonly [FetchPurpose, RegExp]>
+> = new Map([
+  [
+    "claude",
+    [
+      ["person", /Claude-User/i],
+      ["index", /Claude-SearchBot/i],
+      ["training", /ClaudeBot/i],
+    ],
+  ],
+  [
+    "gptbot",
+    [
+      ["person", /ChatGPT-User/i],
+      ["index", /OAI-SearchBot/i],
+      ["training", /GPTBot/i],
+    ],
+  ],
+  [
+    "perplexity",
+    [
+      ["person", /Perplexity-User/i],
+      ["index", /PerplexityBot/i],
+    ],
+  ],
+  [
+    "meta-ai",
+    [
+      ["person", /meta-externalfetcher/i],
+      ["index", /meta-webindexer/i],
+      ["training", /meta-externalagent/i],
+    ],
+  ],
+]);
+
+/**
+ * `null` for every other `client_class` — only an assistant company's fetchers
+ * carry the word, so no other metric series gains a tag.
+ */
+export function classifyFetchPurpose(
+  clientClass: string,
+  raw: string | null | undefined
+): FetchPurpose | null {
+  const names = ASSISTANT_FETCH_PURPOSES.get(clientClass);
+  if (!names) return null;
+  if (!raw) return "other";
+  const ua = raw.length > MAX_UA_LENGTH ? raw.slice(0, MAX_UA_LENGTH) : raw;
+  for (const [purpose, re] of names) {
+    if (re.test(ua)) return purpose;
+  }
+  return "other";
+}
+
 // The extension's service worker fetches with the stock Chrome UA, so the UA
 // regex above never fires for it: v2.0.1+ says so with `client=ext-<version>`,
 // and any extension fetch may carry its Origin. Only our own store ID counts
@@ -318,14 +406,22 @@ export function normalizeExtVersion(client: string | null | undefined): string {
   return "other";
 }
 
-/** `client_class`, plus `ext_version` on extension traffic only. */
+/**
+ * `client_class`, plus `ext_version` on extension traffic only and
+ * `fetch_purpose` on an assistant company's fetchers only.
+ */
 export function requestClientTags(req: Request, url: URL): Tags {
   const clientClass = classifyRequest(req, url);
-  if (clientClass !== "extension") return { client_class: clientClass };
-  return {
-    client_class: clientClass,
-    ext_version: normalizeExtVersion(url.searchParams.get("client")),
-  };
+  if (clientClass === "extension") {
+    return {
+      client_class: clientClass,
+      ext_version: normalizeExtVersion(url.searchParams.get("client")),
+    };
+  }
+  const purpose = classifyFetchPurpose(clientClass, req.headers.get("user-agent"));
+  return purpose
+    ? { client_class: clientClass, fetch_purpose: purpose }
+    : { client_class: clientClass };
 }
 
 // ============ Visit source ============
@@ -1137,7 +1233,9 @@ export const COUNTERS = {
   // HTTP requests
   // tags: method, route (allowlisted), status_code, tenant, client_class,
   //   visit_source (classifyVisitSource), market (classifyMarket),
-  //   preload (classifyPreload)
+  //   preload (classifyPreload), ext_version (extension traffic),
+  //   fetch_purpose (an assistant company's fetchers: person|index|
+  //   training|other, classifyFetchPurpose)
   HTTP_REQUEST: "http.request",
 
   // One per clicked arrival on a page (observability/landing.ts): a
@@ -1159,7 +1257,8 @@ export const COUNTERS = {
   SEC_FILING_SEEN: "sec.filing_seen",
 
   // Per-IP rate limit triggered on a metered surface — tags: route, tenant,
-  //   airline, bucket (api|mcp|page), client_class, ext_version (extension traffic)
+  //   airline, bucket (api|mcp|page), client_class, ext_version (extension
+  //   traffic), fetch_purpose (an assistant company's fetchers)
   HTTP_RATE_LIMITED: "http.rate_limited",
   // Over the page limit but served: a reverse-DNS-verified search crawler —
   //   the http.rate_limited tags plus crawler (googlebot|bingbot)
@@ -1168,7 +1267,8 @@ export const COUNTERS = {
   //   the limiter counts it by the address it connected from
   //   (client-ip.ts arrivalPath). In-process renders have no socket and are
   //   never counted. tags: reason (no_peer|local|no_hop|unlisted_edge|direct,
-  //   normalizeArrivalPath), tenant, airline, client_class, ext_version
+  //   normalizeArrivalPath), tenant, airline, client_class, ext_version,
+  //   fetch_purpose (an assistant company's fetchers)
   HTTP_UNVERIFIED: "http.unverified",
   // A range from Cloudflare's published list added to the trust list at run
   //   time (scripts/cloudflare-ranges.ts); the range itself is in the log
@@ -1228,7 +1328,8 @@ export const COUNTERS = {
   // tags: endpoint (api_check|api_check_any|mcp), airline, match (exact|origin|
   //   unmatched|no_data|unscoped), reason (none|invalid_airport|same_airport|
   //   no_timezone|ambiguous_leg), effect (same|<unscoped>_to_<scoped> over
-  //   yes/no/none), days_out, client_class, ext_version (extension traffic)
+  //   yes/no/none), days_out, client_class, ext_version (extension traffic),
+  //   fetch_purpose (an assistant company's fetchers)
   FLIGHT_LEG_SCOPE: "flight.leg_scope",
 
   // MCP tool dispatch — tags: tool, airline, outcome (success|error|unknown_tool),
