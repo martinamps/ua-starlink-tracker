@@ -153,7 +153,7 @@ import {
   parseLegQuery,
   recordLegScope,
   recordFlightLookup as recordLookupResult,
-  recordPrediction,
+  recordPrediction as recordPredictionPoint,
   recordUntrackedLookup,
   resolveFlightVerdict,
   verdictAssignment,
@@ -170,7 +170,14 @@ import {
   lookupAnswerBehind,
   lookupFlightTailVerdict,
 } from "./flight-verdict";
-import { noteAnswer, noteDateLine, notedAnswer, withCallNotes } from "./mcp-answer";
+import {
+  type PartNotes,
+  noteAnswer,
+  noteDateLine,
+  recordForCall,
+  withCallNotes,
+  withPartNotes,
+} from "./mcp-answer";
 import {
   type ToolDate,
   aliasedToolName,
@@ -867,7 +874,7 @@ function withHubNumberNote(
 ): ToolResult {
   const note =
     hostReader.scope === "ALL" && !result.isError && typeof args.flight_number === "string"
-      ? retiredCodeNote(args.flight_number)
+      ? retiredCodeNote(toolFlightInput(args.flight_number))
       : null;
   const last = result.content.at(-1);
   if (!note || !last) return result;
@@ -971,8 +978,14 @@ function recordFlightLookup(
   confidence: Parameters<typeof recordLookupResult>[2],
   scope: string
 ): void {
-  recordLookupResult(endpoint, outcome, confidence, scope);
+  recordForCall(() => recordLookupResult(endpoint, outcome, confidence, scope));
   noteAnswer(mcpAnswerFromLookup(outcome, confidence));
+}
+
+/** prediction.probability for a tool's answer, held with its lookup when the
+ * call is answered in parts. */
+function recordPrediction(pred: Parameters<typeof recordPredictionPoint>[0], scope: string): void {
+  recordForCall(() => recordPredictionPoint(pred, scope));
 }
 
 function invalidDateError(read?: Extract<ToolDate, { kind: "invalid" }>): ToolResult {
@@ -3462,20 +3475,32 @@ async function cityCodeAnswer(
   );
   if (pairs.length === 0) return null;
 
-  const sections: string[] = [];
-  let best: string | undefined;
-  const rank = (word: string) => ANSWER_RANK.indexOf(word) >>> 0;
+  // Each pair runs with notes of its own: the call then records as one call.
+  const parts: (PartNotes<ToolResult> & { title: string })[] = [];
   for (const pair of pairs.slice(0, CITY_PAIRS_MAX)) {
-    const result = await run({ ...args, ...pair });
+    const part = await withPartNotes(() => run({ ...args, ...pair }));
     // A bad date or limit is wrong for every pair alike: one error says it.
-    if (result.isError) return result;
-    const word = notedAnswer();
-    if (word && (!best || rank(word) < rank(best))) best = word;
+    if (part.value.isError) {
+      sendAsCall(part);
+      return part.value;
+    }
     const [o, d] = [asCode(pair.origin), asCode(pair.destination)];
-    const title = o && d ? `${o} → ${d}` : o ? `From ${o}` : `To ${d}`;
-    sections.push(`### ${title}\n\n${result.content.map((c) => c.text).join("\n\n")}`);
+    parts.push({ ...part, title: o && d ? `${o} → ${d}` : o ? `From ${o}` : `To ${d}` });
   }
-  if (best) noteAnswer(best);
+  // The call counts once, as its most telling pair: that pair's lookup and
+  // prediction points, and its answer word, the best any pair gave.
+  const rank = (p: { answer?: string }) =>
+    p.answer ? ANSWER_RANK.indexOf(p.answer) >>> 0 : Number.POSITIVE_INFINITY;
+  sendAsCall(parts.reduce((best, p) => (rank(p) < rank(best) ? p : best)));
+  // A date line that holds for every pair opens the answer; pairs that read
+  // the date at different airports each open their own section with theirs.
+  const oneDateLine = parts.every((p) => p.dateLine === parts[0].dateLine);
+  noteDateLine(oneDateLine ? (parts[0].dateLine ?? null) : null);
+  const sections = parts.map((p) => {
+    const text = p.value.content.map((c) => c.text).join("\n\n");
+    const dated = !oneDateLine && p.dateLine ? `${p.dateLine}\n\n${text}` : text;
+    return `### ${p.title}\n\n${dated}`;
+  });
 
   const where = cfg ? ` with ${cfg.name} flights on record` : "";
   const read = Object.values(cities)
@@ -3495,6 +3520,12 @@ async function cityCodeAnswer(
   return textResult(
     `${read} Each airport pair is answered below.${skipped}\n\n${sections.join("\n\n---\n\n")}`
   );
+}
+
+/** One part's held metrics and answer word, sent on as the whole call's. */
+function sendAsCall(part: PartNotes<unknown>): void {
+  for (const record of part.held) record();
+  if (part.answer) noteAnswer(part.answer);
 }
 
 async function runTool(
