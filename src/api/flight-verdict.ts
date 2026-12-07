@@ -173,7 +173,12 @@ export function cachedFlightAssignments(
     (err) => {
       if (isQueueShed(err)) {
         settleShare(false);
-        if (shareKey !== null) lookupBudget.refused(shareKey, now);
+        if (shareKey !== null)
+          lookupBudget.refused(
+            shareKey,
+            now,
+            standing.held ? { lastSlotOwner: lastFr24SlotOwner() } : undefined
+          );
         refundFr24Token();
         // Requests that joined this promise are not counted: one FR24 slot
         // was refused, and the tag names who asked for it.
@@ -405,13 +410,11 @@ export async function guardedFlightRoutes(
   const shareKey = asker?.key ?? null;
   // The whole queue, as before, unless its address is held for a refusal;
   // read before the claim.
+  const held =
+    shareKey !== null && lookupBudget.held(shareKey, nowSec, lastFr24SlotOwner() === shareKey);
   const maxWaitMs = queueReachMs(
     lookupAllowance(caller),
-    {
-      ...NO_STANDING,
-      held:
-        shareKey !== null && lookupBudget.held(shareKey, nowSec, lastFr24SlotOwner() === shareKey),
-    },
+    { ...NO_STANDING, held },
     FR24_REQUEST_MAX_QUEUE_MS,
     MIN_REQUEST_INTERVAL
   );
@@ -438,7 +441,12 @@ export async function guardedFlightRoutes(
   } catch (err) {
     if (isQueueShed(err)) {
       settleShare(false);
-      if (shareKey !== null) lookupBudget.refused(shareKey, nowSec);
+      if (shareKey !== null)
+        lookupBudget.refused(
+          shareKey,
+          nowSec,
+          held ? { lastSlotOwner: lastFr24SlotOwner() } : undefined
+        );
       refundFr24Token();
       countShed(flightNumber, "queue", caller, "routes");
       return null;

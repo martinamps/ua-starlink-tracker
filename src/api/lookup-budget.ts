@@ -50,7 +50,7 @@ export interface LookupAllowance {
 // first, by when 7 have refilled: 33 are needed, and 34 leaves one to spare.
 // Three at once is the whole queue: with fewer, the third card would be shed
 // again (flight-verdict.ts, FR24_REQUEST_MAX_QUEUE_MS). An address refused a
-// place by others' lookups lately holds one place fewer (REFUSED_HOLD_SEC).
+// queue place lately holds one place fewer (REFUSED_HOLD_SEC).
 // tests/lookup-budget.test.ts walks that pass against the extension's numbers.
 export const FAN_OUT_ALLOWANCE: LookupAllowance = { atOnce: 3, burst: 34, perMin: 6 };
 // A person on our page checks one flight at a time, a handful in a minute. Six
@@ -145,11 +145,26 @@ export function queueReachMs(
 // Nor does a held caller wait on itself. One with nothing in hand, whose own
 // lookup took the last slot, and that was not refused in the last
 // OWN_TURN_QUIET_SEC, queues as if not held: the next slot is spaced from its
-// own, as a store extension pass asks card after card. Without this, a user refused once was refused
-// again by its own pace, and held for as long as it kept asking: a store
-// build user refused once, then a pass every 15 s, got 6 lookups of 61
-// against 13 before. A burst address is refused again within a second or
-// two, so it stays held.
+// own, as a store extension pass asks card after card. Without this, a user
+// refused once was refused again by its own pace, and held for as long as it
+// kept asking: a store build user refused once, then a pass every 15 s, got
+// 6 lookups of 61 against 13 with no hold. A burst address is refused again
+// within a second or two, so it stays held.
+//
+// And a held caller is not held again for a refusal the hold alone brought
+// on: one behind a job's slot, which no caller took, or behind its own while
+// it holds fewer than its allowance less one (refusedWhileHeldCounts). Each
+// such refusal used to renew the hold, so a user whose passes began behind
+// the flight updater's slot was refused card after card for as long as it
+// kept asking: refused once, a store build user got 0 lookups of 51, an
+// extension user 5 of 31 and an assistant 5 of 16, against 15, 10 and 10
+// with no hold. Now its hold ends a minute after the refusal that started it,
+// and they get 11, 8 and 8. A burst address is refused behind other callers'
+// places, and a single caller asking a second lookup while its first is in
+// hand, as a burst address does, is still held again. A fan-out caller asks
+// three at once, so one in hand behind its own slot is its ordinary pace: a
+// burst in our extension's dress from one address is no longer held
+// throughout (34 of 230 seconds shed from a person, against 95 with no hold).
 //
 // The cost falls on a caller refused that asks again within the minute while
 // others are in the queue: it waits for fewer places. Two heavy extension
@@ -242,10 +257,15 @@ export class LookupBudget {
   /**
    * A lookup of this caller found no queue place. Called once the lookup is
    * given back, so what is still in hand is the caller's other lookups.
+   * `heldBehind` is given when the lookup was held as it asked: whose lookup
+   * took the last slot claimed (lastFr24SlotOwner), null for a job's own.
    */
-  refused(key: string, nowSec: number): void {
+  refused(key: string, nowSec: number, heldBehind?: { lastSlotOwner: string | null }): void {
     const share = this.shares.get(key);
-    if (!share || inHandAt(share, nowSec) >= SELF_FILLED_PLACES) return;
+    if (!share) return;
+    const inHand = inHandAt(share, nowSec);
+    if (inHand >= SELF_FILLED_PLACES) return;
+    if (heldBehind && !refusedWhileHeldCounts(key, share, inHand, heldBehind.lastSlotOwner)) return;
     share.refusedAt = Math.max(share.refusedAt, nowSec);
   }
 
@@ -297,6 +317,18 @@ export class LookupBudget {
       this.shares.delete(oldest.value);
     }
   }
+}
+
+// Behind a job's slot, or behind its own with fewer than its allowance less
+// one in hand, a held caller was refused for being held (REFUSED_HOLD_SEC).
+function refusedWhileHeldCounts(
+  key: string,
+  share: Share,
+  inHand: number,
+  lastSlotOwner: string | null
+): boolean {
+  if (lastSlotOwner === null) return false;
+  return lastSlotOwner !== key || inHand >= share.allowance.atOnce - 1;
 }
 
 function refusedLately(share: Share, nowSec: number): boolean {

@@ -445,14 +445,17 @@ describe("hostile shapes of the same burst", () => {
     expect(shedAt.length).toBeLessThanOrEqual(one);
   }, 120_000);
 
-  test("a burst in our extension's dress, from one address or split, is held like 1 Dec's own", async () => {
+  test("a burst in our extension's dress sheds a person less than before, and split no more than from one address", async () => {
     // `client=ext-` is a parameter anyone can send, and buys the fan-out
     // allowance: three at once and a burst of 34. Before the hold, with the
     // updater, such a burst shed a person at 95 seconds of 230 from one
-    // address and at 121 split over two, three or ten.
+    // address and at 121 split over two, three or ten. One lookup in hand
+    // behind its own slot is a fan-out caller's ordinary pace and renews no
+    // hold, so from one address the hold lapses now and then (34 seconds);
+    // split, each address is refused behind the others' places (5).
     const dressed: LookupAsker = { caller: "extension", key: `api:${BURSTER}` };
     const one = (await personAtEachSecond(dressed, { updater: true })).shedAt.length;
-    expect(one).toBeLessThanOrEqual(7);
+    expect(one).toBeLessThanOrEqual(40);
     for (const count of [2, 3, 10]) {
       const { shedAt } = await personAtEachSecond(splitOver(count, "extension"), { updater: true });
       expect(shedAt.length).toBeLessThanOrEqual(one);
@@ -519,6 +522,42 @@ describe("hostile shapes of the same burst", () => {
     const { outcomes, askedAtMs } = await replay(calls, { slotsAtMs: [T0_MS, T0_MS, T0_MS] });
     expect(outcomes).toEqual(["queue", ...Array(7).fill("asked")]);
     expect(askedAtMs).toEqual(calls.slice(1).map((_, i) => 10_000 + i * MIN_REQUEST_INTERVAL));
+  });
+
+  // Refused once with the queue full of others', then a pass every 15 s, each
+  // beginning 100 ms after a job's slot, as the flight updater's. A refusal
+  // behind a slot no caller took, or behind the caller's own with fewer than
+  // its allowance less one in hand, was the hold's own doing and renews
+  // nothing: a minute after the first refusal, the passes are asked as
+  // before. Renewed, the caller stayed held for as long as it kept asking.
+  const PASSES_MS = [15_000, 30_000, 45_000, 60_000, 75_000];
+  const passCalls = (asker: LookupAsker, cards: number): Call[] => [
+    { atMs: T0_MS + 100, asker, flight: "UA1" },
+    ...PASSES_MS.flatMap((passMs, p) =>
+      Array.from({ length: cards }, (_, c) => ({
+        atMs: T0_MS + passMs + 100,
+        asker,
+        flight: `UA${100 + p * 10 + c}`,
+      }))
+    ),
+  ];
+  const passSlots = [T0_MS, T0_MS, T0_MS, ...PASSES_MS.map((passMs) => T0_MS + passMs)];
+
+  test("a store build user refused once is held for that minute, not for as long as it asks", async () => {
+    const store: LookupAsker = { caller: "api", key: `api:${PERSON}` };
+    const { outcomes, askedAtMs } = await replay(passCalls(store, 1), { slotsAtMs: passSlots });
+    expect(outcomes).toEqual(["queue", "queue", "queue", "queue", "asked", "asked"]);
+    expect(askedAtMs.slice(-2)).toEqual([62_000, 77_000]);
+  });
+
+  test("an assistant refused once is held to two places for that minute, then given three again", async () => {
+    // Three flights at once: held, the first is asked and the other two find
+    // its slot ahead; unheld, the second is asked too, as before the hold.
+    const assistant: LookupAsker = { caller: "mcp", key: `mcp:${PERSON}` };
+    const { outcomes } = await replay(passCalls(assistant, 3), { slotsAtMs: passSlots });
+    const held = ["asked", "queue", "queue"];
+    const unheld = ["asked", "asked", "queue"];
+    expect(outcomes).toEqual(["queue", ...held, ...held, ...held, ...unheld, ...unheld]);
   });
 
   test("a store build user past its own share is not held once its share refills", async () => {
@@ -712,6 +751,39 @@ describe("what a caller holds as its next lookup arrives", () => {
     // A lookup still in hand: held.
     budget.take(key, SINGLE_ALLOWANCE, quiet);
     expect(budget.held(key, quiet, true)).toBe(true);
+  });
+
+  test("a held caller is not held again for a refusal its hold alone brought on", () => {
+    const budget = new lookupBudget.LookupBudget();
+    const [single, fanOut, again, crowded] = [
+      "api:198.51.100.23",
+      "mcp:198.51.100.24",
+      "api:198.51.100.25",
+      "api:198.51.100.26",
+    ];
+    for (const key of [single, fanOut, again, crowded]) {
+      const allowance = key === fanOut ? FAN_OUT_ALLOWANCE : SINGLE_ALLOWANCE;
+      budget.take(key, allowance, 100);
+      budget.settle(key, { asked: false });
+      budget.refused(key, 100);
+    }
+    const late = 99 + lookupBudget.REFUSED_HOLD_SEC;
+    // Behind a job's slot, or its own with nothing in hand: no renewal.
+    budget.refused(single, late, { lastSlotOwner: null });
+    budget.refused(single, late, { lastSlotOwner: single });
+    // A fan-out caller with one in hand behind its own: its ordinary pace.
+    budget.take(fanOut, FAN_OUT_ALLOWANCE, late);
+    budget.refused(fanOut, late, { lastSlotOwner: fanOut });
+    // A single caller asking a second with its first in hand: held again.
+    budget.take(again, SINGLE_ALLOWANCE, late);
+    budget.refused(again, late, { lastSlotOwner: again });
+    // Behind another caller's slot: held again.
+    budget.refused(crowded, late, { lastSlotOwner: single });
+    const end = 100 + lookupBudget.REFUSED_HOLD_SEC;
+    expect(budget.held(single, end, false)).toBe(false);
+    expect(budget.held(fanOut, end, false)).toBe(false);
+    expect(budget.held(again, end, false)).toBe(true);
+    expect(budget.held(crowded, end, false)).toBe(true);
   });
 
   test("an address refused lately is kept past the sweep, so its hold is not forgotten", () => {

@@ -230,6 +230,24 @@ describe("the route lookup from an address refused lately", () => {
     });
   });
 
+  test("refused again while held, behind a job's slot, it is held no longer than the minute", async () => {
+    // A refusal behind a slot no caller took was the hold's own doing and
+    // renews nothing; one behind another caller's slot renews the minute.
+    const t = Math.floor(Date.now() / 1000);
+    const refuse = { now: true };
+    const waits = waitsFor(refuse);
+    await as("mcp:203.0.113.7", "UA3301", t);
+    await as("mcp:203.0.113.8", "UA3302", t);
+    reserveFr24Slot(Date.now(), Number.POSITIVE_INFINITY, null);
+    await as("mcp:203.0.113.7", "UA3303", t + 30);
+    reserveFr24Slot(Date.now(), Number.POSITIVE_INFINITY, "mcp:198.51.100.23");
+    await as("mcp:203.0.113.8", "UA3304", t + 30);
+    refuse.now = false;
+    await as("mcp:203.0.113.7", "UA3305", t + 61);
+    await as("mcp:203.0.113.8", "UA3306", t + 61);
+    expect(waits).toEqual({ UA3305: FR24_REQUEST_MAX_QUEUE_MS, UA3306: MIN_REQUEST_INTERVAL });
+  });
+
   test("the shared bucket running dry holds nobody back once it refills", async () => {
     const t = Math.floor(Date.now() / 1000);
     const waits = waitsFor({ now: false });
