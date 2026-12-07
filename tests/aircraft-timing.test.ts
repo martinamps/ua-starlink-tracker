@@ -192,6 +192,30 @@ describe("pages", () => {
     expect(body).not.toContain("Alaska assigns");
     expect(body).toContain("Once we see the aircraft on your flight");
   });
+
+  test("a far-off flight's API answer says truly when the aircraft is known", async () => {
+    const date = new Date(Date.now() + 20 * 86400_000).toISOString().slice(0, 10);
+    for (const [site, fn] of [
+      [SITES.united, "UA1009"],
+      [SITES.alaska, "AS300"],
+      [SITES.hawaiian, "HA11"],
+      [SITES.qatar, "QR701"],
+    ] as const) {
+      const cfg = siteAirline(site);
+      const res = await app.dispatch(
+        req(`/api/check-flight?flight_number=${fn}&date=${date}`, site.canonicalHost)
+      );
+      expect(res.status).toBe(200);
+      const answer = (await res.json()) as { message?: string; reason?: string };
+      const said = answer.message ?? answer.reason ?? "";
+      if (verifierReadsWifi(cfg)) continue;
+      expect({ airline: cfg.code, claim: claimsFirmTime(said, cfg) }).toEqual({
+        airline: cfg.code,
+        claim: null,
+      });
+      expect(said).not.toMatch(/\bare assigned\b|\bis assigned\b/);
+    }
+  });
 });
 
 describe("other lines", () => {
@@ -203,7 +227,7 @@ describe("other lines", () => {
 
   test("the hub's plain words for Hawaiian's no-schedule sentence say when we see the plane", () => {
     const said = plainWords(
-      "Starlink on Hawaiian Airlines is determined by aircraft type — A330: Starlink (rollout complete). No aircraft schedule is on file for this flight on 2026-09-29 yet; aircraft are assigned about two days before departure."
+      "Starlink on Hawaiian Airlines is determined by aircraft type — A330: Starlink (rollout complete). No aircraft schedule is on file for this flight on 2026-09-29 yet; we see the aircraft about 2 days before departure."
     );
     expect(said).toContain("we see the plane about two days before departure");
     expect(said).not.toMatch(/airlines assign/);

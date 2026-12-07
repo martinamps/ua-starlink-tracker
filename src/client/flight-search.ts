@@ -187,7 +187,7 @@ const PLAIN_WORDS: Array<[RegExp, Rewrite]> = [
   [/: Starlink \(rollout complete\)/g, () => ": all have Starlink"],
   [/: mid-installation/g, () => ": being fitted now"],
   [
-    /No aircraft schedule is on file for this flight on (\d{4}-\d{2}-\d{2}) yet; aircraft are assigned about two days before departure/,
+    /No aircraft schedule is on file for this flight on (\d{4}-\d{2}-\d{2}) yet; we see the aircraft about 2 days before departure/,
     (_, date) =>
       `We don't know yet which plane flies it on ${longDate(date) ?? date}: we see the plane about two days before departure`,
   ],

@@ -11,6 +11,8 @@
  * - "schedule": the airline publishes an aircraft type per flight, and the
  *   answer reads that type (Qatar, src/api/qatar-verdict.ts).
  */
+import { lowerFirst } from "../components/ui/format";
+
 export interface AircraftTiming {
   by: "airline" | "source" | "schedule";
   /** About how many days before departure the aircraft or type is known. */
@@ -74,7 +76,14 @@ export function notYetKnownNote(t: AircraftTiming, airlineName: string): string 
   if (t.by === "schedule") {
     return `Aircraft type not yet published — ${knownClause(t, airlineName)}.`;
   }
-  return `No aircraft on record yet — we see the aircraft about ${t.days} days before departure.`;
+  return `No aircraft on record yet — ${lowerFirst(sourceSeesClause())}.`;
+}
+
+/** "We see the aircraft about 2 days before departure": when our flight
+ * source shows an aircraft, true of every airline it covers. For an answer
+ * that has no airline's own timing in hand. */
+export function sourceSeesClause(): string {
+  return knownClause({ by: "source", days: SOURCE_ASSIGNMENT_DAYS }, "");
 }
 
 /** "an answer from the aircraft once we see it, about 2 days out": what a

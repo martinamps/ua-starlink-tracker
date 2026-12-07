@@ -26,6 +26,7 @@
 
 import { Database } from "bun:sqlite";
 import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
+import { sourceSeesClause } from "../airlines/aircraft-timing";
 import {
   buildAirlineFlightNumberVariants,
   ensureAirlinePrefix,
@@ -2028,7 +2029,7 @@ function describeTypeRate(
   return joinSentences(
     `At least ${t.equipped} of ${t.total} ${cfg.name} ${name} have Starlink ${cite}`,
     stale,
-    "The aircraft is assigned about two days before departure"
+    sourceSeesClause()
   );
 }
 
@@ -2080,7 +2081,7 @@ export function describeCarrierPrediction(
     return joinSentences(
       `Starlink on ${cfg.name} is determined by aircraft type — ${parts.join("; ")}`,
       opts.date
-        ? `No aircraft schedule is on file for this flight on ${opts.date} yet; aircraft are assigned about two days before departure`
+        ? `No aircraft schedule is on file for this flight on ${opts.date} yet; ${lowerFirst(sourceSeesClause())}`
         : "Check a specific flight and date to see which aircraft type is scheduled"
     );
   }
