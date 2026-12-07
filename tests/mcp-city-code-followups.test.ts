@@ -1,9 +1,10 @@
 /**
  * Three follow-ups to reading city codes and airline names in MCP tool calls:
  * the hub's note that Hawaiian's HA code was retired follows "Hawaiian 50" as
- * it follows "HA50"; a city-code call records its lookup and prediction
- * metrics once, as one call, not once per airport pair; and the date line of a
- * city-code answer holds for every pair, not only the last one run.
+ * it follows "HA50"; a city-code call records its lookup once, as one call,
+ * not once per airport pair, and a prediction point for every flight each
+ * pair's section shows; and the date line of a city-code answer holds for
+ * every pair, not only the last one run.
  */
 
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
@@ -102,38 +103,62 @@ describe("a city-code call's metrics", () => {
       { origin: "SFO", destination: "NYC", date: "tomorrow" },
     ],
   ];
+  const isLookup = (m: string) => m.startsWith(COUNTERS.FLIGHT_LOOKUP_RESULT);
+
+  /** Each section's own call, as its heading names the pair. */
+  async function ownMetrics(scope: Scope, tool: string, args: Record<string, unknown>) {
+    const { text } = await call(scope, tool, args);
+    const pairs = text.match(/^### .+$/gm) ?? [];
+    const own: string[][] = [];
+    for (const heading of pairs) {
+      const [, o, d] = heading.match(/^### (?:From |To )?([A-Z]{3})(?: → ([A-Z]{3}))?$/) ?? [];
+      const pairArgs = heading.startsWith("### To ")
+        ? { ...args, destination: o }
+        : { ...args, origin: o, ...(d ? { destination: d } : {}) };
+      own.push(await metricsOf(scope, tool, pairArgs));
+    }
+    return own;
+  }
 
   test("record one lookup, as one of its pairs' own calls would", async () => {
     for (const [scopes, tool, args] of cases) {
       for (const scope of scopes) {
-        const { text } = await call(scope, tool, args);
-        const pairs = text.match(/^### .+$/gm) ?? [];
+        const label = `${scope} ${tool} ${JSON.stringify(args)}`;
+        const own = await ownMetrics(scope, tool, args);
         // The fault needs two pairs to show: the snapshot files more than
         // one NYC airport with flights on record.
-        expect(pairs.length, `${scope} ${tool} ${JSON.stringify(args)}`).toBeGreaterThan(1);
+        expect(own.length, label).toBeGreaterThan(1);
 
         const got = await metricsOf(scope, tool, args);
-        const lookups = got.filter((m) => m.startsWith(COUNTERS.FLIGHT_LOOKUP_RESULT));
-        expect(lookups, `${scope} ${tool} ${JSON.stringify(args)}`).toHaveLength(1);
+        const lookups = got.filter(isLookup);
+        expect(lookups, label).toHaveLength(1);
+        expect(
+          own.map((m) => m.filter(isLookup)),
+          label
+        ).toContainEqual(lookups);
+      }
+    }
+  });
 
-        // The call's metrics are one pair's own, whole: its lookup and its
-        // prediction points together.
-        const own: string[][] = [];
-        for (const heading of pairs) {
-          const [, o, d] = heading.match(/^### (?:From |To )?([A-Z]{3})(?: → ([A-Z]{3}))?$/) ?? [];
-          const pairArgs = heading.startsWith("### To ")
-            ? { ...args, destination: o }
-            : { ...args, origin: o, ...(d ? { destination: d } : {}) };
-          own.push(await metricsOf(scope, tool, pairArgs));
-        }
-        expect(own, `${scope} ${tool} ${JSON.stringify(args)}`).toContainEqual(got);
+  test("send every pair's prediction points, not one pair's", async () => {
+    // The snapshot's pairs that show flights are one a call, so this holds
+    // the replay steady; mcp-city-route-points.test.ts builds two at once.
+    for (const [scopes, tool, args] of cases) {
+      for (const scope of scopes) {
+        const label = `${scope} ${tool} ${JSON.stringify(args)}`;
+        const own = await ownMetrics(scope, tool, args);
+        const got = await metricsOf(scope, tool, args);
+        expect(
+          got.filter((m) => !isLookup(m)),
+          label
+        ).toEqual(own.flatMap((m) => m.filter((x) => !isLookup(x))));
       }
     }
   });
 
   test("an airport-code call records as before", async () => {
     const got = await metricsOf("UA", "predict_route_starlink", { origin: "EWR" });
-    expect(got.filter((m) => m.startsWith(COUNTERS.FLIGHT_LOOKUP_RESULT))).toHaveLength(1);
+    expect(got.filter(isLookup)).toHaveLength(1);
   });
 });
 
