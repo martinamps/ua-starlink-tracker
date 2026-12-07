@@ -362,9 +362,12 @@ import { contradictingWifi } from "../database/sql/equipped";
 import { unixNow } from "../database/sql/windows";
 import {
   COUNTERS,
+  classifyActivation,
+  classifyFetchDest,
   classifyLookupCaller,
   classifyMarket,
   classifyPreload,
+  classifyReferringSite,
   classifyRequest,
   classifyVisitSource,
   landingTags,
@@ -855,6 +858,19 @@ function countRequest(
       ...landing,
       market: tags.market,
     });
+    // "other" names no site; this says which one sent it.
+    if (landing.source === "other") {
+      metrics.increment(COUNTERS.LANDING_REFERRER, {
+        tenant: tags.tenant,
+        airline: tags.airline,
+        family: landing.family,
+        page: landing.page,
+        market: tags.market,
+        referrer: classifyReferringSite(req, url),
+        dest: classifyFetchDest(req),
+        activated: classifyActivation(req),
+      });
+    }
   }
 }
 
