@@ -184,15 +184,18 @@ depends on the airline:
 
 ## Privacy (plain language)
 
-- The extension reads flight numbers and dates from Google Flights pages you
-  are already viewing. It does not read anything else on the page.
-- For each United/Alaska/Hawaiian/Qatar flight it finds, it sends **only the
+- The extension reads flight numbers, dates and airports from the Google
+  Flights results you are already viewing. On a Virgin Atlantic or SAS result
+  it also reads the card's visible text and labels, to find the aircraft type
+  and rule out another operator (2.5.0). It reads nothing else on the page.
+- For each flight it finds on an airline it covers, it sends **only the
   flight number, date, and each leg's departure/arrival airport codes** to
   unitedstarlinktracker.com or airlinestarlinktracker.com to ask "does this
-  leg have Starlink?", plus the extension's version number
-  (`client=ext-2.1.1`) so the site can count extension lookups separately
-  from website visits.
-  No account data, no page contents, no URLs, no identifiers ride along.
+  leg have Starlink?", plus, for Virgin Atlantic and SAS only, the aircraft
+  type the card states (`aircraft_type`), and the extension's version number
+  (`client=ext-<version>`, e.g. `client=ext-2.5.0`) so the site can count
+  extension lookups separately from website visits.
+  No account data, no other page contents, no URLs, no identifiers ride along.
 - It does not collect, store, or transmit any personal information.
 - It does not track your browsing history; it only runs on Google Flights.
 - Results are cached in memory in your browser for up to 30 minutes and vanish
