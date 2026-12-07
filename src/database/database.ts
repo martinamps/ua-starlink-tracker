@@ -6338,6 +6338,21 @@ export function recordDiscoveryLag(
 /**
  * Upsert an aircraft into the united_fleet table
  */
+/**
+ * A CRJ550 is a CRJ700 airframe limited to 50 seats, and FR24 names 30 of
+ * United's by the airframe ("Mitsubishi CRJ-701ER"). The sheet sync and the
+ * FAA (CL-600-2C11) say CRJ-550, so a daily FR24 pass that wrote its name
+ * moved those tails to CRJ-700 until the sheet sync put them back minutes
+ * later (7 Dec 2026: CRJ-550 75 of 76 and CRJ-700 30 of 32 for ~2 min). A
+ * CRJ-700 name never replaces a stored CRJ-550; the sheet's own writer, which
+ * does not come through here, can still move a reconverted tail.
+ */
+export function keepsCrj550(stored: string | null, incoming: string | null): boolean {
+  return (
+    normalizeAircraftType(stored) === "CRJ-550" && normalizeAircraftType(incoming) === "CRJ-700"
+  );
+}
+
 export function upsertFleetAircraft(
   db: Database,
   tailNumber: string,
@@ -6371,12 +6386,15 @@ export function upsertFleetAircraft(
   const safeType = type && !/^unknown$/i.test(type) ? type : null;
 
   const existing = db
-    .query("SELECT id, starlink_status, fleet, airline FROM united_fleet WHERE tail_number = ?")
+    .query(
+      "SELECT id, starlink_status, fleet, airline, aircraft_type FROM united_fleet WHERE tail_number = ?"
+    )
     .get(tailNumber) as {
     id: number;
     starlink_status: StarlinkStatus;
     fleet: string | null;
     airline: string | null;
+    aircraft_type: string | null;
   } | null;
 
   const rejected = fleetRejectReason(db, airline, tailNumber, {
@@ -6389,6 +6407,8 @@ export function upsertFleetAircraft(
   }
 
   if (existing) {
+    const keep = keepsCrj550(existing.aircraft_type, safeType);
+    const keptType = keep ? null : safeType;
     db.query(`
       UPDATE united_fleet
       SET aircraft_type = COALESCE(?, aircraft_type),
@@ -6398,11 +6418,15 @@ export function upsertFleetAircraft(
           discovery_priority = ?
       WHERE tail_number = ?
     `).run(
-      safeType,
+      keptType,
       now,
       fleet,
       operatedBy,
-      calculateDiscoveryPriority(safeType, existing.starlink_status, tailNumber),
+      calculateDiscoveryPriority(
+        keep ? existing.aircraft_type : safeType,
+        existing.starlink_status,
+        tailNumber
+      ),
       tailNumber
     );
     if (seedVerdict && existing.starlink_status === "unknown") {
