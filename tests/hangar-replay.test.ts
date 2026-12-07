@@ -8,12 +8,14 @@ import { SITES } from "../src/airlines/registry";
 import {
   HANGAR_REPLAY_DATA_ID,
   type HangarReplayData,
+  importBetween,
+  importNote,
   litThrough,
   nextMonth,
   replayDate,
   spanDays,
 } from "../src/client/hangar-replay";
-import { hangarReplay } from "../src/components/fleet/replay";
+import { hangarReplay, importClause } from "../src/components/fleet/replay";
 import { COUNTERS, metrics, normalizeHangarReplayAction } from "../src/observability/metrics";
 import { HANGAR_REPLAY_ACTIONS } from "../src/observability/view-words";
 import { createApp } from "../src/server/app";
@@ -111,6 +113,76 @@ describe("the days the squares light on", () => {
   });
 });
 
+describe("a data import's day", () => {
+  const families = [
+    family([
+      tail("N1", "starlink"),
+      tail("N2", "starlink"),
+      tail("N3", "starlink"),
+      tail("N4", "starlink"),
+      tail("N5", "starlink"),
+    ]),
+  ];
+  const listed = new Map<string, number | null>([
+    ["N1", at("2025-03-14")],
+    ["N2", at("2025-12-03")],
+    ["N3", at("2025-12-03") + 7200],
+    ["N4", at("2025-12-03")],
+    ["N5", at("2026-02-01")],
+  ]);
+  const now = at("2026-12-07") + 15 * 3600;
+  const imp = spanDays("2025-03-14", "2025-12-03");
+
+  test("marked with how many of the replay's aircraft it listed", () => {
+    const data = hangarReplay(families, listed, now, ["2025-12-03"]) as HangarReplayData;
+    expect(data.imports).toEqual([[imp, 3]]);
+    // Still played from the first listing to today, ending on every lit square.
+    expect(data.days.flatMap(([, t]) => t.split(" "))).toHaveLength(5);
+    expect(importClause(data)).toBe("a data import on Dec 3, 2025 added 3 aircraft at once");
+  });
+
+  test("a day the replay holds no aircraft for, or outside its span, is not marked", () => {
+    const data = hangarReplay(families, listed, now, [
+      "2024-06-01",
+      "2025-12-04",
+      "2026-12-07",
+      "2027-01-01",
+    ]) as HangarReplayData;
+    expect(data.imports).toEqual([]);
+    expect(importClause(data)).toBe("");
+    expect((hangarReplay(families, listed, now) as HangarReplayData).imports).toEqual([]);
+  });
+
+  test("the bar's note: still to come before it, what it is on its day, nothing after", () => {
+    const imports: HangarReplayData["imports"] = [[imp, 121]];
+    expect(importNote("2025-03-14", imports, 0)).toBe(
+      "121 more come in a data import on Dec 3, 2025"
+    );
+    expect(importNote("2025-03-14", imports, imp - 1)).toBe(
+      "121 more come in a data import on Dec 3, 2025"
+    );
+    expect(importNote("2025-03-14", imports, imp)).toBe(
+      "Data import: 121 listed at once, fitted earlier"
+    );
+    expect(importNote("2025-03-14", imports, imp + 1)).toBe("");
+    expect(importNote("2025-03-14", [], 0)).toBe("");
+  });
+
+  test("Play stops on its day, never runs through it in one frame", () => {
+    const imports: HangarReplayData["imports"] = [
+      [10, 30],
+      [40, 25],
+    ];
+    expect(importBetween(imports, 5, 9)).toBeNull();
+    expect(importBetween(imports, 5, 10)).toBe(10);
+    expect(importBetween(imports, 5, 60)).toBe(10);
+    // Standing on it, Play moves on.
+    expect(importBetween(imports, 10, 12)).toBeNull();
+    expect(importBetween(imports, 10, 40)).toBe(40);
+    expect(importBetween(imports, 40, 99)).toBeNull();
+  });
+});
+
 describe("the page", () => {
   let db: Database;
   let app: ReturnType<typeof createApp>;
@@ -123,6 +195,16 @@ describe("the page", () => {
     ] as const) {
       addPlane(db, t, "Starlink");
       db.query("UPDATE starlink_planes SET DateFound = ? WHERE TailNumber = ?").run(day, t);
+      addFleet(db, t, "confirmed", {
+        aircraftType: "Boeing 737-924(ER)",
+        verifiedWifi: "Starlink",
+      });
+    }
+    // A data import: 30 listed on one day, as /install-rate counts one.
+    for (let i = 0; i < 30; i++) {
+      const t = `N2${String(i).padStart(4, "0")}`;
+      addPlane(db, t, "Starlink");
+      db.query("UPDATE starlink_planes SET DateFound = '2025-12-03' WHERE TailNumber = ?").run(t);
       addFleet(db, t, "confirmed", {
         aircraftType: "Boeing 737-924(ER)",
         verifiedWifi: "Starlink",
@@ -143,11 +225,13 @@ describe("the page", () => {
     expect(block).not.toBeNull();
     const data = JSON.parse(block?.[1] ?? "{}") as HangarReplayData;
     expect(data.from).toBe("2025-03-14");
-    expect(data.days.flatMap(([, t]) => t.split(" ")).sort()).toEqual([
-      "N10001",
-      "N10002",
-      "N10003",
-    ]);
+    const tails = data.days.flatMap(([, t]) => t.split(" "));
+    expect(tails).toHaveLength(33);
+    expect(tails).toContain("N10001");
+    // The import day is the one /install-rate draws as one, marked with its 30.
+    expect(data.imports).toEqual([[spanDays("2025-03-14", "2025-12-03"), 30]]);
+    expect(text).toContain("a data import on Dec 3, 2025 added 30 aircraft at once");
+    expect(text).toContain('class="hangar-replay-mark"');
     // Shown only by the page's script: no button that does nothing without it.
     expect(text).toMatch(/<div class="js-replay [^"]*"[^>]* hidden=""/);
     expect(text).toMatch(/<p class="js-replay-note [^"]*" hidden=""/);

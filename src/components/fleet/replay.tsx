@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { HANGAR_REPLAY_DATA_ID, type HangarReplayData, spanDays } from "../../client/hangar-replay";
 import { isStarlinkProvider } from "../../database/sql/equipped";
 import type { FleetFamily } from "../../types";
@@ -15,11 +16,17 @@ const isoDay = (day: number) => new Date(day * DAY_SEC * 1000).toISOString().sli
  * day lights on the last frame, so the replay never states a day it doesn't
  * have and still ends on the hangar's own count. A listing day after today
  * is today's. Null with fewer than two lit squares or no span to play.
+ *
+ * `importDays` are the days /install-rate draws as a data import
+ * (excludeMassWriteDays, then lateListingDays): one load of aircraft fitted
+ * over the months before. The replay marks them rather than playing one as a
+ * day's installs, so both pages agree on what an import day is.
  */
 export function hangarReplay(
   families: readonly FleetFamily[],
   listed: ReadonlyMap<string, number | null>,
-  nowSec: number
+  nowSec: number,
+  importDays: readonly string[] = []
 ): HangarReplayData | null {
   const lit = families
     .filter((f) => !f.outsideProgramme)
@@ -43,6 +50,11 @@ export function hangarReplay(
     const offset = (d ?? today) - first;
     byDay.set(offset, [...(byDay.get(offset) ?? []), tail]);
   }
+  const imports = importDays
+    .map((iso) => Math.round(Date.parse(`${iso}T00:00:00Z`) / 1000 / DAY_SEC) - first)
+    .filter((d) => d >= 0 && d < today - first && byDay.has(d))
+    .sort((a, b) => a - b)
+    .map((d) => [d, byDay.get(d)?.length ?? 0] as [number, number]);
   return {
     from: isoDay(first),
     to: isoDay(today),
@@ -50,7 +62,19 @@ export function hangarReplay(
       .sort(([a], [b]) => a - b)
       .map(([d, tails]) => [d, tails.sort().join(" ")] as [number, string]),
     undated,
+    imports,
   };
+}
+
+/** "a data import on Dec 3, 2025 added 121 aircraft at once", each import
+ * the replay marks, joined; "" with none. */
+export function importClause(data: HangarReplayData): string {
+  return data.imports
+    .map(
+      ([d, n]) =>
+        `a data import on ${shortDate(Date.parse(`${data.from}T00:00:00Z`) / 1000 + d * DAY_SEC)} added ${fmt(n)} aircraft at once`
+    )
+    .join(", and ");
 }
 
 /**
@@ -63,6 +87,8 @@ export function hangarReplay(
 export function HangarReplayControl({ data }: { data: HangarReplayData }) {
   const last = spanDays(data.from, data.to);
   const total = data.days.reduce((n, [, tails]) => n + tails.split(" ").length, 0);
+  const imports = importClause(data);
+  const one = data.imports.length === 1;
   return (
     <>
       <div className="js-replay hangar-replay sticky top-0 z-10 py-2 md:max-w-3xl" hidden>
@@ -81,8 +107,9 @@ export function HangarReplayControl({ data }: { data: HangarReplayData }) {
             <span className="js-replay-count font-display text-2xl text-accent tabular-nums">
               {fmt(total)}
             </span>{" "}
-            <span className="text-sm text-secondary">with Starlink</span>{" "}
-            <span className="js-replay-date block text-xs text-muted tabular-nums">Today</span>
+            <span className="js-replay-noun text-sm text-secondary">with Starlink</span>{" "}
+            <span className="js-replay-date block text-xs text-muted tabular-nums">Today</span>{" "}
+            <span className="js-replay-import hangar-replay-import text-xs text-secondary" hidden />
           </p>{" "}
           <button
             type="button"
@@ -92,15 +119,27 @@ export function HangarReplayControl({ data }: { data: HangarReplayData }) {
             Done
           </button>
         </div>{" "}
-        <input
-          type="range"
-          className="js-replay-scrub hangar-replay-scrub block w-full"
-          min={0}
-          max={last}
-          step={1}
-          defaultValue={last}
-          aria-label="Day of the rollout"
-        />
+        <div className="relative">
+          <input
+            type="range"
+            className="js-replay-scrub hangar-replay-scrub block w-full"
+            min={0}
+            max={last}
+            step={1}
+            defaultValue={last}
+            aria-label="Day of the rollout"
+          />
+          {/* Each import day, marked on the track as /install-rate draws its
+              step: dashed, apart from the line. */}
+          {data.imports.map(([d]) => (
+            <span
+              key={d}
+              aria-hidden="true"
+              className="hangar-replay-mark"
+              style={{ "--at": d / last } as CSSProperties}
+            />
+          ))}
+        </div>
         <span className="js-replay-status sr-only" aria-live="polite" />
         <script
           type="application/json"
@@ -112,6 +151,14 @@ export function HangarReplayControl({ data }: { data: HangarReplayData }) {
       <p className="js-replay-note mb-4 text-xs text-muted" hidden>
         From {shortDate(data.from)} to today. Each aircraft lights on the day this tracker first
         listed it{data.undated > 0 ? `; ${fmt(data.undated)} with no listing date light last` : ""}.
+        {imports && (
+          <>
+            {" "}
+            Not every listing is an install: {imports}. Those aircraft were fitted over the months
+            before, on days we don't have, so the counts before {one ? "it" : "each"} are too low.
+            The dashed mark on the slider is {one ? "that day" : "each such day"}.
+          </>
+        )}
       </p>
     </>
   );

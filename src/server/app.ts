@@ -426,7 +426,12 @@ import {
 } from "../utils/constants";
 import { deadlinePassed } from "../utils/deadline";
 import { article } from "../utils/grammar";
-import { computeInstallRate, hasInstallRateContent } from "../utils/install-rate";
+import {
+  computeInstallRate,
+  excludeMassWriteDays,
+  hasInstallRateContent,
+  lateListingDays,
+} from "../utils/install-rate";
 import { createLogThrottle } from "../utils/log-throttle";
 import { error as logError, info as logInfo, warn as logWarn } from "../utils/logger";
 import {
@@ -6256,10 +6261,19 @@ function listedWithoutPage(ctx: RequestContext, families: FleetPageData["familie
 
 /** The hangar's replay, on a site whose listing dates the rollout outlook
  * backtested (United's): elsewhere a listing day can be a whole type settling
- * at once, which would play as a rollout that never happened. */
+ * at once, which would play as a rollout that never happened. Its import days
+ * are the ones /install-rate draws as a data import, by the same two steps. */
 function fleetHangarReplay(ctx: RequestContext, data: FleetPageData): HangarReplayData | null {
   const listed = ctx.reader.getListingTimes();
-  return listed ? hangarReplay(data.families, listed, unixNow()) : null;
+  if (!listed) return null;
+  const split = excludeMassWriteDays(ctx.reader.getDailyInstalls());
+  const { imports } = lateListingDays(split.excluded, split.kept);
+  return hangarReplay(
+    data.families,
+    listed,
+    unixNow(),
+    imports.map((d) => d.day)
+  );
 }
 
 const fleetPage: Handler = (ctx) => {

@@ -8,6 +8,11 @@
  *
  * With reduced motion asked for, Play steps a month at a time with no pop on
  * the squares, and the slider still reaches any day.
+ *
+ * A data import (the days /install-rate draws as one) is marked, not played
+ * as a day's installs: Play holds on its frame with a label saying what it
+ * is, its squares light without the pop, and every frame before it says one
+ * is still to come, since those counts are short by the aircraft it adds.
  */
 import { fmt, shortDate } from "../components/ui/format";
 import { HANGAR_ID, countHangarReplay } from "./view-count";
@@ -16,7 +21,8 @@ import { HANGAR_ID, countHangarReplay } from "./view-count";
 export const HANGAR_REPLAY_DATA_ID = "hangar-replay-data";
 
 export interface HangarReplayData {
-  /** The first listing day, YYYY-MM-DD (UTC): the replay's first frame, all unlit. */
+  /** The first listing day, YYYY-MM-DD (UTC): the replay's first frame, with
+   * that day's aircraft lit. */
   from: string;
   /** Today, YYYY-MM-DD (UTC): the last frame, today's count. */
   to: string;
@@ -25,12 +31,20 @@ export interface HangarReplayData {
   days: Array<[day: number, tails: string]>;
   /** How many of those tails had no listing day. */
   undated: number;
+  /** Data import days, as days after `from`, ascending, each with how many of
+   * the replay's aircraft it listed. */
+  imports: Array<[day: number, aircraft: number]>;
 }
 
 /** About as long as a short clip: the whole span, played through, in this many ms. */
 export const REPLAY_MS = 14_000;
 /** Reduced motion: one month a step, this far apart. */
 export const STEP_MS = 900;
+/** More squares than this lit by one draw (a slider jump) light without the
+ * pop: a hundred popping at once is a flash, not a rollout. */
+export const QUIET_OVER = 24;
+/** Play stands this long on an import's frame, so its label can be read. */
+export const IMPORT_HOLD_MS = 2_400;
 
 const DAY_MS = 86_400_000;
 const dayMs = (iso: string) => Date.parse(`${iso}T00:00:00Z`);
@@ -62,12 +76,39 @@ export function nextMonth(from: string, offset: number, last: number): number {
   return Math.min(last, Math.round((next - dayMs(from)) / DAY_MS));
 }
 
+/**
+ * What the bar says beside a frame's date about the imports: on an import's
+ * day, what it is; before the next one, that it is still to come. "" after
+ * the last.
+ */
+export function importNote(
+  from: string,
+  imports: HangarReplayData["imports"],
+  day: number
+): string {
+  const on = imports.find(([d]) => d === day);
+  if (on) return `Data import: ${fmt(on[1])} listed at once, fitted earlier`;
+  const next = imports.find(([d]) => d > day);
+  return next ? `${fmt(next[1])} more come in a data import on ${replayDate(from, next[0])}` : "";
+}
+
+/** The first import day after `day` and no later than `to`, else null. */
+export function importBetween(
+  imports: HangarReplayData["imports"],
+  day: number,
+  to: number
+): number | null {
+  const hit = imports.find(([d]) => d > day && d <= to);
+  return hit ? hit[0] : null;
+}
+
 function readData(): HangarReplayData | null {
   const el = document.getElementById(HANGAR_REPLAY_DATA_ID);
   if (!el?.textContent) return null;
   try {
     const data = JSON.parse(el.textContent) as HangarReplayData;
-    return Array.isArray(data.days) && spanDays(data.from, data.to) > 0 ? data : null;
+    if (!Array.isArray(data.days) || !(spanDays(data.from, data.to) > 0)) return null;
+    return { ...data, imports: Array.isArray(data.imports) ? data.imports : [] };
   } catch {
     return null;
   }
@@ -85,6 +126,8 @@ export function initHangarReplay(): void {
   const glyph = root.querySelector<HTMLElement>(".js-replay-glyph");
   const count = root.querySelector<HTMLElement>(".js-replay-count");
   const date = root.querySelector<HTMLElement>(".js-replay-date");
+  const noun = root.querySelector<HTMLElement>(".js-replay-noun");
+  const flag = root.querySelector<HTMLElement>(".js-replay-import");
   const status = root.querySelector<HTMLElement>(".js-replay-status");
   if (!play || !done || !scrub || !label || !glyph || !count || !date || !status) return;
 
@@ -111,10 +154,12 @@ export function initHangarReplay(): void {
   const order: HTMLElement[] = [];
   const famOf: number[] = [];
   const dayAt: number[] = [];
+  const importDays = new Set(data.imports.map(([d]) => d));
   for (const [day, tails] of data.days) {
     for (const tail of tails.split(" ")) {
       const sq = byTail.get(tail);
       if (!sq) continue;
+      if (importDays.has(day)) sq.el.classList.add("replay-imported");
       order.push(sq.el);
       famOf.push(sq.fam);
       dayAt.push(day);
@@ -137,8 +182,13 @@ export function initHangarReplay(): void {
   let finished = false;
 
   const dateText = (d: number) => (d >= last ? "Today" : replayDate(data.from, d));
+  // Today's figure is the hangar's; a past frame's is what was listed by then.
+  const nounText = (d: number) => (d >= last ? "with Starlink" : "listed");
+  const noteText = (d: number) => (d >= last ? "" : importNote(data.from, data.imports, d));
   const say = () => {
-    status.textContent = `${dateText(day)}: ${fmt(shown)} aircraft with Starlink.`;
+    const d = Math.floor(day);
+    const note = noteText(d);
+    status.textContent = `${dateText(d)}: ${fmt(shown)} aircraft ${nounText(d)}.${note ? ` ${note}.` : ""}`;
   };
   const setButton = (state: "play" | "pause" | "replay") => {
     glyph.textContent = state === "pause" ? "❚❚" : state === "replay" ? "↺" : "▶";
@@ -149,9 +199,11 @@ export function initHangarReplay(): void {
     day = Math.max(0, Math.min(last, d));
     const k = litThrough(dayAt, Math.floor(day));
     const moved = new Set<number>();
+    const quiet = k - shown > QUIET_OVER;
     while (shown < k) {
       famLit[famOf[shown]]++;
       moved.add(famOf[shown]);
+      order[shown].classList.toggle("replay-quiet", quiet);
       order[shown++].classList.add("replay-lit");
     }
     while (shown > k) {
@@ -160,10 +212,21 @@ export function initHangarReplay(): void {
       moved.add(famOf[shown]);
     }
     for (const f of moved) famFigure(f);
+    const at = Math.floor(day);
     count.textContent = fmt(shown);
-    date.textContent = dateText(Math.floor(day));
-    scrub.value = String(Math.floor(day));
-    scrub.setAttribute("aria-valuetext", `${dateText(Math.floor(day))}, ${fmt(shown)} aircraft`);
+    date.textContent = dateText(at);
+    if (noun) noun.textContent = nounText(at);
+    const note = noteText(at);
+    if (flag) {
+      flag.textContent = note;
+      flag.hidden = note === "";
+      flag.classList.toggle("is-import", importDays.has(at));
+    }
+    scrub.value = String(at);
+    scrub.setAttribute(
+      "aria-valuetext",
+      `${dateText(at)}, ${fmt(shown)} aircraft${note ? `. ${note}` : ""}`
+    );
   };
 
   const stop = () => {
@@ -204,9 +267,12 @@ export function initHangarReplay(): void {
     }
     setButton("pause");
     if (calm()) {
-      // The first day's frame stands a step before the first month moves.
+      // The first day's frame stands a step before the first month moves; an
+      // import's day is a step of its own, so its label is shown.
       timer = window.setInterval(() => {
-        const next = nextMonth(data.from, Math.floor(day), last);
+        const at = Math.floor(day);
+        const month = nextMonth(data.from, at, last);
+        const next = importBetween(data.imports, at, month) ?? month;
         if (next >= last) reachedEnd();
         else draw(next);
       }, STEP_MS);
@@ -214,11 +280,26 @@ export function initHangarReplay(): void {
     }
     const msPerDay = REPLAY_MS / last;
     let prev: number | undefined;
+    let holdUntil = 0;
     const tick = (now: number) => {
       // A tab in the background pauses frames; time away is not played.
       const dt = prev === undefined ? 0 : Math.min(now - prev, 100);
       prev = now;
-      const next = day + dt / msPerDay;
+      if (now < holdUntil) {
+        frame = requestAnimationFrame(tick);
+        return;
+      }
+      let next = day + dt / msPerDay;
+      // Stop on an import's day rather than run through it in a frame.
+      const held = importBetween(data.imports, Math.floor(day), Math.floor(next));
+      if (held !== null) {
+        next = held;
+        holdUntil = now + IMPORT_HOLD_MS;
+        draw(next);
+        say();
+        frame = requestAnimationFrame(tick);
+        return;
+      }
       if (next >= last) {
         reachedEnd();
         return;
@@ -244,6 +325,8 @@ export function initHangarReplay(): void {
     day = last;
     count.textContent = fmt(order.length);
     date.textContent = dateText(last);
+    if (noun) noun.textContent = nounText(last);
+    if (flag) flag.hidden = true;
     scrub.value = String(last);
     done.hidden = true;
     setButton("play");

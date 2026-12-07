@@ -1,7 +1,8 @@
 /**
  * The hangar's replay on United's fleet list, in Chromium, on a phone: Play,
  * the slider, the end on today's count, Done, reduced motion's month steps,
- * and the two counts the page sends, as the server counts them.
+ * a data import's day marked and held, and the two counts the page sends, as
+ * the server counts them.
  *
  * Served on a loopback port by createApp(db).dispatch, as
  * tests/fleet-hangar-in-browser.test.ts does; no other host is reachable.
@@ -41,6 +42,9 @@ const PERSON =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
 const PHONE = { width: 375, height: 548 };
 const DAY_MS = 86_400_000;
+/** One day takes this many listings at once, as an import does. */
+const IMPORTED = 120;
+const IMPORT_DAY = new Date(Date.now() - 200 * DAY_MS).toISOString().slice(0, 10);
 
 let db: Database;
 let browser: Browser;
@@ -88,6 +92,9 @@ const state = (page: Page) =>
           .length ?? -1,
       count: q(".js-replay-count")?.textContent ?? "",
       date: q(".js-replay-date")?.textContent ?? "",
+      noun: q(".js-replay-noun")?.textContent ?? "",
+      importNote: q(".js-replay-import")?.hidden ? "" : (q(".js-replay-import")?.textContent ?? ""),
+      onImport: !!q(".js-replay-import")?.classList.contains("is-import"),
       label: q(".js-replay-label")?.textContent ?? "",
       done: !q(".js-replay-done")?.hidden,
       scrub: Number((q(".js-replay-scrub") as HTMLInputElement | null)?.value),
@@ -112,6 +119,7 @@ describe.skipIf(!CHROMIUM)("the hangar's replay in a browser", () => {
       const back = Math.floor(((tails.length - i) * 400) / tails.length);
       set.run(new Date(Date.now() - back * DAY_MS).toISOString().slice(0, 10), t);
     });
+    for (const { t } of tails.slice(300, 300 + IMPORTED)) set.run(IMPORT_DAY, t);
     const app = createApp(db);
     const host = SITES.united.canonicalHost;
     server = Bun.serve({
@@ -193,6 +201,14 @@ describe.skipIf(!CHROMIUM)("the hangar's replay in a browser", () => {
       expect(mid.lit).toBeLessThan(mid.starlinkSquares);
       expect(mid.date).toMatch(/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/);
       expect(mid.count).toBe(mid.lit.toLocaleString("en-US"));
+      // A jump lights its squares without the pop: no flash of hundreds at once.
+      const popping = await t.page.evaluate(
+        () =>
+          [...document.querySelectorAll(".replay-lit")].filter(
+            (el) => getComputedStyle(el).animationName === "replay-pop"
+          ).length
+      );
+      expect(popping).toBe(0);
       // A scrub is not a play: nothing was counted.
       await t.page.waitForTimeout(200);
       expect(plays()).toEqual([]);
@@ -217,6 +233,86 @@ describe.skipIf(!CHROMIUM)("the hangar's replay in a browser", () => {
       expect(after.lit).toBe(0);
       expect(after.done).toBe(false);
       expect(after.label).toBe("Play");
+    } finally {
+      await t.close();
+    }
+  });
+
+  flow("an import's day: still to come before it, then Play holds on it, labelled", async () => {
+    const t = await open();
+    try {
+      const marks = await t.page.locator(".hangar-replay-mark").count();
+      expect(marks).toBe(1);
+      const scrub = t.page.locator(".js-replay-scrub");
+      await scrub.fill("10");
+      const before = await state(t.page);
+      expect(before.noun).toBe("listed");
+      expect(before.importNote).toMatch(
+        new RegExp(`^${IMPORTED} more come in a data import on [A-Z][a-z]{2} \\d{1,2}, \\d{4}$`)
+      );
+      expect(before.onImport).toBe(false);
+
+      await scrub.fill("0");
+      await t.page.click(".js-replay-play");
+      await t.page.waitForFunction(
+        () => document.querySelector(".js-replay-import")?.classList.contains("is-import"),
+        undefined,
+        { timeout: 10_000 }
+      );
+      const on = await state(t.page);
+      expect(on.importNote).toBe(`Data import: ${IMPORTED} listed at once, fitted earlier`);
+      expect(on.count).toBe(on.lit.toLocaleString("en-US"));
+      // Held long enough to read: a second on, still that day.
+      await t.page.waitForTimeout(1_000);
+      const held = await state(t.page);
+      expect(held.date).toBe(on.date);
+      expect(held.onImport).toBe(true);
+      expect(held.label).toBe("Pause");
+      // Then on to today, on the hangar's own count.
+      await t.page.waitForFunction(
+        () => document.querySelector(".js-replay-label")?.textContent === "Replay",
+        undefined,
+        { timeout: 20_000 }
+      );
+      const end = await state(t.page);
+      expect(end.date).toBe("Today");
+      expect(end.noun).toBe("with Starlink");
+      expect(end.importNote).toBe("");
+      expect(end.lit).toBe(end.starlinkSquares);
+      expect(end.count).toBe(end.starlinkSquares.toLocaleString("en-US"));
+    } finally {
+      await t.close();
+    }
+  });
+
+  flow("with reduced motion, an import's day is a step of its own", async () => {
+    const t = await open("reduce");
+    try {
+      const imp = Math.round(
+        (Date.parse(IMPORT_DAY) -
+          Date.parse(
+            await t.page.evaluate(
+              () =>
+                (
+                  JSON.parse(
+                    document.getElementById("hangar-replay-data")?.textContent ?? "{}"
+                  ) as { from: string }
+                ).from
+            )
+          )) /
+          DAY_MS
+      );
+      await t.page.locator(".js-replay-scrub").fill(String(imp - 1));
+      await t.page.click(".js-replay-play");
+      await t.page.waitForTimeout(1_200);
+      const s = await state(t.page);
+      expect(s.scrub).toBe(imp);
+      expect(s.onImport).toBe(true);
+      const animated = await t.page.evaluate(() => {
+        const lit = document.querySelector(".replay-imported.replay-lit");
+        return lit ? getComputedStyle(lit).animationName : "missing";
+      });
+      expect(animated).toBe("none");
     } finally {
       await t.close();
     }
