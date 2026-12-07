@@ -15,6 +15,7 @@ import type {
   AnswerKind,
   ExtensionLineAction,
   FleetPart,
+  HangarReplayAction,
   PlanVia,
   RouteLineAction,
   RouteLineAnswer,
@@ -223,6 +224,11 @@ export function arrivedAnswerView(
 /** A part of a fleet list on the screen: the page, or its hangar. */
 export function countFleetView(part: FleetPart, screen: ScreenWidth): void {
   send(`${part} ${screen}`);
+}
+
+/** The hangar's replay: Play pressed from the first day, or a play that reached today. */
+export function countHangarReplay(action: HangarReplayAction): void {
+  send(`replay ${action}`);
 }
 
 /** The fleet list's hangar section ("Every aircraft"), drawn by

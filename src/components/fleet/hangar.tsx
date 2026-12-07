@@ -1,4 +1,5 @@
 import { type CSSProperties, Fragment } from "react";
+import type { HangarReplayData } from "../../client/hangar-replay";
 import { HANGAR_ID } from "../../client/view-count";
 import { isStarlinkProvider } from "../../database/sql/equipped";
 import type {
@@ -14,6 +15,7 @@ import { H2, SECTION_WIDE, SkipLink, SkipTarget, TextGap } from "../layout";
 import { fmt, pct } from "../ui/format";
 import { type PipelineMap, fittingPhrase, pipelinePhrase } from "./pipeline";
 import { PROVIDER_LABEL, PROVIDER_ORDER, ProviderLegend, WIFI_CLASS } from "./providers";
+import { HangarReplayControl } from "./replay";
 import {
   type AirlineTypeCount,
   type FleetTypeLink,
@@ -180,6 +182,7 @@ function FamilyBlock({
   typeLinks,
   labels,
   airlineCounts,
+  replayable = false,
 }: {
   fam: FleetFamily;
   marks: TailMarks;
@@ -187,6 +190,8 @@ function FamilyBlock({
   typeLinks: Map<string, FleetTypeLink>;
   labels: Record<WifiProvider, string>;
   airlineCounts?: ReadonlyMap<string, AirlineTypeCount>;
+  /** The hangar has a replay: a slot for the block's running count beside its figure. */
+  replayable?: boolean;
 }) {
   const spec = AIRCRAFT_SPECS[fam.family];
   // The type page's own figure, as /fleet's bars give it; the squares below
@@ -224,7 +229,7 @@ function FamilyBlock({
             <span className="block truncate">{name}</span>{" "}
             {spec && <SpecCard id={specId} name={name} spec={spec} />}
           </span>{" "}
-          <span className="text-xs text-muted tabular-nums">
+          <span className="text-xs text-muted tabular-nums fam-figure">
             {per?.rosterShort ? (
               <>
                 {fmt(per.count)} connected, per {per.owner}
@@ -249,6 +254,14 @@ function FamilyBlock({
               </>
             )}
           </span>
+          {/* Today's figure gives way to the replay's running count while it
+              plays (client/hangar-replay.ts). */}
+          {replayable && (
+            <span
+              aria-hidden="true"
+              className="js-fam-replay fam-replay-figure text-xs text-muted tabular-nums"
+            />
+          )}
         </div>{" "}
         {details("fam-details-head shrink-0 text-xs text-accent hover:underline")}
       </div>{" "}
@@ -272,6 +285,7 @@ export function HangarFloor({
   typeLinks,
   labels = PROVIDER_LABEL,
   airlineCounts,
+  replay,
 }: {
   families: FleetFamily[];
   marks: TailMarks;
@@ -279,6 +293,8 @@ export function HangarFloor({
   labels?: Record<WifiProvider, string>;
   /** Types whose page leads with the airline's own figure. */
   airlineCounts?: ReadonlyMap<string, AirlineTypeCount>;
+  /** The rollout's replay over these squares, where the site has one (replay.tsx). */
+  replay?: HangarReplayData | null;
 }) {
   const hangarFamilies = families.filter((f) => !f.outsideProgramme);
   const counts = providerCounts(hangarFamilies.flatMap((f) => f.tails));
@@ -326,6 +342,7 @@ export function HangarFloor({
           </>
         }
       />
+      {replay && <HangarReplayControl data={replay} />}{" "}
       <div className="fam-container">
         {hangarFamilies.map((fam) => (
           <Fragment key={fam.family}>
@@ -336,6 +353,7 @@ export function HangarFloor({
               typeLink={typeLinks.get(fam.family)}
               typeLinks={typeLinks}
               airlineCounts={airlineCounts}
+              replayable={!!replay}
             />{" "}
           </Fragment>
         ))}

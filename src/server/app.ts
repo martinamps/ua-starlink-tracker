@@ -276,6 +276,7 @@ import ComparePage, { type CompareSide } from "../components/compare-page";
 import EmbedPage from "../components/embed-page";
 import { breadcrumbJsonLd, faqJsonLd, homeFaqJsonLd, jsonLdBlock } from "../components/faq";
 import FleetPage, { type FleetTypeLink, fleetOpening } from "../components/fleet-page";
+import { hangarReplay } from "../components/fleet/replay";
 import { type AirlineTypeCount, familyLabel, typeRowFigure } from "../components/fleet/type-bars";
 import FreeTermsPage, { freeTermsAnswer } from "../components/free-terms-page";
 import { weeklyInstalls } from "../components/home/rollout";
@@ -295,6 +296,7 @@ import type { AirlineChartCount } from "../database/roster";
 import { reportedClause } from "../utils/reported-reason";
 import { type AssetArchive, FINGERPRINTED_ASSET, assetArchive } from "./asset-archive";
 
+import type { HangarReplayData } from "../client/hangar-replay";
 import { homeHeadline } from "../components/home/headline";
 import type { HomeInAirData } from "../components/home/in-air";
 import HubTimelinePage, {
@@ -6252,6 +6254,14 @@ function listedWithoutPage(ctx: RequestContext, families: FleetPageData["familie
     });
 }
 
+/** The hangar's replay, on a site whose listing dates the rollout outlook
+ * backtested (United's): elsewhere a listing day can be a whole type settling
+ * at once, which would play as a rollout that never happened. */
+function fleetHangarReplay(ctx: RequestContext, data: FleetPageData): HangarReplayData | null {
+  const listed = ctx.reader.getListingTimes();
+  return listed ? hangarReplay(data.families, listed, unixNow()) : null;
+}
+
 const fleetPage: Handler = (ctx) => {
   const data = ctx.reader.getProgrammeFleetPageData();
   const cfg = tenantConfig(ctx.tenant);
@@ -6318,6 +6328,7 @@ const fleetPage: Handler = (ctx) => {
       airlineCounts,
       installRateHref:
         ctx.site.features.installRatePage && hasInstallRate(ctx) ? "/install-rate" : null,
+      hangarReplay: fleetHangarReplay(ctx, data),
       basemapHref: ROUTES_BASEMAP_HREF,
       search,
       searchValue: rawQuery?.replace(/\s+/g, " ").trim().slice(0, FLEET_QUERY_MAX),

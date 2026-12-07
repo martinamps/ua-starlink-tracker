@@ -335,6 +335,44 @@
     scale: 150%;
   }
 }
+/* The hangar's replay of the rollout (client/hangar-replay.ts): while it
+   runs every square is unlit until its aircraft's day, then shows its own
+   Starlink colour; the rest stay unlit to the end. The bar over the squares
+   is the page's own ground, so the squares scrolling under it don't show
+   through the date and count. */
+.hangar-replay {
+  background: var(--color-base);
+}
+.hangar-replay-scrub {
+  accent-color: var(--color-accent);
+  min-height: 2.75rem;
+}
+.fam-replay-figure,
+.replaying .fam-figure {
+  display: none;
+}
+.replaying .fam-replay-figure {
+  display: inline;
+}
+.replaying .fam-grid > a:not(.replay-lit) {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-neutral) 30%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .replaying .fam-grid > a.replay-lit {
+    animation: replay-pop 700ms ease-out;
+  }
+}
+@keyframes replay-pop {
+  from {
+    scale: 2.4;
+    filter: brightness(1.8);
+  }
+  to {
+    scale: 1;
+    filter: none;
+  }
+}
 @media (min-width: 768px) {
   .fam-container {
     grid-template-columns: repeat(auto-fill, 118px);
