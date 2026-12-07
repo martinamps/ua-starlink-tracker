@@ -97,7 +97,7 @@ import {
 import { Fr24UnavailableError } from "./flightradar24-api";
 import { flownDepartureRecords } from "./flown-record";
 import { FR24_OUTAGE_NOTE, FR24_SHED_NOTE } from "./lookup-notes";
-import { QATAR_PUBLISHED_DAYS_FORWARD } from "./qatar-status";
+import { QATAR_AIRCRAFT_TIMING } from "./qatar-status";
 import {
   type QatarGrade,
   type QatarLeg,
@@ -552,7 +552,7 @@ export function siteShowsAircraftNotWifi(
 export function aircraftTiming(
   cfg: Pick<AirlineConfig, "code" | "verifierBackend">
 ): AircraftTiming {
-  if (cfg.code === "QR") return { by: "schedule", days: QATAR_PUBLISHED_DAYS_FORWARD };
+  if (cfg.code === "QR") return QATAR_AIRCRAFT_TIMING;
   return { by: verifierReadsWifi(cfg) ? "airline" : "source", days: SOURCE_ASSIGNMENT_DAYS };
 }
 

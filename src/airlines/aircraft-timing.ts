@@ -25,7 +25,7 @@ export const AIRLINE_ASSIGNS: AircraftTiming = { by: "airline", days: SOURCE_ASS
 
 /** "United Airlines assigns the aircraft about 2 days before departure": the
  * clause, by who names what, with no ending. */
-function knownClause(t: AircraftTiming, airlineName: string): string {
+export function knownClause(t: AircraftTiming, airlineName: string): string {
   const when = `about ${t.days} days before departure`;
   if (t.by === "schedule") return `${airlineName} publishes the aircraft type ${when}`;
   if (t.by === "source") return `We see the aircraft ${when}`;

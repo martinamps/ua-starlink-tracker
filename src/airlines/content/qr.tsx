@@ -1,3 +1,4 @@
+import { QATAR_PUBLISHED_DAYS_FORWARD } from "../../api/qatar-status";
 import { Eyebrow, SECTION_WIDE, StatValue } from "../../components/layout";
 import { fmt } from "../../components/ui/format";
 import { BY_TYPE_SUM_LABEL, ownCountAsOf, ownFigureNote } from "../published-count";
@@ -254,9 +255,9 @@ export const content: AirlineContent = {
             <p>
               The fleet roster comes from public aviation data, and per-flight aircraft types from
               Qatar Airways' flight-status systems on selected routes. Qatar publishes the aircraft
-              type about a week ahead, so dates inside that window use the published schedule.
-              Further out, the answer is a conservative estimate from the types that flight number
-              has flown recently.
+              type about {QATAR_PUBLISHED_DAYS_FORWARD} days before departure, so dates inside that
+              window use the published schedule. Further out, the answer is a conservative estimate
+              from the types that flight number has flown recently.
             </p>
           ),
         },
