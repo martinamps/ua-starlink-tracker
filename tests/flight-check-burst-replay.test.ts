@@ -459,7 +459,7 @@ describe("hostile shapes of the same burst", () => {
     // behind the held burst's two places. Held, a single caller takes only a
     // slot free now, and leaves that one.
     const own = (await personAtEachSecond(burster, { updater: true })).shedAt.length;
-    const dressed: LookupAsker = { caller: "extension", key: `api:${BURSTER}` };
+    const dressed: LookupAsker = { caller: "extension", key: `ext:${BURSTER}` };
     const one = (await personAtEachSecond(dressed, { updater: true })).shedAt.length;
     const split: Record<number, number> = {};
     for (const count of [2, 3, 10]) {
@@ -481,7 +481,7 @@ describe("hostile shapes of the same burst", () => {
     // seconds of 230; now only until its opening run has lasted
     // REFUSED_RUN_SEC, by when it has been refused far more than
     // REFUSED_RUN_COUNT times.
-    const dressed: LookupAsker = { caller: "extension", key: `api:${BURSTER}` };
+    const dressed: LookupAsker = { caller: "extension", key: `ext:${BURSTER}` };
     const { shedAt } = await personAtEachSecond(dressed);
     console.log(
       `burst replay in our extension's dress, no updater: shed at seconds [${shedAt.join(",")}]`

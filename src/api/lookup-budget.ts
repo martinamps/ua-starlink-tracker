@@ -149,8 +149,7 @@ export function queueReachMs(
 // refused once was refused again by its own pace, and held for as long as it
 // kept asking: a store build user refused once, then a pass every 15 s, got
 // 6 lookups of 61 against 13 with no hold. A burst address is refused again
-// within a second or two, so it stays held. (A fan-out caller in a long run
-// of refusals, below, is never that quiet.)
+// within a second or two, so it stays held.
 //
 // And a held caller is not held again for a refusal the hold alone brought
 // on (refusedWhileHeldCounts): one behind a job's slot (the flight updater's,
@@ -178,7 +177,7 @@ export function queueReachMs(
 // at a time, each refused card answered at once and not asked again
 // (chrome-extension/content.js). So a fan-out caller refused a queue place
 // again and again, never quiet for more than REFUSED_RUN_GAP_SEC, for
-// REFUSED_RUN_SEC (whole seconds, so fourteen to sixteen) and more often than
+// REFUSED_RUN_SEC (whole seconds, so fourteen to sixteen) and more times than
 // one pass can be (REFUSED_RUN_COUNT), is held whatever it holds and whoever's
 // slot it was behind (inLongRun). Both are needed. Each card waits on the
 // round trip to us, so on a slow connection one pass is refused for longer:

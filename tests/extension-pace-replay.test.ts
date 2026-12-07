@@ -371,7 +371,7 @@ describe("our extension and assistants at their own pace", () => {
     ["a 1.2.0 user", store, (r, at, o) => pass(r, store, at, 10, o, { lanes: 1 }), "13 of 61"],
   ];
   for (const [who, asker, onePass, before] of REFUSED_ONCE) {
-    test(`${who} refused once is held for its minute as before`, async () => {
+    test(`${who} refused once: no long run, and the lookups it got before`, async () => {
       const { lookups, run } = await both(
         (r, o) => {
           r.at(T0_MS + 100, ORDER.call, () => r.ask(asker, (outcome) => o.push(outcome)));
@@ -502,12 +502,14 @@ describe("our extension on a slower connection", () => {
       `extension at 500 ms a card, a pass extended once: ${once.lookups.join(" / ")}, ${described(once.run)}; twice: ${twice.lookups.join(" / ")}, ${described(twice.run)}`
     );
     expect(once.run.long).toBe(true);
+    expect(twice.run.long).toBe(true);
     expect(once.lookups).toEqual(["53 of 140", "39 of 140"]);
     expect(twice.lookups).toEqual(["53 of 180", "43 of 180"]);
   }, 60_000);
 
   test("users behind one address that keep the queue busy run long, and lose nothing", async () => {
-    // Held or not, one of them is always asking when a place comes free.
+    // Held or not, one of them is always asking when a place comes free:
+    // both get what they got before refusal runs counted.
     const together = await both(
       (r, o) => {
         pass(r, extension(), T0_MS, 40, o);
@@ -530,6 +532,7 @@ describe("our extension on a slower connection", () => {
     console.log(
       `extension at 500 ms a card, two users starting forty cards together: ${together.lookups.join(" / ")}, ${described(together.run)}; five users: ${five.lookups.join(" / ")}, ${described(five.run)}`
     );
+    expect(together.run.long).toBe(true);
     expect(five.run.long).toBe(true);
     expect(together.lookups).toEqual(["53 of 200", "48 of 200"]);
     expect(five.lookups).toEqual(["55 of 880", "55 of 880"]);
