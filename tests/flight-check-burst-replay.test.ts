@@ -503,6 +503,24 @@ describe("hostile shapes of the same burst", () => {
     expect(askedAtMs).toEqual([0, 2000, 4000, 30_000, 32_000, 34_000]);
   });
 
+  test("a store build user refused once is not held by its own pace: its next pass is asked as before", async () => {
+    // Three slots of others' fill the queue, and the user's card is refused.
+    // Ten seconds on, the queue is quiet, and its next pass asks card after
+    // card, each 100 ms after the last answer: every card waits only behind
+    // the user's own last slot, and is asked as it was before the hold.
+    const store: LookupAsker = { caller: "api", key: `api:${PERSON}` };
+    const calls: Call[] = [{ atMs: T0_MS + 100, asker: store, flight: "UA1" }];
+    const passMs = T0_MS + 10_000;
+    let at = 0;
+    for (let i = 0; i < 7; i++) {
+      calls.push({ atMs: passMs + at, asker: store, flight: `UA${i + 11}` });
+      at = Math.max(at, i * MIN_REQUEST_INTERVAL) + FETCH_MS + 100;
+    }
+    const { outcomes, askedAtMs } = await replay(calls, { slotsAtMs: [T0_MS, T0_MS, T0_MS] });
+    expect(outcomes).toEqual(["queue", ...Array(7).fill("asked")]);
+    expect(askedAtMs).toEqual(calls.slice(1).map((_, i) => 10_000 + i * MIN_REQUEST_INTERVAL));
+  });
+
   test("a store build user past its own share is not held once its share refills", async () => {
     // Build 1.2.0 asks one card at a time, 100 ms after each answer. Its
     // seventh card empties its share and the rest of a long pass are refused
@@ -627,11 +645,12 @@ describe("what a caller holds as its next lookup arrives", () => {
       budget.settle(key, { asked: false });
     }
     budget.refused(refused, 100);
-    expect(budget.refusedLately(refused, 100)).toBe(true);
-    expect(budget.refusedLately(refused, 100 + lookupBudget.REFUSED_HOLD_SEC)).toBe(true);
-    expect(budget.refusedLately(refused, 101 + lookupBudget.REFUSED_HOLD_SEC)).toBe(false);
-    expect(budget.refusedLately(other, 100)).toBe(false);
-    expect(budget.refusedLately("api:192.0.2.1", 100)).toBe(false);
+    const held = (key: string, at: number) => budget.held(key, at, false);
+    expect(held(refused, 100)).toBe(true);
+    expect(held(refused, 99 + lookupBudget.REFUSED_HOLD_SEC)).toBe(true);
+    expect(held(refused, 100 + lookupBudget.REFUSED_HOLD_SEC)).toBe(false);
+    expect(held(other, 100)).toBe(false);
+    expect(held("api:192.0.2.1", 100)).toBe(false);
     // Held, a caller leaves one place more, whatever it holds: one asking a
     // flight at a time takes only a slot free now, one that fans out two
     // places. Not held, as before.
@@ -645,10 +664,10 @@ describe("what a caller holds as its next lookup arrives", () => {
         [1, 1],
         [2, 5],
       ]) {
-        const reach = (refusedLately: boolean) =>
+        const reach = (held: boolean) =>
           lookupBudget.queueReachMs(
             allowance,
-            { inHand, taken, refusedLately },
+            { inHand, taken, held },
             FR24_REQUEST_MAX_QUEUE_MS,
             MIN_REQUEST_INTERVAL
           );
@@ -669,11 +688,30 @@ describe("what a caller holds as its next lookup arrives", () => {
       lookupBudget.SELF_FILLED_PLACES
     );
     budget.refused(key, 100);
-    expect(budget.refusedLately(key, 100)).toBe(false);
+    expect(budget.held(key, 100, false)).toBe(false);
     // With one in hand, the rest of the queue was others'.
     budget.settle(key, { asked: true });
     budget.refused(key, 101);
-    expect(budget.refusedLately(key, 101)).toBe(true);
+    expect(budget.held(key, 101, false)).toBe(true);
+  });
+
+  test("a held caller does not wait on itself: behind its own last slot it queues as before", () => {
+    const budget = new lookupBudget.LookupBudget();
+    const key = "api:198.51.100.23";
+    budget.take(key, SINGLE_ALLOWANCE, 100);
+    budget.settle(key, { asked: false });
+    budget.refused(key, 100);
+    // Refused just now: held, whoever took the last slot.
+    expect(budget.held(key, 101, true)).toBe(true);
+    // Quiet for OWN_TURN_QUIET_SEC, nothing in hand, its own slot last: the
+    // next slot is spaced from its own, as a store extension pass's next card.
+    const quiet = 100 + lookupBudget.OWN_TURN_QUIET_SEC;
+    expect(budget.held(key, quiet, true)).toBe(false);
+    // Someone else's slot last: held.
+    expect(budget.held(key, quiet, false)).toBe(true);
+    // A lookup still in hand: held.
+    budget.take(key, SINGLE_ALLOWANCE, quiet);
+    expect(budget.held(key, quiet, true)).toBe(true);
   });
 
   test("an address refused lately is kept past the sweep, so its hold is not forgotten", () => {
@@ -683,11 +721,11 @@ describe("what a caller holds as its next lookup arrives", () => {
       budget.take(key, SINGLE_ALLOWANCE, 100);
       budget.settle(key, { asked: false });
     }
-    budget.refused(refused, 100);
+    budget.refused(refused, 101);
     // A new caller a minute on sweeps: the idle share goes, the refused stays.
     budget.take("api:198.51.100.23", SINGLE_ALLOWANCE, 160);
     expect(budget.size).toBe(2);
-    expect(budget.refusedLately(refused, 160)).toBe(true);
+    expect(budget.held(refused, 160, false)).toBe(true);
   });
 
   test("at the cap, a share kept only for its refusal goes like any idle one", () => {
@@ -700,7 +738,7 @@ describe("what a caller holds as its next lookup arrives", () => {
     }
     budget.take("api:198.51.100.23", SINGLE_ALLOWANCE, 101);
     expect(budget.size).toBe(1);
-    expect(budget.refusedLately(keys[0], 101)).toBe(false);
+    expect(budget.held(keys[0], 101, false)).toBe(false);
   });
 
   test("a lookup that never reported back is not in hand, read the way take() counts it", () => {

@@ -29,6 +29,7 @@ import {
   type FlightRoute,
   Fr24UnavailableError,
   MIN_REQUEST_INTERVAL,
+  lastFr24SlotOwner,
 } from "./flightradar24-api";
 import {
   LookupBudget,
@@ -108,14 +109,14 @@ export function cachedFlightAssignments(
   const shareKey = asker?.key ?? null;
   const allowance = lookupAllowance(caller);
   // Read before the claim: what this caller already holds and has taken,
-  // and whether it was refused lately, decide how far into the queue this
+  // and whether it is held for a refusal, decide how far into the queue this
   // lookup may reach.
   const standing =
     shareKey === null
       ? NO_STANDING
       : {
           ...lookupBudget.standing(shareKey, allowance, now),
-          refusedLately: lookupBudget.refusedLately(shareKey, now),
+          held: lookupBudget.held(shareKey, now, lastFr24SlotOwner() === shareKey),
         };
   if (shareKey !== null && !lookupBudget.take(shareKey, allowance, now)) {
     countShed(flightNumber, "budget", caller);
@@ -402,13 +403,14 @@ export async function guardedFlightRoutes(
   const asker = currentLookupAsker();
   const caller = asker?.caller ?? "other";
   const shareKey = asker?.key ?? null;
-  // The whole queue, as before, unless its address was refused a place
-  // lately; read before the claim.
+  // The whole queue, as before, unless its address is held for a refusal;
+  // read before the claim.
   const maxWaitMs = queueReachMs(
     lookupAllowance(caller),
     {
       ...NO_STANDING,
-      refusedLately: shareKey !== null && lookupBudget.refusedLately(shareKey, nowSec),
+      held:
+        shareKey !== null && lookupBudget.held(shareKey, nowSec, lastFr24SlotOwner() === shareKey),
     },
     FR24_REQUEST_MAX_QUEUE_MS,
     MIN_REQUEST_INTERVAL
