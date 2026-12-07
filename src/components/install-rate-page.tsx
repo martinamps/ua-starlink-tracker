@@ -19,7 +19,14 @@ import { type CiteStat, CiteThis } from "./cite-this";
 import type { Link } from "./layout";
 import { EYEBROW, PANEL, PageHeader, PageShell, SECTION, StatInline } from "./layout";
 import { MonthAccountLinks, type MonthSummary } from "./month-account-links";
-import { deadlineWords, reachedSince, stoodAtDeadline } from "./target-words";
+import {
+  citedStanding,
+  deadlineWords,
+  reachedSince,
+  standingSentence,
+  stoodAtDeadline,
+  storedDeadlineTarget,
+} from "./target-words";
 import { fmt, monthYear, pct, probLabel } from "./ui/format";
 import { Pill, type Tone } from "./ui/tone";
 
@@ -368,6 +375,47 @@ export function whenAnswer(
         ){ours}.
       </>
     ),
+  };
+}
+
+/** What the page's head says once a stated count's day is over and this site
+ * stored its count for that day: the title (candidates, longest first, for
+ * the caller's length rule), the description, and the citation. */
+export interface DeadlineHead {
+  target: TargetProjection;
+  titles: string[];
+  description: string;
+  cite: string;
+}
+
+const titleCase = (words: string) => words.replace(/\b[a-z]/g, (c) => c.toUpperCase());
+
+/**
+ * The head of a tenant's own pace page after the day of a count its airline
+ * stated: our stored count that day beside the airline's figure, in the words
+ * the body gives it (target-words.ts). "vs." and "short of", never a verdict:
+ * only the airline's own figure can say whether it met its target. Null
+ * before the day is over and where no count was stored for it, and the page
+ * keeps its everyday head.
+ */
+export function deadlineHead(a: AirlineInstallRate): DeadlineHead | null {
+  const p = storedDeadlineTarget(a.stats.projections);
+  const at = p?.atDeadline;
+  const sentence = p && standingSentence(p, a.shortName);
+  const cite = p && citedStanding(p, a.shortName, a.noun);
+  if (!p || !at || !sentence || !cite || !p.target.countWords) return null;
+  const day = formatFactDate(p.target.deadline);
+  const count = fmt(at.count);
+  const stated = titleCase(p.target.countWords);
+  return {
+    target: p,
+    titles: [
+      `${a.shortName} Starlink Count on ${day}: ${count} vs. ${stated}`,
+      `${a.shortName} Starlink on ${day}: ${count} vs. ${stated}`,
+      `${a.shortName} Starlink Count on ${day}: ${count}`,
+    ],
+    description: `${sentence} Installs per month and pace against ${a.shortName}'s stated targets, with sources.`,
+    cite,
   };
 }
 
