@@ -470,6 +470,8 @@ import {
   type SocketPeer,
   arrivalPath,
   cameThroughCloudflare,
+  capBucket,
+  capKeyKind,
   clientIp,
   isLocalCaller,
   unforgeableIp,
@@ -9111,8 +9113,11 @@ export function createApp(
     );
   };
 
+  // Keyed by capBucket, like the lookup share: an IPv6 caller is its /64, so
+  // a host handed the whole /64 can't take a fresh address per call and
+  // never meet the limit. It also keeps the map no larger than per address.
   function rateLimited(ip: string, bucket: string, now: number): boolean {
-    const key = `${bucket}:${ip}`;
+    const key = `${bucket}:${capBucket(ip)}`;
     if (now - lastSweep > API_RATE_WINDOW_MS) {
       for (const [k, ts] of ipHits) {
         const kept = ts.filter((t) => now - t < API_RATE_WINDOW_MS);
@@ -9378,6 +9383,9 @@ export function createApp(
           tenant: tenantScope(tenant),
           airline: httpAirlineTag(tenant),
           bucket: limitBucket,
+          // What one count covered: an IPv4 address, an IPv6 /64, or an IPv6
+          // address kept whole. Says how often a shared /64 meets the limit.
+          key_kind: capKeyKind(callerIp),
           ...requestClientTags(req, url),
         };
         // Pages are what search engines index: a DNS-verified Googlebot or

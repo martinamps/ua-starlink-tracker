@@ -40,6 +40,9 @@
  *                    settle | reconfirm (closed unions in united-check-budget.ts) (2, 2);
  *                    united_check.due_no_flight carries class alone
  *   bucket:          api | mcp | page — http.rate_limited only (the limiter's meter) (3)
+ *   key_kind:        v4 | v6_64 | v6_addr | other — http.rate_limited and
+ *                    http.rate_limit_exempt only: what one limiter count
+ *                    covered (client-ip.ts capKeyKind)                   (4)
  *   address_group:   http.body_unsized only: cloudflare | no_peer | local |
  *                    no_hop | unlisted_edge | direct | other
  *                    (normalizeArrivalPath, the same words as
@@ -1320,8 +1323,9 @@ export const COUNTERS = {
   // A new SEC filing surfaced for anchor review — tags: company, form, airline
   SEC_FILING_SEEN: "sec.filing_seen",
 
-  // Per-IP rate limit triggered on a metered surface — tags: route, tenant,
-  //   airline, bucket (api|mcp|page), client_class, ext_version (extension
+  // Per-caller rate limit (an IPv4 address or an IPv6 /64) triggered on a
+  //   metered surface — tags: route, tenant, airline, bucket (api|mcp|page),
+  //   key_kind, client_class, ext_version (extension
   //   traffic), fetch_purpose (an assistant company's fetchers)
   HTTP_RATE_LIMITED: "http.rate_limited",
   // Over the page limit but served: a reverse-DNS-verified search crawler —
