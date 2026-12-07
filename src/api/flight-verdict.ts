@@ -29,6 +29,7 @@ import {
   type FlightRoute,
   Fr24UnavailableError,
   MIN_REQUEST_INTERVAL,
+  lastFr24SlotOwner,
 } from "./flightradar24-api";
 import {
   LookupBudget,
@@ -107,10 +108,16 @@ export function cachedFlightAssignments(
   const caller = callerOverride ?? asker?.caller ?? "other";
   const shareKey = asker?.key ?? null;
   const allowance = lookupAllowance(caller);
-  // Read before the claim: what this caller already holds and has taken
-  // decides how far into the queue this lookup may reach.
+  // Read before the claim: what this caller already holds and has taken,
+  // and whether it is held for a refusal, decide how far into the queue this
+  // lookup may reach.
   const standing =
-    shareKey === null ? NO_STANDING : lookupBudget.standing(shareKey, allowance, now);
+    shareKey === null
+      ? NO_STANDING
+      : {
+          ...lookupBudget.standing(shareKey, allowance, now),
+          held: lookupBudget.held(shareKey, now, lastFr24SlotOwner() === shareKey),
+        };
   if (shareKey !== null && !lookupBudget.take(shareKey, allowance, now)) {
     countShed(flightNumber, "budget", caller);
     return Promise.reject(new Fr24UnavailableError("shed: budget"));
@@ -166,6 +173,12 @@ export function cachedFlightAssignments(
     (err) => {
       if (isQueueShed(err)) {
         settleShare(false);
+        if (shareKey !== null)
+          lookupBudget.refused(
+            shareKey,
+            now,
+            standing.held ? { lastSlotOwner: lastFr24SlotOwner() } : undefined
+          );
         refundFr24Token();
         // Requests that joined this promise are not counted: one FR24 slot
         // was refused, and the tag names who asked for it.
@@ -335,10 +348,19 @@ function openFr24Breaker(nowSec: number): void {
   warn(`FR24 throttled the request path; shedding live lookups for ${backoff / 60} min`);
 }
 
-type RouteFetcher = (flightNumber: string, targetDateUnix?: number) => Promise<FlightRoute[]>;
-const defaultRouteFetcher: RouteFetcher = (flightNumber, targetDateUnix) =>
+type RouteFetcher = (
+  flightNumber: string,
+  targetDateUnix?: number,
+  /** How long this lookup may wait for a queue place. */
+  maxWaitMs?: number
+) => Promise<FlightRoute[]>;
+const defaultRouteFetcher: RouteFetcher = (
+  flightNumber,
+  targetDateUnix,
+  maxWaitMs = FR24_REQUEST_MAX_QUEUE_MS
+) =>
   fr24.getFlightRoutes(flightNumber, targetDateUnix, {
-    maxWaitMs: FR24_REQUEST_MAX_QUEUE_MS,
+    maxWaitMs,
     deadlineMs: FR24_REQUEST_DEADLINE_MS,
   });
 let fetchRoutes: RouteFetcher = defaultRouteFetcher;
@@ -386,6 +408,16 @@ export async function guardedFlightRoutes(
   const asker = currentLookupAsker();
   const caller = asker?.caller ?? "other";
   const shareKey = asker?.key ?? null;
+  // The whole queue, as before, unless its address is held for a refusal;
+  // read before the claim.
+  const held =
+    shareKey !== null && lookupBudget.held(shareKey, nowSec, lastFr24SlotOwner() === shareKey);
+  const maxWaitMs = queueReachMs(
+    lookupAllowance(caller),
+    { ...NO_STANDING, held },
+    FR24_REQUEST_MAX_QUEUE_MS,
+    MIN_REQUEST_INTERVAL
+  );
   if (shareKey !== null && !lookupBudget.take(shareKey, lookupAllowance(caller), nowSec)) {
     countShed(flightNumber, "budget", caller, "routes");
     return null;
@@ -402,13 +434,19 @@ export async function guardedFlightRoutes(
   }
 
   try {
-    const routes = readableRoutes(await fetchRoutes(flightNumber, targetDateUnix));
+    const routes = readableRoutes(await fetchRoutes(flightNumber, targetDateUnix, maxWaitMs));
     settleShare(true);
     fr24ThrottleStreak = 0;
     return routes;
   } catch (err) {
     if (isQueueShed(err)) {
       settleShare(false);
+      if (shareKey !== null)
+        lookupBudget.refused(
+          shareKey,
+          nowSec,
+          held ? { lastSlotOwner: lastFr24SlotOwner() } : undefined
+        );
       refundFr24Token();
       countShed(flightNumber, "queue", caller, "routes");
       return null;

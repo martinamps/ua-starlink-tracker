@@ -9,6 +9,7 @@ import type { Flight } from "../types";
 import { info, warn } from "../utils/logger";
 import { sleep } from "../utils/sleep";
 import { fr24Fetch } from "./fr24-browser-transport";
+import { currentLookupAsker } from "./lookup-budget";
 
 type FlightUpdate = Pick<
   Flight,
@@ -99,6 +100,9 @@ interface FR24Response {
 // Four instances exist (server, mcp-server, flight-updater, scripts) — per-instance
 // state meant 4x the intended request rate.
 let lastRequestTime = 0;
+// Whose lookup took the slot at lastRequestTime, the one the next slot is
+// spaced from: the asking request's share key, or null for a job's own.
+let lastSlotOwner: string | null = null;
 export const MIN_REQUEST_INTERVAL = 2000; // 2s between requests to avoid 402 rate limits
 
 // The slot is claimed synchronously: reading lastRequestTime, sleeping, then
@@ -107,18 +111,26 @@ export const MIN_REQUEST_INTERVAL = 2000; // 2s between requests to avoid 402 ra
 // claiming nothing, when the slot is further out than the caller can wait.
 export function reserveFr24Slot(
   nowMs = Date.now(),
-  maxWaitMs = Number.POSITIVE_INFINITY
+  maxWaitMs = Number.POSITIVE_INFINITY,
+  owner: string | null = currentLookupAsker()?.key ?? null
 ): number | null {
   const slot = Math.max(nowMs, lastRequestTime + MIN_REQUEST_INTERVAL);
   if (slot - nowMs > maxWaitMs) return null;
   lastRequestTime = slot;
+  lastSlotOwner = owner;
   return slot - nowMs;
+}
+
+/** The share key whose lookup took the last slot claimed; null for a job's own, or none yet. */
+export function lastFr24SlotOwner(): string | null {
+  return lastSlotOwner;
 }
 
 // Tests share one process-wide slot clock; without this a test's timing
 // depends on how many slots earlier files happened to claim.
 export function resetFr24SlotClock(): void {
   lastRequestTime = 0;
+  lastSlotOwner = null;
 }
 
 export const FR24_QUEUE_SHED_MESSAGE = "shed: queue";
