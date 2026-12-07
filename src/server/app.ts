@@ -2273,6 +2273,8 @@ const MISMATCH_NOTES = {
     "Our newest attempt to check the aircraft, clean or not; null when we hold none. last_attempt_result says what it gave: read (a clean check, so last_checked_at is the same time), other_aircraft (the flight we looked up had another aircraft, so nothing was learned), error, or no_reading (the page named no provider or no aircraft). The next re-check is timed from this attempt, whatever it gave.",
   has_flight_to_check:
     "Whether we hold a coming flight of the aircraft that our re-check job can look up now: one with a plain flight number, dated tomorrow or earlier. That job picks an aircraft to look up only through such a flight, so while this is false it looks up no flight of this aircraft: an old last attempt beside false is an aircraft with no flight we can look up, not a re-check that was missed. last_attempt_at can still move while this is false. The two usual ways: a second job finds flights for itself on its own slower turn; and when either job looks up another aircraft's flight and finds this aircraft flying it, the reading is stored as a read of this aircraft. Rarer ways exist too, among them a daily tidy-up that deletes a crashed attempt's record after a week, which can step the last attempt back to an older one, and a look-up begun just before a flight leaves whose reading is stored just after it has left. last_scheduled_departure_at is the newest scheduled departure we held for the aircraft whose time has passed, up to 30 days back; null when we hold none. It is a schedule time, not a take-off we saw. Beside false it shows roughly when the aircraft's schedule ran out only where we hold no coming flight of it at all. Where false comes from coming flights we cannot look up, under an operator's callsign or dated after tomorrow, the aircraft is still scheduled and this time moves on as those flights leave.",
+  no_flight_to_check_reason:
+    "Why has_flight_to_check is false, from the same coming flights it reads; null beside true. no_coming_flight: we hold no coming flight of the aircraft at all, as for one parked or in a hangar, and last_scheduled_departure_at is roughly when its schedule ran out. callsign_only: every coming flight we hold is under an operator's callsign or has no flight number, so united.com has no page to look it up by; the aircraft is still flying. after_tomorrow: we hold a coming flight with a plain number, but it is dated after tomorrow, past the dates united.com answers for; it can be looked up once its day is near. Where an aircraft has both a callsign flight and a numbered one dated after tomorrow, it is after_tomorrow. /api/fleet-discovery counts a pending aircraft with a listing row as pending_no_flights by this same rule.",
 };
 
 const apiMismatches: Handler = ({ reader, tenant }) => {
@@ -2286,7 +2288,7 @@ const apiMismatches: Handler = ({ reader, tenant }) => {
   const feedTails = [...mismatches, ...listedNotCounted].map((r) => r.TailNumber);
   const lastChecks = fleetStats ? reader.getLastCheckTimes(feedTails) : null;
   const lastAttempts = fleetStats ? reader.getLastAttempts(feedTails) : null;
-  const checkFlights = fleetStats ? reader.getCheckFlightStates(feedTails) : null;
+  const checkFlights = fleetStats ? reader.getListedCheckFlightStates(feedTails) : null;
   const iso = (at: number | null | undefined) => (at ? new Date(at * 1000).toISOString() : null);
   const lastChecked = (tail: string) => {
     if (!lastChecks || !lastAttempts) return {};
@@ -2300,6 +2302,7 @@ const apiMismatches: Handler = ({ reader, tenant }) => {
       ...(flight && {
         has_flight_to_check: flight.hasFlight,
         last_scheduled_departure_at: iso(flight.lastScheduledAt),
+        no_flight_to_check_reason: flight.reason,
       }),
     };
   };
@@ -2368,12 +2371,16 @@ const apiFleetDiscovery: Handler = ({ reader }) => {
       operated_by: p.operated_by,
     }));
   const pending = reader.getPendingFleetTails();
-  const pendingNoFlights = pending.filter((p) =>
-    p.last_check_error?.includes("No upcoming flights")
-  );
-  const pendingCheckable = pending.filter(
-    (p) => !p.last_check_error?.includes("No upcoming flights")
-  );
+  // A listed tail's schedule is kept fresh, so it answers as /api/mismatches
+  // does. Any other pending tail has no stored schedule; discovery fetches its
+  // flights afresh each turn, so its own last turn is all we hold.
+  const flights = reader.getListedCheckFlightStates(pending.map((p) => p.tail_number));
+  const noFlight = (p: (typeof pending)[number]) => {
+    const held = flights.get(p.tail_number);
+    return held ? !held.hasFlight : !!p.last_check_error?.includes("No upcoming flights");
+  };
+  const pendingNoFlights = pending.filter(noFlight);
+  const pendingCheckable = pending.filter((p) => !noFlight(p));
 
   const response = {
     discovered_not_in_spreadsheet: newDiscoveries,

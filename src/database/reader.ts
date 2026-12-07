@@ -210,9 +210,9 @@ import {
   type TailFlight,
   type TailIndexEntry,
   type TailRecord,
-  getCheckFlightStates,
   getLastAttempts,
   getLastCheckTimes,
+  getListedCheckFlightStates,
   getTailDepartures,
   getTailIndex,
   getTailRecentFlights,
@@ -452,8 +452,14 @@ export interface ScopedReader {
   getLastCheckTimes(tails: readonly string[]): Map<string, number>;
   /** Each tail's newest attempt by the verifier, clean or not, and what it gave. */
   getLastAttempts(tails: readonly string[]): ReturnType<typeof getLastAttempts>;
-  /** Whether the verifier holds a flight to look each tail up by, and its newest stored departure time. */
-  getCheckFlightStates(tails: readonly string[]): ReturnType<typeof getCheckFlightStates>;
+  /**
+   * Whether the verifier holds a flight to look each listed tail up by, why
+   * not, and its newest stored departure time; over every airline in scope.
+   * A tail with no listing row, or of an airline not checked on united.com, is absent.
+   */
+  getListedCheckFlightStates(
+    tails: readonly string[]
+  ): ReturnType<typeof getListedCheckFlightStates>;
   getTailUpcomingFlights(tail: string): TailFlight[];
   getTailRecentFlights(tail: string): TailFlight[];
   getTailDepartures(tail: string): TailDepartures;
@@ -843,7 +849,8 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getTailRecord: (tail) => getTailRecord(db, soleAirline(), tail),
     getLastCheckTimes: (tails) => getLastCheckTimes(db, soleAirline(), tails),
     getLastAttempts: (tails) => getLastAttempts(db, soleAirline(), tails),
-    getCheckFlightStates: (tails) => getCheckFlightStates(db, soleAirline(), tails),
+    getListedCheckFlightStates: (tails) =>
+      new Map(airlines.flatMap((a) => [...getListedCheckFlightStates(db, a, tails)])),
     getTailUpcomingFlights: (tail) => getTailUpcomingFlights(db, soleAirline(), tail),
     getTailRecentFlights: (tail) => getTailRecentFlights(db, soleAirline(), tail),
     getTailDepartures: (tail) => getTailDepartures(db, soleAirline(), tail),

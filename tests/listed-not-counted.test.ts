@@ -376,6 +376,7 @@ describe("/api/mismatches", () => {
         "last_attempt_result",
         "last_checked_at",
         "last_scheduled_departure_at",
+        "no_flight_to_check_reason",
         "operated_by",
         "spreadsheet_says",
         "tail_number",
