@@ -25,7 +25,6 @@ import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict
 import { logFlightAssignments, withdrawUnreturnedSightings } from "../src/database/assignment-log";
 import { updateFlights, updateLastFlightCheck } from "../src/database/database";
 import { createApp } from "../src/server/app";
-import { localDayEndSec } from "../src/utils/airport-tz";
 import { addPlane, bodyOf, makeFreshDb, mcpTool, utc } from "./helpers";
 
 const HUB = "airlinestarlinktracker.com";
@@ -292,11 +291,23 @@ const named = new Map<string, string | null>();
 // date, far from either end of the local day, so "today" can't end mid-run.
 const TODAY = new Date().toISOString().slice(0, 10);
 const NOON = depOn(TODAY);
-// When that date ends in Chicago, by the zone's own rule. Twelve hours after
-// 18:00Z is Chicago's midnight in winter only: under summer time the ask "an
-// hour before midnight" fell on midnight itself, and the test failed on every
-// day whose end Chicago met on summer time (14 March to 6 November in 2027).
-const CHICAGO_DAY_END = localDayEndSec("ORD", TODAY);
+// When that date ends in Chicago, from Chicago's two literal offsets and the
+// US rule (summer time from the second Sunday in March to the first Sunday in
+// November, each change at 02:00 local, so both of those days begin on the
+// old offset), never from the site's zone table: a wrong zone for ORD there
+// must fail this test. A fixed 12 hours after 18:00Z is midnight in winter
+// only, and failed every day whose end Chicago met on summer time.
+function chicagoDayEnd(date: string): number {
+  const next = utc(`${date}T00:00:00Z`) + 24 * HOUR;
+  const year = new Date(next * 1000).getUTCFullYear();
+  const sunday = (month: number, nth: number) => {
+    const firstDay = new Date(Date.UTC(year, month, 1)).getUTCDay();
+    return Date.UTC(year, month, 1 + ((7 - firstDay) % 7) + 7 * (nth - 1)) / 1000;
+  };
+  const summer = next > sunday(2, 2) && next <= sunday(10, 1);
+  return next + (summer ? 5 : 6) * HOUR;
+}
+const CHICAGO_DAY_END = chicagoDayEnd(TODAY);
 
 interface SameDay {
   name: string;
@@ -362,8 +373,18 @@ const SAME_DAY: SameDay[] = [
     },
     asks: [
       { at: NOON, when: "three hours after it landed", names: false },
-      { at: CHICAGO_DAY_END - HOUR, when: "an hour before midnight in Chicago", names: false },
-      { at: CHICAGO_DAY_END + HOUR, when: "an hour after midnight in Chicago", names: true },
+      // Half an hour either side, inside the hour that separates Chicago from
+      // its neighbours' zones and from its own other offset.
+      {
+        at: CHICAGO_DAY_END - HOUR / 2,
+        when: "half an hour before midnight in Chicago",
+        names: false,
+      },
+      {
+        at: CHICAGO_DAY_END + HOUR / 2,
+        when: "half an hour after midnight in Chicago",
+        names: true,
+      },
     ],
   },
 ];

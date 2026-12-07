@@ -23,12 +23,12 @@
 import {
   buildAirlineFlightNumberVariants,
   buildFlightLookupVariants,
-  canonicalFlightInput,
   detectAirline,
   ensureAirlinePrefix,
   inferSubfleet,
   marketingFlightNumber,
   normalizeAirlineFlightNumber,
+  toolFlightInput,
 } from "../airlines/flight-number";
 import {
   BY_TYPE_METHOD,
@@ -153,7 +153,7 @@ import {
   parseLegQuery,
   recordLegScope,
   recordFlightLookup as recordLookupResult,
-  recordPrediction,
+  recordPrediction as recordPredictionPoint,
   recordUntrackedLookup,
   resolveFlightVerdict,
   verdictAssignment,
@@ -170,10 +170,19 @@ import {
   lookupAnswerBehind,
   lookupFlightTailVerdict,
 } from "./flight-verdict";
-import { noteAnswer, noteDateLine, withCallNotes } from "./mcp-answer";
+import {
+  type PartNotes,
+  noteAnswer,
+  noteDateLine,
+  recordForCall,
+  recordForPart,
+  withCallNotes,
+  withPartNotes,
+} from "./mcp-answer";
 import {
   type ToolDate,
   aliasedToolName,
+  cityCodeAirports,
   dateErrorText,
   dateReadNote,
   logUnlistedToolName,
@@ -201,6 +210,7 @@ import {
   qatarHistoryReason,
   qatarNoDataReason,
   qatarRollingRouteWords,
+  qatarShortTypeName,
 } from "./qatar-verdict";
 
 // Protocol versions we support (newest first)
@@ -865,7 +875,7 @@ function withHubNumberNote(
 ): ToolResult {
   const note =
     hostReader.scope === "ALL" && !result.isError && typeof args.flight_number === "string"
-      ? retiredCodeNote(args.flight_number)
+      ? retiredCodeNote(toolFlightInput(args.flight_number))
       : null;
   const last = result.content.at(-1);
   if (!note || !last) return result;
@@ -969,8 +979,14 @@ function recordFlightLookup(
   confidence: Parameters<typeof recordLookupResult>[2],
   scope: string
 ): void {
-  recordLookupResult(endpoint, outcome, confidence, scope);
+  recordForCall(() => recordLookupResult(endpoint, outcome, confidence, scope));
   noteAnswer(mcpAnswerFromLookup(outcome, confidence));
+}
+
+/** prediction.probability for a flight a tool's answer shows. In a call
+ * answered in parts, every shown part's points are sent, not one part's. */
+function recordPrediction(pred: Parameters<typeof recordPredictionPoint>[0], scope: string): void {
+  recordForPart(() => recordPredictionPoint(pred, scope));
 }
 
 function invalidDateError(read?: Extract<ToolDate, { kind: "invalid" }>): ToolResult {
@@ -1052,7 +1068,7 @@ async function toolCheckFlight(
   opts: { undated?: boolean } = {}
 ): Promise<ToolResult> {
   const flightNumber =
-    typeof args.flight_number === "string" ? canonicalFlightInput(args.flight_number) : "";
+    typeof args.flight_number === "string" ? toolFlightInput(args.flight_number) : "";
   const sentDate = typeof args.date === "string" ? args.date.trim() : "";
 
   if (!flightNumber || !sentDate) {
@@ -1407,7 +1423,7 @@ export async function renderCheckFlightVerdict(
     const dep = new Date(f.departure_time * 1000).toISOString();
     const arr = new Date(f.arrival_time * 1000).toISOString();
     const ac = typeCell(f.aircraft_type);
-    return `- ${normalizeAirlineFlightNumber(cfg, f.flight_number)} (${f.departure_airport}→${f.arrival_airport}) on ${ac} tail ${f.tail_number}, operated by ${toolCell(f.OperatedBy)}. Departs ${dep}, arrives ${arr}.`;
+    return `- ${toolCell(normalizeAirlineFlightNumber(cfg, f.flight_number))} (${toolCell(f.departure_airport)}→${toolCell(f.arrival_airport)}) on ${ac} tail ${toolCell(f.tail_number)}, operated by ${toolCell(f.OperatedBy)}. Departs ${dep}, arrives ${arr}.`;
   };
 
   const renderSeg = (s: FallbackSegment): string => {
@@ -1656,6 +1672,41 @@ const HUB_LOOKUP_INSTRUCTION = [
     ),
 ].join("");
 
+/**
+ * Qatar's own values (its aircraft code, which prints as given when we don't
+ * know it, its airports and flight number) sit inside reasons the JSON answers
+ * share, so they are cleaned here, where the tool prints them: each one that
+ * toolCell would change is swapped for its cell. Ordinary values are their own
+ * cell, and leave the text as it was.
+ */
+function qatarToolText(text: string, verdict: QatarVerdict): string {
+  const legs = [
+    ...(verdict.kind === "qatar" ? verdict.rows : []),
+    ...(verdict.kind === "qatar_history" && verdict.scheduledRow ? [verdict.scheduledRow] : []),
+  ];
+  const values = new Set<string>();
+  for (const l of legs) {
+    for (const v of [l.equipment_code, l.departure_airport, l.arrival_airport, l.flight_number]) {
+      if (v) values.add(v);
+    }
+  }
+  if (verdict.kind === "qatar_history") {
+    // The mix sentence prints a type without its maker, so an unknown code
+    // that opens with one is printed shorter than it is stored.
+    for (const m of verdict.mix) {
+      if (m.equipment_code) values.add(m.equipment_code);
+      const short = qatarShortTypeName(m.aircraft_type);
+      if (short) values.add(short);
+    }
+  }
+  let out = text;
+  for (const v of [...values].sort((a, b) => b.length - a.length)) {
+    const cell = toolCell(v);
+    if (cell !== v) out = out.split(v).join(cell);
+  }
+  return out;
+}
+
 function renderQatarCheckFlight(
   verdict: QatarVerdict & { leg?: LegResolution },
   date: string,
@@ -1663,7 +1714,7 @@ function renderQatarCheckFlight(
 ): ToolResult {
   const text = textResult;
   const legLine = (r: QatarLeg) =>
-    `- ${r.flight_number} (${r.departure_airport ?? "?"}→${r.arrival_airport ?? "?"}) on ${qatarEquipmentName(r.equipment_code)}. Departs ${new Date(r.departure_time * 1000).toISOString()}.`;
+    `- ${toolCell(r.flight_number)} (${toolCell(r.departure_airport ?? "?")}→${toolCell(r.arrival_airport ?? "?")}) on ${toolCell(qatarEquipmentName(r.equipment_code))}. Departs ${new Date(r.departure_time * 1000).toISOString()}.`;
 
   if (verdict.kind === "qatar_no_data") {
     return text(
@@ -1676,7 +1727,7 @@ function renderQatarCheckFlight(
     const subject = undated
       ? `${subjectBase} (recent pattern; no date given)`
       : `${subjectBase} on ${date}`;
-    const reason = qatarHistoryReason(verdict);
+    const reason = qatarToolText(qatarHistoryReason(verdict), verdict);
     if (verdict.mostlyRolling)
       return text(withLegNote(`**${subject}**: maybe — ${reason}`, verdict));
     if (verdict.probability === null) return text(withLegNote(`${subject}: ${reason}`, verdict));
@@ -1707,7 +1758,7 @@ function renderQatarCheckFlight(
             : `Maybe — ${subjectBase} on ${date}.`;
   return text(
     withLegNote(
-      `${headline} ${verdict.reason}${lines.length ? `\n\n${lines.join("\n")}` : ""}`,
+      `${headline} ${qatarToolText(verdict.reason, verdict)}${lines.length ? `\n\n${lines.join("\n")}` : ""}`,
       verdict
     )
   );
@@ -2231,8 +2282,7 @@ async function toolPredictFlightStarlink(
   getReader: GetReader,
   args: { flight_number?: unknown; date?: unknown }
 ): Promise<ToolResult> {
-  const input =
-    typeof args.flight_number === "string" ? canonicalFlightInput(args.flight_number) : "";
+  const input = typeof args.flight_number === "string" ? toolFlightInput(args.flight_number) : "";
   if (!input) {
     return toolError("Error: flight_number is required.", "missing_argument");
   }
@@ -3118,7 +3168,7 @@ function toolSearchStarlinkFlights(
     const rowCfg = pinnedCfg ?? AIRLINES[f.airline] ?? null;
     const fn = rowCfg ? marketingFlightNumber(rowCfg, f.flight_number) : f.flight_number;
     const dep = new Date(f.departure_time * 1000).toISOString().slice(0, 16).replace("T", " ");
-    return `${fn} ${f.departure_airport}→${f.arrival_airport} dep ${dep}Z (tail ${f.tail_number})`;
+    return `${toolCell(fn)} ${toolCell(f.departure_airport)}→${toolCell(f.arrival_airport)} dep ${dep}Z (tail ${toolCell(f.tail_number)})`;
   });
 
   const routeDesc = origin && destination ? `${origin}→${destination}` : origin || destination;
@@ -3366,12 +3416,137 @@ function recordAskedAirline(result: ToolResult, scope: Scope, clientClass: strin
   }
 }
 
+const ROUTE_TOOLS = new Set([
+  "predict_route_starlink",
+  "plan_starlink_itinerary",
+  "search_starlink_flights",
+]);
+
+// Every airport pair of two three-airport cities is nine full answers; past
+// this many the rest are named, not answered.
+const CITY_PAIRS_MAX = 6;
+
+// Most telling first: the call's answer word is the best any pair gave.
+const ANSWER_RANK = ["firm", "estimate", "fleet_guess", "unknown", "empty", "refused", "none"];
+
+/**
+ * A route tool sent a city code ("NYC") where an airport goes, answered for
+ * each of the city's airports that the airline has flights on record at, one
+ * section per airport pair, each the tool's own answer for that pair. Null
+ * when no end is such a code, or none of its airports has the airline's
+ * flights: that call is answered as before. A code the airline itself has
+ * flights on record at is an airport, never a city.
+ */
+async function cityCodeAnswer(
+  reader: ScopedReader,
+  getReader: GetReader,
+  args: Record<string, unknown>,
+  run: (args: Record<string, unknown>) => Promise<ToolResult>
+): Promise<ToolResult | null> {
+  const cfg = scopeCfg(reader.scope);
+  // The hub has no airline of its own: an airport counts when any airline
+  // its tools answer for has flights on record there.
+  const carriers = cfg
+    ? [{ cfg, reader }]
+    : mcpScopeAirlines().map((c) => ({ cfg: c, reader: getReader(c.code) }));
+  const served = (airport: string) =>
+    carriers.some((c) =>
+      c.reader.airlineServesAirports([c.cfg.iata, c.cfg.icao, ...c.cfg.carrierPrefixes], airport)
+    );
+  const cities: Partial<Record<AirportKey, { code: string; airports: string[] }>> = {};
+  for (const key of AIRPORT_KEYS) {
+    const airports = cityCodeAirports(args[key])?.filter(served) ?? [];
+    if (airports.length === 0) continue;
+    // cityCodeAirports read it, so it is three letters.
+    const code = String(args[key]).trim().toUpperCase();
+    if (!served(code)) cities[key] = { code, airports };
+  }
+  if (!cities.origin && !cities.destination) return null;
+  // NYC to NYC is the same place, refused as such.
+  if (cities.origin?.code === cities.destination?.code) return null;
+
+  // The end that isn't a city goes on as sent, so a bad value gets the
+  // tool's own error; a city airport it names ("NYC" to "jfk") is skipped.
+  const ends = (key: AirportKey): unknown[] => cities[key]?.airports ?? [args[key]];
+  const asCode = (end: unknown) => (typeof end === "string" ? normalizeAirportCode(end) : null);
+  const pairs = ends("origin").flatMap((origin) =>
+    ends("destination")
+      .filter((destination) => !asCode(origin) || asCode(origin) !== asCode(destination))
+      .map((destination) => ({ origin, destination }))
+  );
+  if (pairs.length === 0) return null;
+
+  // Each pair runs with notes of its own: the call then records as one call.
+  const parts: (PartNotes<ToolResult> & { title: string })[] = [];
+  for (const pair of pairs.slice(0, CITY_PAIRS_MAX)) {
+    const part = await withPartNotes(() => run({ ...args, ...pair }));
+    // A bad date or limit is wrong for every pair alike: one error says it.
+    if (part.value.isError) {
+      sendAsCall(part, [part]);
+      return part.value;
+    }
+    const [o, d] = [asCode(pair.origin), asCode(pair.destination)];
+    parts.push({ ...part, title: o && d ? `${o} → ${d}` : o ? `From ${o}` : `To ${d}` });
+  }
+  // The call's lookup counts once, as its most telling pair's, with the best
+  // answer word any pair gave; each pair shows its own flights, so every
+  // pair's prediction points are sent.
+  const rank = (p: { answer?: string }) =>
+    p.answer ? ANSWER_RANK.indexOf(p.answer) >>> 0 : Number.POSITIVE_INFINITY;
+  sendAsCall(
+    parts.reduce((best, p) => (rank(p) < rank(best) ? p : best)),
+    parts
+  );
+  // A date line that holds for every pair opens the answer; pairs that read
+  // the date at different airports each open their own section with theirs.
+  const oneDateLine = parts.every((p) => p.dateLine === parts[0].dateLine);
+  noteDateLine(oneDateLine ? (parts[0].dateLine ?? null) : null);
+  const sections = parts.map((p) => {
+    const text = p.value.content.map((c) => c.text).join("\n\n");
+    const dated = !oneDateLine && p.dateLine ? `${p.dateLine}\n\n${text}` : text;
+    return `### ${p.title}\n\n${dated}`;
+  });
+
+  const where = cfg ? ` with ${cfg.name} flights on record` : "";
+  const read = Object.values(cities)
+    .map(
+      (c) =>
+        `${c.code} is a city code, not an airport; its airports${where}: ${c.airports.join(", ")}.`
+    )
+    .join(" ");
+  const left = pairs
+    .slice(CITY_PAIRS_MAX)
+    .map((p) => [asCode(p.origin), asCode(p.destination)].filter(Boolean).join(" → "));
+  // Said before the sections, so the answer still ends on a live page line.
+  const skipped =
+    left.length > 0
+      ? ` Not answered here, to keep this short: ${left.join(", ")}; ask for one by its airport codes.`
+      : "";
+  return textResult(
+    `${read} Each airport pair is answered below.${skipped}\n\n${sections.join("\n\n---\n\n")}`
+  );
+}
+
+/** One part's held lookup and answer word, sent on as the whole call's, then
+ * the per-flight points of every part the answer shows. */
+function sendAsCall(lead: PartNotes<unknown>, shown: PartNotes<unknown>[]): void {
+  for (const record of lead.held) record();
+  if (lead.answer) noteAnswer(lead.answer);
+  for (const part of shown) for (const record of part.shown) record();
+}
+
 async function runTool(
   tool: string,
   reader: ScopedReader,
   getReader: GetReader,
   args: Record<string, unknown>
 ): Promise<ToolResult> {
+  if (ROUTE_TOOLS.has(tool)) {
+    const city = await cityCodeAnswer(reader, getReader, args, (pair) =>
+      runTool(tool, reader, getReader, pair)
+    );
+    if (city) return city;
+  }
   switch (tool) {
     case "check_flight": {
       const answer = await toolCheckFlight(reader, getReader, args);

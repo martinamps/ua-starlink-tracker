@@ -23,6 +23,7 @@
  * latency. fs.qatarairways.com itself is robots-allowed.
  */
 
+import type { AircraftTiming } from "../airlines/aircraft-timing";
 import { qatarEquipment, qatarStarlinkPhase } from "../airlines/registry";
 import { COUNTERS, DISTRIBUTIONS, metrics, normalizeAirlineTag } from "../observability";
 import { localDateISO } from "../utils/airport-tz";
@@ -261,6 +262,13 @@ export function qatarEquipmentClass(equipmentCode: string | null | undefined): Q
 
 /** Qatar publishes equipment about this many DOH-local days ahead. */
 export const QATAR_PUBLISHED_DAYS_FORWARD = 6;
+
+/** Qatar's schedule names the aircraft type, not the airframe: the timing rule
+ * the pages and the flight-check answers both state (aircraftTiming). */
+export const QATAR_AIRCRAFT_TIMING: AircraftTiming = {
+  by: "schedule",
+  days: QATAR_PUBLISHED_DAYS_FORWARD,
+};
 
 /** YYYY-MM-DD in DOH local time (UTC+3, no DST). */
 export function dohDateISO(epochSec: number): string {

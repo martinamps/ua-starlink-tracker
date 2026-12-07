@@ -9,7 +9,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import {
   type RouteOutlookView,
@@ -25,7 +25,7 @@ import {
 import { ensureAdsbFlightDrawsTable } from "../src/database/adsb-flight-draws";
 import { airlineOutlook } from "../src/database/outlook";
 import { createReaderFactory } from "../src/database/reader";
-import { type TypeOutlook, typeOutlook } from "../src/outlook/pace";
+import { MONTH_DAYS, type TypeOutlook, typeOutlook } from "../src/outlook/pace";
 import { publishedTargets } from "../src/outlook/published";
 import { routeMonths, routeOutlook } from "../src/outlook/route";
 import { createApp } from "../src/server/app";
@@ -65,6 +65,11 @@ function section(html: string, id: string): string | null {
         .replace(/\s+/g, " ")
     : null;
 }
+
+// One reading for the file: the pages memoize their outlook at first use, so
+// a test that counts toward a deadline must count from the same instant.
+beforeAll(() => setSystemTime(new Date(now * 1000)));
+afterAll(() => setSystemTime());
 
 beforeAll(() => {
   db = makeFreshDb();
@@ -329,9 +334,13 @@ describe("pages", () => {
     expect(pace).toContain("No 787 installs were found in the last 90 days.");
     expect(pace).not.toContain("likely in the next two months");
     // The airline's date is in the card while it is a month or more ahead:
-    // the widebody one, then the whole fleet's, then none.
+    // the widebody one, then the whole fleet's, then none. Counted in the
+    // page's own month (pace.ts) at the held clock: the default month is 216
+    // seconds shorter, so a month before each deadline the two disagreed.
     const ahead = publishedTargets("UA", "B787")
-      .filter((t) => t.says && monthsToDeadline(t.deadline, Date.now()) !== null)
+      .filter(
+        (t) => t.says && monthsToDeadline(t.deadline, now * 1000, MONTH_DAYS * DAY * 1000) !== null
+      )
       .sort((a, b) => a.deadline.localeCompare(b.deadline))[0];
     if (ahead) expect(pace).toContain(`United's target is ${ahead.says}`);
     else expect(pace).not.toContain("United's target is");

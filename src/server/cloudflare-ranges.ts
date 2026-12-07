@@ -7,8 +7,10 @@
  *
  * The list is the built-in one below, read by hand, plus whatever the read
  * of Cloudflare's published list (scripts/cloudflare-ranges.ts) has added
- * since. At run time it only grows: a published range is added when it
- * passes the rule here, and nothing is taken away without a deploy. A range
+ * since. A read only adds: a published range is added when it passes the
+ * rule here, and one Cloudflare stops listing stays held and is counted. An
+ * added range goes only when a person removes it from the stored row, and a
+ * built-in one only with a deploy (docs/OBSERVABILITY.md says how). A range
  * that fails the rule is left out and counted, so a person decides.
  */
 

@@ -37,6 +37,7 @@ export {
   normalizeLookupCaller,
   normalizeLookupShedReason,
   normalizeExtVersion,
+  classifyFetchPurpose,
   requestClientTags,
   mcpClientTags,
   classifyMcpClient,

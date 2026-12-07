@@ -31,8 +31,8 @@
  *                    (normalizeSheetHoldReason)                          (2);
  *                    checking_browser.dropped only: none | not_linux |
  *                    not_root | no_user | no_setpriv | no_wrapper |
- *                    no_binary | preflight_failed | not_taken | other
- *                    (normalizeBrowserDropReason)                       (10)
+ *                    no_binary | no_user_list | preflight_failed |
+ *                    not_taken | other (normalizeBrowserDropReason)     (11)
  *   caller:          page | api | extension | mcp | other — fr24 assignments|routes
  *                    status:shed and flight_lookup.untracked only
  *                    (classifyLookupCaller; mcp from the route)          (5)
@@ -68,6 +68,11 @@
  *                    unknown                                         (+3 new)
  *   ext_version:     1.x | 2.0 | 2.x | other | none — only when
  *                    client_class:extension                          (5)
+ *   fetch_purpose:   person | index | training | other — only when
+ *                    client_class is an assistant company's fetcher
+ *                    (claude | gptbot | perplexity | meta-ai), read from
+ *                    the same agent names NAMED_CRAWLERS matches
+ *                    (classifyFetchPurpose)                          (4)
  *   visit_source:    http.request only (classifyVisitSource): extension |
  *                    search | assistant | mcp-link | social | calendar |
  *                    own | direct | other | none                     (10)
@@ -85,16 +90,21 @@
  *   tool:            8 MCP tool names (TOOL_NAMES) | unknown         (~9)
  *   state:           watch.feed_fetch: prediction | yes | no | swap | none |
  *                    flown | flown_unknown                           (7)
- *                    checking_browser.dropped: dropped | same_user   (2)
+ *                    checking_browser.dropped: dropped | same_user |
+ *                    refused                                         (3)
  *   surface:         watch.cta_shown: check_flight                   (1)
  *   action:          share.control: shown | sheet | copy (normalizeShareAction) (3)
  *                    recent.checks: shown | opened | cleared (normalizeRecentAction) (3)
+ *                    flight_answer.extension_line: shown | opened
+ *                    (normalizeExtensionLineAction)                      (2)
  *                    flight_notice: subscribed | unsubscribed | sent | gone |
  *                    failed | expired (normalizeNoticeAction)            (6)
  *   answer:          flight_answer.view: yes | no | likely | unknown |
  *                    not_found (normalizeAnswerKind)                     (5)
  *   via:             plan.view: link | form (normalizePlanVia)           (2)
  *   found:           plan.view: found | none (normalizePlanFound)        (2)
+ *   part:            fleet_page.view: fleet | hangar (normalizeFleetPart) (2)
+ *   screen:          fleet_page.view: narrow | wide (normalizeScreenWidth) (2)
  *   source:          source.* metrics only: SourceId in database/source-health.ts (17).
  *                    (scraper.sync and others carry their own `source` values)
  *   kind:            source.failure: error | timeout | blocked | empty | refused |
@@ -115,7 +125,11 @@ import { tracer } from "./tracer";
 import {
   ANSWER_KINDS,
   type AnswerKind,
+  EXTENSION_LINE_ACTIONS,
+  type ExtensionLineAction,
+  FLEET_PARTS,
   FLOWN_SAID,
+  type FleetPart,
   type FlownSaid,
   PLAN_FOUNDS,
   PLAN_VIAS,
@@ -125,6 +139,8 @@ import {
   ROUTE_LINE_ANSWERS,
   type RouteLineAction,
   type RouteLineAnswer,
+  SCREEN_WIDTHS,
+  type ScreenWidth,
 } from "./view-words";
 
 export type Tags = Record<string, string | number>;
@@ -284,6 +300,89 @@ export function classifyUserAgent(raw: string | null | undefined): string {
   return "unknown";
 }
 
+// ============ What an assistant's fetcher was fetching for ============
+
+export const FETCH_PURPOSES = ["person", "index", "training", "other"] as const;
+export type FetchPurpose = (typeof FETCH_PURPOSES)[number];
+
+/**
+ * Each assistant company sends its crawling and its fetches for a person under
+ * one `client_class`, because the class is the company. From 27 Nov 2026 that
+ * made the one channel we care about unreadable: ChatGPT-User (a page fetched
+ * because someone asked a question) and GPTBot (training crawl) both read
+ * `gptbot`, so a fall in people's fetches had to be estimated from route
+ * shares. This splits the class by the agent name NAMED_CRAWLERS already
+ * matched — still a fixed word, never the agent string, and no address.
+ *
+ * Within a class, most-specific first; the names are the companies' own
+ * published fetchers:
+ *   person   — fetched now because a person asked (Claude-User, ChatGPT-User,
+ *              Perplexity-User, meta-externalfetcher)
+ *   index    — building a search index the assistant answers from
+ *              (Claude-SearchBot, OAI-SearchBot, PerplexityBot,
+ *              meta-webindexer)
+ *   training — collecting pages for model training (ClaudeBot, GPTBot,
+ *              meta-externalagent, which Meta documents as training and
+ *              product indexing together)
+ *   other    — the class matched on a looser name (bare "anthropic"), or the
+ *              company shipped a fetcher we don't know yet. A run of `other`
+ *              is the signal to look at a new agent name.
+ */
+const ASSISTANT_FETCH_PURPOSES: ReadonlyMap<
+  string,
+  ReadonlyArray<readonly [FetchPurpose, RegExp]>
+> = new Map([
+  [
+    "claude",
+    [
+      ["person", /Claude-User/i],
+      ["index", /Claude-SearchBot/i],
+      ["training", /ClaudeBot/i],
+    ],
+  ],
+  [
+    "gptbot",
+    [
+      ["person", /ChatGPT-User/i],
+      ["index", /OAI-SearchBot/i],
+      ["training", /GPTBot/i],
+    ],
+  ],
+  [
+    "perplexity",
+    [
+      ["person", /Perplexity-User/i],
+      ["index", /PerplexityBot/i],
+    ],
+  ],
+  [
+    "meta-ai",
+    [
+      ["person", /meta-externalfetcher/i],
+      ["index", /meta-webindexer/i],
+      ["training", /meta-externalagent/i],
+    ],
+  ],
+]);
+
+/**
+ * `null` for every other `client_class` — only an assistant company's fetchers
+ * carry the word, so no other metric series gains a tag.
+ */
+export function classifyFetchPurpose(
+  clientClass: string,
+  raw: string | null | undefined
+): FetchPurpose | null {
+  const names = ASSISTANT_FETCH_PURPOSES.get(clientClass);
+  if (!names) return null;
+  if (!raw) return "other";
+  const ua = raw.length > MAX_UA_LENGTH ? raw.slice(0, MAX_UA_LENGTH) : raw;
+  for (const [purpose, re] of names) {
+    if (re.test(ua)) return purpose;
+  }
+  return "other";
+}
+
 // The extension's service worker fetches with the stock Chrome UA, so the UA
 // regex above never fires for it: v2.0.1+ says so with `client=ext-<version>`,
 // and any extension fetch may carry its Origin. Only our own store ID counts
@@ -312,14 +411,22 @@ export function normalizeExtVersion(client: string | null | undefined): string {
   return "other";
 }
 
-/** `client_class`, plus `ext_version` on extension traffic only. */
+/**
+ * `client_class`, plus `ext_version` on extension traffic only and
+ * `fetch_purpose` on an assistant company's fetchers only.
+ */
 export function requestClientTags(req: Request, url: URL): Tags {
   const clientClass = classifyRequest(req, url);
-  if (clientClass !== "extension") return { client_class: clientClass };
-  return {
-    client_class: clientClass,
-    ext_version: normalizeExtVersion(url.searchParams.get("client")),
-  };
+  if (clientClass === "extension") {
+    return {
+      client_class: clientClass,
+      ext_version: normalizeExtVersion(url.searchParams.get("client")),
+    };
+  }
+  const purpose = classifyFetchPurpose(clientClass, req.headers.get("user-agent"));
+  return purpose
+    ? { client_class: clientClass, fetch_purpose: purpose }
+    : { client_class: clientClass };
 }
 
 // ============ Visit source ============
@@ -897,6 +1004,23 @@ export function normalizeRouteLineAnswer(raw: string | null | undefined): RouteL
   return ROUTE_LINE_ANSWERS.find((a) => a === raw) ?? null;
 }
 
+// flight_answer.extension_line (server/view-count.ts): a word a browser sends.
+export function normalizeExtensionLineAction(
+  raw: string | null | undefined
+): ExtensionLineAction | null {
+  return EXTENSION_LINE_ACTIONS.find((a) => a === raw) ?? null;
+}
+
+// fleet_page.view (server/view-count.ts): both words are ones a browser
+// sends; any other text is refused, never counted.
+export function normalizeFleetPart(raw: string | null | undefined): FleetPart | null {
+  return FLEET_PARTS.find((p) => p === raw) ?? null;
+}
+
+export function normalizeScreenWidth(raw: string | null | undefined): ScreenWidth | null {
+  return SCREEN_WIDTHS.find((w) => w === raw) ?? null;
+}
+
 // flown.report (server/flown-report.ts): `action` is the one word a browser
 // sends; `outcome` and `answer` are the server's own.
 export function normalizeFlownSaid(raw: string | null | undefined): FlownSaid | null {
@@ -1139,7 +1263,9 @@ export const COUNTERS = {
   // HTTP requests
   // tags: method, route (allowlisted), status_code, tenant, client_class,
   //   visit_source (classifyVisitSource), market (classifyMarket),
-  //   preload (classifyPreload)
+  //   preload (classifyPreload), ext_version (extension traffic),
+  //   fetch_purpose (an assistant company's fetchers: person|index|
+  //   training|other, classifyFetchPurpose)
   HTTP_REQUEST: "http.request",
 
   // One per clicked arrival on a page (observability/landing.ts): a
@@ -1169,7 +1295,8 @@ export const COUNTERS = {
   SEC_FILING_SEEN: "sec.filing_seen",
 
   // Per-IP rate limit triggered on a metered surface — tags: route, tenant,
-  //   airline, bucket (api|mcp|page), client_class, ext_version (extension traffic)
+  //   airline, bucket (api|mcp|page), client_class, ext_version (extension
+  //   traffic), fetch_purpose (an assistant company's fetchers)
   HTTP_RATE_LIMITED: "http.rate_limited",
   // Over the page limit but served: a reverse-DNS-verified search crawler —
   //   the http.rate_limited tags plus crawler (googlebot|bingbot)
@@ -1178,7 +1305,8 @@ export const COUNTERS = {
   //   the limiter counts it by the address it connected from
   //   (client-ip.ts arrivalPath). In-process renders have no socket and are
   //   never counted. tags: reason (no_peer|local|no_hop|unlisted_edge|direct,
-  //   normalizeArrivalPath), tenant, airline, client_class, ext_version
+  //   normalizeArrivalPath), tenant, airline, client_class, ext_version,
+  //   fetch_purpose (an assistant company's fetchers)
   HTTP_UNVERIFIED: "http.unverified",
   // A range from Cloudflare's published list added to the trust list at run
   //   time (scripts/cloudflare-ranges.ts); the range itself is in the log
@@ -1238,7 +1366,8 @@ export const COUNTERS = {
   // tags: endpoint (api_check|api_check_any|mcp), airline, match (exact|origin|
   //   unmatched|no_data|unscoped), reason (none|invalid_airport|same_airport|
   //   no_timezone|ambiguous_leg), effect (same|<unscoped>_to_<scoped> over
-  //   yes/no/none), days_out, client_class, ext_version (extension traffic)
+  //   yes/no/none), days_out, client_class, ext_version (extension traffic),
+  //   fetch_purpose (an assistant company's fetchers)
   FLIGHT_LEG_SCOPE: "flight.leg_scope",
 
   // MCP tool dispatch — tags: tool, airline, outcome (success|error|unknown_tool),
@@ -1321,12 +1450,29 @@ export const COUNTERS = {
   //   followed), answer (no | odds: what the answer under it said).
   //   Opened over shown is the use rate. Never the flight, route or date.
   FLIGHT_ANSWER_ROUTE_LINE: "flight_answer.route_line",
+  // The line beside a United flight answer, on a desktop browser, that the
+  //   free Chrome extension marks Starlink flights in Google Flights results
+  //   (components/check-flight-page.tsx ExtensionLine) — tags: airline,
+  //   action (shown: sent with the answer's own view count, on the same
+  //   rules, when the line was on the screen; opened: its store link
+  //   followed, once per view). Opened over shown is the use rate. Phones
+  //   and tablets are never shown it. Never the flight or the date.
+  FLIGHT_ANSWER_EXTENSION_LINE: "flight_answer.extension_line",
   // A plan looked at in a browser — tags: airline, via (link: the planner
   //   opened at an address naming two airports, as a link or the homepage's
   //   route search does; form: a search sent from the planner's form), found
   //   (found | none: whether it listed any flight). Once per view, wherever
   //   the plan was drawn. Never the airports or the date.
   PLAN_VIEW: "plan.view",
+  // A fleet list (/fleet) looked at in a browser, and its hangar ("Every
+  //   aircraft", one square per plane) on a screen (client/view-count.ts
+  //   watchFleetViews) — tags: airline, part (fleet: the page on a screen;
+  //   hangar: at least 100 px of its squares on a screen, once per view),
+  //   screen (narrow: under 768 px, where the page folds its long lists;
+  //   wide). Hangar over fleet, per screen, is how many visits reach the
+  //   picture. Fresh arrivals only, like flight_answer.view. Never the page,
+  //   a tail or the visitor.
+  FLEET_PAGE_VIEW: "fleet_page.view",
   // "Tell me if this changes" (database/flight-notice.ts) — tags: airline,
   //   action (subscribed | unsubscribed: a browser's tap; sent: a notice the
   //   push service took; gone: the browser had dropped the subscription, so
@@ -1533,10 +1679,12 @@ export const GAUGES = {
 
   // Whether the browser that reads other sites' pages is started as the
   // image's own unprivileged user (utils/checking-browser.ts): 1 while it is,
-  // 0 while it runs as the server's user. Sampled with the 5-min sweep.
-  // tags: state (dropped|same_user), reason (normalizeBrowserDropReason: why
-  //   not, or `not_taken` when a started process was found under another
-  //   user; `none` while dropped), airline:all
+  // 0 otherwise. Sampled with the 5-min sweep.
+  // tags: state (dropped | same_user: no such user here, it runs as the
+  //   server's | refused: the user is there and the switch failed, so no
+  //   browser starts at all), reason (normalizeBrowserDropReason: why not, or
+  //   `not_taken` once a started process was found under another user;
+  //   `none` while dropped), airline:all
   CHECKING_BROWSER_DROPPED: "checking_browser.dropped",
 } as const;
 

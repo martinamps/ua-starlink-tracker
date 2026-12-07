@@ -582,7 +582,7 @@ describe("the hub page's answer", () => {
       JSON.parse(form["data-number-notes"].replace(/&quot;/g, '"').replace(/&#x27;/g, "'"))
     ).toEqual(RETIRED_CODE_NOTES);
     const input = elementAttrs(text, "hub-check-flight-number");
-    expect(input.placeholder).not.toMatch(/\bHA\d/);
+    expect(`${input.placeholder ?? ""} ${input["data-example"] ?? ""}`).not.toMatch(/\bHA\d/);
   });
 });
 

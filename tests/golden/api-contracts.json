@@ -103,7 +103,7 @@
       "flights": [
         {
           "tail_number": "N3001",
-          "aircraft_type": "Boeing 737-800",
+          "aircraft_type": "Boeing 737-900",
           "flight_number": "UA1005",
           "ua_flight_number": "UA1005",
           "departure_airport": "IAH",
@@ -951,7 +951,7 @@
         }
       ],
       "season_shift": false,
-      "reason": "Qatar publishes the aircraft about a week ahead. QR7 over its last 20 operating days (flown and scheduled): 777-300ER ×20 — 20 on types in Qatar's Starlink programme (at least 74%). 48 of Qatar's 57 777-300ERs count as fitted with Starlink; 9 second-hand aircraft aren't confirmed.",
+      "reason": "Qatar publishes the aircraft type about 6 days before departure. QR7 over its last 20 operating days (flown and scheduled): 777-300ER ×20 — 20 on types in Qatar's Starlink programme (at least 74%). 48 of Qatar's 57 777-300ERs count as fitted with Starlink; 9 second-hand aircraft aren't confirmed.",
       "flights": []
     }
   },
@@ -970,7 +970,7 @@
       "airline": "Qatar Airways",
       "confidence": "no_data",
       "basis": "schedule",
-      "reason": "We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft about a week out). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; A380, A330 and narrowbodies aren't in the program.",
+      "reason": "We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft type about 6 days before departure). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; A380, A330 and narrowbodies aren't in the program.",
       "flights": []
     }
   },
@@ -989,7 +989,7 @@
       "airline": "Qatar Airways",
       "confidence": "no_data",
       "basis": "history",
-      "reason": "We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft about a week out). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; A380, A330 and narrowbodies aren't in the program.",
+      "reason": "We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft type about 6 days before departure). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; A380, A330 and narrowbodies aren't in the program.",
       "flights": []
     }
   },
@@ -1601,7 +1601,7 @@
         }
       ],
       "season_shift": false,
-      "reason": "Qatar publishes the aircraft about a week ahead. QR7 over its last 20 operating days (flown and scheduled): 777-300ER ×20 — 20 on types in Qatar's Starlink programme (at least 74%). 48 of Qatar's 57 777-300ERs count as fitted with Starlink; 9 second-hand aircraft aren't confirmed.",
+      "reason": "Qatar publishes the aircraft type about 6 days before departure. QR7 over its last 20 operating days (flown and scheduled): 777-300ER ×20 — 20 on types in Qatar's Starlink programme (at least 74%). 48 of Qatar's 57 777-300ERs count as fitted with Starlink; 9 second-hand aircraft aren't confirmed.",
       "flights": []
     }
   },
@@ -1619,7 +1619,7 @@
       "hasStarlink": null,
       "airline": "Qatar Airways",
       "confidence": "no_data",
-      "reason": "We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft about a week out). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; A380, A330 and narrowbodies aren't in the program.",
+      "reason": "We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft type about 6 days before departure). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; A380, A330 and narrowbodies aren't in the program.",
       "flights": []
     }
   },
@@ -2189,7 +2189,7 @@
         "content": [
           {
             "type": "text",
-            "text": "Likely yes — UA1005 on 2026-09-20 is assigned to a Starlink-listed aircraft not yet verified against united.com (via live tail lookup):\n\n- UA1005 (IAH→DEN) on Boeing 737-800 tail N3001 — tracked as Starlink (unverified). Departs 2026-09-20T14:00:00.000Z.\n\nStarlink WiFi is free on all equipped United flights."
+            "text": "Likely yes — UA1005 on 2026-09-20 is assigned to a Starlink-listed aircraft not yet verified against united.com (via live tail lookup):\n\n- UA1005 (IAH→DEN) on Boeing 737-900 tail N3001 — tracked as Starlink (unverified). Departs 2026-09-20T14:00:00.000Z.\n\nStarlink WiFi is free on all equipped United flights."
           }
         ]
       }
@@ -2655,7 +2655,7 @@
         "content": [
           {
             "type": "text",
-            "text": "**QR7 on 2026-10-09**: uncertain — at least 74% Starlink (high confidence, 20 recent and scheduled operating days). Qatar publishes the aircraft about a week ahead. QR7 over its last 20 operating days (flown and scheduled): 777-300ER ×20 — 20 on types in Qatar's Starlink programme (at least 74%). 48 of Qatar's 57 777-300ERs count as fitted with Starlink; 9 second-hand aircraft aren't confirmed."
+            "text": "**QR7 on 2026-10-09**: uncertain — at least 74% Starlink (high confidence, 20 recent and scheduled operating days). Qatar publishes the aircraft type about 6 days before departure. QR7 over its last 20 operating days (flown and scheduled): 777-300ER ×20 — 20 on types in Qatar's Starlink programme (at least 74%). 48 of Qatar's 57 777-300ERs count as fitted with Starlink; 9 second-hand aircraft aren't confirmed."
           }
         ]
       }
@@ -2677,7 +2677,7 @@
         "content": [
           {
             "type": "text",
-            "text": "QR8888 on 2026-09-20: We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft about a week out). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; A380, A330 and narrowbodies aren't in the program."
+            "text": "QR8888 on 2026-09-20: We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft type about 6 days before departure). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; A380, A330 and narrowbodies aren't in the program."
           }
         ]
       }

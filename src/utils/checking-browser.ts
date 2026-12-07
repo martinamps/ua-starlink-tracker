@@ -5,9 +5,11 @@
  * The image runs the server as root, and a browser reads pages other people
  * write. So where the process is root and the image's `browser` user exists,
  * the browser is started as that user through scripts/browser-as-user.sh, and
- * the United check's helper process the same way. Everywhere else (a laptop,
- * CI) it starts as the current user, as before. In both cases it is handed a
- * short list of environment names instead of the server's whole environment.
+ * the United check's helper process the same way. Where that user exists and
+ * the switch to it cannot be made, no browser and no helper is started at all:
+ * never as root. Everywhere else (a laptop, CI) it starts as the current user,
+ * as before. In every case it is handed a short list of environment names
+ * instead of the server's whole environment.
  *
  * Nothing here changes what a site is sent: the launch options, the binary
  * and its arguments pass through untouched (tests/checking-browser.test.ts).
@@ -139,9 +141,14 @@ export function checkerChildEnv(
 // ── Whether this process can start the browser as its own user ──────────────
 
 const DROP_REASONS = [
+  // No browser user to switch to: launches run as the current user.
   "not_linux",
   "not_root",
   "no_user",
+  // The image's user is there and the switch cannot be made: nothing launches.
+  // As root on Linux an unreadable user list is one of these: whether the user
+  // is there cannot be told, so nothing launches rather than as root.
+  "no_user_list",
   "no_setpriv",
   "no_wrapper",
   "no_binary",
@@ -162,18 +169,39 @@ export interface Dropped {
   wrapper: string;
   setpriv: string;
 }
-export type DropPlan = Dropped | { state: "same_user"; reason: DropReason };
+export type DropPlan =
+  | Dropped
+  | { state: "same_user"; reason: DropReason }
+  | { state: "refused"; reason: DropReason };
+
+/** What a launch or a helper spawn throws while the plan is refused. */
+export class CheckingBrowserRefused extends Error {
+  constructor(readonly reason: DropReason) {
+    super(
+      `Checking browser refused (${reason}): the image's browser user is there and the switch to it failed, so nothing is started as the server's own user`
+    );
+    this.name = "CheckingBrowserRefused";
+  }
+}
+
+/** Where the start-up check stopped, for the log: the gauge says preflight_failed. */
+export type PreflightOutcome = "passed" | "no_temp_folder" | "browser_refused" | "helper_refused";
 
 export interface HostFacts {
   platform: string;
   uid: number | null;
+  /** /etc/passwd, or null where it could not be read (out of descriptors, say). */
   passwd: string | null;
   setpriv: string | null;
-  wrapperExecutable: boolean;
+  /** The wrapper script, where it can be run. */
+  wrapper: string | null;
   /** The headless shell this Playwright starts, where it is installed (one, or none). */
   binaries: string[];
   /** Tries, once, what the plan would have every launch and every check do. */
-  preflight(candidate: Dropped): boolean;
+  preflight(candidate: Dropped): PreflightOutcome;
+  /** Removes, as the browser user, what it left at the top of the temp folders. */
+  clearLeftovers(candidate: Dropped): void;
+  pause(ms: number): void;
 }
 
 /**
@@ -224,60 +252,114 @@ function headlessShells(browsersPath: string | undefined, revision: string | nul
 
 const CHECKER_SCRIPT = path.resolve(import.meta.dir, "../scripts/united-starlink-checker.ts");
 const PREFLIGHT_TIMEOUT_MS = 10_000;
+const LEFTOVERS_TIMEOUT_MS = 20_000;
 
 /**
  * Two things as the browser user, each as the real launch does it, so a host
- * that would fail every launch or every check is found once, here, and keeps
- * the launch it had. Neither starts a browser or opens a page.
+ * that would fail every launch or every check is found here, before any
+ * launch. Neither starts a browser or opens a page.
  *
  * No pipes: Bun 1.3.13 closes a child's pipe descriptors twice.
  */
-function preflight(candidate: Dropped): boolean {
+function preflight(candidate: Dropped): PreflightOutcome {
   const asUser = [candidate.setpriv, ...dropFlags(candidate.uid, candidate.gid), "--"];
   const ran = (argv: string[], env: Record<string, string>) =>
     spawnSync(argv[0], argv.slice(1), { stdio: "ignore", timeout: PREFLIGHT_TIMEOUT_MS, env })
       .status === 0;
 
-  // The browser: the wrapper hands it a profile folder Playwright made as root.
+  // The browser: the wrapper hands it a profile folder Playwright made as root,
+  // in the same temp folder, so one the browser user has filled fails here too.
   let profile: string | undefined;
   try {
-    profile = fs.mkdtempSync(path.join(os.tmpdir(), "checking-browser-preflight-"));
+    try {
+      profile = fs.mkdtempSync(path.join(os.tmpdir(), "checking-browser-preflight-"));
+    } catch {
+      return "no_temp_folder";
+    }
     fs.lchownSync(profile, candidate.uid, candidate.gid);
     const browserEnv = asBrowserUserEnv(pick(process.env, BROWSER_ENV_NAMES), candidate);
     const browserCan = ran(
       [...asUser, "/bin/sh", "-c", 'test -x "$1" && test -w "$2"', "sh", candidate.binary, profile],
       browserEnv
     );
-    if (!browserCan) return false;
+    if (!browserCan) return "browser_refused";
   } catch {
-    return false;
+    return "browser_refused";
   } finally {
     if (profile) fs.rmSync(profile, { recursive: true, force: true });
   }
 
   // The United check's helper: it must load its own code and modules.
   const load = `await import(${JSON.stringify(CHECKER_SCRIPT)}); process.exit(0);`;
-  return ran([...asUser, "bun", "-e", load], checkerChildEnv(process.env, candidate));
+  return ran([...asUser, "bun", "-e", load], checkerChildEnv(process.env, candidate))
+    ? "passed"
+    : "helper_refused";
+}
+
+/** Whether any process runs as `uid`, in this container, whoever started it. */
+function anyProcessOf(uid: number): boolean {
+  try {
+    return fs.readdirSync("/proc").some((pid) => {
+      if (!/^\d+$/.test(pid)) return false;
+      try {
+        const m = fs.readFileSync(`/proc/${pid}/status`, "utf8").match(/^Uid:\s+(\d+)\s+(\d+)/m);
+        return m !== null && (Number(m[1]) === uid || Number(m[2]) === uid);
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * The browser user's own files and folders at the top of the temp folders,
+ * removed as that user: it can remove nothing it could not remove itself, and
+ * no link it left can lead a removal elsewhere. Only while no process of that
+ * user runs, so no live browser's profile goes (one started by another
+ * process, a script run by hand, included) and nothing races the removal.
+ */
+function clearLeftovers(candidate: Dropped): void {
+  if (anyProcessOf(candidate.uid)) {
+    warn("Checking browser: the browser user's leftovers are kept, a process of it still runs");
+    return;
+  }
+  const folders = [...new Set([os.tmpdir(), "/tmp", "/var/tmp"])].filter((d) => fs.existsSync(d));
+  if (folders.length === 0) return;
+  const find = [...folders, "-xdev", "-mindepth", "1", "-maxdepth", "1"];
+  const own = ["-user", String(candidate.uid), "-exec", "rm", "-rf", "--", "{}", "+"];
+  spawnSync(
+    candidate.setpriv,
+    [...dropFlags(candidate.uid, candidate.gid), "--", "find", ...find, ...own],
+    { stdio: "ignore", timeout: LEFTOVERS_TIMEOUT_MS, env: { PATH: "/usr/bin:/bin" } }
+  );
+}
+
+function readUserList(): string | null {
+  try {
+    return fs.readFileSync("/etc/passwd", "utf8");
+  } catch {
+    return null;
+  }
 }
 
 export function readHostFacts(browsersPath = process.env.PLAYWRIGHT_BROWSERS_PATH): HostFacts {
-  let passwd: string | null = null;
-  try {
-    passwd = fs.readFileSync("/etc/passwd", "utf8");
-  } catch {}
-  let wrapperExecutable = false;
+  let wrapper: string | null = null;
   try {
     fs.accessSync(WRAPPER_PATH, fs.constants.X_OK);
-    wrapperExecutable = true;
+    wrapper = WRAPPER_PATH;
   } catch {}
   return {
     platform: process.platform,
     uid: process.getuid?.() ?? null,
-    passwd,
+    passwd: readUserList(),
     setpriv: Bun.which("setpriv"),
-    wrapperExecutable,
+    wrapper,
     binaries: headlessShells(browsersPath, headlessShellRevision()),
     preflight,
+    clearLeftovers,
+    pause: (ms) => Bun.sleepSync(ms),
   };
 }
 
@@ -292,66 +374,139 @@ function homeOfBrowserUser(passwd: string | null): string | null {
   return null;
 }
 
+type Identity = Pick<HostFacts, "platform" | "uid" | "passwd">;
+
+/**
+ * Why there is no browser user to switch to here, or null where there is one
+ * or, as root on Linux, where the user list could not be read: a moment out of
+ * file descriptors is no proof the user is gone, so it is never taken for one.
+ */
+function noUserReason(facts: Identity): DropReason | null {
+  if (facts.platform !== "linux") return "not_linux";
+  if (facts.uid !== 0) return "not_root";
+  if (facts.passwd === null) return null;
+  return homeOfBrowserUser(facts.passwd) ? null : "no_user";
+}
+
+/** How often the start-up check runs before the plan is refused, and the pause between. */
+export const PREFLIGHT_TRIES = 2;
+const PREFLIGHT_RETRY_PAUSE_MS = 1000;
+
 export function planDrop(facts: HostFacts = readHostFacts()): DropPlan {
-  const no = (reason: DropReason): DropPlan => ({ state: "same_user", reason });
-  if (facts.platform !== "linux") return no("not_linux");
-  if (facts.uid !== 0) return no("not_root");
-  const home = homeOfBrowserUser(facts.passwd);
-  if (!home) return no("no_user");
-  if (!facts.setpriv) return no("no_setpriv");
-  if (!facts.wrapperExecutable) return no("no_wrapper");
+  const noUser = noUserReason(facts);
+  if (noUser) return { state: "same_user", reason: noUser };
+  // From here the image's user is there, so the drop is meant. A missing piece
+  // or a failed check starts nothing: never the browser as root instead.
+  const refuse = (reason: DropReason): DropPlan => ({ state: "refused", reason });
+  if (facts.passwd === null) return refuse("no_user_list");
+  const home = homeOfBrowserUser(facts.passwd) as string;
+  if (!facts.setpriv) return refuse("no_setpriv");
+  if (!facts.wrapper) return refuse("no_wrapper");
   // Not installed, or one machine type's folder beside another's: not ours to guess.
-  if (facts.binaries.length !== 1) return no("no_binary");
+  if (facts.binaries.length !== 1) return refuse("no_binary");
   const candidate: Dropped = {
     state: "dropped",
     uid: BROWSER_USER.uid,
     gid: BROWSER_USER.gid,
     home,
     binary: facts.binaries[0],
-    wrapper: WRAPPER_PATH,
+    wrapper: facts.wrapper,
     setpriv: facts.setpriv,
   };
-  // A host that refuses the drop (a capability taken away, a folder closed to
-  // other users) must not cost every check: it keeps today's launch and says so.
-  return facts.preflight(candidate) ? candidate : no("preflight_failed");
+  for (let attempt = 1; ; attempt++) {
+    const outcome = facts.preflight(candidate);
+    if (outcome === "passed") return candidate;
+    warn(
+      `Checking browser: start-up check failed (${outcome}), try ${attempt} of ${PREFLIGHT_TRIES}`
+    );
+    if (attempt >= PREFLIGHT_TRIES) return refuse("preflight_failed");
+    // The browser user can fill the temp folder's file slots and leave them
+    // for the next boot of the same container; what it left is not needed.
+    if (outcome === "no_temp_folder") facts.clearLeftovers(candidate);
+    facts.pause(PREFLIGHT_RETRY_PAUSE_MS);
+  }
 }
 
-// The image's user is there, so the drop was meant: said in every process, a
-// hand-run script included (only the server has the boot line and the gauge).
-const MEANT_AND_MISSED: readonly DropReason[] = [
-  "no_setpriv",
-  "no_wrapper",
-  "no_binary",
-  "preflight_failed",
-];
+/** A refused plan is worked out again on the first use after this long. */
+export const REFUSED_RECHECK_MS = 10 * 60_000;
 
+let readFacts: () => HostFacts = readHostFacts;
 let plan: DropPlan | undefined;
-export function checkingBrowserPlan(): DropPlan {
+let refusedAt = 0;
+// Set once a started browser or helper is found under another user: from then
+// on nothing more is started by this process.
+let foundUnderAnotherUser = false;
+
+/** Tests only: work the plan out from these facts, from a clean slate. */
+export function useHostFacts(facts: (() => HostFacts) | null): void {
+  readFacts = facts ?? readHostFacts;
+  plan = undefined;
+  refusedAt = 0;
+  foundUnderAnotherUser = false;
+}
+
+export function checkingBrowserPlan(now = Date.now()): DropPlan {
+  if (foundUnderAnotherUser) return { state: "refused", reason: "not_taken" };
+  const before = plan;
+  const wasRefused = before?.state === "refused";
+  if (wasRefused && now - refusedAt >= REFUSED_RECHECK_MS) plan = undefined;
   if (!plan) {
+    let facts: HostFacts | undefined;
     try {
-      plan = planDrop();
+      facts = readFacts();
+      plan = planDrop(facts);
     } catch (err) {
-      // Never a reason to fail a boot or a check: today's launch still works.
       logError("Checking browser: could not work out the plan", err);
-      plan = { state: "same_user", reason: "preflight_failed" };
+      const identity = facts ?? hostIdentity();
+      const noUser = noUserReason(identity);
+      plan = noUser
+        ? { state: "same_user", reason: noUser }
+        : {
+            state: "refused",
+            reason: identity.passwd === null ? "no_user_list" : "preflight_failed",
+          };
     }
-    if (plan.state === "same_user" && MEANT_AND_MISSED.includes(plan.reason)) {
-      warn(`Checking browser: not started as its own user here (${plan.reason})`);
+    // The browser user was meant when this process refused, and nothing that
+    // a recheck reads can show it gone for good: stay refused, never as root.
+    if (wasRefused && plan.state === "same_user") {
+      warn(
+        `Checking browser: the recheck found no browser user (${plan.reason}); a plan refused in this process stays refused`
+      );
+      plan = before as DropPlan;
+    }
+    if (plan.state === "refused") {
+      refusedAt = now;
+      // Said in every process, a hand-run script included (only the server has
+      // the boot line and the gauge), and again at every recheck.
+      logError(
+        `Checking browser: refused (${plan.reason}); the browser user is there and the switch to it failed, so no browser or United check helper starts until it works`
+      );
+    } else if (wasRefused && plan.state === "dropped") {
+      info(`Checking browser: the switch works again; dropped to user ${BROWSER_USER.name}`);
     }
   }
   return plan;
 }
 
+/** The three facts that say whether a browser user is meant, read directly. */
+function hostIdentity(): Identity {
+  return { platform: process.platform, uid: process.getuid?.() ?? null, passwd: readUserList() };
+}
+
+/**
+ * For the jobs that check United: no check can run, so none is picked or
+ * counted against the day's budget while this holds.
+ */
+export function checkingBrowserRefused(): boolean {
+  return checkingBrowserPlan().state === "refused";
+}
+
 // ── Whether the drop took ───────────────────────────────────────────────────
 
-let foundUnderAnotherUser = false;
-
-/** For the gauge: the plan, unless a started process was seen under another user. */
+/** For the gauge: the plan, which turns to refused (not_taken) once a process is seen under another user. */
 export function checkingBrowserState(): { state: DropPlan["state"]; reason: DropReason | "none" } {
   const p = checkingBrowserPlan();
-  if (p.state === "same_user") return { state: "same_user", reason: p.reason };
-  if (foundUnderAnotherUser) return { state: "same_user", reason: "not_taken" };
-  return { state: "dropped", reason: "none" };
+  return p.state === "dropped" ? { state: "dropped", reason: "none" } : p;
 }
 
 /**
@@ -367,8 +522,8 @@ export function otherUserOf(status: string, cmdline: string): number | null {
   return Number(m[1]);
 }
 
-function noteProcess(what: string, pid: number | string): void {
-  if (foundUnderAnotherUser) return;
+/** True when the process runs under another user; from then on nothing more is started. */
+function noteProcess(what: string, pid: number | string): boolean {
   let uid: number | null;
   try {
     uid = otherUserOf(
@@ -376,20 +531,28 @@ function noteProcess(what: string, pid: number | string): void {
       fs.readFileSync(`/proc/${pid}/cmdline`, "utf8")
     );
   } catch {
-    return;
+    return false;
   }
-  if (uid === null) return;
+  if (uid === null) return false;
+  if (foundUnderAnotherUser) return true;
   foundUnderAnotherUser = true;
-  logError(`Checking browser: ${what} runs as uid ${uid}, not as the browser user`);
+  logError(
+    `Checking browser: ${what} runs as uid ${uid}, not as the browser user; it is stopped and no more browsers start (not_taken)`
+  );
+  return true;
 }
 
-/** The checker's process, once setpriv has had time to become it. */
-export function noteCheckerProcess(pid: number | undefined): void {
-  if (pid === undefined || checkingBrowserPlan().state !== "dropped") return;
-  noteProcess("the United check's helper", pid);
+/**
+ * The checker's process, once setpriv has had time to become it. True when it
+ * runs under another user: the caller kills it.
+ */
+export function noteCheckerProcess(pid: number | undefined, p: DropPlan): boolean {
+  if (pid === undefined || p.state !== "dropped") return false;
+  return noteProcess("the United check's helper", pid);
 }
 
-function noteBrowsersStartedHere(binary: string): void {
+function noteBrowsersStartedHere(binary: string): boolean {
+  let found = false;
   try {
     for (const pid of fs.readdirSync("/proc").filter((d) => /^\d+$/.test(d))) {
       let stat: string;
@@ -401,9 +564,10 @@ function noteBrowsersStartedHere(binary: string): void {
         continue;
       }
       const parent = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]);
-      if (parent === process.pid && argv0 === binary) noteProcess("a browser", pid);
+      if (parent === process.pid && argv0 === binary && noteProcess("a browser", pid)) found = true;
     }
   } catch {}
+  return found;
 }
 
 // ── The launch ──────────────────────────────────────────────────────────────
@@ -416,21 +580,30 @@ interface Launcher {
  * Every launch for a site we read goes through here. The caller's options are
  * passed on as they are; only the environment and, when dropping, the path
  * Playwright execs (the wrapper, which execs the same headless shell) are set.
+ * While the plan is refused it throws CheckingBrowserRefused and starts nothing.
  */
 export async function launchCheckingBrowser(
   launcher: Launcher,
   options: LaunchOptions = {}
 ): Promise<Browser> {
   const p = checkingBrowserPlan();
+  if (p.state === "refused") throw new CheckingBrowserRefused(p.reason);
   const env = browserLaunchEnv(process.env, p);
   if (p.state !== "dropped") return launcher.launch({ ...options, env });
   const browser = await launcher.launch({ ...options, env, executablePath: p.wrapper });
-  noteBrowsersStartedHere(p.binary);
+  if (noteBrowsersStartedHere(p.binary)) {
+    await browser.close().catch(() => {});
+    throw new CheckingBrowserRefused("not_taken");
+  }
   return browser;
 }
 
-/** The command line that runs `argv` as the browser user, or `argv` itself. */
+/**
+ * The command line that runs `argv` as the browser user, or `argv` itself
+ * where there is no such user. Throws CheckingBrowserRefused while refused.
+ */
 export function asBrowserUser(argv: string[], p: DropPlan = checkingBrowserPlan()): string[] {
+  if (p.state === "refused") throw new CheckingBrowserRefused(p.reason);
   if (p.state !== "dropped") return argv;
   return [p.setpriv, ...dropFlags(p.uid, p.gid), "--", ...argv];
 }
@@ -467,8 +640,9 @@ function closeToOtherWriters(target: string, user: { uid: number; gid: number })
 
 /**
  * Once, at server boot, after the database is open (so its -wal and -shm
- * exist): says which state the process is in and, when dropping, makes the
- * files right for it. The checker saves a page it could not read under
+ * exist): says which state the process is in and, where the browser user is
+ * meant (dropping, or refused until a recheck passes), makes the files right
+ * for it. The checker saves a page it could not read under
  * LOG_DIR/raw, so that one folder is the browser user's; the database, its
  * side files, its folder, the log folder and any other folder the server
  * writes (`alsoClosed`) must not be writable by it.
@@ -477,16 +651,17 @@ export function prepareCheckingBrowser(
   paths: { dbPath: string; logDir: string; alsoClosed?: string[] },
   p: DropPlan = checkingBrowserPlan()
 ): DropPlan {
-  if (p.state !== "dropped") {
+  if (p.state === "same_user") {
     info(`Checking browser: runs as the server's own user (${p.reason})`);
     return p;
   }
+  const user = p.state === "dropped" ? p : BROWSER_USER;
   const rawDir = path.join(paths.logDir, "raw");
   try {
     fs.mkdirSync(rawDir, { recursive: true });
     // Never through a link: the folder is the browser user's from the first
     // boot on, and this runs as root at every later one.
-    if (fs.lstatSync(rawDir).isDirectory()) fs.lchownSync(rawDir, p.uid, p.gid);
+    if (fs.lstatSync(rawDir).isDirectory()) fs.lchownSync(rawDir, user.uid, user.gid);
     else warn(`Checking browser: ${rawDir} is not a folder; left as it is`);
   } catch (err) {
     warn("Checking browser: could not hand the debug page folder to the browser user", err);
@@ -500,8 +675,10 @@ export function prepareCheckingBrowser(
     path.join(paths.logDir, "app.log"),
     ...(paths.alsoClosed ?? []),
   ]) {
-    closeToOtherWriters(target, p);
+    closeToOtherWriters(target, user);
   }
+  // checkingBrowserPlan has said so already, as an error.
+  if (p.state === "refused") return p;
   info(
     `Checking browser: dropped to user ${BROWSER_USER.name} (uid ${p.uid}), environment cut to a short list`
   );

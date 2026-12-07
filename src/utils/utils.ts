@@ -309,7 +309,7 @@ export function looksLikeStarlinkTypo(raw: string | null | undefined): boolean {
 const loggedOddCells = new Set<string>();
 /** Distinct values logged before the memory of them starts over: an editor
  * changing cells every hour can repeat a line, never grow the set. */
-const MAX_LOGGED_ODD_CELLS = 500;
+export const MAX_LOGGED_ODD_CELLS = 500;
 
 /** A value for a log line: one line, cut short, with everything outside
  * printable ASCII written as an escape, so nothing in it hides or reorders. */

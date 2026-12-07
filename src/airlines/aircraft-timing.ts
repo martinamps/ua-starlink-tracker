@@ -25,7 +25,7 @@ export const AIRLINE_ASSIGNS: AircraftTiming = { by: "airline", days: SOURCE_ASS
 
 /** "United Airlines assigns the aircraft about 2 days before departure": the
  * clause, by who names what, with no ending. */
-function knownClause(t: AircraftTiming, airlineName: string): string {
+export function knownClause(t: AircraftTiming, airlineName: string): string {
   const when = `about ${t.days} days before departure`;
   if (t.by === "schedule") return `${airlineName} publishes the aircraft type ${when}`;
   if (t.by === "source") return `We see the aircraft ${when}`;
@@ -62,4 +62,108 @@ export function checkAgainNote(t: AircraftTiming, airlineName: string, daysOut: 
   return t.by === "schedule"
     ? "We don't have the aircraft type yet. Check again closer to departure."
     : "We don't have the aircraft assignment yet. Check again closer to departure.";
+}
+
+/** "an answer from the aircraft once we see it, about 2 days out": what a
+ * dated answer reads and when, short enough for a search description. Never
+ * for an airline whose own check reads the Wi-Fi: its words are its own. */
+function searchReach(t: AircraftTiming, airlineName: string): string {
+  const when = `about ${t.days} days out`;
+  if (t.by === "schedule") {
+    return `an answer from the aircraft type once ${airlineName} publishes it, ${when}`;
+  }
+  return `an answer from the aircraft once we see it, ${when}`;
+}
+
+/** The flight checker's search descriptions (meta, then og). Only an airline
+ * whose own check reads the Wi-Fi is promised a firm yes or no; odds are
+ * named only where the check gives them before the aircraft is known. */
+export function checkerDescriptions(
+  t: AircraftTiming,
+  airlineName: string,
+  shortName: string,
+  odds: boolean
+): { site: string; og: string } {
+  // United's sentences predate this module and are kept word for word.
+  if (t.by === "airline") {
+    return {
+      site: `Enter your ${shortName} flight number and date to see if your plane has Starlink Wi-Fi: a firm yes or no once the aircraft is assigned, and odds before that.`,
+      og: `Enter your ${shortName} flight number and date: a firm yes or no once the aircraft is assigned, odds before that.`,
+    };
+  }
+  const reach = searchReach(t, airlineName);
+  return {
+    site: `Enter your ${shortName} flight number and date to check for Starlink Wi-Fi: ${reach}${odds ? ", and odds before that" : ""}.`,
+    og: `Enter your ${shortName} flight number and date: ${reach}${odds ? ", odds before that" : ""}.`,
+  };
+}
+
+/** The undated flight page's search description, after its usual answer:
+ * pick a date, and when that date's answer reads its aircraft. Takes the
+ * airline's short name: the description already opens with its full name, and
+ * Qatar's line with "Qatar Airways" ran past the 158-character clamp. */
+export function flightDescriptionDateLine(t: AircraftTiming, shortName: string): string {
+  // United's sentence predates this module and is kept word for word.
+  if (t.by === "airline") return "Pick a date for a firm answer once aircraft assignments publish.";
+  return `Pick a date for ${searchReach(t, shortName)}.`;
+}
+
+/** The route planner's closing words after its "Check your flight" link. */
+export function plannerCheckLine(t: AircraftTiming, airlineName: string): string {
+  // United's words predate this module and are kept word for word.
+  if (t.by === "airline") return "1–2 days out to confirm.";
+  const when = `about ${t.days} days before departure`;
+  if (t.by === "schedule") {
+    return `once ${airlineName} publishes the aircraft type, ${when}.`;
+  }
+  return `once we see the aircraft, ${when}.`;
+}
+
+/** The assistant guide's (llms.txt) line on when a flight's answer can name
+ * its aircraft, ahead of which only an estimate exists. */
+export function guideTimingLine(t: AircraftTiming, airlineName: string): string {
+  // United's sentence predates this module and is kept word for word.
+  if (t.by === "airline") {
+    return "Assignments are published ~1-2 days before departure; before that, only a probability estimate is possible.";
+  }
+  return `${answerFromLine(t, airlineName)} Before then, only an estimate is possible.`;
+}
+
+/** The guide's how-to line for "does flight X on a date have Starlink?". Only
+ * an airline whose own check reads the Wi-Fi is promised a firm answer. */
+export function guideDatedAnswerLine(t: AircraftTiming, airlineName: string, url: string): string {
+  // United's sentence predates this module and is kept word for word.
+  if (t.by === "airline") {
+    return `Within ~2 days of departure, ${url} has a firm answer based on the assigned aircraft. Further out, give the probability and note it firms up ~48h before departure.`;
+  }
+  return `${answerFromLine(t, airlineName)} ${url} gives that answer. Before then, give the page's estimate and say it can change once the ${subject(t)} is known.`;
+}
+
+const joined = (parts: string[]) =>
+  parts.length > 2 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts.join(" and ");
+
+/** The guide's line for a site that answers several airlines' flights: each
+ * airline's timing, grouped, with no one airline's rule stated for all. */
+export function severalAirlinesTimingLine(
+  airlines: { name: string; timing: AircraftTiming }[]
+): string {
+  const groups = new Map<string, { t: AircraftTiming; names: string[] }>();
+  for (const { name, timing } of airlines) {
+    const key = `${subject(timing)} ${timing.days}`;
+    const group = groups.get(key) ?? { t: timing, names: [] };
+    group.names.push(name);
+    groups.set(key, group);
+  }
+  const kinds = new Set(airlines.map(({ timing }) => subject(timing)));
+  const what =
+    kinds.size > 1
+      ? "the aircraft or its type"
+      : kinds.has("type")
+        ? "the aircraft type"
+        : "the aircraft";
+  const parts = [...groups.values()].map(
+    ({ t, names }) =>
+      `${kinds.size > 1 ? `the ${subject(t) === "type" ? "aircraft type" : "aircraft"} ` : ""}about ${t.days} days before departure for ${joined(names)}`
+  );
+  return `When ${what} is known depends on the airline: ${parts.join("; ")}. Before then, only an estimate is possible.`;
 }

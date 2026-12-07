@@ -19,8 +19,14 @@ import { AIRPORT_TZ, airportTimezone, flightDateWindow } from "../utils/airport-
 import { article } from "../utils/grammar";
 import { watchFeedEnabled } from "../utils/ics";
 import { PopularFlightsLinks } from "./atoms";
+import {
+  ExtensionLine,
+  HIDDEN_WHERE_EXTENSION_LINE,
+  offersExtensionLine,
+} from "./check-flight/extension-line";
 import { FlightFactBlocks } from "./check-flight/fact-blocks";
 import { SWAP_CAVEAT, firmAnswer, firmLead, unheldDateHref } from "./check-flight/firm-lead";
+import { type FlightScoreFigures, FlightScoreLine } from "./check-flight/flight-score";
 import { FlownAnswerPanel, NotWorkingNote } from "./check-flight/flown-answer";
 import { FlownReportPanel } from "./check-flight/flown-report";
 import { PlaneSwapNote } from "./check-flight/plane-swap";
@@ -75,6 +81,8 @@ interface CheckFlightPageProps {
   noticeKey?: string;
   /** Legs that take "Did it have Starlink?" answers or show them; absent for none. */
   flownReports?: ReportLeg[];
+  /** The stored flight score, on United's site alone; absent when none may be quoted. */
+  flightScore?: FlightScoreFigures;
 }
 
 /** Zone → concatenated IATA codes; a third the bytes of the flat map, and the
@@ -267,6 +275,7 @@ export default function CheckFlightPage({
   noindex = false,
   noticeKey,
   flownReports,
+  flightScore,
 }: CheckFlightPageProps) {
   const cfg = siteAirline(site);
   const airlineName = flight?.airlineName ?? cfg.name;
@@ -317,6 +326,10 @@ export default function CheckFlightPage({
     : answer && dated
       ? answerKind(answer.tone, !!dated.body.error)
       : null;
+
+  // Beside an answer, not an error: the reader who just checked a flight is the
+  // one who next searches Google Flights.
+  const extensionLine = !!answer && !flown && !dated?.body.error && offersExtensionLine(site);
 
   const accuracyCopy =
     cfg.verifierBackend === "united"
@@ -408,6 +421,10 @@ export default function CheckFlightPage({
       : null;
 
   const scheduledOnDate = answer?.firm === true;
+  // Beside a yes or no, never beside odds: the score measures our reading of
+  // the plane on the flight, which a forecast doesn't have yet.
+  const score = !invalid && !flown ? flightScore : undefined;
+  const firmAnswerShown = !!answer && answer.firm && !dated?.body.error;
   const crumbs = [
     { name: site.brand.title, path: "/" },
     { name: "Check a flight", path: "/check-flight" },
@@ -419,35 +436,46 @@ export default function CheckFlightPage({
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader title={title} dek={dek}>
+        {/* One child or none: PageHeader wraps any truthy children in a
+            spaced block, so a list of empty slots would print an empty one. */}
         {assigned && (
-          <p id="assignment-caveat" className="mx-auto max-w-2xl text-sm text-muted text-pretty">
-            {unheld && fn && (
-              <>
-                <a
-                  id="check-unheld-date"
-                  href={unheldDateHref(fn, unheld)}
-                  rel="nofollow"
-                  className={LINK}
-                >
-                  {`Check ${zonedDeparture(unheld.expected, unheld.zone).day}`}
-                </a>{" "}
-                to look up that day's aircraft.{" "}
-              </>
+          <>
+            <p id="assignment-caveat" className="mx-auto max-w-2xl text-sm text-muted text-pretty">
+              {unheld && fn && (
+                <>
+                  <a
+                    id="check-unheld-date"
+                    href={unheldDateHref(fn, unheld)}
+                    rel="nofollow"
+                    className={LINK}
+                  >
+                    {`Check ${zonedDeparture(unheld.expected, unheld.zone).day}`}
+                  </a>{" "}
+                  to look up that day's aircraft.{" "}
+                </>
+              )}
+              {SWAP_CAVEAT}
+              {otherDates ? ` ${otherDates}` : ""}
+              {calendarHref && (
+                <>
+                  {" "}
+                  <a href={calendarHref} rel="nofollow" className={LINK}>
+                    {unheld && assigned
+                      ? `Add the ${assigned.origin} to ${assigned.destination} departure on ${zonedDeparture(assigned.departure, assigned.departureZone).date} to your calendar`
+                      : "Add this departure to your calendar"}
+                  </a>
+                  : the event changes if we see a different aircraft on the flight.
+                </>
+              )}
+            </p>
+            {score && " "}
+            {score && (
+              <FlightScoreLine
+                figures={score}
+                className="mx-auto mt-2 max-w-2xl text-sm text-muted text-pretty"
+              />
             )}
-            {SWAP_CAVEAT}
-            {otherDates ? ` ${otherDates}` : ""}
-            {calendarHref && (
-              <>
-                {" "}
-                <a href={calendarHref} rel="nofollow" className={LINK}>
-                  {unheld && assigned
-                    ? `Add the ${assigned.origin} to ${assigned.destination} departure on ${zonedDeparture(assigned.departure, assigned.departureZone).date} to your calendar`
-                    : "Add this departure to your calendar"}
-                </a>
-                : the event changes if we see a different aircraft on the flight.
-              </>
-            )}
-          </p>
+          </>
         )}
       </PageHeader>
 
@@ -484,6 +512,13 @@ export default function CheckFlightPage({
             // biome-ignore lint/security/noDangerouslySetInnerHtml: renderFlightAnswer escapes every value
             dangerouslySetInnerHTML={{ __html: answer.html }}
           />
+          {extensionLine && <ExtensionLine />}
+          {firmAnswerShown && score && (
+            <>
+              {" "}
+              <FlightScoreLine figures={score} />
+            </>
+          )}
         </Section>
       )}
       {!flown && reports}
@@ -543,7 +578,7 @@ export default function CheckFlightPage({
             .
           </li>{" "}
           {site.features.chromeExtension && (
-            <li>
+            <li className={extensionLine ? HIDDEN_WHERE_EXTENSION_LINE : undefined}>
               Shopping on Google Flights? The free{" "}
               <a href="/chrome" className={LINK}>
                 Chrome extension

@@ -35,6 +35,7 @@ import {
   endUnitedCheck,
   unitedBudgetState,
 } from "../src/scripts/united-check-budget";
+import { BROWSER_USER, useHostFacts } from "../src/utils/checking-browser";
 import { makeFreshDb, openFileDb, utc } from "./helpers";
 import {
   DAY,
@@ -1045,6 +1046,43 @@ describe("the jobs under the ceiling", () => {
     ).run(T0 - 5 * DAY, tail, T0 - 9 * DAY);
   }
 
+  test("while the checking browser is refused, neither job checks, claims or writes", async () => {
+    setup({ equipped: 2, unequipped: 0, noFlightEvery: 0 });
+    for (const tail of fleet.equipped) makeVerifierDue(tail);
+    db.query("UPDATE united_fleet SET next_check_after = 0").run();
+    const rowsBefore = logCount();
+    const fleetBefore = fleet.equipped.map(fleetRow);
+    // Root with the image's browser user and no setpriv: refused (no_setpriv).
+    useHostFacts(() => ({
+      platform: "linux",
+      uid: 0,
+      passwd: `browser:x:${BROWSER_USER.uid}:${BROWSER_USER.gid}::/home/browser:/usr/sbin/nologin\n`,
+      setpriv: null,
+      wrapper: "/app/scripts/browser-as-user.sh",
+      binaries: ["/browsers/chrome-headless-shell"],
+      preflight: () => "passed",
+      clearLeftovers: () => {},
+      pause: () => {},
+    }));
+    try {
+      expect(await runVerifierTick(db, fleet.verifier)).toEqual({ checked: 0, held: null });
+      const stats = await runDiscoveryBatch(db, 1, fleet.discovery);
+      expect(stats.checked).toBe(0);
+      expect(
+        await verifyPlane(db, getNextPlanesToVerify(db, 1, "UA")[0], fleet.discovery)
+      ).toBeNull();
+      expect(fleet.checks).toHaveLength(0);
+      expect(logCount()).toBe(rowsBefore);
+      expect(state().used).toBe(0);
+      expect(fleet.equipped.map(fleetRow)).toEqual(fleetBefore);
+    } finally {
+      useHostFacts(null);
+    }
+    // The same tick with the browser back: the stand-in checker is reached.
+    expect((await runVerifierTick(db, fleet.verifier)).checked).toBe(1);
+    expect(fleet.checks).toHaveLength(1);
+  });
+
   test("the verifier sits a tick out when the budget is closed to what is due", async () => {
     setup({ equipped: 4, unequipped: 0, noFlightEvery: 0 });
     for (const tail of fleet.equipped) makeVerifierDue(tail);
@@ -1271,6 +1309,10 @@ describe("the jobs under the ceiling", () => {
             tail_confirmed: 1,
             error: null,
           });
+          // Past the hour in which it stands for discovery's own reading.
+          db.query(
+            "UPDATE starlink_verification_log SET checked_at = ? WHERE tail_number = ? AND has_starlink = 0"
+          ).run(T0 - 2 * HOUR, tail);
         },
       ],
       [

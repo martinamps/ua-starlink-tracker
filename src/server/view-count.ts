@@ -1,8 +1,9 @@
 /**
- * Counting what people look at: a dated flight answer, and a plan. The page's
- * own script sends one short line once the answer is on a screen
- * (src/client/view-count.ts), so the count does not move with where the
- * answer was drawn: by the server, by a live re-check, or from an API call.
+ * Counting what people look at: a dated flight answer, a plan, and a fleet
+ * list with its hangar. The page's own script sends one short line once the
+ * answer is on a screen (src/client/view-count.ts), so the count does not
+ * move with where the answer was drawn: by the server, by a live re-check,
+ * or from an API call.
  *
  * A count is the site and two or three fixed words. The flight, the airports,
  * the date, the page, the visitor's address and agent are read nowhere here
@@ -24,11 +25,14 @@ import {
   COUNTERS,
   metrics,
   normalizeAnswerKind,
+  normalizeExtensionLineAction,
+  normalizeFleetPart,
   normalizePlanFound,
   normalizePlanVia,
   normalizeRouteLineAction,
   normalizeRouteLineAnswer,
   normalizeScopeTag,
+  normalizeScreenWidth,
 } from "../observability/metrics";
 import { BASE_RESPONSE_HEADERS } from "../utils/constants";
 import { type RequestContext, tenantScope } from "./context";
@@ -58,12 +62,21 @@ export function readViewLine(
       ? { counter: COUNTERS.FLIGHT_ANSWER_ROUTE_LINE, tags: { action, answer } }
       : null;
   }
+  if (words[0] === "ext" && words.length === 2) {
+    const action = normalizeExtensionLineAction(words[1]);
+    return action ? { counter: COUNTERS.FLIGHT_ANSWER_EXTENSION_LINE, tags: { action } } : null;
+  }
+  const part = normalizeFleetPart(words[0]);
+  if (part && words.length === 2) {
+    const screen = normalizeScreenWidth(words[1]);
+    return screen ? { counter: COUNTERS.FLEET_PAGE_VIEW, tags: { part, screen } } : null;
+  }
   return null;
 }
 
 /**
- * POST /static/seen/tap with the body "answer {kind}", "plan {via} {found}"
- * or "next {shown|opened} {no|odds}".
+ * POST /static/seen/tap with the body "answer {kind}", "plan {via} {found}",
+ * "next {shown|opened} {no|odds}", "ext {shown|opened}" or "{fleet|hangar} {narrow|wide}".
  * Always 202 for a POST, counted or not, so the answer tells a prober nothing;
  * any other method is a 405.
  */

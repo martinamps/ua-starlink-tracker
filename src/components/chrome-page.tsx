@@ -21,21 +21,28 @@ export const CHROME_PAGE_URL = `${UA_ORIGIN}/chrome`;
 
 /** A fixed date for sitemap lastmod and dateModified: the copy changes when
  * the extension does, not when the fleet data refreshes. */
-export const CHROME_PAGE_UPDATED = "2026-12-01";
+export const CHROME_PAGE_UPDATED = "2026-12-07";
 
 export const CHROME_OG_IMAGE_URL = `${UA_ORIGIN}/static/chrome-og.webp`;
 export const CHROME_OG_IMAGE_ALT =
   "Google Flights results with blue Starlink badges next to United flight times.";
 
 const LATER_AIRLINES = "Alaska, Hawaiian and Qatar";
+// 2.4.0 and 2.5.0 read these three from the airline's own dated statement, not
+// from an aircraft: a route (Aer Lingus) or the type the card states.
+const STATED_AIRLINES = "Aer Lingus, Virgin Atlantic and SAS";
+const STATED_CLAUSE = "where the airline says the route or the aircraft type has Starlink";
 const NOT_PUBLISHED = "It is not published yet.";
 const ASSIGNMENT_TIMING =
   "Badges appear once the airline assigns the aircraft, about 2 days before departure.";
 
-export function extensionCoverage(live = EXTENSION_MULTI_AIRLINE_LIVE): string {
+/** A single-airline host names no airline outside its own family, so it
+ * counts the stated three instead of naming them (tests/tenant-matrix). */
+export function extensionCoverage(live = EXTENSION_MULTI_AIRLINE_LIVE, nameStated = true): string {
+  const stated = `${nameStated ? STATED_AIRLINES : "three more airlines"} ${STATED_CLAUSE}`;
   return live
-    ? "United, Alaska, Hawaiian and Qatar"
-    : `United in the published version; ${LATER_AIRLINES} in the next version, which is not published yet`;
+    ? `United, Alaska, Hawaiian and Qatar, plus ${stated}`
+    : `United in the published version; ${LATER_AIRLINES}, plus ${stated}, in the next version, which is not published yet`;
 }
 
 /** Coverage first: search snippets clamp the tail. */
@@ -91,6 +98,13 @@ function badges(live: boolean): Badge[] {
       body: "No aircraft is assigned yet. The percentage is how often this flight recently flew a Starlink aircraft, or the Starlink share of the fleet that flies it. Shown only at 80% or higher.",
       v2: true,
     },
+    {
+      tone: "neutral",
+      label: "Starlink (likely)",
+      name: "Gray: the airline's own word",
+      body: `For ${STATED_AIRLINES}, where the tracker holds no aircraft: the airline says the route, or the aircraft type the result names, has Starlink. Hover the badge for the airline's sentence and its date.`,
+      v2: true,
+    },
   ];
 }
 
@@ -131,6 +145,11 @@ const AIRLINES_COVERED: Airline[] = [
     v2: true,
   },
   { name: "Qatar Airways", v2: true },
+  {
+    name: STATED_AIRLINES,
+    note: "Aer Lingus between Ireland and North America; Virgin Atlantic and SAS when the result names a Starlink aircraft type. The badge quotes the airline's own dated words.",
+    v2: true,
+  },
 ];
 
 // /static/ is edge-cached for a day under its name, so a recropped image
@@ -199,8 +218,8 @@ export function chromeFaq(site: SiteConfig, live = EXTENSION_MULTI_AIRLINE_LIVE)
     {
       q: "Which airlines does it cover?",
       a: live
-        ? "United and United Express, Alaska and Horizon, Hawaiian-operated flights (listed under Alaska flight numbers) and Qatar Airways."
-        : `The published version covers United and United Express. The next version adds ${LATER_AIRLINES}. ${NOT_PUBLISHED}`,
+        ? `United and United Express, Alaska and Horizon, Hawaiian-operated flights (listed under Alaska flight numbers) and Qatar Airways, plus ${STATED_AIRLINES} flights ${STATED_CLAUSE}.`
+        : `The published version covers United and United Express. The next version adds ${LATER_AIRLINES}, and marks ${STATED_AIRLINES} flights ${STATED_CLAUSE}. ${NOT_PUBLISHED}`,
     },
     {
       q: "Why doesn't a flight have a badge?",

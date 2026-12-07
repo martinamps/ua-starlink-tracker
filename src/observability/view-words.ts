@@ -30,6 +30,23 @@ export type RouteLineAction = (typeof ROUTE_LINE_ACTIONS)[number];
 export const ROUTE_LINE_ANSWERS = ["no", "odds"] as const;
 export type RouteLineAnswer = (typeof ROUTE_LINE_ANSWERS)[number];
 
+/** The Chrome extension line beside a United flight answer, on a desktop
+ * browser: `shown` once the answer it sits beside is counted as looked at,
+ * `opened` its store link followed. "ext opened" fits the beacon's 16 bytes. */
+export const EXTENSION_LINE_ACTIONS = ["shown", "opened"] as const;
+export type ExtensionLineAction = (typeof EXTENSION_LINE_ACTIONS)[number];
+
 /** A traveller's answer on a flown flight: it had Starlink, or it didn't. */
 export const FLOWN_SAID = ["had", "didnt"] as const;
 export type FlownSaid = (typeof FLOWN_SAID)[number];
+
+/** A part of a fleet list (/fleet) on a screen: `fleet` the page itself,
+ * `hangar` its picture of every aircraft. Hangar over fleet is how many
+ * visits reach the picture. */
+export const FLEET_PARTS = ["fleet", "hangar"] as const;
+export type FleetPart = (typeof FLEET_PARTS)[number];
+
+/** The screen it was on: `narrow` under 768 px, where the page folds its long
+ * lists (src/client/entries/fleet.ts), `wide` the rest. */
+export const SCREEN_WIDTHS = ["narrow", "wide"] as const;
+export type ScreenWidth = (typeof SCREEN_WIDTHS)[number];

@@ -197,6 +197,9 @@ const stamps = () =>
 
 describe("with the switch off", () => {
   test("the dated page is the same page and carries no control", async () => {
+    // Held, so the first page and the last are drawn at one reading: across
+    // a year's turn one said "Jan 2, 2027" and the other "Jan 2".
+    setSystemTime(new Date(now * 1000));
     seedPlanes();
     updateFlights(db, "N37502", [leg(DEP)]);
     const page = async () => (await app.dispatch(req(`/check-flight/${FN}/${DATE}`, UA))).text();
