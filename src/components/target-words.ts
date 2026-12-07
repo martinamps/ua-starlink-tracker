@@ -6,8 +6,9 @@
  * it met its target. One wording, so the pace page, the timeline, the month
  * account, the home answer and the type pages cannot tell it five ways.
  */
-import { formatFactDate } from "../airlines/rollout-facts";
+import { airlineFigureFor, formatFactDate } from "../airlines/rollout-facts";
 import type { RolloutTargetDef } from "../airlines/targets";
+import { deadlineEndMs } from "../utils/deadline";
 import type { DeadlineStanding } from "../utils/install-rate";
 import { fmt } from "./ui/format";
 
@@ -189,21 +190,57 @@ export function passedTargetNotes(
 }
 
 /**
- * The passed target a page's head states: of the airline's own stated counts
- * ("more than 880"), the latest whose day is over and whose count this site
- * stored on that day. Null before the day is over, for a share of the fleet
- * (our arithmetic, not the airline's figure), and where no row stands for the
- * day: a read-back is said only in the page body, in its own words, and the
- * head keeps its everyday strings rather than guess.
+ * Days after a stated count's day that a page's head may keep stating our
+ * stored count for it: through 31 March for a year-end count. The airline's
+ * own figure normally comes well before (United's fourth-quarter results in
+ * January, its annual report in February), and a fact recording it ends the
+ * head sooner (headStatesDay). Past a quarter our count for the day is a
+ * quarter old and the next quarter's results are weeks away, so a title
+ * naming it would be old news.
  */
-export function storedDeadlineTarget<T extends PassedTarget>(targets: readonly T[]): T | null {
+const HEAD_DAYS_AFTER_DEADLINE = 90;
+
+const DAY_MS = 86_400_000;
+
+/** The first instant a head no longer states a stated count's day, UTC:
+ * 1 Apr 2027 00:00 for 31 Dec 2026. */
+export const headStatesUntilMs = (deadline: string) =>
+  deadlineEndMs(deadline) + HEAD_DAYS_AFTER_DEADLINE * DAY_MS;
+
+/**
+ * Whether a page's head may state our stored count for this target's day at
+ * `nowMs`: the airline has not given its own figure for the day (a fact in
+ * its timeline with `figureFor`), and the backstop has not passed. After
+ * either, the head goes back to its everyday words; the body keeps the day's
+ * count as a dated record.
+ */
+export function headStatesDay(code: string, target: RolloutTargetDef, nowMs: number): boolean {
+  if (nowMs >= headStatesUntilMs(target.deadline)) return false;
+  return airlineFigureFor(code, target.label, nowMs) === null;
+}
+
+/**
+ * The passed target a page's head states: of the airline's own stated counts
+ * ("more than 880"), the latest whose day is over, whose count this site
+ * stored on that day, and that neither the airline's own figure nor the
+ * backstop has ended (headStatesDay). Null before the day is over, for a
+ * share of the fleet (our arithmetic, not the airline's figure), and where no
+ * row stands for the day: a read-back is said only in the page body, in its
+ * own words, and the head keeps its everyday strings rather than guess.
+ */
+export function storedDeadlineTarget<T extends PassedTarget>(
+  targets: readonly T[],
+  code: string,
+  nowMs: number
+): T | null {
   const stored = targets.filter(
     (p) =>
       p.over &&
       !p.derived &&
       !p.target.fractionSpans &&
       p.target.countWords &&
-      p.atDeadline?.basis === "stored"
+      p.atDeadline?.basis === "stored" &&
+      headStatesDay(code, p.target, nowMs)
   );
   return stored.reduce<T | null>(
     (latest, p) => (!latest || p.target.deadline > latest.target.deadline ? p : latest),
