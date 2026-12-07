@@ -86,6 +86,8 @@
  *   surface:         watch.cta_shown: check_flight                   (1)
  *   action:          share.control: shown | sheet | copy (normalizeShareAction) (3)
  *                    recent.checks: shown | opened | cleared (normalizeRecentAction) (3)
+ *                    flight_answer.extension_line: shown | opened
+ *                    (normalizeExtensionLineAction)                      (2)
  *                    flight_notice: subscribed | unsubscribed | sent | gone |
  *                    failed | expired (normalizeNoticeAction)            (6)
  *   answer:          flight_answer.view: yes | no | likely | unknown |
@@ -113,6 +115,8 @@ import { tracer } from "./tracer";
 import {
   ANSWER_KINDS,
   type AnswerKind,
+  EXTENSION_LINE_ACTIONS,
+  type ExtensionLineAction,
   FLEET_PARTS,
   FLOWN_SAID,
   type FleetPart,
@@ -877,6 +881,13 @@ export function normalizeRouteLineAnswer(raw: string | null | undefined): RouteL
   return ROUTE_LINE_ANSWERS.find((a) => a === raw) ?? null;
 }
 
+// flight_answer.extension_line (server/view-count.ts): a word a browser sends.
+export function normalizeExtensionLineAction(
+  raw: string | null | undefined
+): ExtensionLineAction | null {
+  return EXTENSION_LINE_ACTIONS.find((a) => a === raw) ?? null;
+}
+
 // fleet_page.view (server/view-count.ts): both words are ones a browser
 // sends; any other text is refused, never counted.
 export function normalizeFleetPart(raw: string | null | undefined): FleetPart | null {
@@ -1300,6 +1311,14 @@ export const COUNTERS = {
   //   followed), answer (no | odds: what the answer under it said).
   //   Opened over shown is the use rate. Never the flight, route or date.
   FLIGHT_ANSWER_ROUTE_LINE: "flight_answer.route_line",
+  // The line beside a United flight answer, on a desktop browser, that the
+  //   free Chrome extension marks Starlink flights in Google Flights results
+  //   (components/check-flight-page.tsx ExtensionLine) — tags: airline,
+  //   action (shown: sent with the answer's own view count, on the same
+  //   rules, when the line was on the screen; opened: its store link
+  //   followed, once per view). Opened over shown is the use rate. Phones
+  //   and tablets are never shown it. Never the flight or the date.
+  FLIGHT_ANSWER_EXTENSION_LINE: "flight_answer.extension_line",
   // A plan looked at in a browser — tags: airline, via (link: the planner
   //   opened at an address naming two airports, as a link or the homepage's
   //   route search does; form: a search sent from the planner's form), found

@@ -13,6 +13,7 @@
  */
 import type {
   AnswerKind,
+  ExtensionLineAction,
   FleetPart,
   PlanVia,
   RouteLineAction,
@@ -136,6 +137,11 @@ export function countAnswerView(kind: AnswerKind): void {
 /** The route line under a no or odds answer: on the screen, or followed. */
 export function countRouteLine(action: RouteLineAction, answer: RouteLineAnswer): void {
   send(`next ${action} ${answer}`);
+}
+
+/** The Chrome extension line beside an answer: on the screen, or followed. */
+export function countExtensionLine(action: ExtensionLineAction): void {
+  send(`ext ${action}`);
 }
 
 /** A plan now on the screen. */
