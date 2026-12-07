@@ -94,7 +94,7 @@
  *   found:           plan.view: found | none (normalizePlanFound)        (2)
  *   part:            fleet_page.view: fleet | hangar (normalizeFleetPart) (2)
  *   screen:          fleet_page.view: narrow | wide (normalizeScreenWidth) (2)
- *   source:          source.* metrics only: SourceId in database/source-health.ts (17).
+ *   source:          source.* metrics only: SourceId in database/source-health.ts (19).
  *                    (scraper.sync and others carry their own `source` values)
  *   kind:            source.failure: error | timeout | blocked | empty | refused |
  *                    partial                                         (6);

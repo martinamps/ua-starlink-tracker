@@ -35,6 +35,7 @@ export type SourceId =
   | "alaska_chart"
   | "qatar_schedule"
   | "fleet_progress"
+  | "fleet_progress_date"
   | "fleet_progress_tails"
   | "ship_numbers"
   | "faa_registry"
@@ -66,12 +67,13 @@ interface SourceDef {
   feedsPages?: boolean;
   /** For a job that already stores each good run in a table of its own: read
    * the last one from there (ms) instead of having the job report it. */
-  lastSuccessFrom?: (db: Database) => number | null;
+  lastSuccessFrom?: (db: Database, now: number) => number | null;
   /** Runs only under a flag or key: watched once it has reported at all, so
    * a deployment that never enabled it never alarms. */
   optional?: boolean;
 }
 
+const HOUR_MS = 3600 * 1000;
 const HOURLY_QUIET_HOURS = 6;
 const DAILY_QUIET_HOURS = 72;
 
@@ -145,11 +147,12 @@ export const SOURCES: Record<SourceId, SourceDef> = {
   // touched the chart, so it never ages on a chart left behind: the Oct 26
   // 2026 chart was still up on Nov 29 though the page named Nov 19 for its
   // next refresh. This clock runs from the chart's own date instead. The page
-  // says it is "updated every four weeks"; a week's grace on top.
+  // says it is "refreshed monthly" (Dec 1 named Jan 4 next, 34 days); a
+  // week's grace on a month.
   alaska_chart: {
     label: "Alaska install chart date",
-    cadence: "every four weeks",
-    quietAfterHours: 35 * 24,
+    cadence: "monthly",
+    quietAfterHours: 38 * 24,
     scopes: () => (AIRLINES.AS?.enabled && AIRLINES.AS.officialTracker?.url ? ["AS"] : []),
     lastSuccessFrom: (db) => {
       const row = db
@@ -173,6 +176,26 @@ export const SOURCES: Record<SourceId, SourceDef> = {
     cadence: "daily",
     quietAfterHours: DAILY_QUIET_HOURS,
     scopes: only("UA"),
+  },
+  // Same gap for United's progress sheets: a read succeeds while the sheet's
+  // own "Updated ET" stamp stands still. Each tab is stamped daily ("12/6
+  // 1am"); the clock follows the oldest tab, since a failed tab keeps its
+  // last rows. A day-only stamp reads up to a day old, so four days.
+  fleet_progress_date: {
+    label: "Install progress sheets' own date",
+    cadence: "daily",
+    quietAfterHours: 4 * 24,
+    scopes: only("UA"),
+    lastSuccessFrom: (db, now) => {
+      const rows = db
+        .query(
+          "SELECT sheet_updated AS d FROM fleet_progress WHERE airline = 'UA' AND type_code = 'Totals'"
+        )
+        .all() as { d: string | null }[];
+      const stamps = rows.map((r) => (r.d ? sheetStampMs(r.d, now) : null));
+      if (stamps.length === 0 || stamps.some((ms) => ms === null)) return null;
+      return Math.min(...(stamps as number[]));
+    },
   },
   fleet_progress_tails: {
     label: "Install progress sheets, per tail",
@@ -239,6 +262,26 @@ export const SOURCES: Record<SourceId, SourceDef> = {
     },
   },
 };
+
+/** A progress sheet's "12/6 1am" stamp → that day, 00:00 UTC (ms). It carries
+ * no year: the latest year that doesn't put it more than a day ahead of now.
+ * Null for anything else. */
+export function sheetStampMs(raw: string, now: number): number | null {
+  const m = raw.trim().match(/^(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?\b/);
+  if (!m) return null;
+  const month = Number(m[1]) - 1;
+  const day = Number(m[2]);
+  const at = (year: number) => {
+    const ms = Date.UTC(year, month, day);
+    const d = new Date(ms);
+    return d.getUTCMonth() === month && d.getUTCDate() === day ? ms : null;
+  };
+  if (m[3]) return at(Number(m[3]));
+  const year = new Date(now).getUTCFullYear();
+  const ms = at(year);
+  if (ms === null) return at(year - 1);
+  return ms > now + 24 * HOUR_MS ? at(year - 1) : ms;
+}
 
 export interface SourceState {
   /** Where the quiet clock starts for a source that has never succeeded. */
@@ -373,8 +416,6 @@ export function failureKindOf(err: unknown): SourceFailureKind {
   return "error";
 }
 
-const HOUR_MS = 3600 * 1000;
-
 function utcStamp(ms: number): string {
   return `${new Date(ms).toISOString().slice(0, 16).replace("T", " ")} UTC`;
 }
@@ -477,7 +518,7 @@ export async function checkSourceHealth(
       // Persists firstSeenAt on first sight, so the clock survives a restart
       // even for a source that has never reported.
       let state = updateSourceState(db, id, scope, now, () => {});
-      const stored = def.lastSuccessFrom?.(db) ?? null;
+      const stored = def.lastSuccessFrom?.(db, now) ?? null;
       if (stored !== null && stored > (state.lastSuccessAt ?? 0)) {
         state = updateSourceState(db, id, scope, now, (s) => {
           s.lastSuccessAt = stored;
