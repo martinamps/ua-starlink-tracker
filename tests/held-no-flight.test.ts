@@ -24,7 +24,13 @@ import {
   test,
 } from "bun:test";
 import { SITES } from "../src/airlines/registry";
-import { getLastCheckTimes, setMeta, verificationWindowHours } from "../src/database/database";
+import {
+  getLastCheckTimes,
+  getSettledStarlinkTails,
+  getWifiMismatches,
+  setMeta,
+  verificationWindowHours,
+} from "../src/database/database";
 import {
   getCheckFlightStates,
   getLastAttempts,
@@ -33,6 +39,10 @@ import {
 import { GAUGES, metrics } from "../src/observability";
 import { runDiscoveryBatch } from "../src/scripts/fleet-discovery";
 import { dueAtOf, runVerifierTick } from "../src/scripts/starlink-verifier";
+import {
+  UNITED_RECONFIRM_HOURLY_PACE,
+  unitedBudgetState,
+} from "../src/scripts/united-check-budget";
 import { createApp } from "../src/server/app";
 import { jsonOf, makeFreshDb, utc } from "./helpers";
 import { DAY, HOUR, type SimFleet, runClock, seedFleet } from "./united-check-sim";
@@ -517,6 +527,83 @@ describe("the verifier's tick and the feed agree", () => {
         f.db.close();
       }
     );
+  });
+});
+
+describe("the re-check pick", () => {
+  /** Every due-with-no-flight sample sent, as "<class> <count>", in order. */
+  function noFlightGauge() {
+    const spy = spyOn(metrics, "gauge");
+    quiet.push(spy);
+    return () =>
+      spy.mock.calls
+        .filter(([name]) => name === GAUGES.UNITED_CHECK_DUE_NO_FLIGHT)
+        .map(([, value, tags]) => `${(tags as { class: string }).class} ${value}`);
+  }
+
+  // The flight vendor's reader drops a flight with no number, so no such row
+  // is written today. Read as a number one threw, and the throw ended every
+  // tick's pick of every tail, not only the row's own.
+  test("a coming flight stored with no number is passed over, and the tail's numbered flight is looked up", async () => {
+    const f = heldFleet();
+    const gauge = noFlightGauge();
+    addFlight(f.db, f.flying, null, T0 + 3 * HOUR);
+    expect(await runVerifierTick(f.db, f.fleet.verifier)).toEqual({ checked: 1, held: null });
+    expect(f.fleet.checks.map((c) => c.tail)).toEqual([f.flying]);
+    expect(gauge()).toEqual(["settle 4", "reconfirm 0"]);
+    f.db.close();
+  });
+
+  test("a tail whose one coming flight has no number has no flight to look up, and the pick goes on past it", async () => {
+    const f = heldFleet();
+    const gauge = noFlightGauge();
+    // A settled tail falls due with nothing to look it up by: counted as a
+    // re-confirmation with no flight, and passed.
+    dropFlights(f.db, f.counted);
+    addFlight(f.db, f.counted, null, T0 + 3 * HOUR);
+    setLastRead(f.db, f.counted, T0 - 5 * DAY);
+    expect(getCheckFlightStates(f.db, "UA", [f.counted]).get(f.counted)?.hasFlight).toBe(false);
+    expect(await runVerifierTick(f.db, f.fleet.verifier)).toEqual({ checked: 1, held: null });
+    expect(f.fleet.checks.map((c) => c.tail)).toEqual([f.flying]);
+    expect(gauge()).toEqual(["settle 4", "reconfirm 1"]);
+    f.db.close();
+  });
+
+  /**
+   * A held tail is one our reads dispute, so a check of it settles a doubt:
+   * it takes a "settle" slot, never waits on the re-confirmation pace. The
+   * roster can still hold such a tail as settled Starlink (it reads
+   * Starlink on one listing and another on its other), and only the dispute
+   * keeps it out of the re-confirmation class.
+   */
+  test("a held tail the roster holds as settled is checked as a settle while re-confirmations wait", async () => {
+    const f = heldFleet();
+    listAgain(f.db, f.flying);
+    f.db
+      .query(
+        "UPDATE starlink_planes SET verified_wifi = 'Starlink' WHERE TailNumber = ? AND sheet_gid = 'second-tab'"
+      )
+      .run(f.flying);
+    expect(getSettledStarlinkTails(f.db, "UA").has(f.flying)).toBe(true);
+    expect(getWifiMismatches(f.db, "UA").map((m) => m.TailNumber)).toContain(f.flying);
+    // A settled, undisputed tail falls due beside it: the control.
+    setLastRead(f.db, f.counted, T0 - 5 * DAY);
+    // A full hour of checks: re-confirmations are held to the pace, settles are not.
+    const lastHour = Array.from(
+      { length: UNITED_RECONFIRM_HOURLY_PACE },
+      (_, i) => T0_MS - (i + 1) * 60_000
+    );
+    setMeta(f.db, "united_check_budget", JSON.stringify(lastHour), "UA");
+    expect(unitedBudgetState(f.db).open).toEqual({ settle: true, reconfirm: false });
+
+    expect(await runVerifierTick(f.db, f.fleet.verifier)).toEqual({ checked: 1, held: null });
+    setSystemTime(new Date(T0_MS + 60_000));
+    expect(await runVerifierTick(f.db, f.fleet.verifier)).toEqual({
+      checked: 0,
+      held: "reconfirm",
+    });
+    expect(f.fleet.checks.map((c) => c.tail)).toEqual([f.flying]);
+    f.db.close();
   });
 });
 

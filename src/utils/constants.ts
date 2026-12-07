@@ -56,12 +56,17 @@ export function extractFlightNumber(flightNumber: string): string {
   return normalizeAirlineFlightNumber(AIRLINES.UA, flightNumber).replace(/^UA/, "");
 }
 
-/** First flight whose number normalizes to bare digits and whose lookup date united.com can resolve. */
+/**
+ * First flight whose number normalizes to bare digits and whose lookup date
+ * united.com can resolve. A stored row with no number is passed over: read as
+ * a number it threw, and one such row halted the verifier's whole pick.
+ */
 export function pickVerifiableFlight<
-  T extends { flight_number: string; departure_time: number; departure_airport?: string },
+  T extends { flight_number: string | null; departure_time: number; departure_airport?: string },
 >(flights: T[], nowSec = Date.now() / 1000): T | undefined {
   return flights.find(
     (f) =>
+      typeof f.flight_number === "string" &&
       /^\d+$/.test(extractFlightNumber(f.flight_number)) &&
       isWithinUnitedLookupWindow(f.departure_time, nowSec, f.departure_airport)
   );
