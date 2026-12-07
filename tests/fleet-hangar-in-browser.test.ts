@@ -189,6 +189,67 @@ describe.skipIf(!CHROMIUM)("the fleet list in a browser", () => {
     }
   });
 
+  /** What a fold heading shows on screen: a count of its rows, and a marker
+   * (the browser's own triangle, or the drawn plus) that says it opens. */
+  const headingCues = (page: Page) =>
+    page.evaluate(() =>
+      [...document.querySelectorAll<HTMLDetailsElement>("details[data-fold-narrow]")].map((d) => {
+        const summary = d.querySelector("summary");
+        const shown = (el: Element) => {
+          const box = el.getBoundingClientRect();
+          const css = getComputedStyle(el);
+          return box.width > 0 && box.height > 0 && css.visibility !== "hidden";
+        };
+        const counts = [...(summary?.querySelectorAll("*") ?? []), summary]
+          .filter((el): el is Element => !!el && shown(el))
+          .some((el) =>
+            [...el.childNodes].some((n) => n.nodeType === 3 && /\d/.test(n.textContent ?? ""))
+          );
+        const nativeMarker = !!summary && getComputedStyle(summary).display === "list-item";
+        const drawnMarker = [...(summary?.querySelectorAll("svg") ?? [])].some(shown);
+        return {
+          title: (summary?.textContent ?? "").trim(),
+          open: d.open,
+          counts,
+          marker: nativeMarker || drawnMarker,
+        };
+      })
+    );
+
+  for (const [name, viewport] of [
+    ["phone", PHONE],
+    ["desktop", DESKTOP],
+  ] as const) {
+    flow(
+      `on a ${name}, every fold heading shows its count and a marker, shut or open`,
+      async () => {
+        const t = await open(viewport);
+        try {
+          const summaries = t.page.locator("details[data-fold-narrow] > summary");
+          const n = await summaries.count();
+          expect(n).toBe(3);
+          const before = await headingCues(t.page);
+          for (let i = 0; i < n; i++) {
+            await summaries.nth(i).scrollIntoViewIfNeeded();
+            await summaries.nth(i).click();
+          }
+          const after = await headingCues(t.page);
+          // Every heading changed state, and both states show the cue.
+          expect(after.map((f) => f.open)).toEqual(before.map((f) => !f.open));
+          for (const f of [...before, ...after]) {
+            expect({ title: f.title, counts: f.counts, marker: f.marker }).toEqual({
+              title: f.title,
+              counts: true,
+              marker: true,
+            });
+          }
+        } finally {
+          await t.close();
+        }
+      }
+    );
+  }
+
   flow("the page is counted on arrival; the hangar once, when it comes on the screen", async () => {
     const t = await open(PHONE);
     try {
