@@ -17,6 +17,7 @@ import {
   answerKind,
   arrivedAnswerView,
   arrivedFresh,
+  arrivedUndatedView,
   countExtensionLine,
   countRouteLine,
 } from "../view-count";
@@ -164,6 +165,18 @@ function refreshAnswer(
     });
 }
 
+/** The undated page's verdict, counted as a view like a dated answer. */
+function undatedView(): void {
+  const raw = document.getElementById("check-flight-undated")?.textContent;
+  if (!raw) return;
+  try {
+    const { kind } = JSON.parse(raw) as { kind?: AnswerKind };
+    if (kind) arrivedUndatedView(kind);
+  } catch {
+    // Not counted.
+  }
+}
+
 function init(): void {
   wireFlightSearchForms();
   // The dated page is the answer shared, so its title goes to the share sheet.
@@ -184,6 +197,7 @@ function init(): void {
     if (link && plausible)
       plausible("Watch", { props: { client: link.getAttribute("data-watch") } });
   });
+  undatedView();
   wireExtensionLine();
   const raw = document.getElementById("check-flight-config")?.textContent;
   if (!raw) return;

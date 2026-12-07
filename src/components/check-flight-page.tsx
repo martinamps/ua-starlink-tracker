@@ -36,7 +36,7 @@ import type {
   FlownAnswer,
   InvalidFlightQuery,
 } from "./check-flight/types";
-import { usualSummary } from "./check-flight/usual";
+import { usualAnswer, usualSummary } from "./check-flight/usual";
 import { Faq, type FaqEntry, JsonLd, breadcrumbJsonLd, scriptSafeJson } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
 import { freeAccess } from "./is-starlink-free-page";
@@ -415,6 +415,18 @@ export default function CheckFlightPage({
     })
       ? `/check-flight/${fn}/${assignedDate}#${CALENDAR_OFFER_ID}`
       : null;
+  // The undated page's verdict, for the view count: the assigned departure's
+  // when it leads, else the usual answer the dek prints.
+  const undatedKind: AnswerKind | null =
+    invalid || answer || flown || !flight
+      ? null
+      : assigned
+        ? unheld
+          ? "unknown"
+          : assigned.hasStarlink
+            ? "yes"
+            : "no"
+        : usualAnswer(flight).kind;
   const otherDates =
     flight && assigned && !typeSettled(flight) && hasUsualFigure(flight)
       ? `On other dates: ${lowerFirst(usualSummary(flight))}`
@@ -635,6 +647,14 @@ export default function CheckFlightPage({
               ...(viewKind ? { kind: viewKind } : {}),
             }),
           }}
+        />
+      )}
+      {undatedKind && (
+        <script
+          type="application/json"
+          id="check-flight-undated"
+          // biome-ignore lint/security/noDangerouslySetInnerHtml: escaped by scriptSafeJson
+          dangerouslySetInnerHTML={{ __html: scriptSafeJson({ kind: undatedKind }) }}
         />
       )}
       <ClientScriptTag name="check-flight" />

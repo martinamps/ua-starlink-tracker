@@ -134,6 +134,25 @@ export function countAnswerView(kind: AnswerKind): void {
   send(`answer ${kind}`);
 }
 
+/** The undated flight page's verdict, on the dated answer's rules: a view on
+ * a fresh arrival only, once the page is on a screen. */
+export function arrivedUndatedView(kind: AnswerKind): void {
+  if (fresh()) onceLookedAt(() => send(`nodate ${kind}`));
+}
+
+/** What a "Your flights" row said: a hub row's `open` is odds where it
+ * printed a figure, else an answer with neither. */
+export function rowKind(tone: string, odds?: string): AnswerKind {
+  if (Object.hasOwn(TONE_KIND, tone)) return TONE_KIND[tone as AnswerTone];
+  return odds ? "likely" : "unknown";
+}
+
+/** A "Your flights" row's answer, now drawn: one per row, on a fresh arrival
+ * only, once the page is on a screen. */
+export function countRowView(kind: AnswerKind): void {
+  if (fresh()) onceLookedAt(() => send(`recent ${kind}`));
+}
+
 /** The route line under a no or odds answer: on the screen, or followed. */
 export function countRouteLine(action: RouteLineAction, answer: RouteLineAnswer): void {
   send(`next ${action} ${answer}`);

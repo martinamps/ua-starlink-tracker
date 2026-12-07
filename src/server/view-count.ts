@@ -1,6 +1,6 @@
 /**
- * Counting what people look at: a dated flight answer, a plan, and a fleet
- * list with its hangar. The page's own script sends one short line once the
+ * Counting what people look at: a flight answer, a plan, and a fleet list
+ * with its hangar. The page's own script sends one short line once the
  * answer is on a screen (src/client/view-count.ts), so the count does not
  * move with where the answer was drawn: by the server, by a live re-check,
  * or from an API call.
@@ -25,6 +25,7 @@ import {
   COUNTERS,
   metrics,
   normalizeAnswerKind,
+  normalizeAnswerLine,
   normalizeExtensionLineAction,
   normalizeFleetPart,
   normalizePlanFound,
@@ -46,9 +47,13 @@ export function readViewLine(
   line: string | null
 ): { counter: string; tags: Record<string, string> } | null {
   const words = (line ?? "").split(" ");
-  if (words[0] === "answer" && words.length === 2) {
+  const answerLine = words.length === 2 ? normalizeAnswerLine(words[0]) : null;
+  if (answerLine) {
     const answer = normalizeAnswerKind(words[1]);
-    return answer ? { counter: COUNTERS.FLIGHT_ANSWER_VIEW, tags: { answer } } : null;
+    if (!answer) return null;
+    const tags: Record<string, string> = { answer };
+    if (answerLine.surface) tags.surface = answerLine.surface;
+    return { counter: COUNTERS.FLIGHT_ANSWER_VIEW, tags };
   }
   if (words[0] === "plan" && words.length === 3) {
     const via = normalizePlanVia(words[1]);
@@ -75,8 +80,9 @@ export function readViewLine(
 }
 
 /**
- * POST /static/seen/tap with the body "answer {kind}", "plan {via} {found}",
- * "next {shown|opened} {no|odds}", "ext {shown|opened}" or "{fleet|hangar} {narrow|wide}".
+ * POST /static/seen/tap with the body "{answer|nodate|recent} {kind}",
+ * "plan {via} {found}", "next {shown|opened} {no|odds}", "ext {shown|opened}"
+ * or "{fleet|hangar} {narrow|wide}".
  * Always 202 for a POST, counted or not, so the answer tells a prober nothing;
  * any other method is a 405.
  */

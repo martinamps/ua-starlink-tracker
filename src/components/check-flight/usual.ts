@@ -1,3 +1,4 @@
+import type { AnswerKind } from "../../observability/view-words";
 import {
   bandLabel,
   capitalize,
@@ -22,6 +23,8 @@ export interface UsualAnswer {
   /** What the figure counts. */
   caption: string;
   tone: Tone;
+  /** The same answer as the view count's word (src/client/view-count.ts). */
+  kind: AnswerKind;
 }
 
 const QUESTION = "Does this flight have Starlink?";
@@ -37,6 +40,7 @@ export function usualAnswer(flight: FlightFacts): UsualAnswer {
       figure: probLabel(pred.probability),
       caption: "Starlink odds, from recent flights",
       tone: PROB_TIER_TONE[probTier(pred.probability)],
+      kind: "likely",
     };
   }
   const rule = flight.typeRule;
@@ -49,6 +53,7 @@ export function usualAnswer(flight: FlightFacts): UsualAnswer {
         figure: "Yes",
         caption: QUESTION,
         tone: "success",
+        kind: "yes",
       };
     }
     if (rule.probability <= 0) {
@@ -57,6 +62,7 @@ export function usualAnswer(flight: FlightFacts): UsualAnswer {
         figure: "No",
         caption: QUESTION,
         tone: "neutral",
+        kind: "no",
       };
     }
     return {
@@ -64,6 +70,7 @@ export function usualAnswer(flight: FlightFacts): UsualAnswer {
       figure: shareLabel(rule.probability),
       caption: "Of the aircraft that fly it have Starlink",
       tone: PROB_TIER_TONE[probTier(rule.probability)],
+      kind: "likely",
     };
   }
   const { observedStarlink: s, observedTotal: n } = flight;
@@ -73,6 +80,7 @@ export function usualAnswer(flight: FlightFacts): UsualAnswer {
       figure: `${fmt(s)} of ${fmt(n)}`,
       caption: "Recent aircraft checks that found Starlink",
       tone: "neutral",
+      kind: "likely",
     };
   }
   return {
@@ -80,6 +88,7 @@ export function usualAnswer(flight: FlightFacts): UsualAnswer {
     figure: "No history yet",
     caption: QUESTION,
     tone: "neutral",
+    kind: "unknown",
   };
 }
 
@@ -96,6 +105,7 @@ function aircraftAnswer(
       figure: `${fmt(count.connected)} of ${fmt(count.total)}`,
       caption: `Connected, as counted by ${airlineName} on ${longDate(count.asOf)}`,
       tone: "neutral",
+      kind: count.connected <= 0 ? "no" : "likely",
     };
   }
   if (probability === null) {
@@ -104,6 +114,7 @@ function aircraftAnswer(
       figure: "Depends",
       caption: "On the aircraft that flies it",
       tone: "neutral",
+      kind: "unknown",
     };
   }
   return {
@@ -111,6 +122,7 @@ function aircraftAnswer(
     figure: shareLabel(probability),
     caption: "Of the aircraft that fly it have Starlink",
     tone: PROB_TIER_TONE[probTier(probability)],
+    kind: probability >= 1 ? "yes" : probability <= 0 ? "no" : "likely",
   };
 }
 

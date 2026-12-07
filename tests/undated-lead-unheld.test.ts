@@ -25,7 +25,15 @@ import type {
 import { logFlightAssignments, pruneAssignmentLog } from "../src/database/assignment-log";
 import { createApp } from "../src/server/app";
 import { unheldDeparturesBefore } from "../src/server/unheld-departures";
-import { addFleet, addFlight, addPlane, makeSyntheticDb, req, sectionOf } from "./helpers";
+import {
+  addFleet,
+  addFlight,
+  addPlane,
+  jsonIsland,
+  makeSyntheticDb,
+  req,
+  sectionOf,
+} from "./helpers";
 
 const UA_HOST = "unitedstarlinktracker.com";
 const FN = "UA5763";
@@ -91,6 +99,8 @@ function expectVerdictOpening(p: Awaited<ReturnType<typeof page>>, word: "Yes" |
   expect(p.status).toBe(200);
   expect(p.opening).toMatch(new RegExp(`^${word}: as of `));
   expect(p.header).toContain(`data-verdict="${word.toLowerCase()}"`);
+  // The view count reads the same verdict.
+  expect(jsonIsland(p.html, "check-flight-undated")).toEqual({ kind: word.toLowerCase() });
   expect(p.description).toMatch(new RegExp(`^${word}: as of `));
   expect(p.html).not.toContain("data-unheld-departure");
   expect(p.html).not.toContain('id="check-unheld-date"');
@@ -115,6 +125,7 @@ function expectUnheldOpening(
   );
   // The answer colour belongs to a verdict; this opening is none.
   expect(p.header).not.toContain("text-success");
+  expect(jsonIsland(p.html, "check-flight-undated")).toEqual({ kind: "unknown" });
   for (const said of [p.opening, p.description, p.ogDescription]) {
     expect(said).not.toMatch(/^(Yes|No|Likely yes)\b/);
   }

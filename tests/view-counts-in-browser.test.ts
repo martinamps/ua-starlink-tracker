@@ -376,11 +376,14 @@ describe.skipIf(!CHROMIUM)("counts sent by a browser", () => {
       }
     );
 
-    flow('"Your flights" asks for its rows\' answers and adds no view', async () => {
+    flow('a "Your flights" row\'s answer is a view of its own, once per arrival', async () => {
       const t = await open("united", `/check-flight/UA1932/${SOON}`);
       try {
         await settle(t.page);
         await t.page.goto(`${origin.united}/`, { waitUntil: "load" });
+        await t.page.waitForSelector(
+          "#recent-checks [data-recent-answer]:not(:has([data-recent-wait]))"
+        );
         await settle(t.page);
         await t.page.reload({ waitUntil: "load" });
         await settle(t.page);
@@ -389,7 +392,25 @@ describe.skipIf(!CHROMIUM)("counts sent by a browser", () => {
           airline: "united",
           action: "shown",
         });
-        expect(answers()).toEqual([{ airline: "united", answer: "yes" }]);
+        // The flight's page, then its row on the homepage; the reload is no second view.
+        expect(answers()).toEqual([
+          { airline: "united", answer: "yes" },
+          { airline: "united", answer: "yes", surface: "recent" },
+        ]);
+        expect(await t.page.locator("[data-recent-row]").count()).toBe(1);
+      } finally {
+        await t.close();
+      }
+    });
+
+    flow("an undated page's verdict is counted once, under its own surface", async () => {
+      const t = await open("united", "/check-flight/UA1932");
+      try {
+        await settle(t.page);
+        await t.page.reload({ waitUntil: "load" });
+        await settle(t.page);
+        expect(answers()).toEqual([{ airline: "united", answer: "unknown", surface: "undated" }]);
+        expect(asked.filter((a) => a === VIEW_TAP)).toHaveLength(1);
       } finally {
         await t.close();
       }

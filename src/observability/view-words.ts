@@ -10,6 +10,17 @@
 export const ANSWER_KINDS = ["yes", "no", "likely", "unknown", "not_found"] as const;
 export type AnswerKind = (typeof ANSWER_KINDS)[number];
 
+/**
+ * Where a flight answer was looked at, as the beacon's first word: `answer` a
+ * dated one (the dated page, the hub's form), `nodate` the undated page's
+ * verdict, `recent` a "Your flights" row on a homepage. The last two carry a
+ * `surface` tag; a dated answer carries none, so its series reads as it did
+ * before they were counted. "recent not_found" fits the beacon's 16 bytes.
+ */
+export const ANSWER_LINE_SURFACES = { answer: null, nodate: "undated", recent: "recent" } as const;
+export type AnswerLineWord = keyof typeof ANSWER_LINE_SURFACES;
+export type AnswerSurface = NonNullable<(typeof ANSWER_LINE_SURFACES)[AnswerLineWord]>;
+
 /** How a plan came to be on the screen: `link` is the planner opened at an
  * address that names the two airports (a link, the homepage's route search),
  * `form` a search sent from the planner's own form. */
