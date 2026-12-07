@@ -378,7 +378,7 @@ describe("/chrome extension page", () => {
       const html = visible(render(site, false));
       expect(html.match(PROMISE)?.[0], site.key).toBeUndefined();
       expect(html, site.key).toContain(
-        "The published version covers United and United Express. The next version adds Alaska, Hawaiian and Qatar. It is not published yet."
+        "The published version covers United and United Express. The next version adds Alaska, Hawaiian and Qatar, and marks Aer Lingus, Virgin Atlantic and SAS flights where the airline says the route or the aircraft type has Starlink. It is not published yet."
       );
       expect(html, site.key).toContain("odds before an aircraft is assigned");
     }
@@ -397,7 +397,7 @@ describe("/chrome extension page", () => {
       expect(page.match(PROMISE)?.[0], host).toBeUndefined();
       const llms = await (await app.dispatch(req("/llms.txt", host))).text();
       const section = llms.slice(llms.indexOf("## Chrome extension")).split("\n## ")[0];
-      expect(section, host).toContain(extensionCoverage(false));
+      expect(section, host).toContain(extensionCoverage(false, site.scope === "ALL"));
       expect(section.match(PROMISE)?.[0], host).toBeUndefined();
     }
   });

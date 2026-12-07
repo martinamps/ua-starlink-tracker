@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Google Flights Starlink Indicator",
   "version": "2.5.0",
-  "description": "Shows which United, Hawaiian, Alaska, and Qatar flights have Starlink WiFi on Google Flights — verified, installed, or predicted.",
+  "description": "Shows which United, Alaska, Hawaiian, Qatar, Aer Lingus, Virgin Atlantic and SAS flights have Starlink WiFi on Google Flights.",
   "host_permissions": ["https://unitedstarlinktracker.com/*"],
   "background": {
     "service_worker": "background.js"
