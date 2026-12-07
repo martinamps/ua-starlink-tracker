@@ -175,6 +175,7 @@ import {
   noteAnswer,
   noteDateLine,
   recordForCall,
+  recordForPart,
   withCallNotes,
   withPartNotes,
 } from "./mcp-answer";
@@ -982,10 +983,10 @@ function recordFlightLookup(
   noteAnswer(mcpAnswerFromLookup(outcome, confidence));
 }
 
-/** prediction.probability for a tool's answer, held with its lookup when the
- * call is answered in parts. */
+/** prediction.probability for a flight a tool's answer shows. In a call
+ * answered in parts, every shown part's points are sent, not one part's. */
 function recordPrediction(pred: Parameters<typeof recordPredictionPoint>[0], scope: string): void {
-  recordForCall(() => recordPredictionPoint(pred, scope));
+  recordForPart(() => recordPredictionPoint(pred, scope));
 }
 
 function invalidDateError(read?: Extract<ToolDate, { kind: "invalid" }>): ToolResult {
@@ -3481,17 +3482,21 @@ async function cityCodeAnswer(
     const part = await withPartNotes(() => run({ ...args, ...pair }));
     // A bad date or limit is wrong for every pair alike: one error says it.
     if (part.value.isError) {
-      sendAsCall(part);
+      sendAsCall(part, [part]);
       return part.value;
     }
     const [o, d] = [asCode(pair.origin), asCode(pair.destination)];
     parts.push({ ...part, title: o && d ? `${o} → ${d}` : o ? `From ${o}` : `To ${d}` });
   }
-  // The call counts once, as its most telling pair: that pair's lookup and
-  // prediction points, and its answer word, the best any pair gave.
+  // The call's lookup counts once, as its most telling pair's, with the best
+  // answer word any pair gave; each pair shows its own flights, so every
+  // pair's prediction points are sent.
   const rank = (p: { answer?: string }) =>
     p.answer ? ANSWER_RANK.indexOf(p.answer) >>> 0 : Number.POSITIVE_INFINITY;
-  sendAsCall(parts.reduce((best, p) => (rank(p) < rank(best) ? p : best)));
+  sendAsCall(
+    parts.reduce((best, p) => (rank(p) < rank(best) ? p : best)),
+    parts
+  );
   // A date line that holds for every pair opens the answer; pairs that read
   // the date at different airports each open their own section with theirs.
   const oneDateLine = parts.every((p) => p.dateLine === parts[0].dateLine);
@@ -3522,10 +3527,12 @@ async function cityCodeAnswer(
   );
 }
 
-/** One part's held metrics and answer word, sent on as the whole call's. */
-function sendAsCall(part: PartNotes<unknown>): void {
-  for (const record of part.held) record();
-  if (part.answer) noteAnswer(part.answer);
+/** One part's held lookup and answer word, sent on as the whole call's, then
+ * the per-flight points of every part the answer shows. */
+function sendAsCall(lead: PartNotes<unknown>, shown: PartNotes<unknown>[]): void {
+  for (const record of lead.held) record();
+  if (lead.answer) noteAnswer(lead.answer);
+  for (const part of shown) for (const record of part.shown) record();
 }
 
 async function runTool(
