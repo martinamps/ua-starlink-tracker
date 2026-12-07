@@ -5,6 +5,10 @@
  * tools (where a flight or route answer records its lookup, where a search
  * finds nothing, where a date is read), so they ride with the call through
  * its awaits rather than through every function's arguments.
+ *
+ * A call answered as several parts (a city code's airport pairs) runs each
+ * part with notes of its own and its metrics held, then sends on what the
+ * call as a whole should record.
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -12,6 +16,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 interface CallNotes {
   answer?: string;
   dateLine?: string;
+  /** Set on a part of a call: the metrics it recorded, not yet sent. */
+  held?: (() => void)[];
 }
 
 const slot = new AsyncLocalStorage<CallNotes>();
@@ -23,15 +29,32 @@ export async function withCallNotes<T>(run: () => Promise<T>): Promise<{ value: 
   return { value, ...notes };
 }
 
+/** What one part of a call noted, and the metrics it holds. */
+export interface PartNotes<T> {
+  value: T;
+  answer?: string;
+  dateLine?: string;
+  held: (() => void)[];
+}
+
+/** Runs one part of a call with notes of its own; its metrics are held, not sent. */
+export async function withPartNotes<T>(run: () => Promise<T>): Promise<PartNotes<T>> {
+  const notes: CallNotes = { held: [] };
+  const value = await slot.run(notes, run);
+  return { value, answer: notes.answer, dateLine: notes.dateLine, held: notes.held ?? [] };
+}
+
+/** Sends a metric now, or holds it when this is one part of a call. */
+export function recordForCall(record: () => void): void {
+  const held = slot.getStore()?.held;
+  if (held) held.push(record);
+  else record();
+}
+
 /** Notes the call's answer word; a later note in the same call wins. */
 export function noteAnswer(answer: string): void {
   const notes = slot.getStore();
   if (notes) notes.answer = answer;
-}
-
-/** The answer word noted so far in this call. */
-export function notedAnswer(): string | undefined {
-  return slot.getStore()?.answer;
 }
 
 /** Notes how the call's date was read, for its answer's first line. */
