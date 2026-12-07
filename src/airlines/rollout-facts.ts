@@ -3837,6 +3837,13 @@ export interface TimelineMilestone {
   title: string;
   fact: string;
   source: TimelineSource;
+  /** The label of a stated count (airlines/targets.ts) whose day this fact
+   * gives the airline's own figure for: United's count at the end of 2026,
+   * as United states it. From the fact's date the pace page's head stops
+   * stating our stored count for that day, since the airline's figure is the
+   * one a reader checking the target needs. Only on a fact dated after the
+   * target's day, and only one that states the airline's own count for it. */
+  figureFor?: string;
 }
 
 /** A stated goal, kept apart from milestones so a plan never reads as done. */
@@ -4025,4 +4032,21 @@ export const ROLLOUT_TIMELINES: Partial<Record<KnownAirlineCode, RolloutTimeline
 
 export function rolloutTimeline(code: string): RolloutTimeline | null {
   return (ROLLOUT_TIMELINES as Record<string, RolloutTimeline | undefined>)[code] ?? null;
+}
+
+/**
+ * The airline's own figure for a stated count's day (`figureFor`), once its
+ * date has come: null until such a fact is recorded, and for a fact dated
+ * after `nowMs`.
+ */
+export function airlineFigureFor(
+  code: string,
+  targetLabel: string,
+  nowMs: number
+): TimelineMilestone | null {
+  const today = new Date(nowMs).toISOString().slice(0, 10);
+  return (
+    rolloutTimeline(code)?.milestones.find((m) => m.figureFor === targetLabel && m.date <= today) ??
+    null
+  );
 }

@@ -395,11 +395,12 @@ const titleCase = (words: string) => words.replace(/\b[a-z]/g, (c) => c.toUpperC
  * stated: our stored count that day beside the airline's figure, in the words
  * the body gives it (target-words.ts). "vs." and "short of", never a verdict:
  * only the airline's own figure can say whether it met its target. Null
- * before the day is over and where no count was stored for it, and the page
- * keeps its everyday head.
+ * before the day is over, where no count was stored for it, and once the
+ * airline's own figure for the day is recorded or the backstop has passed
+ * (headStatesDay): the page then keeps its everyday head.
  */
 export function deadlineHead(a: AirlineInstallRate): DeadlineHead | null {
-  const p = storedDeadlineTarget(a.stats.projections);
+  const p = storedDeadlineTarget(a.stats.projections, a.code, a.stats.asOfMs);
   const at = p?.atDeadline;
   const sentence = p && standingSentence(p, a.shortName);
   const cite = p && citedStanding(p, a.shortName, a.noun);

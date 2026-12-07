@@ -565,7 +565,7 @@ import {
 } from "../api/tail-page";
 import { tailHref } from "../components/tail-link";
 import TailPage from "../components/tail-page";
-import { passedTargetNotes } from "../components/target-words";
+import { headStatesDay, passedTargetNotes } from "../components/target-words";
 import { drawHangarCard, drawShareCard } from "../share/card";
 import { DAILY_PICTURE_CACHE, isDailyPicture, versionedPicture } from "./picture-version";
 
@@ -8693,18 +8693,38 @@ async function sharePictureFor(
 
 /**
  * The pace page's picture for a stated count's day, by the page's own rule.
- * Only a day an airline's stated target names, once over, is read at all:
- * any other date costs nothing before the site's card.
+ * Only a day an airline's stated target names, once over and while the head
+ * may still state it (headStatesDay), is read at all: any other date costs
+ * nothing before the site's card.
  */
 function pacePicture(ctx: RequestContext, day: string): SharePicture | null {
   const cfg = tenantConfig(ctx.tenant);
   if (!cfg || !ctx.site.features.installRatePage) return null;
   const nowMs = Date.now();
   const named = rolloutTargets(cfg.code).some(
-    (t) => t.deadline === day && t.countWords && deadlinePassed(t.deadline, nowMs)
+    (t) =>
+      t.deadline === day &&
+      t.countWords &&
+      deadlinePassed(t.deadline, nowMs) &&
+      headStatesDay(cfg.code, t, nowMs)
   );
   if (!named || !hasInstallRate(ctx)) return null;
   return paceDeadlineShare(ctx, installRateAirlines(ctx, nowMs))?.picture ?? null;
+}
+
+/**
+ * A pace picture address whose day a stated count names and that is not over
+ * yet. It answers the site's card now and its own picture from the next day
+ * at the same address, so the card is not to be kept: an hour's copy at the
+ * edge, taken late on the day, would show the card in the new day's previews.
+ */
+function paceDayAhead(ctx: RequestContext, r: SharePictureRequest): boolean {
+  const cfg = tenantConfig(ctx.tenant);
+  if (r.kind !== "pace" || !cfg) return false;
+  const nowMs = Date.now();
+  return rolloutTargets(cfg.code).some(
+    (t) => t.deadline === r.id && t.countWords && !deadlinePassed(t.deadline, nowMs)
+  );
 }
 
 function pictureDate(ctx: RequestContext, picture: SharePicture | null): string | null {
@@ -8778,7 +8798,7 @@ function createSharePictureHandler(limits: SharePictureLimits): Handler {
     const asOf = pictureDate(ctx, picture);
     if (!picture || !asOf) {
       count("site_card");
-      return siteCard(CACHE.hour);
+      return siteCard(paceDayAhead(ctx, request) ? CACHE.noStore : CACHE.hour);
     }
     // A date with no answer of its own shares the flight's undated picture.
     if (picture.path !== address) {

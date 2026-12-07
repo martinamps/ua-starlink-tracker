@@ -8,8 +8,11 @@
 import type { Database } from "bun:sqlite";
 import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
+import { ROLLOUT_TIMELINES, type TimelineMilestone } from "../src/airlines/rollout-facts";
+import { rolloutTargets } from "../src/airlines/targets";
 import { paceShareAnswer, parseSharePicturePath } from "../src/api/share-picture";
 import { type AirlineInstallRate, deadlineHead } from "../src/components/install-rate-page";
+import { headStatesUntilMs } from "../src/components/target-words";
 import { recordDayCounts } from "../src/database/day-counts";
 import { createApp } from "../src/server/app";
 import { SHARE_CARD_HEIGHT, SHARE_CARD_WIDTH } from "../src/share/card";
@@ -21,6 +24,32 @@ const UA = SITES.united.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
 /** Words a verdict would use. The head states a count and a gap, never these. */
 const VERDICT = /\b(missed|miss|failed|fail|behind|fell short|on track)\b/i;
+const YEAR_END = "More than 880 aircraft equipped";
+/** The site's card for a picture address that has none, as served now. */
+const HOUR = "public, max-age=3600";
+
+/**
+ * United's own count for the end of 2026, recorded as a later session would:
+ * a fact in its timeline, dated the day United gave it, naming the target it
+ * answers. Made up for the test, and taken out again after `fn`.
+ */
+async function withUnitedFigure<T>(date: string, fn: () => T | Promise<T>): Promise<T> {
+  const milestones = ROLLOUT_TIMELINES.UA?.milestones;
+  if (!milestones) throw new Error("no United timeline");
+  const fact: TimelineMilestone = {
+    date,
+    title: "Year-end count (test)",
+    fact: "United said it had Starlink on its aircraft at the end of 2026 (test).",
+    source: { label: "United", url: "https://example.com/test", published: date },
+    figureFor: YEAR_END,
+  };
+  milestones.push(fact);
+  try {
+    return await fn();
+  } finally {
+    milestones.splice(milestones.indexOf(fact), 1);
+  }
+}
 
 const united = (nowMs: number, after = 2, opts: { stored?: boolean } = {}): AirlineInstallRate => ({
   code: "UA",
@@ -80,6 +109,44 @@ describe("the head's words, from the page's own reading", () => {
     expect(head.description).toMatch(
       /^Our count stood at 802 on Dec 31, 2026, 78 short of United's more than 880, reached (Jan \d{1,2}, 2027|since)\./
     );
+  });
+
+  test("it ends 90 days after the day: through 31 Mar 2027, never into April or 2028", () => {
+    expect(new Date(headStatesUntilMs("2026-12-31")).toISOString()).toBe(
+      "2027-04-01T00:00:00.000Z"
+    );
+    for (const iso of ["2027-02-15T12:00:00Z", "2027-03-31T23:59:59Z"]) {
+      expect(deadlineHead(united(at(iso)))?.titles[0], iso).toContain(": 802 vs.");
+    }
+    for (const iso of ["2027-04-01T00:00:00Z", "2027-06-30T12:00:00Z", "2028-01-15T12:00:00Z"]) {
+      expect(deadlineHead(united(at(iso))), iso).toBeNull();
+    }
+  });
+
+  test("United's own figure, once recorded, ends it from the fact's date", async () => {
+    await withUnitedFigure("2027-01-20", () => {
+      // Before the fact's date it is not yet United's word.
+      for (const iso of ["2027-01-01T00:05:00Z", "2027-01-19T23:59:59Z"]) {
+        expect(deadlineHead(united(at(iso)))?.titles[0], iso).toContain(": 802 vs.");
+      }
+      for (const iso of ["2027-01-20T00:00:00Z", "2027-02-15T12:00:00Z", "2027-03-15T12:00:00Z"]) {
+        expect(deadlineHead(united(at(iso))), iso).toBeNull();
+      }
+    });
+    // Taken out again: the head is back for the rest of the suite.
+    expect(deadlineHead(united(at("2027-01-20T12:00:00Z")))).not.toBeNull();
+  });
+
+  test("a fact that gives an airline's own figure names one of its stated counts, after its day", () => {
+    for (const [code, timeline] of Object.entries(ROLLOUT_TIMELINES)) {
+      for (const m of timeline?.milestones ?? []) {
+        if (m.figureFor === undefined) continue;
+        const target = rolloutTargets(code).find((t) => t.label === m.figureFor);
+        expect(target?.countWords, `${code} ${m.date}`).toBeDefined();
+        expect(m.date, `${code} ${m.date}`).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+        expect(m.date > (target?.deadline ?? "9999"), `${code} ${m.date}`).toBe(true);
+      }
+    }
   });
 
   test("no count stored for the day: the head keeps its everyday strings, no read-back is guessed", () => {
@@ -194,9 +261,28 @@ describe("served, at clocks either side of the year's end", () => {
     expect(h.cite).toMatch(/^Cite this: \d[\d,]* of 1,639 United Airlines aircraft \(as of /);
     expect(picture.status).toBe(302);
     expect(picture.headers.get("location")).not.toContain("/share/pace/");
+    // The same address has its own picture a minute later: the card is not kept.
+    expect(picture.headers.get("cache-control")).toBe("no-store");
   });
 
-  for (const iso of ["2027-01-01T00:00:00Z", "2027-01-01T00:30:00Z", "2027-01-15T12:00:00Z"]) {
+  test("weeks before the day: the day's address answers the card, kept nowhere", async () => {
+    const { page, picture, other } = await servedAt("2026-12-07T18:00:00Z", { stored: false });
+    expect(head(page).ogImage).not.toContain("/share/pace/");
+    expect(picture.status).toBe(302);
+    expect(picture.headers.get("location")).not.toContain("/share/pace/");
+    expect(picture.headers.get("cache-control")).toBe("no-store");
+    // A date no stated count names keeps the card's hour.
+    expect(other.status).toBe(302);
+    expect(other.headers.get("cache-control")).toBe(HOUR);
+  });
+
+  for (const iso of [
+    "2027-01-01T00:00:00Z",
+    "2027-01-01T00:05:00Z",
+    "2027-01-01T00:30:00Z",
+    "2027-01-15T12:00:00Z",
+    "2027-03-31T23:00:00Z",
+  ]) {
     test(`${iso}: all four state the 807 stored on 31 Dec, not today's 808`, async () => {
       const { page, picture, other } = await servedAt(iso);
       const h = head(page);
@@ -230,6 +316,39 @@ describe("served, at clocks either side of the year's end", () => {
       expect(other.headers.get("location")).not.toContain("/share/pace/");
     });
   }
+
+  /** The everyday head of United's pace page, and the day's address back on the card. */
+  function everyday(served: Awaited<ReturnType<typeof servedAt>>) {
+    const h = head(served.page);
+    expect(h.title).toBe("Will United Hit Its Starlink Target? Install Pace");
+    expect(h.ogTitle).toBe("Will United Hit Its Starlink Target?");
+    expect(h.description).toBe(
+      "United's Starlink installs per month and current pace, against its stated targets, with sources."
+    );
+    expect(h.ogImage).not.toContain("/share/pace/");
+    expect(h.cite).toMatch(/^Cite this: \d[\d,]* of 1,639 United Airlines aircraft \(as of /);
+    for (const w of Object.values(h)) expect(w ?? "").not.toMatch(VERDICT);
+    expect(served.picture.status).toBe(302);
+    expect(served.picture.headers.get("location")).not.toContain("/share/pace/");
+    expect(served.picture.headers.get("cache-control")).toBe(HOUR);
+    // The body keeps the day's count as a dated record.
+    expect(served.page).toMatch(/stood at 807 (on Dec 31, 2026|that day)/);
+  }
+
+  for (const iso of ["2027-04-01T00:00:00Z", "2027-04-01T00:05:00Z", "2028-01-15T12:00:00Z"]) {
+    test(`${iso}, past the backstop: the everyday head again`, async () => {
+      everyday(await servedAt(iso));
+    });
+  }
+
+  test("United's own figure recorded: the everyday head from the fact's date", async () => {
+    await withUnitedFigure("2027-01-20", async () => {
+      const before = head((await servedAt("2027-01-19T12:00:00Z")).page);
+      expect(before.title).toBe("United Starlink Count on Dec 31, 2026: 807 vs. More Than 880");
+      everyday(await servedAt("2027-01-20T00:05:00Z"));
+      everyday(await servedAt("2027-02-15T12:00:00Z"));
+    });
+  });
 
   test("mid-January with no row stored for the day: the everyday head, no picture", async () => {
     const { page, picture } = await servedAt("2027-01-15T12:00:00Z", { stored: false });
