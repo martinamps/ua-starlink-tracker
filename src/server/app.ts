@@ -282,7 +282,11 @@ import FreeTermsPage, { freeTermsAnswer } from "../components/free-terms-page";
 import { weeklyInstalls } from "../components/home/rollout";
 import HowToCheckPage from "../components/how-to-check-page";
 import HubRouteBoardPage, { type AirportChoice } from "../components/hub-route-board-page";
-import InstallRatePage, { type AirlineInstallRate } from "../components/install-rate-page";
+import InstallRatePage, {
+  type AirlineInstallRate,
+  type DeadlineHead,
+  deadlineHead,
+} from "../components/install-rate-page";
 import IsStarlinkFreePage, {
   freeAccessAnswer,
   freeAccess,
@@ -546,6 +550,7 @@ import {
   type SharePictureRequest,
   airportShareAnswer,
   flightSharePicture,
+  paceShareAnswer,
   parseSharePicturePath,
   replayShareAnswer,
   sharePictureDate,
@@ -3934,6 +3939,48 @@ function installRateSplit(ctx: RequestContext) {
   };
 }
 
+/**
+ * A tenant's own pace page, once a count its airline stated has its day over
+ * and stored: the head's words and the share picture that goes with them,
+ * from one reading. Null on the hub, before the day, and where no count was
+ * stored for it (deadlineHead).
+ */
+function paceDeadlineShare(
+  ctx: RequestContext,
+  airlines: AirlineInstallRate[]
+): { head: DeadlineHead; picture: SharePicture } | null {
+  const cfg = tenantConfig(ctx.tenant);
+  const [a] = airlines;
+  if (!cfg || airlines.length !== 1 || !a) return null;
+  const head = deadlineHead(a);
+  if (!head) return null;
+  const deadline = head.target.target.deadline;
+  const answer = paceShareAnswer(a.shortName, head.target);
+  if (!answer) return null;
+  return {
+    head,
+    // Stamped with the day itself: the picture states that day's count alone.
+    picture: { path: sharePicturePath("pace", deadline), answer, asOf: deadline },
+  };
+}
+
+/** The head of a pace page that states a passed day's stored count: the
+ * title that fits, the description, and that day's picture. */
+function deadlineMeta(
+  ctx: RequestContext,
+  passed: NonNullable<ReturnType<typeof paceDeadlineShare>>
+): Partial<PageMeta> {
+  const { titles, description } = passed.head;
+  const title = titles.find((t) => t.length <= TITLE_MAX) ?? (titles.at(-1) as string);
+  return {
+    siteTitle: title,
+    siteDescription: description,
+    ogTitle: title,
+    ogDescription: description,
+    ...sharePictureMeta(ctx, passed.picture),
+  };
+}
+
 const installRatePage: Handler = (ctx) => {
   const cfg = tenantConfig(ctx.tenant);
   // The same cached gate the sitemap and footer nav consult, not a second fresh
@@ -3960,12 +4007,22 @@ const installRatePage: Handler = (ctx) => {
         ogTitle: "Airline Starlink Install Pace",
         ogDescription: `Starlink install pace for ${hub?.pacedNames || "each airline counted here"}, against the targets each has stated.`,
       };
-  return renderSubPage(ctx, InstallRatePage, "/install-rate", meta, {
-    airlines,
-    ...hub,
-    cite: citeStat(ctx),
-    accountMonths: accountMonths(ctx),
-  });
+  // Once a stated count's day is over and its count was stored, the head
+  // states that count: the figure a writer checking the target comes for.
+  const passed = paceDeadlineShare(ctx, airlines);
+  const cite = citeStat(ctx);
+  return renderSubPage(
+    ctx,
+    InstallRatePage,
+    "/install-rate",
+    passed ? { ...meta, ...deadlineMeta(ctx, passed) } : meta,
+    {
+      airlines,
+      ...hub,
+      cite: passed && cite ? { ...cite, standing: passed.head.cite } : cite,
+      accountMonths: accountMonths(ctx),
+    }
+  );
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -8585,6 +8642,7 @@ async function sharePictureFor(
 ): Promise<SharePicture | null> {
   const { features } = ctx.site;
   if (r.kind === "replay") return replayShare(ctx)?.picture ?? null;
+  if (r.kind === "pace") return pacePicture(ctx, r.id);
   if (r.kind === "airline") {
     if (!features.airlinesPages) return null;
     const share = hubAirlineShare(ctx, r.id);
@@ -8631,6 +8689,22 @@ async function sharePictureFor(
   if (!features.airportPages || parseAirportPath(`/routes/${r.id}`) !== r.id) return null;
   if (!ctx.reader.airportHasData(r.id)) return null;
   return pictureOf("airport", r.id, airportShareAnswer(buildAirportBoard(cfg, ctx.reader, r.id)));
+}
+
+/**
+ * The pace page's picture for a stated count's day, by the page's own rule.
+ * Only a day an airline's stated target names, once over, is read at all:
+ * any other date costs nothing before the site's card.
+ */
+function pacePicture(ctx: RequestContext, day: string): SharePicture | null {
+  const cfg = tenantConfig(ctx.tenant);
+  if (!cfg || !ctx.site.features.installRatePage) return null;
+  const nowMs = Date.now();
+  const named = rolloutTargets(cfg.code).some(
+    (t) => t.deadline === day && t.countWords && deadlinePassed(t.deadline, nowMs)
+  );
+  if (!named || !hasInstallRate(ctx)) return null;
+  return paceDeadlineShare(ctx, installRateAirlines(ctx, nowMs))?.picture ?? null;
 }
 
 function pictureDate(ctx: RequestContext, picture: SharePicture | null): string | null {

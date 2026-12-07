@@ -1,8 +1,9 @@
 /**
- * What a page's share picture says: /share/{flight|tail|airport|airline|replay}/….png,
+ * What a page's share picture says: /share/{flight|tail|airport|airline|replay|pace}/….png,
  * the og:image of a flight answer, a tail page, an airport page, a hub
- * airline page (that one's answer is built in airline-preview.ts) and the
- * hangar replay's own address.
+ * airline page (that one's answer is built in airline-preview.ts), the
+ * hangar replay's own address, and the pace page once a stated count's day
+ * is over and its count stored.
  *
  * A picture never says more than its page. Each builder here reads the model
  * the page itself renders and copies the page's own words: the figure is the
@@ -18,6 +19,7 @@ import { answerContext } from "../components/check-flight-page";
 import type { DatedAnswer, FlightFacts } from "../components/check-flight/types";
 import { usualAnswer } from "../components/check-flight/usual";
 import { type ReplayYear, importClause } from "../components/fleet/replay";
+import { type PassedTarget, stoodAtDeadline } from "../components/target-words";
 import { flightLabel, fmt, shortDate } from "../components/ui/format";
 import { PROB_TIER_TONE, type Tone } from "../components/ui/tone-classes";
 import type { ShareCard } from "../share/card";
@@ -30,7 +32,7 @@ export type ShareAnswer = Pick<
   "subject" | "context" | "figure" | "tone" | "caption" | "sentence"
 >;
 
-export type SharePictureKind = "flight" | "tail" | "airport" | "airline" | "replay";
+export type SharePictureKind = "flight" | "tail" | "airport" | "airline" | "replay" | "pace";
 
 export interface SharePictureRequest {
   kind: SharePictureKind;
@@ -59,6 +61,9 @@ const AIRLINE_SHARE_PATH = /^\/share\/airline\/([a-z0-9]+(?:-[a-z0-9]+)*)\.png$/
 /** The hangar replay's year: /share/replay/2026.png. */
 const REPLAY_SHARE_PATH = /^\/share\/replay\/(\d{4})\.png$/;
 
+/** The pace page's picture for a stated target's day: /share/pace/2026-12-31.png. */
+const PACE_SHARE_PATH = /^\/share\/pace\/(\d{4}-\d{2}-\d{2})\.png$/;
+
 /** One spelling per picture: anything else (a suffix, an escape, a query-only
  * variant of the path, a date or a leg on a tail) is not a picture address. */
 export function parseSharePicturePath(pathname: string): SharePictureRequest | null {
@@ -68,6 +73,11 @@ export function parseSharePicturePath(pathname: string): SharePictureRequest | n
   }
   const replay = REPLAY_SHARE_PATH.exec(pathname);
   if (replay) return { kind: "replay", id: replay[1] as string, date: null };
+  const pace = PACE_SHARE_PATH.exec(pathname);
+  if (pace)
+    return isRealIsoDate(pace[1] as string)
+      ? { kind: "pace", id: pace[1] as string, date: null }
+      : null;
   const m = SHARE_PATH.exec(pathname);
   if (!m) return null;
   const kind = m[1] as SharePictureKind;
@@ -246,6 +256,28 @@ export function replayShareAnswer(
     tone: "success",
     caption: `Listed with Starlink, ${from} to ${today ? "today" : to}`,
     sentence,
+  };
+}
+
+/**
+ * The pace page's preview once a stated count's day is over: our stored count
+ * for that day, large, beside the airline's own figure, in the words the page
+ * gives it (stoodAtDeadline). Neutral, never a verdict: only the airline's
+ * own figure can say whether it met its target. The picture is of that day
+ * alone, so what has happened since stays on the page. Null where the count
+ * for the day is not a stored one.
+ */
+export function paceShareAnswer(airline: string, p: PassedTarget): ShareAnswer | null {
+  const at = p.atDeadline;
+  const stood = stoodAtDeadline(p, airline);
+  if (!at || at.basis !== "stored" || !stood) return null;
+  return {
+    subject: shortDate(p.target.deadline),
+    context: `${airline} Starlink count`,
+    figure: fmt(at.count),
+    tone: "neutral",
+    caption: "Aircraft with Starlink, count stored that day",
+    sentence: `${stood.charAt(0).toUpperCase()}${stood.slice(1)}.`,
   };
 }
 

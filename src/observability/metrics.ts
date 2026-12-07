@@ -1435,7 +1435,7 @@ export const COUNTERS = {
   //   answer (verified|listed|reported|observed|other|unchecked|n/a), indexable (true|false).
   //   Never the tail: a registration is not a tag value.
   TAIL_PAGE_VIEW: "tail_page.view",
-  // /static/share/* picture request — tags: airline, kind (flight|tail|airport|airline|replay|invalid),
+  // /static/share/* picture request — tags: airline, kind (flight|tail|airport|airline|replay|pace|invalid),
   //   outcome (drawn|cached|moved|site_card|shed|error). moved: a dated flight address
   //   answered by the undated picture; site_card: no picture, the site's card;
   //   shed: over the drawing budget; error: the drawing threw. Never the

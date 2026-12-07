@@ -187,3 +187,41 @@ export function passedTargetNotes(
     return [sentence(`${when} has passed: ${withSince(stood, reachedSince(p))}`)];
   });
 }
+
+/**
+ * The passed target a page's head states: of the airline's own stated counts
+ * ("more than 880"), the latest whose day is over and whose count this site
+ * stored on that day. Null before the day is over, for a share of the fleet
+ * (our arithmetic, not the airline's figure), and where no row stands for the
+ * day: a read-back is said only in the page body, in its own words, and the
+ * head keeps its everyday strings rather than guess.
+ */
+export function storedDeadlineTarget<T extends PassedTarget>(targets: readonly T[]): T | null {
+  const stored = targets.filter(
+    (p) =>
+      p.over &&
+      !p.derived &&
+      !p.target.fractionSpans &&
+      p.target.countWords &&
+      p.atDeadline?.basis === "stored"
+  );
+  return stored.reduce<T | null>(
+    (latest, p) => (!latest || p.target.deadline > latest.target.deadline ? p : latest),
+    null
+  );
+}
+
+/**
+ * The stored count for a passed target's day as a citation, for a line that
+ * ends with the site's name: "802 United Airlines aircraft with Starlink on
+ * Dec 31, 2026 (count stored that day), 78 short of United's more than 880".
+ * Null where the count for the day is not a stored one.
+ */
+export function citedStanding(p: PassedTarget, shortName: string, noun: string): string | null {
+  const at = p.atDeadline;
+  if (!at || at.basis !== "stored") return null;
+  const quantity = targetQuantity(p, shortName);
+  return `${fmt(at.count)} ${noun} with Starlink on ${formatFactDate(p.target.deadline)} (count stored that day), ${
+    at.short > 0 ? `${fmt(at.short)} short of ${quantity}` : `against ${quantity}`
+  }`;
+}

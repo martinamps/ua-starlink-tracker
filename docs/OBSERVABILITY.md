@@ -557,7 +557,8 @@ re-audit while staying well inside a sane per-metric tag budget.
 
 The share pictures (`/static/share/{flight|tail|airport|airline}/….png`, the
 og:image of a flight, tail or airport page, or a hub airline page, and
-`/static/share/replay/{year}.png`, the hangar replay's address `/fleet/replay`) are drawn per request but ride the
+`/static/share/replay/{year}.png`, the hangar replay's address `/fleet/replay`, and
+`/static/share/pace/{day}.png`, `/install-rate` once a stated count's day is over and its count stored) are drawn per request but ride the
 `/static` family and its tag, for that reason. Tell them apart with
 `share_picture.request` (tags: `airline`, `kind`, `outcome`): `drawn` and
 `cached` are pictures, `moved` a dated flight address answered by the undated
