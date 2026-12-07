@@ -152,6 +152,24 @@ describe("United's flight pages", () => {
     expect(page.html).not.toContain("flight-score-line");
     db.close();
   });
+
+  test("a page with no assigned departure prints no empty block under its heading", async () => {
+    const db = makeSyntheticDb();
+    storePrecisionScore(db, "UA", score());
+    verifiedTail(db, "N601UX");
+    addFlight(db, "N601UX", FN, "DEN", NOW - 3 * 86400, { arrivalAirport: "EWR" });
+    const far = airportLocalDate("DEN", NOW + 9 * 86400);
+    const pages = [
+      await html(db, `/check-flight/${FN}/${far}`),
+      await html(db, "/check-flight"),
+      await html(db, "/check-flight/AS118", SITES.alaska.canonicalHost),
+    ];
+    for (const page of pages) {
+      expect(page.status).toBe(200);
+      expect(page.html).not.toMatch(/<div class="mt-3">\s*<\/div>/);
+    }
+    db.close();
+  });
 });
 
 describe("the methodology page", () => {

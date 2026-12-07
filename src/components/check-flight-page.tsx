@@ -436,42 +436,46 @@ export default function CheckFlightPage({
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader title={title} dek={dek}>
+        {/* One child or none: PageHeader wraps any truthy children in a
+            spaced block, so a list of empty slots would print an empty one. */}
         {assigned && (
-          <p id="assignment-caveat" className="mx-auto max-w-2xl text-sm text-muted text-pretty">
-            {unheld && fn && (
-              <>
-                <a
-                  id="check-unheld-date"
-                  href={unheldDateHref(fn, unheld)}
-                  rel="nofollow"
-                  className={LINK}
-                >
-                  {`Check ${zonedDeparture(unheld.expected, unheld.zone).day}`}
-                </a>{" "}
-                to look up that day's aircraft.{" "}
-              </>
+          <>
+            <p id="assignment-caveat" className="mx-auto max-w-2xl text-sm text-muted text-pretty">
+              {unheld && fn && (
+                <>
+                  <a
+                    id="check-unheld-date"
+                    href={unheldDateHref(fn, unheld)}
+                    rel="nofollow"
+                    className={LINK}
+                  >
+                    {`Check ${zonedDeparture(unheld.expected, unheld.zone).day}`}
+                  </a>{" "}
+                  to look up that day's aircraft.{" "}
+                </>
+              )}
+              {SWAP_CAVEAT}
+              {otherDates ? ` ${otherDates}` : ""}
+              {calendarHref && (
+                <>
+                  {" "}
+                  <a href={calendarHref} rel="nofollow" className={LINK}>
+                    {unheld && assigned
+                      ? `Add the ${assigned.origin} to ${assigned.destination} departure on ${zonedDeparture(assigned.departure, assigned.departureZone).date} to your calendar`
+                      : "Add this departure to your calendar"}
+                  </a>
+                  : the event changes if we see a different aircraft on the flight.
+                </>
+              )}
+            </p>
+            {score && " "}
+            {score && (
+              <FlightScoreLine
+                figures={score}
+                className="mx-auto mt-2 max-w-2xl text-sm text-muted text-pretty"
+              />
             )}
-            {SWAP_CAVEAT}
-            {otherDates ? ` ${otherDates}` : ""}
-            {calendarHref && (
-              <>
-                {" "}
-                <a href={calendarHref} rel="nofollow" className={LINK}>
-                  {unheld && assigned
-                    ? `Add the ${assigned.origin} to ${assigned.destination} departure on ${zonedDeparture(assigned.departure, assigned.departureZone).date} to your calendar`
-                    : "Add this departure to your calendar"}
-                </a>
-                : the event changes if we see a different aircraft on the flight.
-              </>
-            )}
-          </p>
-        )}
-        {assigned && score && " "}
-        {assigned && score && (
-          <FlightScoreLine
-            figures={score}
-            className="mx-auto mt-2 max-w-2xl text-sm text-muted text-pretty"
-          />
+          </>
         )}
       </PageHeader>
 
