@@ -476,10 +476,10 @@ describe("Qatar's other 787-9 lines turn with the same clock", () => {
       qatarRollingNote(ms(AFTER_TURN))
     );
     expect(b.any.reason).toBe(
-      `Qatar publishes the aircraft about a week ahead. QR21 over its last 20 operating days (flown and scheduled): 787-9 ×20 — mostly 787-9. ${qatarRollingNote(ms(BEFORE_TURN))}`
+      `Qatar publishes the aircraft type about 6 days before departure. QR21 over its last 20 operating days (flown and scheduled): 787-9 ×20 — mostly 787-9. ${qatarRollingNote(ms(BEFORE_TURN))}`
     );
     expect(a.any.reason).toBe(
-      `Qatar publishes the aircraft about a week ahead. QR21 over its last 20 operating days (flown and scheduled): 787-9 ×20 — mostly 787-9. Qatar's 787-9 Starlink ${DATED_NOTE}; this aircraft may or may not be equipped.`
+      `Qatar publishes the aircraft type about 6 days before departure. QR21 over its last 20 operating days (flown and scheduled): 787-9 ×20 — mostly 787-9. Qatar's 787-9 Starlink ${DATED_NOTE}; this aircraft may or may not be equipped.`
     );
     expect(a.any.reason).not.toMatch(AHEAD);
   });
@@ -492,7 +492,7 @@ describe("Qatar's other 787-9 lines turn with the same clock", () => {
       `787-9 ${DATED_NOTE}.`
     );
     const lead =
-      "Qatar publishes the aircraft about a week ahead. QR23 over its last 20 operating days (flown and scheduled): A350-900 ×12, 787-9 ×8 — 12 on types Qatar reports fully fitted with Starlink (at least 41%).";
+      "Qatar publishes the aircraft type about 6 days before departure. QR23 over its last 20 operating days (flown and scheduled): A350-900 ×12, 787-9 ×8 — 12 on types Qatar reports fully fitted with Starlink (at least 41%).";
     expect(b.any.reason).toBe(`${lead} 787-9 installs are mid-rollout.`);
     expect(a.any.reason).toBe(`${lead} 787-9 ${DATED_NOTE}.`);
     expect(a.any.probability).toBe(b.any.probability);
