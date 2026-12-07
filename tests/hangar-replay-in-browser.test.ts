@@ -17,7 +17,9 @@ import {
   HANGAR_REPLAY_DATA_ID,
   type HangarReplayData,
   REPLAY_PATH,
+  litThrough,
   replayDate,
+  spanDays,
 } from "../src/client/hangar-replay";
 import { HANGAR_ID } from "../src/client/view-count";
 import { type ReplayYear, replayYear } from "../src/components/fleet/replay";
@@ -65,7 +67,11 @@ const plays = () =>
     .filter(([n]) => n === COUNTERS.HANGAR_REPLAY)
     .map(([, tags]) => (tags as Record<string, unknown>).action);
 
-async function open(reducedMotion: "reduce" | "no-preference" = "no-preference", path = "/fleet") {
+async function open(
+  reducedMotion: "reduce" | "no-preference" = "no-preference",
+  path = "/fleet",
+  rewrite?: (html: string) => string
+) {
   const context = await browser.newContext({
     viewport: PHONE,
     hasTouch: true,
@@ -79,6 +85,12 @@ async function open(reducedMotion: "reduce" | "no-preference" = "no-preference",
     (url) => url.hostname !== "127.0.0.1",
     (route) => route.abort()
   );
+  if (rewrite) {
+    await context.route(`${origin}${path}`, async (route) => {
+      const response = await route.fetch();
+      await route.fulfill({ response, body: rewrite(await response.text()) });
+    });
+  }
   const page = await context.newPage();
   await page.goto(`${origin}${path}`, { waitUntil: "load" });
   if (path === "/fleet") {
@@ -359,6 +371,55 @@ describe.skipIf(!CHROMIUM)("the hangar's replay in a browser", () => {
         expect(on.label).toBe("Pause");
         expect(on.scrub).toBeGreaterThanOrEqual(year.cue);
         expect(plays()).toEqual(["linked"]);
+      } finally {
+        await t.close();
+        spy.mockClear();
+      }
+    }
+  });
+
+  // January's address plays the year just ended: the server sets a stop on
+  // Dec 31 only then, so the page here is today's with a stop written in.
+  flow("with a stop, Play ends on the stop's count, not today's", async () => {
+    for (const motion of ["no-preference", "reduce"] as const) {
+      let stop = -1;
+      const t = await open(motion, REPLAY_PATH, (html) =>
+        html.replace(
+          new RegExp(`(<script type="application/json" id="${HANGAR_REPLAY_DATA_ID}">)([^<]*)`),
+          (_, open: string, json: string) => {
+            const data = JSON.parse(json) as HangarReplayData;
+            stop = spanDays(data.from, data.to) - 20;
+            return `${open}${JSON.stringify({ ...data, stop })}`;
+          }
+        )
+      );
+      try {
+        const data = await t.page.evaluate(
+          (id) => JSON.parse(document.getElementById(id)?.textContent ?? "{}") as HangarReplayData,
+          HANGAR_REPLAY_DATA_ID
+        );
+        expect(data.stop).toBe(stop);
+        expect(stop).toBeGreaterThan(data.cue ?? 0);
+        const dayAt = data.days.flatMap(([d, tails]) => tails.split(" ").map(() => d));
+        await t.page.locator(".js-replay-scrub").fill(String(stop - 40));
+        await t.page.click(".js-replay-play");
+        await t.page.waitForFunction(
+          () => document.querySelector(".js-replay-label")?.textContent === "Replay",
+          null,
+          { timeout: 10_000 }
+        );
+        const s = await state(t.page);
+        expect(s.scrub).toBe(stop);
+        expect(s.max).toBe(spanDays(data.from, data.to));
+        expect(s.date).toBe(replayDate(data.from, stop));
+        expect(s.noun).toBe("listed");
+        expect(s.count).toBe(litThrough(dayAt, stop).toLocaleString("en-US"));
+        expect(s.lit).toBe(litThrough(dayAt, stop));
+        expect(s.lit).toBeLessThan(s.starlinkSquares);
+        // Replay starts over and ends on the same frame.
+        await t.page.click(".js-replay-play");
+        await t.page.waitForTimeout(300);
+        expect((await state(t.page)).scrub).toBeLessThan(stop);
       } finally {
         await t.close();
         spy.mockClear();

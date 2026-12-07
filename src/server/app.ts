@@ -296,7 +296,7 @@ import type { AirlineChartCount } from "../database/roster";
 import { reportedClause } from "../utils/reported-reason";
 import { type AssetArchive, FINGERPRINTED_ASSET, assetArchive } from "./asset-archive";
 
-import { type HangarReplayData, REPLAY_PATH, replayDate } from "../client/hangar-replay";
+import { type HangarReplayData, REPLAY_PATH, replayDate, spanDays } from "../client/hangar-replay";
 import { homeHeadline } from "../components/home/headline";
 import type { HomeInAirData } from "../components/home/in-air";
 import HubTimelinePage, {
@@ -6346,8 +6346,15 @@ const replayAddress: Handler = (ctx) => {
   const airline = tenantConfig(ctx.tenant)?.shortName ?? "";
   const title = `Hangar replay: ${airline} Starlink aircraft, ${answer.figure} in ${share.year.year}`;
   const description = answer.sentence;
+  // In January the link is about the year just ended: Play stops on Dec 31's
+  // frame, the count its preview states, not on today's.
+  const last = spanDays(share.replay.from, share.replay.to);
   return renderFleet(ctx, share.data, {
-    replay: { ...share.replay, cue: share.year.cue },
+    replay: {
+      ...share.replay,
+      cue: share.year.cue,
+      ...(share.year.end < last ? { stop: share.year.end } : {}),
+    },
     meta: {
       siteTitle: title,
       siteDescription: description,
@@ -6968,10 +6975,24 @@ function guessedPageAddress(ctx: RequestContext): Response | null {
   return url ? redirect(url, 301) : null;
 }
 
-const fleetSubPage: Handler = (ctx) =>
-  ctx.url.pathname === REPLAY_PATH && ctx.site.features.fleetPage
-    ? replayAddress(ctx)
-    : (tailPage(ctx) ?? typedTailOnFleet(ctx) ?? aircraftTypePage(ctx));
+const fleetSubPage: Handler = (ctx) => {
+  if (ctx.site.features.fleetPage) {
+    if (ctx.url.pathname === REPLAY_PATH) return replayAddress(ctx);
+    // A pasted or shared link can carry a trailing slash: one address, so
+    // the replay's arrivals count in one place. A site with no replay goes
+    // straight to its fleet page, as the bare address does.
+    if (ctx.url.pathname === `${REPLAY_PATH}/`) {
+      return ctx.reader.getListingTimes()
+        ? redirect(`https://${ctx.site.canonicalHost}${REPLAY_PATH}${ctx.url.search}`, 301, {
+            "Cache-Control": CACHE.day,
+          })
+        : redirect(`https://${ctx.site.canonicalHost}/fleet`, 302, {
+            "Cache-Control": CACHE.hour,
+          });
+    }
+  }
+  return tailPage(ctx) ?? typedTailOnFleet(ctx) ?? aircraftTypePage(ctx);
+};
 
 function aircraftPageEntries(
   ctx: RequestContext

@@ -2,7 +2,8 @@
  * The hangar's replay of the rollout on United's /fleet: every square starts
  * unlit, and each Starlink aircraft lights on the day this tracker first
  * listed it, with the date and the running count beside the Play button,
- * ending on today's count. The page draws the control hidden, with the days
+ * ending on today's count (on Dec 31's, where the replay's address plays the
+ * year just ended). The page draws the control hidden, with the days
  * in a data block (components/fleet/replay.tsx); this shows it, so a reader
  * with no script never meets a button that does nothing.
  *
@@ -41,6 +42,10 @@ export interface HangarReplayData {
   /** Set only on the replay's own address (/fleet/replay): the day the page
    * opens on, ready for Play, as days after `from`. */
   cue?: number;
+  /** Set only on the replay's own address while it plays the year just ended
+   * (January): the frame Play ends on, Dec 31, as days after `from`, so the
+   * bar ends on the count the link preview states. The slider still reaches today. */
+  stop?: number;
 }
 
 /** About as long as a short clip: the whole span, played through, in this many ms. */
@@ -107,6 +112,15 @@ export function importBetween(
 ): number | null {
   const hit = imports.find(([d]) => d > day && d <= to);
   return hit ? hit[0] : null;
+}
+
+/** The frame Play ends on: the data's stop where it lies inside the span, else today's. */
+export function playEnd(data: HangarReplayData): number {
+  const last = spanDays(data.from, data.to);
+  const stop = data.stop;
+  return typeof stop === "number" && Number.isInteger(stop) && stop > 0 && stop < last
+    ? stop
+    : last;
 }
 
 function readData(): HangarReplayData | null {
@@ -179,6 +193,7 @@ export function initHangarReplay(): void {
   };
 
   const last = spanDays(data.from, data.to);
+  const end = playEnd(data);
   const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
   let day = last;
   let shown = 0;
@@ -256,7 +271,7 @@ export function initHangarReplay(): void {
 
   const reachedEnd = () => {
     stop();
-    draw(last);
+    draw(end);
     setButton("replay");
     say();
     if (!finished) {
@@ -271,7 +286,7 @@ export function initHangarReplay(): void {
   const cue = typeof data.cue === "number" && data.cue >= 0 && data.cue < last ? data.cue : null;
   const start = () => {
     enter();
-    if (day >= last) draw(0);
+    if (day >= end) draw(0);
     if (!started && (day === 0 || (cue !== null && day === cue))) {
       started = true;
       countHangarReplay(cue !== null ? "linked" : "started");
@@ -282,9 +297,9 @@ export function initHangarReplay(): void {
       // import's day is a step of its own, so its label is shown.
       timer = window.setInterval(() => {
         const at = Math.floor(day);
-        const month = nextMonth(data.from, at, last);
+        const month = nextMonth(data.from, at, end);
         const next = importBetween(data.imports, at, month) ?? month;
-        if (next >= last) reachedEnd();
+        if (next >= end) reachedEnd();
         else draw(next);
       }, STEP_MS);
       return;
@@ -302,7 +317,7 @@ export function initHangarReplay(): void {
       }
       let next = day + dt / msPerDay;
       // Stop on an import's day rather than run through it in a frame.
-      const held = importBetween(data.imports, Math.floor(day), Math.floor(next));
+      const held = importBetween(data.imports, Math.floor(day), Math.floor(Math.min(next, end)));
       if (held !== null) {
         next = held;
         holdUntil = now + IMPORT_HOLD_MS;
@@ -311,7 +326,7 @@ export function initHangarReplay(): void {
         frame = requestAnimationFrame(tick);
         return;
       }
-      if (next >= last) {
+      if (next >= end) {
         reachedEnd();
         return;
       }
@@ -323,7 +338,7 @@ export function initHangarReplay(): void {
 
   const pause = () => {
     stop();
-    setButton(day >= last ? "replay" : "play");
+    setButton(day >= end ? "replay" : "play");
     say();
   };
 
@@ -350,7 +365,7 @@ export function initHangarReplay(): void {
     stop();
     enter();
     draw(Number(scrub.value));
-    setButton(day >= last ? "replay" : "play");
+    setButton(day >= end ? "replay" : "play");
   });
   scrub.addEventListener("change", say);
 

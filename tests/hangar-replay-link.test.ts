@@ -4,13 +4,24 @@
  * from the rest. Shapes, not values: the year moves with the clock.
  */
 import type { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  setSystemTime,
+  spyOn,
+  test,
+} from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { parseSharePicturePath, replayShareAnswer } from "../src/api/share-picture";
 import {
   HANGAR_REPLAY_DATA_ID,
   type HangarReplayData,
   REPLAY_PATH,
+  litThrough,
+  playEnd,
   spanDays,
 } from "../src/client/hangar-replay";
 import { type ReplayYear, replayYear } from "../src/components/fleet/replay";
@@ -271,10 +282,109 @@ describe("the address on a site", () => {
     expect(picture.headers.get("location")).not.toContain("/share/replay/");
   });
 
+  test("a trailing slash: United's opens the replay, another site its fleet page", async () => {
+    const slash = await app.dispatch(req(`${REPLAY_PATH}/?utm_source=x`, host));
+    expect(slash.status).toBe(301);
+    expect(slash.headers.get("location")).toBe(`https://${host}${REPLAY_PATH}?utm_source=x`);
+    const alaska = SITES.alaska.canonicalHost;
+    const other = await app.dispatch(req(`${REPLAY_PATH}/`, alaska));
+    expect(other.status).toBe(302);
+    expect(other.headers.get("location")).toBe(`https://${alaska}/fleet`);
+  });
+
   test("a play from the link is its own word on the beacon", () => {
     expect(readViewLine("replay linked")).toEqual({
       counter: COUNTERS.HANGAR_REPLAY,
       tags: { action: "linked" },
     });
+  });
+});
+
+describe("where Play ends, by the clock", () => {
+  // Listings through 2026 and into January 2027, read at the year's turn and
+  // through January: in January the address plays 2026 and Play stops on its
+  // last day, on the count the preview states; outside January, on today's.
+  const LISTED: Array<[string, number]> = [
+    ["2025-11-02", 3],
+    ["2026-03-01", 2],
+    ["2026-06-01", 4],
+    ["2026-12-31", 1],
+    ["2027-01-01", 2],
+  ];
+  const host = SITES.united.canonicalHost;
+  let db: Database;
+  beforeAll(() => {
+    db = makeFreshDb();
+    db.query(
+      "INSERT INTO meta (key, value) VALUES ('UA:lastUpdated', '2027-01-01T00:00:00Z')"
+    ).run();
+    let n = 0;
+    for (const [day, count] of LISTED) {
+      for (let k = 0; k < count; k++) {
+        const t = `N2${String(n++).padStart(3, "0")}U`;
+        addPlane(db, t, "Starlink");
+        db.query("UPDATE starlink_planes SET DateFound = ? WHERE TailNumber = ?").run(day, t);
+        addFleet(db, t, "confirmed", {
+          aircraftType: "Boeing 737-924(ER)",
+          verifiedWifi: "Starlink",
+        });
+      }
+    }
+  });
+  afterAll(() => {
+    setSystemTime();
+    db.close();
+  });
+
+  const at = async (clock: string) => {
+    setSystemTime(new Date(clock));
+    const { status, text } = await bodyOf(createApp(db), REPLAY_PATH, host);
+    expect(status).toBe(200);
+    const block = text.match(
+      new RegExp(`<script type="application/json" id="${HANGAR_REPLAY_DATA_ID}">([^<]*)</script>`)
+    );
+    const data = JSON.parse(block?.[1] ?? "{}") as HangarReplayData;
+    const y = replayYear(data) as ReplayYear;
+    const title = text.match(/<meta property="og:title" content="([^"]+)"/)?.[1] ?? "";
+    const dayAt = data.days.flatMap(([d, tails]) => tails.split(" ").map(() => d));
+    return { data, y, title, text, endCount: litThrough(dayAt, playEnd(data)) };
+  };
+
+  for (const clock of ["2027-01-01T00:00:00Z", "2027-01-15T12:00:00Z", "2027-01-31T23:59:00Z"]) {
+    test(`${clock}: the year just ended, Play stops on Dec 31's count`, async () => {
+      const { data, y, title, text, endCount } = await at(clock);
+      expect(y.year).toBe(2026);
+      expect(data.stop).toBe(spanDays(data.from, "2026-12-31"));
+      expect(playEnd(data)).toBe(y.end);
+      // The bar's last count is the preview's: Jan 1's two come after it.
+      expect(endCount).toBe(y.atEnd);
+      expect(endCount).toBe(10);
+      expect(title).toContain(`${y.atCue} → ${y.atEnd} in 2026`);
+      expect(text).toContain("Play ends on Dec 31, 2026, the year&#x27;s last day");
+    });
+  }
+
+  for (const [clock, year] of [
+    ["2026-12-31T23:59:00Z", 2026],
+    ["2027-02-01T00:00:00Z", 2027],
+  ] as const) {
+    test(`${clock}: this year, Play runs to today`, async () => {
+      const { data, y, title, text, endCount } = await at(clock);
+      expect(y.year).toBe(year);
+      expect(data.stop).toBeUndefined();
+      expect(playEnd(data)).toBe(spanDays(data.from, data.to));
+      expect(endCount).toBe(y.atEnd);
+      expect(title).toContain(`${y.atCue} → ${y.atEnd} in ${year}`);
+      expect(text).not.toContain("Play ends on");
+    });
+  }
+
+  test("a stop outside the span is no stop", () => {
+    const data = replay("2026-03-01", "2027-01-15", [["2026-03-01", 2]]);
+    const last = spanDays(data.from, data.to);
+    for (const stop of [-1, 0, last, last + 3, 1.5]) {
+      expect(playEnd({ ...data, stop }), String(stop)).toBe(last);
+    }
+    expect(playEnd({ ...data, stop: 30 })).toBe(30);
   });
 });
