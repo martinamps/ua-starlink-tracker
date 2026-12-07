@@ -16,8 +16,8 @@ import {
   type SiteConfig,
   siteAirline,
   verifierReadsWifi,
-  wifiPhaseFamilies,
 } from "../airlines/registry";
+import { oddsBeforeAircraft } from "../api/check-flight-core";
 import type { PopularFlight } from "../database/database";
 import type { ProgrammeHeadline } from "../database/roster";
 import type {
@@ -192,18 +192,12 @@ function orderedAircraft(starlink: Aircraft[], flightsByTail: Record<string, Fli
  * and when the answer firms up. Only where the verifier reads the airline's own
  * Wi-Fi listing does a line say when the aircraft is assigned and the yes or no
  * is firm (how-to-check-page.tsx keeps the same rule); elsewhere the answer is
- * about the aircraft once flight data names it.
- *
- * "Odds" only where the check gives a number before the aircraft is known:
- * UA's flight-history model and the subfleet penetration path. A type-by-type
- * programme table (HA, QR) answers with the split by type, and QR's odds come
- * only for numbers seen on the routes it tracks; a statement or a community
- * guide answers per type too.
+ * about the aircraft once flight data names it. "Odds" only where the check
+ * gives a number before the aircraft is known (oddsBeforeAircraft).
  */
 export function homeFormReach(cfg: AirlineConfig): string {
   if (verifierReadsWifi(cfg)) return "Odds for any date, firm yes or no about 2 days out.";
-  const odds = !wifiPhaseFamilies(cfg.code) && !cfg.statementRule && !cfg.communitySource;
-  return odds
+  return oddsBeforeAircraft(cfg)
     ? "Odds for any date, firmer once the plane is known."
     : "Any date, firmer once the plane is known.";
 }

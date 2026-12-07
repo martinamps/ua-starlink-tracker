@@ -37,6 +37,9 @@ import {
   typeFactsFor,
 } from "../airlines/aircraft-pages";
 import {
+  AIRLINE_ASSIGNS,
+  checkerDescriptions,
+  flightDescriptionDateLine,
   guideDatedAnswerLine,
   guideTimingLine,
   severalAirlinesTimingLine,
@@ -168,6 +171,7 @@ import {
   legSubject,
   legsHeldTogether,
   normalizeAirportCode,
+  oddsBeforeAircraft,
   parseLegQuery,
   recordFlightLookup,
   recordLegScope,
@@ -4255,17 +4259,22 @@ function subPageMeta(
   const name = cfg?.name ?? "tracked airlines";
   // shortName keeps the lead under ~50 chars so the keyword survives mobile SERP truncation.
   const short = cfg?.shortName ?? "Tracked Fleets";
-  if (page === "check-flight")
+  if (page === "check-flight") {
+    // Each airline's own timing; a host with no airline serves no checker.
+    const checker = cfg
+      ? checkerDescriptions(aircraftTiming(cfg), name, short, oddsBeforeAircraft(cfg))
+      : checkerDescriptions(AIRLINE_ASSIGNS, name, short, true);
     return {
       // The question people search, never the brand: brand impressions belong
       // to the homepage (check-flight once sat at ~2% CTR on "united starlink
       // tracker" at position ~1).
       siteTitle: `Does My ${short} Flight Have Starlink? Check by Flight Number`,
-      siteDescription: `Enter your ${short} flight number and date to see if your plane has Starlink Wi-Fi: a firm yes or no once the aircraft is assigned, and odds before that.`,
+      siteDescription: checker.site,
       keywords: `check ${cfg?.iata ?? "airline"} flight starlink, does my ${short.toLowerCase()} flight have starlink, ${name} flight wifi lookup, starlink flight checker`,
       ogTitle: `Does My ${short} Flight Have Starlink?`,
-      ogDescription: `Enter your ${short} flight number and date: a firm yes or no once the aircraft is assigned, odds before that.`,
+      ogDescription: checker.og,
     };
+  }
   if (page === "routes")
     return {
       // Drop "| ${brand.title}" — that appended the brand-tracker name into the
@@ -4956,7 +4965,7 @@ function flightPageMeta(
     siteDescription:
       ownDate?.description ??
       firm ??
-      `Does ${cfg.name} ${flightNumber}${routeLabel} have free Starlink Wi-Fi?${answer} Pick a date for a firm answer once aircraft assignments publish.`,
+      `Does ${cfg.name} ${flightNumber}${routeLabel} have free Starlink Wi-Fi?${answer} ${flightDescriptionDateLine(aircraftTiming(cfg), cfg.name)}`,
     keywords: `${flightNumber} starlink, does ${flightNumber} have wifi, ${flightNumber} wifi, ${cfg.name} ${flightNumber} starlink`,
     ogTitle: title,
     ogDescription:

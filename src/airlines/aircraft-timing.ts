@@ -64,6 +64,59 @@ export function checkAgainNote(t: AircraftTiming, airlineName: string, daysOut: 
     : "We don't have the aircraft assignment yet. Check again closer to departure.";
 }
 
+/** "an answer from the aircraft once we see it, about 2 days out": what a
+ * dated answer reads and when, short enough for a search description. Never
+ * for an airline whose own check reads the Wi-Fi: its words are its own. */
+function searchReach(t: AircraftTiming, airlineName: string): string {
+  const when = `about ${t.days} days out`;
+  if (t.by === "schedule") {
+    return `an answer from the aircraft type once ${airlineName} publishes it, ${when}`;
+  }
+  return `an answer from the aircraft once we see it, ${when}`;
+}
+
+/** The flight checker's search descriptions (meta, then og). Only an airline
+ * whose own check reads the Wi-Fi is promised a firm yes or no; odds are
+ * named only where the check gives them before the aircraft is known. */
+export function checkerDescriptions(
+  t: AircraftTiming,
+  airlineName: string,
+  shortName: string,
+  odds: boolean
+): { site: string; og: string } {
+  // United's sentences predate this module and are kept word for word.
+  if (t.by === "airline") {
+    return {
+      site: `Enter your ${shortName} flight number and date to see if your plane has Starlink Wi-Fi: a firm yes or no once the aircraft is assigned, and odds before that.`,
+      og: `Enter your ${shortName} flight number and date: a firm yes or no once the aircraft is assigned, odds before that.`,
+    };
+  }
+  const reach = searchReach(t, airlineName);
+  return {
+    site: `Enter your ${shortName} flight number and date to check for Starlink Wi-Fi: ${reach}${odds ? ", and odds before that" : ""}.`,
+    og: `Enter your ${shortName} flight number and date: ${reach}${odds ? ", odds before that" : ""}.`,
+  };
+}
+
+/** The undated flight page's search description, after its usual answer:
+ * pick a date, and when that date's answer reads its aircraft. */
+export function flightDescriptionDateLine(t: AircraftTiming, airlineName: string): string {
+  // United's sentence predates this module and is kept word for word.
+  if (t.by === "airline") return "Pick a date for a firm answer once aircraft assignments publish.";
+  return `Pick a date for ${searchReach(t, airlineName)}.`;
+}
+
+/** The route planner's closing words after its "Check your flight" link. */
+export function plannerCheckLine(t: AircraftTiming, airlineName: string): string {
+  // United's words predate this module and are kept word for word.
+  if (t.by === "airline") return "1–2 days out to confirm.";
+  const when = `about ${t.days} days before departure`;
+  if (t.by === "schedule") {
+    return `once ${airlineName} publishes the aircraft type, ${when}.`;
+  }
+  return `once we see the aircraft, ${when}.`;
+}
+
 /** The assistant guide's (llms.txt) line on when a flight's answer can name
  * its aircraft, ahead of which only an estimate exists. */
 export function guideTimingLine(t: AircraftTiming, airlineName: string): string {
