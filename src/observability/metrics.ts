@@ -101,6 +101,8 @@
  *                    (normalizeExtensionLineAction)                      (2)
  *                    flight_notice: subscribed | unsubscribed | sent | gone |
  *                    failed | expired (normalizeNoticeAction)            (6)
+ *                    fleet_page.hangar_replay: started | finished
+ *                    (normalizeHangarReplayAction)                       (2)
  *   answer:          flight_answer.view: yes | no | likely | unknown |
  *                    not_found (normalizeAnswerKind)                     (5)
  *   via:             plan.view: link | form (normalizePlanVia)           (2)
@@ -135,6 +137,8 @@ import {
   FLOWN_SAID,
   type FleetPart,
   type FlownSaid,
+  HANGAR_REPLAY_ACTIONS,
+  type HangarReplayAction,
   PLAN_FOUNDS,
   PLAN_VIAS,
   type PlanFound,
@@ -1035,6 +1039,13 @@ export function normalizeScreenWidth(raw: string | null | undefined): ScreenWidt
   return SCREEN_WIDTHS.find((w) => w === raw) ?? null;
 }
 
+// fleet_page.hangar_replay (server/view-count.ts): a word a browser sends.
+export function normalizeHangarReplayAction(
+  raw: string | null | undefined
+): HangarReplayAction | null {
+  return HANGAR_REPLAY_ACTIONS.find((a) => a === raw) ?? null;
+}
+
 // flown.report (server/flown-report.ts): `action` is the one word a browser
 // sends; `outcome` and `answer` are the server's own.
 export function normalizeFlownSaid(raw: string | null | undefined): FlownSaid | null {
@@ -1491,6 +1502,14 @@ export const COUNTERS = {
   //   picture. Fresh arrivals only, like flight_answer.view. Never the page,
   //   a tail or the visitor.
   FLEET_PAGE_VIEW: "fleet_page.view",
+  // The hangar's replay of the rollout on United's /fleet
+  //   (client/hangar-replay.ts) — tags: airline, action (started: Play
+  //   pressed from the first day; finished: a play that reached today, not a
+  //   scrub to it). Each at most once a page load, so started over the
+  //   fleet_page.view part:hangar count is the share of visits that played,
+  //   and finished over started how many watched to the end. Never the page,
+  //   a tail, a date or the visitor.
+  HANGAR_REPLAY: "fleet_page.hangar_replay",
   // "Tell me if this changes" (database/flight-notice.ts) — tags: airline,
   //   action (subscribed | unsubscribed: a browser's tap; sent: a notice the
   //   push service took; gone: the browser had dropped the subscription, so

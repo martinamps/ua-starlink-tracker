@@ -198,6 +198,7 @@ import {
   type RouteOutlookResult,
   airlineOutlook,
   hasBacktestedOutlook,
+  listingTimes,
   routeOutlookFor,
 } from "./outlook";
 import type { ProgrammeHeadline } from "./roster";
@@ -592,6 +593,10 @@ export interface ScopedReader {
   /** Per-type install pace and outlook; null on the hub and for an airline
    * whose install dates were never backtested. */
   getRolloutOutlook(): AirlineOutlook | null;
+  /** Each listed tail's first listing day (unix seconds at 00:00 UTC, null
+   * where the listing names no day), as the outlook reads install dates; null
+   * where getRolloutOutlook is. */
+  getListingTimes(): ReadonlyMap<string, number | null> | null;
   /** A route's Starlink share by month and the types that fly it; null where
    * getRolloutOutlook is. */
   getRouteOutlook(origin: string, destination: string): RouteOutlookResult | null;
@@ -679,6 +684,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
   const airportDayMemo = memo<AirportDayCount[]>(DEPARTURE_AGGREGATE_MEMO);
   const tailIndexMemo = memo<TailIndexEntry[]>(DEPARTURE_AGGREGATE_MEMO);
   const outlookMemo = memo<AirlineOutlook>(OUTLOOK_MEMO);
+  const listingMemo = memo<ReadonlyMap<string, number | null>>(OUTLOOK_MEMO);
   const routeOutlookCache = lruCache<RouteOutlookResult | null>(ROUTE_OUTLOOK_CACHE);
   const programmePartners = scope !== "ALL" && Boolean(AIRLINES[scope]?.programmePartners);
   const rolloutOutlook = (): AirlineOutlook | null =>
@@ -909,6 +915,10 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
       scope === "ALL" ? null : getAircraftTypePageData(db, scope, slug),
     getAircraftTypeGate: (slug) => (scope === "ALL" ? null : getAircraftTypeGate(db, scope, slug)),
     getRolloutOutlook: rolloutOutlook,
+    getListingTimes: () =>
+      scope === "ALL" || !hasBacktestedOutlook(scope)
+        ? null
+        : listingMemo(scope, () => listingTimes(db, scope)),
     getRouteOutlook: (origin, destination) => {
       if (!ROUTE_DEPARTURES_PLACED_BY_PAIR) return null;
       const outlook = rolloutOutlook();

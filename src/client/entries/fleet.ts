@@ -11,6 +11,7 @@ import {
   airRowHtml,
   expandAir,
 } from "../air-board";
+import { initHangarReplay } from "../hangar-replay";
 import { onReady } from "../ready";
 import { HANGAR_ID, watchFleetViews } from "../view-count";
 
@@ -163,3 +164,5 @@ onReady(() => {
   });
   window.addEventListener("pageshow", tick);
 });
+
+onReady(initHangarReplay);

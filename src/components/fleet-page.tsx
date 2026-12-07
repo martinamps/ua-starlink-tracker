@@ -14,6 +14,7 @@ import {
   typeGapSentences,
 } from "../airlines/published-count";
 import { AIRLINES, type AirlineConfig, type SiteConfig } from "../airlines/registry";
+import type { HangarReplayData } from "../client/hangar-replay";
 import type { AirlineChartCount, AirlineChartGaps } from "../database/roster";
 import type { FleetSearchResult } from "../server/fleet-search";
 import type { FleetAnchorRow, FleetPageData } from "../types";
@@ -171,6 +172,8 @@ interface FleetPageProps {
   airlineCounts?: ReadonlyMap<string, AirlineTypeCount>;
   /** /install-rate when this host serves it. */
   installRateHref?: string | null;
+  /** The hangar's replay of the rollout; null where the site has none. */
+  hangarReplay?: HangarReplayData | null;
   /** The /routes coastline image; without it the in-the-air block draws no map. */
   basemapHref?: string | null;
   /** The answer to /fleet?q=, when the visit carried one. */
@@ -212,6 +215,7 @@ export default function FleetPage({
   typeFigures,
   airlineCounts,
   installRateHref = null,
+  hangarReplay = null,
   basemapHref = null,
   search = null,
   searchValue,
@@ -370,6 +374,7 @@ export default function FleetPage({
         typeLinks={typeLinkByFamily}
         labels={labels}
         airlineCounts={airlineCounts}
+        replay={hangarReplay}
       />{" "}
       <InTheAir pulse={data.pulse} site={site} basemapHref={basemapHref} />{" "}
       <InstallPaceSection pace={data.installPace} projectionHref={installRateHref} />{" "}
