@@ -683,7 +683,23 @@ describe("the network behind a social arrival", () => {
     expect(http.at(-1)?.tags.visit_source).toBe("social-bluesky");
     // Same tag keys on a named arrival as on any other: a value was added, not a key.
     expect(new Set(http.map((c) => Object.keys(c.tags).sort().join())).size).toBe(1);
-    const emitted = JSON.stringify(calls);
+    // landing.referrer names an "other" arrival's registrable domain on
+    // purpose (a lookalike's is evil.example): that tag alone may hold a
+    // host, and never more of the address than the domain.
+    const referrers = calls
+      .filter((c) => c.name === "landing.referrer")
+      .map((c) => String(c.tags.referrer));
+    for (const value of referrers) {
+      expect(value).toMatch(/^(?:[a-z0-9-]+\.)+[a-z0-9-]+$|^(?:none|utm|ip|invalid|unlisted)$/);
+      for (const piece of ["SECRETPOST", "private", "utm_source", "united", "/", "@", ":"]) {
+        expect(value.includes(piece), `${value} carries ${piece}`).toBe(false);
+      }
+    }
+    const emitted = JSON.stringify(
+      calls.map((c) =>
+        c.name === "landing.referrer" ? { ...c, tags: { ...c.tags, referrer: "" } } : c
+      )
+    );
     for (const leak of ["SECRETPOST", "private", "evil", "utm_source", "reddit.com", "bsky.app"]) {
       expect(emitted.includes(leak), leak).toBe(false);
     }
