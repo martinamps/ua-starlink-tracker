@@ -184,12 +184,12 @@ describe("a listing dated with something that is not a day", () => {
 });
 
 describe("a listing dated after today", () => {
-  // One read of the clock for the rows and the assertions alike, so a UTC
-  // midnight between the beforeAll and a test cannot part them. The clock is
-  // held at that reading while the feed and the log page are served: left
-  // running, a midnight after the read made "tomorrow" today to the feed,
-  // which rightly listed it.
-  const NOW_MS = Date.now();
+  // The rows, the checks and the feed's own "today" read one clock: noon UTC
+  // of the day the file loads, pinned for this block. Read live, a UTC
+  // midnight between module load and the render made "tomorrow" today to the
+  // feed, and three checks failed though the feed was right.
+  const LOADED_MS = Date.now();
+  const NOW_MS = LOADED_MS - (LOADED_MS % DAY_MS) + DAY_MS / 2;
   const iso = (offsetDays: number) =>
     new Date(NOW_MS + offsetDays * DAY_MS).toISOString().slice(0, 10);
   const AHEAD: Array<[string, string]> = [
