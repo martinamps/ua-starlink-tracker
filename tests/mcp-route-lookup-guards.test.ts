@@ -197,6 +197,50 @@ describe("MCP route lookup behind the live-lookup guards", () => {
   });
 });
 
+describe("the route lookup from an address refused lately", () => {
+  // One fetcher throughout each test: swapping it would clear the guards under test.
+  const waitsFor = (refuse: { now: boolean }) => {
+    const waits: Record<string, number | undefined> = {};
+    setRouteFetcher(async (fn, _date, maxWaitMs) => {
+      if (refuse.now) throw new Fr24UnavailableError(FR24_QUEUE_SHED_MESSAGE);
+      waits[fn] = maxWaitMs;
+      return [];
+    });
+    return waits;
+  };
+  const as = (key: string, fn: string, t: number) =>
+    asLookupAsker({ caller: "mcp", key }, () => guardedFlightRoutes(fn, undefined, t));
+
+  test("waits only for a slot free now for a minute; another address waits as before", async () => {
+    const t = Math.floor(Date.now() / 1000);
+    const refuse = { now: true };
+    const waits = waitsFor(refuse);
+    expect(await as("mcp:203.0.113.7", "UA3001", t)).toBeNull();
+    refuse.now = false;
+    await as("mcp:203.0.113.7", "UA3002", t + 1);
+    await as("mcp:198.51.100.23", "UA3003", t + 1);
+    await as("mcp:203.0.113.7", "UA3004", t + 61);
+    expect(waits).toEqual({
+      UA3002: 0,
+      UA3003: FR24_REQUEST_MAX_QUEUE_MS,
+      UA3004: FR24_REQUEST_MAX_QUEUE_MS,
+    });
+  });
+
+  test("the shared bucket running dry holds nobody back once it refills", async () => {
+    const t = Math.floor(Date.now() / 1000);
+    const waits = waitsFor({ now: false });
+    for (let i = 0; i < FR24_REQUEST_BUCKET_PER_MIN; i++) {
+      await guardedFlightRoutes(`UA${3100 + i}`, undefined, t);
+    }
+    expect(await as("mcp:203.0.113.7", "UA3200", t)).toBeNull();
+    // Eight seconds on, the bucket holds two again.
+    await as("mcp:203.0.113.7", "UA3201", t + 8);
+    expect(waits.UA3200).toBeUndefined();
+    expect(waits.UA3201).toBe(FR24_REQUEST_MAX_QUEUE_MS);
+  });
+});
+
 describe("the route lookup reads the clock when it asks", () => {
   test("a route lookup holding an older clock gives nobody extra lookups", async () => {
     const t = Math.floor(Date.now() / 1000);

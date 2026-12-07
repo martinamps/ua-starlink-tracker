@@ -70,6 +70,8 @@ export interface LookupStanding {
   inHand: number;
   /** Lookups taken from its burst and not yet refilled; fractional as the share refills. */
   taken: number;
+  /** Refused within REFUSED_HOLD_SEC: no queue place, or past its share. */
+  refusedLately?: boolean;
 }
 
 export const NO_STANDING: LookupStanding = { inHand: 0, taken: 0 };
@@ -99,6 +101,9 @@ export const FULL_REACH_LOOKUPS = 3;
  * that, and also took the second answer from an address asking two flights
  * together whenever anyone had just taken a slot; hence the first three.
  * tests/flight-check-burst-replay.test.ts replays both.
+ *
+ * A caller refused lately reaches no further than a slot free now, whatever
+ * it holds: see REFUSED_HOLD_SEC.
  */
 export function queueReachMs(
   allowance: LookupAllowance,
@@ -106,9 +111,35 @@ export function queueReachMs(
   queueMs: number,
   placeMs: number
 ): number {
+  if (standing.refusedLately) return 0;
   if (standing.inHand <= 0 || standing.taken <= FULL_REACH_LOOKUPS - 1) return queueMs;
   return Math.min(queueMs, (allowance.atOnce - 1) * placeMs);
 }
+
+// A burst spread over several addresses keeps each of them light. Each is
+// mostly refused, so it has nothing in hand and its share never comes into
+// play, and each of its lookups may take any place: between them they keep
+// all three taken. 1 Dec's burst, replayed split over two, three and ten
+// addresses, shed a lookup from our page at 67, 117 and 121 of its 230
+// seconds, against 7 from one address.
+//
+// What gives each of those addresses away is its own past: it was refused.
+// So a caller refused within this window, for want of a queue place or past
+// its own share, may take only a slot that is free now, and leaves the later
+// places to callers that were not, a person arriving above all. The rule reads
+// one address's past and nothing else, so no one's traffic holds back anyone
+// else. (A rule by kind of caller was tried first: any two addresses refused
+// once each held back every returning caller of their kind.) The shared
+// bucket running dry says nothing about the caller and does not count. FR24
+// is asked no more often: only who may take a place changes.
+//
+// The cost falls on a caller refused once that asks again within the minute,
+// a person or an extension pass included: it gets a place only when one is
+// free at once. Replayed, such callers still fare better than before, since
+// whatever was filling the queue is now held too. An address new to every
+// lookup still looks like as many people arriving: the replay test names that
+// limit.
+export const REFUSED_HOLD_SEC = 60;
 
 // ~200 bytes a caller. The flight check API sees about a thousand addresses a
 // week, so the cap is only ever met by a flood of new ones.
@@ -125,6 +156,7 @@ interface Share {
   open: number;
   takenAt: number;
   allowance: LookupAllowance;
+  refusedAt: number;
 }
 
 export class LookupBudget {
@@ -143,7 +175,14 @@ export class LookupBudget {
       share.allowance = allowance;
     } else {
       this.makeRoom(nowSec);
-      share = { tokens: allowance.burst, at: nowSec, open: 0, takenAt: nowSec, allowance };
+      share = {
+        tokens: allowance.burst,
+        at: nowSec,
+        open: 0,
+        takenAt: nowSec,
+        allowance,
+        refusedAt: Number.NEGATIVE_INFINITY,
+      };
     }
     this.shares.set(key, share);
     if (share.open >= allowance.atOnce || share.tokens < 1) return false;
@@ -178,6 +217,18 @@ export class LookupBudget {
     if (!asked) share.tokens = Math.min(share.allowance.burst, share.tokens + 1);
   }
 
+  /** A lookup of this caller found no queue place, or was past its share. */
+  refused(key: string, nowSec: number): void {
+    const share = this.shares.get(key);
+    if (share) share.refusedAt = Math.max(share.refusedAt, nowSec);
+  }
+
+  /** Whether this caller's next lookup takes only a slot free now (REFUSED_HOLD_SEC). */
+  refusedLately(key: string, nowSec: number): boolean {
+    const share = this.shares.get(key);
+    return share ? refusedLately(share, nowSec) : false;
+  }
+
   get size(): number {
     return this.shares.size;
   }
@@ -190,10 +241,16 @@ export class LookupBudget {
   private makeRoom(nowSec: number): void {
     if (nowSec - this.sweptAt >= SWEEP_INTERVAL_SEC || this.shares.size >= this.maxCallers) {
       this.sweptAt = nowSec;
+      // At the cap, a share kept only to remember a refusal goes like any
+      // idle one: a flood of new addresses would otherwise fill the map with
+      // them and evict callers mid-budget.
+      const full = this.shares.size >= this.maxCallers;
       for (const [key, share] of this.shares) {
         refill(share, nowSec);
-        // A full share with nothing in hand is what a new caller starts with.
-        if (share.open === 0 && share.tokens >= share.allowance.burst) this.shares.delete(key);
+        // A full share with nothing in hand is what a new caller starts with,
+        // unless a refusal is still held against it.
+        const idle = share.open === 0 && share.tokens >= share.allowance.burst;
+        if (idle && (full || !refusedLately(share, nowSec))) this.shares.delete(key);
       }
     }
     // Still full: every caller is mid-budget. The one that asked longest ago
@@ -205,6 +262,10 @@ export class LookupBudget {
       this.shares.delete(oldest.value);
     }
   }
+}
+
+function refusedLately(share: Share, nowSec: number): boolean {
+  return nowSec - share.refusedAt <= REFUSED_HOLD_SEC;
 }
 
 function inHandAt(share: Share, nowSec: number): number {

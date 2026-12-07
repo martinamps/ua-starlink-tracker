@@ -10,7 +10,9 @@
  *
  * The second half of the file is the other side of the same rule: an address
  * that asks two or three flights together is no burst, and gets every lookup
- * it got before the rule.
+ * it got before the rule. Between them, the same burst split over several
+ * addresses, which one address's share cannot see (lookup-budget.ts,
+ * REFUSED_HOLD_SEC).
  *
  * The counts are Datadog's, in ten-second lumps
  * (starlink.http.request{tenant:ua,route:/api/check-flight} by status_code,
@@ -191,19 +193,26 @@ async function replay(
   return { outcomes, askedAtMs };
 }
 
-function burstCalls(asker: LookupAsker): Call[] {
+/** The burst's calls; `asker` is one caller, or who asks the n-th call. */
+function burstCalls(asker: LookupAsker | ((n: number) => LookupAsker)): Call[] {
+  const askerOf = typeof asker === "function" ? asker : () => asker;
   const calls: Call[] = [];
   for (const [fromSec, count] of BURST) {
     for (let i = 0; i < count; i++) {
       calls.push({
         atMs: T0_MS + fromSec * 1000 + Math.floor((i * 10_000) / count),
-        asker,
+        asker: askerOf(calls.length),
         flight: `UA${1000 + calls.length}`,
       });
     }
   }
   return calls;
 }
+
+/** The burst dealt in turn over `count` addresses (TEST-NET-3), each in `caller`'s dress. */
+const splitOver =
+  (count: number, caller: LookupAsker["caller"] = "api") =>
+  (n: number): LookupAsker => ({ caller, key: `api:203.0.113.${100 + (n % count)}` });
 
 const burster: LookupAsker = { caller: "api", key: `api:${BURSTER}` };
 const person: LookupAsker = { caller: "page", key: `api:${PERSON}` };
@@ -219,18 +228,21 @@ function tally(outcomes: Outcome[]): Record<string, number> {
  * run per second of the burst: a person arrives when they arrive.
  */
 async function personAtEachSecond(
-  burstAsker: LookupAsker,
-  opts: { updater?: boolean } = {}
+  burstAsker: LookupAsker | ((n: number) => LookupAsker),
+  opts: { updater?: boolean; who?: LookupAsker; againMs?: number } = {}
 ): Promise<{ shedAt: number[]; reasons: Record<string, number> }> {
   const shedAt: number[] = [];
   const reasons: Record<string, number> = {};
+  const who = opts.who ?? person;
   for (let second = 0; second < BURST_SEC; second++) {
-    const calls = [
-      ...burstCalls(burstAsker),
-      { atMs: T0_MS + second * 1000 + 500, asker: person, flight: "UA7" },
-    ];
+    const atMs = T0_MS + second * 1000 + 500;
+    const calls = [...burstCalls(burstAsker), { atMs, asker: who, flight: "UA7" }];
+    // The same flight asked again, as our page's own re-check does: kept only
+    // when the first was refused, since a lookup given is joined, not repeated.
+    if (opts.againMs) calls.push({ atMs: atMs + opts.againMs, asker: who, flight: "UA7" });
     const { outcomes } = await replay(calls, opts);
-    const got = outcomes[outcomes.length - 1];
+    const mine = outcomes.slice(calls.length - (opts.againMs ? 2 : 1));
+    const got = mine.includes("asked") ? "asked" : mine[0];
     reasons[got] = (reasons[got] ?? 0) + 1;
     if (got !== "asked") shedAt.push(second);
   }
@@ -284,12 +296,14 @@ describe("the 1 Dec burst and the lookup queue", () => {
       { atMs: T0_MS + MIN_REQUEST_INTERVAL + FETCH_MS + 50, asker: burster, flight: "UA4" },
       { atMs: T0_MS + MIN_REQUEST_INTERVAL + FETCH_MS + 100, asker: person, flight: "UA7" },
       { atMs: T0_MS + 2 * MIN_REQUEST_INTERVAL + 100, asker: burster, flight: "UA5" },
-      // With nothing in hand the same caller is asked again, behind the person.
+      // With nothing in hand it was once asked again, behind the person; but
+      // it was refused a moment ago, so it takes only a slot free now
+      // (REFUSED_HOLD_SEC), and the person's place stays the last taken.
       { atMs: T0_MS + 2 * MIN_REQUEST_INTERVAL + FETCH_MS + 50, asker: burster, flight: "UA6" },
     ];
     const { outcomes, askedAtMs } = await replay(calls);
-    expect(outcomes).toEqual(["asked", "asked", "asked", "queue", "asked", "queue", "asked"]);
-    expect(askedAtMs).toEqual([0, 2000, 4000, 6000, 8000]);
+    expect(outcomes).toEqual(["asked", "asked", "asked", "queue", "asked", "queue", "queue"]);
+    expect(askedAtMs).toEqual([0, 2000, 4000, 6000]);
 
     const full = FR24_REQUEST_MAX_QUEUE_MS;
     const held = FR24_REQUEST_MAX_QUEUE_MS - MIN_REQUEST_INTERVAL;
@@ -345,20 +359,24 @@ describe("hostile shapes of the same burst", () => {
     expect(shedAt).toEqual(OPENING_SECONDS);
   }, 120_000);
 
-  test("a second address in the same burst takes the place a person would have had", async () => {
-    // Stated, not solved: the queue has three places, so two greedy addresses
-    // hold all of them. Each is still held to its own share and the bucket.
-    const half = burstCalls(burster).map((call, i) =>
-      i % 2 ? { ...call, asker: { caller: "api" as const, key: "api:203.0.113.8" } } : call
-    );
-    const calls = [...half, { atMs: T0_MS + 1_500, asker: person, flight: "UA7" }];
+  test("a second address in the same burst no longer takes the place a person would have had", async () => {
+    // Once stated, not solved: with each address mostly refused, neither's
+    // share came into play, and the two held all three places. Now an
+    // address refused a place takes only a slot free now, and leaves the
+    // later places to a person arriving. Asked past OPENING_SECONDS, which
+    // the first three lookups fill from one address as from two.
+    const half = burstCalls(splitOver(2));
+    const calls = [...half, { atMs: T0_MS + 2_500, asker: person, flight: "UA7" }];
     const { outcomes } = await replay(calls);
-    expect(outcomes[outcomes.length - 1]).toBe("queue");
+    expect(outcomes[outcomes.length - 1]).toBe("asked");
   });
 
   test("many addresses are stopped by the bucket everyone shares, and FR24 is asked no more", async () => {
     // A new address for every call: each has a full share, none ever holds
-    // two. What stops them is the fifteen a minute all callers share.
+    // two. What stops them is the fifteen a minute all callers share. None
+    // of them was ever refused before it asked, as a person arriving was not,
+    // so the hold on a refused address never comes into play: this is the
+    // shape it leaves as it found it.
     const calls = burstCalls(burster).map((call, i) => ({
       ...call,
       asker: { caller: "api" as const, key: `api:198.18.${i >> 8}.${i & 255}` },
@@ -370,6 +388,75 @@ describe("hostile shapes of the same burst", () => {
       FR24_REQUEST_BUCKET_PER_MIN + Math.ceil((BURST_SEC * FR24_REQUEST_BUCKET_PER_MIN) / 60);
     expect(counts.asked).toBeLessThanOrEqual(most);
     expect(askedAtMs.length).toBe(counts.asked);
+  });
+
+  for (const updater of [false, true]) {
+    test(`split over 2, 3 or 10 addresses, the burst sheds a person no more often than from one${updater ? ", with the updater" : ""}`, async () => {
+      // The look of 7 Dec, before the hold: with the updater, 67, 117 and 121
+      // seconds of 230 against 7 from one address; without, 55, 117 and 126
+      // against 2.
+      const one = (await personAtEachSecond(burster, { updater })).shedAt.length;
+      const split: Record<number, number> = {};
+      for (const count of [2, 3, 10]) {
+        split[count] = (await personAtEachSecond(splitOver(count), { updater })).shedAt.length;
+      }
+      console.log(
+        `burst replay, page lookup at each of ${BURST_SEC} seconds${updater ? " with the updater" : ""}: one address ${one}, split ${JSON.stringify(split)}`
+      );
+      for (const count of [2, 3, 10]) expect(split[count]).toBeLessThanOrEqual(one);
+    }, 120_000);
+  }
+
+  test("a person of the burst's own kind is not held for it: a store extension user during an api burst", async () => {
+    // The store extension (1.2.0) asks as `api`, in the same dress as 1 Dec's
+    // burst. Holding every lookup of the kind shed such a user more often than
+    // no rule at all; the hold goes by what each address has done.
+    const extensionUser: LookupAsker = { caller: "api", key: `api:${PERSON}` };
+    const one = (await personAtEachSecond(burster, { updater: true, who: extensionUser })).shedAt
+      .length;
+    for (const count of [2, 3, 10]) {
+      const { shedAt } = await personAtEachSecond(splitOver(count), {
+        updater: true,
+        who: extensionUser,
+      });
+      expect(shedAt.length).toBeLessThanOrEqual(one);
+    }
+  }, 120_000);
+
+  test("a person refused once who asks again fares no worse against a split burst than against one address", async () => {
+    // Our page asks again once it is open; a refused person is held like any
+    // refused address, so the second ask takes only a slot free now. Before
+    // the hold, with the updater, such a person lost both at 49, 102 and 108
+    // seconds of 230 against 5 from one address.
+    const one = (await personAtEachSecond(burster, { updater: true, againMs: 1_000 })).shedAt
+      .length;
+    for (const count of [2, 3, 10]) {
+      const { shedAt } = await personAtEachSecond(splitOver(count), {
+        updater: true,
+        againMs: 1_000,
+      });
+      expect(shedAt.length).toBeLessThanOrEqual(one);
+    }
+  }, 120_000);
+
+  test("a split burst that names itself our page is held the same way", async () => {
+    const { shedAt } = await personAtEachSecond(splitOver(3, "page"), { updater: true });
+    const one = (await personAtEachSecond(burster, { updater: true })).shedAt.length;
+    expect(shedAt.length).toBeLessThanOrEqual(one);
+  }, 120_000);
+
+  test("split over ten addresses, the burst is asked for no faster, and within the bucket", async () => {
+    const { outcomes, askedAtMs } = await replay(burstCalls(splitOver(10)), { updater: true });
+    const counts = tally(outcomes);
+    console.log(`burst replay, split over ten addresses: ${JSON.stringify(counts)}`);
+    const most =
+      FR24_REQUEST_BUCKET_PER_MIN + Math.ceil((BURST_SEC * FR24_REQUEST_BUCKET_PER_MIN) / 60);
+    expect(counts.asked).toBeLessThanOrEqual(most);
+    const sorted = [...askedAtMs].sort((a, b) => a - b);
+    for (let i = 1; i < sorted.length; i++) {
+      expect(sorted[i] - sorted[i - 1]).toBeGreaterThanOrEqual(MIN_REQUEST_INTERVAL);
+    }
+    expect(sorted.length).toBe(counts.asked);
   });
 
   test("our own extension and an assistant keep the whole queue: three cards at once", () => {
@@ -471,6 +558,67 @@ describe("what a caller holds as its next lookup arrives", () => {
     budget.take(key, SINGLE_ALLOWANCE, 100);
     budget.settle(key, { asked: false });
     expect(budget.standing(key, SINGLE_ALLOWANCE, 100)).toEqual({ inHand: 1, taken: 1 });
+  });
+
+  test("a refusal holds back the address refused, and nobody else, for a minute", () => {
+    const budget = new lookupBudget.LookupBudget();
+    const [refused, other] = ["api:203.0.113.1", "api:198.51.100.23"];
+    for (const key of [refused, other]) {
+      budget.take(key, SINGLE_ALLOWANCE, 100);
+      budget.settle(key, { asked: false });
+    }
+    budget.refused(refused, 100);
+    expect(budget.refusedLately(refused, 100)).toBe(true);
+    expect(budget.refusedLately(refused, 100 + lookupBudget.REFUSED_HOLD_SEC)).toBe(true);
+    expect(budget.refusedLately(refused, 101 + lookupBudget.REFUSED_HOLD_SEC)).toBe(false);
+    expect(budget.refusedLately(other, 100)).toBe(false);
+    expect(budget.refusedLately("api:192.0.2.1", 100)).toBe(false);
+    // Held, a caller reaches only a slot free now, whatever it holds and
+    // whatever its kind; not held, as before.
+    for (const allowance of [SINGLE_ALLOWANCE, FAN_OUT_ALLOWANCE]) {
+      for (const [inHand, taken] of [
+        [0, 0],
+        [1, 1],
+        [2, 5],
+      ]) {
+        const reach = (refusedLately: boolean) =>
+          lookupBudget.queueReachMs(
+            allowance,
+            { inHand, taken, refusedLately },
+            FR24_REQUEST_MAX_QUEUE_MS,
+            MIN_REQUEST_INTERVAL
+          );
+        expect(reach(true)).toBe(0);
+        expect(reach(false)).toBe(queueReachMs(allowance, inHand, taken));
+      }
+    }
+  });
+
+  test("an address refused lately is kept past the sweep, so its hold is not forgotten", () => {
+    const budget = new lookupBudget.LookupBudget();
+    const [refused, idle] = ["api:203.0.113.1", "api:203.0.113.2"];
+    for (const key of [refused, idle]) {
+      budget.take(key, SINGLE_ALLOWANCE, 100);
+      budget.settle(key, { asked: false });
+    }
+    budget.refused(refused, 100);
+    // A new caller a minute on sweeps: the idle share goes, the refused stays.
+    budget.take("api:198.51.100.23", SINGLE_ALLOWANCE, 160);
+    expect(budget.size).toBe(2);
+    expect(budget.refusedLately(refused, 160)).toBe(true);
+  });
+
+  test("at the cap, a share kept only for its refusal goes like any idle one", () => {
+    const budget = new lookupBudget.LookupBudget(3);
+    const keys = ["api:203.0.113.1", "api:203.0.113.2", "api:203.0.113.3"];
+    for (const key of keys) {
+      budget.take(key, SINGLE_ALLOWANCE, 100);
+      budget.settle(key, { asked: false });
+      budget.refused(key, 100);
+    }
+    budget.take("api:198.51.100.23", SINGLE_ALLOWANCE, 101);
+    expect(budget.size).toBe(1);
+    expect(budget.refusedLately(keys[0], 101)).toBe(false);
   });
 
   test("a lookup that never reported back is not in hand, read the way take() counts it", () => {
