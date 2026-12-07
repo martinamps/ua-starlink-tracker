@@ -907,6 +907,36 @@ describe("what the guard counts", () => {
     expect(mcp[0]).toMatchObject({ method: "POST", tenant: "UA", airline: "united" });
   });
 
+  test("a passed post carries the client tags http.request gives it", async () => {
+    const agents: Array<[string, Counted, string?]> = [
+      ["Claude-User", { client_class: "claude", fetch_purpose: "person" }],
+      ["GPTBot/1.2", { client_class: "gptbot", fetch_purpose: "training" }],
+      ["OAI-SearchBot/1.0", { client_class: "gptbot", fetch_purpose: "index" }],
+      ["curl/8.5.0", { client_class: "bot" }],
+      ["curl/8.5.0", { client_class: "extension", ext_version: "2.1" }, "?client=ext-2.1.0"],
+    ];
+    for (const [agent, client, query = ""] of agents) {
+      const { result, unsized, requests } = await counting(() =>
+        wire(`/mcp${query}`, rpc("tools/list"), {
+          headers: { ...JSON_POST, "user-agent": agent },
+          chunked: true,
+        })
+      );
+      expect([agent, result.status]).toEqual([agent, 200]);
+      expect(unsized).toHaveLength(1);
+      const mcp = requests.filter((t) => t.route === "/mcp");
+      expect(mcp).toHaveLength(1);
+      const pick = (t: Counted) =>
+        Object.fromEntries(
+          ["client_class", "ext_version", "fetch_purpose"]
+            .filter((k) => k in t)
+            .map((k) => [k, t[k]])
+        );
+      expect([agent, pick(unsized[0])]).toEqual([agent, client]);
+      expect([agent, pick(unsized[0])]).toEqual([agent, pick(mcp[0])]);
+    }
+  });
+
   test("a post that states its length is not counted here", async () => {
     const { result, unsized } = await counting(() =>
       wire("/mcp", rpc("tools/list"), { headers: JSON_POST })
@@ -1021,7 +1051,9 @@ describe("what the guard counts", () => {
           method: reason === "bodiless" ? "GET" : reason === "unbuildable" ? "OTHER" : "POST",
           tenant: "UA",
           airline: "united",
-          client_class: reason === "bodiless" ? "unknown" : "claude",
+          ...(reason === "bodiless"
+            ? { client_class: "unknown" }
+            : { client_class: "claude", fetch_purpose: "person" }),
           address_group: "direct",
         },
       ]);

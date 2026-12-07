@@ -1286,8 +1286,9 @@ export const COUNTERS = {
   // A request that states no body length (Transfer-Encoding), as the body
   // guard (server/request-body.ts) settled it before the app ran — tags:
   //   outcome (passed | a refusal's reason, normalizeBodyOutcome), route,
-  //   method, tenant, airline, client_class, address_group (arrivalPath's
-  //   words, normalizeArrivalPath). `passed` ones
+  //   method, tenant, airline, client_class, ext_version (extension
+  //   traffic), fetch_purpose (an assistant company's fetchers),
+  //   address_group (arrivalPath's words, normalizeArrivalPath). `passed` ones
   //   also reach http.request; refused ones reach nothing else.
   HTTP_BODY_UNSIZED: "http.body_unsized",
 

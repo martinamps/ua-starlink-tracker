@@ -20,11 +20,12 @@
 import {
   type BodyOutcome,
   COUNTERS,
-  classifyRequest,
+  type Tags,
   metrics,
   normalizeArrivalPath,
   normalizeBodyOutcome,
   normalizeHttpMethod,
+  requestClientTags,
 } from "../observability";
 import { BASE_RESPONSE_HEADERS } from "../utils/constants";
 import { createLogThrottle } from "../utils/log-throttle";
@@ -61,10 +62,15 @@ const NO_SCOPE: BodyScope = { route: "unmatched", tenant: "unknown", airline: "u
 interface Caller {
   scope: BodyScope;
   group: ArrivalPath | "other";
-  clientClass: string;
+  /** The same client tags http.request carries (requestClientTags). */
+  client: Tags;
 }
 
-const UNREAD_CALLER: Caller = { scope: NO_SCOPE, group: "other", clientClass: "unknown" };
+const UNREAD_CALLER: Caller = {
+  scope: NO_SCOPE,
+  group: "other",
+  client: { client_class: "unknown" },
+};
 
 /**
  * Read before the body: once a runtime cuts a body off, the socket and its
@@ -81,7 +87,7 @@ function readCaller(
     return {
       scope: scopeOf(req),
       group: normalizeArrivalPath(arrivalPath(req, server)),
-      clientClass: classifyRequest(req, new URL(req.url)),
+      client: requestClientTags(req, new URL(req.url)),
     };
   } catch {
     return UNREAD_CALLER;
@@ -107,7 +113,7 @@ function settle(req: Request, caller: Caller, outcome: BodyOutcome): Settled {
       method: normalizeHttpMethod(req.method),
       tenant: caller.scope.tenant,
       airline: caller.scope.airline,
-      client_class: caller.clientClass,
+      ...caller.client,
       address_group: caller.group,
     });
   } catch {
