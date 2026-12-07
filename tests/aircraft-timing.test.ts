@@ -13,6 +13,7 @@ import {
   type AircraftTiming,
   answerFromLine,
   checkAgainNote,
+  notYetKnownNote,
   undatedLine,
 } from "../src/airlines/aircraft-timing";
 import {
@@ -38,6 +39,7 @@ function timingLines(t: AircraftTiming, name: string): string[] {
     undatedLine(t, name),
     checkAgainNote(t, name, 30),
     checkAgainNote(t, name, 1),
+    notYetKnownNote(t, name),
   ];
 }
 
@@ -87,11 +89,15 @@ describe("who names the aircraft, and when", () => {
     expect(checkAgainNote(t, "United Airlines", 10)).toBe(
       "United Airlines assigns aircraft about 2 days before departure. Check again then for a firm answer."
     );
+    expect(notYetKnownNote(t, "United Airlines")).toBe(
+      "Aircraft assignment not yet published — United Airlines assigns aircraft ~2 days before departure."
+    );
   });
 
   test("Qatar's lines give its schedule's days and never our source's 2", () => {
     const t = aircraftTiming(siteAirline(SITES.qatar));
-    for (const line of timingLines(t, "Qatar Airways").slice(0, 3)) {
+    const lines = timingLines(t, "Qatar Airways");
+    for (const line of [...lines.slice(0, 3), lines[4]]) {
       expect(line).toContain(`about ${QATAR_PUBLISHED_DAYS_FORWARD} days before departure`);
       expect(line).toContain("aircraft type");
       expect(line).not.toMatch(/\b2 days\b/);

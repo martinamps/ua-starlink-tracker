@@ -64,6 +64,19 @@ export function checkAgainNote(t: AircraftTiming, airlineName: string, daysOut: 
     : "We don't have the aircraft assignment yet. Check again closer to departure.";
 }
 
+/** The flight-check API's opening note while a flight has no aircraft yet:
+ * what isn't known, then who names it and about when. */
+export function notYetKnownNote(t: AircraftTiming, airlineName: string): string {
+  // United's sentence predates this module and is kept word for word.
+  if (t.by === "airline") {
+    return `Aircraft assignment not yet published — ${airlineName} assigns aircraft ~${t.days} days before departure.`;
+  }
+  if (t.by === "schedule") {
+    return `Aircraft type not yet published — ${knownClause(t, airlineName)}.`;
+  }
+  return `No aircraft on record yet — we see the aircraft about ${t.days} days before departure.`;
+}
+
 /** "an answer from the aircraft once we see it, about 2 days out": what a
  * dated answer reads and when, short enough for a search description. Never
  * for an airline whose own check reads the Wi-Fi: its words are its own. */
