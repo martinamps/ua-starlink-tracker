@@ -189,7 +189,7 @@ import {
   withLegNote,
 } from "../api/check-flight-core";
 import { buildHubRouteBoard, hubRouteHasData } from "../api/hub-route-board";
-import { type LookupAsker, asLookupAsker } from "../api/lookup-budget";
+import { type LookupAsker, asLookupAsker, lookupShareKey } from "../api/lookup-budget";
 import { VALID_SCOPES, handleMcpRequest, mcpToolIndex, unseenAirports } from "../api/mcp-server";
 import { QATAR_PUBLISHED_DAYS_FORWARD, qatarEquipmentName } from "../api/qatar-status";
 import {
@@ -9450,13 +9450,14 @@ export function createApp(
       flownReportCounts,
     };
     // The surfaces that can start a live FR24 lookup keep a share of them per
-    // caller, and a caller is what the limiter above counts: its meter and the
-    // address. Local calls are unmetered there and keep no share here.
+    // caller: its meter and the address, an IPv6 caller by its /64, which it
+    // could otherwise walk for a fresh share each lookup. Local calls are
+    // unmetered above and keep no share here.
     const asker: LookupAsker | null =
       meterClass === "api" || meterClass === "ext" || meterClass === "mcp"
         ? {
             caller: meterClass === "mcp" ? "mcp" : classifyLookupCaller(req, url),
-            key: local ? null : `${meterClass}:${callerIp}`,
+            key: local ? null : lookupShareKey(meterClass, callerIp),
           }
         : null;
 
