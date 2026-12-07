@@ -164,10 +164,12 @@ describe("/api/mismatches says whether a held tail can be tried", () => {
     expect(row(f.flying)).toMatchObject({
       has_flight_to_check: true,
       last_scheduled_departure_at: null,
+      no_flight_to_check_reason: null,
     });
     expect(row(f.parked)).toMatchObject({
       has_flight_to_check: false,
       last_scheduled_departure_at: iso(T0 - 2 * HOUR),
+      no_flight_to_check_reason: "no_coming_flight",
       // What the feed gave before: an old attempt and nothing to explain it.
       last_attempt_at: iso(T0 - 40 * HOUR),
       last_attempt_result: "read",
@@ -175,16 +177,25 @@ describe("/api/mismatches says whether a held tail can be tried", () => {
     expect(row(f.farOut)).toMatchObject({
       has_flight_to_check: false,
       last_scheduled_departure_at: iso(T0 - 20 * HOUR),
+      no_flight_to_check_reason: "after_tomorrow",
     });
+    // Alaska's rows for the tail are not United's: none held.
     expect(row(f.never)).toMatchObject({
       has_flight_to_check: false,
       last_scheduled_departure_at: null,
+      no_flight_to_check_reason: "no_coming_flight",
     });
     expect(row(f.callsign)).toMatchObject({
       has_flight_to_check: false,
       last_scheduled_departure_at: null,
+      no_flight_to_check_reason: "callsign_only",
+    });
+    expect(row(f.fresh)).toMatchObject({
+      has_flight_to_check: false,
+      no_flight_to_check_reason: "no_coming_flight",
     });
     expect(typeof body.notes.has_flight_to_check).toBe("string");
+    expect(typeof body.notes.no_flight_to_check_reason).toBe("string");
     f.db.close();
   });
 
@@ -197,7 +208,46 @@ describe("/api/mismatches says whether a held tail can be tried", () => {
     const body = await jsonOf(createApp(f.db), "/api/mismatches", UA);
     expect(
       (body.mismatches as Array<Record<string, unknown>>).find((m) => m.tail_number === f.flying)
-    ).toMatchObject({ has_flight_to_check: false, last_scheduled_departure_at: null });
+    ).toMatchObject({
+      has_flight_to_check: false,
+      last_scheduled_departure_at: null,
+      no_flight_to_check_reason: "callsign_only",
+    });
+    f.db.close();
+  });
+
+  test("the reason is null exactly where there is a flight to check, on every row of both lists", async () => {
+    const f = heldFleet();
+    const body = await jsonOf(createApp(f.db), "/api/mismatches", UA);
+    const rows = [...body.mismatches, ...body.listed_not_counted] as Array<Record<string, unknown>>;
+    expect(rows.length).toBeGreaterThan(0);
+    const reasons = new Set<unknown>();
+    for (const r of rows) {
+      expect(r.no_flight_to_check_reason === null).toBe(r.has_flight_to_check === true);
+      reasons.add(r.no_flight_to_check_reason);
+    }
+    expect([...reasons].sort()).toEqual(
+      [null, "after_tomorrow", "callsign_only", "no_coming_flight"].sort()
+    );
+    f.db.close();
+  });
+
+  test("a callsign flight beside a numbered one dated after tomorrow is after_tomorrow, and turns checkable when its day comes", async () => {
+    const f = heldFleet();
+    addFlight(f.db, f.farOut, "SKW578A", T0 + 7 * HOUR);
+    const reasonAt = async (sec: number) => {
+      setSystemTime(new Date(sec * 1000));
+      const body = await jsonOf(createApp(f.db), "/api/mismatches", UA);
+      const row = (body.mismatches as Array<Record<string, unknown>>).find(
+        (m) => m.tail_number === f.farOut
+      );
+      return [row?.has_flight_to_check, row?.no_flight_to_check_reason];
+    };
+    expect(await reasonAt(T0)).toEqual([false, "after_tomorrow"]);
+    // Three days on, past the callsign flight: the numbered one is within united.com's dates.
+    expect(await reasonAt(T0 + 3 * DAY)).toEqual([true, null]);
+    // Once it has left, nothing is held.
+    expect(await reasonAt(T0 + 4 * DAY + HOUR)).toEqual([false, "no_coming_flight"]);
     f.db.close();
   });
 
@@ -235,7 +285,7 @@ describe("/api/mismatches says whether a held tail can be tried", () => {
     f.db.close();
   });
 
-  test("the keys it had keep their names, order and values; two are added", async () => {
+  test("the keys it had keep their names, order and values; three are added", async () => {
     const f = heldFleet();
     const body = await jsonOf(createApp(f.db), "/api/mismatches", UA);
     expect(Object.keys(body)).toEqual(["summary", "mismatches", "listed_not_counted", "notes"]);
@@ -253,6 +303,7 @@ describe("/api/mismatches says whether a held tail can be tried", () => {
         "last_attempt_result",
         "has_flight_to_check",
         "last_scheduled_departure_at",
+        "no_flight_to_check_reason",
         "date_found",
       ]);
     }
@@ -271,6 +322,7 @@ describe("/api/mismatches says whether a held tail can be tried", () => {
         "last_attempt_result",
         "has_flight_to_check",
         "last_scheduled_departure_at",
+        "no_flight_to_check_reason",
         "checks_since_listed",
         "date_found",
       ]);
@@ -280,6 +332,7 @@ describe("/api/mismatches says whether a held tail can be tried", () => {
       "verified_at",
       "last_attempt_at",
       "has_flight_to_check",
+      "no_flight_to_check_reason",
     ]);
     // The same rows the tables give, on the keys the feed already had.
     const attempts = getLastAttempts(
@@ -310,7 +363,7 @@ describe("/api/mismatches says whether a held tail can be tried", () => {
     f.db.close();
   });
 
-  test("a host whose check is not united.com's gains neither key", async () => {
+  test("a host whose check is not united.com's gains none of the keys", async () => {
     const f = heldFleet();
     const app = createApp(f.db);
     for (const host of [AS, HUB]) {
@@ -321,6 +374,7 @@ describe("/api/mismatches says whether a held tail can be tried", () => {
       for (const r of [...body.mismatches, ...body.listed_not_counted]) {
         expect(r).not.toHaveProperty("has_flight_to_check");
         expect(r).not.toHaveProperty("last_scheduled_departure_at");
+        expect(r).not.toHaveProperty("no_flight_to_check_reason");
       }
     }
     expect(getCheckFlightStates(f.db, "AS", [f.parked]).size).toBe(0);
@@ -744,4 +798,103 @@ describe("tails with no flight cost no check and move none", () => {
     expect(there.asked).toEqual(gone.asked);
     expect(there.noFlight.filter((t) => there.tails.has(t))).toEqual([]);
   }, 120_000);
+});
+
+describe("/api/fleet-discovery splits pending tails by the same rule", () => {
+  /** Pending: our check has not settled the tail, with what discovery's own last turn wrote. */
+  const pend = (db: Database, tail: string, lastError: string | null) =>
+    db
+      .query(
+        "UPDATE united_fleet SET starlink_status = 'unknown', last_check_error = ? WHERE tail_number = ?"
+      )
+      .run(lastError, tail);
+  const unlist = (db: Database, tail: string) =>
+    db.query("DELETE FROM starlink_planes WHERE TailNumber = ?").run(tail);
+
+  /**
+   * N74753 on 6 Dec 2026: listed and held, its schedule ran out the day before
+   * (in for its fit), and discovery's last turn, before that, had found a
+   * flight. /api/mismatches said no flight to check; /api/fleet-discovery
+   * named it pending and checkable.
+   */
+  function pendingFleet() {
+    const f = heldFleet();
+    // Listed: parked after discovery last found it a flight (the N74753 case),
+    // and flying again after discovery last found none.
+    pend(f.db, f.parked, null);
+    pend(f.db, f.flying, "No upcoming flights");
+    // Listed, no flight under the other two reasons.
+    pend(f.db, f.farOut, null);
+    pend(f.db, f.callsign, null);
+    // Not listed: no schedule of ours, so discovery's own last turn decides.
+    const [found, none] = f.fleet.equipped.slice(7, 9);
+    for (const tail of [found, none]) {
+      unlist(f.db, tail);
+      dropFlights(f.db, tail);
+    }
+    pend(f.db, found, null);
+    pend(f.db, none, "No upcoming flights");
+    return { ...f, found, none };
+  }
+  type Discovery = {
+    verification: Record<string, number>;
+    pending_checkable_sample: string[];
+    pending_no_flights_sample: string[];
+  };
+
+  test("a listed tail is checkable on both or on neither, and the reason names its case", async () => {
+    const f = pendingFleet();
+    const app = createApp(f.db);
+    const discovery = (await jsonOf(app, "/api/fleet-discovery", UA)) as Discovery;
+    const mismatches = await jsonOf(app, "/api/mismatches", UA);
+    const row = (tail: string) =>
+      (mismatches.mismatches as Array<Record<string, unknown>>).find((m) => m.tail_number === tail);
+
+    expect(discovery.pending_no_flights_sample.sort()).toEqual(
+      [f.parked, f.farOut, f.callsign, f.none].sort()
+    );
+    expect(discovery.pending_checkable_sample.sort()).toEqual([f.flying, f.found].sort());
+    expect(discovery.verification).toMatchObject({ pending_no_flights: 4, pending_checkable: 2 });
+    for (const tail of [f.parked, f.flying, f.farOut, f.callsign]) {
+      expect(discovery.pending_checkable_sample.includes(tail)).toBe(
+        row(tail)?.has_flight_to_check === true
+      );
+    }
+    expect(row(f.parked)).toMatchObject({
+      has_flight_to_check: false,
+      no_flight_to_check_reason: "no_coming_flight",
+    });
+    f.db.close();
+  });
+
+  test("a tail with no listing keeps discovery's own last turn, and the hub splits as the airline's site does", async () => {
+    const f = pendingFleet();
+    const app = createApp(f.db);
+    const ua = (await jsonOf(app, "/api/fleet-discovery", UA)) as Discovery;
+    expect(ua.pending_checkable_sample).toContain(f.found);
+    expect(ua.pending_no_flights_sample).toContain(f.none);
+    const hub = (await jsonOf(app, "/api/fleet-discovery", HUB)) as Discovery;
+    for (const tail of [f.parked, f.flying, f.farOut, f.callsign, f.found, f.none]) {
+      expect(hub.pending_checkable_sample.includes(tail)).toBe(
+        ua.pending_checkable_sample.includes(tail)
+      );
+      expect(hub.pending_no_flights_sample.includes(tail)).toBe(
+        ua.pending_no_flights_sample.includes(tail)
+      );
+    }
+    f.db.close();
+  });
+
+  test("the keys it had keep their names and order", async () => {
+    const f = pendingFleet();
+    const body = await jsonOf(createApp(f.db), "/api/fleet-discovery", UA);
+    expect(Object.keys(body)).toEqual([
+      "discovered_not_in_spreadsheet",
+      "spreadsheet_cache",
+      "verification",
+      "pending_checkable_sample",
+      "pending_no_flights_sample",
+    ]);
+    f.db.close();
+  });
 });

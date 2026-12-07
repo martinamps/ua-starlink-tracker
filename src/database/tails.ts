@@ -23,7 +23,7 @@ import type {
   ReportedInstall,
   SheetModNote,
 } from "../types";
-import { pickVerifiableFlight } from "../utils/constants";
+import { type NoVerifiableFlightReason, noVerifiableFlightReason } from "../utils/constants";
 import { excludeMassWriteDays } from "../utils/install-rate";
 import { modNoteHolds, utcToday } from "../utils/sheet-mod-note";
 import {
@@ -299,6 +299,13 @@ export function getLastAttempts(
 interface CheckFlightState {
   /** We hold a coming flight the verifier can look the tail up by. */
   hasFlight: boolean;
+  /**
+   * With no such flight, why not: we hold no coming flight of the tail
+   * (no_coming_flight), only ones under an operator's callsign or with no
+   * number (callsign_only), or a numbered one dated after united.com's
+   * tomorrow (after_tomorrow). Null exactly when hasFlight.
+   */
+  reason: NoVerifiableFlightReason | null;
   /** The newest stored departure time of the tail that has passed (unix sec); null with none. */
   lastScheduledAt: number | null;
 }
@@ -329,12 +336,11 @@ export function getCheckFlightStates(
       `SELECT tail_number, flight_number, departure_airport, departure_time
        FROM upcoming_flights
        WHERE airline = ? AND departure_time > ? AND tail_number IN (${marks})
-         AND flight_number IS NOT NULL
        ORDER BY departure_time ASC`
     )
     .all(airline, nowSec, ...wanted) as Array<{
     tail_number: string;
-    flight_number: string;
+    flight_number: string | null;
     departure_airport: string;
     departure_time: number;
   }>;
@@ -361,13 +367,41 @@ export function getCheckFlightStates(
   }>;
   const leftAt = new Map(left.map((r) => [r.tail_number, r.at]));
   return new Map(
-    wanted.map((tail) => [
-      tail,
-      {
-        hasFlight: pickVerifiableFlight(comingOf.get(tail) ?? [], nowSec) !== undefined,
-        lastScheduledAt: leftAt.get(tail) ?? null,
-      },
-    ])
+    wanted.map((tail) => {
+      const reason = noVerifiableFlightReason(comingOf.get(tail) ?? [], nowSec);
+      return [
+        tail,
+        { hasFlight: reason === null, reason, lastScheduledAt: leftAt.get(tail) ?? null },
+      ];
+    })
+  );
+}
+
+/**
+ * getCheckFlightStates for those of `tails` the verifier re-checks: the ones
+ * with a listing row of the airline, whose schedule the flight updater keeps
+ * fresh. Any other tail is absent: we keep no schedule for it, so its stored
+ * flights say nothing either way.
+ */
+export function getListedCheckFlightStates(
+  db: Database,
+  airline: string,
+  tails: readonly string[],
+  nowSec = unixNow()
+): Map<string, CheckFlightState> {
+  const wanted = [...new Set(tails)];
+  if (AIRLINES[airline]?.verifierBackend !== "united" || wanted.length === 0) return new Map();
+  const listed = db
+    .query(
+      `SELECT DISTINCT TailNumber AS tail FROM starlink_planes
+       WHERE airline = ? AND TailNumber IN (${wanted.map(() => "?").join(", ")})`
+    )
+    .all(airline, ...wanted) as Array<{ tail: string }>;
+  return getCheckFlightStates(
+    db,
+    airline,
+    listed.map((r) => r.tail),
+    nowSec
   );
 }
 
