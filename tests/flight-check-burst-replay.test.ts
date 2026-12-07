@@ -44,6 +44,7 @@ import {
   type LookupAsker,
   SINGLE_ALLOWANCE,
   asLookupAsker,
+  lookupShareKey,
 } from "../src/api/lookup-budget";
 import { COUNTERS, metrics } from "../src/observability";
 import { API_RATE_LIMIT, EXTENSION_RATE_LIMIT, createApp } from "../src/server/app";
@@ -372,8 +373,9 @@ describe("hostile shapes of the same burst", () => {
   });
 
   test("many addresses are stopped by the bucket everyone shares, and FR24 is asked no more", async () => {
-    // A new address for every call: each has a full share, none ever holds
-    // two. What stops them is the fifteen a minute all callers share. None
+    // A new IPv4 address for every call: each has a full share, none ever
+    // holds two. (A new IPv6 address in one /64 is the same caller: see the
+    // /64 replay below.) What stops them is the fifteen a minute all callers share. None
     // of them was ever refused before it asked, as a person arriving was not,
     // so the hold on a refused address never comes into play: this is the
     // shape it leaves as it found it.
@@ -462,6 +464,35 @@ describe("hostile shapes of the same burst", () => {
       expect(shedAt.length).toBeLessThanOrEqual(Math.min(one, 7));
     }
   }, 120_000);
+
+  for (const updater of [false, true]) {
+    test(`a burst walking one IPv6 /64, a new address per call, is one caller: one share, one hold${updater ? ", with the updater" : ""}`, async () => {
+      // A host is handed a whole /64 (RFC 3849's documentation range here)
+      // and can take a new address for every call. Keyed by the full address,
+      // each call came with a full share and no past to hold; by its /64 the
+      // burst is the one caller it is, and is held as one.
+      const address = (n: number) =>
+        `2001:db8:7:1:${(n >> 16).toString(16)}:${(n & 0xffff).toString(16)}::1`;
+      const walking = (n: number): LookupAsker => ({
+        caller: "api",
+        key: lookupShareKey("api", address(n)),
+      });
+      const byAddress = (n: number): LookupAsker => ({ caller: "api", key: `api:${address(n)}` });
+      const one = await personAtEachSecond(burster, { updater });
+      const walked = await personAtEachSecond(walking, { updater });
+      const before = await personAtEachSecond(byAddress, { updater });
+      console.log(
+        `burst replay, a new address per call in one /64${updater ? " with the updater" : ""}: a person shed at ${walked.shedAt.length} of ${BURST_SEC} seconds, ${before.shedAt.length} keyed by full address, ${one.shedAt.length} from one IPv4 address`
+      );
+      expect(walked.shedAt).toEqual(one.shedAt);
+      expect(walked.shedAt.length).toBeLessThan(before.shedAt.length);
+
+      // Its share is one share: FR24 is asked for it no more than for one address.
+      const fromOne = tally((await replay(burstCalls(burster), { updater })).outcomes);
+      const fromWalk = tally((await replay(burstCalls(walking), { updater })).outcomes);
+      expect(fromWalk).toEqual(fromOne);
+    }, 240_000);
+  }
 
   test("split over ten addresses, the burst is asked for no faster, and within the bucket", async () => {
     const { outcomes, askedAtMs } = await replay(burstCalls(splitOver(10)), { updater: true });
@@ -730,6 +761,56 @@ describe("what a caller holds as its next lookup arrives", () => {
         expect(reach(true)).toBe(heldReach.get(allowance));
         expect(reach(false)).toBe(queueReachMs(allowance, inHand, taken));
       }
+    }
+  });
+
+  test("a refusal holds back the whole /64 refused, and no other /64 or IPv4 address", () => {
+    const budget = new lookupBudget.LookupBudget();
+    const refused = lookupShareKey("api", "2001:db8:7:1::a");
+    const sameHost = lookupShareKey("api", "2001:db8:7:1:ffff::b");
+    const nextDoor = lookupShareKey("api", "2001:db8:7:2::a");
+    const v4 = lookupShareKey("api", "203.0.113.7");
+    for (const key of [refused, nextDoor, v4]) {
+      budget.take(key, SINGLE_ALLOWANCE, 100);
+      budget.settle(key, { asked: false });
+    }
+    budget.refused(refused, 100);
+    expect(sameHost).toBe(refused);
+    expect(budget.held(sameHost, 100, false)).toBe(true);
+    expect(budget.held(sameHost, 100 + lookupBudget.REFUSED_HOLD_SEC, false)).toBe(false);
+    expect(budget.held(nextDoor, 100, false)).toBe(false);
+    expect(budget.held(v4, 100, false)).toBe(false);
+  });
+
+  test("people behind one /64 fare as people behind one IPv4 address do", async () => {
+    // A household behind one /64 now shares one share and one hold, as a
+    // household behind one IPv4 address always has. A phone is handed a /64
+    // of its own, so a carrier's users are not pooled.
+    const household = (key: (who: number) => string): Call[] => {
+      const calls: Call[] = [];
+      for (let i = 0; i < 24; i++) {
+        const who = i % 2;
+        calls.push({
+          atMs: T0_MS + i * 5_000 + who * 700,
+          asker: { caller: "page", key: key(who) },
+          flight: `UA${2000 + i}`,
+        });
+      }
+      return calls;
+    };
+    for (const updater of [false, true]) {
+      const v6 = await replay(
+        household((who) => lookupShareKey("api", `2001:db8:9:1::${who + 1}`)),
+        {
+          updater,
+        }
+      );
+      const v4 = await replay(
+        household(() => lookupShareKey("api", "198.51.100.40")),
+        { updater }
+      );
+      expect(v6.outcomes).toEqual(v4.outcomes);
+      expect(v6.askedAtMs).toEqual(v4.askedAtMs);
     }
   });
 
