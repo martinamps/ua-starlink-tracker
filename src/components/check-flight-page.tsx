@@ -26,6 +26,7 @@ import {
 } from "./check-flight/extension-line";
 import { FlightFactBlocks } from "./check-flight/fact-blocks";
 import { SWAP_CAVEAT, firmAnswer, firmLead, unheldDateHref } from "./check-flight/firm-lead";
+import { type FlightScoreFigures, FlightScoreLine } from "./check-flight/flight-score";
 import { FlownAnswerPanel, NotWorkingNote } from "./check-flight/flown-answer";
 import { FlownReportPanel } from "./check-flight/flown-report";
 import { PlaneSwapNote } from "./check-flight/plane-swap";
@@ -80,6 +81,8 @@ interface CheckFlightPageProps {
   noticeKey?: string;
   /** Legs that take "Did it have Starlink?" answers or show them; absent for none. */
   flownReports?: ReportLeg[];
+  /** The stored flight score, on United's site alone; absent when none may be quoted. */
+  flightScore?: FlightScoreFigures;
 }
 
 /** Zone → concatenated IATA codes; a third the bytes of the flat map, and the
@@ -272,6 +275,7 @@ export default function CheckFlightPage({
   noindex = false,
   noticeKey,
   flownReports,
+  flightScore,
 }: CheckFlightPageProps) {
   const cfg = siteAirline(site);
   const airlineName = flight?.airlineName ?? cfg.name;
@@ -417,6 +421,10 @@ export default function CheckFlightPage({
       : null;
 
   const scheduledOnDate = answer?.firm === true;
+  // Beside a yes or no, never beside odds: the score measures our reading of
+  // the plane on the flight, which a forecast doesn't have yet.
+  const score = !invalid && !flown ? flightScore : undefined;
+  const firmAnswerShown = !!answer && answer.firm && !dated?.body.error;
   const crumbs = [
     { name: site.brand.title, path: "/" },
     { name: "Check a flight", path: "/check-flight" },
@@ -458,6 +466,13 @@ export default function CheckFlightPage({
             )}
           </p>
         )}
+        {assigned && score && " "}
+        {assigned && score && (
+          <FlightScoreLine
+            figures={score}
+            className="mx-auto mt-2 max-w-2xl text-sm text-muted text-pretty"
+          />
+        )}
       </PageHeader>
 
       {flown && (
@@ -494,6 +509,12 @@ export default function CheckFlightPage({
             dangerouslySetInnerHTML={{ __html: answer.html }}
           />
           {extensionLine && <ExtensionLine />}
+          {firmAnswerShown && score && (
+            <>
+              {" "}
+              <FlightScoreLine figures={score} />
+            </>
+          )}
         </Section>
       )}
       {!flown && reports}
