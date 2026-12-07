@@ -108,6 +108,7 @@ describe("the hub's /is-starlink-free", () => {
     const count = (access: string) => rows.filter((r) => r.access === access).length;
     expect(
       count("no-login") +
+        count("no-signup") +
         count("account") +
         count("sign-in") +
         count("some") +
@@ -126,23 +127,30 @@ describe("the hub's /is-starlink-free", () => {
 
   test("no login needed is said only where a held fact says it in words", () => {
     const all = [...freeTermsFlying(), ...freeTermsAnnounced()];
-    const heldWords = (slug: string) => {
-      const def = FREE_TERMS_DEFS.find((d) => d.slug === slug);
+    // By slug and name: one entry can hold a row for each of its airlines.
+    const heldWords = ({ slug, name }: { slug: string; name: string }) => {
       const entry = AIRLINE_FACTS.find((e) => e.slug === slug);
+      const def = FREE_TERMS_DEFS.find((d) => d.slug === slug && (d.name ?? entry?.name) === name);
       return (def?.facts ?? [])
         .flatMap((url) => entry?.facts.filter((f) => f.source.url === url) ?? [])
         .map((f) => f.fact)
         .join(" ");
     };
     const noLogin = all.filter((r) => r.access === "no-login");
-    for (const r of noLogin) expect(heldWords(r.slug), r.slug).toMatch(/\bno ([\w ]+ )?login\b/i);
+    for (const r of noLogin) expect(heldWords(r), r.slug).toMatch(/\bno ([\w ]+ )?login\b/i);
+    // "No sign-up" is its own answer: the portal still asks who you are, so
+    // such a row is in no list of airlines that say "no login".
+    for (const r of all.filter((x) => x.access === "no-signup")) {
+      expect(heldWords(r), r.name).toMatch(/\bno ([\w ]+ )?sign-up\b/i);
+      expect(heldWords(r), r.name).toMatch(/boarding pass/i);
+    }
     // "Free for all customers" and "all cabins" say who, not how: such a row
     // is silent, says so, and is in no list of airlines that need no account.
     const unstated = all.filter((r) => r.access === "unstated");
     expect(unstated.length).toBeGreaterThan(0);
     for (const r of unstated) {
       expect(r.need, r.slug).toBeNull();
-      expect(heldWords(r.slug), r.slug).not.toMatch(/log ?in|account|sign in|member/i);
+      expect(heldWords(r), r.slug).not.toMatch(/log ?in|account|sign[- ]?(in|up)|member/i);
     }
     for (const r of all) if (r.access !== "unstated") expect(r.need, r.slug).not.toBeNull();
     const silent =
@@ -171,6 +179,70 @@ describe("the hub's /is-starlink-free", () => {
     );
     expect(held?.fact).toContain("enter their email address or their frequent flyer number");
     expect(page).toContain(`${iberia?.need}.`);
+  });
+
+  test("Alaska and Hawaiian rows rest on Alaska's own June 25, 2026 release", () => {
+    const release =
+      "https://news.alaskaair.com/guest-experience/atmos-rewards-members-unlock-free-inflight-wi-fi-on-alaska-hawaiian-airlines-thanks-to-t-mobile/";
+    for (const slug of ["alaska", "hawaiian"]) {
+      const row = freeTermsFlying().find((r) => r.slug === slug);
+      expect(row?.access, slug).toBe("account");
+      expect(row?.sources, slug).toHaveLength(1);
+      expect(row?.sources[0], slug).toMatchObject({
+        url: release,
+        by: "airline",
+        stamp: "as of",
+        date: "2026-06-25",
+      });
+      expect(row?.freeFor, slug).toContain("Atmos Rewards members on Starlink-equipped");
+      expect(page, slug).toContain(`${row?.need}.`);
+      const held = AIRLINE_FACTS.find((e) => e.slug === slug)?.facts.find(
+        (f) => f.source.url === release
+      );
+      expect(held?.fact, slug).toContain("complimentary for Atmos Rewards members");
+      expect(held?.fact, slug).toContain("on all flights by mid-July");
+    }
+    expect(freeTermsFlying().find((r) => r.slug === "hawaiian")?.limit).toBe(
+      "Hawaiian's neighbor island flights have no Wi-Fi"
+    );
+    expect(freeTermsAnswer()).not.toMatch(
+      /For [^.]*(Alaska|Hawaiian)[^.]* our sources leave it open/
+    );
+  });
+
+  // Korean Air's September 11, 2026 release says there is no separate sign-up
+  // and what its portal asks. The row once cited that release and still said
+  // the airline was silent. Asiana's own words on joining are not held: the
+  // report cited for it gives only its writer's advice, so that row is open.
+  test("Korean Air and Asiana each get a row that says only what its own source says", () => {
+    const rows = freeTermsFlying().filter((r) => r.slug === "korean-air");
+    expect(rows.map((r) => r.name)).toEqual(["Korean Air", "Asiana Airlines"]);
+    const [ke, oz] = rows;
+    const facts = AIRLINE_FACTS.find((e) => e.slug === "korean-air")?.facts ?? [];
+    const held = (url: string) => facts.find((f) => f.source.url === url);
+
+    expect(ke.access).toBe("no-signup");
+    expect(ke.sources).toHaveLength(1);
+    expect(ke.sources[0]).toMatchObject({ by: "airline", stamp: "as of", date: "2026-09-11" });
+    expect(held(ke.sources[0].url)?.brands).toEqual(["KE"]);
+    expect(held(ke.sources[0].url)?.fact).toContain("no separate sign-up");
+    expect(ke.need).toContain("No sign-up");
+    expect(page).toContain(`${ke.need}.`);
+
+    expect(oz.access).toBe("unsettled");
+    expect(oz.sources).toHaveLength(1);
+    expect(oz.sources[0].by).toBe("report");
+    expect(held(oz.sources[0].url)?.brands).toEqual(["OZ"]);
+    expect(held(oz.sources[0].url)?.fact).toContain("rather than a separate membership signup");
+    expect(oz.need).toContain("Not stated by Asiana");
+    expect(page).toContain(`${oz.need}.`);
+
+    const answer = freeTermsAnswer();
+    expect(answer).toContain("Korean Air that it is free with no sign-up");
+    expect(answer).toContain("For Asiana Airlines our sources leave it open.");
+    const block = (name: string) => page.slice(page.indexOf(`>${name}</a>`)).split("</li>")[0];
+    expect(block("Korean Air")).not.toContain("doesn't say");
+    expect(block("Asiana Airlines")).not.toContain("doesn't say");
   });
 
   test("each source line says in words whose page it is, from the fact's own field", () => {
@@ -398,7 +470,10 @@ describe("the when answer on a tenant's /install-rate", () => {
 
     test("served: United's timeline carries the sentence its install pace page opens with", async () => {
       const head = async (path: string) => header((await bodyOf(app, path, UA)).text);
-      const sentence = (await head("/install-rate")).match(/United says its whole fleet.*\./)?.[0];
+      // "says … will" while the target's day is ahead, "said … would" once it is over.
+      const sentence = (await head("/install-rate")).match(
+        /United (says its whole fleet will|said its whole fleet would) have.*\./
+      )?.[0];
       expect(sentence).toBeDefined();
       expect(await head("/timeline")).toContain(`. ${sentence} `);
     });
@@ -408,7 +483,9 @@ describe("the when answer on a tenant's /install-rate", () => {
         if (site.key === SITES.united.key) continue;
         const res = await bodyOf(app, "/timeline", site.canonicalHost);
         if (res.status !== 200) continue;
-        expect(text(res.text), site.key).not.toContain("says its whole fleet will have");
+        expect(text(res.text), site.key).not.toMatch(
+          /says its whole fleet will have|said its whole fleet would have/
+        );
         expect(text(res.text), site.key).not.toContain("our count reaches");
       }
     });

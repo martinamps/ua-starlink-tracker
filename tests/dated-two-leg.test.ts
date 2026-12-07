@@ -10,17 +10,23 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { type AnswerContext, renderFlightAnswer } from "../src/client/flight-answer";
 import { createApp } from "../src/server/app";
-import { addFleet, addFlight, addPlane, makeFreshDb, readableText, req } from "./helpers";
+import { addFleet, addFlight, addPlane, makeFreshDb, readableText, req, withDay } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const HOUR = 3600;
 const DAY = 86400;
-const now = Math.floor(Date.now() / 1000);
+// The clock is read once, here, and held at that reading while the file's
+// tests run. Left running, a year's turn between this reading and a page
+// parted them: one printed "Jan 1, 2027" where the other expected "Jan 1".
+const NOW_MS = Date.now();
+beforeAll(() => setSystemTime(new Date(NOW_MS)));
+afterAll(() => setSystemTime());
+const now = Math.floor(NOW_MS / 1000);
 const isoDay = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
 // Tomorrow by UTC; 15:00Z and 19:00Z fall on that same date at every US airport.
 const DATE = isoDay(now + DAY);
@@ -111,14 +117,14 @@ describe("a dated page of a two-leg flight, no leg chosen", () => {
   test("two planes: each leg is named with its own plane, in departure order", async () => {
     const p = await page(`/check-flight/UA1421/${DATE}`);
     const planes = "(ORD → FLL on N1LEG, FLL → IAD on N2LEG, verified)";
-    expect(p.description).toMatch(/^Yes — UA1421 on \w{3} \d{1,2} has Starlink \(/);
+    expect(p.description).toMatch(withDay(/^Yes — UA1421 on <day> has Starlink \(/, DATE));
     expect(p.description).toContain(planes);
     expect(p.ogDescription).toBe(p.description);
     expect(p.imageAlt).toContain(planes);
     // The answer card prints the same sentence.
     expect(p.text).toContain(planes);
     // The title names the date and no leg: the page answers for both.
-    expect(p.title).toMatch(/^Does UA1421 on \w{3} \d{1,2} Have Starlink Wi-Fi\?$/);
+    expect(p.title).toMatch(withDay(/^Does UA1421 on <day> Have Starlink Wi-Fi\?$/, DATE));
   });
 
   test("two planes: the structured data lists both legs of that date, first leg first", async () => {
@@ -129,7 +135,7 @@ describe("a dated page of a two-leg flight, no leg chosen", () => {
   test("one plane on both legs: the plane is named once, and both legs are listed", async () => {
     const p = await page(`/check-flight/UA1500/${DATE}`);
     expect(p.description).toMatch(
-      /^Yes — UA1500 on \w{3} \d{1,2} has Starlink \(N3SAME, verified\)\. /
+      withDay(/^Yes — UA1500 on <day> has Starlink \(N3SAME, verified\)\. /, DATE)
     );
     expect(p.description).not.toContain("→");
     expect(p.imageAlt).toMatch(/\(N3SAME, verified\)$/);
@@ -158,7 +164,7 @@ describe("pages that already answer for one leg keep their lines", () => {
   test("a one-leg flight's dated page names its plane alone, with one Flight", async () => {
     const p = await page(`/check-flight/UA1600/${DATE}`);
     expect(p.description).toMatch(
-      /^Yes — UA1600 on \w{3} \d{1,2} has Starlink \(N4ONE, verified\)\. /
+      withDay(/^Yes — UA1600 on <day> has Starlink \(N4ONE, verified\)\. /, DATE)
     );
     expect(p.flights).toEqual(["DEN-ORD"]);
   });

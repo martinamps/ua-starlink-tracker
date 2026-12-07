@@ -7,10 +7,12 @@ import {
   SHARE_KINDS,
   type TypeFaqItem,
   factText,
+  fleetTargetNotes,
   sheetComparison,
   targetFact,
   tenantCopy,
 } from "../airlines/aircraft-pages";
+import { passedGoalSuffix } from "../airlines/fact-goal";
 import {
   type ProgrammeExclusionCaveat,
   type SiteConfig,
@@ -23,6 +25,7 @@ import type { AircraftTypePageData, AircraftVerdictKind, WifiProvider } from "..
 import type { AircraftSpec } from "../utils/aircraft-specs";
 import { article } from "../utils/grammar";
 import { Faq } from "./faq";
+import { FleetAnswerNote, hasFleetAnswerNote } from "./fleet/answer-note";
 import { TailGrid, TypeTailList } from "./fleet/hangar";
 import {
   MovementsPanel,
@@ -32,7 +35,7 @@ import {
   stationKey,
 } from "./fleet/pipeline";
 import { ProviderLegend, providerLabels } from "./fleet/providers";
-import { ShareBarRow, providerCounts } from "./fleet/type-bars";
+import { type AirlineTypeCount, ShareBarRow, providerCounts } from "./fleet/type-bars";
 import { FlightSearchForm } from "./flight-search-form";
 import type { Link } from "./layout";
 import {
@@ -59,9 +62,12 @@ import { capitalize, fmt, shortDate } from "./ui/format";
 interface AircraftTypeSibling {
   slug: string;
   short: string;
+  /** The figure the sibling's own page leads with. */
   starlink: number;
   total: number;
   outsideProgramme?: { label: string };
+  /** Set where that figure is the airline's own count. */
+  per?: AirlineTypeCount | null;
 }
 
 interface AircraftTypePageProps {
@@ -80,6 +86,8 @@ interface AircraftTypePageProps {
   /** Install pace and the next two months; absent where there's nothing
    * backtested to say (a complete type, an airline without dated installs). */
   outlook?: TypeOutlookRef | null;
+  /** One sentence for each fleet-wide target whose day is over. */
+  targetNotes?: readonly string[];
 }
 
 const VERDICT_CLASS: Record<AircraftVerdictKind, string> = {
@@ -154,20 +162,28 @@ function TailMatrix({
   );
 }
 
+const FLIGHT_CARD_ID = "check-your-flight";
+
 function Header({
+  site,
   def,
   data,
   answer,
   airline,
   lastUpdated,
   target,
+  targetNotes,
+  flightCardId,
 }: {
+  site: SiteConfig;
   def: AircraftPageDef;
   data: AircraftTypePageData;
   answer: AircraftAnswer;
   airline: string;
   lastUpdated: string | null;
   target: RolloutFact | null;
+  targetNotes?: readonly string[];
+  flightCardId: string | null;
 }) {
   const official: OfficialCount | null = answer.official;
   return (
@@ -176,7 +192,16 @@ function Header({
         <strong className="font-display text-lg text-primary">{answer.headline}</strong>{" "}
         {answer.sentence}
         {lastUpdated && <span className="text-muted text-sm"> As of {lastUpdated}.</span>}
-      </p>{" "}
+      </p>
+      <FleetAnswerNote
+        site={site}
+        idPrefix="type"
+        // The FAQ's rule for its own "is it free" row: only a type with
+        // Starlink aircraft to be free on.
+        free={SHARE_KINDS.has(answer.kind)}
+        formId={flightCardId}
+        className="mt-2 max-sm:items-start"
+      />{" "}
       {official && (
         <p className="text-sm text-muted mt-3">
           {airline}'s own count: <StatInline n={official.count} />, from{" "}
@@ -189,6 +214,8 @@ function Header({
       {target?.asOf && (
         <p className="text-sm text-muted mt-3">
           {airline}'s stated target ({formatFactDate(target.asOf)}): {factText(target)}
+          {passedGoalSuffix(target)}
+          {fleetTargetNotes(target, def.slug, targetNotes)}
         </p>
       )}{" "}
       <TailMatrix def={def} data={data} airline={airline} official={official} />
@@ -523,6 +550,7 @@ function FactsSection({
             <a href={f.source.url} className={LINK} rel="noopener noreferrer" target="_blank">
               {f.source.label}
             </a>
+            {passedGoalSuffix(f)}{" "}
           </li>
         ))}
       </ul>{" "}
@@ -585,6 +613,7 @@ function SiblingsSection({
             n={s.starlink}
             total={s.total}
             status={s.outsideProgramme?.label}
+            per={s.per}
           />
         ))}
       </ul>
@@ -606,12 +635,16 @@ export default function AircraftTypePage({
   checkFlight,
   spec,
   outlook = null,
+  targetNotes,
 }: AircraftTypePageProps) {
   const airline = tenantCopy(data.airline).airline;
   const target = targetFact(facts, def.slug);
   // Above the fold only where the answer is "not yet"; it then leaves the
   // facts list so the page states it once besides the FAQ.
   const headerTarget = target?.asOf && TARGET_IN_HEADER.has(answer.kind) ? target : null;
+  // The flight form's card, as the answer's line jumps to it.
+  const flightCardId =
+    answer.shareLine && checkFlight && hasFleetAnswerNote(site) ? FLIGHT_CARD_ID : null;
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader
@@ -632,15 +665,21 @@ export default function AircraftTypePage({
 
       <div className="relative max-w-3xl mx-auto w-full mb-8">
         <Header
+          site={site}
           def={def}
           data={data}
           answer={answer}
           airline={airline}
           lastUpdated={lastUpdated}
           target={headerTarget}
+          targetNotes={targetNotes}
+          flightCardId={flightCardId}
         />{" "}
         {answer.shareLine && (
-          <section className={CARD}>
+          <section
+            className={flightCardId ? `${CARD} scroll-mt-4` : CARD}
+            id={flightCardId ?? undefined}
+          >
             <h2 className={H2_CARD}>
               Flying on {article(def.short)} {def.short}?
             </h2>{" "}

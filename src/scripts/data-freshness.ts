@@ -12,12 +12,19 @@ import {
   equippedCountsByAirline,
   getFleetGuideTails,
 } from "../database/database";
-import { GAUGES, metrics, normalizeAirlineTag } from "../observability/metrics";
+import { type DayCountState, dayCountStates, recordDayCounts } from "../database/day-counts";
+import {
+  GAUGES,
+  metrics,
+  normalizeAirlineTag,
+  normalizeBrowserDropReason,
+} from "../observability/metrics";
 import { countZombieChildren } from "../observability/zombies";
 import { registerAirport } from "../utils/airport-register";
 import { isHandPlacedAirport } from "../utils/airport-tz";
+import { checkingBrowserState } from "../utils/checking-browser";
 import { type JobHandle, startJob } from "../utils/job-runner";
-import { info, error as logError } from "../utils/logger";
+import { info, error as logError, warn } from "../utils/logger";
 import { isAirportCode } from "../utils/outside-text";
 import { type ProgressRollup, emitFleetProgressCounts } from "./fleet-progress";
 
@@ -122,6 +129,7 @@ const ROW_COUNT_TABLES: Array<{ table: string; hasAirline: boolean }> = [
   { table: "upcoming_flights", hasAirline: true },
   { table: "starlink_verification_log", hasAirline: true },
   { table: "departure_log", hasAirline: true },
+  { table: "equipped_by_day", hasAirline: true },
   { table: "flight_routes", hasAirline: false },
   { table: "qatar_schedule", hasAirline: false },
   { table: "qatar_equipment_history", hasAirline: false },
@@ -195,9 +203,24 @@ export function emitDataFreshness(db: Database, queries = FRESHNESS_QUERIES): vo
   emitCappedFutureShare(db);
   emitUnplacedAirports(db);
   emitConsensusHealth(db);
+  emitDayCounts(db);
   emitStoredFleetProgress(db);
   emitCommunityGuides(db);
   emitZombies();
+  emitCheckingBrowser();
+}
+
+function emitCheckingBrowser(): void {
+  try {
+    const { state, reason } = checkingBrowserState();
+    metrics.gauge(GAUGES.CHECKING_BROWSER_DROPPED, state === "dropped" ? 1 : 0, {
+      state,
+      reason: normalizeBrowserDropReason(reason),
+      airline: "all",
+    });
+  } catch (err) {
+    logError("Checking browser state failed", err);
+  }
 }
 
 function emitZombies(): void {
@@ -271,6 +294,52 @@ function emitCommunityGuides(db: Database): void {
     }
   } catch (err) {
     logError("Community-guide gauge failed", err);
+  }
+}
+
+const hhmm = (sec: number) => new Date(sec * 1000).toISOString().slice(11, 19);
+
+/**
+ * The log line for yesterday's stored rows, or null where every airline's
+ * closed its day. It names each airline whose row the pages cannot state,
+ * with its last write, so a missed evening is read in the log the morning
+ * after rather than on a passed target's page.
+ */
+export function unclosedDayLine(states: readonly DayCountState[]): string | null {
+  const open = states.filter((s) => !s.yesterdayClosed);
+  if (open.length === 0) return null;
+  const said = open.map((s) =>
+    s.yesterdayWrittenAt === null
+      ? `${s.airline} (no row)`
+      : `${s.airline} (last write ${hhmm(s.yesterdayWrittenAt)} UTC)`
+  );
+  return `No count stored in the last half hour of ${open[0].yesterday} UTC for: ${said.join(", ")}. Pages will say that day was not stored.`;
+}
+
+let lastDayLogged = "";
+
+function emitDayCounts(db: Database, nowMs = Date.now()): void {
+  try {
+    const states = dayCountStates(db, nowMs);
+    const epochAge = Math.floor(nowMs / 1000);
+    for (const s of states) {
+      const airline = normalizeAirlineTag(s.airline);
+      metrics.gauge(GAUGES.DAY_COUNT_AGE_SECONDS, s.ageSec ?? epochAge, { airline });
+      metrics.gauge(GAUGES.DAY_COUNT_YESTERDAY_CLOSED, s.yesterdayClosed ? 1 : 0, { airline });
+      if (s.daysBehind !== null) {
+        metrics.gauge(GAUGES.DAY_COUNT_DAYS_BEHIND, s.daysBehind, { airline });
+      }
+      if (s.equipped !== null) metrics.gauge(GAUGES.DAY_COUNT_EQUIPPED, s.equipped, { airline });
+    }
+    // Once a process a day: the day before is settled from its first run on.
+    const yesterday = states[0]?.yesterday;
+    if (!yesterday || yesterday === lastDayLogged) return;
+    lastDayLogged = yesterday;
+    const line = unclosedDayLine(states);
+    if (line) warn(line);
+    else info(`Every airline's count for ${yesterday} was stored in the day's last half hour UTC`);
+  } catch (err) {
+    logError("Stored day-count gauges failed", err);
   }
 }
 
@@ -432,6 +501,16 @@ export function startFreshnessEmitter(db: Database): JobHandle {
     name: "data_freshness",
     intervalMs: EMIT_INTERVAL_MS,
     initialDelayMs: 0,
-    run: () => emitDataFreshness(db),
+    run: () => {
+      // The day's count is stored on this job's five-minute beat, so the row
+      // left at midnight UTC is within minutes of the day's end. Apart from
+      // the gauges: neither failing stops the other.
+      try {
+        recordDayCounts(db);
+      } catch (err) {
+        logError("Storing the day's counts failed", err);
+      }
+      emitDataFreshness(db);
+    },
   });
 }

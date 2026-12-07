@@ -1,0 +1,46 @@
+/**
+ * The words a page sends when an answer or a plan was looked at, shared by
+ * the browser's script (src/client/view-count.ts) and the server's normalizer
+ * (metrics.ts). Nothing is imported here, so the browser bundle takes the
+ * lists alone.
+ */
+
+/** What a dated flight answer said, as five words. `likely` is any estimate
+ * with odds, high or low; `not_found` an answer that was an error. */
+export const ANSWER_KINDS = ["yes", "no", "likely", "unknown", "not_found"] as const;
+export type AnswerKind = (typeof ANSWER_KINDS)[number];
+
+/** How a plan came to be on the screen: `link` is the planner opened at an
+ * address that names the two airports (a link, the homepage's route search),
+ * `form` a search sent from the planner's own form. */
+export const PLAN_VIAS = ["link", "form"] as const;
+export type PlanVia = (typeof PLAN_VIAS)[number];
+
+/** Whether the plan listed any flight: a nonstop or a connection. */
+export const PLAN_FOUNDS = ["found", "none"] as const;
+export type PlanFound = (typeof PLAN_FOUNDS)[number];
+
+/** The route line under a no or odds answer: `shown` once the answer it sits
+ * under is counted as looked at, `opened` its link followed. */
+export const ROUTE_LINE_ACTIONS = ["shown", "opened"] as const;
+export type RouteLineAction = (typeof ROUTE_LINE_ACTIONS)[number];
+
+/** What the answer under it said: a no, or odds (the view count's `likely`).
+ * Words short enough that "next opened odds" fits the beacon's 16 bytes. */
+export const ROUTE_LINE_ANSWERS = ["no", "odds"] as const;
+export type RouteLineAnswer = (typeof ROUTE_LINE_ANSWERS)[number];
+
+/** A traveller's answer on a flown flight: it had Starlink, or it didn't. */
+export const FLOWN_SAID = ["had", "didnt"] as const;
+export type FlownSaid = (typeof FLOWN_SAID)[number];
+
+/** A part of a fleet list (/fleet) on a screen: `fleet` the page itself,
+ * `hangar` its picture of every aircraft. Hangar over fleet is how many
+ * visits reach the picture. */
+export const FLEET_PARTS = ["fleet", "hangar"] as const;
+export type FleetPart = (typeof FLEET_PARTS)[number];
+
+/** The screen it was on: `narrow` under 768 px, where the page folds its long
+ * lists (src/client/entries/fleet.ts), `wide` the rest. */
+export const SCREEN_WIDTHS = ["narrow", "wide"] as const;
+export type ScreenWidth = (typeof SCREEN_WIDTHS)[number];

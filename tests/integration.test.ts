@@ -238,6 +238,7 @@ describe("MCP protocol", () => {
     const names = json.result.tools.map((t: { name: string }) => t.name).sort();
     expect(names).toEqual([
       "check_flight",
+      "get_airline_starlink_status",
       "get_fleet_stats",
       "list_starlink_aircraft",
       "plan_starlink_itinerary",

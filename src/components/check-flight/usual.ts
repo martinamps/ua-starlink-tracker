@@ -4,6 +4,7 @@ import {
   flightShare,
   fmt,
   longDate,
+  lowerFirst,
   probLabel,
   probTier,
   shareLabel,
@@ -112,7 +113,5 @@ function aircraftAnswer(
     tone: PROB_TIER_TONE[probTier(probability)],
   };
 }
-
-const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
 export const usualSummary = (flight: FlightFacts): string => usualAnswer(flight).sentence;

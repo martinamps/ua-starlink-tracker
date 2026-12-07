@@ -8,7 +8,7 @@
  * survive drift.
  */
 
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import React from "react";
 import ReactDOMServer from "react-dom/server";
 import { SITES, type SiteConfig } from "../src/airlines/registry";
@@ -18,6 +18,8 @@ import ChromePage, {
   CHROME_PAGE_URL,
   EXTENSION_MULTI_AIRLINE_LIVE,
   chromeMetaDescription,
+  chromeSoftwareJsonLd,
+  extensionCoverage,
 } from "../src/components/chrome-page";
 import { freeAccessAnswer } from "../src/components/is-starlink-free-page";
 import { getTimeline, hasTimeline } from "../src/components/timeline-page";
@@ -31,6 +33,7 @@ import {
 import { createReaderFactory } from "../src/database/reader";
 import { API_RATE_LIMIT, createApp } from "../src/server/app";
 import { CHROME_EXTENSION_URL } from "../src/utils/chrome-extension";
+import { deadlinePassed } from "../src/utils/deadline";
 import { makeSyntheticDb, openSnapshot, req } from "./helpers";
 
 let app: ReturnType<typeof createApp>;
@@ -58,6 +61,8 @@ const getText = async (path: string, host: string) => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("/timeline", () => {
+  afterEach(() => setSystemTime());
+
   test("timeline data exists for UA and stays chronological", () => {
     expect(hasTimeline("UA")).toBe(true);
     const t = getTimeline("UA");
@@ -71,6 +76,11 @@ describe("/timeline", () => {
   });
 
   test("united: renders milestones, targets, and the live count", async () => {
+    // The clock is read once and held: left running, a start in a target
+    // date's last second served the page before midnight and sorted the
+    // targets after it, and the test failed on the clock alone.
+    const now = Date.now();
+    setSystemTime(new Date(now));
     const { status, text } = await getText("/timeline", UA);
     expect(status).toBe(200);
     // Machine-readable milestone dates survive into the markup (React SSR
@@ -78,8 +88,14 @@ describe("/timeline", () => {
     for (const m of getTimeline("UA")?.milestones ?? []) {
       expect(text, m.title).toContain(`dateTime="${m.date}"`);
     }
-    // Targets stay in their own section, never among the milestones.
-    expect(text).toContain("What&#x27;s next");
+    // Targets stay in their own sections, never among the milestones: those
+    // still ahead under "What's next", those whose day is over under their own.
+    const stated = getTimeline("UA")?.targets ?? [];
+    const over = stated.filter((t) => deadlinePassed(t.by, now));
+    if (over.length < stated.length) expect(text).toContain("What&#x27;s next");
+    else expect(text).not.toContain("What&#x27;s next");
+    if (over.length > 0) expect(text).toContain("Target dates that have passed");
+    else expect(text).not.toContain("Target dates that have passed");
     // Leads with the live number, not a hardcoded one.
     const count = getReader("UA").getStarlinkPlanes().length;
     expect(text.replace(/<!-- -->/g, "")).toMatch(
@@ -170,16 +186,85 @@ describe("intent pages", () => {
   });
 
   test("llms.txt quotes the page's own access answer, not different fine print", async () => {
-    const { text } = await getText("/llms.txt", UA);
-    const answer = freeAccessAnswer("UA");
-    expect(answer).not.toBeNull();
-    expect(text).toContain(answer as string);
-    expect(text).toContain("/is-starlink-free");
+    for (const [host, code] of [
+      [UA, "UA"],
+      [AS, "AS"],
+    ] as const) {
+      const { text } = await getText("/llms.txt", host);
+      const answer = freeAccessAnswer(code);
+      expect(answer).not.toBeNull();
+      expect(text).toContain(answer as string);
+      expect(text).toContain(`https://${host}/is-starlink-free`);
+      expect(text).toContain(`https://${host}/how-to-check`);
+    }
+  });
+
+  // Alaska's page restates Alaska's and Hawaiian's own words and nothing
+  // else: every receipt is the airline's own page, dated, and no general
+  // line of ours about speeds or older systems stands in for them.
+  test("alaska /is-starlink-free: Atmos Rewards answer, Hawaiian section, every source the airline's own and dated", async () => {
+    const { status, text } = await getText("/is-starlink-free", AS);
+    expect(status).toBe(200);
+    expect(text).toContain("Atmos Rewards");
+    expect(text).toContain("Is it free on Hawaiian too?");
+    expect(text).toContain('href="/check-flight"');
+    expect(text).not.toContain("Fast enough to stream, with coverage over oceans.");
+    expect(text).not.toContain("Most of the rest have an older system");
+    const receipts = [...text.matchAll(/data-source-by="(\w+)"/g)].map((m) => m[1]);
+    expect(receipts.length).toBeGreaterThan(0);
+    expect(new Set(receipts)).toEqual(new Set(["airline"]));
+    // The receipts' own links: the site shell's outbound links aren't sources.
+    const links = [
+      ...text.matchAll(/<a href="(https:[^"]+)"[^>]*class="underline decoration-dotted/g),
+    ].map((m) => m[1]);
+    expect(links.length).toBe(receipts.length);
+    expect(links.length).toBeGreaterThan(0);
+    for (const url of links) expect(new URL(url).hostname).toBe("news.alaskaair.com");
+    const dates = [...text.matchAll(/<time dateTime="(\d{4}-\d{2}-\d{2})"/g)].map((m) => m[1]);
+    expect(dates.length).toBe(receipts.length);
+    expect(text).not.toContain('"@type":"FAQPage"');
+  });
+
+  test("alaska /how-to-check: HowTo steps, the flight check, and no word on when Alaska assigns aircraft", async () => {
+    const { status, text } = await getText("/how-to-check", AS);
+    expect(status).toBe(200);
+    expect(text).toContain('"@type":"HowTo"');
+    expect(text).toContain('href="/check-flight"');
+    expect(text).toContain('href="/methodology"');
+    expect(text).toContain('href="/is-starlink-free"');
+    expect(text).not.toMatch(/2 days/);
+  });
+
+  // An Alaska answer about a known aircraft is verified only for a type
+  // alaskaair.com settles; the lines a search result or an assistant shows
+  // must not promise more than the page body.
+  test("alaska /how-to-check summaries promise no verified answer; united's still do", async () => {
+    const descriptions = (html: string) =>
+      [
+        html.match(/<meta name="description" content="([^"]*)"/)?.[1],
+        html.match(/"@type":"HowTo"[\s\S]*?"description":"([^"]*)"/)?.[1],
+      ].filter((d): d is string => d !== undefined);
+    const alaska = descriptions((await getText("/how-to-check", AS)).text);
+    expect(alaska.length).toBe(2);
+    for (const d of alaska) expect(d).not.toMatch(/verified/i);
+    const united = descriptions((await getText("/how-to-check", UA)).text);
+    expect(united.length).toBe(2);
+    for (const d of united) expect(d).toMatch(/verified/i);
+
+    const line = (llms: string) => llms.split("\n").find((l) => l.includes("/how-to-check)")) ?? "";
+    expect(line((await getText("/llms.txt", AS)).text)).not.toMatch(/verified/i);
+    expect(line((await getText("/llms.txt", UA)).text)).toMatch(/verified/i);
   });
 
   test("intent pages 404 where the feature is off", async () => {
-    for (const path of ["/how-to-check", "/is-starlink-free"]) {
-      expect((await getText(path, AS)).status, `${path} on alaska`).toBe(404);
+    for (const site of Object.values(SITES)) {
+      if (site.features.intentPages) continue;
+      const { status } = await getText("/how-to-check", site.canonicalHost);
+      expect(status, `/how-to-check on ${site.key}`).toBe(404);
+    }
+    for (const site of [SITES.hawaiian, SITES.qatar]) {
+      const { status } = await getText("/is-starlink-free", site.canonicalHost);
+      expect(status, `/is-starlink-free on ${site.key}`).toBe(404);
     }
     // The hub serves every airline's terms at /is-starlink-free
     // (free-terms.test.ts), and still has no flight check to explain.
@@ -265,7 +350,7 @@ describe("/chrome extension page", () => {
     expect(html).toContain(
       "it sends only the flight number and the date to unitedstarlinktracker.com."
     );
-    expect(html).toContain("Next update");
+    expect(html).toContain("Next version");
     for (const v2 of ["weakest leg", "Hover a badge", "airport codes", "A small badge on every"]) {
       expect(html, v2).not.toContain(v2);
     }
@@ -278,7 +363,48 @@ describe("/chrome extension page", () => {
     expect(html).toContain("judged by its weakest leg");
     expect(html).toContain("Hover a badge for the full explanation.");
     expect(html).toContain("the departure and arrival airport codes and the extension's version");
-    expect(html).not.toContain("Next update");
+    expect(html).not.toContain("Next version");
+  });
+
+  // The page cannot know whether the next version was uploaded, is in review
+  // or when it lands: it once said "in Chrome Web Store review" while the
+  // upload still waited on a person. It says what is published, what the next
+  // version holds, and that it is not published, on every host and in the
+  // places that repeat the page (meta, JSON-LD, FAQ, llms.txt).
+  test("flag off: no word about an upload, a review, an approval or a date", async () => {
+    const PROMISE =
+      /\b(in|under|awaiting|pending)\s+(Chrome Web Store\s+|store\s+)?review\b|store review|\b(uploaded|submitted|approved)\b|\barriv(e|es|ing)\b|\bcoming soon\b|\bnext update\b|more airlines next/i;
+    for (const site of Object.values(SITES)) {
+      const html = visible(render(site, false));
+      expect(html.match(PROMISE)?.[0], site.key).toBeUndefined();
+      expect(html, site.key).toContain(
+        "The published version covers United and United Express. The next version adds Alaska, Hawaiian and Qatar. It is not published yet."
+      );
+      expect(html, site.key).toContain("odds before an aircraft is assigned");
+    }
+    for (const text of [
+      chromeMetaDescription(false),
+      extensionCoverage(false),
+      JSON.stringify(chromeSoftwareJsonLd(false)),
+    ]) {
+      expect(text.match(PROMISE)?.[0], text).toBeUndefined();
+    }
+    expect(extensionCoverage(false)).toContain("not published yet");
+    if (EXTENSION_MULTI_AIRLINE_LIVE) return;
+    for (const site of Object.values(SITES)) {
+      const host = site.canonicalHost;
+      const page = (await getText("/chrome", host)).text;
+      expect(page.match(PROMISE)?.[0], host).toBeUndefined();
+      const llms = await (await app.dispatch(req("/llms.txt", host))).text();
+      const section = llms.slice(llms.indexOf("## Chrome extension")).split("\n## ")[0];
+      expect(section, host).toContain(extensionCoverage(false));
+      expect(section.match(PROMISE)?.[0], host).toBeUndefined();
+    }
+  });
+
+  test("United's FAQ does not say the extension shows odds", async () => {
+    const { text } = await getText("/", UA);
+    expect(text).not.toContain("shows the same answer on Google Flights");
   });
 
   test("hub points visitors at real checkers, split by airline", () => {
@@ -328,7 +454,11 @@ describe("/chrome extension page", () => {
     for (const site of Object.values(SITES)) {
       const { text: llms } = await getText("/llms.txt", site.canonicalHost);
       expect(llms.split(`https://${site.canonicalHost}/chrome`).length - 1, site.key).toBe(1);
-      if (site.features.mcpPage) expect(llms, site.key).toContain(`${API_RATE_LIMIT} req/min/IP`);
+      // The airline file's assistants section states the API's limit; the hub's
+      // connector section is its own (llms-mcp-section.test.ts).
+      if (site.features.mcpPage && site.scope !== "ALL") {
+        expect(llms, site.key).toContain(`${API_RATE_LIMIT} req/min/IP`);
+      }
     }
   });
 

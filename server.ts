@@ -11,6 +11,7 @@ import {
   migrate,
   openDatabase,
   pruneCrashRows,
+  prunePassengerReports,
   recordFirstFlights,
   refreshSheetOwnedFleetMeta,
   warmAircraftTypePages,
@@ -18,9 +19,14 @@ import {
 import { sendFlightNotices } from "./src/database/flight-notice";
 import { startSourceHealthJob } from "./src/database/source-health";
 import { startAdsbSweepJob } from "./src/scripts/adsb-sweep";
+import { startAlaskaFieldReportJob } from "./src/scripts/alaska-field-report";
 import { startAlaskaTrackerJob } from "./src/scripts/alaska-tracker";
 import { startAlaskaVerifier } from "./src/scripts/alaska-verifier";
 import { startBtsSyncJob } from "./src/scripts/bts-sync";
+import {
+  loadStoredCloudflareRanges,
+  startCloudflareRangesJob,
+} from "./src/scripts/cloudflare-ranges";
 import { startFreshnessEmitter } from "./src/scripts/data-freshness";
 import { startFaaRegistryJob } from "./src/scripts/faa-registry";
 import { startFleetDiscovery } from "./src/scripts/fleet-discovery";
@@ -42,16 +48,20 @@ import { startGeofeedJob } from "./src/scripts/starlink-geofeed";
 import { PLANNER_WARM_INTERVAL_SEC } from "./src/scripts/starlink-predictor";
 import { startStarlinkVerifier } from "./src/scripts/starlink-verifier";
 import { syncShipNumbers } from "./src/scripts/sync-ship-numbers";
-import { createApp } from "./src/server/app";
+import { HOME_WARM_INTERVAL_SEC, HOME_WARM_WITHIN_SEC, createApp } from "./src/server/app";
 import { countNotice } from "./src/server/flight-notice";
 import { createLifecycle, createShutdown } from "./src/server/lifecycle";
 import { passengerVerifyEnabled } from "./src/server/passenger-detect";
 import {
   DEDUPE_KEY_SWEEP_INTERVAL_SEC,
   DEDUPE_WINDOW_SEC,
+  MAX_REPORT_ROWS,
 } from "./src/server/passenger-report-fields";
+import { SERVE_OPTIONS, sizedBodies } from "./src/server/request-body";
+import { prepareCheckingBrowser } from "./src/utils/checking-browser";
+import { ASSET_ARCHIVE_DIR, DB_PATH } from "./src/utils/constants";
 import { type JobHandle, type JobRunContext, startJob } from "./src/utils/job-runner";
-import { info, error as logError } from "./src/utils/logger";
+import { LOG_DIR, info, error as logError } from "./src/utils/logger";
 import { BUILD_COMMIT, PROCESS_STARTED } from "./src/utils/running-build";
 
 process.on("unhandledRejection", (reason) => {
@@ -66,7 +76,15 @@ const JOBS_ENABLED = process.env.DISABLE_JOBS !== "1";
 // One handle for the server and every in-process job; migrations run once, here.
 const db = openDatabase();
 migrate(db);
+// After the open, so the database's side files exist; before any job launches a browser.
+prepareCheckingBrowser({
+  dbPath: DB_PATH,
+  logDir: LOG_DIR,
+  alsoClosed: ASSET_ARCHIVE_DIR ? [ASSET_ARCHIVE_DIR] : [],
+});
 refreshSheetOwnedFleetMeta(db);
+// Before the first request: Cloudflare ranges earlier reads added.
+loadStoredCloudflareRanges(db);
 // Before createApp: the app reads the key once, to serve its key file.
 const indexNowKey = indexNowOn() ? ensureIndexNowKey(db) : null;
 const app = createApp(db);
@@ -78,7 +96,8 @@ info(
 const lifecycle = createLifecycle();
 const server = Bun.serve({
   port: PORT,
-  fetch: (req, srv) => lifecycle.health(req) ?? app.dispatch(req, srv),
+  ...SERVE_OPTIONS,
+  fetch: sizedBodies((req, srv) => lifecycle.health(req) ?? app.dispatch(req, srv)),
 });
 
 // Off the listen path; after this, stale-while-revalidate keeps it warm.
@@ -159,6 +178,9 @@ if (JOBS_ENABLED) {
   // alaska-json verifier: serves HA (type-deterministic confirmation) and AS
   // (tail/type oracle until alaskaair.com exposes per-tail wifi).
   track(startAlaskaVerifier(db));
+  // Daily list of the field names in Alaska's flight data that our code does
+  // not read, from the verifier's own answers: no request of its own.
+  track(startAlaskaFieldReportJob(db, jobStamps));
   // Daily read of Alaska's own per-type install tracker (newsroom, refreshed
   // monthly): official per-type counts, and complete types settled per tail.
   track(startAlaskaTrackerJob(db));
@@ -244,6 +266,19 @@ if (JOBS_ENABLED) {
     })
   );
 
+  // Each site's homepage reads, rebuilt before they expire (app.warmHome), so
+  // a visit never pays for a 60 s memo's rebuild. Yields between sites.
+  track(
+    startJob({
+      name: "home_warm",
+      intervalMs: HOME_WARM_INTERVAL_SEC * 1000,
+      initialDelayMs: 2000,
+      run: async () => {
+        await app.warmHome(HOME_WARM_WITHIN_SEC);
+      },
+    })
+  );
+
   // Each flight page's answer key, rebuilt with the page's own reads: the
   // sitemap dates a flight by when its key last changed, so the date moves
   // when the page says something new, not on every schedule refresh. A pass
@@ -272,9 +307,16 @@ if (JOBS_ENABLED) {
   // The timer only reads the database; a submission happens when a tail has
   // newly joined a list, and for the pages that changed with it. The same
   // pass compares the deployed rollout facts with the last recorded ones and
-  // submits the hub /timeline and airline pages of any that changed.
+  // submits the hub /timeline and airline pages of any that changed, and
+  // compares each live site's fixed sitemap pages with the ones recorded and
+  // submits a page that is new there, once.
   if (indexNowKey) {
-    const indexNow = activateIndexNow({ db, key: indexNowKey, dispatch: app.dispatch });
+    const indexNow = activateIndexNow({
+      db,
+      key: indexNowKey,
+      dispatch: app.dispatch,
+      fixedPages: app.fixedSitemapPages,
+    });
     track(
       startJob({
         name: "indexnow_new_tails",
@@ -325,12 +367,17 @@ if (JOBS_ENABLED) {
   // BTS FGK monthly shadow ingest (daily check; ingests when a new month posts).
   track(startBtsSyncJob(db));
 
+  // Cloudflare's published edge ranges, read twice a day: a range Cloudflare
+  // adds is trusted without a deploy (src/server/cloudflare-ranges.ts).
+  track(startCloudflareRangesJob(db));
+
   // Starlink RFC 8805 geofeed → backs the passenger-verify dark-launch probe.
   if (passengerVerifyEnabled) track(startGeofeedJob(db));
 
   // Blanks report dedupe keys past their window when no new report has done
   // it; the banner tells visitors the key is gone within a day. Not gated on
   // PASSENGER_VERIFY: switching the probe off must not strand the last keys.
+  // The same pass holds the table to its row limit.
   track(
     startJob({
       name: "expire_passenger_dedupe_keys",
@@ -338,6 +385,8 @@ if (JOBS_ENABLED) {
       initialDelayMs: 5 * 60 * 1000,
       run: () => {
         expirePassengerDedupeKeys(db, DEDUPE_WINDOW_SEC);
+        const pruned = prunePassengerReports(db, MAX_REPORT_ROWS);
+        if (pruned > 0) info(`Pruned ${pruned} passenger reports past the row limit`);
       },
     })
   );

@@ -12,22 +12,43 @@ import {
   getHubStats,
   updateFlights,
 } from "../src/database/database";
+import { getSheetModNotes } from "../src/database/sheet-mod-notes";
 import {
   equippedSql,
   isEquipped,
   isStarlinkProvider,
+  modHoldSql,
   rowEvidence,
   starlinkFlag,
   tailEquippedSql,
   tailEvidence,
 } from "../src/database/sql/equipped";
-import { addDays, modHoldsUntil, modNoteHolds, utcToday } from "../src/utils/sheet-mod-note";
+import {
+  MOD_UNDATED_DAYS,
+  addDays,
+  modHoldsUntil,
+  modNoteHolds,
+  utcToday,
+} from "../src/utils/sheet-mod-note";
 import { makeSyntheticDb } from "./helpers";
 
 const LISTINGS = [undefined, null, "Starlink", "Viasat", "None", ""] as const;
 const SETTLES = [undefined, null, "unknown", "confirmed", "negative"] as const;
-// The sheet's hangar note: none, one that holds, one the sheet doubts, one lapsed.
-const NOTES = ["none", "holds", "unsure", "lapsed"] as const;
+// The sheet's hangar note: none, one that holds, one the sheet doubts, one
+// lapsed; and an induction note due ahead, one whose day has passed (the jet
+// in the shop), one past its cap, and one due ahead on a tail we have read
+// Starlink on once.
+const NOTES = [
+  "none",
+  "holds",
+  "unsure",
+  "lapsed",
+  "induction",
+  "induction_past",
+  "induction_lapsed",
+  "induction_read",
+] as const;
+const NOTE_HOLDS = new Set<(typeof NOTES)[number]>(["holds", "induction", "induction_past"]);
 
 function seeded() {
   const db = makeSyntheticDb();
@@ -43,7 +64,33 @@ function seeded() {
     for (const wifi of LISTINGS) {
       for (const status of SETTLES) {
         const tail = `N${100 + i++}EQ`;
-        if (note !== "none") {
+        if (note.startsWith("induction")) {
+          const n = {
+            tail,
+            station: "TPA",
+            started: addDays(
+              today,
+              note === "induction_past"
+                ? -1
+                : note === "induction_lapsed"
+                  ? -MOD_UNDATED_DAYS - 1
+                  : 1
+            ),
+            due_back: null,
+            unsure: false,
+            induction: true,
+          };
+          db.query(
+            `INSERT INTO sheet_mod_notes (airline, tail_number, station, started, due_back, unsure, holds_until, read_at, induction)
+             VALUES ('UA', ?, ?, ?, NULL, 0, ?, 1, 1)`
+          ).run(tail, n.station, n.started, modHoldsUntil(n));
+          if (note === "induction_read") {
+            db.query(
+              `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink, wifi_provider, tail_confirmed, airline)
+               VALUES (?, 'united', 1, 1, 'Starlink', 1, 'UA')`
+            ).run(tail);
+          }
+        } else if (note !== "none") {
           const n = {
             tail,
             station: "MIA",
@@ -56,7 +103,7 @@ function seeded() {
              VALUES ('UA', ?, ?, ?, ?, ?, ?, 1)`
           ).run(tail, n.station, n.started, n.due_back, n.unsure ? 1 : 0, modHoldsUntil(n));
         }
-        seedCase(tail, wifi, status, note === "holds");
+        seedCase(tail, wifi, status, NOTE_HOLDS.has(note));
       }
     }
   }
@@ -108,6 +155,38 @@ describe("equipped: SQL predicate and JS twin", () => {
       const probe = db.query(`SELECT ${tailEquippedSql("?")} AS e`).get(c.tail) as { e: number };
       expect(probe.e === 1, c.tail).toBe(isEquipped(tailEvidence(c)));
     }
+    db.close();
+  });
+
+  test("the JS twin's notes, read as the tail pages read them, hold the same tails", () => {
+    const { db, cases } = seeded();
+    const jsHeld = new Set(
+      getSheetModNotes(db, "UA")
+        .filter((n) => modNoteHolds(n))
+        .map((n) => n.tail)
+    );
+    const sqlHeld = new Set(
+      (
+        db
+          .query(
+            `SELECT o.tail_number AS t FROM sheet_mod_notes o
+             WHERE ${modHoldSql("o.tail_number", "o.airline")}`
+          )
+          .all() as { t: string }[]
+      ).map((r) => r.t)
+    );
+    expect([...jsHeld].sort()).toEqual([...sqlHeld].sort());
+    // Never NULL, or NOT of it would drop a held listing from the uncounted list too.
+    const nulls = db
+      .query(`SELECT COUNT(*) AS n FROM starlink_planes sp WHERE (${equippedSql("sp")}) IS NULL`)
+      .get() as { n: number };
+    expect(nulls.n).toBe(0);
+    expect([...jsHeld].sort()).toEqual(
+      cases
+        .filter((c) => c.inMod)
+        .map((c) => c.tail)
+        .sort()
+    );
     db.close();
   });
 

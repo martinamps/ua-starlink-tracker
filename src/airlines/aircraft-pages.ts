@@ -8,7 +8,7 @@
  * here is unit-testable without a database.
  */
 
-import { pct } from "../components/ui/format";
+import { lowerFirst, pct } from "../components/ui/format";
 import type {
   AircraftTypePageData,
   AircraftTypePipeline,
@@ -16,6 +16,7 @@ import type {
   WifiProvider,
 } from "../types";
 import { article } from "../utils/grammar";
+import { passedGoalSuffix } from "./fact-goal";
 import { type RolloutFact, factsForCode, formatFactDate } from "./rollout-facts";
 
 export type AircraftPageTenant = "UA" | "AS";
@@ -393,6 +394,10 @@ interface TenantCopy {
   evidence: string;
   /** The verifier records non-Starlink tails too, so "unchecked" means something. */
   checksEveryTail: boolean;
+  /** When to check a flight: only where our check reads the airline's own
+   * Wi-Fi listing does a line say when the airline assigns the aircraft
+   * (aircraft-timing.ts); elsewhere it says when we see it. */
+  swapNote: string;
 }
 
 const TENANT_COPY: Record<AircraftPageTenant, TenantCopy> = {
@@ -401,12 +406,14 @@ const TENANT_COPY: Record<AircraftPageTenant, TenantCopy> = {
     possessive: "United's",
     evidence: "verified against united.com",
     checksEveryTail: true,
+    swapNote: "The aircraft is usually assigned 1–2 days before departure. Check your flight then.",
   },
   AS: {
     airline: "Alaska",
     possessive: "Alaska's",
     evidence: "each confirmed on a flight",
     checksEveryTail: false,
+    swapNote: "We usually see the aircraft 1–2 days before departure. Check your flight then.",
   },
 };
 
@@ -447,6 +454,29 @@ export interface AircraftAnswer {
   /** The airline's bare count reaches our roster size, so the roster is
    * missing tails and a fleet share would be invented. */
   rosterShort: boolean;
+  /** The count quoted is the airline's own figure, so the date that belongs
+   * to it is the airline's (`official.asOf`), not the day of our newest check. */
+  perAirline: boolean;
+  /** The sentences of `sentence` that the dated search snippet may shorten
+   * when the whole answer cannot follow a day, whatever that day is. */
+  shortForms: SentenceForms[];
+  /** The install sentence of `sentence`, where it has one. Its shorter
+   * wordings turn on the snippet's day (`shortFormsFor`). */
+  installNews: InstallNews | null;
+}
+
+/** One sentence in every wording the dated search snippet may use, longest
+ * first. The first is the sentence as the undated description prints it, and
+ * it is matched whole, so the answer's opening sentence, which the snippet
+ * lowers behind its day, takes no shorter form. A shorter form may drop words
+ * or a source's name, and claims nothing the first doesn't. */
+export type SentenceForms = readonly string[];
+
+export interface InstallNews {
+  sentence: string;
+  inMod: number;
+  /** The day the sheet was fetched, as `sentence` prints it. */
+  fetched: string;
 }
 
 type AnswerInput = Pick<
@@ -459,7 +489,7 @@ type AnswerInput = Pick<
   | "unchecked"
   | "listedAwaitingVerification"
   | "pipeline"
-  | "dataClock"
+  | "logClock"
   | "outsideProgramme"
 >;
 
@@ -480,8 +510,41 @@ export const SHARE_KINDS: ReadonlySet<AircraftVerdictKind> = new Set([
   "some",
 ]);
 
-const SWAP_NOTE =
-  "The aircraft is usually assigned 1–2 days before departure. Check your flight then.";
+/** The count a type's answer quotes: ours, or the airline's own where it is
+ * higher, never past the aircraft we list. */
+export function effectiveCount(own: number, airlineCount: number, total: number): number {
+  return Math.max(own, Math.min(airlineCount, total));
+}
+
+/** A type's answer in the few characters a chip beside its name has. */
+export interface TypeChipFigure {
+  figure: string;
+  /** 0..1, for the chip's bar; null where the answer gives no share. */
+  share: number | null;
+}
+
+/** "Not in the Starlink rollout." in a chip's room. */
+export const NOT_IN_ROLLOUT_CHIP = "not in rollout";
+
+const NONE_KINDS: ReadonlySet<AircraftVerdictKind> = new Set([
+  "none",
+  "installing",
+  "official_none",
+]);
+
+/**
+ * The type page's own share where its headline gives one, 0% where it says
+ * none has it, and otherwise its headline's words ("not checked yet"), so a
+ * chip on /fleet never says more than the page it opens.
+ */
+export function answerChipFigure(answer: AircraftAnswer, total: number): TypeChipFigure {
+  if (SHARE_KINDS.has(answer.kind) && !answer.rosterShort && total > 0) {
+    return { figure: pct(answer.effective, total), share: answer.effective / total };
+  }
+  if (NONE_KINDS.has(answer.kind)) return { figure: pct(0, total), share: 0 };
+  if (answer.kind === "not_in_programme") return { figure: NOT_IN_ROLLOUT_CHIP, share: null };
+  return { figure: lowerFirst(answer.headline.replace(/\.$/, "")), share: null };
+}
 
 /**
  * The verdict a type page leads with. Decided on the tails actually checked:
@@ -506,7 +569,7 @@ export function answerFor(
   // never undercut the roster figure /fleet and MCP report. Which verdict we
   // reach still turns on `s`: nothing is called confirmed on a listing alone.
   const own = s + L;
-  const E = O ? Math.max(own, Math.min(O.count, T)) : own;
+  const E = O ? effectiveCount(own, O.count, T) : own;
   const attributed = O !== null && O.count > own;
   const share = pct(E, T);
   const short = def.short;
@@ -516,15 +579,24 @@ export function answerFor(
     L > 0
       ? ` ${L === 1 ? "One is" : `${L} are`} listed by the fleet sheet, not yet verified on united.com.`
       : "";
+  // "more" only behind "N of them are verified", where the listed tails are
+  // the rest of the count; elsewhere they are part of the count just given.
+  const listedForms = (more = ""): SentenceForms[] =>
+    L > 0
+      ? [
+          [
+            listedTail.trim(),
+            `${L === 1 ? `One${more} is` : `${L}${more} are`} listed, not yet verified.`,
+          ],
+        ]
+      : [];
   // "each verified against united.com" cannot be said of a count that carries
   // listed tails; listedTail then does the attributing.
   const verifiedNote = L > 0 ? "" : `, ${copy.evidence}`;
   const uncheckedTail =
     copy.checksEveryTail && U > 0 ? ` ${U} ${plural(U, "tail")} not checked yet.` : "";
   const staleOfficial =
-    O &&
-    data.dataClock &&
-    Date.parse(O.asOf) < (data.dataClock - OFFICIAL_STALE_DAYS * 86400) * 1000
+    O && data.logClock && Date.parse(O.asOf) < (data.logClock - OFFICIAL_STALE_DAYS * 86400) * 1000
       ? ` ${copy.possessive} tracker hasn't been updated since ${oDate}.`
       : "";
 
@@ -532,7 +604,9 @@ export function answerFor(
     kind: AircraftVerdictKind,
     headline: string,
     sentence: string,
-    shareLine: string | null = null
+    shareLine: string | null = null,
+    shortForms: SentenceForms[] = [],
+    installNews: InstallNews | null = null
   ): AircraftAnswer => ({
     kind,
     headline,
@@ -542,7 +616,16 @@ export function answerFor(
     effective: E,
     official: O,
     rosterShort,
+    perAirline: SHARE_KINDS.has(kind) && (attributed || rosterShort),
+    shortForms,
+    installNews,
   });
+
+  // Shortened only at zero, where "none" says all the long sentence does. A
+  // bare "We've confirmed 12." would drop how they were confirmed, which is
+  // what sets our count apart from the airline's figure just before it.
+  const confirmed = `We've confirmed ${s} on flights.`;
+  const confirmedForms: SentenceForms[] = s === 0 ? [[confirmed, "We've confirmed none."]] : [];
 
   if (data.outsideProgramme) {
     return build(
@@ -559,13 +642,14 @@ export function answerFor(
     return build(
       "most",
       `${O.count} do, per ${copy.airline}.`,
-      `${copy.airline} reports ${connected}, but we list only ${T}, so no share is shown. We've confirmed ${s} on flights.`,
-      `${copy.airline} reports ${connected} (${oDate}). We've confirmed ${s} on flights. ${SWAP_NOTE}`
+      `${copy.airline} reports ${connected}, but we list only ${T}, so no share is shown. ${confirmed}`,
+      `${copy.airline} reports ${connected} (${oDate}). We've confirmed ${s} on flights. ${copy.swapNote}`,
+      confirmedForms
     );
   }
 
   const attributedShare = () =>
-    `${copy.airline} reports ${O?.count} of its ${T} ${shorts} connected (${oDate}), about ${share}. We've confirmed ${s} on flights. ${SWAP_NOTE}`;
+    `${copy.airline} reports ${O?.count} of its ${T} ${shorts} connected (${oDate}), about ${share}. We've confirmed ${s} on flights. ${copy.swapNote}`;
 
   const everyTail = copy.checksEveryTail ? K === 0 && U === 0 : s === T || O?.all === true;
   if (E > 0 && E === T && everyTail) {
@@ -578,7 +662,8 @@ export function answerFor(
         "all",
         "Yes, every one.",
         `${copy.airline} reports all ${O.count} of its ${shorts} connected, and ${ours}.${listedTail}`,
-        `Every ${copy.airline} ${short} has Starlink per ${copy.possessive} own count, so it's near-certain unless the aircraft is swapped for another type.`
+        `Every ${copy.airline} ${short} has Starlink per ${copy.possessive} own count, so it's near-certain unless the aircraft is swapped for another type.`,
+        listedForms()
       );
     }
     const officialNote = O?.all
@@ -588,7 +673,8 @@ export function answerFor(
       "all",
       "Yes, every one.",
       `All ${T} ${copy.airline} ${shorts} have Starlink${verifiedNote}.${listedTail}${officialNote}`,
-      `Every ${copy.airline} ${short} has Starlink, so it's near-certain unless the aircraft is swapped for another type.`
+      `Every ${copy.airline} ${short} has Starlink, so it's near-certain unless the aircraft is swapped for another type.`,
+      listedForms()
     );
   }
 
@@ -597,7 +683,8 @@ export function answerFor(
       "all_checked",
       "Every one we've checked.",
       `${E} of ${T} ${copy.airline} ${shorts} have Starlink${verifiedNote}.${listedTail} ${U} ${plural(U, "tail")} not checked yet.`,
-      `Every ${short} we've checked has Starlink. The aircraft can still be swapped before departure.`
+      `Every ${short} we've checked has Starlink. The aircraft can still be swapped before departure.`,
+      listedForms()
     );
   }
 
@@ -607,8 +694,9 @@ export function answerFor(
       return build(
         kind,
         `${E} of ${T} (${share}), per ${copy.airline}.`,
-        `${copy.airline} reports ${O?.count} of its ${T} ${shorts} connected. We've confirmed ${s} on flights.`,
-        attributedShare()
+        `${copy.airline} reports ${O?.count} of its ${T} ${shorts} connected. ${confirmed}`,
+        attributedShare(),
+        confirmedForms
       );
     }
     return build(
@@ -617,7 +705,8 @@ export function answerFor(
       L > 0
         ? `${s} of ${plural(s, "them is", "them are")} ${copy.evidence}.${listedTail}${uncheckedTail}`
         : uncheckedTail.trim(),
-      SWAP_NOTE
+      copy.swapNote,
+      listedForms(" more")
     );
   }
 
@@ -625,9 +714,8 @@ export function answerFor(
   // a listing awaiting its check. A tail in mod is not a maybe: every checked
   // tail still says no, so that is "not yet", with the install as the news.
   const p = data.pipeline;
-  const sheet = p
-    ? `the United fleet progress sheet (fetched ${formatFactDate(isoDay(p.fetched_at))})`
-    : "";
+  const fetched = p ? formatFactDate(isoDay(p.fetched_at)) : "";
+  const sheet = p ? `the United fleet progress sheet (fetched ${fetched})` : "";
   const inMod = p?.in_mod ?? 0;
   const finished = p ? p.starlink_complete + p.verification_needed : 0;
   const modTail = inMod > 0 ? ` ${inMod} more being installed.` : "";
@@ -641,10 +729,14 @@ export function answerFor(
   }
 
   if (copy.checksEveryTail && K === 0) {
+    const install = `${inMod} ${plural(inMod, "is", "are")} being installed per ${sheet}.`;
     return build(
       "unknown",
       "Not checked yet.",
-      `None of ${copy.possessive} ${T} ${shorts} has been checked on united.com yet.${inMod > 0 ? ` ${inMod} ${plural(inMod, "is", "are")} being installed per ${sheet}.` : ""}`
+      `None of ${copy.possessive} ${T} ${shorts} has been checked on united.com yet.${inMod > 0 ? ` ${install}` : ""}`,
+      null,
+      [],
+      inMod > 0 ? { sentence: install, inMod, fetched } : null
     );
   }
 
@@ -667,10 +759,14 @@ export function answerFor(
   const checked =
     U > 0 ? `${T - U} checked on united.com, ${U} not yet` : "each checked on united.com";
   if (inMod > 0) {
+    const install = `The first ${inMod === 1 ? "install is" : `${inMod} installs are`} under way per ${sheet}.`;
     return build(
       "installing",
       `Not yet: 0 of ${T}.`,
-      `None of ${copy.possessive} ${T} ${shorts} has Starlink yet (${checked}). The first ${inMod === 1 ? "install is" : `${inMod} installs are`} under way per ${sheet}.`
+      `None of ${copy.possessive} ${T} ${shorts} has Starlink yet (${checked}). ${install}`,
+      null,
+      [],
+      { sentence: install, inMod, fetched }
     );
   }
 
@@ -700,6 +796,148 @@ export function answerSummary(
   const per = answer.headline.endsWith(`per ${copy.airline}.`) ? `, per ${copy.airline}` : "";
   const count = `${E} of ${copy.possessive} ${T} ${def.short}s ${plural(E, "has", "have")} Starlink (${pct(E, T)})${per}.`;
   return `${count} ${answer.sentence}`.trim();
+}
+
+/** The day that belongs to the count the summary quotes, as the page prints
+ * it: the airline's own date beside the airline's own figure ("updated Dec 1,
+ * 2026"), else the page's "As of" day. Our check day in front of the airline's
+ * figure would date it later than the airline did. */
+export function countDay(
+  answer: Pick<AircraftAnswer, "perAirline" | "official">,
+  pageDay: string | null
+): string | null {
+  return answer.perAirline && answer.official ? formatFactDate(answer.official.asOf) : pageDay;
+}
+
+export const TYPE_INVITATION = " See every tail and where they fly.";
+
+/** The install sheet named in two words, as the page's own line on it opens. */
+const SHEET_LABEL = "Progress sheet:";
+
+/**
+ * Every sentence of the answer that a snippet opening with `day` may shorten.
+ * The install sentence names the day its sheet was fetched, and a shorter
+ * form has no room for the parenthesis. Behind that same day the snippet's
+ * own day stands in for it. Behind any other, the short form says the fetch
+ * day itself: the sheet is kept for up to two weeks after its last fetch, and
+ * "one is being installed" behind today's date would date its news later
+ * than the sheet was read. "As of" that day, never "on" it: it is the day the
+ * sheet was read, not the day of the install. The last such form has no verb
+ * ("One being installed as of Dec 4, 2026."), so it is no longer than the
+ * "on" wording was.
+ *
+ * The figure is the community sheet's, so a form that names the sheet in
+ * fewer words ("Progress sheet: one is being installed.") stands between the
+ * one that says "per the progress sheet" and the bare figure.
+ */
+export function shortFormsFor(
+  answer: Pick<AircraftAnswer, "shortForms" | "installNews">,
+  day: string
+): SentenceForms[] {
+  const news = answer.installNews;
+  if (!news) return answer.shortForms;
+  const n = news.inMod;
+  const installing =
+    news.fetched === day
+      ? `${n === 1 ? "One is" : `${n} are`} being installed`
+      : `${n === 1 ? "One was" : `${n} were`} being installed as of ${news.fetched}`;
+  // "As of" is three characters longer than the "on" it replaced, and a
+  // description that just fitted lost its install news to the invitation.
+  // Behind another day one last form drops the verb and gets them back.
+  const bare =
+    news.fetched === day ? [] : [`${n === 1 ? "One" : n} being installed as of ${news.fetched}.`];
+  return [
+    ...answer.shortForms,
+    [
+      news.sentence,
+      `${installing} per the progress sheet.`,
+      `${SHEET_LABEL} ${lowerFirst(installing)}.`,
+      `${installing}.`,
+      ...bare,
+    ],
+  ];
+}
+
+/**
+ * What the install sheet adds to a count in the meta description: the tails
+ * being installed and those awaiting verification. Null when it adds nothing.
+ * The shorter forms keep both figures and drop the sheet's full name, then
+ * name it as a label ("Progress sheet: 5 more being installed, 2 awaiting
+ * verification."), and only then drop the sheet: the figures are a community
+ * sheet's, not ours. The long form states no fetch day, so none is lost.
+ */
+export function pipelineClauseForms(
+  pipeline: AircraftTypePageData["pipeline"],
+  kind: AircraftVerdictKind
+): SentenceForms | null {
+  if (!pipeline || !SHARE_KINDS.has(kind)) return null;
+  const parts = [
+    pipeline.in_mod > 0 ? `${pipeline.in_mod} more being installed` : "",
+    pipeline.verification_needed > 0 ? `${pipeline.verification_needed} awaiting verification` : "",
+  ].filter(Boolean);
+  if (parts.length === 0) return null;
+  const pending = parts.join(" and ");
+  return [
+    `${pending} per the United fleet progress sheet.`,
+    `${pending} per the progress sheet.`,
+    `${SHEET_LABEL} ${parts.join(", ")}.`,
+    `${pending}.`,
+  ];
+}
+
+/** `sentences` in the longest wording that fits `max`. Each in turn takes
+ * its longest form that still leaves room for the shortest forms of those
+ * after it, so the last sentence gives up its words first, and an earlier one
+ * only when that is not enough. Null when even the shortest forms run over. */
+function fitted(sentences: readonly SentenceForms[], max: number): string | null {
+  const shortestAfter = (i: number) =>
+    sentences.slice(i + 1).reduce((n, forms) => n + 1 + forms[forms.length - 1].length, 0);
+  let text = "";
+  for (const [i, forms] of sentences.entries()) {
+    const lead = text ? `${text} ` : "";
+    const form = forms.find((f) => lead.length + f.length + shortestAfter(i) <= max);
+    if (form === undefined) return null;
+    text = `${lead}${form}`;
+  }
+  return text;
+}
+
+/**
+ * The search snippet: the answer behind its count's day. It is read before
+ * the click, with no page around it to say how current the count is. The day
+ * costs a long answer its last words, so the snippet is cut by the sentence:
+ * as many of the answer's sentences, in order, as fit `max` whole, then the
+ * invitation if it fits too. A cut mid-sentence ends on a bare number or half
+ * a claim ("We've confirmed 0 on…").
+ *
+ * A sentence in `shortForms` takes a shorter wording where the long one would
+ * cost the snippet a sentence. A caveat on the count ("2 more are listed, not
+ * yet verified.") or the install news is part of the answer and the
+ * invitation is not: such a sentence is shortened before it is left off, and
+ * none is shortened to make room for the invitation.
+ *
+ * Null when the sentences that fit no longer name the type ("As of Dec 4,
+ * 2026, not verified yet." and nothing more): the day is not worth the
+ * answer, and the caller keeps the undated description. A verdict lowered
+ * behind the day must open with a plain word or a count, never a name.
+ */
+export function datedSnippet(
+  answer: string,
+  day: string,
+  max: number,
+  typeName: string,
+  shortForms: readonly SentenceForms[] = []
+): string | null {
+  const shorter = new Map(shortForms.map((forms) => [forms[0], forms]));
+  const sentences = `As of ${day}, ${lowerFirst(answer)}`
+    .split(/(?<=[.!?])\s+(?=[A-Z0-9])/)
+    .map((sentence): SentenceForms => shorter.get(sentence) ?? [sentence]);
+  let kept: string | null = null;
+  for (let n = sentences.length; n > 0 && kept === null; n--) {
+    kept = fitted(sentences.slice(0, n), max);
+  }
+  if (kept === null || !kept.includes(typeName)) return null;
+  return kept.length + TYPE_INVITATION.length <= max ? `${kept}${TYPE_INVITATION}` : kept;
 }
 
 export const TITLE_MAX = 60;
@@ -789,6 +1027,18 @@ export function targetFact(facts: RolloutFact[], slug: string): RolloutFact | nu
   return targets.find((f) => f.aircraftPages?.includes(slug)) ?? targets[0] ?? null;
 }
 
+/** The passed-target sentences that follow a target fact, with their leading
+ * space: only after the airline's fleet-wide target, since they speak of the
+ * whole fleet. A target stated for this type alone gets none. */
+export function fleetTargetNotes(
+  target: RolloutFact,
+  slug: string,
+  notes: readonly string[] | undefined
+): string {
+  if (!notes?.length || target.aircraftPages?.includes(slug)) return "";
+  return ` ${notes.join(" ")}`;
+}
+
 export interface TypeFaqItem {
   q: string;
   a: string;
@@ -801,6 +1051,10 @@ export interface TypeFaqOptions {
   freeAccess?: string | null;
   /** /is-starlink-free where that page serves. */
   freeHref?: string | null;
+  /** One sentence for each fleet-wide target whose day is over
+   * (passedTargetNotes): said after the airline's fleet-wide target, so a
+   * date that has passed is never left standing as the plan. */
+  targetNotes?: readonly string[];
 }
 
 /**
@@ -848,12 +1102,16 @@ export function aircraftTypeFaq(
       ? null
       : targetFact(facts, def.slug);
   if (target?.asOf) {
-    const scope = target.aircraftPages?.includes(def.slug)
+    const ownType = target.aircraftPages?.includes(def.slug);
+    const scope = ownType
       ? `${copy.possessive} stated target for the ${short}`
       : `${copy.possessive} fleet-wide target, which covers the ${short}`;
+    const notes = fleetTargetNotes(target, def.slug, opts.targetNotes);
     items.push({
       q: `When will every ${copy.airline} ${short} have Starlink?`,
-      a: `${scope} (${formatFactDate(target.asOf)}): ${factText(target)} Source: ${target.source.label}.`,
+      // The source follows the airline's words alone: what comes after it
+      // (what is held since a passed date, our count on that day) is ours.
+      a: `${scope} (${formatFactDate(target.asOf)}): ${factText(target)} Source: ${target.source.label}.${passedGoalSuffix(target)}${notes}`,
     });
   }
 

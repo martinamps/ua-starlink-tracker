@@ -2,14 +2,25 @@ import { TypeShareList } from "../../components/fleet/type-bars";
 import { homeHeadline } from "../../components/home/headline";
 import { RolloutPanel } from "../../components/home/rollout";
 import { LINK, StatInline } from "../../components/layout";
+import { statedTargetsAnswer } from "../../components/target-words";
 import { fmt, pct } from "../../components/ui/format";
 import { siteAirline } from "../registry";
 import { fleetTargetSentence } from "./fleet-target";
 import type { AirlineContent, ContentStats, HeroProps } from "./index";
+import { freeAndFleetNote } from "./opening-note";
 
 /** Rounded pace for copy; null means say nothing rather than a stale guess. */
 const installsPerMonth = (s: ContentStats): number | null =>
   s.installsPerMonth ? Math.round(s.installsPerMonth) : null;
+
+/** United's stated targets, each in the tense its own date gives it. Read
+ * from the dated targets the install pace page charts: "with more than 880
+ * expected by the end of 2026" stood here as a fixed sentence, and would have
+ * been in the present tense on 1 Jan 2027. With no targets handed over, the
+ * page that dates them is named and no date is given a tense. */
+const statedTargets = (s: ContentStats): string =>
+  (s.targets && statedTargetsAnswer(s.targets, "United")) ??
+  "United's stated targets are dated on the install pace page.";
 
 const express = (s: ContentStats) => s.fleetStats?.express ?? { starlink: 0, total: 0 };
 const mainline = (s: ContentStats) => s.fleetStats?.mainline ?? { starlink: 0, total: 0 };
@@ -41,6 +52,7 @@ const UAHero = ({ site, stats, fleetTypes }: HeroProps) => {
         <TypeShareList
           families={types.families}
           typeLinks={new Map(types.typeLinks.map((l) => [l.family, l]))}
+          airlineCounts={types.airlineCounts}
         />
       )}
     </RolloutPanel>
@@ -60,6 +72,15 @@ export const content: AirlineContent = {
     ...(s.asOf ? [<span key="updated">Updated {s.asOf}</span>] : []),
   ],
 
+  // The H1's count and share, dated, in the hero's own words for what it counts.
+  opening: (s, site) => {
+    const headline = homeHeadline(siteAirline(site), s.starlinkCount, s.totalCount);
+    if (!headline || !s.asOf) return null;
+    return `As of ${s.asOf}, ${fmt(s.starlinkCount)} of the ${fmt(s.totalCount)} United aircraft in the Starlink rollout (${headline.share}) have Starlink Wi-Fi.`;
+  },
+
+  openingNote: (_s, site) => freeAndFleetNote(site),
+
   intro: () => (
     <>
       United Airlines is adding Starlink Wi-Fi to its mainline and most United Express aircraft,
@@ -69,6 +90,7 @@ export const content: AirlineContent = {
   ),
 
   inAirLine: true,
+  homeRouteSearch: true,
 
   Hero: UAHero,
 
@@ -131,7 +153,8 @@ export const content: AirlineContent = {
           <a href="/chrome" className={LINK}>
             Chrome extension
           </a>{" "}
-          shows the same answer on Google Flights. United also has its own{" "}
+          marks flights whose assigned aircraft has Starlink on Google Flights. United also has its
+          own{" "}
           <a href={UA_OWN_TRACKER} className={LINK} target="_blank" rel="noopener noreferrer">
             Starlink tracker
           </a>
@@ -213,8 +236,7 @@ export const content: AirlineContent = {
           q: "When will all United flights have Starlink?",
           a: (s) => (
             <p>
-              United's target is to finish the rollout by the end of 2027, with more than 880
-              expected by the end of 2026. Reports say the ERJ-145s are not part of that plan. Today{" "}
+              {statedTargets(s)} Reports say the ERJ-145s are not part of that plan. Today{" "}
               {pct(s.starlinkCount, s.totalCount)} of the {fmt(s.totalCount)} aircraft in the
               rollout have it. The{" "}
               <a href="/timeline" className={LINK}>

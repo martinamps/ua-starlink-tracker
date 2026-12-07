@@ -6,9 +6,10 @@
  * hold neither. A trace or log that carries one again fails here.
  */
 
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { TRACER_OPTIONS, tracer } from "../src/observability/tracer";
 import { API_RATE_LIMIT, createApp } from "../src/server/app";
 import { LOG_DIR } from "../src/utils/logger";
@@ -25,6 +26,12 @@ const VISITOR_UA =
 const SECRETS = [VISITOR_V4, VISITOR_V6, FORWARDED_V4, VISITOR_UA, "VisitorMarker"];
 
 const app = createApp(openSnapshot());
+
+// The flight check below is for today, so it asks the lookup vendor which
+// plane flies UA123. What is held here is what a request writes about its
+// caller, so the vendor is a stand-in that knows nothing.
+beforeAll(() => setAssignmentFetcher(async () => []));
+afterAll(() => setAssignmentFetcher(null));
 
 type Captured = { name: string; tags: Record<string, unknown> };
 

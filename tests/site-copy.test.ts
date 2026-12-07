@@ -3,7 +3,7 @@
  * Shapes, not values: every assertion survives snapshot drift.
  */
 
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import React from "react";
 import ReactDOMServer from "react-dom/server";
 import { getContent } from "../src/airlines/content";
@@ -12,7 +12,7 @@ import { factsBySlug } from "../src/airlines/rollout-facts";
 import { renderFlightAnswer } from "../src/client/flight-answer";
 import CheckFlightPage, { type FlightFacts } from "../src/components/check-flight-page";
 import { LIVE_TV_TARGET_FACT } from "../src/components/live-tv-page";
-import { monthYear } from "../src/components/ui/format";
+import { longSourceDate, monthYear } from "../src/components/ui/format";
 import {
   flyertalkFirstSyncDays,
   getDailyInstalls,
@@ -35,10 +35,16 @@ const app = createApp(db);
 const UA = SITES.united.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
 afterAll(() => db.close());
+afterEach(() => setSystemTime());
 
 describe("install-rate dates", () => {
   test("month labels carry a four-digit year", () => {
     expect(monthYear("2027-05")).toBe("May 2027");
+  });
+
+  test("a source's date in a sentence spells the month and invents no day", () => {
+    expect(longSourceDate("2026-11-30")).toBe("November 30, 2026");
+    expect(longSourceDate("2026-11")).toBe("November 2026");
   });
 });
 
@@ -127,11 +133,16 @@ describe("FlyerTalk installs after the backfill", () => {
     const sdb = makeSyntheticDb();
     const ins = sdb.query(
       `INSERT INTO starlink_planes (TailNumber, aircraft, wifi, OperatedBy, fleet, airline, sheet_gid, DateFound)
-       VALUES (?, 'B737', 'Starlink', 'Test', 'mainline', 'AS', 'flyertalk_as', date('now', ?))`
+       VALUES (?, 'B737', 'Starlink', 'Test', 'mainline', 'AS', 'flyertalk_as', ?)`
     );
-    ins.run("N801BF", "-20 days");
-    ins.run("N802BF", "-20 days");
-    ins.run("N803LT", "-2 days");
+    // One reading of the clock for the three dates. Each insert used to ask
+    // SQLite for today: a UTC midnight between the first two gave the gid two
+    // first-sync days, and the second tail was no longer bulk.
+    const nowMs = Date.now();
+    const daysAgo = (n: number) => new Date(nowMs - n * 86400_000).toISOString().slice(0, 10);
+    ins.run("N801BF", daysAgo(20));
+    ins.run("N802BF", daysAgo(20));
+    ins.run("N803LT", daysAgo(2));
 
     const tails = getRecentInstalls(sdb, "AS", 50).map((r) => r.TailNumber);
     expect(tails).toEqual(["N803LT"]);
@@ -155,7 +166,11 @@ describe("homepage install pace", () => {
       `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, DateFound, TailNumber, OperatedBy, fleet, airline)
        VALUES ('Boeing 737-800', 'StrLnk', '0', ?, ?, 'United Airlines', 'mainline', 'UA')`
     );
+    // One reading of the clock, held while the pace is worked out and the
+    // home page drawn: left running, a month's turn between the two moved
+    // "the last full months" on by one and the page printed another pace.
     const now = new Date();
+    setSystemTime(now);
     let n = 0;
     for (let month = 1; month <= 4; month++) {
       for (let day = 1; day <= 20; day++) {
@@ -168,14 +183,16 @@ describe("homepage install pace", () => {
       equipped: 0,
       total: 0,
       targets: [],
-      nowMs: Date.now(),
+      nowMs: now.getTime(),
     }).paceMonthly;
     expect(pace).toBeGreaterThan(0);
     const { status, text } = await bodyOf(createApp(sdb), "/", UA);
     sdb.close();
     expect(status).toBe(200);
     const html = text.replace(/<!-- -->/g, "");
-    const headerEnd = html.indexOf("</header>");
+    // The header block runs to the flight form: on an airline home the dek and
+    // the strip follow </header> in a block of their own (PageHeader's phoneLead).
+    const headerEnd = html.indexOf('<div class="max-sm:-order-1">');
     expect(headerEnd).toBeGreaterThan(0);
     const header = html.slice(html.lastIndexOf("<header", headerEnd), headerEnd);
     expect(header).toContain(`~${Math.round(pace ?? 0)}</span> installs a month`);

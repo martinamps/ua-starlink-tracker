@@ -4,9 +4,10 @@
  * Page-level coverage (flags, tenancy) rides tenant-matrix + distribution.
  */
 
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { trackingMethod } from "../src/airlines/published-count";
 import { AIRLINES, SITES, publicAirlines } from "../src/airlines/registry";
+import { formatFactDate } from "../src/airlines/rollout-facts";
 import { airlinesWithTargetEntry, rolloutTargets } from "../src/airlines/targets";
 import {
   chartDescription,
@@ -18,11 +19,13 @@ import {
   requiredMonthlyPace,
 } from "../src/components/charts/rollout-math";
 import { createApp } from "../src/server/app";
+import { deadlinePassed } from "../src/utils/deadline";
 import {
   type DailyInstalls,
   type MonthlyInstalls,
   computeInstallRate,
   excludeMassWriteDays,
+  lateListingDays,
   zeroFillMonths,
 } from "../src/utils/install-rate";
 import { addFleet, bodyOf, makeSyntheticDb, openSnapshot } from "./helpers";
@@ -343,6 +346,55 @@ describe("excludeMassWriteDays", () => {
   });
 });
 
+describe("late listings", () => {
+  // 17 Nov 2026: our sheet read had failed every hour since 27 Oct, and its
+  // first good read listed 22 tails installed from 27 Oct on, in one day. The
+  // page called that a one-day data import and left the 22 out of its pace.
+  const lateNov = [
+    ...daily(["2026-08", 57], ["2026-09", 53], ["2026-10", 56], ["2026-11", 55]),
+    { day: "2026-11-17", installs: 22 },
+  ];
+  const DEC = Date.parse("2026-12-03T00:00:00Z");
+  const opts = { equipped: 749, total: 1639, targets: [TARGET], nowMs: DEC };
+
+  test("a catch-up day under a month's listings counts in the month it was listed", () => {
+    const stats = computeInstallRate({ ...opts, daily: lateNov });
+    expect(stats.lateDays).toEqual([{ day: "2026-11-17", installs: 22 }]);
+    expect(stats.excludedDays).toEqual([]);
+    expect(stats.months.find((m) => m.month === "2026-11")?.installs).toBe(77);
+    expect(stats.paceMonthly).toBe(Math.round(((53 + 56 + 77) / 3) * 10) / 10);
+    expect(stats.days.some((d) => d.day === "2026-11-17" && d.installs === 22)).toBe(true);
+  });
+
+  test("the page and the chart say it was listed late, not imported", () => {
+    const stats = computeInstallRate({ ...opts, daily: lateNov });
+    const model = chartModel(stats);
+    if (!model) throw new Error("no chart");
+    expect(model.series.imports).toEqual([]);
+    const said = chartDescription(model, "United");
+    expect(said).toContain(
+      "22 aircraft were listed late, all on Nov 17, 2026: installs from the weeks before that reached our list together, counted in the month we listed them."
+    );
+    expect(said).not.toContain("data import");
+  });
+
+  test("an import of months of history stays out", () => {
+    // 2025-12-03: 121 against ~23 a month in the three months before.
+    const series = [
+      ...daily(["2025-09", 25], ["2025-10", 21], ["2025-11", 22]),
+      { day: "2025-12-03", installs: 121 },
+    ];
+    const stats = computeInstallRate({ ...opts, daily: series });
+    expect(stats.excludedDays).toEqual([{ day: "2025-12-03", installs: 121 }]);
+    expect(stats.lateDays).toEqual([]);
+  });
+
+  test("a day with no month before it has nothing to weigh against", () => {
+    const day = { day: "2026-04-21", installs: 90 };
+    expect(lateListingDays([day], [])).toEqual({ late: [], imports: [day] });
+  });
+});
+
 describe("rollout chart math", () => {
   const stats = computeInstallRate({
     daily: [
@@ -511,16 +563,72 @@ describe("/install-rate page", () => {
   });
 });
 
+describe("/install-rate with a day of late listings", () => {
+  const UA = SITES.united.canonicalHost;
+  let page: string;
+
+  // 40 a month over the last three full months, then 30 listed on one day of
+  // the last: a stretch of slow reads caught up. The months are counted back
+  // from one reading of the clock, held while the page is drawn: left running,
+  // a month's turn between the seeding and the page moved "the last full
+  // month" on by one, and the pace was of other months.
+  beforeAll(async () => {
+    const db = makeSyntheticDb();
+    const now = new Date();
+    setSystemTime(now);
+    const listing = db.query(
+      `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, airline)
+       VALUES ('Boeing 737-900', 'Starlink', '5', '', ?, ?, 'United Airlines', 'mainline', 'Starlink', 'UA')`
+    );
+    let n = 0;
+    const list = (day: Date) => {
+      const tail = `N${10000 + n++}`;
+      listing.run(day.toISOString().slice(0, 10), tail);
+      addFleet(db, tail, "confirmed", { verifiedWifi: "Starlink" });
+    };
+    for (let back = 4; back >= 1; back--) {
+      for (let i = 0; i < 40; i++)
+        list(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - back, 1 + (i % 27))));
+    }
+    for (let i = 0; i < 30; i++)
+      list(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 28)));
+    for (let i = n; i < 1000; i++)
+      addFleet(db, `N${50000 + i}`, "negative", { verifiedWifi: "Viasat" });
+    const meta = db.query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)");
+    for (const key of ["totalAircraftCount", "mainlineTotal", "combinedTotal"]) {
+      meta.run(`UA:${key}`, "1000");
+    }
+    meta.run("UA:expressTotal", "0");
+    meta.run("UA:lastUpdated", now.toISOString());
+    page = (await bodyOf(createApp(db), "/install-rate", UA)).text
+      .replace(/<!-- -->/g, "")
+      .replace(/&#x27;/g, "'");
+    db.close();
+  });
+  afterAll(() => setSystemTime());
+
+  test("names the day as listed late and counts it in the pace", () => {
+    expect(page).toContain("30 aircraft were listed late, all on ");
+    expect(page).not.toContain("data import");
+    expect(page).toContain("pace of about 50 a month");
+  });
+});
+
 describe("/install-rate with a running pace", () => {
   const UA = SITES.united.canonicalHost;
   let page: string;
   let fleet: string;
   let rows: string[];
+  let clock: number;
 
   // 40 dated installs in each of the last six full months, on a fleet of 1,000.
+  // One reading of the clock, held while the pages are drawn: `clock` below
+  // is that reading, and left running, the end of a target's day between it
+  // and the page turned that target's row from "Due" to "Was due".
   beforeAll(async () => {
     const db = makeSyntheticDb();
     const now = new Date();
+    setSystemTime(now);
     const listing = db.query(
       `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, airline)
        VALUES ('Boeing 737-900', 'StrLnk', '5', 'mainline', ?, ?, 'United Airlines', 'mainline', 'Starlink', 'UA')`
@@ -548,21 +656,29 @@ describe("/install-rate with a running pace", () => {
     const text = (html: string) => html.replace(/<!-- -->/g, "").replace(/&#x27;/g, "'");
     page = text((await bodyOf(app, "/install-rate", UA)).text);
     fleet = text((await bodyOf(app, "/fleet", UA)).text);
-    rows = [...page.matchAll(/<p class="mt-1 text-sm text-secondary">(Due [^<]*)<\/p>/g)].map(
-      (m) => m[1]
-    );
+    rows = [
+      ...page.matchAll(/<p class="mt-1 text-sm text-secondary">((?:Due|Was due) [^<]*)<\/p>/g),
+    ].map((m) => m[1]);
+    clock = now.getTime();
     db.close();
   });
+  afterAll(() => setSystemTime());
 
-  test("the fixture has open targets with a month of ours beside them", () => {
-    expect(rows.length).toBeGreaterThan(0);
+  test("every stated target has its row, with a month of ours beside one", () => {
+    expect(rows.length).toBe(rolloutTargets("UA").length);
     expect(rows.some((r) => /reached in [A-Z][a-z]{2} \d{4}/.test(r))).toBe(true);
   });
 
   test("each month of ours carries the pace and the months it was measured over", () => {
-    // "Due <date> · N to go" is the airline's date and our count; anything
-    // after that is ours to qualify.
-    for (const ours of rows.flatMap((r) => r.split(" · ").slice(2))) {
+    // "Due <date> · N to go" is the airline's date and our count (after the
+    // date: our count that day, then "N to go now"); anything after that is
+    // ours to qualify.
+    const qualified = (r: string) => {
+      const parts = r.split(" · ");
+      return parts.slice(parts.findIndex((x) => /^[\d,]+ to go( now)?$/.test(x)) + 1);
+    };
+    expect(rows.flatMap(qualified).length).toBeGreaterThan(0);
+    for (const ours of rows.flatMap(qualified)) {
       expect(ours).toMatch(
         /^(reached in [A-Z][a-z]{2} \d{4} if|more than four years out at) the [A-Z][a-z]{2}.*\d{4} pace of about [\d,]+ a month( holds)?$/
       );
@@ -574,7 +690,20 @@ describe("/install-rate with a running pace", () => {
   test("the page says the month is no forecast, and an airline's own date stays credited", () => {
     expect(page).toContain("that pace carried forward unchanged, not a forecast");
     for (const t of rolloutTargets("UA")) expect(page).toContain(t.source.url);
-    expect(rows.every((r) => r.startsWith("Due "))).toBe(true);
+    // A date still ahead is "Due"; one whose day is over is "Was due", with
+    // our count for that day in place of a verdict. This database stored no
+    // day's count, so the figure is a read-back and is said as one.
+    for (const t of rolloutTargets("UA")) {
+      const row = rows.find((r) => r.includes(formatFactDate(t.deadline)));
+      if (deadlinePassed(t.deadline, clock)) {
+        expect(row).toStartWith(
+          `Was due ${formatFactDate(t.deadline)} · we stored no count for that day; read back from today's list by listing date, it comes to `
+        );
+        expect(row).not.toContain("stood at");
+      } else {
+        expect(row).toStartWith(`Due ${formatFactDate(t.deadline)} · `);
+      }
+    }
   });
 
   test("the page opens with the traveller's question, United's target and our month", () => {
@@ -582,14 +711,21 @@ describe("/install-rate with a running pace", () => {
     expect(h1).toBe("When will United have free Wi-Fi on every plane?");
     const dek = page.match(/<\/h1>\s*<p[^>]*>([\s\S]*?)<\/p>/)?.[1].replace(/<[^>]+>/g, "") ?? "";
     const whole = rolloutTargets("UA").find((t) => t.fractionOfTracked === 1);
+    const over = deadlinePassed(whole?.deadline ?? "", clock);
     expect(dek).toStartWith(
-      "United says its whole fleet will have Starlink Wi-Fi, free for MileagePlus members, by the end of 2027 (stated "
+      `United ${over ? "said its whole fleet would" : "says its whole fleet will"} have Starlink Wi-Fi, free for MileagePlus members, by the end of 2027 (stated `
     );
+    if (over) {
+      expect(dek).toMatch(
+        /\); we stored no count for Dec 31, 2027; read back from today's list by listing date, it comes to [\d,]+, /
+      );
+    } else expect(dek).not.toContain("read back");
+    expect(dek).not.toContain("stood at");
     expect(dek).toContain(whole?.source.title ?? "no whole-fleet target");
     expect(page).toContain(`href="${whole?.source.url}"`);
     // Our month is the same one the target's row gives, said the same way.
-    const row = rows.find((r) => r.startsWith("Due Dec 31, 2027"));
-    const ours = row?.split(" · ")[2];
+    const row = rows.find((r) => r.includes("ue Dec 31, 2027"));
+    const ours = row?.split(" · ").find((x) => x.startsWith("reached in "));
     expect(ours).toMatch(/^reached in [A-Z][a-z]{2} \d{4} if /);
     expect(dek).toEndWith(
       `; our count reaches the whole fleet in ${ours?.replace(/^reached in /, "")}.`

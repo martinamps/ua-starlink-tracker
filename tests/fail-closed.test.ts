@@ -38,10 +38,11 @@ import {
   upsertQatarEquipmentHistory,
 } from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
-import { checkOne } from "../src/scripts/alaska-verifier";
+import { checkOne, makeAlaskaTick } from "../src/scripts/alaska-verifier";
 import { ingestQatarSchedule } from "../src/scripts/qatar-schedule-ingester";
 import { runSheetScrape } from "../src/scripts/sheet-scrape";
 import type { FleetStats } from "../src/types";
+import { createOutageBreaker } from "../src/utils/job-runner";
 import type { fetchAllSheets } from "../src/utils/utils";
 import { addFleet, addFlight, addQatarRow, makeSyntheticDb, stubPredict, utc } from "./helpers";
 
@@ -243,13 +244,20 @@ describe("alaska-verifier checkOne", () => {
     });
     // 05:30Z = 21:30 the PREVIOUS day in the LA fallback zone, but 00:30 on
     // the UTC date at an unmapped eastern station — the published local date
-    // is one day AFTER the computed fallback date.
-    addFlight(db, "N654QX", "AS123", "ZZZ", utc("2027-01-15T05:30:00Z"), { airline: "AS" });
+    // is one day AFTER the computed fallback date. The day is three days
+    // from the clock: a day typed in here (2027-01-15) passed, and the flight
+    // was then no longer one the verifier looks up. One reading of the clock,
+    // so the three days stay a day apart across 00:00 UTC.
+    const clock = Date.now();
+    const dayFromNow = (days: number) =>
+      new Date(clock + days * 86400_000).toISOString().slice(0, 10);
+    const published = dayFromNow(3);
+    addFlight(db, "N654QX", "AS123", "ZZZ", utc(`${published}T05:30:00Z`), { airline: "AS" });
 
     const tried: string[] = [];
     const stub = (async (_fn: string, date: string): Promise<AlaskaFlightStatus | null> => {
       tried.push(date);
-      if (date !== "2027-01-15") return null;
+      if (date !== published) return null;
       return {
         flightNumber: "AS123",
         tailNumber: "N654QX",
@@ -264,9 +272,116 @@ describe("alaska-verifier checkOne", () => {
 
     const result = await checkOne(db, "AS", stub);
 
-    expect(tried).toEqual(["2027-01-14", "2027-01-13", "2027-01-15"]);
+    expect(tried).toEqual([dayFromNow(2), dayFromNow(1), published]);
     expect(result).toBe("success");
     expect(fleetRow(db, "N654QX").starlink_status).toBe("confirmed");
+    db.close();
+  });
+
+  // Production, 1 Dec 2026: N390HA's next flight was a ferry leg whose status
+  // page never parses. It stayed at the head of HA's queue, was fetched every
+  // HA turn, tripped the outage breaker, and no other HA tail was checked.
+  describe("one unreadable flight", () => {
+    const now = Math.floor(Date.now() / 1000);
+
+    function setupFerryAndRegular(db: Database) {
+      addFleet(db, "N390HA", "confirmed", {
+        airline: "HA",
+        aircraftType: "Airbus A330-243",
+        verifiedAt: STALE_AT - 86400, // stalest: head of the queue
+      });
+      addFlight(db, "N390HA", "AS9980", "SIN", now + 4 * 86400, { airline: "HA" });
+      addFleet(db, "N391HA", "confirmed", {
+        airline: "HA",
+        aircraftType: "Airbus A330-243",
+        verifiedAt: STALE_AT,
+      });
+      addFlight(db, "N391HA", "HA850", "HNL", now + 6 * 3600, { airline: "HA" });
+    }
+
+    function ferryFailsStub(fetched: string[]) {
+      return (async (flightNumber: string): Promise<AlaskaFlightStatus | null> => {
+        fetched.push(flightNumber);
+        if (flightNumber === "9980") throw new Error("alaska-status 9980: unparseable payload");
+        return {
+          flightNumber: "850",
+          tailNumber: "N391HA",
+          carrierCode: "HA",
+          equipmentType: "A330-200",
+          equipmentName: null,
+          operatingAirlineCode: "HA",
+          isHawaiian: true,
+          codeshares: [],
+        };
+      }) as unknown as typeof fetchAlaskaFlightStatus;
+    }
+
+    test("is fetched once, then the next due tail takes the turn and the breaker stays shut", async () => {
+      const db = makeSyntheticDb();
+      setupFerryAndRegular(db);
+      const fetched: string[] = [];
+      const stub = ferryFailsStub(fetched);
+      const results: string[] = [];
+      const tick = makeAlaskaTick(db, ["HA"], {
+        check: async (d, airline) => {
+          const r = await checkOne(d, airline, stub);
+          results.push(r);
+          return r;
+        },
+        breakerFor: () => createOutageBreaker(5, 10),
+      });
+
+      for (let i = 0; i < 8; i++) await tick();
+
+      expect(fetched).toEqual(["9980", "850"]);
+      expect(results).toEqual(["error", "success"]);
+      expect(fleetRow(db, "N391HA").verified_at).toBeGreaterThan(STALE_AT);
+      expect(fleetRow(db, "N390HA").verified_at).toBe(STALE_AT - 86400);
+      db.close();
+    });
+
+    test("comes due again once the hold has passed", async () => {
+      const db = makeSyntheticDb();
+      setupFerryAndRegular(db);
+      await checkOne(db, "HA", ferryFailsStub([]));
+      expect(getNextAlaskaVerifyTarget(db, "HA")?.tail_number).toBe("N391HA");
+
+      db.query(
+        "UPDATE starlink_verification_log SET checked_at = ? WHERE tail_number = 'N390HA'"
+      ).run(now - 7 * 3600);
+      expect(getNextAlaskaVerifyTarget(db, "HA")?.tail_number).toBe("N390HA");
+      db.close();
+    });
+
+    test("a failure holds only its own tail, whatever the airline", async () => {
+      const db = makeSyntheticDb();
+      setupFerryAndRegular(db);
+      setupTarget(db, "AS", "N644AS", "Boeing 737-890");
+      await checkOne(db, "HA", ferryFailsStub([]));
+      expect(getNextAlaskaVerifyTarget(db, "AS")?.tail_number).toBe("N644AS");
+      db.close();
+    });
+  });
+
+  test("a site outage still trips the breaker: each failure is a different tail", async () => {
+    const db = makeSyntheticDb();
+    for (let i = 0; i < 8; i++) setupTarget(db, "AS", `N60${i}AS`, "Boeing 737-890");
+    const tails = new Set<string>();
+    let checks = 0;
+    const tick = makeAlaskaTick(db, ["AS"], {
+      check: async (d, airline) => {
+        checks++;
+        const target = getNextAlaskaVerifyTarget(d, airline);
+        if (target) tails.add(target.tail_number);
+        return checkOne(d, airline, failingStatus);
+      },
+      breakerFor: () => createOutageBreaker(5, 10),
+    });
+
+    for (let i = 0; i < 12; i++) await tick();
+
+    expect(checks).toBe(5); // tripped on the 5th; the next 7 turns are skipped
+    expect(tails.size).toBe(5);
     db.close();
   });
 });

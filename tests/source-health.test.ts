@@ -349,6 +349,7 @@ describe("what is watched", () => {
       expect(watched).toContain(`alaska_site/${a.code}`);
     }
     expect(watched).toContain("sheet_scrape/UA");
+    expect(watched).toContain("sheet_tabs/UA");
     expect(watched).toContain("united_site/UA");
     expect(watched).toContain("flight_schedule/ALL");
     db.close();
@@ -522,6 +523,32 @@ describe("an answer with nothing in it is a failure", () => {
     const notice = about(r.sent, "sheet_scrape");
     expect(notice.length).toBe(1);
     expect(notice[0]).toContain("`refused`");
+    db.close();
+  });
+
+  test("sheet scrape: a read that holds a tab stays good, and the hold alarms on its own", async () => {
+    withWebhook();
+    const db = makeSyntheticDb();
+    const holding = (async () => ({
+      totalAircraftCount: 900,
+      starlinkAircraft: [
+        { TailNumber: "N811SK", WiFi: "StrLnk", sheet_gid: "11", fleet: "express" },
+      ],
+      fleetStats: STATS,
+      modNotes: [],
+      sheetOrder: [],
+      held: [{ gid: 13, fleet: "express", reason: "vanished" }],
+      readTails: new Set(["N811SK"]),
+    })) as unknown as typeof fetchAllSheets;
+
+    const started = Date.now();
+    expect((await runSheetScrape(db, holding)).outcome).toBe("success");
+    expect(readSourceState(db, "sheet_scrape", "UA")?.lastSuccessAt).not.toBeNull();
+    expect(readSourceState(db, "sheet_tabs", "UA")?.lastFailureKind).toBe("partial");
+
+    const r = recorder();
+    await checkSourceHealth(db, { now: started + 7 * HOUR, notify: r.notify });
+    expect(about(r.sent, "sheet_tabs").length).toBe(1);
     db.close();
   });
 

@@ -21,11 +21,19 @@ import {
   seenOnDays,
   weekdayName,
 } from "../components/ui/format";
+import type { PlanVia } from "../observability/view-words";
 import { orList, placeCodeAirports } from "../utils/airport-aliases";
 import type { AirportBox, attachAirportBox } from "./airport-picker";
 import { esc } from "./esc";
 import { HINT_ERROR, HINT_PLAIN } from "./hint-classes";
 import { renderRouteFlights } from "./route-flights";
+import {
+  arrivedFresh,
+  arrivedPlanView,
+  countPlanView,
+  onceLookedAt,
+  planFound,
+} from "./view-count";
 
 interface Leg {
   /** Usual local times at each end ("8:15 AM"), when on record. */
@@ -74,10 +82,13 @@ interface Baseline {
   expected_starlink_hours: number;
 }
 
-interface PlanBody {
+/** /api/plan-route's body, as far as the page draws it. */
+export interface PlanBody {
   itineraries?: Itinerary[];
-  baseline?: Baseline;
+  baseline?: Baseline | null;
   message?: string;
+  /** The API's refusal of the search itself (an airport it does not know). */
+  error?: string;
 }
 
 const TIER_COLOR = {
@@ -255,7 +266,7 @@ function renderItinerary(it: Itinerary, rank: number): string {
 
 /** The nonstop every connection is traded against: without it a 9h two-stop
  * at 94% reads as strictly better than a 5.7h nonstop. */
-function baselineHtml(b: Baseline | undefined): string {
+function baselineHtml(b: Baseline | null | undefined): string {
   if (!b || typeof b.duration_hours !== "number") return "";
   if (b.duration_source === "great_circle") {
     return `<div class="text-xs text-muted mb-3 leading-relaxed">No United nonstop on this pair, so every option connects (~${fmtHours(b.duration_hours)} straight-line for reference).</div>`;
@@ -266,6 +277,9 @@ function baselineHtml(b: Baseline | undefined): string {
       : "Nonstop baseline: ~";
   return `<div class="text-xs text-muted mb-3 leading-relaxed">${label}${flightLabel(b.probability, b.n_observations ?? 1)} Starlink · ~${fmtHours(b.expected_starlink_hours)} Starlink of ~${fmtHours(b.duration_hours)} flying</div>`;
 }
+
+/** The card a one-sentence answer is drawn in. */
+const NOTE_CARD = '<div class="bg-surface border border-subtle rounded-lg p-6 text-center"';
 
 /**
  * Itineraries ranked as the API ranks them. When the nonstop board above has
@@ -293,11 +307,35 @@ export function renderResults(
       (soft
         ? "No connection between these airports has Starlink on its legs."
         : "No same-day connection adds meaningful Starlink time without a long detour.");
-    out.innerHTML = `<div class="bg-surface border border-subtle rounded-lg p-6 text-center"><p class="text-sm text-muted">${esc(message)}</p>${baselineHtml(data.baseline)}</div>`;
+    out.innerHTML = `${NOTE_CARD}><p class="text-sm text-muted">${esc(message)}</p>${baselineHtml(data.baseline)}</div>`;
     return;
   }
   const baseline = itins.some((i) => i.via.length === 0) ? "" : baselineHtml(data.baseline);
   out.innerHTML = `${baseline}${itins.map((it, i) => renderItinerary(it, i + 1)).join("")}`;
+}
+
+/** The status the server answers past its per-minute cap on API calls from one address. */
+const REFUSED_STATUS = 429;
+
+/**
+ * The plan call's answer. A call the server refused carries no plan, and read
+ * as one it drew "No same-day connection…": a sentence about the route, where
+ * nothing had been looked up.
+ */
+export async function readPlan(
+  r: Pick<Response, "status" | "json">
+): Promise<PlanBody | "refused"> {
+  if (r.status === REFUSED_STATUS) return "refused";
+  return (await r.json()) as PlanBody;
+}
+
+/**
+ * A refused search says so, and when to try again: the cap is counted over a
+ * minute. The nonstop board may still stand above it, from the browser's own
+ * copy of an earlier answer.
+ */
+export function renderRefused(out: Pick<HTMLElement, "innerHTML">): void {
+  out.innerHTML = `${NOTE_CARD} role="alert"><p class="text-sm text-secondary">Too many searches from your connection in the last minute, so this search was not finished. Please try again in a minute.</p></div>`;
 }
 
 /** Three letters, or a four-letter ICAO spelling: what the boxes took before names. */
@@ -313,12 +351,16 @@ const NAME_MAX = 40;
  */
 export function wireAirportNames(
   form: HTMLFormElement,
-  boxes: HTMLInputElement[]
+  boxes: HTMLInputElement[],
+  /** The boxes arrive holding a search the page has already answered. */
+  searched = false
 ): (box: HTMLInputElement) => Promise<string | null> {
   const src = form.dataset.pickerSrc;
   const asTyped = (box: HTMLInputElement) => Promise.resolve(box.value.trim().toUpperCase());
   if (!src) return asTyped;
   const prefer = (form.dataset.busyAirports ?? "").split(" ").filter(Boolean);
+  const servedHere = new Set((form.dataset.servedAirports ?? "").split(" ").filter(Boolean));
+  const served = (code: string) => servedHere.has(code);
   const status = document.getElementById("airport-status");
   const announce = (text: string) => {
     if (status) status.textContent = text;
@@ -343,6 +385,7 @@ export function wireAirportNames(
   const attached = new Map<HTMLInputElement, AirportBox>();
   // A code sent before the picker arrived: it must not open a list over the results.
   const sentAsTyped = new Map<HTMLInputElement, string>();
+  if (searched) for (const box of boxes) sentAsTyped.set(box, box.value);
   let loading: Promise<void> | null = null;
   const load = () => {
     loading ??= new Promise<void>((done) => {
@@ -355,7 +398,10 @@ export function wireAirportNames(
           const { list, hint } = parts(box);
           if (attach && list && hint) {
             const openNow = sentAsTyped.get(box) !== box.value;
-            attached.set(box, attach({ input: box, list, hint, announce, prefer, openNow }));
+            attached.set(
+              box,
+              attach({ input: box, list, hint, announce, prefer, openNow, served })
+            );
           }
         }
         done();
@@ -373,6 +419,11 @@ export function wireAirportNames(
   };
   form.addEventListener("focusin", load, { once: true });
   form.addEventListener("pointerdown", load, { once: true });
+  // A press on the search button leaves the focus in the box, as a press on
+  // the list does. On a phone the open list holds the button down the page:
+  // were the box to blur, the list would close and the button move away from
+  // under the finger before the tap landed. Sending the form closes the list.
+  form.querySelector('[type="submit"]')?.addEventListener("mousedown", (e) => e.preventDefault());
   // The line under a box while the picker is not there to write it.
   const say = (box: HTMLInputElement, text: string, error = false) => {
     const { hint } = parts(box);
@@ -403,7 +454,12 @@ export function wireAirportNames(
     }
     await load();
     const picker = attached.get(box);
-    if (picker) return picker.resolve();
+    if (picker) {
+      const code = picker.resolve();
+      // The count of matches from the typing is not left behind a settled box.
+      if (code) announce("");
+      return code;
+    }
     // Without the list, the city's airports are still known: one is searched,
     // several are named for the visitor to type.
     if (cityAirports?.length === 1) {
@@ -427,6 +483,40 @@ export function wireAirportNames(
   };
 }
 
+/** The answer counts as in view once its top is this far up the screen. */
+const ANSWER_IN_VIEW = 0.8;
+/**
+ * After a search sent from the stacked form, only an answer already near the
+ * top stays put. The visitor has often scrolled down to reach the button (an
+ * open airport list holds it below the first screen), and the answer then
+ * starts in the lower third: "in view" by the measure above, with the form
+ * just used filling the rest of the screen.
+ */
+const ANSWER_AT_TOP = 0.25;
+/** The form's boxes sit side by side from Tailwind's sm up; under it they stack. */
+const SIDE_BY_SIDE = "(min-width: 40rem)";
+/** A screen worked by touch: its keyboard is drawn over the page while a box holds the focus. */
+const TOUCH_SCREEN = "(pointer: coarse)";
+
+/**
+ * On a phone the filled form takes the first screen and the answer starts at
+ * its bottom edge, so a search looked like it had done nothing. The answer is
+ * brought to the top when it starts that low; where it already shows (a wide
+ * screen, a short form) nothing moves.
+ */
+function bringAnswerIntoView(
+  board: HTMLElement | null,
+  out: HTMLElement,
+  smooth: boolean,
+  inView = ANSWER_IN_VIEW
+): void {
+  const target = board && board.childElementCount > 0 ? board : out;
+  if (target.childElementCount === 0) return;
+  if (target.getBoundingClientRect().top < window.innerHeight * inView) return;
+  const calm = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  target.scrollIntoView({ block: "start", behavior: smooth && !calm ? "smooth" : "auto" });
+}
+
 export function wireRoutePlanner(): void {
   const form = document.getElementById("route-form") as HTMLFormElement | null;
   const out = document.getElementById("route-results");
@@ -434,26 +524,60 @@ export function wireRoutePlanner(): void {
   const destInput = document.getElementById("destination") as HTMLInputElement | null;
   const dateInput = document.getElementById("travel-date") as HTMLInputElement | null;
   const board = document.getElementById("route-flights");
+  // Hidden, and in the page from the start: what a screen reader is told.
+  const status = document.getElementById("airport-status");
   if (!form || !out || !originInput || !destInput) return;
-  const codeOf = wireAirportNames(form, [originInput, destInput]);
+  // The server drew this address's search: the page already holds its answer.
+  const drawn = form.dataset.drawn !== undefined;
+  const codeOf = wireAirportNames(form, [originInput, destInput], drawn);
   const params = new URLSearchParams(window.location.search);
-  if (params.get("origin") && params.get("destination")) {
-    originInput.value = (params.get("origin") ?? "").toUpperCase().slice(0, NAME_MAX);
+  const named = (params.get("origin") ?? "").toUpperCase().slice(0, NAME_MAX);
+  if (drawn) {
+    // A reload can restore text typed after the search; the boxes say what
+    // the answer below is for.
+    originInput.value = originInput.defaultValue;
+    destInput.value = destInput.defaultValue;
+    if (dateInput) dateInput.value = dateInput.defaultValue;
+    if (arrivedFresh()) bringAnswerIntoView(board, out, false);
+    if (form.dataset.plan) arrivedPlanView(form.dataset.plan === "found");
+  } else if (params.get("origin") && params.get("destination")) {
+    originInput.value = named;
     destInput.value = (params.get("destination") ?? "").slice(0, NAME_MAX);
     if (dateInput) dateInput.value = params.get("date") ?? "";
-  } else if (params.get("origin")) {
+  } else if (named) {
     // An airport page's "plan a trip from here": the origin arrives filled in.
-    originInput.value = (params.get("origin") ?? "").toUpperCase().slice(0, NAME_MAX);
+    originInput.value = named;
     destInput.focus();
   }
   // A newer search aborts the one in flight, so a slow answer can't land last.
   let inFlight: AbortController | null = null;
-  const search = async () => {
+  // A slow answer finds a visitor who has gone back into the form: a press on
+  // a box, or more typing. Scrolling then took the box they were in off the
+  // top of the screen. The focus alone can't tell: with a mouse the box keeps
+  // it from before the search, and that answer is still brought into view.
+  // A click, not a pointerdown: a finger that scrolls the page starts on the
+  // form more often than not, and is no return to it.
+  let backInForm = false;
+  for (const back of ["click", "focusin", "input"]) {
+    form.addEventListener(back, () => {
+      backInForm = true;
+    });
+  }
+  const search = async (via: PlanVia) => {
     if (!originInput.value.trim() || !destInput.value.trim()) return;
     // One box at a time: a box that needs a choice takes the focus.
     const origin = await codeOf(originInput);
     const dest = origin ? await codeOf(destInput) : null;
     if (!origin || !dest) return;
+    // The search is on its way, and the box has done its work. On a phone the
+    // keyboard stays up for as long as a box holds the focus, over the lower
+    // half of the answer. With a mouse the focus stays where it is: a
+    // keyboard user keeps their place in the form.
+    const held = document.activeElement;
+    if ((held === originInput || held === destInput) && window.matchMedia(TOUCH_SCREEN).matches) {
+      held.blur();
+    }
+    backInForm = false;
     inFlight?.abort();
     const ctrl = new AbortController();
     inFlight = ctrl;
@@ -465,25 +589,50 @@ export function wireRoutePlanner(): void {
     const boardReq = fetch(`/api/route-flights?${query}&history=1`, { signal: ctrl.signal })
       .then((r) => (r.ok ? (r.json() as Promise<RouteFlightBoard>) : null))
       .catch(() => null);
-    const planReq = fetch(`/api/plan-route?${query}`, { signal: ctrl.signal }).then(
-      (r) => r.json() as Promise<PlanBody>
-    );
+    const planReq = fetch(`/api/plan-route?${query}`, { signal: ctrl.signal }).then(readPlan);
     Promise.all([boardReq, planReq])
       .then(([b, plan]) => {
         if (ctrl.signal.aborted) return;
         const rows = b ? renderRouteFlights(b) : "";
         if (board) board.innerHTML = rows;
-        renderResults(out, plan, rows !== "");
+        if (plan === "refused") renderRefused(out);
+        else {
+          renderResults(out, plan, rows !== "");
+          // An answer to the search, whatever it lists; a refusal and a
+          // failure are none, of the nonstop board too: with that unanswered
+          // and no connection listed, nobody looked and found none. The
+          // search the page ran for its own address is a view only on a
+          // fresh arrival, like an answer the server drew.
+          const found = plan.error
+            ? null
+            : planFound(b ? rows !== "" : null, plan.itineraries?.length ?? 0);
+          if (found !== null) {
+            if (via === "form") onceLookedAt(() => countPlanView(via, found));
+            else arrivedPlanView(found);
+          }
+          // The answer is drawn far from the focus, and silently: say that it
+          // has come, or the one sentence that stands in its place. A refusal
+          // and a failure speak for themselves, as alerts.
+          if (status) {
+            status.textContent =
+              rows || plan.itineraries?.length
+                ? `Flights from ${origin} to ${dest} are listed below the form.`
+                : out.textContent;
+          }
+        }
+        if (backInForm) return;
+        const stacked = !window.matchMedia(SIDE_BY_SIDE).matches;
+        bringAnswerIntoView(board, out, true, stacked ? ANSWER_AT_TOP : ANSWER_IN_VIEW);
       })
       .catch(() => {
         if (ctrl.signal.aborted) return;
         out.innerHTML =
-          '<div class="text-sm text-danger text-center">Something went wrong. Please try again.</div>';
+          '<div class="text-sm text-danger text-center" role="alert">Something went wrong. Please try again.</div>';
       });
   };
   form.addEventListener("submit", (e) => {
     e.preventDefault();
-    search();
+    search("form");
   });
-  if (originInput.value && destInput.value) search();
+  if (!drawn && originInput.value && destInput.value) search("link");
 }

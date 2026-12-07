@@ -254,6 +254,7 @@ const TAIL_SAMPLES: Record<string, string> = {
   EI: "EI-EIN",
   VS: "G-VLUX",
   SK: "SE-ROA",
+  ZG: "JA822J",
 };
 
 describe("tail patterns", () => {

@@ -250,6 +250,7 @@ src/database/sql/                   # equipped predicate, shared fragments, time
 src/scripts/starlink-verifier.ts    # Background verification
 src/scripts/fleet-discovery.ts      # New plane discovery
 src/scripts/united-starlink-checker.ts  # Playwright scraper
+src/utils/checking-browser.ts       # The one browser launcher: which user it runs as, what environment it gets
 src/utils/utils.ts                  # Google Sheets scraping
 src/components/layout.tsx           # PageShell + UI primitives (Panel, Eyebrow, StatValue, ButtonLink…)
 src/components/ui/                  # tone palette, Meter, number/date format
@@ -295,6 +296,44 @@ docker build -t ua-starlink-tracker .
 docker run -p 3000:3000 -v /path/to/data:/srv/ua-starlink-tracker ua-starlink-tracker
 ```
 
+### The browser's own user
+
+The image runs the server as root. The browser that reads other sites' pages
+(United's flight status, the flight-tracking pages) does not: where the process
+is root and the image's `browser` user exists, every launch goes through
+`scripts/browser-as-user.sh`, which becomes that user before it starts the
+browser, and the United check's helper process is started the same way. Both
+get a short list of environment names instead of the server's whole
+environment. On a laptop or in CI nothing switches user; the short environment
+still applies. All of it lives in `src/utils/checking-browser.ts`, the only
+file under `src/` that launches a browser.
+
+At boot the server tries the switch (it starts no browser for this), then
+logs `Checking browser: dropped to user browser …` or, where there is no such
+user, `Checking browser: runs as the server's own user (reason)`. Every five
+minutes it sends `starlink.checking_browser.dropped` (docs/OBSERVABILITY.md).
+Where the `browser` user exists and the switch fails, nothing falls back to
+root: the check runs a second time (after clearing what that user left in the
+temp folders, if it could not make one there), and if that fails too every
+launch and every United check is refused, with an error log line
+`Checking browser: refused (reason)` and `state:refused` on the gauge. United
+checks, fleet discovery and the flight-tracking reads then wait; the plan is
+worked out again on the first use ten minutes later. A browser or helper found
+running under another user is stopped, and nothing more starts until a
+restart.
+
+The data folder mounted at `/srv/ua-starlink-tracker` should not be writable
+by other users. At boot the server clears that write bit on the database, its
+`-wal` and `-shm` files, their folder, the log folder and the asset archive if
+it finds it set; it leaves read bits alone. `logs/raw`, where the United check
+saves a page it could not read, is handed to the `browser` user. The tests
+that need root and the `browser` user skip in CI; run them in the built image:
+
+```bash
+docker run --rm --network none -v "$PWD/tests:/app/tests:ro" ua-starlink-tracker \
+  bun test tests/checking-browser.test.ts
+```
+
 ## Chrome Extension Compatibility
 
 Two endpoints power the [Chrome extension](https://chromewebstore.google.com/detail/google-flights-starlink-i/jjfljoifenkfdbldliakmmjhdkbhehoi). Installed copies update on Google's schedule, not ours, so both shapes are backwards-compatible-only — add keys, never rename or drop them.
@@ -315,7 +354,7 @@ Two endpoints power the [Chrome extension](https://chromewebstore.google.com/det
 - `error` — settled answer body (untracked carrier / bad input), not an outage.
 - `flights` — array; present on every branch.
 
-Beside an untracked-carrier `error`, the hub adds `airline_info` when `src/airlines/rollout-facts.ts` holds a current fact for that airline (`untrackedAirlineInfo`, `src/airlines/untracked-airline.ts`): the newest fact that isn't superseded, its date (`as_of`, or `checked` for an undated page), its `source`, the airline's hub `page`, the airline's own `how_to_check` where one is on file, and the whole as one `summary`. It is never a verdict, so the extension shows nothing for it. Airlines with a stated "no Starlink" entry get no `airline_info`. A single-airline host adds only `flight_number_note`, for an old Hawaiian HA number.
+Beside an untracked-carrier `error`, the hub adds `airline_info` when `src/airlines/rollout-facts.ts` holds a current fact for that airline (`untrackedAirlineInfo`, `src/airlines/untracked-airline.ts`): where the airline stands (`status`, `status_label`, `flying`), the `lead` that opens the answer, the newest fact that isn't superseded (`fact`), its date (`dated`, with `as_of`, or `checked` for an undated page), its `source`, a `caveat` saying why this is no answer for the flight, the airline's hub `page`, the airline's own `how_to_check` where one is on file, and the whole as one `summary`. For an airline flying Starlink the `lead` is "What we know about X: " followed by the entry's `summary` from rollout-facts.ts, so that summary may hold no colon and may say no more than the entry's dated facts. An airline with a "no Starlink" entry gets `airline_info` too, worded as the airline's choice of another system or as no deal found, never as a check of the flight. It is never a verdict, so the extension shows nothing for it. A single-airline host adds only `flight_number_note`, for an old Hawaiian HA number.
 
 Both endpoints ignore unknown query parameters. v2.0.1+ appends `client=ext-<version>` so request metrics can separate extension traffic (`client_class:extension`, `ext_version:1.x|2.0|2.1|2.x|other|none`) from website visitors; the service worker's fetch otherwise carries a stock Chrome user agent. Requests whose `Origin` is the extension's own `chrome-extension://jjfljoifenkfdbldliakmmjhdkbhehoi` also count as `extension` (with `ext_version:none` when no param is sent); other extension origins land in `other-extension`. v2.1.0+ also sends `origin`/`destination` for each itinerary-decoded leg, so a through flight gets one lookup per leg.
 

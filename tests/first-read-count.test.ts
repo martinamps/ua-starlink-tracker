@@ -10,8 +10,18 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  setSystemTime,
+  test,
+} from "bun:test";
 import { SITES } from "../src/airlines/registry";
+import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import {
   type FirstReadEvent,
   computeWifiConsensus,
@@ -684,6 +694,96 @@ describe("a stale sheet import neither makes nor ends a count", () => {
   });
 });
 
+describe("a held sheet tab's row is not a current listing", () => {
+  // A held tab's rows say what the sheet said when that tab was last read,
+  // which may be weeks back (a tab deleted upstream stays held until a person
+  // sorts it), though the read around it succeeds and stamps the import fresh.
+  const HELD_GID = "100";
+  const RIDE_ALONG = ["N10001", "N10002", "N10003"];
+
+  /** The hourly job on a read that held the tab the tail sits on. The
+   * ride-along tails are read on another tab, so the read is no empty sheet. */
+  function hourlySheetHolding(db: Database): FirstReadEvent[] {
+    const rows = RIDE_ALONG.map((t) => ({ ...sheetRow(t), sheet_gid: "200" }));
+    const hold = {
+      tabs: [{ gid: HELD_GID, fleet: "mainline" }],
+      readTails: new Set(RIDE_ALONG),
+    };
+    expect(updateDatabase(db, 1000, rows, STATS, "UA", undefined, [], hold)).toBeNull();
+    recordSourceSuccess(db, "sheet_scrape", "UA");
+    const events: FirstReadEvent[] = [];
+    reconcileConsensus(db, undefined, events);
+    return events;
+  }
+  const listedOn = (db: Database, tail: string) =>
+    (
+      db.query("SELECT sheet_gid FROM starlink_planes WHERE TailNumber = ?").get(tail) as {
+        sheet_gid: string;
+      }
+    ).sheet_gid;
+
+  test("a check's first Starlink read of a tail on a held tab makes no count", () => {
+    const db = makeFreshDb();
+    retrofit(db, "N14530");
+    later(HOUR);
+    expect(hourlySheetHolding(db)).toEqual([]);
+    expect(listedOn(db, "N14530")).toBe(HELD_GID);
+    later(HOUR);
+    expect(read(db, "N14530", "Starlink")?.rule).not.toBe("first_read");
+    expect(counted(db, "N14530")).toBe(false);
+    expect(roster(db, "N14530").first_read_counted_at).toBeNull();
+    expect(points).toEqual([]);
+    db.close();
+  });
+
+  test("the hourly sweep makes none either, and does once the tab is read again", () => {
+    const db = makeFreshDb();
+    retrofit(db, "N14531");
+    storedRead(db, "N14531", clock + 30 * 60, "Starlink");
+    later(HOUR);
+    expect(hourlySheetHolding(db)).toEqual([]);
+    expect(sweepOnly(db)).toEqual([]);
+    expect(counted(db, "N14531")).toBe(false);
+    expect(roster(db, "N14531").first_read_counted_at).toBeNull();
+
+    // The tab is read again and still lists the tail: now it is the sheet's word.
+    later(HOUR);
+    expect(hourlySheet(db, ["N14531"]).map((e) => e.outcome)).toEqual(["counted"]);
+    db.close();
+  });
+
+  test("a count already standing on the row is kept while its tab is held", () => {
+    const db = makeFreshDb();
+    retrofit(db, "N14532");
+    later(HOUR);
+    read(db, "N14532", "Starlink");
+    expect(counted(db, "N14532")).toBe(true);
+    later(HOUR);
+    expect(hourlySheetHolding(db)).toEqual([]);
+    later(DAY);
+    read(db, "N14532", "Starlink");
+    expect(counted(db, "N14532")).toBe(true);
+    expect(roster(db, "N14532").first_read_counted_at).not.toBeNull();
+    expect(roster(db, "N14532").first_read_taken_back_at).toBeNull();
+    expect(outcomes().filter((o) => o.startsWith("taken_back"))).toEqual([]);
+    db.close();
+  });
+
+  test("a row the read did read stays current beside a held tab", () => {
+    const db = makeFreshDb();
+    retrofit(db, "N14533");
+    later(HOUR);
+    hourlySheetHolding(db);
+    // N10001 rode along on the tab that was read; its own first read counts.
+    rosterNegative(db, "N10001");
+    storedRead(db, "N10001", clock - 7 * DAY, "Viasat");
+    later(HOUR);
+    expect(read(db, "N10001", "Starlink")?.rule).toBe("first_read");
+    expect(counted(db, "N10001")).toBe(true);
+    db.close();
+  });
+});
+
 describe("a correction is worded by why the count was taken back", () => {
   test("each reason has its own sentence, and none claims a read that did not happen", () => {
     const at0 = utc("2026-11-02T01:00:00Z");
@@ -865,6 +965,12 @@ describe("how a first-read count is told, until the next read", () => {
 describe("what a visitor is told while the count stands, and after it is taken back", () => {
   const HOST = SITES.united.canonicalHost;
   const day = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
+
+  // While the tail is not counted, the check asks the lookup vendor which
+  // plane flies UA100. The answers held below come from our own rows, so the
+  // vendor is a stand-in that knows nothing.
+  beforeAll(() => setAssignmentFetcher(async () => []));
+  afterAll(() => setAssignmentFetcher(null));
 
   test("check-flight, the tail's page and the feed say how it is known; the feed corrects itself", async () => {
     const db = makeFreshDb();

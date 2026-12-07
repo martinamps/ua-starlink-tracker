@@ -1,5 +1,5 @@
 import { Fragment } from "react";
-import { tenantCopy } from "../airlines/aircraft-pages";
+import { type TypeChipFigure, tenantCopy } from "../airlines/aircraft-pages";
 import {
   BY_TYPE_METHOD,
   BY_TYPE_TAB_NOTE,
@@ -13,19 +13,26 @@ import {
   trackingMethod,
   typeGapSentences,
 } from "../airlines/published-count";
-import { AIRLINES, type SiteConfig } from "../airlines/registry";
+import { AIRLINES, type AirlineConfig, type SiteConfig } from "../airlines/registry";
 import type { AirlineChartCount, AirlineChartGaps } from "../database/roster";
 import type { FleetSearchResult } from "../server/fleet-search";
 import type { FleetAnchorRow, FleetPageData } from "../types";
 import { ShareCardLink } from "./atoms";
 import { type CiteStat, CiteThis } from "./cite-this";
+import { FleetAnswerNote } from "./fleet/answer-note";
 import { HangarFloor, TAIL_REGISTRY_ID, type TailMarks, TailRegistry } from "./fleet/hangar";
 import { InTheAir } from "./fleet/in-the-air";
 import { InstallPaceSection } from "./fleet/pace";
 import { InstallPipelineSection, type PipelineMap } from "./fleet/pipeline";
 import { providerLabels } from "./fleet/providers";
 import { FleetSearch } from "./fleet/search";
-import { CarrierSection, type FleetTypeLink, TypeBarsSection } from "./fleet/type-bars";
+import {
+  type AirlineTypeCount,
+  CarrierSection,
+  type FleetTypeLink,
+  TypeBarsSection,
+} from "./fleet/type-bars";
+import { FleetTypeChips, fleetTypeChips } from "./fleet/type-chips";
 import type { Link } from "./layout";
 import { ClientScriptTag, EYEBROW, PANEL, PageHeader, PageShell, SECTION_WIDE } from "./layout";
 import { tailHref } from "./tail-link";
@@ -158,6 +165,10 @@ interface FleetPageProps {
   countParts?: string | null;
   /** Served /fleet/{slug} pages. */
   typeLinks?: FleetTypeLink[];
+  /** Each served type page's own figure, by family, for its chip. */
+  typeFigures?: ReadonlyMap<string, TypeChipFigure>;
+  /** By family: the types whose page leads with the airline's own figure. */
+  airlineCounts?: ReadonlyMap<string, AirlineTypeCount>;
   /** /install-rate when this host serves it. */
   installRateHref?: string | null;
   /** The /routes coastline image; without it the in-the-air block draws no map. */
@@ -166,6 +177,25 @@ interface FleetPageProps {
   search?: FleetSearchResult | null;
   /** The query as typed, refilled into the box. */
   searchValue?: string;
+  /** The data's own last-updated date, "November 30, 2026"; never the request clock. */
+  asOf?: string;
+}
+
+/**
+ * The header's count as one dated sentence that answers the page's question by
+ * itself, for an airline counted tail by tail with no chart of its own beside
+ * it (the header's plain case). llms.txt states the same sentence.
+ */
+export function fleetOpening(
+  cfg: AirlineConfig,
+  data: Pick<FleetPageData, "totalStarlink" | "totalFleet">,
+  asOf: string | undefined,
+  /** The header's other cases: a partner's parts, or the airline's own chart. */
+  other: { countParts?: string | null; airlineCount?: AirlineChartCount | null } = {}
+): string | null {
+  if (!asOf || data.totalFleet === 0 || other.countParts || other.airlineCount) return null;
+  if (trackingMethod(cfg) === "type") return null;
+  return `As of ${asOf}, ${fmt(data.totalStarlink)} of ${fmt(data.totalFleet)} ${cfg.shortName} aircraft (${pct(data.totalStarlink, data.totalFleet)}) have Starlink.`;
 }
 
 export default function FleetPage({
@@ -179,10 +209,13 @@ export default function FleetPage({
   chartGaps = null,
   countParts = null,
   typeLinks = [],
+  typeFigures,
+  airlineCounts,
   installRateHref = null,
   basemapHref = null,
   search = null,
   searchValue,
+  asOf,
 }: FleetPageProps) {
   const pipeline: PipelineMap = new Map(data.progressTails.map((r) => [r.tail, r]));
   const marks: TailMarks = {
@@ -253,10 +286,12 @@ export default function FleetPage({
               .
             </>
           ) : (
-            <>
-              {fmt(data.totalStarlink)} of {fmt(data.totalFleet)} aircraft (
-              {pct(data.totalStarlink, data.totalFleet)}) have Starlink.
-            </>
+            (scopeCode && fleetOpening(AIRLINES[scopeCode], data, asOf)) || (
+              <>
+                {fmt(data.totalStarlink)} of {fmt(data.totalFleet)} aircraft (
+                {pct(data.totalStarlink, data.totalFleet)}) have Starlink.
+              </>
+            )
           )
         }
       >
@@ -276,6 +311,36 @@ export default function FleetPage({
               };
             }
           )}
+        />
+        {/* Before the chips: under them, a 320 px phone's first screen loses
+            "free for members · Check your flight"; above them, it keeps that
+            line and the first chip both. */}
+        <FleetAnswerNote
+          site={site}
+          idPrefix="fleet"
+          free={data.totalStarlink > 0}
+          className="mt-2 max-sm:items-center"
+        />
+        {/* A search's answer sits in the box's panel, which the chips would
+            push below a phone's first screen: that visit keeps the old top. */}
+        <FleetTypeChips
+          chips={
+            search
+              ? []
+              : fleetTypeChips(data.families, typeLinkByFamily, {
+                  pageFigures: typeFigures,
+                  chartGaps,
+                  byType,
+                  byTypeAirlines: new Set(
+                    data.byAirline
+                      .filter(
+                        (a) => AIRLINES[a.code] && trackingMethod(AIRLINES[a.code]) === "type"
+                      )
+                      .map((a) => a.code)
+                  ),
+                })
+          }
+          className="mt-3"
         />{" "}
         {typeGaps && <p className="mt-2 text-sm text-secondary text-pretty">{typeGaps}</p>}
       </PageHeader>{" "}
@@ -295,6 +360,16 @@ export default function FleetPage({
         families={data.families}
         typeLinks={typeLinkByFamily}
         unknownLabel={labels.unknown.toLowerCase()}
+        airlineCounts={airlineCounts}
+      />{" "}
+      {/* Straight after the type list: per type, then per aircraft. Below the
+          pipeline it sat 14 screens down an iPhone SE; here about 3. */}
+      <HangarFloor
+        families={data.families}
+        marks={marks}
+        typeLinks={typeLinkByFamily}
+        labels={labels}
+        airlineCounts={airlineCounts}
       />{" "}
       <InTheAir pulse={data.pulse} site={site} basemapHref={basemapHref} />{" "}
       <InstallPaceSection pace={data.installPace} projectionHref={installRateHref} />{" "}
@@ -304,20 +379,13 @@ export default function FleetPage({
         movements={data.movements}
         fitting={data.sheetFitting}
       />{" "}
-      <OfficialAnchorsSection anchors={data.anchors} />{" "}
-      <HangarFloor
-        families={data.families}
-        marks={marks}
-        typeLinks={typeLinkByFamily}
-        labels={labels}
-      />{" "}
-      <CarrierSection carriers={data.carriers} />{" "}
+      <OfficialAnchorsSection anchors={data.anchors} /> <CarrierSection carriers={data.carriers} />{" "}
       <TailRegistry
         allTails={data.allTails}
         marks={marks}
         typeLinks={typeLinkByFamily}
         labels={labels}
-        tailHref={(tail) => tailHref(site, tail)}
+        tailHref={(tail, airline) => tailHref(site, tail, airline)}
       />{" "}
       <ShareCardLink path={shareCard} /> <CiteThis site={site} cite={cite} />{" "}
       {(data.allTails.length > 0 || data.pulse.legs.length > 0) && <ClientScriptTag name="fleet" />}

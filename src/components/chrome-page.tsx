@@ -5,8 +5,11 @@ import { Faq, type FaqEntry } from "./faq";
 import { ButtonLink, Eyebrow, LINK, type Link, PageHeader, PageShell, Section } from "./layout";
 import { Pill, type Tone } from "./ui/tone";
 
-// Flip to true once the Chrome Web Store listing shows 2.1.1. Until then the
-// store serves 1.2.0: United only, one blue badge, and only once a plane is assigned.
+// Flip to true once the Chrome Web Store listing shows a 2.x build. Until then
+// the store serves 1.2.0: United only, one blue badge, and only once a plane is
+// assigned. While it is false the copy says what the next version holds and
+// that it is not published, and nothing about an upload, a review or a date:
+// the page cannot know those (tests/content-pages.test.ts holds it to that).
 export const EXTENSION_MULTI_AIRLINE_LIVE = false;
 
 const UA_ORIGIN = `https://${SITES.united.canonicalHost}`;
@@ -18,33 +21,34 @@ export const CHROME_PAGE_URL = `${UA_ORIGIN}/chrome`;
 
 /** A fixed date for sitemap lastmod and dateModified: the copy changes when
  * the extension does, not when the fleet data refreshes. */
-export const CHROME_PAGE_UPDATED = "2026-10-05";
+export const CHROME_PAGE_UPDATED = "2026-12-01";
 
 export const CHROME_OG_IMAGE_URL = `${UA_ORIGIN}/static/chrome-og.webp`;
 export const CHROME_OG_IMAGE_ALT =
   "Google Flights results with blue Starlink badges next to United flight times.";
 
 const LATER_AIRLINES = "Alaska, Hawaiian and Qatar";
+const NOT_PUBLISHED = "It is not published yet.";
 const ASSIGNMENT_TIMING =
   "Badges appear once the airline assigns the aircraft, about 2 days before departure.";
 
 export function extensionCoverage(live = EXTENSION_MULTI_AIRLINE_LIVE): string {
   return live
     ? "United, Alaska, Hawaiian and Qatar"
-    : `United today; ${LATER_AIRLINES} arriving in the next update`;
+    : `United in the published version; ${LATER_AIRLINES} in the next version, which is not published yet`;
 }
 
 /** Coverage first: search snippets clamp the tail. */
 export function chromeMetaDescription(live = EXTENSION_MULTI_AIRLINE_LIVE): string {
   return live
     ? "United, Alaska, Hawaiian and Qatar flights: a free Chrome extension that marks verified, installed and likely Starlink Wi-Fi right in Google Flights."
-    : "United flights today, more airlines next: a free Chrome extension that marks flights with Starlink Wi-Fi right in your Google Flights results.";
+    : "United flights today: a free Chrome extension that marks the ones with Starlink Wi-Fi right in your Google Flights results. No odds or other airlines yet.";
 }
 
 export function chromeHeroDek(live = EXTENSION_MULTI_AIRLINE_LIVE): string {
   return live
     ? "A small badge on United, Alaska, Hawaiian and Qatar results with Starlink Wi-Fi: confirmed once a plane is assigned, and as odds before that."
-    : `A blue badge on United results whose assigned aircraft has Starlink Wi-Fi. ${ASSIGNMENT_TIMING} ${LATER_AIRLINES} arrive in the next update.`;
+    : `A blue badge on United results whose assigned aircraft has Starlink Wi-Fi. ${ASSIGNMENT_TIMING} The next version adds ${LATER_AIRLINES}, and odds before an aircraft is assigned. ${NOT_PUBLISHED}`;
 }
 
 interface Badge {
@@ -52,7 +56,7 @@ interface Badge {
   label: string;
   name: string;
   body: string;
-  /** Introduced in 2.x; tagged as upcoming until the store ships it. */
+  /** Introduced in 2.x; tagged as the next version's until the store ships it. */
   v2: boolean;
 }
 
@@ -196,7 +200,7 @@ export function chromeFaq(site: SiteConfig, live = EXTENSION_MULTI_AIRLINE_LIVE)
       q: "Which airlines does it cover?",
       a: live
         ? "United and United Express, Alaska and Horizon, Hawaiian-operated flights (listed under Alaska flight numbers) and Qatar Airways."
-        : `United and United Express today. ${LATER_AIRLINES} arrive in the next update, which is in Chrome Web Store review.`,
+        : `The published version covers United and United Express. The next version adds ${LATER_AIRLINES}. ${NOT_PUBLISHED}`,
     },
     {
       q: "Why doesn't a flight have a badge?",
@@ -209,9 +213,9 @@ export function chromeFaq(site: SiteConfig, live = EXTENSION_MULTI_AIRLINE_LIVE)
   ];
 }
 
-function NextUpdate({ v2, live }: { v2: boolean; live: boolean }) {
+function NextVersion({ v2, live }: { v2: boolean; live: boolean }) {
   if (!v2 || live) return null;
-  return <Pill tone="warn">Next update</Pill>;
+  return <Pill tone="warn">Next version</Pill>;
 }
 
 function Screenshot({
@@ -295,7 +299,7 @@ export default function ChromePage({
               </div>
               <div>
                 <div className="flex flex-wrap items-center gap-2 font-semibold text-primary">
-                  {b.name} <NextUpdate v2={b.v2} live={live} />
+                  {b.name} <NextVersion v2={b.v2} live={live} />
                 </div>
                 <p className="mt-1 text-sm leading-relaxed text-secondary">{b.body}</p>
               </div>
@@ -320,7 +324,7 @@ export default function ChromePage({
           <figure key={s.src}>
             <Screenshot src={s.src} alt={s.alt} height={s.height} />
             <figcaption className="mt-2 flex flex-wrap items-center justify-center gap-2 text-center text-sm text-secondary">
-              {s.caption} <NextUpdate v2 live={live} />
+              {s.caption} <NextVersion v2 live={live} />
             </figcaption>
           </figure>
         ))}
@@ -337,7 +341,7 @@ export default function ChromePage({
                 <div className="text-primary">{a.name}</div>
                 {a.note && <div className="text-xs text-muted">{a.note}</div>}
               </div>
-              {a.v2 && !live ? <NextUpdate v2 live={live} /> : <Pill tone="success">Live</Pill>}
+              {a.v2 && !live ? <NextVersion v2 live={live} /> : <Pill tone="success">Live</Pill>}
             </li>
           ))}
         </ul>

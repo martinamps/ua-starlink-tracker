@@ -17,7 +17,7 @@ export const FREE_TERMS_TITLE = "Is Starlink Wi-Fi free? Each airline's terms";
 
 /** For a source that calls the service free and says nothing of an account:
  * the silence, said as silence. */
-const NEED_UNSTATED =
+export const NEED_UNSTATED =
   "The airline doesn't say, in the statement cited here, whether you need an account.";
 
 const OUTBOUND = "underline decoration-dotted underline-offset-2 hover:text-accent";
@@ -36,6 +36,7 @@ const airlines = (n: number) => `${fmt(n)} ${n === 1 ? "airline" : "airlines"}`;
 export function freeTermsAnswer(rows: readonly FreeTermsRow[] = freeTermsFlying()): string {
   const of = (access: FreeTermsRow["access"]) => rows.filter((r) => r.access === access);
   const noLogin = of("no-login");
+  const noSignup = of("no-signup");
   const account = of("account");
   const signIn = of("sign-in");
   const some = of("some");
@@ -44,6 +45,8 @@ export function freeTermsAnswer(rows: readonly FreeTermsRow[] = freeTermsFlying(
   const parts = [
     noLogin.length > 0 &&
       `${fmt(noLogin.length)} ${noLogin.length === 1 ? "says" : "say"} in words that it is free with no login (${names(noLogin)})`,
+    noSignup.length > 0 &&
+      `${names(noSignup)} that it is free with no sign-up, after a portal step that takes details from your boarding pass`,
     account.length > 0 &&
       `${fmt(account.length)} that it is free once you sign in with a loyalty or airline account`,
     signIn.length > 0 &&
@@ -64,6 +67,7 @@ export function freeTermsAnswer(rows: readonly FreeTermsRow[] = freeTermsFlying(
 /** Questions the rows answer, each built from the rows it speaks for. */
 export function freeTermsFaq(rows: readonly FreeTermsRow[] = freeTermsFlying()): FaqEntry[] {
   const noLogin = rows.filter((r) => r.access === "no-login");
+  const noSignup = rows.filter((r) => r.access === "no-signup");
   const unstated = rows.filter((r) => r.access === "unstated");
   const subscription = rows.filter((r) => /subscri/i.test(r.freeFor));
   return [
@@ -82,6 +86,10 @@ export function freeTermsFaq(rows: readonly FreeTermsRow[] = freeTermsFlying()):
           {
             q: "Does any airline say Starlink is free with no login?",
             a: `By the statements listed here, ${names(noLogin)} ${noLogin.length === 1 ? "says" : "say"} so in words, as of the dates in ${noLogin.length === 1 ? "its row" : "their rows"}.${
+              noSignup.length > 0
+                ? ` ${names(noSignup)} ${noSignup.length === 1 ? "says" : "say"} there is no sign-up, and that the portal asks for details from your boarding pass.`
+                : ""
+            }${
               unstated.length > 0
                 ? ` ${names(unstated)} ${unstated.length === 1 ? "calls" : "call"} it free without saying whether you need an account or a sign-in, so ${unstated.length === 1 ? "it is" : "they are"} not counted as that.`
                 : ""
@@ -92,7 +100,7 @@ export function freeTermsFaq(rows: readonly FreeTermsRow[] = freeTermsFlying()):
   ];
 }
 
-function SourceLine({ sources }: { sources: readonly FreeTermsSource[] }) {
+export function SourceLine({ sources }: { sources: readonly FreeTermsSource[] }) {
   return (
     <ul className="mt-3 space-y-1 text-xs text-muted">
       {sources.map((s) => (
@@ -157,7 +165,7 @@ function TermsList({ rows }: { rows: readonly FreeTermsRow[] }) {
     <Panel pad="none">
       <ul className="divide-y divide-subtle">
         {rows.map((row) => (
-          <TermsRow key={row.slug} row={row} />
+          <TermsRow key={`${row.slug}:${row.name}`} row={row} />
         ))}
       </ul>
     </Panel>

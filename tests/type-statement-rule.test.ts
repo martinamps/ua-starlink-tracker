@@ -6,7 +6,7 @@
  * yes is never a yes of ours, and every yes says it holds only for the
  * airline's own aircraft of that type.
  */
-import { describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { AIRLINES, hubContentAirlines, publicAirlines } from "../src/airlines/registry";
 import { statedTypeEcho, statedTypeKey } from "../src/airlines/stated-type";
 import { statementAnswer, statementWireField } from "../src/airlines/statement-rule";
@@ -38,6 +38,21 @@ const NOW = Date.parse(`${TODAY}T12:00:00Z`) / 1000;
 
 const db = makeFreshDb();
 const app = createApp(db);
+
+/**
+ * For the answers read through the app, which goes by the clock: a day both
+ * rules answer on. Today while it is inside both rules' dates; after the
+ * earlier `validThrough`, that last day, with the clock to hold there. These
+ * tests are of what a rule says while it stands, and with today's date typed
+ * into them they failed for good the day after it lapsed.
+ */
+function dayInForce(nowMs = Date.now()): { day: string; clock: Date | null } {
+  const today = new Date(nowMs).toISOString().slice(0, 10);
+  const lastDay = [RULES.VS.validThrough, RULES.SK.validThrough].sort()[0];
+  return today <= lastDay
+    ? { day: today, clock: null }
+    : { day: lastDay, clock: new Date(`${lastDay}T12:00:00Z`) };
+}
 
 const ask = (code: "VS" | "SK", aircraftType?: string | null, date: string | null = FLIGHT_DAY) =>
   statementAnswer(
@@ -344,7 +359,14 @@ describe("the flight verdict", () => {
 });
 
 describe("what the hub serves", () => {
-  const today = new Date().toISOString().slice(0, 10);
+  // The clock is read once and held at that reading while this block's tests
+  // run. Left running, the end of the rule's last day (its validThrough)
+  // between this reading and a request parted them: the app, a day on, said
+  // the statement had lapsed, and the test still expected the answer in force.
+  const NOW_MS = Date.now();
+  beforeAll(() => setSystemTime(new Date(NOW_MS)));
+  afterAll(() => setSystemTime());
+  const today = new Date(NOW_MS).toISOString().slice(0, 10);
   const want = (code: "VS" | "SK", aircraftType?: string) =>
     statementAnswer(
       { name: AIRLINES[code].name, iata: code, statementRule: RULES[code] },
@@ -513,7 +535,7 @@ describe("the hub page", () => {
 
   test("the hub's MCP page names every lookup airline, and its description is not cut short", async () => {
     const { text } = await bodyOf(app, "/mcp", HUB, { headers: { Accept: "text/html" } });
-    expect(text).toContain("Aer Lingus, Virgin Atlantic or SAS flight has Starlink");
+    expect(text).toContain("Aer Lingus, Virgin Atlantic, SAS or ZIPAIR flight has Starlink");
     const description = text.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? "";
     expect(description).toMatch(/on \d+ airlines/);
     expect(description).not.toContain("…");
@@ -561,6 +583,8 @@ describe("the hub page", () => {
 });
 
 describe("the extension, 2.5.0", () => {
+  afterEach(() => setSystemTime());
+
   test("VS and SK numbers go to the hub; the type rides only when one is given", () => {
     const bare = extLib.endpointFor("VS3", "2026-12-01", "2.5.0", {
       origin: "LHR",
@@ -828,7 +852,8 @@ describe("the extension, 2.5.0", () => {
   // The API and the MCP carried Virgin Atlantic's caution on the type yes;
   // the badge built its own sentence from the quote and left it out.
   test("the type yes's tooltip repeats the airline's own caution, read from the real answer", async () => {
-    const today = new Date().toISOString().slice(0, 10);
+    const { day: today, clock } = dayInForce();
+    if (clock) setSystemTime(clock);
     const answer = (fn: string, type: string) =>
       jsonOf(
         app,
@@ -934,7 +959,8 @@ describe("the extension, 2.5.0", () => {
   });
 
   test("only the server's 'likely' is badged, and the tooltip says what it rests on", async () => {
-    const today = new Date().toISOString().slice(0, 10);
+    const { day: today, clock } = dayInForce();
+    if (clock) setSystemTime(clock);
     const answer = (fn: string, type?: string) =>
       jsonOf(
         app,

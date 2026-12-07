@@ -12,7 +12,8 @@ import { statedTypeEcho } from "./stated-type";
 
 /**
  *  - likely: the statement covers this route, or the aircraft type the
- *    caller stated, on this date.
+ *    caller stated, on this date; for a statement about the whole fleet,
+ *    every flight in its dates.
  *  - needs_route: no schedule is held, so the flight number alone can't be
  *    placed on a route; the caller is asked for both airports.
  *  - not_covered: the route is one the statement doesn't speak for.
@@ -71,6 +72,8 @@ function outcomeOf(
   if (ask.today > rule.validThrough) return "outside_dates";
   if (ask.date && (ask.date < rule.asOf || ask.date > rule.validThrough)) return "outside_dates";
   if (rule.by === "type") return typeOutcome(rule, stated);
+  // Every flight under the airline's own number: nothing is asked for.
+  if (rule.by === "fleet") return "likely";
   if (!ask.origin || !ask.destination) return "needs_route";
   return rule.covers(ask.origin, ask.destination) ? "likely" : "not_covered";
 }
@@ -86,29 +89,32 @@ export function statementAnswer(
   const route =
     ask.origin && ask.destination ? { origin: ask.origin, destination: ask.destination } : null;
   const when = formatFactDate(rule.asOf);
+  const reported = rule.by === "fleet" ? rule.saidBy : undefined;
   // An undated page is never given a day it "said" something on.
   const said =
     rule.asOfKind === "checked"
       ? `${cfg.name}'s own page, checked ${when}, says that ${rule.claim}`
-      : `${cfg.name} said on ${when} that ${rule.claim}`;
+      : `${reported?.who ?? cfg.name} said on ${when} that ${rule.claim}`;
   const through = formatFactDate(rule.validThrough);
+  // A fleet rule reaches none of the outcomes that print it.
+  const beyond = rule.by === "fleet" ? "" : rule.beyond;
   const partner = `a partner airline flies under ${article(cfg.iata)} ${cfg.iata} number`;
   const sentence = (() => {
     switch (outcome) {
       case "likely":
         return rule.by === "type"
           ? `Likely yes. That holds only if ${rule.typeName} that ${cfg.name} itself flies is on the flight. ${said}. ${rule.caution ? `${rule.caution}. ` : ""}We go by the aircraft type you gave and nothing else: we hold no ${cfg.name} schedule, so we can't check which aircraft flies it. An aircraft ${partner} is not covered, whatever its type, and an aircraft change can alter the answer.`
-          : `Likely yes. ${said}. That holds for flights ${cfg.name} itself operates, not for a flight ${partner}, and a last-minute aircraft change can alter it.`;
+          : `Likely yes. ${said}. That holds for flights ${cfg.name} itself operates, not for a flight ${partner}, and a last-minute aircraft change can alter it.${reported ? ` We hold that statement as ${reported.reportedBy} reported it, not from ${cfg.name}'s own pages.` : ""}${rule.by === "fleet" && rule.caution ? ` ${rule.caution}.` : ""}`;
       case "needs_route":
-        return `${said}. ${rule.beyond}. We hold no ${cfg.name} schedule, so a flight number alone can't be placed on a route: give the origin and destination airports to get an answer for this flight.`;
+        return `${said}. ${beyond}. We hold no ${cfg.name} schedule, so a flight number alone can't be placed on a route: give the origin and destination airports to get an answer for this flight.`;
       case "not_covered":
-        return `No yes or no for ${route?.origin} → ${route?.destination}. ${said}. ${rule.beyond}. We apply its words only to ${rule.by === "route" ? rule.coversLabel : ""}: that limit is our choice, not the airline's.`;
+        return `No yes or no for ${route?.origin} → ${route?.destination}. ${said}. ${beyond}. We apply its words only to ${rule.by === "route" ? rule.coversLabel : ""}: that limit is our choice, not the airline's.`;
       case "needs_type":
-        return `It depends on the aircraft. ${said}. ${rule.beyond}. We hold no ${cfg.name} schedule, so a flight number alone can't tell us the aircraft: give the aircraft type your booking shows to get an answer for this flight.`;
+        return `It depends on the aircraft. ${said}. ${beyond}. We hold no ${cfg.name} schedule, so a flight number alone can't tell us the aircraft: give the aircraft type your booking shows to get an answer for this flight.`;
       case "unclear_type":
-        return `No yes or no for the aircraft type given (${statedType}). ${said}. ${rule.by === "type" && rule.unclearNote ? `${rule.unclearNote}. ` : ""}${rule.beyond}.`;
+        return `No yes or no for the aircraft type given (${statedType}). ${said}. ${rule.by === "type" && rule.unclearNote ? `${rule.unclearNote}. ` : ""}${beyond}.`;
       case "other_type":
-        return `No yes or no for the aircraft type given (${statedType}): that is not a no. ${said}. ${rule.beyond}.`;
+        return `No yes or no for the aircraft type given (${statedType}): that is not a no. ${said}. ${beyond}.`;
       case "outside_dates":
         return ask.today > rule.validThrough
           ? `No yes or no. ${said}. We applied that to flights through ${through}, ${rule.validThroughReason}, and have not read it again since.`
@@ -120,7 +126,8 @@ export function statementAnswer(
 
 /** The additive wire key. `answer` and `aircraft_type` are the only parts
  * that vary by flight. A route rule's key is the five it has always had: the
- * type rule's extra keys appear only on an airline answered by type. */
+ * type rule's and the fleet rule's extra keys appear only on an airline
+ * answered that way. */
 export function statementWireField(a: StatementAnswer): Record<string, unknown> {
   return {
     airline_statement: {
@@ -131,6 +138,17 @@ export function statementWireField(a: StatementAnswer): Record<string, unknown> 
       valid_through: a.rule.validThrough,
       ...(a.rule.asOfKind ? { as_of_kind: a.rule.asOfKind } : {}),
       ...(a.rule.by === "type" ? { by: "aircraft_type", aircraft_type: a.statedType } : {}),
+      // The quote of a fleet rule can be a publisher's report of a named
+      // person: `said_by` is who the answer credits, `reported_by` whose
+      // sentence `quote` is.
+      ...(a.rule.by === "fleet"
+        ? {
+            by: "fleet",
+            ...(a.rule.saidBy
+              ? { said_by: a.rule.saidBy.who, reported_by: a.rule.saidBy.reportedBy }
+              : {}),
+          }
+        : {}),
     },
   };
 }

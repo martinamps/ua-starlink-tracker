@@ -30,11 +30,22 @@ import {
   Fr24UnavailableError,
   MIN_REQUEST_INTERVAL,
 } from "./flightradar24-api";
-import { LookupBudget, currentLookupAsker, lookupAllowance } from "./lookup-budget";
+import {
+  LookupBudget,
+  NO_STANDING,
+  currentLookupAsker,
+  lookupAllowance,
+  queueReachMs,
+} from "./lookup-budget";
 
 const fr24 = new FlightRadar24API();
 type Assignment = Awaited<ReturnType<FlightRadar24API["getFlightAssignments"]>>;
-type AssignmentFetcher = (flightNumber: string, targetDateUnix: number) => Promise<Assignment>;
+type AssignmentFetcher = (
+  flightNumber: string,
+  targetDateUnix: number,
+  /** How long this lookup may wait for a queue place (queueReachMs). */
+  maxWaitMs: number
+) => Promise<Assignment>;
 
 // Request path: no inline retry, since a throttled FR24 answers again minutes
 // later, not after a 30s sleep the caller is stuck waiting on. Likewise no deep
@@ -52,10 +63,10 @@ export const FR24_REQUEST_MAX_QUEUE_MS = 2 * MIN_REQUEST_INTERVAL;
 // has 5s to fetch (FR24 answers in 2.1s at p99), one that waited nothing
 // keeps the usual 8s. tests/flight-verdict-budget.test.ts pins the sum.
 export const FR24_REQUEST_DEADLINE_MS = 9000;
-const defaultFetcher: AssignmentFetcher = (flightNumber, targetDateUnix) =>
+const defaultFetcher: AssignmentFetcher = (flightNumber, targetDateUnix, maxWaitMs) =>
   fr24.getFlightAssignments(flightNumber, targetDateUnix, {
     maxRetries: 0,
-    maxWaitMs: FR24_REQUEST_MAX_QUEUE_MS,
+    maxWaitMs,
     deadlineMs: FR24_REQUEST_DEADLINE_MS,
   });
 let fetchAssignments: AssignmentFetcher = defaultFetcher;
@@ -95,10 +106,21 @@ export function cachedFlightAssignments(
   const asker = currentLookupAsker();
   const caller = callerOverride ?? asker?.caller ?? "other";
   const shareKey = asker?.key ?? null;
-  if (shareKey !== null && !lookupBudget.take(shareKey, lookupAllowance(caller), now)) {
+  const allowance = lookupAllowance(caller);
+  // Read before the claim: what this caller already holds and has taken
+  // decides how far into the queue this lookup may reach.
+  const standing =
+    shareKey === null ? NO_STANDING : lookupBudget.standing(shareKey, allowance, now);
+  if (shareKey !== null && !lookupBudget.take(shareKey, allowance, now)) {
     countShed(flightNumber, "budget", caller);
     return Promise.reject(new Fr24UnavailableError("shed: budget"));
   }
+  const maxWaitMs = queueReachMs(
+    allowance,
+    standing,
+    FR24_REQUEST_MAX_QUEUE_MS,
+    MIN_REQUEST_INTERVAL
+  );
   const settleShare = (asked: boolean) => {
     if (shareKey !== null) lookupBudget.settle(shareKey, { asked });
   };
@@ -112,7 +134,7 @@ export function cachedFlightAssignments(
 
   let promise: Promise<Assignment>;
   try {
-    promise = fetchAssignments(flightNumber, targetDateUnix).then((raw) => {
+    promise = fetchAssignments(flightNumber, targetDateUnix, maxWaitMs).then((raw) => {
       const legs = readableLegs(raw);
       fetchedAt.set(legs, now);
       return legs;

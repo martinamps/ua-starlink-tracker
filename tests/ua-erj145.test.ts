@@ -180,6 +180,7 @@ describe("United ERJ-145 programme exclusion", () => {
         flightNumbers: [],
         flightNumbersScope: "all",
         dataClock: 0,
+        logClock: 0,
         outsideProgramme: { label: "Not in the programme" },
       },
       UA_ERJ145!,
@@ -197,12 +198,25 @@ describe("United ERJ-145 programme exclusion", () => {
 });
 
 describe("United copy after the ERJ-145 exclusion", () => {
+  const DEC_2026 = Date.parse("2026-12-04T12:00:00Z");
   test("the finish-date sentence no longer says every plane; Alaska still does", () => {
-    expect(fleetTargetSentence("UA", "United")).toBe(
+    expect(fleetTargetSentence("UA", "United", DEC_2026)).toBe(
       "United plans to finish the rollout by the end of 2027. The ERJ-145s are not expected to be part of it."
     );
-    expect(fleetTargetSentence("AS", "Alaska")).toBe(
+    expect(fleetTargetSentence("AS", "Alaska", DEC_2026)).toBe(
       "Alaska plans to equip every plane by the end of 2027."
+    );
+  });
+
+  test("once the end of 2027 is over, the plan is said in the past", () => {
+    const lastSecond = Date.parse("2027-12-31T23:59:59Z");
+    expect(fleetTargetSentence("UA", "United", lastSecond)).toStartWith("United plans");
+    const after = Date.parse("2028-01-01T00:00:00Z");
+    expect(fleetTargetSentence("UA", "United", after)).toBe(
+      "United planned to finish the rollout by the end of 2027. The ERJ-145s were not expected to be part of it."
+    );
+    expect(fleetTargetSentence("AS", "Alaska", after)).toBe(
+      "Alaska planned to equip every plane by the end of 2027."
     );
   });
 
@@ -338,7 +352,7 @@ describe("one United total on every surface after the scrape's write", () => {
 
     expect(home).toContain("4 of 7 United aircraft");
     expect(badge).toContain("4 of 7 aircraft");
-    expect(fleet).toContain("4 of 7 aircraft");
+    expect(fleet).toContain("4 of 7 United aircraft");
     expect(mcp).toContain("4 of 7 aircraft");
     expect(ua?.installed).toBe(4);
     expect(ua?.total).toBe(7);

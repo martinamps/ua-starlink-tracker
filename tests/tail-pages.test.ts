@@ -436,19 +436,19 @@ describe("/fleet/{tail}", () => {
     }
   });
 
-  test("another airline's tail has no page here, and the family is United's only", async () => {
+  test("another airline's tail has no page here; each airline's site serves its own", async () => {
     expect((await get("/fleet/N7AS")).status).toBe(404);
     expect((await get("/fleet/N1VER", SITES.alaska.canonicalHost)).status).toBe(404);
-    // A host without tail pages answers for a tail with its row on /fleet;
-    // the hub hands United's to United's page. Neither serves a tail page.
-    const alaska = await get("/fleet/N7AS", SITES.alaska.canonicalHost);
-    expect(alaska.status).toBe(302);
-    expect(alaska.headers.get("location")).toBe(
-      `https://${SITES.alaska.canonicalHost}/fleet#t-N7AS`
-    );
-    const hub = await get("/fleet/N1VER", SITES.airline.canonicalHost);
-    expect(hub.status).toBe(302);
-    expect(hub.headers.get("location")).toBe(`https://${UA}/fleet/N1VER`);
+    expect((await get("/fleet/N7AS", SITES.alaska.canonicalHost)).status).toBe(200);
+    // The hub serves no tail page: it hands each tail to its airline's site.
+    for (const [tail, host] of [
+      ["N1VER", UA],
+      ["N7AS", SITES.alaska.canonicalHost],
+    ]) {
+      const hub = await get(`/fleet/${tail}`, SITES.airline.canonicalHost);
+      expect(hub.status, tail).toBe(302);
+      expect(hub.headers.get("location"), tail).toBe(`https://${host}/fleet/${tail}`);
+    }
   });
 
   test("the tail is never a metric tag: the family rides the /fleet entry", () => {

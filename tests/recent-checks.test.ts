@@ -13,7 +13,16 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  setSystemTime,
+  spyOn,
+  test,
+} from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import {
   FRESH_SEC,
@@ -451,11 +460,23 @@ describe("the change note", () => {
     ).toBe("Changed since you checked on Nov 25: the answer was a no.");
   });
 
+  // Fixed instants, never the loading clock: a minute back from a clock read
+  // in a year's first minute is last year, and is rightly named with its year.
   test("the day last looked is the visitor's own calendar day", () => {
     const day = (sec: number) => isoDay(sec);
-    expect(checkedWhen(now - 60, now, day)).toMatch(/^(earlier today|on [A-Z][a-z]{2} \d{1,2})$/);
-    expect(checkedWhen(now, now, day)).toBe("earlier today");
     const at = Date.UTC(2027, 10, 25, 15) / 1000;
+    expect(checkedWhen(at - 60, at, day)).toBe("earlier today");
+    expect(checkedWhen(at, at, day)).toBe("earlier today");
+    const midnight = Date.UTC(2027, 10, 26) / 1000;
+    expect(checkedWhen(midnight - 60, midnight, day)).toBe("on Nov 25");
+    const newYear = Date.UTC(2027, 0, 1) / 1000;
+    expect(checkedWhen(newYear - 60, newYear, day)).toBe("on Dec 31, 2026");
+    // The visitor's day, not UTC's: ten hours ahead of UTC, 13:00Z and 15:00Z
+    // on Nov 25 are 23:00 that day and 01:00 the next.
+    const ahead = (sec: number) => isoDay(sec + 10 * HOUR);
+    expect(checkedWhen(at - 2 * HOUR, at, ahead)).toBe("on Nov 25");
+    expect(checkedWhen(midnight - 2 * HOUR, midnight + 2 * HOUR, day)).toBe("on Nov 25");
+    expect(checkedWhen(midnight - 2 * HOUR, midnight + 2 * HOUR, ahead)).toBe("earlier today");
     expect(checkedWhen(at, at + 3 * DAY, day)).toBe("on Nov 25");
     // Another year is named.
     expect(checkedWhen(at, at + 60 * DAY, day)).toBe("on Nov 25, 2027");
@@ -856,6 +877,11 @@ const cardHeadline = (html: string) =>
   plain(html.match(/id="flight-answer"[^>]*>.*?<h2[^>]*>(.*?)<\/h2>/s)?.[1] ?? "");
 
 describe("a row's answer", () => {
+  // Each test asks for a row's answer and then for the flight page, and
+  // expects one headline. Held at the file's one reading, so both are drawn
+  // at one clock: across a year's turn one named the year and one did not.
+  beforeAll(() => setSystemTime(new Date(now * 1000)));
+  afterAll(() => setSystemTime());
   const flights: Array<[string, string, string, string, string, number]> = [
     [UA, "UA1932", "America/Denver", "", "yes", now + 2 * DAY],
     [UA, "UA500", "America/Chicago", "", "no", now + 2 * DAY],
@@ -999,6 +1025,7 @@ describe("a row's answer", () => {
 describe("the count", () => {
   const spy = spyOn(metrics, "increment");
   afterEach(() => spy.mockClear());
+  afterAll(() => spy.mockRestore());
   const counted = (name: string) =>
     spy.mock.calls.filter(([n]) => n === name).map(([, tags]) => tags as Record<string, unknown>);
   const tap = (host: string, body: string | null, headers: Record<string, string> = {}) =>

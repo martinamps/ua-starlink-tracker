@@ -28,24 +28,35 @@ const NOW = Math.floor(Date.now() / 1000);
 const HOUR = 3600;
 
 describe("expressOperatorFromLegs", () => {
-  test("operating codes that agree name the carrier, in either spelling", () => {
-    const flown = expressOperatorFromLegs(["RPA4512", "YX4513", "RPA4402"]);
+  test("callsigns that agree name the carrier", () => {
+    const flown = expressOperatorFromLegs(["RPA4512", "RPA4513", "RPA4402"]);
     expect(flown?.key).toBe("republic");
     expect(expressCarrierKey(flown?.label ?? null)).toBe(flown?.key ?? "missing");
+    expect(expressOperatorFromLegs(Array(MIN_OPERATOR_LEGS).fill("GJS4174"))?.key).toBe("gojet");
   });
 
   test("United's own spelling says nothing about the regional and is passed over", () => {
-    expect(expressOperatorFromLegs(["UA5212", "SKW5212", "OO5213", "UAL6029"])?.key).toBe(
+    expect(expressOperatorFromLegs(["UA5212", "SKW5212", "SKW5213", "UAL6029"])?.key).toBe(
       "skywest"
     );
     expect(expressOperatorFromLegs(["UA5212", "UAL6029", "UA499"])).toBeNull();
   });
 
-  test("disagreement, an unplaceable code or too few legs keep the sheet", () => {
+  // A leg with no callsign yet is stored under the feed's schedule label,
+  // which named Republic for a tail that flew every leg as Mesa.
+  test("a two-letter schedule label is no evidence, alone or beside callsigns", () => {
+    expect(expressOperatorFromLegs(["YX6376", "YX3998", "YX4012"])).toBeNull();
+    expect(expressOperatorFromLegs(["OO5257", "YV6137", "G74174", "XX123"])).toBeNull();
+    // It neither adds to the count nor breaks agreement among the callsigns.
+    expect(expressOperatorFromLegs(["ASH6137", "YX6376", "YX3998"])).toBeNull();
+    expect(expressOperatorFromLegs(["ASH6137", "ASH6251", "YX6376"])?.key).toBe("mesa");
+  });
+
+  test("disagreement, an unplaceable callsign or too few legs keep the sheet", () => {
     expect(expressOperatorFromLegs(["ASH3401", "RPA4512", "RPA4513"])).toBeNull();
-    expect(expressOperatorFromLegs(["RPA4512", "XX123", "RPA4513"])).toBeNull();
+    expect(expressOperatorFromLegs(["RPA4512", "XXX123", "RPA4513"])).toBeNull();
+    expect(expressOperatorFromLegs(["RPA4512", "?", "RPA4513"])).toBeNull();
     expect(expressOperatorFromLegs(["RPA4512"])).toBeNull();
-    expect(expressOperatorFromLegs(Array(MIN_OPERATOR_LEGS).fill("G74174"))?.key).toBe("gojet");
   });
 
   test("a stored label names its regional however the sheet spells it", () => {
@@ -94,20 +105,44 @@ const operatedByFact = (db: Database, tail: string) =>
   )?.value;
 
 describe("United Express operator from the tail's legs", () => {
-  test("N85340 reads Republic once its legs all say Republic, and Mesa while they are mixed", () => {
+  // N85340, 2 Dec 2026: Mesa on the sheet, ASH callsigns on every leg inside
+  // a day, YX schedule labels on the legs further out.
+  test("a tail whose window holds only schedule-labelled legs keeps its operator", () => {
+    const db = makeSyntheticDb();
+    for (const [i, fn] of ["ASH6137", "ASH6251", "YX6376", "YX3998"].entries()) {
+      addFlight(db, "N85340", fn, "IAD", NOW + (i + 1) * HOUR);
+    }
+    expect(updateDatabase(db, 3, SHEET, STATS, "UA")).toBeNull();
+    expect(listed(db, "N85340")).toBe("Mesa dba UAX");
+
+    // An idle day: the callsign legs leave the window, the far-out ones stay.
+    db.query("DELETE FROM upcoming_flights WHERE flight_number LIKE 'ASH%'").run();
+    addFlight(db, "N85340", "YX4012", "DTW", NOW + 30 * HOUR);
+    expect(
+      db.query("SELECT COUNT(*) AS n FROM upcoming_flights WHERE tail_number = 'N85340'").get()
+    ).toEqual({ n: 3 });
+    expect(updateDatabase(db, 3, SHEET, STATS, "UA")).toBeNull();
+    syncSpreadsheetToFleet(db, "UA");
+    expect(listed(db, "N85340")).toBe("Mesa dba UAX");
+    expect(rostered(db, "N85340")).toBe("Mesa dba UAX");
+    expect(operatedByFact(db, "N85340")).toMatch(/^Mesa\b/);
+    db.close();
+  });
+
+  test("a tail reads its new carrier once its callsign legs all name it, and the sheet's while they are mixed", () => {
     const db = makeSyntheticDb();
     for (const [i, fn] of ["ASH3401", "UA3402", "RPA4512", "UA4513"].entries()) {
       addFlight(db, "N85340", fn, "DEN", NOW + (i + 1) * HOUR);
     }
-    for (const [i, fn] of ["OO5257", "UAL6029", "SKW5720"].entries()) {
+    for (const [i, fn] of ["SKW5257", "UAL6029", "SKW5720"].entries()) {
       addFlight(db, "N86372", fn, "SFO", NOW + (i + 1) * HOUR);
     }
     expect(updateDatabase(db, 3, SHEET, STATS, "UA")).toBeNull();
     expect(listed(db, "N85340")).toBe("Mesa dba UAX");
 
-    // The Mesa legs fly off and only Republic's remain: the next hourly read.
+    // The Mesa legs fly off and only Republic callsigns remain: the next hourly read.
     db.query("DELETE FROM upcoming_flights WHERE flight_number IN ('ASH3401', 'UA3402')").run();
-    addFlight(db, "N85340", "YX4514", "ORD", NOW + 30 * HOUR);
+    addFlight(db, "N85340", "RPA4514", "ORD", NOW + 30 * HOUR);
     expect(updateDatabase(db, 3, SHEET, STATS, "UA")).toBeNull();
     syncSpreadsheetToFleet(db, "UA");
 

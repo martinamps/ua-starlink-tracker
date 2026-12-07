@@ -3,16 +3,20 @@ import { type SiteConfig, programmeExclusionCaveat, siteAirline } from "../airli
 import {
   type RolloutTimeline,
   type TimelineSource,
+  type TimelineTarget,
   formatFactDate,
   rolloutTimeline,
 } from "../airlines/rollout-facts";
+import { deadlinePassed } from "../utils/deadline";
 import type { InstallRateStats } from "../utils/install-rate";
 import { CumulativeInstallsChart, PaceBullets } from "./charts/cumulative-installs";
-import { nearestPaceGap, paceWindowSpan } from "./charts/rollout-math";
+import { closingTargets, nearestPaceGap, paceWindowSpan } from "./charts/rollout-math";
 import { whenAnswer } from "./install-rate-page";
 import type { Link } from "./layout";
-import { PageHeader, PageShell, Section, StatInline } from "./layout";
-import { pct } from "./ui/format";
+import { LINK, PageHeader, PageShell, Section, StatInline } from "./layout";
+import type { MonthSummary } from "./month-account-links";
+import { standingSentence } from "./target-words";
+import { fmt, longSourceDate, pct } from "./ui/format";
 
 /** The /timeline handler 404s for an airline without a timeline, the same
  * content gate /methodology uses. */
@@ -41,6 +45,20 @@ const SourceLine = ({ source, date }: { source: TimelineSource; date?: string })
   </p>
 );
 
+/** What a passed row says of itself: our count for its day where the row is
+ * a target we count toward (the stored one, or a read-back said as one), and
+ * plainly that we hold none where it is not. */
+export function passedTargetLine(
+  t: TimelineTarget,
+  stats: InstallRateStats,
+  shortName: string
+): string {
+  const p = stats.projections.find(
+    (x) => x.target.label === t.counted && x.target.deadline === t.by
+  );
+  return (p && standingSentence(p, shortName)) ?? "We hold no count of our own for this target.";
+}
+
 const ENTRY = "grid gap-x-6 gap-y-1 py-4 first:pt-0 last:pb-0 sm:grid-cols-[8rem_1fr]";
 
 interface TimelinePageProps {
@@ -48,6 +66,8 @@ interface TimelinePageProps {
   stats: InstallRateStats;
   asOfDate: string;
   accent: string;
+  /** Finished months with an account (/timeline/{YYYY-MM}), oldest first. */
+  accountMonths?: MonthSummary[];
   pageLinks?: Link[];
   currentPath?: string;
 }
@@ -57,6 +77,7 @@ export default function TimelinePage({
   stats,
   asOfDate,
   accent,
+  accountMonths,
   pageLinks,
   currentPath,
 }: TimelinePageProps) {
@@ -68,6 +89,27 @@ export default function TimelinePage({
   // The sentence that opens /install-rate, from the stats the chart below
   // draws its dashed line from: one pace, so the two cannot name two months.
   const when = whenAnswer({ code: cfg.code, shortName: cfg.shortName, stats });
+  // A stated date leaves "What's next" the instant its last day is over.
+  const ahead = timeline.targets.filter((t) => !deadlinePassed(t.by, stats.asOfMs));
+  const passed = timeline.targets.filter((t) => deadlinePassed(t.by, stats.asOfMs));
+  const exclusion = caveat && (
+    <p className="mt-4 text-sm text-secondary leading-relaxed">
+      {caveat.text}
+      {caveat.report && (
+        <>
+          {" "}
+          <a
+            href={caveat.report.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="underline decoration-dotted underline-offset-2 hover:text-accent"
+          >
+            {caveat.report.label}
+          </a>
+        </>
+      )}
+    </p>
+  );
   const links = [
     ...(site.features.fleetPage ? [{ href: "/fleet", label: "Fleet" }] : []),
     ...(site.features.checkFlightPage ? [{ href: "/check-flight", label: "Check a flight" }] : []),
@@ -122,11 +164,34 @@ export default function TimelinePage({
             airlineName={cfg.name}
             milestones={timeline.milestones}
           />
-          {gap && (
+          {(gap || closingTargets(stats).length > 0) && (
             <div className="mt-6 border-t border-subtle pt-5">
               <PaceBullets stats={stats} accent={accent} />
             </div>
           )}
+        </Section>
+      )}
+
+      {accountMonths && accountMonths.length > 0 && (
+        <Section
+          title="Month by month"
+          dek={`Each finished month: the ${cfg.shortName} aircraft we listed with Starlink, by type, the firsts, and the pace against the targets below.`}
+        >
+          <ul className="divide-y divide-[var(--color-border)]">
+            {[...accountMonths].reverse().map((m) => (
+              <li
+                key={m.month}
+                className="flex items-baseline justify-between gap-3 py-2 first:pt-0 last:pb-0"
+              >
+                <a href={`/timeline/${m.month}`} className={LINK}>
+                  {longSourceDate(m.month)}
+                </a>
+                <span className="text-sm text-secondary tabular-nums">
+                  {fmt(m.listed)} aircraft listed
+                </span>
+              </li>
+            ))}
+          </ul>
         </Section>
       )}
 
@@ -147,40 +212,59 @@ export default function TimelinePage({
         </ol>
       </Section>
 
-      <Section
-        title="What's next"
-        dek={<>{cfg.shortName}'s stated targets. Dates are the airline's, not ours.</>}
-      >
-        <ol className="divide-y divide-[var(--color-border)]">
-          {timeline.targets.map((t) => (
-            <li key={t.when} className={ENTRY}>
-              <span className="text-sm text-muted">{t.when}</span>
-              <div>
-                <p className="text-sm text-primary">{t.fact}</p>
-                <SourceLine source={t.source} />
-              </div>
-            </li>
-          ))}
-        </ol>
-        {caveat && (
-          <p className="mt-4 text-sm text-secondary leading-relaxed">
-            {caveat.text}
-            {caveat.report && (
-              <>
-                {" "}
-                <a
-                  href={caveat.report.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="underline decoration-dotted underline-offset-2 hover:text-accent"
-                >
-                  {caveat.report.label}
-                </a>
-              </>
-            )}
-          </p>
-        )}
-      </Section>
+      {passed.length > 0 && (
+        <Section
+          title="Target dates that have passed"
+          dek={
+            <>
+              {cfg.shortName}'s stated targets whose dates are over. Whether each was met is the
+              airline's to say; where we count toward one, the count we stored at the end of its day
+              is beside it, or, where we stored none, a figure read back from today's list and said
+              as one.
+            </>
+          }
+        >
+          <ol className="divide-y divide-[var(--color-border)]">
+            {passed.map((t) => (
+              <li key={`${t.by}-${t.fact}`} className={ENTRY}>
+                <time dateTime={t.by} className="text-sm text-muted">
+                  {t.when}
+                </time>
+                <div>
+                  <p className="text-sm text-primary">{t.fact}</p>
+                  <p className="mt-0.5 text-sm text-secondary">
+                    {passedTargetLine(t, stats, cfg.shortName)}
+                  </p>
+                  <SourceLine source={t.source} />
+                </div>
+              </li>
+            ))}
+          </ol>
+          {ahead.length === 0 && exclusion}
+        </Section>
+      )}
+
+      {ahead.length > 0 && (
+        <Section
+          title="What's next"
+          dek={<>{cfg.shortName}'s stated targets. Dates are the airline's, not ours.</>}
+        >
+          <ol className="divide-y divide-[var(--color-border)]">
+            {ahead.map((t) => (
+              <li key={`${t.by}-${t.fact}`} className={ENTRY}>
+                <time dateTime={t.by} className="text-sm text-muted">
+                  {t.when}
+                </time>
+                <div>
+                  <p className="text-sm text-primary">{t.fact}</p>
+                  <SourceLine source={t.source} />
+                </div>
+              </li>
+            ))}
+          </ol>
+          {exclusion}
+        </Section>
+      )}
     </PageShell>
   );
 }

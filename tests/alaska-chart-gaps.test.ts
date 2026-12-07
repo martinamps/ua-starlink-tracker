@@ -3,19 +3,35 @@
 // saying it by themselves once the figures meet.
 
 import type { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { mainlineChartNote, typeGapSentences } from "../src/airlines/published-count";
 import { AIRLINES } from "../src/airlines/registry";
-import { airlineChartGaps, programmeHeadlineWithChart } from "../src/database/airline-count";
-import { utcDay } from "../src/database/chart-bounds";
+import {
+  alaskaPhaseNote,
+  mainlineEvidence,
+  withMainlineEvidence,
+} from "../src/airlines/rollout-evidence";
+import {
+  airlineChartGaps,
+  programmeHeadlineWithChart,
+  storedMainlineEvidence,
+} from "../src/database/airline-count";
+import { CHART_MAX_HEADLINE_AGE_DAYS, utcDay } from "../src/database/chart-bounds";
 import { refreshFleetMeta } from "../src/database/database";
 import { runAlaskaTrackerSync } from "../src/scripts/alaska-tracker";
 import { createApp } from "../src/server/app";
-import { makeSyntheticDb } from "./helpers";
+import { makeSyntheticDb, mcpTool } from "./helpers";
 
 const AS_HOST = "alaskastarlinktracker.com";
 const HUB_HOST = "airlinestarlinktracker.com";
-const day = (offset: number) => utcDay(Date.now() + offset * 86400_000);
+// The clock is read once, here, and held at that reading while the file's
+// tests run. Each call used to read it afresh; a UTC midnight between the
+// chart a test stored and the date it then looked for gave the two different
+// days for "30 days ago".
+const LOADED_MS = Date.now();
+beforeAll(() => setSystemTime(new Date(LOADED_MS)));
+afterAll(() => setSystemTime());
+const day = (offset: number) => utcDay(LOADED_MS + offset * 86400_000);
 const MONTH_NAMES = "Jan. Feb. March April May June July Aug. Sept. Oct. Nov. Dec.".split(" ");
 const newsroom = (iso: string) =>
   `${MONTH_NAMES[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8))}, ${iso.slice(0, 4)}`;
@@ -169,7 +185,7 @@ describe("the pages say it once, and keep our own count in the heading", () => {
     );
     expect(count(home, "Alaska's own chart counts")).toBe(1);
     // The hero panel names the type; the answer below no longer repeats it.
-    expect(count(home, "that no source names by tail yet")).toBe(1);
+    expect(count(home, "that we don't name by tail yet")).toBe(1);
   });
 
   test("a type page says why fewer squares are lit than Alaska counts", async () => {
@@ -290,10 +306,12 @@ describe("the home's mainline sentence follows the chart as the rollout goes on"
   test("our own count stays by tail in the panel while the sentence follows the chart", async () => {
     const few = await homeOf(await rollout([12, 4, 0]));
     const most = await homeOf(await rollout([30, 50, 50]));
-    const title = (t: string) => t.slice(0, t.indexOf("Every regional E175"));
+    // Up to the dated opening line, which carries Alaska's own count beside ours.
+    const title = (t: string) => t.slice(0, t.search(/As of [A-Z][a-z]+ \d/));
     expect(most).toContain("12 of 200 mainline jets");
     expect(few).toContain("12 of 200 mainline jets");
     // Everything above the sentence (title, heading) is the same page.
+    expect(title(most).length).toBeGreaterThan(0);
     expect(title(most)).toBe(title(few));
   });
 
@@ -308,5 +326,184 @@ describe("the home's mainline sentence follows the chart as the rollout goes on"
     expect(home).toContain(
       "and we can name 130 of 200 mainline aircraft with it, most of them, so check your flight: some 737 flights still don't."
     );
+  });
+
+  test("a chart ahead inside the same band as the named tails gets no credit", async () => {
+    // 90 named and 104 on the chart are both "about half" of 200.
+    const db = await rollout([39, 55, 10]);
+    for (let i = NAMED; i < 40; i++)
+      name(db, `N8${String(i).padStart(2, "0")}AS`, "Boeing 737 MAX 8");
+    for (let i = 0; i < 50; i++) name(db, `N9${String(i).padStart(2, "0")}AS`, "Boeing 737 MAX 9");
+    expect(airlineChartGaps(db, "AS")?.mainline).toEqual({ connected: 104, named: 90 });
+    const home = await homeOf(db);
+    expect(home).toContain("Every regional E175 has it; about half the mainline jets do too.");
+    expect(home).not.toContain("by Alaska's own count.");
+    expect(home).toContain(
+      "and we can name 90 of 200 mainline aircraft with it, about half of them, so check your flight"
+    );
+  });
+
+  test("a chart that ages out after counting most never brings back 'most don't'", async () => {
+    const db = await rollout([30, 50, 50]);
+    db.run(
+      `UPDATE fleet_progress SET sheet_updated = '${day(-(CHART_MAX_HEADLINE_AGE_DAYS + 1))}' WHERE airline = 'AS'`
+    );
+    expect(airlineChartGaps(db, "AS")).toBeNull();
+    expect(programmeHeadlineWithChart(db, "AS")?.chartRefused).toBe(true);
+    const home = await homeOf(db);
+    expect(home).not.toContain("most mainline jets don't");
+    expect(home).not.toContain("most 737 flights don't");
+    expect(home).not.toContain("by Alaska's own count.");
+    expect(home).toContain("Every regional E175 has it; mainline jets are still being fitted.");
+    expect(home).toContain(
+      "No. All regional E175s have it, and we can name 12 of 200 mainline aircraft with it. Alaska's chart on file is too old or unreadable to say how many more have it, so check your flight: a 737 may or may not have it yet."
+    );
+  });
+
+  test("with no chart ever stored, twelve named of 200 still reads 'most don't'", async () => {
+    const db = await rollout([12, 0, 0]);
+    db.run("DELETE FROM fleet_progress WHERE airline = 'AS'");
+    expect(programmeHeadlineWithChart(db, "AS")?.chartRefused).toBe(false);
+    expect(await homeOf(db)).toContain(FEW_INTRO);
+  });
+
+  test("with no mainline jet on the fleet list the page names no share of them", async () => {
+    const db = makeSyntheticDb();
+    seedRoster(db, "Embraer E175LR", 3, "6", "horizon");
+    const html = `<p>This chart was last updated on ${newsroom(day(-30))}, and is refreshed monthly.</p>
+<table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
+<tbody><tr><td>Embraer 175</td><td>3</td><td>Update complete</td></tr></tbody></table>`;
+    await runAlaskaTrackerSync(db, async () => html);
+    refreshFleetMeta(db, "AS");
+    const home = await homeOf(db);
+    expect(home).not.toContain("about half");
+    expect(home).not.toContain("name 0 of 0");
+    expect(home).not.toContain("most mainline jets");
+    expect(home).toContain("Every regional E175 has it; mainline jets are still being fitted.");
+    expect(home).toContain(
+      "No. All regional E175s have it, but mainline jets are still being fitted, so check your flight."
+    );
+  });
+});
+
+// The registry's one-line rollout note names the mainline types with nothing
+// connected. It is read with no database handle by the hub's Alaska page,
+// both llms.txt files, MCP and the flight answers; the server hands each
+// request the stored chart and the named tails (rollout-evidence.ts).
+describe("the rollout note's 'none connected yet' follows the stored chart", () => {
+  const TYPED = "no 737-800, 737-900 or 787 is connected yet";
+  const TYPES: Array<[type: string, chartName: string | null, n: number, prefix: string]> = [
+    ["Boeing 737 MAX 8", "Boeing 737-8 MAX", 20, "8"],
+    ["Boeing 737 MAX 9", "Boeing 737-9 MAX", 30, "9"],
+    ["Boeing 737-900ER", "Boeing 737-900 ER", 30, "4"],
+    ["Boeing 737-800", "Boeing 737-800", 20, "5"],
+    ["Boeing 787-9 Dreamliner", "Boeing 787 Dreamliner", 6, "7"],
+  ];
+
+  /** `connected` per type in TYPES order; null leaves the type off the chart. */
+  async function fleet(connected: Array<number | null>): Promise<Database> {
+    const db = makeSyntheticDb();
+    seedRoster(db, "Embraer E175LR", 3, "6", "horizon");
+    for (const [type, , n, prefix] of TYPES) seedRoster(db, type, n, prefix, "mainline");
+    const rows = [
+      ["Embraer 175", "3", "Update complete"],
+      ...TYPES.flatMap(([, chartName, n], i) => {
+        const k = connected[i];
+        return k === null ? [] : [[chartName, k ? String(k) : "-", String(n - k)]];
+      }),
+    ];
+    const html = `<p>This chart was last updated on ${newsroom(day(-30))}, and is refreshed monthly.</p>
+<table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
+<tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+    await runAlaskaTrackerSync(db, async () => html);
+    refreshFleetMeta(db, "AS");
+    return db;
+  }
+
+  /** Every surface that prints the note, as text. */
+  async function surfaces(db: Database): Promise<Record<string, string>> {
+    const app = createApp(db);
+    const flight = await app.dispatch(
+      new Request(`http://x/api/check-any-flight?flight_number=AS200&date=${day(20)}`, {
+        headers: { Host: HUB_HOST },
+      })
+    );
+    return {
+      "hub Alaska page": await page(db, HUB_HOST, "/airlines/alaska"),
+      "hub llms.txt": await page(db, HUB_HOST, "/llms.txt"),
+      "Alaska llms.txt": await page(db, AS_HOST, "/llms.txt"),
+      "MCP fleet answer": (await mcpTool(app, AS_HOST, "get_fleet_stats")).text,
+      "flight answer": JSON.stringify(await flight.json()),
+    };
+  }
+
+  const NONE_YET = /no [^.]*is connected yet/;
+
+  test("a chart with a row of none for each type keeps the typed line, on every surface", async () => {
+    const all = await surfaces(await fleet([12, 4, 0, 0, 0]));
+    for (const [where, text] of Object.entries(all)) expect(text, where).toContain(TYPED);
+  });
+
+  test("a chart that counts 737-900s stops every surface saying none is connected", async () => {
+    const db = await fleet([12, 4, 7, 0, 0]);
+    expect(storedMainlineEvidence(db, "AS").chart).toBeInstanceOf(Map);
+    const all = await surfaces(db);
+    for (const [where, text] of Object.entries(all)) {
+      // The hub page's dated fact ("On Alaska's October 26, 2026 tracker ...")
+      // stays: it says what that chart counted, not what is connected now.
+      expect(text, where).not.toMatch(/no [^.]*737-900[^.]* is connected yet/);
+      expect(text, where).not.toContain(TYPED);
+      expect(text, where).toContain("no 737-800 or 787 is connected yet");
+    }
+  });
+
+  test("once the chart counts all three types the clause is gone", async () => {
+    const all = await surfaces(await fleet([12, 4, 7, 2, 1]));
+    for (const [where, text] of Object.entries(all)) {
+      expect(text, where).not.toMatch(NONE_YET);
+      expect(text, where).toContain("Mainline has started with the 737-8 MAX and 737-9 MAX.");
+    }
+  });
+
+  test("a tail named by us counts as connected with the chart still at none", async () => {
+    const db = await fleet([12, 4, 0, 0, 0]);
+    name(db, "N700AS", "Boeing 787-9 Dreamliner");
+    const all = await surfaces(db);
+    for (const [where, text] of Object.entries(all)) {
+      expect(text, where).toContain("no 737-800 or 737-900 is connected yet");
+    }
+  });
+
+  test("a type the chart has no row for is not called unconnected", async () => {
+    const all = await surfaces(await fleet([12, 4, 0, 0, null]));
+    for (const [where, text] of Object.entries(all)) {
+      expect(text, where).toContain("no 737-800 or 737-900 is connected yet");
+    }
+  });
+
+  test("a chart past its headline age says nothing of any type", async () => {
+    const db = await fleet([12, 4, 0, 0, 0]);
+    db.run(
+      `UPDATE fleet_progress SET sheet_updated = '${day(-(CHART_MAX_HEADLINE_AGE_DAYS + 1))}' WHERE airline = 'AS'`
+    );
+    expect(storedMainlineEvidence(db, "AS").chart).toBe("refused");
+    const all = await surfaces(db);
+    for (const [where, text] of Object.entries(all)) expect(text, where).not.toMatch(NONE_YET);
+  });
+
+  test("outside a request nothing is checked, so no type is named", () => {
+    expect(mainlineEvidence()).toBeNull();
+    expect(AIRLINES.AS.rollout.phaseNote).not.toMatch(NONE_YET);
+    const none = { chart: "none" as const, named: new Map<string, number>() };
+    // A database with no chart stored: the line the contract goldens hold.
+    expect(alaskaPhaseNote(none)).toBe(
+      `Every regional E175 has Starlink. Mainline has started with the 737-8 MAX and 737-9 MAX; ${TYPED}.`
+    );
+    expect(
+      withMainlineEvidence(
+        () => none,
+        () => AIRLINES.AS.rollout.phaseNote
+      )
+    ).toContain(TYPED);
   });
 });

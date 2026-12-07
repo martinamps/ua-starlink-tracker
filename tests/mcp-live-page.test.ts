@@ -7,7 +7,7 @@
  * picks, not the assertions.
  */
 
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict";
 import { createReaderFactory } from "../src/database/reader";
 import { createApp } from "../src/server/app";
@@ -50,7 +50,13 @@ beforeAll(() => {
   }
 });
 
-const today = () => new Date().toISOString().slice(0, 10);
+// The clock is read once, here, and held at that reading while the file's
+// tests run. Read again at each call, a UTC midnight between asking the tool
+// and checking its link made "today" two different days.
+const NOW_MS = Date.now();
+beforeAll(() => setSystemTime(new Date(NOW_MS)));
+afterAll(() => setSystemTime());
+const today = () => new Date(NOW_MS).toISOString().slice(0, 10);
 
 /** The line's URL, after checking it is the text's last line. */
 function linkOf(text: string): URL | null {

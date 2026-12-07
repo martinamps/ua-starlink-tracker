@@ -18,6 +18,9 @@ export interface Aircraft {
   TailNumber: string;
   OperatedBy: string;
   fleet: SubfleetKey;
+  /** Sheet read only, never stored: the type a mainline row's tab names
+   * (mainlineTabAircraft), the last fallback for a tail with no other type. */
+  tab_aircraft?: string;
 }
 
 export interface Flight {
@@ -181,6 +184,9 @@ export interface FleetTail {
   provider: WifiProvider;
   fleet: SubfleetKey;
   verified_at: number | null;
+  /** The roster's airline, where it can differ from the page's: Alaska's
+   * /fleet lists Hawaiian's partner jets, which have no page on its host. */
+  airline?: string;
 }
 
 export interface FleetFamily {
@@ -322,11 +328,14 @@ export interface SheetModNote {
   tail: string;
   /** Three-letter station code as the sheet types it. */
   station: string;
+  /** The day the jet went in; for an induction note, the day it is due in. */
   started: string;
   /** The sheet's estimated return to service; null when it gives none. */
   due_back: string | null;
   /** The sheet itself doubts this is a Starlink fit ("SL?", "STC"). */
   unsure: boolean;
+  /** The jet is due in for induction on `started`: its work has not begun. */
+  induction?: boolean;
   /** The last day the note speaks for the tail. */
   holds_until: string;
   read_at: number;
@@ -585,8 +594,13 @@ export interface AircraftTypePageData {
   /** "starlink_only" where the verifier logs Starlink tails only (Alaska). */
   flightNumbersScope: "all" | "starlink_only";
   lastmodIso?: string;
-  /** Newest verifier check for the airline (unix sec) — the page's own clock. */
+  /** The time the page states beside its count (unix sec): the airline's
+   * newest check its site answered, held back while a source behind the
+   * airline's pages is quiet. Null when no check has been answered yet. */
   dataClock: number | null;
+  /** Newest row in the airline's check log, failed checks included (unix
+   * sec): the log's own "now", for rules that measure how old something is. */
+  logClock: number | null;
   /** The type is outside the airline's Starlink programme. */
   outsideProgramme?: { label: string };
 }

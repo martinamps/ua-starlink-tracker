@@ -15,10 +15,12 @@ import {
   initializeDatabase,
   logVerification,
   needsVerification,
+  takeListingTurnFromVerifier,
   verificationWindowHours,
 } from "../database/database";
 import {
   COUNTERS,
+  GAUGES,
   metrics,
   normalizeAircraftType,
   normalizeAirlineTag,
@@ -27,11 +29,13 @@ import {
   withSpan,
 } from "../observability";
 import { icaoToIata } from "../utils/airport-tz";
+import { checkingBrowserRefused } from "../utils/checking-browser";
 import { extractFlightNumber, pickVerifiableFlight, unitedLookupDate } from "../utils/constants";
 import { type JobHandle, startJob } from "../utils/job-runner";
 import { logger } from "../utils/logger";
 import { sleep } from "../utils/sleep";
 import {
+  type GatedClass,
   UNITED_BUDGET_UNGATED,
   type UnitedBudgetState,
   type UnitedCheckClass,
@@ -54,6 +58,8 @@ const VERIFICATION_DELAY_MS = 5000; // 5 seconds between checks to be polite
 
 export interface VerifyPlaneStarlinkDeps {
   checker?: typeof checkStarlinkStatusSubprocess;
+  /** The order due tails are taken in; a test passes another to measure against. */
+  order?: typeof verifierOrder;
 }
 
 // Wrappers (not method refs) so shared verdict-core log lines keep this
@@ -129,40 +135,79 @@ interface PlaneToVerify {
 }
 
 /**
+ * The order due tails are taken in: disputed tails first, then the tail that
+ * fell due first (its newest row plus its own window). Oldest row first put a
+ * 48-hour tail behind every 90-hour tail read before it, so under the check
+ * budget short windows waited longest (median 15 h late, 1-3 Dec 2026).
+ * A tail with no row in the lookback is due from the start.
+ */
+export interface OrderRow {
+  tail: string;
+  disputed: boolean;
+  /** When the tail falls due (unix sec); 0 with no row in the lookback. */
+  dueAt: number;
+  /** Its newest row (unix sec); 0 with none. */
+  lastAt: number;
+}
+
+export function verifierOrder<T extends OrderRow>(rows: T[]): T[] {
+  return [...rows].sort(
+    (a, b) =>
+      Number(b.disputed) - Number(a.disputed) || a.dueAt - b.dueAt || a.tail.localeCompare(b.tail)
+  );
+}
+
+/** When the tail falls due (unix sec): its newest row plus its window; 0 with no row. */
+export function dueAtOf(last: number | undefined, windowHours: number): number {
+  return last === undefined ? 0 : last + windowHours * 3600;
+}
+
+/** Due planes a tick could not try, by budget class: no flight to look them up by. */
+type DueWithoutFlight = Record<GatedClass, number>;
+
+/**
  * `open` is what the check budget allows this tick. A due plane whose class
  * is closed is passed over, not returned: `held` names the class of the first
  * one, so a tick that returns nothing can tell "nothing due" from "sat out".
+ * `noFlight` counts the due planes with no flight united.com can be asked
+ * about: the pick passes them without a trace, so a plane that is merely
+ * parked read as a re-read that was missed (N74751, 4 Dec 2026). Null on a
+ * forced run, which takes no count, and where the count could not be read.
+ * Only the scheduler's tick reports it: a batch run by hand without --force
+ * takes the count and drops it.
  */
 function getPlanesNeedingVerification(
   db: Database,
   limit: number,
   forceAll = false,
-  open: UnitedBudgetState["open"] = UNITED_BUDGET_UNGATED
-): { toVerify: PlaneToVerify[]; held: "settle" | "reconfirm" | null } {
+  open: UnitedBudgetState["open"] = UNITED_BUDGET_UNGATED,
+  order: typeof verifierOrder = verifierOrder
+): { toVerify: PlaneToVerify[]; held: GatedClass | null; noFlight: DueWithoutFlight | null } {
   const result: PlaneToVerify[] = [];
-  let held: "settle" | "reconfirm" | null = null;
+  let held: GatedClass | null = null;
   const now = Math.floor(Date.now() / 1000);
 
   // Pull ALL planes from starlink_planes (including mismatches) — UA only;
   // HA is type-deterministic and AS uses alaska-json, neither needs united.com checks.
   // Disputed tails (sheet vs verified_wifi mismatch) go first so they self-heal
-  // ahead of routine re-checks. After them, the tail left longest goes first:
-  // under the check budget more tails can be due than slots free, and a fixed
-  // order would re-check the head of the list for ever and never reach its end.
+  // ahead of routine re-checks; then due-time order (verifierOrder). A checked
+  // tail's due moves a window on, so no fixed head of the list is re-read for ever.
   const disputed = new Set(getWifiMismatches(db, "UA").map((m) => m.TailNumber));
   const lastCheck = getLastCheckTimes(db, UNITED_SOURCE, now - LAST_CHECK_LOOKBACK_SECS);
-  const planes = (getAllStarlinkPlanes(db, "UA") as Plane[]).sort(
-    (a, b) =>
-      Number(disputed.has(b.TailNumber)) - Number(disputed.has(a.TailNumber)) ||
-      (lastCheck.get(a.TailNumber) ?? 0) - (lastCheck.get(b.TailNumber) ?? 0)
-  );
+  const recheckOf = (tail: string) => (disputed.has(tail) ? DISPUTED_RECHECK_HOURS : undefined);
+  const windowOf = (tail: string) => verificationWindowHours(tail, UNITED_SOURCE, recheckOf(tail));
+  const planes = order(
+    (getAllStarlinkPlanes(db, "UA") as Plane[]).map((plane) => ({
+      plane,
+      tail: plane.TailNumber,
+      disputed: disputed.has(plane.TailNumber),
+      lastAt: lastCheck.get(plane.TailNumber) ?? 0,
+      dueAt: dueAtOf(lastCheck.get(plane.TailNumber), windowOf(plane.TailNumber)),
+    }))
+  ).map((r) => r.plane);
   // needsVerification's own test, answered from the one read above: it rules
   // most planes out without a query each.
-  const isDue = (tail: string, recheckHours?: number) => {
-    const last = lastCheck.get(tail);
-    const windowSecs = verificationWindowHours(tail, UNITED_SOURCE, recheckHours) * 3600;
-    return last === undefined || last <= now - windowSecs;
-  };
+  const isDue = (tail: string) => dueAtOf(lastCheck.get(tail), windowOf(tail)) <= now;
   const allFlights = getUpcomingFlights(db, undefined, "UA");
   // A disputed tail is still being settled, whatever verified_wifi says.
   const settled = getSettledStarlinkTails(db, "UA");
@@ -176,35 +221,35 @@ function getPlanesNeedingVerification(
     flightsByTail.get(f.tail_number)!.push(f);
   }
 
+  const classOf = (tail: string): GatedClass =>
+    settled.has(tail) && !disputed.has(tail) ? "reconfirm" : "settle";
+  // Skip flights united.com can't resolve yet (lookup date too far out) —
+  // checking them is a guaranteed "redirected to search page" error.
+  const flightFor = (tail: string) =>
+    pickVerifiableFlight(
+      (flightsByTail.get(tail) || []).filter((f) => f.departure_time > now),
+      now
+    );
+
   for (const plane of planes) {
     if (result.length >= limit) break;
 
-    const budgetClass: UnitedCheckClass = forceAll
-      ? "manual"
-      : settled.has(plane.TailNumber) && !disputed.has(plane.TailNumber)
-        ? "reconfirm"
-        : "settle";
+    const budgetClass: UnitedCheckClass = forceAll ? "manual" : classOf(plane.TailNumber);
     const closed = budgetClass !== "manual" && !open[budgetClass];
     // One held plane is all a sat-out tick needs to know about; the rest of
     // a closed class is not worth a query each.
     if (closed && held) continue;
 
-    const flights = flightsByTail.get(plane.TailNumber) || [];
-    // Skip flights united.com can't resolve yet (lookup date too far out) —
-    // checking them is a guaranteed "redirected to search page" error.
-    const candidate = pickVerifiableFlight(
-      flights.filter((f) => f.departure_time > now),
-      now
-    );
+    const candidate = flightFor(plane.TailNumber);
     if (!candidate) continue;
 
-    const recheckHours = disputed.has(plane.TailNumber) ? DISPUTED_RECHECK_HOURS : undefined;
+    const recheckHours = recheckOf(plane.TailNumber);
     // isDue reads UA rows only; needsVerification is the rule itself, and a
     // plane it would refuse must not be picked (it would hold the tick's one
     // place and never be checked).
     if (
       !forceAll &&
-      (!isDue(plane.TailNumber, recheckHours) ||
+      (!isDue(plane.TailNumber) ||
         !needsVerification(db, plane.TailNumber, UNITED_SOURCE, recheckHours))
     ) {
       continue;
@@ -217,7 +262,27 @@ function getPlanesNeedingVerification(
     result.push({ plane, flight: candidate, recheckHours, budgetClass });
   }
 
-  return { toVerify: result, held };
+  // Its own pass over every plane, after the pick and apart from it: the
+  // pick stops at `limit` and skips a closed class, so a count taken inside
+  // it would move with the budget. Due is the pick's own rule, both halves.
+  // A count that cannot be read costs the tick its count, never its check.
+  let noFlight: DueWithoutFlight | null = null;
+  if (!forceAll) {
+    try {
+      const counted: DueWithoutFlight = { settle: 0, reconfirm: 0 };
+      // A tail can hold two listing rows; it is one aircraft.
+      for (const tail of new Set(planes.map((p) => p.TailNumber))) {
+        if (!isDue(tail) || flightFor(tail)) continue;
+        if (!needsVerification(db, tail, UNITED_SOURCE, recheckOf(tail))) continue;
+        counted[classOf(tail)]++;
+      }
+      noFlight = counted;
+    } catch (err) {
+      logger.warn(`Due aircraft with no flight not counted this tick: ${err}`);
+    }
+  }
+
+  return { toVerify: result, held, noFlight };
 }
 
 /**
@@ -241,6 +306,9 @@ export async function verifyPlaneStarlink(
   if (!forceCheck && !needsVerification(db, tailNumber, UNITED_SOURCE, context?.recheckHours)) {
     return null;
   }
+  // No browser can start (utils/checking-browser.ts says why, as an error and
+  // on its gauge): nothing is claimed or written, and the plane stays due.
+  if (checkingBrowserRefused()) return null;
   // The claim is the last thing before the check: nothing below can decline to
   // make it. A forced run is a person's, counted and not refused.
   const budgetClass = forceCheck ? "manual" : (context?.budgetClass ?? "reconfirm");
@@ -282,6 +350,16 @@ export async function verifyPlaneStarlink(
           aircraftType: result.aircraftType,
           log: verdictLog,
         });
+        // A discovery turn not taken because this job has just read the tail:
+        // the same fact discovery counts as just_read.
+        if (verdict.trusted && takeListingTurnFromVerifier(db, tailNumber) !== null) {
+          metrics.increment(COUNTERS.FLEET_CHECK_SKIPPED, {
+            reason: "just_read",
+            fleet: fleetTag,
+            airline: normalizeAirlineTag("UA"),
+          });
+          logger.debug(`${tailNumber}: listing's reading made here; discovery's turn set from it`);
+        }
 
         const wifiProviderTag = normalizeWifiProvider(result.wifiProvider);
         const checkTags = {
@@ -384,7 +462,8 @@ export async function runVerificationBatch(
     db,
     maxPlanes,
     forceAll,
-    forceAll ? UNITED_BUDGET_UNGATED : unitedBudgetState(db).open
+    forceAll ? UNITED_BUDGET_UNGATED : unitedBudgetState(db).open,
+    deps.order
   );
   return verifyPicked(db, toVerify, delayMs, forceAll, deps);
 }
@@ -494,6 +573,16 @@ export function logSpreadsheetVerification(
  */
 const PLANES_PER_RUN = 1;
 
+/** Both classes on every tick, zero included: a gauge left unsent keeps its last value. */
+function recordDueWithoutFlight(noFlight: DueWithoutFlight): void {
+  for (const cls of ["settle", "reconfirm"] as const) {
+    metrics.gauge(GAUGES.UNITED_CHECK_DUE_NO_FLIGHT, noFlight[cls], {
+      class: cls,
+      airline: normalizeAirlineTag("UA"),
+    });
+  }
+}
+
 /**
  * One scheduler tick: at most PLANES_PER_RUN checks, and none when the check
  * budget is closed to every plane that is due. A tick sat out is counted and
@@ -502,14 +591,17 @@ const PLANES_PER_RUN = 1;
 export async function runVerifierTick(
   db: Database,
   deps: VerifyPlaneStarlinkDeps = {}
-): Promise<{ checked: number; held: "settle" | "reconfirm" | null }> {
+): Promise<{ checked: number; held: GatedClass | null }> {
+  if (checkingBrowserRefused()) return { checked: 0, held: null };
   // ~97% of ticks find nothing to do — skip span creation on no-op runs.
-  const { toVerify, held } = getPlanesNeedingVerification(
+  const { toVerify, held, noFlight } = getPlanesNeedingVerification(
     db,
     PLANES_PER_RUN,
     false,
-    unitedBudgetState(db).open
+    unitedBudgetState(db).open,
+    deps.order
   );
+  if (noFlight) recordDueWithoutFlight(noFlight);
   if (toVerify.length === 0) {
     if (held) recordUnitedCheckHeld("verifier", held);
     return { checked: 0, held };

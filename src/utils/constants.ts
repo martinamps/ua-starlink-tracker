@@ -115,6 +115,10 @@ export const MCP_CORS_HEADERS: Record<string, string> = {
   "Access-Control-Expose-Headers": "Mcp-Session-Id",
 };
 
+// Named in the header, not only in the page: a browser that meets a head it
+// can't parse before the meta tag falls back to guessing (often windows-1252).
+const HTML_CONTENT_TYPE = "text/html; charset=utf-8";
+
 export const SECURITY_HEADERS = {
   api: {
     ...BASE_RESPONSE_HEADERS,
@@ -125,7 +129,7 @@ export const SECURITY_HEADERS = {
   },
   html: {
     ...BASE_RESPONSE_HEADERS,
-    "Content-Type": "text/html",
+    "Content-Type": HTML_CONTENT_TYPE,
     // Rendered HTML varies by client IP (passenger banner/probe) — never let
     // an edge cache serve one visitor's render to another.
     "Cache-Control": "private, no-store",
@@ -137,7 +141,7 @@ export const SECURITY_HEADERS = {
   // and s-maxage keeps each repeat off origin while browsers still revalidate.
   notFoundHtml: {
     ...BASE_RESPONSE_HEADERS,
-    "Content-Type": "text/html",
+    "Content-Type": HTML_CONTENT_TYPE,
     "Cache-Control": "public, s-maxage=3600, max-age=0, must-revalidate",
     "Content-Security-Policy": `default-src 'self'; connect-src ${CONNECT_SRC}; script-src ${SCRIPT_SRC}; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:;`,
   },
@@ -145,7 +149,7 @@ export const SECURITY_HEADERS = {
   // its CSP allows none and connects nowhere.
   notFound: {
     ...BASE_RESPONSE_HEADERS,
-    "Content-Type": "text/html",
+    "Content-Type": HTML_CONTENT_TYPE,
     "Cache-Control": "public, s-maxage=3600, max-age=0, must-revalidate",
     "Content-Security-Policy":
       "default-src 'self'; script-src 'none'; connect-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:;",

@@ -1,6 +1,9 @@
+import type React from "react";
+import type { FreeTermsSource } from "../airlines/free-terms";
 import { type SiteConfig, siteAirline } from "../airlines/registry";
 import { formatFactDate } from "../airlines/rollout-facts";
 import { FlightSearchForm } from "./flight-search-form";
+import { SourceLine } from "./free-terms-page";
 import type { Link } from "./layout";
 import { PageHeader, PageShell, Section, StatInline } from "./layout";
 import { longDate } from "./ui/format";
@@ -17,7 +20,51 @@ interface FreeAccess {
   access: string;
   /** What the airline doesn't allow on board, from its own published rules. */
   limits?: string;
+  /** The airline's own statements the answer and the access steps restate.
+   * Where set, every sentence of the copy is one of them, and the page shows
+   * each receipt under the section it backs. */
+  sources?: readonly FreeTermsSource[];
+  /** The airline's own words on what the service does, in place of the
+   * page's general line. */
+  gets?: Cited;
+  /** A second airline whose flights this site answers: its own section. */
+  partner?: { title: string; keywords: string; paragraphs: readonly Cited[] };
 }
+
+interface Cited {
+  text: string;
+  sources: readonly FreeTermsSource[];
+}
+
+/** Alaska's newsroom announcement of the Atmos Rewards terms, which covers
+ * Alaska and Hawaiian alike and answers the access questions in its own FAQ. */
+const ALASKA_ATMOS_RELEASE: FreeTermsSource = {
+  label:
+    "Alaska Airlines newsroom: Atmos Rewards members now unlock free inflight Wi-Fi on Alaska Airlines and Hawaiian Airlines",
+  url: "https://news.alaskaair.com/guest-experience/atmos-rewards-members-unlock-free-inflight-wi-fi-on-alaska-hawaiian-airlines-thanks-to-t-mobile/",
+  by: "airline",
+  stamp: "as of",
+  date: "2026-06-25",
+};
+
+/** Alaska's tracker page: its prose carries no date of its own (only the
+ * chart does), so it is stamped with the day we read it. */
+const ALASKA_TRACKER_PAGE: FreeTermsSource = {
+  label: "Alaska Airlines newsroom: Starlink installation tracker",
+  url: "https://news.alaskaair.com/alaska-airlines-wifi-connectivity/",
+  by: "airline",
+  stamp: "checked",
+  date: "2026-11-30",
+};
+
+const HAWAIIAN_AIRBUS_RELEASE: FreeTermsSource = {
+  label:
+    "Hawaiian Airlines release: Hawaiian Airlines now offering fast and free Starlink Wi-Fi across entire Airbus fleet",
+  url: "https://news.alaskaair.com/releases/hawaiian-airlines-now-offering-fast-and-free-starlink-wi-fi-across-entire-airbus-fleet/",
+  by: "airline",
+  stamp: "as of",
+  date: "2024-09-24",
+};
 
 const ACCESS: Record<string, FreeAccess> = {
   UA: {
@@ -28,6 +75,38 @@ const ACCESS: Record<string, FreeAccess> = {
     // a named review saw on its date, never as a standing fact of ours.
     access: `On board, connect to the Wi-Fi network and sign in with your MileagePlus number, or join on the spot. You don't need to buy anything or have status. A TechRadar review dated ${formatFactDate("2026-03-25")} reports two short ads before the connection starts.`,
     limits: "Voice and video calls aren't allowed on United flights.",
+  },
+  // Every sentence restates Alaska's or Hawaiian's own words, opened and read
+  // on the dates the sources carry. No press figure, no outside list.
+  AS: {
+    answer:
+      "Yes. Alaska's Starlink Wi-Fi is free for Atmos Rewards members, thanks to T-Mobile, and joining Atmos Rewards is free.",
+    program: "Atmos Rewards",
+    access:
+      "On a Starlink plane, an onboard portal lets you sign in to Atmos Rewards, or join, in a few taps, and existing members connect automatically. Alaska said in June 2026 that this portal would be standard on all its Starlink flights by mid-July 2026. Travelers under 18 get the free Wi-Fi by entering their reservation details. Alaska's tracker page says members who are also T-Mobile customers will soon get an ad-free sign-on.",
+    sources: [ALASKA_ATMOS_RELEASE, ALASKA_TRACKER_PAGE],
+    gets: {
+      text: "Alaska says Starlink works from gate to gate, for streaming live sports and shows, gaming and messaging, at speeds up to 500 Mbps.",
+      sources: [ALASKA_ATMOS_RELEASE],
+    },
+    partner: {
+      title: "Is it free on Hawaiian too?",
+      keywords: "is hawaiian starlink free, hawaiian airlines free wifi",
+      paragraphs: [
+        {
+          text: "Yes, on the same terms. Alaska's June 2026 announcement covers Starlink-equipped Alaska and Hawaiian aircraft alike: the Wi-Fi is free for Atmos Rewards members, and Alaska said that from mid-July 2026 you would need to be a member to get online.",
+          sources: [ALASKA_ATMOS_RELEASE],
+        },
+        {
+          text: "Hawaiian's aircraft flying to and from North America, and on its international routes, have Starlink. Its neighbor island flights have no Wi-Fi on board.",
+          sources: [ALASKA_ATMOS_RELEASE],
+        },
+        {
+          text: "Hawaiian said in September 2024 that it did not plan to put Starlink on its Boeing 717s, which fly the short hops between the islands.",
+          sources: [HAWAIIAN_AIRBUS_RELEASE],
+        },
+      ],
+    },
   },
 };
 
@@ -48,6 +127,9 @@ interface IsStarlinkFreePageProps {
   /** Earliest date a past flight's aircraft can be looked up from our stored
    * rows; absent where the host doesn't answer past flights or holds none. */
   flownSince?: string | null;
+  /** The site's own sentence on which planes have it, in place of the
+   * general count, where the airline's copy is all its own words. */
+  planes?: React.ReactNode;
   pageLinks?: Link[];
   currentPath?: string;
 }
@@ -57,6 +139,7 @@ export default function IsStarlinkFreePage({
   starlinkCount,
   totalCount,
   flownSince,
+  planes,
   pageLinks,
   currentPath,
 }: IsStarlinkFreePageProps) {
@@ -75,33 +158,56 @@ export default function IsStarlinkFreePage({
 
       <Section title="How to connect">
         <p className="text-sm leading-relaxed text-secondary">{copy.access}</p>
+        {copy.sources && <SourceLine sources={copy.sources} />}
       </Section>
 
       {/* Speed claims stay qualitative: nothing here is cited to a measured
           figure, and published speed tests vary too much by flight to quote. */}
       <Section title="What you get">
-        <p className="text-sm leading-relaxed text-secondary">
-          Fast enough to stream, with coverage over oceans.{copy.limits && ` ${copy.limits}`}
-        </p>
+        {copy.gets ? (
+          <>
+            <p className="text-sm leading-relaxed text-secondary">{copy.gets.text}</p>
+            <SourceLine sources={copy.gets.sources} />
+          </>
+        ) : (
+          <p className="text-sm leading-relaxed text-secondary">
+            Fast enough to stream, with coverage over oceans.{copy.limits && ` ${copy.limits}`}
+          </p>
+        )}
       </Section>
+
+      {copy.partner && (
+        <Section title={copy.partner.title}>
+          <div className="space-y-4">
+            {copy.partner.paragraphs.map((p) => (
+              <div key={p.text}>
+                <p className="text-sm leading-relaxed text-secondary">{p.text}</p>
+                <SourceLine sources={p.sources} />
+              </div>
+            ))}
+          </div>
+        </Section>
+      )}
 
       <Section title="Only some planes have it">
         <div className="space-y-3 text-sm leading-relaxed text-secondary">
-          <p>
-            <StatInline n={starlinkCount} /> of <StatInline n={totalCount} /> {cfg.name} aircraft
-            have Starlink today. Most of the rest have an older system, usually slower and often
-            paid, and a few have no Wi-Fi.
-            {site.features.fleetPage && (
-              <>
-                {" "}
-                The{" "}
-                <a href="/fleet" className="text-accent hover:underline">
-                  fleet page
-                </a>{" "}
-                shows every aircraft.
-              </>
-            )}
-          </p>
+          {planes ?? (
+            <p>
+              <StatInline n={starlinkCount} /> of <StatInline n={totalCount} /> {cfg.name} aircraft
+              have Starlink today. Most of the rest have an older system, usually slower and often
+              paid, and a few have no Wi-Fi.
+              {site.features.fleetPage && (
+                <>
+                  {" "}
+                  The{" "}
+                  <a href="/fleet" className="text-accent hover:underline">
+                    fleet page
+                  </a>{" "}
+                  shows every aircraft.
+                </>
+              )}
+            </p>
+          )}
           {site.features.checkFlightPage && (
             <>
               <p>Check your flight:</p>

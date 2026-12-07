@@ -71,7 +71,10 @@ describe("canonical / og:url / WebPage JSON-LD claim the page path", () => {
   });
 
   test("dated flight page canonicalizes to the undated flight page", async () => {
-    const res = await app.dispatch(req(`/check-flight/${realFlight}/2027-01-15`, HOST));
+    // A day still ahead of the clock: a day typed in here (2027-01-15) passed,
+    // and a page for a day already flown asks "Did … have Starlink?".
+    const ahead = new Date(Date.now() + 30 * 86400_000).toISOString().slice(0, 10);
+    const res = await app.dispatch(req(`/check-flight/${realFlight}/${ahead}`, HOST));
     expect(res.status).toBe(200);
     const html = await res.text();
     expect(html.match(/<link rel="canonical" href="([^"]+)"/)?.[1]).toBe(

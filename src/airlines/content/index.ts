@@ -1,8 +1,10 @@
 import type { ReactNode } from "react";
-import type { FleetTypeLink } from "../../components/fleet/type-bars";
+import type { Stage } from "../../components/atoms";
+import type { AirlineTypeCount, FleetTypeLink } from "../../components/fleet/type-bars";
 import type { Link } from "../../components/layout";
 import type { AirlineChartCount, AirlineChartGaps } from "../../database/roster";
 import type { Aircraft, FleetFamily, FleetStats, PerAirlineStat, RecentInstall } from "../../types";
+import type { TargetProjection } from "../../utils/install-rate";
 import type { AirlineCode, RosterAirlineCode, SiteConfig, Tenant } from "../registry";
 import { content as af } from "./af";
 import { content as as } from "./as";
@@ -38,6 +40,12 @@ export interface ContentStats {
   airlineCount?: AirlineChartCount | null;
   /** Types and mainline jets that chart counts beyond the named tails. */
   chartGaps?: AirlineChartGaps | null;
+  /** Each stated target as the install pace page reads it today: whether its
+   * day is over, and our count on that day. Absent where no page handed it. */
+  targets?: TargetProjection[];
+  /** A chart is stored and fails its bounds today (too old among them): the
+   * named tails are then all this page knows, and they are a floor. */
+  chartRefused?: boolean;
 }
 
 /**
@@ -62,8 +70,12 @@ interface SubfleetFilter {
   label: string;
 }
 
+/** A hub airline link with the stage its /airlines row shows, so the home
+ * grid groups it the way the list and its own page do. */
+export type HubAirlineLink = Link & { stage: Stage };
+
 export interface HubHomeLinks {
-  airlines: Link[];
+  airlines: HubAirlineLink[];
   compares: Link[];
 }
 
@@ -79,10 +91,23 @@ export interface HeroProps {
   statSentence?: ReactNode;
   /** /fleet's own type rows and type-page links, where the host serves /fleet;
    * a call, so a hero that draws no by-type block reads nothing. */
-  fleetTypes?: () => { families: FleetFamily[]; typeLinks: FleetTypeLink[] };
+  fleetTypes?: () => {
+    families: FleetFamily[];
+    typeLinks: FleetTypeLink[];
+    /** /fleet's rows that give the airline's own count, as their type pages do. */
+    airlineCounts?: ReadonlyMap<string, AirlineTypeCount>;
+  };
 }
 
 export interface AirlineContent {
+  /** The page's first line under the H1: one dated sentence that answers the
+   * site's question by itself, so it can be quoted whole; llms.txt states the
+   * same sentence. Null where the figures or their date aren't there to state. */
+  opening?: (s: ContentStats, site: SiteConfig) => string | null;
+  /** One short line under the opening, above a phone's flight form: what a
+   * search reader asks next, each part linked to the page that answers it.
+   * Not part of the opening, which stays one sentence. */
+  openingNote?: (s: ContentStats, site: SiteConfig) => ReactNode;
   /** Header dek under the H1: inline content, one or two sentences. */
   intro: (s: ContentStats) => ReactNode;
   /** Stat strip under the dek (each entry rendered with · separators). */
@@ -90,6 +115,9 @@ export interface AirlineContent {
   /** One line under the homepage's flight form, for what a visitor can't
    * guess about which numbers it takes. */
   flightFormNote?: ReactNode;
+  /** A From/To search under the homepage's flight form, opening the planner
+   * with the search run. Without it the form ends in a link to the planner. */
+  homeRouteSearch?: boolean;
   /** A line under the header with /fleet's count of Starlink planes in the
    * air now, linked to its map. Only where that count is the site's own. */
   inAirLine?: boolean;
@@ -97,6 +125,9 @@ export interface AirlineContent {
   Hero: (p: HeroProps) => ReactNode;
   /** The head questions, answered in full near the top of the homepage. */
   answers?: HomeFaqEntry[];
+  /** "Which planes have Starlink?" as the homepage answers it, for the
+   * answer pages that need the same count in the same words. */
+  planesAnswer?: (s: ContentStats) => ReactNode;
   /** Optional per-row badge under tail number (e.g. UA mainline/express). null = no badge. */
   rowBadge: (plane: Aircraft, airline: string) => string | null;
   /** Filter buttons next to search (UA: mainline/express). Empty = ALL only. */

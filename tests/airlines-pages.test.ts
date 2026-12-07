@@ -5,6 +5,8 @@
  */
 
 import { beforeAll, describe, expect, test } from "bun:test";
+import { freeLineLimit, freeTermsFor } from "../src/airlines/free-terms";
+import { READ_FACT_ENTERED } from "../src/airlines/read-fact-entries";
 import {
   AIRLINES,
   type AirlineConfig,
@@ -14,25 +16,31 @@ import {
   isHubContent,
   siteForAirline,
 } from "../src/airlines/registry";
+import { withMainlineEvidence } from "../src/airlines/rollout-evidence";
 import {
   AIRLINE_FACTS,
   contentOnlyFacts,
+  factHash,
   factStamp,
   factsBySlug,
   factsForCode,
+  factsStamp,
   formatFactDate,
 } from "../src/airlines/rollout-facts";
-import { factsHeadline } from "../src/components/airlines-page";
+import { factsHeadline, trackedHeadline } from "../src/components/airlines-page";
+import { factsPageStage } from "../src/components/atoms";
 import { dateRuns } from "../src/components/ui/format";
+import { storedMainlineEvidence } from "../src/database/airline-count";
 import { createReaderFactory } from "../src/database/reader";
 import { createApp, hubAirlinePageIndexable, hubUrlFamilies } from "../src/server/app";
 import { openSnapshot, req } from "./helpers";
 
 let app: ReturnType<typeof createApp>;
 let getReader: ReturnType<typeof createReaderFactory>;
+let db: ReturnType<typeof openSnapshot>;
 
 beforeAll(() => {
-  const db = openSnapshot();
+  db = openSnapshot();
   app = createApp(db);
   getReader = createReaderFactory(db);
 });
@@ -122,9 +130,14 @@ describe("hub /airlines index", () => {
     for (const cell of figureCells) expect(cell).not.toContain("whitespace-nowrap");
   });
 
+  // The airline lists: every table but the stated counts' own, whose rows are
+  // dated counts and carry no stage.
+  const listTables = (body: string) =>
+    (body.match(/<table[\s\S]*?<\/table>/g) ?? []).filter((t) => !t.includes("data-count-rows="));
+
   test("on a phone the stage sits under the airline's name, in every table: a third column cut the figures off at 360px", async () => {
     const body = await (await get("/airlines", hub.canonicalHost)).text();
-    const tables = body.match(/<table[\s\S]*?<\/table>/g) ?? [];
+    const tables = listTables(body);
     expect(tables.length).toBeGreaterThanOrEqual(2);
     for (const table of tables) {
       const status = table.match(/<th[^>]*>Status<\/th>/)?.[0] ?? "";
@@ -135,46 +148,90 @@ describe("hub /airlines index", () => {
         const cells = row.match(/<td[\s\S]*?<\/td>/g) ?? [];
         // The same pill twice: under the name below sm, in its own column from sm up.
         const underName = cells[0].match(
-          /<span class="[^"]*sm:hidden[^"]*">(<span[^>]*><\/span>)<\/span>/
+          /<span class="[^"]*sm:hidden[^"]*">(<span[\s\S]*?<\/span>)<\/span>/
         );
         expect(underName).not.toBeNull();
         expect(cells[1]).toContain("hidden sm:table-cell");
-        const inColumn = cells[1].match(/<span class="([^"]*)" style="([^"]*)">([^<]+)<\/span>/);
+        const inColumn = cells[1].match(/<span class="[^"]*" style="[^"]*">[^<]+<\/span>/);
         expect(inColumn).not.toBeNull();
-        const [, cls, style, words] = inColumn ?? [];
-        // Same colours and shape; the words come from the attribute.
-        expect(underName?.[1]).toBe(
-          `<span class="${cls} before:content-[attr(data-label)]" style="${style}" data-label="${words}"></span>`
-        );
+        expect(underName?.[1]).toBe(inColumn?.[0]);
       }
     }
   });
 
-  // Finding 2f of the second look: with the stage printed once per layout, a
-  // reader without the stylesheet read "Installing Installing".
-  test("a row's markup says its stage once, and the stylesheet draws the phone copy", async () => {
+  // Fault 12 of the 30 Nov phone read: the home page and /airlines listed the
+  // tracked airlines in two orders.
+  test("the hub home and /airlines list the tracked airlines in one order", async () => {
+    const names = hubContentAirlines().map((c) => c.name);
+    // Each row's first airline name: a row's note may name a partner airline.
+    const order = (rows: string[]) =>
+      rows
+        .map(
+          (row) =>
+            names
+              .map((n) => ({ n, at: row.indexOf(n) }))
+              .filter((x) => x.at >= 0)
+              .sort((a, b) => a.at - b.at)[0]?.n
+        )
+        .filter(Boolean);
+    const home = await (await get("/", hub.canonicalHost)).text();
+    const list = home.slice(home.indexOf("Where each tracked rollout stands"));
+    const homeOrder = order(list.slice(0, list.indexOf("</ul>")).split("<li").slice(1));
+    const index = await (await get("/airlines", hub.canonicalHost)).text();
+    const table = index.slice(index.indexOf("<tbody"), index.indexOf("</tbody>"));
+    expect(homeOrder).toHaveLength(names.length);
+    expect(order(table.split("<tr").slice(1))).toEqual(homeOrder);
+
+    // The home's airline chip groups keep that order too, within each group.
+    const nav = home.slice(home.indexOf('aria-label="Airlines"'));
+    const groups = nav.slice(0, nav.indexOf("</nav>")).split("<h2").slice(1);
+    const chipped = groups.flatMap((g) => {
+      const inGroup = order(g.split("<a").slice(1));
+      expect(inGroup).toEqual(homeOrder.filter((n) => inGroup.includes(n)));
+      return inGroup;
+    });
+    expect(chipped.sort()).toEqual([...homeOrder].sort());
+
+    // And every facts page's "Airlines we track" chips, which name each
+    // airline by its short name.
+    const short = (name: string) => hubContentAirlines().find((c) => c.name === name)?.shortName;
+    const shortOrder = homeOrder.map((n) => short(n as string));
+    const shorts = hubContentAirlines().map((c) => c.shortName);
+    for (const entry of contentOnlyFacts()) {
+      const page = await (await get(`/airlines/${entry.slug}`, hub.canonicalHost)).text();
+      const panel = page.slice(page.indexOf("Airlines we track"));
+      const chips = panel
+        .slice(0, panel.indexOf("</section>"))
+        .split("<a")
+        .slice(1)
+        .map((chip) => shorts.find((n) => new RegExp(`\\b${n}\\b`).test(chip)));
+      expect(chips, entry.slug).toEqual(shortOrder);
+    }
+  });
+
+  // Fault 13 of the 30 Nov phone read: drawn by the stylesheet (content:), the
+  // phone copy's words were invisible to find-in-page. Both copies are real
+  // text, and display:none keeps one of them out of each width's reading.
+  test("a row's stage is real text in both layouts, each hidden at the other's widths", async () => {
     const body = await (await get("/airlines", hub.canonicalHost)).text();
-    const tables = body.match(/<table[\s\S]*?<\/table>/g) ?? [];
+    expect(body).not.toContain("data-label=");
+    const tables = listTables(body);
     expect(tables.length).toBeGreaterThanOrEqual(2);
-    const textOf = (html: string) =>
-      html
-        .replace(/<[^>]+>/g, " ")
-        .replace(/\s+/g, " ")
-        .trim();
     let rowsRead = 0;
     for (const table of tables) {
       for (const row of table.match(/<tr>[\s\S]*?<\/tr>/g)?.slice(1) ?? []) {
-        const stage = row.match(/data-label="([^"]+)"/)?.[1] ?? "";
-        expect(stage.length).toBeGreaterThan(0);
-        // The name and status cells: a summary further along may use the word too.
-        const cells = (row.match(/<td[\s\S]*?<\/td>/g) ?? []).slice(0, 2).join(" ");
-        expect(textOf(cells).split(stage)).toHaveLength(2);
+        const [name, status] = row.match(/<td[\s\S]*?<\/td>/g) ?? [];
+        const phone = name.match(
+          /<span class="mt-1\.5 block sm:hidden"><span[^>]*>([^<]+)<\/span>/
+        )?.[1];
+        const wide = status.match(/<span[^>]*>([^<]+)<\/span>/)?.[1];
+        expect(phone).toBeDefined();
+        expect(phone).toBe(wide);
+        expect(status).toContain("hidden sm:table-cell");
         rowsRead++;
       }
     }
     expect(rowsRead).toBeGreaterThan(2);
-    const css = await Bun.file(`${import.meta.dir}/../static/tailwind.css`).text();
-    expect(css).toMatch(/content:\s*attr\(data-label\)/);
   });
 
   test("a figure's source line never breaks inside its date, and keeps its words", async () => {
@@ -206,6 +263,35 @@ describe("hub /airlines index", () => {
     expect(body).toContain("Not Starlink");
     for (const entry of contentOnlyFacts().filter((e) => e.status === "not_starlink")) {
       expect(body, `negatives section missing ${entry.name}`).toContain(html(entry.name));
+    }
+  });
+
+  // An airline with no Starlink deal announced has not chosen anything we
+  // know of: the list's description counts the two kinds of no apart.
+  test("the list's description counts a choice of another system apart from no deal announced", async () => {
+    const body = await (await get("/airlines", hub.canonicalHost)).text();
+    const described = body.match(/"@type":"WebPage"[^}]*?"description":"([^"]*)"/)?.[1] ?? "";
+    const noes = contentOnlyFacts().filter((e) => e.status === "not_starlink");
+    const unannounced = noes.filter((e) => e.negative === "unannounced").length;
+    expect(unannounced).toBeGreaterThan(0);
+    expect(noes.length - unannounced).toBeGreaterThan(0);
+    expect(described).toContain(`${noes.length - unannounced} airlines that chose another system`);
+    expect(described).toContain(`${unannounced} airlines with no Starlink deal announced`);
+    expect(described).not.toContain("something else");
+  });
+
+  test("each roster row's summary sits in the name cell, which phones show", async () => {
+    const body = await (await get("/airlines", hub.canonicalHost)).text();
+    const firstCells = body
+      .split("<tr")
+      .slice(1)
+      .map((row) => row.split("</td>")[0]);
+    for (const entry of contentOnlyFacts()) {
+      const cell = firstCells.find((c) => c.includes(`href="/airlines/${entry.slug}"`));
+      expect(cell, `${entry.slug} row`).toBeDefined();
+      expect(cell, `${entry.slug} summary under its name`).toContain(
+        html(entry.summary).replace(/'/g, "&#x27;").replace(/"/g, "&quot;")
+      );
     }
   });
 
@@ -262,22 +348,32 @@ describe("hub /airlines/{slug} detail pages (tracked airlines)", () => {
       expect(header, `${cfg.code} newest source`).toContain(`href="${html(newest.source.url)}"`);
       expect(header, `${cfg.code} newest date`).toContain(formatFactDate(factStamp(newest).date));
       const after = body.slice(body.indexOf("</header>"));
-      expect(after, `${cfg.code} phase note`).toContain(prose(cfg.rollout.phaseNote));
+      // Read as the request reads it: Alaska's note follows the stored chart.
+      const note = withMainlineEvidence(
+        () => storedMainlineEvidence(db, "AS"),
+        () => cfg.rollout.phaseNote
+      );
+      expect(after, `${cfg.code} phase note`).toContain(prose(note));
     }
   });
 
-  // Only where the hub answers the airline's flights and has no tracker site
-  // to send the reader to. A statement-only or untracked airline gets no
-  // per-flight offer, and neither does a facts page.
-  test("the flight-check lead stands on Qatar's page alone, and points at the hub's form", async () => {
+  // Qatar's page once led to the hub home's form with a button. It carries
+  // the form itself now (tests/number-first.test.ts holds which pages do), so
+  // no page's header sends the reader away for it, and Qatar's keeps the
+  // sentence on what its answer rests on beside the form: under it, so a
+  // phone's reader reaches the field first.
+  test("no header links to the hub home's form, and Qatar's sentence stands beside its own", async () => {
     for (const cfg of trackedRoster()) {
       const body = await (await get(`/airlines/${airlineSlug(cfg)}`, hub.canonicalHost)).text();
       const header = body.slice(body.indexOf("<header"), body.indexOf("</header>"));
+      expect(header, cfg.code).not.toContain('href="/#check"');
       if (cfg.code === "QR") {
-        expect(header).toContain('href="/#check"');
-        expect(header).toMatch(/never by single aircraft/);
+        const box = body.slice(body.indexOf('data-flight-box=""'));
+        const panel = box.slice(0, box.indexOf("</section>"));
+        expect(panel.slice(0, panel.indexOf("<form"))).not.toMatch(/never by single aircraft/);
+        expect(panel.slice(panel.indexOf("</form>"))).toMatch(/never by single aircraft/);
       } else {
-        expect(header, cfg.code).not.toContain('href="/#check"');
+        expect(body, cfg.code).not.toMatch(/never by single aircraft/);
       }
     }
     for (const e of contentOnlyFacts()) {
@@ -317,6 +413,154 @@ describe("hub /airlines/{slug} detail pages (tracked airlines)", () => {
       expect(factsBySlug(slug)).toBeNull();
       const res = await get(`/airlines/${slug}`, hub.canonicalHost);
       expect(res.status, slug).toBe(404);
+    }
+  });
+});
+
+describe("hub airline pages answer first", () => {
+  const h1Of = (body: string) =>
+    body.match(/<h1[^>]*>([\s\S]*?)<\/h1>/)?.[1].replace(/<!-- -->/g, "") ?? "";
+  const titleOf = (body: string) => body.match(/<title>([^<]*)<\/title>/)?.[1] ?? "";
+
+  test("a tracked page's H1 answers yes where its facts say Starlink is flying; its title is unchanged", async () => {
+    for (const cfg of trackedRoster()) {
+      if (cfg.communitySource) continue;
+      const entry = factsForCode(cfg.code);
+      const body = await (await get(`/airlines/${airlineSlug(cfg)}`, hub.canonicalHost)).text();
+      const flying = entry?.status === "installing" || entry?.status === "complete";
+      if (flying) {
+        expect(h1Of(body), cfg.code).toStartWith(
+          html(`Does ${entry?.titleName ?? entry?.shortName} Have Starlink? Yes — `)
+        );
+      } else {
+        expect(h1Of(body), cfg.code).not.toContain("Yes");
+      }
+      expect(titleOf(body), cfg.code).toBeOneOf([
+        `Does ${cfg.shortName} Have Starlink? By Aircraft Type`,
+        `${cfg.name} Starlink Rollout`,
+      ]);
+    }
+  });
+
+  test("the headline's answer is the stage the lists show", () => {
+    const stat = (starlink: number, total: number) => ({ starlink, total }) as never;
+    const cfg = AIRLINES.UA as AirlineConfig;
+    const entry = factsForCode("UA");
+    expect(trackedHeadline(cfg, stat(10, 100), entry)).toEndWith("Yes — Rollout Under Way");
+    expect(trackedHeadline(cfg, stat(70, 100), entry)).toEndWith("Yes — Mostly Done");
+    expect(trackedHeadline(cfg, stat(100, 100), entry)).toEndWith("Yes — Rollout Complete");
+    expect(trackedHeadline(cfg, stat(10, 100), null)).toBeNull();
+    expect(
+      trackedHeadline(cfg, stat(10, 100), entry && { ...entry, status: "announced" })
+    ).toBeNull();
+  });
+
+  test("a tracked page says who the Wi-Fi is free for near the top, where its summary doesn't", async () => {
+    for (const cfg of trackedRoster()) {
+      const entry = factsForCode(cfg.code);
+      if (cfg.communitySource || !entry) continue;
+      const body = await (await get(`/airlines/${airlineSlug(cfg)}`, hub.canonicalHost)).text();
+      const held = body
+        .slice(body.indexOf("<h1"), body.indexOf("</header>"))
+        .replace(/<!-- -->/g, "");
+      // A hyphenated word is held on one line (at 360px Qatar's broke after "Gate-").
+      for (const word of freeLineLimit(entry.slug)?.match(/\S+-\S+/g) ?? []) {
+        expect(held, cfg.code).toContain(`<span class="whitespace-nowrap">${word}</span>`);
+      }
+      const header = held.replace(/<span class="whitespace-nowrap">([^<]*)<\/span>/g, "$1");
+      const terms = freeTermsFor(entry.slug);
+      const saysFree = /\bfree\b|complimentary|no cost/i.test(entry.summary);
+      expect(header, cfg.code).not.toMatch(/<p[^>]*>\s*<\/p>/);
+      if (terms && !saysFree) {
+        expect(header, cfg.code).toContain(prose(`Starlink Wi-Fi is free for ${terms.freeFor}.`));
+        const where = freeLineLimit(entry.slug);
+        if (where) expect(header, cfg.code).toContain(prose(`${where}.`));
+      } else {
+        expect(header, cfg.code).not.toContain("Starlink Wi-Fi is free for");
+      }
+    }
+  });
+
+  test("an airline's own figure in a summary is joined to our count: its words, source and date", async () => {
+    const joined = AIRLINE_FACTS.filter((e) => e.ownFigure);
+    expect(joined.length).toBeGreaterThan(0);
+    for (const entry of joined) {
+      const own = entry.ownFigure!;
+      expect(entry.summary.toLowerCase(), entry.slug).toContain(own.words.toLowerCase());
+      const fact = entry.facts.find((f) => f.source.url === own.source);
+      expect(fact, `${entry.slug}: ownFigure.source is not one of its facts`).toBeDefined();
+      expect(fact?.superseded, entry.slug).toBeUndefined();
+      const body = await (await get(`/airlines/${entry.slug}`, hub.canonicalHost)).text();
+      const note = body.match(/<p[^>]*data-own-figure=""[^>]*>([\s\S]*?)<\/p>/)?.[1];
+      if (!note) continue; // no count card without fleet data
+      const text = note.replace(/<[^>]+>/g, "").replace(/<!-- -->/g, "");
+      expect(text, entry.slug).toContain(prose(own.words));
+      expect(text, entry.slug).toContain(formatFactDate(factStamp(fact!).date));
+    }
+  });
+
+  test("a page says how to tell on your own flight only where its entry holds the airline's way, with its source and date", async () => {
+    let shown = 0;
+    for (const entry of contentOnlyFacts()) {
+      const body = await (await get(`/airlines/${entry.slug}`, hub.canonicalHost)).text();
+      const panel = body.match(/<section[^>]*data-flyer-check=""[^>]*>([\s\S]*?)<\/section>/)?.[1];
+      if (!entry.flyerCheck) {
+        expect(panel, entry.slug).toBeUndefined();
+        continue;
+      }
+      shown++;
+      const check = entry.flyerCheck;
+      expect(panel, entry.slug).toBeDefined();
+      expect(panel, entry.slug).toMatch(/<h2[^>]*>On your own flight<\/h2>/);
+      const text = (panel as string).replace(/<!-- -->/g, "");
+      expect(text, entry.slug).toContain(prose(check.text).replace(/"/g, "&quot;"));
+      expect(text, entry.slug).toContain(`href="${html(check.source.url)}"`);
+      const stamp = factStamp(check);
+      expect(text.replace(/<[^>]+>/g, ""), entry.slug).toContain(
+        `${stamp.label} ${formatFactDate(stamp.date)}`
+      );
+    }
+    expect(shown).toBeGreaterThan(0);
+  });
+
+  test("every airline page's sections are headings, so a screen reader can jump between them", async () => {
+    const pages = [
+      ...trackedRoster()
+        .filter((c) => !c.communitySource)
+        .map((c) => airlineSlug(c)),
+      ...contentOnlyFacts().map((e) => e.slug),
+    ];
+    for (const slug of pages) {
+      const body = (await (await get(`/airlines/${slug}`, hub.canonicalHost)).text()).replace(
+        /<!-- -->/g,
+        ""
+      );
+      const h2s = [...body.matchAll(/<h2[^>]*>([^<]*)<\/h2>/g)].map((m) => m[1]);
+      expect(
+        h2s.some((h) => h.endsWith(": sources")),
+        `${slug} sources heading`
+      ).toBe(true);
+      const entry = factsBySlug(slug);
+      if (entry?.status !== "not_starlink")
+        expect(h2s, `${slug} status heading`).toContain("Rollout status");
+    }
+  });
+
+  test("a fact about another service is labelled with it", async () => {
+    const withTopic = AIRLINE_FACTS.flatMap((e) =>
+      e.facts.filter((f) => f.topic && !f.superseded).map((f) => ({ e, f }))
+    );
+    expect(withTopic.length).toBeGreaterThan(0);
+    for (const { e, f } of withTopic) {
+      const body = await (await get(`/airlines/${e.slug}`, hub.canonicalHost)).text();
+      expect(body, e.slug).toContain(`${f.topic}</span> · <!-- -->${prose(f.fact)}`);
+    }
+  });
+
+  test("a pill never says no twice", async () => {
+    for (const entry of contentOnlyFacts()) {
+      const label = factsPageStage(entry).label;
+      expect(label, entry.slug).not.toMatch(/^No .*· No /);
     }
   });
 });
@@ -365,7 +609,9 @@ describe("hub /airlines/{slug} facts pages (content-level roster)", () => {
   test("every facts page shows its status label beside the headline", async () => {
     for (const entry of contentOnlyFacts()) {
       const body = await (await get(`/airlines/${entry.slug}`, hub.canonicalHost)).text();
-      expect(body, `${entry.slug} missing statusLabel`).toContain(entry.statusLabel);
+      expect(body, `${entry.slug} missing its status`).toContain(
+        prose(factsPageStage(entry).label)
+      );
     }
   });
 
@@ -399,6 +645,22 @@ describe("hub /airlines/{slug} facts pages (content-level roster)", () => {
     expect(body).toContain("<title>Does Turkish Airlines Have Starlink?");
   });
 
+  // Fault 9 of the 30 Nov phone read: the Indigo Partners page asked about
+  // three of the five airlines it answers for, as if the group were those three.
+  test("a headline that asks about several airlines asks about every one its page answers for", () => {
+    const listing = AIRLINE_FACTS.filter((e) => e.brandCodes && factsHeadline(e).startsWith("Do "));
+    expect(listing.length).toBeGreaterThan(0);
+    for (const entry of listing) {
+      const names = [
+        entry.ownBrand?.name,
+        ...Object.values(entry.brandCodes ?? {}).map((b) => b.name),
+      ];
+      for (const name of names.filter(Boolean)) {
+        expect(factsHeadline(entry), entry.slug).toContain(name as string);
+      }
+    }
+  });
+
   test("the American page states the mainline scope and 2027 start", async () => {
     const body = await (await get("/airlines/american", hub.canonicalHost)).text();
     expect(body).toContain("Airbus");
@@ -406,15 +668,110 @@ describe("hub /airlines/{slug} facts pages (content-level roster)", () => {
     expect(body).toContain("Not Yet");
   });
 
+  // Large airlines travellers ask about, each answered from its own dated
+  // words. Only Jetstar announced another system; the rest are silence.
+  test("the asked-about airlines serve wherever hub airline pages do, worded from their own pages", async () => {
+    const asked = {
+      "cathay-pacific": "unannounced",
+      qantas: "unannounced",
+      jetstar: "chose",
+      "china-airlines": "unannounced",
+      "malaysia-airlines": "unannounced",
+    } as const;
+    const index = await (await get("/airlines", hub.canonicalHost)).text();
+    const xml = await (await get("/sitemap.xml", hub.canonicalHost)).text();
+    const llms = await (await app.dispatch(req("/llms.txt", hub.canonicalHost))).text();
+    for (const [slug, negative] of Object.entries(asked)) {
+      const entry = factsBySlug(slug);
+      if (!entry) throw new Error(`no entry ${slug}`);
+      expect(entry.status, slug).toBe("not_starlink");
+      expect(entry.negative, slug).toBe(negative);
+      for (const fact of entry.facts) expect(fact.source.by, slug).toBe("airline");
+      const res = await get(`/airlines/${slug}`, hub.canonicalHost);
+      expect(res.status, slug).toBe(200);
+      expect(await res.text(), slug).toContain(html(factsHeadline(entry)));
+      expect(index, slug).toContain(`/airlines/${slug}"`);
+      expect(xml, slug).toContain(`<loc>https://${hub.canonicalHost}/airlines/${slug}</loc>`);
+      expect(llms, slug).toContain(`https://${hub.canonicalHost}/airlines/${slug}`);
+      const iata = await get(`/airlines/${entry.iata.toLowerCase()}`, hub.canonicalHost);
+      expect(iata.status, slug).toBe(301);
+    }
+  });
+
+  // The second batch: what each airline's own page or release says today.
+  // Only LOT announced another system; the rest are silence.
+  test("the second batch of asked-about airlines serves, worded from their own pages", async () => {
+    const asked = {
+      finnair: "unannounced",
+      "tap-air-portugal": "unannounced",
+      "lot-polish-airlines": "chose",
+      "ethiopian-airlines": "unannounced",
+      "vietnam-airlines": "unannounced",
+    } as const;
+    const index = await (await get("/airlines", hub.canonicalHost)).text();
+    const xml = await (await get("/sitemap.xml", hub.canonicalHost)).text();
+    const llms = await (await app.dispatch(req("/llms.txt", hub.canonicalHost))).text();
+    for (const [slug, negative] of Object.entries(asked)) {
+      const entry = factsBySlug(slug);
+      if (!entry) throw new Error(`no entry ${slug}`);
+      expect(entry.status, slug).toBe("not_starlink");
+      expect(entry.negative, slug).toBe(negative);
+      for (const fact of entry.facts) expect(fact.source.by, slug).toBe("airline");
+      const res = await get(`/airlines/${slug}`, hub.canonicalHost);
+      expect(res.status, slug).toBe(200);
+      expect(await res.text(), slug).toContain(html(factsHeadline(entry)));
+      expect(index, slug).toContain(`/airlines/${slug}"`);
+      expect(xml, slug).toContain(`<loc>https://${hub.canonicalHost}/airlines/${slug}</loc>`);
+      expect(llms, slug).toContain(`https://${hub.canonicalHost}/airlines/${slug}`);
+      const iata = await get(`/airlines/${entry.iata.toLowerCase()}`, hub.canonicalHost);
+      expect(iata.status, slug).toBe(301);
+    }
+  });
+
+  // The page's meta description is the summary cut to whole sentences, so the
+  // 717s' no has to sit inside that cut to reach a search result.
+  test("Hawaiian's description keeps the 717 interisland no", async () => {
+    const body = await (await get("/airlines/hawaiian", hub.canonicalHost)).text();
+    const meta = body.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? "";
+    expect(meta).toContain("717 interisland jets");
+    expect(meta).not.toContain("…");
+  });
+
   test("aliases 301 to their canonical entry", async () => {
     for (const entry of AIRLINE_FACTS) {
       for (const alias of entry.aliases ?? []) {
         const res = await get(`/airlines/${alias}`, hub.canonicalHost);
         expect(res.status, alias).toBe(301);
-        expect(res.headers.get("Location"), alias).toBe(
+        // A brand's alias carries the brand as the page anchor, and nothing
+        // else after the slug (tests/group-brands.test.ts says which do).
+        expect(res.headers.get("Location")?.split("#")[0], alias).toBe(
           `https://${hub.canonicalHost}/airlines/${entry.slug}`
         );
       }
+    }
+  });
+
+  // A reader or an assistant that guesses an airline's address writes its
+  // full name; each of these answered 404 before it was an alias.
+  test("an airline's full name leads to its page", async () => {
+    const fullNames: Array<[string, string]> = [
+      ["united-airlines", "united"],
+      ["alaska-airlines", "alaska"],
+      ["hawaiian-airlines", "hawaiian"],
+      ["qatar-airways", "qatar"],
+      ["turkish-airlines", "turkish"],
+      ["delta-air-lines", "delta"],
+      ["asiana-airlines", "korean-air"],
+      ["american-airlines", "american"],
+    ];
+    for (const [path, slug] of fullNames) {
+      const res = await get(`/airlines/${path}`, hub.canonicalHost);
+      expect(res.status, path).toBe(301);
+      const to = res.headers.get("Location") ?? "";
+      expect(to.split("#")[0], path).toBe(`https://${hub.canonicalHost}/airlines/${slug}`);
+      expect((await get(new URL(to).pathname, hub.canonicalHost)).status, path).toBe(200);
+      const upper = await get(`/airlines/${path.toUpperCase()}/`, hub.canonicalHost);
+      expect(upper.headers.get("Location"), `${path} in capitals`).toBe(to);
     }
   });
 
@@ -448,7 +805,7 @@ describe("sitemaps", () => {
     }
   });
 
-  test("facts pages carry a lastmod derived from their newest dated claim", async () => {
+  test("facts pages carry a lastmod derived from their newest fact", async () => {
     const xml = await (await get("/sitemap.xml", hub.canonicalHost)).text();
     // Shape, not values: each facts <url> block has exactly one lastmod and it
     // parses to a past instant (fact dates are by construction not in the future).
@@ -457,6 +814,39 @@ describe("sitemaps", () => {
     const stamps = [...blocks[0].matchAll(/<lastmod>([^<]+)<\/lastmod>/g)].map((m) => m[1]);
     expect(stamps.length).toBe(1);
     expect(Date.parse(stamps[0])).toBeLessThanOrEqual(Date.now());
+  });
+
+  // The entry's one date, on every surface that tells a reader, a search
+  // engine or an assistant when the page changed. An entry whose newest fact
+  // was read from an undated page is the case the old rule got wrong: it
+  // published an older source's date beside a newer fact.
+  test("sitemap, page and llms.txt give each facts entry the date of its newest fact", async () => {
+    const xml = await (await get("/sitemap.xml", hub.canonicalHost)).text();
+    const llms = await (await get("/llms.txt", hub.canonicalHost)).text();
+    let readLed = 0;
+    for (const entry of contentOnlyFacts()) {
+      const stamp = factsStamp(entry);
+      const newest = entry.facts
+        .map((f) => f.asOf ?? READ_FACT_ENTERED[entry.slug]?.[factHash(f)] ?? "")
+        .sort()
+        .at(-1) as string;
+      expect(stamp.date, entry.slug).toBe(newest);
+      const block = xml
+        .split("<url>")
+        .find((b) => b.includes(`<loc>https://${hub.canonicalHost}/airlines/${entry.slug}</loc>`));
+      const lastmod = block?.match(/<lastmod>([^<]+)<\/lastmod>/)?.[1];
+      expect(lastmod, entry.slug).toBe(new Date(Date.parse(newest)).toISOString());
+      const line = llms.split("\n").find((l) => l.endsWith(`/airlines/${entry.slug}`));
+      expect(line, entry.slug).toContain(`(${stamp.label} ${formatFactDate(newest)})`);
+      if (stamp.label !== "checked") continue;
+      readLed++;
+      const body = await (await get(`/airlines/${entry.slug}`, hub.canonicalHost)).text();
+      const header = body
+        .replace(/<!-- -->/g, "")
+        .match(/text-muted">(updated|checked) <span class="whitespace-nowrap">([^<]+)</);
+      expect(header?.slice(1), entry.slug).toEqual(["checked", formatFactDate(newest)]);
+    }
+    expect(readLed, "no entry led by a read fact was exercised").toBeGreaterThan(0);
   });
 
   // One URL must not tell crawlers two different stories about when it
@@ -485,10 +875,10 @@ describe("sitemaps", () => {
       const lastmod = lastmodFor(path);
       const body = await (await get(path, hub.canonicalHost)).text();
       const modified = body.match(/"dateModified":"([^"]+)"/)?.[1];
-      // Absence has to survive as absence. A page whose every claim rests on an
-      // undated source omits <lastmod>; the WebPage must omit dateModified too
-      // rather than fall through to the request clock, which is how the two
-      // unstamped roster pages came to assert they changed this second.
+      // Absence has to survive as absence. A page with no stamp omits
+      // <lastmod>; the WebPage must omit dateModified too rather than fall
+      // through to the request clock, which is how two unstamped roster pages
+      // once came to assert they changed this second.
       expect(modified, `${path} publishes a dateModified the sitemap does not`).toBe(lastmod);
       if (lastmod) checked++;
       else unstamped++;

@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import { aircraftName } from "../../airlines/aircraft-families";
 import { TYPE_DISPLAY } from "../../airlines/aircraft-pages";
 import { AIRLINES } from "../../airlines/registry";
@@ -10,6 +10,7 @@ import type {
 } from "../../types";
 import { utcToday } from "../../utils/sheet-mod-note";
 import { EYEBROW, H2, LINK, PANEL, SECTION_WIDE, StatValue } from "../layout";
+import { EYEBROW_TEXT } from "../ui/box-classes";
 import { capitalize, fmt, monthDay, pct, shortDate } from "../ui/format";
 import { Meter } from "../ui/meter";
 
@@ -50,6 +51,8 @@ const STATION_NAMES: Record<string, string> = {
   VCV: "Victorville, CA",
   CWF: "Lake Charles, LA",
   SAT: "San Antonio, TX",
+  TPA: "Tampa, FL",
+  PDX: "Portland, OR",
 };
 
 // "MLB (Melbourne, FL)" — the code stays first so the vocabulary gets taught,
@@ -88,10 +91,17 @@ export function pipelinePhrase(state: FleetProgressTailRow["state"], loc: string
  * The fleet sheet's hangar note as a phrase: "being fitted with Starlink at
  * MIA (Miami, FL), due back about Dec 17". The date is the sheet's own month
  * and day; with none, the phrase carries none. A note the sheet itself doubts
- * says so and claims no fit.
+ * says so and claims no fit. An induction note claims no fit either: the jet
+ * is due in ("due in a hangar at TPA (Tampa, FL) about Dec 4"), and past that
+ * day we know only that the visit was due, not that it began.
  */
 export function fittingPhrase(n: SheetModNote, today = utcToday()): string {
   const where = `at ${stationPhrase(n.station)}`;
+  if (n.induction) {
+    return n.started < today
+      ? `listed for a hangar visit ${where} from about ${monthDay(n.started)}`
+      : `due in a hangar ${where} about ${monthDay(n.started)}`;
+  }
   const lead = n.unsure
     ? `in a hangar ${where}, possibly for Starlink`
     : `being fitted with Starlink ${where}`;
@@ -187,46 +197,103 @@ function movementText(m: FleetMovement): string {
   }
 }
 
+/**
+ * A panel that /fleet folds behind its heading on a phone. Open in the HTML,
+ * as a crawler and a page with no script read it; the fleet bundle closes
+ * every `data-fold-narrow` fold under 768 px (src/client/entries/fleet.ts),
+ * so the hangar below isn't pushed screens down by lists most visitors skip.
+ * A wider screen keeps it open, and its toggle only shows on a phone.
+ */
+export function FoldNarrowPanel({
+  title,
+  count,
+  children,
+}: {
+  title: string;
+  /** What the folded panel holds, beside its title: "26 aircraft". */
+  count: string;
+  children: ReactNode;
+}) {
+  return (
+    <details open data-fold-narrow="" className={`${PANEL} mt-4 group/fold`}>
+      <summary className="flex cursor-pointer list-none items-baseline justify-between gap-3 group-open/fold:mb-3 md:cursor-default [&::-webkit-details-marker]:hidden">
+        <span className={EYEBROW_TEXT}>{title}</span>{" "}
+        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-accent md:hidden">
+          <span className="tabular-nums">{count}</span>
+          <svg
+            className="h-3.5 w-3.5 transition-transform group-open/fold:rotate-45"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            aria-hidden="true"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M12 6v6m0 0v6m0-6h6m-6 0H6"
+            />
+          </svg>
+        </span>
+      </summary>{" "}
+      {children}
+    </details>
+  );
+}
+
+const plural = (n: number, one: string, many: string) => `${fmt(n)} ${n === 1 ? one : many}`;
+
 export function MovementsPanel({
   movements,
   anchorBase = "",
-}: { movements: FleetMovement[]; anchorBase?: string }) {
-  return (
+  foldNarrow = false,
+}: {
+  movements: FleetMovement[];
+  anchorBase?: string;
+  /** Folded behind its heading on a phone (/fleet's pipeline). */
+  foldNarrow?: boolean;
+}) {
+  const body =
+    movements.length === 0 ? (
+      <p className="text-sm text-muted">No aircraft moved through the pipeline.</p>
+    ) : (
+      <ul className="space-y-1 max-w-xl">
+        {movements.map((m) => {
+          const glyph = MOVEMENT_GLYPH[m.kind];
+          return (
+            <Fragment key={`${m.tail}-${m.kind}-${m.date}`}>
+              <li>
+                <a
+                  href={`${anchorBase}#t-${m.tail}`}
+                  className="flex items-baseline gap-2 px-2 py-1 rounded text-sm hover:bg-surface-elevated transition-colors group"
+                >
+                  <span aria-hidden="true" className={`w-4 text-center shrink-0 ${glyph.cls}`}>
+                    {glyph.ch}
+                  </span>{" "}
+                  <span className="font-mono text-xs text-primary group-hover:text-accent transition-colors w-16 shrink-0">
+                    {m.tail}
+                  </span>{" "}
+                  <span className="text-muted w-20 truncate hidden sm:inline shrink-0">
+                    {sheetTypeName(m.type_code)}
+                  </span>{" "}
+                  <span className="text-secondary min-w-0 flex-1 sm:truncate">
+                    {movementText(m)}
+                  </span>{" "}
+                  <span className="text-muted shrink-0 tabular-nums">{monthDay(m.date)}</span>
+                </a>
+              </li>{" "}
+            </Fragment>
+          );
+        })}
+      </ul>
+    );
+  return foldNarrow ? (
+    <FoldNarrowPanel title="Last 14 days" count={plural(movements.length, "change", "changes")}>
+      {body}
+    </FoldNarrowPanel>
+  ) : (
     <div className={`${PANEL} mt-4`}>
-      <div className={EYEBROW}>Last 14 days</div>{" "}
-      {movements.length === 0 ? (
-        <p className="text-sm text-muted">No aircraft moved through the pipeline.</p>
-      ) : (
-        <ul className="space-y-1 max-w-xl">
-          {movements.map((m) => {
-            const glyph = MOVEMENT_GLYPH[m.kind];
-            return (
-              <Fragment key={`${m.tail}-${m.kind}-${m.date}`}>
-                <li>
-                  <a
-                    href={`${anchorBase}#t-${m.tail}`}
-                    className="flex items-baseline gap-2 px-2 py-1 rounded text-sm hover:bg-surface-elevated transition-colors group"
-                  >
-                    <span aria-hidden="true" className={`w-4 text-center shrink-0 ${glyph.cls}`}>
-                      {glyph.ch}
-                    </span>{" "}
-                    <span className="font-mono text-xs text-primary group-hover:text-accent transition-colors w-16 shrink-0">
-                      {m.tail}
-                    </span>{" "}
-                    <span className="text-muted w-20 truncate hidden sm:inline shrink-0">
-                      {sheetTypeName(m.type_code)}
-                    </span>{" "}
-                    <span className="text-secondary min-w-0 flex-1 sm:truncate">
-                      {movementText(m)}
-                    </span>{" "}
-                    <span className="text-muted shrink-0 tabular-nums">{monthDay(m.date)}</span>
-                  </a>
-                </li>{" "}
-              </Fragment>
-            );
-          })}
-        </ul>
-      )}
+      <div className={EYEBROW}>Last 14 days</div> {body}
     </div>
   );
 }
@@ -239,8 +306,10 @@ export function FittingPanel({
 }: { fitting: SheetModNote[]; anchorBase?: string }) {
   if (fitting.length === 0) return null;
   return (
-    <div className={`${PANEL} mt-4`}>
-      <div className={EYEBROW}>In the hangar, per the fleet sheet's notes</div>{" "}
+    <FoldNarrowPanel
+      title="In the hangar, per the fleet sheet's notes"
+      count={plural(fitting.length, "aircraft", "aircraft")}
+    >
       <ul className="grid sm:grid-cols-2 gap-x-6 gap-y-1">
         {fitting.map((n) => (
           <Fragment key={n.tail}>
@@ -269,7 +338,7 @@ export function FittingPanel({
       <p className="text-xs text-muted mt-2 text-pretty">
         Dates are the sheet's own estimates. None of these aircraft is in our count.
       </p>
-    </div>
+    </FoldNarrowPanel>
   );
 }
 
@@ -498,7 +567,7 @@ export function InstallPipelineSection({
         </div>
       )}{" "}
       <FittingPanel fitting={fitting} />{" "}
-      {tails.length > 0 && <MovementsPanel movements={movements} />}{" "}
+      {tails.length > 0 && <MovementsPanel movements={movements} foldNarrow />}{" "}
       {stations && <p className="text-xs text-muted mt-3">Install stations: {stations}</p>}
     </section>
   );

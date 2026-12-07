@@ -13,6 +13,7 @@ import { logFlightAssignments } from "../src/database/assignment-log";
 import { migrate, setupTables } from "../src/database/database";
 import type { Scope, ScopedReader } from "../src/database/reader";
 import type { predictFlight } from "../src/scripts/starlink-predictor";
+import { sleep } from "../src/utils/sleep";
 
 // Snapshot lives inside the checkout (gitignored) so parallel worktrees never
 // truncate each other's open readonly connection via test:setup's `cp`.
@@ -41,6 +42,23 @@ export function snapshotInMemory(file = TEST_DB): Database {
   bytes[18] = 1;
   bytes[19] = 1;
   return Database.deserialize(bytes);
+}
+
+/**
+ * Closes a Playwright browser, then makes Bun collect at once. Bun 1.3.13 (the
+ * pin) closes a spawned child's pipe descriptors when the child exits and a
+ * second time when the collector reaches its handle, seconds later. By then
+ * the kernel may have given the same numbers to a later test file's snapshot
+ * handle: every lock on it then fails EBADF, SQLite reports "disk I/O error"
+ * and the pages that read it answer 500, at random. Collecting here lands the
+ * second close while the numbers are still nobody's. The pause between the
+ * two passes lets the finalizers queued by the first one run.
+ */
+export async function closeBrowser(browser: { close(): Promise<void> } | undefined): Promise<void> {
+  await browser?.close();
+  Bun.gc(true);
+  await sleep(100);
+  Bun.gc(true);
 }
 
 let snapshotDdl: string[] | undefined;
@@ -386,4 +404,70 @@ export function addQatarRow(
     flightStatus,
     departureTimeSec
   );
+}
+
+/**
+ * The clock for a test that stores a chart dated `day` and reads it where a
+ * chart can lead: noon of the day after (for setSystemTime). A chart leaves
+ * the headline for its age alone, CHART_MAX_HEADLINE_AGE_DAYS after its date.
+ * On the real clock a test of "a chart no newer than the typed fact does not
+ * lead" therefore passes for nothing once the typed fact is that old: no
+ * chart leads then, whatever the rule under test says.
+ */
+export function clockForChartDated(day: string): Date {
+  return new Date(Date.parse(`${day}T12:00:00Z`) + 86400_000);
+}
+
+/**
+ * The date a test gives a stored chart that must lead a typed entry, and the
+ * clock to run under. The chart has to be newer than every fact typed for the
+ * entry, or the typed fact stands, and no later than the clock's day, or the
+ * chart's bounds refuse it. Yesterday is both until a fact is typed with
+ * yesterday's or today's date: then the chart takes the day after that fact,
+ * and where the real clock has not reached that day the test holds its own
+ * there (`clock`, for setSystemTime). Worked out once, since a second reading
+ * of the clock can fall on the other side of 00:00 UTC. A fact dated only to
+ * its month ("2026-10") is led by any day of that month, as the dates compare.
+ */
+export function storedChartDay(
+  typedDays: ReadonlyArray<string | undefined>,
+  nowMs = Date.now()
+): { day: string; clock: Date | null } {
+  const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const newestTyped = typedDays
+    .filter((d): d is string => Boolean(d))
+    .sort()
+    .at(-1);
+  const afterTyped = !newestTyped
+    ? ""
+    : newestTyped.length === 7
+      ? `${newestTyped}-01`
+      : dayOf(Date.parse(`${newestTyped}T00:00:00Z`) + 86400_000);
+  const yesterday = dayOf(nowMs - 86400_000);
+  const day = afterTyped > yesterday ? afterTyped : yesterday;
+  return { day, clock: day > dayOf(nowMs) ? new Date(`${day}T12:00:00Z`) : null };
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/**
+ * A calendar day as a page prints it beside a flight: "Dec 31", and
+ * "Jan 1, 2027" when the day is outside the clock's own UTC year. Spelled out
+ * here and not taken from the page's formatter, so a page that drops the year
+ * across a year turn, or adds one inside the year, fails. A pattern with no
+ * year in it failed every test of "tomorrow" on Dec 31, where the page was
+ * right. Call it after the page is drawn: it reads the clock then, unless
+ * `nowMs` gives the clock the answer was drawn with.
+ */
+export function printedDay(isoDate: string, nowMs = Date.now()): string {
+  const [year, month, day] = isoDate.split("-").map(Number);
+  if (!year || !MONTHS[month - 1] || !day) throw new Error(`printedDay: not a date: ${isoDate}`);
+  const otherYear = year !== new Date(nowMs).getUTCFullYear();
+  return `${MONTHS[month - 1]} ${day}${otherYear ? `, ${year}` : ""}`;
+}
+
+/** `pattern` with each `<day>` in it standing for `isoDate` as the page prints it. */
+export function withDay(pattern: RegExp, isoDate: string, nowMs?: number): RegExp {
+  if (!pattern.source.includes("<day>")) throw new Error("withDay: the pattern names no <day>");
+  return new RegExp(pattern.source.replaceAll("<day>", printedDay(isoDate, nowMs)), pattern.flags);
 }

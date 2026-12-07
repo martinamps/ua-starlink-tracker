@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { REDACTED_PATH, redactOutboundUrl } from "../src/observability/outbound-url";
 import { FETCH_PLUGIN_OPTIONS } from "../src/observability/tracer";
+import { closeBrowser } from "./helpers";
 
 // Made-up credentials: the test only needs strings it can look for.
 const FAKE_WEBHOOK_SECRET = "zzFAKEwebhookSECRETzz";
@@ -48,7 +49,7 @@ describe("redactOutboundUrl", () => {
 });
 
 describe("a real dd-trace span for the Slack notifier", () => {
-  test("carries the Slack host but not the webhook path or a query key", () => {
+  test("carries the Slack host but not the webhook path or a query key", async () => {
     const child = Bun.spawnSync({
       cmd: [
         process.execPath,
@@ -59,8 +60,13 @@ describe("a real dd-trace span for the Slack notifier", () => {
       env: { PATH: process.env.PATH ?? "", HOME: process.env.HOME ?? "" },
       timeout: 30_000,
     });
-    expect(child.exitCode).toBe(0);
-    const out = JSON.parse(child.stdout.toString()) as { sent: boolean; text: string };
+    const exitCode = child.exitCode;
+    const stdout = child.stdout.toString();
+    // The child's pipes are closed a second time when its handle is collected
+    // (Bun 1.3.13; see closeBrowser): collect now, while the numbers are nobody's.
+    await closeBrowser(undefined);
+    expect(exitCode).toBe(0);
+    const out = JSON.parse(stdout) as { sent: boolean; text: string };
     expect(out.sent).toBe(true);
     expect(out.text).toContain("hooks.slack.com");
     expect(out.text).toContain("http.url");

@@ -23,19 +23,3 @@ export function Pill({
     </span>
   );
 }
-
-/**
- * A pill whose words the stylesheet draws from an attribute. For a second
- * copy of a pill that another layout already prints: the markup then holds
- * the words once, so a reader without the stylesheet does not read them
- * twice, while a browser and a screen reader still get them here.
- */
-export function DrawnPill({ tone, label }: { tone: Tone; label: string }) {
-  return (
-    <span
-      className={`${PILL} before:content-[attr(data-label)]`}
-      style={pillColors(toneColor(tone)) as React.CSSProperties}
-      data-label={label}
-    />
-  );
-}

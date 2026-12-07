@@ -14,7 +14,7 @@
 
 import type { Database } from "bun:sqlite";
 import { canonicalPermalinkFor, marketingFlightNumber } from "../airlines/flight-number";
-import { AIRLINES } from "../airlines/registry";
+import { AIRLINES, verifierSourceTag } from "../airlines/registry";
 import { normalizeWifiProvider } from "../observability/metrics";
 import type {
   FaaRegistryRow,
@@ -23,6 +23,7 @@ import type {
   ReportedInstall,
   SheetModNote,
 } from "../types";
+import { pickVerifiableFlight } from "../utils/constants";
 import { excludeMassWriteDays } from "../utils/install-rate";
 import { modNoteHolds, utcToday } from "../utils/sheet-mod-note";
 import {
@@ -152,6 +153,22 @@ export interface TailListing {
   foundApprox: boolean;
   /** Written by our own discovery rather than the airline's fleet sheet. */
   ownDiscovery: boolean;
+  /** What wrote the listing, for an airline whose own check can't say. */
+  origin: TailListingOrigin;
+}
+
+/**
+ * Who named the plane: the fleet sheet, our discovery, a rule that settles a
+ * whole type (Alaska's E175s: "type_deterministic", or a seed's "*_seed"), or
+ * a curated community list ("flyertalk_*").
+ */
+export type TailListingOrigin = "sheet" | "discovery" | "type_rule" | "community";
+
+export function listingOrigin(sheetGid: string | null): TailListingOrigin {
+  if (sheetGid === "discovery") return "discovery";
+  if (sheetGid === "type_deterministic" || /_seed$/.test(sheetGid ?? "")) return "type_rule";
+  if (/^flyertalk_/.test(sheetGid ?? "")) return "community";
+  return "sheet";
 }
 
 export interface TailFleetRow {
@@ -237,6 +254,123 @@ export function getLastCheckTimes(
   return new Map(rows.map((r) => [r.tail_number, r.at]));
 }
 
+/** What the newest attempt gave: "read" is a check getLastCheckTimes counts. */
+export type AttemptResult = "read" | "other_aircraft" | "error" | "no_reading";
+
+/**
+ * Each tail's newest attempt by the airline's own verifier (unix sec), clean
+ * or not, and what it gave. A read that found another aircraft on the flight
+ * restarts the re-read clock but never moves getLastCheckTimes, so without
+ * this a feed shows a tail as unread when it was tried on time. Absent: none.
+ */
+export function getLastAttempts(
+  db: Database,
+  airline: string,
+  tails: readonly string[]
+): Map<string, { at: number; result: AttemptResult }> {
+  const cfg = AIRLINES[airline];
+  const wanted = [...new Set(tails)];
+  if (!cfg?.verifierBackend || wanted.length === 0) return new Map();
+  const rows = db
+    .query(
+      `SELECT tail_number, checked_at AS at,
+              CASE WHEN tail_confirmed = 0 THEN 'other_aircraft'
+                   WHEN error IS NOT NULL THEN 'error'
+                   WHEN ${TAIL_CHECK_WHERE} THEN 'read'
+                   ELSE 'no_reading' END AS result
+       FROM (
+         SELECT *, ROW_NUMBER() OVER (
+           PARTITION BY tail_number ORDER BY checked_at DESC, id DESC
+         ) AS n
+         FROM starlink_verification_log
+         WHERE airline = ? AND source = ?
+           AND tail_number IN (${wanted.map(() => "?").join(", ")})
+       )
+       WHERE n = 1`
+    )
+    .all(airline, verifierSourceTag(cfg), ...wanted) as Array<{
+    tail_number: string;
+    at: number;
+    result: AttemptResult;
+  }>;
+  return new Map(rows.map((r) => [r.tail_number, { at: r.at, result: r.result }]));
+}
+
+interface CheckFlightState {
+  /** We hold a coming flight the verifier can look the tail up by. */
+  hasFlight: boolean;
+  /** The newest stored departure time of the tail that has passed (unix sec); null with none. */
+  lastScheduledAt: number | null;
+}
+
+/**
+ * Whether United's verifier could try each tail now. It reaches a tail only
+ * through a coming flight united.com will answer for, and passes a due tail
+ * with none without a row, so a parked plane reads as a re-read that was
+ * missed. The test is the verifier's own pick (pickVerifiableFlight over the
+ * same table). Discovery asks the flight vendor itself and logs under the
+ * same source, so getLastAttempts can still move while this is false.
+ *
+ * The newest stored departure time that has passed dates the gap, roughly: it
+ * is a schedule time, archived or not yet, of any flight number, flown or
+ * not. Absent: an airline whose check is not united.com's.
+ */
+export function getCheckFlightStates(
+  db: Database,
+  airline: string,
+  tails: readonly string[],
+  nowSec = unixNow()
+): Map<string, CheckFlightState> {
+  const wanted = [...new Set(tails)];
+  if (AIRLINES[airline]?.verifierBackend !== "united" || wanted.length === 0) return new Map();
+  const marks = wanted.map(() => "?").join(", ");
+  const coming = db
+    .query(
+      `SELECT tail_number, flight_number, departure_airport, departure_time
+       FROM upcoming_flights
+       WHERE airline = ? AND departure_time > ? AND tail_number IN (${marks})
+         AND flight_number IS NOT NULL
+       ORDER BY departure_time ASC`
+    )
+    .all(airline, nowSec, ...wanted) as Array<{
+    tail_number: string;
+    flight_number: string;
+    departure_airport: string;
+    departure_time: number;
+  }>;
+  const comingOf = new Map<string, typeof coming>();
+  for (const f of coming) {
+    const list = comingOf.get(f.tail_number);
+    if (list) list.push(f);
+    else comingOf.set(f.tail_number, [f]);
+  }
+  const left = db
+    .query(
+      `SELECT tail_number, MAX(at) AS at FROM (
+         SELECT tail_number, departed_at AS at FROM departure_log
+         WHERE airline = ? AND departed_at <= ? AND tail_number IN (${marks})
+         UNION ALL
+         SELECT tail_number, departure_time AS at FROM upcoming_flights
+         WHERE airline = ? AND departure_time <= ? AND tail_number IN (${marks})
+       )
+       GROUP BY tail_number`
+    )
+    .all(airline, nowSec, ...wanted, airline, nowSec, ...wanted) as Array<{
+    tail_number: string;
+    at: number;
+  }>;
+  const leftAt = new Map(left.map((r) => [r.tail_number, r.at]));
+  return new Map(
+    wanted.map((tail) => [
+      tail,
+      {
+        hasFlight: pickVerifiableFlight(comingOf.get(tail) ?? [], nowSec) !== undefined,
+        lastScheduledAt: leftAt.get(tail) ?? null,
+      },
+    ])
+  );
+}
+
 /** The verifier's own readings of the tail: clean, and confirmed to be this plane. */
 function tailChecks(db: Database, airline: string, tail: string): TailChecks {
   const where = `tail_number = ? AND airline = ? AND ${TAIL_CHECK_WHERE}`;
@@ -287,7 +421,9 @@ export function getTailRecord(
        ORDER BY ${LISTING_ORDER} LIMIT 1`
     )
     .get(tail, airline) as
-    | (Omit<TailListing, "foundApprox" | "ownDiscovery"> & { sheet_gid: string | null })
+    | (Omit<TailListing, "foundApprox" | "ownDiscovery" | "origin"> & {
+        sheet_gid: string | null;
+      })
     | null;
   if (!fleet && !row) return null;
 
@@ -307,6 +443,7 @@ export function getTailRecord(
           (isBulkRow(row.sheet_gid, found, flyertalkFirstSyncDays(db)) ||
             massImportDays(db, airline).has(found)),
         ownDiscovery: row.sheet_gid === "discovery",
+        origin: listingOrigin(row.sheet_gid),
       }
     : null;
 

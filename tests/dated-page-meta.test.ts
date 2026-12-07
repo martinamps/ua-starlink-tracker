@@ -10,17 +10,25 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { SITES } from "../src/airlines/registry";
 import type { DatedAnswer, FlightFacts } from "../src/components/check-flight/types";
 import { logFlightAssignments } from "../src/database/assignment-log";
-import { createApp, datedPageLines } from "../src/server/app";
-import { addFleet, addFlight, addPlane, makeFreshDb, readableText, req } from "./helpers";
+import { createApp, datedPageLines, renderHtml } from "../src/server/app";
+import { addFleet, addFlight, addPlane, makeFreshDb, readableText, req, withDay } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const HOUR = 3600;
 const DAY = 86400;
-const now = Math.floor(Date.now() / 1000);
+// The clock is read once, here, and held at that reading while the file's
+// tests run. Left running, a year's turn between this reading and a page
+// parted them: one printed "Jan 1, 2027" where the other expected "Jan 1".
+const NOW_MS = Date.now();
+beforeAll(() => setSystemTime(new Date(NOW_MS)));
+afterAll(() => setSystemTime());
+const now = Math.floor(NOW_MS / 1000);
 const isoDay = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
 const STAMP = new Date((now - HOUR) * 1000).toISOString();
 /** The date at Denver of an instant: a dated page answers by its airport's own day. */
@@ -106,11 +114,11 @@ describe("a dated page's title and description give that date's answer", () => {
     const p = await page(`/check-flight/UA100/${date}`);
     expect(p.status).toBe(200);
     expect(p.description).toMatch(
-      /^Yes — UA100 on \w{3} \d{1,2} has Starlink \(N1VER, verified\)\./
+      withDay(/^Yes — UA100 on <day> has Starlink \(N1VER, verified\)\./, date)
     );
     expect(p.description).toContain("Aircraft can be swapped before departure.");
     expect(p.description).not.toMatch(/odds|Pick a date/);
-    expect(p.title).toMatch(/^Does UA100 on \w{3} \d{1,2} Have Starlink Wi-Fi\?$/);
+    expect(p.title).toMatch(withDay(/^Does UA100 on <day> Have Starlink Wi-Fi\?$/, date));
     expect(p.ogTitle).toBe(p.title);
     expect(p.ogDescription).toBe(p.description);
     // The line is one the page itself prints, in its answer card.
@@ -122,20 +130,22 @@ describe("a dated page's title and description give that date's answer", () => {
   });
 
   test("a date before assignments: that date's odds, and when they firm up", async () => {
-    const p = await page(`/check-flight/UA100/${isoDay(now + 12 * DAY)}`);
+    const date = isoDay(now + 12 * DAY);
+    const p = await page(`/check-flight/UA100/${date}`);
     expect(p.status).toBe(200);
-    expect(p.description).toMatch(/chance UA100 on \w{3} \d{1,2} has Starlink\./);
+    expect(p.description).toMatch(withDay(/chance UA100 on <day> has Starlink\./, date));
     expect(p.description).toContain(
       "United Airlines assigns aircraft about 2 days before departure. Check again then for a firm answer."
     );
-    expect(p.title).toMatch(/^Does UA100 on \w{3} \d{1,2} Have Starlink Wi-Fi\?$/);
+    expect(p.title).toMatch(withDay(/^Does UA100 on <day> Have Starlink Wi-Fi\?$/, date));
   });
 
   test("a date already over names the date flown and promises no live answer", async () => {
-    const past = await page(`/check-flight/UA100/${isoDay(now - 6 * DAY)}`);
+    const date = isoDay(now - 6 * DAY);
+    const past = await page(`/check-flight/UA100/${date}`);
     expect(past.status).toBe(200);
     // United's host answers a past date from stored rows (tests/flown-answer.test.ts).
-    expect(past.title).toMatch(/^Did UA100 on \w{3} \d{1,2} Have Starlink Wi-Fi\?$/);
+    expect(past.title).toMatch(withDay(/^Did UA100 on <day> Have Starlink Wi-Fi\?$/, date));
     expect(past.description).not.toMatch(/^(Yes|No) — /);
     expect(past.description).not.toMatch(/ has Starlink/);
   });
@@ -143,7 +153,7 @@ describe("a dated page's title and description give that date's answer", () => {
   test("the undated page is unchanged: no date in its title", async () => {
     const p = await page("/check-flight/UA100");
     expect(p.title).toMatch(/^Does UA100 \(DEN → ORD\) Have Starlink Wi-Fi\?$/);
-    expect(p.description).not.toMatch(/ on \w{3} \d{1,2} has Starlink \(/);
+    expect(p.description).not.toMatch(/ on \w{3} \d{1,2}(, \d{4})? has Starlink \(/);
   });
 });
 
@@ -198,14 +208,20 @@ describe("each kind of dated answer, line by line", () => {
         message: "UA100 is assigned to tail N4VIA, verified as Viasat WiFi",
       })
     );
-    expect(lines?.description).toMatch(/^No — UA100 on \w{3} \d{1,2} doesn't have Starlink\. /);
+    expect(lines?.description).toMatch(
+      withDay(/^No — UA100 on <day> doesn't have Starlink\. /, isoDay(now + DAY))
+    );
     expect(lines?.description).toContain("Aircraft can be swapped before departure.");
-    expect(lines?.title).toMatch(/^Does UA100 on \w{3} \d{1,2} Have Starlink Wi-Fi\?$/);
+    expect(lines?.title).toMatch(
+      withDay(/^Does UA100 on <day> Have Starlink Wi-Fi\?$/, isoDay(now + DAY))
+    );
   });
 
   test("an unknown says so, and promises no firm answer", () => {
     const lines = datedPageLines(SITE, facts(), dated({ hasStarlink: null }));
-    expect(lines?.description).toMatch(/^Not sure yet about UA100 on \w{3} \d{1,2}\.$/);
+    expect(lines?.description).toMatch(
+      withDay(/^Not sure yet about UA100 on <day>\.$/, isoDay(now + DAY))
+    );
   });
 
   test("a forecast gives odds and when they firm up, never a yes", () => {
@@ -223,7 +239,10 @@ describe("each kind of dated answer, line by line", () => {
         )
       );
       expect(lines?.description).toMatch(
-        /chance UA100 on \w{3} \d{1,2} has Starlink\. United Airlines assigns aircraft about 2 days before departure\. Check again then for a firm answer\.$/
+        withDay(
+          /chance UA100 on <day> has Starlink\. United Airlines assigns aircraft about 2 days before departure\. Check again then for a firm answer\.$/,
+          isoDay(now + 6 * DAY)
+        )
       );
       expect(lines?.description).not.toMatch(/^Yes/);
     }
@@ -273,9 +292,11 @@ describe("each kind of dated answer, line by line", () => {
       leg: { origin: "SFO", destination: "IAH" },
     });
     expect(scoped?.title).toMatch(
-      /^Does UA100 \(SFO → IAH\) on \w{3} \d{1,2} Have Starlink Wi-Fi\?$/
+      withDay(/^Does UA100 \(SFO → IAH\) on <day> Have Starlink Wi-Fi\?$/, isoDay(now + DAY))
     );
-    expect(scoped?.description).toMatch(/^Yes — UA100 on \w{3} \d{1,2} has Starlink \(N1VER/);
+    expect(scoped?.description).toMatch(
+      withDay(/^Yes — UA100 on <day> has Starlink \(N1VER/, isoDay(now + DAY))
+    );
     // A leg the flight's routes don't lead with is named from the asked airports.
     const elsewhere = datedPageLines(SITE, facts({ routes }), {
       ...dated(body),
@@ -283,7 +304,9 @@ describe("each kind of dated answer, line by line", () => {
     });
     expect(elsewhere?.title).toMatch(/^Does UA100 \(from ORD\) on /);
     const plain = datedPageLines(SITE, facts({ routes }), dated(body));
-    expect(plain?.title).toMatch(/^Does UA100 on \w{3} \d{1,2} Have Starlink Wi-Fi\?$/);
+    expect(plain?.title).toMatch(
+      withDay(/^Does UA100 on <day> Have Starlink Wi-Fi\?$/, isoDay(now + DAY))
+    );
   });
 
   test("an error, a passed date, or no date: no lines of its own", () => {
@@ -300,19 +323,37 @@ describe("each kind of dated answer, line by line", () => {
   });
 
   test("a tail number from the body can't close the attribute or open a tag", () => {
-    const lines = datedPageLines(
-      SITE,
-      facts(),
-      dated({
-        hasStarlink: true,
-        confidence: "verified",
-        flights: [{ tail_number: '"><script>alert(1)</script>&' }],
-      })
-    );
+    const linesFor = (tail: string) =>
+      datedPageLines(
+        SITE,
+        facts(),
+        dated({ hasStarlink: true, confidence: "verified", flights: [{ tail_number: tail }] })
+      );
+    // The lines as the page carries them: filled into the template the way
+    // the server fills it, which is where they are escaped, once.
+    const template = readFileSync(join(import.meta.dir, "..", "index.html"), "utf8");
+    const headFor = (lines: ReturnType<typeof datedPageLines>) => {
+      const page = renderHtml(template, {
+        siteTitle: lines?.title ?? "",
+        siteDescription: lines?.description ?? "",
+      });
+      return page.slice(0, page.indexOf("</head>"));
+    };
+    const elements = (head: string) => [...head.matchAll(/<([a-zA-Z][\w-]*)/g)].map((m) => m[1]);
+
+    const tail = '"><script>alert(1)</script>&';
+    const lines = linesFor(tail);
     expect(lines?.description).toStartWith("Yes — UA100");
-    expect(lines?.description).not.toMatch(/[<>"]/);
-    expect(lines?.description).toContain("&lt;script&gt;");
-    expect(lines?.description).toContain("&amp;");
+    expect(lines?.description).toContain(tail);
+    const head = headFor(lines);
+    // The head opens what it opens for an ordinary tail, and nothing more.
+    expect(elements(head)).toEqual(elements(headFor(linesFor("N1VER"))));
+    const written = head.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? "";
+    expect(written).not.toMatch(/[<>"]/);
+    expect(written).toContain("&quot;&gt;&lt;script&gt;");
+    // Read as a browser reads it, the attribute is the writer's line, whole:
+    // not cut short at a quote, and with no entity left over from a second escape.
+    expect(decode(written)).toBe(lines?.description ?? "");
   });
 });
 

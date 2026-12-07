@@ -1,0 +1,74 @@
+/**
+ * What the database holds about Alaska's mainline types, for the one rollout
+ * sentence that names the types with nothing connected.
+ *
+ * That sentence was typed from Alaska's chart of 26 Oct 2026 and is read
+ * through the registry by pages, llms.txt, MCP and the flight answers, none of
+ * which pass a database handle. The server runs each request with a reader
+ * for it here, so the sentence drops a type the day a stored chart or a named
+ * tail counts one, with no change at any reader.
+ */
+
+import { AsyncLocalStorage } from "node:async_hooks";
+
+export interface MainlineEvidence {
+  /**
+   * Connected aircraft per family on the airline's stored chart. "none": no
+   * chart was ever stored (a fresh database). "refused": one is stored and
+   * fails its bounds today (chart-bounds.ts), its 92-day age among them.
+   */
+  chart: "none" | "refused" | ReadonlyMap<string, number>;
+  /** Aircraft per family this site lists as equipped, tail by tail. */
+  named: ReadonlyMap<string, number>;
+  /** With a chart that passes: its own "last updated" date and its rows, for
+   * the readers that word a dated fact from it (chart-fact.ts). */
+  charted?: {
+    asOf: string;
+    types: ReadonlyArray<{ family: string; segment: string; connected: number; total: number }>;
+  };
+}
+
+const scope = new AsyncLocalStorage<{ read: () => MainlineEvidence; value?: MainlineEvidence }>();
+
+/** Runs one request with `read` as its evidence, read at most once. */
+export function withMainlineEvidence<T>(read: () => MainlineEvidence, run: () => T): T {
+  return scope.run({ read }, run);
+}
+
+/** The running request's evidence; null outside one (jobs, scripts). */
+export function mainlineEvidence(): MainlineEvidence | null {
+  const s = scope.getStore();
+  if (!s) return null;
+  s.value ??= s.read();
+  return s.value;
+}
+
+/** Mainline types Alaska's 26 Oct 2026 chart counted none of: [family, name]. */
+const ALASKA_UNSTARTED: ReadonlyArray<readonly [string, string]> = [
+  ["B737-800", "737-800"],
+  ["B737-900", "737-900"],
+  ["B787", "787"],
+];
+
+const orList = (names: readonly string[]) =>
+  names.length > 1 ? `${names.slice(0, -1).join(", ")} or ${names.at(-1)}` : (names[0] ?? "");
+
+/**
+ * Alaska's rollout in one line. A type is called unconnected only while no
+ * tail of it is named and the stored chart, if there is one, has a row for it
+ * that counts none. With a refused chart, or with no database to ask, the
+ * line names no such type: an unchecked "none yet" is the claim that goes
+ * false unseen.
+ */
+export function alaskaPhaseNote(e: MainlineEvidence | null = mainlineEvidence()): string {
+  const started =
+    "Every regional E175 has Starlink. Mainline has started with the 737-8 MAX and 737-9 MAX";
+  if (!e || e.chart === "refused") return `${started}.`;
+  const { chart, named } = e;
+  const unstarted = ALASKA_UNSTARTED.filter(
+    ([family]) => (named.get(family) ?? 0) === 0 && (chart === "none" || chart.get(family) === 0)
+  ).map(([, name]) => name);
+  return unstarted.length > 0
+    ? `${started}; no ${orList(unstarted)} is connected yet.`
+    : `${started}.`;
+}

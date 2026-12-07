@@ -275,7 +275,10 @@ function changedSlugs(): Set<string> | null {
         !before.includes(f.source.url) ||
         !before.includes(f.asOf ?? f.accessed)
     );
-    if (moved) changed.add(entry.slug);
+    const check = entry.flyerCheck;
+    if (moved || (check && !(before.includes(check.text) && before.includes(check.source.url)))) {
+      changed.add(entry.slug);
+    }
   }
   return changed;
 }
@@ -326,6 +329,11 @@ async function main() {
     }`;
     for (const [i, fact] of entry.facts.entries()) {
       await verifyFact(entry.slug, subject, fact, i);
+    }
+    // The flyer check is held to its page like a fact, numbered after them.
+    if (entry.flyerCheck) {
+      const { text, ...dated } = entry.flyerCheck;
+      await verifyFact(entry.slug, subject, { fact: text, ...dated }, entry.facts.length);
     }
   }
 

@@ -7,10 +7,18 @@
 import { type AnswerContext, answerShown, renderFlightAnswer } from "../flight-answer";
 import { wireFlightNotice } from "../flight-notice";
 import { wireFlightSearchForms } from "../flight-search";
+import { wireFlownReports } from "../flown-report";
 import { fetchRecheck, sentAnswerStands } from "../live-recheck";
 import { onReady } from "../ready";
 import { type Shown, browserStore, rememberCheck } from "../recent-checks";
 import { wireShareControls } from "../share";
+import {
+  type AnswerKind,
+  answerKind,
+  arrivedAnswerView,
+  arrivedFresh,
+  countRouteLine,
+} from "../view-count";
 
 interface CheckFlightConfig extends Omit<AnswerContext, "zoneFor" | "nowSec"> {
   refresh: boolean;
@@ -21,6 +29,8 @@ interface CheckFlightConfig extends Omit<AnswerContext, "zoneFor" | "nowSec"> {
   /** What the served answer said, for the homepage's "Your flights"; absent
    * for an answer not worth coming back to (an error, a date already over). */
   seen?: Shown;
+  /** The served answer as the view count's word (src/client/view-count.ts). */
+  kind?: AnswerKind;
 }
 
 /** The notice control, where the card carries one (its switch is on). */
@@ -59,6 +69,25 @@ function remember(config: CheckFlightConfig, shown: Shown): void {
   else keep();
 }
 
+/** The route line's link was followed on this view; counted once. */
+let opened = false;
+
+const freshArrival = () => {
+  try {
+    return arrivedFresh();
+  } catch {
+    return false;
+  }
+};
+
+/** The route line under the answer on the screen now, by what the answer said. */
+function routeLineAnswer(): "no" | "odds" | null {
+  const word = document
+    .querySelector("#flight-answer [data-route-next]")
+    ?.getAttribute("data-route-next");
+  return word === "no" || word === "odds" ? word : null;
+}
+
 function zoneLookup(zones: Record<string, string>): (airport: string) => string | undefined {
   const byCode: Record<string, string> = {};
   for (const [zone, codes] of Object.entries(zones)) {
@@ -67,9 +96,15 @@ function zoneLookup(zones: Record<string, string>): (airport: string) => string 
   return (airport) => byCode[airport];
 }
 
-function refreshAnswer(config: CheckFlightConfig): void {
+function refreshAnswer(
+  config: CheckFlightConfig,
+  view?: ReturnType<typeof arrivedAnswerView>
+): void {
   const target = document.getElementById("flight-answer");
-  if (!target) return;
+  if (!target) {
+    view?.settle();
+    return;
+  }
   const ctx: AnswerContext = {
     ...config,
     // The answer fetched below is made now; the served one's sighting date goes.
@@ -88,21 +123,34 @@ function refreshAnswer(config: CheckFlightConfig): void {
       if (!body || sentAnswerStands(config, body)) return;
       const answer = renderFlightAnswer(body, ctx);
       target.innerHTML = answer.html;
+      view?.settle(answerKind(answer.tone, false));
       notice(config);
       if (config.seen) {
         remember(config, answerShown(answer, body));
       }
     })
     .catch(() => {})
-    .finally(() => target.removeAttribute("aria-busy"));
+    .finally(() => {
+      target.removeAttribute("aria-busy");
+      // Left as sent: the count carries the served answer.
+      view?.settle();
+    });
 }
 
 function init(): void {
   wireFlightSearchForms();
   // The dated page is the answer shared, so its title goes to the share sheet.
   wireShareControls(() => document.title);
+  wireFlownReports();
   const answer = document.getElementById("flight-answer");
   answer?.addEventListener("click", (e) => {
+    const next = (e.target as Element | null)?.closest?.("[data-route-next] a");
+    const said = next && !opened ? routeLineAnswer() : null;
+    // On the shown count's rules: once per view, never on a reload or a step back.
+    if (said && freshArrival()) {
+      opened = true;
+      countRouteLine("opened", said);
+    }
     const link = (e.target as Element | null)?.closest?.("[data-watch]");
     const plausible = (window as unknown as { plausible?: (n: string, o: unknown) => void })
       .plausible;
@@ -115,7 +163,14 @@ function init(): void {
     const config = JSON.parse(raw) as CheckFlightConfig;
     if (config.seen) remember(config, config.seen);
     notice(config);
-    if (config.refresh) refreshAnswer(config);
+    // The line is read when the view is counted: after a re-check, it is the one it drew.
+    const view = config.kind
+      ? arrivedAnswerView(config.kind, !config.refresh, () => {
+          const said = routeLineAnswer();
+          if (said) countRouteLine("shown", said);
+        })
+      : undefined;
+    if (config.refresh) refreshAnswer(config, view);
   } catch {
     // Server-rendered answer stands.
   }

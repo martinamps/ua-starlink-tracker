@@ -31,7 +31,7 @@ Everything below is open: no key, no account, CORS enabled, rate-limited per IP.
 
 ### MCP server
 
-A stateless Streamable HTTP server with seven tools: `check_flight`, `predict_flight_starlink`, `plan_starlink_itinerary`, `predict_route_starlink`, `search_starlink_flights`, `get_fleet_stats` and `list_starlink_aircraft`.
+A stateless Streamable HTTP server with eight tools: `check_flight`, `predict_flight_starlink`, `plan_starlink_itinerary`, `predict_route_starlink`, `search_starlink_flights`, `get_fleet_stats`, `list_starlink_aircraft` and `get_airline_starlink_status`.
 
 | Address | Scope |
 |---|---|
@@ -51,15 +51,15 @@ Open any of those addresses in a browser for setup steps for Claude, ChatGPT, Cu
 GET https://unitedstarlinktracker.com/api/check-flight?flight_number=UA4680&date=YYYY-MM-DD
 ```
 
-returns `{ "hasStarlink": true, "flights": [...] }`. The main endpoints:
+returns `{ "hasStarlink": true, "flights": [...] }`. The main endpoints are below. A bare path is served on each airline's own site (United's, Alaska's); the two written with a host are served on the hub only, and are a 404 on an airline's site.
 
 | Endpoint | Answers |
 |---|---|
 | `/api/check-flight` | One flight on one date, on that site's airline |
-| `/api/check-any-flight` (hub) | The same for any tracked airline, detected from the flight number |
+| `https://airlinestarlinktracker.com/api/check-any-flight` | The same for any tracked airline, detected from the flight number |
 | `/api/predict-flight` | Odds for a flight number before an aircraft is assigned |
 | `/api/plan-route` | Itineraries between two airports, ranked by Starlink coverage |
-| `/api/compare-route` (hub) | Odds per airline on one route |
+| `https://airlinestarlinktracker.com/api/compare-route` | Odds per airline on one route |
 | `/api/routes` | Routes flown by Starlink aircraft in the current schedule window |
 | `/api/data`, `/api/fleet-summary` | The equipped fleet and its totals |
 

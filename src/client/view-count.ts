@@ -1,0 +1,240 @@
+/**
+ * Telling the server that an answer or a plan was looked at: one short line of
+ * fixed words, to our own host (src/server/view-count.ts). Nothing about the
+ * flight, the airports, the date, the page or the visitor is sent, and
+ * nothing is kept in the browser.
+ *
+ * "Looked at" is held to what a browser can say for itself without being
+ * asked anything: the page is on a screen (not drawn ahead of a click, not a
+ * tab opened in the background and never brought forward), the browser does
+ * not declare itself automated, and for an answer the page arrived with, the
+ * arrival was a fresh one: a reload or a step back shows the same answer
+ * again and is not a second view.
+ */
+import type {
+  AnswerKind,
+  FleetPart,
+  PlanVia,
+  RouteLineAction,
+  RouteLineAnswer,
+  ScreenWidth,
+} from "../observability/view-words";
+import type { AnswerTone } from "./flight-answer";
+
+export type { AnswerKind };
+
+// In pieces so the bundle holds no address a crawler can lift and request.
+const TAP_PATH = ["", "static", "seen", "tap"];
+
+const TONE_KIND: Record<AnswerTone, AnswerKind> = {
+  yes: "yes",
+  partial: "yes",
+  no: "no",
+  likely: "likely",
+  maybe: "likely",
+  unlikely: "likely",
+  unknown: "unknown",
+};
+
+/** A flight page's answer as one of the five words. */
+export function answerKind(tone: AnswerTone, failed: boolean): AnswerKind {
+  return failed ? "not_found" : TONE_KIND[tone];
+}
+
+/** The same for the hub's answer, read from /api/check-any-flight's own fields. */
+export function checkAnyKind(d: {
+  error?: string;
+  hasStarlink?: boolean | null;
+  probability?: number;
+  airline_statement?: { answer: string };
+}): AnswerKind {
+  if (d.error) return "not_found";
+  if (d.hasStarlink === true) return "yes";
+  if (d.hasStarlink === false) return "no";
+  if (typeof d.probability === "number" || d.airline_statement?.answer === "likely") {
+    return "likely";
+  }
+  return "unknown";
+}
+
+/**
+ * Whether a search's HTTP answer was an answer to the search. A refusal (429)
+ * and a server's failure carry a JSON `error` like an unknown flight does,
+ * and are no "not found": nothing was looked for.
+ */
+export const searchAnswered = (status: number): boolean => status !== 429 && status < 500;
+
+/**
+ * Whether a plan listed any flight, or null where that cannot be said: the
+ * nonstop board went unanswered (refused or failed, `nonstops` null) and the
+ * plan lists no connection, so "none" would count a search that was not
+ * finished.
+ */
+export function planFound(nonstops: boolean | null, connections: number): boolean | null {
+  if (nonstops || connections > 0) return true;
+  return nonstops === null ? null : false;
+}
+
+/** A fresh arrival, not a reload or a step back. A browser that cannot say counts as fresh. */
+export function arrivedFresh(): boolean {
+  const [nav] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+  return !nav || nav.type === "navigate";
+}
+
+const fresh = () => {
+  try {
+    return arrivedFresh();
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Runs `then` once, the first time the page is on a screen: at once for a
+ * page in front, after the tap for one the browser drew ahead of it, and when
+ * the tab is brought forward for one opened behind another. Never, if that
+ * never happens.
+ */
+export function onceLookedAt(then: () => void): void {
+  // A page that cannot say whether it is looked at is not counted, and is
+  // otherwise left alone: counting never gets in the way of the page.
+  try {
+    const doc = document as Document & { prerendering?: boolean };
+    const looked = () => !doc.prerendering && document.visibilityState === "visible";
+    if (looked()) {
+      then();
+      return;
+    }
+    const wait = () => {
+      if (!looked()) return;
+      document.removeEventListener("prerenderingchange", wait);
+      document.removeEventListener("visibilitychange", wait);
+      then();
+    };
+    document.addEventListener("prerenderingchange", wait);
+    document.addEventListener("visibilitychange", wait);
+  } catch {
+    // Not counted.
+  }
+}
+
+function send(line: string): void {
+  try {
+    // The browser's own word that a program is driving it (WebDriver).
+    if (navigator.webdriver) return;
+    navigator.sendBeacon?.(TAP_PATH.join("/"), line);
+  } catch {
+    // Counting never gets in the way of the page.
+  }
+}
+
+/** A dated flight answer the visitor asked for on this page, now on the screen. */
+export function countAnswerView(kind: AnswerKind): void {
+  send(`answer ${kind}`);
+}
+
+/** The route line under a no or odds answer: on the screen, or followed. */
+export function countRouteLine(action: RouteLineAction, answer: RouteLineAnswer): void {
+  send(`next ${action} ${answer}`);
+}
+
+/** A plan now on the screen. */
+export function countPlanView(via: PlanVia, found: boolean): void {
+  send(`plan ${via} ${found ? "found" : "none"}`);
+}
+
+/** The count for a plan the page's own address asked for: a view on a fresh
+ * arrival only, however the plan was drawn. */
+export function arrivedPlanView(found: boolean): void {
+  if (fresh()) onceLookedAt(() => countPlanView("link", found));
+}
+
+/**
+ * The count for an answer the page arrived with. `settled` is false while a
+ * live re-check may still replace the answer: the count then waits for it, so
+ * it carries what the visitor ended up reading, and goes with what was on the
+ * screen if they leave first. Sent once, however many times it is settled.
+ */
+export function arrivedAnswerView(
+  kind: AnswerKind,
+  settled: boolean,
+  /** Runs once, right after the count is sent: what rides on the same view. */
+  counted?: () => void
+) {
+  let current = kind;
+  let done = settled;
+  let looked = false;
+  let sent = !fresh();
+  const flush = () => {
+    if (sent || !looked) return;
+    sent = true;
+    countAnswerView(current);
+    counted?.();
+  };
+  onceLookedAt(() => {
+    looked = true;
+    if (done) flush();
+  });
+  try {
+    // Leaving, or the tab put away (a phone often sends no pagehide): what was
+    // on the screen until then is what was read.
+    window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "hidden") flush();
+    });
+  } catch {
+    // Counted when the re-check settles, or not at all.
+  }
+  return {
+    /** The re-check ended; `changed` is what it drew, when it drew anything. */
+    settle(changed?: AnswerKind): void {
+      if (changed && !sent) current = changed;
+      done = true;
+      flush();
+    },
+  };
+}
+
+/** A part of a fleet list on the screen: the page, or its hangar. */
+export function countFleetView(part: FleetPart, screen: ScreenWidth): void {
+  send(`${part} ${screen}`);
+}
+
+/** The fleet list's hangar section ("Every aircraft"), drawn by
+ * components/fleet/hangar.tsx. */
+export const HANGAR_ID = "hangar";
+
+/** How much of the hangar's squares must be on the screen for it to count as
+ * seen: a few rows, not a sliver at the screen's foot. */
+export const HANGAR_SEEN_PX = 100;
+
+/**
+ * The fleet list's two counts, on a fresh arrival: the page, the first time it
+ * is on a screen, and its hangar, the first time at least HANGAR_SEEN_PX of
+ * `squares` is on a screen after that. `screen` is read when the page is
+ * looked at. A browser with no IntersectionObserver counts the page alone.
+ */
+export function watchFleetViews(squares: Element | null, narrow: () => boolean): void {
+  if (!fresh()) return;
+  onceLookedAt(() => {
+    const screen: ScreenWidth = narrow() ? "narrow" : "wide";
+    countFleetView("fleet", screen);
+    if (!squares || typeof IntersectionObserver === "undefined") return;
+    try {
+      // The screen less its bottom 100 px: anything of the squares inside it
+      // puts at least that much of them in view, or all of a shorter block.
+      const seen = new IntersectionObserver(
+        (entries) => {
+          if (!entries.some((e) => e.isIntersecting)) return;
+          if (document.visibilityState !== "visible") return;
+          seen.disconnect();
+          countFleetView("hangar", screen);
+        },
+        { rootMargin: `0px 0px -${HANGAR_SEEN_PX}px 0px` }
+      );
+      seen.observe(squares);
+    } catch {
+      // Not counted.
+    }
+  });
+}

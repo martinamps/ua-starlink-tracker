@@ -3,20 +3,26 @@ import type { Database } from "bun:sqlite";
 /**
  * Who flies a regional jet, read from the tail's own scheduled legs rather
  * than the community sheet's "Operated By" cell, which stays wrong until a
- * volunteer edits it (N85340 moved from Mesa to Republic on 29 Nov 2026 with
- * the sheet still saying Mesa). Each leg's stored code is the operating
- * carrier's (SKW5212, OO5212) or United's own (UA5212, UAL6029); United's
- * says nothing about which regional flies it, so it is passed over, and the
- * remaining legs must all name one carrier. Anything else keeps the sheet.
+ * volunteer edits it.
+ *
+ * Only a callsign is evidence. A leg is stored under its callsign once one
+ * exists (SKW5212), and until then under the feed's schedule label
+ * (pickFlightNumber): a two-letter code, or United's own (UA5212, UAL6029).
+ * The schedule label is not who flies the leg: from 28 Nov to 2 Dec 2026
+ * N85340's legs more than about a day out were stored as YX (Republic) and
+ * each turned to ASH (Mesa) once its callsign arrived, with the sheet saying
+ * Mesa throughout. No move of that tail is known. So two-letter codes and
+ * United's are passed over, and the callsign legs must all name one carrier.
+ * Anything else keeps the sheet.
  */
-const EXPRESS_CARRIERS: ReadonlyArray<{ key: string; codes: readonly string[]; label: string }> = [
-  { key: "skywest", codes: ["OO", "SKW"], label: "SkyWest dba UAX" },
-  { key: "republic", codes: ["YX", "RPA"], label: "Republic dba UAX" },
-  { key: "mesa", codes: ["YV", "ASH"], label: "Mesa dba UAX" },
-  { key: "gojet", codes: ["G7", "GJS"], label: "GoJet dba UAX" },
+const EXPRESS_CARRIERS: ReadonlyArray<{ key: string; callsign: string; label: string }> = [
+  { key: "skywest", callsign: "SKW", label: "SkyWest dba UAX" },
+  { key: "republic", callsign: "RPA", label: "Republic dba UAX" },
+  { key: "mesa", callsign: "ASH", label: "Mesa dba UAX" },
+  { key: "gojet", callsign: "GJS", label: "GoJet dba UAX" },
 ];
-const MARKETING_CODES: ReadonlySet<string> = new Set(["UA", "UAL"]);
-const CARRIER_BY_CODE = new Map(EXPRESS_CARRIERS.flatMap((c) => c.codes.map((code) => [code, c])));
+const UNITED_CALLSIGN = "UAL";
+const CARRIER_BY_CALLSIGN = new Map(EXPRESS_CARRIERS.map((c) => [c.callsign, c]));
 
 /** Legs one carrier must fly, in the window, before the sheet is overruled:
  * one leg can be a same-day swap. */
@@ -24,9 +30,14 @@ export const MIN_OPERATOR_LEGS = 2;
 const WINDOW_BEHIND_SEC = 6 * 3600;
 const WINDOW_AHEAD_SEC = 48 * 3600;
 
-function carrierCode(flightNumber: string): string | null {
+/** A stored leg's code, and whether it is a callsign (three letters) or a
+ * schedule label (two characters); null for a spelling that is neither. */
+function legCode(flightNumber: string): { code: string; callsign: boolean } | null {
   const fn = flightNumber.trim().toUpperCase();
-  return /^([A-Z]{3})\d/.exec(fn)?.[1] ?? /^([A-Z0-9]{2})\d/.exec(fn)?.[1] ?? null;
+  const callsign = /^([A-Z]{3})\d/.exec(fn)?.[1];
+  if (callsign) return { code: callsign, callsign: true };
+  const label = /^([A-Z0-9]{2})\d/.exec(fn)?.[1];
+  return label ? { code: label, callsign: false } : null;
 }
 
 /** The regional carrier a stored operator names ("Skywest dba UAX",
@@ -36,18 +47,18 @@ export function expressCarrierKey(operatedBy: string | null): string | null {
   return EXPRESS_CARRIERS.find((c) => c.key === first)?.key ?? null;
 }
 
-/** The one Express carrier every operating-coded leg names, or null when the
- * legs disagree, carry a code we can't place, or are too few. */
+/** The one Express carrier every callsign leg names, or null when those legs
+ * disagree, carry a callsign we can't place, or are too few. */
 export function expressOperatorFromLegs(
   flightNumbers: readonly string[]
 ): { key: string; label: string } | null {
   let carrier: (typeof EXPRESS_CARRIERS)[number] | null = null;
   let legs = 0;
   for (const fn of flightNumbers) {
-    const code = carrierCode(fn);
-    if (!code) return null;
-    if (MARKETING_CODES.has(code)) continue;
-    const c = CARRIER_BY_CODE.get(code);
+    const leg = legCode(fn);
+    if (!leg) return null;
+    if (!leg.callsign || leg.code === UNITED_CALLSIGN) continue;
+    const c = CARRIER_BY_CALLSIGN.get(leg.code);
     if (!c || (carrier && c !== carrier)) return null;
     carrier = c;
     legs++;
@@ -62,7 +73,7 @@ export interface OperatorOverride {
 }
 
 /**
- * Relabels United Express listings whose scheduled legs all name another
+ * Relabels United Express listings whose callsign legs all name another
  * regional carrier. Only a listing that already names a regional is touched,
  * so a mainline or unlabelled row is never moved. Runs inside the sheet
  * write, after the sheet's rows land, so the next hourly read recomputes it

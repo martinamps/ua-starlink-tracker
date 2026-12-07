@@ -1,0 +1,90 @@
+/**
+ * Counting what people look at: a dated flight answer, a plan, and a fleet
+ * list with its hangar. The page's own script sends one short line once the
+ * answer is on a screen (src/client/view-count.ts), so the count does not
+ * move with where the answer was drawn: by the server, by a live re-check,
+ * or from an API call.
+ *
+ * A count is the site and two or three fixed words. The flight, the airports,
+ * the date, the page, the visitor's address and agent are read nowhere here
+ * and reach no metric, span or log, and nothing is kept between requests.
+ *
+ * The beacon rides the /static family (and so its `route` tag), like the share
+ * control's beside it: the tag budget has no room for a route of its own.
+ *
+ * What it can and cannot tell apart: a request with no script behind it (a
+ * crawler's GET, a fetch of the page) sends nothing. A caller that writes a
+ * browser's agent and Sec-Fetch-Site by hand, and POSTs the right words to
+ * this address, is counted: nothing here can tell it from a browser.
+ *
+ * It is not metered. A page's budget is counted per address, and passengers on
+ * one aircraft share an address: a beacon per answer would spend the budget
+ * their pages are served from. The handler reads sixteen bytes and no table.
+ */
+import {
+  COUNTERS,
+  metrics,
+  normalizeAnswerKind,
+  normalizeFleetPart,
+  normalizePlanFound,
+  normalizePlanVia,
+  normalizeRouteLineAction,
+  normalizeRouteLineAnswer,
+  normalizeScopeTag,
+  normalizeScreenWidth,
+} from "../observability/metrics";
+import { BASE_RESPONSE_HEADERS } from "../utils/constants";
+import { type RequestContext, tenantScope } from "./context";
+import { empty, methodNotAllowed } from "./respond";
+import { fromOurPageInABrowser, shortBody } from "./share-tap";
+
+export const VIEW_TAP_PATH = "/static/seen/tap";
+
+/** The counter and tags a beacon's line stands for, or null for any other text. */
+export function readViewLine(
+  line: string | null
+): { counter: string; tags: Record<string, string> } | null {
+  const words = (line ?? "").split(" ");
+  if (words[0] === "answer" && words.length === 2) {
+    const answer = normalizeAnswerKind(words[1]);
+    return answer ? { counter: COUNTERS.FLIGHT_ANSWER_VIEW, tags: { answer } } : null;
+  }
+  if (words[0] === "plan" && words.length === 3) {
+    const via = normalizePlanVia(words[1]);
+    const found = normalizePlanFound(words[2]);
+    return via && found ? { counter: COUNTERS.PLAN_VIEW, tags: { via, found } } : null;
+  }
+  if (words[0] === "next" && words.length === 3) {
+    const action = normalizeRouteLineAction(words[1]);
+    const answer = normalizeRouteLineAnswer(words[2]);
+    return action && answer
+      ? { counter: COUNTERS.FLIGHT_ANSWER_ROUTE_LINE, tags: { action, answer } }
+      : null;
+  }
+  const part = normalizeFleetPart(words[0]);
+  if (part && words.length === 2) {
+    const screen = normalizeScreenWidth(words[1]);
+    return screen ? { counter: COUNTERS.FLEET_PAGE_VIEW, tags: { part, screen } } : null;
+  }
+  return null;
+}
+
+/**
+ * POST /static/seen/tap with the body "answer {kind}", "plan {via} {found}",
+ * "next {shown|opened} {no|odds}" or "{fleet|hangar} {narrow|wide}".
+ * Always 202 for a POST, counted or not, so the answer tells a prober nothing;
+ * any other method is a 405.
+ */
+export async function viewTap(ctx: RequestContext): Promise<Response> {
+  if (ctx.req.method !== "POST") return methodNotAllowed(["POST"]);
+  const accepted = empty(202, { ...BASE_RESPONSE_HEADERS, "Cache-Control": "no-store" });
+  if (!fromOurPageInABrowser(ctx.req, ctx.url)) return accepted;
+  const seen = readViewLine(await shortBody(ctx.req));
+  if (seen) {
+    metrics.increment(seen.counter, {
+      airline: normalizeScopeTag(tenantScope(ctx.tenant)),
+      ...seen.tags,
+    });
+  }
+  return accepted;
+}

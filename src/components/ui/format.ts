@@ -137,6 +137,12 @@ export const bandLabel = (label: string) =>
 
 export const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+/** A sentence's first letter lowered so it reads mid-sentence, unless its first
+ * word is a code or name that keeps its capitals: a flight number (AS11), an
+ * airport (SEA), a tail (N491AS). Only a plain capitalized word, or "A", is lowered. */
+export const lowerFirst = (s: string) =>
+  /^[A-Z][a-z'’]*(?![\w])/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s;
+
 export type ProbTier = "likely" | "maybe" | "unlikely";
 
 /** The one likely / maybe / unlikely cut: 70% and 40%. */
@@ -248,6 +254,13 @@ export function dateRuns(text: string): Array<{ text: string; date: boolean }> {
   if (from < text.length) runs.push({ text: text.slice(from), date: false });
   return runs;
 }
+
+/** A source's date in a sentence: "September 20, 2026", or "September 2026"
+ * where the source gives only the month, never a made-up day. */
+export const longSourceDate = (asOf: string) =>
+  /^\d{4}-\d{2}$/.test(asOf)
+    ? utc(`${asOf}-01`, { month: "long", year: "numeric" })
+    : (longDate(asOf) ?? asOf);
 
 /** "Sep 2026" for a YYYY-MM month key. */
 export const monthYear = (month: string) => utc(`${month}-01`, { month: "short", year: "numeric" });
@@ -362,10 +375,13 @@ export function formatDuration(sec: number | null | undefined): string | null {
   return m === 0 ? `${h}h` : `${h}h ${m}m`;
 }
 
-/** "today", "yesterday", "5 days ago". */
+/** "under an hour ago", "47 hours ago", "5 days ago": whole hours under two
+ * days, whole days after. Never "today" or "yesterday": a 24-hour block read
+ * as a calendar day made a read 47 h old sound one day back, and the page
+ * knows no reader's zone to count calendar days in. */
 export function ageLabel(checkedAtSec: number, nowSec: number): string {
-  const days = Math.floor((nowSec - checkedAtSec) / 86400);
-  if (days <= 0) return "today";
-  if (days === 1) return "yesterday";
-  return `${days} days ago`;
+  const hours = Math.floor((nowSec - checkedAtSec) / 3600);
+  if (hours < 1) return "under an hour ago";
+  if (hours < 48) return hours === 1 ? "1 hour ago" : `${hours} hours ago`;
+  return `${Math.floor(hours / 24)} days ago`;
 }

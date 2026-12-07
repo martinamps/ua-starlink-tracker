@@ -4,6 +4,7 @@
 import type { SiteConfig } from "../airlines/registry";
 import { PASSENGER_REPORT_PRIVACY_NOTE } from "../server/passenger-report-fields";
 import { FlightSearchForm } from "./flight-search-form";
+import { Eyebrow } from "./layout";
 
 export function PassengerBanner({ site }: { site: SiteConfig }) {
   return (
@@ -28,8 +29,9 @@ export function PassengerBanner({ site }: { site: SiteConfig }) {
           Are you on a Starlink flight?
         </h2>
         <p className="mb-3 pr-6 text-sm text-secondary">
-          Your connection looks like Starlink. Tell us your flight number and we'll confirm this
-          aircraft's Wi-Fi for other travelers.
+          Your connection looks like Starlink. Tell us your flight number: we'll show the plane our
+          stored record has on it, and your report helps confirm this aircraft's Wi-Fi for other
+          travelers.
         </p>
         <FlightSearchForm
           site={site}
@@ -43,6 +45,22 @@ export function PassengerBanner({ site }: { site: SiteConfig }) {
         <output id="psgr-thanks" className="mt-2 hidden text-sm text-success">
           Thanks, recorded.
         </output>
+        {/* Filled by the banner script from the probe's answer: our stored
+            record for the typed flight, never a live lookup. */}
+        <div id="psgr-answer" aria-live="polite" className="mt-3 hidden text-sm">
+          <Eyebrow className="mb-1">Our stored record</Eyebrow>
+          <p id="psgr-answer-text" className="text-primary" />
+          <p id="psgr-answer-note" className="mt-1 hidden text-xs text-secondary" />
+          <p id="psgr-answer-record" className="mt-1 hidden text-xs text-muted" />
+          <a
+            id="psgr-answer-link"
+            href="/fleet"
+            className="mt-2 hidden font-medium text-accent underline-offset-2 hover:underline"
+          >
+            See this plane's page
+          </a>
+          <p className="mt-2 text-xs text-success">Thanks, your report is recorded.</p>
+        </div>
         <p id="psgr-privacy" className="mt-2 text-xs text-muted">
           {PASSENGER_REPORT_PRIVACY_NOTE}
         </p>

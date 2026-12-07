@@ -11,7 +11,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { airportIndexes, buildAirportBoard } from "../src/api/airport-board";
 import { AIRPORT_RANK_MIN_DEPARTURES, buildAirportRanking } from "../src/api/airport-ranking";
@@ -31,7 +31,19 @@ import { addFlight, addPlane, makeFreshDb, req, sectionOf } from "./helpers";
 const UA = SITES.united.canonicalHost;
 const AS = SITES.alaska.canonicalHost;
 const HOUR = 3600;
-const now = Math.floor(Date.now() / 1000);
+// The clock is read once, here, and held while the file's tests run. The rows
+// are seeded on each airport's own local today, some gone and some still to
+// leave, by this reading. Two things failed the file by the clock alone. Left
+// running, a local midnight at Denver, Boise or Santa Barbara before a count
+// was taken made the seeded tomorrow the count's today. And a reading in the
+// seconds either side of such a midnight leaves the day no room for the rows
+// on one side of it. A local midnight falls on the hour, so a reading within
+// a minute of one is held three minutes back.
+const READ_MS = Date.now();
+const NOW_MS = (READ_MS + 60_000) % 3_600_000 < 120_000 ? READ_MS - 180_000 : READ_MS;
+beforeAll(() => setSystemTime(new Date(NOW_MS)));
+afterAll(() => setSystemTime());
+const now = Math.floor(NOW_MS / 1000);
 
 let db: Database;
 let app: ReturnType<typeof createApp>;
@@ -448,6 +460,6 @@ describe("/routes/{airport}", () => {
 describe("home page", () => {
   test("links the ranking from its airport panel", async () => {
     expect(await page("/")).toContain('href="/routes#airports"');
-    expect(await page("/", AS)).not.toContain('href="/routes#airports"');
+    expect(await page("/", AS)).toContain('href="/routes#airports"');
   });
 });

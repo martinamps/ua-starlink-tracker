@@ -1,6 +1,7 @@
 import { normalizeAircraftType } from "../airlines/aircraft-families";
+import { passedGoalSuffix } from "../airlines/fact-goal";
 import { type SiteConfig, siteAirline } from "../airlines/registry";
-import { factsBySlug } from "../airlines/rollout-facts";
+import { factStamp, factsBySlug, formatFactDate } from "../airlines/rollout-facts";
 import type { Aircraft } from "../types";
 import { type SeatbackLiveTv, seatbackLiveTv } from "../utils/aircraft-specs";
 import { Faq } from "./faq";
@@ -33,7 +34,13 @@ const UNITED_RELEASE =
 /** The live-TV fleet target, as cited on /airlines/united — never a figure
  * typed into this page, which drifted from the rollout facts once already. */
 export const LIVE_TV_TARGET_FACT =
-  factsBySlug("united")?.facts.find((f) => f.source.url === UNITED_RELEASE) ?? null;
+  factsBySlug("united")?.facts.find(
+    (f) => f.source.url === UNITED_RELEASE && !f.superseded && /\blive\b/i.test(f.fact)
+  ) ?? null;
+
+/** The day United said it: a plan printed with no date beside it reads as
+ * said today. */
+const LIVE_TV_TARGET_STAMP = LIVE_TV_TARGET_FACT ? factStamp(LIVE_TV_TARGET_FACT) : null;
 
 const TIER_LABEL: Record<LiveTvTypeRow["tier"], string> = {
   likely: "Likely",
@@ -193,9 +200,10 @@ export default function LiveTvPage({
         )}
         {(LIVE_TV_TARGET_FACT || site.features.fleetPage) && (
           <p className="mt-4 text-sm leading-relaxed text-muted">
-            {LIVE_TV_TARGET_FACT && (
+            {LIVE_TV_TARGET_FACT && LIVE_TV_TARGET_STAMP && (
               <>
-                United's own figures: {LIVE_TV_TARGET_FACT.fact}{" "}
+                United's own figures, {LIVE_TV_TARGET_STAMP.label}{" "}
+                {formatFactDate(LIVE_TV_TARGET_STAMP.date)}: {LIVE_TV_TARGET_FACT.fact}{" "}
                 <a
                   href={LIVE_TV_TARGET_FACT.source.url}
                   target="_blank"
@@ -204,7 +212,7 @@ export default function LiveTvPage({
                 >
                   Source
                 </a>
-                .
+                .{passedGoalSuffix(LIVE_TV_TARGET_FACT)}
               </>
             )}
             {site.features.fleetPage && (

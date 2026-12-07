@@ -4,7 +4,7 @@
  * is the airline's word with its date, never a yes, a no or a number of ours,
  * it reads nothing outside the process, and it ends on the rule's end date.
  */
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { AIRLINES, hubContentAirlines, publicAirlines } from "../src/airlines/registry";
 import { factsBySlug } from "../src/airlines/rollout-facts";
 import { statementAnswer } from "../src/airlines/statement-rule";
@@ -295,10 +295,18 @@ describe("the flight verdict", () => {
   });
 });
 
-// The served surfaces run on the real clock: what they print is whatever the
-// rule says today, which the tests above pin for every side of its dates.
+// The served surfaces run on the day this block loads: what they print is
+// whatever the rule says that day, which the tests above pin for every side
+// of its dates.
 describe("what the hub serves", () => {
-  const today = new Date().toISOString().slice(0, 10);
+  // The clock is read once and held at that reading while this block's tests
+  // run. Left running, the end of the rule's last day (its validThrough)
+  // between this reading and a request parted them: the app, a day on, said
+  // the statement had lapsed, and the test still expected the answer in force.
+  const NOW_MS = Date.now();
+  beforeAll(() => setSystemTime(new Date(NOW_MS)));
+  afterAll(() => setSystemTime());
+  const today = new Date(NOW_MS).toISOString().slice(0, 10);
   const want = (origin?: string, destination?: string) =>
     statementAnswer(cfg, { origin, destination, date: today, today });
   const checkAny = (extra = "") =>
@@ -426,7 +434,12 @@ describe("the hub page", () => {
   test("a single-airline site's form has no route fields", async () => {
     const { text } = await bodyOf(app, "/", UA);
     expect(text).not.toMatch(/id="[^"]*-route"/);
-    expect(text).not.toContain('name="origin"');
+    // United's homepage has a route search of its own, a separate form: no
+    // airport box belongs to the flight form, inside it or by a form attribute.
+    const flightForm = text.match(/<form id="home-flight-search"[\s\S]*?<\/form>/)?.[0] ?? "";
+    expect(flightForm).toContain('name="flight_number"');
+    expect(flightForm).not.toContain('name="origin"');
+    expect(text).not.toContain('form="home-flight-search"');
   });
 
   const body = (a: ReturnType<typeof ask>) => ({

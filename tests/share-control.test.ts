@@ -10,7 +10,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import {
   type AnswerContext,
@@ -269,6 +269,7 @@ describe("the browser bundles", () => {
 describe("the count", () => {
   const spy = spyOn(metrics, "increment");
   afterEach(() => spy.mockClear());
+  afterAll(() => spy.mockRestore());
   const counted = (name: string) =>
     spy.mock.calls.filter(([n]) => n === name).map(([, tags]) => tags as Record<string, unknown>);
 
