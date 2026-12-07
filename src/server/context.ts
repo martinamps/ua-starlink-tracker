@@ -16,9 +16,8 @@ export interface RequestContext {
   /** Server-observed client IP (cf-connecting-ip). */
   ip: string;
   /** The caller's address as no header of theirs can set it (client-ip.ts
-   * unforgeableIp), for caps a forger must not dodge. Set only on the
-   * addresses that cap by it: the notice, flown-report and passenger-report
-   * posts. */
+   * unforgeableIp): what the limiter, the caps, the Starlink-visitor test and
+   * the MCP visit event go by. Absent where no app built the context. */
   peerIp?: string;
   site: SiteConfig;
   tenant: Tenant;

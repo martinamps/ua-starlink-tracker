@@ -114,7 +114,6 @@ import {
   unplacedTripEnds,
   unplacedTripNote,
 } from "../scripts/starlink-predictor";
-import { clientIp } from "../server/client-ip";
 import { aircraftTypeText } from "../server/community-wire";
 import { jsonRpc, mcpMethodNotAllowed } from "../server/respond";
 import { AIRPORT_COORDS } from "../utils/airport-geo";
@@ -242,7 +241,8 @@ const DEFAULT_ANALYTICS: AnalyticsConfig = {
 export function trackMcpEvent(
   req: Request,
   analytics: AnalyticsConfig | null | undefined,
-  props: { method: string; tool?: string }
+  props: { method: string; tool?: string },
+  callerIp?: string
 ): void {
   if (!analytics?.eventApiUrl) return;
   // Tests dispatch /mcp through createApp() with real per-tenant analytics
@@ -251,17 +251,19 @@ export function trackMcpEvent(
   if (process.env.NODE_ENV !== "production") return;
   // The team's own post-deploy check is no visitor.
   if (isOwnMonitorAgent(req.headers.get("user-agent"))) return;
-  // Forward the client's UA and IP so Plausible can do bot filtering and
-  // unique-visitor counting as if this were a page view.
+  // Forward the client's UA and address so Plausible can do bot filtering
+  // and unique-visitor counting as if this were a page view. The address is
+  // the one the server verified (ctx.peerIp), never a header read here: with
+  // none handed in, none is sent.
   const ua = req.headers.get("user-agent") || "mcp-client/unknown";
-  const ip = clientIp(req);
+  const ip = callerIp && callerIp !== "unknown" ? callerIp : null;
 
   fetch(analytics.eventApiUrl, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       "User-Agent": ua,
-      ...(ip !== "unknown" ? { "X-Forwarded-For": ip } : {}),
+      ...(ip ? { "X-Forwarded-For": ip } : {}),
     },
     body: JSON.stringify({
       name: "MCP",
@@ -3698,7 +3700,8 @@ export async function handleMcpRequest(
   req: Request,
   hostScope: Scope,
   getReader: (scope: Scope) => ScopedReader,
-  analytics: AnalyticsConfig | null = DEFAULT_ANALYTICS
+  analytics: AnalyticsConfig | null = DEFAULT_ANALYTICS,
+  callerIp?: string
 ): Promise<Response> {
   // Stateless and tools-only: no SSE stream to open on GET, no session to end
   // on DELETE. POST is the whole protocol.
@@ -3743,7 +3746,7 @@ export async function handleMcpRequest(
   // every few minutes without ever calling a tool, which swamped the goal.
   if (msg.method === "tools/call") {
     const toolName = typeof msg.params?.name === "string" ? msg.params.name : "unknown";
-    trackMcpEvent(req, analytics, { method: "tools/call", tool: toolName });
+    trackMcpEvent(req, analytics, { method: "tools/call", tool: toolName }, callerIp);
   }
 
   return response === null ? jsonRpc(null, 202) : jsonRpc(response);
