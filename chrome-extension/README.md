@@ -184,10 +184,20 @@ depends on the airline:
 
 ## Privacy (plain language)
 
-- The extension reads flight numbers, dates and airports from the Google
-  Flights results you are already viewing. On a Virgin Atlantic or SAS result
-  it also reads the card's visible text and labels, to find the aircraft type
-  and rule out another operator (2.5.0). It reads nothing else on the page.
+- The extension reads the itinerary data in the Google Flights results you
+  are already viewing (flight numbers, dates, airports). It also reads:
+  - the date in the page address, when no result carries itinerary data;
+  - when a result has no itinerary data, that result's visible text and its
+    elements' attributes, to find an airline it covers and that flight's
+    number;
+  - on a Virgin Atlantic or SAS result, the result's text and labels and the
+    page's language, to find the aircraft type and rule out another operator
+    (2.5.0);
+  - the page address, to notice when you start a new search (compared in
+    your browser, never sent), and where results sit on screen, to place
+    its badge.
+
+  Nothing it reads leaves your browser except what the next point lists.
 - For each flight it finds on an airline it covers, it sends **only the
   flight number, date, and each leg's departure/arrival airport codes** to
   unitedstarlinktracker.com or airlinestarlinktracker.com to ask "does this
