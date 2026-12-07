@@ -445,7 +445,7 @@ describe("hostile shapes of the same burst", () => {
     expect(shedAt.length).toBeLessThanOrEqual(one);
   }, 120_000);
 
-  test("a burst in our extension's dress sheds a person as few times as 1 Dec's own, from one address or split", async () => {
+  test("a burst in our extension's dress sheds a person at most a second more than 1 Dec's own, from one address or split", async () => {
     // `client=ext-` is a parameter anyone can send, and buys the fan-out
     // allowance: three at once and a burst of 34. Before the hold, with the
     // updater, such a burst shed a person at 95 seconds of 230 from one
@@ -453,10 +453,12 @@ describe("hostile shapes of the same burst", () => {
     // fills the queue with its own lookups, which says nothing about a
     // caller, so it went unheld between the refusals the updater's slot
     // brought on (34 seconds); refused for a long run it is held whatever it
-    // holds (REFUSED_RUN_SEC). Split, each address is refused behind the
-    // others' places. Either way 5: the opening seconds 1 Dec's own sheds
-    // too, and one where the updater's slot lands behind the held burst's two
-    // places. The updater test above holds 1 Dec's own to 7.
+    // holds (REFUSED_RUN_SEC, REFUSED_RUN_COUNT). Split, each address is
+    // refused behind the others' places. Either way 5 against 1 Dec's own 4:
+    // the opening seconds both shed, and one where the updater's slot lands
+    // behind the held burst's two places. Held, a single caller takes only a
+    // slot free now, and leaves that one.
+    const own = (await personAtEachSecond(burster, { updater: true })).shedAt.length;
     const dressed: LookupAsker = { caller: "extension", key: `api:${BURSTER}` };
     const one = (await personAtEachSecond(dressed, { updater: true })).shedAt.length;
     const split: Record<number, number> = {};
@@ -466,17 +468,19 @@ describe("hostile shapes of the same burst", () => {
       ).shedAt.length;
     }
     console.log(
-      `burst replay in our extension's dress, page lookup at each of ${BURST_SEC} seconds with the updater: one address ${one}, split ${JSON.stringify(split)}`
+      `burst replay in our extension's dress, page lookup at each of ${BURST_SEC} seconds with the updater: one address ${one}, split ${JSON.stringify(split)}, 1 Dec's own ${own}`
     );
-    expect(one).toBeLessThanOrEqual(7);
-    for (const count of [2, 3, 10]) expect(split[count]).toBeLessThanOrEqual(Math.min(one, 7));
+    expect(one).toBeLessThanOrEqual(own + 1);
+    for (const count of [2, 3, 10]) expect(split[count]).toBeLessThanOrEqual(own + 1);
   }, 120_000);
 
   test("with nothing else refusing it, a burst in our extension's dress is held by its own long run", async () => {
-    // Without the updater no other slot ever refuses it: every refusal finds
-    // the queue full of its own lookups, and once held, behind its own slot.
-    // Before the long run counted, it shed a person at 85 seconds of 230;
-    // now only until its opening run has lasted REFUSED_RUN_SEC.
+    // Without the updater only the person's slot ever refuses it: nearly every
+    // refusal finds the queue full of its own lookups, and once held, behind
+    // its own slot. Before the long run counted, it shed a person at 85
+    // seconds of 230; now only until its opening run has lasted
+    // REFUSED_RUN_SEC, by when it has been refused far more than
+    // REFUSED_RUN_COUNT times.
     const dressed: LookupAsker = { caller: "extension", key: `api:${BURSTER}` };
     const { shedAt } = await personAtEachSecond(dressed);
     console.log(
@@ -833,17 +837,28 @@ describe("what a caller holds as its next lookup arrives", () => {
     expect(budget.held(crowded, end, false)).toBe(true);
   });
 
+  /** Two of its own in hand from `at`, as a pass holds between refusals: each refusal alone is its own doing. */
+  const twoInHand = (budget: lookupBudget.LookupBudget, key: string, at: number) => {
+    const inHand = budget.standing(key, FAN_OUT_ALLOWANCE, at).inHand;
+    for (let i = inHand; i < FAN_OUT_ALLOWANCE.atOnce; i++) {
+      expect(budget.take(key, FAN_OUT_ALLOWANCE, at)).toBe(true);
+    }
+    budget.settle(key, { asked: false });
+  };
+
   test("a caller refused again and again for a long run is held, whatever it holds and whoever's slot it was behind", () => {
     const budget = new lookupBudget.LookupBudget();
     const key = "ext:203.0.113.7";
-    // Two of its own in hand: each refusal alone is the caller's own doing.
-    for (let i = 0; i < 3; i++) budget.take(key, FAN_OUT_ALLOWANCE, 100);
-    budget.settle(key, { asked: false });
+    twoInHand(budget, key, 100);
     const run = lookupBudget.REFUSED_RUN_SEC;
+    // Refused more often than one pass could be over the run.
+    const perSec = Math.ceil(lookupBudget.REFUSED_RUN_COUNT / run);
     for (let at = 100; at < 100 + run; at++) {
-      budget.refused(key, at);
-      budget.refused(key, at, { lastSlotOwner: key });
-      budget.refused(key, at, { lastSlotOwner: null });
+      for (let i = 0; i < perSec; i++) {
+        budget.refused(key, at);
+        budget.refused(key, at, { lastSlotOwner: key });
+        budget.refused(key, at, { lastSlotOwner: null });
+      }
       expect(budget.held(key, at, false)).toBe(false);
     }
     budget.refused(key, 100 + run, { lastSlotOwner: null });
@@ -854,33 +869,45 @@ describe("what a caller holds as its next lookup arrives", () => {
     expect(budget.held(key, renewed + lookupBudget.REFUSED_HOLD_SEC - 1, false)).toBe(true);
   });
 
-  test("a pause of more than REFUSED_RUN_GAP_SEC ends a run: passes seconds apart are no long run", () => {
+  test("a run no more refused than one pass can be is no long run, however long it lasts", () => {
+    // A pass on a slow connection: two cards in hand, the third refused card
+    // after card, once a second.
+    const budget = new lookupBudget.LookupBudget();
+    const key = "ext:198.51.100.25";
+    const count = lookupBudget.REFUSED_RUN_COUNT;
+    expect(count).toBeGreaterThan(lookupBudget.REFUSED_RUN_SEC);
+    for (let n = 0; n < count; n++) {
+      twoInHand(budget, key, 100 + n);
+      budget.refused(key, 100 + n);
+      expect(budget.held(key, 100 + n, false)).toBe(false);
+    }
+    twoInHand(budget, key, 100 + count);
+    budget.refused(key, 100 + count);
+    expect(budget.held(key, 100 + count, false)).toBe(true);
+  });
+
+  test("a pause of more than REFUSED_RUN_GAP_SEC whole seconds ends a run", () => {
     const budget = new lookupBudget.LookupBudget();
     const [paused, steady] = ["ext:198.51.100.23", "ext:198.51.100.24"];
-    // Two of its own in hand from `at` on, as a pass holds between refusals.
-    const twoInHand = (key: string, at: number) => {
-      while (budget.standing(key, FAN_OUT_ALLOWANCE, at).inHand < 3) {
-        budget.take(key, FAN_OUT_ALLOWANCE, at);
-      }
-      budget.settle(key, { asked: false });
+    // Refused as often as a burst is, so only the run's length decides.
+    const refuse = (key: string, at: number) => {
+      twoInHand(budget, key, at);
+      for (let i = 0; i < lookupBudget.REFUSED_RUN_COUNT; i++) budget.refused(key, at);
     };
     const run = lookupBudget.REFUSED_RUN_SEC;
     const gap = lookupBudget.REFUSED_RUN_GAP_SEC;
-    // A refusal every `gap` seconds keeps one run going.
-    twoInHand(steady, 100);
+    // Refused every `gap` seconds: one run.
     let at = 100;
-    for (; at < 100 + run; at += gap) budget.refused(steady, at);
+    for (; at < 100 + run; at += gap) refuse(steady, at);
     expect(budget.held(steady, at - gap, false)).toBe(false);
-    budget.refused(steady, at);
+    refuse(steady, at);
     expect(budget.held(steady, at, false)).toBe(true);
     // Refused for most of a run, quiet a moment longer, and again: two runs.
-    twoInHand(paused, 100);
-    for (at = 100; at < 100 + run - 1; at++) budget.refused(paused, at);
+    for (at = 100; at < 100 + run - 1; at++) refuse(paused, at);
     const next = at - 1 + gap + 1;
-    twoInHand(paused, next);
-    for (at = next; at < next + run; at++) budget.refused(paused, at);
+    for (at = next; at < next + run; at++) refuse(paused, at);
     expect(budget.held(paused, at - 1, false)).toBe(false);
-    budget.refused(paused, at);
+    refuse(paused, at);
     expect(budget.held(paused, at, false)).toBe(true);
   });
 

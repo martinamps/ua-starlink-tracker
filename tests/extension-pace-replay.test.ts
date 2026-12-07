@@ -1,15 +1,17 @@
 /**
  * Our extension and assistants at their own pace, replayed against the hold
- * on a long run of refusals (lookup-budget.ts, REFUSED_RUN_SEC).
+ * on a long run of refusals (lookup-budget.ts, REFUSED_RUN_SEC and
+ * REFUSED_RUN_COUNT).
  *
  * The burst replay's calls come on a clock of their own. A real caller's come
  * on its answers: build 2.x asks three cards at once and each next card a
  * moment after one answers (CARD_CONCURRENCY, chrome-extension/content.js),
  * build 1.2.0 one card at a time, an assistant its flights together. A
- * refused card is answered at once, so a pass burns through what it cannot
- * have in seconds and is over. These replays drive each card by its answer
- * and hold two things: no ordinary shape keeps one caller refused for a long
- * run, and each gets the lookups it got before the run counted.
+ * refused card is answered at once and not asked again, so a pass burns
+ * through what it cannot have and is over: in seconds on a near connection,
+ * in up to half a minute on a slow one. These replays drive each card by its
+ * answer and hold two things: no ordinary shape keeps one caller refused for
+ * a long run, and each gets the lookups it got before the run counted.
  *
  * FR24 is a stub behind the real queue rule (reserveFr24Slot) on a clock the
  * test owns. No outside host is reached.
@@ -38,7 +40,9 @@ const TARGET = utc("2030-01-01T20:00:00Z");
 const FETCH_MS = 250;
 const UPDATER_EVERY_MS = 22_500;
 // From one card's answer to the next card's ask: the content script, the
-// service worker and back.
+// service worker, and the round trip to us. 100 ms is a near connection;
+// another continent is 300 ms, satellite or a plane's wifi half a second to
+// a second.
 const NEXT_CARD_MS = 100;
 // Chrome's pass runner starts a rerun this long after a pass that Google
 // extended mid-pass (RERUN_DELAY_MS, chrome-extension/lib.js).
@@ -53,21 +57,29 @@ const ORDER = { answer: 0, slot: 1, call: 2, updater: 3 } as const;
 interface Step {
   atMs: number;
   order: number;
-  seq: number;
   run: () => void;
+}
+
+/** A caller's longest run of queue refusals, counted as the hold counts it (inLongRun). */
+interface Run {
+  sec: number;
+  refusals: number;
+  /** REFUSED_RUN_SEC or longer with more than REFUSED_RUN_COUNT refusals, at any point. */
+  long: boolean;
 }
 
 const drain = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 class Replay {
   nowMs = T0_MS;
+  readonly nextCardMs: number;
   private steps: Step[] = [];
-  private seq = 0;
   private flights = 0;
   /** Queue refusals by caller, in whole seconds. */
   private refusedSec = new Map<string, number[]>();
 
-  constructor(opts: { updater?: boolean; slotsAtMs?: number[] } = {}) {
+  constructor(opts: { updater?: boolean; slotsAtMs?: number[]; nextCardMs?: number } = {}) {
+    this.nextCardMs = opts.nextCardMs ?? NEXT_CARD_MS;
     resetFr24SlotClock();
     setAssignmentFetcher((_flight, _date, maxWaitMs = FR24_REQUEST_MAX_QUEUE_MS) => {
       const wait = reserveFr24Slot(this.nowMs, maxWaitMs);
@@ -87,7 +99,7 @@ class Replay {
   }
 
   at(atMs: number, order: number, run: () => void): void {
-    const step = { atMs, order, seq: this.seq++, run };
+    const step = { atMs, order, run };
     let lo = 0;
     let hi = this.steps.length;
     while (lo < hi) {
@@ -127,16 +139,23 @@ class Replay {
     await drain();
   }
 
-  /** The longest run of queue refusals of any one caller, counted as the hold counts it. */
-  longestRunSec(): number {
-    let longest = 0;
+  longestRun(): Run {
+    const longest: Run = { sec: 0, refusals: 0, long: false };
     for (const secs of this.refusedSec.values()) {
       let from = secs[0];
       let last = secs[0];
+      let refusals = 0;
       for (const sec of secs) {
-        if (sec - last > lookupBudget.REFUSED_RUN_GAP_SEC) from = sec;
+        if (sec - last > lookupBudget.REFUSED_RUN_GAP_SEC) {
+          from = sec;
+          refusals = 0;
+        }
         last = sec;
-        longest = Math.max(longest, sec - from);
+        refusals++;
+        longest.sec = Math.max(longest.sec, sec - from);
+        longest.refusals = Math.max(longest.refusals, refusals);
+        if (sec - from >= lookupBudget.REFUSED_RUN_SEC && refusals > lookupBudget.REFUSED_RUN_COUNT)
+          longest.long = true;
       }
     }
     return longest;
@@ -147,8 +166,8 @@ afterEach(() => setAssignmentFetcher(null));
 
 /**
  * One pass: `cards` cards of `legs` lookups each, `lanes` at a time, each lane
- * asking its next card NEXT_CARD_MS after its card's last answer. `done` runs
- * once every lane has nothing left.
+ * asking its next card the replay's nextCardMs after its card's last answer.
+ * `done` runs once every lane has nothing left.
  */
 function pass(
   replay: Replay,
@@ -172,7 +191,7 @@ function pass(
     for (let leg = 0; leg < legs; leg++) {
       replay.ask(asker, (outcome) => {
         outcomes.push(outcome);
-        if (--open === 0) replay.at(replay.nowMs + NEXT_CARD_MS, ORDER.call, lane);
+        if (--open === 0) replay.at(replay.nowMs + replay.nextCardMs, ORDER.call, lane);
       });
     }
   };
@@ -213,19 +232,39 @@ const asked = (outcomes: Outcome[]) => outcomes.filter((o) => o === "asked").len
 /** Lookups asked of all asked, and the longest run, without and with the updater. */
 async function both(
   setup: (replay: Replay, outcomes: Outcome[]) => void,
-  slotsAtMs?: number[]
-): Promise<{ lookups: string[]; longestRunSec: number }> {
+  opts: { slotsAtMs?: number[]; nextCardMs?: number } = {}
+): Promise<{ lookups: string[]; run: Run }> {
   const lookups: string[] = [];
-  let longestRunSec = 0;
+  const run: Run = { sec: 0, refusals: 0, long: false };
   for (const updater of [false, true]) {
-    const replay = new Replay({ updater, slotsAtMs });
+    const replay = new Replay({ updater, ...opts });
     const outcomes: Outcome[] = [];
     setup(replay, outcomes);
     await replay.run();
     lookups.push(`${asked(outcomes)} of ${outcomes.length}`);
-    longestRunSec = Math.max(longestRunSec, replay.longestRunSec());
+    const longest = replay.longestRun();
+    run.sec = Math.max(run.sec, longest.sec);
+    run.refusals = Math.max(run.refusals, longest.refusals);
+    run.long ||= longest.long;
   }
-  return { lookups, longestRunSec };
+  return { lookups, run };
+}
+
+const described = (run: Run) => `longest run ${run.sec} s, ${run.refusals} refusals`;
+
+/** A pass, and `reruns` more as Chrome's pass runner starts them, each RERUN_MS after the last. */
+function passAndReruns(
+  replay: Replay,
+  asker: LookupAsker,
+  atMs: number,
+  reruns: number,
+  outcomes: Outcome[]
+): void {
+  const run = (at: number, left: number) =>
+    pass(replay, asker, at, 40, outcomes, {
+      done: () => left > 0 && run(replay.nowMs + RERUN_MS, left - 1),
+    });
+  run(atMs, reruns);
 }
 
 describe("our extension and assistants at their own pace", () => {
@@ -256,11 +295,7 @@ describe("our extension and assistants at their own pace", () => {
     [
       "a 2.x user, a forty-card pass and two reruns, then six-card passes",
       (r, o) => {
-        const run = (at: number, left: number) =>
-          pass(r, extension(), at, 40, o, {
-            done: () => left > 0 && run(r.nowMs + RERUN_MS, left - 1),
-          });
-        run(T0_MS, 2);
+        passAndReruns(r, extension(), T0_MS, 2, o);
         for (const at of every(15_000, T0_MS + 30_000)) pass(r, extension(), at, 6, o);
       },
       ["49 of 192", "38 of 192"],
@@ -271,6 +306,14 @@ describe("our extension and assistants at their own pace", () => {
         for (const at of every(20_000)) together(r, assistant, at, 3, o);
       },
       ["33 of 33", "32 of 33"],
+    ],
+    [
+      "an assistant's address shared by many, three flights together every 2 s for a minute",
+      (r, o) => {
+        for (let at = T0_MS; at < T0_MS + 60_000; at += 2_000) together(r, assistant, at, 3, o);
+      },
+      // Its share, not the queue, refuses the rest.
+      ["29 of 90", "29 of 90"],
     ],
     [
       "a 1.2.0 user, ten cards one at a time every 15 s",
@@ -309,11 +352,9 @@ describe("our extension and assistants at their own pace", () => {
 
   for (const [name, setup, before] of SHAPES) {
     test(`${name}: no long run, and the lookups it got before`, async () => {
-      const { lookups, longestRunSec } = await both(setup);
-      console.log(
-        `extension pace, ${name}: ${lookups.join(" / ")}, longest run ${longestRunSec} s`
-      );
-      expect(longestRunSec).toBeLessThan(lookupBudget.REFUSED_RUN_SEC);
+      const { lookups, run } = await both(setup);
+      console.log(`extension pace, ${name}: ${lookups.join(" / ")}, ${described(run)}`);
+      expect(run.long).toBe(false);
       expect(lookups).toEqual(before);
     }, 60_000);
   }
@@ -331,17 +372,15 @@ describe("our extension and assistants at their own pace", () => {
   ];
   for (const [who, asker, onePass, before] of REFUSED_ONCE) {
     test(`${who} refused once is held for its minute as before`, async () => {
-      const { lookups, longestRunSec } = await both(
+      const { lookups, run } = await both(
         (r, o) => {
           r.at(T0_MS + 100, ORDER.call, () => r.ask(asker, (outcome) => o.push(outcome)));
           for (let p = 1; p <= 6; p++) onePass(r, T0_MS + p * 15_000, o);
         },
-        [T0_MS, T0_MS, T0_MS]
+        { slotsAtMs: [T0_MS, T0_MS, T0_MS] }
       );
-      console.log(
-        `extension pace, ${who} refused once: ${lookups.join(" / ")}, longest run ${longestRunSec} s`
-      );
-      expect(longestRunSec).toBeLessThan(lookupBudget.REFUSED_RUN_SEC);
+      console.log(`extension pace, ${who} refused once: ${lookups.join(" / ")}, ${described(run)}`);
+      expect(run.long).toBe(false);
       expect(lookups).toEqual([before, before]);
     }, 60_000);
   }
@@ -364,23 +403,135 @@ describe("our extension and assistants at their own pace", () => {
     expect(shed).toBe(12);
   }, 120_000);
 
-  test("a pass that Google extends five times is the one shape that runs long, and it pays one lookup", async () => {
+  test("a pass that Google extends five times runs long, and pays one lookup with the updater", async () => {
     // 240 cards in a row: Google appended forty more flights during each of
-    // five passes. With the updater its refusals run past REFUSED_RUN_SEC,
-    // so it is held for a minute and a later pass loses a card: 43 lookups
-    // where it got 44. Without the updater it gets what it got before.
-    const { lookups, longestRunSec } = await both((r, o) => {
-      const run = (at: number, left: number) =>
-        pass(r, extension(), at, 40, o, {
-          done: () => left > 0 && run(r.nowMs + RERUN_MS, left - 1),
-        });
-      run(T0_MS, 5);
+    // five passes. With the updater its refusals run long, so it is held for a
+    // minute and a later pass loses a card: 43 lookups where it got 44.
+    // Without the updater it gets what it got before.
+    const { lookups, run } = await both((r, o) => {
+      passAndReruns(r, extension(), T0_MS, 5, o);
       for (const at of every(15_000, T0_MS + 30_000)) pass(r, extension(), at, 6, o);
     });
     console.log(
-      `extension pace, a pass and five reruns: ${lookups.join(" / ")}, longest run ${longestRunSec} s`
+      `extension pace, a pass and five reruns: ${lookups.join(" / ")}, ${described(run)}`
     );
-    expect(longestRunSec).toBeGreaterThanOrEqual(lookupBudget.REFUSED_RUN_SEC);
+    expect(run.long).toBe(true);
     expect(lookups).toEqual(["53 of 312", "43 of 312"]);
+  }, 60_000);
+});
+
+describe("our extension on a slower connection", () => {
+  // Each card waits on the round trip to us, so a pass lasts longer and is
+  // refused card after card for longer: forty cards at half a second ran 18
+  // seconds, past REFUSED_RUN_SEC. Held for length alone, such a user lost a
+  // third of its lookups, its next pass included. No pass asks more than
+  // REFUSED_RUN_COUNT flights, so one pass at a time never runs long.
+  // Each count is what the shape got before refusal runs counted, without and
+  // with the updater, at 300, 500 and 1000 ms a card.
+  const LONE: [string, (replay: Replay, outcomes: Outcome[]) => void, string[][]][] = [
+    [
+      "a six-card pass every 15 s",
+      (r, o) => {
+        for (const at of every(15_000)) pass(r, extension(), at, 6, o);
+      },
+      [
+        ["42 of 84", "42 of 84"],
+        ["42 of 84", "42 of 84"],
+        ["53 of 84", "42 of 84"],
+      ],
+    ],
+    [
+      "four two-leg cards every 30 s",
+      (r, o) => {
+        for (const at of every(30_000)) pass(r, extension(), at, 4, o, { legs: 2 });
+      },
+      [
+        ["21 of 56", "21 of 56"],
+        ["21 of 56", "21 of 56"],
+        ["21 of 56", "21 of 56"],
+      ],
+    ],
+    [
+      // Held for length alone: 32 lookups at half a second a card.
+      "a forty-card pass every 60 s",
+      (r, o) => {
+        for (const at of every(60_000)) pass(r, extension(), at, 40, o);
+      },
+      [
+        ["36 of 160", "24 of 160"],
+        ["48 of 160", "23 of 160"],
+        ["53 of 160", "44 of 160"],
+      ],
+    ],
+    [
+      "a forty-card pass every 30 s",
+      (r, o) => {
+        for (const at of every(30_000)) pass(r, extension(), at, 40, o);
+      },
+      [
+        ["52 of 280", "36 of 280"],
+        ["52 of 280", "41 of 280"],
+        ["53 of 280", "53 of 280"],
+      ],
+    ],
+  ];
+  [300, 500, 1_000].forEach((nextCardMs, pace) => {
+    for (const [name, setup, before] of LONE) {
+      test(`a 2.x user at ${nextCardMs} ms a card, ${name}: no long run, and the lookups it got before`, async () => {
+        const { lookups, run } = await both(setup, { nextCardMs });
+        console.log(
+          `extension at ${nextCardMs} ms a card, ${name}: ${lookups.join(" / ")}, ${described(run)}`
+        );
+        expect(run.long).toBe(false);
+        expect(lookups).toEqual(before[pace]);
+      }, 60_000);
+    }
+  });
+
+  test("passes back to back from one address run long, and pay a lookup with the updater", async () => {
+    // At half a second a card, a forty-card pass that Google extends once or
+    // twice is refused for 20 seconds, 69 times: held, a later pass loses a
+    // card. Before refusal runs counted: 53 and 40, 53 and 44.
+    const extended = (reruns: number) => (r: Replay, o: Outcome[]) => {
+      passAndReruns(r, extension(), T0_MS, reruns, o);
+      for (const at of every(15_000, T0_MS + 60_000)) pass(r, extension(), at, 6, o);
+    };
+    const once = await both(extended(1), { nextCardMs: 500 });
+    const twice = await both(extended(2), { nextCardMs: 500 });
+    console.log(
+      `extension at 500 ms a card, a pass extended once: ${once.lookups.join(" / ")}, ${described(once.run)}; twice: ${twice.lookups.join(" / ")}, ${described(twice.run)}`
+    );
+    expect(once.run.long).toBe(true);
+    expect(once.lookups).toEqual(["53 of 140", "39 of 140"]);
+    expect(twice.lookups).toEqual(["53 of 180", "43 of 180"]);
+  }, 60_000);
+
+  test("users behind one address that keep the queue busy run long, and lose nothing", async () => {
+    // Held or not, one of them is always asking when a place comes free.
+    const together = await both(
+      (r, o) => {
+        pass(r, extension(), T0_MS, 40, o);
+        pass(r, extension(), T0_MS + 300, 40, o);
+        for (const at of every(15_000, T0_MS + 60_000)) {
+          pass(r, extension(), at, 6, o);
+          pass(r, extension(), at + 4_000, 6, o);
+        }
+      },
+      { nextCardMs: 500 }
+    );
+    const five = await both(
+      (r, o) => {
+        for (let user = 0; user < 5; user++) {
+          for (const at of every(12_000, T0_MS + user * 2_400)) pass(r, extension(), at, 10, o);
+        }
+      },
+      { nextCardMs: 500 }
+    );
+    console.log(
+      `extension at 500 ms a card, two users starting forty cards together: ${together.lookups.join(" / ")}, ${described(together.run)}; five users: ${five.lookups.join(" / ")}, ${described(five.run)}`
+    );
+    expect(five.run.long).toBe(true);
+    expect(together.lookups).toEqual(["53 of 200", "48 of 200"]);
+    expect(five.lookups).toEqual(["55 of 880", "55 of 880"]);
   }, 60_000);
 });
