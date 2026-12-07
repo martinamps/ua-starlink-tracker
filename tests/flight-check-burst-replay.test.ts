@@ -362,8 +362,8 @@ describe("hostile shapes of the same burst", () => {
   test("a second address in the same burst no longer takes the place a person would have had", async () => {
     // Once stated, not solved: with each address mostly refused, neither's
     // share came into play, and the two held all three places. Now an
-    // address refused a place takes only a slot free now, and leaves the
-    // later places to a person arriving. Asked past OPENING_SECONDS, which
+    // address refused a place that others' lookups held takes only a slot
+    // free now, and leaves the later places to a person arriving. Asked past OPENING_SECONDS, which
     // the first three lookups fill from one address as from two.
     const half = burstCalls(splitOver(2));
     const calls = [...half, { atMs: T0_MS + 2_500, asker: person, flight: "UA7" }];
@@ -445,6 +445,20 @@ describe("hostile shapes of the same burst", () => {
     expect(shedAt.length).toBeLessThanOrEqual(one);
   }, 120_000);
 
+  test("a burst in our extension's dress, from one address or split, is held like 1 Dec's own", async () => {
+    // `client=ext-` is a parameter anyone can send, and buys the fan-out
+    // allowance: three at once and a burst of 34. Before the hold, with the
+    // updater, such a burst shed a person at 95 seconds of 230 from one
+    // address and at 121 split over two, three or ten.
+    const dressed: LookupAsker = { caller: "extension", key: `api:${BURSTER}` };
+    const one = (await personAtEachSecond(dressed, { updater: true })).shedAt.length;
+    expect(one).toBeLessThanOrEqual(7);
+    for (const count of [2, 3, 10]) {
+      const { shedAt } = await personAtEachSecond(splitOver(count, "extension"), { updater: true });
+      expect(shedAt.length).toBeLessThanOrEqual(one);
+    }
+  }, 120_000);
+
   test("split over ten addresses, the burst is asked for no faster, and within the bucket", async () => {
     const { outcomes, askedAtMs } = await replay(burstCalls(splitOver(10)), { updater: true });
     const counts = tally(outcomes);
@@ -466,6 +480,51 @@ describe("hostile shapes of the same burst", () => {
       }
     }
     expect(FAN_OUT_ALLOWANCE.atOnce).toBe(QUEUE_PLACES);
+  });
+
+  test("an extension pass refused by its own cards is not held: its next pass gets all three places", async () => {
+    // Build 2.x asks three cards at once and the next as each answers. Its
+    // fourth card, with the second and third still waiting, finds the queue
+    // full of its own lookups (SELF_FILLED_PLACES). Half a minute on, the
+    // next pass of three is asked as the first was.
+    const ext: LookupAsker = { caller: "extension", key: `ext:${PERSON}` };
+    const card = (atMs: number, n: number): Call => ({ atMs, asker: ext, flight: `UA${n}` });
+    const calls = [
+      card(T0_MS, 1),
+      card(T0_MS, 2),
+      card(T0_MS, 3),
+      card(T0_MS + FETCH_MS + 100, 4),
+      card(T0_MS + 30_000, 5),
+      card(T0_MS + 30_000, 6),
+      card(T0_MS + 30_000, 7),
+    ];
+    const { outcomes, askedAtMs } = await replay(calls);
+    expect(outcomes).toEqual(["asked", "asked", "asked", "queue", "asked", "asked", "asked"]);
+    expect(askedAtMs).toEqual([0, 2000, 4000, 30_000, 32_000, 34_000]);
+  });
+
+  test("a store build user past its own share is not held once its share refills", async () => {
+    // Build 1.2.0 asks one card at a time, 100 ms after each answer. Its
+    // seventh card empties its share and the rest of a long pass are refused
+    // by the share, which holds that caller back already. Its next pass,
+    // half a minute on, waits behind someone else's slot as before.
+    const store: LookupAsker = { caller: "api", key: `api:${PERSON}` };
+    const calls: Call[] = [];
+    let at = 0;
+    for (let i = 0; i < 7; i++) {
+      calls.push({ atMs: T0_MS + at, asker: store, flight: `UA${i + 1}` });
+      at = Math.max(at, i * MIN_REQUEST_INTERVAL) + FETCH_MS + 100;
+    }
+    for (let i = 0; i < 13; i++) {
+      calls.push({ atMs: T0_MS + at + i * 100, asker: store, flight: `UA${i + 11}` });
+    }
+    const nextPassMs = T0_MS + 43_000;
+    calls.push({ atMs: nextPassMs, asker: store, flight: "UA31" });
+    const { outcomes, askedAtMs } = await replay(calls, { slotsAtMs: [nextPassMs] });
+    expect(outcomes.slice(0, 7)).toEqual(Array(7).fill("asked"));
+    expect(outcomes.slice(7, 20)).toEqual(Array(13).fill("budget"));
+    expect(outcomes[20]).toBe("asked");
+    expect(askedAtMs[askedAtMs.length - 1]).toBe(43_000 + MIN_REQUEST_INTERVAL);
   });
 });
 
@@ -573,8 +632,13 @@ describe("what a caller holds as its next lookup arrives", () => {
     expect(budget.refusedLately(refused, 101 + lookupBudget.REFUSED_HOLD_SEC)).toBe(false);
     expect(budget.refusedLately(other, 100)).toBe(false);
     expect(budget.refusedLately("api:192.0.2.1", 100)).toBe(false);
-    // Held, a caller reaches only a slot free now, whatever it holds and
-    // whatever its kind; not held, as before.
+    // Held, a caller leaves one place more, whatever it holds: one asking a
+    // flight at a time takes only a slot free now, one that fans out two
+    // places. Not held, as before.
+    const heldReach = new Map([
+      [SINGLE_ALLOWANCE, 0],
+      [FAN_OUT_ALLOWANCE, MIN_REQUEST_INTERVAL],
+    ]);
     for (const allowance of [SINGLE_ALLOWANCE, FAN_OUT_ALLOWANCE]) {
       for (const [inHand, taken] of [
         [0, 0],
@@ -588,10 +652,28 @@ describe("what a caller holds as its next lookup arrives", () => {
             FR24_REQUEST_MAX_QUEUE_MS,
             MIN_REQUEST_INTERVAL
           );
-        expect(reach(true)).toBe(0);
+        expect(reach(true)).toBe(heldReach.get(allowance));
         expect(reach(false)).toBe(queueReachMs(allowance, inHand, taken));
       }
     }
+  });
+
+  test("a refusal the address brought on itself, holding two places, does not count", () => {
+    // An extension pass's fourth card finds the queue full of its own first
+    // three; that says nothing about anyone else's lookups.
+    const budget = new lookupBudget.LookupBudget();
+    const key = "ext:198.51.100.23";
+    for (let i = 0; i < 3; i++) budget.take(key, FAN_OUT_ALLOWANCE, 100);
+    budget.settle(key, { asked: true });
+    expect(budget.standing(key, FAN_OUT_ALLOWANCE, 100).inHand).toBe(
+      lookupBudget.SELF_FILLED_PLACES
+    );
+    budget.refused(key, 100);
+    expect(budget.refusedLately(key, 100)).toBe(false);
+    // With one in hand, the rest of the queue was others'.
+    budget.settle(key, { asked: true });
+    budget.refused(key, 101);
+    expect(budget.refusedLately(key, 101)).toBe(true);
   });
 
   test("an address refused lately is kept past the sweep, so its hold is not forgotten", () => {

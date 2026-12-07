@@ -22,6 +22,7 @@ import {
   FlightRadar24API,
   type FlightRoute,
   Fr24UnavailableError,
+  MIN_REQUEST_INTERVAL,
   reserveFr24Slot,
   resetFr24SlotClock,
 } from "../src/api/flightradar24-api";
@@ -211,7 +212,9 @@ describe("the route lookup from an address refused lately", () => {
   const as = (key: string, fn: string, t: number) =>
     asLookupAsker({ caller: "mcp", key }, () => guardedFlightRoutes(fn, undefined, t));
 
-  test("waits only for a slot free now for a minute; another address waits as before", async () => {
+  test("waits for two places, not three, for a minute; another address waits as before", async () => {
+    // An assistant may ask three at once (FAN_OUT_ALLOWANCE); refused a place
+    // by others' lookups, it leaves the third to whoever comes next.
     const t = Math.floor(Date.now() / 1000);
     const refuse = { now: true };
     const waits = waitsFor(refuse);
@@ -221,7 +224,7 @@ describe("the route lookup from an address refused lately", () => {
     await as("mcp:198.51.100.23", "UA3003", t + 1);
     await as("mcp:203.0.113.7", "UA3004", t + 61);
     expect(waits).toEqual({
-      UA3002: 0,
+      UA3002: MIN_REQUEST_INTERVAL,
       UA3003: FR24_REQUEST_MAX_QUEUE_MS,
       UA3004: FR24_REQUEST_MAX_QUEUE_MS,
     });

@@ -118,7 +118,6 @@ export function cachedFlightAssignments(
           refusedLately: lookupBudget.refusedLately(shareKey, now),
         };
   if (shareKey !== null && !lookupBudget.take(shareKey, allowance, now)) {
-    lookupBudget.refused(shareKey, now);
     countShed(flightNumber, "budget", caller);
     return Promise.reject(new Fr24UnavailableError("shed: budget"));
   }
@@ -403,13 +402,18 @@ export async function guardedFlightRoutes(
   const asker = currentLookupAsker();
   const caller = asker?.caller ?? "other";
   const shareKey = asker?.key ?? null;
-  // Read before the claim, as for a tail lookup (queueReachMs).
-  const maxWaitMs =
-    shareKey !== null && lookupBudget.refusedLately(shareKey, nowSec)
-      ? 0
-      : FR24_REQUEST_MAX_QUEUE_MS;
+  // The whole queue, as before, unless its address was refused a place
+  // lately; read before the claim.
+  const maxWaitMs = queueReachMs(
+    lookupAllowance(caller),
+    {
+      ...NO_STANDING,
+      refusedLately: shareKey !== null && lookupBudget.refusedLately(shareKey, nowSec),
+    },
+    FR24_REQUEST_MAX_QUEUE_MS,
+    MIN_REQUEST_INTERVAL
+  );
   if (shareKey !== null && !lookupBudget.take(shareKey, lookupAllowance(caller), nowSec)) {
-    lookupBudget.refused(shareKey, nowSec);
     countShed(flightNumber, "budget", caller, "routes");
     return null;
   }
