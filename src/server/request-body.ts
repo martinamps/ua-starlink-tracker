@@ -17,10 +17,20 @@
  * (tests/request-body.test.ts builds the fullest MCP calls).
  */
 
+import {
+  type BodyOutcome,
+  COUNTERS,
+  type Tags,
+  metrics,
+  normalizeArrivalPath,
+  normalizeBodyOutcome,
+  normalizeHttpMethod,
+  requestClientTags,
+} from "../observability";
 import { BASE_RESPONSE_HEADERS } from "../utils/constants";
 import { createLogThrottle } from "../utils/log-throttle";
 import { warn } from "../utils/logger";
-import type { SocketPeer } from "./client-ip";
+import { type ArrivalPath, type SocketPeer, arrivalPath } from "./client-ip";
 import { CACHE, text } from "./respond";
 
 export const MAX_REQUEST_BODY_BYTES = 64 * 1024;
@@ -36,13 +46,103 @@ export const SERVE_OPTIONS = {
 
 type Fetch = (req: Request, server: SocketPeer) => Response | Promise<Response>;
 
+/**
+ * The site and route a request is for, in the words http.request tags them
+ * with. The guard stands before the app, so the app hands it this.
+ */
+export interface BodyScope {
+  route: string;
+  tenant: string;
+  airline: string;
+}
+
+const NO_SCOPE: BodyScope = { route: "unmatched", tenant: "unknown", airline: "unknown" };
+
+/** Who sent a no-length request and where to, read once as it arrives. */
+interface Caller {
+  scope: BodyScope;
+  group: ArrivalPath | "other";
+  /** The same client tags http.request carries (requestClientTags). */
+  client: Tags;
+}
+
+const UNREAD_CALLER: Caller = {
+  scope: NO_SCOPE,
+  group: "other",
+  client: { client_class: "unknown" },
+};
+
+/**
+ * Read before the body: once a runtime cuts a body off, the socket and its
+ * address are gone. Only the arrival path is kept, never the address. A
+ * fault here must not change the answer, so it leaves the caller unknown
+ * (group `other`).
+ */
+function readCaller(
+  req: Request,
+  server: SocketPeer,
+  scopeOf: (req: Request) => BodyScope
+): Caller {
+  try {
+    return {
+      scope: scopeOf(req),
+      group: normalizeArrivalPath(arrivalPath(req, server)),
+      client: requestClientTags(req, new URL(req.url)),
+    };
+  } catch {
+    return UNREAD_CALLER;
+  }
+}
+
+/** What was counted of one no-length request: enough for its log line. */
+interface Settled {
+  outcome: BodyOutcome;
+  route: string;
+  group: ArrivalPath | "other";
+}
+
+/**
+ * Counts one request that states no length, once, as the guard settled it.
+ * Nothing else records a refusal: it never reaches the app or http.request.
+ */
+function settle(req: Request, caller: Caller, outcome: BodyOutcome): Settled {
+  try {
+    metrics.increment(COUNTERS.HTTP_BODY_UNSIZED, {
+      outcome: normalizeBodyOutcome(outcome),
+      route: caller.scope.route,
+      method: normalizeHttpMethod(req.method),
+      tenant: caller.scope.tenant,
+      airline: caller.scope.airline,
+      ...caller.client,
+      address_group: caller.group,
+    });
+  } catch {
+    // Counting is best effort; the answer is not.
+  }
+  return { outcome, route: caller.scope.route, group: caller.group };
+}
+
 const REFUSAL_LOG_INTERVAL_MS = 60_000;
 const refusalLog = createLogThrottle(REFUSAL_LOG_INTERVAL_MS);
 
-function refuse(status: 400 | 411 | 413, words: string): Response {
-  // One line a minute per answer, with a count of the rest.
-  const suppressed = refusalLog(String(status), Date.now());
-  if (suppressed !== null) warn("request body refused", { status, suppressed });
+/**
+ * The answer to a refused body. `sent` is the status the caller gets when
+ * that is not this answer's: a runtime that cut the body off itself has
+ * already answered, and the log says what the caller saw.
+ */
+function refuse(
+  status: 400 | 411 | 413,
+  words: string,
+  settled: Settled,
+  sent: number = status
+): Response {
+  // One line a minute per reason and address group, with a count of the rest,
+  // so a burst from one kind of caller can't hide another's first refusal.
+  const { outcome: reason, group: address_group, route } = settled;
+  const suppressed = refusalLog(`${reason}:${address_group}`, Date.now());
+  if (suppressed !== null) {
+    warn("request body refused", { status: sent, reason, address_group, route, suppressed });
+  }
   return text(words, "text/plain", {
     status,
     cache: CACHE.noStore,
@@ -63,6 +163,13 @@ export const BODY_FREE_PIECES = 16;
 export const BODY_PIECE_BYTES = 1024;
 
 /**
+ * Bun 1.4 holds a no-length body to `maxRequestBodySize` too: past it, the
+ * stream fails with this message and Bun answers 413 and closes on its own.
+ * Bun 1.3 hands the whole body over, and the guard's own count stops it.
+ */
+const RUNTIME_CUT = /maxRequestBodySize/;
+
+/**
  * The body's bytes when it ends within `max`. Past `max` it is "over", and cut
  * finer than the rule above "shredded": either way it is read no further.
  * Each piece is copied into one buffer of at most `max` bytes and let go at
@@ -72,7 +179,7 @@ export const BODY_PIECE_BYTES = 1024;
 async function readWithin(
   stream: ReadableStream<Uint8Array>,
   max: number
-): Promise<Uint8Array | "over" | "shredded" | "broken"> {
+): Promise<Uint8Array | "over" | "shredded" | "cut" | "broken"> {
   const reader = stream.getReader();
   let bytes = new Uint8Array(Math.min(max, FIRST_BUFFER_BYTES));
   let size = 0;
@@ -97,32 +204,47 @@ async function readWithin(
       bytes.set(value, size);
       size = end;
     }
-  } catch {
-    return "broken";
+  } catch (err) {
+    return err instanceof Error && RUNTIME_CUT.test(err.message) ? "cut" : "broken";
   }
   return bytes.subarray(0, size);
+}
+
+export interface SizedBodiesOptions {
+  max?: number;
+  /** Names the site and route for the guard's count; absent, both are unknown. */
+  scope?: (req: Request) => BodyScope;
 }
 
 /**
  * Wraps the server's fetch. A request with a declared length, or no body,
  * passes straight through untouched. One whose body has no declared length is
  * read here first and reaches the app only if it ended within the limits.
+ * Each such request is counted once in http.body_unsized, passed or refused.
  */
-export function sizedBodies(next: Fetch, max: number = MAX_REQUEST_BODY_BYTES): Fetch {
+export function sizedBodies(
+  next: Fetch,
+  { max = MAX_REQUEST_BODY_BYTES, scope = () => NO_SCOPE }: SizedBodiesOptions = {}
+): Fetch {
   return (req, server) => {
     if (!req.headers.has("transfer-encoding")) return next(req, server);
     // A Host that is no host leaves a bare path here; the app answers it 400
     // before it waits on anything.
     if (!URL.canParse(req.url)) return next(req, server);
+    const caller = readCaller(req, server, scope);
+    const settled = (outcome: BodyOutcome) => settle(req, caller, outcome);
     // For some methods (GET, HEAD and TRACE; OPTIONS too on Bun 1.3) Bun
     // hands over no body, so one sent anyway could not be counted here. No
     // caller of ours sends one.
-    if (req.body === null) return refuse(411, "Length Required");
+    if (req.body === null) return refuse(411, "Length Required", settled("bodiless"));
     return readWithin(req.body, max).then((body) => {
-      if (body === "over") return refuse(413, "Payload Too Large");
+      if (body === "over") return refuse(413, "Payload Too Large", settled("over"));
       // A caller that states its length is never held to the piece rule.
-      if (body === "shredded") return refuse(411, "Length Required");
-      if (body === "broken") return refuse(400, "Bad Request");
+      if (body === "shredded") return refuse(411, "Length Required", settled("shredded"));
+      // Bun has answered 413 already; this answer is never sent, and is the
+      // one a failed stream has always got.
+      if (body === "cut") return refuse(400, "Bad Request", settled("over"), 413);
+      if (body === "broken") return refuse(400, "Bad Request", settled("broken"));
       const headers = new Headers(req.headers);
       headers.delete("transfer-encoding");
       headers.set("content-length", String(body.byteLength));
@@ -131,8 +253,9 @@ export function sizedBodies(next: Fetch, max: number = MAX_REQUEST_BODY_BYTES): 
         sized = new Request(req.url, { method: req.method, headers, body });
       } catch {
         // A method the Request constructor won't build.
-        return refuse(400, "Bad Request");
+        return refuse(400, "Bad Request", settled("unbuildable"));
       }
+      settled("passed");
       // The socket belongs to the request Bun handed over, not to its copy.
       return next(sized, { requestIP: () => server.requestIP(req) });
     });

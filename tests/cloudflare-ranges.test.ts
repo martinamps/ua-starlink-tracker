@@ -404,6 +404,8 @@ describe("arrivalPath", () => {
       [plain({}), peer("127.0.0.1"), "local"],
       [plain({}), peer("::1"), "local"],
       [plain({}), peer(PROXY), "no_hop"],
+      [plain({ "x-forwarded-for": "198.51.100.7, 10.0.1.1" }), peer(PROXY), "local"],
+      [plain({ "x-forwarded-for": "10.0.1.1", "cf-ray": "x" }), peer("127.0.0.1"), "local"],
       [plain({ "x-forwarded-for": "192.0.2.1, " }), peer(PROXY), "no_hop"],
       [
         plain({ "x-forwarded-for": `192.0.2.1, ${NEW_V4_EDGE}`, "cf-ray": "x" }),

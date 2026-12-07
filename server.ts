@@ -97,7 +97,9 @@ const lifecycle = createLifecycle();
 const server = Bun.serve({
   port: PORT,
   ...SERVE_OPTIONS,
-  fetch: sizedBodies((req, srv) => lifecycle.health(req) ?? app.dispatch(req, srv)),
+  fetch: sizedBodies((req, srv) => lifecycle.health(req) ?? app.dispatch(req, srv), {
+    scope: app.bodyScope,
+  }),
 });
 
 // Off the listen path; after this, stale-while-revalidate keeps it warm.

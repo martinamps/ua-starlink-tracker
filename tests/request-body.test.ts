@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { SITES } from "../src/airlines/registry";
 import { COUNTERS, metrics } from "../src/observability";
 import { createApp } from "../src/server/app";
+import { arrivalPath } from "../src/server/client-ip";
 import { NOTICE_PREFIX } from "../src/server/flight-notice";
 import { FLOWN_REPORT_PATH } from "../src/server/flown-report";
 import { PASSENGER_PROBE_PATH } from "../src/server/passenger-detect";
@@ -48,18 +49,22 @@ const POST_ADDRESSES = [
 const OTHER_ADDRESSES = ["/", "/api/check-flight?flight_number=UA1&date=2026-11-25"];
 
 let server: ReturnType<typeof Bun.serve>;
+let app: ReturnType<typeof createApp>;
 let reached = 0;
 
 beforeAll(() => {
-  const app = createApp(makeFreshDb());
+  app = createApp(makeFreshDb());
   server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     ...SERVE_OPTIONS,
-    fetch: sizedBodies((req, srv) => {
-      reached++;
-      return app.dispatch(req, srv);
-    }),
+    fetch: sizedBodies(
+      (req, srv) => {
+        reached++;
+        return app.dispatch(req, srv);
+      },
+      { scope: (req) => app.bodyScope(req) }
+    ),
   });
 });
 afterAll(() => server.stop(true));
@@ -713,7 +718,13 @@ describe("what the guard writes to the log", () => {
       setSystemTime(new Date(start + 61_000));
       expect(await refused()).toBe(411);
       expect(lines).toHaveLength(2);
-      expect(lines[1]).toEqual({ status: 411, suppressed: 25 });
+      expect(lines[1]).toEqual({
+        status: 411,
+        reason: "bodiless",
+        address_group: "direct",
+        route: "unmatched",
+        suppressed: 25,
+      });
     } finally {
       setSystemTime();
       err.mockRestore();
@@ -835,3 +846,333 @@ describe("our own callers' posts fit many times over, and still work", () => {
     }
   });
 });
+
+describe("what the guard counts", () => {
+  type Counted = Record<string, string | number>;
+
+  /** Every http.body_unsized (and, beside it, http.request) emitted while `run` runs. */
+  async function counting<T>(run: () => Promise<T>) {
+    const unsized: Counted[] = [];
+    const requests: Counted[] = [];
+    const original = metrics.increment;
+    metrics.increment = (name, tags) => {
+      if (name === COUNTERS.HTTP_BODY_UNSIZED) unsized.push({ ...tags });
+      if (name === COUNTERS.HTTP_REQUEST) requests.push({ ...tags });
+      original(name, tags);
+    };
+    try {
+      return { result: await run(), unsized, requests };
+    } finally {
+      metrics.increment = original;
+    }
+  }
+
+  const chunkedPost = (path: string, body: BodyInit, method = "POST", host = UA) =>
+    new Request(`https://${host}${path}`, {
+      method,
+      headers: { host, "transfer-encoding": "chunked", "user-agent": "Claude-User" },
+      body,
+      // @ts-expect-error Bun's RequestInit omits the fetch standard's duplex.
+      duplex: "half",
+    });
+
+  const at = (address: string | null, forwarded?: string) => ({
+    peer: { requestIP: () => (address === null ? null : { address }) },
+    forwarded,
+  });
+
+  test("server.ts hands the guard the app's own route and site", () => {
+    const src = readFileSync(join(ROOT, "server.ts"), "utf8");
+    expect(src).toContain("scope: app.bodyScope,");
+  });
+
+  test("a no-length post the app takes is counted once, as passed, with the route http.request gives it", async () => {
+    const { result, unsized, requests } = await counting(() =>
+      wire("/mcp", rpc("tools/list"), { headers: JSON_POST, chunked: true })
+    );
+    expect(result.status).toBe(200);
+    expect(unsized).toEqual([
+      {
+        outcome: "passed",
+        route: "/mcp",
+        method: "POST",
+        tenant: "UA",
+        airline: "united",
+        client_class: "unknown",
+        address_group: "local",
+      },
+    ]);
+    const mcp = requests.filter((t) => t.route === "/mcp");
+    expect(mcp).toHaveLength(1);
+    expect(mcp[0]).toMatchObject({ method: "POST", tenant: "UA", airline: "united" });
+  });
+
+  test("a passed post carries the client tags http.request gives it", async () => {
+    const agents: Array<[string, Counted, string?]> = [
+      ["Claude-User", { client_class: "claude", fetch_purpose: "person" }],
+      ["GPTBot/1.2", { client_class: "gptbot", fetch_purpose: "training" }],
+      ["OAI-SearchBot/1.0", { client_class: "gptbot", fetch_purpose: "index" }],
+      ["curl/8.5.0", { client_class: "bot" }],
+      ["curl/8.5.0", { client_class: "extension", ext_version: "2.1" }, "?client=ext-2.1.0"],
+    ];
+    for (const [agent, client, query = ""] of agents) {
+      const { result, unsized, requests } = await counting(() =>
+        wire(`/mcp${query}`, rpc("tools/list"), {
+          headers: { ...JSON_POST, "user-agent": agent },
+          chunked: true,
+        })
+      );
+      expect([agent, result.status]).toEqual([agent, 200]);
+      expect(unsized).toHaveLength(1);
+      const mcp = requests.filter((t) => t.route === "/mcp");
+      expect(mcp).toHaveLength(1);
+      const pick = (t: Counted) =>
+        Object.fromEntries(
+          ["client_class", "ext_version", "fetch_purpose"]
+            .filter((k) => k in t)
+            .map((k) => [k, t[k]])
+        );
+      expect([agent, pick(unsized[0])]).toEqual([agent, client]);
+      expect([agent, pick(unsized[0])]).toEqual([agent, pick(mcp[0])]);
+    }
+  });
+
+  test("a post that states its length is not counted here", async () => {
+    const { result, unsized } = await counting(() =>
+      wire("/mcp", rpc("tools/list"), { headers: JSON_POST })
+    );
+    expect(result.status).toBe(200);
+    expect(unsized).toEqual([]);
+  });
+
+  test("each refusal on a real socket is counted by reason, route and address group", async () => {
+    const shredded = await counting(() =>
+      wire("/mcp", "x".repeat(BODY_FREE_PIECES + 1), {
+        headers: JSON_POST,
+        chunked: true,
+        pieces: BODY_FREE_PIECES + 1,
+      })
+    );
+    expect(shredded.result.status).toBe(411);
+    const over = await counting(() =>
+      wire(PASSENGER_PROBE_PATH, { stream: 2 * MB }, { headers: JSON_POST, chunked: true })
+    );
+    expect(over.result.status).toBe(413);
+    const bodiless = await counting(() =>
+      wire("/", "", { method: "GET", host: HUB, chunked: true })
+    );
+    expect(bodiless.result.status).toBe(411);
+    expect([...shredded.unsized, ...over.unsized, ...bodiless.unsized]).toEqual([
+      expect.objectContaining({ outcome: "shredded", route: "/mcp", address_group: "local" }),
+      expect.objectContaining({
+        outcome: "over",
+        route: PASSENGER_PROBE_PATH,
+        method: "POST",
+        address_group: "local",
+      }),
+      expect.objectContaining({
+        outcome: "bodiless",
+        route: "/",
+        method: "GET",
+        tenant: "ALL",
+        airline: "all",
+        address_group: "local",
+      }),
+    ]);
+    // A refusal never reaches the app, so nothing else counts it.
+    for (const run of [shredded, over, bodiless]) expect(run.requests).toEqual([]);
+  });
+
+  test("every reason, in process, with the same answer as an uncounted guard", async () => {
+    const failing = () =>
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          controller.error(new Error("reset"));
+        },
+      });
+    const finerThanAllowed = () =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (let i = 0; i <= BODY_FREE_PIECES; i++) controller.enqueue(new Uint8Array([0x61]));
+          controller.close();
+        },
+      });
+    const cases: Array<[string, string, () => Request]> = [
+      ["passed", "/mcp", () => chunkedPost("/mcp", rpc("tools/list"))],
+      [
+        "bodiless",
+        "/",
+        () =>
+          new Request(`https://${UA}/`, { headers: { host: UA, "transfer-encoding": "chunked" } }),
+      ],
+      ["over", "/mcp", () => chunkedPost("/mcp", "x".repeat(2048))],
+      ["shredded", "/mcp", () => chunkedPost("/mcp", finerThanAllowed())],
+      ["broken", "/mcp", () => chunkedPost("/mcp", failing())],
+    ];
+    const { peer } = at("198.51.100.7");
+    const reply = () => new Response("app");
+    // No method fails Bun 1.4's Request constructor, so a refusal is stood in.
+    const RealRequest = globalThis.Request;
+    class RefusingRequest extends RealRequest {
+      constructor(input: RequestInfo | URL, init?: RequestInit) {
+        if (init?.method === "TRACE") throw new TypeError("method");
+        super(input, init);
+      }
+    }
+    cases.push([
+      "unbuildable",
+      "/mcp",
+      () => {
+        const req = chunkedPost("/mcp", "{}");
+        globalThis.Request = RefusingRequest as typeof Request;
+        return Object.defineProperty(req, "method", { value: "TRACE" });
+      },
+    ]);
+    for (const [reason, route, request] of cases) {
+      const max = reason === "over" ? 1024 : MAX_REQUEST_BODY_BYTES;
+      let plain: Response;
+      let run: Awaited<ReturnType<typeof counting<Response>>>;
+      try {
+        plain = await sizedBodies(reply, { max })(request(), peer);
+        run = await counting(async () =>
+          sizedBodies(reply, { max, scope: appScope })(request(), peer)
+        );
+      } finally {
+        globalThis.Request = RealRequest;
+      }
+      const { result: counted, unsized } = run;
+      expect([reason, counted.status]).toEqual([reason, plain.status]);
+      expect([...counted.headers.entries()]).toEqual([...plain.headers.entries()]);
+      expect(await counted.text()).toBe(await plain.text());
+      expect(unsized).toEqual([
+        {
+          outcome: reason,
+          route,
+          method: reason === "bodiless" ? "GET" : reason === "unbuildable" ? "OTHER" : "POST",
+          tenant: "UA",
+          airline: "united",
+          ...(reason === "bodiless"
+            ? { client_class: "unknown" }
+            : { client_class: "claude", fetch_purpose: "person" }),
+          address_group: "direct",
+        },
+      ]);
+    }
+  });
+
+  test("the address leaves only as its arrival path", () => {
+    const cases: Array<[ReturnType<typeof at>, string]> = [
+      [at("172.64.1.1"), "cloudflare"],
+      [at("2606:4700::1"), "cloudflare"],
+      [at("127.0.0.1", "172.64.1.1"), "cloudflare"],
+      [at("10.0.1.5", "198.51.100.7, 172.64.1.1"), "cloudflare"],
+      [at("127.0.0.1"), "local"],
+      [at("10.0.1.5", "10.0.1.1"), "local"],
+      [at("127.0.0.1", "198.51.100.7, 10.0.1.1"), "local"],
+      [at("::ffff:10.0.1.5"), "no_hop"],
+      [at("198.51.100.7"), "direct"],
+      [at("10.0.1.5", "198.51.100.7"), "direct"],
+      [at(null), "no_peer"],
+    ];
+    for (const [{ peer, forwarded }, group] of cases) {
+      const req = new Request(`https://${UA}/mcp`, {
+        headers: {
+          ...(forwarded ? { "x-forwarded-for": forwarded } : {}),
+          // A caller can write this; the group never trusts it.
+          "cf-connecting-ip": "203.0.113.9",
+        },
+      });
+      expect([forwarded, arrivalPath(req, peer)]).toEqual([forwarded, group]);
+    }
+  });
+
+  test("the route and site are the ones http.request tags the same request with", async () => {
+    for (const host of [UA, HUB, "not-a-site-of-ours.example"]) {
+      for (const path of [...POST_ADDRESSES, ...OTHER_ADDRESSES.map((p) => p.split("?")[0])]) {
+        const scope = app.bodyScope(new Request(`https://${host}${path}`, { headers: { host } }));
+        expect(app.routeTags).toContain(scope.route);
+        const { requests } = await counting(() =>
+          app.dispatch(
+            new Request(`https://${host}${path}`, {
+              method: "POST",
+              headers: { host, "content-type": "application/json" },
+              body: "{}",
+            })
+          )
+        );
+        if (requests.length === 0) {
+          // An unknown host (421) and the /mcp.com alias answer before http.request.
+          const known = host === UA || host === HUB;
+          expect([host, path, !known || scope.route === "unmatched"]).toEqual([host, path, true]);
+          continue;
+        }
+        expect([path, scope]).toEqual([
+          path,
+          { route: requests[0].route, tenant: requests[0].tenant, airline: requests[0].airline },
+        ]);
+      }
+    }
+    expect(app.bodyScope(new Request("https://not-a-site-of-ours.example/mcp"))).toEqual({
+      route: "/mcp",
+      tenant: "unknown",
+      airline: "unknown",
+    });
+  });
+
+  test("a scope that throws changes no answer", async () => {
+    const res = await sizedBodies(() => new Response("app"), {
+      scope: () => {
+        throw new Error("boom");
+      },
+    })(chunkedPost("/mcp", "{}"), at("198.51.100.7").peer);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("app");
+  });
+
+  test("the refusal's log line names the reason, route and group, never the address", async () => {
+    const lines: string[] = [];
+    const err = spyOn(console, "error").mockImplementation((line: unknown) => {
+      if (String(line).includes("request body refused")) lines.push(String(line));
+    });
+    try {
+      setSystemTime(new Date(Date.now() + 30 * 60_000));
+      const guarded = sizedBodies(() => new Response("app"), {
+        max: 1024,
+        scope: appScope,
+      });
+      for (const address of ["198.51.100.7", "172.64.1.1"]) {
+        const res = await guarded(chunkedPost("/mcp", "x".repeat(2048)), at(address).peer);
+        expect(res.status).toBe(413);
+      }
+    } finally {
+      setSystemTime();
+      err.mockRestore();
+    }
+    // One kind of caller's burst can't hide another's first refusal.
+    // `suppressed` counts this file's earlier refusals of the same kind.
+    expect(lines.map((l) => JSON.parse(l).data)).toEqual([
+      {
+        status: 413,
+        reason: "over",
+        address_group: "direct",
+        route: "/mcp",
+        suppressed: expect.any(Number),
+      },
+      {
+        status: 413,
+        reason: "over",
+        address_group: "cloudflare",
+        route: "/mcp",
+        suppressed: expect.any(Number),
+      },
+    ]);
+    for (const line of lines) {
+      expect(line).not.toContain("198.51.100.7");
+      expect(line).not.toContain("172.64.1.1");
+    }
+  });
+});
+
+function appScope(req: Request) {
+  return app.bodyScope(req);
+}

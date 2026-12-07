@@ -40,6 +40,10 @@
  *                    settle | reconfirm (closed unions in united-check-budget.ts) (2, 2);
  *                    united_check.due_no_flight carries class alone
  *   bucket:          api | mcp | page — http.rate_limited only (the limiter's meter) (3)
+ *   address_group:   http.body_unsized only: cloudflare | no_peer | local |
+ *                    no_hop | unlisted_edge | direct | other
+ *                    (normalizeArrivalPath, the same words as
+ *                    http.unverified's reason)                           (7)
  *   http_status:     upstream HTTP status code on vendor.request error/
  *                    rate_limited emits (fr24 only)                  (~10)
  *   result:          three disjoint enums share this key, so a `sum by {result}`
@@ -108,12 +112,13 @@
  *                    missing | unpublished — cloudflare_ranges.differ only
  *                    (normalizeRangeDrift)                            (2)
  *   reason:          http.unverified only: no_peer | local | no_hop |
- *                    unlisted_edge | direct (normalizeArrivalPath)    (5)
+ *                    unlisted_edge | direct (normalizeArrivalPath; arrivalPath
+ *                    in server/client-ip.ts)                          (5)
  */
 
 import { detectAirline } from "../airlines/flight-number";
 import { AIRLINES, SUBFLEET_KEYS, operatorIatas, resolveSite } from "../airlines/registry";
-import { ARRIVAL_PATHS } from "../server/client-ip";
+import { ARRIVAL_PATHS, type ArrivalPath } from "../server/client-ip";
 import { DROP_REASON_WORDS } from "../utils/checking-browser";
 import { CHROME_EXTENSION_ID } from "../utils/chrome-extension";
 import { tracer } from "./tracer";
@@ -834,6 +839,28 @@ export function normalizeHttpMethod(method: string | null | undefined): string {
   return method && HTTP_METHODS.has(method) ? method : "OTHER";
 }
 
+/**
+ * What the body guard did with a body of no stated length: `passed` it on to
+ * the app, or refused it. `bodiless`: a method that carries no body here
+ * (411); `over`: past the size limit (413); `shredded`: cut into more pieces
+ * than its size allows (411); `broken`: the stream failed (400);
+ * `unbuildable`: a method the request copy can't carry (400).
+ */
+export const BODY_OUTCOMES = [
+  "passed",
+  "bodiless",
+  "over",
+  "shredded",
+  "broken",
+  "unbuildable",
+] as const;
+export type BodyOutcome = (typeof BODY_OUTCOMES)[number];
+const BODY_OUTCOME_SET: ReadonlySet<string> = new Set(BODY_OUTCOMES);
+
+export function normalizeBodyOutcome(raw: string | null | undefined): BodyOutcome | "other" {
+  return raw && BODY_OUTCOME_SET.has(raw) ? (raw as BodyOutcome) : "other";
+}
+
 /** airline tag for a reader/tenant scope: the hub scope is `all`, not an airline. */
 export function normalizeScopeTag(scope: string): string {
   return scope === "ALL" ? "all" : normalizeAirlineTag(scope);
@@ -1155,9 +1182,12 @@ export function normalizeBrowserDropReason(raw: string | null | undefined): stri
 
 const ARRIVAL_PATH_SET: ReadonlySet<string> = new Set(ARRIVAL_PATHS);
 
-/** http.unverified's `reason`: how a request with no verified address arrived. */
-export function normalizeArrivalPath(raw: string | null | undefined): string {
-  return raw && ARRIVAL_PATH_SET.has(raw) ? raw : "other";
+/**
+ * How a request with a socket arrived: http.unverified's `reason` and
+ * http.body_unsized's `address_group`, one list for both.
+ */
+export function normalizeArrivalPath(raw: string | null | undefined): ArrivalPath | "other" {
+  return raw && ARRIVAL_PATH_SET.has(raw) ? (raw as ArrivalPath) : "other";
 }
 
 /** cloudflare_ranges.differ's `kind`: published but not trusted (`missing`),
@@ -1252,6 +1282,15 @@ export const COUNTERS = {
   // or route exists to tag — tags: method, airline (always "unknown").
   // A well-formed Host we don't serve is a 421 and is not counted here.
   HTTP_BAD_HOST: "http.bad_host",
+
+  // A request that states no body length (Transfer-Encoding), as the body
+  // guard (server/request-body.ts) settled it before the app ran — tags:
+  //   outcome (passed | a refusal's reason, normalizeBodyOutcome), route,
+  //   method, tenant, airline, client_class, ext_version (extension
+  //   traffic), fetch_purpose (an assistant company's fetchers),
+  //   address_group (arrivalPath's words, normalizeArrivalPath). `passed` ones
+  //   also reach http.request; refused ones reach nothing else.
+  HTTP_BODY_UNSIZED: "http.body_unsized",
 
   // A new SEC filing surfaced for anchor review — tags: company, form, airline
   SEC_FILING_SEEN: "sec.filing_seen",

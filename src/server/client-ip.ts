@@ -64,7 +64,9 @@ function lastHop(req: Request): string | undefined {
  *
  *   cloudflare     the hop is in Cloudflare's ranges (cloudflare-ranges.ts)
  *   no_peer        the socket had closed before we asked who it was
- *   local          a loopback socket that names no hop: a call on this machine
+ *   local          the call started on this machine or its container
+ *                  network: a loopback socket that names no hop, or a hop
+ *                  our proxy wrote that is itself a private address
  *   no_hop         our proxy forwarded it without writing the hop
  *   unlisted_edge  the hop is outside the ranges, yet the request carries
  *                  Cloudflare's cf-ray: an edge in a range we don't hold, or
@@ -90,6 +92,7 @@ export function arrivalPath(req: Request, server: SocketPeer): ArrivalPath {
     const written = lastHop(req);
     if (!written) return LOOPBACK.has(p) ? "local" : "no_hop";
     hop = bareAddress(written);
+    if (PRIVATE_RANGES.contains(hop)) return "local";
   }
   if (isCloudflareAddress(hop)) return "cloudflare";
   return req.headers.has("cf-ray") ? "unlisted_edge" : "direct";
