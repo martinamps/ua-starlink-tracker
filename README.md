@@ -6,9 +6,15 @@ An open-source tracker of which airline flights and aircraft have Starlink Wi-Fi
 |---|---|
 | [unitedstarlinktracker.com](https://unitedstarlinktracker.com) | United and United Express, tail by tail |
 | [alaskastarlinktracker.com](https://alaskastarlinktracker.com) | Alaska and Horizon |
-| [airlinestarlinktracker.com](https://airlinestarlinktracker.com) | The hub: [every airline's rollout](https://airlinestarlinktracker.com/airlines), side-by-side comparisons, and flight lookups for United, Alaska, Hawaiian and Qatar Airways |
+| [airlinestarlinktracker.com](https://airlinestarlinktracker.com) | The hub: [every airline's rollout](https://airlinestarlinktracker.com/airlines), side-by-side comparisons, and flight lookups for United, Alaska, Hawaiian and Qatar Airways, plus Aer Lingus, Virgin Atlantic, SAS and ZIPAIR from each airline's own dated statements |
 
 All three are served by one process from one database; the site is picked by the request's host (`src/airlines/registry.ts`).
+
+Three ways to use it:
+
+- **In a browser** — open a site and enter a flight number and date.
+- **On Google Flights** — install the [Chrome extension](https://chromewebstore.google.com/detail/google-flights-starlink-i/jjfljoifenkfdbldliakmmjhdkbhehoi), which puts a Starlink badge on each result ([details](#chrome-extension)).
+- **From an AI assistant** — add `https://unitedstarlinktracker.com/mcp` as a connector in Claude, ChatGPT, Cursor or VS Code ([details](#mcp-server)).
 
 ## What it does
 
@@ -37,13 +43,13 @@ A stateless Streamable HTTP server with eight tools: `check_flight`, `predict_fl
 |---|---|
 | `https://unitedstarlinktracker.com/mcp` | United |
 | `https://alaskastarlinktracker.com/mcp` | Alaska |
-| `https://airlinestarlinktracker.com/mcp` | United, Alaska, Hawaiian and Qatar Airways |
+| `https://airlinestarlinktracker.com/mcp` | United, Alaska, Hawaiian and Qatar Airways; Aer Lingus, Virgin Atlantic, SAS and ZIPAIR from the airlines' own statements |
 
 ```bash
 claude mcp add --transport http starlink https://unitedstarlinktracker.com/mcp
 ```
 
-Open any of those addresses in a browser for setup steps for Claude, ChatGPT, Cursor and VS Code. Append `?scope=UA`, `HA`, `AS`, `QR` or `ALL` to pin or widen the scope. Only United has a per-flight history model, so itinerary planning with connections is United's; the other airlines answer per flight and per aircraft type. Registry entries are in [`registry/`](registry).
+Open any of those addresses in a browser for setup steps for Claude, ChatGPT, Cursor and VS Code. Append `?scope=UA`, `HA`, `AS`, `QR` or `ALL` to pin or widen the scope. Only United has a per-flight history model, so itinerary planning with connections is United's; the other airlines answer per flight and per aircraft type. The United and hub servers are listed in the [official MCP registry](https://registry.modelcontextprotocol.io/) as `com.unitedstarlinktracker/starlink-tracker` and `com.airlinestarlinktracker/starlink-tracker`; their entries are in [`registry/`](registry).
 
 ### JSON API
 
@@ -67,7 +73,9 @@ returns `{ "hasStarlink": true, "flights": [...] }`. The main endpoints are belo
 
 ### Chrome extension
 
-[`chrome-extension/`](chrome-extension) adds Starlink badges to Google Flights results. The code in this repository answers for United, Alaska (including Hawaiian-operated flights) and Qatar Airways, and separates a verified aircraft, an equipped one and a prediction; its [README](chrome-extension/README.md) explains each badge. The published build can be older than this code: the [extension page](https://unitedstarlinktracker.com/chrome) says what the store version covers and links to it.
+[`chrome-extension/`](chrome-extension) adds Starlink badges to Google Flights results. Install it from the [Chrome Web Store](https://chromewebstore.google.com/detail/google-flights-starlink-i/jjfljoifenkfdbldliakmmjhdkbhehoi); it needs no account and runs only on Google Flights.
+
+The code in this repository answers for United, Alaska (including Hawaiian-operated flights) and Qatar Airways, and for Aer Lingus, Virgin Atlantic and SAS where the airline says the route or the aircraft type has Starlink. It separates a verified aircraft, an equipped one, a prediction and the airline's own word; its [README](chrome-extension/README.md) explains each badge. The published build can be older than this code: the [extension page](https://unitedstarlinktracker.com/chrome) says what the store version covers.
 
 ## Where the data comes from
 
