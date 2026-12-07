@@ -152,31 +152,42 @@ export function queueReachMs(
 // within a second or two, so it stays held.
 //
 // And a held caller is not held again for a refusal the hold alone brought
-// on: one behind a job's slot, which no caller took, or behind its own while
-// it holds fewer than its allowance less one (refusedWhileHeldCounts). Each
-// such refusal used to renew the hold, so a user whose passes began behind
-// the flight updater's slot was refused card after card for as long as it
-// kept asking: refused once, a store build user got 0 lookups of 51, an
-// extension user 5 of 31 and an assistant 5 of 16, against 15, 10 and 10
-// with no hold. Now its hold ends a minute after the refusal that started it,
-// and they get 11, 8 and 8. A burst address is refused behind other callers'
-// places, and a single caller asking a second lookup while its first is in
-// hand, as a burst address does, is still held again. A fan-out caller asks
-// three at once, so one in hand behind its own slot is its ordinary pace: a
-// burst in our extension's dress from one address is no longer held
-// throughout (34 of 230 seconds shed from a person, against 95 with no hold).
+// on (refusedWhileHeldCounts): one behind a job's slot (the flight updater's,
+// the verifier's), which no caller took; one behind its own while it holds
+// fewer than its allowance less one; and one behind its own with that many
+// in hand, unless it was refused within BURST_PACE_SEC before. Each such
+// refusal used to renew the hold. A user whose passes began behind the
+// updater's slot was refused card after card for as long as it kept asking:
+// refused once, a store build user got 0 lookups of 51, an extension user 5
+// of 31 and an assistant 5 of 16, against 15, 10 and 10 with no hold; now
+// 11, 8 and 8. A person asking two flights together every half minute lost
+// every second one: 10 lookups of 21, against 20 with no hold; now 19.
+//
+// A burst address is refused behind other callers' places, and asks its
+// next while its last is in hand within seconds of being refused, so it is
+// held again. A fan-out caller asks three at once, so one in hand behind its
+// own slot is its ordinary pace: a burst in our extension's dress from one
+// address is no longer held throughout (34 of 230 seconds shed from a
+// person, against 95 with no hold).
 //
 // The cost falls on a caller refused that asks again within the minute while
-// others are in the queue: it waits for fewer places. Two heavy extension
-// users overlapping pay it, and an extension or assistant refused once loses
-// a card a pass for that minute; a person beside either pays less than
-// before, since the one filling the queue is held too. An address new to
-// every lookup still looks like as many people arriving: the replay test
-// names that limit.
+// others are in the queue: it waits for fewer places, and a refusal behind
+// another caller's place holds it again, so while others keep the queue busy
+// it stays held for as long as it keeps asking. Two heavy extension users
+// overlapping pay it, and an extension or assistant refused once loses a
+// card a pass for that minute; a person beside either pays less than before,
+// since the one filling the queue is held too. An address new to every
+// lookup still looks like as many people arriving: the replay test names
+// that limit.
 export const REFUSED_HOLD_SEC = 60;
 export const SELF_FILLED_PLACES = 2;
 // Whole seconds, so one to two.
 export const OWN_TURN_QUIET_SEC = 2;
+// 1 Dec's burst split over three addresses kept its hold with 10 or 20 and
+// lost it now and then with 5, shedding a person at 5 of 230 seconds against
+// 4. A person asking two flights together more often than this stays
+// held.
+export const BURST_PACE_SEC = 20;
 
 // ~200 bytes a caller. The flight check API sees about a thousand addresses a
 // week, so the cap is only ever met by a flood of new ones.
@@ -265,7 +276,8 @@ export class LookupBudget {
     if (!share) return;
     const inHand = inHandAt(share, nowSec);
     if (inHand >= SELF_FILLED_PLACES) return;
-    if (heldBehind && !refusedWhileHeldCounts(key, share, inHand, heldBehind.lastSlotOwner)) return;
+    if (heldBehind && !refusedWhileHeldCounts(key, share, inHand, heldBehind.lastSlotOwner, nowSec))
+      return;
     share.refusedAt = Math.max(share.refusedAt, nowSec);
   }
 
@@ -319,16 +331,18 @@ export class LookupBudget {
   }
 }
 
-// Behind a job's slot, or behind its own with fewer than its allowance less
-// one in hand, a held caller was refused for being held (REFUSED_HOLD_SEC).
+// Whether a held caller's queue refusal holds it again (REFUSED_HOLD_SEC):
+// behind another caller's slot, or behind its own at a burst's pace.
 function refusedWhileHeldCounts(
   key: string,
   share: Share,
   inHand: number,
-  lastSlotOwner: string | null
+  lastSlotOwner: string | null,
+  nowSec: number
 ): boolean {
   if (lastSlotOwner === null) return false;
-  return lastSlotOwner !== key || inHand >= share.allowance.atOnce - 1;
+  if (lastSlotOwner !== key) return true;
+  return inHand >= share.allowance.atOnce - 1 && nowSec - share.refusedAt < BURST_PACE_SEC;
 }
 
 function refusedLately(share: Share, nowSec: number): boolean {

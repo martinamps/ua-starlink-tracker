@@ -445,20 +445,21 @@ describe("hostile shapes of the same burst", () => {
     expect(shedAt.length).toBeLessThanOrEqual(one);
   }, 120_000);
 
-  test("a burst in our extension's dress sheds a person less than before, and split no more than from one address", async () => {
+  test("a burst in our extension's dress sheds a person less than before, and split as few times as 1 Dec's own", async () => {
     // `client=ext-` is a parameter anyone can send, and buys the fan-out
     // allowance: three at once and a burst of 34. Before the hold, with the
     // updater, such a burst shed a person at 95 seconds of 230 from one
     // address and at 121 split over two, three or ten. One lookup in hand
     // behind its own slot is a fan-out caller's ordinary pace and renews no
     // hold, so from one address the hold lapses now and then (34 seconds);
-    // split, each address is refused behind the others' places (5).
+    // split, each address is refused behind the others' places (5), about
+    // as few as 1 Dec's own from one address before any hold (7).
     const dressed: LookupAsker = { caller: "extension", key: `api:${BURSTER}` };
     const one = (await personAtEachSecond(dressed, { updater: true })).shedAt.length;
     expect(one).toBeLessThanOrEqual(40);
     for (const count of [2, 3, 10]) {
       const { shedAt } = await personAtEachSecond(splitOver(count, "extension"), { updater: true });
-      expect(shedAt.length).toBeLessThanOrEqual(one);
+      expect(shedAt.length).toBeLessThanOrEqual(Math.min(one, 7));
     }
   }, 120_000);
 
@@ -558,6 +559,22 @@ describe("hostile shapes of the same burst", () => {
     const held = ["asked", "queue", "queue"];
     const unheld = ["asked", "asked", "queue"];
     expect(outcomes).toEqual(["queue", ...held, ...held, ...held, ...unheld, ...unheld]);
+  });
+
+  test("a person refused once who asks two flights together every half minute is held for that minute", async () => {
+    // Held, a person on our page takes only a slot free now, so the second of
+    // two flights asked together finds the first's slot ahead. That refusal
+    // is the hold's own doing, half a minute after the one that started it,
+    // and renews nothing: from the minute on, both flights are asked.
+    const page: LookupAsker = { caller: "page", key: `api:${PERSON}` };
+    const calls: Call[] = [{ atMs: T0_MS + 100, asker: page, flight: "UA1" }];
+    for (const [p, atMs] of [30_000, 60_000, 90_000].entries()) {
+      calls.push({ atMs: T0_MS + atMs, asker: page, flight: `UA${10 + p * 2}` });
+      calls.push({ atMs: T0_MS + atMs, asker: page, flight: `UA${11 + p * 2}` });
+    }
+    const { outcomes, askedAtMs } = await replay(calls, { slotsAtMs: [T0_MS, T0_MS, T0_MS] });
+    expect(outcomes).toEqual(["queue", "asked", "queue", "asked", "asked", "asked", "asked"]);
+    expect(askedAtMs.slice(-5)).toEqual([30_000, 60_000, 62_000, 90_000, 92_000]);
   });
 
   test("a store build user past its own share is not held once its share refills", async () => {
@@ -755,33 +772,40 @@ describe("what a caller holds as its next lookup arrives", () => {
 
   test("a held caller is not held again for a refusal its hold alone brought on", () => {
     const budget = new lookupBudget.LookupBudget();
-    const [single, fanOut, again, crowded] = [
+    const [single, fanOut, paired, again, crowded] = [
       "api:198.51.100.23",
       "mcp:198.51.100.24",
       "api:198.51.100.25",
       "api:198.51.100.26",
+      "api:198.51.100.27",
     ];
-    for (const key of [single, fanOut, again, crowded]) {
+    for (const key of [single, fanOut, paired, again, crowded]) {
       const allowance = key === fanOut ? FAN_OUT_ALLOWANCE : SINGLE_ALLOWANCE;
       budget.take(key, allowance, 100);
       budget.settle(key, { asked: false });
       budget.refused(key, 100);
     }
     const late = 99 + lookupBudget.REFUSED_HOLD_SEC;
+    const soon = 99 + lookupBudget.BURST_PACE_SEC;
     // Behind a job's slot, or its own with nothing in hand: no renewal.
     budget.refused(single, late, { lastSlotOwner: null });
     budget.refused(single, late, { lastSlotOwner: single });
     // A fan-out caller with one in hand behind its own: its ordinary pace.
     budget.take(fanOut, FAN_OUT_ALLOWANCE, late);
     budget.refused(fanOut, late, { lastSlotOwner: fanOut });
-    // A single caller asking a second with its first in hand: held again.
-    budget.take(again, SINGLE_ALLOWANCE, late);
-    budget.refused(again, late, { lastSlotOwner: again });
+    // A single caller asking a second with its first in hand, long after it
+    // was refused: a person asking two flights together. No renewal.
+    budget.take(paired, SINGLE_ALLOWANCE, late);
+    budget.refused(paired, late, { lastSlotOwner: paired });
+    // The same within seconds of being refused, at a burst's pace: held again.
+    budget.take(again, SINGLE_ALLOWANCE, soon);
+    budget.refused(again, soon, { lastSlotOwner: again });
     // Behind another caller's slot: held again.
     budget.refused(crowded, late, { lastSlotOwner: single });
     const end = 100 + lookupBudget.REFUSED_HOLD_SEC;
     expect(budget.held(single, end, false)).toBe(false);
     expect(budget.held(fanOut, end, false)).toBe(false);
+    expect(budget.held(paired, end, false)).toBe(false);
     expect(budget.held(again, end, false)).toBe(true);
     expect(budget.held(crowded, end, false)).toBe(true);
   });
