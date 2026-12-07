@@ -40,8 +40,10 @@ import {
   type UnitedBudgetState,
   type UnitedCheckClass,
   claimUnitedCheck,
+  doneReadingTail,
   endUnitedCheck,
   recordUnitedCheckHeld,
+  startReadingTail,
   unitedBudgetState,
 } from "./united-check-budget";
 import type { StarlinkCheckResult } from "./united-starlink-checker";
@@ -301,6 +303,24 @@ export async function verifyPlaneStarlink(
     budgetClass?: UnitedCheckClass;
   },
   deps: VerifyPlaneStarlinkDeps = {}
+): Promise<StarlinkCheckResult | null> {
+  // Discovery is deciding on or reading this tail now; its row, once
+  // written, makes the tail not due here. Taken before the log is asked.
+  if (!forceCheck && !startReadingTail(tailNumber)) return null;
+  try {
+    return await readPlaneStarlink(db, tailNumber, flight, forceCheck, context, deps);
+  } finally {
+    if (!forceCheck) doneReadingTail(tailNumber);
+  }
+}
+
+async function readPlaneStarlink(
+  db: Database,
+  tailNumber: string,
+  flight: Flight,
+  forceCheck: boolean,
+  context: Parameters<typeof verifyPlaneStarlink>[4],
+  deps: VerifyPlaneStarlinkDeps
 ): Promise<StarlinkCheckResult | null> {
   const checker = deps.checker ?? checkStarlinkStatusSubprocess;
   if (!forceCheck && !needsVerification(db, tailNumber, UNITED_SOURCE, context?.recheckHours)) {
