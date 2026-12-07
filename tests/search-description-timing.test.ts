@@ -8,11 +8,11 @@
  * JSON-LD copies a search engine also reads.
  */
 import { beforeAll, describe, expect, test } from "bun:test";
-import { plannerCheckLine } from "../src/airlines/aircraft-timing";
+import { flightDescriptionDateLine, plannerCheckLine } from "../src/airlines/aircraft-timing";
 import { SITES, type SiteConfig, siteAirline, verifierReadsWifi } from "../src/airlines/registry";
 import { aircraftTiming, oddsBeforeAircraft } from "../src/api/check-flight-core";
 import { QATAR_PUBLISHED_DAYS_FORWARD } from "../src/api/qatar-status";
-import { createApp } from "../src/server/app";
+import { clampMetaDescription, createApp } from "../src/server/app";
 import { bodyOf, openSnapshot, readableText } from "./helpers";
 
 let app: ReturnType<typeof createApp>;
@@ -143,8 +143,24 @@ describe("each flight page's description", () => {
         expectTrueTiming(site, d.jsonLd);
         expect(firmClaim(d.meta)).toBeNull();
       }
+      // With no answer sentence before it, the timing line reaches a
+      // searcher whole: the clamped meta is the full text.
+      const bare = found.filter((d) => d.jsonLd.includes("Wi-Fi? Pick a date"));
+      if (site.key === "qatar") expect(bare.length).toBeGreaterThan(0);
+      for (const d of bare) {
+        expect(d.meta).toBe(d.jsonLd);
+        expectTrueTiming(site, d.meta);
+      }
     });
   }
+
+  test("the longest bare fallback fits the clamp on every such site", () => {
+    for (const site of others) {
+      const cfg = siteAirline(site);
+      const longest = `Does ${cfg.name} ${cfg.iata}9999 (AAA → BBB) have free Starlink Wi-Fi? ${flightDescriptionDateLine(aircraftTiming(cfg), cfg.shortName)}`;
+      expect(clampMetaDescription(longest)).toBe(longest);
+    }
+  });
 });
 
 describe("the route planner's closing words", () => {

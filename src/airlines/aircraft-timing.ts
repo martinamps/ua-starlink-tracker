@@ -99,11 +99,13 @@ export function checkerDescriptions(
 }
 
 /** The undated flight page's search description, after its usual answer:
- * pick a date, and when that date's answer reads its aircraft. */
-export function flightDescriptionDateLine(t: AircraftTiming, airlineName: string): string {
+ * pick a date, and when that date's answer reads its aircraft. Takes the
+ * airline's short name: the description already opens with its full name, and
+ * Qatar's line with "Qatar Airways" ran past the 158-character clamp. */
+export function flightDescriptionDateLine(t: AircraftTiming, shortName: string): string {
   // United's sentence predates this module and is kept word for word.
   if (t.by === "airline") return "Pick a date for a firm answer once aircraft assignments publish.";
-  return `Pick a date for ${searchReach(t, airlineName)}.`;
+  return `Pick a date for ${searchReach(t, shortName)}.`;
 }
 
 /** The route planner's closing words after its "Check your flight" link. */

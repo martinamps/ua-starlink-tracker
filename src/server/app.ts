@@ -4965,7 +4965,7 @@ function flightPageMeta(
     siteDescription:
       ownDate?.description ??
       firm ??
-      `Does ${cfg.name} ${flightNumber}${routeLabel} have free Starlink Wi-Fi?${answer} ${flightDescriptionDateLine(aircraftTiming(cfg), cfg.name)}`,
+      `Does ${cfg.name} ${flightNumber}${routeLabel} have free Starlink Wi-Fi?${answer} ${flightDescriptionDateLine(aircraftTiming(cfg), cfg.shortName)}`,
     keywords: `${flightNumber} starlink, does ${flightNumber} have wifi, ${flightNumber} wifi, ${cfg.name} ${flightNumber} starlink`,
     ogTitle: title,
     ogDescription:
