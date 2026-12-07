@@ -248,6 +248,10 @@ import {
 } from "../components/check-flight/answer-key";
 import { firmDescription } from "../components/check-flight/firm-lead";
 import {
+  type FlightScoreFigures,
+  flightScoreFigures,
+} from "../components/check-flight/flight-score";
+import {
   type FlownVerdict,
   flownHeadline,
   flownPlaneLine,
@@ -286,6 +290,7 @@ import type { Link as PageLink } from "../components/layout";
 import { firstReadNote, firstReadTakenBackNote } from "../database/first-read";
 import { recordFlightAnswers } from "../database/flight-answers";
 import { flownReportCounts as readFlownReportCounts } from "../database/flown-reports";
+import { PRECISION_SCORE_KEY, parsePrecisionScore } from "../database/precision-store";
 import type { AirlineChartCount } from "../database/roster";
 import { reportedClause } from "../utils/reported-reason";
 import { type AssetArchive, FINGERPRINTED_ASSET, assetArchive } from "./asset-archive";
@@ -5425,6 +5430,22 @@ const flightCheckElsewhere: Handler = (ctx) => {
   return notFound(ctx.site, tail ? "aircraft" : "flight");
 };
 
+/**
+ * The stored flight score a United flight page may quote: re-read at every
+ * render, so n, the share and the date are the hourly row's own. Undefined on
+ * any other airline, where no score is kept, and where /methodology (the
+ * line's link) doesn't serve.
+ */
+function unitedFlightScore(
+  ctx: RequestContext,
+  cfg: AirlineConfig,
+  reader: ScopedReader
+): FlightScoreFigures | undefined {
+  if (cfg.code !== "UA" || !ctx.site.features.methodologyPage) return undefined;
+  const raw = reader.getMeta(PRECISION_SCORE_KEY);
+  return flightScoreFigures(parsePrecisionScore(raw), unixNow()) ?? undefined;
+}
+
 /** A dated answer about to be served with its share control (share-tap.ts). */
 function countShareShown(ctx: RequestContext, dated: DatedAnswer | undefined, facts?: FlightFacts) {
   if (dated && shareOffered(dated.body, answerContext(ctx.site, dated, facts))) {
@@ -5550,6 +5571,7 @@ const checkFlightPage: Handler = async (ctx) => {
           ...(flownReports.length > 0 ? { flownReports } : {}),
           unknownFlight: fn,
           noticeKey: pageNoticeKey(ctx, dated),
+          flightScore: unitedFlightScore(ctx, cfg, reader),
         }
       );
     }
@@ -5591,6 +5613,7 @@ const checkFlightPage: Handler = async (ctx) => {
         flown,
         ...(flownReports.length > 0 ? { flownReports } : {}),
         noticeKey: pageNoticeKey(ctx, dated),
+        flightScore: unitedFlightScore(ctx, cfg, reader),
       }
     );
   }
@@ -6972,6 +6995,7 @@ const methodologyPage: Handler = (ctx) => {
       // The site's gate with the address test taken as passed: the page tells
       // every visitor, not only the ones the check would run for.
       onboardCheck: isPassengerVerifyAudience(true, ctx.site.scope),
+      flightScore: unitedFlightScore(ctx, cfg, ctx.reader),
     }
   );
 };

@@ -5,6 +5,11 @@ import { ADSB_SWEEP_INTERVAL_MS } from "../scripts/adsb-sweep";
 import { ALASKA_TRACKER_INTERVAL_MS } from "../scripts/alaska-tracker";
 import { UNITED_DAILY_CHECK_BUDGET } from "../scripts/united-check-budget";
 import { ONBOARD_CHECK_NOTICE } from "../server/passenger-report-fields";
+import {
+  FLIGHT_SCORE_ANCHOR,
+  type FlightScoreFigures,
+  FlightScoreLine,
+} from "./check-flight/flight-score";
 import type { Link } from "./layout";
 import { PageHeader, PageShell, Section, independenceSentence } from "./layout";
 import { longDate } from "./ui/format";
@@ -14,6 +19,8 @@ interface MethodologyPageProps {
   lastUpdated: string;
   /** The site runs the automatic onboard check for Starlink connections. */
   onboardCheck?: boolean;
+  /** United's stored flight score, quoted in its passage; absent when none may be. */
+  flightScore?: FlightScoreFigures;
   pageLinks?: Link[];
   currentPath?: string;
 }
@@ -242,6 +249,18 @@ const CHECKS: Record<
   },
 };
 
+/**
+ * What United's flight score compares, in the words of the five-day report.
+ * The flight pages' accuracy line links here (#flight-score), so a reader
+ * learns what "expected" and "United showed" mean and what the score leaves out.
+ */
+export const UA_FLIGHT_SCORE_PASSAGE = [
+  `"Expected" is our last reading, on United's site, of the plane listed for the flight.`,
+  "We check each flight in the last day or two before it leaves, so a plane swapped in after that isn't seen.",
+  "The flights scored are the ones our checker picks, to re-check planes we know and to find new ones: not every United flight.",
+  "Both readings are United's site, not what passengers got on board.",
+].join(" ");
+
 /** True when SOURCES documents this airline — the /methodology handler 404s
  * otherwise, so a feature gate flipped on without content can't silently
  * render an empty-source page. */
@@ -257,6 +276,7 @@ export default function MethodologyPage({
   site,
   lastUpdated,
   onboardCheck = false,
+  flightScore,
   pageLinks,
   currentPath,
 }: MethodologyPageProps) {
@@ -312,6 +332,17 @@ export default function MethodologyPage({
           <p>{checks?.reconcile}</p>
         </Prose>
       </Section>
+
+      {cfg.code === "UA" && (
+        <Section title="How we score our flight answers" id={FLIGHT_SCORE_ANCHOR}>
+          <Prose>
+            {flightScore && (
+              <FlightScoreLine figures={flightScore} withLink={false} className="text-primary" />
+            )}
+            <p>{UA_FLIGHT_SCORE_PASSAGE}</p>
+          </Prose>
+        </Section>
+      )}
 
       <Section title="How fresh it is">
         <Prose>

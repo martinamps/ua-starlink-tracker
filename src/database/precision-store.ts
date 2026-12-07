@@ -8,7 +8,7 @@
 import type { Database } from "bun:sqlite";
 import { getMeta, setMeta } from "./database";
 
-const PRECISION_SCORE_KEY = "precisionScore";
+export const PRECISION_SCORE_KEY = "precisionScore";
 
 export interface StoredCallCounts {
   n: number;
@@ -69,7 +69,11 @@ function isCallCounts(v: unknown): v is StoredCallCounts {
  * a caller that prints a figure owns those (computedAt, newestCheckAt, n).
  */
 export function readPrecisionScore(db: Database, airline: string): StoredPrecisionScore | null {
-  const raw = getMeta(db, PRECISION_SCORE_KEY, airline);
+  return parsePrecisionScore(getMeta(db, PRECISION_SCORE_KEY, airline));
+}
+
+/** readPrecisionScore over a row already read, as a scoped reader's getMeta returns it. */
+export function parsePrecisionScore(raw: string | null): StoredPrecisionScore | null {
   if (!raw) return null;
   let s: StoredPrecisionScore;
   try {

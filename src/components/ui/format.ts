@@ -41,6 +41,15 @@ export function pct(n: number, total: number): string {
   return `${whole}%`;
 }
 
+/** pct to one decimal, "97.3%", by the same rule: the tenth below the share,
+ * and "100.0%" only when every one counts. For a share whose tenths carry
+ * meaning, like an accuracy figure, where whole percents would flip on noise. */
+export function pctTenths(n: number, total: number): string {
+  if (total <= 0 || n <= 0) return "0.0%";
+  if (n >= total) return "100.0%";
+  return `${(Math.floor((n * 1000) / total) / 10).toFixed(1)}%`;
+}
+
 /** pctWhole for a share that arrives as a ratio with no counts beside it (a
  * subfleet's share inside a flight answer, a rule-set band). The nudge undoes
  * the division: 29 / 100 * 100 is 28.999…, and no real share sits that close
