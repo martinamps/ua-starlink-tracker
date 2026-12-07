@@ -29,6 +29,7 @@ import {
   programTypeOf,
   publicAirlines,
   verifierReadsWifi,
+  wifiPhaseFamilies,
 } from "../airlines/registry";
 import { type DayLeg, datePassed } from "../client/flight-answer";
 import type { AssignmentLogRow } from "../database/assignment-log";
@@ -553,6 +554,17 @@ export function aircraftTiming(
 ): AircraftTiming {
   if (cfg.code === "QR") return { by: "schedule", days: QATAR_PUBLISHED_DAYS_FORWARD };
   return { by: verifierReadsWifi(cfg) ? "airline" : "source", days: SOURCE_ASSIGNMENT_DAYS };
+}
+
+/** Whether a flight's answer gives odds before its aircraft is known: UA's
+ * flight-history model and the subfleet penetration path do. A type-by-type
+ * programme table (HA, QR) answers with the split by type, and QR's odds come
+ * only for numbers seen on the routes it tracks; a statement or a community
+ * guide answers per type too. */
+export function oddsBeforeAircraft(
+  cfg: Pick<AirlineConfig, "code" | "statementRule" | "communitySource">
+): boolean {
+  return !wifiPhaseFamilies(cfg.code) && !cfg.statementRule && !cfg.communitySource;
 }
 
 export function listedWording(

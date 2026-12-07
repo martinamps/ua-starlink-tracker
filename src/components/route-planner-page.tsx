@@ -1,4 +1,6 @@
+import { plannerCheckLine } from "../airlines/aircraft-timing";
 import { type SiteConfig, siteAirline } from "../airlines/registry";
+import { aircraftTiming } from "../api/check-flight-core";
 import type { RouteFlightBoard } from "../api/route-flights";
 import { clientScriptSrc } from "../client/bundle";
 import { renderRouteFlights } from "../client/route-flights";
@@ -196,7 +198,7 @@ export default function RoutePlannerPage({
               <a href="/check-flight" className="text-accent hover:underline">
                 Check your flight
               </a>{" "}
-              1–2 days out to confirm.
+              {plannerCheckLine(aircraftTiming(cfg), airlineName)}
             </p>
           </div>
         </Panel>
