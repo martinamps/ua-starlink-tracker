@@ -3,7 +3,7 @@
  * count a caller by the proxy-verified address (client-ip.ts unforgeableIp):
  * Cloudflare's cf-connecting-ip when the request came through Cloudflare,
  * else the address that connected to us. Visitors through Cloudflare are
- * still told apart one by one.
+ * still told apart one by one, an IPv6 visitor by its /64 (capBucket).
  */
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
@@ -11,8 +11,9 @@ import { SITES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { LookupBudget, lookupShareKey } from "../src/api/lookup-budget";
 import { setupTables } from "../src/database/database";
+import { metrics } from "../src/observability/metrics";
 import { API_RATE_LIMIT, createApp } from "../src/server/app";
-import { type SocketPeer, capBucket } from "../src/server/client-ip";
+import { type SocketPeer, capBucket, capKeyKind } from "../src/server/client-ip";
 import { makeSyntheticDb, req } from "./helpers";
 
 const HOST = SITES.united.canonicalHost;
@@ -175,6 +176,71 @@ describe("visitors through Cloudflare are limited one by one", () => {
       out.push(res.status);
     }
     expect(refused(out)).toBe(30);
+  });
+});
+
+describe("the limit counts an IPv6 caller by its /64", () => {
+  // RFC 3849's documentation range: one /64, a new address every call, as a
+  // host handed the whole /64 can.
+  const walk = (i: number) =>
+    `2001:db8:7:1:${(i + 1).toString(16)}::${(((i + 1) * 4099) & 0xffff).toString(16)}`;
+
+  test("a new address in one /64 each call meets the limit", async () => {
+    const s = await statuses(freshApp(), OVER, (i) => viaCloudflare(walk(i), CF_EDGE_V6));
+    expect(s.slice(0, API_RATE_LIMIT)).not.toContain(429);
+    expect(refused(s)).toBe(30);
+  });
+
+  test("so does one connecting from that /64 past Cloudflare", async () => {
+    const s = await statuses(freshApp(), OVER, () => ({}), {
+      requestIP: (() => {
+        let i = 0;
+        return () => ({ address: walk(i++) });
+      })(),
+    });
+    expect(refused(s)).toBe(30);
+  });
+
+  test("the next /64 and an IPv4 caller keep their own counts", async () => {
+    const app = freshApp();
+    await statuses(app, OVER, (i) => viaCloudflare(walk(i), CF_EDGE_V6));
+    for (const other of ["2001:db8:7:2::5", "203.0.113.20"]) {
+      const s = await statuses(app, API_RATE_LIMIT, () => viaCloudflare(other, CF_EDGE_V6));
+      expect(s, other).not.toContain(429);
+    }
+  });
+
+  test("the refusal says what its count covered, never the address", async () => {
+    const tags: Record<string, unknown>[] = [];
+    const spy = spyOn(metrics, "increment").mockImplementation((name, t) => {
+      if (name === "http.rate_limited") tags.push({ ...t });
+    });
+    try {
+      await statuses(freshApp(), API_RATE_LIMIT + 1, (i) => viaCloudflare(walk(i), CF_EDGE_V6));
+      await statuses(freshApp(), API_RATE_LIMIT + 1, () => viaCloudflare("203.0.113.21"));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(tags.map((t) => t.key_kind)).toEqual(["v6_64", "v4"]);
+    for (const t of tags) {
+      for (const v of Object.values(t)) expect(String(v)).not.toMatch(/2001:db8|203\.0\.113/);
+    }
+  });
+
+  test("each kind of key is named by a closed word", () => {
+    expect(capKeyKind("203.0.113.7")).toBe("v4");
+    expect(capKeyKind("::ffff:203.0.113.7")).toBe("v4");
+    expect(capKeyKind("2001:db8:7:1::1")).toBe("v6_64");
+    expect(capKeyKind("64:ff9b::cb00:7107")).toBe("v6_addr");
+    expect(capKeyKind("unknown")).toBe("other");
+  });
+
+  test("callers in ranges whose /64 many share keep one count each", async () => {
+    // NAT64 puts each IPv4 caller in the low bits of one shared /64.
+    const s = await statuses(freshApp(), 3 * API_RATE_LIMIT, (i) =>
+      viaCloudflare(`64:ff9b::c612:${i.toString(16)}`, CF_EDGE_V6)
+    );
+    expect(s).not.toContain(429);
   });
 });
 
