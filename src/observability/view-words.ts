@@ -63,7 +63,10 @@ export const SCREEN_WIDTHS = ["narrow", "wide"] as const;
 export type ScreenWidth = (typeof SCREEN_WIDTHS)[number];
 
 /** The hangar's replay of the rollout (src/client/hangar-replay.ts):
- * `started` a play from the first day, `finished` a play that reached today.
- * Each at most once a page load. "replay finished" fits the beacon's 16 bytes. */
-export const HANGAR_REPLAY_ACTIONS = ["started", "finished"] as const;
+ * `started` a play from the first day, `linked` the first play on a page
+ * opened at the replay's own address (/fleet/replay), in place of `started`,
+ * `finished` a play that reached today. Each at most once a page load, so
+ * every play is `started` + `linked`. "replay finished" fits the beacon's 16
+ * bytes. */
+export const HANGAR_REPLAY_ACTIONS = ["started", "linked", "finished"] as const;
 export type HangarReplayAction = (typeof HANGAR_REPLAY_ACTIONS)[number];

@@ -175,3 +175,116 @@ export function drawShareCard(card: ShareCard): Uint8Array {
 
   return canvas.png();
 }
+
+/** The hangar replay's picture: the year's two counts over one square per
+ * aircraft of the hangar, lit as the replay lights them. */
+export interface HangarCard extends ShareCard {
+  squares: { before: number; during: number; rest: number };
+  /** The legend's three words, in the squares' order. */
+  legend: readonly [before: string, during: string, rest: string];
+}
+
+const WAFFLE_TOP = 318;
+const WAFFLE_BOTTOM = 482;
+
+/** The largest square, with its gap, at which `n` squares fill `width` by
+ * `height` in rows; never under 2 px. */
+export function waffleGrid(n: number, width: number, height: number) {
+  for (let size = 24; size > 2; size--) {
+    const gap = Math.max(1, Math.round(size / 4));
+    const pitch = size + gap;
+    const cols = Math.floor((width + gap) / pitch);
+    const rows = Math.ceil(n / cols);
+    if (rows * pitch - gap <= height) return { size, pitch, cols, rows };
+  }
+  const cols = Math.floor((width + 1) / 3);
+  return { size: 2, pitch: 3, cols, rows: Math.ceil(n / cols) };
+}
+
+export function drawHangarCard(card: HangarCard): Uint8Array {
+  const { bold, medium } = loadFonts();
+  const canvas = new Canvas(SHARE_CARD_WIDTH, SHARE_CARD_HEIGHT, BG);
+  const accent = hexRgb(card.accent);
+
+  canvas.rect(0, 0, 12, SHARE_CARD_HEIGHT, accent);
+  canvas.text(medium, printable(medium, card.label.toUpperCase()), MARGIN, 80, 22, MUTED, 0.32);
+
+  const subject = printable(bold, card.subject);
+  const subjectSize = fitSize(bold, subject, 60, INNER * 0.6);
+  canvas.text(bold, subject, MARGIN, 150, subjectSize, TEXT);
+  if (card.context) {
+    const x = MARGIN + textWidth(bold, subject, subjectSize) + 24;
+    const context = printable(medium, card.context);
+    canvas.text(
+      medium,
+      context,
+      x,
+      150,
+      fitSize(medium, context, 30, SHARE_CARD_WIDTH - MARGIN - x),
+      MUTED
+    );
+  }
+
+  // "228 → 759": the year's first count dim, the end's in the accent its
+  // squares are lit in.
+  const figure = printable(bold, card.figure);
+  const size = fitSize(bold, figure, 96, INNER, -0.02);
+  const parts = figure.split(" ");
+  const colors = [SECONDARY, MUTED, accent];
+  let x = MARGIN - size * 0.02;
+  const space = textWidth(bold, " ", size, -0.02);
+  parts.forEach((part, i) => {
+    canvas.text(bold, part, x, 254, size, colors[Math.min(i, 2)] ?? accent, -0.02);
+    x += textWidth(bold, part, size, -0.02) + space;
+  });
+  if (card.caption) {
+    const caption = printable(medium, card.caption.toUpperCase());
+    canvas.text(medium, caption, MARGIN, 292, fitSize(medium, caption, 20, INNER, 0.2), MUTED, 0.2);
+  }
+
+  const { before, during, rest } = card.squares;
+  const total = before + during + rest;
+  const grid = waffleGrid(total, INNER, WAFFLE_BOTTOM - WAFFLE_TOP);
+  const fills: [number[][], number[][], number[][]] = [[], [], []];
+  for (let i = 0; i < total; i++) {
+    const sx = MARGIN + (i % grid.cols) * grid.pitch;
+    const sy = WAFFLE_TOP + Math.floor(i / grid.cols) * grid.pitch;
+    const s = grid.size;
+    fills[i < before ? 0 : i < before + during ? 1 : 2].push([
+      sx,
+      sy,
+      sx + s,
+      sy,
+      sx + s,
+      sy + s,
+      sx,
+      sy + s,
+    ]);
+  }
+  const swatches: Array<[Rgb, number]> = [
+    [accent, 0.4],
+    [accent, 1],
+    [RULE, 1],
+  ];
+  fills.forEach((polys, i) => {
+    const [color, alpha] = swatches[i] as [Rgb, number];
+    if (polys.length) canvas.fill(polys, color, alpha);
+  });
+
+  let lx = MARGIN;
+  card.legend.forEach((word, i) => {
+    const [color, alpha] = swatches[i] as [Rgb, number];
+    canvas.rect(lx, 506, 14, 14, color, alpha);
+    const label = printable(medium, word);
+    canvas.text(medium, label, lx + 22, 519, 18, MUTED);
+    lx += 22 + textWidth(medium, label, 18) + 36;
+  });
+
+  canvas.rect(MARGIN, 542, INNER, 1, RULE);
+  canvas.text(medium, printable(medium, card.domain), MARGIN, 586, 20, MUTED, 0.04);
+  const stamp = `AS OF ${card.asOf}`;
+  const stampWidth = textWidth(medium, stamp, 20, 0.12);
+  canvas.text(medium, stamp, SHARE_CARD_WIDTH - MARGIN - stampWidth, 586, 20, TEXT, 0.12);
+
+  return canvas.png();
+}

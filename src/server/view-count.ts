@@ -87,7 +87,7 @@ export function readViewLine(
 /**
  * POST /static/seen/tap with the body "{answer|nodate|recent} {kind}",
  * "plan {via} {found}", "next {shown|opened} {no|odds}", "ext {shown|opened}"
- * "{fleet|hangar} {narrow|wide}" or "replay {started|finished}".
+ * "{fleet|hangar} {narrow|wide}" or "replay {started|linked|finished}".
  * Always 202 for a POST, counted or not, so the answer tells a prober nothing;
  * any other method is a 405.
  */

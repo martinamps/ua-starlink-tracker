@@ -8,6 +8,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { SITES } from "../src/airlines/registry";
 import { FILTER_INACTIVE } from "../src/client/aircraft-list";
+import { REPLAY_PATH } from "../src/client/hangar-replay";
 import { buttonClass } from "../src/components/layout";
 import { pillColors, toneColor } from "../src/components/ui/tone-classes";
 import { createApp } from "../src/server/app";
@@ -110,7 +111,7 @@ describe("long lists", () => {
       const fleet = (await bodyOf(app, "/fleet", host)).text;
       const types = [
         ...new Set([...fleet.matchAll(/href="(\/fleet\/[a-z0-9-]+)"/g)].map((m) => m[1])),
-      ];
+      ].filter((path) => path !== REPLAY_PATH); // The fleet page itself, for sharing.
       expect(types.length).toBeGreaterThan(0);
       let squares = 0;
       for (const path of types) {

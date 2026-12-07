@@ -101,8 +101,8 @@
  *                    (normalizeExtensionLineAction)                      (2)
  *                    flight_notice: subscribed | unsubscribed | sent | gone |
  *                    failed | expired (normalizeNoticeAction)            (6)
- *                    fleet_page.hangar_replay: started | finished
- *                    (normalizeHangarReplayAction)                       (2)
+ *                    fleet_page.hangar_replay: started | linked |
+ *                    finished (normalizeHangarReplayAction)              (3)
  *   answer:          flight_answer.view: yes | no | likely | unknown |
  *                    not_found (normalizeAnswerKind)                     (5)
  *   via:             plan.view: link | form (normalizePlanVia)           (2)
@@ -1435,7 +1435,7 @@ export const COUNTERS = {
   //   answer (verified|listed|reported|observed|other|unchecked|n/a), indexable (true|false).
   //   Never the tail: a registration is not a tag value.
   TAIL_PAGE_VIEW: "tail_page.view",
-  // /static/share/* picture request — tags: airline, kind (flight|tail|airport|airline|invalid),
+  // /static/share/* picture request — tags: airline, kind (flight|tail|airport|airline|replay|invalid),
   //   outcome (drawn|cached|moved|site_card|shed|error). moved: a dated flight address
   //   answered by the undated picture; site_card: no picture, the site's card;
   //   shed: over the drawing budget; error: the drawing threw. Never the
@@ -1504,10 +1504,13 @@ export const COUNTERS = {
   FLEET_PAGE_VIEW: "fleet_page.view",
   // The hangar's replay of the rollout on United's /fleet
   //   (client/hangar-replay.ts) — tags: airline, action (started: Play
-  //   pressed from the first day; finished: a play that reached today, not a
-  //   scrub to it). Each at most once a page load, so started over the
-  //   fleet_page.view part:hangar count is the share of visits that played,
-  //   and finished over started how many watched to the end. Never the page,
+  //   pressed from the first day; linked: the first Play on a page opened at
+  //   the replay's own address /fleet/replay, from its year's first frame or
+  //   the first day, counted instead of started; finished: a play that
+  //   reached today, not a scrub to it). Each at most once a page load, so
+  //   started + linked over the fleet_page.view part:hangar count is the
+  //   share of visits that played, linked the plays shared links brought,
+  //   and finished over both how many watched to the end. Never the page,
   //   a tail, a date or the visitor.
   HANGAR_REPLAY: "fleet_page.hangar_replay",
   // "Tell me if this changes" (database/flight-notice.ts) — tags: airline,

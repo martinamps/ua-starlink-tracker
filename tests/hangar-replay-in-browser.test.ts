@@ -13,7 +13,14 @@ import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "b
 import { existsSync } from "node:fs";
 import { type Browser, type Page, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
+import {
+  HANGAR_REPLAY_DATA_ID,
+  type HangarReplayData,
+  REPLAY_PATH,
+  replayDate,
+} from "../src/client/hangar-replay";
 import { HANGAR_ID } from "../src/client/view-count";
+import { type ReplayYear, replayYear } from "../src/components/fleet/replay";
 import { COUNTERS, metrics } from "../src/observability/metrics";
 import { createApp } from "../src/server/app";
 import { seedFullFleet } from "./fixtures/full-fleet";
@@ -58,7 +65,7 @@ const plays = () =>
     .filter(([n]) => n === COUNTERS.HANGAR_REPLAY)
     .map(([, tags]) => (tags as Record<string, unknown>).action);
 
-async function open(reducedMotion: "reduce" | "no-preference" = "no-preference") {
+async function open(reducedMotion: "reduce" | "no-preference" = "no-preference", path = "/fleet") {
   const context = await browser.newContext({
     viewport: PHONE,
     hasTouch: true,
@@ -73,8 +80,10 @@ async function open(reducedMotion: "reduce" | "no-preference" = "no-preference")
     (route) => route.abort()
   );
   const page = await context.newPage();
-  await page.goto(`${origin}/fleet`, { waitUntil: "load" });
-  await page.evaluate((id) => document.getElementById(id)?.scrollIntoView(), HANGAR_ID);
+  await page.goto(`${origin}${path}`, { waitUntil: "load" });
+  if (path === "/fleet") {
+    await page.evaluate((id) => document.getElementById(id)?.scrollIntoView(), HANGAR_ID);
+  }
   return { page, close: () => context.close() };
 }
 
@@ -315,6 +324,45 @@ describe.skipIf(!CHROMIUM)("the hangar's replay in a browser", () => {
       expect(animated).toBe("none");
     } finally {
       await t.close();
+    }
+  });
+
+  flow("the replay's address opens on its year's first frame and waits for Play", async () => {
+    for (const motion of ["no-preference", "reduce"] as const) {
+      const t = await open(motion, REPLAY_PATH);
+      try {
+        const data = await t.page.evaluate(
+          (id) => JSON.parse(document.getElementById(id)?.textContent ?? "{}") as HangarReplayData,
+          HANGAR_REPLAY_DATA_ID
+        );
+        const year = replayYear(data) as ReplayYear;
+        expect(data.cue).toBe(year.cue);
+        // Scrolled to the hangar, the bar on the year's first frame, nothing moving.
+        const bar = await t.page.locator(".js-replay").boundingBox();
+        expect(bar?.y ?? -1).toBeGreaterThanOrEqual(0);
+        expect(bar?.y ?? Number.POSITIVE_INFINITY).toBeLessThan(548);
+        const first = await state(t.page);
+        expect(first.replaying).toBe(true);
+        expect(first.label).toBe("Play");
+        expect(first.scrub).toBe(year.cue);
+        expect(first.date).toBe(replayDate(data.from, year.cue));
+        expect(first.count).toBe(year.atCue.toLocaleString("en-US"));
+        expect(first.lit).toBe(year.atCue);
+        await t.page.waitForTimeout(1_200);
+        expect(await state(t.page)).toEqual(first);
+        expect(plays()).toEqual([]);
+
+        // Play goes on from that frame, counted apart from a play on /fleet.
+        await t.page.click(".js-replay-play");
+        await t.page.waitForTimeout(400);
+        const on = await state(t.page);
+        expect(on.label).toBe("Pause");
+        expect(on.scrub).toBeGreaterThanOrEqual(year.cue);
+        expect(plays()).toEqual(["linked"]);
+      } finally {
+        await t.close();
+        spy.mockClear();
+      }
     }
   });
 
