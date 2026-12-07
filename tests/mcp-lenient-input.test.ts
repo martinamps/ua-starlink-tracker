@@ -244,7 +244,9 @@ describe("dates not written YYYY-MM-DD", () => {
     for (const scope of ["UA", "ALL"] as Scope[]) {
       for (const tool of ["check_flight", "predict_flight_starlink"]) {
         const plain = await call(scope, tool, { flight_number: "UA100", date });
-        for (const sent of [`${date}T15:00:00Z`, `${y}-${m}-${d}`, named]) {
+        // Slashes, so the spelling differs from the ISO form on every day of the
+        // year: unpadded dashes alone equal it from the 10th of Oct, Nov and Dec.
+        for (const sent of [`${date}T15:00:00Z`, `${y}/${m}/${d}`, named]) {
           const read = await call(scope, tool, { flight_number: "UA100", date: sent });
           expect(read.isError, `${scope} ${tool} ${sent}: ${read.text}`).toBe(false);
           expect(read.text).toBe(`Date: read "${sent}" as ${date}.\n\n${plain.text}`);
