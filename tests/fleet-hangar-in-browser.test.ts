@@ -190,7 +190,13 @@ describe.skipIf(!CHROMIUM)("the fleet list in a browser", () => {
   });
 
   /** What a fold heading shows on screen: a count of its rows, and a marker
-   * (the browser's own triangle, or the drawn plus) that says it opens. */
+   * (the browser's own triangle, or the drawn plus) that says it opens.
+   *
+   * The count is read from its own element, never from the heading as a
+   * whole: "Last 14 days" carries digits in its title, so a heading-wide
+   * search passed with the count itself hidden (#573). A panel heading's
+   * count is the `.tabular-nums` span beside the plus; the registry's heading
+   * is one line of text with its number inside, so that text is its count. */
   const headingCues = (page: Page) =>
     page.evaluate(() =>
       [...document.querySelectorAll<HTMLDetailsElement>("details[data-fold-narrow]")].map((d) => {
@@ -198,18 +204,19 @@ describe.skipIf(!CHROMIUM)("the fleet list in a browser", () => {
         const shown = (el: Element) => {
           const box = el.getBoundingClientRect();
           const css = getComputedStyle(el);
-          return box.width > 0 && box.height > 0 && css.visibility !== "hidden";
-        };
-        const counts = [...(summary?.querySelectorAll("*") ?? []), summary]
-          .filter((el): el is Element => !!el && shown(el))
-          .some((el) =>
-            [...el.childNodes].some((n) => n.nodeType === 3 && /\d/.test(n.textContent ?? ""))
+          return (
+            css.display !== "none" && css.visibility !== "hidden" && box.width > 0 && box.height > 0
           );
+        };
+        const span = summary?.lastElementChild?.querySelector(".tabular-nums") ?? null;
+        const countEl = span ?? (summary && summary.children.length === 0 ? summary : null);
+        const counts = !!countEl && shown(countEl) && /\d/.test(countEl.textContent ?? "");
         const nativeMarker = !!summary && getComputedStyle(summary).display === "list-item";
         const drawnMarker = [...(summary?.querySelectorAll("svg") ?? [])].some(shown);
         return {
           title: (summary?.textContent ?? "").trim(),
           open: d.open,
+          countFrom: span ? "span" : countEl ? "heading" : "none",
           counts,
           marker: nativeMarker || drawnMarker,
         };
@@ -234,6 +241,10 @@ describe.skipIf(!CHROMIUM)("the fleet list in a browser", () => {
             await summaries.nth(i).click();
           }
           const after = await headingCues(t.page);
+          // The pipeline's two lists keep their count in its own span.
+          for (const t of ["In the hangar", "Last 14 days"]) {
+            expect(before.find((f) => f.title.startsWith(t))?.countFrom).toBe("span");
+          }
           // Every heading changed state, and both states show the cue.
           expect(after.map((f) => f.open)).toEqual(before.map((f) => !f.open));
           for (const f of [...before, ...after]) {
