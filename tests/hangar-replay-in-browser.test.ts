@@ -18,6 +18,7 @@ import {
   type HangarReplayData,
   REPLAY_PATH,
   litThrough,
+  playEnd,
   replayDate,
   spanDays,
 } from "../src/client/hangar-replay";
@@ -420,6 +421,104 @@ describe.skipIf(!CHROMIUM)("the hangar's replay in a browser", () => {
         await t.page.click(".js-replay-play");
         await t.page.waitForTimeout(300);
         expect((await state(t.page)).scrub).toBeLessThan(stop);
+      } finally {
+        await t.close();
+        spy.mockClear();
+      }
+    }
+  });
+
+  // The frame Play's press draws first, read before the next animation frame
+  // or step can move it on.
+  const pressPlay = (page: Page) =>
+    page.evaluate(() => {
+      document.querySelector<HTMLButtonElement>(".js-replay-play")?.click();
+      return {
+        scrub: Number(document.querySelector<HTMLInputElement>(".js-replay-scrub")?.value),
+        count: document.querySelector(".js-replay-count")?.textContent ?? "",
+        lit: document.querySelectorAll(".replay-lit").length,
+      };
+    });
+  const toEnd = async (page: Page, from: number) => {
+    await page.locator(".js-replay-scrub").fill(String(from));
+    await page.click(".js-replay-play");
+    await page.waitForFunction(
+      () => document.querySelector(".js-replay-label")?.textContent === "Replay",
+      null,
+      { timeout: 10_000 }
+    );
+  };
+  const withStop = (html: string) =>
+    html.replace(
+      new RegExp(`(<script type="application/json" id="${HANGAR_REPLAY_DATA_ID}">)([^<]*)`),
+      (_, open: string, json: string) => {
+        const data = JSON.parse(json) as HangarReplayData;
+        return `${open}${JSON.stringify({ ...data, stop: spanDays(data.from, data.to) - 20 })}`;
+      }
+    );
+
+  // A second play from the shared link tells the year's story again, from
+  // Jan 1, not from the first listing a year before it. A stop written in
+  // stands for January's page, which plays the year just ended to Dec 31.
+  test("the replay's address: Replay starts over on the year's first frame and ends where Play did", async () => {
+    for (const motion of ["no-preference", "reduce"] as const) {
+      for (const injectStop of [false, true]) {
+        const t = await open(motion, REPLAY_PATH, injectStop ? withStop : undefined);
+        try {
+          const data = await t.page.evaluate(
+            (id) =>
+              JSON.parse(document.getElementById(id)?.textContent ?? "{}") as HangarReplayData,
+            HANGAR_REPLAY_DATA_ID
+          );
+          const y = replayYear(data) as ReplayYear;
+          const cue = data.cue ?? -1;
+          const end = playEnd(data);
+          const dayAt = data.days.flatMap(([d, tails]) => tails.split(" ").map(() => d));
+          const where = `${motion}, ${data.stop === undefined ? "to today" : "with a stop"}`;
+          expect(cue, where).toBe(y.cue);
+          expect(cue, where).toBeGreaterThan(0);
+
+          await toEnd(t.page, end - 5);
+          expect((await state(t.page)).scrub, where).toBe(end);
+          const again = await pressPlay(t.page);
+          expect(again.scrub, where).toBe(cue);
+          expect(again.count, where).toBe(y.atCue.toLocaleString("en-US"));
+          expect(again.lit, where).toBe(y.atCue);
+
+          // Played through once, January's in full: the same last frame.
+          if (data.stop !== undefined) {
+            await t.page.waitForFunction(
+              () => document.querySelector(".js-replay-label")?.textContent === "Replay",
+              null,
+              { timeout: 25_000 }
+            );
+            const s = await state(t.page);
+            expect(s.scrub, where).toBe(end);
+            expect(s.lit, where).toBe(litThrough(dayAt, end));
+          }
+
+          // Done, then Play: the year again, as the link opened it.
+          await t.page.click(".js-replay-done");
+          expect((await pressPlay(t.page)).scrub, where).toBe(cue);
+          expect(plays(), where).toEqual(["finished", "linked"]);
+        } finally {
+          await t.close();
+          spy.mockClear();
+        }
+      }
+    }
+  }, 90_000);
+
+  flow("/fleet: Replay starts over on the first listing, as Play does", async () => {
+    for (const motion of ["no-preference", "reduce"] as const) {
+      const t = await open(motion);
+      try {
+        const first = await pressPlay(t.page);
+        expect(first.scrub, motion).toBe(0);
+        await toEnd(t.page, (await state(t.page)).max - 5);
+        const again = await pressPlay(t.page);
+        expect(again.scrub, motion).toBe(0);
+        expect(again.lit, motion).toBe(first.lit);
       } finally {
         await t.close();
         spy.mockClear();

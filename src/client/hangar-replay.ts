@@ -40,7 +40,8 @@ export interface HangarReplayData {
    * the replay's aircraft it listed. */
   imports: Array<[day: number, aircraft: number]>;
   /** Set only on the replay's own address (/fleet/replay): the day the page
-   * opens on, ready for Play, as days after `from`. */
+   * opens on, ready for Play, and the day Replay starts over from, as days
+   * after `from`. */
   cue?: number;
   /** Set only on the replay's own address while it plays the year just ended
    * (January): the frame Play ends on, Dec 31, as days after `from`, so the
@@ -284,9 +285,13 @@ export function initHangarReplay(): void {
   // the cue or from the first day, so plays that shared links bring can be
   // told from the rest.
   const cue = typeof data.cue === "number" && data.cue >= 0 && data.cue < last ? data.cue : null;
+  // Replay starts over on the frame the page opened ready to play: the
+  // address plays one year, so a second run tells the same Jan 1 → end story
+  // as the first and as the link preview. The slider still reaches back.
+  const restart = cue ?? 0;
   const start = () => {
     enter();
-    if (day >= end) draw(0);
+    if (day >= end) draw(restart);
     if (!started && (day === 0 || (cue !== null && day === cue))) {
       started = true;
       countHangarReplay(cue !== null ? "linked" : "started");
