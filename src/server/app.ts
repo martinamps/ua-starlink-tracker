@@ -276,7 +276,7 @@ import ComparePage, { type CompareSide } from "../components/compare-page";
 import EmbedPage from "../components/embed-page";
 import { breadcrumbJsonLd, faqJsonLd, homeFaqJsonLd, jsonLdBlock } from "../components/faq";
 import FleetPage, { type FleetTypeLink, fleetOpening } from "../components/fleet-page";
-import { hangarReplay } from "../components/fleet/replay";
+import { type ReplayYear, hangarReplay, replayYear } from "../components/fleet/replay";
 import { type AirlineTypeCount, familyLabel, typeRowFigure } from "../components/fleet/type-bars";
 import FreeTermsPage, { freeTermsAnswer } from "../components/free-terms-page";
 import { weeklyInstalls } from "../components/home/rollout";
@@ -296,7 +296,7 @@ import type { AirlineChartCount } from "../database/roster";
 import { reportedClause } from "../utils/reported-reason";
 import { type AssetArchive, FINGERPRINTED_ASSET, assetArchive } from "./asset-archive";
 
-import type { HangarReplayData } from "../client/hangar-replay";
+import { type HangarReplayData, REPLAY_PATH, replayDate } from "../client/hangar-replay";
 import { homeHeadline } from "../components/home/headline";
 import type { HomeInAirData } from "../components/home/in-air";
 import HubTimelinePage, {
@@ -541,11 +541,13 @@ import { busyAirports } from "../components/airport-field";
 import AirportPage from "../components/airport-page";
 
 import {
+  type HangarSquares,
   type ShareAnswer,
   type SharePictureRequest,
   airportShareAnswer,
   flightSharePicture,
   parseSharePicturePath,
+  replayShareAnswer,
   sharePictureDate,
   sharePicturePath,
   tailShareAnswer,
@@ -559,7 +561,7 @@ import {
 import { tailHref } from "../components/tail-link";
 import TailPage from "../components/tail-page";
 import { passedTargetNotes } from "../components/target-words";
-import { drawShareCard } from "../share/card";
+import { drawHangarCard, drawShareCard } from "../share/card";
 import { DAILY_PICTURE_CACHE, isDailyPicture, versionedPicture } from "./picture-version";
 
 type Handler = (ctx: RequestContext) => Response | Promise<Response>;
@@ -6283,10 +6285,89 @@ function fleetHangarReplay(ctx: RequestContext, data: FleetPageData): HangarRepl
   );
 }
 
-const fleetPage: Handler = (ctx) => {
-  const data = ctx.reader.getProgrammeFleetPageData();
+/**
+ * The replay's own address and its picture, from one reading, so the link
+ * preview and the bar a visitor lands on say the same counts. Null where the
+ * site has no replay, or the year has nothing to play yet.
+ */
+function replayShare(ctx: RequestContext): {
+  data: FleetPageData;
+  replay: HangarReplayData;
+  year: ReplayYear;
+  picture: SharePicture;
+} | null {
   const cfg = tenantConfig(ctx.tenant);
-  const rawQuery = ctx.url.searchParams.get("q");
+  if (!cfg || !ctx.site.features.fleetPage) return null;
+  const data = ctx.reader.getProgrammeFleetPageData();
+  const replay = fleetHangarReplay(ctx, data);
+  const year = replay && replayYear(replay);
+  if (!replay || !year) return null;
+  const squares = data.families
+    .filter((f) => !f.outsideProgramme)
+    .reduce((n, f) => n + f.tails.length, 0);
+  return {
+    data,
+    replay,
+    year,
+    picture: {
+      path: sharePicturePath("replay", String(year.year)),
+      answer: replayShareAnswer(cfg.shortName, replay, year),
+      hangar: {
+        squares: {
+          before: year.atCue,
+          during: year.atEnd - year.atCue,
+          rest: Math.max(0, squares - year.atEnd),
+        },
+        legend: [
+          `Listed by ${replayDate(replay.from, year.cue)}`,
+          `Added later in ${year.year}`,
+          "Rest of the fleet",
+        ],
+      },
+    },
+  };
+}
+
+/**
+ * /fleet/replay: the fleet page opened on the hangar, its replay on the
+ * year's first frame with Play in view, and a link preview of the year's
+ * counts. One address for sharing, kept out of the index (it is /fleet), and
+ * its own path so analytics count its arrivals apart. With no script it is
+ * the hangar as /fleet draws it.
+ */
+const replayAddress: Handler = (ctx) => {
+  const share = replayShare(ctx);
+  if (!share) {
+    return redirect(`https://${ctx.site.canonicalHost}/fleet`, 302, {
+      "Cache-Control": CACHE.hour,
+    });
+  }
+  const { answer } = share.picture;
+  const airline = tenantConfig(ctx.tenant)?.shortName ?? "";
+  const title = `Hangar replay: ${airline} Starlink aircraft, ${answer.figure} in ${share.year.year}`;
+  const description = answer.sentence;
+  return renderFleet(ctx, share.data, {
+    replay: { ...share.replay, cue: share.year.cue },
+    meta: {
+      siteTitle: title,
+      siteDescription: description,
+      ogTitle: title,
+      ogDescription: description,
+      robotsMeta: "noindex, follow",
+      ...sharePictureMeta(ctx, share.picture),
+    },
+  });
+};
+
+const fleetPage: Handler = (ctx) => renderFleet(ctx, ctx.reader.getProgrammeFleetPageData(), null);
+
+function renderFleet(
+  ctx: RequestContext,
+  data: FleetPageData,
+  replayLink: { replay: HangarReplayData; meta: Partial<PageMeta> } | null
+): Promise<Response> | Response {
+  const cfg = tenantConfig(ctx.tenant);
+  const rawQuery = replayLink ? null : ctx.url.searchParams.get("q");
   const search =
     rawQuery === null
       ? null
@@ -6323,18 +6404,20 @@ const fleetPage: Handler = (ctx) => {
   return renderSubPage(
     ctx,
     FleetPage,
-    "/fleet",
-    {
-      ...subPageMeta(ctx, "fleet"),
-      ...(cfg && opening
-        ? {
-            siteDescription: `${opening} Every ${cfg.name} plane by type and tail, with its Wi-Fi provider.`,
-          }
-        : {}),
-      pageJsonLd: fleetItemListJsonLd(ctx, data, ldLinks, airlineCounts),
-      // A search answer is the fleet page under a query: one indexed /fleet.
-      ...(search ? { robotsMeta: "noindex, follow" } : {}),
-    },
+    replayLink ? REPLAY_PATH : "/fleet",
+    replayLink
+      ? { ...subPageMeta(ctx, "fleet"), ...replayLink.meta }
+      : {
+          ...subPageMeta(ctx, "fleet"),
+          ...(cfg && opening
+            ? {
+                siteDescription: `${opening} Every ${cfg.name} plane by type and tail, with its Wi-Fi provider.`,
+              }
+            : {}),
+          pageJsonLd: fleetItemListJsonLd(ctx, data, ldLinks, airlineCounts),
+          // A search answer is the fleet page under a query: one indexed /fleet.
+          ...(search ? { robotsMeta: "noindex, follow" } : {}),
+        },
     {
       data,
       shareCard: resolveShareCard(ctx.site.scope),
@@ -6349,14 +6432,14 @@ const fleetPage: Handler = (ctx) => {
       airlineCounts,
       installRateHref:
         ctx.site.features.installRatePage && hasInstallRate(ctx) ? "/install-rate" : null,
-      hangarReplay: fleetHangarReplay(ctx, data),
+      hangarReplay: replayLink ? replayLink.replay : fleetHangarReplay(ctx, data),
       basemapHref: ROUTES_BASEMAP_HREF,
       search,
       searchValue: rawQuery?.replace(/\s+/g, " ").trim().slice(0, FLEET_QUERY_MAX),
       asOf,
     }
   );
-};
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // /fleet/{slug} aircraft-type pages
@@ -6886,7 +6969,9 @@ function guessedPageAddress(ctx: RequestContext): Response | null {
 }
 
 const fleetSubPage: Handler = (ctx) =>
-  tailPage(ctx) ?? typedTailOnFleet(ctx) ?? aircraftTypePage(ctx);
+  ctx.url.pathname === REPLAY_PATH && ctx.site.features.fleetPage
+    ? replayAddress(ctx)
+    : (tailPage(ctx) ?? typedTailOnFleet(ctx) ?? aircraftTypePage(ctx));
 
 function aircraftPageEntries(
   ctx: RequestContext
@@ -8444,6 +8529,8 @@ interface SharePicture {
   /** The date the picture is stamped with, where it is not the site's data
    * date (an airline page's dated facts). Null draws no picture. */
   asOf?: string | null;
+  /** The hangar replay's squares: drawn as the hangar, not as an answer card. */
+  hangar?: { squares: HangarSquares; legend: readonly [string, string, string] };
 }
 
 const pictureOf = (
@@ -8476,6 +8563,7 @@ async function sharePictureFor(
   r: SharePictureRequest
 ): Promise<SharePicture | null> {
   const { features } = ctx.site;
+  if (r.kind === "replay") return replayShare(ctx)?.picture ?? null;
   if (r.kind === "airline") {
     if (!features.airlinesPages) return null;
     const share = hubAirlineShare(ctx, r.id);
@@ -8608,13 +8696,16 @@ function createSharePictureHandler(limits: SharePictureLimits): Handler {
     }
     let bytes: ArrayBuffer;
     try {
-      bytes = drawShareCard({
+      const card = {
         ...picture.answer,
         label: ctx.site.brand.title,
         domain: ctx.site.canonicalHost,
         accent: ctx.site.brand.accentColor,
         asOf,
-      }).buffer as ArrayBuffer;
+      };
+      bytes = (
+        picture.hangar ? drawHangarCard({ ...card, ...picture.hangar }) : drawShareCard(card)
+      ).buffer as ArrayBuffer;
     } catch (err) {
       // A picture is an extra: a drawing fault must not cost the link its preview.
       logError(`Share picture failed for ${address}`, err);

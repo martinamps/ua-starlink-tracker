@@ -1,5 +1,11 @@
 import type { CSSProperties } from "react";
-import { HANGAR_REPLAY_DATA_ID, type HangarReplayData, spanDays } from "../../client/hangar-replay";
+import {
+  HANGAR_REPLAY_DATA_ID,
+  type HangarReplayData,
+  REPLAY_PATH,
+  litThrough,
+  spanDays,
+} from "../../client/hangar-replay";
 import { isStarlinkProvider } from "../../database/sql/equipped";
 import type { FleetFamily } from "../../types";
 import { scriptSafeJson } from "../faq";
@@ -66,10 +72,57 @@ export function hangarReplay(
   };
 }
 
+/** The year a shared replay plays, and its two counts. */
+export interface ReplayYear {
+  year: number;
+  /** The frame the replay's address opens on: Jan 1 of the year, or the
+   * first frame where the replay starts later. Days after `from`. */
+  cue: number;
+  /** The frame the year's count is read on: today, or Dec 31 once the year
+   * has ended. Days after `from`. */
+  end: number;
+  /** Aircraft lit on the cue's frame and on the end's: the bar's own counts. */
+  atCue: number;
+  atEnd: number;
+  /** Data imports from the cue to the end, as data.imports. */
+  imports: HangarReplayData["imports"];
+  /** Aircraft with no listing day counted on the end's frame. */
+  undated: number;
+}
+
+/**
+ * The year a link to the replay is about: this year, except in January, when
+ * it is the year just ended (year-end posts run then, and a year of nine days
+ * says nothing). Its counts are the replay's own frames, so the link preview
+ * and the bar a visitor lands on say the same numbers. Null with nothing to
+ * play between the two frames.
+ */
+export function replayYear(data: HangarReplayData): ReplayYear | null {
+  const today = new Date(`${data.to}T00:00:00Z`);
+  const year = today.getUTCFullYear() - (today.getUTCMonth() === 0 ? 1 : 0);
+  const last = spanDays(data.from, data.to);
+  const cue = Math.max(0, spanDays(data.from, `${year}-01-01`));
+  const end = Math.min(last, spanDays(data.from, `${year}-12-31`));
+  if (!(cue < end)) return null;
+  const dayAt = data.days.flatMap(([d, tails]) => tails.split(" ").map(() => d));
+  return {
+    year,
+    cue,
+    end,
+    atCue: litThrough(dayAt, cue),
+    atEnd: litThrough(dayAt, end),
+    imports: data.imports.filter(([d]) => d >= cue && d <= end),
+    undated: end === last ? data.undated : 0,
+  };
+}
+
 /** "a data import on Dec 3, 2025 added 121 aircraft at once", each import
  * the replay marks, joined; "" with none. */
-export function importClause(data: HangarReplayData): string {
-  return data.imports
+export function importClause(
+  data: HangarReplayData,
+  imports: HangarReplayData["imports"] = data.imports
+): string {
+  return imports
     .map(
       ([d, n]) =>
         `a data import on ${shortDate(Date.parse(`${data.from}T00:00:00Z`) / 1000 + d * DAY_SEC)} added ${fmt(n)} aircraft at once`
@@ -158,7 +211,10 @@ export function HangarReplayControl({ data }: { data: HangarReplayData }) {
             before, on days we don't have, so the counts before {one ? "it" : "each"} are too low.
             The dashed mark on the slider is {one ? "that day" : "each such day"}.
           </>
-        )}
+        )}{" "}
+        <a href={REPLAY_PATH} className="text-accent hover:underline">
+          Link to this replay
+        </a>
       </p>
     </>
   );

@@ -20,6 +20,10 @@ import { HANGAR_ID, countHangarReplay } from "./view-count";
 /** The page's data block for the replay. */
 export const HANGAR_REPLAY_DATA_ID = "hangar-replay-data";
 
+/** The replay's own address: /fleet, opened on the hangar, ready to play the
+ * year, with a link preview of the year's counts. One address, not a family. */
+export const REPLAY_PATH = "/fleet/replay";
+
 export interface HangarReplayData {
   /** The first listing day, YYYY-MM-DD (UTC): the replay's first frame, with
    * that day's aircraft lit. */
@@ -34,6 +38,9 @@ export interface HangarReplayData {
   /** Data import days, as days after `from`, ascending, each with how many of
    * the replay's aircraft it listed. */
   imports: Array<[day: number, aircraft: number]>;
+  /** Set only on the replay's own address (/fleet/replay): the day the page
+   * opens on, ready for Play, as days after `from`. */
+  cue?: number;
 }
 
 /** About as long as a short clip: the whole span, played through, in this many ms. */
@@ -258,12 +265,16 @@ export function initHangarReplay(): void {
     }
   };
 
+  // Opened from the replay's own address: its first play counts apart, from
+  // the cue or from the first day, so plays that shared links bring can be
+  // told from the rest.
+  const cue = typeof data.cue === "number" && data.cue >= 0 && data.cue < last ? data.cue : null;
   const start = () => {
     enter();
     if (day >= last) draw(0);
-    if (day === 0 && !started) {
+    if (!started && (day === 0 || (cue !== null && day === cue))) {
       started = true;
-      countHangarReplay("started");
+      countHangarReplay(cue !== null ? "linked" : "started");
     }
     setButton("pause");
     if (calm()) {
@@ -347,4 +358,14 @@ export function initHangarReplay(): void {
   count.textContent = fmt(shown);
   root.hidden = false;
   if (note) note.hidden = false;
+
+  // The replay's address opens on the year's first frame with Play in view,
+  // and waits: nothing moves until the visitor presses it.
+  if (cue !== null) {
+    enter();
+    draw(cue);
+    setButton("play");
+    say();
+    document.getElementById(HANGAR_ID)?.scrollIntoView({ block: "start" });
+  }
 }

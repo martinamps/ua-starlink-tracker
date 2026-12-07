@@ -1,7 +1,8 @@
 /**
- * What a page's share picture says: /share/{flight|tail|airport|airline}/….png,
- * the og:image of a flight answer, a tail page, an airport page and a hub
- * airline page (that one's answer is built in airline-preview.ts).
+ * What a page's share picture says: /share/{flight|tail|airport|airline|replay}/….png,
+ * the og:image of a flight answer, a tail page, an airport page, a hub
+ * airline page (that one's answer is built in airline-preview.ts) and the
+ * hangar replay's own address.
  *
  * A picture never says more than its page. Each builder here reads the model
  * the page itself renders and copies the page's own words: the figure is the
@@ -12,9 +13,11 @@
 
 import type { SiteConfig } from "../airlines/registry";
 import { type FlightAnswer, datePassed, renderFlightAnswer } from "../client/flight-answer";
+import { type HangarReplayData, replayDate, spanDays } from "../client/hangar-replay";
 import { answerContext } from "../components/check-flight-page";
 import type { DatedAnswer, FlightFacts } from "../components/check-flight/types";
 import { usualAnswer } from "../components/check-flight/usual";
+import { type ReplayYear, importClause } from "../components/fleet/replay";
 import { flightLabel, fmt, shortDate } from "../components/ui/format";
 import { PROB_TIER_TONE, type Tone } from "../components/ui/tone-classes";
 import type { ShareCard } from "../share/card";
@@ -27,7 +30,7 @@ export type ShareAnswer = Pick<
   "subject" | "context" | "figure" | "tone" | "caption" | "sentence"
 >;
 
-export type SharePictureKind = "flight" | "tail" | "airport" | "airline";
+export type SharePictureKind = "flight" | "tail" | "airport" | "airline" | "replay";
 
 export interface SharePictureRequest {
   kind: SharePictureKind;
@@ -53,6 +56,9 @@ const SHARE_PATH =
 /** A hub airline page's picture: its slug, lower case, as /airlines/{slug}. */
 const AIRLINE_SHARE_PATH = /^\/share\/airline\/([a-z0-9]+(?:-[a-z0-9]+)*)\.png$/;
 
+/** The hangar replay's year: /share/replay/2026.png. */
+const REPLAY_SHARE_PATH = /^\/share\/replay\/(\d{4})\.png$/;
+
 /** One spelling per picture: anything else (a suffix, an escape, a query-only
  * variant of the path, a date or a leg on a tail) is not a picture address. */
 export function parseSharePicturePath(pathname: string): SharePictureRequest | null {
@@ -60,6 +66,8 @@ export function parseSharePicturePath(pathname: string): SharePictureRequest | n
   if (airline && pathname.length <= 64) {
     return { kind: "airline", id: airline[1] as string, date: null };
   }
+  const replay = REPLAY_SHARE_PATH.exec(pathname);
+  if (replay) return { kind: "replay", id: replay[1] as string, date: null };
   const m = SHARE_PATH.exec(pathname);
   if (!m) return null;
   const kind = m[1] as SharePictureKind;
@@ -197,6 +205,47 @@ export function airportShareAnswer(board: AirportBoard): ShareAnswer | null {
     // While the chart counts planes we can't name, the figure is ours alone.
     caption: `Starlink ${n === 1 ? "departure" : "departures"}${board.unnamed ? " we can name" : ""} assigned in the next ${board.windowHours} hours`,
     sentence: airportDek(board),
+  };
+}
+
+/** The squares of the replay's picture: lit by the year's first frame, lit
+ * during the year, and the rest of the hangar. */
+export interface HangarSquares {
+  before: number;
+  during: number;
+  rest: number;
+}
+
+/**
+ * The replay address's preview: the year's first frame and its last, the
+ * counts its bar shows on each, in the words the bar uses ("listed" for a
+ * past frame). Dates and numbers through format.ts; a data import inside the
+ * year is named as one, never as installs.
+ */
+export function replayShareAnswer(
+  airline: string,
+  data: HangarReplayData,
+  y: ReplayYear
+): ShareAnswer {
+  const today = y.end === spanDays(data.from, data.to);
+  const from = replayDate(data.from, y.cue);
+  const to = replayDate(data.from, y.end);
+  const imports = importClause(data, y.imports);
+  const sentence = [
+    `${airline} aircraft listed with Starlink: ${fmt(y.atCue)} on ${from}, ${fmt(y.atEnd)} ${today ? "today," : "on"} ${to}.`,
+    "Each one lights on the day this tracker first listed it.",
+    imports ? `Not every listing is an install: ${imports}, fitted earlier.` : "",
+    y.undated > 0 ? `${fmt(y.undated)} with no listing date count as today's.` : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return {
+    subject: "Hangar replay",
+    context: `${airline}, ${y.year}`,
+    figure: `${fmt(y.atCue)} → ${fmt(y.atEnd)}`,
+    tone: "success",
+    caption: `Listed with Starlink, ${from} to ${today ? "today" : to}`,
+    sentence,
   };
 }
 
