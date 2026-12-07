@@ -8,6 +8,8 @@
 
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+  FETCH_PURPOSES,
+  classifyFetchPurpose,
   classifyLookupCaller,
   classifyMcpClient,
   classifyRequest,
@@ -105,6 +107,74 @@ describe("normalizeExtVersion", () => {
   });
 });
 
+describe("classifyFetchPurpose", () => {
+  // The class is the company, so without this word a company's crawl and its
+  // fetches for a person asking a question were one number.
+  const cases: Array<[string, string, string]> = [
+    ["claude", "Claude-User", "person"],
+    ["claude", "Mozilla/5.0 (compatible; Claude-SearchBot/1.0; +claudebot@anthropic.com)", "index"],
+    ["claude", "Mozilla/5.0 (compatible; ClaudeBot/1.0; +claudebot@anthropic.com)", "training"],
+    ["gptbot", "Mozilla/5.0 (compatible; ChatGPT-User/1.0; +https://openai.com/bot)", "person"],
+    [
+      "gptbot",
+      "Mozilla/5.0 (compatible; OAI-SearchBot/1.0; +https://openai.com/searchbot)",
+      "index",
+    ],
+    ["gptbot", "Mozilla/5.0 (compatible; GPTBot/1.2; +https://openai.com/gptbot)", "training"],
+    ["perplexity", "Mozilla/5.0 (Macintosh) Perplexity-User/1.0", "person"],
+    [
+      "perplexity",
+      "Mozilla/5.0 (compatible; PerplexityBot/1.0; +https://perplexity.ai/bot)",
+      "index",
+    ],
+    ["meta-ai", "meta-externalfetcher/1.1", "person"],
+    ["meta-ai", "meta-webindexer/1.1", "index"],
+    [
+      "meta-ai",
+      "meta-externalagent/1.1 (+https://developers.facebook.com/docs/sharing/webmasters/crawler)",
+      "training",
+    ],
+  ];
+
+  test("each assistant class splits by the agent name the class was matched on", () => {
+    for (const [clientClass, ua, purpose] of cases) {
+      expect(classifyUserAgent(ua), ua).toBe(clientClass);
+      const got = classifyFetchPurpose(clientClass, ua);
+      expect(got, ua).toBe(purpose);
+      expect(FETCH_PURPOSES, ua).toContain(got);
+    }
+  });
+
+  test("an agent the class matched on a looser name, or none at all, is `other`", () => {
+    const loose = "anthropic-internal/1.0";
+    expect(classifyUserAgent(loose)).toBe("claude");
+    expect(classifyFetchPurpose("claude", loose)).toBe("other");
+    // A fetcher the company ships next still lands in its class, as `other`.
+    expect(classifyFetchPurpose("gptbot", "OAI-SomethingNew/2.0")).toBe("other");
+    expect(classifyFetchPurpose("gptbot", null)).toBe("other");
+  });
+
+  test("no other class carries the word", () => {
+    for (const clientClass of ["browser", "googlebot", "bingbot", "bot", "scraper", "extension"]) {
+      expect(classifyFetchPurpose(clientClass, "Claude-User"), clientClass).toBeNull();
+    }
+  });
+
+  test("the word rides along on assistant traffic only, and the agent never does", () => {
+    const person = request("flight_number=UA1&date=2026-06-01", {
+      "User-Agent": "Mozilla/5.0 (compatible; ChatGPT-User/1.0; +https://openai.com/bot)",
+    });
+    expect(requestClientTags(person.req, person.url)).toEqual({
+      client_class: "gptbot",
+      fetch_purpose: "person",
+    });
+    const web = request("flight_number=UA1&date=2026-06-01");
+    expect("fetch_purpose" in requestClientTags(web.req, web.url)).toBe(false);
+    const ext = request("flight_number=UA1&date=2026-06-01&client=ext-2.1.1");
+    expect("fetch_purpose" in requestClientTags(ext.req, ext.url)).toBe(false);
+  });
+});
+
 describe("/api/check-flight with the client tag", () => {
   const path = "/api/check-flight?flight_number=UA1234&date=2024-01-15";
 
@@ -128,6 +198,31 @@ describe("/api/check-flight with the client tag", () => {
     expect(http.length).toBe(1);
     expect(http[0].tags.client_class).toBe("extension");
     expect(http[0].tags.ext_version).toBe("2.0");
+  });
+
+  test("the request metric splits an assistant's fetch for a person from its crawl", async () => {
+    const calls = captureIncrements();
+    await app.dispatch(
+      req(path, UA_HOST, {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (compatible; ChatGPT-User/1.0; +https://openai.com/bot)",
+        },
+      })
+    );
+    await app.dispatch(
+      req(path, UA_HOST, {
+        headers: {
+          "User-Agent": "Mozilla/5.0 (compatible; GPTBot/1.2; +https://openai.com/gptbot)",
+        },
+      })
+    );
+    const http = calls.filter((c) => c.name === "http.request");
+    expect(http.length).toBe(2);
+    expect(http.map((c) => c.tags.client_class)).toEqual(["gptbot", "gptbot"]);
+    expect(http.map((c) => c.tags.fetch_purpose)).toEqual(["person", "training"]);
+    for (const call of http) {
+      expect(Object.values(call.tags).join(" ")).not.toContain("openai.com");
+    }
   });
 
   test("website traffic gets no ext_version tag", async () => {
