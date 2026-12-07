@@ -18,6 +18,7 @@ import {
   arrivedAnswerView,
   arrivedFresh,
   arrivedUndatedView,
+  countExtensionLine,
   countRouteLine,
 } from "../view-count";
 
@@ -87,6 +88,32 @@ function routeLineAnswer(): "no" | "odds" | null {
     .querySelector("#flight-answer [data-route-next]")
     ?.getAttribute("data-route-next");
   return word === "no" || word === "odds" ? word : null;
+}
+
+/** The extension line beside the answer, when this screen shows it: a phone
+ * or a touch tablet is served the line hidden, and is never counted. */
+function extensionLineShown(): HTMLElement | null {
+  const line = document.getElementById("extension-line");
+  return line && getComputedStyle(line).display !== "none" ? line : null;
+}
+
+/** The extension line's store link was followed on this view; counted once. */
+let extensionOpened = false;
+
+function wireExtensionLine(): void {
+  const line = extensionLineShown();
+  if (!line) return;
+  const opened = (e: MouseEvent) => {
+    // A middle click opens it too; a right click only shows the menu.
+    if (e.type === "auxclick" && e.button !== 1) return;
+    if (extensionOpened || !(e.target as Element | null)?.closest?.("a")) return;
+    // On the shown count's rules: once per view, never on a reload or a step back.
+    if (!freshArrival()) return;
+    extensionOpened = true;
+    countExtensionLine("opened");
+  };
+  line.addEventListener("click", opened);
+  line.addEventListener("auxclick", opened);
 }
 
 function zoneLookup(zones: Record<string, string>): (airport: string) => string | undefined {
@@ -171,6 +198,7 @@ function init(): void {
       plausible("Watch", { props: { client: link.getAttribute("data-watch") } });
   });
   undatedView();
+  wireExtensionLine();
   const raw = document.getElementById("check-flight-config")?.textContent;
   if (!raw) return;
   try {
@@ -182,6 +210,7 @@ function init(): void {
       ? arrivedAnswerView(config.kind, !config.refresh, () => {
           const said = routeLineAnswer();
           if (said) countRouteLine("shown", said);
+          if (extensionLineShown()) countExtensionLine("shown");
         })
       : undefined;
     if (config.refresh) refreshAnswer(config, view);

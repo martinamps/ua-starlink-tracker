@@ -19,6 +19,11 @@ import { AIRPORT_TZ, airportTimezone, flightDateWindow } from "../utils/airport-
 import { article } from "../utils/grammar";
 import { watchFeedEnabled } from "../utils/ics";
 import { PopularFlightsLinks } from "./atoms";
+import {
+  ExtensionLine,
+  HIDDEN_WHERE_EXTENSION_LINE,
+  offersExtensionLine,
+} from "./check-flight/extension-line";
 import { FlightFactBlocks } from "./check-flight/fact-blocks";
 import { SWAP_CAVEAT, firmAnswer, firmLead, unheldDateHref } from "./check-flight/firm-lead";
 import { FlownAnswerPanel, NotWorkingNote } from "./check-flight/flown-answer";
@@ -318,6 +323,10 @@ export default function CheckFlightPage({
       ? answerKind(answer.tone, !!dated.body.error)
       : null;
 
+  // Beside an answer, not an error: the reader who just checked a flight is the
+  // one who next searches Google Flights.
+  const extensionLine = !!answer && !flown && !dated?.body.error && offersExtensionLine(site);
+
   const accuracyCopy =
     cfg.verifierBackend === "united"
       ? "We check each aircraft's Wi-Fi on united.com and match aircraft to flights using flight schedule data."
@@ -496,6 +505,7 @@ export default function CheckFlightPage({
             // biome-ignore lint/security/noDangerouslySetInnerHtml: renderFlightAnswer escapes every value
             dangerouslySetInnerHTML={{ __html: answer.html }}
           />
+          {extensionLine && <ExtensionLine />}
         </Section>
       )}
       {!flown && reports}
@@ -555,7 +565,7 @@ export default function CheckFlightPage({
             .
           </li>{" "}
           {site.features.chromeExtension && (
-            <li>
+            <li className={extensionLine ? HIDDEN_WHERE_EXTENSION_LINE : undefined}>
               Shopping on Google Flights? The free{" "}
               <a href="/chrome" className={LINK}>
                 Chrome extension

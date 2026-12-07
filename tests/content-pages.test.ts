@@ -8,7 +8,7 @@
  * survive drift.
  */
 
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import React from "react";
 import ReactDOMServer from "react-dom/server";
 import { SITES, type SiteConfig } from "../src/airlines/registry";
@@ -61,6 +61,8 @@ const getText = async (path: string, host: string) => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("/timeline", () => {
+  afterEach(() => setSystemTime());
+
   test("timeline data exists for UA and stays chronological", () => {
     expect(hasTimeline("UA")).toBe(true);
     const t = getTimeline("UA");
@@ -74,6 +76,11 @@ describe("/timeline", () => {
   });
 
   test("united: renders milestones, targets, and the live count", async () => {
+    // The clock is read once and held: left running, a start in a target
+    // date's last second served the page before midnight and sorted the
+    // targets after it, and the test failed on the clock alone.
+    const now = Date.now();
+    setSystemTime(new Date(now));
     const { status, text } = await getText("/timeline", UA);
     expect(status).toBe(200);
     // Machine-readable milestone dates survive into the markup (React SSR
@@ -84,7 +91,7 @@ describe("/timeline", () => {
     // Targets stay in their own sections, never among the milestones: those
     // still ahead under "What's next", those whose day is over under their own.
     const stated = getTimeline("UA")?.targets ?? [];
-    const over = stated.filter((t) => deadlinePassed(t.by, Date.now()));
+    const over = stated.filter((t) => deadlinePassed(t.by, now));
     if (over.length < stated.length) expect(text).toContain("What&#x27;s next");
     else expect(text).not.toContain("What&#x27;s next");
     if (over.length > 0) expect(text).toContain("Target dates that have passed");

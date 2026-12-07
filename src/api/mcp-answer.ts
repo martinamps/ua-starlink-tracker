@@ -29,6 +29,11 @@ export function noteAnswer(answer: string): void {
   if (notes) notes.answer = answer;
 }
 
+/** The answer word noted so far in this call. */
+export function notedAnswer(): string | undefined {
+  return slot.getStore()?.answer;
+}
+
 /** Notes how the call's date was read, for its answer's first line. */
 export function noteDateLine(line: string | null): void {
   const notes = slot.getStore();

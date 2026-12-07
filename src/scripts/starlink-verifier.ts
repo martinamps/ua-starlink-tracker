@@ -29,6 +29,7 @@ import {
   withSpan,
 } from "../observability";
 import { icaoToIata } from "../utils/airport-tz";
+import { checkingBrowserRefused } from "../utils/checking-browser";
 import { extractFlightNumber, pickVerifiableFlight, unitedLookupDate } from "../utils/constants";
 import { type JobHandle, startJob } from "../utils/job-runner";
 import { logger } from "../utils/logger";
@@ -305,6 +306,9 @@ export async function verifyPlaneStarlink(
   if (!forceCheck && !needsVerification(db, tailNumber, UNITED_SOURCE, context?.recheckHours)) {
     return null;
   }
+  // No browser can start (utils/checking-browser.ts says why, as an error and
+  // on its gauge): nothing is claimed or written, and the plane stays due.
+  if (checkingBrowserRefused()) return null;
   // The claim is the last thing before the check: nothing below can decline to
   // make it. A forced run is a person's, counted and not refused.
   const budgetClass = forceCheck ? "manual" : (context?.budgetClass ?? "reconfirm");
@@ -588,6 +592,7 @@ export async function runVerifierTick(
   db: Database,
   deps: VerifyPlaneStarlinkDeps = {}
 ): Promise<{ checked: number; held: GatedClass | null }> {
+  if (checkingBrowserRefused()) return { checked: 0, held: null };
   // ~97% of ticks find nothing to do — skip span creation on no-op runs.
   const { toVerify, held, noFlight } = getPlanesNeedingVerification(
     db,

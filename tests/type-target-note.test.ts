@@ -5,7 +5,7 @@
  * over. The fact stays as stated; a sentence after it now says the date has
  * passed and where our count stood, by the install pace page's own reading.
  */
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { fleetTargetNotes, targetFact } from "../src/airlines/aircraft-pages";
 import { SITES } from "../src/airlines/registry";
 import { factsForCode } from "../src/airlines/rollout-facts";
@@ -75,6 +75,7 @@ describe("a sentence for each fleet-wide target whose day is over", () => {
 });
 
 describe("where the sentence goes", () => {
+  afterEach(() => setSystemTime());
   const facts = factsForCode("UA")?.facts ?? [];
 
   test("after United's fleet-wide target, never after a target stated for one type", () => {
@@ -90,7 +91,11 @@ describe("where the sentence goes", () => {
 
   test("served: a United type page says it in the answer and the FAQ data, by today's clock", async () => {
     const db = openSnapshot();
+    // The clock is read once and held: left running, a start in a target
+    // date's last second read `now` before midnight and served the pages
+    // after it, and the test failed on the clock alone.
     const now = Date.now();
+    setSystemTime(new Date(now));
     const app = createApp(db);
     const dayCounts = getDayCounts(db, "UA");
     const fleetWide = "fleet-wide target, which covers the";

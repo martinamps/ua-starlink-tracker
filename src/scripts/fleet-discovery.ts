@@ -49,6 +49,7 @@ import {
 } from "../observability";
 import type { FleetAircraft, StarlinkStatus } from "../types";
 import { icaoToIata } from "../utils/airport-tz";
+import { checkingBrowserRefused } from "../utils/checking-browser";
 import { extractFlightNumber, pickVerifiableFlight, unitedLookupDate } from "../utils/constants";
 import { type JobHandle, startJob } from "../utils/job-runner";
 import { debug, info, error as logError, warn } from "../utils/logger";
@@ -240,6 +241,13 @@ export async function verifyPlane(
       span.setTag("tail_number", plane.tail_number);
       span.setTag("aircraft_type", aircraftTypeTag);
       span.setTag("fleet", fleetTag);
+
+      // No browser can start (utils/checking-browser.ts says why): nothing is
+      // looked up, claimed or written, and the plane stays due.
+      if (checkingBrowserRefused()) {
+        span.setTag("result", "browser_refused");
+        return null;
+      }
 
       // Get upcoming flights for this plane
       const flightData = await getFlights(plane.tail_number);
@@ -544,6 +552,7 @@ export async function runDiscoveryBatch(
     deferred: 0,
     held: null as "settle" | "reconfirm" | null,
   };
+  if (checkingBrowserRefused()) return stats;
   const planes = getNextPlanesToVerify(db, limit, "UA");
 
   if (planes.length === 0) {

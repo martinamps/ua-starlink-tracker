@@ -231,8 +231,11 @@ IP Geolocation setting is off, every request is `unknown`.
 The ranges are the built-in list in `src/server/cloudflare-ranges.ts` plus any
 the `cloudflare_ranges` job has added since. It reads Cloudflare's published
 list (`api.cloudflare.com/client/v4/ips`) twice a day, and at the next hourly
-pass after a failed read. A published range is added, at once and without a
-deploy, when it passes this rule; nothing is ever removed at run time:
+pass after a failed read. The read refuses redirects, asks for the answer
+unencoded and refuses an encoded one (so the 64 KB stop counts what came over
+the wire, before anything is unpacked), stops at 64 KB and gives up after 15
+seconds. A published range is added, at once and without a deploy,
+when it passes this rule; a read never removes one:
 
 - It parses, and is a range's own start (no host bits).
 - It is no wider than the widest Cloudflare has published (IPv4 /13, IPv6 /29)
@@ -248,8 +251,39 @@ deploy, when it passes this rule; nothing is ever removed at run time:
 An entry the rule refuses is left out, logged at error level
 (`cloudflare-ranges: Cloudflare lists …, left out (…)`), and counted in
 `cloudflare_ranges.differ{kind:missing}` until a person adds it by hand. The
-additions are stored in `meta` (`ALL:cloudflare_ranges`) and trusted from boot
-after a restart, each checked against the rule again.
+additions are stored in `meta` (`ALL:cloudflare_ranges`, with a second copy
+under `ALL:cloudflare_ranges_copy`, both in one write) and trusted from boot
+after a restart, each checked against the rule again. Every hourly pass, due
+or not, takes in that row again, so a range another process's read added is
+trusted here within the hour, not at this process's own next read.
+
+A range Cloudflare stops listing stays trusted, counted in
+`cloudflare_ranges.differ{kind:unpublished}`. A deploy does not remove an added
+one: the stored rows outlive it. To remove one, run this in the app's
+container, with the range in place of `203.0.113.0/24` (another spelling of the
+same range works too):
+
+<!-- remove-added-range -->
+```sh
+bun src/scripts/remove-cloudflare-range.ts 203.0.113.0/24
+```
+
+It takes the range out of both stored copies in one write and prints the range
+removed and the added ranges still held. When the range isn't held it changes
+nothing, says so, and exits 1; a built-in range it names as built in. Every
+running process stops trusting it at its next hourly pass, with no restart or
+deploy, and a read in flight at the time keeps the edit. If Cloudflare still
+lists the range, the command says so: the next read (within 12 hours) adds it
+again, and keeping it out then takes a code change. A built-in range goes only
+by editing the list in `src/server/cloudflare-ranges.ts` and deploying.
+
+A stored row that is missing or no longer parses (or whose `added` holds
+anything but text) changes nothing a running process holds: it is logged at
+error level and the next good read writes it again. At a restart the copy
+stands in for it, logged the same way, so a bad edit can't drop the added
+ranges at the next boot; with more than 4 of them, no read could add them back.
+Only when both are missing or broken does a restart trust the built-in list
+alone.
 
 The per-address limiter reads the same hop (`unforgeableIp`, same file): a
 request that came through Cloudflare is counted by Cloudflare's
@@ -271,11 +305,13 @@ Monitors to set (Datadog settings; none is created by the code):
 sum(last_1h):sum:starlink.http.unverified{reason:unlisted_edge OR reason:no_hop}.as_count() > 20
 max(last_1d):max:starlink.cloudflare_ranges.differ{kind:missing} > 0
 sum(last_1d):sum:starlink.cloudflare_ranges.added{*}.as_count() > 0
+max(last_1d):max:starlink.cloudflare_ranges.differ{kind:unpublished} > 0
 ```
 
 The first catches visitors counted together whatever the cause (warn at 5);
 the second a range Cloudflare publishes that the rule refused; the third every
-range added without a deploy. A read that keeps failing shows as
+range added without a deploy; the fourth a range we trust that Cloudflare no
+longer lists (remove it as above, or from the built-in list). A read that keeps failing shows as
 `source.quiet{source:cloudflare_ranges}` after 30 hours (see
 [Source health](#source-health)), with each failure in
 `source.failure{source:cloudflare_ranges}`.
@@ -590,14 +626,36 @@ and `/api/plan-route` do.
   route's page lists a likely flight (70% or more, or a Starlink plane
   assigned) other than the one asked, that beats a forecast's own figure;
   so `shown` over the dated `flight_answer.view{answer:no|likely}` (no
-  `surface`) is how many answers had a better flight to offer, and `opened` over `shown` the use rate.
+  `surface`) is how many answers had a better flight to offer, and `opened`
+  over `shown` the use rate.
+- `fleet_page.view` (tags: `airline`, `part`, `screen`): a fleet list
+  (`/fleet`) and its hangar ("Every aircraft", one square per plane), body
+  `fleet|hangar narrow|wide`. `part:fleet` is the page on a screen;
+  `part:hangar` is at least 100 px of the hangar's squares on a screen, sent
+  once per view, after the page's own. `screen:narrow` is under 768 px, where
+  the page folds the registry and the pipeline's hangar notes and last 14
+  days; `wide` the rest, read when the page is first looked at. So
+  `hangar` over `fleet`, per `screen`, is how many visits reach the picture.
+  A jump from a type chip into a hangar block counts, as it puts the squares
+  on the screen. A browser with no IntersectionObserver sends `fleet` alone.
+- `flight_answer.extension_line` (tags: `airline`, `action`): the one line
+  beside a dated United answer that says the free Chrome extension marks
+  United flights with Starlink in Google Flights results, linking its Chrome
+  Web Store listing, body `ext shown|opened`. The line is drawn on United's
+  site alone (the published extension answers no other airline) and shown
+  only on a screen `lg` or wider with a fine pointer, so phones and touch
+  tablets never see it and never send it. `shown` is sent with the answer's
+  own dated `flight_answer.view` (no `surface`), on its rules, when the line
+  is on the screen; `opened` is its store link followed (a click or a middle
+  click), once per view and on the same fresh-arrival rule. `opened` over
+  `shown` is the use rate; installs are counted by the store, not here.
 
 Once per view: sent the first time the page is visible and not a prerender;
-an answer or plan the page arrived with is not sent again on a reload or a
-step back (the browser's navigation type), while each search a visitor sends
-from a form is. "Your flights" rows follow the same rule: counted on a fresh
-arrival at the homepage, not on its reload. Preloads and prefetches send
-nothing.
+an answer, plan or fleet list the page arrived with is not sent again on a
+reload or a step back (the browser's navigation type), while each search a
+visitor sends from a form is. "Your flights" rows follow the same rule:
+counted on a fresh arrival at the homepage, not on its reload. Preloads and
+prefetches send nothing.
 
 Who is counted. A count needs a POST with `Sec-Fetch-Site: same-origin` from a
 `client_class:browser` agent whose body is exactly one of the lines; every
@@ -784,9 +842,9 @@ that claim.
 | `starlink.outlook.route_backtest.error_points` | `airline`, `source:numbers\|placed`: the rollout outlook's route months replayed once a day on a fixed sample of routes (`ROUTE_BACKTEST_SAMPLE`, src/database/outlook.ts): each month's Starlink share projected from the month before (its type mix, each type's pace) against the share its departures had, mean absolute miss in points (0–100) pooled over the sample. `numbers` finds a route's departures by the flight numbers seen only on that pair (what the outlook reads); `placed` by the draws seen on the ground at both airports. One `route-backtest` log line per route and source gives the months, the type mix and each check. Not sent while no month was checked |
 | `starlink.outlook.route_backtest.checks` | `airline`, `source`: how many route months the error above pools |
 | `starlink.process.zombies` | `airline:all`: the server's exited children not yet reaped (5-min sweep). 0 while the image runs the server under `tini`; a climb means it is PID 1 again and every United check's orphaned Chromium helpers pile up as zombies toward the container's task limit |
-| `starlink.checking_browser.dropped` | `state:dropped\|same_user`, `reason`, `airline:all`: 1 while the browser that reads other sites' pages (United's flight status, the flight-tracking pages) is started as the image's unprivileged `browser` user with a short list of environment names, 0 while it runs as the server's own user (5-min sweep; `src/utils/checking-browser.ts`). `reason` says why not: `not_root`, `not_linux` (a laptop, CI), `no_user`, `no_setpriv`, `no_wrapper`, `no_binary` (the image lacks a piece), `preflight_failed` (the host refused the switch at boot, so launches stayed as they were), `not_taken` (a started browser or checker was found under another user); `none` while dropped. In production anything but `state:dropped` wants a look; the boot log line `Checking browser: …` says the same |
+| `starlink.checking_browser.dropped` | `state:dropped\|same_user\|refused`, `reason`, `airline:all`: 1 while the browser that reads other sites' pages (United's flight status, the flight-tracking pages) is started as the image's unprivileged `browser` user with a short list of environment names, 0 otherwise (5-min sweep; `src/utils/checking-browser.ts`). `state:same_user` is a machine with no such user (`reason:not_root`, `not_linux`: a laptop, CI; `no_user`): browsers run as the server's own user, as they always did there. `state:refused` is the image's user present and the switch to it failing: **no browser and no United check starts at all**, never one as root, and a plan once refused never turns into `same_user` at a recheck, so United checks, fleet discovery and the flight-tracking reads stop until it works. Its `reason`: `no_setpriv`, `no_wrapper`, `no_binary` (the image lacks a piece), `no_user_list` (as root, the user list could not be read, so whether the user is there cannot be told; worked out again ten minutes later), `preflight_failed` (the start-up check failed twice, a second time after clearing the browser user's leftovers from the temp folders when the first failed for want of a temp folder; worked out again on the first use ten minutes later), `not_taken` (a started browser or checker was found under another user: it was stopped, and nothing more starts until the server restarts). `none` while dropped. In production anything but `state:dropped` wants a look; each refusal is also an error log line `Checking browser: refused (…)` |
 | `starlink.cloudflare_ranges.held` | `airline:all`, hourly: Cloudflare ranges trusted, the built-in list plus those added at run time (22 built in) |
-| `starlink.cloudflare_ranges.differ` | `kind:missing\|unpublished`, `airline:all`, hourly, once a good read has been stored: `missing` counts ranges in Cloudflare's last good read that we don't trust (the rule refused them); `unpublished` counts ranges we trust that it no longer listed (kept until a deploy removes them). Both 0 when the lists agree |
+| `starlink.cloudflare_ranges.differ` | `kind:missing\|unpublished`, `airline:all`, hourly, once a good read has been stored: `missing` counts ranges in Cloudflare's last good read that we don't trust (the rule refused them); `unpublished` counts ranges we trust that it no longer listed (kept until a person removes them: an added one from the stored row, a built-in one by a deploy; see [Market](#market-httprequest-only)). Both 0 when the lists agree |
 
 The hourly precision step also stores its counts for United under one `meta` row (`readPrecisionScore`, src/database/precision-store.ts), with the time computed and the time of the newest check in it. Both levels compare united.com with united.com: they show how well our list keeps up with that site, not what worked on board.
 
@@ -805,6 +863,8 @@ Every outside source a job reads on a schedule keeps a record in `meta` (`<scope
 Thresholds, in hours: `sheet_scrape` 6, `sheet_tabs` 6, `united_site` 6, `flight_schedule` 3, `adsb` 3, `qatar_schedule` 6, `alaska_site` 72 (its good reads come in bursts with ordinary gaps of about two days), `bts` 1488 (62 days; the file is monthly), `cloudflare_ranges` 30 (read twice a day and retried hourly, so a day's failed reads), and 72 for the daily jobs (`fleet_roster`, `alaska_tracker`, `fleet_progress`, `fleet_progress_tails`, `ship_numbers`, `faa_registry`, `sec_filings`, `starlink_geofeed`).
 
 `sheet_tabs` is good only when the hourly sheet read read every tab. A read may hold up to two tabs it could not read (deleted upstream while listings still cite it, or failing to load, which includes an export with no `Reg #` or `WiFi` column): their stored listings stand while every other tab's new tails come in, and the read still counts for `sheet_scrape`, though a held tab's rows are not a current listing for a first-read count. Each held tab counts `starlink.sheet.tab_held{reason:vanished|failed}` on a read that was not refused and logs one error line each read, and the run counts `starlink.scraper.sync{source:sheet,status:partial}`; `sheet_tabs` fails with kind `partial`, so a hold that lasts past six hours raises the quiet notice below. A vanished tab stays held until a person sorts its tails and drops its gid from `FLEET_SHEETS` (src/utils/utils.ts). Three or more unreadable tabs at once fail the whole read (before holds, one was enough).
+
+The hourly read stores a Starlink row's sheet cells only in a plain shape: the tail a registration, the Aircraft cell a model name and the Operated By cell an operator name (letters, digits, spaces and `( ) . / -`, up to 60 characters; `src/utils/outside-text.ts`). A cell of any other shape keeps its plane listed: the row stands by its registration and the listing keeps the type and operator it had (a plane new that read takes a looked-up type, or none, and the airline's name as operator). A stored type or operator of the wrong shape is not used as that fallback. A tail cell that is no registration skips its row, as it always did. Each such cell counts `starlink.sheet.cell_dropped{field:tail|aircraft|operated_by|sheet_type}` every read, and logs one warning a process naming the tail, the tab and the value, escaped and cut to 40 characters. No real cell has had another shape (25 Nov to 6 Dec 2026), so any count is an edit to the sheet worth a look.
 
 When a source passes its threshold the server posts one notice to `SLACK_WEBHOOK_URL`, and one more when the source returns. Without the webhook nothing is posted; the outage is still logged once at error level (`source-health: … Data source quiet …`) and shows in the gauges. A Datadog monitor that does not depend on Slack:
 

@@ -4,7 +4,7 @@
  * "What's next" would have listed it for good. Each now carries the last day
  * its words cover, and leaves "What's next" the instant that day is over.
  */
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SITES } from "../src/airlines/registry";
@@ -82,6 +82,7 @@ describe("every stated date on the timeline is a day a machine can read", () => 
 });
 
 describe("a passed target leaves What's next", () => {
+  afterEach(() => setSystemTime());
   test("to the end of 31 Dec 2026 every row is still ahead", () => {
     const { next, passed } = sections(drawn(CLOCKS.dec31late));
     expect(rows(next).map((r) => r.by)).toEqual(targets.map((t) => t.by));
@@ -146,7 +147,11 @@ describe("a passed target leaves What's next", () => {
 
   test("served: United's timeline sorts its rows by today's clock", async () => {
     const db = openSnapshot();
+    // The clock is read once and held: left running, a start in a target
+    // date's last second read `now` before midnight and served the page
+    // after it, and the test failed on the clock alone.
     const now = Date.now();
+    setSystemTime(new Date(now));
     const html = asSent(
       (await bodyOf(createApp(db), "/timeline", SITES.united.canonicalHost)).text
     );

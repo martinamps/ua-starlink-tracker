@@ -1,7 +1,14 @@
 import { looksLikeValidTailNumber } from "../airlines/registry";
-import { COUNTERS, metrics, normalizeAirlineTag } from "../observability/metrics";
+import {
+  COUNTERS,
+  type SheetCellField,
+  metrics,
+  normalizeAirlineTag,
+  normalizeSheetCellField,
+} from "../observability/metrics";
 import { BROWSER_USER_AGENT } from "./constants";
 import { error as logError, warn } from "./logger";
+import { plainOperatorName, plainTypeName } from "./outside-text";
 import { type ParsedModNote, parseModNote, utcToday } from "./sheet-mod-note";
 import type { SheetOrderRow } from "./subfleet-order";
 
@@ -299,6 +306,47 @@ export function looksLikeStarlinkTypo(raw: string | null | undefined): boolean {
   );
 }
 
+const loggedOddCells = new Set<string>();
+/** Distinct values logged before the memory of them starts over: an editor
+ * changing cells every hour can repeat a line, never grow the set. */
+export const MAX_LOGGED_ODD_CELLS = 500;
+
+/** A value for a log line: one line, cut short, with everything outside
+ * printable ASCII written as an escape, so nothing in it hides or reorders. */
+function loggableCell(value: string): string {
+  const chars = Array.from(value);
+  const cut = chars.length > 40 ? `${chars.slice(0, 40).join("")}...` : value;
+  return JSON.stringify(cut).replace(
+    /[^\x20-\x7e]/gu,
+    (c) => `\\u{${(c.codePointAt(0) ?? 0).toString(16)}}`
+  );
+}
+
+/**
+ * A sheet cell this read does not store, since anyone who can edit the sheet
+ * writes it and it is not of a plain shape. Counted every read, so a monitor
+ * sees it last; logged once a process, the value escaped and cut short.
+ */
+export function reportOddSheetCell(
+  field: SheetCellField,
+  value: string,
+  where: { tail: string; gid: number | string; outcome: string }
+): void {
+  metrics.increment(COUNTERS.SHEET_CELL_DROPPED, {
+    airline: normalizeAirlineTag("UA"),
+    field: normalizeSheetCellField(field),
+  });
+  const tail = loggableCell(where.tail.slice(0, 12));
+  const shown = loggableCell(value);
+  const key = `${field}:${tail}:${shown}`;
+  if (loggedOddCells.has(key)) return;
+  if (loggedOddCells.size >= MAX_LOGGED_ODD_CELLS) loggedOddCells.clear();
+  loggedOddCells.add(key);
+  warn(
+    `Sheet ${field} cell for ${tail} (gid ${where.gid}) is not of a plain shape; ${where.outcome}: ${shown} (${Array.from(value).length} chars)`
+  );
+}
+
 /** The sheet's tail cell as a registration, or null when it isn't one. */
 function sheetRowTail(row: Record<string, string>): string | null {
   const tail = (row["Reg #"] ?? "").trim().toUpperCase();
@@ -388,7 +436,15 @@ export async function fetchAllSheets(
       // Identify "sheetType" from first row's "Aircraft" col if present
       let sheetType = "";
       if (rows.length > 0 && rows[0].Aircraft) {
-        sheetType = rows[0].Aircraft.split("-")[0] || "Unknown";
+        if (plainTypeName(rows[0].Aircraft)) {
+          sheetType = rows[0].Aircraft.split("-")[0] || "Unknown";
+        } else {
+          reportOddSheetCell("sheet_type", rows[0].Aircraft, {
+            tail: rows[0]["Reg #"] ?? "",
+            gid: sheet.gid,
+            outcome: "the tab's type is left blank",
+          });
+        }
       }
 
       // Every row, Starlink or not: a jet in the hangar still lists its old
@@ -476,6 +532,27 @@ export async function fetchAllSheets(
           /^Skywest\b/,
           "SkyWest"
         );
+
+        // Kept only in a plain shape; else the row stands by its registration
+        // and the cell is left empty for updateDatabase to fill: with the
+        // type or operator it stored before, else a looked-up type or the
+        // airline's name. (A blank Operated By cell is read as United.)
+        if (aircraft.Aircraft && !plainTypeName(aircraft.Aircraft)) {
+          reportOddSheetCell("aircraft", aircraft.Aircraft, {
+            tail: aircraft.TailNumber,
+            gid: sheet.gid,
+            outcome: "the listing falls back to its stored or looked-up type",
+          });
+          aircraft.Aircraft = "";
+        }
+        if (!plainOperatorName(aircraft.OperatedBy)) {
+          reportOddSheetCell("operated_by", aircraft.OperatedBy, {
+            tail: aircraft.TailNumber,
+            gid: sheet.gid,
+            outcome: "the listing falls back to its stored operator, else the airline's name",
+          });
+          aircraft.OperatedBy = "";
+        }
 
         // Don't overwrite DateFound - let database preserve existing dates
 

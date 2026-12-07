@@ -405,8 +405,10 @@ function wireCheckAny(form: HTMLFormElement, onChecked?: OnChecked): void {
   }
   const typeInput = document.getElementById(`${form.id}-aircraft-type`) as HTMLInputElement | null;
   const servedTypeExample = typeInput?.placeholder ?? "";
-  // The placeholder lists real examples ("UA1736, AS118…"); the first one is the hint.
-  const example = number?.placeholder.split(",")[0].replace(/…$/, "").trim() ?? "";
+  // A form showing its example beside the field (numberCue) names it; else the
+  // placeholder lists real examples ("UA1736, AS118…") and the first is the hint.
+  const example =
+    number?.dataset.example ?? number?.placeholder.split(",")[0].replace(/…$/, "").trim() ?? "";
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     for (const block of [route, type]) {

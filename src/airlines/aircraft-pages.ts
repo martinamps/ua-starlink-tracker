@@ -510,6 +510,42 @@ export const SHARE_KINDS: ReadonlySet<AircraftVerdictKind> = new Set([
   "some",
 ]);
 
+/** The count a type's answer quotes: ours, or the airline's own where it is
+ * higher, never past the aircraft we list. */
+export function effectiveCount(own: number, airlineCount: number, total: number): number {
+  return Math.max(own, Math.min(airlineCount, total));
+}
+
+/** A type's answer in the few characters a chip beside its name has. */
+export interface TypeChipFigure {
+  figure: string;
+  /** 0..1, for the chip's bar; null where the answer gives no share. */
+  share: number | null;
+}
+
+/** "Not in the Starlink rollout." in a chip's room. */
+export const NOT_IN_ROLLOUT_CHIP = "not in rollout";
+
+const NONE_KINDS: ReadonlySet<AircraftVerdictKind> = new Set([
+  "none",
+  "installing",
+  "official_none",
+]);
+
+/**
+ * The type page's own share where its headline gives one, 0% where it says
+ * none has it, and otherwise its headline's words ("not checked yet"), so a
+ * chip on /fleet never says more than the page it opens.
+ */
+export function answerChipFigure(answer: AircraftAnswer, total: number): TypeChipFigure {
+  if (SHARE_KINDS.has(answer.kind) && !answer.rosterShort && total > 0) {
+    return { figure: pct(answer.effective, total), share: answer.effective / total };
+  }
+  if (NONE_KINDS.has(answer.kind)) return { figure: pct(0, total), share: 0 };
+  if (answer.kind === "not_in_programme") return { figure: NOT_IN_ROLLOUT_CHIP, share: null };
+  return { figure: lowerFirst(answer.headline.replace(/\.$/, "")), share: null };
+}
+
 /**
  * The verdict a type page leads with. Decided on the tails actually checked:
  * a newly delivered tail the verifier hasn't reached yet must not flip "every
@@ -533,7 +569,7 @@ export function answerFor(
   // never undercut the roster figure /fleet and MCP report. Which verdict we
   // reach still turns on `s`: nothing is called confirmed on a listing alone.
   const own = s + L;
-  const E = O ? Math.max(own, Math.min(O.count, T)) : own;
+  const E = O ? effectiveCount(own, O.count, T) : own;
   const attributed = O !== null && O.count > own;
   const share = pct(E, T);
   const short = def.short;

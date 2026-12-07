@@ -7,7 +7,7 @@
  */
 
 import { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -212,6 +212,8 @@ describe("a Qatar read a restart cut is finished by the next process", () => {
     expect(last.routes_failed).toBe(12);
     expect(last.routes_attempted).toBe(WHOLE_READ);
     expect(last.outcome).toBe("partial");
+    // 40 s lain before each of the two takeovers, failed calls between them.
+    expect(storedRead(db).behindMs).toBe(80_000);
     expect(farCursor(db)).toBe(cursorBefore + 1);
     expect(qatarReadCut(db, now + MIN)).toBe("none");
     db.close();
@@ -1516,6 +1518,53 @@ describe("the deploy of 1 Dec, replayed on the Qatar job", () => {
 
     newJob?.stop();
     db.close();
+  }, 30_000);
+
+  // Above, the boot's question and the read's own check both hold the cap, so
+  // asked without it the read still yields and no call changes. Here the
+  // question itself is held: the job is told "none" and never runs the read.
+  test("back ten minutes on, the boot is told the read is left, and runs nothing for it", async () => {
+    const lines: string[] = [];
+    const keep = (line: unknown) => void lines.push(String(line));
+    const spies = [
+      spyOn(console, "log").mockImplementation(keep),
+      spyOn(console, "error").mockImplementation(keep),
+    ];
+    const db = makeSyntheticDb();
+    const tl = timeline(Date.parse("2026-12-01T19:49:10Z"));
+    const at = (hms: string) => Date.parse(`2026-12-01T${hms}Z`);
+    const { calls, qatarFor } = standIn(tl);
+    try {
+      const oldQatar = qatarFor("old");
+      const oldJob = startQatarScheduleIngester(db, {
+        clock: tl.clock,
+        fetchRoute: oldQatar.fetch,
+        delayMs: 0,
+      });
+      await tl.runUntil(at("19:49:57"));
+      oldQatar.state.killed = true;
+      oldJob?.stop();
+      const byOld = calls.length;
+
+      await tl.runUntil(at("19:59:12"));
+      lines.length = 0;
+      const newJob = startQatarScheduleIngester(db, {
+        clock: tl.clock,
+        fetchRoute: qatarFor("new").fetch,
+        delayMs: 0,
+      });
+      await tl.runUntil(at("20:49:54"));
+      newJob?.stop();
+
+      expect(calls).toHaveLength(byOld);
+      expect(qatarReadCut(db, at("20:49:54"))).toBe("resume");
+      const said = (text: string) => lines.filter((l) => l.includes(text));
+      expect(said("the cut read has lain too long to finish")).toHaveLength(1);
+      expect(said("the read is another run's")).toHaveLength(0);
+    } finally {
+      for (const s of spies) s.mockRestore();
+      db.close();
+    }
   }, 30_000);
 
   test("the same crash, back within the minute: the read is finished, and the hour holds little more than one read", async () => {

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { Stage } from "../../components/atoms";
-import type { FleetTypeLink } from "../../components/fleet/type-bars";
+import type { AirlineTypeCount, FleetTypeLink } from "../../components/fleet/type-bars";
 import type { Link } from "../../components/layout";
 import type { AirlineChartCount, AirlineChartGaps } from "../../database/roster";
 import type { Aircraft, FleetFamily, FleetStats, PerAirlineStat, RecentInstall } from "../../types";
@@ -91,7 +91,12 @@ export interface HeroProps {
   statSentence?: ReactNode;
   /** /fleet's own type rows and type-page links, where the host serves /fleet;
    * a call, so a hero that draws no by-type block reads nothing. */
-  fleetTypes?: () => { families: FleetFamily[]; typeLinks: FleetTypeLink[] };
+  fleetTypes?: () => {
+    families: FleetFamily[];
+    typeLinks: FleetTypeLink[];
+    /** /fleet's rows that give the airline's own count, as their type pages do. */
+    airlineCounts?: ReadonlyMap<string, AirlineTypeCount>;
+  };
 }
 
 export interface AirlineContent {

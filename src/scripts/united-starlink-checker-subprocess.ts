@@ -7,6 +7,7 @@ import { spawn } from "node:child_process";
 import path from "node:path";
 import { COUNTERS, DISTRIBUTIONS, metrics, normalizeAirlineTag } from "../observability";
 import {
+  CheckingBrowserRefused,
   asBrowserUser,
   checkerChildEnv,
   checkingBrowserPlan,
@@ -110,19 +111,18 @@ function runSubprocess(
 ): Promise<StarlinkCheckResult> {
   const startedAt = Date.now();
 
+  const plan = checkingBrowserPlan();
   return new Promise((resolve, reject) => {
+    // While the plan is refused (the browser user is there, the switch to it
+    // failed) asBrowserUser throws, this promise rejects, and nothing is
+    // spawned: the check never runs as root.
     // The whole helper, its browser included, runs as the browser user where
     // the server is root, and is given a short list of environment names
     // rather than the server's own (src/utils/checking-browser.ts).
-    const [command, ...args] = asBrowserUser([
-      "bun",
-      SCRIPT_PATH,
-      flightNumber,
-      date,
-      origin,
-      destination,
-      ...(site ? [site] : []),
-    ]);
+    const [command, ...args] = asBrowserUser(
+      ["bun", SCRIPT_PATH, flightNumber, date, origin, destination, ...(site ? [site] : [])],
+      plan
+    );
     // No `timeout` option on spawn — we run our own timer so the SIGKILL shows
     // up in the close handler with a known `timedOut` flag. Node's built-in
     // timeout sends SIGTERM at the same instant and races, making timeouts
@@ -131,9 +131,14 @@ function runSubprocess(
       // Pipe stderr so launch/Playwright errors land in our structured logger
       // instead of vanishing into the container's stdout stream.
       stdio: ["ignore", "pipe", "pipe"],
-      env: checkerChildEnv(),
+      env: checkerChildEnv(undefined, plan),
     });
-    const uidCheck = setTimeout(() => noteCheckerProcess(child.pid), UID_CHECK_AFTER_MS);
+    let underAnotherUser = false;
+    const uidCheck = setTimeout(() => {
+      if (!noteCheckerProcess(child.pid, plan)) return;
+      underAnotherUser = true;
+      child.kill("SIGKILL");
+    }, UID_CHECK_AFTER_MS);
 
     let stdout = "";
     let stderr = "";
@@ -165,6 +170,11 @@ function runSubprocess(
       clearTimeout(timeout);
       clearTimeout(uidCheck);
 
+      if (underAnotherUser) {
+        emit("killed");
+        reject(new CheckingBrowserRefused("not_taken"));
+        return;
+      }
       if (signal === "SIGKILL") {
         // timedOut=true means we killed it; otherwise the OS/bun did (FD bug, OOM).
         emit(timedOut ? "timeout" : "killed");
@@ -209,7 +219,7 @@ function runSubprocess(
       }
       // As the browser user the helper cannot write the server's log file, so
       // its own warning about this is lost; an empty name is its signal.
-      if (result.debugFile === "" && checkingBrowserPlan().state === "dropped") {
+      if (result.debugFile === "" && plan.state === "dropped") {
         warn("Checker could not save its debug page", { flightNumber });
       }
       emit(result.error ? "scrape_error" : "success");

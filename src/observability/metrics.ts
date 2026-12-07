@@ -14,6 +14,8 @@
  *                    an airline, so http metrics carry tenant in addition to the
  *                    per-call default `airline:unmapped` injected by withDefaultAirline.
  *   fleet:           registry subfleet keys (SUBFLEET_KEYS) | unknown  (~5)
+ *   field:           sheet.cell_dropped only: tail | aircraft | operated_by |
+ *                    sheet_type (normalizeSheetCellField)            (4)
  *   aircraft_type:   normalized families (B737-800, E175, etc)      (~30)
  *   wifi_provider:   starlink | viasat | panasonic | thales | none | other | unknown  (7)
  *   starlink_status: confirmed | negative | unknown                  (3)
@@ -29,8 +31,8 @@
  *                    (normalizeSheetHoldReason)                          (2);
  *                    checking_browser.dropped only: none | not_linux |
  *                    not_root | no_user | no_setpriv | no_wrapper |
- *                    no_binary | preflight_failed | not_taken | other
- *                    (normalizeBrowserDropReason)                       (10)
+ *                    no_binary | no_user_list | preflight_failed |
+ *                    not_taken | other (normalizeBrowserDropReason)     (11)
  *   caller:          page | api | extension | mcp | other — fr24 assignments|routes
  *                    status:shed and flight_lookup.untracked only
  *                    (classifyLookupCaller; mcp from the route)          (5)
@@ -79,18 +81,23 @@
  *   tool:            8 MCP tool names (TOOL_NAMES) | unknown         (~9)
  *   state:           watch.feed_fetch: prediction | yes | no | swap | none |
  *                    flown | flown_unknown                           (7)
- *                    checking_browser.dropped: dropped | same_user   (2)
+ *                    checking_browser.dropped: dropped | same_user |
+ *                    refused                                         (3)
  *   surface:         watch.cta_shown: check_flight                   (1)
  *                    flight_answer.view: undated | recent; none on a
  *                    dated answer (normalizeAnswerLine)              (2)
  *   action:          share.control: shown | sheet | copy (normalizeShareAction) (3)
  *                    recent.checks: shown | opened | cleared (normalizeRecentAction) (3)
+ *                    flight_answer.extension_line: shown | opened
+ *                    (normalizeExtensionLineAction)                      (2)
  *                    flight_notice: subscribed | unsubscribed | sent | gone |
  *                    failed | expired (normalizeNoticeAction)            (6)
  *   answer:          flight_answer.view: yes | no | likely | unknown |
  *                    not_found (normalizeAnswerKind)                     (5)
  *   via:             plan.view: link | form (normalizePlanVia)           (2)
  *   found:           plan.view: found | none (normalizePlanFound)        (2)
+ *   part:            fleet_page.view: fleet | hangar (normalizeFleetPart) (2)
+ *   screen:          fleet_page.view: narrow | wide (normalizeScreenWidth) (2)
  *   source:          source.* metrics only: SourceId in database/source-health.ts (17).
  *                    (scraper.sync and others carry their own `source` values)
  *   kind:            source.failure: error | timeout | blocked | empty | refused |
@@ -112,7 +119,11 @@ import {
   ANSWER_LINE_SURFACES,
   type AnswerKind,
   type AnswerSurface,
+  EXTENSION_LINE_ACTIONS,
+  type ExtensionLineAction,
+  FLEET_PARTS,
   FLOWN_SAID,
+  type FleetPart,
   type FlownSaid,
   PLAN_FOUNDS,
   PLAN_VIAS,
@@ -122,6 +133,8 @@ import {
   ROUTE_LINE_ANSWERS,
   type RouteLineAction,
   type RouteLineAnswer,
+  SCREEN_WIDTHS,
+  type ScreenWidth,
 } from "./view-words";
 
 export type Tags = Record<string, string | number>;
@@ -882,6 +895,23 @@ export function normalizeRouteLineAnswer(raw: string | null | undefined): RouteL
   return ROUTE_LINE_ANSWERS.find((a) => a === raw) ?? null;
 }
 
+// flight_answer.extension_line (server/view-count.ts): a word a browser sends.
+export function normalizeExtensionLineAction(
+  raw: string | null | undefined
+): ExtensionLineAction | null {
+  return EXTENSION_LINE_ACTIONS.find((a) => a === raw) ?? null;
+}
+
+// fleet_page.view (server/view-count.ts): both words are ones a browser
+// sends; any other text is refused, never counted.
+export function normalizeFleetPart(raw: string | null | undefined): FleetPart | null {
+  return FLEET_PARTS.find((p) => p === raw) ?? null;
+}
+
+export function normalizeScreenWidth(raw: string | null | undefined): ScreenWidth | null {
+  return SCREEN_WIDTHS.find((w) => w === raw) ?? null;
+}
+
 // flown.report (server/flown-report.ts): `action` is the one word a browser
 // sends; `outcome` and `answer` are the server's own.
 export function normalizeFlownSaid(raw: string | null | undefined): FlownSaid | null {
@@ -1023,6 +1053,14 @@ export function normalizeChartRejectReason(raw: string | null | undefined): stri
   return raw && CHART_REJECT_REASONS.has(raw) ? raw : "other";
 }
 
+const SHEET_CELL_FIELDS = ["tail", "aircraft", "operated_by", "sheet_type"] as const;
+export type SheetCellField = (typeof SHEET_CELL_FIELDS)[number];
+const SHEET_CELL_FIELD_SET: ReadonlySet<string> = new Set(SHEET_CELL_FIELDS);
+
+export function normalizeSheetCellField(raw: string | null | undefined): string {
+  return raw && SHEET_CELL_FIELD_SET.has(raw) ? raw : "other";
+}
+
 export function normalizeSheetHoldReason(raw: string | null | undefined): string {
   return raw === "vanished" || raw === "failed" ? raw : "other";
 }
@@ -1070,6 +1108,14 @@ export const COUNTERS = {
   // were read (database.ts updateDatabase, utils.ts MAX_HELD_SHEET_TABS) —
   // tags: reason (vanished|failed), airline
   SHEET_TAB_HELD: "sheet.tab_held",
+  // A fleet sheet cell on a Starlink row the hourly read did not store, since
+  // it is not a plain registration, model or operator name: the row is kept
+  // by its registration and the store keeps the type or operator it had
+  // (utils.ts fetchAllSheets, database.ts updateDatabase; also a stored value
+  // of the wrong shape, set aside as a fallback); a tail cell that is no
+  // registration skips its row. Each value is logged once a process.
+  // tags: field (normalizeSheetCellField), airline
+  SHEET_CELL_DROPPED: "sheet.cell_dropped",
   // A United Express listing whose scheduled legs all name another regional
   // carrier than the sheet's, so the legs' carrier is shown
   // (database/operator-evidence.ts) — tags: fleet, airline
@@ -1282,12 +1328,29 @@ export const COUNTERS = {
   //   followed), answer (no | odds: what the answer under it said).
   //   Opened over shown is the use rate. Never the flight, route or date.
   FLIGHT_ANSWER_ROUTE_LINE: "flight_answer.route_line",
+  // The line beside a United flight answer, on a desktop browser, that the
+  //   free Chrome extension marks Starlink flights in Google Flights results
+  //   (components/check-flight-page.tsx ExtensionLine) — tags: airline,
+  //   action (shown: sent with the answer's own view count, on the same
+  //   rules, when the line was on the screen; opened: its store link
+  //   followed, once per view). Opened over shown is the use rate. Phones
+  //   and tablets are never shown it. Never the flight or the date.
+  FLIGHT_ANSWER_EXTENSION_LINE: "flight_answer.extension_line",
   // A plan looked at in a browser — tags: airline, via (link: the planner
   //   opened at an address naming two airports, as a link or the homepage's
   //   route search does; form: a search sent from the planner's form), found
   //   (found | none: whether it listed any flight). Once per view, wherever
   //   the plan was drawn. Never the airports or the date.
   PLAN_VIEW: "plan.view",
+  // A fleet list (/fleet) looked at in a browser, and its hangar ("Every
+  //   aircraft", one square per plane) on a screen (client/view-count.ts
+  //   watchFleetViews) — tags: airline, part (fleet: the page on a screen;
+  //   hangar: at least 100 px of its squares on a screen, once per view),
+  //   screen (narrow: under 768 px, where the page folds its long lists;
+  //   wide). Hangar over fleet, per screen, is how many visits reach the
+  //   picture. Fresh arrivals only, like flight_answer.view. Never the page,
+  //   a tail or the visitor.
+  FLEET_PAGE_VIEW: "fleet_page.view",
   // "Tell me if this changes" (database/flight-notice.ts) — tags: airline,
   //   action (subscribed | unsubscribed: a browser's tap; sent: a notice the
   //   push service took; gone: the browser had dropped the subscription, so
@@ -1494,10 +1557,12 @@ export const GAUGES = {
 
   // Whether the browser that reads other sites' pages is started as the
   // image's own unprivileged user (utils/checking-browser.ts): 1 while it is,
-  // 0 while it runs as the server's user. Sampled with the 5-min sweep.
-  // tags: state (dropped|same_user), reason (normalizeBrowserDropReason: why
-  //   not, or `not_taken` when a started process was found under another
-  //   user; `none` while dropped), airline:all
+  // 0 otherwise. Sampled with the 5-min sweep.
+  // tags: state (dropped | same_user: no such user here, it runs as the
+  //   server's | refused: the user is there and the switch failed, so no
+  //   browser starts at all), reason (normalizeBrowserDropReason: why not, or
+  //   `not_taken` once a started process was found under another user;
+  //   `none` while dropped), airline:all
   CHECKING_BROWSER_DROPPED: "checking_browser.dropped",
 } as const;
 
