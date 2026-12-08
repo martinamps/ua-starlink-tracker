@@ -365,10 +365,13 @@ describe("a hub line names a date from 2027 on only as said", () => {
    * "were to start", "was coming" and "expected" say what was then ahead,
    * and pass; so do the nouns in "the start of 2027" and "its plan", and in
    * "a 2027 start", "the planned start" and "rollout start". A verb in a
-   * "that"/"which"/"who" clause describes; the sentence's own verb decides. */
-  const NOT_THEN = String.raw`(?<!\b(?:to|would|could|might|then|did|didn['’]t|has|have|had|a|an|the|its|their|our|that|which|who|whose)\s)`;
-  /** Words that make a bare "start" or "finish" a noun: "a 2027 start", "the planned start". */
-  const NOUN_NEXT = String.raw`(?<!\b(?:planned|pending|intended|expected|scheduled|announced|rollout|install|installation)\s)(?<!\d\s)`;
+   * "that"/"which"/"who" clause describes only where "would" follows: "planes
+   * that come off the line in 2027 would have it"; "jets that arrive from 2027"
+   * still says ahead. */
+  const NOT_THEN = String.raw`(?<!\b(?:to|would|could|might|then|did|didn['’]t|has|have|had|a|an|the|its|their|our|whose)\s)(?<!\b(?:that|which|who)\s(?=[^.]*\bwould\b))`;
+  /** Words that make a bare "start" or "finish" a noun: "a 2027 start", "the planned start".
+   * Only a year does: "the last 20 come in 2027" still says ahead. */
+  const NOUN_NEXT = String.raw`(?<!\b(?:planned|pending|intended|expected|scheduled|announced|rollout|install|installation)\s)(?<!\b20\d\d\s)`;
   const NOT_PAST = String.raw`(?<!\b(?:was|were)\s)`;
   const BE_NOW = String.raw`\b(?:is|are|am|(?:it|that|this|there|he|she|who|what)['’]s|(?:they|we|you)['’]re)`;
   const AHEAD_NOW = new RegExp(
@@ -376,9 +379,9 @@ describe("a hub line names a date from 2027 on only as said", () => {
       String.raw`\b(?:will|shall|expects|plans|aims|targets|intends|hopes|begins|starts|comes|arrives|gets|rolls out|continues|completes|completing)\b`,
       String.raw`${BE_NOW} (?:due|expected|planned|set|scheduled|slated|targeted|on (?:track|course|schedule|target)|under ?way|about to|to)\b`,
       // Present passive and progressive: "is installed", "are gradually fitted", "are fitting".
-      String.raw`${BE_NOW} (?:\w+ly )?(?!been\b)\w+(?:ing|ed|en)\b`,
+      String.raw`${BE_NOW} (?:\w+ly )?(?!(?:been|often|even|seven|eleven|ten)\b)\w+(?:ing|ed|en)\b`,
       // A headline-style participle: "Announced October 7, 2026: installed from early 2027."
-      String.raw`(?<=:\s)(?:\w+ly )?\w+ed\b`,
+      String.raw`(?<=:\s)(?:\w+ly )?(?!announced\b)\w+ed\b`,
       String.raw`\b(?:target|goal|aim|plan|deadline)s? (?:is|are)\b`,
       String.raw`\w['’]ll\b`,
       String.raw`\buntil then\b`,
@@ -463,6 +466,13 @@ describe("a hub line names a date from 2027 on only as said", () => {
       "It said on May 4, 2026 that the airline anticipates the whole fleet by 2027.",
       "It said on May 4, 2026 that it projects completion in 2027.",
       "It said on May 4, 2026 that Starlink lands on the 787s in 2027.",
+      "It said on May 4, 2026 that the last 20 come in 2027.",
+      "It said on May 4, 2026 that the final 30 finish in 2027.",
+      "It said on May 4, 2026 that its 787-9 arrive in 2027.",
+      "It said on May 4, 2026 that Starlink goes on the jets that arrive from 2027.",
+      "It said on May 4, 2026 that the jets that start service in 2027 have it.",
+      "It said on May 4, 2026 that the 787s, which get it in 2027, are next.",
+      "It said on May 4, 2026 that the 50 jets who come in 2027 have it.",
     ])
       expect(summaryMisses(stale, now), stale).not.toEqual([]);
     for (const said of [
@@ -486,6 +496,8 @@ describe("a hub line names a date from 2027 on only as said", () => {
       "It said on May 4, 2026 that it named a partner whose start is 2027.",
       "It said on May 4, 2026 that it intended a 2027 finish.",
       "It said on May 4, 2026 that planes that come off the line in 2027 would have it.",
+      "It said on May 4, 2026 that it is often late but would finish by 2027.",
+      "It said on May 4, 2026 that the order is seven jets, all to be fitted by 2027.",
     ])
       expect(summaryMisses(said, now), said).toEqual([]);
     for (const stale of [
@@ -502,6 +514,7 @@ describe("a hub line names a date from 2027 on only as said", () => {
     for (const said of [
       "Announced, installs from early 2027",
       "Announced for 2027",
+      "Status: Announced for 2027",
       "Does Southwest Have Starlink? Rolling Out — Whole Fleet Announced for Fall 2027",
       "Chose Amazon Leo",
     ])
