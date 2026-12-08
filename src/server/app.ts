@@ -298,7 +298,12 @@ import { recordFlightAnswers } from "../database/flight-answers";
 import { flownReportCounts as readFlownReportCounts } from "../database/flown-reports";
 import { PRECISION_SCORE_KEY, parsePrecisionScore } from "../database/precision-store";
 import type { AirlineChartCount } from "../database/roster";
-import { shopExitFactsOf, shopExitNote } from "../database/shop-exit";
+import {
+  shopExitFactsOf,
+  shopExitNote,
+  shopExitTimelineOf,
+  shopExitTimelineSentence,
+} from "../database/shop-exit";
 import { reportedClause, takenBackSentences } from "../utils/reported-reason";
 import { type AssetArchive, FINGERPRINTED_ASSET, assetArchive } from "./asset-archive";
 
@@ -3721,6 +3726,8 @@ const feedXml: Handler = (ctx) => {
       : exit
         ? ` ${shopExitNote(exit, verifySite)}`
         : "";
+    const timeline = shopExitTimelineOf(i);
+    const timelineLine = timeline ? ` ${shopExitTimelineSentence(timeline, verifySite)}` : "";
     const aircraft = `${name} aircraft ${i.TailNumber} (${i.Aircraft}${operated})`;
     const day = i.DateFound.slice(0, 10);
     if (listedNotYetVerified(i)) {
@@ -3733,7 +3740,7 @@ const feedXml: Handler = (ctx) => {
     <updated>${i.updated}</updated>
     <category term="listed"/>
     <summary>${escapeXml(
-      `${aircraft} is listed with Starlink and is in this tracker's count. This tracker first saw it listed on ${day}, not necessarily the install date.${firstFlightLine}${firstRead || ` ${feedListedNote(verifySite)}`}`
+      `${aircraft} is listed with Starlink and is in this tracker's count. This tracker first saw it listed on ${day}, not necessarily the install date.${timelineLine}${firstFlightLine}${firstRead || ` ${feedListedNote(verifySite)}`}`
     )}</summary>
   </entry>`,
       };
@@ -3751,7 +3758,7 @@ const feedXml: Handler = (ctx) => {
     <updated>${i.updated}</updated>
     <category term="confirmed"/>
     <summary>${escapeXml(
-      `${aircraft} was first observed with Starlink on ${day} — the date this tracker found it equipped, not necessarily the install date.${firstFlightLine}${firstRead}`
+      `${aircraft} was first observed with Starlink on ${day} — the date this tracker found it equipped, not necessarily the install date.${timelineLine}${firstFlightLine}${firstRead}`
     )}</summary>
   </entry>`,
     };

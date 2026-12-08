@@ -344,3 +344,70 @@ export function shopExitLinesPhrase(): string {
     )
     .join(", and ");
 }
+
+/** shopExitTimelineColumnsSql's columns (sql/equipped.ts). */
+export interface ShopExitTimelineColumns {
+  shop_exit_counted_at?: number | null;
+  shop_exit_confirmed_at?: number | null;
+}
+
+/**
+ * A plane counted on its shop exit, as three dated facts: the ferry out of
+ * the fit line, when we counted it, and when our checks of the airline's
+ * site first read Starlink on it (null while they have not).
+ */
+export interface ShopExitTimeline {
+  exit: ShopExitFacts;
+  countedAt: number;
+  confirmedAt: number | null;
+}
+
+/** The row's timeline, or null where its exit did not count it or the count
+ * was taken back (shopExitTimelineColumnsSql leaves the stamp NULL then). */
+export function shopExitTimelineOf(
+  r: (Partial<ShopExitColumns> & ShopExitTimelineColumns) | null | undefined
+): ShopExitTimeline | null {
+  if (r?.shop_exit_counted_at == null) return null;
+  const exit = exitFacts({ ...r, shop_exit_withdrawn_at: null });
+  return exit
+    ? { exit, countedAt: r.shop_exit_counted_at, confirmedAt: r.shop_exit_confirmed_at ?? null }
+    : null;
+}
+
+/**
+ * The timeline's days (YYYY-MM-DD), each the fit line's local day, so the
+ * three read in one clock and a late-evening ferry keeps its own day.
+ * `departed` is false while the ferry is still ahead: our flight data lists
+ * it up to a day and a half early, and the count starts then.
+ */
+export function shopExitTimelineDays(
+  t: ShopExitTimeline,
+  now = unixNow()
+): { left: string; departed: boolean; counted: string; confirmed: string | null } {
+  return {
+    left: stationDay(t.exit, t.exit.departsAt),
+    departed: t.exit.departsAt <= now,
+    counted: stationDay(t.exit, t.countedAt),
+    confirmed: t.confirmedAt != null ? stationDay(t.exit, t.confirmedAt) : null,
+  };
+}
+
+/**
+ * The feed's sentence for a timeline, in the third person an entry read far
+ * from the site needs. The third fact is left out while our checks have not
+ * read Starlink: the entry's own note says so.
+ */
+export function shopExitTimelineSentence(
+  t: ShopExitTimeline,
+  site = "united.com",
+  now = unixNow()
+): string {
+  const d = shopExitTimelineDays(t, now);
+  const flight = t.exit.flight ? `ferry flight ${t.exit.flight}` : "a ferry flight";
+  const to = t.exit.to ? ` to ${t.exit.to}` : "";
+  const left = `${d.departed ? "left" : "due to leave"} the Starlink installation line on ${flight}${to} on ${d.left}`;
+  const confirmed = d.confirmed
+    ? `; this tracker's checks of ${site} first read Starlink on it on ${d.confirmed}`
+    : "";
+  return `Timeline, in local dates at ${stationPhrase(t.exit.station)}: ${left}; counted by this tracker on ${d.counted}${confirmed}.`;
+}

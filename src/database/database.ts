@@ -81,6 +81,7 @@ import type {
   RouteSchedule,
   RouteScheduleRow,
   SecFilingRow,
+  ShopExitRow,
   StarlinkStatus,
   WifiProvider,
 } from "../types";
@@ -143,6 +144,7 @@ import {
   shopExitEndedSql,
   shopExitFactColumnsSql,
   shopExitOnlySql,
+  shopExitTimelineColumnsSql,
 } from "./sql/equipped";
 
 import { isRetiredAirportCode, routePlannerPath } from "../utils/airport-renames";
@@ -1843,6 +1845,7 @@ export function isBulkRow(
 const installCols = () => `airline, TailNumber, aircraft as Aircraft, OperatedBy, DateFound,
     ${firstReadStampSql("starlink_planes")} AS first_read_at,
     ${shopExitColumnsSql("starlink_planes")},
+    ${shopExitTimelineColumnsSql("starlink_planes")},
     CASE WHEN ${observedStarlinkSql("starlink_planes.TailNumber", "starlink_planes.airline")}
       THEN 'verified' ELSE 'listed' END AS tier`;
 
@@ -1863,7 +1866,8 @@ export function getRecentInstalls(
     return db
       .query(
         `SELECT airline, TailNumber, Aircraft, OperatedBy, DateFound, first_read_at, tier, shop_exit,
-                shop_exit_at, shop_exit_station, shop_exit_to, shop_exit_flight FROM (${q.sql})
+                shop_exit_at, shop_exit_station, shop_exit_to, shop_exit_flight,
+                shop_exit_counted_at, shop_exit_confirmed_at FROM (${q.sql})
          WHERE rn <= ? ORDER BY DateFound DESC LIMIT ?`
       )
       .all(...q.params, perAirlineCap, limit) as RecentInstall[];
@@ -1898,6 +1902,32 @@ export function getInstallsBetween(
   return db
     .query(`${q.sql} ORDER BY substr(DateFound, 1, 10), TailNumber`)
     .all(...q.params) as RecentInstall[];
+}
+
+/** How far back the pipeline lists planes counted on their shop exit, by the ferry's departure. */
+export const SHOP_EXIT_LIST_SECS = 14 * DAY_SEC;
+
+/**
+ * United planes counted on their shop exit (shopExitTimelineColumnsSql) and
+ * counted still, whose ferry left in the last 14 days or is still ahead,
+ * newest first, one row per tail. A count taken back drops out, since it is
+ * neither equipped nor stamped.
+ */
+export function getRecentShopExits(db: Database, airline: string, now = unixNow()): ShopExitRow[] {
+  if (airline !== "UA") return [];
+  const rows = db
+    .query(
+      `SELECT * FROM (
+         SELECT TailNumber AS tail, aircraft, ${shopExitFactColumnsSql("starlink_planes")},
+                ${shopExitTimelineColumnsSql("starlink_planes")}
+         FROM starlink_planes
+         WHERE airline = ? AND ${equippedSql("starlink_planes")}
+       ) WHERE shop_exit_counted_at IS NOT NULL AND shop_exit_at > ?
+       ORDER BY shop_exit_at DESC, tail`
+    )
+    .all(airline, now - SHOP_EXIT_LIST_SECS) as ShopExitRow[];
+  const seen = new Set<string>();
+  return rows.filter((r) => !seen.has(r.tail) && seen.add(r.tail));
 }
 
 /** Every equipped tail of one airline with its listed aircraft type, one row per tail. */
@@ -8692,6 +8722,7 @@ function computeFleetPageData(
     sheetFitting: soleAirline
       ? getSheetModNotes(db, soleAirline).filter((n) => !equippedTails.has(n.tail))
       : [],
+    shopExits: soleAirline ? getRecentShopExits(db, soleAirline) : [],
   };
 }
 

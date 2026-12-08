@@ -1,7 +1,7 @@
 // Shared types for the application
 
 import type { SUBFLEET_KEY_LIST } from "./airlines/registry";
-import type { ShopExitColumns, ShopExitFacts } from "./database/shop-exit";
+import type { ShopExitColumns, ShopExitFacts, ShopExitTimelineColumns } from "./database/shop-exit";
 import type { EquippedTier } from "./database/sql/equipped";
 import type { UncountedReason } from "./database/sql/listed-not-counted";
 
@@ -65,7 +65,7 @@ export interface PerAirlineStat {
 
 /** The shop-exit columns ride along (sql/equipped.ts shopExitColumnsSql) where
  * the install log reads them, for the note a count standing on an exit needs. */
-export interface RecentInstall extends Partial<ShopExitColumns> {
+export interface RecentInstall extends Partial<ShopExitColumns>, ShopExitTimelineColumns {
   airline: string;
   TailNumber: string;
   Aircraft: string;
@@ -294,6 +294,15 @@ export interface FleetPageData {
   sheetReported: ReportedInstall[];
   /** The sheet's Starlink hangar notes for tails that are not equipped. */
   sheetFitting: SheetModNote[];
+  /** United planes counted on a ferry out of a fit line that left in the last
+   * 14 days, newest first, each with its dated account (getRecentShopExits). */
+  shopExits: ShopExitRow[];
+}
+
+/** A plane counted on its shop exit, for the pipeline's list. */
+export interface ShopExitRow extends Partial<ShopExitColumns>, ShopExitTimelineColumns {
+  tail: string;
+  aircraft: string | null;
 }
 
 /** One per-type row of the install pipeline (United Fleet Site progress workbooks). */

@@ -154,16 +154,26 @@ export function shopExitCounts(
 /** SQLite's own clock, in unix seconds. */
 export const SQL_NOW = "CAST(strftime('%s', 'now') AS INTEGER)";
 
+/** SQL: the listing aliased `sp` is one a shop exit can count: United's, from the sheet. */
+function exitListingSql(sp: string): string {
+  return `${sp}.airline IS 'UA'
+      AND COALESCE(${sp}.sheet_gid, '') NOT IN ('discovery', 'type_deterministic')`;
+}
+
+/** SQL: the roster row aliased `x` holds a measured exit tied to the listing aliased `sp`. */
+function exitTiedSql(sp: string, x: string): string {
+  const pairs = [...SHOP_EXIT_PAIRS].map((p) => `'${p}'`).join(", ");
+  return `${x}.tail_number = ${sp}.TailNumber AND ${x}.airline = ${sp}.airline
+          AND (${x}.shop_exit_station || ' ' || ${x}.shop_exit_family) IN (${pairs})
+          AND ABS(${x}.shop_exit_at - ${x}.sheet_listed_at) <= ${SHOP_EXIT_LISTING_SECS}`;
+}
+
 /** SQL: the listing aliased `sp` has a measured exit tied to it, its clock `clock`. */
 function shopExitStampSql(sp: string, clock: string): string {
-  const pairs = [...SHOP_EXIT_PAIRS].map((p) => `'${p}'`).join(", ");
-  return `(${sp}.airline IS 'UA'
-      AND COALESCE(${sp}.sheet_gid, '') NOT IN ('discovery', 'type_deterministic')
+  return `(${exitListingSql(sp)}
       AND EXISTS (
         SELECT 1 FROM united_fleet _exit
-        WHERE _exit.tail_number = ${sp}.TailNumber AND _exit.airline = ${sp}.airline
-          AND (_exit.shop_exit_station || ' ' || _exit.shop_exit_family) IN (${pairs})
-          AND ABS(_exit.shop_exit_at - _exit.sheet_listed_at) <= ${SHOP_EXIT_LISTING_SECS}
+        WHERE ${exitTiedSql(sp, "_exit")}
           AND ${clock}
       ))`;
 }
@@ -212,6 +222,49 @@ export function shopExitEndedSql(sp: string, now = SQL_NOW): string {
               AND _sxr.checked_at < ${end}
           )`
   );
+}
+
+/**
+ * SQL columns for the dated account of a listing counted on its shop exit
+ * (database/shop-exit.ts shopExitTimelineOf), over the listing aliased `sp`:
+ *
+ * - `shop_exit_counted_at`: when the exit counted it, the later of the
+ *   ferry's first sighting and the sheet's listing, the two the count needs.
+ *   NULL unless the exit is what counted it: a ferry that was withdrawn never
+ *   left; a count that ended before it began never stood; a tail our checks
+ *   had already read on Starlink, or had never read at all, was counted on
+ *   other grounds (no read of another provider before it means the listing
+ *   alone counted it). NULL too once the count is taken back
+ *   (shopExitEndedSql, the same test the correction is shown on): it keeps
+ *   no "left the shop" line, even if a later read counts the tail again.
+ * - `shop_exit_confirmed_at`: our first clean read of Starlink on the tail on
+ *   united.com since that start, or NULL while there is none.
+ *
+ * Our checks' log is the source for both reads, so this asks united.com
+ * nothing. `now` is a SQL unix-seconds expression; a test pins it.
+ */
+export function shopExitTimelineColumnsSql(sp: string, now = SQL_NOW): string {
+  const x = "_sxt";
+  const start = `MAX(${x}.shop_exit_seen_at, ${x}.sheet_listed_at)`;
+  const readBefore = (where: string, before: string) => `EXISTS (
+          SELECT 1 FROM starlink_verification_log _sxv
+          WHERE _sxv.tail_number = ${x}.tail_number AND _sxv.airline = ${x}.airline
+            AND ${where} AND _sxv.checked_at < ${before})`;
+  return `(SELECT ${start} FROM united_fleet ${x}
+      WHERE ${exitListingSql(sp)} AND ${exitTiedSql(sp, x)}
+        AND ${x}.shop_exit_withdrawn_at IS NULL
+        AND ${start} < ${shopExitEndSql(x)}
+        AND NOT ${readBefore(UNITED_STARLINK_READ_WHERE, start)}
+        AND ${readBefore(UNITED_OTHER_READ_WHERE, start)}
+        AND NOT ${shopExitEndedSql(sp, now)}
+    ) AS shop_exit_counted_at,
+    (SELECT MIN(_sxc.checked_at) FROM starlink_verification_log _sxc
+      WHERE _sxc.tail_number = ${sp}.TailNumber AND _sxc.airline = ${sp}.airline
+        AND ${UNITED_STARLINK_READ_WHERE}
+        AND _sxc.checked_at >= (
+          SELECT MAX(_sxs.shop_exit_seen_at, _sxs.sheet_listed_at) FROM united_fleet _sxs
+          WHERE _sxs.tail_number = ${sp}.TailNumber AND _sxs.airline = ${sp}.airline)
+    ) AS shop_exit_confirmed_at`;
 }
 
 /** The two tiers an equipped tail is shown and counted in. */
@@ -267,6 +320,10 @@ const NEG = "_neg";
  * read of the tail on united.com.
  */
 export const UNITED_STARLINK_READ_WHERE = `tail_confirmed = 1 AND has_starlink = 1
+  AND source = 'united' AND error IS NULL`;
+
+/** The same for a clean read of something other than Starlink on united.com. */
+const UNITED_OTHER_READ_WHERE = `tail_confirmed = 1 AND has_starlink = 0
   AND source = 'united' AND error IS NULL`;
 
 /**

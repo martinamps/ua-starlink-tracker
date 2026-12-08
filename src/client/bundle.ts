@@ -28,6 +28,7 @@ const ENTRIES = [
   "routes-map",
   "mcp",
   "fleet",
+  "newly-equipped",
   // The flight-change notice's service worker: also served at a stable path
   // (server/flight-notice.ts), since a worker's address is its identity.
   "notice-sw",

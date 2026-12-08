@@ -383,6 +383,7 @@ export default function FleetPage({
         tails={data.progressTails}
         movements={data.movements}
         fitting={data.sheetFitting}
+        shopExits={data.shopExits}
       />{" "}
       <OfficialAnchorsSection anchors={data.anchors} /> <CarrierSection carriers={data.carriers} />{" "}
       <TailRegistry

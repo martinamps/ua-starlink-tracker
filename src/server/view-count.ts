@@ -1,6 +1,6 @@
 /**
- * Counting what people look at: a flight answer, a plan, and a fleet list
- * with its hangar and the hangar's replay. The page's own script sends one short line once the
+ * Counting what people look at: a flight answer, a plan, a fleet list
+ * with its hangar and the hangar's replay, and the newly-equipped log. The page's own script sends one short line once the
  * answer is on a screen (src/client/view-count.ts), so the count does not
  * move with where the answer was drawn: by the server, by a live re-check,
  * or from an API call.
@@ -36,6 +36,7 @@ import {
   normalizeScopeTag,
   normalizeScreenWidth,
 } from "../observability/metrics";
+import { INSTALL_LOG_WORD } from "../observability/view-words";
 import { BASE_RESPONSE_HEADERS } from "../utils/constants";
 import { type RequestContext, tenantScope } from "./context";
 import { empty, methodNotAllowed } from "./respond";
@@ -76,6 +77,10 @@ export function readViewLine(
     const action = normalizeHangarReplayAction(words[1]);
     return action ? { counter: COUNTERS.HANGAR_REPLAY, tags: { action } } : null;
   }
+  if (words[0] === INSTALL_LOG_WORD && words.length === 2) {
+    const screen = normalizeScreenWidth(words[1]);
+    return screen ? { counter: COUNTERS.NEWLY_EQUIPPED_VIEW, tags: { screen } } : null;
+  }
   const part = normalizeFleetPart(words[0]);
   if (part && words.length === 2) {
     const screen = normalizeScreenWidth(words[1]);
@@ -87,7 +92,8 @@ export function readViewLine(
 /**
  * POST /static/seen/tap with the body "{answer|nodate|recent} {kind}",
  * "plan {via} {found}", "next {shown|opened} {no|odds}", "ext {shown|opened}"
- * "{fleet|hangar} {narrow|wide}" or "replay {started|linked|finished}".
+ * "{fleet|hangar} {narrow|wide}", "installs {narrow|wide}" or
+ * "replay {started|linked|finished}".
  * Always 202 for a POST, counted or not, so the answer tells a prober nothing;
  * any other method is a 405.
  */

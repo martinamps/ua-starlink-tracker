@@ -2,13 +2,14 @@ import { aircraftName } from "../airlines/aircraft-families";
 import { marketingFlightNumber } from "../airlines/flight-number";
 import { AIRLINES, type SiteConfig, verifierReadsWifi } from "../airlines/registry";
 import { firstReadNote } from "../database/first-read";
-import { shopExitFactsOf, shopExitNote } from "../database/shop-exit";
+import { shopExitFactsOf, shopExitNote, shopExitTimelineOf } from "../database/shop-exit";
 import type { FirstFlight, PerAirlineStat, RecentInstall, ReportedInstall } from "../types";
 import { reportedClause, takenBackSentences } from "../utils/reported-reason";
 import { PROVIDER_LABEL } from "./fleet/providers";
 import type { Link } from "./layout";
-import { EYEBROW, PANEL, PageHeader, PageShell, SECTION } from "./layout";
+import { ClientScriptTag, EYEBROW, PANEL, PageHeader, PageShell, SECTION } from "./layout";
 import { MonthAccountLinks, type MonthSummary } from "./month-account-links";
+import { ShopExitTimelineLine } from "./shop-exit-timeline";
 import { tailHref } from "./tail-link";
 import { fmt, monthDay, shortDate } from "./ui/format";
 
@@ -84,6 +85,10 @@ export function listedNote(site = "united.com"): string {
   return `Listed with Starlink and in our count. Our checks of ${site} have not settled on Starlink for this aircraft yet.`;
 }
 
+/** The footer's sentence while a row tells its fit-line dates. */
+export const SHOP_EXIT_DATE_NOTE =
+  "A row that left a fit line gives that line's local dates: the ferry out, the day we counted it, and the day our check of the airline's site first read Starlink on it.";
+
 /** The footer's second sentence, shown while a marked row is on the page. */
 export const LISTED_DATE_NOTE =
   "For an aircraft marked not yet verified, the date is when we first saw it listed.";
@@ -102,6 +107,7 @@ function InstallRow({
   const operator = operatorLabel(install.OperatedBy, airlineName);
   const listed = listedNotYetVerified(install);
   const exit = shopExitFactsOf(install);
+  const timeline = shopExitTimelineOf(install);
   return (
     <div
       id={install.TailNumber}
@@ -117,6 +123,11 @@ function InstallRow({
           Found {shortDate(install.DateFound.slice(0, 10))}
         </span>
       </div>
+      {timeline && (
+        <div className="text-xs text-muted mt-1">
+          <ShopExitTimelineLine timeline={timeline} site={AIRLINES[install.airline]?.verifySite} />
+        </div>
+      )}
       {first && (
         // "observed", not bald "first": DateFound is when this tracker found
         // the tail equipped, not when the antenna went on, so the true first
@@ -249,6 +260,7 @@ export default function NewlyEquippedPage({
           <p className="text-xs text-muted mt-4">
             Dates are when we first saw Starlink on the aircraft.
             {installs.some(listedNotYetVerified) && <> {LISTED_DATE_NOTE}</>}
+            {installs.some((i) => shopExitTimelineOf(i)) && <> {SHOP_EXIT_DATE_NOTE}</>}
             {site.features.methodologyPage && (
               <>
                 {" "}
@@ -307,6 +319,7 @@ export default function NewlyEquippedPage({
           </div>
         </section>
       )}
+      <ClientScriptTag name="newly-equipped" />
     </PageShell>
   );
 }
