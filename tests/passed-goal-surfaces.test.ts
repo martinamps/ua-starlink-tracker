@@ -28,6 +28,12 @@ import { mcpDirect, openSnapshot, readableText, req, toolText } from "./helpers"
 const DEFAULT_NOTE = "A date named here has passed, and we hold no later word on it.";
 const SAS_NOTE = "We hold no later statement from SAS that another aircraft type has Starlink.";
 const BEFORE_TURN = "2026-12-31T23:59:59Z";
+/** A word that calls a goal missed. Whole words only: "short-haul" and
+ * "shortly" judge nothing, and a bare "short" in them failed a true summary. */
+const JUDGED = /(?<![\w-])(?:missed|behind|failed|short|shortfall)(?![\w-])/i;
+/** A word that puts a date ahead of the reader, in a text no note follows. */
+const AHEAD_WORDS =
+  /\b(expects?|plans?|aims?|will|targets?|is due|is on track|is set to|is scheduled|hopes?|says)\b/i;
 const AFTER_TURN = "2027-01-01T00:00:00Z";
 
 afterEach(() => setSystemTime());
@@ -260,7 +266,9 @@ describe("United's goals for the end of 2026", () => {
     expect(before).toContain(during);
     expect(before).toContain(`${summer} Source: `);
     expect(before).toMatch(/by the following summer\. Source: [^.]+\.$/);
-    expect(before).not.toContain("2027");
+    // Not our year in United's mouth. The answer may name 2027 elsewhere,
+    // for a goal of its own; only the summer is the release's word.
+    expect(before).not.toMatch(/summer (?:of )?2027/i);
     const after = targetAnswer("777", AFTER_TURN);
     expect(after).toMatch(/by the following summer\. Source: [^.]+\. We hold no statement/);
     expect(after.endsWith(WIDEBODY_NOTE)).toBe(true);
@@ -323,10 +331,8 @@ describe("United's goals for the end of 2026", () => {
       "as of November 12, 2026; United then expected to have it on nearly 64% of daily flights by the end of 2026 and to complete installations by the end of 2027."
     );
     // No word that puts a date ahead of the reader.
-    expect(summary).not.toMatch(
-      /\b(expects?|plans?|aims?|will|targets?|is due|is on track|is set to|is scheduled|hopes?)\b/i
-    );
-    expect(summary).not.toMatch(/missed|behind|failed|short/i);
+    expect(summary).not.toMatch(AHEAD_WORDS);
+    expect(summary).not.toMatch(JUDGED);
     const ask = async (iso: string) => {
       const { factory } = at(iso);
       return toolText(
@@ -361,7 +367,9 @@ describe("United's goals for the end of 2026", () => {
     for (const iso of [BEFORE_TURN, AFTER_TURN, "2027-04-30T23:59:59Z"]) {
       const page = await liveTv(iso);
       expect(page, iso).toContain(dated);
-      expect(page, iso).not.toContain(DEFAULT_NOTE);
+      // The page says the same words of DISH's season from March 2027, after
+      // its own line; this fact's note is the one that follows its source.
+      expect(page, iso).not.toContain(`${dated} ${DEFAULT_NOTE}`);
     }
     expect(await liveTv("2027-05-01T00:00:00Z")).toContain(`${dated} ${DEFAULT_NOTE}`);
     // The hub's United page: no other goal of United's is without words of
@@ -379,7 +387,7 @@ describe("United's goals for the end of 2026", () => {
     expect(notes).toContain(COUNT_NOTE);
     for (const note of notes) {
       expect(note).toMatch(/^We hold no statement from United /);
-      expect(note).not.toMatch(/missed|behind|failed|short/i);
+      expect(note).not.toMatch(JUDGED);
     }
     // The notes say nothing is held from United on these dates. A United fact
     // dated after the first of them may be that statement: read the notes
@@ -390,5 +398,107 @@ describe("United's goals for the end of 2026", () => {
       later.map((f) => f.fact),
       "a United fact dated after the notes were last read: check each `since` on United's goals against it"
     ).toEqual([]);
+  });
+});
+
+// Typed words that named a time of 2027 or later as ahead, with nothing to
+// say so once it passed. A summary and a page's own line carry no goal, so
+// their words are dated and in the past tense, true at any clock; a fact
+// carries a goal, so the note follows it from the day after.
+describe("sentences that pass during 2027 and after", () => {
+  const entry = (slug: string) => {
+    const found = AIRLINE_FACTS.find((e) => e.slug === slug);
+    if (!found) throw new Error(`${slug} is gone: nothing is tested`);
+    return found;
+  };
+  const factOf = (slug: string, opens: string) => {
+    const found = entry(slug).facts.find((f) => f.fact.startsWith(opens));
+    if (!found) throw new Error(`${slug}'s "${opens}" is gone: nothing is tested`);
+    return found;
+  };
+
+  test.each([
+    [
+      "cebu-pacific-indigo",
+      "Frontier said on October 28, 2026 that its installs would start in the first quarter of 2027.",
+    ],
+    ["ana", "all six B767-300ERs were to have it by FY 2026"],
+  ])(
+    "%s: the summary dates the plan and puts it in the past, on the hub page at any clock",
+    async (slug, words) => {
+      const summary = entry(slug).summary;
+      expect(summary).toContain(words);
+      expect(summary).toMatch(/\bsaid on \w+ \d{1,2}, 20\d\d\b/);
+      expect(summary).not.toMatch(AHEAD_WORDS);
+      expect(summary).not.toMatch(JUDGED);
+      for (const iso of [BEFORE_TURN, "2027-04-01T00:00:00Z", "2031-01-01T00:00:00Z"]) {
+        expect(await text(at(iso).app, `/airlines/${slug}`, hub), iso).toContain(summary);
+      }
+    }
+  );
+
+  // British Airways printed no year, and "two years" from its day is our
+  // arithmetic: the words stay its own, and the goal reads them from the day
+  // they were said.
+  test("British Airways' two years are read from March 19, 2026, and its words keep no year of ours", () => {
+    const ba = factOf("iag", "British Airways says Starlink is available");
+    expect(ba.fact).toContain("will have it within two years");
+    expect(ba.fact).not.toMatch(/\b202[7-9]\b/);
+    expect(ba.goals?.map((g) => g.by)).toEqual(["2028-03-19"]);
+    expect(passedGoalNote(ba, Date.parse("2028-03-19T23:59:59Z"))).toBeNull();
+    expect(passedGoalNote(ba, Date.parse("2028-03-20T00:00:00Z"))).toBe(DEFAULT_NOTE);
+    const summary = entry("iag").summary;
+    expect(summary).toContain("British Airways said on March 19, 2026 that");
+    expect(summary).toContain("would have it within two years");
+  });
+
+  test("SWISS's plan is said as said then, and its 2029 is read to its last day", () => {
+    const swiss = factOf("lufthansa", "SWISS's first Starlink aircraft");
+    expect(swiss.fact).toContain("SWISS said then that it would soon equip");
+    expect(swiss.fact).not.toMatch(/SWISS will|expects its/);
+    expect(passedGoalNote(swiss, Date.parse("2029-12-31T23:59:59Z"))).toBeNull();
+    expect(passedGoalNote(swiss, Date.parse("2030-01-01T00:00:00Z"))).toBe(DEFAULT_NOTE);
+  });
+
+  test("LATAM's aircraft were then to be equipped, not will be", () => {
+    const latam = factOf("latam", "LATAM selected SES");
+    expect(latam.fact).toContain("were then to be equipped with SES services");
+    expect(latam.fact).not.toMatch(/\bwill\b/);
+  });
+
+  // DISH's season ran "through Super Bowl LXI in February 2027". The page's
+  // own line and its first answer are dated and in the past tense, and from
+  // March 1, 2027 say that the date has passed; the answer's plain "Yes"
+  // stops there, since no word of a later season is held.
+  test("/live-tv: DISH's season is dated, and said as passed from March 2027", async () => {
+    const ua = SITES.united.canonicalHost;
+    const said =
+      "DISH and United said on September 17, 2026 that DISH would stream live TV, including football, to seatback screens on Starlink aircraft on domestic flights through Super Bowl LXI in February 2027.";
+    const liveTv = async (iso: string) =>
+      (await text(at(iso).app, "/live-tv", ua)).replace(/<[^>]+>/g, "");
+    for (const iso of [BEFORE_TURN, "2027-02-28T23:59:59Z"]) {
+      const page = await liveTv(iso);
+      expect(page, iso).toContain(said);
+      expect(page, iso).not.toContain(`${said} ${DEFAULT_NOTE}`);
+      expect(page, iso).toContain("Yes, if the aircraft is a United mainline jet");
+      expect(page, iso).not.toMatch(/DISH streams/);
+    }
+    const after = await liveTv("2027-03-01T00:00:00Z");
+    expect(after).toContain(`${said} ${DEFAULT_NOTE}`);
+    expect(after).toContain(`through Super Bowl LXI in February 2027. ${DEFAULT_NOTE}`);
+    expect(after).not.toContain("Yes, if the aircraft is a United mainline jet");
+  });
+
+  // The June 22, 2026 release says "by next summer" and prints no 2027.
+  test("United's widebody summer is quoted as United's, on /timeline and home, with our year beside it", async () => {
+    const ua = SITES.united.canonicalHost;
+    const { app } = at(BEFORE_TURN);
+    const timeline = await text(app, "/timeline", ua);
+    expect(timeline).toContain(
+      'The entire widebody fleet, by "next summer" in United\'s words of June 22, 2026.'
+    );
+    const home = (await text(app, "/", ua)).replace(/<[^>]+>/g, "");
+    expect(home).toContain('the whole widebody fleet "by next summer", the summer of 2027.');
+    expect(home).not.toContain("widebody fleet by summer 2027");
   });
 });

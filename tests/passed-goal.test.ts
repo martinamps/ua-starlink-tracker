@@ -4,7 +4,7 @@
  * the fact prints after it what this file holds on the goal since. Here: the
  * rule itself at the edge of a day, and the facts file's goals as data (real
  * days, notes backed by the entry's own facts, every current fact that
- * names a date of 2024 to 2026 ahead carrying one, and no typed sentence
+ * names a date from 2024 on ahead carrying one, and no typed sentence
  * naming a time with no year). The surfaces are in
  * passed-goal-surfaces.test.ts.
  */
@@ -110,12 +110,13 @@ describe("goals in the facts file", () => {
 
   // The guard that stops the next typed goal from going stale unnoticed. A
   // sentence that looks ahead ("expects", "planned", "due", "will") to a time
-  // of 2024 to 2026 must say when that time is over. Later years are typed with
-  // goals as they come in; this list grows when a year turns.
+  // from 2024 on must say when that time is over. It once read 2024 to 2026
+  // and was to grow as each year turned; it reads every later year now, so a
+  // date of 2028 typed today carries its goal from the day it is typed.
   const AHEAD =
     /\b(expect\w*|plan\w*|aim\w*|due|will|would|target\w*|on track|scheduled|hop\w+|set to|to follow|to be)\b/i;
   const NAMED =
-    /\b(by|in|during|from|before|until|as of|later in|end of)\b[^.;]{0,40}?\b(2024|2025|2026)\b/i;
+    /\b(by|in|during|from|before|until|as of|later in|end of|throughout)\b[^.;]{0,40}?\b(202[4-9]|20[3-9]\d)\b/i;
   /** Sentences that match and carry no goal on purpose, with the reason. */
   const NOT_GOALS: Record<string, { opens: string; why: string }[]> = {
     alaska: [{ opens: "On Starlink-equipped Alaska", why: "a change of terms, not a goal" }],
@@ -140,7 +141,7 @@ describe("goals in the facts file", () => {
     ],
   };
 
-  test("a current fact that names a time of 2024 to 2026 ahead carries a goal for it", () => {
+  test("a current fact that names a time from 2024 on ahead carries a goal for it", () => {
     const missing: string[] = [];
     for (const entry of AIRLINE_FACTS) {
       for (const fact of entry.facts) {
@@ -165,32 +166,47 @@ describe("a typed sentence names its year", () => {
   /** A time told from the day of speaking. Left out on purpose: a length of
    * time ("within two years"), "soon", and "the coming years" or "the years
    * to come", which name no time a year's turn moves. */
+  const SEASON = "(?:spring|summer|fall|autumn|winter)";
+  /** "May" is left out: "this may" is a verb far more often than a month. */
+  const MONTH =
+    "(?:january|february|march|april|june|july|august|september|october|november|december)";
+  /** Not followed by the year it means: "the last quarter of 2026", "Q1
+   * 2027" and "mid-year 2027" name theirs. */
+  const NO_YEAR = "(?!,? (?:of )?(?:the )?(?:FY ?)?(?:19|20)\\d\\d)";
   const YEARLESS = new RegExp(
     [
-      "\\b(?:next|this|last) (?:year|quarter|month|week|spring|summer|fall|autumn|winter)\\b",
+      `\\b(?:next|this|last) (?:year|quarter|month|week|${SEASON}|${MONTH})\\b${NO_YEAR}`,
       "\\b(?:end of|later in|earlier in|early in|within|during|throughout) the year\\b",
       "\\b(?:earlier|later) this \\w+",
-      "\\bthe (?:next|following|coming|previous) (?:year|quarter|month|week|spring|summer|fall|autumn|winter)\\b",
-      "\\b(?:coming|next|following) (?:days|weeks|months)\\b",
+      `\\bthe (?:next|following|coming|previous) (?:year|quarter|month|week|${SEASON})\\b`,
+      // "In the coming months", "in the next few months", "over the next 12 months".
+      "\\b(?:coming|next|following)(?: (?:few|several|couple of|\\d+|two|three|four|six|nine|twelve|eighteen))? (?:days|weeks|months)\\b",
       "\\b(?:days|weeks|months) (?:ahead(?! of)|to come)\\b",
-      // "The first quarter", with no year after it.
-      "\\b(?:first|second|third|fourth|last) (?:quarter|half)\\b(?! of (?:the )?(?:19|20)\\d\\d)(?! (?:19|20)\\d\\d)",
+      // "The first quarter", "in Q1", "by summer", with no year after it.
+      `\\b(?:first|second|third|fourth|last) (?:quarter|half)\\b${NO_YEAR}`,
+      `\\bQ[1-4]\\b${NO_YEAR}`,
+      `\\b(?:by|in|from|until|before|over|through) (?:the )?${SEASON}\\b${NO_YEAR}`,
+      // "By year-end", "at the year's end", "by mid-year".
+      `\\b(?:year[- ]end|year's end|mid-?year)\\b${NO_YEAR}`,
     ].join("|"),
     "i"
   );
   /** Text that matches and is left as it stands, with the reason. `opens`
    * is how the text begins; "" leaves the whole entry, for one an open pull
    * request of the owner's rewrites: its sentences are theirs to word, and a
-   * line naming today's words would fail the day theirs merge. `by` is how
-   * the fact's goals read the words: with no year typed, the goal alone says
-   * which year they meant, so it is pinned here. */
-  const LEFT: Record<string, { opens: string; why: string; by?: string[] }[]> = {
+   * line naming today's words would fail the day theirs merge. `said` is
+   * every year-less time the text may hold, so a later one typed into the
+   * same text is read like any other. `by` is how the fact's goals read the
+   * words: with no year typed, the goal alone says which year they meant, so
+   * it is pinned here. */
+  const LEFT: Record<string, { opens: string; why: string; said?: string[]; by?: string[] }[]> = {
     iberia: [{ opens: "", why: "left for the owner's open Iberia pull request" }],
     "jin-air": [{ opens: "", why: "left for the owner's open Jin Air pull request" }],
     azul: [
       {
         opens: "In a joint release that Viasat issued",
         why: "'the following year' is the release's 'next year', beside the month it was said in; the release prints no 2025, which the citation check would refuse",
+        said: ["the following year"],
         by: ["2025-12-31"],
       },
     ],
@@ -198,6 +214,7 @@ describe("a typed sentence names its year", () => {
       {
         opens: "KLM enabled the complimentary",
         why: "'then due … in the months ahead' follows its own day, 22 January 2026, in the same clause",
+        said: ["months ahead"],
         by: ["2026-12-31"],
       },
     ],
@@ -205,6 +222,7 @@ describe("a typed sentence names its year", () => {
       {
         opens: "Norwegian renewed its partnership",
         why: "'within the next year' is the release's own, beside the month it was said in; it reads as twelve months or as 2024, so no year of ours is typed",
+        said: ["the next year"],
         by: ["2024-12-31"],
       },
     ],
@@ -212,7 +230,13 @@ describe("a typed sentence names its year", () => {
       {
         opens: "United's first Starlink widebody",
         why: "'by the following summer' is the release's 'next summer', beside the month it was said in; the release prints no 2027, which the citation check would refuse",
+        said: ["the following summer"],
         by: ["2026-12-31", "2027-09-22"],
+      },
+      {
+        opens: "The entire widebody fleet, by",
+        why: "the /timeline row's 'next summer' is quoted as United's, with the day it was said; the row's own date, Summer 2027, is our reading of it",
+        said: ["next summer"],
       },
     ],
   };
@@ -251,6 +275,14 @@ describe("a typed sentence names its year", () => {
       "due to roll out in the months ahead",
       "to have it by the following summer",
       "to enter service the following year",
+      "to finish by year-end",
+      "the whole fleet by summer",
+      "in the next few months",
+      "starting this December",
+      "over the next 12 months",
+      "about half by mid-year",
+      "installs begin in Q1",
+      "in the last quarter",
     ]) {
       expect(YEARLESS.test(said), said).toBe(true);
     }
@@ -263,6 +295,15 @@ describe("a typed sentence names its year", () => {
       "the first year of service",
       "in the first quarter of 2027",
       "in the second half of 2026",
+      "in the last quarter of 2026",
+      "by Q1 2027",
+      "in Q3 of 2026",
+      "by the end of FY 2026",
+      "by summer 2027",
+      "by mid-year 2027",
+      "this December 2026",
+      "within two years",
+      "short-haul aircraft",
     ]) {
       expect(YEARLESS.test(said), said).toBe(false);
     }
@@ -282,12 +323,19 @@ describe("a typed sentence names its year", () => {
         }
         used.add(`${entry.slug}: ${left.opens}`);
         if (!left.opens) continue;
+        // Only the words it is left for: a second year-less time typed into
+        // the same text later is no more left than one in a new text.
+        const all = [...text.matchAll(new RegExp(YEARLESS.source, "gi"))].map((m) => m[0]);
+        expect(all, `${entry.slug}: the year-less words this text may hold`).toEqual(
+          left.said ?? []
+        );
         // A sentence left by name keeps the words of its own day beside the
         // time it names: that is what it is left for.
-        const sentence = text.split(/(?<=\.)\s+/).find((s) => YEARLESS.test(s)) ?? "";
-        expect(sentence, `${entry.slug}: a sentence left as it stands names its year`).toMatch(
-          /\b(?:19|20)\d\d\b/
-        );
+        for (const sentence of text.split(/(?<=\.)\s+/).filter((s) => YEARLESS.test(s))) {
+          expect(sentence, `${entry.slug}: a sentence left as it stands names its year`).toMatch(
+            /\b(?:19|20)\d\d\b/
+          );
+        }
         const goals = entry.facts.find((f) => f.fact === text)?.goals?.map((g) => g.by);
         expect(goals, `${entry.slug}: the goals that read these words`).toEqual(left.by);
       }

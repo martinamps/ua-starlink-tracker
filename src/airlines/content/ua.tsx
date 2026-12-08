@@ -205,7 +205,7 @@ export const content: AirlineContent = {
                 that day's release
               </a>
               , United said nearly 60 widebodies would have Starlink during 2026 and the whole
-              widebody fleet by summer 2027.{" "}
+              widebody fleet "by next summer", the summer of 2027.{" "}
               <a href="/check-flight" className={LINK}>
                 Check your flight
               </a>{" "}
