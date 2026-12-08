@@ -5020,10 +5020,15 @@ const ESTABLISHED_STARLINK = { minObs: 3, minSpanSec: 3 * DAY_SEC };
  * Starlink read for a full trailing window, at least 10 named other-provider
  * reads since the last one, and no independent listing (community sheet,
  * seed, FlyerTalk) still saying Starlink. Anything short of that stays
- * Starlink for a manual correction. Sized on the full log: the only two
- * earlier Starlink→other tails (N15710, N34131: Starlink reads on unlisted
- * mainline tails) had 17 and 14 such reads and still settle; the Oct-2026
- * burst peaked at 9 in its first 8 days.
+ * Starlink for a manual correction. A listing keeps a hold; it never makes
+ * one: once our reads have settled the tail off Starlink (the roster reads
+ * 'negative'), the sheet listing it again is no new evidence, and a hold
+ * made from it alone counted the tail on the sheet's word against a month
+ * of our own reads, silently, as the hourly reconcile wrote it, and
+ * announced discovery's next read of the old provider as a find. Sized on
+ * the full log: the only two earlier Starlink→other tails (N15710, N34131:
+ * Starlink reads on unlisted mainline tails) had 17 and 14 such reads and
+ * still settle; the Oct-2026 burst peaked at 9 in its first 8 days.
  */
 const SUSTAINED_OTHER = { quietSec: TRAILING_WINDOW_SEC, minOtherObs: 10 };
 
@@ -5034,9 +5039,15 @@ interface StarlinkHistory {
   /** Named other-provider reads after the last Starlink one (united "None" excluded). */
   otherSince: number;
   independentListing: boolean;
+  /** The roster holds the tail 'negative': our reads already settled it off Starlink. */
+  settledOff: boolean;
 }
 
-type HistoryRow = Omit<StarlinkHistory, "independentListing"> & { tail_number: string };
+type HistoryRow = Omit<StarlinkHistory, "independentListing" | "settledOff"> & {
+  tail_number: string;
+};
+
+const SETTLED_OFF_WHERE = "starlink_status = 'negative'";
 
 /** All-time Starlink history per tail over the rows the settle reads (clean,
  * tail-confirmed, the caller's sources and airline scope). */
@@ -5083,7 +5094,17 @@ function starlinkHistory(
     "",
     [tail]
   );
-  return { ...row, independentListing: db.query(listing.sql).get(...listing.params) != null };
+  const roster = withAirline(
+    `SELECT 1 FROM united_fleet WHERE tail_number = ? AND ${SETTLED_OFF_WHERE}`,
+    airline,
+    "",
+    [tail]
+  );
+  return {
+    ...row,
+    independentListing: db.query(listing.sql).get(...listing.params) != null,
+    settledOff: db.query(roster.sql).get(...roster.params) != null,
+  };
 }
 
 /**
@@ -5109,11 +5130,11 @@ function holdEstablishedStarlink(
   const sustained =
     now - h.lastStarlinkAt >= SUSTAINED_OTHER.quietSec &&
     h.otherSince >= SUSTAINED_OTHER.minOtherObs &&
-    !h.independentListing;
+    (!h.independentListing || h.settledOff);
   if (sustained) {
     return {
       ...c,
-      reason: `${c.reason}; sustained: ${h.otherSince} other reads since the last Starlink one, no independent listing`,
+      reason: `${c.reason}; sustained: ${h.otherSince} other reads since the last Starlink one, ${h.independentListing ? "settled off Starlink before the listing" : "no independent listing"}`,
       rule: c.verdict === null ? c.rule : "sustained_other",
     };
   }
@@ -5946,10 +5967,21 @@ function airlineStarlinkHistories(db: Database, airline: string): Map<string, St
         .values(airline) as [string][]
     ).map(([t]) => t)
   );
+  const settledOff = new Set(
+    (
+      db
+        .query(`SELECT tail_number FROM united_fleet WHERE airline = ? AND ${SETTLED_OFF_WHERE}`)
+        .values(airline) as [string][]
+    ).map(([t]) => t)
+  );
   return new Map(
     rows.map(({ tail_number, ...h }) => [
       tail_number,
-      { ...h, independentListing: independent.has(tail_number) },
+      {
+        ...h,
+        independentListing: independent.has(tail_number),
+        settledOff: settledOff.has(tail_number),
+      },
     ])
   );
 }
