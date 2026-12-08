@@ -37,6 +37,10 @@ import {
   upsertQatarEquipmentHistory,
   upsertQatarSchedule,
 } from "../src/database/database";
+import {
+  type CarrierPrediction,
+  describeCarrierPrediction,
+} from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
 import { flightDateWindow } from "../src/utils/airport-tz";
 import { jsonOf, makeFreshDb, mcpReq, mcpTool, readableText, req, toolText, utc } from "./helpers";
@@ -714,6 +718,41 @@ describe("Qatar's forecast by type turns with the same clock; Hawaiian's does no
       expect(text).not.toContain("Qatar");
     }
     expect(a).toEqual(b);
+  });
+
+  // No served Qatar answer reaches the type sentence's dated form today: a
+  // dated ask is answered from the schedule first. So no door above would
+  // fail if the label turned for undated asks alone. This holds that form
+  // itself, built from the answer the doors serve.
+  test("the dated form of the type sentence turns too, word for word", async () => {
+    const table = wifiPhaseFamilies("QR") ?? {};
+    const answer: CarrierPrediction = {
+      kind: "type_split",
+      groups: (["confirmed", "rolling", "negative"] as const)
+        .map((phase) => ({
+          phase,
+          families: Object.keys(table).filter((f) => table[f] === phase),
+        }))
+        .filter((g) => g.families.length > 0),
+    };
+    const DATE = "2027-01-20";
+    const DATED_TAIL = `No aircraft schedule is on file for this flight on ${DATE} yet`;
+    const said = async (iso: string) => {
+      const served = (await qatarDoors(iso)).undated.message as string;
+      setSystemTime(new Date(iso));
+      // The hand-built answer is the one the doors serve: its undated form
+      // is their sentence, byte for byte.
+      expect(describeCarrierPrediction(AIRLINES.QR, answer), iso).toBe(served);
+      return describeCarrierPrediction(AIRLINES.QR, answer, { date: DATE });
+    };
+    const before = await said(BEFORE_TURN);
+    expect(before).toContain(`; B787-9: ${WORD}; `);
+    expect(before).toContain(DATED_TAIL);
+    const after = await said(AFTER_TURN);
+    expect(after).toBe(before.replace(WORD, DATED_NOTE));
+    expect(after).toContain(`; B787-9: ${DATED_NOTE}; `);
+    expect(after).toContain(DATED_TAIL);
+    expect(after).not.toMatch(/mid-installation|under way|being fitted|\bdue\b/);
   });
 
   // The hub's page rewrites "mid-installation" for a traveller. The dated

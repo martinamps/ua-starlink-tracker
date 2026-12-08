@@ -1056,6 +1056,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "Brussels Airlines' first Starlink aircraft, A320neo OO-SBA, flew its first commercial flight with Wi-Fi on November 9, 2026 (SN2257 Brussels–Copenhagen). Brussels Airlines plans to have 15 aircraft equipped by the first half of 2027, free in all booking classes for passengers with a Travel ID or Miles & More account.",
         asOf: "2026-11-09",
+        // "By the first half of 2027".
+        goals: [{ by: "2027-06-30" }],
         brands: ["SN"],
         source: {
           label: "Brussels Airlines press release",
@@ -1114,6 +1116,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // the new technology."
         fact: "Lufthansa Group said ITA Airways, Edelweiss, Discover Airlines, Air Dolomiti, Lufthansa City Airlines and Eurowings were preparing to roll out Lufthansa Group Wi-Fi powered by Starlink, as were SWISS, Austrian Airlines and Brussels Airlines, and that all of the group's approximately 850 aircraft would have it by 2029. The release names no aircraft and no start date for any of those six.",
         asOf: "2026-08-10",
+        goals: [{ by: "2029-12-31" }],
         brands: ["AZ", "WK", "4Y", "EN", "VL", "EW"],
         source: {
           label: "Lufthansa Group newsroom",
@@ -1133,8 +1136,11 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
-        fact: "SWISS's first Starlink aircraft, A320neo HB-JDM, entered scheduled service on September 28, 2026 on LX1852 from Zurich to Thessaloniki. SWISS will soon equip three aircraft from the A320 family and expects its entire fleet to have the technology by the end of 2029.",
+        fact: "SWISS's first Starlink aircraft, A320neo HB-JDM, entered scheduled service on September 28, 2026 on LX1852 from Zurich to Thessaloniki. SWISS said then that it would soon equip three aircraft from the A320 family, and that it expected its entire fleet to have the technology by the end of 2029.",
         asOf: "2026-09-28",
+        // "Soon" is the release's, said in the past tense beside the day it
+        // was said: it names no day a goal could read.
+        goals: [{ by: "2029-12-31" }],
         brands: ["LX"],
         source: {
           label: "PAX International (SWISS release)",
@@ -1232,6 +1238,12 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // this one is the fleet-wide answer.
         fact: "British Airways says Starlink is available to all customers, in every cabin, free of charge, and that its entire fleet of more than 300 aircraft will have it within two years, covering its long-haul and short-haul fleets but excluding BA Cityflyer. It said it was then fitting Starlink to its 787-8 fleet.",
         asOf: "2026-03-19",
+        // "Within two years" is British Airways' own, and stays: it names a
+        // length of time, not a year, and "by 2028" or "by March 2028" would
+        // be our arithmetic in its mouth, a figure its release does not print.
+        // The goal reads the two years from the day it was said, so from
+        // March 20, 2028 the note follows the fact.
+        goals: [{ by: "2028-03-19" }],
         brands: ["BA"],
         source: {
           label: "British Airways media centre",
@@ -1269,6 +1281,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "Aer Lingus has started fitting Starlink to its short-haul fleet, beginning with Airbus A320ceo EI-DVM on select European services. 29 short-haul aircraft are expected to have it in early 2027, starting with flights to Spain, Portugal and Morocco. Wi-Fi is free.",
         asOf: "2026-11-23",
+        // "In early 2027", read to the end of April, as the file reads "early".
+        goals: [{ by: "2027-04-30" }],
         source: {
           label: "Aer Lingus media centre",
           url: "https://mediacentre.aerlingus.com/pressrelease/details/108/26607",
@@ -1286,6 +1300,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "Aer Lingus' first Starlink aircraft, Airbus A330 EI-EIN, flew EI105 from Dublin to New York JFK on March 29, 2026, with Wi-Fi available across all cabins for free. Aer Lingus will equip all aircraft in a phased rollout, beginning with aircraft flying to North America, followed by those serving European destinations, and expects Starlink across its long-haul fleet by Q1 2027.",
         asOf: "2026-03-29",
+        goals: [{ by: "2027-03-31" }],
         source: {
           label: "Aer Lingus media centre",
           url: "https://mediacentre.aerlingus.com/news/work-stream-or-game-aer-lingus-takes-off-with-starlink-the-fastest-wi-fi-in-the-sky/29032026",
@@ -1681,6 +1696,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // executive; it gives a share of the fleet, not a count.
         fact: "About one-quarter of Copa's fleet is equipped with Starlink, with full implementation expected by mid-2027, Copa Holdings said in its third-quarter results.",
         asOf: "2026-11-18",
+        // "Mid-2027", read to the end of August, as Emirates' is.
+        goals: [{ by: "2027-08-31" }],
         source: {
           label: "Copa Holdings (Q3 2026 results, filed with the SEC)",
           url: "https://www.sec.gov/Archives/edgar/data/1345105/000162828026075125/cpa3q26ex-991.htm",
@@ -2285,6 +2302,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "American will bring Starlink to all mainline aircraft, including Airbus narrowbodies and Boeing narrowbodies and widebodies, with installations beginning in early 2027. It plans to equip more than 1,000 mainline aircraft with Starlink's Performance Aero Terminal, which can deliver speeds of up to 1 Gbps per terminal.",
         asOf: "2026-10-08",
+        // Installs "beginning in early 2027".
+        goals: [{ by: "2027-04-30" }],
         source: {
           label: "American Airlines newsroom",
           url: "https://news.aa.com/news/news-details/2026/Full-fleet-full-speed-full-connection-American-Airlines-will-bring-Starlink-to-every-mainline-jet-MKG-OB-10/default.aspx",
@@ -2330,6 +2349,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // News carries the aircraft count and start date.
         fact: "Royal Air Maroc will gradually equip 41 of its aircraft with Starlink Wi-Fi starting in early 2027, offering free access to members of its Safar Flyer loyalty program. The airline says this makes it the first African airline to offer Starlink connectivity onboard.",
         asOf: "2026-10-07",
+        // Installs "starting in early 2027".
+        goals: [{ by: "2027-04-30" }],
         source: {
           label: "Morocco World News",
           url: "https://www.moroccoworldnews.com/2026/10/341102/royal-air-maroc-to-equip-41-aircraft-with-starlink-wi-fi-starting-in-2027/",
@@ -2380,6 +2401,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "El Al signed an agreement with Starlink to introduce free onboard connectivity in phases rather than through a rapid fleetwide installation: it plans to begin with its fleet of 32 Boeing 737s in 2027, followed by its six Boeing 777s and 17 Boeing 787s, and expects the retrofit program to be completed by 2029.",
         asOf: "2026-06-15",
+        // The 737s "in 2027"; the retrofit "by 2029".
+        goals: [{ by: "2027-12-31" }, { by: "2029-12-31" }],
         source: {
           label: "Air Data News",
           url: "https://www.airdatanews.com/el-al-signs-starlink-agreement-to-introduce-onboard-internet/",
@@ -2497,6 +2520,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "Air Tahiti Nui and SpaceX have signed an agreement to equip the airline's entire Boeing 787-9 fleet with Starlink Wi-Fi, which Air Tahiti Nui says will be free in all travel classes. The rollout of Starlink on its aircraft is expected in 2027.",
         asOf: "2026-11-03",
+        goals: [{ by: "2027-12-31" }],
         source: {
           label: "Air Tahiti Nui news",
           url: "https://www.airtahitinui.com/en/news/corporate/starlink-free-ultra-high-speed-wi-fi-coming-soon-air-tahiti-nui",
@@ -2518,6 +2542,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "easyJet will offer Wi-Fi onboard for the first time, with Starlink deployed from the first half of 2027 across its A320, A320neo and A321neo fleet. The rollout is expected to be completed by early 2028.",
         asOf: "2026-10-26",
+        // "From the first half of 2027"; complete "by early 2028".
+        goals: [{ by: "2027-06-30" }, { by: "2028-04-30" }],
         source: {
           label: "easyJet Media Centre",
           url: "https://www.easyjet.com/en/news/airline/story/easyjet-to-offer-connectivity-onboard-for-the-first-time-with-starlink-the-fastest-wi-fi-in-the-sky-with-rapid-roll-out-coming-from-2027",
@@ -2553,8 +2579,11 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     // Five names and the answer don't fit in 60 characters; the count of the
     // rest says there are five.
     title: "Frontier, Wizz Air, Cebu Pacific & 2 More: Starlink? Not Yet",
+    // Dated, and in the past tense: a summary has no goal to hang a note on,
+    // so "Frontier says its installs start in the first quarter of 2027"
+    // would call that quarter the future for good.
     summary:
-      "The Indigo Partners airlines (Frontier, Wizz Air, Volaris, JetSMART and Cebu Pacific) expect Starlink on more than 1,000 aircraft; Frontier says its installs start in the first quarter of 2027, and Cebu Pacific expects its rollout to begin in 2027.",
+      "A Starlink deal for the Indigo Partners airlines (Frontier, Wizz Air, Volaris, JetSMART and Cebu Pacific), covering more than 1,000 aircraft, was announced on July 14, 2026, when Cebu Pacific said it expected its rollout to begin in 2027; Frontier said on October 28, 2026 that its installs would start in the first quarter of 2027.",
     aliases: ["cebu-pacific", "frontier", "wizz-air", "volaris", "jetsmart"],
     // Wizz Air, Volaris and JetSMART have no fact of their own here yet: only
     // Cebu Pacific's release names them, so their lookups stay unanswered.
@@ -2572,6 +2601,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // before the paragraph that names the other four airlines.
         fact: "Cebu Pacific will be Southeast Asia's first low-cost carrier with Starlink and expects its rollout to begin in 2027, part of an Indigo Partners portfolio deal (Frontier, Wizz Air, Volaris, JetSMART, Cebu Pacific) covering more than 1,000 aircraft.",
         asOf: "2026-07-14",
+        goals: [{ by: "2027-12-31" }],
         brands: ["5J"],
         source: {
           label: "PR Newswire",
@@ -2583,6 +2613,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // claims — Frontier says "first US airline", with its own qualifier.
         fact: "Frontier plans to launch its first Starlink-equipped aircraft in early 2027 and says it will be the first US airline to offer passengers Starlink access through a new system managed directly by Starlink.",
         asOf: "2026-07-14",
+        // "In early 2027".
+        goals: [{ by: "2027-04-30" }],
         brands: ["F9"],
         source: {
           label: "Frontier Airlines newsroom",
@@ -2717,6 +2749,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       {
         fact: "Air New Zealand is bringing free Starlink Wi-Fi to its domestic jets from early 2027, operating across the airline's main trunk routes. Installation on international jet aircraft is expected to begin from mid-2027. The rollout does not include the airline's ATR or Q300 turboprop aircraft, and access to Starlink will be free to customers on equipped aircraft.",
         asOf: "2026-11-30",
+        // Domestic jets "from early 2027"; international installs "from mid-2027".
+        goals: [{ by: "2027-04-30" }, { by: "2027-08-31" }],
         source: {
           label: "Air New Zealand newsroom",
           url: "https://www.airnewzealandnewsroom.com/press-release-2026-air-new-zealand-takes-customer-experience-to-new-heights-with-starlink-wi-fi-new-cabins-and-more-choice",
@@ -2782,6 +2816,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // don't, so this one carries the hedge in Delta's own words.
         fact: "Delta plans to begin bringing Amazon Leo connectivity to aircraft starting in 2028, subject to technical, certification and deployment milestones. More than 1,300 Delta aircraft, over 95% of the fleet, already have free Wi-Fi for SkyMiles members.",
         asOf: "2026-10-21",
+        // "Starting in 2028".
+        goals: [{ by: "2028-12-31" }],
         source: {
           label: "Delta media kit",
           url: "https://news.delta.com/mediakit/delta-sync-wi-fi-and-seatback-deltas-connected-onboard-experience",
@@ -2822,7 +2858,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // The SES release carries the aircraft scope and nothing else: no
         // dollar figure, no orbit architecture, no mention of Starlink. Those
         // three live on the facts below, each with the source that says them.
-        fact: "LATAM selected SES multi-orbit inflight connectivity: more than 60 Airbus (A320neo and A321XLR) and Embraer (E195-E2) aircraft will be equipped with SES services in the coming years.",
+        fact: "LATAM selected SES multi-orbit inflight connectivity: more than 60 Airbus (A320neo and A321XLR) and Embraer (E195-E2) aircraft were then to be equipped with SES services in the coming years.",
         asOf: "2026-07-29",
         source: {
           label: "SES press release",
@@ -2857,8 +2893,10 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     statusLabel: "Chose Viasat Amara",
     insteadOf:
       "Viasat Amara on its six B767-300ERs, then more new international aircraft; free Wi-Fi in all classes",
+    // Dated, and in the past tense: FY 2026 ends March 31, 2027, and the
+    // summary has no goal to hang a note on.
     summary:
-      "ANA chose Viasat Amara: all six B767-300ERs by FY 2026, then new international aircraft, with free Wi-Fi in all classes on international routes and a target of more than 80% of the international fleet by the end of 2030.",
+      "ANA said on August 5, 2025 that it had chosen Viasat Amara, with free Wi-Fi in all classes on international routes: all six B767-300ERs were to have it by FY 2026, then new international aircraft, and ANA aimed for more than 80% of the international fleet by the end of 2030.",
     facts: [
       {
         // Second failure for this one claim, in a second form. The per-type
@@ -3976,8 +4014,8 @@ export const ROLLOUT_TIMELINES: Partial<Record<KnownAirlineCode, RolloutTimeline
       },
       {
         date: "2026-10-03",
-        title: "Year-end target cut to 880+ (from nearly 1,000)",
-        fact: "United said it will have more than 880 aircraft equipped with Starlink by the end of 2026.",
+        title: "End-of-2026 target cut to 880+ (from nearly 1,000)",
+        fact: "United said it would have more than 880 aircraft equipped with Starlink by the end of 2026.",
         source: UA_TIMELINE_SOURCES.x880,
       },
       {
@@ -4016,7 +4054,10 @@ export const ROLLOUT_TIMELINES: Partial<Record<KnownAirlineCode, RolloutTimeline
       {
         when: "Summer 2027",
         by: "2027-09-22",
-        fact: "The entire widebody fleet.",
+        // The release, dated June 22, 2026, says "by next summer" and prints
+        // no 2027: the row's date is our reading of it, so the fact says
+        // whose words they were and when.
+        fact: 'The entire widebody fleet, by "next summer" in United\'s words of June 22, 2026.',
         source: UA_TIMELINE_SOURCES.firstWidebodyFlight,
       },
       {

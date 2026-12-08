@@ -1,9 +1,10 @@
 import { normalizeAircraftType } from "../airlines/aircraft-families";
-import { passedGoalSuffix } from "../airlines/fact-goal";
+import { NO_LATER_WORD, passedGoalSuffix } from "../airlines/fact-goal";
 import { type SiteConfig, siteAirline } from "../airlines/registry";
 import { factStamp, factsBySlug, formatFactDate } from "../airlines/rollout-facts";
 import type { Aircraft } from "../types";
 import { type SeatbackLiveTv, seatbackLiveTv } from "../utils/aircraft-specs";
+import { deadlinePassed } from "../utils/deadline";
 import { Faq } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
 import type { Link } from "./layout";
@@ -41,6 +42,20 @@ export const LIVE_TV_TARGET_FACT =
 /** The day United said it: a plan printed with no date beside it reads as
  * said today. */
 const LIVE_TV_TARGET_STAMP = LIVE_TV_TARGET_FACT ? factStamp(LIVE_TV_TARGET_FACT) : null;
+
+/** The last day of the month DISH and United named for the end of live
+ * football, "through Super Bowl LXI in February 2027": the release names the
+ * month, not the day. */
+export const LIVE_TV_SEASON_BY = "2027-02-28";
+
+/** What DISH and United said of live TV, dated and in the past tense, so it
+ * never calls February 2027 ahead once it is over; from March 1, 2027 it says
+ * we hold nothing later. */
+export function liveTvSaid(nowMs: number = Date.now()): string {
+  const said =
+    "DISH and United said on September 17, 2026 that DISH would stream live TV, including football, to seatback screens on Starlink aircraft on domestic flights through Super Bowl LXI in February 2027.";
+  return deadlinePassed(LIVE_TV_SEASON_BY, nowMs) ? `${said} ${NO_LATER_WORD}` : said;
+}
 
 const TIER_LABEL: Record<LiveTvTypeRow["tier"], string> = {
   likely: "Likely",
@@ -88,11 +103,17 @@ export function liveTvTypeRows(planes: Aircraft[]): LiveTvTypeRow[] {
 
 /** Visible Q&A and the FAQPage JSON-LD are built from this one list, so the
  * markup can never describe answers the page does not show. */
-export function liveTvFaq(): Array<{ q: string; a: string }> {
+export function liveTvFaq(nowMs: number = Date.now()): Array<{ q: string; a: string }> {
+  const said =
+    "DISH and United said on September 17, 2026 that DISH would stream nine live channels (ABC, CBS, FOX, NBC, ESPN, ESPN2, FS1, NFL Network and TNF on Prime Video) to seatback screens on Starlink aircraft, starting on more than 220 mainline aircraft, on domestic flights through Super Bowl LXI in February 2027.";
   return [
     {
       q: "Can I watch live football on my United flight?",
-      a: "Yes, if the aircraft is a United mainline jet with Starlink and a seatback screen. DISH streams nine live channels (ABC, CBS, FOX, NBC, ESPN, ESPN2, FS1, NFL Network and TNF on Prime Video) to seatback screens on Starlink aircraft, starting on more than 220 mainline aircraft, on domestic flights through Super Bowl LXI in February 2027.",
+      // Past February 2027 the plain "Yes" would claim a season nobody has
+      // told us of, so the answer is what was said, and that its date has passed.
+      a: deadlinePassed(LIVE_TV_SEASON_BY, nowMs)
+        ? `${said} ${NO_LATER_WORD}`
+        : `Yes, if the aircraft is a United mainline jet with Starlink and a seatback screen. ${said}`,
     },
     {
       q: "Does United Express have live TV?",
@@ -132,10 +153,7 @@ export default function LiveTvPage({
 
       <Section title="What's on">
         <div className="space-y-3 text-sm leading-relaxed text-secondary">
-          <p>
-            DISH streams live TV, including football, to seatback screens on Starlink aircraft on
-            domestic flights through Super Bowl LXI in February 2027.
-          </p>
+          <p>{liveTvSaid()}</p>
           <p className="text-muted">
             Sources:{" "}
             <a
