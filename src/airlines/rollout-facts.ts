@@ -2785,7 +2785,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     insteadOf:
       "Amazon Leo (LEO satellites), with installs announced to begin in 2028; free Viasat/Hughes-powered Delta Sync Wi-Fi for SkyMiles members meanwhile",
     summary:
-      "Delta chose Amazon Leo, and said on March 31, 2026 that installs on an initial 500 aircraft would begin in 2028, with Leo Wi-Fi free for SkyMiles members. Until Leo arrives, Delta Sync Wi-Fi runs on Viasat and Hughes.",
+      "Delta chose Amazon Leo, and said on March 31, 2026 that installs on an initial 500 aircraft would begin in 2028; Amazon said the same day that Leo Wi-Fi would be free for SkyMiles members. Until Leo arrives, Delta Sync Wi-Fi runs on Viasat and Hughes.",
     facts: [
       {
         fact: "Delta signed with Amazon Leo (Amazon's low-Earth-orbit constellation, formerly Project Kuiper) rather than Starlink, with an initial installation on 500 aircraft beginning in 2028.",
