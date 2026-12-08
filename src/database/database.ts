@@ -75,6 +75,7 @@ import type {
   Flight,
   InstallPace,
   InstallPaceWeek,
+  LikelyShopExitRow,
   PipelineEventRow,
   RecentInstall,
   ReportedInstall,
@@ -130,6 +131,7 @@ import { type TailModNote, getSheetModNotes, replaceSheetModNotes } from "./shee
 import { type ShopExitColumns, modStations, noteShopExit, shopExitTakenBackOf } from "./shop-exit";
 import { capToQuietSources, readSourceState } from "./source-health";
 import {
+  SHOP_EXIT_STANDS_SECS,
   equippedSql,
   equippedTier,
   fleetStatusFromWifi,
@@ -143,6 +145,7 @@ import {
   shopExitColumnsSql,
   shopExitEndedSql,
   shopExitFactColumnsSql,
+  shopExitLineSql,
   shopExitOnlySql,
   shopExitTimelineColumnsSql,
 } from "./sql/equipped";
@@ -1928,6 +1931,49 @@ export function getRecentShopExits(db: Database, airline: string, now = unixNow(
     .all(airline, now - SHOP_EXIT_LIST_SECS) as ShopExitRow[];
   const seen = new Set<string>();
   return rows.filter((r) => !seen.has(r.tail) && seen.add(r.tail));
+}
+
+/**
+ * United planes our flight data saw leave a Starlink fit line that no list
+ * names: no starlink_planes row of any source, so neither the community
+ * sheet nor our count. Only a ferry (UA3850-UA3899) out of a line and type
+ * whose exits count a listing (SHOP_EXIT_LINES), so a jet repositioning out
+ * of an unmeasured shop, or a Wichita 737-900, is never shown on a guess. A
+ * withdrawn ferry never left. Shown from the first sighting until five days
+ * after the ferry (SHOP_EXIT_STANDS_SECS, the clock a counted exit keeps):
+ * united.com still names the old provider for up to four days after a real
+ * fit, so a read of it in that time says nothing, and the window, not a read,
+ * ends the row. A listing ends it at once: the plane is then counted, or held
+ * with its reason on the reported list. Never in a count, the tail CSV, an
+ * API, MCP or the feed: only the pipeline and the newly-equipped log read it.
+ * Newest ferry first.
+ */
+export function getLikelyShopExits(
+  db: Database,
+  airline: string,
+  now = unixNow()
+): LikelyShopExitRow[] {
+  if (airline !== "UA") return [];
+  return db
+    .query(
+      `SELECT uf.tail_number AS tail, uf.aircraft_type AS aircraft,
+              uf.shop_exit_at, uf.shop_exit_station, uf.shop_exit_to, uf.shop_exit_flight,
+              uf.shop_exit_family,
+              (SELECT MIN(r.checked_at) FROM starlink_verification_log r
+               WHERE r.tail_number = uf.tail_number AND r.airline = uf.airline
+                 AND ${UNITED_STARLINK_READ_WHERE}
+                 AND r.checked_at >= uf.shop_exit_seen_at) AS read_starlink_at
+       FROM united_fleet uf
+       WHERE uf.airline = ? AND uf.shop_exit_at IS NOT NULL AND uf.shop_exit_seen_at IS NOT NULL
+         AND ${shopExitLineSql("uf")}
+         AND uf.shop_exit_withdrawn_at IS NULL
+         AND uf.shop_exit_at + ${SHOP_EXIT_STANDS_SECS} > ?
+         AND NOT EXISTS (
+           SELECT 1 FROM starlink_planes sp
+           WHERE sp.TailNumber = uf.tail_number AND sp.airline = uf.airline)
+       ORDER BY uf.shop_exit_at DESC, uf.tail_number`
+    )
+    .all(airline, now) as LikelyShopExitRow[];
 }
 
 /** Every equipped tail of one airline with its listed aircraft type, one row per tail. */
@@ -8723,6 +8769,7 @@ function computeFleetPageData(
       ? getSheetModNotes(db, soleAirline).filter((n) => !equippedTails.has(n.tail))
       : [],
     shopExits: soleAirline ? getRecentShopExits(db, soleAirline) : [],
+    likelyExits: soleAirline ? getLikelyShopExits(db, soleAirline) : [],
   };
 }
 

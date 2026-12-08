@@ -3,18 +3,31 @@ import { marketingFlightNumber } from "../airlines/flight-number";
 import { AIRLINES, type SiteConfig, verifierReadsWifi } from "../airlines/registry";
 import { firstReadNote } from "../database/first-read";
 import {
+  likelyShopExitOf,
   shopExitDay,
   shopExitFactsOf,
   shopExitNote,
   shopExitTimelineOf,
 } from "../database/shop-exit";
-import type { FirstFlight, PerAirlineStat, RecentInstall, ReportedInstall } from "../types";
+import type {
+  FirstFlight,
+  LikelyShopExitRow,
+  PerAirlineStat,
+  RecentInstall,
+  ReportedInstall,
+} from "../types";
 import { reportedClause, takenBackSentences } from "../utils/reported-reason";
 import { PROVIDER_LABEL } from "./fleet/providers";
 import type { Link } from "./layout";
 import { ClientScriptTag, EYEBROW, PANEL, PageHeader, PageShell, SECTION } from "./layout";
 import { MonthAccountLinks, type MonthSummary } from "./month-account-links";
-import { ShopExitTimelineLine } from "./shop-exit-timeline";
+import {
+  LIKELY_ID,
+  LIKELY_TITLE,
+  LikelyShopExitLine,
+  LikelyShopExitNote,
+  ShopExitTimelineLine,
+} from "./shop-exit-timeline";
 import { tailHref } from "./tail-link";
 import { fmt, monthDay, shortDate } from "./ui/format";
 
@@ -24,6 +37,9 @@ interface NewlyEquippedPageProps {
   /** Sheet listings our own check has not confirmed. Rendered apart from
    * `installs` and never counted; empty on every tenant without a sheet. */
   reported?: ReportedInstall[];
+  /** United planes seen leaving a fit line that no list names yet: likely,
+   * never counted, and apart from both lists (getLikelyShopExits). */
+  likely?: LikelyShopExitRow[];
   airlines: PerAirlineStat[];
   /** First observed departure per tail; sparse — most tails have none yet. */
   firstFlights: Record<string, FirstFlight>;
@@ -201,10 +217,58 @@ function ReportedRow({
   );
 }
 
+/** A plane seen leaving a fit line that no list names: its tail, type and dated line. */
+function LikelyRow({
+  site,
+  row,
+  airline,
+}: { site: SiteConfig; row: LikelyShopExitRow; airline: string }) {
+  const likely = likelyShopExitOf(row);
+  if (!likely) return null;
+  const href = tailHref(site, row.tail, airline);
+  return (
+    <div className="py-2.5 border-b border-subtle last:border-0">
+      <div className="flex items-baseline gap-3 flex-wrap">
+        {href ? (
+          <a href={href} className="font-mono text-sm text-secondary hover:underline">
+            {row.tail}
+          </a>
+        ) : (
+          <span className="font-mono text-sm text-secondary">{row.tail}</span>
+        )}
+        {row.aircraft && (
+          <span className="text-xs text-secondary">{aircraftName(row.aircraft)}</span>
+        )}
+      </div>
+      <div className="text-xs text-muted mt-1">
+        <LikelyShopExitLine likely={likely} site={AIRLINES[airline]?.verifySite} />
+      </div>
+    </div>
+  );
+}
+
+/** The site's own airline's likely list: the reader gives rows on United's site alone. */
+function LikelySection({ site, likely }: { site: SiteConfig; likely: LikelyShopExitRow[] }) {
+  const cfg = site.scope !== "ALL" ? AIRLINES[site.scope] : undefined;
+  if (!cfg || !likely.some((r) => likelyShopExitOf(r))) return null;
+  return (
+    <section className={SECTION}>
+      <div id={LIKELY_ID} className={PANEL}>
+        <div className={EYEBROW}>{LIKELY_TITLE}</div>
+        {likely.map((r) => (
+          <LikelyRow site={site} key={r.tail} row={r} airline={cfg.code} />
+        ))}
+        <LikelyShopExitNote site={cfg.verifySite} />
+      </div>
+    </section>
+  );
+}
+
 export default function NewlyEquippedPage({
   site,
   installs,
   reported,
+  likely,
   airlines,
   firstFlights,
   accountMonths,
@@ -282,6 +346,7 @@ export default function NewlyEquippedPage({
         </div>
       </section>
 
+      {likely && <LikelySection site={site} likely={likely} />}
       {reported && (
         <section className={SECTION}>
           <div className={PANEL}>

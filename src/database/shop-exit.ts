@@ -425,3 +425,54 @@ export function shopExitTimelineSentence(
     : "";
   return `Timeline, in local dates at ${stationPhrase(t.exit.station)}: ${left}; counted by this tracker on ${d.counted}${confirmed}.`;
 }
+
+/** getLikelyShopExits' row, as far as its words need it. */
+export interface LikelyShopExitColumns extends Partial<ShopExitColumns> {
+  shop_exit_family?: string | null;
+  read_starlink_at?: number | null;
+}
+
+/**
+ * A plane seen leaving a fit line that no list names, as a reader is told it:
+ * the ferry, the day it leaves the likely list unless a list names it first
+ * (five days after the ferry, as a counted exit's clock), the line's record,
+ * and our first Starlink read since, if any. Every day is the fit line's own.
+ */
+export interface LikelyShopExit {
+  exit: ShopExitFacts;
+  /** "11 of 11": the line and type's record in SHOP_EXIT_LINES. */
+  record: string | null;
+  readStarlinkAt: number | null;
+}
+
+export function likelyShopExitOf(r: LikelyShopExitColumns): LikelyShopExit | null {
+  const exit = exitFacts({ ...r, shop_exit_withdrawn_at: null });
+  if (!exit) return null;
+  const line = SHOP_EXIT_LINES.find(
+    (l) => l.station === exit.station && l.family === r.shop_exit_family
+  );
+  return { exit, record: line?.record ?? null, readStarlinkAt: r.read_starlink_at ?? null };
+}
+
+/** The likely row's days (YYYY-MM-DD), each the fit line's local day. */
+export function likelyShopExitDays(
+  l: LikelyShopExit,
+  now = unixNow()
+): { left: string; departed: boolean; shownUntil: string; readStarlink: string | null } {
+  return {
+    left: stationDay(l.exit, l.exit.departsAt),
+    departed: l.exit.departsAt <= now,
+    shownUntil: stationDay(l.exit, l.exit.departsAt + SHOP_EXIT_STANDS_SECS),
+    readStarlink: l.readStarlinkAt != null ? stationDay(l.exit, l.readStarlinkAt) : null,
+  };
+}
+
+/**
+ * The lines whose exits make a plane likely, each with its record: "737 MAX 9s
+ * from Melbourne, FL: 11 of 11; 737-800s from Wichita, KS: 3 of 3; ...".
+ */
+export function shopExitRecordsPhrase(): string {
+  return SHOP_EXIT_LINES.map(
+    (l) => `${aircraftName(l.family)}s from ${STATION_NAMES[l.station] ?? l.station}: ${l.record}`
+  ).join("; ");
+}

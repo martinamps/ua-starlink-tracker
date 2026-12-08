@@ -297,6 +297,18 @@ export interface FleetPageData {
   /** United planes counted on a ferry out of a fit line that left in the last
    * 14 days, newest first, each with its dated account (getRecentShopExits). */
   shopExits: ShopExitRow[];
+  /** United planes seen leaving a fit line that no list names yet, shown as
+   * likely and never counted (getLikelyShopExits). */
+  likelyExits: LikelyShopExitRow[];
+}
+
+/** A plane seen leaving a fit line that no list names, for the likely lists. */
+export interface LikelyShopExitRow extends Partial<ShopExitColumns> {
+  tail: string;
+  aircraft: string | null;
+  shop_exit_family: string | null;
+  /** Our first clean Starlink read of it on united.com since the exit was seen; null while none. */
+  read_starlink_at: number | null;
 }
 
 /** A plane counted on its shop exit, for the pipeline's list. */

@@ -24,6 +24,7 @@ import type {
   FleetPageData,
   FleetStats,
   Flight,
+  LikelyShopExitRow,
   PerAirlineStat,
   RecentInstall,
   ReportedInstall,
@@ -144,6 +145,7 @@ import {
   getHubStats,
   getInstallsBetween,
   getLastUpdated,
+  getLikelyShopExits,
   getListedNotCounted,
   getListedTierTails,
   getMeta,
@@ -279,6 +281,8 @@ export interface ScopedReader {
   getListedNotCounted(): ReportedInstall[];
   /** getListedNotCounted with found_approx set on each row, for the page panel. */
   getReportedPanel(): ReportedInstall[];
+  /** United planes seen leaving a fit line that no list names yet; never counted. */
+  getLikelyShopExits(): LikelyShopExitRow[];
   /** First observed post-install revenue departures for the given tails (sparse). */
   getFirstFlights(tails: readonly string[]): FirstFlight[];
   /** Organic installs per calendar day (labelled bulk seeds excluded); ascending. */
@@ -705,6 +709,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getReportedInstalls: (limit) => getReportedInstalls(db, airlines, limit),
     getListedNotCounted: () => getListedNotCounted(db, airlines),
     getReportedPanel: () => getListedNotCounted(db, airlines, { approxDates: true }),
+    getLikelyShopExits: () => (airlines.length === 1 ? getLikelyShopExits(db, airlines[0]) : []),
     getFirstFlights: (tails) => getFirstFlights(db, tails, airlines),
     getDailyInstalls: () => getDailyInstalls(db, airlines),
     getDayCounts: () => (scope === "ALL" ? [] : getDayCounts(db, scope)),

@@ -13,7 +13,7 @@ import {
 } from "../air-board";
 import { initHangarReplay } from "../hangar-replay";
 import { onReady } from "../ready";
-import { HANGAR_ID, watchFleetViews } from "../view-count";
+import { HANGAR_ID, LIKELY_ID, watchFleetViews } from "../view-count";
 
 /**
  * /fleet's long lists are open in the HTML: the registry (on a phone about
@@ -39,7 +39,8 @@ const targets = (fold: HTMLDetailsElement, el: HTMLElement | null) => !!el && fo
 onReady(() => {
   watchFleetViews(
     document.querySelector(`#${HANGAR_ID} .fam-container`),
-    () => window.matchMedia(NARROW).matches
+    () => window.matchMedia(NARROW).matches,
+    document.getElementById(LIKELY_ID)
   );
 });
 

@@ -36,7 +36,7 @@ import {
   normalizeScopeTag,
   normalizeScreenWidth,
 } from "../observability/metrics";
-import { INSTALL_LOG_WORD } from "../observability/view-words";
+import { INSTALL_LOG_LIKELY_WORD, INSTALL_LOG_WORD } from "../observability/view-words";
 import { BASE_RESPONSE_HEADERS } from "../utils/constants";
 import { type RequestContext, tenantScope } from "./context";
 import { empty, methodNotAllowed } from "./respond";
@@ -81,6 +81,12 @@ export function readViewLine(
     const screen = normalizeScreenWidth(words[1]);
     return screen ? { counter: COUNTERS.NEWLY_EQUIPPED_VIEW, tags: { screen } } : null;
   }
+  if (words[0] === INSTALL_LOG_LIKELY_WORD && words.length === 2) {
+    const screen = normalizeScreenWidth(words[1]);
+    return screen
+      ? { counter: COUNTERS.NEWLY_EQUIPPED_VIEW, tags: { part: "likely", screen } }
+      : null;
+  }
   const part = normalizeFleetPart(words[0]);
   if (part && words.length === 2) {
     const screen = normalizeScreenWidth(words[1]);
@@ -92,7 +98,8 @@ export function readViewLine(
 /**
  * POST /static/seen/tap with the body "{answer|nodate|recent} {kind}",
  * "plan {via} {found}", "next {shown|opened} {no|odds}", "ext {shown|opened}"
- * "{fleet|hangar} {narrow|wide}", "installs {narrow|wide}" or
+ * "{fleet|hangar|likely} {narrow|wide}", "installs {narrow|wide}",
+ * "loglikely {narrow|wide}" or
  * "replay {started|linked|finished}".
  * Always 202 for a POST, counted or not, so the answer tells a prober nothing;
  * any other method is a 405.
