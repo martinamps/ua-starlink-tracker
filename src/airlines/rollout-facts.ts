@@ -982,7 +982,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     // the derived "Yes — Rollout Under Way" would imply a fleet you can plan around.
     headline: "Does Lufthansa Have Starlink? Just Started — First Aircraft Flying",
     summary:
-      "Lufthansa flew its first Starlink flight on August 19, 2026 (A320neo D-AINM, Frankfurt–Rome), and said then that it planned a group-wide rollout to some 850 aircraft by 2029. First aircraft followed at Austrian (A320neo OE-LXF) in September 2026, SWISS (A320neo HB-JDM) on September 28, 2026 and Brussels Airlines (A320neo OO-SBA) on November 9, 2026. On November 11, 2026, Lufthansa said its A350-1000 D-AIFA would be the group's first long-haul aircraft with it, from its first scheduled flight on December 3, 2026; we hold no later word from Lufthansa that the flight took place.",
+      "Lufthansa flew its first Starlink flight on August 19, 2026 (A320neo D-AINM, Frankfurt–Rome), and said then that it planned a group-wide rollout to some 850 aircraft by 2029. First aircraft followed at Austrian (A320neo OE-LXF) in September 2026, SWISS (A320neo HB-JDM) on September 28, 2026 and Brussels Airlines (A320neo OO-SBA) on November 9, 2026. On November 11, 2026, Lufthansa said its A350-1000 D-AIFA would be the group's first long-haul aircraft with it, from its first scheduled flight on December 3, 2026. On December 4, 2026, Lufthansa said D-AIFA had flown its inaugural scheduled passenger flight, Munich to Tokyo, and that the aircraft features Lufthansa Group Wi-Fi powered by Starlink.",
     aliases: [
       "austrian",
       "swiss",
@@ -1066,9 +1066,27 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
+        // The release doesn't say the Wi-Fi was switched on for passengers on
+        // these flights, only that the aircraft that flew them features it.
+        fact: "Lufthansa said on December 4, 2026 that its Airbus A350-1000 D-AIFA had flown its inaugural scheduled passenger flight, Munich to Tokyo, and the day after flew the first A350-1000 service from Tokyo Haneda to Munich, as LH715. The release says the aircraft features Lufthansa Group Wi-Fi powered by Starlink.",
+        asOf: "2026-12-04",
+        brands: ["LH"],
+        source: {
+          label: "Lufthansa Group newsroom",
+          url: "https://newsroom.lufthansagroup.com/en/lufthansas-flagship-airbus-a350-1000-makes-its-debut-in-japan/",
+          by: "airline",
+        },
+      },
+      {
         fact: "Lufthansa said on November 11, 2026 that its first Airbus A350-1000, D-AIFA, would be the group's first long-haul aircraft with Starlink Wi-Fi, from its first scheduled flight, Munich to Tokyo Haneda, on December 3, 2026.",
         asOf: "2026-11-11",
-        goals: [{ by: "2026-12-03" }],
+        goals: [
+          {
+            by: "2026-12-03",
+            since:
+              "Lufthansa said on December 4, 2026 that D-AIFA had flown its inaugural scheduled passenger flight, Munich to Tokyo, the day before.",
+          },
+        ],
         brands: ["LH"],
         source: {
           label: "Lufthansa Group newsroom",
