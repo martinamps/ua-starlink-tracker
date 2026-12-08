@@ -343,6 +343,181 @@ describe("the sheet sync between the verifier's reading and discovery's turn", (
   }, 60_000);
 });
 
+interface SwapCaptured {
+  db: Database;
+  fleet: SimFleet;
+  /** The tail the reading names: on the roster, not on the sheet, not settled. */
+  tail: string;
+  readAt: number;
+  /** Every call the jobs made to the stand-in checker, whatever tail it was for. */
+  checks(): SimFleet["checks"];
+  status(): string;
+}
+
+/**
+ * A newly fitted tail the sheet does not list yet: one Starlink reading three
+ * days old, then a "None" reading a day old, which the consensus discounts
+ * as a regional flap. The verifier, checking another plane's flight, finds
+ * this tail on it showing Starlink (a swap capture): the second Starlink
+ * reading, which settles the consensus to Starlink. No listing row takes the
+ * settle, so the roster waits for discovery's turn, moved up to now. Its two
+ * newest readings are Starlink and "None", so the hourly reconcile does not
+ * hold it back as a retrofit (retrofittedNegatives).
+ */
+function swapCapturedTail(): SwapCaptured {
+  const db = makeFreshDb();
+  at(T0);
+  const fleet = seedFleet(db, T0, { equipped: 2, unequipped: 1, lastReadHoursAgo: [100, 100] });
+  setMeta(db, "united_check_budget", "[]", "UA");
+  // equipped[0] has no flight; equipped[1] is the one the verifier reads.
+  const [, carrier] = fleet.equipped;
+  const [tail] = fleet.unequipped;
+  db.query("UPDATE united_fleet SET next_check_after = ? WHERE tail_number IN (?, ?)").run(
+    T0 + 7 * DAY,
+    ...fleet.equipped
+  );
+  db.query("DELETE FROM starlink_verification_log WHERE tail_number = ?").run(tail);
+  db.query(
+    `UPDATE united_fleet SET starlink_status = 'unknown', verified_wifi = NULL, verified_at = NULL,
+            next_check_after = ? WHERE tail_number = ?`
+  ).run(T0 + 7 * DAY, tail);
+  const addRead = db.query(
+    `INSERT INTO starlink_verification_log
+       (tail_number, source, checked_at, has_starlink, wifi_provider, aircraft_type, flight_number, route, error, tail_confirmed, airline)
+     VALUES (?, 'united', ?, ?, ?, 'Boeing 737-900', 'UA5000', 'SFO-EWR', NULL, 1, 'UA')`
+  );
+  addRead.run(tail, T0 - 3 * DAY, 1, "Starlink");
+  addRead.run(tail, T0 - DAY, 0, "None");
+
+  const reads = fleet.verifier.checker;
+  fleet.verifier.checker = async (...args) => {
+    const result = await reads(...args);
+    return result.tailNumber === carrier
+      ? { ...result, tailNumber: tail, hasStarlink: true, wifiProvider: "Starlink" }
+      : result;
+  };
+  return {
+    db,
+    fleet,
+    tail,
+    readAt: T0 + 20,
+    checks: () => fleet.checks,
+    status: () =>
+      (
+        db.query("SELECT starlink_status FROM united_fleet WHERE tail_number = ?").get(tail) as {
+          starlink_status: string;
+        }
+      ).starlink_status,
+  };
+}
+
+/** The hourly sheet scrape, in its order: the sheet lists the tail, the fleet
+ * follows the listing, then the consensus reconcile (sheet-scrape.ts). */
+function sheetScrapeLists(db: Database, tail: string): void {
+  const sheet = [
+    {
+      TailNumber: tail,
+      Aircraft: "Boeing 737-900",
+      WiFi: "StrLnk",
+      sheet_gid: "100",
+      sheet_type: "B737",
+      fleet: "mainline" as const,
+      OperatedBy: "United Airlines",
+    },
+  ];
+  expect(updateDatabase(db, 1, sheet, STATS, "UA")).toBeNull();
+  recordSourceSuccess(db, "sheet_scrape", "UA");
+  syncSpreadsheetToFleet(db, "UA");
+  reconcileConsensus(db);
+}
+
+describe("the hourly reconcile between a reading and discovery's turn", () => {
+  test("with no scrape between, discovery's turn announces the swap-captured find", async () => {
+    const t = swapCapturedTail();
+    at(t.readAt);
+    await runVerifierTick(t.db, t.fleet.verifier);
+    expect(t.checks().map((c) => c.by)).toEqual(["verifier"]);
+    expect(t.status()).not.toBe("confirmed");
+    at(t.readAt + 60);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+
+    expect(t.checks().map((c) => c.by)).toEqual(["verifier"]);
+    expect(t.status()).toBe("confirmed");
+    expect(announced(t.tail).length).toBe(1);
+    expect(noticed(t.tail).length).toBe(1);
+    expect(toConfirmed().length).toBe(1);
+    t.db.close();
+  });
+
+  test("the scrape lists the tail before discovery's turn: the find is still announced once", async () => {
+    const t = swapCapturedTail();
+    at(t.readAt);
+    await runVerifierTick(t.db, t.fleet.verifier);
+    at(t.readAt + 30);
+    sheetScrapeLists(t.db, t.tail);
+    at(t.readAt + 60);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+
+    expect(t.checks().map((c) => c.by)).toEqual(["verifier"]);
+    expect(t.status()).toBe("confirmed");
+    expect(announced(t.tail).length).toBe(1);
+    expect(noticed(t.tail).length).toBe(1);
+    expect(toConfirmed().length).toBe(1);
+    t.db.close();
+  });
+
+  test("the scrape's reconcile leaves the status to discovery's turn", async () => {
+    const t = swapCapturedTail();
+    at(t.readAt);
+    await runVerifierTick(t.db, t.fleet.verifier);
+    at(t.readAt + 30);
+    sheetScrapeLists(t.db, t.tail);
+    expect(t.status()).not.toBe("confirmed");
+    expect(toConfirmed().length).toBe(0);
+    const listing = t.db
+      .query("SELECT verified_wifi FROM starlink_planes WHERE TailNumber = ?")
+      .get(t.tail) as { verified_wifi: string | null };
+    expect(listing.verified_wifi).toBe("Starlink");
+    t.db.close();
+  });
+
+  test("another scrape and turn announce nothing more", async () => {
+    const t = swapCapturedTail();
+    at(t.readAt);
+    await runVerifierTick(t.db, t.fleet.verifier);
+    at(t.readAt + 30);
+    sheetScrapeLists(t.db, t.tail);
+    at(t.readAt + 60);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    at(t.readAt + 90);
+    sheetScrapeLists(t.db, t.tail);
+    t.db
+      .query("UPDATE united_fleet SET next_check_after = ? WHERE tail_number = ?")
+      .run(t.readAt + 90, t.tail);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    at(t.readAt + 2 * HOUR);
+    sheetScrapeLists(t.db, t.tail);
+
+    expect(t.checks().map((c) => c.by)).toEqual(["verifier"]);
+    expect(t.status()).toBe("confirmed");
+    expect(announced(t.tail).length).toBe(1);
+    expect(noticed(t.tail).length).toBe(1);
+    expect(toConfirmed().length).toBe(1);
+    t.db.close();
+  });
+
+  test("with no discovery turn inside the hour, the heal confirms the listing as before", async () => {
+    const t = swapCapturedTail();
+    at(t.readAt);
+    await runVerifierTick(t.db, t.fleet.verifier);
+    at(t.readAt + HOUR + 60);
+    sheetScrapeLists(t.db, t.tail);
+    expect(t.status()).toBe("confirmed");
+    expect(toConfirmed().length).toBe(1);
+    t.db.close();
+  });
+});
+
 describe("what still reads", () => {
   test("a verifier reading that leaves the consensus short of Starlink leaves discovery's turn", async () => {
     const t = refittedTail();
