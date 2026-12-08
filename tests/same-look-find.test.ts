@@ -558,7 +558,7 @@ describe("what still reads", () => {
     t.db.close();
   });
 
-  test("a find whose reading is over an hour old is read again before it is announced", async () => {
+  test("a find whose reading is over an hour old is announced from it, not read again", async () => {
     const t = refittedTail();
     at(t.readAt);
     await runVerifierTick(t.db, t.fleet.verifier);
@@ -566,8 +566,64 @@ describe("what still reads", () => {
     at(later);
     t.fleet.refreshFlights(t.db, later);
     await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    expect(t.reads().map((c) => c.by)).toEqual(["verifier"]);
+    expect(t.row().starlink_status).toBe("confirmed");
+    expect(announced(t.tail).length).toBe(1);
+    expect(noticed(t.tail).length).toBe(1);
+    t.db.close();
+  });
+
+  test("a confirmed tail with no reading in the hour is read on its turn", async () => {
+    const t = refittedTail();
+    at(t.readAt);
+    await runVerifierTick(t.db, t.fleet.verifier);
+    at(t.readAt + 60);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    const later = t.readAt + 8 * DAY;
+    at(later);
+    t.fleet.refreshFlights(t.db, later);
+    t.db
+      .query("UPDATE united_fleet SET next_check_after = ? WHERE tail_number = ?")
+      .run(later, t.tail);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
     expect(t.reads().map((c) => c.by)).toEqual(["verifier", "discovery"]);
     expect(announced(t.tail).length).toBe(1);
+    t.db.close();
+  });
+
+  test("an older newest reading of another provider makes no find", async () => {
+    const t = agedOutTail();
+    t.db
+      .query(
+        `INSERT INTO starlink_verification_log
+           (tail_number, source, checked_at, has_starlink, wifi_provider, aircraft_type, flight_number, route, error, tail_confirmed, airline)
+         VALUES (?, 'united', ?, 0, 'None', 'Boeing 737-900', 'UA5000', 'SFO-EWR', NULL, 1, 'UA')`
+      )
+      .run(t.tail, T0 - DAY);
+    at(t.agedAt);
+    sheetScrapeLists(t.db, t.tail);
+    at(t.agedAt + HOUR);
+    sheetScrapeLists(t.db, t.tail);
+    t.db
+      .query("UPDATE united_fleet SET next_check_after = ? WHERE tail_number = ?")
+      .run(t.agedAt + HOUR, t.tail);
+    at(t.agedAt + HOUR + 90);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    // Not taken from the reading: discovery's turn reads the page.
+    expect(t.checks().map((c) => c.by)).toEqual(["discovery"]);
+    t.db.close();
+  });
+
+  test("a stalled discovery holds an aged find out of the roster for an hour at most", () => {
+    const t = agedOutTail();
+    at(t.agedAt);
+    sheetScrapeLists(t.db, t.tail);
+    at(t.agedAt + HOUR);
+    sheetScrapeLists(t.db, t.tail);
+    expect(t.row().starlink_status).toBe("unknown");
+    at(t.agedAt + 2 * HOUR + 60);
+    sheetScrapeLists(t.db, t.tail);
+    expect(t.row().starlink_status).toBe("confirmed");
     t.db.close();
   });
 });

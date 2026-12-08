@@ -1324,15 +1324,6 @@ describe("the jobs under the ceiling", () => {
           );
         },
       ],
-      [
-        "the roster does not hold it confirmed",
-        (tail) => {
-          lastReadAt(tail, T0 - 20 * HOUR);
-          db.query("UPDATE united_fleet SET starlink_status = 'unknown' WHERE tail_number = ?").run(
-            tail
-          );
-        },
-      ],
     ])("it is checked as before when %s", async (_why, arrange) => {
       setup({ equipped: 1, unequipped: 0 });
       const [tail] = fleet.equipped;
@@ -1343,6 +1334,27 @@ describe("the jobs under the ceiling", () => {
       expect(stats).toMatchObject({ checked: 1, deferred: 0, held: null });
       expect(fleet.checks.map((c) => c.tail)).toEqual([tail]);
       expect(state().used).toBe(usedBefore + 1);
+    });
+
+    // Its consensus is Starlink and its newest reading showed it: a find that
+    // reading made, confirmed and announced from it (takeTurnFromSameLook).
+    test("one the roster does not hold confirmed is confirmed from its reading, with no check", async () => {
+      setup({ equipped: 1, unequipped: 0 });
+      const [tail] = fleet.equipped;
+      dueNow(tail);
+      lastReadAt(tail, T0 - 20 * HOUR);
+      db.query("UPDATE united_fleet SET starlink_status = 'unknown' WHERE tail_number = ?").run(
+        tail
+      );
+      const usedBefore = state().used;
+      const stats = await runDiscoveryBatch(db, 1, fleet.discovery);
+      expect(stats).toMatchObject({ checked: 0, deferred: 1, held: null });
+      expect(fleet.checks).toEqual([]);
+      expect(state().used).toBe(usedBefore);
+      const row = db
+        .query("SELECT starlink_status FROM united_fleet WHERE tail_number = ?")
+        .get(tail) as { starlink_status: string };
+      expect(row.starlink_status).toBe("confirmed");
     });
   });
 
