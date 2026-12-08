@@ -217,9 +217,9 @@ export function queueReachMs(
 // alone, by passes back to back that run long: with the updater, a pass that
 // Google extended five times lost one lookup of 44, and at half a second a
 // card one extended once lost one of 40. An IPv4 address new to every lookup
-// still looks like as many people arriving: the replay test names that
-// limit. An IPv6 caller walking its /64 is one caller, with one share and one
-// hold (lookupShareKey).
+// still looks like as many people arriving: the replay test names that limit.
+// An IPv6 caller walking its /64 is one caller, with one share and one hold
+// (lookupShareKey).
 export const REFUSED_HOLD_SEC = 60;
 export const SELF_FILLED_PLACES = 2;
 // Whole seconds, so one to two.
