@@ -99,7 +99,7 @@ describe("the stored account", () => {
     expect(getRecentShopExits(db, "UA").map((r) => r.tail)).toEqual(["N37601"]);
   });
 
-  test("our first clean Starlink read since the count is the day united.com showed it", () => {
+  test("our first clean Starlink read since the count is the day our check first read it", () => {
     const db = makeFreshDb();
     listedJet(db, "N37602", NOW - 4 * DAY_SEC);
     exitSeen(db, "N37602", NOW - 3.5 * DAY_SEC, NOW - 4.2 * DAY_SEC);
@@ -247,12 +247,12 @@ describe("the pages", () => {
     const html = await res.text();
     const body = words(html);
     expect(body).toMatch(
-      /Left the fit line MLB \(Melbourne, FL\) on UA3875 ?, \w{3} \d{1,2} · Counted \w{3} \d{1,2} · united\.com first showed Starlink \w{3} \d{1,2}/
+      /Left the fit line MLB \(Melbourne, FL\) on UA3875 ?, \w{3} \d{1,2} · Counted \w{3} \d{1,2} · Our check of united\.com first read Starlink \w{3} \d{1,2}/
     );
-    expect(body).toContain("gives that line's local dates");
-    // The plane taken back is no install, and its row says nothing of leaving.
-    const taken = body.slice(body.indexOf("N37612"));
-    expect(taken).not.toContain("Left the fit line");
+    expect(body).toContain("gives every date as that line's local day");
+    expect(body).not.toContain("first showed Starlink");
+    // The plane taken back is no install: one row tells a fit line's dates.
+    expect(body.split("Left the fit line").length - 1).toBe(1);
     expect(html).toMatch(
       /<script src="\/static\/newly-equipped\.[a-z0-9]+\.js" defer=""><\/script>/
     );
@@ -275,7 +275,101 @@ describe("the pages", () => {
     const panel = body.slice(body.indexOf("Left the fit line, last 14 days"));
     expect(body).toContain("Left the fit line, last 14 days");
     expect(panel).toContain("N37611");
-    expect(panel).toMatch(/united\.com first showed Starlink/);
+    expect(panel).toMatch(/Our check of united\.com first read Starlink/);
+    expect(panel).toContain("can be days after the airline's site first showed it");
     expect(panel.slice(0, panel.indexOf("local day"))).not.toContain("N37612");
+  });
+});
+
+describe("one clock on a row", () => {
+  /**
+   * The usual path, pinned to US-evening hours: held as Viasat, listed at
+   * 02:10 UTC (21:10 the evening before at Melbourne), its ferry out 20 h
+   * later, then one Starlink read at 01:30 UTC two days on, which the
+   * first-read rule counts (as applyFirstRead leaves the rows), and a first
+   * passenger flight at 03:00 UTC. In UTC every one of those lands a day
+   * after its Melbourne day.
+   */
+  const LISTED = Math.floor((NOW - 3 * DAY_SEC) / DAY_SEC) * DAY_SEC + 2 * HOUR + 10 * 60;
+  const FERRY = LISTED + 20 * HOUR;
+  const READ = LISTED + 2 * DAY_SEC - 40 * 60;
+  const FLOWN = FERRY + DAY_SEC + 5 * HOUR - 10 * 60;
+  const local = (sec: number) => utcDay(sec - 5 * HOUR);
+  const md = (day: string) =>
+    new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      timeZone: "UTC",
+    });
+
+  function eveningPlane(): Database {
+    const db = makeFreshDb();
+    listedJet(db, "N37699", LISTED);
+    db.query("UPDATE united_fleet SET verified_wifi = 'Viasat' WHERE tail_number = 'N37699'").run();
+    exitSeen(db, "N37699", FERRY, LISTED - HOUR);
+    unitedRead(db, "N37699", READ, true);
+    db.query("UPDATE starlink_planes SET verified_wifi = NULL WHERE TailNumber = 'N37699'").run();
+    db.query(
+      `UPDATE united_fleet SET starlink_status = 'unknown', verified_wifi = NULL,
+         first_read_counted_at = ? WHERE tail_number = 'N37699'`
+    ).run(READ);
+    db.query(
+      `INSERT INTO first_flights (tail_number, airline, flight_number, origin, destination, departed_at, recorded_at)
+       VALUES ('N37699', 'UA', 'UAL1234', 'IAH', 'SFO', ?, ?)`
+    ).run(FLOWN, FLOWN + HOUR);
+    return db;
+  }
+
+  test("the fixture is the case the old lines split", () => {
+    // Each instant's UTC day is a day after its Melbourne day.
+    for (const sec of [LISTED, READ, FLOWN]) expect(utcDay(sec)).not.toBe(local(sec));
+    const row = installRow(eveningPlane(), "N37699");
+    expect(row?.first_read_at).toBe(READ);
+    expect(row?.DateFound).toBe(utcDay(LISTED));
+    const t = shopExitTimelineOf(row);
+    expect(t?.countedAt).toBe(LISTED);
+    expect(t?.confirmedAt).toBe(READ);
+  });
+
+  test("the log row names each instant by one day, Melbourne's", async () => {
+    const res = await createApp(eveningPlane()).dispatch(req("/newly-equipped", HOST));
+    const body = words(await res.text());
+    const row = body.slice(body.indexOf("N37699"), body.indexOf("the count is taken back"));
+    expect(row).toContain(`Found ${md(local(LISTED))}, `);
+    expect(row).toContain(`Counted ${md(local(LISTED))} ·`);
+    expect(row).toContain(`first read Starlink ${md(local(READ))}`);
+    expect(row).toContain(`read Starlink on ${local(READ)}.`);
+    expect(row).toMatch(new RegExp(`UA1234 IAH → SFO ?, ${md(local(FLOWN))}`));
+    // What the UTC days made of the same instants.
+    expect(row).not.toContain(`Found ${md(utcDay(LISTED))}`);
+    expect(row).not.toContain(`read Starlink on ${utcDay(READ)}`);
+    expect(row).not.toMatch(new RegExp(`SFO ?, ${md(utcDay(FLOWN))}`));
+  });
+
+  test("the feed entry names each instant by one day, Melbourne's", async () => {
+    const res = await createApp(eveningPlane()).dispatch(req("/feed.xml", HOST));
+    const xml = readableText((await res.text()).replace(/&apos;/g, "'"));
+    const entry = xml.slice(xml.indexOf("<entry>"), xml.indexOf("</entry>"));
+    expect(entry).toContain(`<updated>${local(LISTED)}T12:00:00Z</updated>`);
+    expect(entry).toContain(`This tracker counted it on ${local(LISTED)}, not necessarily`);
+    expect(entry).toContain(`counted by this tracker on ${local(LISTED)}`);
+    expect(entry).toContain(`first read Starlink on it on ${local(READ)}`);
+    expect(entry).toContain(`read Starlink on ${local(READ)}.`);
+    expect(entry).toContain(`UA1234 IAH → SFO on ${local(FLOWN)}.`);
+    // What the UTC days made of the same instants.
+    expect(entry).not.toContain(`counted it on ${utcDay(LISTED)}`);
+    expect(entry).not.toContain(`read Starlink on ${utcDay(READ)}`);
+    expect(entry).not.toContain(`SFO on ${utcDay(FLOWN)}`);
+    expect(entry).not.toContain(`<updated>${utcDay(LISTED)}`);
+  });
+
+  test("a row with no fit-line dates keeps its UTC days", async () => {
+    const db = eveningPlane();
+    db.query(
+      "UPDATE united_fleet SET shop_exit_at = NULL, shop_exit_station = NULL WHERE tail_number = 'N37699'"
+    ).run();
+    const body = words(await (await createApp(db).dispatch(req("/newly-equipped", HOST))).text());
+    expect(body).not.toContain("Left the fit line");
+    expect(body).toContain(`read Starlink on ${utcDay(READ)}.`);
   });
 });

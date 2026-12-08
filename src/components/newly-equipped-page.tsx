@@ -2,7 +2,12 @@ import { aircraftName } from "../airlines/aircraft-families";
 import { marketingFlightNumber } from "../airlines/flight-number";
 import { AIRLINES, type SiteConfig, verifierReadsWifi } from "../airlines/registry";
 import { firstReadNote } from "../database/first-read";
-import { shopExitFactsOf, shopExitNote, shopExitTimelineOf } from "../database/shop-exit";
+import {
+  shopExitDay,
+  shopExitFactsOf,
+  shopExitNote,
+  shopExitTimelineOf,
+} from "../database/shop-exit";
 import type { FirstFlight, PerAirlineStat, RecentInstall, ReportedInstall } from "../types";
 import { reportedClause, takenBackSentences } from "../utils/reported-reason";
 import { PROVIDER_LABEL } from "./fleet/providers";
@@ -87,7 +92,7 @@ export function listedNote(site = "united.com"): string {
 
 /** The footer's sentence while a row tells its fit-line dates. */
 export const SHOP_EXIT_DATE_NOTE =
-  "A row that left a fit line gives that line's local dates: the ferry out, the day we counted it, and the day our check of the airline's site first read Starlink on it.";
+  "A row that left a fit line gives every date as that line's local day: the ferry out, the day we counted it (its found date), and the day our own check of the airline's site first read Starlink on it, which can be days after the site first showed it.";
 
 /** The footer's second sentence, shown while a marked row is on the page. */
 export const LISTED_DATE_NOTE =
@@ -108,6 +113,12 @@ function InstallRow({
   const listed = listedNotYetVerified(install);
   const exit = shopExitFactsOf(install);
   const timeline = shopExitTimelineOf(install);
+  // A row that tells a fit line's dates names every day in that line's clock
+  // (shopExitDay); its found day is the day we counted it.
+  const dayOf = timeline ? (sec: number) => shopExitDay(timeline, sec) : undefined;
+  const found = timeline
+    ? shopExitDay(timeline, timeline.countedAt)
+    : install.DateFound.slice(0, 10);
   return (
     <div
       id={install.TailNumber}
@@ -119,9 +130,7 @@ function InstallRow({
         <span className="text-xs text-secondary">{aircraftName(install.Aircraft)}</span>
         {operator && <span className="text-xs text-muted hidden sm:inline">{operator}</span>}
         {listed && <span className="text-xs text-secondary">{PROVIDER_LABEL.starlink_listed}</span>}
-        <span className="text-xs text-muted tabular-nums ml-auto">
-          Found {shortDate(install.DateFound.slice(0, 10))}
-        </span>
+        <span className="text-xs text-muted tabular-nums ml-auto">Found {shortDate(found)}</span>
       </div>
       {timeline && (
         <div className="text-xs text-muted mt-1">
@@ -135,12 +144,12 @@ function InstallRow({
         <div className="text-xs text-muted mt-1">
           First seen flying Starlink:{" "}
           <span className="font-mono text-secondary">{firstFlightLabel(first)}</span>,{" "}
-          {monthDay(first.departed_at)}
+          {monthDay(dayOf ? dayOf(first.departed_at) : first.departed_at)}
         </div>
       )}
       {install.first_read_at ? (
         <div className="text-xs text-muted mt-1">
-          {firstReadNote(install.first_read_at, AIRLINES[install.airline]?.verifySite)}
+          {firstReadNote(install.first_read_at, AIRLINES[install.airline]?.verifySite, dayOf)}
         </div>
       ) : exit ? (
         <div className="text-xs text-muted mt-1">

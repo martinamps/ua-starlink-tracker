@@ -379,6 +379,16 @@ export function shopExitTimelineOf(
 }
 
 /**
+ * The one clock of a row or feed entry that tells a timeline: every day it
+ * names, its own "found" day, a first flight and a first read among them, is
+ * the fit line's local day (YYYY-MM-DD). Each instant then has one day on
+ * the row, whichever sentence names it.
+ */
+export function shopExitDay(t: ShopExitTimeline, sec: number): string {
+  return stationDay(t.exit, sec);
+}
+
+/**
  * The timeline's days (YYYY-MM-DD), each the fit line's local day, so the
  * three read in one clock and a late-evening ferry keeps its own day.
  * `departed` is false while the ferry is still ahead: our flight data lists
