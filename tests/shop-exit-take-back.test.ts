@@ -37,7 +37,8 @@ import {
 import { DAY_SEC, unixNow } from "../src/database/sql/windows";
 import { createApp } from "../src/server/app";
 import { flownDepartures } from "../src/server/flown-answer";
-import { flownDescription, flownSummary } from "../src/utils/ics";
+import { airportLocalDate } from "../src/utils/airport-tz";
+import { buildFlownWatchIcs, flownDescription, flownSummary } from "../src/utils/ics";
 import { makeFreshDb, readableText, req } from "./helpers";
 
 const HOUR = 3600;
@@ -94,6 +95,19 @@ function lapse(db: Database, tail: string, departsAt = NOW - 6 * DAY_SEC): void 
     `UPDATE united_fleet SET shop_exit_at = ?, shop_exit_seen_at = ?, sheet_listed_at = ?
      WHERE tail_number = ?`
   ).run(departsAt, departsAt - 6 * HOUR, departsAt - HOUR, tail);
+}
+
+/**
+ * The logged flight, moved inside the lapsed count's five days (lapse puts
+ * them at 6 to 1 days ago): read and flown 5 days ago, while it stood.
+ */
+function flownInWindow(db: Database, tail: string): void {
+  const departs = NOW - 5 * DAY_SEC + 2 * HOUR;
+  db.query(
+    `UPDATE flight_assignment_log SET first_seen = ?, starlink_read_at = ?, departure_time = ?,
+       arrival_time = ?, last_seen = ?
+     WHERE tail_number = ?`
+  ).run(NOW - 5 * DAY_SEC, NOW - 5 * DAY_SEC, departs, departs + 5 * HOUR, departs, tail);
 }
 
 const stamp = (db: Database, tail: string) =>
@@ -155,6 +169,7 @@ describe("a flight flown while a shop-exit count stood", () => {
     const db = makeFreshDb();
     const departs = flownOnExit(db, "N37602");
     lapse(db, "N37602");
+    flownInWindow(db, "N37602");
     expect(counted(db, "N37602")).toBe(false);
     const [h] = getFlownAssignmentHistory(
       db,
@@ -165,7 +180,8 @@ describe("a flight flown while a shop-exit count stood", () => {
     expect(h).toMatchObject({
       starlink: null,
       starlink_taken_back: true,
-      starlink_taken_back_at: NOW - DAY_SEC,
+      // Day five, at Melbourne's own calendar.
+      starlink_taken_back_on: airportLocalDate("MLB", NOW - DAY_SEC),
     });
     // The stored flag is untouched: only the reader's answer changes.
     expect(
@@ -182,31 +198,60 @@ describe("a flight flown while a shop-exit count stood", () => {
       history: [h],
       now: NOW,
     } as Parameters<typeof flownDescription>[0]).join("\n");
-    expect(description).toContain("a count since taken back on");
+    expect(description).toContain(
+      `a count since taken back on ${airportLocalDate("MLB", NOW - DAY_SEC)}`
+    );
+    // The final calendar moves on, so an app that held "Starlink ✅" takes the change.
+    const ics = buildFlownWatchIcs({
+      canonicalHost: HOST,
+      fn: "UA100",
+      date: departureLocalDate("KSFO", departs),
+      history: [h],
+      now: NOW,
+    } as Parameters<typeof buildFlownWatchIcs>[0]);
+    expect(ics).toContain("SEQUENCE:1501");
     expect(description).not.toContain("it was listed with Starlink at the time");
 
     const { departures } = flownDepartures([h], () => ({ aircraft: null, href: null }));
     expect(departures[0]).toMatchObject({
       starlink: null,
-      starlinkTakenBack: { at: NOW - DAY_SEC },
+      starlinkTakenBack: { on: airportLocalDate("MLB", NOW - DAY_SEC) },
       listedSince: null,
     });
     db.close();
   });
 
-  test("a count our reads upheld keeps the flight's flag", () => {
+  test("a count our reads met before its end keeps the flight's flag, even if the plane later reads negative", () => {
     const db = makeFreshDb();
     const departs = flownOnExit(db, "N37603");
     lapse(db, "N37603");
+    flownInWindow(db, "N37603");
     db.query(
-      "UPDATE starlink_planes SET verified_wifi = 'Starlink' WHERE TailNumber = 'N37603'"
-    ).run();
-    db.query(
-      "UPDATE united_fleet SET starlink_status = 'confirmed', verified_wifi = 'Starlink' WHERE tail_number = 'N37603'"
-    ).run();
+      `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink, wifi_provider, tail_confirmed, airline)
+       VALUES ('N37603', 'united', ?, 1, 'Starlink', 1, 'UA')`
+    ).run(NOW - 3 * DAY_SEC);
+    // Months on, the plane settles negative: the flight's day still stands.
+    expect(counted(db, "N37603")).toBe(false);
     const [h] = getAssignmentHistory(db, ["UA"], ["UA100"], departureLocalDate("KSFO", departs));
     expect(h.starlink).toBe(1);
     expect(h.starlink_taken_back).toBeUndefined();
+    db.close();
+  });
+
+  test("a count taken back stays so for the flight, even once a later read verifies the plane", () => {
+    const db = makeFreshDb();
+    const departs = flownOnExit(db, "N37606");
+    lapse(db, "N37606");
+    flownInWindow(db, "N37606");
+    db.query(
+      "UPDATE starlink_planes SET verified_wifi = 'Starlink' WHERE TailNumber = 'N37606'"
+    ).run();
+    db.query(
+      "UPDATE united_fleet SET starlink_status = 'confirmed', verified_wifi = 'Starlink' WHERE tail_number = 'N37606'"
+    ).run();
+    expect(counted(db, "N37606")).toBe(true);
+    const [h] = getAssignmentHistory(db, ["UA"], ["UA100"], departureLocalDate("KSFO", departs));
+    expect(h).toMatchObject({ starlink: null, starlink_taken_back: true });
     db.close();
   });
 
@@ -241,11 +286,11 @@ describe("a flight flown while a shop-exit count stood", () => {
          starlink_shop_exit)
        VALUES ('UA', 'UA200', '2026-01-02', 'KSFO', 'KEWR', 'N37605', 1, ?, ?, ?, ?, ?, 1)`
     ).run(
-      NOW - 9 * DAY_SEC,
-      NOW - 9 * DAY_SEC + 5 * HOUR,
-      NOW - 10 * DAY_SEC,
-      NOW - 9 * DAY_SEC,
-      NOW - 10 * DAY_SEC
+      NOW - 5 * DAY_SEC + 2 * HOUR,
+      NOW - 5 * DAY_SEC + 7 * HOUR,
+      NOW - 5 * DAY_SEC,
+      NOW - 5 * DAY_SEC + 2 * HOUR,
+      NOW - 5 * DAY_SEC
     );
     const [h] = getFlownAssignmentHistory(db, ["UA"], ["UA200"], "2026-01-02");
     expect(h).toMatchObject({ starlink: null, starlink_taken_back: true });
@@ -261,7 +306,7 @@ describe("the words that take a count back", () => {
   test("while it stands: what our checks have read, and the day it ends, at the station's dates", () => {
     const note = shopExitNote(facts);
     expect(note).toContain("on 2026-12-06");
-    expect(note).toContain("Our checks of united.com have not read Starlink on it yet");
+    expect(note).toContain("Our checks of united.com have not confirmed Starlink on it yet");
     expect(note).toContain("Unless our checks confirm Starlink on it by 2026-12-11");
     expect(note).not.toContain("still shows another provider");
   });
@@ -368,7 +413,7 @@ describe("the ferry's clock", () => {
     db.close();
   });
 
-  test("the lookup carries the real departure, or an estimate that puts the schedule back", () => {
+  test("the lookup carries the real departure, never an estimate", () => {
     const leg = (time: { scheduled: number; real?: number | null; estimated?: number | null }) => ({
       identification: {
         id: null,
@@ -388,8 +433,10 @@ describe("the ferry's clock", () => {
     const parse = (l: ReturnType<typeof leg>) =>
       parseUpcomingFlights([l] as unknown as Parameters<typeof parseUpcomingFlights>[0], NOW)[0];
     expect(parse(leg({ scheduled: NOW - HOUR, real: NOW - 1800 })).departed_at).toBe(NOW - 1800);
-    expect(parse(leg({ scheduled: NOW + HOUR, estimated: NOW + 2 * HOUR })).departed_at).toBe(
-      NOW + 2 * HOUR
+    // A late estimate is no departure: stored, it would make an on-time ferry
+    // look withdrawn to the next lookup.
+    expect("departed_at" in parse(leg({ scheduled: NOW + HOUR, estimated: NOW + 2 * HOUR }))).toBe(
+      false
     );
     expect("departed_at" in parse(leg({ scheduled: NOW + HOUR, estimated: NOW + 1800 }))).toBe(
       false
@@ -468,6 +515,42 @@ describe("the ferry's clock", () => {
     noteShopExit(db, "N37635", "UA", [ferryLeg(NOW + 2 * HOUR)], NOW - HOUR);
     noteShopExit(db, "N37635", "UA", [revenueLeg(NOW + DAY_SEC)], NOW);
     expect(stamp(db, "N37635").shop_exit_withdrawn_at).toBeNull();
+    db.close();
+  });
+
+  test("a ferry first seen more than three days ahead keeps its own time at the next lookup", () => {
+    const db = makeFreshDb();
+    listedJet(db, "N37637", { listedAt: NOW + 2 * DAY_SEC });
+    noteShopExit(db, "N37637", "UA", [ferryLeg(NOW + 4 * DAY_SEC)], NOW);
+    noteShopExit(db, "N37637", "UA", [ferryLeg(NOW + 4 * DAY_SEC)], NOW + HOUR);
+    expect(stamp(db, "N37637")).toMatchObject({
+      shop_exit_seen_at: NOW,
+      shop_exit_at: NOW + 4 * DAY_SEC,
+    });
+    // Put back further, it stays where it stood; brought forward, it moves.
+    noteShopExit(db, "N37637", "UA", [ferryLeg(NOW + 4 * DAY_SEC + 12 * HOUR)], NOW + 2 * HOUR);
+    expect(stamp(db, "N37637").shop_exit_at).toBe(NOW + 4 * DAY_SEC);
+    noteShopExit(db, "N37637", "UA", [ferryLeg(NOW + 3 * DAY_SEC + 12 * HOUR)], NOW + 3 * HOUR);
+    expect(stamp(db, "N37637").shop_exit_at).toBe(NOW + 3 * DAY_SEC + 12 * HOUR);
+    db.close();
+  });
+
+  test("a ferry withdrawn before the sheet lists the plane leaves no correction: it never counted", () => {
+    const db = makeFreshDb();
+    listedJet(db, "N37638");
+    // Not listed yet when the ferry is seen, two days ahead, and withdrawn.
+    db.query("UPDATE united_fleet SET sheet_listed_at = NULL WHERE tail_number = 'N37638'").run();
+    noteShopExit(db, "N37638", "UA", [ferryLeg(NOW + 2 * DAY_SEC)], NOW - 2 * HOUR);
+    noteShopExit(db, "N37638", "UA", [revenueLeg(NOW + 3 * DAY_SEC)], NOW - HOUR);
+    expect(stamp(db, "N37638").shop_exit_withdrawn_at).toBe(NOW - HOUR);
+    // Then the sheet lists it, within three days of the ferry's time.
+    db.query("UPDATE united_fleet SET sheet_listed_at = ? WHERE tail_number = 'N37638'").run(NOW);
+    expect(counted(db, "N37638")).toBe(false);
+    const row = getListedNotCounted(db, "UA", { scope: "tail" }).find(
+      (r) => r.TailNumber === "N37638"
+    );
+    expect(row).toBeDefined();
+    expect(row?.shop_exit_taken_back ?? null).toBeNull();
     db.close();
   });
 

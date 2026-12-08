@@ -109,7 +109,7 @@ export function flownDepartures(
             ? null
             : listedSince(record.tail_number),
         ...(record.starlink_taken_back
-          ? { starlinkTakenBack: { at: record.starlink_taken_back_at ?? null } }
+          ? { starlinkTakenBack: { on: record.starlink_taken_back_on ?? null } }
           : {}),
         lastSeen: record.last_seen,
         confirmed,
