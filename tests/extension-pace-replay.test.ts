@@ -530,35 +530,48 @@ describe("our extension on a slower connection", () => {
     }
   });
 
-  test("slower than a plane's wifi, a 2.x user's pass may run paced, and gets what it got before", async () => {
-    // At 1.75 s a card and slower each card finds a place without a refusal
-    // between, so a pass's asks run past PACED_RUN_ASKS and it is held
-    // (lookup-budget.ts). Held, it still takes every place free now. Each
-    // count is what it got before paced runs counted, without and with the
-    // updater.
-    const SLOW: [number, string[], string[]][] = [
-      [1_750, ["53 of 84", "48 of 84"], ["54 of 280", "54 of 280"]],
-      [2_000, ["53 of 84", "53 of 84"], ["54 of 280", "54 of 280"]],
-      [3_000, ["53 of 84", "53 of 84"], ["55 of 280", "55 of 280"]],
+  test("one slow page alone gets the live answers it got before paced runs counted", async () => {
+    // At 1.75 s a card and slower each card finds a place behind the pass's
+    // own, never refused, so its asks run past PACED_RUN_ASKS
+    // (lookup-budget.ts). Held whatever the slot ahead, the pass's own two
+    // lookups filled the two places it could still reach: from its eighth card
+    // every second one was refused, 12 cards at 2 s gave 9 live answers of 12.
+    // Replays of many passes missed it, since past its share a card refused
+    // gives its lookup to a later pass. So one pass, on a fresh share: alone,
+    // and with the updater at 45 start times half a second apart, the answers
+    // summed. Each count is what it got before (live / refused a place /
+    // refused by the shared bucket).
+    const PAGES: [string, LookupAsker, number, number, string, string][] = [
+      ["a 2.x user, 12 cards", extension(), 12, 1_750, "12/0/0", "377 of 540"],
+      ["a 2.x user, 12 cards", extension(), 12, 2_000, "12/0/0", "391 of 540"],
+      ["a 2.x user, 12 cards", extension(), 12, 3_000, "12/0/0", "421 of 540"],
+      ["a 2.x user, 40 cards", extension(), 40, 1_750, "26/0/14", "856 of 1800"],
+      ["a 2.x user, 40 cards", extension(), 40, 2_000, "26/0/14", "930 of 1800"],
+      ["a 2.x user, 40 cards", extension(), 40, 3_000, "28/0/12", "1160 of 1800"],
+      ["an assistant, 12 flights", assistant, 12, 2_000, "12/0/0", "391 of 540"],
     ];
-    for (const [nextCardMs, six, forty] of SLOW) {
-      const short = await both(
-        (r, o) => {
-          for (const at of every(15_000)) pass(r, extension(), at, 6, o);
-        },
-        { nextCardMs }
-      );
-      const long = await both(
-        (r, o) => {
-          for (const at of every(30_000)) pass(r, extension(), at, 40, o);
-        },
-        { nextCardMs }
-      );
+    for (const [who, asker, cards, nextCardMs, alone, withUpdater] of PAGES) {
+      const one = async (updater: boolean, atMs: number) => {
+        const replay = new Replay({ updater, nextCardMs });
+        const outcomes: Outcome[] = [];
+        pass(replay, asker, atMs, cards, outcomes);
+        await replay.run();
+        return outcomes;
+      };
+      const o = await one(false, T0_MS);
+      const count = (k: Outcome) => o.filter((x) => x === k).length;
+      let got = 0;
+      let all = 0;
+      for (let k = 0; k < 45; k++) {
+        const phased = await one(true, T0_MS + k * 500);
+        got += asked(phased);
+        all += phased.length;
+      }
+      const seen = [`${count("asked")}/${count("queue")}/${count("bucket")}`, `${got} of ${all}`];
       console.log(
-        `extension at ${nextCardMs} ms a card: six-card passes ${short.lookups.join(" / ")}, forty-card passes ${long.lookups.join(" / ")}`
+        `extension, one page alone, ${who} at ${nextCardMs} ms a card: ${seen.join(", ")}`
       );
-      expect(short.lookups).toEqual(six);
-      expect(long.lookups).toEqual(forty);
+      expect(seen).toEqual([alone, withUpdater]);
     }
   }, 60_000);
 

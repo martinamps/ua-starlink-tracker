@@ -577,12 +577,15 @@ describe("hostile shapes of the same burst", () => {
   test("a caller in our extension's dress asking a flight every 2 s from one address is held by its pace", async () => {
     // Never refused, it was never held: once the updater's slots pushed its
     // places to the far end of the queue, it kept all three, and a person was
-    // shed at 30 of these 70 seconds (lookup-budget.ts, PACED_RUN_ASKS).
+    // shed at 30 of these 70 seconds (lookup-budget.ts, PACED_RUN_ASKS); at
+    // 2.1 s apart, 12. Asking a little faster than the slots, at 1.9 s, it
+    // walks to the far end behind its own lookups, which the pace hold leaves
+    // alone: 10, as before. Logged, not held.
     const seconds = 70;
     const own = (await personAtEachSecond(burster, { updater: true })).shedAt.length;
     const dressed: LookupAsker = { caller: "extension", key: `ext:${BURSTER}` };
     const counts: Record<string, number> = {};
-    for (const everyMs of [1_900, 2_000, 2_100]) {
+    for (const everyMs of [2_000, 2_100]) {
       const { shedAt } = await personAtEachSecond(dressed, {
         updater: true,
         shape: steady(everyMs, 30),
@@ -590,6 +593,11 @@ describe("hostile shapes of the same burst", () => {
       });
       counts[`${everyMs} ms`] = shedAt.length;
     }
+    const faster = await personAtEachSecond(dressed, {
+      updater: true,
+      shape: steady(1_900, 30),
+      seconds,
+    });
     // Split over three addresses, each asks a flight every 6 s with nothing in
     // hand: three people, to any one address's past. Logged, not held.
     const split = await personAtEachSecond(splitOver(3, "extension"), {
@@ -598,7 +606,7 @@ describe("hostile shapes of the same burst", () => {
       seconds,
     });
     console.log(
-      `steady caller in our extension's dress, with the updater: a person shed at ${JSON.stringify(counts)} of ${seconds} seconds; split over three at 2 s, ${split.shedAt.length}; 1 Dec's own ${own} of ${BURST_SEC}`
+      `steady caller in our extension's dress, with the updater: a person shed at ${JSON.stringify(counts)} of ${seconds} seconds; at 1.9 s, ${faster.shedAt.length}; split over three at 2 s, ${split.shedAt.length}; 1 Dec's own ${own} of ${BURST_SEC}`
     );
     for (const shed of Object.values(counts)) expect(shed).toBeLessThanOrEqual(own);
   }, 120_000);

@@ -253,33 +253,46 @@ export const REFUSED_RUN_COUNT = 40;
 // seconds shed (36 before the shared bucket's reserve). It took a place every
 // time, so nothing held it.
 //
-// A pass of ours is not like that. Three cards each ask a moment after an
-// answer, so the queue full of its own refuses the next card, and a pass
-// meets a refusal or two between its places. So a
-// fan-out caller that asks PACED_RUN_ASKS times in a row while another of its
-// own is in hand, given a place every time, is held as by a refusal, and
-// again at each such ask after (inPacedRun). A lookup given back (refused a
-// queue place, or by the shared bucket) or asked with nothing in hand starts
-// the count again. Held, it takes only the near places, and still gets every
-// one free: the steady caller now sheds a person at 2 of 70 seconds (1 Dec's
-// own from one address: 4 of 230, all in its first four). At 1.9 or 2.1 s
-// apart, 3 and 4 (10 and 12 before); at 1.75 s, 8 (16).
+// What sets it apart from a page of ours is how it gets there. A page on a
+// slow link fills the queue too: at 2 s a card its three cards hold all three
+// places from the start, each behind its own, for as long as the page lasts,
+// and are never refused either. The steady caller holds the middle place
+// until a slot of someone else's, the updater's, lands ahead of it; it then
+// takes the far place behind that slot, and keeps it from then on.
 //
-// A pass's first three count two, and its next card is refused, so in the
-// replays of our extension (tests/extension-pace-replay.test.ts) no 2.x user
-// gets past three at 100 ms to 1.5 s a card. At 1.75 s a card and slower,
-// past a plane's wifi, a six-card pass reaches five and a forty-card pass
-// seven. Held, such a pass loses nothing, since it takes every place free now
-// either way, and neither does an assistant's address shared by many asking
-// three flights every 2 s, held too. Caught earlier, it did: with 4 or 5
-// here, a six-card pass every 15 s at 1.75 s a card lost up to 5 lookups of
-// 53. With 12 the steady caller still shed a person at 6 seconds.
+// So a fan-out caller that asks PACED_RUN_ASKS times in a row while another of
+// its own is in hand, given a place every time, is held for its pace, renewed
+// at each such ask (inPacedRun), and the hold counts only while the last slot
+// claimed is someone else's (held). A lookup given back (refused a queue
+// place, or by the shared bucket) or asked with nothing in hand starts the
+// count again. Held behind the updater's slot, the steady caller is refused
+// once and goes back to the middle place, leaving the far one: a person is
+// shed at 2 of 70 seconds (1 Dec's own from one address: 4 of 230, all in its
+// first four); 2.1 s apart, 4 (12 before).
 //
-// Not closed: a caller asking a flight every 1.5 s is refused a place now and
-// then, as a pass is, and still sheds a person at 21 of 70 seconds; a 2.x
-// user doing a forty-card pass every 30 s at a second a card sheds 16 of 230.
-// And split over three addresses the steady caller is three callers each
-// asking a flight every 6 s, nothing ever in hand: 30 of 70, as before.
+// A first try held such a caller whatever the slot ahead. A page on a slow
+// link was then held from its eighth card, its own two lookups filled the two
+// places it could still reach, and every second card after was refused: 12
+// cards at 2 s gave 9 live answers of 12. Behind its own slot it now keeps its
+// reach, and one page alone gets what it got before at 1.75, 2 and 3 s a card,
+// 12 or 40 cards, with the updater or without
+// (tests/extension-pace-replay.test.ts). Its queue refusals count as for a
+// caller not held (refused): read as the refusal of a held caller, one behind
+// the updater's slot would have been forgiven, and the hold that refusal
+// would have started lost.
+//
+// A pass's first three count two, and its next card is refused, so no 2.x user
+// gets past three at 100 ms to 1.5 s a card. With 4 or 5 here, a first try's
+// six-card pass every 15 s at 1.75 s a card lost up to 5 lookups of 53; with
+// 12 the steady caller still shed a person at 6 seconds.
+//
+// Not closed: a caller asking a little faster than the slots walks to the far
+// place behind its own lookups and keeps it until refused, as a pass does: at
+// 1.9 s apart it sheds a person at 10 of 70 seconds, at 1.75 s 16, at 1.5 s
+// 21, as before; a 2.x user doing a forty-card pass every 30 s at a second a
+// card sheds 16 of 230. And split over three addresses the steady caller is
+// three callers each asking a flight every 6 s, nothing ever in hand: 30 of
+// 70, as before.
 export const PACED_RUN_ASKS = 6;
 
 // The queue is not the only thing every caller shares: FR24 is asked fifteen
@@ -355,6 +368,8 @@ interface Share {
   runCount: number;
   /** Asks in a row made while another of its own was in hand, none given back (inPacedRun). */
   pacedRun: number;
+  /** When a paced run last held it (PACED_RUN_ASKS). */
+  pacedAt: number;
 }
 
 export class LookupBudget {
@@ -384,12 +399,13 @@ export class LookupBudget {
         runAt: Number.NEGATIVE_INFINITY,
         runCount: 0,
         pacedRun: 0,
+        pacedAt: Number.NEGATIVE_INFINITY,
       };
     }
     this.shares.set(key, share);
     if (share.open >= allowance.atOnce || share.tokens < 1) return false;
     if (allowance.atOnce > SELF_FILLED_PLACES && inPacedRun(share)) {
-      share.refusedAt = Math.max(share.refusedAt, nowSec);
+      share.pacedAt = Math.max(share.pacedAt, nowSec);
     }
     share.tokens -= 1;
     share.open += 1;
@@ -442,6 +458,7 @@ export class LookupBudget {
       if (inHand >= SELF_FILLED_PLACES) return;
       if (
         heldBehind &&
+        refusedLately(share, nowSec) &&
         !refusedWhileHeldCounts(key, share, inHand, heldBehind.lastSlotOwner, nowSec)
       )
         return;
@@ -463,11 +480,13 @@ export class LookupBudget {
   /**
    * Whether this caller's next lookup leaves one place more (REFUSED_HOLD_SEC).
    * `ownsLastSlot`: its own lookup took the last slot claimed, so the next is
-   * spaced from its own (OWN_TURN_QUIET_SEC).
+   * spaced from its own (OWN_TURN_QUIET_SEC), and a hold for its pace alone
+   * does not count (PACED_RUN_ASKS).
    */
   held(key: string, nowSec: number, ownsLastSlot: boolean): boolean {
     const share = this.shares.get(key);
-    if (!share || !refusedLately(share, nowSec)) return false;
+    if (!share) return false;
+    if (!refusedLately(share, nowSec)) return !ownsLastSlot && pacedLately(share, nowSec);
     const waitsOnItself =
       ownsLastSlot &&
       inHandAt(share, nowSec) === 0 &&
@@ -542,6 +561,10 @@ function refusedWhileHeldCounts(
   if (lastSlotOwner === null) return false;
   if (lastSlotOwner !== key) return true;
   return inHand >= share.allowance.atOnce - 1 && nowSec - share.refusedAt < BURST_PACE_SEC;
+}
+
+function pacedLately(share: Share, nowSec: number): boolean {
+  return nowSec - share.pacedAt < REFUSED_HOLD_SEC;
 }
 
 function refusedLately(share: Share, nowSec: number): boolean {

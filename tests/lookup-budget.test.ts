@@ -453,6 +453,28 @@ describe("a caller asking at the queue's own pace", () => {
     expect(budget.held(key, last + 2 + REFUSED_HOLD_SEC, false)).toBe(false);
   });
 
+  test("held for its pace, it leaves a place only behind another's slot, not behind its own", () => {
+    const budget = new LookupBudget();
+    paced(budget, PACED_RUN_ASKS + 1);
+    const at = T0 + PACED_RUN_ASKS * 2;
+    expect(budget.held(key, at, false)).toBe(true);
+    expect(budget.held(key, at, true)).toBe(false);
+  });
+
+  test("a queue refusal holds it as it would a caller not held, whoever's slot it was behind", () => {
+    const budget = new LookupBudget();
+    paced(budget, PACED_RUN_ASKS + 1);
+    const at = T0 + PACED_RUN_ASKS * 2 + 1;
+    // Its other lookups settle: one in hand, so the refusal is not self-filled.
+    budget.settle(key, { asked: true });
+    budget.take(key, FAN_OUT_ALLOWANCE, at);
+    budget.settle(key, { asked: false });
+    budget.refused(key, at, { lastSlotOwner: null });
+    // Held by the refusal now, not by pace alone: its own slot ahead frees it
+    // only as the own-turn rule says.
+    expect(budget.held(key, at + 1, true)).toBe(true);
+  });
+
   test("a lookup given back, or one asked with nothing in hand, starts the count again", () => {
     for (const between of ["given back", "nothing in hand"]) {
       const budget = new LookupBudget();
