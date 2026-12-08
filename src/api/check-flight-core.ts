@@ -41,6 +41,12 @@ import type {
 import { firstReadNote } from "../database/first-read";
 import { newestPerDeparture } from "../database/newest-row";
 import type { Scope, ScopedReader } from "../database/reader";
+import {
+  type ShopExitFacts,
+  shopExitEndsAt,
+  shopExitFactsOf,
+  shopExitNote,
+} from "../database/shop-exit";
 import { rowEvidence } from "../database/sql/equipped";
 import { TRAILING_WINDOW_DAYS, TRAILING_WINDOW_SEC, unixNow } from "../database/sql/windows";
 import {
@@ -454,6 +460,11 @@ export interface VerdictSummary {
   /** The named aircraft is counted on one Starlink read of ours and the
    * sheet's listing, and waits for the next read. Every surface says so. */
   firstRead: { tail: string; readAt: number } | null;
+  /** The named aircraft is counted on the sheet's listing and our flight
+   * data showing it leave an installation line (sql/equipped.ts, evidence
+   * 7), until our checks catch up or the count is taken back. Every surface
+   * says so. */
+  shopExit: ({ tail: string } & ShopExitFacts) | null;
 }
 
 /**
@@ -476,13 +487,39 @@ export function firstReadField(
     : {};
 }
 
-/** The same sentence for a text answer; empty unless such a count stands. */
-export function firstReadSentence(
+/**
+ * The additive wire key for `shopExit`; absent unless such a count stands.
+ * `note` is the sentence every surface shows, so none words its own.
+ */
+export function shopExitField(
+  summary: VerdictSummary,
+  cfg: Pick<AirlineConfig, "verifySite">
+): Record<string, unknown> {
+  const e = summary.shopExit;
+  return e
+    ? {
+        shop_exit: {
+          tail_number: e.tail,
+          station: e.station,
+          to: e.to,
+          flight_number: e.flight,
+          departs_at: e.departsAt,
+          counted_until: shopExitEndsAt(e),
+          note: shopExitNote(e, cfg.verifySite),
+        },
+      }
+    : {};
+}
+
+/** The sentence a summary's count rests on, for a text answer: a first-read
+ * or shop-exit count's own note; empty for any other count. */
+export function countNoteSentence(
   verdict: AnsweredVerdict,
   cfg: Pick<AirlineConfig, "verifySite">
 ): string {
-  const f = verdictSummary(verdict).firstRead;
-  return f ? firstReadNote(f.readAt, cfg.verifySite) : "";
+  const s = verdictSummary(verdict);
+  if (s.firstRead) return firstReadNote(s.firstRead.readAt, cfg.verifySite);
+  return s.shopExit ? shopExitNote(s.shopExit, cfg.verifySite) : "";
 }
 
 /** The additive wire key for `airlineCount`; absent where no count decided. */
@@ -585,6 +622,7 @@ export function verdictSummary(verdict: AnsweredVerdict): VerdictSummary {
     assignment: null,
     airlineCount: null,
     firstRead: null,
+    shopExit: null,
   };
   switch (verdict.kind) {
     case "scheduled":
@@ -594,12 +632,17 @@ export function verdictSummary(verdict: AnsweredVerdict): VerdictSummary {
         verdict.kind === "scheduled"
           ? scheduledFlights(verdict)[0].first_read_counted_at
           : verdict.starlink[0].first_read_at;
+      const exit =
+        verdict.kind === "scheduled"
+          ? shopExitFactsOf(scheduledFlights(verdict)[0])
+          : (verdict.starlink[0].shop_exit ?? null);
       return {
         ...none,
         hasStarlink: true,
         confidence: verdictConfidence(verdict),
         assignment,
         firstRead: readAt ? { tail: assignment.tail, readAt } : null,
+        shopExit: exit && !readAt ? { tail: assignment.tail, ...exit } : null,
       };
     }
     case "scheduled_no":

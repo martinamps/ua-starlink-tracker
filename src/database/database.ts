@@ -126,16 +126,23 @@ import {
 } from "./operator-evidence";
 import { countRoster, fleetRoster, programmeRoster, tenantProgrammeRoster } from "./roster";
 import { type TailModNote, getSheetModNotes, replaceSheetModNotes } from "./sheet-mod-notes";
+import { type ShopExitColumns, modStations, noteShopExit, shopExitTakenBackOf } from "./shop-exit";
 import { capToQuietSources, readSourceState } from "./source-health";
 import {
   equippedSql,
   equippedTier,
   fleetStatusFromWifi,
+  inModListingSql,
   isStarlinkProvider,
+  lastingEquippedSql,
   modHoldSql,
   observedStarlinkSql,
   rowEvidence,
   settledNegativeJoin,
+  shopExitColumnsSql,
+  shopExitEndedSql,
+  shopExitFactColumnsSql,
+  shopExitOnlySql,
 } from "./sql/equipped";
 
 import { isRetiredAirportCode, routePlannerPath } from "../utils/airport-renames";
@@ -304,6 +311,8 @@ export interface VerificationLogEntry {
   flight_number: string | null;
   error: string | null;
   tail_confirmed?: number | null;
+  /** The checked leg, "ORIGIN-DEST" (IATA), where the check had one. */
+  route?: string | null;
   /** Required: a verification row without an explicit airline would silently
    * be attributed to the wrong carrier (same bug class as the og:image leak). */
   airline: string;
@@ -343,6 +352,9 @@ export function setupTables(db: Database) {
       info("Database migration: added starlink_verification_log.tail_confirmed");
     }
   }
+  // The leg a check asked about ("MLB-IAH"): ferry numbers fly out of several
+  // lines, so the number alone can't say which one a jet left.
+  addColumn(db, "starlink_verification_log", "route", "TEXT");
 
   if (!tableExists(db, "starlink_planes")) {
     db.query(
@@ -432,6 +444,14 @@ export function setupTables(db: Database) {
   addColumn(db, "united_fleet", "first_read_counted_at", "INTEGER");
   addColumn(db, "united_fleet", "first_read_taken_back_at", "INTEGER");
   addColumn(db, "united_fleet", "first_read_taken_back_reason", "TEXT");
+  // The tail's newest ferry out of an installation line, as our own flight
+  // data showed it (shop-exit.ts); sql/equipped.ts evidence 7 reads it.
+  addColumn(db, "united_fleet", "shop_exit_at", "INTEGER");
+  addColumn(db, "united_fleet", "shop_exit_seen_at", "INTEGER");
+  addColumn(db, "united_fleet", "shop_exit_station", "TEXT");
+  addColumn(db, "united_fleet", "shop_exit_to", "TEXT");
+  addColumn(db, "united_fleet", "shop_exit_flight", "TEXT");
+  addColumn(db, "united_fleet", "shop_exit_family", "TEXT");
 
   if (!tableExists(db, "upcoming_flights")) {
     db.query(
@@ -1816,6 +1836,7 @@ export function isBulkRow(
 // "listed, not yet verified" mark is /fleet's and can't be a second rule.
 const installCols = () => `airline, TailNumber, aircraft as Aircraft, OperatedBy, DateFound,
     ${firstReadStampSql("starlink_planes")} AS first_read_at,
+    ${shopExitColumnsSql("starlink_planes")},
     CASE WHEN ${observedStarlinkSql("starlink_planes.TailNumber", "starlink_planes.airline")}
       THEN 'verified' ELSE 'listed' END AS tier`;
 
@@ -1835,7 +1856,8 @@ export function getRecentInstalls(
     );
     return db
       .query(
-        `SELECT airline, TailNumber, Aircraft, OperatedBy, DateFound, first_read_at, tier FROM (${q.sql})
+        `SELECT airline, TailNumber, Aircraft, OperatedBy, DateFound, first_read_at, tier, shop_exit,
+                shop_exit_at, shop_exit_station, shop_exit_to, shop_exit_flight FROM (${q.sql})
          WHERE rn <= ? ORDER BY DateFound DESC LIMIT ?`
       )
       .all(...q.params, perAirlineCap, limit) as RecentInstall[];
@@ -1938,6 +1960,10 @@ export function getDailyInstalls(
  *     own 30-day retention. Past that the veto has nothing left to see and
  *     could not refute a fabricated first even in principle.
  *
+ * Only a lasting count names a first flight (lastingEquippedSql): a count on
+ * a shop exit alone can be taken back five days on, and a row here would
+ * outlive it.
+ *
  * Returns only the rows inserted by THIS call, so the caller can notify
  * exactly once per tail.
  */
@@ -1955,7 +1981,7 @@ export function recordFirstFlights(db: Database, now = unixNow()): FirstFlight[]
          FROM starlink_planes sp
          JOIN upcoming_flights uf
            ON uf.tail_number = sp.TailNumber AND uf.airline = sp.airline
-         WHERE ${equippedSql("sp")}
+         WHERE ${lastingEquippedSql("sp")}
            AND ${INSTALL_FILTER}
            AND ${NOT_FORUM_DATED}
            AND sp.airline IN (${ph})
@@ -2087,20 +2113,6 @@ export function isScheduledLeg(
   if (seen.length === 0) return true;
   if (seen.some((r) => r.ferry === 1)) return false;
   return seen.some((r) => r.span >= DAY_SEC);
-}
-
-/** Domestic stations the install pipeline currently names as mod lines. */
-function modStations(db: Database, airline: string): string[] {
-  if (!tableExists(db, "fleet_progress_tails")) return [];
-  return (
-    db
-      .query(
-        "SELECT DISTINCT mod_location FROM fleet_progress_tails WHERE airline = ? AND mod_location IS NOT NULL"
-      )
-      .values(airline) as [string][]
-  )
-    .map(([s]) => s)
-    .filter((s) => airportCountry(s) === "US");
 }
 
 export interface HubAirlineStat {
@@ -2388,6 +2400,9 @@ export function updateFlights(db: Database, tailNumber: string, given: FlightWri
   const valid = collapseTailDepartures(airline, dated);
   const cfg = AIRLINES[airline];
   db.transaction(() => {
+    // Before the assignment log reads the tail's flag: a ferry out of an
+    // installation line can be what counts the tail (sql/equipped.ts, 7).
+    noteShopExit(db, tailNumber, airline, dated, now);
     archivePastDepartures(db, now, tailNumber);
     // A flight taken off this plane changes its dated page as much as one
     // put on, and only the second reaches the aircraft log's writer.
@@ -2522,7 +2537,7 @@ export type FlightAssignmentRow = Flight & {
   /** When the tail was counted on its first Starlink read, while that count
    * waits for the next read (database/first-read.ts); null otherwise. */
   first_read_counted_at?: number | null;
-};
+} & Partial<ShopExitColumns>;
 
 /**
  * Check-flight assignments lookup (REST + MCP via check-flight-core). No
@@ -2546,7 +2561,8 @@ export function getFlightAssignments(
     `SELECT uf.*, sp.Aircraft as aircraft_type, sp.OperatedBy, sp.fleet, sp.verified_wifi,
        CASE WHEN _neg.tail_number IS NOT NULL THEN 1 ELSE 0 END as settled_negative,
        _neg.verified_wifi as settled_wifi,
-       ${firstReadStampSql("sp")} AS first_read_counted_at
+       ${firstReadStampSql("sp")} AS first_read_counted_at,
+       ${shopExitColumnsSql("sp")}
      FROM upcoming_flights uf
      INNER JOIN starlink_planes sp ON uf.tail_number = sp.TailNumber
      ${settledNegativeJoin("_neg", "sp.TailNumber", "sp.airline")}
@@ -2743,8 +2759,7 @@ export function getServedRoutePairs(db: Database, airline?: AirlineFilter): Set<
 /** A schedule row whose listed tail is not under a mod hold while still
  * unverified; getFlightAssignments drops the rest, so they never answer. */
 function notModHeldSql(sp: string, neg: string): string {
-  return `NOT (${sp}.verified_wifi IS NULL AND ${neg}.tail_number IS NULL
-         AND ${modHoldSql(`${sp}.TailNumber`, `${sp}.airline`)})`;
+  return `NOT ${inModListingSql(sp, neg)}`;
 }
 
 export interface StarlinkEdgeRow {
@@ -2757,6 +2772,7 @@ export interface StarlinkEdgeRow {
   /** The evidence columns rowEvidence reads, as getFlightAssignments returns them. */
   verified_wifi: string | null;
   settled_negative: number;
+  shop_exit: number;
 }
 
 /** Every schedule row on a listed tail, the rows getFlightAssignments reads,
@@ -2774,7 +2790,8 @@ export function getStarlinkEdgeRows(
   const q = withAirline(
     `SELECT uf.flight_number, uf.departure_airport, uf.arrival_airport, uf.departure_time,
        uf.last_updated, sp.fleet, sp.verified_wifi,
-       CASE WHEN _neg.tail_number IS NOT NULL THEN 1 ELSE 0 END AS settled_negative
+       CASE WHEN _neg.tail_number IS NOT NULL THEN 1 ELSE 0 END AS settled_negative,
+       CASE WHEN ${shopExitOnlySql("sp")} THEN 1 ELSE 0 END AS shop_exit
      FROM upcoming_flights uf
      JOIN starlink_planes sp ON uf.tail_number = sp.TailNumber
      ${settledNegativeJoin("_neg", "sp.TailNumber", "sp.airline")}
@@ -3961,20 +3978,19 @@ export function getStarlinkPlaneByTail(
   db: Database,
   tail: string,
   airline?: AirlineFilter
-): { Aircraft: string; OperatedBy: string; fleet: string } | null {
+): ({ Aircraft: string; OperatedBy: string; fleet: string } & ShopExitColumns) | null {
   // The column is declared `aircraft`, and a row is keyed by the declared
   // name: without the alias the row has no `Aircraft`, and the type is lost.
   const q = withAirline(
-    "SELECT aircraft AS Aircraft, OperatedBy, fleet FROM starlink_planes WHERE TailNumber = ?",
+    `SELECT aircraft AS Aircraft, OperatedBy, fleet, ${shopExitColumnsSql("starlink_planes")}
+     FROM starlink_planes WHERE TailNumber = ?`,
     airline,
     "",
     [tail]
   );
-  return db.query(q.sql).get(...q.params) as {
-    Aircraft: string;
-    OperatedBy: string;
-    fleet: string;
-  } | null;
+  return db.query(q.sql).get(...q.params) as
+    | ({ Aircraft: string; OperatedBy: string; fleet: string } & ShopExitColumns)
+    | null;
 }
 
 export function getFleetEntryByTail(
@@ -4161,8 +4177,8 @@ export function logVerification(
   const now = unixNow();
   db.query(`
     INSERT INTO starlink_verification_log
-    (tail_number, source, checked_at, has_starlink, wifi_provider, aircraft_type, flight_number, error, tail_confirmed, airline)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    (tail_number, source, checked_at, has_starlink, wifi_provider, aircraft_type, flight_number, error, tail_confirmed, airline, route)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     entry.tail_number,
     entry.source,
@@ -4173,7 +4189,8 @@ export function logVerification(
     entry.flight_number,
     entry.error,
     entry.tail_confirmed ?? null,
-    entry.airline
+    entry.airline,
+    entry.route ?? null
   );
 }
 
@@ -5277,7 +5294,7 @@ export function applyFirstRead(
   const counted = () =>
     db
       .query(
-        `SELECT 1 FROM starlink_planes sp WHERE sp.TailNumber = ? AND sp.airline = ? AND ${equippedSql("sp")}`
+        `SELECT 1 FROM starlink_planes sp WHERE sp.TailNumber = ? AND sp.airline = ? AND ${lastingEquippedSql("sp")}`
       )
       .get(tail, airline) != null;
 
@@ -5994,6 +6011,7 @@ type ListedNotCountedRow = Omit<ReportedInstall, "reason" | "observed_wifi" | "o
   ever_starlink: number;
   dated: number;
   note_holds: number;
+  shop_exit_ended: number;
 };
 
 /**
@@ -6039,7 +6057,9 @@ export function getListedNotCounted(
              WHERE uf.tail_number = ${sp}.TailNumber AND uf.airline = ${sp}.airline
             ) AS first_read_taken_back_reason,
             (${INSTALL_FILTER}) AS dated,
-            ${modHoldSql(`${sp}.TailNumber`, `${sp}.airline`)} AS note_holds
+            ${modHoldSql(`${sp}.TailNumber`, `${sp}.airline`)} AS note_holds,
+            CASE WHEN ${shopExitEndedSql(sp)} THEN 1 ELSE 0 END AS shop_exit_ended,
+            ${shopExitFactColumnsSql(sp)}
      FROM ${sp}
      WHERE ${listedNotCountedSql(sp)}`,
     // Only a sheet-fed airline has a sheet to disagree with.
@@ -6093,6 +6113,7 @@ export function getListedNotCounted(
       checks_since_listed: r.checks_since_listed,
       first_read_taken_back_at: r.first_read_taken_back_at,
       first_read_taken_back_reason: r.first_read_taken_back_reason,
+      shop_exit_taken_back: shopExitTakenBackOf(r),
       ...(opts.approxDates && {
         found_approx:
           /^\d{4}-\d{2}-\d{2}/.test(r.DateFound ?? "") &&
@@ -6558,8 +6579,9 @@ const AWAITING_SETTLE_RECHECK_SECS = AWAITING_SETTLE_RECHECK_HOURS * 3600;
  * reading the hourly job queues once a tail's two newest readings are Starlink
  * is the reading that counts it, and this put it off 35 hours on nine of the
  * 25 tails found in the nine days to 26 Nov 2026. A tail the site already
- * counts loses nothing by waiting: the wait decides only how soon its listing
- * reads as verified.
+ * counts on lasting evidence loses nothing by waiting: the wait decides only
+ * how soon its listing reads as verified. A shop-exit count is not that: it
+ * ends by the clock unless these readings catch up (sql/equipped.ts).
  */
 export function settleReadNotBefore(
   db: Database,
@@ -6587,7 +6609,7 @@ export function settleReadNotBefore(
     db
       .query(
         `SELECT 1 FROM starlink_planes sp
-         WHERE sp.TailNumber = ? AND sp.airline = 'UA' AND ${equippedSql("sp")}`
+         WHERE sp.TailNumber = ? AND sp.airline = 'UA' AND ${lastingEquippedSql("sp")}`
       )
       .get(plane.tail_number) != null;
   if (!counted) {
@@ -6715,7 +6737,7 @@ function nextReadingMayCount(db: Database, tailNumber: string): boolean {
     db
       .query(
         `SELECT 1 FROM starlink_planes sp
-         WHERE sp.TailNumber = ? AND sp.airline = 'UA' AND ${equippedSql("sp")}`
+         WHERE sp.TailNumber = ? AND sp.airline = 'UA' AND ${lastingEquippedSql("sp")}`
       )
       .get(tailNumber) != null;
   if (counted) return false;

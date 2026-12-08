@@ -16,6 +16,7 @@ import {
   firstReadField,
   isPlausibleFlightNumber,
   listedWording,
+  shopExitField,
   slotVerdict,
   verdictSummary,
 } from "../api/check-flight-core";
@@ -221,10 +222,12 @@ export function onboardAnswer(
           : "It does not have Starlink on our record.";
   }
   const firstRead = firstReadField(summary, cfg).first_read as { note: string } | undefined;
+  const shopExit = shopExitField(summary, cfg).shop_exit as { note: string } | undefined;
   return answer("plane", flight, `${lead} ${status}`, {
     record,
     note:
       firstRead?.note ??
+      shopExit?.note ??
       (summary.hasStarlink && summary.confidence !== "verified"
         ? listedWording(cfg).siteLimit
         : null),

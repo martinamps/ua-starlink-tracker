@@ -1,6 +1,7 @@
 // Shared types for the application
 
 import type { SUBFLEET_KEY_LIST } from "./airlines/registry";
+import type { ShopExitColumns, ShopExitFacts } from "./database/shop-exit";
 import type { EquippedTier } from "./database/sql/equipped";
 import type { UncountedReason } from "./database/sql/listed-not-counted";
 
@@ -62,7 +63,9 @@ export interface PerAirlineStat {
   href?: string;
 }
 
-export interface RecentInstall {
+/** The shop-exit columns ride along (sql/equipped.ts shopExitColumnsSql) where
+ * the install log reads them, for the note a count standing on an exit needs. */
+export interface RecentInstall extends Partial<ShopExitColumns> {
   airline: string;
   TailNumber: string;
   Aircraft: string;
@@ -89,6 +92,9 @@ export interface ReportedInstall extends RecentInstall {
   first_read_taken_back_at?: number | null;
   /** Why it was: our later read named another provider, or the sheet dropped the row. */
   first_read_taken_back_reason?: "other_provider" | "sheet_delisted" | null;
+  /** The ferry out of a fit line a count of this tail stood on until its five
+   * days ran out with no Starlink read (sql/equipped.ts, evidence 7); null if none did. */
+  shop_exit_taken_back?: ShopExitFacts | null;
   /** DateFound is a bulk import's day, not a find, so the listing may be older
    * (TailListing.foundApprox's rule). Set only where asked for: the page panel. */
   found_approx?: boolean;

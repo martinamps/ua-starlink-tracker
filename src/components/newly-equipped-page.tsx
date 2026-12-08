@@ -1,9 +1,10 @@
 import { aircraftName } from "../airlines/aircraft-families";
 import { marketingFlightNumber } from "../airlines/flight-number";
 import { AIRLINES, type SiteConfig, verifierReadsWifi } from "../airlines/registry";
-import { firstReadNote, firstReadTakenBackNote } from "../database/first-read";
+import { firstReadNote } from "../database/first-read";
+import { shopExitFactsOf, shopExitNote } from "../database/shop-exit";
 import type { FirstFlight, PerAirlineStat, RecentInstall, ReportedInstall } from "../types";
-import { reportedClause } from "../utils/reported-reason";
+import { reportedClause, takenBackSentences } from "../utils/reported-reason";
 import { PROVIDER_LABEL } from "./fleet/providers";
 import type { Link } from "./layout";
 import { EYEBROW, PANEL, PageHeader, PageShell, SECTION } from "./layout";
@@ -100,6 +101,7 @@ function InstallRow({
 }) {
   const operator = operatorLabel(install.OperatedBy, airlineName);
   const listed = listedNotYetVerified(install);
+  const exit = shopExitFactsOf(install);
   return (
     <div
       id={install.TailNumber}
@@ -128,6 +130,10 @@ function InstallRow({
       {install.first_read_at ? (
         <div className="text-xs text-muted mt-1">
           {firstReadNote(install.first_read_at, AIRLINES[install.airline]?.verifySite)}
+        </div>
+      ) : exit ? (
+        <div className="text-xs text-muted mt-1">
+          {shopExitNote(exit, AIRLINES[install.airline]?.verifySite)}
         </div>
       ) : listed ? (
         <div className="text-xs text-muted mt-1">
@@ -169,9 +175,7 @@ function ReportedRow({
       <div className="text-xs text-muted mt-1">
         Not confirmed: {reportedClause(row)}
         {row.observed_at ? `, last checked ${monthDay(row.observed_at)}` : ""}.
-        {row.first_read_taken_back_at
-          ? ` ${firstReadTakenBackNote(row.first_read_taken_back_at, row.first_read_taken_back_reason, AIRLINES[row.airline]?.verifySite)}`
-          : ""}
+        {takenBackSentences(row, AIRLINES[row.airline]?.verifySite)}
       </div>
     </div>
   );

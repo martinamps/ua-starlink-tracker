@@ -9,6 +9,7 @@
 
 import { OBSERVED_WIFI_SOURCES } from "../airlines/registry";
 import type { ScopedReader } from "../database/reader";
+import { type ShopExitFacts, shopExitFactsOf } from "../database/shop-exit";
 import { inLookupWindow, unixNow } from "../database/sql/windows";
 import {
   COUNTERS,
@@ -495,6 +496,8 @@ export interface FallbackSegment {
   fleet_type?: string | null;
   /** A first-read count that waits for its next read (database/first-read.ts). */
   first_read_at?: number | null;
+  /** The exit a shop-exit count stands on (sql/equipped.ts, evidence 7). */
+  shop_exit?: ShopExitFacts | null;
 }
 
 /**
@@ -527,6 +530,10 @@ export function resolveTailVerdict(
     if (observed.verdict === "Starlink") {
       return { hasStarlink: true, confidence: "verified", ...base };
     }
+    // The one ranking's evidence 7: a shop exit outranks a reading of another
+    // provider, and is never "verified".
+    const exit = shopExitFactsOf(sp);
+    if (exit) return { hasStarlink: true, confidence: "spreadsheet", shop_exit: exit, ...base };
     const consensus = observed.verdict !== null ? observed : reader.computeWifiConsensus(tail);
     if (consensus.verdict === "Starlink") {
       return { hasStarlink: true, confidence: "spreadsheet", ...base };
@@ -576,6 +583,7 @@ interface TailVerdict {
   verified_wifi?: string | null;
   verified_at?: number | null;
   first_read_at?: number | null;
+  shop_exit?: ShopExitFacts | null;
 }
 
 /** Shared united_fleet-negative verdict: re-queue stale settles for discovery. */
@@ -769,6 +777,7 @@ export async function lookupFlightTailVerdict(
       operated_by: v.operated_by,
       fleet_type: v.fleet_type,
       ...(v.first_read_at ? { first_read_at: v.first_read_at } : {}),
+      ...(v.shop_exit ? { shop_exit: v.shop_exit } : {}),
     });
   }
 

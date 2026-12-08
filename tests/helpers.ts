@@ -309,6 +309,39 @@ export function addFleet(
   ).run(tail, aircraftType, status, verifiedWifi, verifiedAt, airline);
 }
 
+/** A shop exit as noteShopExit stores it (src/database/shop-exit.ts), on the
+ * tail's roster row, with the time the sheet's listing was noted. */
+export function stampShopExit(
+  db: Database,
+  tail: string,
+  o: {
+    at: number;
+    station: string;
+    family: string;
+    listedAt: number | null;
+    seenAt?: number;
+    to?: string;
+    flight?: string;
+    airline?: string;
+  }
+): void {
+  db.query(
+    `UPDATE united_fleet SET shop_exit_at = ?, shop_exit_station = ?, shop_exit_family = ?,
+       shop_exit_seen_at = ?, shop_exit_to = ?, shop_exit_flight = ?, sheet_listed_at = ?
+     WHERE tail_number = ? AND airline = ?`
+  ).run(
+    o.at,
+    o.station,
+    o.family,
+    o.seenAt ?? o.at - 6 * 3600,
+    o.to ?? "IAH",
+    o.flight ?? "UA3875",
+    o.listedAt,
+    tail,
+    o.airline ?? "UA"
+  );
+}
+
 export function addFlight(
   db: Database,
   tail: string,

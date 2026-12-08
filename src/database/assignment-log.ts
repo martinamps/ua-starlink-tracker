@@ -26,8 +26,11 @@ import type { FlightAssignmentRow } from "./database";
 import { type AssignmentWrite, noteAssignmentWrites } from "./flight-notice";
 import {
   equippedSql,
+  inModListingSql,
   modHoldSql,
   settledNegativeJoin,
+  shopExitColumnsSql,
+  shopExitSql,
   starlinkFlag,
   tailEquippedSql,
   tailEvidence,
@@ -152,15 +155,27 @@ export function departureLocalDate(departureAirport: string, departureTime: numb
 export function tailStarlinkFlag(db: Database, tailNumber: string, airline: string): number | null {
   const listed = db
     .query(
-      `SELECT verified_wifi, ${modHoldSql("starlink_planes.TailNumber", "starlink_planes.airline")} AS in_mod
+      `SELECT verified_wifi, ${modHoldSql("starlink_planes.TailNumber", "starlink_planes.airline")} AS in_mod,
+              ${shopExitSql("starlink_planes")} AS shop_exit
        FROM starlink_planes WHERE TailNumber = ?
        ORDER BY airline = ? DESC, id LIMIT 1`
     )
-    .get(tailNumber, airline) as { verified_wifi: string | null; in_mod: number } | null;
+    .get(tailNumber, airline) as {
+    verified_wifi: string | null;
+    in_mod: number;
+    shop_exit: number;
+  } | null;
   const fleet = db
     .query("SELECT starlink_status FROM united_fleet WHERE tail_number = ?")
     .get(tailNumber) as { starlink_status: string | null } | null;
-  return starlinkFlag(tailEvidence({ listed, fleet, inMod: listed?.in_mod === 1 }));
+  return starlinkFlag(
+    tailEvidence({
+      listed,
+      fleet,
+      inMod: listed?.in_mod === 1,
+      shopExit: listed?.shop_exit === 1,
+    })
+  );
 }
 
 // A cached lookup is replayed for an hour, so a sighting can arrive after a
@@ -649,7 +664,8 @@ function listedLogRowSql(listedSql: string, extraColumns = ""): string {
               sp.Aircraft AS aircraft_type, sp.OperatedBy, sp.fleet, sp.verified_wifi,
               CASE WHEN _neg.tail_number IS NOT NULL THEN 1 ELSE 0 END AS settled_negative,
               _neg.verified_wifi AS settled_wifi,
-              ${firstReadStampSql("sp")} AS first_read_counted_at
+              ${firstReadStampSql("sp")} AS first_read_counted_at,
+              ${shopExitColumnsSql("sp")}
        FROM flight_assignment_log l
        INNER JOIN starlink_planes sp ON sp.TailNumber = l.tail_number AND ${listedSql}
        ${settledNegativeJoin("_neg", "sp.TailNumber", "sp.airline")}`;
@@ -686,8 +702,7 @@ function listedSightings(
              AND n.tail_number <> l.tail_number
              AND (n.last_seen > l.last_seen
                OR (n.last_seen = l.last_seen AND n.first_seen > l.first_seen)))
-         AND NOT (sp.verified_wifi IS NULL AND _neg.tail_number IS NULL
-           AND ${modHoldSql("sp.TailNumber", "sp.airline")})
+         AND NOT ${inModListingSql("sp", "_neg")}
        ORDER BY l.last_seen DESC`
     )
     .all(
