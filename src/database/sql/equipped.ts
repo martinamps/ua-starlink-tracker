@@ -241,7 +241,9 @@ export function shopExitEndedSql(sp: string, now = SQL_NOW): string {
  *   united.com since that start, or NULL while there is none.
  *
  * Our checks' log is the source for both reads, so this asks united.com
- * nothing. `now` is a SQL unix-seconds expression; a test pins it.
+ * nothing. The confirmation's join starts from the roster row (CROSS JOIN
+ * keeps that order), so a tail with no exit reads no log rows. `now` is a
+ * SQL unix-seconds expression; a test pins it.
  */
 export function shopExitTimelineColumnsSql(sp: string, now = SQL_NOW): string {
   const x = "_sxt";
@@ -258,12 +260,13 @@ export function shopExitTimelineColumnsSql(sp: string, now = SQL_NOW): string {
         AND ${readBefore(UNITED_OTHER_READ_WHERE, start)}
         AND NOT ${shopExitEndedSql(sp, now)}
     ) AS shop_exit_counted_at,
-    (SELECT MIN(_sxc.checked_at) FROM starlink_verification_log _sxc
-      WHERE _sxc.tail_number = ${sp}.TailNumber AND _sxc.airline = ${sp}.airline
+    (SELECT MIN(_sxc.checked_at)
+      FROM united_fleet _sxs CROSS JOIN starlink_verification_log _sxc
+      WHERE _sxs.tail_number = ${sp}.TailNumber AND _sxs.airline = ${sp}.airline
+        AND _sxs.shop_exit_seen_at IS NOT NULL
+        AND _sxc.tail_number = _sxs.tail_number AND _sxc.airline = _sxs.airline
         AND ${UNITED_STARLINK_READ_WHERE}
-        AND _sxc.checked_at >= (
-          SELECT MAX(_sxs.shop_exit_seen_at, _sxs.sheet_listed_at) FROM united_fleet _sxs
-          WHERE _sxs.tail_number = ${sp}.TailNumber AND _sxs.airline = ${sp}.airline)
+        AND _sxc.checked_at >= MAX(_sxs.shop_exit_seen_at, _sxs.sheet_listed_at)
     ) AS shop_exit_confirmed_at`;
 }
 
