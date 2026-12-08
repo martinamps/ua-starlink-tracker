@@ -50,6 +50,12 @@ const HOUR = 3600;
 const NOW = unixNow();
 const HOST = SITES.united.canonicalHost;
 const day = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
+/**
+ * A revenue leg tomorrow at 20:00 UTC, noon in San Francisco: its day is the
+ * same on the UTC clock and the airport's, so the dated check finds it at
+ * whatever hour the suite runs. NOW + 20 h crossed midnight from 04:00 UTC.
+ */
+const revenueLeg = () => (Math.floor(NOW / DAY_SEC) + 1) * DAY_SEC + 20 * HOUR;
 
 /**
  * A jet the way it stands before its fit is known: on the roster, settled on
@@ -417,7 +423,7 @@ describe("what a visitor is told, and the take-back", () => {
     listedJet(db, "N37514");
     const departs = NOW - 2 * HOUR;
     ferry(db, "N37514", departs);
-    const revenue = NOW + 20 * HOUR;
+    const revenue = revenueLeg();
     db.query(
       `INSERT INTO upcoming_flights (tail_number, flight_number, departure_airport, arrival_airport,
          departure_time, arrival_time, last_updated, airline)
@@ -430,7 +436,7 @@ describe("what a visitor is told, and the take-back", () => {
     expect(note).toContain(day(departs + 5 * DAY_SEC));
 
     const check = JSON.parse(
-      (await get(db, `/api/check-flight?flight_number=UA100&date=${day(revenue - 8 * HOUR)}`)).body
+      (await get(db, `/api/check-flight?flight_number=UA100&date=${day(revenue)}`)).body
     );
     expect(check.hasStarlink).toBe(true);
     expect(check.confidence).not.toBe("verified");
@@ -451,7 +457,7 @@ describe("what a visitor is told, and the take-back", () => {
         "tools/call",
         {
           name: "check_flight",
-          arguments: { flight_number: "UA100", date: day(revenue - 8 * HOUR) },
+          arguments: { flight_number: "UA100", date: day(revenue) },
         },
         { headers: { "cf-connecting-ip": "127.0.0.1" } }
       )
@@ -482,7 +488,7 @@ describe("what a visitor is told, and the take-back", () => {
     const departs = NOW - 5 * DAY_SEC - 60;
     listedJet(db, "N37515", { listedAt: departs - HOUR });
     ferry(db, "N37515", departs);
-    const revenue = NOW + 20 * HOUR;
+    const revenue = revenueLeg();
     db.query(
       `INSERT INTO upcoming_flights (tail_number, flight_number, departure_airport, arrival_airport,
          departure_time, arrival_time, last_updated, airline)
@@ -514,7 +520,7 @@ describe("what a visitor is told, and the take-back", () => {
     expect(correction).toContain("so the count was taken back");
 
     const check = JSON.parse(
-      (await get(db, `/api/check-flight?flight_number=UA100&date=${day(revenue - 8 * HOUR)}`)).body
+      (await get(db, `/api/check-flight?flight_number=UA100&date=${day(revenue)}`)).body
     );
     expect(check.hasStarlink).toBe(false);
     expect(check.shop_exit).toBeUndefined();
