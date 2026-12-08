@@ -22,6 +22,7 @@ import {
   FAN_OUT_ALLOWANCE,
   LOOKUP_IN_HAND_MAX_SEC,
   LookupBudget,
+  REFUSED_RUN_COUNT,
   SINGLE_ALLOWANCE,
   asLookupAsker,
   lookupAllowance,
@@ -391,6 +392,13 @@ describe("the share is sized from how the extension calls", () => {
       expect(budget.take("ext:a", FAN_OUT_ALLOWANCE, T0 + i * stepSec)).toBe(true);
       budget.settle("ext:a", { asked: true });
     }
+  });
+
+  test("a long run of refusals is more than one pass of the extension can be refused", async () => {
+    // Each card is asked once; a refused one is answered and settled.
+    expect(REFUSED_RUN_COUNT).toBeGreaterThanOrEqual(
+      await extensionNumber("MAX_NEW_LOOKUPS_PER_PASS")
+    );
   });
 
   test("anyone else holds fewer places than the queue has, so one is always left", () => {
