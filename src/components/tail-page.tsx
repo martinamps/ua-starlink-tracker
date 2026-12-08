@@ -126,7 +126,9 @@ export default function TailPage({ site, model, wayOn, pageLinks, currentPath }:
         <Section id="evidence" title="How we know">
           <Facts facts={m.evidence} />{" "}
           <p className="mt-4 text-xs text-muted text-pretty">
-            Dates are when this tracker saw each thing, which can be later than the day it happened.
+            {m.clockStation
+              ? `Dates are local days at ${m.clockStation}, the Starlink fit line this plane left, as on the newly equipped log. Each is when this tracker saw that thing, which can be later than the day it happened.`
+              : "Dates are when this tracker saw each thing, which can be later than the day it happened."}
             {site.features.methodologyPage && (
               <>
                 {" "}

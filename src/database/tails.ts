@@ -38,12 +38,20 @@ import {
   isBulkRow,
 } from "./database";
 import { getSheetModNote, getSheetModNotes } from "./sheet-mod-notes";
-import { type ShopExitColumns, type ShopExitFacts, shopExitFactsOf } from "./shop-exit";
+import {
+  type ShopExitColumns,
+  type ShopExitFacts,
+  type ShopExitTimeline,
+  type ShopExitTimelineColumns,
+  shopExitFactsOf,
+  shopExitTimelineOf,
+} from "./shop-exit";
 import {
   equippedTier,
   isEquipped,
   shopExitColumnsSql,
   shopExitSql,
+  shopExitTimelineColumnsSql,
   tailEvidence,
 } from "./sql/equipped";
 import { isCleanAirportPair } from "./sql/fragments";
@@ -234,6 +242,10 @@ export interface TailRecord {
   /** The ferry out of a fit line that the count stands on, while it stands
    * on that alone (sql/equipped.ts, evidence 7). */
   shopExit: ShopExitFacts | null;
+  /** The account of a plane counted on its shop exit (shopExitTimelineOf),
+   * while it is equipped: the newly-equipped log dates such a plane by the fit
+   * line's day, so its own page does too. */
+  shopExitTimeline: ShopExitTimeline | null;
   firstFlight: FirstFlight | null;
   faa: FaaRegistryRow | null;
   indexable: boolean;
@@ -467,14 +479,16 @@ export function getTailRecord(
   const row = db
     .query(
       `SELECT aircraft, OperatedBy AS operated_by, fleet, verified_wifi, verified_at,
-              DateFound AS found, sheet_gid, ${shopExitColumnsSql("starlink_planes")}
+              DateFound AS found, sheet_gid, ${shopExitColumnsSql("starlink_planes")},
+              ${shopExitTimelineColumnsSql("starlink_planes")}
        FROM starlink_planes WHERE TailNumber = ? AND airline = ?
        ORDER BY ${LISTING_ORDER} LIMIT 1`
     )
     .get(tail, airline) as
     | (Omit<TailListing, "foundApprox" | "ownDiscovery" | "origin"> & {
         sheet_gid: string | null;
-      } & ShopExitColumns)
+      } & ShopExitColumns &
+        ShopExitTimelineColumns)
     | null;
   if (!fleet && !row) return null;
 
@@ -537,6 +551,7 @@ export function getTailRecord(
     pipeline,
     fitting,
     shopExit: equipped ? shopExitFactsOf(row) : null,
+    shopExitTimeline: equipped ? shopExitTimelineOf(row) : null,
     firstFlight: equipped ? (getFirstFlights(db, [tail], airline)[0] ?? null) : null,
     faa: getFaaRegistryByTail(db, tail),
     indexable: tailIndexable(kind, pipeline !== null || (fitting !== null && !fitting.unsure)),
