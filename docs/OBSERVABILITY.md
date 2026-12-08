@@ -89,7 +89,7 @@ All metrics are prefixed with `starlink.` for easy filtering in Datadog.
 | `starlink.route_flights.view` | `airline`, `surface:api\|page`, `outcome:nonstop\|no_nonstop`, `dated:true\|false` | "Every flight on this route" board served (`/api/route-flights`, route pages) |
 | `starlink.consensus.settle_transition` | `direction:to_starlink\|from_starlink\|first_settle`, `reason` (settle rule), `path:reconcile\|verifier`, `airline` | A listing's settled wifi crossed the equipped line. Normal is ~0–1 `from_starlink` a day; a burst means upstream feed noise. `first_settle` is a never-settled listing's first settle off Starlink (a new sheet row read as another provider), not a move; the hourly job logs each change with its tail |
 | `starlink.consensus.first_read_count` | `outcome:counted\|confirmed\|taken_back`, `reason:first_read\|second_read\|other_provider\|sheet_delisted`, `path:reconcile\|verifier`, `airline` | A sheet-listed tail counted on our first Starlink read (`src/database/first-read.ts`), and how that count ended. `taken_back` over `counted` is the rule's error rate: zero of 24 in the 30-day backtest, so any `taken_back` with `reason:other_provider` is worth a look. A stale sheet import takes no count back, and neither does a read of "no Wi-Fi" |
-| `starlink.mcp.tool_call` | `tool`, `airline`, `outcome:success\|error\|unknown_tool`, `reason:none\|missing_argument\|invalid_argument\|unknown_airport\|same_airport\|not_tracked\|config\|exception\|not_held`, `client_class` (MCP enum below), `answer:firm\|estimate\|fleet_guess\|unknown\|empty\|refused\|none`, `called_as:listed\|alias\|unknown` | MCP tool dispatched; `starlink.mcp.tool_duration_ms` carries the same tags but `answer` and `called_as`. `answer` says how much the answer said and `called_as` how the tool was named (both under "MCP answer tag" below). `reason` says why an `outcome:error` call failed: only `config` and `exception` are the server's fault, the rest are correct refusals of a bad call (registry crawlers call every tool with no arguments daily, which is `missing_argument`). Read a tool's health as `outcome:error AND reason:(config OR exception)`. `reason:not_held` rides on an `outcome:success`: `get_airline_starlink_status` answered for an airline no entry holds (its answer says so and is unchanged); the name asked is in the asked-airline log |
+| `starlink.mcp.tool_call` | `tool`, `airline`, `outcome:success\|error\|unknown_tool`, `reason:none\|missing_argument\|invalid_argument\|unknown_airport\|same_airport\|not_tracked\|config\|exception\|not_held`, `client_class` (MCP enum below), `answer:firm\|estimate\|fleet_guess\|unknown\|empty\|refused\|none`, `called_as:listed\|alias\|unknown`, `probe:none\|name\|sweep` | MCP tool dispatched; `starlink.mcp.tool_duration_ms` carries the same tags but `answer`, `called_as` and `probe`. `answer` says how much the answer said, `called_as` how the tool was named and `probe` whether the call was a directory's or health checker's probe (all three under "MCP answer tag" below). `reason` says why an `outcome:error` call failed: only `config` and `exception` are the server's fault, the rest are correct refusals of a bad call (registry crawlers call every tool with no arguments daily, which is `missing_argument`). Read a tool's health as `outcome:error AND reason:(config OR exception)`. `reason:not_held` rides on an `outcome:success`: `get_airline_starlink_status` answered for an airline no entry holds (its answer says so and is unchanged); the name asked is in the asked-airline log |
 | `starlink.flight_lookup.untracked` | `prefix` (`normalizeCarrierPrefix`: registry codes plus 27 named, else `other`), `route:check_flight\|check_any_flight\|predict_flight\|mcp`, `caller:page\|api\|extension\|other\|mcp` (`classifyLookupCaller`; `mcp` for a tool call), `airline:unmapped` | A flight number whose carrier the asked site doesn't answer. `prefix` is bounded, so most absent airlines read `other`; the code itself, for every one, is in the asked-airline log below |
 
 ### Client tags
@@ -560,6 +560,33 @@ FROM logs
 GROUP BY "@data.name", "@data.as", "@data.client_class"
 ORDER BY count(*) DESC
 ```
+
+`probe` says whether a call was a probe from an MCP directory or health
+checker rather than someone's assistant, so people's calls read
+`sum:starlink.mcp.tool_call{probe:none,!client_class:bot}.as_count()` with no
+join by the minute. Set in `src/api/mcp-probe.ts`, normalized by
+`normalizeMcpProbe`. Both rules are wrong only towards `none`: a probe can
+pass as a person, a person's call is never a probe.
+
+| Value | When |
+|---|---|
+| `name` | A refused tool name that says it was made up to be refused: it holds `nonexistent` (or `non-existent`), or `probe` as a word of its own (`__mcpcheckup_probe_nonexistent_tool__`, `__mcp_index_nonexistent__`). Always `outcome:unknown_tool` |
+| `sweep` | One caller (address as the limiter counts it, site, `client_class`) asked six different tools, none twice, inside one minute: a directory testing every tool with empty or sample inputs. Only `client_class:other` and `unknown` are watched, since claude.ai's and ChatGPT's connectors call from a few shared addresses where several people could look like one caller. A tool asked twice ends the watch for that minute |
+| `none` | Every other call |
+
+A watched caller's counts wait until its minute settles (the sixth tool, a
+repeated tool, or the minute's end), so every call of a sweep carries the
+word, the first five too; those calls reach Datadog up to a minute late, and a
+restart drops the few still waiting. Named assistants and `bot` are counted at
+once, as before. At most 512 callers are watched at once, each holding at most
+one waiting count per tool; a caller past that bound is counted `none` at
+once. The address is held in memory for that minute only and never tagged or
+logged. Answers, errors and the tools list are unchanged. Not tagged, since
+no rule for them is safe for people: a caller asking fleet stats and the
+aircraft list in one minute (a monitor at 08:00 UTC daily, and a twice-daily
+trio with a refused `check_flight`), and a Claude-class caller asking fleet
+stats every few hours. Series from before the deploy carry no `probe` tag at
+all, so a read that spans it filters `{!probe:name,!probe:sweep}` instead.
 
 The date tools read more than YYYY-MM-DD since the same change: a time after
 the day, an unpadded or slash-separated day, a month by name, D/M/YYYY or
