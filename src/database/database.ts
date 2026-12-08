@@ -6896,10 +6896,14 @@ function sameLook(
  * with no verified Wi-Fi and the heal writes it. True when the write is left.
  *
  * A find whose reading is older than the hour (the window's ageing made it)
- * is left only while discovery's turn for the tail is not an hour overdue: a
- * 'negative' roster row outranks the listing (tailEvidence), so a discovery
- * that has stopped taking turns must not hold the tail out of the count for
- * more than the hour an in-hour find waits.
+ * is left for an hour from the later of discovery's turn and the find's
+ * making, when the newest other-provider reading left the window (at latest:
+ * an older one may have been the one that tipped it): a 'negative' roster row
+ * outranks the listing (tailEvidence), so a discovery that has stopped taking
+ * turns must not hold the tail out of the count for more than the hour an
+ * in-hour find waits. Discovery's turn alone was no clock for a tail already
+ * overdue: hours past while the check budget held the queue, the find was
+ * written at once, unannounced.
  */
 function leaveFindToDiscovery(
   db: Database,
@@ -6913,10 +6917,25 @@ function leaveFindToDiscovery(
   const look = sameLook(db, tailNumber, rowStatus as StarlinkStatus, now);
   if (look?.find == null) return false;
   if (look.last.checked_at <= now - SAME_LOOK_SECS) {
-    const turn = db
-      .query("SELECT next_check_after FROM united_fleet WHERE tail_number = ? AND airline = ?")
-      .get(tailNumber, airline) as { next_check_after: number | null } | null;
-    if ((turn?.next_check_after ?? 0) <= now - SAME_LOOK_SECS) return false;
+    const window = DEFAULT_CONSENSUS_RULE.windowDays * DAY_SEC;
+    const held = db
+      .query(
+        `SELECT
+           (SELECT next_check_after FROM united_fleet WHERE tail_number = ? AND airline = ?) AS turn,
+           (SELECT MAX(checked_at) FROM starlink_verification_log
+            WHERE tail_number = ? AND airline = ? AND tail_confirmed = 1 AND has_starlink = 0
+              AND source IN (${placeholders(OBSERVED_WIFI_SOURCES)})
+              AND ${CLEAN_OBSERVATION_WHERE} AND checked_at < ?) AS aged_out`
+      )
+      .get(tailNumber, airline, tailNumber, airline, ...OBSERVED_WIFI_SOURCES, now - window) as {
+      turn: number | null;
+      aged_out: number | null;
+    };
+    const madeAt = Math.max(
+      look.last.checked_at,
+      held.aged_out === null ? 0 : held.aged_out + window
+    );
+    if (Math.max(held.turn ?? 0, madeAt) <= now - SAME_LOOK_SECS) return false;
   }
   bumpDiscoveryPriority(db, tailNumber, airline);
   return true;
@@ -6987,6 +7006,29 @@ export function takeTurnFromSameLook(
     .query("SELECT next_check_after FROM united_fleet WHERE tail_number = ?")
     .get(tailNumber) as { next_check_after: number };
   return { turn, find };
+}
+
+/**
+ * Due United tails holding a find a reading already made (sameLook), oldest
+ * turn first. Discovery takes their turns ahead of its queue: a find costs no
+ * check, so it waits on neither the queue's order, which puts every unknown
+ * tail before a negative one and the head back first while the check budget
+ * holds it, nor on the budget. Only tails whose newest clean reading showed
+ * Starlink can hold one, so the rest are passed over in SQL.
+ */
+export function dueSameLookFinds(db: Database, now = unixNow()): FleetAircraft[] {
+  const due = db
+    .query(
+      `SELECT uf.* FROM united_fleet uf
+       WHERE uf.airline = 'UA' AND uf.next_check_after <= ? AND uf.starlink_status <> 'confirmed'
+         AND (SELECT has_starlink FROM starlink_verification_log
+              WHERE tail_number = uf.tail_number AND source = 'united' AND tail_confirmed = 1
+                AND ${CLEAN_OBSERVATION_WHERE} AND checked_at <= ?
+              ORDER BY checked_at DESC, id DESC LIMIT 1) = 1
+       ORDER BY uf.next_check_after, uf.tail_number`
+    )
+    .all(now, now) as FleetAircraft[];
+  return due.filter((p) => sameLook(db, p.tail_number, p.starlink_status, now)?.find != null);
 }
 
 /**

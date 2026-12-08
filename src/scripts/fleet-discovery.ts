@@ -21,6 +21,7 @@ import {
   addDiscoveredStarlinkPlane,
   cascadeSubfleetDiscovery,
   deferConfirmedRecheck,
+  dueSameLookFinds,
   flightNumberHasData,
   getFleetDiscoveryStats,
   getFleetEntryByTail,
@@ -687,6 +688,17 @@ export async function runDiscoveryBatch(
     }
     return false;
   };
+
+  // A due find is announced ahead of the queue and the budget: it costs no
+  // check. It takes the tick, as a deferral does, so no check comes sooner.
+  for (const plane of dueSameLookFinds(db)) {
+    if (!startReadingTail(plane.tail_number)) continue;
+    try {
+      if (alreadyRead(plane, budgetClassOf(db, plane))) return stats;
+    } finally {
+      doneReadingTail(plane.tail_number);
+    }
+  }
 
   let held: "settle" | "reconfirm" | null = null;
   for (const plane of planes) {

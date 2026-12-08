@@ -19,6 +19,7 @@ import {
   test,
 } from "bun:test";
 import {
+  getMeta,
   reconcileConsensus,
   setMeta,
   syncSpreadsheetToFleet,
@@ -767,4 +768,116 @@ describe("a find the 30-day window's ageing makes", () => {
     expect(first.at).toBeGreaterThan(T0 - 2 * DAY + 6 * DAY);
     t.db.close();
   }, 60_000);
+});
+
+/**
+ * The aged find's tail, already due (its turn `overdueBy` seconds before the
+ * other provider's reading leaves the window), behind another due tail the
+ * queue puts first, with the day's United checks all spent: every tick of
+ * discovery's is held at the budget until the day rolls over.
+ */
+function agedOutBehindHeldQueue(overdueBy: number): AgedOut & { spent(): number } {
+  const t = agedOutTail();
+  t.db
+    .query(
+      `INSERT INTO united_fleet (tail_number, aircraft_type, first_seen_source, first_seen_at, last_seen_at,
+         fleet, operated_by, starlink_status, verified_wifi, next_check_after, discovery_priority, airline)
+       VALUES ('N77777', 'Boeing 737-900', 'test', 1, ?, 'mainline', 'United Airlines', 'unknown', NULL, ?, 1.0, 'UA')`
+    )
+    .run(t.agedAt, t.agedAt - DAY);
+  t.db
+    .query("UPDATE united_fleet SET next_check_after = ? WHERE tail_number = ?")
+    .run(t.agedAt - overdueBy, t.tail);
+  const starts = Array.from({ length: 364 }, (_, i) => (t.agedAt - 20 * HOUR + i) * 1000);
+  setMeta(t.db, "united_check_budget", JSON.stringify(starts), "UA");
+  return {
+    ...t,
+    spent: () => JSON.parse(getMeta(t.db, "united_check_budget", "UA") ?? "[]").length,
+  };
+}
+
+/** The hourly scrape on each whole hour from `from`, discovery's tick every 90 s. */
+async function scrapesAndTicks(t: AgedOut, from: number, hours: number): Promise<number> {
+  let held = 0;
+  for (let s = from; s <= from + hours * HOUR; s += 90) {
+    at(s);
+    if ((s - from) % HOUR === 0) sheetScrapeLists(t.db, t.tail);
+    const stats = await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    if (stats.held) held++;
+  }
+  return held;
+}
+
+describe("an aged find on a tail already due, behind a queue the check budget holds", () => {
+  test.each([
+    ["ten minutes", 600],
+    ["three hours", 3 * HOUR],
+  ])("due %s before it is found, it is announced once, with no United check", async (_, by) => {
+    const t = agedOutBehindHeldQueue(by);
+    const held = await scrapesAndTicks(t, t.agedAt, 3);
+    // The queue stayed held throughout: the find did not wait on it.
+    expect(held).toBeGreaterThan(100);
+    expect(t.checks()).toEqual([]);
+    expect(t.spent()).toBe(364);
+    expect(t.row().starlink_status).toBe("confirmed");
+    expect(announced(t.tail).length).toBe(1);
+    expect(noticed(t.tail).length).toBe(1);
+    expect(noticed(t.tail)[0]).toMatch(/UA5000 SFO→EWR/);
+    expect(toConfirmed().length).toBe(1);
+    t.db.close();
+  });
+
+  test("announced on discovery's first tick after the find", async () => {
+    const t = agedOutBehindHeldQueue(3 * HOUR);
+    at(t.agedAt);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    expect(announced(t.tail).length).toBe(1);
+    expect(t.row().starlink_status).toBe("confirmed");
+    expect(t.checks()).toEqual([]);
+    t.db.close();
+  });
+
+  test("the scrape that sees the find first leaves it to discovery, though the turn is hours past", () => {
+    const t = agedOutBehindHeldQueue(3 * HOUR);
+    at(t.agedAt);
+    sheetScrapeLists(t.db, t.tail);
+    expect(t.listing()).toBe("Starlink");
+    expect(t.row().starlink_status).toBe("unknown");
+    expect(toConfirmed().length).toBe(0);
+    t.db.close();
+  });
+
+  test("with discovery stalled, the hold still ends an hour after the find was made", () => {
+    const t = agedOutBehindHeldQueue(3 * HOUR);
+    // The other provider's reading left the window a minute before agedAt.
+    at(t.agedAt);
+    sheetScrapeLists(t.db, t.tail);
+    at(t.agedAt + HOUR - 120);
+    sheetScrapeLists(t.db, t.tail);
+    expect(t.row().starlink_status).toBe("unknown");
+    at(t.agedAt + HOUR - 60);
+    sheetScrapeLists(t.db, t.tail);
+    expect(t.row().starlink_status).toBe("confirmed");
+    expect(toConfirmed().length).toBe(1);
+    t.db.close();
+  });
+
+  test("a tail that is due with no find is left to the queue and the budget", async () => {
+    const t = agedOutBehindHeldQueue(3 * HOUR);
+    // Its newest reading is of another provider: no find, so no turn is taken.
+    t.db
+      .query(
+        `INSERT INTO starlink_verification_log
+           (tail_number, source, checked_at, has_starlink, wifi_provider, aircraft_type, flight_number, route, error, tail_confirmed, airline)
+         VALUES (?, 'united', ?, 0, 'Viasat', 'Boeing 737-900', 'UA5000', 'SFO-EWR', NULL, 1, 'UA')`
+      )
+      .run(t.tail, T0 - DAY);
+    const before = t.row().next_check_after;
+    at(t.agedAt);
+    const stats = await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    expect(stats.held).toBe("settle");
+    expect(t.row().next_check_after).toBe(before);
+    expect(announced(t.tail).length).toBe(0);
+    t.db.close();
+  });
 });
