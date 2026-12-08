@@ -1450,10 +1450,10 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     shortName: "SAS",
     iata: "SK",
     status: "installing",
-    // Still `installing`: the A320neos are done, the other types are not.
-    statusLabel: "A320neo fleet done",
+    // Still `installing`: the A320neos are done; one A350 is, the rest are not.
+    statusLabel: "A320neos done, A350s started",
     summary:
-      "All 81 A320neos, around 70% of the SAS fleet, had Starlink as of September 1, 2026, when SAS said further installations, on the remaining aircraft types, were planned before the end of 2026. We hold no later statement from SAS that another type has it. Free gate-to-gate for EuroBonus members.",
+      "All 81 A320neos, around 70% of the SAS fleet, had Starlink as of September 1, 2026. On December 8, 2026, SAS said its first A350 had completed its Starlink installation. Free gate-to-gate for EuroBonus members.",
     facts: [
       {
         fact: "SAS went live with Starlink on March 24, 2026, the first airline in Europe to introduce it on an Airbus A320, rolling out across the A320 fleet first, with additional aircraft types then due to follow later in 2026, subject to regulatory approvals.",
@@ -1461,7 +1461,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         goals: [
           {
             by: "2026-12-31",
-            since: "We hold no later statement from SAS that another aircraft type has Starlink.",
+            since:
+              "SAS said on December 8, 2026 that its first A350 had completed its Starlink installation.",
           },
         ],
         source: {
@@ -1488,7 +1489,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         goals: [
           {
             by: "2026-12-31",
-            since: "We hold no later statement from SAS that another aircraft type has Starlink.",
+            since:
+              "SAS said on December 8, 2026 that its first A350 had completed its Starlink installation.",
           },
         ],
         statedCount: {
@@ -1500,6 +1502,17 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "SAS Group press release",
           url: "https://www.sasgroup.net/newsroom/press-releases/2026/sas-completes-starlink-installation-across-entire-airbus-a320neo-fleet-in-just-six-months/",
+        },
+      },
+      {
+        // One aircraft, not the type: the post gives no count of A350s, and
+        // no date for the rest of them or the A330s.
+        fact: "SAS says its first A350 has completed its Starlink installation and landed in San Francisco, as it brings Starlink to its long-haul fleet.",
+        asOf: "2026-12-08",
+        source: {
+          label: "@SAS on X",
+          url: "https://x.com/SAS/status/2130244065820123243",
+          by: "airline",
         },
       },
     ],
