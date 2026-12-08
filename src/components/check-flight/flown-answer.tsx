@@ -155,6 +155,10 @@ const flagKey = (d: FlownDeparture): FlagKey =>
 /** The Starlink row: what the flag said, and when it was read if that was
  * not the flight's day. Then the one date we keep for the plane's listing. */
 function statusText(d: FlownDeparture, flightDate: string): string {
+  if (d.starlinkTakenBack && d.starlinkAsOfFlight) {
+    const at = d.starlinkTakenBack.at;
+    return `Counted as Starlink that day, on the community fleet sheet's listing and our flight data showing it leave the installation line. That count was taken back${at ? ` on ${longDate(at)}` : ""}, so we can't say whether this flight had Starlink.`;
+  }
   const key = flagKey(d);
   const listed = d.listedSince
     ? ` We found this aircraft on a Starlink list on ${longDate(d.listedSince) ?? d.listedSince}${d.listedSince > flightDate ? ", after the flight" : ""}.`

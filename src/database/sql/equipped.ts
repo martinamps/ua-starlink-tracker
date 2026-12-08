@@ -119,10 +119,14 @@ export const SHOP_EXIT_STANDS_SECS = 5 * DAY_SEC;
 
 /** The stored exit, as united_fleet carries it (database/shop-exit.ts writes it). */
 export interface ShopExitStamp {
+  /** The roster row's airline; a stamp is only ever written on United's. */
+  airline?: string | null;
   /** The ferry's departure (unix sec), as our flight data last showed it. */
   shop_exit_at: number | null;
   shop_exit_station: string | null;
   shop_exit_family: string | null;
+  /** When a later lookup, still before the ferry was due, no longer listed it. */
+  shop_exit_withdrawn_at?: number | null;
   /** When the sheet's listing of a tail we didn't hold as Starlink was noted. */
   sheet_listed_at: number | null;
 }
@@ -139,14 +143,16 @@ export function shopExitCounts(
   nowSec = unixNow()
 ): boolean {
   if (!listing || listing.airline !== "UA" || !stamp) return false;
+  if (stamp.airline != null && stamp.airline !== listing.airline) return false;
   if (["discovery", "type_deterministic"].includes(listing.sheet_gid ?? "")) return false;
   const { shop_exit_at: at, sheet_listed_at: listedAt } = stamp;
-  if (at === null || listedAt === null) return false;
+  if (at === null || listedAt === null || stamp.shop_exit_withdrawn_at != null) return false;
   if (!SHOP_EXIT_PAIRS.has(`${stamp.shop_exit_station} ${stamp.shop_exit_family}`)) return false;
   return Math.abs(at - listedAt) <= SHOP_EXIT_LISTING_SECS && at + SHOP_EXIT_STANDS_SECS > nowSec;
 }
 
-const SQL_NOW = "CAST(strftime('%s', 'now') AS INTEGER)";
+/** SQLite's own clock, in unix seconds. */
+export const SQL_NOW = "CAST(strftime('%s', 'now') AS INTEGER)";
 
 /** SQL: the listing aliased `sp` has a measured exit tied to it, its clock `clock`. */
 function shopExitStampSql(sp: string, clock: string): string {
@@ -168,19 +174,43 @@ function shopExitStampSql(sp: string, clock: string): string {
  * Never NULL: every condition sits inside the EXISTS.
  */
 export function shopExitSql(sp: string, now = SQL_NOW): string {
-  return shopExitStampSql(sp, `_exit.shop_exit_at + ${SHOP_EXIT_STANDS_SECS} > ${now}`);
+  return shopExitStampSql(
+    sp,
+    `_exit.shop_exit_withdrawn_at IS NULL
+          AND _exit.shop_exit_at + ${SHOP_EXIT_STANDS_SECS} > ${now}`
+  );
+}
+
+/**
+ * SQL: when the united_fleet row aliased `uf`'s shop-exit count ends: five
+ * days after the ferry's departure, or sooner, when a lookup made before the
+ * ferry was due no longer listed it.
+ */
+export function shopExitEndSql(uf: string): string {
+  const fiveDays = `${uf}.shop_exit_at + ${SHOP_EXIT_STANDS_SECS}`;
+  return `MIN(${fiveDays}, COALESCE(${uf}.shop_exit_withdrawn_at, ${fiveDays}))`;
 }
 
 /**
  * SQL: the listing aliased `sp` had a shop-exit count, seen while it stood,
- * whose five days have run out. Ask it of a listing no count includes
- * (listed-not-counted) to say the count was taken back.
+ * that has ended with no clean Starlink read of ours before its end. Ask it
+ * of a listing no count includes (listed-not-counted) to say the count was
+ * taken back. Where our checks read Starlink on the tail before the end, the
+ * exit may not be what counted it, nor what a later negative takes back, and
+ * the correction's words ("had not read Starlink on it") would not hold.
  */
 export function shopExitEndedSql(sp: string, now = SQL_NOW): string {
+  const end = shopExitEndSql("_exit");
   return shopExitStampSql(
     sp,
-    `_exit.shop_exit_at + ${SHOP_EXIT_STANDS_SECS} <= ${now}
-          AND _exit.shop_exit_seen_at < _exit.shop_exit_at + ${SHOP_EXIT_STANDS_SECS}`
+    `${end} <= ${now}
+          AND _exit.shop_exit_seen_at < ${end}
+          AND NOT EXISTS (
+            SELECT 1 FROM starlink_verification_log _sxr
+            WHERE _sxr.tail_number = _exit.tail_number AND _sxr.airline = _exit.airline
+              AND ${UNITED_STARLINK_READ_WHERE}
+              AND _sxr.checked_at < ${end}
+          )`
   );
 }
 
@@ -302,10 +332,27 @@ export function verifiedEquippedSql(sp: string): string {
 
 /** SQL: the tail in `tailExpr` has an equipped listing (under `airlineExpr`, when given). */
 export function tailEquippedSql(tailExpr: string, airlineExpr?: string): string {
+  return tailListingSql(tailExpr, airlineExpr, equippedSql);
+}
+
+/**
+ * SQL: the tail has a listing counted for good (lastingEquippedSql), leaving
+ * out a shop-exit count that ends by itself in five days. For what orders our
+ * checks, which a count that may be taken back must not move.
+ */
+export function lastingTailEquippedSql(tailExpr: string, airlineExpr?: string): string {
+  return tailListingSql(tailExpr, airlineExpr, lastingEquippedSql);
+}
+
+function tailListingSql(
+  tailExpr: string,
+  airlineExpr: string | undefined,
+  predicate: (sp: string) => string
+): string {
   const scope = airlineExpr ? ` AND _eq.airline = ${airlineExpr}` : "";
   return `EXISTS (
     SELECT 1 FROM starlink_planes _eq
-    WHERE _eq.TailNumber = ${tailExpr}${scope} AND ${equippedSql("_eq")}
+    WHERE _eq.TailNumber = ${tailExpr}${scope} AND ${predicate("_eq")}
   )`;
 }
 

@@ -423,6 +423,9 @@ export function flownSummary(fn: string, record: AssignmentLogRow | null): strin
     const route = arr ? ` ${toIata(dep)}→${toIata(arr)}` : "";
     return `Flown: ${fn}${route} · Starlink ✅ ${tail}`;
   }
+  if (record.starlink_taken_back) {
+    return `Flown: ${fn} · ${tail}, counted as Starlink then, count since taken back`;
+  }
   return record.starlink === 0
     ? `Flown: ${fn} · No Starlink (${tail})`
     : `Flown: ${fn} · ${tail}, Starlink not recorded`;
@@ -451,7 +454,9 @@ export function flownDescription(input: FlownWatchInput): string[] {
         ? "it was listed with Starlink at the time"
         : record.starlink === 0
           ? "it was not a Starlink aircraft at the time"
-          : "we stored no Starlink status for it";
+          : record.starlink_taken_back
+            ? `we counted it as Starlink at the time on the community sheet's listing and its exit from the installation line, a count since taken back${record.starlink_taken_back_at ? ` on ${new Date(record.starlink_taken_back_at * 1000).toISOString().slice(0, 10)}` : ""}, so we can't say whether the flight had Starlink`
+            : "we stored no Starlink status for it";
     if (flownConfirmed(record)) {
       lines.push(
         "This flight's date has passed.",

@@ -25,11 +25,13 @@ import { isRegistration } from "../utils/outside-text";
 import type { FlightAssignmentRow } from "./database";
 import { type AssignmentWrite, noteAssignmentWrites } from "./flight-notice";
 import {
+  SQL_NOW,
   equippedSql,
   inModListingSql,
   modHoldSql,
   settledNegativeJoin,
   shopExitColumnsSql,
+  shopExitEndSql,
   shopExitSql,
   starlinkFlag,
   tailEquippedSql,
@@ -53,6 +55,7 @@ export const ASSIGNMENT_LOG_DDL = `
     last_seen INTEGER NOT NULL,
     withdrawn_at INTEGER,
     starlink_read_at INTEGER,
+    starlink_shop_exit INTEGER,
     PRIMARY KEY (airline, flight_number, dep_date, departure_airport, tail_number)
   );
   CREATE INDEX IF NOT EXISTS idx_fal_dep_date ON flight_assignment_log(dep_date);
@@ -76,6 +79,7 @@ export const ASSIGNMENT_LOG_DDL = `
     last_seen INTEGER NOT NULL,
     withdrawn_at INTEGER,
     starlink_read_at INTEGER,
+    starlink_shop_exit INTEGER,
     PRIMARY KEY (airline, flight_number, dep_date, departure_airport, tail_number)
   );
   CREATE INDEX IF NOT EXISTS idx_fa_dep_date ON flown_assignments(dep_date);
@@ -131,6 +135,14 @@ export interface AssignmentLogRow {
   withdrawn_at?: number | null;
   /** When `starlink` was read from our tables; read it through flagReadAt. */
   starlink_read_at?: number | null;
+  /**
+   * The flag was 1 on a shop-exit count (sql/equipped.ts, evidence 7) that
+   * has since been taken back: the history readers then hold `starlink` null,
+   * since we never knew what the flight had, and say so. Absent otherwise.
+   */
+  starlink_taken_back?: true;
+  /** When that count ended, where the tail's stamp still says (unix sec). */
+  starlink_taken_back_at?: number | null;
 }
 
 /** When the row's Starlink flag was read (FLAG_READ_AT's twin). */
@@ -153,6 +165,20 @@ export function departureLocalDate(departureAirport: string, departureTime: numb
  * partner leg (AS832 on a Hawaiian tail) falls back to the tail's own.
  */
 export function tailStarlinkFlag(db: Database, tailNumber: string, airline: string): number | null {
+  return tailStarlinkReading(db, tailNumber, airline).flag;
+}
+
+/**
+ * tailStarlinkFlag, and whether a 1 rests on a shop-exit count alone: a
+ * count that ends by itself in five days, which the assignment log stores
+ * beside the flag so a flight flown under it can be told so if it is taken
+ * back.
+ */
+export function tailStarlinkReading(
+  db: Database,
+  tailNumber: string,
+  airline: string
+): { flag: number | null; shopExit: boolean } {
   const listed = db
     .query(
       `SELECT verified_wifi, ${modHoldSql("starlink_planes.TailNumber", "starlink_planes.airline")} AS in_mod,
@@ -168,14 +194,13 @@ export function tailStarlinkFlag(db: Database, tailNumber: string, airline: stri
   const fleet = db
     .query("SELECT starlink_status FROM united_fleet WHERE tail_number = ?")
     .get(tailNumber) as { starlink_status: string | null } | null;
-  return starlinkFlag(
-    tailEvidence({
-      listed,
-      fleet,
-      inMod: listed?.in_mod === 1,
-      shopExit: listed?.shop_exit === 1,
-    })
-  );
+  const evidence = tailEvidence({
+    listed,
+    fleet,
+    inMod: listed?.in_mod === 1,
+    shopExit: listed?.shop_exit === 1,
+  });
+  return { flag: starlinkFlag(evidence), shopExit: evidence === "shop_exit" };
 }
 
 // A cached lookup is replayed for an hour, so a sighting can arrive after a
@@ -210,15 +235,20 @@ export function logFlightAssignments(
 ): void {
   if (flights.length === 0 || !isRegistration(tailNumber)) return;
   const cfg = AIRLINES[airline];
-  const starlink = tailStarlinkFlag(db, tailNumber, airline);
+  const reading = tailStarlinkReading(db, tailNumber, airline);
+  const starlink = reading.flag;
+  const shopExit = reading.shopExit ? 1 : null;
   const upsert = db.query(`
     INSERT INTO flight_assignment_log
       (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
-       starlink, departure_time, arrival_time, first_seen, last_seen, starlink_read_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       starlink, departure_time, arrival_time, first_seen, last_seen, starlink_read_at,
+       starlink_shop_exit)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (airline, flight_number, dep_date, departure_airport, tail_number) DO UPDATE SET
       arrival_airport = CASE WHEN ${NEWER} THEN excluded.arrival_airport ELSE arrival_airport END,
       starlink = CASE WHEN ${READ_BEFORE_DEPARTURE} THEN excluded.starlink ELSE starlink END,
+      starlink_shop_exit = CASE WHEN ${READ_BEFORE_DEPARTURE}
+        THEN excluded.starlink_shop_exit ELSE starlink_shop_exit END,
       starlink_read_at = CASE WHEN ${READ_BEFORE_DEPARTURE}
         THEN excluded.starlink_read_at ELSE ${FLAG_READ_AT} END,
       departure_time = CASE WHEN ${NEWER} THEN excluded.departure_time ELSE departure_time END,
@@ -246,7 +276,8 @@ export function logFlightAssignments(
       f.arrival_time,
       now,
       now,
-      Math.max(now, flagReadAt)
+      Math.max(now, flagReadAt),
+      shopExit
     );
   }
   // Swaps and first assignments are decided here, where they are stored.
@@ -497,8 +528,10 @@ export function pruneAssignmentLog(db: Database, now: number): void {
     // The withdrawal goes with the row: a past flight's answer must still
     // know that a later lookup no longer showed this aircraft on it.
     db.query(
-      `INSERT OR REPLACE INTO flown_assignments (${LOG_COLUMNS}, withdrawn_at, starlink_read_at)
-       SELECT ${LOG_COLUMNS}, withdrawn_at, ${FLAG_READ_AT} FROM flight_assignment_log
+      `INSERT OR REPLACE INTO flown_assignments
+         (${LOG_COLUMNS}, withdrawn_at, starlink_read_at, starlink_shop_exit)
+       SELECT ${LOG_COLUMNS}, withdrawn_at, ${FLAG_READ_AT}, starlink_shop_exit
+       FROM flight_assignment_log
        WHERE dep_date < ? AND dep_date >= ?`
     ).run(cutoff, utcDate(now - FLOWN_RETENTION_DAYS * DAY_SEC));
     db.query("DELETE FROM flight_assignment_log WHERE dep_date < ?").run(cutoff);
@@ -522,15 +555,45 @@ export function getAssignmentHistory(
 ): AssignmentLogRow[] {
   if (variants.length === 0) return [];
   const a = airlineIn(airlines);
-  return (
+  return historyRows(
     db
       .query(
-        `SELECT * FROM flight_assignment_log
+        `SELECT *, ${TAKEN_BACK_COLUMNS} FROM flight_assignment_log l
        WHERE ${a.sql} AND flight_number IN (${placeholders(variants)}) AND dep_date = ?
        ORDER BY first_seen ASC, tail_number ASC`
       )
-      .all(...a.params, ...variants, depDate) as AssignmentLogRow[]
-  ).filter(printable);
+      .all(...a.params, ...variants, depDate) as StoredHistoryRow[]
+  );
+}
+
+/**
+ * A row whose flag rested on a shop-exit count is taken back once the tail
+ * no longer counts by any evidence: the count ended without our reads
+ * counting it, or the sheet dropped it. Kept while the tail still counts,
+ * on the exit or for good. The flag stays as stored; only the reader's
+ * answer changes, so a count later upheld by a read restores it.
+ */
+const TAKEN_BACK_COLUMNS = `CASE WHEN l.starlink_shop_exit = 1 AND l.starlink = 1
+         AND NOT ${tailEquippedSql("l.tail_number")} THEN 1 ELSE 0 END AS taken_back,
+       (SELECT CASE WHEN ${shopExitEndSql("_tb")} <= ${SQL_NOW} THEN ${shopExitEndSql("_tb")} END
+        FROM united_fleet _tb
+        WHERE _tb.tail_number = l.tail_number AND _tb.shop_exit_at IS NOT NULL
+        LIMIT 1) AS taken_back_at`;
+
+type StoredHistoryRow = AssignmentLogRow & {
+  starlink_shop_exit?: number | null;
+  taken_back: number;
+  taken_back_at: number | null;
+};
+
+function historyRows(rows: StoredHistoryRow[]): AssignmentLogRow[] {
+  return rows
+    .filter(printable)
+    .map(({ starlink_shop_exit: _, taken_back, taken_back_at, ...r }) =>
+      taken_back === 1
+        ? { ...r, starlink: null, starlink_taken_back: true, starlink_taken_back_at: taken_back_at }
+        : r
+    );
 }
 
 /** The aircraft last logged on one departure of a flight. */
@@ -778,15 +841,15 @@ export function getFlownAssignmentHistory(
   const recent = getAssignmentHistory(db, airlines, variants, depDate);
   if (recent.length > 0 || variants.length === 0) return recent;
   const a = airlineIn(airlines);
-  return (
+  return historyRows(
     db
       .query(
-        `SELECT * FROM flown_assignments
+        `SELECT *, ${TAKEN_BACK_COLUMNS} FROM flown_assignments l
        WHERE ${a.sql} AND flight_number IN (${placeholders(variants)}) AND dep_date = ?
        ORDER BY first_seen ASC, tail_number ASC`
       )
-      .all(...a.params, ...variants, depDate) as AssignmentLogRow[]
-  ).filter(printable);
+      .all(...a.params, ...variants, depDate) as StoredHistoryRow[]
+  );
 }
 
 /**

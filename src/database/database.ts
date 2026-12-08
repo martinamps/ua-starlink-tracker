@@ -452,6 +452,8 @@ export function setupTables(db: Database) {
   addColumn(db, "united_fleet", "shop_exit_to", "TEXT");
   addColumn(db, "united_fleet", "shop_exit_flight", "TEXT");
   addColumn(db, "united_fleet", "shop_exit_family", "TEXT");
+  // A lookup made before the ferry was due no longer listed it (noteShopExit).
+  addColumn(db, "united_fleet", "shop_exit_withdrawn_at", "INTEGER");
 
   if (!tableExists(db, "upcoming_flights")) {
     db.query(
@@ -955,6 +957,10 @@ export function setupTables(db: Database) {
   // after departure says nothing of the plane on the flight's day.
   addColumn(db, "flight_assignment_log", "starlink_read_at", "INTEGER");
   addColumn(db, "flown_assignments", "starlink_read_at", "INTEGER");
+  // The stored flag rested on a shop-exit count (logFlightAssignments), which
+  // can be taken back after the flight has flown.
+  addColumn(db, "flight_assignment_log", "starlink_shop_exit", "INTEGER");
+  addColumn(db, "flown_assignments", "starlink_shop_exit", "INTEGER");
   // When a lookup last returned the row's departure with no unread aircraft
   // on it (noteUnreadAircraft).
   addColumn(db, "unread_aircraft_log", "cleared_at", "INTEGER");
@@ -6059,7 +6065,10 @@ export function getListedNotCounted(
             (${INSTALL_FILTER}) AS dated,
             ${modHoldSql(`${sp}.TailNumber`, `${sp}.airline`)} AS note_holds,
             CASE WHEN ${shopExitEndedSql(sp)} THEN 1 ELSE 0 END AS shop_exit_ended,
-            ${shopExitFactColumnsSql(sp)}
+            ${shopExitFactColumnsSql(sp)},
+            (SELECT uf.shop_exit_withdrawn_at FROM united_fleet uf
+             WHERE uf.tail_number = ${sp}.TailNumber AND uf.airline = ${sp}.airline
+            ) AS shop_exit_withdrawn_at
      FROM ${sp}
      WHERE ${listedNotCountedSql(sp)}`,
     // Only a sheet-fed airline has a sheet to disagree with.
@@ -6290,7 +6299,7 @@ export function negativeRecheckPlan(
       `SELECT ${tailAircraftTypeSql("sp.TailNumber", "sp.airline")} AS aircraft_type
        FROM starlink_planes sp
        WHERE sp.airline = ? AND sp.DateFound >= ?
-         AND ${equippedSql("sp")} AND ${INSTALL_FILTER}`
+         AND ${lastingEquippedSql("sp")} AND ${INSTALL_FILTER}`
     )
     .all(airline, isoDateDaysAgo(TRAILING_WINDOW_DAYS, now)) as { aircraft_type: string | null }[];
   for (const i of installs) group(normalizeAircraftType(i.aircraft_type)).installs++;
