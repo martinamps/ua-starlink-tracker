@@ -1,5 +1,6 @@
 import type React from "react";
 import { type SiteConfig, siteAirline } from "../airlines/registry";
+import { shopExitLinesPhrase } from "../database/shop-exit";
 import { type TailEvidenceInput, isEquipped, tailEvidence } from "../database/sql/equipped";
 import { ADSB_SWEEP_INTERVAL_MS } from "../scripts/adsb-sweep";
 import { ALASKA_TRACKER_INTERVAL_MS } from "../scripts/alaska-tracker";
@@ -84,7 +85,7 @@ const SOURCES: Record<string, DataSource[]> = {
       name: "Flightradar24 fleet and schedules",
       cadence: "fleet daily, schedules continuously",
       detail:
-        "The fleet list gives us the total and each aircraft's type. Schedules tell us which aircraft flies which flight.",
+        "The fleet list gives us the total and each aircraft's type. Schedules tell us which aircraft flies which flight, and when a listed aircraft leaves a Starlink installation line on a ferry flight.",
     },
     {
       // The sweep covers United only. Its sightings feed the shadow check of
@@ -159,6 +160,8 @@ export interface ReportedCase {
   evidence: TailEvidenceInput;
   until: string;
   shown: string;
+  /** For a counted case that ends by itself: what ends it, after the count's words. */
+  ends?: string;
 }
 
 const UNREAD_LISTING = { verified_wifi: null };
@@ -187,12 +190,26 @@ export const UA_REPORTED_CASES: readonly ReportedCase[] = [
     until: "the note lapses or our checks read Starlink on it",
     shown: "Its own page says where it is being fitted.",
   },
+  {
+    // sql/equipped.ts, evidence 7: it outranks a settled reading of another
+    // system, so the case carries one, and the five days are its own end.
+    when: `Our own flight data shows it leaving a Starlink installation line on a ferry flight within three days of the listing, from a line where every such departure we have measured turned out to have Starlink (${shopExitLinesPhrase()})`,
+    readme: `the tracker's own flight data shows it leaving a Starlink installation line on a ferry flight within three days of the listing, from a line where every such departure measured so far turned out to have Starlink (${shopExitLinesPhrase()}), for five days from that flight`,
+    evidence: {
+      listed: { verified_wifi: "Thales" },
+      fleet: { starlink_status: "negative" },
+      shopExit: true,
+    },
+    until: "our checks read Starlink on it",
+    shown: 'The newly equipped page lists it as "Not confirmed".',
+    ends: "for five days from that flight, even while our checks still read another Wi-Fi system. If our checks still hold a settled reading of another system after those five days, it comes out of the count, and its pages say the count was taken back",
+  },
 ];
 
 /** The words the tail pages and the newly-equipped page use for each side. */
 export function reportedCaseSentence(c: ReportedCase): string {
   return isEquipped(tailEvidence(c.evidence))
-    ? `${c.when}: it is in our count, shown as "Yes, not yet verified".`
+    ? `${c.when}: it is in our count, shown as "Yes, not yet verified"${c.ends ? `, ${c.ends}` : ""}.`
     : `${c.when}: it is not in our count until ${c.until}. ${c.shown}`;
 }
 

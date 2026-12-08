@@ -19,10 +19,13 @@ import {
   isStarlinkProvider,
   modHoldSql,
   rowEvidence,
+  shopExitColumnsSql,
+  shopExitCounts,
   starlinkFlag,
   tailEquippedSql,
   tailEvidence,
 } from "../src/database/sql/equipped";
+import { DAY_SEC, unixNow } from "../src/database/sql/windows";
 import {
   MOD_UNDATED_DAYS,
   addDays,
@@ -30,7 +33,7 @@ import {
   modNoteHolds,
   utcToday,
 } from "../src/utils/sheet-mod-note";
-import { makeSyntheticDb } from "./helpers";
+import { makeSyntheticDb, stampShopExit } from "./helpers";
 
 const LISTINGS = [undefined, null, "Starlink", "Viasat", "None", ""] as const;
 const SETTLES = [undefined, null, "unknown", "confirmed", "negative"] as const;
@@ -49,6 +52,12 @@ const NOTES = [
   "induction_read",
 ] as const;
 const NOTE_HOLDS = new Set<(typeof NOTES)[number]>(["holds", "induction", "induction_past"]);
+// A ferry out of a fit line (evidence 7), crossed with the notes that matter
+// to it: none, and one that holds. Every 737-800 here: Wichita counts it,
+// Melbourne's 737-800s are unmeasured. "discovery" is a counting exit on a
+// listing our own discovery wrote.
+const EXITS = ["none", "counts", "lapsed", "unmeasured", "untied", "discovery"] as const;
+const EXIT_NOTES = new Set<(typeof NOTES)[number]>(["none", "holds"]);
 
 function seeded() {
   const db = makeSyntheticDb();
@@ -57,53 +66,57 @@ function seeded() {
     listed: { verified_wifi: string | null } | null;
     fleet: { starlink_status: string | null } | null;
     inMod: boolean;
+    shopExit: boolean;
   }> = [];
   let i = 0;
   const today = utcToday();
+  const now = unixNow();
   for (const note of NOTES) {
     for (const wifi of LISTINGS) {
       for (const status of SETTLES) {
-        const tail = `N${100 + i++}EQ`;
-        if (note.startsWith("induction")) {
-          const n = {
-            tail,
-            station: "TPA",
-            started: addDays(
-              today,
-              note === "induction_past"
-                ? -1
-                : note === "induction_lapsed"
-                  ? -MOD_UNDATED_DAYS - 1
-                  : 1
-            ),
-            due_back: null,
-            unsure: false,
-            induction: true,
-          };
-          db.query(
-            `INSERT INTO sheet_mod_notes (airline, tail_number, station, started, due_back, unsure, holds_until, read_at, induction)
-             VALUES ('UA', ?, ?, ?, NULL, 0, ?, 1, 1)`
-          ).run(tail, n.station, n.started, modHoldsUntil(n));
-          if (note === "induction_read") {
+        for (const exit of EXIT_NOTES.has(note) ? EXITS : (["none"] as const)) {
+          const tail = `N${100 + i++}EQ`;
+          if (note.startsWith("induction")) {
+            const n = {
+              tail,
+              station: "TPA",
+              started: addDays(
+                today,
+                note === "induction_past"
+                  ? -1
+                  : note === "induction_lapsed"
+                    ? -MOD_UNDATED_DAYS - 1
+                    : 1
+              ),
+              due_back: null,
+              unsure: false,
+              induction: true,
+            };
             db.query(
-              `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink, wifi_provider, tail_confirmed, airline)
+              `INSERT INTO sheet_mod_notes (airline, tail_number, station, started, due_back, unsure, holds_until, read_at, induction)
+             VALUES ('UA', ?, ?, ?, NULL, 0, ?, 1, 1)`
+            ).run(tail, n.station, n.started, modHoldsUntil(n));
+            if (note === "induction_read") {
+              db.query(
+                `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink, wifi_provider, tail_confirmed, airline)
                VALUES (?, 'united', 1, 1, 'Starlink', 1, 'UA')`
-            ).run(tail);
-          }
-        } else if (note !== "none") {
-          const n = {
-            tail,
-            station: "MIA",
-            started: addDays(today, -40),
-            due_back: addDays(today, note === "lapsed" ? -10 : 10),
-            unsure: note === "unsure",
-          };
-          db.query(
-            `INSERT INTO sheet_mod_notes (airline, tail_number, station, started, due_back, unsure, holds_until, read_at)
+              ).run(tail);
+            }
+          } else if (note !== "none") {
+            const n = {
+              tail,
+              station: "MIA",
+              started: addDays(today, -40),
+              due_back: addDays(today, note === "lapsed" ? -10 : 10),
+              unsure: note === "unsure",
+            };
+            db.query(
+              `INSERT INTO sheet_mod_notes (airline, tail_number, station, started, due_back, unsure, holds_until, read_at)
              VALUES ('UA', ?, ?, ?, ?, ?, ?, 1)`
-          ).run(tail, n.station, n.started, n.due_back, n.unsure ? 1 : 0, modHoldsUntil(n));
+            ).run(tail, n.station, n.started, n.due_back, n.unsure ? 1 : 0, modHoldsUntil(n));
+          }
+          seedCase(tail, wifi, status, NOTE_HOLDS.has(note), exit);
         }
-        seedCase(tail, wifi, status, NOTE_HOLDS.has(note));
       }
     }
   }
@@ -113,13 +126,15 @@ function seeded() {
     tail: string,
     wifi: (typeof LISTINGS)[number],
     status: (typeof SETTLES)[number],
-    inMod: boolean
+    inMod: boolean,
+    exit: (typeof EXITS)[number]
   ) {
+    const gid = exit === "discovery" ? "discovery" : "0";
     if (wifi !== undefined) {
       db.query(
         `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, airline)
-         VALUES ('Boeing 737-800', 'Starlink', '0', '2026-01-01', ?, 'United Airlines', 'mainline', ?, 'UA')`
-      ).run(tail, wifi);
+         VALUES ('Boeing 737-800', 'Starlink', ?, '2026-01-01', ?, 'United Airlines', 'mainline', ?, 'UA')`
+      ).run(gid, tail, wifi);
     }
     if (status !== undefined) {
       db.query(
@@ -131,11 +146,28 @@ function seeded() {
         status === "confirmed" ? "Starlink" : status === "negative" ? "Viasat" : null
       );
     }
+    let stamp = null;
+    if (status !== undefined && exit !== "none") {
+      const at = now - (exit === "lapsed" ? 6 : 1) * DAY_SEC;
+      stamp = {
+        shop_exit_at: at,
+        shop_exit_station: exit === "unmeasured" ? "MLB" : "IAB",
+        shop_exit_family: "B737-800",
+        sheet_listed_at: exit === "untied" ? at - 4 * DAY_SEC : at - 3600,
+      };
+      stampShopExit(db, tail, {
+        at,
+        station: stamp.shop_exit_station,
+        family: stamp.shop_exit_family,
+        listedAt: stamp.sheet_listed_at,
+      });
+    }
     cases.push({
       tail,
       listed: wifi === undefined ? null : { verified_wifi: wifi },
       fleet: status === undefined ? null : { starlink_status: status },
       inMod,
+      shopExit: wifi !== undefined && shopExitCounts({ airline: "UA", sheet_gid: gid }, stamp, now),
     });
   }
 }
@@ -154,6 +186,26 @@ describe("equipped: SQL predicate and JS twin", () => {
       expect(sqlEquipped.has(c.tail), c.tail).toBe(isEquipped(tailEvidence(c)));
       const probe = db.query(`SELECT ${tailEquippedSql("?")} AS e`).get(c.tail) as { e: number };
       expect(probe.e === 1, c.tail).toBe(isEquipped(tailEvidence(c)));
+    }
+    db.close();
+  });
+
+  test("the shop-exit column is 1 exactly where the count stands on the exit alone", () => {
+    const { db, cases } = seeded();
+    const kinds = cases.map((c) => tailEvidence(c));
+    // The matrix reaches the new evidence, over each thing it outranks.
+    expect(kinds).toContain("shop_exit");
+    for (const over of ["settled_negative", "verified_other", "in_mod"] as const) {
+      expect(
+        cases.some((c) => c.shopExit && tailEvidence({ ...c, shopExit: false }) === over)
+      ).toBe(true);
+    }
+    const rows = db
+      .query(`SELECT TailNumber AS t, ${shopExitColumnsSql("sp")} FROM starlink_planes sp`)
+      .all() as { t: string; shop_exit: number }[];
+    for (const r of rows) {
+      const c = cases.find((x) => x.tail === r.t) as (typeof cases)[number];
+      expect(r.shop_exit === 1, r.t).toBe(tailEvidence(c) === "shop_exit");
     }
     db.close();
   });

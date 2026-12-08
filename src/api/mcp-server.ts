@@ -138,8 +138,8 @@ import {
   SWAP_DEGRADED_NOTE,
   answersOtherLeg,
   carrierReader,
+  countNoteSentence,
   decideCarrier,
-  firstReadSentence,
   flightDateWindow,
   fr24DegradedNote,
   isPlausibleFlightNumber,
@@ -1455,7 +1455,7 @@ export async function renderCheckFlightVerdict(
         );
       }
       const { siteLimit } = listedWording(cfg);
-      const firstRead = firstReadSentence(verdict, cfg);
+      const firstRead = countNoteSentence(verdict, cfg);
       const unverifiedAgainst = `not yet verified against ${cfg.verifySite}`;
       const confirmOnSite = `Check ${cfg.verifySite} or the flight status 24h out to confirm.`;
       const source = cfg.communitySource
@@ -1525,7 +1525,7 @@ export async function renderCheckFlightVerdict(
     // toolCheckFlight), so MCP and the extension API converge per host.
     case "fr24": {
       const { siteLimit } = listedWording(cfg);
-      const firstRead = firstReadSentence(verdict, cfg);
+      const firstRead = countNoteSentence(verdict, cfg);
       const lead =
         verdictConfidence(verdict) === "verified"
           ? `✈️ Yes! Flight ${legSubject(verdict)} on ${date} is assigned to a verified Starlink aircraft (via live tail lookup):`

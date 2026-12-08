@@ -179,6 +179,7 @@ import {
   recordUntrackedLookup,
   resolveFlightVerdict,
   scheduledFlights,
+  shopExitField,
   slotVerdict,
   storedNoOn,
   verdictAssignment,
@@ -292,12 +293,13 @@ import IsStarlinkFreePage, {
   freeAccess,
 } from "../components/is-starlink-free-page";
 import type { Link as PageLink } from "../components/layout";
-import { firstReadNote, firstReadTakenBackNote } from "../database/first-read";
+import { firstReadNote } from "../database/first-read";
 import { recordFlightAnswers } from "../database/flight-answers";
 import { flownReportCounts as readFlownReportCounts } from "../database/flown-reports";
 import { PRECISION_SCORE_KEY, parsePrecisionScore } from "../database/precision-store";
 import type { AirlineChartCount } from "../database/roster";
-import { reportedClause } from "../utils/reported-reason";
+import { shopExitFactsOf, shopExitNote } from "../database/shop-exit";
+import { reportedClause, takenBackSentences } from "../utils/reported-reason";
 import { type AssetArchive, FINGERPRINTED_ASSET, assetArchive } from "./asset-archive";
 
 import { type HangarReplayData, REPLAY_PATH, replayDate, spanDays } from "../client/hangar-replay";
@@ -1552,6 +1554,7 @@ function checkFlightBody(
         confidence: summary.confidence,
         ...(note ? { message: `${legPrefix(verdict)}Starlink-equipped. ${note}` } : {}),
         ...firstReadField(summary, cfg),
+        ...shopExitField(summary, cfg),
         ...legField(verdict),
         flights: scheduledFlights(verdict).map((flight) =>
           checkFlightWireFlight({
@@ -1591,6 +1594,7 @@ function checkFlightBody(
         method: "fr24_tail_lookup",
         ...(note ? { message: `${legPrefix(verdict)}Starlink-equipped. ${note}` } : {}),
         ...firstReadField(summary, cfg),
+        ...shopExitField(summary, cfg),
         ...legField(verdict),
         flights: verdict.starlink.map((s) =>
           checkFlightWireFlight({
@@ -1785,6 +1789,7 @@ const apiCheckAnyFlight: Handler = async ({ req, url, reader, getReader, tenant 
           verdict
         ),
         ...firstReadField(summary, cfg),
+        ...shopExitField(summary, cfg),
         ...legField(verdict),
         flights: scheduledFlights(verdict).map((m) => ({
           tail_number: m.tail_number,
@@ -3710,7 +3715,12 @@ const feedXml: Handler = (ctx) => {
       ? ` First seen flying Starlink: ${firstFlightLabel(ff)} on ${new Date(ff.departed_at * 1000).toISOString().slice(0, 10)}.`
       : "";
     const verifySite = AIRLINES[i.airline]?.verifySite;
-    const firstRead = i.first_read_at ? ` ${firstReadNote(i.first_read_at, verifySite)}` : "";
+    const exit = shopExitFactsOf(i);
+    const firstRead = i.first_read_at
+      ? ` ${firstReadNote(i.first_read_at, verifySite)}`
+      : exit
+        ? ` ${shopExitNote(exit, verifySite)}`
+        : "";
     const aircraft = `${name} aircraft ${i.TailNumber} (${i.Aircraft}${operated})`;
     const day = i.DateFound.slice(0, 10);
     if (listedNotYetVerified(i)) {
@@ -3766,7 +3776,7 @@ const feedXml: Handler = (ctx) => {
     <updated>${i.updated}</updated>
     <category term="reported"/>
     <summary>${escapeXml(
-      `${name} aircraft ${i.TailNumber} (${i.Aircraft}${operated}) is listed with Starlink on the community-maintained fleet sheet, where this tracker first saw it on ${i.DateFound.slice(0, 10)} — the date this tracker first read the listing, not necessarily the day it was added. ${capitalize(reportedClause(i, "this tracker's"))}, so the aircraft is not confirmed and is not in the tracker's Starlink count.${i.first_read_taken_back_at ? ` ${firstReadTakenBackNote(i.first_read_taken_back_at, i.first_read_taken_back_reason, AIRLINES[i.airline]?.verifySite)}` : ""}`
+      `${name} aircraft ${i.TailNumber} (${i.Aircraft}${operated}) is listed with Starlink on the community-maintained fleet sheet, where this tracker first saw it on ${i.DateFound.slice(0, 10)} — the date this tracker first read the listing, not necessarily the day it was added. ${capitalize(reportedClause(i, "this tracker's"))}, so the aircraft is not confirmed and is not in the tracker's Starlink count.${takenBackSentences(i, AIRLINES[i.airline]?.verifySite)}`
     )}</summary>
   </entry>`,
     };

@@ -37,6 +37,7 @@ import {
   updateFleetVerificationResult,
   updateFlights,
 } from "../database/database";
+import { noteShopExit } from "../database/shop-exit";
 import {
   COUNTERS,
   DISTRIBUTIONS,
@@ -149,7 +150,11 @@ interface FlightInfo {
  * Get upcoming flights for a plane using FR24 API
  * Returns all flights for storage, plus the first one formatted for verification
  */
-async function getUpcomingFlightsForPlane(tailNumber: string): Promise<{
+async function getUpcomingFlightsForPlane(
+  tailNumber: string,
+  /** Every leg the lookup returned, before any is picked to check. */
+  onFlights?: (flights: FlightInfo["raw"][]) => void
+): Promise<{
   forVerification: Omit<FlightInfo, "raw">;
   allFlights: FlightInfo["raw"][];
 } | null> {
@@ -159,6 +164,7 @@ async function getUpcomingFlightsForPlane(tailNumber: string): Promise<{
     if (flights.length === 0) {
       return null;
     }
+    onFlights?.(flights);
 
     // FR24 returns operator callsigns (SKW578A, C54287) and flights weeks out;
     // pick the first one that united.com can actually resolve.
@@ -252,8 +258,13 @@ export async function verifyPlane(
         return null;
       }
 
-      // Get upcoming flights for this plane
-      const flightData = await getFlights(plane.tail_number);
+      // Get upcoming flights for this plane. A ferry out of an installation
+      // line among them is kept whatever happens next (shop-exit.ts): this
+      // lookup is often the only one that sees a jet leave before the sheet
+      // lists it.
+      const flightData = await getFlights(plane.tail_number, (flights) =>
+        noteShopExit(db, plane.tail_number, "UA", flights)
+      );
 
       if (!flightData) {
         // Counting this check, to match the increment updateFleetVerificationResult applies.
@@ -323,6 +334,7 @@ export async function verifyPlane(
         db.transaction(() => {
           consensus = applyUnitedObservation(db, verdict, {
             flightNumber: `UA${forVerification.flightNumber}`,
+            route: `${forVerification.origin}-${forVerification.destination}`,
             aircraftType: result.aircraftType || plane.aircraft_type,
             log: verdictLog,
           });
@@ -509,6 +521,7 @@ export async function verifyPlane(
 
         logUnitedCheckFailure(db, plane.tail_number, errorMessage, {
           flightNumber: `UA${forVerification.flightNumber}`,
+          route: `${forVerification.origin}-${forVerification.destination}`,
           aircraftType: plane.aircraft_type,
         });
 

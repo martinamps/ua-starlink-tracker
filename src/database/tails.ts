@@ -38,7 +38,14 @@ import {
   isBulkRow,
 } from "./database";
 import { getSheetModNote, getSheetModNotes } from "./sheet-mod-notes";
-import { equippedTier, isEquipped, tailEvidence } from "./sql/equipped";
+import { type ShopExitColumns, type ShopExitFacts, shopExitFactsOf } from "./shop-exit";
+import {
+  equippedTier,
+  isEquipped,
+  shopExitColumnsSql,
+  shopExitSql,
+  tailEvidence,
+} from "./sql/equipped";
 import { isCleanAirportPair } from "./sql/fragments";
 import { DAY_SEC, TRAILING_WINDOW_DAYS, TRAILING_WINDOW_SEC, unixNow } from "./sql/windows";
 
@@ -82,12 +89,19 @@ interface TailClassInput {
   reported: boolean;
   /** The sheet's hangar note holds for the tail (modNoteHolds). */
   inMod?: boolean;
+  /** The listing's shop exit counts (shopExitSql). */
+  shopExit?: boolean;
 }
 
 /** The page's answer tier, over the one evidence ranking. An equipped tail's
  * tier is equippedTier, as on the /fleet grid and in the feeds. */
 export function classifyTail(i: TailClassInput): TailAnswerKind {
-  const evidence = tailEvidence({ listed: i.listing, fleet: i.fleet, inMod: i.inMod });
+  const evidence = tailEvidence({
+    listed: i.listing,
+    fleet: i.fleet,
+    inMod: i.inMod,
+    shopExit: i.shopExit,
+  });
   if (isEquipped(evidence)) {
     return equippedTier({
       listedVerified: evidence === "verified",
@@ -217,6 +231,9 @@ export interface TailRecord {
   pipeline: FleetProgressTailRow | null;
   /** The fleet sheet's Starlink hangar note, only while the tail is not equipped. */
   fitting: SheetModNote | null;
+  /** The ferry out of a fit line that the count stands on, while it stands
+   * on that alone (sql/equipped.ts, evidence 7). */
+  shopExit: ShopExitFacts | null;
   firstFlight: FirstFlight | null;
   faa: FaaRegistryRow | null;
   indexable: boolean;
@@ -450,14 +467,14 @@ export function getTailRecord(
   const row = db
     .query(
       `SELECT aircraft, OperatedBy AS operated_by, fleet, verified_wifi, verified_at,
-              DateFound AS found, sheet_gid
+              DateFound AS found, sheet_gid, ${shopExitColumnsSql("starlink_planes")}
        FROM starlink_planes WHERE TailNumber = ? AND airline = ?
        ORDER BY ${LISTING_ORDER} LIMIT 1`
     )
     .get(tail, airline) as
     | (Omit<TailListing, "foundApprox" | "ownDiscovery" | "origin"> & {
         sheet_gid: string | null;
-      })
+      } & ShopExitColumns)
     | null;
   if (!fleet && !row) return null;
 
@@ -491,6 +508,7 @@ export function getTailRecord(
     fleet,
     reported: reportedRow !== null,
     inMod: modNoteHolds(modNote, utcToday(nowSec * 1000)),
+    shopExit: row?.shop_exit === 1,
   });
   const equipped = kind === "verified" || kind === "listed";
   const fitting = equipped ? null : modNote;
@@ -518,6 +536,7 @@ export function getTailRecord(
     checks: tailChecks(db, airline, tail),
     pipeline,
     fitting,
+    shopExit: equipped ? shopExitFactsOf(row) : null,
     firstFlight: equipped ? (getFirstFlights(db, [tail], airline)[0] ?? null) : null,
     faa: getFaaRegistryByTail(db, tail),
     indexable: tailIndexable(kind, pipeline !== null || (fitting !== null && !fitting.unsure)),
@@ -680,11 +699,17 @@ export function getTailIndex(db: Database, airline: string, nowSec = unixNow()):
   );
   const listings = new Map<
     string,
-    { verified_wifi: string | null; found: string | null; sheet_gid: string | null }
+    {
+      verified_wifi: string | null;
+      found: string | null;
+      sheet_gid: string | null;
+      shop_exit: number;
+    }
   >();
   for (const r of db
     .query(
-      `SELECT TailNumber AS tail, verified_wifi, DateFound AS found, sheet_gid
+      `SELECT TailNumber AS tail, verified_wifi, DateFound AS found, sheet_gid,
+              CASE WHEN ${shopExitSql("starlink_planes")} THEN 1 ELSE 0 END AS shop_exit
        FROM starlink_planes WHERE airline = ? ORDER BY TailNumber, ${LISTING_ORDER}`
     )
     .all(airline) as Array<{
@@ -692,6 +717,7 @@ export function getTailIndex(db: Database, airline: string, nowSec = unixNow()):
     verified_wifi: string | null;
     found: string | null;
     sheet_gid: string | null;
+    shop_exit: number;
   }>) {
     if (!listings.has(r.tail)) listings.set(r.tail, r);
   }
@@ -718,6 +744,7 @@ export function getTailIndex(db: Database, airline: string, nowSec = unixNow()):
         fleet: fleet.get(tail) ?? null,
         reported: reported.has(tail),
         inMod: fitting.has(tail),
+        shopExit: listing?.shop_exit === 1,
       });
       const equipped = kind === "verified" || kind === "listed";
       const day = /^\d{4}-\d{2}-\d{2}/.test(listing?.found ?? "")

@@ -22,10 +22,17 @@
  *  6. not listed, but united_fleet says 'confirmed' (a settle the listing
  *     hasn't caught up with). Evidence, not equipped: every count starts
  *     from the listing.
- * Equipped = 3 or 5.
+ *  7. United only: the sheet lists the jet and our own flight data shows it
+ *     leaving a measured Starlink fit line on a ferry number, within three
+ *     days of the listing (shop_exit, shopExitSql). Outranks 1, 2 and 4 for
+ *     five days from the ferry's departure, and nothing after: then the tail
+ *     is whatever the rest of this ranking says. Never outranks 3 or 5,
+ *     which already count it for good.
+ * Equipped = 3, 5 or 7.
  */
 
 import type { StarlinkStatus, WifiProvider } from "../../types";
+import { DAY_SEC, unixNow } from "./windows";
 
 export type TailEvidence =
   | "settled_negative"
@@ -34,6 +41,7 @@ export type TailEvidence =
   | "in_mod"
   | "listed"
   | "fleet_confirmed"
+  | "shop_exit"
   | "unknown";
 
 export interface TailEvidenceInput {
@@ -43,9 +51,16 @@ export interface TailEvidenceInput {
   fleet: { starlink_status: string | null } | null;
   /** A hangar note holds for the tail: modHoldSql, or its twin modNoteHolds. */
   inMod?: boolean;
+  /** The listing's shop exit counts: shopExitSql, or its twin shopExitCounts. */
+  shopExit?: boolean;
 }
 
-export function tailEvidence({ listed, fleet, inMod }: TailEvidenceInput): TailEvidence {
+export function tailEvidence({ listed, fleet, inMod, shopExit }: TailEvidenceInput): TailEvidence {
+  const ranked = rankedEvidence({ listed, fleet, inMod });
+  return listed && shopExit && !isEquipped(ranked) ? "shop_exit" : ranked;
+}
+
+function rankedEvidence({ listed, fleet, inMod }: TailEvidenceInput): TailEvidence {
   if (fleet?.starlink_status === "negative") return "settled_negative";
   if (listed) {
     if (listed.verified_wifi === null) return inMod ? "in_mod" : "listed";
@@ -55,7 +70,118 @@ export function tailEvidence({ listed, fleet, inMod }: TailEvidenceInput): TailE
 }
 
 export function isEquipped(e: TailEvidence): boolean {
-  return e === "verified" || e === "listed";
+  return e === "verified" || e === "listed" || e === "shop_exit";
+}
+
+/**
+ * The fit lines whose ferry departures count a listed United tail, by the
+ * airport the ferry leaves and the jet's type, each with its record: of the
+ * listed tails our flight data saw leave that line on a ferry number, 8 Nov
+ * to 8 Dec 2026, while united.com still named the old provider, how many then
+ * read Starlink. A pair with fewer clean cases, or none, waits for
+ * united.com: Wichita's 737-900s went 1 of 2 (N32404 still read Thales a week
+ * after its exit), and a line we have not measured counts nothing yet. The
+ * station is where the ferry leaves, not the one the install pipeline names
+ * for the tail: the pipeline named Wilmington, OH for both jets that left
+ * Wichita on 7 Dec. A new line joins here once its own exits are measured;
+ * the exits are kept whether they count or not (database/shop-exit.ts), so
+ * the measure can be read from our own tables.
+ */
+export const SHOP_EXIT_LINES: ReadonlyArray<{
+  station: string;
+  /** normalizeAircraftType's family. */
+  family: string;
+  record: string;
+}> = [
+  { station: "MLB", family: "B737-MAX9", record: "11 of 11" },
+  { station: "IAB", family: "B737-800", record: "3 of 3" },
+  { station: "IAB", family: "B737-MAX8", record: "2 of 2" },
+];
+
+/**
+ * How far apart the sheet's listing and the ferry's departure may be for the
+ * two to speak of the same fit. Every exit in the month measured was first
+ * seen between 16 hours before the listing and the listing itself, and the
+ * latest departure, N17306's rescheduled ferry, came about a day and a half
+ * after it. A listing that sat for weeks before a shop visit is not this case.
+ */
+export const SHOP_EXIT_LISTING_SECS = 72 * 3600;
+
+/**
+ * How long a shop-exit count stands, from the ferry's departure: the clock
+ * starts when the jet leaves, not when our flight data first lists the
+ * ferry, which was up to 1.6 days earlier. The slowest fit we can time,
+ * N17306, read Starlink on united.com about 2.6 days after its ferry was due
+ * out. Past it the count ends: a tail whose reads still name its old
+ * provider is taken back, and one that has read Starlink stands on that read.
+ */
+export const SHOP_EXIT_STANDS_SECS = 5 * DAY_SEC;
+
+/** The stored exit, as united_fleet carries it (database/shop-exit.ts writes it). */
+export interface ShopExitStamp {
+  /** The ferry's departure (unix sec), as our flight data last showed it. */
+  shop_exit_at: number | null;
+  shop_exit_station: string | null;
+  shop_exit_family: string | null;
+  /** When the sheet's listing of a tail we didn't hold as Starlink was noted. */
+  sheet_listed_at: number | null;
+}
+
+const SHOP_EXIT_PAIRS = new Set(SHOP_EXIT_LINES.map((l) => `${l.station} ${l.family}`));
+
+/**
+ * JS twin of shopExitSql: the listing (its airline and sheet_gid) and the
+ * tail's roster row (the stamp) make a shop-exit count at `nowSec`.
+ */
+export function shopExitCounts(
+  listing: { airline?: string | null; sheet_gid?: string | null } | null,
+  stamp: ShopExitStamp | null | undefined,
+  nowSec = unixNow()
+): boolean {
+  if (!listing || listing.airline !== "UA" || !stamp) return false;
+  if (["discovery", "type_deterministic"].includes(listing.sheet_gid ?? "")) return false;
+  const { shop_exit_at: at, sheet_listed_at: listedAt } = stamp;
+  if (at === null || listedAt === null) return false;
+  if (!SHOP_EXIT_PAIRS.has(`${stamp.shop_exit_station} ${stamp.shop_exit_family}`)) return false;
+  return Math.abs(at - listedAt) <= SHOP_EXIT_LISTING_SECS && at + SHOP_EXIT_STANDS_SECS > nowSec;
+}
+
+const SQL_NOW = "CAST(strftime('%s', 'now') AS INTEGER)";
+
+/** SQL: the listing aliased `sp` has a measured exit tied to it, its clock `clock`. */
+function shopExitStampSql(sp: string, clock: string): string {
+  const pairs = [...SHOP_EXIT_PAIRS].map((p) => `'${p}'`).join(", ");
+  return `(${sp}.airline IS 'UA'
+      AND COALESCE(${sp}.sheet_gid, '') NOT IN ('discovery', 'type_deterministic')
+      AND EXISTS (
+        SELECT 1 FROM united_fleet _exit
+        WHERE _exit.tail_number = ${sp}.TailNumber AND _exit.airline = ${sp}.airline
+          AND (_exit.shop_exit_station || ' ' || _exit.shop_exit_family) IN (${pairs})
+          AND ABS(_exit.shop_exit_at - _exit.sheet_listed_at) <= ${SHOP_EXIT_LISTING_SECS}
+          AND ${clock}
+      ))`;
+}
+
+/**
+ * SQL: the starlink_planes row aliased `sp` makes a shop-exit count (evidence
+ * 7). `now` is a SQL unix-seconds expression; a test or replay pins it.
+ * Never NULL: every condition sits inside the EXISTS.
+ */
+export function shopExitSql(sp: string, now = SQL_NOW): string {
+  return shopExitStampSql(sp, `_exit.shop_exit_at + ${SHOP_EXIT_STANDS_SECS} > ${now}`);
+}
+
+/**
+ * SQL: the listing aliased `sp` had a shop-exit count, seen while it stood,
+ * whose five days have run out. Ask it of a listing no count includes
+ * (listed-not-counted) to say the count was taken back.
+ */
+export function shopExitEndedSql(sp: string, now = SQL_NOW): string {
+  return shopExitStampSql(
+    sp,
+    `_exit.shop_exit_at + ${SHOP_EXIT_STANDS_SECS} <= ${now}
+          AND _exit.shop_exit_seen_at < _exit.shop_exit_at + ${SHOP_EXIT_STANDS_SECS}`
+  );
 }
 
 /** The two tiers an equipped tail is shown and counted in. */
@@ -143,24 +269,35 @@ export function modHoldSql(tailExpr: string, airlineExpr: string): string {
 }
 
 /**
- * SQL: the starlink_planes row aliased `sp` is equipped (evidence 3 or 5).
+ * SQL: the starlink_planes row aliased `sp` is equipped (evidence 3, 5 or 7).
  * Correlated on the tail, so it embeds anywhere `sp` is in scope. Never NULL:
  * `IS`, not `=`, so a held listing with no verdict reads 0, and NOT of it
  * (listed-not-counted.ts) puts that listing on the uncounted list.
  */
 export function equippedSql(sp: string): string {
-  return `(${sp}.verified_wifi IS 'Starlink'
+  return `(${lastingEquippedSql(sp)} OR ${shopExitSql(sp)})`;
+}
+
+/**
+ * SQL: evidence 3 or 5, equipped on the listing and our reads alone: a count
+ * that stands until a read or the sheet changes it. What the reading
+ * schedule and the first-read rule ask (database.ts): a shop-exit count (7)
+ * ends by the clock unless our reads catch up, so it must not slow them or
+ * stand in for a count made on them.
+ */
+export function lastingEquippedSql(sp: string): string {
+  return `((${sp}.verified_wifi IS 'Starlink'
       OR (${sp}.verified_wifi IS NULL AND NOT ${modHoldSql(`${sp}.TailNumber`, `${sp}.airline`)}))
     AND NOT EXISTS (
       SELECT 1 FROM united_fleet ${NEG}
       WHERE ${NEG}.tail_number = ${sp}.TailNumber AND ${NEG}.airline = ${sp}.airline
         AND ${NEG}.starlink_status = 'negative'
-    )`;
+    ))`;
 }
 
 /** SQL: equipped and observed on Starlink (evidence 3), the "verified" tier. */
 export function verifiedEquippedSql(sp: string): string {
-  return `${sp}.verified_wifi = 'Starlink' AND ${equippedSql(sp)}`;
+  return `${sp}.verified_wifi = 'Starlink' AND ${lastingEquippedSql(sp)}`;
 }
 
 /** SQL: the tail in `tailExpr` has an equipped listing (under `airlineExpr`, when given). */
@@ -200,6 +337,45 @@ export function observedStarlinkSql(tailExpr: string, airlineExpr: string): stri
 }
 
 /**
+ * SQL: the listing aliased `sp`, LEFT JOINed to its negative settle as `neg`
+ * (settledNegativeJoin), is held back by a hangar note: evidence 4. Schedule
+ * readers leave such a listing's rows out, like an unlisted tail's, since
+ * they read every row with no verdict as listed.
+ */
+export function inModListingSql(sp: string, neg: string): string {
+  return `(${sp}.verified_wifi IS NULL AND ${neg}.tail_number IS NULL
+         AND ${modHoldSql(`${sp}.TailNumber`, `${sp}.airline`)}
+         AND NOT ${shopExitSql(sp)})`;
+}
+
+/**
+ * The shop-exit evidence columns of a schedule row over the listing aliased
+ * `sp`: `shop_exit`, 1 while the count stands on the exit alone (evidence 7
+ * and not 3 or 5), for rowEvidence and for the sentence a reader is shown,
+ * and the exit's own facts for that sentence (database/shop-exit.ts). A
+ * listing that counts for good never tells a reader the count may be taken
+ * back.
+ */
+export function shopExitColumnsSql(sp: string): string {
+  return `CASE WHEN ${shopExitOnlySql(sp)} THEN 1 ELSE 0 END AS shop_exit,
+       ${shopExitFactColumnsSql(sp)}`;
+}
+
+/** SQL: the listing aliased `sp` counts on its shop exit alone: evidence 7, not 3 or 5. */
+export function shopExitOnlySql(sp: string): string {
+  return `(${shopExitSql(sp)} AND NOT ${lastingEquippedSql(sp)})`;
+}
+
+/** The exit's own facts for the listing aliased `sp`, whether or not it counts. */
+export function shopExitFactColumnsSql(sp: string): string {
+  const col = (c: string) =>
+    `(SELECT _sxf.${c} FROM united_fleet _sxf
+      WHERE _sxf.tail_number = ${sp}.TailNumber AND _sxf.airline = ${sp}.airline)`;
+  return `${col("shop_exit_at")} AS shop_exit_at, ${col("shop_exit_station")} AS shop_exit_station,
+       ${col("shop_exit_to")} AS shop_exit_to, ${col("shop_exit_flight")} AS shop_exit_flight`;
+}
+
+/**
  * LEFT JOIN of the negative settle, for readers that return evidence columns
  * (settled_negative, settled_wifi) rather than filter on them.
  */
@@ -219,7 +395,11 @@ export function rowEvidence(r: {
   settled_negative: number;
   verified_wifi: string | null;
   in_mod?: number;
+  /** shopExitOnlySql over the row's listing: it decides by itself, since a
+   * schedule row leaves a held listing's in_mod out. */
+  shop_exit?: number;
 }): TailEvidence {
+  if (r.shop_exit === 1) return "shop_exit";
   return tailEvidence({
     listed: { verified_wifi: r.verified_wifi },
     fleet: r.settled_negative ? { starlink_status: "negative" } : null,

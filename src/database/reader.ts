@@ -204,6 +204,7 @@ import {
 import type { ProgrammeHeadline } from "./roster";
 import { type RouteFlightLeg, getAllFlightLegs, getRouteFlightLegs } from "./route-flights";
 import { getRouteFlightLastSeen } from "./route-history";
+import type { ShopExitColumns } from "./shop-exit";
 import { capToQuietSources } from "./source-health";
 import { unixNow } from "./sql/windows";
 import {
@@ -471,7 +472,7 @@ export interface ScopedReader {
   // else: a tenant's FR24 fallback must not resolve another airline's tail.
   getStarlinkPlaneByTail(
     tail: string
-  ): { Aircraft: string; OperatedBy: string; fleet: string } | null;
+  ): ({ Aircraft: string; OperatedBy: string; fleet: string } & Partial<ShopExitColumns>) | null;
   getFleetEntryByTail(tail: string): ReturnType<typeof getFleetEntryByTail>;
   computeWifiConsensus(
     tail: string,

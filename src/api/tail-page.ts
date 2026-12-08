@@ -18,6 +18,7 @@ import { capitalize, fmt, shortDate, zonedDeparture } from "../components/ui/for
 import type { Tone } from "../components/ui/tone-classes";
 import { firstReadNote } from "../database/first-read";
 import type { ScopedReader } from "../database/reader";
+import { shopExitNote, shopExitTakenBackNote } from "../database/shop-exit";
 import { unixNow } from "../database/sql/windows";
 import type { TailAnswerKind, TailFlight, TailListingOrigin, TailRecord } from "../database/tails";
 import { TAIL_RECENT_DAYS, tailFlightPair } from "../database/tails";
@@ -219,9 +220,11 @@ function answerFor(
     case "listed":
       return {
         answer: `${tail} is listed with Starlink.`,
-        note: r.fleet?.first_read_counted_at
-          ? `${firstReadNote(r.fleet.first_read_counted_at, site)} It is in our count.`
-          : `Our own check of ${site} has not confirmed it yet. It is in our count.`,
+        note: r.shopExit
+          ? `${shopExitNote(r.shopExit, site)} It is in our count.`
+          : r.fleet?.first_read_counted_at
+            ? `${firstReadNote(r.fleet.first_read_counted_at, site)} It is in our count.`
+            : `Our own check of ${site} has not confirmed it yet. It is in our count.`,
       };
     case "reported": {
       const reason = r.reported?.reason ?? "other_provider";
@@ -239,12 +242,14 @@ function answerFor(
           note: `${count} We have not confirmed that it has Starlink; this page changes when our own check reads it.${before}`,
         };
       }
+      const exit = r.reported?.shop_exit_taken_back;
       return {
         answer: contradictedSentence(tail, site, r.otherWifi),
-        note:
+        note: `${
           reason === "no_wifi"
             ? `${count} Our check has never read Starlink on this plane; this page changes when it does.`
-            : `${count} An airline's site can take several days to show a new install; this page changes when our check agrees.`,
+            : `${count} An airline's site can take several days to show a new install; this page changes when our check agrees.`
+        }${exit ? ` ${shopExitTakenBackNote(exit, site)}` : ""}`,
       };
     }
     case "observed":
