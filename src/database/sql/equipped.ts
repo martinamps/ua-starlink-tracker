@@ -173,6 +173,23 @@ export function shopExitLineSql(uf: string): string {
   return `(${uf}.shop_exit_station || ' ' || ${uf}.shop_exit_family) IN (${pairs})`;
 }
 
+/**
+ * SQL over the united_fleet row aliased `uf`, of a tail no list names now:
+ * a listing of it was taken back since its ferry, so the likely list
+ * (getLikelyShopExits) keeps it off. Either the last listing went at or after
+ * our first sighting of the ferry (listing_dropped_at), or the sheet listed
+ * the jet within SHOP_EXIT_LISTING_SECS of the ferry, the window in which the
+ * two speak of one fit, and no longer does. The ferry is then the evidence
+ * someone already weighed and withdrew, not news. A later ferry is: it moves
+ * the first sighting past the drop and the departure out of the listing's
+ * window, and the plane may show again. The second test needs no stamp, so
+ * it also covers a drop from before the stamp was kept.
+ */
+export function likelyTakenBackSql(uf: string): string {
+  return `(COALESCE(${uf}.listing_dropped_at >= ${uf}.shop_exit_seen_at, 0)
+          OR COALESCE(ABS(${uf}.shop_exit_at - ${uf}.sheet_listed_at) <= ${SHOP_EXIT_LISTING_SECS}, 0))`;
+}
+
 /** SQL over the united_fleet row aliased `uf`: a tied stamp whose count stands at `now`. */
 export function shopExitStandsSql(uf: string, now = SQL_NOW): string {
   return `(${shopExitTiedSql(uf)}
@@ -293,6 +310,19 @@ export function shopExitTimelineColumnsSql(sp: string, now = SQL_NOW): string {
         AND ${UNITED_STARLINK_READ_WHERE}
         AND _sxc.checked_at >= MAX(_sxs.shop_exit_seen_at, _sxs.sheet_listed_at)
     ) AS shop_exit_confirmed_at`;
+}
+
+/**
+ * The day a tail was found with Starlink (YYYY-MM-DD): its listing's
+ * DateFound, the column the open tail file (/data/starlink-tails.csv)
+ * publishes, so the install log, a plane's own page and the file give one
+ * day. A plane counted on its shop exit keeps it too: the day we counted it
+ * is its own fact ("Counted", in the fit line's clock), not its found day.
+ * Null when the cell holds no date.
+ */
+export function foundDay(dateFound: string | null | undefined): string | null {
+  const day = (dateFound ?? "").slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : null;
 }
 
 /** The two tiers an equipped tail is shown and counted in. */

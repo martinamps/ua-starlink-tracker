@@ -48,6 +48,7 @@ import {
 } from "./shop-exit";
 import {
   equippedTier,
+  foundDay,
   isEquipped,
   shopExitColumnsSql,
   shopExitSql,
@@ -492,9 +493,7 @@ export function getTailRecord(
     | null;
   if (!fleet && !row) return null;
 
-  const found = /^\d{4}-\d{2}-\d{2}/.test(row?.found ?? "")
-    ? (row?.found ?? "").slice(0, 10)
-    : null;
+  const found = foundDay(row?.found);
   const listing: TailListing | null = row
     ? {
         aircraft: row.aircraft,

@@ -107,36 +107,32 @@ interface TailPageOptions {
 }
 
 /**
- * The clock a tail page dates by. The newly-equipped log names every day of a
- * plane counted on its shop exit by the fit line's local day (shopExitDay),
- * its found day being the day we counted it, and its row links here: this
- * page takes the same clock, so one read never reads as two days across that
- * click. Every other plane keeps UTC days.
+ * The clock a tail page dates by. The newly-equipped log names every instant
+ * of a plane counted on its shop exit by the fit line's local day
+ * (shopExitDay), and its row links here: this page takes the same clock, so
+ * one read never reads as two days across that click. Every other plane keeps
+ * UTC days. The found day is the listing's for every plane (foundDay), as the
+ * log and the open tail file give it.
  */
 interface PageClock {
   /** The read's day (YYYY-MM-DD), as firstReadNote takes it; absent in UTC. */
   dayOf?: (sec: number) => string;
   /** "Dec 6, 2026" for an instant. */
   date: (sec: number) => string;
-  /** The day the plane went on our list, as the log's "Found" gives it. */
+  /** The day the plane went on our list, as the log's "Found" and the tail file give it. */
   found: { day: string; approx: boolean } | null;
   station: string | null;
 }
 
 function pageClock(r: TailRecord): PageClock {
   const t = r.shopExitTimeline;
-  if (!t) {
-    return {
-      date: (sec) => shortDate(sec),
-      found: r.listing?.found ? { day: r.listing.found, approx: r.listing.foundApprox } : null,
-      station: null,
-    };
-  }
+  const found = r.listing?.found ? { day: r.listing.found, approx: r.listing.foundApprox } : null;
+  if (!t) return { date: (sec) => shortDate(sec), found, station: null };
   const dayOf = (sec: number) => shopExitDay(t, sec);
   return {
     dayOf,
     date: (sec) => shortDate(dayOf(sec)),
-    found: { day: dayOf(t.countedAt), approx: false },
+    found,
     station: stationPhrase(t.exit.station),
   };
 }

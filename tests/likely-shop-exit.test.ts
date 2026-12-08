@@ -16,6 +16,8 @@ import {
   getListedNotCounted,
   getRecentInstalls,
   getStarlinkPlanes,
+  noteListingsDropped,
+  updateDatabase,
 } from "../src/database/database";
 import {
   likelyShopExitDays,
@@ -27,6 +29,7 @@ import { DAY_SEC, unixNow } from "../src/database/sql/windows";
 import { COUNTERS } from "../src/observability/metrics";
 import { createApp } from "../src/server/app";
 import { readViewLine } from "../src/server/view-count";
+import type { FleetStats } from "../src/types";
 import { makeFreshDb, readableText, req } from "./helpers";
 
 const HOUR = 3600;
@@ -170,6 +173,117 @@ describe("which seen exits are likely", () => {
     expect(rows.map((r) => r.tail)).toEqual(["N37713", "N37714"]);
     const due = likelyShopExitOf(rows[0]);
     expect(due && likelyShopExitDays(due).departed).toBe(false);
+  });
+});
+
+describe("a listing taken back keeps it off", () => {
+  const STATS: FleetStats = {
+    express: { total: 100, starlink: 0, unverified: 0, percentage: 0 },
+    mainline: { total: 100, starlink: 3, unverified: 0, percentage: 3 },
+  };
+  const sheetRow = (tail: string) => ({
+    TailNumber: tail,
+    Aircraft: "Boeing 737 MAX 9",
+    WiFi: "StrLnk",
+    sheet_gid: "100",
+    sheet_type: "7M9",
+    fleet: "mainline" as const,
+    OperatedBy: "United Airlines",
+  });
+  const sheet = (db: Database, tails: string[]) =>
+    expect(updateDatabase(db, 900, tails.map(sheetRow), STATS, "UA", [])).toBeNull();
+  const droppedAt = (db: Database, tail: string) =>
+    (
+      db
+        .query("SELECT listing_dropped_at AS t FROM united_fleet WHERE tail_number = ?")
+        .get(tail) as {
+        t: number | null;
+      }
+    ).t;
+
+  test("the sheet lists a jet after its ferry, then takes it back: off the list", () => {
+    const db = makeFreshDb();
+    for (const t of ["N37730", "N37731", "N37732"]) {
+      rosterJet(db, t);
+      exitSeen(db, t, NOW - 10 * HOUR, NOW - 20 * HOUR);
+    }
+    expect(likelyTails(db)).toEqual(["N37730", "N37731", "N37732"]);
+    sheet(db, ["N37730", "N37731"]);
+    expect(likelyTails(db)).toEqual(["N37732"]);
+    // The next read drops N37730: the sheet took its listing back.
+    sheet(db, ["N37731"]);
+    expect(droppedAt(db, "N37730")).toBeGreaterThanOrEqual(NOW);
+    expect(droppedAt(db, "N37731")).toBeNull();
+    expect(droppedAt(db, "N37732")).toBeNull();
+    expect(likelyTails(db)).toEqual(["N37732"]);
+    // Nothing else moved: N37731 is still the one listing, N37730 in no count.
+    expect(getStarlinkPlanes(db, ["UA"]).map((p) => p.TailNumber)).toEqual(["N37731"]);
+  });
+
+  test("a discovery listing purged on a later read is taken back too", () => {
+    const db = makeFreshDb();
+    rosterJet(db, "N37733");
+    exitSeen(db, "N37733", NOW - 10 * HOUR, NOW - 20 * HOUR);
+    listOnSheet(db, "N37733", "discovery");
+    db.query(
+      "UPDATE starlink_planes SET verified_wifi = 'Viasat' WHERE TailNumber = 'N37733'"
+    ).run();
+    rosterJet(db, "N37734");
+    sheet(db, ["N37734"]);
+    expect(getStarlinkPlanes(db, ["UA"]).map((p) => p.TailNumber)).not.toContain("N37733");
+    expect(droppedAt(db, "N37733")).toBeGreaterThanOrEqual(NOW);
+    expect(likelyTails(db)).toEqual([]);
+  });
+
+  test("only a drop since the ferry was seen counts; a new ferry is news", () => {
+    const db = makeFreshDb();
+    // Dropped three days before this ferry was first seen: the ferry is news.
+    rosterJet(db, "N37735");
+    exitSeen(db, "N37735", NOW - 10 * HOUR, NOW - 20 * HOUR);
+    db.query("UPDATE united_fleet SET listing_dropped_at = ? WHERE tail_number = 'N37735'").run(
+      NOW - 4 * DAY_SEC
+    );
+    // Dropped after it: the ferry was weighed and withdrawn.
+    rosterJet(db, "N37736");
+    exitSeen(db, "N37736", NOW - 3 * DAY_SEC, NOW - 3.5 * DAY_SEC);
+    db.query("UPDATE united_fleet SET listing_dropped_at = ? WHERE tail_number = 'N37736'").run(
+      NOW - 2 * DAY_SEC
+    );
+    expect(likelyTails(db)).toEqual(["N37735"]);
+    // N37736 leaves a fit line again: a new sighting after the drop.
+    exitSeen(db, "N37736", NOW + 20 * HOUR, NOW - HOUR);
+    expect(likelyTails(db)).toEqual(["N37736", "N37735"]);
+  });
+
+  test("a sheet listing of this fit that is gone keeps it off with no stamp", () => {
+    // A take-back from before the stamp was kept: the roster row still says
+    // the sheet listed the jet within three days of its ferry.
+    const db = makeFreshDb();
+    rosterJet(db, "N37737");
+    exitSeen(db, "N37737", NOW - 10 * HOUR, NOW - 20 * HOUR);
+    db.query("UPDATE united_fleet SET sheet_listed_at = ? WHERE tail_number = 'N37737'").run(
+      NOW - 30 * HOUR
+    );
+    // A listing of an earlier visit, weeks before, says nothing of this one.
+    rosterJet(db, "N37738");
+    exitSeen(db, "N37738", NOW - 10 * HOUR, NOW - 20 * HOUR);
+    db.query("UPDATE united_fleet SET sheet_listed_at = ? WHERE tail_number = 'N37738'").run(
+      NOW - 20 * DAY_SEC
+    );
+    expect(likelyTails(db)).toEqual(["N37738"]);
+  });
+
+  test("the stamp goes only on a tail no listing names", () => {
+    const db = makeFreshDb();
+    rosterJet(db, "N37739");
+    rosterJet(db, "N37740");
+    listOnSheet(db, "N37740");
+    noteListingsDropped(db, "UA", ["N37739", "N37740"], NOW);
+    expect(droppedAt(db, "N37739")).toBe(NOW);
+    expect(droppedAt(db, "N37740")).toBeNull();
+    // Another airline's call stamps nothing on United's roster.
+    noteListingsDropped(db, "AS", ["N37739"], NOW + 1);
+    expect(droppedAt(db, "N37739")).toBe(NOW);
   });
 });
 

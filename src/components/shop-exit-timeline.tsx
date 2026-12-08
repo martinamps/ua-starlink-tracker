@@ -85,7 +85,8 @@ export function LikelyShopExitNote({ site = "united.com" }: { site?: string }) {
       Our flight data saw each of these leave a Starlink installation line on a ferry flight, and no
       list names it with Starlink yet: not the community fleet sheet, not our count. They are likely
       Starlink, not confirmed, and none is in our count, the tail list or any flight answer. A plane
-      leaves this list once a list names it, or five days after its ferry. The airline's site often
+      leaves this list once a list names it, or five days after its ferry. If a list names it and
+      then takes it back, it stays off unless it leaves a fit line again. The airline's site often
       shows the old Wi-Fi for a few days after a fit, so a check of ours that reads it then does not
       take a plane off. Of the listed planes we saw leave these lines while {site} still showed the
       old Wi-Fi, from 8 Nov to 8 Dec 2026, these turned Starlink: {shopExitRecordsPhrase()}. Dates

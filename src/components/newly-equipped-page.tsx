@@ -9,6 +9,7 @@ import {
   shopExitNote,
   shopExitTimelineOf,
 } from "../database/shop-exit";
+import { foundDay } from "../database/sql/equipped";
 import type {
   FirstFlight,
   LikelyShopExitRow,
@@ -108,7 +109,7 @@ export function listedNote(site = "united.com"): string {
 
 /** The footer's sentence while a row tells its fit-line dates. */
 export const SHOP_EXIT_DATE_NOTE =
-  "A row that left a fit line gives every date as that line's local day: the ferry out, the day we counted it (its found date), and the day our own check of the airline's site first read Starlink on it, which can be days after the site first showed it.";
+  "A row that left a fit line gives the ferry out, the day we counted it and the day our own check of the airline's site first read Starlink on it, which can be days after the site first showed it, as that line's local days. Its found date is a UTC day, the one the open tail file gives.";
 
 /** The footer's second sentence, shown while a marked row is on the page. */
 export const LISTED_DATE_NOTE =
@@ -129,12 +130,10 @@ function InstallRow({
   const listed = listedNotYetVerified(install);
   const exit = shopExitFactsOf(install);
   const timeline = shopExitTimelineOf(install);
-  // A row that tells a fit line's dates names every day in that line's clock
-  // (shopExitDay); its found day is the day we counted it.
+  // A row that tells a fit line's dates names every instant in that line's
+  // clock (shopExitDay); its found day is the listing's, as the tail file's.
   const dayOf = timeline ? (sec: number) => shopExitDay(timeline, sec) : undefined;
-  const found = timeline
-    ? shopExitDay(timeline, timeline.countedAt)
-    : install.DateFound.slice(0, 10);
+  const found = foundDay(install.DateFound);
   return (
     <div
       id={install.TailNumber}
@@ -146,7 +145,9 @@ function InstallRow({
         <span className="text-xs text-secondary">{aircraftName(install.Aircraft)}</span>
         {operator && <span className="text-xs text-muted hidden sm:inline">{operator}</span>}
         {listed && <span className="text-xs text-secondary">{PROVIDER_LABEL.starlink_listed}</span>}
-        <span className="text-xs text-muted tabular-nums ml-auto">Found {shortDate(found)}</span>
+        {found && (
+          <span className="text-xs text-muted tabular-nums ml-auto">Found {shortDate(found)}</span>
+        )}
       </div>
       {timeline && (
         <div className="text-xs text-muted mt-1">

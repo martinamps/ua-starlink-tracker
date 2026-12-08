@@ -366,7 +366,7 @@ import {
   PERMALINK_STALE_NOTE_DAYS,
   ROUTE_AIRPORT_RE,
 } from "../database/database";
-import { contradictingWifi } from "../database/sql/equipped";
+import { contradictingWifi, foundDay } from "../database/sql/equipped";
 import { unixNow } from "../database/sql/windows";
 import {
   COUNTERS,
@@ -3736,8 +3736,11 @@ const feedXml: Handler = (ctx) => {
         : "";
     const timelineLine = timeline ? ` ${shopExitTimelineSentence(timeline, verifySite)}` : "";
     const aircraft = `${name} aircraft ${i.TailNumber} (${i.Aircraft}${operated})`;
-    const day = timeline ? dayOf(timeline.countedAt) : i.DateFound.slice(0, 10);
-    const updated = timeline ? `${day}T12:00:00Z` : i.updated;
+    // The found day is the listing's, as the tail file gives it (foundDay);
+    // the day we counted a shop-exit plane is its own fact, in the line's clock.
+    const counted = timeline ? dayOf(timeline.countedAt) : null;
+    const found = foundDay(i.DateFound) ?? i.DateFound.slice(0, 10);
+    const updated = counted ? `${counted}T12:00:00Z` : i.updated;
     if (listedNotYetVerified(i)) {
       return {
         day: updated,
@@ -3748,7 +3751,7 @@ const feedXml: Handler = (ctx) => {
     <updated>${updated}</updated>
     <category term="listed"/>
     <summary>${escapeXml(
-      `${aircraft} is listed with Starlink and is in this tracker's count. ${timeline ? `This tracker counted it on ${day}` : `This tracker first saw it listed on ${day}`}, not necessarily the install date.${timelineLine}${firstFlightLine}${firstRead || ` ${feedListedNote(verifySite)}`}`
+      `${aircraft} is listed with Starlink and is in this tracker's count. ${counted ? `This tracker counted it on ${counted}` : `This tracker first saw it listed on ${found}`}, not necessarily the install date.${timelineLine}${firstFlightLine}${firstRead || ` ${feedListedNote(verifySite)}`}`
     )}</summary>
   </entry>`,
       };
@@ -3766,7 +3769,7 @@ const feedXml: Handler = (ctx) => {
     <updated>${updated}</updated>
     <category term="confirmed"/>
     <summary>${escapeXml(
-      `${aircraft} was first observed with Starlink on ${day} — the date this tracker found it equipped, not necessarily the install date.${timelineLine}${firstFlightLine}${firstRead}`
+      `${aircraft} was first observed with Starlink on ${found} — the date this tracker found it equipped, not necessarily the install date.${timelineLine}${firstFlightLine}${firstRead}`
     )}</summary>
   </entry>`,
     };
