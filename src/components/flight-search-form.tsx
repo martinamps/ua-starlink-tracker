@@ -33,6 +33,9 @@ import { ClientScriptTag, TOGGLE_CHIP, buttonClass } from "./layout";
 export const FIELD_CLASS =
   "w-full min-w-0 min-h-11 rounded border border-neutral bg-base px-3 py-2 text-base text-primary placeholder-muted focus:border-accent focus:outline-none sm:text-sm";
 const LABEL = "mb-1 block text-xs text-muted";
+/** rem in a container query follows the root font size, so this only fires
+ * when large text leaves the date field too narrow for its own digits. */
+const DATE_NARROW = "@max-[9rem]:px-1.5 @max-[9rem]:[&::-webkit-calendar-picker-indicator]:hidden";
 
 /** The day chips before the date field: the browser sets the date from the
  * viewer's own calendar (src/client/flight-search.ts), so with scripts off
@@ -250,14 +253,21 @@ export function FlightSearchForm({
                 ))}
               </fieldset>
             )}{" "}
-            <input
-              type="date"
-              id={`${id}-date`}
-              name="date"
-              defaultValue={date}
-              required={mode === "check-any" || requireDate}
-              className={FIELD_CLASS}
-            />
+            {/* At twice the text size on a 360px phone the year was cut off:
+                the field held 164px for a date that needs 174px, with the
+                calendar mark on top. Where the field is narrower than 9rem
+                (at normal size it is 11rem or wider) it gives up the mark,
+                which a tap on the field replaces, and some side padding. */}
+            <div className="@container">
+              <input
+                type="date"
+                id={`${id}-date`}
+                name="date"
+                defaultValue={date}
+                required={mode === "check-any" || requireDate}
+                className={`${FIELD_CLASS} ${DATE_NARROW}`}
+              />
+            </div>
           </div>
         )}{" "}
         {extra}{" "}
