@@ -215,6 +215,27 @@ const splitOver =
   (count: number, caller: LookupAsker["caller"] = "api") =>
   (n: number): LookupAsker => ({ caller, key: `api:203.0.113.${100 + (n % count)}` });
 
+/**
+ * A call every `everyMs` for `spurtMs`, then `quietMs` with none, over the
+ * burst's 230 seconds: no lump of 1 Dec's, but kept up throughout.
+ */
+const pausing =
+  (everyMs: number, spurtMs: number, quietMs: number) =>
+  (asker: LookupAsker | ((n: number) => LookupAsker)): Call[] => {
+    const askerOf = typeof asker === "function" ? asker : () => asker;
+    const calls: Call[] = [];
+    for (let from = 0; from < BURST_SEC * 1000; from += spurtMs + quietMs) {
+      for (let at = from; at < Math.min(from + spurtMs, BURST_SEC * 1000); at += everyMs) {
+        calls.push({
+          atMs: T0_MS + at,
+          asker: askerOf(calls.length),
+          flight: `UA${1000 + calls.length}`,
+        });
+      }
+    }
+    return calls;
+  };
+
 const burster: LookupAsker = { caller: "api", key: `api:${BURSTER}` };
 const person: LookupAsker = { caller: "page", key: `api:${PERSON}` };
 
@@ -230,14 +251,21 @@ function tally(outcomes: Outcome[]): Record<string, number> {
  */
 async function personAtEachSecond(
   burstAsker: LookupAsker | ((n: number) => LookupAsker),
-  opts: { updater?: boolean; who?: LookupAsker; againMs?: number } = {}
+  opts: {
+    updater?: boolean;
+    who?: LookupAsker;
+    againMs?: number;
+    /** Another burst's calls in place of 1 Dec's (burstCalls). */
+    shape?: (asker: LookupAsker | ((n: number) => LookupAsker)) => Call[];
+  } = {}
 ): Promise<{ shedAt: number[]; reasons: Record<string, number> }> {
   const shedAt: number[] = [];
   const reasons: Record<string, number> = {};
   const who = opts.who ?? person;
+  const shape = opts.shape ?? burstCalls;
   for (let second = 0; second < BURST_SEC; second++) {
     const atMs = T0_MS + second * 1000 + 500;
-    const calls = [...burstCalls(burstAsker), { atMs, asker: who, flight: "UA7" }];
+    const calls = [...shape(burstAsker), { atMs, asker: who, flight: "UA7" }];
     // The same flight asked again, as our page's own re-check does: kept only
     // when the first was refused, since a lookup given is joined, not repeated.
     if (opts.againMs) calls.push({ atMs: atMs + opts.againMs, asker: who, flight: "UA7" });
@@ -491,6 +519,46 @@ describe("hostile shapes of the same burst", () => {
     expect(shedAt.length).toBeLessThanOrEqual(lookupBudget.REFUSED_RUN_SEC + 1);
     expect(shedAt.filter((second) => second > lookupBudget.REFUSED_RUN_SEC)).toEqual([]);
   }, 120_000);
+
+  test("a burst that keeps asking, with pauses or without, never leaves a person refused by the shared bucket", async () => {
+    // Held at the queue, such a burst still takes every slot free now, and
+    // each is one of the fifteen a minute everyone shares (FR24_REQUEST_BUCKET_PER_MIN).
+    // Kept up past what that bucket holds, it emptied it, and a person was
+    // refused by the bucket however well the queue held the burst. With the
+    // updater, before the reserve (lookup-budget.ts, SHARED_RESERVE), a person
+    // was shed at these seconds of 230, split over three addresses / in our
+    // extension's dress from one / split in that dress:
+    //   a call every 150 ms for 12 s, then 3.5 s quiet: 124 / 70 / 144
+    //   45 calls 150 ms apart, then 3.5 s quiet:         97 / 63 / 145
+    //   a call every 150 ms throughout:                 166 / 72 / 172
+    // 1 Dec's own lumps left the bucket time to refill.
+    const shapes = {
+      "a call every 150 ms for 12 s, then 3.5 s quiet": pausing(150, 12_000, 3_500),
+      "45 calls 150 ms apart, then 3.5 s quiet": pausing(150, 45 * 150, 3_500),
+      "a call every 150 ms throughout": pausing(150, BURST_SEC * 1000, 0),
+    };
+    const dressed: LookupAsker = { caller: "extension", key: `ext:${BURSTER}` };
+    const askers: Record<string, LookupAsker | ((n: number) => LookupAsker)> = {
+      "one address": burster,
+      "split over three": splitOver(3),
+      "one address in our extension's dress": dressed,
+      "split over three in that dress": splitOver(3, "extension"),
+    };
+    for (const [who, asker] of Object.entries(askers)) {
+      const own = (await personAtEachSecond(asker, { updater: true })).shedAt.length;
+      for (const [name, shape] of Object.entries(shapes)) {
+        const { shedAt, reasons } = await personAtEachSecond(asker, { updater: true, shape });
+        console.log(
+          `burst replay, ${name}, ${who}, with the updater: a person shed at ${shedAt.length} of ${BURST_SEC} seconds ${JSON.stringify(reasons)}; 1 Dec's own ${own}`
+        );
+        expect(reasons.bucket ?? 0).toBe(0);
+        // At most a second more than 1 Dec's own: split over three, the
+        // pausing burst's 69th, where the updater's slot lands behind the held
+        // burst's places, as it did before the reserve.
+        expect(shedAt.length).toBeLessThanOrEqual(own + 1);
+      }
+    }
+  }, 240_000);
 
   for (const updater of [false, true]) {
     test(`a burst walking one IPv6 /64, a new address per call, is one caller: one share, one hold${updater ? ", with the updater" : ""}`, async () => {

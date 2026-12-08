@@ -244,6 +244,56 @@ export const REFUSED_RUN_SEC = 15;
 // seconds.
 export const REFUSED_RUN_COUNT = 40;
 
+// The queue is not the only thing every caller shares: FR24 is asked fifteen
+// times a minute at most, by everyone together (flight-verdict.ts,
+// FR24_REQUEST_BUCKET_PER_MIN), and each caller's own share is well inside
+// that. A few together are not: three addresses at six a minute each, or one
+// in our extension's dress with its burst of 34, ask more than fifteen. A
+// burst that keeps asking for longer than that bucket holds empties it, and
+// from then on a person arriving is refused by the bucket, not the queue,
+// however well the burst is held there. Held, a burst still takes a slot free
+// now, and every slot it takes is one of the fifteen.
+//
+// A call every 150 ms for 12 s, then 3.5 s quiet, over 230 s, with the
+// updater: split over three addresses it shed a person at 124 of 230 seconds,
+// 119 of them by the bucket; 144 split in our extension's dress; 70 from one
+// address in that dress. The pauses were not what beat the hold: kept up
+// without them it shed 166, 172 and 72. 1 Dec's own lumps left the bucket
+// time to refill.
+//
+// So the last SHARED_RESERVE of those fifteen are kept for a caller arriving:
+// one that is not held and is within its first FULL_REACH_LOOKUPS, as the
+// queue's later places are (leavesSharedReserve). A held caller refused at
+// the reserve is held again from then, as one refused behind another caller's
+// queue place is: the burst's holds otherwise lapsed while it was refused by
+// the reserve alone, and it took the reserve back. Refused by a bucket that is
+// empty, nobody is held again: that says nothing about the caller. Now that
+// burst sheds a person at 5, 4 and 4 seconds of 230 (1 Dec's own: 4, 5 and
+// 5), kept up without pauses at 4.
+//
+// The cost falls on callers past their first three while the bucket is all
+// but empty, and nobody arrives: between them they ask SHARED_RESERVE fewer
+// for as long as that lasts. In 240 s, two or three heavy extension users at
+// once got two lookups fewer between them (61 of 63, 62 of 64), three
+// assistants asking three flights every 5 s two fewer (64 of 66), one
+// assistant address asking three every 2 s for a minute two fewer (27 of
+// 29), and a pass Google extended five times one fewer. One pass at a time,
+// users behind one address, one or two assistants and users refused once got
+// what they got before, at 100 to 1000 ms a card
+// (tests/extension-pace-replay.test.ts). Two narrower rules, tried with a
+// reserve of three, fell short. Kept from held callers alone, the reserve
+// went to a heavy caller that was not held: a store build user beside a
+// heavy extension user, at a second a card, got 10 lookups of 140 against 21
+// (now 23). Kept from callers past their first three alone, it missed a
+// split burst, whose addresses are mostly refused and take few: split over
+// three, the pausing burst still shed a person at 67 seconds.
+export const SHARED_RESERVE = 2;
+
+/** Whether this lookup leaves the shared bucket's last SHARED_RESERVE to callers arriving. */
+export function leavesSharedReserve(standing: LookupStanding): boolean {
+  return standing.held === true || standing.taken > FULL_REACH_LOOKUPS - 1;
+}
+
 // ~200 bytes a caller. The flight check API sees about a thousand addresses a
 // week, so the cap is only ever met by a flood of new ones: new IPv4
 // addresses or new /64s, since one /64 is one caller.
@@ -350,6 +400,17 @@ export class LookupBudget {
         return;
     }
     share.refusedAt = Math.max(share.refusedAt, nowSec);
+  }
+
+  /**
+   * A held caller found the shared bucket down to its reserve (SHARED_RESERVE):
+   * held again from now, as by a refusal behind another caller's place. A
+   * caller refused no queue place in the last REFUSED_HOLD_SEC is not held
+   * for it.
+   */
+  refusedAtReserve(key: string, nowSec: number): void {
+    const share = this.shares.get(key);
+    if (share && refusedLately(share, nowSec)) share.refusedAt = Math.max(share.refusedAt, nowSec);
   }
 
   /**

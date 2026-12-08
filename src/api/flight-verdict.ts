@@ -34,7 +34,9 @@ import {
 import {
   LookupBudget,
   NO_STANDING,
+  SHARED_RESERVE,
   currentLookupAsker,
+  leavesSharedReserve,
   lookupAllowance,
   queueReachMs,
 } from "./lookup-budget";
@@ -132,11 +134,13 @@ export function cachedFlightAssignments(
     if (shareKey !== null) lookupBudget.settle(shareKey, { asked });
   };
 
-  const shed = fr24RequestShedReason(now);
+  const shed = fr24RequestShedReason(now, leavesSharedReserve(standing));
   if (shed) {
     settleShare(false);
-    countShed(flightNumber, shed, caller);
-    return Promise.reject(new Fr24UnavailableError(`shed: ${shed}`));
+    if (shed === "reserve" && shareKey !== null) lookupBudget.refusedAtReserve(shareKey, now);
+    const reason = shed === "reserve" ? "bucket" : shed;
+    countShed(flightNumber, reason, caller);
+    return Promise.reject(new Fr24UnavailableError(`shed: ${reason}`));
   }
 
   let promise: Promise<Assignment>;
@@ -307,7 +311,12 @@ function resetFr24RequestGuards(): void {
   lookupBudget.clear();
 }
 
-function fr24RequestShedReason(nowSec: number): "breaker" | "bucket" | null {
+// "reserve": tokens were left, all of them kept for callers arriving
+// (SHARED_RESERVE). Read and counted as the bucket's refusal.
+function fr24RequestShedReason(
+  nowSec: number,
+  leavesReserve: boolean
+): "breaker" | "bucket" | "reserve" | null {
   if (nowSec < fr24ThrottledUntil) return "breaker";
   const elapsed = Math.max(0, nowSec - fr24TokensAt);
   fr24Tokens = Math.min(
@@ -318,6 +327,7 @@ function fr24RequestShedReason(nowSec: number): "breaker" | "bucket" | null {
   // lookup first) would otherwise hand the next caller the same refill twice.
   fr24TokensAt = Math.max(fr24TokensAt, nowSec);
   if (fr24Tokens < 1) return "bucket";
+  if (leavesReserve && fr24Tokens < 1 + SHARED_RESERVE) return "reserve";
   fr24Tokens -= 1;
   return null;
 }
@@ -409,7 +419,8 @@ export async function guardedFlightRoutes(
   const caller = asker?.caller ?? "other";
   const shareKey = asker?.key ?? null;
   // The whole queue, as before, unless its address is held for a refusal;
-  // read before the claim.
+  // read before the claim. What it has taken decides only whether it leaves
+  // the shared bucket's reserve.
   const held =
     shareKey !== null && lookupBudget.held(shareKey, nowSec, lastFr24SlotOwner() === shareKey);
   const maxWaitMs = queueReachMs(
@@ -418,6 +429,12 @@ export async function guardedFlightRoutes(
     FR24_REQUEST_MAX_QUEUE_MS,
     MIN_REQUEST_INTERVAL
   );
+  const leavesReserve =
+    shareKey !== null &&
+    leavesSharedReserve({
+      ...lookupBudget.standing(shareKey, lookupAllowance(caller), nowSec),
+      held,
+    });
   if (shareKey !== null && !lookupBudget.take(shareKey, lookupAllowance(caller), nowSec)) {
     countShed(flightNumber, "budget", caller, "routes");
     return null;
@@ -426,10 +443,11 @@ export async function guardedFlightRoutes(
     if (shareKey !== null) lookupBudget.settle(shareKey, { asked });
   };
 
-  const shed = fr24RequestShedReason(nowSec);
+  const shed = fr24RequestShedReason(nowSec, leavesReserve);
   if (shed) {
     settleShare(false);
-    countShed(flightNumber, shed, caller, "routes");
+    if (shed === "reserve" && shareKey !== null) lookupBudget.refusedAtReserve(shareKey, nowSec);
+    countShed(flightNumber, shed === "reserve" ? "bucket" : shed, caller, "routes");
     return null;
   }
 
