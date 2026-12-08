@@ -423,6 +423,8 @@ export default function MethodologyPage({
               /data/starlink-tails.csv
             </a>
             .
+            {cfg.verifierBackend === "united" &&
+              " Its dates are UTC days. The newly equipped log and a plane's own page date a plane that left a Starlink fit line by that line's local day, so an evening find there can read a day earlier than in the file."}
           </p>
         </Prose>
       </Section>

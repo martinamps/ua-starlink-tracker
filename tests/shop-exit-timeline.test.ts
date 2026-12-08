@@ -363,6 +363,42 @@ describe("one clock on a row", () => {
     expect(entry).not.toContain(`<updated>${utcDay(LISTED)}`);
   });
 
+  /** The plane's own page, linked from its log row: its words, from the answer on. */
+  async function planePage(db: Database): Promise<string> {
+    const html = await (await createApp(db).dispatch(req("/fleet/N37699", HOST))).text();
+    const body = words(html.replace(/<(style|script)[^>]*>[\s\S]*?<\/\1>/g, ""));
+    return body.slice(body.indexOf("N37699 is listed"));
+  }
+
+  test("the plane's own page gives the row's day for each instant", async () => {
+    const db = eveningPlane();
+    const log = await (await createApp(db).dispatch(req("/newly-equipped", HOST))).text();
+    expect(log).toContain('href="/fleet/N37699"');
+    const page = await planePage(db);
+    // The first-read sentence the log row carries, word for word, with its day.
+    expect(page).toContain(`read Starlink on ${local(READ)}.`);
+    expect(page).toContain(`On our list since ${md(local(LISTED))}, ${local(LISTED).slice(0, 4)}`);
+    expect(page).toContain(`Latest check ${md(local(READ))}, ${local(READ).slice(0, 4)}`);
+    expect(page).toMatch(new RegExp(`SFO ?, ${md(local(FLOWN))}, `));
+    expect(page).toContain("Dates are local days at MLB (Melbourne, FL)");
+    // What the UTC days made of the same instants.
+    expect(page).not.toContain(`read Starlink on ${utcDay(READ)}`);
+    expect(page).not.toContain(`On our list since ${md(utcDay(LISTED))}`);
+    expect(page).not.toContain(`Latest check ${md(utcDay(READ))}`);
+    expect(page).not.toMatch(new RegExp(`SFO ?, ${md(utcDay(FLOWN))}, `));
+  });
+
+  test("a plane with no fit-line dates keeps UTC days on its page", async () => {
+    const db = eveningPlane();
+    db.query(
+      "UPDATE united_fleet SET shop_exit_at = NULL, shop_exit_station = NULL WHERE tail_number = 'N37699'"
+    ).run();
+    const page = await planePage(db);
+    expect(page).toContain(`read Starlink on ${utcDay(READ)}.`);
+    expect(page).toContain(`On our list since ${md(utcDay(LISTED))}`);
+    expect(page).not.toContain("Dates are local days");
+  });
+
   test("a row with no fit-line dates keeps its UTC days", async () => {
     const db = eveningPlane();
     db.query(

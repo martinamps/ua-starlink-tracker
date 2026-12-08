@@ -18,7 +18,7 @@ import { capitalize, fmt, shortDate, zonedDeparture } from "../components/ui/for
 import type { Tone } from "../components/ui/tone-classes";
 import { firstReadNote } from "../database/first-read";
 import type { ScopedReader } from "../database/reader";
-import { shopExitNote, shopExitTakenBackNote } from "../database/shop-exit";
+import { shopExitDay, shopExitNote, shopExitTakenBackNote } from "../database/shop-exit";
 import { unixNow } from "../database/sql/windows";
 import type { TailAnswerKind, TailFlight, TailListingOrigin, TailRecord } from "../database/tails";
 import { TAIL_RECENT_DAYS, tailFlightPair } from "../database/tails";
@@ -26,6 +26,7 @@ import type { FleetProgressTailRow } from "../types";
 import { routePlannerPath } from "../utils/airport-renames";
 import { airportTimezone } from "../utils/airport-tz";
 import { article } from "../utils/grammar";
+import { stationPhrase } from "../utils/mod-stations";
 import { wifiPhrase } from "../utils/reported-reason";
 import { utcToday } from "../utils/sheet-mod-note";
 import { siteShowsAircraftNotWifi } from "./check-flight-core";
@@ -76,6 +77,9 @@ export interface TailPageModel {
   plane: TailFact[];
   /** The dated facts in one sentence, for the search snippet. */
   dated: string | null;
+  /** The fit line whose local days the page's dates are ("MLB (Melbourne,
+   * FL)"), for a plane counted on its shop exit; null where they are UTC. */
+  clockStation: string | null;
   /** When the FAA rows were read, for the panel's footnote. */
   faaRead: string | null;
   upcoming: TailFlightRow[];
@@ -101,6 +105,44 @@ interface TailPageOptions {
   airportHref?: (airport: string) => string | null;
   nowSec?: number;
 }
+
+/**
+ * The clock a tail page dates by. The newly-equipped log names every day of a
+ * plane counted on its shop exit by the fit line's local day (shopExitDay),
+ * its found day being the day we counted it, and its row links here: this
+ * page takes the same clock, so one read never reads as two days across that
+ * click. Every other plane keeps UTC days.
+ */
+interface PageClock {
+  /** The read's day (YYYY-MM-DD), as firstReadNote takes it; absent in UTC. */
+  dayOf?: (sec: number) => string;
+  /** "Dec 6, 2026" for an instant. */
+  date: (sec: number) => string;
+  /** The day the plane went on our list, as the log's "Found" gives it. */
+  found: { day: string; approx: boolean } | null;
+  station: string | null;
+}
+
+function pageClock(r: TailRecord): PageClock {
+  const t = r.shopExitTimeline;
+  if (!t) {
+    return {
+      date: (sec) => shortDate(sec),
+      found: r.listing?.found ? { day: r.listing.found, approx: r.listing.foundApprox } : null,
+      station: null,
+    };
+  }
+  const dayOf = (sec: number) => shopExitDay(t, sec);
+  return {
+    dayOf,
+    date: (sec) => shortDate(dayOf(sec)),
+    found: { day: dayOf(t.countedAt), approx: false },
+    station: stationPhrase(t.exit.station),
+  };
+}
+
+const foundPhrase = (f: { day: string; approx: boolean }) =>
+  `${shortDate(f.day)}${f.approx ? " or earlier" : ""}`;
 
 /** A reading as a noun: "Starlink", "Viasat Wi-Fi", "no Wi-Fi". */
 const readingLabel = (raw: string) => (/^starlink$/i.test(raw) ? "Starlink" : wifiPhrase(raw));
@@ -240,7 +282,7 @@ function caseAnswer(
         note: r.shopExit
           ? `${shopExitNote(r.shopExit, site)} It is in our count.`
           : r.fleet?.first_read_counted_at
-            ? `${firstReadNote(r.fleet.first_read_counted_at, site)} It is in our count.`
+            ? `${firstReadNote(r.fleet.first_read_counted_at, site, pageClock(r).dayOf)} It is in our count.`
             : `Our own check of ${site} has not confirmed it yet. It is in our count.`,
       };
     case "reported": {
@@ -293,13 +335,14 @@ function caseAnswer(
 function evidenceFacts(r: TailRecord, site: string, nowSec: number): TailFact[] {
   const facts: TailFact[] = [];
   const { listing, checks, fleet } = r;
+  const { date, found } = pageClock(r);
   const equipped = r.kind === "verified" || r.kind === "listed";
   const marked = r.kind === "reported" || r.sheetListing !== null;
-  if (listing?.found && (equipped || marked)) {
+  if (listing && found && (equipped || marked)) {
     const by = listing.ownDiscovery ? "found by our own check" : "from the community fleet sheet";
     facts.push({
       label: equipped ? "On our list since" : "Sheet listing first seen",
-      value: `${shortDate(listing.found)}${listing.foundApprox ? " or earlier" : ""}, ${by}`,
+      value: `${foundPhrase(found)}, ${by}`,
     });
   } else if (r.sheetListing && r.kind !== "reported") {
     facts.push({ label: "Community fleet sheet", value: "Lists this plane with Starlink" });
@@ -309,17 +352,17 @@ function evidenceFacts(r: TailRecord, site: string, nowSec: number): TailFact[] 
   if (fleet?.verified_at && fleet.verified_wifi) {
     facts.push({
       label: "Settled reading",
-      value: `${capitalize(readingLabel(fleet.verified_wifi))}, as of ${shortDate(fleet.verified_at)}`,
+      value: `${capitalize(readingLabel(fleet.verified_wifi))}, as of ${date(fleet.verified_at)}`,
     });
   }
   if (checks.last) {
     facts.push({
       label: "Latest check",
-      value: `${shortDate(checks.last.checked_at)}: ${site} showed ${readingLabel(checks.last.wifi_provider)}`,
+      value: `${date(checks.last.checked_at)}: ${site} showed ${readingLabel(checks.last.wifi_provider)}`,
     });
     facts.push({
       label: "Checks on record",
-      value: `${fmt(checks.starlink)} of ${fmt(checks.total)} read Starlink${checks.since ? `, since ${shortDate(checks.since)}` : ""}`,
+      value: `${fmt(checks.starlink)} of ${fmt(checks.total)} read Starlink${checks.since ? `, since ${date(checks.since)}` : ""}`,
     });
   }
   if (r.fitting) {
@@ -336,19 +379,18 @@ function evidenceFacts(r: TailRecord, site: string, nowSec: number): TailFact[] 
   if (r.firstFlight) {
     facts.push({
       label: "First seen flying Starlink",
-      value: `${firstFlightLabel(r.firstFlight)}, ${shortDate(r.firstFlight.departed_at)}`,
+      value: `${firstFlightLabel(r.firstFlight)}, ${date(r.firstFlight.departed_at)}`,
     });
   }
   return facts;
 }
 
 function datedSentence(r: TailRecord): string | null {
+  const { date, found } = pageClock(r);
   const equipped = r.kind === "verified" || r.kind === "listed";
   const parts = [
-    equipped && r.listing?.found
-      ? `on our list since ${shortDate(r.listing.found)}${r.listing.foundApprox ? " or earlier" : ""}`
-      : null,
-    r.checks.last ? `last checked ${shortDate(r.checks.last.checked_at)}` : null,
+    equipped && r.listing && found ? `on our list since ${foundPhrase(found)}` : null,
+    r.checks.last ? `last checked ${date(r.checks.last.checked_at)}` : null,
   ].filter(Boolean);
   return parts.length > 0 ? `${capitalize(parts.join(", "))}.` : null;
 }
@@ -597,6 +639,7 @@ export function buildTailPage(
     evidence: siteOnly ? siteOnlyEvidence(r, siteOnly) : evidenceFacts(r, site, nowSec),
     plane: planeFacts(r, cfg, typeHref),
     dated: siteOnly ? siteOnlyDated(r, siteOnly) : datedSentence(r),
+    clockStation: siteOnly ? null : pageClock(r).station,
     faaRead: r.faa ? shortDate(r.faa.last_refreshed) : null,
     upcoming: upcoming
       .filter((f) => f.departure_time >= nowSec)
