@@ -20,11 +20,16 @@ import {
 } from "../src/api/flightradar24-api";
 import {
   FAN_OUT_ALLOWANCE,
+  FULL_REACH_LOOKUPS,
   LOOKUP_IN_HAND_MAX_SEC,
   LookupBudget,
+  NO_STANDING,
+  REFUSED_HOLD_SEC,
   REFUSED_RUN_COUNT,
+  SHARED_RESERVE,
   SINGLE_ALLOWANCE,
   asLookupAsker,
+  leavesSharedReserve,
   lookupAllowance,
 } from "../src/api/lookup-budget";
 import {
@@ -366,6 +371,64 @@ describe("a caller walking flight numbers for minutes", () => {
       await cachedFlightAssignments(`UA${3000 + i}`, TARGET, T0);
     }
     expect(reached).toBe(FR24_REQUEST_BUCKET_PER_MIN);
+  });
+});
+
+describe("the shared bucket's last lookups", () => {
+  const addresses = ["203.0.113.1", "203.0.113.2", "203.0.113.3", PERSON];
+
+  test("a caller past its first three leaves them, and callers arriving get them", async () => {
+    let reached = 0;
+    setAssignmentFetcher(async () => {
+      reached++;
+      return [];
+    });
+    const ask = (ip: string, fn: string) =>
+      asLookupAsker({ caller: "api", key: `api:${ip}` }, () =>
+        cachedFlightAssignments(fn, TARGET, T0)
+      ).then(
+        () => "asked",
+        (err: Error) => err.message
+      );
+    const [walker, first, second, third] = addresses;
+    for (let i = 0; i < FULL_REACH_LOOKUPS; i++)
+      expect(await ask(walker, `UA${100 + i}`)).toBe("asked");
+    // Background lookups keep no share; they take the bucket down to its reserve.
+    const left = FR24_REQUEST_BUCKET_PER_MIN - FULL_REACH_LOOKUPS - SHARED_RESERVE;
+    for (let i = 0; i < left; i++) await cachedFlightAssignments(`UA${200 + i}`, TARGET, T0);
+    expect(reached).toBe(FR24_REQUEST_BUCKET_PER_MIN - SHARED_RESERVE);
+
+    expect(await ask(walker, "UA300")).toBe("shed: bucket");
+    expect(await ask(first, "UA301")).toBe("asked");
+    expect(await ask(second, "UA302")).toBe("asked");
+    expect(await ask(third, "UA303")).toBe("shed: bucket");
+    expect(reached).toBe(FR24_REQUEST_BUCKET_PER_MIN);
+  });
+
+  test("a caller arriving is one not held and within its first three", () => {
+    expect(leavesSharedReserve(NO_STANDING)).toBe(false);
+    expect(leavesSharedReserve({ inHand: 2, taken: FULL_REACH_LOOKUPS - 1 })).toBe(false);
+    expect(leavesSharedReserve({ inHand: 0, taken: FULL_REACH_LOOKUPS - 0.9 })).toBe(true);
+    expect(leavesSharedReserve({ inHand: 0, taken: 0, held: true })).toBe(true);
+    expect(SHARED_RESERVE).toBeLessThan(FR24_REQUEST_BUCKET_PER_MIN);
+  });
+
+  test("refused there, a held caller is held again, and a caller not held is not", () => {
+    const budget = new LookupBudget();
+    const [held, other] = ["api:203.0.113.1", "api:198.51.100.23"];
+    for (const key of [held, other]) {
+      budget.take(key, SINGLE_ALLOWANCE, T0);
+      budget.settle(key, { asked: false });
+    }
+    budget.refused(held, T0);
+    budget.refusedAtReserve(held, T0 + 50);
+    budget.refusedAtReserve(other, T0 + 50);
+    expect(budget.held(held, T0 + 50 + REFUSED_HOLD_SEC - 1, false)).toBe(true);
+    expect(budget.held(held, T0 + 50 + REFUSED_HOLD_SEC, false)).toBe(false);
+    expect(budget.held(other, T0 + 50, false)).toBe(false);
+    // Once its hold has lapsed, the reserve does not start a new one.
+    budget.refusedAtReserve(held, T0 + 50 + REFUSED_HOLD_SEC);
+    expect(budget.held(held, T0 + 50 + REFUSED_HOLD_SEC, false)).toBe(false);
   });
 });
 

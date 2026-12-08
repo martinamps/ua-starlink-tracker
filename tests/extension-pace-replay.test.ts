@@ -312,8 +312,10 @@ describe("our extension and assistants at their own pace", () => {
       (r, o) => {
         for (let at = T0_MS; at < T0_MS + 60_000; at += 2_000) together(r, assistant, at, 3, o);
       },
-      // Its share, not the queue, refuses the rest.
-      ["29 of 90", "29 of 90"],
+      // Its share, not the queue, refuses the rest. Past its first three it
+      // leaves the shared bucket's reserve (SHARED_RESERVE), which nobody
+      // arrives to take: 29 before the reserve.
+      ["27 of 90", "27 of 90"],
     ],
     [
       "a 1.2.0 user, ten cards one at a time every 15 s",
@@ -418,6 +420,46 @@ describe("our extension and assistants at their own pace", () => {
     expect(run.long).toBe(true);
     expect(lookups).toEqual(["53 of 312", "43 of 312"]);
   }, 60_000);
+});
+
+describe("callers that empty the shared bucket between them", () => {
+  // Fifteen lookups a minute are shared by everyone, and callers past their
+  // first three leave the last SHARED_RESERVE to a caller arriving. When
+  // nobody arrives, those are lookups the heavy callers did not get: at most
+  // SHARED_RESERVE between them. Before the reserve, without and with the
+  // updater: 63 and 62, 66 and 66.
+  const OTHER = "198.51.100.88";
+  const SHAPES: [string, (replay: Replay, outcomes: Outcome[]) => void, string[]][] = [
+    [
+      "three heavy 2.x users, forty-card passes each every 30 s, 7 s apart",
+      (r, o) => {
+        for (const at of every(30_000)) {
+          pass(r, extension(), at, 40, o);
+          pass(r, extension(NEIGHBOUR), at + 7_000, 40, o);
+          pass(r, extension(OTHER), at + 14_000, 40, o);
+        }
+      },
+      ["62 of 840", "62 of 840"],
+    ],
+    [
+      "three assistants, three flights together each every 5 s",
+      (r, o) => {
+        for (const at of every(5_000)) {
+          together(r, { caller: "mcp", key: `mcp:${ME}` }, at, 3, o);
+          together(r, { caller: "mcp", key: `mcp:${NEIGHBOUR}` }, at + 1_000, 3, o);
+          together(r, { caller: "mcp", key: `mcp:${OTHER}` }, at + 2_000, 3, o);
+        }
+      },
+      ["64 of 378", "64 of 378"],
+    ],
+  ];
+  for (const [name, setup, after] of SHAPES) {
+    test(`${name}: the reserve's lookups fewer between them at most`, async () => {
+      const { lookups } = await both(setup);
+      console.log(`extension pace, ${name}: ${lookups.join(" / ")}`);
+      expect(lookups).toEqual(after);
+    }, 60_000);
+  }
 });
 
 describe("our extension on a slower connection", () => {
