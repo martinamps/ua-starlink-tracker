@@ -15,19 +15,14 @@ type FlightUpdate = Pick<
   Flight,
   "flight_number" | "departure_airport" | "arrival_airport" | "departure_time" | "arrival_time"
 > & {
-  /** When the leg left, or a departure estimate later than its schedule;
-   * absent while neither is known. Only the shop-exit clock reads it. */
+  /** When the leg left, once it has; absent before. Only the shop-exit clock
+   * reads it. An estimate is no departure: a ferry stored at a late estimate
+   * that then left on time would look withdrawn to the next lookup. */
   departed_at?: number;
 };
 
-/** The real departure, else an estimate that puts the schedule back. */
 function departedAt(time: FR24ListFlight["time"]): number | null {
-  if (time.real?.departure) return time.real.departure;
-  const { scheduled, estimated } = time;
-  if (estimated?.departure && scheduled.departure && estimated.departure > scheduled.departure) {
-    return estimated.departure;
-  }
-  return null;
+  return time.real?.departure || null;
 }
 
 /** FR24 transport/HTTP/parse failure — never "no data published". Callers

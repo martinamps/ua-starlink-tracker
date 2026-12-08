@@ -21,7 +21,12 @@ import { airportCountry } from "../utils/airport-geo";
 import { airportLocalDate, icaoToIata } from "../utils/airport-tz";
 import { error, info } from "../utils/logger";
 import { STATION_NAMES, stationPhrase } from "../utils/mod-stations";
-import { SHOP_EXIT_LINES, SHOP_EXIT_STANDS_SECS, shopExitEndSql } from "./sql/equipped";
+import {
+  SHOP_EXIT_LINES,
+  SHOP_EXIT_PAIRS,
+  SHOP_EXIT_STANDS_SECS,
+  shopExitStandsSql,
+} from "./sql/equipped";
 import { unixNow } from "./sql/windows";
 
 /** United's ferry block: every exit out of a fit line in Nov 2026 flew one of these. */
@@ -50,8 +55,8 @@ export interface ExitFlightInput {
   arrival_airport: string;
   /** Scheduled departure. */
   departure_time: number;
-  /** When the flight data has it, the real departure (or a later estimate):
-   * the clock runs from when the jet left, not when it was due. */
+  /** When the flight data has it, the real departure: the clock runs from
+   * when the jet left, not when it was due. */
   departed_at?: number | null;
 }
 
@@ -179,17 +184,19 @@ function keepShopExit(
   const family = normalizeAircraftType(roster.aircraft_type ?? roster.listed_type);
   // An exit from a line that counts nothing never replaces one that counts
   // while it stands: the count would end early, with no correction.
-  const keepsCounting = COUNTING_PAIRS.has(`${exit.station} ${family}`)
+  const keepsCounting = SHOP_EXIT_PAIRS.has(`${exit.station} ${family}`)
     ? ""
-    : `AND NOT COALESCE(shop_exit_withdrawn_at IS NULL AND ${shopExitEndSql("united_fleet")} > ?4
-              AND (shop_exit_station || ' ' || shop_exit_family) IN (${COUNTING_PAIRS_SQL}), 0)`;
+    : `AND NOT COALESCE(${shopExitStandsSql("united_fleet", "?4")}, 0)`;
   // The first sighting of an exit keeps its time; a rescheduled ferry moves
-  // only the departure.
+  // only the departure, and a later move stops at SAME_EXIT_SECS past the
+  // first sighting (or where it already stood): a ferry first seen further
+  // ahead than that keeps its own time.
   const res = db
     .query(
       `UPDATE united_fleet SET
          shop_exit_seen_at = CASE WHEN ${SAME_EXIT} THEN shop_exit_seen_at ELSE ?4 END,
-         shop_exit_at = CASE WHEN ${SAME_EXIT} THEN MIN(?1, shop_exit_seen_at + ?3) ELSE ?1 END,
+         shop_exit_at = CASE WHEN ${SAME_EXIT}
+           THEN MIN(?1, MAX(shop_exit_at, shop_exit_seen_at + ?3)) ELSE ?1 END,
          shop_exit_station = ?2, shop_exit_to = ?5, shop_exit_flight = ?6,
          shop_exit_family = ?7, shop_exit_withdrawn_at = NULL
        WHERE tail_number = ?8 AND airline = 'UA' ${keepsCounting}
@@ -231,9 +238,6 @@ function noteWithdrawnFerry(
   ).run(now, tail);
   info(`Shop exit withdrawn: ${tail}, its ferry no longer listed`, { tail });
 }
-
-const COUNTING_PAIRS = new Set(SHOP_EXIT_LINES.map((l) => `${l.station} ${l.family}`));
-const COUNTING_PAIRS_SQL = [...COUNTING_PAIRS].map((p) => `'${p}'`).join(", ");
 
 // ?1 the departure, ?2 the station, ?3 the span one exit's sightings fall in.
 const SAME_EXIT = `shop_exit_at IS NOT NULL AND shop_exit_station IS ?2
@@ -307,7 +311,7 @@ function exitPhrase(e: ShopExitFacts): string {
  * sql/equipped.ts), whether or not a read was made.
  */
 export function shopExitNote(e: ShopExitFacts, site = "united.com"): string {
-  return `Counted on two sources: the community fleet sheet lists this aircraft with Starlink, and our flight data shows it leaving the Starlink installation line on ${exitPhrase(e)}. Our checks of ${site} have not read Starlink on it yet; the site often lags an installation by a few days. Unless our checks confirm Starlink on it by ${stationDay(e, e.departsAt + SHOP_EXIT_STANDS_SECS)}, five days after that flight, the count is taken back.`;
+  return `Counted on two sources: the community fleet sheet lists this aircraft with Starlink, and our flight data shows it leaving the Starlink installation line on ${exitPhrase(e)}. Our checks of ${site} have not confirmed Starlink on it yet; the site often lags an installation by a few days. Unless our checks confirm Starlink on it by ${stationDay(e, e.departsAt + SHOP_EXIT_STANDS_SECS)}, five days after that flight, the count is taken back.`;
 }
 
 /** When a shop-exit count ends: five days after the ferry's departure, or

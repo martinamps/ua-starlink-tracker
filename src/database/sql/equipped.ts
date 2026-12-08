@@ -131,7 +131,10 @@ export interface ShopExitStamp {
   sheet_listed_at: number | null;
 }
 
-const SHOP_EXIT_PAIRS = new Set(SHOP_EXIT_LINES.map((l) => `${l.station} ${l.family}`));
+/** "MLB B737-MAX9": the station and family pairs whose exits count. */
+export const SHOP_EXIT_PAIRS: ReadonlySet<string> = new Set(
+  SHOP_EXIT_LINES.map((l) => `${l.station} ${l.family}`)
+);
 
 /**
  * JS twin of shopExitSql: the listing (its airline and sheet_gid) and the
@@ -154,17 +157,55 @@ export function shopExitCounts(
 /** SQLite's own clock, in unix seconds. */
 export const SQL_NOW = "CAST(strftime('%s', 'now') AS INTEGER)";
 
-/** SQL: the listing aliased `sp` has a measured exit tied to it, its clock `clock`. */
-function shopExitStampSql(sp: string, clock: string): string {
+/**
+ * SQL over the united_fleet row aliased `uf`: its stamp is from a line and
+ * type that count, and tied to the sheet's listing. Whether it stands or has
+ * ended is the caller's clock.
+ */
+export function shopExitTiedSql(uf: string): string {
   const pairs = [...SHOP_EXIT_PAIRS].map((p) => `'${p}'`).join(", ");
+  return `(${uf}.shop_exit_station || ' ' || ${uf}.shop_exit_family) IN (${pairs})
+          AND ABS(${uf}.shop_exit_at - ${uf}.sheet_listed_at) <= ${SHOP_EXIT_LISTING_SECS}`;
+}
+
+/** SQL over the united_fleet row aliased `uf`: a tied stamp whose count stands at `now`. */
+export function shopExitStandsSql(uf: string, now = SQL_NOW): string {
+  return `(${shopExitTiedSql(uf)}
+          AND ${uf}.shop_exit_withdrawn_at IS NULL
+          AND ${uf}.shop_exit_at + ${SHOP_EXIT_STANDS_SECS} > ${now})`;
+}
+
+/**
+ * SQL over the united_fleet row aliased `uf`: a tied stamp whose count stood
+ * (both the sighting and the listing came before its end), has ended by
+ * `now`, and was never met by a clean Starlink read of ours before that end.
+ * The one test of "taken back": the uncounted list's correction and the
+ * flight history's answer both ask it. Where our checks read Starlink on the
+ * tail before the end, the exit may not be what counted it, nor what a later
+ * negative takes back, and "had not read Starlink on it" would not hold.
+ */
+export function shopExitTakenBackSql(uf: string, now = SQL_NOW): string {
+  const end = shopExitEndSql(uf);
+  return `(${shopExitTiedSql(uf)}
+          AND ${end} <= ${now}
+          AND ${uf}.shop_exit_seen_at < ${end}
+          AND ${uf}.sheet_listed_at < ${end}
+          AND NOT EXISTS (
+            SELECT 1 FROM starlink_verification_log _sxr
+            WHERE _sxr.tail_number = ${uf}.tail_number AND _sxr.airline = ${uf}.airline
+              AND ${UNITED_STARLINK_READ_WHERE}
+              AND _sxr.checked_at < ${end}
+          ))`;
+}
+
+/** SQL: the listing aliased `sp` has an exit stamp on its roster row meeting `test`. */
+function shopExitStampSql(sp: string, test: string): string {
   return `(${sp}.airline IS 'UA'
       AND COALESCE(${sp}.sheet_gid, '') NOT IN ('discovery', 'type_deterministic')
       AND EXISTS (
         SELECT 1 FROM united_fleet _exit
         WHERE _exit.tail_number = ${sp}.TailNumber AND _exit.airline = ${sp}.airline
-          AND (_exit.shop_exit_station || ' ' || _exit.shop_exit_family) IN (${pairs})
-          AND ABS(_exit.shop_exit_at - _exit.sheet_listed_at) <= ${SHOP_EXIT_LISTING_SECS}
-          AND ${clock}
+          AND ${test}
       ))`;
 }
 
@@ -174,11 +215,7 @@ function shopExitStampSql(sp: string, clock: string): string {
  * Never NULL: every condition sits inside the EXISTS.
  */
 export function shopExitSql(sp: string, now = SQL_NOW): string {
-  return shopExitStampSql(
-    sp,
-    `_exit.shop_exit_withdrawn_at IS NULL
-          AND _exit.shop_exit_at + ${SHOP_EXIT_STANDS_SECS} > ${now}`
-  );
+  return shopExitStampSql(sp, shopExitStandsSql("_exit", now));
 }
 
 /**
@@ -192,26 +229,12 @@ export function shopExitEndSql(uf: string): string {
 }
 
 /**
- * SQL: the listing aliased `sp` had a shop-exit count, seen while it stood,
- * that has ended with no clean Starlink read of ours before its end. Ask it
- * of a listing no count includes (listed-not-counted) to say the count was
- * taken back. Where our checks read Starlink on the tail before the end, the
- * exit may not be what counted it, nor what a later negative takes back, and
- * the correction's words ("had not read Starlink on it") would not hold.
+ * SQL: the listing aliased `sp` had a shop-exit count that was taken back
+ * (shopExitTakenBackSql). Ask it of a listing no count includes
+ * (listed-not-counted) to say so.
  */
 export function shopExitEndedSql(sp: string, now = SQL_NOW): string {
-  const end = shopExitEndSql("_exit");
-  return shopExitStampSql(
-    sp,
-    `${end} <= ${now}
-          AND _exit.shop_exit_seen_at < ${end}
-          AND NOT EXISTS (
-            SELECT 1 FROM starlink_verification_log _sxr
-            WHERE _sxr.tail_number = _exit.tail_number AND _sxr.airline = _exit.airline
-              AND ${UNITED_STARLINK_READ_WHERE}
-              AND _sxr.checked_at < ${end}
-          )`
-  );
+  return shopExitStampSql(sp, shopExitTakenBackSql("_exit", now));
 }
 
 /** The two tiers an equipped tail is shown and counted in. */
