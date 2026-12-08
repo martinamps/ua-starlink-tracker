@@ -464,6 +464,15 @@ const FLEET_SYNC_RESUME_MIN_LEAD_MS = 60 * 60_000;
 // first tick fixed from the stamp it read then) would otherwise pull again
 // minutes after the old process did.
 const FLEET_SYNC_MIN_GAP_MS = FLEET_SYNC_INTERVAL_MS - 10 * 60_000;
+// An airline a run failed to pull gets one more try this long after the run
+// ended. The in-run retry, 30 s after the pass, failed both times it was
+// needed (Qatar 7 Dec, Alaska 8 Dec): a minute on, the trouble was still there,
+// and the roster waited a day.
+export const FLEET_SYNC_LATE_RETRY_GAP_MS = 2 * 60 * 60_000;
+// Not tried later than this after the run began: it keeps half a day clear of
+// the next day's run. A cut run's retry ends within ~6 h, so its late try fits.
+const FLEET_SYNC_LATE_RETRY_MAX_AGE_MS = 12 * 60 * 60_000;
+const FLEET_SYNC_LATE_RETRY_RECHECK_MS = 10 * 60_000;
 
 /** Delay the boot run until 24h after the last one. Every deploy (the daily OG
  * refresh included) re-ran the full FR24 scrape 5 min after boot: 14 runs in
@@ -481,6 +490,12 @@ interface FleetSyncRun {
   touchedAt: number;
   finished: boolean;
   resumed: boolean;
+  /** Written as the run ends by itself: when, and the airlines whose roster
+   * it could not pull, which are owed one late try. */
+  endedAt?: number;
+  failed?: string[];
+  /** That late try is spent, before its first call, as `resumed` is. */
+  lateRetried?: boolean;
 }
 
 function readStampMs(db: Database): number | null {
@@ -501,6 +516,17 @@ function readRun(db: Database): FleetSyncRun | null {
       typeof r.resumed !== "boolean"
     ) {
       return null;
+    }
+    // A record from before the late try, or one with a malformed late part,
+    // owes no late try.
+    const late =
+      Number.isFinite(r.endedAt) &&
+      Array.isArray(r.failed) &&
+      r.failed.every((c) => typeof c === "string") &&
+      (r.lateRetried === undefined || typeof r.lateRetried === "boolean");
+    if (!late) {
+      const { endedAt: _e, failed: _f, lateRetried: _l, ...rest } = r;
+      return rest;
     }
     return r;
   } catch {
@@ -618,6 +644,52 @@ export function spendFleetSyncRetry(db: Database, nowMs: number = Date.now()): n
     .immediate();
 }
 
+/**
+ * When to look next for the late try of the stamp's run, or null when it
+ * owes none and never will. A finished run with failed airlines owes it from
+ * endedAt + FLEET_SYNC_LATE_RETRY_GAP_MS; an unfinished one (still running,
+ * or cut and awaiting its retry) may yet end with failures, so it is looked
+ * at again until it is too old.
+ */
+function lateRetryLookAt(db: Database, nowMs: number): number | null {
+  const stamp = readStampMs(db);
+  const run = readRun(db);
+  if (stamp === null || !run || run.startedAt !== stamp) return null;
+  if (run.startedAt > nowMs + STAMP_SKEW_TOLERANCE_MS) return null;
+  const expires = run.startedAt + FLEET_SYNC_LATE_RETRY_MAX_AGE_MS;
+  if (nowMs > expires) return null;
+  if (!run.finished) {
+    const at = Math.max(
+      run.startedAt + FLEET_SYNC_LATE_RETRY_GAP_MS,
+      nowMs + FLEET_SYNC_LATE_RETRY_RECHECK_MS
+    );
+    return at <= expires ? at : null;
+  }
+  if (run.lateRetried || !run.failed?.length || run.endedAt === undefined) return null;
+  const due = run.endedAt + FLEET_SYNC_LATE_RETRY_GAP_MS;
+  return due <= expires ? due : null;
+}
+
+/** Spends the late try of the stamp's run, if it is due now: the run's start
+ * and the airlines owed it, or null. One IMMEDIATE transaction, as
+ * spendFleetSyncRetry: of two processes asking at once, one gets it. */
+export function spendFleetSyncLateRetry(
+  db: Database,
+  nowMs: number = Date.now()
+): { startedAt: number; airlines: string[] } | null {
+  return db
+    .transaction(() => {
+      const at = lateRetryLookAt(db, nowMs);
+      const run = readRun(db);
+      if (at === null || at > nowMs || !run?.finished || !run.failed?.length) return null;
+      writeRun(db, { ...run, lateRetried: true, touchedAt: nowMs });
+      return { startedAt: run.startedAt, airlines: run.failed };
+    })
+    .immediate();
+}
+
+const skipSpreadsheet: typeof syncFromSpreadsheet = async () => ({ success: true, synced: 0 });
+
 export interface FleetSyncJobOptions {
   clock?: JobClock;
   sync?: typeof syncFullFleet;
@@ -635,6 +707,29 @@ export function startFleetSync(db: Database, opts: FleetSyncJobOptions = {}): Jo
   let stopping = false;
   const pause = (ms: number) =>
     clock ? new Promise<void>((r) => clock.setTimeout(r, ms)) : sleep(ms);
+  const later = (fn: () => void, ms: number) =>
+    clock ? clock.setTimeout(fn, ms) : setTimeout(fn, ms);
+  const cancel = (t: ReturnType<typeof setTimeout>) =>
+    clock ? clock.clearTimeout(t) : clearTimeout(t);
+
+  /** Logs each airline's result and feeds the roster's source health. */
+  const report = (span: { setTag(k: string, v: unknown): unknown }, results: FR24SyncResult[]) => {
+    for (const r of results) {
+      span.setTag(`fr24.${r.airline}.success`, r.success ? 1 : 0);
+      span.setTag(`fr24.${r.airline}.total`, r.total);
+      span.setTag(`fr24.${r.airline}.new`, r.new);
+      // success with an error set = a regional roster was missing.
+      if (r.success && !r.error) recordSourceSuccess(db, "fleet_roster", r.airline);
+      else recordSourceFailure(db, "fleet_roster", r.airline, r.success ? "partial" : "error");
+      if (r.success) {
+        info(
+          `Scheduled fleet sync (${r.airline}): ${r.total} aircraft (${r.new} new, ${r.updated} updated)`
+        );
+      } else {
+        logError(`Scheduled FR24 sync failed (${r.airline})`, r.error);
+      }
+    }
+  };
 
   // The start of the run this process's scheduler last opened, until its
   // tick's run takes it.
@@ -687,6 +782,7 @@ export function startFleetSync(db: Database, opts: FleetSyncJobOptions = {}): Jo
       changeRun(db, run, (r) => ({ ...r, touchedAt: nowMs() }));
     };
     let whole = false;
+    let failed: string[] = [];
     try {
       await withSpan(
         "fleet_sync.run",
@@ -701,23 +797,8 @@ export function startFleetSync(db: Database, opts: FleetSyncJobOptions = {}): Jo
           );
           const result = await sync(db, { onAttempt: touch });
           whole = result.fr24.every((r) => r.success && !r.error);
-
-          for (const r of result.fr24) {
-            span.setTag(`fr24.${r.airline}.success`, r.success ? 1 : 0);
-            span.setTag(`fr24.${r.airline}.total`, r.total);
-            span.setTag(`fr24.${r.airline}.new`, r.new);
-            // success with an error set = a regional roster was missing.
-            if (r.success && !r.error) recordSourceSuccess(db, "fleet_roster", r.airline);
-            else
-              recordSourceFailure(db, "fleet_roster", r.airline, r.success ? "partial" : "error");
-            if (r.success) {
-              info(
-                `Scheduled fleet sync (${r.airline}): ${r.total} aircraft (${r.new} new, ${r.updated} updated)`
-              );
-            } else {
-              logError(`Scheduled FR24 sync failed (${r.airline})`, r.error);
-            }
-          }
+          failed = result.fr24.filter((r) => !r.success).map((r) => r.airline);
+          report(span, result.fr24);
 
           if (result.spreadsheet.success) {
             info(`Spreadsheet sync: ${result.spreadsheet.synced} new planes added to fleet`);
@@ -735,13 +816,78 @@ export function startFleetSync(db: Database, opts: FleetSyncJobOptions = {}): Jo
       return;
     }
     // Reached only by a run that ended by itself, failed or not: a failing
-    // sync is not tried again at the next restart. A cut process never gets
-    // here.
+    // sync is not tried again whole at the next restart; its failed airlines
+    // are owed one late try instead. A cut process never gets here.
     try {
-      changeRun(db, run, (r) => ({ ...r, finished: true, touchedAt: nowMs() }));
+      const at = nowMs();
+      changeRun(db, run, (r) => ({ ...r, finished: true, touchedAt: at, endedAt: at, failed }));
     } catch (err) {
       logError("Fleet sync: could not record the run's end", err);
     }
+  };
+
+  /** The one late try of a run's failed airlines: only those, one page try
+   * each (no in-run retry), no spreadsheet. Spent before its first call, so a
+   * restart in it loses it rather than pulling again. */
+  const runLateRetry = async (startedAt: number, codes: string[]) => {
+    const airlines = enabledAirlines().filter((a) => a.fr24Slug && codes.includes(a.code));
+    if (airlines.length === 0) return;
+    const touch = () => {
+      changeRun(db, startedAt, (r) => ({ ...r, touchedAt: nowMs() }));
+    };
+    try {
+      await withSpan(
+        "fleet_sync.late_retry",
+        async (span) => {
+          span.setTag("job.type", "background");
+          info(
+            `Fleet sync: late retry of FR24 ${airlines.map((a) => a.code).join(", ")}, once, ${FLEET_SYNC_LATE_RETRY_GAP_MS / 3_600_000} h after the run that failed it`
+          );
+          const result = await sync(db, {
+            airlines,
+            retryGapMs: 0,
+            spreadsheet: skipSpreadsheet,
+            onAttempt: touch,
+          });
+          report(span, result.fr24);
+        },
+        { "job.type": "background" }
+      );
+    } catch (err) {
+      logError("Fleet sync: late retry error", err);
+    }
+  };
+
+  let lateTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Sets this process's one timer for the late try's next look, if one can
+   * come. Called at boot and after every tick, so a process that booted
+   * before another process's run ended still takes up its late try. */
+  const armLateRetry = (minDelayMs = 0) => {
+    if (stopping) return;
+    let at: number | null;
+    try {
+      at = lateRetryLookAt(db, nowMs());
+    } catch (err) {
+      logError("Fleet sync: could not read whether a late retry is owed", err);
+      return;
+    }
+    if (lateTimer !== null) cancel(lateTimer);
+    lateTimer = null;
+    if (at === null) return;
+    lateTimer = later(() => void lookLate(), Math.max(minDelayMs, at - nowMs()));
+  };
+  const lookLate = async () => {
+    lateTimer = null;
+    if (stopping) return;
+    let spent: { startedAt: number; airlines: string[] } | null;
+    try {
+      spent = spendFleetSyncLateRetry(db, nowMs());
+    } catch (err) {
+      logError("Fleet sync: could not record the late retry's start; skipping it", err);
+      return;
+    }
+    if (spent === null) return armLateRetry();
+    await runLateRetry(spent.startedAt, spent.airlines);
   };
 
   let lastStartedAt: string | null = null;
@@ -780,8 +926,15 @@ export function startFleetSync(db: Database, opts: FleetSyncJobOptions = {}): Jo
       recheckMs: FLEET_SYNC_RESUME_RECHECK_MS,
       minLeadMs: FLEET_SYNC_RESUME_MIN_LEAD_MS,
     },
-    run: runSync,
+    run: async (ctx) => {
+      try {
+        await runSync(ctx);
+      } finally {
+        armLateRetry();
+      }
+    },
   });
+  armLateRetry(FLEET_SYNC_MIN_DELAY_MS);
 
   const initialDelayMs = fleetSyncInitialDelayMs(lastStartedAt, nowMs());
   info(
@@ -791,6 +944,8 @@ export function startFleetSync(db: Database, opts: FleetSyncJobOptions = {}): Jo
     tick: () => handle.tick(),
     stop: () => {
       stopping = true;
+      if (lateTimer !== null) cancel(lateTimer);
+      lateTimer = null;
       handle.stop();
     },
   };

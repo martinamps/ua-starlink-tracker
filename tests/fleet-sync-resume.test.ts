@@ -4,8 +4,11 @@
  * (5 Dec 2026: the merge fell 36 s into it, and it finished 37 s before the
  * old process stopped) lost the day's rosters. These hold the mend: a run a
  * restart cut is tried again once, within the hour; a run that ended by
- * itself, failed or not, is not pulled again before its day is out; and on
- * no day does the source see more than one run, or two after a cut.
+ * itself, failed or not, is not pulled again whole before its day is out;
+ * and on no day does the source see more than one run, or two after a cut.
+ * An airline a run failed to pull gets one late try, alone, two hours after
+ * the run ended (8 Dec: Alaska failed twice a minute apart and waited a day).
+ * That try survives restarts before it and is spent before its first call.
  *
  * Every process here is the real scheduler (startFleetSync) on one shared
  * database and one replayed clock; only the sync itself is a stand-in that
@@ -20,10 +23,12 @@ import { join } from "node:path";
 import { enabledAirlines } from "../src/airlines/registry";
 import { getMeta, setMeta } from "../src/database/database";
 import {
+  FLEET_SYNC_LATE_RETRY_GAP_MS,
   FLEET_SYNC_RESUME_MAX_AGE_MS,
   type FullFleetDeps,
   fleetSyncCut,
   rosterSources,
+  spendFleetSyncLateRetry,
   spendFleetSyncRetry,
   startFleetSync,
   type syncFullFleet,
@@ -86,6 +91,9 @@ interface Run {
   startedAt: number;
   endedAt: number | null;
   pages: number;
+  /** The late try of a run's failed airlines, not a whole run. */
+  late: boolean;
+  airlines: string[];
 }
 
 /** One shared database and clock; processes boot, and die with whatever run
@@ -94,6 +102,8 @@ function world(opts: {
   /** Each airline's try; a function gives it per run (in start order) and step. */
   airlineMs: number | ((run: number, step: number) => number);
   outcome?: () => Outcome;
+  /** Airlines whose every try fails, per run (in start order). */
+  failing?: (run: number) => string[];
   startMs?: number;
 }) {
   const db = makeFreshDb();
@@ -105,11 +115,22 @@ function world(opts: {
 
   const syncFor = (proc: Proc): typeof syncFullFleet =>
     (async (_db: Database, deps: FullFleetDeps = {}) => {
-      const run: Run = { proc: proc.id, startedAt: tl.now(), endedAt: null, pages: 0 };
+      // Only the late try names its airlines.
+      const late = deps.airlines !== undefined;
+      const list = deps.airlines ?? ROSTER_AIRLINES;
+      const run: Run = {
+        proc: proc.id,
+        startedAt: tl.now(),
+        endedAt: null,
+        pages: 0,
+        late,
+        airlines: list.map((a) => a.code),
+      };
       const index = runs.length;
       let steps = 0;
       runs.push(run);
       const outcome = opts.outcome?.() ?? "ok";
+      const failing = new Set(opts.failing?.(index) ?? []);
       const failed = new Set<string>();
       const step = async (code: string, pages: number) => {
         if (proc.dead) await new Promise(() => {});
@@ -121,10 +142,11 @@ function world(opts: {
         if (proc.browserGone) return void failed.add(code);
         run.pages += pages;
       };
-      // A failing run tries every airline twice, the most syncFullFleet asks.
-      const passes = outcome === "ok" ? 1 : 2;
+      // A failing run tries every airline twice, the most syncFullFleet asks;
+      // the late try, with its in-run retry off, once.
+      const passes = (outcome === "ok" && failing.size === 0) || deps.retryGapMs === 0 ? 1 : 2;
       for (let pass = 0; pass < passes; pass++) {
-        for (const cfg of ROSTER_AIRLINES) {
+        for (const cfg of list) {
           deps.onAttempt?.(cfg);
           await step(cfg.code, rosterSources(cfg).length);
         }
@@ -132,8 +154,8 @@ function world(opts: {
       run.endedAt = tl.now();
       if (outcome === "throw") throw new Error("the sync failed by itself");
       return {
-        fr24: ROSTER_AIRLINES.map((a) => {
-          const ok = outcome === "ok" && !failed.has(a.code);
+        fr24: list.map((a) => {
+          const ok = outcome === "ok" && !failing.has(a.code) && !failed.has(a.code);
           return {
             airline: a.code,
             success: ok,
@@ -185,8 +207,11 @@ interface Proc {
   stop(): void;
 }
 
+/** Whole runs (scheduled, or a cut run's retry) begun in [from, to). */
 const starts = (runs: Run[], from: number, to: number) =>
-  runs.filter((r) => r.startedAt >= from && r.startedAt < to);
+  runs.filter((r) => !r.late && r.startedAt >= from && r.startedAt < to);
+const lateStarts = (runs: Run[], from: number, to: number) =>
+  runs.filter((r) => r.late && r.startedAt >= from && r.startedAt < to);
 
 describe("a fleet sync a restart cuts", () => {
   test("is tried again once, whole, within the hour, and the next day's run keeps its time", async () => {
@@ -333,6 +358,16 @@ describe("a fleet sync that ended by itself", () => {
       }
       await w.tl.runUntil(S + DAY - MIN);
       expect(starts(w.runs, S, S + DAY).length).toBe(1);
+      // Failed airlines get their one late try, one page each; a sync that
+      // threw named none.
+      const late = lateStarts(w.runs, S, S + DAY);
+      if (outcome === "throw") {
+        expect(late).toEqual([]);
+      } else {
+        expect(late.length).toBe(1);
+        expect(late[0].airlines).toEqual(ROSTER_AIRLINES.map((a) => a.code));
+        expect(late[0].pages).toBe(PAGES_PER_PASS);
+      }
     });
   }
 
@@ -542,6 +577,159 @@ describe("the retry's own record", () => {
   }, 30_000);
 });
 
+describe("an airline a run failed to pull", () => {
+  // 8 Dec 2026: Alaska's page timed out, and again in the in-run retry a
+  // minute later; its roster waited a day. Each run here fails AS alone.
+  const failAS = (run: number) => (run === 0 ? ["AS"] : []);
+
+  test("is tried once more, alone, two hours after the run ended, then not again", async () => {
+    const w = world({ airlineMs: 15 * SEC, failing: failAS });
+    w.boot();
+    await w.tl.runUntil(S + DAY - MIN);
+    expect(JSON.parse(getMeta(w.db, "fleetSyncRun", "ALL") as string)).toMatchObject({
+      finished: true,
+      failed: ["AS"],
+      lateRetried: true,
+    });
+    await w.tl.runUntil(S + DAY + HOUR);
+    const run = w.runs[0];
+    expect(run.late).toBe(false);
+    expect(run.endedAt).not.toBeNull();
+    const late = lateStarts(w.runs, S, S + DAY);
+    expect(late.length).toBe(1);
+    expect(late[0].airlines).toEqual(["AS"]);
+    expect(late[0].pages).toBe(1);
+    expect(late[0].startedAt).toBe((run.endedAt as number) + FLEET_SYNC_LATE_RETRY_GAP_MS);
+    // The next day's run keeps its time, whole.
+    expect(starts(w.runs, S + DAY, S + DAY + HOUR).map((r) => r.startedAt)).toEqual([S + DAY]);
+    expect(lateStarts(w.runs, S + DAY, S + DAY + HOUR)).toEqual([]);
+  });
+
+  test("is not tried again when every airline passed", async () => {
+    const w = world({ airlineMs: 15 * SEC });
+    w.boot();
+    await w.tl.runUntil(S + DAY - MIN);
+    expect(w.runs.length).toBe(1);
+    expect(lateStarts(w.runs, S, S + DAY)).toEqual([]);
+  });
+
+  test("keeps its late try across restarts between the run and the try, and gets it once", async () => {
+    const w = world({ airlineMs: 15 * SEC, failing: failAS });
+    let live = w.boot();
+    await w.tl.runUntil(S + 10 * MIN);
+    expect(w.runs[0].endedAt).not.toBeNull();
+    for (const at of [S + 30 * MIN, S + 90 * MIN, S + 3 * HOUR, S + 5 * HOUR]) {
+      await w.tl.runUntil(at);
+      kill(w, live);
+      live = w.boot();
+    }
+    await w.tl.runUntil(S + DAY - MIN);
+    expect(starts(w.runs, S, S + DAY).length).toBe(1);
+    const late = lateStarts(w.runs, S, S + DAY);
+    expect(late.length).toBe(1);
+    expect(late[0].airlines).toEqual(["AS"]);
+    expect(late[0].proc).toBe(3); // the process booted at S + 90 min
+    expect(late[0].startedAt).toBe((w.runs[0].endedAt as number) + FLEET_SYNC_LATE_RETRY_GAP_MS);
+  });
+
+  test("is taken up by a process that booted before another process's run ended", async () => {
+    // The new process read yesterday's record at boot; the old one ran the
+    // day's pull, failed AS, and stopped soon after.
+    const w = world({ airlineMs: 15 * SEC, failing: failAS });
+    const p1 = w.boot();
+    await w.tl.runUntil(S - 30 * SEC);
+    w.boot();
+    await w.tl.runUntil(S + 3 * MIN);
+    expect(w.runs[0].endedAt).not.toBeNull();
+    kill(w, p1);
+    await w.tl.runUntil(S + DAY - MIN);
+    expect(starts(w.runs, S, S + DAY).length).toBe(1);
+    const late = lateStarts(w.runs, S, S + DAY);
+    expect(late.map((r) => [r.proc, r.airlines])).toEqual([[2, ["AS"]]]);
+  });
+
+  test("a restart in the late try loses it rather than pulling again", async () => {
+    const w = world({ airlineMs: 15 * SEC, failing: failAS });
+    const p1 = w.boot();
+    await w.tl.runUntil(S + 10 * MIN);
+    await w.tl.runUntil((w.runs[0].endedAt as number) + FLEET_SYNC_LATE_RETRY_GAP_MS + 5 * SEC);
+    expect(w.runs.length).toBe(2);
+    expect(w.runs[1].endedAt).toBeNull();
+    kill(w, p1);
+    for (let k = 0; k < 4; k++) {
+      const p = w.boot();
+      await w.tl.runUntil(w.tl.now() + 40 * MIN);
+      kill(w, p);
+    }
+    w.boot();
+    await w.tl.runUntil(S + DAY - MIN);
+    expect(lateStarts(w.runs, S, S + DAY).length).toBe(1);
+    expect(starts(w.runs, S, S + DAY).length).toBe(1);
+  });
+
+  test("failing again in the late try, waits for the next day's run", async () => {
+    const w = world({ airlineMs: 15 * SEC, failing: (run) => (run <= 1 ? ["AS"] : []) });
+    w.boot();
+    await w.tl.runUntil(S + DAY - MIN);
+    expect(w.runs.map((r) => r.late)).toEqual([false, true]);
+  });
+
+  test("a cut run's retry that fails an airline earns it a late try after the retry ends", async () => {
+    const w = world({ airlineMs: 30 * SEC, failing: (run) => (run === 1 ? ["AS"] : []) });
+    const p1 = w.boot();
+    await w.tl.runUntil(S + 40 * SEC);
+    kill(w, p1);
+    w.boot();
+    await w.tl.runUntil(S + DAY - MIN);
+    const [cut, retry, ...rest] = w.runs;
+    expect(cut.endedAt).toBeNull();
+    expect(retry.late).toBe(false);
+    expect(retry.endedAt).not.toBeNull();
+    expect(rest.map((r) => [r.late, r.airlines, r.startedAt])).toEqual([
+      [true, ["AS"], (retry.endedAt as number) + FLEET_SYNC_LATE_RETRY_GAP_MS],
+    ]);
+  });
+});
+
+describe("the late try's own record", () => {
+  const record = (db: Database, run: Record<string, unknown>) => {
+    setMeta(db, "fleetSyncStartedAt", new Date(S).toISOString(), "ALL");
+    setMeta(db, "fleetSyncRun", JSON.stringify(run), "ALL");
+  };
+  const ended = { startedAt: S, touchedAt: S + 2 * MIN, finished: true, resumed: false };
+  const due = S + 2 * MIN + FLEET_SYNC_LATE_RETRY_GAP_MS;
+
+  test("is spent once, only for the failed airlines, and only once due", () => {
+    const db = makeFreshDb();
+    record(db, { ...ended, endedAt: S + 2 * MIN, failed: ["AS", "QR"] });
+    expect(spendFleetSyncLateRetry(db, due - MIN)).toBeNull();
+    expect(spendFleetSyncLateRetry(db, due)).toEqual({ startedAt: S, airlines: ["AS", "QR"] });
+    expect(spendFleetSyncLateRetry(db, due + MIN)).toBeNull();
+    // Spending it leaves the run finished, so no restart pulls it whole.
+    expect(fleetSyncCut(db, due + 10 * MIN)).toBe("none");
+  });
+
+  test("a record from before the late try, or with a malformed late part, owes none", () => {
+    for (const run of [
+      ended,
+      { ...ended, endedAt: S + 2 * MIN, failed: "AS" },
+      { ...ended, endedAt: "soon", failed: ["AS"] },
+      { ...ended, endedAt: S + 2 * MIN, failed: ["AS"], lateRetried: "no" },
+      { ...ended, endedAt: S + 2 * MIN, failed: [] },
+    ]) {
+      const db = makeFreshDb();
+      record(db, run);
+      expect(spendFleetSyncLateRetry(db, due + MIN)).toBeNull();
+    }
+  });
+
+  test("is not taken up past half a day after its run began", () => {
+    const db = makeFreshDb();
+    record(db, { ...ended, endedAt: S + 2 * MIN, failed: ["AS"] });
+    expect(spendFleetSyncLateRetry(db, S + 12 * HOUR + MIN)).toBeNull();
+  });
+});
+
 /** A seeded generator, so a failing history can be replayed. */
 function mulberry32(seed: number) {
   let a = seed;
@@ -554,9 +742,10 @@ function mulberry32(seed: number) {
 }
 
 describe("calls to the fleet source", () => {
-  test(`a day holds one run (${MOST_PAGES_PER_RUN} pages at most), or two after a cut (${2 * MOST_PAGES_PER_RUN}), in 300 restart histories`, async () => {
+  test(`a day holds one run (${MOST_PAGES_PER_RUN} pages at most), or two after a cut (${2 * MOST_PAGES_PER_RUN}), and one late try at most, in 300 restart histories`, async () => {
     let cutDays = 0;
     let retried = 0;
+    let lateDays = 0;
     for (let seed = 1; seed <= 300; seed++) {
       const rnd = mulberry32(seed);
       const w = world({
@@ -583,8 +772,9 @@ describe("calls to the fleet source", () => {
 
       // Scheduled runs are a day apart at least, and a retry comes within
       // FLEET_SYNC_RESUME_MAX_AGE_MS of its own: a gap over half a day opens a day.
-      const dayStarts = w.runs
-        .filter((r, i) => i === 0 || r.startedAt - w.runs[i - 1].startedAt >= 12 * HOUR)
+      const whole = w.runs.filter((r) => !r.late);
+      const dayStarts = whole
+        .filter((r, i) => i === 0 || r.startedAt - whole[i - 1].startedAt >= 12 * HOUR)
         .map((r) => r.startedAt);
       for (const d of dayStarts) {
         const day = starts(w.runs, d, d + DAY - MIN);
@@ -592,6 +782,18 @@ describe("calls to the fleet source", () => {
         const cut = day[0].endedAt === null;
         expect(day.length).toBeLessThanOrEqual(cut ? 2 : 1);
         expect(pages).toBeLessThanOrEqual((cut ? 2 : 1) * MOST_PAGES_PER_RUN);
+        // At most one late try a day, one page per airline, and only two
+        // hours or more after a whole run of that day ended by itself.
+        const late = lateStarts(w.runs, d, d + DAY - MIN);
+        expect(late.length).toBeLessThanOrEqual(1);
+        if (late.length === 1) {
+          lateDays++;
+          expect(late[0].pages).toBeLessThanOrEqual(PAGES_PER_PASS);
+          const ended = day.filter((r) => r.endedAt !== null && r.endedAt <= late[0].startedAt);
+          expect(ended.length).toBeGreaterThan(0);
+          const lastEnd = Math.max(...ended.map((r) => r.endedAt as number));
+          expect(late[0].startedAt - lastEnd).toBeGreaterThanOrEqual(FLEET_SYNC_LATE_RETRY_GAP_MS);
+        }
         if (!cut) continue;
         cutDays++;
         if (day.length === 2) retried++;
@@ -617,6 +819,7 @@ describe("calls to the fleet source", () => {
     // The histories did reach the case they are for.
     expect(cutDays).toBeGreaterThan(20);
     expect(retried).toBeGreaterThan(10);
+    expect(lateDays).toBeGreaterThan(20);
   }, 120_000);
 });
 
