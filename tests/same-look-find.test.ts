@@ -18,7 +18,12 @@ import {
   spyOn,
   test,
 } from "bun:test";
-import { reconcileConsensus, setMeta, updateDatabase } from "../src/database/database";
+import {
+  reconcileConsensus,
+  setMeta,
+  syncSpreadsheetToFleet,
+  updateDatabase,
+} from "../src/database/database";
 import { recordSourceSuccess } from "../src/database/source-health";
 import { COUNTERS, metrics } from "../src/observability";
 import { runDiscoveryBatch } from "../src/scripts/fleet-discovery";
@@ -245,6 +250,97 @@ describe("a find made by the verifier's reading is announced from that reading",
     expect(announced(t.tail).length).toBe(1);
     t.db.close();
   });
+});
+
+describe("the sheet sync between the verifier's reading and discovery's turn", () => {
+  test("the find is announced once, from the verifier's reading, with one United check", async () => {
+    const t = refittedTail();
+    at(t.readAt);
+    await runVerifierTick(t.db, t.fleet.verifier);
+    at(t.readAt + 30);
+    syncSpreadsheetToFleet(t.db, "UA");
+    // The sync leaves the status to discovery's turn: no change is counted here.
+    expect(t.row().starlink_status).not.toBe("confirmed");
+    expect(toConfirmed().length).toBe(0);
+    at(t.readAt + 60);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+
+    expect(t.reads().map((c) => c.by)).toEqual(["verifier"]);
+    expect(t.row().starlink_status).toBe("confirmed");
+    expect(announced(t.tail).length).toBe(1);
+    expect(noticed(t.tail).length).toBe(1);
+    expect(noticed(t.tail)[0]).toMatch(/UA\d+ [A-Z]{3}→[A-Z]{3}/);
+    expect(toConfirmed().length).toBe(1);
+    t.db.close();
+  });
+
+  test("a second run of either job announces nothing more", async () => {
+    const t = refittedTail();
+    at(t.readAt);
+    await runVerifierTick(t.db, t.fleet.verifier);
+    at(t.readAt + 30);
+    syncSpreadsheetToFleet(t.db, "UA");
+    at(t.readAt + 60);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    at(t.readAt + 90);
+    syncSpreadsheetToFleet(t.db, "UA");
+    t.db
+      .query("UPDATE united_fleet SET next_check_after = ? WHERE tail_number = ?")
+      .run(t.readAt + 90, t.tail);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    at(t.readAt + 2 * HOUR);
+    syncSpreadsheetToFleet(t.db, "UA");
+
+    expect(t.reads().map((c) => c.by)).toEqual(["verifier"]);
+    expect(t.row().starlink_status).toBe("confirmed");
+    expect(announced(t.tail).length).toBe(1);
+    expect(noticed(t.tail).length).toBe(1);
+    expect(toConfirmed().length).toBe(1);
+    t.db.close();
+  });
+
+  test("with no discovery turn inside the hour, the sync confirms the listing as before", async () => {
+    const t = refittedTail();
+    at(t.readAt);
+    await runVerifierTick(t.db, t.fleet.verifier);
+    at(t.readAt + HOUR + 60);
+    syncSpreadsheetToFleet(t.db, "UA");
+    expect(t.row().starlink_status).toBe("confirmed");
+    expect(toConfirmed().length).toBe(1);
+    t.db.close();
+  });
+
+  test("announced once over the week after, with the sync every hour", async () => {
+    const t = refittedTail();
+    await runClock({
+      db: t.db,
+      fleet: t.fleet,
+      fromSec: t.readAt,
+      toSec: t.readAt + 7 * DAY,
+      verifierEverySec: 60,
+      discoveryEverySec: 90,
+      // The hour's sync runs after the verifier's tick and before discovery's.
+      verifierTick: async () => {
+        await runVerifierTick(t.db, t.fleet.verifier);
+        if ((Math.floor(Date.now() / 1000) - t.readAt) % HOUR === 0) {
+          syncSpreadsheetToFleet(t.db, "UA");
+        }
+      },
+      discoveryTick: async () => {
+        await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+      },
+    });
+    expect(t.reads()[0].by).toBe("verifier");
+    const times = t.reads().map((c) => c.at);
+    for (let i = 1; i < times.length; i++) {
+      expect(times[i] - times[i - 1]).toBeGreaterThan(HOUR);
+    }
+    expect(announced(t.tail).length).toBe(1);
+    expect(noticed(t.tail).length).toBe(1);
+    expect(toConfirmed().length).toBe(1);
+    expect(t.row().starlink_status).toBe("confirmed");
+    t.db.close();
+  }, 60_000);
 });
 
 describe("what still reads", () => {

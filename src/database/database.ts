@@ -6802,6 +6802,47 @@ export interface SameLookFind {
 }
 
 /**
+ * The hour's clean reading of a tail and the consensus it left, read against
+ * the roster status `rowStatus`. `unannounced` when that consensus settles
+ * Starlink and the roster does not hold the tail confirmed; `find` when, in
+ * addition, the hour's reading itself showed Starlink: the find discovery's
+ * turn announces from that reading (takeTurnFromSameLook). Null with no clean
+ * reading of the tail in the hour.
+ */
+function sameLook(
+  db: Database,
+  tailNumber: string,
+  rowStatus: StarlinkStatus,
+  now: number
+): {
+  last: NonNullable<ReturnType<typeof sameLookReading>>;
+  consensus: WifiConsensus;
+  settled: StarlinkStatus | null;
+  unannounced: boolean;
+  find: SameLookFind | null;
+} | null {
+  const last = sameLookReading(db, tailNumber, now);
+  if (!last) return null;
+  const consensus = computeWifiConsensus(db, tailNumber, {
+    sources: OBSERVED_WIFI_SOURCES,
+    airline: "UA",
+  });
+  const settled = consensusToFleetStatus(consensus.verdict);
+  const unannounced = settled === "confirmed" && rowStatus !== "confirmed";
+  const find: SameLookFind | null =
+    unannounced && last.has_starlink === 1
+      ? {
+          prevStatus: rowStatus,
+          consensus,
+          flightNumber: last.flight_number,
+          route: last.route,
+          aircraftType: last.aircraft_type,
+        }
+      : null;
+  return { last, consensus, settled, unannounced, find };
+}
+
+/**
  * Discovery's turn has come for a tail that one of the two jobs read cleanly
  * less than SAME_LOOK_SECS ago. Reading it again would show the same page and
  * spend a slot of the check budget for nothing, so discovery takes that
@@ -6818,7 +6859,9 @@ export interface SameLookFind {
  * roster is written confirmed from it and `find` comes back, for discovery to
  * announce (the notice, the family's siblings moved up, the search engines
  * told). Reading the page again to announce it cost a check a find, a minute
- * after the verifier's (N758EV, 7 Dec 2026).
+ * after the verifier's (N758EV, 7 Dec 2026). The sheet sync leaves such a
+ * find's status to this turn (syncSpreadsheetToFleet): written confirmed
+ * first by the sync, it was never announced.
  *
  * A tail whose next reading may count it waits only out the hour
  * (nextReadingMayCount): put on the daily pace it waited 35 hours, nine of 25
@@ -6829,29 +6872,15 @@ export function takeTurnFromSameLook(
   tailNumber: string,
   now = unixNow()
 ): { turn: number; find: SameLookFind | null } | null {
-  const last = sameLookReading(db, tailNumber, now);
-  if (!last) return null;
   const row = db
     .query("SELECT starlink_status FROM united_fleet WHERE tail_number = ? AND airline = 'UA'")
     .get(tailNumber) as { starlink_status: StarlinkStatus } | null;
   if (!row) return null;
-  const consensus = computeWifiConsensus(db, tailNumber, {
-    sources: OBSERVED_WIFI_SOURCES,
-    airline: "UA",
-  });
-  const settled = consensusToFleetStatus(consensus.verdict);
-  const unannounced = settled === "confirmed" && row.starlink_status !== "confirmed";
+  const look = sameLook(db, tailNumber, row.starlink_status, now);
+  if (!look) return null;
+  const { last, consensus, settled, unannounced, find } = look;
   // A find the hour's reading did not itself show is read again, as before.
-  if (unannounced && last.has_starlink !== 1) return null;
-  const find: SameLookFind | null = unannounced
-    ? {
-        prevStatus: row.starlink_status,
-        consensus,
-        flightNumber: last.flight_number,
-        route: last.route,
-        aircraftType: last.aircraft_type,
-      }
-    : null;
+  if (unannounced && !find) return null;
   if (!find && nextReadingMayCount(db, tailNumber)) {
     const turn = last.checked_at + SAME_LOOK_SECS;
     postponeDiscoveryCheck(db, tailNumber, turn);
@@ -7273,16 +7302,29 @@ export function syncSpreadsheetToFleet(db: Database, airline: string): number {
         continue;
       }
       if (existing) {
-        if (starlinkStatus !== "unknown" && existing.starlink_status !== starlinkStatus) {
-          transitions.push({ prev: existing, next: starlinkStatus });
+        // A find the hour's reading made is discovery's to write and announce
+        // from that reading (takeTurnFromSameLook): confirmed here first, it
+        // went unannounced, as discovery's turn then saw a confirmed tail. The
+        // status is left for that turn, moved up to now; a reading over an
+        // hour old is no such find, and the status follows the listing again.
+        const leaveToDiscovery =
+          airline === "UA" &&
+          starlinkStatus === "confirmed" &&
+          existing.starlink_status !== "confirmed" &&
+          sameLook(db, plane.TailNumber, existing.starlink_status as StarlinkStatus, now)?.find !=
+            null;
+        const status = leaveToDiscovery ? "unknown" : starlinkStatus;
+        if (leaveToDiscovery) bumpDiscoveryPriority(db, plane.TailNumber, airline);
+        if (status !== "unknown" && existing.starlink_status !== status) {
+          transitions.push({ prev: existing, next: status });
         }
         updateStmt.run(
           type,
           plane.fleet,
           plane.OperatedBy,
           plane.verified_wifi,
-          starlinkStatus,
-          starlinkStatus,
+          status,
+          status,
           plane.TailNumber
         );
       } else {
