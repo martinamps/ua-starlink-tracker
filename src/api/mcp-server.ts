@@ -92,6 +92,7 @@ import {
   mcpAnswerFromLookup,
   normalizeMcpAnswer,
   normalizeMcpCalledAs,
+  normalizeMcpProbe,
 } from "../observability/metrics";
 import {
   ENFORCE_ITINERARY_TIME_BUDGET,
@@ -196,6 +197,7 @@ import {
   plannerLivePage,
   routeLivePage,
 } from "./mcp-live-page";
+import { type ProbeKind, createSweepWatch, isProbeToolName, sweepCallerKey } from "./mcp-probe";
 import {
   QATAR_PUBLISHED_DAYS_FORWARD,
   dohDateISO,
@@ -3343,12 +3345,21 @@ When a tool wraps content in <present_verbatim>...</present_verbatim>, copy that
   });
 }
 
+/** Who made a tool call, as the counter tags it: the agent's class, and the
+ * key its minute is watched under for a sweep (null: not watched). */
+interface McpCaller {
+  clientClass: string;
+  sweepKey: string | null;
+}
+
+const sweepWatch = createSweepWatch();
+
 function recordMcpToolCall(
   tool: string,
   scope: Scope,
   outcome: "success" | "error" | "unknown_tool",
   startMs: number,
-  clientClass: string,
+  caller: McpCaller,
   reason?: ToolErrorReason | "exception",
   more: { answer?: string; calledAs?: "listed" | "alias" | "unknown" } = {}
 ): void {
@@ -3358,15 +3369,20 @@ function recordMcpToolCall(
     airline: normalizeScopeTag(scope),
     outcome,
     reason: normalizeMcpErrorReason(reason),
-    client_class: clientClass,
+    client_class: caller.clientClass,
   };
-  // The counter alone carries the answer and the name's form: the duration
-  // distribution keeps its tags, so its series stay as many as before.
-  metrics.increment(COUNTERS.MCP_TOOL_CALL, {
+  // The counter alone carries the answer, the name's form and the probe word:
+  // the duration distribution keeps its tags, so its series stay as many as
+  // before. A watched caller's count may wait for its minute (mcp-probe.ts).
+  const counterTags = {
     ...tags,
     answer: normalizeMcpAnswer(outcome === "success" ? more.answer : "refused"),
     called_as: normalizeMcpCalledAs(more.calledAs),
-  });
+  };
+  const countAs = (probe: ProbeKind) =>
+    metrics.increment(COUNTERS.MCP_TOOL_CALL, { ...counterTags, probe: normalizeMcpProbe(probe) });
+  if (outcome === "unknown_tool") countAs(isProbeToolName(tool) ? "name" : "none");
+  else sweepWatch.count(caller.sweepKey, tags.tool, countAs);
   // unknown_tool durations are just switch overhead — meaningless distribution noise.
   if (outcome !== "unknown_tool") {
     metrics.distribution(DISTRIBUTIONS.MCP_TOOL_DURATION_MS, performance.now() - startMs, tags);
@@ -3587,8 +3603,9 @@ async function handleToolsCall(
   scope: Scope,
   id: string | number | null,
   params: Record<string, unknown> | undefined,
-  clientClass: string
+  caller: McpCaller
 ): Promise<JsonRpcResponse> {
+  const clientClass = caller.clientClass;
   const toolName = typeof params?.name === "string" ? params.name : undefined;
   const args = (params?.arguments as Record<string, unknown>) || {};
 
@@ -3600,7 +3617,7 @@ async function handleToolsCall(
   const listed = TOOL_NAMES.includes(toolName);
   const tool = listed ? toolName : aliasedToolName(toolName, TOOL_NAMES);
   if (!tool) {
-    recordMcpToolCall(toolName, scope, "unknown_tool", startMs, clientClass, undefined, {
+    recordMcpToolCall(toolName, scope, "unknown_tool", startMs, caller, undefined, {
       calledAs: "unknown",
     });
     const suggestion = suggestTool(toolName);
@@ -3638,7 +3655,7 @@ async function handleToolsCall(
     result = withDateLine(call.value, call.dateLine);
     answer = call.answer;
   } catch (err) {
-    recordMcpToolCall(tool, scope, "error", startMs, clientClass, "exception", { calledAs });
+    recordMcpToolCall(tool, scope, "error", startMs, caller, "exception", { calledAs });
     throw err;
   }
 
@@ -3647,7 +3664,7 @@ async function handleToolsCall(
     scope,
     result.isError ? "error" : "success",
     startMs,
-    clientClass,
+    caller,
     toolErrorReasons.get(result),
     { answer, calledAs }
   );
@@ -3661,7 +3678,7 @@ async function dispatch(
   scope: Scope,
   hostScope: Scope,
   msg: JsonRpcRequest,
-  clientClass: string
+  caller: McpCaller
 ): Promise<JsonRpcResponse | null> {
   const id = msg.id ?? null;
   const isNotification = msg.id === undefined;
@@ -3676,7 +3693,7 @@ async function dispatch(
     case "tools/list":
       return rpcResult(id, { tools: buildTools(scope) });
     case "tools/call":
-      return handleToolsCall(reader, getReader, scope, id, msg.params, clientClass);
+      return handleToolsCall(reader, getReader, scope, id, msg.params, caller);
     default:
       if (isNotification) return null;
       return rpcError(id, -32601, `Method not found: ${msg.method}`);
@@ -3726,16 +3743,12 @@ export async function handleMcpRequest(
   const { scope } = resolveScope(req, hostScope);
   const reader = getReader(scope);
 
+  const clientClass = classifyMcpClient(req.headers.get("user-agent"));
+  const caller = { clientClass, sweepKey: sweepCallerKey(callerIp, scope, clientClass) };
+
   let response: JsonRpcResponse | null;
   try {
-    response = await dispatch(
-      reader,
-      getReader,
-      scope,
-      hostScope,
-      msg,
-      classifyMcpClient(req.headers.get("user-agent"))
-    );
+    response = await dispatch(reader, getReader, scope, hostScope, msg, caller);
   } catch (err) {
     // The detail stays in the log: an exception message can carry SQL or paths.
     logError(`MCP handler error in ${msg.method}`, err);

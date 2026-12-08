@@ -97,6 +97,8 @@
  *   outcome:         verified_yes | verified_no | type_yes | type_no |
  *                    predicted | no_data | error                     (7)
  *   tool:            8 MCP tool names (TOOL_NAMES) | unknown         (~9)
+ *   probe:           mcp.tool_call only: none | name | sweep, a directory's
+ *                    or health checker's probe (normalizeMcpProbe)    (3)
  *   state:           watch.feed_fetch: prediction | yes | no | swap | none |
  *                    flown | flown_unknown                           (7)
  *                    checking_browser.dropped: dropped | same_user |
@@ -1124,6 +1126,14 @@ export function normalizeMcpCalledAs(raw: string | null | undefined): string {
   return raw && MCP_CALLED_AS.has(raw) ? raw : "listed";
 }
 
+const MCP_PROBES = new Set(["none", "name", "sweep"]);
+
+/** `probe` on mcp.tool_call: `name` or `sweep` for a directory's or health
+ * checker's probe (src/api/mcp-probe.ts), `none` for every other call. */
+export function normalizeMcpProbe(raw: string | null | undefined): string {
+  return raw && MCP_PROBES.has(raw) ? raw : "none";
+}
+
 const LEG_MATCHES = new Set(["exact", "origin", "unmatched", "no_data", "unscoped"]);
 const LEG_REASONS = new Set([
   "none",
@@ -1593,7 +1603,8 @@ export const COUNTERS = {
   FLIGHT_LEG_SCOPE: "flight.leg_scope",
 
   // MCP tool dispatch — tags: tool, airline, outcome (success|error|unknown_tool),
-  //   client_class (classifyMcpClient)
+  //   client_class (classifyMcpClient), reason, answer, called_as,
+  //   probe (none|name|sweep: normalizeMcpProbe; the counter only)
   MCP_TOOL_CALL: "mcp.tool_call",
 
   // Route lookup fallback chain hit source — tags: source (memory|assignment|sqlite|fr24|upcoming|stale|miss), airline
