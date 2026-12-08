@@ -316,14 +316,12 @@ function announceSettled(
     const bumped = cascadeSubfleetDiscovery(db, plane.tail_number, plane.aircraft_type, "UA");
     const cascade = bumped ? `, first-of-family — bumped ${bumped} siblings` : "";
     const source =
-      allFlights.length > 0
-        ? `stored ${allFlights.length} flights`
-        : "from a reading made within the hour";
+      allFlights.length > 0 ? `stored ${allFlights.length} flights` : "from a reading already made";
     info(`DISCOVERY: ${plane.tail_number} has Starlink! (${source}${cascade})`);
   }
 }
 
-/** A find another job's reading of the hour made, announced as discovery's own. */
+/** A find a reading already made, announced as discovery's own (takeTurnFromSameLook). */
 function announceSameLookFind(db: Database, plane: FleetAircraft, find: SameLookFind): void {
   const [origin, destination] = find.route?.split("-") ?? [];
   announceSettled(db, plane, {

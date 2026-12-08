@@ -558,7 +558,7 @@ describe("what still reads", () => {
     t.db.close();
   });
 
-  test("a find whose reading is over an hour old is read again before it is announced", async () => {
+  test("a find whose reading is over an hour old is announced from it, not read again", async () => {
     const t = refittedTail();
     at(t.readAt);
     await runVerifierTick(t.db, t.fleet.verifier);
@@ -566,8 +566,205 @@ describe("what still reads", () => {
     at(later);
     t.fleet.refreshFlights(t.db, later);
     await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    expect(t.reads().map((c) => c.by)).toEqual(["verifier"]);
+    expect(t.row().starlink_status).toBe("confirmed");
+    expect(announced(t.tail).length).toBe(1);
+    expect(noticed(t.tail).length).toBe(1);
+    t.db.close();
+  });
+
+  test("a confirmed tail with no reading in the hour is read on its turn", async () => {
+    const t = refittedTail();
+    at(t.readAt);
+    await runVerifierTick(t.db, t.fleet.verifier);
+    at(t.readAt + 60);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    const later = t.readAt + 8 * DAY;
+    at(later);
+    t.fleet.refreshFlights(t.db, later);
+    t.db
+      .query("UPDATE united_fleet SET next_check_after = ? WHERE tail_number = ?")
+      .run(later, t.tail);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
     expect(t.reads().map((c) => c.by)).toEqual(["verifier", "discovery"]);
     expect(announced(t.tail).length).toBe(1);
     t.db.close();
   });
+
+  test("an older newest reading of another provider makes no find", async () => {
+    const t = agedOutTail();
+    t.db
+      .query(
+        `INSERT INTO starlink_verification_log
+           (tail_number, source, checked_at, has_starlink, wifi_provider, aircraft_type, flight_number, route, error, tail_confirmed, airline)
+         VALUES (?, 'united', ?, 0, 'None', 'Boeing 737-900', 'UA5000', 'SFO-EWR', NULL, 1, 'UA')`
+      )
+      .run(t.tail, T0 - DAY);
+    at(t.agedAt);
+    sheetScrapeLists(t.db, t.tail);
+    at(t.agedAt + HOUR);
+    sheetScrapeLists(t.db, t.tail);
+    t.db
+      .query("UPDATE united_fleet SET next_check_after = ? WHERE tail_number = ?")
+      .run(t.agedAt + HOUR, t.tail);
+    at(t.agedAt + HOUR + 90);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    // Not taken from the reading: discovery's turn reads the page.
+    expect(t.checks().map((c) => c.by)).toEqual(["discovery"]);
+    t.db.close();
+  });
+
+  test("a stalled discovery holds an aged find out of the roster for an hour at most", () => {
+    const t = agedOutTail();
+    at(t.agedAt);
+    sheetScrapeLists(t.db, t.tail);
+    at(t.agedAt + HOUR);
+    sheetScrapeLists(t.db, t.tail);
+    expect(t.row().starlink_status).toBe("unknown");
+    at(t.agedAt + 2 * HOUR + 60);
+    sheetScrapeLists(t.db, t.tail);
+    expect(t.row().starlink_status).toBe("confirmed");
+    t.db.close();
+  });
+});
+
+interface AgedOut {
+  db: Database;
+  fleet: SimFleet;
+  tail: string;
+  /** Clock time the other provider's reading leaves the 30-day window. */
+  agedAt: number;
+  checks(): SimFleet["checks"];
+  row(): { starlink_status: string; next_check_after: number };
+  listing(): string | null;
+}
+
+/**
+ * A listed tail the roster does not hold (unknown), read newest first
+ * Starlink two days ago, Starlink five days ago and Viasat 29.9 days ago:
+ * two of three is short of a verdict. A few hours on, the Viasat reading
+ * leaves the 30-day window and the two Starlink readings settle it with no
+ * reading made: the window's ageing makes the find. Its two newest readings
+ * are Starlink, so the reconcile leaves the roster to the next sync
+ * (retrofittedNegatives). Discovery's turn is a week off.
+ */
+function agedOutTail(): AgedOut {
+  const db = makeFreshDb();
+  at(T0);
+  const fleet = seedFleet(db, T0, { equipped: 0, unequipped: 1 });
+  setMeta(db, "united_check_budget", "[]", "UA");
+  const [tail] = fleet.unequipped;
+  fleet.retrofit(tail);
+  db.query("DELETE FROM starlink_verification_log WHERE tail_number = ?").run(tail);
+  db.query(
+    `UPDATE united_fleet SET starlink_status = 'unknown', verified_wifi = NULL,
+            next_check_after = ? WHERE tail_number = ?`
+  ).run(T0 + 7 * DAY, tail);
+  const addRead = db.query(
+    `INSERT INTO starlink_verification_log
+       (tail_number, source, checked_at, has_starlink, wifi_provider, aircraft_type, flight_number, route, error, tail_confirmed, airline)
+     VALUES (?, 'united', ?, ?, ?, 'Boeing 737-900', 'UA5000', 'SFO-EWR', NULL, 1, 'UA')`
+  );
+  const oldest = T0 - Math.round(29.9 * DAY);
+  addRead.run(tail, oldest, 0, "Viasat");
+  addRead.run(tail, T0 - 5 * DAY, 1, "Starlink");
+  addRead.run(tail, T0 - 2 * DAY, 1, "Starlink");
+  fleet.scheduleFlight(db, tail, T0);
+  sheetScrapeLists(db, tail);
+  // The listing is days old: the prompt reading it bought was the newest one.
+  db.query("UPDATE united_fleet SET next_check_after = ? WHERE tail_number = ?").run(
+    T0 + 7 * DAY,
+    tail
+  );
+  return {
+    db,
+    fleet,
+    tail,
+    agedAt: oldest + 30 * DAY + 60,
+    checks: () => fleet.checks,
+    row: () =>
+      db
+        .query("SELECT starlink_status, next_check_after FROM united_fleet WHERE tail_number = ?")
+        .get(tail) as ReturnType<AgedOut["row"]>,
+    listing: () =>
+      (
+        db.query("SELECT verified_wifi FROM starlink_planes WHERE TailNumber = ?").get(tail) as {
+          verified_wifi: string | null;
+        }
+      ).verified_wifi,
+  };
+}
+
+describe("a find the 30-day window's ageing makes", () => {
+  test("before the other provider's reading ages out, nothing is settled", () => {
+    const t = agedOutTail();
+    expect(t.listing()).toBeNull();
+    expect(t.row().starlink_status).toBe("unknown");
+    expect(toConfirmed().length).toBe(0);
+    t.db.close();
+  });
+
+  test("announced once, from the newest Starlink reading, with no United check", async () => {
+    const t = agedOutTail();
+    at(t.agedAt);
+    sheetScrapeLists(t.db, t.tail);
+    expect(t.listing()).toBe("Starlink");
+    at(t.agedAt + HOUR);
+    sheetScrapeLists(t.db, t.tail);
+    at(t.agedAt + HOUR + 90);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+
+    expect(t.checks()).toEqual([]);
+    expect(t.row().starlink_status).toBe("confirmed");
+    expect(announced(t.tail).length).toBe(1);
+    expect(noticed(t.tail).length).toBe(1);
+    expect(noticed(t.tail)[0]).toMatch(/UA5000 SFO→EWR/);
+    expect(toConfirmed().length).toBe(1);
+    // The confirmed pace runs from the reading, and is still ahead.
+    expect(t.row().next_check_after).toBeGreaterThan(t.agedAt + DAY);
+    t.db.close();
+  });
+
+  test("the hourly scrape leaves the status to discovery's turn, moved up to now", () => {
+    const t = agedOutTail();
+    at(t.agedAt);
+    sheetScrapeLists(t.db, t.tail);
+    at(t.agedAt + HOUR);
+    sheetScrapeLists(t.db, t.tail);
+    expect(t.row().starlink_status).toBe("unknown");
+    expect(t.row().next_check_after).toBeLessThanOrEqual(t.agedAt + HOUR);
+    expect(toConfirmed().length).toBe(0);
+    t.db.close();
+  });
+
+  // The verifier stays off: a reading of its own would make the find inside
+  // the hour, the case above.
+  test("a week of scrapes and discovery turns announces it once, first read on the confirmed pace", async () => {
+    const t = agedOutTail();
+    const start = t.agedAt;
+    await runClock({
+      db: t.db,
+      fleet: t.fleet,
+      fromSec: start,
+      toSec: start + 7 * DAY,
+      verifierEverySec: 60,
+      discoveryEverySec: 90,
+      verifierTick: async () => {
+        if ((Math.floor(Date.now() / 1000) - start) % HOUR === 0) sheetScrapeLists(t.db, t.tail);
+      },
+      discoveryTick: async () => {
+        await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+      },
+    });
+    expect(announced(t.tail).length).toBe(1);
+    expect(noticed(t.tail).length).toBe(1);
+    expect(toConfirmed().length).toBe(1);
+    expect(t.row().starlink_status).toBe("confirmed");
+    // The announcement cost no reading: the first is the confirmed pace's,
+    // a week from the newest reading less the tenth of spread.
+    const [first] = t.checks();
+    expect(first?.by).toBe("discovery");
+    expect(first.at).toBeGreaterThan(T0 - 2 * DAY + 6 * DAY);
+    t.db.close();
+  }, 60_000);
 });

@@ -6794,13 +6794,15 @@ export function settleReadNotBefore(
 const SAME_LOOK_SECS = 3600;
 
 /**
- * The newest clean reading of the tail itself, by either job, made less than
- * SAME_LOOK_SECS before `now`: a reading now would be the same look again.
+ * The newest clean reading of the tail itself, by either job, made after
+ * `since` and by `now`. Since SAME_LOOK_SECS before `now`, it is the same
+ * look a reading now would be.
  */
 function sameLookReading(
   db: Database,
   tailNumber: string,
-  now: number
+  now: number,
+  since = now - SAME_LOOK_SECS
 ): {
   checked_at: number;
   has_starlink: number;
@@ -6816,7 +6818,7 @@ function sameLookReading(
          AND ${CLEAN_OBSERVATION_WHERE} AND checked_at > ? AND checked_at <= ?
        ORDER BY checked_at DESC, id DESC LIMIT 1`
     )
-    .get(tailNumber, now - SAME_LOOK_SECS, now) as ReturnType<typeof sameLookReading>;
+    .get(tailNumber, since, now) as ReturnType<typeof sameLookReading>;
 }
 
 /**
@@ -6839,8 +6841,13 @@ export interface SameLookFind {
  * the roster status `rowStatus`. `unannounced` when that consensus settles
  * Starlink and the roster does not hold the tail confirmed; `find` when, in
  * addition, the hour's reading itself showed Starlink: the find discovery's
- * turn announces from that reading (takeTurnFromSameLook). Null with no clean
- * reading of the tail in the hour.
+ * turn announces from that reading (takeTurnFromSameLook).
+ *
+ * With no clean reading in the hour, only a find comes back, from the newest
+ * clean reading whatever its age: the consensus can move to Starlink with no
+ * reading made, when an older reading of another provider leaves the 30-day
+ * window, and that newest Starlink reading is the one that made the find.
+ * Null otherwise.
  */
 function sameLook(
   db: Database,
@@ -6854,8 +6861,10 @@ function sameLook(
   unannounced: boolean;
   find: SameLookFind | null;
 } | null {
-  const last = sameLookReading(db, tailNumber, now);
+  const recent = sameLookReading(db, tailNumber, now);
+  const last = recent ?? sameLookReading(db, tailNumber, now, 0);
   if (!last) return null;
+  if (!recent && (last.has_starlink !== 1 || rowStatus === "confirmed")) return null;
   const consensus = computeWifiConsensus(db, tailNumber, {
     sources: OBSERVED_WIFI_SOURCES,
     airline: "UA",
@@ -6872,6 +6881,7 @@ function sameLook(
           aircraftType: last.aircraft_type,
         }
       : null;
+  if (!recent && !find) return null;
   return { last, consensus, settled, unannounced, find };
 }
 
@@ -6884,6 +6894,12 @@ function sameLook(
  * The reconcile's case: a tail the verifier swap-captured before the sheet
  * listed it has no listing to take the settle, so the hour's scrape lists it
  * with no verified Wi-Fi and the heal writes it. True when the write is left.
+ *
+ * A find whose reading is older than the hour (the window's ageing made it)
+ * is left only while discovery's turn for the tail is not an hour overdue: a
+ * 'negative' roster row outranks the listing (tailEvidence), so a discovery
+ * that has stopped taking turns must not hold the tail out of the count for
+ * more than the hour an in-hour find waits.
  */
 function leaveFindToDiscovery(
   db: Database,
@@ -6894,7 +6910,14 @@ function leaveFindToDiscovery(
   now: number
 ): boolean {
   if (airline !== "UA" || next !== "confirmed" || rowStatus === "confirmed") return false;
-  if (sameLook(db, tailNumber, rowStatus as StarlinkStatus, now)?.find == null) return false;
+  const look = sameLook(db, tailNumber, rowStatus as StarlinkStatus, now);
+  if (look?.find == null) return false;
+  if (look.last.checked_at <= now - SAME_LOOK_SECS) {
+    const turn = db
+      .query("SELECT next_check_after FROM united_fleet WHERE tail_number = ? AND airline = ?")
+      .get(tailNumber, airline) as { next_check_after: number | null } | null;
+    if ((turn?.next_check_after ?? 0) <= now - SAME_LOOK_SECS) return false;
+  }
   bumpDiscoveryPriority(db, tailNumber, airline);
   return true;
 }
@@ -6916,7 +6939,8 @@ function leaveFindToDiscovery(
  * roster is written confirmed from it and `find` comes back, for discovery to
  * announce (the notice, the family's siblings moved up, the search engines
  * told). Reading the page again to announce it cost a check a find, a minute
- * after the verifier's (N758EV, 7 Dec 2026). The sheet sync leaves such a
+ * after the verifier's (N758EV, 7 Dec 2026). A find with no reading in the
+ * hour is taken the same way, from the newest reading (sameLook says when). The sheet sync leaves such a
  * find's status to this turn (syncSpreadsheetToFleet): written confirmed
  * first by the sync, it was never announced.
  *
@@ -7359,8 +7383,8 @@ export function syncSpreadsheetToFleet(db: Database, airline: string): number {
         continue;
       }
       if (existing) {
-        // A find the hour's reading made is discovery's to write; with no
-        // reading in the hour the status follows the listing again.
+        // A find a reading made is discovery's to write (leaveFindToDiscovery
+        // says for how long); otherwise the status follows the listing.
         const status = leaveFindToDiscovery(
           db,
           airline,
