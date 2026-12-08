@@ -367,11 +367,13 @@ describe("a hub line names a date from 2027 on only as said", () => {
    * "a 2027 start", "the planned start" and "rollout start". A verb in a
    * "that"/"which"/"who" clause describes only where "would" follows: "planes
    * that come off the line in 2027 would have it"; "jets that arrive from 2027"
+   * still says ahead. That test is `aheadIn`'s, not the pattern's: a lookahead
+   * inside a lookbehind made one long unbroken word take time by its square. */
+  const NOT_THEN = String.raw`(?<!\b(?:to|would|could|might|then|did|didn['’]t|has|have|had|a|an|the|its|their|our|whose)\s)`;
+  /** Words that make a bare "start" or "finish" a noun: "a 2027 start", "the planned start",
+   * and "run" in "the long run". Only a year does among numbers: "the last 20 come in 2027"
    * still says ahead. */
-  const NOT_THEN = String.raw`(?<!\b(?:to|would|could|might|then|did|didn['’]t|has|have|had|a|an|the|its|their|our|whose)\s)(?<!\b(?:that|which|who)\s(?=[^.]*\bwould\b))`;
-  /** Words that make a bare "start" or "finish" a noun: "a 2027 start", "the planned start".
-   * Only a year does: "the last 20 come in 2027" still says ahead. */
-  const NOUN_NEXT = String.raw`(?<!\b(?:planned|pending|intended|expected|scheduled|announced|rollout|install|installation)\s)(?<!\b20\d\d\s)`;
+  const NOUN_NEXT = String.raw`(?<!\b(?:planned|pending|intended|expected|scheduled|announced|rollout|install|installation|long|short)\s)(?<!\b20\d\d\s)`;
   const NOT_PAST = String.raw`(?<!\b(?:was|were)\s)`;
   const BE_NOW = String.raw`\b(?:is|are|am|(?:it|that|this|there|he|she|who|what)['’]s|(?:they|we|you)['’]re)`;
   const AHEAD_NOW = new RegExp(
@@ -386,11 +388,28 @@ describe("a hub line names a date from 2027 on only as said", () => {
       String.raw`\w['’]ll\b`,
       String.raw`\buntil then\b`,
       String.raw`${NOT_PAST}\b(?:coming|arriving|targeting|going to)\b`,
-      String.raw`${NOT_THEN}${NOUN_NEXT}\b(?:begin|start|finish|arrive|come|roll out|get|expect|plan|aim|target|intend|hope|anticipate|continue|follow|run|land|remain|stay)\b`,
-      String.raw`${NOT_THEN}\b(?:anticipates|follows|runs|lands|remains|stays|projects)\b`,
+      String.raw`${NOT_THEN}(?<verb>${NOUN_NEXT}\b(?:begin|start|finish|arrive|come|roll out|get|expect|plan|aim|target|intend|hope|anticipate|continue|follow|run|land|remain|stay)\b|\b(?:anticipates|follows|runs|lands|remains|stays|projects)\b)`,
     ].join("|"),
-    "i"
+    "gi"
   );
+  const DESCRIBES = /\b(?:that|which|who)\s$/i;
+  const WOULD_AFTER = /^[^.,;]*\bwould\b/i;
+  /** The first words in `text` that put a time ahead, or null. A bare verb
+   * right after "that", "which" or "who" is skipped where "would" follows it
+   * in the same clause: "jets that arrive in 2027 have it, though it would not
+   * say how many" still says ahead. */
+  function aheadIn(text: string): string | null {
+    AHEAD_NOW.lastIndex = 0;
+    for (let m = AHEAD_NOW.exec(text); m; m = AHEAD_NOW.exec(text)) {
+      const describes =
+        m.groups?.verb !== undefined &&
+        DESCRIBES.test(text.slice(0, m.index)) &&
+        WOULD_AFTER.test(text.slice(m.index));
+      if (!describes) return m[0];
+      AHEAD_NOW.lastIndex = m.index + 1;
+    }
+    return null;
+  }
   const MONTHS =
     "January|February|March|April|May|June|July|August|September|October|November|December";
   /** "October 8, 2026", "7 April 2026", "July 2026": the day or month it was said. */
@@ -410,8 +429,8 @@ describe("a hub line names a date from 2027 on only as said", () => {
     const out: string[] = [];
     for (const sentence of summary.split(/(?<=\.)\s+/)) {
       if (!LATER.test(sentence)) continue;
-      const ahead = sentence.match(AHEAD_NOW);
-      if (ahead) out.push(`"${ahead[0]}" in: ${sentence}`);
+      const ahead = aheadIn(sentence);
+      if (ahead) out.push(`"${ahead}" in: ${sentence}`);
       // A sentence that goes on from the one before says "then".
       else if (!saidBy(sentence, nowMs) && !(/\bthen\b/.test(sentence) && saidBy(summary, nowMs)))
         out.push(`no day it was said in: ${sentence}`);
@@ -422,8 +441,8 @@ describe("a hub line names a date from 2027 on only as said", () => {
   /** A label's or headline's later time, where it is not after "announced". */
   function labelMisses(label: string): string[] {
     if (!LATER.test(label)) return [];
-    const ahead = label.match(AHEAD_NOW);
-    if (ahead) return [`"${ahead[0]}" in: ${label}`];
+    const ahead = aheadIn(label);
+    if (ahead) return [`"${ahead}" in: ${label}`];
     const year = label.match(LATER) as RegExpMatchArray;
     return /\bannounced\b/i.test(label.slice(0, year.index)) ? [] : [`not as announced: ${label}`];
   }
@@ -473,6 +492,9 @@ describe("a hub line names a date from 2027 on only as said", () => {
       "It said on May 4, 2026 that the jets that start service in 2027 have it.",
       "It said on May 4, 2026 that the 787s, which get it in 2027, are next.",
       "It said on May 4, 2026 that the 50 jets who come in 2027 have it.",
+      "It said on May 4, 2026 that in the long run the rest come in 2027.",
+      "It said on May 4, 2026 that jets that arrive in 2027 run Starlink in the long run.",
+      "It said on May 4, 2026 that jets that arrive in 2027 have it, though it would not say how many.",
     ])
       expect(summaryMisses(stale, now), stale).not.toEqual([]);
     for (const said of [
@@ -498,6 +520,8 @@ describe("a hub line names a date from 2027 on only as said", () => {
       "It said on May 4, 2026 that planes that come off the line in 2027 would have it.",
       "It said on May 4, 2026 that it is often late but would finish by 2027.",
       "It said on May 4, 2026 that the order is seven jets, all to be fitted by 2027.",
+      "It said on May 4, 2026 that in the long run it would finish in 2027.",
+      "It said on May 4, 2026 that in the short run it would fit the 787s, all by 2027.",
     ])
       expect(summaryMisses(said, now), said).toEqual([]);
     for (const stale of [
@@ -519,6 +543,21 @@ describe("a hub line names a date from 2027 on only as said", () => {
       "Chose Amazon Leo",
     ])
       expect(labelMisses(said), said).toEqual([]);
+  });
+
+  // One unbroken run of letters once took time by the square of its length
+  // (30,000 letters, a second); a guard that reads every hub line stays linear.
+  test("one very long word is read in linear time", () => {
+    const word = "a".repeat(30_000);
+    const started = performance.now();
+    for (const text of [
+      `It said on May 4, 2026 that it is ${word} in 2027.`,
+      `It said on May 4, 2026 that ${word} in 2027.`,
+      `It said on May 4, 2026 that jets that ${word} would come in 2027.`,
+    ])
+      summaryMisses(text, Date.parse("2026-12-08T00:00:00Z"));
+    labelMisses(`Status: ${word} 2027`);
+    expect(performance.now() - started).toBeLessThan(250);
   });
 
   test("no summary, status label, headline or brand pill states a time from 2027 on as ahead", () => {
@@ -550,7 +589,7 @@ describe("a hub line names a date from 2027 on only as said", () => {
   test("an announced start is printed as announced, wherever free terms print it", () => {
     const dated = freeTermsAnnounced().filter((row) => LATER.test(row.starts ?? ""));
     expect(dated.length).toBeGreaterThan(0);
-    for (const row of dated) expect(row.starts, row.slug).not.toMatch(AHEAD_NOW);
+    for (const row of dated) expect(aheadIn(row.starts ?? ""), row.slug).toBeNull();
     expect(readFileSync("src/components/free-terms-page.tsx", "utf8")).toContain(
       '"Announced start"'
     );

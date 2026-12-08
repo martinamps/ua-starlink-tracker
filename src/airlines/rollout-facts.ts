@@ -2515,7 +2515,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "announced",
     statusLabel: "Announced for 2027",
     summary:
-      "Air Tahiti Nui said on November 3, 2026 that it had signed an agreement with SpaceX to equip its entire Boeing 787-9 fleet with Starlink, free in all travel classes, and that the rollout was expected in 2027.",
+      "Air Tahiti Nui said on November 3, 2026 that it had signed an agreement with SpaceX to equip its entire Boeing 787-9 fleet with Starlink, free in all travel classes, and that the rollout was expected in 2027. On November 19, 2026 it named the Wi-Fi then on board as Panasonic eXConnect.",
     facts: [
       {
         fact: "Air Tahiti Nui and SpaceX have signed an agreement to equip the airline's entire Boeing 787-9 fleet with Starlink Wi-Fi, which Air Tahiti Nui says will be free in all travel classes. The rollout of Starlink on its aircraft is expected in 2027.",
@@ -2524,6 +2524,15 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Air Tahiti Nui news",
           url: "https://www.airtahitinui.com/en/news/corporate/starlink-free-ultra-high-speed-wi-fi-coming-soon-air-tahiti-nui",
+          by: "airline",
+        },
+      },
+      {
+        fact: "Air Tahiti Nui received the Best Wi-Fi in the South Pacific award from APEX for its current Panasonic eXConnect high-speed Wi-Fi service, which it says is currently available on board.",
+        asOf: "2026-11-19",
+        source: {
+          label: "Air Tahiti Nui news",
+          url: "https://www.airtahitinui.com/en/news/corporate/air-tahiti-nui-named-apex-five-star-major-airline-ninth-consecutive-year-and-wins",
           by: "airline",
         },
       },
