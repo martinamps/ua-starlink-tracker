@@ -689,13 +689,23 @@ and `/api/plan-route` do.
   `hangar` over `fleet`, per `screen`, is how many visits reach the picture.
   A jump from a type chip into a hangar block counts, as it puts the squares
   on the screen. A browser with no IntersectionObserver sends `fleet` alone.
-- `newly_equipped.view` (tags: `airline`, `screen`): the newly-equipped log
+  `part:likely` (body `likely narrow|wide`) is the pipeline's "Likely
+  Starlink, not counted yet" list (United planes our flight data saw leave a
+  fit line that no list names) with at least 100 px of it, or all of it, on a
+  screen, once per view; folded on a phone, that is its heading. `likely`
+  over `fleet` is how many visits reach the list.
+- `newly_equipped.view` (tags: `airline`, `screen`, and `part` on the likely
+  list's count only): the newly-equipped log
   (`/newly-equipped`) on a screen, body `installs narrow|wide`, once per
   view on a fresh arrival, like `fleet_page.view`. An anchor link from the
   feed to one tail's row counts as a view of the log. Weekly sums, by
   `airline`, are how the log's readership is judged; the page's rows that
   left a fit line show the ferry, the day we counted the plane and the day
-  our check of the airline's site first read Starlink on it.
+  our check of the airline's site first read Starlink on it. `part:likely`
+  (body `loglikely narrow|wide`) is the log's "Likely Starlink, not counted
+  yet" list coming on a screen, once per view: a second count of a visit
+  already counted, so the log's own views are `{!part:likely}` and `likely`
+  over them is how many reach the list.
 - `flight_answer.extension_line` (tags: `airline`, `action`): the one line
   beside a dated United answer that says the free Chrome extension marks
   United flights with Starlink in Google Flights results, linking its Chrome

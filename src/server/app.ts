@@ -3847,6 +3847,7 @@ const newlyEquippedPage: Handler = (ctx) => {
   return renderSubPage(ctx, NewlyEquippedPage, "/newly-equipped", meta, {
     installs,
     reported: reportedPanelFor(ctx),
+    likely: ctx.site.scope === "UA" ? ctx.reader.getLikelyShopExits() : undefined,
     airlines: ctx.reader.getPerAirlineStats(),
     firstFlights: firstFlightsFor(ctx.reader, installs),
     accountMonths: accountMonths(ctx),

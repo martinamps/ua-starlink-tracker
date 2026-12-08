@@ -21,7 +21,7 @@ import type {
   RouteLineAnswer,
   ScreenWidth,
 } from "../observability/view-words";
-import { INSTALL_LOG_WORD } from "../observability/view-words";
+import { INSTALL_LOG_LIKELY_WORD, INSTALL_LOG_WORD } from "../observability/view-words";
 import type { AnswerTone } from "./flight-answer";
 
 export type { AnswerKind };
@@ -229,11 +229,16 @@ export function countFleetView(part: FleetPart, screen: ScreenWidth): void {
 
 /**
  * The newly-equipped log, on a fresh arrival: once, the first time it is on a
- * screen. `narrow` is read then.
+ * screen, and its likely list, the first time at least SEEN_PX of `likely` is
+ * on a screen after that. `narrow` is read when the log is looked at.
  */
-export function watchInstallLogView(narrow: () => boolean): void {
+export function watchInstallLogView(narrow: () => boolean, likely: Element | null = null): void {
   if (!fresh()) return;
-  onceLookedAt(() => send(`${INSTALL_LOG_WORD} ${narrow() ? "narrow" : "wide"}`));
+  onceLookedAt(() => {
+    const screen: ScreenWidth = narrow() ? "narrow" : "wide";
+    send(`${INSTALL_LOG_WORD} ${screen}`);
+    whenSeen(likely, () => send(`${INSTALL_LOG_LIKELY_WORD} ${screen}`));
+  });
 }
 
 /** The hangar's replay: Play pressed from the first day, or a play that reached today. */
@@ -245,37 +250,56 @@ export function countHangarReplay(action: HangarReplayAction): void {
  * components/fleet/hangar.tsx. */
 export const HANGAR_ID = "hangar";
 
-/** How much of the hangar's squares must be on the screen for it to count as
- * seen: a few rows, not a sliver at the screen's foot. */
+/** The likely list (planes seen leaving a fit line that no list names), on
+ * /fleet's pipeline and the newly-equipped log, drawn by
+ * components/fleet/pipeline.tsx and components/newly-equipped-page.tsx. */
+export const LIKELY_ID = "likely-starlink";
+
+/** How much of a part (the hangar's squares, a likely list) must be on the
+ * screen for it to count as seen: a few rows, not a sliver at the screen's foot. */
 export const HANGAR_SEEN_PX = 100;
 
 /**
- * The fleet list's two counts, on a fresh arrival: the page, the first time it
- * is on a screen, and its hangar, the first time at least HANGAR_SEEN_PX of
- * `squares` is on a screen after that. `screen` is read when the page is
- * looked at. A browser with no IntersectionObserver counts the page alone.
+ * Runs `then` once, the first time at least HANGAR_SEEN_PX of `el` is on a
+ * visible screen. Never, with no element or no IntersectionObserver.
  */
-export function watchFleetViews(squares: Element | null, narrow: () => boolean): void {
+function whenSeen(el: Element | null, then: () => void): void {
+  if (!el || typeof IntersectionObserver === "undefined") return;
+  try {
+    // The screen less its bottom 100 px: anything of the element inside it
+    // puts at least that much of it in view, or all of a shorter block.
+    const seen = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        if (document.visibilityState !== "visible") return;
+        seen.disconnect();
+        then();
+      },
+      { rootMargin: `0px 0px -${HANGAR_SEEN_PX}px 0px` }
+    );
+    seen.observe(el);
+  } catch {
+    // Not counted.
+  }
+}
+
+/**
+ * The fleet list's counts, on a fresh arrival: the page, the first time it is
+ * on a screen, and its hangar and its likely list, each the first time at
+ * least HANGAR_SEEN_PX of `squares` or `likely` is on a screen after that.
+ * `screen` is read when the page is looked at. A browser with no
+ * IntersectionObserver counts the page alone.
+ */
+export function watchFleetViews(
+  squares: Element | null,
+  narrow: () => boolean,
+  likely: Element | null = null
+): void {
   if (!fresh()) return;
   onceLookedAt(() => {
     const screen: ScreenWidth = narrow() ? "narrow" : "wide";
     countFleetView("fleet", screen);
-    if (!squares || typeof IntersectionObserver === "undefined") return;
-    try {
-      // The screen less its bottom 100 px: anything of the squares inside it
-      // puts at least that much of them in view, or all of a shorter block.
-      const seen = new IntersectionObserver(
-        (entries) => {
-          if (!entries.some((e) => e.isIntersecting)) return;
-          if (document.visibilityState !== "visible") return;
-          seen.disconnect();
-          countFleetView("hangar", screen);
-        },
-        { rootMargin: `0px 0px -${HANGAR_SEEN_PX}px 0px` }
-      );
-      seen.observe(squares);
-    } catch {
-      // Not counted.
-    }
+    whenSeen(squares, () => countFleetView("hangar", screen));
+    whenSeen(likely, () => countFleetView("likely", screen));
   });
 }

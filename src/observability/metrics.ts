@@ -116,7 +116,9 @@
  *                    not_found (normalizeAnswerKind)                     (5)
  *   via:             plan.view: link | form (normalizePlanVia)           (2)
  *   found:           plan.view: found | none (normalizePlanFound)        (2)
- *   part:            fleet_page.view: fleet | hangar (normalizeFleetPart) (2)
+ *   part:            fleet_page.view: fleet | hangar | likely (normalizeFleetPart) (3)
+ *                    newly_equipped.view: likely, its likely list; none on
+ *                    the log's own view                              (1)
  *   screen:          fleet_page.view: narrow | wide (normalizeScreenWidth) (2)
  *   source:          source.* metrics only: SourceId in database/source-health.ts (17).
  *                    (scraper.sync and others carry their own `source` values)
@@ -1693,7 +1695,10 @@ export const COUNTERS = {
   //   hangar: at least 100 px of its squares on a screen, once per view),
   //   screen (narrow: under 768 px, where the page folds its long lists;
   //   wide). Hangar over fleet, per screen, is how many visits reach the
-  //   picture. Fresh arrivals only, like flight_answer.view. Never the page,
+  //   picture. part:likely is the pipeline's list of planes seen leaving a
+  //   fit line that no list names yet (components/fleet/pipeline.tsx), the
+  //   first time at least 100 px of it, or all of a shorter one, is on a
+  //   screen. Fresh arrivals only, like flight_answer.view. Never the page,
   //   a tail or the visitor.
   FLEET_PAGE_VIEW: "fleet_page.view",
   // The hangar's replay of the rollout on United's /fleet
@@ -1711,7 +1716,10 @@ export const COUNTERS = {
   //   (client/entries/newly-equipped.ts) — tags: airline (the site: the hub
   //   is `all`), screen (narrow: under 768 px; wide). Once per view, on a
   //   fresh arrival only, like fleet_page.view. A view of the log, not of a
-  //   row: an anchor link to one tail counts the same. Never the page, a
+  //   row: an anchor link to one tail counts the same. part:likely (absent
+  //   on the log's own view, so its series reads as before) is the log's
+  //   likely list coming on a screen, once per view: a second count of the
+  //   same visit, so the log's views are {!part:likely}. Never the page, a
   //   tail or the visitor.
   NEWLY_EQUIPPED_VIEW: "newly_equipped.view",
   // "Tell me if this changes" (database/flight-notice.ts) — tags: airline,

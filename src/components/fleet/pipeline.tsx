@@ -2,18 +2,25 @@ import { Fragment, type ReactNode } from "react";
 import { aircraftName } from "../../airlines/aircraft-families";
 import { TYPE_DISPLAY } from "../../airlines/aircraft-pages";
 import { AIRLINES } from "../../airlines/registry";
-import { shopExitTimelineOf } from "../../database/shop-exit";
+import { likelyShopExitOf, shopExitTimelineOf } from "../../database/shop-exit";
 import type {
   FleetMovement,
   FleetProgressRow,
   FleetProgressTailRow,
+  LikelyShopExitRow,
   SheetModNote,
   ShopExitRow,
 } from "../../types";
 import { STATION_NAMES, stationPhrase } from "../../utils/mod-stations";
 import { utcToday } from "../../utils/sheet-mod-note";
 import { EYEBROW, H2, LINK, PANEL, SECTION_WIDE, StatValue } from "../layout";
-import { ShopExitTimelineLine } from "../shop-exit-timeline";
+import {
+  LIKELY_ID,
+  LIKELY_TITLE,
+  LikelyShopExitLine,
+  LikelyShopExitNote,
+  ShopExitTimelineLine,
+} from "../shop-exit-timeline";
 import { EYEBROW_TEXT } from "../ui/box-classes";
 import { capitalize, fmt, monthDay, pct, shortDate } from "../ui/format";
 import { Meter } from "../ui/meter";
@@ -167,15 +174,17 @@ function movementText(m: FleetMovement): string {
 export function FoldNarrowPanel({
   title,
   count,
+  id,
   children,
 }: {
   title: string;
   /** What the folded panel holds, beside its title: "26 aircraft". */
   count: string;
+  id?: string;
   children: ReactNode;
 }) {
   return (
-    <details open data-fold-narrow="" className={`${PANEL} mt-4 group/fold`}>
+    <details id={id} open data-fold-narrow="" className={`${PANEL} mt-4 group/fold`}>
       <summary className="flex cursor-pointer list-none items-baseline justify-between gap-3 group-open/fold:mb-3 [&::-webkit-details-marker]:hidden">
         <span className={EYEBROW_TEXT}>{title}</span>{" "}
         <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-accent">
@@ -351,6 +360,52 @@ export function ShopExitPanel({
   );
 }
 
+/**
+ * United planes our flight data saw leave a fit line that no list names yet
+ * (getLikelyShopExits): likely Starlink, never counted. Its view is counted
+ * when it comes on a screen (client/view-count.ts, part `likely`).
+ */
+export function LikelyExitPanel({
+  exits,
+  anchorBase = "",
+  nowSec,
+}: { exits: LikelyShopExitRow[]; anchorBase?: string; nowSec?: number }) {
+  const rows = exits.flatMap((r) => {
+    const likely = likelyShopExitOf(r);
+    return likely ? [{ row: r, likely }] : [];
+  });
+  if (rows.length === 0) return null;
+  return (
+    <FoldNarrowPanel
+      id={LIKELY_ID}
+      title={LIKELY_TITLE}
+      count={plural(rows.length, "aircraft", "aircraft")}
+    >
+      <ul className="space-y-1">
+        {rows.map(({ row, likely }) => (
+          <Fragment key={row.tail}>
+            <li className="flex items-baseline gap-2 px-2 py-1 text-sm">
+              <a
+                href={`${anchorBase}#t-${row.tail}`}
+                className="font-mono text-xs text-primary hover:text-accent transition-colors w-16 shrink-0"
+              >
+                {row.tail}
+              </a>{" "}
+              <span className="text-muted w-20 truncate hidden sm:inline shrink-0">
+                {row.aircraft ? aircraftName(row.aircraft) : ""}
+              </span>{" "}
+              <span className="text-secondary min-w-0 flex-1">
+                <LikelyShopExitLine likely={likely} nowSec={nowSec} />
+              </span>
+            </li>{" "}
+          </Fragment>
+        ))}
+      </ul>{" "}
+      <LikelyShopExitNote />
+    </FoldNarrowPanel>
+  );
+}
+
 const SEGMENT_LABELS: Record<string, string> = {
   mainline_nb: "Mainline narrowbody",
   mainline_wb: "Mainline widebody",
@@ -441,6 +496,7 @@ export function InstallPipelineSection({
   movements,
   fitting = [],
   shopExits = [],
+  likelyExits = [],
 }: {
   progress: FleetProgressRow[];
   tails: FleetProgressTailRow[];
@@ -448,16 +504,18 @@ export function InstallPipelineSection({
   fitting?: SheetModNote[];
   /** Planes counted on their ferry out of a fit line (FleetPageData.shopExits). */
   shopExits?: ShopExitRow[];
+  /** Planes seen leaving a fit line that no list names (FleetPageData.likelyExits). */
+  likelyExits?: LikelyShopExitRow[];
 }) {
   const totals = progress.filter((r) => r.type_code === "Totals");
   if (totals.length === 0) {
     // The hangar notes come from the fleet sheet and the exits from our own
     // flight data, not the progress workbook, so they stand without it.
-    if (fitting.length === 0 && shopExits.length === 0) return null;
+    if (fitting.length === 0 && shopExits.length === 0 && likelyExits.length === 0) return null;
     return (
       <section className={SECTION_WIDE}>
         <h2 className={H2}>Install pipeline</h2> <ShopExitPanel exits={shopExits} />{" "}
-        <FittingPanel fitting={fitting} />
+        <LikelyExitPanel exits={likelyExits} /> <FittingPanel fitting={fitting} />
       </section>
     );
   }
@@ -579,7 +637,8 @@ export function InstallPipelineSection({
           )}
         </div>
       )}{" "}
-      <ShopExitPanel exits={shopExits} /> <FittingPanel fitting={fitting} />{" "}
+      <ShopExitPanel exits={shopExits} /> <LikelyExitPanel exits={likelyExits} />{" "}
+      <FittingPanel fitting={fitting} />{" "}
       {tails.length > 0 && <MovementsPanel movements={movements} foldNarrow />}{" "}
       {stations && <p className="text-xs text-muted mt-3">Install stations: {stations}</p>}
     </section>

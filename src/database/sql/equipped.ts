@@ -163,9 +163,14 @@ export const SQL_NOW = "CAST(strftime('%s', 'now') AS INTEGER)";
  * ended is the caller's clock.
  */
 export function shopExitTiedSql(uf: string): string {
-  const pairs = [...SHOP_EXIT_PAIRS].map((p) => `'${p}'`).join(", ");
-  return `(${uf}.shop_exit_station || ' ' || ${uf}.shop_exit_family) IN (${pairs})
+  return `${shopExitLineSql(uf)}
           AND ABS(${uf}.shop_exit_at - ${uf}.sheet_listed_at) <= ${SHOP_EXIT_LISTING_SECS}`;
+}
+
+/** SQL over the united_fleet row aliased `uf`: its stamp is from a line and type that count (SHOP_EXIT_PAIRS). */
+export function shopExitLineSql(uf: string): string {
+  const pairs = [...SHOP_EXIT_PAIRS].map((p) => `'${p}'`).join(", ");
+  return `(${uf}.shop_exit_station || ' ' || ${uf}.shop_exit_family) IN (${pairs})`;
 }
 
 /** SQL over the united_fleet row aliased `uf`: a tied stamp whose count stands at `now`. */

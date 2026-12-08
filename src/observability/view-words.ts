@@ -52,9 +52,10 @@ export const FLOWN_SAID = ["had", "didnt"] as const;
 export type FlownSaid = (typeof FLOWN_SAID)[number];
 
 /** A part of a fleet list (/fleet) on a screen: `fleet` the page itself,
- * `hangar` its picture of every aircraft. Hangar over fleet is how many
- * visits reach the picture. */
-export const FLEET_PARTS = ["fleet", "hangar"] as const;
+ * `hangar` its picture of every aircraft, `likely` its list of planes seen
+ * leaving a fit line that no list names yet. Hangar or likely over fleet is
+ * how many visits reach that part. */
+export const FLEET_PARTS = ["fleet", "hangar", "likely"] as const;
 export type FleetPart = (typeof FLEET_PARTS)[number];
 
 /** The screen it was on: `narrow` under 768 px, where the page folds its long
@@ -65,6 +66,11 @@ export type ScreenWidth = (typeof SCREEN_WIDTHS)[number];
 /** The newly-equipped log (/newly-equipped) on a screen: the beacon's first
  * word, then its screen width. "installs narrow" fits the beacon's 16 bytes. */
 export const INSTALL_LOG_WORD = "installs";
+
+/** The newly-equipped log's likely list on a screen: the beacon's first word,
+ * then the screen width, counted as the log's view with the tag `part:likely`.
+ * "loglikely narrow" fits the beacon's 16 bytes. */
+export const INSTALL_LOG_LIKELY_WORD = "loglikely";
 
 /** The hangar's replay of the rollout (src/client/hangar-replay.ts):
  * `started` a play from the first day, `linked` the first play on a page

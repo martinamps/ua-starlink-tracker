@@ -1,7 +1,10 @@
 import { onReady } from "../ready";
-import { watchInstallLogView } from "../view-count";
+import { LIKELY_ID, watchInstallLogView } from "../view-count";
 
-/** The newly-equipped log's one script: its view count (client/view-count.ts). */
+/** The newly-equipped log's one script: its view counts (client/view-count.ts). */
 onReady(() => {
-  watchInstallLogView(() => window.matchMedia("(max-width: 767px)").matches);
+  watchInstallLogView(
+    () => window.matchMedia("(max-width: 767px)").matches,
+    document.getElementById(LIKELY_ID)
+  );
 });
