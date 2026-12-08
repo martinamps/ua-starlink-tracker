@@ -16,6 +16,7 @@ import {
 import { AIRLINES } from "../airlines/registry";
 import { FlightRadar24API } from "../api/flightradar24-api";
 import {
+  type SameLookFind,
   type WifiConsensus,
   addDiscoveredStarlinkPlane,
   cascadeSubfleetDiscovery,
@@ -197,6 +198,145 @@ async function getUpcomingFlightsForPlane(
     logError(`Error getting flights for ${tailNumber}`, err);
     return null;
   }
+}
+
+/**
+ * What a check that settled the roster's status sets off: the status-change
+ * line and snapshot, IndexNow, the new-plane notice, the sheet-disagreement
+ * KPI and, for a find, the listing row, its lag, its flights and its family.
+ * Discovery's own check calls it, and so does a turn that takes another
+ * job's reading of the hour as its own (takeTurnFromSameLook): the find is
+ * announced from the reading that made it, and the page is not read again.
+ */
+function announceSettled(
+  db: Database,
+  plane: FleetAircraft,
+  settled: {
+    prevStatus: StarlinkStatus;
+    starlinkStatus: StarlinkStatus;
+    consensus: WifiConsensus | null;
+    aircraftType: string | null;
+    /** The flight the reading was made on; its number spelled UA123. */
+    flight: { flightNumber: string; origin: string; destination: string } | null;
+    /** Every leg a flight lookup returned; empty when none was made. */
+    allFlights: FlightInfo["raw"][];
+  }
+): void {
+  const { prevStatus, starlinkStatus, consensus, aircraftType, flight, allFlights } = settled;
+  const fleetTag = normalizeFleet(plane.fleet);
+  const statusChanged = starlinkStatus !== prevStatus;
+
+  if (statusChanged) {
+    info(
+      `STATUS CHANGE: ${plane.tail_number} ${prevStatus} → ${starlinkStatus} (${consensus?.reason ?? "n/a"})`
+    );
+    // FLEET_STATUS_CHANGE is emitted at the DB write site (updateFleetVerificationResult).
+    emitFleetSnapshot(db);
+    // A flip changes the answer on / and /fleet, and on this tail's
+    // flight permalink when we know one — tell IndexNow so Bing-family
+    // engines recrawl before the hourly sitemap cycle. The permalink is
+    // pinged in its canonical (zero-stripped) spelling and only when it
+    // passes BOTH gates the page serves behind — never a URL that would
+    // answer 404 or noindex. Shape is not implied by existence: the
+    // upstream pickVerifiableFlight only requires bare digits, so a
+    // 5-digit row (UA63986) has data behind it and still hard-404s.
+    const permalinkFn = flight ? stripFlightNumberZeros(flight.flightNumber) : "";
+    const permalinkServes =
+      flight !== null &&
+      CANONICAL_FLIGHT_PERMALINK.test(permalinkFn) &&
+      flightNumberHasData(db, buildFlightLookupVariants(AIRLINES.UA, permalinkFn), "UA");
+    pingIndexNow("UA", [
+      "/",
+      "/fleet",
+      ...(permalinkServes ? [`/check-flight/${permalinkFn}`] : []),
+    ]);
+    if (starlinkStatus === "confirmed") {
+      void notifyNewStarlinkPlane({
+        tail: plane.tail_number,
+        aircraftType,
+        fleet: plane.fleet,
+        prevStatus,
+        firstFlight: flight && {
+          flight_number: flight.flightNumber,
+          origin: flight.origin,
+          dest: flight.destination,
+        },
+      });
+    }
+  }
+
+  // Sheet-independence KPI: flag whenever the crawler's consensus
+  // disagrees with what the Google Sheet claims. Exclude rows we added
+  // ourselves via discovery — those aren't sheet claims.
+  if (consensus?.verdict) {
+    const sheetClaim = db
+      .query("SELECT wifi FROM starlink_planes WHERE TailNumber = ? AND sheet_gid != 'discovery'")
+      .get(plane.tail_number) as { wifi: string } | null;
+    if (sheetClaim) {
+      const sheetSaysStarlink = sheetClaim.wifi === "StrLnk" || sheetClaim.wifi === "Starlink";
+      const crawlerSaysStarlink = consensus.verdict === "Starlink";
+      if (
+        sheetSaysStarlink !== crawlerSaysStarlink &&
+        claimSheetDisagreementReport(db, plane.tail_number, consensus.verdict)
+      ) {
+        metrics.increment(COUNTERS.FLEET_SHEET_DISAGREEMENT, {
+          fleet: fleetTag,
+          sheet_says: sheetSaysStarlink ? "starlink" : "not_starlink",
+          crawler_says: crawlerSaysStarlink ? "starlink" : "not_starlink",
+          airline: normalizeAirlineTag("UA"),
+        });
+        info(
+          `SHEET DISAGREEMENT: ${plane.tail_number} sheet=${sheetClaim.wifi} crawler=${consensus.verdict} (${consensus.reason})`
+        );
+      }
+    }
+  }
+
+  // First time consensus flips to Starlink → add to starlink_planes and
+  // seed its flight cache. Re-checks of already-confirmed planes skip this.
+  if (statusChanged && starlinkStatus === "confirmed") {
+    // Before the insert below: a tail the sheet already lists was the
+    // sheet's find, and its lag was emitted when the sheet listed it.
+    const sheetListed = db
+      .query(
+        "SELECT 1 FROM starlink_planes WHERE TailNumber = ? AND airline = 'UA' AND sheet_gid != 'discovery'"
+      )
+      .get(plane.tail_number);
+    if (!sheetListed) recordDiscoveryLag(db, plane.tail_number, "UA", "own", plane.fleet);
+    addDiscoveredStarlinkPlane(
+      db,
+      plane.tail_number,
+      aircraftType,
+      "Starlink",
+      plane.operated_by,
+      plane.fleet === "mainline" ? "mainline" : "express",
+      { airline: "UA", evidence: "observed" }
+    );
+    if (allFlights.length > 0) updateFlights(db, plane.tail_number, allFlights);
+    const bumped = cascadeSubfleetDiscovery(db, plane.tail_number, plane.aircraft_type, "UA");
+    const cascade = bumped ? `, first-of-family — bumped ${bumped} siblings` : "";
+    const source =
+      allFlights.length > 0
+        ? `stored ${allFlights.length} flights`
+        : "from a reading made within the hour";
+    info(`DISCOVERY: ${plane.tail_number} has Starlink! (${source}${cascade})`);
+  }
+}
+
+/** A find another job's reading of the hour made, announced as discovery's own. */
+function announceSameLookFind(db: Database, plane: FleetAircraft, find: SameLookFind): void {
+  const [origin, destination] = find.route?.split("-") ?? [];
+  announceSettled(db, plane, {
+    prevStatus: find.prevStatus,
+    starlinkStatus: "confirmed",
+    consensus: find.consensus,
+    aircraftType: find.aircraftType || plane.aircraft_type,
+    flight:
+      find.flightNumber && origin && destination
+        ? { flightNumber: find.flightNumber, origin, destination }
+        : null,
+    allFlights: [],
+  });
 }
 
 export interface VerifyPlaneDeps {
@@ -397,103 +537,18 @@ export async function verifyPlane(
 
         span.setTag("wifi_provider", wifiProviderTag);
 
-        const statusChanged = starlinkStatus !== prevStatus;
-
-        if (statusChanged) {
-          info(
-            `STATUS CHANGE: ${plane.tail_number} ${prevStatus} → ${starlinkStatus} (${consensus?.reason ?? "n/a"})`
-          );
-          // FLEET_STATUS_CHANGE is emitted at the DB write site (updateFleetVerificationResult).
-          emitFleetSnapshot(db);
-          // A flip changes the answer on / and /fleet, and on this tail's
-          // flight permalink when we know one — tell IndexNow so Bing-family
-          // engines recrawl before the hourly sitemap cycle. The permalink is
-          // pinged in its canonical (zero-stripped) spelling and only when it
-          // passes BOTH gates the page serves behind — never a URL that would
-          // answer 404 or noindex. Shape is not implied by existence: the
-          // upstream pickVerifiableFlight only requires bare digits, so a
-          // 5-digit row (UA63986) has data behind it and still hard-404s.
-          const permalinkFn = stripFlightNumberZeros(`UA${forVerification.flightNumber}`);
-          const permalinkServes =
-            CANONICAL_FLIGHT_PERMALINK.test(permalinkFn) &&
-            flightNumberHasData(db, buildFlightLookupVariants(AIRLINES.UA, permalinkFn), "UA");
-          pingIndexNow("UA", [
-            "/",
-            "/fleet",
-            ...(permalinkServes ? [`/check-flight/${permalinkFn}`] : []),
-          ]);
-          if (starlinkStatus === "confirmed") {
-            void notifyNewStarlinkPlane({
-              tail: plane.tail_number,
-              aircraftType: result.aircraftType || plane.aircraft_type,
-              fleet: plane.fleet,
-              prevStatus,
-              firstFlight: forVerification && {
-                flight_number: `UA${forVerification.flightNumber}`,
-                origin: forVerification.origin,
-                dest: forVerification.destination,
-              },
-            });
-          }
-        }
-
-        // Sheet-independence KPI: flag whenever the crawler's consensus
-        // disagrees with what the Google Sheet claims. Exclude rows we added
-        // ourselves via discovery — those aren't sheet claims.
-        if (consensus?.verdict) {
-          const sheetClaim = db
-            .query(
-              "SELECT wifi FROM starlink_planes WHERE TailNumber = ? AND sheet_gid != 'discovery'"
-            )
-            .get(plane.tail_number) as { wifi: string } | null;
-          if (sheetClaim) {
-            const sheetSaysStarlink =
-              sheetClaim.wifi === "StrLnk" || sheetClaim.wifi === "Starlink";
-            const crawlerSaysStarlink = consensus.verdict === "Starlink";
-            if (
-              sheetSaysStarlink !== crawlerSaysStarlink &&
-              claimSheetDisagreementReport(db, plane.tail_number, consensus.verdict)
-            ) {
-              metrics.increment(COUNTERS.FLEET_SHEET_DISAGREEMENT, {
-                fleet: fleetTag,
-                sheet_says: sheetSaysStarlink ? "starlink" : "not_starlink",
-                crawler_says: crawlerSaysStarlink ? "starlink" : "not_starlink",
-                airline: normalizeAirlineTag("UA"),
-              });
-              info(
-                `SHEET DISAGREEMENT: ${plane.tail_number} sheet=${sheetClaim.wifi} crawler=${consensus.verdict} (${consensus.reason})`
-              );
-            }
-          }
-        }
-
-        // First time consensus flips to Starlink → add to starlink_planes and
-        // seed its flight cache. Re-checks of already-confirmed planes skip this.
-        if (statusChanged && starlinkStatus === "confirmed") {
-          // Before the insert below: a tail the sheet already lists was the
-          // sheet's find, and its lag was emitted when the sheet listed it.
-          const sheetListed = db
-            .query(
-              "SELECT 1 FROM starlink_planes WHERE TailNumber = ? AND airline = 'UA' AND sheet_gid != 'discovery'"
-            )
-            .get(plane.tail_number);
-          if (!sheetListed) recordDiscoveryLag(db, plane.tail_number, "UA", "own", plane.fleet);
-          addDiscoveredStarlinkPlane(
-            db,
-            plane.tail_number,
-            result.aircraftType || plane.aircraft_type,
-            "Starlink",
-            plane.operated_by,
-            plane.fleet === "mainline" ? "mainline" : "express",
-            { airline: "UA", evidence: "observed" }
-          );
-          updateFlights(db, plane.tail_number, allFlights);
-          const bumped = cascadeSubfleetDiscovery(db, plane.tail_number, plane.aircraft_type, "UA");
-          const cascade = bumped ? `, first-of-family — bumped ${bumped} siblings` : "";
-          info(
-            `DISCOVERY: ${plane.tail_number} has Starlink! (stored ${allFlights.length} flights${cascade})`
-          );
-        }
+        announceSettled(db, plane, {
+          prevStatus,
+          starlinkStatus,
+          consensus,
+          aircraftType: result.aircraftType || plane.aircraft_type,
+          flight: {
+            flightNumber: `UA${forVerification.flightNumber}`,
+            origin: forVerification.origin,
+            destination: forVerification.destination,
+          },
+          allFlights,
+        });
 
         if (result.error) {
           warn(`${plane.tail_number} error: ${result.error}`);
@@ -613,7 +668,9 @@ export async function runDiscoveryBatch(
       debug(`${plane.tail_number}: verifier confirmed it within its window, re-check put off`);
       return true;
     }
-    if (takeTurnFromSameLook(db, plane.tail_number) !== null) {
+    const sameLook = takeTurnFromSameLook(db, plane.tail_number);
+    if (sameLook !== null) {
+      if (sameLook.find) announceSameLookFind(db, plane, sameLook.find);
       skipped("just_read", plane);
       debug(`${plane.tail_number}: read within the hour, that reading taken as discovery's`);
       return true;

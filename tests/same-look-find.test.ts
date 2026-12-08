@@ -1,0 +1,302 @@
+/**
+ * The verifier's reading of a listed tail can be the one that moves the
+ * consensus to Starlink. Fleet discovery's turn for that tail, due in the same
+ * minute, announces the find from that reading instead of reading the page
+ * again: one United check per find, not two. The real verifier, discovery
+ * and sheet sync run here against the stand-in checker and a fake clock: no
+ * test reaches united.com, FR24, Slack, the sheet or any other host.
+ */
+
+import type { Database } from "bun:sqlite";
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  setSystemTime,
+  spyOn,
+  test,
+} from "bun:test";
+import { reconcileConsensus, setMeta, updateDatabase } from "../src/database/database";
+import { recordSourceSuccess } from "../src/database/source-health";
+import { COUNTERS, metrics } from "../src/observability";
+import { runDiscoveryBatch } from "../src/scripts/fleet-discovery";
+import { runVerifierTick } from "../src/scripts/starlink-verifier";
+import type { FleetStats } from "../src/types";
+import { makeFreshDb, utc } from "./helpers";
+import { DAY, HOUR, type SimFleet, runClock, seedFleet } from "./united-check-sim";
+
+const T0 = utc("2026-12-01T00:00:00Z");
+const STATS: FleetStats = {
+  express: { total: 100, starlink: 30, unverified: 0, percentage: 30 },
+  mainline: { total: 100, starlink: 30, unverified: 0, percentage: 30 },
+};
+
+let lines: string[] = [];
+let increments: Array<{ name: string; tags: Record<string, string> }> = [];
+let quiet: Array<{ mockRestore(): void }> = [];
+beforeEach(() => {
+  lines = [];
+  increments = [];
+  const keep = (...args: unknown[]) => {
+    lines.push(args.map(String).join(" "));
+  };
+  quiet = [
+    spyOn(console, "log").mockImplementation(keep),
+    spyOn(console, "error").mockImplementation(keep),
+    spyOn(metrics, "increment").mockImplementation((name, tags) => {
+      increments.push({ name, tags: (tags ?? {}) as Record<string, string> });
+    }),
+  ];
+});
+afterEach(() => {
+  for (const q of quiet) q.mockRestore();
+  setSystemTime();
+});
+afterAll(() => setSystemTime());
+
+const at = (sec: number) => setSystemTime(new Date(sec * 1000));
+
+interface Refitted {
+  db: Database;
+  fleet: SimFleet;
+  tail: string;
+  /** Clock time the verifier's tick runs: its reading is the third Starlink one. */
+  readAt: number;
+  reads(): SimFleet["checks"];
+  row(): {
+    starlink_status: string;
+    verified_wifi: string | null;
+    check_attempts: number;
+    last_check_error: string | null;
+    next_check_after: number;
+  };
+}
+
+/**
+ * A tail we held as not Starlink, refitted: two Starlink readings already on
+ * file, four and five days old, the sheet lists it, and its discovery turn is due. The
+ * next reading of united.com is the third Starlink one in a row, which
+ * settles the consensus to Starlink.
+ */
+function refittedTail(opts: { failing?: number } = {}): Refitted {
+  const db = makeFreshDb();
+  at(T0);
+  const fleet = seedFleet(db, T0, { equipped: 0, unequipped: 1 });
+  setMeta(db, "united_check_budget", "[]", "UA");
+  const [tail] = fleet.unequipped;
+  fleet.retrofit(tail);
+  const addRead = db.query(
+    `INSERT INTO starlink_verification_log
+       (tail_number, source, checked_at, has_starlink, wifi_provider, aircraft_type, flight_number, route, error, tail_confirmed, airline)
+     VALUES (?, 'united', ?, 1, 'Starlink', 'Boeing 737-900', 'UA5000', 'SFO-EWR', NULL, 1, 'UA')`
+  );
+  addRead.run(tail, T0 - 5 * DAY);
+  addRead.run(tail, T0 - 4 * DAY);
+  if (opts.failing) {
+    db.query(
+      "UPDATE united_fleet SET check_attempts = ?, last_check_error = 'No upcoming flights' WHERE tail_number = ?"
+    ).run(opts.failing, tail);
+  }
+  fleet.scheduleFlight(db, tail, T0);
+  const sheet = [
+    {
+      TailNumber: tail,
+      Aircraft: "Boeing 737-900",
+      WiFi: "StrLnk",
+      sheet_gid: "100",
+      sheet_type: "B737",
+      fleet: "mainline" as const,
+      OperatedBy: "United Airlines",
+    },
+  ];
+  expect(updateDatabase(db, 1, sheet, STATS, "UA")).toBeNull();
+  recordSourceSuccess(db, "sheet_scrape", "UA");
+  reconcileConsensus(db);
+  db.query("UPDATE united_fleet SET next_check_after = ? WHERE tail_number = ?").run(T0, tail);
+  return {
+    db,
+    fleet,
+    tail,
+    readAt: T0 + 20,
+    reads: () => fleet.checks.filter((c) => c.tail === tail),
+    row: () =>
+      db
+        .query(
+          `SELECT starlink_status, verified_wifi, check_attempts, last_check_error, next_check_after
+           FROM united_fleet WHERE tail_number = ?`
+        )
+        .get(tail) as ReturnType<Refitted["row"]>,
+  };
+}
+
+const announced = (tail: string) =>
+  lines.filter((l) => l.includes(`DISCOVERY: ${tail} has Starlink!`));
+const noticed = (tail: string) =>
+  lines.filter((l) => l.includes("New Starlink plane") && l.includes(tail));
+const toConfirmed = () =>
+  increments.filter((i) => i.name === COUNTERS.FLEET_STATUS_CHANGE && i.tags.to === "confirmed");
+
+describe("a find made by the verifier's reading is announced from that reading", () => {
+  test("the verifier reads, discovery's due turn announces the find and reads nothing", async () => {
+    const t = refittedTail();
+    expect(t.row().starlink_status).not.toBe("confirmed");
+    at(t.readAt);
+    await runVerifierTick(t.db, t.fleet.verifier);
+    expect(t.reads().map((c) => c.by)).toEqual(["verifier"]);
+    at(t.readAt + 60);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+
+    expect(t.reads().map((c) => c.by)).toEqual(["verifier"]);
+    const row = t.row();
+    expect(row.starlink_status).toBe("confirmed");
+    expect(row.verified_wifi).toBe("Starlink");
+    expect(row.next_check_after).toBeGreaterThan(t.readAt + HOUR);
+    expect(announced(t.tail).length).toBe(1);
+    expect(noticed(t.tail).length).toBe(1);
+    // The notice names the flight the verifier read it on.
+    expect(noticed(t.tail)[0]).toMatch(/UA\d+ [A-Z]{3}→[A-Z]{3}/);
+    expect(toConfirmed().length).toBe(1);
+    expect(toConfirmed()[0].tags.airline).toBeTruthy();
+    const skip = increments.find(
+      (i) => i.name === COUNTERS.FLEET_CHECK_SKIPPED && i.tags.reason === "just_read"
+    );
+    expect(skip?.tags.airline).toBeTruthy();
+    t.db.close();
+  });
+
+  test("the same announcement discovery's own reading makes, with one reading fewer", async () => {
+    const own = refittedTail();
+    at(own.readAt + 60);
+    await runDiscoveryBatch(own.db, 1, own.fleet.discovery);
+    expect(own.reads().map((c) => c.by)).toEqual(["discovery"]);
+    const ownRow = own.row();
+    const ownCounts = {
+      announced: announced(own.tail).length,
+      noticed: noticed(own.tail).length,
+      toConfirmed: toConfirmed().length,
+    };
+    own.db.close();
+
+    lines = [];
+    increments = [];
+    const t = refittedTail();
+    at(t.readAt);
+    await runVerifierTick(t.db, t.fleet.verifier);
+    at(t.readAt + 60);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    expect(t.reads().length).toBe(own.reads().length);
+    expect({
+      announced: announced(t.tail).length,
+      noticed: noticed(t.tail).length,
+      toConfirmed: toConfirmed().length,
+    }).toEqual(ownCounts);
+    const row = t.row();
+    expect(row.starlink_status).toBe(ownRow.starlink_status);
+    expect(row.verified_wifi).toBe(ownRow.verified_wifi);
+    // The next turn on the confirmed pace, each spread a tenth either way.
+    const wait = row.next_check_after - t.readAt;
+    const ownWait = ownRow.next_check_after - (own.readAt + 60);
+    expect(wait / ownWait).toBeGreaterThan(0.8);
+    expect(wait / ownWait).toBeLessThan(1.25);
+    t.db.close();
+  });
+
+  test("announced once over the week after, with no two readings inside an hour", async () => {
+    const t = refittedTail();
+    await runClock({
+      db: t.db,
+      fleet: t.fleet,
+      fromSec: t.readAt,
+      toSec: t.readAt + 7 * DAY,
+      verifierEverySec: 60,
+      discoveryEverySec: 90,
+      verifierTick: async () => {
+        await runVerifierTick(t.db, t.fleet.verifier);
+      },
+      discoveryTick: async () => {
+        await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+      },
+    });
+    expect(t.reads()[0].by).toBe("verifier");
+    const times = t.reads().map((c) => c.at);
+    for (let i = 1; i < times.length; i++) {
+      expect(times[i] - times[i - 1]).toBeGreaterThan(HOUR);
+    }
+    expect(announced(t.tail).length).toBe(1);
+    expect(noticed(t.tail).length).toBe(1);
+    expect(toConfirmed().length).toBe(1);
+    expect(t.row().starlink_status).toBe("confirmed");
+    t.db.close();
+  }, 60_000);
+
+  test("a failing tail keeps its count of failures and last error", async () => {
+    const t = refittedTail({ failing: 4 });
+    at(t.readAt);
+    await runVerifierTick(t.db, t.fleet.verifier);
+    at(t.readAt + 60);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    expect(t.reads().map((c) => c.by)).toEqual(["verifier"]);
+    const row = t.row();
+    expect(row.starlink_status).toBe("confirmed");
+    expect(row.check_attempts).toBe(4);
+    expect(row.last_check_error).not.toBeNull();
+    expect(announced(t.tail).length).toBe(1);
+    t.db.close();
+  });
+});
+
+describe("what still reads", () => {
+  test("a verifier reading that leaves the consensus short of Starlink leaves discovery's turn", async () => {
+    const t = refittedTail();
+    // Only one Starlink reading on file: the verifier's is the second, not
+    // enough to settle, and nothing is announced.
+    t.db
+      .query("DELETE FROM starlink_verification_log WHERE tail_number = ? AND checked_at = ?")
+      .run(t.tail, T0 - 4 * DAY);
+    at(t.readAt);
+    await runVerifierTick(t.db, t.fleet.verifier);
+    at(t.readAt + 60);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    expect(announced(t.tail).length).toBe(0);
+    expect(t.row().starlink_status).not.toBe("confirmed");
+    t.db.close();
+  });
+
+  test("a find the hour's reading did not itself show is not announced from that reading", async () => {
+    const t = refittedTail();
+    // Three Starlink readings, then one of another provider inside the hour:
+    // the consensus is still Starlink, but that reading did not show it.
+    const addRead = t.db.query(
+      `INSERT INTO starlink_verification_log
+         (tail_number, source, checked_at, has_starlink, wifi_provider, aircraft_type, flight_number, route, error, tail_confirmed, airline)
+       VALUES (?, 'united', ?, ?, ?, 'Boeing 737-900', 'UA5000', 'SFO-EWR', NULL, 1, 'UA')`
+    );
+    addRead.run(t.tail, T0 - 3 * DAY, 1, "Starlink");
+    addRead.run(t.tail, T0, 0, "Viasat");
+    t.db
+      .query("UPDATE united_fleet SET starlink_status = 'unknown' WHERE tail_number = ?")
+      .run(t.tail);
+    at(t.readAt + 60);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    // Nothing is announced from it; the turn goes on the unsettled pace, as
+    // before this change, and the next reading of the page decides.
+    expect(announced(t.tail).length).toBe(0);
+    expect(t.row().starlink_status).not.toBe("confirmed");
+    t.db.close();
+  });
+
+  test("a find whose reading is over an hour old is read again before it is announced", async () => {
+    const t = refittedTail();
+    at(t.readAt);
+    await runVerifierTick(t.db, t.fleet.verifier);
+    const later = t.readAt + HOUR + 60;
+    at(later);
+    t.fleet.refreshFlights(t.db, later);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    expect(t.reads().map((c) => c.by)).toEqual(["verifier", "discovery"]);
+    expect(announced(t.tail).length).toBe(1);
+    t.db.close();
+  });
+});
