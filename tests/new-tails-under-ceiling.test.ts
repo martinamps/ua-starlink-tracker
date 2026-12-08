@@ -468,14 +468,17 @@ describe("discovery and a tail either job has just read", () => {
     db.close();
   });
 
-  test("a reading that settled the tail as Starlink is followed at once: that check writes the roster", async () => {
+  test("a reading that settled the tail as Starlink is announced from that reading: the roster is written, the page not read again", async () => {
+    // Discovery read it a second time to announce the find (N758EV, 7 Dec
+    // 2026: the verifier's reading, then discovery's a minute later).
     const { db, fleet, tail, addRead } = setup();
     fleet.retrofit(tail);
     addRead(80, { starlink: true });
     addRead(40, { starlink: true });
     addRead(0.05, { starlink: true });
-    await runDiscoveryBatch(db, 1, fleet.discovery);
-    expect(fleet.checks.map((c) => c.tail)).toEqual([tail]);
+    const stats = await runDiscoveryBatch(db, 1, fleet.discovery);
+    expect(stats.deferred).toBe(1);
+    expect(fleet.checks).toEqual([]);
     expect(fleetRow(db, tail).starlink_status).toBe("confirmed");
     db.close();
   });

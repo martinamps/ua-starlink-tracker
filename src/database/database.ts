@@ -6768,18 +6768,37 @@ function sameLookReading(
   db: Database,
   tailNumber: string,
   now: number
-): { checked_at: number; has_starlink: number } | null {
+): {
+  checked_at: number;
+  has_starlink: number;
+  flight_number: string | null;
+  route: string | null;
+  aircraft_type: string | null;
+} | null {
   return db
     .query(
-      `SELECT checked_at, has_starlink FROM starlink_verification_log
+      `SELECT checked_at, has_starlink, flight_number, route, aircraft_type
+       FROM starlink_verification_log
        WHERE tail_number = ? AND source = 'united' AND tail_confirmed = 1
          AND ${CLEAN_OBSERVATION_WHERE} AND checked_at > ? AND checked_at <= ?
        ORDER BY checked_at DESC, id DESC LIMIT 1`
     )
-    .get(tailNumber, now - SAME_LOOK_SECS, now) as {
-    checked_at: number;
-    has_starlink: number;
-  } | null;
+    .get(tailNumber, now - SAME_LOOK_SECS, now) as ReturnType<typeof sameLookReading>;
+}
+
+/**
+ * A find another job's reading made: the consensus it left is Starlink and
+ * the roster did not hold the tail confirmed. Discovery announces it from
+ * here as its own check would have, with the reading's flight.
+ */
+export interface SameLookFind {
+  prevStatus: StarlinkStatus;
+  consensus: WifiConsensus;
+  /** Spelled as the log holds it (UA123). */
+  flightNumber: string | null;
+  /** ORIGIN-DEST, as the log holds it. */
+  route: string | null;
+  aircraftType: string | null;
 }
 
 /**
@@ -6793,10 +6812,13 @@ function sameLookReading(
  * (updateDatabase leaves the turn where it was for it).
  *
  * Returns the turn it set, or null when discovery should read now: no clean
- * reading of the tail itself in the hour, or one that moved the consensus to
- * Starlink while the roster does not hold the tail confirmed. That check is
- * the one that announces a find (the notice, the family's siblings moved up,
- * the search engines told), and none of that runs from here.
+ * reading of the tail itself in the hour, or a find (below) the reading did
+ * not itself show. A Starlink reading that moved the consensus to Starlink
+ * while the roster did not hold the tail confirmed is a find: the
+ * roster is written confirmed from it and `find` comes back, for discovery to
+ * announce (the notice, the family's siblings moved up, the search engines
+ * told). Reading the page again to announce it cost a check a find, a minute
+ * after the verifier's (N758EV, 7 Dec 2026).
  *
  * A tail whose next reading may count it waits only out the hour
  * (nextReadingMayCount): put on the daily pace it waited 35 hours, nine of 25
@@ -6806,7 +6828,7 @@ export function takeTurnFromSameLook(
   db: Database,
   tailNumber: string,
   now = unixNow()
-): number | null {
+): { turn: number; find: SameLookFind | null } | null {
   const last = sameLookReading(db, tailNumber, now);
   if (!last) return null;
   const row = db
@@ -6818,11 +6840,22 @@ export function takeTurnFromSameLook(
     airline: "UA",
   });
   const settled = consensusToFleetStatus(consensus.verdict);
-  if (settled === "confirmed" && row.starlink_status !== "confirmed") return null;
-  if (nextReadingMayCount(db, tailNumber)) {
+  const unannounced = settled === "confirmed" && row.starlink_status !== "confirmed";
+  // A find the hour's reading did not itself show is read again, as before.
+  if (unannounced && last.has_starlink !== 1) return null;
+  const find: SameLookFind | null = unannounced
+    ? {
+        prevStatus: row.starlink_status,
+        consensus,
+        flightNumber: last.flight_number,
+        route: last.route,
+        aircraftType: last.aircraft_type,
+      }
+    : null;
+  if (!find && nextReadingMayCount(db, tailNumber)) {
     const turn = last.checked_at + SAME_LOOK_SECS;
     postponeDiscoveryCheck(db, tailNumber, turn);
-    return turn;
+    return { turn, find: null };
   }
   const status = settled ?? row.starlink_status;
   updateFleetVerificationResult(
@@ -6840,11 +6873,10 @@ export function takeTurnFromSameLook(
     },
     last.checked_at
   );
-  return (
-    db.query("SELECT next_check_after FROM united_fleet WHERE tail_number = ?").get(tailNumber) as {
-      next_check_after: number;
-    }
-  ).next_check_after;
+  const { next_check_after: turn } = db
+    .query("SELECT next_check_after FROM united_fleet WHERE tail_number = ?")
+    .get(tailNumber) as { next_check_after: number };
+  return { turn, find };
 }
 
 /**
