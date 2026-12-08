@@ -76,8 +76,10 @@ function inlineStyleClasses(html: string): Set<string> {
 
 function classTokens(html: string): Set<string> {
   const out = new Set<string>();
+  // React writes `[&::x]:hidden` as `[&amp;::x]:hidden`; the scanner and the
+  // compiled CSS know only the source spelling.
   for (const m of html.matchAll(/\sclass="([^"]*)"/g)) {
-    for (const t of m[1].split(/\s+/)) if (t) out.add(t);
+    for (const t of m[1].replaceAll("&amp;", "&").split(/\s+/)) if (t) out.add(t);
   }
   return out;
 }
