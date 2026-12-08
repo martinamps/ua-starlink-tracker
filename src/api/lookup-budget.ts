@@ -244,6 +244,44 @@ export const REFUSED_RUN_SEC = 15;
 // seconds.
 export const REFUSED_RUN_COUNT = 40;
 
+// Holds read refusals, and a caller can ask so that it is never refused. One
+// flight every 2 s from one address in our extension's dress matches the
+// queue's own pace: each lookup is asked while the last waits for its slot,
+// and gets a place. Once the flight updater's slots have pushed its places to
+// the far end of the queue, every place is its own for as long as it keeps
+// asking, and a person arriving finds none: with the updater, 30 of 70
+// seconds shed (36 before the shared bucket's reserve). It took a place every
+// time, so nothing held it.
+//
+// A pass of ours is not like that. Three cards each ask a moment after an
+// answer, so the queue full of its own refuses the next card, and a pass
+// meets a refusal or two between its places. So a
+// fan-out caller that asks PACED_RUN_ASKS times in a row while another of its
+// own is in hand, given a place every time, is held as by a refusal, and
+// again at each such ask after (inPacedRun). A lookup given back (refused a
+// queue place, or by the shared bucket) or asked with nothing in hand starts
+// the count again. Held, it takes only the near places, and still gets every
+// one free: the steady caller now sheds a person at 2 of 70 seconds (1 Dec's
+// own from one address: 4 of 230, all in its first four). At 1.9 or 2.1 s
+// apart, 3 and 4 (10 and 12 before); at 1.75 s, 8 (16).
+//
+// A pass's first three count two, and its next card is refused, so in the
+// replays of our extension (tests/extension-pace-replay.test.ts) no 2.x user
+// gets past three at 100 ms to 1.5 s a card. At 1.75 s a card and slower,
+// past a plane's wifi, a six-card pass reaches five and a forty-card pass
+// seven. Held, such a pass loses nothing, since it takes every place free now
+// either way, and neither does an assistant's address shared by many asking
+// three flights every 2 s, held too. Caught earlier, it did: with 4 or 5
+// here, a six-card pass every 15 s at 1.75 s a card lost up to 5 lookups of
+// 53. With 12 the steady caller still shed a person at 6 seconds.
+//
+// Not closed: a caller asking a flight every 1.5 s is refused a place now and
+// then, as a pass is, and still sheds a person at 21 of 70 seconds; a 2.x
+// user doing a forty-card pass every 30 s at a second a card sheds 16 of 230.
+// And split over three addresses the steady caller is three callers each
+// asking a flight every 6 s, nothing ever in hand: 30 of 70, as before.
+export const PACED_RUN_ASKS = 6;
+
 // The queue is not the only thing every caller shares: FR24 is asked fifteen
 // times a minute at most, by everyone together (flight-verdict.ts,
 // FR24_REQUEST_BUCKET_PER_MIN), and each caller's own share is well inside
@@ -315,6 +353,8 @@ interface Share {
   runFrom: number;
   runAt: number;
   runCount: number;
+  /** Asks in a row made while another of its own was in hand, none given back (inPacedRun). */
+  pacedRun: number;
 }
 
 export class LookupBudget {
@@ -343,10 +383,14 @@ export class LookupBudget {
         runFrom: Number.NEGATIVE_INFINITY,
         runAt: Number.NEGATIVE_INFINITY,
         runCount: 0,
+        pacedRun: 0,
       };
     }
     this.shares.set(key, share);
     if (share.open >= allowance.atOnce || share.tokens < 1) return false;
+    if (allowance.atOnce > SELF_FILLED_PLACES && inPacedRun(share)) {
+      share.refusedAt = Math.max(share.refusedAt, nowSec);
+    }
     share.tokens -= 1;
     share.open += 1;
     share.takenAt = nowSec;
@@ -375,7 +419,10 @@ export class LookupBudget {
     const share = this.shares.get(key);
     if (!share) return;
     share.open = Math.max(0, share.open - 1);
-    if (!asked) share.tokens = Math.min(share.allowance.burst, share.tokens + 1);
+    if (!asked) {
+      share.tokens = Math.min(share.allowance.burst, share.tokens + 1);
+      share.pacedRun = 0;
+    }
   }
 
   /**
@@ -474,6 +521,13 @@ function inLongRun(share: Share, nowSec: number): boolean {
   share.runAt = Math.max(share.runAt, nowSec);
   share.runCount += 1;
   return nowSec - share.runFrom >= REFUSED_RUN_SEC && share.runCount > REFUSED_RUN_COUNT;
+}
+
+// Counts this claim into the caller's paced run (PACED_RUN_ASKS): one more if
+// another of its own is in hand, else a new run. Called before the claim.
+function inPacedRun(share: Share): boolean {
+  share.pacedRun = share.open > 0 ? share.pacedRun + 1 : 0;
+  return share.pacedRun >= PACED_RUN_ASKS;
 }
 
 // Whether a held caller's queue refusal holds it again (REFUSED_HOLD_SEC):

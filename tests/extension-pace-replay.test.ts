@@ -530,6 +530,38 @@ describe("our extension on a slower connection", () => {
     }
   });
 
+  test("slower than a plane's wifi, a 2.x user's pass may run paced, and gets what it got before", async () => {
+    // At 1.75 s a card and slower each card finds a place without a refusal
+    // between, so a pass's asks run past PACED_RUN_ASKS and it is held
+    // (lookup-budget.ts). Held, it still takes every place free now. Each
+    // count is what it got before paced runs counted, without and with the
+    // updater.
+    const SLOW: [number, string[], string[]][] = [
+      [1_750, ["53 of 84", "48 of 84"], ["54 of 280", "54 of 280"]],
+      [2_000, ["53 of 84", "53 of 84"], ["54 of 280", "54 of 280"]],
+      [3_000, ["53 of 84", "53 of 84"], ["55 of 280", "55 of 280"]],
+    ];
+    for (const [nextCardMs, six, forty] of SLOW) {
+      const short = await both(
+        (r, o) => {
+          for (const at of every(15_000)) pass(r, extension(), at, 6, o);
+        },
+        { nextCardMs }
+      );
+      const long = await both(
+        (r, o) => {
+          for (const at of every(30_000)) pass(r, extension(), at, 40, o);
+        },
+        { nextCardMs }
+      );
+      console.log(
+        `extension at ${nextCardMs} ms a card: six-card passes ${short.lookups.join(" / ")}, forty-card passes ${long.lookups.join(" / ")}`
+      );
+      expect(short.lookups).toEqual(six);
+      expect(long.lookups).toEqual(forty);
+    }
+  }, 60_000);
+
   test("passes back to back from one address run long, and pay a lookup with the updater", async () => {
     // At half a second a card, a forty-card pass that Google extends once or
     // twice is refused for 20 seconds, 69 times: held, a later pass loses a

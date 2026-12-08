@@ -24,6 +24,7 @@ import {
   LOOKUP_IN_HAND_MAX_SEC,
   LookupBudget,
   NO_STANDING,
+  PACED_RUN_ASKS,
   REFUSED_HOLD_SEC,
   REFUSED_RUN_COUNT,
   SHARED_RESERVE,
@@ -429,6 +430,52 @@ describe("the shared bucket's last lookups", () => {
     // Once its hold has lapsed, the reserve does not start a new one.
     budget.refusedAtReserve(held, T0 + 50 + REFUSED_HOLD_SEC);
     expect(budget.held(held, T0 + 50 + REFUSED_HOLD_SEC, false)).toBe(false);
+  });
+});
+
+describe("a caller asking at the queue's own pace", () => {
+  const key = "ext:203.0.113.7";
+  // A lookup every 2 s, each asked while the last still waits for its slot.
+  const paced = (budget: LookupBudget, asks: number, from = T0) => {
+    for (let i = 0; i < asks; i++) {
+      expect(budget.take(key, FAN_OUT_ALLOWANCE, from + i * 2)).toBe(true);
+      if (i > 0) budget.settle(key, { asked: true });
+    }
+  };
+
+  test("a fan-out caller given a place every time, its own lookup in hand, is held", () => {
+    const budget = new LookupBudget();
+    paced(budget, PACED_RUN_ASKS);
+    const last = T0 + (PACED_RUN_ASKS - 1) * 2;
+    expect(budget.held(key, last, false)).toBe(false);
+    paced(budget, 1, last + 2);
+    expect(budget.held(key, last + 2, false)).toBe(true);
+    expect(budget.held(key, last + 2 + REFUSED_HOLD_SEC, false)).toBe(false);
+  });
+
+  test("a lookup given back, or one asked with nothing in hand, starts the count again", () => {
+    for (const between of ["given back", "nothing in hand"]) {
+      const budget = new LookupBudget();
+      paced(budget, PACED_RUN_ASKS - 1);
+      const at = T0 + PACED_RUN_ASKS * 2;
+      if (between === "given back") {
+        budget.take(key, FAN_OUT_ALLOWANCE, at);
+        budget.settle(key, { asked: false });
+      } else {
+        budget.settle(key, { asked: true });
+      }
+      paced(budget, PACED_RUN_ASKS - 1, at + 2);
+      expect(budget.held(key, at + PACED_RUN_ASKS * 2, false)).toBe(false);
+    }
+  });
+
+  test("a single caller is never held for its pace: its own rules hold it", () => {
+    const budget = new LookupBudget();
+    for (let i = 0; i < PACED_RUN_ASKS * 2; i++) {
+      budget.take("api:p", { ...SINGLE_ALLOWANCE, burst: 100 }, T0 + i * 2);
+      if (i > 0) budget.settle("api:p", { asked: true });
+    }
+    expect(budget.held("api:p", T0 + PACED_RUN_ASKS * 4, false)).toBe(false);
   });
 });
 

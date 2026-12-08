@@ -236,6 +236,18 @@ const pausing =
     return calls;
   };
 
+/** `count` calls `everyMs` apart from the start: a caller keeping a steady pace. */
+const steady =
+  (everyMs: number, count: number) =>
+  (asker: LookupAsker | ((n: number) => LookupAsker)): Call[] => {
+    const askerOf = typeof asker === "function" ? asker : () => asker;
+    return Array.from({ length: count }, (_, n) => ({
+      atMs: T0_MS + n * everyMs,
+      asker: askerOf(n),
+      flight: `UA${1000 + n}`,
+    }));
+  };
+
 const burster: LookupAsker = { caller: "api", key: `api:${BURSTER}` };
 const person: LookupAsker = { caller: "page", key: `api:${PERSON}` };
 
@@ -257,13 +269,15 @@ async function personAtEachSecond(
     againMs?: number;
     /** Another burst's calls in place of 1 Dec's (burstCalls). */
     shape?: (asker: LookupAsker | ((n: number) => LookupAsker)) => Call[];
+    /** How many seconds a person arrives at; the burst's 230 by default. */
+    seconds?: number;
   } = {}
 ): Promise<{ shedAt: number[]; reasons: Record<string, number> }> {
   const shedAt: number[] = [];
   const reasons: Record<string, number> = {};
   const who = opts.who ?? person;
   const shape = opts.shape ?? burstCalls;
-  for (let second = 0; second < BURST_SEC; second++) {
+  for (let second = 0; second < (opts.seconds ?? BURST_SEC); second++) {
     const atMs = T0_MS + second * 1000 + 500;
     const calls = [...shape(burstAsker), { atMs, asker: who, flight: "UA7" }];
     // The same flight asked again, as our page's own re-check does: kept only
@@ -559,6 +573,35 @@ describe("hostile shapes of the same burst", () => {
       }
     }
   }, 240_000);
+
+  test("a caller in our extension's dress asking a flight every 2 s from one address is held by its pace", async () => {
+    // Never refused, it was never held: once the updater's slots pushed its
+    // places to the far end of the queue, it kept all three, and a person was
+    // shed at 30 of these 70 seconds (lookup-budget.ts, PACED_RUN_ASKS).
+    const seconds = 70;
+    const own = (await personAtEachSecond(burster, { updater: true })).shedAt.length;
+    const dressed: LookupAsker = { caller: "extension", key: `ext:${BURSTER}` };
+    const counts: Record<string, number> = {};
+    for (const everyMs of [1_900, 2_000, 2_100]) {
+      const { shedAt } = await personAtEachSecond(dressed, {
+        updater: true,
+        shape: steady(everyMs, 30),
+        seconds,
+      });
+      counts[`${everyMs} ms`] = shedAt.length;
+    }
+    // Split over three addresses, each asks a flight every 6 s with nothing in
+    // hand: three people, to any one address's past. Logged, not held.
+    const split = await personAtEachSecond(splitOver(3, "extension"), {
+      updater: true,
+      shape: steady(2_000, 30),
+      seconds,
+    });
+    console.log(
+      `steady caller in our extension's dress, with the updater: a person shed at ${JSON.stringify(counts)} of ${seconds} seconds; split over three at 2 s, ${split.shedAt.length}; 1 Dec's own ${own} of ${BURST_SEC}`
+    );
+    for (const shed of Object.values(counts)) expect(shed).toBeLessThanOrEqual(own);
+  }, 120_000);
 
   for (const updater of [false, true]) {
     test(`a burst walking one IPv6 /64, a new address per call, is one caller: one share, one hold${updater ? ", with the updater" : ""}`, async () => {
