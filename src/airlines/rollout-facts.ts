@@ -1099,8 +1099,10 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         goals: [
           {
             by: "2026-12-31",
+            // Dated, not "the newest word": Lufthansa's own December 4 release
+            // came after the letter (it speaks of D-AIFA, not of the pace).
             since:
-              "The newest word we hold is an internal Lufthansa Airlines board letter, reported on November 20, 2026, saying ten more aircraft a month were to get Starlink.",
+              "An internal Lufthansa Airlines board letter, reported on November 20, 2026, said ten more aircraft a month were to get Starlink.",
           },
           { by: "2029-12-31" },
         ],
