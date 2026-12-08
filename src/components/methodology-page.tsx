@@ -424,7 +424,7 @@ export default function MethodologyPage({
             </a>
             .
             {cfg.verifierBackend === "united" &&
-              " Its dates are UTC days. The newly equipped log and a plane's own page date a plane that left a Starlink fit line by that line's local day, so an evening find there can read a day earlier than in the file."}
+              " Its dates are UTC days, and each is the found date the newly equipped log and the plane's own page give. Their other dates for a plane that left a Starlink fit line, such as the ferry out and the day we counted it, are that line's local days."}
           </p>
         </Prose>
       </Section>

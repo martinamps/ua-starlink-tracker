@@ -249,7 +249,9 @@ describe("the pages", () => {
     expect(body).toMatch(
       /Left the fit line MLB \(Melbourne, FL\) on UA3875 ?, \w{3} \d{1,2} · Counted \w{3} \d{1,2} · Our check of united\.com first read Starlink \w{3} \d{1,2}/
     );
-    expect(body).toContain("gives every date as that line's local day");
+    expect(body).toContain(
+      "as that line's local days. Its found date is a UTC day, the one the open tail file gives."
+    );
     expect(body).not.toContain("first showed Starlink");
     // The plane taken back is no install: one row tells a fit line's dates.
     expect(body.split("Left the fit line").length - 1).toBe(1);
@@ -331,17 +333,18 @@ describe("one clock on a row", () => {
     expect(t?.confirmedAt).toBe(READ);
   });
 
-  test("the log row names each instant by one day, Melbourne's", async () => {
+  test("the log row names each instant by one day, Melbourne's, and its found day the file's", async () => {
     const res = await createApp(eveningPlane()).dispatch(req("/newly-equipped", HOST));
     const body = words(await res.text());
     const row = body.slice(body.indexOf("N37699"), body.indexOf("the count is taken back"));
-    expect(row).toContain(`Found ${md(local(LISTED))}, `);
+    // The found day is the listing's, the tail file's DateFound; the count is an instant.
+    expect(row).toContain(`Found ${md(utcDay(LISTED))}, `);
+    expect(row).not.toContain(`Found ${md(local(LISTED))}`);
     expect(row).toContain(`Counted ${md(local(LISTED))} ·`);
     expect(row).toContain(`first read Starlink ${md(local(READ))}`);
     expect(row).toContain(`read Starlink on ${local(READ)}.`);
     expect(row).toMatch(new RegExp(`UA1234 IAH → SFO ?, ${md(local(FLOWN))}`));
     // What the UTC days made of the same instants.
-    expect(row).not.toContain(`Found ${md(utcDay(LISTED))}`);
     expect(row).not.toContain(`read Starlink on ${utcDay(READ)}`);
     expect(row).not.toMatch(new RegExp(`SFO ?, ${md(utcDay(FLOWN))}`));
   });
@@ -377,13 +380,15 @@ describe("one clock on a row", () => {
     const page = await planePage(db);
     // The first-read sentence the log row carries, word for word, with its day.
     expect(page).toContain(`read Starlink on ${local(READ)}.`);
-    expect(page).toContain(`On our list since ${md(local(LISTED))}, ${local(LISTED).slice(0, 4)}`);
+    expect(page).toContain(
+      `On our list since ${md(utcDay(LISTED))}, ${utcDay(LISTED).slice(0, 4)}`
+    );
     expect(page).toContain(`Latest check ${md(local(READ))}, ${local(READ).slice(0, 4)}`);
     expect(page).toMatch(new RegExp(`SFO ?, ${md(local(FLOWN))}, `));
     expect(page).toContain("Dates are local days at MLB (Melbourne, FL)");
     // What the UTC days made of the same instants.
     expect(page).not.toContain(`read Starlink on ${utcDay(READ)}`);
-    expect(page).not.toContain(`On our list since ${md(utcDay(LISTED))}`);
+    expect(page).not.toContain(`On our list since ${md(local(LISTED))}`);
     expect(page).not.toContain(`Latest check ${md(utcDay(READ))}`);
     expect(page).not.toMatch(new RegExp(`SFO ?, ${md(utcDay(FLOWN))}, `));
   });
@@ -407,5 +412,57 @@ describe("one clock on a row", () => {
     const body = words(await (await createApp(db).dispatch(req("/newly-equipped", HOST))).text());
     expect(body).not.toContain("Left the fit line");
     expect(body).toContain(`read Starlink on ${utcDay(READ)}.`);
+  });
+});
+
+describe("one found day", () => {
+  /**
+   * The look at #612's third case: listed at 21:00 at Melbourne (02:00 UTC,
+   * the next UTC day), its ferry first seen a day after the listing, so the
+   * day we counted it is two UTC days past the tail file's DateFound. The log,
+   * the plane's page and the file still give one found day: the listing's.
+   */
+  const LISTED = Math.floor((NOW - 3 * DAY_SEC) / DAY_SEC) * DAY_SEC + 2 * HOUR;
+  const SEEN = LISTED + 30 * HOUR;
+  const md = (day: string) =>
+    new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      timeZone: "UTC",
+    });
+
+  function lateFerryPlane(): Database {
+    const db = makeFreshDb();
+    listedJet(db, "N37698", LISTED);
+    exitSeen(db, "N37698", SEEN + 10 * HOUR, SEEN);
+    return db;
+  }
+
+  test("the count trails the listing by more than a day", () => {
+    const row = installRow(lateFerryPlane(), "N37698");
+    expect(row?.DateFound).toBe(utcDay(LISTED));
+    expect(shopExitTimelineOf(row)?.countedAt).toBe(SEEN);
+    expect(utcDay(SEEN - 5 * HOUR)).not.toBe(utcDay(LISTED));
+  });
+
+  test("the log, the plane's page and the tail file give the same found day", async () => {
+    const app = createApp(lateFerryPlane());
+    const csv = await (await app.dispatch(req("/data/starlink-tails.csv", HOST))).text();
+    const line = csv.split("\r\n").find((l) => l.startsWith("N37698,"));
+    const fileDay = line?.split(",").at(-1);
+    expect(fileDay).toBe(utcDay(LISTED));
+    const day = fileDay ?? "";
+
+    const log = words(await (await app.dispatch(req("/newly-equipped", HOST))).text());
+    const row = log.slice(log.indexOf("N37698"));
+    expect(row).toContain(`Found ${md(day)}, ${day.slice(0, 4)}`);
+    expect(row).toContain(`Counted ${md(utcDay(SEEN - 5 * HOUR))} ·`);
+
+    const html = await (await app.dispatch(req("/fleet/N37698", HOST))).text();
+    const page = words(html.replace(/<(style|script)[^>]*>[\s\S]*?<\/\1>/g, ""));
+    expect(page).toContain(`On our list since ${md(day)}, ${day.slice(0, 4)}`);
+    expect(page).toContain(
+      "except the day it went on our list, a UTC day as in the open tail file"
+    );
   });
 });

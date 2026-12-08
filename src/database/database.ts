@@ -138,6 +138,7 @@ import {
   inModListingSql,
   isStarlinkProvider,
   lastingEquippedSql,
+  likelyTakenBackSql,
   modHoldSql,
   observedStarlinkSql,
   rowEvidence,
@@ -459,6 +460,9 @@ export function setupTables(db: Database) {
   addColumn(db, "united_fleet", "shop_exit_family", "TEXT");
   // A lookup made before the ferry was due no longer listed it (noteShopExit).
   addColumn(db, "united_fleet", "shop_exit_withdrawn_at", "INTEGER");
+  // When the tail's last listing of any source went (noteListingsDropped):
+  // a dropped listing keeps a plane off the likely list (likelyTakenBackSql).
+  addColumn(db, "united_fleet", "listing_dropped_at", "INTEGER");
 
   if (!tableExists(db, "upcoming_flights")) {
     db.query(
@@ -1586,6 +1590,7 @@ export function updateDatabase(
     db.query(
       "DELETE FROM starlink_planes WHERE sheet_gid = 'discovery' AND verified_wifi IS NOT NULL AND verified_wifi != 'Starlink' AND airline = ?"
     ).run(airline);
+    noteListingsDropped(db, airline, listedBefore);
 
     if (airline === "UA") operatorOverrides = applyExpressOperatorsFromFlights(db);
   })();
@@ -1907,6 +1912,31 @@ export function getInstallsBetween(
     .all(...q.params) as RecentInstall[];
 }
 
+/**
+ * Stamps united_fleet.listing_dropped_at on each of `tails` that no
+ * starlink_planes row of `airline` names any more: the sheet took it back, a
+ * discovery listing was purged on a later read, or a type rule named it an
+ * exception. The sheet's hourly read deletes and rewrites its rows, so a
+ * trigger would see every row go; the callers pass the tails listed before
+ * their own deletes, and only a tail still unlisted after them is stamped.
+ */
+export function noteListingsDropped(
+  db: Database,
+  airline: string,
+  tails: Iterable<string>,
+  now = unixNow()
+): void {
+  const list = [...tails];
+  if (list.length === 0) return;
+  db.query(
+    `UPDATE united_fleet SET listing_dropped_at = ?
+     WHERE airline = ? AND tail_number IN (SELECT value FROM json_each(?))
+       AND NOT EXISTS (
+         SELECT 1 FROM starlink_planes sp
+         WHERE sp.TailNumber = united_fleet.tail_number AND sp.airline = united_fleet.airline)`
+  ).run(now, airline, JSON.stringify(list));
+}
+
 /** How far back the pipeline lists planes counted on their shop exit, by the ferry's departure. */
 export const SHOP_EXIT_LIST_SECS = 14 * DAY_SEC;
 
@@ -1944,8 +1974,10 @@ export function getRecentShopExits(db: Database, airline: string, now = unixNow(
  * united.com still names the old provider for up to four days after a real
  * fit, so a read of it in that time says nothing, and the window, not a read,
  * ends the row. A listing ends it at once: the plane is then counted, or held
- * with its reason on the reported list. Never in a count, the tail CSV, an
- * API, MCP or the feed: only the pipeline and the newly-equipped log read it.
+ * with its reason on the reported list. A listing taken back since the ferry
+ * was seen keeps it off until a new ferry (likelyTakenBackSql). Never in a
+ * count, the tail CSV, an API, MCP or the feed: only the pipeline and the
+ * newly-equipped log read it.
  * Newest ferry first.
  */
 export function getLikelyShopExits(
@@ -1971,6 +2003,7 @@ export function getLikelyShopExits(
          AND NOT EXISTS (
            SELECT 1 FROM starlink_planes sp
            WHERE sp.TailNumber = uf.tail_number AND sp.airline = uf.airline)
+         AND NOT ${likelyTakenBackSql("uf")}
        ORDER BY uf.shop_exit_at DESC, uf.tail_number`
     )
     .all(airline, now) as LikelyShopExitRow[];
@@ -5616,6 +5649,7 @@ export function reconcileTypeDeterministicFleets(db: Database): number {
         for (const r of pending) {
           if (r.next === "unknown") {
             const unlisted = unlist.run(r.tail_number, a.code).changes;
+            if (unlisted > 0) noteListingsDropped(db, a.code, [r.tail_number]);
             if (r.starlink_status !== "unknown") {
               unsettle.run(r.tail_number, a.code);
               emitFleetStatusChange(r, "unknown");
