@@ -21,6 +21,7 @@ import type {
   RouteLineAnswer,
   ScreenWidth,
 } from "../observability/view-words";
+import { INSTALL_LOG_WORD } from "../observability/view-words";
 import type { AnswerTone } from "./flight-answer";
 
 export type { AnswerKind };
@@ -224,6 +225,15 @@ export function arrivedAnswerView(
 /** A part of a fleet list on the screen: the page, or its hangar. */
 export function countFleetView(part: FleetPart, screen: ScreenWidth): void {
   send(`${part} ${screen}`);
+}
+
+/**
+ * The newly-equipped log, on a fresh arrival: once, the first time it is on a
+ * screen. `narrow` is read then.
+ */
+export function watchInstallLogView(narrow: () => boolean): void {
+  if (!fresh()) return;
+  onceLookedAt(() => send(`${INSTALL_LOG_WORD} ${narrow() ? "narrow" : "wide"}`));
 }
 
 /** The hangar's replay: Play pressed from the first day, or a play that reached today. */

@@ -1707,6 +1707,13 @@ export const COUNTERS = {
   //   and finished over both how many watched to the end. Never the page,
   //   a tail, a date or the visitor.
   HANGAR_REPLAY: "fleet_page.hangar_replay",
+  // The newly-equipped log (/newly-equipped) looked at in a browser
+  //   (client/entries/newly-equipped.ts) — tags: airline (the site: the hub
+  //   is `all`), screen (narrow: under 768 px; wide). Once per view, on a
+  //   fresh arrival only, like fleet_page.view. A view of the log, not of a
+  //   row: an anchor link to one tail counts the same. Never the page, a
+  //   tail or the visitor.
+  NEWLY_EQUIPPED_VIEW: "newly_equipped.view",
   // "Tell me if this changes" (database/flight-notice.ts) — tags: airline,
   //   action (subscribed | unsubscribed: a browser's tap; sent: a notice the
   //   push service took; gone: the browser had dropped the subscription, so

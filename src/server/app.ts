@@ -298,7 +298,13 @@ import { recordFlightAnswers } from "../database/flight-answers";
 import { flownReportCounts as readFlownReportCounts } from "../database/flown-reports";
 import { PRECISION_SCORE_KEY, parsePrecisionScore } from "../database/precision-store";
 import type { AirlineChartCount } from "../database/roster";
-import { shopExitFactsOf, shopExitNote } from "../database/shop-exit";
+import {
+  shopExitDay,
+  shopExitFactsOf,
+  shopExitNote,
+  shopExitTimelineOf,
+  shopExitTimelineSentence,
+} from "../database/shop-exit";
 import { reportedClause, takenBackSentences } from "../utils/reported-reason";
 import { type AssetArchive, FINGERPRINTED_ASSET, assetArchive } from "./asset-archive";
 
@@ -3710,30 +3716,39 @@ const feedXml: Handler = (ctx) => {
     const url = `https://${host}/newly-equipped#${encodeURIComponent(i.TailNumber)}`;
     const operator = operatorLabel(i.OperatedBy, name);
     const operated = operator ? `, operated by ${operator}` : "";
+    // An entry that tells a fit line's dates names every day in that line's
+    // clock (shopExitDay), its own day being the day we counted the plane, so
+    // one instant never reads as two days in one summary.
+    const timeline = shopExitTimelineOf(i);
+    const dayOf = timeline
+      ? (sec: number) => shopExitDay(timeline, sec)
+      : (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
     const ff = firstFlights[i.TailNumber];
     const firstFlightLine = ff
-      ? ` First seen flying Starlink: ${firstFlightLabel(ff)} on ${new Date(ff.departed_at * 1000).toISOString().slice(0, 10)}.`
+      ? ` First seen flying Starlink: ${firstFlightLabel(ff)} on ${dayOf(ff.departed_at)}.`
       : "";
     const verifySite = AIRLINES[i.airline]?.verifySite;
     const exit = shopExitFactsOf(i);
     const firstRead = i.first_read_at
-      ? ` ${firstReadNote(i.first_read_at, verifySite)}`
+      ? ` ${firstReadNote(i.first_read_at, verifySite, dayOf)}`
       : exit
         ? ` ${shopExitNote(exit, verifySite)}`
         : "";
+    const timelineLine = timeline ? ` ${shopExitTimelineSentence(timeline, verifySite)}` : "";
     const aircraft = `${name} aircraft ${i.TailNumber} (${i.Aircraft}${operated})`;
-    const day = i.DateFound.slice(0, 10);
+    const day = timeline ? dayOf(timeline.countedAt) : i.DateFound.slice(0, 10);
+    const updated = timeline ? `${day}T12:00:00Z` : i.updated;
     if (listedNotYetVerified(i)) {
       return {
-        day: i.updated,
+        day: updated,
         xml: `  <entry>
     <title>${escapeXml(`${name} ${i.TailNumber} (${i.Aircraft}) ${FEED_LISTED_TITLE}`)}</title>
     <id>${escapeXml(`tag:${host},2026:listed:${i.TailNumber}`)}</id>
     <link href="${escapeXml(url)}"/>
-    <updated>${i.updated}</updated>
+    <updated>${updated}</updated>
     <category term="listed"/>
     <summary>${escapeXml(
-      `${aircraft} is listed with Starlink and is in this tracker's count. This tracker first saw it listed on ${day}, not necessarily the install date.${firstFlightLine}${firstRead || ` ${feedListedNote(verifySite)}`}`
+      `${aircraft} is listed with Starlink and is in this tracker's count. ${timeline ? `This tracker counted it on ${day}` : `This tracker first saw it listed on ${day}`}, not necessarily the install date.${timelineLine}${firstFlightLine}${firstRead || ` ${feedListedNote(verifySite)}`}`
     )}</summary>
   </entry>`,
       };
@@ -3743,15 +3758,15 @@ const feedXml: Handler = (ctx) => {
     // The page says so in its footer; a syndicated entry travels into press
     // and aggregators without that footer, so it carries its own caveat.
     return {
-      day: i.updated,
+      day: updated,
       xml: `  <entry>
     <title>${escapeXml(`${name} ${i.TailNumber} (${i.Aircraft}) now has Starlink`)}</title>
     <id>${escapeXml(url)}</id>
     <link href="${escapeXml(url)}"/>
-    <updated>${i.updated}</updated>
+    <updated>${updated}</updated>
     <category term="confirmed"/>
     <summary>${escapeXml(
-      `${aircraft} was first observed with Starlink on ${day} — the date this tracker found it equipped, not necessarily the install date.${firstFlightLine}${firstRead}`
+      `${aircraft} was first observed with Starlink on ${day} — the date this tracker found it equipped, not necessarily the install date.${timelineLine}${firstFlightLine}${firstRead}`
     )}</summary>
   </entry>`,
     };

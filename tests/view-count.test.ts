@@ -195,6 +195,31 @@ describe("the words", () => {
     }
   });
 
+  test("the newly-equipped log is its word and a screen width", () => {
+    expect(readViewLine("installs narrow")).toEqual({
+      counter: COUNTERS.NEWLY_EQUIPPED_VIEW,
+      tags: { screen: "narrow" },
+    });
+    expect(readViewLine("installs wide")).toEqual({
+      counter: COUNTERS.NEWLY_EQUIPPED_VIEW,
+      tags: { screen: "wide" },
+    });
+    for (const bad of [
+      "installs",
+      "installs tall",
+      "installs narrow wide",
+      "installs  narrow",
+      "Installs narrow",
+      "narrow installs",
+      "install narrow",
+    ]) {
+      expect(readViewLine(bad), bad).toBeNull();
+    }
+    for (const screen of ["narrow", "wide"]) {
+      expect(`installs ${screen}`.length).toBeLessThanOrEqual(16);
+    }
+  });
+
   test("every line fits the beacon's sixteen bytes", () => {
     for (const word of Object.keys(ANSWER_LINE_SURFACES)) {
       for (const kind of ANSWER_KINDS) expect(`${word} ${kind}`.length).toBeLessThanOrEqual(16);
@@ -304,6 +329,22 @@ describe("the count", () => {
     await tap(host, body, { "sec-fetch-site": "cross-site" });
     await tap(host, body, { "user-agent": "curl/8.5.0" });
     expect(counted(COUNTERS.FLEET_PAGE_VIEW)).toHaveLength(0);
+  });
+
+  test.each([
+    [UA, "installs narrow", { airline: "united", screen: "narrow" }],
+    [AS, "installs wide", { airline: "alaska", screen: "wide" }],
+    [HUB, "installs wide", { airline: "all", screen: "wide" }],
+  ])("%s %s is the site and the screen", async (host, body, tags) => {
+    const res = await tap(host, body);
+    expect(res.status).toBe(202);
+    expect(await res.text()).toBe("");
+    expect(counted(COUNTERS.NEWLY_EQUIPPED_VIEW)).toEqual([tags]);
+    expect(views()).toHaveLength(0);
+    spy.mockClear();
+    await tap(host, body, { "sec-fetch-site": "cross-site" });
+    await tap(host, body, { "user-agent": "curl/8.5.0" });
+    expect(counted(COUNTERS.NEWLY_EQUIPPED_VIEW)).toHaveLength(0);
   });
 
   test("the route line's shown and opened are the site and the words, nothing more", async () => {

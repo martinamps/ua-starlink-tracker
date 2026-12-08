@@ -689,6 +689,13 @@ and `/api/plan-route` do.
   `hangar` over `fleet`, per `screen`, is how many visits reach the picture.
   A jump from a type chip into a hangar block counts, as it puts the squares
   on the screen. A browser with no IntersectionObserver sends `fleet` alone.
+- `newly_equipped.view` (tags: `airline`, `screen`): the newly-equipped log
+  (`/newly-equipped`) on a screen, body `installs narrow|wide`, once per
+  view on a fresh arrival, like `fleet_page.view`. An anchor link from the
+  feed to one tail's row counts as a view of the log. Weekly sums, by
+  `airline`, are how the log's readership is judged; the page's rows that
+  left a fit line show the ferry, the day we counted the plane and the day
+  our check of the airline's site first read Starlink on it.
 - `flight_answer.extension_line` (tags: `airline`, `action`): the one line
   beside a dated United answer that says the free Chrome extension marks
   United flights with Starlink in Google Flights results, linking its Chrome

@@ -2,13 +2,19 @@ import { aircraftName } from "../airlines/aircraft-families";
 import { marketingFlightNumber } from "../airlines/flight-number";
 import { AIRLINES, type SiteConfig, verifierReadsWifi } from "../airlines/registry";
 import { firstReadNote } from "../database/first-read";
-import { shopExitFactsOf, shopExitNote } from "../database/shop-exit";
+import {
+  shopExitDay,
+  shopExitFactsOf,
+  shopExitNote,
+  shopExitTimelineOf,
+} from "../database/shop-exit";
 import type { FirstFlight, PerAirlineStat, RecentInstall, ReportedInstall } from "../types";
 import { reportedClause, takenBackSentences } from "../utils/reported-reason";
 import { PROVIDER_LABEL } from "./fleet/providers";
 import type { Link } from "./layout";
-import { EYEBROW, PANEL, PageHeader, PageShell, SECTION } from "./layout";
+import { ClientScriptTag, EYEBROW, PANEL, PageHeader, PageShell, SECTION } from "./layout";
 import { MonthAccountLinks, type MonthSummary } from "./month-account-links";
+import { ShopExitTimelineLine } from "./shop-exit-timeline";
 import { tailHref } from "./tail-link";
 import { fmt, monthDay, shortDate } from "./ui/format";
 
@@ -84,6 +90,10 @@ export function listedNote(site = "united.com"): string {
   return `Listed with Starlink and in our count. Our checks of ${site} have not settled on Starlink for this aircraft yet.`;
 }
 
+/** The footer's sentence while a row tells its fit-line dates. */
+export const SHOP_EXIT_DATE_NOTE =
+  "A row that left a fit line gives every date as that line's local day: the ferry out, the day we counted it (its found date), and the day our own check of the airline's site first read Starlink on it, which can be days after the site first showed it.";
+
 /** The footer's second sentence, shown while a marked row is on the page. */
 export const LISTED_DATE_NOTE =
   "For an aircraft marked not yet verified, the date is when we first saw it listed.";
@@ -102,6 +112,13 @@ function InstallRow({
   const operator = operatorLabel(install.OperatedBy, airlineName);
   const listed = listedNotYetVerified(install);
   const exit = shopExitFactsOf(install);
+  const timeline = shopExitTimelineOf(install);
+  // A row that tells a fit line's dates names every day in that line's clock
+  // (shopExitDay); its found day is the day we counted it.
+  const dayOf = timeline ? (sec: number) => shopExitDay(timeline, sec) : undefined;
+  const found = timeline
+    ? shopExitDay(timeline, timeline.countedAt)
+    : install.DateFound.slice(0, 10);
   return (
     <div
       id={install.TailNumber}
@@ -113,10 +130,13 @@ function InstallRow({
         <span className="text-xs text-secondary">{aircraftName(install.Aircraft)}</span>
         {operator && <span className="text-xs text-muted hidden sm:inline">{operator}</span>}
         {listed && <span className="text-xs text-secondary">{PROVIDER_LABEL.starlink_listed}</span>}
-        <span className="text-xs text-muted tabular-nums ml-auto">
-          Found {shortDate(install.DateFound.slice(0, 10))}
-        </span>
+        <span className="text-xs text-muted tabular-nums ml-auto">Found {shortDate(found)}</span>
       </div>
+      {timeline && (
+        <div className="text-xs text-muted mt-1">
+          <ShopExitTimelineLine timeline={timeline} site={AIRLINES[install.airline]?.verifySite} />
+        </div>
+      )}
       {first && (
         // "observed", not bald "first": DateFound is when this tracker found
         // the tail equipped, not when the antenna went on, so the true first
@@ -124,12 +144,12 @@ function InstallRow({
         <div className="text-xs text-muted mt-1">
           First seen flying Starlink:{" "}
           <span className="font-mono text-secondary">{firstFlightLabel(first)}</span>,{" "}
-          {monthDay(first.departed_at)}
+          {monthDay(dayOf ? dayOf(first.departed_at) : first.departed_at)}
         </div>
       )}
       {install.first_read_at ? (
         <div className="text-xs text-muted mt-1">
-          {firstReadNote(install.first_read_at, AIRLINES[install.airline]?.verifySite)}
+          {firstReadNote(install.first_read_at, AIRLINES[install.airline]?.verifySite, dayOf)}
         </div>
       ) : exit ? (
         <div className="text-xs text-muted mt-1">
@@ -249,6 +269,7 @@ export default function NewlyEquippedPage({
           <p className="text-xs text-muted mt-4">
             Dates are when we first saw Starlink on the aircraft.
             {installs.some(listedNotYetVerified) && <> {LISTED_DATE_NOTE}</>}
+            {installs.some((i) => shopExitTimelineOf(i)) && <> {SHOP_EXIT_DATE_NOTE}</>}
             {site.features.methodologyPage && (
               <>
                 {" "}
@@ -307,6 +328,7 @@ export default function NewlyEquippedPage({
           </div>
         </section>
       )}
+      <ClientScriptTag name="newly-equipped" />
     </PageShell>
   );
 }

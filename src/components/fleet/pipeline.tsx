@@ -2,15 +2,18 @@ import { Fragment, type ReactNode } from "react";
 import { aircraftName } from "../../airlines/aircraft-families";
 import { TYPE_DISPLAY } from "../../airlines/aircraft-pages";
 import { AIRLINES } from "../../airlines/registry";
+import { shopExitTimelineOf } from "../../database/shop-exit";
 import type {
   FleetMovement,
   FleetProgressRow,
   FleetProgressTailRow,
   SheetModNote,
+  ShopExitRow,
 } from "../../types";
 import { STATION_NAMES, stationPhrase } from "../../utils/mod-stations";
 import { utcToday } from "../../utils/sheet-mod-note";
 import { EYEBROW, H2, LINK, PANEL, SECTION_WIDE, StatValue } from "../layout";
+import { ShopExitTimelineLine } from "../shop-exit-timeline";
 import { EYEBROW_TEXT } from "../ui/box-classes";
 import { capitalize, fmt, monthDay, pct, shortDate } from "../ui/format";
 import { Meter } from "../ui/meter";
@@ -299,6 +302,55 @@ export function FittingPanel({
   );
 }
 
+/**
+ * United planes counted on a ferry out of a fit line in the last 14 days, one
+ * line each with the ferry, the day we counted it and the day our checks of
+ * united.com first read Starlink on it. A count taken back is not here.
+ */
+export function ShopExitPanel({
+  exits,
+  anchorBase = "",
+  nowSec,
+}: { exits: ShopExitRow[]; anchorBase?: string; nowSec?: number }) {
+  const rows = exits.flatMap((r) => {
+    const timeline = shopExitTimelineOf(r);
+    return timeline ? [{ row: r, timeline }] : [];
+  });
+  if (rows.length === 0) return null;
+  return (
+    <FoldNarrowPanel
+      title="Left the fit line, last 14 days"
+      count={plural(rows.length, "aircraft", "aircraft")}
+    >
+      <ul className="space-y-1">
+        {rows.map(({ row, timeline }) => (
+          <Fragment key={row.tail}>
+            <li className="flex items-baseline gap-2 px-2 py-1 text-sm">
+              <a
+                href={`${anchorBase}#t-${row.tail}`}
+                className="font-mono text-xs text-primary hover:text-accent transition-colors w-16 shrink-0"
+              >
+                {row.tail}
+              </a>{" "}
+              <span className="text-muted w-20 truncate hidden sm:inline shrink-0">
+                {row.aircraft ? aircraftName(row.aircraft) : ""}
+              </span>{" "}
+              <span className="text-secondary min-w-0 flex-1">
+                <ShopExitTimelineLine timeline={timeline} nowSec={nowSec} />
+              </span>
+            </li>{" "}
+          </Fragment>
+        ))}
+      </ul>{" "}
+      <p className="text-xs text-muted mt-2 text-pretty">
+        Each is in our count on the fleet sheet's listing and its ferry out of the line, seen in our
+        flight data. Dates are the fit line's local day. The last is the day our own check first
+        read Starlink, which can be days after the airline's site first showed it.
+      </p>
+    </FoldNarrowPanel>
+  );
+}
+
 const SEGMENT_LABELS: Record<string, string> = {
   mainline_nb: "Mainline narrowbody",
   mainline_wb: "Mainline widebody",
@@ -388,20 +440,24 @@ export function InstallPipelineSection({
   tails,
   movements,
   fitting = [],
+  shopExits = [],
 }: {
   progress: FleetProgressRow[];
   tails: FleetProgressTailRow[];
   movements: FleetMovement[];
   fitting?: SheetModNote[];
+  /** Planes counted on their ferry out of a fit line (FleetPageData.shopExits). */
+  shopExits?: ShopExitRow[];
 }) {
   const totals = progress.filter((r) => r.type_code === "Totals");
   if (totals.length === 0) {
-    // The hangar notes come from the fleet sheet, not the progress workbook,
-    // so they stand without it.
-    if (fitting.length === 0) return null;
+    // The hangar notes come from the fleet sheet and the exits from our own
+    // flight data, not the progress workbook, so they stand without it.
+    if (fitting.length === 0 && shopExits.length === 0) return null;
     return (
       <section className={SECTION_WIDE}>
-        <h2 className={H2}>Install pipeline</h2> <FittingPanel fitting={fitting} />
+        <h2 className={H2}>Install pipeline</h2> <ShopExitPanel exits={shopExits} />{" "}
+        <FittingPanel fitting={fitting} />
       </section>
     );
   }
@@ -523,7 +579,7 @@ export function InstallPipelineSection({
           )}
         </div>
       )}{" "}
-      <FittingPanel fitting={fitting} />{" "}
+      <ShopExitPanel exits={shopExits} /> <FittingPanel fitting={fitting} />{" "}
       {tails.length > 0 && <MovementsPanel movements={movements} foldNarrow />}{" "}
       {stations && <p className="text-xs text-muted mt-3">Install stations: {stations}</p>}
     </section>

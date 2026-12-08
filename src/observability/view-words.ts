@@ -62,6 +62,10 @@ export type FleetPart = (typeof FLEET_PARTS)[number];
 export const SCREEN_WIDTHS = ["narrow", "wide"] as const;
 export type ScreenWidth = (typeof SCREEN_WIDTHS)[number];
 
+/** The newly-equipped log (/newly-equipped) on a screen: the beacon's first
+ * word, then its screen width. "installs narrow" fits the beacon's 16 bytes. */
+export const INSTALL_LOG_WORD = "installs";
+
 /** The hangar's replay of the rollout (src/client/hangar-replay.ts):
  * `started` a play from the first day, `linked` the first play on a page
  * opened at the replay's own address (/fleet/replay), in place of `started`,
