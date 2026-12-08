@@ -30,6 +30,7 @@ import { COUNTERS, metrics } from "../src/observability";
 import { runDiscoveryBatch } from "../src/scripts/fleet-discovery";
 import { runVerifierTick } from "../src/scripts/starlink-verifier";
 import type { FleetStats } from "../src/types";
+import { BROWSER_USER, useHostFacts } from "../src/utils/checking-browser";
 import { makeFreshDb, utc } from "./helpers";
 import { DAY, HOUR, type SimFleet, runClock, seedFleet } from "./united-check-sim";
 
@@ -877,6 +878,96 @@ describe("an aged find on a tail already due, behind a queue the check budget ho
     const stats = await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
     expect(stats.held).toBe("settle");
     expect(t.row().next_check_after).toBe(before);
+    expect(announced(t.tail).length).toBe(0);
+    t.db.close();
+  });
+});
+
+/**
+ * Root with the image's browser user and no setpriv: the checking browser is
+ * refused (no_setpriv), so no United check can run or be counted.
+ */
+function refuseCheckingBrowser(): void {
+  useHostFacts(() => ({
+    platform: "linux",
+    uid: 0,
+    passwd: `browser:x:${BROWSER_USER.uid}:${BROWSER_USER.gid}::/home/browser:/usr/sbin/nologin\n`,
+    setpriv: null,
+    wrapper: "/app/scripts/browser-as-user.sh",
+    binaries: ["/browsers/chrome-headless-shell"],
+    preflight: () => "passed",
+    clearLeftovers: () => {},
+    pause: () => {},
+  }));
+}
+
+// A due find costs no check, so a refused browser does not hold it: the hold's
+// hour would otherwise lapse into a write no feed or notice ever shows.
+describe("a due aged find while the checking browser is refused", () => {
+  afterEach(() => useHostFacts(null));
+
+  test("announced on discovery's first tick, with no United check", async () => {
+    const t = agedOutBehindHeldQueue(3 * HOUR);
+    refuseCheckingBrowser();
+    at(t.agedAt);
+    const stats = await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    expect(stats.checked).toBe(0);
+    expect(t.checks()).toEqual([]);
+    expect(t.spent()).toBe(364);
+    expect(t.row().starlink_status).toBe("confirmed");
+    expect(announced(t.tail).length).toBe(1);
+    expect(noticed(t.tail).length).toBe(1);
+    expect(noticed(t.tail)[0]).toMatch(/UA5000 SFO→EWR/);
+    t.db.close();
+  });
+
+  test("the only due tail, with the budget open: announced, and nothing is read", async () => {
+    const t = agedOutBehindHeldQueue(3 * HOUR);
+    t.db.query("DELETE FROM united_fleet WHERE tail_number = 'N77777'").run();
+    setMeta(t.db, "united_check_budget", "[]", "UA");
+    refuseCheckingBrowser();
+    at(t.agedAt);
+    await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    expect(t.checks()).toEqual([]);
+    expect(t.spent()).toBe(0);
+    expect(t.row().starlink_status).toBe("confirmed");
+    expect(announced(t.tail).length).toBe(1);
+    t.db.close();
+  });
+
+  test("three hours of scrapes and ticks announce it once, and read nothing", async () => {
+    const t = agedOutBehindHeldQueue(3 * HOUR);
+    refuseCheckingBrowser();
+    await scrapesAndTicks(t, t.agedAt, 3);
+    expect(t.checks()).toEqual([]);
+    expect(t.spent()).toBe(364);
+    expect(t.row().starlink_status).toBe("confirmed");
+    expect(announced(t.tail).length).toBe(1);
+    expect(noticed(t.tail).length).toBe(1);
+    expect(toConfirmed().length).toBe(1);
+    t.db.close();
+  });
+
+  test("with no due find, the tick reads nothing and moves no turn", async () => {
+    const t = agedOutBehindHeldQueue(3 * HOUR);
+    setMeta(t.db, "united_check_budget", "[]", "UA");
+    t.db
+      .query(
+        `INSERT INTO starlink_verification_log
+           (tail_number, source, checked_at, has_starlink, wifi_provider, aircraft_type, flight_number, route, error, tail_confirmed, airline)
+         VALUES (?, 'united', ?, 0, 'Viasat', 'Boeing 737-900', 'UA5000', 'SFO-EWR', NULL, 1, 'UA')`
+      )
+      .run(t.tail, T0 - DAY);
+    const turns = () =>
+      t.db.query("SELECT tail_number, next_check_after FROM united_fleet ORDER BY 1").all();
+    const before = turns();
+    refuseCheckingBrowser();
+    at(t.agedAt);
+    const stats = await runDiscoveryBatch(t.db, 1, t.fleet.discovery);
+    expect(stats).toMatchObject({ checked: 0, deferred: 0, held: null });
+    expect(t.checks()).toEqual([]);
+    expect(t.spent()).toBe(0);
+    expect(turns()).toEqual(before);
     expect(announced(t.tail).length).toBe(0);
     t.db.close();
   });

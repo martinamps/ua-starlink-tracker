@@ -622,14 +622,6 @@ export async function runDiscoveryBatch(
     deferred: 0,
     held: null as "settle" | "reconfirm" | null,
   };
-  if (checkingBrowserRefused()) return stats;
-  const planes = getNextPlanesToVerify(db, limit, "UA");
-
-  if (planes.length === 0) {
-    debug("No planes need verification at this time");
-    return stats;
-  }
-
   const verify = async (plane: FleetAircraft) => {
     const result = await verifyPlane(db, plane, deps);
 
@@ -689,8 +681,9 @@ export async function runDiscoveryBatch(
     return false;
   };
 
-  // A due find is announced ahead of the queue and the budget: it costs no
-  // check. It takes the tick, as a deferral does, so no check comes sooner.
+  // A due find is announced ahead of the queue, the budget and the checking
+  // browser: it costs no check. It takes the tick, as a deferral does, so no
+  // check comes sooner.
   for (const plane of dueSameLookFinds(db)) {
     if (!startReadingTail(plane.tail_number)) continue;
     try {
@@ -698,6 +691,13 @@ export async function runDiscoveryBatch(
     } finally {
       doneReadingTail(plane.tail_number);
     }
+  }
+
+  if (checkingBrowserRefused()) return stats;
+  const planes = getNextPlanesToVerify(db, limit, "UA");
+  if (planes.length === 0) {
+    debug("No planes need verification at this time");
+    return stats;
   }
 
   let held: "settle" | "reconfirm" | null = null;
