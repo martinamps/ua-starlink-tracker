@@ -202,7 +202,7 @@ export const UA_REPORTED_CASES: readonly ReportedCase[] = [
     },
     until: "our checks read Starlink on it",
     shown: 'The newly equipped page lists it as "Not confirmed".',
-    ends: "for five days from that flight, even while our checks still read another Wi-Fi system. If our checks still hold a settled reading of another system after those five days, it comes out of the count, and its pages say the count was taken back",
+    ends: "for five days from that flight, even while our checks still read another Wi-Fi system. If our checks have not confirmed Starlink on it by the end of those five days, it comes out of the count, and if they had not read Starlink on it at all, its pages say the count was taken back. A ferry that a later lookup, made before it was due, no longer lists ends the count at once",
   },
 ];
 

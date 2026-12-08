@@ -191,7 +191,24 @@ function settledRowNote(r: TailRecord): string {
     : ` ${reading} is our verdict on the plane; no verdict of ours stands on the listing itself yet.`;
 }
 
+/**
+ * The answer and its note, with a taken-back shop-exit count's correction
+ * after the note whichever case the page is in: waiting for a check, under a
+ * hangar note or contradicted by another provider, it was in our count once.
+ */
 function answerFor(
+  r: TailRecord,
+  site: string,
+  nowSec: number
+): { answer: string; note: string | null } {
+  const shown = caseAnswer(r, site, nowSec);
+  const exit = r.reported?.shop_exit_taken_back;
+  if (!exit) return shown;
+  const correction = shopExitTakenBackNote(exit, site);
+  return { ...shown, note: shown.note ? `${shown.note} ${correction}` : correction };
+}
+
+function caseAnswer(
   r: TailRecord,
   site: string,
   nowSec: number
@@ -242,14 +259,12 @@ function answerFor(
           note: `${count} We have not confirmed that it has Starlink; this page changes when our own check reads it.${before}`,
         };
       }
-      const exit = r.reported?.shop_exit_taken_back;
       return {
         answer: contradictedSentence(tail, site, r.otherWifi),
-        note: `${
+        note:
           reason === "no_wifi"
             ? `${count} Our check has never read Starlink on this plane; this page changes when it does.`
-            : `${count} An airline's site can take several days to show a new install; this page changes when our check agrees.`
-        }${exit ? ` ${shopExitTakenBackNote(exit, site)}` : ""}`,
+            : `${count} An airline's site can take several days to show a new install; this page changes when our check agrees.`,
       };
     }
     case "observed":

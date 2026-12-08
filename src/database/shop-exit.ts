@@ -18,10 +18,15 @@
 import type { Database } from "bun:sqlite";
 import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
 import { airportCountry } from "../utils/airport-geo";
-import { icaoToIata } from "../utils/airport-tz";
-import { info } from "../utils/logger";
+import { airportLocalDate, icaoToIata } from "../utils/airport-tz";
+import { error, info } from "../utils/logger";
 import { STATION_NAMES, stationPhrase } from "../utils/mod-stations";
-import { SHOP_EXIT_LINES, SHOP_EXIT_STANDS_SECS } from "./sql/equipped";
+import {
+  SHOP_EXIT_LINES,
+  SHOP_EXIT_PAIRS,
+  SHOP_EXIT_STANDS_SECS,
+  shopExitStandsSql,
+} from "./sql/equipped";
 import { unixNow } from "./sql/windows";
 
 /** United's ferry block: every exit out of a fit line in Nov 2026 flew one of these. */
@@ -29,15 +34,30 @@ const FERRY_NUMBERS = { min: 3850, max: 3899 } as const;
 
 /**
  * A later sighting of the same ferry, rescheduled, keeps the exit's first
- * sighting; one further apart is another visit.
+ * sighting when it leaves within this span of the departure stored; one
+ * further apart is another visit. The departure such a sighting moves is held
+ * to this span after the first sighting too, so a ferry put back a day at a
+ * time cannot carry the clock on: the slowest reschedule we measured, N17306,
+ * left 1.6 days after it was first seen.
  */
 const SAME_EXIT_SECS = 72 * 3600;
+
+/**
+ * A stored ferry missing from a lookup is taken as withdrawn only while it is
+ * still this far ahead: nearer its time it may have flown and landed between
+ * two lookups, and a lookup lists no landed leg.
+ */
+const WITHDRAWN_MARGIN_SECS = 3 * 3600;
 
 export interface ExitFlightInput {
   flight_number: string | null;
   departure_airport: string;
   arrival_airport: string;
+  /** Scheduled departure. */
   departure_time: number;
+  /** When the flight data has it, the real departure: the clock runs from
+   * when the jet left, not when it was due. */
+  departed_at?: number | null;
 }
 
 export interface ShopExitFlight {
@@ -76,12 +96,13 @@ export function shopExitOf(
     if (!isFerryNumber(f.flight_number) || !(f.departure_time > 0)) continue;
     const station = icaoToIata(f.departure_airport.trim().toUpperCase());
     if (!stations.has(station)) continue;
-    if (best && best.departsAt <= f.departure_time) continue;
+    const departsAt = f.departed_at && f.departed_at > 0 ? f.departed_at : f.departure_time;
+    if (best && best.departsAt <= departsAt) continue;
     best = {
       station,
       to: icaoToIata(f.arrival_airport.trim().toUpperCase()),
       flight: `UA${ferryDigits(f.flight_number)}`,
-      departsAt: f.departure_time,
+      departsAt,
     };
   }
   return best;
@@ -118,7 +139,9 @@ function exitStations(db: Database): Set<string> {
 /**
  * Keep the tail's exit when `flights` (a lookup of the tail's coming legs)
  * holds one. United only, and only for a tail on United's roster. Returns the
- * exit when it is one not seen before.
+ * exit when it is one not seen before. A lookup that no longer lists a stored
+ * ferry still well ahead marks it withdrawn, which ends its count. Never
+ * throws: a fault here must not fail the lookup that carried the legs.
  */
 export function noteShopExit(
   db: Database,
@@ -128,9 +151,27 @@ export function noteShopExit(
   now = unixNow()
 ): ShopExitFlight | null {
   if (airline !== "UA" || flights.length === 0) return null;
-  if (!flights.some((f) => isFerryNumber(f.flight_number))) return null;
-  const exit = shopExitOf(flights, exitStations(db));
-  if (!exit) return null;
+  try {
+    return keepShopExit(db, tail, flights, now);
+  } catch (err) {
+    error(`Shop exit not kept for ${tail}`, err);
+    return null;
+  }
+}
+
+function keepShopExit(
+  db: Database,
+  tail: string,
+  flights: readonly ExitFlightInput[],
+  now: number
+): ShopExitFlight | null {
+  const exit = flights.some((f) => isFerryNumber(f.flight_number))
+    ? shopExitOf(flights, exitStations(db))
+    : null;
+  if (!exit) {
+    noteWithdrawnFerry(db, tail, flights, now);
+    return null;
+  }
   const roster = db
     .query(
       `SELECT uf.aircraft_type,
@@ -141,15 +182,24 @@ export function noteShopExit(
     .get(tail) as { aircraft_type: string | null; listed_type: string | null } | null;
   if (!roster) return null;
   const family = normalizeAircraftType(roster.aircraft_type ?? roster.listed_type);
+  // An exit from a line that counts nothing never replaces one that counts
+  // while it stands: the count would end early, with no correction.
+  const keepsCounting = SHOP_EXIT_PAIRS.has(`${exit.station} ${family}`)
+    ? ""
+    : `AND NOT COALESCE(${shopExitStandsSql("united_fleet", "?4")}, 0)`;
   // The first sighting of an exit keeps its time; a rescheduled ferry moves
-  // only the departure.
+  // only the departure, and a later move stops at SAME_EXIT_SECS past the
+  // first sighting (or where it already stood): a ferry first seen further
+  // ahead than that keeps its own time.
   const res = db
     .query(
       `UPDATE united_fleet SET
          shop_exit_seen_at = CASE WHEN ${SAME_EXIT} THEN shop_exit_seen_at ELSE ?4 END,
-         shop_exit_at = ?1, shop_exit_station = ?2, shop_exit_to = ?5, shop_exit_flight = ?6,
-         shop_exit_family = ?7
-       WHERE tail_number = ?8 AND airline = 'UA'
+         shop_exit_at = CASE WHEN ${SAME_EXIT}
+           THEN MIN(?1, MAX(shop_exit_at, shop_exit_seen_at + ?3)) ELSE ?1 END,
+         shop_exit_station = ?2, shop_exit_to = ?5, shop_exit_flight = ?6,
+         shop_exit_family = ?7, shop_exit_withdrawn_at = NULL
+       WHERE tail_number = ?8 AND airline = 'UA' ${keepsCounting}
        RETURNING shop_exit_seen_at AS seen`
     )
     .get(exit.departsAt, exit.station, SAME_EXIT_SECS, now, exit.to, exit.flight, family, tail) as {
@@ -163,6 +213,32 @@ export function noteShopExit(
   return exit;
 }
 
+/**
+ * A lookup that lists legs past the stored ferry's time but not the ferry,
+ * while the ferry is still well ahead, says it was cancelled or retimed off
+ * the ferry block: the jet has not left the line, so its count ends now.
+ */
+function noteWithdrawnFerry(
+  db: Database,
+  tail: string,
+  flights: readonly ExitFlightInput[],
+  now: number
+): void {
+  const stored = db
+    .query(
+      `SELECT shop_exit_at FROM united_fleet
+       WHERE tail_number = ? AND airline = 'UA' AND shop_exit_withdrawn_at IS NULL
+         AND shop_exit_at > ?`
+    )
+    .get(tail, now + WITHDRAWN_MARGIN_SECS) as { shop_exit_at: number } | null;
+  if (!stored) return;
+  if (!flights.some((f) => f.departure_time >= stored.shop_exit_at)) return;
+  db.query(
+    "UPDATE united_fleet SET shop_exit_withdrawn_at = ? WHERE tail_number = ? AND airline = 'UA'"
+  ).run(now, tail);
+  info(`Shop exit withdrawn: ${tail}, its ferry no longer listed`, { tail });
+}
+
 // ?1 the departure, ?2 the station, ?3 the span one exit's sightings fall in.
 const SAME_EXIT = `shop_exit_at IS NOT NULL AND shop_exit_station IS ?2
            AND ABS(shop_exit_at - ?1) <= ?3`;
@@ -173,6 +249,8 @@ export interface ShopExitFacts {
   to: string | null;
   flight: string | null;
   departsAt: number;
+  /** Set only when a lookup made before the ferry was due no longer listed it. */
+  withdrawnAt?: number;
 }
 
 /** shopExitColumnsSql's columns (sql/equipped.ts). */
@@ -183,6 +261,7 @@ export interface ShopExitColumns {
   shop_exit_station: string | null;
   shop_exit_to: string | null;
   shop_exit_flight: string | null;
+  shop_exit_withdrawn_at?: number | null;
 }
 
 function exitFacts(r: Partial<ShopExitColumns>): ShopExitFacts | null {
@@ -192,6 +271,7 @@ function exitFacts(r: Partial<ShopExitColumns>): ShopExitFacts | null {
     to: r.shop_exit_to ?? null,
     flight: r.shop_exit_flight ?? null,
     departsAt: r.shop_exit_at,
+    ...(r.shop_exit_withdrawn_at != null ? { withdrawnAt: r.shop_exit_withdrawn_at } : {}),
   };
 }
 
@@ -202,38 +282,57 @@ export function shopExitFactsOf(
   return r?.shop_exit === 1 ? exitFacts(r) : null;
 }
 
-/** The facts of an uncounted listing's exit whose count ran out (shopExitEndedSql). */
+/** The facts of an uncounted listing's exit whose count ended (shopExitEndedSql). */
 export function shopExitTakenBackOf(
   r: Partial<ShopExitColumns> & { shop_exit_ended?: number }
 ): ShopExitFacts | null {
   return r.shop_exit_ended === 1 ? exitFacts(r) : null;
 }
 
-const day = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
+/**
+ * The calendar day at the fit line: a 21:00 ferry out of Melbourne, FL on 6
+ * Dec is a 6 Dec ferry, not the 7th it is in UTC. Day five and a correction
+ * are dated the same way, so every date in a note is the station's.
+ */
+const stationDay = (e: Pick<ShopExitFacts, "station">, sec: number) =>
+  airportLocalDate(e.station, sec) ?? new Date(sec * 1000).toISOString().slice(0, 10);
 
 /** "ferry flight UA3875 from MLB (Melbourne, FL) to IAH on 2026-12-06" */
 function exitPhrase(e: ShopExitFacts): string {
   const flight = e.flight ? `ferry flight ${e.flight}` : "a ferry flight";
-  return `${flight} from ${stationPhrase(e.station)}${e.to ? ` to ${e.to}` : ""} on ${day(e.departsAt)}`;
+  return `${flight} from ${stationPhrase(e.station)}${e.to ? ` to ${e.to}` : ""} on ${stationDay(e, e.departsAt)}`;
 }
 
 /**
  * How a shop-exit count is told to a reader while it stands. It names both
  * sources and the day the count ends unless our checks catch up, and
- * promises only what the code does.
+ * promises only what the code does: the count ends on the clock unless our
+ * own reads have confirmed the plane by then (a lasting count, 3 or 5 in
+ * sql/equipped.ts), whether or not a read was made.
  */
 export function shopExitNote(e: ShopExitFacts, site = "united.com"): string {
-  return `Counted on two sources: the community fleet sheet lists this aircraft with Starlink, and our flight data shows it leaving the Starlink installation line on ${exitPhrase(e)}. ${site} does not show Starlink on it yet, which often lags an installation by a few days. If ${site} still shows another provider on ${day(e.departsAt + SHOP_EXIT_STANDS_SECS)}, five days after that flight, the count is taken back.`;
+  return `Counted on two sources: the community fleet sheet lists this aircraft with Starlink, and our flight data shows it leaving the Starlink installation line on ${exitPhrase(e)}. Our checks of ${site} have not confirmed Starlink on it yet; the site often lags an installation by a few days. Unless our checks confirm Starlink on it by ${stationDay(e, e.departsAt + SHOP_EXIT_STANDS_SECS)}, five days after that flight, the count is taken back.`;
 }
 
-/** When a shop-exit count ended: five days after the ferry's departure. */
-export function shopExitEndsAt(e: Pick<ShopExitFacts, "departsAt">): number {
-  return e.departsAt + SHOP_EXIT_STANDS_SECS;
+/** When a shop-exit count ends: five days after the ferry's departure, or
+ * when the ferry was withdrawn. */
+export function shopExitEndsAt(e: Pick<ShopExitFacts, "departsAt" | "withdrawnAt">): number {
+  const fiveDays = e.departsAt + SHOP_EXIT_STANDS_SECS;
+  return e.withdrawnAt != null ? Math.min(e.withdrawnAt, fiveDays) : fiveDays;
 }
 
-/** What the install log and the feed say of a tail whose shop-exit count was taken back. */
+/**
+ * What the install log, the feed and the tail page say of a tail whose
+ * shop-exit count was taken back. It says what our own checks had shown by
+ * then, which shopExitEndedSql makes true: no clean Starlink read before the
+ * end, whether or not a check was made.
+ */
 export function shopExitTakenBackNote(e: ShopExitFacts, site = "united.com"): string {
-  return `Correction (${day(shopExitEndsAt(e))}): we counted this aircraft on the community sheet's listing and our flight data showing it leave the Starlink installation line on ${exitPhrase(e)}. ${site} did not show Starlink on it five days after that flight, so the count was taken back.`;
+  const ended = stationDay(e, shopExitEndsAt(e));
+  if (e.withdrawnAt != null && e.withdrawnAt < e.departsAt + SHOP_EXIT_STANDS_SECS) {
+    return `Correction (${ended}): we counted this aircraft on the community sheet's listing and our flight data showing it due to leave the Starlink installation line on ${exitPhrase(e)}. A later lookup, made before that flight was due, no longer listed it, so the count was taken back.`;
+  }
+  return `Correction (${ended}): we counted this aircraft on the community sheet's listing and our flight data showing it leave the Starlink installation line on ${exitPhrase(e)}. Our checks of ${site} had not read Starlink on it by ${ended}, five days after that flight, so the count was taken back.`;
 }
 
 /** "Melbourne, FL for the 737 MAX 9, and Wichita, KS for the 737-800 and 737 MAX 8":

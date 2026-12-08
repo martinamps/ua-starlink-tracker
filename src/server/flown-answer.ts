@@ -104,7 +104,13 @@ export function flownDepartures(
         starlink,
         starlinkReadAt: flagReadAt(record),
         starlinkAsOfFlight: flagAsOfFlight,
-        listedSince: flagAsOfFlight && starlink !== null ? null : listedSince(record.tail_number),
+        listedSince:
+          (flagAsOfFlight && starlink !== null) || record.starlink_taken_back
+            ? null
+            : listedSince(record.tail_number),
+        ...(record.starlink_taken_back
+          ? { starlinkTakenBack: { on: record.starlink_taken_back_on ?? null } }
+          : {}),
         lastSeen: record.last_seen,
         confirmed,
         near,

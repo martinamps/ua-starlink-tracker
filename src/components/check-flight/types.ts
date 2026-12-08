@@ -248,6 +248,10 @@ export interface FlownDeparture {
   /** The day we found the aircraft on a Starlink list, from its listing as it
    * stands now; set only where the flag does not settle the flight's day. */
   listedSince: string | null;
+  /** The flag was a shop-exit count since taken back (AssignmentLogRow's
+   * starlink_taken_back): `starlink` is null, and the card says why. `on` is
+   * the day the count ended, at the fit line's calendar. Absent otherwise. */
+  starlinkTakenBack?: { on: string | null };
   /** When we last saw it assigned (unix seconds). */
   lastSeen: number;
   /** Still the assignment close to departure, by the calendar feed's rule,

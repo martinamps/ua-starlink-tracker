@@ -44,12 +44,15 @@ import {
   logUnitedCheckFailure,
 } from "../src/scripts/united-verdict";
 import { createApp } from "../src/server/app";
+import { airportLocalDate } from "../src/utils/airport-tz";
 import { makeFreshDb, mcpReq, readableText, req, toolText } from "./helpers";
 
 const HOUR = 3600;
 const NOW = unixNow();
 const HOST = SITES.united.canonicalHost;
 const day = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
+/** The notes date a ferry by the fit line's own calendar: Melbourne, FL here. */
+const mlbDay = (sec: number) => airportLocalDate("MLB", sec) ?? day(sec);
 /**
  * A revenue leg tomorrow at 20:00 UTC, noon in San Francisco: its day is the
  * same on the UTC clock and the airport's, so the dated check finds it at
@@ -433,7 +436,7 @@ describe("what a visitor is told, and the take-back", () => {
     const note = shopExitNote(facts);
     expect(note).toContain("Counted on two sources");
     expect(note).toContain("ferry flight UA3875 from MLB (Melbourne, FL) to IAH");
-    expect(note).toContain(day(departs + 5 * DAY_SEC));
+    expect(note).toContain(mlbDay(departs + 5 * DAY_SEC));
 
     const check = JSON.parse(
       (await get(db, `/api/check-flight?flight_number=UA100&date=${day(revenue)}`)).body
@@ -516,7 +519,7 @@ describe("what a visitor is told, and the take-back", () => {
       flight: "UA3875",
       departsAt: departs,
     });
-    expect(correction).toContain(`Correction (${day(departs + 5 * DAY_SEC)})`);
+    expect(correction).toContain(`Correction (${mlbDay(departs + 5 * DAY_SEC)})`);
     expect(correction).toContain("so the count was taken back");
 
     const check = JSON.parse(
