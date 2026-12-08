@@ -189,7 +189,7 @@ import {
   withLegNote,
 } from "../api/check-flight-core";
 import { buildHubRouteBoard, hubRouteHasData } from "../api/hub-route-board";
-import { type LookupAsker, asLookupAsker } from "../api/lookup-budget";
+import { type LookupAsker, asLookupAsker, lookupShareKey } from "../api/lookup-budget";
 import { VALID_SCOPES, handleMcpRequest, mcpToolIndex, unseenAirports } from "../api/mcp-server";
 import { QATAR_PUBLISHED_DAYS_FORWARD, qatarEquipmentName } from "../api/qatar-status";
 import {
@@ -362,9 +362,12 @@ import { contradictingWifi } from "../database/sql/equipped";
 import { unixNow } from "../database/sql/windows";
 import {
   COUNTERS,
+  classifyActivation,
+  classifyFetchDest,
   classifyLookupCaller,
   classifyMarket,
   classifyPreload,
+  classifyReferringSite,
   classifyRequest,
   classifyVisitSource,
   landingTags,
@@ -470,6 +473,8 @@ import {
   type SocketPeer,
   arrivalPath,
   cameThroughCloudflare,
+  capBucket,
+  capKeyKind,
   clientIp,
   isLocalCaller,
   unforgeableIp,
@@ -855,6 +860,19 @@ function countRequest(
       ...landing,
       market: tags.market,
     });
+    // "other" names no site; this says which one sent it.
+    if (landing.source === "other") {
+      metrics.increment(COUNTERS.LANDING_REFERRER, {
+        tenant: tags.tenant,
+        airline: tags.airline,
+        family: landing.family,
+        page: landing.page,
+        market: tags.market,
+        referrer: classifyReferringSite(req, url),
+        dest: classifyFetchDest(req),
+        activated: classifyActivation(req),
+      });
+    }
   }
 }
 
@@ -9111,8 +9129,11 @@ export function createApp(
     );
   };
 
+  // Keyed by capBucket, like the lookup share: an IPv6 caller is its /64, so
+  // a host handed the whole /64 can't take a fresh address per call and
+  // never meet the limit. It also keeps the map no larger than per address.
   function rateLimited(ip: string, bucket: string, now: number): boolean {
-    const key = `${bucket}:${ip}`;
+    const key = `${bucket}:${capBucket(ip)}`;
     if (now - lastSweep > API_RATE_WINDOW_MS) {
       for (const [k, ts] of ipHits) {
         const kept = ts.filter((t) => now - t < API_RATE_WINDOW_MS);
@@ -9378,6 +9399,9 @@ export function createApp(
           tenant: tenantScope(tenant),
           airline: httpAirlineTag(tenant),
           bucket: limitBucket,
+          // What one count covered: an IPv4 address, an IPv6 /64, or an IPv6
+          // address kept whole. Says how often a shared /64 meets the limit.
+          key_kind: capKeyKind(callerIp),
           ...requestClientTags(req, url),
         };
         // Pages are what search engines index: a DNS-verified Googlebot or
@@ -9434,13 +9458,14 @@ export function createApp(
       flownReportCounts,
     };
     // The surfaces that can start a live FR24 lookup keep a share of them per
-    // caller, and a caller is what the limiter above counts: its meter and the
-    // address. Local calls are unmetered there and keep no share here.
+    // caller: its meter and the address, an IPv6 caller by its /64, which it
+    // could otherwise walk for a fresh share each lookup. Local calls are
+    // unmetered above and keep no share here.
     const asker: LookupAsker | null =
       meterClass === "api" || meterClass === "ext" || meterClass === "mcp"
         ? {
             caller: meterClass === "mcp" ? "mcp" : classifyLookupCaller(req, url),
-            key: local ? null : `${meterClass}:${callerIp}`,
+            key: local ? null : lookupShareKey(meterClass, callerIp),
           }
         : null;
 

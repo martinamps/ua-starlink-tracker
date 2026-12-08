@@ -5,9 +5,9 @@
  * queue places two seconds apart, fifteen lookups a minute. One caller sending
  * a batch took every place, and the next person read "Live assignment lookup
  * is busy" for a flight that could have been verified. Here a caller is the
- * same thing the per-address limiter counts (its bucket and the address), and
- * a caller past its share is answered with the estimate at once, without
- * asking for a queue place.
+ * limiter's bucket and the address, an IPv6 caller by its /64
+ * (lookupShareKey), and a caller past its share is answered with the
+ * estimate at once, without asking for a queue place.
  *
  * The address lives only as a key of the map below: never in a log, a metric
  * tag or the database.
@@ -15,11 +15,23 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { LookupCaller } from "../observability";
+import { capBucket } from "../server/client-ip";
 
 export interface LookupAsker {
   caller: LookupCaller;
-  /** The limiter's bucket and address; null = no share kept (local calls). */
+  /** lookupShareKey; null = no share kept (local calls). */
   key: string | null;
+}
+
+/**
+ * Whose share a lookup comes from: the limiter's bucket and the caller, an
+ * IPv4 address or an IPv6 /64 (capBucket). One home or host is handed a whole
+ * /64, so a caller that took a new address for every lookup started each with
+ * a full share and no hold. People behind one /64, a household, share a share
+ * as they do behind one IPv4 address; a phone is handed a /64 of its own.
+ */
+export function lookupShareKey(meterClass: string, callerIp: string): string {
+  return `${meterClass}:${capBucket(callerIp)}`;
 }
 
 const askers = new AsyncLocalStorage<LookupAsker>();
@@ -204,9 +216,10 @@ export function queueReachMs(
 // since the one filling the queue is held too. A fan-out caller can pay it
 // alone, by passes back to back that run long: with the updater, a pass that
 // Google extended five times lost one lookup of 44, and at half a second a
-// card one extended once lost one of 40. An address new to every lookup
-// still looks like as many people arriving: the replay test names that
-// limit.
+// card one extended once lost one of 40. An IPv4 address new to every lookup
+// still looks like as many people arriving: the replay test names that limit.
+// An IPv6 caller walking its /64 is one caller, with one share and one hold
+// (lookupShareKey).
 export const REFUSED_HOLD_SEC = 60;
 export const SELF_FILLED_PLACES = 2;
 // Whole seconds, so one to two.
@@ -232,7 +245,8 @@ export const REFUSED_RUN_SEC = 15;
 export const REFUSED_RUN_COUNT = 40;
 
 // ~200 bytes a caller. The flight check API sees about a thousand addresses a
-// week, so the cap is only ever met by a flood of new ones.
+// week, so the cap is only ever met by a flood of new ones: new IPv4
+// addresses or new /64s, since one /64 is one caller.
 export const MAX_LOOKUP_CALLERS = 5000;
 const SWEEP_INTERVAL_SEC = 60;
 // A lookup ends within its 9s deadline, 14s if the transport's own guard has

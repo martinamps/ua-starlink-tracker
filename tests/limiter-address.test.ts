@@ -3,16 +3,17 @@
  * count a caller by the proxy-verified address (client-ip.ts unforgeableIp):
  * Cloudflare's cf-connecting-ip when the request came through Cloudflare,
  * else the address that connected to us. Visitors through Cloudflare are
- * still told apart one by one.
+ * still told apart one by one, an IPv6 visitor by its /64 (capBucket).
  */
 import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
-import { LookupBudget } from "../src/api/lookup-budget";
+import { LookupBudget, lookupShareKey } from "../src/api/lookup-budget";
 import { setupTables } from "../src/database/database";
+import { metrics } from "../src/observability/metrics";
 import { API_RATE_LIMIT, createApp } from "../src/server/app";
-import type { SocketPeer } from "../src/server/client-ip";
+import { type SocketPeer, capBucket, capKeyKind } from "../src/server/client-ip";
 import { makeSyntheticDb, req } from "./helpers";
 
 const HOST = SITES.united.canonicalHost;
@@ -178,6 +179,71 @@ describe("visitors through Cloudflare are limited one by one", () => {
   });
 });
 
+describe("the limit counts an IPv6 caller by its /64", () => {
+  // RFC 3849's documentation range: one /64, a new address every call, as a
+  // host handed the whole /64 can.
+  const walk = (i: number) =>
+    `2001:db8:7:1:${(i + 1).toString(16)}::${(((i + 1) * 4099) & 0xffff).toString(16)}`;
+
+  test("a new address in one /64 each call meets the limit", async () => {
+    const s = await statuses(freshApp(), OVER, (i) => viaCloudflare(walk(i), CF_EDGE_V6));
+    expect(s.slice(0, API_RATE_LIMIT)).not.toContain(429);
+    expect(refused(s)).toBe(30);
+  });
+
+  test("so does one connecting from that /64 past Cloudflare", async () => {
+    const s = await statuses(freshApp(), OVER, () => ({}), {
+      requestIP: (() => {
+        let i = 0;
+        return () => ({ address: walk(i++) });
+      })(),
+    });
+    expect(refused(s)).toBe(30);
+  });
+
+  test("the next /64 and an IPv4 caller keep their own counts", async () => {
+    const app = freshApp();
+    await statuses(app, OVER, (i) => viaCloudflare(walk(i), CF_EDGE_V6));
+    for (const other of ["2001:db8:7:2::5", "203.0.113.20"]) {
+      const s = await statuses(app, API_RATE_LIMIT, () => viaCloudflare(other, CF_EDGE_V6));
+      expect(s, other).not.toContain(429);
+    }
+  });
+
+  test("the refusal says what its count covered, never the address", async () => {
+    const tags: Record<string, unknown>[] = [];
+    const spy = spyOn(metrics, "increment").mockImplementation((name, t) => {
+      if (name === "http.rate_limited") tags.push({ ...t });
+    });
+    try {
+      await statuses(freshApp(), API_RATE_LIMIT + 1, (i) => viaCloudflare(walk(i), CF_EDGE_V6));
+      await statuses(freshApp(), API_RATE_LIMIT + 1, () => viaCloudflare("203.0.113.21"));
+    } finally {
+      spy.mockRestore();
+    }
+    expect(tags.map((t) => t.key_kind)).toEqual(["v6_64", "v4"]);
+    for (const t of tags) {
+      for (const v of Object.values(t)) expect(String(v)).not.toMatch(/2001:db8|203\.0\.113/);
+    }
+  });
+
+  test("each kind of key is named by a closed word", () => {
+    expect(capKeyKind("203.0.113.7")).toBe("v4");
+    expect(capKeyKind("::ffff:203.0.113.7")).toBe("v4");
+    expect(capKeyKind("2001:db8:7:1::1")).toBe("v6_64");
+    expect(capKeyKind("64:ff9b::cb00:7107")).toBe("v6_addr");
+    expect(capKeyKind("unknown")).toBe("other");
+  });
+
+  test("callers in ranges whose /64 many share keep one count each", async () => {
+    // NAT64 puts each IPv4 caller in the low bits of one shared /64.
+    const s = await statuses(freshApp(), 3 * API_RATE_LIMIT, (i) =>
+      viaCloudflare(`64:ff9b::c612:${i.toString(16)}`, CF_EDGE_V6)
+    );
+    expect(s).not.toContain(429);
+  });
+});
+
 describe("the crawler exemption reads the same address as the limit", () => {
   const dns = {
     reverse: async (ip: string) =>
@@ -261,5 +327,64 @@ describe("the share of live lookups is kept by the same address", () => {
     expect(new Set(keys)).toEqual(
       new Set(["api:203.0.113.10", "api:203.0.113.11", "api:203.0.113.12"])
     );
+  });
+  test("through Cloudflare, an IPv6 caller taking a new address each lookup holds one share", async () => {
+    // One /64 (RFC 3849's documentation range), a new address every time,
+    // as a host handed the whole /64 can.
+    const keys = await shareKeys((i) =>
+      viaCloudflare(
+        `2001:db8:7:1:${(i + 1).toString(16)}::${((i + 1) * 4099).toString(16)}`,
+        CF_EDGE_V6
+      )
+    );
+    expect(keys.length).toBeGreaterThan(0);
+    expect(new Set(keys)).toEqual(new Set(["api:v6:20010db800070001"]));
+  });
+
+  test("through Cloudflare, two /64s and an IPv4 address are three callers", async () => {
+    const visitors = ["2001:db8:7:1::5", "2001:db8:7:2::5", "203.0.113.10"];
+    const keys = await shareKeys((i) => viaCloudflare(visitors[i], CF_EDGE_V6));
+    expect(new Set(keys)).toEqual(
+      new Set(["api:v6:20010db800070001", "api:v6:20010db800070002", "api:203.0.113.10"])
+    );
+  });
+});
+
+describe("a lookup share's caller is an IPv4 address or an IPv6 /64", () => {
+  test("addresses in one /64 are one caller; another /64 is another", () => {
+    const one = lookupShareKey("api", "2001:db8:7:1::1");
+    expect(lookupShareKey("api", "2001:0db8:0007:0001:ffff:ffff:ffff:ffff")).toBe(one);
+    expect(lookupShareKey("api", "2001:DB8:7:1:a::b")).toBe(one);
+    expect(lookupShareKey("api", "2001:db8:7:2::1")).not.toBe(one);
+    expect(lookupShareKey("api", "2001:db8:8:1::1")).not.toBe(one);
+  });
+
+  test("an IPv4 address is never mistaken for a /64, however it is written", () => {
+    expect(lookupShareKey("api", "203.0.113.7")).toBe("api:203.0.113.7");
+    expect(lookupShareKey("api", "::ffff:203.0.113.7")).toBe("api:203.0.113.7");
+    // The /64 whose top 64 bits read like 203.0.113.7 stays a /64.
+    expect(lookupShareKey("api", "cb00:7107::1")).not.toBe("api:203.0.113.7");
+    expect(capBucket("cb00:7107::1").startsWith("v6:")).toBe(true);
+  });
+
+  test("ranges whose /64 is shared by many callers keep each address apart", () => {
+    // IPv4 in hex inside ::/64, NAT64 and Teredo carry the caller in the low
+    // bits: keyed by /64 they would all be one caller.
+    for (const [a, b] of [
+      ["::ffff:cb00:7107", "::ffff:cb00:7108"],
+      ["64:ff9b::cb00:7107", "64:ff9b::cb00:7108"],
+      ["64:ff9b:1::cb00:7107", "64:ff9b:1::cb00:7108"],
+      ["2001:0:4136:e378:8000:63bf:3fff:fdd2", "2001:0:4136:e378:8000:63bf:3fff:fdd3"],
+    ]) {
+      expect(capBucket(a)).not.toBe(capBucket(b));
+      expect(capBucket(a)).toBe(capBucket(a.toUpperCase()));
+    }
+  });
+
+  test("the meter keeps its own share, and an address it cannot read stays as given", () => {
+    expect(lookupShareKey("ext", "2001:db8:7:1::1")).not.toBe(
+      lookupShareKey("api", "2001:db8:7:1::1")
+    );
+    expect(lookupShareKey("api", "unknown")).toBe("api:unknown");
   });
 });

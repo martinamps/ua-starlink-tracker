@@ -132,10 +132,37 @@ export function unforgeableIp(req: Request, server?: SocketPeer): string {
   return p;
 }
 
+// IPv6 ranges whose /64 is no one site's: IPv4 written as IPv6 (mapped in
+// hex, compatible, loopback) and the translators that put an IPv4 address in
+// the low bits (NAT64's well-known and local prefixes, Teredo). Every caller
+// behind one of these shares its /64, so each keeps its full address.
+const SHARED_V6_64S = new PrefixSet(
+  ["::/64", "64:ff9b::/64", "64:ff9b:1::/48", "2001::/32"].flatMap((cidr) => parseCidr(cidr) ?? [])
+);
+
 /** One cap bucket per caller: an IPv4 address, or an IPv6 /64, since one
- * home or host is handed a whole /64 and can walk it. */
+ * home or host is handed a whole /64 and can walk it. The "v6:" mark keeps a
+ * /64 apart from any IPv4 address. */
 export function capBucket(ip: string): string {
-  const parsed = ipToBigint(bareAddress(ip));
+  const bare = bareAddress(ip);
+  const parsed = ipToBigint(bare);
   if (!parsed) return ip;
-  return parsed.v6 ? `v6:${(parsed.value >> 64n).toString(16)}` : bareAddress(ip);
+  if (!parsed.v6) return bare;
+  if (SHARED_V6_64S.contains(bare)) return `v6:${parsed.value.toString(16)}/128`;
+  return `v6:${(parsed.value >> 64n).toString(16)}`;
+}
+
+/**
+ * Which kind of key capBucket gave a caller, for the limiter's metrics: an
+ * IPv4 address, an IPv6 /64, an IPv6 address kept whole (a shared /64), or
+ * something that isn't an address. Never the address itself.
+ */
+const CAP_KEY_KINDS = ["v4", "v6_64", "v6_addr", "other"] as const;
+type CapKeyKind = (typeof CAP_KEY_KINDS)[number];
+
+export function capKeyKind(ip: string): CapKeyKind {
+  const parsed = ipToBigint(bareAddress(ip));
+  if (!parsed) return "other";
+  if (!parsed.v6) return "v4";
+  return capBucket(ip).endsWith("/128") ? "v6_addr" : "v6_64";
 }

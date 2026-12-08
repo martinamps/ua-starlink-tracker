@@ -40,6 +40,9 @@
  *                    settle | reconfirm (closed unions in united-check-budget.ts) (2, 2);
  *                    united_check.due_no_flight carries class alone
  *   bucket:          api | mcp | page — http.rate_limited only (the limiter's meter) (3)
+ *   key_kind:        v4 | v6_64 | v6_addr | other — http.rate_limited and
+ *                    http.rate_limit_exempt only: what one limiter count
+ *                    covered (client-ip.ts capKeyKind)                   (4)
  *   address_group:   http.body_unsized only: cloudflare | no_peer | local |
  *                    no_hop | unlisted_edge | direct | other
  *                    (normalizeArrivalPath, the same words as
@@ -80,6 +83,12 @@
  *                    reddit | x | facebook | instagram | threads |
  *                    linkedin | youtube | bluesky | hackernews |
  *                    flyertalk                                       (+10)
+ *   referrer:        landing.referrer only (classifyReferringSite): a
+ *                    registrable domain in one of 20 per-process slots |
+ *                    none | utm | ip | invalid | unlisted            (≤25)
+ *   dest, activated: landing.referrer only: document | iframe | empty |
+ *                    other | none (classifyFetchDest); yes | no
+ *                    (classifyActivation)                             (5, 2)
  *   market:          http.request only (classifyMarket): home | abroad |
  *                    unknown, against the site's home market      (3)
  *   preload:         http.request only (classifyPreload): none | prefetch |
@@ -441,8 +450,10 @@ export function requestClientTags(req: Request, url: URL): Tags {
 
 /**
  * Where a request came from, as one of twenty fixed words. The referrer, origin
- * and utm_source are read here and nowhere else, and only the word leaves:
- * no host, path or query of the referring page reaches a metric, span or log.
+ * and utm_source are read here and in classifyReferringSite, and only words
+ * leave: no path or query of the referring page reaches a metric, span or log,
+ * and no host but the registrable domain classifyReferringSite gives to
+ * `landing.referrer` for an "other" arrival.
  *
  * A social arrival carries its network's name when the network is one of
  * ten, as `social-<network>`; every other social site stays `social`. All of
@@ -695,6 +706,180 @@ function visitSourceByRule(req: Request, url: URL, clientClass: string): VisitSo
   if (fetchSite === "same-origin" || fetchSite === "same-site") return "own";
   if (referred || utm || fetchSite === "cross-site") return "other";
   return fetchSite === "none" ? "direct" : "none";
+}
+
+// ============ Referring site ============
+
+/**
+ * `referrer` on `landing.referrer`: which site sent an arrival that
+ * classifyVisitSource could only call "other". The one exception to "only the
+ * word leaves": the referring host's registrable domain (forum.example.co.uk
+ * → example.co.uk), never its subdomain, path, query or anything about the
+ * person, and only on those arrivals. A fixed word otherwise:
+ *   none     no Referer or Origin: the other site withheld it
+ *            (rel="noreferrer", a no-referrer policy, a redirect that set one)
+ *   utm      no referrer, only a utm_source naming nobody we know
+ *   ip       a bare address in place of a host
+ *   invalid  a Referer that is not an http(s) address with a host
+ *   unlisted a domain past the slots below, or seen once so far
+ *
+ * The domains are held to REFERRING_SITE_SLOTS per process: a domain takes a
+ * slot on its second arrival, so a one-off or forged Referer never takes one,
+ * and once the slots are full every new domain reads `unlisted` until the next
+ * start. An Android app's referrer names its package where a site would name a
+ * host; it reads `android/<package>`, through the same slots.
+ */
+export const REFERRING_SITE_SLOTS = 20;
+const REFERRING_SITE_WORDS = ["none", "utm", "ip", "invalid", "unlisted"] as const;
+const REFERRING_SITE_WORD_SET: ReadonlySet<string> = new Set(REFERRING_SITE_WORDS);
+// Candidates seen once; cleared when full so the set stays bounded too.
+const REFERRING_SITE_CANDIDATES = 256;
+
+// Public suffixes under which every name is a different owner. The country
+// second levels (co.uk, com.au) are the rule below; these are the hosting
+// suffixes most likely to carry a link, where the registrable domain is the
+// name in front of the suffix (someone.github.io, not github.io).
+const SHARED_SUFFIXES: ReadonlySet<string> = new Set([
+  "github.io",
+  "gitlab.io",
+  "vercel.app",
+  "netlify.app",
+  "pages.dev",
+  "workers.dev",
+  "web.app",
+  "firebaseapp.com",
+  "herokuapp.com",
+  "blogspot.com",
+  "wordpress.com",
+  "substack.com",
+  "tumblr.com",
+  "neocities.org",
+  "glitch.me",
+  "onrender.com",
+  "fly.dev",
+  "translate.goog",
+]);
+// A two-letter country code's generic second level: example.co.uk, example.com.au.
+const COUNTRY_SECOND_LEVELS: ReadonlySet<string> = new Set([
+  "co",
+  "com",
+  "net",
+  "org",
+  "gov",
+  "edu",
+  "ac",
+  "or",
+  "ne",
+  "go",
+  "gob",
+  "nic",
+]);
+const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const ANDROID_PACKAGE = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/;
+const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+
+/** The registrable domain of `host`, or a fixed word when it has none. */
+export function registrableDomain(host: string): string {
+  const h = host.toLowerCase().replace(/\.$/, "");
+  if (!h || h.length > 253) return "invalid";
+  if (IPV4.test(h) || h.startsWith("[")) return "ip";
+  const labels = h.split(".");
+  if (labels.length < 2 || !labels.every((l) => LABEL.test(l))) return "invalid";
+  const last2 = labels.slice(-2).join(".");
+  let take = 2;
+  if (SHARED_SUFFIXES.has(last2)) take = 3;
+  else if (labels.at(-1)?.length === 2 && COUNTRY_SECOND_LEVELS.has(labels.at(-2) ?? "")) take = 3;
+  if (labels.length < take) return "invalid";
+  return labels.slice(-take).join(".");
+}
+
+/** A raw Referer or Origin value's site, before the slots; null when it names nothing. */
+function siteOfReferrerHeader(raw: string | null): string | null {
+  if (!raw || raw === "null") return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return "invalid";
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (parsed.protocol === "android-app:") {
+    return ANDROID_PACKAGE.test(host) && host.length <= 100 ? `android/${host}` : "invalid";
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "invalid";
+  if (!host) return "invalid";
+  return registrableDomain(host);
+}
+
+/** The process's slots for named referring sites. */
+export class ReferringSiteSlots {
+  private readonly named = new Set<string>();
+  private readonly seenOnce = new Set<string>();
+
+  constructor(private readonly slots: number = REFERRING_SITE_SLOTS) {}
+
+  /** `site` itself once it holds a slot, else `unlisted`. Fixed words pass through. */
+  admit(site: string): string {
+    if (REFERRING_SITE_WORD_SET.has(site) || this.named.has(site)) return site;
+    if (this.named.size >= this.slots) return "unlisted";
+    if (this.seenOnce.has(site)) {
+      this.seenOnce.delete(site);
+      this.named.add(site);
+      return site;
+    }
+    if (this.seenOnce.size >= REFERRING_SITE_CANDIDATES) this.seenOnce.clear();
+    this.seenOnce.add(site);
+    return "unlisted";
+  }
+
+  /** Holds a tag value to the words and the domains that hold a slot. */
+  normalize(raw: string | null | undefined): string {
+    if (!raw) return "unlisted";
+    return REFERRING_SITE_WORD_SET.has(raw) || this.named.has(raw) ? raw : "unlisted";
+  }
+}
+
+const referringSites = new ReferringSiteSlots();
+
+/**
+ * The `referrer` word for an arrival classified "other": the Referer's site,
+ * else the Origin's, else none (or utm, when a utm_source was all it carried).
+ */
+export function classifyReferringSite(
+  req: Request,
+  url: URL,
+  slots: ReferringSiteSlots = referringSites
+): string {
+  const site =
+    siteOfReferrerHeader(req.headers.get("referer")) ??
+    siteOfReferrerHeader(req.headers.get("origin")) ??
+    (url.searchParams.get("utm_source")?.trim() ? "utm" : "none");
+  return slots.normalize(slots.admit(site));
+}
+
+/**
+ * `dest` on `landing.referrer`: what the browser loaded the page into, from
+ * Sec-Fetch-Dest. A click or a typed address is a `document`; a page that
+ * shows ours in a frame is an `iframe` (our pages refuse frames, so the
+ * visitor saw nothing); a script's fetch() is `empty`. `none` when the header
+ * is absent (Safari before 16.4, most scripts).
+ */
+export const FETCH_DESTS = ["document", "iframe", "empty", "other", "none"] as const;
+export type FetchDest = (typeof FETCH_DESTS)[number];
+
+export function classifyFetchDest(req: Request): FetchDest {
+  const raw = req.headers.get("sec-fetch-dest")?.trim().toLowerCase();
+  if (!raw) return "none";
+  if (raw === "document" || raw === "empty") return raw;
+  if (raw === "iframe" || raw === "frame") return "iframe";
+  return "other";
+}
+
+/** `activated` on `landing.referrer`: yes when Sec-Fetch-User says a person's
+ * click or keypress started the navigation, no otherwise (a script, a frame,
+ * a redirect a page made by itself, or a browser that doesn't send it). */
+export function classifyActivation(req: Request): "yes" | "no" {
+  return req.headers.get("sec-fetch-user")?.trim() === "?1" ? "yes" : "no";
 }
 
 // ============ Market ============
@@ -1303,6 +1488,14 @@ export const COUNTERS = {
   // social | link | other), market
   LANDING: "landing",
 
+  // One per LANDING whose source is other: which site sent it, the one thing
+  // `other` can't say — tags: LANDING's own (tenant, airline, family, page,
+  // market), referrer (classifyReferringSite: a registrable domain holding
+  // one of REFERRING_SITE_SLOTS, or none | utm | ip | invalid | unlisted),
+  // dest (classifyFetchDest: document | iframe | empty | other | none) and
+  // activated (classifyActivation: yes | no)
+  LANDING_REFERRER: "landing.referrer",
+
   // A Host header that is not a host at all, answered 400 before any tenant
   // or route exists to tag — tags: method, airline (always "unknown").
   // A well-formed Host we don't serve is a 421 and is not counted here.
@@ -1320,8 +1513,9 @@ export const COUNTERS = {
   // A new SEC filing surfaced for anchor review — tags: company, form, airline
   SEC_FILING_SEEN: "sec.filing_seen",
 
-  // Per-IP rate limit triggered on a metered surface — tags: route, tenant,
-  //   airline, bucket (api|mcp|page), client_class, ext_version (extension
+  // Per-caller rate limit (an IPv4 address or an IPv6 /64) triggered on a
+  //   metered surface — tags: route, tenant, airline, bucket (api|mcp|page),
+  //   key_kind, client_class, ext_version (extension
   //   traffic), fetch_purpose (an assistant company's fetchers)
   HTTP_RATE_LIMITED: "http.rate_limited",
   // Over the page limit but served: a reverse-DNS-verified search crawler —
