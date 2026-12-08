@@ -43,14 +43,17 @@ export const LIVE_TV_TARGET_FACT =
  * said today. */
 const LIVE_TV_TARGET_STAMP = LIVE_TV_TARGET_FACT ? factStamp(LIVE_TV_TARGET_FACT) : null;
 
-/** The last day of the month DISH and United named for the end of live
- * football, "through Super Bowl LXI in February 2027": the release names the
- * month, not the day. */
-export const LIVE_TV_SEASON_BY = "2027-02-28";
+/** DISH and United named the end of live football as "Super Bowl LXI in
+ * February 2027", and neither release gives its day. The NFL's own event page
+ * (nfl.com/news/super-bowl-lxi-event-info-overview, read December 8, 2026)
+ * gives it: Sunday, February 14, 2027, at SoFi Stadium in Inglewood. Kickoff
+ * is that evening, Pacific time, so the game ends early on February 15 by
+ * UTC, the clock goals read; the day after the game's own is the last one. */
+export const LIVE_TV_SEASON_BY = "2027-02-15";
 
 /** What DISH and United said of live TV, dated and in the past tense, so it
- * never calls February 2027 ahead once it is over; from March 1, 2027 it says
- * we hold nothing later. */
+ * never calls February 2027 ahead once the game is over; from February 16,
+ * 2027 it says we hold nothing later. */
 export function liveTvSaid(nowMs: number = Date.now()): string {
   const said =
     "DISH and United said on September 17, 2026 that DISH would stream live TV, including football, to seatback screens on Starlink aircraft on domestic flights through Super Bowl LXI in February 2027.";
@@ -109,7 +112,7 @@ export function liveTvFaq(nowMs: number = Date.now()): Array<{ q: string; a: str
   return [
     {
       q: "Can I watch live football on my United flight?",
-      // Past February 2027 the plain "Yes" would claim a season nobody has
+      // Past Super Bowl LXI the plain "Yes" would claim a season nobody has
       // told us of, so the answer is what was said, and that its date has passed.
       a: deadlinePassed(LIVE_TV_SEASON_BY, nowMs)
         ? `${said} ${NO_LATER_WORD}`

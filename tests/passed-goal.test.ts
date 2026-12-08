@@ -10,7 +10,9 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { NO_LATER_WORD, passedGoalNote, passedGoalSuffix } from "../src/airlines/fact-goal";
+import { freeTermsAnnounced } from "../src/airlines/free-terms";
 import {
   AIRLINE_FACTS,
   type FactGoal,
@@ -19,6 +21,7 @@ import {
   factStamp,
   formatFactDate,
 } from "../src/airlines/rollout-facts";
+import { factsHeadline } from "../src/components/airlines-page";
 
 const at = (iso: string) => Date.parse(iso);
 const goal = (...goals: FactGoal[]): Pick<RolloutFact, "goals" | "superseded"> => ({ goals });
@@ -347,5 +350,127 @@ describe("a typed sentence names its year", () => {
       lines.filter((l) => l.opens).map((l) => `${slug}: ${l.opens}`)
     );
     expect(listed.filter((line) => !used.has(line))).toEqual([]);
+  });
+});
+
+// A summary, a status label and a headline carry no goal, so no note follows
+// them once a date they name is over: "Installs begin early 2027" and "From
+// Q1 2027" would read as ahead for good. Each names a time from 2027 on only
+// as said: a summary in the past tense beside the day it was said, a label or
+// headline after the word "announced". Neither says the date was missed: it
+// says what was said, true at any clock.
+describe("a hub line names a date from 2027 on only as said", () => {
+  const LATER = /\b(?:202[7-9]|20[3-9]\d)\b/;
+  /** Words that put a time ahead of the reader as of today. "Would begin",
+   * "were to start" and "expected" say what was then ahead, and pass. */
+  const AHEAD_NOW =
+    /\b(?:will|shall|expects|plans|aims|targets|intends|hopes|begins|starts|comes|continues|completes|completing|(?:is|are) (?:due|expected|planned|set|scheduled|slated|targeted|on track|to))\b|\buntil then\b|(?<!\b(?:to|would|could|then) )\b(?:begin|start|finish)\b/i;
+  const MONTHS =
+    "January|February|March|April|May|June|July|August|September|October|November|December";
+  /** "October 8, 2026", "7 April 2026", "July 2026": the day or month it was said. */
+  const SAID_ON = new RegExp(`\\b(?:\\d{1,2} )?(${MONTHS})(?: \\d{1,2},)? (20\\d\\d)\\b`, "g");
+  const saidBy = (text: string, nowMs: number) =>
+    [...text.matchAll(SAID_ON)].some(
+      ([, month, year]) => Date.parse(`${month} 1, ${year} UTC`) <= nowMs
+    );
+  /** An entry an open pull request of the owner's rewrites: its words are theirs. */
+  const LEFT: Record<string, string> = {
+    "virgin-atlantic": "left for the owner's open Virgin Atlantic pull request",
+    "jin-air": "left for the owner's open Jin Air pull request",
+  };
+
+  /** A summary's sentences that name a later time and are not said as said. */
+  function summaryMisses(summary: string, nowMs: number): string[] {
+    const out: string[] = [];
+    for (const sentence of summary.split(/(?<=\.)\s+/)) {
+      if (!LATER.test(sentence)) continue;
+      const ahead = sentence.match(AHEAD_NOW);
+      if (ahead) out.push(`"${ahead[0]}" in: ${sentence}`);
+      // A sentence that goes on from the one before says "then".
+      else if (!saidBy(sentence, nowMs) && !(/\bthen\b/.test(sentence) && saidBy(summary, nowMs)))
+        out.push(`no day it was said in: ${sentence}`);
+    }
+    return out;
+  }
+
+  /** A label's or headline's later time, where it is not after "announced". */
+  function labelMisses(label: string): string[] {
+    if (!LATER.test(label)) return [];
+    const ahead = label.match(AHEAD_NOW);
+    if (ahead) return [`"${ahead[0]}" in: ${label}`];
+    const year = label.match(LATER) as RegExpMatchArray;
+    return /\bannounced\b/i.test(label.slice(0, year.index)) ? [] : [`not as announced: ${label}`];
+  }
+
+  test("the rule reads the lines that went stale, and passes their rewording", () => {
+    const now = Date.parse("2026-12-08T00:00:00Z");
+    for (const stale of [
+      "Starlink agreement announced June 15, 2026: installs start in 2027 on the 32 Boeing 737s.",
+      "KLM chose Starlink for free Wi-Fi on intercontinental flights from mid-2027, rolled out in phases.",
+      "Turkey's transport minister said in May 2026 that a Türksat service is planned for the fleet in 2027.",
+      "Air New Zealand said on November 30, 2026 that free Starlink Wi-Fi comes to its domestic jets from early 2027.",
+      "Delta chose Amazon Leo for an initial 500 aircraft from 2028. Until then, Delta Sync runs on Viasat.",
+      "Southwest said on March 3, 2027 that it expects every aircraft by fall 2027.",
+      "Said on January 5, 2031 that the whole fleet would have it by 2032.",
+    ])
+      expect(summaryMisses(stale, now), stale).not.toEqual([]);
+    for (const said of [
+      "El Al announced a Starlink agreement on June 15, 2026: installs were to start in 2027 on the 32 Boeing 737s.",
+      "Air France had it on 70% of its fleet as of November 3, 2026. It then aimed for the whole fleet in 2027.",
+      "Jetstar's refit, it said on 7 April 2026, would continue through to late-2027.",
+      "Delta said on March 31, 2026 that installs would begin in 2028.",
+    ])
+      expect(summaryMisses(said, now), said).toEqual([]);
+    for (const stale of [
+      "Installs begin early 2027",
+      "From Q1 2027",
+      "Expected in 2027",
+      "Does Southwest Have Starlink? Rolling Out — Whole Fleet by Fall 2027",
+      "Announced, installs begin in 2027",
+    ])
+      expect(labelMisses(stale), stale).not.toEqual([]);
+    for (const said of [
+      "Announced, installs from early 2027",
+      "Announced for 2027",
+      "Does Southwest Have Starlink? Rolling Out — Whole Fleet Announced for Fall 2027",
+      "Chose Amazon Leo",
+    ])
+      expect(labelMisses(said), said).toEqual([]);
+  });
+
+  test("no summary, status label, headline or brand pill states a time from 2027 on as ahead", () => {
+    const misses: string[] = [];
+    for (const entry of AIRLINE_FACTS) {
+      if (LEFT[entry.slug]) continue;
+      for (const m of summaryMisses(entry.summary, Date.now())) misses.push(`${entry.slug}: ${m}`);
+      const labels = [
+        entry.statusLabel,
+        factsHeadline(entry),
+        entry.title ?? "",
+        entry.insteadOf ?? "",
+        entry.ownBrand?.starts ?? "",
+        ...Object.values(entry.brandCodes ?? {}).flatMap((b) => [
+          b.starts ?? "",
+          b.standing?.statusLabel ?? "",
+        ]),
+        ...(entry.sharedCodeBrands ?? []).map((b) => b.statusLabel),
+      ];
+      for (const label of labels)
+        for (const m of labelMisses(label)) misses.push(`${entry.slug}: ${m}`);
+    }
+    expect(
+      misses,
+      "date it as said: a summary in the past tense beside the day it was said, a label after 'Announced'"
+    ).toEqual([]);
+  });
+
+  test("an announced start is printed as announced, wherever free terms print it", () => {
+    const dated = freeTermsAnnounced().filter((row) => LATER.test(row.starts ?? ""));
+    expect(dated.length).toBeGreaterThan(0);
+    for (const row of dated) expect(row.starts, row.slug).not.toMatch(AHEAD_NOW);
+    expect(readFileSync("src/components/free-terms-page.tsx", "utf8")).toContain(
+      '"Announced start"'
+    );
+    expect(readFileSync("src/api/airline-status.ts", "utf8")).toContain("Announced start: ");
   });
 });

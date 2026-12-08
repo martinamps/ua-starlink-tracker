@@ -284,7 +284,7 @@ function freeTermsLines(entry: AirlineFactsEntry): string[] {
       )
       .join("; ");
     const bound = row.starts
-      ? ` Starts: ${sentence(row.starts)}`
+      ? ` Announced start: ${sentence(row.starts)}`
       : row.limit
         ? ` Limits: ${sentence(row.limit)}`
         : "";

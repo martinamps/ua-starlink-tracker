@@ -466,24 +466,26 @@ describe("sentences that pass during 2027 and after", () => {
     expect(latam.fact).not.toMatch(/\bwill\b/);
   });
 
-  // DISH's season ran "through Super Bowl LXI in February 2027". The page's
-  // own line and its first answer are dated and in the past tense, and from
-  // March 1, 2027 say that the date has passed; the answer's plain "Yes"
-  // stops there, since no word of a later season is held.
-  test("/live-tv: DISH's season is dated, and said as passed from March 2027", async () => {
+  // DISH's season ran "through Super Bowl LXI in February 2027", which the
+  // NFL plays on February 14, 2027, ending early February 15 by UTC. The
+  // page's own line and its first answer are dated and in the past tense, and
+  // from February 16, 2027 say that the date has passed; the answer's plain
+  // "Yes" stops there, since no word of a later season is held.
+  test("/live-tv: DISH's season is dated, and said as passed after Super Bowl LXI", async () => {
     const ua = SITES.united.canonicalHost;
     const said =
       "DISH and United said on September 17, 2026 that DISH would stream live TV, including football, to seatback screens on Starlink aircraft on domestic flights through Super Bowl LXI in February 2027.";
     const liveTv = async (iso: string) =>
       (await text(at(iso).app, "/live-tv", ua)).replace(/<[^>]+>/g, "");
-    for (const iso of [BEFORE_TURN, "2027-02-28T23:59:59Z"]) {
+    // The game's last quarter, Pacific evening, is past midnight UTC.
+    for (const iso of [BEFORE_TURN, "2027-02-15T03:30:00Z", "2027-02-15T23:59:59Z"]) {
       const page = await liveTv(iso);
       expect(page, iso).toContain(said);
       expect(page, iso).not.toContain(`${said} ${DEFAULT_NOTE}`);
       expect(page, iso).toContain("Yes, if the aircraft is a United mainline jet");
       expect(page, iso).not.toMatch(/DISH streams/);
     }
-    const after = await liveTv("2027-03-01T00:00:00Z");
+    const after = await liveTv("2027-02-16T00:00:00Z");
     expect(after).toContain(`${said} ${DEFAULT_NOTE}`);
     expect(after).toContain(`through Super Bowl LXI in February 2027. ${DEFAULT_NOTE}`);
     expect(after).not.toContain("Yes, if the aircraft is a United mainline jet");
