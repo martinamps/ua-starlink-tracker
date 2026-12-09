@@ -165,12 +165,14 @@ const AIRBUS_NEO_CODE = /^a(19|20|21)n$/;
  * ("AA777", "B6 1717"), a registration ("N717JL", "N7378A") or a phrase
  * ("gate A320") would light a row instead of hearing that nothing matches.
  *
- * The model is read as typed: a digit straight after it, or a space among its
- * digits, makes it a flight. Aegean is A3, so "A3201" and "A3 210" are its
- * flights; a variant puts a hyphen, a space or a mark after the model
- * ("A320-251N", "A320 251N", "A320neo").
+ * The model is read as typed: a space among its digits, or a digit straight
+ * after it that does not start a three-digit series, makes it a flight.
+ * Aegean is A3 and at most four digits, so "A3201" and "A3 210" are its
+ * flights; a variant puts a hyphen, a space, a mark or a whole series after
+ * the model ("A320-251N", "A320 251N", "A320neo", "a320200", "777300er").
  */
-const TYPE_MODEL = /^(?:(?:a ?\d{3}|a ?\d\dn|(?:b ?)?7\d7|e[- ]?\d{3})(?!\d)|emb|erj|crj)/;
+const TYPE_MODEL =
+  /^(?:(?:a ?\d{3}|a ?\d\dn|(?:b ?)?7\d7|e[- ]?\d{3})(?!\d(?!\d{2}(?!\d)))|emb|erj|crj)/;
 const TYPE_MARKS = /^(?:[-\d]|neo|ceo|max|er|lr|sc|nx|x|n)*$/;
 const unspaced = (s: string) => s.replace(/\s+/g, "");
 

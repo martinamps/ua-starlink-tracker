@@ -258,9 +258,13 @@ describe("resolveFleetQuery: types", () => {
     ]) {
       expect(resolveFleetQuery(q, wide), q).toMatchObject({ kind: "none", reason: "no_match" });
     }
-    // While a variant's own marks still find its row.
+    // While a variant's own marks still find its row, with or without a
+    // hyphen before the series.
     for (const [q, row] of [
       ["777-300er", "777"],
+      ["777300er", "777"],
+      ["a320200", "A320"],
+      ["a321211", "A321"],
       ["717-200", "717"],
       ["Boeing 787-10", "787"],
     ]) {
