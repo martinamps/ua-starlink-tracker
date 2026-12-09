@@ -14,7 +14,7 @@ import { aircraftName } from "../airlines/aircraft-families";
 import { buildAirlineFlightNumberVariants } from "../airlines/flight-number";
 import type { AirlineConfig } from "../airlines/registry";
 import { formatFactDate } from "../airlines/rollout-facts";
-import { fleetLabel, recentFlights } from "../components/route-flights-copy";
+import { fleetLabel, flownLabel, recentFlights } from "../components/route-flights-copy";
 import {
   approxShare,
   bandLabel,
@@ -128,6 +128,13 @@ export interface RouteFlightRow {
    * fleet, no type of this leg's: the band ("mainline 737/787"), and the
    * airline whose own chart counted it on `as_of`, or null for our list. */
   fleet_share: RouteFleetShare | null;
+  /** Set when the odds are this leg's own departures priced on the airline's
+   * own chart (chartLegShare): a Starlink plane seen flying it counts as one,
+   * the types lookups found on the rest count at the chart's share among the
+   * aircraft we don't name. `per` is whose chart, `as_of` its date where
+   * the answer carries it. Not a type's share alone, so the row doesn't read
+   * "by type". */
+  flown_share: { per: string; as_of: string | null } | null;
   enough_history: boolean;
   /** The forecast: "93%", "~100%", "Not enough history". */
   odds_label: string;
@@ -213,6 +220,7 @@ interface Odds {
   odds_label: string;
   aircraft: string[] | null;
   fleet_share: RouteFleetShare | null;
+  flown_share: RouteFlightRow["flown_share"];
 }
 
 const NO_HISTORY: Odds = {
@@ -227,6 +235,7 @@ const NO_HISTORY: Odds = {
   odds_label: "Not enough history",
   aircraft: null,
   fleet_share: null,
+  flown_share: null,
 };
 
 /**
@@ -271,6 +280,7 @@ function legOdds(
       odds_label: history ? probLabel(p) : `~${flightLabel(p, s.observations)}`,
       aircraft: leg.aircraft,
       fleet_share: null,
+      flown_share: null,
     };
   }
   const answer = carrierPrediction(cfg, reader, flightNumber, {
@@ -296,6 +306,7 @@ function legOdds(
       odds_label: byChart > 0 ? approxShare(byChart) : "None",
       aircraft: null,
       fleet_share: null,
+      flown_share: null,
     };
   }
   return {
@@ -310,7 +321,19 @@ function legOdds(
     odds_label: s.probability === null ? "Depends on aircraft" : approxShare(s.probability),
     aircraft: null,
     fleet_share: fleetShare(cfg, answer),
+    flown_share: s.probability === null ? null : flownShare(cfg, answer),
   };
+}
+
+/** The number's own departures priced on the airline's chart, where that is
+ * the answer (sightedAnswer, the only answer read from logged departures). */
+function flownShare(cfg: AirlineConfig, answer: CarrierPrediction): RouteFlightRow["flown_share"] {
+  if (answer.kind !== "penetration" && answer.kind !== "no_model") return null;
+  if (answer.aircraft?.basis !== "logged") return null;
+  const asOf =
+    answer.aircraft.count?.asOf ??
+    (answer.kind === "penetration" && !answer.pen.synthetic ? answer.pen.chart?.asOf : null);
+  return { per: cfg.shortName, as_of: asOf ?? null };
 }
 
 /** The band's fleet-wide share, where that is the whole answer. A fixed band
@@ -456,7 +479,9 @@ function summaryOf(r: Omit<RouteFlightRow, "summary">): string {
         ? `${r.odds_label} Starlink odds from ${recentFlights(r)}.`
         : r.fleet_share
           ? `${r.odds_label} Starlink odds across the ${fleetLabel(r.fleet_share)}.`
-          : `${r.odds_label} Starlink odds by aircraft type.`;
+          : r.flown_share
+            ? `${r.odds_label} Starlink odds from ${flownLabel(r.flown_share)}.`
+            : `${r.odds_label} Starlink odds by aircraft type.`;
   const a = r.assignment;
   if (!a) return odds;
   return `${odds} ${a.label} · ${a.starlink === "none" ? "No Starlink" : "Starlink"}.`;
@@ -554,6 +579,10 @@ export function buildRouteFlightBoard(
       enough_history: odds.enough_history,
       odds_label: odds.odds_label,
       fleet_share: odds.fleet_share,
+      flown_share:
+        chart && odds.probability === chart.share
+          ? { per: cfg.shortName, as_of: chart.asOf }
+          : odds.flown_share,
       aircraft_types: odds.aircraft ?? loggedTypes(days),
       assignment,
       page: flightPage(cfg, reader, fn, origin, destination, date, nowSec),

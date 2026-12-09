@@ -171,7 +171,7 @@ describe("Alaska route board: odds by aircraft type from Alaska's chart", () => 
     expect(r.enough_history).toBe(true);
     expect(r.odds_label).toBe("~40%");
     expect(r.aircraft_types).toEqual(["737 MAX 9"]);
-    expect(r.summary).toBe("~40% Starlink odds by aircraft type.");
+    expect(r.summary).toBe("~40% Starlink odds from its flights and Alaska's chart.");
   });
 
   test("a 737-800 leg reads none, as the chart counts none connected", () => {
@@ -408,12 +408,26 @@ describe("Alaska's mainline share comes from Alaska's own chart", () => {
     expect(r.summary).toBe("~28% Starlink odds across the mainline 737/787 fleet, per Alaska.");
     const typed = row(board(db), "AS100");
     expect(typed.fleet_share).toBeNull();
-    expect(oddsBasis(typed)).toBe("by type");
+    expect(oddsBasis(typed)).toBe("its flights and Alaska's chart");
     expect(row(board(noChart), "AS500").fleet_share).toEqual({
       band: "mainline 737/787",
       per: null,
       as_of: null,
     });
+  });
+
+  test('a row priced from its own departures says so, not "by type"', () => {
+    // Its figure counts the Starlink planes seen flying it and prices the
+    // rest at Alaska's chart: no one type's share, which "by type" claimed.
+    const b = board(db);
+    expect(row(b, "AS500").flown_share).toBeNull();
+    for (const fn of ["AS100", "AS300", "AS400", "AS700"]) {
+      const r = row(b, fn);
+      expect(r.flown_share?.per, fn).toBe("Alaska");
+      expect(oddsBasis(r), fn).toBe("its flights and Alaska's chart");
+      expect(r.summary, fn).toContain("Starlink odds from its flights and Alaska's chart.");
+    }
+    for (const r of board(noChart).flights) expect(r.flown_share, r.flight_number).toBeNull();
   });
 
   test("a leg seen once on a type reads the number's typed departures, as its page does", async () => {
