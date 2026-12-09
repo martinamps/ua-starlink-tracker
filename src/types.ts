@@ -79,6 +79,9 @@ export interface RecentInstall extends Partial<ShopExitColumns>, ShopExitTimelin
   /** Unix seconds of the one Starlink read the tail is counted on, while that
    * count waits for the next read (database/first-read.ts); null otherwise. */
   first_read_at?: number | null;
+  /** Unix seconds when our checks settled the listing on Starlink; null when
+   * they haven't, or did before the stamp was kept. */
+  starlink_settled_at?: number | null;
   /** The tier the one rule gives the counted tail (sql/equipped.ts equippedTier). */
   tier?: EquippedTier;
 }

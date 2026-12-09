@@ -3732,8 +3732,16 @@ export function feedListedNote(site = "united.com"): string {
   return `This tracker's checks of ${site} have not settled on Starlink for this aircraft yet.`;
 }
 
+/** <updated> for the moment our checks settled a listing on Starlink: unix
+ * seconds as an Atom instant, or null for no stamp or one after `nowMs`. */
+function settledIso(sec: number | null | undefined, nowMs: number): string | null {
+  if (!sec || sec <= 0 || sec * 1000 > nowMs) return null;
+  return `${new Date(sec * 1000).toISOString().slice(0, 19)}Z`;
+}
+
 const feedXml: Handler = (ctx) => {
   const { site, reader } = ctx;
+  const nowMs = Date.now();
   // Same gate as the page it syndicates, and as every link to it: with no
   // install log nothing points here, and an Atom document for an airline that
   // has no log would advertise a rollout that never moves.
@@ -3748,14 +3756,6 @@ const feedXml: Handler = (ctx) => {
   // a 404 there was a dead link and a subscription error.
   const firstFlights = firstFlightsFor(reader, installs);
   const airlineNames = new Map(publicAirlines().map((a) => [a.code, a.name]));
-
-  // Honest <updated>: the newest entry's date, never the request clock (same
-  // discipline as the sitemap's lastmod). Both lists arrive newest first.
-  const updated =
-    [installs[0], reported[0]]
-      .flatMap((r) => (r ? [r.updated] : []))
-      .sort()
-      .at(-1) ?? emptyFeedUpdated(reader.getLastUpdatedRaw());
 
   // A counted aircraft the one tier rule calls "listed" is its own kind of
   // entry, as a reported one is: its own title, category and id. So a reader
@@ -3792,15 +3792,15 @@ const feedXml: Handler = (ctx) => {
     // the day we counted a shop-exit plane is its own fact, in the line's clock.
     const counted = timeline ? dayOf(timeline.countedAt) : null;
     const found = foundDay(i.DateFound) ?? i.DateFound.slice(0, 10);
-    const updated = counted ? `${counted}T12:00:00Z` : i.updated;
+    const listedDay = counted ? `${counted}T12:00:00Z` : i.updated;
     if (listedNotYetVerified(i)) {
       return {
-        day: updated,
+        day: listedDay,
         xml: `  <entry>
     <title>${escapeXml(`${name} ${i.TailNumber} (${i.Aircraft}) ${FEED_LISTED_TITLE}`)}</title>
     <id>${escapeXml(`tag:${host},2026:listed:${i.TailNumber}`)}</id>
     <link href="${escapeXml(url)}"/>
-    <updated>${updated}</updated>
+    <updated>${listedDay}</updated>
     <category term="listed"/>
     <summary>${escapeXml(
       `${aircraft} is listed with Starlink and is in this tracker's count. ${counted ? `This tracker counted it on ${counted}` : `This tracker first saw it listed on ${found}`}, not necessarily the install date.${timelineLine}${firstFlightLine}${firstRead || ` ${feedListedNote(verifySite)}`}`
@@ -3812,6 +3812,11 @@ const feedXml: Handler = (ctx) => {
     // this tracker found the tail equipped, not when the antenna went on.
     // The page says so in its footer; a syndicated entry travels into press
     // and aggregators without that footer, so it carries its own caveat.
+    // The entry itself first appears when our checks settle on Starlink, a
+    // median two days after the found day, so it is dated then: dated by the
+    // found day it reached readers already filed under days they had read.
+    // A listing settled before the stamp was kept keeps its found day.
+    const updated = settledIso(i.starlink_settled_at, nowMs) ?? listedDay;
     return {
       day: updated,
       xml: `  <entry>
@@ -3853,15 +3858,18 @@ const feedXml: Handler = (ctx) => {
   });
 
   // Stable sort: on a shared day the confirmed entries stay ahead.
-  const entries = [...confirmedEntries, ...reportedEntries]
-    .sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : 0))
-    .map((e) => e.xml)
-    .join("\n");
+  const sorted = [...confirmedEntries, ...reportedEntries].sort((a, b) =>
+    a.day < b.day ? 1 : a.day > b.day ? -1 : 0
+  );
+  const entries = sorted.map((e) => e.xml).join("\n");
+  // Honest <updated>: the newest entry's date, never the request clock (same
+  // discipline as the sitemap's lastmod).
+  const updated = sorted[0]?.day ?? emptyFeedUpdated(reader.getLastUpdatedRaw());
 
   const body = `<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
   <title>${escapeXml(`${site.brand.title} — Newly Equipped Aircraft`)}</title>
-  <subtitle>${escapeXml(`Aircraft as this tracker first observes them with Starlink, newest first. Dates are when the install was found, not when the antenna went on.${installs.some(listedNotYetVerified) ? ` Entries titled "${FEED_LISTED_TITLE}" are aircraft in the count that this tracker's own checks have not settled on Starlink, dated by when this tracker first saw the listing.` : ""}${reported.length ? ' Entries titled "reported" are community listings this tracker has not confirmed, dated by when this tracker first read the listing.' : ""}`)}</subtitle>
+  <subtitle>${escapeXml(`Aircraft as this tracker first observes them with Starlink, newest first. An entry titled "now has Starlink" is dated by when this tracker's checks settled on Starlink, or by the day the install was found where no such time is kept, not when the antenna went on.${installs.some(listedNotYetVerified) ? ` Entries titled "${FEED_LISTED_TITLE}" are aircraft in the count that this tracker's own checks have not settled on Starlink, dated by when this tracker first saw the listing.` : ""}${reported.length ? ' Entries titled "reported" are community listings this tracker has not confirmed, dated by when this tracker first read the listing.' : ""}`)}</subtitle>
   <link href="https://${host}/feed.xml" rel="self"/>
   <link href="https://${host}/newly-equipped"/>
   <id>https://${host}/feed.xml</id>
