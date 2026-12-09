@@ -3,8 +3,9 @@
  * their gates: every entry carries a source and a date no later than today,
  * every figure a line prints is one its entry holds, and the line gives way
  * to our own figure once there is one. llms.txt gives assistants the same
- * answer the free page does, and an airline's claim names the aircraft it
- * was made of wherever it prints.
+ * answer the free page does, and so does MCP get_fleet_stats; our own median,
+ * where shown, keeps the page's caveats. An airline's claim names the
+ * aircraft it was made of wherever it prints.
  */
 import { describe, expect, test } from "bun:test";
 import React from "react";
@@ -18,11 +19,13 @@ import {
   publishedSpeedSentence,
   publishedSpeedsAnswer,
 } from "../src/components/published-speeds";
+import { SPEED_FIGURE_CAVEATS } from "../src/components/speed-figure";
 import { longDate } from "../src/components/ui/format";
+import type { Database } from "../src/database/database";
 import { recordSpeedSample } from "../src/database/speed-samples";
 import { createApp } from "../src/server/app";
 import { FLEET_MIN_SAMPLES } from "../src/server/speed-check";
-import { bodyOf, readableText, snapshotInMemory } from "./helpers";
+import { bodyOf, mcpReq, readableText, snapshotInMemory, toolText } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const render = (el: React.ReactElement) => readableText(ReactDOMServer.renderToStaticMarkup(el));
@@ -148,6 +151,30 @@ describe("published speeds", () => {
   });
 });
 
+/** `n` counted UA checks from seven planes over the last 25 days: enough
+ * planes and days for the fleet gate, so `n` alone decides it. */
+function seedSpeedChecks(db: Database, n: number) {
+  const now = Math.floor(Date.now() / 1000);
+  for (let i = 0; i < n; i++) {
+    recordSpeedSample(
+      db,
+      {
+        airline: "UA",
+        tail: `N${600 + (i % 7)}SY`,
+        family: "E175",
+        ourAnswer: "yes",
+        inGeofeed: true,
+        device: "phone",
+        downKbps: 20_000 + i * 1000,
+        rttMs: 50 + i,
+        downBytes: 2_000_000,
+        downMs: 800,
+      },
+      now - i * 6 * 3600
+    );
+  }
+}
+
 /** The llms.txt line that answers how fast, or null. */
 const speedLine = (text: string) =>
   text.split("\n").find((l) => l.startsWith('**"How fast is the Wi-Fi?"**')) ?? null;
@@ -177,29 +204,12 @@ describe("llms.txt says how fast", () => {
 
   test("once our own figure passes its gate, the guide gives it in place of others'", async () => {
     const db = snapshotInMemory();
-    const now = Math.floor(Date.now() / 1000);
-    for (let i = 0; i < FLEET_MIN_SAMPLES; i++) {
-      recordSpeedSample(
-        db,
-        {
-          airline: "UA",
-          tail: `N${600 + (i % 7)}SY`,
-          family: "E175",
-          ourAnswer: "yes",
-          inGeofeed: true,
-          device: "phone",
-          downKbps: 20_000 + i * 1000,
-          rttMs: 50 + i,
-          downBytes: 2_000_000,
-          downMs: 800,
-        },
-        now - i * 6 * 3600
-      );
-    }
+    seedSpeedChecks(db, FLEET_MIN_SAMPLES);
     const app = createApp(db);
     const line = speedLine((await bodyOf(app, "/llms.txt", UA)).text);
     expect(line).not.toBeNull();
     expect(line).toContain(`${FLEET_MIN_SAMPLES} checks`);
+    expect(line).toContain(SPEED_FIGURE_CAVEATS);
     expect(line).not.toContain("not this site's measurements");
     expect(line).not.toContain(publishedSpeedsAnswer("UA") as string);
     for (const p of publishedSpeeds("UA")) expect(line).not.toContain(longDate(p.date) as string);
@@ -213,5 +223,74 @@ describe("llms.txt says how fast", () => {
       const { text } = await bodyOf(app, "/llms.txt", site.canonicalHost);
       expect(speedLine(text)).toBeNull();
     }
+  });
+});
+
+/** get_fleet_stats' text on a host, through the app. */
+async function fleetStats(app: ReturnType<typeof createApp>, host: string) {
+  const res = await app.dispatch(
+    mcpReq(host, "tools/call", { name: "get_fleet_stats", arguments: {} })
+  );
+  return toolText(await res.json()).text;
+}
+
+const SPEED_HEAD = "**In-flight Wi-Fi speed**: ";
+const speedPara = (text: string) =>
+  text.split("\n\n").find((p) => p.startsWith(SPEED_HEAD)) ?? null;
+
+describe("MCP get_fleet_stats says how fast", () => {
+  test("United's answer gives others' figures, dated and credited, the speed check, and the page", async () => {
+    const text = await fleetStats(createApp(snapshotInMemory()), UA);
+    const para = speedPara(text);
+    expect(para).not.toBeNull();
+    if (!para) return;
+    expect(para).toContain(publishedSpeedsAnswer("UA") as string);
+    expect(para).toContain("not this site's measurements");
+    expect(para).toContain("opt-in speed check");
+    expect(para).toContain(`https://${UA}/is-starlink-free#speed`);
+    const speeds = publishedSpeeds("UA");
+    for (const p of speeds) {
+      expect(para).toContain(p.who);
+      expect(para).toContain(longDate(p.date) as string);
+    }
+    expect(para).toContain("on its Starlink-equipped regional aircraft");
+    const held = speeds.flatMap(figures);
+    for (const n of mbpsIn(para)) expect(held).toContain(n);
+    // One passage, and the same answer llms.txt gives.
+    expect(text.split(SPEED_HEAD).length).toBe(2);
+    const llms = speedLine((await bodyOf(createApp(snapshotInMemory()), "/llms.txt", UA)).text);
+    expect(llms?.split(" → ")[1]).toBe(para.slice(SPEED_HEAD.length));
+  });
+
+  test("one check short of the gate still gives others' figures; at the gate, our median with its caveats", async () => {
+    const below = snapshotInMemory();
+    seedSpeedChecks(below, FLEET_MIN_SAMPLES - 1);
+    const under = speedPara(await fleetStats(createApp(below), UA));
+    expect(under).toContain(publishedSpeedsAnswer("UA") as string);
+    expect(under).not.toContain(SPEED_FIGURE_CAVEATS);
+
+    const at = snapshotInMemory();
+    seedSpeedChecks(at, FLEET_MIN_SAMPLES);
+    const ours = speedPara(await fleetStats(createApp(at), UA));
+    expect(ours).not.toBeNull();
+    expect(ours).toContain(`${FLEET_MIN_SAMPLES} checks`);
+    expect(ours).toContain(SPEED_FIGURE_CAVEATS);
+    expect(ours).not.toContain("not this site's measurements");
+    expect(ours).not.toContain(publishedSpeedsAnswer("UA") as string);
+    expect(ours).toContain(`https://${UA}/is-starlink-free#speed`);
+  });
+
+  test("an airline with no figure of its own or others' gets no passage", async () => {
+    const db = snapshotInMemory();
+    seedSpeedChecks(db, FLEET_MIN_SAMPLES);
+    const app = createApp(db);
+    for (const site of Object.values(SITES)) {
+      if (site.scope === "UA" || site.scope === "ALL") continue;
+      const text = await fleetStats(app, site.canonicalHost);
+      expect(text).not.toContain(SPEED_HEAD);
+      expect(text).not.toContain("Mbps");
+    }
+    // The hub's own answer is per airline, with no passage.
+    expect(await fleetStats(app, SITES.airline.canonicalHost)).not.toContain(SPEED_HEAD);
   });
 });

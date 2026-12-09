@@ -13,6 +13,10 @@ function dates(f: SpeedFigure): string {
   return from === to ? `on ${from}` : `from ${from} to ${to}`;
 }
 
+/** What the figure can't show, worded once for the page and for every
+ * answer that quotes the figure (speed-answer.ts). */
+export const SPEED_FIGURE_CAVEATS = `We can't confirm the sender was on board, or tell senders apart, so a few people sending checks could sway this figure or make it up. Medians over the last ${SPEED_WINDOW_DAYS} days, timed to our own server: a speed test against a nearer server can read higher.`;
+
 /** The figure in one sentence, for the page and its tests alike. */
 export function speedSentence(f: SpeedFigure, subject: string): string {
   const planes = `${fmt(f.planes)} ${f.planes === 1 ? "plane" : "planes"}`;
@@ -36,10 +40,7 @@ export function SpeedFigureLine({
       <p className="text-sm leading-relaxed text-secondary">{speedSentence(figure, subject)}</p>{" "}
       <p className="mt-1 text-xs text-muted text-pretty">
         Each check was sent with the button in our onboard box, from a Starlink connection, for a
-        flight our schedule had on a Starlink plane. We can't confirm the sender was on board, or
-        tell senders apart, so a few people sending checks could sway this figure or make it up.
-        Medians over the last {SPEED_WINDOW_DAYS} days, timed to our own server: a speed test
-        against a nearer server can read higher.
+        flight our schedule had on a Starlink plane. {SPEED_FIGURE_CAVEATS}
         {methodHref && (
           <>
             {" "}

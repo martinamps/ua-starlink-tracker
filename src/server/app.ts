@@ -339,13 +339,12 @@ import {
 } from "../components/outlook-copy";
 import Page, { buildContentStats } from "../components/page";
 import { pageStamp } from "../components/page-stamp";
-import { publishedSpeedsAnswer } from "../components/published-speeds";
 import RoutePage from "../components/route-page";
 import RoutePlannerPage, { type PlannerSearch } from "../components/route-planner-page";
 import { BASEMAP_SVG } from "../components/routes-map/basemap-svg";
 import { type RouteNetwork, buildRouteNetwork } from "../components/routes-map/network";
 import RoutesPage from "../components/routes-page";
-import { speedSentence } from "../components/speed-figure";
+import { speedAnswer } from "../components/speed-answer";
 import TimelineMonthPage, {
   monthLead,
   monthPageTitle,
@@ -2535,7 +2534,14 @@ const mcp: Handler = async (ctx) => {
     });
   }
   // Preflight is answered in dispatch (corsPreflight).
-  return handleMcpRequest(req, tenantScope(tenant), getReader, site.analytics, ctx.peerIp);
+  return handleMcpRequest(
+    req,
+    tenantScope(tenant),
+    getReader,
+    site.analytics,
+    ctx.peerIp,
+    ctx.speedFigures
+  );
 };
 
 // Cursor installs misconfigured as "<host>/mcp.com/mcp" polled it ~15/h, all
@@ -3449,25 +3455,17 @@ ${llmsChromeSection(host, true)}${llmsPagesSection(ctx)}
   );
 }
 
-// "How fast is it?", from what /is-starlink-free#speed shows: our passengers'
-// own median once it passes its gates, else others' published figures, each
-// with whose it is and when. Null where the site holds neither.
+// "How fast is it?", worded by speedAnswer, as MCP get_fleet_stats words it.
 function llmsSpeedEntry(ctx: RequestContext, cfg: AirlineConfig): string | null {
   const { site } = ctx;
-  const short = cfg.shortName;
-  const page = site.features.freePage
-    ? ` Full answer: https://${site.canonicalHost}/is-starlink-free#speed`
-    : "";
-  const ours = ctx.speedFigures?.forAirline(cfg.code) ?? null;
-  if (ours) {
-    return `**"How fast is the Wi-Fi?"** → ${speedSentence(ours, `${short} Starlink planes`)} These are this site's passengers' own checks; it can't confirm each sender was on board.${page}`;
-  }
-  const published = publishedSpeedsAnswer(cfg.code);
-  if (!published) return null;
-  const check = isPassengerVerifyAudience(true, site.scope)
-    ? ` Passengers on a ${short} Starlink flight can run this site's opt-in speed check from the onboard box it shows them; the site's own median replaces these figures once enough checks are in.`
-    : "";
-  return `**"How fast is the Wi-Fi?"** → ${published} These are others' published figures, not this site's measurements: say whose figure it is and when.${check}${page ? `${page} (each source linked)` : ""}`;
+  const answer = speedAnswer({
+    code: cfg.code,
+    shortName: cfg.shortName,
+    ours: ctx.speedFigures?.forAirline(cfg.code) ?? null,
+    checkOffered: isPassengerVerifyAudience(true, site.scope),
+    freePageHost: site.features.freePage ? site.canonicalHost : null,
+  });
+  return answer ? `**"How fast is the Wi-Fi?"** → ${answer}` : null;
 }
 
 const llmsTxt: Handler = (ctx) => {
