@@ -241,9 +241,10 @@ describe("the planner page", () => {
     // their usual times, the plan's certainty line, the ranking figure and
     // verified legs' "Yes", and the arrival on a search the server drew (some
     // 600 bytes), a refused plan call's own words and the search button's
-    // press (some 430 bytes), and the count of a plan looked at (some 800
-    // bytes) alone; the names table would add some 17 KB.
-    expect(ownCode.length).toBeLessThan(24_300);
+    // press (some 430 bytes), the count of a plan looked at (some 800
+    // bytes), and a band share's row naming whose count it is (some 60 bytes)
+    // alone; the names table would add some 17 KB.
+    expect(ownCode.length).toBeLessThan(24_400);
   });
 
   test("the airports the airline flies lead the list: codes only, from the page's own routes", () => {

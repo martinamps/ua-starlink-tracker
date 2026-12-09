@@ -1214,7 +1214,14 @@ export function joinSentences(...parts: Array<string | null | undefined | false>
  */
 export type ResolvedPenetration =
   | { synthetic: true; pct: number }
-  | { synthetic: false; equipped: number; total: number; pct: number };
+  | {
+      synthetic: false;
+      equipped: number;
+      total: number;
+      pct: number;
+      /** Set when the counts are the airline's own chart, not our roster. */
+      chart?: { asOf: string };
+    };
 
 export function subfleetPenetration(
   pen: Map<string, SubfleetPenetration>,
@@ -1497,29 +1504,75 @@ export function carrierPrediction(
             )
           : null;
     if (byAircraft) return byAircraft;
-    if (scheduled.length > 0) return blendOrNoModel(reader, sf, noModel);
+    if (scheduled.length > 0) return blendOrNoModel(cfg, reader, sf, noModel);
   }
   // A blended band's number with no aircraft for the day: priced by the types
   // it has flown on the asked leg, each at its share on the airline's chart,
-  // as the route board prices the leg.
+  // as the route board prices the leg. A leg with too few typed departures
+  // reads the number's own on every route before the band's share: the
+  // aircraft that fly the number say more than every aircraft in the band.
   if (sf?.families && !fixed) {
     const logged = typedSightings(loggedSightings(cfg, reader, flightNumber, ctx.onLeg));
-    const byType = chartDaysAnswer(cfg, reader, flightNumber, sf, logged);
+    const byType =
+      chartDaysAnswer(cfg, reader, flightNumber, sf, logged) ??
+      (ctx.onLeg && logged.length < MIN_LOGGED_FOR_TYPE
+        ? chartDaysAnswer(
+            cfg,
+            reader,
+            flightNumber,
+            sf,
+            typedSightings(loggedSightings(cfg, reader, flightNumber)),
+            true
+          )
+        : null);
     if (byType) return byType;
   }
-  return sf ? blendOrNoModel(reader, sf, noModel) : noModel;
+  return sf ? blendOrNoModel(cfg, reader, sf, noModel) : noModel;
 }
 
 function blendOrNoModel(
+  cfg: AirlineConfig,
   reader: ScopedReader,
   sf: SubfleetDef,
   noModel: CarrierPrediction
 ): CarrierPrediction {
-  const pen = subfleetPenetration(reader.getSubfleetPenetration(), sf);
+  const pen =
+    chartBandShare(cfg, reader, sf) ?? subfleetPenetration(reader.getSubfleetPenetration(), sf);
   if (pen && (pen.synthetic || pen.total >= MIN_PENETRATION_TOTAL)) {
     return { kind: "penetration", sf, pen };
   }
   return noModel;
+}
+
+/**
+ * A blended band's share on the airline's own chart: the aircraft it counts
+ * connected (or the tails we name, where more: chartTypeShare) over the
+ * aircraft it counts, across the band's types it has a line for. The chart
+ * counts aircraft no source names by tail (Alaska's 737-9 MAXs in Dec 2026),
+ * so the tails we name alone would understate the band several times over.
+ * Null, leaving the roster's share, without a chart line for any of its types.
+ */
+function chartBandShare(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  sf: SubfleetDef
+): ResolvedPenetration | null {
+  if (!cfg.officialTracker || !sf.families || sf.penetrationOverride != null) return null;
+  const lines = sf.families.flatMap((f) => reader.getAirlineTypeCount(f) ?? []);
+  const total = lines.reduce((n, c) => n + c.total, 0);
+  if (total <= 0) return null;
+  const equipped = lines.reduce((n, c) => n + Math.round(chartTypeShare(c) * c.total), 0);
+  const asOf = lines.map((c) => c.asOf).sort()[0];
+  return { synthetic: false, equipped, total, pct: equipped / total, chart: { asOf } };
+}
+
+/**
+ * The answer is the number's band share: the same figure for every number in
+ * the band, from no aircraft of its own. A fixed band (every Hawaiian A330 has
+ * Starlink) is one too.
+ */
+export function isBandShare(answer: CarrierPrediction | null): boolean {
+  return answer?.kind === "penetration" && !answer.aircraft;
 }
 
 /**
@@ -1828,7 +1881,8 @@ function chartDaysAnswer(
   reader: ScopedReader,
   flightNumber: string,
   sf: SubfleetDef,
-  typed: readonly TypedSighting[]
+  typed: readonly TypedSighting[],
+  anyRoute = false
 ): CarrierPrediction | null {
   if (!cfg.officialTracker) return null;
   const byType = chartDaysShare(
@@ -1848,9 +1902,10 @@ function chartDaysAnswer(
   }));
   const one = counts.length === 1 ? counts[0] : null;
 
+  const known = anyRoute ? `${KNOWN_DEPARTURES}, on any of its routes` : KNOWN_DEPARTURES;
   const who = one
-    ? `the ${label(one.family)} is on ${typed.length === 2 ? "both" : `all ${typed.length}`} ${KNOWN_DEPARTURES}`
-    : `${flightNumber} is on more than one aircraft type across the ${typed.length} ${KNOWN_DEPARTURES}: ${lines.map((c) => `the ${label(c.family)} on ${flown(c.family)}`).join(" and ")}`;
+    ? `the ${label(one.family)} is on ${typed.length === 2 ? "both" : `all ${typed.length}`} ${known}`
+    : `${flightNumber} is on more than one aircraft type across the ${typed.length} ${known}: ${lines.map((c) => `the ${label(c.family)} on ${flown(c.family)}`).join(" and ")}`;
   const subject = strays ? `${who}, ${overruledClause(sf)}` : who;
   const named = one
     ? [namedClause(one, null)]
@@ -2099,6 +2154,12 @@ export function describeCarrierPrediction(
     if (pen.pct >= 1) return joinSentences(`${lead}: every ${band} has Starlink`);
     if (pen.pct <= 0) return joinSentences(`${lead}: ${band} don't have Starlink`);
     return joinSentences(`${lead}: ${band}`);
+  }
+  if (pen.chart) {
+    return joinSentences(
+      `${lead}: ${cfg.shortName}'s own chart (${formatFactDate(pen.chart.asOf)}) counts ${pen.equipped} of the ${pen.total} ${band} as connected`,
+      cfg.rollout.phaseNote
+    );
   }
   return joinSentences(
     `${lead}: ${pen.equipped} of ${pen.total} ${band} have Starlink`,
