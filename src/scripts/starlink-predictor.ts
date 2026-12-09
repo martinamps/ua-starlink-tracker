@@ -1561,14 +1561,44 @@ function chartBandShare(
   reader: ScopedReader,
   sf: SubfleetDef
 ): ResolvedPenetration | null {
-  if (!cfg.officialTracker || !sf.families || sf.penetrationOverride != null) return null;
-  const lines = sf.families.flatMap((f) => reader.getAirlineTypeCount(f) ?? []);
+  const lines = bandChartLines(cfg, reader, sf);
   const total = lines.reduce((n, c) => n + c.total, 0);
   if (total <= 0) return null;
   const equipped = lines.reduce((n, c) => n + Math.round(chartTypeShare(c) * c.total), 0);
   const asOf = lines.map((c) => c.asOf).sort()[0];
   return { synthetic: false, equipped, total, pct: equipped / total, chart: { asOf } };
 }
+
+/** The airline's chart lines for a blended band's types, where it has them. */
+function bandChartLines(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  sf: SubfleetDef
+): AirlineTypeCount[] {
+  if (!cfg.officialTracker || !sf.families || sf.penetrationOverride != null) return [];
+  return sf.families.flatMap((f) => reader.getAirlineTypeCount(f) ?? []);
+}
+
+/**
+ * The chart's count among the aircraft we don't name by tail: its connected
+ * less the tails we name (none where we name more), of its aircraft less ours.
+ * Our polls read every flight of every tail we name, so where a number's
+ * departures on them are counted already, the rest can only be the others.
+ */
+function unnamedCount(lines: readonly AirlineTypeCount[]): { connected: number; total: number } {
+  return lines.reduce(
+    (n, c) => ({
+      connected: n.connected + Math.max(c.connected - c.named, 0),
+      total: n.total + Math.max(c.total - c.named, 0),
+    }),
+    { connected: 0, total: 0 }
+  );
+}
+
+const unnamedShare = (lines: readonly AirlineTypeCount[]): number => {
+  const n = unnamedCount(lines);
+  return n.total > 0 ? n.connected / n.total : 0;
+};
 
 /**
  * The answer is the number's band share: the same figure for every number in
@@ -1705,6 +1735,8 @@ interface SightedEstimate {
   /** Their types' chart lines, where they price the rest; else `band`. */
   lines: AirlineTypeCount[] | null;
   band: ResolvedPenetration | null;
+  /** The band's chart less the tails we name, where the band prices the rest. */
+  bandUnnamed: { connected: number; total: number } | null;
   pct: number;
 }
 
@@ -1713,9 +1745,11 @@ interface SightedEstimate {
  * flight the Starlink planes we follow fly, so the departures they flew are
  * known in full: k of at most one a day on each leg seen, a share kept below
  * certain (k over slots + 1) and a floor, since a day we hold nothing for may
- * still have been theirs. The rest are priced by the types lookups found on
- * the number's other departures, each at its chart share (chartDaysShare), or
- * with fewer than two of those by the band's chart share. Null, leaving the
+ * still have been theirs. The rest went to aircraft we don't name, so they are
+ * priced among those (unnamedCount): by the types lookups found on the
+ * number's other departures, or with fewer than two of those by the band.
+ * With no Starlink departure, the same types alone, so a Starlink departure
+ * seen can only raise the odds. Null, leaving the
  * band's own answer, with no Starlink departure and under two typed lookups,
  * or no chart to price by.
  */
@@ -1742,12 +1776,24 @@ function sightedEstimate(
   );
   if (starlink === 0) {
     return byType
-      ? { window, starlink, slots, others, lines: byType.lines, band: null, pct: byType.share }
+      ? {
+          window,
+          starlink,
+          slots,
+          others,
+          lines: byType.lines,
+          band: null,
+          bandUnnamed: null,
+          pct: byType.share,
+        }
       : null;
   }
   const band = byType ? null : chartBandShare(cfg, reader, sf);
-  const rest = byType?.share ?? band?.pct;
-  if (rest === undefined) return null;
+  const bandUnnamed = band ? unnamedCount(bandChartLines(cfg, reader, sf)) : null;
+  const rest =
+    byType?.share ??
+    (bandUnnamed ? (bandUnnamed.total > 0 ? bandUnnamed.connected / bandUnnamed.total : 0) : null);
+  if (rest === null) return null;
   const flown = starlink / (slots + 1);
   return {
     window,
@@ -1756,6 +1802,7 @@ function sightedEstimate(
     others: byType ? others : [],
     lines: byType?.lines ?? null,
     band,
+    bandUnnamed,
     pct: flown + (1 - flown) * rest,
   };
 }
@@ -1858,7 +1905,9 @@ export function chartTypeShare(c: Pick<AirlineTypeCount, "connected" | "named" |
 
 /**
  * Odds by aircraft type for departures whose types we know (unknown and other
- * left out by the caller): each departure weighs its type's chart share. Null,
+ * left out by the caller) on aircraft we don't name: each departure weighs its
+ * type's share among those (unnamedCount), since our polls read every flight
+ * of the tails we do, which sightedEstimate counts on their own. Null,
  * leaving the band's own answer, for fewer than two such departures or a type
  * the chart doesn't count. The route board prices a leg with this and the
  * flight answer its number, so a board row and the flight page it links to
@@ -1875,7 +1924,7 @@ function chartDaysShare(
     const line = lines.get(family) ?? typeLine(family);
     if (!line) return null;
     lines.set(family, line);
-    sum += chartTypeShare(line);
+    sum += unnamedShare([line]);
   }
   return { share: sum / families.length, lines: [...lines.values()] };
 }
@@ -2103,14 +2152,31 @@ function sightedAnswer(
           ? `of the ${typed.length} ${looked}, ${split}`
           : `${flightNumber} is on more than one aircraft type across the ${typed.length} ${looked}: ${split}`;
   const subject = [flewIt, types].filter((x): x is string => !!x).join("; ");
+  const leaves = (n: { connected: number; total: number }) =>
+    `that leaves ${n.connected > 0 ? n.connected : "none"} connected among the ${n.total} we don't name`;
   const band =
     est.band && !est.band.synthetic
-      ? `For the rest, ${cfg.shortName}'s own chart (${formatFactDate(est.band.chart?.asOf ?? est.window.today)}) counts ${est.band.equipped} of its ${est.band.total} ${bandLabel(sf.label)} aircraft as connected`
+      ? `For the rest, ${cfg.shortName}'s own chart (${formatFactDate(est.band.chart?.asOf ?? est.window.today)}) counts ${est.band.equipped} of its ${est.band.total} ${bandLabel(sf.label)} aircraft as connected${est.bandUnnamed && est.bandUnnamed.total < est.band.total ? `; ${leaves(est.bandUnnamed)} by tail` : ""}`
       : null;
   const charts = counts.map((c) => capitalize(chartCountClause(cfg, c)));
+  // The departures our named tails flew are k, so the rest is priced without
+  // them; with k = 0, none of them flew it.
+  const ours = counts.some((c) => c.named > 0);
   const named = one
-    ? [namedClause(one, null)]
-    : counts.filter((c) => c.named > c.connected).map((c) => namedClause(c, null));
+    ? [
+        namedClause(one, null),
+        k === 0 && one.named > 0 ? "None of them flew it in that time" : null,
+        one.named > 0 ? capitalize(leaves(unnamedCount([one]))) : null,
+      ]
+    : [
+        ...counts
+          .filter((c) => c.named > 0)
+          .map(
+            (c) =>
+              `Of its ${plural(aircraftName(c.family))}, we name ${c.named} by tail; ${leaves(unnamedCount([c]))}`
+          ),
+        k === 0 && ours ? "None of the ones we name flew it in that time" : null,
+      ];
   const base = {
     basis: "logged" as const,
     tail: null,
@@ -2144,15 +2210,17 @@ function sightedAnswer(
       ? "Starlink depends on which aircraft flies yours"
       : one
         ? null
-        : "Each of those departures counts at its type's share"
+        : ours
+          ? "Each of those departures counts at its type's share among the aircraft we don't name"
+          : "Each of those departures counts at its type's share"
   );
   const pen =
     k > 0
       ? { synthetic: false as const, equipped: k, total: est.slots, pct: est.pct }
       : {
           synthetic: false as const,
-          equipped: counts.reduce((s, c) => s + Math.round(chartTypeShare(c) * c.total), 0),
-          total: counts.reduce((s, c) => s + c.total, 0),
+          equipped: unnamedCount(counts).connected,
+          total: unnamedCount(counts).total,
           pct: est.pct,
         };
   return { kind: "penetration", sf, pen, aircraft: { ...base, sentence } };

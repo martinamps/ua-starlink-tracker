@@ -432,18 +432,22 @@ describe("where the aircraft comes from", () => {
       "planes with Starlink flew 3 of its departures"
     );
 
-    // Two types: each departure weighs its own type's share; no one type's count is quoted.
+    // Two types: each departure weighs its own type's share among the
+    // aircraft we don't name (MAX 8: 4 connected less our 2, of the other 4);
+    // no one type's count is quoted.
     logged(db, "AS416", UNLISTED.b738, 1, ["SEA", "SFO"]);
     logged(db, "AS416", UNLISTED.max8, 2, ["SEA", "SFO"]);
     const mixed = penetration(undated(db, "AS416"));
-    expect(mixed.pen.pct).toBeCloseTo((0 + 4 / 6) / 2, 6);
+    expect(mixed.pen.pct).toBeCloseTo((0 + 2 / 4) / 2, 6);
     expect(mixed.aircraft?.basis).toBe("logged");
     expect(mixed.aircraft?.count).toBeNull();
     const said = describeCarrierPrediction(AS, mixed);
     expect(said).toContain(": AS416 is on more than one aircraft type across the 2 departures");
     expect(said).toContain("none of its 6 737-800s");
     expect(said).toContain("4 of its 6 737 MAX 8s");
-    expect(said).toContain("Each of those departures counts at its type's share");
+    expect(said).toContain(
+      "Each of those departures counts at its type's share among the aircraft we don't name"
+    );
     db.close();
   });
 
@@ -634,33 +638,39 @@ const card = (flightNumber: string, body: CheckFlightBody) =>
 const datedBody = (app: ReturnType<typeof createApp>, fn: string) =>
   jsonOf(app, `/api/check-flight?flight_number=${fn}&date=${DATE}`, AS_HOST);
 
-describe("a type we name tails of is priced at its chart share, as on the route board", () => {
+// Our polls read every flight of every tail we name, so a number's departures
+// on other aircraft of a type are priced among the ones we don't name, as an
+// unlisted aircraft on the asked date is.
+const UNNAMED_MAX8 = (4 - TYPES.max8.listed) / (TYPES.max8.n - TYPES.max8.listed);
+
+describe("a type we name tails of is priced among the aircraft we don't name, as on the route board", () => {
   test("a mainline number seen on such a type reads the type's share, dated or not", async () => {
     const db = await fleetDb();
     const before = penetration(undated(db, "AS432"));
     logged(db, "AS432", UNLISTED.max8, 1, ["SEA", "SAN"]);
     logged(db, "AS432", tail("max8", 4), 2, ["SEA", "SAN"]);
     const said = penetration(undated(db, "AS432"));
-    expect(said.pen.pct).toBeCloseTo(4 / 6, 6);
+    expect(said.pen.pct).toBeCloseTo(UNNAMED_MAX8, 6);
     expect(said.pen.pct).not.toBe(before.pen.pct);
     expect(said.aircraft?.count?.named).toBe(TYPES.max8.listed);
-    expect(describeCarrierPrediction(AS, said)).toContain(
-      `We name ${TYPES.max8.listed} of them by tail`
-    );
+    const text = describeCarrierPrediction(AS, said);
+    expect(text).toContain(`We name ${TYPES.max8.listed} of them by tail`);
+    expect(text).toContain("None of them flew it in that time");
+    expect(text).toContain("That leaves 2 connected among the 4 we don't name");
     // Dated with no aircraft for the day: the log is all there is.
     expect((await typeAnswer(db, "AS432")).answer).toEqual(undated(db, "AS432"));
     // A listed departure beside them is a Starlink flight, which lifts the
-    // number above the type share its other departures read.
+    // number above the share its other departures read.
     logged(db, "AS432", tail("max8", 0), 3, ["SEA", "SAN"]);
     const lifted = penetration(undated(db, "AS432"));
-    expect(lifted.pen.pct).toBeGreaterThan(4 / 6);
+    expect(lifted.pen.pct).toBeGreaterThan(UNNAMED_MAX8);
     expect(describeCarrierPrediction(AS, lifted)).toContain(
       "a plane with Starlink flew 1 of its departures"
     );
     db.close();
   });
 
-  test("an unlisted aircraft on the asked date reads below its type's share", async () => {
+  test("an unlisted aircraft on the asked date reads below its type's share, as its logged departures do", async () => {
     const db = await fleetDb();
     logged(db, "AS432", UNLISTED.max8, 1, ["SEA", "SAN"]);
     logged(db, "AS432", tail("max8", 4), 2, ["SEA", "SAN"]);
@@ -668,18 +678,22 @@ describe("a type we name tails of is priced at its chart share, as on the route 
     const count = penetration(dated.answer).aircraft?.count;
     if (!count) throw new Error("no count");
     expect(verdictSummary(dated).probability).toBeLessThan(count.connected / count.total);
-    expect(penetration(undated(db, "AS432")).pen.pct).toBeCloseTo(count.connected / count.total);
+    expect(penetration(undated(db, "AS432")).pen.pct).toBeCloseTo(
+      (count.connected - count.named) / (count.total - count.named)
+    );
     db.close();
   });
 
-  test("tails we name beyond the chart's count raise the type's share to ours", async () => {
+  test("tails we name beyond the chart's count leave none among the aircraft we don't name", async () => {
     const db = await fleetDb(CHART_DATE, chartWith("737-8 MAX", "1", "5"));
     logged(db, "AS432", UNLISTED.max8, 1, ["SEA", "SAN"]);
     logged(db, "AS432", tail("max8", 4), 2, ["SEA", "SAN"]);
     const said = penetration(undated(db, "AS432"));
     expect(said.aircraft?.count?.connected).toBe(1);
-    expect(said.pen.pct).toBeCloseTo(TYPES.max8.listed / TYPES.max8.n, 6);
-    expect(describeCarrierPrediction(AS, said)).toContain("more than that chart counts");
+    expect(said.pen.pct).toBe(0);
+    const text = describeCarrierPrediction(AS, said);
+    expect(text).toContain("more than that chart counts");
+    expect(text).toContain("That leaves none connected among the 4 we don't name");
     db.close();
   });
 
@@ -709,7 +723,7 @@ describe("a type we name tails of is priced at its chart share, as on the route 
     logged(db, "AS432", tail("max8", 4), 2, ["SEA", "SAN"]);
     const reader = createReaderFactory(db)("AS");
     const unread = carrierPrediction(AS, reader, "AS432", { unreadAircraft: true });
-    expect(penetration(unread).pen.pct).toBeCloseTo(4 / 6, 6);
+    expect(penetration(unread).pen.pct).toBeCloseTo(UNNAMED_MAX8, 6);
     expect(unread).toEqual(undated(db, "AS432"));
     db.close();
   });

@@ -224,8 +224,10 @@ describe("the sightings read both stored tables, for a month", () => {
 // The shared store reaches past the month (AS610's oldest lookup), so the
 // window is the whole month.
 const flownShare = (k: number) => k / (SIGHTED_DAYS + 1);
-// Alaska's mainline at this chart: MAX 8 2 and MAX 9 2 connected, of 14.
-const BAND = 4 / 14;
+// Alaska's mainline at this chart: MAX 8 2 and MAX 9 2 connected, of 14. The
+// departures of the two MAX 8s we name are counted on their own, so the rest
+// is priced among the 12 aircraft we don't name: the MAX 9s' 2.
+const UNNAMED_BAND = 2 / 12;
 
 describe("Starlink departures are a floor; only looked-up ones price the rest", () => {
   test("our polls of a Starlink MAX 8 count; the flown record's lookups price the rest", () => {
@@ -247,8 +249,10 @@ describe("Starlink departures are a floor; only looked-up ones price the rest", 
     const answer = carrierPrediction(AIRLINES.AS, reader(), "AS620");
     if (answer.kind !== "penetration") throw new Error("no share");
     const f = flownShare(3);
-    expect(answer.pen.pct).toBeCloseTo(f + (1 - f) * BAND, 6);
-    expect(answer.aircraft?.sentence).toContain("For the rest, Alaska's own chart");
+    expect(answer.pen.pct).toBeCloseTo(f + (1 - f) * UNNAMED_BAND, 6);
+    expect(answer.aircraft?.sentence).toContain(
+      "aircraft as connected; that leaves 2 connected among the 12 we don't name by tail"
+    );
   });
 
   test("a lookup that found one of our Starlink planes counts as a Starlink departure", () => {
@@ -256,7 +260,7 @@ describe("Starlink departures are a floor; only looked-up ones price the rest", 
     if (answer.kind !== "penetration") throw new Error("no share");
     // One MAX 9 lookup is too few to price the rest by type: the band does.
     const f = flownShare(1);
-    expect(answer.pen.pct).toBeCloseTo(f + (1 - f) * BAND, 6);
+    expect(answer.pen.pct).toBeCloseTo(f + (1 - f) * UNNAMED_BAND, 6);
   });
 
   test("the route board's row reads the same departures as the page it links to", () => {
@@ -291,6 +295,13 @@ describe("flights our Starlink planes fly most read high, not low", () => {
     for (let off = -8; off <= -2; off++) legacyRow(look, "AS660", "N801AS", at(off, 18));
     legacyRow(look, "AS660", "N500AS", at(-1, 18));
     legacyRow(look, "AS660", "N400AS", at(0, 18));
+    // AS680: ours on 5 days; lookups found the two MAX 8s we don't name on
+    // two others.
+    for (let off = -8; off <= -4; off++) legacyRow(look, "AS680", "N800AS", at(off, 14));
+    lookup(look, "N802AS", "AS680", at(-2, 14));
+    lookup(look, "N803AS", "AS680", at(-1, 14));
+    // AS690: ours on 3 days, nothing else seen.
+    for (let off = -8; off <= -6; off++) legacyRow(look, "AS690", "N801AS", at(off, 13));
     // AS670: lookups found a MAX 9 eight and four days back, and yesterday a
     // plane whose type we don't know.
     lookup(look, "N900AS", "AS670", at(-8, 20));
@@ -309,7 +320,7 @@ describe("flights our Starlink planes fly most read high, not low", () => {
     if (answer.kind !== "penetration") throw new Error("no share");
     expect(isBandShare(answer)).toBe(false);
     const f = flown(9);
-    expect(answer.pen.pct).toBeCloseTo(f + (1 - f) * BAND, 6);
+    expect(answer.pen.pct).toBeCloseTo(f + (1 - f) * UNNAMED_BAND, 6);
     expect(answer.pen.pct).toBeGreaterThan(0.9);
   });
 
@@ -322,6 +333,29 @@ describe("flights our Starlink planes fly most read high, not low", () => {
     const row = board.flights.find((f) => f.flight_number === "AS660");
     expect(row?.probability).toBeCloseTo(flown(7), 6);
     expect(row?.odds_label).not.toBe("None");
+  });
+
+  test("the rest's MAX 8s are those we don't name: our own are counted once", () => {
+    const answer = carrierPrediction(AIRLINES.AS, lookReader(), "AS680");
+    if (answer.kind !== "penetration") throw new Error("no share");
+    // Alaska counts 2 of 4 MAX 8s connected and we name both: the other two,
+    // which the lookups found, have none.
+    expect(answer.pen.pct).toBeCloseTo(flown(5), 6);
+    expect(answer.aircraft?.sentence).toContain(
+      "That leaves none connected among the 2 we don't name"
+    );
+  });
+
+  test("the band prices the rest among the aircraft we don't name", () => {
+    const answer = carrierPrediction(AIRLINES.AS, lookReader(), "AS690");
+    if (answer.kind !== "penetration") throw new Error("no share");
+    const f = flown(3);
+    expect(answer.pen.pct).toBeCloseTo(f + (1 - f) * UNNAMED_BAND, 6);
+    const board = buildRouteFlightBoard(AIRLINES.AS, lookReader(), "SEA", "LAX", { nowSec: now });
+    expect(board.flights.find((r) => r.flight_number === "AS690")?.probability).toBeCloseTo(
+      answer.pen.pct,
+      6
+    );
   });
 
   test("the since date is the window's first day, never a later lookup's", () => {
