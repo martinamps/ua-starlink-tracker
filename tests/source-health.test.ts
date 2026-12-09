@@ -9,7 +9,7 @@ import { rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { enabledAirlines } from "../src/airlines/registry";
-import { setMeta } from "../src/database/database";
+import { replaceFleetProgress, setMeta } from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
 import {
   SOURCES,
@@ -21,9 +21,11 @@ import {
   recordSourceFailure,
   recordSourceSuccess,
   recordSyncOutcome,
+  sheetStampMs,
   watchedSources,
 } from "../src/database/source-health";
 import { COUNTERS, GAUGES, metrics } from "../src/observability/metrics";
+import { trackerProgressRows } from "../src/scripts/alaska-tracker";
 import { runSheetScrape } from "../src/scripts/sheet-scrape";
 import { syncShipNumbers } from "../src/scripts/sync-ship-numbers";
 import {
@@ -379,6 +381,78 @@ describe("what is watched", () => {
     sweep(T0 + 5 * HOUR, 12);
     expect((await adsb(T0 + 5 * HOUR))?.quiet).toBe(false);
     db.close();
+  });
+
+  test("Alaska's chart ages from its own date, not from our daily read", async () => {
+    withoutWebhook();
+    const db = makeFreshDb();
+    const store = (asOf: string) =>
+      replaceFleetProgress(
+        db,
+        "AS",
+        trackerProgressRows({
+          asOf,
+          rows: [{ label: "737-8 MAX", family: "B737-MAX8", connected: 12, pending: 8 }],
+        }),
+        { wholeAirline: true }
+      );
+    const chart = async (now: number) =>
+      (await checkSourceHealth(db, { now })).find((r) => r.id === "alaska_chart");
+    const DAY = 24 * HOUR;
+    const dec1 = Date.UTC(2026, 11, 1);
+
+    store("2026-12-01");
+    // Alaska named Jan 4 (34 days on) for the next refresh.
+    expect((await chart(dec1 + 34 * DAY))?.quiet).toBe(false);
+    // Read again every day, the chart still dated Dec 1: the clock keeps running.
+    store("2026-12-01");
+    const late = await chart(dec1 + 39 * DAY);
+    expect(late?.hoursSinceSuccess).toBeCloseTo(39 * 24, 5);
+    expect(late?.quiet).toBe(true);
+    store("2027-01-04");
+    expect((await chart(dec1 + 39 * DAY))?.quiet).toBe(false);
+    db.close();
+  });
+
+  test("United's progress sheets age from their own stamp, the oldest tab first", async () => {
+    withoutWebhook();
+    const db = makeFreshDb();
+    const tab = (segment: "mainline_nb" | "mainline_wb" | "express", stamp: string) =>
+      replaceFleetProgress(db, "UA", [
+        {
+          segment,
+          type_code: "Totals",
+          total: 100,
+          starlink_complete: 50,
+          in_mod: 1,
+          verification_needed: 0,
+          sheet_updated: stamp,
+        },
+      ]);
+    const sheets = async (now: number) =>
+      (await checkSourceHealth(db, { now })).find((r) => r.id === "fleet_progress_date");
+    const DAY = 24 * HOUR;
+    const dec6 = Date.UTC(2026, 11, 6);
+
+    for (const s of ["mainline_nb", "mainline_wb", "express"] as const) tab(s, "12/6 1am");
+    expect((await sheets(dec6 + 12 * HOUR))?.hoursSinceSuccess).toBeCloseTo(12, 5);
+    // Read daily, but one tab's stamp stands at 12/6.
+    for (const s of ["mainline_nb", "mainline_wb"] as const) tab(s, "12/10 1am");
+    const late = await sheets(dec6 + 4 * DAY + HOUR);
+    expect(late?.quiet).toBe(true);
+    tab("express", "12/10 1am");
+    expect((await sheets(dec6 + 4 * DAY + HOUR))?.quiet).toBe(false);
+    db.close();
+  });
+
+  test("a progress sheet stamp takes the year that keeps it from the future", () => {
+    const dec6 = Date.UTC(2026, 11, 6, 18);
+    expect(sheetStampMs("12/6 1am", dec6)).toBe(Date.UTC(2026, 11, 6));
+    expect(sheetStampMs("12/7 1am", dec6)).toBe(Date.UTC(2026, 11, 7));
+    expect(sheetStampMs("12/31 1am", Date.UTC(2027, 0, 1, 3))).toBe(Date.UTC(2026, 11, 31));
+    expect(sheetStampMs("6/14/2025", dec6)).toBe(Date.UTC(2025, 5, 14));
+    expect(sheetStampMs("2/30 1am", dec6)).toBeNull();
+    expect(sheetStampMs("yesterday", dec6)).toBeNull();
   });
 
   test("a flag-gated source is watched only once it has reported", async () => {
