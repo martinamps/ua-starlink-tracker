@@ -10,7 +10,12 @@
  * Only our own paths come out of here, built from what matched — never the
  * query — so the box cannot be turned into an open redirect.
  */
-import { type AircraftPageDef, ambiguousAircraftPages } from "../airlines/aircraft-pages";
+import { normalizeAircraftType } from "../airlines/aircraft-families";
+import {
+  type AircraftPageDef,
+  ambiguousAircraftPages,
+  ambiguousTypeFamilies,
+} from "../airlines/aircraft-pages";
 import {
   CANONICAL_FLIGHT_PERMALINK,
   canonicalFlightFor,
@@ -52,6 +57,8 @@ export type FleetSearchResult =
 export interface ListedType {
   label: string;
   names: readonly string[];
+  /** The family key the list groups the row's planes by. */
+  family?: string;
 }
 
 export interface FleetSearchDeps {
@@ -144,6 +151,56 @@ function listedTypeHits(q: string, deps: FleetSearchDeps): string[] {
   return deps.listed
     .filter((t) => t.names.some((n) => compact(n) === key) || (match?.(t.label, t.names) ?? false))
     .map((t) => t.label);
+}
+
+/** Airbus's ICAO codes for the neo (A19N, A20N, A21N), as the names the type
+ * normalizer reads; it knows A21N alone. */
+const AIRBUS_NEO_CODE = /^a(19|20|21)n$/;
+
+/** The families the type normalizer puts a typed name in: the rule that sorts
+ * planes into the by-type rows, so "A320neo" is the A320 row's. A two-way name
+ * is both families; bare digits are a flight or a model, never a variant. */
+function typedFamilies(q: string): readonly string[] {
+  if (/^\d+$/.test(q)) return [];
+  const twoWay = ambiguousTypeFamilies(q.toLowerCase().replace(/\s+/g, "-"));
+  if (twoWay.length) return twoWay;
+  const key = compact(q);
+  const family = normalizeAircraftType(
+    AIRBUS_NEO_CODE.test(key) ? key.replace(AIRBUS_NEO_CODE, "a3$1neo") : q
+  );
+  return family === "other" || family === "unknown" ? [] : [family];
+}
+
+/**
+ * A variant no page or alias spells ("A320neo", "A20N", "A320-251N") names the
+ * row its planes are grouped in, and that row's page where there is one. Only
+ * reached when nothing else matched, so an answer that found anything before
+ * is unchanged; always a list or a note, never a redirect.
+ */
+function variantAnswer(q: string, deps: FleetSearchDeps): FleetSearchResult | null {
+  const families = typedFamilies(q);
+  if (families.length === 0) return null;
+  const hits: FleetSearchHit[] = deps.pinned
+    ? deps.types
+        .filter((d) => families.includes(d.family))
+        .map((d) => ({ kind: "type", href: `/fleet/${d.slug}`, label: d.name }))
+    : [];
+  const listed = (deps.listed ?? [])
+    .filter((t) => t.family !== undefined && families.includes(t.family))
+    .map((t) => t.label);
+  if (hits.length > 0) {
+    return {
+      kind: "list",
+      query: q,
+      hits,
+      partial: false,
+      total: hits.length,
+      ...(listed.length ? { listed } : {}),
+    };
+  }
+  return listed.length > 0
+    ? { kind: "none", query: echoFleetQuery(q), reason: "listed_only", listed }
+    : null;
 }
 
 function flightHit(q: string, deps: FleetSearchDeps): FleetSearchHit | null {
@@ -253,5 +310,5 @@ export function resolveFleetQuery(raw: string, deps: FleetSearchDeps): FleetSear
       total: tails.total ?? tails.partial.length,
     };
   }
-  return { kind: "none", query: echoFleetQuery(q), reason: "no_match" };
+  return variantAnswer(q, deps) ?? { kind: "none", query: echoFleetQuery(q), reason: "no_match" };
 }

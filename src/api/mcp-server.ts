@@ -198,6 +198,7 @@ import {
   routeLivePage,
 } from "./mcp-live-page";
 import { type ProbeKind, createSweepWatch, isProbeToolName, sweepCallerKey } from "./mcp-probe";
+import { planStops } from "./plan-stops";
 import {
   QATAR_PUBLISHED_DAYS_FORWARD,
   dohDateISO,
@@ -2504,8 +2505,7 @@ function toolPlanStarlinkItinerary(
     typeof args.max_results === "number" && args.max_results > 0
       ? Math.min(args.max_results, 20)
       : 8;
-  const maxStops =
-    typeof args.max_stops === "number" && args.max_stops >= 0 ? Math.min(args.max_stops, 3) : 2;
+  const maxStops = planStops(typeof args.max_stops === "number" ? args.max_stops : Number.NaN);
 
   // Optional date for confirmed-edge seeding. Without a date (or outside the
   // ~2-day snapshot window), the planner uses historical prediction only.

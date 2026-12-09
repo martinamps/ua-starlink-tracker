@@ -193,6 +193,7 @@ import {
 import { buildHubRouteBoard, hubRouteHasData } from "../api/hub-route-board";
 import { type LookupAsker, asLookupAsker, lookupShareKey } from "../api/lookup-budget";
 import { VALID_SCOPES, handleMcpRequest, mcpToolIndex, unseenAirports } from "../api/mcp-server";
+import { PLAN_MAX_STOPS, planStops } from "../api/plan-stops";
 import { QATAR_PUBLISHED_DAYS_FORWARD, qatarEquipmentName } from "../api/qatar-status";
 import {
   QATAR_HISTORY_WINDOW_DAYS,
@@ -2068,8 +2069,6 @@ interface PlanRouteAsk {
   maxStops: number;
 }
 
-const PLAN_MAX_STOPS = 2;
-
 function planRouteAnswer(
   { reader, tenant }: Pick<RequestContext, "reader" | "tenant">,
   { origin, destination, date: dateParam, maxStops }: PlanRouteAsk
@@ -2172,16 +2171,10 @@ function planRouteAnswer(
   };
 }
 
-/** `max_stops` as the planner takes it: 0 to 3, read as before for any
- * whole number from zero up, and the default for anything else. A negative
- * or wordy value answered "within -1 stops" and "within NaN stops"; a bad
- * value is ignored, never an error, so no caller that sent one breaks. */
+/** `max_stops` as the planner takes it (planStops): a negative or wordy
+ * value answered "within -1 stops" and "within NaN stops". */
 export function planMaxStops(param: string | null): number {
-  const asked = param ? Number.parseInt(param, 10) : Number.NaN;
-  // "-0.5" parses to -0, which passes `>= 0`.
-  return Number.isInteger(asked) && asked >= 0 && !Object.is(asked, -0)
-    ? Math.min(asked, 3)
-    : PLAN_MAX_STOPS;
+  return planStops(param ? Number.parseInt(param, 10) : Number.NaN);
 }
 
 const apiPlanRoute: Handler = (ctx) => {
@@ -6369,6 +6362,7 @@ function listedWithoutPage(ctx: RequestContext, families: FleetPageData["familie
       return {
         label,
         names: def ? [label, def.slug, def.short, def.name, ...def.aliases] : [label, f.family],
+        family: f.family,
       };
     });
 }
