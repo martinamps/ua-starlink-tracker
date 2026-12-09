@@ -57,14 +57,14 @@ export function flightAnswerKey(facts: FlightFacts): string {
  * The firm lead counts only when both keys have one for the same leg. On a
  * number that flies two legs a day the page opens on the other one every few
  * hours, and the two legs' planes often differ, so a word that changes with
- * the leg is rotation, not news; it still moves the sitemap date (the title
- * names the leg). A lead that appears or goes is whether the schedule reaches
+ * the leg is rotation, not news, and moves no sitemap date either
+ * (datedAnswer). A lead that appears or goes is whether the schedule reaches
  * the next departure, not the flight's answer. A swap onto a plane our rows
  * settle as non-Starlink shows as a firm "no" and can flip; a swap onto one
  * they don't settle (a tail on no list) shows as no lead, so it never counts
- * as a flip and is not sent, though the key, and so the sitemap date, still
- * moves. The usual answer and
- * the quiet note belong to the number, not the leg, so they count either way.
+ * as a flip and is not sent, though the key still moves. The usual answer
+ * and the quiet note belong to the number, not the leg, so they count either
+ * way.
  * Keys that don't parse are null: never news by accident.
  */
 export function answerTurn(before: string, after: string): 0 | 1 | 2 | 3 | null {
@@ -98,6 +98,76 @@ export function answerTurn(before: string, after: string): 0 | 1 | 2 | 3 | null 
  */
 export function starlinkFlip(before: string, after: string): 0 | null {
   return answerTurn(before, after) === 0 ? 0 : null;
+}
+
+/** Legs a page's dated answer remembers: a number flies one to three legs a
+ * day, and one re-flown on new legs over months must not grow its row. */
+const DATED_LEGS = 8;
+
+interface DatedShape {
+  legs: Record<string, unknown[]>;
+  usual: unknown;
+  quiet: boolean;
+}
+
+/**
+ * The page's answer as its sitemap date reads it, and whether this key moved
+ * that date. The leg the page opens on rotates every few hours on a number
+ * that flies more than one, and the planes on its legs often differ; dating
+ * by the bare key put about 28% of flight pages on today's date every day,
+ * the pattern Bing says makes it disregard lastmod. So the firm lead is
+ * remembered per leg and moves the date only when the next plane on a leg
+ * reads differently from the last one seen on that same leg, even with other
+ * legs shown in between (answerTurn compares consecutive keys and misses
+ * that). A leg first seen, a lead that appears or goes, a first sighting and
+ * a key that doesn't parse move nothing. The usual answer and the quiet note
+ * belong to the number and move it whenever they change.
+ */
+export function datedAnswer(prev: string | null, key: string): { state: string; moved: boolean } {
+  let k: AnswerKeyShape;
+  try {
+    k = JSON.parse(key);
+  } catch {
+    return { state: prev ?? "", moved: false };
+  }
+  if (!k || typeof k !== "object") return { state: prev ?? "", moved: false };
+  const was = parseDated(prev);
+  const legs: Record<string, unknown[]> = { ...(was?.legs ?? {}) };
+  let moved = false;
+  const firm = Array.isArray(k.firm) ? k.firm : null;
+  if (firm && typeof firm[2] === "string" && typeof firm[3] === "string") {
+    const leg = `${firm[2]}-${firm[3]}`;
+    const word = [firm[0], firm[1]];
+    const before = legs[leg];
+    if (was && before && JSON.stringify(before) !== JSON.stringify(word)) moved = true;
+    delete legs[leg];
+    legs[leg] = word;
+  }
+  const names = Object.keys(legs);
+  for (const old of names.slice(0, Math.max(0, names.length - DATED_LEGS))) delete legs[old];
+  const usual = k.usual ?? null;
+  const quiet = Boolean(k.quiet);
+  if (was && (JSON.stringify(was.usual) !== JSON.stringify(usual) || was.quiet !== quiet)) {
+    moved = true;
+  }
+  const state: DatedShape = { legs, usual, quiet };
+  return { state: JSON.stringify(state), moved };
+}
+
+function parseDated(raw: string | null): DatedShape | null {
+  if (!raw) return null;
+  try {
+    const v = JSON.parse(raw);
+    return v &&
+      typeof v === "object" &&
+      v.legs &&
+      typeof v.legs === "object" &&
+      !Array.isArray(v.legs)
+      ? { legs: v.legs, usual: v.usual ?? null, quiet: Boolean(v.quiet) }
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 export type FlipSide = "starlink" | "not";
