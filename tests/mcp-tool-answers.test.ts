@@ -179,6 +179,35 @@ describe("search_starlink_flights", () => {
   });
 });
 
+describe("departure times", () => {
+  // The flight page and route board show the airport's clock; a tool that
+  // answers in UTC gets read out as the local time.
+  const PT = /\d{1,2}:\d{2} [AP]M P[SD]T/;
+  const UTC_ISO = /\d{2}:\d{2}(:\d{2}\.\d{3})?Z/;
+
+  test("search gives the origin's clock, named", async () => {
+    const { text } = await call("AS", "search_starlink_flights", { origin: "SAN" });
+    expect(text).toMatch(
+      new RegExp(`AS3292 SAN→AUS dep [A-Z][a-z]{2}, [A-Z][a-z]{2} \\d{1,2}, ${PT.source}`)
+    );
+    expect(text).not.toMatch(UTC_ISO);
+  });
+
+  test("check_flight gives each end's clock, named", async () => {
+    const soon = now() + 6 * 3600;
+    const date = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(
+      new Date(soon * 1000)
+    );
+    const { text } = await call("AS", "check_flight", { flight_number: "AS3292", date });
+    expect(text).toContain("Departs");
+    expect(text).toMatch(PT);
+    expect(text).toMatch(
+      /arrives [A-Z][a-z]{2}, [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M C[SD]T/
+    );
+    expect(text).not.toMatch(UTC_ISO);
+  });
+});
+
 describe("route tools", () => {
   test("K-prefixed ICAO codes resolve; the same airport twice is an error", async () => {
     const icao = await call("UA", "predict_route_starlink", {

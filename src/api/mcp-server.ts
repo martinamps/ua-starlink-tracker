@@ -73,6 +73,7 @@ import {
   seenOnDays,
   shareLabel,
   weekdayName,
+  zonedDeparture,
 } from "../components/ui/format";
 import type { FlightAssignmentRow } from "../database/database";
 import { type Scope, type ScopedReader, aggregatePenetration } from "../database/reader";
@@ -928,12 +929,17 @@ function partNoText(
   return `${uncheckedLead(subject, date, tailsForLegs(unchecked, label))}, so this is not a no for the whole flight. No Starlink on ${nos} — NOT Starlink. Aircraft swaps can happen.`;
 }
 
+/** "Wed, Dec 9, 7:00 AM CST": the time at the airport, as the flight page
+ * shows it. An airport with no known zone reads UTC, named. */
+const airportTime = (sec: number, airport: string | null | undefined): string =>
+  zonedDeparture(sec, airport ? airportTimezone(airport) : null).full;
+
 /** "LAX → ORD" for each of `all`; one pair held twice (two departures that day) is told apart by its time. */
 function legLabeller(all: NamedLeg[]): (l: NamedLeg) => string {
   const pair = (l: NamedLeg) => `${l.origin ?? "?"} → ${l.destination ?? "?"}`;
   return (l) =>
     all.filter((o) => pair(o) === pair(l)).length > 1
-      ? `${pair(l)} departing ${new Date(l.departure_time * 1000).toISOString()}`
+      ? `${pair(l)} departing ${airportTime(l.departure_time, l.origin)}`
       : pair(l);
 }
 
@@ -1424,14 +1430,14 @@ export async function renderCheckFlightVerdict(
   const normalized = verdict.normalized;
 
   const renderAssignment = (f: FlightAssignmentRow): string => {
-    const dep = new Date(f.departure_time * 1000).toISOString();
-    const arr = new Date(f.arrival_time * 1000).toISOString();
+    const dep = airportTime(f.departure_time, f.departure_airport);
+    const arr = airportTime(f.arrival_time, f.arrival_airport);
     const ac = typeCell(f.aircraft_type);
     return `- ${toolCell(normalizeAirlineFlightNumber(cfg, f.flight_number))} (${toolCell(f.departure_airport)}→${toolCell(f.arrival_airport)}) on ${ac} tail ${toolCell(f.tail_number)}, operated by ${toolCell(f.OperatedBy)}. Departs ${dep}, arrives ${arr}.`;
   };
 
   const renderSeg = (s: FallbackSegment): string => {
-    const dep = new Date(s.departure_time * 1000).toISOString();
+    const dep = airportTime(s.departure_time, s.origin);
     const ac = typeCell(s.aircraft_model);
     const conf =
       s.confidence === "verified"
@@ -1718,7 +1724,7 @@ function renderQatarCheckFlight(
 ): ToolResult {
   const text = textResult;
   const legLine = (r: QatarLeg) =>
-    `- ${toolCell(r.flight_number)} (${toolCell(r.departure_airport ?? "?")}→${toolCell(r.arrival_airport ?? "?")}) on ${toolCell(qatarEquipmentName(r.equipment_code))}. Departs ${new Date(r.departure_time * 1000).toISOString()}.`;
+    `- ${toolCell(r.flight_number)} (${toolCell(r.departure_airport ?? "?")}→${toolCell(r.arrival_airport ?? "?")}) on ${toolCell(qatarEquipmentName(r.equipment_code))}. Departs ${airportTime(r.departure_time, r.departure_airport)}.`;
 
   if (verdict.kind === "qatar_no_data") {
     return text(
@@ -3171,8 +3177,8 @@ function toolSearchStarlinkFlights(
   const lines = shown.map((f) => {
     const rowCfg = pinnedCfg ?? AIRLINES[f.airline] ?? null;
     const fn = rowCfg ? marketingFlightNumber(rowCfg, f.flight_number) : f.flight_number;
-    const dep = new Date(f.departure_time * 1000).toISOString().slice(0, 16).replace("T", " ");
-    return `${toolCell(fn)} ${toolCell(f.departure_airport)}→${toolCell(f.arrival_airport)} dep ${dep}Z (tail ${toolCell(f.tail_number)})`;
+    const dep = airportTime(f.departure_time, f.departure_airport);
+    return `${toolCell(fn)} ${toolCell(f.departure_airport)}→${toolCell(f.arrival_airport)} dep ${dep} (tail ${toolCell(f.tail_number)})`;
   });
 
   const routeDesc = origin && destination ? `${origin}→${destination}` : origin || destination;
