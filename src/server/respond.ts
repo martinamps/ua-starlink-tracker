@@ -10,6 +10,8 @@ export { CORS_ANY_ORIGIN } from "../utils/constants";
 
 export const CACHE = {
   noStore: "no-store",
+  /** For bytes that are timed on arrival: no cache keeps them, no proxy recodes them. */
+  noStoreNoTransform: "private, no-store, no-transform",
   fiveMinutes: "public, max-age=300",
   fifteenMinutes: "public, max-age=900",
   hour: "public, max-age=3600",

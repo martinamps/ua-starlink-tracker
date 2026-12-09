@@ -130,6 +130,7 @@ import { countRoster, fleetRoster, programmeRoster, tenantProgrammeRoster } from
 import { type TailModNote, getSheetModNotes, replaceSheetModNotes } from "./sheet-mod-notes";
 import { type ShopExitColumns, modStations, noteShopExit, shopExitTakenBackOf } from "./shop-exit";
 import { capToQuietSources, readSourceState } from "./source-health";
+import { SPEED_SAMPLES_DDL } from "./speed-samples";
 import {
   SHOP_EXIT_STANDS_SECS,
   equippedSql,
@@ -875,6 +876,10 @@ export function setupTables(db: Database) {
   // Travellers' "It had Starlink" / "It didn't" on a flown flight's page:
   // src/database/flown-reports.ts says what a row holds, and what it never does.
   db.exec(FLOWN_REPORTS_DDL);
+
+  // Passengers' in-flight speed checks: src/database/speed-samples.ts says
+  // what a row holds, and what it never does.
+  db.exec(SPEED_SAMPLES_DDL);
 
   if (tableExists(db, "starlink_planes")) {
     const columns = db.query("PRAGMA table_info(starlink_planes)").all();

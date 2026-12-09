@@ -830,6 +830,43 @@ API or MCP answer changes with them. A forger with many addresses can move a
 leg's shown count up to twenty and no further; read `stored` beside browser
 page loads of past dated pages, as for the view counts.
 
+The onboard banner's speed check (`src/server/speed-check.ts`,
+`src/client/speed-check.ts`, `src/database/speed-samples.ts`) rides the same
+family and tag with three addresses: `GET /static/speed/ping` (an empty 204,
+timed for the round trip), `GET /static/speed/down` (4 MiB of random bytes,
+`no-store, no-transform`, with a one-use token in `X-Speed-Token`) and
+`POST /static/speed/sample` (the result with that token; answers JSON
+`{recorded, counts, type}`). Nothing runs until a passenger taps the banner's
+button. All three answer only the banner's audience (United's site, an
+address in Starlink's published list) and only a `Sec-Fetch-Site:
+same-origin` request from a `client_class:browser` agent; anyone else gets
+the static directory's not-found page and no payload. That keeps out
+crawlers and other sites' pages, not a script on a Starlink connection that
+writes those headers: the limits bound that. They count per connection (an
+IPv6 /56, which one dish's clients share, or an IPv4 address; kept as a keyed
+hash in memory only): a payload goes to one connection six times an hour and
+to everyone together 120 times an hour (a 429 past either); a result needs
+the token of a payload that same connection fetched in the last 70 seconds,
+once; a plane keeps five results a day and the site 300 (both counted in the
+table), and a connection five (counted in memory, so it starts over at a
+restart; one dish is two connections, its IPv4 address and its IPv6 /56).
+The flight is the caller's word; the plane is the server's own reading of it
+from stored rows (`onboardAnswer`). It feeds `speed.check` (tags: `airline`,
+`action` download|sample, `outcome`
+served|stored|limited|full|expired|invalid|error, `tied` yes|no) and, per
+stored result, the distributions `speed_check.down_mbps` and
+`speed_check.rtt_ms` (tags: `airline`, `tied`). A stored row holds the
+speeds, the hour, the airline, the plane named with its type and what our
+record said of its Wi-Fi, that the address was in Starlink's list, and
+phone|tablet|computer|other: never an address, a hash of one, the flight
+number or the agent string. Rows go after a year (the six-hourly report
+sweep). Pages show medians only for an aircraft type with 20 tied Starlink
+checks from at least five planes on at least three days in the last 30 days
+(its type page) and for the airline with 100 (`/is-starlink-free`); never a
+plane's. Nothing proves a check ran on board, since home dishes share
+Starlink's list and the flight is typed, and nothing tells senders apart, so a
+few senders could sway or make up a figure; the pages say both.
+
 To add a route, add it to `routes` (or `prefixRoutes`) in
 `src/server/app.ts` — the metric tag follows automatically. If a change would
 push the table past the budget, group the new URLs behind a prefix family

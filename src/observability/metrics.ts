@@ -1273,6 +1273,21 @@ export function normalizeFlownOurAnswer(raw: string | null | undefined): FlownOu
   return FLOWN_OUR_ANSWERS.find((a) => a === raw) ?? "none";
 }
 
+// speed.check (server/speed-check.ts): every word is the server's own; a
+// browser sends none of them.
+const SPEED_CHECK_ACTIONS = ["download", "sample"] as const;
+export type SpeedCheckAction = (typeof SPEED_CHECK_ACTIONS)[number];
+const SPEED_CHECK_OUTCOMES = [
+  "served",
+  "stored",
+  "limited",
+  "full",
+  "expired",
+  "invalid",
+  "error",
+] as const;
+export type SpeedCheckOutcome = (typeof SPEED_CHECK_OUTCOMES)[number];
+
 // flight_notice: every word is the server's own; a browser sends none of them.
 export const NOTICE_ACTIONS = [
   "subscribed",
@@ -1751,6 +1766,18 @@ export const COUNTERS = {
   //   leg was found). Stored with action over answer is the first accuracy
   //   figure from outside our data. Never the flight, date or plane.
   FLOWN_REPORT: "flown.report",
+  // The onboard banner's speed check (server/speed-check.ts) — tags: airline
+  //   (the site's), action (download: the test payload asked for | sample: a
+  //   result posted), outcome (served: the payload went out | stored: the
+  //   result was kept | limited: this connection's hour, or the site's hour
+  //   of payloads, is used | full: the plane's, the connection's or the
+  //   site's day of results is kept | expired: a result with no payload of
+  //   this connection's behind it, or one too old | invalid: values outside
+  //   what a link can do | error: the server failed to read or store it),
+  //   tied (yes: the result names a plane our record counts as Starlink |
+  //   no). Only Starlink addresses on United's site, with our page's browser
+  //   headers, are answered at all. Never the flight, plane, address or agent.
+  SPEED_CHECK: "speed.check",
 } as const;
 
 /**
@@ -1980,4 +2007,10 @@ export const DISTRIBUTIONS = {
 
   // Past-dated upcoming_flights rows pruned per sweep (graph as sum) — tags: airline
   UPCOMING_PRUNED: "upcoming.pruned",
+
+  // A stored onboard speed check's medians' inputs, one point per stored
+  // result: download in Mbps and round trip in ms, to our server.
+  // tags: airline, tied (yes|no, as on speed.check)
+  SPEED_CHECK_DOWN_MBPS: "speed_check.down_mbps",
+  SPEED_CHECK_RTT_MS: "speed_check.rtt_ms",
 } as const;
