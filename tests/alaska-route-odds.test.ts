@@ -105,8 +105,11 @@ function seed(d: Database): void {
   log(d, "AS400", "N901AS", at(-3, 20), sea);
   log(d, "AS400", "N902AS", at(-2, 20), sea);
   log(d, "AS400", "N401AS", at(-1, 20), sea);
-  // A single day: a swap as easily as a habit.
-  log(d, "AS500", "N903AS", at(-1, 21), sea);
+  // A single day, still ahead: nothing held to date, so the band's own share.
+  log(d, "AS500", "N903AS", at(4, 21), sea);
+  // A single day flown, on none of ours: the band among the aircraft we
+  // don't name, as the rest of a number ours have flown reads.
+  log(d, "AS510", "N904AS", at(-1, 21), sea);
   // Two MAX 9 days on the pair, and tomorrow logged on another pair on a -800.
   log(d, "AS600", "N904AS", at(-3, 22), sea);
   log(d, "AS600", "N903AS", at(-2, 22), sea);
@@ -122,6 +125,7 @@ function seed(d: Database): void {
   ).run(at(-3), at(-1));
   for (const [fn, o, dst] of [
     ["AS500", "SEA", "LAX"],
+    ["AS510", "SEA", "LAX"],
     ["AS700", "SEA", "LAX"],
     ["AS700", "LAX", "SEA"],
   ]) {
@@ -195,6 +199,8 @@ describe("Alaska route board: odds by aircraft type from Alaska's chart", () => 
     // (4 connected of the 14 aircraft it counts), else the tails we name.
     expect(row(withChart, "AS500").probability).toBeCloseTo(4 / 14, 6);
     expect(row(without, "AS500").probability).toBeCloseTo(2 / 14, 6);
+    // Alaska's 4 connected less our 2 MAX 8s, of the 12 aircraft we don't name.
+    expect(row(withChart, "AS510").probability).toBeCloseTo(2 / 12, 6);
     // Every E175 has Starlink: the band's own answer stands.
     expect(row(withChart, "AS2100").probability).toBe(1);
     expect(row(withChart, "AS2100").odds_label).toBe(row(without, "AS2100").odds_label);

@@ -1523,12 +1523,19 @@ export function carrierPrediction(
       (r) => !ctx.onLeg || ctx.onLeg(r.departure_airport, r.arrival_airport)
     );
     const leg = sightedEstimate(cfg, reader, sf, onLeg, window);
-    const any = !leg && ctx.onLeg ? sightedEstimate(cfg, reader, sf, sighted, window) : null;
-    const byType = leg
-      ? sightedAnswer(cfg, flightNumber, sf, leg, false)
-      : any
-        ? sightedAnswer(cfg, flightNumber, sf, any, true)
-        : null;
+    const any =
+      !ownEvidence(leg) && ctx.onLeg ? sightedEstimate(cfg, reader, sf, sighted, window) : null;
+    // The leg's own departures first, then the number's on any route; the
+    // band among the aircraft we don't name only where neither says more.
+    const byType = ownEvidence(leg)
+      ? sightedAnswer(cfg, flightNumber, sf, leg as SightedEstimate, false)
+      : ownEvidence(any)
+        ? sightedAnswer(cfg, flightNumber, sf, any as SightedEstimate, true)
+        : leg
+          ? sightedAnswer(cfg, flightNumber, sf, leg, false)
+          : any
+            ? sightedAnswer(cfg, flightNumber, sf, any, true)
+            : null;
     if (byType) return byType;
   }
   return sf ? blendOrNoModel(cfg, reader, sf, noModel) : noModel;
@@ -1730,6 +1737,8 @@ interface SightedEstimate {
   starlink: number;
   /** The most departures the window can hold on the legs seen: one a day each. */
   slots: number;
+  /** Departures to date we hold, whatever flew them. */
+  held: number;
   /** Looked-up departures on other aircraft whose type we know. */
   others: TypedSighting[];
   /** Their types' chart lines, where they price the rest; else `band`. */
@@ -1748,10 +1757,10 @@ interface SightedEstimate {
  * still have been theirs. The rest went to aircraft we don't name, so they are
  * priced among those (unnamedCount): by the types lookups found on the
  * number's other departures, or with fewer than two of those by the band.
- * With no Starlink departure, the same types alone, so a Starlink departure
- * seen can only raise the odds. Null, leaving the
- * band's own answer, with no Starlink departure and under two typed lookups,
- * or no chart to price by.
+ * With no Starlink departure, the same types alone, or the band among the
+ * aircraft we don't name where any departure is held, so a Starlink
+ * departure seen can only raise the odds. Null, leaving the band's own
+ * answer, with no departure held, or no chart to price by.
  */
 function sightedEstimate(
   cfg: AirlineConfig,
@@ -1774,20 +1783,22 @@ function sightedEstimate(
     others.map((a) => a.family),
     (f) => reader.getAirlineTypeCount(f)
   );
-  if (starlink === 0) {
-    return byType
-      ? {
-          window,
-          starlink,
-          slots,
-          others,
-          lines: byType.lines,
-          band: null,
-          bandUnnamed: null,
-          pct: byType.share,
-        }
-      : null;
+  if (starlink === 0 && byType) {
+    return {
+      window,
+      starlink,
+      slots,
+      held: past.length,
+      others,
+      lines: byType.lines,
+      band: null,
+      bandUnnamed: null,
+      pct: byType.share,
+    };
   }
+  // A number with no departure held may not have flown in the window: the
+  // band's own answer stands for it.
+  if (starlink === 0 && past.length === 0) return null;
   const band = byType ? null : chartBandShare(cfg, reader, sf);
   const bandUnnamed = band ? unnamedCount(bandChartLines(cfg, reader, sf)) : null;
   const rest =
@@ -1799,6 +1810,7 @@ function sightedEstimate(
     window,
     starlink,
     slots,
+    held: past.length,
     others: byType ? others : [],
     lines: byType?.lines ?? null,
     band,
@@ -1806,6 +1818,11 @@ function sightedEstimate(
     pct: flown + (1 - flown) * rest,
   };
 }
+
+/** A Starlink departure, or types from two or more lookups: more than the
+ * band among the aircraft we don't name, which any held departure gives. */
+const ownEvidence = (est: SightedEstimate | null): boolean =>
+  !!est && (est.starlink > 0 || est.lines !== null);
 
 /**
  * The route board's odds for one leg: the leg's own estimate, the figure the
@@ -1831,7 +1848,9 @@ export function sightedLegShare(
     ),
     window
   );
-  if (!est) return null;
+  // Short of that, the flight answer picks between this leg and its other
+  // routes; the board reads that answer.
+  if (!est || !ownEvidence(est)) return null;
   const asOf =
     est.lines?.[0]?.asOf ?? (est.band && !est.band.synthetic ? est.band.chart?.asOf : null);
   return asOf ? { share: est.pct, asOf } : null;
@@ -2134,10 +2153,18 @@ function sightedAnswer(
   const where = anyRoute ? ", on any of its routes" : "";
   const k = est.starlink;
 
+  const inWindow =
+    est.window.days === 1
+      ? `on ${since}${where}`
+      : `in the ${est.window.days} days since ${since}${where}`;
   const flewIt =
     k > 0
-      ? `${k === 1 ? "a plane" : "planes"} with Starlink flew ${k} of its departures in the ${est.window.days} days since ${since}${where}`
-      : null;
+      ? `${k === 1 ? "a plane" : "planes"} with Starlink flew ${k} of its departures ${inWindow}`
+      : est.band
+        ? est.held === 1
+          ? `the one departure we hold for it ${inWindow} was not on a plane we name by tail`
+          : `none of the ${est.held} departures we hold for it ${inWindow} was on a plane we name by tail`
+        : null;
   const looked =
     k > 0
       ? "other departures looked up in that time whose aircraft type we know"
@@ -2156,7 +2183,7 @@ function sightedAnswer(
     `that leaves ${n.connected > 0 ? n.connected : "none"} connected among the ${n.total} we don't name`;
   const band =
     est.band && !est.band.synthetic
-      ? `For the rest, ${cfg.shortName}'s own chart (${formatFactDate(est.band.chart?.asOf ?? est.window.today)}) counts ${est.band.equipped} of its ${est.band.total} ${bandLabel(sf.label)} aircraft as connected${est.bandUnnamed && est.bandUnnamed.total < est.band.total ? `; ${leaves(est.bandUnnamed)} by tail` : ""}`
+      ? `${k > 0 ? "For the rest, " : ""}${cfg.shortName}'s own chart (${formatFactDate(est.band.chart?.asOf ?? est.window.today)}) counts ${est.band.equipped} of its ${est.band.total} ${bandLabel(sf.label)} aircraft as connected${est.bandUnnamed && est.bandUnnamed.total < est.band.total ? `; ${leaves(est.bandUnnamed)} by tail` : ""}`
       : null;
   const charts = counts.map((c) => capitalize(chartCountClause(cfg, c)));
   // The departures our named tails flew are k, so the rest is priced without
@@ -2206,7 +2233,7 @@ function sightedAnswer(
     ...charts,
     ...named,
     band,
-    k > 0
+    k > 0 || est.band
       ? "Starlink depends on which aircraft flies yours"
       : one
         ? null
@@ -2217,12 +2244,19 @@ function sightedAnswer(
   const pen =
     k > 0
       ? { synthetic: false as const, equipped: k, total: est.slots, pct: est.pct }
-      : {
-          synthetic: false as const,
-          equipped: unnamedCount(counts).connected,
-          total: unnamedCount(counts).total,
-          pct: est.pct,
-        };
+      : est.bandUnnamed
+        ? {
+            synthetic: false as const,
+            equipped: est.bandUnnamed.connected,
+            total: est.bandUnnamed.total,
+            pct: est.pct,
+          }
+        : {
+            synthetic: false as const,
+            equipped: unnamedCount(counts).connected,
+            total: unnamedCount(counts).total,
+            pct: est.pct,
+          };
   return { kind: "penetration", sf, pen, aircraft: { ...base, sentence } };
 }
 

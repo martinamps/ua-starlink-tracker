@@ -89,8 +89,10 @@ function seed(d: Database): void {
   seedRoster(d, "Embraer E175LR", 3, "60", "horizon");
   seedRoster(d, "Boeing 737 MAX 8", 4, "80", "mainline");
   seedRoster(d, "Boeing 737 MAX 9", 5, "90", "mainline");
-  // AS500: one typed departure, so the band's share stands.
-  log(d, "AS500", "N903AS", at(-1, 21));
+  // AS500: one typed departure, still ahead: nothing held to date, so the
+  // band's share stands. (One already flown on none of ours would be its own
+  // answer: the band among the aircraft we don't name, and says so.)
+  log(d, "AS500", "N903AS", at(4, 21));
   // AS700: two typed departures, so the aircraft that fly it answer.
   log(d, "AS700", "N802AS", at(-2, 16));
   log(d, "AS700", "N803AS", at(-1, 16));
@@ -261,7 +263,7 @@ describe("flight pages that answer nothing of their own, on Alaska's and United'
         .get(airline, fn) as { thin_since: number | null } | null
     )?.thin_since;
 
-  test("an Alaska 737/787 number with fewer than two typed departures answers by its band", () => {
+  test("an Alaska 737/787 number with no departure held to date answers by its band", () => {
     const reader = createReaderFactory(db)("AS");
     expect(isBandShare(carrierPrediction(AIRLINES.AS, reader, "AS500"))).toBe(true);
     expect(isBandShare(carrierPrediction(AIRLINES.AS, reader, "AS700"))).toBe(false);

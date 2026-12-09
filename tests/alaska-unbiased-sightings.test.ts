@@ -358,6 +358,36 @@ describe("flights our Starlink planes fly most read high, not low", () => {
     );
   });
 
+  test("each Starlink departure seen raises a flight's odds, from none upward", async () => {
+    const walk = makeSyntheticDb();
+    seedRoster(walk, "Boeing 737-800", 2, "50");
+    seedRoster(walk, "Boeing 737 MAX 8", 4, "80");
+    seedRoster(walk, "Boeing 737-990ER", 3, "40");
+    seedRoster(walk, "Boeing 737 MAX 9", 5, "90");
+    name(walk, "N800AS");
+    name(walk, "N801AS");
+    // The store starts eight days back; AS700 has one departure, a lookup
+    // that found a -800, and none of ours.
+    legacyRow(walk, "AS701", "N401AS", at(-8, 12));
+    legacyRow(walk, "AS700", "N500AS", at(-3, 12));
+    await runAlaskaTrackerSync(walk, async () => chartHtml());
+    const odds = () => {
+      const a = carrierPrediction(AIRLINES.AS, createReaderFactory(walk)("AS"), "AS700");
+      if (a.kind !== "penetration") throw new Error("no share");
+      return a.pen.pct;
+    };
+    // None of ours flew it, so the rest is priced among the aircraft we
+    // don't name, as it is once one of ours has.
+    const seen = [odds()];
+    for (const off of [-8, -7, -6, -5, -4]) {
+      legacyRow(walk, "AS700", "N800AS", at(off, 12));
+      seen.push(odds());
+    }
+    for (let i = 1; i < seen.length; i++) expect(seen[i]).toBeGreaterThan(seen[i - 1]);
+    expect(seen[0]).toBeCloseTo(UNNAMED_BAND, 6);
+    walk.close();
+  });
+
   test("the since date is the window's first day, never a later lookup's", () => {
     const answer = carrierPrediction(AIRLINES.AS, lookReader(), "AS670");
     if (answer.kind !== "penetration") throw new Error("no share");

@@ -413,7 +413,12 @@ describe("where the aircraft comes from", () => {
   test("undated, a mainline number is priced by the types of two or more departures, each at its chart share", async () => {
     const db = await fleetDb();
     logged(db, "AS121", UNLISTED.b787, 1);
-    expect(penetration(undated(db, "AS121")).aircraft).toBeUndefined();
+    // One departure is no type, but it was none of ours: the band among the
+    // aircraft we don't name.
+    const once = penetration(undated(db, "AS121"));
+    expect(once.aircraft?.count).toBeNull();
+    expect(once.aircraft?.sentence).toContain("was not on a plane we name by tail");
+    expect(once.aircraft?.sentence).toContain("we don't name by tail");
     logged(db, "AS121", tail("b787", 1), 2);
     const narrowed = penetration(undated(db, "AS121"));
     expect(narrowed.aircraft?.basis).toBe("logged");
