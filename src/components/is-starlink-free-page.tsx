@@ -7,6 +7,7 @@ import { FlightSearchForm } from "./flight-search-form";
 import { SourceLine } from "./free-terms-page";
 import type { Link } from "./layout";
 import { PageHeader, PageShell, Section, StatInline } from "./layout";
+import { PublishedSpeedsNote } from "./published-speeds";
 import { SpeedFigureLine } from "./speed-figure";
 import { longDate } from "./ui/format";
 
@@ -166,10 +167,10 @@ export default function IsStarlinkFreePage({
         {copy.sources && <SourceLine sources={copy.sources} />}
       </Section>
 
-      {/* No published speed test is quoted: they vary too much by flight. The
-          one figure is our own passengers' checks, with their count and dates,
-          and only once there are enough of them. */}
-      <Section title="What you get">
+      {/* Our own passengers' checks are the figure, with their count and
+          dates, once there are enough of them. Until then others' published
+          figures stand in, each credited, dated and linked as theirs. */}
+      <Section title="What you get" id="speed">
         {copy.gets ? (
           <>
             <p className="text-sm leading-relaxed text-secondary">{copy.gets.text}</p>
@@ -180,13 +181,15 @@ export default function IsStarlinkFreePage({
             Fast enough to stream, with coverage over oceans.{copy.limits && ` ${copy.limits}`}
           </p>
         )}
-        {speed && (
+        {speed ? (
           <SpeedFigureLine
             figure={speed}
             subject={`${short} Starlink planes`}
             methodHref={speedMethodHref(site)}
             className="mt-3"
           />
+        ) : (
+          <PublishedSpeedsNote code={cfg.code} className="mt-3" />
         )}
       </Section>
 
