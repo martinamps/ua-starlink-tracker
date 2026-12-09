@@ -2,7 +2,7 @@ import type React from "react";
 import type { FreeTermsSource } from "../airlines/free-terms";
 import { type SiteConfig, siteAirline } from "../airlines/registry";
 import { formatFactDate } from "../airlines/rollout-facts";
-import type { SpeedFigure } from "../server/speed-check";
+import { type SpeedFigure, speedMethodHref } from "../server/speed-check";
 import { FlightSearchForm } from "./flight-search-form";
 import { SourceLine } from "./free-terms-page";
 import type { Link } from "./layout";
@@ -184,7 +184,7 @@ export default function IsStarlinkFreePage({
           <SpeedFigureLine
             figure={speed}
             subject={`${short} Starlink planes`}
-            methodHref={site.features.methodologyPage ? "/methodology#onboard-check" : null}
+            methodHref={speedMethodHref(site)}
             className="mt-3"
           />
         )}

@@ -15,6 +15,7 @@ import { replaceStarlinkPrefixes } from "../src/database/database";
 import {
   type SpeedSampleRow,
   median,
+  pruneSpeedSamples,
   recordSpeedSample,
   speedStats,
 } from "../src/database/speed-samples";
@@ -25,16 +26,21 @@ import {
   DOWNLOADS_PER_ADDRESS_PER_HOUR,
   DOWNLOADS_PER_HOUR,
   FLEET_MIN_SAMPLES,
+  MIN_PLANES,
+  SAMPLES_PER_DAY,
+  SAMPLES_PER_NETWORK_PER_DAY,
   SAMPLES_PER_PLANE_PER_DAY,
   SPEED_CHECK_NOTICE,
   SPEED_CHECK_PRIVACY_NOTE,
   SPEED_CHECK_WHAT,
   SPEED_COLUMN_DISCLOSURE,
   SPEED_DOWN_PATH,
+  SPEED_KEEP_DAYS,
   SPEED_PAYLOAD_BYTES,
   SPEED_PING_PATH,
   SPEED_SAMPLE_PATH,
   SPEED_TOKEN_HEADER,
+  SPEED_TOKEN_LIFE_MS,
   SPEED_WINDOW_DAYS,
   TYPE_MIN_SAMPLES,
   createSpeedFigures,
@@ -47,7 +53,7 @@ const UA = SITES.united.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
 const AS = SITES.alaska.canonicalHost;
 const NOW = Math.floor(Date.now() / 1000);
-const FEED = "74.244.242.0/24,US,US-IL,Chicago,\n";
+const FEED = "74.244.242.0/24,US,US-IL,Chicago,\n2605:59c8:100::/40,US,US-IL,Chicago,\n";
 const ONBOARD_IP = "74.244.242.158";
 const PHONE =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 Safari/605.1.15";
@@ -61,9 +67,9 @@ function starlinkLeg(db: Database, tail: string, flight: string, type = "Boeing 
   ).run(tail, flight, NOW - 3600, NOW + 2 * 3600, NOW - 1800);
 }
 
-function onboardApp(db: Database) {
+function onboardApp(db: Database, speedClock?: () => number) {
   replaceStarlinkPrefixes(db, parseGeofeed(FEED));
-  return createApp(db);
+  return createApp(db, { speedClock });
 }
 
 type App = ReturnType<typeof createApp>;
@@ -110,8 +116,10 @@ async function postSample(app: App, body: string, ip = ONBOARD_IP) {
   const res = await ask(app, SPEED_SAMPLE_PATH, { method: "POST", body, ip });
   expect(res.status).toBe(200);
   expect(res.headers.get("cache-control")).toBe("no-store");
-  return (await res.json()) as { recorded: boolean; counts: boolean };
+  return (await res.json()) as { recorded: boolean; counts: boolean; type: boolean };
 }
+
+const NOT_KEPT = { recorded: false, counts: false, type: false };
 
 const rows = (db: Database) =>
   db.query("SELECT * FROM speed_samples ORDER BY id").all() as Record<string, unknown>[];
@@ -198,6 +206,28 @@ describe("what bounds the cost", () => {
     expect((await ask(app, SPEED_DOWN_PATH, { ip: "74.244.242.250" })).status).toBe(429);
     db.close();
   });
+
+  test("an IPv6 connection is its /56, the one a dish's clients share", async () => {
+    const db = makeSyntheticDb();
+    const app = onboardApp(db);
+    // Two /64s of one /56 share its hour.
+    const sameDish = ["2605:59c8:100:1200::1", "2605:59c8:100:12ff::9"];
+    for (let i = 0; i < DOWNLOADS_PER_ADDRESS_PER_HOUR; i++) await tokenFor(app, sameDish[i % 2]);
+    for (const ip of sameDish) expect((await ask(app, SPEED_DOWN_PATH, { ip })).status).toBe(429);
+    await tokenFor(app, "2605:59c8:100:1300::1");
+    db.close();
+  });
+
+  test("a connection's hour comes back an hour on", async () => {
+    const db = makeSyntheticDb();
+    let now = Date.now();
+    const app = onboardApp(db, () => now);
+    for (let i = 0; i < DOWNLOADS_PER_ADDRESS_PER_HOUR; i++) await tokenFor(app);
+    expect((await ask(app, SPEED_DOWN_PATH)).status).toBe(429);
+    now += 3600 * 1000 + 1;
+    await tokenFor(app);
+    db.close();
+  });
 });
 
 describe("a posted result", () => {
@@ -207,11 +237,10 @@ describe("a posted result", () => {
     const app = onboardApp(db);
     const spy = spyOn(metrics, "increment");
     const kept = await postSample(app, sampleBody(await tokenFor(app), { f: "ua 2026" }));
-    expect(kept).toEqual({ recorded: true, counts: true });
+    expect(kept).toEqual({ recorded: true, counts: true, type: true });
     const [row] = rows(db);
     expect(row).toMatchObject({
       airline: "UA",
-      flight_number: "UA2026",
       tail_number: "N37510",
       aircraft_family: "B737-MAX9",
       our_answer: "yes",
@@ -225,7 +254,7 @@ describe("a posted result", () => {
     expect(row.measured_hour as number).toBeLessThanOrEqual(NOW);
     expect((row.measured_hour as number) % 3600).toBe(0);
     const stored = JSON.stringify(row);
-    for (const leak of [ONBOARD_IP, "74.244.242", "Mozilla", "iPhone OS"]) {
+    for (const leak of [ONBOARD_IP, "74.244.242", "Mozilla", "iPhone OS", "UA2026"]) {
       expect(stored).not.toContain(leak);
     }
     const counted = spy.mock.calls.filter(([n]) => n === COUNTERS.SPEED_CHECK);
@@ -248,9 +277,10 @@ describe("a posted result", () => {
     expect(await postSample(app, sampleBody(await tokenFor(app)))).toEqual({
       recorded: true,
       counts: false,
+      type: false,
     });
     expect(rows(db)[0]).toMatchObject({
-      flight_number: null,
+      airline: "UA",
       tail_number: null,
       aircraft_family: null,
       our_answer: "none",
@@ -268,18 +298,24 @@ describe("a posted result", () => {
     ).run(NOW - 3600, NOW + 3600, NOW - 1800);
     const app = onboardApp(db);
     const kept = await postSample(app, sampleBody(await tokenFor(app), { f: "UA2021" }));
-    expect(kept).toEqual({ recorded: true, counts: false });
+    expect(kept).toEqual({ recorded: true, counts: false, type: false });
     expect(rows(db)[0]).toMatchObject({ tail_number: "N37504", our_answer: "no" });
     db.close();
   });
 
-  test("needs a token of a payload this address fetched, once", async () => {
+  test("a Starlink plane of a type with no page counts for the airline's figure only", async () => {
+    const db = makeSyntheticDb();
+    starlinkLeg(db, "N401UA", "UA2030", "Embraer E170");
+    const app = onboardApp(db);
+    const kept = await postSample(app, sampleBody(await tokenFor(app), { f: "UA2030" }));
+    expect(kept).toEqual({ recorded: true, counts: true, type: false });
+    db.close();
+  });
+
+  test("needs a token of a payload this connection fetched, once", async () => {
     const db = makeSyntheticDb();
     const app = onboardApp(db);
-    expect(await postSample(app, sampleBody("0".repeat(32)))).toEqual({
-      recorded: false,
-      counts: false,
-    });
+    expect(await postSample(app, sampleBody("0".repeat(32)))).toEqual(NOT_KEPT);
     const token = await tokenFor(app);
     expect((await postSample(app, sampleBody(token), "74.244.242.9")).recorded).toBe(false);
     expect((await postSample(app, sampleBody(token))).recorded).toBe(true);
@@ -332,6 +368,40 @@ describe("a posted result", () => {
     expect(kept.at(-1)).toBe(false);
     db.close();
   });
+
+  test("a token lasts its minute and a bit, no longer", async () => {
+    const db = makeSyntheticDb();
+    let now = Date.now();
+    const app = onboardApp(db, () => now);
+    const late = await tokenFor(app);
+    const prompt = await tokenFor(app);
+    now += 2000;
+    expect((await postSample(app, sampleBody(prompt))).recorded).toBe(true);
+    now += SPEED_TOKEN_LIFE_MS;
+    expect(await postSample(app, sampleBody(late))).toEqual(NOT_KEPT);
+    db.close();
+  });
+
+  test("one connection keeps its day's results, whatever flights it names", async () => {
+    const db = makeSyntheticDb();
+    const app = onboardApp(db);
+    const kept: boolean[] = [];
+    for (let i = 0; i <= SAMPLES_PER_NETWORK_PER_DAY; i++) {
+      kept.push((await postSample(app, sampleBody(await tokenFor(app)))).recorded);
+    }
+    expect(kept.filter(Boolean)).toHaveLength(SAMPLES_PER_NETWORK_PER_DAY);
+    expect(kept.at(-1)).toBe(false);
+    db.close();
+  });
+
+  test("the site keeps its day's results, then no more", async () => {
+    const db = makeSyntheticDb();
+    seed(db, SAMPLES_PER_DAY, {}, () => 0);
+    const app = onboardApp(db);
+    expect(await postSample(app, sampleBody(await tokenFor(app)))).toEqual(NOT_KEPT);
+    expect(rows(db)).toHaveLength(SAMPLES_PER_DAY);
+    db.close();
+  });
 });
 
 describe("what a stored row may hold", () => {
@@ -344,7 +414,20 @@ describe("what a stored row may hold", () => {
     for (const phrase of Object.values(SPEED_COLUMN_DISCLOSURE)) {
       if (phrase) expect(SPEED_CHECK_PRIVACY_NOTE).toContain(phrase);
     }
-    expect(SPEED_CHECK_PRIVACY_NOTE).toContain("Never your address or browser details");
+    expect(SPEED_CHECK_PRIVACY_NOTE).toContain(
+      "Never your address, the flight number or anything else about your browser"
+    );
+    db.close();
+  });
+
+  test("rows go after a year, and past the row limit", () => {
+    const db = makeSyntheticDb();
+    seed(db, 3, {}, () => (SPEED_KEEP_DAYS + 2) * 24);
+    seed(db, 4, {}, () => 1);
+    expect(pruneSpeedSamples(db, 1000, NOW - SPEED_KEEP_DAYS * 86400)).toBe(3);
+    expect(rows(db)).toHaveLength(4);
+    expect(pruneSpeedSamples(db, 2, NOW - SPEED_KEEP_DAYS * 86400)).toBe(2);
+    expect(rows(db)).toHaveLength(2);
     db.close();
   });
 
@@ -380,7 +463,6 @@ function seed(
       db,
       {
         airline: "UA",
-        flightNumber: "UA5000",
         tail: `N${600 + (i % 7)}SY`,
         family: "E175",
         ourAnswer: "yes",
@@ -429,21 +511,33 @@ describe("when a figure shows", () => {
     db.close();
   });
 
+  test("no figure comes from fewer planes than the floor, however many checks", () => {
+    const db = makeSyntheticDb();
+    for (let i = 0; i < FLEET_MIN_SAMPLES; i++) {
+      seed(db, 1, { tail: `N${700 + (i % (MIN_PLANES - 1))}SY` }, () => i % 48);
+    }
+    expect(createSpeedFigures(db).forType("UA", "E175")).toBeNull();
+    expect(createSpeedFigures(db).forAirline("UA")).toBeNull();
+    seed(db, 1, { tail: "N799SY" });
+    expect(createSpeedFigures(db).forType("UA", "E175")?.planes).toBe(MIN_PLANES);
+    db.close();
+  });
+
   test("medians are the middle value, and the sentence says how many, on how many planes, and when", () => {
     expect(median([3, 1, 2])).toBe(2);
     expect(median([4, 1, 3, 2])).toBe(2.5);
     const db = makeSyntheticDb();
-    seed(db, 3);
+    seed(db, MIN_PLANES);
     const stats = speedStats(db, "UA", NOW - 86400);
-    expect(stats?.downKbps).toBe(21_000);
-    expect(speedFigure(stats, 4)).toBeNull();
-    const fig = speedFigure(stats, 3);
+    expect(stats?.downKbps).toBe(20_000 + Math.floor(MIN_PLANES / 2) * 1000);
+    expect(speedFigure(stats, MIN_PLANES + 1)).toBeNull();
+    const fig = speedFigure(stats, MIN_PLANES);
     expect(fig).not.toBeNull();
     if (!fig) throw new Error("no figure");
     const text = speedSentence(fig, "United's E175 planes");
-    expect(text).toContain("Passengers' own speed checks on United's E175 planes");
-    expect(text).toContain("21 Mbps");
-    expect(text).toMatch(/3 checks on 3 planes/);
+    expect(text).toContain("Speed checks run from our onboard box on United's E175 planes");
+    expect(text).toContain(`${20 + Math.floor(MIN_PLANES / 2)} Mbps`);
+    expect(text).toContain(`${MIN_PLANES} checks on ${MIN_PLANES} planes`);
     db.close();
   });
 
@@ -462,27 +556,35 @@ describe("the pages", () => {
     return readableText(await res.text());
   };
 
-  test("a type page and the free Wi-Fi page show their figures only past the gate", async () => {
+  // The snapshot's own checks (from the live site, once it has some) go
+  // first: these tests count only the ones they add.
+  const freshSnapshot = () => {
     const db = snapshotInMemory();
+    db.exec("DELETE FROM speed_samples");
+    return db;
+  };
+
+  test("a type page and the free Wi-Fi page show their figures only past the gate", async () => {
+    const db = freshSnapshot();
     const before = createApp(db);
     expect(await page(before, "/fleet/e175")).not.toContain("Speed measured on board");
-    expect(await page(before, "/is-starlink-free")).not.toContain("Passengers' own speed checks");
+    expect(await page(before, "/is-starlink-free")).not.toContain("Speed checks run from");
     seed(db, TYPE_MIN_SAMPLES);
     const typeOnly = createApp(db);
     const type = await page(typeOnly, "/fleet/e175");
     expect(type).toContain("Speed measured on board");
     expect(type).toContain(`${TYPE_MIN_SAMPLES} checks on`);
     expect(type).toContain("/methodology#onboard-check");
-    expect(await page(typeOnly, "/is-starlink-free")).not.toContain("Passengers' own speed checks");
+    expect(await page(typeOnly, "/is-starlink-free")).not.toContain("Speed checks run from");
     seed(db, FLEET_MIN_SAMPLES - TYPE_MIN_SAMPLES, { family: "CRJ-550" });
     const fleet = await page(createApp(db), "/is-starlink-free");
-    expect(fleet).toContain("Passengers' own speed checks on United Starlink planes");
+    expect(fleet).toContain("Speed checks run from our onboard box on United Starlink planes");
     expect(fleet).toContain(`${FLEET_MIN_SAMPLES} checks on`);
     db.close();
   });
 
   test("no tail page shows a speed", async () => {
-    const db = snapshotInMemory();
+    const db = freshSnapshot();
     // A plane the snapshot lists, with more checks than any gate asks.
     seed(db, FLEET_MIN_SAMPLES, { tail: "N130SY" });
     const text = await page(createApp(db), "/fleet/N130SY");

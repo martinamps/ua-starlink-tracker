@@ -8,7 +8,7 @@
  * if they sent one. A browser that declares itself automated measures but
  * posts nothing. Nothing is kept in the browser.
  */
-import { fmt } from "../components/ui/format";
+import { fmt, mbps } from "../components/ui/format";
 
 /** Shared with the server, which holds the payload to the same numbers. */
 export const SPEED_PAYLOAD_BYTES = 4 * 1024 * 1024;
@@ -120,25 +120,26 @@ async function measure(): Promise<Outcome> {
   }
 }
 
-/** "48 Mbps"; one decimal under 10. */
 function resultLine(r: SpeedResult): string {
-  const mbps = (r.bytes * 8) / r.ms / 1000;
-  return `Download ${fmt(mbps, mbps < 10 ? 1 : 0)} Mbps · Round trip ${fmt(r.rttMs)} ms`;
+  return `Download ${mbps((r.bytes * 8) / r.ms / 1000)} · Round trip ${fmt(r.rttMs)} ms`;
 }
 
 const FAILED: Record<"limited" | "unreachable" | "too_little", string> = {
-  limited: "This connection has run its share of checks for now. Try again in an hour.",
+  limited: "No more speed checks for now. Try again in an hour.",
   unreachable: "We couldn't reach our server just now, so there's no result.",
   too_little: "Too little came through to time. The connection may be very slow right now.",
 };
 
-async function post(
-  r: SpeedResult,
-  flight: string | null
-): Promise<{
+/** The server's answer to a posted result. */
+export interface SpeedKept {
   recorded: boolean;
+  /** Toward the airline's figure: tied to a plane our record counts as Starlink. */
   counts: boolean;
-} | null> {
+  /** Toward its type's figure too: that plane's type has a page. */
+  type: boolean;
+}
+
+async function post(r: SpeedResult, flight: string | null): Promise<SpeedKept | null> {
   if (!r.token || navigator.webdriver) return null;
   try {
     const res = await timed(POST_WAIT_MS, (signal) =>
@@ -155,16 +156,21 @@ async function post(
       })
     );
     if (res.status !== 200) return null;
-    const body = (await res.json()) as { recorded?: unknown; counts?: unknown };
-    return { recorded: body.recorded === true, counts: body.counts === true };
+    const body = (await res.json()) as Partial<Record<keyof SpeedKept, unknown>>;
+    return {
+      recorded: body.recorded === true,
+      counts: body.counts === true,
+      type: body.type === true,
+    };
   } catch {
     return null;
   }
 }
 
-function savedLine(kept: { recorded: boolean; counts: boolean } | null, flight: string | null) {
+function savedLine(kept: SpeedKept | null, flight: string | null) {
   if (!kept?.recorded) return "Not saved this time.";
-  if (kept.counts) return "Saved. It counts toward your plane type's figure on this site.";
+  if (kept.type) return "Saved. It counts toward your plane type's figure on this site.";
+  if (kept.counts) return "Saved. It counts toward this site's fleet-wide figure.";
   if (!flight)
     return "Saved. Send your flight number above first, and your next check can count toward your plane type's figure.";
   return "Saved, but our records couldn't tie it to a Starlink plane, so it won't count toward a figure.";

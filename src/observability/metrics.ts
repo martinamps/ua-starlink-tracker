@@ -1277,7 +1277,15 @@ export function normalizeFlownOurAnswer(raw: string | null | undefined): FlownOu
 // browser sends none of them.
 const SPEED_CHECK_ACTIONS = ["download", "sample"] as const;
 export type SpeedCheckAction = (typeof SPEED_CHECK_ACTIONS)[number];
-const SPEED_CHECK_OUTCOMES = ["served", "stored", "limited", "full", "expired", "invalid"] as const;
+const SPEED_CHECK_OUTCOMES = [
+  "served",
+  "stored",
+  "limited",
+  "full",
+  "expired",
+  "invalid",
+  "error",
+] as const;
 export type SpeedCheckOutcome = (typeof SPEED_CHECK_OUTCOMES)[number];
 
 // flight_notice: every word is the server's own; a browser sends none of them.
@@ -1761,13 +1769,14 @@ export const COUNTERS = {
   // The onboard banner's speed check (server/speed-check.ts) — tags: airline
   //   (the site's), action (download: the test payload asked for | sample: a
   //   result posted), outcome (served: the payload went out | stored: the
-  //   result was kept | limited: this address's hour, or the site's hour of
-  //   payloads, is used | full: the plane's or the site's day of results is
-  //   kept | expired: a result with no payload of this address's behind it,
-  //   or one too old | invalid: values outside what a link can do), tied
-  //   (yes: the result names a plane our record counts as Starlink | no).
-  //   Only Starlink addresses on United's site, from our page in a browser,
-  //   are answered at all. Never the flight, plane, address or agent.
+  //   result was kept | limited: this connection's hour, or the site's hour
+  //   of payloads, is used | full: the plane's, the connection's or the
+  //   site's day of results is kept | expired: a result with no payload of
+  //   this connection's behind it, or one too old | invalid: values outside
+  //   what a link can do | error: the server failed to read or store it),
+  //   tied (yes: the result names a plane our record counts as Starlink |
+  //   no). Only Starlink addresses on United's site, with our page's browser
+  //   headers, are answered at all. Never the flight, plane, address or agent.
   SPEED_CHECK: "speed.check",
 } as const;
 

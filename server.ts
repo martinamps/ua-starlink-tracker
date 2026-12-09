@@ -59,7 +59,7 @@ import {
   MAX_REPORT_ROWS,
 } from "./src/server/passenger-report-fields";
 import { SERVE_OPTIONS, sizedBodies } from "./src/server/request-body";
-import { MAX_SPEED_SAMPLE_ROWS } from "./src/server/speed-check";
+import { MAX_SPEED_SAMPLE_ROWS, SPEED_KEEP_DAYS } from "./src/server/speed-check";
 import { prepareCheckingBrowser } from "./src/utils/checking-browser";
 import { ASSET_ARCHIVE_DIR, DB_PATH } from "./src/utils/constants";
 import { type JobHandle, type JobRunContext, startJob } from "./src/utils/job-runner";
@@ -383,7 +383,7 @@ if (JOBS_ENABLED) {
   // it; the banner tells visitors the key is gone within a day. Not gated on
   // PASSENGER_VERIFY: switching the probe off must not strand the last keys.
   // The same pass holds the reports and the onboard speed checks to their
-  // row limits.
+  // row limits, and drops speed checks older than a year.
   track(
     startJob({
       name: "expire_passenger_dedupe_keys",
@@ -393,8 +393,12 @@ if (JOBS_ENABLED) {
         expirePassengerDedupeKeys(db, DEDUPE_WINDOW_SEC);
         const pruned = prunePassengerReports(db, MAX_REPORT_ROWS);
         if (pruned > 0) info(`Pruned ${pruned} passenger reports past the row limit`);
-        const samples = pruneSpeedSamples(db, MAX_SPEED_SAMPLE_ROWS);
-        if (samples > 0) info(`Pruned ${samples} onboard speed checks past the row limit`);
+        const samples = pruneSpeedSamples(
+          db,
+          MAX_SPEED_SAMPLE_ROWS,
+          Math.floor(Date.now() / 1000) - SPEED_KEEP_DAYS * 86400
+        );
+        if (samples > 0) info(`Pruned ${samples} onboard speed checks past their age or row limit`);
       },
     })
   );

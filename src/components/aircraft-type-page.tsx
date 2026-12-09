@@ -21,7 +21,7 @@ import {
 } from "../airlines/registry";
 import { type RolloutFact, formatFactDate } from "../airlines/rollout-facts";
 import { MIN_INSTALLS_FOR_PACE } from "../outlook/pace";
-import type { SpeedFigure } from "../server/speed-check";
+import { type SpeedFigure, speedMethodHref } from "../server/speed-check";
 import type { AircraftTypePageData, AircraftVerdictKind, WifiProvider } from "../types";
 import type { AircraftSpec } from "../utils/aircraft-specs";
 import { article } from "../utils/grammar";
@@ -707,7 +707,7 @@ export default function AircraftTypePage({
             <SpeedFigureLine
               figure={speed}
               subject={`${airline}'s ${def.short} planes`}
-              methodHref={site.features.methodologyPage ? "/methodology#onboard-check" : null}
+              methodHref={speedMethodHref(site)}
             />
           </section>
         )}{" "}

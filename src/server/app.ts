@@ -9229,6 +9229,8 @@ export function createApp(
     assetArchive?: AssetArchive | null;
     /** The flight notice's push service, for a tap's confirmation (tests). */
     noticePush?: { fetch?: typeof fetch; retryMs?: number };
+    /** The speed check's clock, in ms, so a test can age its tokens and limits. */
+    speedClock?: () => number;
   } = {}
 ): App {
   const archive = opts.assetArchive === undefined ? assetArchive : opts.assetArchive;
@@ -9269,7 +9271,7 @@ export function createApp(
     }
   };
   // The onboard speed check rides the family like the taps beside it.
-  const speedCheck = createSpeedCheckHandler(db);
+  const speedCheck = createSpeedCheckHandler(db, opts.speedClock);
   const speedFigures = createSpeedFigures(db);
   const staticFamily: Handler = (ctx) =>
     notice(ctx) ??
