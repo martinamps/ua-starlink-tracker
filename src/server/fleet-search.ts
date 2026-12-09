@@ -135,9 +135,10 @@ function looseMatcher(q: string): ((name: string, names: readonly string[]) => b
   };
 }
 
-/** The by-type list's names, with no page here, that the query names. */
+/** The by-type list's names, with no page here, that the query names. The
+ * hub has no type pages but draws the bars too, so it is not left out. */
 function listedTypeHits(q: string, deps: FleetSearchDeps): string[] {
-  if (!deps.pinned || !deps.listed?.length) return [];
+  if (!deps.listed?.length) return [];
   const key = compact(q);
   const match = looseMatcher(q);
   return deps.listed

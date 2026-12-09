@@ -354,6 +354,7 @@ export default function FleetPage({
         placeholder={searchPlaceholder(site, data, typeLinks)}
         value={searchValue}
         registryHref={data.allTails.length > 0 ? `#${TAIL_REGISTRY_ID}` : null}
+        typePages={typeLinks.length > 0}
       />{" "}
       {!scopeCode && (
         <div className={SECTION_WIDE}>

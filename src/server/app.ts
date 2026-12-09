@@ -14,6 +14,7 @@ import React from "react";
 import ReactDOMServer from "react-dom/server";
 import { aircraftName } from "../airlines/aircraft-families";
 import {
+  AIRCRAFT_PAGES,
   type AircraftAnswer,
   type AircraftPageDef,
   TYPE_INVITATION,
@@ -6357,9 +6358,9 @@ const fleetTypeLinks = (ctx: RequestContext): FleetTypeLink[] =>
  * names them, for the search box to point at instead of saying "no such type". */
 function listedWithoutPage(ctx: RequestContext, families: FleetPageData["families"]): ListedType[] {
   const cfg = tenantConfig(ctx.tenant);
-  if (!cfg) return [];
   const served = new Set(servedAircraftPages(ctx).map((d) => d.family));
-  const defs = aircraftPagesFor(cfg.code);
+  // The hub's bars hold every airline's types: any airline's names for one fit.
+  const defs = cfg ? aircraftPagesFor(cfg.code) : Object.values(AIRCRAFT_PAGES).flat();
   return families
     .filter((f) => f.family !== "unknown" && !served.has(f.family))
     .map((f) => {
