@@ -680,9 +680,9 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     trackedCode: "HA",
     status: "complete",
     statusLabel: "Complete (Airbus fleet)",
-    chartClause: "Alaska's tracker, October 26, 2026",
+    chartClause: "Alaska's tracker, December 1, 2026",
     summary:
-      "Every A330 and A321neo has Starlink (Alaska's tracker, October 26, 2026). Hawaiian does not plan to offer connectivity on its 717 interisland jets. It was the first major U.S. carrier to debut Starlink, and its September 2024 release called it the first major airline to offer Starlink at no cost.",
+      "Every A330 and A321neo has Starlink (Alaska's tracker, December 1, 2026). Hawaiian does not plan to offer connectivity on its 717 interisland jets. It was the first major U.S. carrier to debut Starlink, and its September 2024 release called it the first major airline to offer Starlink at no cost.",
     facts: [
       {
         fact: "Hawaiian completed Starlink installation across its 24 A330s, having become the first major U.S. carrier to debut Starlink in February 2024 on its A321neos. Per the same release, it was also the first major airline to offer travelers Starlink at no cost.",
@@ -757,6 +757,30 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // column reading "Update complete". It prints no Hawaiian total.
         fact: "Alaska's Starlink installation tracker lists all 18 Airbus A321-200neo and all 24 Airbus A330 aircraft as connected, with the update complete on both types.",
         asOf: "2026-10-26",
+        source: {
+          label: "Alaska Airlines newsroom — Starlink tracker",
+          url: "https://news.alaskaair.com/alaska-airlines-wifi-connectivity/",
+        },
+        wholeTypes: {
+          by: "Alaska's installation tracker",
+          types: [
+            { name: "A321neo", count: 18 },
+            { name: "A330", count: 24 },
+          ],
+        },
+        superseded: true,
+        replacedBy: {
+          asOf: "2026-12-01",
+          opens: "Alaska's Starlink installation tracker still lists all 18",
+        },
+      },
+      {
+        // The December 1 chart, as the daily tracker job stored it and the
+        // hub's Hawaiian page already printed it: the same two whole types.
+        // Typed so the sum's readers that take no stored chart (the hub home
+        // ranking, the airline-status tool) date the 42 from it too.
+        fact: "Alaska's Starlink installation tracker still lists all 18 Airbus A321-200neo and all 24 Airbus A330 aircraft as connected.",
+        asOf: "2026-12-01",
         source: {
           label: "Alaska Airlines newsroom — Starlink tracker",
           url: "https://news.alaskaair.com/alaska-airlines-wifi-connectivity/",

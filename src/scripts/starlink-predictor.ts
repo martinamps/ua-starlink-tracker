@@ -1157,7 +1157,16 @@ export type SubfleetBreakdown = {
   label: string;
   hint?: string;
   pct: number;
-} & ({ synthetic: true } | { synthetic: false; equipped: number; total: number });
+} & (
+  | { synthetic: true }
+  | {
+      synthetic: false;
+      equipped: number;
+      total: number;
+      /** Set when the counts are the airline's own chart, not our roster. */
+      chart?: { asOf: string };
+    }
+);
 
 export interface RouteCompareResult {
   airline: string;
@@ -2507,20 +2516,23 @@ export function describeCarrierPrediction(
 }
 
 /**
- * Per-subfleet install rates from the full roster — the breakdown block
- * compareRoute serves per airline and the hub /compare pages render directly.
- * Empty when the roster holds no penetration data for the carrier.
+ * Per-subfleet install rates — the breakdown block compareRoute serves per
+ * airline and the hub /compare pages render directly. A band the airline's
+ * own chart counts reads the chart's share, as the flight answer's band does
+ * (chartBandShare); the rest read the full roster. Empty when the roster
+ * holds no penetration data for the carrier.
  */
 export function subfleetBreakdown(cfg: AirlineConfig, reader: ScopedReader): SubfleetBreakdown[] {
   const penMap = reader.getSubfleetPenetration();
   if (penMap.size === 0) return [];
   return cfg.subfleets.map((sf) => {
-    const p = subfleetPenetration(penMap, sf) ?? {
-      synthetic: false as const,
-      equipped: 0,
-      total: 0,
-      pct: 0,
-    };
+    const p = chartBandShare(cfg, reader, sf) ??
+      subfleetPenetration(penMap, sf) ?? {
+        synthetic: false as const,
+        equipped: 0,
+        total: 0,
+        pct: 0,
+      };
     return { key: sf.key, label: sf.label, hint: sf.flightNumberHint, ...p };
   });
 }

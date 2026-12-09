@@ -447,6 +447,7 @@ import {
 import { deadlinePassed } from "../utils/deadline";
 import { article } from "../utils/grammar";
 import {
+  chartPace,
   computeInstallRate,
   excludeMassWriteDays,
   hasInstallRateContent,
@@ -1218,19 +1219,48 @@ const apiData: Handler = ({ reader }) => {
 const sharedPct = (n: number, total: number, rosterIsProgramScope = true) =>
   denominatorIsPublishable(n, total, rosterIsProgramScope) ? pctWhole(n, total) : null;
 
+// `installed` stays the aircraft we name, on every key that has it. Where the
+// airline's own chart counts aircraft no source names by tail (Alaska's
+// 737-9 MAXs), `airlineCount` sits beside it, at the airline and on each type
+// the chart has a line for: the chart's own count, total and date. Added keys
+// only, and only where a chart passes its bounds, so United's answer is
+// unchanged.
 const apiFleetSummary: Handler = ({ getReader }) => {
   const airlines = publicAirlines().map((cfg) => {
     const r = getReader(cfg.code);
     const installed = r.getStarlinkPlanes().length;
     const total = r.getTotalCount();
-    const families = r.getFleetPageData().families.map((f) => ({
-      family: f.family,
-      body: f.body,
-      installed: f.starlink,
-      total: f.total,
-      percentage: sharedPct(f.starlink, f.total),
-      ...(f.outsideProgramme ? { excluded: true, label: f.outsideProgramme.label } : {}),
-    }));
+    const families = r.getFleetPageData().families.map((f) => {
+      const chart = cfg.officialTracker ? r.getAirlineTypeCount(f.family) : null;
+      return {
+        family: f.family,
+        body: f.body,
+        installed: f.starlink,
+        total: f.total,
+        percentage: sharedPct(f.starlink, f.total),
+        ...(f.outsideProgramme ? { excluded: true, label: f.outsideProgramme.label } : {}),
+        ...(chart
+          ? {
+              airlineCount: {
+                installed: chart.connected,
+                total: chart.total,
+                percentage: sharedPct(chart.connected, chart.total),
+                asOf: chart.asOf,
+              },
+            }
+          : {}),
+      };
+    });
+    const programme = r.getProgrammeHeadline();
+    // The chart where it leads, as the airline's own site headlines it: over
+    // its whole programme, a partner's aircraft included.
+    const own = programme
+      ? leadCount({
+          starlinkCount: programme.equipped,
+          totalCount: programme.total,
+          airlineCount: programme.airlineCount,
+        }).own
+      : null;
     return {
       code: cfg.code,
       name: cfg.name,
@@ -1238,6 +1268,18 @@ const apiFleetSummary: Handler = ({ getReader }) => {
       total,
       percentage: sharedPct(installed, total, cfg.rollout.rosterIsProgramScope),
       families,
+      ...(own
+        ? {
+            airlineCount: {
+              installed: own.connected,
+              total: own.total,
+              percentage: sharedPct(own.connected, own.total),
+              asOf: own.asOf,
+              source: own.sourceLabel,
+              url: own.url,
+            },
+          }
+        : {}),
     };
   });
   return json({ airlines, generatedAt: new Date().toISOString() }, { cache: CACHE.fiveMinutes });
@@ -3900,6 +3942,24 @@ function airlineInstallRate(
     tenantScope && programme
       ? { equipped: programme.equipped, total: programme.total }
       : { equipped: r.countStarlinkPlanes(), total: r.getTotalCount() };
+  // The airline's own chart, where it leads the tails we name: the figure the
+  // page's citation gives (leadCount), so the targets and the pace read it too.
+  const chart = programme
+    ? leadCount({
+        starlinkCount: programme.equipped,
+        totalCount: programme.total,
+        airlineCount: programme.airlineCount,
+      }).own
+    : null;
+  const ownChart = chart
+    ? {
+        per: cfg.shortName,
+        connected: chart.connected,
+        total: chart.total,
+        asOf: chart.asOf,
+        pace: chartPace(r.getChartReadings()),
+      }
+    : null;
   return {
     code: cfg.code,
     name: cfg.name,
@@ -3955,6 +4015,7 @@ function airlineInstallRate(
       // The stored rows are the own-list count (database/day-counts.ts), not
       // a programme's headline: such a site states no day from them.
       dayCounts: programme ? [] : r.getDayCounts(),
+      ownChart,
       nowMs,
     }),
   };
@@ -7875,6 +7936,19 @@ function airlineOverview(
   };
 }
 
+/** A hub row with the airline's own chart beside it, where one leads the
+ * tails we name: the row counts the airline's own aircraft, and the chart
+ * is the figure the airline itself gives. */
+function withAirlineCount(
+  getReader: RequestContext["getReader"],
+  cfg: AirlineConfig,
+  stat: PerAirlineStat | undefined
+): PerAirlineStat | undefined {
+  if (!stat || !cfg.officialTracker) return stat;
+  const airlineCount = getReader(cfg.code).getProgrammeHeadline()?.airlineCount;
+  return airlineCount ? { ...stat, airlineCount } : stat;
+}
+
 /** The hub counts each airline's own aircraft so no partner tail is counted
  * twice; where the airline itself reports a wider scope (Alaska with Hawaiian's
  * Airbus fleet), one line says so and gives that figure. */
@@ -8582,7 +8656,9 @@ const homePage: Handler = async (ctx) => {
   // The hub's rows are the /airlines roster, hub-content-only airlines (Qatar) included.
   const perAirlineStats = isHub
     ? hubContentAirlines()
-        .map((cfg) => airlineOverview(ctx.getReader, cfg).stat)
+        .map((cfg) =>
+          withAirlineCount(ctx.getReader, cfg, airlineOverview(ctx.getReader, cfg).stat)
+        )
         .filter((s) => s !== undefined)
     : reader.getPerAirlineStats();
   // Momentum clause for the stat sentence: same source as the hub rows'

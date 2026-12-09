@@ -60,6 +60,8 @@ export function nearestPaceGap(
 
 /** "Jun–Aug 2026": the full months paceMonthly was averaged over; "" when none. */
 export function paceWindowSpan(stats: InstallRateStats): string {
+  const basis = stats.paceBasis;
+  if (basis) return `${formatFactDate(basis.from)}–${formatFactDate(basis.to)}`;
   const n = stats.paceWindowMonths;
   const current = monthKey(stats.asOfMs);
   const window = stats.months.filter((m) => m.month < current).slice(-n);
@@ -78,6 +80,10 @@ export function paceWindowSpan(stats: InstallRateStats): string {
 /** "the last three full months (Jun–Aug 2026)" — the window paceMonthly was
  * actually averaged over, measured rather than assumed. */
 export function paceWindowText(stats: InstallRateStats): string {
+  const basis = stats.paceBasis;
+  if (basis) {
+    return `${basis.per}'s own charts of ${formatFactDate(basis.from)} and ${formatFactDate(basis.to)}`;
+  }
   const span = paceWindowSpan(stats);
   if (!span) return "";
   const n = stats.paceWindowMonths;
@@ -92,6 +98,9 @@ export function paceWindowText(stats: InstallRateStats): string {
  * finish). Null when there is no pace. */
 export function measuredPaceText(stats: InstallRateStats): string | null {
   if (stats.paceMonthly === null) return null;
+  if (stats.paceBasis) {
+    return `the pace of about ${fmt(stats.paceMonthly)} a month between ${paceWindowText(stats)}`;
+  }
   const span = paceWindowSpan(stats);
   return `the ${span ? `${span} ` : ""}pace of about ${fmt(stats.paceMonthly)} a month`;
 }
