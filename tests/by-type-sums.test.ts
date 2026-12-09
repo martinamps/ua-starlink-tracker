@@ -834,25 +834,23 @@ describe("no hub total adds a by-type sum to aircraft counted on this site", () 
           unnamed: [],
           rosterDiff: [],
         };
-        for (const leads of [true, false]) {
-          const html = renderToStaticMarkup(
-            RolloutPanel({
-              stats: {
-                starlinkCount: own + sums.HA,
-                totalCount: total(),
-                airlineCount: { ...chart, leads },
-                partners: [{ label: "Hawaiian A321neo & A330", starlink: sums.HA, total: sums.HA }],
-              },
-              segments: [],
-              airline: AS,
-            })
-          );
-          const said = decode(html.replace(/<!-- -->/g, "").replace(/<[^>]+>/g, " "));
-          expect(said).toContain(parts());
-          expect(said).not.toContain("by tail");
-          expect(said).not.toMatch(/\d ?%/);
-          expect(said).toContain(ownCountAsOf(chart));
-        }
+        const html = renderToStaticMarkup(
+          RolloutPanel({
+            stats: {
+              starlinkCount: own + sums.HA,
+              totalCount: total(),
+              airlineCount: chart,
+              partners: [{ label: "Hawaiian A321neo & A330", starlink: sums.HA, total: sums.HA }],
+            },
+            segments: [],
+            airline: AS,
+          })
+        );
+        const said = decode(html.replace(/<!-- -->/g, "").replace(/<[^>]+>/g, " "));
+        expect(said).toContain(parts());
+        expect(said).not.toContain("by tail");
+        expect(said).not.toMatch(/\d ?%/);
+        expect(said).toContain(ownCountAsOf(chart));
       });
     });
 

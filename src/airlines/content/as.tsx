@@ -146,10 +146,10 @@ const whichPlanes = (s: ContentStats) => (
 export const content: AirlineContent = {
   headerStats: [],
 
-  // The H1's count said in full and dated: where Alaska's chart leads, the
-  // H1 gives it and this line opens with it, then gives our count as what it
-  // is; else our count, what part of it is known only by aircraft type, then
-  // Alaska's.
+  // The H1's count said in full and dated: where Alaska's chart counts more
+  // than we name, the H1 gives it and this line opens with it, then gives our
+  // count as what it is; else our count, and what part of it is known only by
+  // aircraft type.
   opening: (s) => {
     // Gated on the H1's own headline, chart included: an H1 giving Alaska's
     // figure always has this line under it, even where our ratio has none.
@@ -169,7 +169,6 @@ export const content: AirlineContent = {
     const parts = byType.length
       ? `, including ${byType.join(" and ")} counted by aircraft type, not checked plane by plane`
       : "";
-    const chart = s.airlineCount;
     const lead = leadCount(s).own;
     if (lead) {
       const theirs = `As of ${longSourceDate(lead.asOf)}, Alaska's own count is ${fmt(lead.connected)} of ${fmt(lead.total)} ${noun} with Starlink Wi-Fi.`;
@@ -177,10 +176,7 @@ export const content: AirlineContent = {
         ? `${theirs} As of ${s.asOf}, we count ${fmt(s.starlinkCount)} of the ${fmt(s.totalCount)} on our fleet list${share}${parts}.`
         : theirs;
     }
-    const own = chart
-      ? `; Alaska's own count is ${fmt(chart.connected)} of ${fmt(chart.total)}, ${ownCountAsOf(chart)}`
-      : "";
-    return `As of ${s.asOf}, we count ${fmt(s.starlinkCount)} of the ${fmt(s.totalCount)} ${noun} on our fleet list${share} with Starlink Wi-Fi${parts}${own}.`;
+    return `As of ${s.asOf}, we count ${fmt(s.starlinkCount)} of the ${fmt(s.totalCount)} ${noun} on our fleet list${share} with Starlink Wi-Fi${parts}.`;
   },
 
   // "Atmos Rewards" with "Whole fleet" wraps at 360 px, where the answer
@@ -240,13 +236,9 @@ export const content: AirlineContent = {
         const own = chart ? `${fmt(chart.connected)} of ${fmt(chart.total)} ${noun}` : "";
         const counts = !chart
           ? `${named} have Starlink Wi-Fi${dated}.${thatIs}`
-          : leadCount(s).own
-            ? parts
-              ? `By Alaska's own count ${ownCountAsOf(chart)}, ${own} have Starlink Wi-Fi. This site counts ${fmt(s.starlinkCount)} of them${dated}, out of ${fmt(s.totalCount)} on its fleet list: ${parts.text}.`
-              : `By Alaska's own count ${ownCountAsOf(chart)}, ${own} have Starlink Wi-Fi. This site can name ${fmt(s.starlinkCount)} of them by tail${dated}, out of ${fmt(s.totalCount)} on its fleet list.`
-            : parts
-              ? `This site counts ${named} with Starlink Wi-Fi${dated}.${thatIs} Alaska's own count is ${own} ${ownCountAsOf(chart)}.`
-              : `This site can name ${named} with Starlink Wi-Fi by tail${dated}. Alaska's own count is ${own} ${ownCountAsOf(chart)}.`;
+          : parts
+            ? `By Alaska's own count ${ownCountAsOf(chart)}, ${own} have Starlink Wi-Fi. This site counts ${fmt(s.starlinkCount)} of them${dated}, out of ${fmt(s.totalCount)} on its fleet list: ${parts.text}.`
+            : `By Alaska's own count ${ownCountAsOf(chart)}, ${own} have Starlink Wi-Fi. This site can name ${fmt(s.starlinkCount)} of them by tail${dated}, out of ${fmt(s.totalCount)} on its fleet list.`;
         return `Yes. ${counts} ${fleetTargetSentence("AS", "Alaska")}`;
       },
     },

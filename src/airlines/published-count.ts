@@ -534,13 +534,14 @@ export function typeSumFigure(sum: AirlineOwnTypeSum): string {
 }
 
 /** The headline figure and whose it is: the airline's chart while it counts
- * more than the named tails and is no older than them, else the named count. */
+ * more than the named tails (airlineChartCount is null otherwise), else the
+ * named count. The larger leads, so naming a tail never lowers it. */
 export function leadCount(c: {
   starlinkCount: number;
   totalCount: number;
   airlineCount?: AirlineChartCount | null;
 }): { n: number; total: number; own: AirlineChartCount | null } {
-  const own = c.airlineCount?.leads ? c.airlineCount : null;
+  const own = c.airlineCount ?? null;
   return own
     ? { n: own.connected, total: own.total, own }
     : { n: c.starlinkCount, total: c.totalCount, own: null };

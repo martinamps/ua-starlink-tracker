@@ -36,7 +36,6 @@ import {
   programmeRoster,
   tenantProgrammeRoster,
 } from "./roster";
-import { equippedSql } from "./sql/equipped";
 
 export interface ChartType {
   family: string;
@@ -170,24 +169,14 @@ export function namedOfType(db: Database, code: string, family: string): number 
   return countRoster(tenantProgrammeRoster(db, code), (t) => t.family).get(family)?.equipped ?? 0;
 }
 
-/** The day the newest equipped listing in the programme was found, if dated. */
-function newestNamedDay(db: Database, airlines: readonly string[]): string | null {
-  const marks = airlines.map(() => "?").join(",");
-  const row = db
-    .query(
-      `SELECT MAX(substr(sp.DateFound, 1, 10)) AS d FROM starlink_planes sp
-       WHERE sp.airline IN (${marks}) AND sp.DateFound GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
-         AND ${equippedSql("sp")}`
-    )
-    .get(...airlines) as { d: string | null } | null;
-  return row?.d ?? null;
-}
-
 /**
  * The airline's chart against a programme headline: null unless the chart
- * passes its bounds and counts more aircraft than the headline names. `leads`
- * is false when a named tail is newer than the chart, so an old chart never
- * outranks fresher tails.
+ * passes its bounds and counts more aircraft than the headline names, and
+ * where it is not null it leads (leadCount). The larger figure leads, each
+ * said as whose it is, so naming one more tail never lowers the headline:
+ * the chart leads until our count reaches it, whatever day each was found.
+ * It once stepped aside for any tail named after the chart's date, and
+ * Alaska's title fell from 171 to 147 the day one more tail was named.
  */
 export function airlineChartCount(
   db: Database,
@@ -220,14 +209,12 @@ export function airlineChartCount(
       .map((t) => ({ family: t.family, ours: 0, chart: t.total as number | null })),
   ].filter((d) => d.ours !== d.chart);
 
-  const named = newestNamedDay(db, [...new Set(roster.map((t) => t.airline))]);
   return {
     connected,
     total,
     asOf: chart.asOf,
     sourceLabel: cfg.officialTracker.label,
     url: cfg.officialTracker.url,
-    leads: !named || chart.asOf >= named,
     unnamed,
     rosterDiff,
   };

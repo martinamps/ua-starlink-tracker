@@ -20,8 +20,8 @@ export interface HomeHeadline {
  * all read from it: Google replaced a counted <title> with the number-free H1
  * while the two disagreed. Null when the ratio isn't publishable.
  *
- * This site's own count of named tails, unless the airline's chart leads it
- * (AirlineChartCount.leads): then the chart's figure, with its owner. The
+ * This site's own count of named tails, unless the airline's chart counts
+ * more (leadCount): then the chart's figure, with its owner. The
  * description under it leads with the same figure, owner and date, so a
  * search result never shows two counts that read as two trackers (Alaska's
  * title once said 147 of 390 over a description saying 171 of 379).
@@ -33,7 +33,7 @@ export function homeHeadline(
   chart?: AirlineChartCount | null
 ): HomeHeadline | null {
   const name = `${cfg.shortName} Starlink Tracker`;
-  if (chart?.leads && chart.total > 0 && chart.connected <= chart.total) {
+  if (chart && chart.total > 0 && chart.connected <= chart.total) {
     return {
       name,
       count: `${fmt(chart.connected)} of ${fmt(chart.total)}`,

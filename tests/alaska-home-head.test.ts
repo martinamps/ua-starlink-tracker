@@ -135,20 +135,29 @@ function seedPartner(d: Database): void {
   refreshFleetMeta(d, "HA");
 }
 
-/** A tail we name today, after the chart's date: the chart stops leading. */
-function nameTailToday(d: Database): void {
-  d.query(
+/** Tails we name today, after the chart's date, off the fixture's fleet list. */
+function nameTailsToday(d: Database, tails: Array<[string, string]>): void {
+  const q = d.query(
     `INSERT INTO starlink_planes (aircraft, wifi, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, airline)
-     VALUES ('Boeing 737 MAX 8', 'Starlink', ?, 'N802AS', 'Alaska Airlines', 'mainline', NULL, 'AS')`
-  ).run(day(0));
+     VALUES (?, 'Starlink', ?, ?, 'Alaska Airlines', 'mainline', NULL, 'AS')`
+  );
+  for (const [type, tail] of tails) q.run(type, day(0), tail);
   refreshFleetMeta(d, "AS");
 }
+const ONE_MORE: Array<[string, string]> = [["Boeing 737 MAX 8", "N802AS"]];
+/** Enough more that our count passes the chart's 7. */
+const PAST_THE_CHART: Array<[string, string]> = [
+  ...ONE_MORE,
+  ["Boeing 737 MAX 8", "N803AS"],
+  ["Boeing 737 MAX 9", "N900AS"],
+];
 
 let charted: Database;
 let noChart: Database;
 let partnered: Database;
 let overtaken: Database;
 let overtakenPartnered: Database;
+let passed: Database;
 
 beforeAll(async () => {
   charted = makeSyntheticDb();
@@ -165,14 +174,18 @@ beforeAll(async () => {
   overtaken = makeSyntheticDb();
   seed(overtaken);
   await runAlaskaTrackerSync(overtaken, async () => chartHtml(day(-2)));
-  nameTailToday(overtaken);
+  nameTailsToday(overtaken, ONE_MORE);
   overtakenPartnered = makeSyntheticDb();
   seed(overtakenPartnered);
   seedPartner(overtakenPartnered);
   await runAlaskaTrackerSync(overtakenPartnered, async () =>
     chartHtml(day(-2), [...CHART, ...PARTNER_ROWS])
   );
-  nameTailToday(overtakenPartnered);
+  nameTailsToday(overtakenPartnered, ONE_MORE);
+  passed = makeSyntheticDb();
+  seed(passed);
+  await runAlaskaTrackerSync(passed, async () => chartHtml(day(-2)));
+  nameTailsToday(passed, PAST_THE_CHART);
 });
 
 afterAll(() => {
@@ -181,13 +194,14 @@ afterAll(() => {
   partnered.close();
   overtaken.close();
   overtakenPartnered.close();
+  passed.close();
 });
 
 describe("Alaska's home head where its chart leads", () => {
   const counts = () => {
     const chart = programmeHeadlineWithChart(charted, "AS")?.airlineCount;
     const ours = programmeHeadline(charted, "AS");
-    if (!chart?.leads || !ours) throw new Error("the fixture's chart should lead");
+    if (!chart || !ours) throw new Error("the fixture's chart should lead");
     return {
       chart,
       theirs: `${chart.connected} of ${chart.total}`,
@@ -247,7 +261,7 @@ describe("Alaska's home head where its chart leads", () => {
 describe("Alaska's home head with Hawaiian's jets in the programme", () => {
   test("the description gives the chart's count whole and names Alaska-operated aircraft by tail", async () => {
     const chart = programmeHeadlineWithChart(partnered, "AS")?.airlineCount;
-    if (!chart?.leads) throw new Error("the fixture's chart should lead");
+    if (!chart) throw new Error("the fixture's chart should lead");
     const theirs = `${chart.connected} of ${chart.total}`;
     const h = await head(partnered);
     expect(ratios(h.title)[0]).toBe(theirs);
@@ -273,62 +287,100 @@ describe("Alaska's home head without a chart", () => {
 });
 
 // The Alaska verifier names a tail any day, and the chart refreshes monthly,
-// so most days a tail is named after the chart's date and our count leads.
-// The head then once gave our programme count in the title (148 of 390) over
-// an "Alaska-operated" ratio in the description (106 of 348): two figures
-// again, read as two trackers. Every line leads with the title's count, and
-// the description says it is ours.
+// so most days a tail is named after the chart's date. The head once switched
+// to our count then, which was lower: live-sized, 171 of 376 "per Alaska" fell
+// to 147 of 387 the day one more tail was named. The larger figure leads, so
+// naming a tail never lowers the head's number; every line still gives one
+// count, said as whose it is.
+const leading = (line: string) =>
+  Number((ratios(line)[0] ?? "").split(" of ")[0].replace(/,/g, ""));
+
 describe("Alaska's home head once a tail is named after the chart", () => {
-  for (const [label, db] of [
-    ["Alaska's own fleet", () => overtaken],
-    ["with Hawaiian's jets in the programme", () => overtakenPartnered],
+  for (const [label, priorDb, laterDb] of [
+    ["Alaska's own fleet", () => charted, () => overtaken],
+    ["with Hawaiian's jets in the programme", () => partnered, () => overtakenPartnered],
   ] as const) {
     const counts = () => {
-      const chart = programmeHeadlineWithChart(db(), "AS")?.airlineCount;
-      const ours = programmeHeadline(db(), "AS");
-      if (!chart || chart.leads || !ours) {
-        throw new Error("the fixture's chart should count more and not lead");
+      const chart = programmeHeadlineWithChart(laterDb(), "AS")?.airlineCount;
+      const ours = programmeHeadline(laterDb(), "AS");
+      const was = programmeHeadline(priorDb(), "AS");
+      if (!chart || !ours || !was || ours.equipped !== was.equipped + 1) {
+        throw new Error("the fixture should name one more tail and still count fewer");
       }
       return {
         theirs: `${chart.connected} of ${chart.total}`,
         ours: `${ours.equipped} of ${ours.total}`,
+        chart,
       };
     };
 
-    test(`${label}: title, H1, WebPage and description state one count, ours`, async () => {
-      const { ours } = counts();
-      const h = await head(db());
-      for (const line of [h.title, h.h1, h.description, h.ldName, h.ldDescription, ...h.og]) {
-        for (const r of ratios(line)) expect(r, line).toBe(ours);
+    test(`${label}: no number in the title, H1, WebPage or description goes down`, async () => {
+      counts();
+      const [was, now] = [await head(priorDb()), await head(laterDb())];
+      for (const key of ["title", "h1", "description", "ldName", "ldDescription"] as const) {
+        expect(leading(was[key]), key).toBeGreaterThan(0);
+        expect(leading(now[key]), key).toBeGreaterThanOrEqual(leading(was[key]));
       }
-      expect(ratios(h.title)[0]).toBe(ours);
-      expect(ratios(h.h1)[0]).toBe(ours);
-      expect(ratios(h.description)[0]).toBe(ours);
+    });
+
+    test(`${label}: title, H1, WebPage and description still state one count, Alaska's`, async () => {
+      const { theirs, ours } = counts();
+      const h = await head(laterDb());
+      for (const line of [h.title, h.h1, h.description, h.ldName, h.ldDescription, ...h.og]) {
+        for (const r of ratios(line)) expect(r, line).toBe(theirs);
+        expect(line).not.toContain(ours);
+      }
+      expect(ratios(h.title)[0]).toBe(theirs);
+      expect(ratios(h.h1)[0]).toBe(theirs);
+      expect(ratios(h.description)[0]).toBe(theirs);
       expect(h.ldName).toBe(h.title);
     });
 
-    test(`${label}: the title names no owner and the description says the count is ours`, async () => {
-      const h = await head(db());
-      expect(h.title).not.toContain("per Alaska");
-      expect(h.h1).not.toContain("per Alaska");
-      expect(h.description).toContain("by our count");
-      expect(h.description).not.toContain("own count");
+    test(`${label}: the title names whose count it is and the description whose and when`, async () => {
+      const { chart } = counts();
+      const h = await head(laterDb());
+      expect(h.title).toContain("per Alaska");
+      expect(h.h1).toContain("per Alaska");
+      expect(h.description).toContain("Alaska's own count");
+      expect(h.description).toContain(ownCountAsOf(chart));
+      expect(h.description).toMatch(/We name \d+ .*by tail\.$/);
       expect(h.description).not.toContain("…");
       expect(h.description.length).toBeLessThanOrEqual(158);
       expect(h.title.length).toBeLessThanOrEqual(60);
     });
 
-    test(`${label}: the opening line leads with the H1's count`, async () => {
+    test(`${label}: the opening line leads with the H1's count, then gives ours`, async () => {
       const { ours, theirs } = counts();
-      const { text: html } = await bodyOf(createApp(db()), "/", AS_HOST);
+      const { text: html } = await bodyOf(createApp(laterDb()), "/", AS_HOST);
       const line = strip(html.match(/<\/h1>\s*<p[^>]*>([\s\S]*?)<\/p>/)?.[1] ?? "");
       expect(line).toMatch(/^As of /);
+      expect(line).toContain(`Alaska's own count is ${theirs}`);
       // "we count 48 of the 61": the opening's own wording of a ratio.
-      expect(ratios(line.replace(/ of the /g, " of "))[0]).toBe(ours);
-      // Alaska's figure may stand beside it, only with its owner and date.
-      if (line.includes(theirs)) expect(line).toContain(`Alaska's own count is ${theirs}`);
+      expect(ratios(line.replace(/ of the /g, " of "))).toEqual([theirs, ours]);
     });
   }
+});
+
+// Once the tails we name pass the chart, ours is the larger figure and
+// leads: the number goes up, and the head says the count is ours alone.
+describe("Alaska's home head once our count passes the chart", () => {
+  test("the chart steps aside and no number in the head goes down", async () => {
+    const ours = programmeHeadline(passed, "AS");
+    const chart = programmeHeadlineWithChart(charted, "AS")?.airlineCount;
+    if (!ours || !chart || ours.equipped <= chart.connected) {
+      throw new Error("the fixture's count should pass the chart's");
+    }
+    expect(programmeHeadlineWithChart(passed, "AS")?.airlineCount).toBeNull();
+    const count = `${ours.equipped} of ${ours.total}`;
+    const [was, now] = [await head(charted), await head(passed)];
+    for (const key of ["title", "h1", "description", "ldName", "ldDescription"] as const) {
+      expect(leading(now[key]), key).toBeGreaterThanOrEqual(leading(was[key]));
+      expect(ratios(now[key])[0], key).toBe(count);
+    }
+    expect(now.title).not.toContain("per Alaska");
+    expect(now.description).not.toContain("own count");
+    expect(now.ldName).toBe(now.title);
+  });
 });
 
 // The assistant connection's fleet stats once called our named count "the
@@ -348,10 +400,12 @@ describe("get_fleet_stats names the home head's count as the site's headline", (
   for (const [label, db, byType] of [
     ["Alaska's own fleet", () => charted, false],
     ["with Hawaiian's jets in the programme", () => partnered, true],
+    ["Alaska's own fleet, a tail named since", () => overtaken, false],
+    ["Hawaiian's jets too, a tail named since", () => overtakenPartnered, true],
   ] as const) {
     test(`${label}, chart leading: the chart's figure is the headline, with its date; ours is said as ours`, async () => {
       const chart = programmeHeadlineWithChart(db(), "AS")?.airlineCount;
-      if (!chart?.leads) throw new Error("the fixture's chart should lead");
+      if (!chart) throw new Error("the fixture's chart should lead");
       const lines = await stats(db());
       const headlines = lines.filter((l) => l.includes(HEADLINE));
       expect(headlines).toHaveLength(1);
@@ -366,21 +420,18 @@ describe("get_fleet_stats names the home head's count as the site's headline", (
     });
   }
 
-  for (const [label, db] of [
-    ["Alaska's own fleet", () => overtaken],
-    ["with Hawaiian's jets in the programme", () => overtakenPartnered],
-  ] as const) {
-    test(`${label}, ours leading: our count is the headline and no own-count line claims it`, async () => {
-      const ours = programmeHeadline(db(), "AS");
-      if (!ours) throw new Error("no programme headline");
-      const lines = await stats(db());
-      const headlines = lines.filter((l) => l.includes(HEADLINE));
-      expect(headlines).toHaveLength(1);
-      expect(headlines[0]).toBe(programmeLine(lines, db()));
-      expect(headlines[0]).toContain(`${ours.equipped} of ${ours.total}`);
-      expect(lines.some((l) => l.startsWith("**Alaska's own count"))).toBe(false);
-    });
-  }
+  test("ours leading: our count is the headline and no own-count line claims it", async () => {
+    const ours = programmeHeadline(passed, "AS");
+    if (!ours || programmeHeadlineWithChart(passed, "AS")?.airlineCount) {
+      throw new Error("the fixture's count should pass the chart's");
+    }
+    const lines = await stats(passed);
+    const headlines = lines.filter((l) => l.includes(HEADLINE));
+    expect(headlines).toHaveLength(1);
+    expect(headlines[0]).toBe(programmeLine(lines, passed));
+    expect(headlines[0]).toContain(`${ours.equipped} of ${ours.total}`);
+    expect(lines.some((l) => l.startsWith("**Alaska's own count"))).toBe(false);
+  });
 
   test("without a chart, our count is the headline", async () => {
     const lines = await stats(noChart);

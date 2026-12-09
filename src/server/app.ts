@@ -7955,8 +7955,7 @@ function withAirlineCount(
 ): PerAirlineStat | undefined {
   if (!stat || !cfg.officialTracker) return stat;
   // The same rule as the fleet summary, the assistant's stats and the pace
-  // page: once a tail is named after the chart's date, our count leads and
-  // the chart is no longer the row's figure.
+  // page: the chart is the row's figure while it counts more than we name.
   const programme = getReader(cfg.code).getProgrammeHeadline();
   const airlineCount = programme
     ? leadCount({
@@ -8619,10 +8618,8 @@ function homeMeta(
   // The title's count, whole: an "Alaska-operated" ratio here under a title
   // over the whole programme read as a second tracker (148 of 390 over 106 of
   // 348). Over a by-type partner it names both parts and gives no share
-  // (programmeParts). Where the airline's chart sits beside it, not leading,
-  // it says the count is ours; the chart's figure, with its owner and date,
-  // is the opening line's to give.
-  const ours = parts || stats.airlineCount ? ", by our count" : "";
+  // (programmeParts), and says the count is ours.
+  const ours = parts ? ", by our count" : "";
   const partners = cfg.programmePartners?.partners ?? [];
   const byType = parts && stats.starlinkCount - parts.own.equipped;
   const partsClause =

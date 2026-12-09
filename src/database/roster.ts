@@ -107,9 +107,6 @@ export interface AirlineChartCount {
   asOf: string;
   sourceLabel: string;
   url: string;
-  /** The chart is at least as new as the newest named tail, so it leads the
-   * headline; false = the named count leads and the chart sits beside it. */
-  leads: boolean;
   /** Per family, the aircraft the chart counts beyond the tails named here. */
   unnamed: Array<{ family: string; count: number }>;
   /** Families where the fleet list and the chart differ in size; `chart` is
