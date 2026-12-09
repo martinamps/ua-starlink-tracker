@@ -176,8 +176,12 @@ describe("Alaska route board: odds by aircraft type from Alaska's chart", () => 
     expect(r.odds_label).toBe("None");
   });
 
-  test("a 737-8 MAX leg reads the chart's share, named tails among it", () => {
-    expect(row(board(db), "AS300").probability).toBeCloseTo(2 / 4, 6);
+  test("a 737-8 MAX leg reads the chart's share, raised by a named tail's departure", () => {
+    // N801AS, which we name, flew one of its departures: a floor under the
+    // share the other two MAX 8 departures give.
+    const p = row(board(db), "AS300").probability ?? 0;
+    expect(p).toBeGreaterThan(2 / 4);
+    expect(p).toBeLessThan(1);
   });
 
   test("a leg of two types weighs each day's type", () => {

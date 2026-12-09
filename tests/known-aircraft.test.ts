@@ -421,11 +421,16 @@ describe("where the aircraft comes from", () => {
     expect(narrowed.aircraft?.count?.family).toBe("B787");
     expect(narrowed.pen.pct).toBe(0);
 
-    // A listed tail's departures count at its type's share, as on the route board.
+    // A listed tail's departures are Starlink flights of the number, not a
+    // type share: three of them lift it above the MAX 8's own share.
     for (const back of [1, 2, 3]) logged(db, "AS414", tail("max8", 0), back, ["SEA", "LAX"]);
     const max8 = penetration(undated(db, "AS414"));
-    expect(max8.aircraft?.count?.family).toBe("B737-MAX8");
-    expect(max8.pen.pct).toBeCloseTo(4 / 6, 6);
+    expect(max8.aircraft?.count).toBeNull();
+    expect(max8.pen.pct).toBeGreaterThan(4 / 6);
+    expect(max8.pen.pct).toBeLessThan(1);
+    expect(describeCarrierPrediction(AS, max8)).toContain(
+      "planes with Starlink flew 3 of its departures"
+    );
 
     // Two types: each departure weighs its own type's share; no one type's count is quoted.
     logged(db, "AS416", UNLISTED.b738, 1, ["SEA", "SFO"]);
@@ -644,9 +649,14 @@ describe("a type we name tails of is priced at its chart share, as on the route 
     );
     // Dated with no aircraft for the day: the log is all there is.
     expect((await typeAnswer(db, "AS432")).answer).toEqual(undated(db, "AS432"));
-    // A listed departure beside them counts at the same type share.
+    // A listed departure beside them is a Starlink flight, which lifts the
+    // number above the type share its other departures read.
     logged(db, "AS432", tail("max8", 0), 3, ["SEA", "SAN"]);
-    expect(penetration(undated(db, "AS432")).pen.pct).toBeCloseTo(4 / 6, 6);
+    const lifted = penetration(undated(db, "AS432"));
+    expect(lifted.pen.pct).toBeGreaterThan(4 / 6);
+    expect(describeCarrierPrediction(AS, lifted)).toContain(
+      "a plane with Starlink flew 1 of its departures"
+    );
     db.close();
   });
 
@@ -673,7 +683,7 @@ describe("a type we name tails of is priced at its chart share, as on the route 
     db.close();
   });
 
-  test("tails we name of every aircraft of a type give no number, and no chart-only wording", async () => {
+  test("tails we name of every aircraft of a type are Starlink flights, never a flat yes", async () => {
     const db = await fleetDb();
     for (let i = TYPES.max8.listed; i < TYPES.max8.n; i++) {
       db.run(
@@ -684,12 +694,12 @@ describe("a type we name tails of is priced at its chart share, as on the route 
     }
     logged(db, "AS432", tail("max8", 1), 1, ["SEA", "SAN"]);
     logged(db, "AS432", tail("max8", 2), 2, ["SEA", "SAN"]);
-    const answer = noModel(undated(db, "AS432"));
-    expect(answer.reason).toContain(
-      `We name ${TYPES.max8.n} 737 MAX 8s by tail, more than that chart counts`
-    );
-    expect(answer.reason).toContain("We have not confirmed which aircraft flies yours");
-    expect(answer.reason).not.toContain("not ours");
+    const answer = penetration(undated(db, "AS432"));
+    expect(answer.pen.pct).toBeLessThan(1);
+    const said = describeCarrierPrediction(AS, answer);
+    expect(said).toContain("planes with Starlink flew 2 of its departures");
+    expect(said).toContain("Starlink depends on which aircraft flies yours");
+    expect(said).not.toContain("not ours");
     db.close();
   });
 
@@ -968,6 +978,8 @@ describe("the sentences say only what the log and the chart hold", () => {
 
   test("the count of departures is said to be of those whose aircraft type we know", async () => {
     const db = await fleetDb();
+    // The window starts at the store's first day, which this test holds still.
+    logged(db, "AS9", UNLISTED.b738, 6);
     logged(db, "AS121", UNLISTED.b787, 1);
     logged(db, "AS121", tail("b787", 1), 2);
     const known = describeCarrierPrediction(AS, undated(db, "AS121"));
@@ -2151,7 +2163,11 @@ describe("the freshness rule's other answers stay as they were", () => {
   test("a sighting on the day before or the day after is no yes for the asked date", async () => {
     for (const daysBack of [1, -1]) {
       const { db, app } = await stored(daysBack);
-      blend(await jsonOf(app, hubPath, HUB_HOST));
+      // A Starlink plane on the number another day lifts its odds (the store
+      // here holds a day or two), but it is no yes for this one.
+      const hub = await jsonOf(app, hubPath, HUB_HOST);
+      expect(hub.hasStarlink).toBeNull();
+      expect(hub.probability).toBeLessThan(1);
       db.close();
     }
   });

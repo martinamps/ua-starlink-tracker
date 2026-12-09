@@ -1511,19 +1511,24 @@ export function carrierPrediction(
   // as the route board prices the leg. A leg with too few typed departures
   // reads the number's own on every route before the band's share: the
   // aircraft that fly the number say more than every aircraft in the band.
-  // Only departures a lookup chose count: our polls follow the Starlink
-  // planes alone, so their departures would price a number by those planes.
+  // Our polls follow the Starlink planes alone, and read every flight they
+  // fly: their departures say how often a Starlink plane flies the number,
+  // never which types the rest of its departures get. Those come from
+  // departures a lookup chose (sightedEstimate).
   if (sf?.families && !fixed) {
-    const sighted = sightedAircraft(cfg, reader, flightNumber, ctx.nowMs ?? Date.now());
+    const nowMs = ctx.nowMs ?? Date.now();
+    const window = sightedWindow(reader, nowMs);
+    const sighted = sightedAircraft(cfg, reader, flightNumber, window);
     const onLeg = sighted.filter(
       (r) => !ctx.onLeg || ctx.onLeg(r.departure_airport, r.arrival_airport)
     );
-    const looked = lookedUpTypes(onLeg);
-    const byType =
-      chartDaysAnswer(cfg, reader, flightNumber, sf, looked) ??
-      (ctx.onLeg && looked.length < MIN_LOGGED_FOR_TYPE
-        ? chartDaysAnswer(cfg, reader, flightNumber, sf, lookedUpTypes(sighted), true)
-        : null);
+    const leg = sightedEstimate(cfg, reader, sf, onLeg, window);
+    const any = !leg && ctx.onLeg ? sightedEstimate(cfg, reader, sf, sighted, window) : null;
+    const byType = leg
+      ? sightedAnswer(cfg, flightNumber, sf, leg, false)
+      : any
+        ? sightedAnswer(cfg, flightNumber, sf, any, true)
+        : null;
     if (byType) return byType;
   }
   return sf ? blendOrNoModel(cfg, reader, sf, noModel) : noModel;
@@ -1653,54 +1658,136 @@ type TypedSighting = AircraftSighting & { family: string };
  */
 export const SIGHTED_DAYS = 30;
 
-/** The number's departures over SIGHTED_DAYS, log and flown record, newest first. */
+/** The dates a number's own departures are read over: SIGHTED_DAYS back, or
+ * from the first day the store holds, through today (UTC). */
+interface SightedWindow {
+  from: string;
+  today: string;
+  days: number;
+}
+
+function sightedWindow(reader: ScopedReader, nowMs: number): SightedWindow {
+  const day = (ms: number) => new Date(ms).toISOString().slice(0, 10);
+  const today = day(nowMs);
+  const back = day(nowMs - (SIGHTED_DAYS - 1) * 86_400_000);
+  const oldest = reader.getOldestAssignmentDate();
+  const from = oldest && oldest > back ? (oldest < today ? oldest : today) : back;
+  const days = Math.round((Date.parse(today) - Date.parse(from)) / 86_400_000) + 1;
+  return { from, today, days };
+}
+
+/** The number's departures over the window, log and flown record, newest first. */
 function sightedAircraft(
   cfg: AirlineConfig,
   reader: ScopedReader,
   flightNumber: string,
-  nowMs: number
+  window: SightedWindow
 ): SightedAircraft[] {
-  const from = new Date(nowMs - SIGHTED_DAYS * 86_400_000).toISOString().slice(0, 10);
-  return reader.getSightedAircraft(buildAirlineFlightNumberVariants(cfg, flightNumber), from);
+  return reader.getSightedAircraft(
+    buildAirlineFlightNumberVariants(cfg, flightNumber),
+    window.from
+  );
 }
 
-type DatedSighting = TypedSighting & { depDate: string };
+/** The aircraft had Starlink when the departure was logged; a row with no
+ * flag read takes the tail's standing now. */
+const flewStarlink = (r: SightedAircraft) => (r.starlink === null ? r.equipped : r.starlink === 1);
 
-/** The typed departures a lookup chose, which alone can price the number. */
-function lookedUpTypes(sighted: readonly SightedAircraft[]): DatedSighting[] {
-  const looked = sighted.filter((r) => r.looked_up);
-  return typedSightings(
-    looked.map((r) => ({
-      tail: r.tail_number,
-      aircraftType: r.aircraft_type,
-      equipped: r.equipped,
-    }))
-  ).map((a, i) => ({ ...a, depDate: looked[i].dep_date }));
+/** What the number's own departures say, and the odds they make. */
+interface SightedEstimate {
+  window: SightedWindow;
+  /** Departures to date flown by a plane with Starlink. */
+  starlink: number;
+  /** The most departures the window can hold on the legs seen: one a day each. */
+  slots: number;
+  /** Looked-up departures on other aircraft whose type we know. */
+  others: TypedSighting[];
+  /** Their types' chart lines, where they price the rest; else `band`. */
+  lines: AirlineTypeCount[] | null;
+  band: ResolvedPenetration | null;
+  pct: number;
 }
 
 /**
- * The leg's odds by type from its looked-up departures (chartDaysShare), the
- * figure a leg-scoped flight answer prices it at: the route board's row and
- * the page it links to read the same departures. Null under two of them.
+ * Odds from the number's own departures over the window. Our polls read every
+ * flight the Starlink planes we follow fly, so the departures they flew are
+ * known in full: k of at most one a day on each leg seen, a share kept below
+ * certain (k over slots + 1) and a floor, since a day we hold nothing for may
+ * still have been theirs. The rest are priced by the types lookups found on
+ * the number's other departures, each at its chart share (chartDaysShare), or
+ * with fewer than two of those by the band's chart share. Null, leaving the
+ * band's own answer, with no Starlink departure and under two typed lookups,
+ * or no chart to price by.
  */
-export function lookedUpLegShare(
+function sightedEstimate(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  sf: SubfleetDef,
+  sighted: readonly SightedAircraft[],
+  window: SightedWindow
+): SightedEstimate | null {
+  if (!cfg.officialTracker) return null;
+  const past = sighted.filter((r) => r.dep_date <= window.today);
+  const starlink = past.filter(flewStarlink).length;
+  const legs = new Set(past.map((r) => r.departure_airport)).size || 1;
+  const slots = Math.max(window.days * legs, starlink);
+  const others = typedSightings(
+    sighted
+      .filter((r) => r.looked_up && !flewStarlink(r))
+      .map((r) => ({ tail: r.tail_number, aircraftType: r.aircraft_type, equipped: r.equipped }))
+  );
+  const byType = chartDaysShare(
+    others.map((a) => a.family),
+    (f) => reader.getAirlineTypeCount(f)
+  );
+  if (starlink === 0) {
+    return byType
+      ? { window, starlink, slots, others, lines: byType.lines, band: null, pct: byType.share }
+      : null;
+  }
+  const band = byType ? null : chartBandShare(cfg, reader, sf);
+  const rest = byType?.share ?? band?.pct;
+  if (rest === undefined) return null;
+  const flown = starlink / (slots + 1);
+  return {
+    window,
+    starlink,
+    slots,
+    others: byType ? others : [],
+    lines: byType?.lines ?? null,
+    band,
+    pct: flown + (1 - flown) * rest,
+  };
+}
+
+/**
+ * The route board's odds for one leg: the leg's own estimate, the figure the
+ * leg-scoped flight answer prints, so a row and the page it links to agree.
+ * Null where the leg alone gives none.
+ */
+export function sightedLegShare(
   cfg: AirlineConfig,
   reader: ScopedReader,
   flightNumber: string,
   onLeg: (departure: string, arrival: string | null) => boolean,
-  typeLine: (family: string) => AirlineTypeCount | null,
   nowMs = Date.now()
 ): { share: number; asOf: string } | null {
-  const looked = lookedUpTypes(
-    sightedAircraft(cfg, reader, flightNumber, nowMs).filter((r) =>
+  const sf = cfg.subfleets.find((s) => s.match(flightNumber));
+  if (!sf?.families || sf.penetrationOverride != null) return null;
+  const window = sightedWindow(reader, nowMs);
+  const est = sightedEstimate(
+    cfg,
+    reader,
+    sf,
+    sightedAircraft(cfg, reader, flightNumber, window).filter((r) =>
       onLeg(r.departure_airport, r.arrival_airport)
-    )
+    ),
+    window
   );
-  const byType = chartDaysShare(
-    looked.map((a) => a.family),
-    typeLine
-  );
-  return byType ? { share: byType.share, asOf: byType.lines[0].asOf } : null;
+  if (!est) return null;
+  const asOf =
+    est.lines?.[0]?.asOf ?? (est.band && !est.band.synthetic ? est.band.chart?.asOf : null);
+  return asOf ? { share: est.pct, asOf } : null;
 }
 
 /** A Starlink plane on one of the number's flown departures: a fact of that
@@ -1729,7 +1816,7 @@ export function starlinkFlown(
 ): StarlinkFlown | null {
   if (!cfg.officialTracker || cfg.flightHistoryModel || reader.scope !== cfg.code) return null;
   const nowMs = opts.nowMs ?? Date.now();
-  const hit = sightedAircraft(cfg, reader, flightNumber, nowMs).find(
+  const hit = sightedAircraft(cfg, reader, flightNumber, sightedWindow(reader, nowMs)).find(
     (r) =>
       r.starlink === 1 &&
       r.departure_time !== null &&
@@ -1832,7 +1919,7 @@ function overruledClause(sf: SubfleetDef): string {
  * The aircraft can withdraw a band's fixed answer and can narrow a blended
  * band to one type's count. It never grants a fixed yes the number did not
  * already give: a tail is a yes only by being listed, which is settled before
- * this is reached. A blended band's logged departures go to chartDaysAnswer
+ * this is reached. A blended band's logged departures go to sightedAnswer
  * instead, so a "logged" basis here is always a fixed band's.
  */
 function aircraftAnswer(
@@ -1970,28 +2057,21 @@ function aircraftAnswer(
 }
 
 /**
- * A blended band's answer from the types its number's looked-up departures
- * flew, each at its chart share (chartDaysShare), or null where the band's own
- * blend stands. A lookup picks the flight, not the plane, so a tail we name
- * counts here when a lookup found it, as on the route board: the share is the
- * type's, not the tail's.
+ * A blended band's answer from the number's own departures (sightedEstimate):
+ * how many a Starlink plane flew, then the types lookups found on the rest,
+ * each at its chart share, or the band's chart share for the rest. Dated from
+ * the window's first day, so a pattern read weeks ago says so.
  */
-function chartDaysAnswer(
+function sightedAnswer(
   cfg: AirlineConfig,
-  reader: ScopedReader,
   flightNumber: string,
   sf: SubfleetDef,
-  typed: readonly DatedSighting[],
-  anyRoute = false
-): CarrierPrediction | null {
-  if (!cfg.officialTracker) return null;
-  const byType = chartDaysShare(
-    typed.map((a) => a.family),
-    (f) => reader.getAirlineTypeCount(f)
-  );
-  if (!byType) return null;
+  est: SightedEstimate,
+  anyRoute: boolean
+): CarrierPrediction {
+  const typed = est.others;
   const flown = (family: string) => typed.filter((a) => a.family === family).length;
-  const lines = [...byType.lines].sort((a, b) => flown(b.family) - flown(a.family));
+  const lines = [...(est.lines ?? [])].sort((a, b) => flown(b.family) - flown(a.family));
   const label = (family: string) =>
     aircraftName(typed.find((a) => a.family === family)?.aircraftType ?? family);
   const strays = typed.some((a) => !sf.families?.includes(a.family));
@@ -2001,28 +2081,50 @@ function chartDaysAnswer(
     aircraft: aircraftName(c.family),
   }));
   const one = counts.length === 1 ? counts[0] : null;
+  const since = formatFactDate(est.window.from);
+  const where = anyRoute ? ", on any of its routes" : "";
+  const k = est.starlink;
 
-  // Dated, so a pattern read weeks ago says so.
-  const since = typed.map((a) => a.depDate).sort()[0];
-  const looked = `departures looked up since ${formatFactDate(since)} whose aircraft type we know`;
-  const known = anyRoute ? `${looked}, on any of its routes` : looked;
-  const who = one
-    ? `the ${label(one.family)} is on ${typed.length === 2 ? "both" : `all ${typed.length}`} ${known}`
-    : `${flightNumber} is on more than one aircraft type across the ${typed.length} ${known}: ${lines.map((c) => `the ${label(c.family)} on ${flown(c.family)}`).join(" and ")}`;
-  const subject = strays ? `${who}, ${overruledClause(sf)}` : who;
+  const flewIt =
+    k > 0
+      ? `${k === 1 ? "a plane" : "planes"} with Starlink flew ${k} of its departures in the ${est.window.days} days since ${since}${where}`
+      : null;
+  const looked =
+    k > 0
+      ? "other departures looked up in that time whose aircraft type we know"
+      : `departures looked up since ${since}${where} whose aircraft type we know`;
+  const split = lines.map((c) => `the ${label(c.family)} on ${flown(c.family)}`).join(" and ");
+  const types =
+    typed.length === 0
+      ? null
+      : one
+        ? `the ${label(one.family)} is on ${typed.length === 2 ? "both" : `all ${typed.length}`} ${looked}`
+        : k > 0
+          ? `of the ${typed.length} ${looked}, ${split}`
+          : `${flightNumber} is on more than one aircraft type across the ${typed.length} ${looked}: ${split}`;
+  const subject = [flewIt, types].filter((x): x is string => !!x).join("; ");
+  const band =
+    est.band && !est.band.synthetic
+      ? `For the rest, ${cfg.shortName}'s own chart (${formatFactDate(est.band.chart?.asOf ?? est.window.today)}) counts ${est.band.equipped} of its ${est.band.total} ${bandLabel(sf.label)} aircraft as connected`
+      : null;
+  const charts = counts.map((c) => capitalize(chartCountClause(cfg, c)));
   const named = one
     ? [namedClause(one, null)]
     : counts.filter((c) => c.named > c.connected).map((c) => namedClause(c, null));
-  const charts = counts.map((c) => capitalize(chartCountClause(cfg, c)));
-  const base = { basis: "logged" as const, tail: null, aircraftType: null, count: one };
+  const base = {
+    basis: "logged" as const,
+    tail: null,
+    aircraftType: null,
+    count: k === 0 ? one : null,
+  };
 
   // Every aircraft of these types counted as connected is no yes for a flight
   // either (aircraftAnswer): the chart is the airline's count, and a list of
   // ours that names them all can still miss a swap. So no number.
-  if (byType.share >= 1) {
-    const chartOnly = counts.every((c) => c.connected >= c.total);
+  if (est.pct >= 1) {
+    const chartOnly = k === 0 && counts.every((c) => c.connected >= c.total);
     const sentence = joinSentences(
-      capitalize(subject),
+      capitalize(strays ? `${subject}, ${overruledClause(sf)}` : subject),
       ...charts,
       ...(chartOnly
         ? []
@@ -2034,19 +2136,26 @@ function chartDaysAnswer(
     return { kind: "no_model", reason: sentence, aircraft: { ...base, sentence } };
   }
   const sentence = joinSentences(
-    capitalize(subject),
+    capitalize(strays ? `${subject}, ${overruledClause(sf)}` : subject),
     ...charts,
     ...named,
-    one ? null : "Each of those departures counts at its type's share"
+    band,
+    k > 0
+      ? "Starlink depends on which aircraft flies yours"
+      : one
+        ? null
+        : "Each of those departures counts at its type's share"
   );
-  const equipped = counts.reduce((s, c) => s + Math.round(chartTypeShare(c) * c.total), 0);
-  const total = counts.reduce((s, c) => s + c.total, 0);
-  return {
-    kind: "penetration",
-    sf,
-    pen: { synthetic: false, equipped, total, pct: byType.share },
-    aircraft: { ...base, sentence },
-  };
+  const pen =
+    k > 0
+      ? { synthetic: false as const, equipped: k, total: est.slots, pct: est.pct }
+      : {
+          synthetic: false as const,
+          equipped: counts.reduce((s, c) => s + Math.round(chartTypeShare(c) * c.total), 0),
+          total: counts.reduce((s, c) => s + c.total, 0),
+          pct: est.pct,
+        };
+  return { kind: "penetration", sf, pen, aircraft: { ...base, sentence } };
 }
 
 /** What we can say of one family on its own: its band's fixed answer, or the

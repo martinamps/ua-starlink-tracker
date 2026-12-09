@@ -693,10 +693,10 @@ export interface SightedAircraft extends LoggedAircraft {
 
 /**
  * Whether a lookup returned the row. A row written before the column has
- * none: one on a tail we list was then most likely our own poll, since polls
- * read only listed tails, and one on any other tail can only be a lookup's.
- * Rows a lookup made on a listed tail are lost to that guess, which only
- * leaves the share fewer departures.
+ * none: one on any tail we don't list can only be a lookup's, since polls read
+ * only listed tails. One on a listed tail may be either, and reads as a poll;
+ * the odds count a Starlink plane's departure whoever saw it, so the guess
+ * moves nothing there.
  */
 const LOOKED_UP_SQL = (alias: string) => `CASE WHEN ${alias}.looked_up IS NOT NULL
          THEN ${alias}.looked_up

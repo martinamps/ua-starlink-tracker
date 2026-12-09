@@ -1,10 +1,10 @@
-// Alaska prices a mainline number by the types its departures flew. Our own
-// polls read only the planes we follow, Alaska's Starlink MAX 8s, so their
-// departures said "MAX 8" on numbers that mostly fly other 737s: 64% of the
-// typed departures on Alaska's pages against 8% of the fleet. Only departures
-// a lookup of the flight chose may price it; a poll's sighting of a Starlink
-// plane is a dated fact on the page, not odds. The flown record past the log's
-// week counts too, for a month.
+// Alaska prices a mainline number by the aircraft its departures flew. Our own
+// polls follow only Alaska's Starlink MAX 8s, so they say nothing of the other
+// types a number flies: before the mark, their departures made 64% of the typed
+// ones on Alaska's pages against 8% of the fleet. But they record every flight
+// those planes fly, so the departures they flew count as Starlink ones, a floor
+// under the odds; only departures a lookup chose price the types of the rest.
+// The flown record past the log's week counts too, for a month.
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
@@ -221,40 +221,116 @@ describe("the sightings read both stored tables, for a month", () => {
   });
 });
 
-describe("only looked-up departures price a number", () => {
-  test("our polls of a Starlink MAX 8 don't; the flown record's lookups do", () => {
+// The shared store reaches past the month (AS610's oldest lookup), so the
+// window is the whole month.
+const flownShare = (k: number) => k / (SIGHTED_DAYS + 1);
+// Alaska's mainline at this chart: MAX 8 2 and MAX 9 2 connected, of 14.
+const BAND = 4 / 14;
+
+describe("Starlink departures are a floor; only looked-up ones price the rest", () => {
+  test("our polls of a Starlink MAX 8 count; the flown record's lookups price the rest", () => {
     const answer = carrierPrediction(AIRLINES.AS, reader(), "AS610");
     expect(answer.kind).toBe("penetration");
     if (answer.kind !== "penetration") throw new Error("no share");
-    // Both counted departures were -900ERs, which Alaska counts none of.
-    expect(answer.pen.pct).toBe(0);
+    // Both looked-up departures were -900ERs, which Alaska counts none of.
+    expect(answer.pen.pct).toBeCloseTo(flownShare(3), 6);
     expect(answer.aircraft?.basis).toBe("logged");
-    expect(answer.aircraft?.sentence).toContain(
-      `both departures looked up since ${formatFactDate(departureLocalDate("SEA", at(-12)))} whose aircraft type we know`
+    const said = answer.aircraft?.sentence ?? "";
+    expect(said).toContain(
+      `Planes with Starlink flew 3 of its departures in the ${SIGHTED_DAYS} days since ${formatFactDate(day(-(SIGHTED_DAYS - 1)))}`
     );
-    expect(answer.aircraft?.sentence).not.toContain("MAX 8");
+    expect(said).toContain("on both other departures looked up in that time");
+    expect(said).not.toContain("MAX 8 is on");
   });
 
-  test("a number only our polls have seen reads the band's share, per Alaska", () => {
+  test("a number only our polls have seen reads the band's share, raised by its Starlink departures", () => {
     const answer = carrierPrediction(AIRLINES.AS, reader(), "AS620");
-    expect(isBandShare(answer)).toBe(true);
-    if (answer.kind !== "penetration" || answer.pen.synthetic) throw new Error("no band share");
-    expect(answer.pen.chart?.asOf).toBe(day(-2));
+    if (answer.kind !== "penetration") throw new Error("no share");
+    const f = flownShare(3);
+    expect(answer.pen.pct).toBeCloseTo(f + (1 - f) * BAND, 6);
+    expect(answer.aircraft?.sentence).toContain("For the rest, Alaska's own chart");
   });
 
-  test("a lookup that found one of our Starlink planes counts it at its type's share", () => {
+  test("a lookup that found one of our Starlink planes counts as a Starlink departure", () => {
     const answer = carrierPrediction(AIRLINES.AS, reader(), "AS630");
     if (answer.kind !== "penetration") throw new Error("no share");
-    expect(answer.pen.pct).toBeCloseTo((2 / 4 + 2 / 5) / 2, 6);
+    // One MAX 9 lookup is too few to price the rest by type: the band does.
+    const f = flownShare(1);
+    expect(answer.pen.pct).toBeCloseTo(f + (1 - f) * BAND, 6);
   });
 
   test("the route board's row reads the same departures as the page it links to", () => {
     const board = buildRouteFlightBoard(AIRLINES.AS, reader(), "SEA", "LAX", { nowSec: now });
-    const row = board.flights.find((f) => f.flight_number === "AS610");
-    expect(row?.probability).toBe(0);
-    expect(row?.odds_label).toBe("None");
-    const polled = board.flights.find((f) => f.flight_number === "AS620");
-    expect(polled?.fleet_share?.per).toBe("Alaska");
+    for (const fn of ["AS610", "AS620"]) {
+      const page = carrierPrediction(AIRLINES.AS, reader(), fn);
+      if (page.kind !== "penetration") throw new Error("no share");
+      const row = board.flights.find((f) => f.flight_number === fn);
+      expect(row?.probability).toBeCloseTo(page.pen.pct, 6);
+      expect(row?.odds_label).not.toBe("None");
+    }
+  });
+});
+
+// The separate look's cases on #635 at d3f4795, at this chart's scale: rows
+// stored before the mark, as the live store holds them, over ten dates.
+describe("flights our Starlink planes fly most read high, not low", () => {
+  let look: Database;
+  const lookReader = () => createReaderFactory(look)("AS");
+
+  beforeAll(async () => {
+    look = makeSyntheticDb();
+    seedRoster(look, "Boeing 737-800", 2, "50");
+    seedRoster(look, "Boeing 737 MAX 8", 4, "80");
+    seedRoster(look, "Boeing 737-990ER", 3, "40");
+    seedRoster(look, "Boeing 737 MAX 9", 5, "90");
+    name(look, "N800AS");
+    name(look, "N801AS");
+    // AS650: our Starlink MAX 8 on every departure, nine to date and one ahead.
+    for (let off = -8; off <= 1; off++) legacyRow(look, "AS650", "N800AS", at(off, 16));
+    // AS660: ours on 7 of 9; lookups found a -800 and a -900ER on the other two.
+    for (let off = -8; off <= -2; off++) legacyRow(look, "AS660", "N801AS", at(off, 18));
+    legacyRow(look, "AS660", "N500AS", at(-1, 18));
+    legacyRow(look, "AS660", "N400AS", at(0, 18));
+    // AS670: lookups found a MAX 9 eight and four days back, and yesterday a
+    // plane whose type we don't know.
+    lookup(look, "N900AS", "AS670", at(-8, 20));
+    lookup(look, "N901AS", "AS670", at(-4, 20));
+    lookup(look, "N999AS", "AS670", at(-1, 20));
+    await runAlaskaTrackerSync(look, async () => chartHtml());
+  });
+
+  afterAll(() => look.close());
+
+  // The store's first day is eight back: a nine-day window through today.
+  const flown = (k: number) => k / (9 + 1);
+
+  test("a Starlink MAX 8 on every departure reads high, not the band", () => {
+    const answer = carrierPrediction(AIRLINES.AS, lookReader(), "AS650");
+    if (answer.kind !== "penetration") throw new Error("no share");
+    expect(isBandShare(answer)).toBe(false);
+    const f = flown(9);
+    expect(answer.pen.pct).toBeCloseTo(f + (1 - f) * BAND, 6);
+    expect(answer.pen.pct).toBeGreaterThan(0.9);
+  });
+
+  test("a Starlink MAX 8 on seven of nine, -800 and -900ER on the rest, is no None", () => {
+    const answer = carrierPrediction(AIRLINES.AS, lookReader(), "AS660");
+    if (answer.kind !== "penetration") throw new Error("no share");
+    // Alaska counts no -800 or -900ER connected: the rest adds nothing.
+    expect(answer.pen.pct).toBeCloseTo(flown(7), 6);
+    const board = buildRouteFlightBoard(AIRLINES.AS, lookReader(), "SEA", "LAX", { nowSec: now });
+    const row = board.flights.find((f) => f.flight_number === "AS660");
+    expect(row?.probability).toBeCloseTo(flown(7), 6);
+    expect(row?.odds_label).not.toBe("None");
+  });
+
+  test("the since date is the window's first day, never a later lookup's", () => {
+    const answer = carrierPrediction(AIRLINES.AS, lookReader(), "AS670");
+    if (answer.kind !== "penetration") throw new Error("no share");
+    expect(answer.pen.pct).toBeCloseTo(2 / 5, 6);
+    expect(answer.aircraft?.sentence).toContain(
+      `both departures looked up since ${formatFactDate(departureLocalDate("SEA", at(-8, 20)))} whose aircraft type we know`
+    );
   });
 });
 
