@@ -416,11 +416,12 @@ describe("Alaska's own chart beside the named tails", () => {
     expect(programmeHeadlineWithChart(db, "UA")).toBeNull();
   });
 
-  test("a chart older than the newest named tail shows but does not lead", async () => {
+  // The larger figure leads, whatever day each was found: a chart older than
+  // the newest named tail once stepped aside, and the headline fell the day
+  // one more tail was named.
+  test("a chart that counts more leads, older than the newest named tail or not", async () => {
     const fresh = programmeHeadlineWithChart(await seeded(NAMED_BEFORE_CHART), "AS");
     const stale = programmeHeadlineWithChart(await seeded(NAMED_AFTER_CHART), "AS");
-    expect(fresh?.airlineCount?.leads).toBe(true);
-    expect(stale?.airlineCount?.leads).toBe(false);
     for (const h of [fresh, stale]) {
       if (!h?.airlineCount) throw new Error("chart missing");
       const lead = leadCount({
@@ -428,8 +429,10 @@ describe("Alaska's own chart beside the named tails", () => {
         totalCount: h.total,
         airlineCount: h.airlineCount,
       });
-      expect(lead.n).toBe(h.airlineCount.leads ? h.airlineCount.connected : h.equipped);
-      expect(lead.total).toBe(h.airlineCount.leads ? h.airlineCount.total : h.total);
+      expect(lead.own).toBe(h.airlineCount);
+      expect(lead.n).toBe(h.airlineCount.connected);
+      expect(lead.n).toBeGreaterThan(h.equipped);
+      expect(lead.total).toBe(h.airlineCount.total);
     }
   });
 
@@ -449,7 +452,7 @@ describe("Alaska's own chart beside the named tails", () => {
       expect(stat).toContain("Alaska&#x27;s own count");
       expect(stat).toContain(ownCountAsOf(chart));
       expect(stat).toContain(chart.url);
-      expect(stat).toMatch(chart.leads ? /We can name/ : /own count<\/a> is/);
+      expect(stat).toMatch(/We can name/);
       expect(html).toContain("Named by tail:");
       expect(unnamedSentence(AIRLINES.AS, chart)).toMatch(
         /^Alaska counts \d+ 737 MAX 9s? that we don't name/
@@ -616,10 +619,10 @@ describe("a hostile chart never leads", () => {
     if (!h) throw new Error("no programme headline");
     const ours = `${h.equipped} of ${h.total}`;
     const chart = programmeHeadlineWithChart(db, "AS")?.airlineCount;
-    const lead = chart?.leads ? `${chart.connected} of ${chart.total}` : ours;
+    const lead = chart ? `${chart.connected} of ${chart.total}` : ours;
     for (const text of [s.title, s.h1]) {
       expect(text).toContain(lead);
-      if (chart?.leads) expect(text).toContain("per Alaska");
+      if (chart) expect(text).toContain("per Alaska");
       else expect(text).not.toContain("per Alaska");
     }
     expect(s.badge).toContain(ours);
@@ -637,7 +640,7 @@ describe("a hostile chart never leads", () => {
   test("a good chart leads the panel, title and H1 with its owner, the description with its date; the badge stays ours", async () => {
     const db = await site();
     const chart = programmeHeadlineWithChart(db, "AS")?.airlineCount;
-    if (!chart?.leads) throw new Error("the good chart should lead");
+    if (!chart) throw new Error("the good chart should lead");
     const s = await surfaces(db);
     expectOursWhereNoRoom(s, db);
     const theirs = `${chart.connected} of ${chart.total}`;

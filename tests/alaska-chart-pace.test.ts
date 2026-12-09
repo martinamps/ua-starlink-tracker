@@ -86,7 +86,8 @@ let db: Database;
 let later: Database;
 beforeAll(async () => {
   db = await seeded();
-  // The same, with a MAX 9 named after the chart's date: our count leads.
+  // The same, with a MAX 9 named after the chart's date: the chart still
+  // counts more, so it still leads.
   later = await seeded();
   name(later, "N900", "Boeing 737 MAX 9", "2026-12-05");
 });
@@ -227,8 +228,8 @@ describe("the hub home's Alaska line follows the same lead rule", () => {
     expect(await text(db, "/", HUB)).toContain("Alaska's own chart counts");
   });
 
-  test("once a tail is named after the chart's date, the line is gone", async () => {
-    expect(await text(later, "/", HUB)).not.toContain("Alaska's own chart counts");
+  test("a tail named after the chart's date leaves the line in place", async () => {
+    expect(await text(later, "/", HUB)).toContain("Alaska's own chart counts");
   });
 });
 
