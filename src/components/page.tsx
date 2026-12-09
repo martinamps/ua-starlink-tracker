@@ -204,14 +204,15 @@ export function homeFormReach(cfg: AirlineConfig): string {
 
 function HomeTitle({ site, stats }: { site: SiteConfig; stats: ContentStats }) {
   const cfg = site.scope === "ALL" ? undefined : AIRLINES[site.scope];
-  const headline = cfg && homeHeadline(cfg, stats.starlinkCount, stats.totalCount);
+  const headline =
+    cfg && homeHeadline(cfg, stats.starlinkCount, stats.totalCount, stats.airlineCount);
   if (!headline) return <>{site.brand.heading ?? site.brand.title}</>;
   return (
     <>
       {headline.name}
       <span className="sr-only">: </span>
       <span className="mt-1 block text-xl text-secondary sm:text-2xl">
-        {`${headline.count} planes have Starlink`}
+        {`${headline.count} planes have Starlink${headline.owner ? `, per ${headline.owner}` : ""}`}
       </span>
     </>
   );

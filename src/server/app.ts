@@ -8566,27 +8566,41 @@ function homeMeta(
     };
   }
   const cfg = AIRLINES[site.scope];
-  // The title is our own named count: it has no room for an owner and a date.
-  const headline = cfg && homeHeadline(cfg, stats.starlinkCount, stats.totalCount);
+  // Where the airline's chart leads, the title is its figure with its owner
+  // (no room for the date: the description gives it); else our named count.
+  const headline =
+    cfg && homeHeadline(cfg, stats.starlinkCount, stats.totalCount, stats.airlineCount);
   if (!cfg || !headline) return null;
-  const { name: lead, count, share } = headline;
+  const { name: lead, count, share, owner } = headline;
   // Over a by-type partner's aircraft the count keeps its place but carries
   // no share, and the snippet states only the part counted on this site.
   const parts = statsParts(cfg, stats);
-  const siteTitle =
-    [
-      ...(parts ? [] : [`${lead}: ${count} Planes Have Starlink (${share})`]),
-      `${lead}: ${count} Planes Have Starlink`,
-      ...(parts ? [] : [`${lead}: ${count} Planes (${share})`]),
-    ].find((t) => t.length <= TITLE_MAX) ?? `${lead}: ${count}`;
+  const siteTitle = owner
+    ? ([
+        `${lead}: ${count} Planes Have Starlink, per ${owner}`,
+        `${lead}: ${count} Planes, per ${owner}`,
+      ].find((t) => t.length <= TITLE_MAX) ?? `${lead}: ${count}, per ${owner}`)
+    : ([
+        ...(parts ? [] : [`${lead}: ${count} Planes Have Starlink (${share})`]),
+        `${lead}: ${count} Planes Have Starlink`,
+        ...(parts ? [] : [`${lead}: ${count} Planes (${share})`]),
+      ].find((t) => t.length <= TITLE_MAX) ?? `${lead}: ${count}`);
   const { own } = leadCount(stats);
   if (own) {
     // The airline's chart figure never stands without its owner and date; the
-    // named count follows so the snippet carries both.
-    return {
-      siteTitle,
-      siteDescription: `Yes: ${fmt(own.connected)} of ${fmt(own.total)} ${stats.noun ?? `${cfg.shortName} planes`} have Starlink Wi-Fi, by ${cfg.shortName}'s own count ${ownCountAsOf(own)}. We name ${parts ? `${fmt(parts.own.equipped)} ${cfg.shortName}-operated aircraft` : fmt(stats.starlinkCount)} by tail.`,
-    };
+    // tails we name follow, said as what they are, inside the snippet's length.
+    const named = parts
+      ? `${fmt(parts.own.equipped)} ${cfg.shortName}-operated aircraft`
+      : `${fmt(stats.starlinkCount)} aircraft`;
+    const answer = (wifi: string) =>
+      `Yes: ${fmt(own.connected)} of ${fmt(own.total)} ${stats.noun ?? `${cfg.shortName} planes`} have Starlink${wifi}, by ${cfg.shortName}'s own count ${ownCountAsOf(own)}.`;
+    // Whole, never clamped: a cut "We name 105 … by…" read as a third figure.
+    const siteDescription =
+      [
+        `${answer(" Wi-Fi")} We name ${named} by tail.`,
+        `${answer("")} We name ${named} by tail.`,
+      ].find((d) => d.length <= META_DESCRIPTION_MAX) ?? answer(" Wi-Fi");
+    return { siteTitle, siteDescription };
   }
   const express = stats.fleetStats?.express;
   const regionalClause =

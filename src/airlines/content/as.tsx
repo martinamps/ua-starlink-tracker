@@ -2,7 +2,7 @@ import { TypeShareList } from "../../components/fleet/type-bars";
 import { homeHeadline } from "../../components/home/headline";
 import { RolloutPanel } from "../../components/home/rollout";
 import { LINK, StatInline } from "../../components/layout";
-import { fmt, pct } from "../../components/ui/format";
+import { fmt, longSourceDate, pct } from "../../components/ui/format";
 import {
   BY_TYPE_METHOD,
   leadCount,
@@ -146,8 +146,10 @@ const whichPlanes = (s: ContentStats) => (
 export const content: AirlineContent = {
   headerStats: [],
 
-  // Our count, as the H1 states it, with what part of it is known only by
-  // aircraft type, then Alaska's own figure beside it with its own date.
+  // The H1's count said in full and dated: where Alaska's chart leads, the
+  // H1 gives it and this line opens with it, then gives our count as what it
+  // is; else our count, what part of it is known only by aircraft type, then
+  // Alaska's.
   opening: (s) => {
     if (!s.asOf || !homeHeadline(AIRLINES.AS, s.starlinkCount, s.totalCount)) return null;
     const noun = s.noun ?? "Alaska aircraft";
@@ -164,6 +166,10 @@ export const content: AirlineContent = {
       ? `, including ${byType.join(" and ")} counted by aircraft type, not checked plane by plane`
       : "";
     const chart = s.airlineCount;
+    const lead = leadCount(s).own;
+    if (lead) {
+      return `As of ${longSourceDate(lead.asOf)}, Alaska's own count is ${fmt(lead.connected)} of ${fmt(lead.total)} ${noun} with Starlink Wi-Fi. As of ${s.asOf}, we count ${fmt(s.starlinkCount)} of the ${fmt(s.totalCount)} on our fleet list${share}${parts}.`;
+    }
     const own = chart
       ? `; Alaska's own count is ${fmt(chart.connected)} of ${fmt(chart.total)}, ${ownCountAsOf(chart)}`
       : "";

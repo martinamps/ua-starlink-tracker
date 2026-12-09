@@ -97,7 +97,7 @@ describe("homepages open with their dated answer", () => {
   });
 
   test("Alaska's sentence names every part a type rule settles and keeps Alaska's own figure beside ours", () => {
-    const stats = {
+    const leading = {
       fleetStats: {
         express: { starlink: 93, total: 93, unverified: 0, percentage: 100 },
         mainline: { starlink: 12, total: 255, unverified: 0, percentage: 4.7 },
@@ -118,6 +118,16 @@ describe("homepages open with their dated answer", () => {
         rosterDiff: [],
       },
     };
+    // Where the chart leads, the H1 gives its count, and the sentence opens
+    // with it, dated, then gives ours as what it is.
+    const led = asContent.opening?.(leading, SITES.alaska) ?? "";
+    expect(led).toMatch(DATED);
+    expect(led).toStartWith(
+      "As of October 26, 2026, Alaska's own count is 151 of 378 Alaska planes and Hawaiian Airbus jets with Starlink Wi-Fi. As of November 30, 2026, we count 147 of the 390 on our fleet list, including 93 Alaska regional E175s and 42 Hawaiian A321neo & A330 counted by aircraft type, not checked plane by plane."
+    );
+    expect(led).not.toMatch(/\d%/);
+    // Where it doesn't lead, ours opens and Alaska's stands beside it.
+    const stats = { ...leading, airlineCount: { ...leading.airlineCount, leads: false } };
     const line = asContent.opening?.(stats, SITES.alaska) ?? "";
     expect(line).toMatch(DATED);
     expect(line).toContain("we count 147 of the 390 Alaska planes and Hawaiian Airbus jets");
