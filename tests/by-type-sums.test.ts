@@ -760,12 +760,20 @@ describe("no hub total adds a by-type sum to aircraft counted on this site", () 
         expect(said[answer + 1]).toBe(`That is ${parts()}.`);
       });
 
-      test("the search description states only the part counted on this site", () => {
+      // It once gave only the Alaska-operated ratio under a title giving the
+      // combined figure: two counts in one search result, read as two
+      // trackers. It gives the title's figure, says it is ours and names its
+      // two parts, the partner's as counted by type.
+      test("the search description gives the title's figure and names its two parts", () => {
         const description = saidAt("/").find((s) => s.startsWith("Yes: ")) ?? "";
-        expect(description).toStartWith(
-          `Yes: ${own} of ${COUNTED_SEEDS.AS.equipped + COUNTED_SEEDS.AS.bare} ${AS.shortName}-operated planes have `
+        expect(description).toStartWith(`Yes: ${figure()} `);
+        expect(description).toContain(
+          `, by our count: ${own} ${AS.shortName}-operated, ${sums.HA} Hawaiian by aircraft type.`
         );
-        expect(description).not.toContain(figure());
+        expect(description).not.toContain(
+          `${own} of ${COUNTED_SEEDS.AS.equipped + COUNTED_SEEDS.AS.bare}`
+        );
+        expect(description).not.toMatch(/\d ?%/);
       });
 
       test("the title keeps the figure and drops the share", async () => {

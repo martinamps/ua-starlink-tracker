@@ -140,6 +140,14 @@ describe("homepages open with their dated answer", () => {
     // No share over a sum that adds aircraft counted by type.
     expect(line).not.toMatch(/\d%/);
     expect(asContent.opening?.({ ...stats, asOf: undefined }, SITES.alaska)).toBeNull();
+    // The H1 gives Alaska's figure even where our ratio isn't publishable, so
+    // the sentence under it still opens with that figure, and gives no ratio
+    // of ours.
+    const unpublishable = { ...leading, starlinkCount: 0, totalCount: 0, partners: [] };
+    const alone = asContent.opening?.(unpublishable, SITES.alaska) ?? "";
+    expect(alone).toBe(
+      "As of October 26, 2026, Alaska's own count is 151 of 378 Alaska planes and Hawaiian Airbus jets with Starlink Wi-Fi."
+    );
   });
 });
 

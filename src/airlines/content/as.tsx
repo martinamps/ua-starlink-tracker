@@ -151,7 +151,11 @@ export const content: AirlineContent = {
   // is; else our count, what part of it is known only by aircraft type, then
   // Alaska's.
   opening: (s) => {
-    if (!s.asOf || !homeHeadline(AIRLINES.AS, s.starlinkCount, s.totalCount)) return null;
+    // Gated on the H1's own headline, chart included: an H1 giving Alaska's
+    // figure always has this line under it, even where our ratio has none.
+    if (!s.asOf || !homeHeadline(AIRLINES.AS, s.starlinkCount, s.totalCount, s.airlineCount)) {
+      return null;
+    }
     const noun = s.noun ?? "Alaska aircraft";
     // What the type rules settle: Alaska's own E175s (alaskaTypeToWifi) and
     // the partner's by-type jets. The rest are named tail by tail.
@@ -168,7 +172,10 @@ export const content: AirlineContent = {
     const chart = s.airlineCount;
     const lead = leadCount(s).own;
     if (lead) {
-      return `As of ${longSourceDate(lead.asOf)}, Alaska's own count is ${fmt(lead.connected)} of ${fmt(lead.total)} ${noun} with Starlink Wi-Fi. As of ${s.asOf}, we count ${fmt(s.starlinkCount)} of the ${fmt(s.totalCount)} on our fleet list${share}${parts}.`;
+      const theirs = `As of ${longSourceDate(lead.asOf)}, Alaska's own count is ${fmt(lead.connected)} of ${fmt(lead.total)} ${noun} with Starlink Wi-Fi.`;
+      return homeHeadline(AIRLINES.AS, s.starlinkCount, s.totalCount)
+        ? `${theirs} As of ${s.asOf}, we count ${fmt(s.starlinkCount)} of the ${fmt(s.totalCount)} on our fleet list${share}${parts}.`
+        : theirs;
     }
     const own = chart
       ? `; Alaska's own count is ${fmt(chart.connected)} of ${fmt(chart.total)}, ${ownCountAsOf(chart)}`

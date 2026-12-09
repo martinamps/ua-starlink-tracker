@@ -135,9 +135,20 @@ function seedPartner(d: Database): void {
   refreshFleetMeta(d, "HA");
 }
 
+/** A tail we name today, after the chart's date: the chart stops leading. */
+function nameTailToday(d: Database): void {
+  d.query(
+    `INSERT INTO starlink_planes (aircraft, wifi, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, airline)
+     VALUES ('Boeing 737 MAX 8', 'Starlink', ?, 'N802AS', 'Alaska Airlines', 'mainline', NULL, 'AS')`
+  ).run(day(0));
+  refreshFleetMeta(d, "AS");
+}
+
 let charted: Database;
 let noChart: Database;
 let partnered: Database;
+let overtaken: Database;
+let overtakenPartnered: Database;
 
 beforeAll(async () => {
   charted = makeSyntheticDb();
@@ -151,12 +162,25 @@ beforeAll(async () => {
   await runAlaskaTrackerSync(partnered, async () =>
     chartHtml(day(-2), [...CHART, ...PARTNER_ROWS])
   );
+  overtaken = makeSyntheticDb();
+  seed(overtaken);
+  await runAlaskaTrackerSync(overtaken, async () => chartHtml(day(-2)));
+  nameTailToday(overtaken);
+  overtakenPartnered = makeSyntheticDb();
+  seed(overtakenPartnered);
+  seedPartner(overtakenPartnered);
+  await runAlaskaTrackerSync(overtakenPartnered, async () =>
+    chartHtml(day(-2), [...CHART, ...PARTNER_ROWS])
+  );
+  nameTailToday(overtakenPartnered);
 });
 
 afterAll(() => {
   charted.close();
   noChart.close();
   partnered.close();
+  overtaken.close();
+  overtakenPartnered.close();
 });
 
 describe("Alaska's home head where its chart leads", () => {
@@ -246,4 +270,63 @@ describe("Alaska's home head without a chart", () => {
     expect(h.title).not.toContain("per Alaska");
     expect(h.description).not.toContain("own count");
   });
+});
+
+// The Alaska verifier names a tail any day, and the chart refreshes monthly,
+// so most days a tail is named after the chart's date and our count leads.
+// The head then once gave our programme count in the title (148 of 390) over
+// an "Alaska-operated" ratio in the description (106 of 348): two figures
+// again, read as two trackers. Every line leads with the title's count, and
+// the description says it is ours.
+describe("Alaska's home head once a tail is named after the chart", () => {
+  for (const [label, db] of [
+    ["Alaska's own fleet", () => overtaken],
+    ["with Hawaiian's jets in the programme", () => overtakenPartnered],
+  ] as const) {
+    const counts = () => {
+      const chart = programmeHeadlineWithChart(db(), "AS")?.airlineCount;
+      const ours = programmeHeadline(db(), "AS");
+      if (!chart || chart.leads || !ours) {
+        throw new Error("the fixture's chart should count more and not lead");
+      }
+      return {
+        theirs: `${chart.connected} of ${chart.total}`,
+        ours: `${ours.equipped} of ${ours.total}`,
+      };
+    };
+
+    test(`${label}: title, H1, WebPage and description state one count, ours`, async () => {
+      const { ours } = counts();
+      const h = await head(db());
+      for (const line of [h.title, h.h1, h.description, h.ldName, h.ldDescription, ...h.og]) {
+        for (const r of ratios(line)) expect(r, line).toBe(ours);
+      }
+      expect(ratios(h.title)[0]).toBe(ours);
+      expect(ratios(h.h1)[0]).toBe(ours);
+      expect(ratios(h.description)[0]).toBe(ours);
+      expect(h.ldName).toBe(h.title);
+    });
+
+    test(`${label}: the title names no owner and the description says the count is ours`, async () => {
+      const h = await head(db());
+      expect(h.title).not.toContain("per Alaska");
+      expect(h.h1).not.toContain("per Alaska");
+      expect(h.description).toContain("by our count");
+      expect(h.description).not.toContain("own count");
+      expect(h.description).not.toContain("…");
+      expect(h.description.length).toBeLessThanOrEqual(158);
+      expect(h.title.length).toBeLessThanOrEqual(60);
+    });
+
+    test(`${label}: the opening line leads with the H1's count`, async () => {
+      const { ours, theirs } = counts();
+      const { text: html } = await bodyOf(createApp(db()), "/", AS_HOST);
+      const line = strip(html.match(/<\/h1>\s*<p[^>]*>([\s\S]*?)<\/p>/)?.[1] ?? "");
+      expect(line).toMatch(/^As of /);
+      // "we count 48 of the 61": the opening's own wording of a ratio.
+      expect(ratios(line.replace(/ of the /g, " of "))[0]).toBe(ours);
+      // Alaska's figure may stand beside it, only with its owner and date.
+      if (line.includes(theirs)) expect(line).toContain(`Alaska's own count is ${theirs}`);
+    });
+  }
 });
