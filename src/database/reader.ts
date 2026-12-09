@@ -194,6 +194,7 @@ import {
   warmPopularFlights,
 } from "./database";
 import { getDayCounts } from "./day-counts";
+import { isThinFlightPage, thinFlightPages } from "./flight-answers";
 import {
   type AirlineOutlook,
   ROUTE_DEPARTURES_PLACED_BY_PAIR,
@@ -313,6 +314,11 @@ export interface ScopedReader {
   getNewestScheduleWrite(): number | null;
   /** Flight permalinks worth advertising, with real per-flight lastmod; empty on the hub (permalinks are tenant pages). */
   getSitemapFlights(): SitemapFlight[];
+  /** Flight pages that drew on nothing of their own for a whole wait
+   * (flight-answers.ts): out of the sitemap. Empty on the hub. */
+  getThinFlightPages(): Set<string>;
+  /** getThinFlightPages for one flight. */
+  isThinFlightPage(flightNumber: string): boolean;
   /** Most-observed flight numbers for "popular flights" link blocks; empty on the hub (permalinks are tenant pages). */
   getPopularFlights(limit?: number): PopularFlight[];
   /** Officially-reported fleet/Starlink figures (SEC filings) for this scope. */
@@ -750,6 +756,9 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getNewestScheduleWrite: () =>
       Math.max(0, ...airlines.map((c) => getNewestScheduleWrite(db, c) ?? 0)) || null,
     getSitemapFlights: () => (scope === "ALL" ? [] : getSitemapFlights(db, scope)),
+    getThinFlightPages: () =>
+      scope === "ALL" ? new Set<string>() : thinFlightPages(db, scope, unixNow()),
+    isThinFlightPage: (fn) => scope !== "ALL" && isThinFlightPage(db, scope, fn, unixNow()),
     getSitemapRoutes: () => (scope === "ALL" ? [] : getSitemapRoutes(db, scope)),
     getPopularFlights: (limit) => (scope === "ALL" ? [] : getPopularFlights(db, scope, limit)),
     getFleetAnchors: () => getFleetAnchors(db, airlines),
