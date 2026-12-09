@@ -47,7 +47,7 @@ import {
 } from "../airlines/aircraft-timing";
 import { CALL_POLICY } from "../airlines/call-policy";
 import { chartLedEntry } from "../airlines/chart-fact";
-import { type ChartTimeline, chartTimeline } from "../airlines/chart-timeline";
+import { type ChartTimeline, chartTimeline, typedChartCounts } from "../airlines/chart-timeline";
 import { type HeroProps, type HubHomeLinks, allFaqEntries, getContent } from "../airlines/content";
 import {
   CANONICAL_FLIGHT_PERMALINK,
@@ -447,11 +447,11 @@ import {
 import { deadlinePassed } from "../utils/deadline";
 import { article } from "../utils/grammar";
 import {
-  chartPace,
   computeInstallRate,
   excludeMassWriteDays,
   hasInstallRateContent,
   lateListingDays,
+  ownChartPace,
 } from "../utils/install-rate";
 import { createLogThrottle } from "../utils/log-throttle";
 import { error as logError, info as logInfo, warn as logWarn } from "../utils/logger";
@@ -3957,7 +3957,7 @@ function airlineInstallRate(
         connected: chart.connected,
         total: chart.total,
         asOf: chart.asOf,
-        pace: chartPace(r.getChartReadings()),
+        pace: ownChartPace(r.getChartReadings(), typedChartCounts(cfg.code)),
       }
     : null;
   return {
@@ -7945,7 +7945,17 @@ function withAirlineCount(
   stat: PerAirlineStat | undefined
 ): PerAirlineStat | undefined {
   if (!stat || !cfg.officialTracker) return stat;
-  const airlineCount = getReader(cfg.code).getProgrammeHeadline()?.airlineCount;
+  // The same rule as the fleet summary, the assistant's stats and the pace
+  // page: once a tail is named after the chart's date, our count leads and
+  // the chart is no longer the row's figure.
+  const programme = getReader(cfg.code).getProgrammeHeadline();
+  const airlineCount = programme
+    ? leadCount({
+        starlinkCount: programme.equipped,
+        totalCount: programme.total,
+        airlineCount: programme.airlineCount,
+      }).own
+    : null;
   return airlineCount ? { ...stat, airlineCount } : stat;
 }
 

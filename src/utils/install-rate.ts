@@ -395,6 +395,25 @@ export function chartPace(
   return { monthly: Math.round(Math.max(monthly, 0) * 10) / 10, from: from.asOf, to: newest.asOf };
 }
 
+type DatedCounts = ReadonlyArray<{
+  asOf: string;
+  types: ReadonlyArray<{ family: string; connected: number }>;
+}>;
+
+/**
+ * The airline's own pace: from the charts this site kept (chartPace), or,
+ * where none of those sits far enough before the newest, from the chart facts
+ * typed before it. The site began keeping Alaska's charts with the one of Dec
+ * 1, 2026, so its charts of Sep 25 and Oct 26 exist only as typed facts; read
+ * from the kept record alone, the pace was empty.
+ */
+export function ownChartPace(kept: DatedCounts, typed: DatedCounts): ChartPace | null {
+  const measured = chartPace(kept);
+  const newest = kept.at(-1);
+  if (measured || !newest) return measured;
+  return chartPace([...typed.filter((t) => t.asOf < newest.asOf), newest]);
+}
+
 export function computeInstallRate(opts: {
   daily: DailyInstalls[];
   equipped: number;
