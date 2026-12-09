@@ -2,6 +2,7 @@ import { TypeShareList } from "../../components/fleet/type-bars";
 import { homeHeadline } from "../../components/home/headline";
 import { RolloutPanel } from "../../components/home/rollout";
 import { LINK, StatInline } from "../../components/layout";
+import { publishedSpeedsAnswer } from "../../components/published-speeds";
 import { statedTargetsAnswer } from "../../components/target-words";
 import { fmt, pct } from "../../components/ui/format";
 import { siteAirline } from "../registry";
@@ -24,6 +25,8 @@ const statedTargets = (s: ContentStats): string =>
 
 const express = (s: ContentStats) => s.fleetStats?.express ?? { starlink: 0, total: 0 };
 const mainline = (s: ContentStats) => s.fleetStats?.mainline ?? { starlink: 0, total: 0 };
+
+const OTHERS_FIGURES = "These are others' figures, not our measurements.";
 
 // United's Nov. 12, 2026 release: Starlink on more than half of daily flights.
 const UA_DAILY_FLIGHTS_RELEASE =
@@ -259,6 +262,19 @@ export const content: AirlineContent = {
               tiers or data caps.
             </p>
           ),
+        },
+        {
+          q: "How fast is Starlink Wi-Fi on United?",
+          a: () => (
+            <p>
+              {publishedSpeedsAnswer("UA")} {OTHERS_FIGURES} Our{" "}
+              <a href="/is-starlink-free#speed" className={LINK}>
+                Wi-Fi page
+              </a>{" "}
+              has the details.
+            </p>
+          ),
+          ld: () => `${publishedSpeedsAnswer("UA")} ${OTHERS_FIGURES}`,
         },
         {
           q: "What can I do with Starlink Wi-Fi?",
