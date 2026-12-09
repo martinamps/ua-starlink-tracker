@@ -18,7 +18,7 @@ import { programmeHeadline } from "../src/database/roster";
 import { unixNow } from "../src/database/sql/windows";
 import { runAlaskaTrackerSync } from "../src/scripts/alaska-tracker";
 import { createApp } from "../src/server/app";
-import { bodyOf, makeSyntheticDb } from "./helpers";
+import { bodyOf, makeSyntheticDb, mcpTool } from "./helpers";
 
 const AS_HOST = SITES.alaska.canonicalHost;
 const day = (offset: number) => utcDay(Date.now() + offset * 86400_000);
@@ -380,5 +380,62 @@ describe("Alaska's home head once our count passes the chart", () => {
     expect(now.title).not.toContain("per Alaska");
     expect(now.description).not.toContain("own count");
     expect(now.ldName).toBe(now.title);
+  });
+});
+
+// The assistant connection's fleet stats once called our named count "the
+// site's headline" while Alaska's chart led the home title (49 of 59 there,
+// 48 of 61 in the tool), so an agent could quote the lower count as the
+// site's. "The site's headline" goes on the figure the home head leads with,
+// and only there.
+describe("get_fleet_stats names the home head's count as the site's headline", () => {
+  const HEADLINE = "(the site's headline)";
+  const stats = async (d: Database) =>
+    (await mcpTool(createApp(d), AS_HOST, "get_fleet_stats")).text.split("\n");
+  const programmeLine = (lines: string[], d: Database) => {
+    const noun = programmeHeadline(d, "AS")?.noun ?? "";
+    return lines.find((l) => l.startsWith(`**${noun} `)) ?? "";
+  };
+
+  for (const [label, db, byType] of [
+    ["Alaska's own fleet", () => charted, false],
+    ["with Hawaiian's jets in the programme", () => partnered, true],
+    ["Alaska's own fleet, a tail named since", () => overtaken, false],
+    ["Hawaiian's jets too, a tail named since", () => overtakenPartnered, true],
+  ] as const) {
+    test(`${label}, chart leading: the chart's figure is the headline, with its date; ours is said as ours`, async () => {
+      const chart = programmeHeadlineWithChart(db(), "AS")?.airlineCount;
+      if (!chart) throw new Error("the fixture's chart should lead");
+      const lines = await stats(db());
+      const headlines = lines.filter((l) => l.includes(HEADLINE));
+      expect(headlines).toHaveLength(1);
+      expect(headlines[0]).toStartWith(`**Alaska's own count ${HEADLINE}**: `);
+      expect(ratios(headlines[0])[0]).toBe(`${chart.connected} of ${chart.total}`);
+      expect(headlines[0]).toContain(ownCountAsOf(chart));
+      const ours = programmeLine(lines, db());
+      expect(ours).toContain(
+        byType ? "(by our count, by tail and by type)**" : "(by our count, by tail)**"
+      );
+      expect(ours).not.toContain(HEADLINE);
+    });
+  }
+
+  test("ours leading: our count is the headline and no own-count line claims it", async () => {
+    const ours = programmeHeadline(passed, "AS");
+    if (!ours || programmeHeadlineWithChart(passed, "AS")?.airlineCount) {
+      throw new Error("the fixture's count should pass the chart's");
+    }
+    const lines = await stats(passed);
+    const headlines = lines.filter((l) => l.includes(HEADLINE));
+    expect(headlines).toHaveLength(1);
+    expect(headlines[0]).toBe(programmeLine(lines, passed));
+    expect(headlines[0]).toContain(`${ours.equipped} of ${ours.total}`);
+    expect(lines.some((l) => l.startsWith("**Alaska's own count"))).toBe(false);
+  });
+
+  test("without a chart, our count is the headline", async () => {
+    const lines = await stats(noChart);
+    expect(programmeLine(lines, noChart)).toContain(HEADLINE);
+    expect(lines.filter((l) => l.includes(HEADLINE))).toHaveLength(1);
   });
 });
