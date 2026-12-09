@@ -15,7 +15,7 @@ import { afterAll, afterEach, describe, expect, setSystemTime, test } from "bun:
 import { AIRLINES, verifierReadsWifi } from "../src/airlines/registry";
 import { PROVIDER_LABEL } from "../src/components/fleet/providers";
 import { listedNotYetVerified } from "../src/components/newly-equipped-page";
-import { countStarlinkPlanes, getRecentInstalls } from "../src/database/database";
+import { countStarlinkPlanes, getRecentInstalls, updateDatabase } from "../src/database/database";
 import { equippedTier } from "../src/database/sql/equipped";
 import { applyUnitedObservation, classifyCheckResult } from "../src/scripts/united-verdict";
 import { FEED_LISTED_TITLE, createApp, feedListedNote } from "../src/server/app";
@@ -135,6 +135,7 @@ function expectKind(e: Entry, host: string, notVerified: boolean) {
 }
 
 let clock = T0;
+const atom = (sec: number) => `${new Date(sec * 1000).toISOString().slice(0, 19)}Z`;
 function read(db: Database, tail: string, provider: string) {
   clock += DAY;
   setSystemTime(new Date(clock * 1000));
@@ -281,7 +282,95 @@ describe("/feed.xml: what a reader sees as our checks settle", () => {
     // A second entry to a reader, once: a new id, and the listed one is gone.
     expect(settled[0].id).not.toBe(listed.id);
     expect(settled[0].link).toBe(listed.link);
-    expect(settled[0].updated).toBe(listed.updated);
+    // Dated when our checks settled, the read just taken, not the found day:
+    // it first reaches a reader then, so a reader sorting by date sees it new.
+    expect(settled[0].updated).toBe(atom(clock));
+    expect(settled[0].updated > listed.updated).toBe(true);
+    expect(settled[0].summary).toContain("first observed with Starlink on 2026-10-30");
+    db.close();
+  });
+
+  test("the settled entry's date holds through later reads and the hourly sheet sync", async () => {
+    const db = fresh();
+    db.query("UPDATE starlink_planes SET sheet_gid = '100', sheet_type = 'B737'").run();
+    read(db, TAIL, "Starlink");
+    read(db, TAIL, "Starlink");
+    const settledAt = atom(clock);
+    expect((await entryOf(db))[0].updated).toBe(settledAt);
+
+    read(db, TAIL, "Starlink");
+    read(db, TAIL, "Starlink");
+    const sheet = [
+      {
+        TailNumber: TAIL,
+        Aircraft: "Boeing 737-900",
+        WiFi: "Starlink",
+        sheet_gid: "100",
+        sheet_type: "B737",
+        fleet: "mainline" as const,
+        OperatedBy: "United Airlines",
+      },
+    ];
+    const stats = {
+      express: { total: 100, starlink: 30, unverified: 0, percentage: 30 },
+      mainline: { total: 100, starlink: 30, unverified: 0, percentage: 30 },
+    };
+    updateDatabase(db, 200, sheet, stats, "UA");
+    const [after] = await entryOf(db);
+    expectKind(after, UA_HOST, false);
+    expect(after.updated).toBe(settledAt);
+    db.close();
+  });
+
+  test("a read of another provider clears the date; a new settle sets a new one", async () => {
+    const db = fresh();
+    for (let i = 0; i < 2; i++) read(db, TAIL, "Starlink");
+    const first = atom(clock);
+    for (let i = 0; i < 4; i++) read(db, TAIL, "Viasat");
+    expect(tierOf(db, TAIL)).toBe("listed");
+    const stamp = () =>
+      (
+        db
+          .query("SELECT starlink_settled_at AS at FROM starlink_planes WHERE TailNumber = ?")
+          .get(TAIL) as { at: number | null }
+      ).at;
+    expect(stamp()).toBeNull();
+    for (let i = 0; i < 4 && tierOf(db, TAIL) !== "verified"; i++) read(db, TAIL, "Starlink");
+    expect(tierOf(db, TAIL)).toBe("verified");
+    const [again] = await entryOf(db);
+    expectKind(again, UA_HOST, false);
+    expect(again.updated).toBe(atom(clock));
+    expect(again.updated > first).toBe(true);
+    db.close();
+  });
+
+  test("a listing settled before the stamp was kept keeps its found day", async () => {
+    const db = fresh();
+    for (let i = 0; i < 2; i++) read(db, TAIL, "Starlink");
+    db.query("UPDATE starlink_planes SET starlink_settled_at = NULL").run();
+    const [e] = await entryOf(db);
+    expectKind(e, UA_HOST, false);
+    expect(e.updated).toBe("2026-10-30T12:00:00Z");
+    db.close();
+  });
+
+  test("the feed's own <updated> is its newest entry's, a settle included", async () => {
+    const db = fresh();
+    addPlane(db, "N12345", "Starlink");
+    addFleet(db, "N12345", "confirmed", { verifiedWifi: "Starlink" });
+    db.query(
+      "UPDATE starlink_planes SET DateFound = '2026-11-01' WHERE TailNumber = 'N12345'"
+    ).run();
+    for (let i = 0; i < 2; i++) read(db, TAIL, "Starlink");
+    const { xml, entries } = await feed(db, UA_HOST);
+    const newest = entries
+      .map((e) => e.updated)
+      .sort()
+      .at(-1);
+    expect(newest).toBe(atom(clock));
+    expect(xml.match(/<\/subtitle>[\s\S]*?<updated>([^<]*)<\/updated>/)?.[1]).toBe(newest);
+    // Newest first: the settled tail, found earlier, now leads the feed.
+    expect(entries[0].tail).toBe(TAIL);
     db.close();
   });
 

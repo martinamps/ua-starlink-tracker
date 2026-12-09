@@ -940,6 +940,15 @@ export function setupTables(db: Database) {
       migrationsRun.push("verified_at");
     }
 
+    // When verified_wifi last turned Starlink; verified_at moves on every re-read.
+    const hasSettledAt = columns.some((col: any) => col.name === "starlink_settled_at");
+    if (!hasSettledAt) {
+      db.query(
+        "ALTER TABLE starlink_planes ADD COLUMN starlink_settled_at INTEGER DEFAULT NULL"
+      ).run();
+      migrationsRun.push("starlink_settled_at");
+    }
+
     if (migrationsRun.length > 0) {
       info(`Database migrations completed: ${migrationsRun.join(", ")}`);
     }
@@ -1323,12 +1332,16 @@ export function updateDatabase(
     >();
     const existingVerification = new Map<
       string,
-      { verified_wifi: string | null; verified_at: number | null }
+      {
+        verified_wifi: string | null;
+        verified_at: number | null;
+        starlink_settled_at: number | null;
+      }
     >();
 
     const existingPlanes = db
       .query(
-        "SELECT TailNumber, sheet_gid, DateFound, aircraft, OperatedBy, last_flight_check, last_check_successful, consecutive_failures, verified_wifi, verified_at FROM starlink_planes WHERE airline = ?"
+        "SELECT TailNumber, sheet_gid, DateFound, aircraft, OperatedBy, last_flight_check, last_check_successful, consecutive_failures, verified_wifi, verified_at, starlink_settled_at FROM starlink_planes WHERE airline = ?"
       )
       .all(airline) as {
       TailNumber: string;
@@ -1341,6 +1354,7 @@ export function updateDatabase(
       consecutive_failures: number;
       verified_wifi: string | null;
       verified_at: number | null;
+      starlink_settled_at: number | null;
     }[];
 
     for (const plane of existingPlanes) {
@@ -1375,6 +1389,7 @@ export function updateDatabase(
         existingVerification.set(plane.TailNumber, {
           verified_wifi: plane.verified_wifi,
           verified_at: plane.verified_at,
+          starlink_settled_at: plane.starlink_settled_at,
         });
       }
     }
@@ -1471,8 +1486,8 @@ export function updateDatabase(
 
     // Insert aircraft data
     const insertStmt = db.query(`
-      INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, DateFound, TailNumber, OperatedBy, fleet, last_flight_check, last_check_successful, consecutive_failures, verified_wifi, verified_at, airline)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, DateFound, TailNumber, OperatedBy, fleet, last_flight_check, last_check_successful, consecutive_failures, verified_wifi, verified_at, starlink_settled_at, airline)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     // Sheet now lists a plane that discovery found first: promote the row with
@@ -1557,6 +1572,7 @@ export function updateDatabase(
       const verificationData = existingVerification.get(tailNumber) || {
         verified_wifi: null,
         verified_at: null,
+        starlink_settled_at: null,
       };
 
       if (!listedBefore.has(tailNumber)) {
@@ -1577,6 +1593,7 @@ export function updateDatabase(
         flightCheckData.consecutive_failures,
         verificationData.verified_wifi,
         verificationData.verified_at,
+        verificationData.starlink_settled_at,
         airline
       );
     }
@@ -1858,6 +1875,7 @@ export function isBulkRow(
 // "listed, not yet verified" mark is /fleet's and can't be a second rule.
 const installCols = () => `airline, TailNumber, aircraft as Aircraft, OperatedBy, DateFound,
     ${firstReadStampSql("starlink_planes")} AS first_read_at,
+    CASE WHEN verified_wifi = 'Starlink' THEN starlink_settled_at END AS starlink_settled_at,
     ${shopExitColumnsSql("starlink_planes")},
     ${shopExitTimelineColumnsSql("starlink_planes")},
     CASE WHEN ${observedStarlinkSql("starlink_planes.TailNumber", "starlink_planes.airline")}
@@ -1879,7 +1897,8 @@ export function getRecentInstalls(
     );
     return db
       .query(
-        `SELECT airline, TailNumber, Aircraft, OperatedBy, DateFound, first_read_at, tier, shop_exit,
+        `SELECT airline, TailNumber, Aircraft, OperatedBy, DateFound, first_read_at,
+                starlink_settled_at, tier, shop_exit,
                 shop_exit_at, shop_exit_station, shop_exit_to, shop_exit_flight,
                 shop_exit_counted_at, shop_exit_confirmed_at FROM (${q.sql})
          WHERE rn <= ? ORDER BY DateFound DESC LIMIT ?`
@@ -5458,7 +5477,7 @@ export function applyFirstRead(
     ).at;
     db.transaction(() => {
       db.query(
-        `UPDATE starlink_planes SET verified_wifi = NULL, verified_at = ?
+        `UPDATE starlink_planes SET verified_wifi = NULL, verified_at = ?, starlink_settled_at = NULL
          WHERE TailNumber = ? AND airline = ? AND verified_wifi IS NOT NULL`
       ).run(now, tail, airline);
       if (row.starlink_status === "negative") {
@@ -5506,7 +5525,7 @@ export function applyFirstRead(
       const reason: FirstReadTakeBackReason = readOther ? "other_provider" : "sheet_delisted";
       db.transaction(() => {
         db.query(
-          "UPDATE starlink_planes SET verified_wifi = ?, verified_at = ? WHERE TailNumber = ? AND airline = ?"
+          "UPDATE starlink_planes SET verified_wifi = ?, verified_at = ?, starlink_settled_at = NULL WHERE TailNumber = ? AND airline = ?"
         ).run(provider, now, tail, airline);
         db.query(
           `UPDATE united_fleet SET starlink_status = 'negative', verified_wifi = ?, verified_at = ?,
@@ -5630,7 +5649,10 @@ export function bumpDiscoveryPriority(
   }
 }
 
-/** Registrations move between carriers, so a listing is keyed by (tail, airline). */
+/** Registrations move between carriers, so a listing is keyed by (tail, airline).
+ * verified_at moves on every settle, a re-read of the same value included;
+ * starlink_settled_at moves only when the listing turns Starlink, so it is
+ * the moment our checks settled on Starlink (the feed's date for the entry). */
 export function updateVerifiedWifi(
   db: Database,
   tailNumber: string,
@@ -5638,7 +5660,13 @@ export function updateVerifiedWifi(
   verifiedWifi: string | null
 ): void {
   db.query(
-    "UPDATE starlink_planes SET verified_wifi = ?, verified_at = ? WHERE TailNumber = ? AND airline = ?"
+    `UPDATE starlink_planes
+     SET starlink_settled_at = CASE
+           WHEN ?1 IS NOT 'Starlink' THEN NULL
+           WHEN verified_wifi IS 'Starlink' THEN starlink_settled_at
+           ELSE ?2 END,
+         verified_wifi = ?1, verified_at = ?2
+     WHERE TailNumber = ?3 AND airline = ?4`
   ).run(verifiedWifi, unixNow(), tailNumber, airline);
 }
 
@@ -7526,12 +7554,13 @@ export function addDiscoveredStarlinkPlane(
   const unverified = opts.evidence !== "observed";
   const gid = opts.sheetGid ?? (typeRule ? "type_deterministic" : "discovery");
   const today = new Date().toISOString().split("T")[0];
+  const now = unixNow();
 
   db.query(`
     INSERT INTO starlink_planes (
       aircraft, wifi, sheet_gid, sheet_type, DateFound, TailNumber, OperatedBy, fleet,
-      verified_wifi, verified_at, airline
-    ) VALUES (?, 'StrLnk', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      verified_wifi, verified_at, starlink_settled_at, airline
+    ) VALUES (?, 'StrLnk', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     aircraftType || null,
     gid,
@@ -7542,7 +7571,8 @@ export function addDiscoveredStarlinkPlane(
       (operatedBy || (AIRLINES[opts.airline]?.name ?? opts.airline)),
     fleet,
     unverified ? null : wifiProvider,
-    unverified ? null : unixNow(),
+    unverified ? null : now,
+    !unverified && wifiProvider === "Starlink" ? now : null,
     opts.airline
   );
 }
