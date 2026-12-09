@@ -2933,20 +2933,32 @@ function byTypeSourced(code: string): string | null {
   return sum ? typeSumLine(sum) : null;
 }
 
-/** How fast the airline's Starlink Wi-Fi is, as llms.txt answers it (speedAnswer). */
-function fleetSpeedLine(cfg: AirlineConfig, speed: SpeedFigures | undefined): string | null {
+/** How fast the airline's Starlink Wi-Fi is, as llms.txt answers it (speedAnswer).
+ * Asked on another host (the hub with ?scope=), the check is named by the
+ * airline's own site, the only one that shows its box. */
+function fleetSpeedLine(
+  cfg: AirlineConfig,
+  speed: SpeedFigures | undefined,
+  hostScope: Scope
+): string | null {
   const site = siteForAirline(cfg.code, true);
+  const offHost = hostScope !== cfg.code;
   const answer = speedAnswer({
     code: cfg.code,
     shortName: cfg.shortName,
     ours: speed?.forAirline(cfg.code) ?? null,
-    checkOffered: isPassengerVerifyAudience(true, cfg.code),
+    checkOffered: isPassengerVerifyAudience(true, cfg.code) && (!offHost || Boolean(site)),
     freePageHost: site?.features.freePage ? site.canonicalHost : null,
+    checkHost: offHost ? (site?.canonicalHost ?? null) : null,
   });
   return answer ? `**In-flight Wi-Fi speed**: ${answer}` : null;
 }
 
-function toolGetFleetStats(reader: ScopedReader, speed?: SpeedFigures): ToolResult {
+function toolGetFleetStats(
+  reader: ScopedReader,
+  hostScope: Scope,
+  speed?: SpeedFigures
+): ToolResult {
   const lastUpdated = reader.getLastUpdated();
 
   // Null fleetStats = hub scope: per-airline breakdown — there is no
@@ -3053,7 +3065,7 @@ ${lines.join("\n")}`;
     familyLines.length > 0 ? `**By Aircraft Type**:\n${familyLines.join("\n")}` : null,
     `**Rollout**: ${cfg.rollout.statusLabel} — ${cfg.rollout.phaseNote}`,
     "Starlink WiFi is free for passengers on equipped aircraft.",
-    fleetSpeedLine(cfg, speed),
+    fleetSpeedLine(cfg, speed, hostScope),
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -3619,11 +3631,12 @@ async function runTool(
   reader: ScopedReader,
   getReader: GetReader,
   args: Record<string, unknown>,
+  hostScope: Scope,
   speed?: SpeedFigures
 ): Promise<ToolResult> {
   if (ROUTE_TOOLS.has(tool)) {
     const city = await cityCodeAnswer(reader, getReader, args, (pair) =>
-      runTool(tool, reader, getReader, pair, speed)
+      runTool(tool, reader, getReader, pair, hostScope, speed)
     );
     if (city) return city;
   }
@@ -3645,7 +3658,7 @@ async function runTool(
       return endWithLivePage(answer, routeToolLivePage(tool, reader, args, answer));
     }
     case "get_fleet_stats":
-      return toolGetFleetStats(reader, speed);
+      return toolGetFleetStats(reader, hostScope, speed);
     case "list_starlink_aircraft":
       return toolListStarlinkAircraft(reader, args);
     case "search_starlink_flights": {
@@ -3663,6 +3676,7 @@ async function handleToolsCall(
   reader: ScopedReader,
   getReader: GetReader,
   scope: Scope,
+  hostScope: Scope,
   id: string | number | null,
   params: Record<string, unknown> | undefined,
   caller: McpCaller,
@@ -3714,7 +3728,9 @@ async function handleToolsCall(
   let result: ToolResult;
   let answer: string | undefined;
   try {
-    const call = await withCallNotes(() => runTool(tool, reader, getReader, args, speed));
+    const call = await withCallNotes(() =>
+      runTool(tool, reader, getReader, args, hostScope, speed)
+    );
     result = withDateLine(call.value, call.dateLine);
     answer = call.answer;
   } catch (err) {
@@ -3757,7 +3773,7 @@ async function dispatch(
     case "tools/list":
       return rpcResult(id, { tools: buildTools(scope) });
     case "tools/call":
-      return handleToolsCall(reader, getReader, scope, id, msg.params, caller, speed);
+      return handleToolsCall(reader, getReader, scope, hostScope, id, msg.params, caller, speed);
     default:
       if (isNotification) return null;
       return rpcError(id, -32601, `Method not found: ${msg.method}`);

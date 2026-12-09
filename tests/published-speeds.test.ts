@@ -227,9 +227,9 @@ describe("llms.txt says how fast", () => {
 });
 
 /** get_fleet_stats' text on a host, through the app. */
-async function fleetStats(app: ReturnType<typeof createApp>, host: string) {
+async function fleetStats(app: ReturnType<typeof createApp>, host: string, query?: string) {
   const res = await app.dispatch(
-    mcpReq(host, "tools/call", { name: "get_fleet_stats", arguments: {} })
+    mcpReq(host, "tools/call", { name: "get_fleet_stats", arguments: {} }, { query })
   );
   return toolText(await res.json()).text;
 }
@@ -292,5 +292,29 @@ describe("MCP get_fleet_stats says how fast", () => {
     }
     // The hub's own answer is per airline, with no passage.
     expect(await fleetStats(app, SITES.airline.canonicalHost)).not.toContain(SPEED_HEAD);
+  });
+
+  test("the speed check is this site's on United's host, and named by United's site anywhere else", async () => {
+    const app = createApp(snapshotInMemory());
+    const own = speedPara(await fleetStats(app, UA));
+    expect(own).toContain("this site's opt-in speed check");
+    expect(own).not.toContain(`speed check on ${UA}`);
+
+    // The box shows only on United's site, so a reader on the hub or another
+    // airline's site is sent there, not told it is "this site's".
+    const elsewhere = [SITES.airline.canonicalHost, SITES.alaska.canonicalHost];
+    for (const host of elsewhere) {
+      const para = speedPara(await fleetStats(app, host, "?scope=UA"));
+      expect(para).not.toBeNull();
+      expect(para).toContain(`opt-in speed check on ${UA}`);
+      expect(para).toContain("that site's own median");
+      expect(para).not.toContain("this site's opt-in");
+      expect(para).toContain(`https://${UA}/is-starlink-free#speed`);
+      expect(para).toContain(publishedSpeedsAnswer("UA") as string);
+    }
+    // Only the check's wording moves: the rest of the passage is United's own.
+    const hub = speedPara(await fleetStats(app, SITES.airline.canonicalHost, "?scope=UA"));
+    const headOf = (p: string | null) => p?.split(" Passengers on a ")[0];
+    expect(headOf(hub)).toBe(headOf(own));
   });
 });
