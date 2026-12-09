@@ -246,6 +246,26 @@ function answerFor(
   return { ...shown, note: shown.note ? `${shown.note} ${correction}` : correction };
 }
 
+/**
+ * Why a counted, unsettled listing counts, in the newly-equipped log's order
+ * (first read, then shop exit, then the listing alone), so a row and the page
+ * it links to tell one story. With no stamp, the sentence follows the checks
+ * the page lists: a Starlink read that has not settled is said as one, never
+ * as "not confirmed".
+ */
+function listedNote(r: TailRecord, site: string): string {
+  if (r.fleet?.first_read_counted_at) {
+    return firstReadNote(r.fleet.first_read_counted_at, site, pageClock(r).dayOf);
+  }
+  if (r.shopExit) return shopExitNote(r.shopExit, site);
+  const { starlink } = r.checks;
+  if (starlink > 0) {
+    const reads = starlink === 1 ? "One check" : `${fmt(starlink)} checks`;
+    return `${reads} of ours on ${site} read Starlink on it. Our checks of ${site} have not settled on Starlink for this aircraft yet.`;
+  }
+  return `Our own check of ${site} has not confirmed it yet.`;
+}
+
 function caseAnswer(
   r: TailRecord,
   site: string,
@@ -275,11 +295,7 @@ function caseAnswer(
     case "listed":
       return {
         answer: `${tail} is listed with Starlink.`,
-        note: r.shopExit
-          ? `${shopExitNote(r.shopExit, site)} It is in our count.`
-          : r.fleet?.first_read_counted_at
-            ? `${firstReadNote(r.fleet.first_read_counted_at, site, pageClock(r).dayOf)} It is in our count.`
-            : `Our own check of ${site} has not confirmed it yet. It is in our count.`,
+        note: `${listedNote(r, site)} It is in our count.`,
       };
     case "reported": {
       const reason = r.reported?.reason ?? "other_provider";
