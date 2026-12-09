@@ -357,6 +357,10 @@ export interface ChartPace {
 }
 
 const AVG_MONTH_DAYS = 30.44;
+/** The slowest pace carried forward to a target: below half an aircraft a
+ * month a target is not called. */
+export const MIN_PROJECTED_PACE = 0.5;
+
 /** Two charts closer than this say more about the day each was read than a
  * pace: Alaska refreshes its chart monthly. */
 const MIN_CHART_GAP_DAYS = 28;
@@ -526,7 +530,7 @@ export function computeInstallRate(opts: {
     }
     // Honest abstention: no rate below half an aircraft a month, or with under
     // two complete months of organic history.
-    if (paceMonthly === null || paceMonthly < 0.5) {
+    if (paceMonthly === null || paceMonthly < MIN_PROJECTED_PACE) {
       return { ...common, verdict: passed ?? "no_data", projectedMonth: null };
     }
     const monthsLeft = remaining / paceMonthly;
