@@ -9,6 +9,7 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
+import { PLAN_MAX_STOPS, planStops } from "../src/api/plan-stops";
 import { createReaderFactory } from "../src/database/reader";
 import { createApp, planMaxStops } from "../src/server/app";
 import { bodyOf, makeFreshDb, mcpDirect, openSnapshot, toolText } from "./helpers";
@@ -58,6 +59,31 @@ describe("max_stops", () => {
   });
 });
 
+describe("planStops: one rule for a numeric count", () => {
+  test("whole part from zero up, at most 3; -0 is 0, Infinity is 3, the rest the default", () => {
+    for (const [asked, want] of [
+      [0, 0],
+      [-0, 0],
+      [0.5, 0],
+      [1.5, 1],
+      [3, 3],
+      [7.25, 3],
+      [Number.POSITIVE_INFINITY, 3],
+      [-1, PLAN_MAX_STOPS],
+      [-0.5, PLAN_MAX_STOPS],
+      [Number.NEGATIVE_INFINITY, PLAN_MAX_STOPS],
+      [Number.NaN, PLAN_MAX_STOPS],
+    ]) {
+      expect(Object.is(planStops(asked), want), String(asked)).toBe(true);
+    }
+  });
+
+  test("the API's text still reads -0 and -0.5 as the default", () => {
+    expect(planMaxStops("-0")).toBe(PLAN_MAX_STOPS);
+    expect(planMaxStops("-0.5")).toBe(PLAN_MAX_STOPS);
+  });
+});
+
 describe("plan_starlink_itinerary's max_stops", () => {
   let factory: ReturnType<typeof createReaderFactory>;
   beforeAll(() => {
@@ -85,6 +111,7 @@ describe("plan_starlink_itinerary's max_stops", () => {
       [9, 3],
       [-1, undefined],
       [-0.5, undefined],
+      [-0, 0],
     ];
     for (const [sent, whole] of asked) {
       const text = await plan(sent);

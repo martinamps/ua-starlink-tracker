@@ -225,8 +225,46 @@ describe("resolveFleetQuery: types", () => {
       resolveFleetQuery("737-8", deps({ pinned: null, types: [], listed: twoRows }))
     ).toMatchObject({ reason: "listed_only", listed: ["737-800", "MAX"] });
     // Bare digits stay a flight or nothing; a row's name it doesn't hold is no match.
-    for (const q of ["7378", "a350", "a330neo"]) {
-      expect(resolveFleetQuery(q, hub), q).toMatchObject({ kind: "none", reason: "no_match" });
+    // A flight, a registration or a phrase with a type's digits in it is not
+    // a variant of that type: it keeps its "nothing matches".
+    const wide = deps({
+      pinned: null,
+      types: [],
+      listed: [
+        ...listed,
+        { label: "717", family: "B717", names: ["717"] },
+        { label: "757", family: "B757", names: ["757"] },
+        { label: "777", family: "B777", names: ["777"] },
+        { label: "787", family: "B787", names: ["787"] },
+      ],
+    });
+    for (const q of [
+      "7378",
+      "a350",
+      "AA777",
+      "AA 777",
+      "DL787",
+      "B6 1717",
+      "B6717",
+      "N717JL",
+      "N787AL",
+      "N757AT",
+      "N7378A",
+      "gate A320",
+      "a320 gate",
+      "A320 to Denver",
+      "my a320neo",
+      "xa320x",
+    ]) {
+      expect(resolveFleetQuery(q, wide), q).toMatchObject({ kind: "none", reason: "no_match" });
+    }
+    // While a variant's own marks still find its row.
+    for (const [q, row] of [
+      ["777-300er", "777"],
+      ["717-200", "717"],
+      ["Boeing 787-10", "787"],
+    ]) {
+      expect(resolveFleetQuery(q, wide), q).toMatchObject({ reason: "listed_only", listed: [row] });
     }
   });
 
@@ -235,6 +273,13 @@ describe("resolveFleetQuery: types", () => {
     expect(r.kind).toBe("list");
     if (r.kind !== "list") return;
     expect(r.hits.map((h) => h.href)).toEqual(["/fleet/a320"]);
+    // A registration with a type's digits is not offered that type's page.
+    for (const q of ["N7378A", "N787AL", "N757AT"]) {
+      expect(resolveFleetQuery(q, deps({ tails: [], tailUrl: () => null })), q).toMatchObject({
+        kind: "none",
+        reason: "no_match",
+      });
+    }
   });
 
   test("one type with a page and one without: the page is offered, the other named", () => {

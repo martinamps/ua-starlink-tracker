@@ -2174,7 +2174,9 @@ function planRouteAnswer(
 /** `max_stops` as the planner takes it (planStops): a negative or wordy
  * value answered "within -1 stops" and "within NaN stops". */
 export function planMaxStops(param: string | null): number {
-  return planStops(param ? Number.parseInt(param, 10) : Number.NaN);
+  const asked = param ? Number.parseInt(param, 10) : Number.NaN;
+  // "-0.5" parses to -0: a negative ask, so the default, not 0.
+  return Object.is(asked, -0) ? PLAN_MAX_STOPS : planStops(asked);
 }
 
 const apiPlanRoute: Handler = (ctx) => {

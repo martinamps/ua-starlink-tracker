@@ -157,6 +157,17 @@ function listedTypeHits(q: string, deps: FleetSearchDeps): string[] {
  * normalizer reads; it knows A21N alone. */
 const AIRBUS_NEO_CODE = /^a(19|20|21)n$/;
 
+/**
+ * A typed text shaped as a type's name, maker aside: the model first
+ * ("a320", "737", "e175", "crj"), then only a variant's marks ("-251n", "neo",
+ * "max 8", "-900er", "lr"). The normalizer finds a type anywhere in a string,
+ * so without this a flight ("AA777", "B6 1717"), a registration ("N717JL",
+ * "N7378A") or a phrase ("gate A320") would light a row instead of hearing
+ * that nothing matches.
+ */
+const TYPE_SHAPED =
+  /^(?:a\d{3}|a\d\dn|b?7\d7|e-?\d{3}|emb|erj|crj)(?:[-\d]|neo|ceo|max|er|lr|sc|nx|x|n)*$/;
+
 /** The families the type normalizer puts a typed name in: the rule that sorts
  * planes into the by-type rows, so "A320neo" is the A320 row's. A two-way name
  * is both families; bare digits are a flight or a model, never a variant. */
@@ -164,9 +175,10 @@ function typedFamilies(q: string): readonly string[] {
   if (/^\d+$/.test(q)) return [];
   const twoWay = ambiguousTypeFamilies(q.toLowerCase().replace(/\s+/g, "-"));
   if (twoWay.length) return twoWay;
-  const key = compact(q);
+  const shape = q.toLowerCase().replace(/\s+/g, "").replace(MAKERS, "");
+  if (!TYPE_SHAPED.test(shape)) return [];
   const family = normalizeAircraftType(
-    AIRBUS_NEO_CODE.test(key) ? key.replace(AIRBUS_NEO_CODE, "a3$1neo") : q
+    AIRBUS_NEO_CODE.test(shape) ? shape.replace(AIRBUS_NEO_CODE, "a3$1neo") : shape
   );
   return family === "other" || family === "unknown" ? [] : [family];
 }
