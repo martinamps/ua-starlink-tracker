@@ -1,6 +1,7 @@
 // Shared types for the application
 
 import type { SUBFLEET_KEY_LIST } from "./airlines/registry";
+import type { AirlineChartCount } from "./database/roster";
 import type { ShopExitColumns, ShopExitFacts, ShopExitTimelineColumns } from "./database/shop-exit";
 import type { EquippedTier } from "./database/sql/equipped";
 import type { UncountedReason } from "./database/sql/listed-not-counted";
@@ -61,6 +62,10 @@ export interface PerAirlineStat {
   /** uiAccent(brand): the tint to use for text and marks on the dark page. */
   accentText?: string;
   href?: string;
+  /** The airline's own chart over its whole programme, partners' aircraft
+   * included (programmeHeadlineWithChart), where it counts more than the
+   * tails named. Only the hub home sets it, to print beside the row's count. */
+  airlineCount?: AirlineChartCount | null;
 }
 
 /** The shop-exit columns ride along (sql/equipped.ts shopExitColumnsSql) where

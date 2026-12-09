@@ -7875,6 +7875,19 @@ function airlineOverview(
   };
 }
 
+/** A hub row with the airline's own chart beside it, where one leads the
+ * tails we name: the row counts the airline's own aircraft, and the chart
+ * is the figure the airline itself gives. */
+function withAirlineCount(
+  getReader: RequestContext["getReader"],
+  cfg: AirlineConfig,
+  stat: PerAirlineStat | undefined
+): PerAirlineStat | undefined {
+  if (!stat || !cfg.officialTracker) return stat;
+  const airlineCount = getReader(cfg.code).getProgrammeHeadline()?.airlineCount;
+  return airlineCount ? { ...stat, airlineCount } : stat;
+}
+
 /** The hub counts each airline's own aircraft so no partner tail is counted
  * twice; where the airline itself reports a wider scope (Alaska with Hawaiian's
  * Airbus fleet), one line says so and gives that figure. */
@@ -8582,7 +8595,9 @@ const homePage: Handler = async (ctx) => {
   // The hub's rows are the /airlines roster, hub-content-only airlines (Qatar) included.
   const perAirlineStats = isHub
     ? hubContentAirlines()
-        .map((cfg) => airlineOverview(ctx.getReader, cfg).stat)
+        .map((cfg) =>
+          withAirlineCount(ctx.getReader, cfg, airlineOverview(ctx.getReader, cfg).stat)
+        )
         .filter((s) => s !== undefined)
     : reader.getPerAirlineStats();
   // Momentum clause for the stat sentence: same source as the hub rows'

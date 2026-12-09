@@ -7,20 +7,28 @@
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { AIRLINES } from "../src/airlines/registry";
+import { AIRLINES, SITES } from "../src/airlines/registry";
 import { utcDay } from "../src/database/chart-bounds";
 import { createReaderFactory } from "../src/database/reader";
 import { unixNow } from "../src/database/sql/windows";
 import { runAlaskaTrackerSync } from "../src/scripts/alaska-tracker";
 import { subfleetBreakdown } from "../src/scripts/starlink-predictor";
-import { makeSyntheticDb } from "./helpers";
+import { createApp } from "../src/server/app";
+import { bodyOf, makeSyntheticDb, readableText } from "./helpers";
+
+const HUB = SITES.airline.canonicalHost;
+const text = async (d: Database, path: string, host: string) => {
+  const { status, text: body } = await bodyOf(createApp(d), path, host);
+  expect(status, `${host}${path}`).toBe(200);
+  return readableText(body);
+};
 
 const day = (offset: number) => utcDay(Date.now() + offset * 86400_000);
 const MONTH_NAMES = "Jan. Feb. March April May June July Aug. Sept. Oct. Nov. Dec.".split(" ");
 const newsroom = (iso: string) =>
   `${MONTH_NAMES[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8))}, ${iso.slice(0, 4)}`;
 
-// Connected, pending. 9 of 17 on the chart; we name 2 MAX 8s, none else.
+// Connected, pending: 7 of 17 on the chart; we name 2 MAX 8s, none else.
 const CHART: Array<[string, string, string]> = [
   ["Embraer 175", "3", "Update complete"],
   ["Boeing 737-800", "-", "2"],
@@ -106,5 +114,19 @@ describe("fleet groups: the compare pages and the route comparer", () => {
     const horizon = subfleetBreakdown(AIRLINES.AS, reader(db)).find((b) => b.key === "horizon");
     expect(horizon?.synthetic).toBe(true);
     expect(horizon?.pct).toBe(1);
+  });
+});
+
+describe("the hub home's Alaska row", () => {
+  const OWN = "Alaska's own chart counts 7 of 17";
+
+  test("names Alaska's own count beside the aircraft it operates, dated", async () => {
+    const page = await text(db, "/", HUB);
+    expect(page).toContain(`${OWN} as of`);
+    expect(page).toContain("Hawaiian A321neo & A330 included");
+  });
+
+  test("without a chart, only our count", async () => {
+    expect(await text(noChart, "/", HUB)).not.toContain("own chart counts");
   });
 });
