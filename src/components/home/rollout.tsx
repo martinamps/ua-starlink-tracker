@@ -179,20 +179,15 @@ export function RolloutPanel({
           )}{" "}
           {chart && airline && (
             <p className="mt-1 text-sm text-secondary text-pretty">
-              {lead.own && parts ? (
+              {parts ? (
                 <>
                   We count <StatInline n={n} /> of them, out of {fmt(total)} on our fleet list
                   {added}: {parts.text}.
                 </>
-              ) : lead.own ? (
+              ) : (
                 <>
                   We can name <StatInline n={n} /> of them by tail, out of {fmt(total)} on our fleet
                   list{added}.
-                </>
-              ) : (
-                <>
-                  {chartLink} is <StatInline n={chart.connected} /> of {fmt(chart.total)}{" "}
-                  {ownCountAsOf(chart)}.
                 </>
               )}{" "}
               {[unnamedSentence(airline, chart), rosterDiffSentence(airline, chart)]
