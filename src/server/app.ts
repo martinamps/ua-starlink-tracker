@@ -6659,6 +6659,8 @@ function renderFleet(
         ctx.site.features.installRatePage && hasInstallRate(ctx) ? "/install-rate" : null,
       hangarReplay: replayLink ? replayLink.replay : fleetHangarReplay(ctx, data),
       basemapHref: ROUTES_BASEMAP_HREF,
+      scheduleAt: ctx.reader.getNewestScheduleWrite(),
+      now: unixNow(),
       search,
       searchValue: rawQuery?.replace(/\s+/g, " ").trim().slice(0, FLEET_QUERY_MAX),
       asOf,
@@ -8664,13 +8666,15 @@ function homeFleetTypes(ctx: RequestContext): HeroProps["fleetTypes"] {
   });
 }
 
-/** /fleet's own pulse, from the memo /fleet reads, so the homepage line and the
- * fleet page's count are one number; and the schedule's own newest write,
- * never the footer stamp, which another quiet source holds back. */
-function homeInAir(reader: RequestContext["reader"]): HomeInAirData {
+/** /fleet's own pulse, from the memo /fleet reads, counted at the request's
+ * second as /fleet counts it, so the homepage line and the fleet page agree at
+ * the same moment; and the schedule's own newest write, never the footer
+ * stamp, which another quiet source holds back. */
+function homeInAir(reader: RequestContext["reader"], nowMs: number): HomeInAirData {
   return {
     pulse: reader.getProgrammeFleetPageData().pulse,
     scheduleAt: reader.getNewestScheduleWrite(),
+    now: unixNow(nowMs),
   };
 }
 
@@ -8749,7 +8753,7 @@ const homePage: Handler = async (ctx) => {
       hubLinks: isHub ? hubHomeLinks(ctx) : undefined,
       programme,
       fleetTypes: homeFleetTypes(ctx),
-      inAir: content.inAirLine && site.features.fleetPage ? homeInAir(reader) : undefined,
+      inAir: content.inAirLine && site.features.fleetPage ? homeInAir(reader, nowMs) : undefined,
       // The planner's own list, so a city's airports come in one order on both forms.
       routeSearchAirports:
         content.homeRouteSearch && site.features.routePlannerPage

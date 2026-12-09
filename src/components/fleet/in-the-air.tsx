@@ -6,7 +6,7 @@ import {
   type AirData,
   type AirWireLeg,
   BOARD_OPEN,
-  airAloft,
+  airAloftAt,
   airRowHtml,
   expandAir,
 } from "../../client/air-board";
@@ -33,6 +33,40 @@ export function pulseSpan(pulse: FleetPulse): { next: string; end: string } {
 }
 
 export const IN_THE_AIR_ID = "in-the-air";
+
+/**
+ * Past this since the newest schedule write, the updater has stopped: it
+ * writes a plane every few seconds, so the stored legs only run out and a
+ * count read from them falls toward zero while nothing flies less.
+ */
+export const IN_AIR_SCHEDULE_STALE_SEC = 3 * 3600;
+
+/**
+ * The in-the-air count for clock second `now`, the one United's home line and
+ * /fleet both print: the legs aloft at that second by the same rule the fleet
+ * script recounts with, and whether the schedule under them has gone quiet,
+ * judged on its own newest write (`scheduleAt`, epoch seconds; null while
+ * none is held), never on the footer stamp, which other sources hold back.
+ */
+export function inAirNow(
+  pulse: Pick<FleetPulse, "legs" | "until">,
+  scheduleAt: number | null,
+  now: number
+) {
+  const { at, aloft } = airAloftAt(pulse.legs, pulse.until, now);
+  const quiet = scheduleAt === null || at - scheduleAt > IN_AIR_SCHEDULE_STALE_SEC;
+  return { at, n: aloft.length, quiet };
+}
+
+/** What both pages say in place of a count once the schedule has gone quiet. */
+export function QuietSchedule({ scheduleAt }: { scheduleAt: number }) {
+  return (
+    <>
+      Flight schedules were last refreshed {utcDayTime(scheduleAt)}, so there is no count of
+      Starlink planes in the air right now.
+    </>
+  );
+}
 
 /** Nose east at 0,0, about 20 units long. */
 const PLANE =
@@ -152,22 +186,59 @@ export function InTheAir({
   pulse,
   site,
   basemapHref,
+  scheduleAt,
+  now,
 }: {
   pulse: FleetPulse;
   site: SiteConfig;
   basemapHref: string | null;
+  /** The schedule's own newest write, epoch seconds; null while none is held. */
+  scheduleAt: number | null;
+  /** The request's clock second, the one United's home line counts at too. */
+  now: number;
 }) {
-  const haveData = pulse.sparkline.length > 0 || pulse.legs.length > 0;
+  const anyData = pulse.sparkline.length > 0 || pulse.legs.length > 0;
+  const { at, n, quiet } = inAirNow(pulse, scheduleAt, now);
+  if (anyData && quiet) {
+    // A stalled schedule's legs only run out: no count, map, board or curve
+    // from them, and no script to recount them as live.
+    return (
+      <Section bare wide id={IN_THE_AIR_ID}>
+        <Panel className="glow-accent">
+          <div className="text-center">
+            <Eyebrow as="h2">In the air now</Eyebrow>
+            <div className="flex items-baseline justify-center gap-3 mb-1">
+              <StatValue size="xl" accent>
+                —
+              </StatValue>
+            </div>{" "}
+            <p className="js-air-quiet text-sm text-secondary text-pretty">
+              {scheduleAt === null ? (
+                "No flight data right now"
+              ) : (
+                <QuietSchedule scheduleAt={scheduleAt} />
+              )}
+            </p>
+          </div>
+        </Panel>
+      </Section>
+    );
+  }
+  const haveData = anyData;
   const span = pulseSpan(pulse);
-  const asOf = pulse.asOf;
+  // The line was sampled when the memo was made, up to a minute before this
+  // request's count: the caption's peak and low take the count in, so the
+  // number above never sits outside the range printed under it.
+  const peak = Math.max(pulse.peak, n);
+  const trough = Math.min(pulse.trough, n);
   const data = airData(pulse, site, Boolean(basemapHref));
   const legs = expandAir(data);
-  const aloft = legs.filter((l) => airAloft(l, asOf));
+  const aloft = airAloftAt(legs, data.until, at).aloft;
   const onMap = aloft.filter((l) => l.curve).length;
   const showMap = Boolean(basemapHref) && legs.some((l) => l.curve);
   const firstRows = aloft
     .slice(0, BOARD_OPEN)
-    .map((l) => airRowHtml(l, data.zones, asOf))
+    .map((l) => airRowHtml(l, data.zones, at))
     .join("");
 
   return (
@@ -176,9 +247,9 @@ export function InTheAir({
         <div className="text-center">
           <Eyebrow as="h2">In the air now</Eyebrow>
           <div className="flex items-baseline justify-center gap-3 mb-1">
-            <span className="status-dot animate-pulse-glow" hidden={pulse.now === 0} />
+            <span className="status-dot animate-pulse-glow" hidden={n === 0} />
             <StatValue size="xl" accent>
-              <span className="js-air-count">{haveData ? fmt(pulse.now) : "—"}</span>
+              <span className="js-air-count">{haveData ? fmt(n) : "—"}</span>
             </StatValue>
           </div>{" "}
           <p className="text-sm text-secondary text-pretty">
@@ -187,7 +258,7 @@ export function InTheAir({
               : "No flight data right now"}
           </p>{" "}
           {haveData && (
-            <p className="js-air-none mt-2 text-sm text-muted" hidden={pulse.now > 0}>
+            <p className="js-air-none mt-2 text-sm text-muted" hidden={n > 0}>
               None of them is scheduled to be flying at this moment.
             </p>
           )}{" "}
@@ -214,11 +285,11 @@ export function InTheAir({
                 beyond this map, and are on the list below.
               </span>
             )}{" "}
-            Placed for <span className="js-air-asof">{utcDayTime(asOf)}</span>.
+            Placed for <span className="js-air-asof">{utcDayTime(at)}</span>.
           </p>
         )}{" "}
         {data.legs.length > 0 && (
-          <div className="js-air-board mt-5 text-sm" hidden={pulse.now === 0}>
+          <div className="js-air-board mt-5 text-sm" hidden={n === 0}>
             <Eyebrow as="h3">Landing soonest first</Eyebrow>
             <ul
               className="js-air-top"
@@ -233,20 +304,20 @@ export function InTheAir({
             </details>
           </div>
         )}{" "}
-        {pulse.sparkline.length > 1 && pulse.peak > 0 && (
+        {pulse.sparkline.length > 1 && peak > 0 && (
           <div className="mt-6 text-center">
             <Sparkline
               values={pulse.sparkline}
-              peak={pulse.peak}
+              peak={peak}
               className="h-16 w-full"
-              label={`Starlink aircraft in the air from now through the next ${span.next}. Peak ${fmt(pulse.peak)}.`}
+              label={`Starlink aircraft in the air from now through the next ${span.next}. Peak ${fmt(peak)}.`}
             />{" "}
             <p className="mt-1 flex justify-between text-xs text-muted" aria-hidden="true">
               <span>Now</span> <span>{span.end}</span>
             </p>{" "}
             <p className="text-xs text-muted mt-2 tabular-nums">
-              From now through the next {span.next}: peak {fmt(pulse.peak)}, low {fmt(pulse.trough)}{" "}
-              in the air at once.
+              From now through the next {span.next}: peak {fmt(peak)}, low {fmt(trough)} in the air
+              at once.
             </p>
           </div>
         )}
