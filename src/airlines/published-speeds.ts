@@ -30,7 +30,9 @@ export interface PublishedSpeed {
   down: PublishedReading;
   up?: PublishedReading;
   /** Where and how the figure was read, in the source's own terms, to follow
-   * the figures in one sentence. Holds no number: those live above. */
+   * the figures in one sentence. Holds no number: those live above. A claim's
+   * says which aircraft it was made of, and every sentence that prints the
+   * claim prints it too. */
   context: string;
   /** YYYY-MM-DD: the day the test ran where the source gives it, else the
    * day the source was published. */
@@ -100,14 +102,17 @@ export const PUBLISHED_SPEEDS: readonly PublishedSpeed[] = [
     who: "United",
     kind: "claim",
     down: { mbps: 250, bound: "up to" },
-    context: "with Starlink",
+    // Said of the regional jets alone, at the first E175's install: "passengers
+    // on board Starlink-equipped regional aircraft can expect Wi-Fi speeds up
+    // to 250 megabits per second". Runway Girl Network's report of it refuses
+    // our fetches, so the page cited is AirlineGeeks'.
+    context: "on its Starlink-equipped regional aircraft",
     date: "2025-03-07",
     dateIs: "published",
     source: {
-      label:
-        "Runway Girl Network: United fits Starlink to E175, touts ease of install and high speeds",
-      url: "https://runwaygirlnetwork.com/2025/03/united-fits-starlink-to-e175-touts-ease-of-install-and-high-speeds/",
-      reportedBy: "Runway Girl Network",
+      label: "AirlineGeeks: United Debuts First Starlink-Equipped Jet",
+      url: "https://airlinegeeks.com/2025/03/07/united-debuts-first-starlink-equipped-jet/",
+      reportedBy: "AirlineGeeks",
     },
   },
 ];
