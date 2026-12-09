@@ -3957,11 +3957,7 @@ function airlineInstallRate(
         connected: chart.connected,
         total: chart.total,
         asOf: chart.asOf,
-        pace: chartPace(
-          r
-            .getChartReadings()
-            .map((c) => ({ asOf: c.asOf, connected: c.types.reduce((n, t) => n + t.connected, 0) }))
-        ),
+        pace: chartPace(r.getChartReadings()),
       }
     : null;
   return {

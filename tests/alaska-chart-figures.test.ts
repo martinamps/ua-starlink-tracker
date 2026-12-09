@@ -152,19 +152,32 @@ describe("the install pace page", () => {
   const TO_GO_NAMED = `${201 - 2} to go`;
 
   test("the pace is the chart's own rise, between two of its dates", () => {
-    const pace = chartPace([
-      { asOf: EARLIER_DAY, connected: 4 },
-      { asOf: CHART_DAY, connected: 7 },
+    const chart = (asOf: string, rows: Array<[string, number]>) => ({
+      asOf,
+      types: rows.map(([family, connected]) => ({ family, connected })),
+    });
+    const before = chart(EARLIER_DAY, [
+      ["E175", 3],
+      ["B737-MAX8", 1],
+      ["B737-MAX9", 0],
     ]);
-    expect(pace).toEqual({ monthly: 2.4, from: EARLIER_DAY, to: CHART_DAY });
+    const after = chart(CHART_DAY, [
+      ["E175", 3],
+      ["B737-MAX8", 2],
+      ["B737-MAX9", 2],
+    ]);
+    expect(chartPace([before, after])).toEqual({ monthly: 2.4, from: EARLIER_DAY, to: CHART_DAY });
+    // A type the earlier chart has no line for is no install between them.
+    const withPartner = chart(CHART_DAY, [
+      ["E175", 3],
+      ["B737-MAX8", 2],
+      ["B737-MAX9", 2],
+      ["A330", 24],
+    ]);
+    expect(chartPace([before, withPartner])?.monthly).toBe(2.4);
     // One chart, or two too close together, measure no pace.
-    expect(chartPace([{ asOf: CHART_DAY, connected: 7 }])).toBeNull();
-    expect(
-      chartPace([
-        { asOf: day(-10), connected: 5 },
-        { asOf: CHART_DAY, connected: 7 },
-      ])
-    ).toBeNull();
+    expect(chartPace([after])).toBeNull();
+    expect(chartPace([chart(day(-10), [["E175", 3]]), after])).toBeNull();
   });
 
   for (const [where, host] of [

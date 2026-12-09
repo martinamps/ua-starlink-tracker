@@ -364,12 +364,16 @@ const MIN_CHART_GAP_DAYS = 28;
 /**
  * A pace from the airline's own dated charts (oldest first): its count on the
  * newest chart against the oldest one inside the pace window before it, a
- * month at a time. Null with fewer than two such charts, or two too close to
- * measure. The count is the chart's whole, the aircraft no source names
+ * month at a time, over the types both charts have a line for, so a line one
+ * chart lacks is no install. Null with fewer than two such charts, or two too
+ * close to measure. The count is the chart's, the aircraft no source names
  * included, so it is no count of ours and is said as the airline's.
  */
 export function chartPace(
-  charts: ReadonlyArray<{ asOf: string; connected: number }>
+  charts: ReadonlyArray<{
+    asOf: string;
+    types: ReadonlyArray<{ family: string; connected: number }>;
+  }>
 ): ChartPace | null {
   const newest = charts.at(-1);
   if (!newest || !isCalendarDay(newest.asOf)) return null;
@@ -382,7 +386,12 @@ export function chartPace(
       days(c) <= PACE_WINDOW * AVG_MONTH_DAYS + MIN_CHART_GAP_DAYS
   );
   if (!from) return null;
-  const monthly = ((newest.connected - from.connected) / days(from)) * AVG_MONTH_DAYS;
+  const then = new Map(from.types.map((t) => [t.family, t.connected]));
+  const rise = newest.types.reduce(
+    (n, t) => (then.has(t.family) ? n + t.connected - (then.get(t.family) ?? 0) : n),
+    0
+  );
+  const monthly = (rise / days(from)) * AVG_MONTH_DAYS;
   return { monthly: Math.round(Math.max(monthly, 0) * 10) / 10, from: from.asOf, to: newest.asOf };
 }
 
