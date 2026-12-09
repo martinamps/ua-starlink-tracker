@@ -8975,6 +8975,8 @@ interface FlightAnswerPass {
   airline: AirlineCode;
   seen: number;
   changed: number;
+  /** Of those, how many moved the page's sitemap date (datedAnswer). */
+  dated: number;
   turned: string[];
   sides: Record<string, FlipSide | null>;
 }
@@ -9634,7 +9636,7 @@ export function createApp(
         // The reads are synchronous; yield so requests are served between batches.
         if (i % ANSWER_BATCH === ANSWER_BATCH - 1) await sleep(0);
       }
-      const pass = recordFlightAnswers(db, cfg.code, answers, unixNow(), starlinkFlip);
+      const pass = recordFlightAnswers(db, cfg.code, answers, unixNow(), starlinkFlip, datedAnswer);
       const keyOf = new Map(answers.map((a) => [a.flight_number, a.answer]));
       const sides = Object.fromEntries(
         pass.turned.map((fn) => [fn, firmSide(keyOf.get(fn) ?? "")])

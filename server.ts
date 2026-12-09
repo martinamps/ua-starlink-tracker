@@ -282,8 +282,9 @@ if (JOBS_ENABLED) {
   );
 
   // Each flight page's answer key, rebuilt with the page's own reads: the
-  // sitemap dates a flight by when its key last changed, so the date moves
-  // when the page says something new, not on every schedule refresh. A pass
+  // sitemap dates a flight by when its answer last changed (datedAnswer), so
+  // the date moves when the page says something new, not on every schedule
+  // refresh or rotation of the leg it shows. A pass
   // took ~17 s for 2,500 flights on a stand-in, in batches that yield. The
   // pages whose answer turned go to IndexNow, capped (src/scripts/indexnow.ts).
   track(
@@ -294,7 +295,7 @@ if (JOBS_ENABLED) {
       run: async () => {
         for (const r of await app.recordFlightAnswers()) {
           info(
-            `Flight answers ${r.airline}: ${r.changed} changed of ${r.seen}, ${r.turned.length} turned`
+            `Flight answers ${r.airline}: ${r.changed} changed of ${r.seen}, ${r.turned.length} turned, ${r.dated} dated`
           );
           // Only Starlink flips on the same leg, never a first sighting or a new leg:
           // a no-op unless the IndexNow submitter below is active.

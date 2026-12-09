@@ -956,6 +956,7 @@ export function setupTables(db: Database) {
   db.exec(ASSIGNMENT_LOG_DDL);
   db.exec(FLIGHT_ANSWERS_DDL);
   addColumn(db, "flight_page_answers", "thin_since", "INTEGER");
+  addColumn(db, "flight_page_answers", "dated_answer", "TEXT");
   // Browser notices for a watched flight and date (flight-notice.ts).
   db.exec(FLIGHT_NOTICE_DDL);
   // When a lookup last returned the row's departure without its tail
