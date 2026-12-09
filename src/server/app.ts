@@ -78,6 +78,7 @@ import {
   leftOutByType,
   listed,
   ownCountAsOf,
+  partnerIsByType,
   programmeParts,
   programmePartsText,
   rosterDiffSentence,
@@ -8607,10 +8608,23 @@ function homeMeta(
     express && express.total > 0 && express.starlink > (stats.fleetStats?.mainline.starlink ?? 0)
       ? ", most of them regional jets"
       : "";
+  // The title's count, whole: an "Alaska-operated" ratio here under a title
+  // over the whole programme read as a second tracker (148 of 390 over 106 of
+  // 348). Over a by-type partner it names both parts and gives no share
+  // (programmeParts). Where the airline's chart sits beside it, not leading,
+  // it says the count is ours; the chart's figure, with its owner and date,
+  // is the opening line's to give.
+  const ours = parts || stats.airlineCount ? ", by our count" : "";
+  const partners = cfg.programmePartners?.partners ?? [];
+  const byType = parts && stats.starlinkCount - parts.own.equipped;
+  const partsClause =
+    parts && byType && partners.every((p) => partnerIsByType(cfg, p.label))
+      ? `: ${fmt(parts.own.equipped)} ${cfg.shortName}-operated, ${fmt(byType)} ${listed(partners.map((p) => AIRLINES[p.airline]?.shortName ?? p.label))} by aircraft type`
+      : "";
   // "free" only where every passenger gets it free; a members-only offer
   // (freeForMembersOf) is the FAQ's to state, with its condition.
   const answer = (clause: string) =>
-    `Yes: ${parts ? `${fmt(parts.own.equipped)} of ${fmt(parts.own.total)} ${cfg.shortName}-operated planes` : `${count} ${stats.noun ?? `${cfg.shortName} planes`} (${share})`} have ${cfg.freeForMembersOf ? "" : "free "}Starlink Wi-Fi${clause}.`;
+    `Yes: ${count} ${stats.noun ?? `${cfg.shortName} planes`}${parts ? "" : ` (${share})`} have ${cfg.freeForMembersOf ? "" : "free "}Starlink Wi-Fi${ours}${partsClause || clause}.`;
   if (cfg.code === "UA") {
     // United's own tracker answers "within three days of departure" (its
     // 2026-10-15 release), so the snippet says what we give at booking time.
@@ -8623,7 +8637,10 @@ function homeMeta(
   }
   return {
     siteTitle,
-    siteDescription: `${answer(regionalClause)} Check yours by flight number.`,
+    siteDescription:
+      [`${answer(regionalClause)} Check yours by flight number.`, answer(regionalClause)].find(
+        (d) => d.length <= META_DESCRIPTION_MAX
+      ) ?? answer(""),
   };
 }
 
