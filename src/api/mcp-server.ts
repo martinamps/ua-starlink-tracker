@@ -34,7 +34,6 @@ import {
   BY_TYPE_METHOD,
   byTypeSumBasis,
   countedNames,
-  leadCount,
   listed,
   ownCountAsOf,
   programmePartsText,
@@ -69,6 +68,7 @@ import {
   qatarOperatedVaNumber,
 } from "./qatar-operated";
 
+import { homeHeadline } from "../components/home/headline";
 import { allConfirmed, shownJoint } from "../components/itinerary-odds";
 import {
   approxShare as approxShareLabel,
@@ -3004,17 +3004,16 @@ ${lines.join("\n")}`;
     });
   // A partnered programme (Alaska with Hawaiian's Airbus jets) headlines its
   // site with the wider count; both figures appear, each named, so an agent
-  // quoting this never contradicts the site it points to. Where the
-  // airline's own chart leads the site's headline (leadCount), it leads here.
-  const chart = programme
-    ? leadCount({
-        starlinkCount: programme.equipped,
-        totalCount: programme.total,
-        airlineCount: programme.airlineCount,
-      }).own
+  // quoting this never contradicts the site it points to. "The site's
+  // headline" goes on whichever figure the home head leads with, read from
+  // the same homeHeadline: where the airline's own chart leads, our count is
+  // said as ours, never as the headline.
+  const homeHead = programme
+    ? homeHeadline(cfg, programme.equipped, programme.total, programme.airlineCount)
     : null;
+  const chart = homeHead?.owner ? (programme?.airlineCount ?? null) : null;
   const chartLine = chart
-    ? `**${cfg.shortName}'s own count**: ${aircraftShare(chart.connected, chart.total, true)} have Starlink WiFi, per ${chart.sourceLabel} ${ownCountAsOf(chart)}, aircraft no source names by tail included`
+    ? `**${cfg.shortName}'s own count (the site's headline)**: ${aircraftShare(chart.connected, chart.total, true)} have Starlink WiFi, per ${chart.sourceLabel} ${ownCountAsOf(chart)}, aircraft no source names by tail included`
     : null;
   // Over a by-type partner's aircraft the headline is two kinds of count, so
   // it is said as its parts, with no share of the whole.
@@ -3028,7 +3027,7 @@ ${lines.join("\n")}`;
     trackingMethod(cfg) === "type"
       ? `**Combined Fleet**: ${byTypeCount(starlinkPlanes.length, heldBackCount(cfg.code))}.${own ? `\n**The airline's own figure**: ${ownFigure(own)}` : sum ? `\n**Per-type counts on file**: ${typeSumLine(sum)}` : ""}`
       : programme
-        ? `**${programme.noun} (the site's headline)**: ${
+        ? `**${programme.noun} ${homeHead && !homeHead.owner ? "(the site's headline)" : `(by our count, by tail${headlineParts ? " and by type" : ""})`}**: ${
             headlineParts
               ? `${programme.equipped} of ${programme.total} on the fleet list, in two parts: ${headlineParts}`
               : `${aircraftShare(programme.equipped, programme.total, inScope)} have Starlink WiFi`

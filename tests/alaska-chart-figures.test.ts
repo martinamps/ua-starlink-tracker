@@ -212,7 +212,9 @@ describe("the assistant connection on Alaska's host", () => {
 
   test("the fleet stats lead with Alaska's own count and give its mainline and type figures", async () => {
     const text = await stats(db);
-    expect(text).toContain("**Alaska's own count**: 7 of 17 aircraft (41%) have Starlink WiFi");
+    expect(text).toContain(
+      "**Alaska's own count (the site's headline)**: 7 of 17 aircraft (41%) have Starlink WiFi"
+    );
     expect(text).toContain("aircraft no source names by tail included");
     // The tails we name stay, each said as ours.
     expect(text).toMatch(
