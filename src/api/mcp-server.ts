@@ -34,7 +34,9 @@ import {
   BY_TYPE_METHOD,
   byTypeSumBasis,
   countedNames,
+  leadCount,
   listed,
+  ownCountAsOf,
   programmePartsText,
   splitByMethod,
   trackingMethod,
@@ -57,6 +59,7 @@ import {
   airlineOwnCount,
   airlineOwnTypeSum,
   factsForCode,
+  formatFactDate,
 } from "../airlines/rollout-facts";
 import { retiredCodeNote, untrackedAirlineInfo } from "../airlines/untracked-airline";
 import {
@@ -112,6 +115,7 @@ import {
   predictRoute,
   routeBaseline,
   storedUnreadAircraft,
+  subfleetBreakdown,
   unplacedTripEnds,
   unplacedTripNote,
 } from "../scripts/starlink-predictor";
@@ -2875,6 +2879,20 @@ function scopeConfigError(scope: Scope): ToolResult {
 
 /** "N of M aircraft (P%)" where the roster is the programme's own denominator,
  * else just the count: the same gate the pages, badge and share cards use. */
+/** A fleet group's share on the airline's own chart, where the chart counts
+ * the group (subfleetBreakdown, the share the flight answers use): Alaska's
+ * mainline 737/787s, 24 of whose 737-9 MAXs no source names by tail. */
+function chartGroup(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  key: string
+): { equipped: number; total: number; asOf: string; label: string } | null {
+  const row = subfleetBreakdown(cfg, reader).find((b) => b.key === key);
+  return row && !row.synthetic && row.chart
+    ? { equipped: row.equipped, total: row.total, asOf: row.chart.asOf, label: row.label }
+    : null;
+}
+
 function aircraftShare(starlink: number, total: number, rosterIsProgramScope: boolean): string {
   return denominatorIsPublishable(starlink, total, rosterIsProgramScope)
     ? `${starlink} of ${total} aircraft (${pctLabel(starlink, total)})`
@@ -2960,26 +2978,44 @@ ${lines.join("\n")}`;
   const inScope = cfg.rollout.rosterIsProgramScope;
   const totalCount = reader.getTotalCount();
   const starlinkPlanes = reader.getStarlinkPlanes();
+  const programme = reader.getProgrammeHeadline();
+  const chartMainline = chartGroup(cfg, reader, "mainline");
   const subfleetLines = [
     fleetStats.express.total > 0
       ? `**Express (Regional) Fleet**: ${aircraftShare(fleetStats.express.starlink, fleetStats.express.total, inScope)}`
       : null,
     fleetStats.mainline.total > 0
-      ? `**Mainline Fleet**: ${aircraftShare(fleetStats.mainline.starlink, fleetStats.mainline.total, inScope)}`
+      ? `**Mainline Fleet**: ${aircraftShare(fleetStats.mainline.starlink, fleetStats.mainline.total, inScope)}${chartMainline ? ` named by tail; ${cfg.shortName}'s own chart counts ${aircraftShare(chartMainline.equipped, chartMainline.total, true)} of its ${chartMainline.label} group ${ownCountAsOf(chartMainline)}` : ""}`
       : null,
   ].filter((l) => l !== null);
+  // A type the chart counts more of than we name: both, each said as whose.
+  const gaps = programme?.chartGaps;
+  const chartTypes = new Map((gaps?.types ?? []).map((t) => [t.family, t]));
   const familyLines = reader
     .getFleetPageData()
     .families.filter((f) => f.family !== "unknown")
-    .map((f) =>
-      f.outsideProgramme
-        ? `- ${f.family}: ${f.outsideProgramme.label} (${f.total})`
-        : `- ${f.family}: ${f.starlink} of ${f.total} (${pctLabel(f.starlink, f.total)})`
-    );
+    .map((f) => {
+      if (f.outsideProgramme) return `- ${f.family}: ${f.outsideProgramme.label} (${f.total})`;
+      const line = `- ${f.family}: ${f.starlink} of ${f.total} (${pctLabel(f.starlink, f.total)})`;
+      const c = chartTypes.get(f.family);
+      return c && gaps
+        ? `${line} named by tail; ${cfg.shortName} counts ${c.connected} of its ${c.total} (${pctLabel(c.connected, c.total)}) ${ownCountAsOf(gaps)}`
+        : line;
+    });
   // A partnered programme (Alaska with Hawaiian's Airbus jets) headlines its
   // site with the wider count; both figures appear, each named, so an agent
-  // quoting this never contradicts the site it points to.
-  const programme = reader.getProgrammeHeadline();
+  // quoting this never contradicts the site it points to. Where the
+  // airline's own chart leads the site's headline (leadCount), it leads here.
+  const chart = programme
+    ? leadCount({
+        starlinkCount: programme.equipped,
+        totalCount: programme.total,
+        airlineCount: programme.airlineCount,
+      }).own
+    : null;
+  const chartLine = chart
+    ? `**${cfg.shortName}'s own count**: ${aircraftShare(chart.connected, chart.total, true)} have Starlink WiFi, per ${chart.sourceLabel} ${ownCountAsOf(chart)}, aircraft no source names by tail included`
+    : null;
   // Over a by-type partner's aircraft the headline is two kinds of count, so
   // it is said as its parts, with no share of the whole.
   const headlineParts = programme && programmePartsText(cfg, programme);
@@ -2988,6 +3024,7 @@ ${lines.join("\n")}`;
   const sum = trackingMethod(cfg) === "type" && !own ? airlineOwnTypeSum(cfg.code) : null;
   const text = [
     `${cfg.name} Starlink Installation Progress (as of ${lastUpdated}):`,
+    chartLine,
     trackingMethod(cfg) === "type"
       ? `**Combined Fleet**: ${byTypeCount(starlinkPlanes.length, heldBackCount(cfg.code))}.${own ? `\n**The airline's own figure**: ${ownFigure(own)}` : sum ? `\n**Per-type counts on file**: ${typeSumLine(sum)}` : ""}`
       : programme
@@ -3289,8 +3326,16 @@ function handleInitialize(
     const inScope = AIRLINES[scope as AirlineCode]?.rollout.rosterIsProgramScope ?? false;
     const said = (s: { starlink: number; total: number }) =>
       denominatorIsPublishable(s.starlink, s.total, inScope);
+    // Where the airline's own chart counts the mainline group, its share
+    // leads, beside the tails we name: the share the flight answers use.
+    const scopeCfg = AIRLINES[scope as AirlineCode];
+    const chartMain = scopeCfg ? chartGroup(scopeCfg, reader, "mainline") : null;
     const lines = [
-      said(mainline) ? `• Mainline: ${mainlinePct} Starlink` : null,
+      said(mainline)
+        ? chartMain && scopeCfg
+          ? `• Mainline: ${pctLabel(chartMain.equipped, chartMain.total)} Starlink by ${scopeCfg.shortName}'s own chart (${formatFactDate(chartMain.asOf)}); ${mainlinePct} of the aircraft we name by tail`
+          : `• Mainline: ${mainlinePct} Starlink`
+        : null,
       said(express) ? `• Express/regional: ${expressPct} Starlink` : null,
     ].filter((l) => l !== null);
     fleetParagraph =

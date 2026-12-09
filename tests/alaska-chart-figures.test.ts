@@ -9,13 +9,14 @@ import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { utcDay } from "../src/database/chart-bounds";
+import { refreshFleetMeta } from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
 import { unixNow } from "../src/database/sql/windows";
 import { runAlaskaTrackerSync } from "../src/scripts/alaska-tracker";
 import { subfleetBreakdown } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
 import { chartPace } from "../src/utils/install-rate";
-import { bodyOf, makeSyntheticDb, readableText } from "./helpers";
+import { bodyOf, makeSyntheticDb, mcpInitialize, mcpTool, readableText } from "./helpers";
 
 const HUB = SITES.airline.canonicalHost;
 const AS_HOST = SITES.alaska.canonicalHost;
@@ -79,6 +80,7 @@ function seed(d: Database): void {
   seedRoster(d, "Boeing 737 MAX 9", 5, "90", "mainline");
   name(d, "N800AS", "Boeing 737 MAX 8", day(-60));
   name(d, "N801AS", "Boeing 737 MAX 8", day(-60));
+  refreshFleetMeta(d, "AS");
 }
 
 let db: Database;
@@ -183,4 +185,41 @@ describe("the install pace page", () => {
       expect(page).not.toContain("own chart");
     });
   }
+});
+
+describe("the assistant connection on Alaska's host", () => {
+  const stats = async (d: Database) =>
+    (await mcpTool(createApp(d), AS_HOST, "get_fleet_stats")).text;
+  const reality = async (d: Database) => {
+    const init = (await mcpInitialize(createApp(d), AS_HOST)) as {
+      result: { instructions: string };
+    };
+    return init.result.instructions.match(/Fleet reality[\s\S]*?\n\n/)?.[0] ?? "";
+  };
+
+  test("the fleet stats lead with Alaska's own count and give its mainline and type figures", async () => {
+    const text = await stats(db);
+    expect(text).toContain("**Alaska's own count**: 7 of 17 aircraft (41%) have Starlink WiFi");
+    expect(text).toContain("aircraft no source names by tail included");
+    // The tails we name stay, each said as ours.
+    expect(text).toMatch(
+      /\*\*Mainline Fleet\*\*: 2 of 14 aircraft \(14%\) named by tail; Alaska's own chart counts 4 of 14 aircraft \(28%\)/
+    );
+    expect(text).toMatch(
+      /B737-MAX9: 0 of 5 \(0%\) named by tail; Alaska counts 2 of its 5 \(40%\)/
+    );
+  });
+
+  test("the setup text gives the chart's mainline share beside ours", async () => {
+    const line = (await reality(db)).split("\n").find((l) => l.includes("Mainline"));
+    expect(line).toContain("Mainline: 28% Starlink by Alaska's own chart (");
+    expect(line).toContain("; 14% of the aircraft we name by tail");
+  });
+
+  test("without a chart, our count alone", async () => {
+    const text = await stats(noChart);
+    expect(text).not.toContain("own count");
+    expect(text).not.toContain("own chart");
+    expect(await reality(noChart)).toContain("• Mainline: 14% Starlink\n");
+  });
 });
