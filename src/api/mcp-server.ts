@@ -70,6 +70,7 @@ import {
 
 import { homeHeadline } from "../components/home/headline";
 import { allConfirmed, shownJoint } from "../components/itinerary-odds";
+import { speedAnswer } from "../components/speed-answer";
 import {
   approxShare as approxShareLabel,
   pct as pctLabel,
@@ -120,7 +121,9 @@ import {
   unplacedTripNote,
 } from "../scripts/starlink-predictor";
 import { aircraftTypeText } from "../server/community-wire";
+import { isPassengerVerifyAudience } from "../server/passenger-detect";
 import { jsonRpc, mcpMethodNotAllowed } from "../server/respond";
+import type { SpeedFigures } from "../server/speed-check";
 import { AIRPORT_COORDS } from "../utils/airport-geo";
 import { airportLocalDate, airportTimezone, matchesLocalDate } from "../utils/airport-tz";
 import { debug, error as logError } from "../utils/logger";
@@ -2930,7 +2933,20 @@ function byTypeSourced(code: string): string | null {
   return sum ? typeSumLine(sum) : null;
 }
 
-function toolGetFleetStats(reader: ScopedReader): ToolResult {
+/** How fast the airline's Starlink Wi-Fi is, as llms.txt answers it (speedAnswer). */
+function fleetSpeedLine(cfg: AirlineConfig, speed: SpeedFigures | undefined): string | null {
+  const site = siteForAirline(cfg.code, true);
+  const answer = speedAnswer({
+    code: cfg.code,
+    shortName: cfg.shortName,
+    ours: speed?.forAirline(cfg.code) ?? null,
+    checkOffered: isPassengerVerifyAudience(true, cfg.code),
+    freePageHost: site?.features.freePage ? site.canonicalHost : null,
+  });
+  return answer ? `**In-flight Wi-Fi speed**: ${answer}` : null;
+}
+
+function toolGetFleetStats(reader: ScopedReader, speed?: SpeedFigures): ToolResult {
   const lastUpdated = reader.getLastUpdated();
 
   // Null fleetStats = hub scope: per-airline breakdown — there is no
@@ -3037,6 +3053,7 @@ ${lines.join("\n")}`;
     familyLines.length > 0 ? `**By Aircraft Type**:\n${familyLines.join("\n")}` : null,
     `**Rollout**: ${cfg.rollout.statusLabel} — ${cfg.rollout.phaseNote}`,
     "Starlink WiFi is free for passengers on equipped aircraft.",
+    fleetSpeedLine(cfg, speed),
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -3601,11 +3618,12 @@ async function runTool(
   tool: string,
   reader: ScopedReader,
   getReader: GetReader,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  speed?: SpeedFigures
 ): Promise<ToolResult> {
   if (ROUTE_TOOLS.has(tool)) {
     const city = await cityCodeAnswer(reader, getReader, args, (pair) =>
-      runTool(tool, reader, getReader, pair)
+      runTool(tool, reader, getReader, pair, speed)
     );
     if (city) return city;
   }
@@ -3627,7 +3645,7 @@ async function runTool(
       return endWithLivePage(answer, routeToolLivePage(tool, reader, args, answer));
     }
     case "get_fleet_stats":
-      return toolGetFleetStats(reader);
+      return toolGetFleetStats(reader, speed);
     case "list_starlink_aircraft":
       return toolListStarlinkAircraft(reader, args);
     case "search_starlink_flights": {
@@ -3647,7 +3665,8 @@ async function handleToolsCall(
   scope: Scope,
   id: string | number | null,
   params: Record<string, unknown> | undefined,
-  caller: McpCaller
+  caller: McpCaller,
+  speed?: SpeedFigures
 ): Promise<JsonRpcResponse> {
   const clientClass = caller.clientClass;
   const toolName = typeof params?.name === "string" ? params.name : undefined;
@@ -3695,7 +3714,7 @@ async function handleToolsCall(
   let result: ToolResult;
   let answer: string | undefined;
   try {
-    const call = await withCallNotes(() => runTool(tool, reader, getReader, args));
+    const call = await withCallNotes(() => runTool(tool, reader, getReader, args, speed));
     result = withDateLine(call.value, call.dateLine);
     answer = call.answer;
   } catch (err) {
@@ -3722,7 +3741,8 @@ async function dispatch(
   scope: Scope,
   hostScope: Scope,
   msg: JsonRpcRequest,
-  caller: McpCaller
+  caller: McpCaller,
+  speed?: SpeedFigures
 ): Promise<JsonRpcResponse | null> {
   const id = msg.id ?? null;
   const isNotification = msg.id === undefined;
@@ -3737,7 +3757,7 @@ async function dispatch(
     case "tools/list":
       return rpcResult(id, { tools: buildTools(scope) });
     case "tools/call":
-      return handleToolsCall(reader, getReader, scope, id, msg.params, caller);
+      return handleToolsCall(reader, getReader, scope, id, msg.params, caller, speed);
     default:
       if (isNotification) return null;
       return rpcError(id, -32601, `Method not found: ${msg.method}`);
@@ -3762,7 +3782,9 @@ export async function handleMcpRequest(
   hostScope: Scope,
   getReader: (scope: Scope) => ScopedReader,
   analytics: AnalyticsConfig | null = DEFAULT_ANALYTICS,
-  callerIp?: string
+  callerIp?: string,
+  /** Our passengers' speed figures; absent, the speed passage uses published ones. */
+  speed?: SpeedFigures
 ): Promise<Response> {
   // Stateless and tools-only: no SSE stream to open on GET, no session to end
   // on DELETE. POST is the whole protocol.
@@ -3792,7 +3814,7 @@ export async function handleMcpRequest(
 
   let response: JsonRpcResponse | null;
   try {
-    response = await dispatch(reader, getReader, scope, hostScope, msg, caller);
+    response = await dispatch(reader, getReader, scope, hostScope, msg, caller, speed);
   } catch (err) {
     // The detail stays in the log: an exception message can carry SQL or paths.
     logError(`MCP handler error in ${msg.method}`, err);
