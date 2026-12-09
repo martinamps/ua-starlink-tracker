@@ -9,11 +9,13 @@ import { AIRLINES, SITES } from "../src/airlines/registry";
 import { resolveFlightVerdict, verdictSummary } from "../src/api/check-flight-core";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { buildRouteFlightBoard } from "../src/api/route-flights";
+import { oddsBasis } from "../src/components/route-flights-copy";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { utcDay } from "../src/database/chart-bounds";
 import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC, unixNow } from "../src/database/sql/windows";
 import { runAlaskaTrackerSync } from "../src/scripts/alaska-tracker";
+import { carrierPrediction, isBandShare } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
 import { jsonOf, makeSyntheticDb, mcpTool, readableText, req } from "./helpers";
 
@@ -108,11 +110,25 @@ function seed(d: Database): void {
   log(d, "AS600", "N904AS", at(-3, 22), sea);
   log(d, "AS600", "N903AS", at(-2, 22), sea);
   log(d, "AS600", "N500AS", at(1, 22), ["SEA", "SFO"]);
+  // One day on this pair and one on the way back, both on unnamed MAX 8s: two
+  // typed departures for the number, one for the leg.
+  log(d, "AS700", "N802AS", at(-2, 16), sea);
+  log(d, "AS700", "N803AS", at(-1, 16), ["LAX", "SEA"]);
   // The route page serves only pairs the route cache knows.
   d.query(
     `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)
      VALUES ('AS100', 'SEA', 'LAX', 10800, ?, ?, 3)`
   ).run(at(-3), at(-1));
+  for (const [fn, o, dst] of [
+    ["AS500", "SEA", "LAX"],
+    ["AS700", "SEA", "LAX"],
+    ["AS700", "LAX", "SEA"],
+  ]) {
+    d.query(
+      `INSERT INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)
+       VALUES (?, ?, ?, 10800, ?, ?, 1)`
+    ).run(fn, o, dst, at(-2), at(-1));
+  }
 }
 
 beforeAll(async () => {
@@ -170,8 +186,10 @@ describe("Alaska route board: odds by aircraft type from Alaska's chart", () => 
   test("one typed day, a fixed band and the order of the rows", () => {
     const withChart = board(db);
     const without = board(noChart);
-    // One day leaves the flight's own answer, chart or none.
-    expect(row(withChart, "AS500").probability).toBe(row(without, "AS500").probability);
+    // One day leaves the mainline share: by Alaska's chart where there is one
+    // (4 connected of the 14 aircraft it counts), else the tails we name.
+    expect(row(withChart, "AS500").probability).toBeCloseTo(4 / 14, 6);
+    expect(row(without, "AS500").probability).toBeCloseTo(2 / 14, 6);
     // Every E175 has Starlink: the band's own answer stands.
     expect(row(withChart, "AS2100").probability).toBe(1);
     expect(row(withChart, "AS2100").odds_label).toBe(row(without, "AS2100").odds_label);
@@ -303,3 +321,117 @@ describe("Alaska flight answers match the route board's odds", () => {
     expect(text).toContain("counts 2 of its 5 737 MAX 9s as connected");
   });
 });
+
+// The mainline share a number with too few typed departures falls back to is
+// Alaska's own count, said as Alaska's, not the tails we happen to name: in
+// Dec 2026 we named 12 MAX 8s while Alaska counted 36 737s connected.
+describe("Alaska's mainline share comes from Alaska's own chart", () => {
+  const DATE = day(1);
+  const page = async (d: Database, path: string) => {
+    const res = await createApp(d).dispatch(
+      req(path, AS_HOST, { headers: { Accept: "text/html" } })
+    );
+    expect(res.status).toBe(200);
+    return readableText(await res.text());
+  };
+
+  test("the band share counts the chart's connected aircraft over its total", () => {
+    const reader = createReaderFactory(db)("AS");
+    const answer = carrierPrediction(AIRLINES.AS, reader, "AS500");
+    expect(answer.kind).toBe("penetration");
+    if (answer.kind !== "penetration" || answer.pen.synthetic) throw new Error("no share");
+    expect(answer.pen.equipped).toBe(4);
+    expect(answer.pen.total).toBe(14);
+    expect(answer.pen.chart?.asOf).toBe(day(-2));
+    expect(isBandShare(answer)).toBe(true);
+  });
+
+  test("without a chart the band share is the tails we name, with no source", () => {
+    const answer = carrierPrediction(AIRLINES.AS, createReaderFactory(noChart)("AS"), "AS500");
+    if (answer.kind !== "penetration" || answer.pen.synthetic) throw new Error("no share");
+    expect(answer.pen.pct).toBeCloseTo(2 / 14, 6);
+    expect(answer.pen.chart).toBeUndefined();
+    expect(isBandShare(answer)).toBe(true);
+  });
+
+  test("an answer from the aircraft is no band share", () => {
+    const answer = carrierPrediction(AIRLINES.AS, createReaderFactory(db)("AS"), "AS300");
+    expect(answer.kind).toBe("penetration");
+    expect(isBandShare(answer)).toBe(false);
+  });
+
+  test("the flight page says whose count its share is, with the chart's date", async () => {
+    const text = await page(db, "/check-flight/AS500");
+    expect(text).toMatch(
+      /About 28% of the mainline 737\/787 aircraft that fly AS500 have Starlink, per Alaska's own chart \([A-Z][a-z]+\.? \d{1,2}, \d{4}\)\./
+    );
+    const plain = await page(noChart, "/check-flight/AS500");
+    expect(plain).toContain(
+      "About 14% of the mainline 737/787 aircraft that fly AS500 have Starlink."
+    );
+    expect(plain).not.toContain("per Alaska's own chart");
+  });
+
+  test("the APIs give the page's share; the MCP answer names the chart", async () => {
+    setAssignmentFetcher(async () => []);
+    try {
+      const app = createApp(db);
+      const any = await jsonOf(app, `/api/check-any-flight?flight_number=AS500&date=${DATE}`, HUB);
+      expect(any.probability).toBeCloseTo(4 / 14, 6);
+      const tool = await mcpTool(app, AS_HOST, "predict_flight_starlink", {
+        flight_number: "AS500",
+      });
+      expect(tool.text).toContain("Alaska's own chart (");
+      expect(tool.text).toContain("counts 4 of the 14 mainline 737/787 aircraft");
+    } finally {
+      setAssignmentFetcher(null);
+    }
+  });
+
+  test("a route row on the band share says so, and whose count it is", () => {
+    const r = row(board(db), "AS500");
+    expect(r.fleet_share).toEqual({ band: "mainline 737/787", per: "Alaska", as_of: day(-2) });
+    expect(oddsBasis(r)).toBe("mainline 737/787 fleet, per Alaska");
+    expect(r.summary).toBe("~28% Starlink odds across the mainline 737/787 fleet, per Alaska.");
+    const typed = row(board(db), "AS100");
+    expect(typed.fleet_share).toBeNull();
+    expect(oddsBasis(typed)).toBe("by type");
+    expect(row(board(noChart), "AS500").fleet_share).toEqual({
+      band: "mainline 737/787",
+      per: null,
+      as_of: null,
+    });
+  });
+
+  test("a leg seen once on a type reads the number's typed departures, as its page does", async () => {
+    const r = row(board(db), "AS700");
+    expect(r.probability).toBeCloseTo(2 / 4, 6);
+    expect(r.fleet_share).toBeNull();
+    expect(legOfPage(r.page)).toEqual({ origin: "SEA", destination: "LAX" });
+    const scoped = await page(db, r.page);
+    const whole = await page(db, "/check-flight/AS700");
+    for (const text of [scoped, whole]) {
+      expect(text).toContain("About 50% of the aircraft that fly it have Starlink.");
+      expect(text).toContain("counts 2 of its 4 737 MAX 8s as connected");
+    }
+    expect(scoped).toContain("on any of its routes");
+  });
+
+  test("the answer says whether it is the band's fleet-wide share", async () => {
+    const reader = createReaderFactory(db)("AS");
+    const typeRule = (fn: string) => {
+      const a = carrierPrediction(AIRLINES.AS, reader, fn);
+      return a.kind === "penetration" ? a : null;
+    };
+    expect(isBandShare(typeRule("AS500"))).toBe(true);
+    expect(isBandShare(typeRule("AS700"))).toBe(false);
+    expect(isBandShare(typeRule("AS100"))).toBe(false);
+  });
+});
+
+function legOfPage(page: string) {
+  const q = new URL(page, "https://x").searchParams;
+  const origin = q.get("origin");
+  const destination = q.get("destination");
+  return origin && destination ? { origin, destination } : undefined;
+}

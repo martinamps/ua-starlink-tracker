@@ -399,6 +399,7 @@ import {
   compareRoute,
   describeCarrierPrediction,
   emptyPlanMessage,
+  isBandShare,
   joinSentences,
   planRoute,
   predictLegOrFlight,
@@ -4864,12 +4865,20 @@ function permalinkTypeRule(
   try {
     const answer = carrierPrediction(cfg, reader, flightNumber, { onLeg: legFilter(leg) });
     if (answer.kind === "penetration") {
-      const { aircraft } = answer;
+      const { aircraft, pen } = answer;
+      const chart = !pen.synthetic ? pen.chart : undefined;
       return {
-        probability: answer.pen.pct,
+        probability: pen.pct,
         label: answer.sf.label,
         ...(aircraft ? { aircraft: aircraft.sentence } : {}),
         ...(aircraft?.count ? { count: quotedCount(aircraft.count) } : {}),
+        ...(isBandShare(answer)
+          ? {
+              fleetWide: chart
+                ? { per: cfg.shortName, asOf: chart.asOf }
+                : { per: null, asOf: null },
+            }
+          : {}),
       };
     }
     return answer.kind === "no_model" && answer.aircraft
@@ -4955,7 +4964,8 @@ function flightMetaAnswer(
       // page's leg, as its own answer is.
       const answer = carrierPrediction(cfg, reader, flightNumber, { onLeg: legFilter(leg) });
       if (answer.kind === "penetration" && answer.pen.pct > 0) {
-        return ` ${capitalize(sharePhrase(answer.pen.pct))} of the aircraft that fly it have Starlink.`;
+        const per = !answer.pen.synthetic && answer.pen.chart ? `, per ${cfg.shortName}` : "";
+        return ` ${capitalize(sharePhrase(answer.pen.pct))} of the aircraft that fly it have Starlink${per}.`;
       }
     }
   } catch {

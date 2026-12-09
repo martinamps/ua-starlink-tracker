@@ -114,6 +114,10 @@ export interface FlightFacts {
     aircraft?: string;
     /** The airline's own count behind `probability`, with the chart's date. */
     count?: { connected: number; total: number; asOf: string };
+    /** Set when `probability` is the band's own share, the same for every
+     * number in the band: `per` names the airline whose chart counted it, on
+     * `asOf`, or is null where the share is the tails we list. */
+    fleetWide?: { per: string; asOf: string } | { per: null; asOf: null };
   } | null;
   aircraftTypes: string[];
   /** Newest check that found Starlink on this number: a check time, not a departure. */

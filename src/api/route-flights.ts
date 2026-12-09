@@ -14,9 +14,10 @@ import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-famili
 import { buildAirlineFlightNumberVariants } from "../airlines/flight-number";
 import type { AirlineConfig } from "../airlines/registry";
 import { formatFactDate } from "../airlines/rollout-facts";
-import { recentFlights } from "../components/route-flights-copy";
+import { fleetLabel, recentFlights } from "../components/route-flights-copy";
 import {
   approxShare,
+  bandLabel,
   flightLabel,
   probLabel,
   zonedClock,
@@ -43,10 +44,12 @@ import {
   TREND_WINDOW_DAYS,
 } from "../scripts/leg-estimate";
 import {
+  type CarrierPrediction,
   USUAL_TIME_DAYS,
   carrierPrediction,
   chartDaysShare,
   flownPairs,
+  isBandShare,
   legAsPrediction,
   predictLeg,
   predictLegDraws,
@@ -122,6 +125,10 @@ export interface RouteFlightRow {
   confidence: string | null;
   /** "flight_history" from this leg's own draws, "aircraft_type" from type shares. */
   basis: "flight_history" | "aircraft_type";
+  /** Set when the odds are the flight-number band's share across its whole
+   * fleet, no type of this leg's: the band ("mainline 737/787"), and the
+   * airline whose own chart counted it on `as_of`, or null for our list. */
+  fleet_share: RouteFleetShare | null;
   enough_history: boolean;
   /** The forecast: "93%", "~100%", "Not enough history". */
   odds_label: string;
@@ -133,6 +140,12 @@ export interface RouteFlightRow {
   page: string;
   /** The row in one line. */
   summary: string;
+}
+
+export interface RouteFleetShare {
+  band: string;
+  per: string | null;
+  as_of: string | null;
 }
 
 export interface RouteFlightBoard {
@@ -200,6 +213,7 @@ interface Odds {
   enough_history: boolean;
   odds_label: string;
   aircraft: string[] | null;
+  fleet_share: RouteFleetShare | null;
 }
 
 const NO_HISTORY: Odds = {
@@ -213,6 +227,7 @@ const NO_HISTORY: Odds = {
   enough_history: false,
   odds_label: "Not enough history",
   aircraft: null,
+  fleet_share: null,
 };
 
 /**
@@ -256,16 +271,17 @@ function legOdds(
       enough_history: history,
       odds_label: history ? probLabel(p) : `~${flightLabel(p, s.observations)}`,
       aircraft: leg.aircraft,
+      fleet_share: null,
     };
   }
+  const answer = carrierPrediction(cfg, reader, flightNumber, {
+    onLeg: (o, d) => normalizeAirportCode(o) === origin && normalizeAirportCode(d) === destination,
+  });
   const s = verdictSummary({
     kind: "no_model",
     window,
     normalized: flightNumber,
-    answer: carrierPrediction(cfg, reader, flightNumber, {
-      onLeg: (o, d) =>
-        normalizeAirportCode(o) === origin && normalizeAirportCode(d) === destination,
-    }),
+    answer,
     fr24Error: false,
   });
   if (byChart !== null) {
@@ -280,6 +296,7 @@ function legOdds(
       enough_history: true,
       odds_label: byChart > 0 ? approxShare(byChart) : "None",
       aircraft: null,
+      fleet_share: null,
     };
   }
   return {
@@ -293,6 +310,19 @@ function legOdds(
     enough_history: s.probability !== null,
     odds_label: s.probability === null ? "Depends on aircraft" : approxShare(s.probability),
     aircraft: null,
+    fleet_share: fleetShare(cfg, answer),
+  };
+}
+
+/** The band's fleet-wide share, where that is the whole answer. A fixed band
+ * (every E175 has Starlink) is its type's answer, and reads as one. */
+function fleetShare(cfg: AirlineConfig, answer: CarrierPrediction): RouteFleetShare | null {
+  if (!isBandShare(answer) || answer.kind !== "penetration" || answer.pen.synthetic) return null;
+  const chart = answer.pen.chart;
+  return {
+    band: bandLabel(answer.sf.label),
+    per: chart ? cfg.shortName : null,
+    as_of: chart?.asOf ?? null,
   };
 }
 
@@ -423,7 +453,9 @@ function summaryOf(r: Omit<RouteFlightRow, "summary">): string {
       ? `${r.odds_label}.`
       : r.basis === "flight_history"
         ? `${r.odds_label} Starlink odds from ${recentFlights(r)}.`
-        : `${r.odds_label} Starlink odds by aircraft type.`;
+        : r.fleet_share
+          ? `${r.odds_label} Starlink odds across the ${fleetLabel(r.fleet_share)}.`
+          : `${r.odds_label} Starlink odds by aircraft type.`;
   const a = r.assignment;
   if (!a) return odds;
   return `${odds} ${a.label} · ${a.starlink === "none" ? "No Starlink" : "Starlink"}.`;
@@ -525,6 +557,7 @@ export function buildRouteFlightBoard(
       basis: odds.basis,
       enough_history: odds.enough_history,
       odds_label: odds.odds_label,
+      fleet_share: odds.fleet_share,
       aircraft_types: odds.aircraft ?? loggedTypes(days),
       assignment,
       page: flightPage(cfg, reader, fn, origin, destination, date, nowSec),
