@@ -258,9 +258,13 @@ describe("resolveFleetQuery: types", () => {
     ]) {
       expect(resolveFleetQuery(q, wide), q).toMatchObject({ kind: "none", reason: "no_match" });
     }
-    // While a variant's own marks still find its row.
+    // While a variant's own marks still find its row, with or without a
+    // hyphen before the series.
     for (const [q, row] of [
       ["777-300er", "777"],
+      ["777300er", "777"],
+      ["a320200", "A320"],
+      ["a321211", "A321"],
       ["717-200", "717"],
       ["Boeing 787-10", "787"],
     ]) {
@@ -279,6 +283,73 @@ describe("resolveFleetQuery: types", () => {
         kind: "none",
         reason: "no_match",
       });
+    }
+  });
+
+  // Aegean's code is A3, so its flights 180-219 are spelled like an Airbus
+  // model with a digit after it ("A3201", "A3 210"). Real variants put a
+  // hyphen, a space or a mark there ("A320-251N", "A320 251N", "A320neo").
+  test("an Aegean flight number is not an Airbus type", () => {
+    const listed = [
+      { label: "A319", family: "A319", names: ["A319"] },
+      { label: "A320", family: "A320", names: ["A320"] },
+      { label: "A321", family: "A321", names: ["A321"] },
+      { label: "717", family: "B717", names: ["717"] },
+      { label: "E175", family: "E175", names: ["E175"] },
+    ];
+    const sites = {
+      hub: deps({ pinned: null, types: [], listed }),
+      united: deps({ tails: [], tailUrl: () => null }),
+    };
+    for (const [site, d] of Object.entries(sites)) {
+      for (const q of [
+        "A3201",
+        "A3190",
+        "A3 210",
+        "a3201",
+        "A3 201",
+        "A3 190",
+        "A3200",
+        "A3 200",
+        "A3219",
+        "A3201neo",
+        "B7 17",
+      ]) {
+        expect(resolveFleetQuery(q, d), `${site} ${q}`).toMatchObject({
+          kind: "none",
+          reason: "no_match",
+        });
+      }
+    }
+    for (const [q, row] of [
+      ["a320", "A320"],
+      ["A320", "A320"],
+      ["a320neo", "A320"],
+      ["A 320neo", "A320"],
+      ["Airbus A320neo", "A320"],
+      ["A320-251N", "A320"],
+      ["A320 251N", "A320"],
+      ["a19n", "A319"],
+      ["A321neo", "A321"],
+      ["A321-253NX", "A321"],
+      ["e175", "E175"],
+      ["E-175", "E175"],
+      ["717-200", "717"],
+    ]) {
+      const r = resolveFleetQuery(q, sites.hub);
+      expect(r.kind === "none" ? r.reason : r.kind, q).not.toBe("no_match");
+      expect(JSON.stringify(r), q).toContain(row);
+    }
+    for (const [q, slug] of [
+      ["a320neo", "a320"],
+      ["A321neo", "a321neo"],
+      ["737 MAX 8", "737-max-8"],
+      ["crj200", "crj-200"],
+      ["erj145", "erj-145"],
+    ]) {
+      const r = resolveFleetQuery(q, sites.united);
+      const hrefs = r.kind === "go" ? [r.href] : r.kind === "list" ? r.hits.map((h) => h.href) : [];
+      expect(hrefs, q).toContain(`/fleet/${slug}`);
     }
   });
 
