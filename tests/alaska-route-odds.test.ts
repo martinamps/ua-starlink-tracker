@@ -6,6 +6,7 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
+import { formatFactDate } from "../src/airlines/rollout-facts";
 import { resolveFlightVerdict, verdictSummary } from "../src/api/check-flight-core";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { buildRouteFlightBoard } from "../src/api/route-flights";
@@ -317,7 +318,9 @@ describe("Alaska flight answers match the route board's odds", () => {
     const html = await res.text();
     expect(html).toContain("About 40% of the aircraft that fly it have Starlink.");
     const text = readableText(html);
-    expect(text).toContain("The 737 MAX 9 is on all 3 departures whose aircraft type we know.");
+    expect(text).toContain(
+      `The 737 MAX 9 is on all 3 departures looked up since ${formatFactDate(day(-3))} whose aircraft type we know.`
+    );
     expect(text).toContain("counts 2 of its 5 737 MAX 9s as connected");
   });
 });

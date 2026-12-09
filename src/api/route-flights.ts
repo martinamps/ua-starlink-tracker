@@ -10,7 +10,7 @@
  * board's one-line note says so once, not every row.
  */
 
-import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
+import { aircraftName } from "../airlines/aircraft-families";
 import { buildAirlineFlightNumberVariants } from "../airlines/flight-number";
 import type { AirlineConfig } from "../airlines/registry";
 import { formatFactDate } from "../airlines/rollout-facts";
@@ -47,10 +47,10 @@ import {
   type CarrierPrediction,
   USUAL_TIME_DAYS,
   carrierPrediction,
-  chartDaysShare,
   flownPairs,
   isBandShare,
   legAsPrediction,
+  lookedUpLegShare,
   predictLeg,
   predictLegDraws,
 } from "../scripts/starlink-predictor";
@@ -329,24 +329,32 @@ function fleetShare(cfg: AirlineConfig, answer: CarrierPrediction): RouteFleetSh
 /**
  * A leg's odds by aircraft type from the airline's own chart, for a number
  * whose band mixes types the chart counts apart (Alaska's mainline: 737-9 MAX
- * 24 of 80, 737-800 none): chartDaysShare over the leg's days, the rule the
- * flight answer prices the number by. Null, leaving the flight's own answer,
- * for a fixed band, a type the chart doesn't count, or fewer than two typed days.
+ * 24 of 80, 737-800 none): the leg's looked-up departures, the rule the flight
+ * answer prices the number by (lookedUpLegShare). The leg's days on the board
+ * also hold our polls of the planes we follow, which would price the leg by
+ * them. Null, leaving the flight's own answer, for a fixed band, a type the
+ * chart doesn't count, or fewer than two typed departures.
  */
 function chartLegShare(
   cfg: AirlineConfig,
+  reader: ScopedReader,
   flightNumber: string,
-  days: readonly RouteFlightLeg[],
-  typeLine: (family: string) => AirlineTypeCount | null
+  origin: string,
+  destination: string,
+  typeLine: (family: string) => AirlineTypeCount | null,
+  nowSec: number
 ): { share: number; asOf: string } | null {
   if (!cfg.officialTracker || cfg.flightHistoryModel) return null;
   const band = cfg.subfleets.find((s) => s.match(flightNumber));
   if (!band?.families || band.penetrationOverride != null) return null;
-  const families = days
-    .map((d) => normalizeAircraftType(d.aircraft_type))
-    .filter((f) => f !== "unknown" && f !== "other");
-  const byType = chartDaysShare(families, typeLine);
-  return byType ? { share: byType.share, asOf: byType.lines[0].asOf } : null;
+  return lookedUpLegShare(
+    cfg,
+    reader,
+    flightNumber,
+    (o, d) => normalizeAirportCode(o) === origin && normalizeAirportCode(d) === destination,
+    typeLine,
+    nowSec * 1000
+  );
 }
 
 /** A row's answer page: the board's date, and this leg's scope for a number
@@ -521,7 +529,7 @@ export function buildRouteFlightBoard(
           (d) => d.departure_time > nowSec && d.departure_time <= nowSec + DEPARTURE_WINDOW_SEC
         );
     const assignment = shown ? assignmentOf(shown, zone, nowSec) : null;
-    const chart = chartLegShare(cfg, fn, days, typeLine);
+    const chart = chartLegShare(cfg, reader, fn, origin, destination, typeLine, nowSec);
     if (chart) chartDate = chart.asOf;
     const odds = legOdds(
       cfg,

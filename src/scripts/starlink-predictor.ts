@@ -61,7 +61,7 @@ import {
 } from "../components/ui/format";
 import type { AdsbFlightDraw } from "../database/adsb-flight-draws";
 import type { AirlineTypeCount } from "../database/airline-count";
-import type { LoggedDepartureRow } from "../database/assignment-log";
+import type { LoggedDepartureRow, SightedAircraft } from "../database/assignment-log";
 import type {
   FleetRosterEntry,
   GuideMark,
@@ -1511,19 +1511,18 @@ export function carrierPrediction(
   // as the route board prices the leg. A leg with too few typed departures
   // reads the number's own on every route before the band's share: the
   // aircraft that fly the number say more than every aircraft in the band.
+  // Only departures a lookup chose count: our polls follow the Starlink
+  // planes alone, so their departures would price a number by those planes.
   if (sf?.families && !fixed) {
-    const logged = typedSightings(loggedSightings(cfg, reader, flightNumber, ctx.onLeg));
+    const sighted = sightedAircraft(cfg, reader, flightNumber, ctx.nowMs ?? Date.now());
+    const onLeg = sighted.filter(
+      (r) => !ctx.onLeg || ctx.onLeg(r.departure_airport, r.arrival_airport)
+    );
+    const looked = lookedUpTypes(onLeg);
     const byType =
-      chartDaysAnswer(cfg, reader, flightNumber, sf, logged) ??
-      (ctx.onLeg && logged.length < MIN_LOGGED_FOR_TYPE
-        ? chartDaysAnswer(
-            cfg,
-            reader,
-            flightNumber,
-            sf,
-            typedSightings(loggedSightings(cfg, reader, flightNumber)),
-            true
-          )
+      chartDaysAnswer(cfg, reader, flightNumber, sf, looked) ??
+      (ctx.onLeg && looked.length < MIN_LOGGED_FOR_TYPE
+        ? chartDaysAnswer(cfg, reader, flightNumber, sf, lookedUpTypes(sighted), true)
         : null);
     if (byType) return byType;
   }
@@ -1633,19 +1632,119 @@ function untypedAircraftAnswer(
   };
 }
 
+/** A fixed band's logged week, read for a stray type only. */
 function loggedSightings(
   cfg: AirlineConfig,
   reader: ScopedReader,
-  flightNumber: string,
-  onLeg?: (departure: string, arrival: string | null) => boolean
+  flightNumber: string
 ): AircraftSighting[] {
   return reader
     .getLoggedAircraft(buildAirlineFlightNumberVariants(cfg, flightNumber))
-    .filter((r) => !onLeg || onLeg(r.departure_airport, r.arrival_airport))
     .map((r) => ({ tail: r.tail_number, aircraftType: r.aircraft_type, equipped: r.equipped }));
 }
 
 type TypedSighting = AircraftSighting & { family: string };
+
+/**
+ * How far back a number's own departures price it by type. The log keeps a
+ * week and the flown record a year; a month gives a number flown once or
+ * twice a week its departures, while a number moved to another type stops
+ * reading as the old one within weeks.
+ */
+export const SIGHTED_DAYS = 30;
+
+/** The number's departures over SIGHTED_DAYS, log and flown record, newest first. */
+function sightedAircraft(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  nowMs: number
+): SightedAircraft[] {
+  const from = new Date(nowMs - SIGHTED_DAYS * 86_400_000).toISOString().slice(0, 10);
+  return reader.getSightedAircraft(buildAirlineFlightNumberVariants(cfg, flightNumber), from);
+}
+
+type DatedSighting = TypedSighting & { depDate: string };
+
+/** The typed departures a lookup chose, which alone can price the number. */
+function lookedUpTypes(sighted: readonly SightedAircraft[]): DatedSighting[] {
+  const looked = sighted.filter((r) => r.looked_up);
+  return typedSightings(
+    looked.map((r) => ({
+      tail: r.tail_number,
+      aircraftType: r.aircraft_type,
+      equipped: r.equipped,
+    }))
+  ).map((a, i) => ({ ...a, depDate: looked[i].dep_date }));
+}
+
+/**
+ * The leg's odds by type from its looked-up departures (chartDaysShare), the
+ * figure a leg-scoped flight answer prices it at: the route board's row and
+ * the page it links to read the same departures. Null under two of them.
+ */
+export function lookedUpLegShare(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  onLeg: (departure: string, arrival: string | null) => boolean,
+  typeLine: (family: string) => AirlineTypeCount | null,
+  nowMs = Date.now()
+): { share: number; asOf: string } | null {
+  const looked = lookedUpTypes(
+    sightedAircraft(cfg, reader, flightNumber, nowMs).filter((r) =>
+      onLeg(r.departure_airport, r.arrival_airport)
+    )
+  );
+  const byType = chartDaysShare(
+    looked.map((a) => a.family),
+    typeLine
+  );
+  return byType ? { share: byType.share, asOf: byType.lines[0].asOf } : null;
+}
+
+/** A Starlink plane on one of the number's flown departures: a fact of that
+ * day, which our own polls of the plane may have found, and no odds. */
+export interface StarlinkFlown {
+  tail: string;
+  aircraftType: string | null;
+  flightNumber: string;
+  /** The departure's local date. */
+  depDate: string;
+}
+
+/**
+ * The newest departure of the number, over SIGHTED_DAYS, that a plane we
+ * held as Starlink when it was logged has already flown. For an airline
+ * priced by its chart only: a flight-history model reads its own checks.
+ */
+export function starlinkFlown(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  opts: {
+    nowMs?: number;
+    onLeg?: (departure: string, arrival: string | null) => boolean;
+  } = {}
+): StarlinkFlown | null {
+  if (!cfg.officialTracker || cfg.flightHistoryModel || reader.scope !== cfg.code) return null;
+  const nowMs = opts.nowMs ?? Date.now();
+  const hit = sightedAircraft(cfg, reader, flightNumber, nowMs).find(
+    (r) =>
+      r.starlink === 1 &&
+      r.departure_time !== null &&
+      r.departure_time * 1000 <= nowMs &&
+      (!opts.onLeg || opts.onLeg(r.departure_airport, r.arrival_airport))
+  );
+  return hit
+    ? {
+        tail: hit.tail_number,
+        aircraftType: plainTypeName(hit.aircraft_type),
+        flightNumber,
+        depDate: hit.dep_date,
+      }
+    : null;
+}
 
 /** A type string the normalizer can't place says nothing about the aircraft. */
 function typedSightings(sightings: readonly AircraftSighting[]): TypedSighting[] {
@@ -1678,7 +1777,7 @@ export function chartTypeShare(c: Pick<AirlineTypeCount, "connected" | "named" |
  * flight answer its number, so a board row and the flight page it links to
  * print one figure.
  */
-export function chartDaysShare(
+function chartDaysShare(
   families: readonly string[],
   typeLine: (family: string) => AirlineTypeCount | null
 ): { share: number; lines: AirlineTypeCount[] } | null {
@@ -1871,17 +1970,18 @@ function aircraftAnswer(
 }
 
 /**
- * A blended band's answer from the types its number's logged departures flew,
- * each at its chart share (chartDaysShare), or null where the band's own blend
- * stands. Departures of tails we name count with the rest, as on the route
- * board: the share is the type's, not the tail's.
+ * A blended band's answer from the types its number's looked-up departures
+ * flew, each at its chart share (chartDaysShare), or null where the band's own
+ * blend stands. A lookup picks the flight, not the plane, so a tail we name
+ * counts here when a lookup found it, as on the route board: the share is the
+ * type's, not the tail's.
  */
 function chartDaysAnswer(
   cfg: AirlineConfig,
   reader: ScopedReader,
   flightNumber: string,
   sf: SubfleetDef,
-  typed: readonly TypedSighting[],
+  typed: readonly DatedSighting[],
   anyRoute = false
 ): CarrierPrediction | null {
   if (!cfg.officialTracker) return null;
@@ -1902,7 +2002,10 @@ function chartDaysAnswer(
   }));
   const one = counts.length === 1 ? counts[0] : null;
 
-  const known = anyRoute ? `${KNOWN_DEPARTURES}, on any of its routes` : KNOWN_DEPARTURES;
+  // Dated, so a pattern read weeks ago says so.
+  const since = typed.map((a) => a.depDate).sort()[0];
+  const looked = `departures looked up since ${formatFactDate(since)} whose aircraft type we know`;
+  const known = anyRoute ? `${looked}, on any of its routes` : looked;
   const who = one
     ? `the ${label(one.family)} is on ${typed.length === 2 ? "both" : `all ${typed.length}`} ${known}`
     : `${flightNumber} is on more than one aircraft type across the ${typed.length} ${known}: ${lines.map((c) => `the ${label(c.family)} on ${flown(c.family)}`).join(" and ")}`;

@@ -970,6 +970,10 @@ export function setupTables(db: Database) {
   // can be taken back after the flight has flown.
   addColumn(db, "flight_assignment_log", "starlink_shop_exit", "INTEGER");
   addColumn(db, "flown_assignments", "starlink_shop_exit", "INTEGER");
+  // A lookup of the flight returned the row, not only a poll of a tail we
+  // follow (logFlightAssignments): only such rows price a number by type.
+  addColumn(db, "flight_assignment_log", "looked_up", "INTEGER");
+  addColumn(db, "flown_assignments", "looked_up", "INTEGER");
   // When a lookup last returned the row's departure with no unread aircraft
   // on it (noteUnreadAircraft).
   addColumn(db, "unread_aircraft_log", "cleared_at", "INTEGER");
@@ -2557,7 +2561,7 @@ export function updateFlights(db: Database, tailNumber: string, given: FlightWri
           airline
         );
       }
-      logFlightAssignments(db, airline, tailNumber, valid, now);
+      logFlightAssignments(db, airline, tailNumber, valid, now, now, "poll");
     }
 
     // Mirror routes into the long-lived flight_routes cache so it accumulates

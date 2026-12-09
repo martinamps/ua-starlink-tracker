@@ -149,7 +149,9 @@ function logged(
         arrival_time: DEPARTS - daysBack * DAY + 5 * 3600,
       },
     ],
-    now
+    now,
+    now,
+    "lookup"
   );
 }
 
