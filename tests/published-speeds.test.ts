@@ -2,7 +2,9 @@
  * Speeds others have published, shown until our passengers' own checks pass
  * their gates: every entry carries a source and a date no later than today,
  * every figure a line prints is one its entry holds, and the line gives way
- * to our own figure once there is one.
+ * to our own figure once there is one. llms.txt gives assistants the same
+ * answer the free page does, and an airline's claim names the aircraft it
+ * was made of wherever it prints.
  */
 import { describe, expect, test } from "bun:test";
 import React from "react";
@@ -17,7 +19,9 @@ import {
   publishedSpeedsAnswer,
 } from "../src/components/published-speeds";
 import { longDate } from "../src/components/ui/format";
+import { recordSpeedSample } from "../src/database/speed-samples";
 import { createApp } from "../src/server/app";
+import { FLEET_MIN_SAMPLES } from "../src/server/speed-check";
 import { bodyOf, readableText, snapshotInMemory } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
@@ -124,6 +128,90 @@ describe("published speeds", () => {
     for (const p of publishedSpeeds("UA")) {
       expect(answer).toContain(p.who);
       expect(answer).toContain(longDate(p.date) as string);
+    }
+  });
+
+  test("a claim names the aircraft it was made of wherever it prints", () => {
+    const claims = PUBLISHED_SPEEDS.filter((p) => p.kind === "claim");
+    expect(claims.length).toBeGreaterThan(0);
+    const answer = publishedSpeedsAnswer("UA") as string;
+    for (const p of claims) {
+      expect(p.context.length).toBeGreaterThan(0);
+      expect(publishedSpeedSentence(p)).toContain(p.context);
+      if (p.airline === "UA") expect(answer).toContain(p.context);
+    }
+  });
+
+  test("United's 250 Mbps is scoped to its regional aircraft", () => {
+    const claim = publishedSpeeds("UA").find((p) => p.kind === "claim" && p.down.mbps === 250);
+    expect(claim?.context).toContain("regional");
+  });
+});
+
+/** The llms.txt line that answers how fast, or null. */
+const speedLine = (text: string) =>
+  text.split("\n").find((l) => l.startsWith('**"How fast is the Wi-Fi?"**')) ?? null;
+
+describe("llms.txt says how fast", () => {
+  test("United's guide gives others' figures, dated and credited, the speed check, and the page", async () => {
+    const app = createApp(snapshotInMemory());
+    const { status, text } = await bodyOf(app, "/llms.txt", UA);
+    expect(status).toBe(200);
+    const line = speedLine(text);
+    expect(line).not.toBeNull();
+    if (!line) return;
+    expect(line).toContain(publishedSpeedsAnswer("UA") as string);
+    expect(line).toContain("not this site's measurements");
+    expect(line).toContain("opt-in speed check");
+    expect(line).toContain(`https://${UA}/is-starlink-free#speed`);
+    const speeds = publishedSpeeds("UA");
+    for (const p of speeds) {
+      expect(line).toContain(p.who);
+      expect(line).toContain(longDate(p.date) as string);
+    }
+    const held = speeds.flatMap(figures);
+    for (const n of mbpsIn(line)) expect(held).toContain(n);
+    // One answer, not a list of keywords: one line.
+    expect(text.split("\n").filter((l) => l.includes("How fast is the Wi-Fi")).length).toBe(1);
+  });
+
+  test("once our own figure passes its gate, the guide gives it in place of others'", async () => {
+    const db = snapshotInMemory();
+    const now = Math.floor(Date.now() / 1000);
+    for (let i = 0; i < FLEET_MIN_SAMPLES; i++) {
+      recordSpeedSample(
+        db,
+        {
+          airline: "UA",
+          tail: `N${600 + (i % 7)}SY`,
+          family: "E175",
+          ourAnswer: "yes",
+          inGeofeed: true,
+          device: "phone",
+          downKbps: 20_000 + i * 1000,
+          rttMs: 50 + i,
+          downBytes: 2_000_000,
+          downMs: 800,
+        },
+        now - i * 6 * 3600
+      );
+    }
+    const app = createApp(db);
+    const line = speedLine((await bodyOf(app, "/llms.txt", UA)).text);
+    expect(line).not.toBeNull();
+    expect(line).toContain(`${FLEET_MIN_SAMPLES} checks`);
+    expect(line).not.toContain("not this site's measurements");
+    expect(line).not.toContain(publishedSpeedsAnswer("UA") as string);
+    for (const p of publishedSpeeds("UA")) expect(line).not.toContain(longDate(p.date) as string);
+    expect(line).toContain(`https://${UA}/is-starlink-free#speed`);
+  });
+
+  test("a site that holds no figure says nothing of speed", async () => {
+    const app = createApp(snapshotInMemory());
+    for (const site of Object.values(SITES)) {
+      if (publishedSpeeds(site.scope).length > 0) continue;
+      const { text } = await bodyOf(app, "/llms.txt", site.canonicalHost);
+      expect(speedLine(text)).toBeNull();
     }
   });
 });

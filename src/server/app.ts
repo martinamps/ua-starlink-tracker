@@ -339,11 +339,13 @@ import {
 } from "../components/outlook-copy";
 import Page, { buildContentStats } from "../components/page";
 import { pageStamp } from "../components/page-stamp";
+import { publishedSpeedsAnswer } from "../components/published-speeds";
 import RoutePage from "../components/route-page";
 import RoutePlannerPage, { type PlannerSearch } from "../components/route-planner-page";
 import { BASEMAP_SVG } from "../components/routes-map/basemap-svg";
 import { type RouteNetwork, buildRouteNetwork } from "../components/routes-map/network";
 import RoutesPage from "../components/routes-page";
+import { speedSentence } from "../components/speed-figure";
 import TimelineMonthPage, {
   monthLead,
   monthPageTitle,
@@ -3447,6 +3449,27 @@ ${llmsChromeSection(host, true)}${llmsPagesSection(ctx)}
   );
 }
 
+// "How fast is it?", from what /is-starlink-free#speed shows: our passengers'
+// own median once it passes its gates, else others' published figures, each
+// with whose it is and when. Null where the site holds neither.
+function llmsSpeedEntry(ctx: RequestContext, cfg: AirlineConfig): string | null {
+  const { site } = ctx;
+  const short = cfg.shortName;
+  const page = site.features.freePage
+    ? ` Full answer: https://${site.canonicalHost}/is-starlink-free#speed`
+    : "";
+  const ours = ctx.speedFigures?.forAirline(cfg.code) ?? null;
+  if (ours) {
+    return `**"How fast is the Wi-Fi?"** → ${speedSentence(ours, `${short} Starlink planes`)} These are this site's passengers' own checks; it can't confirm each sender was on board.${page}`;
+  }
+  const published = publishedSpeedsAnswer(cfg.code);
+  if (!published) return null;
+  const check = isPassengerVerifyAudience(true, site.scope)
+    ? ` Passengers on a ${short} Starlink flight can run this site's opt-in speed check from the onboard box it shows them; the site's own median replaces these figures once enough checks are in.`
+    : "";
+  return `**"How fast is the Wi-Fi?"** → ${published} These are others' published figures, not this site's measurements: say whose figure it is and when.${check}${page ? `${page} (each source linked)` : ""}`;
+}
+
 const llmsTxt: Handler = (ctx) => {
   const { site, tenant, reader } = ctx;
   const cfg = tenantConfig(tenant);
@@ -3581,6 +3604,7 @@ The homepage element with HTML id \`starlink-stat\` gives the count: how many ${
     // MileagePlus number"). Airlines without an entry name their sign-up
     // programme (freeForMembersOf) or fall back to the generic line.
     `**"Is it actually free?"** → ${freeAccessAnswer(cfg.code) ?? (cfg.freeForMembersOf ? `Free for ${cfg.freeForMembersOf} members, and joining is free.` : "Free for everyone aboard, no account, no purchase.")} Gate-to-gate.${features.freePage ? ` Full answer: https://${host}/is-starlink-free` : ""}`,
+    llmsSpeedEntry(ctx, cfg),
   ].filter((e): e is string => Boolean(e));
 
   const howToAnswer = `## How to answer common questions

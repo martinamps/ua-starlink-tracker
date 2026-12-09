@@ -18,7 +18,7 @@ function reading(r: PublishedReading): string {
 /** One entry as one sentence, for the page and its tests alike. */
 export function publishedSpeedSentence(p: PublishedSpeed): string {
   if (p.kind === "claim") {
-    return `${p.who} told passengers to expect Wi-Fi speeds of ${reading(p.down)} ${p.context}.`;
+    return `${p.who} said passengers ${p.context} can expect Wi-Fi speeds of ${reading(p.down)}.`;
   }
   const up = p.up ? ` and ${reading(p.up)} upload` : "";
   const verb = p.kind === "median" ? "found a median" : "read";
@@ -82,7 +82,7 @@ export function publishedSpeedsAnswer(code: string): string | null {
     .filter((p) => p !== median)
     .map((p) =>
       p.kind === "claim"
-        ? `${p.who} said to expect ${reading(p.down)} (${when(p)})`
+        ? `${p.who} said to expect ${reading(p.down)} ${p.context} (${when(p)})`
         : `${p.who} read ${reading(p.down)} download ${p.mediaFlight ? "on a media flight" : "in a test"} (${when(p)})`
     );
   const tail = parts.length > 0 ? ` ${capitalize(joinList(parts))}.` : "";
