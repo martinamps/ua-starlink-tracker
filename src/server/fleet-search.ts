@@ -158,15 +158,28 @@ function listedTypeHits(q: string, deps: FleetSearchDeps): string[] {
 const AIRBUS_NEO_CODE = /^a(19|20|21)n$/;
 
 /**
- * A typed text shaped as a type's name, maker aside: the model first
- * ("a320", "737", "e175", "crj"), then only a variant's marks ("-251n", "neo",
- * "max 8", "-900er", "lr"). The normalizer finds a type anywhere in a string,
- * so without this a flight ("AA777", "B6 1717"), a registration ("N717JL",
- * "N7378A") or a phrase ("gate A320") would light a row instead of hearing
- * that nothing matches.
+ * A typed text shaped as a type's name, maker aside, with its spaces taken
+ * out: the model first ("a320", "737", "e175", "crj"), then only a variant's
+ * marks ("-251n", "neo", "max 8", "-900er", "lr"); null otherwise. The
+ * normalizer finds a type anywhere in a string, so without this a flight
+ * ("AA777", "B6 1717"), a registration ("N717JL", "N7378A") or a phrase
+ * ("gate A320") would light a row instead of hearing that nothing matches.
+ *
+ * The model is read as typed: a digit straight after it, or a space among its
+ * digits, makes it a flight. Aegean is A3, so "A3201" and "A3 210" are its
+ * flights; a variant puts a hyphen, a space or a mark after the model
+ * ("A320-251N", "A320 251N", "A320neo").
  */
-const TYPE_SHAPED =
-  /^(?:a\d{3}|a\d\dn|b?7\d7|e-?\d{3}|emb|erj|crj)(?:[-\d]|neo|ceo|max|er|lr|sc|nx|x|n)*$/;
+const TYPE_MODEL = /^(?:(?:a ?\d{3}|a ?\d\dn|(?:b ?)?7\d7|e[- ]?\d{3})(?!\d)|emb|erj|crj)/;
+const TYPE_MARKS = /^(?:[-\d]|neo|ceo|max|er|lr|sc|nx|x|n)*$/;
+const unspaced = (s: string) => s.replace(/\s+/g, "");
+
+function typeShape(q: string): string | null {
+  const typed = q.toLowerCase().trim().replace(MAKERS, "").trimStart();
+  const model = typed.match(TYPE_MODEL)?.[0];
+  if (!model) return null;
+  return TYPE_MARKS.test(unspaced(typed.slice(model.length))) ? unspaced(typed) : null;
+}
 
 /** The families the type normalizer puts a typed name in: the rule that sorts
  * planes into the by-type rows, so "A320neo" is the A320 row's. A two-way name
@@ -175,8 +188,8 @@ function typedFamilies(q: string): readonly string[] {
   if (/^\d+$/.test(q)) return [];
   const twoWay = ambiguousTypeFamilies(q.toLowerCase().replace(/\s+/g, "-"));
   if (twoWay.length) return twoWay;
-  const shape = q.toLowerCase().replace(/\s+/g, "").replace(MAKERS, "");
-  if (!TYPE_SHAPED.test(shape)) return [];
+  const shape = typeShape(q);
+  if (!shape) return [];
   const family = normalizeAircraftType(
     AIRBUS_NEO_CODE.test(shape) ? shape.replace(AIRBUS_NEO_CODE, "a3$1neo") : shape
   );
