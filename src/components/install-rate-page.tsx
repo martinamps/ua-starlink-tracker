@@ -1,7 +1,12 @@
 import type React from "react";
 import { AIRLINES, type SiteConfig, programmeExclusionCaveat } from "../airlines/registry";
 import { formatFactDate, rolloutTimeline } from "../airlines/rollout-facts";
-import type { InstallRateStats, TargetProjection, TargetVerdict } from "../utils/install-rate";
+import {
+  type InstallRateStats,
+  MIN_PROJECTED_PACE,
+  type TargetProjection,
+  type TargetVerdict,
+} from "../utils/install-rate";
 import {
   CumulativeInstallsChart,
   MonthlyInstallsBars,
@@ -216,6 +221,10 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
             no source names by tail included; the targets below are measured on it.
             {stats.paceMonthly === null &&
               ` We hold no earlier chart of ${stats.chartCount.per}'s from one to four months before it, so no pace is measured and no target is called yet.`}
+            {stats.paceBasis &&
+              stats.paceMonthly !== null &&
+              stats.paceMonthly < MIN_PROJECTED_PACE &&
+              ` ${stats.paceBasis.per}'s count changed by under half an aircraft a month between ${paceWindowText(stats)}, too little to carry forward, so no target is called yet.`}
           </>
         )}
         {/* With a target, the pace sits in the bullets below; say it once. */}

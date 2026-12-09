@@ -5,7 +5,11 @@
  */
 import { type TimelineMilestone, formatFactDate } from "../../airlines/rollout-facts";
 import { MONTH_MS, inLastMonth, monthsToDeadline } from "../../utils/deadline";
-import type { InstallRateStats, TargetProjection } from "../../utils/install-rate";
+import {
+  type InstallRateStats,
+  MIN_PROJECTED_PACE,
+  type TargetProjection,
+} from "../../utils/install-rate";
 import { fmt, monthYear } from "../ui/format";
 
 const DAY_MS = 86_400_000;
@@ -198,7 +202,10 @@ export function chartModel(
   const series = cumulativeSeries(stats);
   if (!series || stats.months.length < 2) return null;
   const [nowMs, nowValue] = series.now;
-  const pace = stats.paceMonthly !== null && stats.paceMonthly >= 0.5 ? stats.paceMonthly : null;
+  const pace =
+    stats.paceMonthly !== null && stats.paceMonthly >= MIN_PROJECTED_PACE
+      ? stats.paceMonthly
+      : null;
 
   const targets = stats.rosterDisagrees
     ? []

@@ -7,15 +7,20 @@
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { typedChartCounts } from "../src/airlines/chart-timeline";
 import { SITES } from "../src/airlines/registry";
+import { rolloutTargets } from "../src/airlines/targets";
 import { chartModel } from "../src/components/charts/rollout-math";
+import InstallRatePage from "../src/components/install-rate-page";
 import { refreshFleetMeta } from "../src/database/database";
 import { runAlaskaTrackerSync } from "../src/scripts/alaska-tracker";
 import { createApp } from "../src/server/app";
 import { MONTH_MS } from "../src/utils/deadline";
-import { computeInstallRate, ownChartPace } from "../src/utils/install-rate";
+import { type ChartPace, computeInstallRate, ownChartPace } from "../src/utils/install-rate";
 import { bodyOf, makeSyntheticDb, readableText } from "./helpers";
+import { plain } from "./target-fixture";
 
 const HUB = SITES.airline.canonicalHost;
 const AS_HOST = SITES.alaska.canonicalHost;
@@ -224,5 +229,72 @@ describe("the hub home's Alaska line follows the same lead rule", () => {
 
   test("once a tail is named after the chart's date, the line is gone", async () => {
     expect(await text(later, "/", HUB)).not.toContain("Alaska's own chart counts");
+  });
+});
+
+describe("a target not called on Alaska's chart says why", () => {
+  // Alaska's section as drawn from its chart of Dec 1, 2026, with the pace
+  // given, from the chart's count up to its targets: a target reads "Too
+  // early to call" only with the reason above it.
+  const section = (pace: ChartPace | null) => {
+    const stats = computeInstallRate({
+      daily: [
+        { day: "2026-05-18", installs: 7 },
+        { day: "2026-09-20", installs: 5 },
+      ],
+      equipped: 147,
+      total: 390,
+      targets: rolloutTargets("AS"),
+      ownChart: { per: "Alaska", connected: 171, total: 379, asOf: "2026-12-01", pace },
+      nowMs: NOW,
+    });
+    const page = plain(
+      renderToStaticMarkup(
+        React.createElement(InstallRatePage, {
+          site: SITES.alaska,
+          airlines: [
+            {
+              code: "AS",
+              name: "Alaska Airlines",
+              shortName: "Alaska",
+              accentColor: "#01426a",
+              statusLabel: "Installing",
+              phaseNote: "",
+              asOfDate: "Dec 9, 2026",
+              noun: "Alaska-operated aircraft",
+              stats,
+            },
+          ],
+        })
+      )
+    );
+    const from = page.slice(page.indexOf("Alaska's own chart of Dec 1, 2026 counts"));
+    return { stats, lead: from.slice(0, from.indexOf("Stated targets")) };
+  };
+  const NO_CHART = "We hold no earlier chart of Alaska's from one to four months before it";
+  const SLOW =
+    /Alaska's count changed by under half an aircraft a month between Alaska's own charts of [A-Z][a-z]{2} \d+, 2026 and Dec 1, 2026, too little to carry forward, so no target is called yet\./;
+
+  test("with no earlier chart, the sentence says none is held", () => {
+    const { stats, lead } = section(null);
+    expect(stats.projections.every((p) => p.verdict === "no_data")).toBe(true);
+    expect(lead).toContain(`${NO_CHART}, so no pace is measured and no target is called yet.`);
+    expect(lead).not.toMatch(SLOW);
+  });
+
+  for (const monthly of [0, 0.3, 0.49]) {
+    test(`a chart pace of ${monthly} a month says it is too little to carry forward`, () => {
+      const { stats, lead } = section({ monthly, from: "2026-09-25", to: "2026-12-01" });
+      expect(stats.projections.every((p) => p.verdict === "no_data")).toBe(true);
+      expect(lead).toMatch(SLOW);
+      expect(lead).not.toContain(NO_CHART);
+    });
+  }
+
+  test("a pace that calls the targets gives neither reason", () => {
+    const { stats, lead } = section({ monthly: 0.5, from: "2026-09-25", to: "2026-12-01" });
+    expect(stats.projections.some((p) => p.verdict !== "no_data")).toBe(true);
+    expect(lead).not.toMatch(SLOW);
+    expect(lead).not.toContain(NO_CHART);
   });
 });
