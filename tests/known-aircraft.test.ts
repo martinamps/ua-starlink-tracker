@@ -338,8 +338,29 @@ describe("a known type gets the airline's own dated count", () => {
     db.close();
   });
 
-  test("a type the chart has no line for keeps the band's answer", async () => {
+  test("a band type the chart has no line for, and we name none of, reads none in our own words", async () => {
     const db = await fleetDb();
+    const v = await typeAnswer(db, "AS418", live(tail("b737", 0), "Boeing 737-790"));
+    const p = penetration(v.answer);
+    expect(p.pen.pct).toBe(0);
+    expect(p.aircraft?.basis).toBe("scheduled");
+    // The zero is ours: no airline count is quoted for a type Alaska doesn't chart.
+    expect(p.aircraft?.count).toBeNull();
+    expect(p.aircraft?.sentence).toContain(
+      "has no line for the 737-700, and we hold none of Alaska's 5 737-700s as having Starlink"
+    );
+    expect(communityWireFields(v.answer)).toEqual({
+      assignment: { tail_number: tail("b737", 0), aircraft_type: "Boeing 737-790" },
+    });
+    db.close();
+  });
+
+  test("a type the chart has no line for keeps the band's answer while we name one of it", async () => {
+    const db = await fleetDb();
+    db.query(
+      `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, airline)
+       VALUES ('Boeing 737-700', 'Starlink', 'test', 'test', '2026-01-01', ?, 'test', 'mainline', NULL, 'AS')`
+    ).run(tail("b737", 1));
     const before = undated(db, "AS418");
     const v = await typeAnswer(db, "AS418", live(tail("b737", 0), "Boeing 737-790"));
     expect(v.answer).toEqual(before);
@@ -393,7 +414,8 @@ describe("where the aircraft comes from", () => {
     logged(db, "AS121", tail("b787", 1), 2);
     expect(penetration(undated(db, "AS121")).aircraft?.basis).toBe("logged");
     const v = await typeAnswer(db, "AS121", live(tail("b737", 0), "Boeing 737-790"));
-    expect(penetration(v.answer).aircraft).toBeUndefined();
+    expect(penetration(v.answer).aircraft?.basis).toBe("scheduled");
+    expect(penetration(v.answer).aircraft?.sentence).toContain("737-700");
     db.close();
   });
 

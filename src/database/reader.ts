@@ -41,6 +41,7 @@ import {
   type AirlineTypeCount,
   type StoredChart,
   airlineTypeCount,
+  leftOutTypeCount,
   namedOfType,
   programmeHeadlineWithChart,
   storedChartReadings,
@@ -547,6 +548,9 @@ export interface ScopedReader {
   /** The airline's own dated count for one aircraft family; null on the hub
    * and wherever the stored chart has no usable line for it. */
   getAirlineTypeCount(family: string): AirlineTypeCount | null;
+  /** A family the stored chart has no line for and we name no tail of, at
+   * none of its listed aircraft; null on the hub and otherwise. */
+  getLeftOutType(family: string): AirlineTypeCount | null;
   /** Aircraft of the family this site lists as equipped; 0 on the hub. */
   getNamedOfType(family: string): number;
   /** A logged tail's Starlink flag today (1/0/null), by the rule that fills
@@ -912,6 +916,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getFlaggedLogRows: (v, d) => getFlaggedLogRows(db, withOperatingPartners(airlines), v, d),
     getListedSightingsBetween: (s, e) => getListedSightingsBetween(db, airlines, s, e),
     getAirlineTypeCount: (family) => (scope === "ALL" ? null : airlineTypeCount(db, scope, family)),
+    getLeftOutType: (family) => (scope === "ALL" ? null : leftOutTypeCount(db, scope, family)),
     getNamedOfType: (family) => (scope === "ALL" ? 0 : namedOfType(db, scope, family)),
     getTailStarlinkFlag: (tail, airline) => tailStarlinkFlag(db, tail, airline),
     getFlownAssignmentHistory: (v, d) => getFlownAssignmentHistory(db, airlines, v, d),

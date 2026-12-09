@@ -121,6 +121,9 @@ export interface AirlineTypeCount {
   asOf: string;
   /** Aircraft of the type this site lists as equipped, tail by tail. */
   named: number;
+  /** The chart has no line for the type (leftOutTypeCount): connected and
+   * total are ours, not the airline's, and no surface quotes them as its. */
+  leftOut?: true;
 }
 
 /**
@@ -139,6 +142,26 @@ export function airlineTypeCount(
   if (!chart || !line || line.total <= 0) return null;
   const named = namedOfType(db, code, family);
   return { family, connected: line.connected, total: line.total, asOf: chart.asOf, named };
+}
+
+/**
+ * A type the airline's chart leaves out while we name none of it, as Alaska's
+ * chart has no line for its 11 737-700s: nothing on either list puts Starlink
+ * on one, so it prices at none. Its total is the fleet list's and its date the
+ * chart's; null wherever the chart has a line for the family, fails its
+ * bounds, or we name a tail of it (that tail can fly, so none would be false).
+ */
+export function leftOutTypeCount(
+  db: Database,
+  code: string,
+  family: string,
+  today = utcDay()
+): AirlineTypeCount | null {
+  const { chart } = boundedChart(db, code, today);
+  if (!chart || chart.types.some((t) => t.family === family)) return null;
+  const listed = countRoster(tenantProgrammeRoster(db, code), (t) => t.family).get(family);
+  if (!listed || listed.total <= 0 || listed.equipped > 0) return null;
+  return { family, connected: 0, total: listed.total, asOf: chart.asOf, named: 0, leftOut: true };
 }
 
 /** Aircraft of one family this site lists as equipped, tail by tail: our own

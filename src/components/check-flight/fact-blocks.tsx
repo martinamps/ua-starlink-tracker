@@ -103,7 +103,11 @@ export function FlightFactBlocks({
                 {shortDate(last.checked_at)}.
               </p>
             )}{" "}
-            {flown && <StarlinkFlownLine site={site} flown={flown} />}{" "}
+            {flown && (
+              <>
+                <StarlinkFlownLine site={site} flown={flown} />{" "}
+              </>
+            )}
             {flight.aircraftTypes.length > 0 && (
               <p>
                 Aircraft seen on {fn}:{" "}
