@@ -104,7 +104,7 @@ function PlotLines({ model, accent }: { model: ChartModel; accent: string }) {
 
 /** HTML over the plot: axis labels, milestone ticks, target and "now" markers. */
 function PlotOverlay({ model, accent }: { model: ChartModel; accent: string }) {
-  const { series, targets, gridValues, years, halfYears, milestones, xPct, yPct } = model;
+  const { series, targets, chartNow, gridValues, years, halfYears, milestones, xPct, yPct } = model;
   const [nowMs, nowValue] = series.now;
   return (
     <>
@@ -166,10 +166,36 @@ function PlotOverlay({ model, accent }: { model: ChartModel; accent: string }) {
           className="absolute block h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full"
           style={{ background: accent }}
         />
-        <span className="absolute bottom-2 right-1 whitespace-nowrap text-xs text-secondary">
-          <strong className="font-semibold text-primary tabular-nums">{fmt(nowValue)}</strong> now
-        </span>
+        {/* Beside the chart's count, ours is the tails we name, said below its
+            dot so the two labels never sit on one another. */}
+        {chartNow ? (
+          <span className="absolute top-2 right-1 whitespace-nowrap text-xs text-secondary">
+            <strong className="font-semibold text-primary tabular-nums">{fmt(nowValue)}</strong>
+            {" named by tail"}
+          </span>
+        ) : (
+          <span className="absolute bottom-2 right-1 whitespace-nowrap text-xs text-secondary">
+            <strong className="font-semibold text-primary tabular-nums">{fmt(nowValue)}</strong> now
+          </span>
+        )}
       </div>
+      {chartNow && (
+        <div
+          className="absolute"
+          style={{ left: `${xPct(chartNow.point[0])}%`, top: `${yPct(chartNow.point[1])}%` }}
+        >
+          <span
+            className="absolute block h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 bg-base"
+            style={{ borderColor: accent }}
+          />
+          <span className="absolute bottom-2 right-1 whitespace-nowrap text-xs text-secondary">
+            <strong className="font-semibold text-primary tabular-nums">
+              {fmt(chartNow.point[1])}
+            </strong>
+            {` on ${chartNow.per}'s chart`}
+          </span>
+        </div>
+      )}
     </>
   );
 }
@@ -180,6 +206,14 @@ function PlotLegend({ model, accent }: { model: ChartModel; accent: string }) {
       <LegendItem label="Aircraft with Starlink">
         <span className="block h-0.5 w-5 rounded-full" style={{ background: accent }} />
       </LegendItem>
+      {model.chartNow && (
+        <LegendItem label={`${model.chartNow.per}'s own chart count`}>
+          <span
+            className="block h-2.5 w-2.5 rounded-full border-2"
+            style={{ borderColor: accent }}
+          />
+        </LegendItem>
+      )}
       {model.projection && (
         <LegendItem label="The measured pace, carried forward">
           <span className="block w-5 border-t-2 border-dashed" style={{ borderColor: accent }} />

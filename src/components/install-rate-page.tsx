@@ -214,6 +214,8 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
             {stats.chartCount.per}'s own chart of {formatFactDate(stats.chartCount.asOf)} counts{" "}
             <StatInline n={stats.chartCount.connected} /> of {fmt(stats.chartCount.total)}, aircraft
             no source names by tail included; the targets below are measured on it.
+            {stats.paceMonthly === null &&
+              ` We hold no earlier chart of ${stats.chartCount.per}'s from one to four months before it, so no pace is measured and no target is called yet.`}
           </>
         )}
         {/* With a target, the pace sits in the bullets below; say it once. */}
