@@ -3,8 +3,9 @@
 // src/client/passenger-banner.ts, shipped in the homepage bundle.
 import type { SiteConfig } from "../airlines/registry";
 import { PASSENGER_REPORT_PRIVACY_NOTE } from "../server/passenger-report-fields";
+import { SPEED_CHECK_PRIVACY_NOTE, SPEED_CHECK_WHAT } from "../server/speed-check";
 import { FlightSearchForm } from "./flight-search-form";
-import { Eyebrow } from "./layout";
+import { Eyebrow, buttonClass } from "./layout";
 
 export function PassengerBanner({ site }: { site: SiteConfig }) {
   return (
@@ -64,6 +65,26 @@ export function PassengerBanner({ site }: { site: SiteConfig }) {
         <p id="psgr-privacy" className="mt-2 text-xs text-muted">
           {PASSENGER_REPORT_PRIVACY_NOTE}
         </p>
+        {/* Nothing below runs until the button is tapped (speed-check.ts). */}
+        <div id="psgr-speed" className="mt-4 border-t border-subtle pt-3">
+          <button id="psgr-speed-run" type="button" className={buttonClass("secondary", "sm")}>
+            Test my Wi-Fi speed
+          </button>
+          <p className="mt-2 text-xs text-secondary">{SPEED_CHECK_WHAT}</p>
+          <output
+            id="psgr-speed-result"
+            aria-live="polite"
+            className="mt-2 hidden font-display text-base text-primary"
+          />
+          <p
+            id="psgr-speed-saved"
+            aria-live="polite"
+            className="mt-1 hidden text-xs text-secondary"
+          />
+          <p id="psgr-speed-privacy" className="mt-2 text-xs text-muted">
+            {SPEED_CHECK_PRIVACY_NOTE}
+          </p>
+        </div>
       </div>
     </section>
   );

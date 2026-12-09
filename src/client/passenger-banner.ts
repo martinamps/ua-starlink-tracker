@@ -4,11 +4,13 @@
  * stored schedule has on that flight (the probe's answer). Any carrier's
  * number is accepted, since the report is about the aircraft, not this site.
  * Where the answer can't be had, the report still goes out as a beacon and
- * the banner thanks, as it did before it answered.
+ * the banner thanks, as it did before it answered. Its speed check
+ * (speed-check.ts) names the flight sent here, and runs only on its own tap.
  * localStorage writes are individually guarded: legacy Safari private mode and
  * a full quota throw on setItem but not getItem, and that must not block the UI.
  */
 import { FLIGHT_INPUT_SEPARATORS } from "../airlines/flight-input";
+import { wireSpeedCheck } from "./speed-check";
 
 const KEY = "psgr_banner_v1";
 
@@ -24,6 +26,9 @@ export function wirePassengerBanner(): void {
     const form = document.getElementById("psgr-form") as HTMLFormElement | null;
     if (!banner || !form || localStorage.getItem(KEY)) return;
     banner.classList.remove("hidden");
+    // The flight this banner sent, which a speed check names after it.
+    let sent: string | null = null;
+    wireSpeedCheck(() => sent);
     document.getElementById("psgr-dismiss")?.addEventListener("click", () => {
       banner.classList.add("hidden");
       remember("dismissed");
@@ -37,6 +42,7 @@ export function wirePassengerBanner(): void {
       const button = form.querySelector("button");
       if (button) button.disabled = true;
       remember(`sent:${flight}`);
+      sent = flight;
       const report = JSON.stringify({
         source: "manual",
         outcome: "manual_report",

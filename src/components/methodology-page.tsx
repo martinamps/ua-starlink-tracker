@@ -6,6 +6,7 @@ import { ADSB_SWEEP_INTERVAL_MS } from "../scripts/adsb-sweep";
 import { ALASKA_TRACKER_INTERVAL_MS } from "../scripts/alaska-tracker";
 import { UNITED_DAILY_CHECK_BUDGET } from "../scripts/united-check-budget";
 import { ONBOARD_CHECK_NOTICE } from "../server/passenger-report-fields";
+import { SPEED_CHECK_NOTICE } from "../server/speed-check";
 import {
   FLIGHT_SCORE_ANCHOR,
   type FlightScoreFigures,
@@ -395,6 +396,10 @@ export default function MethodologyPage({
               {ONBOARD_CHECK_NOTICE.kept} {ONBOARD_CHECK_NOTICE.use}
             </p>
             <p>{ONBOARD_CHECK_NOTICE.banner}</p>
+            <p>{SPEED_CHECK_NOTICE.what}</p>
+            <p>
+              {SPEED_CHECK_NOTICE.kept} {SPEED_CHECK_NOTICE.shown}
+            </p>
           </Prose>
         </Section>
       )}

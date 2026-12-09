@@ -529,6 +529,7 @@ import { type ShownLeg, otherLegSwaps, planeSwapFor } from "./plane-swap";
 import { RECENT_PREFIX, RECENT_TAP_PATH, recentTap } from "./recent-checks";
 import type { BodyScope } from "./request-body";
 import { SHARE_TAP_PATH, fromOurPageInABrowser, recordShareShown, shareTap } from "./share-tap";
+import { createSpeedCheckHandler, createSpeedFigures } from "./speed-check";
 import {
   bareDigitsFlight,
   checkPageFor,
@@ -6982,6 +6983,7 @@ const aircraftTypePage: Handler = (ctx) => {
       spec: cfg.code === "UA" ? (AIRCRAFT_SPECS[def.family] ?? null) : null,
       outlook: typeOutlookRef(ctx, ctx.reader, cfg, def.family),
       targetNotes,
+      speed: ctx.speedFigures?.forType(cfg.code, def.family) ?? null,
     },
     200,
     data.lastmodIso
@@ -7827,6 +7829,7 @@ const isStarlinkFreePage: Handler = (ctx) => {
         ? { flownSince: ctx.reader.getOldestAssignmentDate() }
         : {}),
       ...freePagePlanes(ctx),
+      speed: ctx.speedFigures?.forAirline(cfg.code) ?? null,
     }
   );
 };
@@ -9265,8 +9268,12 @@ export function createApp(
       return new Map();
     }
   };
+  // The onboard speed check rides the family like the taps beside it.
+  const speedCheck = createSpeedCheckHandler(db);
+  const speedFigures = createSpeedFigures(db);
   const staticFamily: Handler = (ctx) =>
     notice(ctx) ??
+    speedCheck(ctx) ??
     (ctx.url.pathname === SHARE_TAP_PATH
       ? shareTap(ctx)
       : ctx.url.pathname === FLOWN_REPORT_PATH
@@ -9653,6 +9660,7 @@ export function createApp(
       onStarlinkIp,
       noticeKey: notices.offerKey,
       flownReportCounts,
+      speedFigures,
     };
     // The surfaces that can start a live FR24 lookup keep a share of them per
     // caller: its meter and the address, an IPv6 caller by its /64, which it

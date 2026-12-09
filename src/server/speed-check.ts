@@ -1,0 +1,444 @@
+/**
+ * "Test my Wi-Fi speed" in the onboard banner: a passenger on a Starlink
+ * connection taps it, their browser times a few small requests and one
+ * download from us, shows them the result, and posts it here. Nothing runs
+ * without the tap.
+ *
+ * Three addresses, all riding the /static family (and so its `route` tag),
+ * like the taps beside them: the tag budget has no room for a route of its own.
+ *
+ * - GET /static/speed/ping: an empty 204, timed for the round trip.
+ * - GET /static/speed/down: SPEED_PAYLOAD_BYTES of random bytes made once at
+ *   the first ask and held in memory, never cached by anyone, with a one-use
+ *   token in a header.
+ * - POST /static/speed/sample: the result, with that token.
+ *
+ * Who is answered. Only the banner's own audience (United's site, from an
+ * address in Starlink's published list: isPassengerVerifyAudience), and only
+ * our own page's script in a browser (fromOurPageInABrowser). Everyone else,
+ * robots included, gets what the static directory gives a path it doesn't
+ * hold: the not-found page, and no bytes of the payload.
+ *
+ * What bounds the cost and the table. A payload goes to one address
+ * DOWNLOADS_PER_ADDRESS_PER_HOUR times an hour and to everyone together
+ * DOWNLOADS_PER_HOUR times; a result is taken only with the token of a payload
+ * that same address fetched in the last TOKEN_LIFE_MS, once; a plane keeps
+ * SAMPLES_PER_PLANE_PER_DAY results a day and the site SAMPLES_PER_DAY; values
+ * no link can give are turned away. The plane is never the caller's word: the
+ * server names it again from the typed flight and our stored schedule
+ * (onboardAnswer), as the banner's answer does. The address limits live in
+ * this process's memory under a key made at start and never stored.
+ */
+
+import { createHmac, randomBytes } from "node:crypto";
+import { normalizeAircraftType } from "../airlines/aircraft-families";
+import { detectMarketingCarrier } from "../airlines/flight-number";
+import {
+  SPEED_DOWNLOAD_CAP_MS,
+  SPEED_PATH,
+  SPEED_PAYLOAD_BYTES,
+  SPEED_PINGS,
+  SPEED_TOKEN_HEADER,
+  SPEED_WORDS,
+} from "../client/speed-check";
+import type { Database } from "../database/reader";
+import {
+  type DeviceClass,
+  type SpeedOurAnswer,
+  type SpeedStats,
+  planeSpeedSamplesSince,
+  recordSpeedSample,
+  speedSamplesSince,
+  speedStats,
+} from "../database/speed-samples";
+import {
+  COUNTERS,
+  DISTRIBUTIONS,
+  type SpeedCheckAction,
+  type SpeedCheckOutcome,
+  metrics,
+  normalizeScopeTag,
+} from "../observability/metrics";
+import { error as logError } from "../utils/logger";
+import { memo } from "../utils/ttl-cache";
+import { capBucket } from "./client-ip";
+import { type RequestContext, tenantConfig, tenantScope } from "./context";
+import { onboardAnswer } from "./onboard-answer";
+import { isPassengerVerifyAudience } from "./passenger-detect";
+import { CACHE, empty, json, jsonError, methodNotAllowed, text } from "./respond";
+import { fromOurPageInABrowser, shortBody } from "./share-tap";
+
+export { SPEED_PAYLOAD_BYTES, SPEED_TOKEN_HEADER };
+
+const SPEED_PREFIX = `${SPEED_PATH.join("/")}/`;
+export const SPEED_PING_PATH = `${SPEED_PREFIX}${SPEED_WORDS.ping}`;
+export const SPEED_DOWN_PATH = `${SPEED_PREFIX}${SPEED_WORDS.down}`;
+export const SPEED_SAMPLE_PATH = `${SPEED_PREFIX}${SPEED_WORDS.sample}`;
+
+export const DOWNLOADS_PER_ADDRESS_PER_HOUR = 6;
+/** Every address together: at most 480 MiB an hour, far above a real hour. */
+export const DOWNLOADS_PER_HOUR = 120;
+/** A plane's results kept in a day, so no one flight fills its type's figure. */
+export const SAMPLES_PER_PLANE_PER_DAY = 5;
+const SAMPLES_PER_DAY = 300;
+/** Rows the table keeps; the report sweep (server.ts) drops the oldest past this. A year
+ * of full days, and the pages read only the last SPEED_WINDOW_DAYS. */
+export const MAX_SPEED_SAMPLE_ROWS = 110_000;
+/** A token outlives the longest download by a minute. */
+const TOKEN_LIFE_MS = SPEED_DOWNLOAD_CAP_MS + 60_000;
+
+/**
+ * What the pages show, and when. About 35 people a day open United's site
+ * from a plane (25 Nov-8 Dec): too few for one plane ever to gather a figure
+ * of its own, enough for a type or the airline. So a type's medians show once
+ * it has TYPE_MIN_SAMPLES checks in the last SPEED_WINDOW_DAYS, the airline's
+ * once it has FLEET_MIN_SAMPLES, and never a plane's.
+ */
+export const SPEED_WINDOW_DAYS = 30;
+export const TYPE_MIN_SAMPLES = 20;
+export const FLEET_MIN_SAMPLES = 100;
+
+/** What a result must be to be kept. */
+const SPEED_BOUNDS = {
+  /** Under 64 KiB counted, the timing is noise. */
+  minBytes: 64 * 1024,
+  minMs: 20,
+  /** Kbit/s: 600 Mbps, past what a whole Starlink plane shares. */
+  maxKbps: 600_000,
+  /** No satellite round trip is shorter than this. */
+  minRttMs: 10,
+  maxRttMs: 10_000,
+} as const;
+
+/** "a5f…", 32 hex characters. */
+const TOKEN_RE = /^[0-9a-f]{32}$/;
+const HOUR_MS = 3600 * 1000;
+const MAX_ADDRESSES = 50_000;
+const MAX_TOKENS = 5_000;
+/** {"t":"<32>","f":"UA1234","b":4194304,"d":10000,"r":10000} is ~70 bytes. */
+const MAX_BODY = 256;
+
+/** Every column the banner's sentence names, in the words it names it. */
+const DISCLOSED: Record<string, string> = {
+  speeds: "the speeds measured",
+  hour: "the hour",
+  flight: "the flight number you sent",
+  plane: "the plane our schedule has on that flight, its type and our record of its Wi-Fi",
+  range: "that your connection is in Starlink's published range",
+  device: "whether you're on a phone, tablet or computer",
+};
+
+/** Every column of speed_samples, and the phrase of the banner's sentence it
+ * falls under (null: the row id). tests/speed-check.test.ts fails on a column
+ * missing here and on a phrase the sentence drops. */
+export const SPEED_COLUMN_DISCLOSURE: Record<string, string | null> = {
+  id: null,
+  measured_hour: DISCLOSED.hour,
+  down_kbps: DISCLOSED.speeds,
+  rtt_ms: DISCLOSED.speeds,
+  down_bytes: DISCLOSED.speeds,
+  down_ms: DISCLOSED.speeds,
+  in_geofeed: DISCLOSED.range,
+  device: DISCLOSED.device,
+  airline: DISCLOSED.flight,
+  flight_number: DISCLOSED.flight,
+  tail_number: DISCLOSED.plane,
+  aircraft_family: DISCLOSED.plane,
+  our_answer: DISCLOSED.plane,
+};
+
+export const SPEED_CHECK_PRIVACY_NOTE = `A speed check keeps ${DISCLOSED.speeds}, ${DISCLOSED.hour}, ${DISCLOSED.flight}, ${DISCLOSED.plane}, ${DISCLOSED.range}, and ${DISCLOSED.device}. Never your address or browser details.`;
+
+/** What the button does, said beside it before anyone taps. */
+export const SPEED_CHECK_WHAT = `It runs only when you tap. It downloads about ${SPEED_PAYLOAD_BYTES / (1024 * 1024)} MB from our server and times ${SPEED_PINGS} small requests, in about ten seconds.`;
+
+/** A coarse class from the agent string, which itself is read here and kept nowhere. */
+export function deviceClass(agent: string | null): DeviceClass {
+  const ua = agent ?? "";
+  if (/iPad|Tablet|PlayBook|Silk|Kindle/i.test(ua) || (/Android/i.test(ua) && !/Mobile/i.test(ua)))
+    return "tablet";
+  if (/iPhone|iPod|Android|Windows Phone|Mobile/i.test(ua)) return "phone";
+  if (/Macintosh|Windows NT|X11|CrOS|Linux/i.test(ua)) return "computer";
+  return "other";
+}
+
+let payload: Blob | null = null;
+/** Made once: random, so nothing on the way can shrink it. */
+function payloadBlob(): Blob {
+  payload ??= new Blob([randomBytes(SPEED_PAYLOAD_BYTES)]);
+  return payload;
+}
+
+function count(
+  scope: string,
+  action: SpeedCheckAction,
+  outcome: SpeedCheckOutcome,
+  tied = false
+): void {
+  metrics.increment(COUNTERS.SPEED_CHECK, {
+    airline: normalizeScopeTag(scope),
+    action,
+    outcome,
+    tied: tied ? "yes" : "no",
+  });
+}
+
+interface SampleBody {
+  token: string;
+  flight: string | null;
+  bytes: number;
+  ms: number;
+  rttMs: number;
+}
+
+/** The posted result, or null for anything else. */
+function parseSample(raw: string | null): SampleBody | null {
+  if (!raw) return null;
+  let v: unknown;
+  try {
+    v = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const num = (x: unknown) => (typeof x === "number" && Number.isFinite(x) ? x : null);
+  const bytes = num(o.b);
+  const ms = num(o.d);
+  const rttMs = num(o.r);
+  if (typeof o.t !== "string" || !TOKEN_RE.test(o.t)) return null;
+  if (bytes === null || ms === null || rttMs === null) return null;
+  const flight = typeof o.f === "string" && o.f.length <= 10 ? o.f : null;
+  return { token: o.t, flight, bytes, ms, rttMs };
+}
+
+/** Whether a result is one a link could give, `heldMs` after its payload went out. */
+function plausibleSample(s: SampleBody, heldMs: number): boolean {
+  const b = SPEED_BOUNDS;
+  if (s.bytes < b.minBytes || s.bytes > SPEED_PAYLOAD_BYTES) return false;
+  // The download can't have taken longer than the token has been out.
+  if (s.ms < b.minMs || s.ms > Math.min(SPEED_DOWNLOAD_CAP_MS + 2000, heldMs + 1000)) return false;
+  if ((s.bytes * 8) / s.ms > b.maxKbps) return false;
+  return s.rttMs >= b.minRttMs && s.rttMs <= b.maxRttMs;
+}
+
+const OUR_ANSWER = (has: boolean | null): SpeedOurAnswer =>
+  has === true ? "yes" : has === false ? "no" : "unsaid";
+
+/**
+ * The /static/speed/ handler: a Response for the banner's audience, null for
+ * anyone else (and for a path it doesn't know), so the static directory
+ * answers as it always did.
+ */
+export function createSpeedCheckHandler(
+  db: Database,
+  clock: () => number = Date.now
+): (ctx: RequestContext) => Promise<Response> | Response | null {
+  const salt = randomBytes(32);
+  const downloads = new Map<string, number[]>();
+  let everyone: number[] = [];
+  const tokens = new Map<string, { at: number; key: string }>();
+  let lastSweep = 0;
+
+  const keyOf = (ctx: RequestContext) =>
+    createHmac("sha256", salt)
+      .update(capBucket(ctx.peerIp ?? ctx.ip))
+      .digest("hex")
+      .slice(0, 32);
+
+  function sweep(now: number): void {
+    if (now - lastSweep < 10 * 60 * 1000) return;
+    lastSweep = now;
+    for (const [k, ts] of downloads) {
+      const kept = ts.filter((t) => now - t < HOUR_MS);
+      if (kept.length === 0) downloads.delete(k);
+      else downloads.set(k, kept);
+    }
+    for (const [t, held] of tokens) if (now - held.at > TOKEN_LIFE_MS) tokens.delete(t);
+  }
+
+  function download(ctx: RequestContext, scope: string): Response {
+    const now = clock();
+    sweep(now);
+    const key = keyOf(ctx);
+    const mine = (downloads.get(key) ?? []).filter((t) => now - t < HOUR_MS);
+    everyone = everyone.filter((t) => now - t < HOUR_MS);
+    if (mine.length >= DOWNLOADS_PER_ADDRESS_PER_HOUR || everyone.length >= DOWNLOADS_PER_HOUR) {
+      downloads.set(key, mine);
+      count(scope, "download", "limited");
+      return jsonError(429, "speed check limit reached", {
+        cache: CACHE.noStore,
+        headers: { "Retry-After": "3600" },
+      });
+    }
+    if (!downloads.has(key) && downloads.size >= MAX_ADDRESSES) {
+      const oldest = downloads.keys().next().value;
+      if (oldest !== undefined) downloads.delete(oldest);
+    }
+    mine.push(now);
+    downloads.set(key, mine);
+    everyone.push(now);
+    if (tokens.size >= MAX_TOKENS) {
+      const oldest = tokens.keys().next().value;
+      if (oldest !== undefined) tokens.delete(oldest);
+    }
+    const token = randomBytes(16).toString("hex");
+    tokens.set(token, { at: now, key });
+    count(scope, "download", "served");
+    return text(payloadBlob(), "application/octet-stream", {
+      cache: "private, no-store, no-transform",
+      headers: { [SPEED_TOKEN_HEADER]: token },
+    });
+  }
+
+  async function sample(ctx: RequestContext, scope: string): Promise<Response> {
+    const now = clock();
+    const kept = (recorded: boolean, counts = false) =>
+      json({ recorded, counts }, { cache: CACHE.noStore });
+    const body = parseSample(await shortBody(ctx.req, MAX_BODY));
+    if (!body) {
+      count(scope, "sample", "invalid");
+      return kept(false);
+    }
+    const held = tokens.get(body.token);
+    // One result per payload, from the address that fetched it.
+    if (!held || held.key !== keyOf(ctx) || now - held.at > TOKEN_LIFE_MS) {
+      count(scope, "sample", "expired");
+      return kept(false);
+    }
+    tokens.delete(body.token);
+    if (!plausibleSample(body, now - held.at)) {
+      count(scope, "sample", "invalid");
+      return kept(false);
+    }
+    const cfg = tenantConfig(ctx.tenant);
+    if (!cfg) return kept(false);
+    const nowSec = Math.floor(now / 1000);
+    try {
+      const answer = body.flight
+        ? onboardAnswer(cfg, ctx.site, ctx.reader, body.flight, nowSec)
+        : null;
+      const tail = answer?.status === "plane" ? answer.tail : null;
+      const record = tail ? ctx.reader.getTailRecord(tail) : null;
+      const rawType = record?.fleet?.aircraft_type ?? record?.listing?.aircraft ?? null;
+      const ourAnswer: SpeedOurAnswer = tail ? OUR_ANSWER(answer?.has_starlink ?? null) : "none";
+      const flight = answer?.flight ?? null;
+      const counts = tail !== null && ourAnswer === "yes";
+      if (
+        speedSamplesSince(db, nowSec - 86400) >= SAMPLES_PER_DAY ||
+        (tail && planeSpeedSamplesSince(db, tail, nowSec - 86400) >= SAMPLES_PER_PLANE_PER_DAY)
+      ) {
+        count(scope, "sample", "full", counts);
+        return kept(false);
+      }
+      const downKbps = (body.bytes * 8) / body.ms;
+      const device = deviceClass(ctx.req.headers.get("user-agent"));
+      recordSpeedSample(
+        db,
+        {
+          airline: tail ? cfg.code : (detectMarketingCarrier(flight ?? "")?.code ?? null),
+          flightNumber: flight,
+          tail,
+          family: rawType ? normalizeAircraftType(rawType) : null,
+          ourAnswer,
+          inGeofeed: true,
+          device,
+          downKbps,
+          rttMs: body.rttMs,
+          downBytes: body.bytes,
+          downMs: body.ms,
+        },
+        nowSec
+      );
+      count(scope, "sample", "stored", counts);
+      const tags = { airline: normalizeScopeTag(scope), tied: counts ? "yes" : "no" };
+      metrics.distribution(DISTRIBUTIONS.SPEED_CHECK_DOWN_MBPS, downKbps / 1000, tags);
+      metrics.distribution(DISTRIBUTIONS.SPEED_CHECK_RTT_MS, body.rttMs, tags);
+      return kept(true, counts);
+    } catch (err) {
+      logError("speed check not stored", err);
+      count(scope, "sample", "invalid");
+      return kept(false);
+    }
+  }
+
+  return (ctx) => {
+    const path = ctx.url.pathname;
+    if (!path.startsWith(SPEED_PREFIX)) return null;
+    if (path !== SPEED_PING_PATH && path !== SPEED_DOWN_PATH && path !== SPEED_SAMPLE_PATH) {
+      return null;
+    }
+    if (
+      !tenantConfig(ctx.tenant) ||
+      !isPassengerVerifyAudience(ctx.onStarlinkIp, ctx.site.scope) ||
+      !fromOurPageInABrowser(ctx.req, ctx.url)
+    ) {
+      return null;
+    }
+    const scope = tenantScope(ctx.tenant);
+    const method = ctx.req.method;
+    if (path === SPEED_SAMPLE_PATH) {
+      return method === "POST" ? sample(ctx, scope) : methodNotAllowed(["POST"]);
+    }
+    if (method !== "GET") return methodNotAllowed(["GET"]);
+    if (path === SPEED_PING_PATH) return empty(204, { "Cache-Control": CACHE.noStore });
+    return download(ctx, scope);
+  };
+}
+
+/** A shown figure: medians with the count and dates behind them. */
+export interface SpeedFigure {
+  samples: number;
+  planes: number;
+  downMbps: number;
+  rttMs: number;
+  /** First and last check's day, unix seconds. */
+  from: number;
+  to: number;
+}
+
+/** The stats as a figure, or null below `min` checks. */
+export function speedFigure(stats: SpeedStats | null, min: number): SpeedFigure | null {
+  if (!stats || stats.samples < min) return null;
+  return {
+    samples: stats.samples,
+    planes: stats.planes,
+    downMbps: stats.downKbps / 1000,
+    rttMs: stats.rttMs,
+    from: stats.firstHour,
+    to: stats.lastHour,
+  };
+}
+
+export interface SpeedFigures {
+  /** One aircraft type's figure (a normalizeAircraftType family), or null. */
+  forType(airline: string, family: string): SpeedFigure | null;
+  /** The whole airline's, or null. */
+  forAirline(airline: string): SpeedFigure | null;
+}
+
+/** Read through a ten-minute memo; a database without the table (a snapshot
+ * from before it) shows nothing. */
+export function createSpeedFigures(db: Database, now: () => number = Date.now): SpeedFigures {
+  const cache = memo<SpeedFigure | null>({ ttlSec: 600, maxEntries: 200 });
+  const read = (key: string, airline: string, min: number, family?: string) =>
+    cache(key, () => {
+      try {
+        const since = Math.floor(now() / 1000) - SPEED_WINDOW_DAYS * 86400;
+        return speedFigure(speedStats(db, airline, since, family), min);
+      } catch {
+        return null;
+      }
+    });
+  return {
+    forType: (airline, family) => read(`${airline}:${family}`, airline, TYPE_MIN_SAMPLES, family),
+    forAirline: (airline) => read(airline, airline, FLEET_MIN_SAMPLES),
+  };
+}
+
+/** The method page's account of the check, beside the onboard check's. */
+export const SPEED_CHECK_NOTICE = {
+  what: `The same box offers a speed check. ${SPEED_CHECK_WHAT} It measures the path from your seat to our server, so a speed test run against a nearer server can read higher.`,
+  kept: `${SPEED_CHECK_PRIVACY_NOTE} We keep at most ${SAMPLES_PER_PLANE_PER_DAY} results a day from one plane.`,
+  shown: `A result counts only when our stored schedule named a plane for the flight you sent and our record counted that plane as having Starlink: Starlink's address list also covers dishes at home. No single plane's speed is shown. An aircraft type's medians appear on its page once it has ${TYPE_MIN_SAMPLES} counted checks in the last ${SPEED_WINDOW_DAYS} days, and the airline's, on the free Wi-Fi page, once it has ${FLEET_MIN_SAMPLES}.`,
+} as const;
