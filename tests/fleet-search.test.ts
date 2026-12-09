@@ -183,8 +183,10 @@ describe("resolveFleetQuery: types", () => {
       "737 MAX 9",
     ]);
     expect(resolveFleetQuery("zzzz", deps({ types: noMax, listed })).kind).toBe("none");
+    // The hub serves no type pages but draws the same bars, so it names them too.
     expect(resolveFleetQuery("max", deps({ pinned: null, types: [], listed }))).toMatchObject({
-      reason: "no_match",
+      reason: "listed_only",
+      listed: ["737 MAX 8", "737 MAX 9"],
     });
   });
 
@@ -391,21 +393,32 @@ describe("/fleet?q= on the live router", () => {
 
   // The answer sits right above the by-type bars: whatever the snapshot
   // serves, it never says a type the bars show is unknown.
+  // The hub's bars carry every tracked airline's types, so it is held to this too.
   test("a word naming a type in the bars is never answered 'nothing matches'", async () => {
-    const plain = await (await app.dispatch(req("/fleet", UA))).text();
-    const bars = [...plain.matchAll(/class="truncate text-secondary[^"]*">([^<]+)</g)].map(
-      (m) => m[1]
-    );
-    for (const q of ["max", "787", "Embraer"]) {
-      const named = bars.filter((l) => l.toLowerCase().split(/\s+/).includes(q.toLowerCase()));
-      if (named.length === 0) continue;
-      const res = await get(q);
-      if (res.status === 302) continue;
-      const html = await res.text();
-      const answer = html.match(/id="fleet-search-result".*?<\/(p|div)>/s)?.[0] ?? "";
-      expect(answer).not.toContain("Nothing on this site matches");
-      for (const label of named) expect(answer).toContain(label);
+    for (const site of Object.values(SITES).filter((s) => s.features.fleetPage)) {
+      const host = site.canonicalHost;
+      const plain = await (await app.dispatch(req("/fleet", host))).text();
+      const bars = [...plain.matchAll(/class="truncate text-secondary[^"]*">([^<]+)</g)].map(
+        (m) => m[1]
+      );
+      for (const q of ["max", "787", "Embraer"]) {
+        const named = bars.filter((l) => l.toLowerCase().split(/\s+/).includes(q.toLowerCase()));
+        if (named.length === 0) continue;
+        const res = await get(q, host);
+        if (res.status === 302) continue;
+        const html = await res.text();
+        const answer = html.match(/id="fleet-search-result".*?<\/section>/s)?.[0] ?? "";
+        expect(answer, `${host} ${q}`).not.toContain("Nothing on this site matches");
+        for (const label of named) expect(answer, `${host} ${q}`).toContain(label);
+      }
     }
+  });
+
+  test("a site with no type pages at all names the bars without promising a page", async () => {
+    const html = await (await get("max", HUB)).text();
+    const answer = html.match(/id="fleet-search-result".*?<\/(p|div)>/s)?.[0] ?? "";
+    if (!answer.includes("Starlink by aircraft type")) return;
+    expect(answer).not.toContain("no page of");
   });
 
   test("no match says so, keeps the page, and stays out of the index", async () => {
