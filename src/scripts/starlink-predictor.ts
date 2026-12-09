@@ -1781,7 +1781,7 @@ function sightedEstimate(
   );
   const byType = chartDaysShare(
     others.map((a) => a.family),
-    (f) => reader.getAirlineTypeCount(f)
+    (f) => bandTypeLine(reader, sf, f)
   );
   if (starlink === 0 && byType) {
     return {
@@ -1923,6 +1923,28 @@ export function chartTypeShare(c: Pick<AirlineTypeCount, "connected" | "named" |
 }
 
 /**
+ * One of a blended band's types as its aircraft price: the chart's line, or
+ * for a band type the chart leaves out and we name none of (Alaska's
+ * 737-700s), none of its listed aircraft. A type outside the band keeps only
+ * a chart line: the band's rollout says nothing of it.
+ */
+function bandTypeLine(
+  reader: ScopedReader,
+  sf: SubfleetDef,
+  family: string
+): AirlineTypeCount | null {
+  return (
+    reader.getAirlineTypeCount(family) ??
+    (sf.families?.includes(family) ? reader.getLeftOutType(family) : null)
+  );
+}
+
+/** A line the airline counts, for a surface to quote as its: never one the
+ * chart leaves out. */
+const airlineLine = <T extends AirlineTypeCount>(c: T | null): T | null =>
+  c && !c.leftOut ? c : null;
+
+/**
  * Odds by aircraft type for departures whose types we know (unknown and other
  * left out by the caller) on aircraft we don't name: each departure weighs its
  * type's share among those (unnamedCount), since our polls read every flight
@@ -1952,6 +1974,9 @@ const article = (label: string) => (/^[AE]/.test(label) ? "an" : "a");
 
 function chartCountClause(cfg: AirlineConfig, c: AirlineTypeCount): string {
   const name = plural(aircraftName(c.family));
+  if (c.leftOut) {
+    return `${cfg.shortName}'s own chart (${formatFactDate(c.asOf)}) has no line for the ${aircraftName(c.family)}, and we hold none of ${cfg.shortName}'s ${c.total} ${name} as having Starlink`;
+  }
   const share =
     c.connected <= 0
       ? `none of its ${c.total} ${name}`
@@ -2047,7 +2072,7 @@ function aircraftAnswer(
         : `the ${label(family)} is on ${typed.length === 2 ? "both" : `all ${typed.length}`} ${KNOWN_DEPARTURES}`;
   const subject = strays.length > 0 ? `${who}, ${overruledClause(sf)}` : who;
 
-  const line = home ? reader.getAirlineTypeCount(family) : null;
+  const line = home ? bandTypeLine(reader, home, family) : null;
   const count: QuotedCount | null = line
     ? { ...line, airline: cfg.shortName, aircraft: aircraftName(family) }
     : null;
@@ -2091,7 +2116,7 @@ function aircraftAnswer(
       kind: "penetration",
       sf: home,
       pen: { synthetic: false, equipped: count.connected, total: count.total, pct },
-      aircraft: { ...base, sentence, count },
+      aircraft: { ...base, sentence, count: airlineLine(count) },
     };
   }
   if (!fixed) return null;
@@ -2208,7 +2233,7 @@ function sightedAnswer(
     basis: "logged" as const,
     tail: null,
     aircraftType: null,
-    count: k === 0 ? one : null,
+    count: k === 0 ? airlineLine(one) : null,
   };
 
   // Every aircraft of these types counted as connected is no yes for a flight
