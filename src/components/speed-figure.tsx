@@ -16,7 +16,7 @@ function dates(f: SpeedFigure): string {
 /** The figure in one sentence, for the page and its tests alike. */
 export function speedSentence(f: SpeedFigure, subject: string): string {
   const planes = `${fmt(f.planes)} ${f.planes === 1 ? "plane" : "planes"}`;
-  return `Speed checks run from our onboard box on ${subject} read a median ${mbps(f.downMbps)} download and a ${fmt(f.rttMs)} ms round trip to our server: ${fmt(f.samples)} checks on ${planes}, ${dates(f)}.`;
+  return `Speed checks sent from our onboard box for flights our schedule had on ${subject} read a median ${mbps(f.downMbps)} download and a ${fmt(f.rttMs)} ms round trip to our server: ${fmt(f.samples)} checks on ${planes}, ${dates(f)}.`;
 }
 
 export function SpeedFigureLine({
@@ -35,8 +35,9 @@ export function SpeedFigureLine({
     <div id="onboard-speed" className={className}>
       <p className="text-sm leading-relaxed text-secondary">{speedSentence(figure, subject)}</p>{" "}
       <p className="mt-1 text-xs text-muted text-pretty">
-        Each check was run with the button in our onboard box, from a Starlink connection, for a
-        flight our schedule had on a Starlink plane. We can't confirm the person was on board.
+        Each check was sent with the button in our onboard box, from a Starlink connection, for a
+        flight our schedule had on a Starlink plane. We can't confirm the sender was on board, or
+        tell senders apart, so a few people sending checks could sway this figure or make it up.
         Medians over the last {SPEED_WINDOW_DAYS} days, timed to our own server: a speed test
         against a nearer server can read higher.
         {methodHref && (

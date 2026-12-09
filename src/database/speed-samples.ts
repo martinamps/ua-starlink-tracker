@@ -110,6 +110,8 @@ export function planeSpeedSamplesSince(
 export interface SpeedStats {
   samples: number;
   planes: number;
+  /** Distinct UTC days the samples fall on. */
+  days: number;
   /** Medians over the samples. */
   downKbps: number;
   rttMs: number;
@@ -152,6 +154,7 @@ export function speedStats(
   return {
     samples: rows.length,
     planes: new Set(rows.map((r) => r.tail)).size,
+    days: new Set(rows.map((r) => Math.floor(r.hour / 86400))).size,
     downKbps: median(rows.map((r) => r.down)),
     rttMs: median(rows.map((r) => r.rtt)),
     firstHour: rows.reduce((m, r) => Math.min(m, r.hour), rows[0].hour),

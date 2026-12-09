@@ -703,7 +703,7 @@ export default function AircraftTypePage({
         )}{" "}
         {speed && (
           <section className={CARD}>
-            <h2 className={H2_CARD}>Speed measured on board</h2>{" "}
+            <h2 className={H2_CARD}>Passengers' speed checks</h2>{" "}
             <SpeedFigureLine
               figure={speed}
               subject={`${airline}'s ${def.short} planes`}

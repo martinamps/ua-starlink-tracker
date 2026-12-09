@@ -26,16 +26,21 @@
  * connection DOWNLOADS_PER_ADDRESS_PER_HOUR times an hour and to everyone
  * together DOWNLOADS_PER_HOUR times; a result is taken only with the token
  * of a payload that same connection fetched in the last SPEED_TOKEN_LIFE_MS,
- * once; a plane keeps SAMPLES_PER_PLANE_PER_DAY results a day, a connection
- * SAMPLES_PER_NETWORK_PER_DAY and the site SAMPLES_PER_DAY; values no link can
- * give are turned away. The flight is the caller's word, the plane is not:
+ * once; a plane keeps SAMPLES_PER_PLANE_PER_DAY results a day and the site
+ * SAMPLES_PER_DAY (both counted in the table); a connection keeps
+ * SAMPLES_PER_NETWORK_PER_DAY, counted in memory, so that one starts over at
+ * every restart and the pages promise nothing of it; values no link can give
+ * are turned away. The flight is the caller's word, the plane is not:
  * the server names it from that flight and our stored schedule
  * (onboardAnswer), as the banner's answer does. The connection limits live in
  * this process's memory under a key made at start and never stored.
  *
  * What none of this proves is that a check came from on board: a home dish
- * is in the same address list, and the flight is typed. So no figure is one
- * plane's (MIN_PLANES), and the pages say what a check is.
+ * is in the same address list, and the flight is typed. Nor can it tell
+ * senders apart: one dish is two connections (its IPv4 address and its IPv6
+ * /56), and nothing in one request ties the two together. So no figure is one
+ * plane's (MIN_PLANES) or one day's (MIN_DAYS), and the pages say plainly that
+ * a few senders could still sway or make up a figure.
  */
 
 import { createHmac, randomBytes } from "node:crypto";
@@ -93,7 +98,10 @@ export const DOWNLOADS_PER_HOUR = 120;
 /** A plane's results kept in a day, so no one flight fills its type's figure. */
 export const SAMPLES_PER_PLANE_PER_DAY = 5;
 /** A connection's (one plane's, or one home dish's) results kept in a day,
- * whatever flights it names. */
+ * whatever flights it names. Held in memory under a salt made at start, as
+ * the report dedupe's is, so it starts over at a restart: keeping it longer
+ * would mean storing a key that, with the salt beside it, gives the address
+ * back. */
 export const SAMPLES_PER_NETWORK_PER_DAY = 5;
 export const SAMPLES_PER_DAY = 300;
 /** The report sweep (server.ts) drops rows older than this, and the oldest
@@ -108,13 +116,14 @@ export const SPEED_TOKEN_LIFE_MS = SPEED_DOWNLOAD_CAP_MS + 60_000;
  * from a plane (25 Nov-8 Dec): too few for one plane ever to gather a figure
  * of its own, enough for a type or the airline. So a type's medians show once
  * it has TYPE_MIN_SAMPLES checks in the last SPEED_WINDOW_DAYS, the airline's
- * once it has FLEET_MIN_SAMPLES, either only from MIN_PLANES planes or more,
- * and never a plane's.
+ * once it has FLEET_MIN_SAMPLES, either only from MIN_PLANES planes or more
+ * and on MIN_DAYS days or more, and never a plane's.
  */
 export const SPEED_WINDOW_DAYS = 30;
 export const TYPE_MIN_SAMPLES = 20;
 export const FLEET_MIN_SAMPLES = 100;
 export const MIN_PLANES = 5;
+export const MIN_DAYS = 3;
 
 /** What a result must be to be kept. */
 const SPEED_BOUNDS = {
@@ -450,9 +459,11 @@ export interface SpeedFigure {
   to: number;
 }
 
-/** The stats as a figure, or null below `min` checks or MIN_PLANES planes. */
+/** The stats as a figure, or null below `min` checks, MIN_PLANES planes or MIN_DAYS days. */
 export function speedFigure(stats: SpeedStats | null, min: number): SpeedFigure | null {
-  if (!stats || stats.samples < min || stats.planes < MIN_PLANES) return null;
+  if (!stats || stats.samples < min || stats.planes < MIN_PLANES || stats.days < MIN_DAYS) {
+    return null;
+  }
   return {
     samples: stats.samples,
     planes: stats.planes,
@@ -492,8 +503,8 @@ export function createSpeedFigures(db: Database, now: () => number = Date.now): 
 /** The method page's account of the check, beside the onboard check's. */
 export const SPEED_CHECK_NOTICE = {
   what: `The same box offers a speed check. ${SPEED_CHECK_WHAT} It measures the path from your device to our server, so a speed test run against a nearer server can read higher.`,
-  kept: `${SPEED_CHECK_PRIVACY_NOTE} We keep at most ${SAMPLES_PER_PLANE_PER_DAY} results a day tied to one plane and ${SAMPLES_PER_NETWORK_PER_DAY} from one connection, and none for longer than a year.`,
-  shown: `A result counts toward a figure only when our stored schedule named a plane for the flight you sent and our record counted that plane as having Starlink. That keeps out checks with no flight and flights on other planes, but it can't prove a check came from on board: Starlink's address list also covers dishes at home, and the flight is typed. An aircraft type's medians appear on its page once it has ${TYPE_MIN_SAMPLES} counted checks from at least ${MIN_PLANES} planes in the last ${SPEED_WINDOW_DAYS} days, and the airline's, on the free Wi-Fi page, once it has ${FLEET_MIN_SAMPLES}. No single plane's speed is shown.`,
+  kept: `${SPEED_CHECK_PRIVACY_NOTE} We keep at most ${SAMPLES_PER_PLANE_PER_DAY} results a day tied to one plane, and none for longer than a year.`,
+  shown: `A result counts toward a figure only when our stored schedule named a plane for the flight you sent and our record counted that plane as having Starlink. That keeps out checks with no flight and flights on other planes, but it can't prove a check came from on board: Starlink's address list also covers dishes at home, and the flight is typed. Nor can we tell senders apart, so a few people sending checks could sway a figure or make one up. An aircraft type's medians appear on its page once it has ${TYPE_MIN_SAMPLES} counted checks from at least ${MIN_PLANES} planes on at least ${MIN_DAYS} different days in the last ${SPEED_WINDOW_DAYS} days, and the airline's, on the free Wi-Fi page, once it has ${FLEET_MIN_SAMPLES}. No single plane's speed is shown.`,
 } as const;
 
 /** Where a figure links for the account above: the method page's section,

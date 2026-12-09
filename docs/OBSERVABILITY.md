@@ -847,7 +847,9 @@ IPv6 /56, which one dish's clients share, or an IPv4 address; kept as a keyed
 hash in memory only): a payload goes to one connection six times an hour and
 to everyone together 120 times an hour (a 429 past either); a result needs
 the token of a payload that same connection fetched in the last 70 seconds,
-once; a plane keeps five results a day, a connection five and the site 300.
+once; a plane keeps five results a day and the site 300 (both counted in the
+table), and a connection five (counted in memory, so it starts over at a
+restart; one dish is two connections, its IPv4 address and its IPv6 /56).
 The flight is the caller's word; the plane is the server's own reading of it
 from stored rows (`onboardAnswer`). It feeds `speed.check` (tags: `airline`,
 `action` download|sample, `outcome`
@@ -859,10 +861,11 @@ record said of its Wi-Fi, that the address was in Starlink's list, and
 phone|tablet|computer|other: never an address, a hash of one, the flight
 number or the agent string. Rows go after a year (the six-hourly report
 sweep). Pages show medians only for an aircraft type with 20 tied Starlink
-checks from at least five planes in the last 30 days (its type page) and for
-the airline with 100 (`/is-starlink-free`); never a plane's. Nothing proves a
-check ran on board, since home dishes share Starlink's list and the flight is
-typed, and the pages say so.
+checks from at least five planes on at least three days in the last 30 days
+(its type page) and for the airline with 100 (`/is-starlink-free`); never a
+plane's. Nothing proves a check ran on board, since home dishes share
+Starlink's list and the flight is typed, and nothing tells senders apart, so a
+few senders could sway or make up a figure; the pages say both.
 
 To add a route, add it to `routes` (or `prefixRoutes`) in
 `src/server/app.ts` — the metric tag follows automatically. If a change would
