@@ -66,6 +66,7 @@ import {
   type ReturnedDeparture,
   type SameDayAlternative,
   type SameDayAlternativesQuery,
+  type SightedAircraft,
   getAssignmentHistory,
   getFlaggedLogRows,
   getFlownAssignmentHistory,
@@ -78,6 +79,7 @@ import {
   getLoggedDepartures,
   getOldestAssignmentDate,
   getSameDayStarlinkAlternatives,
+  getSightedAircraft,
   hasUnreadAircraft,
   isKnownFlightNumber,
   logResolvedAssignments,
@@ -519,6 +521,9 @@ export interface ScopedReader {
   /** The newest tail logged per departure, with its fleet-list type; every
    * date the log holds when `depDate` is absent. */
   getLoggedAircraft(variants: readonly string[], depDate?: string): LoggedAircraft[];
+  /** The newest aircraft per departure from `fromDate` on, the flown record
+   * included, newest first, each marked by whether a lookup saw it. */
+  getSightedAircraft(variants: readonly string[], fromDate: string): SightedAircraft[];
   /** Every tail logged on any of the flights on the date, newest first, over
    * getLoggedAircraft's airlines. */
   getLoggedDepartures(depDate: string): LoggedDepartureRow[];
@@ -900,6 +905,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
 
     getAssignmentHistory: (v, d) => getAssignmentHistory(db, airlines, v, d),
     getLoggedAircraft: (v, d) => getLoggedAircraft(db, withOperatingPartners(airlines), v, d),
+    getSightedAircraft: (v, f) => getSightedAircraft(db, withOperatingPartners(airlines), v, f),
     getLoggedDepartures: (d) => getLoggedDepartures(db, withOperatingPartners(airlines), d),
     getListedSightings: (v, s, e) =>
       getListedSightings(db, withOperatingPartners(airlines), v, s, e),

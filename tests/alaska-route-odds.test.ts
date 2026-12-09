@@ -6,6 +6,7 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
+import { formatFactDate } from "../src/airlines/rollout-facts";
 import { resolveFlightVerdict, verdictSummary } from "../src/api/check-flight-core";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { buildRouteFlightBoard } from "../src/api/route-flights";
@@ -104,8 +105,11 @@ function seed(d: Database): void {
   log(d, "AS400", "N901AS", at(-3, 20), sea);
   log(d, "AS400", "N902AS", at(-2, 20), sea);
   log(d, "AS400", "N401AS", at(-1, 20), sea);
-  // A single day: a swap as easily as a habit.
-  log(d, "AS500", "N903AS", at(-1, 21), sea);
+  // A single day, still ahead: nothing held to date, so the band's own share.
+  log(d, "AS500", "N903AS", at(4, 21), sea);
+  // A single day flown, on none of ours: the band among the aircraft we
+  // don't name, as the rest of a number ours have flown reads.
+  log(d, "AS510", "N904AS", at(-1, 21), sea);
   // Two MAX 9 days on the pair, and tomorrow logged on another pair on a -800.
   log(d, "AS600", "N904AS", at(-3, 22), sea);
   log(d, "AS600", "N903AS", at(-2, 22), sea);
@@ -121,6 +125,7 @@ function seed(d: Database): void {
   ).run(at(-3), at(-1));
   for (const [fn, o, dst] of [
     ["AS500", "SEA", "LAX"],
+    ["AS510", "SEA", "LAX"],
     ["AS700", "SEA", "LAX"],
     ["AS700", "LAX", "SEA"],
   ]) {
@@ -175,8 +180,12 @@ describe("Alaska route board: odds by aircraft type from Alaska's chart", () => 
     expect(r.odds_label).toBe("None");
   });
 
-  test("a 737-8 MAX leg reads the chart's share, named tails among it", () => {
-    expect(row(board(db), "AS300").probability).toBeCloseTo(2 / 4, 6);
+  test("a 737-8 MAX leg reads a named tail's departure, and none for the MAX 8s we don't name", () => {
+    // N801AS, which we name, flew one of its departures: a floor. The other
+    // two MAX 8s are ones we don't name, and Alaska's 2 connected are ours.
+    const p = row(board(db), "AS300").probability ?? 0;
+    expect(p).toBeGreaterThan(0);
+    expect(p).toBeLessThan(2 / 4);
   });
 
   test("a leg of two types weighs each day's type", () => {
@@ -190,12 +199,14 @@ describe("Alaska route board: odds by aircraft type from Alaska's chart", () => 
     // (4 connected of the 14 aircraft it counts), else the tails we name.
     expect(row(withChart, "AS500").probability).toBeCloseTo(4 / 14, 6);
     expect(row(without, "AS500").probability).toBeCloseTo(2 / 14, 6);
+    // Alaska's 4 connected less our 2 MAX 8s, of the 12 aircraft we don't name.
+    expect(row(withChart, "AS510").probability).toBeCloseTo(2 / 12, 6);
     // Every E175 has Starlink: the band's own answer stands.
     expect(row(withChart, "AS2100").probability).toBe(1);
     expect(row(withChart, "AS2100").odds_label).toBe(row(without, "AS2100").odds_label);
     const order = withChart.flights.map((f) => f.flight_number);
-    expect(order.indexOf("AS300")).toBeLessThan(order.indexOf("AS100"));
-    expect(order.indexOf("AS100")).toBeLessThan(order.indexOf("AS200"));
+    expect(order.indexOf("AS100")).toBeLessThan(order.indexOf("AS300"));
+    expect(order.indexOf("AS300")).toBeLessThan(order.indexOf("AS200"));
   });
 
   test("the note names the chart and its date; without one it is unchanged", () => {
@@ -214,7 +225,7 @@ describe("Alaska route board: odds by aircraft type from Alaska's chart", () => 
     expect(res.status).toBe(200);
     const text = readableText(await res.text());
     expect(text).toContain("~40%");
-    expect(text).toContain("~50%");
+    expect(text).toContain("~20%");
     expect(text).toContain("None");
     expect(text).toContain("from Alaska's own chart (");
   });
@@ -317,7 +328,9 @@ describe("Alaska flight answers match the route board's odds", () => {
     const html = await res.text();
     expect(html).toContain("About 40% of the aircraft that fly it have Starlink.");
     const text = readableText(html);
-    expect(text).toContain("The 737 MAX 9 is on all 3 departures whose aircraft type we know.");
+    expect(text).toContain(
+      `The 737 MAX 9 is on all 3 departures looked up since ${formatFactDate(day(-3))} whose aircraft type we know.`
+    );
     expect(text).toContain("counts 2 of its 5 737 MAX 9s as connected");
   });
 });
@@ -404,15 +417,17 @@ describe("Alaska's mainline share comes from Alaska's own chart", () => {
   });
 
   test("a leg seen once on a type reads the number's typed departures, as its page does", async () => {
+    // MAX 8s we don't name, which Alaska's count leaves none for.
     const r = row(board(db), "AS700");
-    expect(r.probability).toBeCloseTo(2 / 4, 6);
+    expect(r.probability).toBe(0);
     expect(r.fleet_share).toBeNull();
     expect(legOfPage(r.page)).toEqual({ origin: "SEA", destination: "LAX" });
     const scoped = await page(db, r.page);
     const whole = await page(db, "/check-flight/AS700");
     for (const text of [scoped, whole]) {
-      expect(text).toContain("About 50% of the aircraft that fly it have Starlink.");
       expect(text).toContain("counts 2 of its 4 737 MAX 8s as connected");
+      // Both connected MAX 8s are ones we name, and none of them flew it.
+      expect(text).toContain("That leaves none connected among the 2 we don't name.");
     }
     expect(scoped).toContain("on any of its routes");
   });

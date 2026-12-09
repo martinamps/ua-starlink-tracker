@@ -405,6 +405,7 @@ import {
   planRoute,
   predictLegOrFlight,
   routeBaseline,
+  starlinkFlown,
   storedUnreadAircraft,
   subfleetBreakdown,
   warmPlanner,
@@ -4753,6 +4754,7 @@ function buildFlightFacts(
     observedSince: history.first_checked_at,
     prediction: permalinkPrediction(reader, cfg, flightNumber, leg),
     typeRule: permalinkTypeRule(reader, cfg, flightNumber, leg),
+    ...withStarlinkFlown(permalinkStarlinkFlown(reader, cfg, flightNumber, leg)),
     aircraftTypes: history.aircraft_types,
     lastStarlink: history.last_starlink
       ? { tail: history.last_starlink.tail_number, checked_at: history.last_starlink.checked_at }
@@ -4865,6 +4867,23 @@ const quotedCount = (c: { connected: number; total: number; asOf: string }) => (
   total: c.total,
   asOf: c.asOf,
 });
+
+/** Present only when set, so an airline without it serves the facts as before. */
+const withStarlinkFlown = (flown: FlightFacts["starlinkFlown"]) =>
+  flown ? { starlinkFlown: flown } : {};
+
+function permalinkStarlinkFlown(
+  reader: ScopedReader,
+  cfg: AirlineConfig,
+  flightNumber: string,
+  leg?: LegQuery
+): FlightFacts["starlinkFlown"] {
+  try {
+    return starlinkFlown(cfg, reader, flightNumber, { onLeg: legFilter(leg) });
+  } catch {
+    return null;
+  }
+}
 
 function permalinkTypeRule(
   reader: ScopedReader,

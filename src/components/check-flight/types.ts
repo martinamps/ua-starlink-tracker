@@ -120,6 +120,15 @@ export interface FlightFacts {
     fleetWide?: { per: string; asOf: string } | { per: null; asOf: null };
   } | null;
   aircraftTypes: string[];
+  /** Newest flown departure of the number on a plane we held as Starlink when
+   * it was logged (often our own poll of that plane): a dated fact, not odds.
+   * Set only where the answer is priced by the airline's chart. */
+  starlinkFlown?: {
+    tail: string;
+    aircraftType: string | null;
+    flightNumber: string;
+    depDate: string;
+  } | null;
   /** Newest check that found Starlink on this number: a check time, not a departure. */
   lastStarlink: { tail: string; checked_at: number } | null;
   routes: FlightRouteFact[];

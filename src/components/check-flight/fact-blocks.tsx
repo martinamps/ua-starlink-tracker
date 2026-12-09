@@ -30,8 +30,12 @@ export function FlightFactBlocks({
   scheduledOnDate: boolean;
 }) {
   const fn = flight.flightNumber;
+  const flown = flight.starlinkFlown ?? null;
   const hasHistory =
-    flight.observedTotal > 0 || flight.aircraftTypes.length > 0 || flight.lastStarlink !== null;
+    flight.observedTotal > 0 ||
+    flight.aircraftTypes.length > 0 ||
+    flight.lastStarlink !== null ||
+    flown !== null;
   const pred = flight.prediction;
   const modelled = !!pred && pred.n_observations > 0;
   const checked = flight.observedTotal > 0;
@@ -99,6 +103,7 @@ export function FlightFactBlocks({
                 {shortDate(last.checked_at)}.
               </p>
             )}{" "}
+            {flown && <StarlinkFlownLine site={site} flown={flown} />}{" "}
             {flight.aircraftTypes.length > 0 && (
               <p>
                 Aircraft seen on {fn}:{" "}
@@ -282,5 +287,32 @@ function UnheldRow({ fn, d }: { fn: string; d: UnheldDeparture }) {
         </a>
       </li>{" "}
     </>
+  );
+}
+
+/** "N845AK, a 737 MAX 8 with Starlink, flew AS619 on Dec 3, 2026." A day's
+ * fact: our own polls follow these planes, so it says nothing of how often. */
+function StarlinkFlownLine({
+  site,
+  flown,
+}: {
+  site: SiteConfig;
+  flown: NonNullable<FlightFacts["starlinkFlown"]>;
+}) {
+  const href = tailHref(site, flown.tail);
+  const tail = <span className="font-mono">{flown.tail}</span>;
+  const type = flown.aircraftType ? aircraftName(flown.aircraftType) : null;
+  const what = type ? `${/^[AE]/.test(type) ? "an" : "a"} ${type}` : "a plane";
+  return (
+    <p id="starlink-flown">
+      {href ? (
+        <a href={href} className={LINK}>
+          {tail}
+        </a>
+      ) : (
+        tail
+      )}
+      {`, ${what} with Starlink, flew ${flown.flightNumber} on ${shortDate(flown.depDate)}.`}
+    </p>
   );
 }

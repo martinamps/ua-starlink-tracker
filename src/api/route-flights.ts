@@ -10,7 +10,7 @@
  * board's one-line note says so once, not every row.
  */
 
-import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
+import { aircraftName } from "../airlines/aircraft-families";
 import { buildAirlineFlightNumberVariants } from "../airlines/flight-number";
 import type { AirlineConfig } from "../airlines/registry";
 import { formatFactDate } from "../airlines/rollout-facts";
@@ -26,7 +26,6 @@ import {
   zonedMinutes,
   zonedWeekday,
 } from "../components/ui/format";
-import type { AirlineTypeCount } from "../database/airline-count";
 import type { ScopedReader } from "../database/reader";
 import type { RouteFlightLeg } from "../database/route-flights";
 import {
@@ -47,12 +46,12 @@ import {
   type CarrierPrediction,
   USUAL_TIME_DAYS,
   carrierPrediction,
-  chartDaysShare,
   flownPairs,
   isBandShare,
   legAsPrediction,
   predictLeg,
   predictLegDraws,
+  sightedLegShare,
 } from "../scripts/starlink-predictor";
 import { airportTimezone, flightDateWindow, isRealIsoDate } from "../utils/airport-tz";
 import { normalizeAirportCode, verdictSummary } from "./check-flight-core";
@@ -327,26 +326,28 @@ function fleetShare(cfg: AirlineConfig, answer: CarrierPrediction): RouteFleetSh
 }
 
 /**
- * A leg's odds by aircraft type from the airline's own chart, for a number
- * whose band mixes types the chart counts apart (Alaska's mainline: 737-9 MAX
- * 24 of 80, 737-800 none): chartDaysShare over the leg's days, the rule the
- * flight answer prices the number by. Null, leaving the flight's own answer,
- * for a fixed band, a type the chart doesn't count, or fewer than two typed days.
+ * A leg's odds from its own departures (sightedLegShare), the rule the flight
+ * answer prices the number by: how often a Starlink plane flew it, and the
+ * types lookups found on the rest at the airline's own chart (Alaska's
+ * mainline: 737-9 MAX 24 of 80, 737-800 none). Null, leaving the flight's own
+ * answer, for a fixed band or a leg whose departures give no estimate.
  */
 function chartLegShare(
   cfg: AirlineConfig,
+  reader: ScopedReader,
   flightNumber: string,
-  days: readonly RouteFlightLeg[],
-  typeLine: (family: string) => AirlineTypeCount | null
+  origin: string,
+  destination: string,
+  nowSec: number
 ): { share: number; asOf: string } | null {
   if (!cfg.officialTracker || cfg.flightHistoryModel) return null;
-  const band = cfg.subfleets.find((s) => s.match(flightNumber));
-  if (!band?.families || band.penetrationOverride != null) return null;
-  const families = days
-    .map((d) => normalizeAircraftType(d.aircraft_type))
-    .filter((f) => f !== "unknown" && f !== "other");
-  const byType = chartDaysShare(families, typeLine);
-  return byType ? { share: byType.share, asOf: byType.lines[0].asOf } : null;
+  return sightedLegShare(
+    cfg,
+    reader,
+    flightNumber,
+    (o, d) => normalizeAirportCode(o) === origin && normalizeAirportCode(d) === destination,
+    nowSec * 1000
+  );
 }
 
 /** A row's answer page: the board's date, and this leg's scope for a number
@@ -493,11 +494,6 @@ export function buildRouteFlightBoard(
   const numbers = new Set<string>([...legsByFlight.keys(), ...sightings.keys()]);
 
   const today = zone ? zonedIsoDate(nowSec, zone) : isoDateDaysAgo(0, nowSec);
-  const typeLines = new Map<string, AirlineTypeCount | null>();
-  const typeLine = (family: string) => {
-    if (!typeLines.has(family)) typeLines.set(family, reader.getAirlineTypeCount(family));
-    return typeLines.get(family) ?? null;
-  };
   let chartDate: string | null = null;
   const rows: Array<RouteFlightRow & { minutes: number }> = [];
   for (const fn of numbers) {
@@ -521,7 +517,7 @@ export function buildRouteFlightBoard(
           (d) => d.departure_time > nowSec && d.departure_time <= nowSec + DEPARTURE_WINDOW_SEC
         );
     const assignment = shown ? assignmentOf(shown, zone, nowSec) : null;
-    const chart = chartLegShare(cfg, fn, days, typeLine);
+    const chart = chartLegShare(cfg, reader, fn, origin, destination, nowSec);
     if (chart) chartDate = chart.asOf;
     const odds = legOdds(
       cfg,
