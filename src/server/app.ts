@@ -249,6 +249,7 @@ import {
   flightAnswerKey,
   starlinkFlip,
 } from "../components/check-flight/answer-key";
+import { answersNothingOwn } from "../components/check-flight/evidence";
 import { firmDescription } from "../components/check-flight/firm-lead";
 import {
   type FlightScoreFigures,
@@ -3113,14 +3114,24 @@ const sitemap: Handler = (ctx) => {
   // changed, not the last refresh: a stamp that moves every few minutes
   // teaches crawlers to ignore it.
   const changedIso = (sec: number) => (sec ? new Date(sec * 1000).toISOString() : undefined);
+  // A flight page that answered from nothing of its own for a whole wait
+  // stays served but unlisted (flight-answers.ts); recordAnswers still reads
+  // it every hour, so it comes back once it has something.
+  const thinFlights =
+    site.features.checkFlightPage && tenantConfig(tenant)
+      ? reader.getThinFlightPages()
+      : new Set<string>();
   const flightEntries =
     site.features.checkFlightPage && tenantConfig(tenant)
-      ? reader.getSitemapFlights().map((f) => ({
-          path: `/check-flight/${f.flight_number}`,
-          changefreq: "weekly",
-          priority: "0.6",
-          lastmod: changedIso(f.changed_at),
-        }))
+      ? reader
+          .getSitemapFlights()
+          .filter((f) => !thinFlights.has(f.flight_number))
+          .map((f) => ({
+            path: `/check-flight/${f.flight_number}`,
+            changefreq: "weekly",
+            priority: "0.6",
+            lastmod: changedIso(f.changed_at),
+          }))
       : [];
   const routeEntries =
     site.features.routePlannerPage && tenantConfig(tenant)
@@ -5737,6 +5748,11 @@ const checkFlightPage: Handler = async (ctx) => {
     countShareShown(ctx, dated, facts);
     const flown = flownAnswer(ctx, cfg, reader, dated, facts);
     const flownReports = pageReportLegs(ctx, cfg, reader, shown, flown);
+    // Out of search only while both hold: the stored answer drew on nothing
+    // of this flight's own for a whole wait, and the live one still does. A
+    // page that gains its own evidence indexes on this read, not the next
+    // hourly pass. A dated page answers for its date and keeps its rule.
+    const thin = !date && answersNothingOwn(facts) && reader.isThinFlightPage(fn);
     return renderSubPage(
       ctx,
       CheckFlightPage,
@@ -5744,8 +5760,10 @@ const checkFlightPage: Handler = async (ctx) => {
       {
         ...flightPageMeta(ctx, reader, fn, cfg, facts, dated, legParse.leg),
         ...flownPageLines(flown),
+        ...(thin ? { robotsMeta: "noindex, follow" } : {}),
       },
       {
+        ...(thin ? { noindex: true } : {}),
         flight: {
           ...facts,
           aircraftTypeLinks: aircraftTypeLinks(ctx, facts.aircraftTypes),
@@ -9598,13 +9616,18 @@ export function createApp(
     for (const { site, airline: cfg } of liveAirlineSites()) {
       if (!site.features.checkFlightPage) continue;
       const reader = getReader(cfg.code);
-      const answers: Array<{ flight_number: string; answer: string }> = [];
+      const answers: Array<{ flight_number: string; answer: string; thin: boolean }> = [];
+      // Unfiltered: an unlisted page must still be read, or it never comes back.
       const flights = reader.getSitemapFlights();
       for (let i = 0; i < flights.length; i++) {
         const fn = flights[i].flight_number;
         try {
           const facts = buildFlightFacts(reader, cfg, fn, buildFlightLookupVariants(cfg, fn));
-          answers.push({ flight_number: fn, answer: flightAnswerKey(facts) });
+          answers.push({
+            flight_number: fn,
+            answer: flightAnswerKey(facts),
+            thin: answersNothingOwn(facts),
+          });
         } catch (err) {
           logError(`Flight answer key failed for ${fn}`, err);
         }
