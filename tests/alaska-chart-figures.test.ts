@@ -14,9 +14,11 @@ import { unixNow } from "../src/database/sql/windows";
 import { runAlaskaTrackerSync } from "../src/scripts/alaska-tracker";
 import { subfleetBreakdown } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
+import { chartPace } from "../src/utils/install-rate";
 import { bodyOf, makeSyntheticDb, readableText } from "./helpers";
 
 const HUB = SITES.airline.canonicalHost;
+const AS_HOST = SITES.alaska.canonicalHost;
 const text = async (d: Database, path: string, host: string) => {
   const { status, text: body } = await bodyOf(createApp(d), path, host);
   expect(status, `${host}${path}`).toBe(200);
@@ -37,10 +39,20 @@ const CHART: Array<[string, string, string]> = [
   ["Boeing 737-9 MAX", "2", "3"],
 ];
 const CHART_DAY = day(-2);
-const chartHtml = () =>
-  `<p>This chart was last updated on ${newsroom(CHART_DAY)}, and is refreshed monthly.</p>
+// The chart before it, 38 days earlier: only the E175s and one MAX 8 then,
+// 4 of 17. 7 - 4 over 38 days is a rise of about 2.4 a month.
+const EARLIER: Array<[string, string, string]> = [
+  ["Embraer 175", "3", "Update complete"],
+  ["Boeing 737-800", "-", "2"],
+  ["Boeing 737-8 MAX", "1", "3"],
+  ["Boeing 737-900 ER", "-", "3"],
+  ["Boeing 737-9 MAX", "-", "5"],
+];
+const EARLIER_DAY = day(-40);
+const chartHtml = (rows = CHART, asOf = CHART_DAY) =>
+  `<p>This chart was last updated on ${newsroom(asOf)}, and is refreshed monthly.</p>
 <table aria-label="Starlink tracker"><thead><tr><th>Aircraft type</th><th>Connected</th><th>Pending update</th></tr></thead>
-<tbody>${CHART.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+<tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
 
 const now = unixNow();
 
@@ -75,6 +87,7 @@ let noChart: Database;
 beforeAll(async () => {
   db = makeSyntheticDb();
   seed(db);
+  await runAlaskaTrackerSync(db, async () => chartHtml(EARLIER, EARLIER_DAY));
   await runAlaskaTrackerSync(db, async () => chartHtml());
   noChart = makeSyntheticDb();
   seed(noChart);
@@ -129,4 +142,45 @@ describe("the hub home's Alaska row", () => {
   test("without a chart, only our count", async () => {
     expect(await text(noChart, "/", HUB)).not.toContain("own chart counts");
   });
+});
+
+describe("the install pace page", () => {
+  // Alaska's target: half of the 402 its own statement implies, 201.
+  const TO_GO_CHART = `${201 - 7} to go`;
+  const TO_GO_NAMED = `${201 - 2} to go`;
+
+  test("the pace is the chart's own rise, between two of its dates", () => {
+    const pace = chartPace([
+      { asOf: EARLIER_DAY, connected: 4 },
+      { asOf: CHART_DAY, connected: 7 },
+    ]);
+    expect(pace).toEqual({ monthly: 2.4, from: EARLIER_DAY, to: CHART_DAY });
+    // One chart, or two too close together, measure no pace.
+    expect(chartPace([{ asOf: CHART_DAY, connected: 7 }])).toBeNull();
+    expect(
+      chartPace([
+        { asOf: day(-10), connected: 5 },
+        { asOf: CHART_DAY, connected: 7 },
+      ])
+    ).toBeNull();
+  });
+
+  for (const [where, host] of [
+    ["Alaska's own page", AS_HOST],
+    ["the hub's page", HUB],
+  ] as const) {
+    test(`${where} measures Alaska's targets on Alaska's own chart`, async () => {
+      const page = await text(db, "/install-rate", host);
+      expect(page).toContain(TO_GO_CHART);
+      expect(page).not.toContain(TO_GO_NAMED);
+      expect(page).toContain("Alaska's own chart of");
+      expect(page).toContain("about 2 a month between Alaska's own charts of");
+    });
+
+    test(`${where} without a chart keeps our count and our pace`, async () => {
+      const page = await text(noChart, "/install-rate", host);
+      expect(page).toContain(TO_GO_NAMED);
+      expect(page).not.toContain("own chart");
+    });
+  }
 });

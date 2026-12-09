@@ -157,9 +157,11 @@ function TargetRow({
         <p className="mt-1 text-xs text-muted">
           {p.derivedFromStated && p.target.statedFleet
             ? `${fmt(p.targetCount)} is ${probLabel(p.target.fractionOfTracked ?? 1).toLowerCase()} of the ${fmt(p.derivedFrom)} aircraft ${shortName}'s ${p.target.statedFleet.basis} implies.`
-            : p.target.fractionOfTracked === 1
-              ? `Fleet size is our count, not ${shortName}'s.${exclusionNote ? ` ${exclusionNote}` : ""}`
-              : `${fmt(p.targetCount)} is ${probLabel(p.target.fractionOfTracked ?? 1).toLowerCase()} of our count of ${fmt(p.derivedFrom)}, not ${shortName}'s figure.`}
+            : p.scope.chart
+              ? `${fmt(p.targetCount)} is ${probLabel(p.target.fractionOfTracked ?? 1).toLowerCase()} of the ${fmt(p.derivedFrom)} aircraft on ${p.scope.label}.`
+              : p.target.fractionOfTracked === 1
+                ? `Fleet size is our count, not ${shortName}'s.${exclusionNote ? ` ${exclusionNote}` : ""}`
+                : `${fmt(p.targetCount)} is ${probLabel(p.target.fractionOfTracked ?? 1).toLowerCase()} of our count of ${fmt(p.derivedFrom)}, not ${shortName}'s figure.`}
         </p>
       )}
       <p className="mt-1 text-xs text-muted">
@@ -206,12 +208,23 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
         {stats.rosterDisagrees || a.headlineParts ? "" : ` (${pct(stats.equipped, stats.total)})`}{" "}
         have Starlink.
         {a.headlineParts && ` That is ${a.headlineParts}.`}
+        {stats.chartCount && (
+          <>
+            {" "}
+            {stats.chartCount.per}'s own chart of {formatFactDate(stats.chartCount.asOf)} counts{" "}
+            <StatInline n={stats.chartCount.connected} /> of {fmt(stats.chartCount.total)}, aircraft
+            no source names by tail included; the targets below are measured on it.
+          </>
+        )}
         {/* With a target, the pace sits in the bullets below; say it once. */}
         {stats.paceMonthly !== null && !gap && !closing && (
           <>
             {" "}
-            Installs have averaged about <StatInline n={Math.round(stats.paceMonthly)} /> a month
-            over {paceWindowText(stats)}.
+            {stats.paceBasis
+              ? `${stats.paceBasis.per}'s count has risen`
+              : "Installs have averaged"}{" "}
+            about <StatInline n={Math.round(stats.paceMonthly)} /> a month{" "}
+            {stats.paceBasis ? "between" : "over"} {paceWindowText(stats)}.
           </>
         )}
       </p>
@@ -301,14 +314,21 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
 function singleDek(a: AirlineInstallRate): string {
   const gap = nearestPaceGap(a.stats);
   const [closing] = closingTargets(a.stats);
+  // A pace off the airline's own charts is its count rising, said as its own.
+  const installing = (n: number) =>
+    a.stats.paceBasis
+      ? `By ${a.shortName}'s own charts, it is installing about ${fmt(n)} aircraft a month.`
+      : `${a.shortName} is installing about ${fmt(n)} aircraft a month.`;
   if (closing && a.stats.paceMonthly !== null) {
-    return `${a.shortName} is installing about ${fmt(a.stats.paceMonthly)} aircraft a month. ${fmt(closing.targetCount)} by ${formatFactDate(closing.target.deadline)} is ${fmt(closing.remaining)} away.`;
+    return `${installing(a.stats.paceMonthly)} ${fmt(closing.targetCount)} by ${formatFactDate(closing.target.deadline)} is ${fmt(closing.remaining)} away.`;
   }
   if (gap) {
-    return `${a.shortName} is installing about ${fmt(gap.actual)} aircraft a month. ${fmt(gap.target.targetCount)} by ${formatFactDate(gap.target.target.deadline)} needs ${fmt(gap.needed)} a month.`;
+    return `${installing(gap.actual)} ${fmt(gap.target.targetCount)} by ${formatFactDate(gap.target.target.deadline)} needs ${fmt(gap.needed)} a month.`;
   }
   if (a.stats.paceMonthly !== null) {
-    return `${a.shortName} is installing Starlink on about ${fmt(a.stats.paceMonthly)} aircraft a month.`;
+    return a.stats.paceBasis
+      ? installing(a.stats.paceMonthly)
+      : `${a.shortName} is installing Starlink on about ${fmt(a.stats.paceMonthly)} aircraft a month.`;
   }
   return `How fast ${a.name} is installing Starlink, against its stated targets.`;
 }
@@ -457,9 +477,12 @@ export default function InstallRatePage({
 
       <section className={SECTION}>
         <p className="text-center text-xs text-muted">
-          Pace is the average of the last full months, named beside each figure. A month given for a
-          target is that pace carried forward unchanged, not a forecast: no finish date of ours has
-          been tested against past installs.
+          Pace is the average of the last full months, named beside each figure
+          {airlines.some((a) => a.stats.paceBasis)
+            ? "; where it is an airline's own count, that count's rise between two of its charts, named beside it"
+            : ""}
+          . A month given for a target is that pace carried forward unchanged, not a forecast: no
+          finish date of ours has been tested against past installs.
           {site.features.methodologyPage && (
             <>
               {" "}

@@ -447,6 +447,7 @@ import {
 import { deadlinePassed } from "../utils/deadline";
 import { article } from "../utils/grammar";
 import {
+  chartPace,
   computeInstallRate,
   excludeMassWriteDays,
   hasInstallRateContent,
@@ -3900,6 +3901,28 @@ function airlineInstallRate(
     tenantScope && programme
       ? { equipped: programme.equipped, total: programme.total }
       : { equipped: r.countStarlinkPlanes(), total: r.getTotalCount() };
+  // The airline's own chart, where it leads the tails we name: the figure the
+  // page's citation gives (leadCount), so the targets and the pace read it too.
+  const chart = programme
+    ? leadCount({
+        starlinkCount: programme.equipped,
+        totalCount: programme.total,
+        airlineCount: programme.airlineCount,
+      }).own
+    : null;
+  const ownChart = chart
+    ? {
+        per: cfg.shortName,
+        connected: chart.connected,
+        total: chart.total,
+        asOf: chart.asOf,
+        pace: chartPace(
+          r
+            .getChartReadings()
+            .map((c) => ({ asOf: c.asOf, connected: c.types.reduce((n, t) => n + t.connected, 0) }))
+        ),
+      }
+    : null;
   return {
     code: cfg.code,
     name: cfg.name,
@@ -3955,6 +3978,7 @@ function airlineInstallRate(
       // The stored rows are the own-list count (database/day-counts.ts), not
       // a programme's headline: such a site states no day from them.
       dayCounts: programme ? [] : r.getDayCounts(),
+      ownChart,
       nowMs,
     }),
   };
