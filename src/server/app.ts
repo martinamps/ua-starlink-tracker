@@ -1219,19 +1219,48 @@ const apiData: Handler = ({ reader }) => {
 const sharedPct = (n: number, total: number, rosterIsProgramScope = true) =>
   denominatorIsPublishable(n, total, rosterIsProgramScope) ? pctWhole(n, total) : null;
 
+// `installed` stays the aircraft we name, on every key that has it. Where the
+// airline's own chart counts aircraft no source names by tail (Alaska's
+// 737-9 MAXs), `airlineCount` sits beside it, at the airline and on each type
+// the chart has a line for: the chart's own count, total and date. Added keys
+// only, and only where a chart passes its bounds, so United's answer is
+// unchanged.
 const apiFleetSummary: Handler = ({ getReader }) => {
   const airlines = publicAirlines().map((cfg) => {
     const r = getReader(cfg.code);
     const installed = r.getStarlinkPlanes().length;
     const total = r.getTotalCount();
-    const families = r.getFleetPageData().families.map((f) => ({
-      family: f.family,
-      body: f.body,
-      installed: f.starlink,
-      total: f.total,
-      percentage: sharedPct(f.starlink, f.total),
-      ...(f.outsideProgramme ? { excluded: true, label: f.outsideProgramme.label } : {}),
-    }));
+    const families = r.getFleetPageData().families.map((f) => {
+      const chart = cfg.officialTracker ? r.getAirlineTypeCount(f.family) : null;
+      return {
+        family: f.family,
+        body: f.body,
+        installed: f.starlink,
+        total: f.total,
+        percentage: sharedPct(f.starlink, f.total),
+        ...(f.outsideProgramme ? { excluded: true, label: f.outsideProgramme.label } : {}),
+        ...(chart
+          ? {
+              airlineCount: {
+                installed: chart.connected,
+                total: chart.total,
+                percentage: sharedPct(chart.connected, chart.total),
+                asOf: chart.asOf,
+              },
+            }
+          : {}),
+      };
+    });
+    const programme = r.getProgrammeHeadline();
+    // The chart where it leads, as the airline's own site headlines it: over
+    // its whole programme, a partner's aircraft included.
+    const own = programme
+      ? leadCount({
+          starlinkCount: programme.equipped,
+          totalCount: programme.total,
+          airlineCount: programme.airlineCount,
+        }).own
+      : null;
     return {
       code: cfg.code,
       name: cfg.name,
@@ -1239,6 +1268,18 @@ const apiFleetSummary: Handler = ({ getReader }) => {
       total,
       percentage: sharedPct(installed, total, cfg.rollout.rosterIsProgramScope),
       families,
+      ...(own
+        ? {
+            airlineCount: {
+              installed: own.connected,
+              total: own.total,
+              percentage: sharedPct(own.connected, own.total),
+              asOf: own.asOf,
+              source: own.sourceLabel,
+              url: own.url,
+            },
+          }
+        : {}),
     };
   });
   return json({ airlines, generatedAt: new Date().toISOString() }, { cache: CACHE.fiveMinutes });

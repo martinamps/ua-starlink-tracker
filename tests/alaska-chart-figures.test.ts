@@ -16,7 +16,7 @@ import { runAlaskaTrackerSync } from "../src/scripts/alaska-tracker";
 import { subfleetBreakdown } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
 import { chartPace } from "../src/utils/install-rate";
-import { bodyOf, makeSyntheticDb, mcpInitialize, mcpTool, readableText } from "./helpers";
+import { bodyOf, jsonOf, makeSyntheticDb, mcpInitialize, mcpTool, readableText } from "./helpers";
 
 const HUB = SITES.airline.canonicalHost;
 const AS_HOST = SITES.alaska.canonicalHost;
@@ -221,5 +221,46 @@ describe("the assistant connection on Alaska's host", () => {
     expect(text).not.toContain("own count");
     expect(text).not.toContain("own chart");
     expect(await reality(noChart)).toContain("• Mainline: 14% Starlink\n");
+  });
+});
+
+describe("/api/fleet-summary", () => {
+  type Count = { installed: number; total: number; percentage: number | null; asOf: string };
+  type Row = {
+    code: string;
+    installed: number;
+    total: number;
+    airlineCount?: Count & { source: string; url: string };
+    families: Array<{ family: string; installed: number; total: number; airlineCount?: Count }>;
+  };
+  const alaska = async (d: Database) => {
+    const { airlines } = (await jsonOf(createApp(d), "/api/fleet-summary", HUB)) as {
+      airlines: Row[];
+    };
+    const row = airlines.find((a) => a.code === "AS");
+    if (!row) throw new Error("no Alaska row");
+    return { row, airlines };
+  };
+
+  test("adds Alaska's own count beside the aircraft we name, at the airline and by type", async () => {
+    const { row } = await alaska(db);
+    // `installed` stays the aircraft we name: fewer than the chart counts.
+    expect(row.installed).toBeLessThan(row.airlineCount?.installed ?? 0);
+    expect(row.airlineCount).toMatchObject({ installed: 7, total: 17, percentage: 41 });
+    expect(row.airlineCount?.asOf).toBe(CHART_DAY);
+    expect(typeof row.airlineCount?.url).toBe("string");
+    const max9 = row.families.find((f) => f.family === "B737-MAX9");
+    expect(max9?.installed).toBe(0);
+    expect(max9?.airlineCount).toEqual({ installed: 2, total: 5, percentage: 40, asOf: CHART_DAY });
+  });
+
+  test("without a chart, and for every other airline, no key is added", async () => {
+    const { row } = await alaska(noChart);
+    expect(row.airlineCount).toBeUndefined();
+    for (const f of row.families) expect(f.airlineCount, f.family).toBeUndefined();
+    for (const a of (await alaska(db)).airlines.filter((x) => x.code !== "AS")) {
+      expect(a.airlineCount, a.code).toBeUndefined();
+      for (const f of a.families) expect(f.airlineCount, `${a.code} ${f.family}`).toBeUndefined();
+    }
   });
 });
