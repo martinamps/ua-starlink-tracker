@@ -306,13 +306,16 @@ describe("the home's mainline sentence follows the chart as the rollout goes on"
   test("our own count stays by tail in the panel while the sentence follows the chart", async () => {
     const few = await homeOf(await rollout([12, 4, 0]));
     const most = await homeOf(await rollout([30, 50, 50]));
-    // Up to the dated opening line, which carries Alaska's own count beside ours.
+    // Up to the dated opening line. Where Alaska's chart leads, the title and
+    // the heading give its figure as Alaska's; apart from that figure, the
+    // two pages above the sentence are the same.
     const title = (t: string) => t.slice(0, t.search(/As of [A-Z][a-z]+ \d/));
+    const figureless = (t: string) => title(t).replace(/\d[\d,]* of \d[\d,]*/g, "N of M");
     expect(most).toContain("12 of 200 mainline jets");
     expect(few).toContain("12 of 200 mainline jets");
-    // Everything above the sentence (title, heading) is the same page.
     expect(title(most).length).toBeGreaterThan(0);
-    expect(title(most)).toBe(title(few));
+    expect(title(most)).toContain("per Alaska");
+    expect(figureless(most)).toBe(figureless(few));
   });
 
   test("named tails alone past half need no credit to the chart", async () => {

@@ -608,13 +608,20 @@ describe("a hostile chart never leads", () => {
     };
   }
 
-  /** The title, the H1 and the badge carry our named count, whatever the chart says. */
+  /** The title and the H1 give the count the panel leads with: Alaska's,
+   * named as Alaska's, only where its chart passes every bound and leads;
+   * else ours. The badge, with no room for an owner, keeps our count. */
   function expectOursWhereNoRoom(s: Awaited<ReturnType<typeof surfaces>>, db: Database): void {
     const h = programmeHeadline(db, "AS");
     if (!h) throw new Error("no programme headline");
     const ours = `${h.equipped} of ${h.total}`;
-    expect(s.title).toContain(ours);
-    expect(s.h1).toContain(ours);
+    const chart = programmeHeadlineWithChart(db, "AS")?.airlineCount;
+    const lead = chart?.leads ? `${chart.connected} of ${chart.total}` : ours;
+    for (const text of [s.title, s.h1]) {
+      expect(text).toContain(lead);
+      if (chart?.leads) expect(text).toContain("per Alaska");
+      else expect(text).not.toContain("per Alaska");
+    }
     expect(s.badge).toContain(ours);
   }
 
@@ -627,7 +634,7 @@ describe("a hostile chart never leads", () => {
     expect(s.home).not.toContain("alert(1)");
   }
 
-  test("a good chart leads the panel with its owner and date; title, H1 and badge stay ours", async () => {
+  test("a good chart leads the panel, title and H1 with its owner, the description with its date; the badge stays ours", async () => {
     const db = await site();
     const chart = programmeHeadlineWithChart(db, "AS")?.airlineCount;
     if (!chart?.leads) throw new Error("the good chart should lead");
@@ -645,7 +652,7 @@ describe("a hostile chart never leads", () => {
     expect(s.cite).toContain(theirs);
     expect(s.cite).toContain("Alaska's own count, as of");
     expect(s.llms).toContain(`${theirs} ${ownCountAsOf(chart)}`);
-    for (const text of [s.title, s.h1, s.badge]) expect(text).not.toContain(theirs);
+    expect(s.badge).not.toContain(theirs);
   });
 
   // [name, the page the tracker reads next, whether that read is refused outright]
