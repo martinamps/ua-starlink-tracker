@@ -1830,12 +1830,12 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     iata: "WN",
     status: "installing",
     statusLabel: "Installing",
-    // 47 of ~800 aircraft at the last count: an unqualified "Yes" would be the
+    // 100 of ~800 aircraft at the last count: an unqualified "Yes" would be the
     // wrong answer for most Southwest passengers. The headline carries the
     // dated plan rather than the count, which goes stale at the next install.
     headline: "Does Southwest Have Starlink? Rolling Out — Whole Fleet Announced for Fall 2027",
     summary:
-      "47 aircraft had Starlink on October 15, 2026, when Southwest expected more than 200 by the end of 2026 and every aircraft, including the older 737-700s, by fall 2027. We hold no later count. Free for Rapid Rewards members via T-Mobile.",
+      "Southwest said on December 2, 2026 that 100 of its aircraft had Starlink. On October 15, 2026 it had 47 and expected more than 200 by the end of 2026, with every aircraft, including the older 737-700s, by fall 2027. Free for Rapid Rewards members via T-Mobile.",
     facts: [
       {
         // The type is not in this source — Upgraded Points names the tail and
@@ -1885,11 +1885,11 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         goals: [
           {
             by: "2026-10-31",
-            since: "We hold no later count from Southwest.",
+            since: "Southwest said on December 2, 2026 that 100 aircraft had Starlink.",
           },
           {
             by: "2026-12-31",
-            since: "We hold no later count from Southwest.",
+            since: "Southwest said on December 2, 2026 that 100 aircraft had Starlink.",
           },
           { by: "2027-12-20" },
         ],
@@ -1901,6 +1901,21 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "CAPA, reporting Aviation Week",
           url: "https://centreforaviation.com/news/southwest-airlines-to-complete-starlink-wifi-installation-by-autumn-2027-1376299",
+        },
+      },
+      {
+        fact: "Southwest said on December 2, 2026 that it had rolled out Starlink to 100 aircraft, with plans to equip its entire fleet in fall 2027.",
+        asOf: "2026-12-02",
+        goals: [{ by: "2027-12-20" }],
+        statedCount: {
+          count: 100,
+          counts: "aircraft",
+          by: "airline",
+        },
+        source: {
+          label: "Southwest Airlines (LinkedIn)",
+          url: "https://www.linkedin.com/posts/southwest-airlines_achievement-unlocked-100-starlink-equipped-activity-7533959714813009920-TMdH",
+          by: "airline",
         },
       },
       {
