@@ -7,7 +7,8 @@
  *
  * A clicked arrival, the team's measure: a browser-class GET of a page,
  * answered 200, not a prefetch or prerender, that came from a search engine,
- * an assistant, a social site or our own MCP answer's link. `other` (an
+ * an assistant, a social site, our own MCP answer's link or the Chrome
+ * extension's badge link. `other` (an
  * unnamed referrer or cross-site click) is counted too, as its own `source`,
  * so it can be added or left out at read time.
  *
@@ -47,6 +48,7 @@ export const LANDING_SOURCES = [
   "assistant",
   "social",
   "link",
+  "extension",
   "opensearch",
   "other",
 ] as const;
@@ -54,7 +56,8 @@ export type LandingSource = (typeof LANDING_SOURCES)[number];
 
 /** `visit_source` → `source`, or null for a visit that is no outside arrival
  * (own, direct, none, extension, calendar). Every `social-<network>` is
- * `social`; `mcp-link` is `link`. `opensearch` is a search typed in a
+ * `social`; `mcp-link` is `link`; `extension-link`, a click on the Chrome
+ * extension's badge, is `extension`. `opensearch` is a search typed in a
  * browser's address bar after the browser added our site as a search engine:
  * it stands in for the search visit that person used to make, so it counts. */
 export function landingSource(visit: VisitSource | string): LandingSource | null {
@@ -62,6 +65,7 @@ export function landingSource(visit: VisitSource | string): LandingSource | null
     return visit;
   }
   if (visit === "mcp-link") return "link";
+  if (visit === "extension-link") return "extension";
   if (visit === "social" || visit.startsWith("social-")) return "social";
   return null;
 }

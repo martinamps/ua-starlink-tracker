@@ -407,7 +407,7 @@ describe("the network behind a social arrival", () => {
   test("the set holds social, one value per network, and nothing else that starts with social", () => {
     const social = VISIT_SOURCES.filter((v) => v.startsWith("social"));
     expect([...social].sort()).toEqual(["social", ...NETWORKS.map((n) => `social-${n}`)].sort());
-    expect(VISIT_SOURCES.length).toBe(21);
+    expect(VISIT_SOURCES.length).toBe(22);
     for (const value of VISIT_SOURCES) expect(value).toMatch(/^[a-z-]{3,17}$/);
   });
 
