@@ -50,6 +50,16 @@ export interface AssignedDeparture {
   departureZone: string;
   /** When our data last showed this aircraft on the departure (unix seconds). */
   seenAt: number;
+  /** Set where no list of ours names the aircraft and the airline's own count
+   * for its type is the answer (an unlisted Alaska 737 or 787): then
+   * hasStarlink and verified are false and wifi is null, and the page words
+   * it as that count, never as a no of our own. */
+  byType?: {
+    /** The type's share, below 1: none connected is 0. */
+    probability: number;
+    /** What the count says of this aircraft, in sentences. */
+    counted: string;
+  };
 }
 
 /**

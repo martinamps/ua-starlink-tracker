@@ -182,6 +182,7 @@ import {
   resolveFlightVerdict,
   scheduledFlights,
   shopExitField,
+  slotTypeVerdict,
   slotVerdict,
   storedNoOn,
   verdictAssignment,
@@ -4660,7 +4661,7 @@ function assignedDeparture(
   now: number
 ): AssignedDeparture | null {
   const verdict = slotVerdict(cfg, reader, flightNumber, slot, now);
-  if (!verdict) return null;
+  if (!verdict) return typedDeparture(cfg, reader, flightNumber, slot, now);
   const { hasStarlink, confidence, assignment } = verdictSummary(verdict);
   const departureZone = airportTimezone(slot.departure_airport);
   if (hasStarlink === null || !assignment || !departureZone) return null;
@@ -4678,6 +4679,68 @@ function assignedDeparture(
     seenAt: slot.last_updated,
   };
 }
+
+/**
+ * A slot on a plane no list of ours names, answered by the airline's own
+ * count for its type (slotTypeVerdict), read through verdictSummary like the
+ * dated lookup's answer for that aircraft. Never a yes: a share the count puts
+ * at all of the type is the airline's word, and slotTypeVerdict offers none.
+ */
+function typedDeparture(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  slot: DepartureSlot,
+  now: number
+): AssignedDeparture | null {
+  const verdict = slotTypeVerdict(cfg, reader, flightNumber, slot, now);
+  if (!verdict) return null;
+  const { probability } = verdictSummary(verdict);
+  const departureZone = airportTimezone(slot.departure_airport);
+  const counted = verdict.answer.aircraft?.counted;
+  if (probability === null || probability >= 1 || !counted || !departureZone) return null;
+  if (!slot.arrival_airport || !AIRPORT_CODE_RE.test(slot.arrival_airport)) return null;
+  return {
+    hasStarlink: false,
+    verified: false,
+    tail: slot.tail_number,
+    aircraft: verdict.answer.aircraft?.aircraftType ?? null,
+    wifi: null,
+    origin: slot.departure_airport,
+    destination: slot.arrival_airport,
+    departure: slot.departure_time,
+    departureZone,
+    seenAt: slot.last_updated,
+    byType: { probability, counted },
+  };
+}
+
+/**
+ * The slot the page opens on, of those on the leg asked for: the soonest with
+ * an answer. A slot is passed over only for a plane the roster lap polls and
+ * the counts price no share for (no line for its type yet), returned so the
+ * page can name it as a departure we have no answer for; any other slot with
+ * no answer stops the search, as it always has, and the page opens with odds.
+ */
+function leadSlot(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  slots: readonly DepartureSlot[],
+  now: number
+): { lead: AssignedDeparture | null; passed: DepartureSlot[] } {
+  const passed: DepartureSlot[] = [];
+  for (const slot of slots) {
+    const lead = assignedDeparture(cfg, reader, flightNumber, slot, now);
+    if (lead) return { lead, passed };
+    if (!cfg.rosterPollLap || !reader.isRosterLapTail(slot.tail_number)) break;
+    passed.push(slot);
+  }
+  return { lead: null, passed };
+}
+
+/** The upcoming list's Wi-Fi word for a slot answered by its type's count. */
+const typedWifiLabel = (p: number) => (p <= 0 ? "No Starlink yet" : `${approxShare(p)} chance`);
 
 /** Local dates a logged lookup is read back for: yesterday's, for a departure
  * still to come west of UTC, through the reach of the lookup window. */
@@ -4801,6 +4864,11 @@ function buildFlightFacts(
   const upcoming = [
     ...slots.map((f) => {
       const starlink = f.equipped === 1;
+      // A plane the roster lap polls is on no list of ours: its type's count
+      // is all we hold of its Wi-Fi, never a no of our own.
+      const lapped = !starlink && !!cfg.rosterPollLap && reader.isRosterLapTail(f.tail_number);
+      const typed = lapped ? slotTypeVerdict(cfg, reader, flightNumber, f, now) : null;
+      const share = typed ? verdictSummary(typed).probability : null;
       return {
         departure_airport: f.departure_airport,
         arrival_airport: f.arrival_airport,
@@ -4808,10 +4876,21 @@ function buildFlightFacts(
         departure_local_date: airportLocalDate(f.departure_airport, f.departure_time),
         departure_tz: airportTimezone(f.departure_airport) ?? null,
         tail_number: f.tail_number,
-        aircraft_type: f.aircraft_type ?? null,
+        aircraft_type:
+          f.aircraft_type ??
+          (lapped
+            ? reader.assignedTails.getFleetEntryByTail(f.tail_number)?.aircraft_type
+            : null) ??
+          null,
         airline: f.airline,
         starlink,
-        wifiLabel: starlink ? "Starlink" : upcomingWifiLabel(contradictingWifi(f)),
+        wifiLabel: starlink
+          ? "Starlink"
+          : lapped
+            ? share !== null && share < 1
+              ? typedWifiLabel(share)
+              : "Not known"
+            : upcomingWifiLabel(contradictingWifi(f)),
       };
     }),
     ...stored.map((d) => ({
@@ -4832,14 +4911,18 @@ function buildFlightFacts(
   // lead with currently-scheduled legs). Draws on the same populations as the
   // permalink existence gate, so every link resolves. The reader is always
   // single-airline here — the hub 404s /check-flight/*.
-  // A leg asked for answers from its own next departure, or opens with none.
+  // A leg asked for answers from its own next departure, or opens with none,
+  // past only the roster lap's planes the counts price no share for (leadSlot).
   // With none asked, the page opens on the soonest departure, and that
   // departure's leg leads the routes: the title, description, JSON-LD and
   // share picture all read routes[0], so they name the leg the answer is for.
-  const nextOnLeg = leg ? slots.find((s) => onLeg(s, leg)) : slots[0];
-  const slotAssigned = nextOnLeg
-    ? assignedDeparture(cfg, reader, flightNumber, nextOnLeg, now)
-    : null;
+  const { lead: slotAssigned, passed } = leadSlot(
+    cfg,
+    reader,
+    flightNumber,
+    leg ? slots.filter((s) => onLeg(s, leg)) : slots,
+    now
+  );
   // A logged lookup's aircraft opens the page as a slot's does, and the
   // sooner of the two leads: the departure a reader is likeliest to be on.
   const storedNext =
@@ -4856,7 +4939,7 @@ function buildFlightFacts(
       : (slotAssigned ?? storedNext);
   const unheld =
     opts.unheldDepartures && nextAssigned
-      ? unheldBeforeLead(reader, variants, nextAssigned, leg, now)
+      ? unheldBeforeLead(reader, variants, nextAssigned, leg, now, passed)
       : [];
   if (!leg && nextAssigned) {
     const opened = legOf({

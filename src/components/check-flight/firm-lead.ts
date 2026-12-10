@@ -6,12 +6,16 @@
  * the time the assignment was last seen. When the number is expected to fly
  * sooner on a plane we have no answer for (types.ts, UnheldDeparture), it
  * opens with that departure instead, and the assigned one follows under its
- * date.
+ * date. An aircraft no list of ours names (AssignedDeparture.byType) opens
+ * with its type's count in the same frame: the share as the word, the count
+ * after the aircraft.
  */
 import { aircraftName } from "../../airlines/aircraft-families";
 import { article } from "../../utils/grammar";
 import {
+  capitalize,
   monthDay,
+  sharePhrase,
   utcDateTime,
   utcDayTime,
   zonedDeparture,
@@ -23,6 +27,8 @@ import type { AssignedDeparture, FlightFacts, UnheldDeparture } from "./types";
 function aircraftPhrase(a: AssignedDeparture): string {
   const name = a.aircraft ? aircraftName(a.aircraft) : "aircraft";
   const plane = `${article(name)} ${name}`;
+  // The type's count, said after it, is what this page holds of its Wi-Fi.
+  if (a.byType) return plane;
   if (a.hasStarlink) {
     return a.verified
       ? `${plane} with Starlink Wi-Fi`
@@ -82,11 +88,17 @@ const unheldLeg = (u: UnheldDeparture) =>
 export const firmAnswer = (a: AssignedDeparture, unheld?: UnheldDeparture | null) =>
   unheld
     ? `${unheldWord(unheld)} for ${unheldLeg(unheld)}${zonedLongDate(unheld.expected, unheld.zone)}`
-    : a.hasStarlink
-      ? a.verified
-        ? "Yes"
-        : "Likely yes"
-      : "No";
+    : a.byType
+      ? typeWord(a.byType.probability)
+      : a.hasStarlink
+        ? a.verified
+          ? "Yes"
+          : "Likely yes"
+        : "No";
+
+/** The airline's count for the type, as the dated answer words it: a type
+ * with none connected is "not yet", never our own no. */
+const typeWord = (p: number) => (p <= 0 ? "Not yet" : `${capitalize(sharePhrase(p))} chance`);
 
 export function firmLead(
   flight: FlightFacts,
@@ -95,10 +107,11 @@ export function firmLead(
 ): string {
   const answer = firmAnswer(a, unheld);
   const on = zonedLongDate(a.departure, a.departureZone);
+  const counted = a.byType ? ` ${a.byType.counted}` : "";
   if (unheld) {
-    return `${answer}: ${unheldReason(flight, unheld)}. The next departure we have an answer for, from ${a.origin} to ${a.destination} on ${on}, is assigned ${a.tail}, ${aircraftPhrase(a)}, as of ${utcDateTime(a.seenAt)}.`;
+    return `${answer}: ${unheldReason(flight, unheld)}. The next departure we have an answer for, from ${a.origin} to ${a.destination} on ${on}, is assigned ${a.tail}, ${aircraftPhrase(a)}, as of ${utcDateTime(a.seenAt)}.${counted}`;
   }
-  return `${answer}: as of ${utcDateTime(a.seenAt)}, ${flight.airlineName} flight ${flight.flightNumber} from ${a.origin} to ${a.destination} on ${on} is assigned ${a.tail}, ${aircraftPhrase(a)}.`;
+  return `${answer}: as of ${utcDateTime(a.seenAt)}, ${flight.airlineName} flight ${flight.flightNumber} from ${a.origin} to ${a.destination} on ${on} is assigned ${a.tail}, ${aircraftPhrase(a)}.${counted}`;
 }
 
 /** Said once, right under the lead: the one thing that can make it wrong. */
@@ -126,6 +139,17 @@ export function firmDescription(
   if (unheld) return unheldDescription(flight, a, max, unheld);
   const said = (seen: string) =>
     `${firmAnswer(a)}: as of ${seen}, ${flight.flightNumber} ${a.origin}–${a.destination} on ${zonedShortDate(a.departure, a.departureZone)} is assigned ${a.tail}, ${aircraftPhrase(a)}.`;
+  if (a.byType) {
+    // The count is the answer, so every form keeps it: whole where it fits,
+    // else named by whose it is.
+    const { counted } = a.byType;
+    const forms = [
+      `${said(utcDayTime(a.seenAt))} ${counted}`,
+      `${said(monthDay(a.seenAt))} ${counted}`,
+      `${said(monthDay(a.seenAt))} By the count for its type.`,
+    ];
+    return forms.find((f) => f.length <= max) ?? forms[forms.length - 1];
+  }
   const full = said(utcDayTime(a.seenAt));
   if (`${full} ${SWAP_NOTE}`.length <= max) return `${full} ${SWAP_NOTE}`;
   // A long aircraft name gives up the hour before it gives up its last words.
@@ -146,7 +170,10 @@ function unheldDescription(
       ? flight.flightNumber
       : `${flight.flightNumber} ${unheld.origin}–${unheld.destination}`;
   const why = unheld.named ? "see that date" : "no aircraft yet";
-  const assigned = `${zonedShortDate(a.departure, a.departureZone)}: ${a.origin}–${a.destination} is assigned ${a.tail}, ${aircraftPhrase(a)}`;
+  const byType = a.byType
+    ? ` (${typeWord(a.byType.probability).toLowerCase()}, by its type's count)`
+    : "";
+  const assigned = `${zonedShortDate(a.departure, a.departureZone)}: ${a.origin}–${a.destination} is assigned ${a.tail}, ${aircraftPhrase(a)}${byType}`;
   const seen = monthDay(a.seenAt);
   // Every form names the flight and both legs (the unheld one where a route
   // is named for it): the title beside it names the assigned leg alone. A

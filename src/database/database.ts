@@ -464,6 +464,9 @@ export function setupTables(db: Database) {
   // When the tail's last listing of any source went (noteListingsDropped):
   // a dropped listing keeps a plane off the likely list (likelyTakenBackSql).
   addColumn(db, "united_fleet", "listing_dropped_at", "INTEGER");
+  // When the flight updater last asked for this tail's flights, whatever came
+  // back: the roster lap (getRosterLapTailDue) spaces its tails by it.
+  addColumn(db, "united_fleet", "flights_polled_at", "INTEGER");
 
   if (!tableExists(db, "upcoming_flights")) {
     db.query(
@@ -4228,6 +4231,83 @@ export function getSlowLapTailDue(db: Database, now = unixNow(), tickSec = 0): s
   return null;
 }
 
+/** A roster tail an airline's rosterPollLap covers, with its last poll. */
+interface RosterLapTail {
+  tail_number: string;
+  polled_at: number;
+}
+
+/**
+ * The tails an airline's rosterPollLap polls: its roster's planes of that
+ * subfleet's types that no list of ours names (a listed one is the main
+ * queue's), less freighters and types the programme leaves out. Empty for an
+ * airline with no such lap.
+ */
+function rosterLapTails(db: Database, cfg: AirlineConfig, tail?: string): RosterLapTail[] {
+  const lap = cfg.rosterPollLap;
+  const families = lap ? cfg.subfleets.find((s) => s.key === lap.subfleet)?.families : undefined;
+  if (!families) return [];
+  const rows = db
+    .query(
+      `SELECT uf.tail_number, uf.aircraft_type, COALESCE(uf.flights_polled_at, 0) AS polled_at
+       FROM united_fleet uf
+       WHERE uf.airline = ? ${tail === undefined ? "" : "AND uf.tail_number = ?"}
+         AND NOT EXISTS (SELECT 1 FROM starlink_planes sp WHERE sp.TailNumber = uf.tail_number)`
+    )
+    .all(...(tail === undefined ? [cfg.code] : [cfg.code, tail])) as Array<
+    RosterLapTail & { aircraft_type: string | null }
+  >;
+  return rows
+    .filter((r) => {
+      const family = normalizeAircraftType(r.aircraft_type);
+      return (
+        families.includes(family) &&
+        !isFreighterFamily(family) &&
+        !isOutsideProgramme(cfg.code, family)
+      );
+    })
+    .map(({ tail_number, polled_at }) => ({ tail_number, polled_at }));
+}
+
+/** Whether `tail` is one an airline's rosterPollLap polls. */
+export function isRosterLapTail(db: Database, airline: string, tail: string): boolean {
+  const cfg = AIRLINES[airline];
+  return !!cfg?.rosterPollLap && rosterLapTails(db, cfg, tail).length > 0;
+}
+
+/**
+ * The stalest tail of an airline's roster lap, on getSlowLapTailDue's two
+ * conditions: its own last poll is a lap old, and the airline's newest roster
+ * poll is a slot old (the lap over its tail count), less one tick. So the lap
+ * takes its tail count of polls a lap and no more, spread evenly, from the
+ * first tick after a deploy as after an outage; the rest stay the main
+ * queue's. Read from the table, so a restart changes nothing.
+ */
+export function getRosterLapTailDue(db: Database, now = unixNow(), tickSec = 0): string | null {
+  for (const a of enabledAirlines()) {
+    if (!a.rosterPollLap) continue;
+    const tails = rosterLapTails(db, a);
+    if (tails.length === 0) continue;
+    const lapSec = a.rosterPollLap.hours * 3600;
+    // A stamp ahead of the clock is not the newest poll: counted, it would
+    // hold the whole lap until the clock passed it.
+    const newest = Math.max(0, ...tails.map((t) => (t.polled_at <= now ? t.polled_at : 0)));
+    if (now - newest < lapSec / tails.length - tickSec) continue;
+    const stalest = tails.reduce((a, b) =>
+      b.polled_at < a.polled_at || (b.polled_at === a.polled_at && b.tail_number < a.tail_number)
+        ? b
+        : a
+    );
+    if (now - stalest.polled_at >= lapSec) return stalest.tail_number;
+  }
+  return null;
+}
+
+/** Note a poll of `tail`'s flights on its roster row, whatever it returned. */
+export function stampFlightsPolled(db: Database, tail: string, now = unixNow()): void {
+  db.query("UPDATE united_fleet SET flights_polled_at = ? WHERE tail_number = ?").run(now, tail);
+}
+
 export function updateLastFlightCheck(db: Database, tailNumber: string, success = true) {
   const now = unixNow();
   if (success) {
@@ -4599,11 +4679,20 @@ export function getUnequippedAssignments(
     .all(...q.params) as UnequippedAssignment[];
 }
 
+/**
+ * The next roster tail to check against the airline's site. A tail the
+ * roster lap polls is never one: the site shows which aircraft flies a
+ * flight and not its Wi-Fi, so a read of an unlisted 737 or 787 settles
+ * nothing, and the lap's flights would otherwise add a read for each.
+ */
 export function getNextAlaskaVerifyTarget(
   db: Database,
   airline: "AS" | "HA"
 ): { tail_number: string; aircraft_type: string | null; fleet: string | null } | null {
   const now = unixNow();
+  const cfg = AIRLINES[airline];
+  const lapped = cfg ? rosterLapTails(db, cfg).map((t) => t.tail_number) : [];
+  const skip = lapped.length ? `AND uf.tail_number NOT IN (${placeholders(lapped)})` : "";
   return db
     .query(`
       SELECT uf.tail_number, uf.aircraft_type, uf.fleet
@@ -4615,6 +4704,7 @@ export function getNextAlaskaVerifyTarget(
           SELECT 1 FROM starlink_verification_log l
           WHERE l.tail_number = uf.tail_number AND l.error = 'fetch_failed' AND l.checked_at > ?
         )
+        ${skip}
       ORDER BY uf.verified_at IS NOT NULL, uf.verified_at ASC
       LIMIT 1
     `)
@@ -4622,7 +4712,8 @@ export function getNextAlaskaVerifyTarget(
       airline,
       now - ALASKA_VERIFY_THRESHOLD_HOURS * 3600,
       now,
-      now - ALASKA_FETCH_FAILED_HOLD_HOURS * 3600
+      now - ALASKA_FETCH_FAILED_HOLD_HOURS * 3600,
+      ...lapped
     ) as {
     tail_number: string;
     aircraft_type: string | null;
