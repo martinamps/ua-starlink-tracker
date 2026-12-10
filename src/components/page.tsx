@@ -42,7 +42,6 @@ import { ToolsSection } from "./home/tools";
 import { ClientScriptTag } from "./layout";
 import type { Link } from "./layout";
 import { Eyebrow, LINK, PageHeader, PageShell, Panel, Section, StatInline } from "./layout";
-import { PassengerBanner } from "./passenger-banner";
 import { fmt, longDate, pct } from "./ui/format";
 
 interface PageProps {
@@ -61,7 +60,6 @@ interface PageProps {
   airportDepartures?: AirportDepartures;
   /** An airport's page where it indexes, else null (plain text). */
   airportHref?: (airport: string) => string | null;
-  showPassengerBanner?: boolean;
   installs30d?: number;
   installsPerMonth?: number | null;
   installsPaceWindow?: string;
@@ -232,7 +230,6 @@ export default function Page({
   flightsByTail = {},
   airportDepartures,
   airportHref,
-  showPassengerBanner = false,
   installs30d,
   installsPerMonth,
   installsPaceWindow,
@@ -268,12 +265,7 @@ export default function Page({
   const airline = features.checkFlightPage ? siteAirline(site) : null;
 
   return (
-    <PageShell
-      site={site}
-      currentPath="/"
-      pageLinks={pageLinks}
-      before={showPassengerBanner ? <PassengerBanner site={site} /> : null}
-    >
+    <PageShell site={site} currentPath="/" pageLinks={pageLinks}>
       <PageHeader
         title={<HomeTitle site={site} stats={stats} />}
         answer={content.opening?.(stats, site)}

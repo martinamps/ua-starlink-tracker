@@ -4,13 +4,17 @@
  * stores one row tied to the plane our schedule has on the flight they sent.
  * The server sees every request as coming from a Starlink address (its
  * wrapper writes the header Cloudflare would). No outside request is made.
+ * Then the banner across pages: it follows the visitor past the home page,
+ * asks only about speed once a flight is sent, keeps a close for the day,
+ * comes back the next, and stays up while the flight lookup is slow.
  */
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { type Browser, chromium } from "playwright";
+import { type Browser, type BrowserContext, type Page, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
+import { HOLD_MS, type OnboardState, STATE_KEY } from "../src/client/passenger-banner";
 import { replaceStarlinkPrefixes } from "../src/database/database";
 import { parseGeofeed } from "../src/scripts/starlink-geofeed";
 import { createApp } from "../src/server/app";
@@ -142,4 +146,117 @@ describe.skipIf(!CHROMIUM)("the speed check in a browser", () => {
     expect(rows[0].down_bytes).toBeGreaterThan(64 * 1024);
     await context.close();
   }, 45_000);
+
+  async function onboardPage(): Promise<{ context: BrowserContext; page: Page }> {
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    context.setDefaultTimeout(15_000);
+    await context.route(
+      (url) => url.hostname !== "127.0.0.1",
+      (route) => route.abort()
+    );
+    const page = await context.newPage();
+    // A plane's link, as above.
+    const cdp = await context.newCDPSession(page);
+    await cdp.send("Network.emulateNetworkConditions", {
+      offline: false,
+      latency: 30,
+      downloadThroughput: (40 * 1e6) / 8,
+      uploadThroughput: (10 * 1e6) / 8,
+    });
+    return { context, page };
+  }
+  const at = (path: string) => `http://127.0.0.1:${server.port}${path}`;
+  const state = async (page: Page) =>
+    page.evaluate(
+      (key) => JSON.parse(localStorage.getItem(key) ?? "null"),
+      STATE_KEY
+    ) as Promise<OnboardState | null>;
+
+  test("past the home page: a sent flight turns later pages to its speed check, and a saved check ends the offer for it", async () => {
+    const { context, page } = await onboardPage();
+    await page.goto(at("/fleet"), { waitUntil: "load" });
+    const banner = page.locator("#psgr-banner");
+    await banner.waitFor({ state: "visible" });
+    await page.locator("#psgr-form input[name=flight_number]").fill("UA2030");
+    await page.locator("#psgr-form button[type=submit]").click();
+    await page.locator("#psgr-answer").waitFor({ state: "visible" });
+    expect((await state(page))?.flight).toBe("UA2030");
+
+    await page.goto(at("/check-flight"), { waitUntil: "load" });
+    await banner.waitFor({ state: "visible" });
+    expect(await page.locator("#psgr-title").textContent()).toBe(
+      "How fast is the Wi-Fi on UA2030?"
+    );
+    expect(await page.locator("#psgr-ask").isVisible()).toBe(false);
+    expect(await page.locator("#psgr-on").isVisible()).toBe(true);
+    // Nothing ran on its own on either page.
+    expect(asked.filter((a) => a === "POST /static/speed/sample")).toHaveLength(1);
+
+    await page.locator("#psgr-speed-run").click();
+    await page.locator("#psgr-speed-saved").waitFor({ state: "visible" });
+    expect(await page.locator("#psgr-speed-saved").textContent()).toContain("counts toward");
+    expect((await state(page))?.tested).toBe(true);
+
+    await page.goto(at("/fleet"), { waitUntil: "load" });
+    await page.waitForTimeout(300);
+    expect(await banner.isVisible()).toBe(false);
+
+    // Another flight, sent after "Change flight", is offered afresh.
+    await page.evaluate(([key, value]) => localStorage.setItem(key, value), [
+      STATE_KEY,
+      JSON.stringify({ ...(await state(page)), tested: false }),
+    ] as const);
+    await page.goto(at("/fleet"), { waitUntil: "load" });
+    await banner.waitFor({ state: "visible" });
+    await page.locator("#psgr-change").click();
+    expect(await page.locator("#psgr-title").textContent()).toBe("Are you on a Starlink flight?");
+    await page.locator("#psgr-form input[name=flight_number]").fill("UA1");
+    await page.locator("#psgr-form button[type=submit]").click();
+    await page.locator("#psgr-wait, #psgr-thanks, #psgr-answer").first().waitFor();
+    expect(await state(page)).toMatchObject({ flight: "UA1", tested: false, closed: false });
+    await context.close();
+  }, 60_000);
+
+  test("a close holds for the day and lapses on the next; a slow lookup keeps the box and its speed check", async () => {
+    const { context, page } = await onboardPage();
+    await page.goto(at("/fleet"), { waitUntil: "load" });
+    const banner = page.locator("#psgr-banner");
+    await banner.waitFor({ state: "visible" });
+    await page.locator("#psgr-dismiss").click();
+    expect(await banner.isVisible()).toBe(false);
+    await page.goto(at("/"), { waitUntil: "load" });
+    await page.waitForTimeout(300);
+    expect(await banner.isVisible()).toBe(false);
+
+    const closed = (await state(page)) as OnboardState;
+    expect(closed.closed).toBe(true);
+    await page.evaluate(([key, value]) => localStorage.setItem(key, value), [
+      STATE_KEY,
+      JSON.stringify({ ...closed, at: Date.now() - HOLD_MS - 86_400_000 }),
+    ] as const);
+    await page.goto(at("/fleet"), { waitUntil: "load" });
+    await banner.waitFor({ state: "visible" });
+
+    // The lookup answers late, and with nothing: the box stays, and so does its check.
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    await page.route("**/api/passenger-probe", async (route) => {
+      await held;
+      await route.fulfill({ status: 202, body: "" });
+    });
+    await page.locator("#psgr-form input[name=flight_number]").fill("UA2030");
+    await page.locator("#psgr-form button[type=submit]").click();
+    await page.locator("#psgr-wait").waitFor({ state: "visible" });
+    expect(await page.locator("#psgr-speed-run").isEnabled()).toBe(true);
+    release();
+    await page.locator("#psgr-thanks").waitFor({ state: "visible" });
+    await page.waitForTimeout(3000);
+    expect(await banner.isVisible()).toBe(true);
+    expect(await page.locator("#psgr-wait").isVisible()).toBe(false);
+    expect(await page.locator("#psgr-speed-run").isVisible()).toBe(true);
+    expect(await page.locator("#psgr-form button[type=submit]").isEnabled()).toBe(true);
+    await context.close();
+  }, 60_000);
 });

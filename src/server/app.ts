@@ -339,11 +339,13 @@ import {
 } from "../components/outlook-copy";
 import Page, { buildContentStats } from "../components/page";
 import { pageStamp } from "../components/page-stamp";
+import { PassengerBanner } from "../components/passenger-banner";
 import RoutePage from "../components/route-page";
 import RoutePlannerPage, { type PlannerSearch } from "../components/route-planner-page";
 import { BASEMAP_SVG } from "../components/routes-map/basemap-svg";
 import { type RouteNetwork, buildRouteNetwork } from "../components/routes-map/network";
 import RoutesPage from "../components/routes-page";
+import { ShellBanner } from "../components/shell-banner";
 import { speedAnswer } from "../components/speed-answer";
 import TimelineMonthPage, {
   monthLead,
@@ -4417,6 +4419,25 @@ function buildBaseTemplateVars(
   };
 }
 
+/**
+ * The onboard passenger banner above the site bar of every page, for its
+ * audience alone (isPassengerVerifyAudience: the IP, never a header). Pages
+ * are private, no-store (SECURITY_HEADERS.html), so markup that varies by
+ * address never reaches a shared cache; a 404, which does, never carries it.
+ */
+function withOnboardBanner(
+  ctx: RequestContext,
+  page: React.ReactElement,
+  status = 200
+): React.ReactElement {
+  if (status !== 200 || !isPassengerVerifyAudience(ctx.onStarlinkIp, ctx.site.scope)) return page;
+  return React.createElement(
+    ShellBanner.Provider,
+    { value: React.createElement(PassengerBanner, { site: ctx.site }) },
+    page
+  );
+}
+
 async function renderSubPage<P extends { site: SiteConfig }>(
   ctx: RequestContext,
   component: React.ComponentType<P>,
@@ -4431,14 +4452,18 @@ async function renderSubPage<P extends { site: SiteConfig }>(
   contentIso?: string
 ): Promise<Response> {
   const reactHtml = ReactDOMServer.renderToString(
-    React.createElement(component, {
-      site: ctx.site,
-      // Every sub-page's footer gets the secondary-family nav, so no new URL
-      // family ships as an orphan again.
-      pageLinks: pageNavLinks(ctx, canonicalPath),
-      currentPath: canonicalPath,
-      ...(props ?? {}),
-    } as unknown as P)
+    withOnboardBanner(
+      ctx,
+      React.createElement(component, {
+        site: ctx.site,
+        // Every sub-page's footer gets the secondary-family nav, so no new URL
+        // family ships as an orphan again.
+        pageLinks: pageNavLinks(ctx, canonicalPath),
+        currentPath: canonicalPath,
+        ...(props ?? {}),
+      } as unknown as P),
+      status
+    )
   );
   const { keywords, ...pageMeta } = meta;
   const htmlVariables: Record<string, string> = {
@@ -8737,51 +8762,53 @@ const homePage: Handler = async (ctx) => {
   const installs30d = isHub ? undefined : perAirlineStats[0]?.installs30d;
   const weekly = isHub ? undefined : weeklyInstalls(daily, nowMs);
   const reactHtml = ReactDOMServer.renderToString(
-    React.createElement(Page, {
-      total,
-      starlink,
-      lastUpdated,
-      fleetStats,
-      site,
-      content,
-      airlineByTail: reader.getAirlineByTail(),
-      perAirlineStats: isHub ? perAirlineStats : undefined,
-      recentInstalls: isHub ? reader.getRecentInstalls(15, 5) : undefined,
-      // Only where our own check reads Wi-Fi: elsewhere a listed tail can
-      // never become a checked one, and nothing may say "not yet". The hub's
-      // table mixes airlines, so each row answers for its own (AircraftList).
-      listedTails:
-        tenant === "ALL" || verifierReadsWifi(tenant) ? reader.getListedTierTails() : undefined,
-      installs30d,
-      installsPerMonth,
-      installsPaceWindow,
-      targets,
-      weeklyInstalls: weekly,
-      flightsByTail,
-      airportDepartures: reader.getAirportDepartures(),
-      airportHref: indexedAirportHref(ctx),
-      showPassengerBanner: isPassengerVerifyAudience(ctx.onStarlinkIp, site.scope),
-      shareCard: resolveShareCard(site.scope),
-      pageLinks: pageNavLinks(ctx, "/"),
-      popularFlights: site.features.checkFlightPage ? reader.getPopularFlights() : undefined,
-      popularRoutes:
-        site.features.routePlannerPage && !isHub
-          ? reader.getRankedStarlinkRoutePairs(0, HOME_POPULAR_ROUTES)
-          : undefined,
-      hubLinks: isHub ? hubHomeLinks(ctx) : undefined,
-      programme,
-      fleetTypes: homeFleetTypes(ctx),
-      inAir: content.inAirLine && site.features.fleetPage ? homeInAir(reader) : undefined,
-      // The planner's own list, so a city's airports come in one order on both forms.
-      routeSearchAirports:
-        content.homeRouteSearch && site.features.routePlannerPage
-          ? busyAirports(plannerPopularRoutes(ctx))
-          : undefined,
-      routeSearchServedAirports:
-        content.homeRouteSearch && site.features.routePlannerPage
-          ? typedCodeServedAirports(ctx)
-          : undefined,
-    })
+    withOnboardBanner(
+      ctx,
+      React.createElement(Page, {
+        total,
+        starlink,
+        lastUpdated,
+        fleetStats,
+        site,
+        content,
+        airlineByTail: reader.getAirlineByTail(),
+        perAirlineStats: isHub ? perAirlineStats : undefined,
+        recentInstalls: isHub ? reader.getRecentInstalls(15, 5) : undefined,
+        // Only where our own check reads Wi-Fi: elsewhere a listed tail can
+        // never become a checked one, and nothing may say "not yet". The hub's
+        // table mixes airlines, so each row answers for its own (AircraftList).
+        listedTails:
+          tenant === "ALL" || verifierReadsWifi(tenant) ? reader.getListedTierTails() : undefined,
+        installs30d,
+        installsPerMonth,
+        installsPaceWindow,
+        targets,
+        weeklyInstalls: weekly,
+        flightsByTail,
+        airportDepartures: reader.getAirportDepartures(),
+        airportHref: indexedAirportHref(ctx),
+        shareCard: resolveShareCard(site.scope),
+        pageLinks: pageNavLinks(ctx, "/"),
+        popularFlights: site.features.checkFlightPage ? reader.getPopularFlights() : undefined,
+        popularRoutes:
+          site.features.routePlannerPage && !isHub
+            ? reader.getRankedStarlinkRoutePairs(0, HOME_POPULAR_ROUTES)
+            : undefined,
+        hubLinks: isHub ? hubHomeLinks(ctx) : undefined,
+        programme,
+        fleetTypes: homeFleetTypes(ctx),
+        inAir: content.inAirLine && site.features.fleetPage ? homeInAir(reader) : undefined,
+        // The planner's own list, so a city's airports come in one order on both forms.
+        routeSearchAirports:
+          content.homeRouteSearch && site.features.routePlannerPage
+            ? busyAirports(plannerPopularRoutes(ctx))
+            : undefined,
+        routeSearchServedAirports:
+          content.homeRouteSearch && site.features.routePlannerPage
+            ? typedCodeServedAirports(ctx)
+            : undefined,
+      })
+    )
   );
   // Page applies date overrides that never change counts, so the JSON-LD
   // answers render from the same numbers the body shows.
