@@ -15,10 +15,16 @@
  * HOLD_MS, so a flight that crosses midnight UTC isn't asked again in the air.
  * A different flight sent starts over.
  *
- * localStorage writes are individually guarded: legacy Safari private mode and
- * a full quota throw on setItem but not getItem, and that must not block the UI.
- * A browser that can't read it at all is never shown the banner: a close it
- * couldn't remember would come back on every page.
+ * Starlink's address list covers homes as well as planes, and the page-load
+ * portal check (PROBE_SNIPPET) is what tells them apart. Its answers are kept
+ * here too (QuietState): "not reached", or "no answer" MISSES_TO_QUIET times
+ * running, leaves the banner out of later pages for QUIET_MS, and "reached"
+ * lifts that at once, on the page that hears it. A close from before per-day
+ * state was meant for good, so it starts the same long quiet.
+ *
+ * A browser that can't write localStorage (legacy Safari private mode, a full
+ * quota) or can't read it is never shown the banner: a close it couldn't
+ * remember would come back on every page.
  */
 import { FLIGHT_INPUT_SEPARATORS } from "../airlines/flight-input";
 import { wireSpeedCheck } from "./speed-check";
@@ -29,6 +35,19 @@ export const LEGACY_KEY = "psgr_banner_v1";
 /** The least a send, a close or a saved check holds for: longer than almost
  * any flight with Starlink on board. */
 export const HOLD_MS = 12 * 60 * 60 * 1000;
+/** The portal check's answers, kept apart from the per-day state they outlast. */
+export const QUIET_KEY = "psgr_quiet_v1";
+/** How long a portal that isn't there keeps the banner away: someone on
+ * Starlink at home. Each later answer that isn't "reached" starts it again. */
+export const QUIET_MS = 28 * 24 * 60 * 60 * 1000;
+/** "No answer" this many times running counts as not on board. */
+export const MISSES_TO_QUIET = 3;
+/** What PROBE_SNIPPET leaves for this script: the global holds its latest
+ * answer, the event carries each one after. */
+export const PORTAL_GLOBAL = "__psgrPortal";
+export const PORTAL_EVENT = "psgr-portal";
+const PORTAL_ANSWERS = ["onboard_reachable", "onboard_unreachable", "timeout"] as const;
+export type PortalAnswer = (typeof PORTAL_ANSWERS)[number];
 
 const FLIGHT = /^[A-Z]{2,3}\d{1,4}$/;
 
@@ -91,6 +110,38 @@ export function afterSaved(
   return { at: now, flight, closed: held?.closed ?? false, tested: true };
 }
 
+export interface QuietState {
+  /** When the portal last answered other than "reached", epoch ms. */
+  at: number;
+  /** "No answer" in a row since the last "reached". */
+  misses: number;
+  /** The banner stays out of pages until QUIET_MS after `at`. */
+  quiet: boolean;
+}
+
+const quietLive = (q: QuietState | null, now: number) =>
+  q && q.at <= now + 60_000 && now - q.at < QUIET_MS ? q : null;
+
+export function isQuiet(q: QuietState | null, now: number): boolean {
+  return quietLive(q, now)?.quiet === true;
+}
+
+/** Null once the portal is reached: nothing is left to keep. */
+export function afterPortal(
+  q: QuietState | null,
+  answer: PortalAnswer,
+  now: number
+): QuietState | null {
+  if (answer === "onboard_reachable") return null;
+  const held = quietLive(q, now);
+  const misses = (held?.misses ?? 0) + (answer === "timeout" ? 1 : 0);
+  return {
+    at: now,
+    misses,
+    quiet: answer === "onboard_unreachable" || misses >= MISSES_TO_QUIET || held?.quiet === true,
+  };
+}
+
 interface Store {
   getItem(key: string): string | null;
   setItem(key: string, value: string): void;
@@ -121,23 +172,62 @@ export function writeState(store: Store, s: OnboardState): boolean {
   }
 }
 
-/** This browser's state; throws only where storage can't be read at all. A
- * close kept before per-day state holds for today and then lapses; a flight
- * sent then could be any day's, so it is dropped. */
-export function readState(store: Store, now: number): OnboardState | null {
+/** This browser's state; throws only where storage can't be read at all. */
+export function readState(store: Store): OnboardState | null {
   const raw = store.getItem(STATE_KEY);
-  if (raw) return parse(raw);
-  const legacy = store.getItem(LEGACY_KEY);
-  if (legacy === null) return null;
-  const s: OnboardState | null =
-    legacy === "dismissed" ? { at: now, flight: null, closed: true, tested: false } : null;
-  if (!s || writeState(store, s)) {
-    try {
-      store.removeItem(LEGACY_KEY);
-    } catch {}
-  }
-  return s;
+  return raw ? parse(raw) : null;
 }
+
+export function writeQuiet(store: Store, q: QuietState | null): boolean {
+  try {
+    if (q) store.setItem(QUIET_KEY, JSON.stringify(q));
+    else store.removeItem(QUIET_KEY);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The kept portal answers. A close from before per-day state, meant for
+ * good, becomes a quiet from `now`; a flight sent then could be any day's,
+ * so it is dropped. */
+export function readQuiet(store: Store, now: number): QuietState | null {
+  const legacy = store.getItem(LEGACY_KEY);
+  if (legacy !== null) {
+    const q = legacy === "dismissed" ? { at: now, misses: 0, quiet: true } : null;
+    if (!q || writeQuiet(store, q)) {
+      try {
+        store.removeItem(LEGACY_KEY);
+      } catch {}
+    }
+    if (q) return q;
+  }
+  try {
+    const o = JSON.parse(store.getItem(QUIET_KEY) ?? "null") as Partial<
+      Record<keyof QuietState, unknown>
+    > | null;
+    if (!o || typeof o.at !== "number" || !Number.isFinite(o.at)) return null;
+    const misses = typeof o.misses === "number" && o.misses > 0 ? Math.floor(o.misses) : 0;
+    return { at: o.at, misses, quiet: o.quiet === true };
+  } catch {
+    return null;
+  }
+}
+
+/** Whether a write sticks here; false where setItem throws though getItem
+ * works, which would bring a close back on every page. */
+export function canKeep(store: Store): boolean {
+  try {
+    store.setItem("psgr_probe_write", "1");
+    store.removeItem("psgr_probe_write");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const isPortalAnswer = (v: unknown): v is PortalAnswer =>
+  (PORTAL_ANSWERS as readonly unknown[]).includes(v);
 
 const byId = (id: string) => document.getElementById(id);
 
@@ -161,7 +251,31 @@ export function wirePassengerBanner(): void {
     const form = byId("psgr-form") as HTMLFormElement | null;
     if (!banner || !form) return;
     const store: Store = window.localStorage;
-    let state = readState(store, Date.now());
+    if (!canKeep(store)) return;
+    let quiet = readQuiet(store, Date.now());
+    let drawn = false;
+    const draw = () => {
+      if (drawn) return;
+      drawn = true;
+      drawBanner(banner, form, store);
+    };
+    // This page's own answer counts from the next page on, but "reached"
+    // brings the banner now: the visitor is on board.
+    const heard = (answer: unknown) => {
+      if (!isPortalAnswer(answer)) return;
+      quiet = afterPortal(quiet, answer, Date.now());
+      writeQuiet(store, quiet);
+      if (answer === "onboard_reachable") draw();
+    };
+    if (!isQuiet(quiet, Date.now())) draw();
+    heard((window as unknown as Record<string, unknown>)[PORTAL_GLOBAL]);
+    window.addEventListener(PORTAL_EVENT, (e) => heard((e as CustomEvent).detail));
+  } catch {}
+}
+
+function drawBanner(banner: HTMLElement, form: HTMLFormElement, store: Store): void {
+  try {
+    let state = readState(store);
     const offer = offerFor(state, Date.now());
     if (offer === "none") return;
     const save = (next: OnboardState | null) => {
