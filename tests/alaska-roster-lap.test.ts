@@ -430,6 +430,7 @@ describe.each(CLOCKS)("an unlisted plane's flight, at %s", (iso) => {
     expect(p.kind).toBe("no");
     expect(p.description).toStartWith("Not yet: as of ");
     expect(p.description).toContain("AS700 SEA–LAX on ");
+    expect(p.description).toMatch(/is assigned N500AS, a 737-800\. Alaska's (own chart|count) \(/);
     expect(p.description.length).toBeLessThanOrEqual(158);
     expect(p.header).not.toContain("text-success");
   });
@@ -446,6 +447,9 @@ describe.each(CLOCKS)("an unlisted plane's flight, at %s", (iso) => {
     expect(p.kind).toBe("likely");
     expect(p.description.length).toBeLessThanOrEqual(158);
     expect(p.description).toStartWith("About 40% chance: as of ");
+    expect(p.description).toMatch(
+      /Alaska's (own chart \(.*\) counts 2 of its 5|count \(.*\): 2 of 5) 737 MAX 9s/
+    );
   });
 
   test("an unlisted MAX 8: not yet, since we name every MAX 8 the chart counts", async () => {
@@ -457,6 +461,7 @@ describe.each(CLOCKS)("an unlisted plane's flight, at %s", (iso) => {
       "counts 2 of its 4 737 MAX 8s as connected. We name 2 of them by tail, and N802AS is not one."
     );
     expect(p.verdict).toBe("no");
+    expect(p.description).toMatch(/(N802AS is not one|2 of 4 connected, all on our list)\.$/);
   });
 
   test("a 737-700, a type the chart has no line for: not yet, by our own count of it", async () => {
@@ -591,14 +596,29 @@ describe("what the type answer leaves alone", () => {
         seenAt: now,
         byType: {
           probability: 0,
-          counted: "Alaska's own chart counts none of its 4 737-800s as connected.",
+          counted: "Alaska's own chart (Dec 1, 2026) counts none of its 59 737-800s as connected.",
+          count: {
+            airline: "Alaska",
+            aircraft: "737-800",
+            connected: 0,
+            total: 59,
+            named: 0,
+            asOf: "2026-12-01",
+          },
         },
       },
     } satisfies FlightFacts;
     expect(JSON.parse(flightAnswerKey(facts)).firm).toBeNull();
+    // The snippet keeps the count: whole, then its figures, then whose it is.
+    const snippet = firmDescription(facts, facts.nextAssigned, 158);
+    expect(snippet.length).toBeLessThanOrEqual(158);
+    expect(snippet).toStartWith("Not yet: as of ");
+    expect(snippet).toEndWith(
+      " is assigned N500AS, a 737-800. Alaska's count (Dec 1): 0 of 59 737-800s connected."
+    );
     const short = firmDescription(facts, facts.nextAssigned, 120);
     expect(short.length).toBeLessThanOrEqual(120);
-    expect(short).toStartWith("Not yet: as of ");
+    expect(short).toEndWith(" a 737-800. By the count for its type.");
   });
 
   test("a United page on a plane we list reads as before", async () => {

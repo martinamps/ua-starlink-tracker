@@ -59,6 +59,18 @@ export interface AssignedDeparture {
     probability: number;
     /** What the count says of this aircraft, in sentences. */
     counted: string;
+    /** The airline's own line for the type that `counted` quotes; null where
+     * its chart has no line for the type. For the search snippet, which has
+     * no room for `counted` whole. */
+    count: {
+      airline: string;
+      aircraft: string;
+      connected: number;
+      total: number;
+      /** Of the type, how many our list names. */
+      named: number;
+      asOf: string;
+    } | null;
   };
 }
 

@@ -141,11 +141,12 @@ export function firmDescription(
     `${firmAnswer(a)}: as of ${seen}, ${flight.flightNumber} ${a.origin}–${a.destination} on ${zonedShortDate(a.departure, a.departureZone)} is assigned ${a.tail}, ${aircraftPhrase(a)}.`;
   if (a.byType) {
     // The count is the answer, so every form keeps it: whole where it fits,
-    // else named by whose it is.
-    const { counted } = a.byType;
+    // then its figures, then whose it is.
+    const { counted, count } = a.byType;
     const forms = [
       `${said(utcDayTime(a.seenAt))} ${counted}`,
       `${said(monthDay(a.seenAt))} ${counted}`,
+      ...(count ? [`${said(monthDay(a.seenAt))} ${countFigures(count)}`] : []),
       `${said(monthDay(a.seenAt))} By the count for its type.`,
     ];
     return forms.find((f) => f.length <= max) ?? forms[forms.length - 1];
@@ -154,6 +155,16 @@ export function firmDescription(
   if (`${full} ${SWAP_NOTE}`.length <= max) return `${full} ${SWAP_NOTE}`;
   // A long aircraft name gives up the hour before it gives up its last words.
   return full.length <= max ? full : said(monthDay(a.seenAt));
+}
+
+/** "Alaska's count (Dec 8): 24 of 80 737 MAX 9s connected." Where our list
+ * names every one the count has connected, it says so: that is why an
+ * unlisted plane of the type reads "not yet". */
+function countFigures(c: NonNullable<NonNullable<AssignedDeparture["byType"]>["count"]>): string {
+  const head = `${c.airline}'s count (${monthDay(c.asOf)}): ${c.connected} of ${c.total}`;
+  return c.named > 0 && c.connected <= c.named
+    ? `${head} connected, all on our list.`
+    : `${head} ${c.aircraft}${/\d$|[A-Z]$/.test(c.aircraft) ? "s" : ""} connected.`;
 }
 
 function unheldDescription(

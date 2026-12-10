@@ -4698,6 +4698,7 @@ function typedDeparture(
   const { probability } = verdictSummary(verdict);
   const departureZone = airportTimezone(slot.departure_airport);
   const counted = verdict.answer.aircraft?.counted;
+  const c = verdict.answer.aircraft?.count ?? null;
   if (probability === null || probability >= 1 || !counted || !departureZone) return null;
   if (!slot.arrival_airport || !AIRPORT_CODE_RE.test(slot.arrival_airport)) return null;
   return {
@@ -4711,7 +4712,18 @@ function typedDeparture(
     departure: slot.departure_time,
     departureZone,
     seenAt: slot.last_updated,
-    byType: { probability, counted },
+    byType: {
+      probability,
+      counted,
+      count: c && {
+        airline: c.airline,
+        aircraft: c.aircraft,
+        connected: c.connected,
+        total: c.total,
+        named: c.named,
+        asOf: c.asOf,
+      },
+    },
   };
 }
 
