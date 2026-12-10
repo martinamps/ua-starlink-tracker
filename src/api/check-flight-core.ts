@@ -752,6 +752,49 @@ export function slotVerdict(
   };
 }
 
+/** A slot answered by its aircraft's type: no list of ours names the plane. */
+export type SlotTypeVerdict = Extract<AnsweredVerdict, { kind: "no_model" }> & {
+  answer: Extract<CarrierPrediction, { kind: "penetration" }>;
+};
+
+/**
+ * The verdict for one departure slot flown by a plane the airline's roster
+ * lap polls and no list of ours names (an Alaska 737 or 787 off the Starlink
+ * list): the share its type gets from the airline's own count, as the dated
+ * lookup answers with that one aircraft scheduled. Null for any other slot,
+ * so a listed plane's own answer (slotVerdict) is the only one it gets, and
+ * null where the counts price no share for the aircraft: an untyped plane, a
+ * type with no line, a line the chart marks complete.
+ */
+export function slotTypeVerdict(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  slot: DepartureSlot,
+  now: number = unixNow()
+): SlotTypeVerdict | null {
+  if (!cfg.rosterPollLap || !reader.isRosterLapTail(slot.tail_number)) return null;
+  const date = airportLocalDate(slot.departure_airport, slot.departure_time);
+  const window = date ? flightDateWindow(date, now) : null;
+  if (!window) return null;
+  const normalized = ensureAirlinePrefix(cfg, flightNumber);
+  const aircraftType =
+    reader.assignedTails.getFleetEntryByTail(slot.tail_number)?.aircraft_type ?? null;
+  const answer = carrierPrediction(cfg, reader, normalized, {
+    nowMs: now * 1000,
+    scheduled: [{ tail: slot.tail_number, aircraftType, equipped: false }],
+  });
+  if (
+    answer.kind !== "penetration" ||
+    answer.aircraft?.basis !== "scheduled" ||
+    answer.aircraft.tail !== slot.tail_number ||
+    !answer.aircraft.counted
+  ) {
+    return null;
+  }
+  return { kind: "no_model", window, normalized, answer, fr24Error: false };
+}
+
 function rowAssignment(f: FlightAssignmentRow, wifi: string | null): VerdictAssignment {
   return {
     tail: f.tail_number,
@@ -1057,10 +1100,12 @@ function assignmentRowsOn(
     window.start,
     window.end
   );
-  // Only community carriers poll non-★ tails, so only they can hold a newer
-  // non-★ row that supersedes a ★ row for the same departure (a swap).
+  // Only an airline that polls non-★ tails can hold a newer non-★ row that
+  // supersedes a ★ row for the same departure (a swap): a community carrier,
+  // and a roster lap's unlisted planes (rosterPollLap), the departures list's
+  // newest row per departure (getDepartureSlots) on both.
   const supersededAt = new Map<number, number>();
-  for (const u of unequipped) {
+  for (const u of cfg.communitySource ? unequipped : cfg.rosterPollLap ? unequippedHeld : []) {
     supersededAt.set(
       u.departure_time,
       Math.max(u.last_updated, supersededAt.get(u.departure_time) ?? 0)

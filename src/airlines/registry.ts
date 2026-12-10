@@ -425,6 +425,14 @@ export interface AirlineConfig {
    * when the airline gets a per-flight surface
    * (tests/flight-updater-schedule.test.ts refuses the combination). */
   flightPollLapHours?: number;
+  /** The roster's planes of one subfleet that no list of ours names, each
+   * polled once per `hours`, spread over the lap like flightPollLapHours and
+   * ahead of the main queue, so the lap is a fixed share of the updater's
+   * ticks and no tail of it waits on the main queue running dry. Their
+   * flights get a dated answer from the airline's own count for their type,
+   * and they stay off the airline-site check (getNextAlaskaVerifyTarget),
+   * which reads the aircraft and not its Wi-Fi, so could settle none of them. */
+  rosterPollLap?: { hours: number; subfleet: string };
   /** Anchored registration format for tails operated by this airline. Used to
    * reject sheet typos at ingest and gate cleanup scripts. Built by
    * tailPatterns() from the same body as tailScanPattern. */
@@ -730,6 +738,11 @@ const AIRLINE_DEFS = {
     minFleetSanity: 200,
     verifierBackend: "alaska-json",
     flightHistoryModel: false,
+    // Sized 10 Dec 2026: we polled 12 of 255 mainline planes, the Starlink
+    // MAX 8s, and held about 5% of the coming mainline departures. The other
+    // 243 once a day is 243 of the updater's 3,840 daily requests; the
+    // listed planes' lap goes from about 7.5 h to 8 h to make room.
+    rosterPollLap: { hours: 24, subfleet: "mainline" },
     verifySite: "alaskaair.com",
     officialTracker: {
       label: "Alaska Airlines newsroom — Starlink tracker",

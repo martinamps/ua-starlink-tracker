@@ -191,6 +191,7 @@ import {
   getVerificationObservations,
   getVerificationSummary,
   getWifiMismatches,
+  isRosterLapTail,
   routeHasData,
   routeIsRecent,
   warmFleetPageData,
@@ -553,6 +554,9 @@ export interface ScopedReader {
   getLeftOutType(family: string): AirlineTypeCount | null;
   /** Aircraft of the family this site lists as equipped; 0 on the hub. */
   getNamedOfType(family: string): number;
+  /** The airline's roster lap polls this tail (rosterPollLap): a plane of
+   * its roster that no list of ours names. False on the hub. */
+  isRosterLapTail(tail: string): boolean;
   /** A logged tail's Starlink flag today (1/0/null), by the rule that fills
    * the log's own column; `airline` is the logging row's. */
   getTailStarlinkFlag(tail: string, airline: string): number | null;
@@ -918,6 +922,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getAirlineTypeCount: (family) => (scope === "ALL" ? null : airlineTypeCount(db, scope, family)),
     getLeftOutType: (family) => (scope === "ALL" ? null : leftOutTypeCount(db, scope, family)),
     getNamedOfType: (family) => (scope === "ALL" ? 0 : namedOfType(db, scope, family)),
+    isRosterLapTail: (tail) => scope !== "ALL" && isRosterLapTail(db, scope, tail),
     getTailStarlinkFlag: (tail, airline) => tailStarlinkFlag(db, tail, airline),
     getFlownAssignmentHistory: (v, d) => getFlownAssignmentHistory(db, airlines, v, d),
     getOldestAssignmentDate: () => getOldestAssignmentDate(db, airlines),

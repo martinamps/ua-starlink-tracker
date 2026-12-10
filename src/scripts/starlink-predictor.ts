@@ -1322,6 +1322,9 @@ export interface AircraftBasis {
   aircraftType: string | null;
   /** The answer in prose, without the probability lead. */
   sentence: string;
+  /** The sentence past the aircraft it names: what the counts say of it.
+   * Set where one type's count prices the aircraft. */
+  counted?: string;
   /** The airline's own dated count the answer rests on, if any. */
   count: QuotedCount | null;
 }
@@ -2120,12 +2123,13 @@ function aircraftAnswer(
     const named = scheduled
       ? namedClause(count, one ? `${one.tail} is not one` : "these are not among them")
       : null;
-    const sentence = joinSentences(capitalize(subject), chart, named);
+    const counted = joinSentences(chart, named);
+    const sentence = joinSentences(capitalize(subject), counted);
     return {
       kind: "penetration",
       sf: home,
       pen: { synthetic: false, equipped: count.connected, total: count.total, pct },
-      aircraft: { ...base, sentence, count: airlineLine(count) },
+      aircraft: { ...base, sentence, counted, count: airlineLine(count) },
     };
   }
   if (!fixed) return null;

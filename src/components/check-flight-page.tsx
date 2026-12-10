@@ -380,17 +380,23 @@ export default function CheckFlightPage({
   const unheld = assigned ? (flight?.unheld?.[0] ?? null) : null;
   const lead = flight && assigned ? firmLead(flight, assigned, unheld) : null;
   const verdict = assigned ? firmAnswer(assigned, unheld) : "";
+  // The kind the lead reads as: a type's count is a no only where it counts
+  // none of the type connected, as the usual answer reads the same count.
+  const assignedKind: AnswerKind | null = !assigned
+    ? null
+    : unheld
+      ? "unknown"
+      : assigned.byType
+        ? assigned.byType.probability <= 0
+          ? "no"
+          : "likely"
+        : assigned.hasStarlink
+          ? "yes"
+          : "no";
   const dek =
     invalid || answer ? undefined : lead && assigned ? (
-      <span
-        className="text-primary"
-        data-verdict={unheld ? "unknown" : assigned.hasStarlink ? "yes" : "no"}
-      >
-        <strong
-          className={
-            !unheld && assigned.hasStarlink ? "font-semibold text-success" : "font-semibold"
-          }
-        >
+      <span className="text-primary" data-verdict={assignedKind ?? undefined}>
+        <strong className={assignedKind === "yes" ? "font-semibold text-success" : "font-semibold"}>
           {verdict}
         </strong>
         {lead.slice(verdict.length)}
@@ -422,15 +428,7 @@ export default function CheckFlightPage({
   // The undated page's verdict, for the view count: the assigned departure's
   // when it leads, else the usual answer the dek prints.
   const undatedKind: AnswerKind | null =
-    invalid || answer || flown || !flight
-      ? null
-      : assigned
-        ? unheld
-          ? "unknown"
-          : assigned.hasStarlink
-            ? "yes"
-            : "no"
-        : usualAnswer(flight).kind;
+    invalid || answer || flown || !flight ? null : (assignedKind ?? usualAnswer(flight).kind);
   const otherDates =
     flight && assigned && !typeSettled(flight) && hasUsualFigure(flight)
       ? `On other dates: ${lowerFirst(usualSummary(flight))}`
