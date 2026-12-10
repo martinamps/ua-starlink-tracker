@@ -895,7 +895,21 @@ speeds, the hour, the airline, the plane named with its type and what our
 record said of its Wi-Fi, that the address was in Starlink's list, and
 phone|tablet|computer|other: never an address, a hash of one, the flight
 number or the agent string. Rows go after a year (the six-hourly report
-sweep). Pages show medians only for an aircraft type with 20 tied Starlink
+sweep). A result whose flight our schedule held no leg of when it came is
+stored with no plane, and its flight number and the minute it was sent are
+held apart (`speed_unplaced_flights`) for at most two days. The same
+six-hourly sweep (`src/server/speed-settle.ts`) then looks for the plane in
+our flight log (`flight_assignment_log`, then `flown_assignments`), with no
+outside read: the leg in the air at that minute by the banner's rule, once it
+has landed, its plane last seen on it close to departure and no other plane
+so. It fills the row's plane, type and our answer as a send-time match would,
+stamps `settled_at` (the hour) and `settled_from` (`flight_log`), and drops
+the held flight. The pass looks for 40 hours; a hold past that is erased at
+the top of the next sweep (and at boot), before any read that could fail, so
+it is gone within the promised two days, and the row stays without a plane.
+It feeds `speed.settle` (tags: `airline`, `outcome`
+placed|placed_counts|full|lapsed|failed; failed: a read for one hold threw,
+and the pass went on to the next). Pages show medians only for an aircraft type with 20 tied Starlink
 checks from at least five planes on at least three days in the last 30 days
 (its type page) and for the airline with 100 (`/is-starlink-free`); never a
 plane's. Nothing proves a check ran on board, since home dishes share

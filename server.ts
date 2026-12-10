@@ -16,6 +16,7 @@ import {
   refreshSheetOwnedFleetMeta,
   warmAircraftTypePages,
 } from "./src/database/database";
+import { createReaderFactory } from "./src/database/reader";
 import { startSourceHealthJob } from "./src/database/source-health";
 import { pruneSpeedSamples } from "./src/database/speed-samples";
 import { startAdsbSweepJob } from "./src/scripts/adsb-sweep";
@@ -53,6 +54,7 @@ import {
 } from "./src/server/passenger-report-fields";
 import { SERVE_OPTIONS, sizedBodies } from "./src/server/request-body";
 import { MAX_SPEED_SAMPLE_ROWS, SPEED_KEEP_DAYS } from "./src/server/speed-check";
+import { eraseLapsedSpeedHolds, settleSpeedSamples } from "./src/server/speed-settle";
 import { prepareCheckingBrowser } from "./src/utils/checking-browser";
 import { ASSET_ARCHIVE_DIR, DB_PATH } from "./src/utils/constants";
 import { type JobHandle, type JobRunContext, startJob } from "./src/utils/job-runner";
@@ -274,13 +276,29 @@ if (JOBS_ENABLED) {
   // it; the banner tells visitors the key is gone within a day. Not gated on
   // PASSENGER_VERIFY: switching the probe off must not strand the last keys.
   // The same pass holds the reports and the onboard speed checks to their
-  // row limits, and drops speed checks older than a year.
+  // row limits, drops speed checks older than a year, and names the plane of
+  // each check stored without one, once our flight log holds its flight
+  // (src/server/speed-settle.ts).
+  // The held flights of speed checks are erased first, here at boot and at
+  // the top of each run, so the banner's two days hold however long the
+  // server was down or whatever fails later in the run.
+  const speedReaders = createReaderFactory(db);
+  const eraseSpeedHolds = () => {
+    const lapsed = eraseLapsedSpeedHolds(db, Math.floor(Date.now() / 1000));
+    if (lapsed > 0) info(`Erased ${lapsed} onboard speed checks' held flights past their window`);
+  };
+  try {
+    eraseSpeedHolds();
+  } catch (err) {
+    logError("Could not erase lapsed speed-check holds at boot", err);
+  }
   track(
     startJob({
       name: "expire_passenger_dedupe_keys",
       intervalMs: DEDUPE_KEY_SWEEP_INTERVAL_SEC * 1000,
       initialDelayMs: 5 * 60 * 1000,
       run: () => {
+        eraseSpeedHolds();
         expirePassengerDedupeKeys(db, DEDUPE_WINDOW_SEC);
         const pruned = prunePassengerReports(db, MAX_REPORT_ROWS);
         if (pruned > 0) info(`Pruned ${pruned} passenger reports past the row limit`);
@@ -290,6 +308,12 @@ if (JOBS_ENABLED) {
           Math.floor(Date.now() / 1000) - SPEED_KEEP_DAYS * 86400
         );
         if (samples > 0) info(`Pruned ${samples} onboard speed checks past their age or row limit`);
+        const settled = settleSpeedSamples(db, speedReaders, Math.floor(Date.now() / 1000));
+        if (settled.placed + settled.full + settled.lapsed + settled.failed > 0) {
+          info(
+            `Onboard speed checks with no plane: ${settled.placed} named from the flight log, ${settled.full} past their plane's day, ${settled.lapsed} lapsed, ${settled.failed} failed, ${settled.waiting} waiting`
+          );
+        }
       },
     })
   );

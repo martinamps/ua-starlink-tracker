@@ -37,12 +37,14 @@ import {
   SPEED_CHECK_WHAT,
   SPEED_COLUMN_DISCLOSURE,
   SPEED_DOWN_PATH,
+  SPEED_HOLD_MAX_LIFE_SEC,
   SPEED_KEEP_DAYS,
   SPEED_PAYLOAD_BYTES,
   SPEED_PING_PATH,
   SPEED_SAMPLE_PATH,
   SPEED_TOKEN_HEADER,
   SPEED_TOKEN_LIFE_MS,
+  SPEED_UNPLACED_DISCLOSURE,
   SPEED_WINDOW_DAYS,
   TYPE_MIN_SAMPLES,
   createSpeedFigures,
@@ -417,8 +419,21 @@ describe("what a stored row may hold", () => {
       if (phrase) expect(SPEED_CHECK_PRIVACY_NOTE).toContain(phrase);
     }
     expect(SPEED_CHECK_PRIVACY_NOTE).toContain(
-      "Never your address, the flight number or anything else about your browser"
+      "Never your address or anything else about your browser"
     );
+    // The flight is held apart, and the sentence says when and for how long.
+    const held = (
+      db.query("PRAGMA table_info(speed_unplaced_flights)").all() as { name: string }[]
+    ).map((c) => c.name);
+    expect(held.sort()).toEqual(Object.keys(SPEED_UNPLACED_DISCLOSURE).sort());
+    for (const phrase of Object.values(SPEED_UNPLACED_DISCLOSURE)) {
+      if (phrase) expect(SPEED_CHECK_PRIVACY_NOTE).toContain(phrase);
+    }
+    expect(SPEED_CHECK_PRIVACY_NOTE).toContain(
+      "The flight number is kept only when our schedule can't name your plane as you send"
+    );
+    expect(SPEED_CHECK_PRIVACY_NOTE).toContain("at most two days");
+    expect(SPEED_HOLD_MAX_LIFE_SEC).toBe(2 * 86400);
     db.close();
   });
 
