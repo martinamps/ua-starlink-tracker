@@ -1523,10 +1523,12 @@ export function carrierPrediction(
   // as the route board prices the leg. A leg with too few typed departures
   // reads the number's own on every route before the band's share: the
   // aircraft that fly the number say more than every aircraft in the band.
-  // Our polls follow the Starlink planes alone, and read every flight they
-  // fly: their departures say how often a Starlink plane flies the number,
-  // never which types the rest of its departures get. Those come from
-  // departures a lookup chose (sightedEstimate).
+  // Our polls read every flight of the planes they follow: the Starlink
+  // planes we list, and for an airline with a roster lap (Alaska) every plane
+  // of the band we don't list, once a day. The Starlink departures say how
+  // often a Starlink plane flies the number; the types of the rest come from
+  // departures picked without regard to the plane, by a lookup or by the
+  // roster lap (sightedEstimate).
   if (sf?.families && !fixed) {
     const nowMs = ctx.nowMs ?? Date.now();
     const window = sightedWindow(reader, nowMs);
@@ -1602,7 +1604,7 @@ function bandChartLines(
  * The chart's count among the aircraft we don't name by tail: its connected
  * less the tails we name (none where we name more), of its aircraft less ours.
  * Our polls read every flight of every tail we name, so where a number's
- * departures on them are counted already, the rest can only be the others.
+ * Starlink departures are counted already, the rest can only be the others.
  */
 function unnamedCount(lines: readonly AirlineTypeCount[]): { connected: number; total: number } {
   return lines.reduce(
@@ -1751,7 +1753,8 @@ interface SightedEstimate {
   slots: number;
   /** Departures to date we hold, whatever flew them. */
   held: number;
-  /** Looked-up departures on other aircraft whose type we know. */
+  /** Departures on other aircraft whose type we know, each picked without
+   * regard to its plane (unbiasedSighting). */
   others: TypedSighting[];
   /** Their types' chart lines, where they price the rest; else `band`. */
   lines: AirlineTypeCount[] | null;
@@ -1762,13 +1765,36 @@ interface SightedEstimate {
 }
 
 /**
+ * A departure that says which types the number flies: one a lookup chose,
+ * whatever flew it, or one the roster lap found (rosterPollLap), which polls
+ * every plane of the band we don't list alike. A poll of a plane we list is
+ * neither: we follow those planes for their Starlink, so their departures
+ * would weigh their types over the rest. The lap's tails are memoised per
+ * estimate: a number's departures repeat a few tails many times.
+ */
+function unbiasedSighting(reader: ScopedReader): (r: SightedAircraft) => boolean {
+  const lapped = new Map<string, boolean>();
+  return (r) => {
+    if (r.looked_up) return true;
+    let hit = lapped.get(r.tail_number);
+    if (hit === undefined) {
+      hit = reader.isRosterLapTail(r.tail_number);
+      lapped.set(r.tail_number, hit);
+    }
+    return hit;
+  };
+}
+
+/**
  * Odds from the number's own departures over the window. Our polls read every
  * flight the Starlink planes we follow fly, so the departures they flew are
  * known in full: k of at most one a day on each leg seen, a share kept below
  * certain (k over slots + 1) and a floor, since a day we hold nothing for may
  * still have been theirs. The rest went to aircraft we don't name, so they are
- * priced among those (unnamedCount): by the types lookups found on the
- * number's other departures, or with fewer than two of those by the band.
+ * priced among those (unnamedCount): by the types found on the number's other
+ * departures (unbiasedSighting: a lookup's, or the roster lap's, which for
+ * Alaska's mainline since 10 Dec 2026 is most of them), or with fewer than
+ * two of those by the band.
  * With no Starlink departure, the same types alone, or the band among the
  * aircraft we don't name where any departure is held, so a Starlink
  * departure seen can only raise the odds. Null, leaving the band's own
@@ -1786,9 +1812,10 @@ function sightedEstimate(
   const starlink = past.filter(flewStarlink).length;
   const legs = new Set(past.map((r) => r.departure_airport)).size || 1;
   const slots = Math.max(window.days * legs, starlink);
+  const unbiased = unbiasedSighting(reader);
   const others = typedSightings(
     sighted
-      .filter((r) => r.looked_up && !flewStarlink(r))
+      .filter((r) => !flewStarlink(r) && unbiased(r))
       .map((r) => ({ tail: r.tail_number, aircraftType: r.aircraft_type, equipped: r.equipped }))
   );
   const byType = chartDaysShare(
@@ -2164,7 +2191,7 @@ function aircraftAnswer(
 
 /**
  * A blended band's answer from the number's own departures (sightedEstimate):
- * how many a Starlink plane flew, then the types lookups found on the rest,
+ * how many a Starlink plane flew, then the types found on the rest,
  * each at its chart share, or the band's chart share for the rest. Dated from
  * the window's first day, so a pattern read weeks ago says so.
  */
@@ -2205,8 +2232,8 @@ function sightedAnswer(
         : null;
   const looked =
     k > 0
-      ? "other departures looked up in that time whose aircraft type we know"
-      : `departures looked up since ${since}${where} whose aircraft type we know`;
+      ? "other departures in that time whose aircraft type we know"
+      : `departures since ${since}${where} whose aircraft type we know`;
   const split = lines.map((c) => `the ${label(c.family)} on ${flown(c.family)}`).join(" and ");
   const types =
     typed.length === 0
