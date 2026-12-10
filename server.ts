@@ -16,13 +16,13 @@ import {
   refreshSheetOwnedFleetMeta,
   warmAircraftTypePages,
 } from "./src/database/database";
-import { sendFlightNotices } from "./src/database/flight-notice";
 import { startSourceHealthJob } from "./src/database/source-health";
 import { pruneSpeedSamples } from "./src/database/speed-samples";
 import { startAdsbSweepJob } from "./src/scripts/adsb-sweep";
 import { startAlaskaFieldReportJob } from "./src/scripts/alaska-field-report";
 import { startAlaskaTrackerJob } from "./src/scripts/alaska-tracker";
 import { startAlaskaVerifier } from "./src/scripts/alaska-verifier";
+import { appJobs } from "./src/scripts/app-jobs";
 import { startBtsSyncJob } from "./src/scripts/bts-sync";
 import {
   loadStoredCloudflareRanges,
@@ -34,23 +34,16 @@ import { startFleetDiscovery } from "./src/scripts/fleet-discovery";
 import { startFleetProgressJob } from "./src/scripts/fleet-progress";
 import { startFleetProgressTailsJob } from "./src/scripts/fleet-progress-tails";
 import { startFleetSync } from "./src/scripts/fleet-sync";
-import {
-  activateIndexNow,
-  announceFlightPages,
-  ensureIndexNowKey,
-  indexNowOn,
-} from "./src/scripts/indexnow";
+import { ensureIndexNowKey, indexNowOn } from "./src/scripts/indexnow";
 import { startQatarScheduleIngester } from "./src/scripts/qatar-schedule-ingester";
 import { startRouteBacktestJob } from "./src/scripts/route-backtest";
 import { startSecAnchorsJob } from "./src/scripts/sec-anchors";
 import { runSheetScrape } from "./src/scripts/sheet-scrape";
 import { startSheetWatch } from "./src/scripts/sheet-watch";
 import { startGeofeedJob } from "./src/scripts/starlink-geofeed";
-import { PLANNER_WARM_INTERVAL_SEC } from "./src/scripts/starlink-predictor";
 import { startStarlinkVerifier } from "./src/scripts/starlink-verifier";
 import { syncShipNumbers } from "./src/scripts/sync-ship-numbers";
-import { HOME_WARM_INTERVAL_SEC, HOME_WARM_WITHIN_SEC, createApp } from "./src/server/app";
-import { countNotice } from "./src/server/flight-notice";
+import { createApp } from "./src/server/app";
 import { createLifecycle, createShutdown } from "./src/server/lifecycle";
 import { passengerVerifyEnabled } from "./src/server/passenger-detect";
 import {
@@ -203,24 +196,6 @@ if (JOBS_ENABLED) {
   // returns (the freshness gauges above have no memory and no voice).
   track(startSourceHealthJob(db));
 
-  // "Tell me if this changes": posts notices the aircraft log's writer left
-  // waiting. Sends nothing unless meta ALL:flight_notice_enabled is "1".
-  // A tick with the switch off only drops departed subscriptions.
-  track(
-    startJob({
-      name: "flight_notice_sender",
-      intervalMs: 30 * 1000,
-      initialDelayMs: 30 * 1000,
-      run: async () => {
-        const tally = await sendFlightNotices(db, {
-          decide: app.noticeAnswer,
-          onResult: countNotice,
-        });
-        if (tally.expired > 0) countNotice("ALL", "expired");
-      },
-    })
-  );
-
   track(
     startJob({
       name: "archive_departures",
@@ -247,94 +222,10 @@ if (JOBS_ENABLED) {
     })
   );
 
-  // The planner's in-memory tables, rebuilt here before they expire so that
-  // no visitor's plan waits for the rebuild (warmPlanner). The first run is a
-  // few seconds after listen: a deploy's first answers go out before it.
-  let plannerWarmed = false;
-  track(
-    startJob({
-      name: "planner_warm",
-      intervalMs: PLANNER_WARM_INTERVAL_SEC * 1000,
-      initialDelayMs: 3000,
-      run: async () => {
-        const started = performance.now();
-        const passes = await app.warmPlanner();
-        if (plannerWarmed) return;
-        plannerWarmed = true;
-        for (const p of passes) {
-          info(
-            `Planner warm-up ${p.airline}: ${p.rebuilt.join(", ") || "nothing"} rebuilt, ${p.priced} legs priced, ${Math.round(performance.now() - started)} ms with yields`
-          );
-        }
-      },
-    })
-  );
-
-  // Each site's homepage reads, rebuilt before they expire (app.warmHome), so
-  // a visit never pays for a 60 s memo's rebuild. Yields between sites.
-  track(
-    startJob({
-      name: "home_warm",
-      intervalMs: HOME_WARM_INTERVAL_SEC * 1000,
-      initialDelayMs: 2000,
-      run: async () => {
-        await app.warmHome(HOME_WARM_WITHIN_SEC);
-      },
-    })
-  );
-
-  // Each flight page's answer key, rebuilt with the page's own reads: the
-  // sitemap dates a flight by when its answer last changed (datedAnswer), so
-  // the date moves when the page says something new, not on every schedule
-  // refresh or rotation of the leg it shows. A pass
-  // took ~17 s for 2,500 flights on a stand-in, in batches that yield. The
-  // pages whose answer turned go to IndexNow, capped (src/scripts/indexnow.ts).
-  track(
-    startJob({
-      name: "flight_answer_watch",
-      intervalMs: 60 * 60 * 1000,
-      initialDelayMs: 5 * 60 * 1000,
-      run: async () => {
-        for (const r of await app.recordFlightAnswers()) {
-          info(
-            `Flight answers ${r.airline}: ${r.changed} changed of ${r.seen}, ${r.turned.length} turned, ${r.dated} dated`
-          );
-          // Only Starlink flips on the same leg, never a first sighting or a new leg:
-          // a no-op unless the IndexNow submitter below is active.
-          if (r.turned.length > 0) await announceFlightPages(r.airline, r.turned, r.sides);
-        }
-      },
-    })
-  );
-
-  // IndexNow: every source that lists a tail (sheet, discovery, verifiers,
-  // fleet sync) writes the same table, so one look at it catches them all.
-  // The timer only reads the database; a submission happens when a tail has
-  // newly joined a list, and for the pages that changed with it. The same
-  // pass compares the deployed rollout facts with the last recorded ones and
-  // submits the hub /timeline and airline pages of any that changed, and
-  // compares each live site's fixed sitemap pages with the ones recorded and
-  // submits a page that is new there, once.
-  if (indexNowKey) {
-    const indexNow = activateIndexNow({
-      db,
-      key: indexNowKey,
-      dispatch: app.dispatch,
-      fixedPages: app.fixedSitemapPages,
-    });
-    track(
-      startJob({
-        name: "indexnow_new_tails",
-        intervalMs: 5 * 60 * 1000,
-        initialDelayMs: 60 * 1000,
-        // Tails first: they are what the cap is kept for.
-        run: async () => {
-          await indexNow.announceNewTails();
-          await indexNow.announceFactChanges();
-        },
-      })
-    );
-  }
+  // The jobs that run on the app's own functions (src/scripts/app-jobs.ts):
+  // flight notices, planner and home warm-ups, the hourly flight-answer pass
+  // and IndexNow.
+  for (const job of appJobs(db, app, { indexNowKey })) track(startJob(job));
 
   // Daily UA ship→tail sheet sync.
   track(

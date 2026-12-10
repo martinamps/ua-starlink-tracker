@@ -246,8 +246,8 @@ import CheckFlightPage, {
 } from "../components/check-flight-page";
 import {
   type FlipSide,
-  // app.ts has its own datedAnswer (the dated page's answer); this one dates
-  // the sitemap, and the hourly pass must get it, not that.
+  // Aliased: here DatedAnswer, datedAnswerLegs and datedPageAnswer are all the
+  // dated page's answer. This one dates the sitemap (the hourly pass's state).
   datedAnswer as datedAnswerState,
   firmSide,
   flightAnswerKey,
@@ -5314,7 +5314,7 @@ function unknownFlightMeta(flightNumber: string, cfg: AirlineConfig): PageMeta {
  * The page's script re-asks the API when this is only a prediction near
  * departure. Null for answers the card doesn't render (Qatar, bad input).
  */
-async function datedAnswer(
+async function datedPageAnswer(
   cfg: AirlineConfig,
   reader: ScopedReader,
   flightNumber: string,
@@ -5413,7 +5413,7 @@ function withRouteNext(
   }
 }
 
-/** datedAnswer, with the verdict it was rendered from. */
+/** datedPageAnswer, with the verdict it was rendered from. */
 async function datedShown(
   cfg: AirlineConfig,
   reader: ScopedReader,
@@ -6186,7 +6186,7 @@ const FLOWN_SCOPE_NOTE =
  * flight's own dated page says right now, for one row of the homepage's
  * remembered flights (src/client/recent-checks.ts).
  *
- * Built the way the page builds its card (datedAnswer, then the same context
+ * Built the way the page builds its card (datedPageAnswer, then the same context
  * and renderer), so the row and the page cannot word one answer two ways, a
  * yes for some legs only included. From the database alone, like the page's
  * first render: a homepage opening must not spend a live aircraft lookup.
@@ -6220,7 +6220,7 @@ const recentCheckAnswer: Handler = async (ctx) => {
     ctx.url.searchParams.get("origin"),
     ctx.url.searchParams.get("destination")
   );
-  const dated = await datedAnswer(cfg, ctx.reader, fn, date, legParse);
+  const dated = await datedPageAnswer(cfg, ctx.reader, fn, date, legParse);
   if (!dated || dated.body.error) return none();
   const variants = buildFlightLookupVariants(cfg, fn);
   const facts = ctx.reader.flightNumberHasData(variants)
@@ -9068,7 +9068,7 @@ async function sharePictureFor(
       ? parseLegQuery(r.leg.origin ?? null, r.leg.destination ?? null)
       : { leg: undefined };
     if (r.leg && !legParse.leg) return null;
-    const dated = r.date ? await datedAnswer(cfg, ctx.reader, fn, r.date, legParse) : undefined;
+    const dated = r.date ? await datedPageAnswer(cfg, ctx.reader, fn, r.date, legParse) : undefined;
     const facts = buildFlightFacts(
       ctx.reader,
       cfg,
@@ -9283,7 +9283,7 @@ interface FlightAnswerPass {
   airline: AirlineCode;
   seen: number;
   changed: number;
-  /** Of those, how many moved the page's sitemap date (datedAnswer). */
+  /** Of those, how many moved the page's sitemap date (datedAnswerState). */
   dated: number;
   turned: string[];
   sides: Record<string, FlipSide | null>;

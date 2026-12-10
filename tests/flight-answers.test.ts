@@ -413,9 +413,9 @@ describe("recording answers on a copy of the snapshot", () => {
 });
 
 // Through createApp's own pass, not recordFlightAnswers with a dateOf picked by
-// the test: app.ts has a datedAnswer of its own (the dated page's answer), and
-// the pass once handed recordFlightAnswers that one, which stored no dated
-// answer and dated nothing, while every test that gave the helper
+// the test: app.ts had a datedAnswer of its own (the dated page's answer, now
+// datedPageAnswer), and the pass once handed recordFlightAnswers that one,
+// which stored no dated answer and dated nothing, while every test that gave the helper
 // answer-key's datedAnswer passed.
 describe("the hourly pass, as the server runs it", () => {
   const db = makeSyntheticDb();
