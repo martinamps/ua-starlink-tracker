@@ -9,8 +9,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, expect, spyOn } from "bun:test";
 import { type Browser, type Page, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
 import {
@@ -26,27 +25,11 @@ import { HANGAR_ID } from "../src/client/view-count";
 import { type ReplayYear, replayYear } from "../src/components/fleet/replay";
 import { COUNTERS, metrics } from "../src/observability/metrics";
 import { createApp } from "../src/server/app";
+import { browserDescribe, chromiumFor, test } from "./browser";
 import { seedFullFleet } from "./fixtures/full-fleet";
 import { closeBrowser, makeFreshDb } from "./helpers";
 
-function chromiumPath(): string | null {
-  const named = process.env.EXTENSION_TEST_CHROMIUM;
-  if (named) return named;
-  try {
-    const own = chromium.executablePath();
-    return existsSync(own) ? own : null;
-  } catch {
-    return null;
-  }
-}
-
-const CHROMIUM = chromiumPath();
-if (!CHROMIUM) {
-  if (process.env.CI) {
-    throw new Error("no Chromium for tests/hangar-replay-in-browser.test.ts");
-  }
-  console.warn("SKIPPED tests/hangar-replay-in-browser.test.ts: no Chromium.");
-}
+const CHROMIUM = chromiumFor(import.meta.path);
 
 const PERSON =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
@@ -128,7 +111,7 @@ const state = (page: Page) =>
     };
   }, HANGAR_ID);
 
-describe.skipIf(!CHROMIUM)("the hangar's replay in a browser", () => {
+browserDescribe(CHROMIUM, "the hangar's replay in a browser", () => {
   beforeAll(async () => {
     db = makeFreshDb();
     seedFullFleet(db);

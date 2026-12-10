@@ -6,36 +6,15 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, expect, spyOn } from "bun:test";
 import { type Browser, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
 import { COUNTERS, metrics } from "../src/observability/metrics";
 import { createApp } from "../src/server/app";
+import { browserDescribe, chromiumFor, test } from "./browser";
 import { closeBrowser, makeFreshDb } from "./helpers";
 
-function chromiumPath(): string | null {
-  const named = process.env.EXTENSION_TEST_CHROMIUM;
-  if (named) return named;
-  try {
-    const own = chromium.executablePath();
-    return existsSync(own) ? own : null;
-  } catch {
-    return null;
-  }
-}
-
-const CHROMIUM = chromiumPath();
-if (!CHROMIUM) {
-  if (process.env.CI) {
-    throw new Error(
-      "no Chromium for tests/newly-equipped-in-browser.test.ts: install Playwright's browser"
-    );
-  }
-  console.warn(
-    "SKIPPED tests/newly-equipped-in-browser.test.ts: no Chromium. Run `bun run install-browser`, or set EXTENSION_TEST_CHROMIUM."
-  );
-}
+const CHROMIUM = chromiumFor(import.meta.path);
 
 /** A person's browser: the headless build's own agent names itself, and is a robot to the server. */
 const PERSON =
@@ -72,7 +51,7 @@ async function open(viewport: { width: number; height: number }) {
   return { page, close: () => context.close() };
 }
 
-describe.skipIf(!CHROMIUM)("the newly-equipped log in a browser", () => {
+browserDescribe(CHROMIUM, "the newly-equipped log in a browser", () => {
   const flow = (name: string, body: () => Promise<void>) => test(name, body, 30_000);
 
   beforeAll(async () => {

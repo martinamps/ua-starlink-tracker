@@ -11,36 +11,17 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { afterAll, beforeAll, expect } from "bun:test";
 import { type Browser, type Page, chromium } from "playwright";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SITES } from "../src/airlines/registry";
 import { dayChipFor, localDay } from "../src/client/flight-search";
 import { FlightSearchForm } from "../src/components/flight-search-form";
 import { createApp } from "../src/server/app";
+import { browserDescribe, chromiumFor, describe, test } from "./browser";
 import { bodyOf, closeBrowser, openSnapshot } from "./helpers";
 
-function chromiumPath(): string | null {
-  const named = process.env.EXTENSION_TEST_CHROMIUM;
-  if (named) return named;
-  try {
-    const own = chromium.executablePath();
-    return existsSync(own) ? own : null;
-  } catch {
-    return null;
-  }
-}
-
-const CHROMIUM = chromiumPath();
-if (!CHROMIUM) {
-  if (process.env.CI) {
-    throw new Error("no Chromium for tests/day-chips.test.ts: install Playwright's browser");
-  }
-  console.warn(
-    "SKIPPED tests/day-chips.test.ts (browser half): no Chromium. Run `bun run install-browser`, or set EXTENSION_TEST_CHROMIUM."
-  );
-}
+const CHROMIUM = chromiumFor(import.meta.path, "the browser half");
 
 const form = (props: Partial<Parameters<typeof FlightSearchForm>[0]> = {}) =>
   renderToStaticMarkup(
@@ -128,7 +109,7 @@ const TODAY = utcDay(EVENING.getTime() - DAY_MS);
 const TOMORROW = UTC_DAY;
 const LATER = utcDay(EVENING.getTime() + 10 * DAY_MS);
 
-describe.skipIf(!CHROMIUM)("the chips in a browser", () => {
+browserDescribe(CHROMIUM, "the chips in a browser", () => {
   let db: Database;
   let browser: Browser;
   const servers: Array<ReturnType<typeof Bun.serve>> = [];

@@ -11,35 +11,14 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { afterAll, beforeAll, expect } from "bun:test";
 import { type Browser, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
 import { createApp } from "../src/server/app";
+import { browserDescribe, chromiumFor, test } from "./browser";
 import { closeBrowser, openSnapshot } from "./helpers";
 
-function chromiumPath(): string | null {
-  const named = process.env.EXTENSION_TEST_CHROMIUM;
-  if (named) return named;
-  try {
-    const own = chromium.executablePath();
-    return existsSync(own) ? own : null;
-  } catch {
-    return null;
-  }
-}
-
-const CHROMIUM = chromiumPath();
-if (!CHROMIUM) {
-  if (process.env.CI) {
-    throw new Error(
-      "no Chromium for tests/date-field-large-text-in-browser.test.ts: install Playwright's browser"
-    );
-  }
-  console.warn(
-    "SKIPPED tests/date-field-large-text-in-browser.test.ts: no Chromium. Run `bun run install-browser`, or set EXTENSION_TEST_CHROMIUM."
-  );
-}
+const CHROMIUM = chromiumFor(import.meta.path);
 
 const pages = Object.values(SITES)
   .filter((s) => s.live)
@@ -117,7 +96,7 @@ async function dateField(
   }
 }
 
-describe.skipIf(!CHROMIUM)("the flight form's date field at large text", () => {
+browserDescribe(CHROMIUM, "the flight form's date field at large text", () => {
   beforeAll(async () => {
     db = openSnapshot();
     app = createApp(db);

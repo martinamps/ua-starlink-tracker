@@ -13,8 +13,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { afterAll, beforeAll, expect } from "bun:test";
 import { type Browser, type BrowserContext, type Page, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
 import {
@@ -32,30 +31,10 @@ import { replaceStarlinkPrefixes } from "../src/database/database";
 import { parseGeofeed } from "../src/scripts/starlink-geofeed";
 import { createApp } from "../src/server/app";
 import { PROBE_CONNECT_ORIGINS } from "../src/utils/constants";
+import { browserDescribe, chromiumFor, test } from "./browser";
 import { addFleet, addPlane, closeBrowser, makeFreshDb } from "./helpers";
 
-function chromiumPath(): string | null {
-  const named = process.env.EXTENSION_TEST_CHROMIUM;
-  if (named) return named;
-  try {
-    const own = chromium.executablePath();
-    return existsSync(own) ? own : null;
-  } catch {
-    return null;
-  }
-}
-
-const CHROMIUM = chromiumPath();
-if (!CHROMIUM) {
-  if (process.env.CI) {
-    throw new Error(
-      "no Chromium for tests/speed-check-in-browser.test.ts: install Playwright's browser"
-    );
-  }
-  console.warn(
-    "SKIPPED tests/speed-check-in-browser.test.ts: no Chromium. Run `bun run install-browser`, or set EXTENSION_TEST_CHROMIUM."
-  );
-}
+const CHROMIUM = chromiumFor(import.meta.path);
 
 const NOW = Math.floor(Date.now() / 1000);
 const ONBOARD_IP = "74.244.242.158";
@@ -68,7 +47,7 @@ let browser: Browser;
 let server: ReturnType<typeof Bun.serve>;
 const asked: string[] = [];
 
-describe.skipIf(!CHROMIUM)("the speed check in a browser", () => {
+browserDescribe(CHROMIUM, "the speed check in a browser", () => {
   beforeAll(async () => {
     db = makeFreshDb();
     replaceStarlinkPrefixes(db, parseGeofeed("74.244.242.0/24,US,US-IL,Chicago,\n"));

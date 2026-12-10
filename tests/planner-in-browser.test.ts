@@ -15,36 +15,16 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync } from "node:fs";
+import { afterAll, beforeAll, expect } from "bun:test";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { type Browser, type BrowserContext, type Page, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
 import { createApp } from "../src/server/app";
+import { browserDescribe, chromiumFor, test } from "./browser";
 import { closeBrowser, openSnapshot } from "./helpers";
 
-function chromiumPath(): string | null {
-  const named = process.env.EXTENSION_TEST_CHROMIUM;
-  if (named) return named;
-  try {
-    const own = chromium.executablePath();
-    return existsSync(own) ? own : null;
-  } catch {
-    return null;
-  }
-}
-
-const CHROMIUM = chromiumPath();
-if (!CHROMIUM) {
-  if (process.env.CI) {
-    throw new Error(
-      "no Chromium for tests/planner-in-browser.test.ts: install Playwright's browser"
-    );
-  }
-  console.warn(
-    "SKIPPED tests/planner-in-browser.test.ts: no Chromium. Run `bun run install-browser`, or set EXTENSION_TEST_CHROMIUM."
-  );
-}
+const CHROMIUM = chromiumFor(import.meta.path);
 
 const HOST = SITES.united.canonicalHost;
 /** Pictures of each flow go here when set; the suite itself takes none. */
@@ -146,7 +126,7 @@ const answerTop = (page: Page) =>
 const statusLine = (page: Page) =>
   page.evaluate(() => document.getElementById("airport-status")?.textContent ?? null);
 
-describe.skipIf(!CHROMIUM)("the planner's form in a browser", () => {
+browserDescribe(CHROMIUM, "the planner's form in a browser", () => {
   beforeAll(async () => {
     db = openSnapshot();
     app = createApp(db);

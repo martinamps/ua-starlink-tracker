@@ -10,8 +10,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, expect, spyOn } from "bun:test";
 import { type Browser, type Page, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
 import { LIKELY_ID } from "../src/client/view-count";
@@ -19,31 +18,11 @@ import { noteShopExit } from "../src/database/shop-exit";
 import { unixNow } from "../src/database/sql/windows";
 import { COUNTERS, metrics } from "../src/observability/metrics";
 import { createApp } from "../src/server/app";
+import { browserDescribe, chromiumFor, test } from "./browser";
 import { seedFullFleet } from "./fixtures/full-fleet";
 import { closeBrowser, makeFreshDb } from "./helpers";
 
-function chromiumPath(): string | null {
-  const named = process.env.EXTENSION_TEST_CHROMIUM;
-  if (named) return named;
-  try {
-    const own = chromium.executablePath();
-    return existsSync(own) ? own : null;
-  } catch {
-    return null;
-  }
-}
-
-const CHROMIUM = chromiumPath();
-if (!CHROMIUM) {
-  if (process.env.CI) {
-    throw new Error(
-      "no Chromium for tests/likely-shop-exit-in-browser.test.ts: install Playwright's browser"
-    );
-  }
-  console.warn(
-    "SKIPPED tests/likely-shop-exit-in-browser.test.ts: no Chromium. Run `bun run install-browser`, or set EXTENSION_TEST_CHROMIUM."
-  );
-}
+const CHROMIUM = chromiumFor(import.meta.path);
 
 const PERSON =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
@@ -108,7 +87,7 @@ function seedLikely(d: Database) {
   );
 }
 
-describe.skipIf(!CHROMIUM)("the likely list in a browser", () => {
+browserDescribe(CHROMIUM, "the likely list in a browser", () => {
   beforeAll(async () => {
     db = makeFreshDb();
     seedFullFleet(db);
