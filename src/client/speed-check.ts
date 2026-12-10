@@ -139,7 +139,7 @@ export interface SpeedKept {
   /** Toward its type's figure too: that plane's type has a page. */
   type: boolean;
   /** Kept with no plane yet: the server holds the flight to name one from
-   * its flight records within SPEED_SETTLE_DAYS. Absent otherwise. */
+   * its flight records within SPEED_SETTLE_WINDOW_SEC. Absent otherwise. */
   later?: true;
 }
 

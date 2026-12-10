@@ -15,14 +15,20 @@
  * what the dated page, the calendar feed and the flight answer all tell), on
  * the leg that was in the air at the check's minute by the banner's own rule
  * (legInAir). It is named only when all of this holds, else the check waits,
- * and stays without a plane once its hold lapses (SPEED_SETTLE_DAYS):
+ * and stays without a plane once its hold lapses (SPEED_SETTLE_WINDOW_SEC):
  * - exactly one leg of the flight fits the minute;
  * - that leg has landed, so no later read can still move it;
  * - its plane was last seen on it close to departure and never withdrawn
  *   (`near`, the page's bar for saying what a flight "had");
  * - no other plane on that leg was also seen on it close to departure;
- * - the plane holds fewer than SAMPLES_PER_PLANE_PER_DAY checks in the day to
- *   the check's hour, the limit a check named at send time meets.
+ * - the plane holds fewer than SAMPLES_PER_PLANE_PER_DAY checks from a day
+ *   before the check's hour to a day after it, so no day around it passes
+ *   the limit a check named at send time meets.
+ *
+ * The banner promises the held flight is erased within SPEED_HOLD_MAX_LIFE_SEC.
+ * So the erase comes first, in its own step (eraseLapsedSpeedHolds), before
+ * any read that could fail, and a hold whose read fails is left to wait or
+ * lapse while the pass goes on to the next.
  *
  * What our record said of the plane's Wi-Fi is the log's flag, where it was
  * read on the flight's day, so a settled check counts toward a figure exactly
@@ -36,8 +42,10 @@ import type { AssignmentLogRow } from "../database/assignment-log";
 import type { Database, Scope, ScopedReader } from "../database/reader";
 import {
   type SpeedOurAnswer,
-  dropUnplacedFlights,
-  planeSpeedSamplesInDayTo,
+  type UnplacedSpeedFlight,
+  dropLapsedUnplacedFlights,
+  dropOrphanedUnplacedFlights,
+  planeSpeedSamplesAround,
   releaseUnplacedFlight,
   settleSpeedSample,
   unplacedSpeedFlights,
@@ -49,8 +57,9 @@ import {
   metrics,
   normalizeScopeTag,
 } from "../observability/metrics";
+import { error } from "../utils/logger";
 import { legInAir } from "./onboard-answer";
-import { SAMPLES_PER_PLANE_PER_DAY, SPEED_SETTLE_DAYS, planeFamily } from "./speed-check";
+import { SAMPLES_PER_PLANE_PER_DAY, SPEED_SETTLE_WINDOW_SEC, planeFamily } from "./speed-check";
 
 export type SpeedFlightPlacement =
   | { placed: true; tail: string; ourAnswer: SpeedOurAnswer }
@@ -109,70 +118,102 @@ export interface SettleTally {
   waiting: number;
   full: number;
   lapsed: number;
+  /** Holds whose reads threw this pass; each stays, to wait or lapse. */
+  failed: number;
+}
+
+const settleTag = (airline: string, outcome: SpeedSettleOutcome) =>
+  metrics.increment(COUNTERS.SPEED_SETTLE, { airline: normalizeScopeTag(airline), outcome });
+
+/**
+ * Erases every held flight sent more than SPEED_SETTLE_WINDOW_SEC ago, and
+ * any whose check the row sweep took or that names a plane. It reads nothing
+ * but the two tables, so the sweep runs it first, and once at boot, ahead of
+ * every step that could fail. Returns how many lapsed.
+ */
+export function eraseLapsedSpeedHolds(db: Database, now: number): number {
+  const lapsed = dropLapsedUnplacedFlights(db, now - SPEED_SETTLE_WINDOW_SEC);
+  for (const airline of lapsed) settleTag(airline, "lapsed");
+  dropOrphanedUnplacedFlights(db);
+  return lapsed.length;
 }
 
 /**
- * One pass over the held checks: names each plane it can, and drops the holds
- * that have lapsed or whose check is gone. `readerFor` gives an airline's own
- * reader, as a request on its site gets.
+ * One pass over the held checks: erases the lapsed holds first, then names
+ * each plane it can. `readerFor` gives an airline's own reader, as a request
+ * on its site gets. A hold whose reads throw is counted and skipped, so one
+ * bad row can't stop the rest.
  */
 export function settleSpeedSamples(
   db: Database,
   readerFor: (scope: Scope) => ScopedReader,
   now: number
 ): SettleTally {
-  const tally: SettleTally = { placed: 0, waiting: 0, full: 0, lapsed: 0 };
-  const lapseBefore = now - SPEED_SETTLE_DAYS * DAY_SEC;
+  const tally: SettleTally = {
+    placed: 0,
+    waiting: 0,
+    full: 0,
+    lapsed: eraseLapsedSpeedHolds(db, now),
+    failed: 0,
+  };
   for (const held of unplacedSpeedFlights(db)) {
-    const cfg = AIRLINES[held.airline];
-    const tag = (outcome: SpeedSettleOutcome) =>
-      metrics.increment(COUNTERS.SPEED_SETTLE, {
-        airline: normalizeScopeTag(held.airline),
-        outcome,
-      });
-    if (!cfg || held.sentAt < lapseBefore) {
-      tally.lapsed++;
-      tag("lapsed");
-      continue;
-    }
-    const reader = readerFor(cfg.code);
-    const placement = placeFlownFlight(
-      reader,
-      buildAirlineFlightNumberVariants(cfg, held.flightNumber),
-      held.sentAt,
-      now
-    );
-    if (!placement.placed) {
-      tally.waiting++;
-      continue;
-    }
-    if (
-      planeSpeedSamplesInDayTo(db, cfg.code, placement.tail, held.hour, held.sampleId) >=
-      SAMPLES_PER_PLANE_PER_DAY
-    ) {
-      // A check named at send time past the plane's day is not stored at all.
-      releaseUnplacedFlight(db, held.sampleId);
-      tally.full++;
-      tag("full");
-      continue;
-    }
-    const settled = settleSpeedSample(
-      db,
-      held.sampleId,
-      {
-        tail: placement.tail,
-        family: planeFamily(reader, placement.tail),
-        ourAnswer: placement.ourAnswer,
-      },
-      "flight_log",
-      now
-    );
-    if (settled) {
-      tally.placed++;
-      tag(placement.ourAnswer === "yes" ? "placed_counts" : "placed");
+    try {
+      const outcome = settleHeld(db, readerFor, held, now);
+      tally[outcome]++;
+    } catch (err) {
+      tally.failed++;
+      settleTag(held.airline, "failed");
+      // The error's name only: a message could quote the held flight, which
+      // the banner keeps out of everything but its own two-day hold.
+      error(
+        `Could not settle held speed check ${held.sampleId} (${held.airline}): ${err instanceof Error ? err.name : typeof err}`
+      );
     }
   }
-  // The lapsed holds, and any whose check the row sweep took or that names a plane.
-  dropUnplacedFlights(db, lapseBefore);
   return tally;
+}
+
+function settleHeld(
+  db: Database,
+  readerFor: (scope: Scope) => ScopedReader,
+  held: UnplacedSpeedFlight,
+  now: number
+): "placed" | "waiting" | "full" | "lapsed" {
+  const cfg = AIRLINES[held.airline];
+  if (!cfg) {
+    releaseUnplacedFlight(db, held.sampleId);
+    settleTag(held.airline, "lapsed");
+    return "lapsed";
+  }
+  const reader = readerFor(cfg.code);
+  const placement = placeFlownFlight(
+    reader,
+    buildAirlineFlightNumberVariants(cfg, held.flightNumber),
+    held.sentAt,
+    now
+  );
+  if (!placement.placed) return "waiting";
+  if (
+    planeSpeedSamplesAround(db, cfg.code, placement.tail, held.hour, held.sampleId) >=
+    SAMPLES_PER_PLANE_PER_DAY
+  ) {
+    // A check named at send time past the plane's day is not stored at all.
+    releaseUnplacedFlight(db, held.sampleId);
+    settleTag(cfg.code, "full");
+    return "full";
+  }
+  const settled = settleSpeedSample(
+    db,
+    held.sampleId,
+    {
+      tail: placement.tail,
+      family: planeFamily(reader, placement.tail),
+      ourAnswer: placement.ourAnswer,
+    },
+    "flight_log",
+    now
+  );
+  if (!settled) return "waiting";
+  settleTag(cfg.code, placement.ourAnswer === "yes" ? "placed_counts" : "placed");
+  return "placed";
 }

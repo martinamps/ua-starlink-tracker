@@ -37,11 +37,11 @@ import {
   SPEED_CHECK_WHAT,
   SPEED_COLUMN_DISCLOSURE,
   SPEED_DOWN_PATH,
+  SPEED_HOLD_MAX_LIFE_SEC,
   SPEED_KEEP_DAYS,
   SPEED_PAYLOAD_BYTES,
   SPEED_PING_PATH,
   SPEED_SAMPLE_PATH,
-  SPEED_SETTLE_DAYS,
   SPEED_TOKEN_HEADER,
   SPEED_TOKEN_LIFE_MS,
   SPEED_UNPLACED_DISCLOSURE,
@@ -433,7 +433,7 @@ describe("what a stored row may hold", () => {
       "The flight number is kept only when our schedule can't name your plane as you send"
     );
     expect(SPEED_CHECK_PRIVACY_NOTE).toContain("at most two days");
-    expect(SPEED_SETTLE_DAYS).toBe(2);
+    expect(SPEED_HOLD_MAX_LIFE_SEC).toBe(2 * 86400);
     db.close();
   });
 

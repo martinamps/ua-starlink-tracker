@@ -15,8 +15,9 @@
  * our schedule held no leg of when it came keeps that flight number and the
  * minute it was sent, so that the plane can be named later from our own
  * record of the flight (settleSpeedSamples). That row goes when the plane is
- * named, or after SPEED_SETTLE_DAYS whether or not it is; the banner's
- * sentence says so (SPEED_UNPLACED_DISCLOSURE).
+ * named, or at the first sweep after SPEED_SETTLE_WINDOW_SEC whether or not
+ * it is, always within SPEED_HOLD_MAX_LIFE_SEC; the banner's sentence says so
+ * (SPEED_UNPLACED_DISCLOSURE).
  *
  * Read back only as medians with their sample count and dates, for a type or
  * a whole airline. Nothing reads these rows into a verdict, a fleet count,
@@ -152,20 +153,25 @@ export function unplacedSpeedFlights(db: Database): UnplacedSpeedFlight[] {
     .all() as UnplacedSpeedFlight[];
 }
 
-/**
- * Drops held flights sent before `beforeSec`, and every one whose check is
- * gone or already names a plane. Returns how many went.
- */
-export function dropUnplacedFlights(db: Database, beforeSec: number): number {
+/** Erases the held flights sent before `beforeSec`; returns the airline of each. */
+export function dropLapsedUnplacedFlights(db: Database, beforeSec: number): string[] {
+  return (
+    db
+      .query("DELETE FROM speed_unplaced_flights WHERE sent_minute < ? RETURNING airline")
+      .all(beforeSec) as { airline: string }[]
+  ).map((r) => r.airline);
+}
+
+/** Erases the held flights whose check the row sweep took or that already names a plane. */
+export function dropOrphanedUnplacedFlights(db: Database): number {
   return db
     .query(
       `DELETE FROM speed_unplaced_flights
-       WHERE sent_minute < ?
-          OR NOT EXISTS (
-            SELECT 1 FROM speed_samples s WHERE s.id = sample_id AND s.tail_number IS NULL
-          )`
+       WHERE NOT EXISTS (
+         SELECT 1 FROM speed_samples s WHERE s.id = sample_id AND s.tail_number IS NULL
+       )`
     )
-    .run(beforeSec).changes;
+    .run().changes;
 }
 
 /**
@@ -199,9 +205,14 @@ export function releaseUnplacedFlight(db: Database, sampleId: number): void {
   db.query("DELETE FROM speed_unplaced_flights WHERE sample_id = ?").run(sampleId);
 }
 
-/** Checks named for one of an airline's planes in the day up to `hour`
- * (planeSpeedSamplesSince's window, ending at that hour), leaving out `exceptId`. */
-export function planeSpeedSamplesInDayTo(
+/**
+ * Checks named for one of an airline's planes from a day before `hour` to a
+ * day after it, leaving out `exceptId`. A check named later lands among
+ * checks stored since, each kept when the day before it held fewer than the
+ * limit without it; a count under the limit over both days keeps every day
+ * around `hour` within it.
+ */
+export function planeSpeedSamplesAround(
   db: Database,
   airline: string,
   tail: string,
@@ -213,7 +224,7 @@ export function planeSpeedSamplesInDayTo(
       `SELECT COUNT(*) AS n FROM speed_samples
        WHERE airline = ? AND tail_number = ? AND measured_hour >= ? AND measured_hour <= ? AND id <> ?`
     )
-    .get(airline, tail, hour - 86400, hour, exceptId) as { n: number };
+    .get(airline, tail, hour - 86400, hour + 86400, exceptId) as { n: number };
   return row.n;
 }
 

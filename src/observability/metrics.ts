@@ -1307,7 +1307,7 @@ const SPEED_CHECK_OUTCOMES = [
 export type SpeedCheckOutcome = (typeof SPEED_CHECK_OUTCOMES)[number];
 
 // speed.settle (server/speed-settle.ts): every word is the server's own.
-const SPEED_SETTLE_OUTCOMES = ["placed", "placed_counts", "full", "lapsed"] as const;
+const SPEED_SETTLE_OUTCOMES = ["placed", "placed_counts", "full", "lapsed", "failed"] as const;
 export type SpeedSettleOutcome = (typeof SPEED_SETTLE_OUTCOMES)[number];
 
 // flight_notice: every word is the server's own; a browser sends none of them.
@@ -1817,7 +1817,8 @@ export const COUNTERS = {
   //   named | placed_counts: named, and our record counted it as Starlink, so
   //   the check now counts toward a figure | full: the plane's day of checks
   //   was already kept, so none was named | lapsed: the flight's hold ran out
-  //   with no single plane found). Never the flight or plane.
+  //   with no single plane found | failed: a read for the hold threw, so it
+  //   was left to wait or lapse). Never the flight or plane.
   SPEED_SETTLE: "speed.settle",
 } as const;
 

@@ -21,14 +21,16 @@ import {
 } from "../src/database/speed-samples";
 import { parseGeofeed } from "../src/scripts/starlink-geofeed";
 import { createApp } from "../src/server/app";
+import { DEDUPE_KEY_SWEEP_INTERVAL_SEC } from "../src/server/passenger-report-fields";
 import {
   SAMPLES_PER_PLANE_PER_DAY,
   SPEED_DOWN_PATH,
+  SPEED_HOLD_MAX_LIFE_SEC,
   SPEED_SAMPLE_PATH,
-  SPEED_SETTLE_DAYS,
+  SPEED_SETTLE_WINDOW_SEC,
   SPEED_TOKEN_HEADER,
 } from "../src/server/speed-check";
-import { settleSpeedSamples } from "../src/server/speed-settle";
+import { eraseLapsedSpeedHolds, settleSpeedSamples } from "../src/server/speed-settle";
 import { addFleet, addPlane, makeSyntheticDb } from "./helpers";
 
 const HOUR = 3600;
@@ -279,7 +281,7 @@ describe("what stays without a plane", () => {
     const before = sample(db, id);
     expect(settle(db)).toMatchObject({ placed: 0, waiting: 1 });
     expect(held(db)).toHaveLength(1);
-    const lapse = SENT + SPEED_SETTLE_DAYS * DAY + 1;
+    const lapse = SENT + SPEED_SETTLE_WINDOW_SEC + 60;
     expect(settle(db, lapse)).toMatchObject({ placed: 0, waiting: 0, lapsed: 1 });
     expect(held(db)).toEqual([]);
     expect(sample(db, id)).toEqual(before);
@@ -289,7 +291,7 @@ describe("what stays without a plane", () => {
   test("a leg found only after the hold lapsed names nothing", () => {
     const db = makeSyntheticDb();
     starlinkPlane(db, "N37510");
-    const sent = NOW - SPEED_SETTLE_DAYS * DAY - HOUR;
+    const sent = NOW - SPEED_SETTLE_WINDOW_SEC - HOUR;
     logLeg(db, "N37510", "UA2026", sent - HOUR, sent + HOUR);
     const id = unplacedCheck(db, "UA2026", sent);
     expect(settle(db)).toMatchObject({ placed: 0, lapsed: 1 });
@@ -376,6 +378,129 @@ describe("what stays without a plane", () => {
     expect(pruneSpeedSamples(db, 0, 0)).toBe(1);
     settle(db);
     expect(held(db)).toEqual([]);
+    db.close();
+  });
+});
+
+describe("a held flight is erased within the banner's two days", () => {
+  const held_ = (db: Database) =>
+    db.query("SELECT flight_number FROM speed_unplaced_flights ORDER BY sample_id").all() as {
+      flight_number: string;
+    }[];
+
+  test("the window plus the sweep's interval fits inside the promise", () => {
+    expect(SPEED_SETTLE_WINDOW_SEC + DEDUPE_KEY_SWEEP_INTERVAL_SEC).toBeLessThanOrEqual(
+      SPEED_HOLD_MAX_LIFE_SEC
+    );
+  });
+
+  test("whatever the sweep's phase, a hold that never finds a plane is gone by two days", () => {
+    const db = makeSyntheticDb();
+    starlinkPlane(db, "N37510");
+    const sent = NOW - 4 * DAY;
+    // A leg of the flight a day earlier: the pass reads it every sweep and waits.
+    logLeg(db, "N37510", "UA2026", sent - DAY, sent - DAY + 2 * HOUR);
+    let latest = 0;
+    for (let phase = 0; phase < DEDUPE_KEY_SWEEP_INTERVAL_SEC; phase += 10 * 60) {
+      db.query("DELETE FROM speed_unplaced_flights").run();
+      unplacedCheck(db, "UA2026", sent);
+      let goneAt: number | null = null;
+      for (let at = sent + phase; at <= sent + SPEED_HOLD_MAX_LIFE_SEC + DAY; ) {
+        settle(db, at);
+        if (held(db).length === 0) {
+          goneAt = at;
+          break;
+        }
+        at += DEDUPE_KEY_SWEEP_INTERVAL_SEC;
+      }
+      expect(goneAt).not.toBeNull();
+      latest = Math.max(latest, (goneAt as number) - sent);
+    }
+    expect(latest).toBeLessThanOrEqual(SPEED_HOLD_MAX_LIFE_SEC);
+    expect(latest).toBeGreaterThan(SPEED_SETTLE_WINDOW_SEC);
+    db.close();
+  });
+
+  test("a read that throws for one hold: the lapsed holds are still erased, and the rest still named", () => {
+    const db = makeSyntheticDb();
+    starlinkPlane(db, "N37510");
+    logLeg(db, "N37510", "UA2026", SENT - HOUR, SENT + HOUR);
+    unplacedCheck(db, "UA1999", NOW - 3 * DAY);
+    unplacedCheck(db, "UA666");
+    const placed = unplacedCheck(db, "UA2026");
+    const readers = createReaderFactory(db);
+    const throwing = (scope: Parameters<typeof readers>[0]) => {
+      const reader = readers(scope);
+      return {
+        ...reader,
+        getFlownAssignmentHistory: (variants: readonly string[], date: string) => {
+          if (variants.includes("UA666")) throw new Error("reader failed for UA666");
+          return reader.getFlownAssignmentHistory(variants, date);
+        },
+      };
+    };
+    const tally = settleSpeedSamples(db, throwing, NOW);
+    expect(tally).toMatchObject({ placed: 1, lapsed: 1, failed: 1, waiting: 0 });
+    expect(held_(db)).toEqual([{ flight_number: "UA666" }]);
+    expect(sample(db, placed).tail_number).toBe("N37510");
+    // Still throwing once its window has passed: erased all the same.
+    const later = settleSpeedSamples(db, throwing, SENT + SPEED_SETTLE_WINDOW_SEC + 60);
+    expect(later).toMatchObject({ lapsed: 1, failed: 0 });
+    expect(held(db)).toEqual([]);
+    db.close();
+  });
+
+  test("no reader at all: the erase alone still runs, as at boot and at the top of the sweep", () => {
+    const db = makeSyntheticDb();
+    unplacedCheck(db, "UA1999", NOW - 3 * DAY);
+    unplacedCheck(db, "UA2026");
+    const broken = () => {
+      throw new Error("no reader");
+    };
+    expect(settleSpeedSamples(db, broken, NOW)).toMatchObject({ lapsed: 1, failed: 1 });
+    expect(held_(db)).toEqual([{ flight_number: "UA2026" }]);
+    expect(eraseLapsedSpeedHolds(db, SENT + SPEED_SETTLE_WINDOW_SEC + 60)).toBe(1);
+    expect(held(db)).toEqual([]);
+    db.close();
+  });
+});
+
+describe("a check named later keeps its plane's every day to the limit", () => {
+  function namedCheck(db: Database, at: number) {
+    recordSpeedSample(
+      db,
+      {
+        airline: "UA",
+        tail: "N37510",
+        family: "B737-MAX9",
+        ourAnswer: "yes",
+        inGeofeed: true,
+        device: "phone",
+        ...MEASURED,
+      },
+      at
+    );
+  }
+
+  test("checks stored after it fill the day that would hold it: none is named", () => {
+    const db = makeSyntheticDb();
+    starlinkPlane(db, "N37510");
+    logLeg(db, "N37510", "UA2026", SENT - HOUR, SENT + HOUR);
+    for (let i = 1; i <= SAMPLES_PER_PLANE_PER_DAY; i++) namedCheck(db, SENT + i * HOUR);
+    const id = unplacedCheck(db, "UA2026");
+    expect(settle(db)).toMatchObject({ placed: 0, full: 1 });
+    expect(sample(db, id).tail_number).toBeNull();
+    db.close();
+  });
+
+  test("one fewer, and it is named", () => {
+    const db = makeSyntheticDb();
+    starlinkPlane(db, "N37510");
+    logLeg(db, "N37510", "UA2026", SENT - HOUR, SENT + HOUR);
+    for (let i = 1; i < SAMPLES_PER_PLANE_PER_DAY; i++) namedCheck(db, SENT + i * HOUR);
+    const id = unplacedCheck(db, "UA2026");
+    expect(settle(db).placed).toBe(1);
+    expect(sample(db, id).tail_number).toBe("N37510");
     db.close();
   });
 });

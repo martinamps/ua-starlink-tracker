@@ -904,9 +904,12 @@ outside read: the leg in the air at that minute by the banner's rule, once it
 has landed, its plane last seen on it close to departure and no other plane
 so. It fills the row's plane, type and our answer as a send-time match would,
 stamps `settled_at` (the hour) and `settled_from` (`flight_log`), and drops
-the held flight; a hold that finds no single plane in two days is dropped and
-the row stays without one. It feeds `speed.settle` (tags: `airline`,
-`outcome` placed|placed_counts|full|lapsed). Pages show medians only for an aircraft type with 20 tied Starlink
+the held flight. The pass looks for 40 hours; a hold past that is erased at
+the top of the next sweep (and at boot), before any read that could fail, so
+it is gone within the promised two days, and the row stays without a plane.
+It feeds `speed.settle` (tags: `airline`, `outcome`
+placed|placed_counts|full|lapsed|failed; failed: a read for one hold threw,
+and the pass went on to the next). Pages show medians only for an aircraft type with 20 tied Starlink
 checks from at least five planes on at least three days in the last 30 days
 (its type page) and for the airline with 100 (`/is-starlink-free`); never a
 plane's. Nothing proves a check ran on board, since home dishes share

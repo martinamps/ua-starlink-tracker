@@ -149,11 +149,18 @@ const MAX_TOKENS = 5_000;
 /** {"t":"<32>","f":"UA1234","b":4194304,"d":10000,"r":10000} is ~70 bytes. */
 const MAX_BODY = 256;
 
-/** How long a check stored with no plane keeps its flight to find one
- * (speed-settle.ts): a leg flown at the check's time is in our flight log
- * once its plane's next schedule read or a lookup of the flight has run. */
-export const SPEED_SETTLE_DAYS = 2;
-const SPEED_SETTLE_DAYS_WORD = "two";
+/** The banner's promise: a held flight number is erased within this long of
+ * the check that sent it, whether or not its plane was named. */
+export const SPEED_HOLD_MAX_LIFE_SEC = 2 * 24 * 3600;
+const SPEED_HOLD_DAYS_WORD = "two";
+/** How long the settle pass (speed-settle.ts) looks for the plane of a check
+ * stored with none: a leg flown at the check's time is in our flight log once
+ * its plane's next schedule read or a lookup of the flight has run. A hold
+ * past it is erased by the next sweep, which runs every
+ * DEDUPE_KEY_SWEEP_INTERVAL_SEC and once at boot, so this window plus that
+ * interval must fit inside SPEED_HOLD_MAX_LIFE_SEC; a test holds it there,
+ * with two hours to spare for a late or slow sweep. */
+export const SPEED_SETTLE_WINDOW_SEC = 40 * 3600;
 
 /** Every column the banner's sentence names, in the words it names it. */
 const DISCLOSED: Record<string, string> = {
@@ -164,7 +171,7 @@ const DISCLOSED: Record<string, string> = {
     "the plane our schedule has on the flight you sent (or, if it has none then, the one our flight records later show flew it), with its type and our record of its Wi-Fi",
   range: "that your connection is in Starlink's published range",
   device: "whether you're on a phone, tablet or computer",
-  held: `The flight number is kept only when our schedule can't name your plane as you send: then it and the minute you sent it are held for at most ${SPEED_SETTLE_DAYS_WORD} days to name the plane, and erased`,
+  held: `The flight number is kept only when our schedule can't name your plane as you send: then it and the minute you sent it are held for at most ${SPEED_HOLD_DAYS_WORD} days to name the plane, and erased`,
 };
 
 /** Every column of speed_samples, and the phrase of the banner's sentence it
@@ -540,7 +547,7 @@ export function createSpeedFigures(db: Database, now: () => number = Date.now): 
 export const SPEED_CHECK_NOTICE = {
   what: `The same box offers a speed check. ${SPEED_CHECK_WHAT} It measures the path from your device to our server, so a speed test run against a nearer server can read higher.`,
   kept: `${SPEED_CHECK_PRIVACY_NOTE} We keep at most ${SAMPLES_PER_PLANE_PER_DAY} results a day tied to one plane, and none for longer than a year.`,
-  shown: `A result counts toward a figure only when our stored schedule named a plane for the flight you sent, as you sent it or within ${SPEED_SETTLE_DAYS_WORD} days from our record of the plane that flew it, and our record counted that plane as having Starlink. That keeps out checks with no flight and flights on other planes, but it can't prove a check came from on board: Starlink's address list also covers dishes at home, and the flight is typed. Nor can we tell senders apart, so a few people sending checks could sway a figure or make one up. An aircraft type's medians appear on its page once it has ${TYPE_MIN_SAMPLES} counted checks from at least ${MIN_PLANES} planes on at least ${MIN_DAYS} different days in the last ${SPEED_WINDOW_DAYS} days, and the airline's, on the free Wi-Fi page, once it has ${FLEET_MIN_SAMPLES}. No single plane's speed is shown.`,
+  shown: `A result counts toward a figure only when our stored schedule named a plane for the flight you sent, as you sent it or within ${SPEED_HOLD_DAYS_WORD} days from our record of the plane that flew it, and our record counted that plane as having Starlink. That keeps out checks with no flight and flights on other planes, but it can't prove a check came from on board: Starlink's address list also covers dishes at home, and the flight is typed. Nor can we tell senders apart, so a few people sending checks could sway a figure or make one up. An aircraft type's medians appear on its page once it has ${TYPE_MIN_SAMPLES} counted checks from at least ${MIN_PLANES} planes on at least ${MIN_DAYS} different days in the last ${SPEED_WINDOW_DAYS} days, and the airline's, on the free Wi-Fi page, once it has ${FLEET_MIN_SAMPLES}. No single plane's speed is shown.`,
 } as const;
 
 /** Where a figure links for the account above: the method page's section,
