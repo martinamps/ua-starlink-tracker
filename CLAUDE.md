@@ -26,7 +26,7 @@ Bun + SQLite + server-rendered React, multi-tenant by Host (`src/airlines/regist
 | Job | Interval | Purpose |
 |---|---|---|
 | Sheet scrape + consensus reconcile | 1 hr | Sync sheet → fleet, settle wifi status |
-| Flight updater | 22.5 s | Keep `upcoming_flights` fresh (1–8 hr smart cache); Air France and Alaska's unlisted mainline planes on fixed laps of their own |
+| Flight updater | 22.5 s | Keep `upcoming_flights` fresh (1–8 hr smart cache) |
 | Starlink verifier | 60 s | Verify UA tails against United.com |
 | Fleet discovery | 90 s | Find newly-equipped UA tails |
 | Alaska verifier | 90 s | HA/AS wifi from alaskaair.com |
