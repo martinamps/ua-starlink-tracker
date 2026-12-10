@@ -50,6 +50,9 @@ const TICK_SEC = FLIGHT_UPDATER_INTERVAL_MS / 1000;
 const TICKS_PER_DAY = DAY_MS / FLIGHT_UPDATER_INTERVAL_MS;
 const LAP = AIRLINES.AS.rosterPollLap as { hours: number; subfleet: string };
 const LAP_SEC = LAP.hours * 3600;
+// A replayed day is 3,840 ticks of real queries, about 3 s on CI: two days
+// run past bun's 5 s default.
+const REPLAY_MS = 30_000;
 
 let db: Database | undefined;
 
@@ -141,82 +144,91 @@ describe("the roster lap", () => {
     expect(AIRLINES.HA.rosterPollLap).toBeUndefined();
   });
 
-  test("polls each unlisted plane once a day, inside the 3,840 a day, and every lap keeps its turn", () => {
-    db = makeSyntheticDb();
-    seedProduction(db);
-    // Two days: the first spreads the lap from a deploy, the second is steady.
-    const polls = runTicks(db, 2 * TICKS_PER_DAY);
-    expect(polls.length).toBe(2 * TICKS_PER_DAY);
+  test(
+    "polls each unlisted plane once a day, inside the 3,840 a day, and every lap keeps its turn",
+    () => {
+      db = makeSyntheticDb();
+      seedProduction(db);
+      // Two days: the first spreads the lap from a deploy, the second is steady.
+      const polls = runTicks(db, 2 * TICKS_PER_DAY);
+      expect(polls.length).toBe(2 * TICKS_PER_DAY);
 
-    const roster = polls.filter((p) => p.tier === "roster_lap");
-    const af = polls.filter((p) => p.tier === "slow_lap");
-    const main = polls.filter((p) => p.tier === "starlink");
-    expect(roster.length + af.length + main.length).toBe(polls.length);
-    expect(roster.every((p) => /^N\d{3}AK$/.test(p.tail))).toBe(true);
-    expect(af.every((p) => p.tail.startsWith("F-"))).toBe(true);
-    expect(main.every((p) => !/AK$/.test(p.tail) && !p.tail.startsWith("F-"))).toBe(true);
+      const roster = polls.filter((p) => p.tier === "roster_lap");
+      const af = polls.filter((p) => p.tier === "slow_lap");
+      const main = polls.filter((p) => p.tier === "starlink");
+      expect(roster.length + af.length + main.length).toBe(polls.length);
+      expect(roster.every((p) => /^N\d{3}AK$/.test(p.tail))).toBe(true);
+      expect(af.every((p) => p.tail.startsWith("F-"))).toBe(true);
+      expect(main.every((p) => !/AK$/.test(p.tail) && !p.tail.startsWith("F-"))).toBe(true);
 
-    // Every unlisted plane, a lap apart and never sooner; none of the others.
-    const byTail = new Map<string, number[]>();
-    for (const p of roster) byTail.set(p.tail, [...(byTail.get(p.tail) ?? []), p.at]);
-    expect(byTail.size).toBe(ROSTER);
-    for (const at of byTail.values()) {
-      for (let i = 1; i < at.length; i++) {
-        expect(at[i] - at[i - 1]).toBeGreaterThanOrEqual(LAP_SEC * 1000);
-        expect(at[i] - at[i - 1]).toBeLessThanOrEqual(
-          LAP_SEC * 1000 + 2 * FLIGHT_UPDATER_INTERVAL_MS
-        );
+      // Every unlisted plane, a lap apart and never sooner; none of the others.
+      const byTail = new Map<string, number[]>();
+      for (const p of roster) byTail.set(p.tail, [...(byTail.get(p.tail) ?? []), p.at]);
+      expect(byTail.size).toBe(ROSTER);
+      for (const at of byTail.values()) {
+        for (let i = 1; i < at.length; i++) {
+          expect(at[i] - at[i - 1]).toBeGreaterThanOrEqual(LAP_SEC * 1000);
+          expect(at[i] - at[i - 1]).toBeLessThanOrEqual(
+            LAP_SEC * 1000 + 2 * FLIGHT_UPDATER_INTERVAL_MS
+          );
+        }
       }
-    }
-    // Its share of a day's ticks is its tail count, no more.
-    const day2 = (p: { at: number }) => p.at >= T0 + DAY_MS;
-    expect(roster.filter(day2).length).toBeLessThanOrEqual(ROSTER);
-    expect(roster.filter(day2).length).toBeGreaterThanOrEqual(ROSTER - 1);
+      // Its share of a day's ticks is its tail count, no more.
+      const day2 = (p: { at: number }) => p.at >= T0 + DAY_MS;
+      expect(roster.filter(day2).length).toBeLessThanOrEqual(ROSTER);
+      expect(roster.filter(day2).length).toBeGreaterThanOrEqual(ROSTER - 1);
 
-    // Air France's lap is untouched: each tail a lap apart, at its own share.
-    const afByTail = new Map<string, number[]>();
-    for (const p of af) afByTail.set(p.tail, [...(afByTail.get(p.tail) ?? []), p.at]);
-    expect(afByTail.size).toBe(AF);
-    for (const at of afByTail.values()) {
-      for (let i = 1; i < at.length; i++) {
-        expect(at[i] - at[i - 1]).toBeGreaterThanOrEqual(AF_LAP_SEC * 1000);
-        expect(at[i] - at[i - 1]).toBeLessThanOrEqual(
-          AF_LAP_SEC * 1000 + 2 * FLIGHT_UPDATER_INTERVAL_MS
-        );
+      // Air France's lap is untouched: each tail a lap apart, at its own share.
+      const afByTail = new Map<string, number[]>();
+      for (const p of af) afByTail.set(p.tail, [...(afByTail.get(p.tail) ?? []), p.at]);
+      expect(afByTail.size).toBe(AF);
+      for (const at of afByTail.values()) {
+        for (let i = 1; i < at.length; i++) {
+          expect(at[i] - at[i - 1]).toBeGreaterThanOrEqual(AF_LAP_SEC * 1000);
+          expect(at[i] - at[i - 1]).toBeLessThanOrEqual(
+            AF_LAP_SEC * 1000 + 2 * FLIGHT_UPDATER_INTERVAL_MS
+          );
+        }
       }
-    }
 
-    // The listed planes keep every other tick: the lap stretches from about
-    // 7.5 h to about 8 h, and each comes round within it.
-    const mainTails = MAIN + 1;
-    const last = new Map<string, number>();
-    let worst = 0;
-    for (const p of main.filter(day2)) {
-      const prev = last.get(p.tail);
-      if (prev !== undefined) worst = Math.max(worst, p.at - prev);
-      last.set(p.tail, p.at);
-    }
-    expect(last.size).toBe(mainTails);
-    const mainShare = main.filter(day2).length;
-    const lapHours = (mainTails / mainShare) * 24;
-    expect(lapHours).toBeGreaterThan(7.5);
-    expect(lapHours).toBeLessThan(8.2);
-    expect(worst).toBeLessThanOrEqual(8.2 * 3600 * 1000);
-    expect(main.some((p) => p.tail === "N800AS")).toBe(true);
-  });
+      // The listed planes keep every other tick: the lap stretches from about
+      // 7.5 h to about 8 h, and each comes round within it.
+      const mainTails = MAIN + 1;
+      const last = new Map<string, number>();
+      let worst = 0;
+      for (const p of main.filter(day2)) {
+        const prev = last.get(p.tail);
+        if (prev !== undefined) worst = Math.max(worst, p.at - prev);
+        last.set(p.tail, p.at);
+      }
+      expect(last.size).toBe(mainTails);
+      const mainShare = main.filter(day2).length;
+      const lapHours = (mainTails / mainShare) * 24;
+      expect(lapHours).toBeGreaterThan(7.5);
+      expect(lapHours).toBeLessThan(8.2);
+      expect(worst).toBeLessThanOrEqual(8.2 * 3600 * 1000);
+      expect(main.some((p) => p.tail === "N800AS")).toBe(true);
+    },
+    REPLAY_MS
+  );
 
-  test("is spread over the day, a slot apart, from the first tick after a deploy", () => {
-    db = makeSyntheticDb();
-    seedProduction(db);
-    const roster = runTicks(db, TICKS_PER_DAY).filter((p) => p.tier === "roster_lap");
-    const stepMs = Math.ceil((LAP_SEC / ROSTER - TICK_SEC) / TICK_SEC) * FLIGHT_UPDATER_INTERVAL_MS;
-    expect(roster[0].at).toBe(T0);
-    for (let i = 1; i < roster.length; i++) {
-      expect(roster[i].at - roster[i - 1].at).toBeGreaterThanOrEqual(stepMs);
-    }
-    // The first day's lap is under a day: a stamp a slot apart for each.
-    expect(roster.length).toBe(ROSTER);
-  });
+  test(
+    "is spread over the day, a slot apart, from the first tick after a deploy",
+    () => {
+      db = makeSyntheticDb();
+      seedProduction(db);
+      const roster = runTicks(db, TICKS_PER_DAY).filter((p) => p.tier === "roster_lap");
+      const stepMs =
+        Math.ceil((LAP_SEC / ROSTER - TICK_SEC) / TICK_SEC) * FLIGHT_UPDATER_INTERVAL_MS;
+      expect(roster[0].at).toBe(T0);
+      for (let i = 1; i < roster.length; i++) {
+        expect(roster[i].at - roster[i - 1].at).toBeGreaterThanOrEqual(stepMs);
+      }
+      // The first day's lap is under a day: a stamp a slot apart for each.
+      expect(roster.length).toBe(ROSTER);
+    },
+    REPLAY_MS
+  );
 
   test("keeps its spacing across a restart and an outage, since the table holds it", () => {
     db = makeSyntheticDb();
