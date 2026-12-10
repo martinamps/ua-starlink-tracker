@@ -3709,8 +3709,19 @@ function datedForFeed<T extends { DateFound: string | null }>(
  * start of the current UTC day, which holds still for a day of polling. */
 function emptyFeedUpdated(stamp: string | null, nowMs = Date.now()): string {
   const t = stamp ? Date.parse(stamp) : Number.NaN;
-  const ms = Number.isFinite(t) && t <= nowMs ? t : nowMs - (nowMs % 86_400_000);
-  return `${new Date(ms).toISOString().slice(0, 19)}Z`;
+  return Number.isFinite(t) && t <= nowMs ? atomInstant(t) : utcDayStartIso(nowMs);
+}
+
+const atomInstant = (ms: number) => `${new Date(ms).toISOString().slice(0, 19)}Z`;
+const utcDayStartIso = (nowMs: number) => atomInstant(nowMs - (nowMs % 86_400_000));
+
+/** An entry's date as served: its own instant once that has passed, else the
+ * start of the serving UTC day. A day-dated entry is stamped at the day's noon,
+ * which is still ahead every morning, and a reader may hide or misorder an
+ * entry dated in the future. Not the request clock: that would move the entry's
+ * <updated> on every poll, and a reader takes a moved <updated> for an edit. */
+function servedIso(iso: string, nowMs: number): string {
+  return Date.parse(iso) <= nowMs ? iso : utcDayStartIso(nowMs);
 }
 
 /**
@@ -3777,9 +3788,10 @@ const feedXml: Handler = (ctx) => {
   if (!hasInstallLog(ctx)) return notFound(site);
   const host = site.canonicalHost;
   const installs = datedForFeed(
-    reader.getRecentInstalls(FEED_LIMIT, recentInstallCap(site.scope, FEED_LIMIT))
+    reader.getRecentInstalls(FEED_LIMIT, recentInstallCap(site.scope, FEED_LIMIT)),
+    nowMs
   );
-  const reported = datedForFeed(reportedInstallsFor(ctx));
+  const reported = datedForFeed(reportedInstallsFor(ctx), nowMs);
   // A log whose rows the feed can't date is still linked from the home page,
   // /newly-equipped and /embed, so it answers with a valid feed of no entries:
   // a 404 there was a dead link and a subscription error.
@@ -3821,7 +3833,7 @@ const feedXml: Handler = (ctx) => {
     // the day we counted a shop-exit plane is its own fact, in the line's clock.
     const counted = timeline ? dayOf(timeline.countedAt) : null;
     const found = foundDay(i.DateFound) ?? i.DateFound.slice(0, 10);
-    const listedDay = counted ? `${counted}T12:00:00Z` : i.updated;
+    const listedDay = servedIso(counted ? `${counted}T12:00:00Z` : i.updated, nowMs);
     if (listedNotYetVerified(i)) {
       return {
         day: listedDay,
@@ -3871,13 +3883,14 @@ const feedXml: Handler = (ctx) => {
     const url = `https://${host}/newly-equipped#${encodeURIComponent(i.TailNumber)}`;
     const operator = operatorLabel(i.OperatedBy, name);
     const operated = operator ? `, operated by ${operator}` : "";
+    const day = servedIso(i.updated, nowMs);
     return {
-      day: i.updated,
+      day,
       xml: `  <entry>
     <title>${escapeXml(`${name} ${i.TailNumber} (${i.Aircraft}) reported with Starlink, not yet confirmed`)}</title>
     <id>${escapeXml(`tag:${host},2026:reported:${i.TailNumber}`)}</id>
     <link href="${escapeXml(url)}"/>
-    <updated>${i.updated}</updated>
+    <updated>${day}</updated>
     <category term="reported"/>
     <summary>${escapeXml(
       `${name} aircraft ${i.TailNumber} (${i.Aircraft}${operated}) is listed with Starlink on the community-maintained fleet sheet, where this tracker first saw it on ${i.DateFound.slice(0, 10)} — the date this tracker first read the listing, not necessarily the day it was added. ${capitalize(reportedClause(i, "this tracker's"))}, so the aircraft is not confirmed and is not in the tracker's Starlink count.${takenBackSentences(i, AIRLINES[i.airline]?.verifySite)}`
@@ -3892,8 +3905,9 @@ const feedXml: Handler = (ctx) => {
   );
   const entries = sorted.map((e) => e.xml).join("\n");
   // Honest <updated>: the newest entry's date, never the request clock (same
-  // discipline as the sitemap's lastmod).
-  const updated = sorted[0]?.day ?? emptyFeedUpdated(reader.getLastUpdatedRaw());
+  // discipline as the sitemap's lastmod). Every entry's day is already served
+  // (servedIso), so this one is never ahead of the clock either.
+  const updated = sorted[0]?.day ?? emptyFeedUpdated(reader.getLastUpdatedRaw(), nowMs);
 
   const body = `<?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
