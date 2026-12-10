@@ -15,10 +15,8 @@ import { afterAll, beforeAll, expect } from "bun:test";
 import { type Browser, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
 import { createApp } from "../src/server/app";
-import { browserDescribe, chromiumFor, test } from "./browser";
+import { CHROMIUM, NO_CHROMIUM, browserDescribe, test } from "./browser";
 import { closeBrowser, openSnapshot } from "./helpers";
-
-const CHROMIUM = chromiumFor(import.meta.path);
 
 const pages = Object.values(SITES)
   .filter((s) => s.live)
@@ -96,7 +94,7 @@ async function dateField(
   }
 }
 
-browserDescribe(CHROMIUM, "the flight form's date field at large text", () => {
+browserDescribe(import.meta.path, NO_CHROMIUM, "the flight form's date field at large text", () => {
   beforeAll(async () => {
     db = openSnapshot();
     app = createApp(db);

@@ -16,10 +16,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { type CountPoint, statedCountSeries } from "../src/airlines/count-history";
 import { StatedCountsSection } from "../src/components/charts/count-lines";
-import { browserDescribe, chromiumFor, test } from "./browser";
+import { CHROMIUM, NO_CHROMIUM, browserDescribe, test } from "./browser";
 import { closeBrowser } from "./helpers";
-
-const CHROMIUM = chromiumFor(import.meta.path);
 
 /** The site's own body face (index.html's --font-body), and two that set
  * figures wider, for a reader whose system lacks it. */
@@ -53,7 +51,7 @@ afterAll(async () => {
   await closeBrowser(browser);
 });
 
-browserDescribe(CHROMIUM, "the stated-counts chart in a browser", () => {
+browserDescribe(import.meta.path, NO_CHROMIUM, "the stated-counts chart in a browser", () => {
   for (const count of [700, 1200]) {
     test(`with United at ${count}, every word of every drawing is inside it`, async () => {
       const markup = renderToStaticMarkup(

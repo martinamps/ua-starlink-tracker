@@ -18,10 +18,8 @@ import { SITES } from "../src/airlines/registry";
 import { dayChipFor, localDay } from "../src/client/flight-search";
 import { FlightSearchForm } from "../src/components/flight-search-form";
 import { createApp } from "../src/server/app";
-import { browserDescribe, chromiumFor, describe, test } from "./browser";
+import { CHROMIUM, NO_CHROMIUM, browserDescribe, describe, test } from "./browser";
 import { bodyOf, closeBrowser, openSnapshot } from "./helpers";
-
-const CHROMIUM = chromiumFor(import.meta.path, "the browser half");
 
 const form = (props: Partial<Parameters<typeof FlightSearchForm>[0]> = {}) =>
   renderToStaticMarkup(
@@ -109,7 +107,7 @@ const TODAY = utcDay(EVENING.getTime() - DAY_MS);
 const TOMORROW = UTC_DAY;
 const LATER = utcDay(EVENING.getTime() + 10 * DAY_MS);
 
-browserDescribe(CHROMIUM, "the chips in a browser", () => {
+browserDescribe(import.meta.path, NO_CHROMIUM, "the chips in a browser", () => {
   let db: Database;
   let browser: Browser;
   const servers: Array<ReturnType<typeof Bun.serve>> = [];

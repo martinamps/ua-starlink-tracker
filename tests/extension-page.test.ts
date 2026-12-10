@@ -25,7 +25,7 @@ import { type Browser, type Page, chromium } from "playwright";
 import { AIRLINES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { createApp } from "../src/server/app";
-import { browserDescribe, chromiumFor, test } from "./browser";
+import { CHROMIUM, NO_CHROMIUM, browserDescribe, test } from "./browser";
 import { addFlight, addPlane, closeBrowser, makeFreshDb } from "./helpers";
 
 const extLib = require("../chrome-extension/lib.js");
@@ -39,8 +39,6 @@ const VERSION: string = JSON.parse(readFileSync(join(EXT, "manifest.json"), "utf
 const CLOCK = new Date("2026-12-01T12:00:00Z");
 const DAY = "20261202";
 const DEPARTS = Date.parse("2026-12-02T18:00:00Z") / 1000;
-
-const CHROMIUM = chromiumFor(import.meta.path);
 
 type Ask = { flightNumber: string; aircraftType?: string; origin?: string; destination?: string };
 
@@ -200,7 +198,7 @@ async function openPage(cards: string, lang = "en"): Promise<Run> {
 const typesAsked = (run: Run, flightNumber: string) =>
   run.asks.filter((a) => a.flightNumber === flightNumber).map((a) => a.aircraftType ?? null);
 
-browserDescribe(CHROMIUM, "content.js in a page", () => {
+browserDescribe(import.meta.path, NO_CHROMIUM, "content.js in a page", () => {
   beforeAll(async () => {
     setAssignmentFetcher(() => Promise.resolve([]));
     db = makeFreshDb();

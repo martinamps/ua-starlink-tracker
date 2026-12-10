@@ -24,7 +24,7 @@ import { tmpdir } from "node:os";
 import { type Browser, type BrowserContext, type Route, chromium } from "playwright";
 import { closeFR24Transport, fr24Fetch } from "../src/api/fr24-browser-transport";
 import { sleep } from "../src/utils/sleep";
-import { browserDescribe, browserSkip, test } from "./browser";
+import { browserDescribe, test } from "./browser";
 import { closeBrowser } from "./helpers";
 
 function whyNot(): string | null {
@@ -36,7 +36,6 @@ function whyNot(): string | null {
 }
 
 const WHY_NOT = whyNot();
-if (WHY_NOT) browserSkip(import.meta.path, WHY_NOT);
 
 const VENDOR = "https://api.flightradar24.com";
 const READ = `${VENDOR}/stand-in/list.json`;
@@ -200,7 +199,7 @@ afterAll(() => {
   browserType.launch = launchUnderGuard;
 });
 
-browserDescribe(WHY_NOT === null, "closing the plane lookup's browser", () => {
+browserDescribe(import.meta.path, WHY_NOT, "closing the plane lookup's browser", () => {
   test("takes off its own disconnect listener and none the browser came with", async () => {
     expect((await fr24Fetch(READ)).status).toBe(200);
     const { browser, listenersAtLaunch } = newest();

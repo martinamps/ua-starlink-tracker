@@ -11,7 +11,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Glob } from "bun";
 import { chromium } from "playwright";
-import { browserDescribe, chromiumFor, describe, test } from "./browser";
+import { CHROMIUM, NO_CHROMIUM, browserDescribe, describe, test } from "./browser";
 import { closeBrowser } from "./helpers";
 import { OutsideHostRefused, isThisMachine, takeRefusals } from "./no-outside-hosts";
 
@@ -25,8 +25,6 @@ function transportCanLaunch(): boolean {
     return false;
   }
 }
-
-const CHROMIUM = chromiumFor(import.meta.path, "the browser half");
 
 describe("which hosts are this machine", () => {
   test("loopback names and addresses, and addresses that go nowhere", () => {
@@ -147,7 +145,7 @@ describe("a test run that reaches out", () => {
   }, 100_000);
 });
 
-browserDescribe(CHROMIUM, "a browser Playwright launches", () => {
+browserDescribe(import.meta.path, NO_CHROMIUM, "a browser Playwright launches", () => {
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   const launched = async () => {
     browser ??= await chromium.launch({ executablePath: CHROMIUM ?? undefined, timeout: 30_000 });

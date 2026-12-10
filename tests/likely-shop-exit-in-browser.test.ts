@@ -18,11 +18,9 @@ import { noteShopExit } from "../src/database/shop-exit";
 import { unixNow } from "../src/database/sql/windows";
 import { COUNTERS, metrics } from "../src/observability/metrics";
 import { createApp } from "../src/server/app";
-import { browserDescribe, chromiumFor, test } from "./browser";
+import { CHROMIUM, NO_CHROMIUM, browserDescribe, test } from "./browser";
 import { seedFullFleet } from "./fixtures/full-fleet";
 import { closeBrowser, makeFreshDb } from "./helpers";
-
-const CHROMIUM = chromiumFor(import.meta.path);
 
 const PERSON =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36";
@@ -87,7 +85,7 @@ function seedLikely(d: Database) {
   );
 }
 
-browserDescribe(CHROMIUM, "the likely list in a browser", () => {
+browserDescribe(import.meta.path, NO_CHROMIUM, "the likely list in a browser", () => {
   beforeAll(async () => {
     db = makeFreshDb();
     seedFullFleet(db);

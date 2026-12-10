@@ -21,10 +21,8 @@ import { join } from "node:path";
 import { type Browser, type BrowserContext, type Page, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
 import { createApp } from "../src/server/app";
-import { browserDescribe, chromiumFor, test } from "./browser";
+import { CHROMIUM, NO_CHROMIUM, browserDescribe, test } from "./browser";
 import { closeBrowser, openSnapshot } from "./helpers";
-
-const CHROMIUM = chromiumFor(import.meta.path);
 
 const HOST = SITES.united.canonicalHost;
 /** Pictures of each flow go here when set; the suite itself takes none. */
@@ -126,7 +124,7 @@ const answerTop = (page: Page) =>
 const statusLine = (page: Page) =>
   page.evaluate(() => document.getElementById("airport-status")?.textContent ?? null);
 
-browserDescribe(CHROMIUM, "the planner's form in a browser", () => {
+browserDescribe(import.meta.path, NO_CHROMIUM, "the planner's form in a browser", () => {
   beforeAll(async () => {
     db = openSnapshot();
     app = createApp(db);

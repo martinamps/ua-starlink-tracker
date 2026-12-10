@@ -1,17 +1,19 @@
 /**
- * The Chromium the browser tests drive, and the record of a file that found
- * none.
+ * The Chromium the browser tests drive, and the record of every browser block
+ * that skips.
  *
  * Playwright looks only for the build its own version pins (chromium-<rev>)
  * under PLAYWRIGHT_BROWSERS_PATH. A machine whose browsers came with another
  * Playwright has a chromium-<other rev> there and nothing at the pinned path,
  * so every browser test skipped on it. Any installed Chrome for Testing build
- * drives these pages, so the newest one found stands in.
+ * drives these pages, so off CI the newest one found stands in.
  *
- * Order: EXTENSION_TEST_CHROMIUM, then Playwright's own build, then the newest
- * chromium-<rev> under PLAYWRIGHT_BROWSERS_PATH, /opt/pw-browsers or
- * ~/.cache/ms-playwright. In CI a file that finds none fails the run: CI
- * installs Playwright's browser, so a miss there is a broken install.
+ * Order: EXTENSION_TEST_CHROMIUM, then Playwright's own build, then (off CI
+ * only) the newest chromium-<rev> under PLAYWRIGHT_BROWSERS_PATH,
+ * /opt/pw-browsers or ~/.cache/ms-playwright. CI installs Playwright's own
+ * build, so there a missing one fails the run before any test does, rather
+ * than letting an older browser pass the flows; and any browser block that
+ * would skip in CI fails too.
  */
 
 import { describe as bunDescribe, test as bunTest } from "bun:test";
@@ -20,6 +22,11 @@ import { homedir } from "node:os";
 import { join, relative } from "node:path";
 import { chromium } from "playwright";
 import { type FileSkip, noteFileSkip, noteStandInChromium } from "./skipped-browser-tests";
+
+type Env = Record<string, string | undefined>;
+
+/** Why a browser block can't run here, or null when it can. */
+export type WhyNot = string | null;
 
 const ROOT = join(import.meta.dir, "..");
 
@@ -63,58 +70,88 @@ export function installedChromium(folders: string[]): string | null {
   return best?.path ?? null;
 }
 
-function playwrightOwn(): string | null {
+/**
+ * A CI run, where a skipped or stand-in browser test would let the check pass
+ * without the flows having run. GitHub sets GITHUB_ACTIONS; other CIs set CI.
+ * A GITHUB_TOKEN alone is not CI: the cloud machines carry one.
+ */
+export function onCI(env: Env = process.env): boolean {
+  if (env.GITHUB_ACTIONS === "true") return true;
+  const ci = env.CI?.trim().toLowerCase();
+  return !!ci && ci !== "false" && ci !== "0";
+}
+
+function playwrightPinned(): string | null {
   try {
-    const own = chromium.executablePath();
-    return existsSync(own) ? own : null;
+    return chromium.executablePath();
   } catch {
     return null;
   }
 }
 
+interface ChromiumChoice {
+  path: string | null;
+  /** True when the path is a build other than the one Playwright pins. */
+  standIn: boolean;
+}
+
+/**
+ * Which Chromium the browser blocks drive. `pinned` is where Playwright's own
+ * build lives (null if Playwright can't say), `pinnedThere` whether it is
+ * installed. In CI a missing pinned build throws.
+ */
+export function chooseChromium(
+  env: Env,
+  pinned: string | null,
+  pinnedThere: boolean,
+  folders: string[]
+): ChromiumChoice {
+  if (env.EXTENSION_TEST_CHROMIUM) return { path: env.EXTENSION_TEST_CHROMIUM, standIn: false };
+  if (pinned && pinnedThere) return { path: pinned, standIn: false };
+  if (onCI(env)) {
+    throw new Error(
+      `!!! BROWSER TESTS CANNOT RUN IN CI: Playwright's pinned Chromium is not installed (${pinned ?? "Playwright gave no path"}). CI runs the browser tests only on that build, never on an older one found on the machine. Install it with \`playwright install chromium\` under the same PLAYWRIGHT_BROWSERS_PATH (${env.PLAYWRIGHT_BROWSERS_PATH ?? "unset"}).`
+    );
+  }
+  const standIn = installedChromium(folders);
+  return { path: standIn, standIn: !!standIn };
+}
+
 function findChromium(): string | null {
-  const named = process.env.EXTENSION_TEST_CHROMIUM;
-  if (named) return named;
-  const own = playwrightOwn();
-  if (own) return own;
-  const stand_in = installedChromium(browserFolders());
-  if (stand_in) noteStandInChromium(stand_in);
-  return stand_in;
+  const pinned = playwrightPinned();
+  const choice = chooseChromium(
+    process.env,
+    pinned,
+    !!pinned && existsSync(pinned),
+    browserFolders()
+  );
+  if (choice.standIn && choice.path) noteStandInChromium(choice.path);
+  return choice.path;
 }
 
-const CHROMIUM = findChromium();
+/** The Chromium the browser blocks launch, or null when none was found. */
+export const CHROMIUM = findChromium();
 
-/** Why no Chromium was found, in words for the end-of-run line. */
-function noChromium(): string {
-  let pinned = "Playwright's pinned build";
-  try {
-    pinned = chromium.executablePath();
-  } catch {}
-  return `no Chromium: EXTENSION_TEST_CHROMIUM unset, nothing at ${pinned}, no chromium-* under ${browserFolders().join(", ")}`;
-}
+/** Why the Chromium-gated browser blocks can't run here, or null when they can. */
+export const NO_CHROMIUM: WhyNot = CHROMIUM
+  ? null
+  : `no Chromium: EXTENSION_TEST_CHROMIUM unset, nothing at ${playwrightPinned() ?? "Playwright's pinned path"}, no chromium-* under ${browserFolders().join(", ")}`;
 
-let current: FileSkip | null = null;
 /** The record a test registers into while a skipped browser block's callback runs. */
 let into: FileSkip | null = null;
 
 /**
- * The Chromium for this file, or null after recording that its browser blocks
- * skip.
+ * Record that a browser block in `file` skips, for `reason`, and return the
+ * record its tests count into. In CI this throws instead: CI is the check that
+ * the browser flows ran.
  */
-export function chromiumFor(file: string, part = ""): string | null {
-  if (!CHROMIUM) browserSkip(file, noChromium(), part);
-  return CHROMIUM;
-}
-
-/**
- * Record that `file`'s browser blocks skip, for `reason`. In CI this throws
- * instead: a browser test that cannot run there is a broken install.
- */
-export function browserSkip(file: string, reason: string, part = ""): void {
+function browserSkip(file: string, reason: string, block: string): FileSkip {
   const name = relative(ROOT, file);
-  if (process.env.CI) throw new Error(`${name} cannot run its browser tests: ${reason}`);
-  console.warn(`SKIPPED ${part ? `${part} of ` : ""}${name}: ${reason}.`);
-  current = noteFileSkip(name, reason);
+  if (onCI()) {
+    throw new Error(`${name} cannot run its browser block "${block}" in CI: ${reason}`);
+  }
+  console.warn(`SKIPPED "${block}" in ${name}: ${reason}.`);
+  return noteFileSkip(name, reason);
 }
 
 function within<A extends unknown[], R>(record: FileSkip | null, fn: (...a: A) => R) {
@@ -130,13 +167,17 @@ function within<A extends unknown[], R>(record: FileSkip | null, fn: (...a: A) =
 }
 
 /**
- * A describe block that needs the browser: it runs when `runs` is truthy, and
- * otherwise skips and counts its tests into the file's skip record, which
- * browserSkip (or chromiumFor) has made earlier in the same file.
+ * A describe block that needs the browser. `file` is the calling file
+ * (import.meta.path), so its skip is counted under its own name; `whyNot` is
+ * null when the block can run here, else the reason it skips, which the
+ * end-of-run line prints beside the file.
  */
-export function browserDescribe(runs: unknown, name: string, fn: () => void): void {
-  if (runs) describe(name, fn);
-  else bunDescribe.skip(name, within(current, fn));
+export function browserDescribe(file: string, whyNot: WhyNot, name: string, fn: () => void): void {
+  if (whyNot === null) {
+    describe(name, fn);
+    return;
+  }
+  bunDescribe.skip(name, within(browserSkip(file, whyNot, name), fn));
 }
 
 /**
