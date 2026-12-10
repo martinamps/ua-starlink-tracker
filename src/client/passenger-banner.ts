@@ -17,10 +17,12 @@
  *
  * Starlink's address list covers homes as well as planes, and the page-load
  * portal check (PROBE_SNIPPET) is what tells them apart. Its answers are kept
- * here too (QuietState): "not reached", or "no answer" MISSES_TO_QUIET times
- * running, leaves the banner out of later pages for QUIET_MS, and "reached"
- * lifts that at once, on the page that hears it. A close from before per-day
- * state was meant for good, so it starts the same long quiet.
+ * here too (QuietState): "not reached" leaves the banner out of later pages
+ * for QUIET_MS after the last such answer. "No answer" is weaker evidence (a
+ * portal can be slow in the air), so MISSES_TO_QUIET of them running quiet it
+ * for NO_ANSWER_QUIET_MS in turn: a day, then a week, then QUIET_MS.
+ * "Reached" lifts any quiet at once, on the page that hears it. A close from
+ * before per-day state was meant for good, so it starts the long quiet.
  *
  * A browser that can't write localStorage (legacy Safari private mode, a full
  * quota) or can't read it is never shown the banner: a close it couldn't
@@ -37,11 +39,18 @@ export const LEGACY_KEY = "psgr_banner_v1";
 export const HOLD_MS = 12 * 60 * 60 * 1000;
 /** The portal check's answers, kept apart from the per-day state they outlast. */
 export const QUIET_KEY = "psgr_quiet_v1";
+const DAY_MS = 24 * 60 * 60 * 1000;
 /** How long a portal that isn't there keeps the banner away: someone on
  * Starlink at home. Each later answer that isn't "reached" starts it again. */
-export const QUIET_MS = 28 * 24 * 60 * 60 * 1000;
-/** "No answer" this many times running counts as not on board. */
+export const QUIET_MS = 28 * DAY_MS;
+/** "No answer" this many times running starts a quiet. */
 export const MISSES_TO_QUIET = 3;
+/** How long the first, second and third run of "no answer" keeps the banner
+ * away, from the last such answer. A passenger on a slow portal loses the rest
+ * of that day's flight at most; a home that never answers settles into the
+ * same four weeks as "not reached" by its third run. Once that lapses nothing
+ * is kept (quietLive), so a later run starts again at a day. */
+export const NO_ANSWER_QUIET_MS = [DAY_MS, 7 * DAY_MS, QUIET_MS] as const;
 /** What PROBE_SNIPPET leaves for this script: the global holds its latest
  * answer, the event carries each one after. */
 export const PORTAL_GLOBAL = "__psgrPortal";
@@ -113,20 +122,32 @@ export function afterSaved(
 export interface QuietState {
   /** When the portal last answered other than "reached", epoch ms. */
   at: number;
-  /** "No answer" in a row since the last "reached". */
+  /** "No answer" in a row since the last "reached" or the last run's quiet. */
   misses: number;
-  /** The banner stays out of pages until QUIET_MS after `at`. */
-  quiet: boolean;
+  /** "Not reached" since the last "reached": QUIET_MS from `at`. */
+  home: boolean;
+  /** Runs of "no answer" that have quieted it since the last "reached". */
+  runs: number;
 }
 
 const quietLive = (q: QuietState | null, now: number) =>
   q && q.at <= now + 60_000 && now - q.at < QUIET_MS ? q : null;
 
-export function isQuiet(q: QuietState | null, now: number): boolean {
-  return quietLive(q, now)?.quiet === true;
+/** How long `q` keeps the banner away from `q.at`; 0 for not at all. */
+function quietFor(q: QuietState): number {
+  if (q.home) return QUIET_MS;
+  if (q.misses < MISSES_TO_QUIET || q.runs < 1) return 0;
+  return NO_ANSWER_QUIET_MS[Math.min(q.runs, NO_ANSWER_QUIET_MS.length) - 1];
 }
 
-/** Null once the portal is reached: nothing is left to keep. */
+export function isQuiet(q: QuietState | null, now: number): boolean {
+  const held = quietLive(q, now);
+  return held !== null && now - held.at < quietFor(held);
+}
+
+/** Null once the portal is reached: nothing is left to keep. A run of "no
+ * answer" whose quiet has lapsed counts afresh, so the next run needs
+ * MISSES_TO_QUIET of its own. */
 export function afterPortal(
   q: QuietState | null,
   answer: PortalAnswer,
@@ -134,12 +155,12 @@ export function afterPortal(
 ): QuietState | null {
   if (answer === "onboard_reachable") return null;
   const held = quietLive(q, now);
-  const misses = (held?.misses ?? 0) + (answer === "timeout" ? 1 : 0);
-  return {
-    at: now,
-    misses,
-    quiet: answer === "onboard_unreachable" || misses >= MISSES_TO_QUIET || held?.quiet === true,
-  };
+  const home = held?.home === true || answer === "onboard_unreachable";
+  const quiet = isQuiet(held, now);
+  const lapsed = held !== null && !home && held.misses >= MISSES_TO_QUIET && !quiet;
+  const misses = (lapsed ? 0 : (held?.misses ?? 0)) + (answer === "timeout" ? 1 : 0);
+  const runs = (held?.runs ?? 0) + (!home && !quiet && misses >= MISSES_TO_QUIET ? 1 : 0);
+  return { at: now, misses, home, runs };
 }
 
 interface Store {
@@ -194,7 +215,7 @@ export function writeQuiet(store: Store, q: QuietState | null): boolean {
 export function readQuiet(store: Store, now: number): QuietState | null {
   const legacy = store.getItem(LEGACY_KEY);
   if (legacy !== null) {
-    const q = legacy === "dismissed" ? { at: now, misses: 0, quiet: true } : null;
+    const q = legacy === "dismissed" ? { at: now, misses: 0, home: true, runs: 0 } : null;
     if (!q || writeQuiet(store, q)) {
       try {
         store.removeItem(LEGACY_KEY);
@@ -208,7 +229,13 @@ export function readQuiet(store: Store, now: number): QuietState | null {
     > | null;
     if (!o || typeof o.at !== "number" || !Number.isFinite(o.at)) return null;
     const misses = typeof o.misses === "number" && o.misses > 0 ? Math.floor(o.misses) : 0;
-    return { at: o.at, misses, quiet: o.quiet === true };
+    const runs = typeof o.runs === "number" && o.runs > 0 ? Math.floor(o.runs) : 0;
+    if (typeof o.home === "boolean") return { at: o.at, misses, home: o.home, runs };
+    // Kept before "no answer" got its own quiet: one flag for both. Read with
+    // misses enough for a run as that run, the gentler of the two.
+    const quiet = (o as { quiet?: unknown }).quiet === true;
+    const ran = quiet && misses >= MISSES_TO_QUIET;
+    return { at: o.at, misses, home: quiet && !ran, runs: ran ? 1 : 0 };
   } catch {
     return null;
   }

@@ -8,7 +8,8 @@
  * asks only about speed once a flight is sent, keeps a close for the day,
  * comes back the next, and stays up while the flight lookup is slow. Where
  * United's onboard portal can't be reached (Starlink at home) later pages
- * leave it out, until the portal is reached.
+ * leave it out, until the portal is reached; where it only answers slowly,
+ * for a day.
  */
 
 import type { Database } from "bun:sqlite";
@@ -19,6 +20,8 @@ import { SITES } from "../src/airlines/registry";
 import {
   HOLD_MS,
   LEGACY_KEY,
+  MISSES_TO_QUIET,
+  NO_ANSWER_QUIET_MS,
   type OnboardState,
   QUIET_KEY,
   type QuietState,
@@ -291,7 +294,7 @@ describe.skipIf(!CHROMIUM)("the speed check in a browser", () => {
     await page.goto(at("/fleet"), { waitUntil: "load" });
     await banner.waitFor({ state: "visible" });
     await page.waitForFunction((key) => localStorage.getItem(key) !== null, QUIET_KEY);
-    expect((await quiet(page))?.quiet).toBe(true);
+    expect((await quiet(page))?.home).toBe(true);
     // The box on this page stays put; later pages leave it out.
     expect(await banner.isVisible()).toBe(true);
     await page.goto(at("/check-flight"), { waitUntil: "load" });
@@ -307,6 +310,44 @@ describe.skipIf(!CHROMIUM)("the speed check in a browser", () => {
     await context.close();
   }, 60_000);
 
+  test("a portal that only answers slowly leaves it out for a day, not four weeks", async () => {
+    const { context, page } = await onboardPage();
+    await context.unroute((url) => url.hostname === PORTAL);
+    // Never answers: the page-load check's four seconds run out.
+    await context.route(
+      (url) => url.hostname === PORTAL,
+      () => new Promise<void>(() => {})
+    );
+    const banner = page.locator("#psgr-banner");
+    await page.goto(at("/fleet"), { waitUntil: "load" });
+    await page.evaluate(([key, value]) => localStorage.setItem(key, value), [
+      QUIET_KEY,
+      JSON.stringify({ at: Date.now(), misses: MISSES_TO_QUIET - 1, home: false, runs: 0 }),
+    ] as const);
+    await page.goto(at("/check-flight"), { waitUntil: "load" });
+    // Leaving /fleet cut its check short: that is no answer at all, not "not reached".
+    expect(await quiet(page)).toMatchObject({ misses: MISSES_TO_QUIET - 1, home: false });
+    await banner.waitFor({ state: "visible" });
+    await page.waitForFunction(
+      ([key, n]) => JSON.parse(localStorage.getItem(key) ?? "null")?.misses === n,
+      [QUIET_KEY, MISSES_TO_QUIET] as const,
+      { timeout: 8_000 }
+    );
+    expect(await quiet(page)).toMatchObject({ home: false, runs: 1 });
+    await page.goto(at("/fleet"), { waitUntil: "load" });
+    await page.waitForTimeout(500);
+    expect(await banner.isVisible()).toBe(false);
+
+    // A day on, the box is back for the next flight.
+    await page.evaluate(([key, value]) => localStorage.setItem(key, value), [
+      QUIET_KEY,
+      JSON.stringify({ ...(await quiet(page)), at: Date.now() - NO_ANSWER_QUIET_MS[0] - 60_000 }),
+    ] as const);
+    await page.goto(at("/"), { waitUntil: "load" });
+    await banner.waitFor({ state: "visible" });
+    await context.close();
+  }, 60_000);
+
   test("a close kept from before per-day state stays away at home, and gives way on board", async () => {
     const { context, page } = await onboardPage(false);
     await context.addInitScript((key) => {
@@ -319,7 +360,7 @@ describe.skipIf(!CHROMIUM)("the speed check in a browser", () => {
     await page.goto(at("/fleet"), { waitUntil: "load" });
     await page.waitForTimeout(500);
     expect(await banner.isVisible()).toBe(false);
-    expect((await quiet(page))?.quiet).toBe(true);
+    expect((await quiet(page))?.home).toBe(true);
 
     await context.unroute((url) => url.hostname === PORTAL);
     await portal(context, true);

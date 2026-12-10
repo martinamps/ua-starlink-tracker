@@ -12,6 +12,7 @@ import {
   HOLD_MS,
   LEGACY_KEY,
   MISSES_TO_QUIET,
+  NO_ANSWER_QUIET_MS,
   type OnboardState,
   PORTAL_EVENT,
   PORTAL_GLOBAL,
@@ -120,7 +121,7 @@ describe("the portal check keeps the banner from homes", () => {
     expect(isQuiet(slow, AFTERNOON + QUIET_MS + HOUR)).toBe(true);
   });
 
-  test(`no answer quiets it only ${MISSES_TO_QUIET} times running`, () => {
+  test(`no answer quiets it only ${MISSES_TO_QUIET} times running, and then for a day`, () => {
     let q: QuietState | null = null;
     for (let i = 1; i < MISSES_TO_QUIET; i++) {
       q = afterPortal(q, "timeout", AFTERNOON + i * HOUR);
@@ -129,8 +130,52 @@ describe("the portal check keeps the banner from homes", () => {
     expect(afterPortal(q, "onboard_reachable", AFTERNOON + DAY)).toBeNull();
     q = afterPortal(q, "timeout", AFTERNOON + DAY);
     expect(isQuiet(q, AFTERNOON + DAY)).toBe(true);
+    // A passenger on a slow portal gets the box back the next day, not in four weeks.
+    expect(isQuiet(q, AFTERNOON + 2 * DAY - HOUR)).toBe(true);
+    expect(isQuiet(q, AFTERNOON + 2 * DAY + HOUR)).toBe(false);
     // Misses older than QUIET_MS no longer count.
     expect(afterPortal(q, "timeout", AFTERNOON + DAY + QUIET_MS)?.misses).toBe(1);
+  });
+
+  test("each later run of no answer quiets it longer: a day, a week, four weeks", () => {
+    expect(NO_ANSWER_QUIET_MS).toEqual([DAY, 7 * DAY, QUIET_MS]);
+    let q: QuietState | null = null;
+    let t = AFTERNOON;
+    const run = () => {
+      for (let i = 0; i < MISSES_TO_QUIET; i++) {
+        // A lapsed run counts afresh: the box is back until this run's last miss.
+        expect(isQuiet(q, t)).toBe(false);
+        q = afterPortal(q, "timeout", t);
+        t += HOUR;
+      }
+      return t - HOUR;
+    };
+    for (const length of NO_ANSWER_QUIET_MS) {
+      const last = run();
+      expect(isQuiet(q, last + length - HOUR)).toBe(true);
+      // Each later miss in the run starts its quiet again.
+      q = afterPortal(q, "timeout", last + length - HOUR);
+      expect(isQuiet(q, last + 2 * length - 2 * HOUR)).toBe(true);
+      t = last + 2 * length;
+      expect(isQuiet(q, t)).toBe(false);
+    }
+    // Four weeks with no answer at all is four weeks unseen: everything kept lapses.
+    expect(afterPortal(q, "timeout", t)).toEqual({ at: t, misses: 1, home: false, runs: 0 });
+    run();
+    expect(isQuiet(q, t + 2 * DAY)).toBe(false);
+    // Reaching the portal once starts the ladder over.
+    q = afterPortal(q, "onboard_reachable", t + DAY);
+    expect(q).toBeNull();
+    t += 2 * DAY;
+    run();
+    expect(isQuiet(q, t + 2 * DAY)).toBe(false);
+  });
+
+  test("not reached after a run of no answer takes the long quiet", () => {
+    let q: QuietState | null = null;
+    for (let i = 0; i < MISSES_TO_QUIET; i++) q = afterPortal(q, "timeout", AFTERNOON + i * HOUR);
+    q = afterPortal(q, "onboard_unreachable", AFTERNOON + 3 * HOUR);
+    expect(isQuiet(q, AFTERNOON + 20 * DAY)).toBe(true);
   });
 
   test("reached lifts it at once", () => {
@@ -151,15 +196,24 @@ describe("the portal check keeps the banner from homes", () => {
     expect(PROBE_SNIPPET).toContain(`new CustomEvent("${PORTAL_EVENT}"`);
     // A reached or not-reached answer stops the timeout from counting a miss.
     expect(PROBE_SNIPPET.match(/clearTimeout\(t\)/g)).toHaveLength(2);
+    // A check cut short by leaving the page is not "not reached".
+    expect(PROBE_SNIPPET).toContain('addEventListener("pagehide",function(){gone=1})');
+    expect(PROBE_SNIPPET).toContain(".catch(function(){if(gone)return;");
   });
 
   test("the methodology page names the rule's numbers", () => {
     expect(HOLD_MS).toBe(12 * HOUR);
     expect(ONBOARD_CHECK_NOTICE.banner).toContain("for at least 12 hours");
     expect(QUIET_MS).toBe(28 * DAY);
-    expect(ONBOARD_CHECK_NOTICE.banner).toContain("for four weeks");
+    expect(ONBOARD_CHECK_NOTICE.banner).toContain(
+      "until four weeks after the last check that doesn't reach it"
+    );
     expect(MISSES_TO_QUIET).toBe(3);
     expect(ONBOARD_CHECK_NOTICE.banner).toContain("three times in a row");
+    expect(NO_ANSWER_QUIET_MS).toEqual([DAY, 7 * DAY, 28 * DAY]);
+    expect(ONBOARD_CHECK_NOTICE.banner).toContain(
+      "for a day after the last of them; a second such run, a week; a third, four weeks"
+    );
   });
 });
 
@@ -170,6 +224,17 @@ describe("what the browser keeps", () => {
     expect(store.kept.has(LEGACY_KEY)).toBe(false);
     expect(isQuiet(readQuiet(store, AFTERNOON + 20 * DAY), AFTERNOON + 20 * DAY)).toBe(true);
     expect(readState(store)).toBeNull();
+  });
+
+  test("a quiet kept before no answer had its own is read the gentler way", () => {
+    const at = AFTERNOON;
+    const slow = memory({ [QUIET_KEY]: JSON.stringify({ at, misses: 3, quiet: true }) });
+    expect(readQuiet(slow, at)).toEqual({ at, misses: 3, home: false, runs: 1 });
+    expect(isQuiet(readQuiet(slow, at), at + 2 * DAY)).toBe(false);
+    const away = memory({ [QUIET_KEY]: JSON.stringify({ at, misses: 0, quiet: true }) });
+    expect(isQuiet(readQuiet(away, at), at + 20 * DAY)).toBe(true);
+    const open = memory({ [QUIET_KEY]: JSON.stringify({ at, misses: 1, quiet: false }) });
+    expect(isQuiet(readQuiet(open, at), at)).toBe(false);
   });
 
   test("a flight sent before per-day state is dropped: it could be any day's", () => {
