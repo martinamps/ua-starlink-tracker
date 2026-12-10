@@ -1306,6 +1306,10 @@ const SPEED_CHECK_OUTCOMES = [
 ] as const;
 export type SpeedCheckOutcome = (typeof SPEED_CHECK_OUTCOMES)[number];
 
+// speed.settle (server/speed-settle.ts): every word is the server's own.
+const SPEED_SETTLE_OUTCOMES = ["placed", "placed_counts", "full", "lapsed"] as const;
+export type SpeedSettleOutcome = (typeof SPEED_SETTLE_OUTCOMES)[number];
+
 // flight_notice: every word is the server's own; a browser sends none of them.
 export const NOTICE_ACTIONS = [
   "subscribed",
@@ -1808,6 +1812,13 @@ export const COUNTERS = {
   //   no). Only Starlink addresses on United's site, with our page's browser
   //   headers, are answered at all. Never the flight, plane, address or agent.
   SPEED_CHECK: "speed.check",
+  // A speed check stored with no plane, named later from our flight log
+  //   (server/speed-settle.ts) — tags: airline, outcome (placed: a plane was
+  //   named | placed_counts: named, and our record counted it as Starlink, so
+  //   the check now counts toward a figure | full: the plane's day of checks
+  //   was already kept, so none was named | lapsed: the flight's hold ran out
+  //   with no single plane found). Never the flight or plane.
+  SPEED_SETTLE: "speed.settle",
 } as const;
 
 /**

@@ -138,6 +138,9 @@ export interface SpeedKept {
   counts: boolean;
   /** Toward its type's figure too: that plane's type has a page. */
   type: boolean;
+  /** Kept with no plane yet: the server holds the flight to name one from
+   * its flight records within SPEED_SETTLE_DAYS. Absent otherwise. */
+  later?: true;
 }
 
 async function post(r: SpeedResult, flight: string | null): Promise<SpeedKept | null> {
@@ -162,6 +165,7 @@ async function post(r: SpeedResult, flight: string | null): Promise<SpeedKept | 
       recorded: body.recorded === true,
       counts: body.counts === true,
       type: body.type === true,
+      ...(body.later === true ? { later: true as const } : {}),
     };
   } catch {
     return null;
@@ -174,6 +178,8 @@ function savedLine(kept: SpeedKept | null, flight: string | null) {
   if (kept.counts) return "Saved. It counts toward this site's fleet-wide figure.";
   if (!flight)
     return "Saved. Send your flight number above first, and your next check can count toward your plane type's figure.";
+  if (kept.later)
+    return "Saved. Our schedule doesn't show your flight's plane yet. If our flight records name it within two days and it has Starlink on our record, this check counts then.";
   return "Saved, but our records couldn't tie it to a Starlink plane, so it won't count toward a figure.";
 }
 

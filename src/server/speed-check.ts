@@ -32,8 +32,10 @@
  * every restart and the pages promise nothing of it; values no link can give
  * are turned away. The flight is the caller's word, the plane is not:
  * the server names it from that flight and our stored schedule
- * (onboardAnswer), as the banner's answer does. The connection limits live in
- * this process's memory under a key made at start and never stored.
+ * (onboardAnswer), as the banner's answer does, or, where that schedule holds
+ * no leg of the flight then, later from our own flight log (speed-settle.ts).
+ * The connection limits live in this process's memory under a key made at
+ * start and never stored.
  *
  * What none of this proves is that a check came from on board: a home dish
  * is in the same address list, and the flight is typed. Nor can it tell
@@ -61,6 +63,7 @@ import {
   type DeviceClass,
   type SpeedOurAnswer,
   type SpeedStats,
+  holdUnplacedFlight,
   planeSpeedSamplesSince,
   recordSpeedSample,
   speedSamplesSince,
@@ -78,7 +81,7 @@ import { dedupePrefix } from "../utils/ip-prefix";
 import { error as logError } from "../utils/logger";
 import { memo } from "../utils/ttl-cache";
 import { capBucket } from "./client-ip";
-import { type RequestContext, tenantConfig, tenantScope } from "./context";
+import { type RequestContext, type ScopedReader, tenantConfig, tenantScope } from "./context";
 import { onboardAnswer } from "./onboard-answer";
 import { isPassengerVerifyAudience } from "./passenger-detect";
 import { CACHE, empty, json, jsonError, methodNotAllowed, text } from "./respond";
@@ -146,15 +149,22 @@ const MAX_TOKENS = 5_000;
 /** {"t":"<32>","f":"UA1234","b":4194304,"d":10000,"r":10000} is ~70 bytes. */
 const MAX_BODY = 256;
 
+/** How long a check stored with no plane keeps its flight to find one
+ * (speed-settle.ts): a leg flown at the check's time is in our flight log
+ * once its plane's next schedule read or a lookup of the flight has run. */
+export const SPEED_SETTLE_DAYS = 2;
+const SPEED_SETTLE_DAYS_WORD = "two";
+
 /** Every column the banner's sentence names, in the words it names it. */
 const DISCLOSED: Record<string, string> = {
   speeds: "the speeds measured",
   hour: "the hour",
   airline: "the airline",
   plane:
-    "the plane our schedule has on the flight you sent, with its type and our record of its Wi-Fi",
+    "the plane our schedule has on the flight you sent (or, if it has none then, the one our flight records later show flew it), with its type and our record of its Wi-Fi",
   range: "that your connection is in Starlink's published range",
   device: "whether you're on a phone, tablet or computer",
+  held: `The flight number is kept only when our schedule can't name your plane as you send: then it and the minute you sent it are held for at most ${SPEED_SETTLE_DAYS_WORD} days to name the plane, and erased`,
 };
 
 /** Every column of speed_samples, and the phrase of the banner's sentence it
@@ -173,9 +183,19 @@ export const SPEED_COLUMN_DISCLOSURE: Record<string, string | null> = {
   tail_number: DISCLOSED.plane,
   aircraft_family: DISCLOSED.plane,
   our_answer: DISCLOSED.plane,
+  settled_at: DISCLOSED.plane,
+  settled_from: DISCLOSED.plane,
 };
 
-export const SPEED_CHECK_PRIVACY_NOTE = `A speed check keeps ${DISCLOSED.speeds}, ${DISCLOSED.hour}, ${DISCLOSED.airline}, ${DISCLOSED.plane}, ${DISCLOSED.range}, and ${DISCLOSED.device}. Never your address, the flight number or anything else about your browser.`;
+/** The same for speed_unplaced_flights, the hold on a check with no plane yet. */
+export const SPEED_UNPLACED_DISCLOSURE: Record<string, string | null> = {
+  sample_id: null,
+  airline: DISCLOSED.airline,
+  flight_number: DISCLOSED.held,
+  sent_minute: DISCLOSED.held,
+};
+
+export const SPEED_CHECK_PRIVACY_NOTE = `A speed check keeps ${DISCLOSED.speeds}, ${DISCLOSED.hour}, ${DISCLOSED.airline}, ${DISCLOSED.plane}, ${DISCLOSED.range}, and ${DISCLOSED.device}. Never your address or anything else about your browser. ${DISCLOSED.held}.`;
 
 /** What the button does, said beside it before anyone taps. */
 export const SPEED_CHECK_WHAT = `It runs only when you tap. It downloads about ${SPEED_PAYLOAD_BYTES / (1024 * 1024)} MB from our server and times ${SPEED_PINGS} small requests, in about ten seconds.`;
@@ -254,6 +274,13 @@ function plausibleSample(s: SampleBody, heldMs: number): boolean {
 
 const OUR_ANSWER = (has: boolean | null): SpeedOurAnswer =>
   has === true ? "yes" : has === false ? "no" : "unsaid";
+
+/** The type pages' key for a plane, from our record of it. */
+export function planeFamily(reader: ScopedReader, tail: string): string | null {
+  const record = reader.getTailRecord(tail);
+  const rawType = record?.fleet?.aircraft_type ?? record?.listing?.aircraft ?? null;
+  return rawType ? normalizeAircraftType(rawType) : null;
+}
 
 /** One Starlink connection: an IPv6 /56, which one dish's clients share (a
  * plane's, or a home's), or an IPv4 address. A /64 known to be shared by
@@ -373,10 +400,14 @@ export function createSpeedCheckHandler(
         ? onboardAnswer(cfg, ctx.site, ctx.reader, body.flight, nowSec)
         : null;
       const tail = answer?.status === "plane" ? answer.tail : null;
-      const record = tail ? ctx.reader.getTailRecord(tail) : null;
-      const rawType = record?.fleet?.aircraft_type ?? record?.listing?.aircraft ?? null;
-      const family = rawType ? normalizeAircraftType(rawType) : null;
+      const family = tail ? planeFamily(ctx.reader, tail) : null;
       const ourAnswer: SpeedOurAnswer = tail ? OUR_ANSWER(answer?.has_starlink ?? null) : "none";
+      // A number we read but hold no leg of now (or only a stale one) may be
+      // in our flight log once the plane's next read or a lookup has run.
+      const heldFlight =
+        !tail && answer?.flight && (answer.status === "none" || answer.status === "stale")
+          ? answer.flight
+          : null;
       const counts = tail !== null && ourAnswer === "yes";
       const mine = recent(stored, key, now, DAY_MS);
       const daySince = nowSec - 86400;
@@ -390,22 +421,26 @@ export function createSpeedCheckHandler(
       }
       const downKbps = (body.bytes * 8) / body.ms;
       const device = deviceClass(ctx.req.headers.get("user-agent"));
-      recordSpeedSample(
-        db,
-        {
-          airline: cfg.code,
-          tail,
-          family,
-          ourAnswer,
-          inGeofeed: true,
-          device,
-          downKbps,
-          rttMs: body.rttMs,
-          downBytes: body.bytes,
-          downMs: body.ms,
-        },
-        nowSec
-      );
+      const store = db.transaction(() => {
+        const id = recordSpeedSample(
+          db,
+          {
+            airline: cfg.code,
+            tail,
+            family,
+            ourAnswer,
+            inGeofeed: true,
+            device,
+            downKbps,
+            rttMs: body.rttMs,
+            downBytes: body.bytes,
+            downMs: body.ms,
+          },
+          nowSec
+        );
+        if (heldFlight) holdUnplacedFlight(db, id, cfg.code, heldFlight, nowSec);
+      });
+      store();
       mine.push(now);
       stored.set(key, mine);
       count(scope, "sample", "stored", counts);
@@ -416,6 +451,7 @@ export function createSpeedCheckHandler(
         recorded: true,
         counts,
         type: counts && family !== null && aircraftPageForFamily(cfg.code, family) !== null,
+        ...(heldFlight ? { later: true as const } : {}),
       });
     } catch (err) {
       logError("speed check not stored", err);
@@ -504,7 +540,7 @@ export function createSpeedFigures(db: Database, now: () => number = Date.now): 
 export const SPEED_CHECK_NOTICE = {
   what: `The same box offers a speed check. ${SPEED_CHECK_WHAT} It measures the path from your device to our server, so a speed test run against a nearer server can read higher.`,
   kept: `${SPEED_CHECK_PRIVACY_NOTE} We keep at most ${SAMPLES_PER_PLANE_PER_DAY} results a day tied to one plane, and none for longer than a year.`,
-  shown: `A result counts toward a figure only when our stored schedule named a plane for the flight you sent and our record counted that plane as having Starlink. That keeps out checks with no flight and flights on other planes, but it can't prove a check came from on board: Starlink's address list also covers dishes at home, and the flight is typed. Nor can we tell senders apart, so a few people sending checks could sway a figure or make one up. An aircraft type's medians appear on its page once it has ${TYPE_MIN_SAMPLES} counted checks from at least ${MIN_PLANES} planes on at least ${MIN_DAYS} different days in the last ${SPEED_WINDOW_DAYS} days, and the airline's, on the free Wi-Fi page, once it has ${FLEET_MIN_SAMPLES}. No single plane's speed is shown.`,
+  shown: `A result counts toward a figure only when our stored schedule named a plane for the flight you sent, as you sent it or within ${SPEED_SETTLE_DAYS_WORD} days from our record of the plane that flew it, and our record counted that plane as having Starlink. That keeps out checks with no flight and flights on other planes, but it can't prove a check came from on board: Starlink's address list also covers dishes at home, and the flight is typed. Nor can we tell senders apart, so a few people sending checks could sway a figure or make one up. An aircraft type's medians appear on its page once it has ${TYPE_MIN_SAMPLES} counted checks from at least ${MIN_PLANES} planes on at least ${MIN_DAYS} different days in the last ${SPEED_WINDOW_DAYS} days, and the airline's, on the free Wi-Fi page, once it has ${FLEET_MIN_SAMPLES}. No single plane's speed is shown.`,
 } as const;
 
 /** Where a figure links for the account above: the method page's section,
