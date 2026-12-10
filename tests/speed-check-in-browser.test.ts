@@ -6,7 +6,9 @@
  * wrapper writes the header Cloudflare would). No outside request is made.
  * Then the banner across pages: it follows the visitor past the home page,
  * asks only about speed once a flight is sent, keeps a close for the day,
- * comes back the next, and stays up while the flight lookup is slow.
+ * comes back the next, and stays up while the flight lookup is slow. Where
+ * United's onboard portal can't be reached (Starlink at home) later pages
+ * leave it out, until the portal is reached.
  */
 
 import type { Database } from "bun:sqlite";
@@ -14,10 +16,18 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { type Browser, type BrowserContext, type Page, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
-import { HOLD_MS, type OnboardState, STATE_KEY } from "../src/client/passenger-banner";
+import {
+  HOLD_MS,
+  LEGACY_KEY,
+  type OnboardState,
+  QUIET_KEY,
+  type QuietState,
+  STATE_KEY,
+} from "../src/client/passenger-banner";
 import { replaceStarlinkPrefixes } from "../src/database/database";
 import { parseGeofeed } from "../src/scripts/starlink-geofeed";
 import { createApp } from "../src/server/app";
+import { PROBE_CONNECT_ORIGINS } from "../src/utils/constants";
 import { addFleet, addPlane, closeBrowser, makeFreshDb } from "./helpers";
 
 function chromiumPath(): string | null {
@@ -147,13 +157,23 @@ describe.skipIf(!CHROMIUM)("the speed check in a browser", () => {
     await context.close();
   }, 45_000);
 
-  async function onboardPage(): Promise<{ context: BrowserContext; page: Page }> {
+  const PORTAL = new URL(PROBE_CONNECT_ORIGINS[0]).hostname;
+  /** On a United plane the page-load check reaches the onboard portal; at
+   * home it can't. */
+  const portal = (context: BrowserContext, reached: boolean) =>
+    context.route(
+      (url) => url.hostname === PORTAL,
+      (route) => (reached ? route.fulfill({ status: 200, body: "" }) : route.abort())
+    );
+
+  async function onboardPage(reached = true): Promise<{ context: BrowserContext; page: Page }> {
     const context = await browser.newContext({ serviceWorkers: "block" });
     context.setDefaultTimeout(15_000);
     await context.route(
       (url) => url.hostname !== "127.0.0.1",
       (route) => route.abort()
     );
+    await portal(context, reached);
     const page = await context.newPage();
     // A plane's link, as above.
     const cdp = await context.newCDPSession(page);
@@ -171,6 +191,11 @@ describe.skipIf(!CHROMIUM)("the speed check in a browser", () => {
       (key) => JSON.parse(localStorage.getItem(key) ?? "null"),
       STATE_KEY
     ) as Promise<OnboardState | null>;
+  const quiet = async (page: Page) =>
+    page.evaluate(
+      (key) => JSON.parse(localStorage.getItem(key) ?? "null"),
+      QUIET_KEY
+    ) as Promise<QuietState | null>;
 
   test("past the home page: a sent flight turns later pages to its speed check, and a saved check ends the offer for it", async () => {
     const { context, page } = await onboardPage();
@@ -257,6 +282,62 @@ describe.skipIf(!CHROMIUM)("the speed check in a browser", () => {
     expect(await page.locator("#psgr-wait").isVisible()).toBe(false);
     expect(await page.locator("#psgr-speed-run").isVisible()).toBe(true);
     expect(await page.locator("#psgr-form button[type=submit]").isEnabled()).toBe(true);
+    await context.close();
+  }, 60_000);
+
+  test("at home: a portal not reached leaves it out of later pages, and reaching it brings it back", async () => {
+    const { context, page } = await onboardPage(false);
+    const banner = page.locator("#psgr-banner");
+    await page.goto(at("/fleet"), { waitUntil: "load" });
+    await banner.waitFor({ state: "visible" });
+    await page.waitForFunction((key) => localStorage.getItem(key) !== null, QUIET_KEY);
+    expect((await quiet(page))?.quiet).toBe(true);
+    // The box on this page stays put; later pages leave it out.
+    expect(await banner.isVisible()).toBe(true);
+    await page.goto(at("/check-flight"), { waitUntil: "load" });
+    await page.waitForTimeout(500);
+    expect(await banner.isVisible()).toBe(false);
+
+    // Boarding: the portal answers, and the box comes up on that same page.
+    await context.unroute((url) => url.hostname === PORTAL);
+    await portal(context, true);
+    await page.goto(at("/fleet"), { waitUntil: "load" });
+    await banner.waitFor({ state: "visible" });
+    expect(await quiet(page)).toBeNull();
+    await context.close();
+  }, 60_000);
+
+  test("a close kept from before per-day state stays away at home, and gives way on board", async () => {
+    const { context, page } = await onboardPage(false);
+    await context.addInitScript((key) => {
+      if (!sessionStorage.getItem("seeded")) {
+        sessionStorage.setItem("seeded", "1");
+        localStorage.setItem(key, "dismissed");
+      }
+    }, LEGACY_KEY);
+    const banner = page.locator("#psgr-banner");
+    await page.goto(at("/fleet"), { waitUntil: "load" });
+    await page.waitForTimeout(500);
+    expect(await banner.isVisible()).toBe(false);
+    expect((await quiet(page))?.quiet).toBe(true);
+
+    await context.unroute((url) => url.hostname === PORTAL);
+    await portal(context, true);
+    await page.goto(at("/"), { waitUntil: "load" });
+    await banner.waitFor({ state: "visible" });
+    await context.close();
+  }, 60_000);
+
+  test("a browser that can't keep a close is never shown the box", async () => {
+    const { context, page } = await onboardPage();
+    await context.addInitScript(() => {
+      Storage.prototype.setItem = () => {
+        throw new DOMException("full", "QuotaExceededError");
+      };
+    });
+    await page.goto(at("/fleet"), { waitUntil: "load" });
+    await page.waitForTimeout(500);
+    expect(await page.locator("#psgr-banner").isVisible()).toBe(false);
     await context.close();
   }, 60_000);
 });

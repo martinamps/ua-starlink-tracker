@@ -1,8 +1,9 @@
 /**
  * The onboard banner beyond the home page: drawn on every page for a visitor
  * on a Starlink address and for nobody else, never on a page a shared cache
- * keeps, with its script loaded only where it is drawn; and the per-day
- * memory that decides what each page offers.
+ * keeps, with its script loaded only where it is drawn; the per-day
+ * memory that decides what each page offers; and the portal check's answers,
+ * which keep it away from Starlink at home.
  */
 import { describe, expect, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
@@ -10,24 +11,39 @@ import { clientScriptSrc } from "../src/client/bundle";
 import {
   HOLD_MS,
   LEGACY_KEY,
+  MISSES_TO_QUIET,
   type OnboardState,
+  PORTAL_EVENT,
+  PORTAL_GLOBAL,
+  QUIET_KEY,
+  QUIET_MS,
+  type QuietState,
   STATE_KEY,
   afterClose,
+  afterPortal,
   afterSaved,
   afterSend,
+  canKeep,
+  isQuiet,
   offerFor,
+  readQuiet,
   readState,
 } from "../src/client/passenger-banner";
 import { replaceStarlinkPrefixes } from "../src/database/database";
 import { parseGeofeed } from "../src/scripts/starlink-geofeed";
 import { createApp } from "../src/server/app";
+import { PROBE_SNIPPET } from "../src/server/passenger-detect";
+import { ONBOARD_CHECK_NOTICE } from "../src/server/passenger-report-fields";
 import { addFleet, addPlane, makeSyntheticDb } from "./helpers";
 
 const ONBOARD_IP = "74.244.242.158";
 const GROUND_IP = "203.0.113.9";
 const HOUR = 3600 * 1000;
-/** 15:00 UTC: a send then holds to midnight UTC, past HOLD_MS. */
+/** 01:00 UTC: a close then holds to midnight UTC, past HOLD_MS. */
+const EARLY = Date.UTC(2026, 11, 9, 1);
+/** 15:00 UTC: anything kept then holds HOLD_MS, just past midnight UTC. */
 const AFTERNOON = Date.UTC(2026, 11, 9, 15);
+const DAY = 24 * HOUR;
 /** 22:00 UTC: a send then holds HOLD_MS, past midnight UTC. */
 const EVENING = Date.UTC(2026, 11, 9, 22);
 
@@ -60,6 +76,13 @@ describe("what a page offers", () => {
     expect(offerFor(closed, Date.UTC(2026, 11, 10, 9))).toBe("ask");
   });
 
+  test("an early close holds past HOLD_MS, to midnight UTC", () => {
+    const closed = afterClose(null, EARLY);
+    expect(offerFor(closed, EARLY + HOLD_MS + 6 * HOUR)).toBe("none");
+    expect(offerFor(closed, Date.UTC(2026, 11, 9, 23, 59))).toBe("none");
+    expect(offerFor(closed, Date.UTC(2026, 11, 10, 0, 1))).toBe("ask");
+  });
+
   test("a flight that crosses midnight UTC is not asked again in the air", () => {
     const closed = afterClose(null, EVENING);
     expect(offerFor(closed, EVENING + 5 * HOUR)).toBe("none");
@@ -84,19 +107,75 @@ function memory(entries: Record<string, string> = {}) {
   };
 }
 
+describe("the portal check keeps the banner from homes", () => {
+  test("not reached quiets it for QUIET_MS, and each later answer starts that again", () => {
+    const away = afterPortal(null, "onboard_unreachable", AFTERNOON);
+    expect(isQuiet(away, AFTERNOON + 1)).toBe(true);
+    expect(isQuiet(away, AFTERNOON + QUIET_MS - HOUR)).toBe(true);
+    expect(isQuiet(away, AFTERNOON + QUIET_MS + HOUR)).toBe(false);
+    const again = afterPortal(away, "onboard_unreachable", AFTERNOON + 20 * DAY);
+    expect(isQuiet(again, AFTERNOON + QUIET_MS + HOUR)).toBe(true);
+    // A slow answer at home keeps it quiet too.
+    const slow = afterPortal(away, "timeout", AFTERNOON + 20 * DAY);
+    expect(isQuiet(slow, AFTERNOON + QUIET_MS + HOUR)).toBe(true);
+  });
+
+  test(`no answer quiets it only ${MISSES_TO_QUIET} times running`, () => {
+    let q: QuietState | null = null;
+    for (let i = 1; i < MISSES_TO_QUIET; i++) {
+      q = afterPortal(q, "timeout", AFTERNOON + i * HOUR);
+      expect(isQuiet(q, AFTERNOON + i * HOUR)).toBe(false);
+    }
+    expect(afterPortal(q, "onboard_reachable", AFTERNOON + DAY)).toBeNull();
+    q = afterPortal(q, "timeout", AFTERNOON + DAY);
+    expect(isQuiet(q, AFTERNOON + DAY)).toBe(true);
+    // Misses older than QUIET_MS no longer count.
+    expect(afterPortal(q, "timeout", AFTERNOON + DAY + QUIET_MS)?.misses).toBe(1);
+  });
+
+  test("reached lifts it at once", () => {
+    const away = afterPortal(null, "onboard_unreachable", AFTERNOON);
+    expect(
+      isQuiet(afterPortal(away, "onboard_reachable", AFTERNOON + HOUR), AFTERNOON + HOUR)
+    ).toBe(false);
+  });
+
+  test("a time ahead of the clock is not quiet", () => {
+    expect(isQuiet(afterPortal(null, "onboard_unreachable", AFTERNOON + DAY), AFTERNOON)).toBe(
+      false
+    );
+  });
+
+  test("the page-load check leaves each answer for the banner, and no other key leaves the browser", () => {
+    expect(PROBE_SNIPPET).toContain(`window.${PORTAL_GLOBAL}=r`);
+    expect(PROBE_SNIPPET).toContain(`new CustomEvent("${PORTAL_EVENT}"`);
+    // A reached or not-reached answer stops the timeout from counting a miss.
+    expect(PROBE_SNIPPET.match(/clearTimeout\(t\)/g)).toHaveLength(2);
+  });
+
+  test("the methodology page names the rule's numbers", () => {
+    expect(HOLD_MS).toBe(12 * HOUR);
+    expect(ONBOARD_CHECK_NOTICE.banner).toContain("for at least 12 hours");
+    expect(QUIET_MS).toBe(28 * DAY);
+    expect(ONBOARD_CHECK_NOTICE.banner).toContain("for four weeks");
+    expect(MISSES_TO_QUIET).toBe(3);
+    expect(ONBOARD_CHECK_NOTICE.banner).toContain("three times in a row");
+  });
+});
+
 describe("what the browser keeps", () => {
-  test("a close from before per-day state holds today, then lapses", () => {
+  test("a close from before per-day state, meant for good, quiets it like a home", () => {
     const store = memory({ [LEGACY_KEY]: "dismissed" });
-    const s = readState(store, AFTERNOON);
-    expect(offerFor(s, AFTERNOON)).toBe("none");
+    expect(isQuiet(readQuiet(store, AFTERNOON), AFTERNOON)).toBe(true);
     expect(store.kept.has(LEGACY_KEY)).toBe(false);
-    expect(offerFor(readState(store, AFTERNOON + HOUR), AFTERNOON + HOUR)).toBe("none");
-    expect(offerFor(readState(store, AFTERNOON + 24 * HOUR), AFTERNOON + 24 * HOUR)).toBe("ask");
+    expect(isQuiet(readQuiet(store, AFTERNOON + 20 * DAY), AFTERNOON + 20 * DAY)).toBe(true);
+    expect(readState(store)).toBeNull();
   });
 
   test("a flight sent before per-day state is dropped: it could be any day's", () => {
     const store = memory({ [LEGACY_KEY]: "sent:UA2030" });
-    expect(readState(store, AFTERNOON)).toBeNull();
+    expect(readQuiet(store, AFTERNOON)).toBeNull();
+    expect(readState(store)).toBeNull();
     expect(store.kept.size).toBe(0);
   });
 
@@ -104,8 +183,22 @@ describe("what the browser keeps", () => {
     const store = memory({
       [STATE_KEY]: JSON.stringify({ at: AFTERNOON, flight: "<b>x</b>", closed: false }),
     });
-    expect(readState(store, AFTERNOON)?.flight).toBeNull();
-    expect(readState(memory({ [STATE_KEY]: "{" }), AFTERNOON)).toBeNull();
+    expect(readState(store)?.flight).toBeNull();
+    expect(readState(memory({ [STATE_KEY]: "{" }))).toBeNull();
+    expect(readQuiet(memory({ [QUIET_KEY]: "{" }), AFTERNOON)).toBeNull();
+  });
+
+  test("storage that reads but won't write is not used", () => {
+    const store = memory();
+    expect(canKeep(store)).toBe(true);
+    expect(store.kept.size).toBe(0);
+    const full = {
+      ...memory(),
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    };
+    expect(canKeep(full)).toBe(false);
   });
 });
 
@@ -142,9 +235,13 @@ describe("where the banner is drawn", () => {
   }
 
   test("a not-found page, which shared caches keep, never carries it", async () => {
-    const res = await get("/fleet/N00000X", ONBOARD_IP);
+    // A typed segment that isn't a flight: the full page, drawn as a 404.
+    const res = await get("/check-flight/NOT-A-FLIGHT", ONBOARD_IP);
     expect(res.status).toBe(404);
-    expect(await res.text()).not.toContain("psgr-banner");
+    const body = await res.text();
+    expect(body).toContain('name="flight_number"');
+    expect(body).not.toContain("psgr-");
+    expect(body).not.toContain("/static/onboard.");
   });
 
   test("another airline's site never draws it", async () => {
