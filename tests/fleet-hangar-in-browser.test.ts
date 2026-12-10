@@ -15,11 +15,9 @@ import { SITES } from "../src/airlines/registry";
 import { HANGAR_ID } from "../src/client/view-count";
 import { COUNTERS, metrics } from "../src/observability/metrics";
 import { createApp } from "../src/server/app";
-import { browserDescribe, chromiumFor, test } from "./browser";
+import { CHROMIUM, NO_CHROMIUM, browserDescribe, test } from "./browser";
 import { seedFullFleet } from "./fixtures/full-fleet";
 import { closeBrowser, makeFreshDb } from "./helpers";
-
-const CHROMIUM = chromiumFor(import.meta.path);
 
 /** A person's browser: the headless build's own agent names itself, and is a robot to the server. */
 const PERSON =
@@ -88,7 +86,7 @@ const layout = (page: Page) =>
 const scrollToHangar = (page: Page) =>
   page.evaluate((id) => document.getElementById(id)?.scrollIntoView(), HANGAR_ID);
 
-browserDescribe(CHROMIUM, "the fleet list in a browser", () => {
+browserDescribe(import.meta.path, NO_CHROMIUM, "the fleet list in a browser", () => {
   beforeAll(async () => {
     db = makeFreshDb();
     seedFullFleet(db);

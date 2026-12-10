@@ -17,10 +17,8 @@ import { type Browser, type BrowserContext, type Page, type Route, chromium } fr
 import { SITES } from "../src/airlines/registry";
 import { COUNTERS, metrics } from "../src/observability/metrics";
 import { createApp } from "../src/server/app";
-import { browserDescribe, chromiumFor, describe, test } from "./browser";
+import { CHROMIUM, NO_CHROMIUM, browserDescribe, describe, test } from "./browser";
 import { addFleet, addFlight, addPlane, closeBrowser, makeFreshDb } from "./helpers";
-
-const CHROMIUM = chromiumFor(import.meta.path);
 
 const DAY = 86400;
 const now = Math.floor(Date.now() / 1000);
@@ -124,7 +122,7 @@ const UNITED_LINE = [{ airline: "united", action: "shown" }];
 /** Long enough for a beacon sent on this machine to arrive. */
 const settle = (page: Page) => page.waitForTimeout(400);
 
-browserDescribe(CHROMIUM, "counts sent by a browser", () => {
+browserDescribe(import.meta.path, NO_CHROMIUM, "counts sent by a browser", () => {
   beforeAll(async () => {
     db = makeFreshDb();
     addPlane(db, "N37529", "Starlink", { aircraft: "Boeing 737 MAX 9" });

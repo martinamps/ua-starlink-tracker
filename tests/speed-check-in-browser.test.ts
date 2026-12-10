@@ -31,10 +31,8 @@ import { replaceStarlinkPrefixes } from "../src/database/database";
 import { parseGeofeed } from "../src/scripts/starlink-geofeed";
 import { createApp } from "../src/server/app";
 import { PROBE_CONNECT_ORIGINS } from "../src/utils/constants";
-import { browserDescribe, chromiumFor, test } from "./browser";
+import { CHROMIUM, NO_CHROMIUM, browserDescribe, test } from "./browser";
 import { addFleet, addPlane, closeBrowser, makeFreshDb } from "./helpers";
-
-const CHROMIUM = chromiumFor(import.meta.path);
 
 const NOW = Math.floor(Date.now() / 1000);
 const ONBOARD_IP = "74.244.242.158";
@@ -47,7 +45,7 @@ let browser: Browser;
 let server: ReturnType<typeof Bun.serve>;
 const asked: string[] = [];
 
-browserDescribe(CHROMIUM, "the speed check in a browser", () => {
+browserDescribe(import.meta.path, NO_CHROMIUM, "the speed check in a browser", () => {
   beforeAll(async () => {
     db = makeFreshDb();
     replaceStarlinkPrefixes(db, parseGeofeed("74.244.242.0/24,US,US-IL,Chicago,\n"));

@@ -11,10 +11,8 @@ import { type Browser, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
 import { COUNTERS, metrics } from "../src/observability/metrics";
 import { createApp } from "../src/server/app";
-import { browserDescribe, chromiumFor, test } from "./browser";
+import { CHROMIUM, NO_CHROMIUM, browserDescribe, test } from "./browser";
 import { closeBrowser, makeFreshDb } from "./helpers";
-
-const CHROMIUM = chromiumFor(import.meta.path);
 
 /** A person's browser: the headless build's own agent names itself, and is a robot to the server. */
 const PERSON =
@@ -51,7 +49,7 @@ async function open(viewport: { width: number; height: number }) {
   return { page, close: () => context.close() };
 }
 
-browserDescribe(CHROMIUM, "the newly-equipped log in a browser", () => {
+browserDescribe(import.meta.path, NO_CHROMIUM, "the newly-equipped log in a browser", () => {
   const flow = (name: string, body: () => Promise<void>) => test(name, body, 30_000);
 
   beforeAll(async () => {

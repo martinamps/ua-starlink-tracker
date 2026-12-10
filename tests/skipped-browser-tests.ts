@@ -33,24 +33,37 @@ function ledger(): Ledger {
   return g[KEY];
 }
 
-/** The record its skipped blocks count into. */
-export function noteFileSkip(file: string, reason: string): FileSkip {
+/**
+ * The record for this file and reason, made on first use: every block a file
+ * skips for the same reason counts into one record, and no file's blocks count
+ * into another's.
+ */
+export function skipRecord(files: FileSkip[], file: string, reason: string): FileSkip {
+  const found = files.find((s) => s.file === file && s.reason === reason);
+  if (found) return found;
   const skip = { file, reason, tests: 0 };
-  ledger().files.push(skip);
+  files.push(skip);
   return skip;
+}
+
+export function noteFileSkip(file: string, reason: string): FileSkip {
+  return skipRecord(ledger().files, file, reason);
 }
 
 export function noteStandInChromium(path: string): void {
   ledger().stand_in = path;
 }
 
-export function skipSummary(files: FileSkip[]): string[] {
-  if (files.length === 0) return [];
-  const tests = files.reduce((n, s) => n + s.tests, 0);
-  const reasons = [...new Set(files.map((s) => s.reason))];
+export function skipSummary(skips: FileSkip[]): string[] {
+  if (skips.length === 0) return [];
+  const tests = skips.reduce((n, s) => n + s.tests, 0);
+  const files = new Set(skips.map((s) => s.file)).size;
+  const sorted = [...skips].sort(
+    (a, b) => a.file.localeCompare(b.file) || a.reason.localeCompare(b.reason)
+  );
   return [
-    `!!! BROWSER TESTS SKIPPED: ${tests} browser tests in ${files.length} files did not run (${reasons.join("; ")}). Set EXTENSION_TEST_CHROMIUM to a Chrome binary, or run \`bun run install-browser\`.`,
-    ...files.map((s) => `    ${s.file}: ${s.tests} skipped`),
+    `!!! BROWSER TESTS SKIPPED: ${tests} browser test${tests === 1 ? "" : "s"} in ${files} file${files === 1 ? "" : "s"} did not run. Set EXTENSION_TEST_CHROMIUM to a Chrome binary, or run \`bun run install-browser\`; other reasons are given per file.`,
+    ...sorted.map((s) => `    ${s.file}: ${s.tests} skipped (${s.reason})`),
   ];
 }
 
