@@ -246,6 +246,9 @@ import CheckFlightPage, {
 } from "../components/check-flight-page";
 import {
   type FlipSide,
+  // app.ts has its own datedAnswer (the dated page's answer); this one dates
+  // the sitemap, and the hourly pass must get it, not that.
+  datedAnswer as datedAnswerState,
   firmSide,
   flightAnswerKey,
   starlinkFlip,
@@ -9950,7 +9953,14 @@ export function createApp(
         // The reads are synchronous; yield so requests are served between batches.
         if (i % ANSWER_BATCH === ANSWER_BATCH - 1) await sleep(0);
       }
-      const pass = recordFlightAnswers(db, cfg.code, answers, unixNow(), starlinkFlip, datedAnswer);
+      const pass = recordFlightAnswers(
+        db,
+        cfg.code,
+        answers,
+        unixNow(),
+        starlinkFlip,
+        datedAnswerState
+      );
       const keyOf = new Map(answers.map((a) => [a.flight_number, a.answer]));
       const sides = Object.fromEntries(
         pass.turned.map((fn) => [fn, firmSide(keyOf.get(fn) ?? "")])
