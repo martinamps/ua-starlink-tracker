@@ -75,6 +75,8 @@ interface PageProps {
   /** Pairs with the most Starlink departures — inlinks into the route pages. */
   popularRoutes?: Array<{ origin: string; destination: string }>;
   hubLinks?: HubHomeLinks;
+  /** Hub only: the flight form's number, as typed (hubFormNumber). */
+  typedFlightNumber?: string;
   /** The tenant's programme headline (with partner fleets); replaces the
    * starlink/total pair in every count the page states. */
   programme?: ProgrammeHeadline | null;
@@ -240,6 +242,7 @@ export default function Page({
   popularFlights = [],
   popularRoutes = [],
   hubLinks,
+  typedFlightNumber,
   programme,
   fleetTypes,
   inAir,
@@ -332,6 +335,7 @@ export default function Page({
         perAirlineStats={perAirlineStats}
         recentInstalls={recentInstalls}
         hubLinks={hubLinks}
+        typedFlightNumber={typedFlightNumber}
         fleetTypes={fleetTypes}
         statSentence={site.scope !== "ALL" ? <StatSentence site={site} stats={stats} /> : null}
       />

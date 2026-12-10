@@ -66,6 +66,9 @@ interface CheckFlightPageProps {
    * still names it and keeps it in the form rather than dropping what was typed. */
   unknownFlight?: string;
   invalid?: InvalidFlightQuery;
+  /** Address-bar text that was no flight of this site, exactly as typed, kept
+   * in the form so the traveller corrects it rather than types it again. */
+  typed?: string;
   dated?: DatedAnswer;
   /** The date has passed and this host answers past flights: what our stored
    * rows say flew it, shown in place of the answer card. */
@@ -267,6 +270,7 @@ export default function CheckFlightPage({
   flight,
   unknownFlight,
   invalid,
+  typed,
   dated,
   flown,
   popular = [],
@@ -550,7 +554,7 @@ export default function CheckFlightPage({
           <FlightSearchForm
             site={site}
             id="check-flight-form"
-            flightNumber={fn}
+            flightNumber={fn ?? typed}
             date={dated?.date}
             prefillDate
             withScript={false}

@@ -227,7 +227,13 @@ function RouteComparePanel() {
   );
 }
 
-const HubHero = ({ site, perAirlineStats = [], recentInstalls = [], hubLinks }: HeroProps) => {
+const HubHero = ({
+  site,
+  perAirlineStats = [],
+  recentInstalls = [],
+  hubLinks,
+  typedFlightNumber,
+}: HeroProps) => {
   return (
     <div className={`${SECTION_WIDE} space-y-6`}>
       {/* First: most visitors come to ask about one flight, and on a phone the
@@ -245,6 +251,7 @@ const HubHero = ({ site, perAirlineStats = [], recentInstalls = [], hubLinks }: 
           site={site}
           id="hub-check-flight"
           mode="check-any"
+          flightNumber={typedFlightNumber}
           prefillDate
           hideLabels
           showNumberCue

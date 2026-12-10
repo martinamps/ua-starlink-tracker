@@ -116,7 +116,7 @@ All metrics are prefixed with `starlink.` for easy filtering in Datadog.
 
 ### Visit source (`http.request` only)
 
-`visit_source` says where a request came from, as one of twenty fixed words
+`visit_source` says where a request came from, as one of twenty-one fixed words
 (`classifyVisitSource` in `src/observability/metrics.ts`). The first rule that
 fires wins:
 
@@ -129,16 +129,17 @@ fires wins:
 | `social-<network>` | Referer host or `utm_source` names one of ten social sites or forums; the value carries which one. See [Social networks](#social-networks) for the ten and what names each |
 | `social` | Referer host or `utm_source` names a social site that is not one of the ten: TikTok, Pinterest |
 | `calendar` | `utm_source=cal`, the link this site writes into its own calendar events |
+| `opensearch` | `utm_source=opensearch`, the search template of this site's OpenSearch description (`/opensearch.xml`): a traveller typed in the browser's address bar after the browser added the site as a search engine. The template's `/check-flight?q=` hop keeps the mark on the page it sends them to, so the hop and the page each read `opensearch` |
 | `own` | Referer/Origin is one of our hosts, or `Sec-Fetch-Site` is `same-origin`/`same-site`. Our pages send `Referrer-Policy: no-referrer`, so the fetch-metadata header is what marks in-site clicks, assets and our own scripts' API calls |
 | `other` | Any other referrer, origin or `utm_source`, or `Sec-Fetch-Site: cross-site` with nothing named. Also a search engine's page as referrer/origin of an `/api/*` call: some script on that page, which is neither a search visit nor our extension (the extension sends no referrer) |
 | `direct` | `Sec-Fetch-Site: none`: typed, bookmarked, or opened from an app outside the browser |
 | `none` | No signal at all: most robots and scripts, and browsers too old to send fetch metadata |
 
-**Budget: 20 values, closed** (ten words, plus ten `social-<network>`). An
+**Budget: 21 values, closed** (eleven words, plus ten `social-<network>`). An
 unknown host or `utm_source` is `other`, never a new value; to recognise a new
 site, add its host to one of the lists. The lists a visitor's value is looked
 up in are `Map`s and `Set`s, and `classifyVisitSource` turns anything outside
-the twenty into `other` before it returns.
+the twenty-one into `other` before it returns.
 Only the word is emitted: the referrer's host, path and query are read inside
 `classifyVisitSource` and go to no metric, span or log.
 
@@ -386,21 +387,21 @@ subset of `http.request` by construction.
 A request is counted when all of these hold on its `http.request` tags:
 `method:GET`, `status_code:200`, `client_class:browser`, `preload:none`,
 `route` one of the HTML page families below, and `visit_source` one of
-`search`, `assistant`, `social*`, `mcp-link` or `other`. `own`, `direct`,
-`none`, `extension` and `calendar` are never counted.
+`search`, `assistant`, `social*`, `mcp-link`, `opensearch` or `other`. `own`,
+`direct`, `none`, `extension` and `calendar` are never counted.
 
 | Tag | Values |
 |---|---|
 | `family` | The route of a page: `/`, `/check-flight`, `/route-planner`, `/fleet`, `/routes`, `/methodology`, `/timeline`, `/how-to-check`, `/is-starlink-free`, `/live-tv`, `/chrome`, `/airlines`, `/compare`, `/newly-equipped`, `/embed`, `/install-rate`, `/mcp` (its GET is the setup page). Never the API, `/static`, `/cal`, feeds, the badge, the CSV, robots, `llms.txt`, sitemaps or `unmatched` |
 | `page` | `/airlines`: `index`, or the airline's slug when the airline facts list (`AIRLINE_FACTS` in `src/airlines/rollout-facts.ts`) holds it, else `unknown`. `/check-flight`: `index`, `undated`, `dated`, or `flown` when the address's date is before the UTC day it was asked on. `/fleet`: `index`, `type` (a lowercase type slug) or `tail`. `/routes`: `index`, `airport` or `pair`. `/timeline`: `index` or `month`. `/route-planner`: `index` or `pair`. Everything else, the home page included: `page` |
-| `source` | `search`, `assistant`, `social` (every `social-<network>` and `social`), `link` (`mcp-link`, our MCP answer's link), `other` (another site, or a cross-site click with nothing named). `other` is kept apart so it can be left out: the team's clicked arrivals are the other four |
+| `source` | `search`, `assistant`, `social` (every `social-<network>` and `social`), `link` (`mcp-link`, our MCP answer's link), `opensearch` (an address-bar search on this site, landed on the page it was sent to), `other` (another site, or a cross-site click with nothing named). `other` is kept apart so it can be left out: the team's clicked arrivals are the other five. `opensearch` stands in for the search visit the same traveller used to make, so it is one of them |
 | `tenant`, `airline`, `market` | As on `http.request` |
 
 **Budget: `page` 65 values, closed** (eleven words plus the 54 airline facts
 slugs; a new facts entry adds one). No flight number, tail, airport code,
 date or any other piece of the address is ever a value: a slug is emitted
 only when it is already in the facts list, and a tail page is the word
-`tail`. `family` is 17 of `route`'s 39, `source` 5, `market` 3. Airline
+`tail`. `family` is 17 of `route`'s 40, `source` 6, `market` 3. Airline
 slugs only occur on the hub, so the series in use stay near
 17 × 4 × 5 × 3 per airline site and (17 + 55) × 5 × 3 on the hub.
 
@@ -410,10 +411,21 @@ Clicked arrivals per hub airline page, a day:
 sum:starlink.landing{tenant:all AND family:/airlines AND NOT source:other} by {page}.as_count().rollup(sum, 86400)
 ```
 
+Address-bar arrivals a day (`source:opensearch`), one per search that ended
+on a page: the `/check-flight?q=` hop is a 302, never a landing, and its
+in-place answer for text that is no flight is a 200 on `/check-flight` (page
+`index`). Browsers fetching the search description, the step before any
+such search, are `http.request{route:/opensearch.xml}`:
+
+```
+sum:starlink.landing{source:opensearch} by {tenant}.as_count().rollup(sum, 86400)
+sum:starlink.http.request{route:/opensearch.xml AND client_class:browser} by {tenant}.as_count().rollup(sum, 86400)
+```
+
 The same total from `http.request`, to check one against the other:
 
 ```
-sum:starlink.http.request{client_class:browser AND method:get AND status_code:200 AND preload:none AND (visit_source:search OR visit_source:assistant OR visit_source:mcp-link OR visit_source:social*) AND NOT route:/api* AND NOT route:/static AND NOT route:unmatched AND NOT route:/cal AND NOT route:/feed.xml AND NOT route:/robots.txt AND NOT route:/sitemap.xml AND NOT route:/llms.txt AND NOT route:/badge.svg AND NOT route:/data/starlink-tails.csv AND NOT route:/.well-known/mcp-registry-auth} by {tenant}.as_count().rollup(sum, 86400)
+sum:starlink.http.request{client_class:browser AND method:get AND status_code:200 AND preload:none AND (visit_source:search OR visit_source:assistant OR visit_source:mcp-link OR visit_source:opensearch OR visit_source:social*) AND NOT route:/api* AND NOT route:/static AND NOT route:unmatched AND NOT route:/cal AND NOT route:/feed.xml AND NOT route:/robots.txt AND NOT route:/sitemap.xml AND NOT route:/llms.txt AND NOT route:/badge.svg AND NOT route:/data/starlink-tails.csv AND NOT route:/.well-known/mcp-registry-auth} by {tenant}.as_count().rollup(sum, 86400)
 ```
 
 Requests from before this counter shipped have no `starlink.landing`.
@@ -609,16 +621,19 @@ the route table is the thing to watch:
 
 | Source | Count |
 |---|---|
-| Exact entries in `routes` | 36 |
+| Exact entries in `routes` | 37 |
 | Prefix families in `prefixRoutes` | 7 (5 of which reuse an exact entry's tag) |
 | `unmatched` | 1 |
-| **Distinct `route` tag values** | **39** |
+| **Distinct `route` tag values** | **40** |
 
-**Budget: keep it under 40.** The old "max 25" predates the distribution
+**Budget: keep it under 45.** The old "max 25" predates the distribution
 surfaces (`/newly-equipped`, `/feed.xml`, `/badge.svg`, `/embed`,
 `/install-rate`), the hub `/compare` family, and the per-airline API families,
-and was already exceeded by the routes it did not list. 40 leaves room for a new URL family without a
-re-audit while staying well inside a sane per-metric tag budget.
+and was already exceeded by the routes it did not list. The budget was 40
+until `/opensearch.xml` took the room it left (its count is how many browsers
+fetch the search description, the first step of an address-bar search); 45
+again leaves room for a new URL family without a re-audit while staying well
+inside a sane per-metric tag budget.
 
 The share pictures (`/static/share/{flight|tail|airport|airline}/….png`, the
 og:image of a flight, tail or airport page, or a hub airline page, and
