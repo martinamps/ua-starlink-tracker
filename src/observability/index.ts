@@ -31,6 +31,7 @@ export {
   classifyUserAgent,
   classifyRequest,
   classifyVisitSource,
+  OWN_OPENSEARCH_UTM,
   classifyReferringSite,
   classifyFetchDest,
   classifyActivation,

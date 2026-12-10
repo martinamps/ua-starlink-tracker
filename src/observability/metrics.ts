@@ -78,7 +78,7 @@
  *                    (classifyFetchPurpose)                          (4)
  *   visit_source:    http.request only (classifyVisitSource): extension |
  *                    search | assistant | mcp-link | social | calendar |
- *                    own | direct | other | none                     (10)
+ *                    opensearch | own | direct | other | none        (11)
  *                    plus social-<network> for the ten SOCIAL_NETWORKS:
  *                    reddit | x | facebook | instagram | threads |
  *                    linkedin | youtube | bluesky | hackernews |
@@ -453,7 +453,7 @@ export function requestClientTags(req: Request, url: URL): Tags {
 // ============ Visit source ============
 
 /**
- * Where a request came from, as one of twenty fixed words. The referrer, origin
+ * Where a request came from, as one of twenty-one fixed words. The referrer, origin
  * and utm_source are read here and in classifyReferringSite, and only words
  * leave: no path or query of the referring page reaches a metric, span or log,
  * and no host but the registrable domain classifyReferringSite gives to
@@ -481,6 +481,7 @@ export const VISIT_SOURCES = [
   "social-hackernews",
   "social-flyertalk",
   "calendar",
+  "opensearch",
   "own",
   "direct",
   "other",
@@ -590,9 +591,12 @@ const UTM_ALIASES: ReadonlyMap<string, OutsideSource> = new Map([
   ["linkedin", "social-linkedin"],
 ]);
 // The utm_sources this site writes itself: the link inside a calendar event
-// (utils/ics.ts), and the live-page line that ends an MCP answer
-// (api/mcp-live-page.ts).
+// (utils/ics.ts), the live-page line that ends an MCP answer
+// (api/mcp-live-page.ts), and the search template of the OpenSearch
+// description (/opensearch.xml), which a browser fills with what was typed in
+// its address bar.
 const OWN_CALENDAR_UTM = "cal";
+export const OWN_OPENSEARCH_UTM = "opensearch";
 const OWN_MCP_UTM = "mcp";
 const OWN_MCP_PARAM = `utm_source=${OWN_MCP_UTM}`;
 
@@ -648,6 +652,7 @@ function sourceOfUtm(raw: string | null): VisitSource | null {
   const value = raw.slice(0, 64).trim().toLowerCase();
   if (!value) return null;
   if (value === OWN_CALENDAR_UTM) return "calendar";
+  if (value === OWN_OPENSEARCH_UTM) return "opensearch";
   // Reached only by a spelling carriesOwnMcpMark turned down: it is not our
   // link as written, and it names no assistant either.
   if (value === OWN_MCP_UTM) return "other";
@@ -667,8 +672,8 @@ function sourceOfUtm(raw: string | null): VisitSource | null {
  *     still our link, shown inside that assistant                    → that class | mcp-link | other
  *  3. Referer/Origin is one of our own hosts                         → own
  *  4. utm_source: our MCP link's exact mark, alone or beside an
- *     assistant's own (carriesOwnMcpMark), our calendar's, an
- *     assistant's or a social site's                                 → mcp-link | calendar | assistant | social[-network]
+ *     assistant's own (carriesOwnMcpMark), our calendar's, our
+ *     OpenSearch template's, an assistant's or a social site's       → mcp-link | calendar | opensearch | assistant | social[-network]
  *  5. Sec-Fetch-Site same-origin/same-site. Our pages send no
  *     referrer (Referrer-Policy: no-referrer), so this is how
  *     in-site clicks and our own scripts' calls are seen             → own
@@ -687,7 +692,7 @@ function sourceOfUtm(raw: string | null): VisitSource | null {
  * the live-page link this site writes into its own MCP answers.
  */
 export function classifyVisitSource(req: Request, url: URL, clientClass: string): VisitSource {
-  // The type promises one of twenty words; this holds it at run time too,
+  // The type promises one of twenty-one words; this holds it at run time too,
   // whatever a later edit to the rules or lists lets through.
   const source: unknown = visitSourceByRule(req, url, clientClass);
   return typeof source === "string" && VISIT_SOURCE_SET.has(source)

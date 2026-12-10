@@ -42,14 +42,25 @@ export const LANDING_FAMILIES: ReadonlySet<string> = new Set([
   "/mcp",
 ]);
 
-export const LANDING_SOURCES = ["search", "assistant", "social", "link", "other"] as const;
+export const LANDING_SOURCES = [
+  "search",
+  "assistant",
+  "social",
+  "link",
+  "opensearch",
+  "other",
+] as const;
 export type LandingSource = (typeof LANDING_SOURCES)[number];
 
 /** `visit_source` → `source`, or null for a visit that is no outside arrival
  * (own, direct, none, extension, calendar). Every `social-<network>` is
- * `social`; `mcp-link` is `link`. */
+ * `social`; `mcp-link` is `link`. `opensearch` is a search typed in a
+ * browser's address bar after the browser added our site as a search engine:
+ * it stands in for the search visit that person used to make, so it counts. */
 export function landingSource(visit: VisitSource | string): LandingSource | null {
-  if (visit === "search" || visit === "assistant" || visit === "other") return visit;
+  if (visit === "search" || visit === "assistant" || visit === "other" || visit === "opensearch") {
+    return visit;
+  }
   if (visit === "mcp-link") return "link";
   if (visit === "social" || visit.startsWith("social-")) return "social";
   return null;

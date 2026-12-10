@@ -645,6 +645,9 @@ describe("/fleet?q= on the live router", () => {
   });
 
   test("the search adds no route tag", () => {
-    expect(app.routeTags.filter((t) => /search|\?q/.test(t))).toEqual([]);
+    // /opensearch.xml is the address-bar search's description (opensearch.test.ts), not this search.
+    expect(app.routeTags.filter((t) => t !== "/opensearch.xml" && /search|\?q/.test(t))).toEqual(
+      []
+    );
   });
 });

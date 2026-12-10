@@ -50,7 +50,7 @@ function captureIncrements() {
   return calls;
 }
 
-const OUTSIDE = new Set(["search", "assistant", "mcp-link", "other"]);
+const OUTSIDE = new Set(["search", "assistant", "mcp-link", "opensearch", "other"]);
 
 /** The team's clicked-arrival filter, read off http.request's own tags. */
 function isClickedArrival(t: Record<string, unknown>): boolean {
@@ -317,6 +317,7 @@ describe("starlink.landing", () => {
       "/robots.txt",
       "/llms.txt",
       "/sitemap.xml",
+      "/opensearch.xml",
       "/.well-known/mcp-registry-auth",
     ]);
     for (const route of app.routeTags) {

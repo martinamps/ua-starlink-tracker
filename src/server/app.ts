@@ -296,7 +296,7 @@ import IsStarlinkFreePage, {
   freeAccessAnswer,
   freeAccess,
 } from "../components/is-starlink-free-page";
-import type { Link as PageLink } from "../components/layout";
+import { HUB_CHECK_ANCHOR, type Link as PageLink } from "../components/layout";
 import { firstReadNote } from "../database/first-read";
 import { recordFlightAnswers } from "../database/flight-answers";
 import { flownReportCounts as readFlownReportCounts } from "../database/flown-reports";
@@ -377,6 +377,7 @@ import { contradictingWifi, foundDay } from "../database/sql/equipped";
 import { unixNow } from "../database/sql/windows";
 import {
   COUNTERS,
+  OWN_OPENSEARCH_UTM,
   classifyActivation,
   classifyFetchDest,
   classifyLookupCaller,
@@ -4394,6 +4395,7 @@ function buildBaseTemplateVars(
     socialImageUrl: `https://${site.canonicalHost}${resolveSocialImage(brand)}`,
     robotsMeta: "index, follow",
     ogType: "website",
+    openSearchName: openSearchName(site),
     analyticsSnippet: analyticsSnippet(site),
     // Feed autodiscovery rides the headSnippet var so index.html stays
     // placeholder-stable; only advertised where the feed actually serves —
@@ -5688,6 +5690,142 @@ function typedOnCheckFlight(
   return looksLikeAFlight(raw) ? { reason: "other-carrier" } : null;
 }
 
+/** The notice for typed text that is no flight of this site, with what
+ * typedOnCheckFlight read in it (another airline's flight, a tail). */
+function notAFlightQuery(
+  raw: string | null,
+  typed: Pick<
+    InvalidFlightQuery,
+    "reason" | "elsewhere" | "didYouMean" | "tooManyDigits" | "numberNote"
+  > | null
+): InvalidFlightQuery {
+  const query = echoQuery(raw);
+  return {
+    query,
+    reason: "not-a-flight-number",
+    airportHint: !typed && query !== null && AIRPORT_CODE_RE.test(query.toUpperCase()),
+    ...(!typed && query !== null && /^[A-Z]{3}$/.test(query.toUpperCase()) && airportTimezone(query)
+      ? { airportCode: query.toUpperCase() }
+      : {}),
+    ...typed,
+    ...(typed?.reason === "other-carrier" && !typed.elsewhere
+      ? { elsewhere: trackedAirlinesLink() }
+      : {}),
+  };
+}
+
+/** Longest address-bar text read: a flight number, a tail or two airports
+ * fit many times over, and the page echoes no essay. */
+const ADDRESS_BAR_TEXT_MAX = 64;
+
+/**
+ * `target` on this host or a sister site, carrying the OpenSearch template's
+ * utm_source when the address-bar search did, so the page the traveller lands
+ * on (and the analytics script on it) still says where the visit came from.
+ * Our own `q` and any copied utm_source are dropped: the landing is a page's
+ * own address.
+ */
+function withAddressBarMark(ctx: RequestContext, target: string): string {
+  const url = new URL(target, `https://${ctx.site.canonicalHost}`);
+  url.searchParams.delete("q");
+  url.searchParams.delete("utm_source");
+  if (ctx.url.searchParams.get("utm_source") === OWN_OPENSEARCH_UTM) {
+    url.searchParams.set("utm_source", OWN_OPENSEARCH_UTM);
+  }
+  return url.href;
+}
+
+/**
+ * GET /check-flight?q=…: what a browser sends when a traveller searches this
+ * site from the address bar (the template in /opensearch.xml). A flight of
+ * this site goes to its page, undated, as the no-JS form does; a tail, two
+ * airports or a spelled-out airline go where /check-flight/{typed} sends them.
+ * Anything else is answered here, with the form holding what was typed and a
+ * line saying why it was no flight. The hub hands flights of an airline with
+ * its own site to that site, and puts everything else in its own form.
+ *
+ * Nothing here asks a dated question: the landing is a page, served from the
+ * database like any other, never an API call made on the traveller's behalf.
+ */
+function addressBarSearch(ctx: RequestContext): Response | Promise<Response> {
+  const typed = (ctx.url.searchParams.get("q") ?? "").trim().slice(0, ADDRESS_BAR_TEXT_MAX);
+  const to = (target: string) => redirect(withAddressBarMark(ctx, target));
+  const pinned = tenantConfig(ctx.tenant);
+  if (!pinned || !ctx.site.features.checkFlightPage) {
+    const flight = typed ? typedFlight(typed) : null;
+    const page = flight && checkPageFor(flight, null);
+    if (page) return to(page);
+    const tail = typed && !flight ? typedTail(typed) : null;
+    const tailUrl = tail && tailAnswerUrl(ctx, tail);
+    if (tailUrl) return to(tailUrl);
+    const home = new URL(`https://${ctx.site.canonicalHost}/`);
+    if (typed) home.searchParams.set("flight_number", flight?.flightNumber ?? typed);
+    home.hash = HUB_CHECK_ANCHOR;
+    return to(home.href);
+  }
+  if (!typed) return to("/check-flight");
+  const own = canonicalFlightFor(flightInputRules(pinned), typed);
+  if (own) return to(`/check-flight/${own}`);
+  const read = typedOnCheckFlight(ctx, pinned, typed, null);
+  if (read instanceof Response) {
+    const location = read.headers.get("location");
+    return location ? to(location) : read;
+  }
+  const invalid = notAFlightQuery(typed, read);
+  // Self-canonical, like every noindex flight notice: a canonical on
+  // /check-flight would aim the noindex at the page that has to rank.
+  return renderSubPage(
+    ctx,
+    CheckFlightPage,
+    `/check-flight?${new URLSearchParams({ q: typed })}`,
+    invalidFlightMeta(ctx, invalid),
+    { invalid, typed, noindex: true }
+  );
+}
+
+/** The exact /check-flight route: an address-bar search on every host, else
+ * the page, where this host has one. */
+const checkFlightEntry: Handler = (ctx) => {
+  if (ctx.url.searchParams.has("q")) return addressBarSearch(ctx);
+  return ctx.site.features.checkFlightPage ? checkFlightPage(ctx) : notFound(ctx.site);
+};
+
+/** The search engine's name in a browser's list: the ShortName of
+ * /opensearch.xml (16 characters at most) and the head link's title. */
+function openSearchName(site: SiteConfig): string {
+  return site.scope === "ALL" ? "Airline Starlink" : `${siteAirline(site).shortName} Starlink`;
+}
+
+/**
+ * The OpenSearch description: lets a browser add this host as a search
+ * engine (Chrome's tab to search, Firefox's "Add search engine"), so a
+ * returning traveller types a flight number in the address bar and lands on
+ * our answer. Every page head links it. The template is on this same host,
+ * which browsers require, and carries the utm_source that names these visits.
+ */
+const openSearchXml: Handler = ({ site }) => {
+  const origin = `https://${site.canonicalHost}`;
+  const airline = site.scope === "ALL" ? null : siteAirline(site);
+  const description = airline
+    ? `Check whether ${article(airline.shortName)} ${airline.shortName} flight has Starlink Wi-Fi: type its flight number.`
+    : "Check whether a flight has Starlink Wi-Fi: type its flight number, airline code first.";
+  const searchForm = airline ? `${origin}/check-flight` : `${origin}/#${HUB_CHECK_ANCHOR}`;
+  const body = `<?xml version="1.0" encoding="UTF-8"?>
+<OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/" xmlns:moz="http://www.mozilla.org/2006/browser/search/">
+  <ShortName>${escapeXml(openSearchName(site))}</ShortName>
+  <Description>${escapeXml(description)}</Description>
+  <InputEncoding>UTF-8</InputEncoding>
+  <Image width="16" height="16" type="image/png">${origin}/favicon-16x16.png</Image>
+  <Url type="text/html" method="get" template="${origin}/check-flight?q={searchTerms}&amp;utm_source=${OWN_OPENSEARCH_UTM}"/>
+  <Url type="application/opensearchdescription+xml" rel="self" template="${origin}/opensearch.xml"/>
+  <moz:SearchForm>${searchForm}</moz:SearchForm>
+</OpenSearchDescription>
+`;
+  return text(body, "application/opensearchdescription+xml; charset=utf-8", {
+    cache: CACHE.day,
+  });
+};
+
 /**
  * /check-flight/{anything} on a host with no flight pages (the hub). A flight
  * of an airline whose own site checks flights goes there, a tracked tail to
@@ -5755,24 +5893,7 @@ const checkFlightPage: Handler = async (ctx) => {
       ? typedOnCheckFlight(ctx, pinned, parsed.raw, parsed.date)
       : null;
   if (typed instanceof Response) return typed;
-  if (parsed.kind === "invalid") {
-    const query = echoQuery(parsed.raw);
-    return invalidPage({
-      query,
-      reason: "not-a-flight-number",
-      airportHint: !typed && query !== null && AIRPORT_CODE_RE.test(query.toUpperCase()),
-      ...(!typed &&
-      query !== null &&
-      /^[A-Z]{3}$/.test(query.toUpperCase()) &&
-      airportTimezone(query)
-        ? { airportCode: query.toUpperCase() }
-        : {}),
-      ...typed,
-      ...(typed?.reason === "other-carrier" && !typed.elsewhere
-        ? { elsewhere: trackedAirlinesLink() }
-        : {}),
-    });
-  }
+  if (parsed.kind === "invalid") return invalidPage(notAFlightQuery(parsed.raw, typed));
   if (parsed.kind === "flight") {
     const { fn, date } = parsed;
     // One URL per flight (and per dated view): lowercase, zero-padded, trailing
@@ -8721,6 +8842,15 @@ function homeInAir(reader: RequestContext["reader"]): HomeInAirData {
   };
 }
 
+/** What the hub's flight form holds when a page loads with ?flight_number=:
+ * an address-bar search the hub could not hand to an airline's own site, or
+ * the form itself sent without scripts. Only the field is filled: no check
+ * is asked until the traveller presses the button. */
+function hubFormNumber(url: URL): string | undefined {
+  const typed = url.searchParams.get("flight_number")?.trim().slice(0, ADDRESS_BAR_TEXT_MAX);
+  return typed || undefined;
+}
+
 const homePage: Handler = async (ctx) => {
   const { reader, tenant, site } = ctx;
   const content = getContent(tenant);
@@ -8795,6 +8925,7 @@ const homePage: Handler = async (ctx) => {
             ? reader.getRankedStarlinkRoutePairs(0, HOME_POPULAR_ROUTES)
             : undefined,
         hubLinks: isHub ? hubHomeLinks(ctx) : undefined,
+        typedFlightNumber: isHub ? hubFormNumber(ctx.url) : undefined,
         programme,
         fleetTypes: homeFleetTypes(ctx),
         inAir: content.inAirLine && site.features.fleetPage ? homeInAir(reader) : undefined,
@@ -9409,7 +9540,8 @@ export function createApp(
 
   const routes: RouteTable = {
     "/": read(homePage),
-    "/check-flight": read(checkFlightPage, "checkFlightPage"),
+    // No feature gate: the hub answers an address-bar search too (checkFlightEntry).
+    "/check-flight": read(checkFlightEntry),
     "/route-planner": read(routePlannerPage, "routePlannerPage"),
     "/fleet": read(fleetPage, "fleetPage"),
     "/routes": read(routesPage, "routesPage"),
@@ -9446,6 +9578,7 @@ export function createApp(
     "/mcp": { handler: mcp },
     "/robots.txt": { handler: robotsTxt },
     "/llms.txt": { handler: llmsTxt },
+    "/opensearch.xml": read(openSearchXml),
     "/sitemap.xml": { handler: sitemap },
   };
 

@@ -87,6 +87,8 @@ export interface HeroProps {
   recentInstalls?: RecentInstall[];
   /** Hub only: server-rendered inlinks to every sitemapped airline and compare page. */
   hubLinks?: HubHomeLinks;
+  /** Hub only: the flight form's number, as typed. */
+  typedFlightNumber?: string;
   /** Airline sites: the dated, citable stat sentence, placed by the hero. */
   statSentence?: ReactNode;
   /** /fleet's own type rows and type-page links, where the host serves /fleet;
