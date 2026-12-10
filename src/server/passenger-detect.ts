@@ -92,13 +92,16 @@ export function postedByOurPage(req: Request, url: URL): boolean {
 // Browsers report a CORS reject as a bare TypeError, so the only readable
 // signal is opaque resolve vs reject — that's all we beacon. Every answer, a
 // late one past the timeout too, is also left on the page for the banner
-// (passenger-banner.ts), which keeps it in this browser alone.
+// (passenger-banner.ts), which keeps it in this browser alone. Leaving the page
+// while the check is out makes the browser cut it short, which rejects like a
+// portal that isn't there; after pagehide a reject is no answer at all.
 export const PROBE_SNIPPET = `<script>(function(){try{
-var done=0,note=function(r){try{window.${PORTAL_GLOBAL}=r;dispatchEvent(new CustomEvent("${PORTAL_EVENT}",{detail:r}))}catch(e){}},send=function(o){note(o.outcome);if(done)return;done=1;try{navigator.sendBeacon&&navigator.sendBeacon("${PASSENGER_PROBE_PATH}",JSON.stringify(o))}catch(e){}};
+var done=0,gone=0,note=function(r){try{window.${PORTAL_GLOBAL}=r;dispatchEvent(new CustomEvent("${PORTAL_EVENT}",{detail:r}))}catch(e){}},send=function(o){note(o.outcome);if(done)return;done=1;try{navigator.sendBeacon&&navigator.sendBeacon("${PASSENGER_PROBE_PATH}",JSON.stringify(o))}catch(e){}};
 var t=setTimeout(function(){send({source:"probe",outcome:"timeout"})},4000);
+addEventListener("pagehide",function(){gone=1});
 fetch("${PROBE_CONNECT_ORIGINS[0]}/api/auth/token",{mode:"no-cors",credentials:"omit",cache:"no-store"})
  .then(function(){clearTimeout(t);send({source:"probe",outcome:"onboard_reachable"})})
- .catch(function(){clearTimeout(t);send({source:"probe",outcome:"onboard_unreachable"})});
+ .catch(function(){if(gone)return;clearTimeout(t);send({source:"probe",outcome:"onboard_unreachable"})});
 }catch(e){}})();</script>`;
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
