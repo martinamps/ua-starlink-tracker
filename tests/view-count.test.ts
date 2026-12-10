@@ -27,6 +27,7 @@ import {
   normalizeAnswerKind,
   normalizeAnswerLine,
   normalizeFleetPart,
+  normalizeHomeStepWord,
   normalizePlanFound,
   normalizePlanVia,
   normalizeRouteLineAction,
@@ -37,6 +38,7 @@ import {
   ANSWER_KINDS,
   ANSWER_LINE_SURFACES,
   FLEET_PARTS,
+  HOME_STEP_WORDS,
   ROUTE_LINE_ACTIONS,
   ROUTE_LINE_ANSWERS,
   SCREEN_WIDTHS,
@@ -220,7 +222,44 @@ describe("the words", () => {
     }
   });
 
+  test("a homepage visit's steps are a word and a screen width, filed under their action", () => {
+    expect(readViewLine("homeview narrow")).toEqual({
+      counter: COUNTERS.HOME_PAGE_STEP,
+      tags: { action: "shown", screen: "narrow" },
+    });
+    expect(readViewLine("homefocus wide")).toEqual({
+      counter: COUNTERS.HOME_PAGE_STEP,
+      tags: { action: "focused", screen: "wide" },
+    });
+    expect(readViewLine("hometyped narrow")?.tags).toEqual({ action: "typed", screen: "narrow" });
+    expect(readViewLine("homesent wide")?.tags).toEqual({ action: "sent", screen: "wide" });
+    expect(readViewLine("homedown narrow")?.tags).toEqual({ action: "scrolled", screen: "narrow" });
+    for (const bad of [
+      "homeview",
+      "homeview tall",
+      "homeview narrow wide",
+      "homeview  narrow",
+      "Homeview narrow",
+      "narrow homeview",
+      "home narrow",
+      "typed narrow",
+      "shown narrow",
+      "constructor narrow",
+      "toString wide",
+    ]) {
+      expect(readViewLine(bad), bad).toBeNull();
+    }
+    for (const bad of [null, undefined, "", "shown", "constructor", "__proto__", "homeview "]) {
+      expect(normalizeHomeStepWord(bad)).toBeNull();
+    }
+  });
+
   test("every line fits the beacon's sixteen bytes", () => {
+    for (const word of Object.keys(HOME_STEP_WORDS)) {
+      for (const screen of SCREEN_WIDTHS) {
+        expect(`${word} ${screen}`.length).toBeLessThanOrEqual(16);
+      }
+    }
     for (const word of Object.keys(ANSWER_LINE_SURFACES)) {
       for (const kind of ANSWER_KINDS) expect(`${word} ${kind}`.length).toBeLessThanOrEqual(16);
     }

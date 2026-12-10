@@ -748,6 +748,26 @@ and `/api/plan-route` do.
   yet" list coming on a screen, once per view: a second count of a visit
   already counted, so the log's own views are `{!part:likely}` and `likely`
   over them is how many reach the list.
+- `home_page.step` (tags: `airline`, `action`, `screen`): an airline site's
+  homepage before any answer, body
+  `homeview|homefocus|hometyped|homesent|homedown narrow|wide`, each word at
+  most once a view and only on a fresh arrival, like `fleet_page.view`.
+  `action:shown` (`homeview`) is the page on a screen; `focused`
+  (`homefocus`) its flight-number field taken up, by a tap, a click or a Tab;
+  `typed` (`hometyped`) a first character in that field; `sent`
+  (`homesent`) the form sent with a number in it; `scrolled` (`homedown`) the
+  page scrolled half a screen, where the count and the form above are half
+  gone. A later step sends any earlier one that went unseen, so `sent` never
+  exceeds `typed` nor `typed` `focused`. Nothing typed is read but whether
+  the field is empty. `screen` is read once, when the page is first looked
+  at, so every step reads over its own `shown`: `focused`/`shown` is how many
+  start a flight check, `typed`/`focused` how many had a number to give,
+  `sent`/`typed` how many finished, `scrolled`/`shown` how many read past
+  the first screen; `shown` by `screen` is the phone and desktop split of
+  home visits. Every fresh view counts, whatever brought it (a search, a
+  link, our own pages), so the request counter's 2-minute funnel against
+  `route:/` arrivals stays the way to read a step for search arrivals alone.
+  The hub's homepage, whose form answers in place, sends none.
 - `flight_answer.extension_line` (tags: `airline`, `action`): the one line
   beside a dated United answer that says the free Chrome extension marks
   United flights with Starlink in Google Flights results, linking its Chrome

@@ -80,3 +80,26 @@ export const INSTALL_LOG_LIKELY_WORD = "loglikely";
  * bytes. */
 export const HANGAR_REPLAY_ACTIONS = ["started", "linked", "finished"] as const;
 export type HangarReplayAction = (typeof HANGAR_REPLAY_ACTIONS)[number];
+
+/**
+ * A visit to an airline site's homepage, before any answer: the beacon's
+ * first word, then the screen width (SCREEN_WIDTHS), each word at most once a
+ * page view and only on a fresh arrival. `homeview` the page on a screen;
+ * `homefocus` the flight-number field of its form (#home-flight-search) taken
+ * up, a tap or a Tab into it; `hometyped` a first character in that field;
+ * `homesent` the form sent with a number in it; `homedown` the page scrolled
+ * half a screen. Focus over view is how many start a flight check, typed over
+ * focus how many have a number to give, sent over typed how many finish, and
+ * down over view how many read past the first screen. The second word of
+ * each pair is its `action` tag. "hometyped narrow" fits the beacon's 16
+ * bytes.
+ */
+export const HOME_STEP_WORDS = {
+  homeview: "shown",
+  homefocus: "focused",
+  hometyped: "typed",
+  homesent: "sent",
+  homedown: "scrolled",
+} as const;
+export type HomeStepWord = keyof typeof HOME_STEP_WORDS;
+export type HomeStep = (typeof HOME_STEP_WORDS)[HomeStepWord];

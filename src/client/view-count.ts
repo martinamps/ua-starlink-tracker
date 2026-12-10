@@ -1,8 +1,9 @@
 /**
- * Telling the server that an answer or a plan was looked at: one short line of
- * fixed words, to our own host (src/server/view-count.ts). Nothing about the
- * flight, the airports, the date, the page or the visitor is sent, and
- * nothing is kept in the browser.
+ * Telling the server that an answer or a plan was looked at, or how far a
+ * homepage visit went before one: one short line of fixed words, to our own
+ * host (src/server/view-count.ts). Nothing about the flight, the airports,
+ * the date, the page or the visitor is sent, and nothing is kept in the
+ * browser.
  *
  * "Looked at" is held to what a browser can say for itself without being
  * asked anything: the page is on a screen (not drawn ahead of a click, not a
@@ -16,6 +17,7 @@ import type {
   ExtensionLineAction,
   FleetPart,
   HangarReplayAction,
+  HomeStepWord,
   PlanVia,
   RouteLineAction,
   RouteLineAnswer,
@@ -301,5 +303,61 @@ export function watchFleetViews(
     countFleetView("fleet", screen);
     whenSeen(squares, () => countFleetView("hangar", screen));
     whenSeen(likely, () => countFleetView("likely", screen));
+  });
+}
+
+/** How far the page must be scrolled, as a share of the screen's height, for
+ * a homepage visit to count as reading past its first screen: the form and
+ * the count above it are then half gone. */
+export const HOME_DOWN_SHARE = 0.5;
+
+/**
+ * An airline homepage's first steps, on a fresh arrival: the page, the first
+ * time it is on a screen; after that, each once, its flight-number field
+ * taken up, a first character in it, the form sent with a number in it, and
+ * the page scrolled HOME_DOWN_SHARE of a screen. A later step sends the ones
+ * before it that went unseen (a paste into a field already holding focus), so
+ * sent is never more than typed, nor typed more than focused. `screen` is read
+ * when the page is looked at, and every step carries that word. Only whether
+ * the field is empty is read, never what is in it. With no such form it counts
+ * nothing: the hub's homepage answers in place.
+ */
+export function watchHomeSteps(form: HTMLFormElement | null, narrow: () => boolean): void {
+  const field = form?.querySelector<HTMLInputElement>('input[name="flight_number"]');
+  if (!form || !field || !fresh()) return;
+  onceLookedAt(() => {
+    const screen: ScreenWidth = narrow() ? "narrow" : "wide";
+    const sent = new Set<HomeStepWord>();
+    const step = (word: HomeStepWord) => {
+      if (sent.has(word)) return;
+      sent.add(word);
+      send(`${word} ${screen}`);
+    };
+    const focused = () => step("homefocus");
+    const typed = () => {
+      if (!field.value.trim()) return;
+      focused();
+      step("hometyped");
+    };
+    step("homeview");
+    try {
+      if (document.activeElement === field) focused();
+      typed();
+      field.addEventListener("focus", focused);
+      field.addEventListener("input", typed);
+      form.addEventListener("submit", () => {
+        if (!field.value.trim()) return;
+        typed();
+        step("homesent");
+      });
+      const down = () => {
+        if (window.scrollY < window.innerHeight * HOME_DOWN_SHARE) return;
+        window.removeEventListener("scroll", down);
+        step("homedown");
+      };
+      window.addEventListener("scroll", down, { passive: true });
+    } catch {
+      // The view is counted; the steps after it are not.
+    }
   });
 }

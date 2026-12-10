@@ -785,4 +785,118 @@ describe.skipIf(!CHROMIUM)("counts sent by a browser", () => {
       }
     });
   });
+
+  describe("a homepage visit's first steps", () => {
+    const steps = () => counted(COUNTERS.HOME_PAGE_STEP);
+    const step = (airline: string, action: string, screen: string) => ({
+      airline,
+      action,
+      screen,
+    });
+
+    flow("on a phone: the page, the field, a number and the form sent, each once", async () => {
+      const t = await open("united", "/", { touch: true });
+      try {
+        await settle(t.page);
+        expect(steps()).toEqual([step("united", "shown", "narrow")]);
+        const field = t.page.locator("#home-flight-search-number");
+        const check = t.page.locator("#home-flight-search").locator('[type="submit"]');
+        await field.tap();
+        await settle(t.page);
+        // Check with nothing typed: the browser asks for a number, nothing is sent.
+        await check.tap();
+        await settle(t.page);
+        expect(new URL(t.page.url()).pathname).toBe("/");
+        await field.pressSequentially("1932");
+        await t.page.locator("h1").tap();
+        await field.tap();
+        await field.pressSequentially("0");
+        await field.fill("1932");
+        await settle(t.page);
+        expect(steps()).toEqual([
+          step("united", "shown", "narrow"),
+          step("united", "focused", "narrow"),
+          step("united", "typed", "narrow"),
+        ]);
+        await Promise.all([t.page.waitForURL(/\/check-flight\/UA1932\//), check.tap()]);
+        await t.page.waitForLoadState("load");
+        await settle(t.page);
+        expect(steps()).toEqual([
+          step("united", "shown", "narrow"),
+          step("united", "focused", "narrow"),
+          step("united", "typed", "narrow"),
+          step("united", "sent", "narrow"),
+        ]);
+        // The answer the form led to is counted on its own, as before.
+        expect(answers()).toHaveLength(1);
+        expect(answers()[0]).toMatchObject({ airline: "united" });
+        // Nothing of what was typed went to the server but the step's word.
+        expect(asked.filter((a) => a.includes("1932") && a.startsWith("POST"))).toEqual([]);
+      } finally {
+        await t.close();
+      }
+    });
+
+    flow("on a desktop: half a screen down is reading on; a reload sends nothing", async () => {
+      const t = await open("united", "/");
+      try {
+        await settle(t.page);
+        await t.page.evaluate(() => window.scrollTo(0, window.innerHeight * 0.4));
+        await settle(t.page);
+        expect(steps()).toEqual([step("united", "shown", "wide")]);
+        await t.page.evaluate(() => window.scrollTo(0, window.innerHeight * 0.6));
+        await settle(t.page);
+        await t.page.evaluate(() => window.scrollTo(0, window.innerHeight * 3));
+        await settle(t.page);
+        expect(steps()).toEqual([
+          step("united", "shown", "wide"),
+          step("united", "scrolled", "wide"),
+        ]);
+        spy.mockClear();
+        await t.page.reload({ waitUntil: "load" });
+        await t.page.locator("#home-flight-search-number").click();
+        await t.page.locator("#home-flight-search-number").pressSequentially("1932");
+        await t.page.evaluate(() => window.scrollTo(0, window.innerHeight * 2));
+        await settle(t.page);
+        expect(steps()).toEqual([]);
+      } finally {
+        await t.close();
+      }
+    });
+
+    flow(
+      "Alaska's homepage is its own site's count; the hub's answers in place and sends none",
+      async () => {
+        const as = await open("alaska", "/");
+        try {
+          await settle(as.page);
+          expect(steps()).toEqual([step("alaska", "shown", "wide")]);
+        } finally {
+          await as.close();
+        }
+        spy.mockClear();
+        const hub = await open("airline", "/");
+        try {
+          await settle(hub.page);
+          await hub.page.evaluate(() => window.scrollTo(0, window.innerHeight * 2));
+          await settle(hub.page);
+          expect(steps()).toEqual([]);
+        } finally {
+          await hub.close();
+        }
+      }
+    );
+
+    flow("a browser that says a program drives it sends no step", async () => {
+      const t = await open("united", "/", { by: driven });
+      try {
+        await t.page.locator("#home-flight-search-number").click();
+        await t.page.locator("#home-flight-search-number").pressSequentially("1932");
+        await settle(t.page);
+        expect(steps()).toEqual([]);
+      } finally {
+        await t.close();
+      }
+    });
+  });
 });

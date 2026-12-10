@@ -1,7 +1,9 @@
 /**
  * Counting what people look at: a flight answer, a plan, a fleet list
- * with its hangar and the hangar's replay, and the newly-equipped log. The page's own script sends one short line once the
- * answer is on a screen (src/client/view-count.ts), so the count does not
+ * with its hangar and the hangar's replay, the newly-equipped log, and an
+ * airline homepage's first steps before an answer. The page's own script
+ * sends one short line once the answer is on a screen
+ * (src/client/view-count.ts), so the count does not
  * move with where the answer was drawn: by the server, by a live re-check,
  * or from an API call.
  *
@@ -29,6 +31,7 @@ import {
   normalizeExtensionLineAction,
   normalizeFleetPart,
   normalizeHangarReplayAction,
+  normalizeHomeStepWord,
   normalizePlanFound,
   normalizePlanVia,
   normalizeRouteLineAction,
@@ -87,6 +90,11 @@ export function readViewLine(
       ? { counter: COUNTERS.NEWLY_EQUIPPED_VIEW, tags: { part: "likely", screen } }
       : null;
   }
+  const homeStep = words.length === 2 ? normalizeHomeStepWord(words[0]) : null;
+  if (homeStep) {
+    const screen = normalizeScreenWidth(words[1]);
+    return screen ? { counter: COUNTERS.HOME_PAGE_STEP, tags: { action: homeStep, screen } } : null;
+  }
   const part = normalizeFleetPart(words[0]);
   if (part && words.length === 2) {
     const screen = normalizeScreenWidth(words[1]);
@@ -99,7 +107,8 @@ export function readViewLine(
  * POST /static/seen/tap with the body "{answer|nodate|recent} {kind}",
  * "plan {via} {found}", "next {shown|opened} {no|odds}", "ext {shown|opened}"
  * "{fleet|hangar|likely} {narrow|wide}", "installs {narrow|wide}",
- * "loglikely {narrow|wide}" or
+ * "loglikely {narrow|wide}",
+ * "{homeview|homefocus|hometyped|homesent|homedown} {narrow|wide}" or
  * "replay {started|linked|finished}".
  * Always 202 for a POST, counted or not, so the answer tells a prober nothing;
  * any other method is a 405.
