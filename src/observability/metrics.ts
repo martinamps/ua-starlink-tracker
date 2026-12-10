@@ -114,6 +114,8 @@
  *                    failed | expired (normalizeNoticeAction)            (6)
  *                    fleet_page.hangar_replay: started | linked |
  *                    finished (normalizeHangarReplayAction)              (3)
+ *                    home_page.step: shown | focused | typed | sent |
+ *                    scrolled (normalizeHomeStepWord)                    (5)
  *   answer:          flight_answer.view: yes | no | likely | unknown |
  *                    not_found (normalizeAnswerKind)                     (5)
  *   via:             plan.view: link | form (normalizePlanVia)           (2)
@@ -121,7 +123,8 @@
  *   part:            fleet_page.view: fleet | hangar | likely (normalizeFleetPart) (3)
  *                    newly_equipped.view: likely, its likely list; none on
  *                    the log's own view                              (1)
- *   screen:          fleet_page.view: narrow | wide (normalizeScreenWidth) (2)
+ *   screen:          fleet_page.view, home_page.step: narrow | wide
+ *                    (normalizeScreenWidth)                              (2)
  *   source:          source.* metrics only: SourceId in database/source-health.ts (17).
  *                    (scraper.sync and others carry their own `source` values)
  *   kind:            source.failure: error | timeout | blocked | empty | refused |
@@ -151,7 +154,9 @@ import {
   type FleetPart,
   type FlownSaid,
   HANGAR_REPLAY_ACTIONS,
+  HOME_STEP_WORDS,
   type HangarReplayAction,
+  type HomeStep,
   PLAN_FOUNDS,
   PLAN_VIAS,
   type PlanFound,
@@ -1241,6 +1246,14 @@ export function normalizeScreenWidth(raw: string | null | undefined): ScreenWidt
   return SCREEN_WIDTHS.find((w) => w === raw) ?? null;
 }
 
+// home_page.step (server/view-count.ts): a homepage beacon's first word as its
+// `action` tag; any other text is refused, never counted.
+export function normalizeHomeStepWord(raw: string | null | undefined): HomeStep | null {
+  return raw && Object.hasOwn(HOME_STEP_WORDS, raw)
+    ? HOME_STEP_WORDS[raw as keyof typeof HOME_STEP_WORDS]
+    : null;
+}
+
 // fleet_page.hangar_replay (server/view-count.ts): a word a browser sends.
 export function normalizeHangarReplayAction(
   raw: string | null | undefined
@@ -1732,6 +1745,18 @@ export const COUNTERS = {
   //   screen. Fresh arrivals only, like flight_answer.view. Never the page,
   //   a tail or the visitor.
   FLEET_PAGE_VIEW: "fleet_page.view",
+  // A visit to an airline site's homepage before any answer
+  //   (client/view-count.ts watchHomeSteps) — tags: airline, action (shown:
+  //   the page on a screen; focused: its flight-number field taken up;
+  //   typed: a first character in it; sent: the form sent with a number;
+  //   scrolled: the page scrolled half a screen), screen (narrow: under
+  //   768 px; wide). Each at most once a page view, on a fresh arrival only,
+  //   like fleet_page.view; the hub's homepage, which answers in place, sends
+  //   none. Focused over shown is the share that starts a flight check, typed
+  //   over focused the share with a number to give, sent over typed the share
+  //   that finishes, scrolled over shown the share that reads past the first
+  //   screen. Never the number, the page or the visitor.
+  HOME_PAGE_STEP: "home_page.step",
   // The hangar's replay of the rollout on United's /fleet
   //   (client/hangar-replay.ts) — tags: airline, action (started: Play
   //   pressed from the first day; linked: the first Play on a page opened at
