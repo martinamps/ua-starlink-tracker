@@ -50,7 +50,14 @@ function captureIncrements() {
   return calls;
 }
 
-const OUTSIDE = new Set(["search", "assistant", "mcp-link", "opensearch", "other"]);
+const OUTSIDE = new Set([
+  "search",
+  "assistant",
+  "mcp-link",
+  "extension-link",
+  "opensearch",
+  "other",
+]);
 
 /** The team's clicked-arrival filter, read off http.request's own tags. */
 function isClickedArrival(t: Record<string, unknown>): boolean {

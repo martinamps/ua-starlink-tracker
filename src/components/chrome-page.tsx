@@ -119,6 +119,7 @@ export function privacyLines(live = EXTENSION_MULTI_AIRLINE_LIVE): string[] {
     ? [
         "It runs only on Google Flights.",
         "For each covered flight on the page, it sends only the flight number, the date, the departure and arrival airport codes and the extension's version number to unitedstarlinktracker.com or airlinestarlinktracker.com.",
+        "Clicking a United or Alaska badge opens that flight's page on the tracker in a new tab; its address holds the flight number, the date and the airports.",
         "No account, no cookies, no names, no other page contents, no browsing history and no identifiers.",
         "Answers are kept in memory for up to 30 minutes and are gone when you close the tab.",
       ]

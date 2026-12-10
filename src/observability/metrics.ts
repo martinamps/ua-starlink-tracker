@@ -458,7 +458,7 @@ export function requestClientTags(req: Request, url: URL): Tags {
 // ============ Visit source ============
 
 /**
- * Where a request came from, as one of twenty-one fixed words. The referrer, origin
+ * Where a request came from, as one of twenty-two fixed words. The referrer, origin
  * and utm_source are read here and in classifyReferringSite, and only words
  * leave: no path or query of the referring page reaches a metric, span or log,
  * and no host but the registrable domain classifyReferringSite gives to
@@ -474,6 +474,7 @@ export const VISIT_SOURCES = [
   "search",
   "assistant",
   "mcp-link",
+  "extension-link",
   "social",
   "social-reddit",
   "social-x",
@@ -604,6 +605,10 @@ const OWN_CALENDAR_UTM = "cal";
 export const OWN_OPENSEARCH_UTM = "opensearch";
 const OWN_MCP_UTM = "mcp";
 const OWN_MCP_PARAM = `utm_source=${OWN_MCP_UTM}`;
+// The link on the Chrome extension's badge (chrome-extension/lib.js,
+// flightPageUrl), which opens the flight's page in a new tab with no referrer.
+export const OWN_EXTENSION_LINK_UTM = "chrome-extension";
+const OWN_EXTENSION_LINK_PARAM = `utm_source=${OWN_EXTENSION_LINK_UTM}`;
 
 /**
  * Whether the URL carries the live-page link's mark exactly as
@@ -624,6 +629,20 @@ function carriesOwnMcpMark(url: URL): boolean {
   const values = url.searchParams.getAll("utm_source");
   values.splice(values.indexOf(OWN_MCP_UTM), 1);
   return values.every((value) => sourceOfUtm(value) === "assistant");
+}
+
+/**
+ * Whether the URL carries the extension badge link's mark exactly as
+ * chrome-extension/lib.js writes it: `utm_source=chrome-extension` once in the
+ * query as sent, and no other utm_source beside it. "extension-link" has to
+ * mean a click on our badge, so any other spelling or company is not the mark.
+ */
+function carriesOwnExtensionLinkMark(url: URL): boolean {
+  const sent = url.search.slice(1).split("&");
+  return (
+    sent.filter((param) => param === OWN_EXTENSION_LINK_PARAM).length === 1 &&
+    url.searchParams.getAll("utm_source").length === 1
+  );
 }
 
 function outsideSourceOfHost(host: string): OutsideSource | null {
@@ -677,8 +696,10 @@ function sourceOfUtm(raw: string | null): VisitSource | null {
  *     still our link, shown inside that assistant                    → that class | mcp-link | other
  *  3. Referer/Origin is one of our own hosts                         → own
  *  4. utm_source: our MCP link's exact mark, alone or beside an
- *     assistant's own (carriesOwnMcpMark), our calendar's, our
- *     OpenSearch template's, an assistant's or a social site's       → mcp-link | calendar | opensearch | assistant | social[-network]
+ *     assistant's own (carriesOwnMcpMark), our extension badge
+ *     link's exact mark, alone (carriesOwnExtensionLinkMark), our
+ *     calendar's, our OpenSearch template's, an assistant's or a
+ *     social site's                                                  → mcp-link | extension-link | calendar | opensearch | assistant | social[-network]
  *  5. Sec-Fetch-Site same-origin/same-site. Our pages send no
  *     referrer (Referrer-Policy: no-referrer), so this is how
  *     in-site clicks and our own scripts' calls are seen             → own
@@ -695,9 +716,12 @@ function sourceOfUtm(raw: string | null): VisitSource | null {
  * apart by whose link they followed: "assistant" is the assistant's own
  * citation of a page (its referrer, or the utm_source it adds), "mcp-link"
  * the live-page link this site writes into its own MCP answers.
+ *
+ * "extension" is the extension's own lookups; "extension-link" is a person
+ * who clicked its badge on Google Flights and landed on the flight's page.
  */
 export function classifyVisitSource(req: Request, url: URL, clientClass: string): VisitSource {
-  // The type promises one of twenty-one words; this holds it at run time too,
+  // The type promises one of twenty-two words; this holds it at run time too,
   // whatever a later edit to the rules or lists lets through.
   const source: unknown = visitSourceByRule(req, url, clientClass);
   return typeof source === "string" && VISIT_SOURCE_SET.has(source)
@@ -714,6 +738,7 @@ function visitSourceByRule(req: Request, url: URL, clientClass: string): VisitSo
   if (referred === "assistant" && ownMcpLink) return "mcp-link";
   if (referred && referred !== "other") return referred;
   if (ownMcpLink) return "mcp-link";
+  if (carriesOwnExtensionLinkMark(url)) return "extension-link";
   const utm = sourceOfUtm(url.searchParams.get("utm_source"));
   if (utm && utm !== "other") return utm;
   const fetchSite = req.headers.get("sec-fetch-site");

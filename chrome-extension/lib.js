@@ -91,6 +91,84 @@ const StarlinkTrackerLib = (() => {
       : `${API_BASES.hub}/api/check-any-flight?${query}`;
   }
 
+  // ── the badge's link ───────────────────────────────────────────────────────
+
+  // The sites with a page per flight (/check-flight/<flight>[/<date>]): an
+  // airline's own site, where it is live and has the flight check
+  // (src/airlines/registry.ts, SITES). The hub has no flight pages, and
+  // Hawaiian's and Qatar's own sites are not live, so the other airlines'
+  // badges stay plain.
+  const FLIGHT_PAGE_HOSTS = Object.freeze({
+    UA: "unitedstarlinktracker.com",
+    AS: "alaskastarlinktracker.com",
+  });
+
+  // The link's own mark. The site counts an arrival whose address carries it,
+  // spelled exactly so and once, as `extension-link`
+  // (src/observability/metrics.ts).
+  const LINK_UTM_SOURCE = "chrome-extension";
+
+  /**
+   * A flight number as the site's permalink spells it, or null: the site's
+   * own input rules (src/airlines/flight-input.ts), so the link lands on the
+   * page with no redirect. Separators go ("UA 544", "ua-544"), zero padding
+   * goes (UA0544 → UA544), and flight 0, which no page answers, is none.
+   */
+  function permalinkFlightNumber(flightNumber) {
+    if (typeof flightNumber !== "string") return null;
+    const fn = flightNumber
+      .trim()
+      .toUpperCase()
+      .replace(/[\s\-.]/g, "")
+      .replace(/^([A-Z]+)0+(?=\d)/, "$1");
+    if (!detectCarrier(fn) || /^[A-Z]+0$/.test(fn)) return null;
+    return fn;
+  }
+
+  function isRealDate(date) {
+    if (!isValidDate(date)) return false;
+    const [y, m, d] = date.split("-").map(Number);
+    const day = new Date(Date.UTC(y, m - 1, d));
+    return day.getUTCFullYear() === y && day.getUTCMonth() === m - 1 && day.getUTCDate() === d;
+  }
+
+  /**
+   * The badge's link: the flight's page on the site that answers that
+   * airline, for the leg's own date when the page showed one, else the
+   * undated page. A leg with both airports opens on that leg, so a number
+   * that flies two legs a day shows the one the card is for. Null for an
+   * airline with no flight pages: its badge is not a link.
+   */
+  function flightPageUrl(flightNumber, date, leg) {
+    const fn = permalinkFlightNumber(flightNumber);
+    const host = fn ? FLIGHT_PAGE_HOSTS[detectCarrier(fn)] : null;
+    if (!host) return null;
+    const dated = isRealDate(date) ? `/${date}` : "";
+    const params = new URLSearchParams();
+    const scoped = legOf(leg);
+    if (scoped?.destination) {
+      params.set("origin", scoped.origin);
+      params.set("destination", scoped.destination);
+    }
+    params.set("utm_source", LINK_UTM_SOURCE);
+    return `https://${host}/check-flight/${fn}${dated}?${params}`;
+  }
+
+  /** The host a badge link opens, for its tooltip, or null. */
+  function linkHost(url) {
+    try {
+      return typeof url === "string" ? new URL(url).hostname : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The tooltip and screen-reader text of a badge that is a link. */
+  function linkTitle(title, url) {
+    const host = linkHost(url);
+    return host ? `${title}\n\nSee this flight on ${host} (opens in a new tab).` : title;
+  }
+
   // ── flight extraction ──────────────────────────────────────────────────────
 
   // Google's Travel Impact Model link data: itinerary segments of the form
@@ -1021,6 +1099,11 @@ const StarlinkTrackerLib = (() => {
     detectCarrier,
     isValidDate,
     endpointFor,
+    FLIGHT_PAGE_HOSTS,
+    LINK_UTM_SOURCE,
+    permalinkFlightNumber,
+    flightPageUrl,
+    linkTitle,
     parseTimSegments,
     timCardSegments,
     legOf,
