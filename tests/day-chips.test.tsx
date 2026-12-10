@@ -176,12 +176,19 @@ describe.skipIf(!CHROMIUM)("the chips in a browser", () => {
     const page = await context.newPage();
     if (javaScriptEnabled) {
       await page.clock.setFixedTime(EVENING);
-      // Plausible's own script is never fetched; this stands in for it.
+      // Plausible's own script is never fetched; this stands in for it, and
+      // keeps what it was sent across a page change.
       await page.addInitScript(() => {
-        const sent: unknown[] = [];
         Object.assign(window, {
-          sent,
-          plausible: (name: string, options: unknown) => sent.push({ name, options }),
+          plausible: (
+            name: string,
+            options: { props: Record<string, string>; callback?: () => void }
+          ) => {
+            const sent = JSON.parse(sessionStorage.getItem("sent") ?? "[]");
+            sent.push({ name, options: { props: options.props } });
+            sessionStorage.setItem("sent", JSON.stringify(sent));
+            options.callback?.();
+          },
         });
       });
     }
@@ -195,7 +202,8 @@ describe.skipIf(!CHROMIUM)("the chips in a browser", () => {
         bs.map((b) => [b.getAttribute("data-day"), b.getAttribute("aria-pressed")])
       )
     );
-  const sent = (page: Page) => page.evaluate(() => (window as unknown as { sent: unknown[] }).sent);
+  const sent = (page: Page) =>
+    page.evaluate(() => JSON.parse(sessionStorage.getItem("sent") ?? "[]"));
 
   test("Today is the viewer's own day, and Tomorrow the next, at a US evening", async () => {
     const { page, close } = await open("united", "/check-flight");
@@ -222,6 +230,10 @@ describe.skipIf(!CHROMIUM)("the chips in a browser", () => {
       page.waitForURL(new RegExp(`/check-flight/UA544/${TOMORROW}$`)),
       page.locator("#check-flight-form button[type=submit]").click(),
     ]);
+    expect((await sent(page)).at(-1)).toEqual({
+      name: "Check",
+      options: { props: { form: "check-flight-form", day: "tomorrow" } },
+    });
     await close();
   }, 30_000);
 
@@ -286,6 +298,10 @@ describe.skipIf(!CHROMIUM)("the chips in a browser", () => {
       page.locator("#hub-check-flight button[type=submit]").first().click(),
     ]);
     expect(asked).toBe(TOMORROW);
+    expect((await sent(page)).at(-1)).toEqual({
+      name: "Check",
+      options: { props: { form: "hub-check-flight", day: "tomorrow" } },
+    });
     await close();
   }, 30_000);
 
