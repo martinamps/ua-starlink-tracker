@@ -1,9 +1,11 @@
-// Alaska prices a mainline number by the aircraft its departures flew. Our own
-// polls follow only Alaska's Starlink MAX 8s, so they say nothing of the other
-// types a number flies: before the mark, their departures made 64% of the typed
-// ones on Alaska's pages against 8% of the fleet. But they record every flight
-// those planes fly, so the departures they flew count as Starlink ones, a floor
-// under the odds; only departures a lookup chose price the types of the rest.
+// Alaska prices a mainline number by the aircraft its departures flew. Our
+// polls of the planes we list follow Alaska's Starlink MAX 8s, so they say
+// nothing of the other types a number flies: before the mark, their departures
+// made 64% of the typed ones on Alaska's pages against 8% of the fleet. But
+// they record every flight those planes fly, so the departures they flew count
+// as Starlink ones, a floor under the odds. The types of the rest come from
+// departures picked without regard to the plane: a lookup's, and since the
+// roster lap (10 Dec 2026) its polls of every mainline plane we don't list.
 // The flown record past the log's week counts too, for a month.
 
 import type { Database } from "bun:sqlite";
@@ -229,7 +231,7 @@ const flownShare = (k: number) => k / (SIGHTED_DAYS + 1);
 // is priced among the 12 aircraft we don't name: the MAX 9s' 2.
 const UNNAMED_BAND = 2 / 12;
 
-describe("Starlink departures are a floor; only looked-up ones price the rest", () => {
+describe("Starlink departures are a floor; our polls of listed planes never price the rest", () => {
   test("our polls of a Starlink MAX 8 count; the flown record's lookups price the rest", () => {
     const answer = carrierPrediction(AIRLINES.AS, reader(), "AS610");
     expect(answer.kind).toBe("penetration");
@@ -241,7 +243,7 @@ describe("Starlink departures are a floor; only looked-up ones price the rest", 
     expect(said).toContain(
       `Planes with Starlink flew 3 of its departures in the ${SIGHTED_DAYS} days since ${formatFactDate(day(-(SIGHTED_DAYS - 1)))}`
     );
-    expect(said).toContain("on both other departures looked up in that time");
+    expect(said).toContain("on both other departures in that time");
     expect(said).not.toContain("MAX 8 is on");
   });
 
@@ -393,7 +395,7 @@ describe("flights our Starlink planes fly most read high, not low", () => {
     if (answer.kind !== "penetration") throw new Error("no share");
     expect(answer.pen.pct).toBeCloseTo(2 / 5, 6);
     expect(answer.aircraft?.sentence).toContain(
-      `both departures looked up since ${formatFactDate(departureLocalDate("SEA", at(-8, 20)))} whose aircraft type we know`
+      `both departures since ${formatFactDate(departureLocalDate("SEA", at(-8, 20)))} whose aircraft type we know`
     );
   });
 });
@@ -424,5 +426,84 @@ describe("a poll's Starlink plane is a dated fact on the page", () => {
   test("United reads its own checks, never this line", () => {
     const ua = createReaderFactory(db)("UA");
     expect(starlinkFlown(AIRLINES.UA, ua, "UA1")).toBeNull();
+  });
+});
+
+// The roster lap (rosterPollLap) polls every mainline plane we don't list,
+// once a day, so its rows are no sample of the planes we follow: they say
+// which types the number flies, as a lookup's do.
+describe("the roster lap's polls price the rest by type", () => {
+  let lap: Database;
+  const lapReader = () => createReaderFactory(lap)("AS");
+
+  beforeAll(async () => {
+    lap = makeSyntheticDb();
+    seedRoster(lap, "Boeing 737-800", 2, "50");
+    seedRoster(lap, "Boeing 737 MAX 8", 4, "80");
+    seedRoster(lap, "Boeing 737-990ER", 3, "40");
+    seedRoster(lap, "Boeing 737 MAX 9", 5, "90");
+    name(lap, "N800AS");
+    name(lap, "N801AS");
+    // AS710: the lap found a MAX 9 on three days and a -900ER on one.
+    for (const off of [-5, -4, -3]) poll(lap, "N900AS", "AS710", at(off, 15));
+    poll(lap, "N400AS", "AS710", at(-2, 15));
+    // AS720: our Starlink MAX 8 on two days, the lap's MAX 9 on two.
+    for (const off of [-5, -4]) poll(lap, "N800AS", "AS720", at(off, 16));
+    for (const off of [-3, -2]) poll(lap, "N901AS", "AS720", at(off, 16));
+    // AS740: a lookup found a -800, the lap a MAX 9.
+    lookup(lap, "N500AS", "AS740", at(-3, 18));
+    poll(lap, "N902AS", "AS740", at(-2, 18));
+    await runAlaskaTrackerSync(lap, async () => chartHtml());
+  });
+
+  afterAll(() => lap.close());
+
+  // The store's first day is five back: a six-day window on one leg.
+  const flown = (k: number) => k / (6 + 1);
+  // Alaska counts 2 of its 5 MAX 9s connected and we name none; no -800 or
+  // -900ER.
+  const MAX9 = 2 / 5;
+
+  test("the lap polls the planes we don't list, never the ones we do", () => {
+    expect(lapReader().isRosterLapTail("N900AS")).toBe(true);
+    expect(lapReader().isRosterLapTail("N800AS")).toBe(false);
+  });
+
+  test("a number only the lap has seen is priced by its types, not the band", () => {
+    const answer = carrierPrediction(AIRLINES.AS, lapReader(), "AS710");
+    if (answer.kind !== "penetration") throw new Error("no share");
+    expect(isBandShare(answer)).toBe(false);
+    expect(answer.pen.pct).toBeCloseTo((3 * MAX9 + 0) / 4, 6);
+    expect(answer.pen.pct).not.toBeCloseTo(UNNAMED_BAND, 6);
+    expect(answer.aircraft?.basis).toBe("logged");
+    expect(answer.aircraft?.sentence).toContain(
+      `AS710 is on more than one aircraft type across the 4 departures since ${formatFactDate(departureLocalDate("SEA", at(-5, 15)))} whose aircraft type we know`
+    );
+  });
+
+  test("our Starlink plane's polls stay a floor; the lap's price the rest", () => {
+    const answer = carrierPrediction(AIRLINES.AS, lapReader(), "AS720");
+    if (answer.kind !== "penetration") throw new Error("no share");
+    const f = flown(2);
+    expect(answer.pen.pct).toBeCloseTo(f + (1 - f) * MAX9, 6);
+    expect(answer.aircraft?.sentence).toContain("on both other departures in that time");
+  });
+
+  test("a lookup's departure and the lap's weigh alike", () => {
+    const answer = carrierPrediction(AIRLINES.AS, lapReader(), "AS740");
+    if (answer.kind !== "penetration") throw new Error("no share");
+    expect(answer.pen.pct).toBeCloseTo((0 + MAX9) / 2, 6);
+  });
+
+  test("the route board's row reads the same departures as the page it links to", () => {
+    const board = buildRouteFlightBoard(AIRLINES.AS, lapReader(), "SEA", "LAX", { nowSec: now });
+    for (const fn of ["AS710", "AS720", "AS740"]) {
+      const page = carrierPrediction(AIRLINES.AS, lapReader(), fn);
+      if (page.kind !== "penetration") throw new Error("no share");
+      expect(board.flights.find((f) => f.flight_number === fn)?.probability).toBeCloseTo(
+        page.pen.pct,
+        6
+      );
+    }
   });
 });

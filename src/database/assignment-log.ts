@@ -9,12 +9,16 @@
  * tracks (starlink_planes) and from the legs a check-flight FR24 lookup
  * resolved, so a swap onto an untracked tail nobody has looked up shows up as
  * the flight vanishing, not as a row — consumers must not read absence as a swap.
+ * Polls also read the roster lap's tails (rosterPollLap: Alaska's mainline
+ * planes we don't list, once a day since 10 Dec 2026).
  *
  * The two writers sample differently, and `looked_up` keeps which one saw a
- * row. A poll picks the tail (only planes we follow, nearly all Starlink), so
- * its rows say which flights those planes flew, never which aircraft a flight
- * usually gets. A lookup picks the flight, whatever flies it: only those rows
- * can price a number by the types it flies (getSightedAircraft).
+ * row. A poll picks the tail. On a plane we list (nearly all Starlink) its
+ * rows say which flights those planes flew, never which aircraft a flight
+ * usually gets; on the roster lap, which polls every unlisted plane of a band
+ * alike, they do. A lookup picks the flight, whatever flies it. The odds price
+ * a number's types by a lookup's rows and the lap's (unbiasedSighting in
+ * starlink-predictor.ts), never by a listed plane's polls.
  */
 
 import type { Database } from "bun:sqlite";
@@ -682,8 +686,8 @@ export function getLoggedAircraft(
 export interface SightedAircraft extends LoggedAircraft {
   /**
    * A lookup of the flight returned the departure, whichever tail it named:
-   * the flight was picked, not the plane. False where only our polls of the
-   * planes we follow put an aircraft on it.
+   * the flight was picked, not the plane. False where only our polls put an
+   * aircraft on it, of a plane we list or one the roster lap polls.
    */
   looked_up: boolean;
   departure_time: number | null;
@@ -693,10 +697,11 @@ export interface SightedAircraft extends LoggedAircraft {
 
 /**
  * Whether a lookup returned the row. A row written before the column has
- * none: one on any tail we don't list can only be a lookup's, since polls read
- * only listed tails. One on a listed tail may be either, and reads as a poll;
- * the odds count a Starlink plane's departure whoever saw it, so the guess
- * moves nothing there.
+ * none: one on any tail we don't list can only be a lookup's, since polls then
+ * read only listed tails (the roster lap's polls of unlisted ones came later,
+ * and write the column). One on a listed tail may be either, and reads as a
+ * poll; the odds count a Starlink plane's departure whoever saw it, so the
+ * guess moves nothing there.
  */
 const LOOKED_UP_SQL = (alias: string) => `CASE WHEN ${alias}.looked_up IS NOT NULL
          THEN ${alias}.looked_up
