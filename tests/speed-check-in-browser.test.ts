@@ -23,6 +23,7 @@ import {
   MISSES_TO_QUIET,
   NO_ANSWER_QUIET_MS,
   type OnboardState,
+  PORTAL_GLOBAL,
   QUIET_KEY,
   type QuietState,
   STATE_KEY,
@@ -346,6 +347,59 @@ describe.skipIf(!CHROMIUM)("the speed check in a browser", () => {
     await page.goto(at("/"), { waitUntil: "load" });
     await banner.waitFor({ state: "visible" });
     await context.close();
+  }, 60_000);
+
+  test("a page back from the back/forward cache doesn't count its cut-short check as no answer", async () => {
+    // The suite's own browser runs as Playwright launches it, with the
+    // back/forward cache off; a visitor's has it on.
+    const cached = await chromium.launch({
+      executablePath: CHROMIUM ?? undefined,
+      timeout: 30_000,
+      ignoreDefaultArgs: ["--disable-back-forward-cache"],
+      args: ["--disable-blink-features=AutomationControlled", `--user-agent=${PERSON}`],
+    });
+    try {
+      const context = await cached.newContext({ serviceWorkers: "block" });
+      context.setDefaultTimeout(15_000);
+      await context.route(
+        (url) => url.hostname !== "127.0.0.1",
+        (route) => route.abort()
+      );
+      // A portal that never answers, as above.
+      await context.route(
+        (url) => url.hostname === PORTAL,
+        () => new Promise<void>(() => {})
+      );
+      await context.addInitScript(() => {
+        addEventListener("pageshow", (e) => {
+          (window as unknown as { restored?: boolean }).restored = e.persisted;
+        });
+      });
+      const page = await context.newPage();
+      await page.goto(at("/fleet"), { waitUntil: "load" });
+      await page.locator("#psgr-banner").waitFor({ state: "visible" });
+      // Away well inside the check's four seconds, to a page without one, and back.
+      await page.goto(at("/robots.txt"), { waitUntil: "load" });
+      await page.goBack({ waitUntil: "commit" });
+      await page.waitForFunction(() => document.readyState === "complete");
+      // Restored, not loaded again: a build with no back/forward cache (the
+      // headless shell) fails here rather than passing on a fresh load.
+      expect(
+        await page.evaluate(() => (window as unknown as { restored?: boolean }).restored)
+      ).toBe(true);
+      await page.waitForTimeout(5_000);
+      // No answer of any kind reached the banner, and none was kept.
+      expect(
+        await page.evaluate(
+          (key) => (window as unknown as Record<string, unknown>)[key],
+          PORTAL_GLOBAL
+        )
+      ).toBeUndefined();
+      expect(await quiet(page)).toBeNull();
+      await context.close();
+    } finally {
+      await closeBrowser(cached);
+    }
   }, 60_000);
 
   test("a close kept from before per-day state stays away at home, and gives way on board", async () => {

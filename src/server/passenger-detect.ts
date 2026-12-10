@@ -94,11 +94,14 @@ export function postedByOurPage(req: Request, url: URL): boolean {
 // late one past the timeout too, is also left on the page for the banner
 // (passenger-banner.ts), which keeps it in this browser alone. Leaving the page
 // while the check is out makes the browser cut it short, which rejects like a
-// portal that isn't there; after pagehide a reject is no answer at all.
+// portal that isn't there; after pagehide a reject is no answer at all. Nor is
+// the timeout: a page kept in the back/forward cache resumes its timers on
+// return, so one left running would count four seconds that the visitor spent
+// elsewhere as a portal that didn't answer.
 export const PROBE_SNIPPET = `<script>(function(){try{
 var done=0,gone=0,note=function(r){try{window.${PORTAL_GLOBAL}=r;dispatchEvent(new CustomEvent("${PORTAL_EVENT}",{detail:r}))}catch(e){}},send=function(o){note(o.outcome);if(done)return;done=1;try{navigator.sendBeacon&&navigator.sendBeacon("${PASSENGER_PROBE_PATH}",JSON.stringify(o))}catch(e){}};
 var t=setTimeout(function(){send({source:"probe",outcome:"timeout"})},4000);
-addEventListener("pagehide",function(){gone=1});
+addEventListener("pagehide",function(){gone=1;clearTimeout(t)});
 fetch("${PROBE_CONNECT_ORIGINS[0]}/api/auth/token",{mode:"no-cors",credentials:"omit",cache:"no-store"})
  .then(function(){clearTimeout(t);send({source:"probe",outcome:"onboard_reachable"})})
  .catch(function(){if(gone)return;clearTimeout(t);send({source:"probe",outcome:"onboard_unreachable"})});

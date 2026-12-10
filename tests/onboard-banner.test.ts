@@ -171,6 +171,24 @@ describe("the portal check keeps the banner from homes", () => {
     expect(isQuiet(q, t + 2 * DAY)).toBe(false);
   });
 
+  test("four weeks after the last check nothing is kept: a run a month on quiets it for a day", () => {
+    const runFrom = (kept: QuietState | null, from: number) => {
+      let q = kept;
+      for (let i = 0; i < MISSES_TO_QUIET; i++) q = afterPortal(q, "timeout", from + i * HOUR);
+      return { q, last: from + (MISSES_TO_QUIET - 1) * HOUR };
+    };
+    const first = runFrom(null, AFTERNOON);
+    expect(first.q?.runs).toBe(1);
+    // A second run inside the four weeks takes a week...
+    const soon = runFrom(first.q, first.last + 20 * DAY);
+    expect(isQuiet(soon.q, soon.last + 2 * DAY)).toBe(true);
+    // ...but a month after the last check it is a first run again.
+    const later = runFrom(first.q, first.last + QUIET_MS + HOUR);
+    expect(later.q?.runs).toBe(1);
+    expect(isQuiet(later.q, later.last + DAY - HOUR)).toBe(true);
+    expect(isQuiet(later.q, later.last + DAY + HOUR)).toBe(false);
+  });
+
   test("not reached after a run of no answer takes the long quiet", () => {
     let q: QuietState | null = null;
     for (let i = 0; i < MISSES_TO_QUIET; i++) q = afterPortal(q, "timeout", AFTERNOON + i * HOUR);
@@ -194,10 +212,13 @@ describe("the portal check keeps the banner from homes", () => {
   test("the page-load check leaves each answer for the banner, and no other key leaves the browser", () => {
     expect(PROBE_SNIPPET).toContain(`window.${PORTAL_GLOBAL}=r`);
     expect(PROBE_SNIPPET).toContain(`new CustomEvent("${PORTAL_EVENT}"`);
-    // A reached or not-reached answer stops the timeout from counting a miss.
-    expect(PROBE_SNIPPET.match(/clearTimeout\(t\)/g)).toHaveLength(2);
+    // A reached or not-reached answer, or leaving the page, stops the timeout
+    // from counting a miss: a page back from the back/forward cache resumes it.
+    expect(PROBE_SNIPPET.match(/clearTimeout\(t\)/g)).toHaveLength(3);
     // A check cut short by leaving the page is not "not reached".
-    expect(PROBE_SNIPPET).toContain('addEventListener("pagehide",function(){gone=1})');
+    expect(PROBE_SNIPPET).toContain(
+      'addEventListener("pagehide",function(){gone=1;clearTimeout(t)})'
+    );
     expect(PROBE_SNIPPET).toContain(".catch(function(){if(gone)return;");
   });
 
@@ -214,6 +235,9 @@ describe("the portal check keeps the banner from homes", () => {
     expect(ONBOARD_CHECK_NOTICE.banner).toContain(
       "for a day after the last of them; a second such run, a week; a third, four weeks"
     );
+    // What quietLive drops: QUIET_MS after the last answer other than "reached",
+    // which itself drops everything.
+    expect(ONBOARD_CHECK_NOTICE.banner).toContain("forgets them four weeks after the last check");
   });
 });
 
