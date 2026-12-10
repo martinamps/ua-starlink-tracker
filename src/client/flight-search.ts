@@ -22,10 +22,39 @@ import {
   readTailShape,
   withFlownAirports,
 } from "../utils/typed-route";
-import { localDay, wireDayChips } from "./day-chips";
+import { dayChipFor, localDay, wireDayChips } from "./day-chips";
 import { esc } from "./esc";
 import type { WireDayLeg } from "./flight-answer";
 import { shareControlHtml } from "./share";
+
+type Plausible = (
+  event: string,
+  options: { props: Record<string, string>; callback?: () => void }
+) => void;
+
+/**
+ * Counts a flight check in Plausible as "Check", with the form's id and the
+ * day chip its date is ("none" when undated). A form that leaves the page
+ * passes `then`, run once the event is sent, or after 250 ms at most, so a
+ * slow or blocked script never holds the answer back.
+ */
+function countCheck(form: HTMLFormElement, date: HTMLInputElement | null, then?: () => void) {
+  const plausible = (window as unknown as { plausible?: Plausible }).plausible;
+  const props = { form: form.id, day: dayChipFor(date?.value ?? "") ?? "none" };
+  if (!then) {
+    plausible?.("Check", { props });
+    return;
+  }
+  if (!plausible) return then();
+  let gone = false;
+  const go = () => {
+    if (gone) return;
+    gone = true;
+    then();
+  };
+  plausible("Check", { props, callback: go });
+  setTimeout(go, 250);
+}
 
 export function permalinkFor(rules: FlightInputRules, raw: string, date: string): string {
   // A route typed with its codes apart ("ord to lax", "KORD KLAX") keeps them
@@ -626,6 +655,7 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
       if (v) params.set(k, String(v));
     });
     const typed = params.get("flight_number") ?? "";
+    if (typed) countCheck(form, form.querySelector('input[name="date"]'));
     // Submitting from the keyboard leaves it open over the answer on a phone.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     out.classList.remove("hidden");
@@ -739,7 +769,10 @@ export function wireFlightSearchForms(
         number.focus();
         return;
       }
-      window.location.href = permalinkFor(rules, raw, date?.value ?? "");
+      const href = permalinkFor(rules, raw, date?.value ?? "");
+      countCheck(form, date, () => {
+        window.location.href = href;
+      });
     });
   }
 }
