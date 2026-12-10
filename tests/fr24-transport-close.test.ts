@@ -18,12 +18,13 @@
  * has both; a machine without one of them skips, and says so.
  */
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, expect } from "bun:test";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { type Browser, type BrowserContext, type Route, chromium } from "playwright";
 import { closeFR24Transport, fr24Fetch } from "../src/api/fr24-browser-transport";
 import { sleep } from "../src/utils/sleep";
+import { browserDescribe, browserSkip, test } from "./browser";
 import { closeBrowser } from "./helpers";
 
 function whyNot(): string | null {
@@ -31,14 +32,11 @@ function whyNot(): string | null {
   try {
     if (existsSync(chromium.executablePath())) return null;
   } catch {}
-  return "no Chromium. Run `bun run install-browser`";
+  return "no Chromium at Playwright's pinned path (the transport launches only that build)";
 }
 
 const WHY_NOT = whyNot();
-if (WHY_NOT) {
-  if (process.env.CI) throw new Error(`tests/fr24-transport-close.test.ts cannot run: ${WHY_NOT}`);
-  console.warn(`SKIPPED tests/fr24-transport-close.test.ts: ${WHY_NOT}.`);
-}
+if (WHY_NOT) browserSkip(import.meta.path, WHY_NOT);
 
 const VENDOR = "https://api.flightradar24.com";
 const READ = `${VENDOR}/stand-in/list.json`;
@@ -202,7 +200,7 @@ afterAll(() => {
   browserType.launch = launchUnderGuard;
 });
 
-describe.skipIf(WHY_NOT !== null)("closing the plane lookup's browser", () => {
+browserDescribe(WHY_NOT === null, "closing the plane lookup's browser", () => {
   test("takes off its own disconnect listener and none the browser came with", async () => {
     expect((await fr24Fetch(READ)).status).toBe(200);
     const { browser, listenersAtLaunch } = newest();

@@ -18,13 +18,14 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { afterAll, beforeAll, expect, setSystemTime } from "bun:test";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Browser, type Page, chromium } from "playwright";
 import { AIRLINES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { createApp } from "../src/server/app";
+import { browserDescribe, chromiumFor, test } from "./browser";
 import { addFlight, addPlane, closeBrowser, makeFreshDb } from "./helpers";
 
 const extLib = require("../chrome-extension/lib.js");
@@ -39,26 +40,7 @@ const CLOCK = new Date("2026-12-01T12:00:00Z");
 const DAY = "20261202";
 const DEPARTS = Date.parse("2026-12-02T18:00:00Z") / 1000;
 
-function chromiumPath(): string | null {
-  const named = process.env.EXTENSION_TEST_CHROMIUM;
-  if (named) return named;
-  try {
-    const own = chromium.executablePath();
-    return existsSync(own) ? own : null;
-  } catch {
-    return null;
-  }
-}
-
-const CHROMIUM = chromiumPath();
-if (!CHROMIUM) {
-  if (process.env.CI) {
-    throw new Error("no Chromium for tests/extension-page.test.ts: install Playwright's browser");
-  }
-  console.warn(
-    "SKIPPED tests/extension-page.test.ts: no Chromium. Run `bun run install-browser`, or set EXTENSION_TEST_CHROMIUM."
-  );
-}
+const CHROMIUM = chromiumFor(import.meta.path);
 
 type Ask = { flightNumber: string; aircraftType?: string; origin?: string; destination?: string };
 
@@ -218,7 +200,7 @@ async function openPage(cards: string, lang = "en"): Promise<Run> {
 const typesAsked = (run: Run, flightNumber: string) =>
   run.asks.filter((a) => a.flightNumber === flightNumber).map((a) => a.aircraftType ?? null);
 
-describe.skipIf(!CHROMIUM)("content.js in a page", () => {
+browserDescribe(CHROMIUM, "content.js in a page", () => {
   beforeAll(async () => {
     setAssignmentFetcher(() => Promise.resolve([]));
     db = makeFreshDb();

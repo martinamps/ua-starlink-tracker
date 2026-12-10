@@ -12,36 +12,15 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, expect, spyOn } from "bun:test";
 import { type Browser, type BrowserContext, type Page, type Route, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
 import { COUNTERS, metrics } from "../src/observability/metrics";
 import { createApp } from "../src/server/app";
+import { browserDescribe, chromiumFor, describe, test } from "./browser";
 import { addFleet, addFlight, addPlane, closeBrowser, makeFreshDb } from "./helpers";
 
-function chromiumPath(): string | null {
-  const named = process.env.EXTENSION_TEST_CHROMIUM;
-  if (named) return named;
-  try {
-    const own = chromium.executablePath();
-    return existsSync(own) ? own : null;
-  } catch {
-    return null;
-  }
-}
-
-const CHROMIUM = chromiumPath();
-if (!CHROMIUM) {
-  if (process.env.CI) {
-    throw new Error(
-      "no Chromium for tests/view-counts-in-browser.test.ts: install Playwright's browser"
-    );
-  }
-  console.warn(
-    "SKIPPED tests/view-counts-in-browser.test.ts: no Chromium. Run `bun run install-browser`, or set EXTENSION_TEST_CHROMIUM."
-  );
-}
+const CHROMIUM = chromiumFor(import.meta.path);
 
 const DAY = 86400;
 const now = Math.floor(Date.now() / 1000);
@@ -145,7 +124,7 @@ const UNITED_LINE = [{ airline: "united", action: "shown" }];
 /** Long enough for a beacon sent on this machine to arrive. */
 const settle = (page: Page) => page.waitForTimeout(400);
 
-describe.skipIf(!CHROMIUM)("counts sent by a browser", () => {
+browserDescribe(CHROMIUM, "counts sent by a browser", () => {
   beforeAll(async () => {
     db = makeFreshDb();
     addPlane(db, "N37529", "Starlink", { aircraft: "Boeing 737 MAX 9" });
