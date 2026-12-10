@@ -79,5 +79,5 @@ export const ONBOARD_CHECK_NOTICE = {
   kept: `We keep ${TIME}, that result, and ${IN_RANGE}. To block repeat results we also keep ${DEDUPE_KEY}, and erase it within a day. The check sends no flight number, and the stored result holds no address and no browser details.`,
   use: "Results are counted and stored. They do not change any aircraft's status on this site.",
   banner:
-    "On the home page the same visitors see a box that asks for their flight number. It sends nothing unless you fill it in, and it says what a report stores.",
+    "On each page the same visitors see a box that asks for their flight number and offers a speed check. It sends nothing unless you fill it in or tap the check, and it says what each stores. Close it and it stays closed until the next day. Your browser, not our server, remembers the flight you sent, so later pages offer the speed check for that flight.",
 } as const;

@@ -29,6 +29,9 @@ const ENTRIES = [
   "mcp",
   "fleet",
   "newly-equipped",
+  // The onboard banner's, loaded only by its markup: a visitor not on a
+  // Starlink address never fetches it.
+  "onboard",
   // The flight-change notice's service worker: also served at a stable path
   // (server/flight-notice.ts), since a worker's address is its identity.
   "notice-sw",

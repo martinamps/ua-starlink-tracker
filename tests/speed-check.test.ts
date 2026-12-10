@@ -9,6 +9,7 @@ import type { Database } from "bun:sqlite";
 import { describe, expect, spyOn, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SITES } from "../src/airlines/registry";
+import { clientScriptSrc } from "../src/client/bundle";
 import { PassengerBanner } from "../src/components/passenger-banner";
 import { speedSentence } from "../src/components/speed-figure";
 import { replaceStarlinkPrefixes } from "../src/database/database";
@@ -439,7 +440,9 @@ describe("what a stored row may hold", () => {
     expect(html).toContain(SPEED_CHECK_WHAT);
     expect(html).toContain(SPEED_CHECK_PRIVACY_NOTE);
     expect(SPEED_CHECK_WHAT).toContain("runs only when you tap");
-    expect(html).not.toContain("<script");
+    // No inline script: its one script is the banner's own bundle, which waits for the tap.
+    const scripts = html.match(/<script\b[^>]*>/g) ?? [];
+    expect(scripts).toEqual([`<script src="${clientScriptSrc("onboard")}" defer="">`]);
   });
 
   test("the device class is one of four words", () => {

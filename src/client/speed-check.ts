@@ -6,7 +6,8 @@
  * SPEED_DOWNLOAD_CAP_MS, shows the result at once, and posts it with the
  * download's token and the flight number the passenger sent in the banner,
  * if they sent one. A browser that declares itself automated measures but
- * posts nothing. Nothing is kept in the browser.
+ * posts nothing. The check keeps nothing in the browser; the banner, told
+ * of a saved result, notes the flight so later pages don't offer it again.
  */
 import { fmt, mbps } from "../components/ui/format";
 
@@ -176,8 +177,12 @@ function savedLine(kept: SpeedKept | null, flight: string | null) {
   return "Saved, but our records couldn't tie it to a Starlink plane, so it won't count toward a figure.";
 }
 
-/** `sentFlight` gives the flight the banner sent, or null. */
-export function wireSpeedCheck(sentFlight: () => string | null): void {
+/** `sentFlight` gives the flight the banner sent, or null; `onSaved` hears
+ * of each result the server kept, with the flight it named. */
+export function wireSpeedCheck(
+  sentFlight: () => string | null,
+  onSaved?: (flight: string | null) => void
+): void {
   try {
     const button = document.getElementById("psgr-speed-run") as HTMLButtonElement | null;
     const result = document.getElementById("psgr-speed-result");
@@ -197,7 +202,9 @@ export function wireSpeedCheck(sentFlight: () => string | null): void {
       } else {
         show(result, resultLine(outcome.result));
         const flight = sentFlight();
-        show(saved, savedLine(await post(outcome.result, flight), flight));
+        const kept = await post(outcome.result, flight);
+        show(saved, savedLine(kept, flight));
+        if (kept?.recorded) onSaved?.(flight);
       }
       button.disabled = false;
     });
