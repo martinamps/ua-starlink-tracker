@@ -11,10 +11,11 @@ import {
   starlinkFlip,
 } from "../src/components/check-flight/answer-key";
 import type { AssignedDeparture, FlightFacts } from "../src/components/check-flight/types";
-import { getSitemapFlights } from "../src/database/database";
+import { getSitemapFlights, updateFlights } from "../src/database/database";
 import { flightAnswerChanges, recordFlightAnswers } from "../src/database/flight-answers";
+import { unixNow } from "../src/database/sql/windows";
 import { createApp } from "../src/server/app";
-import { TEST_DB, makeFreshDb } from "./helpers";
+import { TEST_DB, addPlane, makeFreshDb, makeSyntheticDb } from "./helpers";
 
 const assigned: AssignedDeparture = {
   hasStarlink: true,
@@ -408,5 +409,68 @@ describe("recording answers on a copy of the snapshot", () => {
     const pass = (await app.recordFlightAnswers()).find((r) => r.airline === "UA");
     expect(pass).toMatchObject({ changed: 1, dated: 0 });
     expect(flightAnswerChanges(db, "UA").get(row.flight_number)).toBe(1_700_000_000);
+  });
+});
+
+// Through createApp's own pass, not recordFlightAnswers with a dateOf picked by
+// the test: app.ts has a datedAnswer of its own (the dated page's answer), and
+// the pass once handed recordFlightAnswers that one, which stored no dated
+// answer and dated nothing, while every test that gave the helper
+// answer-key's datedAnswer passed.
+describe("the hourly pass, as the server runs it", () => {
+  const db = makeSyntheticDb();
+  afterAll(() => db.close());
+  const departs = unixNow() + 86400;
+  const fly = (tail: string) =>
+    updateFlights(db, tail, [
+      {
+        flight_number: "UA123",
+        departure_airport: "SFO",
+        arrival_airport: "EWR",
+        departure_time: departs,
+        arrival_time: departs + 5 * 3600,
+      },
+    ]);
+  const stored = () =>
+    db
+      .query(
+        "SELECT answer, dated_answer, changed_at FROM flight_page_answers WHERE airline = 'UA' AND flight_number = 'UA123'"
+      )
+      .get() as { answer: string; dated_answer: string | null; changed_at: number | null };
+  const ua = async () =>
+    (await createApp(db).recordFlightAnswers()).find((r) => r.airline === "UA");
+  addPlane(db, "N11111", "Starlink");
+  addPlane(db, "N22222", "Thales");
+
+  test("a first pass stores the dated answer and moves no date", async () => {
+    fly("N11111");
+    expect(await ua()).toMatchObject({ changed: 0, dated: 0 });
+    const row = stored();
+    const firm = JSON.parse(row.answer).firm;
+    expect(firm).toMatchObject(["yes", expect.any(String), "SFO", "EWR"]);
+    expect(JSON.parse(row.dated_answer ?? "null")?.legs).toEqual({
+      "SFO-EWR": [firm[0], firm[1]],
+    });
+    expect(row.changed_at).toBeNull();
+  });
+
+  test("a row from before dated_answer is reseeded without a move", async () => {
+    // As every row stands on the first pass after this fix deploys.
+    db.run("UPDATE flight_page_answers SET dated_answer = NULL");
+    expect(await ua()).toMatchObject({ dated: 0 });
+    expect(stored().dated_answer).not.toBeNull();
+    expect(stored().changed_at).toBeNull();
+  });
+
+  test("the next plane on the same leg turning moves the date", async () => {
+    fly("N22222");
+    updateFlights(db, "N11111", []);
+    const before = unixNow();
+    const pass = await ua();
+    expect(pass).toMatchObject({ changed: 1, dated: 1, turned: ["UA123"] });
+    expect(pass?.sides).toEqual({ UA123: "not" });
+    expect(stored().changed_at).toBeGreaterThanOrEqual(before);
+    expect(flightAnswerChanges(db, "UA").get("UA123")).toBe(stored().changed_at ?? -1);
+    expect(await ua()).toMatchObject({ changed: 0, dated: 0 });
   });
 });
