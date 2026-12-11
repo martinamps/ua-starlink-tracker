@@ -13,6 +13,7 @@ onReady(() => {
   wireRecentChecks();
   watchHomeSteps(
     document.getElementById("home-flight-search") as HTMLFormElement | null,
-    () => window.matchMedia("(max-width: 767px)").matches
+    () => window.matchMedia("(max-width: 767px)").matches,
+    document.getElementById("home-route-search") as HTMLFormElement | null
   );
 });

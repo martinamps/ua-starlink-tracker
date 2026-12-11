@@ -391,6 +391,7 @@ import {
   classifyReferringSite,
   classifyRequest,
   classifyVisitSource,
+  homeArrival,
   landingTags,
   metrics,
   normalizeAircraftType,
@@ -9052,6 +9053,15 @@ const homePage: Handler = async (ctx) => {
           content.homeRouteSearch && site.features.routePlannerPage
             ? typedCodeServedAirports(ctx)
             : undefined,
+        // The word this request's http.request count carries, cut for the
+        // homepage's step count; the page is never kept in a shared cache.
+        arrival: homeArrival(
+          classifyVisitSource(
+            ctx.req,
+            ctx.url,
+            String(requestClientTags(ctx.req, ctx.url).client_class)
+          )
+        ),
       })
     )
   );

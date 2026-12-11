@@ -90,9 +90,12 @@ export type HangarReplayAction = (typeof HANGAR_REPLAY_ACTIONS)[number];
  * `homesent` the form sent with a number in it; `homedown` the page scrolled
  * half a screen. Focus over view is how many start a flight check, typed over
  * focus how many have a number to give, sent over typed how many finish, and
- * down over view how many read past the first screen. The second word of
- * each pair is its `action` tag. "hometyped narrow" fits the beacon's 16
- * bytes.
+ * down over view how many read past the first screen. On a homepage with a
+ * route search under the flight form (#home-route-search, United's),
+ * `routefocus` is either of its airport boxes taken up and `routesent` that
+ * form sent with both boxes filled. The second word of each pair is its
+ * `action` tag. A third word, the visit's arrival (HOME_ARRIVALS), follows
+ * the screen width.
  */
 export const HOME_STEP_WORDS = {
   homeview: "shown",
@@ -100,6 +103,32 @@ export const HOME_STEP_WORDS = {
   hometyped: "typed",
   homesent: "sent",
   homedown: "scrolled",
+  routefocus: "route_focused",
+  routesent: "route_sent",
 } as const;
 export type HomeStepWord = keyof typeof HOME_STEP_WORDS;
 export type HomeStep = (typeof HOME_STEP_WORDS)[HomeStepWord];
+
+/**
+ * How a homepage visit arrived, as its steps' `source` tag: the server's own
+ * `visit_source` for the page's request (classifyVisitSource), cut to these
+ * nine by homeArrival (observability/landing.ts). The first seven are
+ * `starlink.landing`'s `source` words, so a step lines up with the clicked
+ * arrivals counted on the same page; `own` is a click from one of this
+ * site's pages, and `direct` a typed address, a bookmark or an app with no
+ * referrer. The page carries the word (data-arrival) and the beacon sends it
+ * back: the browser reads no referrer for it. "routesent narrow opensearch"
+ * fits the view beacon's 32 bytes.
+ */
+export const HOME_ARRIVALS = [
+  "search",
+  "assistant",
+  "social",
+  "link",
+  "extension",
+  "opensearch",
+  "other",
+  "own",
+  "direct",
+] as const;
+export type HomeArrival = (typeof HOME_ARRIVALS)[number];

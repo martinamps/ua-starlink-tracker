@@ -20,6 +20,7 @@ import {
 import { oddsBeforeAircraft } from "../api/check-flight-core";
 import type { PopularFlight } from "../database/database";
 import type { ProgrammeHeadline } from "../database/roster";
+import type { HomeArrival } from "../observability/view-words";
 import type {
   Aircraft,
   AirportDepartures,
@@ -87,6 +88,9 @@ interface PageProps {
   /** The planner's busy airports, where the homepage has the route search. */
   routeSearchAirports?: string[];
   routeSearchServedAirports?: string[];
+  /** How this visit arrived, for the count of its first steps
+   * (client/view-count.ts watchHomeSteps). */
+  arrival?: HomeArrival;
 }
 
 /** The one ContentStats the homepage body and its FAQPage JSON-LD both render from. */
@@ -248,6 +252,7 @@ export default function Page({
   inAir,
   routeSearchAirports,
   routeSearchServedAirports,
+  arrival,
 }: PageProps) {
   const aircraft = orderedAircraft(starlink, flightsByTail);
   const stats = buildContentStats({
@@ -276,7 +281,7 @@ export default function Page({
         dek={content.intro(stats)}
         phoneLead={
           airline && (
-            <div className="relative max-w-xl mx-auto w-full mb-6">
+            <div className="relative max-w-xl mx-auto w-full mb-6" data-arrival={arrival}>
               <Panel pad="sm">
                 <Eyebrow as="h2" className="mb-0.5 text-center">
                   Does your flight have Starlink?

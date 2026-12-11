@@ -54,4 +54,4 @@ export {
   normalizeEquipmentCodeTag,
 } from "./metrics";
 export type { BodyOutcome, LookupCaller, LookupShedReason, Tags } from "./metrics";
-export { landingTags } from "./landing";
+export { homeArrival, landingTags } from "./landing";
