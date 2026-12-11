@@ -373,6 +373,57 @@ describe("a sighting-only row ages out", () => {
             )
             .run(),
       ],
+      [
+        "a recent sighting kept only in flown_assignments",
+        (db) => {
+          sight(db, "N690SK", "UA5210", LATER - 5 * DAY);
+          db.exec(
+            "INSERT INTO flown_assignments SELECT * FROM flight_assignment_log; DELETE FROM flight_assignment_log;"
+          );
+        },
+      ],
+      [
+        "a check that failed but still read Starlink or not",
+        (db) =>
+          logVerification(db, {
+            tail_number: "N690SK",
+            source: "united",
+            has_starlink: false,
+            wifi_provider: null,
+            aircraft_type: null,
+            flight_number: "UA5209",
+            error: "Aircraft mismatch: flight has N1",
+            airline: "UA",
+          }),
+      ],
+      [
+        "a check that failed but still read a provider",
+        (db) =>
+          logVerification(db, {
+            tail_number: "N690SK",
+            source: "united",
+            has_starlink: null,
+            wifi_provider: "Viasat",
+            aircraft_type: null,
+            flight_number: "UA5209",
+            error: "Aircraft mismatch: flight has N1",
+            airline: "UA",
+          }),
+      ],
+      [
+        "a verified time on the row",
+        (db) =>
+          db
+            .query("UPDATE united_fleet SET verified_at = ? WHERE tail_number = 'N690SK'")
+            .run(NOW + DAY),
+      ],
+      [
+        "a wifi result on the row",
+        (db) =>
+          db
+            .query("UPDATE united_fleet SET verified_wifi = 'Viasat' WHERE tail_number = 'N690SK'")
+            .run(),
+      ],
     ];
     for (const [what, hold] of keeps) {
       const db = sighted();
@@ -439,6 +490,28 @@ describe("/api/fleet-discovery", () => {
     expect(after.pending_no_flights_sample).toEqual(before.pending_no_flights_sample);
     for (const sample of [after.pending_checkable_sample, after.pending_no_flights_sample]) {
       expect(sample).not.toContain("N690SK");
+    }
+    db.close();
+  });
+
+  test("the two parts add up to pending_total: an unread tail outside the programme is in neither", async () => {
+    const db = withRoster();
+    addFleet(db, "N16999", "unknown", { aircraftType: "ERJ-145" });
+    db.query("UPDATE united_fleet SET fleet = 'express' WHERE tail_number = 'N16999'").run();
+    refreshFleetMeta(db, "UA");
+    const out = await read(db);
+    const v = out.verification;
+
+    expect(v.outside_programme).toBe(1);
+    expect(v.pending_total).toBe(1);
+    expect(v.pending_checkable + v.pending_no_flights).toBe(v.pending_total);
+    expect(v.pending_sighted).toBe(0);
+    for (const sample of [
+      out.pending_checkable_sample,
+      out.pending_no_flights_sample,
+      out.pending_sighted_sample,
+    ]) {
+      expect(sample).not.toContain("N16999");
     }
     db.close();
   });

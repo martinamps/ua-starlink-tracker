@@ -1302,6 +1302,21 @@ describe("the jobs under the ceiling", () => {
       expect(stats).toMatchObject({ checked: 0, deferred: 1, held: null });
     });
 
+    // A sighted tail discovery equipped keeps its sighting_only flag until a
+    // list names it; settled Starlink, it is re-confirmed like any other.
+    test("a sighting-only tail found equipped is put off the same way", async () => {
+      setup({ equipped: 1, unequipped: 0 });
+      const [tail] = fleet.equipped;
+      db.query("UPDATE united_fleet SET sighting_only = 1 WHERE tail_number = ?").run(tail);
+      dueNow(tail);
+      lastReadAt(tail, T0 - 20 * HOUR);
+      const usedBefore = state().used;
+      const stats = await runDiscoveryBatch(db, 1, fleet.discovery);
+      expect(stats).toMatchObject({ checked: 0, deferred: 1, held: null });
+      expect(fleet.checks).toHaveLength(0);
+      expect(state().used).toBe(usedBefore);
+    });
+
     test.each<[string, (tail: string) => void]>([
       [
         "the verifier's read is older than its own window",

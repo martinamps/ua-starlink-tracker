@@ -385,13 +385,16 @@ export interface VerifyPlaneDeps {
 }
 
 /**
- * A tail no list names yet, held on our own sightings alone, waits behind
- * every listed tail (united-check-budget.ts); a settled-Starlink tail is
- * re-confirmed; any other tail is one a check could settle.
+ * A settled-Starlink tail is re-confirmed, sighting-only or not: a sighted
+ * tail discovery has equipped keeps its flag until FR24's list or the sheet
+ * names it, and its re-checks must still yield to a fresh verifier read
+ * (alreadyRead). A tail no list names yet, held on our own sightings alone,
+ * waits behind every listed tail (united-check-budget.ts); any other tail is
+ * one a check could settle.
  */
 function budgetClassOf(db: Database, plane: FleetAircraft): JobCheckClass {
-  if (plane.sighting_only === 1) return "sighted";
-  return isSettledStarlink(db, plane.tail_number, "UA") ? "reconfirm" : "settle";
+  if (isSettledStarlink(db, plane.tail_number, "UA")) return "reconfirm";
+  return plane.sighting_only === 1 ? "sighted" : "settle";
 }
 
 /**
