@@ -6,6 +6,7 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
+import { SITES } from "../src/airlines/registry";
 import { VISIT_SOURCES, classifyVisitSource, metrics } from "../src/observability/metrics";
 import { createApp } from "../src/server/app";
 import { openSnapshot, req } from "./helpers";
@@ -148,6 +149,22 @@ describe("classifyVisitSource", () => {
       headers: { Host: HUB_HOST, Referer: `https://${HUB_HOST}/` },
     });
     expect(classifyVisitSource(fromHub, onHub, "browser")).toBe("own");
+  });
+
+  test("a site that is built but not live is no sister: its name reads as any outside host's", () => {
+    const notLive = Object.values(SITES).filter((s) => !s.live);
+    expect(notLive.length).toBeGreaterThan(0);
+    for (const site of notLive) {
+      for (const host of site.hosts) {
+        expect(source("/fleet", { Referer: `https://${host}/` }), host).toBe("other");
+      }
+      // Served on that site itself (a dev host), its own pages are still own.
+      const onIt = new URL(`https://${site.canonicalHost}/fleet`);
+      const fromIt = new Request(onIt, {
+        headers: { Host: site.canonicalHost, Referer: `https://${site.canonicalHost}/` },
+      });
+      expect(classifyVisitSource(fromIt, onIt, "browser"), site.key).toBe("own");
+    }
   });
 
   test("utm_source counts only for what it names, and never as search", () => {

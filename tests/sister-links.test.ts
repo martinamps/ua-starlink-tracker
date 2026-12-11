@@ -1,7 +1,7 @@
 /**
  * Links between our own sites send our origin and nothing more; every other
  * link, and the page-wide no-referrer policy, stay as they were. What this
- * pins: the host list the browser bundle reads matches the registry, every
+ * pins: the host list the browser bundle reads matches the registry's live sites, every
  * server-rendered link to a sister site carries the policy on each live site's
  * pages and no link to anyone else does, the browser-built links follow the
  * same rule, and the click it makes visible counts as `sister` on the request
@@ -9,7 +9,7 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { SITES } from "../src/airlines/registry";
+import { LIVE_SITE_HOSTS, SITES } from "../src/airlines/registry";
 import {
   OWN_SITE_HOSTS,
   SISTER_LINK_POLICY,
@@ -37,9 +37,22 @@ afterEach(() => {
 });
 
 describe("which links are sister links", () => {
-  test("the bundle's host list is the registry's, every site and alias", () => {
-    const registry = Object.values(SITES).flatMap((s) => s.hosts);
-    expect([...OWN_SITE_HOSTS].sort()).toEqual([...registry].sort());
+  test("the bundle's host list is the registry's live sites, every alias, and no other", () => {
+    const live = Object.values(SITES)
+      .filter((s) => s.live)
+      .flatMap((s) => s.hosts);
+    expect([...OWN_SITE_HOSTS].sort()).toEqual([...live].sort());
+    expect([...OWN_SITE_HOSTS].sort()).toEqual([...LIVE_SITE_HOSTS].sort());
+  });
+
+  test("a site that is built but not live is no sister", () => {
+    const notLive = Object.values(SITES).filter((s) => !s.live);
+    expect(notLive.length).toBeGreaterThan(0);
+    for (const site of notLive) {
+      for (const host of site.hosts) {
+        expect(isSisterLink(`https://${host}/`, HUB), host).toBe(false);
+      }
+    }
   });
 
   test("another of our sites, by apex or www, and nothing else", () => {
