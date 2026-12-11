@@ -1802,7 +1802,7 @@ export const COUNTERS = {
   //   screen. Fresh arrivals only, like flight_answer.view. Never the page,
   //   a tail or the visitor.
   FLEET_PAGE_VIEW: "fleet_page.view",
-  // What a fleet list's visit did next (client/view-count.ts
+  // What a fleet list's visit did next (client/fleet-steps.ts
   //   watchFleetSteps) — tags: airline, action (chip: a type chip under the
   //   count tapped; check: its "Check your flight" link tapped; free: its
   //   "Starlink is free for …" link tapped; focused: the find box taken up;
