@@ -57,6 +57,8 @@ const OUTSIDE = new Set([
   "extension-link",
   "opensearch",
   "other",
+  // A click from another of our sites lands as other (landingSource).
+  "sister",
 ]);
 
 /** The team's clicked-arrival filter, read off http.request's own tags. */

@@ -137,7 +137,13 @@
  */
 
 import { detectAirline } from "../airlines/flight-number";
-import { AIRLINES, SUBFLEET_KEYS, operatorIatas, resolveSite } from "../airlines/registry";
+import {
+  AIRLINES,
+  SUBFLEET_KEYS,
+  type SiteConfig,
+  operatorIatas,
+  resolveSite,
+} from "../airlines/registry";
 import { ARRIVAL_PATHS, type ArrivalPath } from "../server/client-ip";
 import { DROP_REASON_WORDS } from "../utils/checking-browser";
 import { CHROME_EXTENSION_ID } from "../utils/chrome-extension";
@@ -458,11 +464,11 @@ export function requestClientTags(req: Request, url: URL): Tags {
 // ============ Visit source ============
 
 /**
- * Where a request came from, as one of twenty-two fixed words. The referrer, origin
+ * Where a request came from, as one of twenty-three fixed words. The referrer, origin
  * and utm_source are read here and in classifyReferringSite, and only words
  * leave: no path or query of the referring page reaches a metric, span or log,
  * and no host but the registrable domain classifyReferringSite gives to
- * `landing.referrer` for an "other" arrival.
+ * `landing.referrer` for an "other" or "sister" arrival.
  *
  * A social arrival carries its network's name when the network is one of
  * ten, as `social-<network>`; every other social site stays `social`. All of
@@ -489,6 +495,7 @@ export const VISIT_SOURCES = [
   "calendar",
   "opensearch",
   "own",
+  "sister",
   "direct",
   "other",
   "none",
@@ -656,7 +663,9 @@ function outsideSourceOfHost(host: string): OutsideSource | null {
 }
 
 /** own | search | assistant | social[-network] | other for a Referer or Origin value, null when it names nothing. */
-function sourceOfReferrer(raw: string | null): VisitSource | null {
+/** `here` is the site serving the request, so a referrer on another of our
+ * sites reads `sister` and one on this site `own`. */
+function sourceOfReferrer(raw: string | null, here: SiteConfig | null): VisitSource | null {
   if (!raw || raw === "null") return null;
   let parsed: URL;
   try {
@@ -667,7 +676,8 @@ function sourceOfReferrer(raw: string | null): VisitSource | null {
   const host = parsed.hostname.toLowerCase();
   if (!host) return null;
   if (parsed.protocol === "android-app:") return ANDROID_PACKAGES.get(host) ?? "other";
-  if (resolveSite(host)) return "own";
+  const own = resolveSite(host);
+  if (own) return here && own.key !== here.key ? "sister" : "own";
   return outsideSourceOfHost(host) ?? "other";
 }
 
@@ -694,7 +704,9 @@ function sourceOfUtm(raw: string | null): VisitSource | null {
  *     either, which sends no referrer and is known by rule 1 alone.
  *     An assistant's referrer on a URL with our own MCP mark is
  *     still our link, shown inside that assistant                    → that class | mcp-link | other
- *  3. Referer/Origin is one of our own hosts                         → own
+ *  3. Referer/Origin is one of our own hosts: this site's, or another
+ *     of ours (links between our sites send the origin alone,
+ *     src/airlines/sister-links.ts)                                  → own | sister
  *  4. utm_source: our MCP link's exact mark, alone or beside an
  *     assistant's own (carriesOwnMcpMark), our extension badge
  *     link's exact mark, alone (carriesOwnExtensionLinkMark), our
@@ -721,7 +733,7 @@ function sourceOfUtm(raw: string | null): VisitSource | null {
  * who clicked its badge on Google Flights and landed on the flight's page.
  */
 export function classifyVisitSource(req: Request, url: URL, clientClass: string): VisitSource {
-  // The type promises one of twenty-two words; this holds it at run time too,
+  // The type promises one of twenty-three words; this holds it at run time too,
   // whatever a later edit to the rules or lists lets through.
   const source: unknown = visitSourceByRule(req, url, clientClass);
   return typeof source === "string" && VISIT_SOURCE_SET.has(source)
@@ -731,8 +743,10 @@ export function classifyVisitSource(req: Request, url: URL, clientClass: string)
 
 function visitSourceByRule(req: Request, url: URL, clientClass: string): VisitSource {
   if (clientClass === "extension" || clientClass === "other-extension") return "extension";
+  const here = resolveSite(req.headers.get("host") ?? url.hostname);
   const referred =
-    sourceOfReferrer(req.headers.get("referer")) ?? sourceOfReferrer(req.headers.get("origin"));
+    sourceOfReferrer(req.headers.get("referer"), here) ??
+    sourceOfReferrer(req.headers.get("origin"), here);
   if (referred === "search") return url.pathname.startsWith("/api/") ? "other" : "search";
   const ownMcpLink = carriesOwnMcpMark(url);
   if (referred === "assistant" && ownMcpLink) return "mcp-link";
@@ -1017,7 +1031,8 @@ export function classifyLookupCaller(req: Request, url: URL): LookupCaller {
   const clientClass = classifyRequest(req, url);
   if (clientClass === "extension") return "extension";
   if (clientClass !== "browser") return "other";
-  return classifyVisitSource(req, url, clientClass) === "own" ? "page" : "api";
+  const visit = classifyVisitSource(req, url, clientClass);
+  return visit === "own" || visit === "sister" ? "page" : "api";
 }
 
 /** `client_class` for /mcp tool calls, which carry no request of their own to classify. */

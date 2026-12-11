@@ -116,7 +116,7 @@ All metrics are prefixed with `starlink.` for easy filtering in Datadog.
 
 ### Visit source (`http.request` only)
 
-`visit_source` says where a request came from, as one of twenty-two fixed words
+`visit_source` says where a request came from, as one of twenty-three fixed words
 (`classifyVisitSource` in `src/observability/metrics.ts`). The first rule that
 fires wins:
 
@@ -131,16 +131,17 @@ fires wins:
 | `social` | Referer host or `utm_source` names a social site that is not one of the ten: TikTok, Pinterest |
 | `calendar` | `utm_source=cal`, the link this site writes into its own calendar events |
 | `opensearch` | `utm_source=opensearch`, the search template of this site's OpenSearch description (`/opensearch.xml`): a traveller typed in the browser's address bar after the browser added the site as a search engine. The template's `/check-flight?q=` hop keeps the mark on the page it sends them to, so the hop and the page each read `opensearch` |
-| `own` | Referer/Origin is one of our hosts, or `Sec-Fetch-Site` is `same-origin`/`same-site`. Our pages send `Referrer-Policy: no-referrer`, so the fetch-metadata header is what marks in-site clicks, assets and our own scripts' API calls |
+| `own` | Referer/Origin is this site's own host (apex or `www`), or `Sec-Fetch-Site` is `same-origin`/`same-site`. Our pages send `Referrer-Policy: no-referrer`, so the fetch-metadata header is what marks in-site clicks, assets and our own scripts' API calls |
+| `sister` | Referer/Origin is another of our sites: a click from the hub to United or Alaska, or back. Links between our sites carry `referrerpolicy="strict-origin"` (`src/airlines/sister-links.ts`), so the click sends our origin and no path; every other link and the page-wide policy still send nothing. Judged against the site the request's Host names. See [Clicks between our sites](#clicks-between-our-sites) |
 | `other` | Any other referrer, origin or `utm_source`, or `Sec-Fetch-Site: cross-site` with nothing named. Also a search engine's page as referrer/origin of an `/api/*` call: some script on that page, which is neither a search visit nor our extension (the extension sends no referrer) |
 | `direct` | `Sec-Fetch-Site: none`: typed, bookmarked, or opened from an app outside the browser |
 | `none` | No signal at all: most robots and scripts, and browsers too old to send fetch metadata |
 
-**Budget: 22 values, closed** (twelve words, plus ten `social-<network>`). An
+**Budget: 23 values, closed** (thirteen words, plus ten `social-<network>`). An
 unknown host or `utm_source` is `other`, never a new value; to recognise a new
 site, add its host to one of the lists. The lists a visitor's value is looked
 up in are `Map`s and `Set`s, and `classifyVisitSource` turns anything outside
-the twenty-two into `other` before it returns.
+the twenty-three into `other` before it returns.
 Only the word is emitted: the referrer's host, path and query are read inside
 `classifyVisitSource` and go to no metric, span or log.
 
@@ -218,6 +219,42 @@ that isn't a page needs its own `NOT route:` here.
 ```
 sum:starlink.http.request{client_class:browser AND method:get AND status_code:200 AND NOT route:unmatched AND NOT route:/api* AND NOT route:/static AND NOT route:/feed.xml AND NOT route:/robots.txt AND NOT route:/sitemap.xml AND NOT route:/llms.txt AND NOT route:/badge.svg AND NOT route:/data/starlink-tails.csv AND NOT route:/cal AND NOT route:/embed AND NOT route:/.well-known/mcp-registry-auth AND NOT visit_source:own} by {visit_source,tenant}.as_count().rollup(sum, 604800)
 ```
+
+#### Clicks between our sites
+
+Every page sends `Referrer-Policy: no-referrer`, a header set since the
+first commit with the rest of the security headers. Links from one of our
+sites to another (the hub's fleet list to a tail's page on United's or
+Alaska's site, the footers' tracker list, the hub's airline pages) are the one
+exception: `markSisterLinks` gives each such `<a>` `referrerpolicy="strict-origin"`
+as the page is rendered, and `sisterLinkAttr` does the same for links the
+browser writes (the hub's find-box answer, its in-the-air board). The click
+then sends `https://airlinestarlinktracker.com/`, never the path or query,
+and only to our own hosts (`OWN_SITE_HOSTS`, held equal to the registry by
+`tests/sister-links.test.ts`). Before this, such a click read
+`visit_source:other` with no referrer, and Plausible counted it as direct.
+
+A hop through a redirect still sends nothing: the hub's fleet search (`/fleet?q=`)
+and `/check-flight?q=` are forms, which take the page's own policy, so the
+request that gets the 302 already carries no referrer and the redirect has
+none to pass on.
+
+Clicks from our other sites, a day, by the site that received them:
+
+```
+sum:starlink.http.request{visit_source:sister AND client_class:browser AND method:get AND status_code:200 AND NOT route:/api* AND NOT route:/static} by {tenant,route}.as_count().rollup(sum, 86400)
+```
+
+The same clicks are `starlink.landing{source:other}`, as they were before;
+`starlink.landing.referrer` now names the sending site in place of `none`:
+
+```
+sum:starlink.landing.referrer{referrer:airlinestarlinktracker.com} by {tenant,family}.as_count().rollup(sum, 86400)
+```
+
+In Plausible, each receiving site shows the sender under Sources as
+`airlinestarlinktracker.com` (or `unitedstarlinktracker.com`, `alaskastarlinktracker.com`),
+from the day after the deploy; before it those visits were in Direct / None.
 
 ### Market (`http.request` only)
 
@@ -388,7 +425,7 @@ subset of `http.request` by construction.
 A request is counted when all of these hold on its `http.request` tags:
 `method:GET`, `status_code:200`, `client_class:browser`, `preload:none`,
 `route` one of the HTML page families below, and `visit_source` one of
-`search`, `assistant`, `social*`, `mcp-link`, `extension-link`, `opensearch` or `other`. `own`,
+`search`, `assistant`, `social*`, `mcp-link`, `extension-link`, `opensearch`, `other` or `sister` (counted as `source:other`). `own`,
 `direct`, `none`, `extension` and `calendar` are never counted.
 
 | Tag | Values |
@@ -452,7 +489,7 @@ each such landing once more, with `referrer`
 |---|---|
 | a registrable domain | The Referer's (else the Origin's) host cut to the name its owner registered: `forum.example.co.uk` reads `example.co.uk`, `someone.github.io` stays itself. Never a subdomain, path or query |
 | `android/<package>` | An Android app's referrer, which names its package where a site names a host |
-| `none` | No Referer and no Origin: the other site withheld it (`rel="noreferrer"`, a no-referrer policy, or a redirect that set one; our own sister sites send none) |
+| `none` | No Referer and no Origin: the other site withheld it (`rel="noreferrer"`, a no-referrer policy, or a redirect that set one). Our own sites sent none here before their links carried our origin; a click from one now reads as that site's domain |
 | `utm` | No referrer, only a `utm_source` that names nobody the visit-source lists know |
 | `ip`, `invalid` | A bare address, or a Referer that is no http(s) address with a host |
 | `unlisted` | A domain seen once so far, or one past the slots |
