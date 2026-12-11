@@ -1858,8 +1858,10 @@ function sightedEstimate(
   };
 }
 
-/** A Starlink departure, or types from two or more lookups: more than the
- * band among the aircraft we don't name, which any held departure gives. */
+/** A Starlink departure, or types from two or more departures picked without
+ * regard to the plane (unbiasedSighting: a lookup's or the roster lap's): more
+ * than the band among the aircraft we don't name, which any held departure
+ * gives. */
 const ownEvidence = (est: SightedEstimate | null): boolean =>
   !!est && (est.starlink > 0 || est.lines !== null);
 

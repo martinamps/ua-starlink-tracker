@@ -495,6 +495,43 @@ describe("the roster lap's polls price the rest by type", () => {
     expect(answer.pen.pct).toBeCloseTo((0 + MAX9) / 2, 6);
   });
 
+  // A plane we list but hold as not Starlink is polled for that reason, not
+  // picked by the flight, and the lap skips it: its departures say nothing of
+  // the number's types, whatever type it is.
+  test("a listed plane we hold as not Starlink stays out of the type mix", async () => {
+    const d = makeSyntheticDb();
+    seedRoster(d, "Boeing 737-800", 2, "50");
+    seedRoster(d, "Boeing 737 MAX 8", 4, "80");
+    seedRoster(d, "Boeing 737-990ER", 3, "40");
+    seedRoster(d, "Boeing 737 MAX 9", 5, "90");
+    name(d, "N800AS");
+    name(d, "N801AS");
+    d.query(
+      `INSERT INTO starlink_planes (aircraft, wifi, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, airline)
+       VALUES ('Boeing 737-800', 'None', ?, 'N500AS', 'Alaska Airlines', 'mainline', 'None', 'AS')`
+    ).run(day(-60));
+    // AS750: the lap's MAX 9 on two days, our listed -800 on three.
+    for (const off of [-5, -4]) poll(d, "N900AS", "AS750", at(off, 17));
+    for (const off of [-3, -2, -1]) poll(d, "N500AS", "AS750", at(off, 17));
+    await runAlaskaTrackerSync(d, async () => chartHtml());
+    const r = createReaderFactory(d)("AS");
+    expect(r.isRosterLapTail("N500AS")).toBe(false);
+    const rows = getSightedAircraft(d, ["AS"], variants("AS750"), day(-SIGHTED_DAYS));
+    expect(
+      rows.filter((x) => x.tail_number === "N500AS").map((x) => [x.looked_up, x.equipped])
+    ).toEqual([
+      [false, false],
+      [false, false],
+      [false, false],
+    ]);
+    const answer = carrierPrediction(AIRLINES.AS, r, "AS750");
+    if (answer.kind !== "penetration") throw new Error("no share");
+    // Counted, the -800's three would pull the rest to 2 MAX 9 of 5 typed.
+    expect(answer.pen.pct).toBeCloseTo(MAX9, 6);
+    expect(answer.aircraft?.sentence).toContain("both departures since");
+    d.close();
+  });
+
   test("the route board's row reads the same departures as the page it links to", () => {
     const board = buildRouteFlightBoard(AIRLINES.AS, lapReader(), "SEA", "LAX", { nowSec: now });
     for (const fn of ["AS710", "AS720", "AS740"]) {
