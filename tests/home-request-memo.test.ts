@@ -47,7 +47,7 @@ const repeated = (runs: string[], pattern: RegExp) => {
   return [...counts].filter(([, n]) => n > 1);
 };
 
-const ROSTER = /FROM united_fleet uf WHERE 1=1/;
+const ROSTER = /FROM united_fleet uf JOIN newest/;
 const SOURCE_STATE = /source_health\./;
 const STATS = /SELECT airline, COUNT\(\*\) n FROM starlink_planes/;
 

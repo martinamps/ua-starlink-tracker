@@ -45,13 +45,30 @@ export function fleetRoster(db: Database, airline: AirlineFilter): RosterTail[] 
   return requestMemo(db, `fleetRoster:${scope ?? "*"}`, () => readFleetRoster(db, airline)).slice();
 }
 
+/**
+ * How long a tail can be missing from its airline's fleet source before it
+ * leaves the roster. The fleet sync re-stamps last_seen_at on every tail the
+ * source lists, daily, so a tail this far behind the airline's newest stamp
+ * has left the source's fleet: retired, sold, or moved to another airline
+ * (Republic's E170s fly for American; N27602 is Boeing's own MAX 10). Measured
+ * against the airline's newest stamp, not the clock, so a sync outage drops
+ * nobody. A tail a Starlink list names stays: the sheet is evidence too.
+ */
+export const LEFT_FLEET_AFTER_SEC = 14 * 24 * 3600;
+
 function readFleetRoster(db: Database, airline: AirlineFilter): RosterTail[] {
   const q = withAirline(
-    `SELECT uf.airline, uf.tail_number, uf.aircraft_type, uf.fleet, uf.operated_by,
+    `WITH newest AS (
+       SELECT airline, MAX(last_seen_at) AS seen FROM united_fleet GROUP BY airline
+     )
+     SELECT uf.airline, uf.tail_number, uf.aircraft_type, uf.fleet, uf.operated_by,
             uf.starlink_status, uf.verified_wifi, uf.verified_at,
             ${tailEquippedSql("uf.tail_number", "uf.airline")} AS equipped,
             ${listedVerifiedSql("uf.tail_number", "uf.airline")} AS listed_verified
-     FROM united_fleet uf WHERE 1=1`,
+     FROM united_fleet uf JOIN newest n ON n.airline = uf.airline
+     WHERE (uf.last_seen_at >= n.seen - ${LEFT_FLEET_AFTER_SEC}
+            OR EXISTS (SELECT 1 FROM starlink_planes _sp
+                       WHERE _sp.TailNumber = uf.tail_number AND _sp.airline = uf.airline))`,
     airline,
     "uf"
   );

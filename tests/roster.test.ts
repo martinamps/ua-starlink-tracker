@@ -13,7 +13,7 @@ import {
   getTypeProgress,
   refreshFleetMeta,
 } from "../src/database/database";
-import { fleetRoster, programmeRoster } from "../src/database/roster";
+import { LEFT_FLEET_AFTER_SEC, fleetRoster, programmeRoster } from "../src/database/roster";
 import { makeSyntheticDb } from "./helpers";
 
 // AF: A330 is a programme exclusion, B777F a freighter; E190 flies as express
@@ -82,6 +82,50 @@ describe("programmeRoster is the one denominator", () => {
     expect(
       Number(getMeta(db, "mainlineStarlink", "AF")) + Number(getMeta(db, "expressStarlink", "AF"))
     ).toBe(equipped);
+    db.close();
+  });
+});
+
+describe("a tail that left the fleet source leaves the roster", () => {
+  const DAY = 24 * 3600;
+  const NOW = 1_800_000_000;
+
+  function withLastSeen(rows: Array<[tail: string, lastSeen: number, listed: boolean]>) {
+    const db = makeSyntheticDb();
+    for (const [tail, lastSeen, listed] of rows) {
+      db.query(
+        `INSERT INTO united_fleet (tail_number, aircraft_type, first_seen_source, first_seen_at, last_seen_at, fleet, starlink_status, airline)
+         VALUES (?, 'Airbus A319-131', 'fr24', 1, ?, 'mainline', 'unknown', 'UA')`
+      ).run(tail, lastSeen);
+      if (listed) {
+        db.query(
+          `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, DateFound, TailNumber, OperatedBy, fleet, airline)
+           VALUES ('A319', 'Starlink', '0', '2026-01-01', ?, 'United Airlines', 'mainline', 'UA')`
+        ).run(tail);
+      }
+    }
+    return db;
+  }
+
+  test("drops a tail the sync stopped seeing, keeps one a Starlink list names", () => {
+    const db = withLastSeen([
+      ["N801UA", NOW, false],
+      ["N802UA", NOW - LEFT_FLEET_AFTER_SEC - DAY, false],
+      ["N803UA", NOW - LEFT_FLEET_AFTER_SEC - DAY, true],
+      ["N804UA", NOW - LEFT_FLEET_AFTER_SEC + DAY, false],
+    ]);
+    expect(fleetRoster(db, "UA").map((t) => t.tail_number)).toEqual(["N801UA", "N803UA", "N804UA"]);
+    expect(programmeRoster(db, "UA").length).toBe(3);
+    db.close();
+  });
+
+  test("a sync outage drops nobody: staleness is against the newest stamp", () => {
+    const old = NOW - 90 * DAY;
+    const db = withLastSeen([
+      ["N801UA", old, false],
+      ["N802UA", old - DAY, false],
+    ]);
+    expect(fleetRoster(db, "UA").length).toBe(2);
     db.close();
   });
 });
