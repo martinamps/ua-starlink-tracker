@@ -10,6 +10,7 @@
  * airport's local date; unmapped airports keep the strict UTC window.
  */
 
+import { type AircraftTiming, SOURCE_ASSIGNMENT_DAYS } from "../airlines/aircraft-timing";
 import {
   CANONICAL_FLIGHT_PERMALINK,
   buildAirlineFlightNumberVariants,
@@ -28,6 +29,7 @@ import {
   programTypeOf,
   publicAirlines,
   verifierReadsWifi,
+  wifiPhaseFamilies,
 } from "../airlines/registry";
 import { type DayLeg, datePassed } from "../client/flight-answer";
 import type { AssignmentLogRow } from "../database/assignment-log";
@@ -39,6 +41,12 @@ import type {
 import { firstReadNote } from "../database/first-read";
 import { newestPerDeparture } from "../database/newest-row";
 import type { Scope, ScopedReader } from "../database/reader";
+import {
+  type ShopExitFacts,
+  shopExitEndsAt,
+  shopExitFactsOf,
+  shopExitNote,
+} from "../database/shop-exit";
 import { rowEvidence } from "../database/sql/equipped";
 import { TRAILING_WINDOW_DAYS, TRAILING_WINDOW_SEC, unixNow } from "../database/sql/windows";
 import {
@@ -95,6 +103,7 @@ import {
 import { Fr24UnavailableError } from "./flightradar24-api";
 import { flownDepartureRecords } from "./flown-record";
 import { FR24_OUTAGE_NOTE, FR24_SHED_NOTE } from "./lookup-notes";
+import { QATAR_AIRCRAFT_TIMING } from "./qatar-status";
 import {
   type QatarGrade,
   type QatarLeg,
@@ -451,6 +460,11 @@ export interface VerdictSummary {
   /** The named aircraft is counted on one Starlink read of ours and the
    * sheet's listing, and waits for the next read. Every surface says so. */
   firstRead: { tail: string; readAt: number } | null;
+  /** The named aircraft is counted on the sheet's listing and our flight
+   * data showing it leave an installation line (sql/equipped.ts, evidence
+   * 7), until our checks catch up or the count is taken back. Every surface
+   * says so. */
+  shopExit: ({ tail: string } & ShopExitFacts) | null;
 }
 
 /**
@@ -473,13 +487,39 @@ export function firstReadField(
     : {};
 }
 
-/** The same sentence for a text answer; empty unless such a count stands. */
-export function firstReadSentence(
+/**
+ * The additive wire key for `shopExit`; absent unless such a count stands.
+ * `note` is the sentence every surface shows, so none words its own.
+ */
+export function shopExitField(
+  summary: VerdictSummary,
+  cfg: Pick<AirlineConfig, "verifySite">
+): Record<string, unknown> {
+  const e = summary.shopExit;
+  return e
+    ? {
+        shop_exit: {
+          tail_number: e.tail,
+          station: e.station,
+          to: e.to,
+          flight_number: e.flight,
+          departs_at: e.departsAt,
+          counted_until: shopExitEndsAt(e),
+          note: shopExitNote(e, cfg.verifySite),
+        },
+      }
+    : {};
+}
+
+/** The sentence a summary's count rests on, for a text answer: a first-read
+ * or shop-exit count's own note; empty for any other count. */
+export function countNoteSentence(
   verdict: AnsweredVerdict,
   cfg: Pick<AirlineConfig, "verifySite">
 ): string {
-  const f = verdictSummary(verdict).firstRead;
-  return f ? firstReadNote(f.readAt, cfg.verifySite) : "";
+  const s = verdictSummary(verdict);
+  if (s.firstRead) return firstReadNote(s.firstRead.readAt, cfg.verifySite);
+  return s.shopExit ? shopExitNote(s.shopExit, cfg.verifySite) : "";
 }
 
 /** The additive wire key for `airlineCount`; absent where no count decided. */
@@ -542,6 +582,28 @@ export function siteShowsAircraftNotWifi(
   return `${site} shows which aircraft flies a flight, not its Wi-Fi`;
 }
 
+/** Who names what a dated answer reads, and about when (aircraft-timing.ts):
+ * Qatar's answers read the type its schedule publishes (resolveFlightVerdict),
+ * United's check reads the Wi-Fi of the aircraft United assigns, and every
+ * other airline's aircraft is the one our flight source shows. */
+export function aircraftTiming(
+  cfg: Pick<AirlineConfig, "code" | "verifierBackend">
+): AircraftTiming {
+  if (cfg.code === "QR") return QATAR_AIRCRAFT_TIMING;
+  return { by: verifierReadsWifi(cfg) ? "airline" : "source", days: SOURCE_ASSIGNMENT_DAYS };
+}
+
+/** Whether a flight's answer gives odds before its aircraft is known: UA's
+ * flight-history model and the subfleet penetration path do. A type-by-type
+ * programme table (HA, QR) answers with the split by type, and QR's odds come
+ * only for numbers seen on the routes it tracks; a statement or a community
+ * guide answers per type too. */
+export function oddsBeforeAircraft(
+  cfg: Pick<AirlineConfig, "code" | "statementRule" | "communitySource">
+): boolean {
+  return !wifiPhaseFamilies(cfg.code) && !cfg.statementRule && !cfg.communitySource;
+}
+
 export function listedWording(
   cfg: Pick<AirlineConfig, "verifierBackend" | "verifySite">
 ): ListedWording {
@@ -560,6 +622,7 @@ export function verdictSummary(verdict: AnsweredVerdict): VerdictSummary {
     assignment: null,
     airlineCount: null,
     firstRead: null,
+    shopExit: null,
   };
   switch (verdict.kind) {
     case "scheduled":
@@ -569,12 +632,17 @@ export function verdictSummary(verdict: AnsweredVerdict): VerdictSummary {
         verdict.kind === "scheduled"
           ? scheduledFlights(verdict)[0].first_read_counted_at
           : verdict.starlink[0].first_read_at;
+      const exit =
+        verdict.kind === "scheduled"
+          ? shopExitFactsOf(scheduledFlights(verdict)[0])
+          : (verdict.starlink[0].shop_exit ?? null);
       return {
         ...none,
         hasStarlink: true,
         confidence: verdictConfidence(verdict),
         assignment,
         firstRead: readAt ? { tail: assignment.tail, readAt } : null,
+        shopExit: exit && !readAt ? { tail: assignment.tail, ...exit } : null,
       };
     }
     case "scheduled_no":
@@ -682,6 +750,49 @@ export function slotVerdict(
     verified: c === "verified" ? [row] : [],
     unverified: c === "verified" ? [] : [row],
   };
+}
+
+/** A slot answered by its aircraft's type: no list of ours names the plane. */
+export type SlotTypeVerdict = Extract<AnsweredVerdict, { kind: "no_model" }> & {
+  answer: Extract<CarrierPrediction, { kind: "penetration" }>;
+};
+
+/**
+ * The verdict for one departure slot flown by a plane the airline's roster
+ * lap polls and no list of ours names (an Alaska 737 or 787 off the Starlink
+ * list): the share its type gets from the airline's own count, as the dated
+ * lookup answers with that one aircraft scheduled. Null for any other slot,
+ * so a listed plane's own answer (slotVerdict) is the only one it gets, and
+ * null where the counts price no share for the aircraft: an untyped plane, a
+ * type with no line, a line the chart marks complete.
+ */
+export function slotTypeVerdict(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  slot: DepartureSlot,
+  now: number = unixNow()
+): SlotTypeVerdict | null {
+  if (!cfg.rosterPollLap || !reader.isRosterLapTail(slot.tail_number)) return null;
+  const date = airportLocalDate(slot.departure_airport, slot.departure_time);
+  const window = date ? flightDateWindow(date, now) : null;
+  if (!window) return null;
+  const normalized = ensureAirlinePrefix(cfg, flightNumber);
+  const aircraftType =
+    reader.assignedTails.getFleetEntryByTail(slot.tail_number)?.aircraft_type ?? null;
+  const answer = carrierPrediction(cfg, reader, normalized, {
+    nowMs: now * 1000,
+    scheduled: [{ tail: slot.tail_number, aircraftType, equipped: false }],
+  });
+  if (
+    answer.kind !== "penetration" ||
+    answer.aircraft?.basis !== "scheduled" ||
+    answer.aircraft.tail !== slot.tail_number ||
+    !answer.aircraft.counted
+  ) {
+    return null;
+  }
+  return { kind: "no_model", window, normalized, answer, fr24Error: false };
 }
 
 function rowAssignment(f: FlightAssignmentRow, wifi: string | null): VerdictAssignment {
@@ -989,10 +1100,12 @@ function assignmentRowsOn(
     window.start,
     window.end
   );
-  // Only community carriers poll non-★ tails, so only they can hold a newer
-  // non-★ row that supersedes a ★ row for the same departure (a swap).
+  // Only an airline that polls non-★ tails can hold a newer non-★ row that
+  // supersedes a ★ row for the same departure (a swap): a community carrier,
+  // and a roster lap's unlisted planes (rosterPollLap), the departures list's
+  // newest row per departure (getDepartureSlots) on both.
   const supersededAt = new Map<number, number>();
-  for (const u of unequipped) {
+  for (const u of cfg.communitySource ? unequipped : cfg.rosterPollLap ? unequippedHeld : []) {
     supersededAt.set(
       u.departure_time,
       Math.max(u.last_updated, supersededAt.get(u.departure_time) ?? 0)

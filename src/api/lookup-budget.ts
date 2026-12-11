@@ -5,9 +5,9 @@
  * queue places two seconds apart, fifteen lookups a minute. One caller sending
  * a batch took every place, and the next person read "Live assignment lookup
  * is busy" for a flight that could have been verified. Here a caller is the
- * same thing the per-address limiter counts (its bucket and the address), and
- * a caller past its share is answered with the estimate at once, without
- * asking for a queue place.
+ * limiter's bucket and the address, an IPv6 caller by its /64
+ * (lookupShareKey), and a caller past its share is answered with the
+ * estimate at once, without asking for a queue place.
  *
  * The address lives only as a key of the map below: never in a log, a metric
  * tag or the database.
@@ -15,11 +15,23 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { LookupCaller } from "../observability";
+import { capBucket } from "../server/client-ip";
 
 export interface LookupAsker {
   caller: LookupCaller;
-  /** The limiter's bucket and address; null = no share kept (local calls). */
+  /** lookupShareKey; null = no share kept (local calls). */
   key: string | null;
+}
+
+/**
+ * Whose share a lookup comes from: the limiter's bucket and the caller, an
+ * IPv4 address or an IPv6 /64 (capBucket). One home or host is handed a whole
+ * /64, so a caller that took a new address for every lookup started each with
+ * a full share and no hold. People behind one /64, a household, share a share
+ * as they do behind one IPv4 address; a phone is handed a /64 of its own.
+ */
+export function lookupShareKey(meterClass: string, callerIp: string): string {
+  return `${meterClass}:${capBucket(callerIp)}`;
 }
 
 const askers = new AsyncLocalStorage<LookupAsker>();
@@ -49,7 +61,8 @@ export interface LookupAllowance {
 // apart, so the 40th lookup of a pass that needs all 40 comes 78s after the
 // first, by when 7 have refilled: 33 are needed, and 34 leaves one to spare.
 // Three at once is the whole queue: with fewer, the third card would be shed
-// again (flight-verdict.ts, FR24_REQUEST_MAX_QUEUE_MS).
+// again (flight-verdict.ts, FR24_REQUEST_MAX_QUEUE_MS). An address refused a
+// queue place lately holds one place fewer (REFUSED_HOLD_SEC).
 // tests/lookup-budget.test.ts walks that pass against the extension's numbers.
 export const FAN_OUT_ALLOWANCE: LookupAllowance = { atOnce: 3, burst: 34, perMin: 6 };
 // A person on our page checks one flight at a time, a handful in a minute. Six
@@ -70,6 +83,8 @@ export interface LookupStanding {
   inHand: number;
   /** Lookups taken from its burst and not yet refilled; fractional as the share refills. */
   taken: number;
+  /** Held for a refusal of its own address (REFUSED_HOLD_SEC, LookupBudget.held). */
+  held?: boolean;
 }
 
 export const NO_STANDING: LookupStanding = { inHand: 0, taken: 0 };
@@ -99,6 +114,10 @@ export const FULL_REACH_LOOKUPS = 3;
  * that, and also took the second answer from an address asking two flights
  * together whenever anyone had just taken a slot; hence the first three.
  * tests/flight-check-burst-replay.test.ts replays both.
+ *
+ * A held caller leaves one place more, whatever it holds: a single caller
+ * takes only a slot free now, a fan-out caller two places. See
+ * REFUSED_HOLD_SEC.
  */
 export function queueReachMs(
   allowance: LookupAllowance,
@@ -106,12 +125,178 @@ export function queueReachMs(
   queueMs: number,
   placeMs: number
 ): number {
+  if (standing.held) return Math.min(queueMs, Math.max(0, (allowance.atOnce - 2) * placeMs));
   if (standing.inHand <= 0 || standing.taken <= FULL_REACH_LOOKUPS - 1) return queueMs;
   return Math.min(queueMs, (allowance.atOnce - 1) * placeMs);
 }
 
+// A burst spread over several addresses keeps each of them light. Each is
+// mostly refused, so it has nothing in hand and its share never comes into
+// play, and each of its lookups may take any place: between them they keep
+// all three taken. 1 Dec's burst, replayed with the flight updater running and
+// split over two, three and ten addresses, shed a lookup from our page at 67,
+// 117 and 121 of its 230 seconds, against 7 from one address.
+//
+// What gives each of those addresses away is its own past: it was refused a
+// queue place. Such an address is held: it leaves one place more than its
+// allowance would (queueReachMs) until this long has passed with no further
+// refusal. A single caller then takes only a slot free now, a fan-out caller
+// two places. The later places go to callers that were not refused, a person
+// arriving above all. The rule reads one address's past and nothing else. (A
+// rule by kind of caller was tried first: any two addresses refused once each
+// held back every returning caller of their kind.) FR24 is asked no more
+// often: only who may take a place changes.
+//
+// Not every refusal counts. A caller holding two lookups already
+// (SELF_FILLED_PLACES) brought it on itself, as an extension pass does when
+// its fourth card finds the queue full of its first three. A refusal by its
+// own share holds that caller back already, and the shared bucket running dry
+// says nothing about the caller. Counting those held a lone extension user's
+// next pass, and a store build user whose share had refilled.
+//
+// Nor does a held caller wait on itself. One with nothing in hand, whose own
+// lookup took the last slot, and that was not refused in the last
+// OWN_TURN_QUIET_SEC, queues as if not held: the next slot is spaced from its
+// own, as a store extension pass asks card after card. Without this, a user
+// refused once was refused again by its own pace, and held for as long as it
+// kept asking: a store build user refused once, then a pass every 15 s, got
+// 6 lookups of 61 against 13 with no hold. A burst address is refused again
+// within a second or two, so it stays held.
+//
+// And a held caller is not held again for a refusal the hold alone brought
+// on (refusedWhileHeldCounts): one behind a job's slot (the flight updater's,
+// the verifier's), which no caller took; one behind its own while it holds
+// fewer than its allowance less one; and one behind its own with that many
+// in hand, unless it was refused within BURST_PACE_SEC before. Each such
+// refusal used to renew the hold. A user whose passes began behind the
+// updater's slot was refused card after card for as long as it kept asking:
+// refused once, a store build user got 0 lookups of 51, an extension user 5
+// of 31 and an assistant 5 of 16, against 15, 10 and 10 with no hold; now
+// 11, 8 and 8. A person asking two flights together every half minute lost
+// every second one: 10 lookups of 21, against 20 with no hold; now 19.
+// None of this spares a fan-out caller in a long run of refusals (below).
+//
+// A burst address is refused behind other callers' places, and asks its
+// next while its last is in hand within seconds of being refused, so it is
+// held again. A fan-out caller asks three at once, so one in hand behind its
+// own slot is its ordinary pace, and two in hand fill the queue with its own:
+// neither says anything about the caller. A burst in our extension's dress
+// from one address fills the queue with its own lookups, so it went unheld
+// between the refusals the flight updater's slot brought on, and shed a
+// person at 34 of 230 seconds (95 with no hold).
+//
+// What no pass does is keep at it. A pass asks forty flights at most, three
+// at a time, each refused card answered at once and not asked again
+// (chrome-extension/content.js). So a fan-out caller refused a queue place
+// again and again, never quiet for more than REFUSED_RUN_GAP_SEC, for
+// REFUSED_RUN_SEC (whole seconds, so fourteen to sixteen) and more times than
+// one pass can be (REFUSED_RUN_COUNT), is held whatever it holds and whoever's
+// slot it was behind (inLongRun). Both are needed. Each card waits on the
+// round trip to us, so on a slow connection one pass is refused for longer:
+// forty cards at half a second a card ran 18 seconds, and length alone held
+// such a user for the minute after, its next pass included (32 lookups of
+// 160 against 48, a pass a minute). On a near connection five extension users
+// behind one address ran 9 seconds and 44 refusals. The extension-dressed
+// burst from one address now sheds a person at 5 of 230 seconds (1 Dec's
+// own, 4); without the updater, which nothing else then refuses, at 16
+// against 85 (tests/extension-pace-replay.test.ts replays the extension).
+//
+// A caller asking one flight at a time keeps every exemption above through
+// any run. Held, it takes only a slot free now, so between its own slots it
+// is refused by its own pace; counted, those refusals would renew a hold the
+// own-turn exception could then never lift, and it would stay refused for as
+// long as it kept asking. Its own burst rules hold 1 Dec's own already.
+//
+// The cost falls on a caller refused that asks again within the minute while
+// others are in the queue: it waits for fewer places, and a refusal behind
+// another caller's place holds it again, so while others keep the queue busy
+// it stays held for as long as it keeps asking. Two heavy extension users
+// overlapping pay it, and an extension or assistant refused once loses a
+// card a pass for that minute; a person beside either pays less than before,
+// since the one filling the queue is held too. A fan-out caller can pay it
+// alone, by passes back to back that run long: with the updater, a pass that
+// Google extended five times lost one lookup of 44, and at half a second a
+// card one extended once lost one of 40. An IPv4 address new to every lookup
+// still looks like as many people arriving: the replay test names that limit.
+// An IPv6 caller walking its /64 is one caller, with one share and one hold
+// (lookupShareKey).
+export const REFUSED_HOLD_SEC = 60;
+export const SELF_FILLED_PLACES = 2;
+// Whole seconds, so one to two.
+export const OWN_TURN_QUIET_SEC = 2;
+// 1 Dec's burst split over three addresses kept its hold with 10 or 20 and
+// lost it now and then with 5, shedding a person at 5 of 230 seconds against
+// 4. A person asking two flights together more often than this stays
+// held.
+export const BURST_PACE_SEC = 20;
+// Whole seconds: a pause of more than three seconds always ends a run of
+// refusals, and one of two or less never does.
+export const REFUSED_RUN_GAP_SEC = 2;
+// 1 Dec's burst in our extension's dress kept its hold from one address with
+// 10 to 19 and lost it with 20 (30 of 230 seconds shed): its opening run
+// lasts 20 seconds, and the hold that run starts has to reach its next lump.
+export const REFUSED_RUN_SEC = 15;
+// One pass of our extension asks forty flights at most
+// (MAX_NEW_LOOKUPS_PER_PASS, chrome-extension/content.js), and a refused card
+// is answered and not asked again, so a run with more refusals than this is
+// more than one pass. 1 Dec's burst in our extension's dress kept its hold
+// from one address with up to 50; with 80 it shed a person at 14 of 230
+// seconds.
+export const REFUSED_RUN_COUNT = 40;
+
+// The queue is not the only thing every caller shares: FR24 is asked fifteen
+// times a minute at most, by everyone together (flight-verdict.ts,
+// FR24_REQUEST_BUCKET_PER_MIN), and each caller's own share is well inside
+// that. A few together are not: three addresses at six a minute each, or one
+// in our extension's dress with its burst of 34, ask more than fifteen. A
+// burst that keeps asking for longer than that bucket holds empties it, and
+// from then on a person arriving is refused by the bucket, not the queue,
+// however well the burst is held there. Held, a burst still takes a slot free
+// now, and every slot it takes is one of the fifteen.
+//
+// A call every 150 ms for 12 s, then 3.5 s quiet, over 230 s, with the
+// updater: split over three addresses it shed a person at 124 of 230 seconds,
+// 119 of them by the bucket; 144 split in our extension's dress; 70 from one
+// address in that dress. The pauses were not what beat the hold: kept up
+// without them it shed 166, 172 and 72. 1 Dec's own lumps left the bucket
+// time to refill.
+//
+// So the last SHARED_RESERVE of those fifteen are kept for a caller arriving:
+// one that is not held and is within its first FULL_REACH_LOOKUPS, as the
+// queue's later places are (leavesSharedReserve). A held caller refused at
+// the reserve is held again from then, as one refused behind another caller's
+// queue place is: the burst's holds otherwise lapsed while it was refused by
+// the reserve alone, and it took the reserve back. Refused by a bucket that is
+// empty, nobody is held again: that says nothing about the caller. Now that
+// burst sheds a person at 5, 4 and 4 seconds of 230 (1 Dec's own: 4, 5 and
+// 5), kept up without pauses at 4.
+//
+// The cost falls on callers past their first three while the bucket is all
+// but empty, and nobody arrives: between them they ask SHARED_RESERVE fewer
+// for as long as that lasts. In 240 s, two or three heavy extension users at
+// once got two lookups fewer between them (61 of 63, 62 of 64), three
+// assistants asking three flights every 5 s two fewer (64 of 66), one
+// assistant address asking three every 2 s for a minute two fewer (27 of
+// 29), and a pass Google extended five times one fewer. One pass at a time,
+// users behind one address, one or two assistants and users refused once got
+// what they got before, at 100 to 1000 ms a card
+// (tests/extension-pace-replay.test.ts). Two narrower rules, tried with a
+// reserve of three, fell short. Kept from held callers alone, the reserve
+// went to a heavy caller that was not held: a store build user beside a
+// heavy extension user, at a second a card, got 10 lookups of 140 against 21
+// (now 23). Kept from callers past their first three alone, it missed a
+// split burst, whose addresses are mostly refused and take few: split over
+// three, the pausing burst still shed a person at 67 seconds.
+export const SHARED_RESERVE = 2;
+
+/** Whether this lookup leaves the shared bucket's last SHARED_RESERVE to callers arriving. */
+export function leavesSharedReserve(standing: LookupStanding): boolean {
+  return standing.held === true || standing.taken > FULL_REACH_LOOKUPS - 1;
+}
+
 // ~200 bytes a caller. The flight check API sees about a thousand addresses a
-// week, so the cap is only ever met by a flood of new ones.
+// week, so the cap is only ever met by a flood of new ones: new IPv4
+// addresses or new /64s, since one /64 is one caller.
 export const MAX_LOOKUP_CALLERS = 5000;
 const SWEEP_INTERVAL_SEC = 60;
 // A lookup ends within its 9s deadline, 14s if the transport's own guard has
@@ -125,6 +310,11 @@ interface Share {
   open: number;
   takenAt: number;
   allowance: LookupAllowance;
+  refusedAt: number;
+  /** A fan-out caller's run of queue refusals (inLongRun): when it began, its latest, how many. */
+  runFrom: number;
+  runAt: number;
+  runCount: number;
 }
 
 export class LookupBudget {
@@ -143,7 +333,17 @@ export class LookupBudget {
       share.allowance = allowance;
     } else {
       this.makeRoom(nowSec);
-      share = { tokens: allowance.burst, at: nowSec, open: 0, takenAt: nowSec, allowance };
+      share = {
+        tokens: allowance.burst,
+        at: nowSec,
+        open: 0,
+        takenAt: nowSec,
+        allowance,
+        refusedAt: Number.NEGATIVE_INFINITY,
+        runFrom: Number.NEGATIVE_INFINITY,
+        runAt: Number.NEGATIVE_INFINITY,
+        runCount: 0,
+      };
     }
     this.shares.set(key, share);
     if (share.open >= allowance.atOnce || share.tokens < 1) return false;
@@ -178,6 +378,56 @@ export class LookupBudget {
     if (!asked) share.tokens = Math.min(share.allowance.burst, share.tokens + 1);
   }
 
+  /**
+   * A lookup of this caller found no queue place. Called once the lookup is
+   * given back, so what is still in hand is the caller's other lookups.
+   * `heldBehind` is given when the lookup was held as it asked: whose lookup
+   * took the last slot claimed (lastFr24SlotOwner), null for a job's own.
+   * Once a fan-out caller's refusals have run long (inLongRun), each holds
+   * it, whatever it holds and whoever's slot it was behind.
+   */
+  refused(key: string, nowSec: number, heldBehind?: { lastSlotOwner: string | null }): void {
+    const share = this.shares.get(key);
+    if (!share) return;
+    const longRun = share.allowance.atOnce > SELF_FILLED_PLACES && inLongRun(share, nowSec);
+    if (!longRun) {
+      const inHand = inHandAt(share, nowSec);
+      if (inHand >= SELF_FILLED_PLACES) return;
+      if (
+        heldBehind &&
+        !refusedWhileHeldCounts(key, share, inHand, heldBehind.lastSlotOwner, nowSec)
+      )
+        return;
+    }
+    share.refusedAt = Math.max(share.refusedAt, nowSec);
+  }
+
+  /**
+   * A held caller found the shared bucket down to its reserve (SHARED_RESERVE):
+   * held again from now, as by a refusal behind another caller's place. A
+   * caller refused no queue place in the last REFUSED_HOLD_SEC is not held
+   * for it.
+   */
+  refusedAtReserve(key: string, nowSec: number): void {
+    const share = this.shares.get(key);
+    if (share && refusedLately(share, nowSec)) share.refusedAt = Math.max(share.refusedAt, nowSec);
+  }
+
+  /**
+   * Whether this caller's next lookup leaves one place more (REFUSED_HOLD_SEC).
+   * `ownsLastSlot`: its own lookup took the last slot claimed, so the next is
+   * spaced from its own (OWN_TURN_QUIET_SEC).
+   */
+  held(key: string, nowSec: number, ownsLastSlot: boolean): boolean {
+    const share = this.shares.get(key);
+    if (!share || !refusedLately(share, nowSec)) return false;
+    const waitsOnItself =
+      ownsLastSlot &&
+      inHandAt(share, nowSec) === 0 &&
+      nowSec - share.refusedAt >= OWN_TURN_QUIET_SEC;
+    return !waitsOnItself;
+  }
+
   get size(): number {
     return this.shares.size;
   }
@@ -190,10 +440,16 @@ export class LookupBudget {
   private makeRoom(nowSec: number): void {
     if (nowSec - this.sweptAt >= SWEEP_INTERVAL_SEC || this.shares.size >= this.maxCallers) {
       this.sweptAt = nowSec;
+      // At the cap, a share kept only to remember a refusal goes like any
+      // idle one: a flood of new addresses would otherwise fill the map with
+      // them and evict callers mid-budget.
+      const full = this.shares.size >= this.maxCallers;
       for (const [key, share] of this.shares) {
         refill(share, nowSec);
-        // A full share with nothing in hand is what a new caller starts with.
-        if (share.open === 0 && share.tokens >= share.allowance.burst) this.shares.delete(key);
+        // A full share with nothing in hand is what a new caller starts with,
+        // unless a refusal is still held against it.
+        const idle = share.open === 0 && share.tokens >= share.allowance.burst;
+        if (idle && (full || !refusedLately(share, nowSec))) this.shares.delete(key);
       }
     }
     // Still full: every caller is mid-budget. The one that asked longest ago
@@ -205,6 +461,37 @@ export class LookupBudget {
       this.shares.delete(oldest.value);
     }
   }
+}
+
+// Counts this queue refusal into the caller's run and says whether the run is
+// long: REFUSED_RUN_SEC or more, with more refusals than one pass can ask
+// (REFUSED_RUN_COUNT). A pause past REFUSED_RUN_GAP_SEC starts a new run.
+function inLongRun(share: Share, nowSec: number): boolean {
+  if (nowSec - share.runAt > REFUSED_RUN_GAP_SEC) {
+    share.runFrom = nowSec;
+    share.runCount = 0;
+  }
+  share.runAt = Math.max(share.runAt, nowSec);
+  share.runCount += 1;
+  return nowSec - share.runFrom >= REFUSED_RUN_SEC && share.runCount > REFUSED_RUN_COUNT;
+}
+
+// Whether a held caller's queue refusal holds it again (REFUSED_HOLD_SEC):
+// behind another caller's slot, or behind its own at a burst's pace.
+function refusedWhileHeldCounts(
+  key: string,
+  share: Share,
+  inHand: number,
+  lastSlotOwner: string | null,
+  nowSec: number
+): boolean {
+  if (lastSlotOwner === null) return false;
+  if (lastSlotOwner !== key) return true;
+  return inHand >= share.allowance.atOnce - 1 && nowSec - share.refusedAt < BURST_PACE_SEC;
+}
+
+function refusedLately(share: Share, nowSec: number): boolean {
+  return nowSec - share.refusedAt < REFUSED_HOLD_SEC;
 }
 
 function inHandAt(share: Share, nowSec: number): number {

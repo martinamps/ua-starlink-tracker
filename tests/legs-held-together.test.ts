@@ -14,19 +14,25 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { legsHeldTogether } from "../src/api/check-flight-core";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { logFlightAssignments, pruneAssignmentLog } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
 import { createApp } from "../src/server/app";
-import { addFleet, addFlight, addPlane, makeFreshDb, req } from "./helpers";
+import { addFleet, addFlight, addPlane, makeFreshDb, req, withDay } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const HOUR = 3600;
 const DAY = 86400;
-const now = Math.floor(Date.now() / 1000);
+// The clock is read once, here, and held at that reading while the file's
+// tests run. Left running, a year's turn between this reading and a page
+// parted them: one printed "Jan 1, 2027" where the other expected "Jan 1".
+const NOW_MS = Date.now();
+beforeAll(() => setSystemTime(new Date(NOW_MS)));
+afterAll(() => setSystemTime());
+const now = Math.floor(NOW_MS / 1000);
 const isoDay = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
 // Tomorrow by UTC; 15:00Z to 23:00Z fall on that same date at every US airport.
 const DATE = isoDay(now + DAY);
@@ -84,7 +90,7 @@ async function page(fn: string, date = DATE) {
   };
 }
 
-const PLAIN_YES = /^Yes — UA\d+ on \w{3} \d{1,2} has Starlink \(N\w+, verified\)$/;
+const plainYes = () => withDay(/^Yes — UA\d+ on <day> has Starlink \(N\w+, verified\)$/, DATE);
 
 beforeAll(() => {
   setAssignmentFetcher(async () => []);
@@ -181,34 +187,34 @@ afterAll(() => setAssignmentFetcher(null));
 describe("a leg the number was never held on beside the day's leg is not the other leg", () => {
   test("a connecting city pair seen once", async () => {
     const p = await page("UA2100");
-    expect(p.heading).toMatch(PLAIN_YES);
+    expect(p.heading).toMatch(plainYes());
     expect(p.tone).toBe("yes");
     expect(p.flights).toEqual(["ORD-FLL"]);
   });
 
   test("the city pair the number flew before it moved, however often it was seen", async () => {
     const p = await page("UA2110");
-    expect(p.heading).toMatch(PLAIN_YES);
+    expect(p.heading).toMatch(plainYes());
     expect(p.flights).toEqual(["SFO-DEN"]);
   });
 
   test("another day's leg, held for that day only", async () => {
     const p = await page("UA2120");
-    expect(p.heading).toMatch(PLAIN_YES);
+    expect(p.heading).toMatch(plainYes());
     expect(p.heading).not.toContain("DEN → ORD");
   });
 
   test("a leg held beside one that does not fly on the date", async () => {
-    expect((await page("UA2160")).heading).toMatch(PLAIN_YES);
+    expect((await page("UA2160")).heading).toMatch(plainYes());
   });
 
   test("legs held together before the 30 days", async () => {
-    expect((await page("UA2140")).heading).toMatch(PLAIN_YES);
+    expect((await page("UA2140")).heading).toMatch(plainYes());
   });
 
   test("a number with one leg and routes that end where it ends (UA3395)", async () => {
     const p = await page("UA3395");
-    expect(p.heading).toMatch(PLAIN_YES);
+    expect(p.heading).toMatch(plainYes());
     expect(p.flights).toEqual(["MDH-STL"]);
   });
 });
@@ -217,7 +223,10 @@ describe("a leg held beside the day's leg on one date is the other leg", () => {
   test("held together last week: the answer names its leg and the other", async () => {
     const p = await page("UA2130");
     expect(p.heading).toMatch(
-      /^UA2130 on \w{3} \d{1,2} has Starlink on DEN → SFO \(N5YES, verified\); we have no aircraft for SFO → CVG yet$/
+      withDay(
+        /^UA2130 on <day> has Starlink on DEN → SFO \(N5YES, verified\); we have no aircraft for SFO → CVG yet$/,
+        DATE
+      )
     );
     expect(p.tone).toBe("partial");
     expect(p.flights).toEqual(["DEN-SFO", "SFO-CVG"]);

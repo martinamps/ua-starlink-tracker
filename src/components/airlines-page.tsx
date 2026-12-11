@@ -11,6 +11,7 @@
 import { Fragment, type ReactNode } from "react";
 import { aircraftName } from "../airlines/aircraft-families";
 import { chartLedTypeSum } from "../airlines/chart-fact";
+import { passedGoalNote } from "../airlines/fact-goal";
 import { freeLineLimit, freeTermsFor, heldFact } from "../airlines/free-terms";
 import {
   type BrandGroup,
@@ -205,6 +206,18 @@ function FactsStatusPill({ entry }: { entry: AirlineFactsEntry }) {
   );
 }
 
+/** Under a fact that named a date then ahead, once that date is over: what is
+ * held since. Below the source line, since the words are ours and not the
+ * source's. Nothing before the date, and nothing for a fact with no goal. */
+function PassedGoal({ fact }: { fact: RolloutFact }) {
+  const note = passedGoalNote(fact);
+  return note ? (
+    <p className="mt-1 text-sm text-secondary leading-relaxed" data-date-passed="">
+      {note}
+    </p>
+  ) : null;
+}
+
 /** One dated, sourced claim — the "as of" stamp is the product. */
 function FactRow({ fact, id }: { fact: RolloutFact; id?: string }) {
   const stamp = factStamp(fact);
@@ -240,6 +253,7 @@ function FactRow({ fact, id }: { fact: RolloutFact; id?: string }) {
         {fact.fact}
       </p>
       <SourceLine stamp={stamp} source={fact.source} />
+      <PassedGoal fact={fact} />
     </li>
   );
 }

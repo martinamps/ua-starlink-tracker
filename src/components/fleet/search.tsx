@@ -18,13 +18,23 @@ const KIND_WORD = { tail: "Aircraft", type: "Type", flight: "Flight" } as const;
 const andList = (xs: readonly string[]) =>
   xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
 
-/** Types the query names that sit in the by-type list with no page of their own. */
-function inListLine(listed: readonly string[], also: boolean): string {
+/** Types the query names that sit in the by-type list with no page of their
+ * own. A site that has no type pages at all (the hub) promises none. */
+function inListLine(listed: readonly string[], also: boolean, typePages: boolean): string {
   const one = listed.length === 1;
-  return `${andList(listed)} ${one ? "is" : "are"}${also ? " also" : ""} in “Starlink by aircraft type” below, with no page of ${one ? "its" : "their"} own yet.`;
+  const where = `${andList(listed)} ${one ? "is" : "are"}${also ? " also" : ""} in “Starlink by aircraft type” below`;
+  return typePages ? `${where}, with no page of ${one ? "its" : "their"} own yet.` : `${where}.`;
 }
 
-function Answer({ result, examples }: { result: FleetSearchResult; examples: string[] }) {
+function Answer({
+  result,
+  examples,
+  typePages,
+}: {
+  result: FleetSearchResult;
+  examples: string[];
+  typePages: boolean;
+}) {
   if (result.kind === "go") return null;
   if (result.kind === "list") {
     const typesOnly = result.hits.every((h) => h.kind === "type");
@@ -51,7 +61,7 @@ function Answer({ result, examples }: { result: FleetSearchResult; examples: str
         {result.listed && (
           <>
             {" "}
-            <p className="mt-2">{inListLine(result.listed, true)}</p>
+            <p className="mt-2">{inListLine(result.listed, true, typePages)}</p>
           </>
         )}
       </div>
@@ -60,13 +70,20 @@ function Answer({ result, examples }: { result: FleetSearchResult; examples: str
   if (result.reason === "listed_only") {
     return (
       <p id="fleet-search-result" className="mt-4 text-sm text-secondary">
-        {inListLine(result.listed, false)}
+        {inListLine(result.listed, false, typePages)}
       </p>
     );
   }
   const tryLine = examples.length ? ` Try ${examples.join(", ")}.` : "";
+  // A search that found nothing, for the page's count (client/fleet-steps.ts);
+  // an empty box looked for nothing.
+  const missed = result.reason !== "empty";
   return (
-    <p id="fleet-search-result" className="mt-4 text-sm text-secondary">
+    <p
+      id="fleet-search-result"
+      data-miss={missed ? "" : undefined}
+      className="mt-4 text-sm text-secondary"
+    >
       {result.reason === "empty"
         ? `Type a tail number, an aircraft type or a flight number.${tryLine}`
         : result.reason === "too_long"
@@ -82,6 +99,7 @@ export function FleetSearch({
   placeholder,
   value,
   registryHref,
+  typePages,
 }: {
   result: FleetSearchResult | null;
   /** Real values this site answers for, shown as a hint after a miss. */
@@ -91,6 +109,8 @@ export function FleetSearch({
   value?: string;
   /** The registry's anchor, for a visitor who would rather scroll. */
   registryHref: string | null;
+  /** Whether this site serves any type page. */
+  typePages: boolean;
 }) {
   return (
     <section id={FLEET_SEARCH_ID} className={SECTION_WIDE}>
@@ -119,7 +139,7 @@ export function FleetSearch({
             Find
           </button>
         </form>{" "}
-        {result && <Answer result={result} examples={examples} />}{" "}
+        {result && <Answer result={result} examples={examples} typePages={typePages} />}{" "}
         {registryHref && (
           <p className="mt-3 text-xs text-muted">
             Or{" "}

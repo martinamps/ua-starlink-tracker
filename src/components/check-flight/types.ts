@@ -1,4 +1,4 @@
-import type { AssignedLeg, CheckFlightBody, DayLeg } from "../../client/flight-answer";
+import type { AssignedLeg, CheckFlightBody, DayLeg, RouteNext } from "../../client/flight-answer";
 import type { TypeOutlookRef } from "../outlook-copy";
 
 export interface FlightRouteFact {
@@ -50,6 +50,61 @@ export interface AssignedDeparture {
   departureZone: string;
   /** When our data last showed this aircraft on the departure (unix seconds). */
   seenAt: number;
+  /** Set where no list of ours names the aircraft and the airline's own count
+   * for its type is the answer (an unlisted Alaska 737 or 787): then
+   * hasStarlink and verified are false and wifi is null, and the page words
+   * it as that count, never as a no of our own. */
+  byType?: {
+    /** The type's share, below 1: none connected is 0. */
+    probability: number;
+    /** What the count says of this aircraft, in sentences. */
+    counted: string;
+    /** The airline's own line for the type that `counted` quotes; null where
+     * its chart has no line for the type. For the search snippet, which has
+     * no room for `counted` whole. */
+    count: {
+      airline: string;
+      aircraft: string;
+      connected: number;
+      total: number;
+      /** Of the type, how many our list names. */
+      named: number;
+      asOf: string;
+    } | null;
+  };
+}
+
+/**
+ * A departure the number's times on the days we hold put before the assigned
+ * one, for which we have no answer: the flight a reader at the gate may be
+ * on while the page's settled answer is a later departure's.
+ */
+export interface UnheldDeparture {
+  /** Both null when the days we know do not agree on the route this day
+   * flies: the day is named and no airport is. */
+  origin: string | null;
+  destination: string | null;
+  /** When we expect it to leave (unix seconds); with no route, the soonest
+   * of the times it may. */
+  expected: number;
+  /** IANA zone of the departure airport; with no route, of the airport that
+   * `expected` is read at. */
+  zone: string;
+  /** YYYY-MM-DD at the departure airport: the dated page that looks it up. */
+  date: string;
+  /** `expected` is this date's own logged time; otherwise the clock time the
+   * number leaves this airport at on its nearest known day, which does not
+   * show that it flies on this one. */
+  scheduled: boolean;
+  /** A lookup logged an aircraft off the Starlink list for it, which this
+   * page has no settled answer to open with; the dated page says what we
+   * hold of that plane. Never set without `scheduled`. */
+  named: boolean;
+  /** On a row with no route, on a date we hold another departure of the
+   * number for: the leg its airport last flew, which our days no longer
+   * settle. Its check asks about this leg, since the date alone answers the
+   * held one and looks nothing up. */
+  sameDayLeg?: { origin: string; destination: string };
 }
 
 /** Server-assembled facts for a /check-flight/{fn} permalink — the page's
@@ -81,8 +136,21 @@ export interface FlightFacts {
     aircraft?: string;
     /** The airline's own count behind `probability`, with the chart's date. */
     count?: { connected: number; total: number; asOf: string };
+    /** Set when `probability` is the band's own share, the same for every
+     * number in the band: `per` names the airline whose chart counted it, on
+     * `asOf`, or is null where the share is the tails we list. */
+    fleetWide?: { per: string; asOf: string } | { per: null; asOf: null };
   } | null;
   aircraftTypes: string[];
+  /** Newest flown departure of the number on a plane we held as Starlink when
+   * it was logged (often our own poll of that plane): a dated fact, not odds.
+   * Set only where the answer is priced by the airline's chart. */
+  starlinkFlown?: {
+    tail: string;
+    aircraftType: string | null;
+    flightNumber: string;
+    depDate: string;
+  } | null;
   /** Newest check that found Starlink on this number: a check time, not a departure. */
   lastStarlink: { tail: string; checked_at: number } | null;
   routes: FlightRouteFact[];
@@ -90,6 +158,9 @@ export interface FlightFacts {
   /** The soonest departure whose aircraft's status is settled: the first
    * slot's, or a logged lookup's where that departs sooner. */
   nextAssigned?: AssignedDeparture | null;
+  /** Departures expected before nextAssigned's that we have no answer for,
+   * soonest first. Set on the undated page only, and only beside nextAssigned. */
+  unheld?: UnheldDeparture[];
   /** Other marketing flight numbers on this flight's primary route — sibling
    * permalinks, so the corpus links laterally instead of only via /routes. */
   siblings: string[];
@@ -158,6 +229,9 @@ export interface DatedAnswer {
   /** The body's aircraft is a logged sighting read back (storedTailSightings),
    * last seen then: the card dates it and the browser still re-checks it. */
   seenAt?: number;
+  /** Routes with flights likely to have Starlink, for the line under a no or
+   * odds answer (src/api/route-next.ts); pages only, absent where none has one. */
+  routeNext?: RouteNext[];
 }
 
 /** "gained"/"lost" when one side is known to have Starlink and the other known
@@ -209,6 +283,10 @@ export interface FlownDeparture {
   /** The day we found the aircraft on a Starlink list, from its listing as it
    * stands now; set only where the flag does not settle the flight's day. */
   listedSince: string | null;
+  /** The flag was a shop-exit count since taken back (AssignmentLogRow's
+   * starlink_taken_back): `starlink` is null, and the card says why. `on` is
+   * the day the count ended, at the fit line's calendar. Absent otherwise. */
+  starlinkTakenBack?: { on: string | null };
   /** When we last saw it assigned (unix seconds). */
   lastSeen: number;
   /** Still the assignment close to departure, by the calendar feed's rule,

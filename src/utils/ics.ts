@@ -367,6 +367,18 @@ const FLOWN_REFRESH = "P7D";
  */
 const FLOWN_SEQUENCE_BASE = 1000;
 
+/** Above any tail count, so a taken-back record always outranks its first final version. */
+const TAKEN_BACK_SEQUENCE = 500;
+
+/** The start (UTC) of the day a shop-exit count was taken back, or 0: never
+ * later than the take-back itself, which a US station's day starts after. */
+function takenBackModified(record: AssignmentLogRow | null): number {
+  const on = record?.starlink_taken_back_on;
+  if (!record?.starlink_taken_back || !on) return 0;
+  const day = Date.parse(`${on}T00:00:00Z`);
+  return Number.isNaN(day) ? 0 : Math.floor(day / 1000);
+}
+
 /**
  * The record of a flown flight: on its first leg, the aircraft we last saw
  * assigned, with the Starlink flag stored beside it at the time; whether that
@@ -423,6 +435,9 @@ export function flownSummary(fn: string, record: AssignmentLogRow | null): strin
     const route = arr ? ` ${toIata(dep)}→${toIata(arr)}` : "";
     return `Flown: ${fn}${route} · Starlink ✅ ${tail}`;
   }
+  if (record.starlink_taken_back) {
+    return `Flown: ${fn} · ${tail}, counted as Starlink then, count since taken back`;
+  }
   return record.starlink === 0
     ? `Flown: ${fn} · No Starlink (${tail})`
     : `Flown: ${fn} · ${tail}, Starlink not recorded`;
@@ -451,7 +466,9 @@ export function flownDescription(input: FlownWatchInput): string[] {
         ? "it was listed with Starlink at the time"
         : record.starlink === 0
           ? "it was not a Starlink aircraft at the time"
-          : "we stored no Starlink status for it";
+          : record.starlink_taken_back
+            ? `we counted it as Starlink at the time on the community sheet's listing and its exit from the installation line, a count since taken back${record.starlink_taken_back_on ? ` on ${record.starlink_taken_back_on}` : ""}, so we can't say whether the flight had Starlink`
+            : "we stored no Starlink status for it";
     if (flownConfirmed(record)) {
       lines.push(
         "This flight's date has passed.",
@@ -503,8 +520,14 @@ export function buildFlownWatchIcs(input: FlownWatchInput): string {
     arrUnix: record?.arrival_time ?? null,
     // The moment the feed turned final (two UTC days after the date began):
     // stable across polls and later than any LAST-MODIFIED the live feed sent.
-    lastModified: Math.floor(Date.parse(`${date}T00:00:00Z`) / 1000) + 2 * 86400,
-    sequence: FLOWN_SEQUENCE_BASE + legTailCount,
+    // A shop-exit count taken back after that changes the event once more, so
+    // it moves both on, and a calendar that held "Starlink ✅" takes the change.
+    lastModified: Math.max(
+      Math.floor(Date.parse(`${date}T00:00:00Z`) / 1000) + 2 * 86400,
+      takenBackModified(record)
+    ),
+    sequence:
+      FLOWN_SEQUENCE_BASE + legTailCount + (record?.starlink_taken_back ? TAKEN_BACK_SEQUENCE : 0),
     summary: flownSummary(fn, record),
     description: flownDescription(input),
     url: flownPermalink(canonicalHost, fn),

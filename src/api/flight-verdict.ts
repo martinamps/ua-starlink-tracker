@@ -9,6 +9,7 @@
 
 import { OBSERVED_WIFI_SOURCES } from "../airlines/registry";
 import type { ScopedReader } from "../database/reader";
+import { type ShopExitFacts, shopExitFactsOf } from "../database/shop-exit";
 import { inLookupWindow, unixNow } from "../database/sql/windows";
 import {
   COUNTERS,
@@ -29,11 +30,14 @@ import {
   type FlightRoute,
   Fr24UnavailableError,
   MIN_REQUEST_INTERVAL,
+  lastFr24SlotOwner,
 } from "./flightradar24-api";
 import {
   LookupBudget,
   NO_STANDING,
+  SHARED_RESERVE,
   currentLookupAsker,
+  leavesSharedReserve,
   lookupAllowance,
   queueReachMs,
 } from "./lookup-budget";
@@ -107,10 +111,16 @@ export function cachedFlightAssignments(
   const caller = callerOverride ?? asker?.caller ?? "other";
   const shareKey = asker?.key ?? null;
   const allowance = lookupAllowance(caller);
-  // Read before the claim: what this caller already holds and has taken
-  // decides how far into the queue this lookup may reach.
+  // Read before the claim: what this caller already holds and has taken,
+  // and whether it is held for a refusal, decide how far into the queue this
+  // lookup may reach.
   const standing =
-    shareKey === null ? NO_STANDING : lookupBudget.standing(shareKey, allowance, now);
+    shareKey === null
+      ? NO_STANDING
+      : {
+          ...lookupBudget.standing(shareKey, allowance, now),
+          held: lookupBudget.held(shareKey, now, lastFr24SlotOwner() === shareKey),
+        };
   if (shareKey !== null && !lookupBudget.take(shareKey, allowance, now)) {
     countShed(flightNumber, "budget", caller);
     return Promise.reject(new Fr24UnavailableError("shed: budget"));
@@ -125,11 +135,13 @@ export function cachedFlightAssignments(
     if (shareKey !== null) lookupBudget.settle(shareKey, { asked });
   };
 
-  const shed = fr24RequestShedReason(now);
+  const shed = fr24RequestShedReason(now, leavesSharedReserve(standing));
   if (shed) {
     settleShare(false);
-    countShed(flightNumber, shed, caller);
-    return Promise.reject(new Fr24UnavailableError(`shed: ${shed}`));
+    if (shed === "reserve" && shareKey !== null) lookupBudget.refusedAtReserve(shareKey, now);
+    const reason = shed === "reserve" ? "bucket" : shed;
+    countShed(flightNumber, reason, caller);
+    return Promise.reject(new Fr24UnavailableError(`shed: ${reason}`));
   }
 
   let promise: Promise<Assignment>;
@@ -166,6 +178,12 @@ export function cachedFlightAssignments(
     (err) => {
       if (isQueueShed(err)) {
         settleShare(false);
+        if (shareKey !== null)
+          lookupBudget.refused(
+            shareKey,
+            now,
+            standing.held ? { lastSlotOwner: lastFr24SlotOwner() } : undefined
+          );
         refundFr24Token();
         // Requests that joined this promise are not counted: one FR24 slot
         // was refused, and the tag names who asked for it.
@@ -294,7 +312,12 @@ function resetFr24RequestGuards(): void {
   lookupBudget.clear();
 }
 
-function fr24RequestShedReason(nowSec: number): "breaker" | "bucket" | null {
+// "reserve": tokens were left, all of them kept for callers arriving
+// (SHARED_RESERVE). Read and counted as the bucket's refusal.
+function fr24RequestShedReason(
+  nowSec: number,
+  leavesReserve: boolean
+): "breaker" | "bucket" | "reserve" | null {
   if (nowSec < fr24ThrottledUntil) return "breaker";
   const elapsed = Math.max(0, nowSec - fr24TokensAt);
   fr24Tokens = Math.min(
@@ -305,6 +328,7 @@ function fr24RequestShedReason(nowSec: number): "breaker" | "bucket" | null {
   // lookup first) would otherwise hand the next caller the same refill twice.
   fr24TokensAt = Math.max(fr24TokensAt, nowSec);
   if (fr24Tokens < 1) return "bucket";
+  if (leavesReserve && fr24Tokens < 1 + SHARED_RESERVE) return "reserve";
   fr24Tokens -= 1;
   return null;
 }
@@ -335,10 +359,19 @@ function openFr24Breaker(nowSec: number): void {
   warn(`FR24 throttled the request path; shedding live lookups for ${backoff / 60} min`);
 }
 
-type RouteFetcher = (flightNumber: string, targetDateUnix?: number) => Promise<FlightRoute[]>;
-const defaultRouteFetcher: RouteFetcher = (flightNumber, targetDateUnix) =>
+type RouteFetcher = (
+  flightNumber: string,
+  targetDateUnix?: number,
+  /** How long this lookup may wait for a queue place. */
+  maxWaitMs?: number
+) => Promise<FlightRoute[]>;
+const defaultRouteFetcher: RouteFetcher = (
+  flightNumber,
+  targetDateUnix,
+  maxWaitMs = FR24_REQUEST_MAX_QUEUE_MS
+) =>
   fr24.getFlightRoutes(flightNumber, targetDateUnix, {
-    maxWaitMs: FR24_REQUEST_MAX_QUEUE_MS,
+    maxWaitMs,
     deadlineMs: FR24_REQUEST_DEADLINE_MS,
   });
 let fetchRoutes: RouteFetcher = defaultRouteFetcher;
@@ -386,6 +419,23 @@ export async function guardedFlightRoutes(
   const asker = currentLookupAsker();
   const caller = asker?.caller ?? "other";
   const shareKey = asker?.key ?? null;
+  // The whole queue, as before, unless its address is held for a refusal;
+  // read before the claim. What it has taken decides only whether it leaves
+  // the shared bucket's reserve.
+  const held =
+    shareKey !== null && lookupBudget.held(shareKey, nowSec, lastFr24SlotOwner() === shareKey);
+  const maxWaitMs = queueReachMs(
+    lookupAllowance(caller),
+    { ...NO_STANDING, held },
+    FR24_REQUEST_MAX_QUEUE_MS,
+    MIN_REQUEST_INTERVAL
+  );
+  const leavesReserve =
+    shareKey !== null &&
+    leavesSharedReserve({
+      ...lookupBudget.standing(shareKey, lookupAllowance(caller), nowSec),
+      held,
+    });
   if (shareKey !== null && !lookupBudget.take(shareKey, lookupAllowance(caller), nowSec)) {
     countShed(flightNumber, "budget", caller, "routes");
     return null;
@@ -394,21 +444,28 @@ export async function guardedFlightRoutes(
     if (shareKey !== null) lookupBudget.settle(shareKey, { asked });
   };
 
-  const shed = fr24RequestShedReason(nowSec);
+  const shed = fr24RequestShedReason(nowSec, leavesReserve);
   if (shed) {
     settleShare(false);
-    countShed(flightNumber, shed, caller, "routes");
+    if (shed === "reserve" && shareKey !== null) lookupBudget.refusedAtReserve(shareKey, nowSec);
+    countShed(flightNumber, shed === "reserve" ? "bucket" : shed, caller, "routes");
     return null;
   }
 
   try {
-    const routes = readableRoutes(await fetchRoutes(flightNumber, targetDateUnix));
+    const routes = readableRoutes(await fetchRoutes(flightNumber, targetDateUnix, maxWaitMs));
     settleShare(true);
     fr24ThrottleStreak = 0;
     return routes;
   } catch (err) {
     if (isQueueShed(err)) {
       settleShare(false);
+      if (shareKey !== null)
+        lookupBudget.refused(
+          shareKey,
+          nowSec,
+          held ? { lastSlotOwner: lastFr24SlotOwner() } : undefined
+        );
       refundFr24Token();
       countShed(flightNumber, "queue", caller, "routes");
       return null;
@@ -439,6 +496,8 @@ export interface FallbackSegment {
   fleet_type?: string | null;
   /** A first-read count that waits for its next read (database/first-read.ts). */
   first_read_at?: number | null;
+  /** The exit a shop-exit count stands on (sql/equipped.ts, evidence 7). */
+  shop_exit?: ShopExitFacts | null;
 }
 
 /**
@@ -471,6 +530,10 @@ export function resolveTailVerdict(
     if (observed.verdict === "Starlink") {
       return { hasStarlink: true, confidence: "verified", ...base };
     }
+    // The one ranking's evidence 7: a shop exit outranks a reading of another
+    // provider, and is never "verified".
+    const exit = shopExitFactsOf(sp);
+    if (exit) return { hasStarlink: true, confidence: "spreadsheet", shop_exit: exit, ...base };
     const consensus = observed.verdict !== null ? observed : reader.computeWifiConsensus(tail);
     if (consensus.verdict === "Starlink") {
       return { hasStarlink: true, confidence: "spreadsheet", ...base };
@@ -520,6 +583,7 @@ interface TailVerdict {
   verified_wifi?: string | null;
   verified_at?: number | null;
   first_read_at?: number | null;
+  shop_exit?: ShopExitFacts | null;
 }
 
 /** Shared united_fleet-negative verdict: re-queue stale settles for discovery. */
@@ -713,6 +777,7 @@ export async function lookupFlightTailVerdict(
       operated_by: v.operated_by,
       fleet_type: v.fleet_type,
       ...(v.first_read_at ? { first_read_at: v.first_read_at } : {}),
+      ...(v.shop_exit ? { shop_exit: v.shop_exit } : {}),
     });
   }
 

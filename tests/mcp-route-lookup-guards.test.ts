@@ -22,10 +22,17 @@ import {
   FlightRadar24API,
   type FlightRoute,
   Fr24UnavailableError,
+  MIN_REQUEST_INTERVAL,
   reserveFr24Slot,
   resetFr24SlotClock,
 } from "../src/api/flightradar24-api";
-import { FAN_OUT_ALLOWANCE, type LookupAsker, asLookupAsker } from "../src/api/lookup-budget";
+import {
+  FAN_OUT_ALLOWANCE,
+  FULL_REACH_LOOKUPS,
+  type LookupAsker,
+  SHARED_RESERVE,
+  asLookupAsker,
+} from "../src/api/lookup-budget";
 import { createReaderFactory } from "../src/database/reader";
 import { COUNTERS, metrics } from "../src/observability";
 import { makeSyntheticDb, mcpDirect, toolText } from "./helpers";
@@ -194,6 +201,102 @@ describe("MCP route lookup behind the live-lookup guards", () => {
     asked = [];
     for (let i = 0; i < FR24_REQUEST_BUCKET_PER_MIN; i++) await predict(freshNumber(), null);
     expect(asked.length).toBe(FR24_REQUEST_BUCKET_PER_MIN);
+  });
+});
+
+describe("the route lookup from an address refused lately", () => {
+  // One fetcher throughout each test: swapping it would clear the guards under test.
+  const waitsFor = (refuse: { now: boolean }) => {
+    const waits: Record<string, number | undefined> = {};
+    setRouteFetcher(async (fn, _date, maxWaitMs) => {
+      if (refuse.now) throw new Fr24UnavailableError(FR24_QUEUE_SHED_MESSAGE);
+      waits[fn] = maxWaitMs;
+      return [];
+    });
+    return waits;
+  };
+  const as = (key: string, fn: string, t: number) =>
+    asLookupAsker({ caller: "mcp", key }, () => guardedFlightRoutes(fn, undefined, t));
+
+  test("waits for two places, not three, for a minute; another address waits as before", async () => {
+    // An assistant may ask three at once (FAN_OUT_ALLOWANCE); refused a place
+    // by others' lookups, it leaves the third to whoever comes next.
+    const t = Math.floor(Date.now() / 1000);
+    const refuse = { now: true };
+    const waits = waitsFor(refuse);
+    expect(await as("mcp:203.0.113.7", "UA3001", t)).toBeNull();
+    refuse.now = false;
+    await as("mcp:203.0.113.7", "UA3002", t + 1);
+    await as("mcp:198.51.100.23", "UA3003", t + 1);
+    await as("mcp:203.0.113.7", "UA3004", t + 61);
+    expect(waits).toEqual({
+      UA3002: MIN_REQUEST_INTERVAL,
+      UA3003: FR24_REQUEST_MAX_QUEUE_MS,
+      UA3004: FR24_REQUEST_MAX_QUEUE_MS,
+    });
+  });
+
+  test("refused again while held, behind a job's slot, it is held no longer than the minute", async () => {
+    // A refusal behind a slot no caller took was the hold's own doing and
+    // renews nothing; one behind another caller's slot renews the minute.
+    const t = Math.floor(Date.now() / 1000);
+    const refuse = { now: true };
+    const waits: Record<string, number | undefined> = {};
+    setRouteFetcher(async (fn, _date, maxWaitMs) => {
+      waits[fn] = maxWaitMs;
+      if (refuse.now) throw new Fr24UnavailableError(FR24_QUEUE_SHED_MESSAGE);
+      return [];
+    });
+    await as("mcp:203.0.113.7", "UA3301", t);
+    await as("mcp:203.0.113.8", "UA3302", t);
+    reserveFr24Slot(Date.now(), Number.POSITIVE_INFINITY, null);
+    await as("mcp:203.0.113.7", "UA3303", t + 30);
+    reserveFr24Slot(Date.now(), Number.POSITIVE_INFINITY, "mcp:198.51.100.23");
+    await as("mcp:203.0.113.8", "UA3304", t + 30);
+    refuse.now = false;
+    await as("mcp:203.0.113.7", "UA3305", t + 61);
+    await as("mcp:203.0.113.8", "UA3306", t + 61);
+    expect(waits).toEqual({
+      UA3301: FR24_REQUEST_MAX_QUEUE_MS,
+      UA3302: FR24_REQUEST_MAX_QUEUE_MS,
+      UA3303: MIN_REQUEST_INTERVAL,
+      UA3304: MIN_REQUEST_INTERVAL,
+      UA3305: FR24_REQUEST_MAX_QUEUE_MS,
+      UA3306: MIN_REQUEST_INTERVAL,
+    });
+  });
+
+  test("the shared bucket running dry holds nobody back once it refills", async () => {
+    const t = Math.floor(Date.now() / 1000);
+    const waits = waitsFor({ now: false });
+    for (let i = 0; i < FR24_REQUEST_BUCKET_PER_MIN; i++) {
+      await guardedFlightRoutes(`UA${3100 + i}`, undefined, t);
+    }
+    expect(await as("mcp:203.0.113.7", "UA3200", t)).toBeNull();
+    // Eight seconds on, the bucket holds two again.
+    await as("mcp:203.0.113.7", "UA3201", t + 8);
+    expect(waits.UA3200).toBeUndefined();
+    expect(waits.UA3201).toBe(FR24_REQUEST_MAX_QUEUE_MS);
+  });
+});
+
+describe("the route lookup and the shared bucket's last lookups", () => {
+  test("an assistant past its first three leaves them to an address arriving", async () => {
+    const t = Math.floor(Date.now() / 1000);
+    const asked: string[] = [];
+    setRouteFetcher(async (fn) => {
+      asked.push(fn);
+      return [];
+    });
+    const as = (key: string, fn: string) =>
+      asLookupAsker({ caller: "mcp", key }, () => guardedFlightRoutes(fn, undefined, t));
+    for (let i = 0; i < FULL_REACH_LOOKUPS; i++) await as(ASSISTANT.key, `UA${3400 + i}`);
+    const left = FR24_REQUEST_BUCKET_PER_MIN - FULL_REACH_LOOKUPS - SHARED_RESERVE;
+    for (let i = 0; i < left; i++) await guardedFlightRoutes(`UA${3500 + i}`, undefined, t);
+    expect(await as(ASSISTANT.key, "UA3600")).toBeNull();
+    expect(await as("mcp:198.51.100.23", "UA3601")).toEqual([]);
+    expect(asked).not.toContain("UA3600");
+    expect(asked).toContain("UA3601");
   });
 });
 

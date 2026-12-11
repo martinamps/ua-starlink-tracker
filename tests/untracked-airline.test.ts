@@ -130,7 +130,7 @@ describe("untrackedAirlineInfo", () => {
     // Same day, same kind: Asiana's own page beats the two airlines' joint count.
     expect(untrackedAirlineInfo("OZ100")?.source.url).toContain("flyasiana.com");
     // Lufthansa's own code still answers with its newest word.
-    expect(untrackedAirlineInfo("LH100")?.fact).toContain("board letter");
+    expect(untrackedAirlineInfo("LH100")?.fact).toContain("Lufthansa said on December 4, 2026");
   });
 
   test("a brand nothing reports flying reads as a dated not yet", () => {
@@ -181,9 +181,9 @@ describe("untrackedAirlineInfo", () => {
     }
     // Wizz Air has dated words of its own, so it answers with them.
     expect(untrackedAirlineInfo("W6100")?.airline).toBe("Wizz Air");
-    expect(untrackedAirlineInfo("W6100")?.fact).toContain("about 100 aircraft");
+    expect(untrackedAirlineInfo("W6100")?.fact).toContain("February 2027");
     // The group's own code and its flying brands answer as before.
-    expect(untrackedAirlineInfo("LH100")?.fact).toContain("board letter");
+    expect(untrackedAirlineInfo("LH100")?.fact).toContain("Lufthansa said on December 4, 2026");
     expect(untrackedAirlineInfo("VY100")?.fact).toContain("Vueling");
     expect(untrackedAirlineInfo("F9100")?.fact).toContain("earnings call");
     expect(untrackedAirlineInfo("5J100")?.fact).toContain("Cebu Pacific will be");
@@ -296,7 +296,8 @@ describe("untrackedAirlineInfo", () => {
   test("the other standings' leads carry no summary, and no answer gains or loses a key", () => {
     const keys = (iata: string) =>
       Object.keys(untrackedAirlineInfo(`${iata}12`) ?? {}).filter(
-        (k) => !["as_of", "checked", "how_to_check"].includes(k)
+        // date_passed is added only once a goal the fact names is over.
+        (k) => !["as_of", "checked", "how_to_check", "date_passed"].includes(k)
       );
     const expected = [
       "airline",
@@ -584,7 +585,7 @@ describe("the hub page's answer", () => {
       JSON.parse(form["data-number-notes"].replace(/&quot;/g, '"').replace(/&#x27;/g, "'"))
     ).toEqual(RETIRED_CODE_NOTES);
     const input = elementAttrs(text, "hub-check-flight-number");
-    expect(input.placeholder).not.toMatch(/\bHA\d/);
+    expect(`${input.placeholder ?? ""} ${input["data-example"] ?? ""}`).not.toMatch(/\bHA\d/);
   });
 });
 

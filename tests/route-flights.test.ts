@@ -68,6 +68,8 @@ const ROW_KEYS = [
   "history",
   "confidence",
   "basis",
+  "fleet_share",
+  "flown_share",
   "enough_history",
   "odds_label",
   "aircraft_types",

@@ -12,6 +12,7 @@
 
 import { chartLedEntry } from "../airlines/chart-fact";
 import { GRID_GROUPS } from "../airlines/content/hub";
+import { passedGoalNote } from "../airlines/fact-goal";
 import { type FreeTermsRow, freeTermsAnnounced, freeTermsFlying } from "../airlines/free-terms";
 import {
   AIRLINES,
@@ -257,7 +258,9 @@ function brandWords(entry: AirlineFactsEntry, fact: RolloutFact): string {
 
 function factLine(entry: AirlineFactsEntry, fact: RolloutFact): string {
   const topic = fact.topic ? ` [${fact.topic}]` : "";
-  return `${stampWords(fact)}${topic}${brandWords(entry, fact)}: ${sentence(fact.fact)} ${sourceWords(fact)}`;
+  // Ours, so after the source: what is held since a date the fact names.
+  const passed = passedGoalNote(fact);
+  return `${stampWords(fact)}${topic}${brandWords(entry, fact)}: ${sentence(fact.fact)} ${sourceWords(fact)}${passed ? ` Our note: ${passed}` : ""}`;
 }
 
 function replacedLine(entry: AirlineFactsEntry, fact: RolloutFact): string {
@@ -281,7 +284,7 @@ function freeTermsLines(entry: AirlineFactsEntry): string[] {
       )
       .join("; ");
     const bound = row.starts
-      ? ` Starts: ${sentence(row.starts)}`
+      ? ` Announced start: ${sentence(row.starts)}`
       : row.limit
         ? ` Limits: ${sentence(row.limit)}`
         : "";

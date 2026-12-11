@@ -1,9 +1,10 @@
 import type { ReactNode } from "react";
 import type { Stage } from "../../components/atoms";
-import type { FleetTypeLink } from "../../components/fleet/type-bars";
+import type { AirlineTypeCount, FleetTypeLink } from "../../components/fleet/type-bars";
 import type { Link } from "../../components/layout";
 import type { AirlineChartCount, AirlineChartGaps } from "../../database/roster";
 import type { Aircraft, FleetFamily, FleetStats, PerAirlineStat, RecentInstall } from "../../types";
+import type { TargetProjection } from "../../utils/install-rate";
 import type { AirlineCode, RosterAirlineCode, SiteConfig, Tenant } from "../registry";
 import { content as af } from "./af";
 import { content as as } from "./as";
@@ -39,6 +40,9 @@ export interface ContentStats {
   airlineCount?: AirlineChartCount | null;
   /** Types and mainline jets that chart counts beyond the named tails. */
   chartGaps?: AirlineChartGaps | null;
+  /** Each stated target as the install pace page reads it today: whether its
+   * day is over, and our count on that day. Absent where no page handed it. */
+  targets?: TargetProjection[];
   /** A chart is stored and fails its bounds today (too old among them): the
    * named tails are then all this page knows, and they are a floor. */
   chartRefused?: boolean;
@@ -83,11 +87,18 @@ export interface HeroProps {
   recentInstalls?: RecentInstall[];
   /** Hub only: server-rendered inlinks to every sitemapped airline and compare page. */
   hubLinks?: HubHomeLinks;
+  /** Hub only: the flight form's number, as typed. */
+  typedFlightNumber?: string;
   /** Airline sites: the dated, citable stat sentence, placed by the hero. */
   statSentence?: ReactNode;
   /** /fleet's own type rows and type-page links, where the host serves /fleet;
    * a call, so a hero that draws no by-type block reads nothing. */
-  fleetTypes?: () => { families: FleetFamily[]; typeLinks: FleetTypeLink[] };
+  fleetTypes?: () => {
+    families: FleetFamily[];
+    typeLinks: FleetTypeLink[];
+    /** /fleet's rows that give the airline's own count, as their type pages do. */
+    airlineCounts?: ReadonlyMap<string, AirlineTypeCount>;
+  };
 }
 
 export interface AirlineContent {

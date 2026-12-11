@@ -3,7 +3,7 @@
 // saying it by themselves once the figures meet.
 
 import type { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { mainlineChartNote, typeGapSentences } from "../src/airlines/published-count";
 import { AIRLINES } from "../src/airlines/registry";
 import {
@@ -24,7 +24,14 @@ import { makeSyntheticDb, mcpTool } from "./helpers";
 
 const AS_HOST = "alaskastarlinktracker.com";
 const HUB_HOST = "airlinestarlinktracker.com";
-const day = (offset: number) => utcDay(Date.now() + offset * 86400_000);
+// The clock is read once, here, and held at that reading while the file's
+// tests run. Each call used to read it afresh; a UTC midnight between the
+// chart a test stored and the date it then looked for gave the two different
+// days for "30 days ago".
+const LOADED_MS = Date.now();
+beforeAll(() => setSystemTime(new Date(LOADED_MS)));
+afterAll(() => setSystemTime());
+const day = (offset: number) => utcDay(LOADED_MS + offset * 86400_000);
 const MONTH_NAMES = "Jan. Feb. March April May June July Aug. Sept. Oct. Nov. Dec.".split(" ");
 const newsroom = (iso: string) =>
   `${MONTH_NAMES[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8))}, ${iso.slice(0, 4)}`;
@@ -299,13 +306,16 @@ describe("the home's mainline sentence follows the chart as the rollout goes on"
   test("our own count stays by tail in the panel while the sentence follows the chart", async () => {
     const few = await homeOf(await rollout([12, 4, 0]));
     const most = await homeOf(await rollout([30, 50, 50]));
-    // Up to the dated opening line, which carries Alaska's own count beside ours.
+    // Up to the dated opening line. Where Alaska's chart leads, the title and
+    // the heading give its figure as Alaska's; apart from that figure, the
+    // two pages above the sentence are the same.
     const title = (t: string) => t.slice(0, t.search(/As of [A-Z][a-z]+ \d/));
+    const figureless = (t: string) => title(t).replace(/\d[\d,]* of \d[\d,]*/g, "N of M");
     expect(most).toContain("12 of 200 mainline jets");
     expect(few).toContain("12 of 200 mainline jets");
-    // Everything above the sentence (title, heading) is the same page.
     expect(title(most).length).toBeGreaterThan(0);
-    expect(title(most)).toBe(title(few));
+    expect(title(most)).toContain("per Alaska");
+    expect(figureless(most)).toBe(figureless(few));
   });
 
   test("named tails alone past half need no credit to the chart", async () => {

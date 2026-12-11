@@ -8,7 +8,7 @@
  * survive drift.
  */
 
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import React from "react";
 import ReactDOMServer from "react-dom/server";
 import { SITES, type SiteConfig } from "../src/airlines/registry";
@@ -33,6 +33,7 @@ import {
 import { createReaderFactory } from "../src/database/reader";
 import { API_RATE_LIMIT, createApp } from "../src/server/app";
 import { CHROME_EXTENSION_URL } from "../src/utils/chrome-extension";
+import { deadlinePassed } from "../src/utils/deadline";
 import { makeSyntheticDb, openSnapshot, req } from "./helpers";
 
 let app: ReturnType<typeof createApp>;
@@ -60,6 +61,8 @@ const getText = async (path: string, host: string) => {
 // ─────────────────────────────────────────────────────────────────────────────
 
 describe("/timeline", () => {
+  afterEach(() => setSystemTime());
+
   test("timeline data exists for UA and stays chronological", () => {
     expect(hasTimeline("UA")).toBe(true);
     const t = getTimeline("UA");
@@ -73,6 +76,11 @@ describe("/timeline", () => {
   });
 
   test("united: renders milestones, targets, and the live count", async () => {
+    // The clock is read once and held: left running, a start in a target
+    // date's last second served the page before midnight and sorted the
+    // targets after it, and the test failed on the clock alone.
+    const now = Date.now();
+    setSystemTime(new Date(now));
     const { status, text } = await getText("/timeline", UA);
     expect(status).toBe(200);
     // Machine-readable milestone dates survive into the markup (React SSR
@@ -80,8 +88,14 @@ describe("/timeline", () => {
     for (const m of getTimeline("UA")?.milestones ?? []) {
       expect(text, m.title).toContain(`dateTime="${m.date}"`);
     }
-    // Targets stay in their own section, never among the milestones.
-    expect(text).toContain("What&#x27;s next");
+    // Targets stay in their own sections, never among the milestones: those
+    // still ahead under "What's next", those whose day is over under their own.
+    const stated = getTimeline("UA")?.targets ?? [];
+    const over = stated.filter((t) => deadlinePassed(t.by, now));
+    if (over.length < stated.length) expect(text).toContain("What&#x27;s next");
+    else expect(text).not.toContain("What&#x27;s next");
+    if (over.length > 0) expect(text).toContain("Target dates that have passed");
+    else expect(text).not.toContain("Target dates that have passed");
     // Leads with the live number, not a hardcoded one.
     const count = getReader("UA").getStarlinkPlanes().length;
     expect(text.replace(/<!-- -->/g, "")).toMatch(
@@ -364,7 +378,7 @@ describe("/chrome extension page", () => {
       const html = visible(render(site, false));
       expect(html.match(PROMISE)?.[0], site.key).toBeUndefined();
       expect(html, site.key).toContain(
-        "The published version covers United and United Express. The next version adds Alaska, Hawaiian and Qatar. It is not published yet."
+        "The published version covers United and United Express. The next version adds Alaska, Hawaiian and Qatar, and marks Aer Lingus, Virgin Atlantic and SAS flights where the airline says the route or the aircraft type has Starlink. It is not published yet."
       );
       expect(html, site.key).toContain("odds before an aircraft is assigned");
     }
@@ -383,7 +397,7 @@ describe("/chrome extension page", () => {
       expect(page.match(PROMISE)?.[0], host).toBeUndefined();
       const llms = await (await app.dispatch(req("/llms.txt", host))).text();
       const section = llms.slice(llms.indexOf("## Chrome extension")).split("\n## ")[0];
-      expect(section, host).toContain(extensionCoverage(false));
+      expect(section, host).toContain(extensionCoverage(false, site.scope === "ALL"));
       expect(section.match(PROMISE)?.[0], host).toBeUndefined();
     }
   });

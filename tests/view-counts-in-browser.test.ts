@@ -12,36 +12,13 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, expect, spyOn } from "bun:test";
 import { type Browser, type BrowserContext, type Page, type Route, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
 import { COUNTERS, metrics } from "../src/observability/metrics";
 import { createApp } from "../src/server/app";
+import { CHROMIUM, NO_CHROMIUM, browserDescribe, describe, test } from "./browser";
 import { addFleet, addFlight, addPlane, closeBrowser, makeFreshDb } from "./helpers";
-
-function chromiumPath(): string | null {
-  const named = process.env.EXTENSION_TEST_CHROMIUM;
-  if (named) return named;
-  try {
-    const own = chromium.executablePath();
-    return existsSync(own) ? own : null;
-  } catch {
-    return null;
-  }
-}
-
-const CHROMIUM = chromiumPath();
-if (!CHROMIUM) {
-  if (process.env.CI) {
-    throw new Error(
-      "no Chromium for tests/view-counts-in-browser.test.ts: install Playwright's browser"
-    );
-  }
-  console.warn(
-    "SKIPPED tests/view-counts-in-browser.test.ts: no Chromium. Run `bun run install-browser`, or set EXTENSION_TEST_CHROMIUM."
-  );
-}
 
 const DAY = 86400;
 const now = Math.floor(Date.now() / 1000);
@@ -113,6 +90,8 @@ async function open(
     before?: () => void;
     /** Answers the page's live re-check in place of the server's lookup. */
     recheck?: (route: Route) => Promise<void>;
+    /** The page that sent the visitor, as the browser's Referer. */
+    referer?: string;
   } = {}
 ): Promise<Opened> {
   const context = await (opts.by ?? browser).newContext({
@@ -131,18 +110,21 @@ async function open(
   if (opts.recheck) await context.route("**/api/check-flight?*", opts.recheck);
   if (opts.before) await context.addInitScript(opts.before);
   const page = await context.newPage();
-  await page.goto(`${origin[site]}${path}`, { waitUntil: "load" });
+  await page.goto(`${origin[site]}${path}`, { waitUntil: "load", referer: opts.referer });
   return { page, context, close: () => context.close() };
 }
 
 const VIEW_TAP = "POST /static/seen/tap";
 const answers = () => counted(COUNTERS.FLIGHT_ANSWER_VIEW);
 const plans = () => counted(COUNTERS.PLAN_VIEW);
+/** The extension line beside a United answer, which a desktop screen shows. */
+const extensionLines = () => counted(COUNTERS.FLIGHT_ANSWER_EXTENSION_LINE);
+const UNITED_LINE = [{ airline: "united", action: "shown" }];
 
 /** Long enough for a beacon sent on this machine to arrive. */
 const settle = (page: Page) => page.waitForTimeout(400);
 
-describe.skipIf(!CHROMIUM)("counts sent by a browser", () => {
+browserDescribe(import.meta.path, NO_CHROMIUM, "counts sent by a browser", () => {
   beforeAll(async () => {
     db = makeFreshDb();
     addPlane(db, "N37529", "Starlink", { aircraft: "Boeing 737 MAX 9" });
@@ -203,7 +185,9 @@ describe.skipIf(!CHROMIUM)("counts sent by a browser", () => {
         try {
           await settle(t.page);
           expect(answers()).toEqual([tags]);
-          expect(asked.filter((a) => a === VIEW_TAP)).toHaveLength(1);
+          // One line for the answer, and one for the extension line beside it on United's site.
+          expect(extensionLines()).toEqual(site === "united" ? UNITED_LINE : []);
+          expect(asked.filter((a) => a === VIEW_TAP)).toHaveLength(site === "united" ? 2 : 1);
           expect(plans()).toEqual([]);
         } finally {
           await t.close();
@@ -332,7 +316,8 @@ describe.skipIf(!CHROMIUM)("counts sent by a browser", () => {
         await t.page.waitForSelector('#flight-answer [data-tone="yes"]');
         await settle(t.page);
         expect(answers()).toEqual([{ airline: "united", answer: "yes" }]);
-        expect(asked.filter((a) => a === VIEW_TAP)).toHaveLength(1);
+        expect(extensionLines()).toEqual(UNITED_LINE);
+        expect(asked.filter((a) => a === VIEW_TAP)).toHaveLength(2);
       } finally {
         await t.close();
       }
@@ -370,11 +355,14 @@ describe.skipIf(!CHROMIUM)("counts sent by a browser", () => {
       }
     );
 
-    flow('"Your flights" asks for its rows\' answers and adds no view', async () => {
+    flow('a "Your flights" row\'s answer is a view of its own, once per arrival', async () => {
       const t = await open("united", `/check-flight/UA1932/${SOON}`);
       try {
         await settle(t.page);
         await t.page.goto(`${origin.united}/`, { waitUntil: "load" });
+        await t.page.waitForSelector(
+          "#recent-checks [data-recent-answer]:not(:has([data-recent-wait]))"
+        );
         await settle(t.page);
         await t.page.reload({ waitUntil: "load" });
         await settle(t.page);
@@ -383,7 +371,25 @@ describe.skipIf(!CHROMIUM)("counts sent by a browser", () => {
           airline: "united",
           action: "shown",
         });
-        expect(answers()).toEqual([{ airline: "united", answer: "yes" }]);
+        // The flight's page, then its row on the homepage; the reload is no second view.
+        expect(answers()).toEqual([
+          { airline: "united", answer: "yes" },
+          { airline: "united", answer: "yes", surface: "recent" },
+        ]);
+        expect(await t.page.locator("[data-recent-row]").count()).toBe(1);
+      } finally {
+        await t.close();
+      }
+    });
+
+    flow("an undated page's verdict is counted once, under its own surface", async () => {
+      const t = await open("united", "/check-flight/UA1932");
+      try {
+        await settle(t.page);
+        await t.page.reload({ waitUntil: "load" });
+        await settle(t.page);
+        expect(answers()).toEqual([{ airline: "united", answer: "unknown", surface: "undated" }]);
+        expect(asked.filter((a) => a === VIEW_TAP)).toHaveLength(1);
       } finally {
         await t.close();
       }
@@ -414,6 +420,85 @@ describe.skipIf(!CHROMIUM)("counts sent by a browser", () => {
         ]);
       } finally {
         await t.close();
+      }
+    });
+  });
+
+  describe("the extension line beside a United answer", () => {
+    const line = (page: Page) => page.locator("#extension-line");
+
+    flow("a desktop shows it, counts it with the answer, and counts its link once", async () => {
+      const t = await open("united", `/check-flight/UA1932/${SOON}`);
+      try {
+        await settle(t.page);
+        expect(await line(t.page).isVisible()).toBe(true);
+        expect(extensionLines()).toEqual(UNITED_LINE);
+        const store = line(t.page).locator("a");
+        expect(await store.getAttribute("href")).toStartWith("https://chromewebstore.google.com/");
+        // A right click only shows the menu; a middle click opens a new tab,
+        // whose outside address the test never lets load.
+        await store.click({ button: "right" });
+        await t.page.keyboard.press("Escape");
+        await settle(t.page);
+        expect(extensionLines()).toEqual(UNITED_LINE);
+        await store.click({ button: "middle" });
+        await store.click();
+        await settle(t.page);
+        expect(extensionLines()).toEqual([...UNITED_LINE, { airline: "united", action: "opened" }]);
+        spy.mockClear();
+        // A reload shows the same answer again: neither shown nor opened is a second count.
+        await t.page.reload({ waitUntil: "load" });
+        await settle(t.page);
+        await store.click();
+        await settle(t.page);
+        expect(extensionLines()).toEqual([]);
+      } finally {
+        await t.close();
+      }
+    });
+
+    flow("the second mention lower on the page is hidden while the line shows", async () => {
+      const t = await open("united", `/check-flight/UA1932/${SOON}`);
+      try {
+        const lower = t.page.locator('main li:has(a[href="/chrome"])');
+        expect(await lower.isVisible()).toBe(false);
+      } finally {
+        await t.close();
+      }
+    });
+
+    flow("a phone is never shown it, and sends no count for it", async () => {
+      const t = await open("united", `/check-flight/UA1932/${SOON}`, { touch: true });
+      try {
+        await settle(t.page);
+        expect(await line(t.page).isVisible()).toBe(false);
+        expect(await t.page.locator('main li:has(a[href="/chrome"])').isVisible()).toBe(true);
+        expect(answers()).toEqual([{ airline: "united", answer: "yes" }]);
+        expect(extensionLines()).toEqual([]);
+      } finally {
+        await t.close();
+      }
+    });
+
+    flow("a wide touch tablet, which cannot add a Chrome extension, is not shown it", async () => {
+      const context = await browser.newContext({
+        viewport: { width: 1366, height: 1024 },
+        hasTouch: true,
+        isMobile: true,
+        serviceWorkers: "block",
+      });
+      try {
+        await context.route(
+          (url) => url.hostname !== "127.0.0.1",
+          (route) => route.abort()
+        );
+        const page = await context.newPage();
+        await page.goto(`${origin.united}/check-flight/UA1932/${SOON}`, { waitUntil: "load" });
+        await settle(page);
+        expect(await line(page).isVisible()).toBe(false);
+        expect(extensionLines()).toEqual([]);
+      } finally {
+        await context.close();
       }
     });
   });
@@ -674,6 +759,193 @@ describe.skipIf(!CHROMIUM)("counts sent by a browser", () => {
           { airline: "alaska", action: "shown" },
           { airline: "alaska", action: hasSheet ? "sheet" : "copy" },
         ]);
+      } finally {
+        await t.close();
+      }
+    });
+  });
+
+  describe("a homepage visit's first steps", () => {
+    const steps = () => counted(COUNTERS.HOME_PAGE_STEP);
+    // An address opened by the test is one typed in: no referrer, Sec-Fetch-Site none.
+    const step = (airline: string, action: string, screen: string, source = "direct") => ({
+      airline,
+      action,
+      screen,
+      source,
+    });
+
+    flow("on a phone: the page, the field, a number and the form sent, each once", async () => {
+      const t = await open("united", "/", { touch: true });
+      try {
+        await settle(t.page);
+        expect(steps()).toEqual([step("united", "shown", "narrow")]);
+        const field = t.page.locator("#home-flight-search-number");
+        const check = t.page.locator("#home-flight-search").locator('[type="submit"]');
+        await field.tap();
+        await settle(t.page);
+        // Check with nothing typed: the browser asks for a number, nothing is sent.
+        await check.tap();
+        await settle(t.page);
+        expect(new URL(t.page.url()).pathname).toBe("/");
+        await field.pressSequentially("1932");
+        await t.page.locator("h1").tap();
+        await field.tap();
+        await field.pressSequentially("0");
+        await field.fill("1932");
+        await settle(t.page);
+        expect(steps()).toEqual([
+          step("united", "shown", "narrow"),
+          step("united", "focused", "narrow"),
+          step("united", "typed", "narrow"),
+        ]);
+        await Promise.all([t.page.waitForURL(/\/check-flight\/UA1932\//), check.tap()]);
+        await t.page.waitForLoadState("load");
+        await settle(t.page);
+        expect(steps()).toEqual([
+          step("united", "shown", "narrow"),
+          step("united", "focused", "narrow"),
+          step("united", "typed", "narrow"),
+          step("united", "sent", "narrow"),
+        ]);
+        // The answer the form led to is counted on its own, as before.
+        expect(answers()).toHaveLength(1);
+        expect(answers()[0]).toMatchObject({ airline: "united" });
+        // Nothing of what was typed went to the server but the step's word.
+        expect(asked.filter((a) => a.includes("1932") && a.startsWith("POST"))).toEqual([]);
+      } finally {
+        await t.close();
+      }
+    });
+
+    flow("on a desktop: half a screen down is reading on; a reload sends nothing", async () => {
+      const t = await open("united", "/");
+      try {
+        await settle(t.page);
+        await t.page.evaluate(() => window.scrollTo(0, window.innerHeight * 0.4));
+        await settle(t.page);
+        expect(steps()).toEqual([step("united", "shown", "wide")]);
+        await t.page.evaluate(() => window.scrollTo(0, window.innerHeight * 0.6));
+        await settle(t.page);
+        await t.page.evaluate(() => window.scrollTo(0, window.innerHeight * 3));
+        await settle(t.page);
+        expect(steps()).toEqual([
+          step("united", "shown", "wide"),
+          step("united", "scrolled", "wide"),
+        ]);
+        spy.mockClear();
+        await t.page.reload({ waitUntil: "load" });
+        await t.page.locator("#home-flight-search-number").click();
+        await t.page.locator("#home-flight-search-number").pressSequentially("1932");
+        await t.page.evaluate(() => window.scrollTo(0, window.innerHeight * 2));
+        await settle(t.page);
+        expect(steps()).toEqual([]);
+      } finally {
+        await t.close();
+      }
+    });
+
+    flow(
+      "Alaska's homepage is its own site's count; the hub's answers in place and sends none",
+      async () => {
+        const as = await open("alaska", "/");
+        try {
+          await settle(as.page);
+          expect(steps()).toEqual([step("alaska", "shown", "wide")]);
+        } finally {
+          await as.close();
+        }
+        spy.mockClear();
+        const hub = await open("airline", "/");
+        try {
+          await settle(hub.page);
+          await hub.page.evaluate(() => window.scrollTo(0, window.innerHeight * 2));
+          await settle(hub.page);
+          expect(steps()).toEqual([]);
+        } finally {
+          await hub.close();
+        }
+      }
+    );
+
+    flow("a visit from a search engine carries search on every step", async () => {
+      const t = await open("united", "/", { referer: "https://www.google.com/" });
+      try {
+        await t.page.locator("#home-flight-search-number").click();
+        await t.page.locator("#home-flight-search-number").pressSequentially("1932");
+        await settle(t.page);
+        expect(steps()).toEqual([
+          step("united", "shown", "wide", "search"),
+          step("united", "focused", "wide", "search"),
+          step("united", "typed", "wide", "search"),
+        ]);
+        // The browser sent its referrer to the page, never to the count.
+        expect(lastBeacon?.get("referer") ?? null).toBeNull();
+      } finally {
+        await t.close();
+      }
+    });
+
+    flow("a click from one of the site's own pages is own", async () => {
+      const t = await open("united", "/methodology");
+      try {
+        await Promise.all([
+          t.page.waitForURL(`${origin.united}/`),
+          t.page.evaluate(() => window.location.assign("/")),
+        ]);
+        await t.page.waitForLoadState("load");
+        await settle(t.page);
+        expect(steps()).toEqual([step("united", "shown", "wide", "own")]);
+      } finally {
+        await t.close();
+      }
+    });
+
+    flow(
+      "United's route search: a box taken up, then the search sent with both filled",
+      async () => {
+        const t = await open("united", "/", { touch: true });
+        try {
+          const from = t.page.locator("#home-route-origin");
+          const to = t.page.locator("#home-route-destination");
+          const find = t.page.locator("#home-route-search").locator('[type="submit"]');
+          await from.scrollIntoViewIfNeeded();
+          await from.tap();
+          await to.tap();
+          await settle(t.page);
+          expect(steps()).toEqual([
+            step("united", "shown", "narrow"),
+            step("united", "route_focused", "narrow"),
+          ]);
+          // One box empty: not sent.
+          await from.fill("DEN");
+          await find.tap();
+          await settle(t.page);
+          expect(steps()).toHaveLength(2);
+          await to.fill("ORD");
+          await find.tap();
+          await settle(t.page);
+          expect(steps()).toEqual([
+            step("united", "shown", "narrow"),
+            step("united", "route_focused", "narrow"),
+            step("united", "route_sent", "narrow"),
+          ]);
+          // The flight form's steps are its own: none of them was sent.
+          expect(steps().filter((s) => s.action === "focused" || s.action === "sent")).toEqual([]);
+          expect(asked.filter((a) => /DEN|ORD/.test(a) && a.startsWith("POST"))).toEqual([]);
+        } finally {
+          await t.close();
+        }
+      }
+    );
+
+    flow("a browser that says a program drives it sends no step", async () => {
+      const t = await open("united", "/", { by: driven });
+      try {
+        await t.page.locator("#home-flight-search-number").click();
+        await t.page.locator("#home-flight-search-number").pressSequentially("1932");
+        await settle(t.page);
+        expect(steps()).toEqual([]);
       } finally {
         await t.close();
       }

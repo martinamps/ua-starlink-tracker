@@ -150,7 +150,7 @@ describe("the entry read with a stored chart", () => {
         ["B737-MAX8", "mainline_nb", 1, 20],
       ])
     );
-    expect(one.summary).toContain("tracker, 1 737-8 MAX was connected, with the announced");
+    expect(one.summary).toContain("tracker, 1 737-8 MAX was connected. In mid-December 2025");
     expect(one.facts.at(-1)?.fact).toBe(
       "Alaska's Starlink installation tracker lists as connected: all 93 Embraer 175 and 1 Boeing 737-8 MAX (19 pending). Its rows add up to 94 of 113 aircraft."
     );

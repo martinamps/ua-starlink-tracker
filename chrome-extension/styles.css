@@ -37,6 +37,20 @@
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.15);
 }
 
+/* A badge that links to the flight's page keeps the badge's look: Google's
+ * own link rules must not underline or recolour it. */
+a.starlink-wifi-badge,
+a.starlink-wifi-badge:hover,
+a.starlink-wifi-badge:visited {
+  text-decoration: none !important;
+  cursor: pointer;
+}
+
+a.starlink-wifi-badge:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
 /* "Starlink only" toggle: dims settled cards, never hides them. A no dims
  * fully; a maybe (better-than-even odds, no badge) dims lightly, so it is
  * never mistaken for a flight without Starlink. */

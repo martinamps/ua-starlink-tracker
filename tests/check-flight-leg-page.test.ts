@@ -5,18 +5,22 @@
  * the bare flight, so the scope never makes a second indexable page.
  */
 
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { updateFlights } from "../src/database/database";
 import { createApp } from "../src/server/app";
-import { addPlane, bodyOf, makeSyntheticDb } from "./helpers";
+import { addPlane, bodyOf, makeSyntheticDb, withDay } from "./helpers";
 
 const UA_HOST = "unitedstarlinktracker.com";
 
 describe("leg-scoped flight page (synthetic)", () => {
+  // The clock is read once and held there while the pages are drawn and
+  // their patterns built. Left running, a page drawn in a year's last second
+  // printed "Jan 1, 2027" and a pattern built after midnight expected "Jan 1".
+  const NOW_MS = Date.now();
   // Tomorrow at SBA, far enough ahead that both legs are still to come.
-  const date = departureLocalDate("SBA", Math.floor(Date.now() / 1000) + 86400);
+  const date = departureLocalDate("SBA", Math.floor(NOW_MS / 1000) + 86400);
   const at = (hhmmZ: string) => Math.floor(Date.parse(`${date}T${hhmmZ}:00Z`) / 1000);
   const leg = (from: string, to: string, departure_time: number) => ({
     flight_number: "UA2305",
@@ -28,6 +32,7 @@ describe("leg-scoped flight page (synthetic)", () => {
   let app: ReturnType<typeof createApp>;
 
   beforeAll(() => {
+    setSystemTime(new Date(NOW_MS));
     setAssignmentFetcher(async () => []);
     const db = makeSyntheticDb();
     // The morning SBA-SFO leg on a plane without Starlink, then SFO-IAH on one with it.
@@ -37,7 +42,10 @@ describe("leg-scoped flight page (synthetic)", () => {
     updateFlights(db, "N11111", [leg("SFO", "IAH", at("20:00"))]);
     app = createApp(db);
   });
-  afterAll(() => setAssignmentFetcher(null));
+  afterAll(() => {
+    setAssignmentFetcher(null);
+    setSystemTime();
+  });
 
   const page = (path: string) => bodyOf(app, path, UA_HOST);
   const title = (html: string) => html.match(/<title>([^<]*)<\/title>/)?.[1] ?? "";
@@ -91,14 +99,16 @@ describe("leg-scoped flight page (synthetic)", () => {
     const sfoIah = await lines("?origin=SFO&destination=IAH");
     const sbaSfo = await lines("?origin=SBA&destination=SFO");
     expect(sfoIah.title).toMatch(
-      /^Does UA2305 \(SFO → IAH\) on \w{3} \d{1,2} Have Starlink Wi-Fi\?$/
+      withDay(/^Does UA2305 \(SFO → IAH\) on <day> Have Starlink Wi-Fi\?$/, date)
     );
     expect(sbaSfo.title).toMatch(
-      /^Does UA2305 \(SBA → SFO\) on \w{3} \d{1,2} Have Starlink Wi-Fi\?$/
+      withDay(/^Does UA2305 \(SBA → SFO\) on <day> Have Starlink Wi-Fi\?$/, date)
     );
-    expect(sfoIah.description).toMatch(/^Yes — UA2305 on \w{3} \d{1,2} has Starlink \(N11111/);
+    expect(sfoIah.description).toMatch(
+      withDay(/^Yes — UA2305 on <day> has Starlink \(N11111/, date)
+    );
     expect(sbaSfo.description).toMatch(
-      /^No — UA2305 on \w{3} \d{1,2} doesn(&#x27;|')t have Starlink/
+      withDay(/^No — UA2305 on <day> doesn(&#x27;|')t have Starlink/, date)
     );
     for (const l of [sfoIah, sbaSfo]) {
       expect(l.ogTitle).toBe(l.title);
@@ -106,7 +116,7 @@ describe("leg-scoped flight page (synthetic)", () => {
     }
     // A plain date names no leg.
     expect(title((await page(`/check-flight/UA2305/${date}`)).text)).toMatch(
-      /^Does UA2305 on \w{3} \d{1,2} Have Starlink Wi-Fi\?$/
+      withDay(/^Does UA2305 on <day> Have Starlink Wi-Fi\?$/, date)
     );
   });
 
@@ -125,7 +135,7 @@ describe("leg-scoped flight page (synthetic)", () => {
       for (const [, content] of text.matchAll(/<meta [^>]*content="([^"]*)"/g)) {
         expect(content).not.toMatch(/[<>]|script|img/);
       }
-      expect(title(text)).toMatch(/^Does UA2305 on \w{3} \d{1,2} Have Starlink Wi-Fi\?$/);
+      expect(title(text)).toMatch(withDay(/^Does UA2305 on <day> Have Starlink Wi-Fi\?$/, date));
     }
   });
 

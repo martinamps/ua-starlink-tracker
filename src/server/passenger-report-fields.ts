@@ -46,6 +46,15 @@ export const DEDUPE_KEY_SWEEP_INTERVAL_SEC = 6 * 3600;
 /** The promise in the sentence below; the test checks window + sweep fits inside it. */
 export const DEDUPE_KEY_MAX_LIFE_SEC = 24 * 3600;
 
+/**
+ * Reports the table takes in a day, from every network together: several
+ * times the busiest day of the month to 5 Dec 2026.
+ */
+export const MAX_REPORTS_PER_DAY = 1000;
+/** Rows the table keeps; the sweep drops the oldest past this. At least 250
+ * days of reports, and nothing reads a row once it is a day old. */
+export const MAX_REPORT_ROWS = 250_000;
+
 export const PASSENGER_REPORT_PRIVACY_NOTE = `Your report stores only ${FLIGHT}, ${TIME}, and ${IN_RANGE}. To block repeat reports we also keep ${DEDUPE_KEY}, and erase it within a day.`;
 
 /** The portal the automatic check tries, as a visitor would recognise it. */
@@ -70,5 +79,5 @@ export const ONBOARD_CHECK_NOTICE = {
   kept: `We keep ${TIME}, that result, and ${IN_RANGE}. To block repeat results we also keep ${DEDUPE_KEY}, and erase it within a day. The check sends no flight number, and the stored result holds no address and no browser details.`,
   use: "Results are counted and stored. They do not change any aircraft's status on this site.",
   banner:
-    "On the home page the same visitors see a box that asks for their flight number. It sends nothing unless you fill it in, and it says what a report stores.",
+    "On each page the same visitors see a box that asks for their flight number and offers a speed check. It sends nothing unless you fill it in or tap the check, and it says what each stores. Close it and it stays closed for at least 12 hours. If the automatic check doesn't reach the portal, later pages leave the box out until four weeks after the last check that doesn't reach it. If it gets no answer three times in a row, they leave it out for a day after the last of them; a second such run, a week; a third, four weeks. A check that reaches the portal brings the box back at once. Your browser, not our server, remembers those answers, and forgets them four weeks after the last check: a run of no answer after that counts as the first again. It also remembers the flight you sent, so later pages offer the speed check for that flight.",
 } as const;

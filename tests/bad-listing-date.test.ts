@@ -9,7 +9,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { countStarlinkPlanes, getDailyInstalls } from "../src/database/database";
 import { createApp } from "../src/server/app";
@@ -184,8 +184,14 @@ describe("a listing dated with something that is not a day", () => {
 });
 
 describe("a listing dated after today", () => {
+  // The rows, the checks and the feed's own "today" read one clock: noon UTC
+  // of the day the file loads, pinned for this block. Read live, a UTC
+  // midnight between module load and the render made "tomorrow" today to the
+  // feed, and three checks failed though the feed was right.
+  const LOADED_MS = Date.now();
+  const NOW_MS = LOADED_MS - (LOADED_MS % DAY_MS) + DAY_MS / 2;
   const iso = (offsetDays: number) =>
-    new Date(Date.now() + offsetDays * DAY_MS).toISOString().slice(0, 10);
+    new Date(NOW_MS + offsetDays * DAY_MS).toISOString().slice(0, 10);
   const AHEAD: Array<[string, string]> = [
     ["N501FT", iso(1)],
     ["N502FT", iso(30)],
@@ -196,6 +202,7 @@ describe("a listing dated after today", () => {
   let feed: string;
 
   beforeAll(async () => {
+    setSystemTime(new Date(NOW_MS));
     ahead = makeFreshDb();
     const add = ahead.query(
       `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, verified_at, airline)
@@ -207,6 +214,7 @@ describe("a listing dated after today", () => {
     }
     feed = (await bodyOf(createApp(ahead), "/feed.xml", UA)).text;
   });
+  afterAll(() => setSystemTime());
 
   test("is left out of the feed, like an undated one", () => {
     for (const [tail] of AHEAD) expect(feed).not.toContain(tail);

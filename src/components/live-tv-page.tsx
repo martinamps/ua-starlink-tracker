@@ -1,8 +1,10 @@
 import { normalizeAircraftType } from "../airlines/aircraft-families";
+import { NO_LATER_WORD, passedGoalSuffix } from "../airlines/fact-goal";
 import { type SiteConfig, siteAirline } from "../airlines/registry";
-import { factsBySlug } from "../airlines/rollout-facts";
+import { factStamp, factsBySlug, formatFactDate } from "../airlines/rollout-facts";
 import type { Aircraft } from "../types";
 import { type SeatbackLiveTv, seatbackLiveTv } from "../utils/aircraft-specs";
+import { deadlinePassed } from "../utils/deadline";
 import { Faq } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
 import type { Link } from "./layout";
@@ -36,6 +38,27 @@ export const LIVE_TV_TARGET_FACT =
   factsBySlug("united")?.facts.find(
     (f) => f.source.url === UNITED_RELEASE && !f.superseded && /\blive\b/i.test(f.fact)
   ) ?? null;
+
+/** The day United said it: a plan printed with no date beside it reads as
+ * said today. */
+const LIVE_TV_TARGET_STAMP = LIVE_TV_TARGET_FACT ? factStamp(LIVE_TV_TARGET_FACT) : null;
+
+/** DISH and United named the end of live football as "Super Bowl LXI in
+ * February 2027", and neither release gives its day. The NFL's own event page
+ * (nfl.com/news/super-bowl-lxi-event-info-overview, read December 8, 2026)
+ * gives it: Sunday, February 14, 2027, at SoFi Stadium in Inglewood. Kickoff
+ * is that evening, Pacific time, so the game ends early on February 15 by
+ * UTC, the clock goals read; the day after the game's own is the last one. */
+export const LIVE_TV_SEASON_BY = "2027-02-15";
+
+/** What DISH and United said of live TV, dated and in the past tense, so it
+ * never calls February 2027 ahead once the game is over; from February 16,
+ * 2027 it says we hold nothing later. */
+export function liveTvSaid(nowMs: number = Date.now()): string {
+  const said =
+    "DISH and United said on September 17, 2026 that DISH would stream live TV, including football, to seatback screens on Starlink aircraft on domestic flights through Super Bowl LXI in February 2027.";
+  return deadlinePassed(LIVE_TV_SEASON_BY, nowMs) ? `${said} ${NO_LATER_WORD}` : said;
+}
 
 const TIER_LABEL: Record<LiveTvTypeRow["tier"], string> = {
   likely: "Likely",
@@ -83,11 +106,17 @@ export function liveTvTypeRows(planes: Aircraft[]): LiveTvTypeRow[] {
 
 /** Visible Q&A and the FAQPage JSON-LD are built from this one list, so the
  * markup can never describe answers the page does not show. */
-export function liveTvFaq(): Array<{ q: string; a: string }> {
+export function liveTvFaq(nowMs: number = Date.now()): Array<{ q: string; a: string }> {
+  const said =
+    "DISH and United said on September 17, 2026 that DISH would stream nine live channels (ABC, CBS, FOX, NBC, ESPN, ESPN2, FS1, NFL Network and TNF on Prime Video) to seatback screens on Starlink aircraft, starting on more than 220 mainline aircraft, on domestic flights through Super Bowl LXI in February 2027.";
   return [
     {
       q: "Can I watch live football on my United flight?",
-      a: "Yes, if the aircraft is a United mainline jet with Starlink and a seatback screen. DISH streams nine live channels (ABC, CBS, FOX, NBC, ESPN, ESPN2, FS1, NFL Network and TNF on Prime Video) to seatback screens on Starlink aircraft, starting on more than 220 mainline aircraft, on domestic flights through Super Bowl LXI in February 2027.",
+      // Past Super Bowl LXI the plain "Yes" would claim a season nobody has
+      // told us of, so the answer is what was said, and that its date has passed.
+      a: deadlinePassed(LIVE_TV_SEASON_BY, nowMs)
+        ? `${said} ${NO_LATER_WORD}`
+        : `Yes, if the aircraft is a United mainline jet with Starlink and a seatback screen. ${said}`,
     },
     {
       q: "Does United Express have live TV?",
@@ -127,10 +156,7 @@ export default function LiveTvPage({
 
       <Section title="What's on">
         <div className="space-y-3 text-sm leading-relaxed text-secondary">
-          <p>
-            DISH streams live TV, including football, to seatback screens on Starlink aircraft on
-            domestic flights through Super Bowl LXI in February 2027.
-          </p>
+          <p>{liveTvSaid()}</p>
           <p className="text-muted">
             Sources:{" "}
             <a
@@ -195,9 +221,10 @@ export default function LiveTvPage({
         )}
         {(LIVE_TV_TARGET_FACT || site.features.fleetPage) && (
           <p className="mt-4 text-sm leading-relaxed text-muted">
-            {LIVE_TV_TARGET_FACT && (
+            {LIVE_TV_TARGET_FACT && LIVE_TV_TARGET_STAMP && (
               <>
-                United's own figures: {LIVE_TV_TARGET_FACT.fact}{" "}
+                United's own figures, {LIVE_TV_TARGET_STAMP.label}{" "}
+                {formatFactDate(LIVE_TV_TARGET_STAMP.date)}: {LIVE_TV_TARGET_FACT.fact}{" "}
                 <a
                   href={LIVE_TV_TARGET_FACT.source.url}
                   target="_blank"
@@ -206,7 +233,7 @@ export default function LiveTvPage({
                 >
                   Source
                 </a>
-                .
+                .{passedGoalSuffix(LIVE_TV_TARGET_FACT)}
               </>
             )}
             {site.features.fleetPage && (

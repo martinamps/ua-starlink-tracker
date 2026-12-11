@@ -1,12 +1,19 @@
 import type React from "react";
 import { type SiteConfig, siteAirline } from "../airlines/registry";
+import { shopExitLinesPhrase } from "../database/shop-exit";
 import { type TailEvidenceInput, isEquipped, tailEvidence } from "../database/sql/equipped";
 import { ADSB_SWEEP_INTERVAL_MS } from "../scripts/adsb-sweep";
 import { ALASKA_TRACKER_INTERVAL_MS } from "../scripts/alaska-tracker";
 import { UNITED_DAILY_CHECK_BUDGET } from "../scripts/united-check-budget";
 import { ONBOARD_CHECK_NOTICE } from "../server/passenger-report-fields";
+import { SPEED_CHECK_NOTICE } from "../server/speed-check";
+import {
+  FLIGHT_SCORE_ANCHOR,
+  type FlightScoreFigures,
+  FlightScoreLine,
+} from "./check-flight/flight-score";
 import type { Link } from "./layout";
-import { PageHeader, PageShell, Section } from "./layout";
+import { PageHeader, PageShell, Section, independenceSentence } from "./layout";
 import { longDate } from "./ui/format";
 
 interface MethodologyPageProps {
@@ -14,6 +21,8 @@ interface MethodologyPageProps {
   lastUpdated: string;
   /** The site runs the automatic onboard check for Starlink connections. */
   onboardCheck?: boolean;
+  /** United's stored flight score, quoted in its passage; absent when none may be. */
+  flightScore?: FlightScoreFigures;
   pageLinks?: Link[];
   currentPath?: string;
 }
@@ -77,7 +86,7 @@ const SOURCES: Record<string, DataSource[]> = {
       name: "Flightradar24 fleet and schedules",
       cadence: "fleet daily, schedules continuously",
       detail:
-        "The fleet list gives us the total and each aircraft's type. Schedules tell us which aircraft flies which flight.",
+        "The fleet list gives us the total and each aircraft's type. Schedules tell us which aircraft flies which flight, and when a listed aircraft leaves a Starlink installation line on a ferry flight.",
     },
     {
       // The sweep covers United only. Its sightings feed the shadow check of
@@ -152,6 +161,8 @@ export interface ReportedCase {
   evidence: TailEvidenceInput;
   until: string;
   shown: string;
+  /** For a counted case that ends by itself: what ends it, after the count's words. */
+  ends?: string;
 }
 
 const UNREAD_LISTING = { verified_wifi: null };
@@ -180,12 +191,26 @@ export const UA_REPORTED_CASES: readonly ReportedCase[] = [
     until: "the note lapses or our checks read Starlink on it",
     shown: "Its own page says where it is being fitted.",
   },
+  {
+    // sql/equipped.ts, evidence 7: it outranks a settled reading of another
+    // system, so the case carries one, and the five days are its own end.
+    when: `Our own flight data shows it leaving a Starlink installation line on a ferry flight within three days of the listing, from a line where every such departure we have measured turned out to have Starlink (${shopExitLinesPhrase()})`,
+    readme: `the tracker's own flight data shows it leaving a Starlink installation line on a ferry flight within three days of the listing, from a line where every such departure measured so far turned out to have Starlink (${shopExitLinesPhrase()}), for five days from that flight`,
+    evidence: {
+      listed: { verified_wifi: "Thales" },
+      fleet: { starlink_status: "negative" },
+      shopExit: true,
+    },
+    until: "our checks read Starlink on it",
+    shown: 'The newly equipped page lists it as "Not confirmed".',
+    ends: "for five days from that flight, even while our checks still read another Wi-Fi system. If our checks have not confirmed Starlink on it by the end of those five days, it comes out of the count, and if they had not read Starlink on it at all, its pages say the count was taken back. A ferry that a later lookup, made before it was due, no longer lists ends the count at once",
+  },
 ];
 
 /** The words the tail pages and the newly-equipped page use for each side. */
 export function reportedCaseSentence(c: ReportedCase): string {
   return isEquipped(tailEvidence(c.evidence))
-    ? `${c.when}: it is in our count, shown as "Yes, not yet verified".`
+    ? `${c.when}: it is in our count, shown as "Yes, not yet verified"${c.ends ? `, ${c.ends}` : ""}.`
     : `${c.when}: it is not in our count until ${c.until}. ${c.shown}`;
 }
 
@@ -242,6 +267,18 @@ const CHECKS: Record<
   },
 };
 
+/**
+ * What United's flight score compares, in the words of the five-day report.
+ * The flight pages' accuracy line links here (#flight-score), so a reader
+ * learns what "expected" and "United showed" mean and what the score leaves out.
+ */
+export const UA_FLIGHT_SCORE_PASSAGE = [
+  `"Expected" is our last reading, on United's site, of the plane listed for the flight.`,
+  "We check each flight in the last day or two before it leaves, so a plane swapped in after that isn't seen.",
+  "The flights scored are the ones our checker picks, to re-check planes we know and to find new ones: not every United flight.",
+  "Both readings are United's site, not what passengers got on board.",
+].join(" ");
+
 /** True when SOURCES documents this airline — the /methodology handler 404s
  * otherwise, so a feature gate flipped on without content can't silently
  * render an empty-source page. */
@@ -257,6 +294,7 @@ export default function MethodologyPage({
   site,
   lastUpdated,
   onboardCheck = false,
+  flightScore,
   pageLinks,
   currentPath,
 }: MethodologyPageProps) {
@@ -313,6 +351,17 @@ export default function MethodologyPage({
         </Prose>
       </Section>
 
+      {cfg.code === "UA" && (
+        <Section title="How we score our flight answers" id={FLIGHT_SCORE_ANCHOR}>
+          <Prose>
+            {flightScore && (
+              <FlightScoreLine figures={flightScore} withLink={false} className="text-primary" />
+            )}
+            <p>{UA_FLIGHT_SCORE_PASSAGE}</p>
+          </Prose>
+        </Section>
+      )}
+
       <Section title="How fresh it is">
         <Prose>
           <p>
@@ -347,6 +396,10 @@ export default function MethodologyPage({
               {ONBOARD_CHECK_NOTICE.kept} {ONBOARD_CHECK_NOTICE.use}
             </p>
             <p>{ONBOARD_CHECK_NOTICE.banner}</p>
+            <p>{SPEED_CHECK_NOTICE.what}</p>
+            <p>
+              {SPEED_CHECK_NOTICE.kept} {SPEED_CHECK_NOTICE.shown}
+            </p>
           </Prose>
         </Section>
       )}
@@ -375,6 +428,8 @@ export default function MethodologyPage({
               /data/starlink-tails.csv
             </a>
             .
+            {cfg.verifierBackend === "united" &&
+              " Its dates are UTC days, and each is the found date the newly equipped log and the plane's own page give. Their other dates for a plane that left a Starlink fit line, such as the ferry out and the day we counted it, are that line's local days."}
           </p>
         </Prose>
       </Section>
@@ -400,6 +455,9 @@ export default function MethodologyPage({
             </a>{" "}
             is public.
           </p>
+          {/* The site bar's line is marked out of search snippets; this is the
+              one place a page says it in its own text. */}
+          <p>{independenceSentence(site)}</p>
         </Prose>
       </Section>
     </PageShell>

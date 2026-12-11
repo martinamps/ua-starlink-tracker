@@ -1,65 +1,31 @@
-import { Fragment } from "react";
+import { Fragment, type ReactNode } from "react";
 import { aircraftName } from "../../airlines/aircraft-families";
 import { TYPE_DISPLAY } from "../../airlines/aircraft-pages";
 import { AIRLINES } from "../../airlines/registry";
+import { likelyShopExitOf, shopExitTimelineOf } from "../../database/shop-exit";
 import type {
   FleetMovement,
   FleetProgressRow,
   FleetProgressTailRow,
+  LikelyShopExitRow,
   SheetModNote,
+  ShopExitRow,
 } from "../../types";
+import { STATION_NAMES, stationPhrase } from "../../utils/mod-stations";
 import { utcToday } from "../../utils/sheet-mod-note";
 import { EYEBROW, H2, LINK, PANEL, SECTION_WIDE, StatValue } from "../layout";
+import {
+  LIKELY_ID,
+  LIKELY_TITLE,
+  LikelyShopExitLine,
+  LikelyShopExitNote,
+  ShopExitTimelineLine,
+} from "../shop-exit-timeline";
+import { EYEBROW_TEXT } from "../ui/box-classes";
 import { capitalize, fmt, monthDay, pct, shortDate } from "../ui/format";
 import { Meter } from "../ui/meter";
 
 export type PipelineMap = Map<string, FleetProgressTailRow>;
-
-// Mod-line stations as the progress sheets abbreviate them. Only entries we're
-// sure of — an unlisted code renders as the bare code rather than a guess.
-const STATION_NAMES: Record<string, string> = {
-  MLB: "Melbourne, FL",
-  MIA: "Miami, FL",
-  LCQ: "Lake City, FL",
-  BFM: "Mobile, AL",
-  GSO: "Greensboro, NC",
-  RFD: "Rockford, IL",
-  MCO: "Orlando, FL",
-  IAB: "Wichita, KS",
-  PNS: "Pensacola, FL",
-  GYR: "Goodyear, AZ",
-  ROW: "Roswell, NM",
-  ILN: "Wilmington, OH",
-  INT: "Winston-Salem, NC",
-  SAL: "San Salvador, El Salvador",
-  BQN: "Aguadilla, Puerto Rico",
-  XMN: "Xiamen, China",
-  HKG: "Hong Kong",
-  GIG: "Rio de Janeiro, Brazil",
-  SFO: "San Francisco, CA",
-  LAX: "Los Angeles, CA",
-  IAH: "Houston, TX",
-  EWR: "Newark, NJ",
-  ORD: "Chicago, IL",
-  GUM: "Guam",
-  MDE: "Medellín, Colombia",
-  PEK: "Beijing, China",
-  SIN: "Singapore",
-  FTW: "Fort Worth, TX",
-  AMA: "Amarillo, TX",
-  VCV: "Victorville, CA",
-  CWF: "Lake Charles, LA",
-  SAT: "San Antonio, TX",
-  TPA: "Tampa, FL",
-  PDX: "Portland, OR",
-};
-
-// "MLB (Melbourne, FL)" — the code stays first so the vocabulary gets taught,
-// not replaced; an unknown code renders bare.
-function stationPhrase(code: string): string {
-  const name = STATION_NAMES[code];
-  return name ? `${code} (${name})` : code;
-}
 
 /** "MLB Melbourne, FL · MIA Miami, FL" for every decodable code in `codes`:
  * mobile has no hover, so each code painted on a chip is spelled out once. */
@@ -196,46 +162,107 @@ function movementText(m: FleetMovement): string {
   }
 }
 
+/**
+ * A panel that /fleet folds behind its heading on a phone. Open in the HTML,
+ * as a crawler and a page with no script read it; the fleet bundle closes
+ * every `data-fold-narrow` fold under 768 px (src/client/entries/fleet.ts),
+ * so the hangar below isn't pushed screens down by lists most visitors skip.
+ * A wider screen starts it open. Its heading still folds it there, so the
+ * count and the plus (a cross while open) show at every width: a list closed
+ * by a click must say it holds rows and opens again.
+ */
+export function FoldNarrowPanel({
+  title,
+  count,
+  id,
+  children,
+}: {
+  title: string;
+  /** What the folded panel holds, beside its title: "26 aircraft". */
+  count: string;
+  id?: string;
+  children: ReactNode;
+}) {
+  return (
+    <details id={id} open data-fold-narrow="" className={`${PANEL} mt-4 group/fold`}>
+      <summary className="flex cursor-pointer list-none items-baseline justify-between gap-3 group-open/fold:mb-3 [&::-webkit-details-marker]:hidden">
+        <span className={EYEBROW_TEXT}>{title}</span>{" "}
+        <span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-accent">
+          <span className="tabular-nums">{count}</span>
+          <svg
+            className="h-3.5 w-3.5 transition-transform group-open/fold:rotate-45"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            aria-hidden="true"
+          >
+            <path
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              strokeWidth={2}
+              d="M12 6v6m0 0v6m0-6h6m-6 0H6"
+            />
+          </svg>
+        </span>
+      </summary>{" "}
+      {children}
+    </details>
+  );
+}
+
+const plural = (n: number, one: string, many: string) => `${fmt(n)} ${n === 1 ? one : many}`;
+
 export function MovementsPanel({
   movements,
   anchorBase = "",
-}: { movements: FleetMovement[]; anchorBase?: string }) {
-  return (
+  foldNarrow = false,
+}: {
+  movements: FleetMovement[];
+  anchorBase?: string;
+  /** Folded behind its heading on a phone (/fleet's pipeline). */
+  foldNarrow?: boolean;
+}) {
+  const body =
+    movements.length === 0 ? (
+      <p className="text-sm text-muted">No aircraft moved through the pipeline.</p>
+    ) : (
+      <ul className="space-y-1 max-w-xl">
+        {movements.map((m) => {
+          const glyph = MOVEMENT_GLYPH[m.kind];
+          return (
+            <Fragment key={`${m.tail}-${m.kind}-${m.date}`}>
+              <li>
+                <a
+                  href={`${anchorBase}#t-${m.tail}`}
+                  className="flex items-baseline gap-2 px-2 py-1 rounded text-sm hover:bg-surface-elevated transition-colors group"
+                >
+                  <span aria-hidden="true" className={`w-4 text-center shrink-0 ${glyph.cls}`}>
+                    {glyph.ch}
+                  </span>{" "}
+                  <span className="font-mono text-xs text-primary group-hover:text-accent transition-colors w-16 shrink-0">
+                    {m.tail}
+                  </span>{" "}
+                  <span className="text-muted w-20 truncate hidden sm:inline shrink-0">
+                    {sheetTypeName(m.type_code)}
+                  </span>{" "}
+                  <span className="text-secondary min-w-0 flex-1 sm:truncate">
+                    {movementText(m)}
+                  </span>{" "}
+                  <span className="text-muted shrink-0 tabular-nums">{monthDay(m.date)}</span>
+                </a>
+              </li>{" "}
+            </Fragment>
+          );
+        })}
+      </ul>
+    );
+  return foldNarrow ? (
+    <FoldNarrowPanel title="Last 14 days" count={plural(movements.length, "change", "changes")}>
+      {body}
+    </FoldNarrowPanel>
+  ) : (
     <div className={`${PANEL} mt-4`}>
-      <div className={EYEBROW}>Last 14 days</div>{" "}
-      {movements.length === 0 ? (
-        <p className="text-sm text-muted">No aircraft moved through the pipeline.</p>
-      ) : (
-        <ul className="space-y-1 max-w-xl">
-          {movements.map((m) => {
-            const glyph = MOVEMENT_GLYPH[m.kind];
-            return (
-              <Fragment key={`${m.tail}-${m.kind}-${m.date}`}>
-                <li>
-                  <a
-                    href={`${anchorBase}#t-${m.tail}`}
-                    className="flex items-baseline gap-2 px-2 py-1 rounded text-sm hover:bg-surface-elevated transition-colors group"
-                  >
-                    <span aria-hidden="true" className={`w-4 text-center shrink-0 ${glyph.cls}`}>
-                      {glyph.ch}
-                    </span>{" "}
-                    <span className="font-mono text-xs text-primary group-hover:text-accent transition-colors w-16 shrink-0">
-                      {m.tail}
-                    </span>{" "}
-                    <span className="text-muted w-20 truncate hidden sm:inline shrink-0">
-                      {sheetTypeName(m.type_code)}
-                    </span>{" "}
-                    <span className="text-secondary min-w-0 flex-1 sm:truncate">
-                      {movementText(m)}
-                    </span>{" "}
-                    <span className="text-muted shrink-0 tabular-nums">{monthDay(m.date)}</span>
-                  </a>
-                </li>{" "}
-              </Fragment>
-            );
-          })}
-        </ul>
-      )}
+      <div className={EYEBROW}>Last 14 days</div> {body}
     </div>
   );
 }
@@ -248,8 +275,10 @@ export function FittingPanel({
 }: { fitting: SheetModNote[]; anchorBase?: string }) {
   if (fitting.length === 0) return null;
   return (
-    <div className={`${PANEL} mt-4`}>
-      <div className={EYEBROW}>In the hangar, per the fleet sheet's notes</div>{" "}
+    <FoldNarrowPanel
+      title="In the hangar, per the fleet sheet's notes"
+      count={plural(fitting.length, "aircraft", "aircraft")}
+    >
       <ul className="grid sm:grid-cols-2 gap-x-6 gap-y-1">
         {fitting.map((n) => (
           <Fragment key={n.tail}>
@@ -278,7 +307,102 @@ export function FittingPanel({
       <p className="text-xs text-muted mt-2 text-pretty">
         Dates are the sheet's own estimates. None of these aircraft is in our count.
       </p>
-    </div>
+    </FoldNarrowPanel>
+  );
+}
+
+/**
+ * United planes counted on a ferry out of a fit line in the last 14 days, one
+ * line each with the ferry, the day we counted it and the day our checks of
+ * united.com first read Starlink on it. A count taken back is not here.
+ */
+export function ShopExitPanel({
+  exits,
+  anchorBase = "",
+  nowSec,
+}: { exits: ShopExitRow[]; anchorBase?: string; nowSec?: number }) {
+  const rows = exits.flatMap((r) => {
+    const timeline = shopExitTimelineOf(r);
+    return timeline ? [{ row: r, timeline }] : [];
+  });
+  if (rows.length === 0) return null;
+  return (
+    <FoldNarrowPanel
+      title="Left the fit line, last 14 days"
+      count={plural(rows.length, "aircraft", "aircraft")}
+    >
+      <ul className="space-y-1">
+        {rows.map(({ row, timeline }) => (
+          <Fragment key={row.tail}>
+            <li className="flex items-baseline gap-2 px-2 py-1 text-sm">
+              <a
+                href={`${anchorBase}#t-${row.tail}`}
+                className="font-mono text-xs text-primary hover:text-accent transition-colors w-16 shrink-0"
+              >
+                {row.tail}
+              </a>{" "}
+              <span className="text-muted w-20 truncate hidden sm:inline shrink-0">
+                {row.aircraft ? aircraftName(row.aircraft) : ""}
+              </span>{" "}
+              <span className="text-secondary min-w-0 flex-1">
+                <ShopExitTimelineLine timeline={timeline} nowSec={nowSec} />
+              </span>
+            </li>{" "}
+          </Fragment>
+        ))}
+      </ul>{" "}
+      <p className="text-xs text-muted mt-2 text-pretty">
+        Each is in our count on the fleet sheet's listing and its ferry out of the line, seen in our
+        flight data. Dates are the fit line's local day. The last is the day our own check first
+        read Starlink, which can be days after the airline's site first showed it.
+      </p>
+    </FoldNarrowPanel>
+  );
+}
+
+/**
+ * United planes our flight data saw leave a fit line that no list names yet
+ * (getLikelyShopExits): likely Starlink, never counted. Its view is counted
+ * when it comes on a screen (client/view-count.ts, part `likely`).
+ */
+export function LikelyExitPanel({
+  exits,
+  anchorBase = "",
+  nowSec,
+}: { exits: LikelyShopExitRow[]; anchorBase?: string; nowSec?: number }) {
+  const rows = exits.flatMap((r) => {
+    const likely = likelyShopExitOf(r);
+    return likely ? [{ row: r, likely }] : [];
+  });
+  if (rows.length === 0) return null;
+  return (
+    <FoldNarrowPanel
+      id={LIKELY_ID}
+      title={LIKELY_TITLE}
+      count={plural(rows.length, "aircraft", "aircraft")}
+    >
+      <ul className="space-y-1">
+        {rows.map(({ row, likely }) => (
+          <Fragment key={row.tail}>
+            <li className="flex items-baseline gap-2 px-2 py-1 text-sm">
+              <a
+                href={`${anchorBase}#t-${row.tail}`}
+                className="font-mono text-xs text-primary hover:text-accent transition-colors w-16 shrink-0"
+              >
+                {row.tail}
+              </a>{" "}
+              <span className="text-muted w-20 truncate hidden sm:inline shrink-0">
+                {row.aircraft ? aircraftName(row.aircraft) : ""}
+              </span>{" "}
+              <span className="text-secondary min-w-0 flex-1">
+                <LikelyShopExitLine likely={likely} nowSec={nowSec} />
+              </span>
+            </li>{" "}
+          </Fragment>
+        ))}
+      </ul>{" "}
+      <LikelyShopExitNote />
+    </FoldNarrowPanel>
   );
 }
 
@@ -371,20 +495,27 @@ export function InstallPipelineSection({
   tails,
   movements,
   fitting = [],
+  shopExits = [],
+  likelyExits = [],
 }: {
   progress: FleetProgressRow[];
   tails: FleetProgressTailRow[];
   movements: FleetMovement[];
   fitting?: SheetModNote[];
+  /** Planes counted on their ferry out of a fit line (FleetPageData.shopExits). */
+  shopExits?: ShopExitRow[];
+  /** Planes seen leaving a fit line that no list names (FleetPageData.likelyExits). */
+  likelyExits?: LikelyShopExitRow[];
 }) {
   const totals = progress.filter((r) => r.type_code === "Totals");
   if (totals.length === 0) {
-    // The hangar notes come from the fleet sheet, not the progress workbook,
-    // so they stand without it.
-    if (fitting.length === 0) return null;
+    // The hangar notes come from the fleet sheet and the exits from our own
+    // flight data, not the progress workbook, so they stand without it.
+    if (fitting.length === 0 && shopExits.length === 0 && likelyExits.length === 0) return null;
     return (
       <section className={SECTION_WIDE}>
-        <h2 className={H2}>Install pipeline</h2> <FittingPanel fitting={fitting} />
+        <h2 className={H2}>Install pipeline</h2> <ShopExitPanel exits={shopExits} />{" "}
+        <LikelyExitPanel exits={likelyExits} /> <FittingPanel fitting={fitting} />
       </section>
     );
   }
@@ -506,8 +637,9 @@ export function InstallPipelineSection({
           )}
         </div>
       )}{" "}
+      <ShopExitPanel exits={shopExits} /> <LikelyExitPanel exits={likelyExits} />{" "}
       <FittingPanel fitting={fitting} />{" "}
-      {tails.length > 0 && <MovementsPanel movements={movements} />}{" "}
+      {tails.length > 0 && <MovementsPanel movements={movements} foldNarrow />}{" "}
       {stations && <p className="text-xs text-muted mt-3">Install stations: {stations}</p>}
     </section>
   );

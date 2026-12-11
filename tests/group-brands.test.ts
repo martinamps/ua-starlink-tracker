@@ -5,6 +5,7 @@
  */
 
 import { beforeAll, describe, expect, test } from "bun:test";
+import { passedGoalSuffix } from "../src/airlines/fact-goal";
 import {
   type BrandLine,
   brandAnchor,
@@ -208,7 +209,7 @@ describe("each airline in the group", () => {
           expect(line.own, name).toContain(
             `${speaker ?? brandLines(entry)[0].name}'s announcement of ${formatFactDate(line.fact.asOf as string)} names it: `
           );
-          expect(line.own, name).toEndWith(line.fact.fact);
+          expect(line.own, name).toEndWith(`${line.fact.fact}${passedGoalSuffix(line.fact)}`);
           continue;
         }
         checked++;
@@ -218,9 +219,10 @@ describe("each airline in the group", () => {
         if (line.kind === "flying") {
           // The answer first, then the lookup's own fact, whole. "Part of
           // its fleet" is said only of a standing that is still installing.
-          expect(line.own, name).toEndWith(info.fact);
+          const said = info.date_passed ? `${info.fact} ${info.date_passed}` : info.fact;
+          expect(line.own, name).toEndWith(said);
           expect(info.status, name).toBe("installing");
-          expect(line.own, name).toBe(`Yes, on part of its fleet. ${info.fact}`);
+          expect(line.own, name).toBe(`Yes, on part of its fleet. ${said}`);
         } else expect(line.own, name).toStartWith(`${info.lead.replace(info.airline, name)}.`);
         // "Its group's plan" exactly where the lookup's caveat says so.
         expect(line.own.includes("The plan is its group's."), name).toBe(
@@ -595,7 +597,7 @@ describe("the dated rows read on a phone", () => {
     }
     expect(seen).toBeGreaterThan(0);
     const emirates = words(await page("emirates"));
-    expect(emirates).toContain("Earlier target · Emirates expects about 150 aircraft");
+    expect(emirates).toContain("Earlier target · Emirates said on January 28, 2026, through its");
   });
 });
 
@@ -723,7 +725,7 @@ describe("the panel says one state for one airline, in a reader's words", () => 
       ""
     );
     const announced = words(groupRowOf(panel, "Frontier"));
-    expect(announced).toContain("From 2027");
+    expect(announced).toContain("Announced for 2027");
     expect(announced).toContain("Cebu Pacific, Frontier, Wizz Air");
     // A data-alone sentence shows only while one brand's own line is open,
     // and quotes Cebu Pacific's fact, with its year, as Cebu Pacific's.
@@ -770,7 +772,7 @@ describe("the panel says one state for one airline, in a reader's words", () => 
     const indigo = AIRLINE_FACTS.find((e) => e.slug === "cebu-pacific-indigo");
     if (!indigo) throw new Error("no cebu-pacific-indigo entry");
     const [, tail] = (indigo.headline as string).split(" — ");
-    expect(tail).toBe("Frontier, Wizz Air & Cebu Pacific From 2027");
+    expect(tail).toBe("Frontier, Wizz Air & Cebu Pacific Announced for 2027");
     for (const name of ["Volaris", "JetSMART"]) expect(tail).not.toContain(name);
     // The entry's own code answers under its one airline's name, not the page's.
     expect(untrackedAirlineInfo("5J100")?.airline).toBe("Cebu Pacific");

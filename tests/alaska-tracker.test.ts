@@ -3,7 +3,7 @@
 // read it. Fixture mirrors the live markup (ninja_table, 2026-10).
 
 import type { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SHEET_CODE_TO_FAMILY, newestOfficial } from "../src/airlines/aircraft-pages";
 import {
@@ -44,7 +44,13 @@ import { makeSyntheticDb } from "./helpers";
 
 // Chart and listing dates hang off the real clock, since the pages read it: a
 // fixed date would walk out of the chart's age bound as the calendar moves.
-const day = (offset: number) => utcDay(Date.now() + offset * 86400_000);
+// The clock is read once, when the file loads, and held there while its tests
+// run. Left running, a UTC midnight between the load and a test made "a date
+// tomorrow" that day's date, and the sync stored the chart it should refuse.
+const LOADED_MS = Date.now();
+beforeAll(() => setSystemTime(new Date(LOADED_MS)));
+afterAll(() => setSystemTime());
+const day = (offset: number) => utcDay(LOADED_MS + offset * 86400_000);
 const chartDate = day(-30);
 const NAMED_BEFORE_CHART = day(-60);
 const NAMED_AFTER_CHART = day(-10);
@@ -410,11 +416,12 @@ describe("Alaska's own chart beside the named tails", () => {
     expect(programmeHeadlineWithChart(db, "UA")).toBeNull();
   });
 
-  test("a chart older than the newest named tail shows but does not lead", async () => {
+  // The larger figure leads, whatever day each was found: a chart older than
+  // the newest named tail once stepped aside, and the headline fell the day
+  // one more tail was named.
+  test("a chart that counts more leads, older than the newest named tail or not", async () => {
     const fresh = programmeHeadlineWithChart(await seeded(NAMED_BEFORE_CHART), "AS");
     const stale = programmeHeadlineWithChart(await seeded(NAMED_AFTER_CHART), "AS");
-    expect(fresh?.airlineCount?.leads).toBe(true);
-    expect(stale?.airlineCount?.leads).toBe(false);
     for (const h of [fresh, stale]) {
       if (!h?.airlineCount) throw new Error("chart missing");
       const lead = leadCount({
@@ -422,8 +429,10 @@ describe("Alaska's own chart beside the named tails", () => {
         totalCount: h.total,
         airlineCount: h.airlineCount,
       });
-      expect(lead.n).toBe(h.airlineCount.leads ? h.airlineCount.connected : h.equipped);
-      expect(lead.total).toBe(h.airlineCount.leads ? h.airlineCount.total : h.total);
+      expect(lead.own).toBe(h.airlineCount);
+      expect(lead.n).toBe(h.airlineCount.connected);
+      expect(lead.n).toBeGreaterThan(h.equipped);
+      expect(lead.total).toBe(h.airlineCount.total);
     }
   });
 
@@ -443,7 +452,7 @@ describe("Alaska's own chart beside the named tails", () => {
       expect(stat).toContain("Alaska&#x27;s own count");
       expect(stat).toContain(ownCountAsOf(chart));
       expect(stat).toContain(chart.url);
-      expect(stat).toMatch(chart.leads ? /We can name/ : /own count<\/a> is/);
+      expect(stat).toMatch(/We can name/);
       expect(html).toContain("Named by tail:");
       expect(unnamedSentence(AIRLINES.AS, chart)).toMatch(
         /^Alaska counts \d+ 737 MAX 9s? that we don't name/
@@ -602,13 +611,20 @@ describe("a hostile chart never leads", () => {
     };
   }
 
-  /** The title, the H1 and the badge carry our named count, whatever the chart says. */
+  /** The title and the H1 give the count the panel leads with: Alaska's,
+   * named as Alaska's, only where its chart passes every bound and leads;
+   * else ours. The badge, with no room for an owner, keeps our count. */
   function expectOursWhereNoRoom(s: Awaited<ReturnType<typeof surfaces>>, db: Database): void {
     const h = programmeHeadline(db, "AS");
     if (!h) throw new Error("no programme headline");
     const ours = `${h.equipped} of ${h.total}`;
-    expect(s.title).toContain(ours);
-    expect(s.h1).toContain(ours);
+    const chart = programmeHeadlineWithChart(db, "AS")?.airlineCount;
+    const lead = chart ? `${chart.connected} of ${chart.total}` : ours;
+    for (const text of [s.title, s.h1]) {
+      expect(text).toContain(lead);
+      if (chart) expect(text).toContain("per Alaska");
+      else expect(text).not.toContain("per Alaska");
+    }
     expect(s.badge).toContain(ours);
   }
 
@@ -621,10 +637,10 @@ describe("a hostile chart never leads", () => {
     expect(s.home).not.toContain("alert(1)");
   }
 
-  test("a good chart leads the panel with its owner and date; title, H1 and badge stay ours", async () => {
+  test("a good chart leads the panel, title and H1 with its owner, the description with its date; the badge stays ours", async () => {
     const db = await site();
     const chart = programmeHeadlineWithChart(db, "AS")?.airlineCount;
-    if (!chart?.leads) throw new Error("the good chart should lead");
+    if (!chart) throw new Error("the good chart should lead");
     const s = await surfaces(db);
     expectOursWhereNoRoom(s, db);
     const theirs = `${chart.connected} of ${chart.total}`;
@@ -639,7 +655,7 @@ describe("a hostile chart never leads", () => {
     expect(s.cite).toContain(theirs);
     expect(s.cite).toContain("Alaska's own count, as of");
     expect(s.llms).toContain(`${theirs} ${ownCountAsOf(chart)}`);
-    for (const text of [s.title, s.h1, s.badge]) expect(text).not.toContain(theirs);
+    expect(s.badge).not.toContain(theirs);
   });
 
   // [name, the page the tracker reads next, whether that read is refused outright]

@@ -3,7 +3,7 @@
  * server-rendered route page and the planner's browser bundle so the two
  * never phrase a row differently. No JSX: browser bundles import it.
  */
-import type { RouteFlightBoard, RouteFlightRow } from "../api/route-flights";
+import type { RouteFleetShare, RouteFlightBoard, RouteFlightRow } from "../api/route-flights";
 import { fmt, probTier } from "./ui/format";
 import { PROB_TIER_TONE, type Tone } from "./ui/tone-classes";
 
@@ -38,8 +38,19 @@ export function recentFlights(r: Pick<RouteFlightRow, "n_observations">): string
   return `${fmt(n)} flight${n === 1 ? "" : "s"}, weighted to recent`;
 }
 
+/** "mainline 737/787 fleet, per Alaska": a band's share, and whose count it is. */
+export const fleetLabel = (f: RouteFleetShare): string =>
+  `${f.band} fleet${f.per ? `, per ${f.per}` : ""}`;
+
+/** "its flights and Alaska's chart": a leg's own departures, the rest priced
+ * at the airline's chart. */
+export const flownLabel = (f: NonNullable<RouteFlightRow["flown_share"]>): string =>
+  `its flights and ${f.per}'s chart`;
+
 /** What the forecast rests on, under the big cell. */
 export function oddsBasis(row: RouteFlightRow): string {
+  if (row.fleet_share) return fleetLabel(row.fleet_share);
+  if (row.flown_share) return flownLabel(row.flown_share);
   return row.basis === "aircraft_type" ? "by type" : recentFlights(row);
 }
 

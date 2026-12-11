@@ -23,6 +23,7 @@ import type {
   ReportedInstall,
   SheetModNote,
 } from "../types";
+import { type NoVerifiableFlightReason, noVerifiableFlightReason } from "../utils/constants";
 import { excludeMassWriteDays } from "../utils/install-rate";
 import { modNoteHolds, utcToday } from "../utils/sheet-mod-note";
 import {
@@ -37,7 +38,23 @@ import {
   isBulkRow,
 } from "./database";
 import { getSheetModNote, getSheetModNotes } from "./sheet-mod-notes";
-import { equippedTier, isEquipped, tailEvidence } from "./sql/equipped";
+import {
+  type ShopExitColumns,
+  type ShopExitFacts,
+  type ShopExitTimeline,
+  type ShopExitTimelineColumns,
+  shopExitFactsOf,
+  shopExitTimelineOf,
+} from "./shop-exit";
+import {
+  equippedTier,
+  foundDay,
+  isEquipped,
+  shopExitColumnsSql,
+  shopExitSql,
+  shopExitTimelineColumnsSql,
+  tailEvidence,
+} from "./sql/equipped";
 import { isCleanAirportPair } from "./sql/fragments";
 import { DAY_SEC, TRAILING_WINDOW_DAYS, TRAILING_WINDOW_SEC, unixNow } from "./sql/windows";
 
@@ -81,12 +98,19 @@ interface TailClassInput {
   reported: boolean;
   /** The sheet's hangar note holds for the tail (modNoteHolds). */
   inMod?: boolean;
+  /** The listing's shop exit counts (shopExitSql). */
+  shopExit?: boolean;
 }
 
 /** The page's answer tier, over the one evidence ranking. An equipped tail's
  * tier is equippedTier, as on the /fleet grid and in the feeds. */
 export function classifyTail(i: TailClassInput): TailAnswerKind {
-  const evidence = tailEvidence({ listed: i.listing, fleet: i.fleet, inMod: i.inMod });
+  const evidence = tailEvidence({
+    listed: i.listing,
+    fleet: i.fleet,
+    inMod: i.inMod,
+    shopExit: i.shopExit,
+  });
   if (isEquipped(evidence)) {
     return equippedTier({
       listedVerified: evidence === "verified",
@@ -216,6 +240,13 @@ export interface TailRecord {
   pipeline: FleetProgressTailRow | null;
   /** The fleet sheet's Starlink hangar note, only while the tail is not equipped. */
   fitting: SheetModNote | null;
+  /** The ferry out of a fit line that the count stands on, while it stands
+   * on that alone (sql/equipped.ts, evidence 7). */
+  shopExit: ShopExitFacts | null;
+  /** The account of a plane counted on its shop exit (shopExitTimelineOf),
+   * while it is equipped: the newly-equipped log dates such a plane by the fit
+   * line's day, so its own page does too. */
+  shopExitTimeline: ShopExitTimeline | null;
   firstFlight: FirstFlight | null;
   faa: FaaRegistryRow | null;
   indexable: boolean;
@@ -295,6 +326,115 @@ export function getLastAttempts(
   return new Map(rows.map((r) => [r.tail_number, { at: r.at, result: r.result }]));
 }
 
+interface CheckFlightState {
+  /** We hold a coming flight the verifier can look the tail up by. */
+  hasFlight: boolean;
+  /**
+   * With no such flight, why not: we hold no coming flight of the tail
+   * (no_coming_flight), only ones under an operator's callsign or with no
+   * number (callsign_only), or a numbered one dated after united.com's
+   * tomorrow (after_tomorrow). Null exactly when hasFlight.
+   */
+  reason: NoVerifiableFlightReason | null;
+  /** The newest stored departure time of the tail that has passed (unix sec); null with none. */
+  lastScheduledAt: number | null;
+}
+
+/**
+ * Whether United's verifier could try each tail now. It reaches a tail only
+ * through a coming flight united.com will answer for, and passes a due tail
+ * with none without a row, so a parked plane reads as a re-read that was
+ * missed. The test is the verifier's own pick (pickVerifiableFlight over the
+ * same table). Discovery asks the flight vendor itself and logs under the
+ * same source, so getLastAttempts can still move while this is false.
+ *
+ * The newest stored departure time that has passed dates the gap, roughly: it
+ * is a schedule time, archived or not yet, of any flight number, flown or
+ * not. Absent: an airline whose check is not united.com's.
+ */
+export function getCheckFlightStates(
+  db: Database,
+  airline: string,
+  tails: readonly string[],
+  nowSec = unixNow()
+): Map<string, CheckFlightState> {
+  const wanted = [...new Set(tails)];
+  if (AIRLINES[airline]?.verifierBackend !== "united" || wanted.length === 0) return new Map();
+  const marks = wanted.map(() => "?").join(", ");
+  const coming = db
+    .query(
+      `SELECT tail_number, flight_number, departure_airport, departure_time
+       FROM upcoming_flights
+       WHERE airline = ? AND departure_time > ? AND tail_number IN (${marks})
+       ORDER BY departure_time ASC`
+    )
+    .all(airline, nowSec, ...wanted) as Array<{
+    tail_number: string;
+    flight_number: string | null;
+    departure_airport: string;
+    departure_time: number;
+  }>;
+  const comingOf = new Map<string, typeof coming>();
+  for (const f of coming) {
+    const list = comingOf.get(f.tail_number);
+    if (list) list.push(f);
+    else comingOf.set(f.tail_number, [f]);
+  }
+  const left = db
+    .query(
+      `SELECT tail_number, MAX(at) AS at FROM (
+         SELECT tail_number, departed_at AS at FROM departure_log
+         WHERE airline = ? AND departed_at <= ? AND tail_number IN (${marks})
+         UNION ALL
+         SELECT tail_number, departure_time AS at FROM upcoming_flights
+         WHERE airline = ? AND departure_time <= ? AND tail_number IN (${marks})
+       )
+       GROUP BY tail_number`
+    )
+    .all(airline, nowSec, ...wanted, airline, nowSec, ...wanted) as Array<{
+    tail_number: string;
+    at: number;
+  }>;
+  const leftAt = new Map(left.map((r) => [r.tail_number, r.at]));
+  return new Map(
+    wanted.map((tail) => {
+      const reason = noVerifiableFlightReason(comingOf.get(tail) ?? [], nowSec);
+      return [
+        tail,
+        { hasFlight: reason === null, reason, lastScheduledAt: leftAt.get(tail) ?? null },
+      ];
+    })
+  );
+}
+
+/**
+ * getCheckFlightStates for those of `tails` the verifier re-checks: the ones
+ * with a listing row of the airline, whose schedule the flight updater keeps
+ * fresh. Any other tail is absent: we keep no schedule for it, so its stored
+ * flights say nothing either way.
+ */
+export function getListedCheckFlightStates(
+  db: Database,
+  airline: string,
+  tails: readonly string[],
+  nowSec = unixNow()
+): Map<string, CheckFlightState> {
+  const wanted = [...new Set(tails)];
+  if (AIRLINES[airline]?.verifierBackend !== "united" || wanted.length === 0) return new Map();
+  const listed = db
+    .query(
+      `SELECT DISTINCT TailNumber AS tail FROM starlink_planes
+       WHERE airline = ? AND TailNumber IN (${wanted.map(() => "?").join(", ")})`
+    )
+    .all(airline, ...wanted) as Array<{ tail: string }>;
+  return getCheckFlightStates(
+    db,
+    airline,
+    listed.map((r) => r.tail),
+    nowSec
+  );
+}
+
 /** The verifier's own readings of the tail: clean, and confirmed to be this plane. */
 function tailChecks(db: Database, airline: string, tail: string): TailChecks {
   const where = `tail_number = ? AND airline = ? AND ${TAIL_CHECK_WHERE}`;
@@ -340,20 +480,20 @@ export function getTailRecord(
   const row = db
     .query(
       `SELECT aircraft, OperatedBy AS operated_by, fleet, verified_wifi, verified_at,
-              DateFound AS found, sheet_gid
+              DateFound AS found, sheet_gid, ${shopExitColumnsSql("starlink_planes")},
+              ${shopExitTimelineColumnsSql("starlink_planes")}
        FROM starlink_planes WHERE TailNumber = ? AND airline = ?
        ORDER BY ${LISTING_ORDER} LIMIT 1`
     )
     .get(tail, airline) as
     | (Omit<TailListing, "foundApprox" | "ownDiscovery" | "origin"> & {
         sheet_gid: string | null;
-      })
+      } & ShopExitColumns &
+        ShopExitTimelineColumns)
     | null;
   if (!fleet && !row) return null;
 
-  const found = /^\d{4}-\d{2}-\d{2}/.test(row?.found ?? "")
-    ? (row?.found ?? "").slice(0, 10)
-    : null;
+  const found = foundDay(row?.found);
   const listing: TailListing | null = row
     ? {
         aircraft: row.aircraft,
@@ -381,6 +521,7 @@ export function getTailRecord(
     fleet,
     reported: reportedRow !== null,
     inMod: modNoteHolds(modNote, utcToday(nowSec * 1000)),
+    shopExit: row?.shop_exit === 1,
   });
   const equipped = kind === "verified" || kind === "listed";
   const fitting = equipped ? null : modNote;
@@ -408,6 +549,8 @@ export function getTailRecord(
     checks: tailChecks(db, airline, tail),
     pipeline,
     fitting,
+    shopExit: equipped ? shopExitFactsOf(row) : null,
+    shopExitTimeline: equipped ? shopExitTimelineOf(row) : null,
     firstFlight: equipped ? (getFirstFlights(db, [tail], airline)[0] ?? null) : null,
     faa: getFaaRegistryByTail(db, tail),
     indexable: tailIndexable(kind, pipeline !== null || (fitting !== null && !fitting.unsure)),
@@ -570,11 +713,17 @@ export function getTailIndex(db: Database, airline: string, nowSec = unixNow()):
   );
   const listings = new Map<
     string,
-    { verified_wifi: string | null; found: string | null; sheet_gid: string | null }
+    {
+      verified_wifi: string | null;
+      found: string | null;
+      sheet_gid: string | null;
+      shop_exit: number;
+    }
   >();
   for (const r of db
     .query(
-      `SELECT TailNumber AS tail, verified_wifi, DateFound AS found, sheet_gid
+      `SELECT TailNumber AS tail, verified_wifi, DateFound AS found, sheet_gid,
+              CASE WHEN ${shopExitSql("starlink_planes")} THEN 1 ELSE 0 END AS shop_exit
        FROM starlink_planes WHERE airline = ? ORDER BY TailNumber, ${LISTING_ORDER}`
     )
     .all(airline) as Array<{
@@ -582,6 +731,7 @@ export function getTailIndex(db: Database, airline: string, nowSec = unixNow()):
     verified_wifi: string | null;
     found: string | null;
     sheet_gid: string | null;
+    shop_exit: number;
   }>) {
     if (!listings.has(r.tail)) listings.set(r.tail, r);
   }
@@ -608,6 +758,7 @@ export function getTailIndex(db: Database, airline: string, nowSec = unixNow()):
         fleet: fleet.get(tail) ?? null,
         reported: reported.has(tail),
         inMod: fitting.has(tail),
+        shopExit: listing?.shop_exit === 1,
       });
       const equipped = kind === "verified" || kind === "listed";
       const day = /^\d{4}-\d{2}-\d{2}/.test(listing?.found ?? "")

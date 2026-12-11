@@ -12,7 +12,15 @@ import { fetchRecheck, sentAnswerStands } from "../live-recheck";
 import { onReady } from "../ready";
 import { type Shown, browserStore, rememberCheck } from "../recent-checks";
 import { wireShareControls } from "../share";
-import { type AnswerKind, answerKind, arrivedAnswerView } from "../view-count";
+import {
+  type AnswerKind,
+  answerKind,
+  arrivedAnswerView,
+  arrivedFresh,
+  arrivedUndatedView,
+  countExtensionLine,
+  countRouteLine,
+} from "../view-count";
 
 interface CheckFlightConfig extends Omit<AnswerContext, "zoneFor" | "nowSec"> {
   refresh: boolean;
@@ -61,6 +69,51 @@ function remember(config: CheckFlightConfig, shown: Shown): void {
   const doc = document as Document & { prerendering?: boolean };
   if (doc.prerendering) document.addEventListener("prerenderingchange", keep, { once: true });
   else keep();
+}
+
+/** The route line's link was followed on this view; counted once. */
+let opened = false;
+
+const freshArrival = () => {
+  try {
+    return arrivedFresh();
+  } catch {
+    return false;
+  }
+};
+
+/** The route line under the answer on the screen now, by what the answer said. */
+function routeLineAnswer(): "no" | "odds" | null {
+  const word = document
+    .querySelector("#flight-answer [data-route-next]")
+    ?.getAttribute("data-route-next");
+  return word === "no" || word === "odds" ? word : null;
+}
+
+/** The extension line beside the answer, when this screen shows it: a phone
+ * or a touch tablet is served the line hidden, and is never counted. */
+function extensionLineShown(): HTMLElement | null {
+  const line = document.getElementById("extension-line");
+  return line && getComputedStyle(line).display !== "none" ? line : null;
+}
+
+/** The extension line's store link was followed on this view; counted once. */
+let extensionOpened = false;
+
+function wireExtensionLine(): void {
+  const line = extensionLineShown();
+  if (!line) return;
+  const opened = (e: MouseEvent) => {
+    // A middle click opens it too; a right click only shows the menu.
+    if (e.type === "auxclick" && e.button !== 1) return;
+    if (extensionOpened || !(e.target as Element | null)?.closest?.("a")) return;
+    // On the shown count's rules: once per view, never on a reload or a step back.
+    if (!freshArrival()) return;
+    extensionOpened = true;
+    countExtensionLine("opened");
+  };
+  line.addEventListener("click", opened);
+  line.addEventListener("auxclick", opened);
 }
 
 function zoneLookup(zones: Record<string, string>): (airport: string) => string | undefined {
@@ -112,6 +165,18 @@ function refreshAnswer(
     });
 }
 
+/** The undated page's verdict, counted as a view like a dated answer. */
+function undatedView(): void {
+  const raw = document.getElementById("check-flight-undated")?.textContent;
+  if (!raw) return;
+  try {
+    const { kind } = JSON.parse(raw) as { kind?: AnswerKind };
+    if (kind) arrivedUndatedView(kind);
+  } catch {
+    // Not counted.
+  }
+}
+
 function init(): void {
   wireFlightSearchForms();
   // The dated page is the answer shared, so its title goes to the share sheet.
@@ -119,19 +184,35 @@ function init(): void {
   wireFlownReports();
   const answer = document.getElementById("flight-answer");
   answer?.addEventListener("click", (e) => {
+    const next = (e.target as Element | null)?.closest?.("[data-route-next] a");
+    const said = next && !opened ? routeLineAnswer() : null;
+    // On the shown count's rules: once per view, never on a reload or a step back.
+    if (said && freshArrival()) {
+      opened = true;
+      countRouteLine("opened", said);
+    }
     const link = (e.target as Element | null)?.closest?.("[data-watch]");
     const plausible = (window as unknown as { plausible?: (n: string, o: unknown) => void })
       .plausible;
     if (link && plausible)
       plausible("Watch", { props: { client: link.getAttribute("data-watch") } });
   });
+  undatedView();
+  wireExtensionLine();
   const raw = document.getElementById("check-flight-config")?.textContent;
   if (!raw) return;
   try {
     const config = JSON.parse(raw) as CheckFlightConfig;
     if (config.seen) remember(config, config.seen);
     notice(config);
-    const view = config.kind ? arrivedAnswerView(config.kind, !config.refresh) : undefined;
+    // The line is read when the view is counted: after a re-check, it is the one it drew.
+    const view = config.kind
+      ? arrivedAnswerView(config.kind, !config.refresh, () => {
+          const said = routeLineAnswer();
+          if (said) countRouteLine("shown", said);
+          if (extensionLineShown()) countExtensionLine("shown");
+        })
+      : undefined;
     if (config.refresh) refreshAnswer(config, view);
   } catch {
     // Server-rendered answer stands.

@@ -1,11 +1,18 @@
-FROM oven/bun:1.3.13-slim
+# The digest is the image the tests and the trial builds ran on; the tag beside
+# it only says which Bun that is, and can be re-pointed upstream. Move both
+# together: `docker buildx imagetools inspect oven/bun:<version>-slim` prints
+# the digest. tests/dockerfile-init.test.ts keeps this line.
+FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643
 
 WORKDIR /app
 
 # Install Chromium runtime dependencies (required for Playwright's browser)
 # plus curl + unzip (FAA registry job downloads and streams the daily bulk zip)
-# and tini (PID 1; see ENTRYPOINT)
-RUN apt-get update && apt-get install -y \
+# and tini (PID 1; see ENTRYPOINT).
+# `upgrade` comes first because the base image is frozen by its digest: without
+# it, every system package this list doesn't name stays as old as the base
+# (on 5 Dec 2026 that was ten packages, OpenSSL and glibc among them).
+RUN apt-get update && apt-get upgrade -y && apt-get install -y \
     tini \
     curl \
     libnss3 \
@@ -31,12 +38,19 @@ RUN apt-get update && apt-get install -y \
 # two builds of one commit differed and a revert didn't bring its packages back.
 # --frozen-lockfile fails the build if package.json and bun.lock disagree.
 # tests/dockerfile-init.test.ts keeps these lines.
+# Some packages unpack with files any user may write; the bit is cleared in the
+# same step, so the image does not carry those files twice.
 COPY package.json bun.lock ./
-RUN bun install --frozen-lockfile
+RUN bun install --frozen-lockfile && find node_modules -perm -0002 ! -type l -exec chmod o-w {} +
 
 # Install Playwright's bundled Chromium to the same path used by scripts
 ENV PLAYWRIGHT_BROWSERS_PATH=/app/do_not_commit/playwright-browsers
 RUN bunx playwright install chromium
+
+# The browser that reads other sites' pages is started as this user, not as
+# root (src/utils/checking-browser.ts, scripts/browser-as-user.sh). The server
+# itself stays root: no USER line. tests/dockerfile-init.test.ts keeps this.
+RUN groupadd --gid 10001 browser && useradd --uid 10001 --gid 10001 --create-home --shell /usr/sbin/nologin browser
 
 COPY . .
 
@@ -44,6 +58,12 @@ COPY . .
 # markup in this image, so a branch that adds a page can never ship without the
 # utilities it uses. server.ts refuses to boot in production if this is missing.
 RUN bun run build:css
+
+# Nothing under /app is the browser user's to change, however the files above
+# arrived. Last of the lines that write there: it finds nothing after the
+# install step's own sweep, and then adds nothing to the image.
+# tests/dockerfile-init.test.ts keeps this line.
+RUN find /app -xdev -perm -0002 ! -type l -exec chmod o-w {} +
 
 EXPOSE 3000
 

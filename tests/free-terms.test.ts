@@ -470,7 +470,10 @@ describe("the when answer on a tenant's /install-rate", () => {
 
     test("served: United's timeline carries the sentence its install pace page opens with", async () => {
       const head = async (path: string) => header((await bodyOf(app, path, UA)).text);
-      const sentence = (await head("/install-rate")).match(/United says its whole fleet.*\./)?.[0];
+      // "says … will" while the target's day is ahead, "said … would" once it is over.
+      const sentence = (await head("/install-rate")).match(
+        /United (says its whole fleet will|said its whole fleet would) have.*\./
+      )?.[0];
       expect(sentence).toBeDefined();
       expect(await head("/timeline")).toContain(`. ${sentence} `);
     });
@@ -480,7 +483,9 @@ describe("the when answer on a tenant's /install-rate", () => {
         if (site.key === SITES.united.key) continue;
         const res = await bodyOf(app, "/timeline", site.canonicalHost);
         if (res.status !== 200) continue;
-        expect(text(res.text), site.key).not.toContain("says its whole fleet will have");
+        expect(text(res.text), site.key).not.toMatch(
+          /says its whole fleet will have|said its whole fleet would have/
+        );
         expect(text(res.text), site.key).not.toContain("our count reaches");
       }
     });

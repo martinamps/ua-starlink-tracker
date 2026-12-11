@@ -8,6 +8,7 @@ import {
   canonicalFlightFor,
   canonicalFlightInput,
 } from "../airlines/flight-input";
+import { sisterLinkAttr } from "../airlines/sister-links";
 import { longDate, probLabel, shareLabel, shortDate } from "../components/ui/format";
 import { esc } from "./esc";
 import { shareControlHtml } from "./share";
@@ -92,6 +93,8 @@ interface AirlineInfo {
   caveat: string;
   airline: string;
   source: { label: string; url: string };
+  /** Set once a date the fact names is over (untracked-airline.ts). */
+  date_passed?: string;
   page: string;
   how_to_check?: { text: string; source: { label: string; url: string } };
 }
@@ -150,9 +153,10 @@ export function airlineInfoHtml(info: AirlineInfo): string {
   return [
     `<span class="mt-2 block text-primary">${esc(info.lead)}.</span>`,
     `<p class="text-secondary">${esc(info.dated)}: ${esc(info.fact)} (${sourceLink(info.source)})</p>`,
+    info.date_passed ? `<p class="mt-1 text-secondary">${esc(info.date_passed)}</p>` : "",
     `<span class="mt-2 block text-muted">${esc(info.caveat)}</span>`,
     how,
-    `<a href="${esc(info.page)}" class="mt-1 block py-2 text-accent hover:underline">${esc(info.airline)} and Starlink: every dated fact →</a>`,
+    `<a href="${esc(info.page)}"${sisterLinkAttr(info.page)} class="mt-1 block py-2 text-accent hover:underline">${esc(info.airline)} and Starlink: every dated fact →</a>`,
   ].join("");
 }
 
@@ -186,7 +190,7 @@ const PLAIN_WORDS: Array<[RegExp, Rewrite]> = [
   [
     /No aircraft schedule is on file for this flight on (\d{4}-\d{2}-\d{2}) yet; aircraft are assigned about two days before departure/,
     (_, date) =>
-      `We don't know yet which plane flies it on ${longDate(date) ?? date}: airlines assign planes about two days before departure`,
+      `We don't know yet which plane flies it on ${longDate(date) ?? date}: we see the plane about two days before departure`,
   ],
   [/\b\d{4}-\d{2}-\d{2}\b/g, (date) => shortDate(date)],
 ];
@@ -298,7 +302,7 @@ export function checkPageLink(
 ): string {
   const page = checkPageHref(d, pages, raw, date);
   if (!page) return "";
-  return `<a href="${esc(page.href)}" class="mt-1 block py-2 text-accent hover:underline">See ${esc(page.fn)} on ${esc(page.site)} →</a>`;
+  return `<a href="${esc(page.href)}"${sisterLinkAttr(page.href)} class="mt-1 block py-2 text-accent hover:underline">See ${esc(page.fn)} on ${esc(page.site)} →</a>`;
 }
 
 /**
@@ -402,8 +406,10 @@ function wireCheckAny(form: HTMLFormElement, onChecked?: OnChecked): void {
   }
   const typeInput = document.getElementById(`${form.id}-aircraft-type`) as HTMLInputElement | null;
   const servedTypeExample = typeInput?.placeholder ?? "";
-  // The placeholder lists real examples ("UA1736, AS118…"); the first one is the hint.
-  const example = number?.placeholder.split(",")[0].replace(/…$/, "").trim() ?? "";
+  // A form showing its example beside the field (numberCue) names it; else the
+  // placeholder lists real examples ("UA1736, AS118…") and the first is the hint.
+  const example =
+    number?.dataset.example ?? number?.placeholder.split(",")[0].replace(/…$/, "").trim() ?? "";
   form.addEventListener("submit", (e) => {
     e.preventDefault();
     for (const block of [route, type]) {

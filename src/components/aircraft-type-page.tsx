@@ -7,10 +7,12 @@ import {
   SHARE_KINDS,
   type TypeFaqItem,
   factText,
+  fleetTargetNotes,
   sheetComparison,
   targetFact,
   tenantCopy,
 } from "../airlines/aircraft-pages";
+import { passedGoalSuffix } from "../airlines/fact-goal";
 import {
   type ProgrammeExclusionCaveat,
   type SiteConfig,
@@ -19,6 +21,7 @@ import {
 } from "../airlines/registry";
 import { type RolloutFact, formatFactDate } from "../airlines/rollout-facts";
 import { MIN_INSTALLS_FOR_PACE } from "../outlook/pace";
+import { type SpeedFigure, speedMethodHref } from "../server/speed-check";
 import type { AircraftTypePageData, AircraftVerdictKind, WifiProvider } from "../types";
 import type { AircraftSpec } from "../utils/aircraft-specs";
 import { article } from "../utils/grammar";
@@ -33,7 +36,7 @@ import {
   stationKey,
 } from "./fleet/pipeline";
 import { ProviderLegend, providerLabels } from "./fleet/providers";
-import { ShareBarRow, providerCounts } from "./fleet/type-bars";
+import { type AirlineTypeCount, ShareBarRow, providerCounts } from "./fleet/type-bars";
 import { FlightSearchForm } from "./flight-search-form";
 import type { Link } from "./layout";
 import {
@@ -54,15 +57,19 @@ import {
   paceBlocks,
   targetSentence,
 } from "./outlook-copy";
+import { SpeedFigureLine } from "./speed-figure";
 import { tailHref } from "./tail-link";
 import { capitalize, fmt, shortDate } from "./ui/format";
 
 interface AircraftTypeSibling {
   slug: string;
   short: string;
+  /** The figure the sibling's own page leads with. */
   starlink: number;
   total: number;
   outsideProgramme?: { label: string };
+  /** Set where that figure is the airline's own count. */
+  per?: AirlineTypeCount | null;
 }
 
 interface AircraftTypePageProps {
@@ -81,6 +88,10 @@ interface AircraftTypePageProps {
   /** Install pace and the next two months; absent where there's nothing
    * backtested to say (a complete type, an airline without dated installs). */
   outlook?: TypeOutlookRef | null;
+  /** One sentence for each fleet-wide target whose day is over. */
+  targetNotes?: readonly string[];
+  /** Passengers' onboard speed checks on this type, once past their gate. */
+  speed?: SpeedFigure | null;
 }
 
 const VERDICT_CLASS: Record<AircraftVerdictKind, string> = {
@@ -165,6 +176,7 @@ function Header({
   airline,
   lastUpdated,
   target,
+  targetNotes,
   flightCardId,
 }: {
   site: SiteConfig;
@@ -174,6 +186,7 @@ function Header({
   airline: string;
   lastUpdated: string | null;
   target: RolloutFact | null;
+  targetNotes?: readonly string[];
   flightCardId: string | null;
 }) {
   const official: OfficialCount | null = answer.official;
@@ -205,6 +218,8 @@ function Header({
       {target?.asOf && (
         <p className="text-sm text-muted mt-3">
           {airline}'s stated target ({formatFactDate(target.asOf)}): {factText(target)}
+          {passedGoalSuffix(target)}
+          {fleetTargetNotes(target, def.slug, targetNotes)}
         </p>
       )}{" "}
       <TailMatrix def={def} data={data} airline={airline} official={official} />
@@ -538,7 +553,8 @@ function FactsSection({
             {capitalize(factText(f))}{" "}
             <a href={f.source.url} className={LINK} rel="noopener noreferrer" target="_blank">
               {f.source.label}
-            </a>{" "}
+            </a>
+            {passedGoalSuffix(f)}{" "}
           </li>
         ))}
       </ul>{" "}
@@ -601,6 +617,7 @@ function SiblingsSection({
             n={s.starlink}
             total={s.total}
             status={s.outsideProgramme?.label}
+            per={s.per}
           />
         ))}
       </ul>
@@ -622,6 +639,8 @@ export default function AircraftTypePage({
   checkFlight,
   spec,
   outlook = null,
+  targetNotes,
+  speed = null,
 }: AircraftTypePageProps) {
   const airline = tenantCopy(data.airline).airline;
   const target = targetFact(facts, def.slug);
@@ -658,6 +677,7 @@ export default function AircraftTypePage({
           airline={airline}
           lastUpdated={lastUpdated}
           target={headerTarget}
+          targetNotes={targetNotes}
           flightCardId={flightCardId}
         />{" "}
         {answer.shareLine && (
@@ -679,6 +699,16 @@ export default function AircraftTypePage({
                 className="mt-3"
               />
             )}
+          </section>
+        )}{" "}
+        {speed && (
+          <section className={CARD}>
+            <h2 className={H2_CARD}>Passengers' speed checks</h2>{" "}
+            <SpeedFigureLine
+              figure={speed}
+              subject={`${airline}'s ${def.short} planes`}
+              methodHref={speedMethodHref(site)}
+            />
           </section>
         )}{" "}
         <PaceSection def={def} outlook={outlook} airline={airline} />{" "}

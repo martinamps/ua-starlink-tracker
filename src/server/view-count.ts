@@ -1,8 +1,12 @@
 /**
- * Counting what people look at: a dated flight answer, and a plan. The page's
- * own script sends one short line once the answer is on a screen
- * (src/client/view-count.ts), so the count does not move with where the
- * answer was drawn: by the server, by a live re-check, or from an API call.
+ * Counting what people look at: a flight answer, a plan, a fleet list
+ * with its hangar, the hangar's replay and the steps a visit takes from it,
+ * the newly-equipped log, and an airline homepage's first steps before an
+ * answer. The page's own script
+ * sends one short line once the answer is on a screen
+ * (src/client/view-count.ts), so the count does not
+ * move with where the answer was drawn: by the server, by a live re-check,
+ * or from an API call.
  *
  * A count is the site and two or three fixed words. The flight, the airports,
  * the date, the page, the visitor's address and agent are read nowhere here
@@ -18,16 +22,27 @@
  *
  * It is not metered. A page's budget is counted per address, and passengers on
  * one aircraft share an address: a beacon per answer would spend the budget
- * their pages are served from. The handler reads sixteen bytes and no table.
+ * their pages are served from. The handler reads 32 bytes and no table.
  */
 import {
   COUNTERS,
   metrics,
   normalizeAnswerKind,
+  normalizeAnswerLine,
+  normalizeExtensionLineAction,
+  normalizeFleetPart,
+  normalizeFleetStepWord,
+  normalizeHangarReplayAction,
+  normalizeHomeArrival,
+  normalizeHomeStepWord,
   normalizePlanFound,
   normalizePlanVia,
+  normalizeRouteLineAction,
+  normalizeRouteLineAnswer,
   normalizeScopeTag,
+  normalizeScreenWidth,
 } from "../observability/metrics";
+import { INSTALL_LOG_LIKELY_WORD, INSTALL_LOG_WORD } from "../observability/view-words";
 import { BASE_RESPONSE_HEADERS } from "../utils/constants";
 import { type RequestContext, tenantScope } from "./context";
 import { empty, methodNotAllowed } from "./respond";
@@ -35,25 +50,91 @@ import { fromOurPageInABrowser, shortBody } from "./share-tap";
 
 export const VIEW_TAP_PATH = "/static/seen/tap";
 
+/** The view beacon's cap: the longest line a page sends is "routefocus
+ * narrow opensearch", 28 bytes (tests/view-count.test.ts works it out from
+ * the word lists); nothing past 32 is read. */
+export const MAX_VIEW_LINE = 32;
+
 /** The counter and tags a beacon's line stands for, or null for any other text. */
 export function readViewLine(
   line: string | null
 ): { counter: string; tags: Record<string, string> } | null {
   const words = (line ?? "").split(" ");
-  if (words[0] === "answer" && words.length === 2) {
+  const answerLine = words.length === 2 ? normalizeAnswerLine(words[0]) : null;
+  if (answerLine) {
     const answer = normalizeAnswerKind(words[1]);
-    return answer ? { counter: COUNTERS.FLIGHT_ANSWER_VIEW, tags: { answer } } : null;
+    if (!answer) return null;
+    const tags: Record<string, string> = { answer };
+    if (answerLine.surface) tags.surface = answerLine.surface;
+    return { counter: COUNTERS.FLIGHT_ANSWER_VIEW, tags };
   }
   if (words[0] === "plan" && words.length === 3) {
     const via = normalizePlanVia(words[1]);
     const found = normalizePlanFound(words[2]);
     return via && found ? { counter: COUNTERS.PLAN_VIEW, tags: { via, found } } : null;
   }
+  if (words[0] === "next" && words.length === 3) {
+    const action = normalizeRouteLineAction(words[1]);
+    const answer = normalizeRouteLineAnswer(words[2]);
+    return action && answer
+      ? { counter: COUNTERS.FLIGHT_ANSWER_ROUTE_LINE, tags: { action, answer } }
+      : null;
+  }
+  if (words[0] === "ext" && words.length === 2) {
+    const action = normalizeExtensionLineAction(words[1]);
+    return action ? { counter: COUNTERS.FLIGHT_ANSWER_EXTENSION_LINE, tags: { action } } : null;
+  }
+  if (words[0] === "replay" && words.length === 2) {
+    const action = normalizeHangarReplayAction(words[1]);
+    return action ? { counter: COUNTERS.HANGAR_REPLAY, tags: { action } } : null;
+  }
+  if (words[0] === INSTALL_LOG_WORD && words.length === 2) {
+    const screen = normalizeScreenWidth(words[1]);
+    return screen ? { counter: COUNTERS.NEWLY_EQUIPPED_VIEW, tags: { screen } } : null;
+  }
+  if (words[0] === INSTALL_LOG_LIKELY_WORD && words.length === 2) {
+    const screen = normalizeScreenWidth(words[1]);
+    return screen
+      ? { counter: COUNTERS.NEWLY_EQUIPPED_VIEW, tags: { part: "likely", screen } }
+      : null;
+  }
+  const homeStep =
+    words.length === 2 || words.length === 3 ? normalizeHomeStepWord(words[0]) : null;
+  if (homeStep) {
+    const screen = normalizeScreenWidth(words[1]);
+    if (!screen) return null;
+    const tags: Record<string, string> = { action: homeStep, screen };
+    if (words.length === 3) {
+      const source = normalizeHomeArrival(words[2]);
+      if (!source) return null;
+      tags.source = source;
+    }
+    return { counter: COUNTERS.HOME_PAGE_STEP, tags };
+  }
+  const part = normalizeFleetPart(words[0]);
+  if (part && words.length === 2) {
+    const screen = normalizeScreenWidth(words[1]);
+    return screen ? { counter: COUNTERS.FLEET_PAGE_VIEW, tags: { part, screen } } : null;
+  }
+  const fleetStep = words.length === 2 ? normalizeFleetStepWord(words[0]) : null;
+  if (fleetStep) {
+    const screen = normalizeScreenWidth(words[1]);
+    return screen
+      ? { counter: COUNTERS.FLEET_PAGE_STEP, tags: { action: fleetStep, screen } }
+      : null;
+  }
   return null;
 }
 
 /**
- * POST /static/seen/tap with the body "answer {kind}" or "plan {via} {found}".
+ * POST /static/seen/tap with the body "{answer|nodate|recent} {kind}",
+ * "plan {via} {found}", "next {shown|opened} {no|odds}", "ext {shown|opened}"
+ * "{fleet|hangar|likely} {narrow|wide}", "installs {narrow|wide}",
+ * "{flchip|flcheck|flfree|flfocus|flsent|flmiss} {narrow|wide}",
+ * "loglikely {narrow|wide}",
+ * "{homeview|homefocus|hometyped|homesent|homedown|routefocus|routesent}
+ * {narrow|wide}[ {arrival}]" or
+ * "replay {started|linked|finished}".
  * Always 202 for a POST, counted or not, so the answer tells a prober nothing;
  * any other method is a 405.
  */
@@ -61,7 +142,7 @@ export async function viewTap(ctx: RequestContext): Promise<Response> {
   if (ctx.req.method !== "POST") return methodNotAllowed(["POST"]);
   const accepted = empty(202, { ...BASE_RESPONSE_HEADERS, "Cache-Control": "no-store" });
   if (!fromOurPageInABrowser(ctx.req, ctx.url)) return accepted;
-  const seen = readViewLine(await shortBody(ctx.req));
+  const seen = readViewLine(await shortBody(ctx.req, MAX_VIEW_LINE));
   if (seen) {
     metrics.increment(seen.counter, {
       airline: normalizeScopeTag(tenantScope(ctx.tenant)),

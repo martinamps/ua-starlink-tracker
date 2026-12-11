@@ -10,37 +10,14 @@
  * preloaded for every test (tests/no-outside-hosts.ts) holds that.
  */
 
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { afterAll, beforeAll, expect } from "bun:test";
 import { type Browser, chromium } from "playwright";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { type CountPoint, statedCountSeries } from "../src/airlines/count-history";
 import { StatedCountsSection } from "../src/components/charts/count-lines";
+import { CHROMIUM, NO_CHROMIUM, browserDescribe, test } from "./browser";
 import { closeBrowser } from "./helpers";
-
-function chromiumPath(): string | null {
-  const named = process.env.EXTENSION_TEST_CHROMIUM;
-  if (named) return named;
-  try {
-    const own = chromium.executablePath();
-    return existsSync(own) ? own : null;
-  } catch {
-    return null;
-  }
-}
-
-const CHROMIUM = chromiumPath();
-if (!CHROMIUM) {
-  if (process.env.CI) {
-    throw new Error(
-      "no Chromium for tests/stated-counts-in-browser.test.ts: install Playwright's browser"
-    );
-  }
-  console.warn(
-    "SKIPPED tests/stated-counts-in-browser.test.ts: no Chromium. Run `bun run install-browser`, or set EXTENSION_TEST_CHROMIUM."
-  );
-}
 
 /** The site's own body face (index.html's --font-body), and two that set
  * figures wider, for a reader whose system lacks it. */
@@ -74,7 +51,7 @@ afterAll(async () => {
   await closeBrowser(browser);
 });
 
-describe.skipIf(!CHROMIUM)("the stated-counts chart in a browser", () => {
+browserDescribe(import.meta.path, NO_CHROMIUM, "the stated-counts chart in a browser", () => {
   for (const count of [700, 1200]) {
     test(`with United at ${count}, every word of every drawing is inside it`, async () => {
       const markup = renderToStaticMarkup(

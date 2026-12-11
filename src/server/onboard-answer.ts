@@ -16,6 +16,7 @@ import {
   firstReadField,
   isPlausibleFlightNumber,
   listedWording,
+  shopExitField,
   slotVerdict,
   verdictSummary,
 } from "../api/check-flight-core";
@@ -81,7 +82,10 @@ const onlyOne = <T>(xs: readonly T[]): T | null => (xs.length === 1 ? xs[0] : nu
  * boarding hour and a late landing count. Two legs that still both qualify
  * name none: we can't tell which plane the visitor is on.
  */
-export function legInAir(slots: readonly DepartureSlot[], now: number): DepartureSlot | null {
+export function legInAir<T extends Pick<DepartureSlot, "departure_time" | "arrival_time">>(
+  slots: readonly T[],
+  now: number
+): T | null {
   const flying = slots.filter((s) => s.departure_time <= now && now <= s.arrival_time);
   if (flying.length > 0) return onlyOne(flying);
   return onlyOne(
@@ -221,10 +225,12 @@ export function onboardAnswer(
           : "It does not have Starlink on our record.";
   }
   const firstRead = firstReadField(summary, cfg).first_read as { note: string } | undefined;
+  const shopExit = shopExitField(summary, cfg).shop_exit as { note: string } | undefined;
   return answer("plane", flight, `${lead} ${status}`, {
     record,
     note:
       firstRead?.note ??
+      shopExit?.note ??
       (summary.hasStarlink && summary.confidence !== "verified"
         ? listedWording(cfg).siteLimit
         : null),

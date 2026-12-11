@@ -1,5 +1,6 @@
+import { answerFromLine, undatedLine } from "../airlines/aircraft-timing";
 import { AIRLINES, type SiteConfig, siteAirline } from "../airlines/registry";
-import { listedWording } from "../api/check-flight-core";
+import { aircraftTiming, listedWording } from "../api/check-flight-core";
 import {
   type AnswerContext,
   CALENDAR_OFFER_ID,
@@ -18,8 +19,14 @@ import { AIRPORT_TZ, airportTimezone, flightDateWindow } from "../utils/airport-
 import { article } from "../utils/grammar";
 import { watchFeedEnabled } from "../utils/ics";
 import { PopularFlightsLinks } from "./atoms";
+import {
+  ExtensionLine,
+  HIDDEN_WHERE_EXTENSION_LINE,
+  offersExtensionLine,
+} from "./check-flight/extension-line";
 import { FlightFactBlocks } from "./check-flight/fact-blocks";
-import { SWAP_CAVEAT, firmAnswer, firmLead } from "./check-flight/firm-lead";
+import { SWAP_CAVEAT, firmAnswer, firmLead, unheldDateHref } from "./check-flight/firm-lead";
+import { type FlightScoreFigures, FlightScoreLine } from "./check-flight/flight-score";
 import { FlownAnswerPanel, NotWorkingNote } from "./check-flight/flown-answer";
 import { FlownReportPanel } from "./check-flight/flown-report";
 import { PlaneSwapNote } from "./check-flight/plane-swap";
@@ -29,7 +36,7 @@ import type {
   FlownAnswer,
   InvalidFlightQuery,
 } from "./check-flight/types";
-import { usualSummary } from "./check-flight/usual";
+import { usualAnswer, usualSummary } from "./check-flight/usual";
 import { Faq, type FaqEntry, JsonLd, breadcrumbJsonLd, scriptSafeJson } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
 import { freeAccess } from "./is-starlink-free-page";
@@ -43,7 +50,7 @@ import {
   Section,
   SectionTitle,
 } from "./layout";
-import { lowerFirst, monthDay, wholeDates, zonedIsoDate } from "./ui/format";
+import { lowerFirst, monthDay, wholeDates, zonedDeparture, zonedIsoDate } from "./ui/format";
 
 export type {
   AssignedDeparture,
@@ -59,6 +66,9 @@ interface CheckFlightPageProps {
    * still names it and keeps it in the form rather than dropping what was typed. */
   unknownFlight?: string;
   invalid?: InvalidFlightQuery;
+  /** Address-bar text that was no flight of this site, exactly as typed, kept
+   * in the form so the traveller corrects it rather than types it again. */
+  typed?: string;
   dated?: DatedAnswer;
   /** The date has passed and this host answers past flights: what our stored
    * rows say flew it, shown in place of the answer card. */
@@ -74,6 +84,8 @@ interface CheckFlightPageProps {
   noticeKey?: string;
   /** Legs that take "Did it have Starlink?" answers or show them; absent for none. */
   flownReports?: ReportLeg[];
+  /** The stored flight score, on United's site alone; absent when none may be quoted. */
+  flightScore?: FlightScoreFigures;
 }
 
 /** Zone → concatenated IATA codes; a third the bytes of the flat map, and the
@@ -131,6 +143,7 @@ export function answerContext(
     nowSec: Math.floor(Date.now() / 1000),
     airlineName: cfg.name,
     listedStatus: listedWording(cfg).status,
+    aircraftTiming: aircraftTiming(cfg),
     zoneFor: (code) => airportTimezone(code),
     liveTv: site.features.liveTvPage ? SEATBACK_LIVE_TV_COPY : null,
     watchEnabled: watchFeedEnabled(site),
@@ -142,6 +155,7 @@ export function answerContext(
     ...(dated.dayLegs?.length ? { dayLegs: dated.dayLegs } : {}),
     ...(dated.seenAt ? { seenAt: dated.seenAt } : {}),
     ...(dated.assignedLeg ? { assignedLeg: dated.assignedLeg } : {}),
+    ...(dated.routeNext?.length ? { routeNext: dated.routeNext } : {}),
   };
 }
 
@@ -256,6 +270,7 @@ export default function CheckFlightPage({
   flight,
   unknownFlight,
   invalid,
+  typed,
   dated,
   flown,
   popular = [],
@@ -264,6 +279,7 @@ export default function CheckFlightPage({
   noindex = false,
   noticeKey,
   flownReports,
+  flightScore,
 }: CheckFlightPageProps) {
   const cfg = siteAirline(site);
   const airlineName = flight?.airlineName ?? cfg.name;
@@ -271,6 +287,7 @@ export default function CheckFlightPage({
   const fn = flight?.flightNumber ?? dated?.flightNumber ?? unknownFlight;
   const flightExample = fn ?? `${cfg.iata}123`;
   const shortName = cfg.shortName;
+  const timing = aircraftTiming(cfg);
 
   const pageNowSec = Math.floor(Date.now() / 1000);
   const access = flown ? freeAccess(cfg.code) : null;
@@ -314,6 +331,10 @@ export default function CheckFlightPage({
       ? answerKind(answer.tone, !!dated.body.error)
       : null;
 
+  // Beside an answer, not an error: the reader who just checked a flight is the
+  // one who next searches Google Flights.
+  const extensionLine = !!answer && !flown && !dated?.body.error && offersExtensionLine(site);
+
   const accuracyCopy =
     cfg.verifierBackend === "united"
       ? "We check each aircraft's Wi-Fi on united.com and match aircraft to flights using flight schedule data."
@@ -324,7 +345,7 @@ export default function CheckFlightPage({
     {
       q: `How do I check if ${fn ?? `my ${shortName} flight`} has Starlink?`,
       a: fn
-        ? `Pick your travel date above. ${airlineName} assigns the aircraft about 2 days before departure, and the answer then comes from that aircraft. Before that, you get ${cfg.flightHistoryModel ? `Starlink odds from recent ${fn} flights, weighted to the latest` : `the share of the aircraft flying ${fn} that have Starlink`}.`
+        ? `Pick your travel date above. ${answerFromLine(timing, airlineName)} Before that, you get ${cfg.flightHistoryModel ? `Starlink odds from recent ${fn} flights, weighted to the latest` : `the share of the aircraft flying ${fn} that have Starlink`}.`
         : `Enter your flight number (for example ${flightExample}) and travel date above. We check the aircraft scheduled for that flight against our list of Starlink aircraft.`,
     },
     {
@@ -354,18 +375,34 @@ export default function CheckFlightPage({
   const assigned = !invalid && !answer ? (flight?.nextAssigned ?? null) : null;
   // The verdict reads as one, in the answer card's colors, and not as the grey
   // of a description: the word first, then the sentence that keeps it true.
-  const lead = flight && assigned ? firmLead(flight, assigned) : null;
-  const verdict = assigned ? firmAnswer(assigned) : "";
+  // A departure expected sooner on a plane we have no answer for opens the page
+  // in the assigned one's place: a later day's yes must not be the first word.
+  const unheld = assigned ? (flight?.unheld?.[0] ?? null) : null;
+  const lead = flight && assigned ? firmLead(flight, assigned, unheld) : null;
+  const verdict = assigned ? firmAnswer(assigned, unheld) : "";
+  // The kind the lead reads as: a type's count is a no only where it counts
+  // none of the type connected, as the usual answer reads the same count.
+  const assignedKind: AnswerKind | null = !assigned
+    ? null
+    : unheld
+      ? "unknown"
+      : assigned.byType
+        ? assigned.byType.probability <= 0
+          ? "no"
+          : "likely"
+        : assigned.hasStarlink
+          ? "yes"
+          : "no";
   const dek =
     invalid || answer ? undefined : lead && assigned ? (
-      <span className="text-primary" data-verdict={assigned.hasStarlink ? "yes" : "no"}>
-        <strong className={assigned.hasStarlink ? "font-semibold text-success" : "font-semibold"}>
+      <span className="text-primary" data-verdict={assignedKind ?? undefined}>
+        <strong className={assignedKind === "yes" ? "font-semibold text-success" : "font-semibold"}>
           {verdict}
         </strong>
         {lead.slice(verdict.length)}
       </span>
     ) : flight ? (
-      `${wholeDates(usualSummary(flight))}${typeSettled(flight) ? "" : " A firm answer comes about 2 days before departure, once the aircraft is assigned."}`
+      `${wholeDates(usualSummary(flight))}${typeSettled(flight) ? "" : ` ${undatedLine(timing, airlineName)}`}`
     ) : fn ? (
       `Pick your travel date to check ${fn}.`
     ) : (
@@ -388,12 +425,20 @@ export default function CheckFlightPage({
     })
       ? `/check-flight/${fn}/${assignedDate}#${CALENDAR_OFFER_ID}`
       : null;
+  // The undated page's verdict, for the view count: the assigned departure's
+  // when it leads, else the usual answer the dek prints.
+  const undatedKind: AnswerKind | null =
+    invalid || answer || flown || !flight ? null : (assignedKind ?? usualAnswer(flight).kind);
   const otherDates =
     flight && assigned && !typeSettled(flight) && hasUsualFigure(flight)
       ? `On other dates: ${lowerFirst(usualSummary(flight))}`
       : null;
 
   const scheduledOnDate = answer?.firm === true;
+  // Beside a yes or no, never beside odds: the score measures our reading of
+  // the plane on the flight, which a forecast doesn't have yet.
+  const score = !invalid && !flown ? flightScore : undefined;
+  const firmAnswerShown = !!answer && answer.firm && !dated?.body.error;
   const crumbs = [
     { name: site.brand.title, path: "/" },
     { name: "Check a flight", path: "/check-flight" },
@@ -405,20 +450,46 @@ export default function CheckFlightPage({
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader title={title} dek={dek}>
+        {/* One child or none: PageHeader wraps any truthy children in a
+            spaced block, so a list of empty slots would print an empty one. */}
         {assigned && (
-          <p id="assignment-caveat" className="mx-auto max-w-2xl text-sm text-muted text-pretty">
-            {SWAP_CAVEAT}
-            {otherDates ? ` ${otherDates}` : ""}
-            {calendarHref && (
-              <>
-                {" "}
-                <a href={calendarHref} rel="nofollow" className={LINK}>
-                  Add this departure to your calendar
-                </a>
-                : the event changes if we see a different aircraft on the flight.
-              </>
+          <>
+            <p id="assignment-caveat" className="mx-auto max-w-2xl text-sm text-muted text-pretty">
+              {unheld && fn && (
+                <>
+                  <a
+                    id="check-unheld-date"
+                    href={unheldDateHref(fn, unheld)}
+                    rel="nofollow"
+                    className={LINK}
+                  >
+                    {`Check ${zonedDeparture(unheld.expected, unheld.zone).day}`}
+                  </a>{" "}
+                  to look up that day's aircraft.{" "}
+                </>
+              )}
+              {SWAP_CAVEAT}
+              {otherDates ? ` ${otherDates}` : ""}
+              {calendarHref && (
+                <>
+                  {" "}
+                  <a href={calendarHref} rel="nofollow" className={LINK}>
+                    {unheld && assigned
+                      ? `Add the ${assigned.origin} to ${assigned.destination} departure on ${zonedDeparture(assigned.departure, assigned.departureZone).date} to your calendar`
+                      : "Add this departure to your calendar"}
+                  </a>
+                  : the event changes if we see a different aircraft on the flight.
+                </>
+              )}
+            </p>
+            {score && " "}
+            {score && (
+              <FlightScoreLine
+                figures={score}
+                className="mx-auto mt-2 max-w-2xl text-sm text-muted text-pretty"
+              />
             )}
-          </p>
+          </>
         )}
       </PageHeader>
 
@@ -455,6 +526,13 @@ export default function CheckFlightPage({
             // biome-ignore lint/security/noDangerouslySetInnerHtml: renderFlightAnswer escapes every value
             dangerouslySetInnerHTML={{ __html: answer.html }}
           />
+          {extensionLine && <ExtensionLine />}
+          {firmAnswerShown && score && (
+            <>
+              {" "}
+              <FlightScoreLine figures={score} />
+            </>
+          )}
         </Section>
       )}
       {!flown && reports}
@@ -474,7 +552,7 @@ export default function CheckFlightPage({
           <FlightSearchForm
             site={site}
             id="check-flight-form"
-            flightNumber={fn}
+            flightNumber={fn ?? typed}
             date={dated?.date}
             prefillDate
             withScript={false}
@@ -514,7 +592,7 @@ export default function CheckFlightPage({
             .
           </li>{" "}
           {site.features.chromeExtension && (
-            <li>
+            <li className={extensionLine ? HIDDEN_WHERE_EXTENSION_LINE : undefined}>
               Shopping on Google Flights? The free{" "}
               <a href="/chrome" className={LINK}>
                 Chrome extension
@@ -571,6 +649,14 @@ export default function CheckFlightPage({
               ...(viewKind ? { kind: viewKind } : {}),
             }),
           }}
+        />
+      )}
+      {undatedKind && (
+        <script
+          type="application/json"
+          id="check-flight-undated"
+          // biome-ignore lint/security/noDangerouslySetInnerHtml: escaped by scriptSafeJson
+          dangerouslySetInnerHTML={{ __html: scriptSafeJson({ kind: undatedKind }) }}
         />
       )}
       <ClientScriptTag name="check-flight" />

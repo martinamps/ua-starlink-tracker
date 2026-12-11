@@ -1099,6 +1099,7 @@ describe("answerFor edge verdicts", () => {
           "3 were being installed as of Nov 30, 2026 per the progress sheet.",
           "Progress sheet: 3 were being installed as of Nov 30, 2026.",
           "3 were being installed as of Nov 30, 2026.",
+          "3 being installed as of Nov 30, 2026.",
         ],
       ]);
       expect(shortFormsFor(three, "Nov 30, 2026")[0].slice(1)).toEqual([
@@ -1116,7 +1117,28 @@ describe("answerFor edge verdicts", () => {
         "One was being installed as of Nov 30, 2026 per the progress sheet.",
         "Progress sheet: one was being installed as of Nov 30, 2026.",
         "One was being installed as of Nov 30, 2026.",
+        "One being installed as of Nov 30, 2026.",
       ]);
+      // "As of" costs three characters over the "on" it replaced. The last
+      // form has no verb and is one shorter than "One was being installed on
+      // Nov 30, 2026." was, so a description that fitted then keeps its news.
+      const withWas =
+        "As of Dec 4, 2026, not yet: 0 of 61. None of United's 61 757s has Starlink yet (each checked on united.com). One was being installed as of Nov 30, 2026.";
+      const wasOn = withWas.replace("as of Nov 30", "on Nov 30");
+      expect(wasOn.length).toBe(withWas.length - 3);
+      for (const room of [withWas.length - 1, wasOn.length, wasOn.length - 1]) {
+        const kept = datedSnippet(
+          answerSummary(data, def, one),
+          DAY,
+          room,
+          def.short,
+          shortFormsFor(one, DAY)
+        );
+        expect(kept).toBe(withWas.replace("One was being", "One being"));
+        expect((kept as string).length).toBeLessThanOrEqual(room);
+      }
+      // Behind the sheet's own day there is nothing to drop: no fourth form.
+      expect(shortFormsFor(one, "Nov 30, 2026")[0]).toHaveLength(4);
       // The 757's page of 4 Dec 2026, had its sheet last been read on 30 Nov.
       const summary = answerSummary(data, def, one);
       expect(datedSnippet(summary, DAY, MAX, def.short, shortFormsFor(one, DAY))).toBe(
@@ -1619,7 +1641,13 @@ describe("tenant isolation", () => {
   test("the hub serves, links and advertises no type pages", async () => {
     expect((await get("/fleet/737-800", HUB)).status).toBe(404);
     for (const p of ["/sitemap.xml", "/llms.txt", "/fleet"]) {
-      expect(await (await get(p, HUB)).text(), p).not.toContain("/fleet/");
+      // The registry's rows may link a tail to its page on the airline's own
+      // site; no other path under /fleet/ belongs on the hub.
+      const body = (await (await get(p, HUB)).text()).replace(
+        new RegExp(`https://(${UA}|${AS})/fleet/N[A-Z0-9]+"`, "g"),
+        ""
+      );
+      expect(body, p).not.toContain("/fleet/");
     }
   });
 

@@ -33,6 +33,9 @@ import { ClientScriptTag, TOGGLE_CHIP, buttonClass } from "./layout";
 export const FIELD_CLASS =
   "w-full min-w-0 min-h-11 rounded border border-neutral bg-base px-3 py-2 text-base text-primary placeholder-muted focus:border-accent focus:outline-none sm:text-sm";
 const LABEL = "mb-1 block text-xs text-muted";
+/** rem in a container query follows the root font size, so this only fires
+ * when large text leaves the date field too narrow for its own digits. */
+const DATE_NARROW = "@max-[9rem]:px-1.5 @max-[9rem]:[&::-webkit-calendar-picker-indicator]:hidden";
 
 /** The day chips before the date field: the browser sets the date from the
  * viewer's own calendar (src/client/flight-search.ts), so with scripts off
@@ -42,6 +45,30 @@ const DAY_CHIPS = [
   ["tomorrow", "Tomorrow"],
   ["other", "Other day"],
 ] as const;
+
+/**
+ * A visible name and example for the number field, for a form that otherwise
+ * hides its labels under its own heading (home). A phone reader saw only a
+ * grey "UA881" that could pass for a filled-in value, and nothing saying the
+ * field takes a flight number or that the digits alone do: an airline site
+ * reads bare digits as its own airline's (canonicalFlightFor), the hub needs
+ * the code to know which airline to ask.
+ */
+export function numberCue(site: SiteConfig): { label: string; hint: string; example: string } {
+  if (site.scope === "ALL") {
+    return {
+      label: "Flight number",
+      hint: "with airline code, e.g. UA1736",
+      example: "UA1736",
+    };
+  }
+  const { shortName, iata } = siteAirline(site);
+  return {
+    label: `${shortName} flight number`,
+    hint: `e.g. ${iata}881 or 881`,
+    example: `${iata}881`,
+  };
+}
 
 /** The example in the aircraft-type field, where no airline's own is known. */
 const TYPE_EXAMPLE = "Airbus A350-1000";
@@ -84,6 +111,7 @@ export function FlightSearchForm({
   placeholder,
   submitLabel = "Check",
   hideLabels = false,
+  showNumberCue = false,
   extra,
   className = "",
   withScript = true,
@@ -105,6 +133,9 @@ export function FlightSearchForm({
   submitLabel?: string;
   /** Screen-reader-only labels, for compact placements with their own heading. */
   hideLabels?: boolean;
+  /** Show the number field's name and an example (numberCue), even under
+   * `hideLabels`; the example takes the placeholder's place. */
+  showNumberCue?: boolean;
   /** More fields between the date and the button. */
   extra?: ReactNode;
   className?: string;
@@ -113,6 +144,7 @@ export function FlightSearchForm({
 }) {
   const cfg = site.scope !== "ALL" ? siteAirline(site) : null;
   const label = hideLabels ? "sr-only" : LABEL;
+  const cue = showNumberCue ? numberCue(site) : null;
   // On a phone the date and the button share a row under the number, which
   // saves a field's height; where the date can't keep its 10rem (a large root
   // font), the button drops under it, full width. Not where another field joins.
@@ -153,15 +185,28 @@ export function FlightSearchForm({
         className={`flex gap-3 sm:flex-row sm:items-end ${pairDate ? "flex-wrap items-end" : "flex-col"} ${className}`}
       >
         <div className={`flex-1 min-w-0 ${pairDate ? "max-sm:basis-full" : ""}`}>
-          <label htmlFor={`${id}-number`} className={label}>
-            Flight number
-          </label>
+          {cue ? (
+            <div className="mb-1 flex flex-wrap items-baseline gap-x-1.5 text-xs">
+              <label htmlFor={`${id}-number`} className="font-medium text-secondary">
+                {cue.label}
+              </label>{" "}
+              <span id={`${id}-number-hint`} className="text-muted">
+                {cue.hint}
+              </span>
+            </div>
+          ) : (
+            <label htmlFor={`${id}-number`} className={label}>
+              Flight number
+            </label>
+          )}
           <input
             type="text"
             id={`${id}-number`}
             name="flight_number"
             defaultValue={flightNumber}
-            placeholder={placeholder ?? (cfg ? `${cfg.iata}881` : undefined)}
+            aria-describedby={cue ? `${id}-number-hint` : undefined}
+            data-example={cue?.example}
+            placeholder={cue ? placeholder : (placeholder ?? (cfg ? `${cfg.iata}881` : undefined))}
             autoComplete="off"
             autoCapitalize="characters"
             // iOS autocorrect rewrites "ua 1"; spellCheck alone leaves it on.
@@ -208,14 +253,21 @@ export function FlightSearchForm({
                 ))}
               </fieldset>
             )}{" "}
-            <input
-              type="date"
-              id={`${id}-date`}
-              name="date"
-              defaultValue={date}
-              required={mode === "check-any" || requireDate}
-              className={FIELD_CLASS}
-            />
+            {/* At twice the text size on a 360px phone the year was cut off:
+                the field held 164px for a date that needs 174px, with the
+                calendar mark on top. Where the field is narrower than 9rem
+                (at normal size it is 11rem or wider) it gives up the mark,
+                which a tap on the field replaces, and some side padding. */}
+            <div className="@container">
+              <input
+                type="date"
+                id={`${id}-date`}
+                name="date"
+                defaultValue={date}
+                required={mode === "check-any" || requireDate}
+                className={`${FIELD_CLASS} ${DATE_NARROW}`}
+              />
+            </div>
           </div>
         )}{" "}
         {extra}{" "}

@@ -6,7 +6,7 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { COUNTERS, metrics } from "../src/observability/metrics";
 import { createApp } from "../src/server/app";
@@ -26,7 +26,13 @@ const HUB = "airlinestarlinktracker.com";
 const AS = "alaskastarlinktracker.com";
 
 const DAY_SEC = 86400;
-const tomorrowStart = (Math.floor(Date.now() / 1000 / DAY_SEC) + 1) * DAY_SEC;
+// The clock is read once, here, and held at that reading while the file's
+// tests run. Left running, a UTC midnight between this reading and a request
+// made "tomorrow" today to the server: days_out read 0 where 1 was expected.
+const NOW_MS = Date.now();
+beforeAll(() => setSystemTime(new Date(NOW_MS)));
+afterAll(() => setSystemTime());
+const tomorrowStart = (Math.floor(NOW_MS / 1000 / DAY_SEC) + 1) * DAY_SEC;
 const D = new Date(tomorrowStart * 1000).toISOString().slice(0, 10);
 const at = (hoursAfterUtcMidnight: number) => tomorrowStart + hoursAfterUtcMidnight * 3600;
 

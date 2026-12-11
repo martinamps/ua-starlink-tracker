@@ -151,7 +151,7 @@ describe("server.ts answers health before the app and drains on SIGTERM", () => 
   const src = readFileSync(join(root, "server.ts"), "utf8");
   test("the listener asks the lifecycle first", () => {
     expect(src).toMatch(
-      /fetch: \(req, srv\) => lifecycle\.health\(req\) \?\? app\.dispatch\(req, srv\)/
+      /fetch: sizedBodies\(\(req, srv\) => lifecycle\.health\(req\) \?\? app\.dispatch\(req, srv\), \{\s*scope: app\.bodyScope,\s*\}\)/
     );
   });
   test("both signals go to the shared shutdown handler", () => {

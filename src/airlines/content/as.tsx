@@ -2,7 +2,7 @@ import { TypeShareList } from "../../components/fleet/type-bars";
 import { homeHeadline } from "../../components/home/headline";
 import { RolloutPanel } from "../../components/home/rollout";
 import { LINK, StatInline } from "../../components/layout";
-import { fmt, pct } from "../../components/ui/format";
+import { fmt, longSourceDate, pct } from "../../components/ui/format";
 import {
   BY_TYPE_METHOD,
   leadCount,
@@ -97,6 +97,7 @@ const ASHero = ({ stats, fleetTypes }: HeroProps) => {
           typeLinks={new Map(types.typeLinks.map((l) => [l.family, l]))}
           notYetLabel="None named by tail yet"
           linkNotYet
+          airlineCounts={types.airlineCounts}
         />
       )}
     </RolloutPanel>
@@ -145,10 +146,16 @@ const whichPlanes = (s: ContentStats) => (
 export const content: AirlineContent = {
   headerStats: [],
 
-  // Our count, as the H1 states it, with what part of it is known only by
-  // aircraft type, then Alaska's own figure beside it with its own date.
+  // The H1's count said in full and dated: where Alaska's chart counts more
+  // than we name, the H1 gives it and this line opens with it, then gives our
+  // count as what it is; else our count, and what part of it is known only by
+  // aircraft type.
   opening: (s) => {
-    if (!s.asOf || !homeHeadline(AIRLINES.AS, s.starlinkCount, s.totalCount)) return null;
+    // Gated on the H1's own headline, chart included: an H1 giving Alaska's
+    // figure always has this line under it, even where our ratio has none.
+    if (!s.asOf || !homeHeadline(AIRLINES.AS, s.starlinkCount, s.totalCount, s.airlineCount)) {
+      return null;
+    }
     const noun = s.noun ?? "Alaska aircraft";
     // What the type rules settle: Alaska's own E175s (alaskaTypeToWifi) and
     // the partner's by-type jets. The rest are named tail by tail.
@@ -162,11 +169,14 @@ export const content: AirlineContent = {
     const parts = byType.length
       ? `, including ${byType.join(" and ")} counted by aircraft type, not checked plane by plane`
       : "";
-    const chart = s.airlineCount;
-    const own = chart
-      ? `; Alaska's own count is ${fmt(chart.connected)} of ${fmt(chart.total)}, ${ownCountAsOf(chart)}`
-      : "";
-    return `As of ${s.asOf}, we count ${fmt(s.starlinkCount)} of the ${fmt(s.totalCount)} ${noun} on our fleet list${share} with Starlink Wi-Fi${parts}${own}.`;
+    const lead = leadCount(s).own;
+    if (lead) {
+      const theirs = `As of ${longSourceDate(lead.asOf)}, Alaska's own count is ${fmt(lead.connected)} of ${fmt(lead.total)} ${noun} with Starlink Wi-Fi.`;
+      return homeHeadline(AIRLINES.AS, s.starlinkCount, s.totalCount)
+        ? `${theirs} As of ${s.asOf}, we count ${fmt(s.starlinkCount)} of the ${fmt(s.totalCount)} on our fleet list${share}${parts}.`
+        : theirs;
+    }
+    return `As of ${s.asOf}, we count ${fmt(s.starlinkCount)} of the ${fmt(s.totalCount)} ${noun} on our fleet list${share} with Starlink Wi-Fi${parts}.`;
   },
 
   // "Atmos Rewards" with "Whole fleet" wraps at 360 px, where the answer
@@ -226,13 +236,9 @@ export const content: AirlineContent = {
         const own = chart ? `${fmt(chart.connected)} of ${fmt(chart.total)} ${noun}` : "";
         const counts = !chart
           ? `${named} have Starlink Wi-Fi${dated}.${thatIs}`
-          : leadCount(s).own
-            ? parts
-              ? `By Alaska's own count ${ownCountAsOf(chart)}, ${own} have Starlink Wi-Fi. This site counts ${fmt(s.starlinkCount)} of them${dated}, out of ${fmt(s.totalCount)} on its fleet list: ${parts.text}.`
-              : `By Alaska's own count ${ownCountAsOf(chart)}, ${own} have Starlink Wi-Fi. This site can name ${fmt(s.starlinkCount)} of them by tail${dated}, out of ${fmt(s.totalCount)} on its fleet list.`
-            : parts
-              ? `This site counts ${named} with Starlink Wi-Fi${dated}.${thatIs} Alaska's own count is ${own} ${ownCountAsOf(chart)}.`
-              : `This site can name ${named} with Starlink Wi-Fi by tail${dated}. Alaska's own count is ${own} ${ownCountAsOf(chart)}.`;
+          : parts
+            ? `By Alaska's own count ${ownCountAsOf(chart)}, ${own} have Starlink Wi-Fi. This site counts ${fmt(s.starlinkCount)} of them${dated}, out of ${fmt(s.totalCount)} on its fleet list: ${parts.text}.`
+            : `By Alaska's own count ${ownCountAsOf(chart)}, ${own} have Starlink Wi-Fi. This site can name ${fmt(s.starlinkCount)} of them by tail${dated}, out of ${fmt(s.totalCount)} on its fleet list.`;
         return `Yes. ${counts} ${fleetTargetSentence("AS", "Alaska")}`;
       },
     },
@@ -289,8 +295,8 @@ export const content: AirlineContent = {
           <a href="/check-flight" className={LINK}>
             flight check
           </a>
-          . Once Alaska assigns the aircraft, usually a day or two out, you get a yes or no for that
-          plane.
+          . Once we see the aircraft on your flight, usually a day or two out, you get a yes or no
+          for that plane.
         </p>
       ),
     },

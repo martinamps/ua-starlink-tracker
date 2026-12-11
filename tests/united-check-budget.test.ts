@@ -35,6 +35,7 @@ import {
   endUnitedCheck,
   unitedBudgetState,
 } from "../src/scripts/united-check-budget";
+import { BROWSER_USER, useHostFacts } from "../src/utils/checking-browser";
 import { makeFreshDb, openFileDb, utc } from "./helpers";
 import {
   DAY,
@@ -156,6 +157,24 @@ describe("the ledger", () => {
     // again only once the burst has, too.
     expect(claimUnitedCheck(db, "reconfirm", T0_MS + 61 * 60_000)).toBe(false);
     expect(claimUnitedCheck(db, "reconfirm", at + 60 * 60_000)).toBe(true);
+  });
+
+  test("a sighted tail's check goes through the re-confirmation gate", () => {
+    const db = makeFreshDb();
+    fill(db, RECONFIRM_LINE - 1, T0_MS);
+    expect(claimUnitedCheck(db, "sighted", T0_MS)).toBe(true);
+    // At the line the reserve is left to listed tails a check could settle.
+    expect(unitedBudgetState(db, T0_MS).open).toEqual({ settle: true, reconfirm: false });
+    expect(claimUnitedCheck(db, "sighted", T0_MS)).toBe(false);
+    expect(claimUnitedCheck(db, "settle", T0_MS)).toBe(true);
+
+    // Under the line it keeps the hourly pace, as a re-confirmation does.
+    const paced = makeFreshDb();
+    let granted = 0;
+    for (let min = 0; min < 60; min++) {
+      if (claimUnitedCheck(paced, "sighted", T0_MS + min * 60_000)) granted++;
+    }
+    expect(granted).toBe(UNITED_RECONFIRM_HOURLY_PACE);
   });
 
   test("a hand-forced check is counted and never refused; the jobs make room for it", () => {
@@ -1045,6 +1064,43 @@ describe("the jobs under the ceiling", () => {
     ).run(T0 - 5 * DAY, tail, T0 - 9 * DAY);
   }
 
+  test("while the checking browser is refused, neither job checks, claims or writes", async () => {
+    setup({ equipped: 2, unequipped: 0, noFlightEvery: 0 });
+    for (const tail of fleet.equipped) makeVerifierDue(tail);
+    db.query("UPDATE united_fleet SET next_check_after = 0").run();
+    const rowsBefore = logCount();
+    const fleetBefore = fleet.equipped.map(fleetRow);
+    // Root with the image's browser user and no setpriv: refused (no_setpriv).
+    useHostFacts(() => ({
+      platform: "linux",
+      uid: 0,
+      passwd: `browser:x:${BROWSER_USER.uid}:${BROWSER_USER.gid}::/home/browser:/usr/sbin/nologin\n`,
+      setpriv: null,
+      wrapper: "/app/scripts/browser-as-user.sh",
+      binaries: ["/browsers/chrome-headless-shell"],
+      preflight: () => "passed",
+      clearLeftovers: () => {},
+      pause: () => {},
+    }));
+    try {
+      expect(await runVerifierTick(db, fleet.verifier)).toEqual({ checked: 0, held: null });
+      const stats = await runDiscoveryBatch(db, 1, fleet.discovery);
+      expect(stats.checked).toBe(0);
+      expect(
+        await verifyPlane(db, getNextPlanesToVerify(db, 1, "UA")[0], fleet.discovery)
+      ).toBeNull();
+      expect(fleet.checks).toHaveLength(0);
+      expect(logCount()).toBe(rowsBefore);
+      expect(state().used).toBe(0);
+      expect(fleet.equipped.map(fleetRow)).toEqual(fleetBefore);
+    } finally {
+      useHostFacts(null);
+    }
+    // The same tick with the browser back: the stand-in checker is reached.
+    expect((await runVerifierTick(db, fleet.verifier)).checked).toBe(1);
+    expect(fleet.checks).toHaveLength(1);
+  });
+
   test("the verifier sits a tick out when the budget is closed to what is due", async () => {
     setup({ equipped: 4, unequipped: 0, noFlightEvery: 0 });
     for (const tail of fleet.equipped) makeVerifierDue(tail);
@@ -1121,6 +1177,35 @@ describe("the jobs under the ceiling", () => {
     expect(sat.held).toBe("reconfirm");
     expect(fleet.checks).toHaveLength(1);
     expect(fleetRow(settled).next_check_after).toBe(0);
+  });
+
+  test("a sighted tail yields to listed ones: past the line discovery checks a listed tail in its place", async () => {
+    setup({ equipped: 0, unequipped: 2, noFlightEvery: 0 });
+    const [sighted, listed] = fleet.unequipped;
+    // Held on our sightings alone and never read; it sorts ahead of the listed negative.
+    db.query(
+      `UPDATE united_fleet SET sighting_only = 1, starlink_status = 'unknown', verified_wifi = NULL,
+         verified_at = NULL WHERE tail_number = ?`
+    ).run(sighted);
+    db.query("DELETE FROM starlink_verification_log WHERE tail_number = ?").run(sighted);
+    db.query("UPDATE united_fleet SET next_check_after = 0").run();
+    expect(getNextPlanesToVerify(db, 2, "UA").map((p) => p.tail_number)).toEqual([sighted, listed]);
+    fill(db, RECONFIRM_LINE, T0_MS);
+
+    const stats = await runDiscoveryBatch(db, 1, fleet.discovery);
+    expect(stats).toMatchObject({ checked: 1, held: null });
+    expect(fleet.checks.map((c) => c.tail)).toEqual([listed]);
+    expect(fleetRow(sighted).next_check_after).toBe(0);
+
+    // With only the sighted tail due, the tick is sat out under its own class.
+    const sat = await runDiscoveryBatch(db, 1, fleet.discovery);
+    expect(sat).toMatchObject({ checked: 0, held: "sighted" });
+    expect(fleet.checks).toHaveLength(1);
+
+    // Under the line it is read like any other tail.
+    setMeta(db, "united_check_budget", "[]", "UA");
+    expect((await runDiscoveryBatch(db, 1, fleet.discovery)).checked).toBe(1);
+    expect(fleet.checks.map((c) => c.tail)).toEqual([listed, sighted]);
   });
 
   test("with the whole budget spent discovery checks nothing and looks no flight up", async () => {
@@ -1217,6 +1302,21 @@ describe("the jobs under the ceiling", () => {
       expect(stats).toMatchObject({ checked: 0, deferred: 1, held: null });
     });
 
+    // A sighted tail discovery equipped keeps its sighting_only flag until a
+    // list names it; settled Starlink, it is re-confirmed like any other.
+    test("a sighting-only tail found equipped is put off the same way", async () => {
+      setup({ equipped: 1, unequipped: 0 });
+      const [tail] = fleet.equipped;
+      db.query("UPDATE united_fleet SET sighting_only = 1 WHERE tail_number = ?").run(tail);
+      dueNow(tail);
+      lastReadAt(tail, T0 - 20 * HOUR);
+      const usedBefore = state().used;
+      const stats = await runDiscoveryBatch(db, 1, fleet.discovery);
+      expect(stats).toMatchObject({ checked: 0, deferred: 1, held: null });
+      expect(fleet.checks).toHaveLength(0);
+      expect(state().used).toBe(usedBefore);
+    });
+
     test.each<[string, (tail: string) => void]>([
       [
         "the verifier's read is older than its own window",
@@ -1271,6 +1371,10 @@ describe("the jobs under the ceiling", () => {
             tail_confirmed: 1,
             error: null,
           });
+          // Past the hour in which it stands for discovery's own reading.
+          db.query(
+            "UPDATE starlink_verification_log SET checked_at = ? WHERE tail_number = ? AND has_starlink = 0"
+          ).run(T0 - 2 * HOUR, tail);
         },
       ],
       [
@@ -1278,15 +1382,6 @@ describe("the jobs under the ceiling", () => {
         (tail) => {
           lastReadAt(tail, T0 - 20 * HOUR);
           db.query("UPDATE starlink_planes SET verified_wifi = NULL WHERE TailNumber = ?").run(
-            tail
-          );
-        },
-      ],
-      [
-        "the roster does not hold it confirmed",
-        (tail) => {
-          lastReadAt(tail, T0 - 20 * HOUR);
-          db.query("UPDATE united_fleet SET starlink_status = 'unknown' WHERE tail_number = ?").run(
             tail
           );
         },
@@ -1301,6 +1396,27 @@ describe("the jobs under the ceiling", () => {
       expect(stats).toMatchObject({ checked: 1, deferred: 0, held: null });
       expect(fleet.checks.map((c) => c.tail)).toEqual([tail]);
       expect(state().used).toBe(usedBefore + 1);
+    });
+
+    // Its consensus is Starlink and its newest reading showed it: a find that
+    // reading made, confirmed and announced from it (takeTurnFromSameLook).
+    test("one the roster does not hold confirmed is confirmed from its reading, with no check", async () => {
+      setup({ equipped: 1, unequipped: 0 });
+      const [tail] = fleet.equipped;
+      dueNow(tail);
+      lastReadAt(tail, T0 - 20 * HOUR);
+      db.query("UPDATE united_fleet SET starlink_status = 'unknown' WHERE tail_number = ?").run(
+        tail
+      );
+      const usedBefore = state().used;
+      const stats = await runDiscoveryBatch(db, 1, fleet.discovery);
+      expect(stats).toMatchObject({ checked: 0, deferred: 1, held: null });
+      expect(fleet.checks).toEqual([]);
+      expect(state().used).toBe(usedBefore);
+      const row = db
+        .query("SELECT starlink_status FROM united_fleet WHERE tail_number = ?")
+        .get(tail) as { starlink_status: string };
+      expect(row.starlink_status).toBe("confirmed");
     });
   });
 

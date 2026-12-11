@@ -1,7 +1,7 @@
 // Pins the SEC submissions parsing, the seed/record idempotency, and that the
 // watcher only surfaces filings it hasn't seen before.
 
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { getFleetAnchors, recordSecFilings } from "../src/database/database";
 import { SEED_ANCHORS, extractRecentFilings, runSecAnchorsSync } from "../src/scripts/sec-anchors";
 import { makeSyntheticDb } from "./helpers";
@@ -54,6 +54,11 @@ describe("extractRecentFilings", () => {
 });
 
 describe("sec anchors storage and sync", () => {
+  // The sync reads the clock for its watch window. The fixture's filings are
+  // from early 2026, so the run is given the fixture's own day: read from the
+  // wall clock, they age out of the window in July 2027 and nothing is "new".
+  afterEach(() => setSystemTime());
+
   test("recordSecFilings returns only filings not seen before", () => {
     const db = makeSyntheticDb();
     const filings = extractRecentFilings("0000100517", "UAL", SUBMISSIONS_FIXTURE, NOW);
@@ -66,6 +71,7 @@ describe("sec anchors storage and sync", () => {
     const fetcher = (async () =>
       new Response(JSON.stringify(SUBMISSIONS_FIXTURE), { status: 200 })) as typeof fetch;
 
+    setSystemTime(new Date(NOW));
     const first = await runSecAnchorsSync(db, fetcher);
     expect(first.outcome).toBe("success");
     expect(first.newFilings).toBeGreaterThan(0);

@@ -8,6 +8,7 @@
  * airline's choice (or as nothing found), not as a check of the flight.
  */
 
+import { passedGoalNote } from "./fact-goal";
 import { canonicalFlightInput } from "./flight-input";
 import { SITES } from "./registry";
 import {
@@ -99,6 +100,12 @@ export interface UntrackedAirlineInfo {
   as_of?: string;
   checked?: string;
   source: { label: string; url: string; second_hand?: true };
+  /** Only once a date `fact` names for something then ahead is over: what we
+   * hold on it since, or that we hold nothing later (fact-goal.ts). Ours, not
+   * the source's. The lead is chosen by where the airline stands and the fact
+   * by its date, so without this a "Not yet" kept printing beside "due to go
+   * live in early 2026" long after. */
+  date_passed?: string;
   /** Why this is no answer for the flight asked about. */
   caveat: string;
   /** This airline's page on the hub. */
@@ -212,7 +219,8 @@ function summaryOf(info: Omit<UntrackedAirlineInfo, "summary">): string {
   const how = info.how_to_check
     ? ` To check for yourself: ${sentence(info.how_to_check.text)} (Source: ${info.how_to_check.source.label}, ${info.how_to_check.source.url}, read ${formatFactDate(info.how_to_check.checked)}.)`
     : "";
-  return `${info.lead}. ${info.dated}: ${sentence(info.fact)} (Source: ${info.source.label}, ${info.source.url}.) ${info.caveat}${how} More: ${info.page}`;
+  const passed = info.date_passed ? ` ${info.date_passed}` : "";
+  return `${info.lead}. ${info.dated}: ${sentence(info.fact)} (Source: ${info.source.label}, ${info.source.url}.)${passed} ${info.caveat}${how} More: ${info.page}`;
 }
 
 /**
@@ -220,7 +228,10 @@ function summaryOf(info: Omit<UntrackedAirlineInfo, "summary">): string {
  * that isn't code-plus-digits, an airline with no entry, or one answered by
  * flight elsewhere on this site.
  */
-export function untrackedAirlineInfo(flightNumber: string): UntrackedAirlineInfo | null {
+export function untrackedAirlineInfo(
+  flightNumber: string,
+  nowMs: number = Date.now()
+): UntrackedAirlineInfo | null {
   const iata = iataPrefix(flightNumber);
   const found = iata ? byIata.get(iata) : undefined;
   if (!found || !iata) return null;
@@ -233,6 +244,7 @@ export function untrackedAirlineInfo(flightNumber: string): UntrackedAirlineInfo
   // its own code under that code's one airline.
   const airline = brand?.name ?? entry.ownBrand?.name ?? entry.titleName ?? entry.shortName;
   const standing = standingOf(entry, brand);
+  const passed = passedGoalNote(fact, nowMs);
   const flying = standing.status !== "announced" && standing.status !== "not_starlink";
   const info: Omit<UntrackedAirlineInfo, "summary"> = {
     airline,
@@ -249,6 +261,7 @@ export function untrackedAirlineInfo(flightNumber: string): UntrackedAirlineInfo
       url: fact.source.url,
       ...(fact.source.secondHand ? { second_hand: true as const } : {}),
     },
+    ...(passed ? { date_passed: passed } : {}),
     caveat: caveatFor(standing, brand),
     page: `https://${SITES.airline.canonicalHost}/airlines/${entry.slug}`,
     ...(own ? { how_to_check: { text: own.text, checked: own.checked, source: own.source } } : {}),

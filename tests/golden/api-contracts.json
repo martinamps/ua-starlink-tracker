@@ -103,7 +103,7 @@
       "flights": [
         {
           "tail_number": "N3001",
-          "aircraft_type": "Boeing 737-800",
+          "aircraft_type": "Boeing 737-900",
           "flight_number": "UA1005",
           "ua_flight_number": "UA1005",
           "departure_airport": "IAH",
@@ -888,7 +888,7 @@
       "airline": "Qatar Airways",
       "confidence": "type",
       "basis": "schedule",
-      "reason": "Scheduled Boeing 787-9 DOH→LHR. Qatar's 787-9 Starlink installs are under way (due end-2026); this aircraft may or may not be equipped yet.",
+      "reason": "Scheduled Boeing 787-9 DOH→LHR. Qatar's 787-9 Starlink installs are under way (on track to finish by the end of 2026, Qatar said in August 2026); this aircraft may or may not be equipped yet.",
       "flights": [
         {
           "tail_number": null,
@@ -951,7 +951,7 @@
         }
       ],
       "season_shift": false,
-      "reason": "Qatar publishes the aircraft about a week ahead. QR7 over its last 20 operating days (flown and scheduled): 777-300ER ×20 — 20 on types in Qatar's Starlink programme (at least 74%). 48 of Qatar's 57 777-300ERs count as fitted with Starlink; 9 second-hand aircraft aren't confirmed.",
+      "reason": "Qatar publishes the aircraft type about 6 days before departure. QR7 over its last 20 operating days (flown and scheduled): 777-300ER ×20 — 20 on types in Qatar's Starlink programme (at least 74%). 48 of Qatar's 57 777-300ERs count as fitted with Starlink; 9 second-hand aircraft aren't confirmed.",
       "flights": []
     }
   },
@@ -970,7 +970,7 @@
       "airline": "Qatar Airways",
       "confidence": "no_data",
       "basis": "schedule",
-      "reason": "We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft about a week out). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; A380, A330 and narrowbodies aren't in the program.",
+      "reason": "We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft type about 6 days before departure). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; A380, A330 and narrowbodies aren't in the program.",
       "flights": []
     }
   },
@@ -989,7 +989,7 @@
       "airline": "Qatar Airways",
       "confidence": "no_data",
       "basis": "history",
-      "reason": "We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft about a week out). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; A380, A330 and narrowbodies aren't in the program.",
+      "reason": "We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft type about 6 days before departure). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; A380, A330 and narrowbodies aren't in the program.",
       "flights": []
     }
   },
@@ -1032,7 +1032,7 @@
         "flying": false,
         "lead": "Delta has no Starlink programme: it chose Amazon Leo",
         "dated": "As of Nov 21, 2026",
-        "fact": "Delta's chief executive wrote to SkyMiles members that more than 95% of Delta's aircraft are now equipped with fast, free global Wi-Fi, that coverage reached its trans-Pacific routes the month before, and that early next year Delta will offer free Wi-Fi on its entire fleet.",
+        "fact": "Delta's chief executive wrote to SkyMiles members that more than 95% of Delta's aircraft are now equipped with fast, free global Wi-Fi, that coverage reached its trans-Pacific routes the month before, and that in early 2027 Delta will offer free Wi-Fi on its entire fleet.",
         "as_of": "2026-11-21",
         "source": {
           "label": "Delta News Hub",
@@ -1040,7 +1040,7 @@
         },
         "caveat": "This is the airline's own choice of system, not a check of this flight.",
         "page": "https://airlinestarlinktracker.com/airlines/delta",
-        "summary": "Delta has no Starlink programme: it chose Amazon Leo. As of Nov 21, 2026: Delta's chief executive wrote to SkyMiles members that more than 95% of Delta's aircraft are now equipped with fast, free global Wi-Fi, that coverage reached its trans-Pacific routes the month before, and that early next year Delta will offer free Wi-Fi on its entire fleet. (Source: Delta News Hub, https://news.delta.com/update-ed-bastian-skymiles-members-whats-new-and-whats-next-delta.) This is the airline's own choice of system, not a check of this flight. More: https://airlinestarlinktracker.com/airlines/delta"
+        "summary": "Delta has no Starlink programme: it chose Amazon Leo. As of Nov 21, 2026: Delta's chief executive wrote to SkyMiles members that more than 95% of Delta's aircraft are now equipped with fast, free global Wi-Fi, that coverage reached its trans-Pacific routes the month before, and that in early 2027 Delta will offer free Wi-Fi on its entire fleet. (Source: Delta News Hub, https://news.delta.com/update-ed-bastian-skymiles-members-whats-new-and-whats-next-delta.) This is the airline's own choice of system, not a check of this flight. More: https://airlinestarlinktracker.com/airlines/delta"
       }
     }
   },
@@ -1281,7 +1281,7 @@
         "by": "aircraft_type",
         "aircraft_type": null
       },
-      "reason": "It depends on the aircraft. SAS said on Sep 1, 2026 that all 81 of its A320neo aircraft are equipped with Starlink. It called the A320neo the first aircraft type in its fleet to be fully equipped, and said that for the remaining types installation preparations were progressing, with further installations planned before the end of the year. We hold no SAS schedule, so a flight number alone can't tell us the aircraft: give the aircraft type your booking shows to get an answer for this flight.",
+      "reason": "It depends on the aircraft. SAS said on Sep 1, 2026 that all 81 of its A320neo aircraft are equipped with Starlink. It called the A320neo the first aircraft type in its fleet to be fully equipped, and said that for the remaining types installation preparations were progressing, with further installations planned before the end of 2026. We hold no SAS schedule, so a flight number alone can't tell us the aircraft: give the aircraft type your booking shows to get an answer for this flight.",
       "flights": []
     }
   },
@@ -1341,7 +1341,7 @@
         "by": "aircraft_type",
         "aircraft_type": "Airbus A320"
       },
-      "reason": "No yes or no for the aircraft type given (Airbus A320). SAS said on Sep 1, 2026 that all 81 of its A320neo aircraft are equipped with Starlink. A booking that says only A320 can mean an A320neo or an older A320, and SAS's statement is about the A320neo alone: check whether yours says A320neo. It called the A320neo the first aircraft type in its fleet to be fully equipped, and said that for the remaining types installation preparations were progressing, with further installations planned before the end of the year.",
+      "reason": "No yes or no for the aircraft type given (Airbus A320). SAS said on Sep 1, 2026 that all 81 of its A320neo aircraft are equipped with Starlink. A booking that says only A320 can mean an A320neo or an older A320, and SAS's statement is about the A320neo alone: check whether yours says A320neo. It called the A320neo the first aircraft type in its fleet to be fully equipped, and said that for the remaining types installation preparations were progressing, with further installations planned before the end of 2026.",
       "flights": []
     }
   },
@@ -1522,7 +1522,7 @@
       "hasStarlink": null,
       "airline": "Qatar Airways",
       "confidence": "rolling",
-      "reason": "Scheduled Boeing 787-9 DOH→LHR. Qatar's 787-9 Starlink installs are under way (due end-2026); this aircraft may or may not be equipped yet.",
+      "reason": "Scheduled Boeing 787-9 DOH→LHR. Qatar's 787-9 Starlink installs are under way (on track to finish by the end of 2026, Qatar said in August 2026); this aircraft may or may not be equipped yet.",
       "flights": [
         {
           "flight_number": "QR9",
@@ -1601,7 +1601,7 @@
         }
       ],
       "season_shift": false,
-      "reason": "Qatar publishes the aircraft about a week ahead. QR7 over its last 20 operating days (flown and scheduled): 777-300ER ×20 — 20 on types in Qatar's Starlink programme (at least 74%). 48 of Qatar's 57 777-300ERs count as fitted with Starlink; 9 second-hand aircraft aren't confirmed.",
+      "reason": "Qatar publishes the aircraft type about 6 days before departure. QR7 over its last 20 operating days (flown and scheduled): 777-300ER ×20 — 20 on types in Qatar's Starlink programme (at least 74%). 48 of Qatar's 57 777-300ERs count as fitted with Starlink; 9 second-hand aircraft aren't confirmed.",
       "flights": []
     }
   },
@@ -1619,7 +1619,7 @@
       "hasStarlink": null,
       "airline": "Qatar Airways",
       "confidence": "no_data",
-      "reason": "We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft about a week out). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; A380, A330 and narrowbodies aren't in the program.",
+      "reason": "We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft type about 6 days before departure). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; A380, A330 and narrowbodies aren't in the program.",
       "flights": []
     }
   },
@@ -2189,7 +2189,7 @@
         "content": [
           {
             "type": "text",
-            "text": "Likely yes — UA1005 on 2026-09-20 is assigned to a Starlink-listed aircraft not yet verified against united.com (via live tail lookup):\n\n- UA1005 (IAH→DEN) on Boeing 737-800 tail N3001 — tracked as Starlink (unverified). Departs 2026-09-20T14:00:00.000Z.\n\nStarlink WiFi is free on all equipped United flights."
+            "text": "Likely yes — UA1005 on 2026-09-20 is assigned to a Starlink-listed aircraft not yet verified against united.com (via live tail lookup):\n\n- UA1005 (IAH→DEN) on Boeing 737-900 tail N3001 — tracked as Starlink (unverified). Departs 2026-09-20T14:00:00.000Z.\n\nStarlink WiFi is free on all equipped United flights."
           }
         ]
       }
@@ -2611,7 +2611,7 @@
         "content": [
           {
             "type": "text",
-            "text": "Maybe — QR9 on 2026-09-20. Scheduled Boeing 787-9 DOH→LHR. Qatar's 787-9 Starlink installs are under way (due end-2026); this aircraft may or may not be equipped yet.\n\n- QR9 (DOH→LHR) on Boeing 787-9. Departs 2026-09-20T06:40:00.000Z."
+            "text": "Maybe — QR9 on 2026-09-20. Scheduled Boeing 787-9 DOH→LHR. Qatar's 787-9 Starlink installs are under way (on track to finish by the end of 2026, Qatar said in August 2026); this aircraft may or may not be equipped yet.\n\n- QR9 (DOH→LHR) on Boeing 787-9. Departs 2026-09-20T06:40:00.000Z."
           }
         ]
       }
@@ -2655,7 +2655,7 @@
         "content": [
           {
             "type": "text",
-            "text": "**QR7 on 2026-10-09**: uncertain — at least 74% Starlink (high confidence, 20 recent and scheduled operating days). Qatar publishes the aircraft about a week ahead. QR7 over its last 20 operating days (flown and scheduled): 777-300ER ×20 — 20 on types in Qatar's Starlink programme (at least 74%). 48 of Qatar's 57 777-300ERs count as fitted with Starlink; 9 second-hand aircraft aren't confirmed."
+            "text": "**QR7 on 2026-10-09**: uncertain — at least 74% Starlink (high confidence, 20 recent and scheduled operating days). Qatar publishes the aircraft type about 6 days before departure. QR7 over its last 20 operating days (flown and scheduled): 777-300ER ×20 — 20 on types in Qatar's Starlink programme (at least 74%). 48 of Qatar's 57 777-300ERs count as fitted with Starlink; 9 second-hand aircraft aren't confirmed."
           }
         ]
       }
@@ -2677,7 +2677,7 @@
         "content": [
           {
             "type": "text",
-            "text": "QR8888 on 2026-09-20: We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft about a week out). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; A380, A330 and narrowbodies aren't in the program."
+            "text": "QR8888 on 2026-09-20: We haven't observed QR8888 on the Qatar routes we track yet (selected Qatar routes only; Qatar publishes the aircraft type about 6 days before departure). Qatar reports its 777, A350 and 787-8 fleets fitted; 787-9 installs are under way; A380, A330 and narrowbodies aren't in the program."
           }
         ]
       }
@@ -2721,7 +2721,7 @@
         "content": [
           {
             "type": "text",
-            "text": "Airline not tracked. Tracked carriers: UA (United Airlines), HA (Hawaiian Airlines), AS (Alaska Airlines), QR (Qatar Airways), EI (Aer Lingus), VS (Virgin Atlantic), SK (SAS), ZG (ZIPAIR). Prefix the flight number with the carrier code, e.g. UA123.\n\nDelta has no Starlink programme: it chose Amazon Leo. As of Nov 21, 2026: Delta's chief executive wrote to SkyMiles members that more than 95% of Delta's aircraft are now equipped with fast, free global Wi-Fi, that coverage reached its trans-Pacific routes the month before, and that early next year Delta will offer free Wi-Fi on its entire fleet. (Source: Delta News Hub, https://news.delta.com/update-ed-bastian-skymiles-members-whats-new-and-whats-next-delta.) This is the airline's own choice of system, not a check of this flight. More: https://airlinestarlinktracker.com/airlines/delta"
+            "text": "Airline not tracked. Tracked carriers: UA (United Airlines), HA (Hawaiian Airlines), AS (Alaska Airlines), QR (Qatar Airways), EI (Aer Lingus), VS (Virgin Atlantic), SK (SAS), ZG (ZIPAIR). Prefix the flight number with the carrier code, e.g. UA123.\n\nDelta has no Starlink programme: it chose Amazon Leo. As of Nov 21, 2026: Delta's chief executive wrote to SkyMiles members that more than 95% of Delta's aircraft are now equipped with fast, free global Wi-Fi, that coverage reached its trans-Pacific routes the month before, and that in early 2027 Delta will offer free Wi-Fi on its entire fleet. (Source: Delta News Hub, https://news.delta.com/update-ed-bastian-skymiles-members-whats-new-and-whats-next-delta.) This is the airline's own choice of system, not a check of this flight. More: https://airlinestarlinktracker.com/airlines/delta"
           }
         ],
         "isError": true

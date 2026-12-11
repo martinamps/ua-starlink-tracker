@@ -56,15 +56,47 @@ export function extractFlightNumber(flightNumber: string): string {
   return normalizeAirlineFlightNumber(AIRLINES.UA, flightNumber).replace(/^UA/, "");
 }
 
-/** First flight whose number normalizes to bare digits and whose lookup date united.com can resolve. */
-export function pickVerifiableFlight<
-  T extends { flight_number: string; departure_time: number; departure_airport?: string },
->(flights: T[], nowSec = Date.now() / 1000): T | undefined {
+type LookupFlight = {
+  flight_number: string | null;
+  departure_time: number;
+  departure_airport?: string;
+};
+
+/** A number united.com has a page for: bare digits once the carrier prefix is off. */
+function hasUnitedLookupNumber(f: LookupFlight): boolean {
+  return typeof f.flight_number === "string" && /^\d+$/.test(extractFlightNumber(f.flight_number));
+}
+
+/**
+ * First flight whose number normalizes to bare digits and whose lookup date
+ * united.com can resolve. A stored row with no number is passed over: read as
+ * a number it threw, and one such row halted the verifier's whole pick.
+ */
+export function pickVerifiableFlight<T extends LookupFlight>(
+  flights: T[],
+  nowSec = Date.now() / 1000
+): T | undefined {
   return flights.find(
     (f) =>
-      /^\d+$/.test(extractFlightNumber(f.flight_number)) &&
+      hasUnitedLookupNumber(f) &&
       isWithinUnitedLookupWindow(f.departure_time, nowSec, f.departure_airport)
   );
+}
+
+/**
+ * Why pickVerifiableFlight finds nothing in a tail's coming flights, by the
+ * same two rules. A numbered flight outranks a callsign: it can be looked up
+ * once its day is near, a callsign never.
+ */
+export type NoVerifiableFlightReason = "no_coming_flight" | "callsign_only" | "after_tomorrow";
+
+export function noVerifiableFlightReason(
+  coming: readonly LookupFlight[],
+  nowSec = Date.now() / 1000
+): NoVerifiableFlightReason | null {
+  if (pickVerifiableFlight([...coming], nowSec)) return null;
+  if (coming.some(hasUnitedLookupNumber)) return "after_tomorrow";
+  return coming.length > 0 ? "callsign_only" : "no_coming_flight";
 }
 
 // Hosts the passenger-verify probe fetch reaches; also imported by the snippet
@@ -115,6 +147,10 @@ export const MCP_CORS_HEADERS: Record<string, string> = {
   "Access-Control-Expose-Headers": "Mcp-Session-Id",
 };
 
+// Named in the header, not only in the page: a browser that meets a head it
+// can't parse before the meta tag falls back to guessing (often windows-1252).
+const HTML_CONTENT_TYPE = "text/html; charset=utf-8";
+
 export const SECURITY_HEADERS = {
   api: {
     ...BASE_RESPONSE_HEADERS,
@@ -125,7 +161,7 @@ export const SECURITY_HEADERS = {
   },
   html: {
     ...BASE_RESPONSE_HEADERS,
-    "Content-Type": "text/html",
+    "Content-Type": HTML_CONTENT_TYPE,
     // Rendered HTML varies by client IP (passenger banner/probe) — never let
     // an edge cache serve one visitor's render to another.
     "Cache-Control": "private, no-store",
@@ -137,7 +173,7 @@ export const SECURITY_HEADERS = {
   // and s-maxage keeps each repeat off origin while browsers still revalidate.
   notFoundHtml: {
     ...BASE_RESPONSE_HEADERS,
-    "Content-Type": "text/html",
+    "Content-Type": HTML_CONTENT_TYPE,
     "Cache-Control": "public, s-maxage=3600, max-age=0, must-revalidate",
     "Content-Security-Policy": `default-src 'self'; connect-src ${CONNECT_SRC}; script-src ${SCRIPT_SRC}; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:;`,
   },
@@ -145,7 +181,7 @@ export const SECURITY_HEADERS = {
   // its CSP allows none and connects nowhere.
   notFound: {
     ...BASE_RESPONSE_HEADERS,
-    "Content-Type": "text/html",
+    "Content-Type": HTML_CONTENT_TYPE,
     "Cache-Control": "public, s-maxage=3600, max-age=0, must-revalidate",
     "Content-Security-Policy":
       "default-src 'self'; script-src 'none'; connect-src 'none'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:;",

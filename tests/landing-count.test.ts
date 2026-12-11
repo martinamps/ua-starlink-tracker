@@ -8,7 +8,7 @@
  * any response change.
  */
 
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -34,6 +34,7 @@ let restore: (() => void) | null = null;
 afterEach(() => {
   restore?.();
   restore = null;
+  setSystemTime();
 });
 
 function captureIncrements() {
@@ -49,7 +50,16 @@ function captureIncrements() {
   return calls;
 }
 
-const OUTSIDE = new Set(["search", "assistant", "mcp-link", "other"]);
+const OUTSIDE = new Set([
+  "search",
+  "assistant",
+  "mcp-link",
+  "extension-link",
+  "opensearch",
+  "other",
+  // A click from another of our sites lands as other (landingSource).
+  "sister",
+]);
 
 /** The team's clicked-arrival filter, read off http.request's own tags. */
 function isClickedArrival(t: Record<string, unknown>): boolean {
@@ -165,7 +175,11 @@ describe("landingPage", () => {
 describe("starlink.landing", () => {
   test("fires exactly where http.request counts a clicked arrival on a page", async () => {
     const tail = anyTail();
-    const today = new Date().toISOString().slice(0, 10);
+    // The clock is read once and held: left running, a UTC midnight between
+    // this reading and the request made today's dated page a flown one.
+    const now = Date.now();
+    setSystemTime(new Date(now));
+    const today = new Date(now).toISOString().slice(0, 10);
     const cases: Array<[string, string, RequestInit]> = [
       // Clicked arrivals.
       ["/", UA_HOST, { headers: searchClick }],
@@ -312,6 +326,7 @@ describe("starlink.landing", () => {
       "/robots.txt",
       "/llms.txt",
       "/sitemap.xml",
+      "/opensearch.xml",
       "/.well-known/mcp-registry-auth",
     ]);
     for (const route of app.routeTags) {

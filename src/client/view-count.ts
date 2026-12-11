@@ -1,8 +1,9 @@
 /**
- * Telling the server that an answer or a plan was looked at: one short line of
- * fixed words, to our own host (src/server/view-count.ts). Nothing about the
- * flight, the airports, the date, the page or the visitor is sent, and
- * nothing is kept in the browser.
+ * Telling the server that an answer or a plan was looked at, or how far a
+ * homepage visit went before one: one short line of fixed words, to our own
+ * host (src/server/view-count.ts). Nothing about the flight, the airports,
+ * the date, the page or the visitor is sent, and nothing is kept in the
+ * browser.
  *
  * "Looked at" is held to what a browser can say for itself without being
  * asked anything: the page is on a screen (not drawn ahead of a click, not a
@@ -11,7 +12,24 @@
  * arrival was a fresh one: a reload or a step back shows the same answer
  * again and is not a second view.
  */
-import type { AnswerKind, PlanVia } from "../observability/view-words";
+import type {
+  AnswerKind,
+  ExtensionLineAction,
+  FleetPart,
+  FleetStepWord,
+  HangarReplayAction,
+  HomeArrival,
+  HomeStepWord,
+  PlanVia,
+  RouteLineAction,
+  RouteLineAnswer,
+  ScreenWidth,
+} from "../observability/view-words";
+import {
+  HOME_ARRIVALS,
+  INSTALL_LOG_LIKELY_WORD,
+  INSTALL_LOG_WORD,
+} from "../observability/view-words";
 import type { AnswerTone } from "./flight-answer";
 
 export type { AnswerKind };
@@ -126,6 +144,35 @@ export function countAnswerView(kind: AnswerKind): void {
   send(`answer ${kind}`);
 }
 
+/** The undated flight page's verdict, on the dated answer's rules: a view on
+ * a fresh arrival only, once the page is on a screen. */
+export function arrivedUndatedView(kind: AnswerKind): void {
+  if (fresh()) onceLookedAt(() => send(`nodate ${kind}`));
+}
+
+/** What a "Your flights" row said: a hub row's `open` is odds where it
+ * printed a figure, else an answer with neither. */
+export function rowKind(tone: string, odds?: string): AnswerKind {
+  if (Object.hasOwn(TONE_KIND, tone)) return TONE_KIND[tone as AnswerTone];
+  return odds ? "likely" : "unknown";
+}
+
+/** A "Your flights" row's answer, now drawn: one per row, on a fresh arrival
+ * only, once the page is on a screen. */
+export function countRowView(kind: AnswerKind): void {
+  if (fresh()) onceLookedAt(() => send(`recent ${kind}`));
+}
+
+/** The route line under a no or odds answer: on the screen, or followed. */
+export function countRouteLine(action: RouteLineAction, answer: RouteLineAnswer): void {
+  send(`next ${action} ${answer}`);
+}
+
+/** The Chrome extension line beside an answer: on the screen, or followed. */
+export function countExtensionLine(action: ExtensionLineAction): void {
+  send(`ext ${action}`);
+}
+
 /** A plan now on the screen. */
 export function countPlanView(via: PlanVia, found: boolean): void {
   send(`plan ${via} ${found ? "found" : "none"}`);
@@ -143,7 +190,12 @@ export function arrivedPlanView(found: boolean): void {
  * it carries what the visitor ended up reading, and goes with what was on the
  * screen if they leave first. Sent once, however many times it is settled.
  */
-export function arrivedAnswerView(kind: AnswerKind, settled: boolean) {
+export function arrivedAnswerView(
+  kind: AnswerKind,
+  settled: boolean,
+  /** Runs once, right after the count is sent: what rides on the same view. */
+  counted?: () => void
+) {
   let current = kind;
   let done = settled;
   let looked = false;
@@ -152,6 +204,7 @@ export function arrivedAnswerView(kind: AnswerKind, settled: boolean) {
     if (sent || !looked) return;
     sent = true;
     countAnswerView(current);
+    counted?.();
   };
   onceLookedAt(() => {
     looked = true;
@@ -175,4 +228,189 @@ export function arrivedAnswerView(kind: AnswerKind, settled: boolean) {
       flush();
     },
   };
+}
+
+/** A part of a fleet list on the screen: the page, or its hangar. */
+export function countFleetView(part: FleetPart, screen: ScreenWidth): void {
+  send(`${part} ${screen}`);
+}
+
+/** A step a fleet list's visit took from it (src/client/fleet-steps.ts). */
+export function countFleetStep(word: FleetStepWord, screen: ScreenWidth): void {
+  send(`${word} ${screen}`);
+}
+
+/**
+ * The newly-equipped log, on a fresh arrival: once, the first time it is on a
+ * screen, and its likely list, the first time at least SEEN_PX of `likely` is
+ * on a screen after that. `narrow` is read when the log is looked at.
+ */
+export function watchInstallLogView(narrow: () => boolean, likely: Element | null = null): void {
+  if (!fresh()) return;
+  onceLookedAt(() => {
+    const screen: ScreenWidth = narrow() ? "narrow" : "wide";
+    send(`${INSTALL_LOG_WORD} ${screen}`);
+    whenSeen(likely, () => send(`${INSTALL_LOG_LIKELY_WORD} ${screen}`));
+  });
+}
+
+/** The hangar's replay: Play pressed from the first day, or a play that reached today. */
+export function countHangarReplay(action: HangarReplayAction): void {
+  send(`replay ${action}`);
+}
+
+/** The fleet list's hangar section ("Every aircraft"), drawn by
+ * components/fleet/hangar.tsx. */
+export const HANGAR_ID = "hangar";
+
+/** The likely list (planes seen leaving a fit line that no list names), on
+ * /fleet's pipeline and the newly-equipped log, drawn by
+ * components/fleet/pipeline.tsx and components/newly-equipped-page.tsx. */
+export const LIKELY_ID = "likely-starlink";
+
+/** How much of a part (the hangar's squares, a likely list) must be on the
+ * screen for it to count as seen: a few rows, not a sliver at the screen's foot. */
+export const HANGAR_SEEN_PX = 100;
+
+/**
+ * Runs `then` once, the first time at least HANGAR_SEEN_PX of `el` is on a
+ * visible screen. Never, with no element or no IntersectionObserver.
+ */
+function whenSeen(el: Element | null, then: () => void): void {
+  if (!el || typeof IntersectionObserver === "undefined") return;
+  try {
+    // The screen less its bottom 100 px: anything of the element inside it
+    // puts at least that much of it in view, or all of a shorter block.
+    const seen = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        if (document.visibilityState !== "visible") return;
+        seen.disconnect();
+        then();
+      },
+      { rootMargin: `0px 0px -${HANGAR_SEEN_PX}px 0px` }
+    );
+    seen.observe(el);
+  } catch {
+    // Not counted.
+  }
+}
+
+/**
+ * The fleet list's counts, on a fresh arrival: the page, the first time it is
+ * on a screen, and its hangar and its likely list, each the first time at
+ * least HANGAR_SEEN_PX of `squares` or `likely` is on a screen after that.
+ * `screen` is read when the page is looked at. A browser with no
+ * IntersectionObserver counts the page alone.
+ */
+export function watchFleetViews(
+  squares: Element | null,
+  narrow: () => boolean,
+  likely: Element | null = null
+): void {
+  if (!fresh()) return;
+  onceLookedAt(() => {
+    const screen: ScreenWidth = narrow() ? "narrow" : "wide";
+    countFleetView("fleet", screen);
+    whenSeen(squares, () => countFleetView("hangar", screen));
+    whenSeen(likely, () => countFleetView("likely", screen));
+  });
+}
+
+/** How far the page must be scrolled, as a share of the screen's height, for
+ * a homepage visit to count as reading past its first screen: the form and
+ * the count above it are then half gone. */
+export const HOME_DOWN_SHARE = 0.5;
+
+/** The arrival word the server wrote around the homepage's flight form
+ * (data-arrival), or null where there is none or it is not one of the words. */
+function homeArrivalOf(form: Element): HomeArrival | null {
+  const word = form.closest<HTMLElement>("[data-arrival]")?.dataset.arrival;
+  return HOME_ARRIVALS.find((a) => a === word) ?? null;
+}
+
+/**
+ * An airline homepage's first steps, on a fresh arrival: the page, the first
+ * time it is on a screen; after that, each once, its flight-number field
+ * taken up, a first character in it, the form sent with a number in it, and
+ * the page scrolled HOME_DOWN_SHARE of a screen. A later step sends the ones
+ * before it that went unseen (a paste into a field already holding focus), so
+ * sent is never more than typed, nor typed more than focused. Where the page
+ * has a route search under the form (`route`), either of its airport boxes
+ * taken up and the search sent with both boxes filled are two more steps, on
+ * the same rule. `screen` is read when the page is looked at, and every step
+ * carries that word, then the visit's arrival word where the page carries one
+ * (homeArrivalOf). Only whether a field is empty is read, never what is in
+ * it. With no such form it counts nothing: the hub's homepage answers in
+ * place.
+ */
+export function watchHomeSteps(
+  form: HTMLFormElement | null,
+  narrow: () => boolean,
+  route: HTMLFormElement | null = null
+): void {
+  const field = form?.querySelector<HTMLInputElement>('input[name="flight_number"]');
+  if (!form || !field || !fresh()) return;
+  onceLookedAt(() => {
+    const screen: ScreenWidth = narrow() ? "narrow" : "wide";
+    const arrival = homeArrivalOf(form);
+    const tail = arrival ? `${screen} ${arrival}` : screen;
+    const sent = new Set<HomeStepWord>();
+    const step = (word: HomeStepWord) => {
+      if (sent.has(word)) return;
+      sent.add(word);
+      send(`${word} ${tail}`);
+    };
+    const focused = () => step("homefocus");
+    const typed = () => {
+      if (!field.value.trim()) return;
+      focused();
+      step("hometyped");
+    };
+    step("homeview");
+    try {
+      if (document.activeElement === field) focused();
+      typed();
+      field.addEventListener("focus", focused);
+      field.addEventListener("input", typed);
+      form.addEventListener("submit", () => {
+        if (!field.value.trim()) return;
+        typed();
+        step("homesent");
+      });
+      const down = () => {
+        if (window.scrollY < window.innerHeight * HOME_DOWN_SHARE) return;
+        window.removeEventListener("scroll", down);
+        step("homedown");
+      };
+      window.addEventListener("scroll", down, { passive: true });
+      watchRouteSteps(route, step);
+    } catch {
+      // The view is counted; the steps after it are not.
+    }
+  });
+}
+
+/** The route search's two steps: a box taken up, and the search sent with
+ * both boxes filled (focused first, where it went unseen). `routesent` is a
+ * try: it is counted on submit, before home-route-search.ts reads the names,
+ * so a search that stops for an airport choice or a name it can't place
+ * still counts. Arrivals at the planner are counted there (plan.view). */
+function watchRouteSteps(route: HTMLFormElement | null, step: (word: HomeStepWord) => void): void {
+  const boxes = route
+    ? [
+        ...route.querySelectorAll<HTMLInputElement>(
+          'input[name="origin"], input[name="destination"]'
+        ),
+      ]
+    : [];
+  if (!route || boxes.length !== 2) return;
+  const focused = () => step("routefocus");
+  if (boxes.some((b) => document.activeElement === b)) focused();
+  for (const box of boxes) box.addEventListener("focus", focused);
+  route.addEventListener("submit", () => {
+    if (boxes.some((b) => !b.value.trim())) return;
+    focused();
+    step("routesent");
+  });
 }

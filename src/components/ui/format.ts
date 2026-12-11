@@ -20,6 +20,9 @@ export function fmt(n: number, maximumFractionDigits = 0): string {
   return nf.format(n);
 }
 
+/** A speed: "48 Mbps", with one decimal under 10. */
+export const mbps = (v: number) => `${fmt(v, v < 10 ? 1 : 0)} Mbps`;
+
 /**
  * The one rule that turns a count into a percent, on every page, feed, JSON
  * field and tool answer: the whole number below the share, so no surface says
@@ -39,6 +42,15 @@ export function pct(n: number, total: number): string {
   if (whole === 99 && n * 100 > total * 99) return ">99%";
   if (whole === 0 && n > 0 && total > 0) return "<1%";
   return `${whole}%`;
+}
+
+/** pct to one decimal, "97.3%", by the same rule: the tenth below the share,
+ * and "100.0%" only when every one counts. For a share whose tenths carry
+ * meaning, like an accuracy figure, where whole percents would flip on noise. */
+export function pctTenths(n: number, total: number): string {
+  if (total <= 0 || n <= 0) return "0.0%";
+  if (n >= total) return "100.0%";
+  return `${(Math.floor((n * 1000) / total) / 10).toFixed(1)}%`;
 }
 
 /** pctWhole for a share that arrives as a ratio with no counts beside it (a

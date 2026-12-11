@@ -6,6 +6,7 @@
 import type { AirlineConfig, SiteConfig, Tenant } from "../airlines/registry";
 import type { Database, Scope, ScopedReader } from "../database/reader";
 import { createReaderFactory } from "../database/reader";
+import type { SpeedFigures } from "./speed-check";
 
 export type { Database, Scope, ScopedReader };
 export { createReaderFactory };
@@ -16,8 +17,8 @@ export interface RequestContext {
   /** Server-observed client IP (cf-connecting-ip). */
   ip: string;
   /** The caller's address as no header of theirs can set it (client-ip.ts
-   * unforgeableIp), for caps a forger must not dodge. Set on the notice
-   * addresses only. */
+   * unforgeableIp): what the limiter, the caps, the Starlink-visitor test and
+   * the MCP visit event go by. Absent where no app built the context. */
   peerIp?: string;
   site: SiteConfig;
   tenant: Tenant;
@@ -36,6 +37,9 @@ export interface RequestContext {
     flightNumber: string,
     date: string
   ) => Map<string, { had: number; didnt: number }>;
+  /** Passengers' onboard speed checks as shown figures, past their sample
+   * gates (server/speed-check.ts). Absent where no app built the context. */
+  speedFigures?: SpeedFigures;
 }
 
 export function tenantScope(tenant: Tenant): Scope {

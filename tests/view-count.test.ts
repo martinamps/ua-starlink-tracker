@@ -14,17 +14,41 @@ import type { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { ANSWER_TONES } from "../src/client/flight-answer";
-import { answerKind, checkAnyKind, planFound, searchAnswered } from "../src/client/view-count";
+import {
+  answerKind,
+  checkAnyKind,
+  planFound,
+  rowKind,
+  searchAnswered,
+} from "../src/client/view-count";
+import { LANDING_SOURCES, homeArrival, landingSource } from "../src/observability/landing";
 import {
   COUNTERS,
+  VISIT_SOURCES,
   metrics,
   normalizeAnswerKind,
+  normalizeAnswerLine,
+  normalizeFleetPart,
+  normalizeHomeArrival,
+  normalizeHomeStepWord,
   normalizePlanFound,
   normalizePlanVia,
+  normalizeRouteLineAction,
+  normalizeRouteLineAnswer,
+  normalizeScreenWidth,
 } from "../src/observability/metrics";
-import { ANSWER_KINDS } from "../src/observability/view-words";
+import {
+  ANSWER_KINDS,
+  ANSWER_LINE_SURFACES,
+  FLEET_PARTS,
+  HOME_ARRIVALS,
+  HOME_STEP_WORDS,
+  ROUTE_LINE_ACTIONS,
+  ROUTE_LINE_ANSWERS,
+  SCREEN_WIDTHS,
+} from "../src/observability/view-words";
 import { API_RATE_LIMIT, createApp } from "../src/server/app";
-import { VIEW_TAP_PATH, readViewLine } from "../src/server/view-count";
+import { MAX_VIEW_LINE, VIEW_TAP_PATH, readViewLine } from "../src/server/view-count";
 import {
   addFleet,
   addFlight,
@@ -96,9 +120,231 @@ describe("the words", () => {
     }
   });
 
-  test("every line fits the beacon's sixteen bytes", () => {
-    for (const kind of ANSWER_KINDS) expect(`answer ${kind}`.length).toBeLessThanOrEqual(16);
+  test("an undated answer and a 'Your flights' row are the answer's words, with a surface", () => {
+    expect(readViewLine("nodate yes")).toEqual({
+      counter: COUNTERS.FLIGHT_ANSWER_VIEW,
+      tags: { answer: "yes", surface: "undated" },
+    });
+    expect(readViewLine("recent likely")).toEqual({
+      counter: COUNTERS.FLIGHT_ANSWER_VIEW,
+      tags: { answer: "likely", surface: "recent" },
+    });
+    // A dated answer keeps the tags it always had, so its series reads on unbroken.
+    expect(readViewLine("answer no")?.tags).toEqual({ answer: "no" });
+    expect(normalizeAnswerLine("answer")).toEqual({ surface: null });
+    for (const bad of [
+      "nodate",
+      "recent",
+      "recent  yes",
+      "recent maybe",
+      "undated yes",
+      "Recent yes",
+      "recent yes no",
+      "constructor yes",
+      "toString yes",
+    ]) {
+      expect(readViewLine(bad), bad).toBeNull();
+    }
+    for (const bad of [null, undefined, "", "Answer", "constructor", "__proto__", "recent "]) {
+      expect(normalizeAnswerLine(bad)).toBeNull();
+    }
+  });
+
+  test("the route line under an answer is two of four words", () => {
+    expect(readViewLine("next shown no")).toEqual({
+      counter: COUNTERS.FLIGHT_ANSWER_ROUTE_LINE,
+      tags: { action: "shown", answer: "no" },
+    });
+    expect(readViewLine("next opened odds")).toEqual({
+      counter: COUNTERS.FLIGHT_ANSWER_ROUTE_LINE,
+      tags: { action: "opened", answer: "odds" },
+    });
+    for (const bad of [
+      "next shown",
+      "next shown yes",
+      "next tapped no",
+      "next  no",
+      "route shown no",
+    ]) {
+      expect(readViewLine(bad)).toBeNull();
+    }
+    for (const bad of [null, undefined, "", "Shown", "constructor", "no "]) {
+      expect(normalizeRouteLineAction(bad)).toBeNull();
+      expect(normalizeRouteLineAnswer(bad)).toBeNull();
+    }
+  });
+
+  test("a fleet list and its hangar are a part and a screen width", () => {
+    expect(readViewLine("fleet narrow")).toEqual({
+      counter: COUNTERS.FLEET_PAGE_VIEW,
+      tags: { part: "fleet", screen: "narrow" },
+    });
+    expect(readViewLine("hangar wide")).toEqual({
+      counter: COUNTERS.FLEET_PAGE_VIEW,
+      tags: { part: "hangar", screen: "wide" },
+    });
+    for (const bad of [
+      "hangar",
+      "fleet",
+      "hangar tall",
+      "hangar narrow wide",
+      "hangar  narrow",
+      "Hangar narrow",
+      "squares narrow",
+      "narrow hangar",
+    ]) {
+      expect(readViewLine(bad), bad).toBeNull();
+    }
+    for (const bad of [null, undefined, "", "Fleet", "constructor", "page", "narrow "]) {
+      expect(normalizeFleetPart(bad)).toBeNull();
+      expect(normalizeScreenWidth(bad)).toBeNull();
+    }
+  });
+
+  test("the newly-equipped log is its word and a screen width", () => {
+    expect(readViewLine("installs narrow")).toEqual({
+      counter: COUNTERS.NEWLY_EQUIPPED_VIEW,
+      tags: { screen: "narrow" },
+    });
+    expect(readViewLine("installs wide")).toEqual({
+      counter: COUNTERS.NEWLY_EQUIPPED_VIEW,
+      tags: { screen: "wide" },
+    });
+    for (const bad of [
+      "installs",
+      "installs tall",
+      "installs narrow wide",
+      "installs  narrow",
+      "Installs narrow",
+      "narrow installs",
+      "install narrow",
+    ]) {
+      expect(readViewLine(bad), bad).toBeNull();
+    }
+    for (const screen of ["narrow", "wide"]) {
+      expect(`installs ${screen}`.length).toBeLessThanOrEqual(16);
+    }
+  });
+
+  test("a homepage visit's steps are a word and a screen width, filed under their action", () => {
+    expect(readViewLine("homeview narrow")).toEqual({
+      counter: COUNTERS.HOME_PAGE_STEP,
+      tags: { action: "shown", screen: "narrow" },
+    });
+    expect(readViewLine("homefocus wide")).toEqual({
+      counter: COUNTERS.HOME_PAGE_STEP,
+      tags: { action: "focused", screen: "wide" },
+    });
+    expect(readViewLine("hometyped narrow")?.tags).toEqual({ action: "typed", screen: "narrow" });
+    expect(readViewLine("homesent wide")?.tags).toEqual({ action: "sent", screen: "wide" });
+    expect(readViewLine("homedown narrow")?.tags).toEqual({ action: "scrolled", screen: "narrow" });
+    for (const bad of [
+      "homeview",
+      "homeview tall",
+      "homeview narrow wide",
+      "homeview  narrow",
+      "Homeview narrow",
+      "narrow homeview",
+      "home narrow",
+      "typed narrow",
+      "shown narrow",
+      "constructor narrow",
+      "toString wide",
+    ]) {
+      expect(readViewLine(bad), bad).toBeNull();
+    }
+    for (const bad of [null, undefined, "", "shown", "constructor", "__proto__", "homeview "]) {
+      expect(normalizeHomeStepWord(bad)).toBeNull();
+    }
+  });
+
+  test("a homepage step carries how the visit arrived as its source, after the screen", () => {
+    expect(readViewLine("homeview narrow search")).toEqual({
+      counter: COUNTERS.HOME_PAGE_STEP,
+      tags: { action: "shown", screen: "narrow", source: "search" },
+    });
+    expect(readViewLine("homesent wide own")?.tags).toEqual({
+      action: "sent",
+      screen: "wide",
+      source: "own",
+    });
+    // A page served before the word was sends two words: counted, with no source.
+    expect(readViewLine("homeview wide")?.tags).toEqual({ action: "shown", screen: "wide" });
+    for (const source of HOME_ARRIVALS) {
+      expect(readViewLine(`homedown wide ${source}`)?.tags.source).toBe(source);
+    }
+    for (const bad of [
+      "homeview narrow google",
+      "homeview narrow Search",
+      "homeview narrow none",
+      "homeview narrow social-reddit",
+      "homeview narrow search x",
+      "homeview narrow  search",
+      "homeview search narrow",
+      "homeview narrow constructor",
+      "homeview narrow __proto__",
+    ]) {
+      expect(readViewLine(bad), bad).toBeNull();
+    }
+    for (const bad of [null, undefined, "", "constructor", "Search", " search"]) {
+      expect(normalizeHomeArrival(bad)).toBeNull();
+    }
+  });
+
+  test("the route search under the flight form is a pair of steps of its own", () => {
+    expect(readViewLine("routefocus narrow search")).toEqual({
+      counter: COUNTERS.HOME_PAGE_STEP,
+      tags: { action: "route_focused", screen: "narrow", source: "search" },
+    });
+    expect(readViewLine("routesent wide direct")?.tags).toEqual({
+      action: "route_sent",
+      screen: "wide",
+      source: "direct",
+    });
+    for (const bad of ["route_sent wide", "routesent", "routesent tall own", "route narrow"]) {
+      expect(readViewLine(bad), bad).toBeNull();
+    }
+  });
+
+  test("every visit source is one homepage arrival word, a landing's own where it has one", () => {
+    for (const visit of VISIT_SOURCES) {
+      const word = homeArrival(visit);
+      expect(HOME_ARRIVALS, visit).toContain(word);
+      const landing = landingSource(visit);
+      if (landing) expect(word, visit).toBe(landing);
+    }
+    for (const landing of LANDING_SOURCES) expect(HOME_ARRIVALS).toContain(landing);
+    expect(homeArrival("own")).toBe("own");
+    expect(homeArrival("direct")).toBe("direct");
+    expect(homeArrival("none")).toBe("direct");
+    expect(homeArrival("social-reddit")).toBe("social");
+    expect(homeArrival("sister")).toBe("other");
+    expect(homeArrival("calendar")).toBe("other");
+    expect(homeArrival("not-a-word")).toBe("other");
+  });
+
+  test("every line fits the beacon's sixteen bytes; a homepage step, with its arrival, the view beacon's 32", () => {
+    for (const word of Object.keys(HOME_STEP_WORDS)) {
+      for (const screen of SCREEN_WIDTHS) {
+        for (const source of HOME_ARRIVALS) {
+          expect(`${word} ${screen} ${source}`.length).toBeLessThanOrEqual(MAX_VIEW_LINE);
+        }
+      }
+    }
+    for (const word of Object.keys(ANSWER_LINE_SURFACES)) {
+      for (const kind of ANSWER_KINDS) expect(`${word} ${kind}`.length).toBeLessThanOrEqual(16);
+    }
+    for (const part of FLEET_PARTS) {
+      for (const screen of SCREEN_WIDTHS) {
+        expect(`${part} ${screen}`.length).toBeLessThanOrEqual(16);
+      }
+    }
     expect("plan form found".length).toBeLessThanOrEqual(16);
+    for (const action of ROUTE_LINE_ACTIONS) {
+      for (const answer of ROUTE_LINE_ANSWERS) {
+        expect(`next ${action} ${answer}`.length).toBeLessThanOrEqual(16);
+      }
+    }
   });
 
   test("every tone a flight card can take has a word, and an error is not found", () => {
@@ -109,6 +355,13 @@ describe("the words", () => {
     expect(answerKind("unlikely", false)).toBe("likely");
     expect(answerKind("unknown", false)).toBe("unknown");
     expect(answerKind("unknown", true)).toBe("not_found");
+  });
+
+  test("a 'Your flights' row's tone is the flight card's word; a hub row's open is odds or neither", () => {
+    for (const tone of ANSWER_TONES) expect(rowKind(tone)).toBe(answerKind(tone, false));
+    expect(rowKind("open", "40%")).toBe("likely");
+    expect(rowKind("open")).toBe("unknown");
+    expect(rowKind("constructor")).toBe("unknown");
   });
 
   test("the hub's answer is read from the API's own fields", () => {
@@ -146,6 +399,18 @@ describe("the count", () => {
       { airline: "alaska", answer: "not_found" },
     ],
     [HUB, "answer likely", COUNTERS.FLIGHT_ANSWER_VIEW, { airline: "all", answer: "likely" }],
+    [
+      UA,
+      "nodate yes",
+      COUNTERS.FLIGHT_ANSWER_VIEW,
+      { airline: "united", answer: "yes", surface: "undated" },
+    ],
+    [
+      HUB,
+      "recent not_found",
+      COUNTERS.FLIGHT_ANSWER_VIEW,
+      { airline: "all", answer: "not_found", surface: "recent" },
+    ],
     [UA, "plan link found", COUNTERS.PLAN_VIEW, { airline: "united", via: "link", found: "found" }],
     [AS, "plan form none", COUNTERS.PLAN_VIEW, { airline: "alaska", via: "form", found: "none" }],
   ])("%s %s is the site and the words", async (host, body, counter, tags) => {
@@ -156,6 +421,74 @@ describe("the count", () => {
     expect(res.headers.get("Set-Cookie")).toBeNull();
     expect(counted(counter)).toEqual([tags]);
     expect(views()).toHaveLength(1);
+  });
+
+  test("a homepage step's longest line is counted whole, and one past the limit is dropped", async () => {
+    const lines = Object.keys(HOME_STEP_WORDS).flatMap((word) =>
+      SCREEN_WIDTHS.flatMap((screen) =>
+        HOME_ARRIVALS.map((source) => `${word} ${screen} ${source}`)
+      )
+    );
+    const longest = lines.reduce((a, b) => (Buffer.byteLength(b) > Buffer.byteLength(a) ? b : a));
+    // The figures the docs and comments give: a longer word changes them here first.
+    expect(longest).toBe("routefocus narrow opensearch");
+    expect(Buffer.byteLength(longest)).toBe(28);
+    expect(MAX_VIEW_LINE).toBe(32);
+    expect((await tap(UA, longest)).status).toBe(202);
+    expect(counted(COUNTERS.HOME_PAGE_STEP)).toEqual([
+      { airline: "united", action: "route_focused", screen: "narrow", source: "opensearch" },
+    ]);
+    const past = `homeview narrow ${"x".repeat(MAX_VIEW_LINE)}`;
+    expect((await tap(UA, past)).status).toBe(202);
+    expect(counted(COUNTERS.HOME_PAGE_STEP)).toHaveLength(1);
+  });
+
+  test.each([
+    [UA, "hangar narrow", { airline: "united", part: "hangar", screen: "narrow" }],
+    [UA, "fleet wide", { airline: "united", part: "fleet", screen: "wide" }],
+    [AS, "hangar wide", { airline: "alaska", part: "hangar", screen: "wide" }],
+    [HUB, "fleet narrow", { airline: "all", part: "fleet", screen: "narrow" }],
+  ])("%s %s is the site, the part and the screen", async (host, body, tags) => {
+    const res = await tap(host, body);
+    expect(res.status).toBe(202);
+    expect(await res.text()).toBe("");
+    expect(counted(COUNTERS.FLEET_PAGE_VIEW)).toEqual([tags]);
+    expect(views()).toHaveLength(0);
+    spy.mockClear();
+    // Not from our page in a browser: answered alike, never counted.
+    await tap(host, body, { "sec-fetch-site": "cross-site" });
+    await tap(host, body, { "user-agent": "curl/8.5.0" });
+    expect(counted(COUNTERS.FLEET_PAGE_VIEW)).toHaveLength(0);
+  });
+
+  test.each([
+    [UA, "installs narrow", { airline: "united", screen: "narrow" }],
+    [AS, "installs wide", { airline: "alaska", screen: "wide" }],
+    [HUB, "installs wide", { airline: "all", screen: "wide" }],
+  ])("%s %s is the site and the screen", async (host, body, tags) => {
+    const res = await tap(host, body);
+    expect(res.status).toBe(202);
+    expect(await res.text()).toBe("");
+    expect(counted(COUNTERS.NEWLY_EQUIPPED_VIEW)).toEqual([tags]);
+    expect(views()).toHaveLength(0);
+    spy.mockClear();
+    await tap(host, body, { "sec-fetch-site": "cross-site" });
+    await tap(host, body, { "user-agent": "curl/8.5.0" });
+    expect(counted(COUNTERS.NEWLY_EQUIPPED_VIEW)).toHaveLength(0);
+  });
+
+  test("the route line's shown and opened are the site and the words, nothing more", async () => {
+    expect((await tap(UA, "next shown odds")).status).toBe(202);
+    expect((await tap(UA, "next opened no")).status).toBe(202);
+    expect(counted(COUNTERS.FLIGHT_ANSWER_ROUTE_LINE)).toEqual([
+      { airline: "united", action: "shown", answer: "odds" },
+      { airline: "united", action: "opened", answer: "no" },
+    ]);
+    expect(views()).toHaveLength(0);
+    spy.mockClear();
+    // Not from our page in a browser: answered alike, never counted.
+    await tap(UA, "next opened no", { "sec-fetch-site": "cross-site" });
+    expect(counted(COUNTERS.FLIGHT_ANSWER_ROUTE_LINE)).toHaveLength(0);
   });
 
   test("the request counter files it under /static: no new route, no new tag key", async () => {
@@ -297,6 +630,55 @@ describe("what the pages carry for the script", () => {
     expect(await html(UA, "/check-flight/UA1932")).not.toContain('id="check-flight-config"');
   });
 
+  test("an undated flight page names its verdict's word, and no other page does", async () => {
+    // Here UA1932 has no route or history the undated page reads: "No Starlink
+    // history yet" is its answer. The assigned verdict's words are pinned
+    // beside that page's own tests (tests/undated-lead-unheld.test.ts).
+    const undated = jsonIsland(await html(UA, "/check-flight/UA1932"), "check-flight-undated");
+    expect(undated).toEqual({ kind: "unknown" });
+    for (const path of [
+      `/check-flight/UA1932/${SOON}`,
+      `/check-flight/UA1932/${FAR}`,
+      "/check-flight",
+      "/check-flight/AA100",
+      "/check-flight/NOTAFLIGHT",
+    ]) {
+      expect(await html(UA, path), path).not.toContain('id="check-flight-undated"');
+    }
+  });
+
+  test("an airline homepage carries the arrival word its own request was counted under", async () => {
+    const arrival = async (host: string, headers: Record<string, string>) =>
+      (
+        await (
+          await app.dispatch(req("/", host, { headers: { "user-agent": BROWSER, ...headers } }))
+        ).text()
+      ).match(/data-arrival="([^"]*)"/g) ?? [];
+    expect(
+      await arrival(UA, { referer: "https://www.google.com/", "sec-fetch-site": "cross-site" })
+    ).toEqual(['data-arrival="search"']);
+    expect(
+      await arrival(AS, {
+        referer: "https://www.reddit.com/r/flying/",
+        "sec-fetch-site": "cross-site",
+      })
+    ).toEqual(['data-arrival="social"']);
+    expect(await arrival(UA, { "sec-fetch-site": "same-origin" })).toEqual(['data-arrival="own"']);
+    expect(await arrival(UA, { "sec-fetch-site": "none" })).toEqual(['data-arrival="direct"']);
+    expect(await arrival(UA, {})).toEqual(['data-arrival="direct"']);
+    // The hub answers in place and counts no steps.
+    expect(await arrival(HUB, { referer: "https://www.google.com/" })).toEqual([]);
+    // Nothing of the referrer is written into the page beyond the word.
+    const page = await (
+      await app.dispatch(
+        req("/", UA, {
+          headers: { "user-agent": BROWSER, referer: "https://www.google.com/search?q=zz9-secret" },
+        })
+      )
+    ).text();
+    expect(page).not.toContain("zz9-secret");
+  });
+
   test("the planner marks a drawn plan, and only a plan", async () => {
     const plan = (page: string) => elementAttrs(page, "route-form")["data-plan"];
     expect(plan(await html(UA, "/route-planner?origin=DEN&destination=ORD"))).toBe("found");
@@ -325,18 +707,13 @@ describe("the browser bundles", () => {
       await bundle(UA, `/check-flight/UA1932/${SOON}`, "check-flight"),
       await bundle(UA, "/route-planner", "route-planner"),
       await bundle(HUB, "/", "hub"),
+      // The homepage's, for the answers "Your flights" draws.
+      await bundle(UA, "/", "home"),
     ]) {
       expect(code.includes('"seen"')).toBe(true);
       expect(code.includes("webdriver")).toBe(true);
       expect(code.includes("/static/seen")).toBe(false);
       expect(code.includes("seen/tap")).toBe(false);
     }
-  });
-
-  test('the homepage\'s script, which draws "Your flights", sends no view', async () => {
-    const code = await bundle(UA, "/", "home");
-    // The marks of the view beacon's sender, as the other bundles carry them.
-    expect(code.includes('"seen"')).toBe(false);
-    expect(code.includes("webdriver")).toBe(false);
   });
 });

@@ -36,7 +36,6 @@ import {
   programmeRoster,
   tenantProgrammeRoster,
 } from "./roster";
-import { equippedSql } from "./sql/equipped";
 
 export interface ChartType {
   family: string;
@@ -121,6 +120,9 @@ export interface AirlineTypeCount {
   asOf: string;
   /** Aircraft of the type this site lists as equipped, tail by tail. */
   named: number;
+  /** The chart has no line for the type (leftOutTypeCount): connected and
+   * total are ours, not the airline's, and no surface quotes them as its. */
+  leftOut?: true;
 }
 
 /**
@@ -141,30 +143,40 @@ export function airlineTypeCount(
   return { family, connected: line.connected, total: line.total, asOf: chart.asOf, named };
 }
 
+/**
+ * A type the airline's chart leaves out while we name none of it, as Alaska's
+ * chart has no line for its 11 737-700s: nothing on either list puts Starlink
+ * on one, so it prices at none. Its total is the fleet list's and its date the
+ * chart's; null wherever the chart has a line for the family, fails its
+ * bounds, or we name a tail of it (that tail can fly, so none would be false).
+ */
+export function leftOutTypeCount(
+  db: Database,
+  code: string,
+  family: string,
+  today = utcDay()
+): AirlineTypeCount | null {
+  const { chart } = boundedChart(db, code, today);
+  if (!chart || chart.types.some((t) => t.family === family)) return null;
+  const listed = countRoster(tenantProgrammeRoster(db, code), (t) => t.family).get(family);
+  if (!listed || listed.total <= 0 || listed.equipped > 0) return null;
+  return { family, connected: 0, total: listed.total, asOf: chart.asOf, named: 0, leftOut: true };
+}
+
 /** Aircraft of one family this site lists as equipped, tail by tail: our own
  * count, which needs no chart. */
 export function namedOfType(db: Database, code: string, family: string): number {
   return countRoster(tenantProgrammeRoster(db, code), (t) => t.family).get(family)?.equipped ?? 0;
 }
 
-/** The day the newest equipped listing in the programme was found, if dated. */
-function newestNamedDay(db: Database, airlines: readonly string[]): string | null {
-  const marks = airlines.map(() => "?").join(",");
-  const row = db
-    .query(
-      `SELECT MAX(substr(sp.DateFound, 1, 10)) AS d FROM starlink_planes sp
-       WHERE sp.airline IN (${marks}) AND sp.DateFound GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]*'
-         AND ${equippedSql("sp")}`
-    )
-    .get(...airlines) as { d: string | null } | null;
-  return row?.d ?? null;
-}
-
 /**
  * The airline's chart against a programme headline: null unless the chart
- * passes its bounds and counts more aircraft than the headline names. `leads`
- * is false when a named tail is newer than the chart, so an old chart never
- * outranks fresher tails.
+ * passes its bounds and counts more aircraft than the headline names, and
+ * where it is not null it leads (leadCount). The larger figure leads, each
+ * said as whose it is, so naming one more tail never lowers the headline:
+ * the chart leads until our count reaches it, whatever day each was found.
+ * It once stepped aside for any tail named after the chart's date, and
+ * Alaska's title fell from 171 to 147 the day one more tail was named.
  */
 export function airlineChartCount(
   db: Database,
@@ -197,14 +209,12 @@ export function airlineChartCount(
       .map((t) => ({ family: t.family, ours: 0, chart: t.total as number | null })),
   ].filter((d) => d.ours !== d.chart);
 
-  const named = newestNamedDay(db, [...new Set(roster.map((t) => t.airline))]);
   return {
     connected,
     total,
     asOf: chart.asOf,
     sourceLabel: cfg.officialTracker.label,
     url: cfg.officialTracker.url,
-    leads: !named || chart.asOf >= named,
     unnamed,
     rosterDiff,
   };

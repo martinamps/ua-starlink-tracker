@@ -1,3 +1,4 @@
+import type { AnswerKind } from "../../observability/view-words";
 import {
   bandLabel,
   capitalize,
@@ -9,6 +10,7 @@ import {
   probTier,
   shareLabel,
   sharePhrase,
+  shortDate,
 } from "../ui/format";
 import { PROB_TIER_TONE, type Tone } from "../ui/tone-classes";
 import type { FlightFacts } from "./types";
@@ -22,6 +24,12 @@ export interface UsualAnswer {
   /** What the figure counts. */
   caption: string;
   tone: Tone;
+  /** The same answer as the view count's word (src/client/view-count.ts). */
+  kind: AnswerKind;
+  /** What the answer rests on: the flight's own history, the aircraft seen on
+   * it, its flight-number band's share (the same for every number in the
+   * band), raw checks, or nothing yet. */
+  basis: "flight_history" | "aircraft" | "band" | "checks" | "none";
 }
 
 const QUESTION = "Does this flight have Starlink?";
@@ -37,6 +45,8 @@ export function usualAnswer(flight: FlightFacts): UsualAnswer {
       figure: probLabel(pred.probability),
       caption: "Starlink odds, from recent flights",
       tone: PROB_TIER_TONE[probTier(pred.probability)],
+      kind: "likely",
+      basis: "flight_history",
     };
   }
   const rule = flight.typeRule;
@@ -49,6 +59,8 @@ export function usualAnswer(flight: FlightFacts): UsualAnswer {
         figure: "Yes",
         caption: QUESTION,
         tone: "success",
+        kind: "yes",
+        basis: "band",
       };
     }
     if (rule.probability <= 0) {
@@ -57,13 +69,21 @@ export function usualAnswer(flight: FlightFacts): UsualAnswer {
         figure: "No",
         caption: QUESTION,
         tone: "neutral",
+        kind: "no",
+        basis: "band",
       };
     }
+    // Whose count the share is, where it is the airline's and not our list.
+    const per = rule.fleetWide?.per
+      ? `, per ${rule.fleetWide.per}'s own chart (${shortDate(rule.fleetWide.asOf)})`
+      : "";
     return {
-      sentence: `${capitalize(sharePhrase(rule.probability))} of the ${band} aircraft that fly ${fn} have Starlink.`,
+      sentence: `${capitalize(sharePhrase(rule.probability))} of the ${band} aircraft that fly ${fn} have Starlink${per}.`,
       figure: shareLabel(rule.probability),
       caption: "Of the aircraft that fly it have Starlink",
       tone: PROB_TIER_TONE[probTier(rule.probability)],
+      kind: "likely",
+      basis: "band",
     };
   }
   const { observedStarlink: s, observedTotal: n } = flight;
@@ -73,6 +93,8 @@ export function usualAnswer(flight: FlightFacts): UsualAnswer {
       figure: `${fmt(s)} of ${fmt(n)}`,
       caption: "Recent aircraft checks that found Starlink",
       tone: "neutral",
+      kind: "likely",
+      basis: "checks",
     };
   }
   return {
@@ -80,8 +102,14 @@ export function usualAnswer(flight: FlightFacts): UsualAnswer {
     figure: "No history yet",
     caption: QUESTION,
     tone: "neutral",
+    kind: "unknown",
+    basis: "none",
   };
 }
+
+/** The page's standing answer is its flight-number band's share, which every
+ * number in the band shares, not anything of this flight's own. */
+export const answersByBand = (flight: FlightFacts): boolean => usualAnswer(flight).basis === "band";
 
 /** The answer the aircraft on this number decided: the airline's own count
  * for its type as the figure, never a yes or no the count can't carry. */
@@ -96,6 +124,8 @@ function aircraftAnswer(
       figure: `${fmt(count.connected)} of ${fmt(count.total)}`,
       caption: `Connected, as counted by ${airlineName} on ${longDate(count.asOf)}`,
       tone: "neutral",
+      kind: count.connected <= 0 ? "no" : "likely",
+      basis: "aircraft",
     };
   }
   if (probability === null) {
@@ -104,6 +134,8 @@ function aircraftAnswer(
       figure: "Depends",
       caption: "On the aircraft that flies it",
       tone: "neutral",
+      kind: "unknown",
+      basis: "aircraft",
     };
   }
   return {
@@ -111,6 +143,8 @@ function aircraftAnswer(
     figure: shareLabel(probability),
     caption: "Of the aircraft that fly it have Starlink",
     tone: PROB_TIER_TONE[probTier(probability)],
+    kind: probability >= 1 ? "yes" : probability <= 0 ? "no" : "likely",
+    basis: "aircraft",
   };
 }
 

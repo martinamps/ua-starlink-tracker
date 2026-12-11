@@ -44,7 +44,15 @@ import { runSheetScrape } from "../src/scripts/sheet-scrape";
 import type { FleetStats } from "../src/types";
 import { createOutageBreaker } from "../src/utils/job-runner";
 import type { fetchAllSheets } from "../src/utils/utils";
-import { addFleet, addFlight, addQatarRow, makeSyntheticDb, stubPredict, utc } from "./helpers";
+import {
+  addFleet,
+  addFlight,
+  addPlane,
+  addQatarRow,
+  makeSyntheticDb,
+  stubPredict,
+  utc,
+} from "./helpers";
 
 function fleetRow(db: Database, tail: string) {
   return db
@@ -152,6 +160,9 @@ describe("alaska-verifier checkOne", () => {
 
   function setupTarget(db: Database, airline: "AS" | "HA", tail: string, type: string) {
     addFleet(db, tail, "unknown", { airline, aircraftType: type, verifiedAt: STALE_AT });
+    // Alaska's site check reads a mainline plane only where we list it: the
+    // roster lap's unlisted planes are left out of it.
+    if (airline === "AS") addPlane(db, tail, null, { airline, aircraft: type });
     addFlight(db, tail, `${airline}123`, "SEA", Math.floor(Date.now() / 1000) + 6 * 3600, {
       arrivalAirport: "PDX",
       airline,
@@ -244,13 +255,20 @@ describe("alaska-verifier checkOne", () => {
     });
     // 05:30Z = 21:30 the PREVIOUS day in the LA fallback zone, but 00:30 on
     // the UTC date at an unmapped eastern station — the published local date
-    // is one day AFTER the computed fallback date.
-    addFlight(db, "N654QX", "AS123", "ZZZ", utc("2027-01-15T05:30:00Z"), { airline: "AS" });
+    // is one day AFTER the computed fallback date. The day is three days
+    // from the clock: a day typed in here (2027-01-15) passed, and the flight
+    // was then no longer one the verifier looks up. One reading of the clock,
+    // so the three days stay a day apart across 00:00 UTC.
+    const clock = Date.now();
+    const dayFromNow = (days: number) =>
+      new Date(clock + days * 86400_000).toISOString().slice(0, 10);
+    const published = dayFromNow(3);
+    addFlight(db, "N654QX", "AS123", "ZZZ", utc(`${published}T05:30:00Z`), { airline: "AS" });
 
     const tried: string[] = [];
     const stub = (async (_fn: string, date: string): Promise<AlaskaFlightStatus | null> => {
       tried.push(date);
-      if (date !== "2027-01-15") return null;
+      if (date !== published) return null;
       return {
         flightNumber: "AS123",
         tailNumber: "N654QX",
@@ -265,7 +283,7 @@ describe("alaska-verifier checkOne", () => {
 
     const result = await checkOne(db, "AS", stub);
 
-    expect(tried).toEqual(["2027-01-14", "2027-01-13", "2027-01-15"]);
+    expect(tried).toEqual([dayFromNow(2), dayFromNow(1), published]);
     expect(result).toBe("success");
     expect(fleetRow(db, "N654QX").starlink_status).toBe("confirmed");
     db.close();

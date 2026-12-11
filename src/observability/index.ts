@@ -20,6 +20,8 @@ export {
   normalizeSheetHoldReason,
   normalizeScopeTag,
   normalizeHttpMethod,
+  normalizeBodyOutcome,
+  normalizeArrivalPath,
   flightAirlineTag,
   normalizeCarrierPrefix,
   normalizeOpCarrier,
@@ -29,12 +31,17 @@ export {
   classifyUserAgent,
   classifyRequest,
   classifyVisitSource,
+  OWN_OPENSEARCH_UTM,
+  classifyReferringSite,
+  classifyFetchDest,
+  classifyActivation,
   classifyMarket,
   classifyPreload,
   classifyLookupCaller,
   normalizeLookupCaller,
   normalizeLookupShedReason,
   normalizeExtVersion,
+  classifyFetchPurpose,
   requestClientTags,
   mcpClientTags,
   classifyMcpClient,
@@ -46,5 +53,5 @@ export {
   normalizeLegEffect,
   normalizeEquipmentCodeTag,
 } from "./metrics";
-export type { LookupCaller, LookupShedReason, Tags } from "./metrics";
-export { landingTags } from "./landing";
+export type { BodyOutcome, LookupCaller, LookupShedReason, Tags } from "./metrics";
+export { homeArrival, landingTags } from "./landing";

@@ -6,7 +6,10 @@
  * is too thin to extrapolate.
  */
 
+import { formatFactDate } from "../airlines/rollout-facts";
 import type { RolloutTargetDef } from "../airlines/targets";
+import { type DayCount, closingCount, firstStoredDayAt } from "./day-counts";
+import { deadlinePassed } from "./deadline";
 
 export interface DailyInstalls {
   /** YYYY-MM-DD */
@@ -20,7 +23,32 @@ export interface MonthlyInstalls {
   installs: number;
 }
 
-export type TargetVerdict = "reached" | "on_track" | "behind" | "no_data";
+/** `date_passed`: the target's day is over and our stored count was short of
+ * it on that day, or we stored none for that day (or the counts disagree, and
+ * no count is given for it). It is no judgement of the airline: the count is
+ * ours, and only the airline's own later figure can say whether it met its
+ * target. */
+export type TargetVerdict = "reached" | "on_track" | "behind" | "no_data" | "date_passed";
+
+/** Our count for the end of a target's day, once that day is over. */
+export interface DeadlineStanding {
+  /**
+   * `stored`: the count this site recorded at the end of that day
+   * (equipped_by_day): what its pages showed. `read_back`: no row closes that
+   * day, and the figure is today's count less the listings dated after it
+   * (countOnDay). A read-back also holds every aircraft listed by the day and
+   * counted only later, so it can run above what the pages showed and moves
+   * afterwards: no sentence may state it as where the count "stood".
+   */
+  basis: "stored" | "read_back";
+  count: number;
+  /** How far that was from the target; 0 when it had been met. */
+  short: number;
+  /** Stored, short on the day and met since: the first day whose stored
+   * count held the target's, where every day up to it is stored. Never set
+   * on a read-back. */
+  reachedOn: string | null;
+}
 
 /**
  * The roster ONE target is measured against. Numerator and denominator come
@@ -39,6 +67,9 @@ export interface TargetScope {
    * aircraft counted on this site: the two parts, each named for what it is
    * (programmePartsText). The page prints these in place of one flat count. */
   parts?: string | null;
+  /** Set when the count is the airline's own chart, not the aircraft this
+   * site names: the chart counts aircraft no source names by tail. */
+  chart?: { per: string; asOf: string };
 }
 
 export interface TargetProjection {
@@ -66,6 +97,17 @@ export interface TargetProjection {
   /** YYYY-MM straight-line arrival month; null when the pace can't honestly
    * be extrapolated (verdict no_data, or beyond the 4-year noise horizon). */
   projectedMonth: string | null;
+  /** A measured pace (half an aircraft a month or more) puts the target
+   * further out than a straight line is carried. False with no such pace:
+   * "more than four years out at about 0 a month" is then no finding. */
+  beyondHorizon: boolean;
+  /** The target's day is over (utils/deadline.ts). */
+  over: boolean;
+  /** Null until the target's day is over, where the counts disagree, and
+   * where the count is not this airline's own dated list (datedRoster).
+   * Otherwise every sentence about the target then gives our count for that
+   * day on the basis it names, never that the date is still ahead. */
+  atDeadline: DeadlineStanding | null;
 }
 
 export interface InstallRateStats {
@@ -90,6 +132,13 @@ export interface InstallRateStats {
    * this in prose, so it has to be measured rather than assumed to be
    * PACE_WINDOW — a tenant at MIN_COMPLETE_MONTHS has only two. */
   paceWindowMonths: number;
+  /** Set when paceMonthly is read off the airline's own charts (ownChart),
+   * not off the months we named aircraft in: whose charts, and the two
+   * chart dates it was measured between. `months` stays our own listings. */
+  paceBasis: (ChartPace & { per: string }) | null;
+  /** The airline's own chart the targets are measured on (ownChart), for
+   * the headline to state beside our own count; null without one. */
+  chartCount: { per: string; connected: number; total: number; asOf: string } | null;
   projections: TargetProjection[];
   /** Same-day mass writes dropped before charting and pacing — surfaced so the
    * page can say it excluded them instead of silently disagreeing with itself. */
@@ -219,6 +268,59 @@ export function lateListingDays(
   return { late, imports };
 }
 
+/**
+ * A count for the end of `day` read back from today's list: today's count
+ * less every listing dated after that day. The pace chart draws the same
+ * line. It is not the count the site showed that day: a tail taken off the
+ * list since is not in it, one listed late is counted from the day we listed
+ * it, and one listed by the day and counted only later is in it. Stated only
+ * where no count was stored for the day, and then worded as a read-back.
+ */
+export function countOnDay(equippedNow: number, daily: DailyInstalls[], day: string): number {
+  const after = daily.reduce((n, d) => (d.day > day ? n + d.installs : n), 0);
+  return Math.max(0, equippedNow - after);
+}
+
+/**
+ * Our count for the end of a target's day, for a day that is over: the
+ * stored count where a row closes that day, with the first stored day that
+ * held the target where it has been met since; a read-back from today's list
+ * where none does. One reading for the pace page, the timeline, the month
+ * account, the home answer and the type pages.
+ */
+export function standingOn(opts: {
+  equippedNow: number;
+  daily: DailyInstalls[];
+  deadline: string;
+  targetCount: number;
+  /** The airline's stored days (equipped_by_day). */
+  dayCounts?: readonly DayCount[];
+}): DeadlineStanding {
+  const { equippedNow, deadline, targetCount } = opts;
+  const rows = opts.dayCounts ?? [];
+  const stored = closingCount(rows, deadline);
+  if (stored !== null) {
+    const short = Math.max(0, targetCount - stored);
+    return {
+      basis: "stored",
+      count: stored,
+      short,
+      reachedOn:
+        short > 0 && equippedNow >= targetCount
+          ? firstStoredDayAt(rows, deadline, targetCount)
+          : null,
+    };
+  }
+  const dated = opts.daily.filter((d) => isCalendarDay(d.day));
+  const count = countOnDay(equippedNow, dated, deadline);
+  return {
+    basis: "read_back",
+    count,
+    short: Math.max(0, targetCount - count),
+    reachedOn: null,
+  };
+}
+
 /** Roll a daily series up to calendar months. */
 export function monthsFromDays(daily: DailyInstalls[]): MonthlyInstalls[] {
   const byMonth = new Map<string, number>();
@@ -245,6 +347,77 @@ export function zeroFillMonths(monthly: MonthlyInstalls[], nowMs: number): Month
   return out;
 }
 
+/** The airline's own count rising between two of its dated charts. */
+export interface ChartPace {
+  /** Aircraft a month, to one decimal. */
+  monthly: number;
+  /** The two chart dates, YYYY-MM-DD. */
+  from: string;
+  to: string;
+}
+
+const AVG_MONTH_DAYS = 30.44;
+/** The slowest pace carried forward to a target: below half an aircraft a
+ * month a target is not called. */
+export const MIN_PROJECTED_PACE = 0.5;
+
+/** Two charts closer than this say more about the day each was read than a
+ * pace: Alaska refreshes its chart monthly. */
+const MIN_CHART_GAP_DAYS = 28;
+
+/**
+ * A pace from the airline's own dated charts (oldest first): its count on the
+ * newest chart against the oldest one inside the pace window before it, a
+ * month at a time, over the types both charts have a line for, so a line one
+ * chart lacks is no install. Null with fewer than two such charts, or two too
+ * close to measure. The count is the chart's, the aircraft no source names
+ * included, so it is no count of ours and is said as the airline's.
+ */
+export function chartPace(
+  charts: ReadonlyArray<{
+    asOf: string;
+    types: ReadonlyArray<{ family: string; connected: number }>;
+  }>
+): ChartPace | null {
+  const newest = charts.at(-1);
+  if (!newest || !isCalendarDay(newest.asOf)) return null;
+  const toMs = Date.parse(`${newest.asOf}T00:00:00Z`);
+  const days = (c: { asOf: string }) => (toMs - Date.parse(`${c.asOf}T00:00:00Z`)) / 86_400_000;
+  const from = charts.find(
+    (c) =>
+      isCalendarDay(c.asOf) &&
+      days(c) >= MIN_CHART_GAP_DAYS &&
+      days(c) <= PACE_WINDOW * AVG_MONTH_DAYS + MIN_CHART_GAP_DAYS
+  );
+  if (!from) return null;
+  const then = new Map(from.types.map((t) => [t.family, t.connected]));
+  const rise = newest.types.reduce(
+    (n, t) => (then.has(t.family) ? n + t.connected - (then.get(t.family) ?? 0) : n),
+    0
+  );
+  const monthly = (rise / days(from)) * AVG_MONTH_DAYS;
+  return { monthly: Math.round(Math.max(monthly, 0) * 10) / 10, from: from.asOf, to: newest.asOf };
+}
+
+type DatedCounts = ReadonlyArray<{
+  asOf: string;
+  types: ReadonlyArray<{ family: string; connected: number }>;
+}>;
+
+/**
+ * The airline's own pace: from the charts this site kept (chartPace), or,
+ * where none of those sits far enough before the newest, from the chart facts
+ * typed before it. The site began keeping Alaska's charts with the one of Dec
+ * 1, 2026, so its charts of Sep 25 and Oct 26 exist only as typed facts; read
+ * from the kept record alone, the pace was empty.
+ */
+export function ownChartPace(kept: DatedCounts, typed: DatedCounts): ChartPace | null {
+  const measured = chartPace(kept);
+  const newest = kept.at(-1);
+  if (measured || !newest) return measured;
+  return chartPace([...typed.filter((t) => t.asOf < newest.asOf), newest]);
+}
+
 export function computeInstallRate(opts: {
   daily: DailyInstalls[];
   equipped: number;
@@ -255,10 +428,30 @@ export function computeInstallRate(opts: {
    * (AS+HA) resolves against their summed rosters, never one tenant's, and
    * never against a denominator from one set and a numerator from another. */
   scopeFor?: (target: RolloutTargetDef) => TargetScope;
+  /** False where `equipped` counts aircraft whose listings are not in `daily`
+   * (Alaska's count adds Hawaiian's, known by type): no count can then be
+   * read back for a past day, and none is given. */
+  datedRoster?: boolean;
+  /** The airline's stored count for each day (equipped_by_day), the same
+   * count as `equipped`: what a passed target's day is stated from. */
+  dayCounts?: readonly DayCount[];
+  /** The airline's own chart, where it leads the aircraft we name
+   * (leadCount): every target is then measured on the chart's count over the
+   * chart's fleet, and the pace is the chart's own rise (chartPace). The
+   * headline's `equipped`/`total` and the monthly series stay ours. */
+  ownChart?: {
+    per: string;
+    connected: number;
+    total: number;
+    asOf: string;
+    pace: ChartPace | null;
+  } | null;
   nowMs: number;
 }): InstallRateStats {
   const { equipped, total, targets, nowMs } = opts;
-  const split = excludeMassWriteDays(opts.daily.filter((d) => isCalendarDay(d.day)));
+  const own = opts.ownChart ?? null;
+  const dated = opts.daily.filter((d) => isCalendarDay(d.day));
+  const split = excludeMassWriteDays(dated);
   const { late, imports } = lateListingDays(split.excluded, split.kept);
   const kept = [...split.kept, ...late];
   const months = zeroFillMonths(monthsFromDays(kept), nowMs);
@@ -266,13 +459,22 @@ export function computeInstallRate(opts: {
   const currentMonth = monthOf(nowMs);
   const complete = months.filter((m) => m.month < currentMonth);
   const window = complete.slice(-PACE_WINDOW);
-  const paceMonthly =
-    complete.length >= MIN_COMPLETE_MONTHS
+  const paceMonthly = own
+    ? (own.pace?.monthly ?? null)
+    : complete.length >= MIN_COMPLETE_MONTHS
       ? Math.round((window.reduce((s, m) => s + m.installs, 0) / window.length) * 10) / 10
       : null;
+  const chartScope: TargetScope | null = own
+    ? {
+        equipped: own.connected,
+        total: own.total,
+        label: `${own.per}'s own chart of ${formatFactDate(own.asOf)}`,
+        chart: { per: own.per, asOf: own.asOf },
+      }
+    : null;
 
   const projections: TargetProjection[] = targets.map((target) => {
-    const scope = opts.scopeFor?.(target) ?? { equipped, total, label: null };
+    const scope = chartScope ?? opts.scopeFor?.(target) ?? { equipped, total, label: null };
     const derived = target.count === undefined;
     const base = target.statedFleet?.count ?? Math.max(scope.total, 0);
     const targetCount = target.count ?? Math.ceil((target.fractionOfTracked ?? 1) * base);
@@ -280,7 +482,7 @@ export function computeInstallRate(opts: {
     const derivedFromStated = derived && target.statedFleet !== undefined;
     const rosterDisagrees = scope.equipped > scope.total;
     const remaining = Math.max(0, targetCount - scope.equipped);
-    const common = {
+    const scoped = {
       target,
       targetCount,
       derived,
@@ -290,29 +492,54 @@ export function computeInstallRate(opts: {
       remaining,
       rosterDisagrees,
     };
+    // Once the target's day is over, our count for it: the stored one, or a
+    // read-back where none was stored. In a read-back every dated listing
+    // counts, an import day too: the chart's line includes them.
+    const over = deadlinePassed(target.deadline, nowMs);
+    const ownCount = opts.datedRoster !== false && !target.fractionSpans && !own;
+    const atDeadline =
+      over && ownCount && !rosterDisagrees
+        ? standingOn({
+            equippedNow: scope.equipped,
+            daily: dated,
+            deadline: target.deadline,
+            targetCount,
+            dayCounts: opts.dayCounts,
+          })
+        : null;
+    const common = { ...scoped, over, atDeadline, beyondHorizon: false };
     // Impossible inputs project nothing. `equipped` is a live row count and
     // `total` a separately scraped meta value; mid-reconcile they can disagree,
     // and a fixture roster of 6 with 102 installs rendered a confident
     // "Reached — already there" that then travelled into third-party READMEs
     // via /badge.svg. Say the inputs disagree instead.
     if (rosterDisagrees) {
-      return { ...common, verdict: "no_data", projectedMonth: null };
+      return { ...common, verdict: over ? "date_passed" : "no_data", projectedMonth: null };
     }
+    // A passed date is never "behind pace" or "on track", and a target met
+    // only after its day is never a bare "reached": the verdict is where the
+    // stored count stood that day. A read-back is no such count, and never
+    // makes a target "reached" by its day. The month the pace reaches it is
+    // still carried. With no count for the day, only today's count says which.
+    const metByDay = atDeadline
+      ? atDeadline.basis === "stored" && atDeadline.short === 0
+      : remaining === 0;
+    const passed: TargetVerdict | null = over ? (metByDay ? "reached" : "date_passed") : null;
     if (remaining === 0) {
-      return { ...common, verdict: "reached", projectedMonth: null };
+      return { ...common, verdict: passed ?? "reached", projectedMonth: null };
     }
     // Honest abstention: no rate below half an aircraft a month, or with under
     // two complete months of organic history.
-    if (paceMonthly === null || paceMonthly < 0.5) {
-      return { ...common, verdict: "no_data", projectedMonth: null };
+    if (paceMonthly === null || paceMonthly < MIN_PROJECTED_PACE) {
+      return { ...common, verdict: passed ?? "no_data", projectedMonth: null };
     }
     const monthsLeft = remaining / paceMonthly;
     if (monthsLeft > MAX_PROJECTION_MONTHS) {
-      return { ...common, verdict: "behind", projectedMonth: null };
+      return { ...common, beyondHorizon: true, verdict: passed ?? "behind", projectedMonth: null };
     }
     const projectedMonth = addMonths(currentMonth, Math.ceil(monthsLeft));
     const verdict: TargetVerdict =
-      projectedMonth <= target.deadline.slice(0, 7) ? "on_track" : "behind";
+      passed ?? (projectedMonth <= target.deadline.slice(0, 7) ? "on_track" : "behind");
     return { ...common, verdict, projectedMonth };
   });
 
@@ -324,7 +551,11 @@ export function computeInstallRate(opts: {
     days: [...kept].sort((a, b) => a.day.localeCompare(b.day)),
     asOfMs: nowMs,
     paceMonthly,
-    paceWindowMonths: paceMonthly === null ? 0 : window.length,
+    paceWindowMonths: paceMonthly === null || own ? 0 : window.length,
+    paceBasis: own?.pace ? { ...own.pace, per: own.per } : null,
+    chartCount: own
+      ? { per: own.per, connected: own.connected, total: own.total, asOf: own.asOf }
+      : null,
     projections,
     excludedDays: imports,
     lateDays: [...late].sort((a, b) => a.day.localeCompare(b.day)),

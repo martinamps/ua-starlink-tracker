@@ -12,7 +12,8 @@ import { Chip, LINK, Section, StatInline } from "../layout";
 import { countSentence, followSentence } from "../outlook-copy";
 import { tailHref } from "../tail-link";
 import { fmt, formatDuration, shortDate, zonedDeparture } from "../ui/format";
-import type { FlightFacts } from "./types";
+import { unheldDateHref } from "./firm-lead";
+import type { FlightFacts, FlightUpcomingDeparture, UnheldDeparture } from "./types";
 
 function lastSeenLabel(sec: number | null): string | null {
   if (!sec || sec * 1000 > Date.now()) return null;
@@ -29,56 +30,41 @@ export function FlightFactBlocks({
   scheduledOnDate: boolean;
 }) {
   const fn = flight.flightNumber;
+  const flown = flight.starlinkFlown ?? null;
   const hasHistory =
-    flight.observedTotal > 0 || flight.aircraftTypes.length > 0 || flight.lastStarlink !== null;
+    flight.observedTotal > 0 ||
+    flight.aircraftTypes.length > 0 ||
+    flight.lastStarlink !== null ||
+    flown !== null;
   const pred = flight.prediction;
   const modelled = !!pred && pred.n_observations > 0;
   const checked = flight.observedTotal > 0;
   const last = flight.lastStarlink;
   const outlook = flight.typeOutlook ?? null;
+  // A departure we have no answer for takes its place in the list, so the
+  // list never reads as if the number's next flight were the first one held.
+  const departures: Array<
+    { at: number } & ({ held: FlightUpcomingDeparture } | { unheld: UnheldDeparture })
+  > = [
+    ...flight.upcoming.map((held) => ({ at: held.departure_time, held })),
+    ...(flight.unheld ?? []).map((unheld) => ({ at: unheld.expected, unheld })),
+  ].sort((a, b) => a.at - b.at);
   return (
     <>
       {flight.upcoming.length > 0 && (
         <Section title={`Next ${fn} departures`}>
           <ul className="divide-y divide-subtle text-sm">
-            {flight.upcoming.map((u) => (
-              <React.Fragment key={`${u.tail_number}-${u.departure_time}`}>
-                <li className="flex flex-wrap items-start justify-between gap-x-3 py-2 first:pt-0 last:pb-0">
-                  <div className="min-w-0 flex-1 basis-40">
-                    <div className="text-primary">
-                      {u.departure_airport} → {u.arrival_airport}
-                      <span className="text-secondary">
-                        {" · "}
-                        {
-                          zonedDeparture(
-                            u.departure_time,
-                            u.departure_tz ?? airportTimezone(u.departure_airport)
-                          ).full
-                        }
-                      </span>
-                    </div>{" "}
-                    <div className="text-muted">
-                      {u.starlink && tailHref(site, u.tail_number, u.airline) ? (
-                        <a
-                          href={tailHref(site, u.tail_number, u.airline) ?? undefined}
-                          className="font-mono hover:text-accent transition-colors"
-                        >
-                          {u.tail_number}
-                        </a>
-                      ) : (
-                        <span className="font-mono">{u.tail_number}</span>
-                      )}
-                      {u.aircraft_type ? ` · ${aircraftName(u.aircraft_type)}` : ""}
-                    </div>
-                  </div>{" "}
-                  <span
-                    className={`shrink-0 whitespace-nowrap ${u.starlink ? "text-success" : "text-muted"}`}
-                  >
-                    {u.starlink ? "Starlink" : u.wifiLabel}
-                  </span>
-                </li>{" "}
-              </React.Fragment>
-            ))}
+            {departures.map((row) =>
+              "unheld" in row ? (
+                <UnheldRow
+                  key={`unheld-${row.unheld.origin ?? "day"}-${row.at}`}
+                  fn={fn}
+                  d={row.unheld}
+                />
+              ) : (
+                <HeldRow key={`${row.held.tail_number}-${row.at}`} site={site} u={row.held} />
+              )
+            )}
           </ul>
         </Section>
       )}
@@ -117,6 +103,11 @@ export function FlightFactBlocks({
                 {shortDate(last.checked_at)}.
               </p>
             )}{" "}
+            {flown && (
+              <>
+                <StarlinkFlownLine site={site} flown={flown} />{" "}
+              </>
+            )}
             {flight.aircraftTypes.length > 0 && (
               <p>
                 Aircraft seen on {fn}:{" "}
@@ -217,5 +208,115 @@ export function FlightFactBlocks({
         </Section>
       )}
     </>
+  );
+}
+
+function HeldRow({ site, u }: { site: SiteConfig; u: FlightUpcomingDeparture }) {
+  return (
+    <>
+      <li className="flex flex-wrap items-start justify-between gap-x-3 py-2 first:pt-0 last:pb-0">
+        <div className="min-w-0 flex-1 basis-40">
+          <div className="text-primary">
+            {u.departure_airport} → {u.arrival_airport}
+            <span className="text-secondary">
+              {" · "}
+              {
+                zonedDeparture(
+                  u.departure_time,
+                  u.departure_tz ?? airportTimezone(u.departure_airport)
+                ).full
+              }
+            </span>
+          </div>{" "}
+          <div className="text-muted">
+            {u.starlink && tailHref(site, u.tail_number, u.airline) ? (
+              <a
+                href={tailHref(site, u.tail_number, u.airline) ?? undefined}
+                className="font-mono hover:text-accent transition-colors"
+              >
+                {u.tail_number}
+              </a>
+            ) : (
+              <span className="font-mono">{u.tail_number}</span>
+            )}
+            {u.aircraft_type ? ` · ${aircraftName(u.aircraft_type)}` : ""}
+          </div>
+        </div>{" "}
+        <span
+          className={`shrink-0 whitespace-nowrap ${u.starlink ? "text-success" : "text-muted"}`}
+        >
+          {u.starlink ? "Starlink" : u.wifiLabel}
+        </span>
+      </li>{" "}
+    </>
+  );
+}
+
+function UnheldRow({ fn, d }: { fn: string; d: UnheldDeparture }) {
+  const when = zonedDeparture(d.expected, d.zone);
+  return (
+    <>
+      <li
+        data-unheld-departure
+        className="flex flex-wrap items-start justify-between gap-x-3 py-2 first:pt-0 last:pb-0"
+      >
+        <div className="min-w-0 flex-1 basis-40">
+          {d.origin === null ? (
+            <div className="text-primary">{when.day}</div>
+          ) : (
+            <div className="text-primary">
+              {d.origin} → {d.destination}
+              <span className="text-secondary">
+                {" · "}
+                {d.scheduled ? when.full : `${when.day}, about ${when.time}`}
+              </span>
+            </div>
+          )}{" "}
+          <div className="text-muted">
+            {d.named
+              ? "An aircraft is on record: see that date"
+              : d.origin === null
+                ? "No schedule, route or aircraft on record yet"
+                : d.scheduled
+                  ? "No aircraft on record yet"
+                  : "No schedule or aircraft on record yet"}
+          </div>
+        </div>{" "}
+        <a
+          href={unheldDateHref(fn, d)}
+          rel="nofollow"
+          className="shrink-0 whitespace-nowrap text-accent hover:underline"
+        >
+          {`Check ${when.date}`}
+        </a>
+      </li>{" "}
+    </>
+  );
+}
+
+/** "N845AK, a 737 MAX 8 with Starlink, flew AS619 on Dec 3, 2026." A day's
+ * fact: our own polls follow these planes, so it says nothing of how often. */
+function StarlinkFlownLine({
+  site,
+  flown,
+}: {
+  site: SiteConfig;
+  flown: NonNullable<FlightFacts["starlinkFlown"]>;
+}) {
+  const href = tailHref(site, flown.tail);
+  const tail = <span className="font-mono">{flown.tail}</span>;
+  const type = flown.aircraftType ? aircraftName(flown.aircraftType) : null;
+  const what = type ? `${/^[AE]/.test(type) ? "an" : "a"} ${type}` : "a plane";
+  return (
+    <p id="starlink-flown">
+      {href ? (
+        <a href={href} className={LINK}>
+          {tail}
+        </a>
+      ) : (
+        tail
+      )}
+      {`, ${what} with Starlink, flew ${flown.flightNumber} on ${shortDate(flown.depDate)}.`}
+    </p>
   );
 }

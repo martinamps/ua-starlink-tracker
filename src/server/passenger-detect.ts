@@ -1,6 +1,6 @@
 /**
- * Passenger-verify dark launch. Detects whether a request's cf-connecting-ip
- * is in Starlink's geofeed, and for matching visitors injects a no-UI probe
+ * Passenger-verify dark launch. Detects whether a request's address is in
+ * Starlink's geofeed, and for matching visitors injects a no-UI probe
  * that beacons whether onboard.united.com's flight API resolves from their
  * browser. Everything client-sent is treated as untrusted claim; the only
  * server-observed signal is the IP, of which a row keeps the geofeed verdict
@@ -16,16 +16,20 @@ import {
   ensureAirlinePrefix,
 } from "../airlines/flight-number";
 import { looksLikeValidTailNumber } from "../airlines/registry";
+import { PORTAL_EVENT, PORTAL_GLOBAL } from "../client/passenger-banner";
 import {
   expirePassengerDedupeKeys,
   getStarlinkPrefixes,
   isFlightAirborne,
   passengerReportSeenRecently,
+  passengerReportsSince,
   recordPassengerReport,
 } from "../database/database";
 import type { Database } from "../database/reader";
+import { unixNow } from "../database/sql/windows";
 import {
   COUNTERS,
+  classifyRequest,
   metrics,
   normalizeAirborneMatch,
   normalizeAirlineTag,
@@ -33,8 +37,9 @@ import {
 } from "../observability";
 import { PROBE_CONNECT_ORIGINS } from "../utils/constants";
 import { PrefixSet, dedupePrefix } from "../utils/ip-prefix";
-import { info } from "../utils/logger";
-import { DEDUPE_WINDOW_SEC } from "./passenger-report-fields";
+import { createLogThrottle } from "../utils/log-throttle";
+import { info, warn } from "../utils/logger";
+import { DEDUPE_WINDOW_SEC, MAX_REPORTS_PER_DAY } from "./passenger-report-fields";
 
 export const PASSENGER_VERIFY_MODE = process.env.PASSENGER_VERIFY ?? "probe";
 export const passengerVerifyEnabled = PASSENGER_VERIFY_MODE !== "off";
@@ -66,17 +71,46 @@ export class StarlinkIpDetector {
   }
 }
 
+export const PASSENGER_PROBE_PATH = "/api/passenger-probe";
+
+/**
+ * A post our own page's script made from a browser: the page-load probe's
+ * beacon and the banner's fetch both go to their own origin. A browser says
+ * so in Sec-Fetch-Site; one too old to send that header (Safari before 16.4)
+ * still names its origin on every POST, and that must be this host. Both are
+ * the caller's own word: what bounds the table is the limits in
+ * handlePassengerProbe.
+ */
+export function postedByOurPage(req: Request, url: URL): boolean {
+  if (classifyRequest(req, url) !== "browser") return false;
+  const fetchSite = req.headers.get("sec-fetch-site");
+  if (fetchSite !== null) return fetchSite === "same-origin";
+  const origin = req.headers.get("origin");
+  return origin !== null && URL.canParse(origin) && new URL(origin).host === url.host;
+}
+
 // Browsers report a CORS reject as a bare TypeError, so the only readable
-// signal is opaque resolve vs reject — that's all we beacon.
+// signal is opaque resolve vs reject — that's all we beacon. Every answer, a
+// late one past the timeout too, is also left on the page for the banner
+// (passenger-banner.ts), which keeps it in this browser alone. Leaving the page
+// while the check is out makes the browser cut it short, which rejects like a
+// portal that isn't there; after pagehide a reject is no answer at all. Nor is
+// the timeout: a page kept in the back/forward cache resumes its timers on
+// return, so one left running would count four seconds that the visitor spent
+// elsewhere as a portal that didn't answer.
 export const PROBE_SNIPPET = `<script>(function(){try{
-var done=0,send=function(o){if(done)return;done=1;try{navigator.sendBeacon&&navigator.sendBeacon("/api/passenger-probe",JSON.stringify(o))}catch(e){}};
-setTimeout(function(){send({source:"probe",outcome:"timeout"})},4000);
+var done=0,gone=0,note=function(r){try{window.${PORTAL_GLOBAL}=r;dispatchEvent(new CustomEvent("${PORTAL_EVENT}",{detail:r}))}catch(e){}},send=function(o){note(o.outcome);if(done)return;done=1;try{navigator.sendBeacon&&navigator.sendBeacon("${PASSENGER_PROBE_PATH}",JSON.stringify(o))}catch(e){}};
+var t=setTimeout(function(){send({source:"probe",outcome:"timeout"})},4000);
+addEventListener("pagehide",function(){gone=1;clearTimeout(t)});
 fetch("${PROBE_CONNECT_ORIGINS[0]}/api/auth/token",{mode:"no-cors",credentials:"omit",cache:"no-store"})
- .then(function(){send({source:"probe",outcome:"onboard_reachable"})})
- .catch(function(){send({source:"probe",outcome:"onboard_unreachable"})});
+ .then(function(){clearTimeout(t);send({source:"probe",outcome:"onboard_reachable"})})
+ .catch(function(){if(gone)return;clearTimeout(t);send({source:"probe",outcome:"onboard_unreachable"})});
 }catch(e){}})();</script>`;
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+const FULL_LOG_INTERVAL_MS = 60 * 60 * 1000;
+const fullLog = createLogThrottle(FULL_LOG_INTERVAL_MS);
 
 interface ProbeBody {
   source?: unknown;
@@ -109,12 +143,20 @@ function clampString(v: unknown, max: number, re?: RegExp): string | null {
   return re && !re.test(s) ? null : s;
 }
 
+/**
+ * Counts one report and, unless `store` is false, keeps it. What bounds the
+ * table: one row per network and source in the dedupe window, whatever the
+ * report claims; MAX_REPORTS_PER_DAY from every network together; and the
+ * sweep's row limit (server.ts). "counted" is a report that was only counted,
+ * "full" one the day had no room for.
+ */
 export function handlePassengerProbe(
   db: Database,
   ip: string,
   inGeofeed: boolean,
-  body: ProbeBody
-): "duplicate" | "stored" {
+  body: ProbeBody,
+  { store = true }: { store?: boolean } = {}
+): "duplicate" | "stored" | "full" | "counted" {
   const dedupeKey = reportDedupeKey(ip);
 
   const source = clampString(body.source, 16, /^(probe|manual)$/) ?? "probe";
@@ -143,9 +185,18 @@ export function handlePassengerProbe(
     airborne_match: normalizeAirborneMatch(claimedFlight, airborneMatch),
   });
 
+  if (!store) return "counted";
   expirePassengerDedupeKeys(db, DEDUPE_WINDOW_SEC);
-  if (passengerReportSeenRecently(db, dedupeKey, source, claimedTail, DEDUPE_WINDOW_SEC)) {
+  if (passengerReportSeenRecently(db, dedupeKey, source, DEDUPE_WINDOW_SEC)) {
     return "duplicate";
+  }
+  if (passengerReportsSince(db, unixNow() - 86400) >= MAX_REPORTS_PER_DAY) {
+    // One line an hour: the day's limit is far above a real day's reports.
+    const suppressed = fullLog("full", Date.now());
+    if (suppressed !== null) {
+      warn("passenger report not stored: the day's limit is reached", { suppressed });
+    }
+    return "full";
   }
 
   recordPassengerReport(db, {

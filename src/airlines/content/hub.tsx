@@ -23,10 +23,12 @@ import {
 import type { Link } from "../../components/layout";
 import { TrackerLinks } from "../../components/tracker-links";
 import { fmt, longSourceDate } from "../../components/ui/format";
+import type { PerAirlineStat } from "../../types";
 import { chartLedEntry } from "../chart-fact";
 import {
   byPublishedCount,
   countingMethodSentences,
+  ownCountAsOf,
   ownCountSourced,
   publishedCount,
   typeSumFigure,
@@ -65,6 +67,17 @@ function list(names: string[]): string {
   if (names.length <= 1) return names.join("");
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }
+
+/** "; Alaska's own chart counts 171 of 379 as of Dec 1, 2026, Hawaiian's
+ * included": beside a count of the aircraft an airline operates, the figure
+ * it gives itself, where its chart leads the tails we name. */
+const ownChartAside = (r: { code: string; airlineCount?: PerAirlineStat["airlineCount"] }) => {
+  const cfg = AIRLINES[r.code];
+  const c = r.airlineCount;
+  if (!cfg || !c) return "";
+  const partners = cfg.programmePartners?.partners.map((p) => p.label) ?? [];
+  return `; ${cfg.shortName}'s own chart counts ${fmt(c.connected)} of ${fmt(c.total)} ${ownCountAsOf(c)}${partners.length > 0 ? `, ${partners.join(" and ")} included` : ""}`;
+};
 
 // Matches the progress row's label: the airline's own site counts partner fleets too.
 const operatedBy = (code: string) => {
@@ -214,7 +227,13 @@ function RouteComparePanel() {
   );
 }
 
-const HubHero = ({ site, perAirlineStats = [], recentInstalls = [], hubLinks }: HeroProps) => {
+const HubHero = ({
+  site,
+  perAirlineStats = [],
+  recentInstalls = [],
+  hubLinks,
+  typedFlightNumber,
+}: HeroProps) => {
   return (
     <div className={`${SECTION_WIDE} space-y-6`}>
       {/* First: most visitors come to ask about one flight, and on a phone the
@@ -232,9 +251,10 @@ const HubHero = ({ site, perAirlineStats = [], recentInstalls = [], hubLinks }: 
           site={site}
           id="hub-check-flight"
           mode="check-any"
-          placeholder="UA1736, AS118, QR1…"
+          flightNumber={typedFlightNumber}
           prefillDate
           hideLabels
+          showNumberCue
           withScript={false}
         />
       </Panel>
@@ -317,7 +337,7 @@ export const content: AirlineContent = {
         // our sum of the whole-type counts its source gives.
         const figure = (r: (typeof rows)[number]) =>
           r.published.basis === "tracked"
-            ? `${fmt(r.published.count)}${operatedBy(r.code)}`
+            ? `${fmt(r.published.count)}${operatedBy(r.code)}${ownChartAside(r)}`
             : r.published.basis === "airline"
               ? `${fmt(r.published.count)}, its own figure ${ownCountSourced(r.published)}`
               : r.published.basis === "type-sum"

@@ -21,7 +21,7 @@ import {
   logUnitedCheckFailure,
 } from "../src/scripts/united-verdict";
 import { createApp } from "../src/server/app";
-import { addFleet, addFlight, makeSyntheticDb, req } from "./helpers";
+import { addFleet, addFlight, addPlane, makeSyntheticDb, req } from "./helpers";
 
 const DAY = 86400;
 const NOW = Math.floor(Date.now() / 1000);
@@ -82,6 +82,9 @@ function alaska(): Database {
     aircraftType: "Boeing 737-890",
     verifiedAt: null,
   });
+  // The site check reads an Alaska mainline plane only where we list it: the
+  // roster lap's unlisted planes are left out of it.
+  addPlane(db, "N644AS", null, { airline: "AS", aircraft: "Boeing 737-890" });
   addFlight(db, "N644AS", "AS123", "SEA", NOW + 6 * 3600, { arrivalAirport: "PDX", airline: "AS" });
   return db;
 }

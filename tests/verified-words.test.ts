@@ -198,6 +198,7 @@ describe("the cases of a reported aircraft: the words fit the evidence", () => {
     listed: /no settled reading against it .*not settled/,
     settled_negative: /settled reading of another Wi-Fi system, or of none/,
     in_mod: /note says the aircraft is still being fitted/,
+    shop_exit: /flight data shows it leaving a Starlink installation line on a ferry flight/,
   };
 
   test.each(UA_REPORTED_CASES.map((c) => [tailEvidence(c.evidence), c] as const))(

@@ -6,9 +6,15 @@ An open-source tracker of which airline flights and aircraft have Starlink Wi-Fi
 |---|---|
 | [unitedstarlinktracker.com](https://unitedstarlinktracker.com) | United and United Express, tail by tail |
 | [alaskastarlinktracker.com](https://alaskastarlinktracker.com) | Alaska and Horizon |
-| [airlinestarlinktracker.com](https://airlinestarlinktracker.com) | The hub: [every airline's rollout](https://airlinestarlinktracker.com/airlines), side-by-side comparisons, and flight lookups for United, Alaska, Hawaiian and Qatar Airways |
+| [airlinestarlinktracker.com](https://airlinestarlinktracker.com) | The hub: [every airline's rollout](https://airlinestarlinktracker.com/airlines), side-by-side comparisons, and flight lookups for United, Alaska, Hawaiian and Qatar Airways, plus Aer Lingus, Virgin Atlantic, SAS and ZIPAIR from each airline's own dated statements |
 
 All three are served by one process from one database; the site is picked by the request's host (`src/airlines/registry.ts`).
+
+Three ways to use it:
+
+- **In a browser** — open a site and enter a flight number and date.
+- **On Google Flights** — install the [Chrome extension](https://chromewebstore.google.com/detail/google-flights-starlink-i/jjfljoifenkfdbldliakmmjhdkbhehoi), which puts a Starlink badge on each result ([details](#chrome-extension)).
+- **From an AI assistant** — add `https://unitedstarlinktracker.com/mcp` as a connector in Claude, ChatGPT, Cursor or VS Code ([details](#mcp-server)).
 
 ## What it does
 
@@ -37,13 +43,13 @@ A stateless Streamable HTTP server with eight tools: `check_flight`, `predict_fl
 |---|---|
 | `https://unitedstarlinktracker.com/mcp` | United |
 | `https://alaskastarlinktracker.com/mcp` | Alaska |
-| `https://airlinestarlinktracker.com/mcp` | United, Alaska, Hawaiian and Qatar Airways |
+| `https://airlinestarlinktracker.com/mcp` | United, Alaska, Hawaiian and Qatar Airways; Aer Lingus, Virgin Atlantic, SAS and ZIPAIR from the airlines' own statements |
 
 ```bash
 claude mcp add --transport http starlink https://unitedstarlinktracker.com/mcp
 ```
 
-Open any of those addresses in a browser for setup steps for Claude, ChatGPT, Cursor and VS Code. Append `?scope=UA`, `HA`, `AS`, `QR` or `ALL` to pin or widen the scope. Only United has a per-flight history model, so itinerary planning with connections is United's; the other airlines answer per flight and per aircraft type. Registry entries are in [`registry/`](registry).
+Open any of those addresses in a browser for setup steps for Claude, ChatGPT, Cursor and VS Code. Append `?scope=UA`, `HA`, `AS`, `QR` or `ALL` to pin or widen the scope. Only United has a per-flight history model, so itinerary planning with connections is United's; the other airlines answer per flight and per aircraft type. The United and hub servers are listed in the [official MCP registry](https://registry.modelcontextprotocol.io/) as `com.unitedstarlinktracker/starlink-tracker` and `com.airlinestarlinktracker/starlink-tracker`; their entries are in [`registry/`](registry).
 
 ### JSON API
 
@@ -67,15 +73,17 @@ returns `{ "hasStarlink": true, "flights": [...] }`. The main endpoints are belo
 
 ### Chrome extension
 
-[`chrome-extension/`](chrome-extension) adds Starlink badges to Google Flights results. The code in this repository answers for United, Alaska (including Hawaiian-operated flights) and Qatar Airways, and separates a verified aircraft, an equipped one and a prediction; its [README](chrome-extension/README.md) explains each badge. The published build can be older than this code: the [extension page](https://unitedstarlinktracker.com/chrome) says what the store version covers and links to it.
+[`chrome-extension/`](chrome-extension) adds Starlink badges to Google Flights results. Install it from the [Chrome Web Store](https://chromewebstore.google.com/detail/google-flights-starlink-i/jjfljoifenkfdbldliakmmjhdkbhehoi); it needs no account and runs only on Google Flights.
+
+The code in this repository answers for United, Alaska (including Hawaiian-operated flights) and Qatar Airways, and for Aer Lingus, Virgin Atlantic and SAS where the airline says the route or the aircraft type has Starlink. It separates a verified aircraft, an equipped one, a prediction and the airline's own word; its [README](chrome-extension/README.md) explains each badge. The published build can be older than this code: the [extension page](https://unitedstarlinktracker.com/chrome) says what the store version covers.
 
 ## Where the data comes from
 
 The full account, per airline, is the [methodology page](https://unitedstarlinktracker.com/methodology) ([Alaska's](https://alaskastarlinktracker.com/methodology)). In short:
 
-- **United** — the tracker checks an aircraft against the Wi-Fi United.com lists for its upcoming flight, with at most 364 scheduled checks in any 24 hours across the fleet. An aircraft on the Starlink list comes due for a fresh check two to four days after its last one, and waits longer when the day's checks are used up. Only that check marks an aircraft verified, and one Starlink read is not enough: it takes at least two, and more where earlier checks read another Wi-Fi system. A community-kept fleet spreadsheet is read hourly, and its Starlink entries count as reports until the tracker's own check confirms or contradicts them. A reported aircraft is in the count, as not yet verified, when the tracker's checks hold no settled reading against it. It is not in the count when the tracker's checks hold a settled reading of another Wi-Fi system or of none, or when the sheet's own note says the aircraft is still being fitted. The tracker's checks also cover aircraft the sheet does not list, so an aircraft can be verified and counted before the sheet lists it.
+- **United** — the tracker checks an aircraft against the Wi-Fi United.com lists for its upcoming flight, with at most 364 scheduled checks in any 24 hours across the fleet. An aircraft on the Starlink list comes due for a fresh check two to four days after its last one, and waits longer when the day's checks are used up. Only that check marks an aircraft verified, and one Starlink read is not enough: it takes at least two, and more where earlier checks read another Wi-Fi system. A community-kept fleet spreadsheet is read hourly, and its Starlink entries count as reports until the tracker's own check confirms or contradicts them. A reported aircraft is in the count, as not yet verified, when the tracker's checks hold no settled reading against it, or when the tracker's own flight data shows it leaving a Starlink installation line on a ferry flight within three days of the listing, from a line where every such departure measured so far turned out to have Starlink (Melbourne, FL for the 737 MAX 9, and Wichita, KS for the 737-800 and 737 MAX 8), for five days from that flight. It is not in the count when the tracker's checks hold a settled reading of another Wi-Fi system or of none, or when the sheet's own note says the aircraft is still being fitted. The tracker's checks also cover aircraft the sheet does not list, so an aircraft can be verified and counted before the sheet lists it.
 - **Alaska and Horizon** — alaskaair.com shows which aircraft flies a flight; Alaska's own newsroom tracker gives counts per aircraft type.
-- **Hawaiian and Qatar Airways** — Starlink follows the aircraft type, so the answer comes from the type scheduled on the flight. Qatar publishes that about a week ahead.
+- **Hawaiian and Qatar Airways** — Starlink follows the aircraft type, so the answer comes from the type scheduled on the flight. Qatar publishes that about 6 days before departure.
 - **Schedules and fleet lists** — [Flightradar24](https://www.flightradar24.com/), for every airline.
 - **Which aircraft flew which flight** — the ADS-B feeds of [adsb.fi](https://adsb.fi/), airplanes.live and [adsb.lol](https://adsb.lol/), read every 5 minutes for United's fleet. The tracker uses the flight number each aircraft broadcasts to check schedule assignments, to build the flight history behind predictions, and to see whether a flight number usually changes aircraft on the way. When an aircraft without Starlink flies again after a long time on the ground, the tracker may check it for a new install sooner. It never shows the positions. adsb.lol's data is made available under the [Open Database License (ODbL) 1.0](https://opendatacommons.org/licenses/odbl/1-0/).
 

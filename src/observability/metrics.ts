@@ -14,6 +14,8 @@
  *                    an airline, so http metrics carry tenant in addition to the
  *                    per-call default `airline:unmapped` injected by withDefaultAirline.
  *   fleet:           registry subfleet keys (SUBFLEET_KEYS) | unknown  (~5)
+ *   field:           sheet.cell_dropped only: tail | aircraft | operated_by |
+ *                    sheet_type (normalizeSheetCellField)            (4)
  *   aircraft_type:   normalized families (B737-800, E175, etc)      (~30)
  *   wifi_provider:   starlink | viasat | panasonic | thales | none | other | unknown  (7)
  *   starlink_status: confirmed | negative | unknown                  (3)
@@ -26,13 +28,26 @@
  *   reason:          breaker | bucket | queue | budget — fr24 assignments|routes
  *                    status:shed only (normalizeLookupShedReason)      (4);
  *                    vanished | failed — sheet.tab_held only
- *                    (normalizeSheetHoldReason)                          (2)
+ *                    (normalizeSheetHoldReason)                          (2);
+ *                    checking_browser.dropped only: none | not_linux |
+ *                    not_root | no_user | no_setpriv | no_wrapper |
+ *                    no_binary | no_user_list | preflight_failed |
+ *                    not_taken | other (normalizeBrowserDropReason)     (11)
  *   caller:          page | api | extension | mcp | other — fr24 assignments|routes
  *                    status:shed and flight_lookup.untracked only
  *                    (classifyLookupCaller; mcp from the route)          (5)
  *   job, class:      united_check.held only: verifier | discovery, and
- *                    settle | reconfirm (closed unions in united-check-budget.ts) (2, 2)
+ *                    settle | reconfirm | sighted (closed unions in
+ *                    united-check-budget.ts; sighted is discovery's alone) (2, 3);
+ *                    united_check.due_no_flight carries class alone
  *   bucket:          api | mcp | page — http.rate_limited only (the limiter's meter) (3)
+ *   key_kind:        v4 | v6_64 | v6_addr | other — http.rate_limited and
+ *                    http.rate_limit_exempt only: what one limiter count
+ *                    covered (client-ip.ts capKeyKind)                   (4)
+ *   address_group:   http.body_unsized only: cloudflare | no_peer | local |
+ *                    no_hop | unlisted_edge | direct | other
+ *                    (normalizeArrivalPath, the same words as
+ *                    http.unverified's reason)                           (7)
  *   http_status:     upstream HTTP status code on vendor.request error/
  *                    rate_limited emits (fr24 only)                  (~10)
  *   result:          three disjoint enums share this key, so a `sum by {result}`
@@ -57,13 +72,24 @@
  *                    unknown                                         (+3 new)
  *   ext_version:     1.x | 2.0 | 2.x | other | none — only when
  *                    client_class:extension                          (5)
+ *   fetch_purpose:   person | index | training | other — only when
+ *                    client_class is an assistant company's fetcher
+ *                    (claude | gptbot | perplexity | meta-ai), read from
+ *                    the same agent names NAMED_CRAWLERS matches
+ *                    (classifyFetchPurpose)                          (4)
  *   visit_source:    http.request only (classifyVisitSource): extension |
  *                    search | assistant | mcp-link | social | calendar |
- *                    own | direct | other | none                     (10)
+ *                    opensearch | own | direct | other | none        (11)
  *                    plus social-<network> for the ten SOCIAL_NETWORKS:
  *                    reddit | x | facebook | instagram | threads |
  *                    linkedin | youtube | bluesky | hackernews |
  *                    flyertalk                                       (+10)
+ *   referrer:        landing.referrer only (classifyReferringSite): a
+ *                    registrable domain in one of 20 per-process slots |
+ *                    none | utm | ip | invalid | unlisted            (≤25)
+ *   dest, activated: landing.referrer only: document | iframe | empty |
+ *                    other | none (classifyFetchDest); yes | no
+ *                    (classifyActivation)                             (5, 2)
  *   market:          http.request only (classifyMarket): home | abroad |
  *                    unknown, against the site's home market      (3)
  *   preload:         http.request only (classifyPreload): none | prefetch |
@@ -72,36 +98,94 @@
  *   outcome:         verified_yes | verified_no | type_yes | type_no |
  *                    predicted | no_data | error                     (7)
  *   tool:            8 MCP tool names (TOOL_NAMES) | unknown         (~9)
+ *   probe:           mcp.tool_call only: none | name | sweep, a directory's
+ *                    or health checker's probe (normalizeMcpProbe)    (3)
  *   state:           watch.feed_fetch: prediction | yes | no | swap | none |
  *                    flown | flown_unknown                           (7)
+ *                    checking_browser.dropped: dropped | same_user |
+ *                    refused                                         (3)
  *   surface:         watch.cta_shown: check_flight                   (1)
+ *                    flight_answer.view: undated | recent; none on a
+ *                    dated answer (normalizeAnswerLine)              (2)
  *   action:          share.control: shown | sheet | copy (normalizeShareAction) (3)
  *                    recent.checks: shown | opened | cleared (normalizeRecentAction) (3)
+ *                    fleet_page.step: chip | check | free | focused |
+ *                    sent | missed (normalizeFleetStepWord), with a
+ *                    screen tag as fleet_page.view's                     (6)
+ *                    flight_answer.extension_line: shown | opened
+ *                    (normalizeExtensionLineAction)                      (2)
  *                    flight_notice: subscribed | unsubscribed | sent | gone |
  *                    failed | expired (normalizeNoticeAction)            (6)
+ *                    fleet_page.hangar_replay: started | linked |
+ *                    finished (normalizeHangarReplayAction)              (3)
+ *                    home_page.step: shown | focused | typed | sent |
+ *                    scrolled | route_focused | route_sent
+ *                    (normalizeHomeStepWord)                             (7)
  *   answer:          flight_answer.view: yes | no | likely | unknown |
  *                    not_found (normalizeAnswerKind)                     (5)
  *   via:             plan.view: link | form (normalizePlanVia)           (2)
  *   found:           plan.view: found | none (normalizePlanFound)        (2)
- *   source:          source.* metrics only: SourceId in database/source-health.ts (16).
+ *   part:            fleet_page.view: fleet | hangar | likely (normalizeFleetPart) (3)
+ *                    newly_equipped.view: likely, its likely list; none on
+ *                    the log's own view                              (1)
+ *   screen:          fleet_page.view, home_page.step: narrow | wide
+ *                    (normalizeScreenWidth)                              (2)
+ *   source:          source.* metrics only: SourceId in database/source-health.ts (17).
+ *                    home_page.step: how the visit arrived, search |
+ *                    assistant | social | link | extension | opensearch |
+ *                    other | own | direct (normalizeHomeArrival; homeArrival
+ *                    in landing.ts)                                    (9)
  *                    (scraper.sync and others carry their own `source` values)
  *   kind:            source.failure: error | timeout | blocked | empty | refused |
- *                    partial                                         (6)
+ *                    partial                                         (6);
+ *                    missing | unpublished — cloudflare_ranges.differ only
+ *                    (normalizeRangeDrift)                            (2)
+ *   reason:          http.unverified only: no_peer | local | no_hop |
+ *                    unlisted_edge | direct (normalizeArrivalPath; arrivalPath
+ *                    in server/client-ip.ts)                          (5)
  */
 
 import { detectAirline } from "../airlines/flight-number";
-import { AIRLINES, SUBFLEET_KEYS, operatorIatas, resolveSite } from "../airlines/registry";
+import {
+  AIRLINES,
+  SUBFLEET_KEYS,
+  type SiteConfig,
+  operatorIatas,
+  resolveSite,
+} from "../airlines/registry";
+import { ARRIVAL_PATHS, type ArrivalPath } from "../server/client-ip";
+import { DROP_REASON_WORDS } from "../utils/checking-browser";
 import { CHROME_EXTENSION_ID } from "../utils/chrome-extension";
 import { tracer } from "./tracer";
 import {
   ANSWER_KINDS,
+  ANSWER_LINE_SURFACES,
   type AnswerKind,
+  type AnswerSurface,
+  EXTENSION_LINE_ACTIONS,
+  type ExtensionLineAction,
+  FLEET_PARTS,
+  FLEET_STEP_WORDS,
   FLOWN_SAID,
+  type FleetPart,
+  type FleetStep,
   type FlownSaid,
+  HANGAR_REPLAY_ACTIONS,
+  HOME_ARRIVALS,
+  HOME_STEP_WORDS,
+  type HangarReplayAction,
+  type HomeArrival,
+  type HomeStep,
   PLAN_FOUNDS,
   PLAN_VIAS,
   type PlanFound,
   type PlanVia,
+  ROUTE_LINE_ACTIONS,
+  ROUTE_LINE_ANSWERS,
+  type RouteLineAction,
+  type RouteLineAnswer,
+  SCREEN_WIDTHS,
+  type ScreenWidth,
 } from "./view-words";
 
 export type Tags = Record<string, string | number>;
@@ -261,6 +345,89 @@ export function classifyUserAgent(raw: string | null | undefined): string {
   return "unknown";
 }
 
+// ============ What an assistant's fetcher was fetching for ============
+
+export const FETCH_PURPOSES = ["person", "index", "training", "other"] as const;
+export type FetchPurpose = (typeof FETCH_PURPOSES)[number];
+
+/**
+ * Each assistant company sends its crawling and its fetches for a person under
+ * one `client_class`, because the class is the company. From 27 Nov 2026 that
+ * made the one channel we care about unreadable: ChatGPT-User (a page fetched
+ * because someone asked a question) and GPTBot (training crawl) both read
+ * `gptbot`, so a fall in people's fetches had to be estimated from route
+ * shares. This splits the class by the agent name NAMED_CRAWLERS already
+ * matched — still a fixed word, never the agent string, and no address.
+ *
+ * Within a class, most-specific first; the names are the companies' own
+ * published fetchers:
+ *   person   — fetched now because a person asked (Claude-User, ChatGPT-User,
+ *              Perplexity-User, meta-externalfetcher)
+ *   index    — building a search index the assistant answers from
+ *              (Claude-SearchBot, OAI-SearchBot, PerplexityBot,
+ *              meta-webindexer)
+ *   training — collecting pages for model training (ClaudeBot, GPTBot,
+ *              meta-externalagent, which Meta documents as training and
+ *              product indexing together)
+ *   other    — the class matched on a looser name (bare "anthropic"), or the
+ *              company shipped a fetcher we don't know yet. A run of `other`
+ *              is the signal to look at a new agent name.
+ */
+const ASSISTANT_FETCH_PURPOSES: ReadonlyMap<
+  string,
+  ReadonlyArray<readonly [FetchPurpose, RegExp]>
+> = new Map([
+  [
+    "claude",
+    [
+      ["person", /Claude-User/i],
+      ["index", /Claude-SearchBot/i],
+      ["training", /ClaudeBot/i],
+    ],
+  ],
+  [
+    "gptbot",
+    [
+      ["person", /ChatGPT-User/i],
+      ["index", /OAI-SearchBot/i],
+      ["training", /GPTBot/i],
+    ],
+  ],
+  [
+    "perplexity",
+    [
+      ["person", /Perplexity-User/i],
+      ["index", /PerplexityBot/i],
+    ],
+  ],
+  [
+    "meta-ai",
+    [
+      ["person", /meta-externalfetcher/i],
+      ["index", /meta-webindexer/i],
+      ["training", /meta-externalagent/i],
+    ],
+  ],
+]);
+
+/**
+ * `null` for every other `client_class` — only an assistant company's fetchers
+ * carry the word, so no other metric series gains a tag.
+ */
+export function classifyFetchPurpose(
+  clientClass: string,
+  raw: string | null | undefined
+): FetchPurpose | null {
+  const names = ASSISTANT_FETCH_PURPOSES.get(clientClass);
+  if (!names) return null;
+  if (!raw) return "other";
+  const ua = raw.length > MAX_UA_LENGTH ? raw.slice(0, MAX_UA_LENGTH) : raw;
+  for (const [purpose, re] of names) {
+    if (re.test(ua)) return purpose;
+  }
+  return "other";
+}
+
 // The extension's service worker fetches with the stock Chrome UA, so the UA
 // regex above never fires for it: v2.0.1+ says so with `client=ext-<version>`,
 // and any extension fetch may carry its Origin. Only our own store ID counts
@@ -289,22 +456,32 @@ export function normalizeExtVersion(client: string | null | undefined): string {
   return "other";
 }
 
-/** `client_class`, plus `ext_version` on extension traffic only. */
+/**
+ * `client_class`, plus `ext_version` on extension traffic only and
+ * `fetch_purpose` on an assistant company's fetchers only.
+ */
 export function requestClientTags(req: Request, url: URL): Tags {
   const clientClass = classifyRequest(req, url);
-  if (clientClass !== "extension") return { client_class: clientClass };
-  return {
-    client_class: clientClass,
-    ext_version: normalizeExtVersion(url.searchParams.get("client")),
-  };
+  if (clientClass === "extension") {
+    return {
+      client_class: clientClass,
+      ext_version: normalizeExtVersion(url.searchParams.get("client")),
+    };
+  }
+  const purpose = classifyFetchPurpose(clientClass, req.headers.get("user-agent"));
+  return purpose
+    ? { client_class: clientClass, fetch_purpose: purpose }
+    : { client_class: clientClass };
 }
 
 // ============ Visit source ============
 
 /**
- * Where a request came from, as one of twenty fixed words. The referrer, origin
- * and utm_source are read here and nowhere else, and only the word leaves:
- * no host, path or query of the referring page reaches a metric, span or log.
+ * Where a request came from, as one of twenty-three fixed words. The referrer, origin
+ * and utm_source are read here and in classifyReferringSite, and only words
+ * leave: no path or query of the referring page reaches a metric, span or log,
+ * and no host but the registrable domain classifyReferringSite gives to
+ * `landing.referrer` for an "other" or "sister" arrival.
  *
  * A social arrival carries its network's name when the network is one of
  * ten, as `social-<network>`; every other social site stays `social`. All of
@@ -316,6 +493,7 @@ export const VISIT_SOURCES = [
   "search",
   "assistant",
   "mcp-link",
+  "extension-link",
   "social",
   "social-reddit",
   "social-x",
@@ -328,7 +506,9 @@ export const VISIT_SOURCES = [
   "social-hackernews",
   "social-flyertalk",
   "calendar",
+  "opensearch",
   "own",
+  "sister",
   "direct",
   "other",
   "none",
@@ -437,11 +617,18 @@ const UTM_ALIASES: ReadonlyMap<string, OutsideSource> = new Map([
   ["linkedin", "social-linkedin"],
 ]);
 // The utm_sources this site writes itself: the link inside a calendar event
-// (utils/ics.ts), and the live-page line that ends an MCP answer
-// (api/mcp-live-page.ts).
+// (utils/ics.ts), the live-page line that ends an MCP answer
+// (api/mcp-live-page.ts), and the search template of the OpenSearch
+// description (/opensearch.xml), which a browser fills with what was typed in
+// its address bar.
 const OWN_CALENDAR_UTM = "cal";
+export const OWN_OPENSEARCH_UTM = "opensearch";
 const OWN_MCP_UTM = "mcp";
 const OWN_MCP_PARAM = `utm_source=${OWN_MCP_UTM}`;
+// The link on the Chrome extension's badge (chrome-extension/lib.js,
+// flightPageUrl), which opens the flight's page in a new tab with no referrer.
+export const OWN_EXTENSION_LINK_UTM = "chrome-extension";
+const OWN_EXTENSION_LINK_PARAM = `utm_source=${OWN_EXTENSION_LINK_UTM}`;
 
 /**
  * Whether the URL carries the live-page link's mark exactly as
@@ -464,6 +651,20 @@ function carriesOwnMcpMark(url: URL): boolean {
   return values.every((value) => sourceOfUtm(value) === "assistant");
 }
 
+/**
+ * Whether the URL carries the extension badge link's mark exactly as
+ * chrome-extension/lib.js writes it: `utm_source=chrome-extension` once in the
+ * query as sent, and no other utm_source beside it. "extension-link" has to
+ * mean a click on our badge, so any other spelling or company is not the mark.
+ */
+function carriesOwnExtensionLinkMark(url: URL): boolean {
+  const sent = url.search.slice(1).split("&");
+  return (
+    sent.filter((param) => param === OWN_EXTENSION_LINK_PARAM).length === 1 &&
+    url.searchParams.getAll("utm_source").length === 1
+  );
+}
+
 function outsideSourceOfHost(host: string): OutsideSource | null {
   for (const [source, domains] of SOURCE_DOMAINS) {
     if (domains.some((d) => host === d || host.endsWith(`.${d}`))) return source;
@@ -475,7 +676,11 @@ function outsideSourceOfHost(host: string): OutsideSource | null {
 }
 
 /** own | search | assistant | social[-network] | other for a Referer or Origin value, null when it names nothing. */
-function sourceOfReferrer(raw: string | null): VisitSource | null {
+/** `here` is the site serving the request, so a referrer on another of our
+ * live sites reads `sister` and one on this site `own`. A site that is built
+ * but not live may not be ours on the internet yet, so its name is read like
+ * any outside host's until its `live` flag flips. */
+function sourceOfReferrer(raw: string | null, here: SiteConfig | null): VisitSource | null {
   if (!raw || raw === "null") return null;
   let parsed: URL;
   try {
@@ -486,7 +691,10 @@ function sourceOfReferrer(raw: string | null): VisitSource | null {
   const host = parsed.hostname.toLowerCase();
   if (!host) return null;
   if (parsed.protocol === "android-app:") return ANDROID_PACKAGES.get(host) ?? "other";
-  if (resolveSite(host)) return "own";
+  const own = resolveSite(host);
+  if (own && (own.live || own.key === here?.key)) {
+    return here && own.key !== here.key ? "sister" : "own";
+  }
   return outsideSourceOfHost(host) ?? "other";
 }
 
@@ -495,6 +703,7 @@ function sourceOfUtm(raw: string | null): VisitSource | null {
   const value = raw.slice(0, 64).trim().toLowerCase();
   if (!value) return null;
   if (value === OWN_CALENDAR_UTM) return "calendar";
+  if (value === OWN_OPENSEARCH_UTM) return "opensearch";
   // Reached only by a spelling carriesOwnMcpMark turned down: it is not our
   // link as written, and it names no assistant either.
   if (value === OWN_MCP_UTM) return "other";
@@ -512,10 +721,14 @@ function sourceOfUtm(raw: string | null): VisitSource | null {
  *     either, which sends no referrer and is known by rule 1 alone.
  *     An assistant's referrer on a URL with our own MCP mark is
  *     still our link, shown inside that assistant                    → that class | mcp-link | other
- *  3. Referer/Origin is one of our own hosts                         → own
+ *  3. Referer/Origin is one of our own hosts: this site's, or another
+ *     of ours (links between our sites send the origin alone,
+ *     src/airlines/sister-links.ts)                                  → own | sister
  *  4. utm_source: our MCP link's exact mark, alone or beside an
- *     assistant's own (carriesOwnMcpMark), our calendar's, an
- *     assistant's or a social site's                                 → mcp-link | calendar | assistant | social[-network]
+ *     assistant's own (carriesOwnMcpMark), our extension badge
+ *     link's exact mark, alone (carriesOwnExtensionLinkMark), our
+ *     calendar's, our OpenSearch template's, an assistant's or a
+ *     social site's                                                  → mcp-link | extension-link | calendar | opensearch | assistant | social[-network]
  *  5. Sec-Fetch-Site same-origin/same-site. Our pages send no
  *     referrer (Referrer-Policy: no-referrer), so this is how
  *     in-site clicks and our own scripts' calls are seen             → own
@@ -532,9 +745,12 @@ function sourceOfUtm(raw: string | null): VisitSource | null {
  * apart by whose link they followed: "assistant" is the assistant's own
  * citation of a page (its referrer, or the utm_source it adds), "mcp-link"
  * the live-page link this site writes into its own MCP answers.
+ *
+ * "extension" is the extension's own lookups; "extension-link" is a person
+ * who clicked its badge on Google Flights and landed on the flight's page.
  */
 export function classifyVisitSource(req: Request, url: URL, clientClass: string): VisitSource {
-  // The type promises one of twenty words; this holds it at run time too,
+  // The type promises one of twenty-three words; this holds it at run time too,
   // whatever a later edit to the rules or lists lets through.
   const source: unknown = visitSourceByRule(req, url, clientClass);
   return typeof source === "string" && VISIT_SOURCE_SET.has(source)
@@ -544,19 +760,196 @@ export function classifyVisitSource(req: Request, url: URL, clientClass: string)
 
 function visitSourceByRule(req: Request, url: URL, clientClass: string): VisitSource {
   if (clientClass === "extension" || clientClass === "other-extension") return "extension";
+  const here = resolveSite(req.headers.get("host") ?? url.hostname);
   const referred =
-    sourceOfReferrer(req.headers.get("referer")) ?? sourceOfReferrer(req.headers.get("origin"));
+    sourceOfReferrer(req.headers.get("referer"), here) ??
+    sourceOfReferrer(req.headers.get("origin"), here);
   if (referred === "search") return url.pathname.startsWith("/api/") ? "other" : "search";
   const ownMcpLink = carriesOwnMcpMark(url);
   if (referred === "assistant" && ownMcpLink) return "mcp-link";
   if (referred && referred !== "other") return referred;
   if (ownMcpLink) return "mcp-link";
+  if (carriesOwnExtensionLinkMark(url)) return "extension-link";
   const utm = sourceOfUtm(url.searchParams.get("utm_source"));
   if (utm && utm !== "other") return utm;
   const fetchSite = req.headers.get("sec-fetch-site");
   if (fetchSite === "same-origin" || fetchSite === "same-site") return "own";
   if (referred || utm || fetchSite === "cross-site") return "other";
   return fetchSite === "none" ? "direct" : "none";
+}
+
+// ============ Referring site ============
+
+/**
+ * `referrer` on `landing.referrer`: which site sent an arrival that
+ * classifyVisitSource could only call "other". The one exception to "only the
+ * word leaves": the referring host's registrable domain (forum.example.co.uk
+ * → example.co.uk), never its subdomain, path, query or anything about the
+ * person, and only on those arrivals. A fixed word otherwise:
+ *   none     no Referer or Origin: the other site withheld it
+ *            (rel="noreferrer", a no-referrer policy, a redirect that set one)
+ *   utm      no referrer, only a utm_source naming nobody we know
+ *   ip       a bare address in place of a host
+ *   invalid  a Referer that is not an http(s) address with a host
+ *   unlisted a domain past the slots below, or seen once so far
+ *
+ * The domains are held to REFERRING_SITE_SLOTS per process: a domain takes a
+ * slot on its second arrival, so a one-off or forged Referer never takes one,
+ * and once the slots are full every new domain reads `unlisted` until the next
+ * start. An Android app's referrer names its package where a site would name a
+ * host; it reads `android/<package>`, through the same slots.
+ */
+export const REFERRING_SITE_SLOTS = 20;
+const REFERRING_SITE_WORDS = ["none", "utm", "ip", "invalid", "unlisted"] as const;
+const REFERRING_SITE_WORD_SET: ReadonlySet<string> = new Set(REFERRING_SITE_WORDS);
+// Candidates seen once; cleared when full so the set stays bounded too.
+const REFERRING_SITE_CANDIDATES = 256;
+
+// Public suffixes under which every name is a different owner. The country
+// second levels (co.uk, com.au) are the rule below; these are the hosting
+// suffixes most likely to carry a link, where the registrable domain is the
+// name in front of the suffix (someone.github.io, not github.io).
+const SHARED_SUFFIXES: ReadonlySet<string> = new Set([
+  "github.io",
+  "gitlab.io",
+  "vercel.app",
+  "netlify.app",
+  "pages.dev",
+  "workers.dev",
+  "web.app",
+  "firebaseapp.com",
+  "herokuapp.com",
+  "blogspot.com",
+  "wordpress.com",
+  "substack.com",
+  "tumblr.com",
+  "neocities.org",
+  "glitch.me",
+  "onrender.com",
+  "fly.dev",
+  "translate.goog",
+]);
+// A two-letter country code's generic second level: example.co.uk, example.com.au.
+const COUNTRY_SECOND_LEVELS: ReadonlySet<string> = new Set([
+  "co",
+  "com",
+  "net",
+  "org",
+  "gov",
+  "edu",
+  "ac",
+  "or",
+  "ne",
+  "go",
+  "gob",
+  "nic",
+]);
+const LABEL = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+const ANDROID_PACKAGE = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/;
+const IPV4 = /^\d{1,3}(?:\.\d{1,3}){3}$/;
+
+/** The registrable domain of `host`, or a fixed word when it has none. */
+export function registrableDomain(host: string): string {
+  const h = host.toLowerCase().replace(/\.$/, "");
+  if (!h || h.length > 253) return "invalid";
+  if (IPV4.test(h) || h.startsWith("[")) return "ip";
+  const labels = h.split(".");
+  if (labels.length < 2 || !labels.every((l) => LABEL.test(l))) return "invalid";
+  const last2 = labels.slice(-2).join(".");
+  let take = 2;
+  if (SHARED_SUFFIXES.has(last2)) take = 3;
+  else if (labels.at(-1)?.length === 2 && COUNTRY_SECOND_LEVELS.has(labels.at(-2) ?? "")) take = 3;
+  if (labels.length < take) return "invalid";
+  return labels.slice(-take).join(".");
+}
+
+/** A raw Referer or Origin value's site, before the slots; null when it names nothing. */
+function siteOfReferrerHeader(raw: string | null): string | null {
+  if (!raw || raw === "null") return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return "invalid";
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (parsed.protocol === "android-app:") {
+    return ANDROID_PACKAGE.test(host) && host.length <= 100 ? `android/${host}` : "invalid";
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "invalid";
+  if (!host) return "invalid";
+  return registrableDomain(host);
+}
+
+/** The process's slots for named referring sites. */
+export class ReferringSiteSlots {
+  private readonly named = new Set<string>();
+  private readonly seenOnce = new Set<string>();
+
+  constructor(private readonly slots: number = REFERRING_SITE_SLOTS) {}
+
+  /** `site` itself once it holds a slot, else `unlisted`. Fixed words pass through. */
+  admit(site: string): string {
+    if (REFERRING_SITE_WORD_SET.has(site) || this.named.has(site)) return site;
+    if (this.named.size >= this.slots) return "unlisted";
+    if (this.seenOnce.has(site)) {
+      this.seenOnce.delete(site);
+      this.named.add(site);
+      return site;
+    }
+    if (this.seenOnce.size >= REFERRING_SITE_CANDIDATES) this.seenOnce.clear();
+    this.seenOnce.add(site);
+    return "unlisted";
+  }
+
+  /** Holds a tag value to the words and the domains that hold a slot. */
+  normalize(raw: string | null | undefined): string {
+    if (!raw) return "unlisted";
+    return REFERRING_SITE_WORD_SET.has(raw) || this.named.has(raw) ? raw : "unlisted";
+  }
+}
+
+const referringSites = new ReferringSiteSlots();
+
+/**
+ * The `referrer` word for an arrival classified "other": the Referer's site,
+ * else the Origin's, else none (or utm, when a utm_source was all it carried).
+ */
+export function classifyReferringSite(
+  req: Request,
+  url: URL,
+  slots: ReferringSiteSlots = referringSites
+): string {
+  const site =
+    siteOfReferrerHeader(req.headers.get("referer")) ??
+    siteOfReferrerHeader(req.headers.get("origin")) ??
+    (url.searchParams.get("utm_source")?.trim() ? "utm" : "none");
+  return slots.normalize(slots.admit(site));
+}
+
+/**
+ * `dest` on `landing.referrer`: what the browser loaded the page into, from
+ * Sec-Fetch-Dest. A click or a typed address is a `document`; a page that
+ * shows ours in a frame is an `iframe` (our pages refuse frames, so the
+ * visitor saw nothing); a script's fetch() is `empty`. `none` when the header
+ * is absent (Safari before 16.4, most scripts).
+ */
+export const FETCH_DESTS = ["document", "iframe", "empty", "other", "none"] as const;
+export type FetchDest = (typeof FETCH_DESTS)[number];
+
+export function classifyFetchDest(req: Request): FetchDest {
+  const raw = req.headers.get("sec-fetch-dest")?.trim().toLowerCase();
+  if (!raw) return "none";
+  if (raw === "document" || raw === "empty") return raw;
+  if (raw === "iframe" || raw === "frame") return "iframe";
+  return "other";
+}
+
+/** `activated` on `landing.referrer`: yes when Sec-Fetch-User says a person's
+ * click or keypress started the navigation, no otherwise (a script, a frame,
+ * a redirect a page made by itself, or a browser that doesn't send it). */
+export function classifyActivation(req: Request): "yes" | "no" {
+  return req.headers.get("sec-fetch-user")?.trim() === "?1" ? "yes" : "no";
 }
 
 // ============ Market ============
@@ -655,7 +1048,8 @@ export function classifyLookupCaller(req: Request, url: URL): LookupCaller {
   const clientClass = classifyRequest(req, url);
   if (clientClass === "extension") return "extension";
   if (clientClass !== "browser") return "other";
-  return classifyVisitSource(req, url, clientClass) === "own" ? "page" : "api";
+  const visit = classifyVisitSource(req, url, clientClass);
+  return visit === "own" || visit === "sister" ? "page" : "api";
 }
 
 /** `client_class` for /mcp tool calls, which carry no request of their own to classify. */
@@ -709,6 +1103,28 @@ export function normalizeHttpMethod(method: string | null | undefined): string {
   return method && HTTP_METHODS.has(method) ? method : "OTHER";
 }
 
+/**
+ * What the body guard did with a body of no stated length: `passed` it on to
+ * the app, or refused it. `bodiless`: a method that carries no body here
+ * (411); `over`: past the size limit (413); `shredded`: cut into more pieces
+ * than its size allows (411); `broken`: the stream failed (400);
+ * `unbuildable`: a method the request copy can't carry (400).
+ */
+export const BODY_OUTCOMES = [
+  "passed",
+  "bodiless",
+  "over",
+  "shredded",
+  "broken",
+  "unbuildable",
+] as const;
+export type BodyOutcome = (typeof BODY_OUTCOMES)[number];
+const BODY_OUTCOME_SET: ReadonlySet<string> = new Set(BODY_OUTCOMES);
+
+export function normalizeBodyOutcome(raw: string | null | undefined): BodyOutcome | "other" {
+  return raw && BODY_OUTCOME_SET.has(raw) ? (raw as BodyOutcome) : "other";
+}
+
 /** airline tag for a reader/tenant scope: the hub scope is `all`, not an airline. */
 export function normalizeScopeTag(scope: string): string {
   return scope === "ALL" ? "all" : normalizeAirlineTag(scope);
@@ -730,6 +1146,59 @@ const MCP_ERROR_REASONS = new Set([
 export function normalizeMcpErrorReason(raw: string | null | undefined): string {
   if (!raw) return "none";
   return MCP_ERROR_REASONS.has(raw) ? raw : "other";
+}
+
+const MCP_ANSWERS = new Set([
+  "firm",
+  "estimate",
+  "fleet_guess",
+  "unknown",
+  "empty",
+  "refused",
+  "none",
+]);
+
+/** `answer` on mcp.tool_call: how much the answer said, one of seven words
+ * (docs/OBSERVABILITY.md); `none` for a tool whose answer is no verdict. */
+export function normalizeMcpAnswer(raw: string | null | undefined): string {
+  return raw && MCP_ANSWERS.has(raw) ? raw : "none";
+}
+
+/**
+ * A flight or route answer's `answer` word, from the outcome and confidence
+ * the same answer recorded on flight.lookup_result, so the two never disagree:
+ * a checked aircraft or a published type is firm, a guess from the fleet's or
+ * type's share is a fleet guess, any other estimate came from the flight's or
+ * route's own history, and no data is unknown.
+ */
+export function mcpAnswerFromLookup(outcome: string, confidence: string): string {
+  switch (outcome) {
+    case "verified_yes":
+    case "verified_no":
+    case "type_yes":
+    case "type_no":
+      return "firm";
+    case "predicted":
+      return confidence === "low" ? "fleet_guess" : "estimate";
+    default:
+      return "unknown";
+  }
+}
+
+const MCP_CALLED_AS = new Set(["listed", "alias", "unknown"]);
+
+/** `called_as` on mcp.tool_call: the name sent was listed, an alias answered
+ * as a listed tool, or unknown and refused. */
+export function normalizeMcpCalledAs(raw: string | null | undefined): string {
+  return raw && MCP_CALLED_AS.has(raw) ? raw : "listed";
+}
+
+const MCP_PROBES = new Set(["none", "name", "sweep"]);
+
+/** `probe` on mcp.tool_call: `name` or `sweep` for a directory's or health
+ * checker's probe (src/api/mcp-probe.ts), `none` for every other call. */
+export function normalizeMcpProbe(raw: string | null | undefined): string {
+  return raw && MCP_PROBES.has(raw) ? raw : "none";
 }
 
 const LEG_MATCHES = new Set(["exact", "origin", "unmatched", "no_data", "unscoped"]);
@@ -789,12 +1258,78 @@ export function normalizeAnswerKind(raw: string | null | undefined): AnswerKind 
   return ANSWER_KINDS.find((k) => k === raw) ?? null;
 }
 
+/** A flight answer beacon's first word as its `surface` tag (null: a dated
+ * answer, which carries none), or no match for any other text. */
+export function normalizeAnswerLine(
+  raw: string | null | undefined
+): { surface: AnswerSurface | null } | null {
+  return raw && Object.hasOwn(ANSWER_LINE_SURFACES, raw)
+    ? { surface: ANSWER_LINE_SURFACES[raw as keyof typeof ANSWER_LINE_SURFACES] }
+    : null;
+}
+
 export function normalizePlanVia(raw: string | null | undefined): PlanVia | null {
   return PLAN_VIAS.find((v) => v === raw) ?? null;
 }
 
 export function normalizePlanFound(raw: string | null | undefined): PlanFound | null {
   return PLAN_FOUNDS.find((f) => f === raw) ?? null;
+}
+
+// flight_answer.route_line (server/view-count.ts): both words are ones a
+// browser sends; any other text is refused, never counted.
+export function normalizeRouteLineAction(raw: string | null | undefined): RouteLineAction | null {
+  return ROUTE_LINE_ACTIONS.find((a) => a === raw) ?? null;
+}
+
+export function normalizeRouteLineAnswer(raw: string | null | undefined): RouteLineAnswer | null {
+  return ROUTE_LINE_ANSWERS.find((a) => a === raw) ?? null;
+}
+
+// flight_answer.extension_line (server/view-count.ts): a word a browser sends.
+export function normalizeExtensionLineAction(
+  raw: string | null | undefined
+): ExtensionLineAction | null {
+  return EXTENSION_LINE_ACTIONS.find((a) => a === raw) ?? null;
+}
+
+// fleet_page.view (server/view-count.ts): both words are ones a browser
+// sends; any other text is refused, never counted.
+export function normalizeFleetPart(raw: string | null | undefined): FleetPart | null {
+  return FLEET_PARTS.find((p) => p === raw) ?? null;
+}
+
+// fleet_page.step (server/view-count.ts): a fleet list beacon's first word as
+// its `action` tag; any other text is refused, never counted.
+export function normalizeFleetStepWord(raw: string | null | undefined): FleetStep | null {
+  return raw && Object.hasOwn(FLEET_STEP_WORDS, raw)
+    ? FLEET_STEP_WORDS[raw as keyof typeof FLEET_STEP_WORDS]
+    : null;
+}
+
+export function normalizeScreenWidth(raw: string | null | undefined): ScreenWidth | null {
+  return SCREEN_WIDTHS.find((w) => w === raw) ?? null;
+}
+
+// home_page.step (server/view-count.ts): a homepage beacon's first word as its
+// `action` tag; any other text is refused, never counted.
+export function normalizeHomeStepWord(raw: string | null | undefined): HomeStep | null {
+  return raw && Object.hasOwn(HOME_STEP_WORDS, raw)
+    ? HOME_STEP_WORDS[raw as keyof typeof HOME_STEP_WORDS]
+    : null;
+}
+
+// home_page.step's `source`: the arrival word the homepage carried and its
+// beacon sent back; any other text is refused.
+export function normalizeHomeArrival(raw: string | null | undefined): HomeArrival | null {
+  return HOME_ARRIVALS.find((a) => a === raw) ?? null;
+}
+
+// fleet_page.hangar_replay (server/view-count.ts): a word a browser sends.
+export function normalizeHangarReplayAction(
+  raw: string | null | undefined
+): HangarReplayAction | null {
+  return HANGAR_REPLAY_ACTIONS.find((a) => a === raw) ?? null;
 }
 
 // flown.report (server/flown-report.ts): `action` is the one word a browser
@@ -826,6 +1361,25 @@ export function normalizeFlownOutcome(raw: string | null | undefined): FlownRepo
 export function normalizeFlownOurAnswer(raw: string | null | undefined): FlownOurAnswer | "none" {
   return FLOWN_OUR_ANSWERS.find((a) => a === raw) ?? "none";
 }
+
+// speed.check (server/speed-check.ts): every word is the server's own; a
+// browser sends none of them.
+const SPEED_CHECK_ACTIONS = ["download", "sample"] as const;
+export type SpeedCheckAction = (typeof SPEED_CHECK_ACTIONS)[number];
+const SPEED_CHECK_OUTCOMES = [
+  "served",
+  "stored",
+  "limited",
+  "full",
+  "expired",
+  "invalid",
+  "error",
+] as const;
+export type SpeedCheckOutcome = (typeof SPEED_CHECK_OUTCOMES)[number];
+
+// speed.settle (server/speed-settle.ts): every word is the server's own.
+const SPEED_SETTLE_OUTCOMES = ["placed", "placed_counts", "full", "lapsed", "failed"] as const;
+export type SpeedSettleOutcome = (typeof SPEED_SETTLE_OUTCOMES)[number];
 
 // flight_notice: every word is the server's own; a browser sends none of them.
 export const NOTICE_ACTIONS = [
@@ -938,8 +1492,38 @@ export function normalizeChartRejectReason(raw: string | null | undefined): stri
   return raw && CHART_REJECT_REASONS.has(raw) ? raw : "other";
 }
 
+const SHEET_CELL_FIELDS = ["tail", "aircraft", "operated_by", "sheet_type"] as const;
+export type SheetCellField = (typeof SHEET_CELL_FIELDS)[number];
+const SHEET_CELL_FIELD_SET: ReadonlySet<string> = new Set(SHEET_CELL_FIELDS);
+
+export function normalizeSheetCellField(raw: string | null | undefined): string {
+  return raw && SHEET_CELL_FIELD_SET.has(raw) ? raw : "other";
+}
+
 export function normalizeSheetHoldReason(raw: string | null | undefined): string {
   return raw === "vanished" || raw === "failed" ? raw : "other";
+}
+
+const BROWSER_DROP_REASONS: ReadonlySet<string> = new Set(["none", ...DROP_REASON_WORDS]);
+
+export function normalizeBrowserDropReason(raw: string | null | undefined): string {
+  return raw && BROWSER_DROP_REASONS.has(raw) ? raw : "other";
+}
+
+const ARRIVAL_PATH_SET: ReadonlySet<string> = new Set(ARRIVAL_PATHS);
+
+/**
+ * How a request with a socket arrived: http.unverified's `reason` and
+ * http.body_unsized's `address_group`, one list for both.
+ */
+export function normalizeArrivalPath(raw: string | null | undefined): ArrivalPath | "other" {
+  return raw && ARRIVAL_PATH_SET.has(raw) ? (raw as ArrivalPath) : "other";
+}
+
+/** cloudflare_ranges.differ's `kind`: published but not trusted (`missing`),
+ * or trusted but no longer published (`unpublished`). */
+export function normalizeRangeDrift(raw: string | null | undefined): string {
+  return raw === "missing" || raw === "unpublished" ? raw : "other";
 }
 
 // ============ Metric Names ============
@@ -966,6 +1550,14 @@ export const COUNTERS = {
   // were read (database.ts updateDatabase, utils.ts MAX_HELD_SHEET_TABS) —
   // tags: reason (vanished|failed), airline
   SHEET_TAB_HELD: "sheet.tab_held",
+  // A fleet sheet cell on a Starlink row the hourly read did not store, since
+  // it is not a plain registration, model or operator name: the row is kept
+  // by its registration and the store keeps the type or operator it had
+  // (utils.ts fetchAllSheets, database.ts updateDatabase; also a stored value
+  // of the wrong shape, set aside as a fallback); a tail cell that is no
+  // registration skips its row. Each value is logged once a process.
+  // tags: field (normalizeSheetCellField), airline
+  SHEET_CELL_DROPPED: "sheet.cell_dropped",
   // A United Express listing whose scheduled legs all name another regional
   // carrier than the sheet's, so the legs' carrier is shown
   // (database/operator-evidence.ts) — tags: fleet, airline
@@ -1001,7 +1593,9 @@ export const COUNTERS = {
   // HTTP requests
   // tags: method, route (allowlisted), status_code, tenant, client_class,
   //   visit_source (classifyVisitSource), market (classifyMarket),
-  //   preload (classifyPreload)
+  //   preload (classifyPreload), ext_version (extension traffic),
+  //   fetch_purpose (an assistant company's fetchers: person|index|
+  //   training|other, classifyFetchPurpose)
   HTTP_REQUEST: "http.request",
 
   // One per clicked arrival on a page (observability/landing.ts): a
@@ -1014,20 +1608,50 @@ export const COUNTERS = {
   // social | link | other), market
   LANDING: "landing",
 
+  // One per LANDING whose source is other: which site sent it, the one thing
+  // `other` can't say — tags: LANDING's own (tenant, airline, family, page,
+  // market), referrer (classifyReferringSite: a registrable domain holding
+  // one of REFERRING_SITE_SLOTS, or none | utm | ip | invalid | unlisted),
+  // dest (classifyFetchDest: document | iframe | empty | other | none) and
+  // activated (classifyActivation: yes | no)
+  LANDING_REFERRER: "landing.referrer",
+
   // A Host header that is not a host at all, answered 400 before any tenant
   // or route exists to tag — tags: method, airline (always "unknown").
   // A well-formed Host we don't serve is a 421 and is not counted here.
   HTTP_BAD_HOST: "http.bad_host",
 
+  // A request that states no body length (Transfer-Encoding), as the body
+  // guard (server/request-body.ts) settled it before the app ran — tags:
+  //   outcome (passed | a refusal's reason, normalizeBodyOutcome), route,
+  //   method, tenant, airline, client_class, ext_version (extension
+  //   traffic), fetch_purpose (an assistant company's fetchers),
+  //   address_group (arrivalPath's words, normalizeArrivalPath). `passed` ones
+  //   also reach http.request; refused ones reach nothing else.
+  HTTP_BODY_UNSIZED: "http.body_unsized",
+
   // A new SEC filing surfaced for anchor review — tags: company, form, airline
   SEC_FILING_SEEN: "sec.filing_seen",
 
-  // Per-IP rate limit triggered on a metered surface — tags: route, tenant,
-  //   airline, bucket (api|mcp|page), client_class, ext_version (extension traffic)
+  // Per-caller rate limit (an IPv4 address or an IPv6 /64) triggered on a
+  //   metered surface — tags: route, tenant, airline, bucket (api|mcp|page),
+  //   key_kind, client_class, ext_version (extension
+  //   traffic), fetch_purpose (an assistant company's fetchers)
   HTTP_RATE_LIMITED: "http.rate_limited",
   // Over the page limit but served: a reverse-DNS-verified search crawler —
   //   the http.rate_limited tags plus crawler (googlebot|bingbot)
   HTTP_RATE_LIMIT_EXEMPT: "http.rate_limit_exempt",
+  // A request that reached the socket with no hop in Cloudflare's ranges, so
+  //   the limiter counts it by the address it connected from
+  //   (client-ip.ts arrivalPath). In-process renders have no socket and are
+  //   never counted. tags: reason (no_peer|local|no_hop|unlisted_edge|direct,
+  //   normalizeArrivalPath), tenant, airline, client_class, ext_version,
+  //   fetch_purpose (an assistant company's fetchers)
+  HTTP_UNVERIFIED: "http.unverified",
+  // A range from Cloudflare's published list added to the trust list at run
+  //   time (scripts/cloudflare-ranges.ts); the range itself is in the log
+  //   line. tags: airline:all
+  CLOUDFLARE_RANGE_ADDED: "cloudflare_ranges.added",
 
   // united_fleet.starlink_status changed (consensus verdict flipped)
   // tags: fleet, from (confirmed|negative|unknown), to, airline
@@ -1060,8 +1684,11 @@ export const COUNTERS = {
   // just_read (a tail still being settled that either job read within the
   // last half day; a second reading that soon is not an independent one;
   // also counted by the verifier when its reading is the first since a sheet
-  // listing and it sets discovery's moved-up turn to discovery's own pace)
-  // tags: fleet, reason (no_flights|verifier_fresh|just_read), airline
+  // listing and it sets discovery's moved-up turn to discovery's own pace) or
+  // same_departure (an unlisted tail's second reading, which the two-read
+  // rule waits on, would have looked at the first reading's departure again;
+  // put off to the next flight, with no slot claimed)
+  // tags: fleet, reason (no_flights|verifier_fresh|just_read|same_departure), airline
   FLEET_CHECK_SKIPPED: "fleet.check_skipped",
 
   // A job tick that had an aircraft due and sat out because the united.com
@@ -1082,11 +1709,13 @@ export const COUNTERS = {
   // tags: endpoint (api_check|api_check_any|mcp), airline, match (exact|origin|
   //   unmatched|no_data|unscoped), reason (none|invalid_airport|same_airport|
   //   no_timezone|ambiguous_leg), effect (same|<unscoped>_to_<scoped> over
-  //   yes/no/none), days_out, client_class, ext_version (extension traffic)
+  //   yes/no/none), days_out, client_class, ext_version (extension traffic),
+  //   fetch_purpose (an assistant company's fetchers)
   FLIGHT_LEG_SCOPE: "flight.leg_scope",
 
   // MCP tool dispatch — tags: tool, airline, outcome (success|error|unknown_tool),
-  //   client_class (classifyMcpClient)
+  //   client_class (classifyMcpClient), reason, answer, called_as,
+  //   probe (none|name|sweep: normalizeMcpProbe; the counter only)
   MCP_TOOL_CALL: "mcp.tool_call",
 
   // Route lookup fallback chain hit source — tags: source (memory|assignment|sqlite|fr24|upcoming|stale|miss), airline
@@ -1124,7 +1753,7 @@ export const COUNTERS = {
   //   answer (verified|listed|reported|observed|other|unchecked|n/a), indexable (true|false).
   //   Never the tail: a registration is not a tag value.
   TAIL_PAGE_VIEW: "tail_page.view",
-  // /static/share/* picture request — tags: airline, kind (flight|tail|airport|airline|invalid),
+  // /static/share/* picture request — tags: airline, kind (flight|tail|airport|airline|replay|pace|invalid),
   //   outcome (drawn|cached|moved|site_card|shed|error). moved: a dated flight address
   //   answered by the undated picture; site_card: no picture, the site's card;
   //   shed: over the drawing budget; error: the drawing threw. Never the
@@ -1152,18 +1781,96 @@ export const COUNTERS = {
   RECENT_CHECKS: "recent.checks",
   // A dated flight answer looked at in a browser (client/view-count.ts,
   // server/view-count.ts) — tags: airline (the site: the hub is `all`),
-  //   answer (yes | no | likely | unknown | not_found). Sent by our own script
-  //   once per view, wherever the answer was drawn: the dated page, with or
-  //   without its live re-check, and the hub's form. Never for a "Your
-  //   flights" row, a preload, a reload or a step back. Never the flight, the
-  //   date or the page.
+  //   answer (yes | no | likely | unknown | not_found), and surface on an
+  //   answer that is not a dated one: undated (the undated flight page's
+  //   verdict) or recent (a "Your flights" row on a homepage, one per row).
+  //   A dated answer carries no surface, so its series reads as before those
+  //   two were counted. Sent by our own script once per view, wherever the
+  //   answer was drawn: the dated page, with or without its live re-check,
+  //   and the hub's form. Never for a preload, a reload or a step back.
+  //   Never the flight, the date or the page.
   FLIGHT_ANSWER_VIEW: "flight_answer.view",
+  // The line under a no or odds flight answer that links its route's likely
+  //   Starlink flights (client/flight-answer.ts routeNextLine) — tags:
+  //   airline, action (shown: sent with the answer's own view count, on the
+  //   same rules, when the line was on the screen; opened: its link
+  //   followed), answer (no | odds: what the answer under it said).
+  //   Opened over shown is the use rate. Never the flight, route or date.
+  FLIGHT_ANSWER_ROUTE_LINE: "flight_answer.route_line",
+  // The line beside a United flight answer, on a desktop browser, that the
+  //   free Chrome extension marks Starlink flights in Google Flights results
+  //   (components/check-flight-page.tsx ExtensionLine) — tags: airline,
+  //   action (shown: sent with the answer's own view count, on the same
+  //   rules, when the line was on the screen; opened: its store link
+  //   followed, once per view). Opened over shown is the use rate. Phones
+  //   and tablets are never shown it. Never the flight or the date.
+  FLIGHT_ANSWER_EXTENSION_LINE: "flight_answer.extension_line",
   // A plan looked at in a browser — tags: airline, via (link: the planner
   //   opened at an address naming two airports, as a link or the homepage's
   //   route search does; form: a search sent from the planner's form), found
   //   (found | none: whether it listed any flight). Once per view, wherever
   //   the plan was drawn. Never the airports or the date.
   PLAN_VIEW: "plan.view",
+  // A fleet list (/fleet) looked at in a browser, and its hangar ("Every
+  //   aircraft", one square per plane) on a screen (client/view-count.ts
+  //   watchFleetViews) — tags: airline, part (fleet: the page on a screen;
+  //   hangar: at least 100 px of its squares on a screen, once per view),
+  //   screen (narrow: under 768 px, where the page folds its long lists;
+  //   wide). Hangar over fleet, per screen, is how many visits reach the
+  //   picture. part:likely is the pipeline's list of planes seen leaving a
+  //   fit line that no list names yet (components/fleet/pipeline.tsx), the
+  //   first time at least 100 px of it, or all of a shorter one, is on a
+  //   screen. Fresh arrivals only, like flight_answer.view. Never the page,
+  //   a tail or the visitor.
+  FLEET_PAGE_VIEW: "fleet_page.view",
+  // What a fleet list's visit did next (client/fleet-steps.ts
+  //   watchFleetSteps) — tags: airline, action (chip: a type chip under the
+  //   count tapped; check: its "Check your flight" link tapped; free: its
+  //   "Starlink is free for …" link tapped; focused: the find box taken up;
+  //   sent: the box sent with something typed; missed: the page arrived as the
+  //   box's answer and it matched nothing), screen (narrow | wide, as
+  //   fleet_page.view). Each at most once a page view, on a fresh arrival
+  //   only. Each over fleet_page.view part:fleet on the same screen is how
+  //   many visits took that way on; missed over sent is how often the box
+  //   found nothing. Never what was typed, the type, the page or the visitor.
+  FLEET_PAGE_STEP: "fleet_page.step",
+  // A visit to an airline site's homepage before any answer
+  //   (client/view-count.ts watchHomeSteps) — tags: airline, action (shown:
+  //   the page on a screen; focused: its flight-number field taken up;
+  //   typed: a first character in it; sent: the form sent with a number;
+  //   scrolled: the page scrolled half a screen; route_focused: an airport
+  //   box of the route search under the form taken up; route_sent: that
+  //   search sent with both boxes filled), screen (narrow: under 768 px;
+  //   wide), source (how the visit arrived: the page request's visit_source
+  //   cut to nine words by homeArrival in landing.ts; absent on a line from
+  //   a page served before the word was). Each at most once a page view, on a fresh arrival only,
+  //   like fleet_page.view; the hub's homepage, which answers in place, sends
+  //   none. Focused over shown is the share that starts a flight check, typed
+  //   over focused the share with a number to give, sent over typed the share
+  //   that finishes, scrolled over shown the share that reads past the first
+  //   screen. Never the number, the page or the visitor.
+  HOME_PAGE_STEP: "home_page.step",
+  // The hangar's replay of the rollout on United's /fleet
+  //   (client/hangar-replay.ts) — tags: airline, action (started: Play
+  //   pressed from the first day; linked: the first Play on a page opened at
+  //   the replay's own address /fleet/replay, from its year's first frame or
+  //   the first day, counted instead of started; finished: a play that
+  //   reached today, not a scrub to it). Each at most once a page load, so
+  //   started + linked over the fleet_page.view part:hangar count is the
+  //   share of visits that played, linked the plays shared links brought,
+  //   and finished over both how many watched to the end. Never the page,
+  //   a tail, a date or the visitor.
+  HANGAR_REPLAY: "fleet_page.hangar_replay",
+  // The newly-equipped log (/newly-equipped) looked at in a browser
+  //   (client/entries/newly-equipped.ts) — tags: airline (the site: the hub
+  //   is `all`), screen (narrow: under 768 px; wide). Once per view, on a
+  //   fresh arrival only, like fleet_page.view. A view of the log, not of a
+  //   row: an anchor link to one tail counts the same. part:likely (absent
+  //   on the log's own view, so its series reads as before) is the log's
+  //   likely list coming on a screen, once per view: a second count of the
+  //   same visit, so the log's views are {!part:likely}. Never the page, a
+  //   tail or the visitor.
+  NEWLY_EQUIPPED_VIEW: "newly_equipped.view",
   // "Tell me if this changes" (database/flight-notice.ts) — tags: airline,
   //   action (subscribed | unsubscribed: a browser's tap; sent: a notice the
   //   push service took; gone: the browser had dropped the subscription, so
@@ -1182,6 +1889,26 @@ export const COUNTERS = {
   //   leg was found). Stored with action over answer is the first accuracy
   //   figure from outside our data. Never the flight, date or plane.
   FLOWN_REPORT: "flown.report",
+  // The onboard banner's speed check (server/speed-check.ts) — tags: airline
+  //   (the site's), action (download: the test payload asked for | sample: a
+  //   result posted), outcome (served: the payload went out | stored: the
+  //   result was kept | limited: this connection's hour, or the site's hour
+  //   of payloads, is used | full: the plane's, the connection's or the
+  //   site's day of results is kept | expired: a result with no payload of
+  //   this connection's behind it, or one too old | invalid: values outside
+  //   what a link can do | error: the server failed to read or store it),
+  //   tied (yes: the result names a plane our record counts as Starlink |
+  //   no). Only Starlink addresses on United's site, with our page's browser
+  //   headers, are answered at all. Never the flight, plane, address or agent.
+  SPEED_CHECK: "speed.check",
+  // A speed check stored with no plane, named later from our flight log
+  //   (server/speed-settle.ts) — tags: airline, outcome (placed: a plane was
+  //   named | placed_counts: named, and our record counted it as Starlink, so
+  //   the check now counts toward a figure | full: the plane's day of checks
+  //   was already kept, so none was named | lapsed: the flight's hold ran out
+  //   with no single plane found | failed: a read for the hold threw, so it
+  //   was left to wait or lapse). Never the flight or plane.
+  SPEED_SETTLE: "speed.settle",
 } as const;
 
 /**
@@ -1233,6 +1960,20 @@ export const GAUGES = {
 
   // Headline equipped count (equippedSql over the listings) — tags: airline
   FLEET_EQUIPPED: "fleet.equipped",
+  // The day's count as stored in equipped_by_day (database/day-counts.ts),
+  // sampled after each five-minute write. A passed target's day is stated
+  // from the row written in its last half hour UTC; these show a missed
+  // evening before a page does. tags: airline (every enabled airline)
+  //   age_seconds: since the newest row's last write, from the epoch where no
+  //     row is stored (so a monitor fires); over ~10 minutes, writes stopped
+  //   days_behind: UTC days from the newest row's day to today's (0 normally)
+  //   yesterday_closed: 1 where yesterday's row was written in its last half
+  //     hour, so the pages can state it; 0 where they will say "not stored"
+  //   equipped: the newest row's count, to set beside fleet.equipped
+  DAY_COUNT_AGE_SECONDS: "day_count.age_seconds",
+  DAY_COUNT_DAYS_BEHIND: "day_count.days_behind",
+  DAY_COUNT_YESTERDAY_CLOSED: "day_count.yesterday_closed",
+  DAY_COUNT_EQUIPPED: "day_count.equipped",
 
   // united.com checks started in the last 24 hours, against the fixed ceiling
   // (scripts/united-check-budget.ts), sampled on every verifier and discovery
@@ -1240,6 +1981,19 @@ export const GAUGES = {
   // holding. tags: airline
   UNITED_CHECK_BUDGET_USED: "united_check.budget_used",
   UNITED_CHECK_BUDGET_LIMIT: "united_check.budget_limit",
+  // Aircraft due a united.com check that the verifier cannot try, because we
+  // hold no coming flight united.com can be asked about. Sampled on every
+  // verifier tick, zero included; a tick whose count cannot be read sends
+  // none. No check is made or held for them, so united_check.held and
+  // vendor.request stay flat: an aircraft parked for days read as a re-check
+  // that was missed. Two counts sit near this one and neither is it: the
+  // flight updater's source.failure{source:flight_schedule, kind:empty} is
+  // each empty schedule answer, any airline's tail, due or not; discovery's
+  // fleet.check_skipped{reason:no_flights} is its own turns. A gauge, not a
+  // counter: the verifier meets the same aircraft on every tick until we hold
+  // a flight for it again.
+  // tags: class (settle|reconfirm), airline
+  UNITED_CHECK_DUE_NO_FLIGHT: "united_check.due_no_flight",
   // Tails with both a Starlink and a named other-provider clean read in the
   // last 7 days — upstream feed disagreement. tags: airline
   CONSENSUS_CONFLICTING_TAILS: "consensus.conflicting_tails",
@@ -1283,6 +2037,14 @@ export const GAUGES = {
 
   // Starlink RFC 8805 geofeed prefix count — tags: airline:all
   GEOFEED_PREFIXES: "geofeed.prefixes",
+
+  // Cloudflare's edge ranges we trust: built-in plus added at run time —
+  //   tags: airline:all. And how that list differs from the last good read
+  //   of Cloudflare's published one, hourly — tags: kind (missing: published,
+  //   not trusted | unpublished: trusted, no longer published,
+  //   normalizeRangeDrift), airline:all
+  CLOUDFLARE_RANGES_HELD: "cloudflare_ranges.held",
+  CLOUDFLARE_RANGES_DIFFER: "cloudflare_ranges.differ",
 
   // ADS-B shadow KPIs per sweep. accuracy = match/(match+mismatch); blind_share
   // = no_assignment share of airborne tails that have any upcoming_flights row
@@ -1332,6 +2094,16 @@ export const GAUGES = {
   // 0 under the image's tini init; a climb means the server is PID 1 again and
   // every United check's orphaned Chromium helpers pile up. tags: airline:all
   PROCESS_ZOMBIES: "process.zombies",
+
+  // Whether the browser that reads other sites' pages is started as the
+  // image's own unprivileged user (utils/checking-browser.ts): 1 while it is,
+  // 0 otherwise. Sampled with the 5-min sweep.
+  // tags: state (dropped | same_user: no such user here, it runs as the
+  //   server's | refused: the user is there and the switch failed, so no
+  //   browser starts at all), reason (normalizeBrowserDropReason: why not, or
+  //   `not_taken` once a started process was found under another user;
+  //   `none` while dropped), airline:all
+  CHECKING_BROWSER_DROPPED: "checking_browser.dropped",
 } as const;
 
 /**
@@ -1366,4 +2138,10 @@ export const DISTRIBUTIONS = {
 
   // Past-dated upcoming_flights rows pruned per sweep (graph as sum) — tags: airline
   UPCOMING_PRUNED: "upcoming.pruned",
+
+  // A stored onboard speed check's medians' inputs, one point per stored
+  // result: download in Mbps and round trip in ms, to our server.
+  // tags: airline, tied (yes|no, as on speed.check)
+  SPEED_CHECK_DOWN_MBPS: "speed_check.down_mbps",
+  SPEED_CHECK_RTT_MS: "speed_check.rtt_ms",
 } as const;

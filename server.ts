@@ -11,48 +11,55 @@ import {
   migrate,
   openDatabase,
   pruneCrashRows,
+  prunePassengerReports,
   recordFirstFlights,
   refreshSheetOwnedFleetMeta,
   warmAircraftTypePages,
 } from "./src/database/database";
-import { sendFlightNotices } from "./src/database/flight-notice";
+import { createReaderFactory } from "./src/database/reader";
+import { admitSightedTails, retireStaleSightedTails } from "./src/database/sighted-tails";
 import { startSourceHealthJob } from "./src/database/source-health";
+import { pruneSpeedSamples } from "./src/database/speed-samples";
 import { startAdsbSweepJob } from "./src/scripts/adsb-sweep";
 import { startAlaskaFieldReportJob } from "./src/scripts/alaska-field-report";
 import { startAlaskaTrackerJob } from "./src/scripts/alaska-tracker";
 import { startAlaskaVerifier } from "./src/scripts/alaska-verifier";
+import { appJobs } from "./src/scripts/app-jobs";
 import { startBtsSyncJob } from "./src/scripts/bts-sync";
+import {
+  loadStoredCloudflareRanges,
+  startCloudflareRangesJob,
+} from "./src/scripts/cloudflare-ranges";
 import { startFreshnessEmitter } from "./src/scripts/data-freshness";
 import { startFaaRegistryJob } from "./src/scripts/faa-registry";
 import { startFleetDiscovery } from "./src/scripts/fleet-discovery";
 import { startFleetProgressJob } from "./src/scripts/fleet-progress";
 import { startFleetProgressTailsJob } from "./src/scripts/fleet-progress-tails";
 import { startFleetSync } from "./src/scripts/fleet-sync";
-import {
-  activateIndexNow,
-  announceFlightPages,
-  ensureIndexNowKey,
-  indexNowOn,
-} from "./src/scripts/indexnow";
+import { ensureIndexNowKey, indexNowOn } from "./src/scripts/indexnow";
 import { startQatarScheduleIngester } from "./src/scripts/qatar-schedule-ingester";
 import { startRouteBacktestJob } from "./src/scripts/route-backtest";
 import { startSecAnchorsJob } from "./src/scripts/sec-anchors";
 import { runSheetScrape } from "./src/scripts/sheet-scrape";
 import { startSheetWatch } from "./src/scripts/sheet-watch";
 import { startGeofeedJob } from "./src/scripts/starlink-geofeed";
-import { PLANNER_WARM_INTERVAL_SEC } from "./src/scripts/starlink-predictor";
 import { startStarlinkVerifier } from "./src/scripts/starlink-verifier";
 import { syncShipNumbers } from "./src/scripts/sync-ship-numbers";
-import { HOME_WARM_INTERVAL_SEC, HOME_WARM_WITHIN_SEC, createApp } from "./src/server/app";
-import { countNotice } from "./src/server/flight-notice";
+import { createApp } from "./src/server/app";
 import { createLifecycle, createShutdown } from "./src/server/lifecycle";
 import { passengerVerifyEnabled } from "./src/server/passenger-detect";
 import {
   DEDUPE_KEY_SWEEP_INTERVAL_SEC,
   DEDUPE_WINDOW_SEC,
+  MAX_REPORT_ROWS,
 } from "./src/server/passenger-report-fields";
+import { SERVE_OPTIONS, sizedBodies } from "./src/server/request-body";
+import { MAX_SPEED_SAMPLE_ROWS, SPEED_KEEP_DAYS } from "./src/server/speed-check";
+import { eraseLapsedSpeedHolds, settleSpeedSamples } from "./src/server/speed-settle";
+import { prepareCheckingBrowser } from "./src/utils/checking-browser";
+import { ASSET_ARCHIVE_DIR, DB_PATH } from "./src/utils/constants";
 import { type JobHandle, type JobRunContext, startJob } from "./src/utils/job-runner";
-import { info, error as logError } from "./src/utils/logger";
+import { LOG_DIR, info, error as logError } from "./src/utils/logger";
 import { BUILD_COMMIT, PROCESS_STARTED } from "./src/utils/running-build";
 
 process.on("unhandledRejection", (reason) => {
@@ -67,7 +74,15 @@ const JOBS_ENABLED = process.env.DISABLE_JOBS !== "1";
 // One handle for the server and every in-process job; migrations run once, here.
 const db = openDatabase();
 migrate(db);
+// After the open, so the database's side files exist; before any job launches a browser.
+prepareCheckingBrowser({
+  dbPath: DB_PATH,
+  logDir: LOG_DIR,
+  alsoClosed: ASSET_ARCHIVE_DIR ? [ASSET_ARCHIVE_DIR] : [],
+});
 refreshSheetOwnedFleetMeta(db);
+// Before the first request: Cloudflare ranges earlier reads added.
+loadStoredCloudflareRanges(db);
 // Before createApp: the app reads the key once, to serve its key file.
 const indexNowKey = indexNowOn() ? ensureIndexNowKey(db) : null;
 const app = createApp(db);
@@ -79,7 +94,10 @@ info(
 const lifecycle = createLifecycle();
 const server = Bun.serve({
   port: PORT,
-  fetch: (req, srv) => lifecycle.health(req) ?? app.dispatch(req, srv),
+  ...SERVE_OPTIONS,
+  fetch: sizedBodies((req, srv) => lifecycle.health(req) ?? app.dispatch(req, srv), {
+    scope: app.bodyScope,
+  }),
 });
 
 // Off the listen path; after this, stale-while-revalidate keeps it warm.
@@ -181,29 +199,25 @@ if (JOBS_ENABLED) {
   // returns (the freshness gauges above have no memory and no voice).
   track(startSourceHealthJob(db));
 
-  // "Tell me if this changes": posts notices the aircraft log's writer left
-  // waiting. Sends nothing unless meta ALL:flight_notice_enabled is "1".
-  // A tick with the switch off only drops departed subscriptions.
-  track(
-    startJob({
-      name: "flight_notice_sender",
-      intervalMs: 30 * 1000,
-      initialDelayMs: 30 * 1000,
-      run: async () => {
-        const tally = await sendFlightNotices(db, {
-          decide: app.noticeAnswer,
-          onResult: countNotice,
-        });
-        if (tally.expired > 0) countNotice("ALL", "expired");
-      },
-    })
-  );
-
   track(
     startJob({
       name: "archive_departures",
       intervalMs: 5 * 60 * 1000,
       run: () => archivePastDepartures(db),
+    })
+  );
+
+  // A tail our lookups saw on a United number gets a fleet row, so discovery
+  // reads it before FR24's list or the sheet names it, and the row goes once
+  // those sightings are a window old and nothing else holds it (sighted-tails.ts).
+  track(
+    startJob({
+      name: "sighted_tails",
+      intervalMs: 10 * 60 * 1000,
+      run: () => {
+        admitSightedTails(db, "UA");
+        retireStaleSightedTails(db, "UA");
+      },
     })
   );
 
@@ -225,93 +239,10 @@ if (JOBS_ENABLED) {
     })
   );
 
-  // The planner's in-memory tables, rebuilt here before they expire so that
-  // no visitor's plan waits for the rebuild (warmPlanner). The first run is a
-  // few seconds after listen: a deploy's first answers go out before it.
-  let plannerWarmed = false;
-  track(
-    startJob({
-      name: "planner_warm",
-      intervalMs: PLANNER_WARM_INTERVAL_SEC * 1000,
-      initialDelayMs: 3000,
-      run: async () => {
-        const started = performance.now();
-        const passes = await app.warmPlanner();
-        if (plannerWarmed) return;
-        plannerWarmed = true;
-        for (const p of passes) {
-          info(
-            `Planner warm-up ${p.airline}: ${p.rebuilt.join(", ") || "nothing"} rebuilt, ${p.priced} legs priced, ${Math.round(performance.now() - started)} ms with yields`
-          );
-        }
-      },
-    })
-  );
-
-  // Each site's homepage reads, rebuilt before they expire (app.warmHome), so
-  // a visit never pays for a 60 s memo's rebuild. Yields between sites.
-  track(
-    startJob({
-      name: "home_warm",
-      intervalMs: HOME_WARM_INTERVAL_SEC * 1000,
-      initialDelayMs: 2000,
-      run: async () => {
-        await app.warmHome(HOME_WARM_WITHIN_SEC);
-      },
-    })
-  );
-
-  // Each flight page's answer key, rebuilt with the page's own reads: the
-  // sitemap dates a flight by when its key last changed, so the date moves
-  // when the page says something new, not on every schedule refresh. A pass
-  // took ~17 s for 2,500 flights on a stand-in, in batches that yield. The
-  // pages whose answer turned go to IndexNow, capped (src/scripts/indexnow.ts).
-  track(
-    startJob({
-      name: "flight_answer_watch",
-      intervalMs: 60 * 60 * 1000,
-      initialDelayMs: 5 * 60 * 1000,
-      run: async () => {
-        for (const r of await app.recordFlightAnswers()) {
-          info(
-            `Flight answers ${r.airline}: ${r.changed} changed of ${r.seen}, ${r.turned.length} turned`
-          );
-          // Only Starlink flips on the same leg, never a first sighting or a new leg:
-          // a no-op unless the IndexNow submitter below is active.
-          if (r.turned.length > 0) await announceFlightPages(r.airline, r.turned, r.sides);
-        }
-      },
-    })
-  );
-
-  // IndexNow: every source that lists a tail (sheet, discovery, verifiers,
-  // fleet sync) writes the same table, so one look at it catches them all.
-  // The timer only reads the database; a submission happens when a tail has
-  // newly joined a list, and for the pages that changed with it. The same
-  // pass compares the deployed rollout facts with the last recorded ones and
-  // submits the hub /timeline and airline pages of any that changed, and
-  // compares each live site's fixed sitemap pages with the ones recorded and
-  // submits a page that is new there, once.
-  if (indexNowKey) {
-    const indexNow = activateIndexNow({
-      db,
-      key: indexNowKey,
-      dispatch: app.dispatch,
-      fixedPages: app.fixedSitemapPages,
-    });
-    track(
-      startJob({
-        name: "indexnow_new_tails",
-        intervalMs: 5 * 60 * 1000,
-        initialDelayMs: 60 * 1000,
-        // Tails first: they are what the cap is kept for.
-        run: async () => {
-          await indexNow.announceNewTails();
-          await indexNow.announceFactChanges();
-        },
-      })
-    );
-  }
+  // The jobs that run on the app's own functions (src/scripts/app-jobs.ts):
+  // flight notices, planner and home warm-ups, the hourly flight-answer pass
+  // and IndexNow.
+  for (const job of appJobs(db, app, { indexNowKey })) track(startJob(job));
 
   // Daily UA ship→tail sheet sync.
   track(
@@ -349,19 +280,55 @@ if (JOBS_ENABLED) {
   // BTS FGK monthly shadow ingest (daily check; ingests when a new month posts).
   track(startBtsSyncJob(db));
 
+  // Cloudflare's published edge ranges, read twice a day: a range Cloudflare
+  // adds is trusted without a deploy (src/server/cloudflare-ranges.ts).
+  track(startCloudflareRangesJob(db));
+
   // Starlink RFC 8805 geofeed → backs the passenger-verify dark-launch probe.
   if (passengerVerifyEnabled) track(startGeofeedJob(db));
 
   // Blanks report dedupe keys past their window when no new report has done
   // it; the banner tells visitors the key is gone within a day. Not gated on
   // PASSENGER_VERIFY: switching the probe off must not strand the last keys.
+  // The same pass holds the reports and the onboard speed checks to their
+  // row limits, drops speed checks older than a year, and names the plane of
+  // each check stored without one, once our flight log holds its flight
+  // (src/server/speed-settle.ts).
+  // The held flights of speed checks are erased first, here at boot and at
+  // the top of each run, so the banner's two days hold however long the
+  // server was down or whatever fails later in the run.
+  const speedReaders = createReaderFactory(db);
+  const eraseSpeedHolds = () => {
+    const lapsed = eraseLapsedSpeedHolds(db, Math.floor(Date.now() / 1000));
+    if (lapsed > 0) info(`Erased ${lapsed} onboard speed checks' held flights past their window`);
+  };
+  try {
+    eraseSpeedHolds();
+  } catch (err) {
+    logError("Could not erase lapsed speed-check holds at boot", err);
+  }
   track(
     startJob({
       name: "expire_passenger_dedupe_keys",
       intervalMs: DEDUPE_KEY_SWEEP_INTERVAL_SEC * 1000,
       initialDelayMs: 5 * 60 * 1000,
       run: () => {
+        eraseSpeedHolds();
         expirePassengerDedupeKeys(db, DEDUPE_WINDOW_SEC);
+        const pruned = prunePassengerReports(db, MAX_REPORT_ROWS);
+        if (pruned > 0) info(`Pruned ${pruned} passenger reports past the row limit`);
+        const samples = pruneSpeedSamples(
+          db,
+          MAX_SPEED_SAMPLE_ROWS,
+          Math.floor(Date.now() / 1000) - SPEED_KEEP_DAYS * 86400
+        );
+        if (samples > 0) info(`Pruned ${samples} onboard speed checks past their age or row limit`);
+        const settled = settleSpeedSamples(db, speedReaders, Math.floor(Date.now() / 1000));
+        if (settled.placed + settled.full + settled.lapsed + settled.failed > 0) {
+          info(
+            `Onboard speed checks with no plane: ${settled.placed} named from the flight log, ${settled.full} past their plane's day, ${settled.lapsed} lapsed, ${settled.failed} failed, ${settled.waiting} waiting`
+          );
+        }
       },
     })
   );

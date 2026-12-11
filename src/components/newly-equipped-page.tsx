@@ -1,13 +1,34 @@
 import { aircraftName } from "../airlines/aircraft-families";
 import { marketingFlightNumber } from "../airlines/flight-number";
 import { AIRLINES, type SiteConfig, verifierReadsWifi } from "../airlines/registry";
-import { firstReadNote, firstReadTakenBackNote } from "../database/first-read";
-import type { FirstFlight, PerAirlineStat, RecentInstall, ReportedInstall } from "../types";
-import { reportedClause } from "../utils/reported-reason";
+import { firstReadNote } from "../database/first-read";
+import {
+  likelyShopExitOf,
+  shopExitDay,
+  shopExitFactsOf,
+  shopExitNote,
+  shopExitTimelineOf,
+} from "../database/shop-exit";
+import { foundDay } from "../database/sql/equipped";
+import type {
+  FirstFlight,
+  LikelyShopExitRow,
+  PerAirlineStat,
+  RecentInstall,
+  ReportedInstall,
+} from "../types";
+import { reportedClause, takenBackSentences } from "../utils/reported-reason";
 import { PROVIDER_LABEL } from "./fleet/providers";
 import type { Link } from "./layout";
-import { EYEBROW, PANEL, PageHeader, PageShell, SECTION } from "./layout";
+import { ClientScriptTag, EYEBROW, PANEL, PageHeader, PageShell, SECTION } from "./layout";
 import { MonthAccountLinks, type MonthSummary } from "./month-account-links";
+import {
+  LIKELY_ID,
+  LIKELY_TITLE,
+  LikelyShopExitLine,
+  LikelyShopExitNote,
+  ShopExitTimelineLine,
+} from "./shop-exit-timeline";
 import { tailHref } from "./tail-link";
 import { fmt, monthDay, shortDate } from "./ui/format";
 
@@ -17,6 +38,9 @@ interface NewlyEquippedPageProps {
   /** Sheet listings our own check has not confirmed. Rendered apart from
    * `installs` and never counted; empty on every tenant without a sheet. */
   reported?: ReportedInstall[];
+  /** United planes seen leaving a fit line that no list names yet: likely,
+   * never counted, and apart from both lists (getLikelyShopExits). */
+  likely?: LikelyShopExitRow[];
   airlines: PerAirlineStat[];
   /** First observed departure per tail; sparse — most tails have none yet. */
   firstFlights: Record<string, FirstFlight>;
@@ -83,6 +107,10 @@ export function listedNote(site = "united.com"): string {
   return `Listed with Starlink and in our count. Our checks of ${site} have not settled on Starlink for this aircraft yet.`;
 }
 
+/** The footer's sentence while a row tells its fit-line dates. */
+export const SHOP_EXIT_DATE_NOTE =
+  "A row that left a fit line gives the ferry out, the day we counted it and the day our own check of the airline's site first read Starlink on it, which can be days after the site first showed it, as that line's local days. Its found date is a UTC day, the one the open tail file gives.";
+
 /** The footer's second sentence, shown while a marked row is on the page. */
 export const LISTED_DATE_NOTE =
   "For an aircraft marked not yet verified, the date is when we first saw it listed.";
@@ -100,6 +128,12 @@ function InstallRow({
 }) {
   const operator = operatorLabel(install.OperatedBy, airlineName);
   const listed = listedNotYetVerified(install);
+  const exit = shopExitFactsOf(install);
+  const timeline = shopExitTimelineOf(install);
+  // A row that tells a fit line's dates names every instant in that line's
+  // clock (shopExitDay); its found day is the listing's, as the tail file's.
+  const dayOf = timeline ? (sec: number) => shopExitDay(timeline, sec) : undefined;
+  const found = foundDay(install.DateFound);
   return (
     <div
       id={install.TailNumber}
@@ -111,10 +145,15 @@ function InstallRow({
         <span className="text-xs text-secondary">{aircraftName(install.Aircraft)}</span>
         {operator && <span className="text-xs text-muted hidden sm:inline">{operator}</span>}
         {listed && <span className="text-xs text-secondary">{PROVIDER_LABEL.starlink_listed}</span>}
-        <span className="text-xs text-muted tabular-nums ml-auto">
-          Found {shortDate(install.DateFound.slice(0, 10))}
-        </span>
+        {found && (
+          <span className="text-xs text-muted tabular-nums ml-auto">Found {shortDate(found)}</span>
+        )}
       </div>
+      {timeline && (
+        <div className="text-xs text-muted mt-1">
+          <ShopExitTimelineLine timeline={timeline} site={AIRLINES[install.airline]?.verifySite} />
+        </div>
+      )}
       {first && (
         // "observed", not bald "first": DateFound is when this tracker found
         // the tail equipped, not when the antenna went on, so the true first
@@ -122,12 +161,16 @@ function InstallRow({
         <div className="text-xs text-muted mt-1">
           First seen flying Starlink:{" "}
           <span className="font-mono text-secondary">{firstFlightLabel(first)}</span>,{" "}
-          {monthDay(first.departed_at)}
+          {monthDay(dayOf ? dayOf(first.departed_at) : first.departed_at)}
         </div>
       )}
       {install.first_read_at ? (
         <div className="text-xs text-muted mt-1">
-          {firstReadNote(install.first_read_at, AIRLINES[install.airline]?.verifySite)}
+          {firstReadNote(install.first_read_at, AIRLINES[install.airline]?.verifySite, dayOf)}
+        </div>
+      ) : exit ? (
+        <div className="text-xs text-muted mt-1">
+          {shopExitNote(exit, AIRLINES[install.airline]?.verifySite)}
         </div>
       ) : listed ? (
         <div className="text-xs text-muted mt-1">
@@ -169,11 +212,56 @@ function ReportedRow({
       <div className="text-xs text-muted mt-1">
         Not confirmed: {reportedClause(row)}
         {row.observed_at ? `, last checked ${monthDay(row.observed_at)}` : ""}.
-        {row.first_read_taken_back_at
-          ? ` ${firstReadTakenBackNote(row.first_read_taken_back_at, row.first_read_taken_back_reason, AIRLINES[row.airline]?.verifySite)}`
-          : ""}
+        {takenBackSentences(row, AIRLINES[row.airline]?.verifySite)}
       </div>
     </div>
+  );
+}
+
+/** A plane seen leaving a fit line that no list names: its tail, type and dated line. */
+function LikelyRow({
+  site,
+  row,
+  airline,
+}: { site: SiteConfig; row: LikelyShopExitRow; airline: string }) {
+  const likely = likelyShopExitOf(row);
+  if (!likely) return null;
+  const href = tailHref(site, row.tail, airline);
+  return (
+    <div className="py-2.5 border-b border-subtle last:border-0">
+      <div className="flex items-baseline gap-3 flex-wrap">
+        {href ? (
+          <a href={href} className="font-mono text-sm text-secondary hover:underline">
+            {row.tail}
+          </a>
+        ) : (
+          <span className="font-mono text-sm text-secondary">{row.tail}</span>
+        )}
+        {row.aircraft && (
+          <span className="text-xs text-secondary">{aircraftName(row.aircraft)}</span>
+        )}
+      </div>
+      <div className="text-xs text-muted mt-1">
+        <LikelyShopExitLine likely={likely} site={AIRLINES[airline]?.verifySite} />
+      </div>
+    </div>
+  );
+}
+
+/** The site's own airline's likely list: the reader gives rows on United's site alone. */
+function LikelySection({ site, likely }: { site: SiteConfig; likely: LikelyShopExitRow[] }) {
+  const cfg = site.scope !== "ALL" ? AIRLINES[site.scope] : undefined;
+  if (!cfg || !likely.some((r) => likelyShopExitOf(r))) return null;
+  return (
+    <section className={SECTION}>
+      <div id={LIKELY_ID} className={PANEL}>
+        <div className={EYEBROW}>{LIKELY_TITLE}</div>
+        {likely.map((r) => (
+          <LikelyRow site={site} key={r.tail} row={r} airline={cfg.code} />
+        ))}
+        <LikelyShopExitNote site={cfg.verifySite} />
+      </div>
+    </section>
   );
 }
 
@@ -181,6 +269,7 @@ export default function NewlyEquippedPage({
   site,
   installs,
   reported,
+  likely,
   airlines,
   firstFlights,
   accountMonths,
@@ -245,6 +334,7 @@ export default function NewlyEquippedPage({
           <p className="text-xs text-muted mt-4">
             Dates are when we first saw Starlink on the aircraft.
             {installs.some(listedNotYetVerified) && <> {LISTED_DATE_NOTE}</>}
+            {installs.some((i) => shopExitTimelineOf(i)) && <> {SHOP_EXIT_DATE_NOTE}</>}
             {site.features.methodologyPage && (
               <>
                 {" "}
@@ -257,6 +347,7 @@ export default function NewlyEquippedPage({
         </div>
       </section>
 
+      {likely && <LikelySection site={site} likely={likely} />}
       {reported && (
         <section className={SECTION}>
           <div className={PANEL}>
@@ -303,6 +394,7 @@ export default function NewlyEquippedPage({
           </div>
         </section>
       )}
+      <ClientScriptTag name="newly-equipped" />
     </PageShell>
   );
 }

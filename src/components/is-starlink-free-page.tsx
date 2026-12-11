@@ -2,10 +2,13 @@ import type React from "react";
 import type { FreeTermsSource } from "../airlines/free-terms";
 import { type SiteConfig, siteAirline } from "../airlines/registry";
 import { formatFactDate } from "../airlines/rollout-facts";
+import { type SpeedFigure, speedMethodHref } from "../server/speed-check";
 import { FlightSearchForm } from "./flight-search-form";
 import { SourceLine } from "./free-terms-page";
 import type { Link } from "./layout";
 import { PageHeader, PageShell, Section, StatInline } from "./layout";
+import { PublishedSpeedsNote } from "./published-speeds";
+import { SpeedFigureLine } from "./speed-figure";
 import { longDate } from "./ui/format";
 
 /** The airline-specific access story. Kept per-airline (like methodology's
@@ -83,7 +86,7 @@ const ACCESS: Record<string, FreeAccess> = {
       "Yes. Alaska's Starlink Wi-Fi is free for Atmos Rewards members, thanks to T-Mobile, and joining Atmos Rewards is free.",
     program: "Atmos Rewards",
     access:
-      "On a Starlink plane, an onboard portal lets you sign in to Atmos Rewards, or join, in a few taps, and existing members connect automatically. Alaska said in June 2026 that this portal would be standard on all its Starlink flights by mid-July. Travelers under 18 get the free Wi-Fi by entering their reservation details. Alaska's tracker page says members who are also T-Mobile customers will soon get an ad-free sign-on.",
+      "On a Starlink plane, an onboard portal lets you sign in to Atmos Rewards, or join, in a few taps, and existing members connect automatically. Alaska said in June 2026 that this portal would be standard on all its Starlink flights by mid-July 2026. Travelers under 18 get the free Wi-Fi by entering their reservation details. Alaska's tracker page says members who are also T-Mobile customers will soon get an ad-free sign-on.",
     sources: [ALASKA_ATMOS_RELEASE, ALASKA_TRACKER_PAGE],
     gets: {
       text: "Alaska says Starlink works from gate to gate, for streaming live sports and shows, gaming and messaging, at speeds up to 500 Mbps.",
@@ -94,7 +97,7 @@ const ACCESS: Record<string, FreeAccess> = {
       keywords: "is hawaiian starlink free, hawaiian airlines free wifi",
       paragraphs: [
         {
-          text: "Yes, on the same terms. Alaska's June 2026 announcement covers Starlink-equipped Alaska and Hawaiian aircraft alike: the Wi-Fi is free for Atmos Rewards members, and Alaska said that from mid-July you would need to be a member to get online.",
+          text: "Yes, on the same terms. Alaska's June 2026 announcement covers Starlink-equipped Alaska and Hawaiian aircraft alike: the Wi-Fi is free for Atmos Rewards members, and Alaska said that from mid-July 2026 you would need to be a member to get online.",
           sources: [ALASKA_ATMOS_RELEASE],
         },
         {
@@ -130,6 +133,8 @@ interface IsStarlinkFreePageProps {
   /** The site's own sentence on which planes have it, in place of the
    * general count, where the airline's copy is all its own words. */
   planes?: React.ReactNode;
+  /** Passengers' onboard speed checks across the airline, once past their gate. */
+  speed?: SpeedFigure | null;
   pageLinks?: Link[];
   currentPath?: string;
 }
@@ -140,6 +145,7 @@ export default function IsStarlinkFreePage({
   totalCount,
   flownSince,
   planes,
+  speed = null,
   pageLinks,
   currentPath,
 }: IsStarlinkFreePageProps) {
@@ -161,9 +167,10 @@ export default function IsStarlinkFreePage({
         {copy.sources && <SourceLine sources={copy.sources} />}
       </Section>
 
-      {/* Speed claims stay qualitative: nothing here is cited to a measured
-          figure, and published speed tests vary too much by flight to quote. */}
-      <Section title="What you get">
+      {/* Our own passengers' checks are the figure, with their count and
+          dates, once there are enough of them. Until then others' published
+          figures stand in, each credited, dated and linked as theirs. */}
+      <Section title="What you get" id="speed">
         {copy.gets ? (
           <>
             <p className="text-sm leading-relaxed text-secondary">{copy.gets.text}</p>
@@ -173,6 +180,16 @@ export default function IsStarlinkFreePage({
           <p className="text-sm leading-relaxed text-secondary">
             Fast enough to stream, with coverage over oceans.{copy.limits && ` ${copy.limits}`}
           </p>
+        )}
+        {speed ? (
+          <SpeedFigureLine
+            figure={speed}
+            subject={`${short} Starlink planes`}
+            methodHref={speedMethodHref(site)}
+            className="mt-3"
+          />
+        ) : (
+          <PublishedSpeedsNote code={cfg.code} className="mt-3" />
         )}
       </Section>
 

@@ -11,13 +11,17 @@ import {
   airRowHtml,
   expandAir,
 } from "../air-board";
+import { watchFleetSteps } from "../fleet-steps";
+import { initHangarReplay } from "../hangar-replay";
 import { onReady } from "../ready";
+import { HANGAR_ID, LIKELY_ID, watchFleetViews } from "../view-count";
 
 /**
- * /fleet's registry is open in the HTML. On a phone it is about 20,000px of
- * tails, so it folds shut here, unless the visit came for the registry itself
- * (#tail-registry) or one of its rows (#t-{tail}). A later jump to either,
- * by a link on the page or by the address, opens it again.
+ * /fleet's long lists are open in the HTML: the registry (on a phone about
+ * 20,000px of tails), and the pipeline's hangar notes and last 14 days, which
+ * stood between the type list and the hangar. On a phone they fold shut here,
+ * unless the visit came for one of them or for a row inside (#t-{tail}). A
+ * later jump to one, by a link on the page or by the address, opens it again.
  */
 const NARROW = "(max-width: 767px)";
 
@@ -32,6 +36,24 @@ function hashTarget(hash: string): HTMLElement | null {
 }
 
 const targets = (fold: HTMLDetailsElement, el: HTMLElement | null) => !!el && fold.contains(el);
+
+onReady(() => {
+  watchFleetViews(
+    document.querySelector(`#${HANGAR_ID} .fam-container`),
+    () => window.matchMedia(NARROW).matches,
+    document.getElementById(LIKELY_ID)
+  );
+  watchFleetSteps(
+    {
+      chips: document.getElementById("fleet-types"),
+      check: document.getElementById("fleet-check-link"),
+      free: document.getElementById("fleet-free-link"),
+      find: document.querySelector<HTMLFormElement>("#find form"),
+      missed: !!document.querySelector("#fleet-search-result[data-miss]"),
+    },
+    () => window.matchMedia(NARROW).matches
+  );
+});
 
 onReady(() => {
   const folds = document.querySelectorAll<HTMLDetailsElement>("details[data-fold-narrow]");
@@ -154,3 +176,5 @@ onReady(() => {
   });
   window.addEventListener("pageshow", tick);
 });
+
+onReady(initHangarReplay);

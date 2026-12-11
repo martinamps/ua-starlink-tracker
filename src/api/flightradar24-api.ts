@@ -9,11 +9,21 @@ import type { Flight } from "../types";
 import { info, warn } from "../utils/logger";
 import { sleep } from "../utils/sleep";
 import { fr24Fetch } from "./fr24-browser-transport";
+import { currentLookupAsker } from "./lookup-budget";
 
 type FlightUpdate = Pick<
   Flight,
   "flight_number" | "departure_airport" | "arrival_airport" | "departure_time" | "arrival_time"
->;
+> & {
+  /** When the leg left, once it has; absent before. Only the shop-exit clock
+   * reads it. An estimate is no departure: a ferry stored at a late estimate
+   * that then left on time would look withdrawn to the next lookup. */
+  departed_at?: number;
+};
+
+function departedAt(time: FR24ListFlight["time"]): number | null {
+  return time.real?.departure || null;
+}
 
 /** FR24 transport/HTTP/parse failure — never "no data published". Callers
  * catch exactly this so DB errors can't masquerade as vendor outages. */
@@ -99,6 +109,9 @@ interface FR24Response {
 // Four instances exist (server, mcp-server, flight-updater, scripts) — per-instance
 // state meant 4x the intended request rate.
 let lastRequestTime = 0;
+// Whose lookup took the slot at lastRequestTime, the one the next slot is
+// spaced from: the asking request's share key, or null for a job's own.
+let lastSlotOwner: string | null = null;
 export const MIN_REQUEST_INTERVAL = 2000; // 2s between requests to avoid 402 rate limits
 
 // The slot is claimed synchronously: reading lastRequestTime, sleeping, then
@@ -107,18 +120,26 @@ export const MIN_REQUEST_INTERVAL = 2000; // 2s between requests to avoid 402 ra
 // claiming nothing, when the slot is further out than the caller can wait.
 export function reserveFr24Slot(
   nowMs = Date.now(),
-  maxWaitMs = Number.POSITIVE_INFINITY
+  maxWaitMs = Number.POSITIVE_INFINITY,
+  owner: string | null = currentLookupAsker()?.key ?? null
 ): number | null {
   const slot = Math.max(nowMs, lastRequestTime + MIN_REQUEST_INTERVAL);
   if (slot - nowMs > maxWaitMs) return null;
   lastRequestTime = slot;
+  lastSlotOwner = owner;
   return slot - nowMs;
+}
+
+/** The share key whose lookup took the last slot claimed; null for a job's own, or none yet. */
+export function lastFr24SlotOwner(): string | null {
+  return lastSlotOwner;
 }
 
 // Tests share one process-wide slot clock; without this a test's timing
 // depends on how many slots earlier files happened to claim.
 export function resetFr24SlotClock(): void {
   lastRequestTime = 0;
+  lastSlotOwner = null;
 }
 
 export const FR24_QUEUE_SHED_MESSAGE = "shed: queue";
@@ -523,14 +544,19 @@ export function parseUpcomingFlights(
       );
       return arrivalTime > nowSec || departureTime > nowSec;
     })
-    .map((flight) => ({
-      flight_number: pickFlightNumber(flight, source),
-      departure_airport: flight.airport.origin?.code.iata || flight.airport.origin?.code.icao || "",
-      arrival_airport:
-        flight.airport.destination?.code.iata || flight.airport.destination?.code.icao || "",
-      departure_time: flight.time.scheduled.departure || flight.time.estimated.departure || 0,
-      arrival_time: flight.time.scheduled.arrival || flight.time.estimated.arrival || 0,
-    }))
+    .map((flight) => {
+      const departed = departedAt(flight.time);
+      return {
+        flight_number: pickFlightNumber(flight, source),
+        departure_airport:
+          flight.airport.origin?.code.iata || flight.airport.origin?.code.icao || "",
+        arrival_airport:
+          flight.airport.destination?.code.iata || flight.airport.destination?.code.icao || "",
+        departure_time: flight.time.scheduled.departure || flight.time.estimated.departure || 0,
+        arrival_time: flight.time.scheduled.arrival || flight.time.estimated.arrival || 0,
+        ...(departed ? { departed_at: departed } : {}),
+      };
+    })
     .filter(
       (f): f is FlightUpdate =>
         f.flight_number !== null && Boolean(f.departure_airport && f.arrival_airport)

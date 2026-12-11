@@ -2,6 +2,8 @@ import { TypeShareList } from "../../components/fleet/type-bars";
 import { homeHeadline } from "../../components/home/headline";
 import { RolloutPanel } from "../../components/home/rollout";
 import { LINK, StatInline } from "../../components/layout";
+import { publishedSpeedsAnswer } from "../../components/published-speeds";
+import { statedTargetsAnswer } from "../../components/target-words";
 import { fmt, pct } from "../../components/ui/format";
 import { siteAirline } from "../registry";
 import { fleetTargetSentence } from "./fleet-target";
@@ -12,8 +14,19 @@ import { freeAndFleetNote } from "./opening-note";
 const installsPerMonth = (s: ContentStats): number | null =>
   s.installsPerMonth ? Math.round(s.installsPerMonth) : null;
 
+/** United's stated targets, each in the tense its own date gives it. Read
+ * from the dated targets the install pace page charts: "with more than 880
+ * expected by the end of 2026" stood here as a fixed sentence, and would have
+ * been in the present tense on 1 Jan 2027. With no targets handed over, the
+ * page that dates them is named and no date is given a tense. */
+const statedTargets = (s: ContentStats): string =>
+  (s.targets && statedTargetsAnswer(s.targets, "United")) ??
+  "United's stated targets are dated on the install pace page.";
+
 const express = (s: ContentStats) => s.fleetStats?.express ?? { starlink: 0, total: 0 };
 const mainline = (s: ContentStats) => s.fleetStats?.mainline ?? { starlink: 0, total: 0 };
+
+const OTHERS_FIGURES = "These are others' figures, not our measurements.";
 
 // United's Nov. 12, 2026 release: Starlink on more than half of daily flights.
 const UA_DAILY_FLIGHTS_RELEASE =
@@ -42,6 +55,7 @@ const UAHero = ({ site, stats, fleetTypes }: HeroProps) => {
         <TypeShareList
           families={types.families}
           typeLinks={new Map(types.typeLinks.map((l) => [l.family, l]))}
+          airlineCounts={types.airlineCounts}
         />
       )}
     </RolloutPanel>
@@ -194,7 +208,7 @@ export const content: AirlineContent = {
                 that day's release
               </a>
               , United said nearly 60 widebodies would have Starlink during 2026 and the whole
-              widebody fleet by summer 2027.{" "}
+              widebody fleet "by next summer", the summer of 2027.{" "}
               <a href="/check-flight" className={LINK}>
                 Check your flight
               </a>{" "}
@@ -225,8 +239,7 @@ export const content: AirlineContent = {
           q: "When will all United flights have Starlink?",
           a: (s) => (
             <p>
-              United's target is to finish the rollout by the end of 2027, with more than 880
-              expected by the end of 2026. Reports say the ERJ-145s are not part of that plan. Today{" "}
+              {statedTargets(s)} Reports say the ERJ-145s are not part of that plan. Today{" "}
               {pct(s.starlinkCount, s.totalCount)} of the {fmt(s.totalCount)} aircraft in the
               rollout have it. The{" "}
               <a href="/timeline" className={LINK}>
@@ -249,6 +262,19 @@ export const content: AirlineContent = {
               tiers or data caps.
             </p>
           ),
+        },
+        {
+          q: "How fast is Starlink Wi-Fi on United?",
+          a: () => (
+            <p>
+              {publishedSpeedsAnswer("UA")} {OTHERS_FIGURES} Our{" "}
+              <a href="/is-starlink-free#speed" className={LINK}>
+                Wi-Fi page
+              </a>{" "}
+              has the details.
+            </p>
+          ),
+          ld: () => `${publishedSpeedsAnswer("UA")} ${OTHERS_FIGURES}`,
         },
         {
           q: "What can I do with Starlink Wi-Fi?",
