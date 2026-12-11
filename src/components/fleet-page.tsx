@@ -36,7 +36,7 @@ import {
 import { FleetTypeChips, fleetTypeChips } from "./fleet/type-chips";
 import type { Link } from "./layout";
 import { ClientScriptTag, EYEBROW, PANEL, PageHeader, PageShell, SECTION_WIDE } from "./layout";
-import { tailHref } from "./tail-link";
+import { tailAnswerHref } from "./tail-link";
 import { TrackerLinks } from "./tracker-links";
 import { fmt, pct, shortDate } from "./ui/format";
 
@@ -393,7 +393,7 @@ export default function FleetPage({
         marks={marks}
         typeLinks={typeLinkByFamily}
         labels={labels}
-        tailHref={(tail, airline) => tailHref(site, tail, airline)}
+        tailHref={(tail, airline) => tailAnswerHref(site, tail, airline)}
       />{" "}
       <ShareCardLink path={shareCard} /> <CiteThis site={site} cite={cite} />{" "}
       {(data.allTails.length > 0 || data.pulse.legs.length > 0) && <ClientScriptTag name="fleet" />}

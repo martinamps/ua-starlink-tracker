@@ -592,7 +592,7 @@ import {
   tailMetaDescription,
   tailPageTitle,
 } from "../api/tail-page";
-import { tailHref } from "../components/tail-link";
+import { tailAnswerHref } from "../components/tail-link";
 import TailPage from "../components/tail-page";
 import { headStatesDay, passedTargetNotes } from "../components/target-words";
 import { drawHangarCard, drawShareCard } from "../share/card";
@@ -6884,7 +6884,7 @@ function renderFleet(
           tailUrl: (typed) => tailAnswerUrl(ctx, typed),
           tails: data.allTails.map((t) => t.tail),
           listedTailHref: (tail) =>
-            tailHref(ctx.site, tail, data.allTails.find((t) => t.tail === tail)?.airline) ??
+            tailAnswerHref(ctx.site, tail, data.allTails.find((t) => t.tail === tail)?.airline) ??
             `/fleet#t-${tail}`,
         });
   if (search?.kind === "go") {
