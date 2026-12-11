@@ -476,6 +476,7 @@ import {
 import { csvCell, escapeHeadMarkup, escapeHeadText } from "../utils/outside-text";
 import { sleep } from "../utils/sleep";
 import { lruCache, memo, perOwner, withRequestMemo } from "../utils/ttl-cache";
+import { baseHeadersFor } from "./redirect-referrer";
 import {
   CACHE,
   CORS_ANY_ORIGIN,
@@ -9425,8 +9426,10 @@ export interface App {
   fixedSitemapPages(site: SiteConfig): string[];
 }
 
-function finalizeResponse(res: Response, varyHost: boolean): Response {
-  return withDefaultHeaders(res, BASE_RESPONSE_HEADERS, (headers) => {
+// A redirect to one of our own hosts gets no Referrer-Policy, so an outside
+// referrer reaches the final page (redirect-referrer.ts).
+function finalizeResponse(res: Response, varyHost: boolean, url: URL | null): Response {
+  return withDefaultHeaders(res, baseHeadersFor(res, url), (headers) => {
     if (!varyHost) return false;
     // Merge into an existing Vary (e.g. a handler's "Accept-Encoding"), don't skip.
     const vary = (headers.get("Vary") ?? "")
@@ -9784,33 +9787,35 @@ export function createApp(
       });
       return finalizeResponse(
         text("Bad Request", "text/plain", { status: 400, cache: CACHE.noStore }),
-        true
+        true,
+        null
       );
     }
     try {
       // Canonical-host 301s run before anything is served: parked domains
       // (HOST_REDIRECTS) and www aliases must redirect, never serve content.
       const redirect = hostRedirect(req, url);
-      if (redirect) return finalizeResponse(redirect, true);
+      if (redirect) return finalizeResponse(redirect, true, url);
       if (url.pathname === MCP_ALIAS_PATH)
-        return finalizeResponse(mcpAliasResponse(req, url), true);
+        return finalizeResponse(mcpAliasResponse(req, url), true, url);
 
       // Tenant-agnostic static assets bypass tenancy resolution — crawlers
       // fetch og images from odd hosts and must not 421. The only responses
       // that don't vary by Host.
       const staticRes = staticResponses.get(url.pathname);
-      if (staticRes) return finalizeResponse(staticRes.clone(), false);
+      if (staticRes) return finalizeResponse(staticRes.clone(), false, url);
       const scriptRes = clientScriptResponse(url.pathname);
-      if (scriptRes) return finalizeResponse(scriptRes, false);
+      if (scriptRes) return finalizeResponse(scriptRes, false, url);
 
-      return finalizeResponse(await dispatchTenant(req, url, server), true);
+      return finalizeResponse(await dispatchTenant(req, url, server), true, url);
     } catch (err) {
       logError(`Unhandled error dispatching ${req.method} ${url.pathname}`, err);
       // API-shaped headers (incl. CORS) on every path: /api/* consumers need
       // ACAO to even see the failure; on pages the JSON body is still honest.
       return finalizeResponse(
         jsonError(500, "internal", { headers: url.pathname === "/mcp" ? MCP_CORS_HEADERS : {} }),
-        true
+        true,
+        url
       );
     }
   }

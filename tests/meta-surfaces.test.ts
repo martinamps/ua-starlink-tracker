@@ -318,10 +318,23 @@ const BASE_HEADERS = [
   "X-App-Started",
 ] as const;
 
+/** A redirect to one of our own hosts carries no Referrer-Policy, so the
+ * browser's referrer rides through to the final page (redirect-referrer.ts);
+ * every other response says no-referrer. */
 function assertBaseHeaders(res: Response, label: string) {
+  const ownRedirect =
+    res.status >= 300 &&
+    res.status < 400 &&
+    /^(\/(?!\/)|https:\/\/([a-z]+\.)?[a-z]+starlinktracker\.com\/)/.test(
+      res.headers.get("location") ?? ""
+    );
   for (const h of BASE_HEADERS) {
+    if (h === "Referrer-Policy" && ownRedirect) continue;
     expect(res.headers.get(h), `${label}: missing ${h}`).toBeTruthy();
   }
+  expect(res.headers.get("Referrer-Policy"), `${label}: Referrer-Policy`).toBe(
+    ownRedirect ? null : "no-referrer"
+  );
 }
 
 describe("base security headers on every response", () => {
