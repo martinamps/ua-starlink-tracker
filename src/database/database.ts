@@ -7789,7 +7789,7 @@ const COMMUNITY_UNVERIFIED_AIRLINES = new Set<string>(
  */
 export function getFleetDiscoveryStats(db: Database, airline: AirlineFilter): FleetDiscoveryStats {
   const roster = fleetRoster(db, airline);
-  const programme = roster.filter((t) => !isOutsideProgramme(t.airline, t.family));
+  const programme = programmeRoster(db, airline);
   const withStatus = (status: string) =>
     programme.filter((t) => t.starlink_status === status).length;
   const stats = {
@@ -7861,25 +7861,40 @@ export function getConfirmedFleetTails(
   >;
 }
 
+/**
+ * Every unread tail. `counted` marks the ones getFleetDiscoveryStats'
+ * pending_verification counts, by its own rule: unknown tails of the
+ * programme roster. The rest are a sighting-only row off the roster, or a
+ * tail outside the programme, so a caller that splits the counted ones adds
+ * back up to that total.
+ */
 export function getPendingFleetTails(
   db: Database,
-  airline?: AirlineFilter
+  airline: AirlineFilter
 ): Array<{
   tail_number: string;
   aircraft_type: string | null;
   verified_at: number | null;
   last_check_error: string | null;
   sighting_only: number | null;
+  counted: boolean;
 }> {
+  const counted = new Set(
+    programmeRoster(db, airline)
+      .filter((t) => t.starlink_status === "unknown")
+      .map((t) => t.tail_number)
+  );
   const q = withAirline(
     `SELECT tail_number, aircraft_type, verified_at, last_check_error, sighting_only
      FROM united_fleet
      WHERE starlink_status = 'unknown'`,
     airline
   );
-  return db.query(`${q.sql} ORDER BY verified_at ASC NULLS FIRST`).all(...q.params) as ReturnType<
-    typeof getPendingFleetTails
-  >;
+  const rows = db.query(`${q.sql} ORDER BY verified_at ASC NULLS FIRST`).all(...q.params) as Omit<
+    ReturnType<typeof getPendingFleetTails>[number],
+    "counted"
+  >[];
+  return rows.map((r) => ({ ...r, counted: counted.has(r.tail_number) }));
 }
 
 /**

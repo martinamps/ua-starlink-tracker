@@ -2467,11 +2467,13 @@ const apiFleetDiscovery: Handler = ({ reader }) => {
       fleet: p.fleet,
       operated_by: p.operated_by,
     }));
-  // A tail held on our own sightings alone is off the roster, so off
-  // pending_total and its two parts; it is counted beside them instead.
+  // The two parts split exactly the tails pending_total counts. A tail held
+  // on our own sightings alone is off the roster, so off all three; it is
+  // counted beside them instead. An unread tail outside the programme is in
+  // outside_programme, not here.
   const unread = reader.getPendingFleetTails();
-  const pending = unread.filter((p) => p.sighting_only !== 1);
-  const sighted = unread.filter((p) => p.sighting_only === 1);
+  const pending = unread.filter((p) => p.counted);
+  const sighted = unread.filter((p) => !p.counted && p.sighting_only === 1);
   // A listed tail's schedule is kept fresh, so it answers as /api/mismatches
   // does. Any other pending tail has no stored schedule; discovery fetches its
   // flights afresh each turn, so its own last turn is all we hold.
