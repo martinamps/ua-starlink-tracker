@@ -13,7 +13,14 @@
  * metric tag (docs/OBSERVABILITY.md).
  */
 
-import { AIRLINES, type AirlineConfig, SITES, type SiteConfig } from "../airlines/registry";
+import {
+  AIRLINES,
+  type AirlineConfig,
+  SITES,
+  type SiteConfig,
+  hubLookupAirlines,
+  publicAirlines,
+} from "../airlines/registry";
 
 export const OPENAPI_PATH = "/static/openapi.json";
 
@@ -137,20 +144,22 @@ const SCHEMAS: Record<string, Schema> = {
   ),
   QatarHostFlight: obj(
     {
-      flight_number: str(),
+      flight_number: str("Absent on the scheduled leg of an answer by odds (`basis` set)."),
+      tail_number: { type: "null", description: "Only on an answer by odds: never named." },
       aircraft_type: orNull(str()),
       equipment_code: orNull(str("The equipment code Qatar Airways publishes.")),
       wifi_verdict: orNull(str()),
-      departure_airport: str("IATA code"),
-      arrival_airport: str("IATA code"),
+      starlink: str("Only on an answer by odds: the scheduled type's Starlink class."),
+      departure_airport: orNull(str("IATA code")),
+      arrival_airport: orNull(str("IATA code")),
       departure_time: orNull(int(UNIX)),
       arrival_time: orNull(int(UNIX)),
       departure_time_formatted: orNull({ type: "string", format: "date-time" }),
       arrival_time_formatted: orNull({ type: "string", format: "date-time" }),
       flight_status: orNull(str()),
     },
-    ["flight_number", "aircraft_type", "departure_airport", "arrival_airport"],
-    "One scheduled leg, by aircraft type: Qatar Airways names no aircraft ahead of time."
+    ["aircraft_type", "equipment_code", "departure_airport", "arrival_airport", "departure_time"],
+    "One scheduled leg, by aircraft type: Qatar Airways names no aircraft ahead of time. A firm answer by type gives the leg with its number and times; an answer by odds (a number Qatar often swaps aircraft on, two or more days out) gives the leg as /api/check-any-flight does."
   ),
   AnyFlightLeg: obj(
     {
@@ -166,13 +175,13 @@ const SCHEMAS: Record<string, Schema> = {
     {
       hasStarlink: orNull(
         bool(
-          "`true`: a Starlink-equipped aircraft is assigned. `false`: the assigned aircraft is verified without Starlink. `null`: no assignment yet, so no yes or no; read `prediction` and `message`."
+          "`true`: a Starlink-equipped aircraft is assigned. `false`: the aircraft assigned is one we know has no Starlink. `null`: no assignment yet, so no yes or no; read `prediction` and `message`."
         )
       ),
       airline: str("The airline the number was read as. Hub host only."),
       confidence: orNull(
         str(
-          "How firm the answer is: `verified` for an aircraft our own checks read as Starlink, otherwise a grade such as `high`, `medium`, `low` or `predicted`."
+          "What the answer rests on: `verified` for an aircraft our own checks read, or another word such as `likely`, `type`, `statement` or `predicted`. Absent beside `method` on a no from a live lookup. The model's own grade is in `prediction.confidence`."
         )
       ),
       prediction: obj(
@@ -210,11 +219,16 @@ const SCHEMAS: Record<string, Schema> = {
   QatarHostAnswer: obj(
     {
       hasStarlink: orNull(
-        bool("`null` for a type that is still being fitted, or for mixed equipment.")
+        bool(
+          "By the scheduled aircraft type: `true` for a type fully fitted, `false` for a type outside Qatar's Starlink programme, `null` for a type still being fitted, mixed equipment, or an answer by odds."
+        )
       ),
       airline: str(),
-      probability: num("0 to 1, for a type that is partly fitted."),
+      probability: num("0 to 1, for a type that is partly fitted, or an answer by odds."),
       confidence: str(),
+      basis: str(
+        "Set on an answer by odds: `schedule` (a scheduled type Qatar often swaps) or `history`."
+      ),
       reason: str("The answer in one or two sentences."),
       leg: ref("Leg"),
       flights: arr(ref("QatarHostFlight")),
@@ -224,14 +238,18 @@ const SCHEMAS: Record<string, Schema> = {
   CheckAnyFlightAnswer: obj(
     {
       hasStarlink: orNull(
-        bool("`false` only for a verified negative; `null` means no assignment yet, never a no.")
+        bool(
+          "`true`: a Starlink aircraft is assigned, or the scheduled aircraft type is fully fitted. `false`: the aircraft assigned is one we know has no Starlink, or the scheduled type has none (`confidence` `type`). `null`: no yes or no yet, never a no; read `probability` and `reason`."
+        )
       ),
       airline: str("Display name of the airline detected from the flight number."),
       confidence: str(
         "`verified`, a model grade (`high`, `medium`, `low`), `type` for an answer by aircraft type, or another word naming what the answer rests on."
       ),
       probability: num("0 to 1, when the answer is odds rather than an assignment."),
-      basis: str("For Qatar Airways: `schedule` or `history`."),
+      basis: str(
+        "What an answer by type or odds rests on, such as `schedule` or `history` for Qatar Airways, or `airline_statement` for a Virgin Australia number Qatar Airways flies."
+      ),
       n_recent_observations: int(),
       reason: str("The answer in one sentence."),
       leg: ref("Leg"),
@@ -300,7 +318,10 @@ const SCHEMAS: Record<string, Schema> = {
     {
       origin: str(),
       destination: str(),
-      itineraries: arr(ref("Itinerary"), "Best first, at most 12."),
+      itineraries: arr(
+        ref("Itinerary"),
+        "The nonstop first where there is one, then connections by coverage ratio: up to 12 in all, then up to 3 that need a positioning flight on any aircraft (`coverage` `partial`)."
+      ),
       baseline: orNull(
         obj(
           {
@@ -483,7 +504,7 @@ const SCHEMAS: Record<string, Schema> = {
         obj(
           {
             TailNumber: str(),
-            Aircraft: str(),
+            Aircraft: orNull(str("Null for a newly found aircraft whose type we don't hold yet.")),
             WiFi: str(),
             DateFound: orNull(str("Day the aircraft was found with Starlink.")),
             OperatedBy: str(),
@@ -569,13 +590,20 @@ const query = (
  * reads the airline from the code. United's is the one its llms.txt shows. */
 const HUB_EXAMPLE_FLIGHT = "UA4680";
 
-const flightNumberParam = (cfg: AirlineConfig | null) =>
+/** The airlines a hub operation answers, named. check-any-flight looks up more
+ * of them than check-flight and predict-flight do. */
+const hubAirlines = (pool: "public" | "lookup") =>
+  new Intl.ListFormat("en", { type: "conjunction" }).format(
+    (pool === "lookup" ? hubLookupAirlines() : publicAirlines()).map((a) => `${a.name} (${a.iata})`)
+  );
+
+const flightNumberParam = (cfg: AirlineConfig | null, pool: "public" | "lookup" = "public") =>
   query(
     "flight_number",
     true,
     cfg
       ? `${cfg.name} flight number: the airline code and 1 to 4 digits.`
-      : "Flight number: the airline code and 1 to 4 digits. The airline is read from the code.",
+      : `Flight number: the airline code and 1 to 4 digits. The airline is read from the code, among ${hubAirlines(pool)}${pool === "lookup" ? ", and the Virgin Australia numbers Qatar Airways flies" : ""}.`,
     { type: "string" },
     cfg ? `${cfg.iata}4680` : HUB_EXAMPLE_FLIGHT
   );
@@ -632,9 +660,14 @@ const OPS: Op[] = [
     operationId: "checkAnyFlight",
     summary: "Does this flight have Starlink, on any tracked airline?",
     description:
-      "The flight check for every airline the hub looks up, detected from the flight number. An airline we don't track answers 200 with an `error` key, not a 404.",
+      "The flight check for every airline the hub looks up, detected from the flight number. A number of an airline we don't look up, or one we can't read, answers 200 with an `error` key, not a 404.",
     on: isHub,
-    parameters: () => [flightNumberParam(null), dateParam, ...legParams, aircraftTypeParam],
+    parameters: () => [
+      flightNumberParam(null, "lookup"),
+      dateParam,
+      ...legParams,
+      aircraftTypeParam,
+    ],
     answer: () => "CheckAnyFlightAnswer",
     answersErrors: true,
     errors: [400],
@@ -701,7 +734,7 @@ const OPS: Op[] = [
     path: "/api/compare-route",
     operationId: "compareRoute",
     summary: "Starlink odds per airline on one nonstop route",
-    description: "Every tracked airline's odds on the pair, best first.",
+    description: `The odds of each of ${hubAirlines("public")} on the pair, best first.`,
     on: isHub,
     parameters: () => pairParams("Departure"),
     answer: () => "CompareRouteAnswer",
