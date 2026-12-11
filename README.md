@@ -69,6 +69,8 @@ returns `{ "hasStarlink": true, "flights": [...] }`. The main endpoints are belo
 | `/api/routes` | Routes flown by Starlink aircraft in the current schedule window |
 | `/api/data`, `/api/fleet-summary` | The equipped fleet and its totals |
 
+Each site describes the endpoints it answers in OpenAPI 3.1 at `/static/openapi.json` ([United's](https://unitedstarlinktracker.com/static/openapi.json), [the hub's](https://airlinestarlinktracker.com/static/openapi.json)), for custom GPT actions, agent frameworks and API clients; `tests/openapi.test.ts` holds it to the handlers.
+
 `/api/check-flight` and `/api/check-any-flight` accept optional `origin` and `destination` to answer one leg of a multi-leg flight number. Each site's [`/llms.txt`](https://unitedstarlinktracker.com/llms.txt) carries current examples. The shapes of `check-flight`, `check-any-flight` and the MCP tools are pinned byte-for-byte by tests (`tests/golden/`) and only ever gain fields.
 
 ### Chrome extension
