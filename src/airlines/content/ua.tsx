@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { TypeShareList } from "../../components/fleet/type-bars";
 import { homeHeadline } from "../../components/home/headline";
 import { RolloutPanel } from "../../components/home/rollout";
@@ -38,6 +39,41 @@ const UA_WIDEBODY_RELEASE =
 
 // The address United's 2026-10-15 release links for its own tracker.
 const UA_OWN_TRACKER = "https://starlinktracker.united.com/program/starlink";
+
+/** Which planes, from the two counts as they stand. "Mostly United Express"
+ * stood here as a fixed lead and went false in November 2026, once mainline
+ * passed Express in number while Express stayed the likelier by share. */
+const whichPlanes = (s: ContentStats): ReactNode => {
+  const e = express(s);
+  const m = mainline(s);
+  const share = (n: number, total: number) => (total > 0 ? n / total : 0);
+  const expressLikelier = share(e.starlink, e.total) >= share(m.starlink, m.total);
+  const mostlyExpress = expressLikelier && e.starlink >= m.starlink;
+  const lead = mostlyExpress
+    ? "Mostly United Express regional jets:"
+    : `${expressLikelier ? "United Express regional jets" : "Mainline aircraft"} are the likeliest to have it:`;
+  const more = m.starlink > e.starlink ? "mainline" : "United Express";
+  return (
+    <>
+      {lead} <StatInline n={e.starlink} /> of {fmt(e.total)}
+      {mostlyExpress ? "" : " Express jets"} ({pct(e.starlink, e.total)}) have it, against{" "}
+      <StatInline n={m.starlink} /> of {fmt(m.total)} mainline aircraft ({pct(m.starlink, m.total)}
+      ).
+      {!mostlyExpress && (
+        <>
+          {" "}
+          More of the Starlink planes are {more} jets
+          {expressLikelier && more === "mainline" ? ", because the mainline fleet is larger" : ""}.
+        </>
+      )}{" "}
+      The{" "}
+      <a href="/fleet" className={LINK}>
+        fleet page
+      </a>{" "}
+      lists every plane.
+    </>
+  );
+};
 
 const UAHero = ({ site, stats, fleetTypes }: HeroProps) => {
   const types = fleetTypes?.();
@@ -111,18 +147,7 @@ export const content: AirlineContent = {
     },
     {
       q: "Which United planes have Starlink?",
-      a: (s) => (
-        <p>
-          Mostly United Express regional jets: <StatInline n={express(s).starlink} /> of{" "}
-          {fmt(express(s).total)} ({pct(express(s).starlink, express(s).total)}) have it, against{" "}
-          <StatInline n={mainline(s).starlink} /> of {fmt(mainline(s).total)} mainline aircraft (
-          {pct(mainline(s).starlink, mainline(s).total)}). The{" "}
-          <a href="/fleet" className={LINK}>
-            fleet page
-          </a>{" "}
-          lists every plane.
-        </p>
-      ),
+      a: (s) => <p>{whichPlanes(s)}</p>,
     },
     {
       q: "Do all United flights have Starlink?",
@@ -195,10 +220,18 @@ export const content: AirlineContent = {
         },
         {
           q: "Does United have Starlink on international flights?",
-          a: () => (
+          a: (s) => (
             <p>
-              On some. Widebody installs began with UA14, Newark to London on a Boeing 777-200, on
-              June 22, 2026. In{" "}
+              On some.
+              {s.widebody && s.widebody.total > 0 && (
+                <>
+                  {" "}
+                  Today <StatInline n={s.widebody.starlink} /> of {fmt(s.widebody.total)} United
+                  widebodies have it.
+                </>
+              )}{" "}
+              Widebody installs began with UA14, Newark to London on a Boeing 777-200, on June 22,
+              2026. In{" "}
               <a
                 href={UA_WIDEBODY_RELEASE}
                 target="_blank"
