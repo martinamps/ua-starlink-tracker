@@ -2480,18 +2480,29 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
   {
     // Hanjin Group's three low-cost airlines. Korean Air's own release names
     // all three, so they are held here and not left to the single report the
-    // korean-air entry once had. No page read names an aircraft of theirs
-    // fitted or flying, and Jin Air has given no service date: a plan. The
-    // release's end-of-2027 finish is said of Korean Air and Asiana ("양사"),
-    // so it is not repeated for these three.
+    // korean-air entry once had. Jin Air's service began on December 2, 2026,
+    // as press reports of its announcement say: jinair.com turns automated
+    // clients away, so its own release was not read. No page read names an
+    // aircraft of Air Busan or Air Seoul fitted or flying: theirs is a plan.
+    // Korean Air's end-of-2027 finish is said of Korean Air and Asiana
+    // ("양사"); Jin Air's own end-of-2027 goal is its fleet's alone.
     slug: "jin-air",
     name: "Jin Air, Air Busan & Air Seoul",
     shortName: "Jin Air",
     iata: "LJ",
-    status: "announced",
-    statusLabel: "Announced, no start date",
+    status: "installing",
+    statusLabel: "Installing",
     summary:
-      "Korean Air said on December 5, 2025 that Starlink would be fitted to all aircraft of its Hanjin Group sister airlines Jin Air, Air Busan and Air Seoul, at Jin Air first on the Boeing 737-8. In a report of November 16, 2026 a Jin Air official said fitting within the year was still the plan; Jin Air had given no service start date.",
+      "Jin Air began free Starlink Wi-Fi on December 2, 2026 on seven Boeing 737-8s and plans it on its entire fleet by the end of 2027, as reported by The Korea Herald. Korean Air said on December 5, 2025 that Starlink would also be fitted to all aircraft of Air Busan and Air Seoul, which have given no start date.",
+    // The Korea Herald's report of Jin Air's announcement; the seven are Jin
+    // Air's own aircraft, so the count is its and not the group's.
+    statedCount: {
+      count: 7,
+      counts: "Boeing 737-8s",
+      by: "report",
+      of: "LJ",
+      fact: { asOf: "2026-12-02", opens: "Jin Air said its free Starlink Wi-Fi" },
+    },
     aliases: ["air-busan", "air-seoul"],
     // Neither has announced anything itself: the words held for both are
     // Korean Air's release and a newspaper's report, so the plan is called
@@ -2500,17 +2511,33 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       BX: {
         name: "Air Busan",
         alias: "air-busan",
+        standing: { status: "announced", statusLabel: "Announced" },
         namedByGroup: true,
         groupFact: HANJIN_GROUP_RELEASE,
       },
       RS: {
         name: "Air Seoul",
         alias: "air-seoul",
+        standing: { status: "announced", statusLabel: "Announced" },
         namedByGroup: true,
         groupFact: HANJIN_GROUP_RELEASE,
       },
     },
     facts: [
+      {
+        // The report's words: "The service launched Wednesday on seven of the
+        // carrier's Boeing 737-8 aircraft and will gradually reach the entire
+        // fleet by the end of 2027."
+        fact: "Jin Air said its free Starlink Wi-Fi began on December 2, 2026 on seven of its Boeing 737-8 aircraft and will reach its entire fleet by the end of 2027, free for all passengers. Internet voice and video calls are restricted on board, The Korea Herald reported.",
+        asOf: "2026-12-02",
+        brands: ["LJ"],
+        source: {
+          label: "The Korea Herald",
+          url: "https://www.koreaherald.com/article/10956396",
+          secondHand: true,
+          by: "report",
+        },
+      },
       {
         fact: "A Jin Air official said the plan to fit Starlink to its aircraft in sequence within 2026 was unchanged, that the service would launch on the aircraft fitted by then, and that Jin Air plans to go through various tests for a stable introduction. Jin Air had not given a service start date.",
         asOf: "2026-11-16",
@@ -2521,6 +2548,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           secondHand: true,
           by: "report",
         },
+        superseded: true,
+        replacedBy: { asOf: "2026-12-02", opens: "Jin Air said its free Starlink Wi-Fi" },
       },
       {
         // Our words for the report's: "Jin Air plans to begin installing
