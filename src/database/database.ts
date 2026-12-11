@@ -7302,23 +7302,27 @@ export function deferConfirmedRecheck(db: Database, tailNumber: string): void {
 /**
  * The due tails, in the order discovery should spend its next checks.
  *
- * Never-checked tails first, then negatives, then confirmed ones. Among due
- * negatives a tail bumped by name leads, then the family with the shortest
+ * Never-checked tails first, then negatives, then confirmed ones; within each,
+ * a tail held on our own sightings alone (sighted-tails.ts) after every listed
+ * one. Among due negatives a tail bumped by name leads, then the family with the shortest
  * re-check interval: when the loop is behind (after an outage or a deploy)
  * the checks go where an install is likeliest instead of in sync order. The
  * loop is usually idle, so what mostly decides lag is next_check_after.
  *
- * `unsettledOnly` leaves out settled-Starlink tails, for a tick where the
- * check budget is closed to re-confirmations.
+ * `unsettledOnly` leaves out settled-Starlink tails and `listedOnly` sighted
+ * ones, for a tick where the check budget is closed to their turns.
  */
 export function getNextPlanesToVerify(
   db: Database,
   limit: number,
   airline: string,
   now = unixNow(),
-  opts: { unsettledOnly?: boolean } = {}
+  opts: { unsettledOnly?: boolean; listedOnly?: boolean } = {}
 ): FleetAircraft[] {
-  const scope = opts.unsettledOnly ? `AND NOT ${settledStarlinkSql("united_fleet")}` : "";
+  const scope = [
+    opts.unsettledOnly ? `AND NOT ${settledStarlinkSql("united_fleet")}` : "",
+    opts.listedOnly ? "AND sighting_only IS NOT 1" : "",
+  ].join(" ");
   const due = db
     .query(`SELECT * FROM united_fleet WHERE next_check_after <= ? AND airline = ? ${scope}`)
     .all(now, airline) as FleetAircraft[];
@@ -7327,8 +7331,10 @@ export function getNextPlanesToVerify(
   const plan = due.some((p) => p.starlink_status === "negative")
     ? negativeRecheckPlan(db, airline, now)
     : null;
+  // A tail held on our own sightings alone yields to listed tails of its standing.
   const key = (p: FleetAircraft) => ({
     rank: STATUS_RANK[p.starlink_status] ?? -1,
+    sighted: p.sighting_only === 1 ? 1 : 0,
     bumped: p.discovery_priority >= BUMPED_PRIORITY ? 0 : 1,
     days:
       plan && p.starlink_status === "negative" ? plan.daysFor(p.tail_number, p.aircraft_type) : 0,
@@ -7337,6 +7343,7 @@ export function getNextPlanesToVerify(
   keyed.sort(
     (a, b) =>
       a.k.rank - b.k.rank ||
+      a.k.sighted - b.k.sighted ||
       a.k.bumped - b.k.bumped ||
       a.k.days - b.k.days ||
       b.p.discovery_priority - a.p.discovery_priority ||
@@ -7862,9 +7869,10 @@ export function getPendingFleetTails(
   aircraft_type: string | null;
   verified_at: number | null;
   last_check_error: string | null;
+  sighting_only: number | null;
 }> {
   const q = withAirline(
-    `SELECT tail_number, aircraft_type, verified_at, last_check_error
+    `SELECT tail_number, aircraft_type, verified_at, last_check_error, sighting_only
      FROM united_fleet
      WHERE starlink_status = 'unknown'`,
     airline
