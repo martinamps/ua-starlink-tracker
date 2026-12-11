@@ -16,9 +16,13 @@ import {
 import { AIRLINES } from "../airlines/registry";
 import { FlightRadar24API } from "../api/flightradar24-api";
 import {
+  type AwaitedSecondRead,
+  SAME_LOOK_SECS,
   type SameLookFind,
   type WifiConsensus,
   addDiscoveredStarlinkPlane,
+  awaitingSecondRead,
+  bringDiscoveryCheckForward,
   cascadeSubfleetDiscovery,
   deferConfirmedRecheck,
   dueSameLookFinds,
@@ -29,6 +33,7 @@ import {
   getNextPlanesToVerify,
   initializeDatabase,
   isSettledStarlink,
+  knowsDeparture,
   lastCheckConfirmedStarlink,
   needsVerification,
   postponeDiscoveryCheck,
@@ -199,6 +204,41 @@ async function getUpcomingFlightsForPlane(
     logError(`Error getting flights for ${tailNumber}`, err);
     return null;
   }
+}
+
+/**
+ * When a reading can look at the tail's next flight after `read`, the flight
+ * a reading looked at: once `read` has landed, and no sooner than the hour
+ * after `since` that makes two readings one look (SAME_LOOK_SECS). Until it
+ * lands the lookup still lists it first, airborne, and the pick would read
+ * that departure again. Null when the lookup holds no later flight united.com
+ * could look up by then, or does not hold `read` at all.
+ */
+export function nextFlightTurn(
+  since: number,
+  read: { flightNumber: string; origin: string },
+  flights: readonly FlightInfo["raw"][]
+): number | null {
+  const at = flights.findIndex(
+    (f) =>
+      extractFlightNumber(f.flight_number) === read.flightNumber &&
+      icaoToIata(f.departure_airport) === read.origin
+  );
+  if (at < 0) return null;
+  const turn = Math.max(since + SAME_LOOK_SECS, flights[at].arrival_time);
+  return pickVerifiableFlight(flights.slice(at + 1), turn) ? turn : null;
+}
+
+/** The pick is the departure the awaited first reading looked at. */
+function isAwaitedDeparture(
+  awaited: AwaitedSecondRead,
+  flight: { flightNumber: string; origin: string; destination: string }
+): boolean {
+  return (
+    knowsDeparture(awaited) &&
+    awaited.flightNumber === `UA${flight.flightNumber}` &&
+    awaited.route === `${flight.origin}-${flight.destination}`
+  );
 }
 
 /**
@@ -433,6 +473,30 @@ export async function verifyPlane(
       span.setTag("flight_number", `UA${forVerification.flightNumber}`);
       span.setTag("route", `${forVerification.origin}-${forVerification.destination}`);
 
+      // The second reading the two-read rule waits on is taken on the tail's
+      // next flight. A pick that is still the departure the first reading
+      // looked at is put off until that flight has landed, with no check and
+      // no slot claimed; past the daily pace it is read as it always was.
+      const awaited = awaitingSecondRead(db, plane.tail_number);
+      const nowSec = Math.floor(Date.now() / 1000);
+      if (awaited && nowSec < awaited.dailyTurn && isAwaitedDeparture(awaited, forVerification)) {
+        const turn = Math.min(
+          awaited.dailyTurn,
+          nextFlightTurn(nowSec, forVerification, allFlights) ?? awaited.dailyTurn
+        );
+        postponeDiscoveryCheck(db, plane.tail_number, turn);
+        span.setTag("result", "same_departure");
+        metrics.increment(COUNTERS.FLEET_CHECK_SKIPPED, {
+          reason: "same_departure",
+          fleet: fleetTag,
+          airline: normalizeAirlineTag("UA"),
+        });
+        debug(
+          `${plane.tail_number}: UA${forVerification.flightNumber} is the departure its first Starlink reading looked at, next reading put off to its next flight`
+        );
+        return null;
+      }
+
       // The claim is the last thing before the check. runDiscoveryBatch asked
       // the budget before picking this plane, but the verifier can take the
       // last slot while the flight lookup above is awaited. Nothing is written:
@@ -508,6 +572,23 @@ export async function verifyPlane(
             awaitingSettle:
               verdict.trusted && result.hasStarlink === true && starlinkStatus !== "confirmed",
           });
+
+          // A first Starlink reading of a tail the sheet does not list: the
+          // second, which the two-read rule waits on, goes on the next
+          // flight rather than a day later. The same check, sooner.
+          if (verdict.trusted && result.hasStarlink === true && starlinkStatus !== "confirmed") {
+            const first = awaitingSecondRead(db, plane.tail_number);
+            const turn =
+              first && isAwaitedDeparture(first, forVerification)
+                ? nextFlightTurn(first.readAt, forVerification, allFlights)
+                : null;
+            if (first && turn !== null && turn < first.dailyTurn) {
+              bringDiscoveryCheckForward(db, plane.tail_number, turn);
+              info(
+                `${plane.tail_number}: first Starlink read, second on its next flight at ${new Date(turn * 1000).toISOString()}`
+              );
+            }
+          }
         })();
 
         const wifiProviderTag = normalizeWifiProvider(result.wifiProvider);

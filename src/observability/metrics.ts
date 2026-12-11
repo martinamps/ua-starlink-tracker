@@ -1683,8 +1683,11 @@ export const COUNTERS = {
   // just_read (a tail still being settled that either job read within the
   // last half day; a second reading that soon is not an independent one;
   // also counted by the verifier when its reading is the first since a sheet
-  // listing and it sets discovery's moved-up turn to discovery's own pace)
-  // tags: fleet, reason (no_flights|verifier_fresh|just_read), airline
+  // listing and it sets discovery's moved-up turn to discovery's own pace) or
+  // same_departure (an unlisted tail's second reading, which the two-read
+  // rule waits on, would have looked at the first reading's departure again;
+  // put off to the next flight, with no slot claimed)
+  // tags: fleet, reason (no_flights|verifier_fresh|just_read|same_departure), airline
   FLEET_CHECK_SKIPPED: "fleet.check_skipped",
 
   // A job tick that had an aircraft due and sat out because the united.com
