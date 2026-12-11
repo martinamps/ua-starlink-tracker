@@ -75,8 +75,15 @@ function Answer({
     );
   }
   const tryLine = examples.length ? ` Try ${examples.join(", ")}.` : "";
+  // A search that found nothing, for the page's count (client/fleet-steps.ts);
+  // an empty box looked for nothing.
+  const missed = result.reason !== "empty";
   return (
-    <p id="fleet-search-result" className="mt-4 text-sm text-secondary">
+    <p
+      id="fleet-search-result"
+      data-miss={missed ? "" : undefined}
+      className="mt-4 text-sm text-secondary"
+    >
       {result.reason === "empty"
         ? `Type a tail number, an aircraft type or a flight number.${tryLine}`
         : result.reason === "too_long"

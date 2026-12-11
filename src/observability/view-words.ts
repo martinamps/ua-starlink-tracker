@@ -63,6 +63,29 @@ export type FleetPart = (typeof FLEET_PARTS)[number];
 export const SCREEN_WIDTHS = ["narrow", "wide"] as const;
 export type ScreenWidth = (typeof SCREEN_WIDTHS)[number];
 
+/**
+ * What a fleet list's (/fleet) visit did next, after the page's own view
+ * (FLEET_PARTS' `fleet`): the beacon's first word, then the screen width, each
+ * word at most once a page view and only on a fresh arrival. `flchip` a type
+ * chip under the count tapped; `flcheck` its "Check your flight" link tapped;
+ * `flfree` its "Starlink is free for …" link tapped; `flfocus` the find box
+ * taken up; `flsent` the box sent with something typed in it; `flmiss` the
+ * page arrived as the box's answer and it matched nothing. Each over the
+ * page's view is how many visits took that way to an answer; missed over the
+ * sent before it, how many searches found nothing. The second word of each
+ * pair is its `action` tag. "flcheck narrow" fits the beacon's 16 bytes.
+ */
+export const FLEET_STEP_WORDS = {
+  flchip: "chip",
+  flcheck: "check",
+  flfree: "free",
+  flfocus: "focused",
+  flsent: "sent",
+  flmiss: "missed",
+} as const;
+export type FleetStepWord = keyof typeof FLEET_STEP_WORDS;
+export type FleetStep = (typeof FLEET_STEP_WORDS)[FleetStepWord];
+
 /** The newly-equipped log (/newly-equipped) on a screen: the beacon's first
  * word, then its screen width. "installs narrow" fits the beacon's 16 bytes. */
 export const INSTALL_LOG_WORD = "installs";

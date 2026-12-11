@@ -1,7 +1,8 @@
 /**
  * Counting what people look at: a flight answer, a plan, a fleet list
- * with its hangar and the hangar's replay, the newly-equipped log, and an
- * airline homepage's first steps before an answer. The page's own script
+ * with its hangar, the hangar's replay and the steps a visit takes from it,
+ * the newly-equipped log, and an airline homepage's first steps before an
+ * answer. The page's own script
  * sends one short line once the answer is on a screen
  * (src/client/view-count.ts), so the count does not
  * move with where the answer was drawn: by the server, by a live re-check,
@@ -30,6 +31,7 @@ import {
   normalizeAnswerLine,
   normalizeExtensionLineAction,
   normalizeFleetPart,
+  normalizeFleetStepWord,
   normalizeHangarReplayAction,
   normalizeHomeArrival,
   normalizeHomeStepWord,
@@ -113,6 +115,13 @@ export function readViewLine(
     const screen = normalizeScreenWidth(words[1]);
     return screen ? { counter: COUNTERS.FLEET_PAGE_VIEW, tags: { part, screen } } : null;
   }
+  const fleetStep = words.length === 2 ? normalizeFleetStepWord(words[0]) : null;
+  if (fleetStep) {
+    const screen = normalizeScreenWidth(words[1]);
+    return screen
+      ? { counter: COUNTERS.FLEET_PAGE_STEP, tags: { action: fleetStep, screen } }
+      : null;
+  }
   return null;
 }
 
@@ -120,6 +129,7 @@ export function readViewLine(
  * POST /static/seen/tap with the body "{answer|nodate|recent} {kind}",
  * "plan {via} {found}", "next {shown|opened} {no|odds}", "ext {shown|opened}"
  * "{fleet|hangar|likely} {narrow|wide}", "installs {narrow|wide}",
+ * "{flchip|flcheck|flfree|flfocus|flsent|flmiss} {narrow|wide}",
  * "loglikely {narrow|wide}",
  * "{homeview|homefocus|hometyped|homesent|homedown|routefocus|routesent}
  * {narrow|wide}[ {arrival}]" or

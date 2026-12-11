@@ -16,6 +16,7 @@ import type {
   AnswerKind,
   ExtensionLineAction,
   FleetPart,
+  FleetStepWord,
   HangarReplayAction,
   HomeArrival,
   HomeStepWord,
@@ -232,6 +233,11 @@ export function arrivedAnswerView(
 /** A part of a fleet list on the screen: the page, or its hangar. */
 export function countFleetView(part: FleetPart, screen: ScreenWidth): void {
   send(`${part} ${screen}`);
+}
+
+/** A step a fleet list's visit took from it (src/client/fleet-steps.ts). */
+export function countFleetStep(word: FleetStepWord, screen: ScreenWidth): void {
+  send(`${word} ${screen}`);
 }
 
 /**
