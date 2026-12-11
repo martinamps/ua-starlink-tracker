@@ -888,12 +888,14 @@ describe("/api/fleet-discovery splits pending tails by the same rule", () => {
   test("the keys it had keep their names and order", async () => {
     const f = pendingFleet();
     const body = await jsonOf(createApp(f.db), "/api/fleet-discovery", UA);
+    // New keys go after them.
     expect(Object.keys(body)).toEqual([
       "discovered_not_in_spreadsheet",
       "spreadsheet_cache",
       "verification",
       "pending_checkable_sample",
       "pending_no_flights_sample",
+      "pending_sighted_sample",
     ]);
     f.db.close();
   });

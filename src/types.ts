@@ -176,6 +176,8 @@ export interface FleetAircraft {
   rts_until?: number | null;
   adsb_last_airborne?: number | null;
   gap_pulled_at?: number | null;
+  /** 1 while the row stands on our own sightings alone (sighted-tails.ts). */
+  sighting_only?: number | null;
 }
 
 // ============ /fleet page data ============

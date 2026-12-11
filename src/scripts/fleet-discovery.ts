@@ -65,10 +65,11 @@ import { debug, info, error as logError, warn } from "../utils/logger";
 import { notifyNewStarlinkPlane } from "../utils/notify";
 import { pingIndexNow } from "./indexnow";
 import {
-  type UnitedCheckClass,
+  type JobCheckClass,
   claimUnitedCheck,
   doneReadingTail,
   endUnitedCheck,
+  gateOf,
   recordUnitedCheckHeld,
   startReadingTail,
   unitedBudgetState,
@@ -383,8 +384,13 @@ export interface VerifyPlaneDeps {
   getFlights?: typeof getUpcomingFlightsForPlane;
 }
 
-/** A settled-Starlink tail is re-confirmed; any other tail is one a check could settle. */
-function budgetClassOf(db: Database, plane: FleetAircraft): Exclude<UnitedCheckClass, "manual"> {
+/**
+ * A tail no list names yet, held on our own sightings alone, waits behind
+ * every listed tail (united-check-budget.ts); a settled-Starlink tail is
+ * re-confirmed; any other tail is one a check could settle.
+ */
+function budgetClassOf(db: Database, plane: FleetAircraft): JobCheckClass {
+  if (plane.sighting_only === 1) return "sighted";
   return isSettledStarlink(db, plane.tail_number, "UA") ? "reconfirm" : "settle";
 }
 
@@ -692,7 +698,7 @@ export async function runDiscoveryBatch(
   /** Turns put off unspent: a settled tail the verifier had just confirmed, or a tail read within the last half day. */
   deferred: number;
   /** The class the check budget refused, when this batch checked nothing because of it. */
-  held: "settle" | "reconfirm" | null;
+  held: JobCheckClass | null;
 }> {
   const stats = {
     checked: 0,
@@ -701,7 +707,7 @@ export async function runDiscoveryBatch(
     errors: 0,
     noFlights: 0,
     deferred: 0,
-    held: null as "settle" | "reconfirm" | null,
+    held: null as JobCheckClass | null,
   };
   const verify = async (plane: FleetAircraft) => {
     const result = await verifyPlane(db, plane, deps);
@@ -733,7 +739,7 @@ export async function runDiscoveryBatch(
    * batch: the tick that would have checked it checks nothing, so no other
    * plane is reached sooner for it.
    */
-  const alreadyRead = (plane: FleetAircraft, budgetClass: "settle" | "reconfirm"): boolean => {
+  const alreadyRead = (plane: FleetAircraft, budgetClass: JobCheckClass): boolean => {
     if (budgetClass === "reconfirm" && verifierHasItCovered(db, plane)) {
       deferConfirmedRecheck(db, plane.tail_number);
       skipped("verifier_fresh", plane);
@@ -748,7 +754,7 @@ export async function runDiscoveryBatch(
       return true;
     }
     const notBefore =
-      budgetClass === "settle"
+      budgetClass !== "reconfirm"
         ? settleReadNotBefore(db, plane, UNITED_SOURCE, JUST_READ_SECS)
         : null;
     if (notBefore !== null) {
@@ -781,14 +787,14 @@ export async function runDiscoveryBatch(
     return stats;
   }
 
-  let held: "settle" | "reconfirm" | null = null;
+  let held: JobCheckClass | null = null;
   for (const plane of planes) {
     // The verifier is reading it this moment: its row decides the next tick.
     if (!startReadingTail(plane.tail_number)) continue;
     try {
       const budgetClass = budgetClassOf(db, plane);
       if (alreadyRead(plane, budgetClass)) continue;
-      if (!unitedBudgetState(db).open[budgetClass]) {
+      if (!unitedBudgetState(db).open[gateOf(budgetClass)]) {
         held ??= budgetClass;
         continue;
       }
@@ -799,11 +805,15 @@ export async function runDiscoveryBatch(
   }
 
   // The queue puts unknown and negative tails first, but a confirmed tail that
-  // is not settled sorts among the settled ones. When re-confirmations were
-  // all this batch found and the budget is closed to them, the first tail a
-  // check could still settle goes in their place.
-  if (held === "reconfirm" && stats.checked === 0 && stats.deferred === 0) {
-    const [unsettled] = getNextPlanesToVerify(db, 1, "UA", undefined, { unsettledOnly: true });
+  // is not settled sorts among the settled ones, and a sighted tail ahead of
+  // listed negatives. When such turns were all this batch found and the
+  // budget is closed to them, the first listed tail a check could still
+  // settle goes in their place.
+  if (held !== null && held !== "settle" && stats.checked === 0 && stats.deferred === 0) {
+    const [unsettled] = getNextPlanesToVerify(db, 1, "UA", undefined, {
+      unsettledOnly: true,
+      listedOnly: true,
+    });
     if (unsettled && unitedBudgetState(db).open.settle && startReadingTail(unsettled.tail_number)) {
       try {
         if (!alreadyRead(unsettled, "settle")) {

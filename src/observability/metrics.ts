@@ -37,7 +37,8 @@
  *                    status:shed and flight_lookup.untracked only
  *                    (classifyLookupCaller; mcp from the route)          (5)
  *   job, class:      united_check.held only: verifier | discovery, and
- *                    settle | reconfirm (closed unions in united-check-budget.ts) (2, 2);
+ *                    settle | reconfirm | sighted (closed unions in
+ *                    united-check-budget.ts; sighted is discovery's alone) (2, 3);
  *                    united_check.due_no_flight carries class alone
  *   bucket:          api | mcp | page — http.rate_limited only (the limiter's meter) (3)
  *   key_kind:        v4 | v6_64 | v6_addr | other — http.rate_limited and
