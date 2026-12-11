@@ -115,7 +115,8 @@
  *                    fleet_page.hangar_replay: started | linked |
  *                    finished (normalizeHangarReplayAction)              (3)
  *                    home_page.step: shown | focused | typed | sent |
- *                    scrolled (normalizeHomeStepWord)                    (5)
+ *                    scrolled | route_focused | route_sent
+ *                    (normalizeHomeStepWord)                             (7)
  *   answer:          flight_answer.view: yes | no | likely | unknown |
  *                    not_found (normalizeAnswerKind)                     (5)
  *   via:             plan.view: link | form (normalizePlanVia)           (2)
@@ -126,6 +127,10 @@
  *   screen:          fleet_page.view, home_page.step: narrow | wide
  *                    (normalizeScreenWidth)                              (2)
  *   source:          source.* metrics only: SourceId in database/source-health.ts (17).
+ *                    home_page.step: how the visit arrived, search |
+ *                    assistant | social | link | extension | opensearch |
+ *                    other | own | direct (normalizeHomeArrival; homeArrival
+ *                    in landing.ts)                                    (9)
  *                    (scraper.sync and others carry their own `source` values)
  *   kind:            source.failure: error | timeout | blocked | empty | refused |
  *                    partial                                         (6);
@@ -160,8 +165,10 @@ import {
   type FleetPart,
   type FlownSaid,
   HANGAR_REPLAY_ACTIONS,
+  HOME_ARRIVALS,
   HOME_STEP_WORDS,
   type HangarReplayAction,
+  type HomeArrival,
   type HomeStep,
   PLAN_FOUNDS,
   PLAN_VIAS,
@@ -1294,6 +1301,12 @@ export function normalizeHomeStepWord(raw: string | null | undefined): HomeStep 
     : null;
 }
 
+// home_page.step's `source`: the arrival word the homepage carried and its
+// beacon sent back; any other text is refused.
+export function normalizeHomeArrival(raw: string | null | undefined): HomeArrival | null {
+  return HOME_ARRIVALS.find((a) => a === raw) ?? null;
+}
+
 // fleet_page.hangar_replay (server/view-count.ts): a word a browser sends.
 export function normalizeHangarReplayAction(
   raw: string | null | undefined
@@ -1793,8 +1806,12 @@ export const COUNTERS = {
   //   (client/view-count.ts watchHomeSteps) — tags: airline, action (shown:
   //   the page on a screen; focused: its flight-number field taken up;
   //   typed: a first character in it; sent: the form sent with a number;
-  //   scrolled: the page scrolled half a screen), screen (narrow: under
-  //   768 px; wide). Each at most once a page view, on a fresh arrival only,
+  //   scrolled: the page scrolled half a screen; route_focused: an airport
+  //   box of the route search under the form taken up; route_sent: that
+  //   search sent with both boxes filled), screen (narrow: under 768 px;
+  //   wide), source (how the visit arrived: the page request's visit_source
+  //   cut to nine words by homeArrival in landing.ts; absent on a line from
+  //   a page served before the word was). Each at most once a page view, on a fresh arrival only,
   //   like fleet_page.view; the hub's homepage, which answers in place, sends
   //   none. Focused over shown is the share that starts a flight check, typed
   //   over focused the share with a number to give, sent over typed the share

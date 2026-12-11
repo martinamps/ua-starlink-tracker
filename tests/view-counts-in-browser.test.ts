@@ -90,6 +90,8 @@ async function open(
     before?: () => void;
     /** Answers the page's live re-check in place of the server's lookup. */
     recheck?: (route: Route) => Promise<void>;
+    /** The page that sent the visitor, as the browser's Referer. */
+    referer?: string;
   } = {}
 ): Promise<Opened> {
   const context = await (opts.by ?? browser).newContext({
@@ -108,7 +110,7 @@ async function open(
   if (opts.recheck) await context.route("**/api/check-flight?*", opts.recheck);
   if (opts.before) await context.addInitScript(opts.before);
   const page = await context.newPage();
-  await page.goto(`${origin[site]}${path}`, { waitUntil: "load" });
+  await page.goto(`${origin[site]}${path}`, { waitUntil: "load", referer: opts.referer });
   return { page, context, close: () => context.close() };
 }
 
@@ -765,10 +767,12 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "counts sent by a browser", () =>
 
   describe("a homepage visit's first steps", () => {
     const steps = () => counted(COUNTERS.HOME_PAGE_STEP);
-    const step = (airline: string, action: string, screen: string) => ({
+    // An address opened by the test is one typed in: no referrer, Sec-Fetch-Site none.
+    const step = (airline: string, action: string, screen: string, source = "direct") => ({
       airline,
       action,
       screen,
+      source,
     });
 
     flow("on a phone: the page, the field, a number and the form sent, each once", async () => {
@@ -860,6 +864,77 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "counts sent by a browser", () =>
           expect(steps()).toEqual([]);
         } finally {
           await hub.close();
+        }
+      }
+    );
+
+    flow("a visit from a search engine carries search on every step", async () => {
+      const t = await open("united", "/", { referer: "https://www.google.com/" });
+      try {
+        await t.page.locator("#home-flight-search-number").click();
+        await t.page.locator("#home-flight-search-number").pressSequentially("1932");
+        await settle(t.page);
+        expect(steps()).toEqual([
+          step("united", "shown", "wide", "search"),
+          step("united", "focused", "wide", "search"),
+          step("united", "typed", "wide", "search"),
+        ]);
+        // The browser sent its referrer to the page, never to the count.
+        expect(lastBeacon?.get("referer") ?? null).toBeNull();
+      } finally {
+        await t.close();
+      }
+    });
+
+    flow("a click from one of the site's own pages is own", async () => {
+      const t = await open("united", "/methodology");
+      try {
+        await Promise.all([
+          t.page.waitForURL(`${origin.united}/`),
+          t.page.evaluate(() => window.location.assign("/")),
+        ]);
+        await t.page.waitForLoadState("load");
+        await settle(t.page);
+        expect(steps()).toEqual([step("united", "shown", "wide", "own")]);
+      } finally {
+        await t.close();
+      }
+    });
+
+    flow(
+      "United's route search: a box taken up, then the search sent with both filled",
+      async () => {
+        const t = await open("united", "/", { touch: true });
+        try {
+          const from = t.page.locator("#home-route-origin");
+          const to = t.page.locator("#home-route-destination");
+          const find = t.page.locator("#home-route-search").locator('[type="submit"]');
+          await from.scrollIntoViewIfNeeded();
+          await from.tap();
+          await to.tap();
+          await settle(t.page);
+          expect(steps()).toEqual([
+            step("united", "shown", "narrow"),
+            step("united", "route_focused", "narrow"),
+          ]);
+          // One box empty: not sent.
+          await from.fill("DEN");
+          await find.tap();
+          await settle(t.page);
+          expect(steps()).toHaveLength(2);
+          await to.fill("ORD");
+          await find.tap();
+          await settle(t.page);
+          expect(steps()).toEqual([
+            step("united", "shown", "narrow"),
+            step("united", "route_focused", "narrow"),
+            step("united", "route_sent", "narrow"),
+          ]);
+          // The flight form's steps are its own: none of them was sent.
+          expect(steps().filter((s) => s.action === "focused" || s.action === "sent")).toEqual([]);
+          expect(asked.filter((a) => /DEN|ORD/.test(a) && a.startsWith("POST"))).toEqual([]);
+        } finally {
+          await t.close();
         }
       }
     );

@@ -17,13 +17,18 @@ import type {
   ExtensionLineAction,
   FleetPart,
   HangarReplayAction,
+  HomeArrival,
   HomeStepWord,
   PlanVia,
   RouteLineAction,
   RouteLineAnswer,
   ScreenWidth,
 } from "../observability/view-words";
-import { INSTALL_LOG_LIKELY_WORD, INSTALL_LOG_WORD } from "../observability/view-words";
+import {
+  HOME_ARRIVALS,
+  INSTALL_LOG_LIKELY_WORD,
+  INSTALL_LOG_WORD,
+} from "../observability/view-words";
 import type { AnswerTone } from "./flight-answer";
 
 export type { AnswerKind };
@@ -311,27 +316,44 @@ export function watchFleetViews(
  * the count above it are then half gone. */
 export const HOME_DOWN_SHARE = 0.5;
 
+/** The arrival word the server wrote around the homepage's flight form
+ * (data-arrival), or null where there is none or it is not one of the words. */
+function homeArrivalOf(form: Element): HomeArrival | null {
+  const word = form.closest<HTMLElement>("[data-arrival]")?.dataset.arrival;
+  return HOME_ARRIVALS.find((a) => a === word) ?? null;
+}
+
 /**
  * An airline homepage's first steps, on a fresh arrival: the page, the first
  * time it is on a screen; after that, each once, its flight-number field
  * taken up, a first character in it, the form sent with a number in it, and
  * the page scrolled HOME_DOWN_SHARE of a screen. A later step sends the ones
  * before it that went unseen (a paste into a field already holding focus), so
- * sent is never more than typed, nor typed more than focused. `screen` is read
- * when the page is looked at, and every step carries that word. Only whether
- * the field is empty is read, never what is in it. With no such form it counts
- * nothing: the hub's homepage answers in place.
+ * sent is never more than typed, nor typed more than focused. Where the page
+ * has a route search under the form (`route`), either of its airport boxes
+ * taken up and the search sent with both boxes filled are two more steps, on
+ * the same rule. `screen` is read when the page is looked at, and every step
+ * carries that word, then the visit's arrival word where the page carries one
+ * (homeArrivalOf). Only whether a field is empty is read, never what is in
+ * it. With no such form it counts nothing: the hub's homepage answers in
+ * place.
  */
-export function watchHomeSteps(form: HTMLFormElement | null, narrow: () => boolean): void {
+export function watchHomeSteps(
+  form: HTMLFormElement | null,
+  narrow: () => boolean,
+  route: HTMLFormElement | null = null
+): void {
   const field = form?.querySelector<HTMLInputElement>('input[name="flight_number"]');
   if (!form || !field || !fresh()) return;
   onceLookedAt(() => {
     const screen: ScreenWidth = narrow() ? "narrow" : "wide";
+    const arrival = homeArrivalOf(form);
+    const tail = arrival ? `${screen} ${arrival}` : screen;
     const sent = new Set<HomeStepWord>();
     const step = (word: HomeStepWord) => {
       if (sent.has(word)) return;
       sent.add(word);
-      send(`${word} ${screen}`);
+      send(`${word} ${tail}`);
     };
     const focused = () => step("homefocus");
     const typed = () => {
@@ -356,8 +378,30 @@ export function watchHomeSteps(form: HTMLFormElement | null, narrow: () => boole
         step("homedown");
       };
       window.addEventListener("scroll", down, { passive: true });
+      watchRouteSteps(route, step);
     } catch {
       // The view is counted; the steps after it are not.
     }
+  });
+}
+
+/** The route search's two steps: a box taken up, and the search sent with
+ * both boxes filled (focused first, where it went unseen). */
+function watchRouteSteps(route: HTMLFormElement | null, step: (word: HomeStepWord) => void): void {
+  const boxes = route
+    ? [
+        ...route.querySelectorAll<HTMLInputElement>(
+          'input[name="origin"], input[name="destination"]'
+        ),
+      ]
+    : [];
+  if (!route || boxes.length !== 2) return;
+  const focused = () => step("routefocus");
+  if (boxes.some((b) => document.activeElement === b)) focused();
+  for (const box of boxes) box.addEventListener("focus", focused);
+  route.addEventListener("submit", () => {
+    if (boxes.some((b) => !b.value.trim())) return;
+    focused();
+    step("routesent");
   });
 }

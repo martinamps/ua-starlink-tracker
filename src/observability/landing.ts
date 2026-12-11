@@ -19,6 +19,7 @@
 
 import { AIRLINE_FACTS } from "../airlines/rollout-facts";
 import type { VisitSource } from "./metrics";
+import type { HomeArrival } from "./view-words";
 
 /** The route tags that serve an HTML page. Every other route (the API,
  * assets, feeds, robots, sitemaps, the calendar) is never a landing. */
@@ -72,6 +73,28 @@ export function landingSource(visit: VisitSource | string): LandingSource | null
   if (visit === "extension-link") return "extension";
   if (visit === "social" || visit.startsWith("social-")) return "social";
   return null;
+}
+
+// Every landing source is a homepage arrival word too, by type.
+const LANDING_IS_HOME_ARRIVAL: Record<LandingSource, HomeArrival> = {
+  search: "search",
+  assistant: "assistant",
+  social: "social",
+  link: "link",
+  extension: "extension",
+  opensearch: "opensearch",
+  other: "other",
+};
+
+/** `visit_source` → a homepage step's `source`: the landing source where the
+ * visit is an outside arrival; else `own` for a click from this site's own
+ * pages, `direct` for a visit that named nowhere (typed, a bookmark, an app,
+ * or no signal at all), and `other` for the rest (a calendar event's link). */
+export function homeArrival(visit: VisitSource | string): HomeArrival {
+  const landing = landingSource(visit);
+  if (landing) return LANDING_IS_HOME_ARRIVAL[landing];
+  if (visit === "own") return "own";
+  return visit === "direct" || visit === "none" ? "direct" : "other";
 }
 
 const PAGE_WORDS = [
