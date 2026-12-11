@@ -130,6 +130,7 @@ import {
   formatFactDate,
   latestFactDate,
 } from "../airlines/rollout-facts";
+import { markSisterLinks } from "../airlines/sister-links";
 import { rolloutTargets } from "../airlines/targets";
 import {
   qatarOperatedAnswer,
@@ -787,7 +788,7 @@ async function notFound(
     ...brandMetadata(site.brand),
     siteTitle: `${notFoundCopy(site, kind).title} | ${site.brand.title}`,
     stylesheetTag: currentStylesheetTag(),
-    html: markup,
+    html: markSisterLinks(markup, site.canonicalHost),
   });
   return html(body, 404, SECURITY_HEADERS.notFound);
 }
@@ -4406,7 +4407,7 @@ function buildBaseTemplateVars(
     ...statVars,
     socialImagePath: resolveSocialImage(brand),
     stylesheetTag: currentStylesheetTag(),
-    html: reactHtml,
+    html: markSisterLinks(reactHtml, site.canonicalHost),
     host: site.canonicalHost,
     canonicalPath: escapeHtmlAttr(canonicalPath),
     canonicalUrl: escapeHtmlAttr(`https://${site.canonicalHost}${canonicalPath}`),

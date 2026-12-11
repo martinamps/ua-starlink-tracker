@@ -121,12 +121,33 @@ describe("classifyVisitSource", () => {
     }
   });
 
-  test("our own hosts refer to each other as own, by referrer, origin or fetch metadata", () => {
-    expect(source("/fleet", { Referer: `https://${HUB_HOST}/airlines` })).toBe("own");
-    expect(source("/fleet", { Referer: "https://www.alaskastarlinktracker.com/" })).toBe("own");
+  test("this site's own host reads own, by referrer, origin or fetch metadata", () => {
+    expect(source("/fleet", { Referer: `https://${UA_HOST}/airlines` })).toBe("own");
+    expect(source("/fleet", { Referer: `https://www.${UA_HOST}/` })).toBe("own");
     expect(source("/api/passenger-probe", { Origin: `https://${UA_HOST}` })).toBe("own");
     expect(source("/api/check-flight", { "Sec-Fetch-Site": "same-origin" })).toBe("own");
     expect(source("/", { "Sec-Fetch-Site": "same-site" })).toBe("own");
+  });
+
+  test("another of our sites reads sister: the origin alone, as a link between our sites sends it", () => {
+    // What a hub fleet-list click sends: Referrer-Policy strict-origin on a
+    // cross-site navigation, so Sec-Fetch-Site is cross-site.
+    const hop = { Referer: `https://${HUB_HOST}/`, "Sec-Fetch-Site": "cross-site" };
+    expect(source("/fleet/N37502", hop)).toBe("sister");
+    expect(source("/fleet", { Referer: "https://www.alaskastarlinktracker.com/" })).toBe("sister");
+    expect(source("/api/check-flight", { Origin: `https://${HUB_HOST}` })).toBe("sister");
+    // The same click with no referrer, as before links carried our origin.
+    expect(source("/fleet/N37502", { "Sec-Fetch-Site": "cross-site" })).toBe("other");
+    // Judged against the Host the request was served on, as dispatch resolves it.
+    const onHub = new URL(`https://${HUB_HOST}/fleet`);
+    const fromUa = new Request(onHub, {
+      headers: { Host: HUB_HOST, Referer: `https://${UA_HOST}/` },
+    });
+    expect(classifyVisitSource(fromUa, onHub, "browser")).toBe("sister");
+    const fromHub = new Request(onHub, {
+      headers: { Host: HUB_HOST, Referer: `https://${HUB_HOST}/` },
+    });
+    expect(classifyVisitSource(fromHub, onHub, "browser")).toBe("own");
   });
 
   test("utm_source counts only for what it names, and never as search", () => {
@@ -167,7 +188,8 @@ describe("classifyVisitSource", () => {
     // Copied on: a named search, social or own referrer outranks the mark.
     expect(source(flight, { Referer: "https://www.reddit.com/" })).toBe("social-reddit");
     expect(source(flight, { Referer: "https://www.google.com/" })).toBe("search");
-    expect(source(flight, { Referer: `https://${HUB_HOST}/` })).toBe("own");
+    expect(source(flight, { Referer: `https://${UA_HOST}/` })).toBe("own");
+    expect(source(flight, { Referer: `https://${HUB_HOST}/` })).toBe("sister");
     // An unnamed referrer says nothing against it.
     expect(source(flight, { Referer: "https://example.org/" })).toBe("mcp-link");
     expect(source(flight, {}, "extension")).toBe("extension");
@@ -271,7 +293,8 @@ describe("classifyVisitSource", () => {
     const both = "/check-flight/UA1?utm_source=mcp&utm_source=chatgpt.com";
     expect(source(both, { Referer: "https://www.reddit.com/" })).toBe("social-reddit");
     expect(source(both, { Referer: "https://www.google.com/" })).toBe("search");
-    expect(source(both, { Referer: `https://${HUB_HOST}/` })).toBe("own");
+    expect(source(both, { Referer: `https://${UA_HOST}/` })).toBe("own");
+    expect(source(both, { Referer: `https://${HUB_HOST}/` })).toBe("sister");
     expect(source(both, {}, "extension")).toBe("extension");
     // The mark replaced, not kept: nothing in the address says it was our link.
     expect(source("/check-flight/UA1?utm_source=chatgpt.com")).toBe("assistant");
@@ -407,7 +430,7 @@ describe("the network behind a social arrival", () => {
   test("the set holds social, one value per network, and nothing else that starts with social", () => {
     const social = VISIT_SOURCES.filter((v) => v.startsWith("social"));
     expect([...social].sort()).toEqual(["social", ...NETWORKS.map((n) => `social-${n}`)].sort());
-    expect(VISIT_SOURCES.length).toBe(22);
+    expect(VISIT_SOURCES.length).toBe(23);
     for (const value of VISIT_SOURCES) expect(value).toMatch(/^[a-z-]{3,17}$/);
   });
 
@@ -723,7 +746,8 @@ describe("the network behind a social arrival", () => {
       ["/", { Referer: "https://chatgpt.com/" }, "assistant"],
       ["/check-flight/UA1?utm_source=mcp", {}, "mcp-link"],
       ["/?utm_source=cal", {}, "calendar"],
-      ["/", { Referer: `https://${HUB_HOST}/` }, "own"],
+      ["/", { Referer: `https://${UA_HOST}/` }, "own"],
+      ["/", { Referer: `https://${HUB_HOST}/` }, "sister"],
       ["/", { Referer: "https://www.milepoint.com/" }, "other"],
       ["/", { Referer: "https://www.airliners.net/forum/" }, "other"],
       ["/", { Referer: "https://mastodon.social/" }, "other"],

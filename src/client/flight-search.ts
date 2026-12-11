@@ -8,6 +8,7 @@ import {
   canonicalFlightFor,
   canonicalFlightInput,
 } from "../airlines/flight-input";
+import { sisterLinkAttr } from "../airlines/sister-links";
 import { longDate, probLabel, shareLabel, shortDate } from "../components/ui/format";
 import { esc } from "./esc";
 import { shareControlHtml } from "./share";
@@ -155,7 +156,7 @@ export function airlineInfoHtml(info: AirlineInfo): string {
     info.date_passed ? `<p class="mt-1 text-secondary">${esc(info.date_passed)}</p>` : "",
     `<span class="mt-2 block text-muted">${esc(info.caveat)}</span>`,
     how,
-    `<a href="${esc(info.page)}" class="mt-1 block py-2 text-accent hover:underline">${esc(info.airline)} and Starlink: every dated fact →</a>`,
+    `<a href="${esc(info.page)}"${sisterLinkAttr(info.page)} class="mt-1 block py-2 text-accent hover:underline">${esc(info.airline)} and Starlink: every dated fact →</a>`,
   ].join("");
 }
 
@@ -301,7 +302,7 @@ export function checkPageLink(
 ): string {
   const page = checkPageHref(d, pages, raw, date);
   if (!page) return "";
-  return `<a href="${esc(page.href)}" class="mt-1 block py-2 text-accent hover:underline">See ${esc(page.fn)} on ${esc(page.site)} →</a>`;
+  return `<a href="${esc(page.href)}"${sisterLinkAttr(page.href)} class="mt-1 block py-2 text-accent hover:underline">See ${esc(page.fn)} on ${esc(page.site)} →</a>`;
 }
 
 /**

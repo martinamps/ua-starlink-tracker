@@ -59,11 +59,15 @@ export type LandingSource = (typeof LANDING_SOURCES)[number];
  * `social`; `mcp-link` is `link`; `extension-link`, a click on the Chrome
  * extension's badge, is `extension`. `opensearch` is a search typed in a
  * browser's address bar after the browser added our site as a search engine:
- * it stands in for the search visit that person used to make, so it counts. */
+ * it stands in for the search visit that person used to make, so it counts.
+ * `sister`, a click from another of our sites, stays `other`, where those
+ * clicks counted before they carried our origin, and `landing.referrer` names
+ * which of our sites sent it. */
 export function landingSource(visit: VisitSource | string): LandingSource | null {
   if (visit === "search" || visit === "assistant" || visit === "other" || visit === "opensearch") {
     return visit;
   }
+  if (visit === "sister") return "other";
   if (visit === "mcp-link") return "link";
   if (visit === "extension-link") return "extension";
   if (visit === "social" || visit.startsWith("social-")) return "social";
