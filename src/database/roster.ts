@@ -45,12 +45,19 @@ export function fleetRoster(db: Database, airline: AirlineFilter): RosterTail[] 
   return requestMemo(db, `fleetRoster:${scope ?? "*"}`, () => readFleetRoster(db, airline)).slice();
 }
 
+/**
+ * A row that stands only on our own sightings of the tail on a United number
+ * (sighted-tails.ts) is there so discovery can read it, not to grow the
+ * denominator: it joins the roster once FR24's list or the sheet names it, or
+ * once it is equipped, when it counts on both sides like any find.
+ */
 function readFleetRoster(db: Database, airline: AirlineFilter): RosterTail[] {
   const q = withAirline(
     `SELECT uf.airline, uf.tail_number, uf.aircraft_type, uf.fleet, uf.operated_by,
             uf.starlink_status, uf.verified_wifi, uf.verified_at,
             ${tailEquippedSql("uf.tail_number", "uf.airline")} AS equipped,
-            ${listedVerifiedSql("uf.tail_number", "uf.airline")} AS listed_verified
+            ${listedVerifiedSql("uf.tail_number", "uf.airline")} AS listed_verified,
+            uf.sighting_only
      FROM united_fleet uf WHERE 1=1`,
     airline,
     "uf"
@@ -59,14 +66,17 @@ function readFleetRoster(db: Database, airline: AirlineFilter): RosterTail[] {
     Omit<RosterTail, "family" | "equipped" | "listedVerified"> & {
       equipped: number;
       listed_verified: number;
+      sighting_only: number | null;
     }
   >;
-  return rows.map((r) => ({
-    ...r,
-    family: normalizeAircraftType(r.aircraft_type),
-    equipped: r.equipped === 1,
-    listedVerified: r.listed_verified === 1,
-  }));
+  return rows
+    .filter((r) => r.sighting_only !== 1 || r.equipped === 1)
+    .map(({ sighting_only: _, ...r }) => ({
+      ...r,
+      family: normalizeAircraftType(r.aircraft_type),
+      equipped: r.equipped === 1,
+      listedVerified: r.listed_verified === 1,
+    }));
 }
 
 /** The denominator: roster tails inside the airline's Starlink programme. */
