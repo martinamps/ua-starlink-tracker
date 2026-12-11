@@ -783,6 +783,26 @@ and `/api/plan-route` do.
   fit line that no list names) with at least 100 px of it, or all of it, on a
   screen, once per view; folded on a phone, that is its heading. `likely`
   over `fleet` is how many visits reach the list.
+- `fleet_page.step` (tags: `airline`, `action`, `screen`): what a fleet list
+  visit did next, body `flchip|flcheck|flfree|flfocus|flsent|flmiss
+  narrow|wide`, each word at most once a view and only on a fresh arrival,
+  like `fleet_page.view` (`src/client/fleet-steps.ts`). `action:chip`
+  (`flchip`) is a type chip under the count followed, to its type page or,
+  on a site with none, to its block of squares; `check` (`flcheck`) the "Check
+  your flight" link followed; `free` (`flfree`) the "Starlink is free for …"
+  link followed (United's list alone carries those two); `focused`
+  (`flfocus`) the find box taken up; `sent` (`flsent`) the box sent with
+  something typed, which sends `focused` first where it went unseen;
+  `missed` (`flmiss`) the page arrived as the box's answer and matched
+  nothing (an empty box is no search). A followed link is a tap, a click or
+  a middle click. `screen` is read as `fleet_page.view` reads it, so each
+  step over `fleet_page.view{part:fleet}` on the same `screen` is the share
+  of list visits that took that way on, and `missed` over `sent` how often
+  the box found nothing; a box that found one thing went straight to its
+  page, and one that found several lists them on the list again. A search's
+  answer page is a fresh view of the list too, so it adds one
+  `part:fleet` per list or miss shown. Nothing typed is read but whether the
+  box is empty.
 - `newly_equipped.view` (tags: `airline`, `screen`, and `part` on the likely
   list's count only): the newly-equipped log
   (`/newly-equipped`) on a screen, body `installs narrow|wide`, once per

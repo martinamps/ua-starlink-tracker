@@ -108,6 +108,9 @@
  *                    dated answer (normalizeAnswerLine)              (2)
  *   action:          share.control: shown | sheet | copy (normalizeShareAction) (3)
  *                    recent.checks: shown | opened | cleared (normalizeRecentAction) (3)
+ *                    fleet_page.step: chip | check | free | focused |
+ *                    sent | missed (normalizeFleetStepWord), with a
+ *                    screen tag as fleet_page.view's                     (6)
  *                    flight_answer.extension_line: shown | opened
  *                    (normalizeExtensionLineAction)                      (2)
  *                    flight_notice: subscribed | unsubscribed | sent | gone |
@@ -156,8 +159,10 @@ import {
   EXTENSION_LINE_ACTIONS,
   type ExtensionLineAction,
   FLEET_PARTS,
+  FLEET_STEP_WORDS,
   FLOWN_SAID,
   type FleetPart,
+  type FleetStep,
   type FlownSaid,
   HANGAR_REPLAY_ACTIONS,
   HOME_STEP_WORDS,
@@ -1282,6 +1287,14 @@ export function normalizeFleetPart(raw: string | null | undefined): FleetPart | 
   return FLEET_PARTS.find((p) => p === raw) ?? null;
 }
 
+// fleet_page.step (server/view-count.ts): a fleet list beacon's first word as
+// its `action` tag; any other text is refused, never counted.
+export function normalizeFleetStepWord(raw: string | null | undefined): FleetStep | null {
+  return raw && Object.hasOwn(FLEET_STEP_WORDS, raw)
+    ? FLEET_STEP_WORDS[raw as keyof typeof FLEET_STEP_WORDS]
+    : null;
+}
+
 export function normalizeScreenWidth(raw: string | null | undefined): ScreenWidth | null {
   return SCREEN_WIDTHS.find((w) => w === raw) ?? null;
 }
@@ -1789,6 +1802,17 @@ export const COUNTERS = {
   //   screen. Fresh arrivals only, like flight_answer.view. Never the page,
   //   a tail or the visitor.
   FLEET_PAGE_VIEW: "fleet_page.view",
+  // What a fleet list's visit did next (client/view-count.ts
+  //   watchFleetSteps) — tags: airline, action (chip: a type chip under the
+  //   count tapped; check: its "Check your flight" link tapped; free: its
+  //   "Starlink is free for …" link tapped; focused: the find box taken up;
+  //   sent: the box sent with something typed; missed: the page arrived as the
+  //   box's answer and it matched nothing), screen (narrow | wide, as
+  //   fleet_page.view). Each at most once a page view, on a fresh arrival
+  //   only. Each over fleet_page.view part:fleet on the same screen is how
+  //   many visits took that way on; missed over sent is how often the box
+  //   found nothing. Never what was typed, the type, the page or the visitor.
+  FLEET_PAGE_STEP: "fleet_page.step",
   // A visit to an airline site's homepage before any answer
   //   (client/view-count.ts watchHomeSteps) — tags: airline, action (shown:
   //   the page on a screen; focused: its flight-number field taken up;
