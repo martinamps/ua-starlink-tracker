@@ -6907,6 +6907,15 @@ export function settleReadNotBefore(
       )
       .get(plane.tail_number, source) as { has_starlink: number } | null;
     if (before?.has_starlink === 1) return null;
+    // The second reading the two-read rule waits on goes on the tail's next
+    // flight: the turn discovery planned for it (once the first reading's
+    // flight has landed) comes due well inside the half day, and the flight
+    // pick passes over the departure the first reading looked at. Held to
+    // the daily pace here, that turn waited 24 hours for nothing.
+    if (source === "united" && last.checked_at <= now - SAME_LOOK_SECS) {
+      const awaited = awaitingSecondRead(db, plane.tail_number);
+      if (awaited && awaited.readAt === last.checked_at && knowsDeparture(awaited)) return null;
+    }
   }
   const settled = consensusToFleetStatus(
     computeWifiConsensus(db, plane.tail_number, { sources: OBSERVED_WIFI_SOURCES, airline: "UA" })
@@ -6924,7 +6933,79 @@ export function settleReadNotBefore(
  * are one look at the same page: N94750 was read 30 seconds apart and N32404
  * 20 minutes apart (3 to 5 Dec 2026), both times as Viasat.
  */
-const SAME_LOOK_SECS = 3600;
+export const SAME_LOOK_SECS = 3600;
+
+/**
+ * The one reading the two-read rule waits on, on a tail the sheet does not
+ * list: no count includes the tail, and its 30-day window holds this single
+ * clean reading, Starlink. The next reading is the one that can settle it.
+ */
+export interface AwaitedSecondRead {
+  /** When the first reading was made. */
+  readAt: number;
+  /** As the log holds them (UA123, ORD-DEN): the departure that reading looked at. */
+  flightNumber: string | null;
+  route: string | null;
+  /** Where the daily pace puts the second reading: the latest it may come. */
+  dailyTurn: number;
+}
+
+/**
+ * The tail's AwaitedSecondRead, or null. A sheet-listed tail is never one:
+ * the verifier and the listing's daily pace (applyFirstRead) time those
+ * readings, and moving them sooner waits on the owner's word on united.com's
+ * terms. Nor is a tail with any other reading in the window: a reading of
+ * another provider asks three Starlink readings in a row, not two.
+ */
+export function awaitingSecondRead(db: Database, tailNumber: string): AwaitedSecondRead | null {
+  const fleet = db
+    .query("SELECT 1 FROM united_fleet WHERE tail_number = ? AND airline = 'UA'")
+    .get(tailNumber);
+  if (!fleet) return null;
+  const listedOrCounted = db
+    .query(
+      `SELECT 1 FROM starlink_planes sp
+       WHERE sp.TailNumber = ? AND sp.airline = 'UA'
+         AND (${independentListingSql("sp")} OR ${lastingEquippedSql("sp")})
+       LIMIT 1`
+    )
+    .get(tailNumber);
+  if (listedOrCounted) return null;
+  const consensus = computeWifiConsensus(db, tailNumber, {
+    sources: OBSERVED_WIFI_SOURCES,
+    airline: "UA",
+  });
+  if (consensus.verdict !== null || consensus.n !== 1 || consensus.starlinkPct !== 1) return null;
+  const read = db
+    .query(
+      `SELECT checked_at, has_starlink, flight_number, route FROM starlink_verification_log
+       WHERE tail_number = ? AND source = 'united' AND tail_confirmed = 1 AND ${CLEAN_OBSERVATION_WHERE}
+       ORDER BY checked_at DESC, id DESC LIMIT 1`
+    )
+    .get(tailNumber) as {
+    checked_at: number;
+    has_starlink: number;
+    flight_number: string | null;
+    route: string | null;
+  } | null;
+  if (!read || read.has_starlink !== 1) return null;
+  return {
+    readAt: read.checked_at,
+    flightNumber: read.flight_number,
+    route: read.route,
+    dailyTurn: read.checked_at + AWAITING_SETTLE_RECHECK_SECS,
+  };
+}
+
+/** The first reading names its departure, so a flight pick can pass it over. */
+export const knowsDeparture = (a: AwaitedSecondRead): boolean => Boolean(a.flightNumber && a.route);
+
+/** Move a tail's discovery turn to `at` when that is sooner. It never moves later. */
+export function bringDiscoveryCheckForward(db: Database, tailNumber: string, at: number): void {
+  db.query(
+    "UPDATE united_fleet SET next_check_after = MIN(COALESCE(next_check_after, ?1), ?1) WHERE tail_number = ?2"
+  ).run(at, tailNumber);
+}
 
 /**
  * The newest clean reading of the tail itself, by either job, made after
