@@ -13,6 +13,7 @@ import {
   type AircraftTiming,
   answerFromLine,
   checkAgainNote,
+  notYetKnownNote,
   undatedLine,
 } from "../src/airlines/aircraft-timing";
 import {
@@ -38,6 +39,7 @@ function timingLines(t: AircraftTiming, name: string): string[] {
     undatedLine(t, name),
     checkAgainNote(t, name, 30),
     checkAgainNote(t, name, 1),
+    notYetKnownNote(t, name),
   ];
 }
 
@@ -87,11 +89,15 @@ describe("who names the aircraft, and when", () => {
     expect(checkAgainNote(t, "United Airlines", 10)).toBe(
       "United Airlines assigns aircraft about 2 days before departure. Check again then for a firm answer."
     );
+    expect(notYetKnownNote(t, "United Airlines")).toBe(
+      "Aircraft assignment not yet published — United Airlines assigns aircraft ~2 days before departure."
+    );
   });
 
   test("Qatar's lines give its schedule's days and never our source's 2", () => {
     const t = aircraftTiming(siteAirline(SITES.qatar));
-    for (const line of timingLines(t, "Qatar Airways").slice(0, 3)) {
+    const lines = timingLines(t, "Qatar Airways");
+    for (const line of [...lines.slice(0, 3), lines[4]]) {
       expect(line).toContain(`about ${QATAR_PUBLISHED_DAYS_FORWARD} days before departure`);
       expect(line).toContain("aircraft type");
       expect(line).not.toMatch(/\b2 days\b/);
@@ -186,6 +192,30 @@ describe("pages", () => {
     expect(body).not.toContain("Alaska assigns");
     expect(body).toContain("Once we see the aircraft on your flight");
   });
+
+  test("a far-off flight's API answer says truly when the aircraft is known", async () => {
+    const date = new Date(Date.now() + 20 * 86400_000).toISOString().slice(0, 10);
+    for (const [site, fn] of [
+      [SITES.united, "UA1009"],
+      [SITES.alaska, "AS300"],
+      [SITES.hawaiian, "HA11"],
+      [SITES.qatar, "QR701"],
+    ] as const) {
+      const cfg = siteAirline(site);
+      const res = await app.dispatch(
+        req(`/api/check-flight?flight_number=${fn}&date=${date}`, site.canonicalHost)
+      );
+      expect(res.status).toBe(200);
+      const answer = (await res.json()) as { message?: string; reason?: string };
+      const said = answer.message ?? answer.reason ?? "";
+      if (verifierReadsWifi(cfg)) continue;
+      expect({ airline: cfg.code, claim: claimsFirmTime(said, cfg) }).toEqual({
+        airline: cfg.code,
+        claim: null,
+      });
+      expect(said).not.toMatch(/\bare assigned\b|\bis assigned\b/);
+    }
+  });
 });
 
 describe("other lines", () => {
@@ -197,7 +227,7 @@ describe("other lines", () => {
 
   test("the hub's plain words for Hawaiian's no-schedule sentence say when we see the plane", () => {
     const said = plainWords(
-      "Starlink on Hawaiian Airlines is determined by aircraft type — A330: Starlink (rollout complete). No aircraft schedule is on file for this flight on 2026-09-29 yet; aircraft are assigned about two days before departure."
+      "Starlink on Hawaiian Airlines is determined by aircraft type — A330: Starlink (rollout complete). No aircraft schedule is on file for this flight on 2026-09-29 yet; we see the aircraft about 2 days before departure."
     );
     expect(said).toContain("we see the plane about two days before departure");
     expect(said).not.toMatch(/airlines assign/);
