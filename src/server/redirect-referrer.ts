@@ -10,20 +10,16 @@
  * cross-site visit from nowhere: `visit_source:other` here, Direct in
  * Plausible.
  *
- * A redirect whose Location is one of our own hosts (the registry's, this
- * request's own origin included) therefore carries no policy at all. The
- * browser keeps the referrer policy it started the navigation with, so what
- * reaches the final page is what the visitor's browser already sent us on the
- * first hop, never more. A redirect anywhere else, and every response that is
+ * A redirect whose Location is one of our own hosts (a live site's in the
+ * registry, LIVE_SITE_HOSTS, or this request's own origin) therefore carries
+ * no policy at all. The browser keeps the referrer policy it started the
+ * navigation with, so what reaches the final page is what the visitor's
+ * browser already sent us on the first hop, never more. A redirect anywhere else, and every response that is
  * not a redirect, keeps no-referrer.
  */
 
-import { SITES } from "../airlines/registry";
+import { LIVE_SITE_HOSTS } from "../airlines/registry";
 import { BASE_RESPONSE_HEADERS } from "../utils/constants";
-
-const OWN_HOSTS: ReadonlySet<string> = new Set(
-  Object.values(SITES).flatMap((site) => site.hosts.map((host) => host.toLowerCase()))
-);
 
 const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
 
@@ -34,7 +30,7 @@ const OWN_REDIRECT_HEADERS: Readonly<Record<string, string>> = Object.fromEntrie
   Object.entries(BASE_RESPONSE_HEADERS).filter(([name]) => name !== REFERRER_POLICY)
 );
 
-/** Whether `res` redirects to this request's own origin or to an https host in the registry. */
+/** Whether `res` redirects to this request's own origin or to an https host of a live site. */
 export function redirectsToOwnHost(res: Response, requestUrl: URL): boolean {
   if (!REDIRECT_STATUSES.has(res.status)) return false;
   const location = res.headers.get("location");
@@ -46,7 +42,7 @@ export function redirectsToOwnHost(res: Response, requestUrl: URL): boolean {
     return false;
   }
   if (target.origin === requestUrl.origin) return true;
-  return target.protocol === "https:" && target.port === "" && OWN_HOSTS.has(target.hostname);
+  return target.protocol === "https:" && target.port === "" && LIVE_SITE_HOSTS.has(target.hostname);
 }
 
 /** The base headers finalizeResponse fills where the handler set none. A

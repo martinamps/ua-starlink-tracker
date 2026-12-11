@@ -676,7 +676,9 @@ function outsideSourceOfHost(host: string): OutsideSource | null {
 
 /** own | search | assistant | social[-network] | other for a Referer or Origin value, null when it names nothing. */
 /** `here` is the site serving the request, so a referrer on another of our
- * sites reads `sister` and one on this site `own`. */
+ * live sites reads `sister` and one on this site `own`. A site that is built
+ * but not live may not be ours on the internet yet, so its name is read like
+ * any outside host's until its `live` flag flips. */
 function sourceOfReferrer(raw: string | null, here: SiteConfig | null): VisitSource | null {
   if (!raw || raw === "null") return null;
   let parsed: URL;
@@ -689,7 +691,9 @@ function sourceOfReferrer(raw: string | null, here: SiteConfig | null): VisitSou
   if (!host) return null;
   if (parsed.protocol === "android-app:") return ANDROID_PACKAGES.get(host) ?? "other";
   const own = resolveSite(host);
-  if (own) return here && own.key !== here.key ? "sister" : "own";
+  if (own && (own.live || own.key === here?.key)) {
+    return here && own.key !== here.key ? "sister" : "own";
+  }
   return outsideSourceOfHost(host) ?? "other";
 }
 

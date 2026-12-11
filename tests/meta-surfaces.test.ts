@@ -318,16 +318,37 @@ const BASE_HEADERS = [
   "X-App-Started",
 ] as const;
 
+/** Where `get` and `req` send every request from: a Location on this origin
+ * is the request's own. */
+const REQUEST_URL = new URL(req("/", "x").url);
+
+/** The hosts of the registry's live sites, read here from SITES itself. */
+const LIVE_HOSTS: ReadonlySet<string> = new Set(
+  Object.values(SITES)
+    .filter((site) => site.live)
+    .flatMap((site) => site.hosts)
+);
+
+const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]);
+
 /** A redirect to one of our own hosts carries no Referrer-Policy, so the
- * browser's referrer rides through to the final page (redirect-referrer.ts);
- * every other response says no-referrer. */
+ * browser's referrer rides through to the final page (redirect-referrer.ts).
+ * Ours means exactly: a redirect status, and a Location that resolves to the
+ * request's own origin, or to https on the default port at a live site's
+ * host. A look-alike name, a site built but not live, a parked domain,
+ * http, another port and a path that a browser reads as another host
+ * (`/\evil.com`) are not ours. Every other response says no-referrer. */
+function isOwnRedirect(res: Response): boolean {
+  const location = res.headers.get("location");
+  if (!REDIRECT_STATUSES.has(res.status) || !location) return false;
+  if (!URL.canParse(location, REQUEST_URL)) return false;
+  const target = new URL(location, REQUEST_URL);
+  if (target.origin === REQUEST_URL.origin) return true;
+  return target.protocol === "https:" && target.port === "" && LIVE_HOSTS.has(target.hostname);
+}
+
 function assertBaseHeaders(res: Response, label: string) {
-  const ownRedirect =
-    res.status >= 300 &&
-    res.status < 400 &&
-    /^(\/(?!\/)|https:\/\/([a-z]+\.)?[a-z]+starlinktracker\.com\/)/.test(
-      res.headers.get("location") ?? ""
-    );
+  const ownRedirect = isOwnRedirect(res);
   for (const h of BASE_HEADERS) {
     if (h === "Referrer-Policy" && ownRedirect) continue;
     expect(res.headers.get(h), `${label}: missing ${h}`).toBeTruthy();
@@ -359,6 +380,32 @@ describe("base security headers on every response", () => {
     for (const [path, host] of cases) {
       assertBaseHeaders(await get(path, host), `${path} on ${host}`);
     }
+  });
+
+  test("every host's redirects: to a live site with no policy, to any other with no-referrer", async () => {
+    const hosts = [
+      ...Object.values(SITES).flatMap((site) => site.hosts),
+      ...Object.keys(HOST_REDIRECTS).flatMap((apex) => [apex, `www.${apex}`]),
+    ];
+    let own = 0;
+    let other = 0;
+    // A www alias 301s to its apex, /extension to the site's /chrome, and a
+    // parked domain to the hub.
+    for (const host of hosts) {
+      for (const path of ["/fleet", "/extension"]) {
+        const res = await get(path, host);
+        if (!REDIRECT_STATUSES.has(res.status)) continue;
+        if (isOwnRedirect(res)) own++;
+        else other++;
+        assertBaseHeaders(
+          res,
+          `${path} on ${host} (${res.status} to ${res.headers.get("location")})`
+        );
+      }
+    }
+    // Both kinds are swept: our live sites' and the built-but-not-live ones'.
+    expect(own).toBeGreaterThan(0);
+    expect(other).toBeGreaterThan(0);
   });
 
   test("build stamp rides preflight, MCP, and redirects too", async () => {

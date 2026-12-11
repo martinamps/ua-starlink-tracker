@@ -132,7 +132,7 @@ fires wins:
 | `calendar` | `utm_source=cal`, the link this site writes into its own calendar events |
 | `opensearch` | `utm_source=opensearch`, the search template of this site's OpenSearch description (`/opensearch.xml`): a traveller typed in the browser's address bar after the browser added the site as a search engine. The template's `/check-flight?q=` hop keeps the mark on the page it sends them to, so the hop and the page each read `opensearch` |
 | `own` | Referer/Origin is this site's own host (apex or `www`), or `Sec-Fetch-Site` is `same-origin`/`same-site`. Our pages send `Referrer-Policy: no-referrer`, so the fetch-metadata header is what marks in-site clicks, assets and our own scripts' API calls |
-| `sister` | Referer/Origin is another of our sites: a click from the hub to United or Alaska, or back. Links between our sites carry `referrerpolicy="strict-origin"` (`src/airlines/sister-links.ts`), so the click sends our origin and no path; every other link and the page-wide policy still send nothing. Judged against the site the request's Host names. See [Clicks between our sites](#clicks-between-our-sites) |
+| `sister` | Referer/Origin is another of our live sites (`LIVE_SITE_HOSTS` in the registry): a click from the hub to United or Alaska, or back. A site that is built but not live (Hawaiian, Qatar) reads as any outside host until its `live` flag flips. Links between our sites carry `referrerpolicy="strict-origin"` (`src/airlines/sister-links.ts`), so the click sends our origin and no path; every other link and the page-wide policy still send nothing. Judged against the site the request's Host names. See [Clicks between our sites](#clicks-between-our-sites) |
 | `other` | Any other referrer, origin or `utm_source`, or `Sec-Fetch-Site: cross-site` with nothing named. Also a search engine's page as referrer/origin of an `/api/*` call: some script on that page, which is neither a search visit nor our extension (the extension sends no referrer) |
 | `direct` | `Sec-Fetch-Site: none`: typed, bookmarked, or opened from an app outside the browser |
 | `none` | No signal at all: most robots and scripts, and browsers too old to send fetch metadata |
@@ -230,8 +230,8 @@ exception: `markSisterLinks` gives each such `<a>` `referrerpolicy="strict-origi
 as the page is rendered, and `sisterLinkAttr` does the same for links the
 browser writes (the hub's find-box answer, its in-the-air board). The click
 then sends `https://airlinestarlinktracker.com/`, never the path or query,
-and only to our own hosts (`OWN_SITE_HOSTS`, held equal to the registry by
-`tests/sister-links.test.ts`). Before this, such a click read
+and only to our own live hosts (`OWN_SITE_HOSTS`, held equal to the registry's
+`LIVE_SITE_HOSTS` by `tests/sister-links.test.ts`). Before this, such a click read
 `visit_source:other` with no referrer, and Plausible counted it as direct.
 
 A hop through a redirect still sends nothing: the hub's fleet search (`/fleet?q=`)
@@ -827,13 +827,17 @@ and `/api/plan-route` do.
   above are half gone. Where the homepage has a route search under the
   flight form (United's), `route_focused` (`routefocus`) is either airport
   box taken up and `route_sent` (`routesent`) that search sent with both
-  boxes filled. A later step sends any earlier one that went unseen, so
+  boxes filled. `route_sent` counts tries, not trips to the planner: it is
+  sent on submit, before the names are read, so a search that then stops on
+  a box that needs an airport chosen, or on a name the page can't place,
+  still counts once. Searches that reach the planner are `plan.view`'s
+  `via:link` (shared with other links that name two airports). A later step sends any earlier one that went unseen, so
   `sent` never exceeds `typed` nor `typed` `focused`, nor `route_sent`
   `route_focused`. Nothing typed is read but whether a field is empty.
   `screen` is read once, when the page is first looked at, so every step
   reads over its own `shown`: `focused`/`shown` is how many start a flight
   check, `typed`/`focused` how many had a number to give, `sent`/`typed`
-  how many finished, `route_sent`/`shown` how many search a route instead,
+  how many finished, `route_sent`/`shown` how many try a route search instead,
   `scrolled`/`shown` how many read past the first screen; `shown` by
   `screen` is the phone and desktop split of home visits.
   `source` is how the visit arrived: the homepage's own request's
@@ -847,7 +851,7 @@ and `/api/plan-route` do.
   cache (`Cache-Control: private, no-store`), so the word is that visit's.
   `{source:search}` is a step for search arrivals alone; a line from a page
   served before the word was carries no `source`. The view beacon reads at
-  most 32 bytes (`routesent narrow opensearch` is 27). The hub's homepage,
+  most 32 bytes (the longest line, `routefocus narrow opensearch`, is 28). The hub's homepage,
   whose form answers in place, sends none.
 - `flight_answer.extension_line` (tags: `airline`, `action`): the one line
   beside a dated United answer that says the free Chrome extension marks

@@ -424,10 +424,19 @@ describe("the count", () => {
   });
 
   test("a homepage step's longest line is counted whole, and one past the limit is dropped", async () => {
-    const longest = "routesent narrow opensearch";
+    const lines = Object.keys(HOME_STEP_WORDS).flatMap((word) =>
+      SCREEN_WIDTHS.flatMap((screen) =>
+        HOME_ARRIVALS.map((source) => `${word} ${screen} ${source}`)
+      )
+    );
+    const longest = lines.reduce((a, b) => (Buffer.byteLength(b) > Buffer.byteLength(a) ? b : a));
+    // The figures the docs and comments give: a longer word changes them here first.
+    expect(longest).toBe("routefocus narrow opensearch");
+    expect(Buffer.byteLength(longest)).toBe(28);
+    expect(MAX_VIEW_LINE).toBe(32);
     expect((await tap(UA, longest)).status).toBe(202);
     expect(counted(COUNTERS.HOME_PAGE_STEP)).toEqual([
-      { airline: "united", action: "route_sent", screen: "narrow", source: "opensearch" },
+      { airline: "united", action: "route_focused", screen: "narrow", source: "opensearch" },
     ]);
     const past = `homeview narrow ${"x".repeat(MAX_VIEW_LINE)}`;
     expect((await tap(UA, past)).status).toBe(202);

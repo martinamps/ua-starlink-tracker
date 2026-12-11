@@ -2041,6 +2041,16 @@ export const SITES: Record<string, SiteConfig> = {
   },
 };
 
+/** Every host a live site of ours answers on, www aliases included. A site
+ * that is built but not live (Hawaiian and Qatar today) is left out: a
+ * redirect toward it keeps no-referrer and a referrer from it is not ours,
+ * until its `live` flag flips and it joins with no other change. */
+export const LIVE_SITE_HOSTS: ReadonlySet<string> = new Set(
+  Object.values(SITES)
+    .filter((site) => site.live)
+    .flatMap((site) => site.hosts.map((host) => host.toLowerCase()))
+);
+
 function allSites(): SiteConfig[] {
   return Object.values(SITES);
 }

@@ -11,19 +11,17 @@
  * Import-free so the browser bundle can use it without the registry.
  */
 
-/** Every host one of our sites answers on, as `SITES[*].hosts` in registry.ts
- * lists them; tests/sister-links.test.ts holds the two equal. */
+/** Every host a live site of ours answers on: the registry's LIVE_SITE_HOSTS,
+ * copied because the browser bundle takes this file without the registry.
+ * tests/sister-links.test.ts holds the two equal, so a site that goes live
+ * fails that test until it is added here. */
 export const OWN_SITE_HOSTS: readonly string[] = [
   "unitedstarlinktracker.com",
   "www.unitedstarlinktracker.com",
   "airlinestarlinktracker.com",
   "www.airlinestarlinktracker.com",
-  "hawaiianstarlinktracker.com",
-  "www.hawaiianstarlinktracker.com",
   "alaskastarlinktracker.com",
   "www.alaskastarlinktracker.com",
-  "qatarstarlinktracker.com",
-  "www.qatarstarlinktracker.com",
 ];
 
 const OWN_HOST_SET: ReadonlySet<string> = new Set(OWN_SITE_HOSTS);

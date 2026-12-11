@@ -392,7 +392,10 @@ export function watchHomeSteps(
 }
 
 /** The route search's two steps: a box taken up, and the search sent with
- * both boxes filled (focused first, where it went unseen). */
+ * both boxes filled (focused first, where it went unseen). `routesent` is a
+ * try: it is counted on submit, before home-route-search.ts reads the names,
+ * so a search that stops for an airport choice or a name it can't place
+ * still counts. Arrivals at the planner are counted there (plan.view). */
 function watchRouteSteps(route: HTMLFormElement | null, step: (word: HomeStepWord) => void): void {
   const boxes = route
     ? [

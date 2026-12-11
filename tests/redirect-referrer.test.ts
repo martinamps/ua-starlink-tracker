@@ -36,8 +36,8 @@ describe("which redirects stay with us", () => {
     expect(redirectsToOwnHost(redirectTo("/fleet"), local)).toBe(true);
   });
 
-  test("every https host in the registry, www aliases included, whatever the status", () => {
-    for (const site of Object.values(SITES)) {
+  test("every https host of a live site, www aliases included, whatever the status", () => {
+    for (const site of Object.values(SITES).filter((s) => s.live)) {
       for (const host of site.hosts) {
         for (const status of [301, 302, 303, 307, 308]) {
           expect(redirectsToOwnHost(redirectTo(`https://${host}/x?y=1`, status), here)).toBe(true);
@@ -45,6 +45,22 @@ describe("which redirects stay with us", () => {
       }
     }
     expect(redirectsToOwnHost(redirectTo(`https://${HUB.toUpperCase()}/`), here)).toBe(true);
+  });
+
+  test("a site that is built but not live is not ours yet: no-referrer", () => {
+    const notLive = Object.values(SITES).filter((s) => !s.live);
+    expect(notLive.length).toBeGreaterThan(0);
+    for (const site of notLive) {
+      for (const host of site.hosts) {
+        expect(redirectsToOwnHost(redirectTo(`https://${host}/x`), here), host).toBe(false);
+      }
+      // Its own www alias, from a request already on that host, still keeps
+      // no-referrer: it is not this request's origin.
+      const onIt = new URL(`http://www.${site.canonicalHost}/fleet`);
+      expect(redirectsToOwnHost(redirectTo(`https://${site.canonicalHost}/fleet`), onIt)).toBe(
+        false
+      );
+    }
   });
 
   test("anywhere else keeps no-referrer", () => {

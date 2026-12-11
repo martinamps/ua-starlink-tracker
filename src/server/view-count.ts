@@ -50,8 +50,9 @@ import { fromOurPageInABrowser, shortBody } from "./share-tap";
 
 export const VIEW_TAP_PATH = "/static/seen/tap";
 
-/** The longest line a page sends ("routesent narrow opensearch" is 27
- * bytes); nothing past it is read. */
+/** The view beacon's cap: the longest line a page sends is "routefocus
+ * narrow opensearch", 28 bytes (tests/view-count.test.ts works it out from
+ * the word lists); nothing past 32 is read. */
 export const MAX_VIEW_LINE = 32;
 
 /** The counter and tags a beacon's line stands for, or null for any other text. */

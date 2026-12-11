@@ -116,9 +116,11 @@ export type HangarReplayAction = (typeof HANGAR_REPLAY_ACTIONS)[number];
  * down over view how many read past the first screen. On a homepage with a
  * route search under the flight form (#home-route-search, United's),
  * `routefocus` is either of its airport boxes taken up and `routesent` that
- * form sent with both boxes filled. The second word of each pair is its
- * `action` tag. A third word, the visit's arrival (HOME_ARRIVALS), follows
- * the screen width.
+ * form sent with both boxes filled: a try, counted before the airport names
+ * are read, so it includes a search that stops on a box needing a choice or
+ * a name we can't place. Searches that reach the planner are `plan.view`'s
+ * `via:link`. The second word of each pair is its `action` tag. A third
+ * word, the visit's arrival (HOME_ARRIVALS), follows the screen width.
  */
 export const HOME_STEP_WORDS = {
   homeview: "shown",
@@ -140,8 +142,8 @@ export type HomeStep = (typeof HOME_STEP_WORDS)[HomeStepWord];
  * arrivals counted on the same page; `own` is a click from one of this
  * site's pages, and `direct` a typed address, a bookmark or an app with no
  * referrer. The page carries the word (data-arrival) and the beacon sends it
- * back: the browser reads no referrer for it. "routesent narrow opensearch"
- * fits the view beacon's 32 bytes.
+ * back: the browser reads no referrer for it. The longest step line,
+ * "routefocus narrow opensearch" (28 bytes), fits the view beacon's 32.
  */
 export const HOME_ARRIVALS = [
   "search",
