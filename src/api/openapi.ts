@@ -1,0 +1,830 @@
+/**
+ * The OpenAPI 3.1 description of the public JSON API, one document per host,
+ * listing only the operations that host answers. Written by hand from the
+ * handlers in src/server/app.ts; tests/openapi.test.ts holds it to them (every
+ * described operation answers on its host with a body that fits its schema,
+ * every other API path is a 404 there, and the contract goldens fit too).
+ *
+ * The schemas name the keys every answer of a kind carries as `required` and
+ * the rest as optional. Objects stay open: the flight-check contracts only ever
+ * gain keys, so a client must ignore keys it doesn't know.
+ *
+ * Served at OPENAPI_PATH, inside the /static family so it adds no `route`
+ * metric tag (docs/OBSERVABILITY.md).
+ */
+
+import { AIRLINES, type AirlineConfig, SITES, type SiteConfig } from "../airlines/registry";
+
+export const OPENAPI_PATH = "/static/openapi.json";
+
+/** Per caller address, per minute: the limiter's API_RATE_LIMIT. */
+const RATE_LIMIT_NOTE = "100 requests a minute per address";
+
+type Schema = Record<string, unknown>;
+
+const ref = (name: string): Schema => ({ $ref: `#/components/schemas/${name}` });
+const str = (description?: string): Schema => ({
+  type: "string",
+  ...(description ? { description } : {}),
+});
+const num = (description?: string): Schema => ({
+  type: "number",
+  ...(description ? { description } : {}),
+});
+const int = (description?: string): Schema => ({
+  type: "integer",
+  ...(description ? { description } : {}),
+});
+const bool = (description?: string): Schema => ({
+  type: "boolean",
+  ...(description ? { description } : {}),
+});
+/** The same schema, or null. */
+const orNull = (s: Schema): Schema => ({ ...s, type: [s.type, "null"] });
+const arr = (items: Schema, description?: string): Schema => ({
+  type: "array",
+  items,
+  ...(description ? { description } : {}),
+});
+const obj = (
+  properties: Record<string, Schema>,
+  required: string[] = [],
+  description?: string
+): Schema => ({
+  type: "object",
+  ...(description ? { description } : {}),
+  ...(required.length ? { required } : {}),
+  properties,
+});
+
+const UNIX = "Unix time, seconds";
+
+const SCHEMAS: Record<string, Schema> = {
+  Error: obj(
+    {
+      error: str("What was wrong with the request, or that this host does not answer it."),
+      airline_info: obj(
+        {},
+        [],
+        "Hub only, beside an untracked airline's error: what is known of that airline's Starlink plans, dated and sourced. Never a verdict for the flight."
+      ),
+      flight_number_note: str("Which number is sold today, for a retired flight-number code."),
+    },
+    ["error"]
+  ),
+  OtherLeg: obj(
+    {
+      origin: str(),
+      destination: orNull(str()),
+      departure_time: orNull(int(UNIX)),
+      tail_number: orNull(str()),
+      hasStarlink: orNull(bool()),
+    },
+    ["origin", "destination", "departure_time", "tail_number", "hasStarlink"]
+  ),
+  Leg: obj(
+    {
+      origin: orNull(str()),
+      destination: orNull(str()),
+      match: {
+        type: "string",
+        enum: ["exact", "origin", "unmatched", "no_data", "unscoped"],
+        description:
+          "How the asked leg met the flight: `unscoped` means the airports could not be used and the answer is for the whole flight number (see `reason`).",
+      },
+      reason: {
+        type: "string",
+        enum: ["invalid_airport", "same_airport", "no_timezone", "ambiguous_leg"],
+      },
+      otherLegs: arr(
+        ref("OtherLeg"),
+        "Other legs of the number that we hold assignments for. Not a complete itinerary."
+      ),
+    },
+    ["origin", "destination", "match", "otherLegs"],
+    "Present only when `origin` or `destination` was sent."
+  ),
+  CheckFlightFlight: obj(
+    {
+      tail_number: str(),
+      aircraft_type: orNull(str()),
+      flight_number: str(),
+      ua_flight_number: str("The number as the airline markets it."),
+      departure_airport: str("IATA code"),
+      arrival_airport: str("IATA code"),
+      departure_time: int(UNIX),
+      arrival_time: int(UNIX),
+      departure_time_formatted: { type: "string", format: "date-time" },
+      arrival_time_formatted: { type: "string", format: "date-time" },
+      operated_by: orNull(str()),
+      fleet_type: orNull(str("Subfleet, such as `mainline` or `express`.")),
+    },
+    [
+      "tail_number",
+      "aircraft_type",
+      "flight_number",
+      "ua_flight_number",
+      "departure_airport",
+      "arrival_airport",
+      "departure_time",
+      "arrival_time",
+      "departure_time_formatted",
+      "arrival_time_formatted",
+      "operated_by",
+      "fleet_type",
+    ],
+    "A Starlink-equipped aircraft assigned to the flight."
+  ),
+  QatarHostFlight: obj(
+    {
+      flight_number: str(),
+      aircraft_type: orNull(str()),
+      equipment_code: orNull(str("The equipment code Qatar Airways publishes.")),
+      wifi_verdict: orNull(str()),
+      departure_airport: str("IATA code"),
+      arrival_airport: str("IATA code"),
+      departure_time: orNull(int(UNIX)),
+      arrival_time: orNull(int(UNIX)),
+      departure_time_formatted: orNull({ type: "string", format: "date-time" }),
+      arrival_time_formatted: orNull({ type: "string", format: "date-time" }),
+      flight_status: orNull(str()),
+    },
+    ["flight_number", "aircraft_type", "departure_airport", "arrival_airport"],
+    "One scheduled leg, by aircraft type: Qatar Airways names no aircraft ahead of time."
+  ),
+  AnyFlightLeg: obj(
+    {
+      tail_number: orNull(str()),
+      aircraft_type: orNull(str()),
+      departure_airport: str("IATA code"),
+      arrival_airport: str("IATA code"),
+      departure_time: orNull(int(UNIX)),
+    },
+    ["tail_number", "aircraft_type", "departure_airport", "arrival_airport", "departure_time"]
+  ),
+  CheckFlightAnswer: obj(
+    {
+      hasStarlink: orNull(
+        bool(
+          "`true`: a Starlink-equipped aircraft is assigned. `false`: the assigned aircraft is verified without Starlink. `null`: no assignment yet, so no yes or no; read `prediction` and `message`."
+        )
+      ),
+      airline: str("The airline the number was read as. Hub host only."),
+      confidence: orNull(
+        str(
+          "How firm the answer is: `verified` for an aircraft our own checks read as Starlink, otherwise a grade such as `high`, `medium`, `low` or `predicted`."
+        )
+      ),
+      prediction: obj(
+        {
+          probability: num("0 to 1"),
+          confidence: str(),
+          n_observations: int("Past departures the odds rest on."),
+          n_recent_observations: int(),
+        },
+        ["probability"],
+        "Odds from the flight's history, when no aircraft is assigned yet."
+      ),
+      message: str("The answer in one or two sentences."),
+      method: str("`fr24_tail_lookup` when the aircraft came from a live lookup."),
+      first_read: obj(
+        {},
+        [],
+        "Set when the aircraft is counted on a single Starlink reading so far."
+      ),
+      shop_exit: obj({}, [], "Set when the count rests on the aircraft leaving a fit shop."),
+      airline_count: obj({}, [], "The airline's own published count behind the odds."),
+      fallback: obj({}, [], "The legs a live lookup found, none of them on Starlink."),
+      sameDayAlternatives: arr(
+        obj({}),
+        "Other flights on the same route that day with a Starlink aircraft, beside a no."
+      ),
+      leg: ref("Leg"),
+      flights: arr(
+        ref("CheckFlightFlight"),
+        "Starlink-equipped aircraft assigned to the flight; empty when there is none, or none yet."
+      ),
+    },
+    ["hasStarlink", "flights"]
+  ),
+  QatarHostAnswer: obj(
+    {
+      hasStarlink: orNull(
+        bool("`null` for a type that is still being fitted, or for mixed equipment.")
+      ),
+      airline: str(),
+      probability: num("0 to 1, for a type that is partly fitted."),
+      confidence: str(),
+      reason: str("The answer in one or two sentences."),
+      leg: ref("Leg"),
+      flights: arr(ref("QatarHostFlight")),
+    },
+    ["hasStarlink", "airline", "confidence", "reason", "flights"]
+  ),
+  CheckAnyFlightAnswer: obj(
+    {
+      hasStarlink: orNull(
+        bool("`false` only for a verified negative; `null` means no assignment yet, never a no.")
+      ),
+      airline: str("Display name of the airline detected from the flight number."),
+      confidence: str(
+        "`verified`, a model grade (`high`, `medium`, `low`), `type` for an answer by aircraft type, or another word naming what the answer rests on."
+      ),
+      probability: num("0 to 1, when the answer is odds rather than an assignment."),
+      basis: str("For Qatar Airways: `schedule` or `history`."),
+      n_recent_observations: int(),
+      reason: str("The answer in one sentence."),
+      leg: ref("Leg"),
+      flights: arr(ref("AnyFlightLeg")),
+      flight_number_note: str("Which number is sold today, for a retired flight-number code."),
+    },
+    ["hasStarlink", "airline", "flights"]
+  ),
+  FlightPrediction: obj(
+    {
+      flight_number: str(),
+      probability: num("0 to 1"),
+      confidence: str(),
+      method: str("What the odds rest on."),
+      n_observations: int(),
+      n_recent_observations: int(),
+      message: str("Set where the airline is answered by aircraft type."),
+    },
+    ["flight_number", "confidence"]
+  ),
+  ItineraryLeg: obj(
+    {
+      flight_number: str(),
+      route: str("`ORIGIN-DESTINATION`"),
+      probability: num("0 to 1"),
+      confidence: str(),
+      method: str(),
+      n_observations: int(),
+      duration_hours: orNull(num()),
+      confirmed: bool("From an aircraft already assigned, not from history."),
+      typical_departure: str("Usual local departure, such as `8:15 AM`."),
+      typical_arrival: str(),
+      date: str("Local date the leg flies on, given a searched date."),
+      page: str("This host's answer page for the leg's flight."),
+    },
+    ["flight_number", "route", "probability"]
+  ),
+  Itinerary: obj(
+    {
+      via: arr(str(), "Connection airports in order; empty for a nonstop."),
+      legs: arr(ref("ItineraryLeg")),
+      joint_probability: num("Chance that every leg has Starlink."),
+      at_least_one_probability: num("Chance that at least one leg has Starlink."),
+      coverage: { type: "string", enum: ["full", "partial"] },
+      total_flight_hours: orNull(num()),
+      expected_starlink_hours: orNull(num()),
+      coverage_ratio: orNull(
+        num("Expected Starlink hours over total flight hours: the ranking measure.")
+      ),
+      schedule: { type: "string", enum: ["same_day", "unknown"] },
+      connection_minutes: arr(orNull(int())),
+      elapsed_hours: orNull(num()),
+    },
+    [
+      "via",
+      "legs",
+      "joint_probability",
+      "at_least_one_probability",
+      "coverage",
+      "total_flight_hours",
+      "expected_starlink_hours",
+      "coverage_ratio",
+    ]
+  ),
+  PlanRouteAnswer: obj(
+    {
+      origin: str(),
+      destination: str(),
+      itineraries: arr(ref("Itinerary"), "Best first, at most 12."),
+      baseline: orNull(
+        obj(
+          {
+            route: str(),
+            flight_number: orNull(str()),
+            probability: num(),
+            n_observations: int(),
+            duration_hours: num(),
+            expected_starlink_hours: num(),
+          },
+          ["route", "probability", "duration_hours"],
+          "The nonstop every connection is measured against."
+        )
+      ),
+      message: str(
+        "Why nothing is offered, or the answer in words for an airline without a flight-history model."
+      ),
+    },
+    ["origin", "destination", "itineraries"]
+  ),
+  RouteFlight: obj(
+    {
+      flight_number: str(),
+      typical_departure: orNull(str("Local clock time at the origin, such as `8:15 AM`.")),
+      departure_label: orNull(str()),
+      weekdays: arr(str()),
+      departures_logged: int(),
+      established: bool(),
+      operates_on_date: orNull(bool()),
+      probability: orNull(num("0 to 1")),
+      n_observations: orNull(int()),
+      confidence: orNull(str()),
+      basis: { type: "string", enum: ["flight_history", "aircraft_type"] },
+      enough_history: bool(),
+      odds_label: str("The odds as shown, such as `93%` or `Not enough history`."),
+      aircraft_types: arr(str(), "Most frequent first."),
+      assignment: orNull(
+        obj(
+          {
+            date: str(),
+            departure_time: int(UNIX),
+            tail_number: str(),
+            aircraft_type: orNull(str()),
+            starlink: str(),
+            past: bool(),
+            label: str(),
+          },
+          ["date", "departure_time", "tail_number", "starlink", "past"]
+        )
+      ),
+      history: orNull(obj({}, [], "Weekly tallies; the latest departures only with `history=1`.")),
+      page: str("This host's answer page for the flight."),
+      summary: str("The row in one line."),
+    },
+    [
+      "flight_number",
+      "typical_departure",
+      "weekdays",
+      "probability",
+      "basis",
+      "enough_history",
+      "odds_label",
+      "aircraft_types",
+      "assignment",
+      "page",
+      "summary",
+    ]
+  ),
+  RouteFlightsAnswer: obj(
+    {
+      origin: str(),
+      destination: str(),
+      airline: str(),
+      date: orNull(str()),
+      weekday: orNull(str()),
+      nonstop: bool("Any nonstop seen on the pair recently."),
+      min_observations: int(),
+      flights: arr(ref("RouteFlight")),
+      note: str(),
+      utc_times: bool("Present only when every clock time on the board is UTC."),
+    },
+    ["origin", "destination", "airline", "date", "nonstop", "flights", "note"]
+  ),
+  CompareRouteAnswer: obj(
+    {
+      origin: str(),
+      destination: str(),
+      results: arr(
+        obj(
+          {
+            airline: str("IATA code"),
+            name: str(),
+            shortName: str(),
+            canonicalHost: str("That airline's tracker."),
+            routePlannerBase: orNull(str()),
+            kind: {
+              type: "string",
+              enum: [
+                "type_rule",
+                "observed_single",
+                "observed_mixed",
+                "inferred_absent",
+                "no_data",
+              ],
+            },
+            probability: num("0 to 1; -1 with `no_data`."),
+            lo: num(),
+            hi: num(),
+            breakdown: arr(obj({})),
+            reason: str(),
+          },
+          ["airline", "name", "kind", "probability", "reason"]
+        ),
+        "Best odds first; empty when no airline has data on the pair."
+      ),
+      flights_page: orNull(str("The pair's flight-by-flight page on the hub, where one serves.")),
+    },
+    ["origin", "destination", "results", "flights_page"]
+  ),
+  RoutesAnswer: obj(
+    {
+      rows: arr(
+        obj(
+          {
+            origin: str(),
+            destination: str(),
+            departures: int(),
+            flight_numbers: int(
+              "Distinct marketed flight numbers; a regional codeshare's operating spelling is the same number."
+            ),
+            next_departure: int(UNIX),
+          },
+          ["origin", "destination", "departures", "flight_numbers", "next_departure"]
+        )
+      ),
+      totalDepartures: int("Every departure in the window, not only the rows listed."),
+      windowLabel: str(),
+    },
+    ["rows", "totalDepartures", "windowLabel"]
+  ),
+  FleetSummary: obj(
+    {
+      airlines: arr(
+        obj(
+          {
+            code: str(),
+            name: str(),
+            installed: int("Aircraft we name as Starlink-equipped."),
+            total: int(),
+            percentage: orNull(int("Whole percent; null where no share is published.")),
+            families: arr(
+              obj(
+                {
+                  family: str(),
+                  body: str(),
+                  installed: int(),
+                  total: int(),
+                  percentage: orNull(int()),
+                },
+                ["family", "installed", "total", "percentage"]
+              )
+            ),
+            airlineCount: obj(
+              {},
+              [],
+              "The airline's own published count, where it counts more than the aircraft we name."
+            ),
+          },
+          ["code", "name", "installed", "total", "percentage", "families"]
+        )
+      ),
+      generatedAt: { type: "string", format: "date-time" },
+    },
+    ["airlines", "generatedAt"]
+  ),
+  FleetData: obj(
+    {
+      totalCount: int("Fleet size behind the headline percentage."),
+      starlinkPlanes: arr(
+        obj(
+          {
+            TailNumber: str(),
+            Aircraft: str(),
+            WiFi: str(),
+            DateFound: orNull(str("Day the aircraft was found with Starlink.")),
+            OperatedBy: str(),
+            fleet: str(),
+          },
+          ["TailNumber", "Aircraft", "OperatedBy", "fleet"]
+        ),
+        "The Starlink aircraft we count."
+      ),
+      lastUpdated: orNull(str()),
+      fleetStats: orNull(
+        obj(
+          {},
+          [],
+          "Per subfleet: `total`, `starlink`, `unverified`, `percentage`. Null on the hub."
+        )
+      ),
+      flightsByTail: {
+        type: "object",
+        description: "Upcoming flights of each Starlink aircraft, by tail number.",
+        additionalProperties: arr(
+          obj(
+            {
+              tail_number: str(),
+              flight_number: str(),
+              departure_airport: str(),
+              arrival_airport: str(),
+              departure_time: int(UNIX),
+              arrival_time: int(UNIX),
+            },
+            [
+              "tail_number",
+              "flight_number",
+              "departure_airport",
+              "arrival_airport",
+              "departure_time",
+              "arrival_time",
+            ]
+          )
+        ),
+      },
+    },
+    ["totalCount", "starlinkPlanes", "lastUpdated", "fleetStats", "flightsByTail"]
+  ),
+};
+
+interface Op {
+  path: string;
+  operationId: string;
+  summary: string;
+  description: string;
+  /** Whether this host answers the path at all (else a 404 for every query). */
+  on: (site: SiteConfig) => boolean;
+  parameters: (cfg: AirlineConfig | null) => Schema[];
+  /** The 200 body's schema on this host. */
+  answer: (site: SiteConfig) => string;
+  errors: number[];
+  /** A 200 that may carry an `error` body instead (an airline we don't track). */
+  answersErrors?: boolean;
+  cache?: string;
+}
+
+const isHub = (site: SiteConfig) => site.scope === "ALL";
+const airlineOf = (site: SiteConfig): AirlineConfig | null =>
+  isHub(site) ? null : AIRLINES[site.scope];
+
+const query = (
+  name: string,
+  required: boolean,
+  description: string,
+  schema: Schema,
+  example?: string
+): Schema => ({
+  name,
+  in: "query",
+  required,
+  description,
+  schema,
+  ...(example !== undefined ? { example } : {}),
+});
+
+/** The hub's example number: any tracked airline's would do, since the hub
+ * reads the airline from the code. United's is the one its llms.txt shows. */
+const HUB_EXAMPLE_FLIGHT = "UA4680";
+
+const flightNumberParam = (cfg: AirlineConfig | null) =>
+  query(
+    "flight_number",
+    true,
+    cfg
+      ? `${cfg.name} flight number: the airline code and 1 to 4 digits.`
+      : "Flight number: the airline code and 1 to 4 digits. The airline is read from the code.",
+    { type: "string" },
+    cfg ? `${cfg.iata}4680` : HUB_EXAMPLE_FLIGHT
+  );
+const dateParam = query("date", true, "Departure date, YYYY-MM-DD.", {
+  type: "string",
+  format: "date",
+});
+const legParams = [
+  query(
+    "origin",
+    false,
+    "Departure airport of one leg (IATA; K/P ICAO accepted), to answer that leg of a multi-leg flight number. Bad input never errors: the answer is for the whole flight, with `leg.match` `unscoped` and a `reason`.",
+    { type: "string" },
+    "DEN"
+  ),
+  query(
+    "destination",
+    false,
+    "Arrival airport of that leg (IATA; K/P ICAO accepted).",
+    { type: "string" },
+    "SAN"
+  ),
+];
+const aircraftTypeParam = query(
+  "aircraft_type",
+  false,
+  "The aircraft type the booking names, such as `Boeing 777-300ER`, for airlines answered by type. Anything that is not a short type name is ignored.",
+  { type: "string" }
+);
+const pairParams = (what: string) => [
+  query("origin", true, `${what} airport, IATA code.`, { type: "string" }, "SFO"),
+  query("destination", true, "Arrival airport, IATA code.", { type: "string" }, "EWR"),
+];
+
+const OPS: Op[] = [
+  {
+    path: "/api/check-flight",
+    operationId: "checkFlight",
+    summary: "Does this flight have Starlink on this date?",
+    description:
+      "One flight on one date. Answers from the aircraft assigned to it once one is known, else from the flight's history. Its keys only ever grow: a browser extension reads them.",
+    on: () => true,
+    parameters: (cfg) => [
+      flightNumberParam(cfg),
+      dateParam,
+      ...legParams,
+      ...(cfg ? [] : [aircraftTypeParam]),
+    ],
+    answer: (site) => (site.scope === "QR" ? "QatarHostAnswer" : "CheckFlightAnswer"),
+    errors: [400, 404],
+  },
+  {
+    path: "/api/check-any-flight",
+    operationId: "checkAnyFlight",
+    summary: "Does this flight have Starlink, on any tracked airline?",
+    description:
+      "The flight check for every airline the hub looks up, detected from the flight number. An airline we don't track answers 200 with an `error` key, not a 404.",
+    on: isHub,
+    parameters: () => [flightNumberParam(null), dateParam, ...legParams, aircraftTypeParam],
+    answer: () => "CheckAnyFlightAnswer",
+    answersErrors: true,
+    errors: [400],
+  },
+  {
+    path: "/api/predict-flight",
+    operationId: "predictFlight",
+    summary: "Starlink odds for a flight number, before an aircraft is assigned",
+    description:
+      "The share of the flight's past departures that flew a Starlink aircraft, weighted toward recent ones. An airline without a flight-history model answers by aircraft type, in `message`. Takes no date.",
+    on: () => true,
+    parameters: (cfg) => [flightNumberParam(cfg)],
+    answer: () => "FlightPrediction",
+    errors: [400, 404],
+  },
+  {
+    path: "/api/plan-route",
+    operationId: "planRoute",
+    summary: "Itineraries between two airports, ranked by Starlink coverage",
+    description:
+      "Nonstops and connections ranked by the expected share of flying time on Starlink. Times are each flight's usual ones from its history, not a day's published schedule: confirm them with the airline before booking.",
+    on: (site) => !isHub(site),
+    parameters: () => [
+      ...pairParams("Departure"),
+      query(
+        "date",
+        false,
+        "Travel date, YYYY-MM-DD: lets aircraft already assigned that day count.",
+        { type: "string", format: "date" }
+      ),
+      query(
+        "max_stops",
+        false,
+        "Most connections, 0 to 3. Default 2; anything else is the default.",
+        { type: "integer", minimum: 0, maximum: 3 }
+      ),
+    ],
+    answer: () => "PlanRouteAnswer",
+    errors: [400],
+  },
+  {
+    path: "/api/route-flights",
+    operationId: "routeFlights",
+    summary: "Every nonstop on an airport pair, with its Starlink odds",
+    description:
+      "Each flight number seen flying the pair: usual departure time, weekdays, aircraft types, odds, and the assigned aircraft where one is known.",
+    on: (site) => !isHub(site) && site.features.routePlannerPage,
+    parameters: () => [
+      ...pairParams("Departure"),
+      query("date", false, "YYYY-MM-DD, from yesterday to 330 days ahead.", {
+        type: "string",
+        format: "date",
+      }),
+      query("history", false, "`1` adds each flight's latest departures.", {
+        type: "string",
+        enum: ["1"],
+      }),
+    ],
+    answer: () => "RouteFlightsAnswer",
+    errors: [400],
+    cache: "five minutes",
+  },
+  {
+    path: "/api/compare-route",
+    operationId: "compareRoute",
+    summary: "Starlink odds per airline on one nonstop route",
+    description: "Every tracked airline's odds on the pair, best first.",
+    on: isHub,
+    parameters: () => pairParams("Departure"),
+    answer: () => "CompareRouteAnswer",
+    errors: [400],
+  },
+  {
+    path: "/api/routes",
+    operationId: "listRoutes",
+    summary: "Routes flown by Starlink aircraft in the current schedule window",
+    description: "Departures on Starlink-equipped aircraft, by route.",
+    on: (site) => site.features.routesPage,
+    parameters: () => [],
+    answer: () => "RoutesAnswer",
+    errors: [],
+    cache: "five minutes",
+  },
+  {
+    path: "/api/fleet-summary",
+    operationId: "fleetSummary",
+    summary: "Starlink installs and fleet totals, per airline and aircraft family",
+    description: "The counts every tracker page prints, for every tracked airline.",
+    on: () => true,
+    parameters: () => [],
+    answer: () => "FleetSummary",
+    errors: [],
+    cache: "five minutes",
+  },
+  {
+    path: "/api/data",
+    operationId: "fleetData",
+    summary: "Every Starlink aircraft this site counts, with its upcoming flights",
+    description:
+      "The equipped aircraft, the fleet totals behind the headline percentage, and each aircraft's upcoming flights. Read `lastUpdated` with the counts.",
+    on: () => true,
+    parameters: () => [],
+    answer: () => "FleetData",
+    errors: [],
+  },
+];
+
+const ERROR_WORDS: Record<number, string> = {
+  400: "A required parameter is missing or malformed.",
+  404: "An airline this host does not answer.",
+};
+
+function operation(op: Op, site: SiteConfig): Schema {
+  const cfg = airlineOf(site);
+  return {
+    operationId: op.operationId,
+    summary: op.summary,
+    description: op.cache ? `${op.description} Cached for ${op.cache}.` : op.description,
+    ...(op.parameters(cfg).length ? { parameters: op.parameters(cfg) } : {}),
+    responses: {
+      200: {
+        description: op.answersErrors
+          ? "The answer, or an `error` body for an airline this host does not track."
+          : "The answer.",
+        content: {
+          "application/json": {
+            schema: op.answersErrors
+              ? { anyOf: [ref(op.answer(site)), ref("Error")] }
+              : ref(op.answer(site)),
+          },
+        },
+      },
+      ...Object.fromEntries(
+        op.errors.map((status) => [
+          status,
+          {
+            description: ERROR_WORDS[status],
+            content: { "application/json": { schema: ref("Error") } },
+          },
+        ])
+      ),
+      429: {
+        description: `Over the rate limit (${RATE_LIMIT_NOTE}). Wait for Retry-After.`,
+        content: { "application/json": { schema: ref("Error") } },
+      },
+    },
+  };
+}
+
+/** The operations this host answers, in document order. */
+export function openApiOperations(site: SiteConfig): { path: string; operationId: string }[] {
+  return OPS.filter((op) => op.on(site)).map(({ path, operationId }) => ({ path, operationId }));
+}
+
+/** Every path the document can describe, on some host. */
+export const OPENAPI_PATHS: readonly string[] = OPS.map((op) => op.path);
+
+export function openApiDocument(site: SiteConfig): Schema {
+  const cfg = airlineOf(site);
+  const hub = SITES.airline.canonicalHost;
+  const ops = OPS.filter((op) => op.on(site));
+  const used = new Set<string>(["Error"]);
+  const visit = (name: string) => {
+    if (used.has(name)) return;
+    used.add(name);
+    JSON.stringify(SCHEMAS[name]).replace(/#\/components\/schemas\/(\w+)/g, (_, dep) => {
+      visit(dep);
+      return "";
+    });
+  };
+  for (const op of ops) visit(op.answer(site));
+  const scope = cfg
+    ? `${cfg.name} flights and aircraft. Other airlines' flights, and the comparison of airlines on a route, are on the multi-airline tracker: https://${hub}${OPENAPI_PATH}.`
+    : "Every airline this tracker looks up, detected from the flight number.";
+  return {
+    openapi: "3.1.0",
+    info: {
+      title: `${site.brand.title} API`,
+      version: "1",
+      description: [
+        `Read-only JSON about Starlink Wi-Fi on airline flights: ${scope}`,
+        `No key and no sign-in. CORS is open. Limit: ${RATE_LIMIT_NOTE}.`,
+        "Answers can gain keys, so ignore keys you don't know. /api/check-flight and /api/check-any-flight never drop or rename one.",
+        `For assistants that speak MCP, the same data is at https://${site.canonicalHost}/mcp.`,
+      ].join("\n\n"),
+    },
+    servers: [{ url: `https://${site.canonicalHost}` }],
+    paths: Object.fromEntries(ops.map((op) => [op.path, { get: operation(op, site) }])),
+    components: {
+      schemas: Object.fromEntries([...used].sort().map((name) => [name, SCHEMAS[name]])),
+    },
+  };
+}

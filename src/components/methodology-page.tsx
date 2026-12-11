@@ -1,5 +1,6 @@
 import type React from "react";
 import { type SiteConfig, siteAirline } from "../airlines/registry";
+import { OPENAPI_PATH } from "../api/openapi";
 import { shopExitLinesPhrase } from "../database/shop-exit";
 import { type TailEvidenceInput, isEquipped, tailEvidence } from "../database/sql/equipped";
 import { ADSB_SWEEP_INTERVAL_MS } from "../scripts/adsb-sweep";
@@ -430,6 +431,14 @@ export default function MethodologyPage({
             .
             {cfg.verifierBackend === "united" &&
               " Its dates are UTC days, and each is the found date the newly equipped log and the plane's own page give. Their other dates for a plane that left a Starlink fit line, such as the ferry out and the day we counted it, are that line's local days."}
+          </p>
+          <p>
+            Every endpoint of the JSON API, with its parameters and answers, is described in OpenAPI
+            3.1 at{" "}
+            <a href={OPENAPI_PATH} className="font-mono text-accent hover:underline">
+              {OPENAPI_PATH}
+            </a>
+            .
           </p>
         </Prose>
       </Section>

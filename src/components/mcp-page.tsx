@@ -5,6 +5,7 @@ import {
   siteAirline,
 } from "../airlines/registry";
 import { factsForCode } from "../airlines/rollout-facts";
+import { OPENAPI_PATH } from "../api/openapi";
 import { ClientScriptTag } from "./layout";
 import type { Link } from "./layout";
 import {
@@ -244,6 +245,14 @@ export default function McpPage({ site, pageLinks, currentPath }: McpPageProps) 
           </div>
         </details>
       </div>
+
+      <p className="relative mx-auto mb-8 w-full max-w-2xl text-center text-sm text-muted">
+        Building a tool that doesn't speak MCP? The same answers are open JSON, no key needed, and{" "}
+        <a href={OPENAPI_PATH} className="text-accent hover:underline">
+          described in OpenAPI 3.1
+        </a>{" "}
+        for custom GPT actions, agent frameworks and API clients.
+      </p>
 
       {(site.features.checkFlightPage || site.features.routePlannerPage) && (
         <p className="relative mx-auto mb-8 w-full max-w-2xl text-center text-sm text-secondary">
