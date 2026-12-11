@@ -467,6 +467,9 @@ export function setupTables(db: Database) {
   // When the flight updater last asked for this tail's flights, whatever came
   // back: the roster lap (getRosterLapTailDue) spaces its tails by it.
   addColumn(db, "united_fleet", "flights_polled_at", "INTEGER");
+  // 1 while a row stands only on our own sightings of the tail flying a United
+  // number (sighted-tails.ts); the first roster or sheet write clears it.
+  addColumn(db, "united_fleet", "sighting_only", "INTEGER");
 
   if (!tableExists(db, "upcoming_flights")) {
     db.query(
@@ -6729,7 +6732,8 @@ export function upsertFleetAircraft(
           last_seen_at = ?,
           fleet = CASE WHEN fleet = 'unknown' THEN ? ELSE fleet END,
           operated_by = COALESCE(?, operated_by),
-          discovery_priority = ?
+          discovery_priority = ?,
+          sighting_only = CASE WHEN ? THEN sighting_only END
       WHERE tail_number = ?
     `).run(
       keptType,
@@ -6741,6 +6745,7 @@ export function upsertFleetAircraft(
         existing.starlink_status,
         tailNumber
       ),
+      source === "sighting" ? 1 : 0,
       tailNumber
     );
     if (seedVerdict && existing.starlink_status === "unknown") {
@@ -6766,8 +6771,8 @@ export function upsertFleetAircraft(
       INSERT INTO united_fleet (
         tail_number, aircraft_type, first_seen_source, first_seen_at, last_seen_at,
         fleet, operated_by, starlink_status, verified_wifi, verified_at,
-        next_check_after, discovery_priority, airline
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        next_check_after, discovery_priority, airline, sighting_only
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       tailNumber,
       safeType,
@@ -6781,7 +6786,8 @@ export function upsertFleetAircraft(
       observed && seedVerdict?.verifiedWifi ? now : null,
       observed ? now + 365 * 24 * 3600 : 0,
       priority,
-      airline
+      airline,
+      source === "sighting" ? 1 : null
     );
   }
   return true;
@@ -7511,7 +7517,8 @@ export function syncSpreadsheetToFleet(db: Database, airline: string): number {
         fleet = ?,
         operated_by = ?,
         verified_wifi = COALESCE(?, verified_wifi),
-        starlink_status = CASE WHEN ? != 'unknown' THEN ? ELSE starlink_status END
+        starlink_status = CASE WHEN ? != 'unknown' THEN ? ELSE starlink_status END,
+        sighting_only = NULL
     WHERE tail_number = ?
   `);
   const insertStmt = db.query(`

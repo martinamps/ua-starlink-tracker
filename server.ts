@@ -17,6 +17,7 @@ import {
   warmAircraftTypePages,
 } from "./src/database/database";
 import { createReaderFactory } from "./src/database/reader";
+import { admitSightedTails } from "./src/database/sighted-tails";
 import { startSourceHealthJob } from "./src/database/source-health";
 import { pruneSpeedSamples } from "./src/database/speed-samples";
 import { startAdsbSweepJob } from "./src/scripts/adsb-sweep";
@@ -203,6 +204,18 @@ if (JOBS_ENABLED) {
       name: "archive_departures",
       intervalMs: 5 * 60 * 1000,
       run: () => archivePastDepartures(db),
+    })
+  );
+
+  // A tail our lookups saw on a United number gets a fleet row, so discovery
+  // reads it before FR24's list or the sheet names it (sighted-tails.ts).
+  track(
+    startJob({
+      name: "sighted_tails",
+      intervalMs: 10 * 60 * 1000,
+      run: () => {
+        admitSightedTails(db, "UA");
+      },
     })
   );
 

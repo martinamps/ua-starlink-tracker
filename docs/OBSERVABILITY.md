@@ -71,7 +71,7 @@ All metrics are prefixed with `starlink.` for easy filtering in Datadog.
 | Metric | Tags | Description |
 |--------|------|-------------|
 | `starlink.scraper.sync` | `source:spreadsheet\|fr24\|ship_numbers\|…`, `airline`, `status:success\|partial\|noop\|error` | Sync operation completed |
-| `starlink.planes.discovered` | `source:spreadsheet\|fr24` | New plane discovered |
+| `starlink.planes.discovered` | `source:spreadsheet\|fr24\|sighting` | New plane discovered (`sighting`: our lookups saw it on a United number with no fleet row) |
 | `starlink.planes.starlink_detected` | `fleet`, `aircraft_type`, `airline` | Trusted positive Starlink verification — fires on every positive re-check, not just new installs. For installs use `starlink.fleet.status_change{to:confirmed}` |
 | `starlink.verification.check` | `result:success\|error` | Verification attempt |
 | `starlink.verification.mismatch` | - | Spreadsheet/United.com WiFi mismatch |

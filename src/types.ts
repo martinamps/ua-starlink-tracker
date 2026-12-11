@@ -144,7 +144,9 @@ export type FleetSource =
   | "canary"
   | "flyertalk_qr"
   | "flyertalk_as"
-  | "flyertalk_af";
+  | "flyertalk_af"
+  // Our own flight data saw the tail flying a United number (sighted-tails.ts).
+  | "sighting";
 export type StarlinkStatus = "confirmed" | "negative" | "unknown";
 
 export interface FleetAircraft {
