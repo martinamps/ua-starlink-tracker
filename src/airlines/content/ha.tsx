@@ -1,7 +1,8 @@
 import { TypeBreakdownRow } from "../../components/atoms";
-import { Eyebrow, Panel, SECTION_WIDE, StatInline } from "../../components/layout";
+import { Eyebrow, LINK, Panel, SECTION_WIDE, StatInline } from "../../components/layout";
 import { fmt } from "../../components/ui/format";
 import { callPolicy } from "../call-policy";
+import { fleetTargetQuote } from "./fleet-target";
 import type { AirlineContent, HeroProps } from "./index";
 
 // Aircraft-type counts come from press-release figures (rollout is complete and
@@ -119,12 +120,24 @@ export const content: AirlineContent = {
       items: [
         {
           q: "Does the Alaska Airlines merger change Hawaiian's Wi-Fi?",
-          a: () => (
-            <p>
-              No. Hawaiian's Airbus flights keep Starlink, now under Alaska (AS) flight numbers.
-              Alaska plans to finish its own fleet by the end of 2027.
-            </p>
-          ),
+          a: () => {
+            const quote = fleetTargetQuote("AS");
+            return (
+              <p>
+                No. Hawaiian's Airbus flights keep Starlink, now under Alaska (AS) flight numbers.
+                {quote && (
+                  <>
+                    {" "}
+                    On {quote.said}, Alaska said it planned to have "{quote.words}" (
+                    <a href={quote.source.url} className={LINK}>
+                      its Starlink announcement
+                    </a>
+                    ).
+                  </>
+                )}
+              </p>
+            );
+          },
         },
       ],
     },
