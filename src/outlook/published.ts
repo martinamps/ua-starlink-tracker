@@ -45,10 +45,18 @@ export function publishedTargets(airline: string, family: string): PublishedTarg
     .map((e) => e.target);
   for (const t of rolloutTargets(airline)) {
     const base = { label: t.label, deadline: t.deadline, statedOn: t.statedOn, source: t.source };
-    // Only a year-end deadline has a plain reading to put in the airline's mouth.
+    // Only a year-end deadline has a plain reading to put in the airline's mouth,
+    // and none at all where the airline's own words are stored: "by 2027" is
+    // not "by the end of 2027", so those words are quoted instead.
     const yearEnd = t.deadline.match(/^(\d{4})-12-31$/)?.[1];
     if (t.fractionOfTracked === 1 && !t.fractionSpans && !t.statedFleet)
-      out.push(yearEnd ? { ...base, says: `every aircraft by the end of ${yearEnd}` } : base);
+      out.push(
+        t.statedWords
+          ? { ...base, statedWords: t.statedWords }
+          : yearEnd
+            ? { ...base, says: `every aircraft by the end of ${yearEnd}` }
+            : base
+      );
     else if (family === FLEET && t.count !== undefined) out.push({ ...base, count: t.count });
   }
   return out;
