@@ -604,6 +604,20 @@ const CALENDAR_LAG =
 const CALENDAR_BUTTON =
   "inline-flex min-h-11 items-center rounded border border-neutral bg-base px-3 text-sm text-primary transition-colors hover:border-accent hover:text-accent focus:outline-none focus-visible:border-accent focus-visible:ring-2 focus-visible:ring-accent/50";
 
+const CALENDAR_TITLE = "Add this flight to your calendar";
+
+// On a phone the offer folds to one row, so the first screen holds the answer,
+// the odds and the form's date box; tapping the row opens it in place. From sm
+// up the stylesheet shows the fold's content and hides its row, so a wider
+// screen reads the offer as before; the page script then sets it open too
+// (src/client/entries/check-flight.ts). A browser that can't style
+// ::details-content keeps the row there until the script opens it.
+const CALENDAR_FOLD = "sm:details-content:[content-visibility:visible]";
+const CALENDAR_SUMMARY =
+  "flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-primary hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 [&::-webkit-details-marker]:hidden sm:supports-[selector(::details-content)]:hidden";
+const CHEVRON =
+  '<svg class="h-4 w-4 flex-shrink-0 text-muted transition-transform group-open/cal:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>';
+
 /**
  * The calendar offer. The two subscriptions keep fetching the feed; the file
  * is imported once and never fetched again, so it is set apart and says so.
@@ -615,7 +629,7 @@ function watchRow(ctx: AnswerContext, firm: boolean): string {
   const google = `https://calendar.google.com/calendar/r?cid=${encodeURIComponent(webcal)}`;
   const heading = `${CALENDAR_OFFER_ID}-title`;
   const add = '<span class="sr-only">Add to </span>';
-  return ` <section id="${CALENDAR_OFFER_ID}" aria-labelledby="${heading}" class="mt-4 border-t border-subtle pt-4"><h3 id="${heading}" class="text-sm font-semibold text-primary">Add this flight to your calendar</h3> <p class="mt-1 text-sm text-secondary">${firm ? CALENDAR_LEAD_FIRM : CALENDAR_LEAD_PENDING}</p> <ul class="mt-3 flex flex-wrap gap-2"><li><a href="${esc(webcal)}" data-watch="webcal" class="${CALENDAR_BUTTON}">${add}Apple Calendar or Outlook</a></li> <li><a href="${esc(google)}" data-watch="google" target="_blank" rel="noopener noreferrer" class="${CALENDAR_BUTTON}">${add}Google Calendar</a></li></ul> <p class="mt-3 text-xs text-muted">${CALENDAR_LAG} Or <a href="${esc(path)}" data-watch="ics" download class="text-accent underline hover:no-underline">download the event as a file</a>, a one-time copy that will not update.</p>${noticeRow(ctx)}</section>`;
+  return ` <section id="${CALENDAR_OFFER_ID}" aria-labelledby="${heading}" class="mt-3 border-t border-subtle sm:mt-4 sm:pt-4"><details class="group/cal ${CALENDAR_FOLD}"><summary class="${CALENDAR_SUMMARY}">${CALENDAR_TITLE}${CHEVRON}</summary> <h3 id="${heading}" class="text-sm font-semibold text-primary max-sm:sr-only">${CALENDAR_TITLE}</h3> <p class="mt-1 text-sm text-secondary">${firm ? CALENDAR_LEAD_FIRM : CALENDAR_LEAD_PENDING}</p> <ul class="mt-3 flex flex-wrap gap-2"><li><a href="${esc(webcal)}" data-watch="webcal" class="${CALENDAR_BUTTON}">${add}Apple Calendar or Outlook</a></li> <li><a href="${esc(google)}" data-watch="google" target="_blank" rel="noopener noreferrer" class="${CALENDAR_BUTTON}">${add}Google Calendar</a></li></ul> <p class="mt-3 text-xs text-muted">${CALENDAR_LAG} Or <a href="${esc(path)}" data-watch="ics" download class="text-accent underline hover:no-underline">download the event as a file</a>, a one-time copy that will not update.</p>${noticeRow(ctx)}</details></section>`;
 }
 
 /** The notice control's wrapper, found by the page script. */
