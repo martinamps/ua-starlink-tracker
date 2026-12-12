@@ -3611,8 +3611,9 @@ export function getSitemapRoutes(db: Database, airline: string): SitemapRoute[] 
     if (!isCleanAirportPair(r.origin, r.destination)) continue;
     const key = `${r.origin}-${r.destination}`;
     if (r.first && r.first <= nowSec) routeFirstSeen.set(key, r.first);
-    // A pair only the assignment log holds 404s (routeHasData reads the
-    // schedule and the route cache), so the log alone never adds one.
+    // The log alone never adds a pair: it keeps a week, too little to ask a
+    // crawler to come back for. Such a pair's page still serves its board
+    // (routeHasData reads the log), and crawlers reach it by its links.
     const recent = logged.has(key) || (r.t ?? 0) >= recentCutoff;
     const enough = logged.has(key) || (r.seen ?? 0) >= SITEMAP_ROUTE_MIN_SEEN;
     if (inUpcoming.has(key) || (recent && enough)) touch(r.origin, r.destination, r.t);
@@ -3694,13 +3695,28 @@ export function routeHasData(
   if (live) return true;
   const cfg = AIRLINES[airline];
   if (!cfg) return false;
-  return Boolean(
-    db
-      .query(
-        `SELECT 1 FROM flight_routes
-         WHERE origin = ? AND destination = ? AND flight_number GLOB ? LIMIT 1`
-      )
-      .get(origin, destination, prefixGlob(cfg.iata))
+  const cached = db
+    .query(
+      `SELECT 1 FROM flight_routes
+       WHERE origin = ? AND destination = ? AND flight_number GLOB ? LIMIT 1`
+    )
+    .get(origin, destination, prefixGlob(cfg.iata));
+  if (cached) return true;
+  // The board lists the assignment log's legs too, so a pair only the log
+  // holds has a board and gets its page. The schedule keeps only the planes
+  // we list as Starlink, and the route cache only numbers someone looked up,
+  // so a widebody route (UA837 SFO-NRT) was hopping to the planner's search.
+  // The board's own key decides: a marketed number, not a callsign.
+  const marketed = canonicalPermalinkFor(cfg);
+  const logged = db
+    .query(
+      `SELECT DISTINCT uf.flight_number, uf.airline FROM flight_assignment_log uf
+       WHERE ${scope.sql} AND uf.departure_airport = ? AND uf.arrival_airport = ?
+         AND uf.departure_time IS NOT NULL`
+    )
+    .all(...scope.params, origin, destination) as { flight_number: string; airline: string }[];
+  return logged.some((r) =>
+    marketed.test(slotFlightKey(r.flight_number, r.airline) ?? r.flight_number)
   );
 }
 

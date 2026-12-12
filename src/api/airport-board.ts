@@ -291,13 +291,14 @@ export function airportDek(board: AirportBoard, { destinations = true } = {}): s
     const count = unnamed ? `At least ${fmt(n)}` : fmt(n);
     return `${count} ${airline} ${plural(n, "departure")} from ${place} in ${window} ${n === 1 ? "is on a Starlink plane" : "are on Starlink planes"}${to}.`;
   }
-  // A "none" can only speak for the planes we name.
-  const plane = unnamed ? "plane we can name as having Starlink" : "Starlink plane";
+  // A "none" can only speak for the planes we know have it, the route
+  // pages' wording: the chart's unnamed planes may still fly from here.
+  const plane = unnamed ? "known Starlink plane" : "Starlink plane";
   const none = `No ${plane} is assigned to ${article(airline)} ${airline} departure from ${place} in ${window}`;
   if (history.starlink > 0) {
     return `${none}. Starlink planes flew ${fmt(history.starlink)} from here in the last ${history.days} days.`;
   }
-  return `${none}, and none${unnamed ? " we name" : ""} flew from here in the last ${history.days} days.`;
+  return `${none}, and none${unnamed ? " we know of" : ""} flew from here in the last ${history.days} days.`;
 }
 
 /**
