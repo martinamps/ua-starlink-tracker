@@ -4501,7 +4501,15 @@ function computeLeg(
   // Not through predictLegDraws: the planner prices thousands of legs, and
   // only the board needs their draws kept.
   const draws = computeLegDraws(legIndex(reader), fleet, flightNumber, origin, destination, nowSec);
-  if (!draws) return null;
+  return draws ? legFromDraws(fleet, draws, flightNumber, nowSec) : null;
+}
+
+function legFromDraws(
+  fleet: LegFleet,
+  draws: LegDraw[],
+  flightNumber: string,
+  nowSec: number
+): LegPrediction | null {
   const est = legEstimate(draws, (f) => fleet.familyShare.get(f), nowSec);
   if (est.probability === null) return null;
 
@@ -4599,6 +4607,123 @@ export function legAsPrediction(leg: LegPrediction): Prediction {
 }
 
 export type { Prediction };
+
+// ============================================================================
+// Unscoped odds replayed as of a past moment (src/scripts/odds-calibration.ts)
+// ============================================================================
+
+export interface ReplayedOdds {
+  pred: Prediction;
+  /** Aircraft families of the draws the figure was priced from, by weight. */
+  families: Map<string, number>;
+}
+
+export interface OddsReplay {
+  /**
+   * What predictLegOrFlight(reader, number) would have printed at `asOf`,
+   * from checks and ADS-B draws made before then. `equippedAt` says whether a
+   * tail had Starlink at `asOf`; without it each tail keeps its status now,
+   * so a replay at now prices what the pages print.
+   */
+  at(asOf: number, equippedAt?: (tail: string) => boolean): (flightNumber: string) => ReplayedOdds;
+}
+
+/**
+ * Loads once what every replay reads. The legs are matched on the build at
+ * `now`, as legBacktest's are: the assignment log keeps a week, so which leg a
+ * number flies, and at what clock, comes from the schedule as it stands. The
+ * draws on that leg come from before `asOf` alone. ADS-B draws older than
+ * their 90-day retention are gone, so a replay far back prices from fewer.
+ */
+export function oddsReplay(reader: ScopedReader, now: number): OddsReplay {
+  const allObs = reader.getVerificationObservations();
+  const census = censusRoster(reader);
+  const familyOf = new Map(
+    census.map((r) => [r.tail_number, normalizeAircraftType(r.aircraft_type)])
+  );
+  const adsb = adsbDrawsEnabled()
+    ? reader.getAdsbFlightDraws(now - 2 * ADSB_DRAW_WINDOW_DAYS * 86400)
+    : null;
+  const adsbByFlight = new Map<string, AdsbFlightDraw[]>();
+  for (const d of adsb ?? []) {
+    const list = adsbByFlight.get(d.flight_number);
+    if (list) list.push(d);
+    else adsbByFlight.set(d.flight_number, [d]);
+  }
+  const starlinkNow = census.filter((r) => r.verified_wifi === "Starlink").length;
+  const index = legIndex(reader);
+  const fleetNow = legFleet(reader);
+  const legDrawsNow = new Map<string, LegDraw[] | null>();
+  const soleLegDraws = (flightNumber: string): LegDraw[] | null => {
+    if (legDrawsNow.has(flightNumber)) return legDrawsNow.get(flightNumber) ?? null;
+    const pair = soleLeg(reader, flightNumber, now);
+    const draws = pair
+      ? computeLegDraws(index, fleetNow, flightNumber, pair.origin, pair.destination, now)
+      : null;
+    legDrawsNow.set(flightNumber, draws);
+    return draws;
+  };
+
+  return {
+    at(asOf, equippedAt) {
+      const trainObs = allObs.filter((o) => o.checked_at < asOf);
+      const roster = equippedAt
+        ? census.map((r) => ({
+            ...r,
+            verified_wifi: equippedAt(r.tail_number) ? "Starlink" : null,
+          }))
+        : census;
+      const config = deriveConfig(reader, trainObs, DEFAULT_CONFIG, roster);
+      // The fleet's own rate is read as it stands; scale it to the tails then.
+      if (equippedAt && starlinkNow > 0) {
+        const then = roster.filter((r) => r.verified_wifi === "Starlink").length;
+        config.mainlineColdPrior *= then / starlinkNow;
+      }
+      const since = asOf - ADSB_DRAW_WINDOW_DAYS * 86400;
+      const trainDraws = adsb?.filter((d) => d.first_seen < asOf && d.first_seen >= since) ?? null;
+      const { predict } = buildModel(trainObs, config, roster, trainDraws);
+      const fleet = equippedAt ? legFleetAsOf(fleetNow, equippedAt) : fleetNow;
+      const decay = (t: number) =>
+        0.5 ** (Math.max(0, asOf - t) / 86400 / ASSIGNMENT_HALF_LIFE_DAYS);
+
+      return (flightNumber) => {
+        const legDraws = soleLegDraws(flightNumber)
+          ?.filter((d) => d.t < asOf)
+          .map((d) => (equippedAt ? { ...d, equipped: equippedAt(d.tail) } : d));
+        const leg = legDraws?.length ? legFromDraws(fleet, legDraws, flightNumber, asOf) : null;
+        const families = new Map<string, number>();
+        if (leg && legDraws) {
+          for (const d of legDraws) {
+            if (d.t < asOf - LEG_WEIGHTING.windowDays * 86400) continue;
+            const w = drawWeight(asOf - d.t, LEG_WEIGHTING);
+            families.set(d.family, (families.get(d.family) ?? 0) + w);
+          }
+          return { pred: legAsPrediction(leg), families };
+        }
+        for (const d of adsbByFlight.get(flightNumber) ?? []) {
+          const family = familyOf.get(d.tail_number);
+          if (!family || d.first_seen >= asOf || d.first_seen < since) continue;
+          families.set(family, (families.get(family) ?? 0) + decay(d.first_seen));
+        }
+        return { pred: predict(flightNumber), families };
+      };
+    },
+  };
+}
+
+function legFleetAsOf(fleet: LegFleet, equippedAt: (tail: string) => boolean): LegFleet {
+  const tails = new Map<string, { family: string; type: string; equipped: boolean }>();
+  const agg = new Map<string, { s: number; n: number }>();
+  for (const [tail, t] of fleet.tails) {
+    const on = equippedAt(tail);
+    tails.set(tail, { ...t, equipped: on });
+    const a = agg.get(t.family) ?? { s: 0, n: 0 };
+    a.s += on ? 1 : 0;
+    a.n += 1;
+    agg.set(t.family, a);
+  }
+  return { tails, familyShare: new Map([...agg].map(([f, a]) => [f, a.s / a.n] as const)) };
+}
 
 // ============================================================================
 // Per-leg weighting backtest
