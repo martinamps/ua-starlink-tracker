@@ -127,18 +127,41 @@ export function unknownOddsSentence(board: RouteFlightBoard): string {
   return `${head}: ${one ? "it has" : "none has"} odds yet.`;
 }
 
+/** Nonstops with odds of their own beside ones without: "none is likely"
+ * speaks only for the first, and a "Depends on aircraft" row may well fly a
+ * Starlink plane. Null where every row can be told, or none can. */
+export function mixedOddsSentence(board: RouteFlightBoard): string | null {
+  const known = board.flights.filter(knownRow).length;
+  const rest = board.flights.filter((f) => !knownRow(f));
+  if (known === 0 || rest.length === 0) return null;
+  const head =
+    known === 1
+      ? "The one nonstop we can tell about isn't likely to have Starlink."
+      : `None of the ${fmt(known)} nonstops we can tell about is likely to have Starlink.`;
+  const one = rest.length === 1;
+  const other = one ? "The other" : `The other ${fmt(rest.length)}`;
+  const labels = new Set(rest.map((f) => f.odds_label));
+  const only = labels.size === 1 ? [...labels][0] : null;
+  if (only === "Depends on aircraft")
+    return `${head} ${other} ${one ? "depends" : "depend"} on which aircraft flies ${one ? "it" : "them"}.`;
+  if (only === "Not enough history")
+    return `${head} For ${one ? "the other" : `the other ${fmt(rest.length)}`}, we haven't logged enough flights to tell.`;
+  return `${head} ${other} ${one ? "has" : "have"} no odds yet.`;
+}
+
 /**
  * On a phone, where no nonstop is likely, or none can be told, the way to
  * connections comes straight after the answer. The page's own link to them
  * sits under the board and the month list, about two screens down at 390 px,
  * and a reader told "none" mostly stops there. A reader told "we can't tell"
  * has no nonstop to bet on either, and the planner may find a trip whose
- * legs have known odds. It keeps the board's day, which the planner reads. From `sm` up
- * the page is drawn as before.
+ * legs have known odds. A board with both says each part. It keeps the
+ * board's day, which the planner reads. From `sm` up the page is drawn as
+ * before.
  */
 function PhoneConnections({ board, href }: { board: RouteFlightBoard; href: string }) {
   const answer = noLikelyNonstop(board)
-    ? "None of these nonstops is likely to have Starlink."
+    ? (mixedOddsSentence(board) ?? "None of these nonstops is likely to have Starlink.")
     : nonstopOddsUnknown(board)
       ? unknownOddsSentence(board)
       : null;

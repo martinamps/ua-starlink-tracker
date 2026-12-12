@@ -14,6 +14,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { SITES } from "../src/airlines/registry";
 import type { RouteFlightBoard, RouteFlightRow } from "../src/api/route-flights";
 import RoutePage, {
+  mixedOddsSentence,
   noLikelyNonstop,
   nonstopOddsUnknown,
   unknownOddsSentence,
@@ -192,6 +193,59 @@ describe("nonstopOddsUnknown", () => {
   });
 });
 
+describe("mixedOddsSentence", () => {
+  test("says what the rows with odds show and what the others wait on", () => {
+    expect(
+      mixedOddsSentence(
+        board([
+          row("UA1", { probability: 0 }),
+          row("UA2", { probability: 0.02 }),
+          row("UA3", { probability: 0.05 }),
+          unknown("UA4", "Depends on aircraft"),
+          unknown("UA5", "Depends on aircraft"),
+        ])
+      )
+    ).toBe(
+      "None of the 3 nonstops we can tell about is likely to have Starlink. The other 2 depend on which aircraft flies them."
+    );
+    expect(
+      mixedOddsSentence(
+        board([row("UA1", { probability: 0 }), unknown("UA2", "Depends on aircraft")])
+      )
+    ).toBe(
+      "The one nonstop we can tell about isn't likely to have Starlink. The other depends on which aircraft flies it."
+    );
+    expect(mixedOddsSentence(board([row("UA1", { probability: 0.06 }), unknown("UA2")]))).toBe(
+      "The one nonstop we can tell about isn't likely to have Starlink. For the other, we haven't logged enough flights to tell."
+    );
+    expect(
+      mixedOddsSentence(
+        board([row("UA1"), row("UA2"), unknown("UA3"), unknown("UA4", "Depends on aircraft")])
+      )
+    ).toBe(
+      "None of the 2 nonstops we can tell about is likely to have Starlink. The other 2 have no odds yet."
+    );
+    // A coming departure's plane is something we can tell about, odds or not.
+    expect(
+      mixedOddsSentence(
+        board([
+          unknown("UA1", "Not enough history", assigned("none")),
+          unknown("UA2"),
+          unknown("UA3"),
+        ])
+      )
+    ).toBe(
+      "The one nonstop we can tell about isn't likely to have Starlink. For the other 2, we haven't logged enough flights to tell."
+    );
+  });
+
+  test("null where every row can be told, or none can", () => {
+    expect(mixedOddsSentence(board([row("UA1"), row("UA2", { probability: 0 })]))).toBeNull();
+    expect(mixedOddsSentence(board([unknown("UA1"), unknown("UA2")]))).toBeNull();
+    expect(mixedOddsSentence(board([]))).toBeNull();
+  });
+});
+
 describe("the route page", () => {
   test("with no likely nonstop, a phone-only link to the pair's connections follows the answer", () => {
     const html = page(board([row("UA1642", { probability: 0.06 }), row("UA649")]));
@@ -221,13 +275,41 @@ describe("the route page", () => {
   const NONE_LIKELY =
     "None of these nonstops is likely to have Starlink. The planner ranks connections by how much of the trip is on Starlink.";
 
-  test("a 0% board and a mixed board keep the none-likely line", () => {
+  test("a board whose every nonstop can be told keeps the none-likely line", () => {
     const zero = page(board([row("UA1", { probability: 0 }), row("UA2", { probability: 0.02 })]));
-    const mixed = page(board([row("UA1", { probability: 0.06 }), unknown("UA2")]));
-    for (const html of [zero, mixed]) {
+    const planes = page(board([row("UA1", { assignment: assigned("none") }), row("UA2")]));
+    for (const html of [zero, planes]) {
       expect(phoneBlock(html)).toContain(
         `<p class="text-sm text-secondary text-pretty">${NONE_LIKELY}</p>`
       );
+    }
+  });
+
+  test("a mixed board says what is known and what is not, never that none is likely", () => {
+    for (const b of [
+      board([row("UA1", { probability: 0.06 }), unknown("UA2")]),
+      board(
+        [
+          row("UA1", { probability: 0 }),
+          unknown("UA2", "Depends on aircraft"),
+          unknown("UA3", "Depends on aircraft"),
+        ],
+        { origin: "EWR", destination: "SJO" }
+      ),
+      board([row("AS1", { probability: 0 }), unknown("AS2", "Depends on aircraft")], {
+        airline: "Alaska",
+      }),
+    ]) {
+      const html = page(b);
+      const block = phoneBlock(html);
+      expect(block).not.toBeNull();
+      expect(block).toContain("we can tell about");
+      expect(block).toMatch(/The other|For the other/);
+      expect(block).toContain(
+        "The planner ranks connections by how much of the trip is on Starlink."
+      );
+      expect(block).toContain("Compare connections");
+      expect(html).not.toContain("None of these nonstops is likely");
     }
   });
 
