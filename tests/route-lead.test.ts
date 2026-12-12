@@ -12,6 +12,7 @@ import {
   type RouteFlightBoard,
   type RouteFlightRow,
   buildRouteFlightBoard,
+  routeBoardDateOk,
 } from "../src/api/route-flights";
 import { bestOddsRow, upcomingStarlink } from "../src/components/route-flights-copy";
 import { zonedShortDate } from "../src/components/ui/format";
@@ -369,7 +370,11 @@ describe("the route page states it first", () => {
   });
 
   test("a dated board keeps its old header", async () => {
-    const html = await page("/route-planner/ORD/DEN?date=2026-12-20");
+    // From the clock, not typed: a day more than one behind it is dropped,
+    // and the board falls back to the undated one this test rules out.
+    const day = new Date((now + 7 * 86_400) * 1000).toISOString().slice(0, 10);
+    expect(routeBoardDateOk(day, now)).toBe(true);
+    const html = await page(`/route-planner/ORD/DEN?date=${day}`);
     expect(html).not.toContain("As of ");
   });
 });
