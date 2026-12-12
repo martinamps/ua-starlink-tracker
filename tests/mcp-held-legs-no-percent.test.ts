@@ -209,7 +209,7 @@ describe("MCP check_flight, no leg named, every leg on an unchecked tail", () =>
   test("one pair flown twice names both tails, told apart by departure", async () => {
     const text = await mcpText(UA, { flight_number: "UA508", date: DATE });
     expect(text).toMatch(
-      /is on tail N3UNK for ORD → CLE departing \S+Z; tail N4UNK for ORD → CLE departing \S+Z, which we haven't checked/
+      /is on tail N3UNK for ORD → CLE departing [A-Z][a-z]{2}, [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M C[SD]T; tail N4UNK for ORD → CLE departing [A-Z][a-z]{2}, [A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M C[SD]T, which we haven't checked/
     );
     expectNoFigure(text);
   });
