@@ -194,7 +194,7 @@ import {
   withLegNote,
 } from "../api/check-flight-core";
 import { buildHubRouteBoard, hubRouteHasData } from "../api/hub-route-board";
-import { latestFlights } from "../api/latest-flights";
+import { latestFlights, oddsFromLatestFlights } from "../api/latest-flights";
 import { type LookupAsker, asLookupAsker, lookupShareKey } from "../api/lookup-budget";
 import { VALID_SCOPES, handleMcpRequest, mcpToolIndex, unseenAirports } from "../api/mcp-server";
 import { OPENAPI_PATH, openApiDocument } from "../api/openapi";
@@ -6181,6 +6181,7 @@ const checkFlightPage: Handler = async (ctx) => {
             facts.routes.filter((r) => onLeg(r, legParse.leg)),
             unixNow()
           ),
+          oddsFromLatest: oddsFromLatestFlights(reader, cfg, fn, legParse.leg, unixNow()),
         },
         dated,
         flown,

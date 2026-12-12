@@ -12,7 +12,11 @@ import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
-import { LATEST_FLIGHTS_SHOWN, latestFlights } from "../src/api/latest-flights";
+import {
+  LATEST_FLIGHTS_SHOWN,
+  latestFlights,
+  oddsFromLatestFlights,
+} from "../src/api/latest-flights";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC, isoDateDaysAgo } from "../src/database/sql/windows";
@@ -79,8 +83,9 @@ beforeAll(() => {
   addFleet(db, "N222UA", "negative", { aircraftType: "Boeing 757-224" });
   // UA600 SFO-ORD: ten flown days, the Starlink A321neo on the last three.
   for (let d = -10; d <= -1; d++) log("UA600", d >= -3 ? "N111UA" : "N222UA", at(d, 12));
-  // UA700: a through flight, SFO-ORD then ORD-IAD, flown on two days.
-  for (const d of [-2, -1]) {
+  // UA700: a through flight, SFO-ORD on the 757 then ORD-IAD on the A321neo,
+  // ten days. Its unscoped odds come from the number's checks, not one leg.
+  for (let d = -10; d <= -1; d++) {
     log("UA700", "N222UA", at(d, 13));
     log("UA700", "N111UA", at(d, 19), ["ORD", "IAD"]);
   }
@@ -126,7 +131,8 @@ describe("latestFlights", () => {
       ],
       now
     );
-    expect(rows.map((r) => `${r.origin}-${r.destination}`)).toEqual([
+    expect(rows.length).toBe(LATEST_FLIGHTS_SHOWN);
+    expect(rows.slice(0, 4).map((r) => `${r.origin}-${r.destination}`)).toEqual([
       "ORD-IAD",
       "SFO-ORD",
       "ORD-IAD",
@@ -179,8 +185,49 @@ describe("on the flight page", () => {
   test("a leg-scoped page lists that leg alone", async () => {
     const html = await page("/check-flight/UA700?origin=ORD&destination=IAD");
     const list = sectionOf(html, "Latest UA700 flights");
-    expect(list).toContain("2 of the last 2 UA700 departures");
+    expect(list).toContain(
+      `${LATEST_FLIGHTS_SHOWN} of the last ${LATEST_FLIGHTS_SHOWN} UA700 departures`
+    );
     expect(list).not.toContain("SFO → ORD");
+  });
+
+  test("a whole-leg dated page, priced from that leg, prints them under the answer", async () => {
+    const date = isoDateDaysAgo(-20, now);
+    const html = await page(`/check-flight/UA600/${date}?origin=SFO&destination=ORD`);
+    expect(html).toContain("The odds above weigh these and earlier departures, the latest most.");
+    expect(html.indexOf('id="latest-flights"')).toBeLessThan(
+      html.indexOf("Check another date or flight")
+    );
+  });
+
+  // A through flight's unscoped odds, and an origin-only page's, come from the
+  // number's own checks (predictLegOrFlight → predictFlight), not from these
+  // departures: the list may not sit under them claiming to be what they weigh.
+  for (const [what, path] of [
+    ["a two-leg number's dated forecast", "/check-flight/UA700/DATE"],
+    ["an origin-only dated forecast", "/check-flight/UA700/DATE?origin=ORD"],
+  ] as const) {
+    test(`${what} keeps the list off the answer and says nothing of the odds`, async () => {
+      const date = isoDateDaysAgo(-20, now);
+      const html = await page(path.replace("DATE", date));
+      expect(html).toMatch(/chance UA700 on [A-Z][a-z]{2} \d+(, \d{4})? has Starlink/);
+      expect(html.match(/id="latest-flights"/g)?.length).toBe(1);
+      expect(html).not.toContain("The odds above weigh");
+      expect(html.indexOf('id="latest-flights"')).toBeGreaterThan(
+        html.indexOf("Check another date or flight")
+      );
+    });
+  }
+
+  test("oddsFromLatestFlights follows the predictor's choice of leg", () => {
+    const r = createReaderFactory(db)("UA");
+    expect(oddsFromLatestFlights(r, AIRLINES.UA, "UA600", undefined, now)).toBe(true);
+    expect(oddsFromLatestFlights(r, AIRLINES.UA, "UA700", undefined, now)).toBe(false);
+    expect(oddsFromLatestFlights(r, AIRLINES.UA, "UA700", { origin: "ORD" }, now)).toBe(false);
+    expect(
+      oddsFromLatestFlights(r, AIRLINES.UA, "UA700", { origin: "ORD", destination: "IAD" }, now)
+    ).toBe(true);
+    expect(oddsFromLatestFlights(r, AIRLINES.AS, "AS600", undefined, now)).toBe(false);
   });
 
   test("Alaska's pages, priced on Alaska's chart, show no such list", async () => {

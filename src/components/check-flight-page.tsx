@@ -442,7 +442,8 @@ export default function CheckFlightPage({
     !answer.firm &&
     !flown &&
     !dated?.body.error &&
-    !!flight?.latestFlights?.length;
+    !!flight?.oddsFromLatest &&
+    !!flight.latestFlights?.length;
   // Beside a yes or no, never beside odds: the score measures our reading of
   // the plane on the flight, which a forecast doesn't have yet.
   const score = !invalid && !flown ? flightScore : undefined;

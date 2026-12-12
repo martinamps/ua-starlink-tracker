@@ -10,7 +10,7 @@
 import { aircraftName } from "../airlines/aircraft-families";
 import type { AirlineConfig } from "../airlines/registry";
 import type { ScopedReader } from "../database/reader";
-import { predictLegDraws } from "../scripts/starlink-predictor";
+import { flownPairs, predictLeg, predictLegDraws } from "../scripts/starlink-predictor";
 import { toIata } from "../utils/airport-code";
 import { airportLocalDate } from "../utils/airport-tz";
 
@@ -66,4 +66,30 @@ export function latestFlights(
     .sort((a, b) => b.t - a.t)
     .slice(0, LATEST_FLIGHTS_SHOWN)
     .map(({ t: _, ...row }) => row);
+}
+
+/**
+ * Whether the number's odds are priced from one leg's own departures, the
+ * ones the list shows: a page scoped to a whole leg, or an unscoped number
+ * that flew one pair, the same choice predictLegOrFlight makes. Otherwise
+ * (a through flight, an origin-only page, a leg with too few departures)
+ * the odds rest on the number's checks or its types, and the list may not
+ * say it is what they weigh.
+ */
+export function oddsFromLatestFlights(
+  reader: ScopedReader,
+  cfg: AirlineConfig,
+  flightNumber: string,
+  leg: { origin?: string; destination?: string } | undefined,
+  nowSec: number
+): boolean {
+  if (!cfg.flightHistoryModel) return false;
+  let pair: [string, string] | null = null;
+  if (leg?.origin && leg.destination) pair = [leg.origin, leg.destination];
+  else if (!leg?.origin && !leg?.destination) {
+    const pairs = flownPairs(reader, flightNumber, nowSec);
+    if (pairs.length === 1) pair = pairs[0].split("-") as [string, string];
+  }
+  if (!pair) return false;
+  return predictLeg(reader, flightNumber, pair[0], pair[1], nowSec)?.basis === "leg_history";
 }

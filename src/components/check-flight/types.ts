@@ -179,6 +179,8 @@ export interface FlightFacts {
   /** The number's latest departures, newest first, with the plane last seen
    * on each: the departures its odds rest on. Page only, history model only. */
   latestFlights?: LatestFlight[];
+  /** The odds are priced from one leg's departures, those latestFlights lists. */
+  oddsFromLatest?: boolean;
 }
 
 /** A permalink segment that is not a flight number this site can answer for.
