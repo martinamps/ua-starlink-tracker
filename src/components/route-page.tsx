@@ -84,34 +84,70 @@ function RouteOutlookSection({ outlook }: { outlook: RouteOutlookView }) {
   );
 }
 
+/** A row we can answer for: odds of its own, or a plane assigned to a
+ * departure that hasn't left. "Not enough history" and "Depends on aircraft"
+ * rows have neither. */
+function knownRow(f: RouteFlightBoard["flights"][number]): boolean {
+  return f.probability !== null || (f.assignment !== null && !f.assignment.past);
+}
+
 /**
  * A board with nonstops, none of them likely to have Starlink: no Starlink
- * plane assigned to a coming departure, and no row's odds in the likely tier.
- * There a traveller's next question is whether a connection does better.
+ * plane assigned to a coming departure, no row's odds in the likely tier, and
+ * at least one row we can answer for. There a traveller's next question is
+ * whether a connection does better.
  */
 export function noLikelyNonstop(board: RouteFlightBoard): boolean {
   return (
-    board.flights.length > 0 &&
+    board.flights.some(knownRow) &&
     upcomingStarlink(board).length === 0 &&
     !board.flights.some((f) => f.probability !== null && probTier(f.probability) === "likely")
   );
 }
 
+/** A board with nonstops and no row we can answer for: every one reads
+ * "Not enough history" or "Depends on aircraft". "None is likely" would be a
+ * guess there. */
+export function nonstopOddsUnknown(board: RouteFlightBoard): boolean {
+  return board.flights.length > 0 && !board.flights.some(knownRow);
+}
+
+/** Why we can't tell, in the board's own words: its rows' labels. */
+export function unknownOddsSentence(board: RouteFlightBoard): string {
+  const one = board.flights.length === 1;
+  const head = one
+    ? "We can't tell yet whether this nonstop has Starlink"
+    : "We can't tell yet whether these nonstops have Starlink";
+  const labels = new Set(board.flights.map((f) => f.odds_label));
+  const only = labels.size === 1 ? [...labels][0] : null;
+  if (only === "Not enough history")
+    return `${head}: we haven't logged enough of ${one ? "its" : "their"} flights.`;
+  if (only === "Depends on aircraft")
+    return `${head}: it depends on which aircraft flies ${one ? "it" : "them"}.`;
+  return `${head}: ${one ? "it has" : "none has"} odds yet.`;
+}
+
 /**
- * On a phone, where no nonstop is likely, the way to connections comes
- * straight after the answer. The page's own link to them sits under the
- * board and the month list, about two screens down at 390 px, and a reader
- * told "none" mostly stops there. It keeps the board's day, which the
- * planner reads. From `sm` up the page is drawn as before.
+ * On a phone, where no nonstop is likely, or none can be told, the way to
+ * connections comes straight after the answer. The page's own link to them
+ * sits under the board and the month list, about two screens down at 390 px,
+ * and a reader told "none" mostly stops there. A reader told "we can't tell"
+ * has no nonstop to bet on either, and the planner may find a trip whose
+ * legs have known odds. It keeps the board's day, which the planner reads. From `sm` up
+ * the page is drawn as before.
  */
 function PhoneConnections({ board, href }: { board: RouteFlightBoard; href: string }) {
-  if (!noLikelyNonstop(board)) return null;
+  const answer = noLikelyNonstop(board)
+    ? "None of these nonstops is likely to have Starlink."
+    : nonstopOddsUnknown(board)
+      ? unknownOddsSentence(board)
+      : null;
+  if (!answer) return null;
   const dated = board.date ? `${href}&date=${board.date}` : href;
   return (
     <div id="phone-connections" className="mx-auto mb-6 w-full max-w-3xl text-center sm:hidden">
       <p className="text-sm text-secondary text-pretty">
-        None of these nonstops is likely to have Starlink. The planner ranks connections by how much
-        of the trip is on Starlink.
+        {`${answer} The planner ranks connections by how much of the trip is on Starlink.`}
       </p>{" "}
       <ButtonLink href={dated} variant="secondary" wrap className="mt-2 min-h-11 w-full">
         Compare connections
