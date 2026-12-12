@@ -84,6 +84,9 @@
  *                    reddit | x | facebook | instagram | threads |
  *                    linkedin | youtube | bluesky | hackernews |
  *                    flyertalk                                       (+10)
+ *   engine:          landing only, and only where source:search
+ *                    (classifySearchEngine): google | bing | duckduckgo |
+ *                    yahoo | other                                   (5)
  *   referrer:        landing.referrer only (classifyReferringSite): a
  *                    registrable domain in one of 20 per-process slots |
  *                    none | utm | ip | invalid | unlisted            (≤25)
@@ -559,31 +562,43 @@ const SOURCE_DOMAINS: ReadonlyArray<
   ["social", ["tiktok.com", "pinterest.com"]],
 ];
 
+/**
+ * `engine` on `starlink.landing`, on search landings only: which engine's
+ * results page sent the click, so a fall in search arrivals can be split by
+ * engine without Search Console. Yahoo and DuckDuckGo are kept apart from
+ * Bing although both show Bing's results: a fall in all three points at
+ * Bing's index, a fall in one at that engine's own page.
+ */
+export const SEARCH_ENGINES = ["google", "bing", "duckduckgo", "yahoo", "other"] as const;
+export type SearchEngine = (typeof SEARCH_ENGINES)[number];
+const SEARCH_ENGINE_SET: ReadonlySet<string> = new Set(SEARCH_ENGINES);
+
 // "search" is watched week by week, so it has to mean a results page as far
 // as a host can say: these exact hosts (a leading "www." aside), never their
 // subdomains. A portal's mail, finance, news, blog and forum hosts are "other".
-const SEARCH_HOSTS: ReadonlySet<string> = new Set([
-  "bing.com",
-  "cn.bing.com",
-  "duckduckgo.com",
-  "html.duckduckgo.com",
-  "lite.duckduckgo.com",
-  "search.yahoo.com",
-  "search.yahoo.co.jp",
-  "yandex.com",
-  "yandex.ru",
-  "yandex.com.tr",
-  "ya.ru",
-  "baidu.com",
-  "m.baidu.com",
-  "ecosia.org",
-  "search.brave.com",
-  "kagi.com",
-  "startpage.com",
-  "qwant.com",
-  "search.naver.com",
-  "m.search.naver.com",
-  "search.aol.com",
+const SEARCH_HOSTS: ReadonlyMap<string, SearchEngine> = new Map([
+  ["bing.com", "bing"],
+  ["cn.bing.com", "bing"],
+  ["duckduckgo.com", "duckduckgo"],
+  ["html.duckduckgo.com", "duckduckgo"],
+  ["lite.duckduckgo.com", "duckduckgo"],
+  ["search.yahoo.com", "yahoo"],
+  // Yahoo Japan is another company, serving Google's results.
+  ["search.yahoo.co.jp", "other"],
+  ["yandex.com", "other"],
+  ["yandex.ru", "other"],
+  ["yandex.com.tr", "other"],
+  ["ya.ru", "other"],
+  ["baidu.com", "other"],
+  ["m.baidu.com", "other"],
+  ["ecosia.org", "other"],
+  ["search.brave.com", "other"],
+  ["kagi.com", "other"],
+  ["startpage.com", "other"],
+  ["qwant.com", "other"],
+  ["search.naver.com", "other"],
+  ["m.search.naver.com", "other"],
+  ["search.aol.com", "other"],
 ]);
 // Yahoo serves results from per-country hosts (uk.search.yahoo.com).
 const YAHOO_SEARCH_SUFFIX = ".search.yahoo.com";
@@ -591,6 +606,13 @@ const YAHOO_SEARCH_SUFFIX = ".search.yahoo.com";
 // google.com.au, google.cat), bare or www. Every other google.* host, and
 // every other subdomain (mail., news., docs.), is not search.
 const GOOGLE_SEARCH_HOST = /^google\.(?:com|[a-z]{2}|com?\.[a-z]{2}|cat)$/;
+
+function searchEngineOfHost(host: string): SearchEngine | null {
+  const bare = host.startsWith("www.") ? host.slice(4) : host;
+  if (GOOGLE_SEARCH_HOST.test(bare)) return "google";
+  if (bare.endsWith(YAHOO_SEARCH_SUFFIX)) return "yahoo";
+  return SEARCH_HOSTS.get(bare) ?? null;
+}
 
 // Maps, not object literals: a visitor chooses the key, and a plain object
 // also answers for the names it inherits ("constructor", "__proto__").
@@ -601,6 +623,9 @@ const ANDROID_PACKAGES: ReadonlyMap<string, OutsideSource> = new Map([
   ["com.twitter.android", "social-x"],
   ["com.facebook.katana", "social-facebook"],
   ["com.linkedin.android", "social-linkedin"],
+]);
+const ANDROID_SEARCH_APPS: ReadonlyMap<string, SearchEngine> = new Map([
+  ["com.google.android.googlequicksearchbox", "google"],
 ]);
 
 // utm_source is free text; a bare product name counts like its host.
@@ -669,10 +694,7 @@ function outsideSourceOfHost(host: string): OutsideSource | null {
   for (const [source, domains] of SOURCE_DOMAINS) {
     if (domains.some((d) => host === d || host.endsWith(`.${d}`))) return source;
   }
-  const bare = host.startsWith("www.") ? host.slice(4) : host;
-  const search =
-    SEARCH_HOSTS.has(bare) || bare.endsWith(YAHOO_SEARCH_SUFFIX) || GOOGLE_SEARCH_HOST.test(bare);
-  return search ? "search" : null;
+  return searchEngineOfHost(host) ? "search" : null;
 }
 
 /** own | search | assistant | social[-network] | other for a Referer or Origin value, null when it names nothing. */
@@ -776,6 +798,37 @@ function visitSourceByRule(req: Request, url: URL, clientClass: string): VisitSo
   if (fetchSite === "same-origin" || fetchSite === "same-site") return "own";
   if (referred || utm || fetchSite === "cross-site") return "other";
   return fetchSite === "none" ? "direct" : "none";
+}
+
+function searchEngineOfReferrer(raw: string | null): SearchEngine | null {
+  if (!raw || raw === "null") return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!host) return null;
+  if (parsed.protocol === "android-app:") return ANDROID_SEARCH_APPS.get(host) ?? null;
+  return searchEngineOfHost(host);
+}
+
+function normalizeSearchEngine(raw: string | null | undefined): SearchEngine {
+  return raw && SEARCH_ENGINE_SET.has(raw) ? (raw as SearchEngine) : "other";
+}
+
+/**
+ * `engine` for a request classifyVisitSource called "search": the engine
+ * named by the Referer, else the Origin, in the same order rule 2 reads them.
+ * Only words leave, never the host. Asked of any other request it answers
+ * "other", so callers ask it of search visits alone.
+ */
+export function classifySearchEngine(req: Request): SearchEngine {
+  return normalizeSearchEngine(
+    searchEngineOfReferrer(req.headers.get("referer")) ??
+      searchEngineOfReferrer(req.headers.get("origin"))
+  );
 }
 
 // ============ Referring site ============
@@ -1605,7 +1658,9 @@ export const COUNTERS = {
   // tags: tenant, airline, family (http.request's route), page (closed set:
   // index | undated | dated | flown | type | tail | airport | pair | month |
   // unknown | page, plus hub airline slugs), source (search | assistant |
-  // social | link | other), market
+  // social | link | extension | opensearch | other), market; engine
+  // (classifySearchEngine: google | bing | duckduckgo | yahoo | other) on
+  // source:search alone, so it multiplies only the search series
   LANDING: "landing",
 
   // One per LANDING whose source is other: which site sent it, the one thing
