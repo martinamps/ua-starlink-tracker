@@ -231,12 +231,15 @@ export function FlightSearchForm({
               Date
             </label>{" "}
             {/* Three to a row while each holds 4rem ("Tomorrow" in its chip),
-                fewer under a large font, so a word never spills its chip. */}
+                fewer under a large font, so a word never spills its chip. On
+                a phone each chip is a 44px target, 8px from the date field
+                under it: at 32px, 6px above the field, a thumb aimed at Other
+                day could open the date picker instead. */}
             {dayChips && (
               <fieldset
                 id={`${id}-days`}
                 data-day-chips=""
-                className="mb-1.5 grid grid-cols-[repeat(auto-fit,minmax(min(4rem,100%),1fr))] gap-1 [@media(scripting:none)]:hidden"
+                className="mb-1.5 grid grid-cols-[repeat(auto-fit,minmax(min(4rem,100%),1fr))] gap-1 max-sm:mb-2 [@media(scripting:none)]:hidden"
               >
                 <legend className="sr-only">Day</legend>{" "}
                 {DAY_CHIPS.map(([day, text]) => (
@@ -245,7 +248,7 @@ export function FlightSearchForm({
                       type="button"
                       data-day={day}
                       aria-pressed={pressedAtLoad === day ? "true" : "false"}
-                      className={TOGGLE_CHIP}
+                      className={`${TOGGLE_CHIP} max-sm:min-h-11`}
                     >
                       {text}
                     </button>{" "}
