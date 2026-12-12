@@ -693,6 +693,8 @@ export interface SightedAircraft extends LoggedAircraft {
   departure_time: number | null;
   /** The newest row's Starlink flag, as read when it was logged. */
   starlink: number | null;
+  /** Whose plane: an operating partner's flies the airline's numbers too. */
+  airline: string;
 }
 
 /**
@@ -727,7 +729,7 @@ export function getSightedAircraft(
   const listed = airlineIn(airlines, "_l.airline");
   const from = (table: string) =>
     `SELECT l.dep_date, l.departure_airport, l.arrival_airport, l.tail_number,
-            l.departure_time, l.starlink, l.last_seen, l.first_seen,
+            l.departure_time, l.starlink, l.last_seen, l.first_seen, l.airline,
             ${LOOKED_UP_SQL("l")} AS looked_up
      FROM ${table} l
      WHERE ${a.sql} AND l.flight_number IN (${placeholders(variants)}) AND l.dep_date >= ?`;
@@ -735,7 +737,7 @@ export function getSightedAircraft(
   const rows = db
     .query(
       `SELECT l.dep_date, l.departure_airport, l.arrival_airport, l.tail_number, l.looked_up,
-              l.departure_time, l.starlink,
+              l.departure_time, l.starlink, l.airline,
               COALESCE(
                 (SELECT _t.aircraft_type FROM united_fleet _t
                  WHERE _t.tail_number = l.tail_number AND ${scope.sql} LIMIT 1),

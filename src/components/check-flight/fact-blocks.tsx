@@ -10,7 +10,7 @@ import { routePlannerPath } from "../../utils/airport-renames";
 import { airportTimezone } from "../../utils/airport-tz";
 import { Chip, LINK, Section, StatInline } from "../layout";
 import { countSentence, followSentence } from "../outlook-copy";
-import { tailHref } from "../tail-link";
+import { tailHref, tailOrRowHref } from "../tail-link";
 import { fmt, formatDuration, shortDate, zonedDeparture } from "../ui/format";
 import { unheldDateHref } from "./firm-lead";
 import { LatestFlights } from "./latest-flights";
@@ -317,7 +317,7 @@ function StarlinkFlownLine({
   site: SiteConfig;
   flown: NonNullable<FlightFacts["starlinkFlown"]>;
 }) {
-  const href = tailHref(site, flown.tail);
+  const href = tailOrRowHref(site, flown.tail, flown.airline);
   const tail = <span className="font-mono">{flown.tail}</span>;
   const type = flown.aircraftType ? aircraftName(flown.aircraftType) : null;
   const what = type ? `${/^[AE]/.test(type) ? "an" : "a"} ${type}` : "a plane";

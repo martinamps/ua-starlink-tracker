@@ -1901,6 +1901,9 @@ export function sightedLegShare(
  * day, which our own polls of the plane may have found, and no odds. */
 export interface StarlinkFlown {
   tail: string;
+  /** The plane's airline: an operating partner's (Hawaiian, on Alaska's
+   * AS800-999) has no page on the marketing airline's site. */
+  airline: string;
   aircraftType: string | null;
   flightNumber: string;
   /** The departure's local date. */
@@ -1933,6 +1936,7 @@ export function starlinkFlown(
   return hit
     ? {
         tail: hit.tail_number,
+        airline: hit.airline,
         aircraftType: plainTypeName(hit.aircraft_type),
         flightNumber,
         depDate: hit.dep_date,

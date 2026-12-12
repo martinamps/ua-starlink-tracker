@@ -404,6 +404,7 @@ describe("a poll's Starlink plane is a dated fact on the page", () => {
   test("the newest flown departure on a plane we held as Starlink", () => {
     expect(starlinkFlown(AIRLINES.AS, reader(), "AS610", { nowMs: now * 1000 })).toEqual({
       tail: "N800AS",
+      airline: "AS",
       aircraftType: "Boeing 737 MAX 8",
       flightNumber: "AS610",
       depDate: departureLocalDate("SEA", at(-1)),
