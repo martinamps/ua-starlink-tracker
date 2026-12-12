@@ -3629,6 +3629,16 @@ The homepage element with HTML id \`starlink-stat\` gives the count: how many ${
   const checkFlightExampleUrl = sampleFlight
     ? `https://${host}/check-flight/${sampleFlight}/${exampleDate}`
     : `https://${host}/check-flight`;
+  // Where the chart counts planes we can't name, a plane on our boards is a
+  // known Starlink plane, never the only kind (the route pages' wording).
+  const starlinkPlane = programme?.chartGaps?.types.length
+    ? "known Starlink plane"
+    : "Starlink plane";
+  // Only an airline with a per-flight model prices a row by its own flights;
+  // the rest price every row by aircraft type (legOdds).
+  const oddsSource = cfg.flightHistoryModel
+    ? "from its own recent flights, or by aircraft type where it has too few"
+    : "by aircraft type";
   const howToAnswerEntries = [
     features.checkFlightPage
       ? `**"Does flight ${sampleFlight ?? `${iata}123`} on ${exampleDateLabel} have Starlink?"** → ${guideDatedAnswerLine(timing, name, checkFlightExampleUrl)} Link the page so the user can re-check.`
@@ -3637,10 +3647,10 @@ The homepage element with HTML id \`starlink-stat\` gives the count: how many ${
       ? `**"Best Starlink flight from SFO to Newark?"** → https://${host}/route-planner compares the nonstop with Starlink connections (up to 2 stops, only when the extra travel time is modest), ranked by the share of flying time expected on Starlink.`
       : null,
     boardPair
-      ? `**"Which ${boardPair.origin} to ${boardPair.destination} flight should I book for Starlink?"** → https://${host}/route-planner/${boardPair.origin}/${boardPair.destination} lists every recent nonstop with its Starlink odds, departure time, aircraft and assigned plane (\`GET https://${host}/api/route-flights?origin=${boardPair.origin}&destination=${boardPair.destination}\`, optional \`&date=YYYY-MM-DD\`). Planes can be swapped before departure.`
+      ? `**"Which ${boardPair.origin} to ${boardPair.destination} flight should I book for Starlink?"** → https://${host}/route-planner/${boardPair.origin}/${boardPair.destination} lists every nonstop seen in the past week with its Starlink odds (${oddsSource}), departure time, aircraft and any ${starlinkPlane} assigned (\`GET https://${host}/api/route-flights?origin=${boardPair.origin}&destination=${boardPair.destination}\`, optional \`&date=YYYY-MM-DD\`). Planes can be swapped before departure.`
       : null,
     boardAirport
-      ? `**"Which flights from ${boardAirport} have Starlink?"** → https://${host}/routes/${boardAirport} lists every ${name} departure from ${boardAirport} with ${programme?.chartGaps?.types.length ? "a plane we can name as having Starlink" : "a Starlink plane"} assigned in the next ${DEPARTURE_WINDOW_HOURS} hours, by destination, and how many Starlink planes flew from there in the last few days.`
+      ? `**"Which flights from ${boardAirport} have Starlink?"** → https://${host}/routes/${boardAirport} lists every ${name} departure from ${boardAirport} with a ${starlinkPlane} assigned in the next ${DEPARTURE_WINDOW_HOURS} hours, by destination, and how many Starlink planes flew from there in the last few days.`
       : null,
     exampleTail
       ? `**"Does plane ${exampleTail} have Starlink?"** → https://${host}/fleet/${exampleTail} answers for that one aircraft: ${tailAnswers}. Every ${name} aircraft has one, at the same address with its own tail number.`
@@ -6526,9 +6536,27 @@ function routeDescription(
     return `${odds} ${none} assigned in the next ${DEPARTURE_WINDOW_HOURS} hours.`;
   }
   const at = zonedDeparture(assigned[0].t, airportTimezone(board.origin));
+  const window = `in the next ${DEPARTURE_WINDOW_HOURS} hours`;
+  const next = `${assigned[0].fn} on ${at.date} at ${at.time}`;
+  // The answer sentence's words: "all 9" and "both", never "9 of 9"; a lone
+  // nonstop names its flight after a colon, as the lead does. The count is the
+  // board's, nonstops seen in the past week, and says so (the page lists more
+  // numbers than that) as a possessive: the lead's "seen in the past week"
+  // pushed even Chicago (ORD) to Denver (DEN) past the limit, codes and all.
+  const week = "the past week's";
+  if (n === 1) {
+    const only = `The past week's only ${cfg.shortName} ${pair} nonstop has a Starlink plane assigned ${window}`;
+    return nextFlight ? `${only}: ${next}.` : `${only}.`;
+  }
   const k = assigned.length;
-  const count = `${fmt(k)} of ${fmt(n)} ${cfg.shortName} ${pair} nonstops ${k === 1 ? "has" : "have"} a Starlink plane assigned in the next ${DEPARTURE_WINDOW_HOURS} hours.`;
-  return nextFlight ? `${count} The next is ${assigned[0].fn} on ${at.date} at ${at.time}.` : count;
+  const which =
+    k < n
+      ? `${fmt(k)} of ${week} ${fmt(n)}`
+      : n === 2
+        ? `Both of ${week}`
+        : `All ${fmt(n)} of ${week}`;
+  const count = `${which} ${cfg.shortName} ${pair} nonstops ${k === 1 ? "has" : "have"} a Starlink plane assigned ${window}.`;
+  return nextFlight ? `${count} The next is ${next}.` : count;
 }
 
 /**

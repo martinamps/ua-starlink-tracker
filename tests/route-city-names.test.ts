@@ -35,6 +35,9 @@ const now = Math.floor(Date.now() / 1000);
 // Three letters no table holds.
 const UNKNOWN = "QQX";
 const DESCRIPTION_MAX = 158;
+// The fixture's route boards hold one nonstop, UA100, with a Starlink plane
+// assigned: the description names it after a colon, as the lead does.
+const NEXT = ": UA100 on ";
 
 const plain = (s: string) =>
   s
@@ -239,7 +242,7 @@ describe("the route page", () => {
     const short = board("ORD", "DEN");
     const d = routeMetaDescription(AIRLINES.UA, short, ["UA100"], 400);
     expect(d).toContain(routePairLabel("ORD", "DEN"));
-    expect(d).toContain("The next is UA100 on ");
+    expect(d).toContain(NEXT);
     let whole = 0;
     let citiesAndNext = 0;
     let withoutNext = 0;
@@ -252,14 +255,14 @@ describe("the route page", () => {
         const text = routeMetaDescription(AIRLINES.UA, b, ["UA100"], DESCRIPTION_MAX);
         expect(text.length, text).toBeLessThanOrEqual(DESCRIPTION_MAX);
         expect(text.endsWith("."), text).toBe(true);
-        const cities = `${airportSpokenPlace(o)} to ${airportSpokenPlace(dest)} nonstops`;
+        const cities = `${airportSpokenPlace(o)} to ${airportSpokenPlace(dest)} nonstop has`;
         if (text.includes(routePairLabel(o, dest))) {
-          if (text.includes("The next is")) whole++;
+          if (text.includes(NEXT)) whole++;
           else withoutNext++;
         } else if (text.includes(cities)) {
           citiesAndNext++;
           // The codes go only to make room for the next flight.
-          expect(text).toContain("The next is UA100 on ");
+          expect(text).toContain(NEXT);
           expect(text).not.toContain(`(${o})`);
           expect(airportSpokenPlace(o)).not.toBe(airportSpokenPlace(dest));
         } else {
@@ -283,8 +286,8 @@ describe("the route page", () => {
     expect(routeMetaDescription(AIRLINES.UA, b, ["UA100"], 400).length).toBeGreaterThan(
       DESCRIPTION_MAX
     );
-    expect(text).toContain("San Francisco to Santa Barbara nonstops");
-    expect(text).toContain("The next is UA100 on ");
+    expect(text).toContain("San Francisco to Santa Barbara nonstop has");
+    expect(text).toContain(NEXT);
     expect(text).not.toMatch(/\((SFO|SBA)\)/);
   });
 
@@ -316,7 +319,7 @@ describe("the route page", () => {
       const text = routeMetaDescription(AIRLINES.UA, b, ["UA100"], DESCRIPTION_MAX);
       if (text.includes("(IAD)") || text.includes(`IAD to ${dest}`)) continue;
       withoutCodes++;
-      expect(text, dest).toContain(`Washington Dulles to ${airportSpokenPlace(dest)} nonstops`);
+      expect(text, dest).toContain(`Washington Dulles to ${airportSpokenPlace(dest)} nonstop has`);
     }
     expect(withoutCodes).toBeGreaterThan(0);
   });
