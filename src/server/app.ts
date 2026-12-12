@@ -391,6 +391,7 @@ import {
   classifyPreload,
   classifyReferringSite,
   classifyRequest,
+  classifySearchEngine,
   classifyVisitSource,
   homeArrival,
   landingTags,
@@ -887,6 +888,8 @@ function countRequest(
       airline: tags.airline,
       ...landing,
       market: tags.market,
+      // On search landings alone, so the engine multiplies only those series.
+      ...(landing.source === "search" ? { engine: classifySearchEngine(req) } : {}),
     });
     // "other" names no site; this says which one sent it.
     if (landing.source === "other") {

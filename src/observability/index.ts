@@ -33,6 +33,7 @@ export {
   classifyVisitSource,
   OWN_OPENSEARCH_UTM,
   classifyReferringSite,
+  classifySearchEngine,
   classifyFetchDest,
   classifyActivation,
   classifyMarket,

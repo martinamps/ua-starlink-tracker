@@ -845,7 +845,14 @@ describe("the request counter", () => {
         headers: { "User-Agent": CHROME_UA, Referer: SECRET_REFERER },
       })
     );
-    const emitted = JSON.stringify(calls);
+    // The landing counter's engine is a closed word (classifySearchEngine):
+    // the one piece of a search referrer that leaves, and never its host.
+    const landing = calls.find((c) => c.name === "landing");
+    expect(landing?.tags.engine).toBe("google");
+    expect(JSON.stringify(calls).includes("google.com")).toBe(false);
+    const emitted = JSON.stringify(
+      calls.map((c) => ({ ...c, tags: { ...c.tags, engine: undefined } }))
+    );
     for (const leak of ["google", "private", "TOKEN123", "sxsrf", "campaign"]) {
       expect(emitted.includes(leak), leak).toBe(false);
     }

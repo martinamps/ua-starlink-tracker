@@ -18,7 +18,7 @@ import {
   landingPage,
   landingSource,
 } from "../src/observability/landing";
-import { VISIT_SOURCES, metrics } from "../src/observability/metrics";
+import { SEARCH_ENGINES, VISIT_SOURCES, metrics } from "../src/observability/metrics";
 import { createApp } from "../src/server/app";
 import { openSnapshot, req } from "./helpers";
 
@@ -295,9 +295,13 @@ describe("starlink.landing", () => {
     expect(landings.length).toBeGreaterThan(0);
     const families = new Set(landings.map((c) => String(c.tags.family)));
     for (const { tags } of landings) {
-      expect(Object.keys(tags).sort()).toEqual(
-        ["airline", "family", "market", "page", "source", "tenant"].sort()
-      );
+      const keys = ["airline", "family", "market", "page", "source", "tenant"];
+      // engine rides on search landings alone, so it multiplies only those.
+      if (tags.source === "search") {
+        keys.push("engine");
+        expect(SEARCH_ENGINES as readonly string[]).toContain(String(tags.engine));
+      }
+      expect(Object.keys(tags).sort()).toEqual(keys.sort());
       expect(LANDING_FAMILIES.has(String(tags.family))).toBe(true);
       expect(LANDING_PAGES.has(String(tags.page)), String(tags.page)).toBe(true);
       expect(LANDING_SOURCES as readonly string[]).toContain(String(tags.source));
@@ -376,6 +380,69 @@ describe("starlink.landing", () => {
   });
 });
 
+describe("engine", () => {
+  async function engineOf(headers: Record<string, string>): Promise<unknown> {
+    const calls = captureIncrements();
+    await app.dispatch(req("/fleet", UA_HOST, { headers: { ...browser, ...headers } }));
+    const landing = calls.find((c) => c.name === "landing");
+    if (!landing) throw new Error("no landing");
+    return landing.tags.source === "search"
+      ? landing.tags.engine
+      : `not search: ${landing.tags.source}`;
+  }
+
+  test("names the engine of a search landing from its Referer, else its Origin", async () => {
+    const cases: Array<[Record<string, string>, string]> = [
+      [{ Referer: "https://www.google.com/" }, "google"],
+      [{ Referer: "https://google.co.uk/" }, "google"],
+      [{ Referer: "https://www.google.com.au/search?q=x" }, "google"],
+      [{ Referer: "android-app://com.google.android.googlequicksearchbox/" }, "google"],
+      [{ Referer: "https://www.bing.com/" }, "bing"],
+      [{ Referer: "https://cn.bing.com/" }, "bing"],
+      [{ Referer: "https://duckduckgo.com/" }, "duckduckgo"],
+      [{ Referer: "https://html.duckduckgo.com/" }, "duckduckgo"],
+      [{ Referer: "https://search.yahoo.com/" }, "yahoo"],
+      [{ Referer: "https://uk.search.yahoo.com/" }, "yahoo"],
+      [{ Referer: "https://search.yahoo.co.jp/" }, "other"],
+      [{ Referer: "https://yandex.ru/" }, "other"],
+      [{ Referer: "https://www.ecosia.org/" }, "other"],
+      [{ Referer: "https://search.brave.com/" }, "other"],
+      [{ Origin: "https://www.bing.com", "Sec-Fetch-Site": "cross-site" }, "bing"],
+      [{ Referer: "not a url", Origin: "https://duckduckgo.com" }, "duckduckgo"],
+    ];
+    for (const [headers, engine] of cases) {
+      expect(await engineOf(headers), JSON.stringify(headers)).toBe(engine);
+      restore?.();
+      restore = null;
+    }
+  });
+
+  test("never rides on a landing from anywhere but search", async () => {
+    const calls = captureIncrements();
+    const referrers = [
+      "https://chatgpt.com/",
+      "https://gemini.google.com/",
+      "https://www.reddit.com/",
+      "https://mail.google.com/",
+      "https://news.yahoo.com/",
+      "https://example.org/",
+    ];
+    for (const referer of referrers) {
+      await app.dispatch(req("/fleet", UA_HOST, { headers: { ...browser, Referer: referer } }));
+    }
+    const landings = calls.filter((c) => c.name === "landing");
+    expect(landings.length).toBe(referrers.length);
+    for (const { tags } of landings) {
+      expect(tags.source).not.toBe("search");
+      expect("engine" in tags).toBe(false);
+    }
+    // http.request is untouched: engine is the landing counter's alone.
+    for (const c of calls.filter((c) => c.name === "http.request")) {
+      expect("engine" in c.tags).toBe(false);
+    }
+  });
+});
+
 describe("the observability doc", () => {
   const doc = readFileSync(join(import.meta.dir, "..", "docs", "OBSERVABILITY.md"), "utf8");
 
@@ -383,6 +450,9 @@ describe("the observability doc", () => {
     expect(doc).toContain("| `starlink.landing` |");
     const budget = Number(doc.match(/\*\*Budget: `page` (\d+) values, closed\*\*/)?.[1]);
     expect(budget).toBe(LANDING_PAGES.size);
+    const engines = Number(doc.match(/\*\*Budget: `engine` (\d+) values, closed\*\*/)?.[1]);
+    expect(engines).toBe(SEARCH_ENGINES.length);
+    for (const engine of SEARCH_ENGINES) expect(doc).toContain(`\`${engine}\``);
     for (const family of LANDING_FAMILIES) expect(doc).toContain(`\`${family}\``);
   });
 });
