@@ -1279,14 +1279,15 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     shortName: "British Airways",
     iata: "BA",
     status: "installing",
-    statusLabel: "Installing; British Airways gives no count",
-    // British Airways' own words only, from its March 19, 2026 media centre
-    // release: it has published no count of equipped aircraft since,
-    // so neither a count nor a "Yes" can be printed. No year of ours either:
-    // "within the next two years" names no finish date.
+    statusLabel: "Installing; 787-8s and A350-1000s done",
+    // British Airways has published no count of equipped aircraft since its
+    // March 19, 2026 media centre release, and the press report below names
+    // tails but prints no total, so neither a count nor a "Yes" can be
+    // printed. No year of ours either: "within the next two years" names no
+    // finish date.
     headline: "Does British Airways Have Starlink? Installing Fleet-Wide",
     summary:
-      "British Airways said on March 19, 2026 that it was fitting Starlink to its 787-8 fleet and that its whole fleet of more than 300 aircraft, not BA Cityflyer, would have it within two years, free in every cabin. We hold no count of fitted aircraft from British Airways. The IAG deal (announced November 2025) covers 500+ aircraft, including Aer Lingus and Iberia.",
+      "British Airways said on March 19, 2026 that it was fitting Starlink to its 787-8 fleet and that its whole fleet of more than 300 aircraft, not BA Cityflyer, would have it within two years, free in every cabin. A press report of December 12, 2026 put it on all its 787-8s and A350-1000s and on 14 of its 16 777-300s, naming each aircraft. The IAG deal (announced November 2025) covers 500+ aircraft, including Aer Lingus and Iberia.",
     aliases: ["british-airways", "vueling", "level"],
     ownBrand: { alias: "british-airways" },
     // IAG's deal is the one word held for Vueling and for LEVEL; nothing
@@ -1364,6 +1365,27 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           label: "British Airways media centre",
           url: "https://mediacentre.britishairways.com/news/19032026/british-airways-first-starlink-flight-takes-off-making-the-airline-the-first-in-the-uk-to-launch-the-fastest-wi-fi-in-the-sky",
           by: "airline",
+        },
+      },
+      {
+        // British Airways itself still gives no count. This is a press report
+        // that names each fitted tail: 12 787-8s (G-ZBJA to G-ZBJM, no L), 14
+        // 777-300s (G-STBA to G-STBN) and 18 A350-1000s (G-XWBA to G-XWBS, no
+        // Q). It prints no total, and calls the 787-8 fleet both "eight" and
+        // the 12 it lists, so no count is held: 44 would be our arithmetic.
+        fact: "As of December 12, 2026, British Airways had Starlink on its entire Boeing 787-8 fleet, the last being G-ZBJE, on all 18 of its Airbus A350-1000s and on 14 of its 16 Boeing 777-300s, with the last two 777-300s expected within a week.",
+        asOf: "2026-12-12",
+        goals: [
+          {
+            by: "2026-12-19",
+            since: "We hold no later report that British Airways has fitted the last two.",
+          },
+        ],
+        brands: ["BA"],
+        source: {
+          label: "Paddle Your Own Kanoo",
+          url: "https://www.paddleyourownkanoo.com/2026/12/12/british-airways-has-now-installed-superfast-starlink-wi-fi-on-its-entire-boeing-787-8-dreamliner-fleet/",
+          by: "report",
         },
       },
     ],
