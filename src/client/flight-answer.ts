@@ -611,10 +611,11 @@ const CALENDAR_TITLE = "Add this flight to your calendar";
 // up the stylesheet shows the fold's content and hides its row, so a wider
 // screen reads the offer as before; the page script then sets it open too
 // (src/client/entries/check-flight.ts). A browser that can't style
-// ::details-content keeps the row there until the script opens it.
+// ::details-content shows the row there until the fold opens, by the script
+// or a click, and hides it once open, so the title never shows twice.
 const CALENDAR_FOLD = "sm:details-content:[content-visibility:visible]";
 const CALENDAR_SUMMARY =
-  "flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-primary hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 [&::-webkit-details-marker]:hidden sm:supports-[selector(::details-content)]:hidden";
+  "flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 text-sm font-semibold text-primary hover:text-accent focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50 [&::-webkit-details-marker]:hidden sm:group-open/cal:hidden sm:supports-[selector(::details-content)]:hidden";
 const CHEVRON =
   '<svg class="h-4 w-4 flex-shrink-0 text-muted transition-transform group-open/cal:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7"/></svg>';
 

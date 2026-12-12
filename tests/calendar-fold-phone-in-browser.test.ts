@@ -33,10 +33,25 @@ let browser: Browser;
 let db: Database;
 let app: ReturnType<typeof createApp>;
 
+/**
+ * Stands in for a browser that can't style ::details-content (Chrome before
+ * 131, Firefox before 143, Safari before 18.4): the served stylesheet loses
+ * the fold's two rules, the content reveal and the row's @supports hiding.
+ */
+function withoutDetailsContent(css: string): string {
+  const out = css
+    .replace(/[^{}]*::details-content\{content-visibility:visible\}/g, "")
+    .replace(/@supports selector\(::details-content\)\{[^{}]*\{[^{}]*\}\}/g, "");
+  if (out.includes("details-content")) throw new Error("stand-in left a ::details-content rule");
+  if (out === css) throw new Error("stand-in removed nothing");
+  return out;
+}
+
 async function withPage<T>(
   path: string,
   viewport: { width: number; height: number },
-  look: (page: Page) => Promise<T>
+  look: (page: Page) => Promise<T>,
+  oldBrowser = false
 ): Promise<T> {
   const phone = viewport.width < 640;
   const context = await browser.newContext({
@@ -55,13 +70,15 @@ async function withPage<T>(
       const res = await app.dispatch(
         new Request(`http://x${url.pathname}${url.search}`, { headers: { Host: UA } })
       );
-      return route
-        .fulfill({
-          status: res.status,
-          headers: Object.fromEntries(res.headers),
-          body: Buffer.from(await res.arrayBuffer()),
-        })
-        .catch(() => {});
+      const body =
+        oldBrowser && url.pathname.endsWith(".css")
+          ? Buffer.from(withoutDetailsContent(await res.text()))
+          : Buffer.from(await res.arrayBuffer());
+      // A rewritten stylesheet is shorter than the length the server sent.
+      const headers = Object.fromEntries(
+        [...res.headers].filter(([name]) => name !== "content-length")
+      );
+      return route.fulfill({ status: res.status, headers, body }).catch(() => {});
     });
     const page = await context.newPage();
     await page.goto(`http://${UA}${path}`, { waitUntil: "load" });
@@ -148,6 +165,28 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "calendar offer on a phone", () =
         await page.locator("#flight-calendar details").evaluate((d) => d.hasAttribute("open"))
       ).toBe(true);
     });
+  }, 30_000);
+
+  test("a browser that can't style ::details-content shows the title once on a desktop, as a current one does", async () => {
+    const height = (page: Page) =>
+      page.locator("#flight-calendar").evaluate((el) => el.getBoundingClientRect().height);
+    const current = await withPage(dated(), DESKTOP, height);
+    await withPage(
+      dated(),
+      DESKTOP,
+      async (page) => {
+        await page.waitForFunction(() =>
+          document.querySelector("#flight-calendar details")?.hasAttribute("open")
+        );
+        expect(await page.locator("#flight-calendar summary").isVisible()).toBe(false);
+        expect(
+          await page.getByRole("heading", { name: "Add this flight to your calendar" }).isVisible()
+        ).toBe(true);
+        expect(await googleLink(page).isVisible()).toBe(true);
+        expect(await height(page)).toBe(current);
+      },
+      true
+    );
   }, 30_000);
 
   test("on a desktop the offer is drawn open, with no fold row", async () => {
