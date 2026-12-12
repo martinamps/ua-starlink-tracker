@@ -64,6 +64,7 @@ import {
   normalizeScopeTag,
 } from "../observability";
 import { type AskedBy, askedCarrierCode, logAskedAirline } from "../observability/asked-airline";
+import { daysToProject } from "../outlook/odds-ahead";
 import {
   type AircraftSighting,
   type CarrierPrediction,
@@ -72,6 +73,9 @@ import {
   carrierPredictionTelemetry,
   legAsPrediction,
   noModelConfidence,
+  numberFamilies,
+  oddsFamilies,
+  oddsOnDate,
   predictFlight,
   predictLeg,
   predictLegOrFlight,
@@ -931,7 +935,8 @@ export async function resolveFlightVerdict(
       deps,
       now
     );
-    return deps.unscoped ? { ...verdict, leg: unscopedResolution(deps.unscoped) } : verdict;
+    const dated = onItsDate(reader, verdict, null, now);
+    return deps.unscoped ? { ...dated, leg: unscopedResolution(deps.unscoped) } : dated;
   }
 
   // A leg that matches more than one (origin, destination) pair would mix
@@ -950,7 +955,7 @@ export async function resolveFlightVerdict(
       shared,
       now
     );
-    return { ...verdict, leg: unscopedResolution(ambiguousLeg(leg)) };
+    return { ...onItsDate(reader, verdict, null, now), leg: unscopedResolution(ambiguousLeg(leg)) };
   };
   // A leg asked for is the one departing on that local date at its origin, the
   // date a ticket prints for it. A through flight's leg past midnight still
@@ -1048,7 +1053,30 @@ export async function resolveFlightVerdict(
     resolution.multiRoute = true;
     verdict = { ...verdict, pred: { ...verdict.pred, confidence: "low" } };
   }
+  verdict = onItsDate(reader, verdict, legPred ? leg : "flight", now);
   return { ...verdict, leg: resolution };
+}
+
+/**
+ * A prediction for a date past tomorrow, with the installs expected by then
+ * (oddsOnDate). `pricedOn` names the draws the figure came from: a leg's,
+ * "flight" for the number's own model, null for whatever predictLegOrFlight
+ * picked unscoped. Every other verdict, and a flight today or tomorrow, is
+ * returned as it came.
+ */
+function onItsDate(
+  reader: ScopedReader,
+  verdict: FlightVerdict,
+  pricedOn: LegQuery | "flight" | null,
+  now: number
+): FlightVerdict {
+  if (verdict.kind !== "prediction" || daysToProject(verdict.window.daysOut) === 0) return verdict;
+  const families =
+    pricedOn === "flight"
+      ? numberFamilies(reader, verdict.normalized, now)
+      : oddsFamilies(reader, verdict.normalized, pricedOn?.origin, pricedOn?.destination, now);
+  const pred = oddsOnDate(reader, verdict.pred, families, verdict.window.daysOut);
+  return pred === verdict.pred ? verdict : { ...verdict, pred };
 }
 
 /**

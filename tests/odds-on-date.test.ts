@@ -1,0 +1,229 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { AIRLINES } from "../src/airlines/registry";
+import { resolveFlightVerdict } from "../src/api/check-flight-core";
+import { setAssignmentFetcher } from "../src/api/flight-verdict";
+import { addDaysISO } from "../src/api/qatar-verdict";
+import { ensureAdsbFlightDrawsTable } from "../src/database/adsb-flight-draws";
+import { createReaderFactory } from "../src/database/reader";
+import { DAY_SEC, unixNow } from "../src/database/sql/windows";
+import { FIRM_DAYS_OUT, daysToProject, typeInstallChance } from "../src/outlook/odds-ahead";
+import {
+  numberFamilies,
+  oddsFamilies,
+  oddsOnDate,
+  predictLegOrFlight,
+} from "../src/scripts/starlink-predictor";
+import { createApp } from "../src/server/app";
+import { addFleet, addFlight, addPlane, jsonOf, makeFreshDb, mcpTool } from "./helpers";
+
+const UA_HOST = "unitedstarlinktracker.com";
+/** 800 MAX 9s (the census floor): 500 listed 40 to 289 days ago, 58 in the
+ * last 30 (two a day), 242 without. */
+const TAILS = 800;
+const OLD = 500;
+const RECENT_DAYS = 29;
+const EQUIPPED = OLD + 2 * RECENT_DAYS;
+/** The type's chance for a plane without Starlink to have it `days` later:
+ * 58 installs in 30 days over 242 planes without, as a per-plane rate. */
+const q = (days: number) => 1 - Math.exp(-(2 * RECENT_DAYS * days) / 30 / (TAILS - EQUIPPED));
+
+const isoDay = (t: number) => new Date(t * 1000).toISOString().slice(0, 10);
+
+function seeded(opts: { recent?: boolean } = {}) {
+  const recent = opts.recent ?? true;
+  const now = unixNow();
+  const today = Math.floor(now / DAY_SEC) * DAY_SEC;
+  const db = makeFreshDb();
+  ensureAdsbFlightDrawsTable(db);
+  const listed = db.query("UPDATE starlink_planes SET DateFound = ? WHERE TailNumber = ?");
+  for (let i = 0; i < TAILS; i++) {
+    const tail = `N${2000 + i}`;
+    const on = i < EQUIPPED;
+    addFleet(db, tail, on ? "confirmed" : "unknown", {
+      aircraftType: "Boeing 737 MAX 9",
+      verifiedWifi: on ? "Starlink" : null,
+    });
+    if (!on) continue;
+    addPlane(db, tail, "Starlink", { aircraft: "Boeing 737 MAX 9" });
+    const daysAgo =
+      i < OLD || !recent ? 40 + (i % 250) : 1 + (Math.floor((i - OLD) / 2) % RECENT_DAYS);
+    listed.run(isoDay(today - daysAgo * DAY_SEC), tail);
+  }
+  const draw = db.query(
+    "INSERT INTO adsb_flight_draws (flight_number, tail_number, first_seen, last_seen) VALUES (?, ?, ?, ?)"
+  );
+  for (let d = 60; d >= 1; d--) {
+    const t = today - d * DAY_SEC + 9 * 3600;
+    for (const [k, fn] of ["UA100", "UA101"].entries()) {
+      // 37 is prime to 800: the draws land all over the fleet.
+      draw.run(fn, `N${2000 + (((d * 2 + k) * 37) % TAILS)}`, t + k * 60, t + k * 60 + 3 * 3600);
+    }
+  }
+  // UA101 also flies one logged leg, so it is priced from that leg's draws.
+  const log = db.query(
+    `INSERT INTO flight_assignment_log (airline, flight_number, dep_date, departure_airport, arrival_airport,
+       tail_number, departure_time, arrival_time, first_seen, last_seen)
+     VALUES ('UA', 'UA101', ?, 'SFO', 'LAX', ?, ?, ?, ?, ?)`
+  );
+  for (let d = 6; d >= 1; d--) {
+    const t = today - d * DAY_SEC + 9 * 3600 + 60;
+    log.run(isoDay(t), `N${2000 + (((d * 2 + 1) * 37) % TAILS)}`, t, t + 5400, t - DAY_SEC, t);
+  }
+  return { db, now, today, reader: createReaderFactory(db)("UA") };
+}
+
+const ask = (reader: ReturnType<typeof seeded>["reader"], fn: string, date: string, now: number) =>
+  resolveFlightVerdict(AIRLINES.UA, reader, fn, date, { lookupTail: null, now });
+
+describe("odds for a date ahead: the rule", () => {
+  test("today and tomorrow project nothing; later days project their whole distance", () => {
+    expect(FIRM_DAYS_OUT).toBe(1);
+    expect([-3, 0, 1, 2, 14].map(daysToProject)).toEqual([0, 0, 0, 2, 14]);
+  });
+
+  test("a type's chance: its recent pace as a rate over the planes left, none without a pace", () => {
+    const chance = typeInstallChance(
+      [
+        { family: "B", total: 100, equipped: 50, recent: 10 },
+        { family: "C", total: 10, equipped: 10, recent: 5 },
+        { family: "D", total: 33, equipped: 30, recent: 30 },
+        { family: "E", total: 50, equipped: 20, recent: 0 },
+      ],
+      15
+    );
+    expect(chance.get("B")).toBeCloseTo(1 - Math.exp(-(10 * 15) / 30 / 50), 12);
+    expect(chance.get("C")).toBe(0);
+    // Thirty a month with three left: nearly all three by then, never more.
+    expect(chance.get("D")).toBeGreaterThan(0.99);
+    expect(chance.get("D")).toBeLessThan(1);
+    expect(chance.get("E")).toBe(0);
+  });
+});
+
+describe("odds for a date ahead: the flight answer", () => {
+  test("a flight today or tomorrow keeps today's figure exactly", async () => {
+    const { reader, now, today } = seeded();
+    const served = predictLegOrFlight(reader, "UA100", null, null, now);
+    for (const days of [0, 1]) {
+      const v = await ask(reader, "UA100", isoDay(today + days * DAY_SEC), now);
+      if (v.kind !== "prediction") throw new Error(`expected a prediction, got ${v.kind}`);
+      expect(v.pred).toEqual(served);
+    }
+  });
+
+  test("weeks out, the number's figure adds its type's installs by then: p + (1 − p)·q", async () => {
+    const { reader, now, today } = seeded();
+    const p = predictLegOrFlight(reader, "UA100", null, null, now).probability;
+    expect([...numberFamilies(reader, "UA100", now).keys()]).toEqual(["B737-MAX9"]);
+    let last = p;
+    for (const days of [2, 7, 14, 21]) {
+      const v = await ask(reader, "UA100", isoDay(today + days * DAY_SEC), now);
+      if (v.kind !== "prediction") throw new Error(`expected a prediction, got ${v.kind}`);
+      expect(v.pred.probability).toBeCloseTo(p + (1 - p) * q(days), 10);
+      expect(v.pred.probability).toBeGreaterThan(last);
+      last = v.pred.probability;
+    }
+  });
+
+  test("a number on one logged leg projects from that leg's draws, as it is priced", async () => {
+    const { reader, now, today } = seeded();
+    const served = predictLegOrFlight(reader, "UA101", null, null, now);
+    const families = oddsFamilies(reader, "UA101", null, null, now);
+    expect([...families.keys()]).toEqual(["B737-MAX9"]);
+    const v = await ask(reader, "UA101", isoDay(today + 14 * DAY_SEC), now);
+    if (v.kind !== "prediction") throw new Error(`expected a prediction, got ${v.kind}`);
+    expect(v.pred.probability).toBeCloseTo(
+      served.probability + (1 - served.probability) * q(14),
+      10
+    );
+    // Asked for that leg by name, the same figure.
+    const scoped = await resolveFlightVerdict(
+      AIRLINES.UA,
+      reader,
+      "UA101",
+      isoDay(today + 14 * DAY_SEC),
+      { lookupTail: null, now, leg: { origin: "SFO", destination: "LAX" } }
+    );
+    if (scoped.kind !== "prediction") throw new Error(`expected a prediction, got ${scoped.kind}`);
+    expect(scoped.pred.probability).toBeCloseTo(v.pred.probability, 10);
+  });
+
+  test("only the probability moves", async () => {
+    const { reader, now, today } = seeded();
+    const near = await ask(reader, "UA100", isoDay(today + DAY_SEC), now);
+    const far = await ask(reader, "UA100", isoDay(today + 21 * DAY_SEC), now);
+    if (near.kind !== "prediction" || far.kind !== "prediction") throw new Error("not odds");
+    const { probability: _a, ...nearRest } = near.pred;
+    const { probability: _b, ...farRest } = far.pred;
+    expect(farRest).toEqual(nearRest);
+  });
+
+  test("a type with no installs in the last 30 days adds none", async () => {
+    const { reader, now, today } = seeded({ recent: false });
+    const served = predictLegOrFlight(reader, "UA100", null, null, now);
+    const v = await ask(reader, "UA100", isoDay(today + 21 * DAY_SEC), now);
+    if (v.kind !== "prediction") throw new Error(`expected a prediction, got ${v.kind}`);
+    expect(v.pred).toEqual(served);
+  });
+
+  test("a number priced from no draw (a cold start) is not moved", async () => {
+    const { reader, now, today } = seeded();
+    const served = predictLegOrFlight(reader, "UA4321", null, null, now);
+    expect(served.n_observations).toBe(0);
+    const v = await ask(reader, "UA4321", isoDay(today + 21 * DAY_SEC), now);
+    if (v.kind !== "prediction") throw new Error(`expected a prediction, got ${v.kind}`);
+    expect(v.pred).toEqual(served);
+    expect(oddsOnDate(reader, served, new Map(), 21)).toBe(served);
+  });
+
+  test("a tail already assigned keeps its firm answer", async () => {
+    const { db, reader, now, today } = seeded();
+    const day = today + 14 * DAY_SEC;
+    addFlight(db, "N2000", "UA100", "SFO", day + 15 * 3600, { arrivalAirport: "LAX" });
+    const v = await ask(reader, "UA100", isoDay(day), now);
+    expect(v.kind).toBe("scheduled");
+  });
+});
+
+describe("odds for a date ahead: the public answers", () => {
+  const realFetch = globalThis.fetch;
+  beforeAll(() => {
+    globalThis.fetch = (() => Promise.reject(new Error("network disabled"))) as never;
+    setAssignmentFetcher(async () => []);
+  });
+  afterAll(() => {
+    globalThis.fetch = realFetch;
+    setAssignmentFetcher(null);
+  });
+
+  test("/api/check-flight: same keys, a higher figure weeks out", async () => {
+    const { db, today } = seeded();
+    const app = createApp(db);
+    const at = (days: number) =>
+      jsonOf(
+        app,
+        `/api/check-flight?flight_number=UA100&date=${isoDay(today + days * DAY_SEC)}`,
+        UA_HOST
+      );
+    const near = await at(1);
+    const far = await at(21);
+    expect(Object.keys(far).sort()).toEqual(Object.keys(near).sort());
+    expect(Object.keys(far.prediction).sort()).toEqual(Object.keys(near.prediction).sort());
+    expect(far.hasStarlink).toBe(near.hasStarlink);
+    expect(far.prediction.probability).toBeGreaterThan(near.prediction.probability);
+  });
+
+  test("MCP predict_flight_starlink: a date weeks out reads the projected figure; none or tomorrow, today's", async () => {
+    const { db, today } = seeded();
+    const app = createApp(db);
+    const call = (args: Record<string, unknown>) =>
+      mcpTool(app, UA_HOST, "predict_flight_starlink", { flight_number: "UA100", ...args });
+    const undated = await call({});
+    const tomorrow = await call({ date: addDaysISO(isoDay(today), 1) });
+    const far = await call({ date: addDaysISO(isoDay(today), 21) });
+    expect(tomorrow.text).toBe(undated.text);
+    expect(far.text).not.toBe(undated.text);
+    const pctOf = (t: string) => Number(t.match(/(\d+)% Starlink probability/)?.[1]);
+    expect(pctOf(far.text)).toBeGreaterThan(pctOf(undated.text));
+  });
+});

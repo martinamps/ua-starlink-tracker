@@ -344,7 +344,7 @@ export default function MethodologyPage({
           <p>
             A flight more than about 2 days out has no aircraft yet, so its answer is a probability
             {cfg.flightHistoryModel
-              ? " from the aircraft it has used before"
+              ? " from the aircraft it has used before, adding the planes of those types likely to get Starlink by its date at each type's pace over the last 30 days"
               : " from the share of its aircraft type with Starlink"}
             . Predictions never change the fleet count.
           </p>
