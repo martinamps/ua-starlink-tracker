@@ -208,10 +208,11 @@ describe("Alaska /routes/{airport}", () => {
     const html = await res.text();
     expect(robots(html)).toBe("noindex, follow");
     const text = strip(html);
-    expect(text).toContain(
-      "No plane we can name as having Starlink is assigned to an Alaska departure from"
-    );
+    // The route pages' hedge (#691): a known Starlink plane, not a plane we can name.
+    expect(text).toContain("No known Starlink plane is assigned to an Alaska departure from");
+    expect(text).toMatch(/, and none we know of flew from here in the last \d+ days\./);
     expect(text).not.toContain("No Starlink plane is assigned");
+    expect(text).not.toContain("we can name as having");
     expect(text).toContain("Why a flight may be missing");
   });
 
@@ -229,7 +230,10 @@ describe("Alaska /routes/{airport}", () => {
   test("llms.txt names the example page without promising every Starlink departure", async () => {
     const body = await (await app.dispatch(req("/llms.txt", AS))).text();
     expect(body).toContain(`https://${AS}/routes/SEA`);
-    expect(body).toContain("with a plane we can name as having Starlink assigned");
+    expect(body).toContain("with a known Starlink plane assigned");
+    expect(body).not.toContain("we can name as having");
+    const route = body.split("\n").find((l) => l.includes("should I book for Starlink?"));
+    expect(route).toContain("any known Starlink plane assigned (");
   });
 });
 
@@ -251,7 +255,7 @@ describe("legs a partner flies under Alaska's numbers", () => {
     expect(await sitemapAirports()).toContain("HNL");
     const text = strip(await (await get("/routes/HNL")).text());
     expect(text).toContain("15 in the last 6 days");
-    expect(text).not.toContain("none we name flew");
+    expect(text).not.toContain("none we know of flew");
   });
 
   test("leave United's flown reader as it was, and scan no table", () => {

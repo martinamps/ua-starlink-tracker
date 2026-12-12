@@ -291,8 +291,41 @@ describe("routeLead", () => {
       row("UA2", { assignment: assigned("none", now + 3 * HOUR) }),
     ]);
     expect(upcomingStarlink(b).map((a) => a.fn)).toEqual(["UA1"]);
-    expect(routeMetaDescription(AIRLINES.UA, b, ["UA1", "UA2"], 400)).toContain("1 of 2 United");
+    expect(routeMetaDescription(AIRLINES.UA, b, ["UA1", "UA2"], 400)).toContain(
+      "1 of the past week's 2 United"
+    );
     expect(routeLead(AIRLINES.UA, b, now)).toContain("1 of the 2 United nonstops");
+  });
+
+  test("the description's assigned count reads all N, both and the only, as the lead does", () => {
+    const flying = (fn: string, hours: number) =>
+      row(fn, { assignment: assigned("verified", now + hours * HOUR) });
+    const nine = board(Array.from({ length: 9 }, (_, i) => flying(`UA${i + 1}`, i + 1)));
+    const fns = nine.flights.map((f) => f.flight_number);
+    const all = routeMetaDescription(AIRLINES.UA, nine, fns, 400);
+    expect(all).toStartWith(
+      `All 9 of the past week's United ${pair} nonstops have a Starlink plane assigned in the next 48 hours. The next is UA1 on `
+    );
+    expect(routeLead(AIRLINES.UA, nine, now)).toContain("all 9 United nonstops");
+
+    const two = board([flying("UA1", 2), flying("UA2", 5)]);
+    expect(routeMetaDescription(AIRLINES.UA, two, ["UA1", "UA2"], 400)).toStartWith(
+      `Both of the past week's United ${pair} nonstops have a Starlink plane assigned`
+    );
+
+    const one = board([flying("UA1", 2)]);
+    const only = routeMetaDescription(AIRLINES.UA, one, ["UA1"], 400);
+    expect(only).toStartWith(
+      `The past week's only United ${pair} nonstop has a Starlink plane assigned in the next 48 hours: UA1 on `
+    );
+    expect(only).not.toContain("The next is");
+
+    // The count is the board's, so it says whose: the page links more numbers.
+    for (const text of [all, only, routeMetaDescription(AIRLINES.UA, two, ["UA1", "UA2"], 400)]) {
+      expect(text.toLowerCase()).toContain("the past week's ");
+      expect(text).not.toMatch(/\b(\d+) of \1\b/);
+      expect(text).not.toContain("nonstops has");
+    }
   });
 });
 
