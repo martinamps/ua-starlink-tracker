@@ -37,6 +37,7 @@ import { startFleetProgressJob } from "./src/scripts/fleet-progress";
 import { startFleetProgressTailsJob } from "./src/scripts/fleet-progress-tails";
 import { startFleetSync } from "./src/scripts/fleet-sync";
 import { ensureIndexNowKey, indexNowOn } from "./src/scripts/indexnow";
+import { startOddsCalibrationJob } from "./src/scripts/odds-calibration";
 import { startQatarScheduleIngester } from "./src/scripts/qatar-schedule-ingester";
 import { startRouteBacktestJob } from "./src/scripts/route-backtest";
 import { startSecAnchorsJob } from "./src/scripts/sec-anchors";
@@ -276,6 +277,10 @@ if (JOBS_ENABLED) {
   // Daily replay of the outlook's route months on a sample of routes: logs and
   // gauges only, so its error is readable without database access.
   track(startRouteBacktestJob(db, jobStamps));
+
+  // Daily replay of United's flight odds as priced days before departure,
+  // against the plane that flew: logs and gauges only, like the route replay.
+  track(startOddsCalibrationJob(db, jobStamps));
 
   // BTS FGK monthly shadow ingest (daily check; ingests when a new month posts).
   track(startBtsSyncJob(db));

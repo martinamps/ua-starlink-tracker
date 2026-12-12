@@ -2145,6 +2145,16 @@ export const GAUGES = {
   OUTLOOK_ROUTE_BACKTEST_ERROR_POINTS: "outlook.route_backtest.error_points",
   OUTLOOK_ROUTE_BACKTEST_CHECKS: "outlook.route_backtest.checks",
 
+  // United flight odds replayed daily as priced days before departure
+  // (src/scripts/odds-calibration.ts): the share of ADS-B departures that flew
+  // Starlink minus the mean odds shown for them, in points (positive = the
+  // odds ran low), and how many departures that pools.
+  // tags: airline, subfleet (mainline|express|all), horizon (3d|7d|14d|21d),
+  //   arm (shown: as served | projected: with each type's install pace
+  //   carried to the departure; gap only)
+  ODDS_CALIBRATION_GAP_POINTS: "odds_calibration.gap_points",
+  ODDS_CALIBRATION_DEPARTURES: "odds_calibration.departures",
+
   // Exited children of the server not yet reaped (state Z, parent = server).
   // 0 under the image's tini init; a climb means the server is PID 1 again and
   // every United check's orphaned Chromium helpers pile up. tags: airline:all
