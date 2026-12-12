@@ -5790,14 +5790,30 @@ function tailAnswerUrl(ctx: RequestContext, typed: string): string | null {
   const pinned = tenantConfig(ctx.tenant);
   if (pinned) {
     const tail = ctx.reader.resolveTail(typed);
-    if (!tail) return null;
-    return ctx.site.features.tailPages ? `${here}/fleet/${tail}` : onFleet(tail);
+    if (tail) return ctx.site.features.tailPages ? `${here}/fleet/${tail}` : onFleet(tail);
+    return partnerTailRow(ctx, pinned, typed);
   }
   for (const cfg of publicAirlines()) {
     const tail = ctx.getReader(cfg.code).resolveTail(typed);
     if (!tail) continue;
     const own = siteForAirline(cfg.code, true);
     return own?.features.tailPages ? `https://${own.canonicalHost}/fleet/${tail}` : onFleet(tail);
+  }
+  return null;
+}
+
+/**
+ * An operating partner's plane that this site's /fleet lists as a row
+ * (Alaska's lists Hawaiian's Airbus jets): the row, the one place this host
+ * answers it, since a tail page is the site airline's own.
+ */
+function partnerTailRow(ctx: RequestContext, pinned: AirlineConfig, typed: string): string | null {
+  if (!ctx.site.features.fleetPage) return null;
+  for (const partner of pinned.operatingPartners ?? []) {
+    const tail = ctx.getReader(partner).resolveTail(typed);
+    if (!tail) continue;
+    const listed = ctx.reader.getProgrammeFleetPageData().allTails.some((t) => t.tail === tail);
+    return listed ? `https://${ctx.site.canonicalHost}/fleet#t-${tail}` : null;
   }
   return null;
 }
@@ -6075,13 +6091,15 @@ const checkFlightPage: Handler = async (ctx) => {
     // slash and junk-suffix spellings all 301 here, so the permalink space stays
     // bounded instead of 200ing on /UA1126/anything.
     const canonicalPath = `/check-flight/${fn}${date ? `/${date}` : ""}`;
-    if (ctx.url.pathname !== canonicalPath) {
+    const cfg = permalinkCarrier(pinned, fn);
+    // Another carrier's flight is the notice's 404 under every spelling: a
+    // 301 to its uppercase spelling would only land on the same 404.
+    if (cfg && ctx.url.pathname !== canonicalPath) {
       return Response.redirect(
         `https://${ctx.site.canonicalHost}${canonicalPath}${ctx.url.search}`,
         301
       );
     }
-    const cfg = permalinkCarrier(pinned, fn);
     // Shape-valid but carrying another carrier's prefix on this host. The
     // notice names that carrier only when it has a live tracker of ours, which
     // the footer of every page already links; any other is never named (same
@@ -6775,6 +6793,12 @@ const routePlannerPage: Handler = (ctx) => {
   if (trimmed !== "/route-planner") {
     const parsed = parseRoutePath(ctx.url.pathname);
     if (!parsed) return notFound(ctx.site);
+    // A pair with no page answers the same under every spelling, in one hop:
+    // the planner's search, or a 404, never a 301 to a spelling that then
+    // redirects again or 404s.
+    if (!ctx.reader.routeHasData(parsed.origin, parsed.destination)) {
+      return plannerSearchFor(ctx, parsed.origin, parsed.destination) ?? notFound(ctx.site);
+    }
     // One spelling per route: lowercase and trailing-slash variants 301 to the
     // canonical uppercase form, mirroring /check-flight, so no duplicate 200s.
     const canonicalPath = `/route-planner/${parsed.origin}/${parsed.destination}`;
@@ -6785,9 +6809,6 @@ const routePlannerPage: Handler = (ctx) => {
       );
     }
     const cfg = siteAirline(ctx.site);
-    if (!ctx.reader.routeHasData(parsed.origin, parsed.destination)) {
-      return plannerSearchFor(ctx, parsed.origin, parsed.destination) ?? notFound(ctx.site);
-    }
     const reverseLinkable = ctx.reader.routeHasData(parsed.destination, parsed.origin);
     // Only ends whose airport page indexes: a thin end's page serves but is
     // noindex, and a link to it passes nothing (the sitemap's rule).
@@ -7553,6 +7574,8 @@ function guessedTailAddress(ctx: RequestContext): Response | null {
 const GUESSED_FLIGHT_ADDRESS = /^\/flights?\/([^/]+)(?:\/([^/]+))?\/?$/i;
 const GUESSED_ROUTE_ADDRESS = /^\/route\/([^/]+)(?:\/([^/]+))?\/?$/i;
 const GUESSED_AIRPORT_ADDRESS = /^\/airports?\/([^/]+)\/?$/i;
+/** /routes/{origin}-{destination} guessed on an airline's site (airportPage). */
+const ROUTES_PAIR_GUESS = /^\/routes\/([a-z]{3}-[a-z]{3})\/?$/i;
 
 function guessedFlightPage(ctx: RequestContext, number: string, day?: string): string | null {
   const parsed = parseCheckFlightPath(`/check-flight/${number}${day ? `/${day}` : ""}`);
@@ -7897,8 +7920,19 @@ const airportPage: Handler = (ctx) => {
     if (ctx.url.pathname.replace(/\/+$/, "") === "/routes") {
       return Response.redirect(`https://${ctx.site.canonicalHost}/routes${ctx.url.search}`, 301);
     }
-    return notFound(ctx.site);
+    // /routes/{origin}-{destination}: the hub's address for a pair, guessed
+    // on an airline's site, where the pair's page is /route-planner/{o}/{d}.
+    // The route page reads one parameter, the day, so a day it would show
+    // rides the hop and nothing else from the request reaches the Location.
+    const pair = ctx.url.pathname.match(ROUTES_PAIR_GUESS)?.[1];
+    const page = pair ? guessedRoutePage(ctx, pair) : null;
+    if (!page) return notFound(ctx.site);
+    const date = ctx.url.searchParams.get("date");
+    const day = date && routeBoardDateOk(date) ? `?${new URLSearchParams({ date })}` : "";
+    return redirect(`${page}${day}`, 301);
   }
+  // An airport with no board 404s under every spelling, not after a 301.
+  if (!ctx.reader.airportHasData(airport)) return notFound(ctx.site);
   const canonicalPath = `/routes/${airport}`;
   if (ctx.url.pathname !== canonicalPath) {
     return Response.redirect(
@@ -7908,7 +7942,6 @@ const airportPage: Handler = (ctx) => {
   }
   // airportPages is airline-site-only; siteAirline throws (fail closed) on the hub.
   const cfg = siteAirline(ctx.site);
-  if (!ctx.reader.airportHasData(airport)) return notFound(ctx.site);
   const board = buildAirportBoard(cfg, ctx.reader, airport);
   // dateModified is the sitemap's lastmod for this URL: the airport's local day.
   return renderSubPage(
@@ -8001,13 +8034,13 @@ const hubRoutePage: Handler = (ctx) => {
     return notFound(ctx.site);
   }
   const { origin, destination } = parsed;
+  // Bounded by real data, like the airline route pages: a pair no airline we
+  // answer has flown is no page, under any spelling (no 301 into a 404).
+  if (!hubRouteHasData(ctx.getReader, origin, destination)) return notFound(ctx.site);
   const canonicalPath = `/routes/${origin}-${destination}`;
   if (ctx.url.pathname !== canonicalPath) {
     return redirect(`https://${ctx.site.canonicalHost}${canonicalPath}${ctx.url.search}`, 301);
   }
-  // Bounded by real data, like the airline route pages: a pair no airline we
-  // answer has flown is no page.
-  if (!hubRouteHasData(ctx.getReader, origin, destination)) return notFound(ctx.site);
   const board = buildHubRouteBoard(ctx.getReader, origin, destination, {
     date: ctx.url.searchParams.get("date"),
   });

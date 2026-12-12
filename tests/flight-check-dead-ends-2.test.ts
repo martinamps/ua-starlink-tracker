@@ -95,9 +95,9 @@ describe("a route pair with no route page", () => {
     }
     expectHop(
       await get("/route-planner/sfo/nyc", UA),
-      301,
-      `https://${UA}/route-planner/SFO/NYC`,
-      "lowercase is spelled once first"
+      302,
+      `https://${UA}/route-planner?origin=SFO&destination=NYC`,
+      "lowercase goes to the search in the same one hop"
     );
     expectHop(
       await get("/route-planner/SFO/NYC", UA),

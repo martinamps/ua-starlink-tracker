@@ -196,7 +196,12 @@ describe("hub /routes/{origin}-{destination}", () => {
   });
 
   test("airline sites keep their airport pages and get no pair page", async () => {
-    expect((await page("/routes/SFO-ORD", UA)).status).toBe(404);
+    // The hub's pair address on an airline's site: no page of its own there,
+    // one hop to the airline's route page for the pair.
+    const pair = await page("/routes/SFO-ORD", UA);
+    expect(pair.status).toBe(301);
+    expect(pair.headers.get("location")).toBe(`https://${UA}/route-planner/SFO/ORD`);
+    expect((await page("/route-planner/SFO/ORD", UA)).status).toBe(200);
     expect((await page("/routes/SFO", UA)).status).not.toBe(500);
   });
 });
