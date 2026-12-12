@@ -29,6 +29,7 @@ import { SWAP_CAVEAT, firmAnswer, firmLead, unheldDateHref } from "./check-fligh
 import { type FlightScoreFigures, FlightScoreLine } from "./check-flight/flight-score";
 import { FlownAnswerPanel, NotWorkingNote } from "./check-flight/flown-answer";
 import { FlownReportPanel } from "./check-flight/flown-report";
+import { LatestFlights } from "./check-flight/latest-flights";
 import { PlaneSwapNote } from "./check-flight/plane-swap";
 import type {
   DatedAnswer,
@@ -435,6 +436,14 @@ export default function CheckFlightPage({
       : null;
 
   const scheduledOnDate = answer?.firm === true;
+  // A forecast's evidence goes straight under it: the departures it counts.
+  const latestUnderOdds =
+    !!answer?.odds &&
+    !answer.firm &&
+    !flown &&
+    !dated?.body.error &&
+    !!flight?.oddsFromLatest &&
+    !!flight.latestFlights?.length;
   // Beside a yes or no, never beside odds: the score measures our reading of
   // the plane on the flight, which a forecast doesn't have yet.
   const score = !invalid && !flown ? flightScore : undefined;
@@ -535,6 +544,15 @@ export default function CheckFlightPage({
           )}
         </Section>
       )}
+      {latestUnderOdds && flight?.latestFlights && fn && (
+        <LatestFlights
+          site={site}
+          fn={fn}
+          flights={flight.latestFlights}
+          belowOdds
+          nowSec={pageNowSec}
+        />
+      )}
       {!flown && reports}
 
       <Section bare>
@@ -575,7 +593,14 @@ export default function CheckFlightPage({
         </Panel>
       </Section>
 
-      {flight && <FlightFactBlocks site={site} flight={flight} scheduledOnDate={scheduledOnDate} />}
+      {flight && (
+        <FlightFactBlocks
+          site={site}
+          flight={flight}
+          scheduledOnDate={scheduledOnDate}
+          latestShown={latestUnderOdds}
+        />
+      )}
       {!flight && popular.length > 0 && (
         <Section bare>
           <PopularFlightsLinks flights={popular} airlineName={cfg.name} />
