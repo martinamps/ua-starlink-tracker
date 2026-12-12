@@ -346,6 +346,7 @@ import {
 import Page, { buildContentStats } from "../components/page";
 import { pageStamp } from "../components/page-stamp";
 import { PassengerBanner } from "../components/passenger-banner";
+import { bestOddsRow, upcomingStarlink } from "../components/route-flights-copy";
 import RoutePage from "../components/route-page";
 import RoutePlannerPage, { type PlannerSearch } from "../components/route-planner-page";
 import { BASEMAP_SVG } from "../components/routes-map/basemap-svg";
@@ -372,6 +373,7 @@ import {
   sharePhrase,
   shortDate,
   zonedDeparture,
+  zonedShortDate,
 } from "../components/ui/format";
 import {
   DEPARTURE_WINDOW_HOURS,
@@ -6485,13 +6487,7 @@ function routeDescription(
   const nonstops = `${n === 1 ? "the" : `all ${fmt(n)}`} ${cfg.shortName} ${pair} nonstop${n === 1 ? "" : "s"}`;
   const odds = `Starlink odds for ${nonstops} seen in the past week.`;
   if (board.date) return odds;
-  const assigned = board.flights
-    .flatMap((f) =>
-      f.assignment && !f.assignment.past && f.assignment.starlink !== "none"
-        ? [{ fn: f.flight_number, t: f.assignment.departure_time }]
-        : []
-    )
-    .sort((a, b) => a.t - b.t);
+  const assigned = upcomingStarlink(board);
   if (assigned.length === 0) {
     return `${odds} None has a Starlink plane assigned in the next ${DEPARTURE_WINDOW_HOURS} hours.`;
   }
@@ -6499,6 +6495,49 @@ function routeDescription(
   const k = assigned.length;
   const count = `${fmt(k)} of ${fmt(n)} ${cfg.shortName} ${pair} nonstops ${k === 1 ? "has" : "have"} a Starlink plane assigned in the next ${DEPARTURE_WINDOW_HOURS} hours.`;
   return nextFlight ? `${count} The next is ${assigned[0].fn} on ${at.date} at ${at.time}.` : count;
+}
+
+/**
+ * The route page's first sentence, under its question: the answer an
+ * assistant quotes when it fetches the page, and the line a reader takes in
+ * before the table. The description's facts, dated by the origin's own day
+ * and naming the best odds when no Starlink plane is assigned. Where a row's
+ * odds rest on the airline's chart, the planes it can't name may still have
+ * Starlink, so a "none" speaks only for the planes we name. Undated boards
+ * only: a board filtered to one day answers for that day in its own rows.
+ */
+export function routeLead(
+  cfg: AirlineConfig,
+  board: RouteFlightBoard,
+  nowSec: number = unixNow()
+): string | null {
+  const n = board.flights.length;
+  if (n === 0 || board.date) return null;
+  const zone = board.utc_times ? "UTC" : (airportTimezone(board.origin) ?? "UTC");
+  const asOf = `As of ${zonedShortDate(nowSec, zone)}`;
+  const pair = routePairLabel(board.origin, board.destination);
+  const nonstops = `${cfg.shortName} nonstop${n === 1 ? "" : "s"} from ${pair} seen in the past week`;
+  const window = `in the next ${DEPARTURE_WINDOW_HOURS} hours`;
+  const assigned = upcomingStarlink(board);
+  if (assigned.length > 0) {
+    const at = zonedDeparture(
+      assigned[0].t,
+      board.utc_times ? null : airportTimezone(board.origin)
+    );
+    const next = `${assigned[0].fn} on ${at.date} at ${at.time}`;
+    if (n === 1)
+      return `${asOf}, the only ${nonstops} has a Starlink plane assigned ${window}: ${next}.`;
+    const k = assigned.length;
+    return `${asOf}, ${fmt(k)} of the ${fmt(n)} ${nonstops} ${k === 1 ? "has" : "have"} a Starlink plane assigned ${window}. The next is ${next}.`;
+  }
+  const unnamed = board.flights.some((f) => f.fleet_share || f.flown_share);
+  const plane = unnamed ? "plane we can name as having Starlink" : "Starlink plane";
+  const none =
+    n === 1
+      ? `${asOf}, the only ${nonstops} has no ${plane} assigned ${window}.`
+      : `${asOf}, none of the ${fmt(n)} ${nonstops} has a ${plane} assigned ${window}.`;
+  const best = bestOddsRow(board);
+  return best ? `${none} Best odds: ${best.flight_number} at ${best.odds_label}.` : none;
 }
 
 /**
@@ -6730,6 +6769,7 @@ const routePlannerPage: Handler = (ctx) => {
         origin: parsed.origin,
         destination: parsed.destination,
         board,
+        lead: routeLead(cfg, board),
         flightNumbers,
         reverseLinkable,
         airportLinks,

@@ -1,0 +1,230 @@
+/**
+ * The route page's first sentence (routeLead): one dated answer above the
+ * table, the line an assistant quotes when it fetches /route-planner/{o}/{d}
+ * and a reader takes in first. Before it, the page opened with its question
+ * and a table, and stated neither the answer nor a date anywhere above it.
+ */
+
+import type { Database } from "bun:sqlite";
+import { beforeAll, describe, expect, test } from "bun:test";
+import { AIRLINES, SITES } from "../src/airlines/registry";
+import {
+  type RouteFlightBoard,
+  type RouteFlightRow,
+  buildRouteFlightBoard,
+} from "../src/api/route-flights";
+import { bestOddsRow, upcomingStarlink } from "../src/components/route-flights-copy";
+import { zonedShortDate } from "../src/components/ui/format";
+import { createReaderFactory } from "../src/database/reader";
+import { createApp, routeLead, routeMetaDescription } from "../src/server/app";
+import { routePairLabel } from "../src/utils/airport-places";
+import { airportTimezone } from "../src/utils/airport-tz";
+import { addFlight, addPlane, makeFreshDb, req } from "./helpers";
+
+const UA = SITES.united.canonicalHost;
+const HOUR = 3600;
+const now = Math.floor(Date.now() / 1000);
+
+function row(fn: string, over: Partial<RouteFlightRow> = {}): RouteFlightRow {
+  return {
+    flight_number: fn,
+    typical_departure: "8:00 AM",
+    departure_label: "usually 8:00 AM",
+    weekdays: [],
+    departures_logged: 10,
+    established: true,
+    operates_on_date: null,
+    probability: 0.1,
+    n_observations: 10,
+    n_effective: 8,
+    trend: null,
+    history: null,
+    confidence: "medium",
+    basis: "flight_history",
+    fleet_share: null,
+    flown_share: null,
+    enough_history: true,
+    odds_label: "10%",
+    aircraft_types: ["737 MAX 9"],
+    assignment: null,
+    page: `/check-flight/${fn}`,
+    summary: "",
+    ...over,
+  };
+}
+
+function assigned(
+  starlink: "verified" | "listed" | "none",
+  departure_time: number,
+  past = false
+): NonNullable<RouteFlightRow["assignment"]> {
+  return {
+    date: "2026-12-20",
+    departure_time,
+    tail_number: "N1TEST",
+    aircraft_type: "737 MAX 9",
+    starlink,
+    past,
+    label: "Sun Dec 20 · N1TEST",
+  };
+}
+
+function board(flights: RouteFlightRow[], over: Partial<RouteFlightBoard> = {}): RouteFlightBoard {
+  return {
+    origin: "ORD",
+    destination: "DEN",
+    airline: "United",
+    date: null,
+    weekday: null,
+    nonstop: flights.length > 0,
+    min_observations: 3,
+    flights,
+    note: "Odds come from recent flights.",
+    ...over,
+  };
+}
+
+const asOf = `As of ${zonedShortDate(now, airportTimezone("ORD") ?? "UTC")}`;
+const pair = routePairLabel("ORD", "DEN");
+
+describe("routeLead", () => {
+  test("a Starlink plane assigned: how many of the nonstops, and the next, dated", () => {
+    const b = board([
+      row("UA1", { assignment: assigned("verified", now + 9 * HOUR) }),
+      row("UA2", { assignment: assigned("listed", now + 3 * HOUR) }),
+      row("UA3"),
+    ]);
+    const lead = routeLead(AIRLINES.UA, b, now);
+    expect(lead).toStartWith(
+      `${asOf}, 2 of the 3 United nonstops from ${pair} seen in the past week have a Starlink plane assigned in the next 48 hours. The next is UA2 on `
+    );
+    expect(lead).toEndWith(".");
+  });
+
+  test("none assigned: says so, and names the best odds as printed", () => {
+    const b = board([
+      row("UA1", { probability: 0.07, odds_label: "7%" }),
+      row("UA2", { probability: 0.31, odds_label: "31%" }),
+      row("UA3", { probability: 0.004, odds_label: "<1%" }),
+    ]);
+    expect(routeLead(AIRLINES.UA, b, now)).toBe(
+      `${asOf}, none of the 3 United nonstops from ${pair} seen in the past week has a Starlink plane assigned in the next 48 hours. Best odds: UA2 at 31%.`
+    );
+  });
+
+  test("one nonstop reads as the only one, either way", () => {
+    expect(routeLead(AIRLINES.UA, board([row("UA9", { odds_label: "12%" })]), now)).toBe(
+      `${asOf}, the only United nonstop from ${pair} seen in the past week has no Starlink plane assigned in the next 48 hours. Best odds: UA9 at 12%.`
+    );
+    const one = routeLead(
+      AIRLINES.UA,
+      board([row("UA9", { assignment: assigned("verified", now + 5 * HOUR) })]),
+      now
+    );
+    expect(one).toStartWith(
+      `${asOf}, the only United nonstop from ${pair} seen in the past week has a Starlink plane assigned in the next 48 hours: UA9 on `
+    );
+  });
+
+  test("a flight already assigned another plane, or with no figure, is no best odds", () => {
+    const b = board([
+      row("UA1", { probability: 0.6, odds_label: "60%", assignment: assigned("none", now + HOUR) }),
+      row("UA2", { probability: 0.2, odds_label: "None" }),
+      row("UA3", { probability: null, enough_history: false, odds_label: "Not enough history" }),
+      row("UA4", { probability: 0, odds_label: "0%" }),
+    ]);
+    expect(bestOddsRow(b)).toBeNull();
+    expect(routeLead(AIRLINES.UA, b, now)).toBe(
+      `${asOf}, none of the 4 United nonstops from ${pair} seen in the past week has a Starlink plane assigned in the next 48 hours.`
+    );
+    // A plane that already flew is history, not the next departure's answer.
+    const flown = board([
+      row("UA5", {
+        probability: 0.4,
+        odds_label: "40%",
+        assignment: assigned("verified", now - HOUR, true),
+      }),
+    ]);
+    expect(upcomingStarlink(flown)).toEqual([]);
+    expect(bestOddsRow(flown)?.flight_number).toBe("UA5");
+  });
+
+  test("odds priced on the airline's chart: a none speaks only for the planes we name", () => {
+    const b = board([
+      row("AS1", {
+        probability: 0.4,
+        odds_label: "~40%",
+        basis: "aircraft_type",
+        flown_share: { per: "Alaska", as_of: null },
+      }),
+    ]);
+    expect(routeLead(AIRLINES.AS, b, now)).toContain(
+      "has no plane we can name as having Starlink assigned in the next 48 hours. Best odds: AS1 at ~40%."
+    );
+  });
+
+  test("a board filtered to one day, or with no nonstop, has no lead", () => {
+    expect(routeLead(AIRLINES.UA, board([row("UA1")], { date: "2026-12-20" }), now)).toBeNull();
+    expect(routeLead(AIRLINES.UA, board([]), now)).toBeNull();
+  });
+
+  test("the date is the origin's own day, UTC where no zone is held", () => {
+    const b = board([row("UA1")], { origin: "QQX", utc_times: true });
+    expect(routeLead(AIRLINES.UA, b, now)).toStartWith(`As of ${zonedShortDate(now, "UTC")}, `);
+  });
+
+  test("the description counts the same assigned flights as the lead", () => {
+    const b = board([
+      row("UA1", { assignment: assigned("verified", now + 9 * HOUR) }),
+      row("UA2", { assignment: assigned("none", now + 3 * HOUR) }),
+    ]);
+    expect(upcomingStarlink(b).map((a) => a.fn)).toEqual(["UA1"]);
+    expect(routeMetaDescription(AIRLINES.UA, b, ["UA1", "UA2"], 400)).toContain("1 of 2 United");
+    expect(routeLead(AIRLINES.UA, b, now)).toContain("1 of the 2 United nonstops");
+  });
+});
+
+describe("the route page states it first", () => {
+  let db: Database;
+  let app: ReturnType<typeof createApp>;
+  beforeAll(() => {
+    db = makeFreshDb();
+    addPlane(db, "N1LEAD", "Starlink");
+    addFlight(db, "N1LEAD", "UA100", "ORD", now + 3 * HOUR, { arrivalAirport: "DEN" });
+    app = createApp(db);
+  });
+
+  const page = async (path: string) =>
+    (
+      await app.dispatch(
+        req(path, UA, { headers: { Accept: "text/html", "x-forwarded-for": "127.0.0.1" } })
+      )
+    ).text();
+
+  test("the lead sits between the question and the table, the same for every reader", async () => {
+    const b = buildRouteFlightBoard(AIRLINES.UA, createReaderFactory(db)("UA"), "ORD", "DEN", {});
+    const lead = routeLead(AIRLINES.UA, b);
+    expect(lead).toStartWith("As of ");
+    const html = (await page("/route-planner/ORD/DEN")).replace(/<!-- -->/g, "");
+    const at = html.indexOf(lead ?? "∅");
+    expect(at).toBeGreaterThan(html.indexOf("</h1>"));
+    expect(at).toBeLessThan(html.indexOf('id="all-flights"'));
+    const bot = await (
+      await app.dispatch(
+        req("/route-planner/ORD/DEN", UA, {
+          headers: {
+            Accept: "text/html",
+            "x-forwarded-for": "127.0.0.1",
+            "User-Agent": "Mozilla/5.0 (compatible; ChatGPT-User/1.0; +https://openai.com/bot)",
+          },
+        })
+      )
+    ).text();
+    expect(bot.replace(/<!-- -->/g, "")).toContain(lead ?? "∅");
+  });
+
+  test("a dated board keeps its old header", async () => {
+    const html = await page("/route-planner/ORD/DEN?date=2026-12-20");
+    expect(html).not.toContain("As of ");
+  });
+});
