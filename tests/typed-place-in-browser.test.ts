@@ -176,5 +176,77 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "search boxes read what is typed"
         await context.close();
       }
     }, 30_000);
+
+    test(`${name}: the hub's flight box calls only a real airport one, and K/P codes compare`, async () => {
+      const { page, context, hops } = await open(screen, HUB, "/");
+      const result = () => page.textContent("#hub-check-flight-result");
+      try {
+        await typeAndSend(page, "#hub-check-flight-number", "KORD KLAX");
+        await page.waitForFunction(() =>
+          /ORD → LAX/.test(document.getElementById("hub-check-flight-result")?.textContent ?? "")
+        );
+        const field = (n: string) => page.inputValue(`#hub-compare-route input[name="${n}"]`);
+        expect([await field("origin"), await field("destination")]).toEqual(["ORD", "LAX"]);
+
+        // A type, a word and a flight coded N and a digit go to the flight
+        // API, which answers; none is an airport, none leaves the page.
+        for (const typed of ["MAX", "PATH", "N8 123"]) {
+          await typeAndSend(page, "#hub-check-flight-number", typed);
+          await page.waitForFunction(() => {
+            const out = document.getElementById("hub-check-flight-result");
+            return (
+              !!out && !out.hasAttribute("aria-busy") && !/Checking/.test(out.textContent ?? "")
+            );
+          });
+          expect(await result(), typed).not.toContain("airport code");
+          expect(await result(), typed).not.toContain("comparing airlines");
+        }
+        expect(hops.filter((h) => h.from.includes("/fleet"))).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    }, 30_000);
+
+    test(`${name}: United's flight box sends a GoJet number to United's, and keeps a flight coded N8 a flight`, async () => {
+      const { page, context, hops } = await open(screen, UA, "/");
+      try {
+        await typeAndSend(page, "#home-flight-search-number", "G7 4174");
+        const hop = await redirected(hops, /\/check-flight\/UA4174/);
+        expect(hop.from).toMatch(
+          new RegExp(`^${UA}/check-flight/G74174(?:/\\d{4}-\\d\\d-\\d\\d)?$`)
+        );
+      } finally {
+        await context.close();
+      }
+      const again = await open(screen, UA, "/");
+      try {
+        await typeAndSend(again.page, "#home-flight-search-number", "N8 123");
+        await again.page.waitForURL(/\/check-flight\/N8-123/);
+        expect(await again.page.textContent("h1")).toContain("Not a United flight");
+        await typeAndSend(again.page, "#check-flight-form-number", "path");
+        await again.page.waitForURL(/\/check-flight\/PATH/);
+        expect(await again.page.textContent("h1")).toContain("isn't a flight number");
+        expect(again.hops.filter((h) => h.status >= 300 && h.status < 400)).toEqual([]);
+      } finally {
+        await again.context.close();
+      }
+    }, 30_000);
+
+    test(`${name}: an airport typed with a day its page doesn't show says so`, async () => {
+      const { page, context, hops } = await open(screen, UA, "/");
+      try {
+        const later = new Date(Date.now() + 9 * 86_400_000).toISOString().slice(0, 10);
+        await page.locator("#home-flight-search-date").fill(later);
+        await typeAndSend(page, "#home-flight-search-number", "den");
+        await page.waitForURL(new RegExp(`/check-flight/DEN/${later}`));
+        expect(await page.textContent("body")).toContain(
+          "lists United departures for today and tomorrow"
+        );
+        expect(await page.getAttribute('a[href$="/routes/DEN"]', "href")).toContain("/routes/DEN");
+        expect(hops.filter((h) => h.status >= 300 && h.status < 400)).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    }, 30_000);
   }
 });

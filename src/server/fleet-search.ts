@@ -9,7 +9,9 @@
  *
  * A route ("SFO EWR", "sfo to ewr", "KSFO-KEWR") or an airport typed here,
  * which matches nothing above, goes where the site answers it (deps.place),
- * and one the site has no flights for is said plainly.
+ * and one the site has no flights for is said plainly. So does a ship number
+ * ("#3237", "ship 3237"; deps.ship), read first, since its digits alone
+ * would be a flight.
  *
  * Only our own paths come out of here, built from what matched — never the
  * query — so the box cannot be turned into an open redirect.
@@ -31,6 +33,7 @@ import {
   stripFlightNumberZeros,
 } from "../airlines/flight-number";
 import type { AirlineConfig } from "../airlines/registry";
+import { operatorFlight } from "./typed-dead-ends";
 
 /** Longer than any tail, type name or flight number we answer for. */
 export const FLEET_QUERY_MAX = 40;
@@ -63,7 +66,8 @@ export type FleetSearchResult =
       place: "route" | "airport";
       codes: string[];
     }
-  | { kind: "none"; query: string; reason: "listed_only"; listed: string[] };
+  | { kind: "none"; query: string; reason: "listed_only"; listed: string[] }
+  | { kind: "none"; query: string; reason: "ship"; ship: string };
 
 /** A row of /fleet's by-type list: its label, and every name it goes by. */
 export interface ListedType {
@@ -92,6 +96,9 @@ export interface FleetSearchDeps {
   /** A route or an airport the text reads as, and where this host answers
    * it (an address built from the codes, never the text); null for neither. */
   place?: (typed: string) => FleetPlace | null;
+  /** A ship number the text reads as, and its plane's answer here (href
+   * null when no plane carries it); null when the text is none. */
+  ship?: (typed: string) => { ship: string; href: string | null } | null;
 }
 
 export type FleetPlace =
@@ -273,6 +280,13 @@ function flightHit(q: string, deps: FleetSearchDeps): FleetSearchHit | null {
   // airline's site another airline's flight by its two-letter code, which
   // /check-flight answers by saying where to ask. A wider guess reads type
   // names and registrations as flights (E175 as "E1 75", N12345 as "N1 2345").
+  // A regional airline's own code for the site's flight (G74174, SKW5212)
+  // goes as typed: /check-flight reads it.
+  const operated = !own && deps.pinned ? operatorFlight(deps.pinned, q) : null;
+  if (operated) {
+    const [spelled] = operated.spellings;
+    return { kind: "flight", href: `/check-flight/${spelled}`, label: spelled };
+  }
   const fn =
     own ??
     (deps.pinned
@@ -334,6 +348,12 @@ export function resolveFleetQuery(raw: string, deps: FleetSearchDeps): FleetSear
   if (!q) return { kind: "none", query: "", reason: "empty" };
   if (q.length > FLEET_QUERY_MAX)
     return { kind: "none", query: echoFleetQuery(q), reason: "too_long" };
+  const ship = deps.ship?.(q);
+  if (ship) {
+    return ship.href
+      ? { kind: "go", href: ship.href }
+      : { kind: "none", query: echoFleetQuery(q), reason: "ship", ship: ship.ship };
+  }
 
   const types = typeHits(q, deps);
   const tails = tailHits(q, deps);

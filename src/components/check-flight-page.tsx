@@ -51,7 +51,14 @@ import {
   Section,
   SectionTitle,
 } from "./layout";
-import { lowerFirst, monthDay, wholeDates, zonedDeparture, zonedIsoDate } from "./ui/format";
+import {
+  longDate,
+  lowerFirst,
+  monthDay,
+  wholeDates,
+  zonedDeparture,
+  zonedIsoDate,
+} from "./ui/format";
 
 export type {
   AssignedDeparture,
@@ -190,9 +197,21 @@ function InvalidQueryNotice({
         <p className="text-primary">{`${quoted} uses a retired code. ${invalid.numberNote}`}</p>
       ) : invalid.reason === "other-carrier" ? (
         <>
-          <p className="text-primary">
-            {`${quoted} isn't ${article(shortName)} ${shortName} flight number. This site checks ${shortName} flights only.`}
-          </p>{" "}
+          {invalid.operatedAs ? (
+            <p className="text-primary">
+              {invalid.operatedAs.sole
+                ? `${quoted} uses the code of a regional airline that flies for ${shortName}. We look those flights up by ${shortName}'s number, usually the same digits: `
+                : `${quoted} uses the code of a regional airline that flies for ${shortName} and for other airlines. If it is ${article(shortName)} ${shortName} flight, we look it up by ${shortName}'s number, usually the same digits: `}
+              <a href={invalid.operatedAs.href} className={LINK}>
+                {`check ${invalid.operatedAs.flight}`}
+              </a>
+              .
+            </p>
+          ) : (
+            <p className="text-primary">
+              {`${quoted} isn't ${article(shortName)} ${shortName} flight number. This site checks ${shortName} flights only.`}
+            </p>
+          )}{" "}
           {invalid.didYouMean && (
             <p className="mt-2 text-secondary">
               {`${shortName} flight numbers start with ${invalid.didYouMean.replace(/\d+$/, "")}. `}
@@ -214,6 +233,23 @@ function InvalidQueryNotice({
             </p>
           )}
         </>
+      ) : invalid.reason === "place" && invalid.place?.board ? (
+        <>
+          <p className="text-primary">
+            {`${quoted} reads as an airport code. ${invalid.place.codes[0]}'s page lists ${shortName} departures for today and tomorrow, so it can't show ${longDate(invalid.place.board.date)}. To check a flight that day, enter its number, like `}
+            <span className="font-mono">{example}</span>.
+          </p>{" "}
+          <p className="mt-2 text-secondary">
+            <a href={invalid.place.board.href} className={LINK}>
+              {`See ${invalid.place.codes[0]} departures today and tomorrow`}
+            </a>
+          </p>
+        </>
+      ) : invalid.reason === "ship" ? (
+        <p className="text-primary">
+          {`${quoted} reads as a ship number, and no ${shortName} plane we track carries ship ${invalid.ship}. Flight trackers such as FlightAware show each flight's tail number, which starts with N. Enter that, or the flight number, like `}
+          <span className="font-mono">{example}</span>.
+        </p>
       ) : invalid.reason === "place" && invalid.place ? (
         <p className="text-primary">
           {invalid.place.kind === "route"
@@ -366,17 +402,21 @@ export default function CheckFlightPage({
   ];
 
   const title = invalid
-    ? invalid.numberNote
+    ? invalid.numberNote || invalid.operatedAs
       ? `Look this flight up by its ${cfg.iata} number`
       : invalid.reason === "other-carrier"
         ? `Not ${article(shortName)} ${shortName} flight`
         : invalid.reason === "tail"
           ? `Not ${article(shortName)} ${shortName} aircraft we track`
-          : invalid.reason === "place" && invalid.place
-            ? invalid.place.kind === "route"
-              ? `No ${shortName} flights on record between ${invalid.place.codes[0]} and ${invalid.place.codes[1]}`
-              : `No ${shortName} departures on record from ${invalid.place.codes[0]}`
-            : `${invalid.query ? `“${invalid.query}”` : "That"} isn't a flight number`
+          : invalid.reason === "place" && invalid.place?.board
+            ? `${invalid.place.codes[0]} departures show today and tomorrow`
+            : invalid.reason === "ship"
+              ? `No ${shortName} plane we track is ship ${invalid.ship}`
+              : invalid.reason === "place" && invalid.place
+                ? invalid.place.kind === "route"
+                  ? `No ${shortName} flights on record between ${invalid.place.codes[0]} and ${invalid.place.codes[1]}`
+                  : `No ${shortName} departures on record from ${invalid.place.codes[0]}`
+                : `${invalid.query ? `“${invalid.query}”` : "That"} isn't a flight number`
     : fn && flown
       ? `Did ${fn} have Starlink on ${monthDay(flown.date, pageNowSec)}?`
       : fn
