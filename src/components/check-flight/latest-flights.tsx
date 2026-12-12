@@ -1,0 +1,82 @@
+/**
+ * A flight number's latest departures, one row each: the day, the leg where
+ * the number flies more than one, the plane we last saw on it and whether
+ * that plane has Starlink now. Beneath a forecast it is the forecast's
+ * evidence, counted in a sentence; elsewhere it sits with the number's history.
+ */
+import React from "react";
+import type { SiteConfig } from "../../airlines/registry";
+import type { LatestFlight } from "../../api/latest-flights";
+import { LINK, Section } from "../layout";
+import { tailHref } from "../tail-link";
+import { fmt, monthDay, weekdayName } from "../ui/format";
+
+/** "3 of the last 8 UA1492 departures we saw were on a plane that has Starlink now." */
+export function latestFlightsCount(fn: string, flights: readonly LatestFlight[]): string {
+  const n = flights.length;
+  const k = flights.filter((f) => f.starlink).length;
+  if (n === 1) {
+    return `The last ${fn} departure we saw was on a plane that ${k === 1 ? "has" : "doesn't have"} Starlink now.`;
+  }
+  return `${fmt(k)} of the last ${fmt(n)} ${fn} departures we saw ${k === 1 ? "was" : "were"} on a plane that has Starlink now.`;
+}
+
+export function LatestFlights({
+  site,
+  fn,
+  flights,
+  belowOdds,
+  nowSec,
+}: {
+  site: SiteConfig;
+  fn: string;
+  flights: readonly LatestFlight[];
+  /** Placed under a forecast: say how the two relate. */
+  belowOdds: boolean;
+  nowSec: number;
+}) {
+  if (flights.length === 0) return null;
+  const legs = new Set(flights.map((f) => `${f.origin}-${f.destination}`));
+  return (
+    <Section title={`Latest ${fn} flights`} id="latest-flights">
+      <p className="mb-3 text-sm text-secondary text-pretty">
+        {latestFlightsCount(fn, flights)}
+        {belowOdds ? " The odds above weigh these and earlier departures, the latest most." : ""}
+      </p>
+      <ul className="divide-y divide-subtle text-sm">
+        {flights.map((f) => {
+          const href = f.starlink ? tailHref(site, f.tail) : null;
+          return (
+            <React.Fragment key={`${f.date}-${f.origin}-${f.tail}`}>
+              <li className="flex flex-wrap items-start justify-between gap-x-3 py-2 first:pt-0 last:pb-0">
+                <div className="min-w-0 flex-1 basis-40">
+                  <div className="text-primary">
+                    {`${weekdayName(f.date).slice(0, 3)}, ${monthDay(f.date, nowSec)}`}
+                    {legs.size > 1 ? (
+                      <span className="text-secondary">{` · ${f.origin} → ${f.destination}`}</span>
+                    ) : null}
+                  </div>{" "}
+                  <div className="text-muted">
+                    {href ? (
+                      <a href={href} className={`font-mono ${LINK}`}>
+                        {f.tail}
+                      </a>
+                    ) : (
+                      <span className="font-mono">{f.tail}</span>
+                    )}
+                    {f.type ? ` · ${f.type}` : ""}
+                  </div>
+                </div>{" "}
+                <span
+                  className={`shrink-0 whitespace-nowrap ${f.starlink ? "text-success" : "text-muted"}`}
+                >
+                  {f.starlink ? "Starlink" : "No Starlink"}
+                </span>
+              </li>{" "}
+            </React.Fragment>
+          );
+        })}
+      </ul>
+    </Section>
+  );
+}
