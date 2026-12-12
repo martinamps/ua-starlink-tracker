@@ -1,3 +1,4 @@
+import type { LatestFlight } from "../../api/latest-flights";
 import type { AssignedLeg, CheckFlightBody, DayLeg, RouteNext } from "../../client/flight-answer";
 import type { TypeOutlookRef } from "../outlook-copy";
 
@@ -175,6 +176,11 @@ export interface FlightFacts {
   /** The rollout outlook of the type seen on this number most recently, where
    * that type is still being fitted and its pace was backtested. */
   typeOutlook?: TypeOutlookRef | null;
+  /** The number's latest departures, newest first, with the plane last seen
+   * on each: the departures its odds rest on. Page only, history model only. */
+  latestFlights?: LatestFlight[];
+  /** The odds are priced from one leg's departures, those latestFlights lists. */
+  oddsFromLatest?: boolean;
 }
 
 /** A permalink segment that is not a flight number this site can answer for.

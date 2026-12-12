@@ -1,0 +1,95 @@
+/**
+ * A flight number's latest departures, each with the plane we last saw on it
+ * and whether that plane has Starlink now: what its odds rest on, set out so a
+ * traveller can count it. The same per-leg departures the route board's
+ * history card lists (predictLegDraws), merged across the number's legs.
+ *
+ * Read from the DB only, and only read: nothing here prices or moves an answer.
+ */
+
+import { aircraftName } from "../airlines/aircraft-families";
+import type { AirlineConfig } from "../airlines/registry";
+import type { ScopedReader } from "../database/reader";
+import { flownPairs, predictLeg, predictLegDraws } from "../scripts/starlink-predictor";
+import { toIata } from "../utils/airport-code";
+import { airportLocalDate } from "../utils/airport-tz";
+
+/** Rows a page lists: enough to count at a glance, few enough to read on a phone. */
+export const LATEST_FLIGHTS_SHOWN = 8;
+/** A number's legs read, most flown first: a through flight has two or three. */
+const LEGS_READ = 3;
+
+export interface LatestFlight {
+  /** Origin-local date of the departure. */
+  date: string;
+  origin: string;
+  destination: string;
+  tail: string;
+  /** Display name ("737-800"); null where we hold no type for the plane. */
+  type: string | null;
+  /** The plane has Starlink now, by the one equipped test. */
+  starlink: boolean;
+}
+
+export function latestFlights(
+  reader: ScopedReader,
+  cfg: AirlineConfig,
+  flightNumber: string,
+  legs: ReadonlyArray<{ departure_airport: string; arrival_airport: string }>,
+  nowSec: number
+): LatestFlight[] {
+  // Only an airline whose odds come from the number's own departures: for the
+  // rest, a list of planes would sit beside a figure it didn't make.
+  if (!cfg.flightHistoryModel) return [];
+  const seen = new Set<string>();
+  const rows: Array<LatestFlight & { t: number }> = [];
+  for (const leg of legs.slice(0, LEGS_READ)) {
+    const origin = toIata(leg.departure_airport);
+    const destination = toIata(leg.arrival_airport);
+    const pair = `${origin}-${destination}`;
+    if (seen.has(pair)) continue;
+    seen.add(pair);
+    for (const d of predictLegDraws(reader, flightNumber, origin, destination, nowSec) ?? []) {
+      if (d.t > nowSec) continue;
+      rows.push({
+        t: d.t,
+        date: airportLocalDate(origin, d.t) ?? new Date(d.t * 1000).toISOString().slice(0, 10),
+        origin,
+        destination,
+        tail: d.tail,
+        type: d.type ? aircraftName(d.type) : null,
+        starlink: d.equipped,
+      });
+    }
+  }
+  return rows
+    .sort((a, b) => b.t - a.t)
+    .slice(0, LATEST_FLIGHTS_SHOWN)
+    .map(({ t: _, ...row }) => row);
+}
+
+/**
+ * Whether the number's odds are priced from one leg's own departures, the
+ * ones the list shows: a page scoped to a whole leg, or an unscoped number
+ * that flew one pair, the same choice predictLegOrFlight makes. Otherwise
+ * (a through flight, an origin-only page, a leg with too few departures)
+ * the odds rest on the number's checks or its types, and the list may not
+ * say it is what they weigh.
+ */
+export function oddsFromLatestFlights(
+  reader: ScopedReader,
+  cfg: AirlineConfig,
+  flightNumber: string,
+  leg: { origin?: string; destination?: string } | undefined,
+  nowSec: number
+): boolean {
+  if (!cfg.flightHistoryModel) return false;
+  let pair: [string, string] | null = null;
+  if (leg?.origin && leg.destination) pair = [leg.origin, leg.destination];
+  else if (!leg?.origin && !leg?.destination) {
+    const pairs = flownPairs(reader, flightNumber, nowSec);
+    if (pairs.length === 1) pair = pairs[0].split("-") as [string, string];
+  }
+  if (!pair) return false;
+  return predictLeg(reader, flightNumber, pair[0], pair[1], nowSec)?.basis === "leg_history";
+}
