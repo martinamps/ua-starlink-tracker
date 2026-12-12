@@ -94,16 +94,36 @@ export function upcomingStarlink(board: RouteFlightBoard): { fn: string; t: numb
 
 /** The row with the best odds printed as a figure, among flights whose next
  * departure has no plane assigned yet: an assigned row's big cell already
- * answers for it, and "None" or "Depends on aircraft" is no figure to quote. */
+ * answers for it, and "None" or "Depends on aircraft" is no figure to quote.
+ * A figure priced by aircraft type ("~>99%") counts: a new flight with no
+ * history of its own can be the route's best bet. */
 export function bestOddsRow(board: RouteFlightBoard): RouteFlightRow | null {
   let best: RouteFlightRow | null = null;
   for (const f of board.flights) {
     if (f.assignment && !f.assignment.past) continue;
-    if (!f.enough_history || f.probability === null || f.probability <= 0) continue;
-    if (!/^[~<>]?\d/.test(f.odds_label)) continue;
+    if (f.probability === null || f.probability <= 0) continue;
+    if (!/^~?[<>≥]?\d/.test(f.odds_label)) continue;
     if (!best || f.probability > (best.probability ?? 0)) best = f;
   }
   return best;
+}
+
+/** How the board's nonstops stand for the next departure window: a Starlink
+ * plane assigned, another plane assigned, or no plane assigned yet. */
+export function assignmentCounts(board: RouteFlightBoard): {
+  starlink: number;
+  other: number;
+  unassigned: number;
+} {
+  let starlink = 0;
+  let other = 0;
+  for (const f of board.flights) {
+    const a = f.assignment;
+    if (!a || a.past) continue;
+    if (a.starlink === "none") other++;
+    else starlink++;
+  }
+  return { starlink, other, unassigned: board.flights.length - starlink - other };
 }
 
 export function boardDek(board: RouteFlightBoard): string {

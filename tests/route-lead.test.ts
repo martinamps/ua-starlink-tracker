@@ -13,7 +13,11 @@ import {
   type RouteFlightRow,
   buildRouteFlightBoard,
 } from "../src/api/route-flights";
-import { bestOddsRow, upcomingStarlink } from "../src/components/route-flights-copy";
+import {
+  assignmentCounts,
+  bestOddsRow,
+  upcomingStarlink,
+} from "../src/components/route-flights-copy";
 import { zonedShortDate } from "../src/components/ui/format";
 import { createReaderFactory } from "../src/database/reader";
 import { createApp, routeLead, routeMetaDescription } from "../src/server/app";
@@ -101,20 +105,20 @@ describe("routeLead", () => {
     expect(lead).toEndWith(".");
   });
 
-  test("none assigned: says so, and names the best odds as printed", () => {
+  test("no plane assigned yet: says so, and names the best odds as printed", () => {
     const b = board([
       row("UA1", { probability: 0.07, odds_label: "7%" }),
       row("UA2", { probability: 0.31, odds_label: "31%" }),
       row("UA3", { probability: 0.004, odds_label: "<1%" }),
     ]);
     expect(routeLead(AIRLINES.UA, b, now)).toBe(
-      `${asOf}, none of the 3 United nonstops from ${pair} seen in the past week has a Starlink plane assigned in the next 48 hours. Best odds: UA2 at 31%.`
+      `${asOf}, none of the 3 United nonstops from ${pair} seen in the past week has a plane assigned yet in the next 48 hours. Best odds: UA2 at 31%.`
     );
   });
 
   test("one nonstop reads as the only one, either way", () => {
     expect(routeLead(AIRLINES.UA, board([row("UA9", { odds_label: "12%" })]), now)).toBe(
-      `${asOf}, the only United nonstop from ${pair} seen in the past week has no Starlink plane assigned in the next 48 hours. Best odds: UA9 at 12%.`
+      `${asOf}, the only United nonstop from ${pair} seen in the past week has no plane assigned yet in the next 48 hours. Best odds: UA9 at 12%.`
     );
     const one = routeLead(
       AIRLINES.UA,
@@ -135,7 +139,7 @@ describe("routeLead", () => {
     ]);
     expect(bestOddsRow(b)).toBeNull();
     expect(routeLead(AIRLINES.UA, b, now)).toBe(
-      `${asOf}, none of the 4 United nonstops from ${pair} seen in the past week has a Starlink plane assigned in the next 48 hours.`
+      `${asOf}, none of the 4 United nonstops from ${pair} seen in the past week has a Starlink plane assigned in the next 48 hours, and 3 of them have no plane assigned yet.`
     );
     // A plane that already flew is history, not the next departure's answer.
     const flown = board([
@@ -149,17 +153,87 @@ describe("routeLead", () => {
     expect(bestOddsRow(flown)?.flight_number).toBe("UA5");
   });
 
-  test("odds priced on the airline's chart: a none speaks only for the planes we name", () => {
+  test("odds priced on the airline's chart: a none speaks only for the planes we know have it", () => {
+    const chart = {
+      probability: 0.4,
+      odds_label: "~40%",
+      basis: "aircraft_type" as const,
+      flown_share: { per: "Alaska", as_of: null },
+    };
+    const mixed = board([
+      row("AS1", chart),
+      row("AS2", { ...chart, assignment: assigned("none", now + 2 * HOUR) }),
+    ]);
+    expect(routeLead(AIRLINES.AS, mixed, now)).toBe(
+      `${asOf}, none of the 2 Alaska nonstops from ${pair} seen in the past week has a known Starlink plane assigned in the next 48 hours, and 1 of them has no plane assigned yet. Best odds: AS1 at ~40%.`
+    );
+    const one = board([row("AS2", { ...chart, assignment: assigned("none", now + 2 * HOUR) })]);
+    expect(routeLead(AIRLINES.AS, one, now)).toBe(
+      `${asOf}, the only Alaska nonstop from ${pair} seen in the past week has no known Starlink plane assigned in the next 48 hours.`
+    );
+    // No plane assigned at all: nothing to hedge.
+    expect(routeLead(AIRLINES.AS, board([row("AS1", chart)]), now)).toBe(
+      `${asOf}, the only Alaska nonstop from ${pair} seen in the past week has no plane assigned yet in the next 48 hours. Best odds: AS1 at ~40%.`
+    );
+  });
+
+  test("every nonstop given a plane without Starlink: none, with no odds to quote", () => {
     const b = board([
-      row("AS1", {
-        probability: 0.4,
-        odds_label: "~40%",
+      row("UA1", { assignment: assigned("none", now + HOUR) }),
+      row("UA2", { assignment: assigned("none", now + 5 * HOUR) }),
+    ]);
+    expect(assignmentCounts(b)).toEqual({ starlink: 0, other: 2, unassigned: 0 });
+    expect(routeLead(AIRLINES.UA, b, now)).toBe(
+      `${asOf}, none of the 2 United nonstops from ${pair} seen in the past week has a Starlink plane assigned in the next 48 hours.`
+    );
+    expect(
+      routeLead(AIRLINES.UA, board([row("UA1", { assignment: assigned("none", now + HOUR) })]), now)
+    ).toBe(
+      `${asOf}, the only United nonstop from ${pair} seen in the past week has no Starlink plane assigned in the next 48 hours.`
+    );
+  });
+
+  test("a new flight priced by aircraft type, with no plane yet, is quoted as the best odds", () => {
+    const b = board([
+      row("UA1", { probability: 0.05, odds_label: "5%", assignment: assigned("none", now + HOUR) }),
+      row("UA5444", {
+        probability: 0.995,
+        odds_label: "~>99%",
         basis: "aircraft_type",
-        flown_share: { per: "Alaska", as_of: null },
+        enough_history: false,
+        n_observations: 0,
       }),
     ]);
-    expect(routeLead(AIRLINES.AS, b, now)).toContain(
-      "has no plane we can name as having Starlink assigned in the next 48 hours. Best odds: AS1 at ~40%."
+    expect(bestOddsRow(b)?.flight_number).toBe("UA5444");
+    expect(routeLead(AIRLINES.UA, b, now)).toBe(
+      `${asOf}, none of the 2 United nonstops from ${pair} seen in the past week has a Starlink plane assigned in the next 48 hours, and 1 of them has no plane assigned yet. Best odds: UA5444 at ~>99% by aircraft type.`
+    );
+    const lone = board([
+      row("UA5444", {
+        probability: 0.995,
+        odds_label: "~>99%",
+        basis: "aircraft_type",
+        enough_history: false,
+      }),
+    ]);
+    expect(routeLead(AIRLINES.UA, lone, now)).toBe(
+      `${asOf}, the only United nonstop from ${pair} seen in the past week has no plane assigned yet in the next 48 hours. Best odds: UA5444 at ~>99% by aircraft type.`
+    );
+  });
+
+  test("every nonstop with a Starlink plane reads as all of them, or both", () => {
+    const all = board([
+      row("UA1", { assignment: assigned("verified", now + 9 * HOUR) }),
+      row("UA2", { assignment: assigned("listed", now + 3 * HOUR) }),
+      row("UA3", { assignment: assigned("listed", now + 6 * HOUR) }),
+    ]);
+    const lead = routeLead(AIRLINES.UA, all, now);
+    expect(lead).toStartWith(
+      `${asOf}, all 3 United nonstops from ${pair} seen in the past week have a Starlink plane assigned in the next 48 hours. The next is UA2 on `
+    );
+    expect(lead).not.toContain(" of the ");
+    expect(routeLead(AIRLINES.UA, board(all.flights.slice(0, 2)), now)).toStartWith(
+      `${asOf}, both United nonstops from ${pair} seen in the past week have a Starlink plane assigned in the next 48 hours. The next is UA2 on `
     );
   });
 
@@ -171,6 +245,17 @@ describe("routeLead", () => {
   test("the date is the origin's own day, UTC where no zone is held", () => {
     const b = board([row("UA1")], { origin: "QQX", utc_times: true });
     expect(routeLead(AIRLINES.UA, b, now)).toStartWith(`As of ${zonedShortDate(now, "UTC")}, `);
+  });
+
+  test("the description tells no plane yet from no Starlink plane, as the lead does", () => {
+    const fns = ["UA1", "UA2"];
+    expect(routeMetaDescription(AIRLINES.UA, board([row("UA1"), row("UA2")]), fns, 400)).toContain(
+      "None has a plane assigned yet in the next 48 hours."
+    );
+    const mixed = board([row("UA1", { assignment: assigned("none", now + HOUR) }), row("UA2")]);
+    expect(routeMetaDescription(AIRLINES.UA, mixed, fns, 400)).toContain(
+      "None has a Starlink plane assigned in the next 48 hours."
+    );
   });
 
   test("the description counts the same assigned flights as the lead", () => {
