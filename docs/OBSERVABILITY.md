@@ -436,7 +436,7 @@ A request is counted when all of these hold on its `http.request` tags:
 | `engine` | On `source:search` only, never on another source: which engine's results page sent the click, from the Referer, else the Origin (`classifySearchEngine`, `src/observability/metrics.ts`). `google` (google.com and its country hosts, and the Google app on Android), `bing`, `duckduckgo`, `yahoo` (search.yahoo.com and its country hosts), `other` (every other host the search list names: Yandex, Baidu, Ecosia, Brave, Kagi, Startpage, Qwant, Naver, AOL, and Yahoo Japan, which is another company showing Google's results). DuckDuckGo and Yahoo show Bing's results: all three falling together points at Bing's index, one alone at that engine |
 | `tenant`, `airline`, `market` | As on `http.request` |
 
-**Budget: `page` 65 values, closed** (eleven words plus the 54 airline facts
+**Budget: `page` 67 values, closed** (eleven words plus the 56 airline facts
 slugs; a new facts entry adds one). No flight number, tail, airport code,
 date or any other piece of the address is ever a value: a slug is emitted
 only when it is already in the facts list, and a tail page is the word
