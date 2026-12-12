@@ -98,6 +98,7 @@ import {
   normalizeMcpCalledAs,
   normalizeMcpProbe,
 } from "../observability/metrics";
+import { daysToProject } from "../outlook/odds-ahead";
 import {
   ENFORCE_ITINERARY_TIME_BUDGET,
   carrierPrediction,
@@ -110,6 +111,8 @@ import {
   joinSentences,
   namesScheduledAircraft,
   noModelConfidence,
+  oddsFamilies,
+  oddsOnDate,
   planItinerary,
   planRoute,
   predictLegOrFlight,
@@ -2349,7 +2352,14 @@ async function toolPredictFlightStarlink(
     );
   }
 
-  const pred = predictLegOrFlight(reader, forPredict);
+  // A date two or more days out counts the installs expected by then, as
+  // check_flight's answer for that date does.
+  const daysOut = givenDate ? flightDateWindow(givenDate)?.daysOut : undefined;
+  const undated = predictLegOrFlight(reader, forPredict);
+  const pred =
+    daysOut === undefined || daysToProject(daysOut) === 0
+      ? undated
+      : oddsOnDate(reader, undated, oddsFamilies(reader, forPredict), daysOut);
   recordFlightLookup(
     "mcp",
     pred.n_observations > 0 ? "predicted" : "no_data",

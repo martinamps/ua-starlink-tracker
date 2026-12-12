@@ -2,14 +2,15 @@ import { describe, expect, test } from "bun:test";
 import { ensureAdsbFlightDrawsTable } from "../src/database/adsb-flight-draws";
 import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC, unixNow } from "../src/database/sql/windows";
+import { installChance, projectOdds } from "../src/outlook/odds-ahead";
 import {
   CALIBRATION_HORIZONS,
   bandLabelOf,
   formatCalibrationLines,
-  installChance,
-  projectOdds,
+  formatTypeLine,
   replayOdds,
   tabulate,
+  tabulateTypes,
 } from "../src/scripts/odds-calibration";
 import { oddsReplay, predictFlight, predictLegOrFlight } from "../src/scripts/starlink-predictor";
 import { addFleet, addPlane, makeFreshDb, openSnapshot } from "./helpers";
@@ -71,7 +72,7 @@ describe("odds calibration: bands and the install projection", () => {
     expect(bandLabelOf(1)).toBe("80-100%");
   });
 
-  test("a type's chance is its last 30 days of installs carried forward, over the planes left", () => {
+  test("a type's chance is its last 30 days of installs as a rate over the planes left", () => {
     const asOf = 100 * DAY_SEC;
     const tails = [
       // B: 10 installed in the 30 days before asOf, 50 without.
@@ -80,14 +81,15 @@ describe("odds calibration: bands and the install projection", () => {
       ...Array.from({ length: 50 }, () => ({ family: "B", equippedAt: null })),
       // C: every plane has it.
       ...Array.from({ length: 5 }, () => ({ family: "C", equippedAt: asOf - DAY_SEC })),
-      // D: three without, installing fast: capped at all of them.
+      // D: three without, installing fast: nearly all of them, never more.
       ...Array.from({ length: 30 }, () => ({ family: "D", equippedAt: asOf - DAY_SEC })),
       ...Array.from({ length: 3 }, () => ({ family: "D", equippedAt: null })),
     ];
     const chance = installChance(tails, asOf, 15);
-    expect(chance.get("B")).toBeCloseTo((10 * 15) / 30 / 50, 10);
+    expect(chance.get("B")).toBeCloseTo(1 - Math.exp(-(10 * 15) / 30 / 50), 10);
     expect(chance.get("C")).toBe(0);
-    expect(chance.get("D")).toBe(1);
+    expect(chance.get("D")).toBeCloseTo(1 - Math.exp(-(30 * 15) / 30 / 3), 10);
+    expect(chance.get("D")).toBeLessThan(1);
     // A tail installed after asOf is still without at asOf.
     expect(installChance([{ family: "E", equippedAt: asOf + 1 }], asOf, 15).get("E")).toBe(0);
   });
@@ -162,11 +164,14 @@ describe("odds calibration: the replay", () => {
       expect(all(h).projectedBrier).toBeLessThan(all(h).brier);
     }
     expect(run.rows.find((r) => r.subfleet === "express" && r.horizon === 3)?.all.n).toBe(0);
+    // Every departure flew a MAX 9: its type rows are the mainline rows.
+    expect(run.types.map((t) => t.family)).toEqual(CALIBRATION_HORIZONS.map(() => "B737-MAX9"));
+    for (const t of run.types) expect(t.all).toEqual(all(t.horizon));
   });
 
   test("no replay outside United, whose sweep and model it reads", async () => {
     const { db, now } = seeded();
-    expect(await replayOdds(db, "AS", now)).toEqual({ departures: [], rows: [] });
+    expect(await replayOdds(db, "AS", now)).toEqual({ departures: [], rows: [], types: [] });
   });
 
   test("runs on the snapshot without error", async () => {
@@ -187,6 +192,7 @@ describe("odds calibration: the log lines", () => {
       {
         flightNumber: "UA1",
         subfleet: "mainline",
+        family: "B737-MAX9",
         horizon: 14,
         shown: 0.5,
         projected: 0.55,
@@ -195,6 +201,7 @@ describe("odds calibration: the log lines", () => {
       {
         flightNumber: "UA1",
         subfleet: "mainline",
+        family: "B737-MAX9",
         horizon: 14,
         shown: 0.5,
         projected: 0.55,
@@ -203,6 +210,7 @@ describe("odds calibration: the log lines", () => {
       {
         flightNumber: "UA2",
         subfleet: "mainline",
+        family: "B757",
         horizon: 14,
         shown: 0.1,
         projected: 0.1,
@@ -221,5 +229,29 @@ describe("odds calibration: the log lines", () => {
       ),
     ]);
     expect(rows.find((r) => r.subfleet === "all" && r.horizon === 14)?.all.n).toBe(3);
+  });
+
+  test("one line per family of the tail that flew, in the subfleet's place", () => {
+    const departure = (family: string, shown: number, projected: number, flown: 0 | 1) => ({
+      flightNumber: "UA1",
+      subfleet: "mainline" as const,
+      family,
+      horizon: 14,
+      shown,
+      projected,
+      flown,
+    });
+    const types = tabulateTypes([
+      departure("B737-MAX9", 0.4, 0.5, 1),
+      departure("B737-MAX9", 0.4, 0.5, 0),
+      departure("B757", 0, 0, 0),
+    ]);
+    expect(types.map((t) => [t.family, t.horizon, t.all.n])).toEqual([
+      ["B737-MAX9", 14, 2],
+      ["B757", 14, 1],
+    ]);
+    expect(formatTypeLine("UA", types[0])).toBe(
+      "odds-calibration UA B737-MAX9 14d all n=2 shown=40.0% flown=50.0% gap=+10.0pt brier=0.2600 projected_gap=+0.0pt projected_brier=0.2500"
+    );
   });
 });

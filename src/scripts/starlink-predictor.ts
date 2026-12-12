@@ -74,6 +74,8 @@ import { newestPerDeparture } from "../database/newest-row";
 import { type ScopedReader, aggregatePenetration, createReaderFactory } from "../database/reader";
 import type { RouteFlightLeg } from "../database/route-flights";
 import { rowEvidence } from "../database/sql/equipped";
+import { daysToProject, projectOdds, typeInstallChance } from "../outlook/odds-ahead";
+import { PROJECTION_WINDOW_DAYS } from "../outlook/pace";
 import type { Flight } from "../types";
 import {
   airportCoords,
@@ -4584,14 +4586,121 @@ export function predictLegOrFlight(
   destination?: string | null,
   nowSec?: number
 ): Prediction {
-  const pair =
-    origin && destination
-      ? { origin, destination }
-      : !origin && !destination
-        ? soleLeg(reader, flightNumber, nowSec)
-        : null;
+  const pair = askedPair(reader, flightNumber, origin, destination, nowSec);
   const leg = pair ? predictLeg(reader, flightNumber, pair.origin, pair.destination, nowSec) : null;
   return leg ? legAsPrediction(leg) : predictFlight(reader, flightNumber);
+}
+
+/** The leg predictLegOrFlight asks predictLeg for: the one named, else the
+ * number's only leg, else none. */
+function askedPair(
+  reader: ScopedReader,
+  flightNumber: string,
+  origin?: string | null,
+  destination?: string | null,
+  nowSec?: number
+): { origin: string; destination: string } | null {
+  return origin && destination
+    ? { origin, destination }
+    : !origin && !destination
+      ? soleLeg(reader, flightNumber, nowSec)
+      : null;
+}
+
+/**
+ * The aircraft families behind predictLegOrFlight's figure, by weight: the
+ * leg's draws where its leg priced it, else the number's (numberFamilies).
+ */
+export function oddsFamilies(
+  reader: ScopedReader,
+  flightNumber: string,
+  origin?: string | null,
+  destination?: string | null,
+  nowSec = Math.floor(Date.now() / 1000)
+): Map<string, number> {
+  if (reader.scope === "ALL") return new Map();
+  const pair = askedPair(reader, flightNumber, origin, destination, nowSec);
+  const leg = pair ? predictLeg(reader, flightNumber, pair.origin, pair.destination, nowSec) : null;
+  if (!leg || !pair) return numberFamilies(reader, flightNumber, nowSec);
+  const draws = predictLegDraws(reader, flightNumber, pair.origin, pair.destination, nowSec);
+  return legDrawFamilies(draws ?? [], nowSec);
+}
+
+/** The families behind predictFlight's figure: the number's ADS-B draws.
+ * Empty for a number priced from none, whose figure no install moves. */
+export function numberFamilies(
+  reader: ScopedReader,
+  flightNumber: string,
+  nowSec = Math.floor(Date.now() / 1000)
+): Map<string, number> {
+  if (reader.scope === "ALL") return new Map();
+  const { tails } = legFleet(reader);
+  return adsbDrawFamilies(
+    legIndex(reader).adsb.get(flightNumber) ?? [],
+    (tail) => tails.get(tail)?.family,
+    nowSec
+  );
+}
+
+/** A leg's draws in its weighting window, summed by family at their weight at `at`. */
+function legDrawFamilies(draws: readonly LegDraw[], at: number): Map<string, number> {
+  const families = new Map<string, number>();
+  for (const d of draws) {
+    if (d.t >= at || d.t < at - LEG_WEIGHTING.windowDays * 86400) continue;
+    const w = drawWeight(at - d.t, LEG_WEIGHTING);
+    families.set(d.family, (families.get(d.family) ?? 0) + w);
+  }
+  return families;
+}
+
+/** A number's ADS-B draws in the window before `at`, summed by family at the
+ * number model's decay. */
+function adsbDrawFamilies(
+  draws: readonly AdsbFlightDraw[],
+  familyOf: (tail: string) => string | undefined,
+  at: number
+): Map<string, number> {
+  const since = at - ADSB_DRAW_WINDOW_DAYS * 86400;
+  const families = new Map<string, number>();
+  for (const d of draws) {
+    const family = familyOf(d.tail_number);
+    if (!family || d.first_seen >= at || d.first_seen < since) continue;
+    const w = 0.5 ** (Math.max(0, at - d.first_seen) / 86400 / ASSIGNMENT_HALF_LIFE_DAYS);
+    families.set(family, (families.get(family) ?? 0) + w);
+  }
+  return families;
+}
+
+/**
+ * The figure a dated ask is served: `pred`, priced on today's fleet, with the
+ * installs each type behind it (`families`, from oddsFamilies or
+ * numberFamilies) is expected to get by the flight's day added at its recent
+ * pace (src/outlook/odds-ahead.ts). A flight today or tomorrow, a figure
+ * priced from no draw, and a scope without a backtested install history keep
+ * `pred` itself. Only the probability moves.
+ */
+export function oddsOnDate(
+  reader: ScopedReader,
+  pred: Prediction,
+  families: ReadonlyMap<string, number>,
+  daysOut: number
+): Prediction {
+  const days = daysToProject(daysOut);
+  if (days === 0 || families.size === 0) return pred;
+  const outlook = reader.getRolloutOutlook();
+  if (!outlook) return pred;
+  const chance = typeInstallChance(
+    outlook.families.map((t) => ({
+      family: t.family,
+      total: t.total,
+      equipped: t.equipped,
+      recent: t.pace.find((w) => w.days === PROJECTION_WINDOW_DAYS)?.installs ?? 0,
+    })),
+    days
+  );
+  const share = new Map(outlook.families.map((t) => [t.family, t.share] as const));
+  const probability = projectOdds(pred.probability, families, share, chance);
+  return probability === pred.probability ? pred : { ...pred, probability };
 }
 
 /** A leg answer in the per-number Prediction shape every surface publishes. */
@@ -4683,29 +4792,23 @@ export function oddsReplay(reader: ScopedReader, now: number): OddsReplay {
       const trainDraws = adsb?.filter((d) => d.first_seen < asOf && d.first_seen >= since) ?? null;
       const { predict } = buildModel(trainObs, config, roster, trainDraws);
       const fleet = equippedAt ? legFleetAsOf(fleetNow, equippedAt) : fleetNow;
-      const decay = (t: number) =>
-        0.5 ** (Math.max(0, asOf - t) / 86400 / ASSIGNMENT_HALF_LIFE_DAYS);
 
       return (flightNumber) => {
         const legDraws = soleLegDraws(flightNumber)
           ?.filter((d) => d.t < asOf)
           .map((d) => (equippedAt ? { ...d, equipped: equippedAt(d.tail) } : d));
         const leg = legDraws?.length ? legFromDraws(fleet, legDraws, flightNumber, asOf) : null;
-        const families = new Map<string, number>();
         if (leg && legDraws) {
-          for (const d of legDraws) {
-            if (d.t < asOf - LEG_WEIGHTING.windowDays * 86400) continue;
-            const w = drawWeight(asOf - d.t, LEG_WEIGHTING);
-            families.set(d.family, (families.get(d.family) ?? 0) + w);
-          }
-          return { pred: legAsPrediction(leg), families };
+          return { pred: legAsPrediction(leg), families: legDrawFamilies(legDraws, asOf) };
         }
-        for (const d of adsbByFlight.get(flightNumber) ?? []) {
-          const family = familyOf.get(d.tail_number);
-          if (!family || d.first_seen >= asOf || d.first_seen < since) continue;
-          families.set(family, (families.get(family) ?? 0) + decay(d.first_seen));
-        }
-        return { pred: predict(flightNumber), families };
+        return {
+          pred: predict(flightNumber),
+          families: adsbDrawFamilies(
+            adsbByFlight.get(flightNumber) ?? [],
+            (tail) => familyOf.get(tail),
+            asOf
+          ),
+        };
       };
     },
   };

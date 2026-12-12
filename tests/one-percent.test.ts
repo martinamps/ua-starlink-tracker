@@ -286,6 +286,7 @@ const OWN_ARITHMETIC: Record<string, string> = {
   "src/scripts/outlook-backtest.ts": "backtest report",
   "src/scripts/route-backtest.ts": "backtest report",
   "src/scripts/odds-calibration.ts": "backtest report",
+  "src/scripts/odds-ahead-backtest.ts": "backtest report",
 };
 
 const PERCENT_ARITHMETIC =
