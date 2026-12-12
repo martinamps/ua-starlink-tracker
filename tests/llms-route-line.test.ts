@@ -7,7 +7,7 @@
  */
 
 import { beforeAll, describe, expect, test } from "bun:test";
-import { SITES } from "../src/airlines/registry";
+import { AIRLINES, SITES } from "../src/airlines/registry";
 import { createApp } from "../src/server/app";
 import { openSnapshot, req } from "./helpers";
 
@@ -30,5 +30,15 @@ describe("llms.txt's route line", () => {
     expect(line).toContain("and any Starlink plane assigned (");
     expect(line).not.toContain("assigned plane");
     expect(line).not.toContain("we can name");
+  });
+
+  test("on a site with no per-flight model says every row is priced by aircraft type", async () => {
+    // Alaska prices every row by its type or its chart (legOdds): no flight's
+    // own history is ever the source there.
+    expect(AIRLINES.AS.flightHistoryModel).toBe(false);
+    const line = routeLine(await llms(SITES.alaska.canonicalHost));
+    expect(line).toContain("/route-planner/");
+    expect(line).toContain("with its Starlink odds (by aircraft type), departure time");
+    expect(line).not.toContain("own recent flights");
   });
 });

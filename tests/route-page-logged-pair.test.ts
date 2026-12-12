@@ -85,4 +85,16 @@ describe("a route only the assignment log holds", () => {
     expect(routeHasData(db, "SEA", "KOA", "AS")).toBe(true);
     expect(routeHasData(db, "SEA", "KOA", "UA")).toBe(false);
   });
+
+  test("a future leg its plane was swapped off opens no page, as it adds no row", async () => {
+    logFlightAssignments(db, "UA", "N2748U", [leg("UA838", "SFO", "KIX", now + 6 * HOUR)], now);
+    expect(routeHasData(db, "SFO", "KIX", "UA")).toBe(true);
+    db.query("UPDATE flight_assignment_log SET withdrawn_at = ? WHERE flight_number = 'UA838'").run(
+      now
+    );
+    const board = buildRouteFlightBoard(AIRLINES.UA, createReaderFactory(db)("UA"), "SFO", "KIX");
+    expect(board.flights).toEqual([]);
+    expect(routeHasData(db, "SFO", "KIX", "UA")).toBe(false);
+    expect((await get("/route-planner/SFO/KIX")).status).not.toBe(200);
+  });
 });

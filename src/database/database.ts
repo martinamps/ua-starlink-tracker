@@ -156,6 +156,7 @@ import { isRetiredAirportCode, routePlannerPath } from "../utils/airport-renames
 import {
   type AirlineFilter,
   ROUTE_AIRPORT_RE,
+  SUPERSEDED_FUTURE_LEG,
   type SqlParam,
   airlineCodes,
   airlineIn,
@@ -3706,15 +3707,19 @@ export function routeHasData(
   // holds has a board and gets its page. The schedule keeps only the planes
   // we list as Starlink, and the route cache only numbers someone looked up,
   // so a widebody route (UA837 SFO-NRT) was hopping to the planner's search.
-  // The board's own key decides: a marketed number, not a callsign.
+  // The board's own rows decide: a marketed number, not a callsign, and no
+  // future leg its plane was swapped off (the board drops those too).
   const marketed = canonicalPermalinkFor(cfg);
   const logged = db
     .query(
       `SELECT DISTINCT uf.flight_number, uf.airline FROM flight_assignment_log uf
        WHERE ${scope.sql} AND uf.departure_airport = ? AND uf.arrival_airport = ?
-         AND uf.departure_time IS NOT NULL`
+         AND uf.departure_time IS NOT NULL AND NOT (${SUPERSEDED_FUTURE_LEG})`
     )
-    .all(...scope.params, origin, destination) as { flight_number: string; airline: string }[];
+    .all(...scope.params, origin, destination, unixNow()) as {
+    flight_number: string;
+    airline: string;
+  }[];
   return logged.some((r) =>
     marketed.test(slotFlightKey(r.flight_number, r.airline) ?? r.flight_number)
   );

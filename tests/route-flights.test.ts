@@ -694,7 +694,7 @@ describe("board behavior (synthetic)", () => {
     expect(assigned.map((f) => f.flight_number)).toEqual(["UA100"]);
     expect(desc).toMatch(
       new RegExp(
-        `^1 of ${board().flights.length} United San Francisco \\(SFO\\) to Chicago \\(ORD\\) nonstops has a Starlink plane assigned in the next 48 hours\\.( The next is UA100 on .*)?$`
+        `^1 of the past week's ${board().flights.length} United San Francisco \\(SFO\\) to Chicago \\(ORD\\) nonstops has a Starlink plane assigned in the next 48 hours\\.( The next is UA100 on .*)?$`
       )
     );
     // The next flight is in the sentence wherever the whole of it fits.

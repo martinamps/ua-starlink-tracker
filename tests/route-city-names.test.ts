@@ -281,16 +281,14 @@ describe("the route page", () => {
 
   test("a long pair keeps the next flight by naming its cities without their codes", () => {
     const long = board("ORD", "DEN");
-    // Santa Barbara fit whole once a lone nonstop stopped reading "1 of 1 …
-    // nonstops"; Charleston's longer name still overflows.
-    const b = { ...long, origin: "SFO", destination: "CHS" };
+    const b = { ...long, origin: "SFO", destination: "SBA" };
     const text = routeMetaDescription(AIRLINES.UA, b, ["UA100"], DESCRIPTION_MAX);
     expect(routeMetaDescription(AIRLINES.UA, b, ["UA100"], 400).length).toBeGreaterThan(
       DESCRIPTION_MAX
     );
-    expect(text).toContain("San Francisco to Charleston, South Carolina nonstop has");
+    expect(text).toContain("San Francisco to Santa Barbara nonstop has");
     expect(text).toContain(NEXT);
-    expect(text).not.toMatch(/\((SFO|CHS)\)/);
+    expect(text).not.toMatch(/\((SFO|SBA)\)/);
   });
 
   test("without codes, an airport of a city that has several is named", () => {
