@@ -13,7 +13,11 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SITES } from "../src/airlines/registry";
 import type { RouteFlightBoard, RouteFlightRow } from "../src/api/route-flights";
-import RoutePage, { noLikelyNonstop } from "../src/components/route-page";
+import RoutePage, {
+  noLikelyNonstop,
+  nonstopOddsUnknown,
+  unknownOddsSentence,
+} from "../src/components/route-page";
 
 const now = Math.floor(Date.now() / 1000);
 
@@ -75,6 +79,22 @@ function board(flights: RouteFlightRow[], over: Partial<RouteFlightBoard> = {}):
   };
 }
 
+/** A row with no odds of its own, as the board labels it. */
+function unknown(
+  fn: string,
+  label: "Not enough history" | "Depends on aircraft" = "Not enough history",
+  assignment: RouteFlightRow["assignment"] = null
+): RouteFlightRow {
+  return row(fn, {
+    probability: null,
+    enough_history: false,
+    n_observations: label === "Not enough history" ? 0 : 4,
+    basis: label === "Not enough history" ? "flight_history" : "aircraft_type",
+    odds_label: label,
+    assignment,
+  });
+}
+
 const page = (b: RouteFlightBoard) =>
   renderToStaticMarkup(
     createElement(RoutePage, {
@@ -96,9 +116,8 @@ function phoneBlock(html: string): string | null {
 describe("noLikelyNonstop", () => {
   test("true when every row is under the likely tier and no Starlink plane is assigned", () => {
     expect(noLikelyNonstop(board([row("UA1", { probability: 0.06 }), row("UA2")]))).toBe(true);
-    expect(
-      noLikelyNonstop(board([row("UA1", { probability: null, odds_label: "Not enough history" })]))
-    ).toBe(true);
+    // Mixed: one row with odds, under the tier, beside one we can't tell.
+    expect(noLikelyNonstop(board([row("UA1", { probability: 0.06 }), unknown("UA2")]))).toBe(true);
     // A non-Starlink plane assigned, or a Starlink plane that has already left.
     expect(noLikelyNonstop(board([row("UA1", { assignment: assigned("none") })]))).toBe(true);
     expect(noLikelyNonstop(board([row("UA1", { assignment: assigned("verified", true) })]))).toBe(
@@ -120,6 +139,56 @@ describe("noLikelyNonstop", () => {
 
   test("false with no nonstop: the empty board already links connections", () => {
     expect(noLikelyNonstop(board([]))).toBe(false);
+  });
+
+  test("false when no row can be told: unknown odds are not unlikely ones", () => {
+    expect(noLikelyNonstop(board([unknown("UA1"), unknown("UA2")]))).toBe(false);
+    expect(noLikelyNonstop(board([unknown("UA1", "Depends on aircraft")]))).toBe(false);
+    // A plane that has already flown says nothing about the next departure.
+    expect(
+      noLikelyNonstop(board([unknown("UA1", "Not enough history", assigned("none", true))]))
+    ).toBe(false);
+  });
+
+  test("a coming departure's plane is an answer even without odds", () => {
+    expect(noLikelyNonstop(board([unknown("UA1", "Not enough history", assigned("none"))]))).toBe(
+      true
+    );
+  });
+});
+
+describe("nonstopOddsUnknown", () => {
+  test("true only when every row reads Not enough history or Depends on aircraft", () => {
+    expect(nonstopOddsUnknown(board([unknown("UA1"), unknown("UA2")]))).toBe(true);
+    expect(nonstopOddsUnknown(board([unknown("AS1", "Depends on aircraft")]))).toBe(true);
+    expect(nonstopOddsUnknown(board([unknown("UA1"), row("UA2")]))).toBe(false);
+    expect(nonstopOddsUnknown(board([row("UA1"), row("UA2", { probability: 0 })]))).toBe(false);
+    expect(
+      nonstopOddsUnknown(board([unknown("UA1", "Not enough history", assigned("none"))]))
+    ).toBe(false);
+    expect(nonstopOddsUnknown(board([]))).toBe(false);
+  });
+
+  test("the sentence gives the rows' own reason, in the board's number", () => {
+    expect(unknownOddsSentence(board([unknown("UA1"), unknown("UA2")]))).toBe(
+      "We can't tell yet whether these nonstops have Starlink: we haven't logged enough of their flights."
+    );
+    expect(unknownOddsSentence(board([unknown("UA1")]))).toBe(
+      "We can't tell yet whether this nonstop has Starlink: we haven't logged enough of its flights."
+    );
+    expect(
+      unknownOddsSentence(
+        board([unknown("AS1", "Depends on aircraft"), unknown("AS2", "Depends on aircraft")])
+      )
+    ).toBe(
+      "We can't tell yet whether these nonstops have Starlink: it depends on which aircraft flies them."
+    );
+    expect(unknownOddsSentence(board([unknown("HA1", "Depends on aircraft")]))).toBe(
+      "We can't tell yet whether this nonstop has Starlink: it depends on which aircraft flies it."
+    );
+    expect(
+      unknownOddsSentence(board([unknown("AS1", "Depends on aircraft"), unknown("AS2")]))
+    ).toBe("We can't tell yet whether these nonstops have Starlink: none has odds yet.");
   });
 });
 
@@ -147,6 +216,36 @@ describe("the route page", () => {
     expect(phoneBlock(page(board([row("UA1", { probability: 0.8 })])))).toBeNull();
     expect(phoneBlock(page(board([row("UA1", { assignment: assigned("verified") })])))).toBeNull();
     expect(phoneBlock(page(board([])))).toBeNull();
+  });
+
+  const NONE_LIKELY =
+    "None of these nonstops is likely to have Starlink. The planner ranks connections by how much of the trip is on Starlink.";
+
+  test("a 0% board and a mixed board keep the none-likely line", () => {
+    const zero = page(board([row("UA1", { probability: 0 }), row("UA2", { probability: 0.02 })]));
+    const mixed = page(board([row("UA1", { probability: 0.06 }), unknown("UA2")]));
+    for (const html of [zero, mixed]) {
+      expect(phoneBlock(html)).toContain(
+        `<p class="text-sm text-secondary text-pretty">${NONE_LIKELY}</p>`
+      );
+    }
+  });
+
+  test("an all-unknown board says we can't tell, never that none is likely, and keeps the link", () => {
+    for (const b of [
+      board([unknown("UA1800"), unknown("UA1801")]),
+      board([unknown("AS100", "Depends on aircraft")], { airline: "Alaska" }),
+    ]) {
+      const html = page(b);
+      const block = phoneBlock(html);
+      expect(block).not.toBeNull();
+      expect(block).toContain("We can&#x27;t tell yet whether"); // React escapes the apostrophe
+      expect(block).toContain(
+        "The planner ranks connections by how much of the trip is on Starlink."
+      );
+      expect(block).toContain("Compare connections");
+      expect(html).not.toContain("None of these nonstops is likely");
+    }
   });
 
   test("the page's own Connections link under the board stays as it was", () => {
