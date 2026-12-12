@@ -356,7 +356,7 @@ function wholeFleetTarget(stats: InstallRateStats): TargetProjection | null {
 /** Airlines whose sentence below was read against the target's own source.
  * The sentence joins a deadline, a programme name and "free" from three places
  * in the registry, so it is only as true as that reading: Alaska's target page
- * says "by 2027" and names no programme, and a later Alaska statement says
+ * says "by 2027" and names no programme, and a later blog report says
  * "early 2027". An airline joins this list with a sentence its sources carry. */
 const WHEN_ANSWER_AIRLINES: ReadonlySet<string> = new Set(["UA"]);
 

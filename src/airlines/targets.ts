@@ -53,6 +53,11 @@ export interface RolloutTargetDef {
    * source: a target is only as current as the statement behind it, and a
    * reader has no way to tell a fresh commitment from a stale one otherwise. */
   statedOn: string;
+  /** The statement's own words for the target, copied from `source`, for a
+   * sentence that quotes the airline rather than restating its deadline:
+   * `deadline` is the end of the stated period, which can say more than the
+   * airline did ("by 2027" is not "by the end of 2027"). */
+  statedWords?: string;
   source: { title: string; url: string };
 }
 
@@ -135,6 +140,7 @@ const ROLLOUT_TARGETS: Record<KnownAirlineCode, RolloutTargetDef[]> = {
       deadline: "2027-12-31",
       fractionOfTracked: 1,
       statedOn: "2025-08-20",
+      statedWords: "all aircraft – regional, narrowbody and widebody – connected by 2027",
       source: AS_LAUNCH,
     },
   ],

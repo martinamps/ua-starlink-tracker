@@ -536,7 +536,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     status: "installing",
     statusLabel: "Installing (regional done)",
     summary:
-      "More than 40% of the Alaska Air Group fleet had Starlink as of the September 29, 2026 investor day, including every Alaska regional aircraft and Hawaiian's long-haul fleet. On Alaska's October 26, 2026 tracker, 12 737-8 MAX and 4 737-9 MAX were connected and no 737-800, 737-900 or 787 yet. In mid-December 2025, Alaska's announced E175, 737 and 787 program was expected to be complete by early 2027. Free for Atmos Rewards members via T-Mobile.",
+      "More than 40% of the Alaska Air Group fleet had Starlink as of the September 29, 2026 investor day, including every Alaska regional aircraft and Hawaiian's long-haul fleet. On Alaska's October 26, 2026 tracker, 12 737-8 MAX and 4 737-9 MAX were connected and no 737-800, 737-900 or 787 yet. On August 20, 2025, Alaska said it planned to have all aircraft connected by 2027. Free for Atmos Rewards members via T-Mobile.",
     chartClause:
       "On Alaska's October 26, 2026 tracker, 12 737-8 MAX and 4 737-9 MAX were connected and no 737-800, 737-900 or 787 yet",
     ownFigure: {
@@ -601,10 +601,26 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
+        // Alaska's own finish date, in its own words: "by 2027", which says
+        // no more than the year, so the goal reads it to the year's end.
+        fact: "Alaska said it would bring Starlink to its entire fleet, with all aircraft – regional, narrowbody and widebody – connected by 2027.",
+        asOf: "2025-08-20",
+        goals: [{ by: "2027-12-31" }],
+        source: {
+          label: "Alaska Airlines newsroom — Starlink selection announcement",
+          url: "https://news.alaskaair.com/guest-experience/alaska-airlines-to-launch-new-era-of-inflight-connectivity/",
+          by: "airline",
+        },
+      },
+      {
         // "Now live" is all the source says about the start; the old wording's
         // December 2025 date was read off the article's own dateline, and its
         // past-tense narration of 2026 outran a source published in 2025.
-        fact: "Alaska's announced Starlink scope is its Boeing 787s, Boeing 737s, and Embraer E175s. In mid-December 2025 the service went live with the first four E175s flying, and Starlink was then expected to debut on the 737s in early 2026 and the 787s later in 2026, with the project complete by early 2027.",
+        // The 737/787 timing and "complete by early 2027" are the blog's own
+        // expectation ("we can expect"; "the plan is for the project to be
+        // complete by early 2027"), quoting no one at Alaska, so the words
+        // name it. Alaska's own finish date is the August 20, 2025 release.
+        fact: "Alaska's announced Starlink scope is its Boeing 787s, Boeing 737s, and Embraer E175s. In mid-December 2025 the service went live with the first four E175s flying, and One Mile at a Time then expected Starlink to debut on the 737s in early 2026 and the 787s later in 2026, with the project complete by early 2027.",
         asOf: "2025-12-15",
         goals: [
           {
@@ -621,6 +637,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "One Mile at a Time",
           url: "https://onemileatatime.com/news/alaska-airlines-free-starlink-wi-fi/",
+          by: "report",
         },
         aircraftPages: ["787"],
       },

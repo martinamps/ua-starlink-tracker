@@ -716,10 +716,11 @@ describe("Alaska: the stored row is its own list, and no page states it", () => 
       if (!path.startsWith("/timeline/")) expect(res.status, path).toBe(200);
       expect(res.text, path).not.toContain("4,321");
       expect(res.text, path).not.toContain("stood at");
-      // The clock is past its whole-fleet date, and the page reads the clock.
+      // The clock is past its whole-fleet date: the page says Alaska's own
+      // dated words, never a plan in the present tense.
       if (path === "/") {
-        expect(res.text).toContain("Alaska planned to equip every plane by the end of 2027.");
-        expect(res.text).not.toContain("Alaska plans to equip");
+        expect(res.text).toContain("On Aug 20, 2025, Alaska said it planned to have");
+        expect(res.text).not.toContain("Alaska plans to");
       }
     }
     // The pages would read the same with the rows handed over and left unread
