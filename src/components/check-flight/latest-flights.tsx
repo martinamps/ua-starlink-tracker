@@ -7,6 +7,8 @@
 import React from "react";
 import type { SiteConfig } from "../../airlines/registry";
 import type { LatestFlight } from "../../api/latest-flights";
+import { isoDateDaysAgo } from "../../database/sql/windows";
+import { LEG_WEIGHTING } from "../../scripts/leg-estimate";
 import { LINK, Section } from "../layout";
 import { tailHref } from "../tail-link";
 import { fmt, monthDay, weekdayName } from "../ui/format";
@@ -21,11 +23,34 @@ export function latestFlightsCount(fn: string, flights: readonly LatestFlight[])
   return `${fmt(k)} of the last ${fmt(n)} ${fn} departures we saw ${k === 1 ? "was" : "were"} on a plane that has Starlink now.`;
 }
 
+/**
+ * Every listed departure is one the leg's odds weigh: one pair, and none
+ * older than the predictor's window. A rarely flown leg lists older days,
+ * and a number that changed routes can list its old pair's, which the odds
+ * dropped. Dates are the origin's, so the cutoff keeps two days in hand.
+ */
+export function oddsWeighAll(flights: readonly LatestFlight[], nowSec: number): boolean {
+  if (flights.length === 0) return false;
+  const cutoff = isoDateDaysAgo(LEG_WEIGHTING.windowDays - 2, nowSec);
+  const pair = `${flights[0].origin}-${flights[0].destination}`;
+  return flights.every((f) => `${f.origin}-${f.destination}` === pair && f.date >= cutoff);
+}
+
+/** Under a forecast, what its odds weigh: "and earlier" only where the leg's
+ * window holds more departures than the list shows. A new leg's list is all
+ * of them, and older days past the window weigh nothing. */
+export function oddsWeighNote(earlier: boolean): string {
+  return earlier
+    ? "The odds above weigh these and earlier departures, the latest most."
+    : "The odds above weigh these departures, the latest most.";
+}
+
 export function LatestFlights({
   site,
   fn,
   flights,
   belowOdds,
+  earlierWeighed = false,
   nowSec,
 }: {
   site: SiteConfig;
@@ -33,6 +58,8 @@ export function LatestFlights({
   flights: readonly LatestFlight[];
   /** Placed under a forecast: say how the two relate. */
   belowOdds: boolean;
+  /** The odds also weigh departures older than the listed ones. */
+  earlierWeighed?: boolean;
   nowSec: number;
 }) {
   if (flights.length === 0) return null;
@@ -41,7 +68,7 @@ export function LatestFlights({
     <Section title={`Latest ${fn} flights`} id="latest-flights">
       <p className="mb-3 text-sm text-secondary text-pretty">
         {latestFlightsCount(fn, flights)}
-        {belowOdds ? " The odds above weigh these and earlier departures, the latest most." : ""}
+        {belowOdds ? ` ${oddsWeighNote(earlierWeighed)}` : ""}
       </p>
       <ul className="divide-y divide-subtle text-sm">
         {flights.map((f) => {

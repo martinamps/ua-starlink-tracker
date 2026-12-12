@@ -29,7 +29,7 @@ import { SWAP_CAVEAT, firmAnswer, firmLead, unheldDateHref } from "./check-fligh
 import { type FlightScoreFigures, FlightScoreLine } from "./check-flight/flight-score";
 import { FlownAnswerPanel, NotWorkingNote } from "./check-flight/flown-answer";
 import { FlownReportPanel } from "./check-flight/flown-report";
-import { LatestFlights } from "./check-flight/latest-flights";
+import { LatestFlights, oddsWeighAll } from "./check-flight/latest-flights";
 import { PlaneSwapNote } from "./check-flight/plane-swap";
 import type {
   DatedAnswer,
@@ -436,14 +436,21 @@ export default function CheckFlightPage({
       : null;
 
   const scheduledOnDate = answer?.firm === true;
+  // The undated page prints odds where its usual answer is the prediction: in
+  // the dek, or as "On other dates" under an assigned departure's lead.
+  const undatedOdds =
+    !invalid && !answer && !flown && !!flight && usualAnswer(flight).basis === "flight_history";
   // A forecast's evidence goes straight under it: the departures it counts.
   const latestUnderOdds =
-    !!answer?.odds &&
-    !answer.firm &&
-    !flown &&
-    !dated?.body.error &&
+    ((!!answer?.odds && !answer.firm && !flown && !dated?.body.error) || undatedOdds) &&
     !!flight?.oddsFromLatest &&
-    !!flight.latestFlights?.length;
+    !!flight.latestFlights &&
+    oddsWeighAll(flight.latestFlights, pageNowSec);
+  // Where the odds are the leg's, their n_observations counts the leg's draws
+  // inside the window; every listed row is one of them (oddsWeighAll).
+  const earlierWeighed =
+    latestUnderOdds &&
+    (flight?.prediction?.n_observations ?? 0) > (flight?.latestFlights?.length ?? 0);
   // Beside a yes or no, never beside odds: the score measures our reading of
   // the plane on the flight, which a forecast doesn't have yet.
   const score = !invalid && !flown ? flightScore : undefined;
@@ -550,6 +557,7 @@ export default function CheckFlightPage({
           fn={fn}
           flights={flight.latestFlights}
           belowOdds
+          earlierWeighed={earlierWeighed}
           nowSec={pageNowSec}
         />
       )}
