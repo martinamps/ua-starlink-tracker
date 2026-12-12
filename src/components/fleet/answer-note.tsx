@@ -18,8 +18,9 @@ export function hasFleetAnswerNote(site: SiteConfig): boolean {
 }
 
 // On a phone the two links don't fit one row beside each other (a 360 px
-// screen leaves a type page's card 284 px), so each takes its own 24 px row
-// and the dot between them goes. From `sm` up they share a row, each a box of
+// screen leaves a type page's card 284 px), so each takes its own 24 px row,
+// 8 px from the other so a tap on the seam opens neither by mistake, and the
+// dot between them goes. From `sm` up they share a row, each a box of
 // its own: under large text the second moves to the next row whole, and the
 // two never overlap.
 const NOTE_LINK = `${LINK} py-0.5 sm:inline-block sm:whitespace-nowrap`;
@@ -57,7 +58,7 @@ export function FleetAnswerNote({
   return (
     <>
       {" "}
-      <p className={`text-sm text-secondary max-sm:flex max-sm:flex-col ${className}`}>
+      <p className={`text-sm text-secondary max-sm:flex max-sm:flex-col max-sm:gap-2 ${className}`}>
         {showFree && (
           <a id={`${idPrefix}-free-link`} href="/is-starlink-free" className={NOTE_LINK}>
             {`Starlink is free for ${programme} members`}
