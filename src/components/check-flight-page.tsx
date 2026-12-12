@@ -551,55 +551,61 @@ export default function CheckFlightPage({
           )}
         </Section>
       )}
-      {latestUnderOdds && flight?.latestFlights && fn && (
-        <LatestFlights
-          site={site}
-          fn={fn}
-          flights={flight.latestFlights}
-          belowOdds
-          earlierWeighed={earlierWeighed}
-          nowSec={pageNowSec}
-        />
-      )}
-      {!flown && reports}
-
-      <Section bare>
-        {answer && <SectionTitle className="mb-3">Check another date or flight</SectionTitle>}
-        <Panel>
-          {invalid && (
-            <InvalidQueryNotice
-              invalid={invalid}
-              example={flightExample}
-              shortName={shortName}
-              showRoutePlanner={site.features.routePlannerPage}
-              showFleet={site.features.fleetPage}
-            />
-          )}{" "}
-          <FlightSearchForm
+      {/* On a phone the odds' departures follow the form, so the first screen
+          holds the answer, the odds and the date box; the page's order, and a
+          wider screen's, keep them straight under the odds. */}
+      <div className="flex flex-col">
+        {latestUnderOdds && flight?.latestFlights && fn && (
+          <LatestFlights
             site={site}
-            id="check-flight-form"
-            flightNumber={fn ?? typed}
-            date={dated?.date}
-            prefillDate
-            withScript={false}
+            fn={fn}
+            flights={flight.latestFlights}
+            belowOdds
+            earlierWeighed={earlierWeighed}
+            nowSec={pageNowSec}
+            className="max-sm:order-last"
           />
-          {(site.features.intentPages || site.features.freePage) && (
-            <p className="mt-4 text-sm text-muted">
-              {site.features.intentPages && (
-                <a href="/how-to-check" className={LINK}>
-                  How the check works
-                </a>
-              )}
-              {site.features.intentPages && site.features.freePage && " · "}
-              {site.features.freePage && (
-                <a href="/is-starlink-free" className={LINK}>
-                  Is Starlink Wi-Fi free?
-                </a>
-              )}
-            </p>
-          )}
-        </Panel>
-      </Section>
+        )}
+        {!flown && reports}
+
+        <Section bare>
+          {answer && <SectionTitle className="mb-3">Check another date or flight</SectionTitle>}
+          <Panel>
+            {invalid && (
+              <InvalidQueryNotice
+                invalid={invalid}
+                example={flightExample}
+                shortName={shortName}
+                showRoutePlanner={site.features.routePlannerPage}
+                showFleet={site.features.fleetPage}
+              />
+            )}{" "}
+            <FlightSearchForm
+              site={site}
+              id="check-flight-form"
+              flightNumber={fn ?? typed}
+              date={dated?.date}
+              prefillDate
+              withScript={false}
+            />
+            {(site.features.intentPages || site.features.freePage) && (
+              <p className="mt-4 text-sm text-muted">
+                {site.features.intentPages && (
+                  <a href="/how-to-check" className={LINK}>
+                    How the check works
+                  </a>
+                )}
+                {site.features.intentPages && site.features.freePage && " · "}
+                {site.features.freePage && (
+                  <a href="/is-starlink-free" className={LINK}>
+                    Is Starlink Wi-Fi free?
+                  </a>
+                )}
+              </p>
+            )}
+          </Panel>
+        </Section>
+      </div>
 
       {flight && (
         <FlightFactBlocks
