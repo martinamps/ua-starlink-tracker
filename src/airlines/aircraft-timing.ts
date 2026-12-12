@@ -92,8 +92,15 @@ export function checkerDescriptions(
     };
   }
   const reach = searchReach(t, airlineName);
+  // Searchers ask whether their plane has Starlink: where we read the aircraft
+  // from our flight source, the description asks it in their words, as
+  // United's does, and still promises no firm answer.
+  const site =
+    t.by === "source"
+      ? `Enter your ${shortName} flight number and date to see if your plane has Starlink Wi-Fi: we check the aircraft about ${t.days} days out${odds ? ", with odds before that" : ""}.`
+      : `Enter your ${shortName} flight number and date to check for Starlink Wi-Fi: ${reach}${odds ? ", and odds before that" : ""}.`;
   return {
-    site: `Enter your ${shortName} flight number and date to check for Starlink Wi-Fi: ${reach}${odds ? ", and odds before that" : ""}.`,
+    site,
     og: `Enter your ${shortName} flight number and date: ${reach}${odds ? ", odds before that" : ""}.`,
   };
 }
