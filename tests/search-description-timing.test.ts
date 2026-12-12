@@ -119,6 +119,17 @@ describe("the flight checker's description", () => {
       }
     });
   }
+
+  test("where we see the aircraft, the searcher's question leads; Qatar's stays as it was", async () => {
+    const bySource = others.filter((s) => aircraftTiming(siteAirline(s)).by === "source");
+    expect(bySource.map((s) => s.key).sort()).toEqual(["alaska", "hawaiian"]);
+    for (const site of others) {
+      const d = descriptions(await page(site, "/check-flight"));
+      const asks = d.meta.includes("to see if your plane has Starlink Wi-Fi: ");
+      expect({ site: site.key, asks }).toEqual({ site: site.key, asks: bySource.includes(site) });
+      expect(d.og).not.toContain("see if your plane");
+    }
+  });
 });
 
 describe("each flight page's description", () => {
