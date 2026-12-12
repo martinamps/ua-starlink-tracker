@@ -1942,7 +1942,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     // Asiana only: Jin Air, Air Busan and Air Seoul have their own entry
     // (jin-air), dated by Korean Air's December 5, 2025 release.
     summary:
-      "Korean Air began free Starlink on September 15, 2026 with three Airbus A350-900s and one Boeing 777-300ER, and said on October 26, 2026 that 15 aircraft were fitted and that its goal was to finish fitting most aircraft, Asiana's included, by the first half of 2027. A press report read November 17, 2026 put Korean Air and Asiana together at 42 aircraft, about 20% of their combined fleet of 208. Asiana's page lists 14 A350s and 7 A330s with it.",
+      "Korean Air began free Starlink on September 15, 2026 with three Airbus A350-900s and one Boeing 777-300ER, and said on October 26, 2026 that 15 aircraft were fitted and that its goal was to finish fitting most aircraft, Asiana's included, by the first half of 2027. Korean Air and Asiana had it on 55 aircraft as of December 10, 2026, 30 at Korean Air and 25 at Asiana, as reported by News1.",
     // Korean Air's own words only: nothing held says how Asiana's portal works.
     flyerCheck: {
       text: "On a Korean Air aircraft with Starlink, you join the cabin network (wifi.koreanair.com) and the Korean Air Wi-Fi portal lets you on once you enter the name and seat number on your boarding pass and watch an advert. A Korean Air aircraft not yet converted keeps the airline's older paid Wi-Fi for the time being.",
@@ -2043,10 +2043,8 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         fact: "Korean Air said equipment had been fitted on 15 aircraft a month and ten days after the service began, at two to three days of work per aircraft on average, and that fitted aircraft would fly domestic routes as well as short-, medium- and long-haul international ones.",
         asOf: "2026-10-26",
         // Korean Air's own count. The interview does not say whether Asiana's
-        // aircraft are among the 15, and the 42 for both airlines is a press
-        // report from an undated page: a later figure, not a dated count of the
-        // airline's, so it stays in the summary. No `of`, for the first reason:
-        // the list, where this entry carries both names, prints no count.
+        // aircraft are among the 15. No `of`, for that reason: the list, where
+        // this entry carries both names, prints no count.
         statedCount: {
           count: 15,
           counts: "aircraft",
@@ -2064,6 +2062,24 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         source: {
           label: "Aju Press",
           url: "https://www.ajupress.com/view/20261117160470611",
+        },
+      },
+      {
+        // News1's English edition, from Korean Air's press day of December 10:
+        // "As of Dec. 10, 55 aircraft were equipped with Starlink Wi-Fi: 30
+        // operated by Korean Air and 25 by Asiana Airlines."
+        fact: "As of December 10, 2026, 55 aircraft were equipped with Starlink Wi-Fi: 30 operated by Korean Air and 25 by Asiana Airlines.",
+        asOf: "2026-12-10",
+        statedCount: {
+          count: 55,
+          counts: "aircraft",
+          by: "report",
+          of: "group",
+        },
+        source: {
+          label: "News1",
+          url: "https://www.news1.kr/en/industry/1000021118",
+          by: "report",
         },
       },
       {
