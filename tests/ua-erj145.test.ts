@@ -199,12 +199,12 @@ describe("United ERJ-145 programme exclusion", () => {
 
 describe("United copy after the ERJ-145 exclusion", () => {
   const DEC_2026 = Date.parse("2026-12-04T12:00:00Z");
-  test("the finish-date sentence no longer says every plane; Alaska still does", () => {
+  test("the finish-date sentence no longer says every plane; Alaska quotes its own words", () => {
     expect(fleetTargetSentence("UA", "United", DEC_2026)).toBe(
       "United plans to finish the rollout by the end of 2027. The ERJ-145s are not expected to be part of it."
     );
     expect(fleetTargetSentence("AS", "Alaska", DEC_2026)).toBe(
-      "Alaska plans to equip every plane by the end of 2027."
+      'On Aug 20, 2025, Alaska said it planned to have "all aircraft – regional, narrowbody and widebody – connected by 2027".'
     );
   });
 
@@ -215,8 +215,9 @@ describe("United copy after the ERJ-145 exclusion", () => {
     expect(fleetTargetSentence("UA", "United", after)).toBe(
       "United planned to finish the rollout by the end of 2027. The ERJ-145s were not expected to be part of it."
     );
+    // Alaska's sentence is its dated words, which no clock turns.
     expect(fleetTargetSentence("AS", "Alaska", after)).toBe(
-      "Alaska planned to equip every plane by the end of 2027."
+      'On Aug 20, 2025, Alaska said it planned to have "all aircraft – regional, narrowbody and widebody – connected by 2027".'
     );
   });
 

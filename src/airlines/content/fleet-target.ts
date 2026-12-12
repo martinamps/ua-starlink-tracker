@@ -12,6 +12,12 @@ import { rolloutTargets } from "../targets";
 export function fleetTargetSentence(code: string, name: string, nowMs = Date.now()): string {
   const target = rolloutTargets(code).find((t) => t.fractionOfTracked === 1);
   if (!target) return "";
+  // Where the airline's words are stored, say them with their date: the
+  // deadline is the end of the period they name, which can say more than
+  // the airline did ("by 2027" is not "by the end of 2027").
+  if (target.statedWords) {
+    return `On ${formatFactDate(target.statedOn)}, ${name} said it planned to have "${target.statedWords}".`;
+  }
   const year = target.deadline.slice(0, 4);
   const past = deadlinePassed(target.deadline, nowMs);
   const plans = past ? "planned" : "plans";
