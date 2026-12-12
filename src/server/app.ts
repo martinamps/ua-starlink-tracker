@@ -7922,9 +7922,14 @@ const airportPage: Handler = (ctx) => {
     }
     // /routes/{origin}-{destination}: the hub's address for a pair, guessed
     // on an airline's site, where the pair's page is /route-planner/{o}/{d}.
+    // The route page reads one parameter, the day, so a day it would show
+    // rides the hop and nothing else from the request reaches the Location.
     const pair = ctx.url.pathname.match(ROUTES_PAIR_GUESS)?.[1];
     const page = pair ? guessedRoutePage(ctx, pair) : null;
-    return page ? redirect(page, 301) : notFound(ctx.site);
+    if (!page) return notFound(ctx.site);
+    const date = ctx.url.searchParams.get("date");
+    const day = date && routeBoardDateOk(date) ? `?${new URLSearchParams({ date })}` : "";
+    return redirect(`${page}${day}`, 301);
   }
   // An airport with no board 404s under every spelling, not after a 301.
   if (!ctx.reader.airportHasData(airport)) return notFound(ctx.site);

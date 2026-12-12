@@ -1056,8 +1056,8 @@ llms.txt or a page.
 Three more guesses land inside families that have a tag, so they count under
 it, not under `unmatched`: the hub's pair address on an airline's site,
 `/routes/{origin}-{destination}`, is a `route:/routes` `301` to
-`/route-planner/{origin}/{destination}` where the pair has data there (else
-the `404`); a partner's plane that the site's `/fleet` lists as a row
+`/route-planner/{origin}/{destination}` (with a `?date=` the page shows, and
+no other part of the query) where the pair has data there (else the `404`); a partner's plane that the site's `/fleet` lists as a row
 (Hawaiian's Airbus jets on Alaska's) is a `302` to that row under the tag of
 the address it came by (`/fleet`, `/check-flight`, or `unmatched` for
 `/aircraft/{tail}`); and a spelling whose canonical address has no page

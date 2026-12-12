@@ -18,6 +18,7 @@
 import type { Database } from "bun:sqlite";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
+import { isoDateDaysAgo } from "../src/database/sql/windows";
 import { createApp } from "../src/server/app";
 import { addFleet, addFlight, addPlane, makeFreshDb, req } from "./helpers";
 
@@ -82,6 +83,21 @@ describe("the hub's pair address on an airline's site", () => {
       await expectOneHop(path, UA, `https://${UA}/route-planner/LAX/SFO`);
     }
     await expectOneHop("/routes/SEA-PDX", AS, `https://${AS}/route-planner/SEA/PDX`);
+  });
+
+  test("a day the route page shows rides the hop, and nothing else from the request", async () => {
+    const day = isoDateDaysAgo(-3);
+    await expectOneHop(
+      `/routes/lax-sfo?date=${day}&utm_source=x`,
+      UA,
+      `https://${UA}/route-planner/LAX/SFO?date=${day}`
+    );
+    // A day the page wouldn't show, or no real day, is dropped, not passed on.
+    for (const date of [isoDateDaysAgo(30), "2026-02-31", "tomorrow", "%0d%0aX"]) {
+      const res = await get(`/routes/LAX-SFO?date=${date}`, UA);
+      expect(res.status, date).toBe(301);
+      expect(res.headers.get("location"), date).toBe(`https://${UA}/route-planner/LAX/SFO`);
+    }
   });
 
   test("a pair with no route page here stays a 404, never the planner", async () => {
