@@ -189,8 +189,11 @@ export interface FlightFacts {
  * trusted — React escapes it at render. */
 export interface InvalidFlightQuery {
   query: string | null;
-  /** "tail": a registration, and not one of this site's aircraft. */
-  reason: "not-a-flight-number" | "other-carrier" | "tail";
+  /** "tail": a registration, and not one of this site's aircraft. "place":
+   * a route or an airport, read, that this site has no flights on record for. */
+  reason: "not-a-flight-number" | "other-carrier" | "tail" | "place";
+  /** For "place": what the text was read as, and its codes (IATA). */
+  place?: { kind: "route" | "airport"; codes: string[] };
   airportHint: boolean;
   /** Another airline's flight: the page of ours that answers it or lists who we track. */
   elsewhere?: FlightElsewhere;

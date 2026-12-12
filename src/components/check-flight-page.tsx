@@ -214,6 +214,13 @@ function InvalidQueryNotice({
             </p>
           )}
         </>
+      ) : invalid.reason === "place" && invalid.place ? (
+        <p className="text-primary">
+          {invalid.place.kind === "route"
+            ? `${quoted} reads as a route, ${invalid.place.codes[0]} to ${invalid.place.codes[1]}, and we have no ${shortName} flights on record between them. To check a flight, enter its number, like `
+            : `${quoted} reads as an airport code, and we have no ${shortName} departures on record from ${invalid.place.codes[0]}. To check a flight, enter its number, like `}
+          <span className="font-mono">{example}</span>.
+        </p>
       ) : invalid.reason === "tail" ? (
         <p className="text-primary">
           {`${quoted} looks like an aircraft tail number, not a flight number, and it isn't one of the ${shortName} aircraft we track. Enter a flight number like `}
@@ -365,7 +372,11 @@ export default function CheckFlightPage({
         ? `Not ${article(shortName)} ${shortName} flight`
         : invalid.reason === "tail"
           ? `Not ${article(shortName)} ${shortName} aircraft we track`
-          : `${invalid.query ? `“${invalid.query}”` : "That"} isn't a flight number`
+          : invalid.reason === "place" && invalid.place
+            ? invalid.place.kind === "route"
+              ? `No ${shortName} flights on record between ${invalid.place.codes[0]} and ${invalid.place.codes[1]}`
+              : `No ${shortName} departures on record from ${invalid.place.codes[0]}`
+            : `${invalid.query ? `“${invalid.query}”` : "That"} isn't a flight number`
     : fn && flown
       ? `Did ${fn} have Starlink on ${monthDay(flown.date, pageNowSec)}?`
       : fn

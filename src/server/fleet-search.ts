@@ -7,6 +7,10 @@
  * A word out of a type's name ("max", "neo") is such a list, of the types it
  * names.
  *
+ * A route ("SFO EWR", "sfo to ewr", "KSFO-KEWR") or an airport typed here,
+ * which matches nothing above, goes where the site answers it (deps.place),
+ * and one the site has no flights for is said plainly.
+ *
  * Only our own paths come out of here, built from what matched — never the
  * query — so the box cannot be turned into an open redirect.
  */
@@ -51,6 +55,14 @@ export type FleetSearchResult =
       listed?: string[];
     }
   | { kind: "none"; query: string; reason: "empty" | "too_long" | "no_match" }
+  | {
+      kind: "none";
+      query: string;
+      reason: "place";
+      /** What the text was read as, and its codes (IATA) for the sentence. */
+      place: "route" | "airport";
+      codes: string[];
+    }
   | { kind: "none"; query: string; reason: "listed_only"; listed: string[] };
 
 /** A row of /fleet's by-type list: its label, and every name it goes by. */
@@ -77,6 +89,28 @@ export interface FleetSearchDeps {
   tails: readonly string[];
   /** Where a listed tail's answer is. */
   listedTailHref: (tail: string) => string;
+  /** A route or an airport the text reads as, and where this host answers
+   * it (an address built from the codes, never the text); null for neither. */
+  place?: (typed: string) => FleetPlace | null;
+}
+
+export type FleetPlace =
+  | { kind: "go"; href: string }
+  | { kind: "none"; place: "route" | "airport"; codes: string[] };
+
+/** Read only once nothing else matched: a code is never a type, tail or
+ * flight that was found. */
+function placeAnswer(q: string, deps: FleetSearchDeps): FleetSearchResult | null {
+  const place = deps.place?.(q);
+  if (!place) return null;
+  if (place.kind === "go") return { kind: "go", href: place.href };
+  return {
+    kind: "none",
+    query: echoFleetQuery(q),
+    reason: "place",
+    place: place.place,
+    codes: place.codes,
+  };
 }
 
 const compact = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -337,5 +371,8 @@ export function resolveFleetQuery(raw: string, deps: FleetSearchDeps): FleetSear
       total: tails.total ?? tails.partial.length,
     };
   }
-  return variantAnswer(q, deps) ?? { kind: "none", query: echoFleetQuery(q), reason: "no_match" };
+  return (
+    variantAnswer(q, deps) ??
+    placeAnswer(q, deps) ?? { kind: "none", query: echoFleetQuery(q), reason: "no_match" }
+  );
 }

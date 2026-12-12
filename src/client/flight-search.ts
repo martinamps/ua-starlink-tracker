@@ -10,6 +10,7 @@ import {
 } from "../airlines/flight-input";
 import { sisterLinkAttr } from "../airlines/sister-links";
 import { longDate, probLabel, shareLabel, shortDate } from "../components/ui/format";
+import { readAirportCode, readRoutePair, readTailShape } from "../utils/typed-route";
 import { esc } from "./esc";
 import { shareControlHtml } from "./share";
 
@@ -78,9 +79,15 @@ function wireDayChips(form: HTMLFormElement, date: HTMLInputElement): void {
   sync();
 }
 
-function permalinkFor(rules: FlightInputRules, raw: string, date: string): string {
+export function permalinkFor(rules: FlightInputRules, raw: string, date: string): string {
+  // A route typed with its codes apart ("ord to lax", "KORD KLAX") keeps them
+  // apart, which the router reads as a route (typedAirportPair); squeezed
+  // together it could not. Tails and airports go as typed, read there too.
   // An unparseable entry still goes to the router, which explains itself.
-  const fn = canonicalFlightFor(rules, raw) ?? canonicalFlightInput(raw);
+  const pair = readRoutePair(raw, false);
+  const fn =
+    canonicalFlightFor(rules, raw) ??
+    (pair ? `${pair.origin}-${pair.destination}` : canonicalFlightInput(raw));
   return `/check-flight/${encodeURIComponent(fn)}${date ? `/${encodeURIComponent(date)}` : ""}`;
 }
 
@@ -341,6 +348,44 @@ export function shapeHint(raw: string, example: string): string {
   return `<span class="block text-muted">Type the airline code and number together, like ${esc(example)}.</span>`;
 }
 
+/**
+ * What a check-any box (the hub's) does with text that is no flight: the
+ * flight API can only answer "not an airline we check" for it. A route goes
+ * to the page's route comparer when it has one and both codes are three
+ * letters, else to the hub's /fleet search, which reads routes (K/P spellings
+ * too) and tails and sends each to its page; a tail goes there too. An airport
+ * alone is told what the box takes. Null for anything else: the API answers.
+ */
+export type NotAFlight =
+  | { kind: "compare"; origin: string; destination: string }
+  | { kind: "go"; href: string }
+  | { kind: "say"; html: string };
+
+const fleetSearch = (q: string) => `/fleet?${new URLSearchParams({ q })}`;
+
+export function readNotAFlight(
+  raw: string,
+  hasComparer: boolean,
+  example = "UA1736"
+): NotAFlight | null {
+  const pair = readRoutePair(raw, false);
+  if (pair) {
+    const { origin, destination } = pair;
+    return hasComparer && origin.length === 3 && destination.length === 3
+      ? { kind: "compare", origin, destination }
+      : { kind: "go", href: fleetSearch(`${origin}-${destination}`) };
+  }
+  const tail = readTailShape(raw);
+  if (tail) return { kind: "go", href: fleetSearch(tail) };
+  const airport = readAirportCode(raw);
+  if (!airport) return null;
+  const route = hasComparer ? "; to compare airlines on a route, use the route box below" : "";
+  return {
+    kind: "say",
+    html: `<span class="text-warn">“${esc(airport)}” looks like an airport code, not a flight.</span><span class="block text-muted">To check a flight, type its number with the airline code, like ${esc(example)}${route}.</span>`,
+  };
+}
+
 /** A check-any form's answer, as it was asked: for a page that keeps the
  * visitor's checks. `status` is the HTTP status the body came with: a refusal
  * and a failure carry an `error` too. */
@@ -423,6 +468,31 @@ function wireCheckAny(form: HTMLFormElement, onChecked?: OnChecked): void {
     // Submitting from the keyboard leaves it open over the answer on a phone.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     out.classList.remove("hidden");
+    const comparer = document.getElementById("hub-compare-route") as HTMLFormElement | null;
+    const elsewhere = readNotAFlight(typed, !!comparer, example || undefined);
+    if (elsewhere?.kind === "go") {
+      out.textContent = "Looking it up…";
+      window.location.assign(elsewhere.href);
+      return;
+    }
+    if (elsewhere?.kind === "say") {
+      out.innerHTML = elsewhere.html;
+      return;
+    }
+    if (elsewhere?.kind === "compare" && comparer) {
+      const { origin, destination } = elsewhere;
+      out.textContent = `That's a route: comparing airlines on ${origin} → ${destination} below.`;
+      for (const [name, code] of [
+        ["origin", origin],
+        ["destination", destination],
+      ]) {
+        const field = comparer.elements.namedItem(name);
+        if (field instanceof HTMLInputElement) field.value = code;
+      }
+      comparer.requestSubmit();
+      comparer.scrollIntoView({ block: "start" });
+      return;
+    }
     out.textContent = "Checking…";
     out.setAttribute("aria-busy", "true");
     if (button) button.disabled = true;
