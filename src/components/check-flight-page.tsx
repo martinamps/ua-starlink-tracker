@@ -446,6 +446,11 @@ export default function CheckFlightPage({
     !!flight?.oddsFromLatest &&
     !!flight.latestFlights &&
     oddsWeighAll(flight.latestFlights, pageNowSec);
+  // Where the odds are the leg's, their n_observations counts the leg's draws
+  // inside the window; every listed row is one of them (oddsWeighAll).
+  const earlierWeighed =
+    latestUnderOdds &&
+    (flight?.prediction?.n_observations ?? 0) > (flight?.latestFlights?.length ?? 0);
   // Beside a yes or no, never beside odds: the score measures our reading of
   // the plane on the flight, which a forecast doesn't have yet.
   const score = !invalid && !flown ? flightScore : undefined;
@@ -552,6 +557,7 @@ export default function CheckFlightPage({
           fn={fn}
           flights={flight.latestFlights}
           belowOdds
+          earlierWeighed={earlierWeighed}
           nowSec={pageNowSec}
         />
       )}

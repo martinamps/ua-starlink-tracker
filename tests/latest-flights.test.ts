@@ -17,7 +17,7 @@ import {
   latestFlights,
   oddsFromLatestFlights,
 } from "../src/api/latest-flights";
-import { oddsWeighAll } from "../src/components/check-flight/latest-flights";
+import { oddsWeighAll, oddsWeighNote } from "../src/components/check-flight/latest-flights";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC, isoDateDaysAgo } from "../src/database/sql/windows";
@@ -119,6 +119,11 @@ beforeAll(() => {
   // it. Priced from the three; the list would reach back past them.
   for (const d of [-3, -2, -1]) log("UA900", "N111UA", at(d, 16));
   for (let d = -130; d <= -126; d++) log("UA900", "N222UA", at(d, 16));
+  // UA910 SFO-ORD: a new leg, four departures ever, all of them listed.
+  for (let d = -4; d <= -1; d++) log("UA910", d >= -2 ? "N111UA" : "N222UA", at(d, 18));
+  // UA920 SFO-ORD: exactly a list's worth in the window, older days past it.
+  for (let d = -8; d <= -1; d++) log("UA920", d >= -2 ? "N111UA" : "N222UA", at(d, 11));
+  for (let d = -130; d <= -126; d++) log("UA920", "N222UA", at(d, 11));
   // UA650 SFO-ORD: UA600's days, and tomorrow's departure assigned to a
   // plane, which leads the page; the odds stand as "On other dates".
   for (let d = -10; d <= -1; d++) log("UA650", d >= -3 ? "N111UA" : "N222UA", at(d, 17));
@@ -127,6 +132,8 @@ beforeAll(() => {
     lastUpdated: now - 600,
   });
   addRoute("UA600", "SFO", "ORD");
+  addRoute("UA910", "SFO", "ORD");
+  addRoute("UA920", "SFO", "ORD");
   addRoute("UA650", "SFO", "ORD");
   addRoute("UA700", "SFO", "ORD");
   addRoute("UA700", "ORD", "IAD");
@@ -241,6 +248,32 @@ describe("on the flight page", () => {
     expect(html.indexOf('id="latest-flights"')).toBeLessThan(
       html.indexOf('id="check-flight-form"')
     );
+  });
+
+  // The odds weigh only the window's departures: where the list holds all of
+  // them, there are no earlier ones to speak of, dated or not.
+  for (const [what, fn, shown] of [
+    ["a new leg's every departure", "UA910", 4],
+    ["a list's worth in the window, older days past it", "UA920", LATEST_FLIGHTS_SHOWN],
+  ] as const) {
+    for (const dated of [false, true]) {
+      test(`${what}${dated ? ", dated" : ""}: the odds weigh these, not earlier ones`, async () => {
+        const path = dated
+          ? `/check-flight/${fn}/${isoDateDaysAgo(-20, now)}`
+          : `/check-flight/${fn}`;
+        const list = sectionOf(await page(path), `Latest ${fn} flights`);
+        expect(list).toContain(`2 of the last ${shown} ${fn} departures we saw were`);
+        expect(list).toContain(oddsWeighNote(false));
+        expect(list).not.toContain("and earlier departures");
+      });
+    }
+  }
+
+  test("oddsWeighNote speaks of earlier departures only when told to", () => {
+    expect(oddsWeighNote(true)).toBe(
+      "The odds above weigh these and earlier departures, the latest most."
+    );
+    expect(oddsWeighNote(false)).toBe("The odds above weigh these departures, the latest most.");
   });
 
   test("a whole-leg undated page lists that leg under its odds", async () => {
