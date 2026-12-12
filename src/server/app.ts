@@ -6240,7 +6240,11 @@ async function datedShown(
         ? []
         : reader.getAssignmentHistory(buildAirlineFlightNumberVariants(cfg, flightNumber), date);
     const body = checkFlightBody(cfg, reader, verdict, date, {}) as DatedAnswer["body"];
-    const dayLegs = datedDayLegs(cfg, reader, flightNumber, date, body, legParse);
+    const dayLegs = withLegOdds(
+      reader,
+      verdict,
+      datedDayLegs(cfg, reader, flightNumber, date, body, legParse)
+    );
     const legSwaps = otherLegSwaps(reader, verdict, history, shownLegs(body, dayLegs));
     const assigned = assignedNoLeg(verdict, body);
     const unfinished = aircraftOnlySite(cfg) ? reader.getUnfinishedTypes() : [];
@@ -6401,6 +6405,20 @@ function datedDayLegs(
     body.flights ?? [],
     body.hasStarlink === true
   );
+}
+
+/**
+ * An odds answer's legs, each with the figure its own page prints (predictLeg,
+ * as resolveFlightVerdict prices a named leg). The number's figure blends
+ * legs that can fly different aircraft, so it can sit below every leg it
+ * flies now (UA2610 on Dec 11, 2026: 45% for the number, 72% SFO-LAX, 94% LAX-DEN).
+ */
+function withLegOdds(reader: ScopedReader, verdict: ShownVerdict, legs: DayLeg[]): DayLeg[] {
+  if (verdict.kind !== "prediction" || legs.length < 2) return legs;
+  return legs.map((l) => {
+    const leg = predictLeg(reader, verdict.normalized, l.origin, l.destination);
+    return leg ? { ...l, odds: { p: leg.probability, n: leg.n_observations } } : l;
+  });
 }
 
 /**
