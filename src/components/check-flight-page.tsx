@@ -551,61 +551,73 @@ export default function CheckFlightPage({
           )}
         </Section>
       )}
-      {/* On a phone the odds' departures follow the form, so the first screen
-          holds the answer, the odds and the date box; the page's order, and a
-          wider screen's, keep them straight under the odds. */}
-      <div className="flex flex-col">
-        {latestUnderOdds && flight?.latestFlights && fn && (
-          <LatestFlights
-            site={site}
-            fn={fn}
-            flights={flight.latestFlights}
-            belowOdds
-            earlierWeighed={earlierWeighed}
-            nowSec={pageNowSec}
-            className="max-sm:order-last"
-          />
-        )}
-        {!flown && reports}
+      {/* A forecast's departures sit straight under it on a wider screen. On a
+          phone they would put the date box off the first screen, so there
+          they follow the form. Each width renders its own copy in the order it
+          shows (display:none drops the other from the tab order and from what
+          a screen reader reads), so focus never jumps past the form and back. */}
+      {latestUnderOdds && flight?.latestFlights && fn && (
+        <LatestFlights
+          site={site}
+          fn={fn}
+          flights={flight.latestFlights}
+          belowOdds
+          earlierWeighed={earlierWeighed}
+          nowSec={pageNowSec}
+          className="max-sm:hidden"
+        />
+      )}
+      {!flown && reports}
 
-        <Section bare>
-          {answer && <SectionTitle className="mb-3">Check another date or flight</SectionTitle>}
-          <Panel>
-            {invalid && (
-              <InvalidQueryNotice
-                invalid={invalid}
-                example={flightExample}
-                shortName={shortName}
-                showRoutePlanner={site.features.routePlannerPage}
-                showFleet={site.features.fleetPage}
-              />
-            )}{" "}
-            <FlightSearchForm
-              site={site}
-              id="check-flight-form"
-              flightNumber={fn ?? typed}
-              date={dated?.date}
-              prefillDate
-              withScript={false}
+      <Section bare>
+        {answer && <SectionTitle className="mb-3">Check another date or flight</SectionTitle>}
+        <Panel>
+          {invalid && (
+            <InvalidQueryNotice
+              invalid={invalid}
+              example={flightExample}
+              shortName={shortName}
+              showRoutePlanner={site.features.routePlannerPage}
+              showFleet={site.features.fleetPage}
             />
-            {(site.features.intentPages || site.features.freePage) && (
-              <p className="mt-4 text-sm text-muted">
-                {site.features.intentPages && (
-                  <a href="/how-to-check" className={LINK}>
-                    How the check works
-                  </a>
-                )}
-                {site.features.intentPages && site.features.freePage && " · "}
-                {site.features.freePage && (
-                  <a href="/is-starlink-free" className={LINK}>
-                    Is Starlink Wi-Fi free?
-                  </a>
-                )}
-              </p>
-            )}
-          </Panel>
-        </Section>
-      </div>
+          )}{" "}
+          <FlightSearchForm
+            site={site}
+            id="check-flight-form"
+            flightNumber={fn ?? typed}
+            date={dated?.date}
+            prefillDate
+            withScript={false}
+          />
+          {(site.features.intentPages || site.features.freePage) && (
+            <p className="mt-4 text-sm text-muted">
+              {site.features.intentPages && (
+                <a href="/how-to-check" className={LINK}>
+                  How the check works
+                </a>
+              )}
+              {site.features.intentPages && site.features.freePage && " · "}
+              {site.features.freePage && (
+                <a href="/is-starlink-free" className={LINK}>
+                  Is Starlink Wi-Fi free?
+                </a>
+              )}
+            </p>
+          )}
+        </Panel>
+      </Section>
+      {latestUnderOdds && flight?.latestFlights && fn && (
+        <LatestFlights
+          site={site}
+          fn={fn}
+          flights={flight.latestFlights}
+          belowOdds
+          earlierWeighed={earlierWeighed}
+          nowSec={pageNowSec}
+          id="latest-flights-phone"
+          className="sm:hidden"
+        />
+      )}
 
       {flight && (
         <FlightFactBlocks

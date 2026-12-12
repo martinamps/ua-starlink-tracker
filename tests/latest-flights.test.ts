@@ -217,6 +217,18 @@ describe("on the flight page", () => {
     expect(html.indexOf('id="latest-flights"')).toBeLessThan(formAt);
   });
 
+  test("a phone's copy of the list follows the form in the markup, as it shows", async () => {
+    const html = await page("/check-flight/UA600");
+    const formAt = html.indexOf('id="check-flight-form"');
+    const wide = html.indexOf('id="latest-flights"');
+    const phone = html.indexOf('id="latest-flights-phone"');
+    expect(wide).toBeLessThan(formAt);
+    expect(phone).toBeGreaterThan(formAt);
+    expect(html.slice(wide, wide + 200)).toContain("max-sm:hidden");
+    expect(html.slice(phone, phone + 200)).toContain("sm:hidden");
+    expect(html.slice(phone, phone + 200)).not.toContain("max-sm:hidden");
+  });
+
   // Each keeps its odds on the page, priced from something other than the
   // listed departures, so the list stays with the history, uncounted.
   for (const [what, path] of [

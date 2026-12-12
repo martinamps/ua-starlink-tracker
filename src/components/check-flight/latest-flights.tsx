@@ -52,6 +52,7 @@ export function LatestFlights({
   belowOdds,
   earlierWeighed = false,
   nowSec,
+  id = "latest-flights",
   className,
 }: {
   site: SiteConfig;
@@ -62,12 +63,14 @@ export function LatestFlights({
   /** The odds also weigh departures older than the listed ones. */
   earlierWeighed?: boolean;
   nowSec: number;
+  /** A second copy that a page renders for another width takes its own id. */
+  id?: string;
   className?: string;
 }) {
   if (flights.length === 0) return null;
   const legs = new Set(flights.map((f) => `${f.origin}-${f.destination}`));
   return (
-    <Section title={`Latest ${fn} flights`} id="latest-flights" className={className}>
+    <Section title={`Latest ${fn} flights`} id={id} className={className}>
       <p className="mb-3 text-sm text-secondary text-pretty">
         {latestFlightsCount(fn, flights)}
         {belowOdds ? ` ${oddsWeighNote(earlierWeighed)}` : ""}

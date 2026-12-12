@@ -4,8 +4,10 @@
  * Under a forecast the list of departures the odds weigh comes straight after
  * the odds. On a 390 px phone its eight rows pushed the date box from the first
  * screen to the third, so there the list follows the form: the first screen
- * holds the answer, the odds and the date box. A desktop keeps the page's
- * order, list above the form, and so does the markup on every screen.
+ * holds the answer, the odds and the date box. A desktop keeps the list above
+ * the form. Each width's order is the markup's too: the keyboard and a screen
+ * reader reach the date box before the list on a phone, and after it on a
+ * desktop.
  *
  * Seeded on a fresh database; every request is answered by
  * createApp(db).dispatch, and no address is opened.
@@ -41,6 +43,9 @@ interface Layout {
   formBottom: number;
   dateBottom: number;
   listsShown: number;
+  /** Where, among the page's tab stops inside <main>, focus first lands in each. */
+  firstListStop: number;
+  firstFormStop: number;
 }
 
 async function layout(path: string, viewport: { width: number; height: number }) {
@@ -71,14 +76,31 @@ async function layout(path: string, viewport: { width: number; height: number })
     });
     const page = await context.newPage();
     await page.goto(`http://${UA}${path}`, { waitUntil: "load" });
-    return await page.evaluate((): Layout => {
+    // Walk the real tab order: the sequence Tab gives, not the markup's guess.
+    const stops: string[] = [];
+    for (let i = 0; i < 60 && stops.length < 20; i++) {
+      await page.keyboard.press("Tab");
+      const where = await page.evaluate(() => {
+        const el = document.activeElement as HTMLElement | null;
+        if (!el?.closest("main") || el.dataset.stopSeen) return null;
+        el.dataset.stopSeen = "1";
+        if (el.closest('[id^="latest-flights"]')) return "list";
+        if (el.closest("#check-flight-form")) return "form";
+        return "other";
+      });
+      if (where) stops.push(where);
+    }
+    const measured = await page.evaluate((): Omit<Layout, "firstListStop" | "firstFormStop"> => {
+      const shown = [...document.querySelectorAll('[id^="latest-flights"]')].filter(
+        (el) => el.getBoundingClientRect().height > 0
+      );
       const box = (sel: string) => {
-        const el = document.querySelector(sel);
+        const el = sel === "list" ? shown[0] : document.querySelector(sel);
         if (!el) throw new Error(`no ${sel}`);
         const r = el.getBoundingClientRect();
         return { top: r.top + window.scrollY, bottom: r.bottom + window.scrollY };
       };
-      const list = box("#latest-flights");
+      const list = box("list");
       const form = box("#check-flight-form");
       return {
         listTop: list.top,
@@ -86,11 +108,14 @@ async function layout(path: string, viewport: { width: number; height: number })
         formTop: form.top,
         formBottom: form.bottom,
         dateBottom: box("#check-flight-form-date").bottom,
-        listsShown: [...document.querySelectorAll("#latest-flights")].filter(
-          (el) => el.getBoundingClientRect().height > 0
-        ).length,
+        listsShown: shown.length,
       };
     });
+    return {
+      ...measured,
+      firstListStop: stops.indexOf("list"),
+      firstFormStop: stops.indexOf("form"),
+    };
   } finally {
     await context.close();
   }
@@ -153,6 +178,14 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "latest departures on a phone", (
     expect(l.listTop).toBeGreaterThan(l.formBottom);
   }, 30_000);
 
+  test("on a phone the keyboard reaches the date box before the list, as it shows", async () => {
+    for (const path of [UNDATED, dated()]) {
+      const l = await layout(path, PHONE);
+      expect(l.firstFormStop).toBeGreaterThan(-1);
+      expect(l.firstListStop).toBeGreaterThan(l.firstFormStop);
+    }
+  }, 30_000);
+
   test("dated, on a phone: the form comes before the list", async () => {
     const l = await layout(dated(), PHONE);
     expect(l.listsShown).toBe(1);
@@ -164,6 +197,8 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "latest departures on a phone", (
       const l = await layout(path, DESKTOP);
       expect(l.listsShown).toBe(1);
       expect(l.listBottom).toBeLessThan(l.formTop);
+      expect(l.firstListStop).toBeGreaterThan(-1);
+      expect(l.firstListStop).toBeLessThan(l.firstFormStop);
     }
   }, 30_000);
 });
