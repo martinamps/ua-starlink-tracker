@@ -596,3 +596,136 @@ describe("a hub line names a date from 2027 on only as said", () => {
     expect(readFileSync("src/api/airline-status.ts", "utf8")).toContain("Announced start: ");
   });
 });
+
+// A typed line that calls a fact our newest word stays true only until the
+// next fact lands: Lufthansa's 19 August goal note named a 20 November letter
+// "the newest word we hold", and #623 stored Lufthansa's own 4 December
+// release beside it, so from January 1 the hub would have printed a line that
+// was already false. Such a claim must name its date, and no fact the entry
+// holds for the same brands may be dated after it.
+describe("a typed line calls a fact our newest word only while it is", () => {
+  const NEWEST =
+    /\b(newest|latest|most recent|freshest|last)\b[^.;:]{0,25}?\b(word|statement|news|update|announcement|release|report|letter|source|fact)s?\b/i;
+  const MONTHS = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+  ];
+  const DAY = new RegExp(`\\b(${MONTHS.join("|")})(?: (\\d{1,2}),)? (\\d{4})\\b`, "g");
+
+  /** The latest day a line names, YYYY-MM-DD; a month alone reads as its
+   * last day, so a fact later in that month still counts as newer. */
+  const namedDay = (line: string): string => {
+    let latest = "";
+    for (const m of line.matchAll(DAY)) {
+      const mm = String(MONTHS.indexOf(m[1]) + 1).padStart(2, "0");
+      const day = `${m[3]}-${mm}-${m[2] ? m[2].padStart(2, "0") : "31"}`;
+      if (day > latest) latest = day;
+    }
+    return latest;
+  };
+
+  type Entry = (typeof AIRLINE_FACTS)[number];
+  const speaksFor = (a: RolloutFact, b?: RolloutFact) =>
+    !b || !a.brands || !b.brands || a.brands.some((c) => b.brands?.includes(c));
+
+  /** Every typed line of an entry, each with the fact it belongs to (none
+   * for an entry-wide line, which answers to every fact). */
+  const lines = (entry: Entry): { line: string; of?: RolloutFact }[] => [
+    ...[
+      entry.summary,
+      entry.insteadOf,
+      entry.statusLabel,
+      entry.headline,
+      entry.title,
+      entry.trialAside,
+      entry.flyerCheck?.text,
+      // The airline's own /timeline prints these as typed too.
+      ...Object.values(
+        (entry.trackedCode && ROLLOUT_TIMELINES[entry.trackedCode]) || {
+          milestones: [],
+          targets: [],
+        }
+      ).flatMap((rows) => rows.flatMap((l) => [l.fact, "title" in l ? l.title : l.when])),
+    ].map((line) => ({ line: line ?? "" })),
+    ...entry.facts.flatMap((f) =>
+      [f.fact, f.pageText, ...(f.goals ?? []).map((g) => g.since)].map((line) => ({
+        line: line ?? "",
+        of: f,
+      }))
+    ),
+  ];
+
+  /** Each claim of an entry that a newer fact of its brands has overtaken,
+   * or that names no day to hold it to. */
+  const overtaken = (entry: Entry): string[] =>
+    lines(entry).flatMap(({ line, of }) => {
+      if (!NEWEST.test(line)) return [];
+      const said = namedDay(line) || (of ? factStamp(of).date : "");
+      const newer = entry.facts.filter((f) => speaksFor(f, of) && factStamp(f).date > said);
+      if (said && newer.length === 0) return [];
+      const by = newer.map((f) => factStamp(f).date).join(", ") || "no day named";
+      return [`${entry.slug}: "${line}" (${by})`];
+    });
+
+  test("the pattern reads the claim that went stale, and not a newest aircraft", () => {
+    for (const said of [
+      "The newest word we hold is an internal board letter, reported on November 20, 2026.",
+      "Its latest statement, of March 2026, gave no count.",
+      "The most recent update we hold is from May 1, 2026.",
+    ]) {
+      expect(NEWEST.test(said), said).toBe(true);
+    }
+    for (const said of [
+      "Lufthansa's newest flagship aircraft features Allegris.",
+      "The latest generation of onboard technology.",
+      "The newest split we hold is 33 Boeing 777s and three A380s.",
+      "An internal Lufthansa Airlines board letter, reported on November 20, 2026, said ten more aircraft a month were to get Starlink.",
+    ]) {
+      expect(NEWEST.test(said), said).toBe(false);
+    }
+    expect(namedDay("reported on November 20, 2026")).toBe("2026-11-20");
+    expect(namedDay("in November 2026, then on December 4, 2026")).toBe("2026-12-04");
+    expect(namedDay("in November 2026")).toBe("2026-11-31");
+  });
+
+  test("a claim is overtaken by a newer fact of its brands, and only of its brands", () => {
+    const base = AIRLINE_FACTS.find((e) => e.slug === "lufthansa") as Entry;
+    const claim = "The newest word we hold is a letter reported on November 20, 2026.";
+    const fact = (asOf: string, brands?: string[], since?: string): RolloutFact => ({
+      fact: `A fact of ${asOf}.`,
+      asOf,
+      brands,
+      goals: since ? [{ by: "2026-12-31", since }] : undefined,
+      source: { label: "x", url: "https://example.com/" },
+    });
+    const entry = (...facts: RolloutFact[]): Entry => ({ ...base, summary: "", facts });
+
+    expect(overtaken(entry(fact("2026-08-19", ["LH"], claim), fact("2026-11-20", ["LH"])))).toEqual(
+      []
+    );
+    expect(
+      overtaken(entry(fact("2026-08-19", ["LH"], claim), fact("2026-12-04", ["LH"])))
+    ).toHaveLength(1);
+    expect(overtaken(entry(fact("2026-08-19", ["LH"], claim), fact("2026-12-04", ["SN"])))).toEqual(
+      []
+    );
+    expect(overtaken(entry(fact("2026-08-19", ["LH"], claim), fact("2026-12-04")))).toHaveLength(1);
+    expect(
+      overtaken({ ...entry(fact("2026-11-20")), summary: "Its newest word gave no count." })
+    ).toHaveLength(1);
+  });
+
+  test("no typed line of the facts file calls a fact our newest word once a newer one is held", () => {
+    expect(AIRLINE_FACTS.flatMap(overtaken)).toEqual([]);
+  });
+});
