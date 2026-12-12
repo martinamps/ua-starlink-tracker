@@ -80,6 +80,32 @@ export function emptyBoardMessage(board: RouteFlightBoard): string | null {
   return board.flights.length > 0 ? null : "No nonstop seen this week.";
 }
 
+/** The board's flights with a Starlink plane assigned that hasn't left yet,
+ * soonest first: what the route's description and lead sentence count. */
+export function upcomingStarlink(board: RouteFlightBoard): { fn: string; t: number }[] {
+  return board.flights
+    .flatMap((f) =>
+      f.assignment && !f.assignment.past && f.assignment.starlink !== "none"
+        ? [{ fn: f.flight_number, t: f.assignment.departure_time }]
+        : []
+    )
+    .sort((a, b) => a.t - b.t);
+}
+
+/** The row with the best odds printed as a figure, among flights whose next
+ * departure has no plane assigned yet: an assigned row's big cell already
+ * answers for it, and "None" or "Depends on aircraft" is no figure to quote. */
+export function bestOddsRow(board: RouteFlightBoard): RouteFlightRow | null {
+  let best: RouteFlightRow | null = null;
+  for (const f of board.flights) {
+    if (f.assignment && !f.assignment.past) continue;
+    if (!f.enough_history || f.probability === null || f.probability <= 0) continue;
+    if (!/^[~<>]?\d/.test(f.odds_label)) continue;
+    if (!best || f.probability > (best.probability ?? 0)) best = f;
+  }
+  return best;
+}
+
 export function boardDek(board: RouteFlightBoard): string {
   const n = board.flights.length;
   const head = `${fmt(n)} ${board.airline} nonstop${n === 1 ? "" : "s"} seen on this route in the past week, best Starlink odds first. ${board.utc_times ? "Times in UTC" : `Times local to ${board.origin}`}.`;

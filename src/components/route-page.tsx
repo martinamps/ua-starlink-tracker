@@ -20,6 +20,9 @@ interface RoutePageProps {
   destination: string;
   /** Every nonstop on the pair with its odds and next assigned plane. */
   board: RouteFlightBoard;
+  /** The answer in one dated sentence (routeLead); null on a board filtered
+   * to one day or with no nonstop. */
+  lead?: string | null;
   /** Every marketing number seen on the pair, beyond the board's week. */
   flightNumbers?: string[];
   /** The server's routeHasData answer for destination→origin; the reverse-leg
@@ -87,6 +90,7 @@ export default function RoutePage({
   origin,
   destination,
   board,
+  lead = null,
   flightNumbers = [],
   reverseLinkable = false,
   airportLinks = [],
@@ -99,7 +103,7 @@ export default function RoutePage({
   const plannerHref = `/route-planner?origin=${origin}&destination=${destination}`;
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
-      <PageHeader title={`Which ${pair} flights have Starlink?`} />
+      <PageHeader title={`Which ${pair} flights have Starlink?`} dek={lead ?? undefined} />
 
       <RouteFlightsSection
         board={board}
