@@ -1083,9 +1083,10 @@ export interface RoutePrediction {
 /**
  * Predict Starlink probability for all flight numbers observed on a route.
  *
- * IMPORTANT LIMITATION: upcoming_flights only contains flights operated by
- * tails in starlink_planes. Routes never flown by a Starlink-equipped plane
- * will return empty — which is itself a useful (negative) signal.
+ * upcoming_flights only contains flights operated by tails in starlink_planes,
+ * so with both ends given the pair's logged nonstops on every aircraft (the
+ * route board's) are added. One end alone reads upcoming_flights only: a route
+ * no Starlink-equipped plane flies returns empty.
  *
  * Use origin alone ("flights from SFO"), destination alone ("flights to EWR"),
  * or both for a specific route.
@@ -1125,13 +1126,29 @@ export function predictRoute(
     });
   }
 
+  // upcoming_flights holds only Starlink planes' next two days, so a pair's
+  // other nonstops come from the route board's log of every aircraft: without
+  // them SFO-EWR read "no direct Starlink flight" over eleven logged nonstops,
+  // and EWR-LHR listed one of its four.
+  const logged = orig && dest ? loggedDays(loggedNonstopLegs(reader, orig, dest)) : new Map();
+  for (const [fn, days] of logged) {
+    if (seen.has(fn)) continue;
+    seen.set(fn, {
+      ...predictLegOrFlight(reader, fn, orig as string, dest as string),
+      route: `${orig}-${dest}`,
+      route_observations: days,
+    });
+  }
+
   const flights = [...seen.values()].sort((a, b) => b.probability - a.probability);
 
   const routeDesc = orig && dest ? `${orig}→${dest}` : orig ? `from ${orig}` : `to ${dest}`;
   const coverage_note =
     flights.length === 0
       ? `Route ${routeDesc} is UNOBSERVED — no Starlink-equipped aircraft has flown it in the observed history. Distinct from "0% observed": unobserved means no data. The fleet-prior baseline applies — mainline is materially lower than express; call get_fleet_stats for the current rates.`
-      : `Found ${flights.length} flight number(s) ${routeDesc} operated by Starlink-equipped aircraft in our history. These probabilities reflect how often each flight number gets a Starlink plane assigned.`;
+      : logged.size > 0
+        ? `Found ${flights.length} nonstop flight number(s) ${routeDesc} in the past week's departures on any aircraft and Starlink planes' coming ones. These probabilities reflect how often each flight number gets a Starlink plane assigned.`
+        : `Found ${flights.length} flight number(s) ${routeDesc} operated by Starlink-equipped aircraft in our history. These probabilities reflect how often each flight number gets a Starlink plane assigned.`;
 
   return { origin: orig, destination: dest, flights, coverage_note };
 }
@@ -4120,6 +4137,33 @@ export function baselineHours(
 
 type DurationSource = "schedule" | "route_history" | "sparse_history" | "great_circle";
 
+/**
+ * The pair's logged nonstops on every aircraft, Starlink or not: the departures
+ * the route board lists (a week back, the live schedule ahead). upcoming_flights
+ * holds only Starlink planes' next two days, so a nonstop no Starlink plane is
+ * flying this week (SFO-EWR, SFO-NRT) is absent there and present here. Empty
+ * for the hub and for an airline without the flight-history model.
+ */
+function loggedNonstopLegs(
+  reader: ScopedReader,
+  origin: string,
+  destination: string
+): RouteFlightLeg[] {
+  if (reader.scope === "ALL" || !AIRLINES[reader.scope]?.flightHistoryModel) return [];
+  return reader.getRouteFlightLegs(origin, destination, Math.floor(Date.now() / 1000));
+}
+
+/** Local days each logged number flew the pair: two or more is a regular nonstop. */
+function loggedDays(legs: readonly RouteFlightLeg[]): Map<string, number> {
+  const days = new Map<string, Set<string>>();
+  for (const l of legs) {
+    const set = days.get(l.flight_number) ?? new Set<string>();
+    set.add(l.dep_date);
+    days.set(l.flight_number, set);
+  }
+  return new Map([...days].map(([fn, set]) => [fn, set.size]));
+}
+
 function routeHours(
   reader: ScopedReader,
   origin: string,
@@ -4149,7 +4193,7 @@ function greatCircleHours(origin: string, destination: string): number | null {
 
 export interface RouteBaseline {
   route: string;
-  /** Observed nonstop flight number, when one exists in the schedule snapshot. */
+  /** The best nonstop logged on the pair (bestNonstop), when one is on record. */
   flight_number: string | null;
   probability: number;
   /** Departures behind `probability`; 0 when it is a fleet share (the nonstop
@@ -4165,6 +4209,39 @@ export interface RouteBaseline {
   expected_starlink_hours: number;
 }
 
+/**
+ * The nonstop a connection has to beat: the pair's best regular nonstop, by
+ * the same leg odds the route board prints. Candidates are the numbers logged
+ * on the pair on two or more days (any logged one when none is regular) and the
+ * Starlink plane's flight in the next two days. That flight alone was the
+ * baseline before, which on SFO-EWR (no Starlink plane on it this week) fell
+ * to the mainline fleet share, ~35%, against nonstops logged at 0-6%, and on
+ * LAX-ORD named a 51% flight beside a 94% one.
+ */
+function bestNonstop(
+  reader: ScopedReader,
+  origin: string,
+  destination: string
+): { flightNumber: string; pred: Prediction } | null {
+  const days = loggedDays(loggedNonstopLegs(reader, origin, destination));
+  const regular = [...days].filter(([, n]) => n >= 2).map(([fn]) => fn);
+  const candidates = new Set(regular.length > 0 ? regular : days.keys());
+  const edge = reader.getDirectRouteEdge(origin, destination);
+  if (edge) candidates.add(uaPrefix(edge.flight_number));
+  let best: { flightNumber: string; pred: Prediction } | null = null;
+  for (const fn of candidates) {
+    const pred = predictLegOrFlight(reader, fn, origin, destination);
+    if (
+      !best ||
+      pred.probability > best.pred.probability ||
+      (pred.probability === best.pred.probability && pred.n_observations > best.pred.n_observations)
+    ) {
+      best = { flightNumber: fn, pred };
+    }
+  }
+  return best;
+}
+
 /** The nonstop a connection has to beat. Null when the pair has no known duration. */
 export function routeBaseline(
   reader: ScopedReader,
@@ -4175,9 +4252,9 @@ export function routeBaseline(
   const d = destination.toUpperCase().trim();
   const duration = routeHours(reader, o, d);
   if (duration === null) return null;
-  const edge = reader.getDirectRouteEdge(o, d);
-  const flightNumber = edge ? uaPrefix(edge.flight_number) : null;
-  const pred = flightNumber ? predictLegOrFlight(reader, flightNumber, o, d) : null;
+  const best = bestNonstop(reader, o, d);
+  const flightNumber = best?.flightNumber ?? null;
+  const pred = best?.pred ?? null;
   const probability = pred ? pred.probability : mainlineFleetRate(reader);
   return {
     route: `${o}-${d}`,
