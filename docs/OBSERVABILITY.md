@@ -1053,6 +1053,19 @@ landed (tails and pages together) and `status_code:404` the rest; neither
 family has a tag of its own, and none of these addresses is in a sitemap,
 llms.txt or a page.
 
+Three more guesses land inside families that have a tag, so they count under
+it, not under `unmatched`: the hub's pair address on an airline's site,
+`/routes/{origin}-{destination}`, is a `route:/routes` `301` to
+`/route-planner/{origin}/{destination}` where the pair has data there (else
+the `404`); a partner's plane that the site's `/fleet` lists as a row
+(Hawaiian's Airbus jets on Alaska's) is a `302` to that row under the tag of
+the address it came by (`/fleet`, `/check-flight`, or `unmatched` for
+`/aircraft/{tail}`); and a spelling whose canonical address has no page
+(lowercase, a trailing slash) answers as that address would, in one hop: a
+pair the planner can search is the `302` to its search, and an airport with no
+board, a pair nobody serves or another carrier's flight is the `404` at once,
+never a `301` into it.
+
 ### Discovery lag
 
 `starlink.discovery.lag_hours` (distribution; tags `first_source:own|sheet`,
