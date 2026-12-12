@@ -108,6 +108,9 @@ export interface DayLeg {
   /** A plane a read too old to name it now found on the leg (tail is then
    * null): what that read said, and when it was made (unix seconds). */
   lastRead?: { tail: string; starlink: boolean | null; at: number };
+  /** On an odds answer, the leg's own figure and the flights behind it, as
+   * its own page prints them. */
+  odds?: { p: number; n: number };
 }
 
 /**
@@ -572,8 +575,14 @@ export function routeNextLine(
   if (!route || !/^[A-Z]{3}$/.test(route.origin) || !/^[A-Z]{3}$/.test(route.destination)) {
     return "";
   }
+  // An odds answer is beaten on its route by its own leg's figure, where it has one.
+  const own = ctx.dayLegs?.find(
+    (l) => l.odds && l.origin === route.origin && l.destination === route.destination
+  )?.odds?.p;
   const n =
-    "no" in answer ? route.flights.length : route.flights.filter((f) => f.p > answer.odds).length;
+    "no" in answer
+      ? route.flights.length
+      : route.flights.filter((f) => f.p > (own ?? answer.odds)).length;
   if (n === 0) return "";
   const path = `/route-planner/${route.origin}/${route.destination}${route.date ? `?date=${encodeURIComponent(route.date)}` : ""}`;
   const flights = `${n === 1 ? "the" : fmt(n)} ${route.origin} → ${route.destination} flight${n === 1 ? "" : "s"}`;
@@ -582,6 +591,24 @@ export function routeNextLine(
       ? `See ${flights} likely to have Starlink`
       : `See ${flights} with better Starlink odds`;
   return ` <p data-route-next="${"no" in answer ? "no" : "odds"}" class="mt-3 text-sm"><a href="${esc(path)}" rel="nofollow" class="text-accent hover:underline">${esc(text)}</a></p>`;
+}
+
+/**
+ * Under an odds answer for a number that flies more than one leg, each leg's
+ * own figure, linked to its page: the legs can fly different aircraft, so the
+ * number's figure may fit none of them.
+ */
+function legOddsHtml(ctx: AnswerContext): string {
+  const legs = (ctx.dayLegs ?? []).filter((l) => l.odds);
+  if (legs.length < 2) return "";
+  const items = legs
+    .map((l) => {
+      const href = `/check-flight/${encodeURIComponent(ctx.flightNumber)}/${encodeURIComponent(ctx.date)}?origin=${encodeURIComponent(l.origin)}&destination=${encodeURIComponent(l.destination)}`;
+      const odds = l.odds as NonNullable<DayLeg["odds"]>;
+      return `<li><a href="${esc(href)}" rel="nofollow" class="text-accent hover:underline">${esc(pairLabel(l))}</a>: ${esc(flightPhrase(odds.p, odds.n))}</li>`;
+    })
+    .join(" ");
+  return ` <div data-leg-odds class="mt-3"><h3 class="text-sm font-semibold text-primary">Each leg can fly a different plane</h3> <ul class="mt-1 space-y-1 text-sm text-secondary">${items}</ul></div>`;
 }
 
 /** Anchor of the calendar offer, for links from the undated flight page. */
@@ -998,7 +1025,7 @@ function answerCard(body: CheckFlightBody, ctx: AnswerContext): FlightAnswer {
   // A type rule's headline is the whole answer; the API's sentence would repeat it.
   const detail = typeRule
     ? ""
-    : `${probabilityBar(pred.probability, tone, n)} <p class="mt-3 text-sm text-secondary">${esc(basis)} ${esc(note)}</p>`;
+    : `${probabilityBar(pred.probability, tone, n)} <p class="mt-3 text-sm text-secondary">${esc(basis)} ${esc(note)}</p>${legOddsHtml(ctx)}`;
   const next = typeRule ? "" : routeNextLine(ctx, { odds: pred.probability });
   const html = card(tone, headline, `${detail}${next}${watchRow(ctx, false)}`);
   return typeRule
