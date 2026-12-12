@@ -346,7 +346,7 @@ import {
 import Page, { buildContentStats } from "../components/page";
 import { pageStamp } from "../components/page-stamp";
 import { PassengerBanner } from "../components/passenger-banner";
-import { assignmentCounts, bestOddsRow, upcomingStarlink } from "../components/route-flights-copy";
+import { bestOddsRow, upcomingStarlink } from "../components/route-flights-copy";
 import RoutePage from "../components/route-page";
 import RoutePlannerPage, { type PlannerSearch } from "../components/route-planner-page";
 import { BASEMAP_SVG } from "../components/routes-map/basemap-svg";
@@ -6463,6 +6463,11 @@ export function routeMetaDescription(
   );
 }
 
+/** Whether any row's odds rest on the airline's own chart, whose planes we
+ * can't all name: a "none" then speaks only for the planes we know have it. */
+const chartHedged = (board: RouteFlightBoard): boolean =>
+  board.flights.some((f) => f.fleet_share || f.flown_share);
+
 function routeDescription(
   cfg: AirlineConfig,
   board: RouteFlightBoard,
@@ -6484,14 +6489,14 @@ function routeDescription(
           : shown[0];
     return `${cfg.shortName} has flown ${pair} as ${list}. No nonstop seen in the past week.`;
   }
-  const nonstops = `${n === 1 ? "the" : `all ${fmt(n)}`} ${cfg.shortName} ${pair} nonstop${n === 1 ? "" : "s"}`;
+  const nonstops = `${n === 1 ? "the" : n === 2 ? "both" : `all ${fmt(n)}`} ${cfg.shortName} ${pair} nonstop${n === 1 ? "" : "s"}`;
   const odds = `Starlink odds for ${nonstops} seen in the past week.`;
   if (board.date) return odds;
   const assigned = upcomingStarlink(board);
   if (assigned.length === 0) {
-    const none =
-      assignmentCounts(board).other === 0 ? "a plane assigned yet" : "a Starlink plane assigned";
-    return `${odds} None has ${none} in the next ${DEPARTURE_WINDOW_HOURS} hours.`;
+    const plane = chartHedged(board) ? "known Starlink plane" : "Starlink plane";
+    const none = n === 1 ? `It has no ${plane}` : `None has a ${plane}`;
+    return `${odds} ${none} assigned in the next ${DEPARTURE_WINDOW_HOURS} hours.`;
   }
   const at = zonedDeparture(assigned[0].t, airportTimezone(board.origin));
   const k = assigned.length;
@@ -6503,12 +6508,14 @@ function routeDescription(
  * The route page's first sentence, under its question: the answer an
  * assistant quotes when it fetches the page, and the line a reader takes in
  * before the table. The description's facts, dated by the origin's own day.
- * With no Starlink plane assigned it tells a flight given another plane from
- * one with no plane yet, and names the best odds among the latter, a figure
- * priced by aircraft type included. Where a row's odds rest on the airline's
- * chart, the planes it can't name may still have Starlink, so a "none" speaks
- * only for the planes we know have it. Undated boards only: a board filtered
- * to one day answers for that day in its own rows.
+ * With no Starlink plane assigned it names the best odds among flights with
+ * no plane we see, a figure priced by aircraft type included. It never says
+ * a flight has "no plane yet": the updater follows only the planes we list
+ * as Starlink (and, on Alaska, its mainline roster once a day), so a flight
+ * showing no plane mostly has one we don't follow. Where a row's odds rest on
+ * the airline's chart, the planes it can't name may still have Starlink, so a
+ * "none" speaks only for the planes we know have it. Undated boards only: a
+ * board filtered to one day answers for that day in its own rows.
  */
 export function routeLead(
   cfg: AirlineConfig,
@@ -6535,18 +6542,11 @@ export function routeLead(
     const which = k < n ? `${fmt(k)} of the ${fmt(n)}` : n === 2 ? "both" : `all ${fmt(n)}`;
     return `${asOf}, ${which} ${nonstops} ${k === 1 ? "has" : "have"} a Starlink plane assigned ${window}. The next is ${next}.`;
   }
-  const { other, unassigned } = assignmentCounts(board);
-  const unnamed = board.flights.some((f) => f.fleet_share || f.flown_share);
-  const plane = unnamed ? "known Starlink plane" : "Starlink plane";
-  const head = n === 1 ? `the only ${nonstops} has no` : `none of the ${fmt(n)} ${nonstops} has a`;
-  const yet =
-    unassigned > 0 && other > 0
-      ? `, and ${fmt(unassigned)} of them ${unassigned === 1 ? "has" : "have"} no plane assigned yet`
-      : "";
+  const plane = chartHedged(board) ? "known Starlink plane" : "Starlink plane";
   const none =
-    other === 0
-      ? `${asOf}, ${head} plane assigned yet ${window}.`
-      : `${asOf}, ${head} ${plane} assigned ${window}${yet}.`;
+    n === 1
+      ? `${asOf}, the only ${nonstops} has no ${plane} assigned ${window}.`
+      : `${asOf}, none of the ${fmt(n)} ${nonstops} has a ${plane} assigned ${window}.`;
   const best = bestOddsRow(board);
   if (!best) return none;
   const byType = best.enough_history ? "" : " by aircraft type";

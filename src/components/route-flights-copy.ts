@@ -108,24 +108,6 @@ export function bestOddsRow(board: RouteFlightBoard): RouteFlightRow | null {
   return best;
 }
 
-/** How the board's nonstops stand for the next departure window: a Starlink
- * plane assigned, another plane assigned, or no plane assigned yet. */
-export function assignmentCounts(board: RouteFlightBoard): {
-  starlink: number;
-  other: number;
-  unassigned: number;
-} {
-  let starlink = 0;
-  let other = 0;
-  for (const f of board.flights) {
-    const a = f.assignment;
-    if (!a || a.past) continue;
-    if (a.starlink === "none") other++;
-    else starlink++;
-  }
-  return { starlink, other, unassigned: board.flights.length - starlink - other };
-}
-
 export function boardDek(board: RouteFlightBoard): string {
   const n = board.flights.length;
   const head = `${fmt(n)} ${board.airline} nonstop${n === 1 ? "" : "s"} seen on this route in the past week, best Starlink odds first. ${board.utc_times ? "Times in UTC" : `Times local to ${board.origin}`}.`;
