@@ -18,7 +18,15 @@ import { permalinkFor, readNotAFlight } from "../src/client/flight-search";
 import { splitTypedRoute } from "../src/client/route-planner";
 import { createApp } from "../src/server/app";
 import { typedAirport, typedAirportPair } from "../src/server/typed-dead-ends";
-import { readAirportCode, readRoutePair, readTailShape } from "../src/utils/typed-route";
+import { browserAirportCodes } from "../src/utils/airport-on-record";
+import { airportLocalDate } from "../src/utils/airport-tz";
+import {
+  airportReaderFrom,
+  icaoAirport,
+  readAirportCode,
+  readRoutePair,
+  readTailShape,
+} from "../src/utils/typed-route";
 import { addFleet, addFlight, addPlane, makeFreshDb, readableText, req } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
@@ -242,39 +250,67 @@ describe("the hub's address-bar search", () => {
 });
 
 describe("the hub's flight box, before it asks the flight API", () => {
+  // The codes the hub's bundle carries (bundle.ts), read as its script reads them.
+  const airport = airportReaderFrom(browserAirportCodes());
+
   test("a route goes to the route comparer on the page, or the hub's find box", () => {
-    expect(readNotAFlight("LAX SFO", true)).toEqual({
+    expect(readNotAFlight("LAX SFO", true, airport)).toEqual({
       kind: "compare",
       origin: "LAX",
       destination: "SFO",
     });
-    expect(readNotAFlight("lax to sfo", false)).toEqual({
+    expect(readNotAFlight("lax to sfo", false, airport)).toEqual({
       kind: "go",
       href: "/fleet?q=LAX-SFO",
     });
-    // The comparer takes three letters only; the find box reads K/P.
-    expect(readNotAFlight("KLAX KSFO", true)).toEqual({
+    // K/P codes reach the comparer as the airports they name.
+    expect(readNotAFlight("KLAX KSFO", true, airport)).toEqual({
+      kind: "compare",
+      origin: "LAX",
+      destination: "SFO",
+    });
+    expect(readNotAFlight("PHOG KLAX", false, airport)).toEqual({
       kind: "go",
-      href: "/fleet?q=KLAX-KSFO",
+      href: "/fleet?q=OGG-LAX",
     });
   });
 
   test("a tail goes to the find box, which finds its plane on whichever site tracks it", async () => {
-    expect(readNotAFlight("N1UA", true)).toEqual({ kind: "go", href: "/fleet?q=N1UA" });
-    expect(readNotAFlight("a7-bea", true)).toEqual({ kind: "go", href: "/fleet?q=A7-BEA" });
+    expect(readNotAFlight("N1UA", true, airport)).toEqual({ kind: "go", href: "/fleet?q=N1UA" });
+    expect(readNotAFlight("a7-bea", true, airport)).toEqual({
+      kind: "go",
+      href: "/fleet?q=A7-BEA",
+    });
     const res = await get("/fleet?q=N1UA", HUB);
     expect(res.headers.get("location")).toBe(`https://${UA}/fleet/N1UA`);
   });
 
   test("an airport alone is told what the box takes; flights still go to the API", () => {
-    const said = readNotAFlight("sfo", true, "UA1736");
+    const said = readNotAFlight("sfo", true, airport, "UA1736");
     expect(said?.kind).toBe("say");
     const text = said?.kind === "say" ? readableText(said.html) : "";
     expect(text).toContain("“SFO” looks like an airport code, not a flight.");
     expect(text).toContain("like UA1736; to compare airlines on a route, use the route box below.");
+    expect(readNotAFlight("KSFO", true, airport)?.kind).toBe("say");
     for (const flight of ["UA1736", "ua 1736", "EK776", "AS118", "EI105", "SK1"]) {
-      expect(readNotAFlight(flight, true), flight).toBeNull();
+      expect(readNotAFlight(flight, true, airport), flight).toBeNull();
     }
+  });
+
+  test("only a known airport is called one: words, types and airlines go to the API", () => {
+    for (const typed of ["MAX", "CRJ", "ATR", "KLM", "SAS", "the", "PATH", "PORT", "KATH"]) {
+      expect(readNotAFlight(typed, true, airport), typed).toBeNull();
+    }
+    for (const typed of ["THE CAT", "PATH PORT", "MAX CRJ", "SFO PATH"]) {
+      expect(readNotAFlight(typed, true, airport), typed).toBeNull();
+    }
+  });
+
+  test("a flight coded N and a digit, typed apart, goes to the API, not the find box", () => {
+    for (const typed of ["N8 123", "n4 1234", "N8-123"]) {
+      expect(readNotAFlight(typed, true, airport), typed).toBeNull();
+    }
+    expect(readNotAFlight("N8123", true, airport)).toEqual({ kind: "go", href: "/fleet?q=N8123" });
   });
 });
 
@@ -311,5 +347,217 @@ describe("the route planner's boxes", () => {
       splitTypedRoute(origin, destination);
       expect([origin.value, destination.value], `${o}|${d}`).toEqual([o, d]);
     }
+  });
+});
+
+/**
+ * What #705 still read wrong, by its separate look (12 Dec 2026): four-letter
+ * words read as airports, any three letters called an airport in the hub's
+ * box, a flight coded N and a digit read as a tail, an airport's typed day
+ * dropped, and regional airlines' codes and ship numbers going nowhere.
+ */
+describe("four letters are an airport only where they are its ICAO code", () => {
+  test("K codes in the contiguous US, P codes from the Pacific list", () => {
+    const anywhere = () => true;
+    expect(icaoAirport("SFO", anywhere)).toBe("SFO");
+    expect(icaoAirport("KSFO", anywhere)).toBe("SFO");
+    expect(icaoAirport("KSFO", () => false)).toBeNull();
+    for (const [code, iata] of [
+      ["PHNL", "HNL"],
+      ["PHOG", "OGG"],
+      ["PHKO", "KOA"],
+      ["PAFA", "FAI"],
+      ["PAJN", "JNU"],
+      ["PABE", "BET"],
+      ["PANC", "ANC"],
+      ["PGUM", "GUM"],
+    ] as const) {
+      expect(icaoAirport(code, anywhere), code).toBe(iata);
+    }
+    expect(icaoAirport("PACV", anywhere)).toBe("CDV");
+    for (const word of ["PATH", "PLAN", "PORT", "POST", "PART", "POOL", "PAGE", "PARK"]) {
+      expect(icaoAirport(word, anywhere), word).toBeNull();
+    }
+  });
+
+  test("the server reads words as no airport, and real codes as theirs", () => {
+    for (const word of ["PATH", "PLAN", "PORT", "POST", "PART", "KATH", "KING", "KISS"]) {
+      expect(typedAirport(word), word).toBeNull();
+    }
+    expect(typedAirport("PHOG")).toBe("OGG");
+    expect(typedAirport("PAJN")).toBe("JNU");
+    expect(typedAirport("KORD")).toBe("ORD");
+    expect(typedAirport("KANC")).toBeNull();
+    expect(typedAirport("KHNL")).toBeNull();
+    expect(typedAirportPair("PATH PORT")).toBeNull();
+    expect(typedAirportPair("PHNL KLAX")).toEqual({ origin: "HNL", destination: "LAX" });
+  });
+
+  test("a word in each box is no airport, on every site", async () => {
+    for (const site of [SITES.united, SITES.alaska]) {
+      const host = site.canonicalHost;
+      const { hops, res } = await land(homeBox(site, "path"), host);
+      expect(hops, host).toEqual([]);
+      expect(res.status, host).toBe(404);
+      const text = readableText(await res.text());
+      expect(text, host).toContain("isn't a flight number");
+      expect(text, host).not.toContain("Athens");
+      expect(text, host).not.toContain("departures on record from ATH");
+      expect(findLine(await (await get(fleetFind("PATH"), host)).text()), host).toContain(
+        "Nothing on this site matches"
+      );
+    }
+    expect(findLine(await (await get(fleetFind("PATH"), HUB)).text())).toContain(
+      "Nothing on this site matches"
+    );
+    // A real Pacific code is its airport: Kahului, not Holguín.
+    expect(readableText(await (await get(fleetFind("PHOG"), UA)).text())).toContain(
+      "We have no United departures on record from OGG."
+    );
+  });
+
+  test("a code only the register holds is no airport in a box, alone or paired", async () => {
+    for (const typed of ["THE", "THE CAT"]) {
+      const { res } = await land(homeBox(SITES.united, typed), UA);
+      expect(readableText(await res.text()), typed).toContain("isn't a flight number");
+      expect(findLine(await (await get(fleetFind(typed), HUB)).text()), typed).toContain(
+        "Nothing on this site matches"
+      );
+    }
+  });
+});
+
+describe("a flight coded N and a digit", () => {
+  test("typed apart from its number, it is a flight, not a tail", async () => {
+    expect(readTailShape("N8 123")).toBeNull();
+    expect(readTailShape("N4-1234")).toBeNull();
+    expect(readTailShape("N8123")).toBe("N8123");
+    expect(homeBox(SITES.united, "N8 123")).toBe("/check-flight/N8-123");
+    expect(homeBox(SITES.united, "n4-1234")).toBe("/check-flight/N4-1234");
+    const { hops, res } = await land(homeBox(SITES.united, "N8 123"), UA);
+    expect(hops).toEqual([]);
+    expect(res.status).toBe(404);
+    const text = readableText(await res.text());
+    expect(text).toContain("isn't a United flight number");
+    expect(text).not.toContain("looks like an aircraft tail number");
+  });
+
+  test("run together it keeps the tail's reading, and a tracked tail its page", async () => {
+    expect(homeBox(SITES.united, "N1UA")).toBe("/check-flight/N1UA");
+    expect((await land(homeBox(SITES.united, "N1UA"), UA)).hops).toEqual([`302 ${UA}/fleet/N1UA`]);
+  });
+});
+
+describe("an airport typed with a day", () => {
+  const dayAt = (airport: string, offsetDays: number) =>
+    airportLocalDate(airport, Math.floor(Date.now() / 1000) + offsetDays * 86_400) ?? "";
+
+  test("yesterday, today or tomorrow there, the airport's page shows it", async () => {
+    // Yesterday there is a box's own today, late in the evening further west.
+    for (const offset of [-1, 0, 1]) {
+      const date = dayAt("LAX", offset);
+      const { hops } = await land(homeBox(SITES.united, "LAX", date), UA);
+      expect(hops.at(-1), date).toBe(`302 ${UA}/routes/LAX`);
+    }
+  });
+
+  test("another day keeps the notice, which says what the page shows and links it", async () => {
+    for (const offset of [5, -3]) {
+      const date = dayAt("LAX", offset);
+      const { hops, res } = await land(homeBox(SITES.united, "lax", date), UA);
+      expect(hops, date).toEqual([]);
+      expect(res.status, date).toBe(404);
+      const html = await res.text();
+      const text = readableText(html);
+      expect(text, date).toContain("reads as an airport code");
+      expect(text, date).toContain("lists United departures for today and tomorrow");
+      expect(text, date).toContain("To check a flight that day, enter its number");
+      expect(html, date).toContain(`href="https://${UA}/routes/LAX"`);
+    }
+  });
+
+  test("an airport with nothing here says so, whatever the day", async () => {
+    const { res } = await land(homeBox(SITES.united, "EWR", dayAt("EWR", 5)), UA);
+    expect(readableText(await res.text())).toContain("no United departures on record from EWR");
+  });
+});
+
+describe("a regional airline's code and a ship number", () => {
+  beforeAll(() => {
+    const soon = Math.floor(Date.now() / 1000) + 8 * 3600;
+    addFlight(db, "N2UA", "G74174", "DCA", soon, { arrivalAirport: "EWR" });
+    addFlight(db, "N3UA", "SKW5366", "DEN", soon, { arrivalAirport: "MOT" });
+    db.query("UPDATE united_fleet SET ship_number = '3237' WHERE tail_number = 'N1UA'").run();
+  });
+
+  test("GoJet's G7 number lands on United's flight where we hold it", async () => {
+    for (const typed of ["G74174", "g7 4174", "GJS4174", "G7-4174"]) {
+      const { hops, res } = await land(homeBox(SITES.united, typed), UA);
+      expect(hops.at(-1), typed).toBe(`302 ${UA}/check-flight/UA4174`);
+      expect(res.status, typed).toBe(200);
+    }
+    const dated = await land(homeBox(SITES.united, "G74174", "2026-12-20"), UA);
+    expect(dated.hops.at(-1)).toBe(`302 ${UA}/check-flight/UA4174/2026-12-20`);
+    // The fleet box sends it the same way.
+    const { hops } = await land(fleetFind("G7 4174"), UA);
+    expect(hops.at(-1)).toBe(`302 ${UA}/check-flight/UA4174`);
+  });
+
+  test("a SkyWest number lands only where United's own rows hold it", async () => {
+    const { hops } = await land(homeBox(SITES.united, "SKW5366"), UA);
+    expect(hops.at(-1)).toBe(`302 ${UA}/check-flight/UA5366`);
+    // Held nowhere: SkyWest flies for Alaska too, so the number is offered as
+    // what it is if it's United's, never sent there.
+    const unheld = await land(homeBox(SITES.united, "SKW5999"), UA);
+    expect(unheld.hops).toEqual([]);
+    const html = await unheld.res.text();
+    expect(readableText(html)).toContain("flies for United and for other airlines");
+    expect(html).toContain('href="/check-flight/UA5999"');
+  });
+
+  test("a G7 number we don't hold offers United's number, as a link", async () => {
+    const { hops, res } = await land(homeBox(SITES.united, "G7 9999"), UA);
+    expect(hops).toEqual([]);
+    expect(res.status).toBe(404);
+    const html = await res.text();
+    expect(readableText(html)).toContain(
+      "uses the code of a regional airline that flies for United"
+    );
+    expect(html).toContain('href="/check-flight/UA9999"');
+    const dated = await land(homeBox(SITES.united, "G7 9999", "2026-12-20"), UA);
+    expect(await dated.res.text()).toContain('href="/check-flight/UA9999/2026-12-20"');
+  });
+
+  test("a regional code is no other site's flight", async () => {
+    const { hops } = await land(homeBox(SITES.alaska, "G74174"), AS);
+    expect(hops).toEqual([]);
+  });
+
+  test("a ship number, with its # or the word, lands on its plane", async () => {
+    for (const typed of ["#3237", "ship 3237", "Ship #3237", "ship no. 3237"]) {
+      const { hops } = await land(homeBox(SITES.united, typed), UA);
+      expect(hops, typed).toEqual([`302 ${UA}/fleet/N1UA`]);
+      const fleet = await get(fleetFind(typed), UA);
+      expect(fleet.headers.get("location"), typed).toBe(`https://${UA}/fleet/N1UA`);
+    }
+    // Bare digits are still a flight number.
+    const bare = await land(homeBox(SITES.united, "3237"), UA);
+    expect(bare.hops).toEqual([]);
+    expect(bare.res.status).toBe(200);
+  });
+
+  test("a ship number no plane carries says how to find the plane", async () => {
+    const { res } = await land(homeBox(SITES.united, "ship 9999"), UA);
+    expect(res.status).toBe(404);
+    const text = readableText(await res.text());
+    expect(text).toContain("reads as a ship number");
+    expect(text).toContain("tail number, which starts with N");
+    expect(findLine(await (await get(fleetFind("#9999"), UA)).text())).toContain(
+      "No United plane we track carries ship number 9999."
+    );
+    // Alaska's fleet has no ship numbers: the # reads as before.
+    expect(findLine(await (await get(fleetFind("#3237"), AS)).text())).toContain(
+      "Nothing on this site matches"
+    );
   });
 });

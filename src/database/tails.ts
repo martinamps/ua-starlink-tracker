@@ -164,6 +164,20 @@ export function resolveTail(db: Database, airline: string, segment: string): str
   return found ? tail : null;
 }
 
+/** The tail a ship number names (United's own fleet number: 4041 is
+ * N841UA), as the fleet sync stores it; null when no plane of the airline
+ * carries it. Three digits read as four with a leading zero. */
+export function resolveShip(db: Database, airline: string, ship: string): string | null {
+  if (!/^\d{1,4}$/.test(ship)) return null;
+  const row = db
+    .query(
+      `SELECT tail_number FROM united_fleet WHERE ship_number = ?1 AND airline = ?2
+       ORDER BY tail_number LIMIT 1`
+    )
+    .get(ship.padStart(4, "0"), airline) as { tail_number: string } | null;
+  return row?.tail_number ?? null;
+}
+
 export interface TailListing {
   aircraft: string | null;
   operated_by: string | null;

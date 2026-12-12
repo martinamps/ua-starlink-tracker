@@ -64,6 +64,7 @@ import {
   permalinkCarrier,
   permalinkFlightNumber,
   stripFlightNumberZeros,
+  zeroPaddedVariants,
 } from "../airlines/flight-number";
 import { freeTermsFlying, freeTermsLatest } from "../airlines/free-terms";
 import { brandAnchor } from "../airlines/group-brands";
@@ -143,6 +144,7 @@ import ChartTimelinePage, {
   shareWords,
 } from "../components/chart-timeline-page";
 import { storedMainlineEvidence } from "../database/airline-count";
+import { nextLocalDay } from "../database/airports";
 import { utcDay } from "../database/chart-bounds";
 
 import {
@@ -449,6 +451,7 @@ import {
   airportLocalDate,
   airportTimezone,
   flightDateWindow,
+  isHandPlacedAirport,
   isHandPlacedAirportPair,
   isRealIsoDate,
   secondsToFirstLocalMidnight,
@@ -554,10 +557,13 @@ import {
   longNumberDigits,
   lookalikeFlight,
   looksLikeAFlight,
+  nDigitFlight,
+  operatorFlight,
   trackedAirlinesLink,
   typedAirport,
   typedAirportPair,
   typedFlight,
+  typedShip,
   typedTail,
 } from "./typed-dead-ends";
 import { unheldBeforeLead } from "./unheld-departures";
@@ -5447,25 +5453,34 @@ function flightPageMeta(
  * and the page self-canonicalizes so its noindex lands on the URL it is actually about. */
 function invalidFlightMeta(
   ctx: RequestContext,
-  { reason, numberNote }: Pick<InvalidFlightQuery, "reason" | "numberNote">
+  {
+    reason,
+    numberNote,
+    place,
+    operatedAs,
+  }: Pick<InvalidFlightQuery, "reason" | "numberNote" | "place" | "operatedAs">
 ): PageMeta {
   const pinned = tenantConfig(ctx.tenant);
   const short = pinned?.shortName;
   const carrier = short ? `${short} ` : "";
   const a = article(carrier || "flight");
   const lead =
-    numberNote && pinned
+    (numberNote || operatedAs) && pinned
       ? `Look This Flight Up by Its ${pinned.iata} Number`
       : reason === "other-carrier"
         ? `Not ${a} ${carrier}Flight Number`
         : reason === "tail"
           ? `Not ${a} ${carrier}Aircraft We Track`
-          : reason === "place"
-            ? `No ${carrier}Flights on Record There`
-            : "Not a Flight Number";
+          : reason === "place" && place?.board
+            ? `${place.codes[0]} Departures Show Today and Tomorrow`
+            : reason === "place"
+              ? `No ${carrier}Flights on Record There`
+              : reason === "ship"
+                ? `No ${carrier}Plane With That Ship Number`
+                : "Not a Flight Number";
   return {
     siteTitle: `${lead} — Check ${a} ${carrier}Flight for Starlink`,
-    siteDescription: `${numberNote ? numberNote : reason === "other-carrier" ? `That isn't ${a} ${carrier}flight number.` : reason === "tail" ? `That tail number isn't one of the ${carrier}aircraft we track.` : reason === "place" ? `We have no ${carrier}flights on record there.` : "That isn't a flight number."} Enter a flight number and date to check whether your aircraft has free Starlink Wi-Fi.`,
+    siteDescription: `${numberNote ? numberNote : operatedAs ? `That is a regional airline's code; the ${carrier}number is usually ${operatedAs.flight}.` : reason === "other-carrier" ? `That isn't ${a} ${carrier}flight number.` : reason === "tail" ? `That tail number isn't one of the ${carrier}aircraft we track.` : reason === "place" && place?.board ? `The airport's page lists ${carrier}departures for today and tomorrow.` : reason === "place" ? `We have no ${carrier}flights on record there.` : reason === "ship" ? `We hold no ${carrier}plane with that ship number.` : "That isn't a flight number."} Enter a flight number and date to check whether your aircraft has free Starlink Wi-Fi.`,
     keywords: `check ${carrier.toLowerCase()}flight starlink, does my flight have starlink`,
     ogTitle: lead,
     ogDescription: `Enter ${a} ${carrier}flight number and date to check for Starlink Wi-Fi.`,
@@ -5843,7 +5858,14 @@ function typedOnCheckFlight(
   | Response
   | Pick<
       InvalidFlightQuery,
-      "reason" | "elsewhere" | "didYouMean" | "tooManyDigits" | "numberNote" | "place"
+      | "reason"
+      | "elsewhere"
+      | "didYouMean"
+      | "tooManyDigits"
+      | "numberNote"
+      | "place"
+      | "ship"
+      | "operatedAs"
     >
   | null {
   // Flight 0 is the plain not-a-flight-number 404 under every spelling, never
@@ -5867,7 +5889,32 @@ function typedOnCheckFlight(
   // here keeps the notice, which names the code).
   const place = typedPlace(ctx, raw, date);
   if (place?.kind === "go") return redirect(place.href, place.permanent ? 301 : 302);
-  if (place) return { reason: "place", place: { kind: place.place, codes: place.codes } };
+  if (place) {
+    const { board } = place;
+    return { reason: "place", place: { kind: place.place, codes: place.codes, board } };
+  }
+  const ship = typedShip(pinned, raw);
+  if (ship) {
+    const tail = ctx.reader.resolveShip(ship);
+    const url = tail && tailAnswerUrl(ctx, tail);
+    if (url) return redirect(url);
+    if (!tail) return { reason: "ship", ship };
+  }
+  // A regional airline's own number (GoJet's G74174) is the site's flight
+  // when a stored flight carries that spelling: 302, as what is stored moves.
+  const operated = operatorFlight(pinned, raw);
+  if (operated && ctx.reader.flightNumberHasData(zeroPaddedVariants(operated.spellings))) {
+    const path = `/check-flight/${operated.flight}${datePath}`;
+    return redirect(`https://${ctx.site.canonicalHost}${path}${ctx.url.search}`, 302);
+  }
+  if (operated) {
+    const href = `/check-flight/${operated.flight}${datePath}`;
+    return {
+      reason: "other-carrier",
+      operatedAs: { flight: operated.flight, href, sole: operated.sole },
+    };
+  }
+  if (nDigitFlight(raw)) return { reason: "other-carrier" };
   const meant = lookalikeFlight(pinned, raw);
   if (meant) return { reason: "other-carrier", didYouMean: meant };
   const flight = typedFlight(raw);
@@ -5896,7 +5943,14 @@ function notAFlightQuery(
   raw: string | null,
   typed: Pick<
     InvalidFlightQuery,
-    "reason" | "elsewhere" | "didYouMean" | "tooManyDigits" | "numberNote" | "place"
+    | "reason"
+    | "elsewhere"
+    | "didYouMean"
+    | "tooManyDigits"
+    | "numberNote"
+    | "place"
+    | "ship"
+    | "operatedAs"
   > | null
 ): InvalidFlightQuery {
   const query = echoQuery(raw);
@@ -5913,7 +5967,7 @@ function notAFlightQuery(
       ? { airportCode: query.toUpperCase() }
       : {}),
     ...typed,
-    ...(typed?.reason === "other-carrier" && !typed.elsewhere
+    ...(typed?.reason === "other-carrier" && !typed.elsewhere && !typed.operatedAs
       ? { elsewhere: trackedAirlinesLink() }
       : {}),
   };
@@ -6125,7 +6179,8 @@ const checkFlightPage: Handler = async (ctx) => {
         query: fn,
         reason: "other-carrier",
         airportHint: false,
-        elsewhere: trackedAirlinesLink(),
+        // A regional airline's code offers the site's own number instead.
+        ...(typed && "operatedAs" in typed ? {} : { elsewhere: trackedAirlinesLink() }),
         ...typed,
       });
     }
@@ -6824,16 +6879,25 @@ function plannerSearchUrl(
  */
 type TypedPlace =
   | { kind: "go"; href: string; permanent: boolean }
-  | { kind: "none"; place: "route" | "airport"; codes: string[] };
+  | {
+      kind: "none";
+      place: "route" | "airport";
+      codes: string[];
+      /** An airport's board, for a typed day it doesn't cover. */
+      board?: { href: string; date: string };
+    };
 
 function typedPlace(ctx: RequestContext, raw: string, date: string | null): TypedPlace | null {
   const here = `https://${ctx.site.canonicalHost}`;
   const pair = typedAirportPair(raw);
   if (pair) {
     const { origin, destination } = pair;
-    const unflown = readRoutePair(raw, false)
-      ? ({ kind: "none", place: "route", codes: [origin, destination] } as const)
-      : null;
+    // Said to have no flights only between airports someone placed by hand:
+    // the register holds a code for most three-letter words ("THE CAT").
+    const unflown =
+      readRoutePair(raw, false) && isHandPlacedAirportPair(origin, destination)
+        ? ({ kind: "none", place: "route", codes: [origin, destination] } as const)
+        : null;
     if (isHubSite(ctx)) {
       return hubRouteHasData(ctx.getReader, origin, destination)
         ? { kind: "go", href: `${here}/routes/${origin}-${destination}`, permanent: true }
@@ -6854,14 +6918,26 @@ function typedPlace(ctx: RequestContext, raw: string, date: string | null): Type
   }
   const airport = typedAirport(raw);
   if (!airport) return null;
+  const board = guessedAirportPage(ctx, airport);
+  // The board shows the airport's today and tomorrow. Another typed day would
+  // be dropped on the hop, so the box says so and links the board instead.
+  // Its yesterday hops too: a box's own today, typed late in the evening
+  // west of the airport, is already the airport's yesterday.
+  if (board && date && isRealIsoDate(date)) {
+    const nowSec = unixNow();
+    const shown = [nowSec - 86_400, nowSec].map((t) => airportLocalDate(airport, t));
+    if (!shown.includes(date) && date !== nextLocalDay(airport, nowSec)) {
+      return { kind: "none", place: "airport", codes: [airport], board: { href: board, date } };
+    }
+  }
   const page =
-    guessedAirportPage(ctx, airport) ??
+    board ??
     (!isHubSite(ctx) && ctx.site.features.routePlannerPage && ctx.reader.airportHasData(airport)
       ? `${here}/route-planner?${new URLSearchParams({ origin: airport })}`
       : null);
-  return page
-    ? { kind: "go", href: page, permanent: false }
-    : { kind: "none", place: "airport", codes: [airport] };
+  if (page) return { kind: "go", href: page, permanent: false };
+  // A code only the register places reads as no airport: as often a word.
+  return isHandPlacedAirport(airport) ? { kind: "none", place: "airport", codes: [airport] } : null;
 }
 
 const routePlannerPage: Handler = (ctx) => {
@@ -7129,6 +7205,12 @@ function renderFleet(
             tailAnswerHref(ctx.site, tail, data.allTails.find((t) => t.tail === tail)?.airline) ??
             `/fleet#t-${tail}`,
           place: (typed) => typedPlace(ctx, typed, null),
+          ship: (typed) => {
+            const ship = cfg && typedShip(cfg, typed);
+            if (!ship) return null;
+            const tail = ctx.reader.resolveShip(ship);
+            return { ship, href: tail && tailAnswerUrl(ctx, tail) };
+          },
         });
   if (search?.kind === "go") {
     const href = search.href.startsWith("/")

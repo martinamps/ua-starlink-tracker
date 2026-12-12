@@ -89,6 +89,13 @@ function Answer({
       </p>
     );
   }
+  if (result.reason === "ship") {
+    return (
+      <p id="fleet-search-result" data-miss="" className="mt-4 text-sm text-secondary">
+        {`No ${airline ? `${airline} ` : ""}plane we track carries ship number ${result.ship}. Flight trackers such as FlightAware show each flight's tail number, which starts with N: type that here.`}
+      </p>
+    );
+  }
   if (result.reason === "listed_only") {
     return (
       <p id="fleet-search-result" className="mt-4 text-sm text-secondary">

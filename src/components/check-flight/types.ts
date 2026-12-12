@@ -190,10 +190,24 @@ export interface FlightFacts {
 export interface InvalidFlightQuery {
   query: string | null;
   /** "tail": a registration, and not one of this site's aircraft. "place":
-   * a route or an airport, read, that this site has no flights on record for. */
-  reason: "not-a-flight-number" | "other-carrier" | "tail" | "place";
-  /** For "place": what the text was read as, and its codes (IATA). */
-  place?: { kind: "route" | "airport"; codes: string[] };
+   * a route or an airport, read, that this site has no flights on record for,
+   * or an airport whose board doesn't cover the typed day. "ship": a ship
+   * number no plane of ours carries. */
+  reason: "not-a-flight-number" | "other-carrier" | "tail" | "place" | "ship";
+  /** For "place": what the text was read as, and its codes (IATA); `board`,
+   * the airport's page, when it has one but not for the typed `date`. */
+  place?: {
+    kind: "route" | "airport";
+    codes: string[];
+    board?: { href: string; date: string };
+  };
+  /** For "ship": the digits read. */
+  ship?: string;
+  /** A regional airline's own code for this site's flight (G74174), with no
+   * stored flight under it: the site's number with the same digits and its
+   * page (the typed day kept), offered as a link. `sole` when no other airline
+   * we track flies under that code, so the number is surely the site's. */
+  operatedAs?: { flight: string; href: string; sole: boolean };
   airportHint: boolean;
   /** Another airline's flight: the page of ours that answers it or lists who we track. */
   elsewhere?: FlightElsewhere;

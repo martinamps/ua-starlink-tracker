@@ -227,6 +227,7 @@ import {
   getTailRecentFlights,
   getTailRecord,
   getTailUpcomingFlights,
+  resolveShip,
   resolveTail,
 } from "./tails";
 
@@ -463,6 +464,8 @@ export interface ScopedReader {
   // /fleet/{tail}
   /** A typed tail (any case, with or without the N) as the airline stores it; null when it has none. */
   resolveTail(segment: string): string | null;
+  /** The tail a ship number names (4041 → N841UA); null when none does. */
+  resolveShip(ship: string): string | null;
   getTailRecord(tail: string): TailRecord | null;
   /** Each tail's newest check, as its page's "Latest check" row dates it. */
   getLastCheckTimes(tails: readonly string[]): Map<string, number>;
@@ -880,6 +883,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getAirportDayCounts: () => airportDayMemo("", () => getAirportDayCounts(db, soleAirline())),
 
     resolveTail: (segment) => resolveTail(db, soleAirline(), segment),
+    resolveShip: (ship) => resolveShip(db, soleAirline(), ship),
     getTailRecord: (tail) => getTailRecord(db, soleAirline(), tail),
     getLastCheckTimes: (tails) => getLastCheckTimes(db, soleAirline(), tails),
     getLastAttempts: (tails) => getLastAttempts(db, soleAirline(), tails),
