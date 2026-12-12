@@ -3,7 +3,7 @@ import type { RouteFlightBoard } from "../api/route-flights";
 import { airportWithCode, routePairLabel } from "../utils/airport-places";
 import { routePlannerPath } from "../utils/airport-renames";
 import type { Link } from "./layout";
-import { Chip, LINK, PageHeader, PageShell, Section } from "./layout";
+import { ButtonLink, Chip, LINK, PageHeader, PageShell, Section } from "./layout";
 import {
   type RouteOutlookView,
   countSentence,
@@ -11,7 +11,8 @@ import {
   followSentence,
 } from "./outlook-copy";
 import { RouteFlightsSection } from "./route-flights";
-import { fmt, monthYear, pct } from "./ui/format";
+import { upcomingStarlink } from "./route-flights-copy";
+import { fmt, monthYear, pct, probTier } from "./ui/format";
 import { Meter } from "./ui/meter";
 
 interface RoutePageProps {
@@ -83,6 +84,42 @@ function RouteOutlookSection({ outlook }: { outlook: RouteOutlookView }) {
   );
 }
 
+/**
+ * A board with nonstops, none of them likely to have Starlink: no Starlink
+ * plane assigned to a coming departure, and no row's odds in the likely tier.
+ * There a traveller's next question is whether a connection does better.
+ */
+export function noLikelyNonstop(board: RouteFlightBoard): boolean {
+  return (
+    board.flights.length > 0 &&
+    upcomingStarlink(board).length === 0 &&
+    !board.flights.some((f) => f.probability !== null && probTier(f.probability) === "likely")
+  );
+}
+
+/**
+ * On a phone, where no nonstop is likely, the way to connections comes
+ * straight after the answer. The page's own link to them sits under the
+ * board and the month list, about two screens down at 390 px, and a reader
+ * told "none" mostly stops there. It keeps the board's day, which the
+ * planner reads. From `sm` up the page is drawn as before.
+ */
+function PhoneConnections({ board, href }: { board: RouteFlightBoard; href: string }) {
+  if (!noLikelyNonstop(board)) return null;
+  const dated = board.date ? `${href}&date=${board.date}` : href;
+  return (
+    <div id="phone-connections" className="mx-auto mb-6 w-full max-w-3xl text-center sm:hidden">
+      <p className="text-sm text-secondary text-pretty">
+        None of these nonstops is likely to have Starlink. The planner ranks connections by how much
+        of the trip is on Starlink.
+      </p>{" "}
+      <ButtonLink href={dated} variant="secondary" wrap className="mt-2 min-h-11 w-full">
+        Compare connections
+      </ButtonLink>
+    </div>
+  );
+}
+
 /** /route-planner/{origin}/{destination}: the nonstop board, every number
  * flown on the pair, then the way back. */
 export default function RoutePage({
@@ -104,15 +141,13 @@ export default function RoutePage({
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
       <PageHeader title={`Which ${pair} flights have Starlink?`} dek={lead ?? undefined} />
-
+      <PhoneConnections board={board} href={plannerHref} />{" "}
       <RouteFlightsSection
         board={board}
         path={routePlannerPath(origin, destination)}
         plannerHref={plannerHref}
       />
-
       {outlook && <RouteOutlookSection outlook={outlook} />}
-
       {flightNumbers.length > 0 && (
         <Section id="flight-numbers" title="All flight numbers on this route">
           <div className="flex flex-wrap gap-1.5">
@@ -124,7 +159,6 @@ export default function RoutePage({
           </div>
         </Section>
       )}
-
       <section className="relative mx-auto mb-8 w-full max-w-3xl text-center">
         <p className="text-sm text-secondary">
           {reverseLinkable && (
