@@ -148,6 +148,7 @@ export interface FlightFacts {
    * Set only where the answer is priced by the airline's chart. */
   starlinkFlown?: {
     tail: string;
+    airline: string;
     aircraftType: string | null;
     flightNumber: string;
     depDate: string;
