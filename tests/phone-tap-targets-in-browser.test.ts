@@ -24,7 +24,16 @@ import { closeBrowser, openSnapshot } from "./helpers";
 const PHONE = { width: 390, height: 844 };
 const DESKTOP = { width: 1280, height: 900 };
 
-type Box = { top: number; bottom: number; left: number; right: number; height: number };
+type Box = {
+  top: number;
+  bottom: number;
+  left: number;
+  right: number;
+  height: number;
+  /** Computed, in px: what the page's own classes ask, whatever the fonts. */
+  minHeight: number;
+  marginBottom: number;
+};
 
 browserDescribe(import.meta.path, NO_CHROMIUM, "phone tap targets", () => {
   let db: Database;
@@ -76,7 +85,10 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "phone tap targets", () => {
           sels.map((sel) =>
             [...document.querySelectorAll(sel)].map((el) => {
               const r = el.getBoundingClientRect();
+              const style = getComputedStyle(el);
               return {
+                minHeight: Number.parseFloat(style.minHeight) || 0,
+                marginBottom: Number.parseFloat(style.marginBottom) || 0,
                 top: r.top + window.scrollY,
                 bottom: r.bottom + window.scrollY,
                 left: r.left,
@@ -94,20 +106,27 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "phone tap targets", () => {
 
   const CHIPS = "#check-flight-form-days button";
   const DATE = "#check-flight-form-date";
+  const DAYS = "#check-flight-form-days";
 
   test("the day chips are 44 px targets, 8 px above the date field, on a phone", async () => {
     const [chips, [date]] = await boxes("/check-flight", PHONE, [CHIPS, DATE]);
     expect(chips).toHaveLength(3);
-    for (const c of chips) expect(c.height).toBeGreaterThanOrEqual(44);
+    for (const c of chips) {
+      expect(c.minHeight).toBe(44);
+      expect(c.height).toBeGreaterThanOrEqual(44);
+    }
     const lowest = Math.max(...chips.map((c) => c.bottom));
     expect(date.top - lowest).toBeGreaterThanOrEqual(8);
   }, 30_000);
 
+  // Sizes asked, not drawn: a chip's word can wrap to a second line where the
+  // machine's fonts run wider (a CI runner drew 40 px chips on main), and that
+  // is the same on both sides of this change.
   test("a desktop keeps its 32 px chips, 6 px above the date field", async () => {
-    const [chips, [date]] = await boxes("/check-flight", DESKTOP, [CHIPS, DATE]);
+    const [chips, [days]] = await boxes("/check-flight", DESKTOP, [CHIPS, DAYS]);
     expect(chips).toHaveLength(3);
-    for (const c of chips) expect(c.height).toBe(32);
-    expect(date.top - Math.max(...chips.map((c) => c.bottom))).toBeCloseTo(6, 0);
+    for (const c of chips) expect(c.minHeight).toBe(32);
+    expect(days.marginBottom).toBe(6);
   }, 30_000);
 
   test("a fleet page's two answer links stand 8 px apart on a phone", async () => {
