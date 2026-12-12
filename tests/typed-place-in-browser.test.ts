@@ -1,0 +1,180 @@
+/**
+ * The search boxes in Chromium, on a phone and a desktop window: what a
+ * traveller types that is no flight number reaches its answer from the box
+ * they typed it in (typed-place.test.ts has the server's half).
+ *
+ * No address is opened. Every request the pages make is answered here by
+ * createApp(db).dispatch, a request for any other host is refused, and the
+ * browser itself resolves no name. Each call has a deadline.
+ *
+ * A redirect answered from a route handler sends Chromium's next hop past
+ * the handler (it fails to resolve, then retries), so a flow that ends in a
+ * redirect is checked on the hop the box's page asked for and what we
+ * answered, which is what the box decides.
+ */
+
+import type { Database } from "bun:sqlite";
+import { afterAll, beforeAll, expect } from "bun:test";
+import { type Browser, type BrowserContext, type Page, chromium } from "playwright";
+import { SITES } from "../src/airlines/registry";
+import { createApp } from "../src/server/app";
+import { CHROMIUM, NO_CHROMIUM, browserDescribe, test } from "./browser";
+import { closeBrowser, openSnapshot } from "./helpers";
+
+const UA = SITES.united.canonicalHost;
+const HUB = SITES.airline.canonicalHost;
+
+const SCREENS = {
+  phone: { width: 390, height: 844, touch: true },
+  desktop: { width: 1280, height: 900, touch: false },
+} as const;
+type Screen = (typeof SCREENS)[keyof typeof SCREENS];
+
+let browser: Browser;
+let db: Database;
+let app: ReturnType<typeof createApp>;
+
+type Hop = { from: string; status: number; to: string | null };
+
+async function open(
+  screen: Screen,
+  host: string,
+  path: string
+): Promise<{
+  page: Page;
+  context: BrowserContext;
+  hops: Hop[];
+}> {
+  const hops: Hop[] = [];
+  const context = await browser.newContext({
+    viewport: { width: screen.width, height: screen.height },
+    hasTouch: screen.touch,
+    isMobile: screen.touch,
+    serviceWorkers: "block",
+  });
+  context.setDefaultTimeout(5_000);
+  context.setDefaultNavigationTimeout(10_000);
+  await context.route("**/*", async (route) => {
+    const url = new URL(route.request().url());
+    if (url.host !== UA && url.host !== HUB) return route.abort();
+    const res = await app.dispatch(
+      new Request(`http://x${url.pathname}${url.search}`, { headers: { Host: url.host } })
+    );
+    // The browser here speaks http; HSTS would upgrade its next request.
+    const headers = Object.fromEntries(
+      [...res.headers].filter(([name]) => name !== "strict-transport-security")
+    );
+    if (route.request().isNavigationRequest()) {
+      hops.push({
+        from: `${url.host}${url.pathname}${url.search}`,
+        status: res.status,
+        to: headers.location ?? null,
+      });
+    }
+    return route
+      .fulfill({ status: res.status, headers, body: Buffer.from(await res.arrayBuffer()) })
+      .catch(() => {});
+  });
+  const page = await context.newPage();
+  await page.goto(`http://${host}${path}`, { waitUntil: "load" });
+  return { page, context, hops };
+}
+
+/** Types into the box as a person does, and sends the form with Enter. */
+async function typeAndSend(page: Page, selector: string, text: string): Promise<void> {
+  await page.locator(selector).first().click();
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type(text, { delay: 10 });
+  await page.keyboard.press("Enter");
+}
+
+/** The redirect the page's navigation got, once it has one. */
+async function redirected(hops: Hop[], to: RegExp): Promise<Hop> {
+  const end = Date.now() + 5_000;
+  while (Date.now() < end) {
+    const hop = hops.find((h) => h.status >= 300 && h.status < 400 && h.to && to.test(h.to));
+    if (hop) return hop;
+    await Bun.sleep(50);
+  }
+  throw new Error(`no redirect to ${to} in ${JSON.stringify(hops)}`);
+}
+
+browserDescribe(import.meta.path, NO_CHROMIUM, "search boxes read what is typed", () => {
+  beforeAll(async () => {
+    db = openSnapshot();
+    app = createApp(db);
+    browser = await chromium.launch({
+      executablePath: CHROMIUM ?? undefined,
+      timeout: 30_000,
+      args: ["--host-resolver-rules=MAP * ~NOTFOUND"],
+    });
+  }, 40_000);
+
+  afterAll(async () => {
+    await closeBrowser(browser);
+    db?.close();
+  });
+
+  for (const [name, screen] of Object.entries(SCREENS)) {
+    test(`${name}: United's flight box takes a route as people type it`, async () => {
+      const { page, context, hops } = await open(screen, UA, "/");
+      try {
+        await typeAndSend(page, "#home-flight-search-number", "ord to lax");
+        const hop = await redirected(hops, /\/route-planner\/ORD\/LAX/);
+        expect(hop.from).toMatch(
+          new RegExp(`^${UA}/check-flight/ORD-LAX(?:/\\d{4}-\\d\\d-\\d\\d)?$`)
+        );
+        // The day the box holds (today, at load) rides along.
+        expect(new URL(hop.to ?? "").pathname + new URL(hop.to ?? "").search).toMatch(
+          /^\/route-planner\/ORD\/LAX(?:\?date=\d{4}-\d\d-\d\d)?$/
+        );
+      } finally {
+        await context.close();
+      }
+    }, 30_000);
+
+    test(`${name}: the planner splits a route typed in one box, and names an empty one`, async () => {
+      const { page, context } = await open(screen, UA, "/route-planner");
+      try {
+        await typeAndSend(page, "#origin", "ORD");
+        await page.waitForFunction(() =>
+          /flying to/.test(document.getElementById("destination-hint")?.textContent ?? "")
+        );
+        expect(await page.locator("#destination").getAttribute("aria-invalid")).toBe("true");
+        await typeAndSend(page, "#origin", "ord to lax");
+        await page.waitForURL(/origin=ORD&destination=LAX/);
+        expect(await page.inputValue("#origin")).toBe("ORD");
+        expect(await page.inputValue("#destination")).toBe("LAX");
+      } finally {
+        await context.close();
+      }
+    }, 30_000);
+
+    test(`${name}: the hub's flight box sends a route to the comparer and a tail to its plane`, async () => {
+      const { page, context, hops } = await open(screen, HUB, "/");
+      try {
+        await typeAndSend(page, "#hub-check-flight-number", "ORD LAX");
+        await page.waitForFunction(
+          () => !document.getElementById("hub-compare-result")?.classList.contains("hidden")
+        );
+        const field = (n: string) => page.inputValue(`#hub-compare-route input[name="${n}"]`);
+        expect([await field("origin"), await field("destination")]).toEqual(["ORD", "LAX"]);
+        expect(await page.textContent("#hub-check-flight-result")).toContain(
+          "comparing airlines on ORD → LAX"
+        );
+
+        await typeAndSend(page, "#hub-check-flight-number", "SFO");
+        await page.waitForFunction(() =>
+          /airport code/.test(document.getElementById("hub-check-flight-result")?.textContent ?? "")
+        );
+
+        await typeAndSend(page, "#hub-check-flight-number", "N130SY");
+        const hop = await redirected(hops, /\/fleet\/N130SY$/);
+        expect(hop.from).toBe(`${HUB}/fleet?q=N130SY`);
+        expect(new URL(hop.to ?? "").host).toBe(UA);
+      } finally {
+        await context.close();
+      }
+    }, 30_000);
+  }
+});

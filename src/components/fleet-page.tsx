@@ -355,6 +355,7 @@ export default function FleetPage({
         value={searchValue}
         registryHref={data.allTails.length > 0 ? `#${TAIL_REGISTRY_ID}` : null}
         typePages={typeLinks.length > 0}
+        airline={site.scope !== "ALL" ? AIRLINES[site.scope].shortName : null}
       />{" "}
       {!scopeCode && (
         <div className={SECTION_WIDE}>

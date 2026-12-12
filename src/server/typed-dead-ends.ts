@@ -25,6 +25,7 @@ import {
 } from "../airlines/registry";
 import type { FlightElsewhere } from "../components/check-flight/types";
 import { airportTimezone } from "../utils/airport-tz";
+import { readAirportCode, readRoutePair } from "../utils/typed-route";
 
 interface TypedFlight {
   cfg: AirlineConfig;
@@ -122,15 +123,27 @@ export function lookalikeFlight(pinned: AirlineConfig, raw: string): string | nu
   return null;
 }
 
-/** Two airport codes run together (IADLAX, IAD-LAX, "IAD to LAX"), each one
- * an airport on record. The caller still checks the pair is flown. */
+/** An airport-shaped code that is an airport on record, as its IATA code: a
+ * K/P ICAO spelling (KSFO, PHNL) only where its last three letters are one,
+ * the rule normalizeAirportCode keeps for the API's legs. */
+function knownAirport(code: string): string | null {
+  const iata = code.length === 4 ? code.slice(1) : code;
+  return airportTimezone(iata) ? iata : null;
+}
+
+/** Two airport codes as people type a route (IADLAX, IAD-LAX, "iad to lax",
+ * "KIAD KLAX", IAD/LAX), each one an airport on record. The caller still
+ * checks the pair is flown. */
 export function typedAirportPair(raw: string): { origin: string; destination: string } | null {
-  const m = raw
-    .trim()
-    .toUpperCase()
-    .match(/^([A-Z]{3})(?:\s*(?:-|–|>|→|\s|\bTO\b)\s*)?([A-Z]{3})$/);
-  if (!m || m[1] === m[2]) return null;
-  return airportTimezone(m[1]) && airportTimezone(m[2])
-    ? { origin: m[1], destination: m[2] }
-    : null;
+  const pair = readRoutePair(raw);
+  if (!pair) return null;
+  const origin = knownAirport(pair.origin);
+  const destination = knownAirport(pair.destination);
+  return origin && destination && origin !== destination ? { origin, destination } : null;
+}
+
+/** One airport code on record, typed alone (SFO, sfo, KSFO), as IATA. */
+export function typedAirport(raw: string): string | null {
+  const code = readAirportCode(raw);
+  return code ? knownAirport(code) : null;
 }

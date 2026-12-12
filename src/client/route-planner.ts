@@ -23,6 +23,7 @@ import {
 } from "../components/ui/format";
 import type { PlanVia } from "../observability/view-words";
 import { orList, placeCodeAirports } from "../utils/airport-aliases";
+import { readRoutePair } from "../utils/typed-route";
 import type { AirportBox, attachAirportBox } from "./airport-picker";
 import { esc } from "./esc";
 import { HINT_ERROR, HINT_PLAIN } from "./hint-classes";
@@ -382,6 +383,10 @@ export function wireAirportNames(
     list.setAttribute("aria-label", list.dataset.label ?? "Matching airports");
     box.setAttribute("aria-describedby", hint.id);
   }
+  // The script now says what a box lacks, under the box: the browser's own
+  // "fill out this field" stopped the form before a route typed whole into
+  // From could be split across the two (splitTypedRoute).
+  form.noValidate = true;
   const attached = new Map<HTMLInputElement, AirportBox>();
   // A code sent before the picker arrived: it must not open a list over the results.
   const sentAsTyped = new Map<HTMLInputElement, string>();
@@ -436,6 +441,14 @@ export function wireAirportNames(
   };
   return async (box) => {
     const typed = box.value.trim();
+    // An empty box sent the form nowhere, and said nothing.
+    if (!typed) {
+      const which = `Enter where you're flying ${box === boxes[0] ? "from" : "to"}: a city or an airport code.`;
+      say(box, which, true);
+      announce(which);
+      box.focus();
+      return null;
+    }
     // Letters shaped like a code that name a city (NYC, typed fast or arriving
     // in the address) are no code: they wait for the list like any name.
     const cityAirports = attached.has(box) ? null : placeCodeAirports(typed);
@@ -481,6 +494,25 @@ export function wireAirportNames(
     box.focus();
     return null;
   };
+}
+
+/**
+ * A route typed whole into one box ("SFO EWR", "sfo to ewr", "KSFO-KEWR"),
+ * with the other box empty: its two codes go one to each box, so the search
+ * runs instead of finding no airport called "SFO EWR". Only codes kept
+ * apart: six letters run together are as often a city (NEWARK).
+ */
+export function splitTypedRoute(origin: HTMLInputElement, destination: HTMLInputElement): void {
+  for (const [box, other] of [
+    [origin, destination],
+    [destination, origin],
+  ]) {
+    const pair = other.value.trim() ? null : readRoutePair(box.value, false);
+    if (!pair) continue;
+    origin.value = pair.origin;
+    destination.value = pair.destination;
+    return;
+  }
 }
 
 /** The answer counts as in view once its top is this far up the screen. */
@@ -564,7 +596,7 @@ export function wireRoutePlanner(): void {
     });
   }
   const search = async (via: PlanVia) => {
-    if (!originInput.value.trim() || !destInput.value.trim()) return;
+    splitTypedRoute(originInput, destInput);
     // One box at a time: a box that needs a choice takes the focus.
     const origin = await codeOf(originInput);
     const dest = origin ? await codeOf(destInput) : null;

@@ -451,10 +451,11 @@ describe("nothing here is a new page", () => {
     }
   });
 
-  test("an airport code or a typo keeps the notice it had", async () => {
+  test("an airport code with no departures here, or a typo, keeps a notice", async () => {
+    // An airport with departures goes to its page (typed-place.test.ts).
     const airport = await page("/check-flight/PHX", UA);
     expect(airport.res.status).toBe(404);
-    expect(airport.body).toContain("Looking for an airport or a route?");
+    expect(noticeOf(airport.body)).toContain("reads as an airport code");
     const typo = await page("/check-flight/UA123X", UA);
     expect(typo.res.status).toBe(404);
     expect(noticeOf(typo.body)).toContain("Try something like");
