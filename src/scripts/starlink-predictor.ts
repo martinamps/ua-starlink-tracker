@@ -4616,6 +4616,9 @@ export interface ReplayedOdds {
   pred: Prediction;
   /** Aircraft families of the draws the figure was priced from, by weight. */
   families: Map<string, number>;
+  /** Which model priced it: the number's sole leg, the number's own history, or
+   * its subfleet's cold prior with no history at all. */
+  path: "leg" | "number" | "cold";
 }
 
 export interface OddsReplay {
@@ -4698,14 +4701,19 @@ export function oddsReplay(reader: ScopedReader, now: number): OddsReplay {
             const w = drawWeight(asOf - d.t, LEG_WEIGHTING);
             families.set(d.family, (families.get(d.family) ?? 0) + w);
           }
-          return { pred: legAsPrediction(leg), families };
+          return { pred: legAsPrediction(leg), families, path: "leg" };
         }
         for (const d of adsbByFlight.get(flightNumber) ?? []) {
           const family = familyOf.get(d.tail_number);
           if (!family || d.first_seen >= asOf || d.first_seen < since) continue;
           families.set(family, (families.get(family) ?? 0) + decay(d.first_seen));
         }
-        return { pred: predict(flightNumber), families };
+        const pred = predict(flightNumber);
+        return {
+          pred,
+          families,
+          path: pred.method === "flight_history_smoothed" ? "number" : "cold",
+        };
       };
     },
   };

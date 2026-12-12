@@ -4,12 +4,19 @@ import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC, unixNow } from "../src/database/sql/windows";
 import {
   CALIBRATION_HORIZONS,
+  type ScoredDeparture,
   bandLabelOf,
+  depthOf,
   formatCalibrationLines,
+  formatLabelLine,
+  formatSplitLines,
   installChance,
+  labelCheck,
   projectOdds,
   replayOdds,
+  runOddsCalibration,
   tabulate,
+  tabulateSplits,
 } from "../src/scripts/odds-calibration";
 import { oddsReplay, predictFlight, predictLegOrFlight } from "../src/scripts/starlink-predictor";
 import { addFleet, addPlane, makeFreshDb, openSnapshot } from "./helpers";
@@ -111,6 +118,8 @@ describe("odds calibration: the replay", () => {
     expect(served.method).toBe("flight_history_smoothed");
     expect(replayed.pred).toEqual(served);
     expect([...replayed.families.keys()]).toEqual(["B737-MAX9"]);
+    expect(replayed.path).toBe("number");
+    expect(oddsReplay(reader, now).at(now)("UA999").path).toBe("cold");
   });
 
   test("a number flying one leg replays that leg's odds, as served", () => {
@@ -129,6 +138,7 @@ describe("odds calibration: the replay", () => {
     const served = predictLegOrFlight(reader, "UA100", null, null, now);
     const replay = oddsReplay(reader, now);
     expect(replay.at(now)("UA100").pred).toEqual(served);
+    expect(replay.at(now)("UA100").path).toBe("leg");
     // The leg's own weighting, not the number's: the leg path was taken.
     expect(served.probability).not.toBeCloseTo(predictFlight(reader, "UA100").probability, 6);
 
@@ -162,6 +172,30 @@ describe("odds calibration: the replay", () => {
       expect(all(h).projectedBrier).toBeLessThan(all(h).brier);
     }
     expect(run.rows.find((r) => r.subfleet === "express" && r.horizon === 3)?.all.n).toBe(0);
+
+    // One type, one path: every departure flew a type its price drew.
+    expect(run.departures.every((d) => d.path === "number" && d.pricedType === "B737-MAX9")).toBe(
+      true
+    );
+    expect(run.departures.every((d) => d.onType)).toBe(true);
+    const splits = tabulateSplits(run.departures);
+    expect(splits.rows.map((r) => r.subfleet)).toEqual(Array(4).fill("mainline"));
+    for (const row of splits.rows) {
+      expect(row.paths.reduce((n, p) => n + p.cell.n, 0)).toBe(14 * FLIGHTS);
+      expect(row.depths.reduce((n, p) => n + p.cell.n, 0)).toBe(14 * FLIGHTS);
+      expect(row.types.map((t) => t.type)).toEqual(["B737-MAX9"]);
+      expect(row.types[0].cell.offType).toBe(0);
+      expect(row.types[0].cell.tails).toBeGreaterThan(FLIGHTS);
+    }
+    // The listing is the only label here, so the log and the listing agree.
+    expect(run.labels?.every((l) => l.logOnUnlisted === 0 && l.logOffListed === 0)).toBe(true);
+  });
+
+  test("the daily run logs the splits beside the table and leaves its numbers alone", async () => {
+    const { db, now } = seeded();
+    const run = await runOddsCalibration(db, "UA", now);
+    const again = await replayOdds(db, "UA", now);
+    expect(run.rows).toEqual(again.rows);
   });
 
   test("no replay outside United, whose sweep and model it reads", async () => {
@@ -178,6 +212,95 @@ describe("odds calibration: the replay", () => {
       expect(d.projected).toBeGreaterThanOrEqual(d.shown);
       expect(d.projected).toBeLessThanOrEqual(1);
     }
+  });
+});
+
+describe("odds calibration: what a band is made of", () => {
+  const dep = (over: Partial<ScoredDeparture> & { tail?: string }) => ({
+    flightNumber: "UA1",
+    subfleet: "mainline" as const,
+    horizon: 3,
+    shown: 0.85,
+    projected: 0.86,
+    flown: 1 as 0 | 1,
+    path: "leg" as const,
+    pricedType: "B737-800",
+    onType: true,
+    draws: 12,
+    tail: "N1",
+    ...over,
+  });
+
+  test("a band splits by path, with the swaps to types the price never drew counted apart", () => {
+    const ds = [
+      dep({ tail: "N1" }),
+      dep({ tail: "N2", flown: 0, onType: false }),
+      dep({ tail: "N3", flown: 0 }),
+      dep({ tail: "N4" }),
+      dep({ path: "number", shown: 0.05, flown: 1, onType: false, pricedType: "B787", draws: 40 }),
+    ];
+    const [row] = tabulateSplits(ds).rows;
+    expect(row.subfleet).toBe("mainline");
+    expect(row.horizon).toBe(3);
+    const leg = row.paths.find((p) => p.path === "leg" && p.band === "80-100%");
+    expect(leg?.cell.n).toBe(4);
+    expect(leg?.cell.flown).toBe(0.5);
+    expect(leg?.cell.offType).toBe(0.25);
+    expect(leg?.cell.onTypeFlown).toBeCloseTo(2 / 3, 10);
+    expect(leg?.cell.tails).toBe(4);
+    // Types need TYPE_LINE_MIN departures for a line.
+    expect(row.types).toEqual([]);
+
+    const lines = formatSplitLines("UA", row);
+    expect(lines).toEqual([
+      "odds-calibration-split UA mainline 3d 0-20% path=number n=1 shown=5.0% flown=100.0% gap=+95.0pt off_type=100.0% on_type_flown=0.0% tails=1",
+      "odds-calibration-split UA mainline 3d 80-100% path=leg n=4 shown=85.0% flown=50.0% gap=-35.0pt off_type=25.0% on_type_flown=66.7% tails=4",
+      "odds-calibration-depth UA mainline 3d 0-20% draws=30+ n=1 shown=5.0% flown=100.0% gap=+95.0pt off_type=100.0% on_type_flown=0.0% tails=1",
+      "odds-calibration-depth UA mainline 3d 80-100% draws=10-29 n=4 shown=85.0% flown=50.0% gap=-35.0pt off_type=25.0% on_type_flown=66.7% tails=4",
+    ]);
+    expect([0, 9, 10, 29, 30, 500].map(depthOf)).toEqual([
+      "0-9",
+      "0-9",
+      "10-29",
+      "10-29",
+      "30+",
+      "30+",
+    ]);
+  });
+
+  test("a priced type with enough departures gets its own line", () => {
+    const ds = Array.from({ length: 120 }, (_, i) =>
+      dep({ tail: `N${i % 30}`, pricedType: "B737 MAX 9", flown: i % 2 === 0 ? 1 : 0 })
+    );
+    const [row] = tabulateSplits(ds).rows;
+    expect(formatSplitLines("UA", row).at(-1)).toBe(
+      "odds-calibration-type UA mainline 3d B737_MAX_9 n=120 shown=85.0% flown=50.0% gap=-35.0pt off_type=0.0%"
+    );
+  });
+
+  test("tail labels: the newest check before the cutoff against the listing", () => {
+    const listedAt = new Map([
+      ["N1", 50],
+      ["N2", 200],
+    ]);
+    const equippedBy = (tail: string, at: number) =>
+      (listedAt.get(tail) ?? Number.POSITIVE_INFINITY) <= at;
+    const obs = [
+      // N1 listed at 50, last checked off at 40: the log calls a listed plane off.
+      { tail_number: "N1", has_starlink: 0, checked_at: 40 },
+      // N2 checked on at 90, listed only at 200: on in the log, unlisted at 100.
+      { tail_number: "N2", has_starlink: 1, checked_at: 90 },
+      // N3 never listed, newest check off; an older check on is overruled.
+      { tail_number: "N3", has_starlink: 1, checked_at: 10 },
+      { tail_number: "N3", has_starlink: 0, checked_at: 20 },
+      // A check after the cutoff is not known then.
+      { tail_number: "N4", has_starlink: 1, checked_at: 150 },
+    ];
+    const l = labelCheck(obs, ["N1", "N2", "N3", "N4", "N5"], equippedBy, 100);
+    expect(l).toEqual({ asOf: 100, checked: 3, logOnUnlisted: 1, logOffListed: 1 });
+    expect(formatLabelLine("UA", { ...l, asOf: 20 * DAY_SEC })).toBe(
+      "odds-calibration-labels UA asof=1970-01-21 checked=3 log_on_unlisted=1 log_off_listed=1"
+    );
   });
 });
 
