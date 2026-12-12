@@ -163,8 +163,13 @@ describe("a check's flight is held only while it names no plane", () => {
     expect(one).toMatchObject({ sample_id: rows[0].id, airline: "UA", flight_number: "UA9876" });
     expect((one.sent_minute as number) % 60).toBe(0);
     expect(Math.abs((one.sent_minute as number) - NOW)).toBeLessThan(120);
-    // The check's own row still holds no flight.
-    expect(JSON.stringify(sample(db, rows[0].id))).not.toContain("9876");
+    // The check's own row still holds no flight. Read field by field: the
+    // whole row as text holds its hour, and 1798761600 (1 Jan 2027) has 9876.
+    const own = Object.entries(sample(db, rows[0].id) as Record<string, unknown>);
+    expect(
+      own.filter(([, v]) => v === 9876 || (typeof v === "string" && v.includes("9876")))
+    ).toEqual([]);
+    expect(own.filter(([k]) => /flight/i.test(k))).toEqual([]);
     db.close();
   });
 });
