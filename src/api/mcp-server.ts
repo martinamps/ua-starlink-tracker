@@ -110,11 +110,9 @@ import {
   joinSentences,
   namesScheduledAircraft,
   noModelConfidence,
-  planItinerary,
   planRoute,
   predictLegOrFlight,
   predictRoute,
-  routeBaseline,
   storedUnreadAircraft,
   subfleetBreakdown,
   unplacedTripEnds,
@@ -1977,7 +1975,7 @@ async function lookupFlightRoutes(
  * Compact inline alternatives renderer. When check_flight/predict_flight_starlink
  * returns low probability, EMBED the actual alternative flights directly instead
  * of telling the agent to call another tool (which they don't reliably follow).
- * Calls planItinerary() for each route segment and returns top-2 per segment.
+ * Calls planRoute() for each route segment and returns top-2 per segment.
  * One tool call → complete answer.
  */
 function buildAlternativesBlock(
@@ -2021,11 +2019,12 @@ function buildAlternativesBlock(
       notes.push(`${segment} is based on last seen route — confirm the flight still flies it.`);
     }
     // One spare so dropping the person's own firm-NO flight still leaves two.
-    const its = planItinerary(reader, r.origin, r.destination, {
+    const plan = planRoute(reader, r.origin, r.destination, {
       maxStops: 2,
       maxItineraries: 3,
       targetDateUnix,
-    })
+    });
+    const its = plan.itineraries
       .filter(
         (it) => !ownFlight || !it.legs.some((l) => l.flight_number === ownFlight.flightNumber)
       )
@@ -2035,7 +2034,7 @@ function buildAlternativesBlock(
     // ORIGINAL flight is usually absent from the planner. Show it anyway: the
     // tradeoff ("nonstop ~16% of 5.7h → connection 87% of 6.6h") is the answer.
     // Its duration comes from the shared baseline so it never reads "~0 / —".
-    const base = routeBaseline(reader, r.origin, r.destination);
+    const base = plan.baseline;
     const observed = r.duration_hours ?? null;
     const durH = base && base.duration_source !== "great_circle" ? base.duration_hours : observed;
     const hours = durH ?? base?.duration_hours ?? null;
@@ -2545,7 +2544,7 @@ function toolPlanStarlinkItinerary(
     return formatCarrierRoute(cfg, reader, origin.toUpperCase(), destination.toUpperCase());
   }
 
-  const { itineraries, empty } = planRoute(reader, origin, destination, {
+  const { itineraries, empty, baseline } = planRoute(reader, origin, destination, {
     maxItineraries: maxResults,
     maxStops,
     targetDateUnix,
@@ -2567,7 +2566,6 @@ function toolPlanStarlinkItinerary(
   // Each itinerary is scored from its legs' own history, never the fleet's share.
   if (itineraries.length > 0) noteAnswer("estimate");
 
-  const baseline = routeBaseline(reader, origin, destination);
   const fmtBaseH = (h: number) => (h >= 1 ? `${h.toFixed(1)}h` : `${Math.round(h * 60)}m`);
   const hasNonstop = baseline !== null && baseline.duration_source !== "great_circle";
   const orig = origin.toUpperCase();
@@ -2586,7 +2584,7 @@ function toolPlanStarlinkItinerary(
     : sparseNonstop
       ? `**Occasional nonstop** (${sparseFlight ?? "United nonstop"}, seen only occasionally — it may not operate on the requested date): ${nonstopStats}`
       : hasNonstop
-        ? `**Nonstop baseline** (${baseline.flight_number ?? "typical nonstop"}): ${nonstopStats}`
+        ? `**Nonstop baseline** (${baseline.flight_number ?? "typical nonstop"}${baseline.established === false ? ", seen once this week — may not be a regular nonstop" : ""}): ${nonstopStats}`
         : `**No United nonstop** ${orig}→${dest} has been observed, so every option connects (straight-line flying time ~${fmtBaseH(baseline.duration_hours)} for reference).`;
 
   // The planner searched nonstops alone for such a trip: say connections went
@@ -2814,7 +2812,10 @@ function toolPredictRouteStarlink(
       f.n_observations === 0
         ? "(unobserved — fleet prior)"
         : confidenceTag(f.n_observations, f.confidence);
-    return `  ${f.flight_number.padEnd(8)} ${fleetTag} (${f.route})  ${pct.padStart(4)}  ${obsNote}`;
+    // The route board's "seen once": a diversion or one-off, listed after the regulars.
+    const once =
+      f.established === false ? "  [seen once this week — may not be a regular nonstop]" : "";
+    return `  ${f.flight_number.padEnd(8)} ${fleetTag} (${f.route})  ${pct.padStart(4)}  ${obsNote}${once}`;
   });
 
   const routeDesc =
