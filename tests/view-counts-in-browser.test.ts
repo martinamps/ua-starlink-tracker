@@ -176,7 +176,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "counts sent by a browser", () =>
         "an estimate",
         "united",
         `/check-flight/UA1932/${FAR}`,
-        { airline: "united", answer: "likely" },
+        { airline: "united", answer: "likely", reason: "none_likely" },
       ],
       ["Alaska's", "alaska", `/check-flight/AS12/${SOON}`, { airline: "alaska", answer: "yes" }],
     ] as const) {
@@ -236,7 +236,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "counts sent by a browser", () =>
         await settle(t.page);
         expect(answers()).toEqual([
           { airline: "united", answer: "yes" },
-          { airline: "united", answer: "likely" },
+          { airline: "united", answer: "likely", reason: "none_likely" },
         ]);
       } finally {
         await t.close();
@@ -323,13 +323,44 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "counts sent by a browser", () =>
       }
     });
 
+    flow("a re-check that draws a no says why its own card has no route line", async () => {
+      const t = await open("united", `/check-flight/UA777/${SOON}`, {
+        recheck: (route) =>
+          route.fulfill({
+            json: {
+              hasStarlink: false,
+              flights: [],
+              fallback: {
+                segments: [
+                  {
+                    tail_number: "N12345",
+                    hasStarlink: false,
+                    origin: "DEN",
+                    destination: "ORD",
+                    verified_wifi: "Viasat",
+                  },
+                ],
+              },
+            },
+          }),
+      });
+      try {
+        await t.page.waitForSelector('#flight-answer [data-tone="no"]');
+        await settle(t.page);
+        // The served odds read no route; the re-check's plane flies one the page never read.
+        expect(answers()).toEqual([{ airline: "united", answer: "no", reason: "other_route" }]);
+      } finally {
+        await t.close();
+      }
+    });
+
     flow("a re-check that brings nothing leaves the count with the answer as sent", async () => {
       const t = await open("united", `/check-flight/UA777/${SOON}`, {
         recheck: (route) => route.fulfill({ status: 503, body: "" }),
       });
       try {
         await settle(t.page);
-        expect(answers()).toEqual([{ airline: "united", answer: "likely" }]);
+        expect(answers()).toEqual([{ airline: "united", answer: "likely", reason: "no_route" }]);
       } finally {
         await t.close();
       }
@@ -348,7 +379,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "counts sent by a browser", () =>
           expect(answers()).toEqual([]);
           await t.page.goto(`${origin.united}/methodology`, { waitUntil: "load" });
           await settle(t.page);
-          expect(answers()).toEqual([{ airline: "united", answer: "likely" }]);
+          expect(answers()).toEqual([{ airline: "united", answer: "likely", reason: "no_route" }]);
         } finally {
           await t.close();
         }

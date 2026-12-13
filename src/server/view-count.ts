@@ -39,6 +39,7 @@ import {
   normalizePlanVia,
   normalizeRouteLineAction,
   normalizeRouteLineAnswer,
+  normalizeRouteLineMiss,
   normalizeScopeTag,
   normalizeScreenWidth,
 } from "../observability/metrics";
@@ -60,12 +61,22 @@ export function readViewLine(
   line: string | null
 ): { counter: string; tags: Record<string, string> } | null {
   const words = (line ?? "").split(" ");
-  const answerLine = words.length === 2 ? normalizeAnswerLine(words[0]) : null;
+  const answerLine =
+    words.length === 2 || words.length === 3 ? normalizeAnswerLine(words[0]) : null;
   if (answerLine) {
     const answer = normalizeAnswerKind(words[1]);
     if (!answer) return null;
     const tags: Record<string, string> = { answer };
     if (answerLine.surface) tags.surface = answerLine.surface;
+    if (words.length === 3) {
+      // Only a dated no or odds answer says why it drew no route line.
+      const reason =
+        !answerLine.surface && (answer === "no" || answer === "likely")
+          ? normalizeRouteLineMiss(words[2])
+          : null;
+      if (!reason) return null;
+      tags.reason = reason;
+    }
     return { counter: COUNTERS.FLIGHT_ANSWER_VIEW, tags };
   }
   if (words[0] === "plan" && words.length === 3) {
@@ -128,6 +139,7 @@ export function readViewLine(
 
 /**
  * POST /static/seen/tap with the body "{answer|nodate|recent} {kind}",
+ * "answer {no|likely} {reason}" (RouteLineMiss),
  * "plan {via} {found}", "next {shown|opened} {no|odds}", "ext {shown|opened}"
  * "{fleet|hangar|likely} {narrow|wide}", "installs {narrow|wide}",
  * "{flchip|flcheck|flfree|flfocus|flsent|flmiss} {narrow|wide}",

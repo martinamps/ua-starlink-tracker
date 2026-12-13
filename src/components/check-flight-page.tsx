@@ -12,6 +12,7 @@ import {
 } from "../client/flight-answer";
 import { type AnswerKind, answerKind } from "../client/view-count";
 import type { PopularFlight } from "../database/database";
+import type { RouteLineMiss } from "../observability/view-words";
 import type { ReportLeg } from "../server/flown-report";
 import { SEATBACK_LIVE_TV_COPY } from "../utils/aircraft-specs";
 import { toIata } from "../utils/airport-code";
@@ -164,6 +165,8 @@ export function answerContext(
     ...(dated.seenAt ? { seenAt: dated.seenAt } : {}),
     ...(dated.assignedLeg ? { assignedLeg: dated.assignedLeg } : {}),
     ...(dated.routeNext?.length ? { routeNext: dated.routeNext } : {}),
+    ...(dated.routeDropped?.length ? { routeDropped: dated.routeDropped } : {}),
+    ...(dated.routeUnread ? { routeUnread: dated.routeUnread } : {}),
   };
 }
 
@@ -374,6 +377,11 @@ export default function CheckFlightPage({
     : answer && dated
       ? answerKind(answer.tone, !!dated.body.error)
       : null;
+
+  // Why a no or odds view drew no route line, sent with its count: a flown
+  // panel stands in for the card and never carries one.
+  const viewMiss: RouteLineMiss | undefined =
+    viewKind === "no" || viewKind === "likely" ? (flown ? "flown" : answer?.routeMiss) : undefined;
 
   // Beside an answer, not an error: the reader who just checked a flight is the
   // one who next searches Google Flights.
@@ -749,6 +757,7 @@ export default function CheckFlightPage({
               ...(dated.leg ? { leg: dated.leg } : {}),
               ...(seen ? { seen } : {}),
               ...(viewKind ? { kind: viewKind } : {}),
+              ...(viewMiss ? { miss: viewMiss } : {}),
             }),
           }}
         />

@@ -792,7 +792,22 @@ and `/api/plan-route` do.
   assigned) other than the one asked, that beats a forecast's own figure;
   so `shown` over the dated `flight_answer.view{answer:no|likely}` (no
   `surface`) is how many answers had a better flight to offer, and `opened`
-  over `shown` the use rate.
+  over `shown` the use rate. A dated no or odds answer on an airline site
+  that drew no line says why on its own view: body
+  `answer no|likely <reason>`, counted as `flight_answer.view`'s `reason`
+  tag, one of `off` (the site has no route planner), `flown` (the date's
+  flown panel stands in for the card), `passed` (the date is over at the
+  origin), `far` (past the route board's window), `failed` (reading the
+  routes threw; its log line is "Route line failed"), `no_route` (the answer
+  has no route to read), `unlisted` (the route has no flights on record),
+  `none_likely` (no other flight on it is rated likely), `not_better` (some
+  are, none beating the answer's own odds) or `other_route` (a no whose
+  plane, found by the live re-check, flies a route the page didn't read).
+  An answer that drew the line, the hub's, and the undated and recent
+  surfaces carry no `reason`. So
+  `sum:starlink.flight_answer.view{answer:no OR answer:likely,!surface:undated,!surface:recent} by {airline,reason}.as_count()`
+  splits the dated misses by rule and site; its `reason` N/A row is the line
+  shown, plus the hub.
 - `fleet_page.view` (tags: `airline`, `part`, `screen`): a fleet list
   (`/fleet`) and its hangar ("Every aircraft", one square per plane), body
   `fleet|hangar narrow|wide`. `part:fleet` is the page on a screen;

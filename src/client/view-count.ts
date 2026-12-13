@@ -23,6 +23,7 @@ import type {
   PlanVia,
   RouteLineAction,
   RouteLineAnswer,
+  RouteLineMiss,
   ScreenWidth,
 } from "../observability/view-words";
 import {
@@ -139,9 +140,14 @@ function send(line: string): void {
   }
 }
 
+/** The view's line: a no or odds answer that drew no route line says why. */
+export function answerViewLine(kind: AnswerKind, miss?: RouteLineMiss): string {
+  return miss && (kind === "no" || kind === "likely") ? `answer ${kind} ${miss}` : `answer ${kind}`;
+}
+
 /** A dated flight answer the visitor asked for on this page, now on the screen. */
-export function countAnswerView(kind: AnswerKind): void {
-  send(`answer ${kind}`);
+export function countAnswerView(kind: AnswerKind, miss?: RouteLineMiss): void {
+  send(answerViewLine(kind, miss));
 }
 
 /** The undated flight page's verdict, on the dated answer's rules: a view on
@@ -184,6 +190,13 @@ export function arrivedPlanView(found: boolean): void {
   if (fresh()) onceLookedAt(() => countPlanView("link", found));
 }
 
+/** What a view count says of an answer: its kind and, for a no or odds card
+ * that drew no route line, why (the card's routeMiss). */
+export interface AnswerView {
+  kind: AnswerKind;
+  miss?: RouteLineMiss;
+}
+
 /**
  * The count for an answer the page arrived with. `settled` is false while a
  * live re-check may still replace the answer: the count then waits for it, so
@@ -191,19 +204,19 @@ export function arrivedPlanView(found: boolean): void {
  * screen if they leave first. Sent once, however many times it is settled.
  */
 export function arrivedAnswerView(
-  kind: AnswerKind,
+  view: AnswerView,
   settled: boolean,
   /** Runs once, right after the count is sent: what rides on the same view. */
   counted?: () => void
 ) {
-  let current = kind;
+  let current = view;
   let done = settled;
   let looked = false;
   let sent = !fresh();
   const flush = () => {
     if (sent || !looked) return;
     sent = true;
-    countAnswerView(current);
+    countAnswerView(current.kind, current.miss);
     counted?.();
   };
   onceLookedAt(() => {
@@ -222,7 +235,7 @@ export function arrivedAnswerView(
   }
   return {
     /** The re-check ended; `changed` is what it drew, when it drew anything. */
-    settle(changed?: AnswerKind): void {
+    settle(changed?: AnswerView): void {
       if (changed && !sent) current = changed;
       done = true;
       flush();

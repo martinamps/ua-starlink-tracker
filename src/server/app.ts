@@ -5663,7 +5663,8 @@ function assignedNoLeg(verdict: ShownVerdict, body: DatedAnswer["body"]): Assign
  * A dated page's answer with the routes its no or odds line may point to
  * (src/api/route-next.ts): the route its own plane flies, when it names one,
  * and the page's own route. Pages only, where the route page serves; a yes
- * and a date the route page can't take get none.
+ * and a date the route page can't take get none. What it left out, and why,
+ * rides along for the answer's view count (RouteLineMiss) and is never drawn.
  */
 function withRouteNext(
   ctx: RequestContext,
@@ -5673,7 +5674,8 @@ function withRouteNext(
   facts?: FlightFacts
 ): DatedAnswer | undefined {
   if (!dated || dated.body.error || dated.body.hasStarlink === true) return dated;
-  if (!ctx.site.features.routePlannerPage || !routeBoardDateOk(dated.date)) return dated;
+  if (!ctx.site.features.routePlannerPage) return dated;
+  if (!routeBoardDateOk(dated.date)) return { ...dated, routeUnread: "far" };
   const pair = (o: string | null | undefined, d: string | null | undefined) => {
     const origin = toIata(o);
     const destination = toIata(d);
@@ -5692,15 +5694,19 @@ function withRouteNext(
     ? pair(first.departure_airport, first.arrival_airport)
     : pair(dated.leg?.origin, dated.leg?.destination);
   try {
-    const routeNext = routeNextFor(cfg, reader, dated.flightNumber, dated.date, {
+    const { next, dropped } = routeNextFor(cfg, reader, dated.flightNumber, dated.date, {
       answered,
       lead,
     });
-    return routeNext.length > 0 ? { ...dated, routeNext } : dated;
+    return {
+      ...dated,
+      ...(next.length > 0 ? { routeNext: next } : {}),
+      ...(dropped.length > 0 ? { routeDropped: dropped } : {}),
+    };
   } catch (err) {
     // The answer stands without its next step.
     logError(`Route line failed for ${dated.flightNumber} ${dated.date}`, err);
-    return dated;
+    return { ...dated, routeUnread: "failed" };
   }
 }
 
