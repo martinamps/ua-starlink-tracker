@@ -198,6 +198,7 @@ import {
 import {
   type LivePage,
   flightLivePage,
+  hubRouteLivePage,
   livePageLine,
   plannerLivePage,
   routeLivePage,
@@ -3483,20 +3484,30 @@ function recordMcpToolCall(
 /**
  * A route tool's live page, read from the same arguments the tool answered:
  * the planner's search for an itinerary, the route page for a pair's
- * flights. One airline's server only; the hub compares airlines and has no
- * such page, and a one-sided search has no pair page.
+ * flights. On the hub, a pair's flights are the hub's own pair page, across
+ * airlines; it has no planner. A one-sided search has no pair page.
  */
 function routeToolLivePage(
   tool: "predict_route_starlink" | "plan_starlink_itinerary" | "search_starlink_flights",
   reader: ScopedReader,
+  getReader: GetReader,
   args: Record<string, unknown>,
   result: ToolResult
 ): LivePage | null {
   if (result.isError) return null;
-  const cfg = scopeCfg(reader.scope);
-  if (!cfg) return null;
   const airports = airportArgs(tool, args, "either");
   if ("content" in airports || !airports.origin || !airports.destination) return null;
+  if (reader.scope === "ALL") {
+    return tool === "plan_starlink_itinerary"
+      ? null
+      : hubRouteLivePage(
+          (code) => getReader(code as Scope),
+          airports.origin.toUpperCase(),
+          airports.destination.toUpperCase()
+        );
+  }
+  const cfg = scopeCfg(reader.scope);
+  if (!cfg) return null;
   if (tool === "plan_starlink_itinerary") {
     const read = typeof args.date === "string" ? readToolDate(args.date) : null;
     const date =
@@ -3669,11 +3680,11 @@ async function runTool(
     }
     case "predict_route_starlink": {
       const answer = toolPredictRouteStarlink(reader, getReader, args);
-      return endWithLivePage(answer, routeToolLivePage(tool, reader, args, answer));
+      return endWithLivePage(answer, routeToolLivePage(tool, reader, getReader, args, answer));
     }
     case "plan_starlink_itinerary": {
       const answer = toolPlanStarlinkItinerary(reader, getReader, args);
-      return endWithLivePage(answer, routeToolLivePage(tool, reader, args, answer));
+      return endWithLivePage(answer, routeToolLivePage(tool, reader, getReader, args, answer));
     }
     case "get_fleet_stats":
       return toolGetFleetStats(reader, hostScope, speed);
@@ -3681,7 +3692,7 @@ async function runTool(
       return toolListStarlinkAircraft(reader, args);
     case "search_starlink_flights": {
       const answer = toolSearchStarlinkFlights(reader, args);
-      return endWithLivePage(answer, routeToolLivePage(tool, reader, args, answer));
+      return endWithLivePage(answer, routeToolLivePage(tool, reader, getReader, args, answer));
     }
     case "get_airline_starlink_status":
       return toolGetAirlineStarlinkStatus(reader, getReader, args);
