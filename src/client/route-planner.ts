@@ -83,6 +83,8 @@ interface Baseline {
   expected_starlink_hours: number;
   /** false: the nonstop it names was seen on one day only (the route board's "seen once"). */
   established?: boolean | null;
+  /** On a dated search, what the figure reads for that day: its assigned plane, or installs by then. */
+  on_date?: { date: string; basis: "starlink" | "no_starlink" | "projected"; tail?: string };
 }
 
 /** /api/plan-route's body, as far as the page draws it. */
@@ -280,7 +282,18 @@ function baselineHtml(b: Baseline | null | undefined): string {
       : b.established === false
         ? "Nonstop baseline, a flight seen once this week (may not run on your date): ~"
         : "Nonstop baseline: ~";
-  return `<div class="text-xs text-muted mb-3 leading-relaxed">${label}${flightLabel(b.probability, b.n_observations ?? 1)} Starlink · ~${fmtHours(b.expected_starlink_hours)} Starlink of ~${fmtHours(b.duration_hours)} flying</div>`;
+  return `<div class="text-xs text-muted mb-3 leading-relaxed">${label}${flightLabel(b.probability, b.n_observations ?? 1)} Starlink · ~${fmtHours(b.expected_starlink_hours)} Starlink of ~${fmtHours(b.duration_hours)} flying${baselineDay(b)}</div>`;
+}
+
+/** The nonstop's plane on the searched day, as its dated flight page names it. */
+function baselineDay(b: Baseline): string {
+  const d = b.on_date;
+  if (!d || d.basis === "projected") return "";
+  const plane =
+    d.basis === "starlink"
+      ? "a Starlink plane is assigned"
+      : `on ${esc(d.tail ?? "a plane")}, no Starlink`;
+  return ` · ${esc(monthDay(d.date))}: ${plane}`;
 }
 
 /** The card a one-sentence answer is drawn in. */

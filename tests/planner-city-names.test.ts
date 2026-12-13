@@ -245,9 +245,10 @@ describe("the planner page", () => {
     // bytes), a band share's row naming whose count it is (some 60 bytes),
     // a row priced from its own flights naming whose chart (some 50
     // bytes), and a route typed whole in one box split across both, with an
-    // empty box's own line in place of the browser's bubble (some 700 bytes)
+    // empty box's own line in place of the browser's bubble (some 700 bytes),
+    // and the nonstop baseline's plane on the searched day (some 210 bytes)
     // alone; the names table would add some 17 KB.
-    expect(ownCode.length).toBeLessThan(25_300);
+    expect(ownCode.length).toBeLessThan(25_500);
   });
 
   test("the airports the airline flies lead the list: codes only, from the page's own routes", () => {

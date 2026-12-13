@@ -9,13 +9,18 @@
  * the planner must not confirm: a sighting older than the tail's last
  * schedule read, a withdrawn one, a newer tail on the departure (in either
  * spelling), a schedule row for the number on the date, an unverified tail.
+ * Where the plane the check reads for the day is verified without Starlink (a
+ * newer such tail logged on the departure, or the schedule's row), the check
+ * answers a verified no, and a dated plan leaves the trip's nonstop out: its
+ * odds that day are only the chance of a swap, under the leg floor.
  *
  * Seeded on a fresh database: no outside request is made.
  */
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { SITES } from "../src/airlines/registry";
+import { AIRLINES, SITES } from "../src/airlines/registry";
+import { plannerStoredNo } from "../src/api/check-flight-core";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { logFlightAssignments } from "../src/database/assignment-log";
 import { updateFlights, updateLastFlightCheck } from "../src/database/database";
@@ -101,6 +106,8 @@ interface Case {
   arr: string;
   seed: () => void;
   confirmed: boolean;
+  /** The check reads the day's plane as verified without Starlink: no leg on the dated plan. */
+  dayNo?: true;
 }
 
 const CASES: Case[] = [
@@ -146,6 +153,7 @@ const CASES: Case[] = [
       sighting("UA5414", "ORD", "FSD", plane("None"), 3600);
     },
     confirmed: false,
+    dayNo: true,
   },
   {
     name: "a newer listed tail logged on the departure, other spelling",
@@ -157,6 +165,7 @@ const CASES: Case[] = [
       sighting("OO5415", "ORD", "FAR", plane("None"), 3600);
     },
     confirmed: false,
+    dayNo: true,
   },
   {
     name: "a schedule row for the number on the date",
@@ -168,6 +177,7 @@ const CASES: Case[] = [
       schedule("SKW5416", "ORD", "TVC", plane("None"), `${DATE}T15:00:00Z`, DEP() - 3600);
     },
     confirmed: false,
+    dayNo: true,
   },
   {
     name: "a fresh sighting of a listed, unverified tail",
@@ -263,10 +273,12 @@ describe("the planner confirms a leg from a logged sighting as the flight check 
         maxItineraries: 12,
         maxStops: 0,
         targetDateUnix: mid(),
+        storedNo: plannerStoredNo(AIRLINES.UA, reader),
       })
         .flatMap((it) => it.legs)
         .filter((l) => l.flight_number === c.flight);
-      expect(legs.length).toBeGreaterThan(0);
+      if (c.dayNo) expect(legs).toEqual([]);
+      else expect(legs.length).toBeGreaterThan(0);
       for (const l of legs) expect(l.confirmed).toBe(c.confirmed);
     });
   }
@@ -288,6 +300,7 @@ describe("the planner ranks a departure's logged tails as getLoggedAircraft does
         maxItineraries: 12,
         maxStops: 0,
         targetDateUnix: mid(),
+        storedNo: plannerStoredNo(AIRLINES.UA, reader),
       })
         .flatMap((it) => it.legs)
         .filter((l) => l.flight_number === c.flight);
@@ -311,7 +324,8 @@ describe("/api/plan-route agrees with the stored flight check", () => {
       )
         .flatMap((it) => it.legs)
         .filter((l) => l.flight_number === c.flight);
-      expect(legs.length).toBeGreaterThan(0);
+      if (c.dayNo) expect(legs).toEqual([]);
+      else expect(legs.length).toBeGreaterThan(0);
 
       // The hub's answer reads what lookups stored, with no lookup of its own.
       const check = await bodyOf(
@@ -323,6 +337,7 @@ describe("/api/plan-route agrees with the stored flight check", () => {
       const verifiedYes = answer.hasStarlink === true && answer.confidence === "verified";
       for (const l of legs) expect(l.confirmed).toBe(c.confirmed);
       expect(verifiedYes).toBe(c.confirmed);
+      if (c.dayNo) expect([answer.hasStarlink, answer.confidence]).toEqual([false, "verified"]);
     });
   }
 });

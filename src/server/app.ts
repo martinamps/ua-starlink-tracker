@@ -186,6 +186,7 @@ import {
   normalizeAirportCode,
   oddsBeforeAircraft,
   parseLegQuery,
+  plannerStoredNo,
   recordFlightLookup,
   recordLegScope,
   recordPrediction,
@@ -2297,7 +2298,12 @@ function planRouteAnswer(
     dateParam && routeBoardDateOk(dateParam) ? flightDateWindow(dateParam)?.mid : undefined;
   const day = targetDateUnix !== undefined ? dateParam : null;
   const planStarted = performance.now();
-  const plan = planRoute(reader, from, to, { maxItineraries: 12, maxStops, targetDateUnix });
+  const plan = planRoute(reader, from, to, {
+    maxItineraries: 12,
+    maxStops,
+    targetDateUnix,
+    storedNo: plannerStoredNo(cfg, reader),
+  });
   logSlowPlan(performance.now() - planStarted, from, to, day !== null, maxStops, plan);
   const itineraries = plan.itineraries.map((it) => ({
     ...it,

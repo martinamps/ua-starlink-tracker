@@ -69,6 +69,7 @@ import {
   type AircraftSighting,
   type CarrierPrediction,
   type QuotedCount,
+  type StoredNoOn,
   carrierPrediction,
   carrierPredictionTelemetry,
   legAsPrediction,
@@ -1216,6 +1217,35 @@ function assignmentRowsOn(
 }
 
 /**
+ * The schedule rows a date's answer opens with when no lookup is made, or null
+ * for a carrier answered by rule or community list, a date out of range, or a
+ * number that can't be one: what storedNoOn and plannerStoredNo both read.
+ */
+function storedDayRows(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  date: string,
+  now: number
+): { window: FlightDateWindow; normalized: string; rows: FlightAssignmentRow[] } | null {
+  if (cfg.code === "QR" || cfg.statementRule || cfg.communitySource) return null;
+  const window = flightDateWindow(date, now);
+  if (!window) return null;
+  const normalized = ensureAirlinePrefix(cfg, flightNumber);
+  if (!isPlausibleFlightNumber(cfg, normalized)) return null;
+  const { rows } = assignmentRowsOn(
+    cfg,
+    reader,
+    normalized,
+    date,
+    window,
+    { lookupTail: null, storedSightings: true },
+    now
+  );
+  return { window, normalized, rows };
+}
+
+/**
  * The no an earlier lookup stored for the date, with no lookup made and no
  * odds worked out: what resolveFlightVerdict answers with `lookupTail: null,
  * storedSightings: true` wherever that answer is the log's own (fr24_no with
@@ -1231,21 +1261,9 @@ export function storedNoOn(
   date: string,
   now: number = unixNow()
 ): Extract<FlightVerdict, { kind: "fr24_no" }> | null {
-  if (cfg.code === "QR" || cfg.statementRule || cfg.communitySource) return null;
-  const window = flightDateWindow(date, now);
-  if (!window) return null;
-  const normalized = ensureAirlinePrefix(cfg, flightNumber);
-  if (!isPlausibleFlightNumber(cfg, normalized)) return null;
-  const { rows } = assignmentRowsOn(
-    cfg,
-    reader,
-    normalized,
-    date,
-    window,
-    { lookupTail: null, storedSightings: true },
-    now
-  );
-  if (rows.length > 0) return null;
+  const day = storedDayRows(cfg, reader, flightNumber, date, now);
+  if (!day || day.rows.length > 0) return null;
+  const { window, normalized } = day;
   const segments = storedTailSightings(
     reader,
     buildAirlineFlightNumberVariants(cfg, normalized),
@@ -1258,6 +1276,31 @@ export function storedNoOn(
   const storedAsOf = storedSightingAsOf(segments);
   if (!segments || !storedAsOf || !segments.some((s) => s.hasStarlink === false)) return null;
   return { kind: "fr24_no", window, normalized, segments, storedAsOf };
+}
+
+/**
+ * The planes a dated flight check names on the number that day with no lookup
+ * made, each with whether it has Starlink, for the route planner
+ * (PlanOptions.storedNo). The schedule's rows answer first, a listed tail
+ * read as verified without Starlink (rowOutcome) as a no; with none, the
+ * stored no of storedNoOn. A plane whose Wi-Fi was never verified is never a
+ * no here, so a dated plan calls a plane "no Starlink" only where this check
+ * does.
+ */
+export function plannerStoredNo(cfg: AirlineConfig, reader: ScopedReader): StoredNoOn {
+  return (flightNumber, date, nowSec) => {
+    const day = storedDayRows(cfg, reader, flightNumber, date, nowSec);
+    if (!day) return null;
+    if (day.rows.length > 0) {
+      return day.rows.map((r) => ({
+        tail_number: r.tail_number,
+        origin: r.departure_airport,
+        destination: r.arrival_airport,
+        hasStarlink: rowOutcome(r) === "yes",
+      }));
+    }
+    return storedNoOn(cfg, reader, flightNumber, date, nowSec)?.segments ?? null;
+  };
 }
 
 /**

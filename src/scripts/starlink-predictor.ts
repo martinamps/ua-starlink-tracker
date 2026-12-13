@@ -93,6 +93,7 @@ import { airportWithCode } from "../utils/airport-places";
 import {
   airportTimezone,
   flightDateWindow,
+  icaoToIata,
   localDateISO,
   matchesLocalDate,
   zonedWallTimeSec,
@@ -3079,8 +3080,13 @@ export interface Itinerary {
 interface EdgeOption {
   /** flight|dep|arr with the flight as its departure slot (slotFlightKey), keying confirmed assignments. */
   slot: string;
+  /** The number as the odds were asked for it (the airline's spelling). */
+  flight: string;
   /** History-only prediction (flight_number is the UA spelling). */
-  hist: BasePrediction;
+  hist: Prediction;
+  /** What the pair's options are listed by: `hist`, or on a dated search its
+   * odds on the searched day (legOddsOnDate). */
+  odds: number;
   route: string;
   departure: string;
   arrival: string;
@@ -3445,13 +3451,16 @@ function loadSightingDays(reader: ScopedReader): Map<string, Set<string>> {
  * Without (1), a flight like UA1358 ORD→MIA (0% history, but literally on a
  * Starlink plane tomorrow) gets filtered out and the planner says "no path."
  * Without a searched date, (1) is skipped: today's tail assignment has no
- * bearing on an undated trip.
+ * bearing on an undated trip. With one, (2) is the leg's odds on each day the
+ * trip can fly it (`onDate`, the dated flight page's figure), and the floor
+ * and the pair's order read those.
  */
 function buildRouteGraph(
   reader: ScopedReader,
   minLegProb: number,
   confirmedOn: (date: string) => Map<string, "express" | "mainline">,
-  searchedDate: string | null
+  searchedDate: string | null,
+  onDate: DatedOdds
 ): RouteGraph {
   const rows = reader.getRouteGraphEdges();
   const logged = sightingDays(reader);
@@ -3467,9 +3476,12 @@ function buildRouteGraph(
     // it into the graph is what let the planner emit self-loop legs.
     if (!dep || !arr || dep === arr) continue;
     const key = slotEdgeKey(reader, r.flight_number, dep, arr);
-    const hist = predictLegOrFlight(reader, uaPrefix(r.flight_number), dep, arr);
+    const flight = uaPrefix(r.flight_number);
+    const hist = predictLegOrFlight(reader, flight, dep, arr);
+    const onDays = seedDays.map((d) => onDate(hist, flight, dep, arr, d).probability);
     const confirmedSomeDay = seedDays.some((d) => confirmedOn(d).has(key));
-    if (hist.probability < minLegProb && !confirmedSomeDay) continue;
+    const best = onDays.length > 0 ? Math.max(...onDays) : hist.probability;
+    if (best < minLegProb && !confirmedSomeDay) continue;
 
     const zone = airportTimezone(dep);
     const clock = zone && r.departure_time ? departureClock(r.departure_time, zone) : null;
@@ -3480,7 +3492,9 @@ function buildRouteGraph(
     if (scheduledDay) weekdays.add(weekdayOf(scheduledDay));
     const option: EdgeOption = {
       slot: key,
+      flight,
       hist,
+      odds: onDays[0] ?? hist.probability,
       route: `${dep}-${arr}`,
       departure: dep,
       arrival: arr,
@@ -3498,41 +3512,65 @@ function buildRouteGraph(
   }
   for (const edges of graph.values()) {
     for (const list of edges.values()) {
-      list.sort((a, b) => b.hist.probability - a.hist.probability);
+      list.sort((a, b) => b.odds - a.odds);
     }
   }
   return graph;
 }
 
 /**
- * The option's odds on the day it flies: the MAX of its history and the
- * swap-adjusted confirmed tier (a flight with 100% history shouldn't drop to
- * 90% just because it's also in the snapshot). Null when below the floor.
+ * A leg's odds for a flight on `date` (planRoute's legOddsOnDate, memoized):
+ * `hist` itself where the date projects nothing.
  */
+type DatedOdds = (
+  hist: Prediction,
+  flight: string,
+  origin: string,
+  destination: string,
+  date: string
+) => Prediction;
+
+/** An option's odds on the day it flies, and whether its plane that day is a
+ * verified Starlink one. */
+type DayOdds = (
+  option: EdgeOption,
+  date: string | null
+) => { pred: BasePrediction; confirmed: boolean };
+
+/**
+ * The confirmed tier: the MAX of the odds and the swap-adjusted confirmed
+ * figure (a flight with 100% history shouldn't drop to 90% just because it's
+ * also in the snapshot).
+ */
+function confirmedOdds<P extends BasePrediction>(
+  pred: P,
+  fleet: "express" | "mainline"
+): P | BasePrediction {
+  return pred.probability < CONFIRMED_PROB[fleet]
+    ? {
+        flight_number: pred.flight_number,
+        probability: CONFIRMED_PROB[fleet],
+        confidence: "high",
+        method: "confirmed_assignment",
+        n_observations: 1,
+      }
+    : pred;
+}
+
+/** The option's odds on the day it flies (`dayOdds`). Null when below the floor. */
 function datedLeg(
   option: EdgeOption,
   date: string | null,
-  confirmedOn: (date: string) => Map<string, "express" | "mainline">,
+  dayOdds: DayOdds,
   minLegProb: number
 ): ItineraryLeg | null {
-  const fleet = date ? confirmedOn(date).get(option.slot) : undefined;
-  const confirmedP = fleet ? CONFIRMED_PROB[fleet] : 0;
-  const pred: BasePrediction =
-    fleet && option.hist.probability < confirmedP
-      ? {
-          flight_number: option.hist.flight_number,
-          probability: confirmedP,
-          confidence: "high",
-          method: "confirmed_assignment",
-          n_observations: 1,
-        }
-      : option.hist;
+  const { pred, confirmed } = dayOdds(option, date);
   if (pred.probability < minLegProb) return null;
   return {
     ...pred,
     route: option.route,
     duration_hours: option.duration_hours,
-    confirmed: fleet !== undefined,
+    confirmed,
   };
 }
 
@@ -3622,6 +3660,32 @@ export interface PlanOptions {
   targetDateUnix?: number;
   /** Time budget + 2-stop gain rule; defaults to ENFORCE_ITINERARY_TIME_BUDGET. */
   enforceTimeBudget?: boolean;
+  /**
+   * The dated flight check's own read of a verified no (check-flight-core's
+   * plannerStoredNo). Without it a dated plan never reads a nonstop's plane
+   * as one without Starlink.
+   */
+  storedNo?: StoredNoOn;
+}
+
+/**
+ * The planes a dated flight check reads on a number that day with no lookup
+ * made, each with whether it has Starlink (check-flight-core's
+ * plannerStoredNo), or null where it reads none. `hasStarlink` is false only
+ * for a plane verified without Starlink. The planner sits below the check, so
+ * the check's layer passes its rule in rather than the planner re-deriving it.
+ */
+export type StoredNoOn = (
+  flightNumber: string,
+  date: string,
+  nowSec: number
+) => readonly StoredNoLeg[] | null;
+
+export interface StoredNoLeg {
+  tail_number: string;
+  origin: string;
+  destination: string;
+  hasStarlink: boolean | null;
 }
 
 /**
@@ -3743,7 +3807,69 @@ export function planRoute(
     }
     return m;
   };
-  const graph = buildRouteGraph(reader, minLegProb, confirmedOn, searchedDate);
+  // A dated search prices each leg as its dated flight page does: with the
+  // installs expected by the day it flies (legOddsOnDate), the trip's own
+  // nonstop also by its plane that day where we hold one (nonstopOnDay).
+  const daysOutMemo = new Map<string, number>();
+  const daysOutOf = (date: string): number => {
+    let d = daysOutMemo.get(date);
+    if (d === undefined) {
+      d = flightDateWindow(date, nowSec)?.daysOut ?? 0;
+      daysOutMemo.set(date, d);
+    }
+    return d;
+  };
+  const projections: DateProjections = new Map();
+  const datedMemo = new Map<string, Prediction>();
+  const datedOdds: DatedOdds = (hist, flight, from, to, date) => {
+    const daysOut = daysOutOf(date);
+    const days = daysToProject(daysOut);
+    if (days === 0) return hist;
+    const key = `${flight}|${from}|${to}|${days}`;
+    let pred = datedMemo.get(key);
+    if (!pred) {
+      pred = legOddsOnDate(reader, hist, flight, from, to, daysOut, nowSec, projections);
+      datedMemo.set(key, pred);
+    }
+    return pred;
+  };
+  const storedNoMemo = new Map<string, readonly StoredNoLeg[] | null>();
+  const nonstopOnDay: NonstopOnDay = (slotFlight, flight, hist, date) => {
+    const pred = datedOdds(hist, flight, orig, dest, date);
+    const fleet = confirmedOn(date).get(edgeKey(slotFlight, orig, dest));
+    if (fleet) return { pred: confirmedOdds(pred, fleet), basis: "starlink" };
+    // A no only where the flight check for that number and day answers one on
+    // this leg: every plane it reads there verified without Starlink. A plane
+    // whose Wi-Fi was never verified keeps the usual odds.
+    const key = `${flight}|${date}`;
+    if (!storedNoMemo.has(key))
+      storedNoMemo.set(key, options.storedNo?.(flight, date, nowSec) ?? null);
+    const onLeg = (storedNoMemo.get(key) ?? []).filter(
+      (s) => icaoToIata(s.origin) === orig && icaoToIata(s.destination) === dest
+    );
+    const no = onLeg.every((s) => s.hasStarlink === false) ? onLeg[0] : undefined;
+    if (no) {
+      const band = scopeBand(reader, flight);
+      return {
+        pred: { ...pred, probability: (1 - CONFIRMED_PROB[band]) * pred.probability },
+        basis: "no_starlink",
+        tail: no.tail_number,
+      };
+    }
+    return { pred, basis: pred === hist ? null : "projected" };
+  };
+  const dayOdds: DayOdds = (option, date) => {
+    if (!date) return { pred: option.hist, confirmed: false };
+    if (option.departure === orig && option.arrival === dest) {
+      const slotFlight = option.slot.slice(0, option.slot.indexOf("|"));
+      const day = nonstopOnDay(slotFlight, option.flight, option.hist, date);
+      return { pred: day.pred, confirmed: day.basis === "starlink" };
+    }
+    const pred = datedOdds(option.hist, option.flight, option.departure, option.arrival, date);
+    const fleet = confirmedOn(date).get(option.slot);
+    return { pred: fleet ? confirmedOdds(pred, fleet) : pred, confirmed: fleet !== undefined };
+  };
+  const graph = buildRouteGraph(reader, minLegProb, confirmedOn, searchedDate, datedOdds);
   // Usual times are clock times; an undated search lays them on today.
   const clockDate = searchedDate ?? new Date().toISOString().slice(0, 10);
   const itineraries: Itinerary[] = [];
@@ -3760,7 +3886,12 @@ export function planRoute(
   };
   const build = (legs: ItineraryLeg[], coverage: "full" | "partial") =>
     computeItinerary(legs.map(withDuration), coverage);
-  const baseline = routeBaseline(reader, orig, dest);
+  const baseline = routeBaseline(
+    reader,
+    orig,
+    dest,
+    searchedDate ? { date: searchedDate, odds: nonstopOnDay } : undefined
+  );
   const hasNonstop = baseline !== null && baseline.duration_source !== "great_circle";
   // A sparse history (charter, diversion, seasonal or new route) is a nonstop
   // that may not run: its budget holds while some connection fits it, and
@@ -3809,7 +3940,7 @@ export function planRoute(
       if (depart - landed > MAX_CONNECTION_HOURS * 3600) return null;
     }
     const date = zoneDate(depart, zone);
-    const probe = datedLeg(option, searchedDate ? date : null, confirmedOn, minLegProb);
+    const probe = datedLeg(option, searchedDate ? date : null, dayOdds, minLegProb);
     const hours = probe ? legHours(probe) : null;
     return { depart, arrive: hours === null ? null : depart + hours * 3600, date };
   };
@@ -3861,7 +3992,7 @@ export function planRoute(
       for (const option of options) {
         const slot = schedule(option, state.landed);
         if (!slot) continue;
-        const leg = datedLeg(option, searchedDate ? slot.date : null, confirmedOn, minLegProb);
+        const leg = datedLeg(option, searchedDate ? slot.date : null, dayOdds, minLegProb);
         if (leg) timed.push({ leg: timedLeg(leg, option, slot), slot });
       }
       if (!first && timed.length > 0) {
@@ -3877,13 +4008,13 @@ export function planRoute(
       }
       const untimed = options
         .filter((o) => o.minutes === null || !airportTimezone(o.departure))
-        .map((o) => datedLeg(o, searchedDate, confirmedOn, minLegProb))
+        .map((o) => datedLeg(o, searchedDate, dayOdds, minLegProb))
         .filter((l): l is ItineraryLeg => l !== null);
       if (first) return [...timed, ...untimed.map((leg) => ({ leg, slot: null }))];
       return untimed.length > 0 ? [{ leg: untimed[0], slot: null }] : [];
     }
     for (const option of options) {
-      const leg = datedLeg(option, searchedDate, confirmedOn, minLegProb);
+      const leg = datedLeg(option, searchedDate, dayOdds, minLegProb);
       if (leg) return [{ leg, slot: null }];
     }
     return [];
@@ -4032,7 +4163,7 @@ export function planRoute(
     // the Starlink leg is its pair's best odds on the searched day, as before.
     const bestOn = (options: EdgeOption[] | undefined): ItineraryLeg | null => {
       for (const option of options ?? []) {
-        const leg = datedLeg(option, searchedDate, confirmedOn, minLegProb);
+        const leg = datedLeg(option, searchedDate, dayOdds, minLegProb);
         if (leg) return timedLeg(leg, option, schedule(option, null));
       }
       return null;
@@ -4519,6 +4650,30 @@ function greatCircleHours(origin: string, destination: string): number | null {
   return miles === null ? null : miles / CRUISE_MPH + BLOCK_OVERHEAD_HOURS;
 }
 
+/** What a dated plan's nonstop reads beside its logged days (RouteBaseline.on_date). */
+type NonstopDayBasis = "starlink" | "no_starlink" | "projected";
+
+/**
+ * A nonstop's odds on one day, as its dated flight page reads them: with a
+ * verified Starlink plane assigned, the confirmed tier; where the flight
+ * check answers that day's plane as verified without Starlink (StoredNoOn),
+ * only the chance of a swap onto one, the same measured swap rate; else its
+ * logged odds with the installs expected by then. `slotFlight` is the number
+ * as departure slots key it.
+ */
+type NonstopOnDay = (
+  slotFlight: string,
+  flight: string,
+  hist: Prediction,
+  date: string
+) => { pred: BasePrediction; basis: NonstopDayBasis | null; tail?: string };
+
+/** A number's band for the swap rate: Express swaps more than mainline. */
+function scopeBand(reader: ScopedReader, flight: string): "express" | "mainline" {
+  const cfg = reader.scope === "ALL" ? undefined : AIRLINES[reader.scope];
+  return cfg && inferSubfleet(cfg, flight) === "express" ? "express" : "mainline";
+}
+
 export interface RouteBaseline {
   route: string;
   /** The best nonstop logged on the pair (bestNonstop), when one is on record. */
@@ -4542,6 +4697,14 @@ export interface RouteBaseline {
    */
   duration_source: DurationSource;
   expected_starlink_hours: number;
+  /**
+   * On a dated plan, what `probability` reads for that day besides the logged
+   * days: "starlink", a verified Starlink plane is assigned; "no_starlink",
+   * the flight check reads `tail` on it, verified without Starlink; "projected",
+   * the installs expected by then. Absent undated, and where the day changes
+   * nothing.
+   */
+  on_date?: { date: string; basis: NonstopDayBasis; tail?: string };
 }
 
 /**
@@ -4556,8 +4719,9 @@ export interface RouteBaseline {
 function bestNonstop(
   reader: ScopedReader,
   origin: string,
-  destination: string
-): { flightNumber: string; pred: Prediction; established: boolean } | null {
+  destination: string,
+  day?: BaselineDay
+): BestNonstop | null {
   const days = loggedDays(loggedNonstopLegs(reader, origin, destination));
   const regular = [...days]
     .filter(([fn, n]) => establishedOnLeg(reader, fn, origin, destination, n))
@@ -4565,9 +4729,13 @@ function bestNonstop(
   const candidates = new Set(regular.length > 0 ? regular : days.keys());
   const edge = reader.getDirectRouteEdge(origin, destination);
   if (edge) candidates.add(uaPrefix(edge.flight_number));
-  let best: { flightNumber: string; pred: Prediction; established: boolean } | null = null;
+  let best: BestNonstop | null = null;
   for (const fn of candidates) {
-    const pred = predictLegOrFlight(reader, fn, origin, destination);
+    const logged = predictLegOrFlight(reader, fn, origin, destination);
+    const onDay = day
+      ? day.odds(slotFlightKey(fn, reader.scope) ?? fn, fn, logged, day.date)
+      : null;
+    const pred = onDay?.pred ?? logged;
     if (
       !best ||
       pred.probability > best.pred.probability ||
@@ -4577,10 +4745,26 @@ function bestNonstop(
         flightNumber: fn,
         pred,
         established: establishedOnLeg(reader, fn, origin, destination, days.get(fn) ?? 0),
+        onDay: onDay?.basis
+          ? { basis: onDay.basis, ...(onDay.tail ? { tail: onDay.tail } : {}) }
+          : null,
       };
     }
   }
   return best;
+}
+
+/** A dated plan's day, for the nonstop it measures connections against. */
+interface BaselineDay {
+  date: string;
+  odds: NonstopOnDay;
+}
+
+interface BestNonstop {
+  flightNumber: string;
+  pred: BasePrediction;
+  established: boolean;
+  onDay: { basis: NonstopDayBasis; tail?: string } | null;
 }
 
 /**
@@ -4607,17 +4791,22 @@ export function establishedOnLeg(
   return predictLeg(reader, flightNumber, origin, destination, nowSec)?.basis === "leg_history";
 }
 
-/** The nonstop a connection has to beat. Null when the pair has no known duration. */
+/**
+ * The nonstop a connection has to beat. Null when the pair has no known
+ * duration. With `day` (a dated plan), each candidate is weighed by its odds
+ * that day, as its dated flight page reads them, and the best of those leads.
+ */
 export function routeBaseline(
   reader: ScopedReader,
   origin: string,
-  destination: string
+  destination: string,
+  day?: BaselineDay
 ): RouteBaseline | null {
   const o = origin.toUpperCase().trim();
   const d = destination.toUpperCase().trim();
   const duration = routeHours(reader, o, d);
   if (duration === null) return null;
-  const best = bestNonstop(reader, o, d);
+  const best = bestNonstop(reader, o, d, day);
   const flightNumber = best?.flightNumber ?? null;
   const pred = best?.pred ?? null;
   const probability = pred ? pred.probability : mainlineFleetRate(reader);
@@ -4634,6 +4823,7 @@ export function routeBaseline(
     duration_hours: duration.hours,
     duration_source: source,
     expected_starlink_hours: probability * duration.hours,
+    ...(day && best?.onDay ? { on_date: { date: day.date, ...best.onDay } } : {}),
   };
 }
 
@@ -5405,14 +5595,34 @@ export function oddsOnDate(
   pred: Prediction,
   families: ReadonlyMap<string, number>,
   daysOut: number,
-  nowSec = Math.floor(Date.now() / 1000)
+  nowSec = Math.floor(Date.now() / 1000),
+  projections?: DateProjections
 ): Prediction {
   const days = daysToProject(daysOut);
   if (days === 0 || families.size === 0 || !projectsOnDate(reader.scope, pred.flight_number)) {
     return pred;
   }
+  let project = projections?.get(days);
+  if (project === undefined) {
+    project = dateProjection(reader, days, nowSec);
+    projections?.set(days, project);
+  }
+  if (!project) return pred;
+  const probability = project(pred, families);
+  return probability === pred.probability ? pred : { ...pred, probability };
+}
+
+/** A figure projected `days` ahead (projectedOdds), from reads made once for that day count. */
+type DateProjection = (pred: Prediction, families: ReadonlyMap<string, number>) => number;
+
+/** Projections by day count, for a caller that dates many legs at once (a
+ * dated plan): the outlook's reads are made once a day count, not once a leg.
+ * Null where the scope has no outlook. */
+type DateProjections = Map<number, DateProjection | null>;
+
+function dateProjection(reader: ScopedReader, days: number, nowSec: number): DateProjection | null {
   const outlook = reader.getRolloutOutlook();
-  if (!outlook) return pred;
+  if (!outlook) return null;
   const chance = typeInstallChance(
     outlook.families.map((t) => ({
       family: t.family,
@@ -5423,9 +5633,34 @@ export function oddsOnDate(
     days
   );
   const share = new Map(outlook.families.map((t) => [t.family, t.share] as const));
-  const pools = swapPooled(reader.scope, pred.flight_number) ? legPools(reader, nowSec) : null;
-  const probability = projectedOdds(pred, families, share, chance, pools, days);
-  return probability === pred.probability ? pred : { ...pred, probability };
+  return (pred, families) => {
+    const pools = swapPooled(reader.scope, pred.flight_number) ? legPools(reader, nowSec) : null;
+    return projectedOdds(pred, families, share, chance, pools, days);
+  };
+}
+
+/**
+ * One leg's odds (predictLegOrFlight with both ends) for a flight `daysOut`
+ * days ahead, as the dated flight page scoped to that leg prints them
+ * (onItsDate in src/api/check-flight-core.ts): the route board, the planner
+ * and the itinerary tool read it, so a dated search tells the page's story.
+ * The families are read only where the date projects anything.
+ */
+export function legOddsOnDate<P extends Prediction>(
+  reader: ScopedReader,
+  pred: P,
+  flightNumber: string,
+  origin: string,
+  destination: string,
+  daysOut: number,
+  nowSec = Math.floor(Date.now() / 1000),
+  projections?: DateProjections
+): P {
+  if (daysToProject(daysOut) === 0 || !projectsOnDate(reader.scope, pred.flight_number)) {
+    return pred;
+  }
+  const families = oddsFamilies(reader, flightNumber, origin, destination, nowSec);
+  return oddsOnDate(reader, pred, families, daysOut, nowSec, projections) as P;
 }
 
 /** A leg answer in the per-number Prediction shape every surface publishes. */

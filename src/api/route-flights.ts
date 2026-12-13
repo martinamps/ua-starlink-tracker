@@ -50,6 +50,7 @@ import {
   flownPairs,
   isBandShare,
   legAsPrediction,
+  legOddsOnDate,
   predictLeg,
   predictLegDraws,
   sightedLegShare,
@@ -246,8 +247,9 @@ const NO_HISTORY: Odds = {
 
 /**
  * The leg's odds as /api/check-flight scoped to this origin and destination
- * gives them (predictLeg through verdictSummary), or the carrier's type share
- * where there is no flight-history model.
+ * gives them for `windowDate` (predictLeg through verdictSummary, with the
+ * installs expected by a date ahead), or the carrier's type share where there
+ * is no flight-history model.
  */
 function legOdds(
   cfg: AirlineConfig,
@@ -264,7 +266,17 @@ function legOdds(
   if (cfg.flightHistoryModel) {
     const leg = predictLeg(reader, flightNumber, origin, destination, nowSec);
     if (!leg) return NO_HISTORY;
-    const pred = legAsPrediction(leg);
+    // A date ahead counts the installs expected by then, as that date's
+    // flight page scoped to this leg does.
+    const pred = legOddsOnDate(
+      reader,
+      legAsPrediction(leg),
+      flightNumber,
+      origin,
+      destination,
+      window.daysOut,
+      nowSec
+    );
     const s = verdictSummary({
       kind: "prediction",
       window,
