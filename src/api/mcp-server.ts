@@ -101,6 +101,7 @@ import {
 import { daysToProject } from "../outlook/odds-ahead";
 import {
   ENFORCE_ITINERARY_TIME_BUDGET,
+  type RouteBaseline,
   carrierPrediction,
   carrierPredictionTelemetry,
   carrierRouteAnswer,
@@ -2566,8 +2567,10 @@ function toolPlanStarlinkItinerary(
       : 8;
   const maxStops = planStops(typeof args.max_stops === "number" ? args.max_stops : Number.NaN);
 
-  // Optional date for confirmed-edge seeding. Without a date (or outside the
-  // ~2-day snapshot window), the planner uses historical prediction only.
+  // Optional date. Within the ~2-day snapshot window a leg or nonstop whose
+  // plane that day we hold reads it; two or more days out each leg counts the
+  // installs expected by then, as its dated flight page does. Undated, the
+  // planner uses historical prediction only.
   const sentDate = typeof args.date === "string" ? args.date.trim() : "";
   const read = sentDate ? readToolDate(sentDate) : null;
   if (read?.kind === "invalid") return invalidDateError(read);
@@ -2632,12 +2635,13 @@ function toolPlanStarlinkItinerary(
   const nonstopStats = baseline
     ? `${flightPct(baseline.probability, baseline.n_observations)} Starlink · ${approxShare(baseline.probability, baseline.duration_hours, fmtBaseH, baseline.expected_starlink_hours)} Starlink / ~${fmtBaseH(baseline.duration_hours)} flying`
     : "";
+  const dayNote = baseline ? nonstopDayNote(baseline) : "";
   const baselineLine = !baseline
     ? ""
     : sparseNonstop
-      ? `**Occasional nonstop** (${sparseFlight ?? "United nonstop"}, seen only occasionally — it may not operate on the requested date): ${nonstopStats}`
+      ? `**Occasional nonstop** (${sparseFlight ?? "United nonstop"}, seen only occasionally — it may not operate on the requested date${dayNote}): ${nonstopStats}`
       : hasNonstop
-        ? `**Nonstop baseline** (${baseline.flight_number ?? "typical nonstop"}${baseline.established === false ? ", seen once this week — may not be a regular nonstop" : ""}): ${nonstopStats}`
+        ? `**Nonstop baseline** (${baseline.flight_number ?? "typical nonstop"}${baseline.established === false ? ", seen once this week — may not be a regular nonstop" : ""}${dayNote}): ${nonstopStats}`
         : `**No United nonstop** ${orig}→${dest} has been observed, so every option connects (straight-line flying time ~${fmtBaseH(baseline.duration_hours)} for reference).`;
 
   // The planner searched nonstops alone for such a trip: say connections went
@@ -2656,8 +2660,17 @@ function toolPlanStarlinkItinerary(
   // Not a missing route: the nonstop beat the connections that were found.
   if (itineraries.length === 0 && empty?.kind === "nonstop_better") {
     const dayArg = dateStr ? `, date="${dateStr}"` : "";
+    const readsDay = `\`predict_flight_starlink\` with \`flight_number="${empty.flight_number}"${dayArg}\` reads that day's assignment`;
+    // A dated plan weighs the nonstop by its odds that day, as its flight page does.
+    const basis = baseline?.on_date?.basis;
+    const odds =
+      basis === "starlink"
+        ? `On ${dateStr} it is assigned to a verified Starlink aircraft; planes can be swapped.`
+        : basis === "projected"
+          ? `Its odds come from the days it has been logged, with the Starlink installs expected by ${dateStr}. ${readsDay} once one is published.`
+          : `Its odds come from the days it has been logged. For one date, ${readsDay}.`;
     return textResult(
-      `**Book the ${empty.flight_number} nonstop** from ${orig} to ${dest}: no Starlink connection is worth taking over it.${baselineLine ? `\n\n${baselineLine}` : ""}\n\n${emptyPlanMessage(empty, dest)}\n\nIts odds come from the days it has been logged. For one date, \`predict_flight_starlink\` with \`flight_number="${empty.flight_number}"${dayArg}\` reads that day's assignment.`
+      `**Book the ${empty.flight_number} nonstop** from ${orig} to ${dest}: no Starlink connection is worth taking over it.${baselineLine ? `\n\n${baselineLine}` : ""}\n\n${emptyPlanMessage(empty, dest)}\n\n${odds}`
     );
   }
 
@@ -3232,6 +3245,24 @@ const flightPct = (p: number, tracked: number) => (tracked > 0 ? approxPct(p) : 
  * the flight's own answer prints, so one flight never carries two numbers. */
 const listedPct = (p: number, tracked: number) =>
   tracked > 0 ? `${(p * 100).toFixed(0)}%` : shareLabel(p);
+
+/**
+ * What a dated plan's nonstop figure rests on for its day, said beside it: an
+ * assigned plane is what that date's flight page leads with. "" undated, and
+ * where the day changes nothing.
+ */
+function nonstopDayNote(base: RouteBaseline): string {
+  const day = base.on_date;
+  if (!day) return "";
+  switch (day.basis) {
+    case "starlink":
+      return `; on ${day.date} it is assigned to a verified Starlink aircraft — planes can be swapped`;
+    case "no_starlink":
+      return `; on ${day.date} our latest read has it on ${day.tail ?? "an aircraft"}, which has no Starlink — planes can be swapped`;
+    case "projected":
+      return `; odds for ${day.date}, with the Starlink installs expected by then`;
+  }
+}
 
 /** The percent of a nonstop whose one flight has no history, else null: every
  * figure of such an option is that flight's fleet share. */

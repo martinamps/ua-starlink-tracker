@@ -9,6 +9,9 @@
  * the planner must not confirm: a sighting older than the tail's last
  * schedule read, a withdrawn one, a newer tail on the departure (in either
  * spelling), a schedule row for the number on the date, an unverified tail.
+ * Where a newer tail without Starlink is logged on the departure, the check
+ * answers a verified no, and a dated plan leaves the trip's nonstop out: its
+ * odds that day are only the chance of a swap, under the leg floor.
  *
  * Seeded on a fresh database: no outside request is made.
  */
@@ -101,6 +104,8 @@ interface Case {
   arr: string;
   seed: () => void;
   confirmed: boolean;
+  /** The day's newest logged tail has no Starlink: no leg on the dated plan. */
+  dayNo?: true;
 }
 
 const CASES: Case[] = [
@@ -146,6 +151,7 @@ const CASES: Case[] = [
       sighting("UA5414", "ORD", "FSD", plane("None"), 3600);
     },
     confirmed: false,
+    dayNo: true,
   },
   {
     name: "a newer listed tail logged on the departure, other spelling",
@@ -157,6 +163,7 @@ const CASES: Case[] = [
       sighting("OO5415", "ORD", "FAR", plane("None"), 3600);
     },
     confirmed: false,
+    dayNo: true,
   },
   {
     name: "a schedule row for the number on the date",
@@ -266,7 +273,8 @@ describe("the planner confirms a leg from a logged sighting as the flight check 
       })
         .flatMap((it) => it.legs)
         .filter((l) => l.flight_number === c.flight);
-      expect(legs.length).toBeGreaterThan(0);
+      if (c.dayNo) expect(legs).toEqual([]);
+      else expect(legs.length).toBeGreaterThan(0);
       for (const l of legs) expect(l.confirmed).toBe(c.confirmed);
     });
   }
@@ -311,7 +319,8 @@ describe("/api/plan-route agrees with the stored flight check", () => {
       )
         .flatMap((it) => it.legs)
         .filter((l) => l.flight_number === c.flight);
-      expect(legs.length).toBeGreaterThan(0);
+      if (c.dayNo) expect(legs).toEqual([]);
+      else expect(legs.length).toBeGreaterThan(0);
 
       // The hub's answer reads what lookups stored, with no lookup of its own.
       const check = await bodyOf(
@@ -323,6 +332,7 @@ describe("/api/plan-route agrees with the stored flight check", () => {
       const verifiedYes = answer.hasStarlink === true && answer.confidence === "verified";
       for (const l of legs) expect(l.confirmed).toBe(c.confirmed);
       expect(verifiedYes).toBe(c.confirmed);
+      if (c.dayNo) expect([answer.hasStarlink, answer.confidence]).toEqual([false, "verified"]);
     });
   }
 });
