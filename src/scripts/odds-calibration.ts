@@ -27,6 +27,10 @@
  *   odds-calibration-depth UA mainline 3d 80-100% draws=10-29 n=400 shown=84.0% flown=75.0% gap=-9.0pt off_type=8.0% on_type_flown=80.0% tails=200
  *   odds-calibration-type UA mainline 3d 737-800 n=4100 shown=80.2% flown=71.9% gap=-8.3pt off_type=7.5%
  *   odds-calibration-labels UA asof=2026-11-25 checked=1500 log_on_unlisted=12 log_off_listed=40
+ * United mainline odds lean toward their swap pool (SWAP_POOL_WEIGHT in
+ * leg-estimate.ts); the raw lines band the same departures by the odds
+ * before it, so one run shows what the pool moved:
+ *   odds-calibration-raw UA mainline 3d 80-100% n=3300 shown=85.4% flown=73.1% gap=-12.3pt
  * Nothing here reaches a page.
  */
 
@@ -77,6 +81,8 @@ export interface ScoredDeparture {
   onType: boolean;
   /** Draws behind the price (its n_observations). */
   draws: number;
+  /** The odds before the swap pool moved them (ReplayedOdds.raw). */
+  raw: number;
 }
 
 /** What the band table reads of a departure. */
@@ -334,6 +340,26 @@ export function formatSplitLines(
   ];
 }
 
+/**
+ * The mainline bands again, banded and scored on the odds before the swap
+ * pool, so one run shows what the pool moved against what flew.
+ */
+export function formatRawLines(airline: string, departures: readonly ScoredDeparture[]): string[] {
+  const mainline = departures
+    .filter((d) => d.subfleet === "mainline")
+    .map((d) => ({ ...d, shown: d.raw, projected: d.raw }));
+  const lines: string[] = [];
+  for (const row of tabulate(mainline)) {
+    if (row.subfleet !== "mainline" || row.all.n === 0) continue;
+    const head = `odds-calibration-raw ${airline} mainline ${row.horizon}d`;
+    const body = (c: CalibrationCell) =>
+      `n=${c.n} shown=${pct(c.shown)} flown=${pct(c.flown)} gap=${pts(c.flown - c.shown)}`;
+    for (const { band, cell } of row.bands) lines.push(`${head} ${band} ${body(cell)}`);
+    lines.push(`${head} all ${body(row.all)} brier=${row.all.brier.toFixed(4)}`);
+  }
+  return lines;
+}
+
 export function formatLabelLine(airline: string, l: LabelCheck): string {
   const day = new Date(l.asOf * 1000).toISOString().slice(0, 10);
   return `odds-calibration-labels ${airline} asof=${day} checked=${l.checked} log_on_unlisted=${l.logOnUnlisted} log_off_listed=${l.logOffListed}`;
@@ -482,6 +508,7 @@ export async function replayOdds(
           pricedType,
           onType: flownFamily !== undefined && (odds.families.get(flownFamily) ?? 0) > 0,
           draws: odds.pred.n_observations,
+          raw: odds.raw,
         });
       }
     }
@@ -514,6 +541,7 @@ export async function runOddsCalibration(
   for (const row of tabulateSplits(run.departures).rows) {
     for (const line of formatSplitLines(airline, row)) info(line);
   }
+  for (const line of formatRawLines(airline, run.departures)) info(line);
   for (const l of run.labels ?? []) info(formatLabelLine(airline, l));
   try {
     const sightings = sightingTally(createReaderFactory(db)(airline), now);

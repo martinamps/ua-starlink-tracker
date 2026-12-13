@@ -228,6 +228,7 @@ describe("odds calibration: what a band is made of", () => {
     pricedType: "B737-800",
     onType: true,
     draws: 12,
+    raw: 0.85,
     tail: "N1",
     ...over,
   });

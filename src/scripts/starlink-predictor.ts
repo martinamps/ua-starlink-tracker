@@ -62,13 +62,14 @@ import {
 import type { AdsbFlightDraw } from "../database/adsb-flight-draws";
 import type { AirlineTypeCount } from "../database/airline-count";
 import type { LoggedDepartureRow, SightedAircraft } from "../database/assignment-log";
-import type {
-  FleetRosterEntry,
-  GuideMark,
-  VerificationObservation as Observation,
-  StarlinkEdgeRow,
-  SubfleetPenetration,
-  TypeProgress,
+import {
+  type FleetRosterEntry,
+  type GuideMark,
+  type VerificationObservation as Observation,
+  type StarlinkEdgeRow,
+  type SubfleetPenetration,
+  type TypeProgress,
+  bodyClassOf,
 } from "../database/database";
 import { newestPerDeparture } from "../database/newest-row";
 import { type ScopedReader, aggregatePenetration, createReaderFactory } from "../database/reader";
@@ -97,9 +98,13 @@ import {
   type LegDraw,
   type LegTrend,
   type LegWeighting,
+  type PoolDeparture,
+  SWAP_POOL_DAYS,
+  departurePools,
   drawWeight,
   legEstimate,
   legTrend,
+  withSwapPool,
 } from "./leg-estimate";
 
 // The prediction model is trained exclusively on United verification
@@ -107,6 +112,39 @@ import {
 const UA_CFG = AIRLINES.UA;
 const uaSubfleet = (fn: string) => inferSubfleet(UA_CFG, fn) as "express" | "mainline" | "unknown";
 const uaPrefix = (fn: string) => ensureAirlinePrefix(UA_CFG, fn);
+
+/** A family's swap pool: the share of its body class's recent departures
+ * flown on Starlink (withSwapPool). Undefined leaves the family out. */
+type PoolOf = (family: string) => number | undefined;
+
+/** A regional draw on a mainline number is a data slip, not a pool it swaps from. */
+const MAINLINE_BODIES = new Set(["narrowbody", "widebody"]);
+
+/** Only United mainline odds are pooled: the replay that measured the swaps
+ * scored them, and Express (one type per number) sat within 3 points at the top. */
+const swapPooled = (scope: string, flightNumber: string) =>
+  scope === "UA" && uaSubfleet(flightNumber) === "mainline";
+
+/** Pools from ADS-B departures up to `nowSec`, each tail labelled by `tailOf`. */
+function adsbPools(
+  draws: Iterable<AdsbFlightDraw>,
+  tailOf: (tail: string) => { family: string; equipped: boolean } | undefined,
+  nowSec: number
+): PoolOf {
+  const since = nowSec - SWAP_POOL_DAYS * 86400;
+  const departures: PoolDeparture[] = [];
+  for (const d of draws) {
+    if (d.first_seen < since || d.first_seen > nowSec) continue;
+    const tail = tailOf(d.tail_number);
+    if (!tail) continue;
+    departures.push({ t: d.first_seen, body: bodyClassOf(tail.family), equipped: tail.equipped });
+  }
+  const pools = departurePools(departures, nowSec);
+  return (family) => {
+    const body = bodyClassOf(family);
+    return MAINLINE_BODIES.has(body) ? pools.get(body) : undefined;
+  };
+}
 
 // ============================================================================
 // Types
@@ -283,6 +321,13 @@ type FlightEvidence = {
 
 type KeptDraw = { t: number; type: string; starlink: number };
 
+/** A built model: the odds served, and for the replay the figure before the
+ * swap pool moved it (the same for a number it leaves alone). */
+type PredictModel = {
+  predict: (flightNumber: string) => Prediction;
+  raw: (flightNumber: string) => number;
+};
+
 /**
  * The type-aware predictor (see the file header). Returns null when the
  * roster is empty, so the caller falls back to the legacy model.
@@ -297,8 +342,9 @@ function buildTypeAwarePredict(
   trainObs: Observation[],
   config: ModelConfig,
   roster: FleetRosterEntry[],
-  adsbDraws: readonly AdsbFlightDraw[] | null = null
-): ((flightNumber: string) => Prediction) | null {
+  adsbDraws: readonly AdsbFlightDraw[] | null = null,
+  scope = "UA"
+): PredictModel | null {
   if (roster.length === 0) return null;
 
   // Newest observation per tail = its point-in-time status; anchoring the
@@ -381,10 +427,26 @@ function buildTypeAwarePredict(
     }
   }
 
+  // Every departure seen feeds the pool, not only those the log lacks.
+  let poolEnd = anchor;
+  for (const d of adsbDraws ?? []) if (d.first_seen > poolEnd) poolEnd = d.first_seen;
+  const poolOf =
+    scope === "UA" && adsbDraws?.length
+      ? adsbPools(
+          adsbDraws,
+          (tail) => {
+            const t = tails.get(tail);
+            return t && { family: t.type, equipped: t.starlink === 1 };
+          },
+          poolEnd
+        )
+      : null;
+
   // Everything is determined at build time, so predict is a lookup.
   // Confidence reflects the DECAYED evidence weight: six draws from months
   // ago back the number far less than six from this week.
   const predictions = new Map<string, Prediction>();
+  const raws = new Map<string, number>();
   for (const [flightNumber, f] of flights) {
     let prior = coldPrior(flightNumber, config);
     let mixWeight = 0;
@@ -396,9 +458,12 @@ function buildTypeAwarePredict(
     }
     if (mixWeight > 0) prior = mixStarlink / mixWeight;
     const draws = f.raw + f.adsbN;
+    const raw = smoothedRate(f.s, f.n, prior, config.priorStrength);
+    raws.set(flightNumber, raw);
     predictions.set(flightNumber, {
       flight_number: flightNumber,
-      probability: smoothedRate(f.s, f.n, prior, config.priorStrength),
+      probability:
+        poolOf && swapPooled(scope, flightNumber) ? withSwapPool(raw, f.mix, poolOf) : raw,
       confidence: decayedConfidence(f.n, draws, config.priorStrength),
       method: "flight_history_smoothed",
       n_observations: draws,
@@ -406,8 +471,12 @@ function buildTypeAwarePredict(
     });
   }
 
-  return (flightNumber: string): Prediction =>
+  const predict = (flightNumber: string): Prediction =>
     predictions.get(flightNumber) ?? coldPrediction(flightNumber, config);
+  return {
+    predict,
+    raw: (flightNumber) => raws.get(flightNumber) ?? predict(flightNumber).probability,
+  };
 }
 
 /**
@@ -490,17 +559,19 @@ function buildLegacyPredict(
 /**
  * Build a prediction model from training observations.
  * Returns a predict() function that takes a flight_number and returns probability.
+ * `scope` is the reader's airline: only United mainline numbers are swap-pooled.
  */
 export function buildModel(
   trainObs: Observation[],
   config: ModelConfig = DEFAULT_CONFIG,
   roster: FleetRosterEntry[] = [],
-  adsbDraws: readonly AdsbFlightDraw[] | null = null
-) {
-  const predict =
-    buildTypeAwarePredict(trainObs, config, roster, adsbDraws) ??
-    buildLegacyPredict(trainObs, config);
-  return { predict };
+  adsbDraws: readonly AdsbFlightDraw[] | null = null,
+  scope = "UA"
+): PredictModel {
+  const typeAware = buildTypeAwarePredict(trainObs, config, roster, adsbDraws, scope);
+  if (typeAware) return typeAware;
+  const predict = buildLegacyPredict(trainObs, config);
+  return { predict, raw: (flightNumber) => predict(flightNumber).probability };
 }
 
 // ============================================================================
@@ -1047,7 +1118,7 @@ function buildProductionModel(reader: ScopedReader): ProductionModel {
   const draws = adsbDrawsEnabled()
     ? reader.getAdsbFlightDraws(Math.floor(Date.now() / 1000) - ADSB_DRAW_WINDOW_DAYS * 86400)
     : null;
-  return buildModel(trainObs, config, roster, draws);
+  return buildModel(trainObs, config, roster, draws, reader.scope);
 }
 
 /**
@@ -4497,6 +4568,8 @@ interface LegIndex {
   draws: Map<string, LegDraw[] | null>;
   /** loggedPairs, built on first ask from `legs`. */
   pairs: Map<string, LoggedPair> | null;
+  /** Mainline swap pools from `adsb`, and the moment they were read at. */
+  pools: { at: number; poolOf: PoolOf } | null;
 }
 
 /** Every logged leg and ADS-B draw, by flight number, so the planner can price
@@ -4526,7 +4599,18 @@ function buildLegIndex(reader: ScopedReader): LegIndex {
       else adsb.set(d.flight_number, [d]);
     }
   }
-  return { legs, adsb, answers: new Map(), draws: new Map(), pairs: null };
+  return { legs, adsb, answers: new Map(), draws: new Map(), pairs: null, pools: null };
+}
+
+/** The swap pools a United mainline leg is priced against, from the same
+ * build's ADS-B departures; read again past an hour from the last read. */
+function legPools(reader: ScopedReader, nowSec: number): PoolOf {
+  const index = legIndex(reader);
+  if (index.pools && Math.abs(index.pools.at - nowSec) < 3600) return index.pools.poolOf;
+  const fleet = legFleet(reader);
+  const poolOf = adsbPools([...index.adsb.values()].flat(), (t) => fleet.tails.get(t), nowSec);
+  index.pools = { at: nowSec, poolOf };
+  return poolOf;
 }
 
 const legFleetMemo = perOwner<ScopedReader, ReturnType<typeof memo<LegFleet>>>(() =>
@@ -4896,29 +4980,50 @@ function computeLeg(
   // Not through predictLegDraws: the planner prices thousands of legs, and
   // only the board needs their draws kept.
   const draws = computeLegDraws(legIndex(reader), fleet, flightNumber, origin, destination, nowSec);
-  return draws ? legFromDraws(fleet, draws, flightNumber, nowSec) : null;
+  return draws
+    ? legFromDraws(fleet, draws, flightNumber, nowSec, legPoolsFor(reader, flightNumber, nowSec))
+    : null;
 }
+
+const legPoolsFor = (reader: ScopedReader, flightNumber: string, nowSec: number): PoolOf | null =>
+  swapPooled(reader.scope, flightNumber) ? legPools(reader, nowSec) : null;
 
 function legFromDraws(
   fleet: LegFleet,
   draws: LegDraw[],
   flightNumber: string,
-  nowSec: number
+  nowSec: number,
+  poolOf: PoolOf | null = null
 ): LegPrediction | null {
+  return pricedLeg(fleet, draws, flightNumber, nowSec, poolOf).leg;
+}
+
+/** A leg's answer, and the figure its draws gave before the swap pool. */
+function pricedLeg(
+  fleet: LegFleet,
+  draws: LegDraw[],
+  flightNumber: string,
+  nowSec: number,
+  poolOf: PoolOf | null
+): { leg: LegPrediction | null; raw: number | null } {
   const est = legEstimate(draws, (f) => fleet.familyShare.get(f), nowSec);
-  if (est.probability === null) return null;
+  if (est.probability === null) return { leg: null, raw: null };
 
   const since = nowSec - LEG_WEIGHTING.windowDays * 86400;
   const byType = new Map<string, number>();
+  const families = new Map<string, number>();
   for (const d of draws) {
-    if (!d.type || d.t < since) continue;
+    if (d.t < since) continue;
+    const w = drawWeight(nowSec - d.t, LEG_WEIGHTING);
+    if (d.t <= nowSec) families.set(d.family, (families.get(d.family) ?? 0) + w);
+    if (!d.type) continue;
     const name = aircraftName(d.type);
-    byType.set(name, (byType.get(name) ?? 0) + drawWeight(nowSec - d.t, LEG_WEIGHTING));
+    byType.set(name, (byType.get(name) ?? 0) + w);
   }
   const recentSince = nowSec - RECENT_OBSERVATION_DAYS * 86400;
-  return {
+  const leg: LegPrediction = {
     flight_number: flightNumber,
-    probability: est.probability,
+    probability: poolOf ? withSwapPool(est.probability, families, poolOf) : est.probability,
     confidence: est.enough ? confidenceFor(est.effective) : "low",
     method: "flight_history_smoothed",
     n_observations: est.count,
@@ -4931,6 +5036,7 @@ function legFromDraws(
       .slice(0, 3)
       .map(([name]) => name),
   };
+  return { leg, raw: est.probability };
 }
 
 /** The pairs ("ORD-IAD") a flight number departed on in the leg window. */
@@ -4987,7 +5093,15 @@ function currentLegsPrediction(
   const cached = index.answers.get(key);
   if (cached !== undefined) return cached;
   const draws = pooledLegDraws(index, legFleet(reader), flightNumber, legs, nowSec);
-  const pooled = draws ? legFromDraws(legFleet(reader), draws, flightNumber, nowSec) : null;
+  const pooled = draws
+    ? legFromDraws(
+        legFleet(reader),
+        draws,
+        flightNumber,
+        nowSec,
+        legPoolsFor(reader, flightNumber, nowSec)
+      )
+    : null;
   const answer = pooled?.basis === "leg_history" ? pooled : null;
   index.answers.set(key, answer);
   return answer;
@@ -5090,6 +5204,8 @@ export interface ReplayedOdds {
    * pooled (a through flight), the number's own history, or its subfleet's
    * cold prior with no history at all. */
   path: "leg" | "pooled_legs" | "number" | "cold";
+  /** The figure before the swap pool moved it: the replay scores both. */
+  raw: number;
 }
 
 export interface OddsReplay {
@@ -5155,8 +5271,13 @@ export function oddsReplay(reader: ScopedReader, now: number): OddsReplay {
       }
       const since = asOf - ADSB_DRAW_WINDOW_DAYS * 86400;
       const trainDraws = adsb?.filter((d) => d.first_seen < asOf && d.first_seen >= since) ?? null;
-      const { predict } = buildModel(trainObs, config, roster, trainDraws);
+      const { predict, raw } = buildModel(trainObs, config, roster, trainDraws, reader.scope);
       const fleet = equippedAt ? legFleetAsOf(fleetNow, equippedAt) : fleetNow;
+      let legPoolsThen: PoolOf | null = null;
+      const poolsThen = () => {
+        legPoolsThen ??= adsbPools(trainDraws ?? [], (t) => fleet.tails.get(t), asOf);
+        return legPoolsThen;
+      };
       const decay = (t: number) =>
         0.5 ** (Math.max(0, asOf - t) / 86400 / ASSIGNMENT_HALF_LIFE_DAYS);
 
@@ -5164,11 +5285,19 @@ export function oddsReplay(reader: ScopedReader, now: number): OddsReplay {
         const legDraws = currentLegDraws(flightNumber)
           ?.filter((d) => d.t < asOf)
           .map((d) => (equippedAt ? { ...d, equipped: equippedAt(d.tail) } : d));
-        const priced = legDraws?.length ? legFromDraws(fleet, legDraws, flightNumber, asOf) : null;
+        const priced = legDraws?.length
+          ? pricedLeg(
+              fleet,
+              legDraws,
+              flightNumber,
+              asOf,
+              swapPooled(reader.scope, flightNumber) ? poolsThen() : null
+            )
+          : null;
         // As currentLegsPrediction: several legs answer only from enough departures.
         const leg =
-          priced && (legCount.get(flightNumber) === 1 || priced.basis === "leg_history")
-            ? priced
+          priced?.leg && (legCount.get(flightNumber) === 1 || priced.leg.basis === "leg_history")
+            ? priced.leg
             : null;
         const families = new Map<string, number>();
         if (leg && legDraws) {
@@ -5181,6 +5310,7 @@ export function oddsReplay(reader: ScopedReader, now: number): OddsReplay {
             pred: legAsPrediction(leg),
             families,
             path: legCount.get(flightNumber) === 1 ? "leg" : "pooled_legs",
+            raw: priced?.raw ?? leg.probability,
           };
         }
         for (const d of adsbByFlight.get(flightNumber) ?? []) {
@@ -5193,6 +5323,7 @@ export function oddsReplay(reader: ScopedReader, now: number): OddsReplay {
           pred,
           families,
           path: pred.method === "flight_history_smoothed" ? "number" : "cold",
+          raw: raw(flightNumber),
         };
       };
     },
