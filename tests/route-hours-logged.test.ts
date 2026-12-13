@@ -258,11 +258,11 @@ describe("a nonstop no Starlink plane flies, timed from its own departures", () 
   test("a pair logged on one day stays occasional though ADS-B saw its number at that hour", async () => {
     for (const s of ONE_DAY_SIGHTED) {
       const [o, d] = s.pair;
-      // The clock-matched sightings do build a leg history: the evidence that
-      // must not make the pair regular.
+      // The sightings at that hour flew longer than the hop and landed
+      // nowhere we saw, so they build no history for it.
       const leg = predictLeg(reader(), s.flight, o, d);
-      expect(leg?.basis, `${o}-${d}`).toBe("leg_history");
-      expect(leg?.n_observations ?? 0, `${o}-${d}`).toBeGreaterThanOrEqual(3);
+      expect(leg?.basis, `${o}-${d}`).toBe("leg_type_share");
+      expect(leg?.n_observations, `${o}-${d}`).toBe(1);
       await expectOccasional(o, d, s.flight, s.hours);
     }
   });
@@ -272,7 +272,9 @@ describe("a nonstop no Starlink plane flies, timed from its own departures", () 
   });
 
   test("a diversion on a number's oldest logged day stays occasional", async () => {
-    expect(predictLeg(reader(), "UA4000", "DEN", "MKE")?.basis).toBe("leg_history");
+    // The tie at 14Z goes to DEN-ORD, logged on five days, not to the
+    // diversion inserted first.
+    expect(predictLeg(reader(), "UA4000", "DEN", "MKE")?.basis).toBe("leg_type_share");
     await expectOccasional("DEN", "MKE", "UA4000", 2.3);
     const regular = routeBaseline(reader(), "DEN", "ORD");
     expect(regular?.duration_source).toBe("schedule");
