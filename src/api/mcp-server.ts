@@ -2824,13 +2824,22 @@ function toolPredictRouteStarlink(
         ? `from ${result.origin}`
         : `to ${result.destination}`;
 
+  // Every nonstop unlikely (the threshold the flight answers embed theirs at):
+  // the connections are the answer, as they were when no nonstop was listed.
+  const alternatives =
+    origin && destination && shown[0].probability < 0.2
+      ? `\n\n${buildAlternativesBlock(cfg, reader, [
+          { origin: origin.toUpperCase(), destination: destination.toUpperCase() },
+        ])}`
+      : "";
+
   const text = `**Starlink probability ${routeDesc}** (ranked highest-first):
 
 ${lines.join("\n")}
 
 ${result.coverage_note}
 
-Probability and confidence are independent: 92% with 4 obs (medium) is a *less certain* estimate than 79% with 10 obs (high), but still indicates higher Starlink likelihood.`;
+Probability and confidence are independent: 92% with 4 obs (medium) is a *less certain* estimate than 79% with 10 obs (high), but still indicates higher Starlink likelihood.${alternatives}`;
 
   return textResult(text);
 }
