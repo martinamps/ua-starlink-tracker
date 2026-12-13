@@ -69,6 +69,14 @@ describe("undated odds read the legs a number flies now (synthetic)", () => {
       flown(fn, (d <= yes ? STARLINK : OTHER)[d % 4], at(-d, hourZ), pair);
   };
 
+  /** `days` departures over IAH-ORD-BOS, each one Starlink plane on both legs. */
+  const through = (fn: string, days: number) => {
+    for (let d = 1; d <= days; d++) {
+      flown(fn, STARLINK[d % 4], at(-d, 12), ["IAH", "ORD"]);
+      flown(fn, STARLINK[d % 4], at(-d, 17), ["ORD", "BOS"]);
+    }
+  };
+
   beforeAll(() => {
     setAssignmentFetcher(async () => []);
     db = makeFreshDb();
@@ -94,6 +102,12 @@ describe("undated odds read the legs a number flies now (synthetic)", () => {
     oldRoute("UA2004");
     week("UA2004", ["IAH", "ORD"], 12, 1, 1);
     week("UA2004", ["ORD", "BOS"], 17, 1, 1);
+    // Through flights whose one plane flies both legs of each departure:
+    // two departures (four leg rows), and three (six).
+    oldRoute("UA2005");
+    through("UA2005", 2);
+    oldRoute("UA2006");
+    through("UA2006", 3);
     app = createApp(db);
   });
   afterAll(() => setAssignmentFetcher(null));
@@ -159,6 +173,22 @@ describe("undated odds read the legs a number flies now (synthetic)", () => {
     expect(predictLegOrFlight(r, "UA2004")).toEqual(predictFlight(r, "UA2004"));
   });
 
+  test("a through flight's plane counts once per departure, not once per leg", () => {
+    const r = reader();
+    // Two departures logged on two legs are two draws: below the floor, so
+    // the number's own history answers, as for any number this thin.
+    expect(predictLeg(r, "UA2005", "IAH", "ORD")?.n_observations).toBe(2);
+    expect(predictLegOrFlight(r, "UA2005")).toEqual(predictFlight(r, "UA2005"));
+    // Three departures stand on their own, and say three, not six.
+    const three = predictLegOrFlight(r, "UA2006");
+    expect(three.method).toBe("flight_history_smoothed");
+    expect(three.n_observations).toBe(3);
+    expect(three.confidence).toBe(predictLeg(r, "UA2006", "IAH", "ORD")?.confidence ?? "");
+    // A plane swapped between legs is a second plane, so both count: UA2000's
+    // seven days hold eight distinct plane-days.
+    expect(predictLegOrFlight(r, "UA2000").n_observations).toBe(8);
+  });
+
   test("a leg named is still that leg alone", () => {
     const r = reader();
     const leg = predictLeg(r, "UA2000", "MSP", "ORD");
@@ -167,11 +197,22 @@ describe("undated odds read the legs a number flies now (synthetic)", () => {
 
   test("the odds replay at now prices what the pages print", () => {
     const replay = oddsReplay(reader(), now).at(now);
-    for (const fn of ["UA2000", "UA2001", "UA2002", "UA2003", "UA2004"]) {
+    // Pooled legs file under their own path, so calibration scores them apart.
+    const paths: Record<string, string> = {
+      UA2000: "pooled_legs",
+      UA2001: "leg",
+      UA2002: "leg",
+      UA2003: "number",
+      UA2004: "number",
+      UA2005: "number",
+      UA2006: "pooled_legs",
+    };
+    for (const [fn, path] of Object.entries(paths)) {
       const shown = predictLegOrFlight(reader(), fn);
       const replayed = replay(fn);
       expect(label(replayed.pred.probability), fn).toBe(label(shown.probability));
-      expect(replayed.path, fn).toBe(["UA2003", "UA2004"].includes(fn) ? "number" : "leg");
+      expect(replayed.pred.n_observations, fn).toBe(shown.n_observations);
+      expect(replayed.path, fn).toBe(path);
     }
   });
 });

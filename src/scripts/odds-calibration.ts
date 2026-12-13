@@ -18,10 +18,11 @@
  * and days ahead, e.g.
  *   odds-calibration UA mainline 14d 40-60% n=312 shown=48.2% flown=55.1% gap=+6.9pt projected=54.0%
  *   odds-calibration UA mainline 14d all n=2210 shown=31.0% flown=34.9% gap=+3.9pt brier=0.1712 projected_gap=+0.4pt projected_brier=0.1690
- * Each band is then split by the model that priced it (leg, number or cold
- * prior) and by whether the plane that flew was of a type the price drew,
- * with a line per priced type and one on tail labels, so a band that flies
- * off what it shows can be traced to a path, a type or a swap:
+ * Each band is then split by the model that priced it (leg, pooled_legs for a
+ * through flight's legs together, number or cold prior) and by whether the
+ * plane that flew was of a type the price drew, with a line per priced type
+ * and one on tail labels, so a band that flies off what it shows can be
+ * traced to a path, a type or a swap:
  *   odds-calibration-split UA mainline 3d 80-100% path=leg n=900 shown=85.1% flown=72.0% gap=-13.1pt off_type=9.0% on_type_flown=78.0% tails=310
  *   odds-calibration-depth UA mainline 3d 80-100% draws=10-29 n=400 shown=84.0% flown=75.0% gap=-9.0pt off_type=8.0% on_type_flown=80.0% tails=200
  *   odds-calibration-type UA mainline 3d 737-800 n=4100 shown=80.2% flown=71.9% gap=-8.3pt off_type=7.5%
@@ -243,7 +244,7 @@ function splitCellOf(ds: readonly Scored[]): SplitCell {
   };
 }
 
-const PATHS = ["leg", "number", "cold"] as const;
+const PATHS = ["leg", "pooled_legs", "number", "cold"] as const;
 /** Draws behind a price, bucketed: a band that misses only on thin prices is noise read as signal. */
 export const DEPTHS = [0, 10, 30] as const;
 export const depthOf = (draws: number): string => {

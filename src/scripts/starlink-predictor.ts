@@ -61,7 +61,11 @@ import {
 } from "../components/ui/format";
 import type { AdsbFlightDraw } from "../database/adsb-flight-draws";
 import type { AirlineTypeCount } from "../database/airline-count";
-import type { LoggedDepartureRow, SightedAircraft } from "../database/assignment-log";
+import {
+  type LoggedDepartureRow,
+  type SightedAircraft,
+  departureLocalDate,
+} from "../database/assignment-log";
 import type {
   FleetRosterEntry,
   GuideMark,
@@ -4679,6 +4683,13 @@ function currentLegsPrediction(
   return answer;
 }
 
+/**
+ * The draws of all the legs a number flies, one per departure. A through
+ * flight's plane flies every leg of one departure, so each of its legs logs
+ * the same draw: counted per leg, 7 departures would read as 14 and two would
+ * meet the floor. A departure is the plane and the date it left on, kept at
+ * its first leg. One leg's draws pass as they are.
+ */
 function pooledLegDraws(
   index: LegIndex,
   fleet: LegFleet,
@@ -4686,10 +4697,24 @@ function pooledLegDraws(
   legs: ReadonlyArray<{ origin: string; destination: string }>,
   nowSec: number
 ): LegDraw[] | null {
-  const draws = legs.flatMap(
-    (l) => computeLegDraws(index, fleet, flightNumber, l.origin, l.destination, nowSec) ?? []
-  );
-  return draws.length ? draws.sort((a, b) => a.t - b.t) : null;
+  const draws = legs
+    .flatMap((l) =>
+      (computeLegDraws(index, fleet, flightNumber, l.origin, l.destination, nowSec) ?? []).map(
+        (d) => ({ d, date: departureLocalDate(l.origin, d.t) })
+      )
+    )
+    .sort((a, b) => a.d.t - b.d.t);
+  if (draws.length === 0) return null;
+  if (legs.length === 1) return draws.map((x) => x.d);
+  const seen = new Set<string>();
+  const out: LegDraw[] = [];
+  for (const { d, date } of draws) {
+    const departure = `${d.tail}|${date}`;
+    if (seen.has(departure)) continue;
+    seen.add(departure);
+    out.push(d);
+  }
+  return out;
 }
 
 /** The one leg an unscoped number flew this week, or null when it flew several or none. */
@@ -4749,9 +4774,10 @@ export interface ReplayedOdds {
   pred: Prediction;
   /** Aircraft families of the draws the figure was priced from, by weight. */
   families: Map<string, number>;
-  /** Which model priced it: the number's sole leg, the number's own history, or
-   * its subfleet's cold prior with no history at all. */
-  path: "leg" | "number" | "cold";
+  /** Which model priced it: the number's sole leg, its several current legs
+   * pooled (a through flight), the number's own history, or its subfleet's
+   * cold prior with no history at all. */
+  path: "leg" | "pooled_legs" | "number" | "cold";
 }
 
 export interface OddsReplay {
@@ -4839,7 +4865,11 @@ export function oddsReplay(reader: ScopedReader, now: number): OddsReplay {
             const w = drawWeight(asOf - d.t, LEG_WEIGHTING);
             families.set(d.family, (families.get(d.family) ?? 0) + w);
           }
-          return { pred: legAsPrediction(leg), families, path: "leg" };
+          return {
+            pred: legAsPrediction(leg),
+            families,
+            path: legCount.get(flightNumber) === 1 ? "leg" : "pooled_legs",
+          };
         }
         for (const d of adsbByFlight.get(flightNumber) ?? []) {
           const family = familyOf.get(d.tail_number);
