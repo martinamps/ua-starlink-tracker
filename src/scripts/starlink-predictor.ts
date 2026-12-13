@@ -3621,14 +3621,21 @@ export interface PlanOptions {
  * coordinates yet, so no connection can be held to the detour bound and no
  * nonstop with Starlink odds flies the pair; "nonstop_better" — the pair's
  * regular nonstop `flight_number` beat a connection on flying time and
- * Starlink share, and every other connection fell to the time gates.
+ * Starlink share, and every other connection fell to the time or stop gates.
  */
 export type EmptyPlanReason =
   | { kind: "over_budget"; budget_hours: number; nonstop_hours: number | null }
   | { kind: "no_same_day"; hubs: string[] }
   | { kind: "no_route"; max_stops: number }
   | { kind: "unplaced_airport"; airports: string[] }
-  | { kind: "nonstop_better"; flight_number: string; nonstop_hours: number };
+  | {
+      kind: "nonstop_better";
+      flight_number: string;
+      nonstop_hours: number;
+      /** Some connection fell to the time or stop gates instead, and may carry
+       * a larger Starlink share than the nonstop. */
+      others_gated: boolean;
+    };
 
 /**
  * Has coordinates, from the hand table or the register under it, so the
@@ -4116,6 +4123,7 @@ export function planRoute(
             kind: "nonstop_better",
             flight_number: bookableNonstop.flight_number,
             nonstop_hours: bookableNonstop.duration_hours,
+            others_gated: overBudget || itineraries.some((it) => !nonstopBeats(it)),
           }
         : overBudget && budgetHours !== null
           ? {
@@ -4204,7 +4212,7 @@ export function emptyPlanMessage(why: EmptyPlanReason, destination: string): str
         : `No flights with ${odds} connect these airports within ${why.max_stops} stop${why.max_stops === 1 ? "" : "s"}.`;
     }
     case "nonstop_better":
-      return `The ${why.flight_number} nonstop is the better trip: it flies in about ${hours(why.nonstop_hours)}, and each connection with Starlink odds takes longer for a smaller share of Starlink, or for too little Starlink to be worth the stops, so none is listed.`;
+      return `The ${why.flight_number} nonstop is the better trip: it flies in about ${hours(why.nonstop_hours)}, and each connection with Starlink odds takes longer${why.others_gated ? ": those near its time for a smaller share of Starlink, the rest for too little Starlink to be worth the extra time and stops" : " for a smaller share of Starlink"}, so none is listed.`;
     case "unplaced_airport": {
       const odds = `Starlink odds of ${Math.round(MIN_LEG_PROBABILITY * 100)}% or more`;
       return `${why.airports.join(" and ")} ${why.airports.length === 1 ? "is" : "are"} not in our airport tables yet, so a connection can't be checked for how far out of the way it goes and none is listed. No nonstop with ${odds} flies between these airports.`;

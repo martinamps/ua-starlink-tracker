@@ -10,8 +10,9 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
+import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC, unixNow } from "../src/database/sql/windows";
@@ -63,6 +64,8 @@ const STARLINK = ["N101UA", "N102UA", "N103UA", "N104UA"];
 const VIASAT = ["N201UA", "N202UA", "N203UA"];
 
 beforeAll(() => {
+  // check_flight asks for the day's aircraft; no outside request is made.
+  setAssignmentFetcher(async () => []);
   db = makeFreshDb();
   for (const t of STARLINK) {
     addPlane(db, t, "Starlink", { aircraft: "Airbus A321-271NX" });
@@ -99,8 +102,16 @@ beforeAll(() => {
   routeHistory("UA600", ["LAX", "ORD"], 4.2);
   routeHistory("UA100", ["SFO", "EWR"], 5.5);
   routeHistory("UA700", ["SAN", "ORD"], 4);
+  // UA500, another LAX-ORD nonstop, never has Starlink: a traveller on it
+  // gets an alternatives table from the flight check.
+  for (let d = -7; d <= -1; d++) logged("UA500", "N201UA", at(d, 13), ["LAX", "ORD"], 4.3);
+  routeHistory("UA500", ["LAX", "ORD"], 4.3);
   reader = createReaderFactory(db)("UA");
   app = createApp(db);
+});
+
+afterAll(() => {
+  setAssignmentFetcher(null);
 });
 
 describe("a connection the nonstop beats on time and Starlink share", () => {
@@ -123,8 +134,16 @@ describe("a connection the nonstop beats on time and Starlink share", () => {
       kind: "nonstop_better",
       flight_number: "UA600",
       nonstop_hours: plan.baseline!.duration_hours,
+      others_gated: false,
     });
     expect(emptyPlanMessage(plan.empty!, "ORD")).toContain("UA600");
+    // With a connection also cut for taking far longer, the sentence can't
+    // claim each one has a smaller Starlink share.
+    const gated = emptyPlanMessage(
+      { ...(plan.empty as object), others_gated: true } as never,
+      "ORD"
+    );
+    expect(gated).toContain("those near its time for a smaller share");
   });
 
   test("a connection with more Starlink share than the nonstop stays", () => {
@@ -177,4 +196,24 @@ describe("a connection the nonstop beats on time and Starlink share", () => {
     expect(text).toContain("UA600");
     expect(text).not.toContain("No reasonable path");
   });
+
+  // The flight check's alternatives table is built from the same plan: with
+  // the connection dropped, it has to offer the nonstop that beat it, not
+  // "no Starlink routing within +2.5h of the nonstop".
+  const day = (n: number) => new Date((now + n * DAY_SEC) * 1000).toISOString().slice(0, 10);
+  const ALTERNATIVES: [string, Record<string, unknown>][] = [
+    ["predict_flight_starlink", { flight_number: "UA500" }],
+    ["predict_flight_starlink", { flight_number: "UA500", date: day(3) }],
+    ["check_flight", { flight_number: "UA500", date: day(1) }],
+  ];
+  for (const [tool, args] of ALTERNATIVES) {
+    test(`${tool} ${JSON.stringify(args)} offers UA600 beside UA500`, async () => {
+      const { text } = await mcpTool(app, UA, tool, args);
+      expect(text).toContain("| UA500 | direct — your flight |");
+      expect(text).toMatch(/\| LAX→ORD \| UA600 \| direct — better nonstop \| 0 \|/);
+      expect(text).toContain("The UA600 nonstop is the better trip");
+      expect(text).not.toContain("no Starlink routing within");
+      expect(text).not.toContain("UA210");
+    });
+  }
 });
