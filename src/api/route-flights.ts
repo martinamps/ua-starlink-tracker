@@ -46,6 +46,7 @@ import {
   type CarrierPrediction,
   USUAL_TIME_DAYS,
   carrierPrediction,
+  establishedOnLeg,
   flownPairs,
   isBandShare,
   legAsPrediction,
@@ -560,13 +561,11 @@ export function buildRouteFlightBoard(
       departure_label: departureLabel,
       weekdays,
       departures_logged: days.length,
-      // Two logged days, or a leg history (ADS-B included) that a one-off
-      // can't build. The route cache's count only speaks for a number the log
-      // never caught: it re-stamps one departure many times.
+      // Two logged days, or a leg history of its own, as route answers read
+      // it (establishedOnLeg). The route cache's count only speaks for a
+      // number the log never caught: it re-stamps one departure many times.
       established:
-        days.length >= 2 ||
-        (odds.basis === "flight_history" &&
-          (odds.n_observations ?? 0) >= ROUTE_BOARD_MIN_OBSERVATIONS) ||
+        establishedOnLeg(reader, fn, origin, destination, days.length, nowSec) ||
         (days.length === 0 && (sightings.get(fn) ?? 0) >= 2),
       operates_on_date: operates,
       probability: odds.probability,

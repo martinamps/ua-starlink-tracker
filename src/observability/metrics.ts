@@ -1586,6 +1586,20 @@ export function normalizeRangeDrift(raw: string | null | undefined): string {
   return raw === "missing" || raw === "unpublished" ? raw : "other";
 }
 
+const SIGHTING_OUTCOMES = new Set([
+  "credited",
+  "wrong_class",
+  "wrong_length",
+  "wrong_airport",
+  "tie",
+  "one_day_unconfirmed",
+]);
+
+/** What the per-leg match made of a sighting (adsb_draws.leg_match). */
+export function normalizeSightingOutcome(raw: string | null | undefined): string {
+  return raw && SIGHTING_OUTCOMES.has(raw) ? raw : "other";
+}
+
 // ============ Metric Names ============
 
 /**
@@ -2126,6 +2140,14 @@ export const GAUGES = {
   // ground report put on an airport. tags: ends (both|origin_only|
   // destination_only|neither), airline
   ADSB_DRAWS_PLACED: "adsb_draws.placed",
+
+  // ADS-B sightings at a logged leg's hour, daily, by what the per-leg match
+  // made of them (sightingTally in src/scripts/starlink-predictor.ts).
+  // tags: outcome (credited|wrong_class: a mainline plane on an Express
+  //   number or the reverse|wrong_length|wrong_airport|tie|one_day_unconfirmed:
+  //   on a leg logged once that no landing on another day confirmed,
+  //   normalizeSightingOutcome), airline
+  ADSB_DRAWS_LEG_MATCH: "adsb_draws.leg_match",
 
   // Share of tails at the upcoming_flights row cap whose first row is more than
   // an hour after their refresh — the signature of a cap keeping the furthest
