@@ -19,6 +19,7 @@ export {
   normalizeChartRejectReason,
   normalizeSheetHoldReason,
   normalizeScopeTag,
+  normalizeDiscoveryKind,
   normalizeHttpMethod,
   normalizeBodyOutcome,
   normalizeArrivalPath,

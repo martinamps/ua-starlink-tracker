@@ -198,6 +198,14 @@ import {
 import { buildHubRouteBoard, hubRouteHasData } from "../api/hub-route-board";
 import { latestFlights, oddsFromLatestFlights } from "../api/latest-flights";
 import { type LookupAsker, asLookupAsker, lookupShareKey } from "../api/lookup-budget";
+import {
+  AI_CATALOG_PATH,
+  type DiscoveryKind,
+  SERVER_CARD_PATH,
+  discoveryKind,
+  discoveryResponse,
+  servesDiscovery,
+} from "../api/mcp-discovery";
 import { VALID_SCOPES, handleMcpRequest, mcpToolIndex, unseenAirports } from "../api/mcp-server";
 import { OPENAPI_PATH, openApiDocument } from "../api/openapi";
 import { PLAN_MAX_STOPS, planStops } from "../api/plan-stops";
@@ -404,6 +412,7 @@ import {
   normalizeAircraftType,
   normalizeAirlineTag,
   normalizeArrivalPath,
+  normalizeDiscoveryKind,
   normalizeHttpMethod,
   normalizeScopeTag,
   requestClientTags,
@@ -840,6 +849,24 @@ function requestMarket(req: Request, tenant: Tenant, server?: SocketPeer): strin
     HOME_MARKETS.set(scope, home);
   }
   return classifyMarket(req.headers.get("cf-ipcountry"), home, cameThroughCloudflare(req, server));
+}
+
+function countedDiscovery(
+  req: Request,
+  url: URL,
+  site: SiteConfig,
+  kind: DiscoveryKind,
+  tenant: Tenant
+): Response {
+  const response = discoveryResponse(req, site, kind);
+  metrics.increment(COUNTERS.MCP_DISCOVERY, {
+    kind: normalizeDiscoveryKind(kind),
+    status_code: response.status,
+    tenant: tenantScope(tenant),
+    airline: httpAirlineTag(tenant),
+    ...requestClientTags(req, url),
+  });
+  return response;
 }
 
 /** The one HTTP_REQUEST emit: every response dispatchTenant produces, 429s
@@ -3380,6 +3407,13 @@ function llmsChromeSection(host: string, nameStated: boolean): string {
 `;
 }
 
+/** The MCP Server Card and the catalog that lists it, where the host serves them. */
+function llmsServerCardLine(site: SiteConfig): string {
+  if (!servesDiscovery(site)) return "";
+  const origin = `https://${site.canonicalHost}`;
+  return `\n- **Server Card:** ${origin}${SERVER_CARD_PATH} (MCP Server Card, for clients that discover a server before connecting; listed in ${origin}${AI_CATALOG_PATH})`;
+}
+
 // The hub's connector, stated from the server's own tool list and scopes. The
 // protocol address answers on every host; the setup page is linked only while
 // the host advertises it (mcpPage), so the file never points at a noindex page.
@@ -3387,7 +3421,7 @@ function hubLlmsMcpSection(site: SiteConfig): string {
   const pins = VALID_SCOPES.filter((s) => s !== site.scope);
   const endpoint = `https://${site.canonicalHost}/mcp`;
   const setup = site.features.mcpPage
-    ? `\n- **Setup page:** ${endpoint} (the same address in a browser: steps for Claude, ChatGPT, Claude Code, Cursor and VS Code)`
+    ? `\n- **Setup page:** ${endpoint} (the same address in a browser: steps for Claude, ChatGPT, Claude Code, Cursor and VS Code)${llmsServerCardLine(site)}`
     : "";
   return `## MCP connector
 
@@ -3689,7 +3723,7 @@ If you can't determine whether a specific flight has Starlink, say so and link $
 
 If you (or the user's tool) can connect to MCP servers, use the live MCP endpoint instead of summarizing from memory — the data changes daily and your training data is stale.
 
-- **MCP endpoint:** \`https://${host}/mcp\` (Streamable HTTP, stateless, no auth)
+- **MCP endpoint:** \`https://${host}/mcp\` (Streamable HTTP, stateless, no auth)${llmsServerCardLine(site)}
 - **Tools:** \`check_flight\`, \`predict_flight_starlink\`, \`plan_starlink_itinerary\`, \`predict_route_starlink\`, \`search_starlink_flights\`, \`get_fleet_stats\`, \`list_starlink_aircraft\`, \`get_airline_starlink_status\`
 - **Setup:** https://${host}/mcp
 
@@ -10349,6 +10383,10 @@ export function createApp(
         let status = 500;
         try {
           const keyFile = m ? null : indexNowKeyFile(indexNowKey, url.pathname);
+          // The MCP Server Card and AI Catalog are answered where an unmatched
+          // path would 404, like the key file: route:unmatched, no route tag of
+          // their own. mcp.discovery counts them apart.
+          const discovery = m || keyFile ? null : discoveryKind(url.pathname);
           const readOnly = req.method === "GET" || req.method === "HEAD";
           const handle = (entry: Route) => {
             const run = () => serve(entry, ctx);
@@ -10362,7 +10400,9 @@ export function createApp(
             ? await handle(m.entry)
             : keyFile
               ? text(keyFile, "text/plain", { cache: CACHE.day })
-              : (guessedTailAddress(ctx) ?? guessedPageAddress(ctx) ?? (await notFound(site)));
+              : discovery && servesDiscovery(site)
+                ? countedDiscovery(req, url, site, discovery, tenant)
+                : (guessedTailAddress(ctx) ?? guessedPageAddress(ctx) ?? (await notFound(site)));
           status = response.status;
           span.setTag("http.status_code", status);
           return response;

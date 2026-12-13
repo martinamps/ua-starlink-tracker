@@ -1194,6 +1194,13 @@ const MCP_ERROR_REASONS = new Set([
   "not_held",
 ]);
 
+/** `kind` on mcp.discovery: which document was fetched. */
+export function normalizeDiscoveryKind(
+  raw: string | null | undefined
+): "card" | "catalog" | "other" {
+  return raw === "card" || raw === "catalog" ? raw : "other";
+}
+
 /** `reason` on mcp.tool_call: why a call ended in an error, `none` otherwise;
  * `not_held` marks a success that held nothing on the airline asked for. */
 export function normalizeMcpErrorReason(raw: string | null | undefined): string {
@@ -1772,6 +1779,14 @@ export const COUNTERS = {
   //   client_class (classifyMcpClient), reason, answer, called_as,
   //   probe (none|name|sweep: normalizeMcpProbe; the counter only)
   MCP_TOOL_CALL: "mcp.tool_call",
+
+  // A fetch of the MCP Server Card (/mcp/server-card) or the domain's AI
+  //   Catalog (/.well-known/ai-catalog.json), on a host that serves them
+  //   (api/mcp-discovery.ts). http.request counts the same fetch as
+  //   route:unmatched — tags: kind (normalizeDiscoveryKind), status_code
+  //   (200|204|304|405), tenant, airline, client_class, ext_version (extension
+  //   traffic), fetch_purpose (an assistant company's fetchers)
+  MCP_DISCOVERY: "mcp.discovery",
 
   // Route lookup fallback chain hit source — tags: source (memory|assignment|sqlite|fr24|upcoming|stale|miss), airline
   ROUTE_LOOKUP: "route.lookup",

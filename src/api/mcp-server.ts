@@ -223,7 +223,7 @@ import {
 } from "./qatar-verdict";
 
 // Protocol versions we support (newest first)
-const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26"];
+export const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26"];
 
 // registry/server.*.json carry the same major.minor; their patch number is the
 // listing's own revision (tests/mcp-registry.test.ts).
@@ -233,6 +233,24 @@ export const MCP_SERVER_VERSION = "1.0.0";
 function mcpWebsiteUrl(hostScope: Scope): string {
   const site = hostScope === "ALL" ? SITES.airline : siteForAirline(hostScope as AirlineCode);
   return `https://${(site ?? SITES.united).canonicalHost}`;
+}
+
+/**
+ * initialize's serverInfo. The Server Card (mcp-discovery.ts) states the same
+ * title, version and websiteUrl, so the two can't drift apart.
+ */
+export function mcpServerInfo(scope: Scope, hostScope: Scope) {
+  // The airline's metricTag ("united", "qatar", "alaska", "hawaiian"), with
+  // "airline" for ALL: stable, recognizable names that don't shift if we ever
+  // rename a code.
+  const slug =
+    scope === "ALL" ? "airline" : (AIRLINES[scope as AirlineCode]?.metricTag ?? "airline");
+  return {
+    name: `${slug}-starlink-tracker`,
+    title: `${scopeTitle(scope)} Starlink Tracker`,
+    version: MCP_SERVER_VERSION,
+    websiteUrl: mcpWebsiteUrl(hostScope),
+  };
 }
 
 const DEFAULT_ANALYTICS: AnalyticsConfig = {
@@ -3338,11 +3356,6 @@ function handleInitialize(
       : SUPPORTED_PROTOCOL_VERSIONS[0];
 
   const carrier = scopeLabel(scope);
-  // serverInfo.name uses the airline's metricTag ("united", "qatar", "alaska",
-  // "hawaiian"), with "airline" for ALL — gives stable, recognizable names that
-  // don't shift if we ever rename a code.
-  const slug =
-    scope === "ALL" ? "airline" : (AIRLINES[scope as AirlineCode]?.metricTag ?? "airline");
 
   // Include LIVE fleet stats in instructions so the agent has accurate priors
   // and doesn't hallucinate about coverage levels. UA-specific fleet realities
@@ -3400,12 +3413,7 @@ function handleInitialize(
     capabilities: {
       tools: {},
     },
-    serverInfo: {
-      name: `${slug}-starlink-tracker`,
-      title: `${scopeTitle(scope)} Starlink Tracker`,
-      version: MCP_SERVER_VERSION,
-      websiteUrl: mcpWebsiteUrl(hostScope),
-    },
+    serverInfo: mcpServerInfo(scope, hostScope),
     instructions: `${scopeTitle(scope)} Starlink tracker. ${scopeNotice} ${overrideHint}
 
 ${fleetParagraph}People who install this connector care about Starlink hours, but not at any cost. When presenting connections, show each option's total time and stops next to the nonstop, and recommend a connection only when the extra time is modest for the Starlink gained. Compare coverage ratio (expected Starlink hours / total hours), not leg percentages. Connections are picked from each flight's usual departure times (route history, not the day's published schedule) — say they should be confirmed on the airline's site before booking.
