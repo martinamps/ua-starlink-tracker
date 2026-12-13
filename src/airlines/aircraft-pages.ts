@@ -538,6 +538,17 @@ const NONE_KINDS: ReadonlySet<AircraftVerdictKind> = new Set([
 ]);
 
 /**
+ * How many of a type's aircraft its page says have Starlink: the share's
+ * count, 0 where it says none has it, null where its headline gives no count
+ * (not checked yet, not in the rollout, or a roster short of the airline's).
+ */
+export function answerStarlinkCount(answer: AircraftAnswer): number | null {
+  if (SHARE_KINDS.has(answer.kind) && !answer.rosterShort) return answer.effective;
+  if (NONE_KINDS.has(answer.kind)) return 0;
+  return null;
+}
+
+/**
  * The type page's own share where its headline gives one, 0% where it says
  * none has it, and otherwise its headline's words ("not checked yet"), so a
  * chip on /fleet never says more than the page it opens.

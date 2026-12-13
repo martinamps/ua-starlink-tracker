@@ -26,6 +26,7 @@ import {
   ambiguousAircraftPages,
   answerChipFigure,
   answerFor,
+  answerStarlinkCount,
   answerSummary,
   countDay,
   datedSnippet,
@@ -350,7 +351,7 @@ import Page, { buildContentStats } from "../components/page";
 import { pageStamp } from "../components/page-stamp";
 import { PassengerBanner } from "../components/passenger-banner";
 import { bestOddsRow, upcomingStarlink } from "../components/route-flights-copy";
-import RoutePage from "../components/route-page";
+import RoutePage, { type RouteTypeCount, noLikelyNonstop } from "../components/route-page";
 import RoutePlannerPage, { type PlannerSearch } from "../components/route-planner-page";
 import { BASEMAP_SVG } from "../components/routes-map/basemap-svg";
 import { type RouteNetwork, buildRouteNetwork } from "../components/routes-map/network";
@@ -6940,6 +6941,41 @@ function typedPlace(ctx: RequestContext, raw: string, date: string | null): Type
   return isHandPlacedAirport(airport) ? { kind: "none", place: "airport", codes: [airport] } : null;
 }
 
+/** A board names at most three types per nonstop; four keeps the line short. */
+const MAX_ROUTE_TYPE_COUNTS = 4;
+
+/**
+ * Where no nonstop on a board is likely to have Starlink, the types they fly,
+ * in the board's order, each with its type page's count: the reason the
+ * answer is "none" (757 0 of 61, 777 8 of 96). A type with no page here, or
+ * whose page gives no count of ours, is left out.
+ */
+function routeTypeCounts(ctx: RequestContext, board: RouteFlightBoard): RouteTypeCount[] {
+  if (!noLikelyNonstop(board)) return [];
+  const families = [
+    ...new Set(board.flights.flatMap((f) => f.aircraft_types.map(normalizeAircraftType))),
+  ];
+  const answers = servedAircraftAnswers(ctx, (def) => families.includes(def.family));
+  return families
+    .flatMap((family) => {
+      const served = answers.find((a) => a.def.family === family);
+      // A count that is the airline's own figure stays on its page, beside its source.
+      const starlink =
+        served && !served.answer.perAirline ? answerStarlinkCount(served.answer) : null;
+      return served && starlink !== null && served.data.total > 0
+        ? [
+            {
+              short: served.def.short,
+              href: `/fleet/${served.def.slug}`,
+              starlink,
+              total: served.data.total,
+            },
+          ]
+        : [];
+    })
+    .slice(0, MAX_ROUTE_TYPE_COUNTS);
+}
+
 const routePlannerPage: Handler = (ctx) => {
   // Per-route permalinks: /route-planner/{origin}/{destination}. A pair with
   // no data never renders a page of its own, so the ~10k links off the flight
@@ -7002,6 +7038,7 @@ const routePlannerPage: Handler = (ctx) => {
         reverseLinkable,
         airportLinks,
         outlook: routeOutlookView(ctx, cfg, parsed.origin, parsed.destination),
+        typeCounts: routeTypeCounts(ctx, board),
       }
     );
   }

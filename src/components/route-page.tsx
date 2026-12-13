@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import type { SiteConfig } from "../airlines/registry";
 import type { RouteFlightBoard } from "../api/route-flights";
 import { airportWithCode, routePairLabel } from "../utils/airport-places";
@@ -34,6 +35,9 @@ interface RoutePageProps {
   /** The route's Starlink share by month and its types' install pace; absent
    * where we saw too few departures to state a month. */
   outlook?: RouteOutlookView | null;
+  /** Where no nonstop is likely: the types they fly, with each type page's
+   * count (app.ts routeTypeCounts). */
+  typeCounts?: RouteTypeCount[];
   pageLinks?: Link[];
   currentPath?: string;
 }
@@ -81,6 +85,36 @@ function RouteOutlookSection({ outlook }: { outlook: RouteOutlookView }) {
         </p>
       ))}
     </Section>
+  );
+}
+
+/** A type a route's nonstops fly, with its /fleet/{slug} page's count. */
+export interface RouteTypeCount {
+  short: string;
+  href: string;
+  starlink: number;
+  total: number;
+}
+
+/**
+ * Why no nonstop is likely, in the fleet's numbers: "These nonstops fly the
+ * 757 (0 of 61 have Starlink) and 777 (8 of 96)." Each type links its page.
+ */
+function RouteTypeCounts({ types, one }: { types: RouteTypeCount[]; one: boolean }) {
+  return (
+    <p className="mx-auto max-w-2xl text-sm text-secondary text-pretty">
+      {one ? "This nonstop flies the " : "These nonstops fly the "}
+      {types.map((t, i) => (
+        <Fragment key={t.href}>
+          {i > 0 && (i === types.length - 1 ? (types.length > 2 ? ", and " : " and ") : ", ")}
+          <a href={t.href} className={LINK}>
+            {t.short}
+          </a>
+          {` (${fmt(t.starlink)} of ${fmt(t.total)}${i === 0 ? " have Starlink" : ""})`}
+        </Fragment>
+      ))}
+      .
+    </p>
   );
 }
 
@@ -191,6 +225,7 @@ export default function RoutePage({
   reverseLinkable = false,
   airportLinks = [],
   outlook = null,
+  typeCounts = [],
   pageLinks,
   currentPath,
 }: RoutePageProps) {
@@ -199,7 +234,11 @@ export default function RoutePage({
   const plannerHref = `/route-planner?origin=${origin}&destination=${destination}`;
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
-      <PageHeader title={`Which ${pair} flights have Starlink?`} dek={lead ?? undefined} />
+      <PageHeader title={`Which ${pair} flights have Starlink?`} dek={lead ?? undefined}>
+        {typeCounts.length > 0 && (
+          <RouteTypeCounts types={typeCounts} one={board.flights.length === 1} />
+        )}
+      </PageHeader>
       <PhoneConnections board={board} href={plannerHref} />{" "}
       <RouteFlightsSection
         board={board}
