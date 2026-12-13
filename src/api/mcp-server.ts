@@ -2096,6 +2096,28 @@ function buildAlternativesBlock(
         totalH,
       });
     }
+    // The planner dropped its connections because this nonstop beats them on
+    // time and Starlink share: beside the person's own flight it is the
+    // alternative, and without it the table offered nothing better.
+    const better = plan.empty?.kind === "nonstop_better" ? plan.empty : null;
+    const betterFlight = better ? ensureAirlinePrefix(cfg, better.flight_number) : null;
+    if (
+      better &&
+      base &&
+      betterFlight &&
+      ownFlight &&
+      betterFlight !== ensureAirlinePrefix(cfg, ownFlight.flightNumber)
+    ) {
+      rows.push({
+        segment,
+        flights: betterFlight,
+        via: "direct — better nonstop",
+        stops: 0,
+        starlinkPct: flightPct(base.probability, base.n_observations),
+        starlinkH: approxShare(base.probability, better.nonstop_hours, fmtH),
+        totalH: fmtH(better.nonstop_hours),
+      });
+    }
 
     // An unplaced end means the planner looked at nonstops alone, so an empty
     // result is no finding about connections and must not read as one.
@@ -2103,7 +2125,9 @@ function buildAlternativesBlock(
     if (unplaced.length > 0) notes.push(`${segment}: ${unplacedTripNote(unplaced)}.`);
 
     if (its.length === 0) {
-      if (unplaced.length === 0) {
+      if (better && betterFlight) {
+        notes.push(`${segment}: ${emptyPlanMessage(better, r.destination)}`);
+      } else if (unplaced.length === 0) {
         notes.push(
           hours !== null && ENFORCE_ITINERARY_TIME_BUDGET
             ? `${segment}: no Starlink routing within +${fmtH(itineraryHourBudget(hours) - hours)} of the nonstop.`
@@ -2626,6 +2650,14 @@ function toolPlanStarlinkItinerary(
     const noNonstop = emptyPlanMessage({ kind: "no_route", max_stops: 0 }, dest);
     return textResult(
       `${unplacedNote}${baselineLine ? `\n\n${baselineLine}` : ""}\n\n${noNonstop}\n\n**Fallbacks**: (1) \`search_starlink_flights\` with just \`destination="${dest}"\` or \`origin="${orig}"\` — near-term assignments to Starlink aircraft may exist even when historical probability is low; (2) if the user has a specific flight, \`predict_flight_starlink\` for a per-flight estimate; (3) for a connection the user is weighing, \`predict_route_starlink\` on each leg — do not tell them that no connection has Starlink, since none was checked.`
+    );
+  }
+
+  // Not a missing route: the nonstop beat the connections that were found.
+  if (itineraries.length === 0 && empty?.kind === "nonstop_better") {
+    const dayArg = dateStr ? `, date="${dateStr}"` : "";
+    return textResult(
+      `**Book the ${empty.flight_number} nonstop** from ${orig} to ${dest}: no Starlink connection is worth taking over it.${baselineLine ? `\n\n${baselineLine}` : ""}\n\n${emptyPlanMessage(empty, dest)}\n\nIts odds come from the days it has been logged. For one date, \`predict_flight_starlink\` with \`flight_number="${empty.flight_number}"${dayArg}\` reads that day's assignment.`
     );
   }
 
