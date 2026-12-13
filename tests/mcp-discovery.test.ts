@@ -139,7 +139,7 @@ describe("AI catalog", () => {
     expect(typeof catalog.host.displayName).toBe("string");
     expect(catalog.entries).toHaveLength(1);
     const [entry] = catalog.entries;
-    expect(entry.identifier).toMatch(/^urn:air:[^:]+:mcp:[^:]+$/);
+    expect(entry.identifier).toMatch(/^urn:air:[^:]+:[^:]+:mcp$/);
     expect(entry.type).toBe("application/mcp-server-card+json");
     expect(entry.url).toBe(`https://${host}${SERVER_CARD_PATH}`);
     expect(entry).not.toHaveProperty("data");

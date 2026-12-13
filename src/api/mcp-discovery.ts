@@ -85,8 +85,10 @@ export function buildAiCatalog(site: SiteConfig) {
     host: { displayName: card.title, identifier: site.canonicalHost },
     entries: [
       {
-        // The server-card entry form of the MCP extension's discovery.md.
-        identifier: `urn:air:${site.canonicalHost}:mcp:${server}`,
+        // AI Catalog v0.9's urn:air:{publisher}:{name}[:{kind}] (ADR-0030), as
+        // its MCP mapping writes it. discovery.md's older example puts "mcp"
+        // where v0.9 reads the name, and a published identifier is kept as is.
+        identifier: `urn:air:${site.canonicalHost}:${server}:mcp`,
         type: SERVER_CARD_TYPE,
         url: `https://${site.canonicalHost}${SERVER_CARD_PATH}`,
       },
