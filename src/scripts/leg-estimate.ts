@@ -117,3 +117,88 @@ export function legTrend(draws: readonly LegDraw[], nowSec: number): LegTrend {
   if (Math.abs(gap) < TREND_MIN_POINTS) return null;
   return gap > 0 ? "up" : "down";
 }
+
+/**
+ * How far a United mainline flight's odds are pulled from its own history
+ * toward the share of recent departures of its kind (narrowbody or widebody)
+ * flown by a Starlink plane.
+ *
+ * The daily odds replay of 13 Dec 2026 (odds-calibration split lines, every
+ * mainline departure 29 Nov-12 Dec priced 3-21 days before) found the history
+ * too sure at both ends, on every model, draw depth and narrowbody type:
+ * flights priced 80-100% three days out flew Starlink 73% of the time and
+ * those priced 0-20% flew it 15%. One in six of the 80-100% departures flew a
+ * type the price had never drawn (three in ten by 14-21 days), and those
+ * planes flew Starlink about as often as the narrowbody fleet's departures did;
+ * widebody-priced flights, which rarely change type, sat within 2 points. So a
+ * flight's own planes say less about its next plane than the smoothing
+ * assumes, and the rest is the pool it shares. 0.4 kept every mainline band
+ * within about 4 points of what flew at 3 and 7 days in a re-banding of those
+ * lines (0.35 within 5, 0.45 not); the asked date is not read here, so the
+ * installs before a far-off flight still show at 14 and 21 days.
+ */
+export const SWAP_POOL_WEIGHT = 0.4;
+/** Days of departures, back from the pricing moment, behind each pool's share. */
+export const SWAP_POOL_DAYS = 14;
+/**
+ * Fewest departures a pool is read from. Production sees thousands of each
+ * mainline body class in SWAP_POOL_DAYS; a pool short of this comes from a
+ * sweep that was down, and would move every mainline flight on a handful.
+ */
+export const SWAP_POOL_MIN_DEPARTURES = 200;
+
+/** One departure for the pool: when, the aircraft's body class, and whether it had Starlink. */
+export interface PoolDeparture {
+  t: number;
+  body: string;
+  equipped: boolean;
+}
+
+/**
+ * Share of the departures in the SWAP_POOL_DAYS up to `nowSec` flown by a
+ * Starlink plane, per body class with at least `minDepartures` of them.
+ * Counted per departure, not per plane: a parked plane flies nothing, and a
+ * swap hands a flight a plane that flies.
+ */
+export function departurePools(
+  departures: Iterable<PoolDeparture>,
+  nowSec: number,
+  days = SWAP_POOL_DAYS,
+  minDepartures = SWAP_POOL_MIN_DEPARTURES
+): Map<string, number> {
+  const since = nowSec - days * DAY;
+  const tally = new Map<string, { on: number; n: number }>();
+  for (const d of departures) {
+    if (d.t < since || d.t > nowSec) continue;
+    const a = tally.get(d.body) ?? { on: 0, n: 0 };
+    a.n += 1;
+    if (d.equipped) a.on += 1;
+    tally.set(d.body, a);
+  }
+  return new Map(
+    [...tally].filter(([, a]) => a.n >= minDepartures).map(([body, a]) => [body, a.on / a.n])
+  );
+}
+
+/**
+ * `p` blended with the pools of the families its draws were of, each family
+ * by its weight among the draws: (1 − w)·p + w·pool. Families with no pool
+ * (none flew in the window, or a class the caller leaves out) drop from the
+ * mix; with none left, `p` stands.
+ */
+export function withSwapPool(
+  p: number,
+  families: ReadonlyMap<string, number>,
+  poolOf: (family: string) => number | undefined,
+  weight = SWAP_POOL_WEIGHT
+): number {
+  let mix = 0;
+  let pool = 0;
+  for (const [family, w] of families) {
+    const share = poolOf(family);
+    if (share === undefined || w <= 0) continue;
+    mix += w;
+    pool += w * share;
+  }
+  return mix > 0 ? (1 - weight) * p + weight * (pool / mix) : p;
+}
