@@ -135,7 +135,8 @@ export function legTrend(draws: readonly LegDraw[], nowSec: number): LegTrend {
  * assumes, and the rest is the pool it shares. 0.4 kept every mainline band
  * within about 4 points of what flew at 3 and 7 days in a re-banding of those
  * lines (0.35 within 5, 0.45 not); the asked date is not read here, so the
- * installs before a far-off flight still show at 14 and 21 days.
+ * installs before a far-off flight still show at 14 and 21 days. A dated
+ * answer more than a week out leans further (swapPoolWeight).
  */
 export const SWAP_POOL_WEIGHT = 0.4;
 /** Days of departures, back from the pricing moment, behind each pool's share. */
@@ -146,6 +147,32 @@ export const SWAP_POOL_DAYS = 14;
  * sweep that was down, and would move every mainline flight on a handful.
  */
 export const SWAP_POOL_MIN_DEPARTURES = 200;
+
+/**
+ * The pool's weight for a flight asked about further out. A flight's own
+ * planes say less of its plane the further off it is: in the 13 Dec replay the
+ * share of top-band departures that flew a type the price never drew rose from
+ * one in six at 3 days to three in ten at 14-21, and flights priced on types
+ * that never get Starlink (A320, 757, 737-700) flew it from about 15% to 26-31%
+ * of the time. With the installs before the flight's day added to the flight's
+ * own figure and to its pool apart, the weight that kept every mainline band
+ * nearest what flew rose from about 0.4 at a week to 0.5 by two weeks, and held
+ * there at three. The replay's ahead lines check it (odds-calibration.ts).
+ */
+export const SWAP_POOL_FAR_WEIGHT = 0.5;
+/** Days ahead through which SWAP_POOL_WEIGHT stands, and by which SWAP_POOL_FAR_WEIGHT is reached. */
+export const SWAP_POOL_NEAR_DAYS = 7;
+export const SWAP_POOL_FAR_DAYS = 14;
+
+/** SWAP_POOL_WEIGHT through SWAP_POOL_NEAR_DAYS ahead, rising evenly to SWAP_POOL_FAR_WEIGHT by SWAP_POOL_FAR_DAYS. */
+export function swapPoolWeight(daysAhead: number): number {
+  if (!(daysAhead > SWAP_POOL_NEAR_DAYS)) return SWAP_POOL_WEIGHT;
+  const t = Math.min(
+    1,
+    (daysAhead - SWAP_POOL_NEAR_DAYS) / (SWAP_POOL_FAR_DAYS - SWAP_POOL_NEAR_DAYS)
+  );
+  return SWAP_POOL_WEIGHT + t * (SWAP_POOL_FAR_WEIGHT - SWAP_POOL_WEIGHT);
+}
 
 /** One departure for the pool: when, the aircraft's body class, and whether it had Starlink. */
 export interface PoolDeparture {

@@ -112,6 +112,7 @@ import {
   drawWeight,
   legEstimate,
   legTrend,
+  swapPoolWeight,
   withSwapPool,
 } from "./leg-estimate";
 
@@ -181,13 +182,15 @@ function adsbPools(
 /**
  * What a swap-pooled figure's pool adds by a date ahead (PoolAhead in
  * src/outlook/odds-ahead.ts): the pool share and its expected gain over the
- * figure's families, each by its weight as withSwapPool mixes them. Undefined
- * where none of them has a pool, as withSwapPool then leaves the figure alone.
+ * figure's families, each by its weight as withSwapPool mixes them, and the
+ * pool's weight `daysAhead` out (swapPoolWeight). Undefined where none of
+ * them has a pool, as withSwapPool then leaves the figure alone.
  */
 function poolAhead(
   pools: SwapPools,
   families: ReadonlyMap<string, number>,
-  chance: ReadonlyMap<string, number>
+  chance: ReadonlyMap<string, number>,
+  daysAhead: number
 ): PoolAhead | undefined {
   let mix = 0;
   let share = 0;
@@ -205,21 +208,30 @@ function poolAhead(
     share += w * pool;
     gain += w * (1 - pool) * (offN > 0 ? offQ / offN : 0);
   }
-  return mix > 0 ? { weight: SWAP_POOL_WEIGHT, share: share / mix, gain: gain / mix } : undefined;
+  return mix > 0
+    ? {
+        weight: SWAP_POOL_WEIGHT,
+        share: share / mix,
+        gain: gain / mix,
+        ahead: swapPoolWeight(daysAhead),
+      }
+    : undefined;
 }
 
 /**
  * A figure with the installs each of its families is expected to get by a
  * date ahead (`chance`, over `share` of each family fitted then), and, where
  * the figure leaned on a swap pool (`pools`, null where it didn't), the pool's
- * own installs: one projection for the served answer and the daily replay.
+ * own installs, at the pool's weight for a flight `daysAhead` out: one
+ * projection for the served answer and the daily replay.
  */
 export function projectedOdds(
   pred: Prediction,
   families: ReadonlyMap<string, number>,
   share: ReadonlyMap<string, number>,
   chance: ReadonlyMap<string, number>,
-  pools: SwapPools | null
+  pools: SwapPools | null,
+  daysAhead: number
 ): number {
   const pooled = pools && pred.method === "flight_history_smoothed";
   return projectOdds(
@@ -227,7 +239,7 @@ export function projectedOdds(
     families,
     share,
     chance,
-    pooled ? poolAhead(pools, families, chance) : undefined
+    pooled ? poolAhead(pools, families, chance, daysAhead) : undefined
   );
 }
 
@@ -5382,7 +5394,8 @@ function adsbDrawFamilies(
  * numberFamilies) is expected to get by the flight's day added at its recent
  * pace (src/outlook/odds-ahead.ts), counted to at most
  * PROJECTION_HORIZON_DAYS. A United mainline figure leaned on its swap pool
- * projects that part on the pool's own body class (projectedOdds). A flight
+ * projects that part on the pool's own body class, and more than a week out
+ * leans on the pool more (projectedOdds, swapPoolWeight). A flight
  * today or tomorrow, a figure priced from no draw, a United Express number,
  * and any other scope keep `pred` itself (projectsOnDate). Only the
  * probability moves.
@@ -5411,7 +5424,7 @@ export function oddsOnDate(
   );
   const share = new Map(outlook.families.map((t) => [t.family, t.share] as const));
   const pools = swapPooled(reader.scope, pred.flight_number) ? legPools(reader, nowSec) : null;
-  const probability = projectedOdds(pred, families, share, chance, pools);
+  const probability = projectedOdds(pred, families, share, chance, pools, days);
   return probability === pred.probability ? pred : { ...pred, probability };
 }
 

@@ -13,7 +13,14 @@ import {
   projectOdds,
   typeInstallChance,
 } from "../src/outlook/odds-ahead";
-import { SWAP_POOL_DAYS, SWAP_POOL_WEIGHT } from "../src/scripts/leg-estimate";
+import {
+  SWAP_POOL_DAYS,
+  SWAP_POOL_FAR_DAYS,
+  SWAP_POOL_FAR_WEIGHT,
+  SWAP_POOL_NEAR_DAYS,
+  SWAP_POOL_WEIGHT,
+  swapPoolWeight,
+} from "../src/scripts/leg-estimate";
 import {
   numberFamilies,
   oddsFamilies,
@@ -159,6 +166,75 @@ describe("odds for a date ahead: a figure leaned on its swap pool", () => {
     expect(projectOdds(0.99, families, new Map([["B", 0]]), new Map([["B", 1]]), upper)).toBe(1);
   });
 
+  test("further out the figure is mixed again at the pool's weight for that day", () => {
+    const p = 0.7;
+    const P = 0.4;
+    const w = SWAP_POOL_WEIGHT;
+    const a = SWAP_POOL_FAR_WEIGHT;
+    const qOwn = 0.2;
+    const gain = (1 - P) * 0.05;
+    const shown = (1 - w) * p + w * P;
+    const families = new Map([["B", 1]]);
+    const share = new Map([["B", 0.5]]);
+    const chance = new Map([["B", qOwn]]);
+    const project = (ahead?: number) =>
+      projectOdds(shown, families, share, chance, { weight: w, share: P, gain, ahead });
+    expect(project(a)).toBeCloseTo((1 - a) * (p + (1 - p) * qOwn) + a * (P + gain), 12);
+    // At the weight the figure was pooled at, the same as with none named.
+    expect(project(w)).toBe(project());
+    // No installs either way: the figure on today's fleet at that weight,
+    // lower here since the pool is below the flight's own planes, and higher
+    // where it is above them.
+    const still = (shown0: number, pool: number) =>
+      projectOdds(shown0, families, share, new Map([["B", 0]]), {
+        weight: w,
+        share: pool,
+        gain: 0,
+        ahead: a,
+      });
+    expect(still(shown, P)).toBeCloseTo((1 - a) * p + a * P, 12);
+    expect(still(shown, P)).toBeLessThan(shown);
+    const low = (1 - w) * 0.1 + w * P;
+    expect(still(low, P)).toBeCloseTo((1 - a) * 0.1 + a * P, 12);
+    expect(still(low, P)).toBeGreaterThan(low);
+    // Families all fitted still remix: the pool's weight moves, not an install.
+    expect(
+      projectOdds(shown, families, new Map([["B", 1]]), chance, {
+        weight: w,
+        share: P,
+        gain: 0,
+        ahead: a,
+      })
+    ).toBeCloseTo((1 - a) * p + a * P, 12);
+    // Within 0 and 1.
+    expect(
+      projectOdds(0.999, families, share, new Map([["B", 1]]), {
+        weight: w,
+        share: 1,
+        gain: 1,
+        ahead: a,
+      })
+    ).toBe(1);
+  });
+
+  test("the pool's weight: SWAP_POOL_WEIGHT through a week, rising evenly to its far weight by two", () => {
+    for (const d of [Number.NaN, -1, 0, 3, SWAP_POOL_NEAR_DAYS]) {
+      expect(swapPoolWeight(d)).toBe(SWAP_POOL_WEIGHT);
+    }
+    expect(swapPoolWeight((SWAP_POOL_NEAR_DAYS + SWAP_POOL_FAR_DAYS) / 2)).toBeCloseTo(
+      (SWAP_POOL_WEIGHT + SWAP_POOL_FAR_WEIGHT) / 2,
+      12
+    );
+    for (const d of [SWAP_POOL_FAR_DAYS, 21, 330]) {
+      expect(swapPoolWeight(d)).toBe(SWAP_POOL_FAR_WEIGHT);
+    }
+    let last = 0;
+    for (let d = 0; d <= 30; d++) {
+      expect(swapPoolWeight(d)).toBeGreaterThanOrEqual(last);
+      last = swapPoolWeight(d);
+    }
+  });
+
   test("a mainline number's pooled figure is what projects, its pool at the pool's own pace", async () => {
     const plain = seeded();
     const { db, reader, now, today } = seeded({ pool: true });
@@ -186,16 +262,25 @@ describe("odds for a date ahead: a figure leaned on its swap pool", () => {
     const P = on / rows.length;
     // A320s get none: the pool's planes without Starlink install at the MAX 9's
     // pace only on the MAX 9's share of them.
+    const p = served.probability;
+    const own = (p - SWAP_POOL_WEIGHT * P) / (1 - SWAP_POOL_WEIGHT);
     for (const days of [7, 14, 21]) {
       const qPool = (q(days) * offMax9) / (offMax9 + offA320);
       const v = await ask(reader, "UA100", isoDay(today + days * DAY_SEC), now);
       if (v.kind !== "prediction") throw new Error(`expected a prediction, got ${v.kind}`);
-      const p = served.probability;
-      const expected =
-        p + (1 - p) * q(days) + SWAP_POOL_WEIGHT * ((1 - P) * qPool - (1 - P) * q(days));
-      expect(v.pred.probability).toBeCloseTo(expected, 10);
-      expect(v.pred.probability).toBeLessThan(p + (1 - p) * q(days));
-      expect(v.pred.probability).toBeGreaterThan(p);
+      if (days <= SWAP_POOL_NEAR_DAYS) {
+        const expected =
+          p + (1 - p) * q(days) + SWAP_POOL_WEIGHT * ((1 - P) * qPool - (1 - P) * q(days));
+        expect(v.pred.probability).toBeCloseTo(expected, 10);
+        expect(v.pred.probability).toBeLessThan(p + (1 - p) * q(days));
+        expect(v.pred.probability).toBeGreaterThan(p);
+      }
+      // Further out the pool weighs more: each part projected, mixed at that weight.
+      const a = swapPoolWeight(days);
+      expect(v.pred.probability).toBeCloseTo(
+        (1 - a) * (own + (1 - own) * q(days)) + a * (P + (1 - P) * qPool),
+        10
+      );
     }
   });
 });

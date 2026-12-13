@@ -34,6 +34,13 @@
  * leg-estimate.ts); the raw lines band the same departures by the odds
  * before it, so one run shows what the pool moved:
  *   odds-calibration-raw UA mainline 3d 80-100% n=3300 shown=85.4% flown=73.1% gap=-12.3pt
+ * A dated answer more than a week out leans on the pool more (swapPoolWeight
+ * in leg-estimate.ts). The ahead lines band the mainline departures by the
+ * projected figure twice, each on its own figure: `fixed` with the pool at
+ * SWAP_POOL_WEIGHT whatever the days ahead, `rising` at the weight served,
+ * so one run shows what the rising weight moved:
+ *   odds-calibration-ahead UA mainline 14d 80-100% arm=rising n=1400 shown=82.0% flown=70.1% gap=-11.9pt
+ *   odds-calibration-ahead UA mainline 14d all arm=fixed n=42000 shown=38.0% flown=39.1% gap=+1.1pt brier=0.2100
  * Nothing here reaches a page.
  */
 
@@ -93,6 +100,8 @@ export interface ScoredDeparture {
   draws: number;
   /** The odds before the swap pool moved them (ReplayedOdds.raw). */
   raw: number;
+  /** `projected` with the pool at SWAP_POOL_WEIGHT whatever the days ahead. */
+  fixed: number;
 }
 
 /** What the band table reads of a departure. */
@@ -349,6 +358,37 @@ export function formatRawLines(airline: string, departures: readonly ScoredDepar
   return lines;
 }
 
+/** The pool weights a dated mainline figure is scored at in the ahead lines. */
+export const AHEAD_ARMS = ["fixed", "rising"] as const;
+
+/**
+ * The mainline departures banded and scored by the projected figure twice,
+ * each arm on its own figure: `fixed` (the pool at SWAP_POOL_WEIGHT) and
+ * `rising` (at the weight served for its days ahead, `projected`).
+ */
+export function formatAheadLines(
+  airline: string,
+  departures: readonly ScoredDeparture[]
+): string[] {
+  const lines: string[] = [];
+  const mainline = departures.filter((d) => d.subfleet === "mainline");
+  for (const arm of AHEAD_ARMS) {
+    const scored = mainline.map((d) => {
+      const figure = arm === "fixed" ? d.fixed : d.projected;
+      return { ...d, shown: figure, projected: figure };
+    });
+    for (const row of tabulate(scored)) {
+      if (row.subfleet !== "mainline" || row.all.n === 0) continue;
+      const head = `odds-calibration-ahead ${airline} mainline ${row.horizon}d`;
+      const body = (c: CalibrationCell) =>
+        `arm=${arm} n=${c.n} shown=${pct(c.shown)} flown=${pct(c.flown)} gap=${pts(c.flown - c.shown)}`;
+      for (const { band, cell } of row.bands) lines.push(`${head} ${band} ${body(cell)}`);
+      lines.push(`${head} all ${body(row.all)} brier=${row.all.brier.toFixed(4)}`);
+    }
+  }
+  return lines;
+}
+
 export function formatLabelLine(airline: string, l: LabelCheck): string {
   const day = new Date(l.asOf * 1000).toISOString().slice(0, 10);
   return `odds-calibration-labels ${airline} asof=${day} checked=${l.checked} log_on_unlisted=${l.logOnUnlisted} log_off_listed=${l.logOffListed}`;
@@ -465,7 +505,8 @@ export async function replayOdds(
     for (const [family, c] of counts) share.set(family, c.on / c.n);
     const priced = new Map<string, ReturnType<typeof price>>();
     for (const { day, horizon } of targets) {
-      const chance = installChance(roster, asOf, daysToProject(horizon));
+      const days = daysToProject(horizon);
+      const chance = installChance(roster, asOf, days);
       for (const d of byDay.get(day) ?? []) {
         const subfleet = inferSubfleet(cfg, d.flight_number);
         if (subfleet !== "mainline" && subfleet !== "express") continue;
@@ -485,6 +526,7 @@ export async function replayOdds(
           }
         }
         const flownFamily = familyOf.get(d.tail_number);
+        const projects = projectsOnDate(reader.scope, d.flight_number);
         departures.push({
           flightNumber: d.flight_number,
           tail: d.tail_number,
@@ -492,8 +534,8 @@ export async function replayOdds(
           family: familyOf.get(d.tail_number) ?? "unknown",
           horizon,
           shown,
-          projected: projectsOnDate(reader.scope, d.flight_number)
-            ? projectedOdds(odds.pred, odds.families, share, chance, odds.pools)
+          projected: projects
+            ? projectedOdds(odds.pred, odds.families, share, chance, odds.pools, days)
             : shown,
           flown: equippedBy(d.tail_number, d.first_seen) ? 1 : 0,
           path: odds.path,
@@ -501,6 +543,10 @@ export async function replayOdds(
           onType: flownFamily !== undefined && (odds.families.get(flownFamily) ?? 0) > 0,
           draws: odds.pred.n_observations,
           raw: odds.raw,
+          // The pool's weight for a flight today: SWAP_POOL_WEIGHT.
+          fixed: projects
+            ? projectedOdds(odds.pred, odds.families, share, chance, odds.pools, 0)
+            : shown,
         });
       }
     }
@@ -535,6 +581,7 @@ export async function runOddsCalibration(
     for (const line of formatSplitLines(airline, row)) info(line);
   }
   for (const line of formatRawLines(airline, run.departures)) info(line);
+  for (const line of formatAheadLines(airline, run.departures)) info(line);
   for (const l of run.labels ?? []) info(formatLabelLine(airline, l));
   try {
     const sightings = sightingTally(createReaderFactory(db)(airline), now);
@@ -589,5 +636,7 @@ if (import.meta.main) {
       `| ${family} | ${horizon} | ${a.n} | ${pct(a.shown)} | ${pct(a.projected)} | ${pct(a.flown)} | ${pts(a.flown - a.shown)} | ${pts(a.flown - a.projected)} | ${a.brier.toFixed(4)} | ${a.projectedBrier.toFixed(4)} |`
     );
   }
+  console.log("");
+  for (const line of formatAheadLines("UA", run.departures)) console.log(line);
   db.close();
 }
