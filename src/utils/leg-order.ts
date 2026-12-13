@@ -43,3 +43,21 @@ export function flyingOrder(a: FlyingLeg, b: FlyingLeg): number {
 export function inFlyingOrder<T extends FlyingLeg>(legs: Iterable<T>): T[] {
   return [...legs].sort(flyingOrder);
 }
+
+/**
+ * A copy of `rows` with whole legs (departure and arrival airport) in the
+ * order they fly, each leg placed by the row the reader put first for it.
+ * Inside a leg the reader's order stands, so a leg read twice (a swap, a
+ * retimed departure) still leads with the newest read: only which leg comes
+ * first moves, never which plane a leg names.
+ */
+export function legsInFlyingOrder<T extends FlyingLeg>(rows: readonly T[]): T[] {
+  const legs = new Map<string, T[]>();
+  for (const r of rows) {
+    const key = `${r.departure_airport ?? r.origin ?? ""}>${r.arrival_airport ?? r.destination ?? ""}`;
+    const held = legs.get(key);
+    if (held) held.push(r);
+    else legs.set(key, [r]);
+  }
+  return [...legs.values()].sort((a, b) => flyingOrder(a[0], b[0])).flat();
+}
