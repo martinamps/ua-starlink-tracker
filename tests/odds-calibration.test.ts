@@ -3,11 +3,14 @@ import { ensureAdsbFlightDrawsTable } from "../src/database/adsb-flight-draws";
 import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC, unixNow } from "../src/database/sql/windows";
 import { installChance, projectOdds } from "../src/outlook/odds-ahead";
+import { SWAP_POOL_NEAR_DAYS } from "../src/scripts/leg-estimate";
 import {
+  AHEAD_ARMS,
   CALIBRATION_HORIZONS,
   type ScoredDeparture,
   bandLabelOf,
   depthOf,
+  formatAheadLines,
   formatCalibrationLines,
   formatLabelLine,
   formatSplitLines,
@@ -195,6 +198,23 @@ describe("odds calibration: the replay", () => {
     // Every departure flew a MAX 9: its type rows are the mainline rows.
     expect(run.types.map((t) => t.family)).toEqual(CALIBRATION_HORIZONS.map(() => "B737-MAX9"));
     for (const t of run.types) expect(t.all).toEqual(all(t.horizon));
+
+    // Through a week the pool keeps its weight; further out it weighs more,
+    // so figures off their pool move.
+    for (const d of run.departures) {
+      if (d.horizon <= SWAP_POOL_NEAR_DAYS) expect(d.projected).toBe(d.fixed);
+    }
+    expect(
+      run.departures.some((d) => d.horizon > SWAP_POOL_NEAR_DAYS && d.projected !== d.fixed)
+    ).toBe(true);
+    // The ahead lines: each arm's own figure, one line for all per days ahead.
+    const ahead = formatAheadLines("UA", run.departures);
+    for (const arm of AHEAD_ARMS) {
+      for (const h of CALIBRATION_HORIZONS) {
+        const head = `odds-calibration-ahead UA mainline ${h}d all arm=${arm} n=${14 * FLIGHTS} `;
+        expect(ahead.filter((l) => l.startsWith(head))).toHaveLength(1);
+      }
+    }
   });
 
   test("the daily run logs the splits beside the table and leaves its numbers alone", async () => {
@@ -215,8 +235,12 @@ describe("odds calibration: the replay", () => {
     for (const d of run.departures) {
       expect(d.shown).toBeGreaterThanOrEqual(0);
       expect(d.shown).toBeLessThanOrEqual(1);
-      expect(d.projected).toBeGreaterThanOrEqual(d.shown);
+      expect(d.fixed).toBeGreaterThanOrEqual(d.shown);
+      expect(d.fixed).toBeLessThanOrEqual(1);
+      expect(d.projected).toBeGreaterThanOrEqual(0);
       expect(d.projected).toBeLessThanOrEqual(1);
+      // Through a week the pool keeps its weight: the two arms are one.
+      if (d.horizon <= SWAP_POOL_NEAR_DAYS) expect(d.projected).toBe(d.fixed);
     }
   });
 });
@@ -234,6 +258,7 @@ describe("odds calibration: what a band is made of", () => {
     onType: true,
     draws: 12,
     raw: 0.85,
+    fixed: 0.86,
     tail: "N1",
     ...over,
   });
@@ -354,6 +379,35 @@ describe("odds calibration: the log lines", () => {
       ),
     ]);
     expect(rows.find((r) => r.subfleet === "all" && r.horizon === 14)?.all.n).toBe(3);
+  });
+
+  test("the ahead lines band each arm by its own figure", () => {
+    const departure = (fixed: number, projected: number, flown: 0 | 1) => ({
+      flightNumber: "UA1",
+      subfleet: "mainline" as const,
+      family: "B737-800",
+      horizon: 14,
+      shown: 0.9,
+      projected,
+      fixed,
+      flown,
+      path: "number" as const,
+      pricedType: "B737-800",
+      onType: true,
+      draws: 30,
+      raw: 0.95,
+    });
+    const lines = formatAheadLines("UA", [
+      departure(0.9, 0.7, 1),
+      departure(0.9, 0.7, 0),
+      { ...departure(0.1, 0.1, 0), subfleet: "express" as const },
+    ]);
+    expect(lines).toEqual([
+      "odds-calibration-ahead UA mainline 14d 80-100% arm=fixed n=2 shown=90.0% flown=50.0% gap=-40.0pt",
+      "odds-calibration-ahead UA mainline 14d all arm=fixed n=2 shown=90.0% flown=50.0% gap=-40.0pt brier=0.4100",
+      "odds-calibration-ahead UA mainline 14d 60-80% arm=rising n=2 shown=70.0% flown=50.0% gap=-20.0pt",
+      "odds-calibration-ahead UA mainline 14d all arm=rising n=2 shown=70.0% flown=50.0% gap=-20.0pt brier=0.2900",
+    ]);
   });
 
   test("one line per family of the tail that flew, in the subfleet's place", () => {

@@ -91,6 +91,9 @@ export interface PoolAhead {
   weight: number;
   share: number;
   gain: number;
+  /** The pool's weight on the flight's day (swapPoolWeight in leg-estimate.ts),
+   * where a date that far ahead leans on it more than `weight`. */
+  ahead?: number;
 }
 
 /**
@@ -105,6 +108,12 @@ export interface PoolAhead {
  * pool's share is credited its own body class's installs rather than the
  * flight's types' (a 737-800's pace is not the A320's it may be swapped to).
  * Never below the figure, never above 1.
+ *
+ * Where the pool's weight on the flight's day, a, differs from w, the figure
+ * is mixed again at a: (1 − a)·(p + (1 − p)·q) + a·(P + gain), with p read
+ * back from the figure as (shown − w·P) / (1 − w). Installs never take it
+ * below (1 − a)·p + a·P, the figure on today's fleet at that weight, which
+ * is below the shown one wherever the pool is below the flight's own planes.
  */
 export function projectOdds(
   shown: number,
@@ -119,6 +128,14 @@ export function projectOdds(
     const off = w * (1 - (share.get(family) ?? 0));
     weight += off;
     q += off * (chance.get(family) ?? 0);
+  }
+  if (pool?.ahead !== undefined && pool.ahead !== pool.weight && pool.weight < 1) {
+    const own = weight > 0 ? q / weight : 0;
+    const p = Math.min(1, Math.max(0, (shown - pool.weight * pool.share) / (1 - pool.weight)));
+    const a = pool.ahead;
+    const today = (1 - a) * p + a * pool.share;
+    const projected = (1 - a) * (p + (1 - p) * own) + a * (pool.share + pool.gain);
+    return Math.min(1, Math.max(0, today, projected));
   }
   if (weight <= 0) return shown;
   const own = q / weight;
