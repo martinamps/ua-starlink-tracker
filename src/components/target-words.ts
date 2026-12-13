@@ -116,6 +116,18 @@ export function standingSentence(
   return stood ? sentence(withSince(stood, reachedSince(p))) : null;
 }
 
+/** "by Dec 31, 2027" beside a target's day, or "counted to Dec 31, 2027"
+ * where the airline's own words are stored (`statedWords`): there the day is
+ * only our reading of them ("by 2027" read to its last day), and a page must
+ * not say it as the airline's. `verb` replaces "by" ("targeted by"). */
+export function byDay(
+  target: Pick<RolloutTargetDef, "statedWords">,
+  day: string,
+  verb = "by"
+): string {
+  return `${target.statedWords ? "counted to" : verb} ${day}`;
+}
+
 /** "the end of 2027" for a year-end deadline, as the statements say it. */
 export const deadlineWords = (deadline: string) =>
   deadline.endsWith("-12-31") ? `the end of ${deadline.slice(0, 4)}` : formatFactDate(deadline);

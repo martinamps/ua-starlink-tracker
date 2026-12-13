@@ -11,6 +11,7 @@
 import type React from "react";
 import { type TimelineMilestone, formatFactDate } from "../../airlines/rollout-facts";
 import type { InstallRateStats, TargetProjection } from "../../utils/install-rate";
+import { byDay } from "../target-words";
 import { fmt, monthYear } from "../ui/format";
 import {
   type ChartModel,
@@ -157,7 +158,7 @@ function PlotOverlay({ model, accent }: { model: ChartModel; accent: string }) {
             <strong className="font-semibold text-primary tabular-nums">
               {fmt(p.targetCount)}
             </strong>{" "}
-            by {monthYear(monthKey(ms))}
+            {byDay(p.target, monthYear(monthKey(ms)))}
           </span>
         </div>
       ))}
@@ -301,7 +302,7 @@ export function PaceBullets({ stats, accent }: { stats: InstallRateStats; accent
           className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm"
         >
           <span className="text-secondary">
-            {fmt(p.targetCount)} by {formatFactDate(p.target.deadline)}
+            {fmt(p.targetCount)} {byDay(p.target, formatFactDate(p.target.deadline))}
           </span>
           <span className="text-muted">
             <strong className="font-semibold text-primary tabular-nums">{fmt(p.remaining)}</strong>{" "}
@@ -310,7 +311,7 @@ export function PaceBullets({ stats, accent }: { stats: InstallRateStats; accent
         </li>
       ))}
       {rows.map(({ p, needed }) => {
-        const label = `${fmt(p.targetCount)} by ${formatFactDate(p.target.deadline)}`;
+        const label = `${fmt(p.targetCount)} ${byDay(p.target, formatFactDate(p.target.deadline))}`;
         return (
           <li key={p.target.deadline}>
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">

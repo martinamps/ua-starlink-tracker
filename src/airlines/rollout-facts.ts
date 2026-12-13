@@ -23,6 +23,8 @@
  */
 
 import { createHash } from "node:crypto";
+import { longDate } from "../components/ui/format";
+import { ALASKA_FLEET_TARGET } from "./alaska-fleet-target";
 import { READ_FACT_ENTERED } from "./read-fact-entries";
 import type { KnownAirlineCode } from "./registry";
 
@@ -535,8 +537,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     trackedCode: "AS",
     status: "installing",
     statusLabel: "Installing (regional done)",
-    summary:
-      "More than 40% of the Alaska Air Group fleet had Starlink as of the September 29, 2026 investor day, including every Alaska regional aircraft and Hawaiian's long-haul fleet. On Alaska's October 26, 2026 tracker, 12 737-8 MAX and 4 737-9 MAX were connected and no 737-800, 737-900 or 787 yet. On August 20, 2025, Alaska said it planned to have all aircraft connected by 2027. Free for Atmos Rewards members via T-Mobile.",
+    summary: `More than 40% of the Alaska Air Group fleet had Starlink as of the September 29, 2026 investor day, including every Alaska regional aircraft and Hawaiian's long-haul fleet. On Alaska's October 26, 2026 tracker, 12 737-8 MAX and 4 737-9 MAX were connected and no 737-800, 737-900 or 787 yet. On ${longDate(ALASKA_FLEET_TARGET.statedOn)}, Alaska said it planned to have "${ALASKA_FLEET_TARGET.words}". Free for Atmos Rewards members via T-Mobile.`,
     chartClause:
       "On Alaska's October 26, 2026 tracker, 12 737-8 MAX and 4 737-9 MAX were connected and no 737-800, 737-900 or 787 yet",
     ownFigure: {
@@ -601,14 +602,15 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
       },
       {
-        // Alaska's own finish date, in its own words: "by 2027", which says
-        // no more than the year, so the goal reads it to the year's end.
-        fact: "Alaska said it would bring Starlink to its entire fleet, with all aircraft – regional, narrowbody and widebody – connected by 2027.",
-        asOf: "2025-08-20",
-        goals: [{ by: "2027-12-31" }],
+        // Alaska's own finish date, in its own words (alaska-fleet-target.ts):
+        // "by 2027", which says no more than the year, so the goal reads it
+        // to the year's end.
+        fact: `Alaska said it would bring Starlink to its entire fleet, with ${ALASKA_FLEET_TARGET.words}.`,
+        asOf: ALASKA_FLEET_TARGET.statedOn,
+        goals: [{ by: ALASKA_FLEET_TARGET.deadline }],
         source: {
           label: "Alaska Airlines newsroom — Starlink selection announcement",
-          url: "https://news.alaskaair.com/guest-experience/alaska-airlines-to-launch-new-era-of-inflight-connectivity/",
+          url: ALASKA_FLEET_TARGET.url,
           by: "airline",
         },
       },
@@ -616,11 +618,11 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         // "Now live" is all the source says about the start; the old wording's
         // December 2025 date was read off the article's own dateline, and its
         // past-tense narration of 2026 outran a source published in 2025.
-        // The 737/787 timing and "complete by early 2027" are the blog's own
-        // expectation ("we can expect"; "the plan is for the project to be
-        // complete by early 2027"), quoting no one at Alaska, so the words
-        // name it. Alaska's own finish date is the August 20, 2025 release.
-        fact: "Alaska's announced Starlink scope is its Boeing 787s, Boeing 737s, and Embraer E175s. In mid-December 2025 the service went live with the first four E175s flying, and One Mile at a Time then expected Starlink to debut on the 737s in early 2026 and the 787s later in 2026, with the project complete by early 2027.",
+        // The 737/787 timing is the blog's own expectation ("we can
+        // expect"), quoting no one at Alaska, so the words name it. Its
+        // "complete by early 2027" is left out: a second finish date beside
+        // Alaska's own (alaska-fleet-target.ts), and no one's at Alaska.
+        fact: "Alaska's announced Starlink scope is its Boeing 787s, Boeing 737s, and Embraer E175s. In mid-December 2025 the service went live with the first four E175s flying, and One Mile at a Time then expected Starlink to debut on the 737s in early 2026 and the 787s later in 2026.",
         asOf: "2025-12-15",
         goals: [
           {
@@ -632,7 +634,6 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
             by: "2026-12-31",
             since: "Alaska's tracker of October 26, 2026 listed no Boeing 787 as connected.",
           },
-          { by: "2027-04-30" },
         ],
         source: {
           label: "One Mile at a Time",

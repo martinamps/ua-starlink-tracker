@@ -25,6 +25,7 @@ import type { Link } from "./layout";
 import { EYEBROW, PANEL, PageHeader, PageShell, SECTION, StatInline } from "./layout";
 import { MonthAccountLinks, type MonthSummary } from "./month-account-links";
 import {
+  byDay,
   citedStanding,
   deadlineWords,
   reachedSince,
@@ -97,7 +98,12 @@ export function targetStatus(
   shortName: string
 ): string {
   const { over } = p;
-  const due = `${over ? "Was due" : "Due"} ${formatFactDate(p.target.deadline)}`;
+  // Where the airline's own words are stored, the day is our reading of
+  // them: said as what we count to, and the words follow on the row.
+  const day = formatFactDate(p.target.deadline);
+  const due = p.target.statedWords
+    ? `${over ? "Was counted to" : "Counted to"} ${day}`
+    : `${over ? "Was due" : "Due"} ${day}`;
   // equipped is a live row count and total a separately scraped meta value;
   // mid-reconcile they can disagree, and nothing is projected from that.
   if (p.rosterDisagrees) return `${due} · no projection (fleet counts out of sync)`;
@@ -170,7 +176,8 @@ function TargetRow({
         </p>
       )}
       <p className="mt-1 text-xs text-muted">
-        Stated {formatFactDate(p.target.statedOn)} ·{" "}
+        Stated {formatFactDate(p.target.statedOn)}
+        {p.target.statedWords ? `: "${p.target.statedWords}"` : null} ·{" "}
         <a
           href={p.target.source.url}
           target="_blank"
@@ -331,10 +338,10 @@ function singleDek(a: AirlineInstallRate): string {
       ? `By ${a.shortName}'s own charts, it is installing about ${fmt(n)} aircraft a month.`
       : `${a.shortName} is installing about ${fmt(n)} aircraft a month.`;
   if (closing && a.stats.paceMonthly !== null) {
-    return `${installing(a.stats.paceMonthly)} ${fmt(closing.targetCount)} by ${formatFactDate(closing.target.deadline)} is ${fmt(closing.remaining)} away.`;
+    return `${installing(a.stats.paceMonthly)} ${fmt(closing.targetCount)} ${byDay(closing.target, formatFactDate(closing.target.deadline))} is ${fmt(closing.remaining)} away.`;
   }
   if (gap) {
-    return `${installing(gap.actual)} ${fmt(gap.target.targetCount)} by ${formatFactDate(gap.target.target.deadline)} needs ${fmt(gap.needed)} a month.`;
+    return `${installing(gap.actual)} ${fmt(gap.target.targetCount)} ${byDay(gap.target.target, formatFactDate(gap.target.target.deadline))} needs ${fmt(gap.needed)} a month.`;
   }
   if (a.stats.paceMonthly !== null) {
     return a.stats.paceBasis
