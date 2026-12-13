@@ -624,5 +624,7 @@ if (import.meta.main) {
       `| ${family} | ${horizon} | ${a.n} | ${pct(a.shown)} | ${pct(a.projected)} | ${pct(a.flown)} | ${pts(a.flown - a.shown)} | ${pts(a.flown - a.projected)} | ${a.brier.toFixed(4)} | ${a.projectedBrier.toFixed(4)} |`
     );
   }
+  console.log("");
+  for (const line of formatAheadLines("UA", run.departures)) console.log(line);
   db.close();
 }
