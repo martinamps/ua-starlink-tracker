@@ -7,10 +7,12 @@
  */
 
 import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
+import { hubRouteAnswerPage } from "../src/api/answer-page";
 import { setAssignmentFetcher, setRouteFetcher } from "../src/api/flight-verdict";
 import { updateFlights } from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
 import { createApp } from "../src/server/app";
+import { isHandPlacedAirportPair } from "../src/utils/airport-tz";
 import { addPlane, makeSyntheticDb, mcpTool, openSnapshot, req } from "./helpers";
 
 const UA = "unitedstarlinktracker.com";
@@ -19,6 +21,7 @@ const HUB = "airlinestarlinktracker.com";
 let app: ReturnType<typeof createApp>;
 let flight: string;
 let pair: { origin: string; destination: string } | undefined;
+let hubReaders: (code: string) => ReturnType<ReturnType<typeof createReaderFactory>>;
 
 afterAll(() => {
   setAssignmentFetcher(null);
@@ -30,7 +33,8 @@ beforeAll(() => {
   setRouteFetcher(() => Promise.resolve([]));
   const db = openSnapshot();
   app = createApp(db);
-  const reader = createReaderFactory(db)("UA");
+  hubReaders = createReaderFactory(db);
+  const reader = hubReaders("UA");
   const popular = reader.getPopularFlights();
   flight = popular[0].flight_number;
   for (const f of popular) {
@@ -41,6 +45,7 @@ beforeAll(() => {
         (r) =>
           /^[A-Z]{3}$/.test(r.origin) &&
           /^[A-Z]{3}$/.test(r.destination) &&
+          isHandPlacedAirportPair(r.origin, r.destination) &&
           reader.routeHasData(r.origin, r.destination) &&
           reader.routeIsRecent(r.origin, r.destination)
       );
@@ -142,8 +147,11 @@ describe("API route and flight answers carry their page", () => {
       `/api/compare-route?origin=${pair.origin}&destination=${pair.destination}`,
       HUB
     );
-    expect(body.page).toBe(body.flights_page as string | null);
-    if (body.page !== null) await expectServes(body.page, HUB);
+    // The board the compare box links, where it also indexes (answer-page-gate.test.ts).
+    if (body.page !== null) {
+      expect(body.page).toBe(body.flights_page as string);
+      await expectServes(body.page, HUB);
+    }
     const results = body.results as Array<{ airline: string; page: unknown }>;
     for (const r of results) expect(r).toHaveProperty("page");
     const ua = results.find((r) => r.airline === "UA");
@@ -157,7 +165,9 @@ describe("the hub's MCP route tools end with the hub's pair page", () => {
     if (!pair) return;
     const { text } = await mcpTool(app, HUB, "predict_route_starlink", pair);
     const m = text.match(/\n\nLive route page[^:\n]*: (https:\/\/\S+)$/);
-    expect(m).not.toBeNull();
+    // Linked exactly where the pair page indexes (answer-page-gate.test.ts).
+    const gated = hubRouteAnswerPage(hubReaders, pair.origin, pair.destination);
+    expect(m !== null).toBe(gated !== null);
     if (!m) return;
     const url = new URL(m[1]);
     expect(url.hostname).toBe(HUB);
@@ -165,6 +175,7 @@ describe("the hub's MCP route tools end with the hub's pair page", () => {
     expect(url.searchParams.get("utm_source")).toBe("mcp");
     const res = await app.dispatch(req(`${url.pathname}${url.search}`, url.hostname));
     expect(res.status).toBe(200);
+    expect(await res.text()).not.toContain("noindex");
     const search = await mcpTool(app, HUB, "search_starlink_flights", pair);
     if (!search.isError && search.text.includes("utm_source=mcp")) {
       expect(search.text).toContain(`/routes/${pair.origin}-${pair.destination}?utm_source=mcp`);

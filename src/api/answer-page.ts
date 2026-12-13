@@ -21,7 +21,8 @@ import type { ScopedReader } from "../database/reader";
 import { ROUTE_AIRPORT_RE } from "../database/sql/fragments";
 import { currentAirportCode, routePlannerPath } from "../utils/airport-renames";
 import { airportTimezone, flightDateWindow, isRealIsoDate } from "../utils/airport-tz";
-import { hubRouteHasData } from "./hub-route-board";
+import { buildHubRouteBoard, hubRouteBoardIndexable, hubRouteHasData } from "./hub-route-board";
+import { routePageIndexable } from "./route-flights";
 
 export interface AnswerPage {
   site: SiteConfig;
@@ -54,7 +55,7 @@ export function flightAnswerPage(
 
 /**
  * /route-planner/{origin}/{destination}, only where that page renders and
- * indexes. A date the caller asked for rides along: the page draws that
+ * indexes (the page's own routePageIndexable). A date the caller asked for rides along: the page draws that
  * day's board.
  */
 export function routeAnswerPage(
@@ -68,11 +69,8 @@ export function routeAnswerPage(
   if (!site?.features.routePlannerPage) return null;
   if (!ROUTE_AIRPORT_RE.test(origin) || !ROUTE_AIRPORT_RE.test(destination)) return null;
   if (origin === destination) return null;
-  // routeIsRecent alone makes the page indexable; a pair indexed only by
-  // today's board is skipped rather than built here.
-  if (!reader.routeHasData(origin, destination) || !reader.routeIsRecent(origin, destination)) {
-    return null;
-  }
+  if (!reader.routeHasData(origin, destination)) return null;
+  if (!routePageIndexable(reader, origin, destination)) return null;
   return {
     site,
     path: routePlannerPath(origin, destination),
@@ -103,7 +101,11 @@ export function plannerAnswerPage(
   return { site, path: "/route-planner", query };
 }
 
-/** The hub's /routes/{origin}-{destination}: every airline's nonstops on the pair. */
+/**
+ * The hub's /routes/{origin}-{destination}: every airline's nonstops on the
+ * pair, where that page indexes. A pair with history but nothing this week
+ * serves an empty board, noindex, and is no answer's page.
+ */
 export function hubRouteAnswerPage(
   getReader: (code: string) => ScopedReader,
   rawOrigin: string,
@@ -116,6 +118,7 @@ export function hubRouteAnswerPage(
   if (origin === destination) return null;
   if (!site?.live || !airportTimezone(origin) || !airportTimezone(destination)) return null;
   if (!hubRouteHasData(getReader, origin, destination)) return null;
+  if (!hubRouteBoardIndexable(buildHubRouteBoard(getReader, origin, destination))) return null;
   return { site, path: `/routes/${origin}-${destination}` };
 }
 

@@ -54,7 +54,12 @@ import {
   predictLegDraws,
   sightedLegShare,
 } from "../scripts/starlink-predictor";
-import { airportTimezone, flightDateWindow, isRealIsoDate } from "../utils/airport-tz";
+import {
+  airportTimezone,
+  flightDateWindow,
+  isHandPlacedAirportPair,
+  isRealIsoDate,
+} from "../utils/airport-tz";
 import { normalizeAirportCode, verdictSummary } from "./check-flight-core";
 
 /** Below this many draws on the leg, its odds are the share of its aircraft types. */
@@ -486,6 +491,27 @@ function summaryOf(r: Omit<RouteFlightRow, "summary">): string {
   const a = r.assignment;
   if (!a) return odds;
   return `${odds} ${a.label} · ${a.starlink === "none" ? "No Starlink" : "Starlink"}.`;
+}
+
+/**
+ * An airline route page's rule for search: both ends placed by hand, and a
+ * flight on the board or one flown this week. An end only the register holds
+ * is a place no table names, or only under a name nobody checked; an empty
+ * board nobody flew this week is a thin page (the sitemap's rule both ways).
+ * The page reads it, and so does every answer that names the page
+ * (answer-page.ts), which passes no board: a pair that indexes only on the
+ * day's board is skipped rather than built for every answer.
+ */
+export function routePageIndexable(
+  reader: ScopedReader,
+  origin: string,
+  destination: string,
+  board: Pick<RouteFlightBoard, "flights"> | null = null
+): boolean {
+  return (
+    isHandPlacedAirportPair(origin, destination) &&
+    ((board?.flights.length ?? 0) > 0 || reader.routeIsRecent(origin, destination))
+  );
 }
 
 export function buildRouteFlightBoard(

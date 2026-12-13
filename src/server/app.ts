@@ -157,6 +157,7 @@ import {
   type AnswerPage,
   apiPageField,
   flightAnswerPage,
+  hubRouteAnswerPage,
   plannerAnswerPage,
   routeAnswerPage,
 } from "../api/answer-page";
@@ -202,7 +203,12 @@ import {
   withLeg,
   withLegNote,
 } from "../api/check-flight-core";
-import { buildHubRouteBoard, hubRouteAirlines, hubRouteHasData } from "../api/hub-route-board";
+import {
+  buildHubRouteBoard,
+  hubRouteAirlines,
+  hubRouteBoardIndexable,
+  hubRouteHasData,
+} from "../api/hub-route-board";
 import { latestFlights, oddsFromLatestFlights } from "../api/latest-flights";
 import { type LookupAsker, asLookupAsker, lookupShareKey } from "../api/lookup-budget";
 import {
@@ -229,6 +235,7 @@ import {
   type RouteFlightBoard,
   buildRouteFlightBoard,
   routeBoardDateOk,
+  routePageIndexable,
 } from "../api/route-flights";
 import { routeNextFor } from "../api/route-next";
 import { clientScriptResponse } from "../client/bundle";
@@ -2027,8 +2034,10 @@ const apiCompareRoute: Handler = ({ url, getReader, tenant, site }) => {
     destination,
     results,
     flights_page: flightsPage,
-    // The same page under the key every route and flight answer uses.
-    page: flightsPage,
+    // The same page under the key every route and flight answer uses, where
+    // it also indexes: the compare box links any page that serves, an answer
+    // only one search was not told to skip.
+    page: apiPageField(site, hubRouteAnswerPage(getReader, origin, destination)),
   });
 };
 
@@ -7089,9 +7098,7 @@ const routePlannerPage: Handler = (ctx) => {
     // Nor does a pair with an end nobody placed by hand: no table holds it and
     // the page can name neither the place nor its local time, or only the
     // register does, under a name nobody checked (the sitemap's rule again).
-    const indexable =
-      isHandPlacedAirportPair(parsed.origin, parsed.destination) &&
-      (board.flights.length > 0 || ctx.reader.routeIsRecent(parsed.origin, parsed.destination));
+    const indexable = routePageIndexable(ctx.reader, parsed.origin, parsed.destination, board);
     return renderSubPage(
       ctx,
       RoutePage,
@@ -8326,9 +8333,7 @@ const hubRoutePage: Handler = (ctx) => {
     n > 0
       ? `${fmt(n)} nonstop${n === 1 ? "" : "s"} from ${pair} on ${names.join(", ")}, each with its Starlink Wi-Fi odds and the plane when it is assigned.`
       : `Nonstops from ${pair} across airlines, each with its Starlink Wi-Fi odds.`;
-  // Indexed on the airline route pages' rule: rows on the board, and both
-  // ends placed by hand.
-  const indexable = n > 0 && isHandPlacedAirportPair(origin, destination);
+  const indexable = hubRouteBoardIndexable(board);
   return renderSubPage(
     ctx,
     HubRouteBoardPage,

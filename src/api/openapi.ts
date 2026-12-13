@@ -446,7 +446,11 @@ const SCHEMAS: Record<string, Schema> = {
         "Best odds first; empty when no airline has data on the pair."
       ),
       flights_page: orNull(str("The pair's flight-by-flight page on the hub, where one serves.")),
-      page: orNull(str("The same page as `flights_page`.")),
+      page: orNull(
+        str(
+          "The same page as `flights_page`, where search also indexes it: a pair with nothing this week, or an airport only the register places, has none."
+        )
+      ),
     },
     ["origin", "destination", "results", "flights_page"]
   ),
