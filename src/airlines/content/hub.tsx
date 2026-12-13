@@ -233,6 +233,7 @@ const HubHero = ({
   recentInstalls = [],
   hubLinks,
   typedFlightNumber,
+  flownAirports,
 }: HeroProps) => {
   return (
     <div className={`${SECTION_WIDE} space-y-6`}>
@@ -252,6 +253,7 @@ const HubHero = ({
           id="hub-check-flight"
           mode="check-any"
           flightNumber={typedFlightNumber}
+          flownAirports={flownAirports}
           prefillDate
           hideLabels
           showNumberCue

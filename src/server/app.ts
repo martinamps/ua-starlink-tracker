@@ -195,7 +195,7 @@ import {
   withLeg,
   withLegNote,
 } from "../api/check-flight-core";
-import { buildHubRouteBoard, hubRouteHasData } from "../api/hub-route-board";
+import { buildHubRouteBoard, hubRouteAirlines, hubRouteHasData } from "../api/hub-route-board";
 import { latestFlights, oddsFromLatestFlights } from "../api/latest-flights";
 import { type LookupAsker, asLookupAsker, lookupShareKey } from "../api/lookup-budget";
 import { VALID_SCOPES, handleMcpRequest, mcpToolIndex, unseenAirports } from "../api/mcp-server";
@@ -443,7 +443,11 @@ import { AIRCRAFT_SPECS } from "../utils/aircraft-specs";
 import { orList, placeCodeAirports } from "../utils/airport-aliases";
 import { toIata } from "../utils/airport-code";
 import { airportDistanceMiles } from "../utils/airport-geo";
-import { isAirportOnRecord, typedCodeRivals } from "../utils/airport-on-record";
+import {
+  flownBeyondHandTables,
+  isAirportOnRecord,
+  typedCodeRivals,
+} from "../utils/airport-on-record";
 import { airportCityWithCode, airportSpokenPlace, routePairLabel } from "../utils/airport-places";
 import { currentAirportCode } from "../utils/airport-renames";
 import { AIRPORT_QUERY_MAX, resolveAirport } from "../utils/airport-search";
@@ -485,7 +489,7 @@ import {
 import { csvCell, escapeHeadMarkup, escapeHeadText } from "../utils/outside-text";
 import { sleep } from "../utils/sleep";
 import { lruCache, memo, perOwner, withRequestMemo } from "../utils/ttl-cache";
-import { readRoutePair } from "../utils/typed-route";
+import { nDigitFlightSegment, readRoutePair } from "../utils/typed-route";
 import { baseHeadersFor } from "./redirect-referrer";
 import {
   CACHE,
@@ -4697,14 +4701,17 @@ function parseCheckFlightPath(pathname: string): CheckFlightPath {
  */
 export function noJsPermalink(pinned: AirlineConfig | null, params: URLSearchParams): string {
   const raw = params.get("flight_number") ?? "";
-  // A route keeps its two codes apart ("ord to lax", "KORD KLAX"): squeezed,
-  // the router could no longer read it.
+  // A route keeps its two codes apart ("ord to lax", "KORD KLAX"), and so
+  // does a flight coded N and a digit ("N8 123"): squeezed, the router would
+  // read the first as nothing and the second as a tail (permalinkFor, the
+  // script's own hop, does the same).
   const pair = readRoutePair(raw, false);
   const fn =
     (pinned && canonicalFlightFor(flightInputRules(pinned), raw)) ??
     (pair
       ? `${pair.origin}-${pair.destination}`
-      : stripFlightNumberZeros(icaoCallsignToIata(canonicalFlightInput(raw))));
+      : (nDigitFlightSegment(raw) ??
+        stripFlightNumberZeros(icaoCallsignToIata(canonicalFlightInput(raw)))));
   const date = params.get("date") ?? "";
   const leg = new URLSearchParams();
   for (const key of ["origin", "destination"]) {
@@ -6773,6 +6780,27 @@ function computeTypedCodeServedAirports(reader: ScopedReader, cfg: AirlineConfig
     .airlineServedAirports([cfg.iata, cfg.icao, ...cfg.carrierPrefixes])
     .filter((code) => rivals.has(code))
     .sort();
+}
+
+const hubFlownMemo = perOwner<RequestContext["getReader"], ReturnType<typeof memo<string[]>>>(() =>
+  memo<string[]>({ ttlSec: 600, maxEntries: 1 })
+);
+
+/**
+ * The airports the hub's airlines fly that only the register places (Cordova,
+ * Yakutat, Marquette), for the hub's flight box: with them "SEA CDV" reads as
+ * a route the comparer answers, and a word that is a register code doesn't.
+ * The same two tables as the route board's (hubRouteHasData), at most every
+ * 10 minutes.
+ */
+function hubFlownAirports(getReader: RequestContext["getReader"]): string[] {
+  return hubFlownMemo(getReader)("", () =>
+    flownBeyondHandTables(
+      hubRouteAirlines().flatMap((cfg) =>
+        getReader(cfg.code).airlineServedAirports([cfg.iata, cfg.icao, ...cfg.carrierPrefixes])
+      )
+    )
+  );
 }
 
 function typedCodeServedAirports(ctx: RequestContext): string[] {
@@ -9375,6 +9403,7 @@ const homePage: Handler = async (ctx) => {
             : undefined,
         hubLinks: isHub ? hubHomeLinks(ctx) : undefined,
         typedFlightNumber: isHub ? hubFormNumber(ctx.url) : undefined,
+        flownAirports: isHub ? hubFlownAirports(ctx.getReader) : undefined,
         programme,
         fleetTypes: homeFleetTypes(ctx),
         inAir: content.inAirLine && site.features.fleetPage ? homeInAir(reader) : undefined,

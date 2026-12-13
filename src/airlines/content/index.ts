@@ -89,6 +89,9 @@ export interface HeroProps {
   hubLinks?: HubHomeLinks;
   /** Hub only: the flight form's number, as typed. */
   typedFlightNumber?: string;
+  /** Hub only: register-placed airports an airline we track flies, which
+   * the flight form reads as airports (FlightSearchForm's flownAirports). */
+  flownAirports?: readonly string[];
   /** Airline sites: the dated, citable stat sentence, placed by the hero. */
   statSentence?: ReactNode;
   /** /fleet's own type rows and type-page links, where the host serves /fleet;
