@@ -22,6 +22,7 @@
     "precision": "bun run src/scripts/precision-backtest.ts",
     "outlook-backtest": "bun run src/scripts/outlook-backtest.ts",
     "odds-calibration": "bun run src/scripts/odds-calibration.ts",
+    "odds-ahead-backtest": "bun run src/scripts/odds-ahead-backtest.ts",
     "qatar-backtest": "bun run src/scripts/qatar-history-backtest.ts",
     "surface-sweep": "bun run src/scripts/surface-sweep.ts",
     "seed-hawaiian": "PLAYWRIGHT_BROWSERS_PATH=./do_not_commit/playwright-browsers bun run src/scripts/seed-hawaiian.ts",

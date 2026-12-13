@@ -9,15 +9,18 @@
  * midnight UTC 3, 7, 14 and 21 days before its day, from what was known then
  * and with each tail's Starlink status as it stood then (oddsReplay). Flown
  * is the tail's status at departure: equipped today and listed by then, the
- * listing dates the rollout outlook reads. The answer never looks at the date
- * asked for, so any miss that grows with days ahead is the installs between
- * the ask and the flight; the `projected` arm adds each type's last 30 days
- * of installs, carried forward to the departure, to see what that would mend.
+ * listing dates the rollout outlook reads. `shown` is the figure served on
+ * the fleet as it stood, swap pool included, which misses the installs
+ * between the ask and the flight; `projected` adds to that same figure each
+ * type's last 30 days of installs carried to the departure
+ * (src/outlook/odds-ahead.ts), which is what a dated answer two or more days
+ * out serves (oddsOnDate).
  *
- * One log line per subfleet, days ahead and odds band, and one per subfleet
- * and days ahead, e.g.
+ * One log line per subfleet, days ahead and odds band, one per subfleet and
+ * days ahead, and one per family of the tail that flew and days ahead, e.g.
  *   odds-calibration UA mainline 14d 40-60% n=312 shown=48.2% flown=55.1% gap=+6.9pt projected=54.0%
  *   odds-calibration UA mainline 14d all n=2210 shown=31.0% flown=34.9% gap=+3.9pt brier=0.1712 projected_gap=+0.4pt projected_brier=0.1690
+ *   odds-calibration UA B737-MAX9 14d all n=410 shown=44.0% flown=52.4% gap=+8.4pt brier=0.2301 projected_gap=+1.1pt projected_brier=0.2219
  * Each band is then split by the model that priced it (leg, pooled_legs for a
  * through flight's legs together, number or cold prior) and by whether the
  * plane that flew was of a type the price drew, with a line per priced type
@@ -47,10 +50,11 @@ import {
   normalizeAirlineTag,
   normalizeSightingOutcome,
 } from "../observability/metrics";
+import { installChance } from "../outlook/odds-ahead";
 import { type JobHandle, type JobStampStore, startJob } from "../utils/job-runner";
 import { info, error as logError } from "../utils/logger";
 import { sleep } from "../utils/sleep";
-import { type ReplayedOdds, oddsReplay, sightingTally } from "./starlink-predictor";
+import { type ReplayedOdds, oddsReplay, projectedOdds, sightingTally } from "./starlink-predictor";
 
 /** Days before the departure's day that the odds are priced. */
 export const CALIBRATION_HORIZONS = [3, 7, 14, 21] as const;
@@ -60,8 +64,6 @@ export const CALIBRATION_TEST_DAYS = 14;
 export const CALIBRATION_BANDS = [0, 0.2, 0.4, 0.6, 0.8] as const;
 /** Flights priced between pauses: the first cutoff also matches every number's leg. */
 const PRICED_PER_PAUSE = 250;
-/** Installs this many days back set each type's pace, as the outlook's projection. */
-const PACE_WINDOW_DAYS = 30;
 /** A priced type gets its own line from this many departures. */
 const TYPE_LINE_MIN = 100;
 
@@ -70,6 +72,8 @@ type Subfleet = "mainline" | "express";
 export interface ScoredDeparture {
   flightNumber: string;
   subfleet: Subfleet;
+  /** Aircraft family of the tail that flew it. */
+  family: string;
   horizon: number;
   shown: number;
   projected: number;
@@ -136,6 +140,14 @@ export interface CalibrationRun {
     bands: Array<{ band: string; cell: CalibrationCell }>;
     all: CalibrationSummary;
   }>;
+  /** Per family of the tail that flew, and days ahead. */
+  types: TypeRow[];
+}
+
+export interface TypeRow {
+  family: string;
+  horizon: number;
+  all: CalibrationSummary;
 }
 
 export const bandLabelOf = (p: number): string => {
@@ -145,57 +157,6 @@ export const bandLabelOf = (p: number): string => {
   const hi = i + 1 < CALIBRATION_BANDS.length ? Math.round(CALIBRATION_BANDS[i + 1] * 100) : 100;
   return `${lo}-${hi}%`;
 };
-
-/**
- * Chance that a tail of each family without Starlink at `asOf` has it
- * `days` later, at the family's pace over the PACE_WINDOW_DAYS before `asOf`,
- * capped at every such tail.
- */
-export function installChance(
-  families: ReadonlyArray<{ family: string; equippedAt: number | null }>,
-  asOf: number,
-  days: number
-): Map<string, number> {
-  const tally = new Map<string, { total: number; on: number; recent: number }>();
-  const paceFrom = asOf - PACE_WINDOW_DAYS * DAY_SEC;
-  for (const t of families) {
-    const a = tally.get(t.family) ?? { total: 0, on: 0, recent: 0 };
-    a.total += 1;
-    if (t.equippedAt !== null && t.equippedAt <= asOf) {
-      a.on += 1;
-      if (t.equippedAt > paceFrom) a.recent += 1;
-    }
-    tally.set(t.family, a);
-  }
-  const out = new Map<string, number>();
-  for (const [family, a] of tally) {
-    const without = a.total - a.on;
-    out.set(family, without > 0 ? Math.min(1, (a.recent * days) / PACE_WINDOW_DAYS / without) : 0);
-  }
-  return out;
-}
-
-/**
- * The odds with the installs expected before departure added: each draw on a
- * plane without Starlink may have it by then, at its family's chance. With
- * one family this is exact for the smoothed rate, p + (1 − p)·q; with several
- * q is their mean over the draws without Starlink.
- */
-export function projectOdds(
-  shown: number,
-  families: ReadonlyMap<string, number>,
-  share: ReadonlyMap<string, number>,
-  chance: ReadonlyMap<string, number>
-): number {
-  let weight = 0;
-  let q = 0;
-  for (const [family, w] of families) {
-    const off = w * (1 - (share.get(family) ?? 0));
-    weight += off;
-    q += off * (chance.get(family) ?? 0);
-  }
-  return weight > 0 ? shown + (1 - shown) * (q / weight) : shown;
-}
 
 const mean = (xs: readonly number[]) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : 0);
 
@@ -241,6 +202,19 @@ export function tabulate(departures: readonly Priced[]): CalibrationRun["rows"] 
     }
   }
   return rows;
+}
+
+export function tabulateTypes(departures: ScoredDeparture[]): TypeRow[] {
+  const families = [...new Set(departures.map((d) => d.family))].sort();
+  return families
+    .flatMap((family) =>
+      CALIBRATION_HORIZONS.map((horizon) => ({
+        family,
+        horizon,
+        all: summaryOf(departures.filter((d) => d.family === family && d.horizon === horizon)),
+      }))
+    )
+    .filter((r) => r.all.n > 0);
 }
 
 type Scored = ScoredDeparture & { tail?: string };
@@ -307,14 +281,23 @@ export function formatCalibrationLines(
   row: CalibrationRun["rows"][number]
 ): string[] {
   const head = `odds-calibration ${airline} ${row.subfleet} ${row.horizon}d`;
-  const a = row.all;
   return [
     ...row.bands.map(
       ({ band, cell: c }) =>
         `${head} ${band} n=${c.n} shown=${pct(c.shown)} flown=${pct(c.flown)} gap=${pts(c.flown - c.shown)} projected=${pct(c.projected)}`
     ),
-    `${head} all n=${a.n} shown=${pct(a.shown)} flown=${pct(a.flown)} gap=${pts(a.flown - a.shown)} brier=${a.brier.toFixed(4)} projected_gap=${pts(a.flown - a.projected)} projected_brier=${a.projectedBrier.toFixed(4)}`,
+    allLine(head, row.all),
   ];
+}
+
+function allLine(head: string, a: CalibrationSummary): string {
+  return `${head} all n=${a.n} shown=${pct(a.shown)} flown=${pct(a.flown)} gap=${pts(a.flown - a.shown)} brier=${a.brier.toFixed(4)} projected_gap=${pts(a.flown - a.projected)} projected_brier=${a.projectedBrier.toFixed(4)}`;
+}
+
+/** One line per family of the tail that flew, in the subfleet's place:
+ *   odds-calibration UA B737-MAX9 14d all n=410 shown=44.0% flown=52.4% gap=+8.4pt ... */
+export function formatTypeLine(airline: string, row: TypeRow): string {
+  return allLine(`odds-calibration ${airline} ${row.family} ${row.horizon}d`, row.all);
 }
 
 export function formatSplitLines(
@@ -406,7 +389,7 @@ export async function replayOdds(
   now = unixNow(),
   opts: { testDays?: number; yieldMs?: number } = {}
 ): Promise<CalibrationRun> {
-  if (airline !== "UA") return { departures: [], rows: [] };
+  if (airline !== "UA") return { departures: [], rows: [], types: [] };
   const testDays = opts.testDays ?? CALIBRATION_TEST_DAYS;
   const reader = createReaderFactory(db)(airline);
   const cfg = AIRLINES[airline];
@@ -500,9 +483,10 @@ export async function replayOdds(
           flightNumber: d.flight_number,
           tail: d.tail_number,
           subfleet,
+          family: familyOf.get(d.tail_number) ?? "unknown",
           horizon,
           shown,
-          projected: projectOdds(shown, odds.families, share, chance),
+          projected: projectedOdds(odds.pred, odds.families, share, chance, odds.pools),
           flown: equippedBy(d.tail_number, d.first_seen) ? 1 : 0,
           path: odds.path,
           pricedType,
@@ -514,7 +498,7 @@ export async function replayOdds(
     }
     await pause();
   }
-  return { departures, labels, rows: tabulate(departures) };
+  return { departures, labels, rows: tabulate(departures), types: tabulateTypes(departures) };
 }
 
 export async function runOddsCalibration(
@@ -538,6 +522,7 @@ export async function runOddsCalibration(
       arm: "projected",
     });
   }
+  for (const row of run.types) info(formatTypeLine(airline, row));
   for (const row of tabulateSplits(run.departures).rows) {
     for (const line of formatSplitLines(airline, row)) info(line);
   }
@@ -586,6 +571,15 @@ if (import.meta.main) {
         `| ${row.subfleet} | ${row.horizon} | ${band} | ${c.n} | ${pct(c.shown)} | ${pct(c.flown)} | ${pts(c.flown - c.shown)} | ${pct(c.projected)} |`
       );
     }
+  }
+  console.log(
+    "\n| Type flown | Days ahead | Departures | Shown | Projected | Flown | Gap shown | Gap projected | Brier shown | Brier projected |"
+  );
+  console.log("|---|---|---|---|---|---|---|---|---|---|");
+  for (const { family, horizon, all: a } of run.types) {
+    console.log(
+      `| ${family} | ${horizon} | ${a.n} | ${pct(a.shown)} | ${pct(a.projected)} | ${pct(a.flown)} | ${pts(a.flown - a.shown)} | ${pts(a.flown - a.projected)} | ${a.brier.toFixed(4)} | ${a.projectedBrier.toFixed(4)} |`
+    );
   }
   db.close();
 }
