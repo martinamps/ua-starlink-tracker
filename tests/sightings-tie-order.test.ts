@@ -54,25 +54,26 @@ const TAILS = ["N37501", "N37502", "N37503"];
 
 /** Two flights logged in one pass each: UA1810's two legs on one plane, whose
  * airports sort opposite to their times, and UA5521's one departure with two
- * planes logged at the same moment. */
-function seed(db: Database): void {
+ * planes logged at the same moment. `reverse` logs the same rows last first. */
+function seed(db: Database, reverse = false): void {
   for (const t of TAILS) {
     addPlane(db, t, "Starlink", { aircraft: "Boeing 737-900" });
     addFleet(db, t, "confirmed", { aircraftType: "Boeing 737-924ER" });
   }
-  const log = (fn: string, o: string, d: string, tail: string, dep: number) =>
-    db
-      .query(
-        `INSERT INTO flight_assignment_log
-           (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
-            starlink, departure_time, arrival_time, first_seen, last_seen)
-         VALUES ('UA', ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`
-      )
-      .run(fn, departureLocalDate(o, dep), o, d, tail, dep, dep + 3 * 3600, seenAt - 3600, seenAt);
-  log("UA1810", "SLC", "IAD", TAILS[0], tomorrow + 15 * 3600);
-  log("UA1810", "IAD", "BOS", TAILS[0], tomorrow + 20 * 3600);
-  log("UA5521", "DEN", "MSN", TAILS[1], tomorrow + 16 * 3600);
-  log("UA5521", "DEN", "MSN", TAILS[2], tomorrow + 16 * 3600);
+  const rows: Array<[string, string, string, string, number]> = [
+    ["UA1810", "SLC", "IAD", TAILS[0], tomorrow + 15 * 3600],
+    ["UA1810", "IAD", "BOS", TAILS[0], tomorrow + 20 * 3600],
+    ["UA5521", "DEN", "MSN", TAILS[1], tomorrow + 16 * 3600],
+    ["UA5521", "DEN", "MSN", TAILS[2], tomorrow + 16 * 3600],
+  ];
+  for (const [fn, o, d, tail, dep] of reverse ? rows.reverse() : rows) {
+    db.query(
+      `INSERT INTO flight_assignment_log
+         (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
+          starlink, departure_time, arrival_time, first_seen, last_seen)
+       VALUES ('UA', ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)`
+    ).run(fn, departureLocalDate(o, dep), o, d, tail, dep, dep + 3 * 3600, seenAt - 3600, seenAt);
+  }
 }
 
 describe("tied log rows read the same whatever order the log is walked in", () => {
@@ -148,5 +149,60 @@ describe("tied log rows read the same whatever order the log is walked in", () =
     const a = await answers(stock);
     expect(await answers(reversed)).toEqual(a);
     expect(a.some((b) => b.includes('"hasStarlink":true'))).toBe(true);
+  });
+});
+
+/**
+ * The planner's whole-day reads filter by date, not flight, so SQLite walks
+ * the date index and, ranked by the stamps alone, tied rows came back in the
+ * order they were logged rather than key order. Pinned: the same rows logged
+ * last first read back in key order, the order the flight check's reads use.
+ */
+describe("the whole-day reads return tied rows in key order, however they were logged", () => {
+  let first: Database;
+  let last: Database;
+  let window: { queryStart: number; queryEnd: number };
+
+  beforeAll(() => {
+    first = makeFreshDb();
+    last = makeFreshDb();
+    seed(first);
+    seed(last, true);
+    const w = flightDateWindow(date, now);
+    if (!w) throw new Error("no window for tomorrow");
+    window = w;
+  });
+
+  test("the two logs hold the rows in opposite logging order", () => {
+    const logged = (db: Database) =>
+      db
+        .query("SELECT departure_airport, tail_number FROM flight_assignment_log ORDER BY rowid")
+        .all();
+    expect(logged(last)).toEqual([...logged(first)].reverse());
+  });
+
+  const key = (r: { flight_number: string; departure_airport: string; tail_number: string }) =>
+    `${r.flight_number} ${r.departure_airport} ${r.tail_number}`;
+  const KEY_ORDER = [
+    `UA1810 IAD ${TAILS[0]}`,
+    `UA1810 SLC ${TAILS[0]}`,
+    `UA5521 DEN ${TAILS[1]}`,
+    `UA5521 DEN ${TAILS[2]}`,
+  ];
+
+  test("the day's departures", () => {
+    const read = (db: Database) => createReaderFactory(db)("UA").getLoggedDepartures(date);
+    expect(read(first).map(key)).toEqual(KEY_ORDER);
+    expect(read(last)).toEqual(read(first));
+  });
+
+  test("the day's listed sightings", () => {
+    const read = (db: Database) =>
+      createReaderFactory(db)("UA").getListedSightingsBetween(
+        window.queryStart,
+        window.queryEnd + 36 * 3600
+      );
+    expect(read(first).map(key)).toEqual(KEY_ORDER);
+    expect(read(last)).toEqual(read(first));
   });
 });

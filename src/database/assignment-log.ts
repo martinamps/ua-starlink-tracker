@@ -135,8 +135,10 @@ const FLAG_READ_AT = "COALESCE(starlink_read_at, last_seen)";
  * newestOnDeparture rank a departure's rows. Rows one pass logs share both
  * stamps (every leg of the flight, a swap's two tails), so the key ends in the
  * primary key: without it their order is whichever index SQLite walks, and the
- * lead leg or the plane a tie names could change with the query plan. The
- * primary-key order is the one the log-outer plan already returns them in.
+ * lead leg or the plane a tie names could change with the query plan. Reads
+ * that name a flight already walked the key; the whole-day reads walked the
+ * date index and so returned ties in logging order, which could disagree with
+ * the flight check's own read of the same departure.
  */
 const newestLogRowFirst = (alias: string) =>
   `${alias}.last_seen DESC, ${alias}.first_seen DESC, ${alias}.airline, ${alias}.flight_number, ${alias}.dep_date, ${alias}.departure_airport, ${alias}.tail_number`;
