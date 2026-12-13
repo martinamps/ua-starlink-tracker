@@ -40,6 +40,27 @@ export function codesOnRecordBeyondNames(): string[] {
     .sort();
 }
 
+/**
+ * Of the airports an airline flies, those only the register places, sorted
+ * and once each: what the hub's flight box needs beside the hand tables
+ * (browserAirportCodes) to read "SEA CDV" as a route. Only flown ones, so a
+ * word that is also a register code ("THE CAT") stays a word there.
+ */
+export function flownBeyondHandTables(flown: Iterable<string>): string[] {
+  const codes = new Set<string>();
+  for (const code of flown) {
+    if (
+      /^[A-Z]{3}$/.test(code) &&
+      !isHandPlacedAirport(code) &&
+      !isRetiredAirportCode(code) &&
+      airportTimezone(code) !== undefined
+    ) {
+      codes.add(code);
+    }
+  }
+  return [...codes].sort();
+}
+
 let rivals: ReadonlySet<string> | null = null;
 /**
  * The airports whose being served can change how a typed code is read: each

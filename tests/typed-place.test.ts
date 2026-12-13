@@ -14,9 +14,15 @@ import type { Database } from "bun:sqlite";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { flightInputRules } from "../src/airlines/flight-number";
 import { SITES, siteAirline } from "../src/airlines/registry";
-import { permalinkFor, readNotAFlight } from "../src/client/flight-search";
+import {
+  type CheckPages,
+  type OtherNumbers,
+  permalinkFor,
+  readNotAFlight,
+  readOtherNumber,
+} from "../src/client/flight-search";
 import { splitTypedRoute } from "../src/client/route-planner";
-import { createApp } from "../src/server/app";
+import { createApp, noJsPermalink } from "../src/server/app";
 import { typedAirport, typedAirportPair } from "../src/server/typed-dead-ends";
 import { browserAirportCodes } from "../src/utils/airport-on-record";
 import { airportLocalDate } from "../src/utils/airport-tz";
@@ -26,6 +32,7 @@ import {
   readAirportCode,
   readRoutePair,
   readTailShape,
+  withFlownAirports,
 } from "../src/utils/typed-route";
 import { addFleet, addFlight, addPlane, makeFreshDb, readableText, req } from "./helpers";
 
@@ -76,6 +83,11 @@ beforeAll(() => {
     verifiedWifi: "Starlink",
   });
   addFlight(db, "N7AS", "AS307", "SEA", soon, { arrivalAirport: "PDX", airline: "AS" });
+  // Airports only the register places, which the hub's box learns from what
+  // our airlines fly (the hub home keeps that list for 10 minutes).
+  addFlight(db, "N7AS", "AS65", "SEA", soon, { arrivalAirport: "CDV", airline: "AS" });
+  addFlight(db, "N7AS", "AS66", "CDV", soon + 3 * 3600, { arrivalAirport: "YAK", airline: "AS" });
+  addFlight(db, "N1UA", "UA5501", "ORD", soon, { arrivalAirport: "MQT" });
   app = createApp(db);
 });
 
@@ -559,5 +571,184 @@ describe("a regional airline's code and a ship number", () => {
     expect(findLine(await (await get(fleetFind("#3237"), AS)).text())).toContain(
       "Nothing on this site matches"
     );
+  });
+});
+
+/** The hub home's flight form as served: its data attributes, by name. */
+async function hubBox(): Promise<Record<string, string>> {
+  const html = await (await get("/", HUB)).text();
+  const form = html.match(/<form[^>]*id="hub-check-flight"[^>]*>/)?.[0] ?? "";
+  const unentity = (v: string) =>
+    v
+      .replace(/&quot;/g, '"')
+      .replace(/&#x27;/g, "'")
+      .replace(/&amp;/g, "&");
+  return Object.fromEntries(
+    [...form.matchAll(/data-([a-z-]+)="([^"]*)"/g)].map(([, name, value]) => [
+      name,
+      unentity(value),
+    ])
+  );
+}
+
+describe("with scripts off, the flight box's own submit", () => {
+  const noJs = (typed: string, date = "") =>
+    `/check-flight?${new URLSearchParams({ flight_number: typed, date })}`;
+
+  test("a flight coded N and a digit, typed apart, reaches the flight, as the script does", async () => {
+    for (const [site, host] of [
+      [SITES.united, UA],
+      [SITES.alaska, AS],
+    ] as const) {
+      for (const typed of ["N8 123", "n4-1234", "N8 . 123"]) {
+        const { hops, res } = await land(noJs(typed), host);
+        const segment = typed.toUpperCase().startsWith("N8") ? "N8-123" : "N4-1234";
+        expect(hops, typed).toEqual([`302 ${host}/check-flight/${segment}`]);
+        expect(`/check-flight/${segment}`, typed).toBe(homeBox(site, typed));
+        expect(res.status, typed).toBe(404);
+        const text = readableText(await res.text());
+        expect(text, typed).toContain(`isn't ${site === SITES.united ? "a United" : "an Alaska"}`);
+        expect(text, typed).not.toContain("looks like an aircraft tail number");
+      }
+    }
+    const dated = await get(noJs("N8 123", "2026-12-20"), UA);
+    expect(dated.headers.get("location")).toBe("/check-flight/N8-123/2026-12-20");
+  });
+
+  test("run together it is still read as a tail, and the rest as before", () => {
+    const pinned = siteAirline(SITES.united);
+    const at = (typed: string) =>
+      noJsPermalink(pinned, new URLSearchParams({ flight_number: typed }));
+    expect(at("N8123")).toBe("/check-flight/N8123");
+    expect(at("ua 1736")).toBe("/check-flight/UA1736");
+    expect(at("1736")).toBe("/check-flight/UA1736");
+    expect(at("ord to lax")).toBe("/check-flight/ORD-LAX");
+    expect(at("G7 4174")).toBe("/check-flight/G74174");
+    expect(at("#3237")).toBe(`/check-flight/${encodeURIComponent("#3237")}`);
+    expect(noJsPermalink(null, new URLSearchParams({ flight_number: "N8 123" }))).toBe(
+      "/check-flight/N8-123"
+    );
+  });
+});
+
+describe("the hub's flight box, for a regional airline's number or a ship number", () => {
+  let known: OtherNumbers;
+  beforeAll(async () => {
+    const box = await hubBox();
+    known = {
+      regional: JSON.parse(box["regional-codes"] ?? "{}"),
+      ships: JSON.parse(box["ship-airlines"] ?? "[]"),
+      pages: JSON.parse(box["check-pages"] ?? "{}") as CheckPages,
+    };
+  });
+
+  test("GoJet's number goes to United's check page, which lands on United's flight", async () => {
+    expect(known.regional.G7).toEqual(["United Airlines"]);
+    expect(known.regional.GJS).toEqual(["United Airlines"]);
+    for (const [typed, spelled] of [
+      ["G7 4174", "G74174"],
+      ["gjs4174", "GJS4174"],
+      ["G7-4174", "G74174"],
+    ]) {
+      const read = readOtherNumber(typed, "2026-12-20", known);
+      expect(read, typed).toEqual({
+        kind: "go",
+        href: `https://${UA}/check-flight/${spelled}/2026-12-20`,
+      });
+      const { hops } = await land(read?.kind === "go" ? read.href : "", UA);
+      expect(hops.at(-1), typed).toBe(`302 ${UA}/check-flight/UA4174/2026-12-20`);
+    }
+    // A number we hold no row for gets United's page, which offers UA9999.
+    const unheld = readOtherNumber("G7 9999", "", known);
+    expect(unheld).toEqual({ kind: "go", href: `https://${UA}/check-flight/G79999` });
+    const { res } = await land(unheld?.kind === "go" ? unheld.href : "", UA);
+    expect(await res.text()).toContain('href="/check-flight/UA9999"');
+  });
+
+  test("a ship number goes to United's check page, which lands on its plane", async () => {
+    expect(known.ships).toEqual(["United Airlines"]);
+    for (const typed of ["#3237", "ship 3237", "Ship #3237", "ship no. 3237"]) {
+      const read = readOtherNumber(typed, "2026-12-20", known);
+      expect(read, typed).toEqual({
+        kind: "go",
+        href: `https://${UA}/check-flight/${encodeURIComponent("#3237")}`,
+      });
+      const { hops } = await land(read?.kind === "go" ? read.href : "", UA);
+      expect(hops, typed).toEqual([`302 ${UA}/fleet/N1UA`]);
+    }
+    const none = readOtherNumber("ship 9999", "", known);
+    const { res } = await land(none?.kind === "go" ? none.href : "", UA);
+    expect(readableText(await res.text())).toContain("reads as a ship number");
+  });
+
+  test("Horizon's number goes to Alaska's check page", () => {
+    expect(known.regional.QX).toEqual(["Alaska Airlines"]);
+    expect(readOtherNumber("QX 2000", "2026-12-20", known)).toEqual({
+      kind: "go",
+      href: `https://${AS}/check-flight/QX2000/2026-12-20`,
+    });
+  });
+
+  test("a code flown for several airlines asks for the booking's number", () => {
+    const read = readOtherNumber("SKW5366", "2026-12-20", known);
+    expect(read?.kind).toBe("say");
+    const text = read?.kind === "say" ? readableText(read.html) : "";
+    expect(text).toContain("“SKW5366” is a regional airline's own number");
+    expect(text).toContain("United Airlines and Alaska Airlines");
+    expect(text).toContain("Type the number on your booking");
+  });
+
+  test("an airline's own flights, bare digits and words still go to the flight API", () => {
+    for (const typed of ["UA1736", "ua 1736", "AS118", "EK776", "3237", "QR1", "PATH", "N8 123"]) {
+      expect(readOtherNumber(typed, "2026-12-20", known), typed).toBeNull();
+    }
+  });
+});
+
+describe("the hub's flight box, for an airport only the register places", () => {
+  let airport: ReturnType<typeof airportReaderFrom>;
+  beforeAll(async () => {
+    const flown = (await hubBox())["flown-airports"] ?? "";
+    airport = withFlownAirports(airportReaderFrom(browserAirportCodes()), flown.split(" "));
+  });
+
+  test("the box is sent the ones our airlines fly, and none the hand tables place", async () => {
+    const flown = ((await hubBox())["flown-airports"] ?? "").split(" ");
+    expect(flown).toEqual(expect.arrayContaining(["CDV", "MQT", "YAK"]));
+    for (const code of ["SEA", "ORD", "LAX", "THE", "CAT"]) {
+      expect(flown, code).not.toContain(code);
+    }
+  });
+
+  test("a route to one of them goes to the comparer, which answers it", async () => {
+    for (const [typed, origin, destination] of [
+      ["SEA CDV", "SEA", "CDV"],
+      ["cdv to yak", "CDV", "YAK"],
+      ["PANC PACV", "ANC", "CDV"],
+      ["ORD-MQT", "ORD", "MQT"],
+    ]) {
+      expect(readNotAFlight(typed, true, airport), typed).toEqual({
+        kind: "compare",
+        origin,
+        destination,
+      });
+    }
+    const body = await (await get("/api/compare-route?origin=SEA&destination=CDV", HUB)).json();
+    expect(body.flights_page).toBe("/routes/SEA-CDV");
+    expect(body.results.some((r: { kind: string }) => r.kind !== "no_data")).toBe(true);
+    // Where the page has no comparer, the find box takes it to the route board.
+    expect(readNotAFlight("SEA CDV", false, airport)).toEqual({
+      kind: "go",
+      href: "/fleet?q=SEA-CDV",
+    });
+    const res = await get("/fleet?q=SEA-CDV", HUB);
+    expect(res.headers.get("location")).toBe(`https://${HUB}/routes/SEA-CDV`);
+  });
+
+  test("alone it is an airport; words and unflown register codes stay the API's", () => {
+    expect(readNotAFlight("CDV", true, airport)?.kind).toBe("say");
+    for (const typed of ["THE CAT", "SEA CAT", "KMQT KORD", "PATH CDV", "GST SEA"]) {
+      expect(readNotAFlight(typed, true, airport), typed).toBeNull();
+    }
   });
 });
