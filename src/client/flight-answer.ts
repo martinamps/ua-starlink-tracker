@@ -27,6 +27,7 @@ import { TONE_TEXT, type Tone, toneColor } from "../components/ui/tone-classes";
 import type { RouteDropReason, RouteLineMiss, RouteUnread } from "../observability/view-words";
 import { type SeatbackLiveTv, seatbackLiveTv } from "../utils/aircraft-specs";
 import { toIata } from "../utils/airport-code";
+import { inFlyingOrder } from "../utils/leg-order";
 import { esc } from "./esc";
 import { meterHtml } from "./meter";
 import { shareControlHtml } from "./share";
@@ -431,9 +432,7 @@ export function unansweredLegs(
  * one, else by how they connect (a leg nothing else arrives at leads).
  */
 export function inTravelOrder<T extends Pair & { departure_time?: number | null }>(legs: T[]): T[] {
-  if (legs.every((l) => l.departure_time)) {
-    return [...legs].sort((a, b) => (a.departure_time ?? 0) - (b.departure_time ?? 0));
-  }
+  if (legs.every((l) => l.departure_time)) return inFlyingOrder(legs);
   const left = [...legs];
   const out: T[] = [];
   while (left.length > 0) {
