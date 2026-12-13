@@ -19,7 +19,7 @@ import { type Browser, type BrowserContext, type Page, chromium } from "playwrig
 import { SITES } from "../src/airlines/registry";
 import { createApp } from "../src/server/app";
 import { CHROMIUM, NO_CHROMIUM, browserDescribe, test } from "./browser";
-import { closeBrowser, openSnapshot } from "./helpers";
+import { addFlight, closeBrowser, snapshotInMemory } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
@@ -39,7 +39,8 @@ type Hop = { from: string; status: number; to: string | null };
 async function open(
   screen: Screen,
   host: string,
-  path: string
+  path: string,
+  javaScriptEnabled = true
 ): Promise<{
   page: Page;
   context: BrowserContext;
@@ -51,6 +52,7 @@ async function open(
     hasTouch: screen.touch,
     isMobile: screen.touch,
     serviceWorkers: "block",
+    javaScriptEnabled,
   });
   context.setDefaultTimeout(5_000);
   context.setDefaultNavigationTimeout(10_000);
@@ -101,7 +103,11 @@ async function redirected(hops: Hop[], to: RegExp): Promise<Hop> {
 
 browserDescribe(import.meta.path, NO_CHROMIUM, "search boxes read what is typed", () => {
   beforeAll(async () => {
-    db = openSnapshot();
+    db = snapshotInMemory();
+    // A route to an airport only the register places (Cordova), flown by an
+    // airline we track: the hub's box learns such airports from these rows.
+    const soon = Math.floor(Date.now() / 1000) + 5 * 3600;
+    addFlight(db, "N7AS", "AS65", "SEA", soon, { arrivalAirport: "CDV", airline: "AS" });
     app = createApp(db);
     browser = await chromium.launch({
       executablePath: CHROMIUM ?? undefined,
@@ -229,6 +235,75 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "search boxes read what is typed"
         expect(again.hops.filter((h) => h.status >= 300 && h.status < 400)).toEqual([]);
       } finally {
         await again.context.close();
+      }
+    }, 30_000);
+
+    test(`${name}: with scripts off, United's flight box keeps a flight coded N8 a flight`, async () => {
+      const { page, context, hops } = await open(screen, UA, "/", false);
+      try {
+        await typeAndSend(page, "#home-flight-search-number", "N8 123");
+        const hop = await redirected(hops, /\/check-flight\/N8-123$/);
+        expect(hop.from).toMatch(new RegExp(`^${UA}/check-flight\\?flight_number=N8\\+123`));
+        expect(hops.some((h) => /\/check-flight\/N8123/.test(h.to ?? ""))).toBe(false);
+      } finally {
+        await context.close();
+      }
+    }, 30_000);
+
+    test(`${name}: the hub's flight box compares a route to an airport only the register places`, async () => {
+      const { page, context } = await open(screen, HUB, "/");
+      try {
+        await typeAndSend(page, "#hub-check-flight-number", "SEA CDV");
+        await page.waitForFunction(
+          () => !document.getElementById("hub-compare-result")?.classList.contains("hidden")
+        );
+        const field = (n: string) => page.inputValue(`#hub-compare-route input[name="${n}"]`);
+        expect([await field("origin"), await field("destination")]).toEqual(["SEA", "CDV"]);
+        expect(await page.textContent("#hub-check-flight-result")).toContain(
+          "comparing airlines on SEA → CDV"
+        );
+        await page.waitForFunction(
+          () => !/Comparing/.test(document.getElementById("hub-compare-result")?.textContent ?? "")
+        );
+        expect(await page.textContent("#hub-compare-result")).toContain("Alaska");
+      } finally {
+        await context.close();
+      }
+    }, 30_000);
+
+    test(`${name}: the hub's flight box sends GoJet and ship numbers to United's answer`, async () => {
+      const { page, context, hops } = await open(screen, HUB, "/");
+      try {
+        await typeAndSend(page, "#hub-check-flight-number", "G7 4174");
+        const flight = await redirected(hops, /\/check-flight\/UA4174\/\d{4}-\d\d-\d\d$/);
+        expect(flight.from).toMatch(new RegExp(`^${UA}/check-flight/G74174/\\d{4}-\\d\\d-\\d\\d$`));
+      } finally {
+        await context.close();
+      }
+      for (const typed of ["#4041", "ship 4041"]) {
+        const again = await open(screen, HUB, "/");
+        try {
+          await typeAndSend(again.page, "#hub-check-flight-number", typed);
+          const plane = await redirected(again.hops, /\/fleet\/N841UA$/);
+          expect(plane.from, typed).toBe(`${UA}/check-flight/%234041`);
+        } finally {
+          await again.context.close();
+        }
+      }
+      const shared = await open(screen, HUB, "/");
+      try {
+        await typeAndSend(shared.page, "#hub-check-flight-number", "SKW5366");
+        await shared.page.waitForFunction(() =>
+          /regional airline/.test(
+            document.getElementById("hub-check-flight-result")?.textContent ?? ""
+          )
+        );
+        expect(await shared.page.textContent("#hub-check-flight-result")).toContain(
+          "Type the number on your booking"
+        );
+        expect(shared.hops.filter((h) => !h.from.startsWith(`${HUB}/`))).toEqual([]);
+      } finally {
+        await shared.context.close();
       }
     }, 30_000);
 

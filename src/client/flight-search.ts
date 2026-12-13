@@ -12,10 +12,12 @@ import { sisterLinkAttr } from "../airlines/sister-links";
 import { longDate, probLabel, shareLabel, shortDate } from "../components/ui/format";
 import {
   type AirportReader,
-  N_DIGIT_FLIGHT,
+  nDigitFlightSegment,
   readAirportCode,
   readRoutePair,
+  readShipNumber,
   readTailShape,
+  withFlownAirports,
 } from "../utils/typed-route";
 import { esc } from "./esc";
 import { shareControlHtml } from "./share";
@@ -93,16 +95,11 @@ export function permalinkFor(rules: FlightInputRules, raw: string, date: string)
   // read as a tail. An unparseable entry still goes to the router, which
   // explains itself.
   const pair = readRoutePair(raw, false);
-  const own = canonicalFlightFor(rules, raw);
-  const nDigit =
-    !own && N_DIGIT_FLIGHT.test(raw.normalize("NFKC").trim().toUpperCase().replace(/\s+/g, " "));
   const fn =
-    own ??
+    canonicalFlightFor(rules, raw) ??
     (pair
       ? `${pair.origin}-${pair.destination}`
-      : nDigit
-        ? canonicalFlightInput(raw.normalize("NFKC")).replace(/^(N\d)/, "$1-")
-        : canonicalFlightInput(raw));
+      : (nDigitFlightSegment(raw) ?? canonicalFlightInput(raw)));
   return `/check-flight/${encodeURIComponent(fn)}${date ? `/${encodeURIComponent(date)}` : ""}`;
 }
 
@@ -406,6 +403,56 @@ export function readNotAFlight(
   };
 }
 
+/** What a check-any box knows of numbers its flight API doesn't answer
+ * (FlightSearchForm's data attributes): each regional airline code with the
+ * airlines it flies for, by name, and the airlines whose planes carry ship
+ * numbers. */
+export interface OtherNumbers {
+  regional: Record<string, string[]>;
+  ships: string[];
+  pages: CheckPages;
+}
+
+/**
+ * A number the flight API answers "not an airline we check" for, which an
+ * airline site reads: a regional airline's own number for one airline's
+ * flight (GoJet's G7 4174 is United's) and a ship number (#3237, "ship
+ * 3237"). Each goes to that airline's check page, which answers it as its
+ * own box does (the flight, or the plane). A regional code flown for several
+ * airlines (SkyWest's) can't say which sold the seat, so the box asks for
+ * the booking's number. Null for anything else.
+ */
+export function readOtherNumber(raw: string, date: string, known: OtherNumbers): NotAFlight | null {
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(date) ? `/${date}` : "";
+  const ship = readShipNumber(raw);
+  if (ship) {
+    const pages = known.ships.flatMap((name) => (known.pages[name] ? [known.pages[name]] : []));
+    return pages.length === 1
+      ? { kind: "go", href: `${pages[0].url}/${encodeURIComponent(`#${ship}`)}` }
+      : null;
+  }
+  const fn = canonicalFlightInput(raw.normalize("NFKC"));
+  const code = fn.match(/^([A-Z0-9]{2,3}?)\d{1,4}$/)?.[1];
+  const flyFor = code && Object.hasOwn(known.regional, code) ? known.regional[code] : [];
+  if (flyFor.length === 1) {
+    const page = known.pages[flyFor[0]];
+    return page ? { kind: "go", href: `${page.url}/${encodeURIComponent(fn)}${day}` } : null;
+  }
+  if (flyFor.length === 0) return null;
+  return {
+    kind: "say",
+    html: `<span class="text-warn">“${esc(fn)}” is a regional airline's own number, and it flies for ${esc(andList(flyFor))}.</span><span class="block text-muted">Type the number on your booking, with the code of the airline that sold it.</span>`,
+  };
+}
+
+const readJson = <T>(text: string | undefined, fallback: T): T => {
+  try {
+    return text ? (JSON.parse(text) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+};
+
 /** A check-any form's answer, as it was asked: for a page that keeps the
  * visitor's checks. `status` is the HTTP status the body came with: a refusal
  * and a failure carry an `error` too. */
@@ -416,9 +463,13 @@ export type OnChecked = (
   status: number
 ) => void;
 
-function wireCheckAny(form: HTMLFormElement, airport: AirportReader, onChecked?: OnChecked): void {
+function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: OnChecked): void {
   const out = document.getElementById(`${form.id}-result`);
   if (!out) return;
+  const airport = withFlownAirports(
+    hand,
+    (form.dataset.flownAirports ?? "").split(" ").filter(Boolean)
+  );
   const community = form.dataset.answer === "community";
   let pages: CheckPages = {};
   try {
@@ -438,6 +489,12 @@ function wireCheckAny(form: HTMLFormElement, airport: AirportReader, onChecked?:
   } catch {
     // The API's own words print instead.
   }
+  // Without them, such a number gets the API's "not an airline we check".
+  const others: OtherNumbers = {
+    regional: readJson(form.dataset.regionalCodes, {}),
+    ships: readJson(form.dataset.shipAirlines, []),
+    pages,
+  };
   const number = form.querySelector('input[name="flight_number"]') as HTMLInputElement | null;
   const button = form.querySelector('button[type="submit"]') as HTMLButtonElement | null;
   // The route fields, and the aircraft-type field, belong to the airline that
@@ -489,7 +546,9 @@ function wireCheckAny(form: HTMLFormElement, airport: AirportReader, onChecked?:
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     out.classList.remove("hidden");
     const comparer = document.getElementById("hub-compare-route") as HTMLFormElement | null;
-    const elsewhere = readNotAFlight(typed, !!comparer, airport, example || undefined);
+    const elsewhere =
+      readOtherNumber(typed, params.get("date") ?? "", others) ??
+      readNotAFlight(typed, !!comparer, airport, example || undefined);
     if (elsewhere?.kind === "go") {
       out.textContent = "Looking it up…";
       window.location.assign(elsewhere.href);

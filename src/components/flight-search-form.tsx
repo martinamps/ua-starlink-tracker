@@ -27,6 +27,7 @@ import {
   siteAirline,
 } from "../airlines/registry";
 import { RETIRED_CODE_NOTES } from "../airlines/untracked-airline";
+import { SHIP_NUMBER_AIRLINES, regionalCodeAirlines } from "../server/typed-dead-ends";
 import { ClientScriptTag, TOGGLE_CHIP, buttonClass } from "./layout";
 
 /** The form's input look, for `extra` fields (a select) that must match it. */
@@ -99,6 +100,20 @@ function checkPagesByAirline(): Record<string, { url: string; site: string }> {
   return pages;
 }
 
+/** Regional airline code → the airlines it flies for, by name as
+ * checkPagesByAirline keys them; and the airlines whose planes carry ship
+ * numbers. The hub box sends such numbers to the airline's check page
+ * (readOtherNumber), which reads them as its own box does. */
+function otherNumbers(): { regional: Record<string, string[]>; ships: string[] } {
+  const airlines = hubLookupAirlines();
+  const name = (code: string) => airlines.find((a) => a.code === code)?.name ?? code;
+  const regional = Object.fromEntries(
+    Object.entries(regionalCodeAirlines(airlines)).map(([code, flyFor]) => [code, flyFor.map(name)])
+  );
+  const ships = airlines.filter((a) => SHIP_NUMBER_AIRLINES.includes(a.code)).map((a) => a.name);
+  return { regional, ships };
+}
+
 export function FlightSearchForm({
   site,
   id,
@@ -115,6 +130,7 @@ export function FlightSearchForm({
   extra,
   className = "",
   withScript = true,
+  flownAirports,
 }: {
   site: SiteConfig;
   /** Prefix for element ids; tests and analytics key on `${id}`. */
@@ -141,6 +157,9 @@ export function FlightSearchForm({
   className?: string;
   /** Off when the page ships a bundle that already includes the form behavior. */
   withScript?: boolean;
+  /** check-any only: codes only the register places that an airline we track
+   * flies (hubFlownAirports), so "SEA CDV" reads as a route. */
+  flownAirports?: readonly string[];
 }) {
   const cfg = site.scope !== "ALL" ? siteAirline(site) : null;
   const label = hideLabels ? "sr-only" : LABEL;
@@ -167,6 +186,9 @@ export function FlightSearchForm({
     mode === "check-any" ? JSON.stringify(hubLookupAirlines().map((a) => a.shortName)) : undefined;
   const typeExamples =
     mode === "check-any" && answer === "tracked" ? JSON.stringify(typeExamplesByCode()) : undefined;
+  // Their pages are the airline sites' check pages, which only a tracked
+  // answer links (checkPages).
+  const others = mode === "check-any" && answer === "tracked" ? otherNumbers() : null;
   return (
     <>
       <form
@@ -181,6 +203,11 @@ export function FlightSearchForm({
         data-number-notes={numberNotes}
         data-tracked-airlines={trackedAirlines}
         data-type-examples={typeExamples}
+        data-regional-codes={others ? JSON.stringify(others.regional) : undefined}
+        data-ship-airlines={others ? JSON.stringify(others.ships) : undefined}
+        data-flown-airports={
+          mode === "check-any" && flownAirports?.length ? flownAirports.join(" ") : undefined
+        }
         data-prefill-date={prefillDate ? "" : undefined}
         className={`flex gap-3 sm:flex-row sm:items-end ${pairDate ? "flex-wrap items-end" : "flex-col"} ${className}`}
       >
