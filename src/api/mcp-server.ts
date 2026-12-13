@@ -2629,6 +2629,14 @@ function toolPlanStarlinkItinerary(
     );
   }
 
+  // Not a missing route: the nonstop beat the connections that were found.
+  if (itineraries.length === 0 && empty?.kind === "nonstop_better") {
+    const dayArg = dateStr ? `, date="${dateStr}"` : "";
+    return textResult(
+      `**Book the ${empty.flight_number} nonstop** from ${orig} to ${dest}: no Starlink connection is worth taking over it.${baselineLine ? `\n\n${baselineLine}` : ""}\n\n${emptyPlanMessage(empty, dest)}\n\nIts odds come from the days it has been logged. For one date, \`predict_flight_starlink\` with \`flight_number="${empty.flight_number}"${dayArg}\` reads that day's assignment.`
+    );
+  }
+
   if (itineraries.length === 0) {
     const headline =
       hasNonstop && !sparseNonstop && ENFORCE_ITINERARY_TIME_BUDGET

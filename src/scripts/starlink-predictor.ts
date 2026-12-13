@@ -3619,13 +3619,16 @@ export interface PlanOptions {
  * MAX_CONNECTION_HOURS of landing; "no_route" — no Starlink legs join the pair;
  * "unplaced_airport" — the trip starts or ends at `airports`, which have no
  * coordinates yet, so no connection can be held to the detour bound and no
- * nonstop with Starlink odds flies the pair.
+ * nonstop with Starlink odds flies the pair; "nonstop_better" — the pair's
+ * regular nonstop `flight_number` beat a connection on flying time and
+ * Starlink share, and every other connection fell to the time gates.
  */
 export type EmptyPlanReason =
   | { kind: "over_budget"; budget_hours: number; nonstop_hours: number | null }
   | { kind: "no_same_day"; hubs: string[] }
   | { kind: "no_route"; max_stops: number }
-  | { kind: "unplaced_airport"; airports: string[] };
+  | { kind: "unplaced_airport"; airports: string[] }
+  | { kind: "nonstop_better"; flight_number: string; nonstop_hours: number };
 
 /**
  * Has coordinates, from the hand table or the register under it, so the
@@ -4071,7 +4074,24 @@ export function planRoute(
   const worthTheStops = (it: Itinerary) =>
     it.via.length < 2 ||
     (it.expected_starlink_hours ?? 0) >= simplerBest + MULTI_STOP_MIN_GAIN_HOURS;
-  const kept = enforceBudget ? itineraries.filter(worthTheStops) : itineraries;
+  // A connection the nonstop beats on flying time and on Starlink share is
+  // never the better trip. The nonstop is often missing from the graph (its
+  // number isn't on the Starlink-plane schedule this week), so nothing else
+  // would list it first: LAX-ORD read "Nonstop baseline ~100%" above a 24%
+  // one-stop via SFO.
+  const bookableNonstop =
+    firmNonstop && baseline.established === true && baseline.n_observations > 0 ? baseline : null;
+  const nonstopBeats = (it: Itinerary): boolean =>
+    bookableNonstop !== null &&
+    it.via.length > 0 &&
+    it.total_flight_hours !== null &&
+    it.coverage_ratio !== null &&
+    bookableNonstop.duration_hours <= it.total_flight_hours &&
+    bookableNonstop.probability >= it.coverage_ratio;
+  const beaten = enforceBudget && itineraries.some(nonstopBeats);
+  const kept = enforceBudget
+    ? itineraries.filter((it) => worthTheStops(it) && !nonstopBeats(it))
+    : itineraries;
 
   kept.sort(compareItineraries);
 
@@ -4091,15 +4111,21 @@ export function planRoute(
   const empty: EmptyPlanReason =
     unplaced.length > 0 && maxStopsAsked > 0
       ? { kind: "unplaced_airport", airports: unplaced }
-      : overBudget && budgetHours !== null
+      : beaten && bookableNonstop?.flight_number
         ? {
-            kind: "over_budget",
-            budget_hours: budgetHours,
-            nonstop_hours: hasNonstop ? baseline.duration_hours : null,
+            kind: "nonstop_better",
+            flight_number: bookableNonstop.flight_number,
+            nonstop_hours: bookableNonstop.duration_hours,
           }
-        : missedHubs.size > 0
-          ? { kind: "no_same_day", hubs: [...missedHubs].sort() }
-          : { kind: "no_route", max_stops: maxStops };
+        : overBudget && budgetHours !== null
+          ? {
+              kind: "over_budget",
+              budget_hours: budgetHours,
+              nonstop_hours: hasNonstop ? baseline.duration_hours : null,
+            }
+          : missedHubs.size > 0
+            ? { kind: "no_same_day", hubs: [...missedHubs].sort() }
+            : { kind: "no_route", max_stops: maxStops };
   return { itineraries: [], empty, baseline };
 }
 
@@ -4177,6 +4203,8 @@ export function emptyPlanMessage(why: EmptyPlanReason, destination: string): str
         ? `No nonstop with ${odds} flies between these airports.`
         : `No flights with ${odds} connect these airports within ${why.max_stops} stop${why.max_stops === 1 ? "" : "s"}.`;
     }
+    case "nonstop_better":
+      return `The ${why.flight_number} nonstop is the better trip: it flies in about ${hours(why.nonstop_hours)}, and each connection with Starlink odds takes longer for a smaller share of Starlink, or for too little Starlink to be worth the stops, so none is listed.`;
     case "unplaced_airport": {
       const odds = `Starlink odds of ${Math.round(MIN_LEG_PROBABILITY * 100)}% or more`;
       return `${why.airports.join(" and ")} ${why.airports.length === 1 ? "is" : "are"} not in our airport tables yet, so a connection can't be checked for how far out of the way it goes and none is listed. No nonstop with ${odds} flies between these airports.`;
