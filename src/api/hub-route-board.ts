@@ -11,6 +11,7 @@
 
 import { type AirlineConfig, publicAirlines, siteForAirline } from "../airlines/registry";
 import type { ScopedReader } from "../database/reader";
+import { isHandPlacedAirportPair } from "../utils/airport-tz";
 import {
   type RouteFlightBoard,
   type RouteFlightRow,
@@ -59,6 +60,16 @@ export function hubRouteHasData(
   destination: string
 ): boolean {
   return hubRouteAirlines().some((cfg) => getReader(cfg.code).routeHasData(origin, destination));
+}
+
+/**
+ * The pair page's rule for search, on the airline route pages' rule: rows on
+ * the board, and both ends placed by hand. The page reads it, and so does
+ * every answer that names the page (answer-page.ts), so no answer sends a
+ * person or an assistant to a page search was told to skip.
+ */
+export function hubRouteBoardIndexable(board: HubRouteBoard): boolean {
+  return board.rows.length > 0 && isHandPlacedAirportPair(board.origin, board.destination);
 }
 
 /** "8:15 AM" → minutes after midnight, for ordering rows of different airlines. */
