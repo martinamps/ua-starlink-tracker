@@ -23,12 +23,49 @@ import { addFleet, addPlane, makeFreshDb, mcpTool, req } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
 
-/** Nonstops flown this week only by aircraft without Starlink, with their block hours. */
+/**
+ * Every pair the live route board listed a United nonstop on while the live
+ * planner read it as "No United nonstop" (straight-line time), from a sweep of
+ * 5,207 pairs on 13 Dec. Flight numbers are the board's; the hours seeded here
+ * are the straight-line estimates the planner showed, standing in for block
+ * times the test only needs to read back.
+ */
 const NON_STARLINK_NONSTOPS: Array<{ pair: [string, string]; flight: string; hours: number }> = [
-  { pair: ["SFO", "NRT"], flight: "UA837", hours: 11.3 },
-  { pair: ["NRT", "SFO"], flight: "UA838", hours: 9.5 },
-  { pair: ["EWR", "LAX"], flight: "UA1916", hours: 6.2 },
-  { pair: ["SFO", "HNL"], flight: "UA1175", hours: 5.6 },
+  { pair: ["DEN", "FRA"], flight: "UA182", hours: 11.0 },
+  { pair: ["DEN", "HNL"], flight: "UA384", hours: 7.5 },
+  { pair: ["DEN", "KOA"], flight: "UA1758", hours: 7.4 },
+  { pair: ["DEN", "LHR"], flight: "UA27", hours: 10.2 },
+  { pair: ["DEN", "NRT"], flight: "UA143", hours: 12.5 },
+  { pair: ["EWR", "ICN"], flight: "UA285", hours: 14.8 },
+  { pair: ["EWR", "LIS"], flight: "UA64", hours: 7.5 },
+  { pair: ["FRA", "DEN"], flight: "UA181", hours: 11.0 },
+  { pair: ["GRU", "IAD"], flight: "UA860", hours: 10.4 },
+  { pair: ["GRU", "ORD"], flight: "UA844", hours: 11.4 },
+  { pair: ["HKG", "LAX"], flight: "UA153", hours: 15.6 },
+  { pair: ["HND", "ORD"], flight: "UA882", hours: 13.6 },
+  { pair: ["IAD", "GRU"], flight: "UA861", hours: 10.4 },
+  { pair: ["IAD", "GVA"], flight: "UA748", hours: 9.0 },
+  { pair: ["IAH", "GRU"], flight: "UA62", hours: 10.7 },
+  { pair: ["ICN", "EWR"], flight: "UA286", hours: 14.8 },
+  { pair: ["KOA", "DEN"], flight: "UA1759", hours: 7.4 },
+  { pair: ["LAX", "HND"], flight: "UA39", hours: 11.9 },
+  { pair: ["LAX", "LHR"], flight: "UA923", hours: 11.8 },
+  { pair: ["LAX", "NRT"], flight: "UA32", hours: 11.8 },
+  { pair: ["LAX", "PVG"], flight: "UA198", hours: 14.0 },
+  { pair: ["LHR", "ORD"], flight: "UA958", hours: 8.7 },
+  { pair: ["LIS", "EWR"], flight: "UA65", hours: 7.5 },
+  { pair: ["MUC", "DEN"], flight: "UA761", hours: 11.4 },
+  { pair: ["NRT", "DEN"], flight: "UA142", hours: 12.5 },
+  { pair: ["NRT", "IAH"], flight: "UA6", hours: 14.3 },
+  { pair: ["NRT", "LAX"], flight: "UA33", hours: 11.8 },
+  { pair: ["NRT", "SFO"], flight: "UA838", hours: 11.2 },
+  { pair: ["OGG", "DEN"], flight: "UA1735", hours: 7.4 },
+  { pair: ["ORD", "HND"], flight: "UA881", hours: 13.6 },
+  { pair: ["ORD", "ZRH"], flight: "UA3", hours: 9.7 },
+  { pair: ["PEK", "LAX"], flight: "UA772", hours: 13.5 },
+  { pair: ["SFO", "NRT"], flight: "UA837", hours: 11.2 },
+  { pair: ["SIN", "SFO"], flight: "UA28", hours: 18.1 },
+  { pair: ["SNA", "IAD"], flight: "UA688", hours: 5.2 },
 ];
 
 type PlanBody = {
@@ -94,6 +131,15 @@ describe("a nonstop no Starlink plane flies, timed from its own departures", () 
     log("UA1594", "N111UA", at(-2, 20), ["LAX", "ORD"], 4);
     // SFO-SMF: one departure all week, a diversion.
     log("UA900", "N222UA", at(-3, 19), ["SFO", "SMF"], 0.75);
+    // IAD-FRA: a daily flight the log caught once; ADS-B saw it leave at the
+    // same hour on five earlier days, a leg history the route board counts as regular.
+    log("UA988", "N222UA", at(-1, 22), ["IAD", "FRA"], 7.8);
+    for (let d = -6; d <= -2; d++) {
+      db.run(
+        "INSERT INTO adsb_flight_draws (flight_number, tail_number, first_seen, last_seen) VALUES (?, ?, ?, ?)",
+        ["UA988", "N222UA", at(d, 22), at(d, 22) + 7.8 * 3600]
+      );
+    }
     app = createApp(db);
   });
 
@@ -140,6 +186,20 @@ describe("a nonstop no Starlink plane flies, timed from its own departures", () 
     expect(base?.duration_hours).toBeCloseTo(0.75, 2);
     const body = await planBody("SFO", "SMF");
     expect(body.baseline?.established).toBe(false);
+  });
+
+  test("a number logged once but flown daily by its own leg history is a regular nonstop", async () => {
+    const base = routeBaseline(reader(), "IAD", "FRA");
+    expect(base?.flight_number).toBe("UA988");
+    expect(base?.established).toBe(true);
+    expect(base?.duration_source).toBe("schedule");
+    expect(base?.duration_hours).toBeCloseTo(7.8, 1);
+    const { text } = await mcpTool(app, UA, "plan_starlink_itinerary", {
+      origin: "IAD",
+      destination: "FRA",
+    });
+    expect(text).toContain("**Nonstop baseline** (UA988)");
+    expect(text).not.toContain("Occasional nonstop");
   });
 
   test("predict_route lists a one-day number after the regulars, with the route board's mark", async () => {

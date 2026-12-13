@@ -4198,6 +4198,8 @@ interface LoggedPair {
   blockSec: number | null;
   /** Some number departed on two or more local days: the route board's regular nonstop. */
   regular: boolean;
+  /** The numbers logged on the pair. */
+  numbers: string[];
 }
 
 // No scheduled passenger leg is shorter or longer than this (database.ts holds the same bounds).
@@ -4234,6 +4236,7 @@ function loggedPairs(reader: ScopedReader): Map<string, LoggedPair> {
     pairs.set(pair, {
       blockSec: sorted.length ? sorted[Math.floor(sorted.length / 2)] : null,
       regular: [...a.days.values()].some((n) => n >= 2),
+      numbers: [...a.days.keys()],
     });
   }
   index.pairs = pairs;
@@ -4265,10 +4268,15 @@ function routeHours(
   }
   const stored = storedRouteHours(reader, origin, destination);
   if (!logged) return stored;
-  // Flown only on one day this week (a diversion, a new or seasonal route):
-  // still a nonstop, an occasional one, unless the stored history says it is firm.
+  // Logged on one day this week: an occasional nonstop (a diversion, a new or
+  // seasonal route), unless a number on it is a regular by its own leg history,
+  // as the route board counts one (a daily long-haul the log caught once:
+  // DEN-FRA UA182), or the stored history says the pair is firm.
   const firm =
-    logged.regular || stored?.source === "schedule" || stored?.source === "route_history";
+    logged.regular ||
+    stored?.source === "schedule" ||
+    stored?.source === "route_history" ||
+    logged.numbers.some((fn) => establishedOnLeg(reader, fn, origin, destination, 1));
   const source: DurationSource = firm ? "schedule" : "sparse_history";
   if (logged.blockSec !== null) return { hours: logged.blockSec / 3600, source };
   return (
