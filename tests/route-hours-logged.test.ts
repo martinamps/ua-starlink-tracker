@@ -17,7 +17,12 @@ import { departureLocalDate } from "../src/database/assignment-log";
 import { createReaderFactory } from "../src/database/reader";
 import * as routeFlights from "../src/database/route-flights";
 import { DAY_SEC, unixNow } from "../src/database/sql/windows";
-import { planRoute, predictRoute, routeBaseline } from "../src/scripts/starlink-predictor";
+import {
+  planRoute,
+  predictLeg,
+  predictRoute,
+  routeBaseline,
+} from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
 import { addFleet, addPlane, makeFreshDb, mcpTool, req } from "./helpers";
 
@@ -68,6 +73,26 @@ const NON_STARLINK_NONSTOPS: Array<{ pair: [string, string]; flight: string; hou
   { pair: ["SNA", "IAD"], flight: "UA688", hours: 5.2 },
 ];
 
+/**
+ * Pairs the live route board listed on 13 Dec with one logged departure and a
+ * leg history built from ADS-B sightings matched by time of day alone: the
+ * number's everyday leg was never logged, so every sighting at that hour was
+ * credited to the one odd pair. Not United nonstops; seeded here as that shape
+ * (one short logged hop, longer flights seen at the same hour on other days).
+ */
+const ONE_DAY_SIGHTED: Array<{
+  pair: [string, string];
+  flight: string;
+  hours: number;
+  seenHours: number;
+}> = [
+  { pair: ["SRQ", "TPA"], flight: "UA3915", hours: 0.5, seenHours: 1.5 },
+  { pair: ["MIA", "RSW"], flight: "UA3010", hours: 0.75, seenHours: 1.6 },
+  { pair: ["JAX", "TPA"], flight: "UA4207", hours: 1.0, seenHours: 2.2 },
+  { pair: ["MLB", "MCO"], flight: "UA3879", hours: 0.5, seenHours: 1.3 },
+  { pair: ["XFW", "EDI"], flight: "UA4214", hours: 1.8, seenHours: 3.0 },
+];
+
 type PlanBody = {
   baseline: {
     flight_number: string | null;
@@ -83,6 +108,13 @@ describe("a nonstop no Starlink plane flies, timed from its own departures", () 
   const at = (offsetDays: number, hourZ = 14) => dayStart + offsetDays * DAY_SEC + hourZ * 3600;
   let db: Database;
   let app: ReturnType<typeof createApp>;
+
+  function sighting(fn: string, tail: string, dep: number, hours: number) {
+    db.run(
+      "INSERT INTO adsb_flight_draws (flight_number, tail_number, first_seen, last_seen) VALUES (?, ?, ?, ?)",
+      [fn, tail, dep, Math.round(dep + hours * 3600)]
+    );
+  }
 
   function log(fn: string, tail: string, dep: number, pair: [string, string], hours: number) {
     db.query(
@@ -131,14 +163,28 @@ describe("a nonstop no Starlink plane flies, timed from its own departures", () 
     log("UA1594", "N111UA", at(-2, 20), ["LAX", "ORD"], 4);
     // SFO-SMF: one departure all week, a diversion.
     log("UA900", "N222UA", at(-3, 19), ["SFO", "SMF"], 0.75);
-    // IAD-FRA: a daily flight the log caught once; ADS-B saw it leave at the
-    // same hour on five earlier days, a leg history the route board counts as regular.
+    addFleet(db, "N444UA", "negative", {
+      aircraftType: "Embraer 175",
+      verifiedWifi: "Gogo",
+      verifiedAt: now - DAY_SEC,
+    });
+    // One logged departure each; ADS-B saw the number leave at that hour on
+    // five other days, flying longer than the logged hop.
+    for (const s of ONE_DAY_SIGHTED) {
+      log(s.flight, "N444UA", at(-4, 21), s.pair, s.hours);
+      for (const d of [-6, -5, -3, -2, -1])
+        sighting(s.flight, "N444UA", at(d, 21) + 600, s.seenHours);
+    }
+    // IAD-FRA: logged once, ADS-B at the same hour and length on five other
+    // days. Still one logged day: the sightings match by clock, not by airport.
     log("UA988", "N222UA", at(-1, 22), ["IAD", "FRA"], 7.8);
-    for (let d = -6; d <= -2; d++) {
-      db.run(
-        "INSERT INTO adsb_flight_draws (flight_number, tail_number, first_seen, last_seen) VALUES (?, ?, ?, ?)",
-        ["UA988", "N222UA", at(d, 22), at(d, 22) + 7.8 * 3600]
-      );
+    for (let d = -6; d <= -2; d++) sighting("UA988", "N222UA", at(d, 22), 7.8);
+    // DEN-MKE: UA4000 flies DEN-ORD daily at 14Z; its oldest logged day
+    // diverted to MKE at the same clock, so the tie gave MKE the sightings.
+    log("UA4000", "N222UA", at(-6, 14), ["DEN", "MKE"], 2.3);
+    for (let d = -5; d <= -1; d++) {
+      log("UA4000", "N222UA", at(d, 14), ["DEN", "ORD"], 2.5);
+      sighting("UA4000", "N222UA", at(d, 14) + 900, 2.4);
     }
     app = createApp(db);
   });
@@ -188,18 +234,49 @@ describe("a nonstop no Starlink plane flies, timed from its own departures", () 
     expect(body.baseline?.established).toBe(false);
   });
 
-  test("a number logged once but flown daily by its own leg history is a regular nonstop", async () => {
-    const base = routeBaseline(reader(), "IAD", "FRA");
-    expect(base?.flight_number).toBe("UA988");
-    expect(base?.established).toBe(true);
-    expect(base?.duration_source).toBe("schedule");
-    expect(base?.duration_hours).toBeCloseTo(7.8, 1);
-    const { text } = await mcpTool(app, UA, "plan_starlink_itinerary", {
-      origin: "IAD",
-      destination: "FRA",
-    });
-    expect(text).toContain("**Nonstop baseline** (UA988)");
-    expect(text).not.toContain("Occasional nonstop");
+  /** Every surface reads a one-day pair as occasional and marks its number. */
+  async function expectOccasional(o: string, d: string, flight: string, hours: number) {
+    const route = `${o}-${d}`;
+    const base = routeBaseline(reader(), o, d);
+    expect(base?.flight_number, route).toBe(flight);
+    expect(base?.duration_source, route).toBe("sparse_history");
+    expect(base?.established, route).toBe(false);
+    expect(base?.duration_hours, route).toBeCloseTo(hours, 1);
+    const body = await planBody(o, d);
+    expect(body.baseline?.duration_source, route).toBe("sparse_history");
+    expect(body.baseline?.established, route).toBe(false);
+    const plan = await mcpTool(app, UA, "plan_starlink_itinerary", { origin: o, destination: d });
+    expect(plan.text, route).toContain(`**Occasional nonstop** (${flight}`);
+    expect(plan.text, route).not.toContain("**Nonstop baseline**");
+    const f = predictRoute(reader(), o, d).flights.find((x) => x.flight_number === flight);
+    expect(f?.established, route).toBe(false);
+    const listed = await mcpTool(app, UA, "predict_route_starlink", { origin: o, destination: d });
+    const line = listed.text.split("\n").find((l) => l.startsWith(`  ${flight} `)) ?? "";
+    expect(line, route).toContain("[seen once this week");
+  }
+
+  test("a pair logged on one day stays occasional though ADS-B saw its number at that hour", async () => {
+    for (const s of ONE_DAY_SIGHTED) {
+      const [o, d] = s.pair;
+      // The clock-matched sightings do build a leg history: the evidence that
+      // must not make the pair regular.
+      const leg = predictLeg(reader(), s.flight, o, d);
+      expect(leg?.basis, `${o}-${d}`).toBe("leg_history");
+      expect(leg?.n_observations ?? 0, `${o}-${d}`).toBeGreaterThanOrEqual(3);
+      await expectOccasional(o, d, s.flight, s.hours);
+    }
+  });
+
+  test("a flight logged once with same-length sightings is still one logged day", async () => {
+    await expectOccasional("IAD", "FRA", "UA988", 7.8);
+  });
+
+  test("a diversion on a number's oldest logged day stays occasional", async () => {
+    expect(predictLeg(reader(), "UA4000", "DEN", "MKE")?.basis).toBe("leg_history");
+    await expectOccasional("DEN", "MKE", "UA4000", 2.3);
+    const regular = routeBaseline(reader(), "DEN", "ORD");
+    expect(regular?.duration_source).toBe("schedule");
+    expect(regular?.established).toBe(true);
   });
 
   test("predict_route lists a one-day number after the regulars, with the route board's mark", async () => {

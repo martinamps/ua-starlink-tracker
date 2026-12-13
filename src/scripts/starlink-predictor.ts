@@ -1072,9 +1072,9 @@ export interface RouteFlightPrediction extends BasePrediction {
   route: string; // e.g. "SFO-BOI"
   route_observations: number; // times this flight seen on this specific route
   /**
-   * With both ends asked: flies the pair regularly, by the route board's rule
-   * (establishedOnLeg); false for a number seen once (a diversion, a one-off),
-   * which is listed after the regulars. Absent for a one-ended ask.
+   * With both ends asked: logged on the pair on two or more local days this
+   * week (establishedOnLeg); false for a number seen once (a diversion, a
+   * one-off), which is listed after the regulars. Absent for a one-ended ask.
    */
   established?: boolean;
 }
@@ -1148,7 +1148,7 @@ export function predictRoute(
 
   if (orig && dest) {
     for (const [fn, f] of seen) {
-      f.established = establishedOnLeg(reader, fn, orig, dest, logged.get(fn) ?? 0);
+      f.established = establishedOnLeg(logged.get(fn) ?? 0);
     }
   }
   // Regulars first, then one-offs, as the route board lists them; odds within each.
@@ -4198,8 +4198,6 @@ interface LoggedPair {
   blockSec: number | null;
   /** Some number departed on two or more local days: the route board's regular nonstop. */
   regular: boolean;
-  /** The numbers logged on the pair. */
-  numbers: string[];
 }
 
 // No scheduled passenger leg is shorter or longer than this (database.ts holds the same bounds).
@@ -4236,7 +4234,6 @@ function loggedPairs(reader: ScopedReader): Map<string, LoggedPair> {
     pairs.set(pair, {
       blockSec: sorted.length ? sorted[Math.floor(sorted.length / 2)] : null,
       regular: [...a.days.values()].some((n) => n >= 2),
-      numbers: [...a.days.keys()],
     });
   }
   index.pairs = pairs;
@@ -4269,14 +4266,12 @@ function routeHours(
   const stored = storedRouteHours(reader, origin, destination);
   if (!logged) return stored;
   // Logged on one day this week: an occasional nonstop (a diversion, a new or
-  // seasonal route), unless a number on it is a regular by its own leg history,
-  // as the route board counts one (a daily long-haul the log caught once:
-  // DEN-FRA UA182), or the stored history says the pair is firm.
+  // seasonal route), unless the stored history says the pair is firm. ADS-B
+  // sightings don't make it firm: they attach to a leg by time of day alone,
+  // so a number whose everyday leg the log never caught credits all of them to
+  // the one odd pair it was logged on (SRQ-TPA UA3915, a 30-minute hop).
   const firm =
-    logged.regular ||
-    stored?.source === "schedule" ||
-    stored?.source === "route_history" ||
-    logged.numbers.some((fn) => establishedOnLeg(reader, fn, origin, destination, 1));
+    logged.regular || stored?.source === "schedule" || stored?.source === "route_history";
   const source: DurationSource = firm ? "schedule" : "sparse_history";
   if (logged.blockSec !== null) return { hours: logged.blockSec / 3600, source };
   return (
@@ -4320,9 +4315,9 @@ export interface RouteBaseline {
   /** The best nonstop logged on the pair (bestNonstop), when one is on record. */
   flight_number: string | null;
   /**
-   * `flight_number` flies the pair regularly, as the route board counts it
-   * (logged on two or more days, or a leg history of its own); false for a
-   * number seen once, which the board lists last as "seen once". Null with no
+   * `flight_number` flies the pair regularly: logged on it on two or more
+   * local days this week (establishedOnLeg); false for a number seen once,
+   * which the route board lists last as "seen once". Null with no
    * flight_number.
    */
   established: boolean | null;
@@ -4370,7 +4365,7 @@ function bestNonstop(
       best = {
         flightNumber: fn,
         pred,
-        established: establishedOnLeg(reader, fn, origin, destination, days.get(fn) ?? 0),
+        established: establishedOnLeg(days.get(fn) ?? 0),
       };
     }
   }
@@ -4378,21 +4373,15 @@ function bestNonstop(
 }
 
 /**
- * Does a number fly the pair regularly? The route board's rule (its
- * `established`): logged on two or more local days, or a leg history of its
- * own that one departure can't build. A number seen once is listed last there
- * and marked "seen once"; route answers mark it the same way.
+ * Does a number fly the pair regularly? Logged departing it on two or more
+ * local days this week. A number seen once is listed last and marked "seen
+ * once", as the route board marks one. Its leg history doesn't count here:
+ * the ADS-B part of it matches a leg by time of day alone (legSightings), so a
+ * one-off logged on a number whose daily leg the log missed (SRQ-TPA UA3915)
+ * or a diversion on its oldest day would read as regular.
  */
-export function establishedOnLeg(
-  reader: ScopedReader,
-  flightNumber: string,
-  origin: string,
-  destination: string,
-  daysLogged: number
-): boolean {
-  if (daysLogged >= 2) return true;
-  const leg = predictLeg(reader, flightNumber, origin, destination);
-  return leg !== null && leg.basis === "leg_history" && leg.n_observations >= LEG_MIN_DRAWS;
+function establishedOnLeg(daysLogged: number): boolean {
+  return daysLogged >= 2;
 }
 
 /** The nonstop a connection has to beat. Null when the pair has no known duration. */
