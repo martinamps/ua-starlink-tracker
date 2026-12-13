@@ -4417,6 +4417,10 @@ export function routeBaseline(
   const flightNumber = best?.flightNumber ?? null;
   const pred = best?.pred ?? null;
   const probability = pred ? pred.probability : mainlineFleetRate(reader);
+  // routeHours counts the log's days, the board also the live schedule's: a
+  // nonstop the board calls regular is never an occasional one here.
+  const source: DurationSource =
+    best?.established && duration.source === "sparse_history" ? "schedule" : duration.source;
   return {
     route: `${o}-${d}`,
     flight_number: flightNumber,
@@ -4424,7 +4428,7 @@ export function routeBaseline(
     probability,
     n_observations: pred ? pred.n_observations : 0,
     duration_hours: duration.hours,
-    duration_source: duration.source,
+    duration_source: source,
     expected_starlink_hours: probability * duration.hours,
   };
 }
@@ -4669,8 +4673,13 @@ function legSightings(
   for (const l of departed) days.set(pairOf(l), (days.get(pairOf(l)) ?? 0) + 1);
   const loggedHere = departed.filter((l) => pairOf(l) === target).map((l) => l.departure_time);
   const destination = target.split("-")[1];
-  // A through flight's draw runs on over its next leg under the same number.
-  const onward = new Set([...schedule.clock.keys()].map((p) => p.split("-")[0]));
+  // A through flight's draw runs on over its next leg under the same number:
+  // one leaving the leg's destination while the plane was still being seen.
+  const leaving = new Map<string, number[]>();
+  for (const [p, clock] of schedule.clock) {
+    const from = p.split("-")[0];
+    leaving.set(from, [...(leaving.get(from) ?? []), clock]);
+  }
   const band = fleet.band(flightNumber);
   const count = (k: keyof SightingTally, n = 1) => {
     if (tally) tally[k] += n;
@@ -4695,7 +4704,11 @@ function legSightings(
       const block = schedule.block.get(pair);
       if (!landed || block === undefined) return true;
       if (airborne < ADSB_MIN_AIRBORNE_SHARE * block) return false;
-      const through = !d.landed_at && onward.has(pair.split("-")[1]);
+      const through =
+        !d.landed_at &&
+        (leaving.get(pair.split("-")[1]) ?? []).some(
+          (clock) => (clock - sod + 86400) % 86400 <= airborne
+        );
       return through || firstLeg <= ADSB_MAX_AIRBORNE_SHARE * block + ADSB_MAX_AIRBORNE_SLACK_SEC;
     });
     if (!timed.some(([p]) => p === target)) {
@@ -4716,7 +4729,7 @@ function legSightings(
     const most = Math.max(...tied.map(([p]) => days.get(p) ?? 0));
     const top = tied.filter(([p]) => (days.get(p) ?? 0) === most);
     if (top.length !== 1) {
-      count("tie");
+      if (top.some(([p]) => p === target)) count("tie");
       continue;
     }
     if (top[0][0] !== target) continue;
@@ -5007,8 +5020,10 @@ function pooledLegDraws(
   const out: LegDraw[] = [];
   for (const d of draws) {
     const prev = last.get(d.tail);
-    if (prev !== undefined && d.t - prev < LEG_DUPLICATE_SEC) continue;
     last.set(d.tail, d.t);
+    // Chained leg to leg, so an island-hopper's last leg, 12 hours after its
+    // first, is still the same departure.
+    if (prev !== undefined && d.t - prev < LEG_DUPLICATE_SEC) continue;
     out.push(d);
   }
   return out;

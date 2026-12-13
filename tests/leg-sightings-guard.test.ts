@@ -200,6 +200,24 @@ describe("sightings count on a leg only where they could be that leg", () => {
       log("UA800", B737[k % 4], at(-k, 9), ["HNL", "SFO"], 5.3);
       log("UA800", B737[k % 4], at(-k, 15), ["SFO", "EWR"], 5.5);
     }
+    // UA900: an island-hopper, one plane on four legs, the last leaving
+    // 13 hours after the first. Three departures.
+    const hops: Array<[[string, string], number]> = [
+      [["HNL", "MAJ"], 0],
+      [["MAJ", "KWA"], 6],
+      [["KWA", "PNI"], 9],
+      [["PNI", "GUM"], 13],
+    ];
+    for (let k = 1; k <= 3; k++)
+      for (const [pair, h] of hops) log("UA900", B737[k % 4], at(-2 * k, 1) + h * 3600, pair, 2);
+
+    // UA950 flies SAN-SFO at 16Z and SFO-SEA at 6Z. A five-hour draw at SAN-SFO's
+    // hour is too long for the hop, and no leg leaves SFO while it was seen.
+    for (let k = 1; k <= 2; k++) {
+      log("UA950", B737[k % 4], at(-k, 16), ["SAN", "SFO"], 1.5);
+      log("UA950", B737[(k + 1) % 4], at(-k, 6), ["SFO", "SEA"], 2.2);
+    }
+    for (let k = 3; k <= 6; k++) seen("UA950", B737[k % 4], at(-k, 16) + 300, 5);
     app = createApp(db);
   });
 
@@ -303,6 +321,16 @@ describe("sightings count on a leg only where they could be that leg", () => {
     // Two logged days and seven draws, five unplaced and two landed at ORD.
     expect(predictLeg(reader(), "UA600", "IAH", "ORD")?.n_observations).toBe(9);
     expect(predictLeg(reader(), "UA600", "ORD", "BOS")?.n_observations).toBe(2);
+  });
+
+  test("a long draw counts as a through flight only where a leg leaves while it flies", () => {
+    expect(predictLeg(reader(), "UA950", "SAN", "SFO")?.n_observations).toBe(2);
+  });
+
+  test("an island-hopper's plane counts once per departure, leg to leg", () => {
+    const pooled = predictLegOrFlight(reader(), "UA900", null, null, now);
+    expect(pooled.method).toBe("flight_history_smoothed");
+    expect(pooled.n_observations).toBe(3);
   });
 
   test("a sighting equally near two legs logged on as many days goes to neither", () => {

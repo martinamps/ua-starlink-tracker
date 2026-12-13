@@ -44,7 +44,7 @@ import {
   normalizeSightingOutcome,
 } from "../observability/metrics";
 import { type JobHandle, type JobStampStore, startJob } from "../utils/job-runner";
-import { info } from "../utils/logger";
+import { info, error as logError } from "../utils/logger";
 import { sleep } from "../utils/sleep";
 import { type ReplayedOdds, oddsReplay, sightingTally } from "./starlink-predictor";
 
@@ -515,13 +515,17 @@ export async function runOddsCalibration(
     for (const line of formatSplitLines(airline, row)) info(line);
   }
   for (const l of run.labels ?? []) info(formatLabelLine(airline, l));
-  const sightings = sightingTally(createReaderFactory(db)(airline), now);
-  info(`odds calibration ${airline}: leg sightings ${JSON.stringify(sightings)}`);
-  for (const [outcome, value] of Object.entries(sightings)) {
-    metrics.gauge(GAUGES.ADSB_DRAWS_LEG_MATCH, value, {
-      airline: tag,
-      outcome: normalizeSightingOutcome(outcome),
-    });
+  try {
+    const sightings = sightingTally(createReaderFactory(db)(airline), now);
+    info(`odds calibration ${airline}: leg sightings ${JSON.stringify(sightings)}`);
+    for (const [outcome, value] of Object.entries(sightings)) {
+      metrics.gauge(GAUGES.ADSB_DRAWS_LEG_MATCH, value, {
+        airline: tag,
+        outcome: normalizeSightingOutcome(outcome),
+      });
+    }
+  } catch (err) {
+    logError("odds calibration: leg sightings tally failed", err);
   }
   return run;
 }

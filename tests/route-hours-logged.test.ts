@@ -179,13 +179,16 @@ describe("a nonstop no Starlink plane flies, timed from its own departures", () 
     // days. Still one logged day: the sightings match by clock, not by airport.
     log("UA988", "N222UA", at(-1, 22), ["IAD", "FRA"], 7.8);
     for (let d = -6; d <= -2; d++) sighting("UA988", "N222UA", at(d, 22), 7.8);
-    // DEN-MKE: UA4000 flies DEN-ORD daily at 14Z; its oldest logged day
-    // diverted to MKE at the same clock, so the tie gave MKE the sightings.
-    log("UA4000", "N222UA", at(-6, 14), ["DEN", "MKE"], 2.3);
+    // DEN-MKE: UA4000 flies DEN-ORD daily at 14Z on an E175; its oldest
+    // logged day diverted to MKE at the same clock, so the tie gave MKE the
+    // sightings. Four more sightings at that hour on days the log doesn't
+    // reach show where they go now.
+    log("UA4000", "N444UA", at(-6, 14), ["DEN", "MKE"], 2.3);
     for (let d = -5; d <= -1; d++) {
-      log("UA4000", "N222UA", at(d, 14), ["DEN", "ORD"], 2.5);
-      sighting("UA4000", "N222UA", at(d, 14) + 900, 2.4);
+      log("UA4000", "N444UA", at(d, 14), ["DEN", "ORD"], 2.5);
+      sighting("UA4000", "N444UA", at(d, 14) + 900, 2.4);
     }
+    for (let d = -12; d <= -9; d++) sighting("UA4000", "N444UA", at(d, 14) + 900, 2.4);
     app = createApp(db);
   });
 
@@ -275,6 +278,7 @@ describe("a nonstop no Starlink plane flies, timed from its own departures", () 
     // The tie at 14Z goes to DEN-ORD, logged on five days, not to the
     // diversion inserted first.
     expect(predictLeg(reader(), "UA4000", "DEN", "MKE")?.basis).toBe("leg_type_share");
+    expect(predictLeg(reader(), "UA4000", "DEN", "ORD")?.n_observations).toBe(9);
     await expectOccasional("DEN", "MKE", "UA4000", 2.3);
     const regular = routeBaseline(reader(), "DEN", "ORD");
     expect(regular?.duration_source).toBe("schedule");
