@@ -81,6 +81,8 @@ interface Baseline {
   /** 0 when `probability` is a fleet share; absent from an answer cached before the key. */
   n_observations?: number;
   expected_starlink_hours: number;
+  /** false: the nonstop it names was seen on one day only (the route board's "seen once"). */
+  established?: boolean | null;
 }
 
 /** /api/plan-route's body, as far as the page draws it. */
@@ -275,7 +277,9 @@ function baselineHtml(b: Baseline | null | undefined): string {
   const label =
     b.duration_source === "sparse_history"
       ? "Nonstop seen only occasionally (may not run on your date): ~"
-      : "Nonstop baseline: ~";
+      : b.established === false
+        ? "Nonstop baseline, a flight seen once this week (may not run on your date): ~"
+        : "Nonstop baseline: ~";
   return `<div class="text-xs text-muted mb-3 leading-relaxed">${label}${flightLabel(b.probability, b.n_observations ?? 1)} Starlink · ~${fmtHours(b.expected_starlink_hours)} Starlink of ~${fmtHours(b.duration_hours)} flying</div>`;
 }
 

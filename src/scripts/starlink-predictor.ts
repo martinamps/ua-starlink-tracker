@@ -1071,6 +1071,12 @@ type BasePrediction = Pick<
 export interface RouteFlightPrediction extends BasePrediction {
   route: string; // e.g. "SFO-BOI"
   route_observations: number; // times this flight seen on this specific route
+  /**
+   * With both ends asked: flies the pair regularly, by the route board's rule
+   * (establishedOnLeg); false for a number seen once (a diversion, a one-off),
+   * which is listed after the regulars. Absent for a one-ended ask.
+   */
+  established?: boolean;
 }
 
 export interface RoutePrediction {
@@ -1140,7 +1146,16 @@ export function predictRoute(
     });
   }
 
-  const flights = [...seen.values()].sort((a, b) => b.probability - a.probability);
+  if (orig && dest) {
+    for (const [fn, f] of seen) {
+      f.established = establishedOnLeg(reader, fn, orig, dest, logged.get(fn) ?? 0);
+    }
+  }
+  // Regulars first, then one-offs, as the route board lists them; odds within each.
+  const oneOff = (f: RouteFlightPrediction) => (f.established === false ? 1 : 0);
+  const flights = [...seen.values()].sort(
+    (a, b) => oneOff(a) - oneOff(b) || b.probability - a.probability
+  );
 
   const routeDesc = orig && dest ? `${orig}→${dest}` : orig ? `from ${orig}` : `to ${dest}`;
   const coverage_note =
@@ -3481,18 +3496,31 @@ export function unplacedTripNote(airports: string[]): string {
   return `connections were not checked, because ${names} ${airports.length === 1 ? "is" : "are"} not in our airport tables yet and none can be held to how far out of the way it goes. One may exist; only nonstops are covered here`;
 }
 
+export interface PlannedRoute {
+  itineraries: Itinerary[];
+  empty: EmptyPlanReason | null;
+  /** The nonstop the plan measured every connection against (routeBaseline),
+   * so a caller that prints it reads it once, not again. */
+  baseline: RouteBaseline | null;
+}
+
 /** planItinerary, with the reason when nothing is offered. */
 export function planRoute(
   reader: ScopedReader,
   origin: string,
   destination: string,
   options: PlanOptions = {}
-): { itineraries: Itinerary[]; empty: EmptyPlanReason | null } {
+): PlannedRoute {
   const orig = origin.toUpperCase().trim();
   const dest = destination.toUpperCase().trim();
   const maxStopsAsked = Math.min(options.maxStops ?? 2, 3);
-  if (orig === dest)
-    return { itineraries: [], empty: { kind: "no_route", max_stops: maxStopsAsked } };
+  if (orig === dest) {
+    return {
+      itineraries: [],
+      empty: { kind: "no_route", max_stops: maxStopsAsked },
+      baseline: routeBaseline(reader, orig, dest),
+    };
+  }
 
   const enforceBudget = options.enforceTimeBudget ?? ENFORCE_ITINERARY_TIME_BUDGET;
   const maxItineraries = options.maxItineraries ?? 10;
@@ -3903,7 +3931,7 @@ export function planRoute(
     : nonDirect.slice(0, maxItineraries);
 
   const result = [...fullKept, ...partialSorted.slice(0, 3)];
-  if (result.length > 0) return { itineraries: result, empty: null };
+  if (result.length > 0) return { itineraries: result, empty: null, baseline };
   const empty: EmptyPlanReason =
     unplaced.length > 0 && maxStopsAsked > 0
       ? { kind: "unplaced_airport", airports: unplaced }
@@ -3916,7 +3944,7 @@ export function planRoute(
         : missedHubs.size > 0
           ? { kind: "no_same_day", hubs: [...missedHubs].sort() }
           : { kind: "no_route", max_stops: maxStops };
-  return { itineraries: [], empty };
+  return { itineraries: [], empty, baseline };
 }
 
 /** How often the server calls warmPlanner. */
@@ -4164,7 +4192,95 @@ function loggedDays(legs: readonly RouteFlightLeg[]): Map<string, number> {
   return new Map([...days].map(([fn, set]) => [fn, set.size]));
 }
 
+/** A pair's logged departures on every aircraft, as one nonstop. */
+interface LoggedPair {
+  /** Median block time of one departure per number and local day; null when none logged an arrival. */
+  blockSec: number | null;
+  /** Some number departed on two or more local days: the route board's regular nonstop. */
+  regular: boolean;
+}
+
+// No scheduled passenger leg is shorter or longer than this (database.ts holds the same bounds).
+const MIN_BLOCK_SEC = 15 * 60;
+const MAX_BLOCK_SEC = 20 * 3600;
+
+/**
+ * Every pair in the assignment log, from the leg index (rebuilt at most every
+ * 15 minutes), so the planner can time each leg it prices without a query.
+ */
+function loggedPairs(reader: ScopedReader): Map<string, LoggedPair> {
+  const index = legIndex(reader);
+  if (index.pairs) return index.pairs;
+  const perDay = new Map<string, RouteFlightLeg>();
+  for (const list of index.legs.values()) {
+    for (const l of list) {
+      const k = `${pairOf(l)}|${l.flight_number}|${l.dep_date}`;
+      const prev = perDay.get(k);
+      if (!prev || l.last_seen > prev.last_seen) perDay.set(k, l);
+    }
+  }
+  const acc = new Map<string, { blocks: number[]; days: Map<string, number> }>();
+  for (const l of perDay.values()) {
+    const pair = pairOf(l);
+    const a = acc.get(pair) ?? { blocks: [], days: new Map<string, number>() };
+    a.days.set(l.flight_number, (a.days.get(l.flight_number) ?? 0) + 1);
+    const block = l.arrival_time !== null ? l.arrival_time - l.departure_time : 0;
+    if (block >= MIN_BLOCK_SEC && block <= MAX_BLOCK_SEC) a.blocks.push(block);
+    acc.set(pair, a);
+  }
+  const pairs = new Map<string, LoggedPair>();
+  for (const [pair, a] of acc) {
+    const sorted = a.blocks.sort((x, y) => x - y);
+    pairs.set(pair, {
+      blockSec: sorted.length ? sorted[Math.floor(sorted.length / 2)] : null,
+      regular: [...a.days.values()].some((n) => n >= 2),
+    });
+  }
+  index.pairs = pairs;
+  return pairs;
+}
+
+function loggedPair(reader: ScopedReader, origin: string, destination: string): LoggedPair | null {
+  if (reader.scope === "ALL" || !AIRLINES[reader.scope]?.flightHistoryModel) return null;
+  return loggedPairs(reader).get(`${origin}-${destination}`) ?? null;
+}
+
+/**
+ * A pair's nonstop block time. The assignment log comes first: it holds every
+ * aircraft's departures, so a nonstop no Starlink plane flies this week
+ * (SFO-NRT, UA837) is timed from its own flights, where upcoming_flights
+ * (Starlink planes' next two days) and the lookup cache had nothing and the
+ * planner read "No United nonstop" over a straight-line estimate. The log's
+ * median over one departure a day also outweighs upcoming_flights' average
+ * of whichever one number it grouped first.
+ */
 function routeHours(
+  reader: ScopedReader,
+  origin: string,
+  destination: string
+): { hours: number; source: DurationSource } | null {
+  const logged = loggedPair(reader, origin, destination);
+  if (logged?.regular && logged.blockSec !== null) {
+    return { hours: logged.blockSec / 3600, source: "schedule" };
+  }
+  const stored = storedRouteHours(reader, origin, destination);
+  if (!logged) return stored;
+  // Flown only on one day this week (a diversion, a new or seasonal route):
+  // still a nonstop, an occasional one, unless the stored history says it is firm.
+  const firm =
+    logged.regular || stored?.source === "schedule" || stored?.source === "route_history";
+  const source: DurationSource = firm ? "schedule" : "sparse_history";
+  if (logged.blockSec !== null) return { hours: logged.blockSec / 3600, source };
+  return (
+    stored && {
+      hours: stored.hours,
+      source: stored.source === "great_circle" ? source : stored.source,
+    }
+  );
+}
+
+/** The pair's block time from Starlink planes' schedule and the lookup cache, else great-circle. */
+function storedRouteHours(
   reader: ScopedReader,
   origin: string,
   destination: string
@@ -4195,6 +4311,13 @@ export interface RouteBaseline {
   route: string;
   /** The best nonstop logged on the pair (bestNonstop), when one is on record. */
   flight_number: string | null;
+  /**
+   * `flight_number` flies the pair regularly, as the route board counts it
+   * (logged on two or more days, or a leg history of its own); false for a
+   * number seen once, which the board lists last as "seen once". Null with no
+   * flight_number.
+   */
+  established: boolean | null;
   probability: number;
   /** Departures behind `probability`; 0 when it is a fleet share (the nonstop
    * has no history, or none is on record), which prints rounded down. */
@@ -4222,13 +4345,13 @@ function bestNonstop(
   reader: ScopedReader,
   origin: string,
   destination: string
-): { flightNumber: string; pred: Prediction } | null {
+): { flightNumber: string; pred: Prediction; established: boolean } | null {
   const days = loggedDays(loggedNonstopLegs(reader, origin, destination));
   const regular = [...days].filter(([, n]) => n >= 2).map(([fn]) => fn);
   const candidates = new Set(regular.length > 0 ? regular : days.keys());
   const edge = reader.getDirectRouteEdge(origin, destination);
   if (edge) candidates.add(uaPrefix(edge.flight_number));
-  let best: { flightNumber: string; pred: Prediction } | null = null;
+  let best: { flightNumber: string; pred: Prediction; established: boolean } | null = null;
   for (const fn of candidates) {
     const pred = predictLegOrFlight(reader, fn, origin, destination);
     if (
@@ -4236,10 +4359,32 @@ function bestNonstop(
       pred.probability > best.pred.probability ||
       (pred.probability === best.pred.probability && pred.n_observations > best.pred.n_observations)
     ) {
-      best = { flightNumber: fn, pred };
+      best = {
+        flightNumber: fn,
+        pred,
+        established: establishedOnLeg(reader, fn, origin, destination, days.get(fn) ?? 0),
+      };
     }
   }
   return best;
+}
+
+/**
+ * Does a number fly the pair regularly? The route board's rule (its
+ * `established`): logged on two or more local days, or a leg history of its
+ * own that one departure can't build. A number seen once is listed last there
+ * and marked "seen once"; route answers mark it the same way.
+ */
+export function establishedOnLeg(
+  reader: ScopedReader,
+  flightNumber: string,
+  origin: string,
+  destination: string,
+  daysLogged: number
+): boolean {
+  if (daysLogged >= 2) return true;
+  const leg = predictLeg(reader, flightNumber, origin, destination);
+  return leg !== null && leg.basis === "leg_history" && leg.n_observations >= LEG_MIN_DRAWS;
 }
 
 /** The nonstop a connection has to beat. Null when the pair has no known duration. */
@@ -4259,6 +4404,7 @@ export function routeBaseline(
   return {
     route: `${o}-${d}`,
     flight_number: flightNumber,
+    established: best ? best.established : null,
     probability,
     n_observations: pred ? pred.n_observations : 0,
     duration_hours: duration.hours,
@@ -4310,6 +4456,8 @@ interface LegIndex {
   /** Answers already priced from this build, so every surface reads one number. */
   answers: Map<string, LegPrediction | null>;
   draws: Map<string, LegDraw[] | null>;
+  /** loggedPairs, built on first ask from `legs`. */
+  pairs: Map<string, LoggedPair> | null;
 }
 
 /** Every logged leg and ADS-B draw, by flight number, so the planner can price
@@ -4339,7 +4487,7 @@ function buildLegIndex(reader: ScopedReader): LegIndex {
       else adsb.set(d.flight_number, [d]);
     }
   }
-  return { legs, adsb, answers: new Map(), draws: new Map() };
+  return { legs, adsb, answers: new Map(), draws: new Map(), pairs: null };
 }
 
 const legFleetMemo = perOwner<ScopedReader, ReturnType<typeof memo<LegFleet>>>(() =>
