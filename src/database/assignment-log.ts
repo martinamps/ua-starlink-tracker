@@ -798,6 +798,38 @@ export function getLoggedDepartures(
 }
 
 /**
+ * Every flight number, for any airline and spelling, with a schedule row or a
+ * log row departing in [start, end), or a log row for local date `depDate`:
+ * the rows a dated flight check with no lookup reads (assignmentRowsOn's
+ * schedule and sightings, storedTailSightings' history), so a number none of
+ * whose spellings is here reads no plane that day. A planner asking about some
+ * thousands of numbers reads this once rather than each number's rows.
+ */
+export function getHeldFlightNumbers(
+  db: Database,
+  depDate: string,
+  start: number,
+  end: number
+): Set<string> {
+  // A row's local date is within two days of its departure's UTC date, so the
+  // dep_date index bounds the scan by departure time too.
+  const rows = db
+    .query(
+      `SELECT flight_number FROM upcoming_flights
+       WHERE departure_time >= ?1 AND departure_time < ?2
+       UNION
+       SELECT flight_number FROM flight_assignment_log
+       WHERE dep_date = ?3
+          OR (dep_date >= ?4 AND dep_date <= ?5
+              AND departure_time >= ?1 AND departure_time < ?2)`
+    )
+    .all(start, end, depDate, utcDate(start - 2 * DAY_SEC), utcDate(end + 2 * DAY_SEC)) as {
+    flight_number: string;
+  }[];
+  return new Set(rows.map((r) => r.flight_number));
+}
+
+/**
  * Listed tails seen on the flight since the flight updater last read that
  * tail's schedule, shaped as the schedule rows they stand in for. A listed
  * tail in the log and not in upcoming_flights is usually left over from a
@@ -831,8 +863,15 @@ export function getListedSightingsBetween(
   return listedSightings(db, airlines, null, start, end);
 }
 
-/** A log row joined to its tail's listing, shaped as the schedule row it stands in for. */
-function listedLogRowSql(listedSql: string, extraColumns = ""): string {
+/** A log row joined to its tail's listing, shaped as the schedule row it stands
+ * in for. `join` CROSS JOIN keeps the log as the outer table (SQLite's fixed
+ * order), for a read that names its flights: the log's key finds their rows,
+ * where an inner join may walk every listed tail first. */
+function listedLogRowSql(
+  listedSql: string,
+  extraColumns = "",
+  join: "INNER JOIN" | "CROSS JOIN" = "INNER JOIN"
+): string {
   return `SELECT 0 AS id, ${extraColumns} l.tail_number, l.flight_number, l.departure_airport, l.arrival_airport,
               l.departure_time, l.arrival_time, l.last_seen AS last_updated, sp.airline,
               sp.Aircraft AS aircraft_type, sp.OperatedBy, sp.fleet, sp.verified_wifi,
@@ -841,7 +880,7 @@ function listedLogRowSql(listedSql: string, extraColumns = ""): string {
               ${firstReadStampSql("sp")} AS first_read_counted_at,
               ${shopExitColumnsSql("sp")}
        FROM flight_assignment_log l
-       INNER JOIN starlink_planes sp ON sp.TailNumber = l.tail_number AND ${listedSql}
+       ${join} starlink_planes sp ON sp.TailNumber = l.tail_number AND ${listedSql}
        ${settledNegativeJoin("_neg", "sp.TailNumber", "sp.airline")}`;
 }
 
@@ -863,7 +902,7 @@ function listedSightings(
     : "n.flight_number = l.flight_number";
   const rows = db
     .query(
-      `${listedLogRowSql(listed.sql)}
+      `${listedLogRowSql(listed.sql, "", variants ? "CROSS JOIN" : "INNER JOIN")}
        WHERE ${a.sql} ${flights}
          AND l.departure_time >= ? AND l.departure_time < ? AND l.arrival_time IS NOT NULL
          AND l.arrival_airport IS NOT NULL

@@ -1226,13 +1226,20 @@ function storedDayRows(
   reader: ScopedReader,
   flightNumber: string,
   date: string,
-  now: number
+  now: number,
+  held?: (date: string, window: FlightDateWindow) => ReadonlySet<string>
 ): { window: FlightDateWindow; normalized: string; rows: FlightAssignmentRow[] } | null {
   if (cfg.code === "QR" || cfg.statementRule || cfg.communitySource) return null;
   const window = flightDateWindow(date, now);
   if (!window) return null;
   const normalized = ensureAirlinePrefix(cfg, flightNumber);
   if (!isPlausibleFlightNumber(cfg, normalized)) return null;
+  if (held) {
+    // With no row under any spelling, the reads below find nothing, and the
+    // answer is the null that storedNoOn gives an empty history.
+    const numbers = held(date, window);
+    if (!buildAirlineFlightNumberVariants(cfg, normalized).some((v) => numbers.has(v))) return null;
+  }
   const { rows } = assignmentRowsOn(
     cfg,
     reader,
@@ -1288,8 +1295,21 @@ export function storedNoOn(
  * does.
  */
 export function plannerStoredNo(cfg: AirlineConfig, reader: ScopedReader): StoredNoOn {
+  // A plan asks about every leg it weighs, and most numbers hold no row that
+  // day: one read of the day's numbers spares each of those its own reads.
+  const heldOn = new Map<string, ReadonlySet<string>>();
+  const held = (date: string, window: FlightDateWindow) => {
+    const end = window.queryEnd + THROUGH_SPAN_SEC;
+    const key = `${date}|${window.queryStart}|${end}`;
+    let numbers = heldOn.get(key);
+    if (!numbers) {
+      numbers = reader.getHeldFlightNumbers(date, window.queryStart, end);
+      heldOn.set(key, numbers);
+    }
+    return numbers;
+  };
   return (flightNumber, date, nowSec) => {
-    const day = storedDayRows(cfg, reader, flightNumber, date, nowSec);
+    const day = storedDayRows(cfg, reader, flightNumber, date, nowSec, held);
     if (!day) return null;
     if (day.rows.length > 0) {
       return day.rows.map((r) => ({

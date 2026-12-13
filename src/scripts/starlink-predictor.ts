@@ -3662,8 +3662,8 @@ export interface PlanOptions {
   enforceTimeBudget?: boolean;
   /**
    * The dated flight check's own read of a verified no (check-flight-core's
-   * plannerStoredNo). Without it a dated plan never reads a nonstop's plane
-   * as one without Starlink.
+   * plannerStoredNo). Without it a dated plan never reads a leg's plane as
+   * one without Starlink.
    */
   storedNo?: StoredNoOn;
 }
@@ -3808,8 +3808,8 @@ export function planRoute(
     return m;
   };
   // A dated search prices each leg as its dated flight page does: with the
-  // installs expected by the day it flies (legOddsOnDate), the trip's own
-  // nonstop also by its plane that day where we hold one (nonstopOnDay).
+  // installs expected by the day it flies (legOddsOnDate), and by its plane
+  // that day where we hold one (legOnDay).
   const daysOutMemo = new Map<string, number>();
   const daysOutOf = (date: string): number => {
     let d = daysOutMemo.get(date);
@@ -3834,10 +3834,14 @@ export function planRoute(
     return pred;
   };
   const storedNoMemo = new Map<string, readonly StoredNoLeg[] | null>();
-  const nonstopOnDay: NonstopOnDay = (slotFlight, flight, hist, date) => {
-    const pred = datedOdds(hist, flight, orig, dest, date);
-    const fleet = confirmedOn(date).get(edgeKey(slotFlight, orig, dest));
+  // Every leg of a dated plan, the nonstop and each connection's, is read the
+  // way the dated flight check scoped to that leg reads it, so the planner
+  // never offers a leg at its usual odds on a day its own check says no.
+  const legOnDay: LegOnDay = (slotFlight, flight, hist, from, to, date, floor) => {
+    const pred = datedOdds(hist, flight, from, to, date);
+    const fleet = confirmedOn(date).get(edgeKey(slotFlight, from, to));
     if (fleet) return { pred: confirmedOdds(pred, fleet), basis: "starlink" };
+    if (floor !== undefined && pred.probability < floor) return { pred, basis: null };
     // A no only where the flight check for that number and day answers one on
     // this leg: every plane it reads there verified without Starlink. A plane
     // whose Wi-Fi was never verified keeps the usual odds.
@@ -3845,7 +3849,7 @@ export function planRoute(
     if (!storedNoMemo.has(key))
       storedNoMemo.set(key, options.storedNo?.(flight, date, nowSec) ?? null);
     const onLeg = (storedNoMemo.get(key) ?? []).filter(
-      (s) => icaoToIata(s.origin) === orig && icaoToIata(s.destination) === dest
+      (s) => icaoToIata(s.origin) === from && icaoToIata(s.destination) === to
     );
     const no = onLeg.every((s) => s.hasStarlink === false) ? onLeg[0] : undefined;
     if (no) {
@@ -3858,16 +3862,21 @@ export function planRoute(
     }
     return { pred, basis: pred === hist ? null : "projected" };
   };
+  const nonstopOnDay: NonstopOnDay = (slotFlight, flight, hist, date) =>
+    legOnDay(slotFlight, flight, hist, orig, dest, date);
   const dayOdds: DayOdds = (option, date) => {
     if (!date) return { pred: option.hist, confirmed: false };
-    if (option.departure === orig && option.arrival === dest) {
-      const slotFlight = option.slot.slice(0, option.slot.indexOf("|"));
-      const day = nonstopOnDay(slotFlight, option.flight, option.hist, date);
-      return { pred: day.pred, confirmed: day.basis === "starlink" };
-    }
-    const pred = datedOdds(option.hist, option.flight, option.departure, option.arrival, date);
-    const fleet = confirmedOn(date).get(option.slot);
-    return { pred: fleet ? confirmedOdds(pred, fleet) : pred, confirmed: fleet !== undefined };
+    const slotFlight = option.slot.slice(0, option.slot.indexOf("|"));
+    const day = legOnDay(
+      slotFlight,
+      option.flight,
+      option.hist,
+      option.departure,
+      option.arrival,
+      date,
+      minLegProb
+    );
+    return { pred: day.pred, confirmed: day.basis === "starlink" };
   };
   const graph = buildRouteGraph(reader, minLegProb, confirmedOn, searchedDate, datedOdds);
   // Usual times are clock times; an undated search lays them on today.
@@ -4654,19 +4663,33 @@ function greatCircleHours(origin: string, destination: string): number | null {
 type NonstopDayBasis = "starlink" | "no_starlink" | "projected";
 
 /**
- * A nonstop's odds on one day, as its dated flight page reads them: with a
- * verified Starlink plane assigned, the confirmed tier; where the flight
- * check answers that day's plane as verified without Starlink (StoredNoOn),
- * only the chance of a swap onto one, the same measured swap rate; else its
- * logged odds with the installs expected by then. `slotFlight` is the number
- * as departure slots key it.
+ * A leg's odds on one day, as its dated flight page scoped to the leg reads
+ * them: with a verified Starlink plane assigned, the confirmed tier; where the
+ * flight check answers that day's plane on the leg as verified without
+ * Starlink (StoredNoOn), only the chance of a swap onto one, the same measured
+ * swap rate, which sits under the leg floor, so the plan drops the leg as it
+ * drops such a nonstop; else its logged odds with the installs expected by
+ * then. `slotFlight` is the number as departure slots key it. A leg under
+ * `floor` with no Starlink plane assigned is dropped whatever its plane, so
+ * its plane is not read: its odds come back as they are, with no basis.
  */
+type LegOnDay = (
+  slotFlight: string,
+  flight: string,
+  hist: Prediction,
+  from: string,
+  to: string,
+  date: string,
+  floor?: number
+) => { pred: BasePrediction; basis: NonstopDayBasis | null; tail?: string };
+
+/** LegOnDay for the trip's own nonstop. */
 type NonstopOnDay = (
   slotFlight: string,
   flight: string,
   hist: Prediction,
   date: string
-) => { pred: BasePrediction; basis: NonstopDayBasis | null; tail?: string };
+) => ReturnType<LegOnDay>;
 
 /** A number's band for the swap rate: Express swaps more than mainline. */
 function scopeBand(reader: ScopedReader, flight: string): "express" | "mainline" {

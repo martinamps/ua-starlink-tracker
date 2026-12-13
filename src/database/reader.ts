@@ -71,6 +71,7 @@ import {
   getAssignmentHistory,
   getFlaggedLogRows,
   getFlownAssignmentHistory,
+  getHeldFlightNumbers,
   getHeldLegDays,
   getListedSightings,
   getListedSightingsBetween,
@@ -532,6 +533,9 @@ export interface ScopedReader {
   /** Every tail logged on any of the flights on the date, newest first, over
    * getLoggedAircraft's airlines. */
   getLoggedDepartures(depDate: string): LoggedDepartureRow[];
+  /** Every number, any airline's, with a row a dated check with no lookup reads
+   * (assignment-log's getHeldFlightNumbers). */
+  getHeldFlightNumbers(depDate: string, start: number, end: number): Set<string>;
   /** Listed tails seen on the flight since their schedule was last read, as
    * schedule rows; spans operatingPartners like getFlightAssignments. */
   getListedSightings(
@@ -919,6 +923,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getLoggedAircraft: (v, d) => getLoggedAircraft(db, withOperatingPartners(airlines), v, d),
     getSightedAircraft: (v, f) => getSightedAircraft(db, withOperatingPartners(airlines), v, f),
     getLoggedDepartures: (d) => getLoggedDepartures(db, withOperatingPartners(airlines), d),
+    getHeldFlightNumbers: (d, s, e) => getHeldFlightNumbers(db, d, s, e),
     getListedSightings: (v, s, e) =>
       getListedSightings(db, withOperatingPartners(airlines), v, s, e),
     getFlaggedLogRows: (v, d) => getFlaggedLogRows(db, withOperatingPartners(airlines), v, d),
