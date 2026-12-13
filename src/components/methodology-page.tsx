@@ -345,7 +345,7 @@ export default function MethodologyPage({
             A flight more than about 2 days out has no aircraft yet, so its answer is a probability
             {cfg.flightHistoryModel
               ? cfg.code === "UA"
-                ? " from the aircraft it has used before and, for a mainline flight, how often the planes it could be swapped to have Starlink, adding for a date more than a day ahead the planes of those types likely to get Starlink by then at each type's pace over the last 30 days"
+                ? " from the aircraft it has used before and, for a mainline flight, how often the planes it could be swapped to have Starlink, adding for a date more than a day ahead the planes of those types likely to get Starlink by then, counted up to 21 days ahead, at each type's pace over the last 30 days"
                 : " from the aircraft it has used before"
               : " from the share of its aircraft type with Starlink"}
             . Predictions never change the fleet count.

@@ -14,7 +14,7 @@
  * between the ask and the flight; `projected` adds to that same figure each
  * type's last 30 days of installs carried to the departure
  * (src/outlook/odds-ahead.ts), which is what a dated answer two or more days
- * out serves (oddsOnDate).
+ * out serves (oddsOnDate): mainline only, as Express answers don't project.
  *
  * One log line per subfleet, days ahead and odds band, one per subfleet and
  * days ahead, and one per family of the tail that flew and days ahead, e.g.
@@ -50,11 +50,17 @@ import {
   normalizeAirlineTag,
   normalizeSightingOutcome,
 } from "../observability/metrics";
-import { installChance } from "../outlook/odds-ahead";
+import { daysToProject, installChance } from "../outlook/odds-ahead";
 import { type JobHandle, type JobStampStore, startJob } from "../utils/job-runner";
 import { info, error as logError } from "../utils/logger";
 import { sleep } from "../utils/sleep";
-import { type ReplayedOdds, oddsReplay, projectedOdds, sightingTally } from "./starlink-predictor";
+import {
+  type ReplayedOdds,
+  oddsReplay,
+  projectedOdds,
+  projectsOnDate,
+  sightingTally,
+} from "./starlink-predictor";
 
 /** Days before the departure's day that the odds are priced. */
 export const CALIBRATION_HORIZONS = [3, 7, 14, 21] as const;
@@ -459,7 +465,7 @@ export async function replayOdds(
     for (const [family, c] of counts) share.set(family, c.on / c.n);
     const priced = new Map<string, ReturnType<typeof price>>();
     for (const { day, horizon } of targets) {
-      const chance = installChance(roster, asOf, horizon);
+      const chance = installChance(roster, asOf, daysToProject(horizon));
       for (const d of byDay.get(day) ?? []) {
         const subfleet = inferSubfleet(cfg, d.flight_number);
         if (subfleet !== "mainline" && subfleet !== "express") continue;
@@ -486,7 +492,9 @@ export async function replayOdds(
           family: familyOf.get(d.tail_number) ?? "unknown",
           horizon,
           shown,
-          projected: projectedOdds(odds.pred, odds.families, share, chance, odds.pools),
+          projected: projectsOnDate(reader.scope, d.flight_number)
+            ? projectedOdds(odds.pred, odds.families, share, chance, odds.pools)
+            : shown,
           flown: equippedBy(d.tail_number, d.first_seen) ? 1 : 0,
           path: odds.path,
           pricedType,

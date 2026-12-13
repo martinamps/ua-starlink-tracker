@@ -25,8 +25,14 @@ import { PROJECTION_WINDOW_DAYS } from "./pace";
  * today's fleet: a flight today or tomorrow keeps today's figure exactly. */
 export const FIRM_DAYS_OUT = 1;
 
+/** The furthest a figure is projected: a flight further out is priced as at
+ * this many days. The daily replay checks the projection out to 21 days; past
+ * that it is unchecked, and a type's pace a month on is not its pace now. */
+export const PROJECTION_HORIZON_DAYS = 21;
+
 /** Days of installs a figure for a flight `daysOut` days away counts. */
-export const daysToProject = (daysOut: number): number => (daysOut > FIRM_DAYS_OUT ? daysOut : 0);
+export const daysToProject = (daysOut: number): number =>
+  daysOut > FIRM_DAYS_OUT ? Math.min(daysOut, PROJECTION_HORIZON_DAYS) : 0;
 
 export interface TypeTally {
   family: string;
@@ -213,7 +219,9 @@ export function typeOddsBacktest(opts: {
         const shown = equipped / total;
         const flown = flownCount / total;
         const q =
-          typeInstallChance([{ family, total, equipped, recent }], horizon).get(family) ?? 0;
+          typeInstallChance([{ family, total, equipped, recent }], daysToProject(horizon)).get(
+            family
+          ) ?? 0;
         const projected = projectOdds(
           shown,
           new Map([[family, 1]]),
