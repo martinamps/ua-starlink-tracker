@@ -89,7 +89,8 @@ describe("route answers on a pair no Starlink plane flies this week", () => {
     expect(base?.flight_number).toMatch(/^UA10[01]$/);
     expect(base?.n_observations).toBeGreaterThan(0);
     expect(base?.probability).toBeLessThan(0.1);
-    expect(base?.duration_source).toBe("route_history");
+    // Timed from the pair's own logged departures, every aircraft's.
+    expect(base?.duration_source).toBe("schedule");
   });
 
   test("the baseline is the best nonstop, not the one a Starlink plane happens to fly next", () => {

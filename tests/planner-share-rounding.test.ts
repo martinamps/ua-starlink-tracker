@@ -336,7 +336,11 @@ describe("a flight number with no history prints one percent everywhere", () => 
         predictRoute(reader, o, d).flights.map((f) => [f.flight_number, f.probability])
       );
       for (const line of text.split("\n")) {
-        const m = /^ {2}(UA\d+)\s.*\([A-Z]{3}-[A-Z]{3}\) {2}\s*(\S+) {2}\((.*)\)$/.exec(line);
+        // A one-off ends with the route board's "seen once" mark after its note.
+        const m =
+          /^ {2}(UA\d+)\s.*\([A-Z]{3}-[A-Z]{3}\) {2}\s*(\S+) {2}\((.*?)\)(?: {2}\[seen once[^\]]*\])?$/.exec(
+            line
+          );
         if (!m) continue;
         const [, fn, printed, note] = m;
         if (note === "unobserved — fleet prior") {

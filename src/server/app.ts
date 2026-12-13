@@ -422,7 +422,6 @@ import {
   joinSentences,
   planRoute,
   predictLegOrFlight,
-  routeBaseline,
   starlinkFlown,
   storedUnreadAircraft,
   subfleetBreakdown,
@@ -2235,8 +2234,9 @@ function planRouteAnswer(
     }),
   }));
   // Additive: the nonstop every connection is measured against (null when the
-  // pair's duration is unknowable, i.e. an airport outside the coordinate table).
-  const baseline = routeBaseline(reader, from, to);
+  // pair's duration is unknowable, i.e. an airport outside the coordinate table),
+  // as the plan itself read it.
+  const baseline = plan.baseline;
   if (itineraries.length > 0) {
     return { body: { origin, destination, itineraries, baseline }, settled: true };
   }
