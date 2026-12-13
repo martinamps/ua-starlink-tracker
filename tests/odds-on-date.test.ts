@@ -8,6 +8,7 @@ import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC, unixNow } from "../src/database/sql/windows";
 import {
   FIRM_DAYS_OUT,
+  PROJECTION_HORIZON_DAYS,
   daysToProject,
   projectOdds,
   typeInstallChance,
@@ -71,7 +72,7 @@ function seeded(opts: { recent?: boolean; pool?: boolean } = {}) {
   );
   for (let d = 60; d >= 1; d--) {
     const t = today - d * DAY_SEC + 9 * 3600;
-    for (const [k, fn] of ["UA100", "UA101"].entries()) {
+    for (const [k, fn] of ["UA100", "UA101", "UA5100"].entries()) {
       // 37 is prime to 800: the draws land all over the fleet.
       draw.run(fn, `N${2000 + (((d * 2 + k) * 37) % TAILS)}`, t + k * 60, t + k * 60 + 3 * 3600);
     }
@@ -108,9 +109,12 @@ const ask = (reader: ReturnType<typeof seeded>["reader"], fn: string, date: stri
   resolveFlightVerdict(AIRLINES.UA, reader, fn, date, { lookupTail: null, now });
 
 describe("odds for a date ahead: the rule", () => {
-  test("today and tomorrow project nothing; later days project their whole distance", () => {
+  test("today and tomorrow project nothing; later days their distance, up to 21 days", () => {
     expect(FIRM_DAYS_OUT).toBe(1);
-    expect([-3, 0, 1, 2, 14].map(daysToProject)).toEqual([0, 0, 0, 2, 14]);
+    expect(PROJECTION_HORIZON_DAYS).toBe(21);
+    expect([-3, 0, 1, 2, 14, 21, 22, 45, 365].map(daysToProject)).toEqual([
+      0, 0, 0, 2, 14, 21, 21, 21, 21,
+    ]);
   });
 
   test("a type's chance: its recent pace as a rate over the planes left, none without a pace", () => {
@@ -357,6 +361,35 @@ describe("odds for a date ahead: the flight answer", () => {
     expect(oddsOnDate(reader, served, new Map(), 21)).toBe(served);
   });
 
+  test("past 21 days the figure stops rising: 45 days out reads as 21", async () => {
+    const { reader, now, today } = seeded();
+    const at = async (fn: string, days: number) => {
+      const v = await ask(reader, fn, isoDay(today + days * DAY_SEC), now);
+      if (v.kind !== "prediction") throw new Error(`expected a prediction, got ${v.kind}`);
+      return v.pred;
+    };
+    for (const fn of ["UA100", "UA101"]) {
+      const at21 = await at(fn, 21);
+      expect(at21.probability).toBeGreaterThan((await at(fn, 20)).probability);
+      for (const days of [22, 45, 90]) expect(await at(fn, days)).toEqual(at21);
+    }
+  });
+
+  test("a United Express number keeps today's figure at any date", async () => {
+    const { reader, now, today } = seeded();
+    const served = predictLegOrFlight(reader, "UA5100", null, null, now);
+    // Priced from MAX 9 draws still installing: the projection would move it.
+    expect(served.n_observations).toBeGreaterThan(0);
+    const families = numberFamilies(reader, "UA5100", now);
+    expect([...families.keys()]).toEqual(["B737-MAX9"]);
+    expect(oddsOnDate(reader, served, families, 14, now)).toBe(served);
+    for (const days of [2, 7, 14, 21, 45]) {
+      const v = await ask(reader, "UA5100", isoDay(today + days * DAY_SEC), now);
+      if (v.kind !== "prediction") throw new Error(`expected a prediction, got ${v.kind}`);
+      expect(v.pred).toEqual(served);
+    }
+  });
+
   test("a tail already assigned keeps its firm answer", async () => {
     const { db, reader, now, today } = seeded();
     const day = today + 14 * DAY_SEC;
@@ -392,6 +425,20 @@ describe("odds for a date ahead: the public answers", () => {
     expect(Object.keys(far.prediction).sort()).toEqual(Object.keys(near.prediction).sort());
     expect(far.hasStarlink).toBe(near.hasStarlink);
     expect(far.prediction.probability).toBeGreaterThan(near.prediction.probability);
+  });
+
+  test("/api/check-flight: an Express number's prediction weeks out is tomorrow's", async () => {
+    const { db, today } = seeded();
+    const app = createApp(db);
+    const at = (days: number) =>
+      jsonOf(
+        app,
+        `/api/check-flight?flight_number=UA5100&date=${isoDay(today + days * DAY_SEC)}`,
+        UA_HOST
+      );
+    const near = await at(1);
+    expect(near.prediction.probability).toBeGreaterThan(0);
+    for (const days of [14, 45]) expect((await at(days)).prediction).toEqual(near.prediction);
   });
 
   test("MCP predict_flight_starlink: a date weeks out reads the projected figure; none or tomorrow, today's", async () => {

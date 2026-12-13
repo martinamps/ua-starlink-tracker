@@ -39,7 +39,7 @@ const dayStart = (t: number) => Math.floor(t / DAY_SEC) * DAY_SEC;
  * Starlink is the fleet's share that day. Relative to the wall clock, because
  * the served model reads its ADS-B window from it.
  */
-function seeded(now = unixNow()) {
+function seeded(now = unixNow(), firstNumber = 100) {
   const db = makeFreshDb();
   ensureAdsbFlightDrawsTable(db);
   const today = dayStart(now);
@@ -67,7 +67,7 @@ function seeded(now = unixNow()) {
     for (let k = 0; k < FLIGHTS; k++) {
       // 37 is prime to 800: consecutive slots land far apart in the install order.
       const tail = `N${1000 + (((d * FLIGHTS + k) * 37) % TAILS)}`;
-      draw.run(`UA${100 + k}`, tail, t + k * 60, t + k * 60 + 3 * 3600);
+      draw.run(`UA${firstNumber + k}`, tail, t + k * 60, t + k * 60 + 3 * 3600);
     }
   }
   return { db, now, today };
@@ -215,6 +215,17 @@ describe("odds calibration: the replay", () => {
         expect(ahead.filter((l) => l.startsWith(head))).toHaveLength(1);
       }
     }
+  });
+
+  test("an Express departure's projected arm is its shown figure, as its dated answer is", async () => {
+    const { db, now } = seeded(unixNow(), 5100);
+    const run = await replayOdds(db, "UA", now);
+    expect(run.departures.length).toBe(CALIBRATION_HORIZONS.length * 14 * FLIGHTS);
+    expect(run.departures.every((d) => d.subfleet === "express")).toBe(true);
+    for (const d of run.departures) expect(d.projected).toBe(d.shown);
+    // The odds still run low by the installs in between: only the arm is held.
+    const row = run.rows.find((r) => r.subfleet === "express" && r.horizon === 14);
+    expect((row?.all.flown ?? 0) - (row?.all.shown ?? 0)).toBeGreaterThan(0.12);
   });
 
   test("the daily run logs the splits beside the table and leaves its numbers alone", async () => {

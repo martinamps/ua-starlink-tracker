@@ -134,6 +134,13 @@ const MAINLINE_BODIES = new Set(["narrowbody", "widebody"]);
 const swapPooled = (scope: string, flightNumber: string) =>
   scope === "UA" && uaSubfleet(flightNumber) === "mainline";
 
+/** A dated answer projects installs ahead for United mainline only: Express
+ * types are nearly done, and a type with a plane or two left reads one
+ * plane's listing as a fast pace (CRJ-550 Express odds then ran above what
+ * flew). Express and every other scope keep today's figure at any date. */
+export const projectsOnDate = (scope: string, flightNumber: string) =>
+  scope === "UA" && uaSubfleet(flightNumber) === "mainline";
+
 /** The pools, and for a date ahead each pooled body class's departures not
  * on Starlink by family (the planes a later install can still turn). */
 export interface SwapPools {
@@ -5349,11 +5356,12 @@ function adsbDrawFamilies(
  * The figure a dated ask is served: `pred`, priced on today's fleet, with the
  * installs each type behind it (`families`, from oddsFamilies or
  * numberFamilies) is expected to get by the flight's day added at its recent
- * pace (src/outlook/odds-ahead.ts). A United mainline figure leaned on its
- * swap pool projects that part on the pool's own body class, and more than a
- * week out leans on the pool more (projectedOdds, swapPoolWeight).
- * A flight today or tomorrow, a figure priced from no draw, and a scope
- * without a backtested install history keep `pred` itself. Only the
+ * pace (src/outlook/odds-ahead.ts), counted to at most
+ * PROJECTION_HORIZON_DAYS. A United mainline figure leaned on its swap pool
+ * projects that part on the pool's own body class, and more than a week out
+ * leans on the pool more (projectedOdds, swapPoolWeight). A flight
+ * today or tomorrow, a figure priced from no draw, a United Express number,
+ * and any other scope keep `pred` itself (projectsOnDate). Only the
  * probability moves.
  */
 export function oddsOnDate(
@@ -5364,7 +5372,9 @@ export function oddsOnDate(
   nowSec = Math.floor(Date.now() / 1000)
 ): Prediction {
   const days = daysToProject(daysOut);
-  if (days === 0 || families.size === 0) return pred;
+  if (days === 0 || families.size === 0 || !projectsOnDate(reader.scope, pred.flight_number)) {
+    return pred;
+  }
   const outlook = reader.getRolloutOutlook();
   if (!outlook) return pred;
   const chance = typeInstallChance(
