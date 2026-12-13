@@ -61,11 +61,7 @@ import {
 } from "../components/ui/format";
 import type { AdsbFlightDraw } from "../database/adsb-flight-draws";
 import type { AirlineTypeCount } from "../database/airline-count";
-import {
-  type LoggedDepartureRow,
-  type SightedAircraft,
-  departureLocalDate,
-} from "../database/assignment-log";
+import type { LoggedDepartureRow, SightedAircraft } from "../database/assignment-log";
 import {
   type FleetRosterEntry,
   type GuideMark,
@@ -1147,8 +1143,8 @@ export interface RouteFlightPrediction extends BasePrediction {
   route: string; // e.g. "SFO-BOI"
   route_observations: number; // times this flight seen on this specific route
   /**
-   * With both ends asked: logged on the pair on two or more local days this
-   * week (establishedOnLeg); false for a number seen once (a diversion, a
+   * With both ends asked: flies the pair regularly (establishedOnLeg, as the
+   * route board reads it); false for a number seen once (a diversion, a
    * one-off), which is listed after the regulars. Absent for a one-ended ask.
    */
   established?: boolean;
@@ -1223,7 +1219,7 @@ export function predictRoute(
 
   if (orig && dest) {
     for (const [fn, f] of seen) {
-      f.established = establishedOnLeg(logged.get(fn) ?? 0);
+      f.established = establishedOnLeg(reader, fn, orig, dest, logged.get(fn) ?? 0);
     }
   }
   // Regulars first, then one-offs, as the route board lists them; odds within each.
@@ -4273,6 +4269,8 @@ interface LoggedPair {
   blockSec: number | null;
   /** Some number departed on two or more local days: the route board's regular nonstop. */
   regular: boolean;
+  /** Local days each number departed on the pair. */
+  days: Map<string, number>;
 }
 
 // No scheduled passenger leg is shorter or longer than this (database.ts holds the same bounds).
@@ -4309,6 +4307,7 @@ function loggedPairs(reader: ScopedReader): Map<string, LoggedPair> {
     pairs.set(pair, {
       blockSec: sorted.length ? sorted[Math.floor(sorted.length / 2)] : null,
       regular: [...a.days.values()].some((n) => n >= 2),
+      days: a.days,
     });
   }
   index.pairs = pairs;
@@ -4341,12 +4340,14 @@ function routeHours(
   const stored = storedRouteHours(reader, origin, destination);
   if (!logged) return stored;
   // Logged on one day this week: an occasional nonstop (a diversion, a new or
-  // seasonal route), unless the stored history says the pair is firm. ADS-B
-  // sightings don't make it firm: they attach to a leg by time of day alone,
-  // so a number whose everyday leg the log never caught credits all of them to
-  // the one odd pair it was logged on (SRQ-TPA UA3915, a 30-minute hop).
+  // seasonal route), unless the stored history says the pair is firm or a
+  // number flies it regularly by its leg history, as the route board reads it
+  // (establishedOnLeg: a daily long-haul the log caught once, DEN-FRA UA182).
   const firm =
-    logged.regular || stored?.source === "schedule" || stored?.source === "route_history";
+    logged.regular ||
+    stored?.source === "schedule" ||
+    stored?.source === "route_history" ||
+    [...logged.days].some(([fn, n]) => establishedOnLeg(reader, fn, origin, destination, n));
   const source: DurationSource = firm ? "schedule" : "sparse_history";
   if (logged.blockSec !== null) return { hours: logged.blockSec / 3600, source };
   return (
@@ -4390,8 +4391,8 @@ export interface RouteBaseline {
   /** The best nonstop logged on the pair (bestNonstop), when one is on record. */
   flight_number: string | null;
   /**
-   * `flight_number` flies the pair regularly: logged on it on two or more
-   * local days this week (establishedOnLeg); false for a number seen once,
+   * `flight_number` flies the pair regularly (establishedOnLeg, as the route
+   * board reads it); false for a number seen once,
    * which the route board lists last as "seen once". Null with no
    * flight_number.
    */
@@ -4412,8 +4413,8 @@ export interface RouteBaseline {
 
 /**
  * The nonstop a connection has to beat: the pair's best regular nonstop, by
- * the same leg odds the route board prints. Candidates are the numbers logged
- * on the pair on two or more days (any logged one when none is regular) and the
+ * the same leg odds the route board prints. Candidates are the numbers that fly
+ * the pair regularly (establishedOnLeg; any logged one when none does) and the
  * Starlink plane's flight in the next two days. That flight alone was the
  * baseline before, which on SFO-EWR (no Starlink plane on it this week) fell
  * to the mainline fleet share, ~35%, against nonstops logged at 0-6%, and on
@@ -4425,7 +4426,9 @@ function bestNonstop(
   destination: string
 ): { flightNumber: string; pred: Prediction; established: boolean } | null {
   const days = loggedDays(loggedNonstopLegs(reader, origin, destination));
-  const regular = [...days].filter(([, n]) => n >= 2).map(([fn]) => fn);
+  const regular = [...days]
+    .filter(([fn, n]) => establishedOnLeg(reader, fn, origin, destination, n))
+    .map(([fn]) => fn);
   const candidates = new Set(regular.length > 0 ? regular : days.keys());
   const edge = reader.getDirectRouteEdge(origin, destination);
   if (edge) candidates.add(uaPrefix(edge.flight_number));
@@ -4440,7 +4443,7 @@ function bestNonstop(
       best = {
         flightNumber: fn,
         pred,
-        established: establishedOnLeg(days.get(fn) ?? 0),
+        established: establishedOnLeg(reader, fn, origin, destination, days.get(fn) ?? 0),
       };
     }
   }
@@ -4449,14 +4452,26 @@ function bestNonstop(
 
 /**
  * Does a number fly the pair regularly? Logged departing it on two or more
- * local days this week. A number seen once is listed last and marked "seen
- * once", as the route board marks one. Its leg history doesn't count here:
- * the ADS-B part of it matches a leg by time of day alone (legSightings), so a
- * one-off logged on a number whose daily leg the log missed (SRQ-TPA UA3915)
- * or a diversion on its oldest day would read as regular.
+ * local days this week, or flown it often enough for a leg history of its own
+ * (LEG_MIN_DRAWS departures). On a pair logged on one day that history counts
+ * ADS-B sightings only once one on another day landed at its destination
+ * (legSightings), so a one-off whose number's everyday leg the log missed
+ * (SRQ-TPA UA3915) or a diversion on its oldest day stays "seen once", while
+ * a daily long-haul the log caught once (DEN-FRA UA182) reads regular. The
+ * route board, route answers and the planner's baseline all ask here.
  */
-function establishedOnLeg(daysLogged: number): boolean {
-  return daysLogged >= 2;
+export function establishedOnLeg(
+  reader: ScopedReader,
+  flightNumber: string,
+  origin: string,
+  destination: string,
+  daysLogged: number,
+  nowSec?: number
+): boolean {
+  if (daysLogged >= 2) return true;
+  if (daysLogged === 0 || reader.scope === "ALL" || !AIRLINES[reader.scope]?.flightHistoryModel)
+    return false;
+  return predictLeg(reader, flightNumber, origin, destination, nowSec)?.basis === "leg_history";
 }
 
 /** The nonstop a connection has to beat. Null when the pair has no known duration. */
@@ -4473,6 +4488,10 @@ export function routeBaseline(
   const flightNumber = best?.flightNumber ?? null;
   const pred = best?.pred ?? null;
   const probability = pred ? pred.probability : mainlineFleetRate(reader);
+  // routeHours counts the log's days, the board also the live schedule's: a
+  // nonstop the board calls regular is never an occasional one here.
+  const source: DurationSource =
+    best?.established && duration.source === "sparse_history" ? "schedule" : duration.source;
   return {
     route: `${o}-${d}`,
     flight_number: flightNumber,
@@ -4480,7 +4499,7 @@ export function routeBaseline(
     probability,
     n_observations: pred ? pred.n_observations : 0,
     duration_hours: duration.hours,
-    duration_source: duration.source,
+    duration_source: source,
     expected_starlink_hours: probability * duration.hours,
   };
 }
@@ -4501,6 +4520,10 @@ const ADSB_LEG_MATCH_SEC = 2 * 3600;
 const LEG_DUPLICATE_SEC = 12 * 3600;
 /** A landed sighting shorter than this share of a leg's block time flew another leg. */
 const ADSB_MIN_AIRBORNE_SHARE = 0.6;
+/** Nor did one longer than this share of it plus ADSB_MAX_AIRBORNE_SLACK_SEC:
+ * SRQ-TPA's half hour at the hour the number's 90-minute leg leaves. */
+const ADSB_MAX_AIRBORNE_SHARE = 1.25;
+const ADSB_MAX_AIRBORNE_SLACK_SEC = 20 * 60;
 /** Unseen this long, a sighting has landed and its airborne time is final. */
 const ADSB_LANDED_SEC = 30 * 60;
 
@@ -4515,10 +4538,25 @@ export interface LegPrediction extends Prediction {
   trend: LegTrend;
 }
 
+type LegTail = {
+  family: string;
+  type: string;
+  equipped: boolean;
+  /** "mainline" or "express" by the airline's classifyFleet; null otherwise. */
+  fleet: LegClass;
+};
+type LegClass = "mainline" | "express" | null;
+
 interface LegFleet {
-  tails: Map<string, { family: string; type: string; equipped: boolean }>;
+  tails: Map<string, LegTail>;
   familyShare: Map<string, number>;
+  /** The flight number's band, "mainline" or "express"; null where the
+   * airline has no such split. */
+  band: (flightNumber: string) => LegClass;
 }
+
+const legClass = (key: string | undefined): LegClass =>
+  key === "mainline" || key === "express" ? key : null;
 
 /** Roster tails with their family and equipped status (the one equipped
  * definition), and each family's equipped share. Rebuilt at most hourly. */
@@ -4585,19 +4623,28 @@ function legFleet(reader: ScopedReader): LegFleet {
 
 function buildLegFleet(reader: ScopedReader): LegFleet {
   const equipped = new Set(reader.getStarlinkPlanes().map((p) => p.TailNumber));
-  const tails = new Map<string, { family: string; type: string; equipped: boolean }>();
+  const cfg = reader.scope === "ALL" ? undefined : AIRLINES[reader.scope];
+  // Only an airline that splits its numbers into mainline and Express bands
+  // can say a plane is on the wrong one.
+  const split =
+    !!cfg?.classifyFleet &&
+    ["mainline", "express"].every((k) => cfg.subfleets.some((sf) => sf.key === k));
+  const tails = new Map<string, LegTail>();
   const agg = new Map<string, { s: number; n: number }>();
   for (const r of reader.getFleetRoster()) {
     const family = normalizeAircraftType(r.aircraft_type);
     const on = equipped.has(r.tail_number);
-    tails.set(r.tail_number, { family, type: r.aircraft_type, equipped: on });
+    const fleet = split ? legClass(cfg?.classifyFleet?.(r.aircraft_type)) : null;
+    tails.set(r.tail_number, { family, type: r.aircraft_type, equipped: on, fleet });
     const a = agg.get(family) ?? { s: 0, n: 0 };
     a.s += on ? 1 : 0;
     a.n += 1;
     agg.set(family, a);
   }
   const familyShare = new Map([...agg].map(([f, a]) => [f, a.s / a.n] as const));
-  return { tails, familyShare };
+  const band = (fn: string): LegClass =>
+    split ? legClass(cfg?.subfleets.find((sf) => sf.match(fn))?.key) : null;
+  return { tails, familyShare, band };
 }
 
 const secOfDay = (t: number) => ((t % 86400) + 86400) % 86400;
@@ -4675,8 +4722,20 @@ function legSchedule(legs: readonly RouteFlightLeg[]): LegSchedule {
 /**
  * ADS-B departures of the number that fit this leg, oldest first, one per
  * departure. A sighting fits a pair when it left within ADSB_LEG_MATCH_SEC of
- * that pair's clock and, once it has landed, stayed airborne long enough for
- * it: UA2278's 55-minute SAN-SFO hop at SFO-ORD's hour is not SFO-ORD.
+ * that pair's clock, flew a plane of the number's band (a 777 seen as UA3907
+ * is a charter or a positioning flight, not the Express leg logged at that
+ * hour), was on the ground at the pair's airports where the sweep saw it
+ * there, and, once landed, stayed airborne about as long as the pair takes:
+ * UA2278's 55-minute SAN-SFO hop at SFO-ORD's hour is not SFO-ORD, nor is a
+ * 90-minute flight at the hour of SRQ-TPA's half hour. The nearest clock
+ * wins; a tie goes to the pair logged on more days, else to none (a diversion
+ * leaves at its regular leg's hour).
+ *
+ * A pair logged on one day may be a one-off: a diversion, a charter, or the
+ * one odd day of a number whose everyday leg the week's log never caught, which
+ * the clock alone would credit with every sighting at that hour. Its sightings
+ * count only once one on another day was seen landing at its destination, and
+ * no more of them were seen landing elsewhere at that hour.
  */
 function legSightings(
   index: LegIndex,
@@ -4684,40 +4743,146 @@ function legSightings(
   schedule: LegSchedule,
   flightNumber: string,
   target: string,
-  nowSec: number
+  nowSec: number,
+  tally?: SightingTally
 ): LegSighting[] {
+  const targetClock = schedule.clock.get(target);
+  if (targetClock === undefined) return [];
   const since = nowSec - ADSB_DRAW_WINDOW_DAYS * 86400;
   const raw = (index.adsb.get(flightNumber) ?? [])
     .filter((d) => d.first_seen >= since && d.first_seen <= nowSec)
     .sort((a, b) => a.first_seen - b.first_seen || a.tail_number.localeCompare(b.tail_number));
+  const departed = schedule.perDay.filter((l) => l.departure_time <= nowSec);
+  const days = new Map<string, number>();
+  for (const l of departed) days.set(pairOf(l), (days.get(pairOf(l)) ?? 0) + 1);
+  const loggedHere = departed.filter((l) => pairOf(l) === target).map((l) => l.departure_time);
+  const destination = target.split("-")[1];
+  // A through flight's draw runs on over its next leg under the same number:
+  // one leaving the leg's destination while the plane was still being seen.
+  const leaving = new Map<string, number[]>();
+  for (const [p, clock] of schedule.clock) {
+    const from = p.split("-")[0];
+    leaving.set(from, [...(leaving.get(from) ?? []), clock]);
+  }
+  const band = fleet.band(flightNumber);
+  const count = (k: keyof SightingTally, n = 1) => {
+    if (tally) tally[k] += n;
+  };
   const out: LegSighting[] = [];
+  let landedHere = 0;
+  let landedElsewhere = 0;
   for (const d of raw) {
     const tail = fleet.tails.get(d.tail_number);
     if (!tail) continue;
+    const sod = secOfDay(d.first_seen);
+    if (clockDistance(sod, targetClock) > ADSB_LEG_MATCH_SEC) continue;
+    if (band && tail.fleet && tail.fleet !== band) {
+      count("wrong_class");
+      continue;
+    }
     const landed = nowSec - d.last_seen >= ADSB_LANDED_SEC;
     const airborne = d.last_seen - d.first_seen;
-    const fits = [...schedule.clock].filter(([pair, sod]) => {
-      if (clockDistance(secOfDay(d.first_seen), sod) > ADSB_LEG_MATCH_SEC) return false;
+    const firstLeg = (d.landed_at ?? d.last_seen) - d.first_seen;
+    const timed = [...schedule.clock].filter(([pair, clock]) => {
+      if (clockDistance(sod, clock) > ADSB_LEG_MATCH_SEC) return false;
       const block = schedule.block.get(pair);
-      return !landed || block === undefined || airborne >= ADSB_MIN_AIRBORNE_SHARE * block;
+      if (!landed || block === undefined) return true;
+      if (airborne < ADSB_MIN_AIRBORNE_SHARE * block) return false;
+      const through =
+        !d.landed_at &&
+        (leaving.get(pair.split("-")[1]) ?? []).some(
+          (clock) => (clock - sod + 86400) % 86400 <= airborne
+        );
+      return through || firstLeg <= ADSB_MAX_AIRBORNE_SHARE * block + ADSB_MAX_AIRBORNE_SLACK_SEC;
     });
-    if (fits.length === 0) continue;
-    const [pair] = fits.reduce((a, b) =>
-      clockDistance(secOfDay(d.first_seen), b[1]) < clockDistance(secOfDay(d.first_seen), a[1])
-        ? b
-        : a
-    );
-    if (pair !== target) continue;
+    if (!timed.some(([p]) => p === target)) {
+      count("wrong_length");
+      continue;
+    }
+    const fits = timed.filter(([pair]) => {
+      const [o, dest] = pair.split("-");
+      return (!d.origin || d.origin === o) && (!d.destination || d.destination === dest);
+    });
+    if (!fits.some(([p]) => p === target)) {
+      count("wrong_airport");
+      if (fits.length === 0 && d.destination && d.destination !== destination) landedElsewhere++;
+      continue;
+    }
+    const nearest = Math.min(...fits.map(([, clock]) => clockDistance(sod, clock)));
+    const tied = fits.filter(([, clock]) => clockDistance(sod, clock) === nearest);
+    const most = Math.max(...tied.map(([p]) => days.get(p) ?? 0));
+    const top = tied.filter(([p]) => (days.get(p) ?? 0) === most);
+    if (top.length !== 1) {
+      if (top.some(([p]) => p === target)) count("tie");
+      continue;
+    }
+    if (top[0][0] !== target) continue;
     if (out.some((x) => Math.abs(x.t - d.first_seen) < LEG_DUPLICATE_SEC)) continue;
+    if (d.destination && !loggedHere.some((t) => Math.abs(t - d.first_seen) < LEG_DUPLICATE_SEC))
+      landedHere++;
     out.push({
       t: d.first_seen,
       tail: d.tail_number,
-      ...tail,
+      family: tail.family,
+      type: tail.type,
+      equipped: tail.equipped,
       source: "adsb",
-      exact: landed && fits.length === 1 && schedule.block.has(pair),
+      exact: landed && fits.length === 1 && schedule.block.has(target),
     });
   }
+  if ((days.get(target) ?? 0) < 2 && !(landedHere > 0 && landedHere >= landedElsewhere)) {
+    count("one_day_unconfirmed", out.length);
+    return [];
+  }
+  count("credited", out.length);
   return out;
+}
+
+/**
+ * Every logged leg's sightings by what became of them (legSightings), summed:
+ * a daily gauge, so the matching shows its work without the production
+ * database. A sighting at the hour of two legs counts once for each.
+ */
+export function sightingTally(
+  reader: ScopedReader,
+  nowSec = Math.floor(Date.now() / 1000)
+): SightingTally {
+  const tally: SightingTally = {
+    credited: 0,
+    wrong_class: 0,
+    wrong_length: 0,
+    wrong_airport: 0,
+    tie: 0,
+    one_day_unconfirmed: 0,
+  };
+  if (reader.scope === "ALL") return tally;
+  const index = legIndex(reader);
+  const fleet = legFleet(reader);
+  for (const [fn, legs] of index.legs) {
+    if (!index.adsb.has(fn)) continue;
+    const schedule = legSchedule(legs);
+    const pairs = new Set(
+      schedule.perDay.filter((l) => l.departure_time <= nowSec).map((l) => pairOf(l))
+    );
+    for (const pair of pairs) legSightings(index, fleet, schedule, fn, pair, nowSec, tally);
+  }
+  return tally;
+}
+
+/** What became of the number's sightings at a leg's hour, one count each;
+ * one nearer another leg's hour counts for none. */
+export interface SightingTally {
+  credited: number;
+  /** A mainline plane on an Express number, or the reverse. */
+  wrong_class: number;
+  /** Too short or too long in the air for the leg. */
+  wrong_length: number;
+  /** Seen on the ground at another airport than the leg's. */
+  wrong_airport: number;
+  /** Equally near the clocks of two legs logged on as many days. */
+  tie: number;
+  /** On a leg logged on one day that no landing on another day confirmed. */
+  one_day_unconfirmed: number;
 }
 
 /**
@@ -4946,8 +5111,10 @@ function currentLegsPrediction(
  * The draws of all the legs a number flies, one per departure. A through
  * flight's plane flies every leg of one departure, so each of its legs logs
  * the same draw: counted per leg, 7 departures would read as 14 and two would
- * meet the floor. A departure is the plane and the date it left on, kept at
- * its first leg. One leg's draws pass as they are.
+ * meet the floor. A departure is the plane and the hour it left, kept at its
+ * first leg: the same plane on the number again within LEG_DUPLICATE_SEC is
+ * the same departure, also past local midnight (a red-eye HNL-SFO whose SFO-EWR
+ * leg leaves the next day). One leg's draws pass as they are.
  */
 function pooledLegDraws(
   index: LegIndex,
@@ -4957,20 +5124,20 @@ function pooledLegDraws(
   nowSec: number
 ): LegDraw[] | null {
   const draws = legs
-    .flatMap((l) =>
-      (computeLegDraws(index, fleet, flightNumber, l.origin, l.destination, nowSec) ?? []).map(
-        (d) => ({ d, date: departureLocalDate(l.origin, d.t) })
-      )
+    .flatMap(
+      (l) => computeLegDraws(index, fleet, flightNumber, l.origin, l.destination, nowSec) ?? []
     )
-    .sort((a, b) => a.d.t - b.d.t);
+    .sort((a, b) => a.t - b.t);
   if (draws.length === 0) return null;
-  if (legs.length === 1) return draws.map((x) => x.d);
-  const seen = new Set<string>();
+  if (legs.length === 1) return draws;
+  const last = new Map<string, number>();
   const out: LegDraw[] = [];
-  for (const { d, date } of draws) {
-    const departure = `${d.tail}|${date}`;
-    if (seen.has(departure)) continue;
-    seen.add(departure);
+  for (const d of draws) {
+    const prev = last.get(d.tail);
+    last.set(d.tail, d.t);
+    // Chained leg to leg, so an island-hopper's last leg, 12 hours after its
+    // first, is still the same departure.
+    if (prev !== undefined && d.t - prev < LEG_DUPLICATE_SEC) continue;
     out.push(d);
   }
   return out;
@@ -5164,7 +5331,7 @@ export function oddsReplay(reader: ScopedReader, now: number): OddsReplay {
 }
 
 function legFleetAsOf(fleet: LegFleet, equippedAt: (tail: string) => boolean): LegFleet {
-  const tails = new Map<string, { family: string; type: string; equipped: boolean }>();
+  const tails = new Map<string, LegTail>();
   const agg = new Map<string, { s: number; n: number }>();
   for (const [tail, t] of fleet.tails) {
     const on = equippedAt(tail);
@@ -5174,7 +5341,11 @@ function legFleetAsOf(fleet: LegFleet, equippedAt: (tail: string) => boolean): L
     a.n += 1;
     agg.set(t.family, a);
   }
-  return { tails, familyShare: new Map([...agg].map(([f, a]) => [f, a.s / a.n] as const)) };
+  return {
+    tails,
+    familyShare: new Map([...agg].map(([f, a]) => [f, a.s / a.n] as const)),
+    band: fleet.band,
+  };
 }
 
 // ============================================================================

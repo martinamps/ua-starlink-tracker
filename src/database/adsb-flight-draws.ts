@@ -31,6 +31,13 @@ export interface AdsbFlightDraw {
   tail_number: string;
   first_seen: number;
   last_seen: number;
+  /** Where the sweep saw the tail on the ground just before and after; null
+   * where nobody did, and absent where the reader didn't select them. */
+  origin?: string | null;
+  destination?: string | null;
+  /** When it was first seen on the ground at `destination`: a through
+   * flight's draw runs on to its last leg, this ends its first. */
+  landed_at?: number | null;
 }
 
 export interface AdsbFlightSighting {
@@ -312,7 +319,7 @@ export function getAdsbFlightDraws(db: Database, sinceTs: number): AdsbFlightDra
   if (!hasDrawsTable(db)) return [];
   return db
     .query(
-      `SELECT flight_number, tail_number, first_seen, last_seen
+      `SELECT flight_number, tail_number, first_seen, last_seen, origin, destination, landed_at
        FROM adsb_flight_draws WHERE first_seen >= ?`
     )
     .all(sinceTs) as AdsbFlightDraw[];

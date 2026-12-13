@@ -41,11 +41,16 @@ import { listingTimes } from "../database/outlook";
 import { createReaderFactory } from "../database/reader";
 import { programmeRoster } from "../database/roster";
 import { DAY_SEC, unixNow } from "../database/sql/windows";
-import { GAUGES, metrics, normalizeAirlineTag } from "../observability/metrics";
+import {
+  GAUGES,
+  metrics,
+  normalizeAirlineTag,
+  normalizeSightingOutcome,
+} from "../observability/metrics";
 import { type JobHandle, type JobStampStore, startJob } from "../utils/job-runner";
-import { info } from "../utils/logger";
+import { info, error as logError } from "../utils/logger";
 import { sleep } from "../utils/sleep";
-import { type ReplayedOdds, oddsReplay } from "./starlink-predictor";
+import { type ReplayedOdds, oddsReplay, sightingTally } from "./starlink-predictor";
 
 /** Days before the departure's day that the odds are priced. */
 export const CALIBRATION_HORIZONS = [3, 7, 14, 21] as const;
@@ -538,6 +543,18 @@ export async function runOddsCalibration(
   }
   for (const line of formatRawLines(airline, run.departures)) info(line);
   for (const l of run.labels ?? []) info(formatLabelLine(airline, l));
+  try {
+    const sightings = sightingTally(createReaderFactory(db)(airline), now);
+    info(`odds calibration ${airline}: leg sightings ${JSON.stringify(sightings)}`);
+    for (const [outcome, value] of Object.entries(sightings)) {
+      metrics.gauge(GAUGES.ADSB_DRAWS_LEG_MATCH, value, {
+        airline: tag,
+        outcome: normalizeSightingOutcome(outcome),
+      });
+    }
+  } catch (err) {
+    logError("odds calibration: leg sightings tally failed", err);
+  }
   return run;
 }
 

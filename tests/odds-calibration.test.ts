@@ -132,7 +132,8 @@ describe("odds calibration: the replay", () => {
     for (let d = 6; d >= 1; d--) {
       const t = today - d * DAY_SEC + 8 * 3600;
       const date = new Date(t * 1000).toISOString().slice(0, 10);
-      log.run(date, `N${1000 + ((d * FLIGHTS * 37) % TAILS)}`, t, t + 5400, t - DAY_SEC, t);
+      // A block the seeded three-hour sightings fit from above too.
+      log.run(date, `N${1000 + ((d * FLIGHTS * 37) % TAILS)}`, t, t + 12600, t - DAY_SEC, t);
     }
     const reader = createReaderFactory(db)("UA");
     const served = predictLegOrFlight(reader, "UA100", null, null, now);
