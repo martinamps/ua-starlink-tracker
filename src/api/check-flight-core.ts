@@ -96,6 +96,7 @@ import {
   matchesLocalDate,
   throughLegsOnFlightDate,
 } from "../utils/airport-tz";
+import { inFlyingOrder } from "../utils/leg-order";
 import {
   type FallbackSegment,
   STORED_SIGHTING_MAX_AGE_SEC,
@@ -343,13 +344,11 @@ export type AnsweredVerdict =
     }
   | QatarVerdict;
 
-/** Equipped rows merged for display, departure_time ascending. */
+/** Equipped rows merged for display, in the order they fly. */
 export function scheduledFlights(
   verdict: Extract<FlightVerdict, { kind: "scheduled" }>
 ): FlightAssignmentRow[] {
-  return [...verdict.verified, ...verdict.unverified].sort(
-    (a, b) => a.departure_time - b.departure_time
-  );
+  return inFlyingOrder([...verdict.verified, ...verdict.unverified]);
 }
 
 /** Response-facing confidence label for firm-yes verdicts. */
@@ -1400,7 +1399,7 @@ export function flightDayLegs(
     window.end
   );
   const unequipped = unequippedAll.filter((u) => unequippedOn.has(u));
-  for (const r of [...rows].sort((a, b) => a.departure_time - b.departure_time)) {
+  for (const r of inFlyingOrder(rows)) {
     add(r.departure_airport, r.arrival_airport, {
       departure_time: r.departure_time,
       tail: r.tail_number,
@@ -1440,7 +1439,7 @@ export function flightDayLegs(
           }
     );
   }
-  return [...legs.values()];
+  return inFlyingOrder(legs.values());
 }
 
 /** How far past the asked date a held leg still says what the number flies. */
@@ -1675,8 +1674,16 @@ async function verdictFromRows(
   }
 
   if (verified.length > 0 || unverified.length > 0) {
+    // The rows come in the reader's order (the schedule by when each plane
+    // was read, the log newest first); the yes lists its legs as they fly.
     return {
-      verdict: { kind: "scheduled", window, normalized, verified, unverified },
+      verdict: {
+        kind: "scheduled",
+        window,
+        normalized,
+        verified: inFlyingOrder(verified),
+        unverified: inFlyingOrder(unverified),
+      },
       segments: null,
     };
   }
@@ -2247,7 +2254,7 @@ function otherLegsOf<T>(
     seen.add(key(t));
     legs.push({ origin, destination: arr(t), ...d });
   }
-  return legs;
+  return inFlyingOrder(legs);
 }
 
 function legResolution<T>(
@@ -2421,11 +2428,9 @@ export function legPrefix(verdict: { normalized: string; leg?: LegResolution }):
   return isScopedMatch(verdict.leg) ? `${legSubject(verdict)}: ` : "";
 }
 
-// Every leg we see the number flying, by departure.
+// Every leg we see the number flying, in the order they fly.
 const flownLegs = (l: LegResolution): OtherLeg[] =>
-  [...l.otherLegs, ...(l.liveLegs ?? [])].sort(
-    (a, b) => (a.departure_time ?? 0) - (b.departure_time ?? 0)
-  );
+  inFlyingOrder([...l.otherLegs, ...(l.liveLegs ?? [])]);
 
 // "RDU → ORD → IAH" when the legs connect, else "SFO → DEN, LAX → ORD".
 function routeChain(legs: OtherLeg[]): string {

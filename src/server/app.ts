@@ -499,6 +499,7 @@ import {
   lateListingDays,
   ownChartPace,
 } from "../utils/install-rate";
+import { flyingOrder } from "../utils/leg-order";
 import { createLogThrottle } from "../utils/log-throttle";
 import { error as logError, info as logInfo, warn as logWarn } from "../utils/logger";
 import {
@@ -5857,10 +5858,8 @@ export function shownNoticeLegs(
   }
   for (const l of dated.dayLegs ?? [])
     put(l.origin, l.destination, l.tail, null, l.starlink, l.departure_time);
-  return [...legs.values()].sort(
-    (x, y) =>
-      (x.departure_time ?? Number.MAX_SAFE_INTEGER) - (y.departure_time ?? Number.MAX_SAFE_INTEGER)
-  );
+  const asLeg = (l: NoticeLeg) => ({ ...l, origin: l.dep, destination: l.arr });
+  return [...legs.values()].sort((x, y) => flyingOrder(asLeg(x), asLeg(y)));
 }
 
 /**

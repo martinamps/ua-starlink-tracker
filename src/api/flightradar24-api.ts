@@ -6,6 +6,7 @@
 import { unixNow } from "../database/sql/windows";
 import { COUNTERS, flightAirlineTag, metrics, normalizeAirlineTag } from "../observability";
 import type { Flight } from "../types";
+import { flyingOrder } from "../utils/leg-order";
 import { info, warn } from "../utils/logger";
 import { sleep } from "../utils/sleep";
 import { fr24Fetch } from "./fr24-browser-transport";
@@ -474,7 +475,7 @@ export class FlightRadar24API {
             });
           }
 
-          return out.sort((a, b) => a.departure_time - b.departure_time);
+          return out.sort(flyingOrder);
         },
         {
           airline,
