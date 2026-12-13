@@ -154,6 +154,14 @@ import {
   untrackedAirlineInfo,
 } from "../airlines/untracked-airline";
 import {
+  type AnswerPage,
+  apiPageField,
+  flightAnswerPage,
+  hubRouteAnswerPage,
+  plannerAnswerPage,
+  routeAnswerPage,
+} from "../api/answer-page";
+import {
   type LegParse,
   type LegQuery,
   type LegResolution,
@@ -195,7 +203,12 @@ import {
   withLeg,
   withLegNote,
 } from "../api/check-flight-core";
-import { buildHubRouteBoard, hubRouteAirlines, hubRouteHasData } from "../api/hub-route-board";
+import {
+  buildHubRouteBoard,
+  hubRouteAirlines,
+  hubRouteBoardIndexable,
+  hubRouteHasData,
+} from "../api/hub-route-board";
 import { latestFlights, oddsFromLatestFlights } from "../api/latest-flights";
 import { type LookupAsker, asLookupAsker, lookupShareKey } from "../api/lookup-budget";
 import {
@@ -222,6 +235,7 @@ import {
   type RouteFlightBoard,
   buildRouteFlightBoard,
   routeBoardDateOk,
+  routePageIndexable,
 } from "../api/route-flights";
 import { routeNextFor } from "../api/route-next";
 import { clientScriptResponse } from "../client/bundle";
@@ -1343,9 +1357,15 @@ const apiFleetSummary: Handler = ({ getReader }) => {
   return json({ airlines, generatedAt: new Date().toISOString() }, { cache: CACHE.fiveMinutes });
 };
 
-const apiRoutes: Handler = ({ reader }) => {
+const apiRoutes: Handler = ({ reader, tenant, site }) => {
   const schedule = reader.getRouteStarlinkSchedule();
-  return json(schedule, { cache: CACHE.fiveMinutes });
+  const cfg = tenantConfig(tenant);
+  // Additive: each pair's route page, where one serves.
+  const rows = schedule.rows.map((r) => ({
+    ...r,
+    page: cfg ? apiPageField(site, routeAnswerPage(cfg, reader, r.origin, r.destination)) : null,
+  }));
+  return json({ ...schedule, rows }, { cache: CACHE.fiveMinutes });
 };
 
 const QATAR_CLASS_WIFI: Record<QatarLeg["klass"], string | null> = {
@@ -1981,7 +2001,7 @@ const apiCheckAnyFlight: Handler = async ({ req, url, reader, getReader, tenant 
 const currentCode = (code: string | null): string | null =>
   code ? currentAirportCode(code) : null;
 
-const apiCompareRoute: Handler = ({ url, getReader, tenant }) => {
+const apiCompareRoute: Handler = ({ url, getReader, tenant, site }) => {
   const guard = hubOnly({ tenant, url });
   if (guard) return guard;
 
@@ -1996,22 +2016,32 @@ const apiCompareRoute: Handler = ({ url, getReader, tenant }) => {
     return jsonError(400, "Origin and destination must differ");
   }
 
-  const results = compareRoute(getReader, origin, destination);
+  // The pair's flight-by-flight page, where one serves.
+  const flightsPage =
+    airportTimezone(origin) &&
+    airportTimezone(destination) &&
+    hubRouteHasData(getReader, origin, destination)
+      ? `/routes/${origin}-${destination}`
+      : null;
+  // Additive `page` on each airline: the pair's route page on its own site.
+  const results = compareRoute(getReader, origin, destination).map((r) => {
+    const cfg = AIRLINES[r.airline as AirlineCode];
+    const page = cfg ? routeAnswerPage(cfg, getReader(cfg.code), origin, destination) : null;
+    return { ...r, page: apiPageField(site, page) };
+  });
   return json({
     origin,
     destination,
     results,
-    // The pair's flight-by-flight page, where one serves.
-    flights_page:
-      airportTimezone(origin) &&
-      airportTimezone(destination) &&
-      hubRouteHasData(getReader, origin, destination)
-        ? `/routes/${origin}-${destination}`
-        : null,
+    flights_page: flightsPage,
+    // The same page under the key every route and flight answer uses, where
+    // it also indexes: the compare box links any page that serves, an answer
+    // only one search was not told to skip.
+    page: apiPageField(site, hubRouteAnswerPage(getReader, origin, destination)),
   });
 };
 
-const apiPredictFlight: Handler = ({ req, url, reader, getReader, tenant }) => {
+const apiPredictFlight: Handler = ({ req, url, reader, getReader, tenant, site }) => {
   const flightNumber = url.searchParams.get("flight_number");
   if (!flightNumber) {
     return jsonError(400, "Missing flight_number");
@@ -2023,6 +2053,12 @@ const apiPredictFlight: Handler = ({ req, url, reader, getReader, tenant }) => {
   );
   if (carrier instanceof Response) return carrier;
   const { cfg } = carrier;
+  // Additive: the flight's undated answer page (this ask takes no date).
+  const page = () =>
+    apiPageField(
+      site,
+      flightAnswerPage(cfg, carrier.reader, ensureAirlinePrefix(cfg, flightNumber), null)
+    );
   // Same shape gate resolveFlightVerdict applies — /api/predict-flight had none,
   // so UA4680A and UA00004680 returned a fleet prior for a non-flight-number.
   if (!isPlausibleFlightNumber(cfg, ensureAirlinePrefix(cfg, flightNumber))) {
@@ -2044,6 +2080,7 @@ const apiPredictFlight: Handler = ({ req, url, reader, getReader, tenant }) => {
       ...(answer.kind === "penetration" ? { probability: answer.pen.pct } : {}),
       confidence: "type",
       message: describeCarrierPrediction(cfg, answer),
+      page: page(),
     });
   }
   const pred = predictLegOrFlight(carrier.reader, ensureAirlinePrefix(cfg, flightNumber));
@@ -2061,6 +2098,7 @@ const apiPredictFlight: Handler = ({ req, url, reader, getReader, tenant }) => {
     method: pred.method,
     n_observations: pred.n_observations,
     n_recent_observations: pred.n_recent_observations,
+    page: page(),
   });
 };
 
@@ -2160,7 +2198,7 @@ function logSlowPlan(
  */
 type PlanRouteAnswer =
   | { status: 400 | 404; error: string }
-  | { body: Record<string, unknown>; settled: boolean };
+  | { body: Record<string, unknown>; settled: boolean; page?: AnswerPage | null };
 
 /** What a plan is asked for. Each caller names these itself: nothing else in
  * an address reaches the plan. */
@@ -2232,6 +2270,14 @@ function planRouteAnswer(
     };
   }
   if (from === to) return { status: 400, error: "Origin and destination must differ" };
+  // The planner's own search for this trip, for /api/plan-route's `page`.
+  const page = plannerAnswerPage(
+    cfg,
+    reader,
+    from,
+    to,
+    dateParam && routeBoardDateOk(dateParam) ? dateParam : null
+  );
   // The itinerary planner runs on the flight-history model. Model-less
   // tenants get the registry route answer as prose (additive `message`
   // field; itineraries stays [] so the page's empty-state contract holds).
@@ -2244,7 +2290,7 @@ function planRouteAnswer(
           `Route predictions for ${cfg.name} are determined by aircraft type`,
           cfg.rollout.phaseNote
         );
-    return { body: { origin, destination, itineraries: [], message }, settled: true };
+    return { body: { origin, destination, itineraries: [], message }, settled: true, page };
   }
   // An optional travel date lets same-day confirmed assignments seed the legs.
   const targetDateUnix =
@@ -2265,13 +2311,14 @@ function planRouteAnswer(
   // as the plan itself read it.
   const baseline = plan.baseline;
   if (itineraries.length > 0) {
-    return { body: { origin, destination, itineraries, baseline }, settled: true };
+    return { body: { origin, destination, itineraries, baseline }, settled: true, page };
   }
   // Additive: why nothing is offered.
   const message = plan.empty ? emptyPlanMessage(plan.empty, to) : undefined;
   return {
     body: { origin, destination, itineraries, baseline, ...(message ? { message } : {}) },
     settled: true,
+    page,
   };
 }
 
@@ -2291,7 +2338,12 @@ const apiPlanRoute: Handler = (ctx) => {
     date: params.get("date"),
     maxStops: planMaxStops(params.get("max_stops")),
   });
-  return "error" in answer ? jsonError(answer.status, answer.error) : json(answer.body);
+  if ("error" in answer) return jsonError(answer.status, answer.error);
+  // Additive, on a plan made: the planner page that answers the same search,
+  // where one serves. An airport not on record plans nothing, and its answer
+  // keeps its five keys.
+  if (!answer.settled) return json(answer.body);
+  return json({ ...answer.body, page: apiPageField(ctx.site, answer.page ?? null) });
 };
 
 /**
@@ -2375,7 +2427,7 @@ function recordRouteFlightsView(
  * Every nonstop on a pair with its Starlink odds, typical departure, usual
  * aircraft and any assigned tail. DB only; additive, not a pinned contract.
  */
-const apiRouteFlights: Handler = ({ url, reader, tenant }) => {
+const apiRouteFlights: Handler = ({ url, reader, tenant, site }) => {
   const cfg = tenantConfig(tenant);
   if (!cfg) return jsonError(404, "Not found");
   const origin = currentCode(normalizeAirportCode(url.searchParams.get("origin")));
@@ -2400,7 +2452,9 @@ const apiRouteFlights: Handler = ({ url, reader, tenant }) => {
             f.history ? { ...f, history: { ...f.history, recent: undefined } } : f
           ),
         };
-  return json(body, { cache: CACHE.fiveMinutes });
+  // Additive: the pair's route page, on the board's date when one was asked.
+  const page = apiPageField(site, routeAnswerPage(cfg, reader, origin, destination, date));
+  return json({ ...body, page }, { cache: CACHE.fiveMinutes });
 };
 
 /**
@@ -7044,9 +7098,7 @@ const routePlannerPage: Handler = (ctx) => {
     // Nor does a pair with an end nobody placed by hand: no table holds it and
     // the page can name neither the place nor its local time, or only the
     // register does, under a name nobody checked (the sitemap's rule again).
-    const indexable =
-      isHandPlacedAirportPair(parsed.origin, parsed.destination) &&
-      (board.flights.length > 0 || ctx.reader.routeIsRecent(parsed.origin, parsed.destination));
+    const indexable = routePageIndexable(ctx.reader, parsed.origin, parsed.destination, board);
     return renderSubPage(
       ctx,
       RoutePage,
@@ -8281,9 +8333,7 @@ const hubRoutePage: Handler = (ctx) => {
     n > 0
       ? `${fmt(n)} nonstop${n === 1 ? "" : "s"} from ${pair} on ${names.join(", ")}, each with its Starlink Wi-Fi odds and the plane when it is assigned.`
       : `Nonstops from ${pair} across airlines, each with its Starlink Wi-Fi odds.`;
-  // Indexed on the airline route pages' rule: rows on the board, and both
-  // ends placed by hand.
-  const indexable = n > 0 && isHandPlacedAirportPair(origin, destination);
+  const indexable = hubRouteBoardIndexable(board);
   return renderSubPage(
     ctx,
     HubRouteBoardPage,

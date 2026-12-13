@@ -267,6 +267,11 @@ const SCHEMAS: Record<string, Schema> = {
       n_observations: int(),
       n_recent_observations: int(),
       message: str("Set where the airline is answered by aircraft type."),
+      page: orNull(
+        str(
+          "The flight's answer page: a path on this host, or the full address on the airline's own site."
+        )
+      ),
     },
     ["flight_number", "confidence"]
   ),
@@ -339,6 +344,7 @@ const SCHEMAS: Record<string, Schema> = {
       message: str(
         "Why nothing is offered, or the answer in words for an airline without a flight-history model."
       ),
+      page: orNull(str("This host's route planner, searching the same trip.")),
     },
     ["origin", "destination", "itineraries"]
   ),
@@ -402,6 +408,7 @@ const SCHEMAS: Record<string, Schema> = {
       flights: arr(ref("RouteFlight")),
       note: str(),
       utc_times: bool("Present only when every clock time on the board is UTC."),
+      page: orNull(str("This host's route page for the pair, on the date asked.")),
     },
     ["origin", "destination", "airline", "date", "nonstop", "flights", "note"]
   ),
@@ -432,12 +439,18 @@ const SCHEMAS: Record<string, Schema> = {
             hi: num(),
             breakdown: arr(obj({})),
             reason: str(),
+            page: orNull(str("The pair's route page on that airline's own site.")),
           },
           ["airline", "name", "kind", "probability", "reason"]
         ),
         "Best odds first; empty when no airline has data on the pair."
       ),
       flights_page: orNull(str("The pair's flight-by-flight page on the hub, where one serves.")),
+      page: orNull(
+        str(
+          "The same page as `flights_page`, where search also indexes it: a pair with nothing this week, or an airport only the register places, has none."
+        )
+      ),
     },
     ["origin", "destination", "results", "flights_page"]
   ),
@@ -453,6 +466,7 @@ const SCHEMAS: Record<string, Schema> = {
               "Distinct marketed flight numbers; a regional codeshare's operating spelling is the same number."
             ),
             next_departure: int(UNIX),
+            page: orNull(str("This host's route page for the pair.")),
           },
           ["origin", "destination", "departures", "flight_numbers", "next_departure"]
         )
