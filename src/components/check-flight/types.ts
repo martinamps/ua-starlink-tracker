@@ -1,5 +1,12 @@
 import type { LatestFlight } from "../../api/latest-flights";
-import type { AssignedLeg, CheckFlightBody, DayLeg, RouteNext } from "../../client/flight-answer";
+import type {
+  AssignedLeg,
+  CheckFlightBody,
+  DayLeg,
+  RouteDropped,
+  RouteNext,
+} from "../../client/flight-answer";
+import type { RouteUnread } from "../../observability/view-words";
 import type { TypeOutlookRef } from "../outlook-copy";
 
 export interface FlightRouteFact {
@@ -256,6 +263,10 @@ export interface DatedAnswer {
   /** Routes with flights likely to have Starlink, for the line under a no or
    * odds answer (src/api/route-next.ts); pages only, absent where none has one. */
   routeNext?: RouteNext[];
+  /** Routes read for that line and left out, with why; absent where none was. */
+  routeDropped?: RouteDropped[];
+  /** Why no route was read for the line; absent where they were read. */
+  routeUnread?: RouteUnread;
 }
 
 /** "gained"/"lost" when one side is known to have Starlink and the other known

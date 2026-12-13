@@ -41,6 +41,41 @@ export type RouteLineAction = (typeof ROUTE_LINE_ACTIONS)[number];
 export const ROUTE_LINE_ANSWERS = ["no", "odds"] as const;
 export type RouteLineAnswer = (typeof ROUTE_LINE_ANSWERS)[number];
 
+/**
+ * Why a dated no or odds answer drew no route line, sent as the answer's
+ * view's third word ("answer no passed") and counted as its `reason` tag. An
+ * answer that drew the line sends none (its `next shown` says so).
+ * `off`: the site has no route planner. `flown`: the date's flown panel
+ * stands in for the card. `passed`: the date is over at the origin. `far`:
+ * the date is past the route board's window. `failed`: reading the routes
+ * threw. `no_route`: the answer has no route to read (no leg, no schedule).
+ * `unlisted`: the route has no flights on record. `none_likely`: the route
+ * has no other flight rated likely. `not_better`: it has some, none beating
+ * the answer's own odds. `other_route`: the no names a plane on a route the
+ * page didn't read (a re-check found another plane).
+ * "answer likely none_likely" (25 bytes) fits the beacon's 32.
+ */
+export const ROUTE_LINE_MISSES = [
+  "off",
+  "flown",
+  "passed",
+  "far",
+  "failed",
+  "no_route",
+  "unlisted",
+  "none_likely",
+  "not_better",
+  "other_route",
+] as const;
+export type RouteLineMiss = (typeof ROUTE_LINE_MISSES)[number];
+
+/** Why the server read no route for the line at all: the date is past the
+ * route board's window, or the read threw. */
+export type RouteUnread = Extract<RouteLineMiss, "far" | "failed">;
+
+/** Why the server dropped one route it read. */
+export type RouteDropReason = Extract<RouteLineMiss, "unlisted" | "none_likely">;
+
 /** The Chrome extension line beside a United flight answer, on a desktop
  * browser: `shown` once the answer it sits beside is counted as looked at,
  * `opened` its store link followed. "ext opened" fits the beacon's 16 bytes. */

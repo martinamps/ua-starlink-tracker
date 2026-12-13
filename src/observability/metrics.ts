@@ -126,6 +126,11 @@
  *                    (normalizeHomeStepWord)                             (7)
  *   answer:          flight_answer.view: yes | no | likely | unknown |
  *                    not_found (normalizeAnswerKind)                     (5)
+ *   reason:          flight_answer.view only on a dated no or likely
+ *                    answer that drew no route line: off | flown |
+ *                    passed | far | failed | no_route | unlisted |
+ *                    none_likely | not_better | other_route
+ *                    (normalizeRouteLineMiss)                           (10)
  *   via:             plan.view: link | form (normalizePlanVia)           (2)
  *   found:           plan.view: found | none (normalizePlanFound)        (2)
  *   part:            fleet_page.view: fleet | hangar | likely (normalizeFleetPart) (3)
@@ -185,8 +190,10 @@ import {
   type PlanVia,
   ROUTE_LINE_ACTIONS,
   ROUTE_LINE_ANSWERS,
+  ROUTE_LINE_MISSES,
   type RouteLineAction,
   type RouteLineAnswer,
+  type RouteLineMiss,
   SCREEN_WIDTHS,
   type ScreenWidth,
 } from "./view-words";
@@ -1346,6 +1353,12 @@ export function normalizeRouteLineAnswer(raw: string | null | undefined): RouteL
   return ROUTE_LINE_ANSWERS.find((a) => a === raw) ?? null;
 }
 
+// flight_answer.view's `reason` (server/view-count.ts): why a dated no or odds
+// answer drew no route line, a word a browser sends; any other is refused.
+export function normalizeRouteLineMiss(raw: string | null | undefined): RouteLineMiss | null {
+  return ROUTE_LINE_MISSES.find((m) => m === raw) ?? null;
+}
+
 // flight_answer.extension_line (server/view-count.ts): a word a browser sends.
 export function normalizeExtensionLineAction(
   raw: string | null | undefined
@@ -1869,7 +1882,10 @@ export const COUNTERS = {
   //   answer that is not a dated one: undated (the undated flight page's
   //   verdict) or recent (a "Your flights" row on a homepage, one per row).
   //   A dated answer carries no surface, so its series reads as before those
-  //   two were counted. Sent by our own script once per view, wherever the
+  //   two were counted. A dated no or likely answer on an airline site that
+  //   drew no route line also carries reason (RouteLineMiss: why not); one
+  //   that drew it carries none, and its route_line{action:shown} says so.
+  //   Sent by our own script once per view, wherever the
   //   answer was drawn: the dated page, with or without its live re-check,
   //   and the hub's form. Never for a preload, a reload or a step back.
   //   Never the flight, the date or the page.
