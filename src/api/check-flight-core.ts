@@ -96,7 +96,7 @@ import {
   matchesLocalDate,
   throughLegsOnFlightDate,
 } from "../utils/airport-tz";
-import { inFlyingOrder } from "../utils/leg-order";
+import { inFlyingOrder, legsInFlyingOrder } from "../utils/leg-order";
 import {
   type FallbackSegment,
   STORED_SIGHTING_MAX_AGE_SEC,
@@ -1775,12 +1775,14 @@ async function verdictFromRows(
 
   if (nonStarlink.length > 0) {
     const unchecked = live.filter((s) => s.hasStarlink === null);
+    // A no names its first row's leg and plane: the first leg flown, each leg
+    // still led by the plane the reader read last for it.
     return {
       verdict: {
         kind: "scheduled_no",
         window,
         normalized,
-        flights: nonStarlink,
+        flights: legsInFlyingOrder(nonStarlink),
         fr24Error,
         ...(unchecked.length > 0 ? { unchecked } : {}),
       },
