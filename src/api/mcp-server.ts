@@ -160,6 +160,7 @@ import {
   normalizeAirportCode,
   otherLegNote,
   parseLegQuery,
+  plannerStoredNo,
   recordLegScope,
   recordFlightLookup as recordLookupResult,
   recordPrediction as recordPredictionPoint,
@@ -2046,6 +2047,7 @@ function buildAlternativesBlock(
       maxStops: 2,
       maxItineraries: 3,
       targetDateUnix,
+      storedNo: plannerStoredNo(cfg, reader),
     });
     const its = plan.itineraries
       .filter(
@@ -2604,6 +2606,7 @@ function toolPlanStarlinkItinerary(
     maxItineraries: maxResults,
     maxStops,
     targetDateUnix,
+    storedNo: plannerStoredNo(cfg, reader),
   });
 
   // Itinerary planning is graph-search prediction; map coverage to confidence

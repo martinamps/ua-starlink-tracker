@@ -93,6 +93,7 @@ import { airportWithCode } from "../utils/airport-places";
 import {
   airportTimezone,
   flightDateWindow,
+  icaoToIata,
   localDateISO,
   matchesLocalDate,
   zonedWallTimeSec,
@@ -3659,6 +3660,32 @@ export interface PlanOptions {
   targetDateUnix?: number;
   /** Time budget + 2-stop gain rule; defaults to ENFORCE_ITINERARY_TIME_BUDGET. */
   enforceTimeBudget?: boolean;
+  /**
+   * The dated flight check's own read of a verified no (check-flight-core's
+   * plannerStoredNo). Without it a dated plan never reads a nonstop's plane
+   * as one without Starlink.
+   */
+  storedNo?: StoredNoOn;
+}
+
+/**
+ * The planes a dated flight check reads on a number that day with no lookup
+ * made, each with whether it has Starlink (check-flight-core's
+ * plannerStoredNo), or null where it reads none. `hasStarlink` is false only
+ * for a plane verified without Starlink. The planner sits below the check, so
+ * the check's layer passes its rule in rather than the planner re-deriving it.
+ */
+export type StoredNoOn = (
+  flightNumber: string,
+  date: string,
+  nowSec: number
+) => readonly StoredNoLeg[] | null;
+
+export interface StoredNoLeg {
+  tail_number: string;
+  origin: string;
+  destination: string;
+  hasStarlink: boolean | null;
 }
 
 /**
@@ -3806,24 +3833,27 @@ export function planRoute(
     }
     return pred;
   };
-  let tripLegs: RouteFlightLeg[] | null = null;
+  const storedNoMemo = new Map<string, readonly StoredNoLeg[] | null>();
   const nonstopOnDay: NonstopOnDay = (slotFlight, flight, hist, date) => {
     const pred = datedOdds(hist, flight, orig, dest, date);
     const fleet = confirmedOn(date).get(edgeKey(slotFlight, orig, dest));
     if (fleet) return { pred: confirmedOdds(pred, fleet), basis: "starlink" };
-    // The route board's plane for the day: the tail logged last on it.
-    tripLegs ??= loggedNonstopLegs(reader, orig, dest);
-    let leg: RouteFlightLeg | undefined;
-    for (const l of tripLegs) {
-      if (l.flight_number !== slotFlight || l.dep_date !== date) continue;
-      if (!leg || l.last_seen > leg.last_seen) leg = l;
-    }
-    if (leg && !leg.equipped) {
+    // A no only where the flight check for that number and day answers one on
+    // this leg: every plane it reads there verified without Starlink. A plane
+    // whose Wi-Fi was never verified keeps the usual odds.
+    const key = `${flight}|${date}`;
+    if (!storedNoMemo.has(key))
+      storedNoMemo.set(key, options.storedNo?.(flight, date, nowSec) ?? null);
+    const onLeg = (storedNoMemo.get(key) ?? []).filter(
+      (s) => icaoToIata(s.origin) === orig && icaoToIata(s.destination) === dest
+    );
+    const no = onLeg.every((s) => s.hasStarlink === false) ? onLeg[0] : undefined;
+    if (no) {
       const band = scopeBand(reader, flight);
       return {
         pred: { ...pred, probability: (1 - CONFIRMED_PROB[band]) * pred.probability },
         basis: "no_starlink",
-        tail: leg.tail_number,
+        tail: no.tail_number,
       };
     }
     return { pred, basis: pred === hist ? null : "projected" };
@@ -4625,8 +4655,8 @@ type NonstopDayBasis = "starlink" | "no_starlink" | "projected";
 
 /**
  * A nonstop's odds on one day, as its dated flight page reads them: with a
- * verified Starlink plane assigned, the confirmed tier; with our latest read
- * of the day on a plane without Starlink (the route board's "No Starlink"),
+ * verified Starlink plane assigned, the confirmed tier; where the flight
+ * check answers that day's plane as verified without Starlink (StoredNoOn),
  * only the chance of a swap onto one, the same measured swap rate; else its
  * logged odds with the installs expected by then. `slotFlight` is the number
  * as departure slots key it.
@@ -4670,7 +4700,7 @@ export interface RouteBaseline {
   /**
    * On a dated plan, what `probability` reads for that day besides the logged
    * days: "starlink", a verified Starlink plane is assigned; "no_starlink",
-   * our latest read has `tail`, a plane without Starlink, on it; "projected",
+   * the flight check reads `tail` on it, verified without Starlink; "projected",
    * the installs expected by then. Absent undated, and where the day changes
    * nothing.
    */

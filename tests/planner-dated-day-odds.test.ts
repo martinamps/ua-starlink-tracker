@@ -4,8 +4,10 @@
  *
  * - The nonstop every connection is measured against is weighed by its odds
  *   on the searched day: a verified Starlink plane assigned is the confirmed
- *   tier, our latest read of the day on a plane without Starlink leaves only
- *   the chance of a swap, and with neither it keeps its logged odds. A
+ *   tier, a plane the flight check reads that day as verified without
+ *   Starlink leaves only the chance of a swap, and with neither it keeps its
+ *   logged odds. A plane whose Wi-Fi was never verified, listed or not, is no
+ *   such no: the check answers the usual odds for it, and so does the plan. A
  *   connection confirmed on Starlink planes that day used to give way to a
  *   nonstop that is usually ~100% even when the nonstop's plane that day had
  *   none.
@@ -18,7 +20,7 @@
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
-import { resolveFlightVerdict, storedNoOn } from "../src/api/check-flight-core";
+import { plannerStoredNo, resolveFlightVerdict, storedNoOn } from "../src/api/check-flight-core";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import { buildRouteFlightBoard } from "../src/api/route-flights";
 import { renderResults } from "../src/client/route-planner";
@@ -38,6 +40,7 @@ import { flightDateWindow } from "../src/utils/airport-tz";
 import { addFleet, addPlane, jsonOf, makeFreshDb, mcpTool } from "./helpers";
 
 const UA = SITES.united.canonicalHost;
+const HUB = "airlinestarlinktracker.com";
 const now = unixNow();
 const dayStart = Math.floor(now / DAY_SEC) * DAY_SEC;
 const at = (day: number, hourUtc: number) => dayStart + day * DAY_SEC + hourUtc * 3600;
@@ -45,6 +48,12 @@ const isoDay = (t: number) => new Date(t * 1000).toISOString().slice(0, 10);
 const day = (n: number) => isoDay(now + n * DAY_SEC);
 const noonOf = (date: string) => flightDateWindow(date)!.mid;
 type Reader = ReturnType<ReturnType<typeof createReaderFactory>>;
+/** A dated plan as the app and the itinerary tool ask for it: with the check's own no. */
+const planOn = (reader: Reader, date: string) =>
+  planRoute(reader, "LAX", "ORD", {
+    targetDateUnix: noonOf(date),
+    storedNo: plannerStoredNo(AIRLINES.UA, reader),
+  });
 
 function logged(
   db: Database,
@@ -93,6 +102,14 @@ function routeHistory(db: Database, fn: string, pair: [string, string], hours: n
 
 const STARLINK = ["N101UA", "N102UA", "N103UA", "N104UA"];
 const VIASAT = ["N201UA", "N202UA", "N203UA"];
+/** On file, its Wi-Fi never read. */
+const UNREAD = "N301UA";
+/** In none of our tables. */
+const UNLISTED = "N999ZZ";
+/** On the Starlink list, its Wi-Fi never verified. */
+const LISTED_UNVERIFIED = "N401UA";
+
+type NonstopTomorrow = "no_starlink" | "starlink" | "unread" | "unlisted" | "listed_unverified";
 
 /**
  * LAX-ORD as #720 found it: UA600 flies a Starlink plane every logged day;
@@ -100,7 +117,7 @@ const VIASAT = ["N201UA", "N202UA", "N203UA"];
  * its flights are on verified Starlink planes tomorrow. `nonstopTomorrow`
  * says what we hold for UA600's own plane tomorrow.
  */
-function seedLaxOrd(nonstopTomorrow: "no_starlink" | "starlink" | null): Database {
+function seedLaxOrd(nonstopTomorrow: NonstopTomorrow | null): Database {
   const db = makeFreshDb();
   for (const t of STARLINK) {
     addPlane(db, t, "Starlink", { aircraft: "Airbus A321-271NX" });
@@ -126,6 +143,14 @@ function seedLaxOrd(nonstopTomorrow: "no_starlink" | "starlink" | null): Databas
     logged(db, "UA600", "N201UA", at(1, 18), ["LAX", "ORD"], 4.2);
   } else if (nonstopTomorrow === "starlink") {
     scheduled(db, "UA600", "N103UA", at(1, 18), ["LAX", "ORD"], 4.2);
+  } else if (nonstopTomorrow === "unread") {
+    addFleet(db, UNREAD, "unknown", { aircraftType: "Boeing 757-224" });
+    logged(db, "UA600", UNREAD, at(1, 18), ["LAX", "ORD"], 4.2);
+  } else if (nonstopTomorrow === "unlisted") {
+    logged(db, "UA600", UNLISTED, at(1, 18), ["LAX", "ORD"], 4.2);
+  } else if (nonstopTomorrow === "listed_unverified") {
+    addPlane(db, LISTED_UNVERIFIED, null, { aircraft: "Boeing 757-224" });
+    logged(db, "UA600", LISTED_UNVERIFIED, at(1, 18), ["LAX", "ORD"], 4.2);
   }
   return db;
 }
@@ -165,7 +190,7 @@ describe("a dated plan weighs the nonstop by its odds that day", () => {
 
   test("tomorrow the nonstop reads only its swap chance, and the confirmed connection stays", () => {
     const usual = routeBaseline(reader, "LAX", "ORD")!;
-    const plan = planRoute(reader, "LAX", "ORD", { targetDateUnix: noonOf(tomorrow) });
+    const plan = planOn(reader, tomorrow);
     const base = plan.baseline!;
     expect(base.flight_number).toBe("UA600");
     expect(base.on_date).toEqual({ date: tomorrow, basis: "no_starlink", tail: "N201UA" });
@@ -239,7 +264,7 @@ describe("a nonstop with nothing held for that day keeps its logged odds", () =>
 
   test("its day odds are its usual ~100%, which beat the connection confirmed at 95%", async () => {
     const usual = routeBaseline(reader, "LAX", "ORD")!;
-    const plan = planRoute(reader, "LAX", "ORD", { targetDateUnix: noonOf(tomorrow) });
+    const plan = planOn(reader, tomorrow);
     expect(plan.baseline!.probability).toBe(usual.probability);
     expect(plan.baseline && "on_date" in plan.baseline).toBe(false);
     expect(plan.empty?.kind).toBe("nonstop_better");
@@ -262,6 +287,74 @@ describe("a nonstop with nothing held for that day keeps its logged odds", () =>
   });
 });
 
+/**
+ * The plane logged on the nonstop tomorrow has never had its Wi-Fi verified:
+ * the flight check answers no no for it, so the plan keeps the nonstop at its
+ * usual odds rather than calling the plane one without Starlink.
+ */
+describe("a nonstop on a plane whose Wi-Fi was never verified that day keeps its usual odds", () => {
+  const tomorrow = day(1);
+  const cases: { name: string; seed: NonstopTomorrow; tail: string }[] = [
+    { name: "on file, Wi-Fi never read", seed: "unread", tail: UNREAD },
+    { name: "in none of our tables", seed: "unlisted", tail: UNLISTED },
+    {
+      name: "on the Starlink list, unverified",
+      seed: "listed_unverified",
+      tail: LISTED_UNVERIFIED,
+    },
+  ];
+  for (const c of cases) {
+    describe(c.name, () => {
+      let reader: Reader;
+      let app: ReturnType<typeof createApp>;
+
+      beforeAll(() => {
+        setAssignmentFetcher(async () => []);
+        const db = seedLaxOrd(c.seed);
+        reader = createReaderFactory(db)("UA");
+        app = createApp(db);
+      });
+      afterAll(() => setAssignmentFetcher(null));
+
+      test("the plan keeps the nonstop at its usual odds, and the check calls it no no", async () => {
+        const usual = routeBaseline(reader, "LAX", "ORD")!;
+        const plan = planOn(reader, tomorrow);
+        expect(plan.baseline!.flight_number).toBe("UA600");
+        expect(plan.baseline!.probability).toBe(usual.probability);
+        expect(plan.baseline!.on_date?.basis).not.toBe("no_starlink");
+        expect(plan.empty?.kind).toBe("nonstop_better");
+        expect(storedNoOn(AIRLINES.UA, reader, "UA600", tomorrow, now)).toBeNull();
+
+        const check = (await jsonOf(
+          app,
+          `/api/check-any-flight?flight_number=UA600&date=${tomorrow}&origin=LAX&destination=ORD`,
+          HUB
+        )) as { hasStarlink: boolean | null };
+        expect(check.hasStarlink).not.toBe(false);
+      });
+
+      test("/api/plan-route and the itinerary tool book the nonstop, naming no plane", async () => {
+        const body = (await jsonOf(
+          app,
+          `/api/plan-route?origin=LAX&destination=ORD&date=${tomorrow}`,
+          UA
+        )) as { itineraries: Array<{ via: string[] }>; baseline: { on_date?: unknown } };
+        expect(body.itineraries.some((it) => it.via.join() === "SFO")).toBe(false);
+        expect(JSON.stringify(body.baseline)).not.toContain(c.tail);
+
+        const { text } = await mcpTool(app, UA, "plan_starlink_itinerary", {
+          origin: "LAX",
+          destination: "ORD",
+          date: tomorrow,
+        });
+        expect(text).toContain("Book the UA600 nonstop");
+        expect(text).not.toContain("which has no Starlink");
+        expect(text).not.toContain(c.tail);
+      });
+    });
+  }
+});
+
 describe("a nonstop on a verified Starlink plane that day", () => {
   let reader: Reader;
   const tomorrow = day(1);
@@ -271,7 +364,7 @@ describe("a nonstop on a verified Starlink plane that day", () => {
   });
 
   test("reads the confirmed tier, and the connection it beats is not offered", () => {
-    const plan = planRoute(reader, "LAX", "ORD", { targetDateUnix: noonOf(tomorrow) });
+    const plan = planOn(reader, tomorrow);
     const base = plan.baseline!;
     expect(base.on_date).toEqual({ date: tomorrow, basis: "starlink" });
     expect(base.probability).toBeGreaterThanOrEqual(0.95);
@@ -307,7 +400,7 @@ describe("a nonstop the planner flies, on a plane without Starlink that day", ()
   });
 
   test("dated its swap chance is under the leg floor: only the baseline names it", () => {
-    const plan = planRoute(reader, "LAX", "ORD", { targetDateUnix: noonOf(tomorrow) });
+    const plan = planOn(reader, tomorrow);
     const base = plan.baseline!;
     expect(base.on_date).toEqual({ date: tomorrow, basis: "no_starlink", tail: "N201UA" });
     expect(base.probability).toBeLessThan(0.3);
@@ -375,7 +468,7 @@ describe("a date ahead: planner, itinerary tool and board count the installs by 
   });
 
   test("each planned leg on that date reads the dated flight page's figure", async () => {
-    const plan = planRoute(reader, "LAX", "ORD", { targetDateUnix: noonOf(ahead) });
+    const plan = planOn(reader, ahead);
     const viaSfo = plan.itineraries.find((it) => it.via.join() === "SFO");
     expect(viaSfo).toBeDefined();
     for (const leg of viaSfo!.legs) {
