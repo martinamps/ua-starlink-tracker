@@ -130,6 +130,19 @@ const LOG_COLUMNS =
  */
 const FLAG_READ_AT = "COALESCE(starlink_read_at, last_seen)";
 
+/**
+ * Newest log row first: last seen, then first seen, as the rival tests and
+ * newestOnDeparture rank a departure's rows. Rows one pass logs share both
+ * stamps (every leg of the flight, a swap's two tails), so the key ends in the
+ * primary key: without it their order is whichever index SQLite walks, and the
+ * lead leg or the plane a tie names could change with the query plan. Reads
+ * that name a flight already walked the key; the whole-day reads walked the
+ * date index and so returned ties in logging order, which could disagree with
+ * the flight check's own read of the same departure.
+ */
+const newestLogRowFirst = (alias: string) =>
+  `${alias}.last_seen DESC, ${alias}.first_seen DESC, ${alias}.airline, ${alias}.flight_number, ${alias}.dep_date, ${alias}.departure_airport, ${alias}.tail_number`;
+
 export interface AssignmentLogRow {
   airline: string;
   flight_number: string;
@@ -663,7 +676,7 @@ export function getLoggedAircraft(
        FROM flight_assignment_log l
        WHERE ${a.sql} AND l.flight_number IN (${placeholders(variants)})
          ${depDate ? "AND l.dep_date = ?" : ""}
-       ORDER BY l.dep_date ASC, l.last_seen DESC, l.first_seen DESC`
+       ORDER BY l.dep_date ASC, ${newestLogRowFirst("l")}`
     )
     .all(
       ...scope.params,
@@ -729,7 +742,7 @@ export function getSightedAircraft(
   const listed = airlineIn(airlines, "_l.airline");
   const from = (table: string) =>
     `SELECT l.dep_date, l.departure_airport, l.arrival_airport, l.tail_number,
-            l.departure_time, l.starlink, l.last_seen, l.first_seen, l.airline,
+            l.departure_time, l.starlink, l.last_seen, l.first_seen, l.airline, l.flight_number,
             ${LOOKED_UP_SQL("l")} AS looked_up
      FROM ${table} l
      WHERE ${a.sql} AND l.flight_number IN (${placeholders(variants)}) AND l.dep_date >= ?`;
@@ -746,7 +759,7 @@ export function getSightedAircraft(
               ) AS aircraft_type,
               CASE WHEN ${tailEquippedSql("l.tail_number")} THEN 1 ELSE 0 END AS equipped
        FROM (${from("flight_assignment_log")} UNION ALL ${from("flown_assignments")}) l
-       ORDER BY l.dep_date DESC, l.departure_airport ASC, l.last_seen DESC, l.first_seen DESC`
+       ORDER BY l.dep_date DESC, l.departure_airport ASC, ${newestLogRowFirst("l")}`
     )
     .all(...scope.params, ...listed.params, ...part, ...part) as Array<
     Omit<SightedAircraft, "equipped" | "looked_up"> & { equipped: number; looked_up: number }
@@ -791,7 +804,7 @@ export function getLoggedDepartures(
       `SELECT l.flight_number, l.departure_airport, l.tail_number, l.last_seen, l.first_seen
        FROM flight_assignment_log l
        WHERE ${a.sql} AND l.dep_date = ?
-       ORDER BY l.last_seen DESC, l.first_seen DESC`
+       ORDER BY ${newestLogRowFirst("l")}`
     )
     .all(...a.params, depDate) as LoggedDepartureRow[];
   return rows.filter(printable);
@@ -916,7 +929,7 @@ function listedSightings(
              AND (n.last_seen > l.last_seen
                OR (n.last_seen = l.last_seen AND n.first_seen > l.first_seen)))
          AND NOT ${inModListingSql("sp", "_neg")}
-       ORDER BY l.last_seen DESC`
+       ORDER BY ${newestLogRowFirst("l")}`
     )
     .all(
       ...listed.params,
@@ -970,7 +983,7 @@ export function getFlaggedLogRows(
              AND o.last_seen > l.last_seen
              AND o.flight_number NOT IN (${placeholders(variants)})
          )
-       ORDER BY l.last_seen DESC`
+       ORDER BY ${newestLogRowFirst("l")}`
     )
     .all(...listed.params, ...a.params, ...variants, depDate, ...variants) as Array<
     FlightAssignmentRow & { logAirline: string }
@@ -1119,7 +1132,7 @@ export function getLoggedDepartureTimes(
        WHERE ${a.sql} AND l.flight_number IN (${placeholders(variants)})
          AND l.dep_date >= ? AND l.dep_date <= ?
          AND l.departure_time IS NOT NULL AND l.arrival_airport IS NOT NULL
-       ORDER BY l.dep_date ASC, l.last_seen DESC, l.first_seen DESC`
+       ORDER BY l.dep_date ASC, ${newestLogRowFirst("l")}`
     )
     .all(...a.params, ...variants, fromDate, toDate) as Array<{
     dep_date: string;
