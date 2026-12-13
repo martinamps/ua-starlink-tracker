@@ -6,7 +6,8 @@
 
 import { beforeAll, describe, expect, test } from "bun:test";
 import { trackingMethod } from "../src/airlines/published-count";
-import { AIRLINES, SITES } from "../src/airlines/registry";
+import { AIRLINES, SITES, lastUpdatedOwner, siteAirline } from "../src/airlines/registry";
+import { FLEET_SYNC_STAMP_SENTENCE } from "../src/components/methodology-page";
 import { createReaderFactory } from "../src/database/reader";
 import { createApp } from "../src/server/app";
 import { openSnapshot, req, sectionOf } from "./helpers";
@@ -112,6 +113,22 @@ describe("/methodology gating", () => {
     expect(text).toContain("United");
     expect(text).toContain("Citing this data");
     expect(text).toContain("starlink-stat");
+  });
+
+  test("the daily-sync sentence shows where the fleet sync stamps lastUpdated", async () => {
+    const served = Object.values(SITES).filter(
+      (s) => s.scope !== "ALL" && s.features.methodologyPage
+    );
+    for (const site of served) {
+      const { status, text } = await getText("/methodology", site.canonicalHost);
+      if (status !== 200) continue;
+      const fleetMeta = lastUpdatedOwner(siteAirline(site).code) === "fleet-meta";
+      expect(visibleText(text).includes(FLEET_SYNC_STAMP_SENTENCE), site.key).toBe(fleetMeta);
+    }
+    const alaska = await getText("/methodology", SITES.alaska.canonicalHost);
+    expect(visibleText(alaska.text)).toContain(FLEET_SYNC_STAMP_SENTENCE);
+    const united = await getText("/methodology", SITES.united.canonicalHost);
+    expect(visibleText(united.text)).not.toContain(FLEET_SYNC_STAMP_SENTENCE);
   });
 
   test("sitemap lists /methodology only where it serves", async () => {

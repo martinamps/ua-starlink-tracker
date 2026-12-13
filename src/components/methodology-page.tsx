@@ -1,5 +1,5 @@
 import type React from "react";
-import { type SiteConfig, siteAirline } from "../airlines/registry";
+import { type SiteConfig, lastUpdatedOwner, siteAirline } from "../airlines/registry";
 import { OPENAPI_PATH } from "../api/openapi";
 import { shopExitLinesPhrase } from "../database/shop-exit";
 import { type TailEvidenceInput, isEquipped, tailEvidence } from "../database/sql/equipped";
@@ -57,6 +57,10 @@ const DAY_MS = 24 * 3600 * 1000;
 export function cadenceWords(everyMs: number): string | null {
   return everyMs === DAY_MS ? "daily" : null;
 }
+
+/** Said under /api/data where the daily fleet sync owns lastUpdated. */
+export const FLEET_SYNC_STAMP_SENTENCE =
+  "On this site that time moves once a day, with our daily pull of the fleet list, so a time up to a day old is normal: the checks behind the Starlink count run all day.";
 
 // Source lists mirror what actually runs per airline (registry verifierBackend
 // + server.ts jobs) at the level the public README already describes — what we
@@ -424,6 +428,11 @@ export default function MethodologyPage({
             ), the fleet totals behind the headline percentage, the last-updated time, and upcoming
             flights for each of those aircraft. Read <code className="font-mono">lastUpdated</code>{" "}
             with the counts.
+            {/* Only the daily fleet sync stamps a fleet-meta airline's time, so
+                it nears a day old before the next sync while the checks behind
+                the count keep running; unsaid, readers and assistants comparing
+                sites take it for stale data. */}
+            {lastUpdatedOwner(cfg.code) === "fleet-meta" && ` ${FLEET_SYNC_STAMP_SENTENCE}`}
           </p>
           <p>
             The same aircraft with the date each was found, as a spreadsheet:{" "}
