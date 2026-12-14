@@ -549,6 +549,14 @@ describe("real daily routes the log caught once read regular, one-offs don't", (
     log("UA2307", MAINLINE[0], at(-2, 15.6), ["IAH", "SAP"], 2.4);
     for (let k = 5; k <= 18; k++) seen("UA2307", MAINLINE[k % 4], at(-k, 15.55), 2.6);
     cached("UA2307", ["IAH", "SAP"], 2.4, [-40, -2]);
+    // UA2410: Houston-Palmerola's shape, the number also flying a weekly
+    // Houston-Cancún five hours later that only the log knows: too far off by
+    // the clock to be the leg its sightings flew.
+    log("UA2410", MAINLINE[0], at(-2, 15.5), ["IAH", "XPL"], 2.75);
+    for (let k = 1; k <= 14; k++)
+      if (k !== 2) seen("UA2410", MAINLINE[k % 4], at(-k, 15.5) + 300, 2.75 * 0.95);
+    cached("UA2410", ["IAH", "XPL"], 2.75, [-70, -30, -2]);
+    log("UA2410", MAINLINE[1], at(-7, 20.5), ["IAH", "CUN"], 2.3);
     for (const s of UNVOUCHED) {
       cached(s.flight, s.pair, s.hours, [s.first, s.last]);
       if (s.also) cached(s.flight, s.also, 2.4, [s.first, s.last]);
@@ -750,6 +758,15 @@ describe("real daily routes the log caught once read regular, one-offs don't", (
 
   test("a leg only the log knows out of the same airport keeps a one-off seen once", () => {
     oneOff("UA2307", "IAH", "SAP");
+  });
+
+  test("a leg out of the same airport hours off by the clock leaves a daily route regular", () => {
+    const leg = predictLeg(reader(), "UA2410", "IAH", "XPL");
+    expect(leg?.basis).toBe("leg_history");
+    expect(leg?.n_observations).toBe(14);
+    const { row, route } = both("IAH", "XPL", "UA2410");
+    expect(row?.established).toBe(true);
+    expect(route?.established).toBe(true);
   });
 
   test("the daily tally names each one-day pair and what confirmed it", () => {
