@@ -70,6 +70,7 @@ import {
   type FleetRosterEntry,
   type GuideMark,
   type VerificationObservation as Observation,
+  type RouteEntryRow,
   type StarlinkEdgeRow,
   type SubfleetPenetration,
   type TypeProgress,
@@ -4800,10 +4801,12 @@ interface BestNonstop {
  * local days this week, or flown it often enough for a leg history of its own
  * (LEG_MIN_DRAWS departures). On a pair logged on one day that history counts
  * ADS-B sightings only once one on another day was seen on the ground at an
- * end of the pair and no more landed elsewhere (legSightings), so a one-off
- * whose number's everyday leg the log missed or a diversion on its oldest day
- * stays "seen once", while a daily flight the log caught once reads regular,
- * whether the feed saw it land (DEN-FRA UA182) or only leave (IAH-XPL UA518).
+ * end of the pair and no more landed elsewhere, or, where none was seen on
+ * the ground anywhere, the route cache has held the pair for weeks
+ * (legSightings). So a one-off whose number's everyday leg the log missed or a
+ * diversion on its oldest day stays "seen once", while a daily flight the log
+ * caught once reads regular, whether the feed saw it land (DEN-FRA UA182),
+ * only leave (DEN-PVR UA2010) or neither (IAH-XPL UA518).
  * The route board, route answers and the planner's baseline all ask here.
  */
 export function establishedOnLeg(
@@ -4882,6 +4885,12 @@ const maxAirborne = (blockSec: number) =>
 const THROUGH_TURN_MIN_SEC = 30 * 60;
 /** Unseen this long, a sighting has landed and its airborne time is final. */
 const ADSB_LANDED_SEC = 30 * 60;
+/** A leg the route cache first and last held this far apart flew on more than
+ * one occasion: one flight sits in a plane's schedule for about two days. */
+const CACHE_RECURRING_SPAN_SEC = 7 * 86400;
+/** And held this lately: a number moved to another route keeps its old legs
+ * (UA1954's Reno-San Francisco, last held 27 Nov, flies San Francisco-Columbus). */
+const CACHE_RECURRING_FRESH_SEC = 14 * 86400;
 
 export interface LegPrediction extends Prediction {
   /** "leg_history" when the leg's own draws carry the number, else the share of its types. */
@@ -4928,8 +4937,11 @@ interface LegIndex {
   pools: { at: number; pools: SwapPools } | null;
   /** The route cache's legs of a number, their durations by origin: a through
    * flight's next leg the week's log may not hold. Absent in the odds replay,
-   * which can't read the cache as it stood then. */
+   * which can't read the cache as it stood then, as is `recurs`. */
   onward?: (flightNumber: string) => Map<string, number[]>;
+  /** Has the route cache held this pair for the number on more than one
+   * occasion, lately, and no other leg of it out of that airport? */
+  recurs?: (flightNumber: string, pair: string, nowSec: number) => boolean;
 }
 
 /** Every logged leg and ADS-B draw, by flight number, so the planner can price
@@ -4959,12 +4971,21 @@ function buildLegIndex(reader: ScopedReader): LegIndex {
       else adsb.set(d.flight_number, [d]);
     }
   }
+  const cached = new Map<string, RouteEntryRow[]>();
+  const cachedLegs = (flightNumber: string) => {
+    let rows = cached.get(flightNumber);
+    if (!rows) {
+      rows = reader.getCachedFlightRoutes(flightNumber, since);
+      cached.set(flightNumber, rows);
+    }
+    return rows;
+  };
   const routes = new Map<string, Map<string, number[]>>();
   const onward = (flightNumber: string) => {
     let byOrigin = routes.get(flightNumber);
     if (!byOrigin) {
       byOrigin = new Map();
-      for (const r of reader.getCachedFlightRoutes(flightNumber, since)) {
+      for (const r of cachedLegs(flightNumber)) {
         if (r.duration_sec)
           byOrigin.set(r.origin, [...(byOrigin.get(r.origin) ?? []), r.duration_sec]);
       }
@@ -4972,7 +4993,30 @@ function buildLegIndex(reader: ScopedReader): LegIndex {
     }
     return byOrigin;
   };
-  return { legs, adsb, answers: new Map(), draws: new Map(), pairs: null, pools: null, onward };
+  const recurs = (flightNumber: string, pair: string, nowSec: number) => {
+    // A stamp ahead of now is corrupt, not fresh (the test snapshot's UA100).
+    const fresh = cachedLegs(flightNumber).filter(
+      (r) =>
+        r.last_seen_at >= nowSec - CACHE_RECURRING_FRESH_SEC && r.last_seen_at <= nowSec + 86400
+    );
+    const [origin, destination] = pair.split("-");
+    const here = fresh.find((r) => r.origin === origin && r.destination === destination);
+    return (
+      !!here &&
+      here.last_seen_at - here.first_seen_at >= CACHE_RECURRING_SPAN_SEC &&
+      !fresh.some((r) => r.origin === origin && r.destination !== destination)
+    );
+  };
+  return {
+    legs,
+    adsb,
+    answers: new Map(),
+    draws: new Map(),
+    pairs: null,
+    pools: null,
+    onward,
+    recurs,
+  };
 }
 
 /** The swap pools a United mainline leg is priced against, from the same
@@ -5111,10 +5155,17 @@ function legSchedule(legs: readonly RouteFlightLeg[]): LegSchedule {
  * pair that fits it alone, and no more of them at that hour were seen at
  * airports no logged leg of the number flies, nor landing elsewhere than
  * landing there. Leaving the origin is enough: the feed rarely sees fields
- * like Palmerola or Puerto Vallarta on the ground, so their daily flights are
- * seen leaving Houston and never landing. But a plane seen leaving Chicago at
- * the hour of the number's daily San Francisco flight can't say that the day
- * it went to Oakland was more than a diversion.
+ * like Puerto Vallarta on the ground, so Denver's daily flight there is seen
+ * leaving Denver and never landing. But a plane seen leaving Chicago at the
+ * hour of the number's daily San Francisco flight can't say that the day it
+ * went to Oakland was more than a diversion.
+ *
+ * Where no sighting at that hour was seen on the ground at all, placement
+ * can't speak: the feed loses planes a few hundred feet above Houston, so
+ * Houston-Palmerola, -Bogotá and -Puerto Vallarta are never seen at either
+ * end. There the route cache confirms instead, when it has held the pair for
+ * the number a week or more apart, lately, and no other leg of it out of that
+ * airport: a one-off sits in a plane's schedule for about two days.
  *
  * A through flight's draw runs on over its next leg under the same number. A
  * leg the log holds leaving the destination while the plane was still seen
@@ -5131,7 +5182,8 @@ function legSightings(
   flightNumber: string,
   target: string,
   nowSec: number,
-  tally?: SightingTally
+  tally?: SightingTally,
+  onOneDay?: (pair: OneDayPair) => void
 ): LegSighting[] {
   const targetClock = schedule.clock.get(target);
   if (targetClock === undefined) return [];
@@ -5152,14 +5204,18 @@ function legSightings(
     leaving.set(from, [...(leaving.get(from) ?? []), clock]);
   }
   const band = fleet.band(flightNumber);
+  const dropped = { wrong_class: 0, wrong_length: 0, wrong_airport: 0, tie: 0 };
   const count = (k: keyof SightingTally, n = 1) => {
     if (tally) tally[k] += n;
+    if (k in dropped) dropped[k as keyof typeof dropped] += n;
   };
   const out: LegSighting[] = [];
   let seenHere = 0;
   let seenElsewhere = 0;
   let landedHere = 0;
   let landedElsewhere = 0;
+  // Sightings that could be the leg, on another day, seen on the ground anywhere.
+  let placed = 0;
   for (const d of raw) {
     const tail = fleet.tails.get(d.tail_number);
     if (!tail) continue;
@@ -5199,6 +5255,8 @@ function legSightings(
       count("wrong_length");
       continue;
     }
+    const ownDay = loggedHere.some((t) => Math.abs(t - d.first_seen) < LEG_DUPLICATE_SEC);
+    if (!ownDay && (d.origin || d.destination)) placed++;
     const fits = timed.filter(([pair]) => {
       const [o, dest] = pair.split("-");
       return (!d.origin || d.origin === o) && (!d.destination || d.destination === dest);
@@ -5240,23 +5298,62 @@ function legSightings(
       exact: landed && fits.length === 1 && schedule.block.has(target),
     });
   }
-  const confirmed = seenHere > 0 && seenHere >= seenElsewhere && landedHere >= landedElsewhere;
-  if ((days.get(target) ?? 0) < 2 && !confirmed) {
-    count("one_day_unconfirmed", out.length);
-    return [];
+  const confirmed =
+    seenHere > 0
+      ? seenHere >= seenElsewhere && landedHere >= landedElsewhere
+      : placed === 0 && (index.recurs?.(flightNumber, target, nowSec) ?? false);
+  if ((days.get(target) ?? 0) < 2) {
+    onOneDay?.({
+      flight_number: flightNumber,
+      pair: target,
+      sightings: out.length,
+      by: confirmed ? (seenHere > 0 ? "placement" : "cache") : null,
+      seen_here: seenHere,
+      seen_elsewhere: seenElsewhere,
+      landed_here: landedHere,
+      landed_elsewhere: landedElsewhere,
+      placed,
+      ...dropped,
+    });
+    if (!confirmed) {
+      count("one_day_unconfirmed", out.length);
+      return [];
+    }
   }
   count("credited", out.length);
   return out;
 }
 
+/** What the gate made of one pair logged on one day (legSightings): its
+ * sightings at that hour and the counts that decided. */
+export interface OneDayPair {
+  flight_number: string;
+  pair: string;
+  /** Sightings the pair would take, credited or not. */
+  sightings: number;
+  /** What confirmed it, or null: it read "seen once". */
+  by: "placement" | "cache" | null;
+  seen_here: number;
+  seen_elsewhere: number;
+  landed_here: number;
+  landed_elsewhere: number;
+  placed: number;
+  wrong_class: number;
+  wrong_length: number;
+  wrong_airport: number;
+  tie: number;
+}
+
 /**
  * Every logged leg's sightings by what became of them (legSightings), summed:
  * a daily gauge, so the matching shows its work without the production
- * database. A sighting at the hour of two legs counts once for each.
+ * database. A sighting at the hour of two legs counts once for each. With
+ * `oneDay`, each pair logged on one day and what its gate made of it.
  */
 export function sightingTally(
   reader: ScopedReader,
-  nowSec = Math.floor(Date.now() / 1000)
+  nowSec = Math.floor(Date.now() / 1000),
+  oneDay?: OneDayPair[]
 ): SightingTally {
   const tally: SightingTally = {
     credited: 0,
@@ -5275,7 +5372,8 @@ export function sightingTally(
     const pairs = new Set(
       schedule.perDay.filter((l) => l.departure_time <= nowSec).map((l) => pairOf(l))
     );
-    for (const pair of pairs) legSightings(index, fleet, schedule, fn, pair, nowSec, tally);
+    for (const pair of pairs)
+      legSightings(index, fleet, schedule, fn, pair, nowSec, tally, (p) => oneDay?.push(p));
   }
   return tally;
 }
