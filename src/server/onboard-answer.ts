@@ -185,7 +185,7 @@ export function onboardAnswer(
     const type = typeClause(slot.aircraft_type);
     const listed = reader.assignedTails.getStarlinkPlaneByTail(slot.tail_number) !== null;
     const status = listed
-      ? "It is on our Starlink list, but our records don't count it as equipped yet."
+      ? "It is on our Starlink list, but our records don't count it as equipped."
       : "It is not on our Starlink list.";
     return answer(
       "plane",

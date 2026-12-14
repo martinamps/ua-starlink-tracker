@@ -178,6 +178,8 @@ describe("Alaska route board: odds by aircraft type from Alaska's chart", () => 
     const r = row(board(db), "AS200");
     expect(r.probability).toBe(0);
     expect(r.odds_label).toBe("None");
+    // Not "None Starlink odds by aircraft type.", which read as a typo.
+    expect(r.summary).toBe("No Starlink from its flights and Alaska's chart.");
   });
 
   test("a 737-8 MAX leg reads a named tail's departure, and none for the MAX 8s we don't name", () => {

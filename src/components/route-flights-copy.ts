@@ -32,9 +32,12 @@ export function oddsTone(row: RouteFlightRow): Tone {
     : "neutral";
 }
 
-/** "53 flights, weighted to recent": the plain count, and that it isn't an even average. */
+/** "53 flights, weighted to recent": the plain count, and that it isn't an
+ * even average. A row with no departure logged on this route has nothing to
+ * weigh, so it says that rather than "0 flights, weighted to recent". */
 export function recentFlights(r: Pick<RouteFlightRow, "n_observations">): string {
   const n = r.n_observations ?? 0;
+  if (n === 0) return "no flights logged on this route yet";
   return `${fmt(n)} flight${n === 1 ? "" : "s"}, weighted to recent`;
 }
 
