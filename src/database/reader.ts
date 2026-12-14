@@ -210,7 +210,13 @@ import {
   routeOutlookFor,
 } from "./outlook";
 import type { ProgrammeHeadline } from "./roster";
-import { type RouteFlightLeg, getAllFlightLegs, getRouteFlightLegs } from "./route-flights";
+import {
+  type KeptFlightLeg,
+  type RouteFlightLeg,
+  getAllFlightLegs,
+  getKeptFlightLegs,
+  getRouteFlightLegs,
+} from "./route-flights";
 import { getRouteFlightLastSeen } from "./route-history";
 import type { ShopExitColumns } from "./shop-exit";
 import { capToQuietSources } from "./source-health";
@@ -443,6 +449,10 @@ export interface ScopedReader {
   getRouteFlightLegs(origin: string, destination: string, nowSec: number): RouteFlightLeg[];
   /** Every logged leg of the airline on every pair (the per-leg model's input). */
   getAllFlightLegs(): RouteFlightLeg[];
+  /** Every leg the log still keeps from local date `fromDate` on,
+   * flown_assignments' year included, with when the log first held it (the
+   * odds replay's log as of a past ask). */
+  getKeptFlightLegs(fromDate: string): KeptFlightLeg[];
   getFlightHistorySummary(variants: string[]): FlightHistorySummary;
   getFlightRoutePairs(variants: string[]): FlightRoutePair[];
   /** Newest observation for the airline (unix sec), the reference point for
@@ -875,6 +885,7 @@ function buildReader(db: Database, scope: Scope): ScopedReader {
     getRouteFlightLastSeen: (o, d) => getRouteFlightLastSeen(db, o, d, soleAirline()),
     getRouteFlightLegs: (o, d, now) => getRouteFlightLegs(db, soleAirline(), o, d, now),
     getAllFlightLegs: () => getAllFlightLegs(db, soleAirline()),
+    getKeptFlightLegs: (from) => getKeptFlightLegs(db, soleAirline(), from),
     getFlightHistorySummary: (v) => getFlightHistorySummary(db, v, airlines),
     getFlightRoutePairs: (v) => getFlightRoutePairs(db, v, airlines),
     getObservationAnchor: () => (scope === "ALL" ? 0 : getObservationAnchor(db, scope)),

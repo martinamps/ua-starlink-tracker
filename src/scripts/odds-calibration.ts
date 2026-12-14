@@ -6,8 +6,10 @@
  *
  * Each departure the ADS-B sweep saw in the last CALIBRATION_TEST_DAYS is
  * priced as the unscoped answer (predictLegOrFlight) would have priced it at
- * midnight UTC 3, 7, 14 and 21 days before its day, from what was known then
- * and with each tail's Starlink status as it stood then (oddsReplay). Flown
+ * midnight UTC 3, 7, 14 and 21 days before its day, from what was known then,
+ * with each tail's Starlink status as it stood then and the legs the
+ * assignment log held then (oddsReplay). An ask whose week the kept log no
+ * longer holds whole is left out, and the coverage lines count it. Flown
  * is the tail's status at departure: equipped today and listed by then, the
  * listing dates the rollout outlook reads. `shown` is the figure served on
  * the fleet as it stood, swap pool included, which misses the installs
@@ -41,6 +43,15 @@
  * so one run shows what the rising weight moved:
  *   odds-calibration-ahead UA mainline 14d 80-100% arm=rising n=1400 shown=82.0% flown=70.1% gap=-11.9pt
  *   odds-calibration-ahead UA mainline 14d all arm=fixed n=42000 shown=38.0% flown=39.1% gap=+1.1pt brier=0.2100
+ * The arms lines score, per path, the served figure, the same before the pool,
+ * and on the number path a candidate (the number's own departures priced the
+ * way a leg's are, with no United.com check), each banded on its own figure;
+ * the leak lines split each path by whether its number had a logged leg in the
+ * week before the run, which the replay read every path from before; and the
+ * coverage lines count the departures each days-ahead scored:
+ *   odds-calibration-arms UA mainline 3d 40-60% path=number arm=candidate n=900 shown=48.1% flown=47.0% gap=-1.1pt
+ *   odds-calibration-leak UA mainline 3d path=number legs_at_run=no n=2000 shown=30.0% flown=12.0% gap=-18.0pt
+ *   odds-calibration-coverage UA 21d departures=60000 replayed=12000 kept_from=2026-11-18
  * Nothing here reaches a page.
  */
 
@@ -102,6 +113,15 @@ export interface ScoredDeparture {
   raw: number;
   /** `projected` with the pool at SWAP_POOL_WEIGHT whatever the days ahead. */
   fixed: number;
+  /** On the number path, the number's own departures priced the way a leg's
+   * are (ReplayedOdds.asLeg); null on the other paths and where too few
+   * departures carry it. Scored in the arms lines, never served. */
+  asLeg: number | null;
+  /** `asLeg` before the swap pool. */
+  asLegRaw: number | null;
+  /** The number departed on a logged leg in the week before the run: the test
+   * the replay read every path from before it read the log as of the ask. */
+  legsAtRun: boolean;
 }
 
 /** What the band table reads of a departure. */
@@ -145,9 +165,19 @@ export interface CalibrationSummary extends CalibrationCell {
   projectedBrier: number;
 }
 
+/** Departures per days ahead, and those whose ask the kept log could rebuild (the rest are left out). */
+export interface Coverage {
+  horizon: number;
+  departures: number;
+  replayed: number;
+}
+
 export interface CalibrationRun {
   departures: ScoredDeparture[];
   labels?: LabelCheck[];
+  coverage?: Coverage[];
+  /** The first local date the kept log holds whole (OddsReplay.keptFrom). */
+  keptFrom?: string | null;
   /** Per subfleet and days ahead: every band, and all departures together. */
   rows: Array<{
     subfleet: Subfleet | "all";
@@ -389,6 +419,108 @@ export function formatAheadLines(
   return lines;
 }
 
+/**
+ * The figures the arms lines score, each banded on its own: the served odds,
+ * the same before the swap pool, and on the number path the candidate
+ * (ReplayedOdds.asLeg) with and without the pool. A number-path departure
+ * without a candidate keeps its served figure in the candidate arms.
+ */
+const ARMS = ["served", "pre_pool", "candidate", "candidate_pre_pool"] as const;
+type Arm = (typeof ARMS)[number];
+
+function armFigure(d: ScoredDeparture, arm: Arm): number {
+  if (arm === "served") return d.shown;
+  if (arm === "pre_pool") return d.raw;
+  if (arm === "candidate") return d.asLeg ?? d.shown;
+  return d.asLegRaw ?? d.raw;
+}
+
+/** Arms per path: only the number path has a candidate, and `all` (every path,
+ * the candidate on the number path) shows what serving it would do to the bands. */
+const ARMS_BY_PATH: ReadonlyArray<readonly [ReplayedOdds["path"] | "all", readonly Arm[]]> = [
+  ["leg", ["served", "pre_pool"]],
+  ["pooled_legs", ["served", "pre_pool"]],
+  ["number", ARMS],
+  ["all", ["candidate", "candidate_pre_pool"]],
+];
+
+/**
+ * United mainline departures by the path the ask took, each arm banded and
+ * scored on its own figure, so one run says whether a path misses on its own,
+ * whether the swap pool or the number's pricing moves it, and what the
+ * candidate would do to the bands:
+ *   odds-calibration-arms UA mainline 3d 40-60% path=number arm=candidate n=900 shown=48.1% flown=47.0% gap=-1.1pt
+ *   odds-calibration-arms UA mainline 3d all path=number arm=candidate n=4000 shown=30.2% flown=29.0% gap=-1.2pt brier=0.1500 priced=3700
+ */
+export function formatArmLines(airline: string, departures: readonly ScoredDeparture[]): string[] {
+  const lines: string[] = [];
+  const mainline = departures.filter((d) => d.subfleet === "mainline");
+  for (const horizon of CALIBRATION_HORIZONS) {
+    const head = `odds-calibration-arms ${airline} mainline ${horizon}d`;
+    for (const [path, arms] of ARMS_BY_PATH) {
+      const ds = mainline.filter(
+        (d) => d.horizon === horizon && (path === "all" || d.path === path)
+      );
+      if (ds.length === 0) continue;
+      const priced = ds.filter((d) => d.asLeg !== null).length;
+      for (const arm of arms) {
+        const scored = ds.map((d) => {
+          const figure = armFigure(d, arm);
+          return { ...d, shown: figure, projected: figure };
+        });
+        const body = (c: CalibrationCell) =>
+          `path=${path} arm=${arm} n=${c.n} shown=${pct(c.shown)} flown=${pct(c.flown)} gap=${pts(c.flown - c.shown)}`;
+        for (const band of CALIBRATION_BANDS.map((lo) => bandLabelOf(lo))) {
+          const inBand = scored.filter((d) => bandLabelOf(d.shown) === band);
+          if (inBand.length) lines.push(`${head} ${band} ${body(cellOf(inBand))}`);
+        }
+        const all = summaryOf(scored);
+        const count = arm.startsWith("candidate") ? ` priced=${priced}` : "";
+        lines.push(`${head} all ${body(all)} brier=${all.brier.toFixed(4)}${count}`);
+      }
+    }
+  }
+  return lines;
+}
+
+/**
+ * United mainline departures by the path the ask took and whether the number
+ * had a logged leg in the week before the run, the test the replay read every
+ * path from before. The log holds the legs Starlink-listed planes flew, so on
+ * departures in that week the old test knew what flew: a number with no leg
+ * that week flew no Starlink plane in it. Read beside the split lines, these
+ * say how much of a path's old miss was that:
+ *   odds-calibration-leak UA mainline 3d path=number legs_at_run=no n=2000 shown=30.0% flown=12.0% gap=-18.0pt
+ */
+export function formatLeakLines(airline: string, departures: readonly ScoredDeparture[]): string[] {
+  const lines: string[] = [];
+  const mainline = departures.filter((d) => d.subfleet === "mainline");
+  for (const horizon of CALIBRATION_HORIZONS) {
+    for (const path of PATHS) {
+      for (const atRun of [true, false]) {
+        const ds = mainline.filter(
+          (d) => d.horizon === horizon && d.path === path && d.legsAtRun === atRun
+        );
+        if (ds.length === 0) continue;
+        const c = cellOf(ds);
+        lines.push(
+          `odds-calibration-leak ${airline} mainline ${horizon}d path=${path} legs_at_run=${atRun ? "yes" : "no"} n=${c.n} shown=${pct(c.shown)} flown=${pct(c.flown)} gap=${pts(c.flown - c.shown)}`
+        );
+      }
+    }
+  }
+  return lines;
+}
+
+/** Per days ahead, the departures in the test window and those whose ask the kept log rebuilt:
+ *   odds-calibration-coverage UA 21d departures=60000 replayed=12000 kept_from=2026-11-18 */
+export function formatCoverageLines(airline: string, run: CalibrationRun): string[] {
+  return (run.coverage ?? []).map(
+    (c) =>
+      `odds-calibration-coverage ${airline} ${c.horizon}d departures=${c.departures} replayed=${c.replayed} kept_from=${run.keptFrom ?? "none"}`
+  );
+}
+
 export function formatLabelLine(airline: string, l: LabelCheck): string {
   const day = new Date(l.asOf * 1000).toISOString().slice(0, 10);
   return `odds-calibration-labels ${airline} asof=${day} checked=${l.checked} log_on_unlisted=${l.logOnUnlisted} log_off_listed=${l.logOffListed}`;
@@ -470,11 +602,6 @@ export async function replayOdds(
     else byDay.set(day, [d]);
   }
 
-  const replay = oddsReplay(reader, now);
-  // It runs inside the server: every block of work below ends in a pause, so
-  // requests get through between them.
-  const pause = () => sleep(opts.yieldMs ?? 0);
-  await pause();
   const cutoffs = new Map<number, Array<{ day: number; horizon: number }>>();
   for (const day of byDay.keys()) {
     for (const horizon of CALIBRATION_HORIZONS) {
@@ -484,14 +611,39 @@ export async function replayOdds(
       else cutoffs.set(at, [{ day, horizon }]);
     }
   }
+  const asOfs = [...cutoffs.keys()].sort((a, b) => a - b);
+
+  const replay = oddsReplay(reader, now, asOfs[0] ?? now);
+  // It runs inside the server: every block of work below ends in a pause, so
+  // requests get through between them.
+  const pause = () => sleep(opts.yieldMs ?? 0);
+  await pause();
 
   const departures: Scored[] = [];
-  const asOfs = [...cutoffs.keys()].sort((a, b) => a - b);
   const observations = asOfs.length ? reader.getVerificationObservations() : [];
   const labels = [...new Set([asOfs[0], asOfs.at(-1)])]
     .filter((at): at is number => at !== undefined)
     .map((at) => labelCheck(observations, equippedSince.keys(), equippedBy, at));
+  const scored = (d: (typeof tests)[number]) => {
+    const subfleet = inferSubfleet(cfg, d.flight_number);
+    return subfleet === "mainline" || subfleet === "express" ? subfleet : null;
+  };
+  const coverage = new Map<number, Coverage>(
+    CALIBRATION_HORIZONS.map((horizon) => [horizon, { horizon, departures: 0, replayed: 0 }])
+  );
+  const legsAtRun = new Map<string, boolean>();
   for (const [asOf, targets] of [...cutoffs].sort((a, b) => a[0] - b[0])) {
+    const rebuilt = replay.rebuilds(asOf);
+    for (const { day, horizon } of targets) {
+      const n = (byDay.get(day) ?? []).filter((d) => scored(d) !== null).length;
+      const c = coverage.get(horizon);
+      if (!c) continue;
+      c.departures += n;
+      if (rebuilt) c.replayed += n;
+    }
+    // An ask whose week the kept log no longer holds whole can't be priced as
+    // it was: left out, and counted in the coverage lines.
+    if (!rebuilt) continue;
     const price = replay.at(asOf, (tail) => equippedBy(tail, asOf));
     await pause();
     const share = new Map<string, number>();
@@ -508,8 +660,8 @@ export async function replayOdds(
       const days = daysToProject(horizon);
       const chance = installChance(roster, asOf, days);
       for (const d of byDay.get(day) ?? []) {
-        const subfleet = inferSubfleet(cfg, d.flight_number);
-        if (subfleet !== "mainline" && subfleet !== "express") continue;
+        const subfleet = scored(d);
+        if (subfleet === null) continue;
         let odds = priced.get(d.flight_number);
         if (!odds) {
           odds = price(d.flight_number);
@@ -527,6 +679,11 @@ export async function replayOdds(
         }
         const flownFamily = familyOf.get(d.tail_number);
         const projects = projectsOnDate(reader.scope, d.flight_number);
+        let atRun = legsAtRun.get(d.flight_number);
+        if (atRun === undefined) {
+          atRun = replay.loggedPairs(d.flight_number, now) > 0;
+          legsAtRun.set(d.flight_number, atRun);
+        }
         departures.push({
           flightNumber: d.flight_number,
           tail: d.tail_number,
@@ -547,12 +704,22 @@ export async function replayOdds(
           fixed: projects
             ? projectedOdds(odds.pred, odds.families, share, chance, odds.pools, 0)
             : shown,
+          asLeg: odds.asLeg?.probability ?? null,
+          asLegRaw: odds.asLeg?.raw ?? null,
+          legsAtRun: atRun,
         });
       }
     }
     await pause();
   }
-  return { departures, labels, rows: tabulate(departures), types: tabulateTypes(departures) };
+  return {
+    departures,
+    labels,
+    coverage: [...coverage.values()],
+    keptFrom: replay.keptFrom,
+    rows: tabulate(departures),
+    types: tabulateTypes(departures),
+  };
 }
 
 export async function runOddsCalibration(
@@ -582,6 +749,9 @@ export async function runOddsCalibration(
   }
   for (const line of formatRawLines(airline, run.departures)) info(line);
   for (const line of formatAheadLines(airline, run.departures)) info(line);
+  for (const line of formatArmLines(airline, run.departures)) info(line);
+  for (const line of formatLeakLines(airline, run.departures)) info(line);
+  for (const line of formatCoverageLines(airline, run)) info(line);
   for (const l of run.labels ?? []) info(formatLabelLine(airline, l));
   try {
     const sightings = sightingTally(createReaderFactory(db)(airline), now);
@@ -638,5 +808,8 @@ if (import.meta.main) {
   }
   console.log("");
   for (const line of formatAheadLines("UA", run.departures)) console.log(line);
+  for (const line of formatArmLines("UA", run.departures)) console.log(line);
+  for (const line of formatLeakLines("UA", run.departures)) console.log(line);
+  for (const line of formatCoverageLines("UA", run)) console.log(line);
   db.close();
 }

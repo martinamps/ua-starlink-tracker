@@ -107,7 +107,7 @@ export const ASSIGNMENT_LOG_DDL = `
 `;
 
 /** Kept past departure so a feed refreshed the day after still shows the swap. */
-const ASSIGNMENT_LOG_RETENTION_DAYS = 7;
+export const ASSIGNMENT_LOG_RETENTION_DAYS = 7;
 
 /**
  * How long a past flight's rows are kept in flown_assignments, and so how far
