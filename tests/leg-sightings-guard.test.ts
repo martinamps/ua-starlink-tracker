@@ -343,7 +343,9 @@ describe("sightings count on a leg only where they could be that leg", () => {
   });
 
   test("one landing on a one-day pair doesn't outweigh more landings elsewhere", () => {
-    expect(predictLeg(reader(), "UA3911", "MCO", "IAH")?.basis).toBe("leg_type_share");
+    const leg = predictLeg(reader(), "UA3911", "MCO", "IAH");
+    expect(leg?.basis).toBe("leg_type_share");
+    expect(leg?.n_observations).toBe(1);
     const { row, route } = both("MCO", "IAH", "UA3911");
     expect(row?.established).toBe(false);
     expect(route?.established).toBe(false);
@@ -502,8 +504,10 @@ describe("real daily routes the log caught once read regular, one-offs don't", (
       cacheFlightRoute(db, fn, "RNO", "SFO", Math.round(1.3 * 3600), now);
     }
     cacheFlightRoute(db, "UA1954", "SFO", "PIT", Math.round(4.9 * 3600), now);
-    // Longer than the hop, a turn and the onward leg together: not this flight.
+    // Longer than the hop, the merge gap and the onward leg together, or too
+    // long for the hop and too short for both legs and a turn: not this flight.
     seen("UA1954", MAINLINE[3], at(-15, 14) + 300, 14, { origin: "RNO" });
+    seen("UA1954", MAINLINE[0], at(-16, 14) + 300, 3, { origin: "RNO" });
 
     // UA4065: Columbus-Houston daily on E175s at 11:36 AM Eastern, and once
     // Houston-Dallas at 9:46 AM Central, 50 minutes earlier by the clock.
@@ -524,8 +528,9 @@ describe("real daily routes the log caught once read regular, one-offs don't", (
     }
     cacheFlightRoute(db, "UA4065", "DFW", "ORD", Math.round(2.3 * 3600), now);
 
-    // UA1300: Chicago-Los Angeles once; at that hour its planes leave Chicago
-    // and land in San Francisco. Leaving the origin doesn't outweigh that.
+    // UA1300: Chicago-Los Angeles once; at that hour its planes are seen
+    // leaving Chicago six times, and the two seen landing landed in San
+    // Francisco. More departures than landings elsewhere, but no landing there.
     log("UA1300", MAINLINE[0], at(-1, 18), ["ORD", "LAX"], 4.4);
     for (let k = 2; k <= 13; k++)
       seen(
@@ -533,8 +538,42 @@ describe("real daily routes the log caught once read regular, one-offs don't", (
         MAINLINE[k % 4],
         at(-k, 18) + 300,
         4.3,
-        k <= 7 ? { origin: "ORD", ...(k <= 5 ? { destination: "SFO" } : {}) } : {}
+        k <= 9 ? { origin: "ORD", ...(k <= 3 ? { destination: "SFO" } : {}) } : {}
       );
+
+    // UA1340 flies Chicago-San Francisco daily at noon Central, logged on four
+    // days; the fifth it diverted to Oakland, logged ten minutes later. Its
+    // departures seen leaving Chicago fit both pairs and sit nearer Oakland's
+    // clock; only those seen landing say where they went: San Francisco.
+    for (const k of [1, 3, 4, 5]) log("UA1340", MAINLINE[k % 4], at(-k, 18), ["ORD", "SFO"], 4.5);
+    log("UA1340", MAINLINE[2], at(-2, 18.17), ["ORD", "OAK"], 4.6);
+    for (let k = 6; k <= 25; k++) {
+      const placed = [
+        { origin: "ORD" },
+        { origin: "ORD", destination: "SFO" },
+        { origin: "ORD", destination: "SFO" },
+        { destination: "SFO" },
+        {},
+      ][k % 5];
+      seen("UA1340", MAINLINE[k % 4], at(-k, 18.25), 4.4, placed);
+    }
+
+    // UA3925: Sarasota-Tampa once, a half hour; at that hour its planes fly
+    // 90 minutes from Sarasota to Atlanta, a leg the log never caught. The
+    // route cache knows a leg of the number out of Tampa, but a 90-minute
+    // draw is too short for the hop, a turn and that leg.
+    log("UA3925", EXPRESS[0], at(-1, 21), ["SRQ", "TPA"], 0.5);
+    for (let k = 2; k <= 21; k++) {
+      const placed = [
+        { origin: "SRQ" },
+        { origin: "SRQ", destination: "ATL" },
+        { origin: "SRQ", destination: "ATL" },
+        { destination: "ATL" },
+        {},
+      ][k % 5];
+      seen("UA3925", EXPRESS[k % 4], at(-k, 21.17), 1.5, placed);
+    }
+    cacheFlightRoute(db, "UA3925", "TPA", "IAH", Math.round(2.4 * 3600), now);
 
     // UA1320: Orlando-Newark once; at that hour its planes are seen leaving
     // Fort Lauderdale, the number's everyday leg the log never caught, and
@@ -593,6 +632,7 @@ describe("real daily routes the log caught once read regular, one-offs don't", (
     expect(route?.established).toBe(true);
     // No leg known out of San Francisco: 8.5 hours is too long for the hop.
     expect(predictLeg(reader(), "UA1956", "RNO", "SFO")?.basis).toBe("leg_type_share");
+    expect(predictLeg(reader(), "UA1956", "RNO", "SFO")?.n_observations).toBe(1);
     expect(both("RNO", "SFO", "UA1956").row?.established).toBe(false);
   });
 
@@ -609,20 +649,35 @@ describe("real daily routes the log caught once read regular, one-offs don't", (
     expect(both("CMH", "IAH", "UA4065").row?.established).toBe(true);
   });
 
-  test("seen leaving the origin, but landing elsewhere at that hour, stays one-off", () => {
-    expect(predictLeg(reader(), "UA1300", "ORD", "LAX")?.basis).toBe("leg_type_share");
-    const { row, route } = both("ORD", "LAX", "UA1300");
-    expect(row?.established).toBe(false);
-    expect(route?.established).toBe(false);
+  /** A one-day pair that reads "seen once": its logged day alone, everywhere. */
+  function oneOff(fn: string, o: string, d: string) {
+    const leg = predictLeg(reader(), fn, o, d);
+    expect(leg?.basis, fn).toBe("leg_type_share");
+    expect(leg?.n_observations, fn).toBe(1);
+    const { row, route } = both(o, d, fn);
+    expect(row?.established, fn).toBe(false);
+    expect(row?.n_observations, fn).toBe(1);
+    expect(route?.established, fn).toBe(false);
+  }
+
+  test("seen leaving the origin, but landing only elsewhere at that hour, stays one-off", () => {
+    oneOff("UA1300", "ORD", "LAX");
   });
 
   test("more seen leaving another airport at that hour than its origin stays one-off", () => {
-    expect(predictLeg(reader(), "UA1320", "MCO", "EWR")?.basis).toBe("leg_type_share");
-    expect(both("MCO", "EWR", "UA1320").row?.established).toBe(false);
+    oneOff("UA1320", "MCO", "EWR");
   });
 
   test("its own logged departure seen leaving doesn't confirm a one-day pair", () => {
-    expect(predictLeg(reader(), "UA1330", "DEN", "LAS")?.basis).toBe("leg_type_share");
-    expect(both("DEN", "LAS", "UA1330").row?.established).toBe(false);
+    oneOff("UA1330", "DEN", "LAS");
+  });
+
+  test("a diversion off a daily leg from the same airport stays one-off", () => {
+    oneOff("UA1340", "ORD", "OAK");
+    expect(both("ORD", "SFO", "UA1340").row?.established).toBe(true);
+  });
+
+  test("a flight too short for the hop, a turn and a cached leg isn't a through flight", () => {
+    oneOff("UA3925", "SRQ", "TPA");
   });
 });

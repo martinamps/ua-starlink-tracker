@@ -4878,6 +4878,8 @@ const ADSB_MAX_AIRBORNE_SHARE = 1.25;
 const ADSB_MAX_AIRBORNE_SLACK_SEC = 20 * 60;
 const maxAirborne = (blockSec: number) =>
   ADSB_MAX_AIRBORNE_SHARE * blockSec + ADSB_MAX_AIRBORNE_SLACK_SEC;
+/** The least a through flight spends on the ground between its two legs. */
+const THROUGH_TURN_MIN_SEC = 30 * 60;
 /** Unseen this long, a sighting has landed and its airborne time is final. */
 const ADSB_LANDED_SEC = 30 * 60;
 
@@ -5106,17 +5108,21 @@ function legSchedule(legs: readonly RouteFlightLeg[]): LegSchedule {
  * one odd day of a number whose everyday leg the week's log never caught, which
  * the clock alone would credit with every sighting at that hour. Its sightings
  * count only once one on another day was seen on the ground at an end of the
- * pair, and no more of them at that hour were seen at airports no logged leg
- * of the number flies, nor landing elsewhere than landing there. Leaving the
- * origin is enough: the feed rarely sees fields like Palmerola or Puerto
- * Vallarta on the ground, so their daily flights are seen leaving Houston and
- * never landing.
+ * pair that fits it alone, and no more of them at that hour were seen at
+ * airports no logged leg of the number flies, nor landing elsewhere than
+ * landing there. Leaving the origin is enough: the feed rarely sees fields
+ * like Palmerola or Puerto Vallarta on the ground, so their daily flights are
+ * seen leaving Houston and never landing. But a plane seen leaving Chicago at
+ * the hour of the number's daily San Francisco flight can't say that the day
+ * it went to Oakland was more than a diversion.
  *
  * A through flight's draw runs on over its next leg under the same number. A
  * leg the log holds leaving the destination while the plane was still seen
  * excuses its length; with none logged there, a leg the route cache knows
  * (RNO-SFO-PIT UA1954) does for a draw no logged leg's length fits, if it is
- * no longer than the hop, a turn and that leg together.
+ * long enough for both legs and a turn, and no longer than the hop, the
+ * draws' merge gap and that leg together: a 90-minute flight at SRQ-TPA's
+ * hour is not SRQ-TPA and a leg out of Tampa.
  */
 function legSightings(
   index: LegIndex,
@@ -5180,7 +5186,9 @@ function legSightings(
         return (
           cached &&
           (index.onward?.(flightNumber).get(to) ?? []).some(
-            (sec) => airborne <= maxAirborne(block) + ADSB_DRAW_MERGE_GAP_SEC + maxAirborne(sec)
+            (sec) =>
+              airborne >= ADSB_MIN_AIRBORNE_SHARE * (block + sec) + THROUGH_TURN_MIN_SEC &&
+              airborne <= maxAirborne(block) + ADSB_DRAW_MERGE_GAP_SEC + maxAirborne(sec)
           )
         );
       });
@@ -5215,7 +5223,10 @@ function legSightings(
     }
     if (top[0][0] !== target) continue;
     if (out.some((x) => Math.abs(x.t - d.first_seen) < LEG_DUPLICATE_SEC)) continue;
-    if (!loggedHere.some((t) => Math.abs(t - d.first_seen) < LEG_DUPLICATE_SEC)) {
+    if (
+      fits.length === 1 &&
+      !loggedHere.some((t) => Math.abs(t - d.first_seen) < LEG_DUPLICATE_SEC)
+    ) {
       if (d.origin || d.destination) seenHere++;
       if (d.destination) landedHere++;
     }
