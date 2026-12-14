@@ -563,7 +563,7 @@ export function formatOneDayLines(airline: string, pairs: readonly OneDayPair[])
       top(unconfirmed)
         .map(
           (p) =>
-            `${p.flight_number} ${p.pair} n=${p.sightings} here=${p.seen_here}/${p.landed_here} elsewhere=${p.seen_elsewhere}/${p.landed_elsewhere} placed=${p.placed} len=${p.wrong_length} class=${p.wrong_class} airport=${p.wrong_airport}`
+            `${p.flight_number} ${p.pair} n=${p.sightings} here=${p.seen_here}/${p.landed_here} elsewhere=${p.seen_elsewhere}/${p.landed_elsewhere} placed=${p.placed} recent=${p.recent} len=${p.wrong_length} class=${p.wrong_class} airport=${p.wrong_airport}`
         )
         .join("; ") || "none"
     }`,
