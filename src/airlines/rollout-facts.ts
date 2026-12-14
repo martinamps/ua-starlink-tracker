@@ -2187,14 +2187,14 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     shortName: "ZIPAIR",
     iata: "ZG",
     status: "complete",
-    // Finished for the eight 787s it flew, by its chief executive's word; two
-    // new-build 787s were due by March 2027 (registry.ts, the statement
-    // rule's caution), so a bare "Complete" read as the whole fleet for good.
-    // Not "Installing" either: the report that names them says they are
-    // handed over with Starlink fitted, so nothing is being installed.
-    statusLabel: "Complete (8 787s, July 2026)",
-    headline:
-      "Does ZIPAIR Have Starlink? Yes — Whole Fleet as of July 2026, Its Chief Executive Said",
+    // Finished for the eight 787s it flew: ZIPAIR announced it on May 8, 2026
+    // (the Aviation Wire fact below), and its chief executive's July word only
+    // repeats it. Two new-build 787s were due by March 2027 (registry.ts, the
+    // statement rule's caution), so a bare "Complete" read as the whole fleet
+    // for good. Not "Installing" either: the report that names them says they
+    // are handed over with Starlink fitted, so nothing is being installed.
+    statusLabel: "Complete (8 787s, May 2026)",
+    headline: "Does ZIPAIR Have Starlink? Yes — Whole Fleet Fitted by May 2026, ZIPAIR Announced",
     summary:
       "ZIPAIR's chief executive said it finished installing Starlink on its entire fleet of eight Boeing 787s (reported July 29, 2026). Free in every cabin.",
     facts: [
