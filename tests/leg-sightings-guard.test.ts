@@ -18,6 +18,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { buildRouteFlightBoard } from "../src/api/route-flights";
 import { departureLocalDate } from "../src/database/assignment-log";
+import { cacheFlightRoute } from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC, unixNow } from "../src/database/sql/windows";
 import { normalizeSightingOutcome } from "../src/observability/metrics";
@@ -135,7 +136,7 @@ describe("sightings count on a leg only where they could be that leg", () => {
       seen("UA182", B787[k % 4], at(-k, 22) + 300, 10.2, ends);
     }
     // IAH-NRT: the same shape, but only departures from Houston were placed:
-    // nothing says where they landed, so one logged day stays one.
+    // the feed never saw them land.
     log("UA7", B787[1], at(-2, 17), ["IAH", "NRT"], 13.5);
     for (let k = 3; k <= 14; k++)
       seen("UA7", B787[k % 4], at(-k, 17) + 300, 13, k <= 7 ? { origin: "IAH" } : {});
@@ -218,6 +219,8 @@ describe("sightings count on a leg only where they could be that leg", () => {
       log("UA950", B737[(k + 1) % 4], at(-k, 6), ["SFO", "SEA"], 2.2);
     }
     for (let k = 3; k <= 6; k++) seen("UA950", B737[k % 4], at(-k, 16) + 300, 5);
+    // The route cache knows SFO-SEA too; the log's clock for it still decides.
+    cacheFlightRoute(db, "UA950", "SFO", "SEA", Math.round(2.2 * 3600), now);
     app = createApp(db);
   });
 
@@ -265,11 +268,12 @@ describe("sightings count on a leg only where they could be that leg", () => {
     expect(line).not.toContain("seen once");
   });
 
-  test("departures seen only leaving, never landing, leave a one-day pair one day", () => {
-    expect(predictLeg(reader(), "UA7", "IAH", "NRT")?.basis).toBe("leg_type_share");
+  test("departures seen leaving its origin, never landing, make a one-day pair regular", () => {
+    // Twelve sightings on other days; the five placed at Houston anchor them.
+    expect(predictLeg(reader(), "UA7", "IAH", "NRT")?.n_observations).toBe(13);
     const { row, route } = both("IAH", "NRT", "UA7");
-    expect(row?.established).toBe(false);
-    expect(route?.established).toBe(false);
+    expect(row?.established).toBe(true);
+    expect(route?.established).toBe(true);
   });
 
   test("UA1363-style rows read the same on the board and in route answers", () => {
@@ -362,5 +366,263 @@ describe("sightings count on a leg only where they could be that leg", () => {
     expect(tally.credited).toBeGreaterThanOrEqual(13 + 20 + 7);
     for (const k of Object.keys(tally)) expect(normalizeSightingOutcome(k)).toBe(k);
     expect(normalizeSightingOutcome("UA182")).toBe("other");
+  });
+});
+
+/**
+ * Seen live on 14 Dec, the first day of the rule above: real daily United
+ * routes the week's log caught once read "seen once". Their destinations are
+ * fields the ADS-B feed rarely sees on the ground (Palmerola, Bogotá, Puerto
+ * Vallarta, Jacksonville), so no landing ever confirmed them, though their
+ * departures were seen leaving the origin; and Reno-San Francisco UA1954 flies
+ * on to Pittsburgh on the same plane, a leg the log never held, so its
+ * sightings ran too long for the hop. Houston-Dallas UA4065 was rightly
+ * dropped: its sightings at that hour are its daily Columbus-Houston leg.
+ * Shapes from the live boards of 14 Dec.
+ */
+describe("real daily routes the log caught once read regular, one-offs don't", () => {
+  const now = unixNow();
+  const dayStart = Math.floor(now / DAY_SEC) * DAY_SEC;
+  const at = (offsetDays: number, hourZ: number) =>
+    dayStart + offsetDays * DAY_SEC + Math.round(hourZ * 3600);
+  let db: Database;
+  const reader = () => createReaderFactory(db)("UA");
+  const MAINLINE = ["N801UA", "N802UA", "N803UA", "N804UA"];
+  const EXPRESS = ["N501YX", "N502YX", "N503YX", "N504YX"];
+
+  function log(fn: string, tail: string, dep: number, pair: [string, string], hours: number) {
+    db.query(
+      `INSERT INTO flight_assignment_log
+         (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
+          starlink, departure_time, arrival_time, first_seen, last_seen)
+       VALUES ('UA', ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`
+    ).run(
+      fn,
+      departureLocalDate(pair[0], dep),
+      pair[0],
+      pair[1],
+      tail,
+      dep,
+      Math.round(dep + hours * 3600),
+      now,
+      now
+    );
+  }
+
+  function seen(
+    fn: string,
+    tail: string,
+    dep: number,
+    hours: number,
+    ends: { origin?: string; destination?: string; landedAfter?: number } = {}
+  ) {
+    db.query(
+      `INSERT INTO adsb_flight_draws
+         (flight_number, tail_number, first_seen, last_seen, origin, destination, landed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`
+    ).run(
+      fn,
+      tail,
+      dep,
+      Math.round(dep + hours * 3600),
+      ends.origin ?? null,
+      ends.destination ?? null,
+      ends.destination ? Math.round(dep + (ends.landedAfter ?? hours) * 3600 + 300) : null
+    );
+  }
+
+  function both(o: string, d: string, fn: string) {
+    const board = buildRouteFlightBoard(AIRLINES.UA, reader(), o, d, { nowSec: now });
+    const row = board.flights.find((f) => f.flight_number === fn);
+    const route = predictRoute(reader(), o, d).flights.find((f) => f.flight_number === fn);
+    return { row, route };
+  }
+
+  /** Logged once; seen at that hour on thirteen other days, the last week's
+   * leaving the origin, none ever landing. */
+  const UNSEEN_LANDINGS: Array<{
+    flight: string;
+    pair: [string, string];
+    hourZ: number;
+    hours: number;
+  }> = [
+    { flight: "UA518", pair: ["IAH", "XPL"], hourZ: 15.5, hours: 2.75 },
+    { flight: "UA205", pair: ["IAH", "BOG"], hourZ: 22.6, hours: 5 },
+    { flight: "UA1106", pair: ["IAH", "PVR"], hourZ: 14.1, hours: 2.6 },
+    { flight: "UA2010", pair: ["DEN", "PVR"], hourZ: 14.9, hours: 2.7 },
+  ];
+
+  beforeAll(() => {
+    db = makeFreshDb();
+    for (const t of MAINLINE) addFleet(db, t, "negative", { aircraftType: "Boeing 737-924ER" });
+    for (const t of EXPRESS) addFleet(db, t, "negative", { aircraftType: "Embraer ERJ-175" });
+
+    for (const s of UNSEEN_LANDINGS) {
+      log(s.flight, MAINLINE[0], at(-2, s.hourZ), s.pair, s.hours);
+      for (let k = 1; k <= 14; k++) {
+        if (k === 2) continue;
+        const ends = k <= 7 ? { origin: s.pair[0] } : {};
+        seen(s.flight, MAINLINE[k % 4], at(-k, s.hourZ) + 300, s.hours * 0.95, ends);
+      }
+    }
+
+    // UA1391: Palm Beach-Newark at 10:04 AM, logged on three days, then
+    // Newark-Jacksonville at 2:55 PM, logged once, the plane changing at
+    // Newark (on one plane the two legs would be one draw from Palm Beach).
+    // Seen leaving at that hour on twelve other days, seven of them placed at
+    // Newark; Jacksonville never saw one land.
+    for (let k = 3; k <= 5; k++)
+      log("UA1391", MAINLINE[k % 4], at(-k, 15.07), ["PBI", "EWR"], 2.75);
+    log("UA1391", MAINLINE[1], at(-1, 19.92), ["EWR", "JAX"], 2.3);
+    for (let k = 2; k <= 14; k++) {
+      if (k >= 3 && k <= 5) continue;
+      seen("UA1391", MAINLINE[k % 4], at(-k, 15.07) + 300, 2.6, k <= 9 ? { origin: "PBI" } : {});
+    }
+    for (let k = 2; k <= 13; k++)
+      seen(
+        "UA1391",
+        MAINLINE[(k + 1) % 4],
+        at(-k, 19.92) + 300,
+        2.2,
+        k <= 8 ? { origin: "EWR" } : {}
+      );
+
+    // UA1954: Reno-San Francisco at 6 AM, logged once, the plane flying on to
+    // Pittsburgh under the same number; the log never held that leg, the route
+    // cache does. Each day's draw spans both legs, 8.5 hours, its landing at
+    // San Francisco unseen: longer than the hop, a turn and the hop again, so
+    // only the Pittsburgh leg excuses it. UA1956 is the same with only the hop
+    // in the cache.
+    for (const fn of ["UA1954", "UA1956"]) {
+      log(fn, MAINLINE[2], at(-6, 14.03), ["RNO", "SFO"], 1.3);
+      for (let k = 1; k <= 14; k++) {
+        if (k === 6) continue;
+        seen(fn, MAINLINE[k % 4], at(-k, 14) + 300, 8.5, k <= 7 ? { origin: "RNO" } : {});
+      }
+      cacheFlightRoute(db, fn, "RNO", "SFO", Math.round(1.3 * 3600), now);
+    }
+    cacheFlightRoute(db, "UA1954", "SFO", "PIT", Math.round(4.9 * 3600), now);
+    // Longer than the hop, a turn and the onward leg together: not this flight.
+    seen("UA1954", MAINLINE[3], at(-15, 14) + 300, 14, { origin: "RNO" });
+
+    // UA4065: Columbus-Houston daily on E175s at 11:36 AM Eastern, and once
+    // Houston-Dallas at 9:46 AM Central, 50 minutes earlier by the clock.
+    // Its sightings at that hour are the Columbus departures, some nearer
+    // Houston-Dallas's clock; too long for that hop, they stay Columbus's,
+    // though the route cache knows a leg of the number leaving Dallas.
+    for (let k = 2; k <= 9; k++) log("UA4065", EXPRESS[k % 4], at(-k, 16.6), ["CMH", "IAH"], 2.5);
+    log("UA4065", EXPRESS[1], at(-1, 15.77), ["IAH", "DFW"], 1.1);
+    for (let k = 10; k <= 22; k++) {
+      const early = k % 2 === 0;
+      seen(
+        "UA4065",
+        EXPRESS[k % 4],
+        at(-k, early ? 16.05 : 16.6),
+        2.4,
+        k <= 14 ? { origin: "CMH", destination: "IAH" } : {}
+      );
+    }
+    cacheFlightRoute(db, "UA4065", "DFW", "ORD", Math.round(2.3 * 3600), now);
+
+    // UA1300: Chicago-Los Angeles once; at that hour its planes leave Chicago
+    // and land in San Francisco. Leaving the origin doesn't outweigh that.
+    log("UA1300", MAINLINE[0], at(-1, 18), ["ORD", "LAX"], 4.4);
+    for (let k = 2; k <= 13; k++)
+      seen(
+        "UA1300",
+        MAINLINE[k % 4],
+        at(-k, 18) + 300,
+        4.3,
+        k <= 7 ? { origin: "ORD", ...(k <= 5 ? { destination: "SFO" } : {}) } : {}
+      );
+
+    // UA1320: Orlando-Newark once; at that hour its planes are seen leaving
+    // Fort Lauderdale, the number's everyday leg the log never caught, and
+    // once leaving Orlando.
+    log("UA1320", MAINLINE[0], at(-1, 13), ["MCO", "EWR"], 2.5);
+    for (let k = 2; k <= 13; k++)
+      seen(
+        "UA1320",
+        MAINLINE[k % 4],
+        at(-k, 13) + 300,
+        2.6,
+        k === 2 ? { origin: "MCO" } : k <= 9 ? { origin: "FLL" } : {}
+      );
+
+    // UA1330: Denver-Las Vegas once, a charter. Its own departure that day was
+    // seen leaving Denver; nothing at that hour on other days was placed.
+    log("UA1330", MAINLINE[1], at(-1, 16), ["DEN", "LAS"], 2);
+    seen("UA1330", MAINLINE[1], at(-1, 16) + 300, 1.9, { origin: "DEN" });
+    for (let k = 2; k <= 10; k++) seen("UA1330", MAINLINE[k % 4], at(-k, 16) + 300, 1.9);
+  });
+
+  test("a daily flight to a field the feed can't see on the ground reads regular", () => {
+    for (const s of UNSEEN_LANDINGS) {
+      const [o, d] = s.pair;
+      const route = `${s.flight} ${o}-${d}`;
+      const leg = predictLeg(reader(), s.flight, o, d);
+      expect(leg?.basis, route).toBe("leg_history");
+      expect(leg?.n_observations, route).toBe(14);
+      const { row, route: answer } = both(o, d, s.flight);
+      expect(row?.established, route).toBe(true);
+      expect(row?.basis, route).toBe("flight_history");
+      expect(answer?.established, route).toBe(true);
+      expect(routeBaseline(reader(), o, d)?.established, route).toBe(true);
+    }
+  });
+
+  test("the second leg of a number reads regular from its own departures", () => {
+    const leg = predictLeg(reader(), "UA1391", "EWR", "JAX");
+    expect(leg?.basis).toBe("leg_history");
+    expect(leg?.n_observations).toBe(13);
+    const { row, route } = both("EWR", "JAX", "UA1391");
+    expect(row?.established).toBe(true);
+    expect(route?.established).toBe(true);
+    // Its first leg keeps its own: three logged days and ten sightings.
+    expect(predictLeg(reader(), "UA1391", "PBI", "EWR")?.n_observations).toBe(13);
+    expect(both("PBI", "EWR", "UA1391").row?.established).toBe(true);
+  });
+
+  test("a through flight's draw counts on its first leg when the cache knows the next", () => {
+    const leg = predictLeg(reader(), "UA1954", "RNO", "SFO");
+    expect(leg?.basis).toBe("leg_history");
+    // The logged day and thirteen days of draws; not the 14-hour one.
+    expect(leg?.n_observations).toBe(14);
+    const { row, route } = both("RNO", "SFO", "UA1954");
+    expect(row?.established).toBe(true);
+    expect(route?.established).toBe(true);
+    // No leg known out of San Francisco: 8.5 hours is too long for the hop.
+    expect(predictLeg(reader(), "UA1956", "RNO", "SFO")?.basis).toBe("leg_type_share");
+    expect(both("RNO", "SFO", "UA1956").row?.established).toBe(false);
+  });
+
+  test("Houston-Dallas UA4065 stays seen once; its daily Columbus leg stays regular", () => {
+    const leg = predictLeg(reader(), "UA4065", "IAH", "DFW");
+    expect(leg?.basis).toBe("leg_type_share");
+    expect(leg?.n_observations).toBe(1);
+    const { row, route } = both("IAH", "DFW", "UA4065");
+    expect(row?.established).toBe(false);
+    expect(row?.basis).toBe("aircraft_type");
+    expect(route?.established).toBe(false);
+    // Eight logged days and all thirteen sightings, the early ones included.
+    expect(predictLeg(reader(), "UA4065", "CMH", "IAH")?.n_observations).toBe(21);
+    expect(both("CMH", "IAH", "UA4065").row?.established).toBe(true);
+  });
+
+  test("seen leaving the origin, but landing elsewhere at that hour, stays one-off", () => {
+    expect(predictLeg(reader(), "UA1300", "ORD", "LAX")?.basis).toBe("leg_type_share");
+    const { row, route } = both("ORD", "LAX", "UA1300");
+    expect(row?.established).toBe(false);
+    expect(route?.established).toBe(false);
+  });
+
+  test("more seen leaving another airport at that hour than its origin stays one-off", () => {
+    expect(predictLeg(reader(), "UA1320", "MCO", "EWR")?.basis).toBe("leg_type_share");
+    expect(both("MCO", "EWR", "UA1320").row?.established).toBe(false);
+  });
+
+  test("its own logged departure seen leaving doesn't confirm a one-day pair", () => {
+    expect(predictLeg(reader(), "UA1330", "DEN", "LAS")?.basis).toBe("leg_type_share");
+    expect(both("DEN", "LAS", "UA1330").row?.established).toBe(false);
   });
 });
