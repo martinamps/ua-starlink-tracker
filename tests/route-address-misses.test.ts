@@ -41,6 +41,9 @@ beforeAll(() => {
   addFlight(db, "N4UA", "SKW5366", "DEN", soon, { arrivalAirport: "MOT" });
   // SkyWest flying for Alaska, stored under its own code on an Alaska row.
   addFlight(db, "N5AS", "SKW3448", "SEA", soon, { arrivalAirport: "PDX", airline: "AS" });
+  // Hawaiian, which has no route planner of its own, departs both LIH and OGG.
+  addFlight(db, "N6HA", "HA101", "LIH", soon, { arrivalAirport: "HNL", airline: "HA" });
+  addFlight(db, "N7HA", "HA102", "OGG", soon, { arrivalAirport: "HNL", airline: "HA" });
   app = createApp(db);
 });
 
@@ -139,6 +142,30 @@ describe("the hub's route search and addresses", () => {
     expect(text).toContain("no nonstop on record from");
     expect(text).toContain("United's route planner looks for connections");
     expect(html).toContain(`https://${UA}/route-planner?origin=SEA&amp;destination=IAD`);
+  });
+
+  test("with no planner to offer, it claims only what the planners hold", async () => {
+    // MOT is only ever arrived at here; LIH and OGG are departed only by an
+    // airline with no planner, which may well fly between them.
+    for (const [from, to] of [
+      ["SEA", "MOT"],
+      ["LIH", "OGG"],
+    ]) {
+      const r = await get(`/routes/?from=${from}&to=${to}`, HUB);
+      expect(r.status, from + to).toBe(200);
+      const html = await r.text();
+      const text = readableText(html);
+      expect(text, from + to).toContain("no nonstop on record from");
+      expect(text, from + to).toContain(
+        "None of our route planners has departures on record from both airports"
+      );
+      expect(text, from + to).not.toMatch(/fl(y|ies) from both airports/);
+      // A planner may still find a connection; the note says only what it holds.
+      const note = html.match(/We have no nonstop on record[\s\S]*?<\/p>/)?.[0] ?? "";
+      expect(note, from + to).toContain("both airports");
+      expect(note, from + to).not.toMatch(/can(no|')t|none can/);
+      expect(html, from + to).not.toContain("/route-planner?origin=");
+    }
   });
 
   test("a flown pair still goes to its page", async () => {
