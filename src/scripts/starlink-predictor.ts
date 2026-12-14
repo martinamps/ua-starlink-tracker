@@ -4873,8 +4873,16 @@ function mainlineFleetRate(reader: ScopedReader): number {
 /** An ADS-B sighting this close to a leg's scheduled departure (time of day) is that leg. */
 const ADSB_LEG_MATCH_SEC = 2 * 3600;
 const LEG_DUPLICATE_SEC = 12 * 3600;
-/** A landed sighting shorter than this share of a leg's block time flew another leg. */
+/** A landed sighting shorter than this share of a leg's time in the air flew another leg. */
 const ADSB_MIN_AIRBORNE_SHARE = 0.6;
+/** A logged block runs gate to gate; this much of it can be taxiing and the
+ * schedule's padding, which no sighting sees. On 14 Dec nineteen short hops
+ * into and out of San Francisco, Denver, Chicago and Newark spent 34-56
+ * minutes of their blocks on the ground (Reno-San Francisco UA1954: up 50 of
+ * 88 minutes), and the sweep's five-minute steps trim up to ten more. */
+const ADSB_BLOCK_GROUND_SEC = 60 * 60;
+const minAirborne = (blockSec: number) =>
+  ADSB_MIN_AIRBORNE_SHARE * Math.max(0, blockSec - ADSB_BLOCK_GROUND_SEC);
 /** Nor did one longer than this share of it plus ADSB_MAX_AIRBORNE_SLACK_SEC:
  * SRQ-TPA's half hour at the hour the number's 90-minute leg leaves. */
 const ADSB_MAX_AIRBORNE_SHARE = 1.25;
@@ -4889,7 +4897,7 @@ const ADSB_LANDED_SEC = 30 * 60;
  * one occasion: one flight sits in a plane's schedule for about two days. */
 const CACHE_RECURRING_SPAN_SEC = 7 * 86400;
 /** And held this lately: a number moved to another route keeps its old legs
- * (UA1954's Reno-San Francisco, last held 27 Nov, flies San Francisco-Columbus). */
+ * (UA1106 still holds Chicago-Kalispell from September, Houston-Monterrey from June). */
 const CACHE_RECURRING_FRESH_SEC = 14 * 86400;
 /** A pair logged on one day keeps its sightings only if one, on another day,
  * flew this lately: the draws reach back 90 days, past a schedule change
@@ -5243,7 +5251,7 @@ function legSightings(
         if (clockDistance(sod, clock) > ADSB_LEG_MATCH_SEC) return false;
         const block = schedule.block.get(pair);
         if (!landed || block === undefined) return true;
-        if (airborne < ADSB_MIN_AIRBORNE_SHARE * block) return false;
+        if (airborne < minAirborne(block)) return false;
         if (firstLeg <= maxAirborne(block)) return true;
         if (d.landed_at) return false;
         const to = pair.split("-")[1];

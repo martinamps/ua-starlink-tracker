@@ -381,8 +381,10 @@ describe("sightings count on a leg only where they could be that leg", () => {
  * Newark's departures were seen leaving, Houston's never: the feed loses
  * planes a few hundred feet above Houston (adsb.fi, 14 Dec: two United jets
  * on final last seen at 525 and 2,075 feet, none ever on the ground there).
- * Reno-San Francisco UA1954 flew on to Pittsburgh on the same plane, a leg the
- * log never held, so its sightings ran too long for the hop. Houston-Dallas
+ * Reno-San Francisco UA1954 is an A320 hop of its own (its San Francisco-
+ * Columbus leg flies 737s): 50 minutes in the air on an 88-minute block on
+ * 14 Dec, under the length floor then, so each day's sighting was dropped,
+ * like every short hop's whose block is mostly taxiing. Houston-Dallas
  * UA4065 was rightly dropped: its sightings at that hour are its daily
  * Columbus-Houston leg. Shapes from the live boards of 14 Dec.
  *
@@ -565,6 +567,20 @@ describe("real daily routes the log caught once read regular, one-offs don't", (
     for (let k = 5; k <= 18; k++)
       seen("UA2411", MAINLINE[k % 4], at(-k, k === 6 || k === 9 ? 17.3 : 15.65), 2.3);
     cached("UA2411", ["IAH", "SAP"], 2.4, [-40, -2]);
+    // UA2420: Reno-San Francisco UA1954 as the feed showed it on 14 Dec, an
+    // A320 hop at 6:02 AM Pacific up 50 minutes of its 88-minute block, logged
+    // once; the number's San Francisco-Columbus leg leaves on other planes
+    // five hours later. The sweep, every five minutes, sees 45 of them.
+    log("UA2420", MAINLINE[2], at(-6, 14.03), ["RNO", "SFO"], 88 / 60);
+    for (let k = 1; k <= 9; k++)
+      log("UA2420", MAINLINE[(k + 1) % 4], at(-k, 18.85), ["SFO", "CMH"], 4.63);
+    for (let k = 1; k <= 14; k++)
+      if (k !== 6)
+        seen("UA2420", MAINLINE[k % 4], at(-k, 14.42), 0.75, k <= 7 ? { origin: "RNO" } : {});
+    // UA4421: Colorado Springs-Denver on E175s, logged on three days: 17
+    // minutes up of a 71-minute block, 15 of them seen.
+    for (const k of [1, 2, 3]) log("UA4421", EXPRESS[k % 4], at(-k, 13.5), ["COS", "DEN"], 71 / 60);
+    for (let k = 4; k <= 13; k++) seen("UA4421", EXPRESS[k % 4], at(-k, 13.6), 0.25);
     for (const s of UNVOUCHED) {
       cached(s.flight, s.pair, s.hours, [s.first, s.last]);
       if (s.also) cached(s.flight, s.also, 2.4, [s.first, s.last]);
@@ -591,8 +607,8 @@ describe("real daily routes the log caught once read regular, one-offs don't", (
         k <= 8 ? { origin: "EWR" } : {}
       );
 
-    // UA1954: Reno-San Francisco at 6 AM, logged once, the plane flying on to
-    // Pittsburgh under the same number; the log never held that leg, the route
+    // UA1954 as first read: Reno-San Francisco at 6 AM, logged once, the plane
+    // flying on to Pittsburgh under the same number; the log never held that leg, the route
     // cache does. Each day's draw spans both legs, 8.5 hours, its landing at
     // San Francisco unseen: longer than the hop, a turn and the hop again, so
     // only the Pittsburgh leg excuses it. UA1956 is the same with only the hop
@@ -781,6 +797,18 @@ describe("real daily routes the log caught once read regular, one-offs don't", (
     expect(route?.established).toBe(true);
   });
 
+  test("a short hop's sightings count though much of its block is spent taxiing", () => {
+    const leg = predictLeg(reader(), "UA2420", "RNO", "SFO");
+    expect(leg?.basis).toBe("leg_history");
+    expect(leg?.n_observations).toBe(14);
+    const { row, route } = both("RNO", "SFO", "UA2420");
+    expect(row?.established).toBe(true);
+    expect(route?.established).toBe(true);
+    expect(both("SFO", "CMH", "UA2420").row?.established).toBe(true);
+    // Logged on three days, the hop keeps its ten other days' sightings.
+    expect(predictLeg(reader(), "UA4421", "COS", "DEN")?.n_observations).toBe(13);
+  });
+
   test("the daily tally names each one-day pair and what confirmed it", () => {
     const pairs: OneDayPair[] = [];
     sightingTally(reader(), now, pairs);
@@ -790,6 +818,7 @@ describe("real daily routes the log caught once read regular, one-offs don't", (
       expect(of(s.flight)?.placed, s.flight).toBe(0);
     }
     expect(of("UA2010")?.by).toBe("placement");
+    expect(of("UA2420")).toMatchObject({ by: "placement", wrong_length: 0 });
     for (const s of UNVOUCHED) expect(of(s.flight)?.by, s.flight).toBeNull();
     expect(of("UA1960")?.placed).toBe(1);
     expect(of("UA4065")?.wrong_length).toBeGreaterThan(0);
