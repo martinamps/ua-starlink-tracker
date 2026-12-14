@@ -786,7 +786,10 @@ describe("real daily routes the log caught once read regular, one-offs don't", (
       expect(of(fn)?.recent, fn).toBe(0);
       expect(of(fn)?.sightings, fn).toBeGreaterThan(0);
     }
-    expect(of("UA518")?.recent).toBe(13);
+    // Its oldest sighting, 14 days back at 15:35Z, leaves the 14-day window
+    // once today's clock passes 15:35Z.
+    const oldestIn = at(-14, 15.5) + 300 >= now - 14 * DAY_SEC ? 1 : 0;
+    expect(of("UA518")?.recent).toBe(12 + oldestIn);
     // Pairs logged on two or more days never reach the gate.
     expect(pairs.some((p) => p.pair === "CMH-IAH")).toBe(false);
 
