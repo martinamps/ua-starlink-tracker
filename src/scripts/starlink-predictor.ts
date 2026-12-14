@@ -5257,10 +5257,11 @@ function legSightings(
     }
     const ownDay = loggedHere.some((t) => Math.abs(t - d.first_seen) < LEG_DUPLICATE_SEC);
     if (!ownDay && (d.origin || d.destination)) placed++;
-    const fits = timed.filter(([pair]) => {
+    const onItsAirports = ([pair]: [string, number]) => {
       const [o, dest] = pair.split("-");
       return (!d.origin || d.origin === o) && (!d.destination || d.destination === dest);
-    });
+    };
+    const fits = timed.filter(onItsAirports);
     if (!fits.some(([p]) => p === target)) {
       count("wrong_airport");
       // On the ground at an airport no logged leg of the number at that hour
@@ -5281,10 +5282,14 @@ function legSightings(
     }
     if (top[0][0] !== target) continue;
     if (out.some((x) => Math.abs(x.t - d.first_seen) < LEG_DUPLICATE_SEC)) continue;
-    if (
-      fits.length === 1 &&
-      !loggedHere.some((t) => Math.abs(t - d.first_seen) < LEG_DUPLICATE_SEC)
-    ) {
+    // Alone by clock and airports, not length: a through flight whose next leg
+    // nothing knows runs too long for its first, which can't hand its sightings
+    // to a diversion beside it.
+    const alone =
+      [...schedule.clock].filter(
+        (entry) => clockDistance(sod, entry[1]) <= ADSB_LEG_MATCH_SEC && onItsAirports(entry)
+      ).length === 1;
+    if (alone && !ownDay) {
       if (d.origin || d.destination) seenHere++;
       if (d.destination) landedHere++;
     }
