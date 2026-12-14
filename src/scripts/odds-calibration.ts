@@ -73,6 +73,7 @@ import { type JobHandle, type JobStampStore, startJob } from "../utils/job-runne
 import { info, error as logError } from "../utils/logger";
 import { sleep } from "../utils/sleep";
 import {
+  type OneDayPair,
   type ReplayedOdds,
   oddsReplay,
   projectedOdds,
@@ -521,6 +522,54 @@ export function formatCoverageLines(airline: string, run: CalibrationRun): strin
   );
 }
 
+/** Rows of each kind the one-day lines name, most sightings first. */
+const ONE_DAY_LINE_ROWS = 40;
+
+/**
+ * What the gate made of every pair logged on one day, and the pairs behind it:
+ * those confirmed by the route cache, and those left "seen once" with the most
+ * sightings. Routes the gate cuts wrongly show here without the production
+ * database (14 Dec: four daily routes still read "seen once").
+ *   odds-calibration-one-day UA pairs=900 placement=300 cache=40 unconfirmed=560 sightings_unconfirmed=3832
+ *   odds-calibration-one-day UA cache: UA518 IAH-XPL n=13 placed=0 len=2
+ *   odds-calibration-one-day UA unconfirmed: UA4065 IAH-DFW n=3 here=0/0 elsewhere=0/0 placed=1 len=13 class=0 airport=0
+ */
+export function formatOneDayLines(airline: string, pairs: readonly OneDayPair[]): string[] {
+  const sum = (rows: readonly OneDayPair[]) => rows.reduce((n, p) => n + p.sightings, 0);
+  const by = (k: OneDayPair["by"]) => pairs.filter((p) => p.by === k);
+  const top = (rows: readonly OneDayPair[]) =>
+    rows
+      .filter((p) => p.sightings > 0)
+      .sort(
+        (a, b) =>
+          b.sightings - a.sightings ||
+          a.flight_number.localeCompare(b.flight_number) ||
+          a.pair.localeCompare(b.pair)
+      )
+      .slice(0, ONE_DAY_LINE_ROWS);
+  const unconfirmed = by(null);
+  const head = `odds-calibration-one-day ${airline}`;
+  return [
+    `${head} pairs=${pairs.length} placement=${by("placement").length} cache=${by("cache").length} unconfirmed=${unconfirmed.length} sightings_unconfirmed=${sum(unconfirmed)}`,
+    `${head} cache: ${
+      top(by("cache"))
+        .map(
+          (p) =>
+            `${p.flight_number} ${p.pair} n=${p.sightings} placed=${p.placed} len=${p.wrong_length}`
+        )
+        .join("; ") || "none"
+    }`,
+    `${head} unconfirmed: ${
+      top(unconfirmed)
+        .map(
+          (p) =>
+            `${p.flight_number} ${p.pair} n=${p.sightings} here=${p.seen_here}/${p.landed_here} elsewhere=${p.seen_elsewhere}/${p.landed_elsewhere} placed=${p.placed} len=${p.wrong_length} class=${p.wrong_class} airport=${p.wrong_airport}`
+        )
+        .join("; ") || "none"
+    }`,
+  ];
+}
+
 export function formatLabelLine(airline: string, l: LabelCheck): string {
   const day = new Date(l.asOf * 1000).toISOString().slice(0, 10);
   return `odds-calibration-labels ${airline} asof=${day} checked=${l.checked} log_on_unlisted=${l.logOnUnlisted} log_off_listed=${l.logOffListed}`;
@@ -754,8 +803,10 @@ export async function runOddsCalibration(
   for (const line of formatCoverageLines(airline, run)) info(line);
   for (const l of run.labels ?? []) info(formatLabelLine(airline, l));
   try {
-    const sightings = sightingTally(createReaderFactory(db)(airline), now);
+    const oneDay: OneDayPair[] = [];
+    const sightings = sightingTally(createReaderFactory(db)(airline), now, oneDay);
     info(`odds calibration ${airline}: leg sightings ${JSON.stringify(sightings)}`);
+    for (const line of formatOneDayLines(airline, oneDay)) info(line);
     for (const [outcome, value] of Object.entries(sightings)) {
       metrics.gauge(GAUGES.ADSB_DRAWS_LEG_MATCH, value, {
         airline: tag,

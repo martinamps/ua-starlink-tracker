@@ -22,7 +22,9 @@ import { cacheFlightRoute } from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC, unixNow } from "../src/database/sql/windows";
 import { normalizeSightingOutcome } from "../src/observability/metrics";
+import { formatOneDayLines } from "../src/scripts/odds-calibration";
 import {
+  type OneDayPair,
   predictLeg,
   predictLegOrFlight,
   predictRoute,
@@ -375,12 +377,14 @@ describe("sightings count on a leg only where they could be that leg", () => {
  * Seen live on 14 Dec, the first day of the rule above: real daily United
  * routes the week's log caught once read "seen once". Their destinations are
  * fields the ADS-B feed rarely sees on the ground (Palmerola, Bogotá, Puerto
- * Vallarta, Jacksonville), so no landing ever confirmed them, though their
- * departures were seen leaving the origin; and Reno-San Francisco UA1954 flies
- * on to Pittsburgh on the same plane, a leg the log never held, so its
- * sightings ran too long for the hop. Houston-Dallas UA4065 was rightly
- * dropped: its sightings at that hour are its daily Columbus-Houston leg.
- * Shapes from the live boards of 14 Dec.
+ * Vallarta, Jacksonville), so no landing ever confirmed them; Denver's and
+ * Newark's departures were seen leaving, Houston's never: the feed loses
+ * planes a few hundred feet above Houston (adsb.fi, 14 Dec: two United jets
+ * on final last seen at 525 and 2,075 feet, none ever on the ground there).
+ * Reno-San Francisco UA1954 flew on to Pittsburgh on the same plane, a leg the
+ * log never held, so its sightings ran too long for the hop. Houston-Dallas
+ * UA4065 was rightly dropped: its sightings at that hour are its daily
+ * Columbus-Houston leg. Shapes from the live boards of 14 Dec.
  */
 describe("real daily routes the log caught once read regular, one-offs don't", () => {
   const now = unixNow();
@@ -440,18 +444,37 @@ describe("real daily routes the log caught once read regular, one-offs don't", (
     return { row, route };
   }
 
+  type Daily = { flight: string; pair: [string, string]; hourZ: number; hours: number };
   /** Logged once; seen at that hour on thirteen other days, the last week's
    * leaving the origin, none ever landing. */
-  const UNSEEN_LANDINGS: Array<{
-    flight: string;
-    pair: [string, string];
-    hourZ: number;
-    hours: number;
-  }> = [
+  const UNSEEN_LANDINGS: Daily[] = [
+    { flight: "UA2010", pair: ["DEN", "PVR"], hourZ: 14.9, hours: 2.7 },
+  ];
+  /** Logged once; seen at that hour on thirteen other days, never on the
+   * ground at either end. The route cache has held the pair since October. */
+  const UNSEEN_ENDS: Daily[] = [
     { flight: "UA518", pair: ["IAH", "XPL"], hourZ: 15.5, hours: 2.75 },
     { flight: "UA205", pair: ["IAH", "BOG"], hourZ: 22.6, hours: 5 },
     { flight: "UA1106", pair: ["IAH", "PVR"], hourZ: 14.1, hours: 2.6 },
-    { flight: "UA2010", pair: ["DEN", "PVR"], hourZ: 14.9, hours: 2.7 },
+  ];
+  /** The same shape with a route cache that can't vouch for the pair: it held
+   * it only for one flight's two days in a plane's schedule; for weeks, but not
+   * since the number moved to another route; for weeks, beside another leg of
+   * the number out of Houston; or for weeks, but one sighting at that hour was
+   * seen on the ground at another airport, and placement speaks first. */
+  const UNVOUCHED: Array<Daily & { first: number; last: number; also?: [string, string] }> = [
+    { flight: "UA1957", pair: ["IAH", "XPL"], hourZ: 15.5, hours: 2.75, first: -4, last: -2 },
+    { flight: "UA1958", pair: ["IAH", "BOG"], hourZ: 22.6, hours: 5, first: -60, last: -20 },
+    {
+      flight: "UA1959",
+      pair: ["IAH", "PVR"],
+      hourZ: 14.1,
+      hours: 2.6,
+      first: -60,
+      last: -2,
+      also: ["IAH", "SJD"],
+    },
+    { flight: "UA1960", pair: ["IAH", "BOG"], hourZ: 22.6, hours: 5, first: -60, last: -2 },
   ];
 
   beforeAll(() => {
@@ -466,6 +489,29 @@ describe("real daily routes the log caught once read regular, one-offs don't", (
         const ends = k <= 7 ? { origin: s.pair[0] } : {};
         seen(s.flight, MAINLINE[k % 4], at(-k, s.hourZ) + 300, s.hours * 0.95, ends);
       }
+    }
+    const cached = (fn: string, pair: [string, string], hours: number, days: number[]) => {
+      for (const d of days)
+        cacheFlightRoute(db, fn, pair[0], pair[1], Math.round(hours * 3600), now + d * DAY_SEC);
+    };
+    for (const s of [...UNSEEN_ENDS, ...UNVOUCHED]) {
+      log(s.flight, MAINLINE[0], at(-2, s.hourZ), s.pair, s.hours);
+      for (let k = 1; k <= 14; k++) {
+        if (k === 2) continue;
+        const elsewhere = s.flight === "UA1960" && k === 9;
+        seen(
+          s.flight,
+          MAINLINE[k % 4],
+          at(-k, s.hourZ) + 300,
+          s.hours * 0.95,
+          elsewhere ? { origin: "HOU" } : {}
+        );
+      }
+    }
+    for (const s of UNSEEN_ENDS) cached(s.flight, s.pair, s.hours, [-70, -30, -2]);
+    for (const s of UNVOUCHED) {
+      cached(s.flight, s.pair, s.hours, [s.first, s.last]);
+      if (s.also) cached(s.flight, s.also, 2.4, [s.first, s.last]);
     }
 
     // UA1391: Palm Beach-Newark at 10:04 AM, logged on three days, then
@@ -627,6 +673,50 @@ describe("real daily routes the log caught once read regular, one-offs don't", (
       expect(answer?.established, route).toBe(true);
       expect(routeBaseline(reader(), o, d)?.established, route).toBe(true);
     }
+  });
+
+  test("a daily flight never seen on the ground at either end reads regular on the route cache", () => {
+    for (const s of UNSEEN_ENDS) {
+      const [o, d] = s.pair;
+      const route = `${s.flight} ${o}-${d}`;
+      const leg = predictLeg(reader(), s.flight, o, d);
+      expect(leg?.basis, route).toBe("leg_history");
+      expect(leg?.n_observations, route).toBe(14);
+      const { row, route: answer } = both(o, d, s.flight);
+      expect(row?.established, route).toBe(true);
+      expect(row?.basis, route).toBe("flight_history");
+      expect(answer?.established, route).toBe(true);
+      expect(routeBaseline(reader(), o, d)?.established, route).toBe(true);
+    }
+  });
+
+  test("a route cache that can't vouch for the pair leaves it seen once", () => {
+    for (const s of UNVOUCHED) oneOff(s.flight, s.pair[0], s.pair[1]);
+  });
+
+  test("the daily tally names each one-day pair and what confirmed it", () => {
+    const pairs: OneDayPair[] = [];
+    sightingTally(reader(), now, pairs);
+    const of = (fn: string) => pairs.find((p) => p.flight_number === fn);
+    for (const s of UNSEEN_ENDS) {
+      expect(of(s.flight), s.flight).toMatchObject({ pair: s.pair.join("-"), by: "cache" });
+      expect(of(s.flight)?.placed, s.flight).toBe(0);
+    }
+    expect(of("UA2010")?.by).toBe("placement");
+    for (const s of UNVOUCHED) expect(of(s.flight)?.by, s.flight).toBeNull();
+    expect(of("UA1960")?.placed).toBe(1);
+    expect(of("UA4065")?.wrong_length).toBeGreaterThan(0);
+    // Pairs logged on two or more days never reach the gate.
+    expect(pairs.some((p) => p.pair === "CMH-IAH")).toBe(false);
+
+    const lines = formatOneDayLines("UA", pairs);
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toMatch(
+      /^odds-calibration-one-day UA pairs=\d+ placement=\d+ cache=\d+ unconfirmed=\d+ sightings_unconfirmed=\d+$/
+    );
+    expect(lines[1]).toContain("UA518 IAH-XPL n=");
+    expect(lines[2]).toContain("UA1960 IAH-BOG n=");
+    expect(formatOneDayLines("UA", [])[1]).toBe("odds-calibration-one-day UA cache: none");
   });
 
   test("the second leg of a number reads regular from its own departures", () => {

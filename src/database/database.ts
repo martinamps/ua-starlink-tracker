@@ -3118,6 +3118,9 @@ export interface RouteEntryRow {
   origin: string;
   destination: string;
   duration_sec: number | null;
+  /** When the cache first and last held the leg for the number. */
+  first_seen_at: number;
+  last_seen_at: number;
 }
 
 /** flight_routes cache lookup (last_seen_at > freshAfter). flight_routes is airline-agnostic (PK includes IATA prefix). */
@@ -3128,7 +3131,7 @@ export function getCachedFlightRoutes(
 ): RouteEntryRow[] {
   return db
     .query(
-      `SELECT origin, destination, duration_sec FROM flight_routes
+      `SELECT origin, destination, duration_sec, first_seen_at, last_seen_at FROM flight_routes
        WHERE flight_number = ? AND last_seen_at > ? ORDER BY seen_count DESC`
     )
     .all(flightNumber, freshAfter) as RouteEntryRow[];
