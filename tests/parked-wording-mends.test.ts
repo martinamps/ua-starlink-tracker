@@ -10,7 +10,7 @@ import { SITES } from "../src/airlines/registry";
 import { AIRLINE_FACTS } from "../src/airlines/rollout-facts";
 import { listedPct } from "../src/api/mcp-server";
 import type { RouteFlightBoard, RouteFlightRow } from "../src/api/route-flights";
-import { oddsBasis, recentFlights } from "../src/components/route-flights-copy";
+import { bestOddsRow, oddsBasis, recentFlights } from "../src/components/route-flights-copy";
 import RoutePage, { mixedOddsSentence } from "../src/components/route-page";
 import { readableText } from "./helpers";
 
@@ -80,13 +80,66 @@ function phoneLine(b: RouteFlightBoard): string | null {
   return readableText(p.replace(/<[^>]+>/g, ""));
 }
 
-describe("route board: a row with no departure logged on the route", () => {
-  test('says so, never "0 flights, weighted to recent"', () => {
-    expect(recentFlights({ n_observations: 0 })).toBe("no flights logged on this route yet");
+describe("route board: a row with nothing weighed", () => {
+  test('says too few flights, never "0 flights, weighted to recent"', () => {
+    expect(recentFlights({ n_observations: 0 })).toBe("too few flights on this route yet");
     expect(oddsBasis(noHistory("UA2641"))).not.toContain("0 flights");
     // A row with flights keeps its count.
     expect(recentFlights({ n_observations: 1 })).toBe("1 flight, weighted to recent");
     expect(recentFlights({ n_observations: 53 })).toBe("53 flights, weighted to recent");
+  });
+});
+
+describe("route board: a row that flew the route but has nothing weighed", () => {
+  // Live DEN-COS UA6038 on 14 Dec: "last seen 7:11 PM", one departure logged,
+  // odds "Not enough history". "No flights logged" beside that is untrue.
+  test("never says no flights were logged", () => {
+    const flew = row("UA6038", {
+      ...noHistory("UA6038"),
+      departures_logged: 1,
+      established: false,
+      departure_label: "last seen 7:11 PM",
+    });
+    expect(oddsBasis(flew)).not.toContain("no flights logged");
+    expect(oddsBasis(flew)).toBe("too few flights on this route yet");
+  });
+});
+
+const assignedNone = (fn: string, probability: number, odds_label: string) =>
+  row(fn, {
+    probability,
+    odds_label,
+    assignment: {
+      date: "2026-12-15",
+      departure_time: 1_800_000_000,
+      tail_number: "N12345",
+      aircraft_type: "A320",
+      starlink: "none",
+      past: false,
+      label: "Tue Dec 15 · N12345",
+    },
+  });
+
+describe("route page on a phone: the best odds are the lead's own", () => {
+  test("a 55% row already assigned a non-Starlink plane lends the line no figure", () => {
+    // The lead skips it ("Best odds: UA2 at 30%"), so the line must too.
+    const b = board([
+      assignedNone("UA1", 0.55, "55%"),
+      row("UA2", { probability: 0.3, odds_label: "30%" }),
+    ]);
+    expect(bestOddsRow(b)?.flight_number).toBe("UA2");
+    const line = phoneLine(b);
+    expect(line).not.toBeNull();
+    expect(line).not.toContain("55%");
+    expect(line).toContain("None of these nonstops is likely to have Starlink.");
+  });
+
+  test("past an assigned 55% row, the unassigned 45% best is the figure given", () => {
+    const b = board([
+      assignedNone("UA1", 0.55, "55%"),
+      row("UA2", { probability: 0.45, odds_label: "45%" }),
+    ]);
+    expect(phoneLine(b)).toContain("The best of these nonstops has 45% Starlink odds.");
   });
 });
 

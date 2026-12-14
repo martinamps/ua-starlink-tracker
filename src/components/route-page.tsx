@@ -11,7 +11,7 @@ import {
   followSentence,
 } from "./outlook-copy";
 import { RouteFlightsSection } from "./route-flights";
-import { upcomingStarlink } from "./route-flights-copy";
+import { bestOddsRow, upcomingStarlink } from "./route-flights-copy";
 import { fmt, monthYear, pct, probTier } from "./ui/format";
 import { Meter } from "./ui/meter";
 
@@ -129,11 +129,11 @@ export function unknownOddsSentence(board: RouteFlightBoard): string {
 
 /** The best nonstop's odds where they sit between unlikely and likely (40% to
  * 69%): there "none is likely" under "Best odds: 55%" read as a contradiction,
- * so the sentence gives the best figure instead. Null otherwise. */
+ * so the sentence gives the best figure instead. Null otherwise. The row is the
+ * lead's own (bestOddsRow), so a departure already assigned a non-Starlink
+ * plane never lends this line a figure the lead skipped. */
 function bestMaybeLabel(board: RouteFlightBoard): string | null {
-  const best = board.flights
-    .filter((f) => f.probability !== null)
-    .sort((a, b) => (b.probability ?? 0) - (a.probability ?? 0))[0];
+  const best = bestOddsRow(board);
   return best?.probability != null && probTier(best.probability) === "maybe"
     ? best.odds_label
     : null;
