@@ -4901,8 +4901,8 @@ const CACHE_RECURRING_SPAN_SEC = 7 * 86400;
 const CACHE_RECURRING_FRESH_SEC = 14 * 86400;
 /** A pair logged on one day keeps its sightings only if one, on another day,
  * flew this lately: the draws reach back 90 days, past a schedule change
- * (Houston-Puerto Vallarta UA1106, daily until 25 Oct, seen on three days
- * since; Houston-Dallas UA4065, flown 21-23 Oct, once more on 12 Dec). */
+ * (Houston-Dallas UA4065 flew the pair on 30 Sep and 21-23 Oct, then on
+ * Saturdays from 5 Dec: 5 Dec vouches for 12 Dec, October would not). */
 const ONE_DAY_RECENT_SEC = 14 * 86400;
 
 export interface LegPrediction extends Prediction {
