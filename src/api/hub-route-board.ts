@@ -85,6 +85,33 @@ function liveSite(cfg: AirlineConfig, feature: "checkFlightPage" | "routePlanner
   return site?.features[feature] ? site : null;
 }
 
+/**
+ * A pair no airline here has flown nonstop: each airline's own planner search
+ * for it, where that airline has a live planner and departs from both ends,
+ * so a connection can still be found. Empty where none does.
+ */
+export function hubPlannerSearches(
+  getReader: (code: string) => ScopedReader,
+  origin: string,
+  destination: string,
+  date: string | null = null
+): Array<{ shortName: string; href: string }> {
+  const query = new URLSearchParams({ origin, destination, ...(date ? { date } : {}) });
+  return hubRouteAirlines().flatMap((cfg) => {
+    const planner = liveSite(cfg, "routePlannerPage");
+    const reader = getReader(cfg.code);
+    if (!planner || !reader.airportHasData(origin) || !reader.airportHasData(destination)) {
+      return [];
+    }
+    return [
+      {
+        shortName: cfg.shortName,
+        href: `https://${planner.canonicalHost}/route-planner?${query}`,
+      },
+    ];
+  });
+}
+
 export function buildHubRouteBoard(
   getReader: (code: string) => ScopedReader,
   origin: string,

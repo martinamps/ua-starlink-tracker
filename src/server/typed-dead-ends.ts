@@ -177,6 +177,10 @@ export function typedShip(pinned: AirlineConfig, raw: string): string | null {
  * it is sold under. `sole` when no other airline we track flies under that
  * code, so the digits can be offered as the site's flight even when none is
  * stored. Null for the site's own code.
+ *
+ * A shared operator (SkyWest on Alaska's site, where it is no carrier
+ * prefix because it flies United's numbers too) reads the same way: its
+ * number is the site's only where a stored row of this airline carries it.
  */
 export function operatorFlight(
   pinned: AirlineConfig,
@@ -186,13 +190,14 @@ export function operatorFlight(
   const m = typed.match(/^([A-Z0-9]{2,3}?)(\d{1,4})$/);
   if (!m || isFlightZero(typed)) return null;
   const code = m[1];
-  if (code === pinned.iata || code === pinned.icao || !pinned.carrierPrefixes.includes(code)) {
-    return null;
-  }
+  if (code === pinned.iata || code === pinned.icao) return null;
+  const operator = [...pinned.operators, ...(pinned.sharedOperators ?? [])].find(
+    (o) => o.iata === code || o.icao === code
+  );
+  if (!operator && !pinned.carrierPrefixes.includes(code)) return null;
   const flight = slotFlightKey(typed, pinned.code);
   if (!flight?.startsWith(pinned.iata)) return null;
   const sole = !Object.values(AIRLINES).some((a) => a.code !== pinned.code && fliesUnder(a, code));
-  const operator = pinned.operators.find((o) => o.iata === code || o.icao === code);
   const codes = operator ? [operator.iata, operator.icao] : [code];
   return { spellings: codes.map((c) => `${c}${m[2]}`), flight, sole };
 }

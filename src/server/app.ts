@@ -206,6 +206,7 @@ import {
 } from "../api/check-flight-core";
 import {
   buildHubRouteBoard,
+  hubPlannerSearches,
   hubRouteAirlines,
   hubRouteBoardIndexable,
   hubRouteHasData,
@@ -318,7 +319,10 @@ import { type AirlineTypeCount, familyLabel, typeRowFigure } from "../components
 import FreeTermsPage, { freeTermsAnswer } from "../components/free-terms-page";
 import { weeklyInstalls } from "../components/home/rollout";
 import HowToCheckPage from "../components/how-to-check-page";
-import HubRouteBoardPage, { type AirportChoice } from "../components/hub-route-board-page";
+import HubRouteBoardPage, {
+  type AirportChoice,
+  type NoNonstop,
+} from "../components/hub-route-board-page";
 import InstallRatePage, {
   type AirlineInstallRate,
   type DeadlineHead,
@@ -7067,6 +7071,81 @@ function typedPlace(ctx: RequestContext, raw: string, date: string | null): Type
   return isHandPlacedAirport(airport) ? { kind: "none", place: "airport", codes: [airport] } : null;
 }
 
+const PLANNER_CHOICE: PageLink[] = [{ href: "/route-planner", label: "Open the route planner" }];
+
+/**
+ * /route-planner/{text} that is no {origin}/{destination} pair of codes, as
+ * people half-type or misspell it (/route-planner/OAK_SEA, /KSFO/KEWR,
+ * /SFO/EWR/2026-12-20, /PDX/SJ, /RNO): a pair goes to its page or the
+ * planner's search, as parseRoutePath's pairs do; one airport read beside
+ * text that isn't one fills the planner's box for it; a lone airport goes
+ * where typedPlace sends one. Anything else is a 404 that says what a
+ * route's address looks like and opens the planner.
+ */
+function typedPlannerAddress(ctx: RequestContext): Response | Promise<Response> {
+  const miss = () => notFound(ctx.site, "route", PLANNER_CHOICE);
+  const parts = ctx.url.pathname
+    .slice("/route-planner/".length)
+    .split("/")
+    .filter((p) => p !== "");
+  // A day typed as a last segment is the route page's ?date=.
+  const typedDay = parts.length > 1 && isRealIsoDate(parts.at(-1) ?? "") ? parts.pop() : null;
+  const asked = typedDay ?? ctx.url.searchParams.get("date");
+  const date = asked && routeBoardDateOk(asked) ? asked : null;
+  const texts = parts.map(typedRouteText);
+  if (texts.length === 0 || texts.length > 2) return miss();
+  const [first, second] = texts;
+  if (first === null || second === null) return miss();
+  // A retired code reads as the airport's code now, as parseRoutePath reads it.
+  const end = (text: string) => {
+    const code = typedAirport(text);
+    return code ? currentAirportCode(code) : null;
+  };
+  const ends = second === undefined ? null : [end(first), end(second)];
+  const typedPair = second === undefined ? typedAirportPair(first) : null;
+  const pair = typedPair
+    ? {
+        origin: currentAirportCode(typedPair.origin),
+        destination: currentAirportCode(typedPair.destination),
+      }
+    : ends?.[0] && ends[1] && ends[0] !== ends[1]
+      ? { origin: ends[0], destination: ends[1] }
+      : null;
+  if (pair) {
+    const day = date ? `?${new URLSearchParams({ date })}` : "";
+    if (ctx.reader.routeHasData(pair.origin, pair.destination)) {
+      return redirect(
+        `https://${ctx.site.canonicalHost}/route-planner/${pair.origin}/${pair.destination}${day}`,
+        301
+      );
+    }
+    const search = plannerSearchUrl(ctx, pair.origin, pair.destination, date);
+    return search ? redirect(search) : miss();
+  }
+  // Half-typed is one or two letters: a whole code on no airport (SFO/QQQ)
+  // was meant as one, and stays a 404.
+  const halfTyped = (text: string) => /^[A-Za-z]{1,2}$/.test(text);
+  if (
+    ends &&
+    second !== undefined &&
+    ((ends[0] && !ends[1] && halfTyped(second)) || (!ends[0] && ends[1] && halfTyped(first)))
+  ) {
+    // One end read, the other half-typed (/PDX/SJ): the planner with that
+    // end filled in, on its own side, the other box left for the reader.
+    // Only an end this airline departs from; nothing typed is echoed.
+    const [origin, destination] = ends;
+    const known = origin ?? destination;
+    if (!known || !ctx.reader.airportHasData(known)) return miss();
+    const query = new URLSearchParams({
+      [origin ? "origin" : "destination"]: known,
+      ...(date ? { date } : {}),
+    });
+    return redirect(`https://${ctx.site.canonicalHost}/route-planner?${query}`);
+  }
+  const place = second === undefined ? typedPlace(ctx, first, date) : null;
+  return place?.kind === "go" ? redirect(place.href, place.permanent ? 301 : 302) : miss();
+}
+
 const routePlannerPage: Handler = (ctx) => {
   // Per-route permalinks: /route-planner/{origin}/{destination}. A pair with
   // no data never renders a page of its own, so the ~10k links off the flight
@@ -7076,7 +7155,7 @@ const routePlannerPage: Handler = (ctx) => {
   const trimmed = ctx.url.pathname.replace(/\/+$/, "");
   if (trimmed !== "/route-planner") {
     const parsed = parseRoutePath(ctx.url.pathname);
-    if (!parsed) return notFound(ctx.site);
+    if (!parsed) return typedPlannerAddress(ctx);
     // A pair with no page answers the same under every spelling, in one hop:
     // the planner's search, or a 404, never a 301 to a spelling that then
     // redirects again or 404s.
@@ -8292,7 +8371,9 @@ function hubRouteSearch(ctx: RequestContext): Response | Promise<Response> {
   const [from, to] = sides.map((s) =>
     s.found.kind === "code" ? (normalizeAirportCode(s.found.code) ?? s.found.code) : null
   );
-  if (from && to && from !== to) {
+  // The pair's page only where it serves: a pair nobody here flies nonstop
+  // answers in place, with the planners that can still find a connection.
+  if (from && to && from !== to && hubRouteHasData(ctx.getReader, from, to)) {
     return redirect(`/routes/${from}-${to}${date ? `?${new URLSearchParams({ date })}` : ""}`);
   }
   const choices: AirportChoice[] = sides
@@ -8312,7 +8393,84 @@ function hubRouteSearch(ctx: RequestContext): Response | Promise<Response> {
     values: { ...values, date },
     choices,
     sameAirport: from && from === to ? from : undefined,
+    noNonstop: from && to && from !== to ? noNonstopOn(ctx, from, to, date || null) : undefined,
   });
+}
+
+function noNonstopOn(
+  ctx: RequestContext,
+  origin: string,
+  destination: string,
+  date: string | null
+): NoNonstop {
+  return {
+    origin,
+    destination,
+    planners: hubPlannerSearches(ctx.getReader, origin, destination, date),
+  };
+}
+
+/**
+ * A /routes/ address on the hub that has no page: a pair of airports no
+ * airline here has flown nonstop (/routes/LGA-SEA), or text that names no
+ * pair (/routes/SFO, /routes/P). Still a 404, but the route search itself,
+ * filled with what it read, so the reader can go on from here.
+ */
+function hubRouteMiss(
+  ctx: RequestContext,
+  pair: { origin: string; destination: string } | null,
+  from = ""
+): Promise<Response> {
+  return renderSubPage(
+    ctx,
+    HubRouteBoardPage,
+    "/routes/",
+    hubRouteSearchMeta,
+    pair
+      ? {
+          values: { from: pair.origin, to: pair.destination, date: "" },
+          noNonstop: noNonstopOn(ctx, pair.origin, pair.destination, null),
+        }
+      : { values: { from, to: "", date: "" }, unread: true },
+    404
+  );
+}
+
+/** Text a person might have meant as a route or an airport, typed into an
+ * address: letters and what people put between two codes, short. Anything
+ * else under /routes/ or /route-planner/ (a probe, a pasted essay) stays the
+ * plain 404. */
+const TYPED_ROUTE_TEXT = /^[A-Za-z][A-Za-z _\-/>,–—→]{0,23}$/;
+
+function typedRouteText(raw: string): string | null {
+  let text: string;
+  try {
+    text = decodeURIComponent(raw).replace(/\/+$/, "").trim();
+  } catch {
+    return null;
+  }
+  return TYPED_ROUTE_TEXT.test(text) ? text.replace(/_/g, " ") : null;
+}
+
+/**
+ * /routes/{text} on the hub that is no code-dash-code pair on record: the
+ * pair in another spelling (/routes/SFO/ORD, /routes/sfo_ord) goes to its
+ * page where it serves; anything else readable answers with the search.
+ */
+function hubTypedRoute(ctx: RequestContext): Promise<Response> | Response {
+  const text = typedRouteText(ctx.url.pathname.slice("/routes/".length));
+  if (text === null) return notFound(ctx.site);
+  const pair = typedAirportPair(text);
+  if (pair && hubRouteHasData(ctx.getReader, pair.origin, pair.destination)) {
+    const date = ctx.url.searchParams.get("date");
+    const day = date && routeBoardDateOk(date) ? `?${new URLSearchParams({ date })}` : "";
+    return redirect(
+      `https://${ctx.site.canonicalHost}/routes/${pair.origin}-${pair.destination}${day}`,
+      301
+    );
+  }
+  if (pair) return hubRouteMiss(ctx, pair);
+  return hubRouteMiss(ctx, null, typedAirport(text) ?? "");
 }
 
 /** Hub /routes/{origin}-{destination}: each airline's nonstops on the pair, as one list. */
@@ -8320,12 +8478,12 @@ const hubRoutePage: Handler = (ctx) => {
   if (ctx.url.pathname === "/routes/") return hubRouteSearch(ctx);
   const parsed = parseHubRoutePath(ctx.url.pathname);
   if (!parsed || !airportTimezone(parsed.origin) || !airportTimezone(parsed.destination)) {
-    return notFound(ctx.site);
+    return hubTypedRoute(ctx);
   }
   const { origin, destination } = parsed;
   // Bounded by real data, like the airline route pages: a pair no airline we
   // answer has flown is no page, under any spelling (no 301 into a 404).
-  if (!hubRouteHasData(ctx.getReader, origin, destination)) return notFound(ctx.site);
+  if (!hubRouteHasData(ctx.getReader, origin, destination)) return hubRouteMiss(ctx, parsed);
   const canonicalPath = `/routes/${origin}-${destination}`;
   if (ctx.url.pathname !== canonicalPath) {
     return redirect(`https://${ctx.site.canonicalHost}${canonicalPath}${ctx.url.search}`, 301);

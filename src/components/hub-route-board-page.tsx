@@ -149,12 +149,45 @@ function boardDek(board: HubRouteBoard, airlinesWithFlights: string[]): string {
   return `${fmt(n)} ${who} nonstop${n === 1 ? "" : "s"} seen on this route in the past week, best Starlink odds first. ${times}.`;
 }
 
+export interface NoNonstop {
+  origin: string;
+  destination: string;
+  planners: Array<{ shortName: string; href: string }>;
+}
+
+function NoNonstopNote({ origin, destination, planners }: NoNonstop) {
+  return (
+    <p className="mt-3 text-sm text-secondary">
+      {`We have no nonstop on record from ${routePairLabel(origin, destination)} on the airlines we answer flight by flight.`}{" "}
+      {planners.length > 0 ? (
+        <>
+          {planners.length === 1
+            ? `${planners[0].shortName}'s route planner looks for connections: `
+            : "Their route planners look for connections: "}
+          {planners.map((p, i) => (
+            <span key={p.href}>
+              {i > 0 && " · "}
+              <a href={p.href} className={LINK}>
+                {`${p.shortName} connections →`}
+              </a>
+            </span>
+          ))}
+        </>
+      ) : (
+        "None of them flies from both airports, so no planner of theirs can search it."
+      )}
+    </p>
+  );
+}
+
 export default function HubRouteBoardPage({
   site,
   board,
   values,
   choices = [],
   sameAirport,
+  noNonstop,
+  unread = false,
   reverseLinkable = false,
   pageLinks,
   currentPath,
@@ -166,6 +199,11 @@ export default function HubRouteBoardPage({
   choices?: AirportChoice[];
   /** Both boxes settled to this one airport. */
   sameAirport?: string;
+  /** Two airports that no airline here has flown nonstop, with each
+   * airline's planner that can still search them for connections. */
+  noNonstop?: NoNonstop;
+  /** The address named no two airports the search could read. */
+  unread?: boolean;
   /** The way back has a page of its own. */
   reverseLinkable?: boolean;
   pageLinks?: Link[];
@@ -191,6 +229,14 @@ export default function HubRouteBoardPage({
             {`Both boxes name the same airport (${sameAirport}). Pick a different airport for one of them.`}
           </p>
         )}
+        {unread && (
+          <p className="mt-3 text-sm text-secondary">
+            {values.from
+              ? `That address names one airport, ${values.from}. Type the other in the box above.`
+              : "That address names no two airports we could read. Type them in the boxes above, by code or by city."}
+          </p>
+        )}
+        {noNonstop && <NoNonstopNote {...noNonstop} />}
         {choices.map((c) => (
           <p key={c.side} className="mt-3 text-sm text-secondary">
             {c.matches.length > 0 ? (
