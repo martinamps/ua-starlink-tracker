@@ -136,6 +136,33 @@ describe("hub /routes/{origin}-{destination}", () => {
     expect(text.split("Planes can be swapped before departure.").length).toBe(2);
   });
 
+  test("the clock line names the origin's city beside its code", async () => {
+    const text = readableText(await (await page("/routes/SFO-ORD")).text()).replace(
+      /<!-- -->/g,
+      ""
+    );
+    expect(text).toContain("Times local to San Francisco (SFO).");
+    expect(text).not.toContain("Times local to SFO.");
+  });
+
+  test("the route-flights answer adds origin_city and keeps every earlier key", async () => {
+    const board = (await routeBoard(UA, "SFO", "ORD")) as Record<string, unknown>;
+    expect(board.origin_city).toBe("San Francisco");
+    for (const key of [
+      "origin",
+      "destination",
+      "airline",
+      "date",
+      "weekday",
+      "nonstop",
+      "min_observations",
+      "flights",
+      "note",
+    ]) {
+      expect(board, key).toHaveProperty(key);
+    }
+  });
+
   test("a row links its flight's page on its airline's own site", async () => {
     const html = await (await page("/routes/SFO-ORD")).text();
     expect(html).toContain(`href="https://${UA}/check-flight/UA100"`);

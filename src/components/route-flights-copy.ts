@@ -113,9 +113,13 @@ export function bestOddsRow(board: RouteFlightBoard): RouteFlightRow | null {
   return best;
 }
 
+/** "St. Kitts (SKB)": the origin as the server named it, else its code. */
+export const originPlace = (board: Pick<RouteFlightBoard, "origin" | "origin_city">): string =>
+  board.origin_city ? `${board.origin_city} (${board.origin})` : board.origin;
+
 export function boardDek(board: RouteFlightBoard): string {
   const n = board.flights.length;
-  const head = `${fmt(n)} ${board.airline} nonstop${n === 1 ? "" : "s"} seen on this route in the past week, best Starlink odds first. ${board.utc_times ? "Times in UTC" : `Times local to ${board.origin}`}.`;
+  const head = `${fmt(n)} ${board.airline} nonstop${n === 1 ? "" : "s"} seen on this route in the past week, best Starlink odds first. ${board.utc_times ? "Times in UTC" : `Times local to ${originPlace(board)}`}.`;
   const day = board.weekday ? WEEKDAY_NAME[board.weekday] : null;
   return day ? `${head} Flights not seen on a ${day} are listed last.` : head;
 }

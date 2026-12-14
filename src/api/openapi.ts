@@ -408,6 +408,7 @@ const SCHEMAS: Record<string, Schema> = {
       flights: arr(ref("RouteFlight")),
       note: str(),
       utc_times: bool("Present only when every clock time on the board is UTC."),
+      origin_city: str("The origin's city, where one is known; absent otherwise."),
       page: orNull(str("This host's route page for the pair, on the date asked.")),
     },
     ["origin", "destination", "airline", "date", "nonstop", "flights", "note"]

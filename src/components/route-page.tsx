@@ -165,11 +165,16 @@ export function mixedOddsSentence(board: RouteFlightBoard): string | null {
   return `${head} ${other} ${one ? "has" : "have"} no odds yet.`;
 }
 
-/** Every nonstop can be told and none is likely. */
-function noneLikelySentence(board: RouteFlightBoard): string {
+/** Every nonstop can be told and none is likely. A lone nonstop is "this",
+ * never "none of these". */
+export function noneLikelySentence(board: RouteFlightBoard): string {
+  const one = board.flights.length === 1;
   const maybe = bestMaybeLabel(board);
-  if (!maybe) return "None of these nonstops is likely to have Starlink.";
-  return board.flights.length === 1
+  if (!maybe)
+    return one
+      ? "This nonstop isn't likely to have Starlink."
+      : "None of these nonstops is likely to have Starlink.";
+  return one
     ? `This nonstop has ${maybe} Starlink odds.`
     : `The best of these nonstops has ${maybe} Starlink odds.`;
 }

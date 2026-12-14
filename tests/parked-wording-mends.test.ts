@@ -160,9 +160,14 @@ describe('route page on a phone: "none is likely" under a best of 40% to 69%', (
   });
 
   test("under 40% the board still says none is likely", () => {
-    expect(phoneLine(board([row("UA1", { probability: 0.3, odds_label: "30%" })]))).toContain(
-      "None of these nonstops is likely to have Starlink."
-    );
+    expect(
+      phoneLine(
+        board([
+          row("UA1", { probability: 0.3, odds_label: "30%" }),
+          row("UA2", { probability: 0.2, odds_label: "20%" }),
+        ])
+      )
+    ).toContain("None of these nonstops is likely to have Starlink.");
   });
 
   test("a mixed board with a 55% best gives the figure for the ones we can tell", () => {
