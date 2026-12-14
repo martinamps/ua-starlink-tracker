@@ -60,7 +60,7 @@ export interface AdsbGroundSighting {
 }
 
 /** Sightings of one (flight, tail) closer than this are the same departure. */
-const ADSB_DRAW_MERGE_GAP_SEC = 4 * 3600;
+export const ADSB_DRAW_MERGE_GAP_SEC = 4 * 3600;
 export const ADSB_FLIGHT_DRAW_RETENTION_DAYS = 90;
 
 /**

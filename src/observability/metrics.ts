@@ -2161,8 +2161,8 @@ export const GAUGES = {
   // made of them (sightingTally in src/scripts/starlink-predictor.ts).
   // tags: outcome (credited|wrong_class: a mainline plane on an Express
   //   number or the reverse|wrong_length|wrong_airport|tie|one_day_unconfirmed:
-  //   on a leg logged once that no landing on another day confirmed,
-  //   normalizeSightingOutcome), airline
+  //   on a leg logged once, none seen on the ground at either end on another
+  //   day, or more landing elsewhere, normalizeSightingOutcome), airline
   ADSB_DRAWS_LEG_MATCH: "adsb_draws.leg_match",
 
   // Share of tails at the upcoming_flights row cap whose first row is more than

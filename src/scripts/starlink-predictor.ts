@@ -59,7 +59,7 @@ import {
   zonedMinutes,
   zonedWeekday,
 } from "../components/ui/format";
-import type { AdsbFlightDraw } from "../database/adsb-flight-draws";
+import { ADSB_DRAW_MERGE_GAP_SEC, type AdsbFlightDraw } from "../database/adsb-flight-draws";
 import type { AirlineTypeCount } from "../database/airline-count";
 import {
   ASSIGNMENT_LOG_RETENTION_DAYS,
@@ -4799,11 +4799,12 @@ interface BestNonstop {
  * Does a number fly the pair regularly? Logged departing it on two or more
  * local days this week, or flown it often enough for a leg history of its own
  * (LEG_MIN_DRAWS departures). On a pair logged on one day that history counts
- * ADS-B sightings only once one on another day landed at its destination
- * (legSightings), so a one-off whose number's everyday leg the log missed
- * (SRQ-TPA UA3915) or a diversion on its oldest day stays "seen once", while
- * a daily long-haul the log caught once (DEN-FRA UA182) reads regular. The
- * route board, route answers and the planner's baseline all ask here.
+ * ADS-B sightings only once one on another day was seen on the ground at an
+ * end of the pair and no more landed elsewhere (legSightings), so a one-off
+ * whose number's everyday leg the log missed or a diversion on its oldest day
+ * stays "seen once", while a daily flight the log caught once reads regular,
+ * whether the feed saw it land (DEN-FRA UA182) or only leave (IAH-XPL UA518).
+ * The route board, route answers and the planner's baseline all ask here.
  */
 export function establishedOnLeg(
   reader: ScopedReader,
@@ -4875,6 +4876,10 @@ const ADSB_MIN_AIRBORNE_SHARE = 0.6;
  * SRQ-TPA's half hour at the hour the number's 90-minute leg leaves. */
 const ADSB_MAX_AIRBORNE_SHARE = 1.25;
 const ADSB_MAX_AIRBORNE_SLACK_SEC = 20 * 60;
+const maxAirborne = (blockSec: number) =>
+  ADSB_MAX_AIRBORNE_SHARE * blockSec + ADSB_MAX_AIRBORNE_SLACK_SEC;
+/** The least a through flight spends on the ground between its two legs. */
+const THROUGH_TURN_MIN_SEC = 30 * 60;
 /** Unseen this long, a sighting has landed and its airborne time is final. */
 const ADSB_LANDED_SEC = 30 * 60;
 
@@ -4921,6 +4926,10 @@ interface LegIndex {
   pairs: Map<string, LoggedPair> | null;
   /** Mainline swap pools from `adsb`, and the moment they were read at. */
   pools: { at: number; pools: SwapPools } | null;
+  /** The route cache's legs of a number, their durations by origin: a through
+   * flight's next leg the week's log may not hold. Absent in the odds replay,
+   * which can't read the cache as it stood then. */
+  onward?: (flightNumber: string) => Map<string, number[]>;
 }
 
 /** Every logged leg and ADS-B draw, by flight number, so the planner can price
@@ -4941,16 +4950,29 @@ function buildLegIndex(reader: ScopedReader): LegIndex {
     if (list) list.push(l);
     else legs.set(l.flight_number, [l]);
   }
+  const since = Math.floor(Date.now() / 1000) - ADSB_DRAW_WINDOW_DAYS * 86400;
   const adsb = new Map<string, AdsbFlightDraw[]>();
   if (adsbDrawsEnabled()) {
-    const since = Math.floor(Date.now() / 1000) - ADSB_DRAW_WINDOW_DAYS * 86400;
     for (const d of reader.getAdsbFlightDraws(since)) {
       const list = adsb.get(d.flight_number);
       if (list) list.push(d);
       else adsb.set(d.flight_number, [d]);
     }
   }
-  return { legs, adsb, answers: new Map(), draws: new Map(), pairs: null, pools: null };
+  const routes = new Map<string, Map<string, number[]>>();
+  const onward = (flightNumber: string) => {
+    let byOrigin = routes.get(flightNumber);
+    if (!byOrigin) {
+      byOrigin = new Map();
+      for (const r of reader.getCachedFlightRoutes(flightNumber, since)) {
+        if (r.duration_sec)
+          byOrigin.set(r.origin, [...(byOrigin.get(r.origin) ?? []), r.duration_sec]);
+      }
+      routes.set(flightNumber, byOrigin);
+    }
+    return byOrigin;
+  };
+  return { legs, adsb, answers: new Map(), draws: new Map(), pairs: null, pools: null, onward };
 }
 
 /** The swap pools a United mainline leg is priced against, from the same
@@ -5085,8 +5107,22 @@ function legSchedule(legs: readonly RouteFlightLeg[]): LegSchedule {
  * A pair logged on one day may be a one-off: a diversion, a charter, or the
  * one odd day of a number whose everyday leg the week's log never caught, which
  * the clock alone would credit with every sighting at that hour. Its sightings
- * count only once one on another day was seen landing at its destination, and
- * no more of them were seen landing elsewhere at that hour.
+ * count only once one on another day was seen on the ground at an end of the
+ * pair that fits it alone, and no more of them at that hour were seen at
+ * airports no logged leg of the number flies, nor landing elsewhere than
+ * landing there. Leaving the origin is enough: the feed rarely sees fields
+ * like Palmerola or Puerto Vallarta on the ground, so their daily flights are
+ * seen leaving Houston and never landing. But a plane seen leaving Chicago at
+ * the hour of the number's daily San Francisco flight can't say that the day
+ * it went to Oakland was more than a diversion.
+ *
+ * A through flight's draw runs on over its next leg under the same number. A
+ * leg the log holds leaving the destination while the plane was still seen
+ * excuses its length; with none logged there, a leg the route cache knows
+ * (RNO-SFO-PIT UA1954) does for a draw no logged leg's length fits, if it is
+ * long enough for both legs and a turn, and no longer than the hop, the
+ * draws' merge gap and that leg together: a 90-minute flight at SRQ-TPA's
+ * hour is not SRQ-TPA and a leg out of Tampa.
  */
 function legSightings(
   index: LegIndex,
@@ -5107,7 +5143,7 @@ function legSightings(
   const days = new Map<string, number>();
   for (const l of departed) days.set(pairOf(l), (days.get(pairOf(l)) ?? 0) + 1);
   const loggedHere = departed.filter((l) => pairOf(l) === target).map((l) => l.departure_time);
-  const destination = target.split("-")[1];
+  const [, destination] = target.split("-");
   // A through flight's draw runs on over its next leg under the same number:
   // one leaving the leg's destination while the plane was still being seen.
   const leaving = new Map<string, number[]>();
@@ -5120,6 +5156,8 @@ function legSightings(
     if (tally) tally[k] += n;
   };
   const out: LegSighting[] = [];
+  let seenHere = 0;
+  let seenElsewhere = 0;
   let landedHere = 0;
   let landedElsewhere = 0;
   for (const d of raw) {
@@ -5134,18 +5172,29 @@ function legSightings(
     const landed = nowSec - d.last_seen >= ADSB_LANDED_SEC;
     const airborne = d.last_seen - d.first_seen;
     const firstLeg = (d.landed_at ?? d.last_seen) - d.first_seen;
-    const timed = [...schedule.clock].filter(([pair, clock]) => {
-      if (clockDistance(sod, clock) > ADSB_LEG_MATCH_SEC) return false;
-      const block = schedule.block.get(pair);
-      if (!landed || block === undefined) return true;
-      if (airborne < ADSB_MIN_AIRBORNE_SHARE * block) return false;
-      const through =
-        !d.landed_at &&
-        (leaving.get(pair.split("-")[1]) ?? []).some(
-          (clock) => (clock - sod + 86400) % 86400 <= airborne
+    const timedBy = (cached: boolean) =>
+      [...schedule.clock].filter(([pair, clock]) => {
+        if (clockDistance(sod, clock) > ADSB_LEG_MATCH_SEC) return false;
+        const block = schedule.block.get(pair);
+        if (!landed || block === undefined) return true;
+        if (airborne < ADSB_MIN_AIRBORNE_SHARE * block) return false;
+        if (firstLeg <= maxAirborne(block)) return true;
+        if (d.landed_at) return false;
+        const to = pair.split("-")[1];
+        const logged = leaving.get(to);
+        if (logged) return logged.some((clock) => (clock - sod + 86400) % 86400 <= airborne);
+        return (
+          cached &&
+          (index.onward?.(flightNumber).get(to) ?? []).some(
+            (sec) =>
+              airborne >= ADSB_MIN_AIRBORNE_SHARE * (block + sec) + THROUGH_TURN_MIN_SEC &&
+              airborne <= maxAirborne(block) + ADSB_DRAW_MERGE_GAP_SEC + maxAirborne(sec)
+          )
         );
-      return through || firstLeg <= ADSB_MAX_AIRBORNE_SHARE * block + ADSB_MAX_AIRBORNE_SLACK_SEC;
-    });
+      });
+    // The cache knows no clock, so it speaks only for a draw no logged leg fits.
+    let timed = timedBy(false);
+    if (timed.length === 0) timed = timedBy(true);
     if (!timed.some(([p]) => p === target)) {
       count("wrong_length");
       continue;
@@ -5156,7 +5205,12 @@ function legSightings(
     });
     if (!fits.some(([p]) => p === target)) {
       count("wrong_airport");
-      if (fits.length === 0 && d.destination && d.destination !== destination) landedElsewhere++;
+      // On the ground at an airport no logged leg of the number at that hour
+      // flies from or to: the number's everyday leg the log never caught.
+      if (fits.length === 0) {
+        seenElsewhere++;
+        if (d.destination && d.destination !== destination) landedElsewhere++;
+      }
       continue;
     }
     const nearest = Math.min(...fits.map(([, clock]) => clockDistance(sod, clock)));
@@ -5169,8 +5223,13 @@ function legSightings(
     }
     if (top[0][0] !== target) continue;
     if (out.some((x) => Math.abs(x.t - d.first_seen) < LEG_DUPLICATE_SEC)) continue;
-    if (d.destination && !loggedHere.some((t) => Math.abs(t - d.first_seen) < LEG_DUPLICATE_SEC))
-      landedHere++;
+    if (
+      fits.length === 1 &&
+      !loggedHere.some((t) => Math.abs(t - d.first_seen) < LEG_DUPLICATE_SEC)
+    ) {
+      if (d.origin || d.destination) seenHere++;
+      if (d.destination) landedHere++;
+    }
     out.push({
       t: d.first_seen,
       tail: d.tail_number,
@@ -5181,7 +5240,8 @@ function legSightings(
       exact: landed && fits.length === 1 && schedule.block.has(target),
     });
   }
-  if ((days.get(target) ?? 0) < 2 && !(landedHere > 0 && landedHere >= landedElsewhere)) {
+  const confirmed = seenHere > 0 && seenHere >= seenElsewhere && landedHere >= landedElsewhere;
+  if ((days.get(target) ?? 0) < 2 && !confirmed) {
     count("one_day_unconfirmed", out.length);
     return [];
   }
@@ -5232,7 +5292,8 @@ export interface SightingTally {
   wrong_airport: number;
   /** Equally near the clocks of two legs logged on as many days. */
   tie: number;
-  /** On a leg logged on one day that no landing on another day confirmed. */
+  /** On a leg logged on one day, none of them seen on the ground at either end
+   * on another day, or more of them at that hour seen at other airports. */
   one_day_unconfirmed: number;
 }
 
