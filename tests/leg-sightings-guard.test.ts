@@ -963,3 +963,103 @@ describe("real daily routes the log caught once read regular, one-offs don't", (
     }
   });
 });
+
+/** A sighting fits any leg within two hours of it, so a leg of the number out
+ * of the same airport up to four hours off can share a one-day pair's
+ * sightings, and one farther off can't. #741 set that bound; these hold it at
+ * exactly four hours, either side of the leg and across midnight. */
+describe("a same-airport leg blocks a one-day pair's cache check up to exactly four hours off", () => {
+  const now = unixNow();
+  const dayStart = Math.floor(now / DAY_SEC) * DAY_SEC;
+  const H = 3600;
+  let db: Database;
+  const reader = () => createReaderFactory(db)("UA");
+  const MAINLINE = ["N811UA", "N812UA", "N813UA", "N814UA"];
+
+  function log(fn: string, tail: string, dep: number, pair: [string, string], hours: number) {
+    db.query(
+      `INSERT INTO flight_assignment_log
+         (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
+          starlink, departure_time, arrival_time, first_seen, last_seen)
+       VALUES ('UA', ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`
+    ).run(
+      fn,
+      departureLocalDate(pair[0], dep),
+      pair[0],
+      pair[1],
+      tail,
+      dep,
+      Math.round(dep + hours * 3600),
+      now,
+      now
+    );
+  }
+
+  /** Daily Houston-Palmerola at `clock` seconds past 00:00Z, logged once two
+   * days back and seen on the other thirteen days, never on the ground; the
+   * route cache has held it since October. The number's Houston-Cancún leg,
+   * only the log knows, left a week back `offset` seconds off that clock. */
+  type Twin = { flight: string; clock: number; offset: number; blocks: boolean };
+  const TWINS: Twin[] = [
+    { flight: "UA2451", clock: 15.5 * H, offset: 4 * H, blocks: true },
+    { flight: "UA2452", clock: 15.5 * H, offset: 4 * H + 60, blocks: false },
+    { flight: "UA2453", clock: 15.5 * H, offset: -4 * H, blocks: true },
+    { flight: "UA2454", clock: 15.5 * H, offset: -4 * H - 60, blocks: false },
+    // 23:30Z and 03:30Z the next morning.
+    { flight: "UA2455", clock: 23.5 * H, offset: 4 * H, blocks: true },
+    { flight: "UA2456", clock: 23.5 * H, offset: 4 * H + 60, blocks: false },
+    // 01:00Z and 21:00Z the evening before.
+    { flight: "UA2457", clock: 1 * H, offset: -4 * H, blocks: true },
+    { flight: "UA2458", clock: 1 * H, offset: -4 * H - 60, blocks: false },
+  ];
+
+  beforeAll(() => {
+    db = makeFreshDb();
+    for (const t of MAINLINE) addFleet(db, t, "negative", { aircraftType: "Boeing 737-924ER" });
+    for (const s of TWINS) {
+      const at = (offsetDays: number) => dayStart + offsetDays * DAY_SEC + s.clock;
+      log(s.flight, MAINLINE[0], at(-2), ["IAH", "XPL"], 2.75);
+      for (let k = 1; k <= 14; k++) {
+        if (k === 2) continue;
+        const dep = at(-k) + 300;
+        db.query(
+          `INSERT INTO adsb_flight_draws
+             (flight_number, tail_number, first_seen, last_seen, origin, destination, landed_at)
+           VALUES (?, ?, ?, ?, NULL, NULL, NULL)`
+        ).run(s.flight, MAINLINE[k % 4], dep, Math.round(dep + 2.75 * 0.95 * H));
+      }
+      for (const d of [-70, -30, -2])
+        cacheFlightRoute(db, s.flight, "IAH", "XPL", Math.round(2.75 * H), now + d * DAY_SEC);
+      log(s.flight, MAINLINE[1], at(-7) + s.offset, ["IAH", "CUN"], 2.3);
+    }
+  });
+
+  test("each pair differs only in its twin: the same sightings, none placed", () => {
+    const pairs: OneDayPair[] = [];
+    sightingTally(reader(), now, pairs);
+    for (const s of TWINS) {
+      const p = pairs.find((x) => x.flight_number === s.flight && x.pair === "IAH-XPL");
+      expect(p?.placed, s.flight).toBe(0);
+      expect(p?.sightings, s.flight).toBeGreaterThan(0);
+      expect(p?.recent, s.flight).toBeGreaterThan(0);
+      expect(p?.by, s.flight).toBe(s.blocks ? null : "cache");
+    }
+  });
+
+  test.each(TWINS.map((s) => [s.flight, s] as const))(
+    "%s reads as its twin's distance says, on the board, in route answers and per leg",
+    (_, s) => {
+      const board = buildRouteFlightBoard(AIRLINES.UA, reader(), "IAH", "XPL", { nowSec: now });
+      const row = board.flights.find((f) => f.flight_number === s.flight);
+      const route = predictRoute(reader(), "IAH", "XPL").flights.find(
+        (f) => f.flight_number === s.flight
+      );
+      const leg = predictLeg(reader(), s.flight, "IAH", "XPL");
+      expect(row?.established).toBe(!s.blocks);
+      expect(route?.established).toBe(!s.blocks);
+      expect(leg?.basis).toBe(s.blocks ? "leg_type_share" : "leg_history");
+      if (s.blocks) expect(leg?.n_observations).toBe(1);
+      else expect(leg?.n_observations).toBeGreaterThan(1);
+    }
+  );
+});
