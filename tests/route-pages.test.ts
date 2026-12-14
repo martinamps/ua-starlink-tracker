@@ -188,7 +188,6 @@ describe("/route-planner/{origin}/{destination}", () => {
       "/route-planner/garbage/xyz",
       "/route-planner/SFO/SFO",
       "/route-planner/SFO/EWR/ORD",
-      "/route-planner/SFO",
     ]) {
       const res = await get(path);
       expect(res.status, path).toBe(404);

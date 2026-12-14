@@ -247,8 +247,10 @@ describe("hub route search", () => {
     const k = await page("/routes/?from=ksfo&to=KORD");
     expect(k.status).toBe(302);
     expect(k.headers.get("location")).toBe("/routes/SFO-ORD");
+    // Read as SFO and HNL, a pair nobody here flies: answered in place.
     const p = await page("/routes/?from=KSFO&to=phnl");
-    expect(p.headers.get("location")).toBe("/routes/SFO-HNL");
+    expect(p.status).toBe(200);
+    expect(readableText(await p.text())).toContain("(SFO) to Honolulu (HNL)");
   });
 
   test("the same airport in both boxes says why", async () => {
