@@ -143,7 +143,9 @@ function boardDek(board: HubRouteBoard, airlinesWithFlights: string[]): string {
     airlinesWithFlights.length === 1
       ? airlinesWithFlights[0]
       : `${airlinesWithFlights.slice(0, -1).join(", ")} and ${airlinesWithFlights.at(-1)}`;
-  const times = board.utc_times ? "Times in UTC" : `Times local to ${board.origin}`;
+  const times = board.utc_times
+    ? "Times in UTC"
+    : `Times local to ${airportCityWithCode(board.origin)}`;
   return `${fmt(n)} ${who} nonstop${n === 1 ? "" : "s"} seen on this route in the past week, best Starlink odds first. ${times}.`;
 }
 

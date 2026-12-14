@@ -55,6 +55,7 @@ import {
   predictLegDraws,
   sightedLegShare,
 } from "../scripts/starlink-predictor";
+import { airportCity } from "../utils/airport-places";
 import {
   airportTimezone,
   flightDateWindow,
@@ -175,6 +176,10 @@ export interface RouteFlightBoard {
   /** Present only when no table holds the origin's zone: every clock time and
    * day on the board is then UTC, and the page says so. */
   utc_times?: true;
+  /** The origin's city ("St. Kitts" for SKB), where a table names it: the
+   * board's "Times local to" line names the place, not the bare code. Absent
+   * for a code nobody named. */
+  origin_city?: string;
 }
 
 /** Yesterday through ~11 months out; anything else is a typo or a scrape. */
@@ -539,6 +544,7 @@ export function buildRouteFlightBoard(
   const nowSec = opts.nowSec ?? unixNow();
   const date = opts.date && routeBoardDateOk(opts.date, nowSec) ? opts.date : null;
   const zone = airportTimezone(origin);
+  const originCity = airportCity(origin);
   const weekday = date ? zonedWeekday(Date.parse(`${date}T12:00:00Z`) / 1000, "UTC") : null;
 
   const legsByFlight = new Map<string, RouteFlightLeg[]>();
@@ -662,5 +668,6 @@ export function buildRouteFlightBoard(
       ? `Odds come from ${source}; by type, from ${cfg.shortName}'s own chart (${formatFactDate(chartDate)}). Planes can be swapped before departure.`
       : `Odds come from ${source}. Planes can be swapped before departure.`,
     ...(zone ? {} : { utc_times: true as const }),
+    ...(originCity ? { origin_city: originCity } : {}),
   };
 }

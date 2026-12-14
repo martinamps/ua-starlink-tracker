@@ -147,14 +147,14 @@ describe("the board's clock line", () => {
     expect(doc).not.toContain(`Times local to ${UNKNOWN}`);
   });
 
-  test("is unchanged for an origin with a zone: no new key, the same sentence", () => {
+  test("an origin with a zone keeps local time, with no utc_times key, and names the place", () => {
     const b = board("ORD", "DEN");
     expect("utc_times" in b).toBe(false);
-    expect(boardDek(b)).toContain("Times local to ORD.");
+    expect(boardDek(b)).toContain("Times local to Chicago (ORD).");
     // An unknown destination changes no clock: times are the origin's.
     const out = board("STL", UNKNOWN);
     expect("utc_times" in out).toBe(false);
-    expect(boardDek(out)).toContain("Times local to STL.");
+    expect(boardDek(out)).toContain("Times local to St. Louis (STL).");
   });
 
   test("the API never answers for a code it cannot place, so its shape is unchanged", async () => {

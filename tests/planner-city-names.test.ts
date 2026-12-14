@@ -246,9 +246,10 @@ describe("the planner page", () => {
     // a row priced from its own flights naming whose chart (some 50
     // bytes), and a route typed whole in one box split across both, with an
     // empty box's own line in place of the browser's bubble (some 700 bytes),
-    // and the nonstop baseline's plane on the searched day (some 210 bytes)
+    // the nonstop baseline's plane on the searched day (some 210 bytes), and
+    // the clock line naming the origin's city from the answer (some 65 bytes)
     // alone; the names table would add some 17 KB.
-    expect(ownCode.length).toBeLessThan(25_500);
+    expect(ownCode.length).toBeLessThan(25_600);
   });
 
   test("the airports the airline flies lead the list: codes only, from the page's own routes", () => {
