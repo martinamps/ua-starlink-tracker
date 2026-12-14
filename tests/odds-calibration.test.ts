@@ -3,7 +3,7 @@ import { ensureAdsbFlightDrawsTable } from "../src/database/adsb-flight-draws";
 import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC, unixNow } from "../src/database/sql/windows";
 import { installChance, projectOdds } from "../src/outlook/odds-ahead";
-import { SWAP_POOL_NEAR_DAYS } from "../src/scripts/leg-estimate";
+import { type LegDraw, SWAP_POOL_NEAR_DAYS, legEstimate } from "../src/scripts/leg-estimate";
 import {
   AHEAD_ARMS,
   CALIBRATION_HORIZONS,
@@ -11,8 +11,11 @@ import {
   bandLabelOf,
   depthOf,
   formatAheadLines,
+  formatArmLines,
   formatCalibrationLines,
+  formatCoverageLines,
   formatLabelLine,
+  formatLeakLines,
   formatSplitLines,
   formatTypeLine,
   labelCheck,
@@ -71,6 +74,30 @@ function seeded(now = unixNow(), firstNumber = 100) {
     }
   }
   return { db, now, today };
+}
+
+/** UA100's SFO-LAX departure `d` days back, as the log held it from the day before, in `table`. */
+function logLeg(
+  db: ReturnType<typeof makeFreshDb>,
+  table: "flight_assignment_log" | "flown_assignments",
+  today: number,
+  d: number,
+  firstSeen?: number
+) {
+  const t = today - d * DAY_SEC + 8 * 3600;
+  db.query(
+    `INSERT INTO ${table} (airline, flight_number, dep_date, departure_airport, arrival_airport,
+       tail_number, departure_time, arrival_time, first_seen, last_seen)
+     VALUES ('UA', 'UA100', ?, 'SFO', 'LAX', ?, ?, ?, ?, ?)`
+  ).run(
+    new Date(t * 1000).toISOString().slice(0, 10),
+    `N${1000 + ((d * FLIGHTS * 37) % TAILS)}`,
+    t,
+    // A block the seeded three-hour sightings fit from above too.
+    t + 12600,
+    firstSeen ?? t - DAY_SEC,
+    t
+  );
 }
 
 describe("odds calibration: bands and the install projection", () => {
@@ -148,11 +175,114 @@ describe("odds calibration: the replay", () => {
     // The leg's own weighting, not the number's: the leg path was taken.
     expect(served.probability).not.toBeCloseTo(predictFlight(reader, "UA100").probability, 6);
 
-    // Three weeks back the same leg prices from the draws before then alone.
+    // Three weeks back the log held none of these departures: the number's own
+    // history priced it then, from the draws before then alone.
     const asOf = today - 21 * DAY_SEC;
     const then = replay.at(asOf, () => false)("UA100");
+    expect(then.path).toBe("number");
     expect(then.pred.probability).toBeLessThan(served.probability);
     expect(then.pred.n_observations).toBeLessThan(served.n_observations);
+  });
+
+  test("each ask reads the legs the log held then, the weeks moved to flown_assignments included", () => {
+    const { db, now, today } = seeded();
+    for (let d = 30; d >= 23; d--) logLeg(db, "flown_assignments", today, d);
+    // Logged only after the ask two weeks back: not a leg it could read.
+    logLeg(db, "flown_assignments", today, 15, now);
+    for (let d = 6; d >= 1; d--) logLeg(db, "flight_assignment_log", today, d);
+    const replay = oddsReplay(createReaderFactory(db)("UA"), now);
+
+    // The week before the run holds the leg, as it did for every ask before.
+    expect(replay.loggedPairs("UA100", now)).toBe(1);
+    // Three weeks back the log held the week since moved to flown_assignments.
+    const three = today - 21 * DAY_SEC;
+    expect(replay.loggedPairs("UA100", three)).toBe(1);
+    const legThen = replay.at(three, () => false)("UA100");
+    expect(legThen.path).toBe("leg");
+    expect(legThen.asLeg).toBeNull();
+    // Two weeks back its week held no departure of the number it had seen by
+    // then: the number's own history, with the candidate beside it.
+    const two = today - 14 * DAY_SEC;
+    expect(replay.loggedPairs("UA100", two)).toBe(0);
+    const numberThen = replay.at(two, () => false)("UA100");
+    expect(numberThen.path).toBe("number");
+    expect(numberThen.asLeg).not.toBeNull();
+    // Every number the log never held keeps its own history.
+    expect(replay.at(three, () => false)("UA101").path).toBe("number");
+    // The kept log starts at its first whole day: an ask needs its week from there on.
+    expect(replay.keptFrom).toBe(
+      new Date((today - 30 * DAY_SEC) * 1000).toISOString().slice(0, 10)
+    );
+    expect(replay.rebuilds(today - 23 * DAY_SEC)).toBe(true);
+    expect(replay.rebuilds(today - 24 * DAY_SEC)).toBe(false);
+  });
+
+  test("an ask whose week the kept log no longer holds whole is left out, and counted", async () => {
+    const { db, now, today } = seeded();
+    for (let d = 12; d >= 8; d--) logLeg(db, "flown_assignments", today, d);
+    for (let d = 7; d >= 1; d--) logLeg(db, "flight_assignment_log", today, d);
+    const run = await replayOdds(db, "UA", now);
+    // At 3 days only the asks 4 and 5 days back have their week (11 or 12 days back on) kept.
+    expect(run.coverage).toEqual([
+      { horizon: 3, departures: 14 * FLIGHTS, replayed: 2 * FLIGHTS },
+      { horizon: 7, departures: 14 * FLIGHTS, replayed: 0 },
+      { horizon: 14, departures: 14 * FLIGHTS, replayed: 0 },
+      { horizon: 21, departures: 14 * FLIGHTS, replayed: 0 },
+    ]);
+    expect(run.departures).toHaveLength(2 * FLIGHTS);
+    expect(run.departures.every((d) => d.horizon === 3)).toBe(true);
+    const keptFrom = new Date((today - 12 * DAY_SEC) * 1000).toISOString().slice(0, 10);
+    expect(run.keptFrom).toBe(keptFrom);
+    expect(formatCoverageLines("UA", run)).toEqual([
+      `odds-calibration-coverage UA 3d departures=560 replayed=80 kept_from=${keptFrom}`,
+      `odds-calibration-coverage UA 7d departures=560 replayed=0 kept_from=${keptFrom}`,
+      `odds-calibration-coverage UA 14d departures=560 replayed=0 kept_from=${keptFrom}`,
+      `odds-calibration-coverage UA 21d departures=560 replayed=0 kept_from=${keptFrom}`,
+    ]);
+    // UA100 flew its leg in each kept week; the rest kept their own history.
+    const ua100 = run.departures.filter((d) => d.flightNumber === "UA100");
+    expect(ua100.map((d) => d.path)).toEqual(["leg", "leg"]);
+    expect(ua100.every((d) => d.legsAtRun && d.asLeg === null)).toBe(true);
+    const rest = run.departures.filter((d) => d.flightNumber !== "UA100");
+    expect(rest.every((d) => d.path === "number" && !d.legsAtRun && d.asLeg !== null)).toBe(true);
+  });
+
+  test("the candidate prices the number's own departures as a leg's are, with no United.com check", () => {
+    const { db, now, today } = seeded();
+    const before = oddsReplay(createReaderFactory(db)("UA"), now).at(now)("UA100");
+    expect(before.path).toBe("number");
+    const own = before.asLeg;
+    if (!own) throw new Error("no candidate");
+    // Checks of a Starlink plane on the number: the served history reads them,
+    // the candidate reads only the departures the sweep saw.
+    const check = db.query(
+      `INSERT INTO starlink_verification_log
+         (tail_number, source, checked_at, has_starlink, wifi_provider, flight_number, error,
+          tail_confirmed, airline)
+       VALUES ('N1000', 'united', ?, 1, 'Starlink', 'UA100', NULL, 1, 'UA')`
+    );
+    for (let d = 1; d <= 20; d++) check.run(today - d * DAY_SEC + 9 * 3600);
+    const after = oddsReplay(createReaderFactory(db)("UA"), now).at(now)("UA100");
+    expect(after.raw).toBeGreaterThan(before.raw);
+    expect(after.asLeg).toEqual(own);
+    // Before the pool, it is the leg estimate over every departure the sweep
+    // saw the number fly, at the leg weighting, smoothed toward its type's share.
+    const draws: LegDraw[] = [];
+    for (let d = 89; d >= 1; d--) {
+      const i = (d * FLIGHTS * 37) % TAILS;
+      draws.push({
+        t: today - d * DAY_SEC + 8 * 3600,
+        tail: `N${1000 + i}`,
+        equipped: Math.floor(i / PER_DAY) < DAYS_BACK,
+        family: "B737-MAX9",
+        type: "Boeing 737 MAX 9",
+        source: "adsb",
+      });
+    }
+    const share = (DAYS_BACK * PER_DAY) / TAILS;
+    expect(own.raw).toBeCloseTo(legEstimate(draws, () => share, now).probability ?? -1, 10);
+    // The pool moves the candidate as it moves the served figure.
+    expect(own.probability).not.toBe(own.raw);
   });
 
   test("odds priced days ahead run low by the installs in between; the projection closes it", async () => {
@@ -270,6 +400,9 @@ describe("odds calibration: what a band is made of", () => {
     draws: 12,
     raw: 0.85,
     fixed: 0.86,
+    asLeg: null,
+    asLegRaw: null,
+    legsAtRun: true,
     tail: "N1",
     ...over,
   });
@@ -418,6 +551,106 @@ describe("odds calibration: the log lines", () => {
       "odds-calibration-ahead UA mainline 14d all arm=fixed n=2 shown=90.0% flown=50.0% gap=-40.0pt brier=0.4100",
       "odds-calibration-ahead UA mainline 14d 60-80% arm=rising n=2 shown=70.0% flown=50.0% gap=-20.0pt",
       "odds-calibration-ahead UA mainline 14d all arm=rising n=2 shown=70.0% flown=50.0% gap=-20.0pt brier=0.2900",
+    ]);
+  });
+
+  test("the arms lines band each arm on its own figure, the candidate on the number path only", () => {
+    const departure = (over: Partial<ScoredDeparture>): ScoredDeparture => ({
+      flightNumber: "UA1",
+      subfleet: "mainline",
+      family: "B737-800",
+      horizon: 3,
+      shown: 0.5,
+      projected: 0.5,
+      fixed: 0.5,
+      flown: 1,
+      path: "leg",
+      pricedType: "B737-800",
+      onType: true,
+      draws: 30,
+      raw: 0.7,
+      asLeg: null,
+      asLegRaw: null,
+      legsAtRun: true,
+      ...over,
+    });
+    const lines = formatArmLines("UA", [
+      departure({}),
+      departure({ path: "number", raw: 0.6, asLeg: 0.3, asLegRaw: 0.1, flown: 0 }),
+      // Too few departures for a candidate: the candidate arms keep the served figure.
+      departure({ path: "number", shown: 0.45, raw: 0.45, flown: 0 }),
+      { ...departure({ path: "number", asLeg: 0.1 }), subfleet: "express" },
+    ]);
+    expect(lines).toEqual([
+      "odds-calibration-arms UA mainline 3d 40-60% path=leg arm=served n=1 shown=50.0% flown=100.0% gap=+50.0pt",
+      "odds-calibration-arms UA mainline 3d all path=leg arm=served n=1 shown=50.0% flown=100.0% gap=+50.0pt brier=0.2500",
+      "odds-calibration-arms UA mainline 3d 60-80% path=leg arm=pre_pool n=1 shown=70.0% flown=100.0% gap=+30.0pt",
+      "odds-calibration-arms UA mainline 3d all path=leg arm=pre_pool n=1 shown=70.0% flown=100.0% gap=+30.0pt brier=0.0900",
+      "odds-calibration-arms UA mainline 3d 40-60% path=number arm=served n=2 shown=47.5% flown=0.0% gap=-47.5pt",
+      expect.stringMatching(
+        /^odds-calibration-arms UA mainline 3d all path=number arm=served n=2 shown=47\.5% flown=0\.0% gap=-47\.5pt brier=0\.\d{4}$/
+      ),
+      "odds-calibration-arms UA mainline 3d 40-60% path=number arm=pre_pool n=1 shown=45.0% flown=0.0% gap=-45.0pt",
+      "odds-calibration-arms UA mainline 3d 60-80% path=number arm=pre_pool n=1 shown=60.0% flown=0.0% gap=-60.0pt",
+      expect.stringMatching(
+        /^odds-calibration-arms UA mainline 3d all path=number arm=pre_pool n=2 /
+      ),
+      "odds-calibration-arms UA mainline 3d 20-40% path=number arm=candidate n=1 shown=30.0% flown=0.0% gap=-30.0pt",
+      "odds-calibration-arms UA mainline 3d 40-60% path=number arm=candidate n=1 shown=45.0% flown=0.0% gap=-45.0pt",
+      expect.stringMatching(
+        /^odds-calibration-arms UA mainline 3d all path=number arm=candidate n=2 shown=37\.5% flown=0\.0% gap=-37\.5pt brier=0\.\d{4} priced=1$/
+      ),
+      "odds-calibration-arms UA mainline 3d 0-20% path=number arm=candidate_pre_pool n=1 shown=10.0% flown=0.0% gap=-10.0pt",
+      "odds-calibration-arms UA mainline 3d 40-60% path=number arm=candidate_pre_pool n=1 shown=45.0% flown=0.0% gap=-45.0pt",
+      expect.stringMatching(
+        /^odds-calibration-arms UA mainline 3d all path=number arm=candidate_pre_pool n=2 .* priced=1$/
+      ),
+      // Every path together, the candidate where the number path has one.
+      "odds-calibration-arms UA mainline 3d 20-40% path=all arm=candidate n=1 shown=30.0% flown=0.0% gap=-30.0pt",
+      "odds-calibration-arms UA mainline 3d 40-60% path=all arm=candidate n=2 shown=47.5% flown=50.0% gap=+2.5pt",
+      expect.stringMatching(
+        /^odds-calibration-arms UA mainline 3d all path=all arm=candidate n=3 .* priced=1$/
+      ),
+      "odds-calibration-arms UA mainline 3d 0-20% path=all arm=candidate_pre_pool n=1 shown=10.0% flown=0.0% gap=-10.0pt",
+      "odds-calibration-arms UA mainline 3d 40-60% path=all arm=candidate_pre_pool n=1 shown=45.0% flown=0.0% gap=-45.0pt",
+      "odds-calibration-arms UA mainline 3d 60-80% path=all arm=candidate_pre_pool n=1 shown=70.0% flown=100.0% gap=+30.0pt",
+      expect.stringMatching(
+        /^odds-calibration-arms UA mainline 3d all path=all arm=candidate_pre_pool n=3 .* priced=1$/
+      ),
+    ]);
+  });
+
+  test("the leak lines split each path by whether its number had a leg in the run's week", () => {
+    const departure = (path: ScoredDeparture["path"], legsAtRun: boolean, flown: 0 | 1) =>
+      ({
+        flightNumber: "UA1",
+        subfleet: "mainline",
+        family: "B737-800",
+        horizon: 7,
+        shown: 0.4,
+        projected: 0.4,
+        fixed: 0.4,
+        flown,
+        path,
+        pricedType: "B737-800",
+        onType: true,
+        draws: 30,
+        raw: 0.4,
+        asLeg: null,
+        asLegRaw: null,
+        legsAtRun,
+      }) satisfies ScoredDeparture;
+    expect(
+      formatLeakLines("UA", [
+        departure("number", false, 0),
+        departure("number", false, 0),
+        departure("number", true, 1),
+        departure("leg", true, 1),
+      ])
+    ).toEqual([
+      "odds-calibration-leak UA mainline 7d path=leg legs_at_run=yes n=1 shown=40.0% flown=100.0% gap=+60.0pt",
+      "odds-calibration-leak UA mainline 7d path=number legs_at_run=yes n=1 shown=40.0% flown=100.0% gap=+60.0pt",
+      "odds-calibration-leak UA mainline 7d path=number legs_at_run=no n=2 shown=40.0% flown=0.0% gap=-40.0pt",
     ]);
   });
 

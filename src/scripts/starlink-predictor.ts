@@ -61,7 +61,11 @@ import {
 } from "../components/ui/format";
 import type { AdsbFlightDraw } from "../database/adsb-flight-draws";
 import type { AirlineTypeCount } from "../database/airline-count";
-import type { LoggedDepartureRow, SightedAircraft } from "../database/assignment-log";
+import {
+  ASSIGNMENT_LOG_RETENTION_DAYS,
+  type LoggedDepartureRow,
+  type SightedAircraft,
+} from "../database/assignment-log";
 import {
   type FleetRosterEntry,
   type GuideMark,
@@ -73,8 +77,9 @@ import {
 } from "../database/database";
 import { newestPerDeparture } from "../database/newest-row";
 import { type ScopedReader, aggregatePenetration, createReaderFactory } from "../database/reader";
-import type { RouteFlightLeg } from "../database/route-flights";
+import type { KeptFlightLeg, RouteFlightLeg } from "../database/route-flights";
 import { rowEvidence } from "../database/sql/equipped";
+import { isoDateDaysAgo } from "../database/sql/windows";
 import {
   type PoolAhead,
   daysToProject,
@@ -5716,26 +5721,146 @@ export interface ReplayedOdds {
   raw: number;
   /** The swap pools then, for a United mainline number; null otherwise. */
   pools: SwapPools | null;
+  /**
+   * On the number path, the number's own departures priced the way a leg's
+   * are (numberAsLegDraws through pricedLeg): the leg weighting over every
+   * departure the sweep saw it fly, on any route, with no United.com check
+   * among them, and that figure before the swap pool. Scored beside the
+   * served figure, never served. Null on the other paths, and where fewer
+   * than LEG_MIN_DRAWS departures carry it.
+   */
+  asLeg: { probability: number; raw: number } | null;
 }
 
 export interface OddsReplay {
   /**
    * What predictLegOrFlight(reader, number) would have printed at `asOf`,
-   * from checks and ADS-B draws made before then. `equippedAt` says whether a
-   * tail had Starlink at `asOf`; without it each tail keeps its status now,
-   * so a replay at now prices what the pages print.
+   * from checks and ADS-B draws made before then and the legs the assignment
+   * log held then. `equippedAt` says whether a tail had Starlink at `asOf`;
+   * without it each tail keeps its status now, so a replay at now prices what
+   * the pages print.
    */
   at(asOf: number, equippedAt?: (tail: string) => boolean): (flightNumber: string) => ReplayedOdds;
+  /** Whether the kept log reaches back over the whole week the log held at
+   * `asOf`, so the legs an ask read can be rebuilt. True when it keeps nothing. */
+  rebuilds(asOf: number): boolean;
+  /** The first local date (YYYY-MM-DD) the kept log holds whole, from the
+   * earliest ask's week on; null when it keeps nothing then. */
+  keptFrom: string | null;
+  /** The pairs a number departed on in the week the log held at `asOf`. */
+  loggedPairs(flightNumber: string, asOf: number): number;
 }
 
 /**
- * Loads once what every replay reads. The legs are matched on the build at
- * `now`, as legBacktest's are: the assignment log keeps a week, so which leg a
- * number flies, and at what clock, comes from the schedule as it stands. The
- * draws on that leg come from before `asOf` alone. ADS-B draws older than
- * their 90-day retention are gone, so a replay far back prices from fewer.
+ * The kept log starts on its first day with at least this share of the median
+ * day's rows: the first day the log moved to flown_assignments is whole, and a
+ * stray row before it (a late lookup of an old flight) starts nothing.
  */
-export function oddsReplay(reader: ScopedReader, now: number): OddsReplay {
+const KEPT_START_MIN_SHARE = 0.5;
+
+/** The first local date the kept log holds whole, or null when it holds nothing. */
+function keptStart(legs: readonly KeptFlightLeg[]): string | null {
+  const rows = new Map<string, number>();
+  for (const l of legs) rows.set(l.dep_date, (rows.get(l.dep_date) ?? 0) + 1);
+  const counts = [...rows.values()].sort((a, b) => a - b);
+  if (counts.length === 0) return null;
+  const median = counts[Math.floor(counts.length / 2)];
+  return (
+    [...rows]
+      .filter(([, n]) => n >= KEPT_START_MIN_SHARE * median)
+      .map(([day]) => day)
+      .sort()[0] ?? null
+  );
+}
+
+/**
+ * The legs the assignment log held at `asOf`, by number: rows it had first
+ * seen by then, of the local dates the prune kept then (its retention, back
+ * from asOf's UTC date, as pruneAssignmentLog counts it). Coming departures
+ * it held then are in: they set a leg's clock, as they do live.
+ */
+function logAsOf(legs: readonly KeptFlightLeg[], asOf: number): Map<string, RouteFlightLeg[]> {
+  const from = isoDateDaysAgo(ASSIGNMENT_LOG_RETENTION_DAYS, asOf);
+  const byNumber = new Map<string, RouteFlightLeg[]>();
+  for (const l of legs) {
+    if (l.first_seen > asOf || l.dep_date < from) continue;
+    const list = byNumber.get(l.flight_number);
+    if (list) list.push(l);
+    else byNumber.set(l.flight_number, [l]);
+  }
+  return byNumber;
+}
+
+/** The pairs among `legs` departed in the leg window up to `asOf` (flownPairs on a log as of then). */
+function departedPairs(
+  legs: readonly RouteFlightLeg[],
+  asOf: number
+): Array<{ origin: string; destination: string }> {
+  const since = asOf - LEG_WEIGHTING.windowDays * 86400;
+  const pairs = new Set<string>();
+  for (const l of legs) {
+    if (l.departure_time <= asOf && l.departure_time >= since) pairs.add(pairOf(l));
+  }
+  return [...pairs].map((p) => {
+    const [origin, destination] = p.split("-");
+    return { origin, destination };
+  });
+}
+
+/**
+ * A number's own ADS-B departures before `asOf` (oldest first) as one leg's
+ * draws, on any route: one per departure (the same plane within
+ * LEG_DUPLICATE_SEC is one, as pooledLegDraws keeps a through flight's), a
+ * plane of the number's band only, in the leg window. The replay's candidate
+ * for a number with no leg: the leg weighting, and no United.com check, which
+ * over-samples Starlink planes.
+ */
+function numberAsLegDraws(
+  draws: readonly AdsbFlightDraw[],
+  fleet: LegFleet,
+  flightNumber: string,
+  asOf: number
+): LegDraw[] {
+  const since = asOf - LEG_WEIGHTING.windowDays * 86400;
+  const band = fleet.band(flightNumber);
+  const last = new Map<string, number>();
+  const out: LegDraw[] = [];
+  for (const d of draws) {
+    if (d.first_seen >= asOf || d.first_seen < since) continue;
+    const tail = fleet.tails.get(d.tail_number);
+    if (!tail || (band && tail.fleet && tail.fleet !== band)) continue;
+    const prev = last.get(d.tail_number);
+    last.set(d.tail_number, d.first_seen);
+    if (prev !== undefined && d.first_seen - prev < LEG_DUPLICATE_SEC) continue;
+    out.push({
+      t: d.first_seen,
+      tail: d.tail_number,
+      equipped: tail.equipped,
+      family: tail.family,
+      type: tail.type,
+      source: "adsb",
+    });
+  }
+  return out;
+}
+
+/**
+ * Loads once what every replay reads. Which legs a number flies, and at what
+ * clock, come from the assignment log as it stood at each ask (logAsOf): the
+ * week it held then, rebuilt from its own rows and those moved to
+ * flown_assignments. The log is filled by polling Starlink-listed planes, so
+ * a number with no leg in a week is one no Starlink plane flew that week:
+ * legs read from the week before the run, as before, put a departure on the
+ * number path for what flew after its ask. The draws on a leg come from
+ * before the ask alone. ADS-B draws older than their 90-day retention are
+ * gone, so a replay far back prices from fewer. `since` is the earliest ask:
+ * the kept log is read from its week on.
+ */
+export function oddsReplay(
+  reader: ScopedReader,
+  now: number,
+  since = now - ADSB_DRAW_WINDOW_DAYS * 86400
+): OddsReplay {
   const allObs = reader.getVerificationObservations();
   const census = censusRoster(reader);
   const familyOf = new Map(
@@ -5750,21 +5875,30 @@ export function oddsReplay(reader: ScopedReader, now: number): OddsReplay {
     if (list) list.push(d);
     else adsbByFlight.set(d.flight_number, [d]);
   }
+  for (const list of adsbByFlight.values()) list.sort((a, b) => a.first_seen - b.first_seen);
   const starlinkNow = census.filter((r) => r.verified_wifi === "Starlink").length;
-  const index = legIndex(reader);
   const fleetNow = legFleet(reader);
-  const legDrawsNow = new Map<string, LegDraw[] | null>();
-  const legCount = new Map<string, number>();
-  const currentLegDraws = (flightNumber: string): LegDraw[] | null => {
-    if (legDrawsNow.has(flightNumber)) return legDrawsNow.get(flightNumber) ?? null;
-    const legs = currentLegs(reader, flightNumber, now);
-    legCount.set(flightNumber, legs.length);
-    const draws = pooledLegDraws(index, fleetNow, flightNumber, legs, now);
-    legDrawsNow.set(flightNumber, draws);
-    return draws;
+  const kept =
+    reader.scope === "ALL"
+      ? []
+      : reader.getKeptFlightLegs(isoDateDaysAgo(ASSIGNMENT_LOG_RETENTION_DAYS + 1, since));
+  const keptFrom = keptStart(kept);
+  const logs = new Map<number, Map<string, RouteFlightLeg[]>>();
+  const logAt = (asOf: number) => {
+    let log = logs.get(asOf);
+    if (!log) {
+      log = logAsOf(kept, asOf);
+      logs.set(asOf, log);
+    }
+    return log;
   };
 
   return {
+    keptFrom,
+    rebuilds: (asOf) =>
+      keptFrom === null || isoDateDaysAgo(ASSIGNMENT_LOG_RETENTION_DAYS, asOf) >= keptFrom,
+    loggedPairs: (flightNumber, asOf) =>
+      departedPairs(logAt(asOf).get(flightNumber) ?? [], asOf).length,
     at(asOf, equippedAt) {
       const trainObs = allObs.filter((o) => o.checked_at < asOf);
       const roster = equippedAt
@@ -5788,30 +5922,54 @@ export function oddsReplay(reader: ScopedReader, now: number): OddsReplay {
         legPoolsThen ??= adsbPools(trainDraws ?? [], (t) => fleet.tails.get(t), asOf);
         return legPoolsThen;
       };
+      const logThen = logAt(asOf);
+      const indexThen: LegIndex = {
+        legs: logThen,
+        adsb: adsbByFlight,
+        answers: new Map(),
+        draws: new Map(),
+        pairs: null,
+        pools: null,
+      };
 
       return (flightNumber) => {
         const pools = swapPooled(reader.scope, flightNumber) ? poolsThen() : null;
-        const legDraws = currentLegDraws(flightNumber)
-          ?.filter((d) => d.t < asOf)
-          .map((d) => (equippedAt ? { ...d, equipped: equippedAt(d.tail) } : d));
+        const legs = departedPairs(logThen.get(flightNumber) ?? [], asOf);
+        const legDraws = legs.length
+          ? pooledLegDraws(indexThen, fleet, flightNumber, legs, asOf)
+              ?.filter((d) => d.t < asOf)
+              .map((d) => (equippedAt ? { ...d, equipped: equippedAt(d.tail) } : d))
+          : undefined;
         const priced = legDraws?.length
           ? pricedLeg(fleet, legDraws, flightNumber, asOf, pools?.poolOf ?? null)
           : null;
         // As currentLegsPrediction: several legs answer only from enough departures.
         const leg =
-          priced?.leg && (legCount.get(flightNumber) === 1 || priced.leg.basis === "leg_history")
+          priced?.leg && (legs.length === 1 || priced.leg.basis === "leg_history")
             ? priced.leg
             : null;
         if (leg && legDraws) {
           return {
             pred: legAsPrediction(leg),
             families: legDrawFamilies(legDraws, asOf),
-            path: legCount.get(flightNumber) === 1 ? "leg" : "pooled_legs",
+            path: legs.length === 1 ? "leg" : "pooled_legs",
             raw: priced?.raw ?? leg.probability,
             pools,
+            asLeg: null,
           };
         }
         const pred = predict(flightNumber);
+        const path = pred.method === "flight_history_smoothed" ? "number" : "cold";
+        const own =
+          path === "number"
+            ? pricedLeg(
+                fleet,
+                numberAsLegDraws(adsbByFlight.get(flightNumber) ?? [], fleet, flightNumber, asOf),
+                flightNumber,
+                asOf,
+                pools?.poolOf ?? null
+              )
+            : null;
         return {
           pred,
           families: adsbDrawFamilies(
@@ -5819,9 +5977,13 @@ export function oddsReplay(reader: ScopedReader, now: number): OddsReplay {
             (tail) => familyOf.get(tail),
             asOf
           ),
-          path: pred.method === "flight_history_smoothed" ? "number" : "cold",
+          path,
           raw: raw(flightNumber),
           pools,
+          asLeg:
+            own?.leg?.basis === "leg_history" && own.raw !== null
+              ? { probability: own.leg.probability, raw: own.raw }
+              : null,
         };
       };
     },
