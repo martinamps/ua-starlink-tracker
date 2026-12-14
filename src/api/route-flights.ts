@@ -490,16 +490,19 @@ export function rankGroup(r: RouteFlightRow): number {
 }
 
 function summaryOf(r: Omit<RouteFlightRow, "summary">): string {
+  // A chart that counts none of the type connected labels the row "None":
+  // "None Starlink odds" read as a slip, so it says "No Starlink".
+  const said = r.odds_label === "None" ? "No Starlink" : `${r.odds_label} Starlink odds`;
   const odds =
     r.probability === null
       ? `${r.odds_label}.`
       : r.basis === "flight_history"
-        ? `${r.odds_label} Starlink odds from ${recentFlights(r)}.`
+        ? `${said} from ${recentFlights(r)}.`
         : r.fleet_share
-          ? `${r.odds_label} Starlink odds across the ${fleetLabel(r.fleet_share)}.`
+          ? `${said} across the ${fleetLabel(r.fleet_share)}.`
           : r.flown_share
-            ? `${r.odds_label} Starlink odds from ${flownLabel(r.flown_share)}.`
-            : `${r.odds_label} Starlink odds by aircraft type.`;
+            ? `${said} from ${flownLabel(r.flown_share)}.`
+            : `${said} by aircraft type.`;
   const a = r.assignment;
   if (!a) return odds;
   return `${odds} ${a.label} · ${a.starlink === "none" ? "No Starlink" : "Starlink"}.`;

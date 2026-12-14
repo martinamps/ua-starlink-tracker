@@ -73,7 +73,9 @@ import { allConfirmed, shownJoint } from "../components/itinerary-odds";
 import { speedAnswer } from "../components/speed-answer";
 import {
   approxShare as approxShareLabel,
+  bandLabel,
   pct as pctLabel,
+  probLabel,
   seenOnDays,
   shareLabel,
   weekdayName,
@@ -3100,7 +3102,7 @@ ${lines.join("\n")}`;
       ? `**Express (Regional) Fleet**: ${aircraftShare(fleetStats.express.starlink, fleetStats.express.total, inScope)}`
       : null,
     fleetStats.mainline.total > 0
-      ? `**Mainline Fleet**: ${aircraftShare(fleetStats.mainline.starlink, fleetStats.mainline.total, inScope)}${chartMainline ? ` named by tail; ${cfg.shortName}'s own chart counts ${aircraftShare(chartMainline.equipped, chartMainline.total, true)} of its ${chartMainline.label} group ${ownCountAsOf(chartMainline)}` : ""}`
+      ? `**Mainline Fleet**: ${aircraftShare(fleetStats.mainline.starlink, fleetStats.mainline.total, inScope)}${chartMainline ? ` named by tail; ${cfg.shortName}'s own chart counts ${aircraftShare(chartMainline.equipped, chartMainline.total, true)} of its ${bandLabel(chartMainline.label)} group ${ownCountAsOf(chartMainline)}` : ""}`
       : null,
   ].filter((l) => l !== null);
   // A type the chart counts more of than we name: both, each said as whose.
@@ -3245,9 +3247,11 @@ export function approxFleetPct(p: number): string {
 const flightPct = (p: number, tracked: number) => (tracked > 0 ? approxPct(p) : approxFleetPct(p));
 
 /** flightPct with no "~", for a planner leg or a listed flight: the percent
- * the flight's own answer prints, so one flight never carries two numbers. */
-const listedPct = (p: number, tracked: number) =>
-  tracked > 0 ? `${(p * 100).toFixed(0)}%` : shareLabel(p);
+ * the flight's own answer prints, so one flight never carries two numbers.
+ * Odds go through probLabel, as on the pages: ">99%" and "<1%", never a
+ * rounded "100%" or "0%" that claims a certainty the history doesn't. */
+export const listedPct = (p: number, tracked: number) =>
+  tracked > 0 ? probLabel(p) : shareLabel(p);
 
 /**
  * What a dated plan's nonstop figure rests on for its day, said beside it: an
