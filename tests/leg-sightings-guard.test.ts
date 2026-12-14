@@ -593,6 +593,25 @@ describe("real daily routes the log caught once read regular, one-offs don't", (
     log("UA1330", MAINLINE[1], at(-1, 16), ["DEN", "LAS"], 2);
     seen("UA1330", MAINLINE[1], at(-1, 16) + 300, 1.9, { origin: "DEN" });
     for (let k = 2; k <= 10; k++) seen("UA1330", MAINLINE[k % 4], at(-k, 16) + 300, 1.9);
+
+    // UA2110, UA2112, UA2114: UA1340's shape, but the daily Chicago-San
+    // Francisco flight flies on to Los Angeles under the same number, so each
+    // day's draw spans both legs, its San Francisco landing unseen. For the
+    // diversion a leg known out of Oakland excuses that length: on UA2110 the
+    // route cache's, on UA2112 the log's. Nothing anywhere knows the daily
+    // flight's Los Angeles leg, so only the diversion is timed for its draws,
+    // which can't say that the day it went to Oakland was more than a
+    // diversion. UA2114's cache knows the Los Angeles leg too.
+    for (const fn of ["UA2110", "UA2112", "UA2114"]) {
+      for (const k of [1, 3, 4, 5]) log(fn, MAINLINE[k % 4], at(-k, 18), ["ORD", "SFO"], 4.5);
+      log(fn, MAINLINE[2], at(-2, 18.17), ["ORD", "OAK"], 4.6);
+      for (let k = 6; k <= 45; k++)
+        seen(fn, MAINLINE[k % 4], at(-k, 18.25), 7.4, k % 3 === 0 ? {} : { origin: "ORD" });
+    }
+    cacheFlightRoute(db, "UA2110", "OAK", "SFO", Math.round(0.75 * 3600), now);
+    log("UA2112", MAINLINE[2], at(-2, 23.6), ["OAK", "SFO"], 0.75);
+    cacheFlightRoute(db, "UA2114", "OAK", "SFO", Math.round(0.75 * 3600), now);
+    cacheFlightRoute(db, "UA2114", "SFO", "LAX", Math.round(1.5 * 3600), now);
   });
 
   test("a daily flight to a field the feed can't see on the ground reads regular", () => {
@@ -679,5 +698,12 @@ describe("real daily routes the log caught once read regular, one-offs don't", (
 
   test("a flight too short for the hop, a turn and a cached leg isn't a through flight", () => {
     oneOff("UA3925", "SRQ", "TPA");
+  });
+
+  test("a diversion beside a through flight whose next leg nothing knows stays one-off", () => {
+    for (const fn of ["UA2110", "UA2112", "UA2114"]) {
+      oneOff(fn, "ORD", "OAK");
+      expect(both("ORD", "SFO", fn).row?.established, fn).toBe(true);
+    }
   });
 });
