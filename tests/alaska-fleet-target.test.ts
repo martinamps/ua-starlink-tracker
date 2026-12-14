@@ -45,7 +45,7 @@ describe("Alaska's finish date reads one stored fact", () => {
       expect(status).toBe(200);
       const page = readableText(text);
       expect(page).toContain(`"${words}"`);
-      expect(page).toContain("Counted to Dec 31, 2027");
+      expect(page).toContain("Due by 2027 (read as Dec 31, 2027)");
       // The hub's page also carries United, whose own words name that day.
       if (host === SITES.alaska.canonicalHost) expect(page).not.toContain("Due Dec 31, 2027");
     });

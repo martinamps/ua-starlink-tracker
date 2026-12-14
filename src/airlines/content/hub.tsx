@@ -4,6 +4,7 @@ import {
   RecentInstallsFeed,
   type Stage,
   completeScope,
+  factsCompleteScope,
   factsStage,
 } from "../../components/atoms";
 import { FlightSearchForm } from "../../components/flight-search-form";
@@ -53,7 +54,7 @@ function namesAt(stage: Stage): string[] {
   return AIRLINE_FACTS.filter((e: AirlineFactsEntry) => factsStage(e).stage === stage).map((e) => {
     const scope =
       stage === "Complete"
-        ? completeScope(e.trackedCode)
+        ? (completeScope(e.trackedCode) ?? factsCompleteScope(e.statusLabel))
         : stage === "Mostly done"
           ? e.statusLabel.slice(stage.length).match(/^ \((.+)\)$/)?.[1]
           : stage === "Announced"

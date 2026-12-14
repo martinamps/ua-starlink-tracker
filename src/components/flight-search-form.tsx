@@ -131,6 +131,7 @@ export function FlightSearchForm({
   className = "",
   withScript = true,
   flownAirports,
+  notePrinted,
 }: {
   site: SiteConfig;
   /** Prefix for element ids; tests and analytics key on `${id}`. */
@@ -160,6 +161,10 @@ export function FlightSearchForm({
   /** check-any only: codes only the register places that an airline we track
    * flies (hubFlownAirports), so "SEA CDV" reads as a route. */
   flownAirports?: readonly string[];
+  /** check-any only: a retired code's note the page already prints beside the
+   * form (Hawaiian's hub box, above the field), so the answer doesn't print
+   * it a second time under the verdict. */
+  notePrinted?: string;
 }) {
   const cfg = site.scope !== "ALL" ? siteAirline(site) : null;
   const label = hideLabels ? "sr-only" : LABEL;
@@ -179,7 +184,13 @@ export function FlightSearchForm({
   // The API answer for an HA number is pinned byte for byte, so the page says
   // which number to use instead.
   const numberNotes =
-    mode === "check-any" && answer === "tracked" ? JSON.stringify(RETIRED_CODE_NOTES) : undefined;
+    mode === "check-any" && answer === "tracked"
+      ? JSON.stringify(
+          Object.fromEntries(
+            Object.entries(RETIRED_CODE_NOTES).filter(([, note]) => note !== notePrinted)
+          )
+        )
+      : undefined;
   // The airlines /api/check-any-flight answers, by name: its "not tracked"
   // error lists them by code, which the page writes out.
   const trackedAirlines =

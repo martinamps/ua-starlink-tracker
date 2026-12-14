@@ -225,7 +225,16 @@ export function factsStage(
     base === "Installing" && leadingStage(entry.statusLabel) === "Mostly done"
       ? "Mostly done"
       : base;
-  return { stage, label: stage };
+  // A programme finished for a dated set of aircraft keeps that scope in the
+  // lists too, as a tracked airline's does ("Complete (Airbus fleet)"): a bare
+  // "Complete" read as the whole fleet now, with more aircraft due.
+  const scope = stage === "Complete" ? factsCompleteScope(entry.statusLabel) : undefined;
+  return { stage, label: scope ? `${stage} (${scope})` : stage };
+}
+
+/** "8 787s, May 2026" from a facts label "Complete (8 787s, May 2026)". */
+export function factsCompleteScope(statusLabel: string): string | undefined {
+  return statusLabel.match(/^Complete \((.+)\)$/)?.[1];
 }
 
 /**
