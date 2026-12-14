@@ -160,6 +160,10 @@ describe("the hub's route search and addresses", () => {
         "None of our route planners has departures on record from both airports"
       );
       expect(text, from + to).not.toMatch(/fl(y|ies) from both airports/);
+      // A planner may still find a connection; the note says only what it holds.
+      const note = html.match(/We have no nonstop on record[\s\S]*?<\/p>/)?.[0] ?? "";
+      expect(note, from + to).toContain("both airports");
+      expect(note, from + to).not.toMatch(/can(no|')t|none can/);
       expect(html, from + to).not.toContain("/route-planner?origin=");
     }
   });

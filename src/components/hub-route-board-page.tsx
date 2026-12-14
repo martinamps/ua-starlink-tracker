@@ -174,7 +174,7 @@ function NoNonstopNote({ origin, destination, planners }: NoNonstop) {
           ))}
         </>
       ) : (
-        "None of our route planners has departures on record from both airports, so none can look for connections on it."
+        "None of our route planners has departures on record from both airports."
       )}
     </p>
   );
