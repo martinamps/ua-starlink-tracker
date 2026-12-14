@@ -1908,7 +1908,8 @@ function assignedFromDb(
 ): AssignedAnswer | null {
   // Before the first guide sync every tail would read "not yet listed".
   const guideUpdated = reader.getMeta(COMMUNITY_SOURCE_UPDATED_META);
-  const row = unequipped[0];
+  // The same rule as a firm no: the first leg flown, led by its newest read.
+  const row = legsInFlyingOrder(unequipped)[0];
   if (!guideUpdated || !row) return null;
   return {
     kind: "assigned_unconfirmed",
