@@ -99,10 +99,10 @@ export function targetStatus(
 ): string {
   const { over } = p;
   // Where the airline's own words are stored, the day is our reading of
-  // them: said as what we count to, and the words follow on the row.
+  // them (byDay), and the words follow on the row.
   const day = formatFactDate(p.target.deadline);
   const due = p.target.statedWords
-    ? `${over ? "Was counted to" : "Counted to"} ${day}`
+    ? `${over ? "Was due" : "Due"} ${byDay(p.target, day)}`
     : `${over ? "Was due" : "Due"} ${day}`;
   // equipped is a live row count and total a separately scraped meta value;
   // mid-reconcile they can disagree, and nothing is projected from that.
@@ -191,6 +191,18 @@ function TargetRow({
   );
 }
 
+/** With no pace to carry, the targets still open get no call; one whose day
+ * is over, or that is met, keeps its own row's pill ("Date passed",
+ * "Reached"), so "no target is called" is said only where none has one:
+ * " and no target is called yet", " and no target still ahead is called
+ * yet", or nothing where every target has its pill. */
+export function withUncalled(joiner: string, stats: InstallRateStats): string {
+  const open = stats.projections.filter((p) => p.verdict === "no_data").length;
+  if (open === 0) return "";
+  if (open === stats.projections.length) return `${joiner} no target is called yet`;
+  return `${joiner} no target still ahead is called yet`;
+}
+
 function AirlineSection({ a }: { a: AirlineInstallRate }) {
   const { stats } = a;
   const statId = `install-rate-stat-${a.code.toLowerCase()}`;
@@ -227,11 +239,11 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
             <StatInline n={stats.chartCount.connected} /> of {fmt(stats.chartCount.total)}, aircraft
             no source names by tail included; the targets below are measured on it.
             {stats.paceMonthly === null &&
-              ` We hold no earlier chart of ${stats.chartCount.per}'s from one to four months before it, so no pace is measured and no target is called yet.`}
+              ` We hold no earlier chart of ${stats.chartCount.per}'s from one to four months before it, so no pace is measured${withUncalled(" and", stats)}.`}
             {stats.paceBasis &&
               stats.paceMonthly !== null &&
               stats.paceMonthly < MIN_PROJECTED_PACE &&
-              ` ${stats.paceBasis.per}'s count changed by under half an aircraft a month between ${paceWindowText(stats)}, too little to carry forward, so no target is called yet.`}
+              ` ${stats.paceBasis.per}'s count changed by under half an aircraft a month between ${paceWindowText(stats)}, too little to carry forward${withUncalled(", so", stats)}.`}
           </>
         )}
         {/* With a target, the pace sits in the bullets below; say it once. */}

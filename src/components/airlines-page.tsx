@@ -686,6 +686,7 @@ function FlightBoxPanel({ site, box }: { site: SiteConfig; box: FlightBox }) {
           prefillDate
           hideLabels
           withScript={false}
+          notePrinted={box.hint}
         />
         {/* Under the form: above it, five lines of method stood between a
             phone's reader and the field. */}
