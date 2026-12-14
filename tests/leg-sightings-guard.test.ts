@@ -557,6 +557,14 @@ describe("real daily routes the log caught once read regular, one-offs don't", (
       if (k !== 2) seen("UA2410", MAINLINE[k % 4], at(-k, 15.5) + 300, 2.75 * 0.95);
     cached("UA2410", ["IAH", "XPL"], 2.75, [-70, -30, -2]);
     log("UA2410", MAINLINE[1], at(-7, 20.5), ["IAH", "CUN"], 2.3);
+    // UA2411: UA2307's one-off three hours after the daily Houston-Palmerola
+    // leg only the log knows; two Palmerola departures 1.7 hours late sit
+    // nearer the one-off's clock.
+    for (const k of [1, 3, 4]) log("UA2411", MAINLINE[k % 4], at(-k, 15.6), ["IAH", "XPL"], 2.75);
+    log("UA2411", MAINLINE[0], at(-2, 18.6), ["IAH", "SAP"], 2.4);
+    for (let k = 5; k <= 18; k++)
+      seen("UA2411", MAINLINE[k % 4], at(-k, k === 6 || k === 9 ? 17.3 : 15.65), 2.3);
+    cached("UA2411", ["IAH", "SAP"], 2.4, [-40, -2]);
     for (const s of UNVOUCHED) {
       cached(s.flight, s.pair, s.hours, [s.first, s.last]);
       if (s.also) cached(s.flight, s.also, 2.4, [s.first, s.last]);
@@ -758,6 +766,10 @@ describe("real daily routes the log caught once read regular, one-offs don't", (
 
   test("a leg only the log knows out of the same airport keeps a one-off seen once", () => {
     oneOff("UA2307", "IAH", "SAP");
+  });
+
+  test("a leg out of the same airport whose late departures reach a one-off's hour keeps it seen once", () => {
+    oneOff("UA2411", "IAH", "SAP");
   });
 
   test("a leg out of the same airport hours off by the clock leaves a daily route regular", () => {
