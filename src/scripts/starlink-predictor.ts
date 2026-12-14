@@ -5316,13 +5316,15 @@ function legSightings(
   }
   if ((days.get(target) ?? 0) < 2) {
     // The route cache's own check sees only cached legs; a leg of the number
-    // out of the same airport at that hour that only the log holds can be the
-    // one the sightings flew. One five hours off can't.
+    // out of the same airport that only the log holds can be the one the
+    // sightings flew. A sighting fits any leg within ADSB_LEG_MATCH_SEC, so a
+    // leg up to twice that off shares some (its late departures go to the
+    // nearer clock). One five hours off can't.
     const twinOut = [...schedule.clock].some(
       ([p, clock]) =>
         p !== target &&
         p.startsWith(`${origin}-`) &&
-        clockDistance(clock, targetClock) <= ADSB_LEG_MATCH_SEC
+        clockDistance(clock, targetClock) <= 2 * ADSB_LEG_MATCH_SEC
     );
     const confirmed =
       recent > 0 &&
