@@ -35,7 +35,7 @@ import {
   sheetTypeName,
   stationKey,
 } from "./fleet/pipeline";
-import { ProviderLegend, providerLabels } from "./fleet/providers";
+import { ProviderLegend, legendLabels, providerLabels } from "./fleet/providers";
 import { type AirlineTypeCount, ShareBarRow, providerCounts } from "./fleet/type-bars";
 import { FlightSearchForm } from "./flight-search-form";
 import type { Link } from "./layout";
@@ -145,7 +145,7 @@ function TailMatrix({
         Wi-Fi on {airline} {def.short}s
       </div>{" "}
       <TailGrid tails={data.tails} size="lg" labels={labels} />
-      <ProviderLegend counts={counts} labels={labels} className="mt-3" />
+      <ProviderLegend counts={counts} labels={legendLabels(data.tails, labels)} className="mt-3" />
       <p className="text-xs text-muted mt-2">
         {copy.checksEveryTail
           ? "One square per aircraft, as last checked on united.com."

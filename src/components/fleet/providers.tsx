@@ -1,6 +1,7 @@
 import type React from "react";
 import { Fragment } from "react";
-import type { WifiProvider } from "../../types";
+import type { FleetTail, WifiProvider } from "../../types";
+import { wifiPhrase } from "../../utils/reported-reason";
 
 import { fmt } from "../ui/format";
 
@@ -46,6 +47,33 @@ export function providerLabels(scope: "tail" | "type" | "mixed"): Record<WifiPro
     ...(scope === "type" && { starlink_listed: "Starlink (listed, not confirmed)" }),
     unknown: scope === "type" ? "No per-aircraft data" : "No data yet",
   };
+}
+
+/**
+ * A tail's own Wi-Fi words, on its square and its row. A plane our checks
+ * have read but no reading settles keeps its bucket (and so every count) yet
+ * says what the newest check read, as its page does, never "Not checked yet".
+ */
+export function tailLabel(
+  t: Pick<FleetTail, "provider" | "read">,
+  labels: Record<WifiProvider, string> = PROVIDER_LABEL
+): string {
+  if (!t.read) return labels[t.provider];
+  const verdict = t.read.starlink ? "Not confirmed" : "No Starlink read yet";
+  const which = t.read.checks === 1 ? "our one check" : "our latest check";
+  const reading = /^starlink$/i.test(t.read.wifi) ? "Starlink" : wifiPhrase(t.read.wifi);
+  return `${verdict}: ${which} read ${reading}`;
+}
+
+/** The legend's words for these tails: where the "unknown" bucket holds a
+ * plane our checks have read, its name says so, and its number is unchanged. */
+export function legendLabels(
+  tails: readonly Pick<FleetTail, "provider" | "read">[],
+  labels: Record<WifiProvider, string> = PROVIDER_LABEL
+): Record<WifiProvider, string> {
+  return tails.some((t) => t.provider === "unknown" && t.read)
+    ? { ...labels, unknown: `${labels.unknown}, or checked but not settled` }
+    : labels;
 }
 
 export type ProviderCounts = Record<WifiProvider, number>;
