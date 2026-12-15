@@ -17,6 +17,7 @@ import {
   countPlacedAdsbFlightDraws,
   placeAdsbFlightDraws,
   pruneAdsbFlightDraws,
+  stampCachedRoutesFromDraws,
   upsertAdsbFlightDraws,
 } from "../database/adsb-flight-draws";
 import {
@@ -852,6 +853,7 @@ function recordFlightDraws(
       }
     }
     placeAdsbFlightDraws(db, now, ground);
+    stampCachedRoutesFromDraws(db, now);
     pruneAdsbFlightDraws(db, now);
     // A day of settled draws by which ends were seen on the ground: the only
     // view of the placement rate from outside the production database.
