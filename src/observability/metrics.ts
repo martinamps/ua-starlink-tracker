@@ -2158,6 +2158,11 @@ export const GAUGES = {
   // destination_only|neither), airline
   ADSB_DRAWS_PLACED: "adsb_draws.placed",
 
+  // Route-cache pairs (flight_routes) one sweep moved last_seen_at forward on
+  // from draws seen on the ground at both ends (stampCachedRoutesFromDraws).
+  // Sent every sweep, 0 included. tags: airline
+  ADSB_DRAWS_ROUTES_STAMPED: "adsb_draws.routes_stamped",
+
   // ADS-B sightings at a logged leg's hour, daily, by what the per-leg match
   // made of them (sightingTally in src/scripts/starlink-predictor.ts).
   // tags: outcome (credited|old_route: before the route cache held the pair,

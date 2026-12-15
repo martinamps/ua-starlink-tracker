@@ -662,7 +662,7 @@ export async function runAdsbSweepShadow(
           },
           observations
         );
-        recordFlightDraws(db, observations, now, airlineTag);
+        const stamped = recordFlightDraws(db, observations, now, airlineTag);
 
         const returned = recordAirborneSightings(
           db,
@@ -689,10 +689,13 @@ export async function runAdsbSweepShadow(
         span.setTag("observed", aircraft.length);
         span.setTag("airborne", airborne);
         span.setTag("mismatches", counts.mismatch);
-        if (airborne > 0) {
+        // A pair is stamped 20 minutes or more after touchdown, when the plane
+        // may be on the ground, so a sweep that stamped logs with none airborne.
+        if (airborne > 0 || (stamped ?? 0) > 0) {
           info(
             `adsb-shadow sweep: ${airborne} airborne of ${aircraft.length} seen — ` +
-              `${counts.match} match, ${counts.mismatch} mismatch, ${counts.no_assignment} no assignment`
+              `${counts.match} match, ${counts.mismatch} mismatch, ${counts.no_assignment} no assignment; ` +
+              `${stamped ?? "?"} route pairs re-stamped`
           );
         }
         return { outcome: "success", observed: aircraft.length, airborne, counts };
@@ -833,13 +836,16 @@ export function groundAirport(
 /** Draws that began this long ago have landed, or never will be seen to. */
 const PLACED_GAUGE_SETTLE_SEC = 6 * 3600;
 
-/** Best-effort: the rollup is predictor input, never a reason to lose a sweep. */
+/** Best-effort: the rollup is predictor input, never a reason to lose a sweep.
+ * Returns how many route-cache pairs the sweep re-stamped, or null when the
+ * rollup failed before the stamp ran. */
 function recordFlightDraws(
   db: Database,
   observations: ReadonlyArray<SightingSource & Pick<AdsbObservationRecord, "ground_airport">>,
   now: number,
   airlineTag: string
-) {
+): number | null {
+  let stamped: number | null = null;
   try {
     upsertAdsbFlightDraws(db, toSightings(observations));
     const ground: AdsbGroundSighting[] = [];
@@ -853,7 +859,9 @@ function recordFlightDraws(
       }
     }
     placeAdsbFlightDraws(db, now, ground);
-    stampCachedRoutesFromDraws(db, now);
+    stamped = stampCachedRoutesFromDraws(db, now);
+    // 0 is sent too: a stall in the stamp reads as zeros, not as no data.
+    metrics.gauge(GAUGES.ADSB_DRAWS_ROUTES_STAMPED, stamped, { airline: airlineTag });
     pruneAdsbFlightDraws(db, now);
     // A day of settled draws by which ends were seen on the ground: the only
     // view of the placement rate from outside the production database.
@@ -868,6 +876,7 @@ function recordFlightDraws(
   } catch (err) {
     logError("adsb-sweep: flight-draw rollup failed", err);
   }
+  return stamped;
 }
 
 const BACKFILL_META_KEY = "adsbFlightDrawsBackfill";
