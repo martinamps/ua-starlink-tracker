@@ -49,6 +49,14 @@ export function providerLabels(scope: "tail" | "type" | "mixed"): Record<WifiPro
   };
 }
 
+/** A plane in the "unknown" bucket that our checks have read (FleetTail.read):
+ * counted in the bucket, named apart from a plane never read. */
+export const UNSETTLED_LABEL = "checked but not settled";
+
+export function unsettledCount(tails: readonly Pick<FleetTail, "provider" | "read">[]): number {
+  return tails.filter((t) => t.provider === "unknown" && t.read).length;
+}
+
 /**
  * A tail's own Wi-Fi words, on its square and its row. A plane our checks
  * have read but no reading settles keeps its bucket (and so every count) yet
@@ -71,8 +79,8 @@ export function legendLabels(
   tails: readonly Pick<FleetTail, "provider" | "read">[],
   labels: Record<WifiProvider, string> = PROVIDER_LABEL
 ): Record<WifiProvider, string> {
-  return tails.some((t) => t.provider === "unknown" && t.read)
-    ? { ...labels, unknown: `${labels.unknown}, or checked but not settled` }
+  return unsettledCount(tails) > 0
+    ? { ...labels, unknown: `${labels.unknown}, or ${UNSETTLED_LABEL}` }
     : labels;
 }
 

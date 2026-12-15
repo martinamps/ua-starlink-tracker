@@ -285,6 +285,7 @@ describe("answerChipFigure", () => {
     equipped: starlink,
     knownOther: total - starlink,
     unchecked: 0,
+    unsettled: 0,
     listedAwaitingVerification: [],
     pipeline: null,
     logClock: null,

@@ -3,15 +3,17 @@ import { aircraftName } from "../../airlines/aircraft-families";
 import { formatFactDate } from "../../airlines/rollout-facts";
 import type { BodyClass, FleetCarrier, FleetFamily, FleetTail } from "../../types";
 import { Eyebrow, LINK, Section } from "../layout";
-import { fmt, pct } from "../ui/format";
+import { capitalize, fmt, pct } from "../ui/format";
 import { Meter } from "../ui/meter";
 import {
   PROVIDER_LABEL,
   PROVIDER_ORDER,
   type ProviderCounts,
   ProviderLegend,
+  UNSETTLED_LABEL,
   WIFI_CLASS,
   emptyProviderCounts,
+  unsettledCount,
 } from "./providers";
 
 /** A family with its own /fleet/{slug} page. */
@@ -75,6 +77,7 @@ export function ShareBarRow({
   n,
   total,
   counts,
+  unsettled = 0,
   status,
   per,
 }: {
@@ -83,6 +86,9 @@ export function ShareBarRow({
   n: number;
   total: number;
   counts?: ProviderCounts;
+  /** Of `counts.unknown`, the planes our checks have read but no reading
+   * settles: in that count, never called "Not checked yet". */
+  unsettled?: number;
   /** Replaces the "n/total · pct" figure (types outside the programme). */
   status?: string;
   /** `n` is the airline's own count, not tails named here: the row says
@@ -104,7 +110,17 @@ export function ShareBarRow({
     ? airlineCountWords(per)
     : counts
       ? PROVIDER_ORDER.filter((p) => counts[p] > 0)
-          .map((p) => `${fmt(counts[p])} ${PROVIDER_LABEL[p]}`)
+          .flatMap((p) => {
+            if (p !== "unknown" || unsettled <= 0)
+              return [`${fmt(counts[p])} ${PROVIDER_LABEL[p]}`];
+            const read = Math.min(unsettled, counts.unknown);
+            return [
+              ...(counts.unknown > read
+                ? [`${fmt(counts.unknown - read)} ${PROVIDER_LABEL.unknown}`]
+                : []),
+              `${fmt(read)} ${capitalize(UNSETTLED_LABEL)}`,
+            ];
+          })
           .join(", ")
       : "";
   // The spaces between the grid's cells, and after the row, draw nothing but
@@ -213,6 +229,9 @@ export function TypeBarsSection({
     return per && !f.outsideProgramme ? [{ label: familyLabel(f.family, typeLinks), per }] : [];
   });
   const note = airlineRowsNote(perRows);
+  const emptyTrack = known.some((f) => unsettledCount(f.tails) > 0)
+    ? `${unknownLabel}, or ${UNSETTLED_LABEL}`
+    : unknownLabel;
   const groups = BODY_GROUPS.map((g) => ({
     ...g,
     families: known.filter((f) => f.body === g.key).sort(byShare),
@@ -238,7 +257,7 @@ export function TypeBarsSection({
                 Starlink, {perRows[0].per.owner}'s own count
               </li>
             )}{" "}
-            <li className="text-muted">Empty track: no Wi-Fi or {unknownLabel}</li>
+            <li className="text-muted">Empty track: no Wi-Fi or {emptyTrack}</li>
           </>
         }
       />
@@ -267,6 +286,7 @@ export function TypeBarsSection({
                       n={n}
                       total={f.total}
                       counts={providerCounts(f.tails)}
+                      unsettled={unsettledCount(f.tails)}
                       status={f.outsideProgramme?.label}
                       per={f.outsideProgramme ? null : per}
                     />
