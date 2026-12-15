@@ -2,7 +2,7 @@
 // from nothing else: an end nobody saw on the ground stays empty.
 
 import type { Database } from "bun:sqlite";
-import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import {
   ADSB_DRAW_PLACE_WINDOW_SEC,
   countPlacedAdsbFlightDraws,
@@ -13,6 +13,7 @@ import {
 import { cacheFlightRoute } from "../src/database/database";
 import { ROUTE_DEPARTURES_PLACED_BY_PAIR } from "../src/database/outlook";
 import { createReaderFactory } from "../src/database/reader";
+import { metrics } from "../src/observability/metrics";
 import { groundAirport, runAdsbSweepShadow } from "../src/scripts/adsb-sweep";
 import { AIRPORT_COORDS, nearestAirport } from "../src/utils/airport-geo";
 import { addFleet, makeSyntheticDb } from "./helpers";
@@ -304,6 +305,65 @@ describe("the route cache's stamp from placed draws", () => {
     await flyRenoHop(db);
     await sweep(db, 115, [onGround("N496UA", "SFO")]);
     expect(leg(db, "RNO", "SFO")?.last_seen_at).toBe(later);
+    db.close();
+  });
+
+  test("each sweep sends and logs how many pairs it moved, 0 included", async () => {
+    const db = heldDb();
+    addFleet(db, "N2", null);
+    cacheFlightRoute(db, "UA2000", "RNO", "SFO", 88 * MIN, HELD);
+    const stamps = () =>
+      db
+        .query("SELECT last_seen_at FROM flight_routes ORDER BY flight_number, origin, destination")
+        .all() as Array<{ last_seen_at: number }>;
+    const gauges: Array<{ value: number; tags?: Record<string, string | number> }> = [];
+    const original = metrics.gauge;
+    metrics.gauge = (name, value, tags) => {
+      if (name === "adsb_draws.routes_stamped") gauges.push({ value, tags });
+    };
+    const logged: string[] = [];
+    const quiet = spyOn(console, "log").mockImplementation((line: unknown) => {
+      logged.push(String(line));
+    });
+    /** One sweep; how many cache rows it moved, the gauge it sent, its summary line. */
+    const counted = async (minute: number, ac: Ac[]) => {
+      const before = stamps();
+      gauges.length = 0;
+      logged.length = 0;
+      await sweep(db, minute, ac);
+      const after = stamps();
+      expect(after.length).toBe(before.length);
+      const moved = after.filter((r, i) => r.last_seen_at !== before[i].last_seen_at).length;
+      const summary = logged
+        .map((l) => JSON.parse(l).message as string)
+        .find((m) => m.startsWith("adsb-shadow sweep:"));
+      return { moved, gauges: [...gauges], summary };
+    };
+    try {
+      await counted(0, [onGround("N496UA", "RNO"), onGround("N2", "RNO")]);
+      const up = await counted(10, [flying("N496UA", "UAL1954"), flying("N2", "UAL2000")]);
+      expect(up.moved).toBe(0);
+      expect(up.gauges).toEqual([{ value: 0, tags: { airline: "united" } }]);
+      expect(up.summary).toEndWith("; 0 route pairs re-stamped");
+      await counted(80, [flying("N496UA", "UAL1954"), flying("N2", "UAL2000")]);
+      const landed = await counted(90, [onGround("N496UA", "SFO"), onGround("N2", "SFO")]);
+      expect(landed.moved).toBe(0);
+      expect(landed.gauges.map((g) => g.value)).toEqual([0]);
+      // Both landings have stood 20 minutes; both planes are still on the ramp.
+      const stood = await counted(115, [onGround("N496UA", "SFO"), onGround("N2", "SFO")]);
+      expect(stood.moved).toBe(2);
+      expect(stood.gauges).toEqual([{ value: 2, tags: { airline: "united" } }]);
+      expect(stood.summary).toEndWith("; 2 route pairs re-stamped");
+      const again = await counted(120, [onGround("N496UA", "SFO"), onGround("N2", "SFO")]);
+      expect(again.moved).toBe(0);
+      expect(again.gauges.map((g) => g.value)).toEqual([0]);
+      expect(again.summary).toBeUndefined();
+    } finally {
+      metrics.gauge = original;
+      quiet.mockRestore();
+    }
+    expect(leg(db, "RNO", "SFO")?.seen_count).toBe(2);
+    expect(leg(db, "RNO", "SFO", "UA2000")?.last_seen_at).toBe(T0 + 90 * MIN);
     db.close();
   });
 
