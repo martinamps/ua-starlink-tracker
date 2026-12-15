@@ -81,6 +81,32 @@ describe("/check, guessed for the flight check", () => {
     expect(typed.headers.get("location")).toBe(`https://${UA}/check-flight?q=UA433`);
     const hub = await expectOneHop("/check", HUB, `https://${HUB}/#check`);
     expect(await hub.text()).toContain('id="check"');
+    await expectOneHop("/check?q=", HUB, `https://${HUB}/#check`);
+  });
+
+  test("on the hub, a typed flight goes straight to its page, as its address-bar search does", async () => {
+    for (const path of ["/check?q=UA433", "/check/?q=ua433", "/CHECK?q=%20UA433%20"]) {
+      await expectOneHop(path, HUB, `https://${UA}/check-flight/UA433`, 302);
+    }
+    await expectOneHop("/check?q=AS307", HUB, `https://${AS}/check-flight/AS307`, 302);
+    const head = await get("/check?q=UA433", HUB, "HEAD");
+    expect(head.status).toBe(302);
+    expect(head.headers.get("location")).toBe(`https://${UA}/check-flight/UA433`);
+  });
+
+  test("on the hub, anything else lands in the home page's box, holding what was typed", async () => {
+    const home = await expectOneHop(
+      "/check?q=hello",
+      HUB,
+      `https://${HUB}/?flight_number=hello#check`,
+      302
+    );
+    expect(await home.text()).toMatch(/<input[^>]*value="hello"/);
+    const flight = await get("/check?q=DL5", HUB);
+    expect(flight.status).toBe(302);
+    expect(new URL(flight.headers.get("location") ?? "").searchParams.get("flight_number")).toBe(
+      "DL5"
+    );
   });
 
   test("another airline's flight, or no flight, stays the 404", async () => {
@@ -181,6 +207,7 @@ describe("what must not move", () => {
   test("no other method redirects", async () => {
     for (const method of ["POST", "PUT", "DELETE"]) {
       await expectPlain404("/check", UA, method);
+      await expectPlain404("/check?q=UA433", HUB, method);
       await expectPlain404("/check/UA433", UA, method);
       await expectPlain404("/check-flight.", UA, method);
     }
