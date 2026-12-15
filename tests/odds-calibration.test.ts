@@ -247,6 +247,89 @@ describe("odds calibration: the replay", () => {
     expect(rest.every((d) => d.path === "number" && !d.legsAtRun && d.asLeg !== null)).toBe(true);
   });
 
+  test("the leak split reads the log as it stood at each ask, never as it stands at the run", async () => {
+    const { db, now, today } = seeded();
+    // `slot` minutes after the seeded 08:00 departure, on that slot's seeded tail.
+    const log = (
+      table: "flight_assignment_log" | "flown_assignments",
+      flight: string,
+      d: number,
+      opts: { firstSeen?: number; to?: string; slot: number }
+    ) => {
+      const t = today - d * DAY_SEC + 8 * 3600 + opts.slot * 60;
+      db.query(
+        `INSERT INTO ${table} (airline, flight_number, dep_date, departure_airport, arrival_airport,
+           tail_number, departure_time, arrival_time, first_seen, last_seen)
+         VALUES ('UA', ?, ?, 'SFO', ?, ?, ?, ?, ?, ?)`
+      ).run(
+        flight,
+        new Date(t * 1000).toISOString().slice(0, 10),
+        opts.to ?? "LAX",
+        `N${1000 + (((d * FLIGHTS + opts.slot) * 37) % TAILS)}`,
+        t,
+        t + 12600,
+        opts.firstSeen ?? t - DAY_SEC,
+        t
+      );
+    };
+    // UA101 flew its leg every day for a month: every ask's week is kept.
+    for (let d = 30; d >= 8; d--) log("flown_assignments", "UA101", d, { slot: 1 });
+    for (let d = 7; d >= 1; d--) log("flight_assignment_log", "UA101", d, { slot: 1 });
+    // UA100 first logged six days back, each row the day before it flew.
+    for (let d = 6; d >= 1; d--) log("flight_assignment_log", "UA100", d, { slot: 0 });
+    // UA102 dated two days back but first seen at the run (a late lookup).
+    log("flight_assignment_log", "UA102", 2, { firstSeen: now, slot: 2 });
+    // UA103 on two pairs: some asks held its legs and still priced the number.
+    for (let d = 6; d >= 1; d--) {
+      log("flight_assignment_log", "UA103", d, { slot: 3, to: d % 2 ? "LAX" : "SEA" });
+    }
+    const run = await replayOdds(db, "UA", now);
+    const of = (flight: string, horizon?: number) =>
+      run.departures.filter(
+        (d) => d.flightNumber === flight && (horizon === undefined || d.horizon === horizon)
+      );
+
+    // A leg path read its legs at the ask: the split there always says so.
+    const onLegs = run.departures.filter((d) => d.path === "leg" || d.path === "pooled_legs");
+    expect(onLegs.length).toBeGreaterThan(0);
+    expect(onLegs.every((d) => d.legsAtAsk)).toBe(true);
+    expect(of("UA101").every((d) => d.path === "leg" && d.legsAtAsk && d.legsAtRun)).toBe(true);
+
+    // At 7 and 14 days every ask came before UA100's first row: no leg then,
+    // though the run's week holds one.
+    for (const horizon of [7, 14]) {
+      const ds = of("UA100", horizon);
+      expect(ds.length).toBeGreaterThan(0);
+      expect(ds.every((d) => d.path === "number" && !d.legsAtAsk && d.legsAtRun)).toBe(true);
+    }
+    // At 3 days the asks after its first rows read them, and only those.
+    const three = of("UA100", 3);
+    expect(three.some((d) => d.legsAtAsk)).toBe(true);
+    expect(three.some((d) => !d.legsAtAsk)).toBe(true);
+    expect(three.every((d) => d.legsAtAsk === (d.path === "leg"))).toBe(true);
+    // A row dated before an ask but first seen after it counts at no ask.
+    expect(of("UA102").every((d) => !d.legsAtAsk && d.legsAtRun)).toBe(true);
+    // A leg the ask held that priced nothing: the number path, legs at the ask.
+    expect(of("UA103").some((d) => d.path === "number" && d.legsAtAsk)).toBe(true);
+
+    // The lines: at 7 days no number-path departure had a leg at its ask,
+    // while the run's week holds one for UA100 and UA102.
+    const seven = run.departures.filter((d) => d.horizon === 7 && d.path === "number");
+    const lines = formatLeakLines("UA", run.departures);
+    const line = (prefix: string) => lines.find((l) => l.startsWith(prefix));
+    expect(line("odds-calibration-leak UA mainline 7d all path=number legs_at_ask=yes")).toBe(
+      undefined
+    );
+    expect(line("odds-calibration-leak UA mainline 7d all path=number legs_at_ask=no")).toContain(
+      ` n=${seven.length} `
+    );
+    const atRun = seven.filter((d) => d.legsAtRun).length;
+    expect(atRun).toBe(of("UA100", 7).length + of("UA102", 7).length + of("UA103", 7).length);
+    expect(line("odds-calibration-leak UA mainline 7d path=number legs_at_run=yes")).toContain(
+      ` n=${atRun} `
+    );
+  });
+
   test("the candidate prices the number's own departures as a leg's are, with no United.com check", () => {
     const { db, now, today } = seeded();
     const before = oddsReplay(createReaderFactory(db)("UA"), now).at(now)("UA100");
@@ -402,6 +485,7 @@ describe("odds calibration: what a band is made of", () => {
     fixed: 0.86,
     asLeg: null,
     asLegRaw: null,
+    legsAtAsk: true,
     legsAtRun: true,
     tail: "N1",
     ...over,
@@ -571,6 +655,7 @@ describe("odds calibration: the log lines", () => {
       raw: 0.7,
       asLeg: null,
       asLegRaw: null,
+      legsAtAsk: true,
       legsAtRun: true,
       ...over,
     });
@@ -620,37 +705,55 @@ describe("odds calibration: the log lines", () => {
     ]);
   });
 
-  test("the leak lines split each path by whether its number had a leg in the run's week", () => {
-    const departure = (path: ScoredDeparture["path"], legsAtRun: boolean, flown: 0 | 1) =>
+  test("the leak lines split each path by the log at the ask, by band, and by the run's week beside it", () => {
+    const departure = (
+      path: ScoredDeparture["path"],
+      legsAtAsk: boolean,
+      legsAtRun: boolean,
+      flown: 0 | 1,
+      shown = 0.4
+    ) =>
       ({
         flightNumber: "UA1",
         subfleet: "mainline",
         family: "B737-800",
         horizon: 7,
-        shown: 0.4,
-        projected: 0.4,
-        fixed: 0.4,
+        shown,
+        projected: shown,
+        fixed: shown,
         flown,
         path,
         pricedType: "B737-800",
         onType: true,
         draws: 30,
-        raw: 0.4,
+        raw: shown,
         asLeg: null,
         asLegRaw: null,
+        legsAtAsk,
         legsAtRun,
       }) satisfies ScoredDeparture;
     expect(
       formatLeakLines("UA", [
-        departure("number", false, 0),
-        departure("number", false, 0),
-        departure("number", true, 1),
-        departure("leg", true, 1),
+        // No leg at the ask: one flew Starlink after it, so the run's week held a leg.
+        departure("number", false, false, 0),
+        departure("number", false, false, 0, 0.1),
+        departure("number", false, true, 1),
+        // A leg the ask held but could not price from.
+        departure("number", true, true, 1),
+        departure("leg", true, true, 1),
+        { ...departure("number", false, false, 0), subfleet: "express" },
       ])
     ).toEqual([
+      "odds-calibration-leak UA mainline 7d all path=leg legs_at_ask=yes n=1 shown=40.0% flown=100.0% gap=+60.0pt",
+      "odds-calibration-leak UA mainline 7d 40-60% path=leg legs_at_ask=yes n=1 shown=40.0% flown=100.0% gap=+60.0pt",
       "odds-calibration-leak UA mainline 7d path=leg legs_at_run=yes n=1 shown=40.0% flown=100.0% gap=+60.0pt",
-      "odds-calibration-leak UA mainline 7d path=number legs_at_run=yes n=1 shown=40.0% flown=100.0% gap=+60.0pt",
-      "odds-calibration-leak UA mainline 7d path=number legs_at_run=no n=2 shown=40.0% flown=0.0% gap=-40.0pt",
+      "odds-calibration-leak UA mainline 7d all path=number legs_at_ask=yes n=1 shown=40.0% flown=100.0% gap=+60.0pt",
+      "odds-calibration-leak UA mainline 7d 40-60% path=number legs_at_ask=yes n=1 shown=40.0% flown=100.0% gap=+60.0pt",
+      "odds-calibration-leak UA mainline 7d all path=number legs_at_ask=no n=3 shown=30.0% flown=33.3% gap=+3.3pt",
+      "odds-calibration-leak UA mainline 7d 0-20% path=number legs_at_ask=no n=1 shown=10.0% flown=0.0% gap=-10.0pt",
+      "odds-calibration-leak UA mainline 7d 40-60% path=number legs_at_ask=no n=2 shown=40.0% flown=50.0% gap=+10.0pt",
+      "odds-calibration-leak UA mainline 7d path=number legs_at_run=yes n=2 shown=40.0% flown=100.0% gap=+60.0pt",
+      "odds-calibration-leak UA mainline 7d path=number legs_at_run=no n=2 shown=25.0% flown=0.0% gap=-25.0pt",
     ]);
   });
 
