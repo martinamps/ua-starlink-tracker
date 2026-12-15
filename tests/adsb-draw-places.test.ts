@@ -10,6 +10,7 @@ import {
   getAdsbFlightDrawsOnPair,
   upsertAdsbFlightDraws,
 } from "../src/database/adsb-flight-draws";
+import { cacheFlightRoute } from "../src/database/database";
 import { ROUTE_DEPARTURES_PLACED_BY_PAIR } from "../src/database/outlook";
 import { createReaderFactory } from "../src/database/reader";
 import { groundAirport, runAdsbSweepShadow } from "../src/scripts/adsb-sweep";
@@ -230,6 +231,89 @@ describe("draws placed by the sweep", () => {
     expect(getAdsbFlightDrawsOnPair(db, "DEN", "SFO", 0).length).toBe(1);
     expect(ROUTE_DEPARTURES_PLACED_BY_PAIR).toBe(false);
     expect(createReaderFactory(db)("UA").getRouteOutlook("DEN", "SFO")).toBeNull();
+    db.close();
+  });
+});
+
+describe("the route cache's stamp from placed draws", () => {
+  // UA1954 as it flew 11-14 Dec: Reno-San Francisco on an A320 with no
+  // Starlink, which no Starlink tail's schedule poll ever re-stamps, while
+  // its 737 leg on to Columbus re-stamped daily.
+  const HELD = T0 - 18 * 86400;
+  interface CacheRow {
+    origin: string;
+    destination: string;
+    last_seen_at: number;
+    seen_count: number;
+  }
+  const cache = (db: Database, fn = "UA1954") =>
+    db
+      .query(
+        "SELECT origin, destination, last_seen_at, seen_count FROM flight_routes WHERE flight_number = ? ORDER BY origin"
+      )
+      .all(fn) as CacheRow[];
+  const leg = (db: Database, origin: string, destination: string, fn = "UA1954") =>
+    cache(db, fn).find((r) => r.origin === origin && r.destination === destination);
+
+  function heldDb() {
+    const db = fleetDb("N496UA");
+    cacheFlightRoute(db, "UA1954", "RNO", "SFO", 88 * MIN, HELD);
+    cacheFlightRoute(db, "UA1954", "RNO", "SFO", 88 * MIN, HELD);
+    cacheFlightRoute(db, "UA1954", "SFO", "CMH", 278 * MIN, T0 - 3600);
+    return db;
+  }
+
+  /** Ground at Reno, an hour and a quarter up as UAL1954, ground at San Francisco at minute 90. */
+  async function flyRenoHop(db: Database) {
+    await sweep(db, 0, [onGround("N496UA", "RNO")]);
+    await sweep(db, 10, [flying("N496UA", "UAL1954")]);
+    await sweep(db, 80, [flying("N496UA", "UAL1954")]);
+    await sweep(db, 90, [onGround("N496UA", "SFO")]);
+  }
+
+  test("a leg flown on a plane without Starlink is re-stamped once its landing stands", async () => {
+    const db = heldDb();
+    await flyRenoHop(db);
+    // Just landed: a ground report can still turn out wrong.
+    expect(leg(db, "RNO", "SFO")?.last_seen_at).toBe(HELD);
+    await sweep(db, 115, [onGround("N496UA", "SFO")]);
+    expect(leg(db, "RNO", "SFO")).toEqual({
+      origin: "RNO",
+      destination: "SFO",
+      last_seen_at: T0 + 90 * MIN,
+      seen_count: 2,
+    });
+    expect(leg(db, "SFO", "CMH")?.last_seen_at).toBe(T0 - 3600);
+    db.close();
+  });
+
+  test("adds no pair the cache doesn't hold for the number", async () => {
+    const db = fleetDb("N496UA");
+    cacheFlightRoute(db, "UA1955", "RNO", "SFO", 88 * MIN, HELD);
+    await flyRenoHop(db);
+    await sweep(db, 115, [onGround("N496UA", "SFO")]);
+    expect(cache(db)).toEqual([]);
+    expect(leg(db, "RNO", "SFO", "UA1955")?.last_seen_at).toBe(HELD);
+    db.close();
+  });
+
+  test("never moves a newer stamp back", async () => {
+    const db = heldDb();
+    const later = T0 + 200 * MIN;
+    cacheFlightRoute(db, "UA1954", "RNO", "SFO", 88 * MIN, later);
+    await flyRenoHop(db);
+    await sweep(db, 115, [onGround("N496UA", "SFO")]);
+    expect(leg(db, "RNO", "SFO")?.last_seen_at).toBe(later);
+    db.close();
+  });
+
+  test("a draw with an end nobody saw on the ground stamps nothing", async () => {
+    const db = heldDb();
+    await sweep(db, 10, [flying("N496UA", "UAL1954")]);
+    await sweep(db, 80, [flying("N496UA", "UAL1954")]);
+    await sweep(db, 90, [onGround("N496UA", "SFO")]);
+    await sweep(db, 115, [onGround("N496UA", "SFO")]);
+    expect(leg(db, "RNO", "SFO")?.last_seen_at).toBe(HELD);
     db.close();
   });
 });

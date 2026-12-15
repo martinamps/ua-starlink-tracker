@@ -261,6 +261,46 @@ export function placeAdsbFlightDraws(
   return { origins, destinations };
 }
 
+/** How far back each sweep re-reads landed draws: a sweep that failed or
+ * a restart leaves no landing unread, and the stamp only ever moves forward. */
+export const ROUTE_STAMP_LOOKBACK_SEC = 6 * 3600;
+
+/**
+ * Re-stamp the route cache's pairs the sweep saw a number fly, ground to
+ * ground. flight_routes is otherwise stamped only by polls of Starlink-listed
+ * tails and by the MCP route lookup's rare FR24 fallback, so a leg flown only
+ * on planes without Starlink went stale while flown daily: UA1954 Reno-San
+ * Francisco, on A320s since late November, held 27 Nov while its 737 leg to
+ * Columbus re-stamped every day.
+ *
+ * Only a pair the cache already holds for that number moves, and only its
+ * last_seen_at, and only forward: the pair came from a schedule, the sweep only
+ * says it is still flown. No row is added (the cache mints route pages and
+ * sitemap entries) and seen_count stays the schedule polls' count. A landing
+ * counts once it has stood ADSB_DRAW_MIN_TURN_SEC, the time placement takes to
+ * drop a ground report that was wrong.
+ */
+export function stampCachedRoutesFromDraws(db: Database, now: number): number {
+  return db
+    .query(
+      `UPDATE flight_routes AS fr SET last_seen_at = d.seen
+       FROM (
+         SELECT flight_number, origin, destination, MAX(landed_at) AS seen
+         FROM adsb_flight_draws
+         WHERE first_seen >= ?1 AND landed_at >= ?2 AND landed_at <= ?3
+           AND origin IS NOT NULL AND destination IS NOT NULL AND origin <> destination
+         GROUP BY flight_number, origin, destination
+       ) AS d
+       WHERE fr.flight_number = d.flight_number AND fr.origin = d.origin
+         AND fr.destination = d.destination AND d.seen > fr.last_seen_at`
+    )
+    .run(
+      now - ROUTE_STAMP_LOOKBACK_SEC - DAY_SEC,
+      now - ROUTE_STAMP_LOOKBACK_SEC,
+      now - ADSB_DRAW_MIN_TURN_SEC
+    ).changes;
+}
+
 /** How many draws that started in [fromTs, toTs) have each end placed. */
 export function countPlacedAdsbFlightDraws(
   db: Database,

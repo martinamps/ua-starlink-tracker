@@ -5186,7 +5186,8 @@ function legSchedule(legs: readonly RouteFlightLeg[]): LegSchedule {
  * A through flight's draw runs on over its next leg under the same number. A
  * leg the log holds leaving the destination while the plane was still seen
  * excuses its length; with none logged there, a leg the route cache knows
- * (RNO-SFO-PIT UA1954) does for a draw no logged leg's length fits, if it is
+ * (UA1954 Reno-San Francisco, then Pittsburgh, until late November; Columbus
+ * since, on another plane) does for a draw no logged leg's length fits, if it is
  * long enough for both legs and a turn, and no longer than the hop, the
  * draws' merge gap and that leg together: a 90-minute flight at SRQ-TPA's
  * hour is not SRQ-TPA and a leg out of Tampa.
