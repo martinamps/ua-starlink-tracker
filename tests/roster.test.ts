@@ -90,13 +90,15 @@ describe("a tail that left the fleet source leaves the roster", () => {
   const DAY = 24 * 3600;
   const NOW = 1_800_000_000;
 
-  function withLastSeen(rows: Array<[tail: string, lastSeen: number, listed: boolean]>) {
+  function withLastSeen(
+    rows: Array<[tail: string, lastSeen: number, listed: boolean, source?: string]>
+  ) {
     const db = makeSyntheticDb();
-    for (const [tail, lastSeen, listed] of rows) {
+    for (const [tail, lastSeen, listed, source = "fr24"] of rows) {
       db.query(
         `INSERT INTO united_fleet (tail_number, aircraft_type, first_seen_source, first_seen_at, last_seen_at, fleet, starlink_status, airline)
-         VALUES (?, 'Airbus A319-131', 'fr24', 1, ?, 'mainline', 'unknown', 'UA')`
-      ).run(tail, lastSeen);
+         VALUES (?, 'Airbus A319-131', ?, 1, ?, 'mainline', 'unknown', 'UA')`
+      ).run(tail, source, lastSeen);
       if (listed) {
         db.query(
           `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, DateFound, TailNumber, OperatedBy, fleet, airline)
@@ -126,6 +128,17 @@ describe("a tail that left the fleet source leaves the roster", () => {
       ["N802UA", old - DAY, false],
     ]);
     expect(fleetRoster(db, "UA").length).toBe(2);
+    db.close();
+  });
+
+  test("a row the sheet added during a sync outage does not start the clock", () => {
+    const old = NOW - 90 * DAY;
+    const db = withLastSeen([
+      ["N801UA", old, false],
+      ["N802UA", old, false],
+      ["N803UA", NOW, true, "spreadsheet"],
+    ]);
+    expect(fleetRoster(db, "UA").map((t) => t.tail_number)).toEqual(["N801UA", "N802UA", "N803UA"]);
     db.close();
   });
 });
