@@ -460,6 +460,7 @@ describe("good citizen of the free feeds", () => {
   test("rests and the day's count survive a restart: they live in meta", async () => {
     const db = makeSyntheticDb();
     addFleet(db, "N73275", "confirmed", { aircraftType: "Boeing 737-824" });
+    addFlight(db, "N73275", "UA1", "SFO", T0 / 1000 + 600, { arrivalAirport: "LAX" });
     const fetcher = stub(
       (host) =>
         host.includes("adsb.fi")
@@ -513,7 +514,140 @@ describe("good citizen of the free feeds", () => {
   test("Retry-After reads seconds or an HTTP date", () => {
     expect(parseRetryAfter("120", T0)).toBe(120);
     expect(parseRetryAfter(new Date(T0 + 90_000).toUTCString(), T0)).toBe(90);
+    expect(parseRetryAfter("Tuesday, 15-Dec-26 12:01:30 GMT", T0)).toBe(90);
+    expect(
+      parseRetryAfter("Tue Dec 15 12:01:30 2026", T0 + new Date(T0).getTimezoneOffset() * 60_000)
+    ).toBe(90);
     expect(parseRetryAfter(null, T0)).toBeNull();
     expect(parseRetryAfter("soon", T0)).toBeNull();
+  });
+
+  test("a negative or malformed Retry-After is no Retry-After, never a zero wait", () => {
+    // Date.parse reads "-1" and "2" as dates in 2001, which came out as 0 s.
+    for (const bad of ["-1", "-120", "+5", "1.5", "12abc", "Infinity", " "]) {
+      expect(parseRetryAfter(bad, T0)).toBeNull();
+    }
+  });
+
+  test("a 429 with Retry-After -1 rests the feed its default 30 minutes", async () => {
+    const ledger = memoryLedger();
+    let now = T0;
+    const hosts: string[] = [];
+    const fetcher = stub(
+      (host) =>
+        host.includes("adsb.fi")
+          ? new Response("down", { status: 522 })
+          : new Response("slow down", { status: 429, headers: { "Retry-After": "-1" } }),
+      hosts
+    );
+    const opts = { ledger, nowMs: () => now, pause: noPause };
+    await sweepAdsbProviders(["N1"], fetcher, "ua", opts).catch(() => {});
+    expect(ledger.read("adsb.lol").restUntil).toBe(T0 / 1000 + 30 * 60);
+    now += 5 * 60_000;
+    await sweepAdsbProviders(["N1"], fetcher, "ua", opts).catch(() => {});
+    expect(hosts.filter((h) => h.includes("adsb.lol")).length).toBe(1);
+  });
+
+  test("a huge Retry-After is still capped at 25 hours", async () => {
+    const ledger = memoryLedger();
+    const fetcher = stub(
+      (host) =>
+        host.includes("adsb.fi")
+          ? new Response("down", { status: 522 })
+          : new Response("x", { status: 429, headers: { "Retry-After": "99999999" } }),
+      []
+    );
+    await sweepAdsbProviders(["N1"], fetcher, "ua", { ledger, nowMs: () => T0 }).catch(() => {});
+    expect(ledger.read("adsb.lol").restUntil).toBe(T0 / 1000 + 25 * 3600);
+  });
+
+  test("with nothing in or near the air, adsb.lol is asked nothing, not the whole fleet", async () => {
+    const ledger = memoryLedger();
+    const hosts: string[] = [];
+    const down = stub(() => new Response("down", { status: 522 }), hosts);
+    const opts = { ledger, activeTails: () => [], nowMs: () => T0, pause: noPause };
+    await expect(sweepAdsbProviders(fleet, down, "ua", opts)).rejects.toThrow(/all ADS-B/);
+    expect(hosts.some((h) => h.includes("adsb.lol"))).toBe(false);
+    expect(ledger.read("adsb.lol").used).toBe(0);
+
+    // With adsb.fi resting too, nothing at all is asked: the sweep is skipped.
+    ledger.write("adsb.fi", { restUntil: T0 / 1000 + 600, failures: 0, day: 0, used: 0 });
+    hosts.length = 0;
+    await expect(sweepAdsbProviders(fleet, down, "ua", opts)).rejects.toBeInstanceOf(
+      AdsbSweepSkipped
+    );
+    expect(hosts).toEqual([]);
+  });
+
+  test("the sweep log records the tails each feed was asked, not the whole fleet", async () => {
+    const db = makeSyntheticDb();
+    const now = Math.floor(Date.now() / 1000);
+    for (const t of ["N1AA", "N2AA", "N3AA"]) addFleet(db, t, "confirmed");
+    addFlight(db, "N1AA", "UA1", "SFO", now + 10 * 60, { arrivalAirport: "LAX" });
+    let fiDown = true;
+    const fetcher = stub(
+      (host) => (host.includes("adsb.fi") && fiDown ? new Response("down", { status: 522 }) : ok()),
+      []
+    );
+    const backup = await runAdsbSweepShadow(db, fetcher, { pause: noPause });
+    expect(backup.outcome).toBe("success");
+    fiDown = false;
+    await runAdsbSweepShadow(db, fetcher, { pause: noPause });
+    const rows = db
+      .query("SELECT provider, tails_queried FROM adsb_sweeps ORDER BY id")
+      .all() as Array<{ provider: string; tails_queried: number }>;
+    expect(rows).toEqual([
+      { provider: "adsb.lol", tails_queried: 1 },
+      { provider: "adsb.fi", tails_queried: 3 },
+    ]);
+  });
+
+  // The job runner abandons a sweep stuck past 8 minutes and starts the next,
+  // while the first may still be paging adsb.lol.
+  async function overlappingSweeps(ledger: ReturnType<typeof memoryLedger>) {
+    const fetcher = stub(
+      (host) => (host.includes("adsb.fi") ? new Response("down", { status: 522 }) : ok()),
+      []
+    );
+    let release = () => {};
+    const gate = new Promise<void>((r) => {
+      release = r;
+    });
+    let firstPaused = () => {};
+    const paused = new Promise<void>((r) => {
+      firstPaused = r;
+    });
+    const active = fleet.slice(0, 150);
+    const first = sweepAdsbProviders(fleet, fetcher, "ua", {
+      ledger,
+      activeTails: () => active,
+      nowMs: () => T0,
+      pause: async () => {
+        firstPaused();
+        await gate;
+      },
+    });
+    await paused;
+    await sweepAdsbProviders(fleet, fetcher, "ua", {
+      ledger,
+      activeTails: () => active,
+      nowMs: () => T0,
+      pause: noPause,
+    });
+    release();
+    await first;
+  }
+
+  test("overlapping sweeps lose none of the day's requests", async () => {
+    const ledger = memoryLedger();
+    await overlappingSweeps(ledger);
+    // Two pages each.
+    expect(ledger.read("adsb.lol").used).toBe(4);
+  });
+
+  test("overlapping sweeps lose none of the day's requests in meta either", async () => {
+    const ledger = metaLedger(makeSyntheticDb());
+    await overlappingSweeps(ledger);
+    expect(ledger.read("adsb.lol").used).toBe(4);
   });
 });
