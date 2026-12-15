@@ -1067,12 +1067,22 @@ already answers it, and only where that page serves:
 | `/flight/{number}[/{date}]`, `/flights/{number}[/{date}]` | `/check-flight/{number}[/{date}]` | a site with flight pages, for a flight it checks; the hub sends one to its airline's own site |
 | `/route/{origin}-{destination}`, `/route/{origin}/{destination}` | `/route-planner/{origin}/{destination}` (the hub: `/routes/{origin}-{destination}`) | a pair with data on that site |
 | `/airport/{code}`, `/airports/{code}` | `/routes/{code}` | a site with airport pages, for an airport with a board; never the hub |
+| `/check/{number}[/{date}]` | `/check-flight/{number}[/{date}]` | as `/flight/{number}` |
+| `/check` | `/check-flight` (the query kept); the hub: `/#check` | every site |
+| a fixed page's address with punctuation after it (`/check-flight.`, `/fleet),`) | the page, the query kept | a page the site serves, as its sitemap's fixed list has it |
 
-Every other guess under those five stays the `404` it was. So
+Every other guess under those families stays the `404` it was. So
 `http.request{route:unmatched,status_code:301}` is guessed addresses that
 landed (tails and pages together) and `status_code:404` the rest; neither
 family has a tag of its own, and none of these addresses is in a sitemap,
 llms.txt or a page.
+
+The hub's `/route-planner` family has its tag but no planner: the bare
+address is a `route:/route-planner` `301` to the home page's route
+comparison (`/#hub-compare-route`), one with `?origin=`/`?destination=` a
+`302` to the hub's route search (`/routes/?from=…&to=…`), and
+`/route-planner/{origin}/{destination}` a `301` to `/routes/{origin}-{destination}`
+where the pair has data there; anything else is the `404` it was.
 
 Three more guesses land inside families that have a tag, so they count under
 it, not under `unmatched`: the hub's pair address on an airline's site,

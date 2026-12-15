@@ -256,9 +256,9 @@ describe("a search named in the planner's address", () => {
     expect(elementAttrs(bare, "route-form")["data-drawn"]).toBeUndefined();
     expect(elementAttrs(bare, "origin").value).toBeUndefined();
     expect(hintOf(bare, "origin")).toBe("");
-    for (const path of ["/route-planner", "/route-planner?origin=SFO&destination=EWR"]) {
-      expect((await bodyOf(app, path, HUB)).status, path).toBe(404);
-    }
+    // The hub has no planner: it sends the address to what answers it there.
+    expect((await bodyOf(app, "/route-planner", HUB)).status).toBe(301);
+    expect((await bodyOf(app, "/route-planner?origin=SFO&destination=EWR", HUB)).status).toBe(302);
 
     const html = await page("/route-planner?origin=DEN");
     expect(elementAttrs(html, "origin").value).toBe("DEN");

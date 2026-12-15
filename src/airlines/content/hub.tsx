@@ -21,7 +21,7 @@ import {
   buttonClass,
   chipClass,
 } from "../../components/layout";
-import type { Link } from "../../components/layout";
+import { HUB_COMPARE_ANCHOR, type Link } from "../../components/layout";
 import { TrackerLinks } from "../../components/tracker-links";
 import { fmt, longSourceDate } from "../../components/ui/format";
 import type { PerAirlineStat } from "../../types";
@@ -170,7 +170,7 @@ function RouteComparePanel() {
       <div className="text-xs font-mono text-muted leading-relaxed mb-3">
         Share of each airline's planes on this nonstop route that have Starlink today.
       </div>{" "}
-      <form id="hub-compare-route" className="flex flex-col sm:flex-row gap-2">
+      <form id={HUB_COMPARE_ANCHOR} className="flex flex-col sm:flex-row gap-2">
         <input
           type="text"
           name="origin"
