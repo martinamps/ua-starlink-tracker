@@ -14,7 +14,14 @@ import { reportedClause } from "../../utils/reported-reason";
 import { H2, SECTION_WIDE, SkipLink, SkipTarget, TextGap } from "../layout";
 import { fmt, pct } from "../ui/format";
 import { type PipelineMap, fittingPhrase, pipelinePhrase } from "./pipeline";
-import { PROVIDER_LABEL, PROVIDER_ORDER, ProviderLegend, WIFI_CLASS } from "./providers";
+import {
+  PROVIDER_LABEL,
+  PROVIDER_ORDER,
+  ProviderLegend,
+  WIFI_CLASS,
+  legendLabels,
+  tailLabel,
+} from "./providers";
 import { HangarReplayControl } from "./replay";
 import {
   type AirlineTypeCount,
@@ -57,7 +64,7 @@ function markNote(m: TailMarks, tail: string): string {
 }
 
 function tailTitle(t: FleetTail, marks?: TailMarks, labels = PROVIDER_LABEL): string {
-  return `${t.tail} · ${labels[t.provider]}${marks ? markNote(marks, t.tail) : ""}`;
+  return `${t.tail} · ${tailLabel(t, labels)}${marks ? markNote(marks, t.tail) : ""}`;
 }
 
 /** A tail's title after the tail itself: its Wi-Fi system and any mark. */
@@ -297,7 +304,8 @@ export function HangarFloor({
   replay?: HangarReplayData | null;
 }) {
   const hangarFamilies = families.filter((f) => !f.outsideProgramme);
-  const counts = providerCounts(hangarFamilies.flatMap((f) => f.tails));
+  const hangarTails = hangarFamilies.flatMap((f) => f.tails);
+  const counts = providerCounts(hangarTails);
   const { pipeline, reported } = marks;
   const fitting = new Set([...marks.fitting.values()].filter((n) => !n.unsure).map((n) => n.tail));
   // A fitting tail wears the install mark, and a reported one the verification
@@ -318,7 +326,7 @@ export function HangarFloor({
       <ProviderLegend
         className="mb-4"
         providers={PROVIDER_ORDER.filter((p) => counts[p] > 0)}
-        labels={labels}
+        labels={legendLabels(hangarTails, labels)}
         after={
           <>
             {inMod > 0 && (
@@ -417,7 +425,7 @@ export function TailRegistry({
             ? "for its page: Starlink status, checks and flights. One we have no page for opens on FlightAware."
             : "to open it on FlightAware."}
       </p>{" "}
-      <ProviderLegend counts={counts} labels={labels} className="mb-4" />
+      <ProviderLegend counts={counts} labels={legendLabels(allTails, labels)} className="mb-4" />
       {/* Open in the HTML, as crawlers and a page with no script read it; on a
           phone the fleet bundle folds it shut, since 1.6k rows there run
           about 20,000px. A #t-{tail} jump or a find-in-page opens it again. */}
@@ -507,8 +515,8 @@ export function TypeTailList({
                     target: "_blank",
                     rel: "nofollow noreferrer noopener",
                   })}
-              title={labels[t.provider]}
-              aria-label={`${t.tail} · ${labels[t.provider]}`}
+              title={tailLabel(t, labels)}
+              aria-label={`${t.tail} · ${tailLabel(t, labels)}`}
               data-dot={lit ? (t.provider === "starlink" ? "◉" : "◍") : undefined}
               className={lit ? "tail-sl" : "tail-dim"}
             >

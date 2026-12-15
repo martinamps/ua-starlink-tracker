@@ -2763,6 +2763,11 @@ export interface VerificationObservation {
 export const CLEAN_OBSERVATION_WHERE = `error IS NULL AND has_starlink IS NOT NULL
     AND wifi_provider IS NOT NULL AND wifi_provider <> ''`;
 
+/** A check a tail's page counts: clean, and confirmed to be this plane. The
+ * /fleet squares read the same checks, so a square and the tail's page never
+ * disagree on whether the plane was checked. */
+export const TAIL_CHECK_WHERE = `tail_confirmed = 1 AND ${CLEAN_OBSERVATION_WHERE}`;
+
 // Sources derive from each scoped airline's verifier backend, so a non-UA
 // consumer reads its own verifier's rows instead of silently getting none.
 function verifierSources(airline: AirlineFilter): string[] {
@@ -9092,6 +9097,44 @@ function emptyProviders(): Record<WifiProvider, number> {
   };
 }
 
+/**
+ * A square in the "unknown" bucket says "Not checked yet" from the settled
+ * reading alone, which one check doesn't make. Where our checks have read the
+ * plane, the tail carries what they read, for its label only: the bucket, and
+ * so every count the squares add up to, stays where it is.
+ */
+function noteUnsettledReads(db: Database, tails: FleetTail[], sole: string | null): void {
+  const byAirline = new Map<string, FleetTail[]>();
+  for (const t of tails) {
+    const airline = t.airline ?? sole;
+    if (t.provider !== "unknown" || !airline) continue;
+    byAirline.set(airline, [...(byAirline.get(airline) ?? []), t]);
+  }
+  for (const [airline, group] of byAirline) {
+    const byTail = new Map(group.map((t) => [t.tail, t]));
+    // One MAX() in the select, so SQLite reads wifi_provider off the newest row.
+    const rows = db
+      .query(
+        `SELECT tail_number, COUNT(*) AS checks, SUM(has_starlink) AS starlink,
+                MAX(checked_at) AS at, wifi_provider
+         FROM starlink_verification_log
+         WHERE airline = ? AND tail_number IN (${group.map(() => "?").join(", ")})
+           AND ${TAIL_CHECK_WHERE}
+         GROUP BY tail_number`
+      )
+      .all(airline, ...byTail.keys()) as Array<{
+      tail_number: string;
+      checks: number;
+      starlink: number;
+      wifi_provider: string;
+    }>;
+    for (const r of rows) {
+      const t = byTail.get(r.tail_number);
+      if (t) t.read = { wifi: r.wifi_provider, checks: r.checks, starlink: r.starlink > 0 };
+    }
+  }
+}
+
 // withPartners: a single-airline /fleet that also counts its programme
 // partners' tails (tenantProgrammeRoster), so its header matches the homepage.
 function computeFleetPageData(
@@ -9218,6 +9261,12 @@ function computeFleetPageData(
       fam.tails.push(tail);
     }
   }
+
+  noteUnsettledReads(
+    db,
+    [...familyMap.values()].flatMap((f) => f.tails),
+    sole
+  );
 
   const families = [...familyMap.values()].sort((a, b) => {
     if (a.family === "unknown") return 1;

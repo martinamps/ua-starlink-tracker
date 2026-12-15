@@ -27,7 +27,7 @@ import { type NoVerifiableFlightReason, noVerifiableFlightReason } from "../util
 import { excludeMassWriteDays } from "../utils/install-rate";
 import { modNoteHolds, utcToday } from "../utils/sheet-mod-note";
 import {
-  CLEAN_OBSERVATION_WHERE,
+  TAIL_CHECK_WHERE,
   flyertalkFirstSyncDays,
   getDailyInstalls,
   getDepartureSlots,
@@ -271,9 +271,6 @@ export interface TailRecord {
 function massImportDays(db: Database, airline: string): Set<string> {
   return new Set(excludeMassWriteDays(getDailyInstalls(db, airline)).excluded.map((d) => d.day));
 }
-
-/** A check a tail's page counts: clean, and confirmed to be this plane. */
-const TAIL_CHECK_WHERE = `tail_confirmed = 1 AND ${CLEAN_OBSERVATION_WHERE}`;
 
 /**
  * Each tail's newest check (unix sec), by the rule its page's "Latest check"
