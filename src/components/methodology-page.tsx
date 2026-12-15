@@ -105,8 +105,9 @@ const SOURCES: Record<string, DataSource[]> = {
         "We look up which flight number each United aircraft is broadcasting, and whether it is flying. We use this to learn which aircraft flew which flight: we compare it with the schedules' aircraft assignments, it adds to the flight history behind our predictions, and it shows whether a flight number usually changes aircraft on the way. When an aircraft without Starlink flies again after a long time on the ground, we may check it for a new install sooner. We never show the positions.",
       credit: (
         <>
-          Data from <ExternalLink href="https://adsb.fi/">adsb.fi</ExternalLink>, airplanes.live and
-          adsb.lol. adsb.lol's data is made available under the{" "}
+          Data from <ExternalLink href="https://adsb.fi/">adsb.fi</ExternalLink>, with{" "}
+          <ExternalLink href="https://adsb.lol/">adsb.lol</ExternalLink> as a backup when adsb.fi
+          doesn't answer. adsb.lol's data is made available under the{" "}
           <ExternalLink href="https://opendatacommons.org/licenses/odbl/1-0/">
             Open Database License (ODbL) 1.0
           </ExternalLink>
