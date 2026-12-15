@@ -120,6 +120,9 @@ export interface AdsbSweepStats {
   provider: string;
   requests: number;
   latencyMs: number;
+  /** Tails the answering feed was asked about: the whole fleet, or for a
+   * backup with scope "active", only the tails in or near the air. */
+  tailsQueried: number;
 }
 
 /** A feed's own refusal, with how long it asked us to wait, if it said. */
@@ -133,11 +136,17 @@ class ProviderHttpError extends Error {
   }
 }
 
-/** Retry-After as seconds from now: delta-seconds or an HTTP date. */
+// All three HTTP-date forms open with a day name. Date.parse alone is too
+// lenient: it reads "-1" or "2" as dates in 2001, which came out as no wait.
+const HTTP_DATE_RE = /^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,? /;
+
+/** Retry-After as seconds from now: delta-seconds or an HTTP date. Null when
+ * absent or malformed, so the caller rests the feed its default time. */
 export function parseRetryAfter(header: string | null, nowMs: number): number | null {
   if (!header) return null;
   const trimmed = header.trim();
   if (/^\d+$/.test(trimmed)) return Number(trimmed);
+  if (!HTTP_DATE_RE.test(trimmed)) return null;
   const at = Date.parse(trimmed);
   if (Number.isNaN(at)) return null;
   return Math.max(0, Math.ceil((at - nowMs) / 1000));
@@ -207,15 +216,26 @@ export interface ProviderState {
 export interface ProviderLedger {
   read(provider: string): ProviderState;
   write(provider: string, state: ProviderState): void;
+  /** Read, change and write back as one step. A sweep the job runner gave up
+   * on can still be paging when the next one starts; each writing back the
+   * copy it read at its start lost the other's requests from the day's count. */
+  update(provider: string, change: (state: ProviderState) => void): void;
 }
 
 const FRESH_STATE: ProviderState = { restUntil: 0, failures: 0, day: 0, used: 0 };
 
 export function memoryLedger(): ProviderLedger {
   const states = new Map<string, ProviderState>();
+  const read = (provider: string) => ({ ...(states.get(provider) ?? FRESH_STATE) });
+  const write = (provider: string, state: ProviderState) => void states.set(provider, { ...state });
   return {
-    read: (provider) => ({ ...(states.get(provider) ?? FRESH_STATE) }),
-    write: (provider, state) => void states.set(provider, { ...state }),
+    read,
+    write,
+    update(provider, change) {
+      const state = read(provider);
+      change(state);
+      write(provider, state);
+    },
   };
 }
 
@@ -223,7 +243,7 @@ export function memoryLedger(): ProviderLedger {
  * count that a restart forgot would send a feed the requests it asked us not to. */
 export function metaLedger(db: Database): ProviderLedger {
   const key = (provider: string) => `adsbProvider:${provider}`;
-  return {
+  const ledger: ProviderLedger = {
     read(provider) {
       const raw = getMeta(db, key(provider), "UA");
       if (!raw) return { ...FRESH_STATE };
@@ -241,7 +261,25 @@ export function metaLedger(db: Database): ProviderLedger {
       }
     },
     write: (provider, state) => setMeta(db, key(provider), JSON.stringify(state), "UA"),
+    update(provider, change) {
+      db.transaction(() => {
+        const state = ledger.read(provider);
+        change(state);
+        ledger.write(provider, state);
+      }).immediate();
+    },
   };
+  return ledger;
+}
+
+/** One request spent, in the feed's day as of now. */
+function spendRequest(state: ProviderState, nowSec: number) {
+  const day = Math.floor(nowSec / DAY_SEC);
+  if (state.day !== day) {
+    state.day = day;
+    state.used = 0;
+  }
+  state.used++;
 }
 
 // A feed that fails this many sweeps in a row rests for 30 minutes, so an
@@ -291,40 +329,46 @@ export async function sweepAdsbProviders(
     }
     let ask = tails;
     if (provider.scope === "active" && opts.activeTails) {
-      const active = opts.activeTails();
-      if (active.length > 0) ask = active;
+      ask = opts.activeTails();
+      // Nothing in or near the air by the schedule or the last sweeps. The
+      // whole fleet in its place was about 17 pages of a 300-a-day allowance.
+      if (ask.length === 0) {
+        debug(`adsb-sweep: no tails in or near the air; ${provider.name} not asked`);
+        continue;
+      }
     }
     if (provider.dailyRequests !== undefined) {
-      const day = Math.floor(nowSec / DAY_SEC);
-      if (state.day !== day) {
-        state.day = day;
-        state.used = 0;
-      }
+      const used = state.day === Math.floor(nowSec / DAY_SEC) ? state.used : 0;
       const pages = Math.ceil(ask.length / provider.maxRegsPerRequest);
-      if (state.used + pages > provider.dailyRequests) {
+      if (used + pages > provider.dailyRequests) {
         debug(
-          `adsb-sweep: ${provider.name} has ${provider.dailyRequests - state.used} requests left today, a sweep needs ${pages}`
+          `adsb-sweep: ${provider.name} has ${provider.dailyRequests - used} requests left today, a sweep needs ${pages}`
         );
-        ledger.write(provider.name, state);
         continue;
       }
     }
     asked++;
     try {
-      const { aircraft, requests } = await queryProvider(provider, ask, fetcher, pause, () => {
-        state.used++;
-        ledger.write(provider.name, state);
+      const { aircraft, requests } = await queryProvider(provider, ask, fetcher, pause, () =>
+        ledger.update(provider.name, (s) => spendRequest(s, Math.floor(nowMs() / 1000)))
+      );
+      ledger.update(provider.name, (s) => {
+        s.failures = 0;
       });
-      state.failures = 0;
-      ledger.write(provider.name, state);
       return {
         aircraft,
-        stats: { provider: provider.name, requests, latencyMs: Date.now() - started },
+        stats: {
+          provider: provider.name,
+          requests,
+          latencyMs: Date.now() - started,
+          tailsQueried: ask.length,
+        },
       };
     } catch (err) {
       lastErr = err;
-      restAfterFailure(provider.name, state, err, Math.floor(nowMs() / 1000));
-      ledger.write(provider.name, state);
+      ledger.update(provider.name, (s) =>
+        restAfterFailure(provider.name, s, err, Math.floor(nowMs() / 1000))
+      );
       // Per-provider failures previously emitted only a warn, so the metric a
       // monitor watches (vendor.request{vendor:adsb,status:error}) fired only on
       // a total blackout — ~1,470 real failures/day read as zero.
@@ -605,7 +649,7 @@ export async function runAdsbSweepShadow(
             provider: stats.provider,
             requests: stats.requests,
             latency_ms: stats.latencyMs,
-            tails_queried: tails.length,
+            tails_queried: stats.tailsQueried,
             observed: aircraft.length,
             airborne,
             matched: counts.match,
