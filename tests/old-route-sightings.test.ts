@@ -18,7 +18,7 @@ import { stampCachedRoutesFromDraws } from "../src/database/adsb-flight-draws";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { cacheFlightRoute } from "../src/database/database";
 import { createReaderFactory } from "../src/database/reader";
-import { DAY_SEC, unixNow } from "../src/database/sql/windows";
+import { DAY_SEC, DEPARTURE_WINDOW_SEC, unixNow } from "../src/database/sql/windows";
 import { formatOneDayLines } from "../src/scripts/odds-calibration";
 import {
   type OneDayPair,
@@ -293,5 +293,57 @@ describe("an old route's sightings don't count on the number's new leg", () => {
     const lines = formatOneDayLines("UA", pairs);
     expect(lines[3]).toContain(`${NEW_WEEKLY.flight} EWR-JAX old=${OLD_DAYS.length}`);
     expect(formatOneDayLines("UA", [])[3]).toBe("odds-calibration-one-day UA old_route: none");
+  });
+});
+
+describe("oldRouteTest's two-week gap and the old route's span", () => {
+  // A pinned clock: the rule reads only the stamps and `nowSec` it is given.
+  const NOW = Date.UTC(2026, 11, 15, 12) / 1000;
+  const HOUR = 3600;
+  /** The new leg, first held by the cache five days ago. */
+  const NEW_PAIR = {
+    origin: "EWR",
+    destination: "JAX",
+    duration_sec: 2.3 * HOUR,
+    first_seen_at: NOW - 5 * DAY_SEC,
+    last_seen_at: NOW - DAY_SEC,
+  };
+  /** A route the number left, held from `first` to `last`. */
+  const oldRoute = (first: number, last: number) => ({
+    origin: "ORD",
+    destination: "YOW",
+    duration_sec: 2.35 * HOUR,
+    first_seen_at: first,
+    last_seen_at: last,
+  });
+  /** The old route's last stamp that leaves `gap` between its end (that stamp
+   * plus the cache's 48 hours ahead) and the new leg's first stamp. */
+  const lastFor = (gap: number) => NEW_PAIR.first_seen_at - gap - DEPARTURE_WINDOW_SEC;
+  const sighting = (t: number) => ({ t, origin: null, destination: null, airborne: null });
+
+  test("an hour empty for under two weeks explains nothing", () => {
+    for (const [gap, explains] of [
+      [10 * DAY_SEC, false],
+      [14 * DAY_SEC - HOUR, false],
+      [14 * DAY_SEC, true],
+      [20 * DAY_SEC, true],
+    ] as const) {
+      const last = lastFor(gap);
+      const old = oldRouteTest([NEW_PAIR, oldRoute(last - 60 * DAY_SEC, last)], "EWR-JAX", NOW, []);
+      expect([gap / DAY_SEC, old !== null]).toEqual([gap / DAY_SEC, explains]);
+      // Where it does, a sighting inside the old route's span is that route's.
+      if (old) expect(old(sighting(last - DAY_SEC))).toBe(true);
+    }
+  });
+
+  test("a sighting from before the cache first held the old route isn't that route's", () => {
+    const last = lastFor(20 * DAY_SEC);
+    const first = last - 30 * DAY_SEC;
+    const old = oldRouteTest([NEW_PAIR, oldRoute(first, last)], "EWR-JAX", NOW, []);
+    expect(old).not.toBeNull();
+    expect(old?.(sighting(first))).toBe(true);
+    expect(old?.(sighting(first + 10 * DAY_SEC))).toBe(true);
+    expect(old?.(sighting(first - 1))).toBe(false);
+    expect(old?.(sighting(first - 10 * DAY_SEC))).toBe(false);
   });
 });
