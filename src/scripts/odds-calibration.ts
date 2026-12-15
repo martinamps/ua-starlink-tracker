@@ -56,29 +56,41 @@
  *   odds-calibration-leak UA mainline 3d 20-40% path=number legs_at_ask=no n=1500 shown=29.0% flown=20.0% gap=-9.0pt
  *   odds-calibration-leak UA mainline 3d path=number legs_at_run=no n=2000 shown=30.0% flown=12.0% gap=-18.0pt
  *   odds-calibration-coverage UA 21d departures=60000 replayed=12000 kept_from=2026-11-18
+ * Each days-ahead covers different departure days (its week of kept log
+ * starts later), so a band that reads further off the further ahead could be
+ * a mix of days. The shared lines score 3, 7 and 14 days on the days all three
+ * replayed, split by whether the type flown was the one the price drew most,
+ * another it drew, or one it never drew, with the dated mainline figure again
+ * at heavier swap-pool weights (formatSharedLines):
+ *   odds-calibration-shared UA mainline 14d 60-80% type=off n=1150 shown=65.0% dated=64.0% flown=31.7% gap=-33.3pt dated_gap=-32.3pt
+ *   odds-calibration-shared-pool UA mainline 14d 60-80% weight=0.6 n=2500 shown=64.0% flown=57.0% gap=-7.0pt
  * Nothing here reaches a page.
  */
 
 import { Database } from "bun:sqlite";
 import { inferSubfleet } from "../airlines/flight-number";
 import { AIRLINES } from "../airlines/registry";
+import { ASSIGNMENT_LOG_RETENTION_DAYS } from "../database/assignment-log";
 import { listingTimes } from "../database/outlook";
 import { createReaderFactory } from "../database/reader";
 import { programmeRoster } from "../database/roster";
-import { DAY_SEC, unixNow } from "../database/sql/windows";
+import type { KeptFlightLeg } from "../database/route-flights";
+import { DAY_SEC, isoDateDaysAgo, unixNow } from "../database/sql/windows";
 import {
   GAUGES,
   metrics,
   normalizeAirlineTag,
   normalizeSightingOutcome,
 } from "../observability/metrics";
-import { daysToProject, installChance } from "../outlook/odds-ahead";
+import { type PoolAhead, daysToProject, installChance, projectOdds } from "../outlook/odds-ahead";
 import { type JobHandle, type JobStampStore, startJob } from "../utils/job-runner";
 import { info, error as logError } from "../utils/logger";
 import { sleep } from "../utils/sleep";
+import { LEG_WEIGHTING, SWAP_POOL_WEIGHT } from "./leg-estimate";
 import {
   type OneDayPair,
   type ReplayedOdds,
+  type SwapPools,
   oddsReplay,
   projectedOdds,
   projectsOnDate,
@@ -95,6 +107,21 @@ export const CALIBRATION_BANDS = [0, 0.2, 0.4, 0.6, 0.8] as const;
 const PRICED_PER_PAUSE = 250;
 /** A priced type gets its own line from this many departures. */
 const TYPE_LINE_MIN = 100;
+/**
+ * The days ahead the shared lines score on the same departure days: only the
+ * days every one of them replayed, so a band that reads further off the
+ * further ahead it is asked reads so on the same departures' days, not on a
+ * different mix of days (each horizon's own week of kept log starts later).
+ */
+export const SHARED_HORIZONS = [3, 7, 14] as const;
+/**
+ * Swap-pool weights a dated mainline figure is scored at beside the served
+ * one in the shared lines (projectOdds re-mixed at that weight, the way
+ * swapPoolWeight re-mixes it past a week): a candidate mend for top bands
+ * that fly a type the price never drew more often the further ahead. Scored,
+ * never served.
+ */
+export const SHARED_POOL_WEIGHTS = [0.5, 0.6, 0.7] as const;
 
 type Subfleet = "mainline" | "express";
 
@@ -134,6 +161,18 @@ export interface ScoredDeparture {
    * knows what flew after the ask, so it is kept only beside legsAtAsk, to
    * show what the old split read. */
   legsAtRun: boolean;
+  /** 00:00 UTC of the departure's day. */
+  day: number;
+  /** The plane that flew was of pricedType, the type the price drew most. */
+  topType: boolean;
+  /** `projected` with the swap pool at each of SHARED_POOL_WEIGHTS (pooledAt);
+   * `projected` itself where the figure leans on no pool. */
+  poolArms: number[];
+  /** On the leg paths, a pair the price read rests only on log rows the log
+   * saw again after the ask (revisableAt): a revision then, a departure moved
+   * before the ask or an arrival airport filled in, may have made the pair, so
+   * the ask may not have held it. False on the other paths. */
+  revisable: boolean;
 }
 
 /** What the band table reads of a departure. */
@@ -190,6 +229,8 @@ export interface CalibrationRun {
   coverage?: Coverage[];
   /** The first local date the kept log holds whole (OddsReplay.keptFrom). */
   keptFrom?: string | null;
+  /** Departure days (00:00 UTC) that every SHARED_HORIZONS horizon replayed. */
+  sharedDays?: number[];
   /** Per subfleet and days ahead: every band, and all departures together. */
   rows: Array<{
     subfleet: Subfleet | "all";
@@ -547,6 +588,186 @@ export function formatCoverageLines(airline: string, run: CalibrationRun): strin
   );
 }
 
+/** Whom a departure flew with, against the draws its price read: the type it
+ * drew most, another type it drew, or a type it never drew. */
+const TYPE_CLASSES = ["top", "drawn", "off"] as const;
+type TypeClass = (typeof TYPE_CLASSES)[number];
+const typeClassOf = (d: Pick<ScoredDeparture, "topType" | "onType">): TypeClass =>
+  d.topType ? "top" : d.onType ? "drawn" : "off";
+
+/** The band of the odds the shared lines split by path and by day. */
+const SHARED_FOCUS_BAND = "60-80%";
+
+const isoDay = (day: number) => new Date(day * 1000).toISOString().slice(0, 10);
+
+/**
+ * Each subfleet's departures on the days every SHARED_HORIZONS horizon
+ * replayed (CalibrationRun.sharedDays), scored at each of those horizons, so
+ * a band's gap at 3, 7 and 14 days reads the same departure days. Per band of
+ * the shown odds: the dated figure beside it, the shares flown by the type the
+ * price drew most, by another type it drew and by one it never drew, and the
+ * share whose leg a later revision of the log may have made (revisable); a
+ * line per type class; in the 60-80% band a line per path and per departure
+ * day; one for all. On mainline, every band again with the dated figure at
+ * the served pool weight and at each of SHARED_POOL_WEIGHTS, each banded on
+ * its own figure, so one run sizes the pool mend on the same departures:
+ *   odds-calibration-shared UA mainline 14d 60-80% n=3000 shown=65.4% dated=64.6% flown=56.3% gap=-9.1pt dated_gap=-8.3pt top=50.0% drawn=11.6% off=38.4% revisable=1.0%
+ *   odds-calibration-shared UA mainline 14d 60-80% type=off n=1150 shown=65.0% dated=64.0% flown=31.7% gap=-33.3pt dated_gap=-32.3pt
+ *   odds-calibration-shared UA mainline 14d 60-80% path=leg n=2089 shown=65.7% dated=65.0% flown=54.5% gap=-11.2pt dated_gap=-10.5pt top=48.0% drawn=13.6% off=38.4% revisable=1.0%
+ *   odds-calibration-shared UA mainline 14d 60-80% day=2026-12-10 n=600 shown=65.5% dated=64.8% flown=55.0% gap=-10.5pt dated_gap=-9.8pt top=50.0% drawn=12.0% off=38.0% revisable=1.0%
+ *   odds-calibration-shared UA mainline 14d all days=5 n=14852 shown=39.4% dated=41.9% flown=40.1% gap=+0.7pt dated_gap=-1.8pt brier=0.2173 dated_brier=0.2152
+ *   odds-calibration-shared-pool UA mainline 14d 60-80% weight=0.6 n=2500 shown=64.0% flown=57.0% gap=-7.0pt
+ *   odds-calibration-shared-pool UA mainline 14d all weight=0.6 n=14852 shown=41.5% flown=40.1% gap=-1.4pt brier=0.2140
+ */
+export function formatSharedLines(
+  airline: string,
+  departures: readonly ScoredDeparture[],
+  sharedDays: readonly number[]
+): string[] {
+  const lines: string[] = [];
+  const shared = new Set(sharedDays);
+  const share = (ds: readonly ScoredDeparture[], keep: (d: ScoredDeparture) => boolean) =>
+    ds.length ? ds.filter(keep).length / ds.length : 0;
+  const figures = (ds: readonly ScoredDeparture[]) => {
+    const c = cellOf(ds);
+    return `n=${c.n} shown=${pct(c.shown)} dated=${pct(c.projected)} flown=${pct(c.flown)} gap=${pts(c.flown - c.shown)} dated_gap=${pts(c.flown - c.projected)}`;
+  };
+  const mix = (ds: readonly ScoredDeparture[]) =>
+    [
+      ...TYPE_CLASSES.map((k) => `${k}=${pct(share(ds, (d) => typeClassOf(d) === k))}`),
+      `revisable=${pct(share(ds, (d) => d.revisable))}`,
+    ].join(" ");
+  const bands = CALIBRATION_BANDS.map((lo) => bandLabelOf(lo));
+  for (const subfleet of ["mainline", "express"] as const) {
+    const onDays = departures.filter((d) => d.subfleet === subfleet && shared.has(d.day));
+    const days = [...new Set(onDays.map((d) => d.day))].sort((a, b) => a - b);
+    for (const horizon of SHARED_HORIZONS) {
+      const ds = onDays.filter((d) => d.horizon === horizon);
+      if (ds.length === 0) continue;
+      const head = `odds-calibration-shared ${airline} ${subfleet} ${horizon}d`;
+      for (const band of bands) {
+        const inBand = ds.filter((d) => bandLabelOf(d.shown) === band);
+        if (inBand.length === 0) continue;
+        lines.push(`${head} ${band} ${figures(inBand)} ${mix(inBand)}`);
+        for (const k of TYPE_CLASSES) {
+          const cell = inBand.filter((d) => typeClassOf(d) === k);
+          if (cell.length) lines.push(`${head} ${band} type=${k} ${figures(cell)}`);
+        }
+        if (band !== SHARED_FOCUS_BAND) continue;
+        for (const path of PATHS) {
+          const cell = inBand.filter((d) => d.path === path);
+          if (cell.length) lines.push(`${head} ${band} path=${path} ${figures(cell)} ${mix(cell)}`);
+        }
+        for (const day of days) {
+          const cell = inBand.filter((d) => d.day === day);
+          if (cell.length)
+            lines.push(`${head} ${band} day=${isoDay(day)} ${figures(cell)} ${mix(cell)}`);
+        }
+      }
+      const all = summaryOf(ds);
+      lines.push(
+        `${head} all days=${days.length} ${figures(ds)} brier=${all.brier.toFixed(4)} dated_brier=${all.projectedBrier.toFixed(4)}`
+      );
+      if (subfleet !== "mainline") continue;
+      const arms: Array<[string, (d: ScoredDeparture) => number]> = [
+        ["served", (d) => d.projected],
+        ...SHARED_POOL_WEIGHTS.map((w, i): [string, (d: ScoredDeparture) => number] => [
+          w.toFixed(1),
+          (d) => d.poolArms[i] ?? d.projected,
+        ]),
+      ];
+      const poolHead = `odds-calibration-shared-pool ${airline} ${subfleet} ${horizon}d`;
+      for (const [weight, figure] of arms) {
+        const scored = ds.map((d) => ({ ...d, shown: figure(d), projected: figure(d) }));
+        const body = (c: CalibrationCell) =>
+          `weight=${weight} n=${c.n} shown=${pct(c.shown)} flown=${pct(c.flown)} gap=${pts(c.flown - c.shown)}`;
+        for (const band of bands) {
+          const inBand = scored.filter((d) => bandLabelOf(d.shown) === band);
+          if (inBand.length) lines.push(`${poolHead} ${band} ${body(cellOf(inBand))}`);
+        }
+        const a = summaryOf(scored);
+        lines.push(`${poolHead} all ${body(a)} brier=${a.brier.toFixed(4)}`);
+      }
+    }
+  }
+  return lines;
+}
+
+/**
+ * The pool a dated figure leans on, as poolAhead in starlink-predictor.ts
+ * builds it for projectedOdds, but with its weight on the flight's day set to
+ * `ahead` rather than swapPoolWeight's: at swapPoolWeight(daysToProject(h))
+ * the figure is projectedOdds' own (a test holds the two together).
+ */
+function poolAheadAt(
+  pools: SwapPools,
+  families: ReadonlyMap<string, number>,
+  chance: ReadonlyMap<string, number>,
+  ahead: number
+): PoolAhead | undefined {
+  let mix = 0;
+  let share = 0;
+  let gain = 0;
+  for (const [family, w] of families) {
+    const pool = pools.poolOf(family);
+    if (pool === undefined || w <= 0) continue;
+    let offN = 0;
+    let offQ = 0;
+    for (const [f, n] of pools.offBy(family) ?? []) {
+      offN += n;
+      offQ += n * (chance.get(f) ?? 0);
+    }
+    mix += w;
+    share += w * pool;
+    gain += w * (1 - pool) * (offN > 0 ? offQ / offN : 0);
+  }
+  return mix > 0
+    ? { weight: SWAP_POOL_WEIGHT, share: share / mix, gain: gain / mix, ahead }
+    : undefined;
+}
+
+/** The dated figure (projectedOdds) with the swap pool weighted `ahead` on the flight's day. */
+export function pooledAt(
+  odds: Pick<ReplayedOdds, "pred" | "families" | "pools">,
+  share: ReadonlyMap<string, number>,
+  chance: ReadonlyMap<string, number>,
+  ahead: number
+): number {
+  const pooled = odds.pools && odds.pred.method === "flight_history_smoothed";
+  return projectOdds(
+    odds.pred.probability,
+    odds.families,
+    share,
+    chance,
+    pooled && odds.pools ? poolAheadAt(odds.pools, odds.families, chance, ahead) : undefined
+  );
+}
+
+const pairOf = (l: Pick<KeptFlightLeg, "departure_airport" | "arrival_airport">) =>
+  `${l.departure_airport}-${l.arrival_airport}`;
+
+/**
+ * Whether a pair the number departed on in the log as it stood at `asOf` (the
+ * rows oddsReplay reads then: first seen by the ask, of the dates its
+ * retention kept, departed in the leg window before it) rests only on rows the
+ * log saw again after the ask. Every content change to a row moves its
+ * last_seen past the change (logFlightAssignments), so a pair with a row last
+ * seen by the ask held then as it reads now; one without may have been made by
+ * a later revision. An upper bound: most rows seen again changed nothing.
+ */
+export function revisableAt(rows: readonly KeptFlightLeg[], asOf: number): boolean {
+  const from = isoDateDaysAgo(ASSIGNMENT_LOG_RETENTION_DAYS, asOf);
+  const since = asOf - LEG_WEIGHTING.windowDays * DAY_SEC;
+  const firm = new Map<string, boolean>();
+  for (const l of rows) {
+    if (l.first_seen > asOf || l.dep_date < from) continue;
+    if (l.departure_time > asOf || l.departure_time < since) continue;
+    const pair = pairOf(l);
+    firm.set(pair, (firm.get(pair) ?? false) || l.last_seen <= asOf);
+  }
+  return [...firm.values()].some((held) => !held);
+}
+
 /** Rows of each kind the one-day lines name, most sightings first. */
 const ONE_DAY_LINE_ROWS = 40;
 
@@ -710,6 +931,18 @@ export async function replayOdds(
   // requests get through between them.
   const pause = () => sleep(opts.yieldMs ?? 0);
   await pause();
+  // The rows oddsReplay rebuilds each ask's log from, by number, to tell a
+  // pair the ask held from one a later revision may have made.
+  const keptBy = new Map<string, KeptFlightLeg[]>();
+  if (asOfs.length) {
+    const from = isoDateDaysAgo(ASSIGNMENT_LOG_RETENTION_DAYS + 1, asOfs[0]);
+    for (const l of reader.getKeptFlightLegs(from)) {
+      const list = keptBy.get(l.flight_number);
+      if (list) list.push(l);
+      else keptBy.set(l.flight_number, [l]);
+    }
+    await pause();
+  }
 
   const departures: Scored[] = [];
   const observations = asOfs.length ? reader.getVerificationObservations() : [];
@@ -724,6 +957,7 @@ export async function replayOdds(
     CALIBRATION_HORIZONS.map((horizon) => [horizon, { horizon, departures: 0, replayed: 0 }])
   );
   const legsAtRun = new Map<string, boolean>();
+  const rebuiltOn = new Map<number, Set<number>>(SHARED_HORIZONS.map((h) => [h, new Set()]));
   for (const [asOf, targets] of [...cutoffs].sort((a, b) => a[0] - b[0])) {
     const rebuilt = replay.rebuilds(asOf);
     for (const { day, horizon } of targets) {
@@ -732,6 +966,7 @@ export async function replayOdds(
       if (!c) continue;
       c.departures += n;
       if (rebuilt) c.replayed += n;
+      if (rebuilt) rebuiltOn.get(horizon)?.add(day);
     }
     // An ask whose week the kept log no longer holds whole can't be priced as
     // it was: left out, and counted in the coverage lines.
@@ -749,6 +984,7 @@ export async function replayOdds(
     for (const [family, c] of counts) share.set(family, c.on / c.n);
     const priced = new Map<string, ReturnType<typeof price>>();
     const legsAtAsk = new Map<string, boolean>();
+    const revisedBy = new Map<string, boolean>();
     for (const { day, horizon } of targets) {
       const days = daysToProject(horizon);
       const chance = installChance(roster, asOf, days);
@@ -784,6 +1020,15 @@ export async function replayOdds(
           atRun = replay.loggedPairs(d.flight_number, now) > 0;
           legsAtRun.set(d.flight_number, atRun);
         }
+        let revised = false;
+        if (odds.path === "leg" || odds.path === "pooled_legs") {
+          const known = revisedBy.get(d.flight_number);
+          revised = known ?? revisableAt(keptBy.get(d.flight_number) ?? [], asOf);
+          if (known === undefined) revisedBy.set(d.flight_number, revised);
+        }
+        const projected = projects
+          ? projectedOdds(odds.pred, odds.families, share, chance, odds.pools, days)
+          : shown;
         departures.push({
           flightNumber: d.flight_number,
           tail: d.tail_number,
@@ -791,9 +1036,7 @@ export async function replayOdds(
           family: familyOf.get(d.tail_number) ?? "unknown",
           horizon,
           shown,
-          projected: projects
-            ? projectedOdds(odds.pred, odds.families, share, chance, odds.pools, days)
-            : shown,
+          projected,
           flown: equippedBy(d.tail_number, d.first_seen) ? 1 : 0,
           path: odds.path,
           pricedType,
@@ -808,16 +1051,26 @@ export async function replayOdds(
           asLegRaw: odds.asLeg?.raw ?? null,
           legsAtAsk: atAsk,
           legsAtRun: atRun,
+          day,
+          topType: flownFamily !== undefined && flownFamily === pricedType,
+          poolArms: SHARED_POOL_WEIGHTS.map((w) =>
+            projects ? pooledAt(odds, share, chance, w) : projected
+          ),
+          revisable: revised,
         });
       }
     }
     await pause();
   }
+  const sharedDays = [...byDay.keys()]
+    .filter((day) => SHARED_HORIZONS.every((h) => rebuiltOn.get(h)?.has(day)))
+    .sort((a, b) => a - b);
   return {
     departures,
     labels,
     coverage: [...coverage.values()],
     keptFrom: replay.keptFrom,
+    sharedDays,
     rows: tabulate(departures),
     types: tabulateTypes(departures),
   };
@@ -853,6 +1106,7 @@ export async function runOddsCalibration(
   for (const line of formatArmLines(airline, run.departures)) info(line);
   for (const line of formatLeakLines(airline, run.departures)) info(line);
   for (const line of formatCoverageLines(airline, run)) info(line);
+  for (const line of formatSharedLines(airline, run.departures, run.sharedDays ?? [])) info(line);
   for (const l of run.labels ?? []) info(formatLabelLine(airline, l));
   try {
     const oneDay: OneDayPair[] = [];
@@ -914,5 +1168,7 @@ if (import.meta.main) {
   for (const line of formatArmLines("UA", run.departures)) console.log(line);
   for (const line of formatLeakLines("UA", run.departures)) console.log(line);
   for (const line of formatCoverageLines("UA", run)) console.log(line);
+  for (const line of formatSharedLines("UA", run.departures, run.sharedDays ?? []))
+    console.log(line);
   db.close();
 }
