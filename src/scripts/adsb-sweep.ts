@@ -37,48 +37,67 @@ import {
 } from "../observability";
 import type { AdsbObservationRecord } from "../types";
 import { nearestAirport } from "../utils/airport-geo";
-import { type JobHandle, createOutageBreaker, startJob } from "../utils/job-runner";
+import { type JobHandle, startJob } from "../utils/job-runner";
 import { debug, info, error as logError, warn } from "../utils/logger";
 import { sleep } from "../utils/sleep";
 
 interface AdsbProvider {
   name: string;
   buildUrl: (regs: string[]) => string;
-  /** Measured: airplanes.live takes the whole fleet in one URL; the others 414 past ~100 regs. */
+  /** Measured: the feeds 414 past ~100 regs in one URL. */
   maxRegsPerRequest: number;
+  /** Gap between this feed's pages within one sweep. */
+  pageGapMs: number;
+  /** "fleet": every UA tail. "active": only tails in or near the air, for a
+   * feed whose allowance can't carry the whole fleet on every sweep. */
+  scope: "fleet" | "active";
+  /** Requests a day this feed lets us make, and how its day is counted. */
+  dailyRequests?: number;
 }
 
-// Order is failover order, and it is measured, not alphabetical: over 24h in
-// production airplanes.live and adsb.lol failed on essentially every sweep
-// (~1,470 failures/day between them) while adsb.fi served it. Trying the two
-// dead ones first meant every sweep paid both timeouts before doing any work.
-// The others stay as fallbacks — they are free when adsb.fi answers.
+// Failover order. adsb.fi carries nearly every sweep. airplanes.live is not
+// asked: it answered 403 to all 55 fallback tries from 2 to 14 Dec, and its
+// own terms page refuses this server too, so asking it again was only noise
+// in its logs. adsb.lol is the backup.
+//
+// Stated limits, from each feed's own docs (read 15 Dec 2026):
+// - adsb.fi (github.com/adsbfi/opendata): 1 request a second on the public
+//   endpoints; 400/401/403/404/429 answers count toward a temporary IP block.
+// - adsb.lol (adsb.lol/docs/open-data/api): 500 requests a day per IP without
+//   a key, in a fixed 24-hour bucket aligned to the Unix epoch; over quota is
+//   429 with Retry-After; "sub-day windows allow bursts above the daily rate".
+//   It answered 429 to 48 of 55 tries when we paged the whole fleet at 1.1 s,
+//   after about 12 pages. So it gets fewer pages (the tails in or near the
+//   air), a slower page gap, a daily cap well under 500, and its Retry-After.
 const PROVIDERS: AdsbProvider[] = [
   {
     name: "adsb.fi",
     buildUrl: (regs) => `https://opendata.adsb.fi/api/v2/registration/${regs.join(",")}`,
     maxRegsPerRequest: 100,
-  },
-  {
-    name: "airplanes.live",
-    buildUrl: (regs) => `https://api.airplanes.live/v2/reg/${regs.join(",")}`,
-    maxRegsPerRequest: 500,
+    pageGapMs: 1100,
+    scope: "fleet",
   },
   {
     name: "adsb.lol",
     buildUrl: (regs) => `https://api.adsb.lol/v2/reg/${regs.join(",")}`,
     maxRegsPerRequest: 100,
+    pageGapMs: 5000,
+    scope: "active",
+    // Under the stated 500. The old unpaced fallback sent it an estimated 300
+    // or more on 2 Dec alone (about 26 tries at 12-25 pages each).
+    dailyRequests: 300,
   },
 ];
 
-// The three feeds are free community services: we ask under our own name and
+export const ADSB_PROVIDER_NAMES = PROVIDERS.map((p) => p.name);
+
+// The feeds are free community services: we ask under our own name and
 // address, never a browser's, so their operators can see who is asking.
 const ADSB_CLIENT_USER_AGENT =
   "ua-starlink-tracker (+https://unitedstarlinktracker.com; https://github.com/martinamps/ua-starlink-tracker)";
 
 export const ADSB_SWEEP_INTERVAL_MS = 5 * 60 * 1000;
-const PROVIDER_RATE_GAP_MS = 1100;
-/** Per-request ceiling. Failover is serial across three providers and each may
+/** Per-request ceiling. Failover is serial across the providers and each may
  * page through the fleet, so an unbounded request is what let one slow upstream
  * push a whole sweep past its 5-minute interval. */
 const PROVIDER_REQUEST_TIMEOUT_MS = 20_000;
@@ -103,16 +122,42 @@ export interface AdsbSweepStats {
   latencyMs: number;
 }
 
+/** A feed's own refusal, with how long it asked us to wait, if it said. */
+class ProviderHttpError extends Error {
+  constructor(
+    provider: string,
+    readonly status: number,
+    readonly retryAfterSec: number | null
+  ) {
+    super(`${provider} HTTP ${status}`);
+  }
+}
+
+/** Retry-After as seconds from now: delta-seconds or an HTTP date. */
+export function parseRetryAfter(header: string | null, nowMs: number): number | null {
+  if (!header) return null;
+  const trimmed = header.trim();
+  if (/^\d+$/.test(trimmed)) return Number(trimmed);
+  const at = Date.parse(trimmed);
+  if (Number.isNaN(at)) return null;
+  return Math.max(0, Math.ceil((at - nowMs) / 1000));
+}
+
 async function queryProvider(
   provider: AdsbProvider,
   tails: string[],
-  fetcher: typeof fetch
+  fetcher: typeof fetch,
+  pause: (ms: number) => Promise<void>,
+  onRequest: () => void
 ): Promise<{ aircraft: AdsbAircraft[]; requests: number }> {
   const aircraft: AdsbAircraft[] = [];
   let requests = 0;
   for (let i = 0; i < tails.length; i += provider.maxRegsPerRequest) {
-    if (i > 0) await sleep(PROVIDER_RATE_GAP_MS);
+    if (i > 0) await pause(provider.pageGapMs);
     const chunk = tails.slice(i, i + provider.maxRegsPerRequest);
+    // Counted before the answer: a request that times out still spent the allowance.
+    onRequest();
+    requests++;
     const res = await fetcher(provider.buildUrl(chunk), {
       headers: { "User-Agent": ADSB_CLIENT_USER_AGENT, Accept: "application/json" },
       // Without this a hung upstream parked the whole sweep. Failover is serial,
@@ -120,8 +165,13 @@ async function queryProvider(
       // and then past the 15-minute job watchdog.
       signal: AbortSignal.timeout(PROVIDER_REQUEST_TIMEOUT_MS),
     });
-    requests++;
-    if (!res.ok) throw new Error(`${provider.name} HTTP ${res.status}`);
+    if (!res.ok) {
+      throw new ProviderHttpError(
+        provider.name,
+        res.status,
+        parseRetryAfter(res.headers.get("Retry-After"), Date.now())
+      );
+    }
     const json = (await res.json()) as { ac?: any[] };
     for (const ac of json.ac ?? []) {
       const tail = typeof ac.r === "string" ? ac.r.trim().toUpperCase() : "";
@@ -143,27 +193,138 @@ async function queryProvider(
   return { aircraft, requests };
 }
 
+/** What the sweep remembers about one feed between sweeps and restarts. */
+export interface ProviderState {
+  /** Unix seconds before which the feed is not asked. */
+  restUntil: number;
+  /** Failed sweeps in a row on this feed. */
+  failures: number;
+  /** The feed's own day (floor(unix / 86400)) and requests spent in it. */
+  day: number;
+  used: number;
+}
+
+export interface ProviderLedger {
+  read(provider: string): ProviderState;
+  write(provider: string, state: ProviderState): void;
+}
+
+const FRESH_STATE: ProviderState = { restUntil: 0, failures: 0, day: 0, used: 0 };
+
+export function memoryLedger(): ProviderLedger {
+  const states = new Map<string, ProviderState>();
+  return {
+    read: (provider) => ({ ...(states.get(provider) ?? FRESH_STATE) }),
+    write: (provider, state) => void states.set(provider, { ...state }),
+  };
+}
+
+/** Kept in meta: the server restarts many times a day, and a rest or a day's
+ * count that a restart forgot would send a feed the requests it asked us not to. */
+export function metaLedger(db: Database): ProviderLedger {
+  const key = (provider: string) => `adsbProvider:${provider}`;
+  return {
+    read(provider) {
+      const raw = getMeta(db, key(provider), "UA");
+      if (!raw) return { ...FRESH_STATE };
+      try {
+        const parsed = JSON.parse(raw) as Partial<ProviderState>;
+        const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+        return {
+          restUntil: num(parsed.restUntil),
+          failures: num(parsed.failures),
+          day: num(parsed.day),
+          used: num(parsed.used),
+        };
+      } catch {
+        return { ...FRESH_STATE };
+      }
+    },
+    write: (provider, state) => setMeta(db, key(provider), JSON.stringify(state), "UA"),
+  };
+}
+
+// A feed that fails this many sweeps in a row rests for 30 minutes, so an
+// outage isn't asked every 5 minutes. Per feed, not per sweep: the old
+// whole-sweep pause also stopped the backup that would have covered it.
+const PROVIDER_OUTAGE_FAILURES = 3;
+const PROVIDER_OUTAGE_REST_SEC = 30 * 60;
+/** A 429 with no Retry-After rests the feed this long. */
+const PROVIDER_DEFAULT_RETRY_SEC = 30 * 60;
+/** Longer than adsb.lol's whole day bucket: past this a Retry-After is a fault. */
+const PROVIDER_MAX_RETRY_SEC = 25 * 3600;
+
+export interface AdsbSweepOptions {
+  /** The tails in or near the air, for a feed with scope "active". */
+  activeTails?: () => string[];
+  ledger?: ProviderLedger;
+  nowMs?: () => number;
+  pause?: (ms: number) => Promise<void>;
+}
+
+/** Every feed was resting or over its day's allowance: nothing was asked. */
+export class AdsbSweepSkipped extends Error {}
+
 /** One full sweep with provider failover. */
 export async function sweepAdsbProviders(
   tails: string[],
   fetcher: typeof fetch = fetch,
-  airlineTag = "unmapped"
+  airlineTag = "unmapped",
+  opts: AdsbSweepOptions = {}
 ): Promise<{ aircraft: AdsbAircraft[]; stats: AdsbSweepStats }> {
+  const ledger = opts.ledger ?? memoryLedger();
+  const nowMs = opts.nowMs ?? Date.now;
+  const pause = opts.pause ?? sleep;
   let lastErr: unknown = null;
+  let asked = 0;
   // Timed around the whole failover, not around the winning provider. The old
   // placement reported only the successful attempt, so a sweep that burned two
   // provider timeouts before succeeding reported the last leg's few seconds —
   // p95 read 22.9s while the real sweep span was 319.8s, past its own interval.
   const started = Date.now();
   for (const provider of PROVIDERS) {
+    const state = ledger.read(provider.name);
+    const nowSec = Math.floor(nowMs() / 1000);
+    if (state.restUntil > nowSec) {
+      debug(`adsb-sweep: ${provider.name} resting for ${state.restUntil - nowSec}s more`);
+      continue;
+    }
+    let ask = tails;
+    if (provider.scope === "active" && opts.activeTails) {
+      const active = opts.activeTails();
+      if (active.length > 0) ask = active;
+    }
+    if (provider.dailyRequests !== undefined) {
+      const day = Math.floor(nowSec / DAY_SEC);
+      if (state.day !== day) {
+        state.day = day;
+        state.used = 0;
+      }
+      const pages = Math.ceil(ask.length / provider.maxRegsPerRequest);
+      if (state.used + pages > provider.dailyRequests) {
+        debug(
+          `adsb-sweep: ${provider.name} has ${provider.dailyRequests - state.used} requests left today, a sweep needs ${pages}`
+        );
+        ledger.write(provider.name, state);
+        continue;
+      }
+    }
+    asked++;
     try {
-      const { aircraft, requests } = await queryProvider(provider, tails, fetcher);
+      const { aircraft, requests } = await queryProvider(provider, ask, fetcher, pause, () => {
+        state.used++;
+        ledger.write(provider.name, state);
+      });
+      state.failures = 0;
+      ledger.write(provider.name, state);
       return {
         aircraft,
         stats: { provider: provider.name, requests, latencyMs: Date.now() - started },
       };
     } catch (err) {
       lastErr = err;
+      restAfterFailure(provider.name, state, err, Math.floor(nowMs() / 1000));
+      ledger.write(provider.name, state);
       // Per-provider failures previously emitted only a warn, so the metric a
       // monitor watches (vendor.request{vendor:adsb,status:error}) fired only on
       // a total blackout — ~1,470 real failures/day read as zero.
@@ -177,7 +338,33 @@ export async function sweepAdsbProviders(
       warn(`adsb-sweep: ${provider.name} failed, trying next provider`, err);
     }
   }
+  if (asked === 0) throw new AdsbSweepSkipped("every ADS-B provider is resting");
   throw new Error(`all ADS-B providers failed: ${lastErr}`);
+}
+
+function restAfterFailure(name: string, state: ProviderState, err: unknown, nowSec: number) {
+  const askedToWait =
+    err instanceof ProviderHttpError &&
+    (err.status === 429 || (err.status === 503 && err.retryAfterSec !== null));
+  if (askedToWait) {
+    const wait = Math.min(err.retryAfterSec ?? PROVIDER_DEFAULT_RETRY_SEC, PROVIDER_MAX_RETRY_SEC);
+    state.restUntil = nowSec + wait;
+    state.failures = 0;
+    // The feed's own number is the only view of its sub-day windows.
+    info(`adsb-sweep: ${name} asked us to wait, resting ${wait}s`, {
+      status: err.status,
+      retryAfter: err.retryAfterSec,
+    });
+    return;
+  }
+  state.failures++;
+  if (state.failures >= PROVIDER_OUTAGE_FAILURES) {
+    state.restUntil = nowSec + PROVIDER_OUTAGE_REST_SEC;
+    state.failures = 0;
+    warn(
+      `adsb-sweep: ${name} failed ${PROVIDER_OUTAGE_FAILURES} sweeps in a row, resting 30 minutes`
+    );
+  }
 }
 
 // Callsign ICAO prefix → how upcoming_flights codes that operator's rows. The
@@ -250,15 +437,46 @@ const ASSIGNMENT_LOOKAHEAD_SEC = 3600;
 const ASSIGNMENT_ARRIVAL_GRACE_SEC = 3600;
 
 export interface AdsbShadowResult {
-  outcome: "success" | "error";
+  outcome: "success" | "error" | "skipped";
   observed: number;
   airborne: number;
   counts: Record<ShadowResult, number>;
 }
 
+/** Half an hour either side of a scheduled flight, so a backup sweep still
+ * sees the plane on the ground at each end: those sightings place a draw's
+ * airports, and they count only within 30 minutes of it. */
+const ACTIVE_SCHEDULE_PAD_SEC = 30 * 60;
+const ACTIVE_RECENT_AIRBORNE_SEC = 30 * 60;
+
+/** Tails in or near the air: flying or within 30 minutes of a scheduled
+ * flight, or seen airborne in the last 30 minutes (which catches flights the
+ * schedule lacks). The sweep saw at most 690 United jets airborne at once
+ * in the week to 15 Dec, so this is well under the fleet's ~17 pages. */
+export function activeSweepTails(db: Database, fleet: readonly string[], now: number): string[] {
+  const rows = db
+    .query(
+      `SELECT tail_number FROM upcoming_flights
+        WHERE airline = 'UA' AND departure_time <= ? AND arrival_time >= ?
+       UNION
+       SELECT tail_number FROM adsb_observations
+        WHERE observed_at >= ? AND airborne = 1`
+    )
+    .all(
+      now + ACTIVE_SCHEDULE_PAD_SEC,
+      now - ACTIVE_SCHEDULE_PAD_SEC,
+      now - ACTIVE_RECENT_AIRBORNE_SEC
+    ) as {
+    tail_number: string;
+  }[];
+  const active = new Set(rows.map((r) => r.tail_number));
+  return fleet.filter((t) => active.has(t));
+}
+
 export async function runAdsbSweepShadow(
   db: Database,
-  fetcher: typeof fetch = fetch
+  fetcher: typeof fetch = fetch,
+  opts: Pick<AdsbSweepOptions, "nowMs" | "pause"> = {}
 ): Promise<AdsbShadowResult> {
   return withSpan(
     "scraper.adsb_sweep",
@@ -285,8 +503,18 @@ export async function runAdsbSweepShadow(
       // double-counted as a vendor error.
       let swept: Awaited<ReturnType<typeof sweepAdsbProviders>>;
       try {
-        swept = await sweepAdsbProviders(tails, fetcher, airlineTag);
+        swept = await sweepAdsbProviders(tails, fetcher, airlineTag, {
+          ...opts,
+          ledger: metaLedger(db),
+          activeTails: () =>
+            activeSweepTails(db, tails, Math.floor((opts.nowMs ?? Date.now)() / 1000)),
+        });
       } catch (err) {
+        if (err instanceof AdsbSweepSkipped) {
+          // Nothing was asked: no vendor error, as the old whole-sweep pause.
+          debug("adsb-shadow sweep skipped: every provider is resting");
+          return { outcome: "skipped", observed: 0, airborne: 0, counts };
+        }
         logError("adsb-shadow sweep failed", err);
         metrics.increment(COUNTERS.VENDOR_REQUEST, {
           vendor: "adsb",
@@ -485,18 +713,12 @@ function emitShadowKpis(
   }
 }
 
-// Pause for 30 minutes after three consecutive failures so a provider outage
-// doesn't get hammered every 5 minutes.
-const ADSB_OUTAGE_FAILURES = 3;
-const ADSB_OUTAGE_SKIP_TICKS = 6;
-
 export function startAdsbSweepJob(db: Database): JobHandle {
-  const breaker = createOutageBreaker(ADSB_OUTAGE_FAILURES, ADSB_OUTAGE_SKIP_TICKS);
   return startJob({
     name: "adsb_sweep",
     intervalMs: ADSB_SWEEP_INTERVAL_MS,
     initialDelayMs: 2 * 60 * 1000,
-    // A sweep now has a bounded worst case: 3 providers x their paging, each
+    // A sweep now has a bounded worst case: each provider's paging, each
     // request capped at PROVIDER_REQUEST_TIMEOUT_MS. The default 15-minute
     // watchdog fired twice in 24h and abandons without aborting, leaving an
     // orphaned run writing alongside its successor — the exact overlap the
@@ -505,11 +727,9 @@ export function startAdsbSweepJob(db: Database): JobHandle {
     stuckTimeoutMs: 8 * 60 * 1000,
     run: async () => {
       await backfillAdsbFlightDraws(db);
-      if (breaker.shouldSkip()) return;
-      const result = await runAdsbSweepShadow(db);
-      if (breaker.record(result.outcome === "error" ? "failure" : "success")) {
-        warn("adsb-sweep: repeated failures — pausing sweeps for 30 minutes");
-      }
+      // Outage pauses are per feed now (sweepAdsbProviders), so a sweep that
+      // the backup can carry still runs while the primary rests.
+      await runAdsbSweepShadow(db);
     },
   });
 }
