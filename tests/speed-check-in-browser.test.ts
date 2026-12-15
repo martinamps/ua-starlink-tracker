@@ -36,6 +36,17 @@ import { addFleet, addPlane, closeBrowser, makeFreshDb } from "./helpers";
 
 const NOW = Math.floor(Date.now() / 1000);
 /**
+ * The server's clock for the speed check: this file's start, moved on by real
+ * elapsed time. A sample is held against the time since its download went
+ * out, and a clock the runner freezes would read that as 0 ms and turn away
+ * any download slower than a second.
+ */
+const speedClock = (() => {
+  const start = Date.now();
+  const t0 = performance.now();
+  return () => start + (performance.now() - t0);
+})();
+/**
  * The browser's own clock. What the page stores is read against it, and a
  * clock this file's runner fakes doesn't reach Chromium.
  */
@@ -64,7 +75,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the speed check in a browser", (
       `INSERT INTO upcoming_flights (tail_number, flight_number, departure_airport, arrival_airport, departure_time, arrival_time, last_updated, airline)
        VALUES ('N37530', 'UA2030', 'ORD', 'DEN', ?, ?, ?, 'UA')`
     ).run(NOW - 3600, NOW + 2 * 3600, NOW - 1800);
-    const app = createApp(db);
+    const app = createApp(db, { speedClock });
     server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
