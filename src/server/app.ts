@@ -332,7 +332,7 @@ import IsStarlinkFreePage, {
   freeAccessAnswer,
   freeAccess,
 } from "../components/is-starlink-free-page";
-import { HUB_CHECK_ANCHOR, type Link as PageLink } from "../components/layout";
+import { HUB_CHECK_ANCHOR, HUB_COMPARE_ANCHOR, type Link as PageLink } from "../components/layout";
 import { firstReadNote } from "../database/first-read";
 import { recordFlightAnswers } from "../database/flight-answers";
 import { flownReportCounts as readFlownReportCounts } from "../database/flown-reports";
@@ -7146,6 +7146,38 @@ function typedPlannerAddress(ctx: RequestContext): Response | Promise<Response> 
   return place?.kind === "go" ? redirect(place.href, place.permanent ? 301 : 302) : miss();
 }
 
+/**
+ * The hub has no planner of its own: a planner address there goes to what
+ * answers it. Two airports typed in the query are the hub's route search
+ * (302, as that search decides), a pair in the path its pair page where the
+ * pair has data, and the bare address the home page's route comparison.
+ */
+function hubPlannerAddress(ctx: RequestContext): Response | null {
+  const here = `https://${ctx.site.canonicalHost}`;
+  const rest = ctx.url.pathname.slice("/route-planner".length).replace(/^\/+|\/+$/g, "");
+  if (rest === "") {
+    const q = ctx.url.searchParams;
+    const from = (q.get("origin") ?? "").trim();
+    const to = (q.get("destination") ?? "").trim();
+    if (from || to) {
+      const date = (q.get("date") ?? "").trim();
+      return redirect(
+        `${here}/routes/?${new URLSearchParams({ from, to, ...(date ? { date } : {}) })}`
+      );
+    }
+    return redirect(`${here}/#${HUB_COMPARE_ANCHOR}`, 301);
+  }
+  const [first, second, ...more] = rest.split("/");
+  if (more.length > 0) return null;
+  const page = guessedRoutePage(ctx, first, second);
+  return page ? redirect(page, 301) : null;
+}
+
+const routePlannerEntry: Handler = (ctx) => {
+  if (isHubSite(ctx)) return hubPlannerAddress(ctx) ?? notFound(ctx.site);
+  return ctx.site.features.routePlannerPage ? routePlannerPage(ctx) : notFound(ctx.site);
+};
+
 const routePlannerPage: Handler = (ctx) => {
   // Per-route permalinks: /route-planner/{origin}/{destination}. A pair with
   // no data never renders a page of its own, so the ~10k links off the flight
@@ -7930,16 +7962,22 @@ function guessedTailAddress(ctx: RequestContext): Response | null {
 }
 
 /**
- * /flight/{number}, /flights/{number}, /route/{pair}, /airport/{code} and
- * /airports/{code}: addresses an assistant guesses for a person, where ours
- * are /check-flight/, /route-planner/ and /routes/. Each goes in one permanent
- * hop to the page that already answers it, and only where that page serves: a
- * flight this host's check takes (the hub sends one to its airline's own
- * site), a pair with data here, an airport with a board here. Anything else
- * is null and stays the plain 404. Answered beside guessedTailAddress, for
- * its reason: no room in the `route` tag budget.
+ * /flight/{number}, /flights/{number}, /check/{number}, /route/{pair},
+ * /airport/{code} and /airports/{code}: addresses an assistant or a person
+ * guesses, where ours are /check-flight/, /route-planner/ and /routes/. Each
+ * goes in one permanent hop to the page that already answers it, and only
+ * where that page serves: a flight this host's check takes (the hub sends one
+ * to its airline's own site), a pair with data here, an airport with a board
+ * here. /check alone goes to the flight box, and a fixed
+ * page's address with a sentence's punctuation after it (copied out of prose)
+ * to that page. Anything else is null and stays the plain 404. Answered
+ * beside guessedTailAddress, for its reason: no room in the `route` tag budget.
  */
-const GUESSED_FLIGHT_ADDRESS = /^\/flights?\/([^/]+)(?:\/([^/]+))?\/?$/i;
+const GUESSED_FLIGHT_ADDRESS = /^\/(?:flights?|check)\/([^/]+)(?:\/([^/]+))?\/?$/i;
+const GUESSED_CHECK_PAGE = /^\/check\/?$/i;
+/** What prose puts after an address it ends a sentence on, also quoted or
+ * bracketed: never part of one of our page addresses. */
+const TRAILING_PUNCTUATION = /[.,;:!?'"`)\]}\u2019\u201d]+$/;
 const GUESSED_ROUTE_ADDRESS = /^\/route\/([^/]+)(?:\/([^/]+))?\/?$/i;
 const GUESSED_AIRPORT_ADDRESS = /^\/airports?\/([^/]+)\/?$/i;
 /** /routes/{origin}-{destination} guessed on an airline's site (airportPage). */
@@ -7990,9 +8028,35 @@ function guessedAirportPage(ctx: RequestContext, code: string): string | null {
     : null;
 }
 
+/** The flight box: /check-flight on an airline's site, the home page's
+ * panel on the hub. The query rides along, so a typed ?q= still answers. */
+function guessedCheckPage(ctx: RequestContext): string {
+  const here = `https://${ctx.site.canonicalHost}`;
+  return ctx.site.features.checkFlightPage
+    ? `${here}/check-flight${ctx.url.search}`
+    : `${here}/#${HUB_CHECK_ANCHOR}`;
+}
+
+/** A fixed page this site serves, with punctuation after its address. */
+function punctuatedPage(ctx: RequestContext): string | null {
+  let typed: string;
+  try {
+    typed = decodeURIComponent(ctx.url.pathname);
+  } catch {
+    return null;
+  }
+  if (!TRAILING_PUNCTUATION.test(typed)) return null;
+  const page = typed.replace(TRAILING_PUNCTUATION, "");
+  if (page === typed || !sitePages(ctx).some((p) => p.path === page)) return null;
+  return `https://${ctx.site.canonicalHost}${page}${ctx.url.search}`;
+}
+
 function guessedPageAddress(ctx: RequestContext): Response | null {
   if (!READ_METHODS.some((m) => m === ctx.req.method)) return null;
   const { pathname } = ctx.url;
+  if (GUESSED_CHECK_PAGE.test(pathname)) return redirect(guessedCheckPage(ctx), 301);
+  const punctuated = punctuatedPage(ctx);
+  if (punctuated) return redirect(punctuated, 301);
   const flight = pathname.match(GUESSED_FLIGHT_ADDRESS);
   const route = flight ? null : pathname.match(GUESSED_ROUTE_ADDRESS);
   const airport = flight || route ? null : pathname.match(GUESSED_AIRPORT_ADDRESS);
@@ -10286,7 +10350,8 @@ export function createApp(
     "/": read(homePage),
     // No feature gate: the hub answers an address-bar search too (checkFlightEntry).
     "/check-flight": read(checkFlightEntry),
-    "/route-planner": read(routePlannerPage, "routePlannerPage"),
+    // No feature gate: the hub sends a planner address to its own route search.
+    "/route-planner": read(routePlannerEntry),
     "/fleet": read(fleetPage, "fleetPage"),
     "/routes": read(routesPage, "routesPage"),
     "/methodology": read(methodologyPage, "methodologyPage"),
@@ -10348,7 +10413,7 @@ export function createApp(
         ctx.site.features.checkFlightPage ? checkFlightPage(ctx) : flightCheckElsewhere(ctx)
       ),
     ],
-    ["/route-planner/", read(routePlannerPage, "routePlannerPage")],
+    ["/route-planner/", read(routePlannerEntry)],
     // The hub's pair pages share the airline sites' /routes/ family (and its
     // route tag): there it is /routes/{origin}-{destination}, the airlines'
     // flights between two airports.

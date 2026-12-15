@@ -32,6 +32,9 @@ export interface Link {
 /** The hub home's flight-check panel: the menu's "Check a flight" lands on it. */
 export const HUB_CHECK_ANCHOR = "check";
 
+/** The hub home's route comparison form: where a planner address lands there. */
+export const HUB_COMPARE_ANCHOR = "hub-compare-route";
+
 /** Inline prose link. */
 export const LINK = "text-accent hover:underline";
 
