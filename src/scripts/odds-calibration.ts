@@ -780,6 +780,10 @@ const ONE_DAY_LINE_ROWS = 40;
  *   odds-calibration-one-day UA pairs=30 placement=4 cache=5 unconfirmed=21 sightings_unconfirmed=314
  *   odds-calibration-one-day UA cache: UA1106 IAH-PVR n=27 placed=0 len=0; …; UA4065 IAH-DFW n=5 placed=0 len=12
  *   odds-calibration-one-day UA unconfirmed: UA2301 RNO-SFO n=41 here=0/0 elsewhere=0/0 placed=0 recent=0 len=0 class=0 airport=0; …
+ * and, last, those of them that lost sightings to a route the number has since
+ * left (oldRouteTest), most first; legs logged on more days count only in the
+ * tally's old_route:
+ *   odds-calibration-one-day UA old_route: UA3591 EWR-JAX old=25 n=1 by=placement; …
  */
 export function formatOneDayLines(airline: string, pairs: readonly OneDayPair[]): string[] {
   const sum = (rows: readonly OneDayPair[]) => rows.reduce((n, p) => n + p.sightings, 0);
@@ -812,6 +816,19 @@ export function formatOneDayLines(airline: string, pairs: readonly OneDayPair[])
           (p) =>
             `${p.flight_number} ${p.pair} n=${p.sightings} here=${p.seen_here}/${p.landed_here} elsewhere=${p.seen_elsewhere}/${p.landed_elsewhere} placed=${p.placed} recent=${p.recent} len=${p.wrong_length} class=${p.wrong_class} airport=${p.wrong_airport}`
         )
+        .join("; ") || "none"
+    }`,
+    `${head} old_route: ${
+      pairs
+        .filter((p) => p.old_route > 0)
+        .sort(
+          (a, b) =>
+            b.old_route - a.old_route ||
+            a.flight_number.localeCompare(b.flight_number) ||
+            a.pair.localeCompare(b.pair)
+        )
+        .slice(0, ONE_DAY_LINE_ROWS)
+        .map((p) => `${p.flight_number} ${p.pair} old=${p.old_route} n=${p.sightings} by=${p.by}`)
         .join("; ") || "none"
     }`,
   ];
