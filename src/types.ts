@@ -614,6 +614,9 @@ export interface AircraftTypePageData {
   checked: number;
   knownOther: number;
   unchecked: number;
+  /** Of `unchecked`, the planes our checks have read but no reading settles
+   * (FleetTail.read): counted there, and worded apart from a plane never read. */
+  unsettled: number;
   tails: FleetTail[];
   starlinkTails: FleetTail[];
   variants: AircraftTypeVariant[] | null;

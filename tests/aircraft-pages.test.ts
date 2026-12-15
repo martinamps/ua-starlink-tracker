@@ -294,6 +294,7 @@ function input(over: Partial<AircraftTypePageData> = {}): AircraftTypePageData {
     checked: 10,
     knownOther: 0,
     unchecked: 0,
+    unsettled: 0,
     tails: [],
     starlinkTails: [],
     variants: null,

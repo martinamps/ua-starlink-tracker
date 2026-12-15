@@ -10318,6 +10318,7 @@ function computeAircraftTypePages(
       checked: fam.total - providers.unknown - providers.starlink_listed,
       knownOther: providers.viasat + providers.panasonic + providers.thales + providers.none,
       unchecked: providers.unknown,
+      unsettled: fam.tails.filter((t) => t.provider === "unknown" && t.read).length,
       tails: fam.tails,
       starlinkTails,
       variants,
