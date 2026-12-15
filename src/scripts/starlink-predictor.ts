@@ -80,7 +80,7 @@ import { newestPerDeparture } from "../database/newest-row";
 import { type ScopedReader, aggregatePenetration, createReaderFactory } from "../database/reader";
 import type { KeptFlightLeg, RouteFlightLeg } from "../database/route-flights";
 import { rowEvidence } from "../database/sql/equipped";
-import { isoDateDaysAgo } from "../database/sql/windows";
+import { DEPARTURE_WINDOW_SEC, isoDateDaysAgo } from "../database/sql/windows";
 import {
   type PoolAhead,
   daysToProject,
@@ -4955,6 +4955,13 @@ interface LegIndex {
   /** Has the route cache held this pair for the number on more than one
    * occasion, lately, and no other leg of it out of that airport? */
   recurs?: (flightNumber: string, pair: string, nowSec: number) => boolean;
+  /** Did a sighting of the number at `t` fly a route it has since left, not
+   * this pair? Null where the cache can't tell (oldRouteTest). */
+  oldRoute?: (
+    flightNumber: string,
+    pair: string,
+    nowSec: number
+  ) => ((t: number) => boolean) | null;
 }
 
 /** Every logged leg and ADS-B draw, by flight number, so the planner can price
@@ -4963,6 +4970,42 @@ interface LegIndex {
 const legIndexMemo = perOwner<ScopedReader, ReturnType<typeof memo<LegIndex>>>(() =>
   memo<LegIndex>({ ttlSec: 900, maxEntries: 1 })
 );
+
+/**
+ * A schedule change moves a number to new routes at the hours it flew the old
+ * ones. Sightings carry no route, only an hour, so the old route's would count
+ * on the new leg at that hour: on 15 Dec Newark-Jacksonville UA3509, flown on
+ * Saturdays since 5 Dec, counted 40 sightings, 38 of them from before 25 Oct,
+ * five a week, when the number flew Chicago-Ottawa and Bangor-Chicago, both
+ * last held by the route cache on 24 Oct.
+ *
+ * A sighting is the old route's when the route cache had not yet held the pair
+ * for the number, while it held another of the number's pairs that it has
+ * since stopped holding. The cache takes a pair two days before it flies, so a
+ * flight of the pair is never older than its first stamp. Only the first stamp
+ * of the pair and the last of the old route are read, and the route cache's
+ * ADS-B re-stamp moves only a pair the number was seen flying, which then isn't
+ * old. Null when the cache never held the pair, or left no route behind.
+ */
+export function oldRouteTest(
+  rows: readonly RouteEntryRow[],
+  pair: string,
+  nowSec: number
+): ((t: number) => boolean) | null {
+  const [origin, destination] = pair.split("-");
+  const here = rows.find((r) => r.origin === origin && r.destination === destination);
+  // A stamp ahead of now is corrupt, not fresh (the test snapshot's UA100).
+  if (!here || here.first_seen_at > nowSec) return null;
+  const left = rows.filter(
+    (r) =>
+      (r.origin !== origin || r.destination !== destination) &&
+      r.last_seen_at < nowSec - CACHE_RECURRING_FRESH_SEC
+  );
+  if (left.length === 0) return null;
+  return (t) =>
+    t < here.first_seen_at &&
+    left.some((r) => t >= r.first_seen_at && t <= r.last_seen_at + DEPARTURE_WINDOW_SEC);
+}
 
 function legIndex(reader: ScopedReader): LegIndex {
   return legIndexMemo(reader)("index", () => buildLegIndex(reader));
@@ -5020,6 +5063,8 @@ function buildLegIndex(reader: ScopedReader): LegIndex {
       !fresh.some((r) => r.origin === origin && r.destination !== destination)
     );
   };
+  const oldRoute = (flightNumber: string, pair: string, nowSec: number) =>
+    oldRouteTest(cachedLegs(flightNumber), pair, nowSec);
   return {
     legs,
     adsb,
@@ -5029,6 +5074,7 @@ function buildLegIndex(reader: ScopedReader): LegIndex {
     pools: null,
     onward,
     recurs,
+    oldRoute,
   };
 }
 
@@ -5159,7 +5205,9 @@ function legSchedule(legs: readonly RouteFlightLeg[]): LegSchedule {
  * UA2278's 55-minute SAN-SFO hop at SFO-ORD's hour is not SFO-ORD, nor is a
  * 90-minute flight at the hour of SRQ-TPA's half hour. The nearest clock
  * wins; a tie goes to the pair logged on more days, else to none (a diversion
- * leaves at its regular leg's hour).
+ * leaves at its regular leg's hour). A sighting from before the route cache
+ * held the pair for the number, while it held a route the number has since
+ * left, flew that route (oldRouteTest).
  *
  * A pair logged on one day may be a one-off: a diversion, a charter, or the
  * one odd day of a number whose everyday leg the week's log never caught, which
@@ -5221,7 +5269,8 @@ function legSightings(
     leaving.set(from, [...(leaving.get(from) ?? []), clock]);
   }
   const band = fleet.band(flightNumber);
-  const dropped = { wrong_class: 0, wrong_length: 0, wrong_airport: 0, tie: 0 };
+  const oldRoute = index.oldRoute?.(flightNumber, target, nowSec) ?? null;
+  const dropped = { old_route: 0, wrong_class: 0, wrong_length: 0, wrong_airport: 0, tie: 0 };
   const count = (k: keyof SightingTally, n = 1) => {
     if (tally) tally[k] += n;
     if (k in dropped) dropped[k as keyof typeof dropped] += n;
@@ -5240,6 +5289,10 @@ function legSightings(
     if (!tail) continue;
     const sod = secOfDay(d.first_seen);
     if (clockDistance(sod, targetClock) > ADSB_LEG_MATCH_SEC) continue;
+    if (oldRoute?.(d.first_seen)) {
+      count("old_route");
+      continue;
+    }
     if (band && tail.fleet && tail.fleet !== band) {
       count("wrong_class");
       continue;
@@ -5378,6 +5431,7 @@ export interface OneDayPair {
   placed: number;
   /** Of `sightings`, those on another day within ONE_DAY_RECENT_SEC. */
   recent: number;
+  old_route: number;
   wrong_class: number;
   wrong_length: number;
   wrong_airport: number;
@@ -5397,6 +5451,7 @@ export function sightingTally(
 ): SightingTally {
   const tally: SightingTally = {
     credited: 0,
+    old_route: 0,
     wrong_class: 0,
     wrong_length: 0,
     wrong_airport: 0,
@@ -5422,6 +5477,9 @@ export function sightingTally(
  * one nearer another leg's hour counts for none. */
 export interface SightingTally {
   credited: number;
+  /** Flown, by the route cache, on a route the number has since left, before
+   * it held this pair (oldRouteTest). */
+  old_route: number;
   /** A mainline plane on an Express number, or the reverse. */
   wrong_class: number;
   /** Too short or too long in the air for the leg. */

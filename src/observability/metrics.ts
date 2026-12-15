@@ -1601,6 +1601,7 @@ export function normalizeRangeDrift(raw: string | null | undefined): string {
 
 const SIGHTING_OUTCOMES = new Set([
   "credited",
+  "old_route",
   "wrong_class",
   "wrong_length",
   "wrong_airport",
@@ -2159,8 +2160,10 @@ export const GAUGES = {
 
   // ADS-B sightings at a logged leg's hour, daily, by what the per-leg match
   // made of them (sightingTally in src/scripts/starlink-predictor.ts).
-  // tags: outcome (credited|wrong_class: a mainline plane on an Express
-  //   number or the reverse|wrong_length|wrong_airport|tie|one_day_unconfirmed:
+  // tags: outcome (credited|old_route: before the route cache held the pair,
+  //   while it held a route the number has since left|wrong_class: a mainline
+  //   plane on an Express number or the reverse|wrong_length|wrong_airport|
+  //   tie|one_day_unconfirmed:
   //   on a leg logged once, none seen on the ground at either end on another
   //   day, or more landing elsewhere, normalizeSightingOutcome), airline
   ADSB_DRAWS_LEG_MATCH: "adsb_draws.leg_match",

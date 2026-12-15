@@ -869,7 +869,7 @@ describe("real daily routes the log caught once read regular, one-offs don't", (
     expect(pairs.some((p) => p.pair === "CMH-IAH")).toBe(false);
 
     const lines = formatOneDayLines("UA", pairs);
-    expect(lines).toHaveLength(3);
+    expect(lines).toHaveLength(4);
     expect(lines[0]).toMatch(
       /^odds-calibration-one-day UA pairs=\d+ placement=\d+ cache=\d+ unconfirmed=\d+ sightings_unconfirmed=\d+$/
     );
