@@ -8,6 +8,10 @@
  * takes the page's own words, the ones its squares use; United's are
  * unchanged, and the words move no count.
  *
+ * A bar whose type holds both a plane never read and one our checks have
+ * read but not settled names the first in the page's words too, beside
+ * "Checked but not settled": that row is drawn by its own branch.
+ *
  * On a copy of the snapshot, with one plane of each kind added so no host's
  * bars can pass by holding none.
  */
@@ -15,7 +19,7 @@
 import type { Database } from "bun:sqlite";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
-import { PROVIDER_LABEL, UNSETTLED_LABEL } from "../src/components/fleet/providers";
+import { PROVIDER_LABEL, UNSETTLED_LABEL, providerLabels } from "../src/components/fleet/providers";
 import { createApp } from "../src/server/app";
 import { addFleet, addPlane, req, sectionOf, snapshotInMemory } from "./helpers";
 
@@ -31,13 +35,20 @@ const decode = (s: string) =>
     .replace(/&quot;/g, '"')
     .replace(/&amp;/g, "&");
 
-/** Each "n words" a type bar names, from its spoken label. */
-function barWords(html: string): string[] {
+/** Each bar's "n words, n words" detail, from its spoken label. */
+function barDetails(html: string): string[] {
   const bars = sectionOf(html, "Starlink by aircraft type");
   return [...bars.matchAll(/role="img" aria-label="([^"]*)"/g)].flatMap((m) => {
     const detail = decode(m[1]).match(/ with Starlink \([^)]*\)\. (.*)$/)?.[1];
-    return detail ? detail.split(/, (?=\d)/).map((part) => part.replace(/^[\d,]+ /, "")) : [];
+    return detail ? [detail] : [];
   });
+}
+
+/** Each "n words" a type bar names, from its spoken label. */
+function barWords(html: string): string[] {
+  return barDetails(html).flatMap((d) =>
+    d.split(/, (?=\d)/).map((part) => part.replace(/^[\d,]+ /, ""))
+  );
 }
 
 /** Each square's own Wi-Fi words ("N613AS · No per-aircraft data · ..."). */
@@ -68,6 +79,19 @@ beforeAll(async () => {
     aircraftType: "Boeing 737-900",
     verifiedAt: null,
   });
+  // Read once, nothing settled: beside the never-read plane of its airline
+  // and type, so the bar's row splits the bucket.
+  for (const [tail, airline] of [
+    ["N9TRUA", "UA"],
+    ["N9TRAS", "AS"],
+  ]) {
+    addFleet(db, tail, "unknown", { airline, aircraftType: "Boeing 737-900", verifiedAt: null });
+    db.query(
+      `INSERT INTO starlink_verification_log
+         (tail_number, source, checked_at, has_starlink, wifi_provider, aircraft_type, flight_number, error, tail_confirmed, airline)
+       VALUES (?, 'test', ?, 0, 'Viasat', 'Boeing 737-900', NULL, NULL, 1, ?)`
+    ).run(tail, Math.floor(Date.now() / 1000) - 3600, airline);
+  }
   const app = createApp(db);
   for (const [key, host] of Object.entries(HOSTS) as Array<[keyof typeof HOSTS, string]>) {
     const r = await app.dispatch(
@@ -97,6 +121,28 @@ describe("/fleet: a type bar names its planes as their squares do", () => {
         if (w === capital(UNSETTLED_LABEL)) continue;
         expect(squares.has(w), `${key} bar says "${w}"`).toBe(true);
       }
+    });
+  }
+
+  for (const [key, scope] of [
+    ["alaska", "type"],
+    ["hub", "mixed"],
+  ] as const) {
+    test(`${key}: beside "${capital(UNSETTLED_LABEL)}", a never-read plane keeps the page's words`, () => {
+      const unknown = providerLabels(scope).unknown;
+      expect(unknown).not.toBe(PROVIDER_LABEL.unknown);
+      const split = barDetails(pages[key]).filter((d) =>
+        new RegExp(`(^|, )\\d+ ${capital(UNSETTLED_LABEL)}(,|$)`).test(d)
+      );
+      // The seeded type's bar holds both, so its row takes the split branch.
+      expect(split.length).toBeGreaterThan(0);
+      expect(
+        split.some((d) =>
+          new RegExp(`(^|, )\\d+ ${unknown}, \\d+ ${capital(UNSETTLED_LABEL)}`).test(d)
+        )
+      ).toBe(true);
+      for (const d of split)
+        expect(d, `${key} bar says "${d}"`).not.toContain(PROVIDER_LABEL.unknown);
     });
   }
 
