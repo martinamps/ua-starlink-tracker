@@ -6104,6 +6104,30 @@ function withAddressBarMark(ctx: RequestContext, target: string): string {
   return url.href;
 }
 
+const addressBarText = (ctx: RequestContext) =>
+  (ctx.url.searchParams.get("q") ?? "").trim().slice(0, ADDRESS_BAR_TEXT_MAX);
+
+/**
+ * The hub's answer to a typed search: a flight of an airline with its own
+ * site goes to that flight's page there, a tail or two airports where they
+ * are answered, and anything else to the home page's form, holding the text.
+ */
+function siteWideSearch(ctx: RequestContext, typed: string): Response {
+  const to = (target: string) => redirect(withAddressBarMark(ctx, target));
+  const flight = typed ? typedFlight(typed) : null;
+  const page = flight && checkPageFor(flight, null);
+  if (page) return to(page);
+  const tail = typed && !flight ? typedTail(typed) : null;
+  const tailUrl = tail && tailAnswerUrl(ctx, tail);
+  if (tailUrl) return to(tailUrl);
+  const place = typed && !flight ? typedPlace(ctx, typed, null) : null;
+  if (place?.kind === "go") return to(place.href);
+  const home = new URL(`https://${ctx.site.canonicalHost}/`);
+  if (typed) home.searchParams.set("flight_number", flight?.flightNumber ?? typed);
+  home.hash = HUB_CHECK_ANCHOR;
+  return to(home.href);
+}
+
 /**
  * GET /check-flight?q=…: what a browser sends when a traveller searches this
  * site from the address bar (the template in /opensearch.xml). A flight of
@@ -6117,23 +6141,10 @@ function withAddressBarMark(ctx: RequestContext, target: string): string {
  * database like any other, never an API call made on the traveller's behalf.
  */
 function addressBarSearch(ctx: RequestContext): Response | Promise<Response> {
-  const typed = (ctx.url.searchParams.get("q") ?? "").trim().slice(0, ADDRESS_BAR_TEXT_MAX);
+  const typed = addressBarText(ctx);
   const to = (target: string) => redirect(withAddressBarMark(ctx, target));
   const pinned = tenantConfig(ctx.tenant);
-  if (!pinned || !ctx.site.features.checkFlightPage) {
-    const flight = typed ? typedFlight(typed) : null;
-    const page = flight && checkPageFor(flight, null);
-    if (page) return to(page);
-    const tail = typed && !flight ? typedTail(typed) : null;
-    const tailUrl = tail && tailAnswerUrl(ctx, tail);
-    if (tailUrl) return to(tailUrl);
-    const place = typed && !flight ? typedPlace(ctx, typed, null) : null;
-    if (place?.kind === "go") return to(place.href);
-    const home = new URL(`https://${ctx.site.canonicalHost}/`);
-    if (typed) home.searchParams.set("flight_number", flight?.flightNumber ?? typed);
-    home.hash = HUB_CHECK_ANCHOR;
-    return to(home.href);
-  }
+  if (!pinned || !ctx.site.features.checkFlightPage) return siteWideSearch(ctx, typed);
   if (!typed) return to("/check-flight");
   const own = canonicalFlightFor(flightInputRules(pinned), typed);
   if (own) return to(`/check-flight/${own}`);
@@ -8028,13 +8039,17 @@ function guessedAirportPage(ctx: RequestContext, code: string): string | null {
     : null;
 }
 
-/** The flight box: /check-flight on an airline's site, the home page's
- * panel on the hub. The query rides along, so a typed ?q= still answers. */
-function guessedCheckPage(ctx: RequestContext): string {
+/** The flight box: /check-flight on an airline's site, with the query kept
+ * so a typed ?q= still answers there. The hub's box is on its home page, and
+ * a fragment drops a query, so a typed ?q= is answered here, as the hub's
+ * /check-flight?q= answers it: one hop to the flight, or to the box holding it. */
+function guessedCheckPage(ctx: RequestContext): Response {
   const here = `https://${ctx.site.canonicalHost}`;
-  return ctx.site.features.checkFlightPage
-    ? `${here}/check-flight${ctx.url.search}`
-    : `${here}/#${HUB_CHECK_ANCHOR}`;
+  if (ctx.site.features.checkFlightPage) {
+    return redirect(`${here}/check-flight${ctx.url.search}`, 301);
+  }
+  const typed = addressBarText(ctx);
+  return typed ? siteWideSearch(ctx, typed) : redirect(`${here}/#${HUB_CHECK_ANCHOR}`, 301);
 }
 
 /** A fixed page this site serves, with punctuation after its address. */
@@ -8054,7 +8069,7 @@ function punctuatedPage(ctx: RequestContext): string | null {
 function guessedPageAddress(ctx: RequestContext): Response | null {
   if (!READ_METHODS.some((m) => m === ctx.req.method)) return null;
   const { pathname } = ctx.url;
-  if (GUESSED_CHECK_PAGE.test(pathname)) return redirect(guessedCheckPage(ctx), 301);
+  if (GUESSED_CHECK_PAGE.test(pathname)) return guessedCheckPage(ctx);
   const punctuated = punctuatedPage(ctx);
   if (punctuated) return redirect(punctuated, 301);
   const flight = pathname.match(GUESSED_FLIGHT_ADDRESS);

@@ -1059,8 +1059,9 @@ host can place is `status_code:301` (to its tail page) or `302` (to its row on
 `/fleet`), and every other guess is the `404` it was before.
 
 The addresses an assistant guesses for a page ride the same place and the same
-tag, `route:unmatched`, each a `status_code:301` in one hop to the page that
-already answers it, and only where that page serves:
+tag, `route:unmatched`, each a `status_code:301` (the hub's `/check?q=`, a
+`302`) in one hop to the page that already answers it, and only where that
+page serves:
 
 | Guessed address | Goes to | Where |
 |---|---|---|
@@ -1068,12 +1069,13 @@ already answers it, and only where that page serves:
 | `/route/{origin}-{destination}`, `/route/{origin}/{destination}` | `/route-planner/{origin}/{destination}` (the hub: `/routes/{origin}-{destination}`) | a pair with data on that site |
 | `/airport/{code}`, `/airports/{code}` | `/routes/{code}` | a site with airport pages, for an airport with a board; never the hub |
 | `/check/{number}[/{date}]` | `/check-flight/{number}[/{date}]` | as `/flight/{number}` |
-| `/check` | `/check-flight` (the query kept); the hub: `/#check` | every site |
+| `/check` | `/check-flight` (the query kept); the hub: `/#check`, or with a typed `?q=` a `302` where its `/check-flight?q=` sends that text (the flight's page on its airline's site, or `/?flight_number=…#check`) | every site |
 | a fixed page's address with punctuation after it (`/check-flight.`, `/fleet),`) | the page, the query kept | a page the site serves, as its sitemap's fixed list has it |
 
 Every other guess under those families stays the `404` it was. So
-`http.request{route:unmatched,status_code:301}` is guessed addresses that
-landed (tails and pages together) and `status_code:404` the rest; neither
+`http.request{route:unmatched,status_code:301}` (with `302`, a tail placed on
+`/fleet` or the hub's `/check?q=`) is guessed addresses that landed (tails and
+pages together) and `status_code:404` the rest; neither
 family has a tag of its own, and none of these addresses is in a sitemap,
 llms.txt or a page.
 
