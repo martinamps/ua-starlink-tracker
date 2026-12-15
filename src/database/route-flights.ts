@@ -4,7 +4,7 @@ import { AIRLINES } from "../airlines/registry";
 import { departureLocalDate } from "./assignment-log";
 import { getDepartureSlots, slotScope } from "./database";
 import { listedVerifiedSql, tailEquippedSql } from "./sql/equipped";
-import { tailAircraftTypeSql } from "./sql/fragments";
+import { SUPERSEDED_FUTURE_LEG, tailAircraftTypeSql } from "./sql/fragments";
 import { DEPARTURE_WINDOW_SEC } from "./sql/windows";
 
 /**
@@ -35,33 +35,31 @@ export interface RouteFlightLeg {
 
 type LegFilter = { origin: string; destination: string } | null;
 
-/**
- * A future leg the log still holds after its tail's schedule was refreshed
- * without it: the plane was swapped off. The updater only follows equipped
- * tails, so nothing newer replaces the row, and the board kept showing the
- * Starlink plane (about one future UA slot in nine on prod data). So is one
- * a later lookup returned without its tail (withdrawUnreturnedSightings).
- */
-const SUPERSEDED_FUTURE_LEG = `uf.departure_time > ?
-  AND (uf.withdrawn_at IS NOT NULL OR (
-    EXISTS (
-      SELECT 1 FROM upcoming_flights r
-      WHERE r.tail_number = uf.tail_number AND r.airline = uf.airline
-        AND r.last_updated > uf.last_seen
-    )
-    AND NOT EXISTS (
-      SELECT 1 FROM upcoming_flights m
-      WHERE m.tail_number = uf.tail_number AND m.airline = uf.airline
-        AND m.departure_airport = uf.departure_airport AND m.departure_time = uf.departure_time
-    )
-  ))`;
+/** A logged leg, and when the log first held it. */
+export interface KeptFlightLeg extends RouteFlightLeg {
+  first_seen: number;
+}
+
+/** The assignment log's own week, or with the rows past it that moved to flown_assignments. */
+type LegSource = "log" | "kept";
+
+const KEPT_COLUMNS = `airline, flight_number, dep_date, departure_airport, arrival_airport,
+  departure_time, arrival_time, tail_number, first_seen, last_seen`;
+
+const LEG_TABLES: Record<LegSource, string> = {
+  log: "flight_assignment_log",
+  kept: `(SELECT ${KEPT_COLUMNS} FROM flight_assignment_log
+          UNION ALL SELECT ${KEPT_COLUMNS} FROM flown_assignments)`,
+};
 
 function loggedLegs(
   db: Database,
   airline: string,
   filter: LegFilter,
-  nowSec: number | null = null
-): RouteFlightLeg[] {
+  nowSec: number | null = null,
+  source: LegSource = "log",
+  fromDate: string | null = null
+): Array<RouteFlightLeg & { first_seen?: number }> {
   const cfg = AIRLINES[airline];
   if (!cfg) return [];
   // Partners count, as departure slots count them: AS832 on a Hawaiian A330
@@ -77,20 +75,24 @@ function loggedLegs(
     nowSec === null
       ? { sql: "", params: [] as number[] }
       : { sql: ` AND NOT (${SUPERSEDED_FUTURE_LEG})`, params: [nowSec] };
+  const from =
+    fromDate === null
+      ? { sql: "", params: [] as string[] }
+      : { sql: " AND uf.dep_date >= ?", params: [fromDate] };
   const rows = db
     .query(
       `SELECT uf.airline, uf.flight_number, uf.departure_airport, uf.arrival_airport, uf.dep_date,
-              uf.departure_time, uf.arrival_time, uf.tail_number, uf.last_seen,
+              uf.departure_time, uf.arrival_time, uf.tail_number, uf.last_seen, uf.first_seen,
               ${tailAircraftTypeSql("uf.tail_number", "uf.airline")} AS aircraft_type,
               CASE WHEN ${tailEquippedSql("uf.tail_number", "uf.airline")} THEN 1 ELSE 0 END
                 AS equipped,
               CASE WHEN ${listedVerifiedSql("uf.tail_number", "uf.airline")} THEN 1 ELSE 0 END
                 AS listed_verified
-       FROM flight_assignment_log uf
+       FROM ${LEG_TABLES[source]} uf
        WHERE ${where.sql} AND uf.departure_time IS NOT NULL AND uf.arrival_airport IS NOT NULL
-         AND ${scope.sql}${live.sql}`
+         AND ${scope.sql}${live.sql}${from.sql}`
     )
-    .all(...where.params, ...scope.params, ...live.params) as Array<{
+    .all(...where.params, ...scope.params, ...live.params, ...from.params) as Array<{
     airline: string;
     flight_number: string;
     departure_airport: string;
@@ -100,6 +102,7 @@ function loggedLegs(
     arrival_time: number | null;
     tail_number: string;
     last_seen: number;
+    first_seen: number;
     aircraft_type: string | null;
     equipped: number;
     listed_verified: number;
@@ -116,6 +119,7 @@ function loggedLegs(
     equipped: r.equipped === 1,
     verified: r.equipped === 1 && r.listed_verified === 1,
     last_seen: r.last_seen,
+    ...(source === "kept" ? { first_seen: r.first_seen } : {}),
   }));
 }
 
@@ -175,4 +179,18 @@ export function getRouteFlightLegs(
 /** Every logged leg of the airline, on every pair: the per-leg model's input. */
 export function getAllFlightLegs(db: Database, airline: string): RouteFlightLeg[] {
   return loggedLegs(db, airline, null);
+}
+
+/**
+ * Every leg the log still keeps from local date `fromDate` on, its own week
+ * and the rows past it in flown_assignments, each with when the log first
+ * held it: the odds replay rebuilds from these the week the log held at a
+ * past ask.
+ */
+export function getKeptFlightLegs(
+  db: Database,
+  airline: string,
+  fromDate: string
+): KeptFlightLeg[] {
+  return loggedLegs(db, airline, null, null, "kept", fromDate) as KeptFlightLeg[];
 }

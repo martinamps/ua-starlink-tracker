@@ -40,6 +40,10 @@ export async function launchFR24Browser(): Promise<Browser> {
  * Qatar) one hung after the fleet page's ready signal until fleet-sync's 120 s
  * deadline closed the browser, and the log never said which call it was. */
 const PAGE_STEP_TIMEOUT_MS = 20_000;
+/** How long the fleet page gets to show its aircraft list. A healthy page shows
+ * it in a few seconds; at 15 s, Alaska's timed out twice on 8 Dec, a minute
+ * apart. fleet-sync's per-airline deadline (120 s) still bounds the whole try. */
+const FLEET_LIST_WAIT_MS = 35_000;
 const PAGE_CLOSE_TIMEOUT_MS = 10_000;
 
 export interface FleetPageRow {
@@ -180,7 +184,7 @@ export async function scrapeFlightRadar24Fleet(
         document.querySelectorAll('a[href*="/data/aircraft/"]').length > 0 ||
         /Number of aircraft/i.test(document.body?.textContent ?? ""),
       undefined,
-      { timeout: 15000 }
+      { timeout: FLEET_LIST_WAIT_MS }
     );
 
     // Scroll to load all content

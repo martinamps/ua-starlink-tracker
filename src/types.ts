@@ -1,6 +1,8 @@
 // Shared types for the application
 
 import type { SUBFLEET_KEY_LIST } from "./airlines/registry";
+import type { AirlineChartCount } from "./database/roster";
+import type { ShopExitColumns, ShopExitFacts, ShopExitTimelineColumns } from "./database/shop-exit";
 import type { EquippedTier } from "./database/sql/equipped";
 import type { UncountedReason } from "./database/sql/listed-not-counted";
 
@@ -60,9 +62,15 @@ export interface PerAirlineStat {
   /** uiAccent(brand): the tint to use for text and marks on the dark page. */
   accentText?: string;
   href?: string;
+  /** The airline's own chart over its whole programme, partners' aircraft
+   * included (programmeHeadlineWithChart), where it counts more than the
+   * tails named. Only the hub home sets it, to print beside the row's count. */
+  airlineCount?: AirlineChartCount | null;
 }
 
-export interface RecentInstall {
+/** The shop-exit columns ride along (sql/equipped.ts shopExitColumnsSql) where
+ * the install log reads them, for the note a count standing on an exit needs. */
+export interface RecentInstall extends Partial<ShopExitColumns>, ShopExitTimelineColumns {
   airline: string;
   TailNumber: string;
   Aircraft: string;
@@ -71,6 +79,9 @@ export interface RecentInstall {
   /** Unix seconds of the one Starlink read the tail is counted on, while that
    * count waits for the next read (database/first-read.ts); null otherwise. */
   first_read_at?: number | null;
+  /** Unix seconds when our checks settled the listing on Starlink; null when
+   * they haven't, or did before the stamp was kept. */
+  starlink_settled_at?: number | null;
   /** The tier the one rule gives the counted tail (sql/equipped.ts equippedTier). */
   tier?: EquippedTier;
 }
@@ -89,6 +100,9 @@ export interface ReportedInstall extends RecentInstall {
   first_read_taken_back_at?: number | null;
   /** Why it was: our later read named another provider, or the sheet dropped the row. */
   first_read_taken_back_reason?: "other_provider" | "sheet_delisted" | null;
+  /** The ferry out of a fit line a count of this tail stood on until its five
+   * days ran out with no Starlink read (sql/equipped.ts, evidence 7); null if none did. */
+  shop_exit_taken_back?: ShopExitFacts | null;
   /** DateFound is a bulk import's day, not a find, so the listing may be older
    * (TailListing.foundApprox's rule). Set only where asked for: the page panel. */
   found_approx?: boolean;
@@ -130,7 +144,9 @@ export type FleetSource =
   | "canary"
   | "flyertalk_qr"
   | "flyertalk_as"
-  | "flyertalk_af";
+  | "flyertalk_af"
+  // Our own flight data saw the tail flying a United number (sighted-tails.ts).
+  | "sighting";
 export type StarlinkStatus = "confirmed" | "negative" | "unknown";
 
 export interface FleetAircraft {
@@ -160,6 +176,8 @@ export interface FleetAircraft {
   rts_until?: number | null;
   adsb_last_airborne?: number | null;
   gap_pulled_at?: number | null;
+  /** 1 while the row stands on our own sightings alone (sighted-tails.ts). */
+  sighting_only?: number | null;
 }
 
 // ============ /fleet page data ============
@@ -288,6 +306,27 @@ export interface FleetPageData {
   sheetReported: ReportedInstall[];
   /** The sheet's Starlink hangar notes for tails that are not equipped. */
   sheetFitting: SheetModNote[];
+  /** United planes counted on a ferry out of a fit line that left in the last
+   * 14 days, newest first, each with its dated account (getRecentShopExits). */
+  shopExits: ShopExitRow[];
+  /** United planes seen leaving a fit line that no list names yet, shown as
+   * likely and never counted (getLikelyShopExits). */
+  likelyExits: LikelyShopExitRow[];
+}
+
+/** A plane seen leaving a fit line that no list names, for the likely lists. */
+export interface LikelyShopExitRow extends Partial<ShopExitColumns> {
+  tail: string;
+  aircraft: string | null;
+  shop_exit_family: string | null;
+  /** Our first clean Starlink read of it on united.com since the exit was seen; null while none. */
+  read_starlink_at: number | null;
+}
+
+/** A plane counted on its shop exit, for the pipeline's list. */
+export interface ShopExitRow extends Partial<ShopExitColumns>, ShopExitTimelineColumns {
+  tail: string;
+  aircraft: string | null;
 }
 
 /** One per-type row of the install pipeline (United Fleet Site progress workbooks). */

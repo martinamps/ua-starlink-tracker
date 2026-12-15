@@ -490,6 +490,10 @@ describe("assignment log and same-day alternatives (synthetic)", () => {
         withdrawn_at: null,
         // A row from before the column took its flag at last_seen.
         starlink_read_at: 2,
+        // No shop-exit count stood behind the flag.
+        starlink_shop_exit: null,
+        // Written before the mark: still unmarked, read by its listing.
+        looked_up: null,
       },
     ]);
     // A second pass neither duplicates nor drops it.

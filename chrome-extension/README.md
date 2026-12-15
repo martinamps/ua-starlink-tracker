@@ -32,7 +32,17 @@ all** rather than a guess:
 | *no badge* | Verified non-Starlink aircraft, a prediction below the bar or of low confidence, an answer that is type-determined with no aircraft assigned yet (see below), an untracked airline, or an API that couldn't answer — silence over invention |
 
 Hover a badge for the full explanation, including observation counts for
-predictions; screen readers get the same text from the badge's label. A
+predictions; screen readers get the same text from the badge's label.
+
+From 2.5.0 a United or Alaska badge is also a link: a click (or Enter) opens
+that flight's page on unitedstarlinktracker.com or alaskastarlinktracker.com
+in a new tab, for the leg's date and airports when the result shows them,
+with the aircraft, the odds and the flight's history. Nothing opens on hover
+or by itself, and the click never reaches Google's result row, so the row
+doesn't expand or get selected. The other airlines' badges stay plain: the
+tracker has no page per flight for them. The address carries
+`utm_source=chrome-extension`, which the site counts as an arrival from the
+badge (`visit_source:extension-link`). A
 percentage that is the equipped share of a subfleet or of a scheduled aircraft
 type (Alaska; a Qatar type with some aircraft not confirmed fitted) says so in
 its tooltip, and makes no claim about that flight's history or about when an
@@ -197,7 +207,7 @@ depends on the airline:
     your browser, never sent), and where results sit on screen, to place
     its badge.
 
-  Nothing it reads leaves your browser except what the next point lists.
+  Nothing it reads leaves your browser except what the next two points list.
 - For each flight it finds on an airline it covers, it sends **only the
   flight number, date, and each leg's departure/arrival airport codes** to
   unitedstarlinktracker.com or airlinestarlinktracker.com to ask "does this
@@ -206,6 +216,12 @@ depends on the airline:
   (`client=ext-<version>`, e.g. `client=ext-2.5.0`) so the site can count
   extension lookups separately from website visits.
   No account data, no other page contents, no URLs, no identifiers ride along.
+- Only when you click a United or Alaska badge (2.5.0), a new tab opens that
+  flight's page on unitedstarlinktracker.com or alaskastarlinktracker.com.
+  Its address holds the flight number, the date and the leg's airport codes,
+  plus `utm_source=chrome-extension` so the site can count visits from the
+  badge. The tab is opened with no referrer, so the site isn't told which
+  Google Flights page you were on. Without a click, nothing is sent.
 - It does not collect, store, or transmit any personal information.
 - It does not track your browsing history; it only runs on Google Flights.
 - Results are cached in memory in your browser for up to 30 minutes and vanish

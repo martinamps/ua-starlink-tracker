@@ -8,7 +8,7 @@
  */
 
 import { type AirlineConfig, type SiteConfig, airlineSlug } from "../airlines/registry";
-import type { AirlineFactsEntry } from "../airlines/rollout-facts";
+import { type AirlineFactsEntry, formatFactDate } from "../airlines/rollout-facts";
 import type { TypeProgress } from "../database/database";
 import type { SubfleetBreakdown } from "../scripts/starlink-predictor";
 import type { PerAirlineStat } from "../types";
@@ -26,8 +26,9 @@ export interface CompareSide {
   stat: PerAirlineStat;
   /** Canonical host of a live dedicated tracker; null → hub-only coverage. */
   trackerHost: string | null;
-  /** Per-subfleet install rates from the roster (same block compareRoute
-   * serves); empty when the roster has no penetration data. */
+  /** Per-subfleet install rates, from the airline's own chart where it
+   * counts the group, else the roster (same block compareRoute serves);
+   * empty when the roster has no penetration data. */
   breakdown: SubfleetBreakdown[];
   /** Type→phase table for type-determined programs (HA/QR); null otherwise.
    * Rendered instead of a single blended number — a flight's answer depends
@@ -50,6 +51,22 @@ function syntheticShare(p: number): string {
   if (p >= 1) return "All";
   if (p <= 0) return "None";
   return shareLabel(p);
+}
+
+/** Whose count a group's figure is, where the airline's own chart gives it:
+ * that chart counts aircraft no source names by tail (Alaska's 737-9 MAXs). */
+function ChartGroupNote({
+  cfg,
+  breakdown,
+}: { cfg: AirlineConfig; breakdown: SubfleetBreakdown[] }) {
+  const asOf = breakdown.flatMap((b) => (!b.synthetic && b.chart ? [b.chart.asOf] : [])).sort()[0];
+  if (!asOf) return null;
+  return (
+    <p className="mt-1 text-xs text-muted">
+      Per {cfg.shortName}: its own chart of {formatFactDate(asOf)}, which counts aircraft no source
+      names by tail.
+    </p>
+  );
 }
 
 function SidePanel({ side }: { side: CompareSide }) {
@@ -126,10 +143,11 @@ function SidePanel({ side }: { side: CompareSide }) {
               <span className="font-mono text-xs text-secondary">
                 {b.synthetic
                   ? syntheticShare(b.pct)
-                  : `${fmt(b.equipped)} of ${fmt(b.total)} · ${pct(b.equipped, b.total)}`}
+                  : `${fmt(b.equipped)} of ${fmt(b.total)} · ${pct(b.equipped, b.total)}${b.chart ? ` per ${cfg.shortName}` : ""}`}
               </span>
             </div>
           ))}
+          <ChartGroupNote cfg={cfg} breakdown={side.breakdown} />
         </div>
       ) : null}
 

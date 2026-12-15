@@ -36,7 +36,7 @@ import {
 import { FleetTypeChips, fleetTypeChips } from "./fleet/type-chips";
 import type { Link } from "./layout";
 import { ClientScriptTag, EYEBROW, PANEL, PageHeader, PageShell, SECTION_WIDE } from "./layout";
-import { tailHref } from "./tail-link";
+import { tailAnswerHref } from "./tail-link";
 import { TrackerLinks } from "./tracker-links";
 import { fmt, pct, shortDate } from "./ui/format";
 
@@ -354,6 +354,8 @@ export default function FleetPage({
         placeholder={searchPlaceholder(site, data, typeLinks)}
         value={searchValue}
         registryHref={data.allTails.length > 0 ? `#${TAIL_REGISTRY_ID}` : null}
+        typePages={typeLinks.length > 0}
+        airline={site.scope !== "ALL" ? AIRLINES[site.scope].shortName : null}
       />{" "}
       {!scopeCode && (
         <div className={SECTION_WIDE}>
@@ -383,6 +385,8 @@ export default function FleetPage({
         tails={data.progressTails}
         movements={data.movements}
         fitting={data.sheetFitting}
+        shopExits={data.shopExits}
+        likelyExits={data.likelyExits}
       />{" "}
       <OfficialAnchorsSection anchors={data.anchors} /> <CarrierSection carriers={data.carriers} />{" "}
       <TailRegistry
@@ -390,7 +394,7 @@ export default function FleetPage({
         marks={marks}
         typeLinks={typeLinkByFamily}
         labels={labels}
-        tailHref={(tail, airline) => tailHref(site, tail, airline)}
+        tailHref={(tail, airline) => tailAnswerHref(site, tail, airline)}
       />{" "}
       <ShareCardLink path={shareCard} /> <CiteThis site={site} cite={cite} />{" "}
       {(data.allTails.length > 0 || data.pulse.legs.length > 0) && <ClientScriptTag name="fleet" />}

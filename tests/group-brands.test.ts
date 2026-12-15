@@ -725,7 +725,7 @@ describe("the panel says one state for one airline, in a reader's words", () => 
       ""
     );
     const announced = words(groupRowOf(panel, "Frontier"));
-    expect(announced).toContain("From 2027");
+    expect(announced).toContain("Announced for 2027");
     expect(announced).toContain("Cebu Pacific, Frontier");
     const named = words(groupRowOf(panel, "Wizz Air"));
     expect(named).not.toMatch(/\b20(2[7-9]|3\d)\b/);
@@ -768,7 +768,7 @@ describe("the panel says one state for one airline, in a reader's words", () => 
     const indigo = AIRLINE_FACTS.find((e) => e.slug === "cebu-pacific-indigo");
     if (!indigo) throw new Error("no cebu-pacific-indigo entry");
     const [, tail] = (indigo.headline as string).split(" — ");
-    expect(tail).toBe("Frontier & Cebu Pacific From 2027");
+    expect(tail).toBe("Frontier & Cebu Pacific Announced for 2027");
     for (const name of ["Wizz Air", "Volaris", "JetSMART"]) expect(tail).not.toContain(name);
     // The entry's own code answers under its one airline's name, not the page's.
     expect(untrackedAirlineInfo("5J100")?.airline).toBe("Cebu Pacific");

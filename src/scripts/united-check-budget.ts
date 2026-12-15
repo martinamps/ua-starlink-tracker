@@ -19,6 +19,13 @@
  *    budget's own hourly pace. A rolling window repeats its own shape: a
  *    backlog cleared in one burst would come back as the same burst every day,
  *    with hours in between where no slot frees for a "settle" check to take.
+ * A check of a tail we hold only because our lookups saw it on a United
+ * number ("sighted", sighted-tails.ts) goes through the re-confirmation gate:
+ * it starts only while the budget is open to every check of a listed tail, so
+ * it never takes the reserve, nor a slot that frees while a listed tail is
+ * being refused one. The budget sits at the re-confirmation line most of the
+ * day (348 of 364, 4-11 Dec 2026), so as a "settle" check every such reading
+ * went ahead of the re-confirmations waiting there.
  * A run a person forces by hand ("manual") is counted and never refused; the
  * jobs then make room for it.
  *
@@ -75,8 +82,15 @@ const NO_ROW_KEY = "united_check_no_row";
  */
 const MAX_UNDER_WAY = 3;
 
-export type UnitedCheckClass = "settle" | "reconfirm" | "manual";
-export type GatedClass = Exclude<UnitedCheckClass, "manual">;
+export type UnitedCheckClass = "settle" | "reconfirm" | "sighted" | "manual";
+/** The two gates the budget keeps; every class but "manual" goes through one. */
+export type GatedClass = "settle" | "reconfirm";
+export type JobCheckClass = Exclude<UnitedCheckClass, "manual">;
+
+/** The gate a job's class of check goes through. */
+export function gateOf(cls: JobCheckClass): GatedClass {
+  return cls === "sighted" ? "reconfirm" : cls;
+}
 export type UnitedCheckJob = "verifier" | "discovery";
 
 export interface UnitedBudgetState {
@@ -249,7 +263,9 @@ export function unitedBudgetState(db: Database, now = Date.now()): UnitedBudgetS
 export function claimUnitedCheck(db: Database, cls: UnitedCheckClass, now = Date.now()): boolean {
   return db.transaction(() => {
     const starts = loadStarts(db, now);
-    if (cls !== "manual" && !stateOf(countedStarts(db, starts, now), now).open[cls]) return false;
+    if (cls !== "manual" && !stateOf(countedStarts(db, starts, now), now).open[gateOf(cls)]) {
+      return false;
+    }
     starts.push(now);
     setMeta(db, LEDGER_KEY, JSON.stringify(starts), "UA");
     const open = (parseLedger(getMeta(db, UNDER_WAY_KEY, "UA")) ?? []).filter(
@@ -292,7 +308,7 @@ export function endUnitedCheck(db: Database): void {
 }
 
 /** A job had an aircraft due and the budget stopped it: one per tick sat out. */
-export function recordUnitedCheckHeld(job: UnitedCheckJob, cls: GatedClass): void {
+export function recordUnitedCheckHeld(job: UnitedCheckJob, cls: JobCheckClass): void {
   metrics.increment(COUNTERS.UNITED_CHECK_HELD, {
     job,
     class: cls,

@@ -20,6 +20,7 @@ import {
 import { oddsBeforeAircraft } from "../api/check-flight-core";
 import type { PopularFlight } from "../database/database";
 import type { ProgrammeHeadline } from "../database/roster";
+import type { HomeArrival } from "../observability/view-words";
 import type {
   Aircraft,
   AirportDepartures,
@@ -42,7 +43,6 @@ import { ToolsSection } from "./home/tools";
 import { ClientScriptTag } from "./layout";
 import type { Link } from "./layout";
 import { Eyebrow, LINK, PageHeader, PageShell, Panel, Section, StatInline } from "./layout";
-import { PassengerBanner } from "./passenger-banner";
 import { fmt, longDate, pct } from "./ui/format";
 
 interface PageProps {
@@ -61,7 +61,6 @@ interface PageProps {
   airportDepartures?: AirportDepartures;
   /** An airport's page where it indexes, else null (plain text). */
   airportHref?: (airport: string) => string | null;
-  showPassengerBanner?: boolean;
   installs30d?: number;
   installsPerMonth?: number | null;
   installsPaceWindow?: string;
@@ -77,6 +76,9 @@ interface PageProps {
   /** Pairs with the most Starlink departures — inlinks into the route pages. */
   popularRoutes?: Array<{ origin: string; destination: string }>;
   hubLinks?: HubHomeLinks;
+  /** Hub only: the flight form's number, as typed (hubFormNumber). */
+  typedFlightNumber?: string;
+  flownAirports?: HeroProps["flownAirports"];
   /** The tenant's programme headline (with partner fleets); replaces the
    * starlink/total pair in every count the page states. */
   programme?: ProgrammeHeadline | null;
@@ -87,6 +89,9 @@ interface PageProps {
   /** The planner's busy airports, where the homepage has the route search. */
   routeSearchAirports?: string[];
   routeSearchServedAirports?: string[];
+  /** How this visit arrived, for the count of its first steps
+   * (client/view-count.ts watchHomeSteps). */
+  arrival?: HomeArrival;
 }
 
 /** The one ContentStats the homepage body and its FAQPage JSON-LD both render from. */
@@ -204,14 +209,15 @@ export function homeFormReach(cfg: AirlineConfig): string {
 
 function HomeTitle({ site, stats }: { site: SiteConfig; stats: ContentStats }) {
   const cfg = site.scope === "ALL" ? undefined : AIRLINES[site.scope];
-  const headline = cfg && homeHeadline(cfg, stats.starlinkCount, stats.totalCount);
+  const headline =
+    cfg && homeHeadline(cfg, stats.starlinkCount, stats.totalCount, stats.airlineCount);
   if (!headline) return <>{site.brand.heading ?? site.brand.title}</>;
   return (
     <>
       {headline.name}
       <span className="sr-only">: </span>
       <span className="mt-1 block text-xl text-secondary sm:text-2xl">
-        {`${headline.count} planes have Starlink`}
+        {`${headline.count} planes have Starlink${headline.owner ? `, per ${headline.owner}` : ""}`}
       </span>
     </>
   );
@@ -231,7 +237,6 @@ export default function Page({
   flightsByTail = {},
   airportDepartures,
   airportHref,
-  showPassengerBanner = false,
   installs30d,
   installsPerMonth,
   installsPaceWindow,
@@ -242,11 +247,14 @@ export default function Page({
   popularFlights = [],
   popularRoutes = [],
   hubLinks,
+  typedFlightNumber,
+  flownAirports,
   programme,
   fleetTypes,
   inAir,
   routeSearchAirports,
   routeSearchServedAirports,
+  arrival,
 }: PageProps) {
   const aircraft = orderedAircraft(starlink, flightsByTail);
   const stats = buildContentStats({
@@ -267,12 +275,7 @@ export default function Page({
   const airline = features.checkFlightPage ? siteAirline(site) : null;
 
   return (
-    <PageShell
-      site={site}
-      currentPath="/"
-      pageLinks={pageLinks}
-      before={showPassengerBanner ? <PassengerBanner site={site} /> : null}
-    >
+    <PageShell site={site} currentPath="/" pageLinks={pageLinks}>
       <PageHeader
         title={<HomeTitle site={site} stats={stats} />}
         answer={content.opening?.(stats, site)}
@@ -280,7 +283,7 @@ export default function Page({
         dek={content.intro(stats)}
         phoneLead={
           airline && (
-            <div className="relative max-w-xl mx-auto w-full mb-6">
+            <div className="relative max-w-xl mx-auto w-full mb-6" data-arrival={arrival}>
               <Panel pad="sm">
                 <Eyebrow as="h2" className="mb-0.5 text-center">
                   Does your flight have Starlink?
@@ -339,6 +342,8 @@ export default function Page({
         perAirlineStats={perAirlineStats}
         recentInstalls={recentInstalls}
         hubLinks={hubLinks}
+        typedFlightNumber={typedFlightNumber}
+        flownAirports={flownAirports}
         fleetTypes={fleetTypes}
         statSentence={site.scope !== "ALL" ? <StatSentence site={site} stats={stats} /> : null}
       />

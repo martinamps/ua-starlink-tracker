@@ -1,6 +1,7 @@
 import React from "react";
 import { aircraftName } from "../airlines/aircraft-families";
 import {
+  ownCountAsOf,
   ownCountCredit,
   trackedAirlineOrder,
   trackingMethod,
@@ -224,7 +225,16 @@ export function factsStage(
     base === "Installing" && leadingStage(entry.statusLabel) === "Mostly done"
       ? "Mostly done"
       : base;
-  return { stage, label: stage };
+  // A programme finished for a dated set of aircraft keeps that scope in the
+  // lists too, as a tracked airline's does ("Complete (Airbus fleet)"): a bare
+  // "Complete" read as the whole fleet now, with more aircraft due.
+  const scope = stage === "Complete" ? factsCompleteScope(entry.statusLabel) : undefined;
+  return { stage, label: scope ? `${stage} (${scope})` : stage };
+}
+
+/** "8 787s, May 2026" from a facts label "Complete (8 787s, May 2026)". */
+export function factsCompleteScope(statusLabel: string): string | undefined {
+  return statusLabel.match(/^Complete \((.+)\)$/)?.[1];
 }
 
 /**
@@ -278,6 +288,33 @@ export function StagePill({ info }: { info: StageInfo }) {
  * whole-type counts, or no count (see
  * published-count.ts), and ranks by that.
  */
+/** The airline's own count beside a row that counts only the aircraft it
+ * operates: "Alaska's own chart counts 171 of 379 as of Dec 1, 2026,
+ * Hawaiian A321neo & A330 included." */
+function AirlineCountLine({
+  cfg,
+  count,
+}: {
+  cfg: AirlineConfig;
+  count: NonNullable<PerAirlineStat["airlineCount"]>;
+}) {
+  const partners = cfg.programmePartners?.partners.map((p) => p.label) ?? [];
+  return (
+    <p className="mt-1 text-xs text-muted">
+      <a
+        href={count.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="text-accent hover:underline"
+      >
+        {cfg.shortName}'s own chart
+      </a>{" "}
+      counts {fmt(count.connected)} of {fmt(count.total)} {ownCountAsOf(count)}
+      {partners.length > 0 ? `, ${partners.join(" and ")} included` : ""}.
+    </p>
+  );
+}
+
 export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
   const rows = trackedAirlineOrder(
     stats
@@ -359,7 +396,8 @@ export function AirlineProgressList({ stats }: { stats: PerAirlineStat[] }) {
                 <p className="mt-1 text-xs text-muted">
                   +{fmt(stat.installs30d ?? 0)} in the last 30 days
                 </p>
-              )}
+              )}{" "}
+              {stat.airlineCount && <AirlineCountLine cfg={cfg} count={stat.airlineCount} />}
             </li>{" "}
           </React.Fragment>
         );

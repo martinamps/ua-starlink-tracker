@@ -126,3 +126,26 @@ export function firstReadStampSql(sp: string): string {
   return `(SELECT _fr.first_read_counted_at FROM united_fleet _fr
            WHERE _fr.tail_number = ${sp}.TailNumber AND _fr.airline = ${sp}.airline)`;
 }
+
+/**
+ * A future leg the log still holds after its tail's schedule was refreshed
+ * without it: the plane was swapped off. The updater only follows equipped
+ * tails, so nothing newer replaces the row, and the board kept showing the
+ * Starlink plane (about one future UA slot in nine on prod data). So is one
+ * a later lookup returned without its tail (withdrawUnreturnedSightings).
+ * Alias the log `uf`; the one param is now. The route board and routeHasData
+ * both skip such legs, so a pair they alone held has no board and no page.
+ */
+export const SUPERSEDED_FUTURE_LEG = `uf.departure_time > ?
+  AND (uf.withdrawn_at IS NOT NULL OR (
+    EXISTS (
+      SELECT 1 FROM upcoming_flights r
+      WHERE r.tail_number = uf.tail_number AND r.airline = uf.airline
+        AND r.last_updated > uf.last_seen
+    )
+    AND NOT EXISTS (
+      SELECT 1 FROM upcoming_flights m
+      WHERE m.tail_number = uf.tail_number AND m.airline = uf.airline
+        AND m.departure_airport = uf.departure_airport AND m.departure_time = uf.departure_time
+    )
+  ))`;

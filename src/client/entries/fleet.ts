@@ -11,9 +11,10 @@ import {
   airRowHtml,
   expandAir,
 } from "../air-board";
+import { watchFleetSteps } from "../fleet-steps";
 import { initHangarReplay } from "../hangar-replay";
 import { onReady } from "../ready";
-import { HANGAR_ID, watchFleetViews } from "../view-count";
+import { HANGAR_ID, LIKELY_ID, watchFleetViews } from "../view-count";
 
 /**
  * /fleet's long lists are open in the HTML: the registry (on a phone about
@@ -39,6 +40,17 @@ const targets = (fold: HTMLDetailsElement, el: HTMLElement | null) => !!el && fo
 onReady(() => {
   watchFleetViews(
     document.querySelector(`#${HANGAR_ID} .fam-container`),
+    () => window.matchMedia(NARROW).matches,
+    document.getElementById(LIKELY_ID)
+  );
+  watchFleetSteps(
+    {
+      chips: document.getElementById("fleet-types"),
+      check: document.getElementById("fleet-check-link"),
+      free: document.getElementById("fleet-free-link"),
+      find: document.querySelector<HTMLFormElement>("#find form"),
+      missed: !!document.querySelector("#fleet-search-result[data-miss]"),
+    },
     () => window.matchMedia(NARROW).matches
   );
 });

@@ -5,15 +5,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   answerTurn,
+  datedAnswer,
   firmSide,
   flightAnswerKey,
   starlinkFlip,
 } from "../src/components/check-flight/answer-key";
 import type { AssignedDeparture, FlightFacts } from "../src/components/check-flight/types";
-import { getSitemapFlights } from "../src/database/database";
-import { recordFlightAnswers } from "../src/database/flight-answers";
+import { getSitemapFlights, updateFlights } from "../src/database/database";
+import { flightAnswerChanges, recordFlightAnswers } from "../src/database/flight-answers";
+import { unixNow } from "../src/database/sql/windows";
 import { createApp } from "../src/server/app";
-import { TEST_DB, makeFreshDb } from "./helpers";
+import { TEST_DB, addPlane, makeFreshDb, makeSyntheticDb } from "./helpers";
 
 const assigned: AssignedDeparture = {
   hasStarlink: true,
@@ -246,6 +248,126 @@ describe("recording which answers turned", () => {
   });
 });
 
+describe("dating a page by its answer, not by the leg it shows", () => {
+  const key = (over: Partial<FlightFacts>) => flightAnswerKey(facts(over));
+  const yesHere = flightAnswerKey(facts());
+  const noHere = key({ nextAssigned: { ...assigned, hasStarlink: false, wifi: "non-Starlink" } });
+  const otherLeg = { ...assigned, origin: "EWR", destination: "SFO" };
+  const noThere = key({ nextAssigned: { ...otherLeg, hasStarlink: false, wifi: "non-Starlink" } });
+  const yesThere = key({ nextAssigned: otherLeg });
+  const none = key({ nextAssigned: null });
+  /** Feeds keys in turn as hourly passes would; which ones moved the date. */
+  const run = (keys: string[]) => {
+    let state: string | null = null;
+    return keys.map((k) => {
+      const r = datedAnswer(state, k);
+      state = r.state;
+      return r.moved;
+    });
+  };
+
+  test("a first sighting moves nothing", () => {
+    expect(datedAnswer(null, yesHere).moved).toBe(false);
+  });
+
+  test("the shown leg rotating, or its lead coming and going, holds the date", () => {
+    expect(run([yesHere, noThere, yesHere, none, noThere, none, yesHere])).toEqual(
+      Array(7).fill(false)
+    );
+  });
+
+  test("the next plane on a leg turning moves it, also across a rotation", () => {
+    expect(run([yesHere, noHere])).toEqual([false, true]);
+    // answerTurn reads consecutive keys only, so it misses this one.
+    expect(answerTurn(noThere, noHere)).toBeNull();
+    expect(run([yesHere, noThere, noHere])).toEqual([false, false, true]);
+    expect(run([yesHere, none, noHere])).toEqual([false, false, true]);
+  });
+
+  test("verified to likely, the usual band and the quiet note move it", () => {
+    const likely = key({ nextAssigned: { ...assigned, verified: false } });
+    const band = key({
+      prediction: { probability: 0.8, n_observations: 40, confidence: "medium" },
+    });
+    const quiet = key({ notObservedSince: 1_799_000_000 });
+    for (const k of [likely, band, quiet]) expect(run([yesHere, k])).toEqual([false, true]);
+  });
+
+  test("a leg first seen after the others sets its word without moving the date", () => {
+    expect(run([yesHere, noThere, yesThere])).toEqual([false, false, true]);
+    const third = key({ nextAssigned: { ...assigned, origin: "DEN", hasStarlink: false } });
+    expect(run([yesHere, third, yesHere])).toEqual([false, false, false]);
+  });
+
+  test("a key that does not parse moves nothing and keeps what was known", () => {
+    const first = datedAnswer(null, yesHere);
+    const junk = datedAnswer(first.state, "not json");
+    expect(junk).toEqual({ state: first.state, moved: false });
+    expect(datedAnswer("not json", noHere).moved).toBe(false);
+  });
+
+  test("a number that has flown many legs keeps only its latest few", () => {
+    let state: string | null = null;
+    for (let i = 0; i < 40; i++) {
+      const k = key({ nextAssigned: { ...assigned, origin: `A${i}` } });
+      state = datedAnswer(state, k).state;
+    }
+    expect(Object.keys(JSON.parse(state ?? "{}").legs).length).toBeLessThanOrEqual(8);
+  });
+});
+
+describe("a sitemap date across a leg rotation", () => {
+  const otherLeg = { ...assigned, origin: "EWR", destination: "SFO" };
+  const yesHere = flightAnswerKey(facts());
+  const noThere = flightAnswerKey(
+    facts({ nextAssigned: { ...otherLeg, hasStarlink: false, wifi: "non-Starlink" } })
+  );
+  const noHere = flightAnswerKey(
+    facts({ nextAssigned: { ...assigned, hasStarlink: false, wifi: "non-Starlink" } })
+  );
+  const t0 = 1_800_000_000;
+  const pass = (
+    db: ReturnType<typeof makeFreshDb>,
+    answer: string,
+    at: number,
+    dateOf?: typeof datedAnswer
+  ) => recordFlightAnswers(db, "UA", [{ flight_number: "UA9", answer }], at, answerTurn, dateOf);
+
+  test("main's rule, the bare key, moves the date on every rotation", () => {
+    const db = makeFreshDb();
+    pass(db, yesHere, t0);
+    pass(db, noThere, t0 + 3600);
+    expect(flightAnswerChanges(db, "UA").get("UA9")).toBe(t0 + 3600);
+    pass(db, yesHere, t0 + 7200);
+    expect(flightAnswerChanges(db, "UA").get("UA9")).toBe(t0 + 7200);
+    db.close();
+  });
+
+  test("dated by the answer, it holds through rotations and moves on a real turn", () => {
+    const db = makeFreshDb();
+    pass(db, yesHere, t0, datedAnswer);
+    const r = pass(db, noThere, t0 + 3600, datedAnswer);
+    pass(db, yesHere, t0 + 7200, datedAnswer);
+    expect(r).toMatchObject({ changed: 1, dated: 0 });
+    expect(flightAnswerChanges(db, "UA").has("UA9")).toBe(false);
+    pass(db, noThere, t0 + 10_800, datedAnswer);
+    const turned = pass(db, noHere, t0 + 14_400, datedAnswer);
+    expect(turned).toMatchObject({ changed: 1, dated: 1 });
+    expect(flightAnswerChanges(db, "UA").get("UA9")).toBe(t0 + 14_400);
+    db.close();
+  });
+
+  test("a row from before the dated column takes the current answer without moving", () => {
+    const db = makeFreshDb();
+    pass(db, yesHere, t0);
+    db.run("UPDATE flight_page_answers SET dated_answer = NULL, changed_at = ?", [t0 - 86400]);
+    expect(pass(db, noHere, t0 + 3600, datedAnswer).dated).toBe(0);
+    expect(flightAnswerChanges(db, "UA").get("UA9")).toBe(t0 - 86400);
+    expect(pass(db, yesHere, t0 + 7200, datedAnswer).dated).toBe(1);
+    db.close();
+  });
+});
+
 describe("recording answers on a copy of the snapshot", () => {
   const dir = mkdtempSync(join(tmpdir(), "flight-answers-"));
   const path = join(dir, "db.sqlite");
@@ -272,5 +394,83 @@ describe("recording answers on a copy of the snapshot", () => {
     }
     const after = getSitemapFlights(db, "UA").map((f) => [f.flight_number, f.changed_at]);
     expect(after).toEqual(before);
+  });
+  test("the job dates by the answer: a stored lead on another leg moves no date", async () => {
+    const app = createApp(db);
+    await app.recordFlightAnswers();
+    const row = db
+      .query("SELECT flight_number, answer FROM flight_page_answers WHERE airline = 'UA' LIMIT 1")
+      .get() as { flight_number: string; answer: string };
+    const elsewhere = { ...JSON.parse(row.answer), firm: ["no", "", "XXX", "YYY"] };
+    db.run(
+      "UPDATE flight_page_answers SET answer = ?, changed_at = ? WHERE airline = 'UA' AND flight_number = ?",
+      [JSON.stringify(elsewhere), 1_700_000_000, row.flight_number]
+    );
+    const pass = (await app.recordFlightAnswers()).find((r) => r.airline === "UA");
+    expect(pass).toMatchObject({ changed: 1, dated: 0 });
+    expect(flightAnswerChanges(db, "UA").get(row.flight_number)).toBe(1_700_000_000);
+  });
+});
+
+// Through createApp's own pass, not recordFlightAnswers with a dateOf picked by
+// the test: app.ts had a datedAnswer of its own (the dated page's answer, now
+// datedPageAnswer), and the pass once handed recordFlightAnswers that one,
+// which stored no dated answer and dated nothing, while every test that gave the helper
+// answer-key's datedAnswer passed.
+describe("the hourly pass, as the server runs it", () => {
+  const db = makeSyntheticDb();
+  afterAll(() => db.close());
+  const departs = unixNow() + 86400;
+  const fly = (tail: string) =>
+    updateFlights(db, tail, [
+      {
+        flight_number: "UA123",
+        departure_airport: "SFO",
+        arrival_airport: "EWR",
+        departure_time: departs,
+        arrival_time: departs + 5 * 3600,
+      },
+    ]);
+  const stored = () =>
+    db
+      .query(
+        "SELECT answer, dated_answer, changed_at FROM flight_page_answers WHERE airline = 'UA' AND flight_number = 'UA123'"
+      )
+      .get() as { answer: string; dated_answer: string | null; changed_at: number | null };
+  const ua = async () =>
+    (await createApp(db).recordFlightAnswers()).find((r) => r.airline === "UA");
+  addPlane(db, "N11111", "Starlink");
+  addPlane(db, "N22222", "Thales");
+
+  test("a first pass stores the dated answer and moves no date", async () => {
+    fly("N11111");
+    expect(await ua()).toMatchObject({ changed: 0, dated: 0 });
+    const row = stored();
+    const firm = JSON.parse(row.answer).firm;
+    expect(firm).toMatchObject(["yes", expect.any(String), "SFO", "EWR"]);
+    expect(JSON.parse(row.dated_answer ?? "null")?.legs).toEqual({
+      "SFO-EWR": [firm[0], firm[1]],
+    });
+    expect(row.changed_at).toBeNull();
+  });
+
+  test("a row from before dated_answer is reseeded without a move", async () => {
+    // As every row stands on the first pass after this fix deploys.
+    db.run("UPDATE flight_page_answers SET dated_answer = NULL");
+    expect(await ua()).toMatchObject({ dated: 0 });
+    expect(stored().dated_answer).not.toBeNull();
+    expect(stored().changed_at).toBeNull();
+  });
+
+  test("the next plane on the same leg turning moves the date", async () => {
+    fly("N22222");
+    updateFlights(db, "N11111", []);
+    const before = unixNow();
+    const pass = await ua();
+    expect(pass).toMatchObject({ changed: 1, dated: 1, turned: ["UA123"] });
+    expect(pass?.sides).toEqual({ UA123: "not" });
+    expect(stored().changed_at).toBeGreaterThanOrEqual(before);
+    expect(flightAnswerChanges(db, "UA").get("UA123")).toBe(stored().changed_at ?? -1);
+    expect(await ua()).toMatchObject({ changed: 0, dated: 0 });
   });
 });

@@ -334,6 +334,33 @@ feature works at all.
       `aircraft_type` only for `VS` and `SK` numbers, and a United, Alaska,
       Qatar or Aer Lingus request is unchanged
 
+## Badge link (new in 2.5.0)
+
+Not yet run on Google Flights. The link, its address and the click staying
+out of the row were tested on made-up cards in Chromium
+(`tests/extension-page.test.ts`, which sets its own listeners on the row and
+on the document); how Google's own result row reacts was not seen.
+
+- [ ] A badged United card: the pointer turns into a hand over the badge, the
+      badge keeps its look (no underline, same colours), and its tooltip ends
+      "See this flight on unitedstarlinktracker.com (opens in a new tab)."
+- [ ] Hover alone opens nothing
+- [ ] Click the badge: one new tab opens on
+      `unitedstarlinktracker.com/check-flight/<flight>/<date>?origin=…&destination=…&utm_source=chrome-extension`,
+      for the card's own date and airports, and the result row does **not**
+      expand or get selected. Try it on a closed and on an expanded card, at
+      the inline badge (window ≥ 1024px) and at the corner badge (narrower)
+- [ ] Middle-click and Cmd/Ctrl-click open a background tab and leave the row
+      alone too
+- [ ] Tab to the badge with the keyboard: a focus ring shows; Enter opens the
+      page; the row doesn't open
+- [ ] The opened page answers for the same flight and leg the badge did
+- [ ] A badged Alaska card opens `alaskastarlinktracker.com/check-flight/…`
+- [ ] Qatar, Aer Lingus, Virgin Atlantic and SAS badges are not links (no hand
+      pointer; a click opens or expands whatever Google's row does)
+- [ ] DevTools → Network on the new tab: the page request carries no
+      `Referer`
+
 ## Qatar (hub endpoint, equipment type)
 
 Qatar's flight numbers come and go with its schedule, so pick them on the day:

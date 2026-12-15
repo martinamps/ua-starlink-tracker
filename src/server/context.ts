@@ -6,6 +6,7 @@
 import type { AirlineConfig, SiteConfig, Tenant } from "../airlines/registry";
 import type { Database, Scope, ScopedReader } from "../database/reader";
 import { createReaderFactory } from "../database/reader";
+import type { SpeedFigures } from "./speed-check";
 
 export type { Database, Scope, ScopedReader };
 export { createReaderFactory };
@@ -36,6 +37,9 @@ export interface RequestContext {
     flightNumber: string,
     date: string
   ) => Map<string, { had: number; didnt: number }>;
+  /** Passengers' onboard speed checks as shown figures, past their sample
+   * gates (server/speed-check.ts). Absent where no app built the context. */
+  speedFigures?: SpeedFigures;
 }
 
 export function tenantScope(tenant: Tenant): Scope {

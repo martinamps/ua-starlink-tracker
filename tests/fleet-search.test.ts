@@ -183,9 +183,174 @@ describe("resolveFleetQuery: types", () => {
       "737 MAX 9",
     ]);
     expect(resolveFleetQuery("zzzz", deps({ types: noMax, listed })).kind).toBe("none");
+    // The hub serves no type pages but draws the same bars, so it names them too.
     expect(resolveFleetQuery("max", deps({ pinned: null, types: [], listed }))).toMatchObject({
-      reason: "no_match",
+      reason: "listed_only",
+      listed: ["737 MAX 8", "737 MAX 9"],
     });
+  });
+
+  // The bars group planes by the type normalizer, so "A320neo" planes sit in
+  // the A320 row; a name the normalizer puts in a row finds that row, though
+  // no page or alias spells it. The hub answered "nothing matches" for it.
+  test("a variant the by-type list groups under a row names that row", () => {
+    const listed = [
+      { label: "A320", family: "A320", names: ["A320", "a320"] },
+      { label: "A321", family: "A321", names: ["A321", "A321"] },
+      { label: "737 MAX 8", family: "B737-MAX8", names: ["737 MAX 8", "b38m"] },
+      { label: "737-800", family: "B737-800", names: ["737-800", "b738"] },
+    ];
+    const hub = deps({ pinned: null, types: [], listed });
+    for (const [q, rows] of [
+      ["a320neo", ["A320"]],
+      ["Airbus A320neo", ["A320"]],
+      ["A320-251N", ["A320"]],
+      ["a20n", ["A320"]],
+      ["a321neo", ["A321"]],
+      ["A21N", ["A321"]],
+    ] as const) {
+      expect(resolveFleetQuery(q, hub), q).toEqual({
+        kind: "none",
+        query: q,
+        reason: "listed_only",
+        listed: [...rows],
+      });
+    }
+    // A two-way name is both rows, never the normalizer's one guess (737-800).
+    const twoRows = [
+      { label: "737-800", family: "B737-800", names: ["737-800"] },
+      { label: "MAX", family: "B737-MAX8", names: ["MAX"] },
+    ];
+    expect(
+      resolveFleetQuery("737-8", deps({ pinned: null, types: [], listed: twoRows }))
+    ).toMatchObject({ reason: "listed_only", listed: ["737-800", "MAX"] });
+    // Bare digits stay a flight or nothing; a row's name it doesn't hold is no match.
+    // A flight, a registration or a phrase with a type's digits in it is not
+    // a variant of that type: it keeps its "nothing matches".
+    const wide = deps({
+      pinned: null,
+      types: [],
+      listed: [
+        ...listed,
+        { label: "717", family: "B717", names: ["717"] },
+        { label: "757", family: "B757", names: ["757"] },
+        { label: "777", family: "B777", names: ["777"] },
+        { label: "787", family: "B787", names: ["787"] },
+      ],
+    });
+    for (const q of [
+      "7378",
+      "a350",
+      "AA777",
+      "AA 777",
+      "DL787",
+      "B6 1717",
+      "B6717",
+      "N717JL",
+      "N787AL",
+      "N757AT",
+      "N7378A",
+      "gate A320",
+      "a320 gate",
+      "A320 to Denver",
+      "my a320neo",
+      "xa320x",
+    ]) {
+      expect(resolveFleetQuery(q, wide), q).toMatchObject({ kind: "none", reason: "no_match" });
+    }
+    // While a variant's own marks still find its row, with or without a
+    // hyphen before the series.
+    for (const [q, row] of [
+      ["777-300er", "777"],
+      ["777300er", "777"],
+      ["a320200", "A320"],
+      ["a321211", "A321"],
+      ["717-200", "717"],
+      ["Boeing 787-10", "787"],
+    ]) {
+      expect(resolveFleetQuery(q, wide), q).toMatchObject({ reason: "listed_only", listed: [row] });
+    }
+  });
+
+  test("a variant of a served type lists its page, never a silent hop", () => {
+    const r = resolveFleetQuery("a320neo", deps());
+    expect(r.kind).toBe("list");
+    if (r.kind !== "list") return;
+    expect(r.hits.map((h) => h.href)).toEqual(["/fleet/a320"]);
+    // A registration with a type's digits is not offered that type's page.
+    for (const q of ["N7378A", "N787AL", "N757AT"]) {
+      expect(resolveFleetQuery(q, deps({ tails: [], tailUrl: () => null })), q).toMatchObject({
+        kind: "none",
+        reason: "no_match",
+      });
+    }
+  });
+
+  // Aegean's code is A3, so its flights 180-219 are spelled like an Airbus
+  // model with a digit after it ("A3201", "A3 210"). Real variants put a
+  // hyphen, a space or a mark there ("A320-251N", "A320 251N", "A320neo").
+  test("an Aegean flight number is not an Airbus type", () => {
+    const listed = [
+      { label: "A319", family: "A319", names: ["A319"] },
+      { label: "A320", family: "A320", names: ["A320"] },
+      { label: "A321", family: "A321", names: ["A321"] },
+      { label: "717", family: "B717", names: ["717"] },
+      { label: "E175", family: "E175", names: ["E175"] },
+    ];
+    const sites = {
+      hub: deps({ pinned: null, types: [], listed }),
+      united: deps({ tails: [], tailUrl: () => null }),
+    };
+    for (const [site, d] of Object.entries(sites)) {
+      for (const q of [
+        "A3201",
+        "A3190",
+        "A3 210",
+        "a3201",
+        "A3 201",
+        "A3 190",
+        "A3200",
+        "A3 200",
+        "A3219",
+        "A3201neo",
+        "B7 17",
+      ]) {
+        expect(resolveFleetQuery(q, d), `${site} ${q}`).toMatchObject({
+          kind: "none",
+          reason: "no_match",
+        });
+      }
+    }
+    for (const [q, row] of [
+      ["a320", "A320"],
+      ["A320", "A320"],
+      ["a320neo", "A320"],
+      ["A 320neo", "A320"],
+      ["Airbus A320neo", "A320"],
+      ["A320-251N", "A320"],
+      ["A320 251N", "A320"],
+      ["a19n", "A319"],
+      ["A321neo", "A321"],
+      ["A321-253NX", "A321"],
+      ["e175", "E175"],
+      ["E-175", "E175"],
+      ["717-200", "717"],
+    ]) {
+      const r = resolveFleetQuery(q, sites.hub);
+      expect(r.kind === "none" ? r.reason : r.kind, q).not.toBe("no_match");
+      expect(JSON.stringify(r), q).toContain(row);
+    }
+    for (const [q, slug] of [
+      ["a320neo", "a320"],
+      ["A321neo", "a321neo"],
+      ["737 MAX 8", "737-max-8"],
+      ["crj200", "crj-200"],
+      ["erj145", "erj-145"],
+    ]) {
+      const r = resolveFleetQuery(q, sites.united);
+      const hrefs = r.kind === "go" ? [r.href] : r.kind === "list" ? r.hits.map((h) => h.href) : [];
+      expect(hrefs, q).toContain(`/fleet/${slug}`);
+    }
   });
 
   test("one type with a page and one without: the page is offered, the other named", () => {
@@ -391,21 +556,55 @@ describe("/fleet?q= on the live router", () => {
 
   // The answer sits right above the by-type bars: whatever the snapshot
   // serves, it never says a type the bars show is unknown.
+  // The hub's bars carry every tracked airline's types, so it is held to this too.
   test("a word naming a type in the bars is never answered 'nothing matches'", async () => {
-    const plain = await (await app.dispatch(req("/fleet", UA))).text();
-    const bars = [...plain.matchAll(/class="truncate text-secondary[^"]*">([^<]+)</g)].map(
-      (m) => m[1]
-    );
-    for (const q of ["max", "787", "Embraer"]) {
-      const named = bars.filter((l) => l.toLowerCase().split(/\s+/).includes(q.toLowerCase()));
-      if (named.length === 0) continue;
-      const res = await get(q);
-      if (res.status === 302) continue;
-      const html = await res.text();
-      const answer = html.match(/id="fleet-search-result".*?<\/(p|div)>/s)?.[0] ?? "";
-      expect(answer).not.toContain("Nothing on this site matches");
-      for (const label of named) expect(answer).toContain(label);
+    for (const site of Object.values(SITES).filter((s) => s.features.fleetPage)) {
+      const host = site.canonicalHost;
+      const plain = await (await app.dispatch(req("/fleet", host))).text();
+      const bars = [...plain.matchAll(/class="truncate text-secondary[^"]*">([^<]+)</g)].map(
+        (m) => m[1]
+      );
+      for (const q of ["max", "787", "Embraer"]) {
+        const named = bars.filter((l) => l.toLowerCase().split(/\s+/).includes(q.toLowerCase()));
+        if (named.length === 0) continue;
+        const res = await get(q, host);
+        if (res.status === 302) continue;
+        const html = await res.text();
+        const answer = html.match(/id="fleet-search-result".*?<\/section>/s)?.[0] ?? "";
+        expect(answer, `${host} ${q}`).not.toContain("Nothing on this site matches");
+        for (const label of named) expect(answer, `${host} ${q}`).toContain(label);
+      }
     }
+  });
+
+  test("a variant spelling of a bar's type finds the bar on every site", async () => {
+    for (const site of Object.values(SITES).filter((s) => s.features.fleetPage)) {
+      const host = site.canonicalHost;
+      const plain = await (await app.dispatch(req("/fleet", host))).text();
+      const bars = new Set(
+        [...plain.matchAll(/class="truncate text-secondary[^"]*">([^<]+)</g)].map((m) => m[1])
+      );
+      for (const [q, bar] of [
+        ["a320neo", "A320"],
+        ["a20n", "A320"],
+        ["a321neo", "A321"],
+      ]) {
+        if (!bars.has(bar)) continue;
+        const res = await get(q, host);
+        if (res.status === 302) continue;
+        const answer =
+          (await res.text()).match(/id="fleet-search-result".*?<\/section>/s)?.[0] ?? "";
+        expect(answer, `${host} ${q}`).not.toContain("Nothing on this site matches");
+        expect(answer, `${host} ${q}`).toContain(bar);
+      }
+    }
+  });
+
+  test("a site with no type pages at all names the bars without promising a page", async () => {
+    const html = await (await get("max", HUB)).text();
+    const answer = html.match(/id="fleet-search-result".*?<\/(p|div)>/s)?.[0] ?? "";
+    if (!answer.includes("Starlink by aircraft type")) return;
+    expect(answer).not.toContain("no page of");
   });
 
   test("no match says so, keeps the page, and stays out of the index", async () => {
@@ -446,6 +645,9 @@ describe("/fleet?q= on the live router", () => {
   });
 
   test("the search adds no route tag", () => {
-    expect(app.routeTags.filter((t) => /search|\?q/.test(t))).toEqual([]);
+    // /opensearch.xml is the address-bar search's description (opensearch.test.ts), not this search.
+    expect(app.routeTags.filter((t) => t !== "/opensearch.xml" && /search|\?q/.test(t))).toEqual(
+      []
+    );
   });
 });

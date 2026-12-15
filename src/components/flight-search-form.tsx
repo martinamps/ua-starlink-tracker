@@ -27,12 +27,16 @@ import {
   siteAirline,
 } from "../airlines/registry";
 import { RETIRED_CODE_NOTES } from "../airlines/untracked-airline";
+import { SHIP_NUMBER_AIRLINES, regionalCodeAirlines } from "../server/typed-dead-ends";
 import { ClientScriptTag, TOGGLE_CHIP, buttonClass } from "./layout";
 
 /** The form's input look, for `extra` fields (a select) that must match it. */
 export const FIELD_CLASS =
   "w-full min-w-0 min-h-11 rounded border border-neutral bg-base px-3 py-2 text-base text-primary placeholder-muted focus:border-accent focus:outline-none sm:text-sm";
 const LABEL = "mb-1 block text-xs text-muted";
+/** rem in a container query follows the root font size, so this only fires
+ * when large text leaves the date field too narrow for its own digits. */
+const DATE_NARROW = "@max-[9rem]:px-1.5 @max-[9rem]:[&::-webkit-calendar-picker-indicator]:hidden";
 
 /** The day chips before the date field: the browser sets the date from the
  * viewer's own calendar (src/client/flight-search.ts), so with scripts off
@@ -96,6 +100,20 @@ function checkPagesByAirline(): Record<string, { url: string; site: string }> {
   return pages;
 }
 
+/** Regional airline code → the airlines it flies for, by name as
+ * checkPagesByAirline keys them; and the airlines whose planes carry ship
+ * numbers. The hub box sends such numbers to the airline's check page
+ * (readOtherNumber), which reads them as its own box does. */
+function otherNumbers(): { regional: Record<string, string[]>; ships: string[] } {
+  const airlines = hubLookupAirlines();
+  const name = (code: string) => airlines.find((a) => a.code === code)?.name ?? code;
+  const regional = Object.fromEntries(
+    Object.entries(regionalCodeAirlines(airlines)).map(([code, flyFor]) => [code, flyFor.map(name)])
+  );
+  const ships = airlines.filter((a) => SHIP_NUMBER_AIRLINES.includes(a.code)).map((a) => a.name);
+  return { regional, ships };
+}
+
 export function FlightSearchForm({
   site,
   id,
@@ -112,6 +130,8 @@ export function FlightSearchForm({
   extra,
   className = "",
   withScript = true,
+  flownAirports,
+  notePrinted,
 }: {
   site: SiteConfig;
   /** Prefix for element ids; tests and analytics key on `${id}`. */
@@ -138,6 +158,13 @@ export function FlightSearchForm({
   className?: string;
   /** Off when the page ships a bundle that already includes the form behavior. */
   withScript?: boolean;
+  /** check-any only: codes only the register places that an airline we track
+   * flies (hubFlownAirports), so "SEA CDV" reads as a route. */
+  flownAirports?: readonly string[];
+  /** check-any only: a retired code's note the page already prints beside the
+   * form (Hawaiian's hub box, above the field), so the answer doesn't print
+   * it a second time under the verdict. */
+  notePrinted?: string;
 }) {
   const cfg = site.scope !== "ALL" ? siteAirline(site) : null;
   const label = hideLabels ? "sr-only" : LABEL;
@@ -157,13 +184,22 @@ export function FlightSearchForm({
   // The API answer for an HA number is pinned byte for byte, so the page says
   // which number to use instead.
   const numberNotes =
-    mode === "check-any" && answer === "tracked" ? JSON.stringify(RETIRED_CODE_NOTES) : undefined;
+    mode === "check-any" && answer === "tracked"
+      ? JSON.stringify(
+          Object.fromEntries(
+            Object.entries(RETIRED_CODE_NOTES).filter(([, note]) => note !== notePrinted)
+          )
+        )
+      : undefined;
   // The airlines /api/check-any-flight answers, by name: its "not tracked"
   // error lists them by code, which the page writes out.
   const trackedAirlines =
     mode === "check-any" ? JSON.stringify(hubLookupAirlines().map((a) => a.shortName)) : undefined;
   const typeExamples =
     mode === "check-any" && answer === "tracked" ? JSON.stringify(typeExamplesByCode()) : undefined;
+  // Their pages are the airline sites' check pages, which only a tracked
+  // answer links (checkPages).
+  const others = mode === "check-any" && answer === "tracked" ? otherNumbers() : null;
   return (
     <>
       <form
@@ -178,6 +214,11 @@ export function FlightSearchForm({
         data-number-notes={numberNotes}
         data-tracked-airlines={trackedAirlines}
         data-type-examples={typeExamples}
+        data-regional-codes={others ? JSON.stringify(others.regional) : undefined}
+        data-ship-airlines={others ? JSON.stringify(others.ships) : undefined}
+        data-flown-airports={
+          mode === "check-any" && flownAirports?.length ? flownAirports.join(" ") : undefined
+        }
         data-prefill-date={prefillDate ? "" : undefined}
         className={`flex gap-3 sm:flex-row sm:items-end ${pairDate ? "flex-wrap items-end" : "flex-col"} ${className}`}
       >
@@ -228,12 +269,15 @@ export function FlightSearchForm({
               Date
             </label>{" "}
             {/* Three to a row while each holds 4rem ("Tomorrow" in its chip),
-                fewer under a large font, so a word never spills its chip. */}
+                fewer under a large font, so a word never spills its chip. On
+                a phone each chip is a 44px target, 8px from the date field
+                under it: at 32px, 6px above the field, a thumb aimed at Other
+                day could open the date picker instead. */}
             {dayChips && (
               <fieldset
                 id={`${id}-days`}
                 data-day-chips=""
-                className="mb-1.5 grid grid-cols-[repeat(auto-fit,minmax(min(4rem,100%),1fr))] gap-1 [@media(scripting:none)]:hidden"
+                className="mb-1.5 grid grid-cols-[repeat(auto-fit,minmax(min(4rem,100%),1fr))] gap-1 max-sm:mb-2 [@media(scripting:none)]:hidden"
               >
                 <legend className="sr-only">Day</legend>{" "}
                 {DAY_CHIPS.map(([day, text]) => (
@@ -242,7 +286,7 @@ export function FlightSearchForm({
                       type="button"
                       data-day={day}
                       aria-pressed={pressedAtLoad === day ? "true" : "false"}
-                      className={TOGGLE_CHIP}
+                      className={`${TOGGLE_CHIP} max-sm:min-h-11`}
                     >
                       {text}
                     </button>{" "}
@@ -250,14 +294,21 @@ export function FlightSearchForm({
                 ))}
               </fieldset>
             )}{" "}
-            <input
-              type="date"
-              id={`${id}-date`}
-              name="date"
-              defaultValue={date}
-              required={mode === "check-any" || requireDate}
-              className={FIELD_CLASS}
-            />
+            {/* At twice the text size on a 360px phone the year was cut off:
+                the field held 164px for a date that needs 174px, with the
+                calendar mark on top. Where the field is narrower than 9rem
+                (at normal size it is 11rem or wider) it gives up the mark,
+                which a tap on the field replaces, and some side padding. */}
+            <div className="@container">
+              <input
+                type="date"
+                id={`${id}-date`}
+                name="date"
+                defaultValue={date}
+                required={mode === "check-any" || requireDate}
+                className={`${FIELD_CLASS} ${DATE_NARROW}`}
+              />
+            </div>
           </div>
         )}{" "}
         {extra}{" "}

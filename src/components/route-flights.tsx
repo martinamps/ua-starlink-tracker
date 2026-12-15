@@ -76,7 +76,8 @@ export function RouteFlightsSection({
               className={`${FIELD_CLASS} mt-1 sm:w-auto`}
             />
           </label>{" "}
-          <button type="submit" className={buttonClass("secondary", "sm")}>
+          {/* On a phone the button is as tall as the 44px field beside it. */}
+          <button type="submit" className={`${buttonClass("secondary", "sm")} max-sm:min-h-11`}>
             Filter
           </button>{" "}
           {board.date && (

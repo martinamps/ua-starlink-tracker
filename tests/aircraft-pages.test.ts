@@ -1641,7 +1641,13 @@ describe("tenant isolation", () => {
   test("the hub serves, links and advertises no type pages", async () => {
     expect((await get("/fleet/737-800", HUB)).status).toBe(404);
     for (const p of ["/sitemap.xml", "/llms.txt", "/fleet"]) {
-      expect(await (await get(p, HUB)).text(), p).not.toContain("/fleet/");
+      // The registry's rows may link a tail to its page on the airline's own
+      // site; no other path under /fleet/ belongs on the hub.
+      const body = (await (await get(p, HUB)).text()).replace(
+        new RegExp(`https://(${UA}|${AS})/fleet/N[A-Z0-9]+"`, "g"),
+        ""
+      );
+      expect(body, p).not.toContain("/fleet/");
     }
   });
 

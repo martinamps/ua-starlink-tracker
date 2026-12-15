@@ -21,6 +21,7 @@ import {
 } from "../airlines/registry";
 import { type RolloutFact, formatFactDate } from "../airlines/rollout-facts";
 import { MIN_INSTALLS_FOR_PACE } from "../outlook/pace";
+import { type SpeedFigure, speedMethodHref } from "../server/speed-check";
 import type { AircraftTypePageData, AircraftVerdictKind, WifiProvider } from "../types";
 import type { AircraftSpec } from "../utils/aircraft-specs";
 import { article } from "../utils/grammar";
@@ -56,6 +57,7 @@ import {
   paceBlocks,
   targetSentence,
 } from "./outlook-copy";
+import { SpeedFigureLine } from "./speed-figure";
 import { tailHref } from "./tail-link";
 import { capitalize, fmt, shortDate } from "./ui/format";
 
@@ -88,6 +90,8 @@ interface AircraftTypePageProps {
   outlook?: TypeOutlookRef | null;
   /** One sentence for each fleet-wide target whose day is over. */
   targetNotes?: readonly string[];
+  /** Passengers' onboard speed checks on this type, once past their gate. */
+  speed?: SpeedFigure | null;
 }
 
 const VERDICT_CLASS: Record<AircraftVerdictKind, string> = {
@@ -636,6 +640,7 @@ export default function AircraftTypePage({
   spec,
   outlook = null,
   targetNotes,
+  speed = null,
 }: AircraftTypePageProps) {
   const airline = tenantCopy(data.airline).airline;
   const target = targetFact(facts, def.slug);
@@ -694,6 +699,16 @@ export default function AircraftTypePage({
                 className="mt-3"
               />
             )}
+          </section>
+        )}{" "}
+        {speed && (
+          <section className={CARD}>
+            <h2 className={H2_CARD}>Passengers' speed checks</h2>{" "}
+            <SpeedFigureLine
+              figure={speed}
+              subject={`${airline}'s ${def.short} planes`}
+              methodHref={speedMethodHref(site)}
+            />
           </section>
         )}{" "}
         <PaceSection def={def} outlook={outlook} airline={airline} />{" "}

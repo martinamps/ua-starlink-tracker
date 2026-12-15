@@ -138,8 +138,14 @@ function starlinkRun(obs: readonly FirstReadObservation[]): number {
  * since a read of "no Wi-Fi" neither confirms nor ends it, and after older
  * reads of another provider it takes three Starlink reads to settle.
  */
-export function firstReadNote(readAtSec: number, site = "united.com"): string {
-  const day = new Date(readAtSec * 1000).toISOString().slice(0, 10);
+export function firstReadNote(
+  readAtSec: number,
+  site = "united.com",
+  /** The read's day (YYYY-MM-DD); UTC unless the row dates by another clock,
+   * as one telling a fit line's dates does (shopExitDay). */
+  dayOf: (sec: number) => string = (sec) => new Date(sec * 1000).toISOString().slice(0, 10)
+): string {
+  const day = dayOf(readAtSec);
   return `Counted on two sources: the community fleet sheet lists this aircraft with Starlink, and our check of ${site} read Starlink on ${day}. Our checks have not settled it yet: if a later check names another provider, or the sheet drops the listing, the count is taken back.`;
 }
 

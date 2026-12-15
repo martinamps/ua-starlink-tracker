@@ -1,7 +1,12 @@
 import type React from "react";
 import { AIRLINES, type SiteConfig, programmeExclusionCaveat } from "../airlines/registry";
 import { formatFactDate, rolloutTimeline } from "../airlines/rollout-facts";
-import type { InstallRateStats, TargetProjection, TargetVerdict } from "../utils/install-rate";
+import {
+  type InstallRateStats,
+  MIN_PROJECTED_PACE,
+  type TargetProjection,
+  type TargetVerdict,
+} from "../utils/install-rate";
 import {
   CumulativeInstallsChart,
   MonthlyInstallsBars,
@@ -20,6 +25,7 @@ import type { Link } from "./layout";
 import { EYEBROW, PANEL, PageHeader, PageShell, SECTION, StatInline } from "./layout";
 import { MonthAccountLinks, type MonthSummary } from "./month-account-links";
 import {
+  byDay,
   citedStanding,
   deadlineWords,
   reachedSince,
@@ -92,7 +98,12 @@ export function targetStatus(
   shortName: string
 ): string {
   const { over } = p;
-  const due = `${over ? "Was due" : "Due"} ${formatFactDate(p.target.deadline)}`;
+  // Where the airline's own words are stored, the day is our reading of
+  // them (byDay), and the words follow on the row.
+  const day = formatFactDate(p.target.deadline);
+  const due = p.target.statedWords
+    ? `${over ? "Was due" : "Due"} ${byDay(p.target, day)}`
+    : `${over ? "Was due" : "Due"} ${day}`;
   // equipped is a live row count and total a separately scraped meta value;
   // mid-reconcile they can disagree, and nothing is projected from that.
   if (p.rosterDisagrees) return `${due} · no projection (fleet counts out of sync)`;
@@ -157,13 +168,16 @@ function TargetRow({
         <p className="mt-1 text-xs text-muted">
           {p.derivedFromStated && p.target.statedFleet
             ? `${fmt(p.targetCount)} is ${probLabel(p.target.fractionOfTracked ?? 1).toLowerCase()} of the ${fmt(p.derivedFrom)} aircraft ${shortName}'s ${p.target.statedFleet.basis} implies.`
-            : p.target.fractionOfTracked === 1
-              ? `Fleet size is our count, not ${shortName}'s.${exclusionNote ? ` ${exclusionNote}` : ""}`
-              : `${fmt(p.targetCount)} is ${probLabel(p.target.fractionOfTracked ?? 1).toLowerCase()} of our count of ${fmt(p.derivedFrom)}, not ${shortName}'s figure.`}
+            : p.scope.chart
+              ? `${fmt(p.targetCount)} is ${probLabel(p.target.fractionOfTracked ?? 1).toLowerCase()} of the ${fmt(p.derivedFrom)} aircraft on ${p.scope.label}.`
+              : p.target.fractionOfTracked === 1
+                ? `Fleet size is our count, not ${shortName}'s.${exclusionNote ? ` ${exclusionNote}` : ""}`
+                : `${fmt(p.targetCount)} is ${probLabel(p.target.fractionOfTracked ?? 1).toLowerCase()} of our count of ${fmt(p.derivedFrom)}, not ${shortName}'s figure.`}
         </p>
       )}
       <p className="mt-1 text-xs text-muted">
-        Stated {formatFactDate(p.target.statedOn)} ·{" "}
+        Stated {formatFactDate(p.target.statedOn)}
+        {p.target.statedWords ? `: "${p.target.statedWords}"` : null} ·{" "}
         <a
           href={p.target.source.url}
           target="_blank"
@@ -175,6 +189,18 @@ function TargetRow({
       </p>
     </li>
   );
+}
+
+/** With no pace to carry, the targets still open get no call; one whose day
+ * is over, or that is met, keeps its own row's pill ("Date passed",
+ * "Reached"), so "no target is called" is said only where none has one:
+ * " and no target is called yet", " and no target still ahead is called
+ * yet", or nothing where every target has its pill. */
+export function withUncalled(joiner: string, stats: InstallRateStats): string {
+  const open = stats.projections.filter((p) => p.verdict === "no_data").length;
+  if (open === 0) return "";
+  if (open === stats.projections.length) return `${joiner} no target is called yet`;
+  return `${joiner} no target still ahead is called yet`;
 }
 
 function AirlineSection({ a }: { a: AirlineInstallRate }) {
@@ -206,12 +232,29 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
         {stats.rosterDisagrees || a.headlineParts ? "" : ` (${pct(stats.equipped, stats.total)})`}{" "}
         have Starlink.
         {a.headlineParts && ` That is ${a.headlineParts}.`}
+        {stats.chartCount && (
+          <>
+            {" "}
+            {stats.chartCount.per}'s own chart of {formatFactDate(stats.chartCount.asOf)} counts{" "}
+            <StatInline n={stats.chartCount.connected} /> of {fmt(stats.chartCount.total)}, aircraft
+            no source names by tail included; the targets below are measured on it.
+            {stats.paceMonthly === null &&
+              ` We hold no earlier chart of ${stats.chartCount.per}'s from one to four months before it, so no pace is measured${withUncalled(" and", stats)}.`}
+            {stats.paceBasis &&
+              stats.paceMonthly !== null &&
+              stats.paceMonthly < MIN_PROJECTED_PACE &&
+              ` ${stats.paceBasis.per}'s count changed by under half an aircraft a month between ${paceWindowText(stats)}, too little to carry forward${withUncalled(", so", stats)}.`}
+          </>
+        )}
         {/* With a target, the pace sits in the bullets below; say it once. */}
         {stats.paceMonthly !== null && !gap && !closing && (
           <>
             {" "}
-            Installs have averaged about <StatInline n={Math.round(stats.paceMonthly)} /> a month
-            over {paceWindowText(stats)}.
+            {stats.paceBasis
+              ? `${stats.paceBasis.per}'s count has risen`
+              : "Installs have averaged"}{" "}
+            about <StatInline n={Math.round(stats.paceMonthly)} /> a month{" "}
+            {stats.paceBasis ? "between" : "over"} {paceWindowText(stats)}.
           </>
         )}
       </p>
@@ -301,14 +344,21 @@ function AirlineSection({ a }: { a: AirlineInstallRate }) {
 function singleDek(a: AirlineInstallRate): string {
   const gap = nearestPaceGap(a.stats);
   const [closing] = closingTargets(a.stats);
+  // A pace off the airline's own charts is its count rising, said as its own.
+  const installing = (n: number) =>
+    a.stats.paceBasis
+      ? `By ${a.shortName}'s own charts, it is installing about ${fmt(n)} aircraft a month.`
+      : `${a.shortName} is installing about ${fmt(n)} aircraft a month.`;
   if (closing && a.stats.paceMonthly !== null) {
-    return `${a.shortName} is installing about ${fmt(a.stats.paceMonthly)} aircraft a month. ${fmt(closing.targetCount)} by ${formatFactDate(closing.target.deadline)} is ${fmt(closing.remaining)} away.`;
+    return `${installing(a.stats.paceMonthly)} ${fmt(closing.targetCount)} ${byDay(closing.target, formatFactDate(closing.target.deadline))} is ${fmt(closing.remaining)} away.`;
   }
   if (gap) {
-    return `${a.shortName} is installing about ${fmt(gap.actual)} aircraft a month. ${fmt(gap.target.targetCount)} by ${formatFactDate(gap.target.target.deadline)} needs ${fmt(gap.needed)} a month.`;
+    return `${installing(gap.actual)} ${fmt(gap.target.targetCount)} ${byDay(gap.target.target, formatFactDate(gap.target.target.deadline))} needs ${fmt(gap.needed)} a month.`;
   }
   if (a.stats.paceMonthly !== null) {
-    return `${a.shortName} is installing Starlink on about ${fmt(a.stats.paceMonthly)} aircraft a month.`;
+    return a.stats.paceBasis
+      ? installing(a.stats.paceMonthly)
+      : `${a.shortName} is installing Starlink on about ${fmt(a.stats.paceMonthly)} aircraft a month.`;
   }
   return `How fast ${a.name} is installing Starlink, against its stated targets.`;
 }
@@ -325,7 +375,7 @@ function wholeFleetTarget(stats: InstallRateStats): TargetProjection | null {
 /** Airlines whose sentence below was read against the target's own source.
  * The sentence joins a deadline, a programme name and "free" from three places
  * in the registry, so it is only as true as that reading: Alaska's target page
- * says "by 2027" and names no programme, and a later Alaska statement says
+ * says "by 2027" and names no programme, and a later blog report says
  * "early 2027". An airline joins this list with a sentence its sources carry. */
 const WHEN_ANSWER_AIRLINES: ReadonlySet<string> = new Set(["UA"]);
 
@@ -457,9 +507,12 @@ export default function InstallRatePage({
 
       <section className={SECTION}>
         <p className="text-center text-xs text-muted">
-          Pace is the average of the last full months, named beside each figure. A month given for a
-          target is that pace carried forward unchanged, not a forecast: no finish date of ours has
-          been tested against past installs.
+          Pace is the average of the last full months, named beside each figure
+          {airlines.some((a) => a.stats.paceBasis)
+            ? "; where it is an airline's own count, that count's rise between two of its charts, named beside it"
+            : ""}
+          . A month given for a target is that pace carried forward unchanged, not a forecast: no
+          finish date of ours has been tested against past installs.
           {site.features.methodologyPage && (
             <>
               {" "}

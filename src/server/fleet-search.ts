@@ -7,10 +7,21 @@
  * A word out of a type's name ("max", "neo") is such a list, of the types it
  * names.
  *
+ * A route ("SFO EWR", "sfo to ewr", "KSFO-KEWR") or an airport typed here,
+ * which matches nothing above, goes where the site answers it (deps.place),
+ * and one the site has no flights for is said plainly. So does a ship number
+ * ("#3237", "ship 3237"; deps.ship), read first, since its digits alone
+ * would be a flight.
+ *
  * Only our own paths come out of here, built from what matched — never the
  * query — so the box cannot be turned into an open redirect.
  */
-import { type AircraftPageDef, ambiguousAircraftPages } from "../airlines/aircraft-pages";
+import { normalizeAircraftType } from "../airlines/aircraft-families";
+import {
+  type AircraftPageDef,
+  ambiguousAircraftPages,
+  ambiguousTypeFamilies,
+} from "../airlines/aircraft-pages";
 import {
   CANONICAL_FLIGHT_PERMALINK,
   canonicalFlightFor,
@@ -22,6 +33,7 @@ import {
   stripFlightNumberZeros,
 } from "../airlines/flight-number";
 import type { AirlineConfig } from "../airlines/registry";
+import { operatorFlight } from "./typed-dead-ends";
 
 /** Longer than any tail, type name or flight number we answer for. */
 export const FLEET_QUERY_MAX = 40;
@@ -46,12 +58,23 @@ export type FleetSearchResult =
       listed?: string[];
     }
   | { kind: "none"; query: string; reason: "empty" | "too_long" | "no_match" }
-  | { kind: "none"; query: string; reason: "listed_only"; listed: string[] };
+  | {
+      kind: "none";
+      query: string;
+      reason: "place";
+      /** What the text was read as, and its codes (IATA) for the sentence. */
+      place: "route" | "airport";
+      codes: string[];
+    }
+  | { kind: "none"; query: string; reason: "listed_only"; listed: string[] }
+  | { kind: "none"; query: string; reason: "ship"; ship: string };
 
 /** A row of /fleet's by-type list: its label, and every name it goes by. */
 export interface ListedType {
   label: string;
   names: readonly string[];
+  /** The family key the list groups the row's planes by. */
+  family?: string;
 }
 
 export interface FleetSearchDeps {
@@ -70,6 +93,31 @@ export interface FleetSearchDeps {
   tails: readonly string[];
   /** Where a listed tail's answer is. */
   listedTailHref: (tail: string) => string;
+  /** A route or an airport the text reads as, and where this host answers
+   * it (an address built from the codes, never the text); null for neither. */
+  place?: (typed: string) => FleetPlace | null;
+  /** A ship number the text reads as, and its plane's answer here (href
+   * null when no plane carries it); null when the text is none. */
+  ship?: (typed: string) => { ship: string; href: string | null } | null;
+}
+
+export type FleetPlace =
+  | { kind: "go"; href: string }
+  | { kind: "none"; place: "route" | "airport"; codes: string[] };
+
+/** Read only once nothing else matched: a code is never a type, tail or
+ * flight that was found. */
+function placeAnswer(q: string, deps: FleetSearchDeps): FleetSearchResult | null {
+  const place = deps.place?.(q);
+  if (!place) return null;
+  if (place.kind === "go") return { kind: "go", href: place.href };
+  return {
+    kind: "none",
+    query: echoFleetQuery(q),
+    reason: "place",
+    place: place.place,
+    codes: place.codes,
+  };
 }
 
 const compact = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -135,14 +183,92 @@ function looseMatcher(q: string): ((name: string, names: readonly string[]) => b
   };
 }
 
-/** The by-type list's names, with no page here, that the query names. */
+/** The by-type list's names, with no page here, that the query names. The
+ * hub has no type pages but draws the bars too, so it is not left out. */
 function listedTypeHits(q: string, deps: FleetSearchDeps): string[] {
-  if (!deps.pinned || !deps.listed?.length) return [];
+  if (!deps.listed?.length) return [];
   const key = compact(q);
   const match = looseMatcher(q);
   return deps.listed
     .filter((t) => t.names.some((n) => compact(n) === key) || (match?.(t.label, t.names) ?? false))
     .map((t) => t.label);
+}
+
+/** Airbus's ICAO codes for the neo (A19N, A20N, A21N), as the names the type
+ * normalizer reads; it knows A21N alone. */
+const AIRBUS_NEO_CODE = /^a(19|20|21)n$/;
+
+/**
+ * A typed text shaped as a type's name, maker aside, with its spaces taken
+ * out: the model first ("a320", "737", "e175", "crj"), then only a variant's
+ * marks ("-251n", "neo", "max 8", "-900er", "lr"); null otherwise. The
+ * normalizer finds a type anywhere in a string, so without this a flight
+ * ("AA777", "B6 1717"), a registration ("N717JL", "N7378A") or a phrase
+ * ("gate A320") would light a row instead of hearing that nothing matches.
+ *
+ * The model is read as typed: a space among its digits, or a digit straight
+ * after it that does not start a three-digit series, makes it a flight.
+ * Aegean is A3 and at most four digits, so "A3201" and "A3 210" are its
+ * flights; a variant puts a hyphen, a space, a mark or a whole series after
+ * the model ("A320-251N", "A320 251N", "A320neo", "a320200", "777300er").
+ */
+const TYPE_MODEL =
+  /^(?:(?:a ?\d{3}|a ?\d\dn|(?:b ?)?7\d7|e[- ]?\d{3})(?!\d(?!\d{2}(?!\d)))|emb|erj|crj)/;
+const TYPE_MARKS = /^(?:[-\d]|neo|ceo|max|er|lr|sc|nx|x|n)*$/;
+const unspaced = (s: string) => s.replace(/\s+/g, "");
+
+function typeShape(q: string): string | null {
+  const typed = q.toLowerCase().trim().replace(MAKERS, "").trimStart();
+  const model = typed.match(TYPE_MODEL)?.[0];
+  if (!model) return null;
+  return TYPE_MARKS.test(unspaced(typed.slice(model.length))) ? unspaced(typed) : null;
+}
+
+/** The families the type normalizer puts a typed name in: the rule that sorts
+ * planes into the by-type rows, so "A320neo" is the A320 row's. A two-way name
+ * is both families; bare digits are a flight or a model, never a variant. */
+function typedFamilies(q: string): readonly string[] {
+  if (/^\d+$/.test(q)) return [];
+  const twoWay = ambiguousTypeFamilies(q.toLowerCase().replace(/\s+/g, "-"));
+  if (twoWay.length) return twoWay;
+  const shape = typeShape(q);
+  if (!shape) return [];
+  const family = normalizeAircraftType(
+    AIRBUS_NEO_CODE.test(shape) ? shape.replace(AIRBUS_NEO_CODE, "a3$1neo") : shape
+  );
+  return family === "other" || family === "unknown" ? [] : [family];
+}
+
+/**
+ * A variant no page or alias spells ("A320neo", "A20N", "A320-251N") names the
+ * row its planes are grouped in, and that row's page where there is one. Only
+ * reached when nothing else matched, so an answer that found anything before
+ * is unchanged; always a list or a note, never a redirect.
+ */
+function variantAnswer(q: string, deps: FleetSearchDeps): FleetSearchResult | null {
+  const families = typedFamilies(q);
+  if (families.length === 0) return null;
+  const hits: FleetSearchHit[] = deps.pinned
+    ? deps.types
+        .filter((d) => families.includes(d.family))
+        .map((d) => ({ kind: "type", href: `/fleet/${d.slug}`, label: d.name }))
+    : [];
+  const listed = (deps.listed ?? [])
+    .filter((t) => t.family !== undefined && families.includes(t.family))
+    .map((t) => t.label);
+  if (hits.length > 0) {
+    return {
+      kind: "list",
+      query: q,
+      hits,
+      partial: false,
+      total: hits.length,
+      ...(listed.length ? { listed } : {}),
+    };
+  }
+  return listed.length > 0
+    ? { kind: "none", query: echoFleetQuery(q), reason: "listed_only", listed }
+    : null;
 }
 
 function flightHit(q: string, deps: FleetSearchDeps): FleetSearchHit | null {
@@ -154,6 +280,13 @@ function flightHit(q: string, deps: FleetSearchDeps): FleetSearchHit | null {
   // airline's site another airline's flight by its two-letter code, which
   // /check-flight answers by saying where to ask. A wider guess reads type
   // names and registrations as flights (E175 as "E1 75", N12345 as "N1 2345").
+  // A regional airline's own code for the site's flight (G74174, SKW5212)
+  // goes as typed: /check-flight reads it.
+  const operated = !own && deps.pinned ? operatorFlight(deps.pinned, q) : null;
+  if (operated) {
+    const [spelled] = operated.spellings;
+    return { kind: "flight", href: `/check-flight/${spelled}`, label: spelled };
+  }
   const fn =
     own ??
     (deps.pinned
@@ -215,6 +348,12 @@ export function resolveFleetQuery(raw: string, deps: FleetSearchDeps): FleetSear
   if (!q) return { kind: "none", query: "", reason: "empty" };
   if (q.length > FLEET_QUERY_MAX)
     return { kind: "none", query: echoFleetQuery(q), reason: "too_long" };
+  const ship = deps.ship?.(q);
+  if (ship) {
+    return ship.href
+      ? { kind: "go", href: ship.href }
+      : { kind: "none", query: echoFleetQuery(q), reason: "ship", ship: ship.ship };
+  }
 
   const types = typeHits(q, deps);
   const tails = tailHits(q, deps);
@@ -252,5 +391,8 @@ export function resolveFleetQuery(raw: string, deps: FleetSearchDeps): FleetSear
       total: tails.total ?? tails.partial.length,
     };
   }
-  return { kind: "none", query: echoFleetQuery(q), reason: "no_match" };
+  return (
+    variantAnswer(q, deps) ??
+    placeAnswer(q, deps) ?? { kind: "none", query: echoFleetQuery(q), reason: "no_match" }
+  );
 }

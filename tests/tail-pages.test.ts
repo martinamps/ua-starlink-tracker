@@ -542,9 +542,20 @@ describe("links into the family", () => {
     }
   });
 
-  test("a host without tail pages keeps the registry on FlightAware", async () => {
+  test("the hub's registry links each tail to its page on the airline's own site", async () => {
     const body = await (await get("/fleet", SITES.airline.canonicalHost)).text();
+    // The hub serves no tail page, so never a relative one.
     expect(body).not.toMatch(/href="\/fleet\/N[A-Z0-9]+"/);
+    expect(body).toContain(`id="t-N1VER" href="https://${UA}/fleet/N1VER"`);
+    expect(body).toContain(`id="t-N7AS" href="https://${SITES.alaska.canonicalHost}/fleet/N7AS"`);
+    expect(body).not.toContain("flightaware.com/live/flight/N1VER");
+    expect((await get("/fleet/N1VER", UA)).status).toBe(200);
+    expect((await get("/fleet/N7AS", SITES.alaska.canonicalHost)).status).toBe(200);
+  });
+
+  test("the hub's find box lists a partial match at the tail's own page", async () => {
+    const body = await (await get("/fleet?q=N1V", SITES.airline.canonicalHost)).text();
+    expect(body).toContain(`https://${UA}/fleet/N1VER`);
   });
 
   test("a flight answer links the listed plane only where the host has tail pages", () => {

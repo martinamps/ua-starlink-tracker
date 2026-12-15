@@ -6,7 +6,7 @@
  */
 import { buildAirlineFlightNumberVariants } from "../airlines/flight-number";
 import type { AirlineConfig } from "../airlines/registry";
-import type { RouteNext } from "../client/flight-answer";
+import type { RouteDropped, RouteNext } from "../client/flight-answer";
 import { probTier } from "../components/ui/format";
 import type { ScopedReader } from "../database/reader";
 import { unixNow } from "../database/sql/windows";
@@ -64,7 +64,8 @@ function likelyOnRoute(
  * The routes a dated answer may name, each with its likely flights other
  * than the one asked. `answered` is the route the answer's own plane flies,
  * when it names one; `lead` the page's own route. A route with none is left
- * out, and so the card draws no line for it.
+ * out, and so the card draws no line for it; `dropped` keeps it, with why,
+ * for the answer's view count alone.
  */
 export function routeNextFor(
   cfg: AirlineConfig,
@@ -73,10 +74,11 @@ export function routeNextFor(
   date: string,
   routes: { answered?: Pair | null; lead?: Pair | null },
   nowSec = unixNow()
-): RouteNext[] {
+): { next: RouteNext[]; dropped: RouteDropped[] } {
   const own = new Set(buildAirlineFlightNumberVariants(cfg, flightNumber));
   const day = routeBoardDateOk(date, nowSec) ? date : null;
   const out: RouteNext[] = [];
+  const dropped: RouteDropped[] = [];
   const pairs: Array<Pair & { lead: boolean }> = [];
   const add = (p: Pair | null | undefined, lead: boolean) => {
     if (!p || p.origin === p.destination) return;
@@ -86,10 +88,23 @@ export function routeNextFor(
   };
   add(routes.answered, false);
   add(routes.lead, true);
+  const drop = (pair: Pair & { lead: boolean }, why: RouteDropped["why"]) =>
+    dropped.push({
+      origin: pair.origin,
+      destination: pair.destination,
+      ...(pair.lead ? { lead: true as const } : {}),
+      why,
+    });
   for (const pair of pairs) {
-    if (!reader.routeHasData(pair.origin, pair.destination)) continue;
+    if (!reader.routeHasData(pair.origin, pair.destination)) {
+      drop(pair, "unlisted");
+      continue;
+    }
     const flights = likelyOnRoute(cfg, reader, pair, day, nowSec).filter((f) => !own.has(f.fn));
-    if (flights.length === 0) continue;
+    if (flights.length === 0) {
+      drop(pair, "none_likely");
+      continue;
+    }
     out.push({
       origin: pair.origin,
       destination: pair.destination,
@@ -98,5 +113,5 @@ export function routeNextFor(
       flights,
     });
   }
-  return out;
+  return { next: out, dropped };
 }

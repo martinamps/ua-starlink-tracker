@@ -12,6 +12,7 @@ import {
 } from "../client/flight-answer";
 import { type AnswerKind, answerKind } from "../client/view-count";
 import type { PopularFlight } from "../database/database";
+import type { RouteLineMiss } from "../observability/view-words";
 import type { ReportLeg } from "../server/flown-report";
 import { SEATBACK_LIVE_TV_COPY } from "../utils/aircraft-specs";
 import { toIata } from "../utils/airport-code";
@@ -29,6 +30,7 @@ import { SWAP_CAVEAT, firmAnswer, firmLead, unheldDateHref } from "./check-fligh
 import { type FlightScoreFigures, FlightScoreLine } from "./check-flight/flight-score";
 import { FlownAnswerPanel, NotWorkingNote } from "./check-flight/flown-answer";
 import { FlownReportPanel } from "./check-flight/flown-report";
+import { LatestFlights, oddsWeighAll } from "./check-flight/latest-flights";
 import { PlaneSwapNote } from "./check-flight/plane-swap";
 import type {
   DatedAnswer,
@@ -50,7 +52,14 @@ import {
   Section,
   SectionTitle,
 } from "./layout";
-import { lowerFirst, monthDay, wholeDates, zonedDeparture, zonedIsoDate } from "./ui/format";
+import {
+  longDate,
+  lowerFirst,
+  monthDay,
+  wholeDates,
+  zonedDeparture,
+  zonedIsoDate,
+} from "./ui/format";
 
 export type {
   AssignedDeparture,
@@ -66,6 +75,9 @@ interface CheckFlightPageProps {
    * still names it and keeps it in the form rather than dropping what was typed. */
   unknownFlight?: string;
   invalid?: InvalidFlightQuery;
+  /** Address-bar text that was no flight of this site, exactly as typed, kept
+   * in the form so the traveller corrects it rather than types it again. */
+  typed?: string;
   dated?: DatedAnswer;
   /** The date has passed and this host answers past flights: what our stored
    * rows say flew it, shown in place of the answer card. */
@@ -153,6 +165,8 @@ export function answerContext(
     ...(dated.seenAt ? { seenAt: dated.seenAt } : {}),
     ...(dated.assignedLeg ? { assignedLeg: dated.assignedLeg } : {}),
     ...(dated.routeNext?.length ? { routeNext: dated.routeNext } : {}),
+    ...(dated.routeDropped?.length ? { routeDropped: dated.routeDropped } : {}),
+    ...(dated.routeUnread ? { routeUnread: dated.routeUnread } : {}),
   };
 }
 
@@ -186,9 +200,21 @@ function InvalidQueryNotice({
         <p className="text-primary">{`${quoted} uses a retired code. ${invalid.numberNote}`}</p>
       ) : invalid.reason === "other-carrier" ? (
         <>
-          <p className="text-primary">
-            {`${quoted} isn't ${article(shortName)} ${shortName} flight number. This site checks ${shortName} flights only.`}
-          </p>{" "}
+          {invalid.operatedAs ? (
+            <p className="text-primary">
+              {invalid.operatedAs.sole
+                ? `${quoted} uses the code of a regional airline that flies for ${shortName}. We look those flights up by ${shortName}'s number, usually the same digits: `
+                : `${quoted} uses the code of a regional airline that flies for ${shortName} and for other airlines. If it is ${article(shortName)} ${shortName} flight, we look it up by ${shortName}'s number, usually the same digits: `}
+              <a href={invalid.operatedAs.href} className={LINK}>
+                {`check ${invalid.operatedAs.flight}`}
+              </a>
+              .
+            </p>
+          ) : (
+            <p className="text-primary">
+              {`${quoted} isn't ${article(shortName)} ${shortName} flight number. This site checks ${shortName} flights only.`}
+            </p>
+          )}{" "}
           {invalid.didYouMean && (
             <p className="mt-2 text-secondary">
               {`${shortName} flight numbers start with ${invalid.didYouMean.replace(/\d+$/, "")}. `}
@@ -210,6 +236,30 @@ function InvalidQueryNotice({
             </p>
           )}
         </>
+      ) : invalid.reason === "place" && invalid.place?.board ? (
+        <>
+          <p className="text-primary">
+            {`${quoted} reads as an airport code. ${invalid.place.codes[0]}'s page lists ${shortName} departures for today and tomorrow, so it can't show ${longDate(invalid.place.board.date)}. To check a flight that day, enter its number, like `}
+            <span className="font-mono">{example}</span>.
+          </p>{" "}
+          <p className="mt-2 text-secondary">
+            <a href={invalid.place.board.href} className={LINK}>
+              {`See ${invalid.place.codes[0]} departures today and tomorrow`}
+            </a>
+          </p>
+        </>
+      ) : invalid.reason === "ship" ? (
+        <p className="text-primary">
+          {`${quoted} reads as a ship number, and no ${shortName} plane we track carries ship ${invalid.ship}. Flight trackers such as FlightAware show each flight's tail number, which starts with N. Enter that, or the flight number, like `}
+          <span className="font-mono">{example}</span>.
+        </p>
+      ) : invalid.reason === "place" && invalid.place ? (
+        <p className="text-primary">
+          {invalid.place.kind === "route"
+            ? `${quoted} reads as a route, ${invalid.place.codes[0]} to ${invalid.place.codes[1]}, and we have no ${shortName} flights on record between them. To check a flight, enter its number, like `
+            : `${quoted} reads as an airport code, and we have no ${shortName} departures on record from ${invalid.place.codes[0]}. To check a flight, enter its number, like `}
+          <span className="font-mono">{example}</span>.
+        </p>
       ) : invalid.reason === "tail" ? (
         <p className="text-primary">
           {`${quoted} looks like an aircraft tail number, not a flight number, and it isn't one of the ${shortName} aircraft we track. Enter a flight number like `}
@@ -267,6 +317,7 @@ export default function CheckFlightPage({
   flight,
   unknownFlight,
   invalid,
+  typed,
   dated,
   flown,
   popular = [],
@@ -327,6 +378,11 @@ export default function CheckFlightPage({
       ? answerKind(answer.tone, !!dated.body.error)
       : null;
 
+  // Why a no or odds view drew no route line, sent with its count: a flown
+  // panel stands in for the card and never carries one.
+  const viewMiss: RouteLineMiss | undefined =
+    viewKind === "no" || viewKind === "likely" ? (flown ? "flown" : answer?.routeMiss) : undefined;
+
   // Beside an answer, not an error: the reader who just checked a flight is the
   // one who next searches Google Flights.
   const extensionLine = !!answer && !flown && !dated?.body.error && offersExtensionLine(site);
@@ -354,13 +410,21 @@ export default function CheckFlightPage({
   ];
 
   const title = invalid
-    ? invalid.numberNote
+    ? invalid.numberNote || invalid.operatedAs
       ? `Look this flight up by its ${cfg.iata} number`
       : invalid.reason === "other-carrier"
         ? `Not ${article(shortName)} ${shortName} flight`
         : invalid.reason === "tail"
           ? `Not ${article(shortName)} ${shortName} aircraft we track`
-          : `${invalid.query ? `“${invalid.query}”` : "That"} isn't a flight number`
+          : invalid.reason === "place" && invalid.place?.board
+            ? `${invalid.place.codes[0]} departures show today and tomorrow`
+            : invalid.reason === "ship"
+              ? `No ${shortName} plane we track is ship ${invalid.ship}`
+              : invalid.reason === "place" && invalid.place
+                ? invalid.place.kind === "route"
+                  ? `No ${shortName} flights on record between ${invalid.place.codes[0]} and ${invalid.place.codes[1]}`
+                  : `No ${shortName} departures on record from ${invalid.place.codes[0]}`
+                : `${invalid.query ? `“${invalid.query}”` : "That"} isn't a flight number`
     : fn && flown
       ? `Did ${fn} have Starlink on ${monthDay(flown.date, pageNowSec)}?`
       : fn
@@ -376,17 +440,23 @@ export default function CheckFlightPage({
   const unheld = assigned ? (flight?.unheld?.[0] ?? null) : null;
   const lead = flight && assigned ? firmLead(flight, assigned, unheld) : null;
   const verdict = assigned ? firmAnswer(assigned, unheld) : "";
+  // The kind the lead reads as: a type's count is a no only where it counts
+  // none of the type connected, as the usual answer reads the same count.
+  const assignedKind: AnswerKind | null = !assigned
+    ? null
+    : unheld
+      ? "unknown"
+      : assigned.byType
+        ? assigned.byType.probability <= 0
+          ? "no"
+          : "likely"
+        : assigned.hasStarlink
+          ? "yes"
+          : "no";
   const dek =
     invalid || answer ? undefined : lead && assigned ? (
-      <span
-        className="text-primary"
-        data-verdict={unheld ? "unknown" : assigned.hasStarlink ? "yes" : "no"}
-      >
-        <strong
-          className={
-            !unheld && assigned.hasStarlink ? "font-semibold text-success" : "font-semibold"
-          }
-        >
+      <span className="text-primary" data-verdict={assignedKind ?? undefined}>
+        <strong className={assignedKind === "yes" ? "font-semibold text-success" : "font-semibold"}>
           {verdict}
         </strong>
         {lead.slice(verdict.length)}
@@ -418,21 +488,28 @@ export default function CheckFlightPage({
   // The undated page's verdict, for the view count: the assigned departure's
   // when it leads, else the usual answer the dek prints.
   const undatedKind: AnswerKind | null =
-    invalid || answer || flown || !flight
-      ? null
-      : assigned
-        ? unheld
-          ? "unknown"
-          : assigned.hasStarlink
-            ? "yes"
-            : "no"
-        : usualAnswer(flight).kind;
+    invalid || answer || flown || !flight ? null : (assignedKind ?? usualAnswer(flight).kind);
   const otherDates =
     flight && assigned && !typeSettled(flight) && hasUsualFigure(flight)
       ? `On other dates: ${lowerFirst(usualSummary(flight))}`
       : null;
 
   const scheduledOnDate = answer?.firm === true;
+  // The undated page prints odds where its usual answer is the prediction: in
+  // the dek, or as "On other dates" under an assigned departure's lead.
+  const undatedOdds =
+    !invalid && !answer && !flown && !!flight && usualAnswer(flight).basis === "flight_history";
+  // A forecast's evidence goes straight under it: the departures it counts.
+  const latestUnderOdds =
+    ((!!answer?.odds && !answer.firm && !flown && !dated?.body.error) || undatedOdds) &&
+    !!flight?.oddsFromLatest &&
+    !!flight.latestFlights &&
+    oddsWeighAll(flight.latestFlights, pageNowSec);
+  // Where the odds are the leg's, their n_observations counts the leg's draws
+  // inside the window; every listed row is one of them (oddsWeighAll).
+  const earlierWeighed =
+    latestUnderOdds &&
+    (flight?.prediction?.n_observations ?? 0) > (flight?.latestFlights?.length ?? 0);
   // Beside a yes or no, never beside odds: the score measures our reading of
   // the plane on the flight, which a forecast doesn't have yet.
   const score = !invalid && !flown ? flightScore : undefined;
@@ -533,6 +610,22 @@ export default function CheckFlightPage({
           )}
         </Section>
       )}
+      {/* A forecast's departures sit straight under it on a wider screen. On a
+          phone they would put the date box off the first screen, so there
+          they follow the form. Each width renders its own copy in the order it
+          shows (display:none drops the other from the tab order and from what
+          a screen reader reads), so focus never jumps past the form and back. */}
+      {latestUnderOdds && flight?.latestFlights && fn && (
+        <LatestFlights
+          site={site}
+          fn={fn}
+          flights={flight.latestFlights}
+          belowOdds
+          earlierWeighed={earlierWeighed}
+          nowSec={pageNowSec}
+          className="max-sm:hidden"
+        />
+      )}
       {!flown && reports}
 
       <Section bare>
@@ -550,7 +643,7 @@ export default function CheckFlightPage({
           <FlightSearchForm
             site={site}
             id="check-flight-form"
-            flightNumber={fn}
+            flightNumber={fn ?? typed}
             date={dated?.date}
             prefillDate
             withScript={false}
@@ -572,8 +665,27 @@ export default function CheckFlightPage({
           )}
         </Panel>
       </Section>
+      {latestUnderOdds && flight?.latestFlights && fn && (
+        <LatestFlights
+          site={site}
+          fn={fn}
+          flights={flight.latestFlights}
+          belowOdds
+          earlierWeighed={earlierWeighed}
+          nowSec={pageNowSec}
+          id="latest-flights-phone"
+          className="sm:hidden"
+        />
+      )}
 
-      {flight && <FlightFactBlocks site={site} flight={flight} scheduledOnDate={scheduledOnDate} />}
+      {flight && (
+        <FlightFactBlocks
+          site={site}
+          flight={flight}
+          scheduledOnDate={scheduledOnDate}
+          latestShown={latestUnderOdds}
+        />
+      )}
       {!flight && popular.length > 0 && (
         <Section bare>
           <PopularFlightsLinks flights={popular} airlineName={cfg.name} />
@@ -645,6 +757,7 @@ export default function CheckFlightPage({
               ...(dated.leg ? { leg: dated.leg } : {}),
               ...(seen ? { seen } : {}),
               ...(viewKind ? { kind: viewKind } : {}),
+              ...(viewMiss ? { miss: viewMiss } : {}),
             }),
           }}
         />

@@ -403,7 +403,8 @@ export function TailRegistry({
   tailHref?: (tail: string, airline?: string) => string | null;
 }) {
   const counts = providerCounts(allTails);
-  const ownPages = allTails.length > 0 && allTails.every((t) => tailHref?.(t.tail, t.airline));
+  const paged = allTails.filter((t) => tailHref?.(t.tail, t.airline)).length;
+  const ownPages = allTails.length > 0 && paged === allTails.length;
   return (
     <section className={SECTION_WIDE}>
       {allTails.length > 0 && <SkipLink to="tail-registry-end">Skip the tail registry</SkipLink>}{" "}
@@ -412,7 +413,9 @@ export function TailRegistry({
         All {fmt(allTails.length)} aircraft. Click one{" "}
         {ownPages
           ? "for its page: Starlink status, checks and flights."
-          : "to open it on FlightAware."}
+          : paged > 0
+            ? "for its page: Starlink status, checks and flights. One we have no page for opens on FlightAware."
+            : "to open it on FlightAware."}
       </p>{" "}
       <ProviderLegend counts={counts} labels={labels} className="mb-4" />
       {/* Open in the HTML, as crawlers and a page with no script read it; on a

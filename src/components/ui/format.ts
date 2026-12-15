@@ -20,6 +20,9 @@ export function fmt(n: number, maximumFractionDigits = 0): string {
   return nf.format(n);
 }
 
+/** A speed: "48 Mbps", with one decimal under 10. */
+export const mbps = (v: number) => `${fmt(v, v < 10 ? 1 : 0)} Mbps`;
+
 /**
  * The one rule that turns a count into a percent, on every page, feed, JSON
  * field and tool answer: the whole number below the share, so no surface says

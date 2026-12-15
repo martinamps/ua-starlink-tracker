@@ -11,6 +11,7 @@
 import type React from "react";
 import { type TimelineMilestone, formatFactDate } from "../../airlines/rollout-facts";
 import type { InstallRateStats, TargetProjection } from "../../utils/install-rate";
+import { byDay } from "../target-words";
 import { fmt, monthYear } from "../ui/format";
 import {
   type ChartModel,
@@ -104,7 +105,7 @@ function PlotLines({ model, accent }: { model: ChartModel; accent: string }) {
 
 /** HTML over the plot: axis labels, milestone ticks, target and "now" markers. */
 function PlotOverlay({ model, accent }: { model: ChartModel; accent: string }) {
-  const { series, targets, gridValues, years, halfYears, milestones, xPct, yPct } = model;
+  const { series, targets, chartNow, gridValues, years, halfYears, milestones, xPct, yPct } = model;
   const [nowMs, nowValue] = series.now;
   return (
     <>
@@ -157,7 +158,7 @@ function PlotOverlay({ model, accent }: { model: ChartModel; accent: string }) {
             <strong className="font-semibold text-primary tabular-nums">
               {fmt(p.targetCount)}
             </strong>{" "}
-            by {monthYear(monthKey(ms))}
+            {byDay(p.target, monthYear(monthKey(ms)))}
           </span>
         </div>
       ))}
@@ -166,10 +167,36 @@ function PlotOverlay({ model, accent }: { model: ChartModel; accent: string }) {
           className="absolute block h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full"
           style={{ background: accent }}
         />
-        <span className="absolute bottom-2 right-1 whitespace-nowrap text-xs text-secondary">
-          <strong className="font-semibold text-primary tabular-nums">{fmt(nowValue)}</strong> now
-        </span>
+        {/* Beside the chart's count, ours is the tails we name, said below its
+            dot so the two labels never sit on one another. */}
+        {chartNow ? (
+          <span className="absolute top-2 right-1 whitespace-nowrap text-xs text-secondary">
+            <strong className="font-semibold text-primary tabular-nums">{fmt(nowValue)}</strong>
+            {" named by tail"}
+          </span>
+        ) : (
+          <span className="absolute bottom-2 right-1 whitespace-nowrap text-xs text-secondary">
+            <strong className="font-semibold text-primary tabular-nums">{fmt(nowValue)}</strong> now
+          </span>
+        )}
       </div>
+      {chartNow && (
+        <div
+          className="absolute"
+          style={{ left: `${xPct(chartNow.point[0])}%`, top: `${yPct(chartNow.point[1])}%` }}
+        >
+          <span
+            className="absolute block h-3 w-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 bg-base"
+            style={{ borderColor: accent }}
+          />
+          <span className="absolute bottom-2 right-1 whitespace-nowrap text-xs text-secondary">
+            <strong className="font-semibold text-primary tabular-nums">
+              {fmt(chartNow.point[1])}
+            </strong>
+            {` on ${chartNow.per}'s chart`}
+          </span>
+        </div>
+      )}
     </>
   );
 }
@@ -180,6 +207,14 @@ function PlotLegend({ model, accent }: { model: ChartModel; accent: string }) {
       <LegendItem label="Aircraft with Starlink">
         <span className="block h-0.5 w-5 rounded-full" style={{ background: accent }} />
       </LegendItem>
+      {model.chartNow && (
+        <LegendItem label={`${model.chartNow.per}'s own chart count`}>
+          <span
+            className="block h-2.5 w-2.5 rounded-full border-2"
+            style={{ borderColor: accent }}
+          />
+        </LegendItem>
+      )}
       {model.projection && (
         <LegendItem label="The measured pace, carried forward">
           <span className="block w-5 border-t-2 border-dashed" style={{ borderColor: accent }} />
@@ -267,7 +302,7 @@ export function PaceBullets({ stats, accent }: { stats: InstallRateStats; accent
           className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm"
         >
           <span className="text-secondary">
-            {fmt(p.targetCount)} by {formatFactDate(p.target.deadline)}
+            {fmt(p.targetCount)} {byDay(p.target, formatFactDate(p.target.deadline))}
           </span>
           <span className="text-muted">
             <strong className="font-semibold text-primary tabular-nums">{fmt(p.remaining)}</strong>{" "}
@@ -276,7 +311,7 @@ export function PaceBullets({ stats, accent }: { stats: InstallRateStats; accent
         </li>
       ))}
       {rows.map(({ p, needed }) => {
-        const label = `${fmt(p.targetCount)} by ${formatFactDate(p.target.deadline)}`;
+        const label = `${fmt(p.targetCount)} ${byDay(p.target, formatFactDate(p.target.deadline))}`;
         return (
           <li key={p.target.deadline}>
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 text-sm">

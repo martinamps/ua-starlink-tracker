@@ -18,6 +18,7 @@ import { capitalize, fmt, shortDate, zonedDeparture } from "../components/ui/for
 import type { Tone } from "../components/ui/tone-classes";
 import { firstReadNote } from "../database/first-read";
 import type { ScopedReader } from "../database/reader";
+import { shopExitDay, shopExitNote, shopExitTakenBackNote } from "../database/shop-exit";
 import { unixNow } from "../database/sql/windows";
 import type { TailAnswerKind, TailFlight, TailListingOrigin, TailRecord } from "../database/tails";
 import { TAIL_RECENT_DAYS, tailFlightPair } from "../database/tails";
@@ -25,6 +26,7 @@ import type { FleetProgressTailRow } from "../types";
 import { routePlannerPath } from "../utils/airport-renames";
 import { airportTimezone } from "../utils/airport-tz";
 import { article } from "../utils/grammar";
+import { stationPhrase } from "../utils/mod-stations";
 import { wifiPhrase } from "../utils/reported-reason";
 import { utcToday } from "../utils/sheet-mod-note";
 import { siteShowsAircraftNotWifi } from "./check-flight-core";
@@ -75,6 +77,9 @@ export interface TailPageModel {
   plane: TailFact[];
   /** The dated facts in one sentence, for the search snippet. */
   dated: string | null;
+  /** The fit line whose local days the page's dates are ("MLB (Melbourne,
+   * FL)"), for a plane counted on its shop exit; null where they are UTC. */
+  clockStation: string | null;
   /** When the FAA rows were read, for the panel's footnote. */
   faaRead: string | null;
   upcoming: TailFlightRow[];
@@ -100,6 +105,40 @@ interface TailPageOptions {
   airportHref?: (airport: string) => string | null;
   nowSec?: number;
 }
+
+/**
+ * The clock a tail page dates by. The newly-equipped log names every instant
+ * of a plane counted on its shop exit by the fit line's local day
+ * (shopExitDay), and its row links here: this page takes the same clock, so
+ * one read never reads as two days across that click. Every other plane keeps
+ * UTC days. The found day is the listing's for every plane (foundDay), as the
+ * log and the open tail file give it.
+ */
+interface PageClock {
+  /** The read's day (YYYY-MM-DD), as firstReadNote takes it; absent in UTC. */
+  dayOf?: (sec: number) => string;
+  /** "Dec 6, 2026" for an instant. */
+  date: (sec: number) => string;
+  /** The day the plane went on our list, as the log's "Found" and the tail file give it. */
+  found: { day: string; approx: boolean } | null;
+  station: string | null;
+}
+
+function pageClock(r: TailRecord): PageClock {
+  const t = r.shopExitTimeline;
+  const found = r.listing?.found ? { day: r.listing.found, approx: r.listing.foundApprox } : null;
+  if (!t) return { date: (sec) => shortDate(sec), found, station: null };
+  const dayOf = (sec: number) => shopExitDay(t, sec);
+  return {
+    dayOf,
+    date: (sec) => shortDate(dayOf(sec)),
+    found,
+    station: stationPhrase(t.exit.station),
+  };
+}
+
+const foundPhrase = (f: { day: string; approx: boolean }) =>
+  `${shortDate(f.day)}${f.approx ? " or earlier" : ""}`;
 
 /** A reading as a noun: "Starlink", "Viasat Wi-Fi", "no Wi-Fi". */
 const readingLabel = (raw: string) => (/^starlink$/i.test(raw) ? "Starlink" : wifiPhrase(raw));
@@ -190,7 +229,44 @@ function settledRowNote(r: TailRecord): string {
     : ` ${reading} is our verdict on the plane; no verdict of ours stands on the listing itself yet.`;
 }
 
+/**
+ * The answer and its note, with a taken-back shop-exit count's correction
+ * after the note whichever case the page is in: waiting for a check, under a
+ * hangar note or contradicted by another provider, it was in our count once.
+ */
 function answerFor(
+  r: TailRecord,
+  site: string,
+  nowSec: number
+): { answer: string; note: string | null } {
+  const shown = caseAnswer(r, site, nowSec);
+  const exit = r.reported?.shop_exit_taken_back;
+  if (!exit) return shown;
+  const correction = shopExitTakenBackNote(exit, site);
+  return { ...shown, note: shown.note ? `${shown.note} ${correction}` : correction };
+}
+
+/**
+ * Why a counted, unsettled listing counts, in the newly-equipped log's order
+ * (first read, then shop exit, then the listing alone), so a row and the page
+ * it links to tell one story. With no stamp, the sentence follows the checks
+ * the page lists: a Starlink read that has not settled is said as one, never
+ * as "not confirmed".
+ */
+function listedNote(r: TailRecord, site: string): string {
+  if (r.fleet?.first_read_counted_at) {
+    return firstReadNote(r.fleet.first_read_counted_at, site, pageClock(r).dayOf);
+  }
+  if (r.shopExit) return shopExitNote(r.shopExit, site);
+  const { starlink } = r.checks;
+  if (starlink > 0) {
+    const reads = starlink === 1 ? "One check" : `${fmt(starlink)} checks`;
+    return `${reads} of ours on ${site} read Starlink on it. Our checks of ${site} have not settled on Starlink for this aircraft yet.`;
+  }
+  return `Our own check of ${site} has not confirmed it yet.`;
+}
+
+function caseAnswer(
   r: TailRecord,
   site: string,
   nowSec: number
@@ -219,9 +295,7 @@ function answerFor(
     case "listed":
       return {
         answer: `${tail} is listed with Starlink.`,
-        note: r.fleet?.first_read_counted_at
-          ? `${firstReadNote(r.fleet.first_read_counted_at, site)} It is in our count.`
-          : `Our own check of ${site} has not confirmed it yet. It is in our count.`,
+        note: `${listedNote(r, site)} It is in our count.`,
       };
     case "reported": {
       const reason = r.reported?.reason ?? "other_provider";
@@ -273,13 +347,14 @@ function answerFor(
 function evidenceFacts(r: TailRecord, site: string, nowSec: number): TailFact[] {
   const facts: TailFact[] = [];
   const { listing, checks, fleet } = r;
+  const { date, found } = pageClock(r);
   const equipped = r.kind === "verified" || r.kind === "listed";
   const marked = r.kind === "reported" || r.sheetListing !== null;
-  if (listing?.found && (equipped || marked)) {
+  if (listing && found && (equipped || marked)) {
     const by = listing.ownDiscovery ? "found by our own check" : "from the community fleet sheet";
     facts.push({
       label: equipped ? "On our list since" : "Sheet listing first seen",
-      value: `${shortDate(listing.found)}${listing.foundApprox ? " or earlier" : ""}, ${by}`,
+      value: `${foundPhrase(found)}, ${by}`,
     });
   } else if (r.sheetListing && r.kind !== "reported") {
     facts.push({ label: "Community fleet sheet", value: "Lists this plane with Starlink" });
@@ -289,17 +364,17 @@ function evidenceFacts(r: TailRecord, site: string, nowSec: number): TailFact[] 
   if (fleet?.verified_at && fleet.verified_wifi) {
     facts.push({
       label: "Settled reading",
-      value: `${capitalize(readingLabel(fleet.verified_wifi))}, as of ${shortDate(fleet.verified_at)}`,
+      value: `${capitalize(readingLabel(fleet.verified_wifi))}, as of ${date(fleet.verified_at)}`,
     });
   }
   if (checks.last) {
     facts.push({
       label: "Latest check",
-      value: `${shortDate(checks.last.checked_at)}: ${site} showed ${readingLabel(checks.last.wifi_provider)}`,
+      value: `${date(checks.last.checked_at)}: ${site} showed ${readingLabel(checks.last.wifi_provider)}`,
     });
     facts.push({
       label: "Checks on record",
-      value: `${fmt(checks.starlink)} of ${fmt(checks.total)} read Starlink${checks.since ? `, since ${shortDate(checks.since)}` : ""}`,
+      value: `${fmt(checks.starlink)} of ${fmt(checks.total)} read Starlink${checks.since ? `, since ${date(checks.since)}` : ""}`,
     });
   }
   if (r.fitting) {
@@ -316,19 +391,18 @@ function evidenceFacts(r: TailRecord, site: string, nowSec: number): TailFact[] 
   if (r.firstFlight) {
     facts.push({
       label: "First seen flying Starlink",
-      value: `${firstFlightLabel(r.firstFlight)}, ${shortDate(r.firstFlight.departed_at)}`,
+      value: `${firstFlightLabel(r.firstFlight)}, ${date(r.firstFlight.departed_at)}`,
     });
   }
   return facts;
 }
 
 function datedSentence(r: TailRecord): string | null {
+  const { date, found } = pageClock(r);
   const equipped = r.kind === "verified" || r.kind === "listed";
   const parts = [
-    equipped && r.listing?.found
-      ? `on our list since ${shortDate(r.listing.found)}${r.listing.foundApprox ? " or earlier" : ""}`
-      : null,
-    r.checks.last ? `last checked ${shortDate(r.checks.last.checked_at)}` : null,
+    equipped && r.listing && found ? `on our list since ${foundPhrase(found)}` : null,
+    r.checks.last ? `last checked ${date(r.checks.last.checked_at)}` : null,
   ].filter(Boolean);
   return parts.length > 0 ? `${capitalize(parts.join(", "))}.` : null;
 }
@@ -577,6 +651,7 @@ export function buildTailPage(
     evidence: siteOnly ? siteOnlyEvidence(r, siteOnly) : evidenceFacts(r, site, nowSec),
     plane: planeFacts(r, cfg, typeHref),
     dated: siteOnly ? siteOnlyDated(r, siteOnly) : datedSentence(r),
+    clockStation: siteOnly ? null : pageClock(r).station,
     faaRead: r.faa ? shortDate(r.faa.last_refreshed) : null,
     upcoming: upcoming
       .filter((f) => f.departure_time >= nowSec)

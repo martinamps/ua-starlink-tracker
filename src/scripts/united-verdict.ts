@@ -196,7 +196,13 @@ export function classifyUnitedCheck(
 export function applyUnitedObservation(
   db: Database,
   verdict: UnitedVerdict,
-  opts: { flightNumber: string | null; aircraftType: string | null; log?: VerdictLog }
+  opts: {
+    flightNumber: string | null;
+    /** The checked leg, "ORIGIN-DEST". */
+    route?: string | null;
+    aircraftType: string | null;
+    log?: VerdictLog;
+  }
 ): WifiConsensus | null {
   const log = opts.log ?? ownLog;
 
@@ -222,6 +228,7 @@ export function applyUnitedObservation(
       wifi_provider: verdict.observation.wifi_provider,
       aircraft_type: opts.aircraftType,
       flight_number: opts.flightNumber,
+      route: opts.route ?? null,
       tail_confirmed: verdict.observation.tail_confirmed,
       error: verdict.observation.error,
     });
@@ -235,6 +242,7 @@ export function applyUnitedObservation(
         wifi_provider: verdict.swapCapture.wifi_provider,
         aircraft_type: verdict.swapCapture.aircraft_type,
         flight_number: opts.flightNumber,
+        route: opts.route ?? null,
         tail_confirmed: 1,
         error: null,
       });
@@ -350,7 +358,7 @@ export function logUnitedCheckFailure(
   db: Database,
   tailNumber: string,
   errorMessage: string,
-  opts: { flightNumber: string | null; aircraftType: string | null }
+  opts: { flightNumber: string | null; route?: string | null; aircraftType: string | null }
 ): void {
   recordSourceFailure(db, "united_site", "UA", failureKindOf(errorMessage));
   logVerification(db, {
@@ -361,6 +369,7 @@ export function logUnitedCheckFailure(
     wifi_provider: null,
     aircraft_type: opts.aircraftType,
     flight_number: opts.flightNumber,
+    route: opts.route ?? null,
     error: errorMessage,
   });
 }

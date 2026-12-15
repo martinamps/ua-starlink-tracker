@@ -101,9 +101,10 @@ describe("permalink-only readers", () => {
   // deliberate exemption here.
   const ROUTE_PAIR_READERS: Record<string, number> = { "mcp-server.ts": 2 };
   // flightNumberHasData is the flight page's existence gate, so its one API
-  // reader is the MCP answer's link to that page: no gate, no link, never a
+  // reader is the answers' link to that page (answer-page.ts, read by the
+  // API's `page` and the MCP closing line): no gate, no link, never a
   // different answer.
-  const PAGE_GATE_READERS = new Set(["mcp-live-page.ts"]);
+  const PAGE_GATE_READERS = new Set(["answer-page.ts"]);
 
   test("only sanctioned API readers use getFlightRoutePairs; none use flightNumberHasData", () => {
     const apiDir = join(import.meta.dir, "..", "src", "api");

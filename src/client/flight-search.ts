@@ -8,7 +8,17 @@ import {
   canonicalFlightFor,
   canonicalFlightInput,
 } from "../airlines/flight-input";
+import { sisterLinkAttr } from "../airlines/sister-links";
 import { longDate, probLabel, shareLabel, shortDate } from "../components/ui/format";
+import {
+  type AirportReader,
+  nDigitFlightSegment,
+  readAirportCode,
+  readRoutePair,
+  readShipNumber,
+  readTailShape,
+  withFlownAirports,
+} from "../utils/typed-route";
 import { esc } from "./esc";
 import { shareControlHtml } from "./share";
 
@@ -77,9 +87,19 @@ function wireDayChips(form: HTMLFormElement, date: HTMLInputElement): void {
   sync();
 }
 
-function permalinkFor(rules: FlightInputRules, raw: string, date: string): string {
-  // An unparseable entry still goes to the router, which explains itself.
-  const fn = canonicalFlightFor(rules, raw) ?? canonicalFlightInput(raw);
+export function permalinkFor(rules: FlightInputRules, raw: string, date: string): string {
+  // A route typed with its codes apart ("ord to lax", "KORD KLAX") keeps them
+  // apart, which the router reads as a route (typedAirportPair); squeezed
+  // together it could not. Tails and airports go as typed, read there too.
+  // So does a flight coded N and a digit ("N8 123"), which squeezed would
+  // read as a tail. An unparseable entry still goes to the router, which
+  // explains itself.
+  const pair = readRoutePair(raw, false);
+  const fn =
+    canonicalFlightFor(rules, raw) ??
+    (pair
+      ? `${pair.origin}-${pair.destination}`
+      : (nDigitFlightSegment(raw) ?? canonicalFlightInput(raw)));
   return `/check-flight/${encodeURIComponent(fn)}${date ? `/${encodeURIComponent(date)}` : ""}`;
 }
 
@@ -155,7 +175,7 @@ export function airlineInfoHtml(info: AirlineInfo): string {
     info.date_passed ? `<p class="mt-1 text-secondary">${esc(info.date_passed)}</p>` : "",
     `<span class="mt-2 block text-muted">${esc(info.caveat)}</span>`,
     how,
-    `<a href="${esc(info.page)}" class="mt-1 block py-2 text-accent hover:underline">${esc(info.airline)} and Starlink: every dated fact →</a>`,
+    `<a href="${esc(info.page)}"${sisterLinkAttr(info.page)} class="mt-1 block py-2 text-accent hover:underline">${esc(info.airline)} and Starlink: every dated fact →</a>`,
   ].join("");
 }
 
@@ -301,7 +321,7 @@ export function checkPageLink(
 ): string {
   const page = checkPageHref(d, pages, raw, date);
   if (!page) return "";
-  return `<a href="${esc(page.href)}" class="mt-1 block py-2 text-accent hover:underline">See ${esc(page.fn)} on ${esc(page.site)} →</a>`;
+  return `<a href="${esc(page.href)}"${sisterLinkAttr(page.href)} class="mt-1 block py-2 text-accent hover:underline">See ${esc(page.fn)} on ${esc(page.site)} →</a>`;
 }
 
 /**
@@ -340,6 +360,99 @@ export function shapeHint(raw: string, example: string): string {
   return `<span class="block text-muted">Type the airline code and number together, like ${esc(example)}.</span>`;
 }
 
+/**
+ * What a check-any box (the hub's) does with text that is no flight: the
+ * flight API can only answer "not an airline we check" for it. A route of two
+ * airports we know goes to the page's route comparer when it has one, else to
+ * the hub's /fleet search, which reads routes and tails and sends each to its
+ * page; a tail goes there too. An airport we know, alone, is told what the box
+ * takes. `airport` says which codes are airports (airportReaderFrom): three
+ * letters that are none (MAX, KLM) and four that are no ICAO code (PATH) are
+ * left to the API, as words are. Null for anything else: the API answers.
+ */
+export type NotAFlight =
+  | { kind: "compare"; origin: string; destination: string }
+  | { kind: "go"; href: string }
+  | { kind: "say"; html: string };
+
+const fleetSearch = (q: string) => `/fleet?${new URLSearchParams({ q })}`;
+
+export function readNotAFlight(
+  raw: string,
+  hasComparer: boolean,
+  airport: AirportReader,
+  example = "UA1736"
+): NotAFlight | null {
+  const pair = readRoutePair(raw, false);
+  if (pair) {
+    const origin = airport(pair.origin);
+    const destination = airport(pair.destination);
+    if (!origin || !destination || origin === destination) return null;
+    return hasComparer
+      ? { kind: "compare", origin, destination }
+      : { kind: "go", href: fleetSearch(`${origin}-${destination}`) };
+  }
+  const tail = readTailShape(raw);
+  if (tail) return { kind: "go", href: fleetSearch(tail) };
+  const code = readAirportCode(raw);
+  if (!code || !airport(code)) return null;
+  const route = hasComparer ? "; to compare airlines on a route, use the route box below" : "";
+  return {
+    kind: "say",
+    html: `<span class="text-warn">“${esc(code)}” looks like an airport code, not a flight.</span><span class="block text-muted">To check a flight, type its number with the airline code, like ${esc(example)}${route}.</span>`,
+  };
+}
+
+/** What a check-any box knows of numbers its flight API doesn't answer
+ * (FlightSearchForm's data attributes): each regional airline code with the
+ * airlines it flies for, by name, and the airlines whose planes carry ship
+ * numbers. */
+export interface OtherNumbers {
+  regional: Record<string, string[]>;
+  ships: string[];
+  pages: CheckPages;
+}
+
+/**
+ * A number the flight API answers "not an airline we check" for, which an
+ * airline site reads: a regional airline's own number for one airline's
+ * flight (GoJet's G7 4174 is United's) and a ship number (#3237, "ship
+ * 3237"). Each goes to that airline's check page, which answers it as its
+ * own box does (the flight, or the plane). A regional code flown for several
+ * airlines (SkyWest's) can't say which sold the seat, so the box asks for
+ * the booking's number. Null for anything else.
+ */
+export function readOtherNumber(raw: string, date: string, known: OtherNumbers): NotAFlight | null {
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(date) ? `/${date}` : "";
+  const ship = readShipNumber(raw);
+  if (ship) {
+    const pages = known.ships.flatMap((name) => (known.pages[name] ? [known.pages[name]] : []));
+    return pages.length === 1
+      ? { kind: "go", href: `${pages[0].url}/${encodeURIComponent(`#${ship}`)}` }
+      : null;
+  }
+  const fn = canonicalFlightInput(raw.normalize("NFKC"));
+  const code = fn.match(/^([A-Z0-9]{2,3}?)\d{1,4}$/)?.[1];
+  const flyFor = code && Object.hasOwn(known.regional, code) ? known.regional[code] : [];
+  if (flyFor.length === 1) {
+    const page = known.pages[flyFor[0]];
+    return page ? { kind: "go", href: `${page.url}/${encodeURIComponent(fn)}${day}` } : null;
+  }
+  if (flyFor.length === 0) return null;
+  return {
+    kind: "say",
+    html: `<span class="text-warn">“${esc(fn)}” is a regional airline's own number, and it flies for ${esc(andList(flyFor))}.</span><span class="block text-muted">Type the number on your booking, with the code of the airline that sold it.</span>`,
+  };
+}
+
+const readJson = <T>(text: string | undefined, fallback: T): T => {
+  try {
+    return text ? (JSON.parse(text) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+};
+
 /** A check-any form's answer, as it was asked: for a page that keeps the
  * visitor's checks. `status` is the HTTP status the body came with: a refusal
  * and a failure carry an `error` too. */
@@ -350,9 +463,13 @@ export type OnChecked = (
   status: number
 ) => void;
 
-function wireCheckAny(form: HTMLFormElement, onChecked?: OnChecked): void {
+function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: OnChecked): void {
   const out = document.getElementById(`${form.id}-result`);
   if (!out) return;
+  const airport = withFlownAirports(
+    hand,
+    (form.dataset.flownAirports ?? "").split(" ").filter(Boolean)
+  );
   const community = form.dataset.answer === "community";
   let pages: CheckPages = {};
   try {
@@ -372,6 +489,12 @@ function wireCheckAny(form: HTMLFormElement, onChecked?: OnChecked): void {
   } catch {
     // The API's own words print instead.
   }
+  // Without them, such a number gets the API's "not an airline we check".
+  const others: OtherNumbers = {
+    regional: readJson(form.dataset.regionalCodes, {}),
+    ships: readJson(form.dataset.shipAirlines, []),
+    pages,
+  };
   const number = form.querySelector('input[name="flight_number"]') as HTMLInputElement | null;
   const button = form.querySelector('button[type="submit"]') as HTMLButtonElement | null;
   // The route fields, and the aircraft-type field, belong to the airline that
@@ -422,6 +545,33 @@ function wireCheckAny(form: HTMLFormElement, onChecked?: OnChecked): void {
     // Submitting from the keyboard leaves it open over the answer on a phone.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     out.classList.remove("hidden");
+    const comparer = document.getElementById("hub-compare-route") as HTMLFormElement | null;
+    const elsewhere =
+      readOtherNumber(typed, params.get("date") ?? "", others) ??
+      readNotAFlight(typed, !!comparer, airport, example || undefined);
+    if (elsewhere?.kind === "go") {
+      out.textContent = "Looking it up…";
+      window.location.assign(elsewhere.href);
+      return;
+    }
+    if (elsewhere?.kind === "say") {
+      out.innerHTML = elsewhere.html;
+      return;
+    }
+    if (elsewhere?.kind === "compare" && comparer) {
+      const { origin, destination } = elsewhere;
+      out.textContent = `That's a route: comparing airlines on ${origin} → ${destination} below.`;
+      for (const [name, code] of [
+        ["origin", origin],
+        ["destination", destination],
+      ]) {
+        const field = comparer.elements.namedItem(name);
+        if (field instanceof HTMLInputElement) field.value = code;
+      }
+      comparer.requestSubmit();
+      comparer.scrollIntoView({ block: "start" });
+      return;
+    }
     out.textContent = "Checking…";
     out.setAttribute("aria-busy", "true");
     if (button) button.disabled = true;
@@ -455,7 +605,12 @@ function wireCheckAny(form: HTMLFormElement, onChecked?: OnChecked): void {
   });
 }
 
-export function wireFlightSearchForms(onChecked?: OnChecked): void {
+/** `airport`, for a check-any box: which codes are airports (the hub's
+ * bundle carries them; with none, no code reads as one). */
+export function wireFlightSearchForms(
+  onChecked?: OnChecked,
+  airport: AirportReader = () => null
+): void {
   for (const el of Array.from(document.querySelectorAll("form[data-flight-search]"))) {
     const form = el as HTMLFormElement;
     // Wired once even when a page loads the script twice.
@@ -468,7 +623,7 @@ export function wireFlightSearchForms(onChecked?: OnChecked): void {
     if (date) wireDayChips(form, date);
     const mode = form.dataset.flightSearch;
     if (mode === "check-any") {
-      wireCheckAny(form, onChecked);
+      wireCheckAny(form, airport, onChecked);
       continue;
     }
     if (mode !== "permalink") continue;

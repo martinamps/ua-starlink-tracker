@@ -81,11 +81,14 @@ export function previewDescription(
 }
 
 /** The pill's words past its stage, for the picture's caption under that
- * stage: "Announced · From 2027" → "From 2027", "Complete (Airbus fleet)" →
+ * stage: "Announced, installs from 2027" stays whole, "Complete (Airbus fleet)" →
  * "Airbus fleet", "Installing; British Airways gives no count" → "British
  * Airways gives no count". */
 export function stageDetail({ stage, label }: { stage: string; label: string }): string {
   if (!label.startsWith(stage)) return label;
+  // "Announced, installs from early 2027" without its first word would say
+  // the installs, not that they were announced: the date stays the airline's.
+  if (stage === "Announced" && label !== stage) return label;
   return label
     .slice(stage.length)
     .replace(/^[\s·(;:,—–-]+/, "")

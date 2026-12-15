@@ -6,6 +6,7 @@
 import { unixNow } from "../database/sql/windows";
 import { COUNTERS, flightAirlineTag, metrics, normalizeAirlineTag } from "../observability";
 import type { Flight } from "../types";
+import { flyingOrder } from "../utils/leg-order";
 import { info, warn } from "../utils/logger";
 import { sleep } from "../utils/sleep";
 import { fr24Fetch } from "./fr24-browser-transport";
@@ -14,7 +15,16 @@ import { currentLookupAsker } from "./lookup-budget";
 type FlightUpdate = Pick<
   Flight,
   "flight_number" | "departure_airport" | "arrival_airport" | "departure_time" | "arrival_time"
->;
+> & {
+  /** When the leg left, once it has; absent before. Only the shop-exit clock
+   * reads it. An estimate is no departure: a ferry stored at a late estimate
+   * that then left on time would look withdrawn to the next lookup. */
+  departed_at?: number;
+};
+
+function departedAt(time: FR24ListFlight["time"]): number | null {
+  return time.real?.departure || null;
+}
 
 /** FR24 transport/HTTP/parse failure — never "no data published". Callers
  * catch exactly this so DB errors can't masquerade as vendor outages. */
@@ -465,7 +475,7 @@ export class FlightRadar24API {
             });
           }
 
-          return out.sort((a, b) => a.departure_time - b.departure_time);
+          return out.sort(flyingOrder);
         },
         {
           airline,
@@ -535,14 +545,19 @@ export function parseUpcomingFlights(
       );
       return arrivalTime > nowSec || departureTime > nowSec;
     })
-    .map((flight) => ({
-      flight_number: pickFlightNumber(flight, source),
-      departure_airport: flight.airport.origin?.code.iata || flight.airport.origin?.code.icao || "",
-      arrival_airport:
-        flight.airport.destination?.code.iata || flight.airport.destination?.code.icao || "",
-      departure_time: flight.time.scheduled.departure || flight.time.estimated.departure || 0,
-      arrival_time: flight.time.scheduled.arrival || flight.time.estimated.arrival || 0,
-    }))
+    .map((flight) => {
+      const departed = departedAt(flight.time);
+      return {
+        flight_number: pickFlightNumber(flight, source),
+        departure_airport:
+          flight.airport.origin?.code.iata || flight.airport.origin?.code.icao || "",
+        arrival_airport:
+          flight.airport.destination?.code.iata || flight.airport.destination?.code.icao || "",
+        departure_time: flight.time.scheduled.departure || flight.time.estimated.departure || 0,
+        arrival_time: flight.time.scheduled.arrival || flight.time.estimated.arrival || 0,
+        ...(departed ? { departed_at: departed } : {}),
+      };
+    })
     .filter(
       (f): f is FlightUpdate =>
         f.flight_number !== null && Boolean(f.departure_airport && f.arrival_airport)

@@ -4,6 +4,7 @@ import {
   getAllStarlinkPlanes,
   getNextCommunityFleetTailNeedingFlights,
   getNextFleetTailNeedingFlights,
+  getRosterLapTailDue,
   getSlowLapTailDue,
   getStarlinkTailsByCheckAge,
   getTailAirline,
@@ -11,6 +12,7 @@ import {
   needsFlightCheck,
   type openDatabase,
   pruneStaleUpcomingFlights,
+  stampFlightsPolled,
   updateFlights,
   updateLastFlightCheck,
 } from "../database/database";
@@ -144,6 +146,11 @@ async function pollTailFlights(
         }
       }
 
+      try {
+        stampFlightsPolled(db, tailNumber);
+      } catch (stampError) {
+        error(`Failed to note the poll of ${tailNumber} on its roster row`, stampError);
+      }
       return outcome;
     },
     { tail_number: tailNumber }
@@ -344,7 +351,7 @@ export async function checkNewPlanes(db: Database): Promise<number> {
  * the running loop makes per tick. */
 export const FLIGHT_UPDATER_INTERVAL_MS = 22.5 * 1000;
 
-export type QueueTier = "starlink" | "slow_lap" | "fleet" | "community";
+export type QueueTier = "starlink" | "slow_lap" | "roster_lap" | "fleet" | "community";
 
 /**
  * The one tail this tick polls, or none.
@@ -352,17 +359,23 @@ export type QueueTier = "starlink" | "slow_lap" | "fleet" | "community";
  * 1. A slow-lap airline's tail when one is due: no public surface reads
  *    those flights, so the airline keeps a lap of its own
  *    (flightPollLapHours), spread evenly, and no place in the main queue.
- * 2. Otherwise the main queue, stalest first, so no airline starves behind
- *    the UA/AS DateFound-ordered block.
- * 3. The roster fallbacks, only when the main queue has nothing due. That is
- *    never while a lap outlasts needsFlightCheck's longest wait, and on
- *    purpose: the alaska-json verifier they would feed reads tail and type,
- *    not wifi, so a flight on record for an unlisted Alaska 737 settles
- *    nothing, and no surface reads an unlisted tail's flights.
+ * 2. A roster-lap airline's unlisted tail when one is due (rosterPollLap):
+ *    Alaska's mainline planes we don't list, once a day each, so their
+ *    flights get a dated answer from Alaska's count for their type. A fixed
+ *    share like the slow lap's, never a fallback: the main queue always has
+ *    a tail due, so a tier that waits for it to run dry never runs.
+ * 3. Otherwise the main queue, stalest first, so no airline starves behind
+ *    the UA/AS DateFound-ordered block. The two laps take only their own
+ *    tail counts a lap; every other tick is its.
+ * 4. The roster fallbacks, only when the main queue has nothing due. That is
+ *    never while a lap outlasts needsFlightCheck's longest wait.
  */
 export function pickNextTail(db: Database): { tail: string | null; tier: QueueTier } {
-  const slow = getSlowLapTailDue(db, unixNow(), FLIGHT_UPDATER_INTERVAL_MS / 1000);
+  const tickSec = FLIGHT_UPDATER_INTERVAL_MS / 1000;
+  const slow = getSlowLapTailDue(db, unixNow(), tickSec);
   if (slow) return { tail: slow, tier: "slow_lap" };
+  const roster = getRosterLapTailDue(db, unixNow(), tickSec);
+  if (roster) return { tail: roster, tier: "roster_lap" };
 
   for (const tail of getStarlinkTailsByCheckAge(db)) {
     if (needsFlightCheck(db, tail)) return { tail, tier: "starlink" };

@@ -11,7 +11,7 @@ import type { Database } from "bun:sqlite";
 import type { SheetModNote } from "../types";
 import { type ParsedModNote, modHoldsUntil, modNoteHolds, utcToday } from "../utils/sheet-mod-note";
 import { type SheetOrderRow, subfleetOrderScores } from "../utils/subfleet-order";
-import { modNoteStandsSql, tailEquippedSql } from "./sql/equipped";
+import { lastingTailEquippedSql, modNoteStandsSql } from "./sql/equipped";
 import { unixNow } from "./sql/windows";
 
 export type TailModNote = ParsedModNote & { tail: string };
@@ -151,7 +151,7 @@ export function applySubfleetOrder(db: Database, airline: string, rows: SheetOrd
       db
         .query(
           `SELECT tail_number FROM united_fleet uf
-           WHERE uf.airline = ? AND ${tailEquippedSql("uf.tail_number", "uf.airline")}`
+           WHERE uf.airline = ? AND ${lastingTailEquippedSql("uf.tail_number", "uf.airline")}`
         )
         .all(airline) as Array<{ tail_number: string }>
     ).map((r) => r.tail_number)

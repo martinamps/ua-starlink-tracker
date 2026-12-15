@@ -367,6 +367,7 @@ async function readPlaneStarlink(
 
         applyUnitedObservation(db, verdict, {
           flightNumber: `UA${flightNumber}`,
+          route: `${origin}-${destination}`,
           aircraftType: result.aircraftType,
           log: verdictLog,
         });
@@ -447,6 +448,7 @@ async function readPlaneStarlink(
 
         logUnitedCheckFailure(db, tailNumber, errorMessage, {
           flightNumber: `UA${flightNumber}`,
+          route: `${origin}-${destination}`,
           aircraftType: context?.aircraftType ?? null,
         });
 

@@ -22,7 +22,15 @@ import {
 import { countStarlinkPlanes } from "../src/database/database";
 import { isEquipped, tailEvidence } from "../src/database/sql/equipped";
 import { createApp } from "../src/server/app";
-import { addFleet, addPlane, makeSyntheticDb, openSnapshot, readableText, req } from "./helpers";
+import {
+  addFleet,
+  addPlane,
+  makeSyntheticDb,
+  openSnapshot,
+  readableText,
+  req,
+  stampShopExit,
+} from "./helpers";
 
 const UA_HOST = "unitedstarlinktracker.com";
 const TAIL = "N777ZZ";
@@ -43,6 +51,14 @@ function seed(c: ReportedCase): Database {
   addFleet(db, VERIFIED_TAIL, "confirmed", { verifiedWifi: "Starlink" });
   addPlane(db, TAIL, c.evidence.listed?.verified_wifi ?? null);
   if (c.evidence.fleet) addFleet(db, TAIL, c.evidence.fleet.starlink_status, { verifiedAt: null });
+  if (c.evidence.shopExit) {
+    // A ferry out of Melbourne the day before, on a 737 MAX 9 listed the same hour.
+    const at = Math.floor(Date.now() / 1000) - 86400;
+    db.query(
+      "UPDATE united_fleet SET aircraft_type = 'Boeing 737 MAX 9' WHERE tail_number = ?"
+    ).run(TAIL);
+    stampShopExit(db, TAIL, { at, station: "MLB", family: "B737-MAX9", listedAt: at - 3600 });
+  }
   if (c.evidence.inMod) {
     db.query(
       `INSERT INTO sheet_mod_notes (airline, tail_number, station, started, unsure, holds_until, read_at)

@@ -6,26 +6,16 @@
  * transport's browser was installed, as CI's is.
  */
 
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, expect } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Glob } from "bun";
 import { chromium } from "playwright";
+import { CHROMIUM, NO_CHROMIUM, browserDescribe, describe, test } from "./browser";
 import { closeBrowser } from "./helpers";
 import { OutsideHostRefused, isThisMachine, takeRefusals } from "./no-outside-hosts";
 
 const ROOT = join(import.meta.dir, "..");
-
-function chromiumPath(): string | null {
-  const named = process.env.EXTENSION_TEST_CHROMIUM;
-  if (named) return named;
-  try {
-    const own = chromium.executablePath();
-    return existsSync(own) ? own : null;
-  } catch {
-    return null;
-  }
-}
 
 /** The transport launches Playwright's own browser, never one named by the environment. */
 function transportCanLaunch(): boolean {
@@ -34,16 +24,6 @@ function transportCanLaunch(): boolean {
   } catch {
     return false;
   }
-}
-
-const CHROMIUM = chromiumPath();
-if (!CHROMIUM) {
-  if (process.env.CI) {
-    throw new Error("no Chromium for tests/no-outside-hosts.test.ts: install Playwright's browser");
-  }
-  console.warn(
-    "SKIPPED the browser half of tests/no-outside-hosts.test.ts: no Chromium. Run `bun run install-browser`, or set EXTENSION_TEST_CHROMIUM."
-  );
 }
 
 describe("which hosts are this machine", () => {
@@ -165,7 +145,7 @@ describe("a test run that reaches out", () => {
   }, 100_000);
 });
 
-describe.skipIf(!CHROMIUM)("a browser Playwright launches", () => {
+browserDescribe(import.meta.path, NO_CHROMIUM, "a browser Playwright launches", () => {
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   const launched = async () => {
     browser ??= await chromium.launch({ executablePath: CHROMIUM ?? undefined, timeout: 30_000 });

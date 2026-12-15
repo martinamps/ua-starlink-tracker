@@ -296,19 +296,24 @@ const UNHELD_MAX = 4;
  * ours until it left. A plane taken off the flight before it left holds
  * nothing, and the hour of grace is that flight's. A lookup's stored no needs
  * no place here: the soonest of them is the lead or comes after it, and the
- * lead bounds what is returned.
+ * lead bounds what is returned. A slot the page passed over for having no
+ * answer (`passed`: a plane the roster lap polls and no count prices) holds
+ * nothing either.
  */
 export function unheldBeforeLead(
   reader: ScopedReader,
   variants: readonly string[],
   lead: AssignedDeparture,
   leg: LegQuery | undefined,
-  now: number
+  now: number,
+  passed: readonly { departure_airport: string; departure_time: number }[] = []
 ): UnheldDeparture[] {
   const since = now - UNHELD_GRACE_SEC;
   // Every day we hold, past the lead too, says which airports go together.
   const until = now + REFERENCE_MAX_DAYS * 86400;
   const iso = (sec: number) => new Date(sec * 1000).toISOString().slice(0, 10);
+  const isPassed = (d: DepartureTime) =>
+    passed.some((p) => p.departure_time === d.departure && p.departure_airport === d.origin);
   const slots: DepartureTime[] = reader
     .getDepartureSlots({ from: since, to: until, partners: true, flightNumbers: variants })
     .flatMap((s) =>
@@ -366,7 +371,7 @@ export function unheldBeforeLead(
     known: [...slots, ...logged.map(fromLog)],
     earlier,
     asked,
-    held: [...slots, ...sighted, ...justLeft],
+    held: [...slots.filter((s) => !isPassed(s)), ...sighted, ...justLeft],
     named: standing.filter((l) => !l.starlink).map(fromLog),
   }).slice(0, UNHELD_MAX);
 }

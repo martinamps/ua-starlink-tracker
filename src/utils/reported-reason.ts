@@ -4,6 +4,8 @@
  * Starlink: each says what the sheet lists and what our check has or hasn't read.
  */
 
+import { firstReadTakenBackNote } from "../database/first-read";
+import { shopExitTakenBackNote } from "../database/shop-exit";
 import type { ReportedInstall } from "../types";
 
 type Reported = Pick<ReportedInstall, "reason" | "observed_wifi" | "checks_since_listed">;
@@ -29,4 +31,24 @@ export function reportedClause(r: Reported, who: "our" | "this tracker's" = "our
         ? `${we} not checked it since first seeing the listing`
         : `${who} reads since the listing have not settled on a reading`;
   }
+}
+
+/**
+ * The corrections a reported row carries for each count of it that was taken
+ * back, a first read's and a shop exit's, each after a space; "" with none.
+ */
+export function takenBackSentences(
+  r: Pick<
+    ReportedInstall,
+    "first_read_taken_back_at" | "first_read_taken_back_reason" | "shop_exit_taken_back"
+  >,
+  site?: string
+): string {
+  const firstRead = r.first_read_taken_back_at
+    ? ` ${firstReadTakenBackNote(r.first_read_taken_back_at, r.first_read_taken_back_reason, site)}`
+    : "";
+  const exit = r.shop_exit_taken_back
+    ? ` ${shopExitTakenBackNote(r.shop_exit_taken_back, site)}`
+    : "";
+  return firstRead + exit;
 }

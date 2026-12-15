@@ -5,7 +5,7 @@ import { ButtonLink, type Link, PageHeader, PageShell, primaryNavLinks } from ".
 
 /** What the dead address looked like: a tail we don't track, or a flight on a
  * host with no flight pages. Says where the answer is, and echoes nothing typed. */
-export type NotFoundKind = "page" | "aircraft" | "aircraft-type" | "flight";
+export type NotFoundKind = "page" | "aircraft" | "aircraft-type" | "flight" | "route";
 
 export function notFoundCopy(site: SiteConfig, kind: NotFoundKind): { title: string; dek: string } {
   if (kind === "aircraft") {
@@ -40,6 +40,12 @@ export function notFoundCopy(site: SiteConfig, kind: NotFoundKind): { title: str
     return {
       title: "No flight page here",
       dek: `This site has no page for a single flight. The flight check on the homepage answers ${answered} flights: enter the flight number and its date there. For most other airlines we list, it gives a dated, sourced note on where Starlink stands at that airline, and no answer for the flight.${listsThem}`,
+    };
+  }
+  if (kind === "route") {
+    return {
+      title: "No route at that address",
+      dek: "A route's address is /route-planner/ and two airport codes, from then to. The route planner finds flights between any two airports, by code or by city.",
     };
   }
   return { title: "Page not found", dek: "That page doesn't exist, or it has moved." };

@@ -4,7 +4,7 @@
  * codes, where the planner runs it. With no script the form sends what was
  * typed to the same address.
  */
-import { wireAirportNames } from "./route-planner";
+import { splitTypedRoute, wireAirportNames } from "./route-planner";
 
 export function wireHomeRouteSearch(): void {
   const form = document.getElementById("home-route-search") as HTMLFormElement | null;
@@ -14,7 +14,7 @@ export function wireHomeRouteSearch(): void {
   const codeOf = wireAirportNames(form, [originInput, destInput]);
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (!originInput.value.trim() || !destInput.value.trim()) return;
+    splitTypedRoute(originInput, destInput);
     // One box at a time: a box that needs a choice takes the focus.
     const origin = await codeOf(originInput);
     const dest = origin ? await codeOf(destInput) : null;

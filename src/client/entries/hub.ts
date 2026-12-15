@@ -1,6 +1,7 @@
 /** Hub pages: the homepage's flight check and route comparer, and a
  * community airline page's flight check and tail filter. A dated check that
  * got an answer is kept in this browser for the homepage's "Your flights". */
+import { airportReaderFrom } from "../../utils/typed-route";
 import { wireFlightSearchForms } from "../flight-search";
 import { onReady } from "../ready";
 import { browserStore, rememberHubCheck } from "../recent-checks";
@@ -8,6 +9,10 @@ import { wireRouteCompare } from "../route-compare";
 import { wireShareControls } from "../share";
 import { wireTailFilter } from "../tail-filter";
 import { checkAnyKind, countAnswerView, onceLookedAt, searchAnswered } from "../view-count";
+
+// The hand-placed airports, so the flight box calls only a real one an
+// airport (bundle.ts, browserAirportCodes).
+declare const HUB_AIRPORT_CODES: string;
 
 onReady(() => {
   wireFlightSearchForms((form, asked, answer, status) => {
@@ -17,7 +22,7 @@ onReady(() => {
     if (searchAnswered(status) && /^\d{4}-\d{2}-\d{2}$/.test(asked.get("date") ?? "")) {
       onceLookedAt(() => countAnswerView(checkAnyKind(answer)));
     }
-  });
+  }, airportReaderFrom(HUB_AIRPORT_CODES));
   wireShareControls();
   wireRouteCompare();
   wireTailFilter();

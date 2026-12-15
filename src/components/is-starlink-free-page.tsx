@@ -2,10 +2,13 @@ import type React from "react";
 import type { FreeTermsSource } from "../airlines/free-terms";
 import { type SiteConfig, siteAirline } from "../airlines/registry";
 import { formatFactDate } from "../airlines/rollout-facts";
+import { type SpeedFigure, speedMethodHref } from "../server/speed-check";
 import { FlightSearchForm } from "./flight-search-form";
 import { SourceLine } from "./free-terms-page";
 import type { Link } from "./layout";
 import { PageHeader, PageShell, Section, StatInline } from "./layout";
+import { PublishedSpeedsNote } from "./published-speeds";
+import { SpeedFigureLine } from "./speed-figure";
 import { longDate } from "./ui/format";
 
 /** The airline-specific access story. Kept per-airline (like methodology's
@@ -130,6 +133,8 @@ interface IsStarlinkFreePageProps {
   /** The site's own sentence on which planes have it, in place of the
    * general count, where the airline's copy is all its own words. */
   planes?: React.ReactNode;
+  /** Passengers' onboard speed checks across the airline, once past their gate. */
+  speed?: SpeedFigure | null;
   pageLinks?: Link[];
   currentPath?: string;
 }
@@ -140,6 +145,7 @@ export default function IsStarlinkFreePage({
   totalCount,
   flownSince,
   planes,
+  speed = null,
   pageLinks,
   currentPath,
 }: IsStarlinkFreePageProps) {
@@ -161,9 +167,10 @@ export default function IsStarlinkFreePage({
         {copy.sources && <SourceLine sources={copy.sources} />}
       </Section>
 
-      {/* Speed claims stay qualitative: nothing here is cited to a measured
-          figure, and published speed tests vary too much by flight to quote. */}
-      <Section title="What you get">
+      {/* Our own passengers' checks are the figure, with their count and
+          dates, once there are enough of them. Until then others' published
+          figures stand in, each credited, dated and linked as theirs. */}
+      <Section title="What you get" id="speed">
         {copy.gets ? (
           <>
             <p className="text-sm leading-relaxed text-secondary">{copy.gets.text}</p>
@@ -173,6 +180,16 @@ export default function IsStarlinkFreePage({
           <p className="text-sm leading-relaxed text-secondary">
             Fast enough to stream, with coverage over oceans.{copy.limits && ` ${copy.limits}`}
           </p>
+        )}
+        {speed ? (
+          <SpeedFigureLine
+            figure={speed}
+            subject={`${short} Starlink planes`}
+            methodHref={speedMethodHref(site)}
+            className="mt-3"
+          />
+        ) : (
+          <PublishedSpeedsNote code={cfg.code} className="mt-3" />
         )}
       </Section>
 

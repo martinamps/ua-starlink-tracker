@@ -127,6 +127,9 @@ describe("onboard answer", () => {
     expect(a.has_starlink).toBeNull();
     expect(a.text).toContain("on our Starlink list, but our records don't count it");
     expect(a.text).not.toContain("not on our Starlink list");
+    // No "yet": a listed plane our checks settled on other Wi-Fi isn't coming.
+    expect(a.text).toContain("our records don't count it as equipped.");
+    expect(a.text).not.toContain("equipped yet");
     db.close();
   });
 

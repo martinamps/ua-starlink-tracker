@@ -1,6 +1,6 @@
 /**
- * The box at the top of /fleet: a tail, an aircraft type or a flight number,
- * answered by the server (src/server/fleet-search.ts). A plain GET form, so it
+ * The box at the top of /fleet: a tail, an aircraft type, a flight number, a
+ * route or an airport, answered by the server (src/server/fleet-search.ts). A plain GET form, so it
  * works with no script; a single match never comes back here (it is a
  * redirect), so what renders below the box is a short list or "nothing
  * matches".
@@ -18,13 +18,38 @@ const KIND_WORD = { tail: "Aircraft", type: "Type", flight: "Flight" } as const;
 const andList = (xs: readonly string[]) =>
   xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
 
-/** Types the query names that sit in the by-type list with no page of their own. */
-function inListLine(listed: readonly string[], also: boolean): string {
+/** Types the query names that sit in the by-type list with no page of their
+ * own. A site that has no type pages at all (the hub) promises none. */
+function inListLine(listed: readonly string[], also: boolean, typePages: boolean): string {
   const one = listed.length === 1;
-  return `${andList(listed)} ${one ? "is" : "are"}${also ? " also" : ""} in “Starlink by aircraft type” below, with no page of ${one ? "its" : "their"} own yet.`;
+  const where = `${andList(listed)} ${one ? "is" : "are"}${also ? " also" : ""} in “Starlink by aircraft type” below`;
+  return typePages ? `${where}, with no page of ${one ? "its" : "their"} own yet.` : `${where}.`;
 }
 
-function Answer({ result, examples }: { result: FleetSearchResult; examples: string[] }) {
+/** A route or an airport the box read, with no answer on this site. */
+function placeLine(place: "route" | "airport", codes: string[], airline: string | null): string {
+  const [a, b] = codes;
+  if (place === "route") {
+    return airline
+      ? `We have no ${airline} flights on record between ${a} and ${b}.`
+      : `No airline we track has a flight on record between ${a} and ${b}.`;
+  }
+  return airline
+    ? `We have no ${airline} departures on record from ${a}.`
+    : `${a} is an airport. Type a flight number, a tail or a route, like ${a}-${a === "JFK" ? "LAX" : "JFK"}.`;
+}
+
+function Answer({
+  result,
+  examples,
+  typePages,
+  airline,
+}: {
+  result: FleetSearchResult;
+  examples: string[];
+  typePages: boolean;
+  airline: string | null;
+}) {
   if (result.kind === "go") return null;
   if (result.kind === "list") {
     const typesOnly = result.hits.every((h) => h.kind === "type");
@@ -51,27 +76,48 @@ function Answer({ result, examples }: { result: FleetSearchResult; examples: str
         {result.listed && (
           <>
             {" "}
-            <p className="mt-2">{inListLine(result.listed, true)}</p>
+            <p className="mt-2">{inListLine(result.listed, true, typePages)}</p>
           </>
         )}
       </div>
     );
   }
+  if (result.reason === "place") {
+    return (
+      <p id="fleet-search-result" data-miss="" className="mt-4 text-sm text-secondary">
+        {placeLine(result.place, result.codes, airline)}
+      </p>
+    );
+  }
+  if (result.reason === "ship") {
+    return (
+      <p id="fleet-search-result" data-miss="" className="mt-4 text-sm text-secondary">
+        {`No ${airline ? `${airline} ` : ""}plane we track carries ship number ${result.ship}. Flight trackers such as FlightAware show each flight's tail number, which starts with N: type that here.`}
+      </p>
+    );
+  }
   if (result.reason === "listed_only") {
     return (
       <p id="fleet-search-result" className="mt-4 text-sm text-secondary">
-        {inListLine(result.listed, false)}
+        {inListLine(result.listed, false, typePages)}
       </p>
     );
   }
   const tryLine = examples.length ? ` Try ${examples.join(", ")}.` : "";
+  // A search that found nothing, for the page's count (client/fleet-steps.ts);
+  // an empty box looked for nothing.
+  const missed = result.reason !== "empty";
   return (
-    <p id="fleet-search-result" className="mt-4 text-sm text-secondary">
+    <p
+      id="fleet-search-result"
+      data-miss={missed ? "" : undefined}
+      className="mt-4 text-sm text-secondary"
+    >
       {result.reason === "empty"
-        ? `Type a tail number, an aircraft type or a flight number.${tryLine}`
+        ? `Type a tail number, an aircraft type, a flight number or a route.${tryLine}`
         : result.reason === "too_long"
           ? `That is longer than any tail, type or flight number.${tryLine}`
-          : `Nothing on this site matches “${result.query}”: no tail, aircraft type or flight number we know.${tryLine}`}
+          : `Nothing on this site matches “${result.query}”: no tail, aircraft type, flight number, route or airport we know.${tryLine}`}
     </p>
   );
 }
@@ -82,6 +128,8 @@ export function FleetSearch({
   placeholder,
   value,
   registryHref,
+  typePages,
+  airline = null,
 }: {
   result: FleetSearchResult | null;
   /** Real values this site answers for, shown as a hint after a miss. */
@@ -91,6 +139,10 @@ export function FleetSearch({
   value?: string;
   /** The registry's anchor, for a visitor who would rather scroll. */
   registryHref: string | null;
+  /** Whether this site serves any type page. */
+  typePages: boolean;
+  /** The site's airline, by its short name; null on the hub. */
+  airline?: string | null;
 }) {
   return (
     <section id={FLEET_SEARCH_ID} className={SECTION_WIDE}>
@@ -98,7 +150,7 @@ export function FleetSearch({
         <form method="GET" action="/fleet" className="flex flex-col gap-3 sm:flex-row sm:items-end">
           <div className="flex-1 min-w-0">
             <label htmlFor="fleet-q" className="mb-1 block text-xs text-muted">
-              Find an aircraft, a type or a flight
+              Find an aircraft, a type, a flight or a route
             </label>
             <input
               type="search"
@@ -119,7 +171,9 @@ export function FleetSearch({
             Find
           </button>
         </form>{" "}
-        {result && <Answer result={result} examples={examples} />}{" "}
+        {result && (
+          <Answer result={result} examples={examples} typePages={typePages} airline={airline} />
+        )}{" "}
         {registryHref && (
           <p className="mt-3 text-xs text-muted">
             Or{" "}

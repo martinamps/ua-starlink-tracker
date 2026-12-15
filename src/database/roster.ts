@@ -46,16 +46,24 @@ export function fleetRoster(db: Database, airline: AirlineFilter): RosterTail[] 
 }
 
 /**
+/**
  * How long a tail can be missing from its airline's fleet source before it
  * leaves the roster. The fleet sync re-stamps last_seen_at on every tail the
- * source lists, daily, so a tail this far behind the airline's newest stamp
- * has left the source's fleet: retired, sold, or moved to another airline
- * (Republic's E170s fly for American; N27602 is Boeing's own MAX 10). Measured
- * against the airline's newest stamp, not the clock, so a sync outage drops
- * nobody. A tail a Starlink list names stays: the sheet is evidence too.
+ * source lists, daily (as does a sighting of the tail on a United number), so
+ * a tail this far behind the airline's newest stamp has left the fleet:
+ * retired, sold, or moved to another airline (Republic's E170s fly for
+ * American; N27602 is Boeing's own MAX 10). Measured against the airline's
+ * newest stamp, not the clock, so a sync outage drops nobody. A tail a
+ * Starlink list names stays: the sheet is evidence too.
  */
 export const LEFT_FLEET_AFTER_SEC = 14 * 24 * 3600;
 
+/**
+ * A row that stands only on our own sightings of the tail on a United number
+ * (sighted-tails.ts) is there so discovery can read it, not to grow the
+ * denominator: it joins the roster once FR24's list or the sheet names it, or
+ * once it is equipped, when it counts on both sides like any find.
+ */
 function readFleetRoster(db: Database, airline: AirlineFilter): RosterTail[] {
   const q = withAirline(
     `WITH newest AS (
@@ -64,7 +72,8 @@ function readFleetRoster(db: Database, airline: AirlineFilter): RosterTail[] {
      SELECT uf.airline, uf.tail_number, uf.aircraft_type, uf.fleet, uf.operated_by,
             uf.starlink_status, uf.verified_wifi, uf.verified_at,
             ${tailEquippedSql("uf.tail_number", "uf.airline")} AS equipped,
-            ${listedVerifiedSql("uf.tail_number", "uf.airline")} AS listed_verified
+            ${listedVerifiedSql("uf.tail_number", "uf.airline")} AS listed_verified,
+            uf.sighting_only
      FROM united_fleet uf JOIN newest n ON n.airline = uf.airline
      WHERE (uf.last_seen_at >= n.seen - ${LEFT_FLEET_AFTER_SEC}
             OR EXISTS (SELECT 1 FROM starlink_planes _sp
@@ -76,14 +85,17 @@ function readFleetRoster(db: Database, airline: AirlineFilter): RosterTail[] {
     Omit<RosterTail, "family" | "equipped" | "listedVerified"> & {
       equipped: number;
       listed_verified: number;
+      sighting_only: number | null;
     }
   >;
-  return rows.map((r) => ({
-    ...r,
-    family: normalizeAircraftType(r.aircraft_type),
-    equipped: r.equipped === 1,
-    listedVerified: r.listed_verified === 1,
-  }));
+  return rows
+    .filter((r) => r.sighting_only !== 1 || r.equipped === 1)
+    .map(({ sighting_only: _, ...r }) => ({
+      ...r,
+      family: normalizeAircraftType(r.aircraft_type),
+      equipped: r.equipped === 1,
+      listedVerified: r.listed_verified === 1,
+    }));
 }
 
 /** The denominator: roster tails inside the airline's Starlink programme. */
@@ -124,9 +136,6 @@ export interface AirlineChartCount {
   asOf: string;
   sourceLabel: string;
   url: string;
-  /** The chart is at least as new as the newest named tail, so it leads the
-   * headline; false = the named count leads and the chart sits beside it. */
-  leads: boolean;
   /** Per family, the aircraft the chart counts beyond the tails named here. */
   unnamed: Array<{ family: string; count: number }>;
   /** Families where the fleet list and the chart differ in size; `chart` is

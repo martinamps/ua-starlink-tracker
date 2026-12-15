@@ -1,5 +1,5 @@
 import type React from "react";
-import { SITES, type SiteConfig } from "../airlines/registry";
+import { AIRLINES, SITES, type SiteConfig } from "../airlines/registry";
 import { CHROME_EXTENSION_URL } from "../utils/chrome-extension";
 import { Faq, type FaqEntry } from "./faq";
 import { ButtonLink, Eyebrow, LINK, type Link, PageHeader, PageShell, Section } from "./layout";
@@ -27,11 +27,65 @@ export const CHROME_OG_IMAGE_URL = `${UA_ORIGIN}/static/chrome-og.webp`;
 export const CHROME_OG_IMAGE_ALT =
   "Google Flights results with blue Starlink badges next to United flight times.";
 
-const LATER_AIRLINES = "Alaska, Hawaiian and Qatar";
-// 2.4.0 and 2.5.0 read these three from the airline's own dated statement, not
-// from an aircraft: a route (Aer Lingus) or the type the card states.
-const STATED_AIRLINES = "Aer Lingus, Virgin Atlantic and SAS";
+const AND = new Intl.ListFormat("en-GB", { style: "long", type: "conjunction" });
+
+// 2.4.0 and 2.5.0 read these from the airline's own statement, not from an
+// aircraft: a route (Aer Lingus) or the type the card states. The same codes
+// as the extension's stated-airline table (chrome-extension/lib.js).
+export const STATED_CODES = ["EI", "VS", "SK"] as const;
+const STATED_AIRLINES = AND.format(STATED_CODES.map((c) => AIRLINES[c].shortName));
 const STATED_CLAUSE = "where the airline says the route or the aircraft type has Starlink";
+
+/** Airlines whose page carries no date: the badge gives the day the tracker
+ * last read it, which is no date of the airline's. */
+const UNDATED_STATED = STATED_CODES.filter(
+  (c) => AIRLINES[c].statementRule?.asOfKind === "checked"
+).map((c) => AIRLINES[c].shortName);
+
+/** What the stated badge's tooltip dates its quote by, completing "the
+ * airline's sentence and …" with `said` ("it was said"). */
+export function statedDateWords(said: string, undated: readonly string[] = UNDATED_STATED): string {
+  const when = `the day ${said}`;
+  if (undated.length === 0) return when;
+  const one = undated.length === 1;
+  return `${when}, or, for ${AND.format(undated)}, whose page${one ? " carries" : "s carry"} no date, the day the tracker last read ${one ? "it" : "them"}`;
+}
+
+interface Airline {
+  name: string;
+  /** The airline as a sentence names it. The stated row has none: sentences
+   * name its airlines with the clause that says when they get a badge. */
+  spoken?: string;
+  note?: string;
+  v2: boolean;
+}
+
+/** The page's list of airlines, and the source of every sentence on the page
+ * that names them. */
+const AIRLINES_COVERED: Airline[] = [
+  { name: "United and United Express", spoken: "United", v2: false },
+  { name: "Alaska Airlines and Horizon", spoken: "Alaska", v2: true },
+  {
+    name: "Hawaiian Airlines-operated flights",
+    spoken: "Hawaiian",
+    note: "Google Flights lists these under Alaska (AS) flight numbers.",
+    v2: true,
+  },
+  { name: "Qatar Airways", spoken: "Qatar", v2: true },
+  {
+    name: STATED_AIRLINES,
+    note: `Aer Lingus between Ireland and North America; Virgin Atlantic and SAS when the result names a Starlink aircraft type. The badge quotes the airline's own words, with ${statedDateWords("they were said")}.`,
+    v2: true,
+  },
+];
+
+const spokenOf = (pick: (a: Airline) => boolean) =>
+  AND.format(AIRLINES_COVERED.flatMap((a) => (a.spoken && pick(a) ? [a.spoken] : [])));
+/** "United, Alaska, Hawaiian and Qatar": every airline badged from aircraft. */
+const TRACKED_AIRLINES = spokenOf(() => true);
+/** "Alaska, Hawaiian and Qatar": those the next version adds. */
+const LATER_AIRLINES = spokenOf((a) => a.v2);
+
 const NOT_PUBLISHED = "It is not published yet.";
 const ASSIGNMENT_TIMING =
   "Badges appear once the airline assigns the aircraft, about 2 days before departure.";
@@ -41,7 +95,7 @@ const ASSIGNMENT_TIMING =
 export function extensionCoverage(live = EXTENSION_MULTI_AIRLINE_LIVE, nameStated = true): string {
   const stated = `${nameStated ? STATED_AIRLINES : "three more airlines"} ${STATED_CLAUSE}`;
   return live
-    ? `United, Alaska, Hawaiian and Qatar, plus ${stated}`
+    ? `${TRACKED_AIRLINES}, plus ${stated}`
     : `United in the published version; ${LATER_AIRLINES}, plus ${stated}, in the next version, which is not published yet`;
 }
 
@@ -54,8 +108,8 @@ export function chromeMetaDescription(live = EXTENSION_MULTI_AIRLINE_LIVE): stri
 
 export function chromeHeroDek(live = EXTENSION_MULTI_AIRLINE_LIVE): string {
   return live
-    ? "A small badge on United, Alaska, Hawaiian and Qatar results with Starlink Wi-Fi: confirmed once a plane is assigned, and as odds before that."
-    : `A blue badge on United results whose assigned aircraft has Starlink Wi-Fi. ${ASSIGNMENT_TIMING} The next version adds ${LATER_AIRLINES}, and odds before an aircraft is assigned. ${NOT_PUBLISHED}`;
+    ? `A small badge on ${TRACKED_AIRLINES} results with Starlink Wi-Fi: confirmed once a plane is assigned, and as odds before that. ${STATED_AIRLINES} flights get one ${STATED_CLAUSE}.`
+    : `A blue badge on United results whose assigned aircraft has Starlink Wi-Fi. ${ASSIGNMENT_TIMING} The next version adds ${LATER_AIRLINES}, odds before an aircraft is assigned, and a badge on ${STATED_AIRLINES} flights ${STATED_CLAUSE}. ${NOT_PUBLISHED}`;
 }
 
 interface Badge {
@@ -102,7 +156,7 @@ function badges(live: boolean): Badge[] {
       tone: "neutral",
       label: "Starlink (likely)",
       name: "Gray: the airline's own word",
-      body: `For ${STATED_AIRLINES}, where the tracker holds no aircraft: the airline says the route, or the aircraft type the result names, has Starlink. Hover the badge for the airline's sentence and its date.`,
+      body: `For ${STATED_AIRLINES}, where the tracker holds no aircraft: the airline says the route, or the aircraft type the result names, has Starlink. Hover the badge for the airline's sentence and ${statedDateWords("it was said")}.`,
       v2: true,
     },
   ];
@@ -119,6 +173,7 @@ export function privacyLines(live = EXTENSION_MULTI_AIRLINE_LIVE): string[] {
     ? [
         "It runs only on Google Flights.",
         "For each covered flight on the page, it sends only the flight number, the date, the departure and arrival airport codes and the extension's version number to unitedstarlinktracker.com or airlinestarlinktracker.com.",
+        "Clicking a United or Alaska badge opens that flight's page on the tracker in a new tab; its address holds the flight number, the date and the airports.",
         "No account, no cookies, no names, no other page contents, no browsing history and no identifiers.",
         "Answers are kept in memory for up to 30 minutes and are gone when you close the tab.",
       ]
@@ -129,28 +184,6 @@ export function privacyLines(live = EXTENSION_MULTI_AIRLINE_LIVE): string[] {
         "Answers are kept in memory for up to 30 minutes.",
       ];
 }
-
-interface Airline {
-  name: string;
-  note?: string;
-  v2: boolean;
-}
-
-const AIRLINES_COVERED: Airline[] = [
-  { name: "United and United Express", v2: false },
-  { name: "Alaska Airlines and Horizon", v2: true },
-  {
-    name: "Hawaiian Airlines-operated flights",
-    note: "Google Flights lists these under Alaska (AS) flight numbers.",
-    v2: true,
-  },
-  { name: "Qatar Airways", v2: true },
-  {
-    name: STATED_AIRLINES,
-    note: "Aer Lingus between Ireland and North America; Virgin Atlantic and SAS when the result names a Starlink aircraft type. The badge quotes the airline's own dated words.",
-    v2: true,
-  },
-];
 
 // /static/ is edge-cached for a day under its name, so a recropped image
 // ships under a new filename rather than over the old one.

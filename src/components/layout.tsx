@@ -6,6 +6,7 @@
 import React from "react";
 import { AIRLINES, SITES, type SiteConfig, liveAirlineSites } from "../airlines/registry";
 import { type ClientScript, clientScriptSrc } from "../client/bundle";
+import { ShellBanner } from "./shell-banner";
 import {
   EYEBROW_TEXT,
   PANEL_PAD,
@@ -823,16 +824,15 @@ export function PageShell({
   site,
   currentPath,
   pageLinks,
-  before,
   children,
 }: {
   site: SiteConfig;
   currentPath?: string;
   pageLinks?: Link[];
-  /** Rendered above the site bar (the onboard passenger banner). */
-  before?: React.ReactNode;
   children: React.ReactNode;
 }) {
+  // Above the site bar: the onboard passenger banner, where the server set one.
+  const before = React.useContext(ShellBanner);
   return (
     <div className="w-full mx-auto px-4 sm:px-6 md:px-8 bg-base min-h-screen flex flex-col relative">
       <div className="absolute inset-0 grid-pattern opacity-50 pointer-events-none" />

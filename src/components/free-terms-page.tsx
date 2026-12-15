@@ -151,7 +151,9 @@ function TermsRow({ row }: { row: FreeTermsRow }) {
       <dl className="mt-2 grid gap-x-6 gap-y-3 sm:grid-cols-3">
         <Term label="Free for">{`${row.freeFor}.`}</Term>
         <Term label="What you need">{row.need ? `${row.need}.` : NEED_UNSTATED}</Term>
-        <Term label={row.starts ? "Starts" : "Limits"}>
+        {/* "Announced": the start is the airline's word of its day, which the
+            source line dates, so it never reads as ahead once it has passed. */}
+        <Term label={row.starts ? "Announced start" : "Limits"}>
           {row.starts ? `${row.starts}.` : row.limit ? `${row.limit}.` : "No time limit is stated."}
         </Term>
       </dl>{" "}

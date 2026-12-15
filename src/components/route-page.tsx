@@ -3,7 +3,7 @@ import type { RouteFlightBoard } from "../api/route-flights";
 import { airportWithCode, routePairLabel } from "../utils/airport-places";
 import { routePlannerPath } from "../utils/airport-renames";
 import type { Link } from "./layout";
-import { Chip, LINK, PageHeader, PageShell, Section } from "./layout";
+import { ButtonLink, Chip, LINK, PageHeader, PageShell, Section } from "./layout";
 import {
   type RouteOutlookView,
   countSentence,
@@ -11,7 +11,8 @@ import {
   followSentence,
 } from "./outlook-copy";
 import { RouteFlightsSection } from "./route-flights";
-import { fmt, monthYear, pct } from "./ui/format";
+import { bestOddsRow, upcomingStarlink } from "./route-flights-copy";
+import { fmt, monthYear, pct, probTier } from "./ui/format";
 import { Meter } from "./ui/meter";
 
 interface RoutePageProps {
@@ -20,6 +21,9 @@ interface RoutePageProps {
   destination: string;
   /** Every nonstop on the pair with its odds and next assigned plane. */
   board: RouteFlightBoard;
+  /** The answer in one dated sentence (routeLead); null on a board filtered
+   * to one day or with no nonstop. */
+  lead?: string | null;
   /** Every marketing number seen on the pair, beyond the board's week. */
   flightNumbers?: string[];
   /** The server's routeHasData answer for destination→origin; the reverse-leg
@@ -80,6 +84,131 @@ function RouteOutlookSection({ outlook }: { outlook: RouteOutlookView }) {
   );
 }
 
+/** A row we can answer for: odds of its own, or a plane assigned to a
+ * departure that hasn't left. "Not enough history" and "Depends on aircraft"
+ * rows have neither. */
+function knownRow(f: RouteFlightBoard["flights"][number]): boolean {
+  return f.probability !== null || (f.assignment !== null && !f.assignment.past);
+}
+
+/**
+ * A board with nonstops, none of them likely to have Starlink: no Starlink
+ * plane assigned to a coming departure, no row's odds in the likely tier, and
+ * at least one row we can answer for. There a traveller's next question is
+ * whether a connection does better.
+ */
+export function noLikelyNonstop(board: RouteFlightBoard): boolean {
+  return (
+    board.flights.some(knownRow) &&
+    upcomingStarlink(board).length === 0 &&
+    !board.flights.some((f) => f.probability !== null && probTier(f.probability) === "likely")
+  );
+}
+
+/** A board with nonstops and no row we can answer for: every one reads
+ * "Not enough history" or "Depends on aircraft". "None is likely" would be a
+ * guess there. */
+export function nonstopOddsUnknown(board: RouteFlightBoard): boolean {
+  return board.flights.length > 0 && !board.flights.some(knownRow);
+}
+
+/** Why we can't tell, in the board's own words: its rows' labels. */
+export function unknownOddsSentence(board: RouteFlightBoard): string {
+  const one = board.flights.length === 1;
+  const head = one
+    ? "We can't tell yet whether this nonstop has Starlink"
+    : "We can't tell yet whether these nonstops have Starlink";
+  const labels = new Set(board.flights.map((f) => f.odds_label));
+  const only = labels.size === 1 ? [...labels][0] : null;
+  if (only === "Not enough history")
+    return `${head}: we haven't logged enough of ${one ? "its" : "their"} flights.`;
+  if (only === "Depends on aircraft")
+    return `${head}: it depends on which aircraft flies ${one ? "it" : "them"}.`;
+  return `${head}: ${one ? "it has" : "none has"} odds yet.`;
+}
+
+/** The best nonstop's odds where they sit between unlikely and likely (40% to
+ * 69%): there "none is likely" under "Best odds: 55%" read as a contradiction,
+ * so the sentence gives the best figure instead. Null otherwise. The row is the
+ * lead's own (bestOddsRow), so a departure already assigned a non-Starlink
+ * plane never lends this line a figure the lead skipped. */
+function bestMaybeLabel(board: RouteFlightBoard): string | null {
+  const best = bestOddsRow(board);
+  return best?.probability != null && probTier(best.probability) === "maybe"
+    ? best.odds_label
+    : null;
+}
+
+/** Nonstops with odds of their own beside ones without: "none is likely"
+ * speaks only for the first, and a "Depends on aircraft" row may well fly a
+ * Starlink plane. Null where every row can be told, or none can. */
+export function mixedOddsSentence(board: RouteFlightBoard): string | null {
+  const known = board.flights.filter(knownRow).length;
+  const rest = board.flights.filter((f) => !knownRow(f));
+  if (known === 0 || rest.length === 0) return null;
+  const maybe = bestMaybeLabel(board);
+  const head = maybe
+    ? known === 1
+      ? `The one nonstop we can tell about has ${maybe} Starlink odds.`
+      : `The best of the ${fmt(known)} nonstops we can tell about has ${maybe} Starlink odds.`
+    : known === 1
+      ? "The one nonstop we can tell about isn't likely to have Starlink."
+      : `None of the ${fmt(known)} nonstops we can tell about is likely to have Starlink.`;
+  const one = rest.length === 1;
+  const other = one ? "The other" : `The other ${fmt(rest.length)}`;
+  const labels = new Set(rest.map((f) => f.odds_label));
+  const only = labels.size === 1 ? [...labels][0] : null;
+  if (only === "Depends on aircraft")
+    return `${head} ${other} ${one ? "depends" : "depend"} on which aircraft flies ${one ? "it" : "them"}.`;
+  if (only === "Not enough history")
+    return `${head} For ${one ? "the other" : `the other ${fmt(rest.length)}`}, we haven't logged enough flights to tell.`;
+  return `${head} ${other} ${one ? "has" : "have"} no odds yet.`;
+}
+
+/** Every nonstop can be told and none is likely. A lone nonstop is "this",
+ * never "none of these". */
+export function noneLikelySentence(board: RouteFlightBoard): string {
+  const one = board.flights.length === 1;
+  const maybe = bestMaybeLabel(board);
+  if (!maybe)
+    return one
+      ? "This nonstop isn't likely to have Starlink."
+      : "None of these nonstops is likely to have Starlink.";
+  return one
+    ? `This nonstop has ${maybe} Starlink odds.`
+    : `The best of these nonstops has ${maybe} Starlink odds.`;
+}
+
+/**
+ * On a phone, where no nonstop is likely, or none can be told, the way to
+ * connections comes straight after the answer. The page's own link to them
+ * sits under the board and the month list, about two screens down at 390 px,
+ * and a reader told "none" mostly stops there. A reader told "we can't tell"
+ * has no nonstop to bet on either, and the planner may find a trip whose
+ * legs have known odds. A board with both says each part. It keeps the
+ * board's day, which the planner reads. From `sm` up the page is drawn as
+ * before.
+ */
+function PhoneConnections({ board, href }: { board: RouteFlightBoard; href: string }) {
+  const answer = noLikelyNonstop(board)
+    ? (mixedOddsSentence(board) ?? noneLikelySentence(board))
+    : nonstopOddsUnknown(board)
+      ? unknownOddsSentence(board)
+      : null;
+  if (!answer) return null;
+  const dated = board.date ? `${href}&date=${board.date}` : href;
+  return (
+    <div id="phone-connections" className="mx-auto mb-6 w-full max-w-3xl text-center sm:hidden">
+      <p className="text-sm text-secondary text-pretty">
+        {`${answer} The planner ranks connections by how much of the trip is on Starlink.`}
+      </p>{" "}
+      <ButtonLink href={dated} variant="secondary" wrap className="mt-2 min-h-11 w-full">
+        Compare connections
+      </ButtonLink>
+    </div>
+  );
+}
+
 /** /route-planner/{origin}/{destination}: the nonstop board, every number
  * flown on the pair, then the way back. */
 export default function RoutePage({
@@ -87,6 +216,7 @@ export default function RoutePage({
   origin,
   destination,
   board,
+  lead = null,
   flightNumbers = [],
   reverseLinkable = false,
   airportLinks = [],
@@ -99,16 +229,14 @@ export default function RoutePage({
   const plannerHref = `/route-planner?origin=${origin}&destination=${destination}`;
   return (
     <PageShell site={site} currentPath={currentPath} pageLinks={pageLinks}>
-      <PageHeader title={`Which ${pair} flights have Starlink?`} />
-
+      <PageHeader title={`Which ${pair} flights have Starlink?`} dek={lead ?? undefined} />
+      <PhoneConnections board={board} href={plannerHref} />{" "}
       <RouteFlightsSection
         board={board}
         path={routePlannerPath(origin, destination)}
         plannerHref={plannerHref}
       />
-
       {outlook && <RouteOutlookSection outlook={outlook} />}
-
       {flightNumbers.length > 0 && (
         <Section id="flight-numbers" title="All flight numbers on this route">
           <div className="flex flex-wrap gap-1.5">
@@ -120,7 +248,6 @@ export default function RoutePage({
           </div>
         </Section>
       )}
-
       <section className="relative mx-auto mb-8 w-full max-w-3xl text-center">
         <p className="text-sm text-secondary">
           {reverseLinkable && (

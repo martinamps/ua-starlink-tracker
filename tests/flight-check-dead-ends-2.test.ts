@@ -95,9 +95,9 @@ describe("a route pair with no route page", () => {
     }
     expectHop(
       await get("/route-planner/sfo/nyc", UA),
-      301,
-      `https://${UA}/route-planner/SFO/NYC`,
-      "lowercase is spelled once first"
+      302,
+      `https://${UA}/route-planner?origin=SFO&destination=NYC`,
+      "lowercase goes to the search in the same one hop"
     );
     expectHop(
       await get("/route-planner/SFO/NYC", UA),
@@ -111,13 +111,14 @@ describe("a route pair with no route page", () => {
     expect((await get("/route-planner/DEN/ORD", UA)).status).toBe(200);
   });
 
-  test("codes on no airport, three airports, one airport, or the hub: still a 404", async () => {
+  // One airport alone goes where the flight box sends one
+  // (route-address-misses.test.ts).
+  test("codes on no airport, three airports, the same airport twice, or the hub: still a 404", async () => {
     for (const path of [
       "/route-planner/QQQ/ZZZ",
       "/route-planner/SFO/QQQ",
       "/route-planner/SFO/SFO",
       "/route-planner/SFO/EWR/ORD",
-      "/route-planner/SFO",
     ]) {
       expect((await get(path, UA)).status, path).toBe(404);
     }
@@ -299,10 +300,15 @@ describe("two airport codes where a flight goes", () => {
     }
   });
 
-  test("one airport code: the planner link starts from it", async () => {
-    const { body } = await page("/check-flight/ORD", UA);
-    expect(noticeOf(body)).toContain('href="/route-planner?origin=ORD"');
+  test("one airport code with no departures here says so; a code nobody holds doesn't", async () => {
+    // An airport with departures goes to its page (typed-place.test.ts).
+    for (const typed of ["ORD", "KORD"]) {
+      const { res, body } = await page(`/check-flight/${typed}`, UA);
+      expect(res.status, typed).toBe(404);
+      expect(noticeOf(body), typed).toContain("no United departures on record from ORD");
+    }
     const unknown = await page("/check-flight/QQQ", UA);
+    expect(unknown.res.status).toBe(404);
     expect(noticeOf(unknown.body)).not.toContain("?origin=");
   });
 });
@@ -390,7 +396,8 @@ describe("typed values are hostile input", () => {
     expect(bareDigitsFlight(AIRLINES.UA, "12a")).toBeNull();
     expect(longNumberDigits(AIRLINES.UA, "UA394500")).toBeNull();
     expect(longNumberDigits(AIRLINES.UA, "AS39450")).toBeNull();
-    expect(typedAirportPair("DEN/ORD")).toBeNull();
+    expect(typedAirportPair("DEN/ORD")).toEqual({ origin: "DEN", destination: "ORD" });
+    expect(typedAirportPair("DEN/ORD/LAX")).toBeNull();
     expect(typedAirportPair("DENDEN")).toBeNull();
     expect(typedAirportPair("QQQZZZ")).toBeNull();
     expect(typedAirportPair("den to ord")).toEqual({ origin: "DEN", destination: "ORD" });

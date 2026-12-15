@@ -5,7 +5,12 @@
  */
 import { type TimelineMilestone, formatFactDate } from "../../airlines/rollout-facts";
 import { MONTH_MS, inLastMonth, monthsToDeadline } from "../../utils/deadline";
-import type { InstallRateStats, TargetProjection } from "../../utils/install-rate";
+import {
+  type InstallRateStats,
+  MIN_PROJECTED_PACE,
+  type TargetProjection,
+} from "../../utils/install-rate";
+import { byDay } from "../target-words";
 import { fmt, monthYear } from "../ui/format";
 
 const DAY_MS = 86_400_000;
@@ -60,6 +65,8 @@ export function nearestPaceGap(
 
 /** "Jun–Aug 2026": the full months paceMonthly was averaged over; "" when none. */
 export function paceWindowSpan(stats: InstallRateStats): string {
+  const basis = stats.paceBasis;
+  if (basis) return `${formatFactDate(basis.from)}–${formatFactDate(basis.to)}`;
   const n = stats.paceWindowMonths;
   const current = monthKey(stats.asOfMs);
   const window = stats.months.filter((m) => m.month < current).slice(-n);
@@ -78,6 +85,10 @@ export function paceWindowSpan(stats: InstallRateStats): string {
 /** "the last three full months (Jun–Aug 2026)" — the window paceMonthly was
  * actually averaged over, measured rather than assumed. */
 export function paceWindowText(stats: InstallRateStats): string {
+  const basis = stats.paceBasis;
+  if (basis) {
+    return `${basis.per}'s own charts of ${formatFactDate(basis.from)} and ${formatFactDate(basis.to)}`;
+  }
   const span = paceWindowSpan(stats);
   if (!span) return "";
   const n = stats.paceWindowMonths;
@@ -92,6 +103,9 @@ export function paceWindowText(stats: InstallRateStats): string {
  * finish). Null when there is no pace. */
 export function measuredPaceText(stats: InstallRateStats): string | null {
   if (stats.paceMonthly === null) return null;
+  if (stats.paceBasis) {
+    return `the pace of about ${fmt(stats.paceMonthly)} a month between ${paceWindowText(stats)}`;
+  }
   const span = paceWindowSpan(stats);
   return `the ${span ? `${span} ` : ""}pace of about ${fmt(stats.paceMonthly)} a month`;
 }
@@ -167,6 +181,10 @@ export interface ChartModel {
   /** The pace in words, with its window; null when no pace is drawn. */
   paceText: string | null;
   targets: ChartTarget[];
+  /** The airline's own chart count (stats.chartCount), drawn at now: the
+   * count the targets are measured on, so the pace is carried from it and
+   * stops at the chart's fleet size. Null without one. */
+  chartNow: { point: Point; per: string; asOf: string; total: number } | null;
   projection: Point[] | null;
   gridValues: number[];
   years: number[];
@@ -185,7 +203,10 @@ export function chartModel(
   const series = cumulativeSeries(stats);
   if (!series || stats.months.length < 2) return null;
   const [nowMs, nowValue] = series.now;
-  const pace = stats.paceMonthly !== null && stats.paceMonthly >= 0.5 ? stats.paceMonthly : null;
+  const pace =
+    stats.paceMonthly !== null && stats.paceMonthly >= MIN_PROJECTED_PACE
+      ? stats.paceMonthly
+      : null;
 
   const targets = stats.rosterDisagrees
     ? []
@@ -194,19 +215,39 @@ export function chartModel(
         .map((p) => ({ p, ms: isoMs(p.target.deadline) }))
         .filter((t) => t.ms > series.start);
   const end = Math.max(nowMs + 45 * DAY_MS, ...targets.map((t) => t.ms + 25 * DAY_MS));
-  const ceiling = stats.rosterDisagrees ? Number.POSITIVE_INFINITY : stats.total;
+  // Where the targets are measured on the airline's chart, the pace runs
+  // from the chart's count up to its fleet size, as the targets' months do;
+  // from our own line it crossed each target months after the month given.
+  const own = stats.chartCount && !stats.rosterDisagrees ? stats.chartCount : null;
+  const chartNow: ChartModel["chartNow"] = own
+    ? { point: [nowMs, own.connected], per: own.per, asOf: own.asOf, total: own.total }
+    : null;
+  const [fromMs, fromValue] = chartNow?.point ?? series.now;
+  const ceiling = own ? own.total : stats.rosterDisagrees ? Number.POSITIVE_INFINITY : stats.total;
 
   let projection: Point[] | null = null;
-  if (pace !== null && nowValue < ceiling) {
-    const endValue = nowValue + pace * ((end - nowMs) / MONTH_MS);
+  if (pace !== null && fromValue < ceiling) {
+    const endValue = fromValue + pace * ((end - fromMs) / MONTH_MS);
     projection =
       endValue <= ceiling
-        ? [series.now, [end, endValue]]
-        : [series.now, [nowMs + ((ceiling - nowValue) / pace) * MONTH_MS, ceiling]];
+        ? [
+            [fromMs, fromValue],
+            [end, endValue],
+          ]
+        : [
+            [fromMs, fromValue],
+            [fromMs + ((ceiling - fromValue) / pace) * MONTH_MS, ceiling],
+          ];
   }
 
   const yMax = niceMax(
-    Math.max(nowValue, ...targets.map((t) => t.p.targetCount), projection?.[1][1] ?? 0, 1)
+    Math.max(
+      nowValue,
+      chartNow?.point[1] ?? 0,
+      ...targets.map((t) => t.p.targetCount),
+      projection?.[1][1] ?? 0,
+      1
+    )
   );
   const step = niceStep(yMax);
   const gridValues: number[] = [];
@@ -230,6 +271,7 @@ export function chartModel(
     pace,
     paceText: pace !== null ? measuredPaceText(stats) : null,
     targets,
+    chartNow,
     projection,
     gridValues,
     years,
@@ -258,7 +300,7 @@ export function chartDescription(
    * own: what it counts, and its two parts (programmePartsText). */
   combined?: { noun: string; parts: string } | null
 ): string {
-  const { series, paceText, targets } = model;
+  const { series, paceText, targets, chartNow } = model;
   const [nowMs, nowValue] = series.now;
   // By the date, not by whether we hold a count for it: a programme count
   // (Alaska's) has none, and its passed target was still read out as "201
@@ -275,7 +317,7 @@ export function chartDescription(
     ),
     ...open.map(
       ({ p }) =>
-        `${fmt(p.targetCount)} targeted by ${formatFactDate(p.target.deadline)}${
+        `${fmt(p.targetCount)} ${byDay(p.target, formatFactDate(p.target.deadline), "targeted by")}${
           p.verdict === "reached"
             ? ", reached"
             : p.projectedMonth && paceText !== null
@@ -287,6 +329,9 @@ export function chartDescription(
   return [
     `${combined ? combined.noun : `${airlineName} aircraft`} with Starlink since ${monthYear(monthKey(series.start))}: ${fmt(nowValue)} as of ${monthYear(monthKey(nowMs))}.`,
     combined ? `That is ${combined.parts}.` : "",
+    chartNow
+      ? `${chartNow.per}'s own chart of ${formatFactDate(chartNow.asOf)} counts ${fmt(chartNow.point[1])} of ${fmt(chartNow.total)}; the targets${paceText !== null ? " and the pace" : ""} start from it.`
+      : "",
     ...series.imports.map(
       (i) =>
         `${fmt(i.installs)} aircraft were added by a one-day data import on ${formatFactDate(new Date(i.ms).toISOString().slice(0, 10))}.`
@@ -296,7 +341,7 @@ export function chartDescription(
     // that day, said before the "if".
     ...passed.map(({ p }) => {
       const at = p.atDeadline;
-      const was = `${fmt(p.targetCount)} was targeted by ${formatFactDate(p.target.deadline)}`;
+      const was = `${fmt(p.targetCount)} was ${byDay(p.target, formatFactDate(p.target.deadline), "targeted by")}`;
       // No count of ours for that day: the date alone, and whether it is met now.
       if (!at) return `${was}${p.remaining === 0 ? "; our count has reached it" : ""}.`;
       const short = at.short > 0 ? `, ${fmt(at.short)} short` : "";

@@ -1,0 +1,114 @@
+/**
+ * A flight number's latest departures, one row each: the day, the leg where
+ * the number flies more than one, the plane we last saw on it and whether
+ * that plane has Starlink now. Beneath a forecast it is the forecast's
+ * evidence, counted in a sentence; elsewhere it sits with the number's history.
+ */
+import React from "react";
+import type { SiteConfig } from "../../airlines/registry";
+import type { LatestFlight } from "../../api/latest-flights";
+import { isoDateDaysAgo } from "../../database/sql/windows";
+import { LEG_WEIGHTING } from "../../scripts/leg-estimate";
+import { LINK, Section } from "../layout";
+import { tailHref } from "../tail-link";
+import { fmt, monthDay, weekdayName } from "../ui/format";
+
+/** "3 of the last 8 UA1492 departures we saw were on a plane that has Starlink now." */
+export function latestFlightsCount(fn: string, flights: readonly LatestFlight[]): string {
+  const n = flights.length;
+  const k = flights.filter((f) => f.starlink).length;
+  if (n === 1) {
+    return `The last ${fn} departure we saw was on a plane that ${k === 1 ? "has" : "doesn't have"} Starlink now.`;
+  }
+  return `${fmt(k)} of the last ${fmt(n)} ${fn} departures we saw ${k === 1 ? "was" : "were"} on a plane that has Starlink now.`;
+}
+
+/**
+ * Every listed departure is one the leg's odds weigh: one pair, and none
+ * older than the predictor's window. A rarely flown leg lists older days,
+ * and a number that changed routes can list its old pair's, which the odds
+ * dropped. Dates are the origin's, so the cutoff keeps two days in hand.
+ */
+export function oddsWeighAll(flights: readonly LatestFlight[], nowSec: number): boolean {
+  if (flights.length === 0) return false;
+  const cutoff = isoDateDaysAgo(LEG_WEIGHTING.windowDays - 2, nowSec);
+  const pair = `${flights[0].origin}-${flights[0].destination}`;
+  return flights.every((f) => `${f.origin}-${f.destination}` === pair && f.date >= cutoff);
+}
+
+/** Under a forecast, what its odds weigh: "and earlier" only where the leg's
+ * window holds more departures than the list shows. A new leg's list is all
+ * of them, and older days past the window weigh nothing. */
+export function oddsWeighNote(earlier: boolean): string {
+  return earlier
+    ? "The odds above weigh these and earlier departures, the latest most."
+    : "The odds above weigh these departures, the latest most.";
+}
+
+export function LatestFlights({
+  site,
+  fn,
+  flights,
+  belowOdds,
+  earlierWeighed = false,
+  nowSec,
+  id = "latest-flights",
+  className,
+}: {
+  site: SiteConfig;
+  fn: string;
+  flights: readonly LatestFlight[];
+  /** Placed under a forecast: say how the two relate. */
+  belowOdds: boolean;
+  /** The odds also weigh departures older than the listed ones. */
+  earlierWeighed?: boolean;
+  nowSec: number;
+  /** A second copy that a page renders for another width takes its own id. */
+  id?: string;
+  className?: string;
+}) {
+  if (flights.length === 0) return null;
+  const legs = new Set(flights.map((f) => `${f.origin}-${f.destination}`));
+  return (
+    <Section title={`Latest ${fn} flights`} id={id} className={className}>
+      <p className="mb-3 text-sm text-secondary text-pretty">
+        {latestFlightsCount(fn, flights)}
+        {belowOdds ? ` ${oddsWeighNote(earlierWeighed)}` : ""}
+      </p>
+      <ul className="divide-y divide-subtle text-sm">
+        {flights.map((f) => {
+          const href = f.starlink ? tailHref(site, f.tail) : null;
+          return (
+            <React.Fragment key={`${f.date}-${f.origin}-${f.tail}`}>
+              <li className="flex flex-wrap items-start justify-between gap-x-3 py-2 first:pt-0 last:pb-0">
+                <div className="min-w-0 flex-1 basis-40">
+                  <div className="text-primary">
+                    {`${weekdayName(f.date).slice(0, 3)}, ${monthDay(f.date, nowSec)}`}
+                    {legs.size > 1 ? (
+                      <span className="text-secondary">{` · ${f.origin} → ${f.destination}`}</span>
+                    ) : null}
+                  </div>{" "}
+                  <div className="text-muted">
+                    {href ? (
+                      <a href={href} className={`font-mono ${LINK}`}>
+                        {f.tail}
+                      </a>
+                    ) : (
+                      <span className="font-mono">{f.tail}</span>
+                    )}
+                    {f.type ? ` · ${f.type}` : ""}
+                  </div>
+                </div>{" "}
+                <span
+                  className={`shrink-0 whitespace-nowrap ${f.starlink ? "text-success" : "text-muted"}`}
+                >
+                  {f.starlink ? "Starlink" : "No Starlink"}
+                </span>
+              </li>{" "}
+            </React.Fragment>
+          );
+        })}
+      </ul>
+    </Section>
+  );
+}

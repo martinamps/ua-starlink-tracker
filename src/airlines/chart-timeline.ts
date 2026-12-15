@@ -85,6 +85,27 @@ function typedReadings(entry: AirlineFactsEntry, types: readonly AircraftPageDef
   return out;
 }
 
+/**
+ * The chart facts typed into rollout-facts.ts as dated counts by family,
+ * oldest first: the airline's own charts from before this site kept them. They
+ * carry no fleet sizes and never passed the stored chart's bounds, so a pace
+ * reads them only where no kept chart is far enough back (ownChartPace).
+ */
+export function typedChartCounts(
+  code: string,
+  entry: AirlineFactsEntry | null = factsForCode(code)
+): Array<{ asOf: string; types: Array<{ family: string; connected: number }> }> {
+  const types = aircraftPagesFor(code);
+  if (!entry || types.length === 0) return [];
+  return typedReadings(entry, types)
+    .map((r) => ({
+      asOf: r.asOf,
+      types: [...r.connected].map(([family, connected]) => ({ family, connected })),
+    }))
+    .filter((r) => r.types.length > 0)
+    .sort((a, b) => a.asOf.localeCompare(b.asOf));
+}
+
 function keptReading(
   chart: KeptChart,
   types: readonly AircraftPageDef[],

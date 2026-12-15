@@ -307,10 +307,10 @@ describe("pages and answers for a register-placed airport", () => {
     const b = board("ALA", "STL");
     expect(b.flights.length).toBeGreaterThan(0);
     expect("utc_times" in b).toBe(false);
-    expect(boardDek(b)).toContain("Times local to ALA.");
+    expect(boardDek(b)).toContain("Times local to Almaty (ALA).");
     const doc = await (await get("/route-planner/ALA/STL")).text();
     expect(doc).toContain("Almaty (ALA)");
-    expect(doc).toContain("Times local to ALA.");
+    expect(doc).toContain("Times local to Almaty (ALA).");
     expect(doc).not.toContain("Times in UTC.");
   });
 

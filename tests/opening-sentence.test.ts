@@ -97,7 +97,7 @@ describe("homepages open with their dated answer", () => {
   });
 
   test("Alaska's sentence names every part a type rule settles and keeps Alaska's own figure beside ours", () => {
-    const stats = {
+    const leading = {
       fleetStats: {
         express: { starlink: 93, total: 93, unverified: 0, percentage: 100 },
         mainline: { starlink: 12, total: 255, unverified: 0, percentage: 4.7 },
@@ -113,23 +113,38 @@ describe("homepages open with their dated answer", () => {
         asOf: "2026-10-26",
         sourceLabel: "Alaska",
         url: "https://example.invalid/",
-        leads: true,
         unnamed: [],
         rosterDiff: [],
       },
     };
+    // Where the chart counts more, the H1 gives its count, and the sentence
+    // opens with it, dated, then gives ours as what it is.
+    const led = asContent.opening?.(leading, SITES.alaska) ?? "";
+    expect(led).toMatch(DATED);
+    expect(led).toStartWith(
+      "As of October 26, 2026, Alaska's own count is 151 of 378 Alaska planes and Hawaiian Airbus jets with Starlink Wi-Fi. As of November 30, 2026, we count 147 of the 390 on our fleet list, including 93 Alaska regional E175s and 42 Hawaiian A321neo & A330 counted by aircraft type, not checked plane by plane."
+    );
+    expect(led).not.toMatch(/\d%/);
+    // Without a chart that counts more, ours opens alone.
+    const stats = { ...leading, airlineCount: null };
     const line = asContent.opening?.(stats, SITES.alaska) ?? "";
     expect(line).toMatch(DATED);
     expect(line).toContain("we count 147 of the 390 Alaska planes and Hawaiian Airbus jets");
-    expect(line).toContain(
-      ", including 93 Alaska regional E175s and 42 Hawaiian A321neo & A330 counted by aircraft type, not checked plane by plane;"
-    );
     expect(line).toMatch(
-      /; Alaska's own count is 151 of 378, as of [A-Z][a-z]{2} \d{1,2}, \d{4}\.$/
+      /, including 93 Alaska regional E175s and 42 Hawaiian A321neo & A330 counted by aircraft type, not checked plane by plane\.$/
     );
+    expect(line).not.toContain("own count");
     // No share over a sum that adds aircraft counted by type.
     expect(line).not.toMatch(/\d%/);
     expect(asContent.opening?.({ ...stats, asOf: undefined }, SITES.alaska)).toBeNull();
+    // The H1 gives Alaska's figure even where our ratio isn't publishable, so
+    // the sentence under it still opens with that figure, and gives no ratio
+    // of ours.
+    const unpublishable = { ...leading, starlinkCount: 0, totalCount: 0, partners: [] };
+    const alone = asContent.opening?.(unpublishable, SITES.alaska) ?? "";
+    expect(alone).toBe(
+      "As of October 26, 2026, Alaska's own count is 151 of 378 Alaska planes and Hawaiian Airbus jets with Starlink Wi-Fi."
+    );
   });
 });
 

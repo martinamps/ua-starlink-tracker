@@ -138,6 +138,8 @@ const ENDPOINTS = [
   "/.well-known/mcp-registry-auth",
   "/sitemap.xml",
   "/llms.txt",
+  "/opensearch.xml",
+  "/check-flight?q=HNL",
   "/newly-equipped",
   "/feed.xml",
   "/badge.svg",

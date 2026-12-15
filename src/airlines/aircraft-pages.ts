@@ -256,12 +256,17 @@ const AMBIGUOUS_TYPE_NAMES: Readonly<Record<string, readonly string[]>> = {
   "b737-9": ["B737-MAX9", "B737-900"],
 };
 
+/** The families a two-way name could mean, MAX first. Empty for any other segment. */
+export function ambiguousTypeFamilies(segment: string): readonly string[] {
+  const lower = segment.toLowerCase();
+  return Object.hasOwn(AMBIGUOUS_TYPE_NAMES, lower) ? AMBIGUOUS_TYPE_NAMES[lower] : [];
+}
+
 /** The type pages a two-way name could mean, MAX first. Empty for any other segment. */
 export function ambiguousAircraftPages(code: string, segment: string): AircraftPageDef[] {
-  const families = Object.hasOwn(AMBIGUOUS_TYPE_NAMES, segment.toLowerCase())
-    ? AMBIGUOUS_TYPE_NAMES[segment.toLowerCase()]
-    : [];
-  return families.flatMap((f) => aircraftPagesFor(code).filter((d) => d.family === f));
+  return ambiguousTypeFamilies(segment).flatMap((f) =>
+    aircraftPagesFor(code).filter((d) => d.family === f)
+  );
 }
 
 export function aircraftPageForFamily(code: string, family: string): AircraftPageDef | null {
