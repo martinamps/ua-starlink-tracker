@@ -46,10 +46,14 @@
  * The arms lines score, per path, the served figure, the same before the pool,
  * and on the number path a candidate (the number's own departures priced the
  * way a leg's are, with no United.com check), each banded on its own figure;
- * the leak lines split each path by whether its number had a logged leg in the
- * week before the run, which the replay read every path from before; and the
- * coverage lines count the departures each days-ahead scored:
+ * the leak lines split each path, all and by band, by whether its number had a
+ * leg in the log as it stood at the ask, the legs the price read (on the
+ * number path: a leg the ask held but could not price from), and, to compare,
+ * by whether it had one in the week before the run, which the replay read
+ * every path from before; and the coverage lines count the departures each
+ * days-ahead scored:
  *   odds-calibration-arms UA mainline 3d 40-60% path=number arm=candidate n=900 shown=48.1% flown=47.0% gap=-1.1pt
+ *   odds-calibration-leak UA mainline 3d 20-40% path=number legs_at_ask=no n=1500 shown=29.0% flown=20.0% gap=-9.0pt
  *   odds-calibration-leak UA mainline 3d path=number legs_at_run=no n=2000 shown=30.0% flown=12.0% gap=-18.0pt
  *   odds-calibration-coverage UA 21d departures=60000 replayed=12000 kept_from=2026-11-18
  * Nothing here reaches a page.
@@ -120,8 +124,15 @@ export interface ScoredDeparture {
   asLeg: number | null;
   /** `asLeg` before the swap pool. */
   asLegRaw: number | null;
+  /** The number departed on a pair in the log as it stood at the ask, in the
+   * leg window before it: the legs the price read (OddsReplay.loggedPairs at
+   * the ask). Always so on the leg paths; on the number path, a leg the ask
+   * held but could not price from. */
+  legsAtAsk: boolean;
   /** The number departed on a logged leg in the week before the run: the test
-   * the replay read every path from before it read the log as of the ask. */
+   * the replay read every path from before it read the log as of the ask. It
+   * knows what flew after the ask, so it is kept only beside legsAtAsk, to
+   * show what the old split read. */
   legsAtRun: boolean;
 }
 
@@ -486,27 +497,41 @@ export function formatArmLines(airline: string, departures: readonly ScoredDepar
 
 /**
  * United mainline departures by the path the ask took and whether the number
- * had a logged leg in the week before the run, the test the replay read every
- * path from before. The log holds the legs Starlink-listed planes flew, so on
+ * had a leg in the log as it stood at the ask (legsAtAsk), all together and by
+ * band of the shown odds; then, to compare, by whether it had a logged leg in
+ * the week before the run (legsAtRun), the test the replay read every path
+ * from before. The log holds the legs Starlink-listed planes flew, so on
  * departures in that week the old test knew what flew: a number with no leg
- * that week flew no Starlink plane in it. Read beside the split lines, these
- * say how much of a path's old miss was that:
+ * that week flew no Starlink plane in it. Only the split at the ask says what
+ * a price could have known:
+ *   odds-calibration-leak UA mainline 3d all path=number legs_at_ask=no n=2000 shown=30.0% flown=22.0% gap=-8.0pt
+ *   odds-calibration-leak UA mainline 3d 20-40% path=number legs_at_ask=no n=1500 shown=29.0% flown=20.0% gap=-9.0pt
  *   odds-calibration-leak UA mainline 3d path=number legs_at_run=no n=2000 shown=30.0% flown=12.0% gap=-18.0pt
  */
 export function formatLeakLines(airline: string, departures: readonly ScoredDeparture[]): string[] {
   const lines: string[] = [];
   const mainline = departures.filter((d) => d.subfleet === "mainline");
+  const body = (c: CalibrationCell) =>
+    `n=${c.n} shown=${pct(c.shown)} flown=${pct(c.flown)} gap=${pts(c.flown - c.shown)}`;
+  const yesNo = (b: boolean) => (b ? "yes" : "no");
   for (const horizon of CALIBRATION_HORIZONS) {
+    const head = `odds-calibration-leak ${airline} mainline ${horizon}d`;
     for (const path of PATHS) {
-      for (const atRun of [true, false]) {
-        const ds = mainline.filter(
-          (d) => d.horizon === horizon && d.path === path && d.legsAtRun === atRun
-        );
+      const onPath = mainline.filter((d) => d.horizon === horizon && d.path === path);
+      for (const atAsk of [true, false]) {
+        const ds = onPath.filter((d) => d.legsAtAsk === atAsk);
         if (ds.length === 0) continue;
-        const c = cellOf(ds);
-        lines.push(
-          `odds-calibration-leak ${airline} mainline ${horizon}d path=${path} legs_at_run=${atRun ? "yes" : "no"} n=${c.n} shown=${pct(c.shown)} flown=${pct(c.flown)} gap=${pts(c.flown - c.shown)}`
-        );
+        const tag = `path=${path} legs_at_ask=${yesNo(atAsk)}`;
+        lines.push(`${head} all ${tag} ${body(cellOf(ds))}`);
+        for (const band of CALIBRATION_BANDS.map((lo) => bandLabelOf(lo))) {
+          const inBand = ds.filter((d) => bandLabelOf(d.shown) === band);
+          if (inBand.length) lines.push(`${head} ${band} ${tag} ${body(cellOf(inBand))}`);
+        }
+      }
+      for (const atRun of [true, false]) {
+        const ds = onPath.filter((d) => d.legsAtRun === atRun);
+        if (ds.length === 0) continue;
+        lines.push(`${head} path=${path} legs_at_run=${yesNo(atRun)} ${body(cellOf(ds))}`);
       }
     }
   }
@@ -723,6 +748,7 @@ export async function replayOdds(
     }
     for (const [family, c] of counts) share.set(family, c.on / c.n);
     const priced = new Map<string, ReturnType<typeof price>>();
+    const legsAtAsk = new Map<string, boolean>();
     for (const { day, horizon } of targets) {
       const days = daysToProject(horizon);
       const chance = installChance(roster, asOf, days);
@@ -746,6 +772,13 @@ export async function replayOdds(
         }
         const flownFamily = familyOf.get(d.tail_number);
         const projects = projectsOnDate(reader.scope, d.flight_number);
+        // The log as of this ask, the same the price read: no row first seen
+        // after it, so nothing that flew after the ask sorts the departure.
+        let atAsk = legsAtAsk.get(d.flight_number);
+        if (atAsk === undefined) {
+          atAsk = replay.loggedPairs(d.flight_number, asOf) > 0;
+          legsAtAsk.set(d.flight_number, atAsk);
+        }
         let atRun = legsAtRun.get(d.flight_number);
         if (atRun === undefined) {
           atRun = replay.loggedPairs(d.flight_number, now) > 0;
@@ -773,6 +806,7 @@ export async function replayOdds(
             : shown,
           asLeg: odds.asLeg?.probability ?? null,
           asLegRaw: odds.asLeg?.raw ?? null,
+          legsAtAsk: atAsk,
           legsAtRun: atRun,
         });
       }
