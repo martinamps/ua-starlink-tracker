@@ -320,7 +320,8 @@ export async function sweepAdsbProviders(
   // placement reported only the successful attempt, so a sweep that burned two
   // provider timeouts before succeeding reported the last leg's few seconds —
   // p95 read 22.9s while the real sweep span was 319.8s, past its own interval.
-  const started = Date.now();
+  // A span is read on the monotonic clock: the wall clock can step mid-sweep.
+  const started = performance.now();
   for (const provider of PROVIDERS) {
     const state = ledger.read(provider.name);
     const nowSec = Math.floor(nowMs() / 1000);
@@ -361,7 +362,7 @@ export async function sweepAdsbProviders(
         stats: {
           provider: provider.name,
           requests,
-          latencyMs: Date.now() - started,
+          latencyMs: Math.round(performance.now() - started),
           tailsQueried: ask.length,
         },
       };
@@ -927,13 +928,13 @@ export async function backfillAdsbFlightDraws(
       state = { cursor: 0, highWater: hw.id ?? 0 };
       info(`adsb-draws backfill: starting over observations up to id ${state.highWater}`);
     }
-    const started = Date.now();
+    const started = performance.now();
     const chunk = db.query(
       `SELECT id, observed_at, tail_number, callsign, airborne, ground_speed
        FROM adsb_observations WHERE id > ? AND id <= ? AND airborne = 1
        ORDER BY id LIMIT ?`
     );
-    while (Date.now() - started < budgetMs) {
+    while (performance.now() - started < budgetMs) {
       const rows = chunk.all(state.cursor, state.highWater, chunkRows) as Array<
         SightingSource & { id: number }
       >;
