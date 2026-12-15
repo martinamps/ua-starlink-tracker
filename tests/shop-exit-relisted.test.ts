@@ -12,7 +12,7 @@
  */
 
 import { afterAll, expect, setSystemTime, test } from "bun:test";
-import { updateDatabase } from "../src/database/database";
+import { getRecentInstalls, updateDatabase } from "../src/database/database";
 import { SHEET_LISTING_NOTED_SECS } from "../src/database/discovery-cadence";
 import { noteShopExit } from "../src/database/shop-exit";
 import {
@@ -136,5 +136,94 @@ test("a listing past the week is a new one: it clears the relisting", () => {
   read(fresh, WITH);
   setSystemTime();
   expect(stamp(db)).toMatchObject({ sheet_listed_at: fresh, sheet_relisted_at: null });
+  db.close();
+});
+
+/**
+ * The account the newly-equipped log, the feed and the tail page tell (when
+ * the exit counted it, when our checks first read Starlink) stays on the
+ * listing the exit tied to first: a relisting later that week dates only an
+ * exit that ties to it alone.
+ */
+function timelineJet(db: ReturnType<typeof makeFreshDb>, tail: string, listedAt: number) {
+  db.query(
+    `INSERT INTO united_fleet (tail_number, aircraft_type, first_seen_source, first_seen_at, last_seen_at,
+       fleet, operated_by, starlink_status, verified_wifi, verified_at, sheet_listed_at, airline)
+     VALUES (?, 'Boeing 737 MAX 9', 'test', 1, 1, 'mainline', 'United Airlines', 'negative', 'Thales', ?, ?, 'UA')`
+  ).run(tail, listedAt - 20 * DAY_SEC, listedAt);
+  db.query(
+    `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, DateFound, TailNumber, OperatedBy, fleet,
+       verified_wifi, verified_at, airline)
+     VALUES ('Boeing 737 MAX 9', 'StrLnk', '100', ?, ?, 'United Airlines', 'mainline', 'Thales', ?, 'UA')`
+  ).run(new Date(listedAt * 1000).toISOString().slice(0, 10), tail, listedAt - 20 * DAY_SEC);
+  read(db, tail, listedAt - 20 * DAY_SEC, false);
+}
+
+function read(db: ReturnType<typeof makeFreshDb>, tail: string, at: number, starlink: boolean) {
+  db.query(
+    `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink, wifi_provider,
+       tail_confirmed, airline)
+     VALUES (?, 'united', ?, ?, ?, 1, 'UA')`
+  ).run(tail, at, starlink ? 1 : 0, starlink ? "Starlink" : "Thales");
+}
+
+function exitAt(
+  db: ReturnType<typeof makeFreshDb>,
+  tail: string,
+  departsAt: number,
+  seenAt: number
+) {
+  noteShopExit(
+    db,
+    tail,
+    "UA",
+    [
+      {
+        flight_number: "UA3875",
+        departure_airport: "KMLB",
+        arrival_airport: "KIAH",
+        departure_time: departsAt,
+      },
+    ],
+    seenAt
+  );
+}
+
+const relist = (db: ReturnType<typeof makeFreshDb>, tail: string, at: number) =>
+  db.query("UPDATE united_fleet SET sheet_relisted_at = ? WHERE tail_number = ?").run(at, tail);
+
+const account = (db: ReturnType<typeof makeFreshDb>, tail: string) => {
+  const r = getRecentInstalls(db, ["UA"], 50).find((x) => x.TailNumber === tail);
+  return { counted: r?.shop_exit_counted_at ?? null, confirmed: r?.shop_exit_confirmed_at ?? null };
+};
+
+test("an exit tied to the first listing keeps its dates through a relisting", () => {
+  const db = makeFreshDb();
+  const first = NOW - 4 * DAY_SEC;
+  timelineJet(db, "N37701", first);
+  exitAt(db, "N37701", first + 12 * HOUR, first + HOUR);
+  read(db, "N37701", first + 48 * HOUR, true);
+  const before = account(db, "N37701");
+  expect(before).toEqual({ counted: first + HOUR, confirmed: first + 48 * HOUR });
+  relist(db, "N37701", first + 72 * HOUR);
+  expect(account(db, "N37701")).toEqual(before);
+
+  // With no Starlink read yet, still counted from the first listing.
+  timelineJet(db, "N37702", first);
+  exitAt(db, "N37702", first + 12 * HOUR, first + HOUR);
+  relist(db, "N37702", first + 72 * HOUR);
+  expect(account(db, "N37702").counted).toBe(first + HOUR);
+  db.close();
+});
+
+test("an exit tied to the relisting alone is dated from it", () => {
+  const db = makeFreshDb();
+  const first = NOW - 4 * DAY_SEC;
+  const relisted = NOW - HOUR;
+  timelineJet(db, "N37703", first);
+  relist(db, "N37703", relisted);
+  exitAt(db, "N37703", NOW + 12 * HOUR, NOW - 2 * HOUR);
+  read(db, "N37703", NOW - 30 * 60, true);
+  expect(account(db, "N37703")).toEqual({ counted: relisted, confirmed: NOW - 30 * 60 });
   db.close();
 });

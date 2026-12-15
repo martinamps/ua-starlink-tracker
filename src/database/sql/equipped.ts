@@ -185,9 +185,15 @@ function listingNearExitSql(uf: string): string {
           OR COALESCE(ABS(${uf}.shop_exit_at - ${uf}.sheet_relisted_at) <= ${SHOP_EXIT_LISTING_SECS}, 0))`;
 }
 
-/** SQL: when the listing that stands now was noted (ShopExitStamp). */
+/**
+ * SQL: the listing the exit's account is dated from. The first listing while
+ * the exit ties to it, so a relisting later that week moves no date of an
+ * exit already counted; the relisting only where the exit ties to it alone.
+ */
 function listingNotedSql(uf: string): string {
-  return `COALESCE(${uf}.sheet_relisted_at, ${uf}.sheet_listed_at)`;
+  return `CASE WHEN ABS(${uf}.shop_exit_at - ${uf}.sheet_listed_at) <= ${SHOP_EXIT_LISTING_SECS}
+            THEN ${uf}.sheet_listed_at
+            ELSE COALESCE(${uf}.sheet_relisted_at, ${uf}.sheet_listed_at) END`;
 }
 
 /** SQL over the united_fleet row aliased `uf`: its stamp is from a line and type that count (SHOP_EXIT_PAIRS). */
@@ -292,8 +298,8 @@ export function shopExitEndedSql(sp: string, now = SQL_NOW): string {
  * (database/shop-exit.ts shopExitTimelineOf), over the listing aliased `sp`:
  *
  * - `shop_exit_counted_at`: when the exit counted it, the later of the
- *   ferry's first sighting and the sheet's listing that stands now, the two
- *   the count needs.
+ *   ferry's first sighting and the sheet's listing it ties to (the first,
+ *   where both do), the two the count needs.
  *   NULL unless the exit is what counted it: a ferry that was withdrawn never
  *   left; a count that ended before it began never stood; a tail our checks
  *   had already read on Starlink, or had never read at all, was counted on
