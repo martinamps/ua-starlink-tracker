@@ -1,12 +1,20 @@
 import { describe, expect, test } from "bun:test";
 import { ensureAdsbFlightDrawsTable } from "../src/database/adsb-flight-draws";
 import { createReaderFactory } from "../src/database/reader";
+import type { KeptFlightLeg } from "../src/database/route-flights";
 import { DAY_SEC, unixNow } from "../src/database/sql/windows";
 import { installChance, projectOdds } from "../src/outlook/odds-ahead";
-import { type LegDraw, SWAP_POOL_NEAR_DAYS, legEstimate } from "../src/scripts/leg-estimate";
+import {
+  type LegDraw,
+  SWAP_POOL_NEAR_DAYS,
+  legEstimate,
+  swapPoolWeight,
+} from "../src/scripts/leg-estimate";
 import {
   AHEAD_ARMS,
   CALIBRATION_HORIZONS,
+  SHARED_HORIZONS,
+  SHARED_POOL_WEIGHTS,
   type ScoredDeparture,
   bandLabelOf,
   depthOf,
@@ -16,16 +24,24 @@ import {
   formatCoverageLines,
   formatLabelLine,
   formatLeakLines,
+  formatSharedLines,
   formatSplitLines,
   formatTypeLine,
   labelCheck,
+  pooledAt,
   replayOdds,
+  revisableAt,
   runOddsCalibration,
   tabulate,
   tabulateSplits,
   tabulateTypes,
 } from "../src/scripts/odds-calibration";
-import { oddsReplay, predictFlight, predictLegOrFlight } from "../src/scripts/starlink-predictor";
+import {
+  oddsReplay,
+  predictFlight,
+  predictLegOrFlight,
+  projectedOdds,
+} from "../src/scripts/starlink-predictor";
 import { addFleet, addPlane, makeFreshDb, openSnapshot } from "./helpers";
 
 const TAILS = 800;
@@ -779,5 +795,225 @@ describe("odds calibration: the log lines", () => {
     expect(formatTypeLine("UA", types[0])).toBe(
       "odds-calibration UA B737-MAX9 14d all n=2 shown=40.0% flown=50.0% gap=+10.0pt brier=0.2600 projected_gap=+0.0pt projected_brier=0.2500"
     );
+  });
+});
+
+describe("odds calibration: the same departure days at every horizon", () => {
+  test("every horizon is scored on the days all three replayed, the pool arms beside the served figure", async () => {
+    const { db, now, today } = seeded();
+    for (let d = 30; d >= 8; d--) logLeg(db, "flown_assignments", today, d);
+    for (let d = 7; d >= 1; d--) logLeg(db, "flight_assignment_log", today, d);
+    // UA105's one row, five days back, first seen the day before it flew and
+    // seen again at the run: a later revision may have made its pair.
+    const t = today - 5 * DAY_SEC + 8 * 3600 + 5 * 60;
+    db.query(
+      `INSERT INTO flight_assignment_log (airline, flight_number, dep_date, departure_airport,
+         arrival_airport, tail_number, departure_time, arrival_time, first_seen, last_seen)
+       VALUES ('UA', 'UA105', ?, 'SFO', 'SEA', ?, ?, ?, ?, ?)`
+    ).run(
+      new Date(t * 1000).toISOString().slice(0, 10),
+      `N${1000 + (((5 * FLIGHTS + 5) * 37) % TAILS)}`,
+      t,
+      t + 12600,
+      t - DAY_SEC,
+      now
+    );
+    const run = await replayOdds(db, "UA", now);
+
+    // The kept log starts 30 days back and an ask needs its week from there:
+    // at 14 days only the departures of the last 9 days have one.
+    const shared = Array.from({ length: 9 }, (_, i) => today - (9 - i) * DAY_SEC);
+    expect(run.sharedDays).toEqual(shared);
+    expect(run.coverage?.find((c) => c.horizon === 14)?.replayed).toBe(9 * FLIGHTS);
+    expect(run.coverage?.find((c) => c.horizon === 3)?.replayed).toBe(14 * FLIGHTS);
+    for (const d of run.departures) {
+      expect(d.day % DAY_SEC).toBe(0);
+      expect(d.day).toBeGreaterThanOrEqual(today - 14 * DAY_SEC);
+      expect(d.day).toBeLessThan(today);
+    }
+
+    const lines = formatSharedLines("UA", run.departures, run.sharedDays ?? []);
+    for (const h of SHARED_HORIZONS) {
+      const head = `odds-calibration-shared UA mainline ${h}d`;
+      const all = lines.filter((l) => l.startsWith(`${head} all `));
+      expect(all).toHaveLength(1);
+      expect(all[0]).toContain(` days=9 n=${9 * FLIGHTS} `);
+      // The bands hold every departure of those days once.
+      const bandN = lines
+        .filter((l) => new RegExp(`^${head} \\d+-\\d+% n=`).test(l))
+        .reduce((n, l) => n + Number(/ n=(\d+)/.exec(l)?.[1]), 0);
+      expect(bandN).toBe(9 * FLIGHTS);
+      for (const weight of ["served", ...SHARED_POOL_WEIGHTS.map((w) => w.toFixed(1))]) {
+        const pool = `odds-calibration-shared-pool UA mainline ${h}d all weight=${weight} n=${9 * FLIGHTS} `;
+        expect(lines.filter((l) => l.startsWith(pool))).toHaveLength(1);
+      }
+    }
+    // 21 days is no shared horizon, and every departure here is mainline.
+    expect(lines.some((l) => / 21d /.test(l) || / express /.test(l))).toBe(false);
+
+    // At 14 days the served pool weight is the first arm's; nearer, it is
+    // SWAP_POOL_WEIGHT, and the heavier arms move a pooled figure.
+    for (const d of run.departures) {
+      expect(d.poolArms).toHaveLength(SHARED_POOL_WEIGHTS.length);
+      if (d.horizon === 14) expect(d.poolArms[0]).toBeCloseTo(d.projected, 12);
+    }
+    expect(run.departures.some((d) => d.horizon === 3 && d.poolArms[2] !== d.projected)).toBe(true);
+
+    // One type flies everything: whatever drew it, the plane was its top type.
+    expect(run.departures.every((d) => d.topType && d.onType)).toBe(true);
+    // UA100's rows were last seen as they flew, before every ask that read
+    // them; UA105's only row was seen again after: its leg asks are marked.
+    const legs = (flight: string) =>
+      run.departures.filter((d) => d.flightNumber === flight && d.path === "leg");
+    expect(legs("UA100").length).toBeGreaterThan(0);
+    expect(legs("UA100").every((d) => !d.revisable)).toBe(true);
+    expect(legs("UA105").length).toBeGreaterThan(0);
+    expect(legs("UA105").every((d) => d.revisable)).toBe(true);
+    expect(run.departures.every((d) => d.path === "leg" || !d.revisable)).toBe(true);
+  });
+
+  test("a pool arm at the served weight is the served dated figure", () => {
+    const { db, now, today } = seeded();
+    const odds = oddsReplay(createReaderFactory(db)("UA"), now).at(today - 10 * DAY_SEC)("UA100");
+    expect(odds.pools).not.toBeNull();
+    const share = new Map([["B737-MAX9", 0.5]]);
+    const chance = new Map([["B737-MAX9", 0.1]]);
+    for (const days of [0, 3, 7, 10, 14, 21]) {
+      expect(pooledAt(odds, share, chance, swapPoolWeight(days))).toBeCloseTo(
+        projectedOdds(odds.pred, odds.families, share, chance, odds.pools, days),
+        12
+      );
+    }
+    // A heavier pool moves the figure; without a pool there is nothing to move.
+    expect(pooledAt(odds, share, chance, 0.7)).not.toBeCloseTo(
+      pooledAt(odds, share, chance, 0.4),
+      6
+    );
+    const bare = { ...odds, pools: null };
+    expect(pooledAt(bare, share, chance, 0.7)).toBe(pooledAt(bare, share, chance, 0.4));
+  });
+
+  test("a pair resting only on rows seen again after the ask is revisable; one row last seen by then holds it", () => {
+    const asOf = Date.UTC(2026, 11, 10) / 1000;
+    const row = (over: Partial<KeptFlightLeg>): KeptFlightLeg => ({
+      flight_number: "UA1",
+      departure_airport: "SFO",
+      arrival_airport: "LAX",
+      dep_date: "2026-12-09",
+      departure_time: asOf - 20 * 3600,
+      arrival_time: null,
+      tail_number: "N1",
+      aircraft_type: null,
+      equipped: false,
+      verified: false,
+      last_seen: asOf - 10 * 3600,
+      first_seen: asOf - 40 * 3600,
+      ...over,
+    });
+    expect(revisableAt([row({})], asOf)).toBe(false);
+    // Seen again after the ask: an arrival filled in or a departure moved then may have made it.
+    expect(revisableAt([row({ last_seen: asOf + 3600 })], asOf)).toBe(true);
+    // An older row of the pair, last seen before the ask, holds it.
+    const older = row({ dep_date: "2026-12-08", departure_time: asOf - 44 * 3600 });
+    expect(revisableAt([row({ last_seen: asOf + 3600 }), older], asOf)).toBe(false);
+    // A second pair resting only on a row seen again marks the number.
+    expect(
+      revisableAt([row({}), row({ arrival_airport: "SEA", last_seen: asOf + 60 })], asOf)
+    ).toBe(true);
+    // Rows the ask never read count for nothing: first seen after it,
+    // departing after it, or dated before the log's week then.
+    expect(revisableAt([row({ first_seen: asOf + 1, last_seen: asOf + 3600 })], asOf)).toBe(false);
+    expect(revisableAt([row({ departure_time: asOf + 3600, last_seen: asOf + 7200 })], asOf)).toBe(
+      false
+    );
+    expect(revisableAt([row({ dep_date: "2026-11-20", last_seen: asOf + 3600 })], asOf)).toBe(
+      false
+    );
+    expect(revisableAt([], asOf)).toBe(false);
+  });
+
+  test("the shared lines split each band by the type flown, and the 60-80% band by path and day", () => {
+    const dayA = Date.UTC(2026, 11, 10) / 1000;
+    const dayB = dayA + DAY_SEC;
+    const dep = (over: Partial<ScoredDeparture>): ScoredDeparture => ({
+      flightNumber: "UA1",
+      subfleet: "mainline",
+      family: "B737-800",
+      horizon: 7,
+      shown: 0.7,
+      projected: 0.72,
+      flown: 1,
+      path: "leg",
+      pricedType: "B737-800",
+      onType: true,
+      draws: 12,
+      raw: 0.8,
+      fixed: 0.72,
+      asLeg: null,
+      asLegRaw: null,
+      legsAtAsk: true,
+      legsAtRun: true,
+      day: dayA,
+      topType: true,
+      poolArms: [0.7, 0.68, 0.66],
+      revisable: false,
+      ...over,
+    });
+    const ds = [
+      dep({}),
+      dep({ flown: 0, topType: false }),
+      dep({
+        day: dayB,
+        flown: 0,
+        topType: false,
+        onType: false,
+        path: "pooled_legs",
+        revisable: true,
+      }),
+      dep({ day: dayB }),
+      // A day not every horizon replayed stays out.
+      dep({ day: dayA - DAY_SEC, flown: 0 }),
+      dep({ horizon: 3, shown: 0.1, projected: 0.1, flown: 0, poolArms: [0.1, 0.1, 0.1] }),
+      dep({
+        subfleet: "express",
+        horizon: 14,
+        shown: 0.95,
+        projected: 0.95,
+        path: "number",
+        poolArms: [0.95, 0.95, 0.95],
+      }),
+    ];
+    const lines = formatSharedLines("UA", ds, [dayA, dayB]);
+    const of = (prefix: string) => lines.filter((l) => l.startsWith(prefix));
+    expect(of("odds-calibration-shared UA mainline 7d")).toEqual([
+      "odds-calibration-shared UA mainline 7d 60-80% n=4 shown=70.0% dated=72.0% flown=50.0% gap=-20.0pt dated_gap=-22.0pt top=50.0% drawn=25.0% off=25.0% revisable=25.0%",
+      "odds-calibration-shared UA mainline 7d 60-80% type=top n=2 shown=70.0% dated=72.0% flown=100.0% gap=+30.0pt dated_gap=+28.0pt",
+      "odds-calibration-shared UA mainline 7d 60-80% type=drawn n=1 shown=70.0% dated=72.0% flown=0.0% gap=-70.0pt dated_gap=-72.0pt",
+      "odds-calibration-shared UA mainline 7d 60-80% type=off n=1 shown=70.0% dated=72.0% flown=0.0% gap=-70.0pt dated_gap=-72.0pt",
+      "odds-calibration-shared UA mainline 7d 60-80% path=leg n=3 shown=70.0% dated=72.0% flown=66.7% gap=-3.3pt dated_gap=-5.3pt top=66.7% drawn=33.3% off=0.0% revisable=0.0%",
+      "odds-calibration-shared UA mainline 7d 60-80% path=pooled_legs n=1 shown=70.0% dated=72.0% flown=0.0% gap=-70.0pt dated_gap=-72.0pt top=0.0% drawn=0.0% off=100.0% revisable=100.0%",
+      "odds-calibration-shared UA mainline 7d 60-80% day=2026-12-10 n=2 shown=70.0% dated=72.0% flown=50.0% gap=-20.0pt dated_gap=-22.0pt top=50.0% drawn=50.0% off=0.0% revisable=0.0%",
+      "odds-calibration-shared UA mainline 7d 60-80% day=2026-12-11 n=2 shown=70.0% dated=72.0% flown=50.0% gap=-20.0pt dated_gap=-22.0pt top=50.0% drawn=0.0% off=50.0% revisable=50.0%",
+      "odds-calibration-shared UA mainline 7d all days=2 n=4 shown=70.0% dated=72.0% flown=50.0% gap=-20.0pt dated_gap=-22.0pt brier=0.2900 dated_brier=0.2984",
+    ]);
+    expect(of("odds-calibration-shared-pool UA mainline 7d")).toEqual([
+      "odds-calibration-shared-pool UA mainline 7d 60-80% weight=served n=4 shown=72.0% flown=50.0% gap=-22.0pt",
+      "odds-calibration-shared-pool UA mainline 7d all weight=served n=4 shown=72.0% flown=50.0% gap=-22.0pt brier=0.2984",
+      "odds-calibration-shared-pool UA mainline 7d 60-80% weight=0.5 n=4 shown=70.0% flown=50.0% gap=-20.0pt",
+      "odds-calibration-shared-pool UA mainline 7d all weight=0.5 n=4 shown=70.0% flown=50.0% gap=-20.0pt brier=0.2900",
+      "odds-calibration-shared-pool UA mainline 7d 60-80% weight=0.6 n=4 shown=68.0% flown=50.0% gap=-18.0pt",
+      "odds-calibration-shared-pool UA mainline 7d all weight=0.6 n=4 shown=68.0% flown=50.0% gap=-18.0pt brier=0.2824",
+      "odds-calibration-shared-pool UA mainline 7d 60-80% weight=0.7 n=4 shown=66.0% flown=50.0% gap=-16.0pt",
+      "odds-calibration-shared-pool UA mainline 7d all weight=0.7 n=4 shown=66.0% flown=50.0% gap=-16.0pt brier=0.2756",
+    ]);
+    // Each horizon apart, over the same days; Express with no pool lines, as it leans on no pool.
+    expect(of("odds-calibration-shared UA mainline 3d all")).toEqual([
+      "odds-calibration-shared UA mainline 3d all days=2 n=1 shown=10.0% dated=10.0% flown=0.0% gap=-10.0pt dated_gap=-10.0pt brier=0.0100 dated_brier=0.0100",
+    ]);
+    expect(of("odds-calibration-shared UA express 14d all")).toEqual([
+      "odds-calibration-shared UA express 14d all days=1 n=1 shown=95.0% dated=95.0% flown=100.0% gap=+5.0pt dated_gap=+5.0pt brier=0.0025 dated_brier=0.0025",
+    ]);
+    expect(of("odds-calibration-shared-pool UA express")).toEqual([]);
+    expect(formatSharedLines("UA", ds, [])).toEqual([]);
   });
 });
