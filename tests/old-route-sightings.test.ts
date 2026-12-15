@@ -160,6 +160,25 @@ describe("an old route's sightings don't count on the number's new leg", () => {
     for (const k of OLD_DAYS)
       seen("UA3595", EXPRESS[-k % 3], at(k, NEW_WEEKLY.hourZ) + 600, 80 / 60);
     cached("UA3595", ["ORD", "YOW"], 2.35, [-200, LAST_OLD - 1]);
+
+    // UA3597: UA3591's shape, but each old sighting was seen leaving Newark:
+    // not Chicago-Ottawa. UA3599: the number left Chicago-San Francisco, a
+    // 4.6-hour leg; an 80-minute sighting is too short to have been it.
+    for (const fn of ["UA3597", "UA3599"]) {
+      log(fn, EXPRESS[0], at(-3, NEW_WEEKLY.hourZ), NEW_WEEKLY.pair, 2.3);
+      seen(fn, EXPRESS[1], at(-10, NEW_WEEKLY.hourZ) + 300, 1.9, "EWR");
+      for (const k of OLD_DAYS)
+        seen(
+          fn,
+          EXPRESS[-k % 3],
+          at(k, NEW_WEEKLY.hourZ) + 600,
+          80 / 60,
+          fn === "UA3597" ? "EWR" : undefined
+        );
+      cached(fn, NEW_WEEKLY.pair, 2.3, [-12, -2]);
+    }
+    cached("UA3597", ["ORD", "YOW"], 2.35, [-200, LAST_OLD - 1]);
+    cached("UA3599", ["ORD", "SFO"], 4.6, [-200, LAST_OLD - 1]);
   });
 
   test("a new weekly leg counts its own two flights, not the old route's", () => {
@@ -201,6 +220,15 @@ describe("an old route's sightings don't count on the number's new leg", () => {
     }
   });
 
+  test("a sighting the old route can't have been still counts", () => {
+    // Seen leaving the leg's own airport, or too short for the route left.
+    for (const fn of ["UA3597", "UA3599"]) {
+      expect(predictLeg(reader(), fn, ...NEW_WEEKLY.pair)?.n_observations, fn).toBe(
+        2 + OLD_DAYS.length
+      );
+    }
+  });
+
   test("the route cache's ADS-B re-stamp of the pair moves nothing", () => {
     // #750 moves a held pair's last_seen_at, never its first, when the sweep
     // sees the number fly it ground to ground: here a landing at Jacksonville
@@ -225,11 +253,13 @@ describe("an old route's sightings don't count on the number's new leg", () => {
     expect(pair?.first_seen_at).toBe(now - 12 * DAY_SEC);
 
     const old = oldRouteTest(cache, "EWR-JAX", now);
-    for (const k of OLD_DAYS) expect(old?.(at(k, NEW_WEEKLY.hourZ) + 600), String(k)).toBe(true);
+    const at80 = (t: number) => ({ t, origin: null, destination: null, airborne: 80 * 60 });
+    for (const k of OLD_DAYS)
+      expect(old?.(at80(at(k, NEW_WEEKLY.hourZ) + 600)), String(k)).toBe(true);
     // Its own Saturday flights, and days after the old route's last: none is
     // the old route's.
     for (const k of [-10, -3, LAST_OLD + 3, LAST_OLD + 5])
-      expect(old?.(at(k, NEW_WEEKLY.hourZ)), String(k)).toBe(false);
+      expect(old?.(at80(at(k, NEW_WEEKLY.hourZ))), String(k)).toBe(false);
     // A corrupt stamp ahead of now dates nothing.
     const ahead = cache.map((r) => (r === pair ? { ...r, first_seen_at: now + DAY_SEC } : r));
     expect(oldRouteTest(ahead, "EWR-JAX", now)).toBeNull();

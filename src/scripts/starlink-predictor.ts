@@ -4955,13 +4955,14 @@ interface LegIndex {
   /** Has the route cache held this pair for the number on more than one
    * occasion, lately, and no other leg of it out of that airport? */
   recurs?: (flightNumber: string, pair: string, nowSec: number) => boolean;
-  /** Did a sighting of the number at `t` fly a route it has since left, not
-   * this pair? Null where the cache can't tell (oldRouteTest). */
+  /** Did a sighting of the number fly a route it has since left, not this
+   * pair? Null where the cache can't tell (oldRouteTest). Absent in the odds
+   * replay, like `onward` and `recurs`. */
   oldRoute?: (
     flightNumber: string,
     pair: string,
     nowSec: number
-  ) => ((t: number) => boolean) | null;
+  ) => ((s: OldRouteSighting) => boolean) | null;
 }
 
 /** Every logged leg and ADS-B draw, by flight number, so the planner can price
@@ -4970,6 +4971,15 @@ interface LegIndex {
 const legIndexMemo = perOwner<ScopedReader, ReturnType<typeof memo<LegIndex>>>(() =>
   memo<LegIndex>({ ttlSec: 900, maxEntries: 1 })
 );
+
+/** A sighting as oldRouteTest weighs it: when it left, where the sweep saw it
+ * on the ground, and, once landed, how long it flew. */
+export interface OldRouteSighting {
+  t: number;
+  origin: string | null;
+  destination: string | null;
+  airborne: number | null;
+}
 
 /**
  * A schedule change moves a number to new routes at the hours it flew the old
@@ -4981,17 +4991,21 @@ const legIndexMemo = perOwner<ScopedReader, ReturnType<typeof memo<LegIndex>>>((
  *
  * A sighting is the old route's when the route cache had not yet held the pair
  * for the number, while it held another of the number's pairs that it has
- * since stopped holding. The cache takes a pair two days before it flies, so a
- * flight of the pair is never older than its first stamp. Only the first stamp
- * of the pair and the last of the old route are read, and the route cache's
- * ADS-B re-stamp moves only a pair the number was seen flying, which then isn't
- * old. Null when the cache never held the pair, or left no route behind.
+ * since stopped holding, and the sighting fits that route: seen on the ground
+ * only at its airports, if at all, and once landed, up at least as long as its
+ * floor (minAirborne). The cache takes a pair from polls of planes with
+ * Starlink, two days before they fly it, so a flight of the pair on such a
+ * plane is never older than its first stamp; one on a plane without it can be,
+ * and where the old route's length fits too, it is dropped with them. Only the
+ * pair's first stamp and the old route's span are read, and the route cache's
+ * ADS-B re-stamp moves only a last stamp, of a pair the number was seen flying.
+ * Null when the cache never held the pair, or left no route behind.
  */
 export function oldRouteTest(
   rows: readonly RouteEntryRow[],
   pair: string,
   nowSec: number
-): ((t: number) => boolean) | null {
+): ((s: OldRouteSighting) => boolean) | null {
   const [origin, destination] = pair.split("-");
   const here = rows.find((r) => r.origin === origin && r.destination === destination);
   // A stamp ahead of now is corrupt, not fresh (the test snapshot's UA100).
@@ -5002,9 +5016,16 @@ export function oldRouteTest(
       r.last_seen_at < nowSec - CACHE_RECURRING_FRESH_SEC
   );
   if (left.length === 0) return null;
-  return (t) =>
-    t < here.first_seen_at &&
-    left.some((r) => t >= r.first_seen_at && t <= r.last_seen_at + DEPARTURE_WINDOW_SEC);
+  return (s) =>
+    s.t < here.first_seen_at &&
+    left.some(
+      (r) =>
+        s.t >= r.first_seen_at &&
+        s.t <= r.last_seen_at + DEPARTURE_WINDOW_SEC &&
+        (!s.origin || s.origin === r.origin) &&
+        (!s.destination || s.destination === r.destination) &&
+        (s.airborne === null || !r.duration_sec || s.airborne >= minAirborne(r.duration_sec))
+    );
 }
 
 function legIndex(reader: ScopedReader): LegIndex {
@@ -5289,7 +5310,16 @@ function legSightings(
     if (!tail) continue;
     const sod = secOfDay(d.first_seen);
     if (clockDistance(sod, targetClock) > ADSB_LEG_MATCH_SEC) continue;
-    if (oldRoute?.(d.first_seen)) {
+    const landed = nowSec - d.last_seen >= ADSB_LANDED_SEC;
+    const airborne = d.last_seen - d.first_seen;
+    if (
+      oldRoute?.({
+        t: d.first_seen,
+        origin: d.origin ?? null,
+        destination: d.destination ?? null,
+        airborne: landed ? airborne : null,
+      })
+    ) {
       count("old_route");
       continue;
     }
@@ -5297,8 +5327,6 @@ function legSightings(
       count("wrong_class");
       continue;
     }
-    const landed = nowSec - d.last_seen >= ADSB_LANDED_SEC;
-    const airborne = d.last_seen - d.first_seen;
     const firstLeg = (d.landed_at ?? d.last_seen) - d.first_seen;
     const timedBy = (cached: boolean) =>
       [...schedule.clock].filter(([pair, clock]) => {

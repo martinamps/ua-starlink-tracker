@@ -534,8 +534,9 @@ const ONE_DAY_LINE_ROWS = 40;
  *   odds-calibration-one-day UA pairs=30 placement=4 cache=5 unconfirmed=21 sightings_unconfirmed=314
  *   odds-calibration-one-day UA cache: UA1106 IAH-PVR n=27 placed=0 len=0; …; UA4065 IAH-DFW n=5 placed=0 len=12
  *   odds-calibration-one-day UA unconfirmed: UA2301 RNO-SFO n=41 here=0/0 elsewhere=0/0 placed=0 recent=0 len=0 class=0 airport=0; …
- * and, last, the pairs that lost sightings to a route the number has since
- * left (oldRouteTest), most first:
+ * and, last, those of them that lost sightings to a route the number has since
+ * left (oldRouteTest), most first; legs logged on more days count only in the
+ * tally's old_route:
  *   odds-calibration-one-day UA old_route: UA3591 EWR-JAX old=25 n=1 by=placement; …
  */
 export function formatOneDayLines(airline: string, pairs: readonly OneDayPair[]): string[] {
