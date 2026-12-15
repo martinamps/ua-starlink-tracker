@@ -253,18 +253,21 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the chips in a browser", () => {
 
   test("the hub's form asks for the day the chip picked", async () => {
     const { page, close } = await open("airline", "/");
-    let asked = "";
-    await page.route("**/api/check-any-flight?*", (route) => {
-      asked = new URL(route.request().url()).searchParams.get("date") ?? "";
-      return route.fulfill({ json: { hasStarlink: null, error: "test" } });
-    });
+    await page.route("**/api/check-any-flight?*", (route) =>
+      route.fulfill({ json: { hasStarlink: null, error: "test" } })
+    );
     await page.locator("#hub-check-flight-number").fill("UA544");
     await page.locator("#hub-check-flight").getByRole("button", { name: "Tomorrow" }).click();
-    await Promise.all([
-      page.waitForRequest("**/api/check-any-flight?*"),
+    expect(await page.locator("#hub-check-flight-date").inputValue()).toBe(TOMORROW);
+    // The day is read off the answered request itself. A route handler that
+    // noted it ran on Playwright's next message: when the fetch left after the
+    // submit tap returned, the wait for the request resolved first, and the
+    // test read the note before the handler had written it.
+    const [answered] = await Promise.all([
+      page.waitForResponse("**/api/check-any-flight?*"),
       page.locator("#hub-check-flight button[type=submit]").first().click(),
     ]);
-    expect(asked).toBe(TOMORROW);
+    expect(new URL(answered.request().url()).searchParams.get("date")).toBe(TOMORROW);
     await close();
   }, 30_000);
 
