@@ -446,6 +446,9 @@ export function setupTables(db: Database) {
   // when it was last noted, and when it last moved the tail's check forward.
   addColumn(db, "united_fleet", "sheet_listed_at", "INTEGER");
   addColumn(db, "united_fleet", "sheet_bumped_at", "INTEGER");
+  // The same tail dropped and listed again inside that week: when the listing
+  // that stands now was noted. A shop exit ties to either (sql/equipped.ts).
+  addColumn(db, "united_fleet", "sheet_relisted_at", "INTEGER");
   // A count made on our first Starlink read of a sheet-listed tail
   // (first-read.ts): the read it stands on while no later read has settled
   // it, and when such a count was last taken back.
@@ -1678,7 +1681,10 @@ export function updateDatabase(
     "SELECT starlink_status, sheet_listed_at FROM united_fleet WHERE tail_number = ? AND airline = ?"
   );
   const noteListing = db.query(
-    "UPDATE united_fleet SET sheet_listed_at = ? WHERE tail_number = ? AND airline = ?"
+    "UPDATE united_fleet SET sheet_listed_at = ?, sheet_relisted_at = NULL WHERE tail_number = ? AND airline = ?"
+  );
+  const noteRelisting = db.query(
+    "UPDATE united_fleet SET sheet_relisted_at = ? WHERE tail_number = ? AND airline = ?"
   );
   const moveToFront = db.query(
     `UPDATE united_fleet
@@ -1706,6 +1712,9 @@ export function updateDatabase(
     } | null;
     if (!row || row.starlink_status === "confirmed") continue;
     if (row.sheet_listed_at !== null && row.sheet_listed_at > now - SHEET_LISTING_NOTED_SECS) {
+      // The same listing for the lag point and the queue, but the row that
+      // stands now is this one: a ferry out of the fit line ties to it too.
+      noteRelisting.run(now, n.tail, airline);
       continue;
     }
     noteListing.run(now, n.tail, airline);

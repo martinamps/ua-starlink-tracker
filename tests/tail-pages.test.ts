@@ -126,6 +126,13 @@ beforeAll(() => {
   addFleet(db, "N4VIA", "negative", { verifiedWifi: "Viasat", verifiedAt: now - 3 * DAY });
   // N5NEW: on the roster, never read.
   addFleet(db, "N5NEW", "unknown", { verifiedAt: null });
+  // N5ONE: on the roster, one clean read of Viasat, nothing settled yet.
+  addFleet(db, "N5ONE", "unknown", { verifiedAt: null });
+  addCheck("N5ONE", "Viasat", 0.2);
+  // N5SKY: no list names it; read Starlink once, then Viasat, nothing settled.
+  addFleet(db, "N5SKY", "unknown", { verifiedAt: null });
+  addCheck("N5SKY", "Starlink", 3);
+  addCheck("N5SKY", "Viasat", 1);
   // N6MOD: not equipped, but the install pipeline names it.
   addFleet(db, "N6MOD", "unknown", { verifiedAt: null });
   db.query(
@@ -269,6 +276,8 @@ describe("/fleet/{tail}", () => {
       N3REP: "Not confirmed",
       N4VIA: "No",
       N5NEW: "Not checked yet",
+      N5ONE: "No Starlink read yet",
+      N5SKY: "Not confirmed",
       N6MOD: "Not yet",
       N8NEG: "No",
     };
@@ -392,6 +401,29 @@ describe("/fleet/{tail}", () => {
     expect(unread.answer).toBe(
       "N6MOD is being fitted with Starlink, per the community progress sheet. Not in our count yet."
     );
+  });
+
+  test("a plane our checks have read never says it is unchecked", async () => {
+    const one = model("N5ONE");
+    expect(one.kind).toBe("unchecked");
+    expect(one.answer).toBe(
+      "Our one check of united.com read Viasat Wi-Fi on N5ONE, and our checks have not settled on a reading for it yet."
+    );
+    expect(model("N5SKY").answer).toStartWith("Our latest check of united.com read Viasat Wi-Fi");
+    // The class, not the one plane: every page with a "Latest check" row.
+    let checked = 0;
+    for (const { tail } of getTailIndex(db, "UA")) {
+      const m = model(tail);
+      if (!m.evidence.some((f) => f.label === "Latest check")) continue;
+      checked++;
+      expect(m.verdict, tail).not.toBe("Not checked yet");
+      expect(`${m.answer} ${m.note ?? ""}`, tail).not.toMatch(/no Wi-Fi reading|not checked/i);
+      expect(tailMetaDescription(m), tail).not.toMatch(/not checked yet|no Wi-Fi reading/i);
+    }
+    expect(checked).toBeGreaterThanOrEqual(2);
+    const body = await page("/fleet/N5ONE");
+    expect(verdict(body)).toBe("No Starlink read yet");
+    expect(body).not.toContain("We have no Wi-Fi reading");
   });
 
   test("no answer words a provider as what the plane has", () => {
