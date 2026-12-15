@@ -20,7 +20,13 @@ import { firstReadNote } from "../database/first-read";
 import type { ScopedReader } from "../database/reader";
 import { shopExitDay, shopExitNote, shopExitTakenBackNote } from "../database/shop-exit";
 import { unixNow } from "../database/sql/windows";
-import type { TailAnswerKind, TailFlight, TailListingOrigin, TailRecord } from "../database/tails";
+import type {
+  TailAnswerKind,
+  TailCheck,
+  TailFlight,
+  TailListingOrigin,
+  TailRecord,
+} from "../database/tails";
 import { TAIL_RECENT_DAYS, tailFlightPair } from "../database/tails";
 import type { FleetProgressTailRow } from "../types";
 import { routePlannerPath } from "../utils/airport-renames";
@@ -151,6 +157,31 @@ const VERDICT: Record<TailAnswerKind, { verdict: string; tone: Tone }> = {
   other: { verdict: "No", tone: "neutral" },
   unchecked: { verdict: "Not checked yet", tone: "neutral" },
 };
+
+/**
+ * A tail no list names and no verdict of ours settles can still have been
+ * checked: "unchecked" is the kind, read from the settled reading alone, while
+ * the "Latest check" row reads the log. Where the log holds a check, the
+ * answer says what it read, so the page never says both "not checked" and
+ * what a check showed.
+ */
+function verdictFor(r: TailRecord): { verdict: string; tone: Tone } {
+  if (r.kind !== "unchecked" || !r.checks.last) return VERDICT[r.kind];
+  return r.checks.starlink > 0
+    ? { verdict: "Not confirmed", tone: "warn" }
+    : { verdict: "No Starlink read yet", tone: "neutral" };
+}
+
+function uncheckedReadAnswer(r: TailRecord, last: TailCheck, site: string) {
+  const which = r.checks.total === 1 ? "Our one check" : "Our latest check";
+  const unsettled = r.fleet?.verified_wifi
+    ? "."
+    : ", and our checks have not settled on a reading for it yet.";
+  return {
+    answer: `${which} of ${site} read ${readingLabel(last.wifi_provider)} on ${r.tail}${unsettled}`,
+    note: "It is not on any Starlink list we read, so it is not in our count.",
+  };
+}
 
 /** The provider as what our check read, never as what the plane has: the
  * reading can trail an install by days. */
@@ -337,6 +368,7 @@ function caseAnswer(
       }
       return { answer: `${tail} does not have Starlink.${readingSentence(r, site)}`, note: null };
     default:
+      if (r.checks.last) return uncheckedReadAnswer(r, r.checks.last, site);
       return {
         answer: `We have no Wi-Fi reading for ${tail} yet.`,
         note: "It is not on any Starlink list we read.",
@@ -635,7 +667,7 @@ export function buildTailPage(
     airline: cfg.shortName,
     kind: r.kind,
     indexable: r.indexable,
-    ...VERDICT[r.kind],
+    ...verdictFor(r),
     ...(inPipeline ? { verdict: inPipeline.verdict, tone: inPipeline.tone } : {}),
     ...(fitting ? { verdict: "Not yet", tone: "neutral" as const } : {}),
     ...(siteOnly && !inPipeline && !fitting
