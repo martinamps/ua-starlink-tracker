@@ -365,7 +365,7 @@ export default function FleetPage({
       <TypeBarsSection
         families={data.families}
         typeLinks={typeLinkByFamily}
-        unknownLabel={labels.unknown.toLowerCase()}
+        labels={labels}
         airlineCounts={airlineCounts}
       />{" "}
       {/* Straight after the type list: per type, then per aircraft. Below the
