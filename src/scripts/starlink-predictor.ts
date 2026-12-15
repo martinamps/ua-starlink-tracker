@@ -4904,6 +4904,10 @@ const CACHE_RECURRING_FRESH_SEC = 14 * 86400;
  * (Houston-Dallas UA4065 flew the pair on 30 Sep and 21-23 Oct, then on
  * Saturdays from 5 Dec: 5 Dec vouches for 12 Dec, October would not). */
 const ONE_DAY_RECENT_SEC = 14 * 86400;
+/** How long a leg's hour must have stood empty between a route the number left
+ * and the cache's first stamp of the leg, for that route to explain its older
+ * sightings (oldRouteTest). */
+const OLD_ROUTE_QUIET_SEC = 14 * 86400;
 
 export interface LegPrediction extends Prediction {
   /** "leg_history" when the leg's own draws carry the number, else the share of its types. */
@@ -4961,7 +4965,8 @@ interface LegIndex {
   oldRoute?: (
     flightNumber: string,
     pair: string,
-    nowSec: number
+    nowSec: number,
+    seenAt: readonly number[]
   ) => ((s: OldRouteSighting) => boolean) | null;
 }
 
@@ -4999,22 +5004,37 @@ export interface OldRouteSighting {
  * and where the old route's length fits too, it is dropped with them. Only the
  * pair's first stamp and the old route's span are read, and the route cache's
  * ADS-B re-stamp moves only a last stamp, of a pair the number was seen flying.
- * Null when the cache never held the pair, or left no route behind.
+ *
+ * And the hour must have gone quiet when the old route ended: no sighting at
+ * it (`seenAt`, the number's sightings within ADSB_LEG_MATCH_SEC of the
+ * pair's clock) from then until the cache first held the pair, OLD_ROUTE_QUIET_SEC
+ * or more. UA3509's went quiet from 24 Oct to December. Where the number kept
+ * flying at that hour after the old route's last stamp, the old route wasn't
+ * all it flew then, and nothing is dropped: six of the short hops measured on
+ * 14 Dec (BOS-EWR UA1352, ATW-ORD UA4757, MKE-ORD UA5559, SBP-SFO UA6019,
+ * BTV-EWR UA4526, COS-DEN UA4677) belong to numbers that left a route on 29-30
+ * Nov, and were seen at their hour every week before and after it.
+ * Null when the cache never held the pair, or left no such route behind.
  */
 export function oldRouteTest(
   rows: readonly RouteEntryRow[],
   pair: string,
-  nowSec: number
+  nowSec: number,
+  seenAt: readonly number[]
 ): ((s: OldRouteSighting) => boolean) | null {
   const [origin, destination] = pair.split("-");
   const here = rows.find((r) => r.origin === origin && r.destination === destination);
   // A stamp ahead of now is corrupt, not fresh (the test snapshot's UA100).
   if (!here || here.first_seen_at > nowSec) return null;
-  const left = rows.filter(
-    (r) =>
-      (r.origin !== origin || r.destination !== destination) &&
-      r.last_seen_at < nowSec - CACHE_RECURRING_FRESH_SEC
-  );
+  const left = rows.filter((r) => {
+    if (r.origin === origin && r.destination === destination) return false;
+    if (r.last_seen_at >= nowSec - CACHE_RECURRING_FRESH_SEC) return false;
+    const ended = r.last_seen_at + DEPARTURE_WINDOW_SEC;
+    return (
+      here.first_seen_at - ended >= OLD_ROUTE_QUIET_SEC &&
+      !seenAt.some((t) => t > ended && t < here.first_seen_at)
+    );
+  });
   if (left.length === 0) return null;
   return (s) =>
     s.t < here.first_seen_at &&
@@ -5084,8 +5104,12 @@ function buildLegIndex(reader: ScopedReader): LegIndex {
       !fresh.some((r) => r.origin === origin && r.destination !== destination)
     );
   };
-  const oldRoute = (flightNumber: string, pair: string, nowSec: number) =>
-    oldRouteTest(cachedLegs(flightNumber), pair, nowSec);
+  const oldRoute = (
+    flightNumber: string,
+    pair: string,
+    nowSec: number,
+    seenAt: readonly number[]
+  ) => oldRouteTest(cachedLegs(flightNumber), pair, nowSec, seenAt);
   return {
     legs,
     adsb,
@@ -5290,7 +5314,15 @@ function legSightings(
     leaving.set(from, [...(leaving.get(from) ?? []), clock]);
   }
   const band = fleet.band(flightNumber);
-  const oldRoute = index.oldRoute?.(flightNumber, target, nowSec) ?? null;
+  const oldRoute =
+    index.oldRoute?.(
+      flightNumber,
+      target,
+      nowSec,
+      raw
+        .filter((d) => clockDistance(secOfDay(d.first_seen), targetClock) <= ADSB_LEG_MATCH_SEC)
+        .map((d) => d.first_seen)
+    ) ?? null;
   const dropped = { old_route: 0, wrong_class: 0, wrong_length: 0, wrong_airport: 0, tie: 0 };
   const count = (k: keyof SightingTally, n = 1) => {
     if (tally) tally[k] += n;

@@ -96,8 +96,8 @@ describe("an old route's sightings don't count on the number's new leg", () => {
   /** Richmond-Chicago as UA5281 flies it: Sundays, logged once, its Sunday
    * before seen leaving Richmond; Houston-León until 24 Oct. */
   const NEW_SUNDAY = { flight: "UA5291", pair: ["RIC", "ORD"] as [string, string], hourZ: 17.42 };
-  /** A daily leg the schedule change brought, logged on five days: its own
-   * December sightings count, the old route's at that hour don't. */
+  /** A daily leg that began in December, its hour empty since the old route
+   * ended on 24 Oct, logged on five days: its own sightings count, the old route's don't. */
   const NEW_DAILY = { flight: "UA5481", pair: ["BZN", "SFO"] as [string, string], hourZ: 14 };
 
   beforeAll(() => {
@@ -127,14 +127,23 @@ describe("an old route's sightings don't count on the number's new leg", () => {
     cached(NEW_SUNDAY.flight, NEW_SUNDAY.pair, 2.0, [-11, -1]);
     cached(NEW_SUNDAY.flight, ["IAH", "BJX"], 2.25, [-200, LAST_OLD - 1]);
 
-    // UA5481, Bozeman-San Francisco daily since 26 Oct; Denver-Kalispell before.
+    // UA5481, Bozeman-San Francisco daily since 1 Dec; Denver-Kalispell to 24 Oct.
     for (let k = 1; k <= 5; k++)
       log(NEW_DAILY.flight, EXPRESS[k % 3], at(-k, NEW_DAILY.hourZ), NEW_DAILY.pair, 2.8);
-    for (let k = 6; k <= 30; k++)
+    for (let k = 6; k <= 14; k++)
       seen(NEW_DAILY.flight, EXPRESS[k % 3], at(-k, NEW_DAILY.hourZ) + 300, 2.3, "BZN");
     for (const k of OLD_DAYS) seen(NEW_DAILY.flight, EXPRESS[3], at(k, NEW_DAILY.hourZ) + 600, 2.1);
-    cached(NEW_DAILY.flight, NEW_DAILY.pair, 2.8, [LAST_OLD + 1, -1]);
+    cached(NEW_DAILY.flight, NEW_DAILY.pair, 2.8, [-16, -1]);
     cached(NEW_DAILY.flight, ["DEN", "FCA"], 2.4, [-200, LAST_OLD - 1]);
+
+    // UA3601: an Express number seen at 11 AM UTC every day for two months, on
+    // planes without Starlink the cache's polls never see, so the cache first
+    // held its Houston-Austin hop five days ago; it also flew Houston-Tulsa,
+    // dropped twenty days ago. The hour never went quiet: all of it counts.
+    for (let k = 1; k <= 3; k++) log("UA3601", EXPRESS[0], at(-k, 11), ["IAH", "AUS"], 1.0);
+    for (let k = 4; k <= 60; k++) seen("UA3601", EXPRESS[3], at(-k, 11) + 300, 0.6);
+    cached("UA3601", ["IAH", "AUS"], 1.0, [-5, -1]);
+    cached("UA3601", ["IAH", "TUL"], 1.6, [-200, -20]);
 
     // UA4071: Houston-Dallas in October and again on Saturdays from December
     // (UA4065 on 14 Dec), the cache holding it since September, beside an old
@@ -198,12 +207,16 @@ describe("an old route's sightings don't count on the number's new leg", () => {
   test("a new daily leg keeps its own sightings and drops the old route's", () => {
     const leg = predictLeg(reader(), NEW_DAILY.flight, ...NEW_DAILY.pair);
     expect(leg?.basis).toBe("leg_history");
-    // Five logged days and 25 sightings since 26 Oct, all on Starlink planes;
+    // Five logged days and nine sightings since 1 Dec, all on Starlink planes;
     // none of the old schedule's, on one without it, at that hour.
-    expect(leg?.n_observations).toBe(30);
+    expect(leg?.n_observations).toBe(14);
     const draws = predictLegDraws(reader(), NEW_DAILY.flight, ...NEW_DAILY.pair) ?? [];
     expect(draws.filter((d) => d.tail === EXPRESS[3])).toEqual([]);
     expect(both(...NEW_DAILY.pair, NEW_DAILY.flight).row?.established).toBe(true);
+  });
+
+  test("an hour that never went quiet keeps its sightings from before the stamp", () => {
+    expect(predictLeg(reader(), "UA3601", "IAH", "AUS")?.n_observations).toBe(60);
   });
 
   test("a pair the cache held before the old route ended keeps those sightings", () => {
@@ -252,7 +265,10 @@ describe("an old route's sightings don't count on the number's new leg", () => {
     expect(pair?.last_seen_at).toBe(now - 3600);
     expect(pair?.first_seen_at).toBe(now - 12 * DAY_SEC);
 
-    const old = oldRouteTest(cache, "EWR-JAX", now);
+    const old = oldRouteTest(cache, "EWR-JAX", now, []);
+    // A sighting at the hour after the old route ended says it wasn't all the
+    // number flew then.
+    expect(oldRouteTest(cache, "EWR-JAX", now, [now - 30 * DAY_SEC])).toBeNull();
     const at80 = (t: number) => ({ t, origin: null, destination: null, airborne: 80 * 60 });
     for (const k of OLD_DAYS)
       expect(old?.(at80(at(k, NEW_WEEKLY.hourZ) + 600)), String(k)).toBe(true);
@@ -262,7 +278,7 @@ describe("an old route's sightings don't count on the number's new leg", () => {
       expect(old?.(at80(at(k, NEW_WEEKLY.hourZ))), String(k)).toBe(false);
     // A corrupt stamp ahead of now dates nothing.
     const ahead = cache.map((r) => (r === pair ? { ...r, first_seen_at: now + DAY_SEC } : r));
-    expect(oldRouteTest(ahead, "EWR-JAX", now)).toBeNull();
+    expect(oldRouteTest(ahead, "EWR-JAX", now, [])).toBeNull();
     fresh.close();
   });
 
