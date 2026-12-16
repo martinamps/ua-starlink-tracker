@@ -146,7 +146,9 @@ export function HangarReplayControl({ data }: { data: HangarReplayData }) {
   return (
     <>
       <div className="js-replay hangar-replay sticky top-0 z-10 py-2 md:max-w-3xl" hidden>
-        <div className="flex items-center gap-3">
+        {/* Wraps where large text leaves no room for all three on one line:
+            Done and the count drop under Play rather than past the screen. */}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <button
             type="button"
             className={`js-replay-play ${buttonClass("primary", "sm")} min-h-11 min-w-28`}
@@ -157,7 +159,7 @@ export function HangarReplayControl({ data }: { data: HangarReplayData }) {
             <span className="js-replay-label">Play</span>{" "}
             <span className="sr-only">the rollout, aircraft by aircraft</span>
           </button>{" "}
-          <p className="min-w-0 flex-1 leading-tight" aria-hidden="true">
+          <p className="min-w-24 flex-1 leading-tight" aria-hidden="true">
             <span className="js-replay-count font-display text-2xl text-accent tabular-nums">
               {fmt(total)}
             </span>{" "}

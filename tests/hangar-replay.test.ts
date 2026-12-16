@@ -6,11 +6,13 @@ import type { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import {
+  AUTO_AGAIN_MS,
   HANGAR_REPLAY_DATA_ID,
   type HangarReplayData,
   importBetween,
   importNote,
   litThrough,
+  mayStartOnItsOwn,
   nextMonth,
   replayDate,
   spanDays,
@@ -292,8 +294,42 @@ describe("the play count", () => {
       { airline: "united", action: "finished" },
     ]);
     spy.mockClear();
+    // A replay that began on its own, and how it ended: words of their own.
+    for (const word of ["auto", "autoend", "autostop"]) await tap(`replay ${word}`);
+    expect(counted()).toEqual([
+      { airline: "united", action: "auto" },
+      { airline: "united", action: "autoend" },
+      { airline: "united", action: "autostop" },
+    ]);
+    spy.mockClear();
     await tap("replay started", { "sec-fetch-site": "cross-site" });
     await tap("replay started", { "user-agent": "curl/8.5.0" });
     expect(counted()).toHaveLength(0);
+  });
+});
+
+describe("the replay's start on its own", () => {
+  const now = Date.parse("2026-12-16T15:40:00Z");
+  const base = { reducedMotion: false, cue: null, lastPlayed: null, now };
+
+  test("on /fleet, in a browser that never played it", () => {
+    expect(mayStartOnItsOwn(base)).toBe(true);
+  });
+
+  test("never with reduced motion, or on the replay's own address", () => {
+    expect(mayStartOnItsOwn({ ...base, reducedMotion: true })).toBe(false);
+    expect(mayStartOnItsOwn({ ...base, cue: 0 })).toBe(false);
+    expect(mayStartOnItsOwn({ ...base, cue: 300 })).toBe(false);
+  });
+
+  test("not again within AUTO_AGAIN_MS of a play in this browser", () => {
+    expect(mayStartOnItsOwn({ ...base, lastPlayed: now - 1_000 })).toBe(false);
+    expect(mayStartOnItsOwn({ ...base, lastPlayed: now - AUTO_AGAIN_MS + 1 })).toBe(false);
+    expect(mayStartOnItsOwn({ ...base, lastPlayed: now - AUTO_AGAIN_MS })).toBe(true);
+  });
+
+  test("a stored time that is no time, or one ahead of the clock, holds nothing off", () => {
+    expect(mayStartOnItsOwn({ ...base, lastPlayed: Number.NaN })).toBe(true);
+    expect(mayStartOnItsOwn({ ...base, lastPlayed: now + 86_400_000 })).toBe(true);
   });
 });

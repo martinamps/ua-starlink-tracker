@@ -146,7 +146,7 @@ export function readViewLine(
  * "loglikely {narrow|wide}",
  * "{homeview|homefocus|hometyped|homesent|homedown|routefocus|routesent}
  * {narrow|wide}[ {arrival}]" or
- * "replay {started|linked|finished}".
+ * "replay {started|linked|finished|auto|autoend|autostop}".
  * Always 202 for a POST, counted or not, so the answer tells a prober nothing;
  * any other method is a 405.
  */

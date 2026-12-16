@@ -1,8 +1,10 @@
 /**
  * The hangar's replay on United's fleet list, in Chromium, on a phone: Play,
  * the slider, the end on today's count, Done, reduced motion's month steps,
- * a data import's day marked and held, and the two counts the page sends, as
- * the server counts them.
+ * a data import's day marked and held, and the counts the page sends, as
+ * the server counts them. The flows for a pressed Play open in a browser that
+ * played the replay a moment ago, so it never starts on its own under them;
+ * the start on its own has its flows at the end.
  *
  * Served on a loopback port by createApp(db).dispatch, as
  * tests/fleet-hangar-in-browser.test.ts does; no other host is reachable.
@@ -13,6 +15,10 @@ import { afterAll, afterEach, beforeAll, expect, spyOn } from "bun:test";
 import { type Browser, type Page, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
 import {
+  AUTO_AGAIN_MS,
+  AUTO_DWELL_MS,
+  AUTO_SEEN_KEY,
+  AUTO_SETTLE_MS,
   HANGAR_REPLAY_DATA_ID,
   type HangarReplayData,
   REPLAY_PATH,
@@ -52,15 +58,33 @@ const plays = () =>
 async function open(
   reducedMotion: "reduce" | "no-preference" = "no-preference",
   path = "/fleet",
-  rewrite?: (html: string) => string
+  rewrite?: (html: string) => string,
+  opts: {
+    /** When this browser last played the replay, ms before now; null for never. */
+    playedAgo?: number | null;
+    viewport?: { width: number; height: number };
+    /** Leave the hangar where the page puts it, rather than scroll to it. */
+    stay?: boolean;
+    scale?: number;
+  } = {}
 ) {
+  const desktop = (opts.viewport?.width ?? PHONE.width) >= 768;
   const context = await browser.newContext({
-    viewport: PHONE,
-    hasTouch: true,
-    isMobile: true,
+    viewport: opts.viewport ?? PHONE,
+    hasTouch: !desktop,
+    isMobile: !desktop,
     serviceWorkers: "block",
     reducedMotion,
   });
+  const ago = opts.playedAgo === undefined ? 1_000 : opts.playedAgo;
+  if (ago !== null) {
+    await context.addInitScript(
+      ([key, at]) => {
+        if (!localStorage.getItem(key)) localStorage.setItem(key, String(at));
+      },
+      [AUTO_SEEN_KEY, String(Date.now() - ago)] as const
+    );
+  }
   context.setDefaultTimeout(5_000);
   context.setDefaultNavigationTimeout(10_000);
   await context.route(
@@ -75,7 +99,12 @@ async function open(
   }
   const page = await context.newPage();
   await page.goto(`${origin}${path}`, { waitUntil: "load" });
-  if (path === "/fleet") {
+  if (opts.scale) {
+    await page.evaluate((pct) => {
+      document.documentElement.style.fontSize = `${pct}%`;
+    }, opts.scale * 100);
+  }
+  if (path === "/fleet" && !opts.stay) {
     await page.evaluate((id) => document.getElementById(id)?.scrollIntoView(), HANGAR_ID);
   }
   return { page, close: () => context.close() };
@@ -524,4 +553,196 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hangar's replay in a browser
       await t.close();
     }
   });
+
+  // The start on its own: what a reader who never presses Play sees.
+  const label = (page: Page) =>
+    page.evaluate(() => document.querySelector(".js-replay-label")?.textContent ?? "");
+  const waitLabel = (page: Page, text: string, timeout: number) =>
+    page.waitForFunction(
+      (t) => document.querySelector(".js-replay-label")?.textContent === t,
+      text,
+      {
+        timeout,
+      }
+    );
+  const spoken = (page: Page) =>
+    page.evaluate(() => document.querySelector(".js-replay-status")?.textContent ?? "");
+  const toHangar = (page: Page) =>
+    page.evaluate((id) => document.getElementById(id)?.scrollIntoView(), HANGAR_ID);
+  const settleBeyondDwell = (page: Page) => page.waitForTimeout(AUTO_DWELL_MS + 1_000);
+
+  test("off screen at load, it waits; scrolled into view, it plays once on its own and hands the hangar back", async () => {
+    const t = await open("no-preference", "/fleet", undefined, { playedAgo: null, stay: true });
+    try {
+      const grid = await t.page.locator(`#${HANGAR_ID} .fam-container`).boundingBox();
+      expect(grid?.y ?? 0).toBeGreaterThan(PHONE.height);
+      await settleBeyondDwell(t.page);
+      expect((await state(t.page)).replaying).toBe(false);
+      expect(plays()).toEqual([]);
+
+      await toHangar(t.page);
+      await waitLabel(t.page, "Pause", AUTO_DWELL_MS + 2_000);
+      const going = await state(t.page);
+      expect(going.replaying).toBe(true);
+      expect(going.lit).toBeLessThan(going.starlinkSquares);
+      expect(going.done).toBe(true);
+      // Nothing said to a screen reader that nobody asked to hear.
+      expect(await spoken(t.page)).toBe("");
+      expect(
+        await t.page.evaluate((k) => Number(localStorage.getItem(k)), AUTO_SEEN_KEY)
+      ).toBeGreaterThan(Date.now() - 60_000);
+
+      // Through the import's hold to today, then the hangar as the page drew it.
+      await t.page.waitForFunction(
+        () =>
+          document.querySelector(".js-replay-label")?.textContent === "Replay" &&
+          !document.querySelector("#hangar .fam-container")?.classList.contains("replaying"),
+        null,
+        { timeout: 30_000 }
+      );
+      const after = await state(t.page);
+      expect(after.lit).toBe(0);
+      expect(after.done).toBe(false);
+      expect(after.date).toBe("Today");
+      expect(after.count).toBe(after.starlinkSquares.toLocaleString("en-US"));
+      expect(await spoken(t.page)).toBe("");
+      expect(plays()).toEqual(["auto", "autoend"]);
+      // Focus stays where the reader had it.
+      expect(
+        await t.page.evaluate(() => document.activeElement?.classList.contains("js-replay-play"))
+      ).toBe(false);
+
+      // Replay pressed afterwards is a pressed Play from the first day.
+      const again = await pressPlay(t.page);
+      expect(again.scrub).toBe(0);
+      await t.page.waitForTimeout(300);
+      expect(plays()).toEqual(["auto", "autoend", "started"]);
+
+      // Back another time: already played, so it waits for Play.
+      spy.mockClear();
+      await t.page.reload({ waitUntil: "load" });
+      await toHangar(t.page);
+      await settleBeyondDwell(t.page);
+      expect((await state(t.page)).replaying).toBe(false);
+      expect(await label(t.page)).toBe("Play");
+      expect(plays()).toEqual([]);
+    } finally {
+      await t.close();
+    }
+  }, 90_000);
+
+  flow(
+    "Pause, from the keyboard, stops it: counted as stopped, never as a press of Play",
+    async () => {
+      const t = await open("no-preference", "/fleet", undefined, { playedAgo: null });
+      try {
+        await waitLabel(t.page, "Pause", AUTO_DWELL_MS + 2_000);
+        // Named for what it does now, the glyph left out.
+        expect(
+          await t.page
+            .getByRole("button", { name: "Pause the rollout, aircraft by aircraft", exact: true })
+            .count()
+        ).toBe(1);
+        await t.page.focus(".js-replay-play");
+        await t.page.keyboard.press("Space");
+        const paused = await state(t.page);
+        expect(paused.label).toBe("Play");
+        expect(paused.replaying).toBe(true);
+        // Stopped by the reader, so now it is spoken.
+        expect(await spoken(t.page)).toMatch(/aircraft (listed|with Starlink)\./);
+        await t.page.waitForTimeout(AUTO_SETTLE_MS);
+        expect((await state(t.page)).scrub).toBe(paused.scrub);
+
+        // Played on by hand to today: a pressed play that finished, and it stays.
+        await toEnd(t.page, paused.max - 5);
+        await t.page.waitForTimeout(AUTO_SETTLE_MS + 300);
+        const end = await state(t.page);
+        expect(end.replaying).toBe(true);
+        expect(end.done).toBe(true);
+        expect(plays()).toEqual(["auto", "autostop", "finished"]);
+      } finally {
+        await t.close();
+      }
+    }
+  );
+
+  flow(
+    "never on its own with reduced motion, on the replay's address, or soon after a play",
+    async () => {
+      const cases = [
+        { motion: "reduce", path: "/fleet", ago: null },
+        { motion: "no-preference", path: REPLAY_PATH, ago: null },
+        { motion: "no-preference", path: "/fleet", ago: AUTO_AGAIN_MS - DAY_MS },
+      ] as const;
+      for (const c of cases) {
+        const t = await open(c.motion, c.path, undefined, { playedAgo: c.ago });
+        const where = `${c.motion} ${c.path} ${c.ago}`;
+        try {
+          const first = await state(t.page);
+          await settleBeyondDwell(t.page);
+          expect(await state(t.page), where).toEqual(first);
+          expect(first.label, where).toBe("Play");
+          expect(plays(), where).toEqual([]);
+        } finally {
+          await t.close();
+          spy.mockClear();
+        }
+      }
+      // A month on, it plays on its own again.
+      const t = await open("no-preference", "/fleet", undefined, {
+        playedAgo: AUTO_AGAIN_MS + DAY_MS,
+      });
+      try {
+        await waitLabel(t.page, "Pause", AUTO_DWELL_MS + 2_000);
+        await t.page.waitForTimeout(300);
+        expect(plays()).toEqual(["auto"]);
+      } finally {
+        await t.close();
+      }
+    }
+  );
+
+  flow(
+    "at 320 px with text at 200%, a large phone and a desktop: no sideways scroll; Done hands it back",
+    async () => {
+      const screens = [
+        { viewport: { width: 320, height: 568 }, scale: 2 },
+        { viewport: { width: 412, height: 915 } },
+        { viewport: { width: 1280, height: 800 } },
+      ];
+      for (const sc of screens) {
+        const t = await open("no-preference", "/fleet", undefined, { playedAgo: null, ...sc });
+        const where = `${sc.viewport.width}px${sc.scale ? " 200%" : ""}`;
+        try {
+          // At 200% text the bar, legend and note fill a small screen: the
+          // squares themselves are what must come into view.
+          await t.page.evaluate(
+            (id) => document.querySelector(`#${id} .fam-container`)?.scrollIntoView(),
+            HANGAR_ID
+          );
+          await waitLabel(t.page, "Pause", AUTO_DWELL_MS + 2_000);
+          // Nothing of the hangar or its bar reaches past the screen's edge.
+          // (The site's header is the header's own matter, not the replay's.)
+          const past = await t.page.evaluate((id) => {
+            const edge = document.documentElement.clientWidth + 0.5;
+            return [...(document.getElementById(id)?.querySelectorAll("*") ?? [])]
+              .filter((el) => el.getBoundingClientRect().right > edge)
+              .map((el) => el.className);
+          }, HANGAR_ID);
+          expect(past, where).toEqual([]);
+          const done = await t.page.locator(".js-replay-done").boundingBox();
+          expect(done?.width ?? 0, where).toBeGreaterThan(0);
+          await t.page.click(".js-replay-done");
+          await t.page.waitForTimeout(300);
+          const s = await state(t.page);
+          expect(s.replaying, where).toBe(false);
+          expect(s.label, where).toBe("Play");
+          expect(plays(), where).toEqual(["auto", "autostop"]);
+        } finally {
+          await t.close();
+          spy.mockClear();
+        }
+      }
+    }
+  );
 });

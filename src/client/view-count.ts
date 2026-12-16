@@ -267,7 +267,8 @@ export function watchInstallLogView(narrow: () => boolean, likely: Element | nul
   });
 }
 
-/** The hangar's replay: Play pressed from the first day, or a play that reached today. */
+/** The hangar's replay: Play pressed from the first day, a pressed play that reached
+ * today, or a replay that began on its own and how it ended (HANGAR_REPLAY_ACTIONS). */
 export function countHangarReplay(action: HangarReplayAction): void {
   send(`replay ${action}`);
 }
