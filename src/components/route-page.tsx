@@ -202,7 +202,7 @@ function PhoneConnections({ board, href }: { board: RouteFlightBoard; href: stri
       <p className="text-sm text-secondary text-pretty">
         {`${answer} The planner ranks connections by how much of the trip is on Starlink.`}
       </p>{" "}
-      <ButtonLink href={dated} variant="secondary" wrap className="mt-2 min-h-11 w-full">
+      <ButtonLink href={dated} variant="secondary" className="mt-2 min-h-11 w-full">
         Compare connections
       </ButtonLink>
     </div>

@@ -216,8 +216,10 @@ function SourceLink({ source }: { source: CountPoint["source"] }) {
 /** What a reader without the chart gets: every count drawn, with its date,
  * whose figure it is and its source. Highest count first, then by date. */
 function CountsTable({ series, all }: { series: CountSeries[]; all: readonly CountSeries[] }) {
+  // Four columns of dates, counts and source names outgrow a tablet's column
+  // at twice the text size, before the table would stack.
   return (
-    <DataTable>
+    <DataTable scroll>
       <thead>
         <tr>
           <Th>Date</Th>
