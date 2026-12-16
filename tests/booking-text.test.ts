@@ -385,23 +385,55 @@ UA 4021  EWR 9:30 AM → BOS 10:52 AM`;
       leg("UA1871", "2026-12-23", "SFO-EWR"),
       leg("UA4021", "2026-12-24", "EWR-BOS"),
     ]);
-    // So too where "+1" or the times alone show it lands the next day.
+    // So too where "+1" says it lands the next day.
     const plus = `Wed, Dec 23
 UA 1871 SFO 11:50 PM → EWR 7:58 AM +1
 UA 4021 EWR 9:30 AM → BOS 10:52 AM`;
     expect(read(plus).legs.map((l) => l.date)).toEqual(["2026-12-23", "2026-12-24"]);
-    expect(read(plus.replace(" +1", "")).legs.map((l) => l.date)).toEqual([
+    // Its times alone only hint at it, since a flight west over the date
+    // line lands the same day by a time earlier in the day: both days.
+    expect(read(plus.replace(" +1", "")).legs.map((l) => l.date ?? l.dates)).toEqual([
       "2026-12-23",
-      "2026-12-24",
+      ["2026-12-23", "2026-12-24"],
     ]);
   });
 
   test("a date after an overnight flight's times, and no other, could be either day: both are kept", () => {
     const text = `UA 1871  SFO 11:50 PM → EWR 7:58 AM  Thu, Dec 24
 UA 4021  EWR 9:30 AM → BOS 10:52 AM`;
+    // Its connection leaves the day it landed: Dec 24 if that is the date
+    // written, Dec 25 if the date written was the night it left.
     expect(read(text).legs).toEqual([
       { ...leg("UA1871", null, "SFO-EWR"), dates: ["2026-12-23", "2026-12-24"] },
-      leg("UA4021", "2026-12-24", "EWR-BOS"),
+      { ...leg("UA4021", null, "EWR-BOS"), dates: ["2026-12-24", "2026-12-25"] },
+    ]);
+  });
+
+  test.each([
+    [
+      "Tokyo",
+      "UA 838  Tokyo (NRT) 5:05 PM → San Francisco (SFO) 9:50 AM\nUA 1234  San Francisco (SFO) 12:30 PM → Denver (DEN) 4:05 PM",
+      "UA1234",
+    ],
+    ["Sydney", "UA 870  SYD 10:30 AM → SFO 6:40 AM\nUA 5212  SFO 9:15 AM → SMF", "UA5212"],
+    ["Singapore", "UA 2  SIN 9:05 AM → SFO 8:10 AM\nUA 1234  SFO 11:30 AM → DEN", "UA1234"],
+  ])(
+    "west over the date line from %s, the connection is checked on both days, never the next alone",
+    (_from, flights, connection) => {
+      const legs = read(`Sat, Jan 9, 2027\n${flights}`).legs;
+      expect(legs[0].date).toBe("2027-01-09");
+      expect(legs[1].flight).toBe(connection);
+      expect(legs[1].date).toBeNull();
+      expect(legs[1].dates).toEqual(["2027-01-09", "2027-01-10"]);
+    }
+  );
+
+  test("a date on another flight's line is never this one's", () => {
+    const text = `QR 701 DOH → JFK 05/01/2027
+UA 1871 SFO 11:50 PM → EWR 7:58 AM Thu, Dec 24`;
+    expect(read(text, HUB).legs.map((l) => [l.flight, l.date ?? l.dates])).toEqual([
+      ["QR701", ["2027-01-05", "2027-05-01"]],
+      ["UA1871", ["2026-12-23", "2026-12-24"]],
     ]);
   });
 

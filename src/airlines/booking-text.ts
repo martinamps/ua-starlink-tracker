@@ -515,8 +515,9 @@ function blankDates(text: string, from: number, to: number, dates: DateHit[]): s
 
 /**
  * How many days after it leaves a flight lands, by its own line: a "+1"
- * after its times, else 1 where its second time is earlier in the day than
- * its first (11:50 PM → 7:58 AM), else 0.
+ * after its times says so (`said`); a second time earlier in the day than
+ * the first (11:50 PM → 7:58 AM) only hints at 1, since a flight west over
+ * the date line (NRT 5:05 PM → SFO 9:50 AM) lands that same day.
  */
 function daysAloft(
   text: string,
@@ -524,15 +525,16 @@ function daysAloft(
   flights: FlightHit[],
   i: number,
   dates: DateHit[]
-): number {
+): { days: number; said: boolean } {
   const f = flights[i];
   const next = flights[i + 1];
   const lineEnd = lineText(text, starts, f.line).length + starts[f.line];
   const rest = blankDates(text, f.end, next && next.line === f.line ? next.start : lineEnd, dates);
   const plus = rest.match(/(?:^|\s)\+([12])(?![\d\s]*\d{3})/);
-  if (plus) return Number(plus[1]);
+  if (plus) return { days: Number(plus[1]), said: true };
   const clocks = [...rest.matchAll(CLOCK)];
-  return clocks.length >= 2 && clockMinutes(clocks[1]) < clockMinutes(clocks[0]) ? 1 : 0;
+  const past = clocks.length >= 2 && clockMinutes(clocks[1]) < clockMinutes(clocks[0]);
+  return { days: past ? 1 : 0, said: false };
 }
 
 /** A date written on a flight's own line after both its times, or after
@@ -726,16 +728,20 @@ export function readBookingText(
   const carriers = new Map(rules.carriers.map((c) => [c.iata, c]));
   const all: TripLeg[] = [];
   // What a flight with no date of its own takes from the one before: the
-  // date that headed it, or the day that one landed.
-  let carried: DateHit | string | null = null;
+  // date that headed it, the day that one landed, or, where the text can't
+  // say which day that was, both.
+  let carried: DateHit | Pick<TripLeg, "date" | "dates"> | null = null;
+  // A date on another flight's line is that flight's, never this one's.
+  const flightLines = new Set(flights.map((x) => x.line));
   flights.forEach((f, i) => {
     const carrier = carriers.get(f.carrier);
-    const own = dateFor(flights, i, dates, dateSide);
+    const mine = dates.filter((d) => d.line === f.line || !flightLines.has(d.line));
+    const own = dateFor(flights, i, mine, dateSide);
     const tail = [...tails].find(([, t]) => t.flight === f)?.[0];
     const leaves = own ? settleDate(own, carrier, found.order) : null;
     const last = tail ? settleDate(tail, carrier, found.order).date : null;
     let when: Pick<TripLeg, "date" | "dates">;
-    let landed: string | null = null;
+    let landed: Pick<TripLeg, "date" | "dates"> | null = null;
     if (tail && last) {
       const t = tails.get(tail) as Tail;
       const left = leaves?.date ?? null;
@@ -744,15 +750,16 @@ export function readBookingText(
         // Its own date, or the one heading it, is the day it leaves; the
         // later one after its times is the day it lands.
         when = { date: left };
-        landed = last;
+        landed = { date: last };
       } else if (t.arrival) {
         when = leaves ?? { date: null };
-        landed = last;
+        landed = { date: last };
       } else if (!leaves && t.overnight) {
         // Written last on an overnight flight, it may be either day: the
-        // night it leaves, or the morning it lands.
+        // night it leaves, or the morning it lands; and the flight after it
+        // leaves that day or the next.
         when = { date: null, dates: [shiftDay(last, -1), last] };
-        landed = last;
+        landed = { date: null, dates: [last, shiftDay(last, 1)] };
       } else {
         when = { date: last };
       }
@@ -761,16 +768,21 @@ export function readBookingText(
     } else if (i > 0 && carried) {
       // A date that heads two flights heads the second too; after an
       // overnight flight, the next one leaves the day it landed.
-      when =
-        typeof carried === "string" ? { date: carried } : settleDate(carried, carrier, found.order);
+      when = "iso" in carried ? settleDate(carried, carrier, found.order) : carried;
     } else {
       when = { date: null };
     }
-    // An overnight flight with no landing date written lands the next day,
-    // and a flight after it with no date of its own leaves that day.
-    const aloft = when.date && !landed ? daysAloft(text, starts, flights, i, onFlights) : 0;
-    if (when.date && aloft > 0) landed = shiftDay(when.date, aloft);
-    carried = landed ?? own ?? when.date ?? carried;
+    // A flight with no landing date written lands the day its "+1" says,
+    // and one after it with no date of its own leaves that day. Where only
+    // its clocks hint at the next day, that one is checked on both days.
+    if (when.date && !landed) {
+      const aloft = daysAloft(text, starts, flights, i, onFlights);
+      if (aloft.days > 0) {
+        const next = shiftDay(when.date, aloft.days);
+        landed = aloft.said ? { date: next } : { date: null, dates: [when.date, next] };
+      }
+    }
+    carried = landed ?? own ?? (when.date ? { date: when.date } : carried);
     const near = around(flights, i, airports);
     const other: Side = routeSide === "after" ? "before" : "after";
     const route =
