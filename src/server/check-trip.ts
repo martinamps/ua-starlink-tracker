@@ -12,6 +12,12 @@ import { regionalCodeAirlines } from "./typed-dead-ends";
 
 export const CHECK_TRIP_PATH = "/check-trip";
 
+/** Where the hub's /check-trip asks for each row: the body
+ * /api/check-any-flight gives, kept out of that endpoint's counts so a
+ * pasted booking's rows don't read as single flight checks (app.ts,
+ * tripCheckAnswer). */
+export const TRIP_CHECK_PATH = "/static/trip/check";
+
 /**
  * What the reader takes on `site`. An airline site answers its own airline,
  * and reads every operating code its own flight check maps to it (SkyWest's

@@ -537,7 +537,7 @@ import {
 
 import { type NoticeDecider, type NoticeLeg, noticeStore } from "../database/flight-notice";
 import { denominatorIsPublishable, shareCardFile, shareCardPath } from "../utils/share-cards";
-import { CHECK_TRIP_PATH } from "./check-trip";
+import { CHECK_TRIP_PATH, TRIP_CHECK_PATH } from "./check-trip";
 import {
   type SocketPeer,
   arrivalPath,
@@ -1584,17 +1584,20 @@ function resolveCarrier(
   flightNumber: string,
   route: "check_flight" | "check_any_flight" | "predict_flight",
   notTrackedStatus: 200 | 404 = 404,
-  pool: "public" | "lookup" = "public"
+  pool: "public" | "lookup" = "public",
+  counted = true
 ): { cfg: AirlineConfig; reader: ScopedReader } | Response {
   const { tenant, reader, getReader } = ctx;
   const decision = decideCarrier(tenantConfig(tenant), flightNumber, { pool });
   if (decision.outcome === "not_tracked") {
-    recordUntrackedLookup(
-      flightNumber,
-      route,
-      tenant === "ALL" ? "ALL" : tenant.code,
-      askedByRequest(ctx.req, ctx.url)
-    );
+    if (counted) {
+      recordUntrackedLookup(
+        flightNumber,
+        route,
+        tenant === "ALL" ? "ALL" : tenant.code,
+        askedByRequest(ctx.req, ctx.url)
+      );
+    }
     return notTrackedResponse(
       notTrackedStatus,
       notTrackedMessage(decision.pinnedCfg, decision.tracked, flightNumber),
@@ -1851,7 +1854,15 @@ const hubOnly = ({ tenant, url }: Pick<RequestContext, "tenant" | "url">): Respo
         },
       });
 
-const apiCheckAnyFlight: Handler = async ({ req, url, reader, getReader, tenant }) => {
+/**
+ * The hub's answer for one flight. `counted` false is a /check-trip row
+ * (tripCheckAnswer): the same body, kept out of the flight lookup counts so
+ * that a pasted booking's dozen rows don't read as a dozen flight checks.
+ */
+async function checkAnyFlight(
+  { req, url, reader, getReader, tenant }: RequestContext,
+  counted: boolean
+): Promise<Response> {
   const guard = hubOnly({ tenant, url });
   if (guard) return guard;
 
@@ -1873,8 +1884,16 @@ const apiCheckAnyFlight: Handler = async ({ req, url, reader, getReader, tenant 
       getReader("QR").getFleetRoster(),
       parseLegQuery(url.searchParams.get("origin"), url.searchParams.get("destination"))
     );
-    const t = qatarOperatedTelemetry(answer);
-    recordFlightLookup("api_check", t.outcome, t.confidence, "QR", flightDateWindow(date)?.daysOut);
+    if (counted) {
+      const t = qatarOperatedTelemetry(answer);
+      recordFlightLookup(
+        "api_check",
+        t.outcome,
+        t.confidence,
+        "QR",
+        flightDateWindow(date)?.daysOut
+      );
+    }
     return json(qatarOperatedBody(answer));
   }
 
@@ -1888,7 +1907,8 @@ const apiCheckAnyFlight: Handler = async ({ req, url, reader, getReader, tenant 
     flightNumber,
     "check_any_flight",
     200,
-    "lookup"
+    "lookup",
+    counted
   );
   if (carrier instanceof Response) return carrier;
   const { cfg } = carrier;
@@ -1911,9 +1931,11 @@ const apiCheckAnyFlight: Handler = async ({ req, url, reader, getReader, tenant 
     return jsonError(400, `Invalid flight number ${verdict.normalized} — use 1-4 digits.`);
   }
 
-  const t = verdictTelemetry(verdict);
-  recordFlightLookup("api_check", t.outcome, t.confidence, cfg.code, verdict.window.daysOut);
-  recordLegScope("api_check_any", verdict, cfg.code, requestClientTags(req, url));
+  if (counted) {
+    const t = verdictTelemetry(verdict);
+    recordFlightLookup("api_check", t.outcome, t.confidence, cfg.code, verdict.window.daysOut);
+    recordLegScope("api_check_any", verdict, cfg.code, requestClientTags(req, url));
+  }
 
   const summary = verdictSummary(verdict);
   const head = { hasStarlink: summary.hasStarlink, airline: cfg.name };
@@ -1970,7 +1992,7 @@ const apiCheckAnyFlight: Handler = async ({ req, url, reader, getReader, tenant 
       // No schedule row and no type rule — fall back to historical probability
       // rather than a confident "No Starlink" (upcoming_flights only covers ~47h).
       const pred = verdict.pred;
-      recordPrediction(pred, cfg.code);
+      if (counted) recordPrediction(pred, cfg.code);
       const informative = pred.n_observations > 0;
       const history = informative
         ? `${flightShare(pred.probability, verdict.normalized, pred.n_observations)}.`
@@ -2003,6 +2025,33 @@ const apiCheckAnyFlight: Handler = async ({ req, url, reader, getReader, tenant 
       return exhaustive;
     }
   }
+}
+
+const apiCheckAnyFlight: Handler = (ctx) => checkAnyFlight(ctx, true);
+
+/**
+ * GET /static/trip/check?flight_number=&date=[&origin=&destination=]: one
+ * row of the hub's /check-trip, the very body /api/check-any-flight gives,
+ * kept out of that endpoint's request and flight lookup counts, as an
+ * airline site's rows ride /static/recent/. Answered only for a browser on
+ * the hub's own pages; everything else is the same bare 404.
+ */
+const tripCheckAnswer: Handler = async (ctx) => {
+  if (ctx.req.method !== "GET") return methodNotAllowed(["GET"]);
+  const headers = { ...BASE_RESPONSE_HEADERS, "X-Robots-Tag": "noindex" };
+  if (ctx.tenant !== "ALL" || !fromOurPageInABrowser(ctx.req, ctx.url)) {
+    return text("Not found", "text/plain; charset=utf-8", {
+      status: 404,
+      cache: CACHE.noStore,
+      headers,
+    });
+  }
+  const res = await withHubNumberNote((c) => checkAnyFlight(c, false))(ctx);
+  return text(await res.text(), "application/json", {
+    status: res.status,
+    cache: CACHE.noStore,
+    headers,
+  });
 };
 
 /** A retired code (PBI) asks for the airport under its code now (DJT). */
@@ -10317,9 +10366,11 @@ export function createApp(
               ? openApiJson(ctx)
               : ctx.url.pathname.startsWith(RECENT_PREFIX)
                 ? recentCheckAnswer(ctx)
-                : ctx.url.pathname.startsWith("/static/share/")
-                  ? sharePicture(ctx)
-                  : staticDir(ctx, archive));
+                : ctx.url.pathname === TRIP_CHECK_PATH
+                  ? tripCheckAnswer(ctx)
+                  : ctx.url.pathname.startsWith("/static/share/")
+                    ? sharePicture(ctx)
+                    : staticDir(ctx, archive));
   const verifiedCrawler = createCrawlerVerifier(opts.crawlerDns);
   const detector = passengerVerifyEnabled ? new StarlinkIpDetector(db) : null;
   const ipHits = new Map<string, number[]>();
@@ -10602,6 +10653,7 @@ export function createApp(
         : url.pathname.startsWith("/check-flight/") ||
             url.pathname.startsWith("/static/share/") ||
             url.pathname.startsWith(RECENT_PREFIX) ||
+            url.pathname === TRIP_CHECK_PATH ||
             url.pathname.startsWith(NOTICE_PREFIX) ||
             url.pathname === FLOWN_REPORT_PATH ||
             url.pathname.startsWith("/cal/") ||

@@ -100,7 +100,8 @@ export default function CheckTripPage({ site, pageLinks, currentPath }: CheckTri
             />{" "}
             <p id="trip-privacy" className="mt-2 text-xs text-secondary">
               Your text is read on this device and never sent: only the flight numbers, dates and
-              airports found in it are looked up.
+              airports found in it are looked up, and our stats count each check and how many
+              flights it found, never which.
             </p>{" "}
             <button type="submit" className={`${buttonClass()} mt-3 min-h-11 max-sm:w-full`}>
               Check these flights

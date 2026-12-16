@@ -10,13 +10,15 @@
  * or checked with an empty box, sends nothing; a paste of another airline's
  * flights alone is read; a row that fails is no answer; nothing pasted (text,
  * flight, date) reaches the server, only the step's word; an automated
- * browser sends nothing.
+ * browser sends nothing. The hub's rows ask /static/trip/check, never
+ * /api/check-any-flight, so they move no single flight check's count.
  */
 
 import type { Database } from "bun:sqlite";
 import { afterAll, afterEach, beforeAll, expect, spyOn } from "bun:test";
 import { type Browser, type BrowserContext, type Page, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
+import { FAILED, FAILED_OPEN } from "../src/client/recent-checks";
 import { COUNTERS, metrics } from "../src/observability/metrics";
 import { CHECK_TRIP_STEPS } from "../src/observability/view-words";
 import { createApp } from "../src/server/app";
@@ -45,6 +47,8 @@ const servers: Array<ReturnType<typeof Bun.serve>> = [];
 const origin = {} as Record<SiteKey, string>;
 /** The body of every view beacon the servers were sent. */
 let beacons: string[] = [];
+/** The path of every request the servers were sent. */
+let paths: string[] = [];
 
 const spy = spyOn(metrics, "increment");
 afterAll(() => spy.mockRestore());
@@ -70,6 +74,7 @@ function serve(site: SiteKey): void {
       const url = new URL(req.url);
       const headers = new Headers(req.headers);
       headers.set("host", host);
+      paths.push(url.pathname);
       const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.bytes();
       if (url.pathname === "/static/seen/tap" && body) {
         beacons.push(new TextDecoder().decode(body));
@@ -91,7 +96,7 @@ interface Opened {
 
 async function open(
   site: SiteKey,
-  opts: { by?: Browser; failHub?: boolean } = {}
+  opts: { by?: Browser; failHub?: boolean; failFlight?: string } = {}
 ): Promise<Opened> {
   const context = await (opts.by ?? browser).newContext({
     viewport: { width: 1280, height: 900 },
@@ -104,8 +109,13 @@ async function open(
     (route) => route.abort()
   );
   if (opts.failHub) {
-    await context.route("**/api/check-any-flight?*", (route) =>
+    await context.route("**/static/trip/check?*", (route) =>
       route.fulfill({ status: 500, contentType: "application/json", body: '{"error":"x"}' })
+    );
+  }
+  if (opts.failFlight) {
+    await context.route(`**/static/recent/${opts.failFlight}/**`, (route) =>
+      route.fulfill({ status: 500, contentType: "text/plain", body: "x" })
     );
   }
   const page = await context.newPage();
@@ -151,6 +161,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the paste-a-booking page's steps
   afterEach(() => {
     spy.mockClear();
     beacons = [];
+    paths = [];
   });
 
   afterAll(async () => {
@@ -232,6 +243,48 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the paste-a-booking page's steps
     }
   });
 
+  flow(
+    "an airline site: a failed row among good ones says so, and the good one answers",
+    async () => {
+      const t = await open("united", { failFlight: "UA1933" });
+      try {
+        await check(t.page, `${UA_TRIP}\nUA1933 on ${SOON} ORD → DEN`);
+        await settle(t.page);
+        const rows = t.page.locator("#trip-result [data-trip-row]");
+        expect(await rows.count()).toBe(2);
+        const failed = (await rows.nth(1).textContent()) ?? "";
+        expect(failed).toContain("UA1933");
+        expect(failed).toContain(FAILED_OPEN);
+        // The failed row still links the flight's own page, which has the answer.
+        expect(await rows.nth(1).locator("a").getAttribute("href")).toContain("/UA1933/");
+        const good = (await rows.nth(0).textContent()) ?? "";
+        expect(good).not.toContain(FAILED);
+        expect(good).not.toContain("Checking…");
+        expect(inOrder()).toEqual([
+          step("united", "shown"),
+          step("united", "read"),
+          step("united", "answered"),
+        ]);
+      } finally {
+        await t.close();
+      }
+    }
+  );
+
+  flow("an airline site: a booking whose only row fails is not answered", async () => {
+    const t = await open("united", { failFlight: "UA1932" });
+    try {
+      await check(t.page, UA_TRIP);
+      await settle(t.page);
+      const row = t.page.locator("#trip-result [data-trip-row]");
+      expect(await row.count()).toBe(1);
+      expect(await row.textContent()).toContain(FAILED_OPEN);
+      expect(inOrder()).toEqual([step("united", "shown"), step("united", "read")]);
+    } finally {
+      await t.close();
+    }
+  });
+
   flow("a new page view counts again", async () => {
     const t = await open("united");
     try {
@@ -275,6 +328,11 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the paste-a-booking page's steps
       for (const body of beacons) {
         expect(CHECK_TRIP_STEPS.map((s) => `trip ${s}`)).toContain(body);
       }
+      // The row asked its own address: the flight box's counts never saw it.
+      expect(paths).toContain("/static/trip/check");
+      expect(paths).not.toContain("/api/check-any-flight");
+      const lookups = spy.mock.calls.filter(([n]) => n === COUNTERS.FLIGHT_LOOKUP_RESULT);
+      expect(lookups).toEqual([]);
     } finally {
       await t.close();
     }

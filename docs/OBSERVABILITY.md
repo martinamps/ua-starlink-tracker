@@ -910,7 +910,16 @@ and `/api/plan-route` do.
   read check reaches an answer. The beacon carries the word alone: no
   pasted text, flight, date or count of flights (the page's separate
   Plausible "Trip check" event carries a bucketed count of flights). Sent without the
-  fresh-arrival rule, since each word follows a press of Check.
+  fresh-arrival rule, since each word follows a press of Check. The rows
+  themselves stay out of the single-flight counts: an airline site's rows ask
+  `GET /static/recent/{FN}/{date}` (above), the hub's ask `GET
+  /static/trip/check` with `/api/check-any-flight`'s query and body, both
+  riding the `/static` family and tag and answered only for a
+  `Sec-Fetch-Site: same-origin` request from a `client_class:browser`
+  agent. So a pasted booking adds nothing to
+  `http.request{route:/api/check-any-flight}` or to the flight lookup
+  counts (`flight.lookup_result`, `flight.leg_scope`,
+  `flight_lookup.untracked`, `prediction.probability`).
 - `flight_answer.extension_line` (tags: `airline`, `action`): the one line
   beside a dated United answer that says the free Chrome extension marks
   United flights with Starlink in Google Flights results, linking its Chrome

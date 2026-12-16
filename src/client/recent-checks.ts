@@ -642,15 +642,18 @@ export async function askAirlineSite(
   return isRowAnswer(body) ? body : null;
 }
 
-/** The hub's answer for one flight, as its flight box asks; null for a refusal. */
+/** The hub's answer for one flight, as its flight box asks; null for a
+ * refusal. `path` is where it asks: /check-trip's rows ask the same answer
+ * at an address of their own (TRIP_CHECK_PATH), apart from the counts. */
 export async function askHub(
-  c: Pick<RecentCheck, "f" | "d" | "o" | "a" | "t">
+  c: Pick<RecentCheck, "f" | "d" | "o" | "a" | "t">,
+  path = "/api/check-any-flight"
 ): Promise<CheckAnyBody | null> {
   const params = new URLSearchParams({ flight_number: c.f, date: c.d });
   if (c.o) params.set("origin", c.o);
   if (c.a) params.set("destination", c.a);
   if (c.t) params.set("aircraft_type", c.t);
-  const res = await fetch(`/api/check-any-flight?${params}`);
+  const res = await fetch(`${path}?${params}`);
   const body = (await res.json()) as CheckAnyBody;
   return body && typeof body === "object" && !body.error ? body : null;
 }

@@ -4,8 +4,10 @@
  * address, not into storage. Each flight found is asked for the way the site
  * already asks for one flight, one at a time: an airline site the way its
  * homepage's "Your flights" does (the flight page's own sentence, from the
- * database alone), the hub the way its flight box does. A flight's row links
- * to its own page, which has the whole answer.
+ * database alone), the hub with its flight box's answer, asked at an address
+ * of its own (TRIP_CHECK) so a booking's rows stay out of the single flight
+ * check's counts. A flight's row links to its own page, which has the whole
+ * answer.
  */
 import {
   TRIP_MAX_LEGS,
@@ -55,6 +57,10 @@ const ID_LINE = "block font-mono text-xs text-muted";
 const ANSWER = "mt-1 block min-h-10 text-sm leading-5 text-secondary";
 const ROW_LINK =
   "group block rounded py-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent/50";
+
+/** The hub's row address, apart from /api/check-any-flight's counts
+ * (TRIP_CHECK_PATH, src/server/check-trip.ts). */
+export const TRIP_CHECK = ["", "static", "trip", "check"].join("/");
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
@@ -267,7 +273,7 @@ async function answerHtml(
       ? { html: airlineAnswerHtml(answer, null), answer: true }
       : { html: esc(FAILED_OPEN), answer: false };
   }
-  const body = await askHub(check);
+  const body = await askHub(check, TRIP_CHECK);
   const words = body ? hubWords(body) : null;
   const page = airlinePage(config, leg);
   if (!body || !words?.h) {
