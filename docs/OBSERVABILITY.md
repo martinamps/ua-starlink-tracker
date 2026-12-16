@@ -857,7 +857,7 @@ and `/api/plan-route` do.
   over them is how many reach the list.
 - `home_page.step` (tags: `airline`, `action`, `screen`, `source`): an
   airline site's homepage before any answer, body
-  `homeview|homefocus|hometyped|homesent|homedown|routefocus|routesent
+  `homeview|homefocus|hometyped|homesent|homedown|routefocus|routesent|routedated
   narrow|wide {arrival}`, each word at most once a view and only on a fresh
   arrival, like `fleet_page.view`. `action:shown` (`homeview`) is the page
   on a screen; `focused` (`homefocus`) its flight-number field taken up, by
@@ -870,7 +870,11 @@ and `/api/plan-route` do.
   boxes filled. `route_sent` counts tries, not trips to the planner: it is
   sent on submit, before the names are read, so a search that then stops on
   a box that needs an airport chosen, or on a name the page can't place,
-  still counts once. Searches that reach the planner are `plan.view`'s
+  still counts once. `route_dated` (`routedated`) is such a send with a day
+  picked under the boxes (a day chip or the date field), sent right after
+  `route_sent`: its plan arrives dated, so `route_sent` less `route_dated`
+  is the undated sends. Only whether the date field is empty is read, never
+  the day. Searches that reach the planner are `plan.view`'s
   `via:link` (shared with other links that name two airports). A later step sends any earlier one that went unseen, so
   `sent` never exceeds `typed` nor `typed` `focused`, nor `route_sent`
   `route_focused`. Nothing typed is read but whether a field is empty.
@@ -891,8 +895,25 @@ and `/api/plan-route` do.
   cache (`Cache-Control: private, no-store`), so the word is that visit's.
   `{source:search}` is a step for search arrivals alone; a line from a page
   served before the word was carries no `source`. The view beacon reads at
-  most 32 bytes (the longest line, `routefocus narrow opensearch`, is 28). The hub's homepage,
+  most 32 bytes (the longest lines, `routefocus narrow opensearch` and
+  `routedated narrow opensearch`, are 28). The hub's homepage,
   whose form answers in place, sends none.
+
+  Reading the day choice on the home route search, a test, not a sure win
+  (the gain was sized at near zero to ~40 answers a week): a dated plan
+  links dated flight pages, so what it should move is dated flight answers
+  on United's site shortly after a home route send. Per minute, take
+  `sum:starlink.home_page.step{airline:united,action:route_dated}.as_count().rollup(sum, 60)`
+  (dated sends), the same with `action:route_sent` less it (undated sends),
+  and `sum:starlink.flight_answer.view{airline:united,!surface:undated,!surface:recent}.as_count().rollup(sum, 60)`
+  (dated answers). For each send, count the dated answers in the 1–10
+  minutes after it against the 16–25 minutes before it: the window before is
+  the same length and stands for the answers that would have come anyway.
+  The lift per send is (after − before) over sends, read separately for
+  dated and for undated sends; dated minus undated is what the day choice
+  adds. Before the day choice shipped every send was undated, and that
+  read stood at −0.07 ± 0.18 answers a send (mid-December 2026). Read whole
+  weeks: there are about 145 route sends a week.
 - `flight_answer.extension_line` (tags: `airline`, `action`): the one line
   beside a dated United answer that says the free Chrome extension marks
   United flights with Starlink in Google Flights results, linking its Chrome
