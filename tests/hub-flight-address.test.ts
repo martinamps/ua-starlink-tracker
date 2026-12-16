@@ -240,6 +240,19 @@ describe("the address's spelling", () => {
     }
   });
 
+  test("a regional airline's own number moves to its one spelling, whatever its case", async () => {
+    for (const [path, to] of [
+      [`/check-flight/skw5212/${SOON}`, `/check-flight/SKW5212/${SOON}`],
+      [`/check-flight/Skw%205212/${SOON}?origin=SLC`, `/check-flight/SKW5212/${SOON}?origin=SLC`],
+      ["/check-flight/skw5212", "/check-flight/SKW5212"],
+      ["/check-flight/SKW5212/not-a-date", "/check-flight/SKW5212"],
+    ]) {
+      const r = await get(path);
+      expect(r.status, path).toBe(301);
+      expect(r.headers.get("location"), path).toBe(`https://${HUB}${to}`);
+    }
+  });
+
   test("what is no flight number is the not-found page it always was", async () => {
     for (const path of ["/check-flight/hello", "/check-flight/%3Cb%3E", "/check-flight/LX12345"]) {
       const r = await get(path);

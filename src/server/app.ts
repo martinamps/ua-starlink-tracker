@@ -6356,18 +6356,17 @@ async function hubFlightAnswerPage(ctx: RequestContext): Promise<Response> {
   const date = parsed.date;
   const fn = parsed.kind === "flight" ? parsed.fn : canonicalFlightInput(parsed.raw);
   const canonicalPath = `/check-flight/${encodeURIComponent(fn)}${date ? `/${date}` : ""}`;
-  if (parsed.kind === "flight" && ctx.url.pathname !== canonicalPath) {
-    return Response.redirect(
-      `https://${ctx.site.canonicalHost}${canonicalPath}${ctx.url.search}`,
-      301
-    );
-  }
+  const toCanonical = () =>
+    Response.redirect(`https://${ctx.site.canonicalHost}${canonicalPath}${ctx.url.search}`, 301);
+  if (parsed.kind === "flight" && ctx.url.pathname !== canonicalPath) return toCanonical();
   // A regional airline's or a ship number, read as the hub's form reads it:
-  // the form's answer for a spelling no flight address takes (SKW5212) too.
+  // the form's answer for a spelling no flight address takes (SKW5212) too,
+  // in one spelling as a flight's is (skw5212 moves to it).
   const print = hubAnswerPrint(ctx.site);
   const other = readOtherNumber(parsed.raw, date ?? "", { ...otherNumbers(), pages: print.pages });
   if (other?.kind === "go") return redirect(other.href);
   if (parsed.kind !== "flight" && other?.kind !== "say") return notFound(ctx.site, "flight");
+  if (ctx.url.pathname !== canonicalPath) return toCanonical();
   const question = hubAnswerQuestion(fn, date ?? undefined);
   // A 404 here is a refusal that names no airline: a mistyped address, which
   // counts no visit, as notFound's bare page counts none.
