@@ -70,6 +70,7 @@ import {
   ButtonLink,
   Chip,
   ClientScriptTag,
+  DataTable,
   Eyebrow,
   type Link,
   PageHeader,
@@ -831,14 +832,28 @@ function Dated({ text }: { text: string }) {
   );
 }
 
-/** Below sm the stage sits under the airline's name. As a third column it left
- * the figures 79px on a 360px phone, and cut them off. Its words are real text:
- * drawn by the stylesheet, a phone's find-in-page could not find "Installing".
- * The status column that also prints them is display:none at that width. */
+/** The tables on this page set a column beside the airline only where the
+ * columns fit: from sm, in a table frame at least 30rem wide. Elsewhere the
+ * stage and count sit under the name, and the rest of those columns is hidden.
+ * rem in a container query is the root's font size, so at a reader's larger
+ * text on a tablet they fold back under the name, as on a phone, instead of
+ * pushing the table past its panel; and below 15rem (a 320px phone at 150%)
+ * DataTable stacks each row. The widest set side by side, the roster with
+ * counts, needs about 27.5rem; at the default font a 640px screen's frame is
+ * over 34rem, so there nothing moves. */
+const BESIDE_NAME = "hidden sm:@min-[30rem]:table-cell";
+const UNDER_NAME = "sm:@min-[30rem]:hidden";
+
+/** Where the status column is hidden the stage sits under the airline's name.
+ * As a third column it left the figures 79px on a 360px phone, and cut them
+ * off. Its words are real text: drawn by the stylesheet, a phone's
+ * find-in-page could not find "Installing". The pill wraps: its label as one
+ * line ("Complete (8 787s, May 2026)") was what set the roster wider than a
+ * 320px phone's panel, cutting off the "As of" date. */
 function StageUnderName({ info }: { info: Parameters<typeof StagePill>[0]["info"] }) {
   return (
-    <span className="mt-1.5 block sm:hidden">
-      <StagePill info={info} />
+    <span className={`mt-1.5 block ${UNDER_NAME}`}>
+      <StagePill info={info} wrap />
     </span>
   );
 }
@@ -942,58 +957,54 @@ export function AirlinesIndexPage({
         dek={`From finished fleets to airlines that picked another system. ${countingMethodSentences(airlines.map((o) => o.cfg))}`}
       />
       <Section title="Tracked here" wide>
-        <div className="overflow-x-auto">
-          <table className="w-full text-sm">
-            <thead>
-              <tr>
-                <Th>Airline</Th>
-                <Th optional>Status</Th>
-                <Th optional>Method</Th>
-                <Th numeric>With Starlink</Th>
-                <Th numeric optional>
-                  Last 30 days
-                </Th>
-              </tr>
-            </thead>
-            <tbody>
-              {trackedAirlineOrder(airlines).map((o) => (
-                <tr key={o.cfg.code}>
-                  <Td>
+        <DataTable>
+          <thead>
+            <tr>
+              <Th>Airline</Th>
+              <Th className={BESIDE_NAME}>Status</Th>
+              <Th className={BESIDE_NAME}>Method</Th>
+              <Th numeric>With Starlink</Th>
+              <Th numeric className={BESIDE_NAME}>
+                Last 30 days
+              </Th>
+            </tr>
+          </thead>
+          <tbody>
+            {trackedAirlineOrder(airlines).map((o) => (
+              <tr key={o.cfg.code}>
+                <Td className="wrap-break-word">
+                  <a
+                    href={`/airlines/${airlineSlug(o.cfg)}`}
+                    className="text-primary hover:text-accent transition-colors"
+                  >
+                    {o.cfg.name}
+                  </a>
+                  {o.trackerHost && (
                     <a
-                      href={`/airlines/${airlineSlug(o.cfg)}`}
-                      className="text-primary hover:text-accent transition-colors"
+                      href={`https://${o.trackerHost}/`}
+                      className="mt-1 block py-1 text-xs text-accent hover:underline"
                     >
-                      {o.cfg.name}
+                      {o.cfg.shortName} Starlink Tracker →
                     </a>
-                    {o.trackerHost && (
-                      <a
-                        href={`https://${o.trackerHost}/`}
-                        className="mt-1 block py-1 text-xs text-accent hover:underline"
-                      >
-                        {o.cfg.shortName} Starlink Tracker →
-                      </a>
-                    )}
-                    <StageUnderName info={trackedStage(o.cfg, o.stat)} />
-                  </Td>
-                  <Td optional>
-                    <StagePill info={trackedStage(o.cfg, o.stat)} />
-                  </Td>
-                  <Td optional className="text-secondary">
-                    {methodLabel(o.cfg)}
-                  </Td>
-                  {/* Wraps: a figure's source line alone is wider than a phone, and
+                  )}
+                  <StageUnderName info={trackedStage(o.cfg, o.stat)} />
+                </Td>
+                <Td className={BESIDE_NAME}>
+                  <StagePill info={trackedStage(o.cfg, o.stat)} wrap />
+                </Td>
+                <Td className={`${BESIDE_NAME} text-secondary`}>{methodLabel(o.cfg)}</Td>
+                {/* Wraps: a figure's source line alone is wider than a phone, and
                       a cell that could not wrap pushed the column off the panel. */}
-                  <Td numeric className="text-primary">
-                    <EquippedCell o={o} />
-                  </Td>
-                  <Td numeric optional className="text-secondary">
-                    {(o.stat.installs30d ?? 0) > 0 ? `+${fmt(o.stat.installs30d ?? 0)}` : "–"}
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+                <Td numeric className="text-primary">
+                  <EquippedCell o={o} />
+                </Td>
+                <Td numeric className={`${BESIDE_NAME} text-secondary`}>
+                  {(o.stat.installs30d ?? 0) > 0 ? `+${fmt(o.stat.installs30d ?? 0)}` : "–"}
+                </Td>
+              </tr>
+            ))}
+          </tbody>
+        </DataTable>
         {(byType.length > 0 || scopeNotes.length > 0) && (
           <p className="mt-3 text-xs text-muted">
             {byType.length > 0 &&
@@ -1080,8 +1091,8 @@ function StatedCountCell({ entry }: { entry: AirlineFactsEntry }) {
   );
 }
 
-/** Below sm the count column is hidden, as the status column is, and the
- * figure sits under the airline's name: a third column left the summary a
+/** Where the count column is hidden, as the status column is (BESIDE_NAME),
+ * the figure sits under the airline's name: a third column left the summary a
  * few words wide on a phone. */
 function CountUnderName({ entry }: { entry: AirlineFactsEntry }) {
   const lead = listedLead(entry);
@@ -1096,7 +1107,7 @@ function CountUnderName({ entry }: { entry: AirlineFactsEntry }) {
     .filter(Boolean)
     .join(", ");
   return (
-    <span className="mt-1.5 block sm:hidden text-primary" data-roster-count="">
+    <span className={`mt-1.5 block ${UNDER_NAME} text-primary`} data-roster-count="">
       {fmt(lead.count)} {lead.counts}{" "}
       <span className="text-xs text-muted">
         <Dated text={said} />
@@ -1114,67 +1125,68 @@ function RosterTable({
   counts?: boolean;
 }) {
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-sm">
-        <thead>
-          <tr>
-            <Th>Airline</Th>
-            <Th optional>Status</Th>
-            {counts && (
-              <Th numeric optional>
-                With Starlink
-              </Th>
-            )}
-            <Th numeric>As of</Th>
-          </tr>
-        </thead>
-        <tbody>
-          {entries.map((e) => {
-            const stamp = factsStamp(e);
-            const lead = counts ? listedLead(e) : null;
-            return (
-              <tr key={e.slug}>
-                <Td className="align-top">
-                  <a
-                    href={`/airlines/${e.slug}`}
-                    className="text-primary hover:text-accent transition-colors"
-                  >
-                    {e.name}
-                  </a>
-                  <StageUnderName info={factsStage(e)} />
-                  {counts && <CountUnderName entry={e} />}
-                  {/* Under the name at every width: as its own column it was
+    <DataTable>
+      <thead>
+        <tr>
+          <Th>Airline</Th>
+          <Th className={BESIDE_NAME}>Status</Th>
+          {counts && (
+            <Th numeric className={BESIDE_NAME}>
+              With Starlink
+            </Th>
+          )}
+          <Th numeric>As of</Th>
+        </tr>
+      </thead>
+      <tbody>
+        {entries.map((e) => {
+          const stamp = factsStamp(e);
+          const lead = counts ? listedLead(e) : null;
+          return (
+            <tr key={e.slug}>
+              {/* wrap-break-word: once the rows stack at large text on a
+                  phone, one long word in a summary ("ShebaSkyConnect") was
+                  wider than the row, and pushed the page sideways. */}
+              <Td className="align-top wrap-break-word">
+                <a
+                  href={`/airlines/${e.slug}`}
+                  className="text-primary hover:text-accent transition-colors"
+                >
+                  {e.name}
+                </a>
+                <StageUnderName info={factsStage(e)} />
+                {counts && <CountUnderName entry={e} />}
+                {/* Under the name at every width: as its own column it was
                       hidden on phones, so no phone row said whether Wi-Fi is free.
                       Whole, not clamped: most summaries end on the price. */}
-                  <span className="mt-1 block text-secondary" data-roster-summary="">
-                    {e.summary}
-                  </span>
+                <span className="mt-1 block text-secondary" data-roster-summary="">
+                  {e.summary}
+                </span>
+              </Td>
+              <Td className={`${BESIDE_NAME} align-top`}>
+                <StagePill info={factsStage(e)} wrap />
+              </Td>
+              {/* Padded: the cells have none, and a dash sat against the date. */}
+              {counts && (
+                <Td numeric className={`${BESIDE_NAME} align-top text-primary pl-3 pr-3`}>
+                  <StatedCountCell entry={e} />
                 </Td>
-                <Td optional className="align-top">
-                  <StagePill info={factsStage(e)} />
-                </Td>
-                {/* Padded: the cells have none, and a dash sat against the date. */}
-                {counts && (
-                  <Td numeric optional className="align-top text-primary pl-3 pr-3">
-                    <StatedCountCell entry={e} />
-                  </Td>
-                )}
-                <Td numeric className="align-top whitespace-nowrap text-muted">
-                  {/* Two dates in one row: the count's says "as of", so this
+              )}
+              <Td numeric className="align-top whitespace-nowrap text-muted">
+                {/* Two dates in one row: the count's says "as of", so this
                       one says what it is, the entry's newest fact. */}
-                  {lead && !countDatedAsRow(lead, e) && (
-                    <span className="block text-xs" data-row-date-label="">
-                      {stamp.label}
-                    </span>
-                  )}
-                  {formatFactDate(stamp.date)}
-                </Td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+                {lead && !countDatedAsRow(lead, e) && (
+                  <span className="block text-xs" data-row-date-label="">
+                    {stamp.label}
+                  </span>
+                )}
+                {formatFactDate(stamp.date)}
+              </Td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </DataTable>
   );
 }
 

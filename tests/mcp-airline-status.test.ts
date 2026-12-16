@@ -163,7 +163,7 @@ describe("the list of airlines (hub, no airline given)", () => {
     for (const row of body.split("<tr").slice(1)) {
       const slug = row.match(/href="\/airlines\/([^"/]+)"/)?.[1];
       const pill = row.match(
-        /<span class="shrink-0 whitespace-nowrap rounded-full[^"]*" style="[^"]+">([^<]+)<\/span>/
+        /<span class="(?:shrink-0 whitespace-nowrap rounded-full|max-w-full shrink-0 rounded-2xl)[^"]*" style="[^"]+">([^<]+)<\/span>/
       )?.[1];
       const entry = AIRLINE_FACTS.find((e) => e.slug === slug);
       if (!entry || !pill) continue;

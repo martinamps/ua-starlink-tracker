@@ -625,11 +625,13 @@ export function DataTable({
 export function Th({
   numeric = false,
   optional = false,
+  className = "",
   children,
 }: {
   numeric?: boolean;
   /** Hidden below sm — for low-priority columns. */
   optional?: boolean;
+  className?: string;
   children?: React.ReactNode;
 }) {
   // The space after a cell draws nothing in a table row, and keeps the
@@ -638,7 +640,7 @@ export function Th({
     <>
       <th
         scope="col"
-        className={`${TH} ${numeric ? "text-right" : ""} ${optional ? "hidden sm:table-cell" : ""}`}
+        className={`${TH} ${numeric ? "text-right" : ""} ${optional ? "hidden sm:table-cell" : ""}${className ? ` ${className}` : ""}`}
       >
         {children}
       </th>{" "}
