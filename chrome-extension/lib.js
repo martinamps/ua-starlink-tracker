@@ -95,9 +95,10 @@ const StarlinkTrackerLib = (() => {
 
   // The sites with a page per flight (/check-flight/<flight>[/<date>]): an
   // airline's own site, where it is live and has the flight check
-  // (src/airlines/registry.ts, SITES). The hub has no flight pages, and
-  // Hawaiian's and Qatar's own sites are not live, so the other airlines'
-  // badges stay plain.
+  // (src/airlines/registry.ts, SITES). Hawaiian's and Qatar's own sites are
+  // not live, so the other airlines' badges stay plain. The hub's
+  // /check-flight/<flight>/<date> pages show its answer, out of search, but
+  // no badge links them: that would be an extension change of its own.
   const FLIGHT_PAGE_HOSTS = Object.freeze({
     UA: "unitedstarlinktracker.com",
     AS: "alaskastarlinktracker.com",
