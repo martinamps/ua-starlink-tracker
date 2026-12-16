@@ -129,6 +129,26 @@ describe("the rows the script draws", () => {
     expect(readableText(html)).toContain("couldn't read this flight's date");
   });
 
+  test("a date that reads two ways is asked for each day, each answer under its day", () => {
+    const both: TripLeg = {
+      ...leg("QR701", null, "DOH", "JFK"),
+      dates: ["2027-05-01", "2027-01-05"],
+    };
+    const html = legRowHtml(both, 0, hub, NOW);
+    const words = readableText(html);
+    expect(words).toContain("QR701 · Jan 5, 2027 or May 1, 2027 · DOH → JFK");
+    expect(words).toContain("could be Jan 5, 2027 or May 1, 2027");
+    expect(words.indexOf("If Jan 5, 2027:")).toBeLessThan(words.indexOf("If May 1, 2027:"));
+    expect(html).toContain('data-trip-day="2027-01-05"');
+    expect(html).toContain('data-trip-day="2027-05-01"');
+    // One answer slot per day, never the single-date slot.
+    expect(html).not.toContain("data-trip-answer");
+
+    const onUa = legRowHtml({ ...both, flight: "UA701", carrier: "UA" }, 0, ua, NOW);
+    expect(onUa).toContain('href="/check-flight/UA701/2027-01-05?origin=DOH&amp;destination=JFK"');
+    expect(onUa).toContain('href="/check-flight/UA701/2027-05-01?origin=DOH&amp;destination=JFK"');
+  });
+
   test("text with no flight says so, with a hint, and no row", () => {
     const html = tripResultHtml(result([]), ua, NOW);
     expect(readableText(html)).toContain("We found no United flight in that text.");

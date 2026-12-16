@@ -259,6 +259,155 @@ Date of birth: 01/02/1990`;
   });
 });
 
+describe("numbers that aren't flights", () => {
+  // A real flight first, so a phantom leg would have a date and airports to
+  // borrow, as it did before.
+  const trip = (tail: string) => `Wed, Dec 23\nUA 1871\nSFO → EWR\n${tail}`;
+  const only1871 = [leg("UA1871", "2026-12-23", "SFO-EWR")];
+
+  test.each([
+    ["Call United Airlines: 1-800-864-8331", "a toll-free number after the name"],
+    ["Contact United 800-864-8331 any time", "a phone number with no 1-"],
+    ["Reservations: UA 800-864-8331", "a phone number after the code"],
+    ["United Airlines 233 S. Wacker Drive, Chicago", "a street address"],
+    ["United 1 800 864 8331", "a phone number with spaces"],
+    ["United +1 800 864 8331", "a phone number with its country code"],
+    ["United Airlines (800) 864-8331", "a phone number with its area code in brackets"],
+    ["United Airlines at 1-800-UNITED-1", "a phone number in letters"],
+    ["UA 800.864.8331", "a phone number with dots"],
+    ["United Airlines 233 South Wacker Drive", "a street address, spelled out"],
+    ["United Airlines 450 USD", "a sum of money"],
+    ["Total: United Airlines 1,234.56", "a sum with a thousands comma"],
+    ["United 787 Dreamliner", "an aircraft type"],
+    ["United 737-900", "an aircraft type with its series"],
+    ["Confirmation: UA1234", "a confirmation code that looks like a flight"],
+    ["Confirmation number: UA4K7Z", "a confirmation code that starts with UA"],
+    ["Record locator: UA 1234", "a record locator"],
+    ["MileagePlus number: UA 1234", "a loyalty number"],
+    ["Ticket number: 0162345678901", "a ticket number"],
+    ["Seat: UA 23", "a seat"],
+    ["Gate: United 23", "a gate"],
+    ["Terminal: UA 7", "a terminal"],
+    ["Seat 23A · Gate C12 · Terminal 7 · Group 2", "seat, gate, terminal and boarding group"],
+    ["United 12/23", "a date after the name"],
+    ["Chicago, IL 60606", "a zip code"],
+  ])("%j (%s) is no flight", (tail) => {
+    expect(read(trip(tail)).legs).toEqual(only1871);
+  });
+
+  test("Alaska's phone number on Alaska's site is no flight", () => {
+    const text = "Wed, Dec 23\nAS 1100\nSEA → ANC\nNeed help? Alaska Airlines 1-800-252-7522";
+    expect(read(text, AS).legs).toEqual([leg("AS1100", "2026-12-23", "SEA-ANC")]);
+  });
+
+  test("the hub: phone numbers and an address for its other airlines are no flights", () => {
+    const text = `QR 701 · Tue, 5 Jan 2027 · DOH → JFK
+Call Qatar Airways 4022 6000
+Qatar Airways +974 4022 6000
+Hawaiian Airlines 3375 Koapaka Street, Honolulu`;
+    expect(read(text, HUB).legs).toEqual([leg("QR701", "2027-01-05", "DOH-JFK")]);
+  });
+
+  test("a flight beside a phone number, or named a street's way, is still read", () => {
+    expect(read("Dec 23 United flight 1234 SFO-EWR · questions? 1-800-864-8331").legs).toEqual([
+      leg("UA1234", "2026-12-23", "SFO-EWR"),
+    ]);
+    // "St." running into a name is a place, not a street.
+    expect(read("Dec 23 UA 1234 Lambert St. Louis").legs).toEqual([leg("UA1234", "2026-12-23")]);
+    // An itinerary's times after the number are no phone number.
+    expect(read(" 1  UA 1234 Y 23DEC SFOEWR HK1  0600  1428").legs).toEqual([
+      leg("UA1234", "2026-12-23", "SFO-EWR"),
+    ]);
+  });
+});
+
+describe("a red-eye's date is the day it leaves", () => {
+  test("one line, the landing date at its end", () => {
+    expect(read("Wed, Dec 23  UA 1871  SFO 11:50 PM → EWR 7:58 AM Thu, Dec 24").legs).toEqual([
+      leg("UA1871", "2026-12-23", "SFO-EWR"),
+    ]);
+  });
+
+  test("a date heading the flight, the landing date in brackets after its times", () => {
+    const text = `Wednesday, December 23, 2026
+UA 302  SFO → DEN  9:05 PM – 12:31 AM (Thu, Dec 24)`;
+    expect(read(text).legs).toEqual([leg("UA302", "2026-12-23", "SFO-DEN")]);
+  });
+
+  test("an itinerary line with its arrival date after both times", () => {
+    expect(read(" 1  UA 1871 Y 23DEC SFOEWR HK1  2350  0758  24DEC").legs).toEqual([
+      leg("UA1871", "2026-12-23", "SFO-EWR"),
+    ]);
+  });
+
+  test("departs and arrives on one line", () => {
+    expect(
+      read("UA 1871 SFO → EWR Departs Wed, Dec 23 11:50 PM Arrives Thu, Dec 24 7:58 AM").legs
+    ).toEqual([leg("UA1871", "2026-12-23", "SFO-EWR")]);
+  });
+
+  test("a landing date alone is no flight's date", () => {
+    expect(read("UA 1871 SFO → EWR 11:50 PM – 7:58 AM Arrives Thu, Dec 24").legs).toEqual([
+      leg("UA1871", null, "SFO-EWR"),
+    ]);
+  });
+
+  test("a date after one flight's times that heads the next is the next one's", () => {
+    expect(read("Dec 23 UA1234 6:00 AM 2:28 PM Dec 30 UA567 8:00 AM 9:00 AM").legs).toEqual([
+      leg("UA1234", "2026-12-23"),
+      leg("UA567", "2026-12-30"),
+    ]);
+  });
+});
+
+describe("a slashed date that reads both ways", () => {
+  test("on the hub, a Qatar booking's 05/01/2027 is not guessed: both days are kept", () => {
+    expect(read("QR 701 DOH → JFK 05/01/2027", HUB).legs).toEqual([
+      { ...leg("QR701", null, "DOH-JFK"), dates: ["2027-05-01", "2027-01-05"] },
+    ]);
+    expect(read("QR 701 DOH → JFK 10/01/2027", HUB).legs).toEqual([
+      { ...leg("QR701", null, "DOH-JFK"), dates: ["2027-10-01", "2027-01-10"] },
+    ]);
+  });
+
+  test("the text's other dates settle it: 23/01 is day first, 12/30 month first", () => {
+    expect(read("QR 701 DOH → JFK 05/01/2027\nQR 702 JFK → DOH 23/01/2027", HUB).legs).toEqual([
+      leg("QR701", "2027-01-05", "DOH-JFK"),
+      leg("QR702", "2027-01-23", "JFK-DOH"),
+    ]);
+    expect(read("QR 701 DOH → JFK 12/30/2026\nQR 702 JFK → DOH 05/01/2027", HUB).legs).toEqual([
+      leg("QR701", "2026-12-30", "DOH-JFK"),
+      leg("QR702", "2027-05-01", "JFK-DOH"),
+    ]);
+  });
+
+  test("dates that disagree settle nothing; the airline does", () => {
+    const text = "QR 701 05/01/2027\nQR 702 23/01/2027\nQR 703 12/30/2026\nUA 1 05/01/2027";
+    expect(read(text, HUB).legs.map((l) => [l.flight, l.date, l.dates ?? null])).toEqual([
+      ["QR701", null, ["2027-05-01", "2027-01-05"]],
+      ["QR702", "2027-01-23", null],
+      ["QR703", "2026-12-30", null],
+      ["UA1", "2027-05-01", null],
+    ]);
+  });
+
+  test("an American airline's booking writes month first, on any site", () => {
+    expect(read("UA 1871 SFO → EWR 05/01/2027").legs).toEqual([
+      leg("UA1871", "2027-05-01", "SFO-EWR"),
+    ]);
+    expect(read("UA 1871 SFO → EWR 05/01/2027", HUB).legs).toEqual([
+      leg("UA1871", "2027-05-01", "SFO-EWR"),
+    ]);
+  });
+
+  test("with no year, each reading settles its own; the same day both ways is one date", () => {
+    expect(read("QR 701 DOH → JFK 05/01", HUB).legs[0].dates).toEqual(["2027-05-01", "2027-01-05"]);
+    expect(read("QR 701 DOH → JFK 05/05/2027", HUB).legs).toEqual([
+      leg("QR701", "2027-05-05", "DOH-JFK"),
+    ]);
+  });
+});
+
 describe("what isn't a booking", () => {
   test.each([
     ["", "empty"],

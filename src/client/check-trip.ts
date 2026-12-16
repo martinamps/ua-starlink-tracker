@@ -57,11 +57,19 @@ const ROW_LINK =
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
+/** "Jan 5 or May 1": a date the text writes so it reads both ways. */
+const eitherDay = (dates: [string, string], nowSec: number) =>
+  `${monthDay(dates[1], nowSec)} or ${monthDay(dates[0], nowSec)}`;
+
 /** "UA1234 · Dec 23 · SFO → EWR", each part escaped. */
 export function legLine(leg: TripLeg, nowSec: number): string {
   return [
     leg.flight,
-    leg.date ? monthDay(leg.date, nowSec) : "no date found",
+    leg.date
+      ? monthDay(leg.date, nowSec)
+      : leg.dates
+        ? eitherDay(leg.dates, nowSec)
+        : "no date found",
     ...(leg.origin && leg.destination ? [`${leg.origin} → ${leg.destination}`] : []),
   ]
     .map(esc)
@@ -84,7 +92,9 @@ function airlinePage(config: CheckTripConfig, leg: TripLeg) {
  * A leg's row before its answer is in. On an airline site the row is a link
  * to the flight's page; on the hub the answer brings its own link to the
  * airline's site. A leg with no date is asked nothing: its row says so and
- * links to the flight's page, which asks for one.
+ * links to the flight's page, which asks for one. A leg whose date reads two
+ * ways (05/01) says so and is asked for each day, day first then month
+ * first, each answer under its day: the traveller knows which they fly.
  */
 export function legRowHtml(
   leg: TripLeg,
@@ -96,6 +106,15 @@ export function legRowHtml(
   if (!leg.date) {
     const page = config.hub ? airlinePage(config, leg) : { url: "/check-flight", site: "" };
     const href = page ? `${page.url}/${encodeURIComponent(leg.flight)}` : null;
+    if (leg.dates) {
+      const days = [leg.dates[1], leg.dates[0]].map((d) => {
+        const day = `<span class="${ID_LINE}">If ${esc(monthDay(d, nowSec))}:</span> <span data-trip-day="${d}" class="${ANSWER}">Checking…</span>`;
+        if (config.hub) return `<span class="block py-3">${day}</span>`;
+        const path = answerPath(asCheck({ ...leg, date: d }));
+        return `<a href="${esc(path)}" rel="nofollow" class="${ROW_LINK}">${day}</a>`;
+      });
+      return `<li data-trip-row="${i}" class="${ROW} py-3">${id} <span class="${ANSWER}">Your text's date for this flight could be ${esc(eitherDay(leg.dates, nowSec))}. Here is each:</span>${days.join("")}</li>`;
+    }
     const link = href
       ? ` <a href="${esc(href)}"${sisterLinkAttr(href)} rel="nofollow" class="mt-1 block py-2 text-accent hover:underline">Check ${esc(leg.flight)} with a date →</a>`
       : "";
@@ -189,7 +208,8 @@ export function wireCheckTrip(airport: AirportReader): void {
   });
 }
 
-/** Each dated leg's answer, one request at a time, into its row. */
+/** Each dated leg's answer, one request at a time, into its row; a leg whose
+ * date reads two ways gets one for each day. */
 async function answerAll(
   legs: TripLeg[],
   config: CheckTripConfig,
@@ -200,13 +220,18 @@ async function answerAll(
   try {
     for (const [i, leg] of legs.entries()) {
       if (!current()) return;
-      if (!leg.date) continue;
-      const slot = out.querySelector(`[data-trip-row="${i}"] [data-trip-answer]`);
-      if (!slot) continue;
-      const html = await answerHtml({ ...leg, date: leg.date }, config).catch(() =>
-        esc(config.hub ? FAILED : FAILED_OPEN)
-      );
-      if (current()) slot.innerHTML = html;
+      const asks = leg.date
+        ? [{ date: leg.date, at: "[data-trip-answer]" }]
+        : (leg.dates ?? []).map((date) => ({ date, at: `[data-trip-day="${date}"]` }));
+      for (const { date, at } of asks) {
+        if (!current()) return;
+        const slot = out.querySelector(`[data-trip-row="${i}"] ${at}`);
+        if (!slot) continue;
+        const html = await answerHtml({ ...leg, date }, config).catch(() =>
+          esc(config.hub ? FAILED : FAILED_OPEN)
+        );
+        if (current()) slot.innerHTML = html;
+      }
     }
   } finally {
     if (current()) out.removeAttribute("aria-busy");

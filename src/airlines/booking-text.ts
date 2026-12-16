@@ -32,6 +32,10 @@ export interface TripCarrier {
   names: string[];
   /** This page answers its flights; another tracked airline's are only named. */
   answered: boolean;
+  /** Its bookings write a slashed date month first (05/01 is May 1), as
+   * American airlines do. Absent, a slashed date both ways round could be is
+   * read neither way unless the text itself shows its order. */
+  monthFirst?: boolean;
 }
 
 export interface TripReadRules {
@@ -51,6 +55,10 @@ export interface TripLeg {
   carrier: string;
   /** YYYY-MM-DD; null where the text gives no date we can read for it. */
   date: string | null;
+  /** Where `date` is null since the text's date reads two ways (05/01/2027
+   * on an airline that writes day first or month first), both: month first,
+   * then day first. Neither is checked; the page offers each. */
+  dates?: [string, string];
   /** Both or neither: a leg's airports go to the lookup only as a pair. */
   origin?: string;
   destination?: string;
@@ -77,7 +85,9 @@ const BOOKING_WINDOW_DAYS = 340;
 
 type Span = { start: number; end: number; line: number };
 type FlightHit = Span & { carrier: string; digits: string };
-type DateHit = Span & { iso: string };
+/** `alt` is the day-first reading of a slashed date that reads both ways;
+ * `iso` is then its month-first one. */
+type DateHit = Span & { iso: string; alt?: string };
 type AirportHit = Span & { codes: string[] };
 
 const MONTHS: Record<string, number> = {
@@ -182,8 +192,45 @@ function flightDigits(raw: string): string | null {
 }
 
 /** What follows a number that makes it no flight: more of a word or a
- * number, a time, a percentage, a weight. */
-const NOT_AFTER_NUMBER = String.raw`(?![A-Za-z0-9]|[.:,]\d|\s?(?:[AaPp]\.?[Mm]\b|%|kg\b|lbs?\b|hrs?\b|h\b|min\b|mi\b))`;
+ * number (a phone's "1-800", a date's "12/23"), a time, a percentage, a
+ * weight. */
+const NOT_AFTER_NUMBER = String.raw`(?![A-Za-z0-9]|[-./:,]\d|\s?(?:[AaPp]\.?[Mm]\b|%|kg\b|lbs?\b|hrs?\b|h\b|min\b|mi\b))`;
+
+/** After a number, what makes it a sum of money, an aircraft type or the
+ * start of a street address: "United 450 USD", "United 787 Dreamliner",
+ * "United Airlines 233 S. Wacker Drive". A St. or Dr. that runs on into a
+ * name is a place ("Lambert St. Louis"), not a street. */
+const NOT_A_FLIGHT_AFTER =
+  /^\s*(?:(?:USD|EUR|GBP|CAD|AUD|NZD|JPY|QAR|MXN|SEK|NOK|DKK|CHF|dollars?|euros?|pounds)\b|(?:MAX|neo|NEO|Dreamliner|ER|LR|XLR)\b|(?:N|S|E|W|NE|NW|SE|SW)\.\s+[A-Z][a-z]|(?:[A-Z][A-Za-z'.-]*\s+){1,4}(?:Street|Avenue|Ave|Boulevard|Blvd|Drive|Road|Rd|Lane|Ln|Parkway|Pkwy|Highway|Hwy|Court|Plaza|Terrace|Suite|Ste|St|Dr)\b(?!\.?\s+[A-Z][a-z]))/;
+
+/** A label a number after it answers that isn't a flight's: the booking's
+ * own code, a ticket, a loyalty account, a gate, a seat. */
+const NOT_A_FLIGHT_LABEL =
+  /\b(?:confirmation|record\s+locator|locator|PNR|booking\s+(?:reference|ref\.?|code|number)|reservation\s+(?:code|number)|e-?ticket|ticket|mileage\s*plus|mileage\s+plan|atmos|hawaiianmiles|privilege\s+club|frequent\s+fl[yi]er|loyalty|member(?:ship)?|account|gate|terminal|seat|row|zone|(?:boarding\s+)?group)\s*(?:number|no\.?|#|code)?\s*[:#]?\s*$/i;
+
+/** A line that gives a way to call: a number on it followed by more digits
+ * is a phone number's piece ("Call Qatar Airways 4022 6000"). */
+const PHONE_LINE =
+  /\b(?:call|phone|tel|telephone|fax|contact|toll[- ]free|helpline|hotline|customer\s+(?:service|care|support)|reservations\s+(?:line|desk|centre|center))\b/i;
+
+/** Phone numbers, which a carrier's name often runs into: "United Airlines:
+ * 1-800-864-8331", "+1 800 864 8331", "(800) 864-8331", "+974 4022 6000",
+ * "1-800-UNITED-1". */
+function findPhones(text: string): Array<{ start: number; end: number }> {
+  const spans: Array<{ start: number; end: number }> = [];
+  const shapes = [
+    /(^|[^\d+])((?:\+?1[ \t.-]?)?(?:\(\d{3}\)[ \t.-]?|\d{3}[ \t.-]?)\d{3}[ \t.-]\d{4})(?!\d)/g,
+    /(^|[^\d])(\+[ \t]?\d{1,4}[ \t.-]?(?:\(\d{1,4}\)[ \t.-]?)?\d[\d \t.-]{5,}\d)(?!\d)/g,
+    /(^|[^\d])((?:1[ \t.-])?8\d\d[.-][A-Z]{4,}(?:-\d)?)(?![A-Za-z0-9])/g,
+  ];
+  for (const re of shapes) {
+    for (const m of text.matchAll(re)) {
+      const start = after(m, m[1]);
+      spans.push({ start, end: start + m[2].length });
+    }
+  }
+  return spans;
+}
 
 /** The index a match's text proper starts at, past a leading group that only
  * stands in for a look behind it. */
@@ -191,9 +238,23 @@ const after = (m: RegExpMatchArray, lead: string) => (m.index ?? 0) + lead.lengt
 
 function findFlights(text: string, starts: number[], rules: TripReadRules): FlightHit[] {
   const hits: FlightHit[] = [];
-  const add = (start: number, end: number, carrier: string, raw: string) => {
+  const phones = findPhones(text);
+  /** A number read off a name or code that something around it shows is no
+   * flight: a phone number, an address, a sum, a labelled code or seat. */
+  const notAFlight = (start: number, end: number) => {
+    if (phones.some((p) => overlaps(p, { start, end }))) return true;
+    const line = lineOf(starts, start);
+    if (NOT_A_FLIGHT_LABEL.test(text.slice(starts[line], start))) return true;
+    const rest = text.slice(end, end + 48).split("\n")[0];
+    if (NOT_A_FLIGHT_AFTER.test(rest)) return true;
+    return PHONE_LINE.test(lineText(text, starts, line)) && /^[ \t]*[-.]?[ \t]*\d{2,}/.test(rest);
+  };
+  const add = (start: number, end: number, carrier: string, raw: string, keyed = false) => {
     const digits = flightDigits(raw);
     if (!digits) return;
+    // "Flight" or "#" before the number says what it is; only a phone's
+    // shape overrides that.
+    if (keyed ? phones.some((p) => overlaps(p, { start, end })) : notAFlight(start, end)) return;
     const hit = { start, end, line: lineOf(starts, start), carrier, digits };
     if (!hits.some((h) => overlaps(h, hit))) hits.push(hit);
   };
@@ -240,7 +301,7 @@ function findFlights(text: string, starts: number[], rules: TripReadRules): Flig
     .sort((a, b) => byLength(a.name, b.name));
   if (names.length > 0) {
     const named = new RegExp(
-      String.raw`\b(${names.map((n) => escapeRe(n.name).replace(/\\? /g, "\\s+")).join("|")})(?:\s+(?:Airlines?|Airways|Air\s+Lines|Express))?\s*(flight|flt\.?)?\s*(number|no\.|#)?\s*:?\s*(#)?\s*(\d{1,5})(?![A-Za-z0-9]|[.:,]\d)`,
+      String.raw`\b(${names.map((n) => escapeRe(n.name).replace(/\\? /g, "\\s+")).join("|")})(?:\s+(?:Airlines?|Airways|Air\s+Lines|Express))?\s*(flight|flt\.?)?\s*(number|no\.|#)?\s*:?\s*(#)?\s*(\d{1,5})(?![A-Za-z0-9]|[-./:,]\d)`,
       "gi"
     );
     for (const m of text.matchAll(named)) {
@@ -254,7 +315,7 @@ function findFlights(text: string, starts: number[], rules: TripReadRules): Flig
       }
       const said = m[1].toLowerCase().replace(/\s+/g, " ");
       const who = names.find((n) => n.name.toLowerCase() === said);
-      if (who) add(start, end, who.iata, m[5]);
+      if (who) add(start, end, who.iata, m[5], Boolean(m[2] || m[3] || m[4]));
     }
   }
 
@@ -268,7 +329,7 @@ function findFlights(text: string, starts: number[], rules: TripReadRules): Flig
       const start = m.index ?? 0;
       const line = lineOf(starts, start);
       if (hits.some((h) => h.line === line)) continue;
-      add(start, start + m[0].length, rules.home, m[1]);
+      add(start, start + m[0].length, rules.home, m[1], true);
     }
   }
   return hits.sort((a, b) => a.start - b.start);
@@ -318,7 +379,16 @@ export function settleYear(
   return gone.length > 0 ? gone[gone.length - 1] : null;
 }
 
-function findDates(text: string, starts: number[], today: string): DateHit[] {
+/** The order a text writes its slashed dates in, where one of them shows it
+ * (23/12 is day first, 12/23 month first); null where none does, or they
+ * disagree. */
+type SlashOrder = "md" | "dm" | null;
+
+function findDates(
+  text: string,
+  starts: number[],
+  today: string
+): { dates: DateHit[]; order: SlashOrder } {
   const hits: DateHit[] = [];
   const add = (
     start: number,
@@ -326,15 +396,22 @@ function findDates(text: string, starts: number[], today: string): DateHit[] {
     month: number | undefined,
     day: number,
     year: string | undefined,
-    weekday: number | null
+    weekday: number | null,
+    swapped = false
   ) => {
     if (!month) return;
     const span = { start, end };
     if (hits.some((h) => overlaps(h, span))) return;
-    const y = year === undefined ? null : Number(year) + (year.length === 2 ? 2000 : 0);
-    const iso = y !== null ? realDate(y, month, day) : settleYear(month, day, weekday, today);
-    if (iso) hits.push({ start, end, line: lineOf(starts, start), iso });
+    const on = (m: number, d: number) => {
+      const y = year === undefined ? null : Number(year) + (year.length === 2 ? 2000 : 0);
+      return y !== null ? realDate(y, m, d) : settleYear(m, d, weekday, today);
+    };
+    const iso = on(month, day);
+    if (!iso) return;
+    const alt = swapped && month !== day ? on(day, month) : null;
+    hits.push({ start, end, line: lineOf(starts, start), iso, ...(alt ? { alt } : {}) });
   };
+  const orders = new Set<"md" | "dm">();
   // A month's name all in lower case is a word ("you may 2"), not a date.
   const named = (word: string) => /[A-Z]/.test(word);
 
@@ -373,9 +450,10 @@ function findDates(text: string, starts: number[], today: string): DateHit[] {
     const start = after(m, m[1]);
     add(start, start + m[0].length - m[1].length, Number(m[3]), Number(m[4]), m[2], null);
   }
-  // 12/23, 12/23/2025, 12/23/25: month first, as US bookings write it,
-  // unless the first number can't be a month. Never an email's "Flight 1/2"
-  // or its footer's "24/7".
+  // 12/23, 12/23/2025, 12/23/25. One whose first number can't be a month is
+  // day first, one whose second can't be is month first; one that reads both
+  // ways (05/01) keeps both, and its flight's airline or the text's other
+  // dates settle it. Never an email's "Flight 1/2" or its footer's "24/7".
   for (const m of text.matchAll(/(^|[^\d/.])(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?(?![\d/])/g)) {
     const start = after(m, m[1]);
     if (!m[4] && m[2] === "24" && m[3] === "7") continue;
@@ -384,13 +462,58 @@ function findDates(text: string, starts: number[], today: string): DateHit[] {
       continue;
     let month = Number(m[2]);
     let day = Number(m[3]);
-    if (month > 12 && day <= 12) [month, day] = [day, month];
-    add(start, start + m[0].length - m[1].length, month <= 12 ? month : undefined, day, m[4], null);
+    const travel = !NOT_TRAVEL_DATE.test(lineText(text, starts, lineOf(starts, start)));
+    if (month > 12 && day <= 12) {
+      [month, day] = [day, month];
+      if (travel) orders.add("dm");
+    } else if (day > 12 && month <= 12 && travel) {
+      orders.add("md");
+    }
+    const end = start + m[0].length - m[1].length;
+    add(start, end, month <= 12 ? month : undefined, day, m[4], null, day <= 12);
   }
 
-  return hits
-    .filter((h) => !NOT_TRAVEL_DATE.test(lineText(text, starts, h.line)))
-    .sort((a, b) => a.start - b.start);
+  return {
+    dates: hits
+      .filter((h) => !NOT_TRAVEL_DATE.test(lineText(text, starts, h.line)))
+      .sort((a, b) => a.start - b.start),
+    order: orders.size === 1 ? [...orders][0] : null,
+  };
+}
+
+/** A clock time: "11:50 PM", "7:58", or an itinerary's "2350". */
+const CLOCK = /(^|[^\d:])(?:\d{1,2}:\d{2}|(?:[01]\d|2[0-3])[0-5]\d)(?![\d:])/g;
+const ARRIVAL_WORD = /\b(?:arriv\w*|arr\.?|lands?|landing)(?![A-Za-z])/gi;
+const DEPARTURE_WORD = /\b(?:depart\w*|dep\.?|leaves?|leaving)(?![A-Za-z])/gi;
+
+/**
+ * Dates on a flight's own line that are its landing, not its day: one after
+ * both its times ("SFO 11:50 PM → EWR 7:58 AM Thu, Dec 24"), or after the
+ * word for arriving. A flight's date is the day it leaves, so such a date is
+ * never one, even where it is the only date the text gives it. A date that
+ * runs straight into the next flight on the line heads that flight instead.
+ */
+function landingDates(text: string, flights: FlightHit[], dates: DateHit[]): Set<DateHit> {
+  const landing = new Set<DateHit>();
+  for (const d of dates) {
+    const f = flights.filter((x) => x.line === d.line && x.end <= d.start).pop();
+    if (!f) continue;
+    const next = flights.find((x) => x.line === d.line && x.start >= d.end);
+    if (next && /^[\s,·|:;–—-]*$/.test(text.slice(d.end, next.start))) continue;
+    // What lies between the flight and the date, with other dates blanked so
+    // their years aren't read as times.
+    let gap = text.slice(f.end, d.start);
+    for (const o of dates) {
+      if (o !== d && o.start >= f.end && o.end <= d.start) {
+        const [a, b] = [o.start - f.end, o.end - f.end];
+        gap = `${gap.slice(0, a)}${" ".repeat(b - a)}${gap.slice(b)}`;
+      }
+    }
+    const lastAt = (re: RegExp) => Math.max(-1, ...[...gap.matchAll(re)].map((m) => m.index ?? 0));
+    const [arrive, depart] = [lastAt(ARRIVAL_WORD), lastAt(DEPARTURE_WORD)];
+    if (arrive > depart || (depart < 0 && [...gap.matchAll(CLOCK)].length >= 2)) landing.add(d);
+  }
+  return landing;
 }
 
 function findAirports(text: string, starts: number[], airport: AirportReader): AirportHit[] {
@@ -478,17 +601,38 @@ function ownLine<T extends Span>(near: ReturnType<typeof around<T>>, side: Side 
 
 /** Flight `i`'s date: one on its own line, then the nearest on the side the
  * text runs, then (first flight, or a tie) the nearer either side. */
-function dateFor(flights: FlightHit[], i: number, dates: DateHit[], side: Side | null) {
+function dateFor(
+  flights: FlightHit[],
+  i: number,
+  dates: DateHit[],
+  side: Side | null
+): DateHit | null {
   const near = around(flights, i, dates);
   const { f, before, after: next } = near;
   const own = ownLine(near, side);
-  if (own.length > 0) return own[0].iso;
+  if (own.length > 0) return own[0];
   const ahead = side === "before" ? before : side === "after" ? next : [];
-  if (ahead.length > 0) return ahead[0].iso;
+  if (ahead.length > 0) return ahead[0];
   if (side !== null && i > 0) return null;
-  if (before.length === 0) return next[0]?.iso ?? null;
-  if (next.length === 0) return before[0].iso;
-  return f.start - before[0].end <= next[0].start - f.end ? before[0].iso : next[0].iso;
+  if (before.length === 0) return next[0] ?? null;
+  if (next.length === 0) return before[0];
+  return f.start - before[0].end <= next[0].start - f.end ? before[0] : next[0];
+}
+
+/** A date as `carrier`'s flight's: a slashed one that reads both ways goes
+ * the way the text's other slashed dates go, else the way the airline writes
+ * them, else neither, with both readings kept. */
+function settleDate(
+  hit: DateHit | null,
+  carrier: TripCarrier | undefined,
+  order: SlashOrder
+): Pick<TripLeg, "date" | "dates"> {
+  if (!hit) return { date: null };
+  if (!hit.alt) return { date: hit.iso };
+  const way = order ?? (carrier?.monthFirst ? "md" : null);
+  if (way === "md") return { date: hit.iso };
+  if (way === "dm") return { date: hit.alt };
+  return { date: null, dates: [hit.iso, hit.alt] };
 }
 
 /** A flight's two airports from what lies on one side of it: a pair as
@@ -518,19 +662,23 @@ export function readBookingText(
   const text = raw.slice(0, TRIP_MAX_CHARS).normalize("NFKC").replace(/\r\n?/g, "\n");
   const starts = lineStarts(text);
   const flights = findFlights(text, starts, rules);
-  const dates = findDates(text, starts, today).filter((d) => !flights.some((f) => overlaps(f, d)));
+  const found = findDates(text, starts, today);
+  const onFlights = found.dates.filter((d) => !flights.some((f) => overlaps(f, d)));
+  const landing = landingDates(text, flights, onFlights);
+  const dates = onFlights.filter((d) => !landing.has(d));
   const airports = findAirports(text, starts, airport).filter(
     (a) => !flights.some((f) => overlaps(f, a)) && !dates.some((d) => overlaps(d, a))
   );
   const dateSide = sideOf(flights, dates);
   const routeSide: Side = sideOf(flights, airports) ?? "after";
 
+  const carriers = new Map(rules.carriers.map((c) => [c.iata, c]));
   const all: TripLeg[] = [];
-  let lastDate: string | null = null;
+  let lastDate: DateHit | null = null;
   flights.forEach((f, i) => {
     // A date that heads two flights heads the second too.
-    const date = dateFor(flights, i, dates, dateSide) ?? (i > 0 ? lastDate : null);
-    lastDate = date;
+    const hit = dateFor(flights, i, dates, dateSide) ?? (i > 0 ? lastDate : null);
+    lastDate = hit;
     const near = around(flights, i, airports);
     const other: Side = routeSide === "after" ? "before" : "after";
     const route =
@@ -540,7 +688,7 @@ export function readBookingText(
     all.push({
       flight: `${f.carrier}${f.digits}`,
       carrier: f.carrier,
-      date,
+      ...settleDate(hit, carriers.get(f.carrier), found.order),
       ...(route ? { origin: route[0], destination: route[1] } : {}),
     });
   });
@@ -549,7 +697,12 @@ export function readBookingText(
   // is one leg, with the airports either copy gives.
   const legs: TripLeg[] = [];
   for (const leg of all) {
-    const same = legs.find((l) => l.flight === leg.flight && l.date === leg.date);
+    const same = legs.find(
+      (l) =>
+        l.flight === leg.flight &&
+        l.date === leg.date &&
+        String(l.dates ?? "") === String(leg.dates ?? "")
+    );
     if (!same) legs.push(leg);
     else if (!same.origin && leg.origin) {
       same.origin = leg.origin;

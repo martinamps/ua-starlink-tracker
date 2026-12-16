@@ -41,6 +41,9 @@ export function tripReadRules(site: SiteConfig): TripReadRules {
       icao: a.icao,
       names: [...new Set([a.name, a.shortName])],
       answered: own === null || a === own,
+      // An American airline's bookings write 05/01 as May 1; others' are read
+      // either way only where the text shows which.
+      ...(a.registerCountries.includes("US") ? { monthFirst: true } : {}),
     })),
     operators,
     ...(own ? { home: own.iata } : {}),
