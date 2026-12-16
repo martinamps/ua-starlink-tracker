@@ -296,6 +296,7 @@ import {
   flownVerdict,
 } from "../components/check-flight/flown-answer";
 import type { FlownAnswer } from "../components/check-flight/types";
+import CheckTripPage from "../components/check-trip-page";
 import ChromePage, {
   CHROME_OG_IMAGE_ALT,
   CHROME_OG_IMAGE_URL,
@@ -536,6 +537,7 @@ import {
 
 import { type NoticeDecider, type NoticeLeg, noticeStore } from "../database/flight-notice";
 import { denominatorIsPublishable, shareCardFile, shareCardPath } from "../utils/share-cards";
+import { CHECK_TRIP_PATH } from "./check-trip";
 import {
   type SocketPeer,
   arrivalPath,
@@ -8741,6 +8743,32 @@ const howToCheckPage: Handler = (ctx) => {
   });
 };
 
+/**
+ * /check-trip: paste a booking, every flight in it answered. Where a flight
+ * check answers: an airline site with flight pages, and the hub's flight box.
+ * Not in the sitemap: without a paste the page is a box and how it reads.
+ */
+const checkTripPage: Handler = (ctx) => {
+  const hub = isHubSite(ctx);
+  if (!hub && !ctx.site.features.checkFlightPage) return notFound(ctx.site);
+  const short = hub ? null : siteAirline(ctx.site).shortName;
+  const title = short
+    ? `Check Every Flight on Your ${short} Booking for Starlink`
+    : "Check Every Flight on Your Booking for Starlink Wi-Fi";
+  const description = `${
+    short
+      ? `Paste your ${short} confirmation or trip`
+      : `Paste a booking from any of ${fmt(hubLookupAirlines().length)} airlines`
+  } and see which of its flights have Starlink. Your text is read in your browser and never sent.`;
+  return renderSubPage(ctx, CheckTripPage, CHECK_TRIP_PATH, {
+    siteTitle: title,
+    siteDescription: description,
+    keywords: null,
+    ogTitle: title,
+    ogDescription: description,
+  });
+};
+
 /** One page for every host. Only the canonical and og:url move to United's
  * (CHROME_PAGE_URL); each tenant keeps its own WebSite/WebPage JSON-LD,
  * analytics and feed links. */
@@ -10372,6 +10400,8 @@ export function createApp(
     "/methodology": read(methodologyPage, "methodologyPage"),
     "/timeline": read(timelinePage, "timelinePage"),
     "/how-to-check": read(howToCheckPage, "intentPages"),
+    // No feature gate: the hub answers it too (checkTripPage).
+    [CHECK_TRIP_PATH]: read(checkTripPage),
     "/is-starlink-free": read(isStarlinkFreePage, "freePage"),
     "/live-tv": read(liveTvPage, "liveTvPage"),
     // Every host serves the extension page; it is multi-airline.

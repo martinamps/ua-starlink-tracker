@@ -648,21 +648,27 @@ export default function CheckFlightPage({
             prefillDate
             withScript={false}
           />
-          {(site.features.intentPages || site.features.freePage) && (
-            <p className="mt-4 text-sm text-muted">
-              {site.features.intentPages && (
+          <p className="mt-4 text-sm text-muted">
+            <a href="/check-trip" className={LINK} id="check-flight-trip-link">
+              Check every flight on a booking
+            </a>
+            {site.features.intentPages && (
+              <>
+                {" · "}
                 <a href="/how-to-check" className={LINK}>
                   How the check works
                 </a>
-              )}
-              {site.features.intentPages && site.features.freePage && " · "}
-              {site.features.freePage && (
+              </>
+            )}
+            {site.features.freePage && (
+              <>
+                {" · "}
                 <a href="/is-starlink-free" className={LINK}>
                   Is Starlink Wi-Fi free?
                 </a>
-              )}
-            </p>
-          )}
+              </>
+            )}
+          </p>
         </Panel>
       </Section>
       {latestUnderOdds && flight?.latestFlights && fn && (

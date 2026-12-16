@@ -477,7 +477,7 @@ const idLine = (c: RecentCheck, nowSec: number) =>
     .join(" · ");
 
 /** The flight's own page on this site, with its date and leg. */
-function answerPath(c: RecentCheck): string {
+export function answerPath(c: Pick<RecentCheck, "f" | "d" | "o" | "a">): string {
   const leg = new URLSearchParams();
   if (c.o) leg.set("origin", c.o);
   if (c.a) leg.set("destination", c.a);
@@ -585,8 +585,8 @@ export function hubAnswerHtml(
 
 // True of a lookup that failed once and of a browser that never gets one (the
 // answer needs a request header Safari sends only from 16.4).
-const FAILED = "Couldn't get the answer here.";
-const FAILED_OPEN = `${FAILED} Open the flight's page for it.`;
+export const FAILED = "Couldn't get the answer here.";
+export const FAILED_OPEN = `${FAILED} Open the flight's page for it.`;
 /** How long a changed answer waits for the others before the list moves without them. */
 const LATE_MS = 1500;
 
@@ -626,7 +626,11 @@ function placement(): { hub: boolean; after: Element; pages: CheckPages } | null
   return box ? { hub: false, after: box, pages: {} } : null;
 }
 
-async function askAirlineSite(c: RecentCheck): Promise<RowAnswer | null> {
+/** An airline site's answer for one flight, as the row prints it; null where
+ * the site has none for this browser (see FAILED). */
+export async function askAirlineSite(
+  c: Pick<RecentCheck, "f" | "d" | "o" | "a">
+): Promise<RowAnswer | null> {
   const leg = new URLSearchParams();
   if (c.o) leg.set("origin", c.o);
   if (c.a) leg.set("destination", c.a);
@@ -638,7 +642,10 @@ async function askAirlineSite(c: RecentCheck): Promise<RowAnswer | null> {
   return isRowAnswer(body) ? body : null;
 }
 
-async function askHub(c: RecentCheck): Promise<CheckAnyBody | null> {
+/** The hub's answer for one flight, as its flight box asks; null for a refusal. */
+export async function askHub(
+  c: Pick<RecentCheck, "f" | "d" | "o" | "a" | "t">
+): Promise<CheckAnyBody | null> {
   const params = new URLSearchParams({ flight_number: c.f, date: c.d });
   if (c.o) params.set("origin", c.o);
   if (c.a) params.set("destination", c.a);

@@ -431,7 +431,7 @@ A request is counted when all of these hold on its `http.request` tags:
 
 | Tag | Values |
 |---|---|
-| `family` | The route of a page: `/`, `/check-flight`, `/route-planner`, `/fleet`, `/routes`, `/methodology`, `/timeline`, `/how-to-check`, `/is-starlink-free`, `/live-tv`, `/chrome`, `/airlines`, `/compare`, `/newly-equipped`, `/embed`, `/install-rate`, `/mcp` (its GET is the setup page). Never the API, `/static`, `/cal`, feeds, the badge, the CSV, robots, `llms.txt`, sitemaps or `unmatched` |
+| `family` | The route of a page: `/`, `/check-flight`, `/route-planner`, `/fleet`, `/routes`, `/methodology`, `/timeline`, `/how-to-check`, `/check-trip`, `/is-starlink-free`, `/live-tv`, `/chrome`, `/airlines`, `/compare`, `/newly-equipped`, `/embed`, `/install-rate`, `/mcp` (its GET is the setup page). Never the API, `/static`, `/cal`, feeds, the badge, the CSV, robots, `llms.txt`, sitemaps or `unmatched` |
 | `page` | `/airlines`: `index`, or the airline's slug when the airline facts list (`AIRLINE_FACTS` in `src/airlines/rollout-facts.ts`) holds it, else `unknown`. `/check-flight`: `index`, `undated`, `dated`, or `flown` when the address's date is before the UTC day it was asked on. `/fleet`: `index`, `type` (a lowercase type slug) or `tail`. `/routes`: `index`, `airport` or `pair`. `/timeline`: `index` or `month`. `/route-planner`: `index` or `pair`. Everything else, the home page included: `page` |
 | `source` | `search`, `assistant`, `social` (every `social-<network>` and `social`), `link` (`mcp-link`, our MCP answer's link), `extension` (`extension-link`, a click on the Chrome extension's badge, landed on the flight's page), `opensearch` (an address-bar search on this site, landed on the page it was sent to), `other` (another site, or a cross-site click with nothing named). `other` is kept apart so it can be left out: the team's clicked arrivals are the other six. `extension` is new with extension 2.5.0's badge link: before that version reaches people it reads nothing, and a series that filters `NOT source:other` gains it from then on. `opensearch` stands in for the search visit the same traveller used to make, so it is one of them |
 | `engine` | On `source:search` only, never on another source: which engine's results page sent the click, from the Referer, else the Origin (`classifySearchEngine`, `src/observability/metrics.ts`). `google` (google.com and its country hosts, and the Google app on Android), `bing`, `duckduckgo`, `yahoo` (search.yahoo.com and its country hosts), `other` (every other host the search list names: Yandex, Baidu, Ecosia, Brave, Kagi, Startpage, Qwant, Naver, AOL, and Yahoo Japan, which is another company showing Google's results). DuckDuckGo and Yahoo show Bing's results: all three falling together points at Bing's index, one alone at that engine |
@@ -693,10 +693,10 @@ the route table is the thing to watch:
 
 | Source | Count |
 |---|---|
-| Exact entries in `routes` | 37 |
+| Exact entries in `routes` | 38 |
 | Prefix families in `prefixRoutes` | 7 (5 of which reuse an exact entry's tag) |
 | `unmatched` | 1 |
-| **Distinct `route` tag values** | **40** |
+| **Distinct `route` tag values** | **41** |
 
 **Budget: keep it under 45.** The old "max 25" predates the distribution
 surfaces (`/newly-equipped`, `/feed.xml`, `/badge.svg`, `/embed`,
