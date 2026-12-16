@@ -14,9 +14,11 @@ import { SITES } from "../src/airlines/registry";
 import { setAssignmentFetcher } from "../src/api/flight-verdict";
 import type { FlightFacts } from "../src/components/check-flight/types";
 import { undatedOpening, usualAnswer } from "../src/components/check-flight/usual";
-import { longDate } from "../src/components/ui/format";
+import { flightShare, longDate } from "../src/components/ui/format";
 import { departureLocalDate } from "../src/database/assignment-log";
+import { createReaderFactory } from "../src/database/reader";
 import { DAY_SEC } from "../src/database/sql/windows";
+import { predictFlight, predictLeg } from "../src/scripts/starlink-predictor";
 import { createApp } from "../src/server/app";
 import { addFleet, addFlight, addPlane, makeFreshDb, readableText, req } from "./helpers";
 
@@ -66,6 +68,13 @@ const html = async (path: string) =>
     ).text()
   );
 
+/** UA700's whole-number odds as the page words them: predictFlight's figure,
+ * what a page priced from no leg quotes. */
+function predictFlightFigure(): string {
+  const p = predictFlight(createReaderFactory(db)("UA"), "UA700").probability;
+  return flightShare(p, "UA700").split(" Starlink odds")[0];
+}
+
 /** The page's first paragraph after its heading: the dek. */
 function opening(page: string): string {
   const h1 = page.indexOf("<h1");
@@ -101,10 +110,31 @@ beforeAll(() => {
     log("UA700", "N111UA", at(d, 13), ["SFO", "DEN"]);
     log("UA700", "N222UA", at(d, 19), ["DEN", "ORD"]);
   }
+  // United.com checks of the planes on UA700: what its whole-number odds
+  // (predictFlight) are priced from, where no leg prices them.
+  for (const [d, tail, on] of [
+    [-6, "N222UA", 0],
+    [-4, "N111UA", 1],
+    [-2, "N222UA", 0],
+    [-1, "N111UA", 1],
+  ] as const) {
+    db.query(
+      `INSERT INTO starlink_verification_log
+         (tail_number, source, checked_at, has_starlink, wifi_provider, flight_number, error,
+          tail_confirmed, airline)
+       VALUES (?, 'united', ?, ?, ?, 'UA700', NULL, 1, 'UA')`
+    ).run(tail, at(d, 20), on, on ? "Starlink" : "Viasat");
+  }
+  // UA710: SFO-DEN ten days, DEN-ORD two: too few for that leg's own rate, so
+  // it is priced from the share of the leg's types, still that leg's figure.
+  for (let d = -10; d <= -1; d++) log("UA710", "N111UA", at(d, 14), ["SFO", "DEN"]);
+  for (const d of [-2, -1]) log("UA710", "N222UA", at(d, 20), ["DEN", "ORD"]);
   addRoute("UA600");
   addRoute("UA650");
   addRoute("UA700", ["SFO", "DEN"]);
   addRoute("UA700", ["DEN", "ORD"]);
+  addRoute("UA710", ["SFO", "DEN"]);
+  addRoute("UA710", ["DEN", "ORD"]);
   app = createApp(db);
 });
 
@@ -143,6 +173,34 @@ describe("an undated page asked about one leg", () => {
     expect(lead).toMatch(ODDS);
   });
 
+  test("a leg too thin for its own rate, priced from its types, is named too", () => {
+    expect(predictLeg(createReaderFactory(db)("UA"), "UA710", "DEN", "ORD", now)?.basis).toBe(
+      "leg_type_share"
+    );
+  });
+
+  test("a leg priced from its types names the leg", async () => {
+    const lead = opening(await html("/check-flight/UA710?origin=DEN&destination=ORD"));
+    expect(lead).toMatch(/United Airlines flight UA710 from DEN to ORD has /);
+  });
+
+  // Each of these is priced from the whole number, so the opening reads as
+  // the bare page's does: no leg named, the same figure.
+  for (const [what, query] of [
+    ["only a destination", "?destination=ORD"],
+    ["only an origin", "?origin=SFO"],
+    ["a pair the number doesn't fly", "?origin=LAX&destination=JFK"],
+  ] as const) {
+    test(`${what} names no leg over the whole number's odds`, async () => {
+      const whole = opening(await html("/check-flight/UA700"));
+      const lead = opening(await html(`/check-flight/UA700${query}`));
+      expect(lead).toMatch(/^As of [A-Z][a-z]+ \d{1,2}, \d{4}, United Airlines flight UA700 has /);
+      expect(lead).not.toMatch(/ (from|to) [A-Z]{3} has /);
+      expect(lead.match(ODDS)?.[1]).toBe(predictFlightFigure());
+      expect(whole).toMatch(ODDS);
+    });
+  }
+
   test("the same number unscoped names no leg, and its figure differs from the leg's", async () => {
     const whole = opening(await html("/check-flight/UA700"));
     const leg = opening(await html("/check-flight/UA700?origin=DEN&destination=ORD"));
@@ -180,16 +238,10 @@ describe("undatedOpening", () => {
         .toLowerCase()}${usualAnswer(odds).sentence.slice(1)}`
     );
 
-    for (const [askedLeg, words] of [
-      [{ origin: "DEN", destination: "ORD" }, " from DEN to ORD"],
-      [{ origin: "DEN" }, " from DEN"],
-      [{ destination: "ORD" }, " to ORD"],
-    ] as const) {
-      const scoped = { ...odds, askedLeg } as unknown as FlightFacts;
-      expect(undatedOpening(scoped, now)).toStartWith(
-        `As of ${longDate(now)}, United Airlines flight UA1${words} has `
-      );
-    }
+    const scoped = { ...odds, oddsLeg: { origin: "DEN", destination: "ORD" } } as FlightFacts;
+    expect(undatedOpening(scoped, now)).toStartWith(
+      `As of ${longDate(now)}, United Airlines flight UA1 from DEN to ORD has `
+    );
 
     const none = { ...base } as unknown as FlightFacts;
     expect(undatedOpening(none, now)).toBe(usualAnswer(none).sentence);

@@ -449,6 +449,7 @@ import {
   isBandShare,
   joinSentences,
   planRoute,
+  predictLeg,
   predictLegOrFlight,
   starlinkFlown,
   storedUnreadAircraft,
@@ -5273,6 +5274,30 @@ function permalinkPrediction(
   }
 }
 
+/**
+ * The asked leg, where it priced the page's odds: both ends given, and a pair
+ * predictLeg answers, which predictLegOrFlight then quotes. Anything else (one
+ * end, a pair the number doesn't fly) is priced from the whole number, and the
+ * opening must not name a leg over that figure.
+ */
+function oddsLeg(
+  reader: ScopedReader,
+  cfg: AirlineConfig,
+  flightNumber: string,
+  leg: LegQuery | undefined
+): { origin: string; destination: string } | null {
+  if (!cfg.flightHistoryModel || !leg?.origin || !leg.destination) return null;
+  try {
+    return predictLeg(reader, flightNumber, leg.origin, leg.destination)
+      ? { origin: leg.origin, destination: leg.destination }
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+const withOddsLeg = (leg: ReturnType<typeof oddsLeg>) => (leg ? { oddsLeg: leg } : {});
+
 /** A model-less carrier's flight-number band and its Starlink share (AS800–999
  * all, AS1 a few percent), so the undated page quotes the same number as the
  * meta and the API instead of claiming no history. */
@@ -6404,7 +6429,7 @@ const checkFlightPage: Handler = async (ctx) => {
             unixNow()
           ),
           oddsFromLatest: oddsFromLatestFlights(reader, cfg, fn, legParse.leg, unixNow()),
-          ...(legParse.leg ? { askedLeg: legParse.leg } : {}),
+          ...withOddsLeg(oddsLeg(reader, cfg, fn, legParse.leg)),
         },
         dated,
         flown,
