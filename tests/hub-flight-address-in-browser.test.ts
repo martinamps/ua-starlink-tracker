@@ -188,6 +188,17 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hub answer's address", () =>
     }
   }, 30_000);
 
+  test("a callsign typed in the box puts the number's one spelling in the bar", async () => {
+    const { page, context } = await open("/");
+    try {
+      await check(page, "hub-check-flight", "qtr 1");
+      const date = await page.inputValue("#hub-check-flight-date");
+      expect(path(page)).toBe(`/check-flight/QR1/${date}`);
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
+
   test("an airline page's box leaves its own address alone", async () => {
     const { page, context } = await open("/airlines/sas");
     try {

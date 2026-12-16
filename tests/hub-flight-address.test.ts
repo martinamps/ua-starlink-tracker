@@ -397,6 +397,28 @@ describe("the form and the address bar", () => {
     }
   });
 
+  test("a callsign typed in the box names the address the server would move it to", async () => {
+    const home = elementAttrs((await get("/")).text, "hub-check-flight");
+    const callsigns = JSON.parse(home["data-callsigns"] ?? "{}");
+    const asked = new URLSearchParams({ date: SOON });
+    expect(hubAnswerPath("QTR1", asked, callsigns)).toBe(`/check-flight/QR1/${SOON}`);
+    expect(hubAnswerPath("qtr 0001", asked, callsigns)).toBe(`/check-flight/QR1/${SOON}`);
+    // Every callsign the server reads: the bar names the spelling it 301s to.
+    for (const [icao, iata] of Object.entries(callsigns)) {
+      const r = await get(`/check-flight/${icao}12/${SOON}`);
+      const served =
+        r.status === 301
+          ? new URL(r.headers.get("location") ?? "").pathname
+          : `/check-flight/${icao}12/${SOON}`;
+      expect(hubAnswerPath(`${icao}12`, asked, callsigns), icao).toBe(
+        `/check-flight/${iata}12/${SOON}`
+      );
+      if (r.status === 301) expect(served, icao).toBe(`/check-flight/${iata}12/${SOON}`);
+    }
+    // A three-letter code that is no callsign is left as typed.
+    expect(hubAnswerPath("SKW5212", asked, callsigns)).toBe(`/check-flight/SKW5212/${SOON}`);
+  });
+
   test("only an answer the server serves goes in the bar", () => {
     expect(answerHasAddress({ hasStarlink: null, airline: "Qatar Airways" }, 200)).toBe(true);
     expect(

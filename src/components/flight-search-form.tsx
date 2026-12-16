@@ -22,6 +22,7 @@ import { Fragment, type ReactNode } from "react";
 import { flightInputRules } from "../airlines/flight-number";
 import {
   type SiteConfig,
+  enabledAirlines,
   hubLookupAirlines,
   liveAirlineSites,
   siteAirline,
@@ -216,6 +217,12 @@ export function FlightSearchForm({
   // Their pages are the airline sites' check pages, which only a tracked
   // answer links (checkPages).
   const others = mode === "check-any" && answer === "tracked" ? otherNumbers() : null;
+  // ICAO callsign → IATA code, as the server's address reads one (QTR1 is
+  // QR1), for the address a search puts in the bar.
+  const callsigns =
+    mode === "check-any" && answerAddress
+      ? JSON.stringify(Object.fromEntries(enabledAirlines().map((a) => [a.icao, a.iata])))
+      : undefined;
   return (
     <>
       <form
@@ -237,6 +244,7 @@ export function FlightSearchForm({
         }
         data-prefill-date={prefillDate ? "" : undefined}
         data-answer-address={mode === "check-any" && answerAddress ? "" : undefined}
+        data-callsigns={callsigns}
         className={`flex gap-3 sm:flex-row sm:items-end ${pairDate ? "flex-wrap items-end" : "flex-col"} ${className}`}
       >
         <div className={`flex-1 min-w-0 ${pairDate ? "max-sm:basis-full" : ""}`}>

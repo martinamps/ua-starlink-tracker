@@ -337,10 +337,19 @@ export const HUB_ANSWER_QUERY = ["origin", "destination", "aircraft_type"] as co
  * or aircraft type it was asked for as query. The server serves the same
  * answer there (a flight of an airline with its own site goes on to that
  * site's page). Null for a number that can't be one segment of it, or no
- * real date.
+ * real date. `callsigns` (ICAO code → IATA, the form's data-callsigns) reads
+ * a callsign as the server's address does (QTR1 is QR1), so the bar names
+ * the spelling the server would move it to.
  */
-export function hubAnswerPath(raw: string, asked: URLSearchParams): string | null {
-  const fn = stripFlightNumberZeros(canonicalFlightInput(raw));
+export function hubAnswerPath(
+  raw: string,
+  asked: URLSearchParams,
+  callsigns: Record<string, string> = {}
+): string | null {
+  const typed = canonicalFlightInput(raw);
+  const callsign = typed.match(/^([A-Z]{3})(\d{1,4})$/);
+  const iata = callsign ? callsigns[callsign[1]] : undefined;
+  const fn = stripFlightNumberZeros(iata && callsign ? `${iata}${callsign[2]}` : typed);
   const date = asked.get("date") ?? "";
   if (!/^[A-Z0-9]{3,8}$/.test(fn) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
   // Flight 0 (QR0, LX000): no airline flies it, and the server 404s its
@@ -576,6 +585,7 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
     ships: readJson(form.dataset.shipAirlines, []),
     pages,
   };
+  const callsigns: Record<string, string> = readJson(form.dataset.callsigns, {});
   const number = form.querySelector('input[name="flight_number"]') as HTMLInputElement | null;
   const button = form.querySelector('button[type="submit"]') as HTMLButtonElement | null;
   // The route fields, and the aircraft-type field, belong to the airline that
@@ -642,7 +652,7 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
     if (elsewhere?.kind === "say") {
       out.innerHTML = elsewhere.html;
       // The server says the same at this address (hubFlightAnswerPage).
-      const said = hubAnswerPath(typed, params);
+      const said = hubAnswerPath(typed, params, callsigns);
       if (said && addressed && !community) history.replaceState(null, "", said);
       return;
     }
@@ -676,7 +686,7 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
         if (typeInput && by === "aircraft_type" && code) {
           typeInput.placeholder = typeExamples[code] ?? servedTypeExample;
         }
-        const path = hubAnswerPath(typed, params);
+        const path = hubAnswerPath(typed, params, callsigns);
         out.innerHTML = checkAnyAnswerHtml(
           d,
           { community, tracked, notes, pages, example },
