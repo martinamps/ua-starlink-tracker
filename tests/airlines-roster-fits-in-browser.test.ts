@@ -20,7 +20,7 @@
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect } from "bun:test";
-import { type Browser, chromium } from "playwright";
+import { type Browser, type Page, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
 import { createApp } from "../src/server/app";
 import { CHROMIUM, NO_CHROMIUM, browserDescribe, test } from "./browser";
@@ -43,7 +43,7 @@ let app: ReturnType<typeof createApp>;
  * whose text overflows it, a cell past its table's frame, and a frame past its
  * panel or the screen. Whether anything else on the page (the site bar's
  * name, say) pushes it sideways is the large-text sweep's to say. */
-async function rosterFaults(width: number): Promise<Record<number, string[]>> {
+async function onHub<T>(width: number, look: (page: Page) => Promise<T>): Promise<T> {
   const context = await browser.newContext({
     viewport: { width, height: 800 },
     hasTouch: width < 640,
@@ -70,6 +70,14 @@ async function rosterFaults(width: number): Promise<Record<number, string[]>> {
     });
     const page = await context.newPage();
     await page.goto(`http://${HUB}/airlines`, { waitUntil: "load" });
+    return await look(page);
+  } finally {
+    await context.close();
+  }
+}
+
+async function rosterFaults(width: number): Promise<Record<number, string[]>> {
+  return onHub(width, async (page) => {
     const out: Record<number, string[]> = {};
     for (const size of TEXT_SIZES) {
       out[size] = await page.evaluate(async (size) => {
@@ -134,9 +142,85 @@ async function rosterFaults(width: number): Promise<Record<number, string[]>> {
       }, size);
     }
     return out;
-  } finally {
-    await context.close();
-  }
+  });
+}
+
+/** At one width and text size, what reads wrong though nothing is cut off:
+ * the tracker link's arrow alone on a line, a stage pill drawn as strips of
+ * highlight (an inline span on several lines) or on more lines than `lines`,
+ * a heading hidden while the column shows, and a stacked count or date with
+ * nothing to say what it is. */
+async function blemishes(
+  width: number,
+  size: number,
+  { lines, columns }: { lines: number; columns?: string[] }
+): Promise<string[]> {
+  return onHub(width, (page) =>
+    page.evaluate(
+      async ({ size, lines, columns }) => {
+        document.documentElement.style.fontSize = `${size}%`;
+        await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const out: string[] = [];
+        const shown = (el: Element) => el.getBoundingClientRect().width > 0;
+        const lineTops = (el: Element) => {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          return new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size;
+        };
+        const tables = [...document.querySelectorAll("main section table")].filter(
+          (t) => !t.closest("[data-count-table]")
+        );
+        for (const table of tables) {
+          const title = (table.closest("section")?.querySelector("h2")?.textContent ?? "?").trim();
+          const heads = [...table.querySelectorAll("thead th")];
+          const stacked =
+            getComputedStyle(table.querySelector("thead") as Element).position === "absolute";
+          if (title === "Tracked here" && columns) {
+            for (const name of columns) {
+              const th = heads.find((h) => h.textContent?.trim() === name);
+              if (!th || getComputedStyle(th).display === "none")
+                out.push(`${title}: no ${name} column`);
+            }
+          }
+          for (const a of table.querySelectorAll("a")) {
+            const words = (a.textContent ?? "").trim();
+            if (!words.endsWith("→")) continue;
+            const node = [...a.childNodes].find((n) => n.textContent?.includes("→")) as Text;
+            const at = node.data.indexOf("→");
+            const arrow = document.createRange();
+            arrow.setStart(node, at);
+            arrow.setEnd(node, at + 1);
+            const before = document.createRange();
+            before.setStart(node, at - 2);
+            before.setEnd(node, at - 1);
+            if (arrow.getBoundingClientRect().top > before.getBoundingClientRect().top + 2)
+              out.push(`${title}: "${words}" has its arrow alone on a line`);
+          }
+          for (const pill of table.querySelectorAll("td span[style]")) {
+            if (!shown(pill)) continue;
+            const label = (pill.textContent ?? "").trim();
+            if (pill.getClientRects().length > 1)
+              out.push(
+                `${title}: "${label}" is ${pill.getClientRects().length} strips, not one pill`
+              );
+            const n = lineTops(pill);
+            if (n > lines) out.push(`${title}: "${label}" takes ${n} lines`);
+          }
+          if (!stacked) continue;
+          for (const row of table.querySelectorAll("tbody tr")) {
+            [...row.querySelectorAll("td")].forEach((td, i) => {
+              if (i === 0 || !shown(td) || td.querySelector("[data-row-date-label]")) return;
+              const label = getComputedStyle(td, "::before").content;
+              if (!label || label === "none" || label === "normal")
+                out.push(`${title}: a stacked ${heads[i]?.textContent?.trim()} shows no heading`);
+            });
+          }
+        }
+        return [...new Set(out)];
+      },
+      { size, lines, columns }
+    )
+  );
 }
 
 browserDescribe(import.meta.path, NO_CHROMIUM, "hub /airlines rosters", () => {
@@ -162,5 +246,53 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "hub /airlines rosters", () => {
       expect(faults).toEqual(Object.fromEntries(TEXT_SIZES.map((s) => [s, []])));
     },
     60_000
+  );
+
+  // Phones most readers use: at the default text the rosters read as they did
+  // before the fit, each stage pill and tracker link on one line.
+  test.each([360, 375, 390])(
+    "at %ipx, default text: every pill and tracker link keeps one line",
+    async (width) => {
+      expect(await blemishes(width, 100, { lines: 1 })).toEqual([]);
+    },
+    30_000
+  );
+
+  // Wider, a pill may break before its scope ("Complete" over "(8 787s, May
+  // 2026)"), but as one box of two lines, never strips of highlight.
+  test.each([320, 640, 1024, 1280])(
+    "at %ipx, default text: a stage pill is one box of at most two lines",
+    async (width) => {
+      expect(await blemishes(width, 100, { lines: 2 })).toEqual([]);
+    },
+    30_000
+  );
+
+  // A tablet at a larger text size has room for Tracked here's five columns
+  // (about 20.5rem); they used to fold away with the rosters' (30rem).
+  test.each([
+    [640, 125],
+    [768, 150],
+    [1024, 200],
+  ])(
+    "at %ipx, text at %i percent: Tracked here keeps its method and 30-day columns",
+    async (width, size) => {
+      const columns = ["Status", "Method", "Last 30 days"];
+      expect(await blemishes(width, size, { lines: 2, columns })).toEqual([]);
+    },
+    30_000
+  );
+
+  // Stacked rows hide the headings, so a count or date must carry its own.
+  test.each([
+    [320, 150],
+    [390, 125],
+    [280, 200],
+  ])(
+    "at %ipx, text at %i percent: each stacked count and date says what it is",
+    async (width, size) => {
+      expect(await blemishes(width, size, { lines: 9 })).toEqual([]);
+    },
+    30_000
   );
 });

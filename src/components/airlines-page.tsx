@@ -54,7 +54,6 @@ import {
 import { siteShowsAircraftNotWifi } from "../api/check-flight-core";
 import type { PerAirlineStat } from "../types";
 import {
-  StagePill,
   completeScope,
   factsPageStage,
   factsStage,
@@ -833,27 +832,77 @@ function Dated({ text }: { text: string }) {
 }
 
 /** The tables on this page set a column beside the airline only where the
- * columns fit: from sm, in a table frame at least 30rem wide. Elsewhere the
- * stage and count sit under the name, and the rest of those columns is hidden.
- * rem in a container query is the root's font size, so at a reader's larger
- * text on a tablet they fold back under the name, as on a phone, instead of
- * pushing the table past its panel; and below 15rem (a 320px phone at 150%)
- * DataTable stacks each row. The widest set side by side, the roster with
- * counts, needs about 27.5rem; at the default font a 640px screen's frame is
- * over 34rem, so there nothing moves. */
-const BESIDE_NAME = "hidden sm:@min-[30rem]:table-cell";
-const UNDER_NAME = "sm:@min-[30rem]:hidden";
+ * columns fit: from sm, in a table frame at least as wide as that table's
+ * columns need side by side. Elsewhere the stage and count sit under the
+ * name, and the rest of those columns is hidden. rem in a container query is
+ * the root's font size, so at a reader's larger text on a tablet they fold
+ * back under the name, as on a phone, instead of pushing the table past its
+ * panel; and below 15rem (a 320px phone at 150%) DataTable stacks each row.
+ * Each table has its own width, about 1.5rem over what its columns need at
+ * their narrowest: Tracked here 20.5rem, the roster with counts 30.5rem, the
+ * one without 21.4rem. One width for all hid Tracked here's method and
+ * 30-day columns on a tablet at 125% text, where they fit. At the default
+ * font a 640px screen's frame is over 34rem, so there nothing moves. */
+/** `oneLine`: from what frame the stage under the name keeps one line. As one
+ * line ZIPAIR's "Complete (8 787s, May 2026)" needs 17.5rem in the roster with
+ * counts (a 354px phone at the default font); the other two tables fit their
+ * labels in any frame too wide to stack. */
+const FIT = {
+  tracked: {
+    beside: "hidden sm:@min-[22rem]:table-cell",
+    under: "sm:@min-[22rem]:hidden",
+    oneLine: "@min-[15rem]:whitespace-nowrap",
+  },
+  counts: {
+    beside: "hidden sm:@min-[32rem]:table-cell",
+    under: "sm:@min-[32rem]:hidden",
+    oneLine: "@min-[17.75rem]:whitespace-nowrap",
+  },
+  plain: {
+    beside: "hidden sm:@min-[23rem]:table-cell",
+    under: "sm:@min-[23rem]:hidden",
+    oneLine: "@min-[15rem]:whitespace-nowrap",
+  },
+} as const;
+type Fit = (typeof FIT)[keyof typeof FIT];
+
+type StageInfo = ReturnType<typeof factsStage>;
+
+/** A stage pill in a roster. It may take two lines where its column is
+ * narrow, but as one box (a wrapping inline pill drew each line as its own
+ * strip of highlight) and, beside the name, only before its scope:
+ * "Complete" over "(8 787s, May 2026)", where free to wrap anywhere ZIPAIR's
+ * took three lines. Under the name a stacked row at large text is narrower
+ * than "(8 787s, May 2026)", so there it may wrap at any space. Its label as
+ * one line was what set the roster wider than a 320px phone's panel, cutting
+ * off the "As of" date. */
+function RosterStagePill({ info, beside = false }: { info: StageInfo; beside?: boolean }) {
+  const scoped = info.label.startsWith(`${info.stage} (`);
+  const label =
+    beside && scoped
+      ? `${keepTogether(info.stage)} ${keepTogether(info.label.slice(info.stage.length + 1))}`
+      : beside
+        ? keepTogether(info.label)
+        : info.label;
+  return (
+    <Pill tone={stageTone(info.stage)} wrap="box">
+      {label}
+    </Pill>
+  );
+}
+
+const keepTogether = (words: string) => words.replace(/ /g, "\u00a0");
 
 /** Where the status column is hidden the stage sits under the airline's name.
  * As a third column it left the figures 79px on a 360px phone, and cut them
  * off. Its words are real text: drawn by the stylesheet, a phone's
- * find-in-page could not find "Installing". The pill wraps: its label as one
- * line ("Complete (8 787s, May 2026)") was what set the roster wider than a
- * 320px phone's panel, cutting off the "As of" date. */
-function StageUnderName({ info }: { info: Parameters<typeof StagePill>[0]["info"] }) {
+ * find-in-page could not find "Installing". Where its table has room
+ * (FIT's oneLine) the pill keeps one line, as it always did; only narrower,
+ * or stacked at a large text size, does it wrap. */
+function StageUnderName({ info, fit }: { info: StageInfo; fit: Fit }) {
   return (
-    <span className={`mt-1.5 block ${UNDER_NAME}`}>
-      <StagePill info={info} wrap />
+    <span className={`mt-1.5 block ${fit.oneLine} ${fit.under}`}>
+      <RosterStagePill info={info} />
     </span>
   );
 }
@@ -961,10 +1010,10 @@ export function AirlinesIndexPage({
           <thead>
             <tr>
               <Th>Airline</Th>
-              <Th className={BESIDE_NAME}>Status</Th>
-              <Th className={BESIDE_NAME}>Method</Th>
+              <Th className={FIT.tracked.beside}>Status</Th>
+              <Th className={FIT.tracked.beside}>Method</Th>
               <Th numeric>With Starlink</Th>
-              <Th numeric className={BESIDE_NAME}>
+              <Th numeric className={FIT.tracked.beside}>
                 Last 30 days
               </Th>
             </tr>
@@ -984,21 +1033,23 @@ export function AirlinesIndexPage({
                       href={`https://${o.trackerHost}/`}
                       className="mt-1 block py-1 text-xs text-accent hover:underline"
                     >
-                      {o.cfg.shortName} Starlink Tracker →
+                      {o.cfg.shortName} Starlink Tracker&nbsp;→
                     </a>
                   )}
-                  <StageUnderName info={trackedStage(o.cfg, o.stat)} />
+                  <StageUnderName info={trackedStage(o.cfg, o.stat)} fit={FIT.tracked} />
                 </Td>
-                <Td className={BESIDE_NAME}>
-                  <StagePill info={trackedStage(o.cfg, o.stat)} wrap />
+                {/* One line where the frame has room (24.2rem set so, against
+                    20.5rem split): this table has no summaries to give it to. */}
+                <Td className={`${FIT.tracked.beside} @min-[25.5rem]:whitespace-nowrap`}>
+                  <RosterStagePill info={trackedStage(o.cfg, o.stat)} beside />
                 </Td>
-                <Td className={`${BESIDE_NAME} text-secondary`}>{methodLabel(o.cfg)}</Td>
+                <Td className={`${FIT.tracked.beside} text-secondary`}>{methodLabel(o.cfg)}</Td>
                 {/* Wraps: a figure's source line alone is wider than a phone, and
                       a cell that could not wrap pushed the column off the panel. */}
-                <Td numeric className="text-primary">
+                <Td numeric label="With Starlink" className="text-primary">
                   <EquippedCell o={o} />
                 </Td>
-                <Td numeric className={`${BESIDE_NAME} text-secondary`}>
+                <Td numeric className={`${FIT.tracked.beside} text-secondary`}>
                   {(o.stat.installs30d ?? 0) > 0 ? `+${fmt(o.stat.installs30d ?? 0)}` : "–"}
                 </Td>
               </tr>
@@ -1091,10 +1142,10 @@ function StatedCountCell({ entry }: { entry: AirlineFactsEntry }) {
   );
 }
 
-/** Where the count column is hidden, as the status column is (BESIDE_NAME),
+/** Where the count column is hidden, as the status column is (FIT),
  * the figure sits under the airline's name: a third column left the summary a
  * few words wide on a phone. */
-function CountUnderName({ entry }: { entry: AirlineFactsEntry }) {
+function CountUnderName({ entry, fit }: { entry: AirlineFactsEntry; fit: Fit }) {
   const lead = listedLead(entry);
   if (!lead) return null;
   const credit = [
@@ -1107,7 +1158,7 @@ function CountUnderName({ entry }: { entry: AirlineFactsEntry }) {
     .filter(Boolean)
     .join(", ");
   return (
-    <span className={`mt-1.5 block ${UNDER_NAME} text-primary`} data-roster-count="">
+    <span className={`mt-1.5 block ${fit.under} text-primary`} data-roster-count="">
       {fmt(lead.count)} {lead.counts}{" "}
       <span className="text-xs text-muted">
         <Dated text={said} />
@@ -1124,14 +1175,15 @@ function RosterTable({
   /** A "With Starlink" column, for the airlines that have a programme. */
   counts?: boolean;
 }) {
+  const fit = counts ? FIT.counts : FIT.plain;
   return (
     <DataTable>
       <thead>
         <tr>
           <Th>Airline</Th>
-          <Th className={BESIDE_NAME}>Status</Th>
+          <Th className={fit.beside}>Status</Th>
           {counts && (
-            <Th numeric className={BESIDE_NAME}>
+            <Th numeric className={fit.beside}>
               With Starlink
             </Th>
           )}
@@ -1142,6 +1194,7 @@ function RosterTable({
         {entries.map((e) => {
           const stamp = factsStamp(e);
           const lead = counts ? listedLead(e) : null;
+          const dateNamed = lead !== null && !countDatedAsRow(lead, e);
           return (
             <tr key={e.slug}>
               {/* wrap-break-word: once the rows stack at large text on a
@@ -1154,8 +1207,8 @@ function RosterTable({
                 >
                   {e.name}
                 </a>
-                <StageUnderName info={factsStage(e)} />
-                {counts && <CountUnderName entry={e} />}
+                <StageUnderName info={factsStage(e)} fit={fit} />
+                {counts && <CountUnderName entry={e} fit={fit} />}
                 {/* Under the name at every width: as its own column it was
                       hidden on phones, so no phone row said whether Wi-Fi is free.
                       Whole, not clamped: most summaries end on the price. */}
@@ -1163,19 +1216,25 @@ function RosterTable({
                   {e.summary}
                 </span>
               </Td>
-              <Td className={`${BESIDE_NAME} align-top`}>
-                <StagePill info={factsStage(e)} wrap />
+              <Td className={`${fit.beside} align-top`}>
+                <RosterStagePill info={factsStage(e)} beside />
               </Td>
               {/* Padded: the cells have none, and a dash sat against the date. */}
               {counts && (
-                <Td numeric className={`${BESIDE_NAME} align-top text-primary pl-3 pr-3`}>
+                <Td numeric className={`${fit.beside} align-top text-primary pl-3 pr-3`}>
                   <StatedCountCell entry={e} />
                 </Td>
               )}
-              <Td numeric className="align-top whitespace-nowrap text-muted">
+              {/* Stacked, the headings are hidden: a row that names its date
+                  ("updated") needs no "As of" over it. */}
+              <Td
+                numeric
+                label={dateNamed ? undefined : "As of"}
+                className="align-top whitespace-nowrap text-muted"
+              >
                 {/* Two dates in one row: the count's says "as of", so this
                       one says what it is, the entry's newest fact. */}
-                {lead && !countDatedAsRow(lead, e) && (
+                {dateNamed && (
                   <span className="block text-xs" data-row-date-label="">
                     {stamp.label}
                   </span>

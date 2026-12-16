@@ -275,14 +275,8 @@ export function trackedPageStage(cfg: AirlineConfig, stat?: PerAirlineStat): Sta
     : (leadingStage(cfg.rollout.statusLabel) ?? rolloutStage(cfg));
 }
 
-/** `wrap` lets a long label ("Complete (8 787s, May 2026)") take a second
- * line where its column is narrow, instead of setting the column's width. */
-export function StagePill({ info, wrap = false }: { info: StageInfo; wrap?: boolean }) {
-  return (
-    <Pill tone={STAGE_TONE[info.stage]} wrap={wrap}>
-      {info.label}
-    </Pill>
-  );
+export function StagePill({ info }: { info: StageInfo }) {
+  return <Pill tone={STAGE_TONE[info.stage]}>{info.label}</Pill>;
 }
 
 /**
