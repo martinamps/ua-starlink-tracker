@@ -561,6 +561,16 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
   // sent (the route box submits outside the form's own button) is dropped,
   // so neither the result nor the address bar goes back to it.
   let searches = 0;
+  // The bar names what the box shows: an answer's own address, which the
+  // server serves with the same words, or else the form's own plain address,
+  // so it never keeps naming an earlier answer.
+  const showAddress = (path: string | null) => {
+    if (!addressed || community) return;
+    const to = path ?? "/";
+    if (`${window.location.pathname}${window.location.search}` !== to) {
+      history.replaceState(null, "", to);
+    }
+  };
   let pages: CheckPages = {};
   try {
     pages = JSON.parse(form.dataset.checkPages ?? "{}");
@@ -641,9 +651,8 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     out.classList.remove("hidden");
     const comparer = document.getElementById("hub-compare-route") as HTMLFormElement | null;
-    const elsewhere =
-      readOtherNumber(typed, params.get("date") ?? "", others) ??
-      readNotAFlight(typed, !!comparer, airport, example || undefined);
+    const other = readOtherNumber(typed, params.get("date") ?? "", others);
+    const elsewhere = other ?? readNotAFlight(typed, !!comparer, airport, example || undefined);
     if (elsewhere?.kind === "go") {
       out.textContent = "Looking it up…";
       window.location.assign(elsewhere.href);
@@ -651,14 +660,15 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
     }
     if (elsewhere?.kind === "say") {
       out.innerHTML = elsewhere.html;
-      // The server says the same at this address (hubFlightAnswerPage).
-      const said = hubAnswerPath(typed, params, callsigns);
-      if (said && addressed && !community) history.replaceState(null, "", said);
+      // The server says a regional number's words at its address too
+      // (hubFlightAnswerPage); an airport typed alone has none.
+      showAddress(elsewhere === other ? hubAnswerPath(typed, params, callsigns) : null);
       return;
     }
     if (elsewhere?.kind === "compare" && comparer) {
       const { origin, destination } = elsewhere;
       out.textContent = `That's a route: comparing airlines on ${origin} → ${destination} below.`;
+      showAddress(null);
       for (const [name, code] of [
         ["origin", origin],
         ["destination", destination],
@@ -696,14 +706,13 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
         );
         // The answer's own address in the bar, to bookmark or copy: only on a
         // form that stands for its page (the home page's, the answer's own).
-        if (path && addressed && !community && answerHasAddress(d, status)) {
-          history.replaceState(null, "", path);
-        }
+        showAddress(answerHasAddress(d, status) ? path : null);
         onChecked?.(form, params, d, status);
       })
       .catch(() => {
         if (search === searches) {
           out.textContent = "Couldn't get an answer. Check your connection and try again.";
+          showAddress(null);
         }
       })
       .finally(() => {

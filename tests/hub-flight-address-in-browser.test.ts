@@ -106,10 +106,6 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hub answer's address", () =>
       const date = await page.inputValue("#hub-check-flight-date");
       expect(path(page)).toBe(`/check-flight/${OTHER}/${date}`);
       expect(said).toMatch(/^We don't check .+ flights\./);
-      // A refusal that names no airline has no address: the bar keeps the last one.
-      await check(page, "hub-check-flight", "ZZ123");
-      expect(path(page)).toBe(`/check-flight/${OTHER}/${date}`);
-
       await page.reload({ waitUntil: "load" });
       expect(await page.textContent("#hub-answer-check-result")).toBe(said);
     } finally {
@@ -156,8 +152,9 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hub answer's address", () =>
       expect(path(page)).toBe(`/check-flight/OO5212/${date}`);
       await page.reload({ waitUntil: "load" });
       expect(await page.textContent("#hub-answer-check-result")).toBe(said);
+      // Flight 0's answer has no address: the bar leaves the last one for the form's own.
       await check(page, "hub-answer-check", "QR0");
-      expect(path(page)).toBe(`/check-flight/OO5212/${date}`);
+      expect(path(page)).toBe("/");
     } finally {
       await context.close();
     }
@@ -183,6 +180,25 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hub answer's address", () =>
       await Bun.sleep(2_000);
       expect(path(page)).toMatch(/\/check-flight\/EI105\/[\d-]+\?origin=SNN&destination=JFK$/);
       expect(await page.textContent("#hub-check-flight-result")).toBe(shown);
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
+
+  test("what has no address of its own takes the last one out of the bar, for the form's own", async () => {
+    const { page, context } = await open("/");
+    try {
+      // A refusal that names no airline, an airport typed alone, and a
+      // malformed number: each follows an answer that had an address.
+      for (const typed of ["ZZ123", "SFO", "hello"]) {
+        await check(page, "hub-check-flight", "QR9999");
+        expect(path(page), typed).toMatch(/^\/check-flight\/QR9999\//);
+        const said = await check(page, "hub-check-flight", typed);
+        expect(said.length, typed).toBeGreaterThan(0);
+        expect(path(page), typed).toBe("/");
+      }
+      await page.reload({ waitUntil: "load" });
+      expect(await page.isVisible("#hub-check-flight-number")).toBe(true);
     } finally {
       await context.close();
     }
