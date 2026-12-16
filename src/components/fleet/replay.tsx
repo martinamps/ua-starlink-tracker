@@ -145,13 +145,17 @@ export function HangarReplayControl({ data }: { data: HangarReplayData }) {
   const one = data.imports.length === 1;
   return (
     <>
-      <div className="js-replay hangar-replay sticky top-0 z-10 py-2 md:max-w-3xl" hidden>
-        {/* Wraps where large text leaves no room for all three on one line:
-            Done and the count drop under Play rather than past the screen. */}
+      <div
+        className="js-replay hangar-replay @container sticky top-0 z-10 py-2 md:max-w-3xl"
+        hidden
+      >
+        {/* Where large text leaves under 16rem across, Play and Done keep the
+            first line and the count takes its own under them, rather than
+            all three squeezing past the screen's edge. */}
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <button
             type="button"
-            className={`js-replay-play ${buttonClass("primary", "sm")} min-h-11 min-w-28`}
+            className={`js-replay-play ${buttonClass("primary", "sm")} min-h-11 min-w-28 @max-[16rem]:min-w-0`}
           >
             <span aria-hidden="true" className="js-replay-glyph mr-2 inline-block w-4 text-center">
               ▶
@@ -159,7 +163,10 @@ export function HangarReplayControl({ data }: { data: HangarReplayData }) {
             <span className="js-replay-label">Play</span>{" "}
             <span className="sr-only">the rollout, aircraft by aircraft</span>
           </button>{" "}
-          <p className="min-w-24 flex-1 leading-tight" aria-hidden="true">
+          <p
+            className="min-w-0 flex-1 leading-tight @max-[16rem]:order-last @max-[16rem]:basis-full"
+            aria-hidden="true"
+          >
             <span className="js-replay-count font-display text-2xl text-accent tabular-nums">
               {fmt(total)}
             </span>{" "}
@@ -169,7 +176,7 @@ export function HangarReplayControl({ data }: { data: HangarReplayData }) {
           </p>{" "}
           <button
             type="button"
-            className="js-replay-done min-h-11 shrink-0 px-2 text-sm text-accent hover:underline"
+            className="js-replay-done ml-auto min-h-11 shrink-0 px-2 text-sm text-accent hover:underline"
             hidden
           >
             Done
