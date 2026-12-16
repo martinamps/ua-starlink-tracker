@@ -611,20 +611,15 @@ const TD = "border-b border-subtle py-2 tabular-nums";
  * the table never pushes the page sideways; wider, it is a plain table.
  * `stackEarly` moves that to 17.5rem, for a table whose cells need more than
  * 15rem side by side (a long airport name, a date and time, a bar), which a
- * phone under about 350px wide gives at the default font.
- * `scroll` is for a table whose cells side by side outgrow a column wider
- * than that, at a reader's larger font: it scrolls inside its frame rather
- * than pushing the page sideways. Where it fits, nothing scrolls or moves. */
+ * phone under about 350px wide gives at the default font. */
 export function DataTable({
   className = "",
   stackEarly = false,
-  scroll = false,
   children,
   ...rest
-}: React.TableHTMLAttributes<HTMLTableElement> & { stackEarly?: boolean; scroll?: boolean }) {
-  const frame = stackEarly ? TABLE_FRAME_EARLY : TABLE_FRAME;
+}: React.TableHTMLAttributes<HTMLTableElement> & { stackEarly?: boolean }) {
   return (
-    <div className={scroll ? `${frame} overflow-x-auto` : frame}>
+    <div className={stackEarly ? TABLE_FRAME_EARLY : TABLE_FRAME}>
       <table className={className ? `${TABLE} ${className}` : TABLE} {...rest}>
         {children}
       </table>
@@ -635,11 +630,13 @@ export function DataTable({
 export function Th({
   numeric = false,
   optional = false,
+  className = "",
   children,
 }: {
   numeric?: boolean;
   /** Hidden below sm — for low-priority columns. */
   optional?: boolean;
+  className?: string;
   children?: React.ReactNode;
 }) {
   // The space after a cell draws nothing in a table row, and keeps the
@@ -648,7 +645,7 @@ export function Th({
     <>
       <th
         scope="col"
-        className={`${TH} ${numeric ? "text-right" : ""} ${optional ? "hidden sm:table-cell" : ""}`}
+        className={`${TH} ${numeric ? "text-right" : ""} ${optional ? "hidden sm:table-cell" : ""}${className ? ` ${className}` : ""}`}
       >
         {children}
       </th>{" "}

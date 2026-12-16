@@ -11,12 +11,18 @@
  * The root font is raised the way a reader's browser setting raises it: rem
  * grows, and so does every container query written in rem.
  *
+ * The hub's "All N counts" table is held tighter, at every text size: no cell
+ * may be wider than its content box, or reach past the table's frame. A frame
+ * that scrolled sideways once hid the end of its sources at normal text on a
+ * 320px phone, where main had shown them over the panel's margin; a box
+ * compare can't see that, since clipping leaves every box where it was.
+ *
  * No address is opened: every request is answered by createApp(db).dispatch.
  */
 
 import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect } from "bun:test";
-import { type Browser, chromium } from "playwright";
+import { type Browser, type Page, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
 import { createApp } from "../src/server/app";
 import { CHROMIUM, NO_CHROMIUM, browserDescribe, test } from "./browser";
@@ -54,12 +60,13 @@ let browser: Browser;
 let db: Database;
 let app: ReturnType<typeof createApp>;
 
-/** How far the page scrolls sideways, and what sticks out past the screen. */
-async function sideways(
+/** Opens a page answered by the app, at a width, and hands it to `read`. */
+async function onPage<T>(
   host: string,
   path: string,
-  width: number
-): Promise<{ over: number; past: string[] }> {
+  width: number,
+  read: (page: Page) => Promise<T>
+): Promise<T> {
   const context = await browser.newContext({
     viewport: { width, height: 800 },
     hasTouch: width < 640,
@@ -86,7 +93,20 @@ async function sideways(
     });
     const page = await context.newPage();
     await page.goto(`http://${host}${path}`, { waitUntil: "load" });
-    return await page.evaluate(async () => {
+    return await read(page);
+  } finally {
+    await context.close();
+  }
+}
+
+/** How far the page scrolls sideways, and what sticks out past the screen. */
+function sideways(
+  host: string,
+  path: string,
+  width: number
+): Promise<{ over: number; past: string[] }> {
+  return onPage(host, path, width, (page) =>
+    page.evaluate(async () => {
       document.documentElement.style.fontSize = "200%";
       for (const d of document.querySelectorAll("details")) d.open = true;
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -102,11 +122,62 @@ async function sideways(
         }
       }
       return { over: root.scrollWidth - screen, past };
-    });
-  } finally {
-    await context.close();
-  }
+    })
+  );
 }
+
+/** Each cell of the hub's counts table, opened, that its text overflows, that
+ * reaches past the table's frame, or that sits in a box that clips. */
+function countsTableFaults(width: number, textSize: number): Promise<string[]> {
+  return onPage(HUB, "/airlines", width, (page) =>
+    page.evaluate(async (textSize) => {
+      document.documentElement.style.fontSize = `${textSize}%`;
+      const table = document.querySelector("[data-count-table] table");
+      if (!table?.parentElement) return ["no counts table"];
+      (table.closest("details") as HTMLDetailsElement).open = true;
+      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const frame = table.parentElement;
+      const edge = frame.getBoundingClientRect().right;
+      const faults: string[] = [];
+      for (let box: Element | null = frame; box && box !== document.body; box = box.parentElement) {
+        if (getComputedStyle(box).overflowX !== "visible" && box.scrollWidth > box.clientWidth) {
+          faults.push(
+            `<${box.tagName.toLowerCase()}> clips ${box.scrollWidth - box.clientWidth}px`
+          );
+        }
+      }
+      for (const cell of table.querySelectorAll("td, th")) {
+        // Stacked rows keep their headings for screen readers only, in a 1px box.
+        const head = cell.closest("thead");
+        if (head && getComputedStyle(head).position === "absolute") continue;
+        if (getComputedStyle(cell).display === "none") continue;
+        const text = (cell.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 30);
+        if (cell.scrollWidth > cell.clientWidth + 1) {
+          faults.push(`"${text}" overflows its cell by ${cell.scrollWidth - cell.clientWidth}px`);
+        }
+        const right = cell.getBoundingClientRect().right;
+        if (right > edge + 0.5)
+          faults.push(`"${text}" ends ${Math.round(right - edge)}px past the frame`);
+      }
+      return faults;
+    }, textSize)
+  );
+}
+
+// 320px at normal text is the case that clipped; the rest are where the
+// "Whose figure" column comes and goes, and where the table stacks.
+const countsTableCases: Array<readonly [number, number]> = [
+  [320, 100],
+  [360, 100],
+  [414, 100],
+  [640, 100],
+  [1280, 100],
+  [640, 150],
+  [768, 175],
+  [640, 175],
+  [768, 200],
+  [320, 200],
+];
 
 browserDescribe(import.meta.path, NO_CHROMIUM, "pages at twice the text size", () => {
   beforeAll(async () => {
@@ -131,6 +202,14 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "pages at twice the text size", (
       // What sticks out is in the diff, so a failure says where to look;
       // something past the screen inside a box that scrolls is no fault.
       expect({ over, past: over > 0 ? past : [] }).toEqual({ over: 0, past: [] });
+    },
+    30_000
+  );
+
+  test.each(countsTableCases)(
+    "hub /airlines counts table at %ipx, text at %i percent: every cell shows whole",
+    async (width, textSize) => {
+      expect(await countsTableFaults(width, textSize)).toEqual([]);
     },
     30_000
   );
