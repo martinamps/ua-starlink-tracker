@@ -30,6 +30,7 @@ import {
   hubRowLink,
   hubWords,
 } from "./recent-checks";
+import { tripSteps } from "./view-count";
 
 /** What the server puts on the page (CheckTripPage). */
 export interface CheckTripConfig {
@@ -184,6 +185,9 @@ export function wireCheckTrip(airport: AirportReader): void {
   const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
   // A second check stops the first one's lookups where they are.
   let run = 0;
+  // Each step counted once a page view (check_trip.step); a check with an
+  // empty box is no check and counts nothing.
+  const step = tripSteps();
 
   form.addEventListener("submit", (e) => {
     e.preventDefault();
@@ -197,25 +201,30 @@ export function wireCheckTrip(airport: AirportReader): void {
     const read = readBookingText(text, config.rules, localDay(), airport);
     out.classList.remove("hidden");
     out.innerHTML = tripResultHtml(read, config, nowSec);
+    step("shown");
+    if (read.legs.length > 0) step("read");
     const plausible = (window as unknown as { plausible?: Plausible }).plausible;
     plausible?.("Trip check", { props: { legs: legsBucket(read.legs.length) } });
     // Submitting from the keyboard leaves it open over the answers on a phone.
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     out.scrollIntoView({ block: "start", behavior: "smooth" });
     if (button) button.disabled = true;
-    void answerAll(read.legs, config, out, () => mine === run).finally(() => {
+    const answered = () => step("answered");
+    void answerAll(read.legs, config, out, () => mine === run, answered).finally(() => {
       if (mine === run && button) button.disabled = false;
     });
   });
 }
 
 /** Each dated leg's answer, one request at a time, into its row; a leg whose
- * date reads two ways gets one for each day. */
+ * date reads two ways gets one for each day. `answered` runs for each row
+ * drawn with an answer, not a failure. */
 async function answerAll(
   legs: TripLeg[],
   config: CheckTripConfig,
   out: HTMLElement,
-  current: () => boolean
+  current: () => boolean,
+  answered: () => void
 ): Promise<void> {
   out.setAttribute("aria-busy", "true");
   try {
@@ -230,10 +239,13 @@ async function answerAll(
         if (!current()) return;
         const slot = out.querySelector(`[data-trip-row="${i}"] ${at}`);
         if (!slot) continue;
-        const html = await answerHtml({ ...leg, date }, config).catch(() =>
-          esc(config.hub ? FAILED : FAILED_OPEN)
-        );
-        if (current()) slot.innerHTML = html;
+        const row = await answerHtml({ ...leg, date }, config).catch(() => ({
+          html: esc(config.hub ? FAILED : FAILED_OPEN),
+          answer: false,
+        }));
+        if (!current()) continue;
+        slot.innerHTML = row.html;
+        if (row.answer) answered();
       }
     }
   } finally {
@@ -241,22 +253,31 @@ async function answerAll(
   }
 }
 
-async function answerHtml(leg: TripLeg & { date: string }, config: CheckTripConfig) {
+/** A row's HTML, and whether it is an answer rather than a failure. */
+async function answerHtml(
+  leg: TripLeg & { date: string },
+  config: CheckTripConfig
+): Promise<{ html: string; answer: boolean }> {
   const check = asCheck(leg);
   if (!config.hub) {
     const answer = await askAirlineSite(check);
-    return answer ? airlineAnswerHtml(answer, null) : esc(FAILED_OPEN);
+    return answer
+      ? { html: airlineAnswerHtml(answer, null), answer: true }
+      : { html: esc(FAILED_OPEN), answer: false };
   }
   const body = await askHub(check);
   const words = body ? hubWords(body) : null;
   const page = airlinePage(config, leg);
   if (!body || !words?.h) {
     const link = page ? hubRowLink(config.airlines[leg.carrier]?.name, config.pages, check) : "";
-    return `${esc(FAILED)}${link}`;
+    return { html: `${esc(FAILED)}${link}`, answer: false };
   }
-  return hubAnswerHtml(
-    { h: words.h, c: words.c },
-    null,
-    hubRowLink(words.k ?? config.airlines[leg.carrier]?.name, config.pages, check)
-  );
+  return {
+    html: hubAnswerHtml(
+      { h: words.h, c: words.c },
+      null,
+      hubRowLink(words.k ?? config.airlines[leg.carrier]?.name, config.pages, check)
+    ),
+    answer: true,
+  };
 }

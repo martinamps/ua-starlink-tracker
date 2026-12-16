@@ -893,6 +893,22 @@ and `/api/plan-route` do.
   served before the word was carries no `source`. The view beacon reads at
   most 32 bytes (the longest line, `routefocus narrow opensearch`, is 28). The hub's homepage,
   whose form answers in place, sends none.
+- `check_trip.step` (tags: `airline`, `action`): a check on the
+  paste-a-booking page (`/check-trip`, every airline site and the hub, where
+  `airline` is `all`), body `trip shown|read|answered`, each word at most
+  once a page view however often the visitor checks again. `shown` is the
+  page drawing its result for a check sent with something in the box; `read`
+  that result naming at least one flight; `answered` at least one of its
+  rows getting an answer rather than a failure (a row with no date asks
+  nothing, so never answers). An empty box sends nothing, and a page loaded
+  and left unchecked sends nothing: its loads are `starlink.http.request`'s
+  `route:/check-trip`. So `shown` over those loads (by `client_class:browser`,
+  `visit_source:own` first) is how many visits check something, `read` over
+  `shown` how often a paste is read, and `answered` over `read` how often a
+  read check reaches an answer. The beacon carries the word alone: no
+  pasted text, flight, date or count of flights (the page's separate
+  Plausible "Trip check" event carries a bucketed count of flights). Sent without the
+  fresh-arrival rule, since each word follows a press of Check.
 - `flight_answer.extension_line` (tags: `airline`, `action`): the one line
   beside a dated United answer that says the free Chrome extension marks
   United flights with Starlink in Google Flights results, linking its Chrome
