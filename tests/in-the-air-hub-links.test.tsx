@@ -166,9 +166,10 @@ describe("served pages", () => {
       expect((await get(app, to.pathname, to.host)).status, link).toBe(200);
     }
     expect(block(html).sites?.length).toBe(2);
-    // Hawaiian has no flight pages on any site: its leg is on the board, unlinked.
+    // Hawaiian has no site of its own: its leg is on the board, unlinked. The
+    // hub's own answer page for it serves, out of search.
     expect(board).toContain("HA50");
-    expect((await get(app, "/check-flight/HA50", HUB)).status).toBe(404);
+    expect((await get(app, "/check-flight/HA50", HUB)).status).toBe(200);
     expect(block(html).legs.find((l) => l[0] === "HA50")?.[1]).toBe(0);
     // No relative flight address is left anywhere in the board or its data.
     expect(board).not.toContain('href="/check-flight/');

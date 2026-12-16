@@ -259,6 +259,7 @@ const HubHero = ({
           hideLabels
           showNumberCue
           withScript={false}
+          answerAddress
         />
       </Panel>
       <section>

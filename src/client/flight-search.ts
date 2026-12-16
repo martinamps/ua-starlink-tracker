@@ -7,6 +7,7 @@ import {
   type FlightInputRules,
   canonicalFlightFor,
   canonicalFlightInput,
+  stripFlightNumberZeros,
 } from "../airlines/flight-input";
 import { sisterLinkAttr } from "../airlines/sister-links";
 import { longDate, probLabel, shareLabel, shortDate } from "../components/ui/format";
@@ -324,20 +325,90 @@ export function checkPageLink(
   return `<a href="${esc(page.href)}"${sisterLinkAttr(page.href)} class="mt-1 block py-2 text-accent hover:underline">See ${esc(page.fn)} on ${esc(page.site)} →</a>`;
 }
 
+/** The fields of a hub check that an answer's address carries besides the
+ * number and date: the leg and the aircraft type an airline's statement asked
+ * for. */
+export const HUB_ANSWER_QUERY = ["origin", "destination", "aircraft_type"] as const;
+
 /**
- * The share control for a hub answer. The hub's answer has no address of its
- * own, so what is shared is the airline site's page for the same flight and
- * date: the page the hand-off link above opens. An answer with no such page
- * gets no control, since the hub's own address would show the reader nothing.
+ * The hub answer's own address: /check-flight/{number}/{date}, with the leg
+ * or aircraft type it was asked for as query. The server serves the same
+ * answer there (a flight of an airline with its own site goes on to that
+ * site's page). Null for a number that can't be one segment of it, or no
+ * real date.
+ */
+export function hubAnswerPath(raw: string, asked: URLSearchParams): string | null {
+  const fn = stripFlightNumberZeros(canonicalFlightInput(raw));
+  const date = asked.get("date") ?? "";
+  if (!/^[A-Z0-9]{3,8}$/.test(fn) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const query = new URLSearchParams();
+  for (const key of HUB_ANSWER_QUERY) {
+    const v = asked.get(key)?.trim();
+    if (v) query.set(key, v);
+  }
+  return `/check-flight/${fn}/${date}${query.size ? `?${query}` : ""}`;
+}
+
+/**
+ * The share control for a hub answer: the airline site's page for the same
+ * flight and date where there is one (the page the hand-off link above
+ * opens), else the hub answer's own address, when the caller has one and the
+ * day isn't over (by the viewer's calendar, a day of slack). An error gets no
+ * control.
  */
 export function checkPageShare(
   d: CheckAnyBody,
   pages: CheckPages,
   raw: string,
-  date: string
+  date: string,
+  ownAddress?: string | null
 ): string {
-  const page = /^\d{4}-\d{2}-\d{2}$/.test(date) ? checkPageHref(d, pages, raw, date) : null;
-  return page ? shareControlHtml(page.href) : "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || d.error) return "";
+  const page = checkPageHref(d, pages, raw, date);
+  if (page) return shareControlHtml(page.href);
+  const over = date < localDay(-1);
+  return ownAddress && !over && !(d.airline && pages[d.airline])
+    ? shareControlHtml(ownAddress)
+    : "";
+}
+
+/** What a check-any box knows besides the answer, to print it. */
+export interface CheckAnyPrint {
+  community: boolean;
+  tracked: string[];
+  notes: Record<string, string>;
+  pages: CheckPages;
+  /** The example a malformed entry is shown ("UA1736"). */
+  example: string;
+}
+
+/**
+ * Everything printed under the form for an answer the API gave: the verdict,
+ * a malformed entry's example or a retired code's note, the hand-off to the
+ * airline's own page and the share control. The browser prints it after a
+ * search and the server on the answer's own address, so the two say the
+ * same words.
+ */
+export function checkAnyAnswerHtml(
+  d: CheckAnyBody,
+  print: CheckAnyPrint,
+  typed: string,
+  date: string,
+  ownAddress?: string | null
+): string {
+  return (
+    checkAnyHtml(d, print.community, print.tracked) +
+    (d.error ? shapeHint(typed, print.example) : numberNoteHtml(print.notes, typed)) +
+    checkPageLink(d, print.pages, typed, date) +
+    (print.community ? "" : checkPageShare(d, print.pages, typed, date, ownAddress))
+  );
+}
+
+/** A hub answer the address bar may name: one the server serves at
+ * hubAnswerPath, which is any answer but a refusal that says nothing of the
+ * airline asked about. */
+export function answerHasAddress(d: CheckAnyBody, status: number): boolean {
+  return status === 200 && (!d.error || d.airline_info !== undefined);
 }
 
 /** A note for a typed number whose airline code no longer sells flights (an
@@ -471,6 +542,7 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
     (form.dataset.flownAirports ?? "").split(" ").filter(Boolean)
   );
   const community = form.dataset.answer === "community";
+  const addressed = form.dataset.answerAddress !== undefined;
   let pages: CheckPages = {};
   try {
     pages = JSON.parse(form.dataset.checkPages ?? "{}");
@@ -587,11 +659,19 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
         if (typeInput && by === "aircraft_type" && code) {
           typeInput.placeholder = typeExamples[code] ?? servedTypeExample;
         }
-        out.innerHTML =
-          checkAnyHtml(d, community, tracked) +
-          (d.error ? shapeHint(typed, example) : numberNoteHtml(notes, typed)) +
-          checkPageLink(d, pages, typed, params.get("date") ?? "") +
-          checkPageShare(d, pages, typed, params.get("date") ?? "");
+        const path = hubAnswerPath(typed, params);
+        out.innerHTML = checkAnyAnswerHtml(
+          d,
+          { community, tracked, notes, pages, example },
+          typed,
+          params.get("date") ?? "",
+          path ? new URL(path, window.location.origin).href : null
+        );
+        // The answer's own address in the bar, to bookmark or copy: only on a
+        // form that stands for its page (the home page's, the answer's own).
+        if (path && addressed && !community && answerHasAddress(d, status)) {
+          history.replaceState(null, "", path);
+        }
         onChecked?.(form, params, d, status);
       })
       .catch(() => {

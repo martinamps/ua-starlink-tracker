@@ -30,16 +30,17 @@ export function notFoundCopy(site: SiteConfig, kind: NotFoundKind): { title: str
         dek: `The flight check on the homepage answers flights of the airlines we track, and no others.${listsThem}`,
       };
     }
-    // Named, each one: "the airlines we track" told the reader of
-    // /check-flight/ZG24 or /check-flight/EI105 nothing about ZIPAIR or Aer
-    // Lingus, whose flights the homepage's form answers. The names are the
-    // form's own list, so the page stays the same for every address typed.
-    // For most airlines it lists but doesn't answer, the form gives a dated
-    // fact (Virgin Australia's own flights get none).
+    // Named, each one: "the airlines we track" told the reader nothing about
+    // ZIPAIR or Aer Lingus, whose flights the homepage's form answers. The
+    // names are the form's own list, so the page stays the same for every
+    // address typed. For most airlines it lists but doesn't answer, the form
+    // gives a dated fact (Virgin Australia's own flights get none). A flight
+    // number has its own answer page here (hubFlightAnswerPage), so this is
+    // only ever an address that holds none.
     const answered = listed(hubLookupAirlines().map((a) => a.shortName));
     return {
       title: "No flight page here",
-      dek: `This site has no page for a single flight. The flight check on the homepage answers ${answered} flights: enter the flight number and its date there. For most other airlines we list, it gives a dated, sourced note on where Starlink stands at that airline, and no answer for the flight.${listsThem}`,
+      dek: `That address holds no flight number. The flight check on the homepage answers ${answered} flights: enter the flight number, with its airline code, and its date there. For most other airlines we list, it gives a dated, sourced note on where Starlink stands at that airline, and no answer for the flight.${listsThem}`,
     };
   }
   if (kind === "route") {
