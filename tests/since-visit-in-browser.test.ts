@@ -2,15 +2,18 @@
  * The "since your last visit" line in Chromium, at a phone's width and a
  * desktop's: nothing on a first visit, the log's new planes on a return, the
  * same line on /fleet within that visit, nothing when nothing is new, and no
- * request beyond the page's own. Served on a loopback port by
+ * request beyond the page's own. Followed, the line's link counts the log's
+ * view as `via:since`, one word and nothing the browser kept; a view of the
+ * log by any other way carries no `via`. Served on a loopback port by
  * createApp(db).dispatch, as tests/newly-equipped-in-browser.test.ts does.
  */
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, expect } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, spyOn } from "bun:test";
 import { type Browser, type Page, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
 import { SINCE_KEY, type SinceState } from "../src/client/since-visit";
+import { COUNTERS, metrics } from "../src/observability/metrics";
 import { createApp } from "../src/server/app";
 import { CHROMIUM, NO_CHROMIUM, browserDescribe, test } from "./browser";
 import { closeBrowser, makeFreshDb } from "./helpers";
@@ -25,6 +28,17 @@ let db: Database;
 let browser: Browser;
 let server: ReturnType<typeof Bun.serve>;
 let origin = "";
+/** The body of every view beacon the server was sent. */
+let beacons: string[] = [];
+/** Every address the server was asked for, as it saw it. */
+let served: string[] = [];
+
+const spy = spyOn(metrics, "increment");
+afterAll(() => spy.mockRestore());
+const logViews = () =>
+  spy.mock.calls
+    .filter(([n]) => n === COUNTERS.NEWLY_EQUIPPED_VIEW)
+    .map(([, tags]) => tags as Record<string, unknown>);
 
 const line = (page: Page) => page.locator("#since-visit");
 
@@ -59,10 +73,14 @@ browserDescribe(
         port: 0,
         fetch: async (req) => {
           const url = new URL(req.url);
+          served.push(req.url);
           const headers = new Headers(req.headers);
           headers.set("host", host);
           const body =
             req.method === "GET" || req.method === "HEAD" ? undefined : await req.bytes();
+          if (url.pathname === "/static/seen/tap" && body) {
+            beacons.push(new TextDecoder().decode(body));
+          }
           return app.dispatch(
             new Request(`http://x${url.pathname}${url.search}`, {
               method: req.method,
@@ -79,6 +97,12 @@ browserDescribe(
         args: ["--disable-blink-features=AutomationControlled", `--user-agent=${PERSON}`],
       });
     }, 60_000);
+
+    afterEach(() => {
+      spy.mockClear();
+      beacons = [];
+      served = [];
+    });
 
     afterAll(async () => {
       await closeBrowser(browser);
@@ -134,7 +158,7 @@ browserDescribe(
             /^6 more planes got Starlink since your last visit on \w{3}\s\d{1,2}\.$/
           );
           await expect(line(page).locator("a").getAttribute("href")).resolves.toBe(
-            "/newly-equipped"
+            "/newly-equipped#since"
           );
 
           await page.goto(`${origin}/fleet`, { waitUntil: "load" });
@@ -150,6 +174,75 @@ browserDescribe(
 
           // Nothing about the line was sent: no API call, no count naming it.
           expect(asked).toEqual([]);
+        } finally {
+          await context.close();
+        }
+      }, 30_000);
+
+      test(`${viewport.width}px: the line's link counts the log's view as via:since, and only it`, async () => {
+        const phone = viewport.width < 768;
+        const screen = phone ? "narrow" : "wide";
+        const context = await browser.newContext({
+          viewport,
+          hasTouch: phone,
+          isMobile: phone,
+          serviceWorkers: "block",
+        });
+        context.setDefaultTimeout(5_000);
+        await context.route(
+          (url) => url.hostname !== "127.0.0.1",
+          (route) => route.abort()
+        );
+        const page = await context.newPage();
+        try {
+          // A direct visit to the log: its view, with no via.
+          await page.goto(`${origin}/newly-equipped`, { waitUntil: "load" });
+          await page.waitForTimeout(400);
+          expect(logViews()).toEqual([{ airline: "united", screen }]);
+          spy.mockClear();
+          beacons = [];
+
+          // A return three days on: the line, then its link followed.
+          await page.goto(`${origin}/`, { waitUntil: "load" });
+          const now = Date.now();
+          const before = now - 3 * DAY_MS;
+          await setStored(page, {
+            cur: { day: dayOf(before), n: 1, at: before },
+            last: now - 2 * 3_600_000,
+          });
+          await page.reload({ waitUntil: "load" });
+          await expect(line(page).isVisible()).resolves.toBe(true);
+          await page.waitForTimeout(400);
+          spy.mockClear();
+          beacons = [];
+          const link = line(page).locator("a");
+          await Promise.all([
+            page.waitForURL(/\/newly-equipped/),
+            phone ? link.tap() : link.click(),
+          ]);
+          await page.waitForLoadState("load");
+          await page.waitForTimeout(400);
+          expect(logViews()).toEqual([{ airline: "united", screen, via: "since" }]);
+          // One fixed word went: no date, no time, no count the browser kept.
+          expect(beacons).toEqual([`installs ${screen} since`]);
+          // The log's request, as the server got it, has no mark; the
+          // address bar has lost it too.
+          const logs = served.filter((u) => new URL(u).pathname === "/newly-equipped");
+          expect(logs.length).toBeGreaterThan(0);
+          expect(logs.filter((u) => u.includes("since"))).toEqual([]);
+          expect(new URL(page.url()).hash).toBe("");
+
+          // A reload is no second view, and the address carries no mark.
+          spy.mockClear();
+          await page.reload({ waitUntil: "load" });
+          await page.waitForTimeout(400);
+          expect(logViews()).toEqual([]);
+
+          // The log reached any other way carries no via.
+          await page.goto(`${origin}/`, { waitUntil: "load" });
+          await page.goto(`${origin}/newly-equipped`, { waitUntil: "load" });
+          await page.waitForTimeout(400);
+          expect(logViews()).toEqual([{ airline: "united", screen }]);
         } finally {
           await context.close();
         }

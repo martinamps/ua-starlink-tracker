@@ -20,6 +20,7 @@ import type {
   HangarReplayAction,
   HomeArrival,
   HomeStepWord,
+  InstallLogVia,
   PlanVia,
   RouteLineAction,
   RouteLineAnswer,
@@ -29,6 +30,7 @@ import type {
 import {
   HOME_ARRIVALS,
   INSTALL_LOG_LIKELY_WORD,
+  INSTALL_LOG_VIAS,
   INSTALL_LOG_WORD,
 } from "../observability/view-words";
 import type { AnswerTone } from "./flight-answer";
@@ -253,16 +255,28 @@ export function countFleetStep(word: FleetStepWord, screen: ScreenWidth): void {
   send(`${word} ${screen}`);
 }
 
+/** The log's address fragment the since-your-last-visit line links with
+ * ("#since"), as the word its view sends, or null for any other address. */
+export function installLogVia(hash: string): InstallLogVia | null {
+  return INSTALL_LOG_VIAS.find((v) => hash === `#${v}`) ?? null;
+}
+
 /**
  * The newly-equipped log, on a fresh arrival: once, the first time it is on a
  * screen, and its likely list, the first time at least SEEN_PX of `likely` is
- * on a screen after that. `narrow` is read when the log is looked at.
+ * on a screen after that. `narrow` is read when the log is looked at. `via`
+ * is the way in its address named (installLogVia), sent as the view's third
+ * word; the likely list's count carries none.
  */
-export function watchInstallLogView(narrow: () => boolean, likely: Element | null = null): void {
+export function watchInstallLogView(
+  narrow: () => boolean,
+  likely: Element | null = null,
+  via: InstallLogVia | null = null
+): void {
   if (!fresh()) return;
   onceLookedAt(() => {
     const screen: ScreenWidth = narrow() ? "narrow" : "wide";
-    send(`${INSTALL_LOG_WORD} ${screen}`);
+    send(via ? `${INSTALL_LOG_WORD} ${screen} ${via}` : `${INSTALL_LOG_WORD} ${screen}`);
     whenSeen(likely, () => send(`${INSTALL_LOG_LIKELY_WORD} ${screen}`));
   });
 }

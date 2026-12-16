@@ -854,7 +854,20 @@ and `/api/plan-route` do.
   (body `loglikely narrow|wide`) is the log's "Likely Starlink, not counted
   yet" list coming on a screen, once per view: a second count of a visit
   already counted, so the log's own views are `{!part:likely}` and `likely`
-  over them is how many reach the list.
+  over them is how many reach the list. `via:since` (body `installs
+  narrow|wide since`) is a view that came through the "since your last
+  visit" line on the homepage or `/fleet`: the line links
+  `/newly-equipped#since`, the log's script reads the fragment, sends the one
+  word and takes the fragment out of the address, so an address copied or
+  bookmarked from the log's own address bar is not counted as the line's (a
+  copy of the line's link itself still carries it, and a visit by that copy
+  counts as `via:since`). The page's own request never carries the
+  fragment; the analytics script, which runs before the log's, may see the
+  address with it, the one word "since". The beacon's word carries no date,
+  no visit time and nothing the browser kept for the line. Any other view, the likely
+  list's included, carries no `via`, so `{via:since}` over `{!part:likely}`
+  is the share of log views the line brought; it counts taps on the line,
+  not whether it brings anyone back.
 - `home_page.step` (tags: `airline`, `action`, `screen`, `source`): an
   airline site's homepage before any answer, body
   `homeview|homefocus|hometyped|homesent|homedown|routefocus|routesent

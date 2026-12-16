@@ -35,6 +35,7 @@ import {
   normalizeHangarReplayAction,
   normalizeHomeArrival,
   normalizeHomeStepWord,
+  normalizeInstallLogVia,
   normalizePlanFound,
   normalizePlanVia,
   normalizeRouteLineAction,
@@ -99,9 +100,12 @@ export function readViewLine(
     const action = normalizeHangarReplayAction(words[1]);
     return action ? { counter: COUNTERS.HANGAR_REPLAY, tags: { action } } : null;
   }
-  if (words[0] === INSTALL_LOG_WORD && words.length === 2) {
+  if (words[0] === INSTALL_LOG_WORD && (words.length === 2 || words.length === 3)) {
     const screen = normalizeScreenWidth(words[1]);
-    return screen ? { counter: COUNTERS.NEWLY_EQUIPPED_VIEW, tags: { screen } } : null;
+    if (!screen) return null;
+    if (words.length === 2) return { counter: COUNTERS.NEWLY_EQUIPPED_VIEW, tags: { screen } };
+    const via = normalizeInstallLogVia(words[2]);
+    return via ? { counter: COUNTERS.NEWLY_EQUIPPED_VIEW, tags: { screen, via } } : null;
   }
   if (words[0] === INSTALL_LOG_LIKELY_WORD && words.length === 2) {
     const screen = normalizeScreenWidth(words[1]);
@@ -141,7 +145,7 @@ export function readViewLine(
  * POST /static/seen/tap with the body "{answer|nodate|recent} {kind}",
  * "answer {no|likely} {reason}" (RouteLineMiss),
  * "plan {via} {found}", "next {shown|opened} {no|odds}", "ext {shown|opened}"
- * "{fleet|hangar|likely} {narrow|wide}", "installs {narrow|wide}",
+ * "{fleet|hangar|likely} {narrow|wide}", "installs {narrow|wide}[ since]",
  * "{flchip|flcheck|flfree|flfocus|flsent|flmiss} {narrow|wide}",
  * "loglikely {narrow|wide}",
  * "{homeview|homefocus|hometyped|homesent|homedown|routefocus|routesent}

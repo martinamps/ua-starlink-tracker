@@ -205,7 +205,7 @@ describe("the line's counts are /newly-equipped's rows", () => {
         expect(attrs).toHaveProperty("hidden");
         expect(attrs["data-today"]).toMatch(/^\d{4}-\d{2}-\d{2}$/);
         expect(attrs["data-from"] <= attrs["data-today"]).toBe(true);
-        expect(page.text).toMatch(/id="since-visit"[^>]*>.*?href="\/newly-equipped"/s);
+        expect(page.text).toMatch(/id="since-visit"[^>]*>.*?href="\/newly-equipped#since"/s);
 
         const counted = parseDays(attrs["data-found"]);
         const listed = pageDays(log.text);

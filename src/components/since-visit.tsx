@@ -4,11 +4,19 @@
  * them. The server renders it hidden, with the log's day counts on it
  * (install-days.ts); client/since-visit.ts compares them with what this
  * browser saw last time and fills it in, or leaves it hidden on a first visit
- * or when nothing is new. Nothing about the visit leaves the browser.
+ * or when nothing is new. Nothing about the visit leaves the browser: the
+ * link's mark says only that the log was reached by it.
  */
 import { SINCE_VISIT_ID } from "../client/since-visit";
 import { type InstallDays, daysAttr } from "../database/install-days";
+import type { InstallLogVia } from "../observability/view-words";
 import { LINK } from "./layout";
+
+/** The line's link: the log, with a fragment its script reads to count the
+ * view as the line's (newly_equipped.view via:since). The log's request
+ * carries no fragment, so it is the same as any other's. */
+const SINCE_MARK: InstallLogVia = "since";
+export const SINCE_LINK = `/newly-equipped#${SINCE_MARK}`;
 
 export function SinceVisitLine({
   days,
@@ -30,7 +38,7 @@ export function SinceVisitLine({
       >
         {/* Words for a reader with no script, who never sees the line: the
           script writes the count over them. */}
-        <a href="/newly-equipped" className={LINK} data-since-count="">
+        <a href={SINCE_LINK} className={LINK} data-since-count="">
           Planes newly equipped
         </a>
         <span data-since-when="" />

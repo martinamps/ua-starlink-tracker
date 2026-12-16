@@ -132,6 +132,9 @@
  *                    none_likely | not_better | other_route
  *                    (normalizeRouteLineMiss)                           (10)
  *   via:             plan.view: link | form (normalizePlanVia)           (2)
+ *                    newly_equipped.view: since, a view that came through
+ *                    the "since your last visit" line's link; none on any
+ *                    other (normalizeInstallLogVia)                      (1)
  *   found:           plan.view: found | none (normalizePlanFound)        (2)
  *   part:            fleet_page.view: fleet | hangar | likely (normalizeFleetPart) (3)
  *                    newly_equipped.view: likely, its likely list; none on
@@ -184,6 +187,8 @@ import {
   type HangarReplayAction,
   type HomeArrival,
   type HomeStep,
+  INSTALL_LOG_VIAS,
+  type InstallLogVia,
   PLAN_FOUNDS,
   PLAN_VIAS,
   type PlanFound,
@@ -1339,6 +1344,13 @@ export function normalizePlanVia(raw: string | null | undefined): PlanVia | null
   return PLAN_VIAS.find((v) => v === raw) ?? null;
 }
 
+// newly_equipped.view's `via`: the log's view beacon's third word, sent only
+// when the view came through the since-your-last-visit line; any other text
+// is refused.
+export function normalizeInstallLogVia(raw: string | null | undefined): InstallLogVia | null {
+  return INSTALL_LOG_VIAS.find((v) => v === raw) ?? null;
+}
+
 export function normalizePlanFound(raw: string | null | undefined): PlanFound | null {
   return PLAN_FOUNDS.find((f) => f === raw) ?? null;
 }
@@ -1969,8 +1981,11 @@ export const COUNTERS = {
   //   row: an anchor link to one tail counts the same. part:likely (absent
   //   on the log's own view, so its series reads as before) is the log's
   //   likely list coming on a screen, once per view: a second count of the
-  //   same visit, so the log's views are {!part:likely}. Never the page, a
-  //   tail or the visitor.
+  //   same visit, so the log's views are {!part:likely}. via:since (absent
+  //   on any other view) is a view that came through the homepage's or
+  //   /fleet's "since your last visit" line: its link's fragment, read in the
+  //   browser, which sends that one word and nothing the browser kept. Never
+  //   the page, a tail or the visitor.
   NEWLY_EQUIPPED_VIEW: "newly_equipped.view",
   // "Tell me if this changes" (database/flight-notice.ts) — tags: airline,
   //   action (subscribed | unsubscribed: a browser's tap; sent: a notice the
