@@ -310,6 +310,7 @@ export default function Page({
                 {features.routePlannerPage &&
                   (content.homeRouteSearch ? (
                     <HomeRouteSearch
+                      placeholders={content.homeRouteSearch}
                       busyAirports={routeSearchAirports}
                       servedAirports={routeSearchServedAirports}
                     />

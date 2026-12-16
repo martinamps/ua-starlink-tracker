@@ -865,7 +865,7 @@ and `/api/plan-route` do.
   field; `sent` (`homesent`) the form sent with a number in it; `scrolled`
   (`homedown`) the page scrolled half a screen, where the count and the form
   above are half gone. Where the homepage has a route search under the
-  flight form (United's), `route_focused` (`routefocus`) is either airport
+  flight form (United's, and Alaska's from mid-December 2026), `route_focused` (`routefocus`) is either airport
   box taken up and `route_sent` (`routesent`) that search sent with both
   boxes filled. `route_sent` counts tries, not trips to the planner: it is
   sent on submit, before the names are read, so a search that then stops on
@@ -898,6 +898,20 @@ and `/api/plan-route` do.
   most 32 bytes (the longest lines, `routefocus narrow opensearch` and
   `routedated narrow opensearch`, are 28). The hub's homepage,
   whose form answers in place, sends none.
+
+  Reading Alaska's home route search: its steps carry `airline:alaska`
+  (`sum:starlink.home_page.step{airline:alaska,action:route_sent}.as_count()`,
+  over `{airline:alaska,action:shown,!source:own}` for the share of
+  landings), so they never mix with United's `airline:united`. Before it,
+  Alaska's homepage had a text link to the bare planner instead, whose
+  plans counted as `plan.view{airline:alaska,via:form}`, about 12 a week
+  in 10-16 Dec 2026, nearly all within 3 minutes of a home view; the
+  search replaces that link, and its plans count as `via:link`. So a
+  week's `route_sent` on Alaska is the search's own count, and
+  `plan.view{airline:alaska}` before and after, by `via`, shows what it
+  added over the link (sized at ~20 more plans a week, 5 to 50). The
+  `form` property of Plausible's "Day chip" event reads `home-route-search`
+  on both sites; Plausible keeps each site apart.
 
   Reading the day choice on the home route search, a test, not a sure win
   (the gain was sized at near zero to ~40 answers a week): a dated plan

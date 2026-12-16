@@ -149,7 +149,7 @@ export type HangarReplayAction = (typeof HANGAR_REPLAY_ACTIONS)[number];
  * half a screen. Focus over view is how many start a flight check, typed over
  * focus how many have a number to give, sent over typed how many finish, and
  * down over view how many read past the first screen. On a homepage with a
- * route search under the flight form (#home-route-search, United's),
+ * route search under the flight form (#home-route-search, United's and Alaska's),
  * `routefocus` is either of its airport boxes taken up and `routesent` that
  * form sent with both boxes filled: a try, counted before the airport names
  * are read, so it includes a search that stops on a box needing a choice or
