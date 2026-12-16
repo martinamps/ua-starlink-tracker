@@ -45,7 +45,9 @@ export function HomeRouteSearch({
           where a box's open list of airports covers them, not the button.
           On a phone, as the flight form: the chips take a row and the date
           shares the next with the button (the day's box lays its two out as
-          the row's own). */}
+          the row's own). The day row wraps, and neither part is wider than
+          it: side by side at fixed widths, large text (200% at 640-820px)
+          once made the page scroll sideways. */}
       <div className="flex flex-wrap items-start gap-3 sm:grid sm:grid-cols-[1fr_1fr_auto]">
         <AirportField id="home-route-origin" name="origin" label="From" placeholder="SFO" compact />
         <AirportField
@@ -55,9 +57,9 @@ export function HomeRouteSearch({
           placeholder="EWR"
           compact
         />
-        <div className="max-sm:contents sm:col-span-2 sm:flex sm:items-center sm:gap-2">
+        <div className="max-sm:contents sm:col-span-2 sm:flex sm:min-w-0 sm:flex-wrap sm:items-center sm:gap-2">
           <DayChips formId="home-route-search" beside />{" "}
-          <div className="@container min-w-[min(10rem,100%)] flex-[999_1_0%] sm:w-44 sm:flex-none [@media(scripting:none)]:hidden">
+          <div className="@container min-w-[min(10rem,100%)] flex-[999_1_0%] sm:w-44 sm:max-w-full sm:flex-none [@media(scripting:none)]:hidden">
             <label htmlFor="home-route-date" className="sr-only">
               Date
             </label>{" "}

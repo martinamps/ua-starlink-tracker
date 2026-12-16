@@ -906,14 +906,20 @@ and `/api/plan-route` do.
   `sum:starlink.home_page.step{airline:united,action:route_dated}.as_count().rollup(sum, 60)`
   (dated sends), the same with `action:route_sent` less it (undated sends),
   and `sum:starlink.flight_answer.view{airline:united,!surface:undated,!surface:recent}.as_count().rollup(sum, 60)`
-  (dated answers). For each send, count the dated answers in the 1–10
-  minutes after it against the 16–25 minutes before it: the window before is
-  the same length and stands for the answers that would have come anyway.
+  (dated answers), leaving out the dated answers in minutes :03, :04, :18,
+  :19, :33, :34, :48 and :49 of each hour, the minutes of a scheduled
+  browser that runs every quarter hour. For each send, count the dated answers
+  in the 1–10 minutes after it against the 16–25 minutes before it: the
+  window before is the same length and stands for the answers that would
+  have come anyway.
   The lift per send is (after − before) over sends, read separately for
   dated and for undated sends; dated minus undated is what the day choice
   adds. Before the day choice shipped every send was undated, and that
-  read stood at −0.07 ± 0.18 answers a send (mid-December 2026). Read whole
-  weeks: there are about 145 route sends a week.
+  read stood at −0.07 ± 0.18 answers a send (mid-December 2026, read with
+  those minutes left out). Read whole weeks: there are about 145 route sends
+  a week. Taps on the day chips reach Plausible as the "Day chip" event from
+  both the flight box and this search, so read its taps split by the `form`
+  property: `home-route-search` is this search, any other value a flight box.
 - `flight_answer.extension_line` (tags: `airline`, `action`): the one line
   beside a dated United answer that says the free Chrome extension marks
   United flights with Starlink in Google Flights results, linking its Chrome

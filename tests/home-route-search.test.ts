@@ -374,6 +374,42 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the day choice in a browser", ()
     await close();
   }, 30_000);
 
+  // With fixed widths side by side, the chips and the date once made the
+  // page scroll sideways under large text from sm up: 233px at 200% and
+  // 640px, 121px at 768px. Large text is a root font size, as a browser's
+  // own text setting gives one.
+  for (const [width, scale] of [
+    [768, 1],
+    [768, 2],
+    [640, 2],
+  ] as const) {
+    test(`at ${scale * 100}% text and ${width}px the page doesn't scroll sideways`, async () => {
+      const { page, close } = await open(true, EVENING, width);
+      const overflow = await page.evaluate((s) => {
+        const root = document.documentElement;
+        root.style.fontSize = `${s * 100}%`;
+        return root.scrollWidth - root.clientWidth;
+      }, scale);
+      expect(overflow).toBe(0);
+      const [form, to, chips, date, button] = await Promise.all(
+        [
+          "#home-route-search",
+          "#home-route-destination",
+          "#home-route-search-days",
+          "#home-route-date",
+          submit,
+        ].map((s) => box(page, s))
+      );
+      for (const b of [chips, date, button]) {
+        expect(b.x).toBeGreaterThanOrEqual(form.x - 0.5);
+        expect(b.x + b.width).toBeLessThanOrEqual(form.x + form.width + 0.5);
+      }
+      expect(Math.abs(button.y - to.y)).toBeLessThan(2);
+      expect(chips.y).toBeGreaterThan(to.y + to.height);
+      await close();
+    }, 30_000);
+  }
+
   test("with scripts off, no chips or date show, and the address is as before", async () => {
     const { page, close } = await open(false);
     expect(await page.locator("#home-route-search-days").isVisible()).toBe(false);

@@ -72,7 +72,7 @@ export function DayChips({
       data-day-chips=""
       className={
         beside
-          ? `${DAY_CHIPS_GRID} max-sm:basis-full sm:w-52 sm:shrink-0 [@media(scripting:none)]:hidden`
+          ? `${DAY_CHIPS_GRID} max-sm:basis-full sm:w-52 sm:max-w-full sm:shrink-0 [@media(scripting:none)]:hidden`
           : `mb-1.5 ${DAY_CHIPS_GRID} max-sm:mb-2 [@media(scripting:none)]:hidden`
       }
     >
