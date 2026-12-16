@@ -174,6 +174,37 @@ export function swapPoolWeight(daysAhead: number): number {
   return SWAP_POOL_WEIGHT + t * (SWAP_POOL_FAR_WEIGHT - SWAP_POOL_WEIGHT);
 }
 
+/**
+ * The pool's weight on a dated figure the number's own history priced (no leg
+ * in the log), for a flight a few days out. The log is written by polling
+ * Starlink-listed planes, so a number with no leg in it is one no Starlink
+ * plane flew that week, and days later it seldom does: in the replays of 15
+ * and 16 Dec 2026 those numbers, asked 3 days out, flew Starlink 9.5% and 8.4%
+ * of the time against 17.2% and 17.5% shown, and the figure before the pool
+ * scored better (Brier 0.0937 and 0.0884 against 0.0947 and 0.0912). At 7
+ * days the pool helped (0.1215 and 0.1179 without it, 0.1147 and 0.1122 with),
+ * so the weight rises back to SWAP_POOL_WEIGHT by SWAP_POOL_NEAR_DAYS. The
+ * score is a convex quadratic in the weight: with the mean the pool moved the
+ * figure, those runs put the best 3-day weight between about 0.08 and 0.2.
+ * The replay's near-pool lines score the weights on the dated figure.
+ */
+export const NUMBER_POOL_NEAR_WEIGHT = 0.15;
+/** Days ahead through which NUMBER_POOL_NEAR_WEIGHT stands. */
+export const NUMBER_POOL_NEAR_DAYS = 3;
+
+/**
+ * The pool's weight on a number-priced dated figure: NUMBER_POOL_NEAR_WEIGHT
+ * through NUMBER_POOL_NEAR_DAYS, rising evenly to SWAP_POOL_WEIGHT by
+ * SWAP_POOL_NEAR_DAYS, then swapPoolWeight. A flight today or tomorrow is not
+ * projected (0 days), and keeps today's figure at SWAP_POOL_WEIGHT.
+ */
+export function numberPoolWeight(daysAhead: number): number {
+  if (!(daysAhead > 0) || daysAhead >= SWAP_POOL_NEAR_DAYS) return swapPoolWeight(daysAhead);
+  if (daysAhead <= NUMBER_POOL_NEAR_DAYS) return NUMBER_POOL_NEAR_WEIGHT;
+  const t = (daysAhead - NUMBER_POOL_NEAR_DAYS) / (SWAP_POOL_NEAR_DAYS - NUMBER_POOL_NEAR_DAYS);
+  return NUMBER_POOL_NEAR_WEIGHT + t * (SWAP_POOL_WEIGHT - NUMBER_POOL_NEAR_WEIGHT);
+}
+
 /** One departure for the pool: when, the aircraft's body class, and whether it had Starlink. */
 export interface PoolDeparture {
   t: number;
