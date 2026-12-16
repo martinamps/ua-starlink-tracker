@@ -12,11 +12,20 @@ import type { Database } from "bun:sqlite";
 import { afterAll, beforeAll, expect } from "bun:test";
 import { type Browser, type BrowserContext, type Page, chromium } from "playwright";
 import { SITES } from "../src/airlines/registry";
+import { AIRLINE_FACTS } from "../src/airlines/rollout-facts";
+import { untrackedAirlineInfo } from "../src/airlines/untracked-airline";
 import { createApp } from "../src/server/app";
 import { CHROMIUM, NO_CHROMIUM, browserDescribe, test } from "./browser";
 import { closeBrowser, snapshotInMemory } from "./helpers";
 
 const HUB = SITES.airline.canonicalHost;
+// A flight of an airline the hub doesn't check but holds a dated fact for.
+const OTHER_CODE =
+  AIRLINE_FACTS.map((e) => e.iata).find((iata) => iata && untrackedAirlineInfo(`${iata}38`)) ?? "";
+const OTHER = `${OTHER_CODE}38`;
+
+/** The airport whose answers the test's server sends late. */
+const SLOW_ORIGIN = "DUB";
 
 let browser: Browser;
 let db: Database;
@@ -34,6 +43,8 @@ async function open(path: string): Promise<{ page: Page; context: BrowserContext
   await context.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.host !== HUB) return route.abort();
+    // An answer held back, to come in after a later search's.
+    if (url.searchParams.get("origin") === SLOW_ORIGIN) await Bun.sleep(1_500);
     const res = await app.dispatch(
       new Request(`http://x${url.pathname}${url.search}`, { headers: { Host: url.host } })
     );
@@ -91,13 +102,13 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hub answer's address", () =>
   test("a check on the home page names its answer's address, which serves the same words", async () => {
     const { page, context } = await open("/");
     try {
-      const said = await check(page, "hub-check-flight", "lx 38");
+      const said = await check(page, "hub-check-flight", `${OTHER_CODE.toLowerCase()} 38`);
       const date = await page.inputValue("#hub-check-flight-date");
-      expect(path(page)).toBe(`/check-flight/LX38/${date}`);
-      expect(said).toContain("We don't check SWISS flights.");
+      expect(path(page)).toBe(`/check-flight/${OTHER}/${date}`);
+      expect(said).toMatch(/^We don't check .+ flights\./);
       // A refusal that names no airline has no address: the bar keeps the last one.
       await check(page, "hub-check-flight", "ZZ123");
-      expect(path(page)).toBe(`/check-flight/LX38/${date}`);
+      expect(path(page)).toBe(`/check-flight/${OTHER}/${date}`);
 
       await page.reload({ waitUntil: "load" });
       expect(await page.textContent("#hub-answer-check-result")).toBe(said);
@@ -107,9 +118,9 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hub answer's address", () =>
   }, 30_000);
 
   test("the answer page's own box moves the address to each new answer", async () => {
-    const { page, context } = await open("/check-flight/LX38");
+    const { page, context } = await open(`/check-flight/${OTHER}`);
     try {
-      expect(await page.inputValue("#hub-answer-check-number")).toBe("LX38");
+      expect(await page.inputValue("#hub-answer-check-number")).toBe(OTHER);
       await check(page, "hub-answer-check", "QR9999");
       const date = await page.inputValue("#hub-answer-check-date");
       expect(path(page)).toBe(`/check-flight/QR9999/${date}`);
@@ -132,6 +143,46 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hub answer's address", () =>
       await page.waitForURL(/origin=DUB&destination=JFK/);
       const date = await page.inputValue("#hub-check-flight-date");
       expect(path(page)).toBe(`/check-flight/EI105/${date}?origin=DUB&destination=JFK`);
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
+
+  test("a regional number's words have their address too; flight 0 has none", async () => {
+    const { page, context } = await open("/");
+    try {
+      const said = await check(page, "hub-check-flight", "OO5212");
+      const date = await page.inputValue("#hub-check-flight-date");
+      expect(path(page)).toBe(`/check-flight/OO5212/${date}`);
+      await page.reload({ waitUntil: "load" });
+      expect(await page.textContent("#hub-answer-check-result")).toBe(said);
+      await check(page, "hub-answer-check", "QR0");
+      expect(path(page)).toBe(`/check-flight/OO5212/${date}`);
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
+
+  test("an answer that comes back after a later search's changes neither the answer nor the address", async () => {
+    // The route box sends outside the form's own button, which a search in
+    // flight disables: two route checks can be out at once.
+    const { page, context } = await open("/");
+    try {
+      await check(page, "hub-check-flight", "EI105");
+      await page.fill("#hub-check-flight-origin", SLOW_ORIGIN);
+      await page.fill("#hub-check-flight-destination", "JFK");
+      await page.click("#hub-check-flight-route button[type=submit]");
+      await page.fill("#hub-check-flight-origin", "SNN");
+      await page.click("#hub-check-flight-route button[type=submit]");
+      await page.waitForURL(/origin=SNN/);
+      await page.waitForFunction(
+        () => !document.getElementById("hub-check-flight-result")?.hasAttribute("aria-busy")
+      );
+      const shown = await page.textContent("#hub-check-flight-result");
+      // The held-back answer arrives, and is dropped.
+      await Bun.sleep(2_000);
+      expect(path(page)).toMatch(/\/check-flight\/EI105\/[\d-]+\?origin=SNN&destination=JFK$/);
+      expect(await page.textContent("#hub-check-flight-result")).toBe(shown);
     } finally {
       await context.close();
     }

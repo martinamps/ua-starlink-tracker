@@ -434,8 +434,8 @@ describe("sites without a flight-permalink page keep pills outbound", () => {
     expect(searchFinds(searchIndexFor(html, "N999HA"), "AS800")).toBe(true);
     expect(pillFor(pills, "AS3053")?.href).toBe("https://www.flightaware.com/live/flight/OO3053");
     expect(pills.filter((p) => /^(OO|SKW)\d+$/.test(p.number))).toEqual([]);
-    // The hub has no flight page of its own: a typed flight hops to its
-    // airline's site, so a pill linking the hub's address would be a detour.
+    // A United flight typed on the hub hops to United's site, so a pill
+    // linking the hub's address would be a detour.
     const typed = await app.dispatch(req("/check-flight/UA123", HUB_HOST));
     expect(typed.status).toBe(302);
     expect(typed.headers.get("location")).toBe(

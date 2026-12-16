@@ -644,6 +644,7 @@ import {
   type CheckAnyBody,
   type CheckAnyPrint,
   HUB_ANSWER_QUERY,
+  carrierCode,
   checkAnyAnswerHtml,
   checkAnyHtml,
   hubAnswerPath,
@@ -6251,9 +6252,10 @@ const openSearchXml: Handler = ({ site }) => {
 };
 
 /**
- * /check-flight/{anything} on a host with no flight pages (the hub). A flight
- * of an airline whose own site checks flights goes there, a tracked tail to
- * where it is answered; the rest is the 404 that says where the check is.
+ * /check-flight/{anything} on an airline host with no flight pages (the hub
+ * has its own answer page, hubFlightAnswerPage). A flight of an airline whose
+ * own site checks flights goes there, a tracked tail to where it is answered;
+ * the rest is the 404 that says where the check is.
  */
 const flightCheckElsewhere: Handler = (ctx) => {
   const parsed = parseCheckFlightPath(ctx.url.pathname);
@@ -6314,7 +6316,7 @@ function hubAskFor(
 ): HubAnswerAsk | undefined {
   const by = body.airline_statement?.by;
   if (!body.airline_statement || by === "fleet") return undefined;
-  const code = flightNumber.match(/^([A-Z][A-Z0-9]|\d[A-Z])/)?.[1];
+  const code = carrierCode(flightNumber);
   if (!code) return undefined;
   const values: HubAnswerAsk["values"] = {};
   for (const key of HUB_ANSWER_QUERY) {

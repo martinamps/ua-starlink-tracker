@@ -3,8 +3,9 @@ import { listed } from "../airlines/published-count";
 import { type SiteConfig, hubLookupAirlines, siteAirline } from "../airlines/registry";
 import { ButtonLink, type Link, PageHeader, PageShell, primaryNavLinks } from "./layout";
 
-/** What the dead address looked like: a tail we don't track, or a flight on a
- * host with no flight pages. Says where the answer is, and echoes nothing typed. */
+/** What the dead address looked like: a tail we don't track, or a check-flight
+ * address that holds no flight number. Says where the answer is, and echoes
+ * nothing typed. */
 export type NotFoundKind = "page" | "aircraft" | "aircraft-type" | "flight" | "route";
 
 export function notFoundCopy(site: SiteConfig, kind: NotFoundKind): { title: string; dek: string } {

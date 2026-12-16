@@ -1,5 +1,6 @@
-// The hub has no flight pages: its /check-flight/{flight} only redirects to
-// the airline's own site. Its "in the air now" board used to write that
+// The hub's /check-flight/{flight} redirects a flight of an airline with its
+// own site to that site (other airlines' flights get the hub's own answer
+// page, out of search). Its "in the air now" board used to write that
 // relative address for every leg, so a crawler met a redirect per plane. The
 // board now links each leg straight to the page on its airline's own site,
 // and an airline's own /fleet keeps its relative links, byte for byte.

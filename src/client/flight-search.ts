@@ -325,6 +325,8 @@ export function checkPageLink(
   return `<a href="${esc(page.href)}"${sisterLinkAttr(page.href)} class="mt-1 block py-2 text-accent hover:underline">See ${esc(page.fn)} on ${esc(page.site)} →</a>`;
 }
 
+const FLIGHT_ZERO = /^(?:[A-Z0-9]{2}|[A-Z]{3,})0+$/;
+
 /** The fields of a hub check that an answer's address carries besides the
  * number and date: the leg and the aircraft type an airline's statement asked
  * for. */
@@ -341,6 +343,9 @@ export function hubAnswerPath(raw: string, asked: URLSearchParams): string | nul
   const fn = stripFlightNumberZeros(canonicalFlightInput(raw));
   const date = asked.get("date") ?? "";
   if (!/^[A-Z0-9]{3,8}$/.test(fn) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  // Flight 0 (QR0, LX000): no airline flies it, and the server 404s its
+  // address (isFlightZero), though the API answers it.
+  if (FLIGHT_ZERO.test(fn)) return null;
   const query = new URLSearchParams();
   for (const key of HUB_ANSWER_QUERY) {
     const v = asked.get(key)?.trim();
@@ -543,6 +548,10 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
   );
   const community = form.dataset.answer === "community";
   const addressed = form.dataset.answerAddress !== undefined;
+  // Each search's number: an answer that comes back after a later search was
+  // sent (the route box submits outside the form's own button) is dropped,
+  // so neither the result nor the address bar goes back to it.
+  let searches = 0;
   let pages: CheckPages = {};
   try {
     pages = JSON.parse(form.dataset.checkPages ?? "{}");
@@ -606,6 +615,10 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
     number?.dataset.example ?? number?.placeholder.split(",")[0].replace(/…$/, "").trim() ?? "";
   form.addEventListener("submit", (e) => {
     e.preventDefault();
+    // A search still out when this one is sent no longer holds the box.
+    const search = ++searches;
+    out.removeAttribute("aria-busy");
+    if (button) button.disabled = false;
     for (const block of [route, type]) {
       if (block.heldFor() !== carrierCode(number?.value ?? "")) block.show(null);
     }
@@ -628,6 +641,9 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
     }
     if (elsewhere?.kind === "say") {
       out.innerHTML = elsewhere.html;
+      // The server says the same at this address (hubFlightAnswerPage).
+      const said = hubAnswerPath(typed, params);
+      if (said && addressed && !community) history.replaceState(null, "", said);
       return;
     }
     if (elsewhere?.kind === "compare" && comparer) {
@@ -650,6 +666,7 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
     fetch(`/api/check-any-flight?${params}`)
       .then(async (r) => [(await r.json()) as CheckAnyBody, r.status] as const)
       .then(([d, status]) => {
+        if (search !== searches) return;
         // A route rule's key carries no `by`; a whole-fleet rule asks for
         // neither airports nor a type.
         const by = d.airline_statement?.by;
@@ -675,9 +692,12 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
         onChecked?.(form, params, d, status);
       })
       .catch(() => {
-        out.textContent = "Couldn't get an answer. Check your connection and try again.";
+        if (search === searches) {
+          out.textContent = "Couldn't get an answer. Check your connection and try again.";
+        }
       })
       .finally(() => {
+        if (search !== searches) return;
         out.removeAttribute("aria-busy");
         if (button) button.disabled = false;
         out.scrollIntoView({ block: "nearest" });

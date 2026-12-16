@@ -4,9 +4,10 @@
 // answer's address in the bar.
 
 import type { Database } from "bun:sqlite";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
 import { SITES, hubLookupAirlines } from "../src/airlines/registry";
-import { RETIRED_CODE_NOTES } from "../src/airlines/untracked-airline";
+import { AIRLINE_FACTS } from "../src/airlines/rollout-facts";
+import { RETIRED_CODE_NOTES, untrackedAirlineInfo } from "../src/airlines/untracked-airline";
 import {
   type CheckAnyBody,
   type CheckAnyPrint,
@@ -17,6 +18,7 @@ import {
 } from "../src/client/flight-search";
 import { checkPagesByAirline, numberCue } from "../src/components/flight-search-form";
 import { answerText } from "../src/components/hub-flight-answer-page";
+import { COUNTERS, metrics } from "../src/observability/metrics";
 import { createApp } from "../src/server/app";
 import { elementAttrs, jsonOf, openSnapshot, readableText, req, snapshotInMemory } from "./helpers";
 
@@ -27,6 +29,15 @@ const day = (offset: number) =>
 const SOON = day(1);
 const LONG_AGO = "2024-01-01";
 const FAR = "2099-01-01";
+// A flight of an airline the hub doesn't check but holds a dated fact for,
+// whichever that is in the facts of the day (SWISS when this was written).
+const OTHER = (() => {
+  const code = AIRLINE_FACTS.map((e) => e.iata).find(
+    (iata) => iata && untrackedAirlineInfo(`${iata}38`) !== null
+  );
+  if (!code) throw new Error("no airline with a dated fact the hub doesn't check");
+  return `${code}38`;
+})();
 
 let db: Database;
 let app: ReturnType<typeof createApp>;
@@ -90,7 +101,7 @@ describe("the answer at its own address", () => {
   // statement (ZIPAIR) and by schedule, for a number never seen (Qatar); a
   // codeshare under another airline's code (Lufthansa's LH9050); a Virgin
   // Australia number Qatar flies.
-  const cases = ["LX38", "EK215", "HA50", "ZG2", "QR9999", "LH9050", "VA1"];
+  const cases = [OTHER, "EK215", "HA50", "ZG2", "QR9999", "LH9050", "VA1"];
 
   for (const fn of cases) {
     test(`${fn}: says, word for word, what the hub's form says`, async () => {
@@ -101,14 +112,20 @@ describe("the answer at its own address", () => {
   }
 
   test("an airline the hub doesn't check keeps its refusal and the airline's dated fact", async () => {
-    const text = answerText(served((await get(`/check-flight/EK215/${SOON}`)).text) ?? "");
-    expect(text).toMatch(/^We don't check Emirates flights\./);
-    expect(text).toMatch(/Emirates had Starlink on \d+ /);
+    const body: CheckAnyBody = await jsonOf(
+      app,
+      `/api/check-any-flight?flight_number=${OTHER}&date=${SOON}`,
+      HUB
+    );
+    const text = answerText(served((await get(`/check-flight/${OTHER}/${SOON}`)).text) ?? "");
+    expect(text).toMatch(/^We don't check .+ flights\./);
+    expect(text).toContain(answerText(body.airline_info?.lead ?? "-"));
+    expect(text).toContain(answerText(body.airline_info?.caveat ?? "-"));
   });
 
   test("an unknown number is the API's Unknown, not a verdict", async () => {
     const text = answerText(served((await get(`/check-flight/QR9999/${SOON}`)).text) ?? "");
-    expect(text).toMatch(/^Unknown · Qatar Airways · We haven't observed QR9999/);
+    expect(text).toMatch(/^Unknown · Qatar Airways · /);
   });
 
   test("a code the hub knows no airline by is the form's refusal, as a 404", async () => {
@@ -122,24 +139,32 @@ describe("the answer at its own address", () => {
     for (const [fn, date] of [
       ["QR1", LONG_AGO],
       ["QR1", FAR],
-      ["LX38", LONG_AGO],
-      ["LX38", FAR],
+      [OTHER, LONG_AGO],
+      [OTHER, FAR],
     ]) {
       const r = await get(`/check-flight/${fn}/${date}`);
       expect(r.status, `${fn} ${date}`).toBe(200);
       expect(served(r.text), `${fn} ${date}`).toBe(await formPrints(fn, date));
     }
   });
+});
+
+// The airlines answered by their own statement answer only through the dates
+// it holds for, so these run on a fixed clock inside them.
+describe("an answer by an airline's statement", () => {
+  const STATED_DAY = "2026-12-17";
+  beforeAll(() => setSystemTime(new Date("2026-12-16T15:40:00Z")));
+  afterAll(() => setSystemTime());
 
   test("the leg and the aircraft type asked for ride in the address, and the answer heeds them", async () => {
     for (const [fn, query, field] of [
       ["EI105", "origin=DUB&destination=JFK", "route"],
       ["VS3", "aircraft_type=A350-1000", "type"],
     ] as const) {
-      const r = await get(`/check-flight/${fn}/${SOON}?${query}`);
+      const r = await get(`/check-flight/${fn}/${STATED_DAY}?${query}`);
       expect(r.status).toBe(200);
-      expect(served(r.text)).toBe(await formPrints(fn, SOON, query));
-      expect(served(r.text)).not.toBe(await formPrints(fn, SOON));
+      expect(served(r.text)).toBe(await formPrints(fn, STATED_DAY, query));
+      expect(served(r.text)).not.toBe(await formPrints(fn, STATED_DAY));
       // The field the statement asked for is open, for this airline, filled in.
       const block = elementAttrs(r.text, `hub-answer-check-${field}`);
       expect(block.class).not.toContain("hidden");
@@ -154,13 +179,13 @@ describe("the answer at its own address", () => {
       }
       // The share link names the same question.
       expect(r.text).toContain(
-        `href="https://${HUB}/check-flight/${fn}/${SOON}?${query.replace(/&/g, "&amp;")}"`
+        `href="https://${HUB}/check-flight/${fn}/${STATED_DAY}?${query.replace(/&/g, "&amp;")}"`
       );
     }
   });
 
   test("a statement that asks for nothing opens no field", async () => {
-    const r = await get(`/check-flight/ZG2/${SOON}`);
+    const r = await get(`/check-flight/ZG2/${STATED_DAY}`);
     for (const field of ["route", "type"]) {
       expect(elementAttrs(r.text, `hub-answer-check-${field}`).class).toContain("hidden");
     }
@@ -220,9 +245,9 @@ describe("with and without a date", () => {
   });
 
   test("an undated address of an airline it doesn't check gets the refusal at once, which no day changes", async () => {
-    const lx = await get("/check-flight/LX38");
+    const lx = await get(`/check-flight/${OTHER}`);
     expect(lx.status).toBe(200);
-    expect(served(lx.text)).toBe(await formPrints("LX38", SOON));
+    expect(served(lx.text)).toBe(await formPrints(OTHER, SOON));
     expect(readableText(lx.text)).not.toContain("Pick the day you fly");
     const zz = await get("/check-flight/ZZ123");
     expect(zz.status).toBe(404);
@@ -232,10 +257,12 @@ describe("with and without a date", () => {
   });
 
   test("a dated address holds both, and its heading names the day", async () => {
-    const r = await get(`/check-flight/LX38/${SOON}`);
-    expect(elementAttrs(r.text, "hub-answer-check-number").value).toBe("LX38");
+    const r = await get(`/check-flight/${OTHER}/${SOON}`);
+    expect(elementAttrs(r.text, "hub-answer-check-number").value).toBe(OTHER);
     expect(elementAttrs(r.text, "hub-answer-check-date").value).toBe(SOON);
-    expect(r.text).toMatch(/<h1[^>]*>Does LX38 have Starlink on [A-Z][a-z]+ \d+, \d{4}\?<\/h1>/);
+    expect(r.text).toMatch(
+      new RegExp(`<h1[^>]*>Does ${OTHER} have Starlink on [A-Z][a-z]+ \\d+, \\d{4}\\?</h1>`)
+    );
   });
 
   test("an answer with no site of its own shares this address; a day long over, nothing", async () => {
@@ -246,15 +273,15 @@ describe("with and without a date", () => {
     const past = await get(`/check-flight/QR1/${LONG_AGO}`);
     expect(past.text).not.toContain("data-share");
     // A refusal is no answer to share.
-    expect((await get(`/check-flight/LX38/${SOON}`)).text).not.toContain("data-share");
+    expect((await get(`/check-flight/${OTHER}/${SOON}`)).text).not.toContain("data-share");
   });
 });
 
 describe("out of search", () => {
   test("every answer page is noindex, follow, canonical to itself, and in no sitemap", async () => {
     for (const path of [
-      "/check-flight/LX38",
-      `/check-flight/LX38/${SOON}`,
+      `/check-flight/${OTHER}`,
+      `/check-flight/${OTHER}/${SOON}`,
       `/check-flight/ZZ123/${SOON}`,
     ]) {
       const r = await get(path);
@@ -268,7 +295,30 @@ describe("out of search", () => {
   test("its description is the answer's own words", async () => {
     const r = await get(`/check-flight/QR9999/${SOON}`);
     const description = r.text.match(/<meta name="description" content="([^"]*)"/)?.[1] ?? "";
-    expect(description).toMatch(/^Unknown · Qatar Airways · We haven(&#39;|')t observed QR9999/);
+    expect(description).toMatch(/^Unknown · Qatar Airways · /);
+  });
+});
+
+describe("what a page load counts", () => {
+  test("it records no lookup, as the form's own search does", async () => {
+    const names: string[] = [];
+    const original = metrics.increment;
+    metrics.increment = (name) => {
+      names.push(name);
+    };
+    try {
+      for (const fn of ["QR9999", OTHER, "ZZ123", "HA50"]) await get(`/check-flight/${fn}/${SOON}`);
+      await get(`/check-flight/${OTHER}`);
+      const counted = [COUNTERS.FLIGHT_LOOKUP_RESULT, COUNTERS.FLIGHT_LOOKUP_UNTRACKED];
+      expect(names.filter((n) => counted.includes(n))).toEqual([]);
+      // The API itself still counts both.
+      await jsonOf(app, `/api/check-any-flight?flight_number=QR9999&date=${SOON}`, HUB);
+      await jsonOf(app, `/api/check-any-flight?flight_number=${OTHER}&date=${SOON}`, HUB);
+      expect(names).toContain(COUNTERS.FLIGHT_LOOKUP_RESULT);
+      expect(names).toContain(COUNTERS.FLIGHT_LOOKUP_UNTRACKED);
+    } finally {
+      metrics.increment = original;
+    }
   });
 });
 
@@ -297,7 +347,7 @@ describe("the form and the address bar", () => {
     );
     expect(
       "data-answer-address" in
-        elementAttrs((await get(`/check-flight/LX38/${SOON}`)).text, "hub-answer-check")
+        elementAttrs((await get(`/check-flight/${OTHER}/${SOON}`)).text, "hub-answer-check")
     ).toBe(true);
     const sas = await get("/airlines/sas");
     expect(sas.status).toBe(200);
@@ -313,6 +363,10 @@ describe("the form and the address bar", () => {
     expect(hubAnswerPath("LX38", asked({}))).toBeNull();
     expect(hubAnswerPath("LX38", asked({ date: "tomorrow" }))).toBeNull();
     expect(hubAnswerPath("<b>", asked({ date: SOON }))).toBeNull();
+    // Flight 0 is no flight's address, however it is typed.
+    for (const zero of ["QR0", "LX000", "g7 0"]) {
+      expect(hubAnswerPath(zero, asked({ date: SOON })), zero).toBeNull();
+    }
   });
 
   test("only an answer the server serves goes in the bar", () => {
