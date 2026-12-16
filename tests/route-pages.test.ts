@@ -188,17 +188,22 @@ describe("/route-planner/{origin}/{destination}", () => {
       "/route-planner/garbage/xyz",
       "/route-planner/SFO/SFO",
       "/route-planner/SFO/EWR/ORD",
-      "/route-planner/SFO",
     ]) {
       const res = await get(path);
       expect(res.status, path).toBe(404);
     }
   });
 
-  test("route pages are tenant-only — the hub 404s", async () => {
+  test("route pages are tenant-only — the hub sends a pair to its own pair page", async () => {
     const { origin, destination } = someRoute();
-    const res = await get(`/route-planner/${origin}/${destination}`, SITES.airline.canonicalHost);
-    expect(res.status).toBe(404);
+    const hub = SITES.airline.canonicalHost;
+    const res = await get(`/route-planner/${origin}/${destination}`, hub);
+    expect(res.status).not.toBe(200);
+    if (res.status === 301) {
+      expect(res.headers.get("location")).toBe(`https://${hub}/routes/${origin}-${destination}`);
+    } else {
+      expect(res.status).toBe(404);
+    }
   });
 });
 

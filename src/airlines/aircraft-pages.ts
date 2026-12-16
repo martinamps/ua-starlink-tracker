@@ -8,6 +8,7 @@
  * here is unit-testable without a database.
  */
 
+import { UNSETTLED_LABEL } from "../components/fleet/providers";
 import { lowerFirst, pct } from "../components/ui/format";
 import type {
   AircraftTypePageData,
@@ -442,6 +443,20 @@ export function isoDay(sec: number): string {
 
 const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : many);
 
+/**
+ * The "unknown" bucket in words: "2 tails not checked yet, 1 checked but not
+ * settled". A plane our checks have read but no reading settles stays in the
+ * bucket, and so in every count, yet is never called not checked.
+ */
+export function uncheckedWords(unchecked: number, unsettled: number, noun = ""): string {
+  const read = Math.min(unsettled, unchecked);
+  const never = unchecked - read;
+  const n = (k: number) => (noun ? `${k} ${plural(k, noun)}` : `${k}`);
+  if (read === 0) return `${n(never)} not checked yet`;
+  if (never === 0) return `${n(read)} ${UNSETTLED_LABEL}`;
+  return `${n(never)} not checked yet, ${read} ${UNSETTLED_LABEL}`;
+}
+
 const OFFICIAL_STALE_DAYS = 45;
 /** Above this unchecked share, "every one we've checked" would be a sample. */
 const ALL_CHECKED_MAX_UNCHECKED = 0.1;
@@ -492,6 +507,7 @@ type AnswerInput = Pick<
   | "equipped"
   | "knownOther"
   | "unchecked"
+  | "unsettled"
   | "listedAwaitingVerification"
   | "pipeline"
   | "logClock"
@@ -577,6 +593,8 @@ export function answerFor(
 ): AircraftAnswer {
   const copy = tenantCopy(data.airline);
   const { total: T, starlink: s, knownOther: K, unchecked: U } = data;
+  // Of U, the planes a check has read but no reading settles.
+  const R = copy.checksEveryTail ? Math.min(data.unsettled, U) : 0;
   // A listing only awaits a check where the verifier checks every tail.
   const L = copy.checksEveryTail ? data.listedAwaitingVerification.length : 0;
   const O = official;
@@ -609,8 +627,7 @@ export function answerFor(
   // "each verified against united.com" cannot be said of a count that carries
   // listed tails; listedTail then does the attributing.
   const verifiedNote = L > 0 ? "" : `, ${copy.evidence}`;
-  const uncheckedTail =
-    copy.checksEveryTail && U > 0 ? ` ${U} ${plural(U, "tail")} not checked yet.` : "";
+  const uncheckedTail = copy.checksEveryTail && U > 0 ? ` ${uncheckedWords(U, R, "tail")}.` : "";
   const staleOfficial =
     O && data.logClock && Date.parse(O.asOf) < (data.logClock - OFFICIAL_STALE_DAYS * 86400) * 1000
       ? ` ${copy.possessive} tracker hasn't been updated since ${oDate}.`
@@ -694,11 +711,20 @@ export function answerFor(
     );
   }
 
-  if (copy.checksEveryTail && s > 0 && K === 0 && U > 0 && U <= T * ALL_CHECKED_MAX_UNCHECKED) {
+  // A plane our checks have read without settling isn't one "we've checked"
+  // that has Starlink, so it leaves the share below to say what we know.
+  if (
+    copy.checksEveryTail &&
+    s > 0 &&
+    K === 0 &&
+    R === 0 &&
+    U > 0 &&
+    U <= T * ALL_CHECKED_MAX_UNCHECKED
+  ) {
     return build(
       "all_checked",
       "Every one we've checked.",
-      `${E} of ${T} ${copy.airline} ${shorts} have Starlink${verifiedNote}.${listedTail} ${U} ${plural(U, "tail")} not checked yet.`,
+      `${E} of ${T} ${copy.airline} ${shorts} have Starlink${verifiedNote}.${listedTail}${uncheckedTail}`,
       `Every ${short} we've checked has Starlink. The aircraft can still be swapped before departure.`,
       listedForms()
     );
@@ -748,8 +774,12 @@ export function answerFor(
     const install = `${inMod} ${plural(inMod, "is", "are")} being installed per ${sheet}.`;
     return build(
       "unknown",
-      "Not checked yet.",
-      `None of ${copy.possessive} ${T} ${shorts} has been checked on united.com yet.${inMod > 0 ? ` ${install}` : ""}`,
+      R > 0 ? "Not settled yet." : "Not checked yet.",
+      `${
+        R > 0
+          ? `None of ${copy.possessive} ${T} ${shorts} has a settled reading on united.com yet: ${uncheckedWords(U, R)}.`
+          : `None of ${copy.possessive} ${T} ${shorts} has been checked on united.com yet.`
+      }${inMod > 0 ? ` ${install}` : ""}`,
       null,
       [],
       inMod > 0 ? { sentence: install, inMod, fetched } : null
@@ -773,7 +803,9 @@ export function answerFor(
   }
 
   const checked =
-    U > 0 ? `${T - U} checked on united.com, ${U} not yet` : "each checked on united.com";
+    U === 0
+      ? "each checked on united.com"
+      : `${T - U} checked on united.com, ${[R > 0 && `${R} ${UNSETTLED_LABEL}`, U > R && `${U - R} not yet`].filter(Boolean).join(", ")}`;
   if (inMod > 0) {
     const install = `The first ${inMod === 1 ? "install is" : `${inMod} installs are`} under way per ${sheet}.`;
     return build(
@@ -1103,7 +1135,8 @@ export function aircraftTypeFaq(
         (p) =>
           `${data.providers[p]} ${data.providers[p] === 1 ? "has" : "have"} ${PROVIDER_NAMES[p]}`
       );
-    const unchecked = data.unchecked > 0 ? ` ${data.unchecked} not checked yet.` : "";
+    const unchecked =
+      data.unchecked > 0 ? ` ${uncheckedWords(data.unchecked, data.unsettled)}.` : "";
     items.push({
       q: `What Wi-Fi do ${copy.possessive} ${data.starlink > 0 ? "other " : ""}${shorts} have?`,
       a:

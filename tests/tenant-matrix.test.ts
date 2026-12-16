@@ -224,6 +224,12 @@ const isHtmlRoute = (route: string) => !route.startsWith("/api/") && !route.ends
 // sitemap advertises it, in both directions.
 const DATA_GATED = new Set(["/newly-equipped", "/install-rate", "/fleet/e175"]);
 
+// A page a site has off but sends to its own page that answers it instead of
+// a 404: the hub has no planner, and its route comparison is on its home page.
+const OFF_REDIRECTS: Record<string, Record<string, string>> = {
+  airline: { "/route-planner": "/#hub-compare-route" },
+};
+
 // Editorially deliberate cross-airline mentions (2024 AS/HA merger FAQ copy).
 // Covers the airline's name AND canonical host. Anything else is a leak.
 const ALLOWED_CROSS_MENTIONS: Record<string, string[]> = {
@@ -277,6 +283,15 @@ for (const site of Object.values(SITES)) {
       const flagged = feature === null || site.features[feature];
       const label = feature ? ` (${feature} ${flagged ? "on" : "off"})` : "";
       const suffix = flagged && DATA_GATED.has(route) ? " iff sitemapped" : "";
+      const offTo = flagged ? undefined : OFF_REDIRECTS[site.key]?.[route];
+      if (offTo) {
+        test(`GET ${route} → 301 ${offTo}${label}`, async () => {
+          const res = await get(site, route, "text/html");
+          expect(res.status).toBe(301);
+          expect(res.headers.get("location")).toBe(`https://${site.canonicalHost}${offTo}`);
+        });
+        continue;
+      }
       test(`GET ${route} → ${flagged ? 200 : 404}${label}${suffix}`, async () => {
         let expected = flagged;
         if (flagged && DATA_GATED.has(route)) {

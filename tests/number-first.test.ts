@@ -683,18 +683,26 @@ describe("a count's age in words", () => {
     expect(leadCountAge(lead, "")).toBeNull();
   });
 
-  test("is whole weeks up to eight, then whole months, always rounded down", () => {
+  test("is whole weeks up to eight, then whole calendar months, always rounded down", () => {
     expect(leadCountAge(lead, daysOn(28))).toBe("4 weeks old");
     expect(leadCountAge(lead, daysOn(34))).toBe("4 weeks old");
     expect(leadCountAge(lead, daysOn(48))).toBe("6 weeks old");
     expect(leadCountAge(lead, daysOn(62))).toBe("8 weeks old");
     expect(leadCountAge(lead, daysOn(63))).toBe("2 months old");
     expect(leadCountAge(lead, daysOn(89))).toBe("2 months old");
-    expect(leadCountAge(lead, daysOn(90))).toBe("3 months old");
+    // Oct 15 to Jan 13 is 90 days but not yet three calendar months.
+    expect(leadCountAge(lead, daysOn(90))).toBe("2 months old");
+    expect(leadCountAge(lead, daysOn(92))).toBe("3 months old");
     expect(leadCountAge(lead, daysOn(400))).toBe("13 months old");
     for (let n = 28; n < 800; n++) {
       expect(leadCountAge(lead, daysOn(n)), String(n)).toMatch(/^([4-8] weeks|\d+ months) old$/);
     }
+  });
+
+  test("says a month only once the calendar month is complete (Sep 3 to Dec 2 is 2 months)", () => {
+    const sep3: LeadCount = { ...lead, asOf: "2026-09-03" };
+    expect(leadCountAge(sep3, "2026-12-02")).toBe("2 months old");
+    expect(leadCountAge(sep3, "2026-12-03")).toBe("3 months old");
   });
 
   test("counts a month-precision date from the month's last day, so no age is overstated", () => {

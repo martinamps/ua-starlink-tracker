@@ -10,6 +10,7 @@ import {
   MIN_PROJECTED_PACE,
   type TargetProjection,
 } from "../../utils/install-rate";
+import { byDay } from "../target-words";
 import { fmt, monthYear } from "../ui/format";
 
 const DAY_MS = 86_400_000;
@@ -316,7 +317,7 @@ export function chartDescription(
     ),
     ...open.map(
       ({ p }) =>
-        `${fmt(p.targetCount)} targeted by ${formatFactDate(p.target.deadline)}${
+        `${fmt(p.targetCount)} ${byDay(p.target, formatFactDate(p.target.deadline), "targeted by")}${
           p.verdict === "reached"
             ? ", reached"
             : p.projectedMonth && paceText !== null
@@ -340,7 +341,7 @@ export function chartDescription(
     // that day, said before the "if".
     ...passed.map(({ p }) => {
       const at = p.atDeadline;
-      const was = `${fmt(p.targetCount)} was targeted by ${formatFactDate(p.target.deadline)}`;
+      const was = `${fmt(p.targetCount)} was ${byDay(p.target, formatFactDate(p.target.deadline), "targeted by")}`;
       // No count of ours for that day: the date alone, and whether it is met now.
       if (!at) return `${was}${p.remaining === 0 ? "; our count has reached it" : ""}.`;
       const short = at.short > 0 ? `, ${fmt(at.short)} short` : "";

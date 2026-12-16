@@ -73,7 +73,9 @@ import { allConfirmed, shownJoint } from "../components/itinerary-odds";
 import { speedAnswer } from "../components/speed-answer";
 import {
   approxShare as approxShareLabel,
+  bandLabel,
   pct as pctLabel,
+  probLabel,
   seenOnDays,
   shareLabel,
   weekdayName,
@@ -98,8 +100,10 @@ import {
   normalizeMcpCalledAs,
   normalizeMcpProbe,
 } from "../observability/metrics";
+import { daysToProject } from "../outlook/odds-ahead";
 import {
   ENFORCE_ITINERARY_TIME_BUDGET,
+  type RouteBaseline,
   carrierPrediction,
   carrierPredictionTelemetry,
   carrierRouteAnswer,
@@ -110,11 +114,11 @@ import {
   joinSentences,
   namesScheduledAircraft,
   noModelConfidence,
-  planItinerary,
+  oddsFamilies,
+  oddsOnDate,
   planRoute,
   predictLegOrFlight,
   predictRoute,
-  routeBaseline,
   storedUnreadAircraft,
   subfleetBreakdown,
   unplacedTripEnds,
@@ -158,6 +162,7 @@ import {
   normalizeAirportCode,
   otherLegNote,
   parseLegQuery,
+  plannerStoredNo,
   recordLegScope,
   recordFlightLookup as recordLookupResult,
   recordPrediction as recordPredictionPoint,
@@ -200,6 +205,7 @@ import {
 import {
   type LivePage,
   flightLivePage,
+  hubRouteLivePage,
   livePageLine,
   plannerLivePage,
   routeLivePage,
@@ -223,7 +229,7 @@ import {
 } from "./qatar-verdict";
 
 // Protocol versions we support (newest first)
-const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26"];
+export const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26"];
 
 // registry/server.*.json carry the same major.minor; their patch number is the
 // listing's own revision (tests/mcp-registry.test.ts).
@@ -233,6 +239,24 @@ export const MCP_SERVER_VERSION = "1.0.0";
 function mcpWebsiteUrl(hostScope: Scope): string {
   const site = hostScope === "ALL" ? SITES.airline : siteForAirline(hostScope as AirlineCode);
   return `https://${(site ?? SITES.united).canonicalHost}`;
+}
+
+/**
+ * initialize's serverInfo. The Server Card (mcp-discovery.ts) states the same
+ * title, version and websiteUrl, so the two can't drift apart.
+ */
+export function mcpServerInfo(scope: Scope, hostScope: Scope) {
+  // The airline's metricTag ("united", "qatar", "alaska", "hawaiian"), with
+  // "airline" for ALL: stable, recognizable names that don't shift if we ever
+  // rename a code.
+  const slug =
+    scope === "ALL" ? "airline" : (AIRLINES[scope as AirlineCode]?.metricTag ?? "airline");
+  return {
+    name: `${slug}-starlink-tracker`,
+    title: `${scopeTitle(scope)} Starlink Tracker`,
+    version: MCP_SERVER_VERSION,
+    websiteUrl: mcpWebsiteUrl(hostScope),
+  };
 }
 
 const DEFAULT_ANALYTICS: AnalyticsConfig = {
@@ -1977,7 +2001,7 @@ async function lookupFlightRoutes(
  * Compact inline alternatives renderer. When check_flight/predict_flight_starlink
  * returns low probability, EMBED the actual alternative flights directly instead
  * of telling the agent to call another tool (which they don't reliably follow).
- * Calls planItinerary() for each route segment and returns top-2 per segment.
+ * Calls planRoute() for each route segment and returns top-2 per segment.
  * One tool call → complete answer.
  */
 function buildAlternativesBlock(
@@ -2021,11 +2045,13 @@ function buildAlternativesBlock(
       notes.push(`${segment} is based on last seen route — confirm the flight still flies it.`);
     }
     // One spare so dropping the person's own firm-NO flight still leaves two.
-    const its = planItinerary(reader, r.origin, r.destination, {
+    const plan = planRoute(reader, r.origin, r.destination, {
       maxStops: 2,
       maxItineraries: 3,
       targetDateUnix,
-    })
+      storedNo: plannerStoredNo(cfg, reader),
+    });
+    const its = plan.itineraries
       .filter(
         (it) => !ownFlight || !it.legs.some((l) => l.flight_number === ownFlight.flightNumber)
       )
@@ -2035,7 +2061,7 @@ function buildAlternativesBlock(
     // ORIGINAL flight is usually absent from the planner. Show it anyway: the
     // tradeoff ("nonstop ~16% of 5.7h → connection 87% of 6.6h") is the answer.
     // Its duration comes from the shared baseline so it never reads "~0 / —".
-    const base = routeBaseline(reader, r.origin, r.destination);
+    const base = plan.baseline;
     const observed = r.duration_hours ?? null;
     const durH = base && base.duration_source !== "great_circle" ? base.duration_hours : observed;
     const hours = durH ?? base?.duration_hours ?? null;
@@ -2075,6 +2101,28 @@ function buildAlternativesBlock(
         totalH,
       });
     }
+    // The planner dropped its connections because this nonstop beats them on
+    // time and Starlink share: beside the person's own flight it is the
+    // alternative, and without it the table offered nothing better.
+    const better = plan.empty?.kind === "nonstop_better" ? plan.empty : null;
+    const betterFlight = better ? ensureAirlinePrefix(cfg, better.flight_number) : null;
+    if (
+      better &&
+      base &&
+      betterFlight &&
+      ownFlight &&
+      betterFlight !== ensureAirlinePrefix(cfg, ownFlight.flightNumber)
+    ) {
+      rows.push({
+        segment,
+        flights: betterFlight,
+        via: "direct — better nonstop",
+        stops: 0,
+        starlinkPct: flightPct(base.probability, base.n_observations),
+        starlinkH: approxShare(base.probability, better.nonstop_hours, fmtH),
+        totalH: fmtH(better.nonstop_hours),
+      });
+    }
 
     // An unplaced end means the planner looked at nonstops alone, so an empty
     // result is no finding about connections and must not read as one.
@@ -2082,7 +2130,9 @@ function buildAlternativesBlock(
     if (unplaced.length > 0) notes.push(`${segment}: ${unplacedTripNote(unplaced)}.`);
 
     if (its.length === 0) {
-      if (unplaced.length === 0) {
+      if (better && betterFlight) {
+        notes.push(`${segment}: ${emptyPlanMessage(better, r.destination)}`);
+      } else if (unplaced.length === 0) {
         notes.push(
           hours !== null && ENFORCE_ITINERARY_TIME_BUDGET
             ? `${segment}: no Starlink routing within +${fmtH(itineraryHourBudget(hours) - hours)} of the nonstop.`
@@ -2349,7 +2399,14 @@ async function toolPredictFlightStarlink(
     );
   }
 
-  const pred = predictLegOrFlight(reader, forPredict);
+  // A date two or more days out counts the installs expected by then, as
+  // check_flight's answer for that date does.
+  const daysOut = givenDate ? flightDateWindow(givenDate)?.daysOut : undefined;
+  const undated = predictLegOrFlight(reader, forPredict);
+  const pred =
+    daysOut === undefined || daysToProject(daysOut) === 0
+      ? undated
+      : oddsOnDate(reader, undated, oddsFamilies(reader, forPredict), daysOut);
   recordFlightLookup(
     "mcp",
     pred.n_observations > 0 ? "predicted" : "no_data",
@@ -2514,8 +2571,10 @@ function toolPlanStarlinkItinerary(
       : 8;
   const maxStops = planStops(typeof args.max_stops === "number" ? args.max_stops : Number.NaN);
 
-  // Optional date for confirmed-edge seeding. Without a date (or outside the
-  // ~2-day snapshot window), the planner uses historical prediction only.
+  // Optional date. Within the ~2-day snapshot window a leg or nonstop whose
+  // plane that day we hold reads it; two or more days out each leg counts the
+  // installs expected by then, as its dated flight page does. Undated, the
+  // planner uses historical prediction only.
   const sentDate = typeof args.date === "string" ? args.date.trim() : "";
   const read = sentDate ? readToolDate(sentDate) : null;
   if (read?.kind === "invalid") return invalidDateError(read);
@@ -2545,10 +2604,11 @@ function toolPlanStarlinkItinerary(
     return formatCarrierRoute(cfg, reader, origin.toUpperCase(), destination.toUpperCase());
   }
 
-  const { itineraries, empty } = planRoute(reader, origin, destination, {
+  const { itineraries, empty, baseline } = planRoute(reader, origin, destination, {
     maxItineraries: maxResults,
     maxStops,
     targetDateUnix,
+    storedNo: plannerStoredNo(cfg, reader),
   });
 
   // Itinerary planning is graph-search prediction; map coverage to confidence
@@ -2567,7 +2627,6 @@ function toolPlanStarlinkItinerary(
   // Each itinerary is scored from its legs' own history, never the fleet's share.
   if (itineraries.length > 0) noteAnswer("estimate");
 
-  const baseline = routeBaseline(reader, origin, destination);
   const fmtBaseH = (h: number) => (h >= 1 ? `${h.toFixed(1)}h` : `${Math.round(h * 60)}m`);
   const hasNonstop = baseline !== null && baseline.duration_source !== "great_circle";
   const orig = origin.toUpperCase();
@@ -2581,12 +2640,13 @@ function toolPlanStarlinkItinerary(
   const nonstopStats = baseline
     ? `${flightPct(baseline.probability, baseline.n_observations)} Starlink · ${approxShare(baseline.probability, baseline.duration_hours, fmtBaseH, baseline.expected_starlink_hours)} Starlink / ~${fmtBaseH(baseline.duration_hours)} flying`
     : "";
+  const dayNote = baseline ? nonstopDayNote(baseline) : "";
   const baselineLine = !baseline
     ? ""
     : sparseNonstop
-      ? `**Occasional nonstop** (${sparseFlight ?? "United nonstop"}, seen only occasionally — it may not operate on the requested date): ${nonstopStats}`
+      ? `**Occasional nonstop** (${sparseFlight ?? "United nonstop"}, seen only occasionally — it may not operate on the requested date${dayNote}): ${nonstopStats}`
       : hasNonstop
-        ? `**Nonstop baseline** (${baseline.flight_number ?? "typical nonstop"}): ${nonstopStats}`
+        ? `**Nonstop baseline** (${baseline.flight_number ?? "typical nonstop"}${baseline.established === false ? ", seen once this week — may not be a regular nonstop" : ""}${dayNote}): ${nonstopStats}`
         : `**No United nonstop** ${orig}→${dest} has been observed, so every option connects (straight-line flying time ~${fmtBaseH(baseline.duration_hours)} for reference).`;
 
   // The planner searched nonstops alone for such a trip: say connections went
@@ -2599,6 +2659,23 @@ function toolPlanStarlinkItinerary(
     const noNonstop = emptyPlanMessage({ kind: "no_route", max_stops: 0 }, dest);
     return textResult(
       `${unplacedNote}${baselineLine ? `\n\n${baselineLine}` : ""}\n\n${noNonstop}\n\n**Fallbacks**: (1) \`search_starlink_flights\` with just \`destination="${dest}"\` or \`origin="${orig}"\` — near-term assignments to Starlink aircraft may exist even when historical probability is low; (2) if the user has a specific flight, \`predict_flight_starlink\` for a per-flight estimate; (3) for a connection the user is weighing, \`predict_route_starlink\` on each leg — do not tell them that no connection has Starlink, since none was checked.`
+    );
+  }
+
+  // Not a missing route: the nonstop beat the connections that were found.
+  if (itineraries.length === 0 && empty?.kind === "nonstop_better") {
+    const dayArg = dateStr ? `, date="${dateStr}"` : "";
+    const readsDay = `\`predict_flight_starlink\` with \`flight_number="${empty.flight_number}"${dayArg}\` reads that day's assignment`;
+    // A dated plan weighs the nonstop by its odds that day, as its flight page does.
+    const basis = baseline?.on_date?.basis;
+    const odds =
+      basis === "starlink"
+        ? `On ${dateStr} it is assigned to a verified Starlink aircraft; planes can be swapped.`
+        : basis === "projected"
+          ? `Its odds come from the days it has been logged, with the Starlink installs expected by ${dateStr}. ${readsDay} once one is published.`
+          : `Its odds come from the days it has been logged. For one date, ${readsDay}.`;
+    return textResult(
+      `**Book the ${empty.flight_number} nonstop** from ${orig} to ${dest}: no Starlink connection is worth taking over it.${baselineLine ? `\n\n${baselineLine}` : ""}\n\n${emptyPlanMessage(empty, dest)}\n\n${odds}`
     );
   }
 
@@ -2814,7 +2891,10 @@ function toolPredictRouteStarlink(
       f.n_observations === 0
         ? "(unobserved — fleet prior)"
         : confidenceTag(f.n_observations, f.confidence);
-    return `  ${f.flight_number.padEnd(8)} ${fleetTag} (${f.route})  ${pct.padStart(4)}  ${obsNote}`;
+    // The route board's "seen once": a diversion or one-off, listed after the regulars.
+    const once =
+      f.established === false ? "  [seen once this week — may not be a regular nonstop]" : "";
+    return `  ${f.flight_number.padEnd(8)} ${fleetTag} (${f.route})  ${pct.padStart(4)}  ${obsNote}${once}`;
   });
 
   const routeDesc =
@@ -3022,7 +3102,7 @@ ${lines.join("\n")}`;
       ? `**Express (Regional) Fleet**: ${aircraftShare(fleetStats.express.starlink, fleetStats.express.total, inScope)}`
       : null,
     fleetStats.mainline.total > 0
-      ? `**Mainline Fleet**: ${aircraftShare(fleetStats.mainline.starlink, fleetStats.mainline.total, inScope)}${chartMainline ? ` named by tail; ${cfg.shortName}'s own chart counts ${aircraftShare(chartMainline.equipped, chartMainline.total, true)} of its ${chartMainline.label} group ${ownCountAsOf(chartMainline)}` : ""}`
+      ? `**Mainline Fleet**: ${aircraftShare(fleetStats.mainline.starlink, fleetStats.mainline.total, inScope)}${chartMainline ? ` named by tail; ${cfg.shortName}'s own chart counts ${aircraftShare(chartMainline.equipped, chartMainline.total, true)} of its ${bandLabel(chartMainline.label)} group ${ownCountAsOf(chartMainline)}` : ""}`
       : null,
   ].filter((l) => l !== null);
   // A type the chart counts more of than we name: both, each said as whose.
@@ -3167,9 +3247,29 @@ export function approxFleetPct(p: number): string {
 const flightPct = (p: number, tracked: number) => (tracked > 0 ? approxPct(p) : approxFleetPct(p));
 
 /** flightPct with no "~", for a planner leg or a listed flight: the percent
- * the flight's own answer prints, so one flight never carries two numbers. */
-const listedPct = (p: number, tracked: number) =>
-  tracked > 0 ? `${(p * 100).toFixed(0)}%` : shareLabel(p);
+ * the flight's own answer prints, so one flight never carries two numbers.
+ * Odds go through probLabel, as on the pages: ">99%" and "<1%", never a
+ * rounded "100%" or "0%" that claims a certainty the history doesn't. */
+export const listedPct = (p: number, tracked: number) =>
+  tracked > 0 ? probLabel(p) : shareLabel(p);
+
+/**
+ * What a dated plan's nonstop figure rests on for its day, said beside it: an
+ * assigned plane is what that date's flight page leads with. "" undated, and
+ * where the day changes nothing.
+ */
+function nonstopDayNote(base: RouteBaseline): string {
+  const day = base.on_date;
+  if (!day) return "";
+  switch (day.basis) {
+    case "starlink":
+      return `; on ${day.date} it is assigned to a verified Starlink aircraft — planes can be swapped`;
+    case "no_starlink":
+      return `; on ${day.date} our latest read has it on ${day.tail ?? "an aircraft"}, which has no Starlink — planes can be swapped`;
+    case "projected":
+      return `; odds for ${day.date}, with the Starlink installs expected by then`;
+  }
+}
 
 /** The percent of a nonstop whose one flight has no history, else null: every
  * figure of such an option is that flight's fleet share. */
@@ -3338,11 +3438,6 @@ function handleInitialize(
       : SUPPORTED_PROTOCOL_VERSIONS[0];
 
   const carrier = scopeLabel(scope);
-  // serverInfo.name uses the airline's metricTag ("united", "qatar", "alaska",
-  // "hawaiian"), with "airline" for ALL — gives stable, recognizable names that
-  // don't shift if we ever rename a code.
-  const slug =
-    scope === "ALL" ? "airline" : (AIRLINES[scope as AirlineCode]?.metricTag ?? "airline");
 
   // Include LIVE fleet stats in instructions so the agent has accurate priors
   // and doesn't hallucinate about coverage levels. UA-specific fleet realities
@@ -3400,12 +3495,7 @@ function handleInitialize(
     capabilities: {
       tools: {},
     },
-    serverInfo: {
-      name: `${slug}-starlink-tracker`,
-      title: `${scopeTitle(scope)} Starlink Tracker`,
-      version: MCP_SERVER_VERSION,
-      websiteUrl: mcpWebsiteUrl(hostScope),
-    },
+    serverInfo: mcpServerInfo(scope, hostScope),
     instructions: `${scopeTitle(scope)} Starlink tracker. ${scopeNotice} ${overrideHint}
 
 ${fleetParagraph}People who install this connector care about Starlink hours, but not at any cost. When presenting connections, show each option's total time and stops next to the nonstop, and recommend a connection only when the extra time is modest for the Starlink gained. Compare coverage ratio (expected Starlink hours / total hours), not leg percentages. Connections are picked from each flight's usual departure times (route history, not the day's published schedule) — say they should be confirmed on the airline's site before booking.
@@ -3474,20 +3564,30 @@ function recordMcpToolCall(
 /**
  * A route tool's live page, read from the same arguments the tool answered:
  * the planner's search for an itinerary, the route page for a pair's
- * flights. One airline's server only; the hub compares airlines and has no
- * such page, and a one-sided search has no pair page.
+ * flights. On the hub, a pair's flights are the hub's own pair page, across
+ * airlines; it has no planner. A one-sided search has no pair page.
  */
 function routeToolLivePage(
   tool: "predict_route_starlink" | "plan_starlink_itinerary" | "search_starlink_flights",
   reader: ScopedReader,
+  getReader: GetReader,
   args: Record<string, unknown>,
   result: ToolResult
 ): LivePage | null {
   if (result.isError) return null;
-  const cfg = scopeCfg(reader.scope);
-  if (!cfg) return null;
   const airports = airportArgs(tool, args, "either");
   if ("content" in airports || !airports.origin || !airports.destination) return null;
+  if (reader.scope === "ALL") {
+    return tool === "plan_starlink_itinerary"
+      ? null
+      : hubRouteLivePage(
+          (code) => getReader(code as Scope),
+          airports.origin.toUpperCase(),
+          airports.destination.toUpperCase()
+        );
+  }
+  const cfg = scopeCfg(reader.scope);
+  if (!cfg) return null;
   if (tool === "plan_starlink_itinerary") {
     const read = typeof args.date === "string" ? readToolDate(args.date) : null;
     const date =
@@ -3660,11 +3760,11 @@ async function runTool(
     }
     case "predict_route_starlink": {
       const answer = toolPredictRouteStarlink(reader, getReader, args);
-      return endWithLivePage(answer, routeToolLivePage(tool, reader, args, answer));
+      return endWithLivePage(answer, routeToolLivePage(tool, reader, getReader, args, answer));
     }
     case "plan_starlink_itinerary": {
       const answer = toolPlanStarlinkItinerary(reader, getReader, args);
-      return endWithLivePage(answer, routeToolLivePage(tool, reader, args, answer));
+      return endWithLivePage(answer, routeToolLivePage(tool, reader, getReader, args, answer));
     }
     case "get_fleet_stats":
       return toolGetFleetStats(reader, hostScope, speed);
@@ -3672,7 +3772,7 @@ async function runTool(
       return toolListStarlinkAircraft(reader, args);
     case "search_starlink_flights": {
       const answer = toolSearchStarlinkFlights(reader, args);
-      return endWithLivePage(answer, routeToolLivePage(tool, reader, args, answer));
+      return endWithLivePage(answer, routeToolLivePage(tool, reader, getReader, args, answer));
     }
     case "get_airline_starlink_status":
       return toolGetAirlineStarlinkStatus(reader, getReader, args);

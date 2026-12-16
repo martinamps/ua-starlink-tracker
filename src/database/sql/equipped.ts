@@ -129,6 +129,9 @@ export interface ShopExitStamp {
   shop_exit_withdrawn_at?: number | null;
   /** When the sheet's listing of a tail we didn't hold as Starlink was noted. */
   sheet_listed_at: number | null;
+  /** When the listing that stands now was noted, where the sheet dropped the
+   * tail and listed it again within the week sheet_listed_at still holds. */
+  sheet_relisted_at?: number | null;
 }
 
 /** "MLB B737-MAX9": the station and family pairs whose exits count. */
@@ -151,7 +154,9 @@ export function shopExitCounts(
   const { shop_exit_at: at, sheet_listed_at: listedAt } = stamp;
   if (at === null || listedAt === null || stamp.shop_exit_withdrawn_at != null) return false;
   if (!SHOP_EXIT_PAIRS.has(`${stamp.shop_exit_station} ${stamp.shop_exit_family}`)) return false;
-  return Math.abs(at - listedAt) <= SHOP_EXIT_LISTING_SECS && at + SHOP_EXIT_STANDS_SECS > nowSec;
+  const near = (t: number | null | undefined) =>
+    t != null && Math.abs(at - t) <= SHOP_EXIT_LISTING_SECS;
+  return (near(listedAt) || near(stamp.sheet_relisted_at)) && at + SHOP_EXIT_STANDS_SECS > nowSec;
 }
 
 /** SQLite's own clock, in unix seconds. */
@@ -164,7 +169,31 @@ export const SQL_NOW = "CAST(strftime('%s', 'now') AS INTEGER)";
  */
 export function shopExitTiedSql(uf: string): string {
   return `${shopExitLineSql(uf)}
-          AND ABS(${uf}.shop_exit_at - ${uf}.sheet_listed_at) <= ${SHOP_EXIT_LISTING_SECS}`;
+          AND ${listingNearExitSql(uf)}`;
+}
+
+/**
+ * SQL over the united_fleet row aliased `uf`: the ferry left within
+ * SHOP_EXIT_LISTING_SECS of the sheet's listing, its first in the week or the
+ * one that stands now. A stranger's early listing, dropped and put back as
+ * the jet leaves the line, is still the listing of that fit: N17413, listed 8
+ * Dec, dropped on the 9th, listed again hours before its 12 Dec ferry, went
+ * uncounted on the first listing's time alone. NULL only where the first is.
+ */
+function listingNearExitSql(uf: string): string {
+  return `(ABS(${uf}.shop_exit_at - ${uf}.sheet_listed_at) <= ${SHOP_EXIT_LISTING_SECS}
+          OR COALESCE(ABS(${uf}.shop_exit_at - ${uf}.sheet_relisted_at) <= ${SHOP_EXIT_LISTING_SECS}, 0))`;
+}
+
+/**
+ * SQL: the listing the exit's account is dated from. The first listing while
+ * the exit ties to it, so a relisting later that week moves no date of an
+ * exit already counted; the relisting only where the exit ties to it alone.
+ */
+function listingNotedSql(uf: string): string {
+  return `CASE WHEN ABS(${uf}.shop_exit_at - ${uf}.sheet_listed_at) <= ${SHOP_EXIT_LISTING_SECS}
+            THEN ${uf}.sheet_listed_at
+            ELSE COALESCE(${uf}.sheet_relisted_at, ${uf}.sheet_listed_at) END`;
 }
 
 /** SQL over the united_fleet row aliased `uf`: its stamp is from a line and type that count (SHOP_EXIT_PAIRS). */
@@ -187,7 +216,7 @@ export function shopExitLineSql(uf: string): string {
  */
 export function likelyTakenBackSql(uf: string): string {
   return `(COALESCE(${uf}.listing_dropped_at >= ${uf}.shop_exit_seen_at, 0)
-          OR COALESCE(ABS(${uf}.shop_exit_at - ${uf}.sheet_listed_at) <= ${SHOP_EXIT_LISTING_SECS}, 0))`;
+          OR COALESCE(${listingNearExitSql(uf)}, 0))`;
 }
 
 /** SQL over the united_fleet row aliased `uf`: a tied stamp whose count stands at `now`. */
@@ -269,7 +298,8 @@ export function shopExitEndedSql(sp: string, now = SQL_NOW): string {
  * (database/shop-exit.ts shopExitTimelineOf), over the listing aliased `sp`:
  *
  * - `shop_exit_counted_at`: when the exit counted it, the later of the
- *   ferry's first sighting and the sheet's listing, the two the count needs.
+ *   ferry's first sighting and the sheet's listing it ties to (the first,
+ *   where both do), the two the count needs.
  *   NULL unless the exit is what counted it: a ferry that was withdrawn never
  *   left; a count that ended before it began never stood; a tail our checks
  *   had already read on Starlink, or had never read at all, was counted on
@@ -288,7 +318,7 @@ export function shopExitEndedSql(sp: string, now = SQL_NOW): string {
  */
 export function shopExitTimelineColumnsSql(sp: string, now = SQL_NOW): string {
   const x = "_sxt";
-  const start = `MAX(${x}.shop_exit_seen_at, ${x}.sheet_listed_at)`;
+  const start = `MAX(${x}.shop_exit_seen_at, ${listingNotedSql(x)})`;
   const readBefore = (where: string, before: string) => `EXISTS (
           SELECT 1 FROM starlink_verification_log _sxv
           WHERE _sxv.tail_number = ${x}.tail_number AND _sxv.airline = ${x}.airline
@@ -308,7 +338,7 @@ export function shopExitTimelineColumnsSql(sp: string, now = SQL_NOW): string {
         AND _sxs.shop_exit_seen_at IS NOT NULL
         AND _sxc.tail_number = _sxs.tail_number AND _sxc.airline = _sxs.airline
         AND ${UNITED_STARLINK_READ_WHERE}
-        AND _sxc.checked_at >= MAX(_sxs.shop_exit_seen_at, _sxs.sheet_listed_at)
+        AND _sxc.checked_at >= MAX(_sxs.shop_exit_seen_at, ${listingNotedSql("_sxs")})
     ) AS shop_exit_confirmed_at`;
 }
 

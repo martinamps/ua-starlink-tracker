@@ -16,6 +16,7 @@ import { SITES } from "../src/airlines/registry";
 import { ANSWER_TONES } from "../src/client/flight-answer";
 import {
   answerKind,
+  answerViewLine,
   checkAnyKind,
   planFound,
   rowKind,
@@ -35,6 +36,7 @@ import {
   normalizePlanVia,
   normalizeRouteLineAction,
   normalizeRouteLineAnswer,
+  normalizeRouteLineMiss,
   normalizeScreenWidth,
 } from "../src/observability/metrics";
 import {
@@ -45,6 +47,7 @@ import {
   HOME_STEP_WORDS,
   ROUTE_LINE_ACTIONS,
   ROUTE_LINE_ANSWERS,
+  ROUTE_LINE_MISSES,
   SCREEN_WIDTHS,
 } from "../src/observability/view-words";
 import { API_RATE_LIMIT, createApp } from "../src/server/app";
@@ -171,6 +174,42 @@ describe("the words", () => {
     for (const bad of [null, undefined, "", "Shown", "constructor", "no "]) {
       expect(normalizeRouteLineAction(bad)).toBeNull();
       expect(normalizeRouteLineAnswer(bad)).toBeNull();
+    }
+  });
+
+  test("a dated no or odds answer with no route line says why, as one of the reason words", () => {
+    for (const reason of ROUTE_LINE_MISSES) {
+      expect(normalizeRouteLineMiss(reason)).toBe(reason);
+      for (const answer of ["no", "likely"] as const) {
+        const line = answerViewLine(answer, reason);
+        expect(line).toBe(`answer ${answer} ${reason}`);
+        expect(readViewLine(line)).toEqual({
+          counter: COUNTERS.FLIGHT_ANSWER_VIEW,
+          tags: { answer, reason },
+        });
+      }
+    }
+    // A line drawn, or an answer of another kind, sends the two words it always did.
+    expect(answerViewLine("no")).toBe("answer no");
+    expect(answerViewLine("likely")).toBe("answer likely");
+    expect(answerViewLine("yes", "passed")).toBe("answer yes");
+    expect(answerViewLine("unknown", "passed")).toBe("answer unknown");
+    for (const bad of [
+      "answer yes passed",
+      "answer unknown passed",
+      "answer not_found far",
+      "nodate no passed",
+      "recent likely none_likely",
+      "answer no shown",
+      "answer no Passed",
+      "answer no constructor",
+      "answer no passed far",
+      "answer no  passed",
+    ]) {
+      expect(readViewLine(bad), bad).toBeNull();
+    }
+    for (const bad of [null, undefined, "", "Passed", "constructor", "passed ", "reason"]) {
+      expect(normalizeRouteLineMiss(bad)).toBeNull();
     }
   });
 
@@ -333,6 +372,9 @@ describe("the words", () => {
     }
     for (const word of Object.keys(ANSWER_LINE_SURFACES)) {
       for (const kind of ANSWER_KINDS) expect(`${word} ${kind}`.length).toBeLessThanOrEqual(16);
+    }
+    for (const reason of ROUTE_LINE_MISSES) {
+      expect(answerViewLine("likely", reason).length).toBeLessThanOrEqual(MAX_VIEW_LINE);
     }
     for (const part of FLEET_PARTS) {
       for (const screen of SCREEN_WIDTHS) {

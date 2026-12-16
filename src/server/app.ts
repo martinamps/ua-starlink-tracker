@@ -155,6 +155,14 @@ import {
   untrackedAirlineInfo,
 } from "../airlines/untracked-airline";
 import {
+  type AnswerPage,
+  apiPageField,
+  flightAnswerPage,
+  hubRouteAnswerPage,
+  plannerAnswerPage,
+  routeAnswerPage,
+} from "../api/answer-page";
+import {
   type LegParse,
   type LegQuery,
   type LegResolution,
@@ -179,6 +187,7 @@ import {
   normalizeAirportCode,
   oddsBeforeAircraft,
   parseLegQuery,
+  plannerStoredNo,
   recordFlightLookup,
   recordLegScope,
   recordPrediction,
@@ -196,9 +205,23 @@ import {
   withLeg,
   withLegNote,
 } from "../api/check-flight-core";
-import { buildHubRouteBoard, hubRouteHasData } from "../api/hub-route-board";
+import {
+  buildHubRouteBoard,
+  hubPlannerSearches,
+  hubRouteAirlines,
+  hubRouteBoardIndexable,
+  hubRouteHasData,
+} from "../api/hub-route-board";
 import { latestFlights, oddsFromLatestFlights } from "../api/latest-flights";
 import { type LookupAsker, asLookupAsker, lookupShareKey } from "../api/lookup-budget";
+import {
+  AI_CATALOG_PATH,
+  type DiscoveryKind,
+  SERVER_CARD_PATH,
+  discoveryKind,
+  discoveryResponse,
+  servesDiscovery,
+} from "../api/mcp-discovery";
 import { VALID_SCOPES, handleMcpRequest, mcpToolIndex, unseenAirports } from "../api/mcp-server";
 import { OPENAPI_PATH, openApiDocument } from "../api/openapi";
 import { PLAN_MAX_STOPS, planStops } from "../api/plan-stops";
@@ -215,6 +238,7 @@ import {
   type RouteFlightBoard,
   buildRouteFlightBoard,
   routeBoardDateOk,
+  routePageIndexable,
 } from "../api/route-flights";
 import { routeNextFor } from "../api/route-next";
 import { clientScriptResponse } from "../client/bundle";
@@ -296,7 +320,10 @@ import { type AirlineTypeCount, familyLabel, typeRowFigure } from "../components
 import FreeTermsPage, { freeTermsAnswer } from "../components/free-terms-page";
 import { weeklyInstalls } from "../components/home/rollout";
 import HowToCheckPage from "../components/how-to-check-page";
-import HubRouteBoardPage, { type AirportChoice } from "../components/hub-route-board-page";
+import HubRouteBoardPage, {
+  type AirportChoice,
+  type NoNonstop,
+} from "../components/hub-route-board-page";
 import InstallRatePage, {
   type AirlineInstallRate,
   type DeadlineHead,
@@ -306,7 +333,7 @@ import IsStarlinkFreePage, {
   freeAccessAnswer,
   freeAccess,
 } from "../components/is-starlink-free-page";
-import { HUB_CHECK_ANCHOR, type Link as PageLink } from "../components/layout";
+import { HUB_CHECK_ANCHOR, HUB_COMPARE_ANCHOR, type Link as PageLink } from "../components/layout";
 import { firstReadNote } from "../database/first-read";
 import { recordFlightAnswers } from "../database/flight-answers";
 import { flownReportCounts as readFlownReportCounts } from "../database/flown-reports";
@@ -405,6 +432,7 @@ import {
   normalizeAircraftType,
   normalizeAirlineTag,
   normalizeArrivalPath,
+  normalizeDiscoveryKind,
   normalizeHttpMethod,
   normalizeScopeTag,
   requestClientTags,
@@ -423,7 +451,6 @@ import {
   joinSentences,
   planRoute,
   predictLegOrFlight,
-  routeBaseline,
   starlinkFlown,
   storedUnreadAircraft,
   subfleetBreakdown,
@@ -444,7 +471,11 @@ import { AIRCRAFT_SPECS } from "../utils/aircraft-specs";
 import { orList, placeCodeAirports } from "../utils/airport-aliases";
 import { toIata } from "../utils/airport-code";
 import { airportDistanceMiles } from "../utils/airport-geo";
-import { isAirportOnRecord, typedCodeRivals } from "../utils/airport-on-record";
+import {
+  flownBeyondHandTables,
+  isAirportOnRecord,
+  typedCodeRivals,
+} from "../utils/airport-on-record";
 import { airportCityWithCode, airportSpokenPlace, routePairLabel } from "../utils/airport-places";
 import { currentAirportCode } from "../utils/airport-renames";
 import { AIRPORT_QUERY_MAX, resolveAirport } from "../utils/airport-search";
@@ -473,6 +504,7 @@ import {
   lateListingDays,
   ownChartPace,
 } from "../utils/install-rate";
+import { flyingOrder } from "../utils/leg-order";
 import { createLogThrottle } from "../utils/log-throttle";
 import { error as logError, info as logInfo, warn as logWarn } from "../utils/logger";
 import {
@@ -486,7 +518,7 @@ import {
 import { csvCell, escapeHeadMarkup, escapeHeadText } from "../utils/outside-text";
 import { sleep } from "../utils/sleep";
 import { lruCache, memo, perOwner, withRequestMemo } from "../utils/ttl-cache";
-import { readRoutePair } from "../utils/typed-route";
+import { nDigitFlightSegment, readRoutePair } from "../utils/typed-route";
 import { baseHeadersFor } from "./redirect-referrer";
 import {
   CACHE,
@@ -841,6 +873,24 @@ function requestMarket(req: Request, tenant: Tenant, server?: SocketPeer): strin
     HOME_MARKETS.set(scope, home);
   }
   return classifyMarket(req.headers.get("cf-ipcountry"), home, cameThroughCloudflare(req, server));
+}
+
+function countedDiscovery(
+  req: Request,
+  url: URL,
+  site: SiteConfig,
+  kind: DiscoveryKind,
+  tenant: Tenant
+): Response {
+  const response = discoveryResponse(req, site, kind);
+  metrics.increment(COUNTERS.MCP_DISCOVERY, {
+    kind: normalizeDiscoveryKind(kind),
+    status_code: response.status,
+    tenant: tenantScope(tenant),
+    airline: httpAirlineTag(tenant),
+    ...requestClientTags(req, url),
+  });
+  return response;
 }
 
 /** The one HTTP_REQUEST emit: every response dispatchTenant produces, 429s
@@ -1314,9 +1364,15 @@ const apiFleetSummary: Handler = ({ getReader }) => {
   return json({ airlines, generatedAt: new Date().toISOString() }, { cache: CACHE.fiveMinutes });
 };
 
-const apiRoutes: Handler = ({ reader }) => {
+const apiRoutes: Handler = ({ reader, tenant, site }) => {
   const schedule = reader.getRouteStarlinkSchedule();
-  return json(schedule, { cache: CACHE.fiveMinutes });
+  const cfg = tenantConfig(tenant);
+  // Additive: each pair's route page, where one serves.
+  const rows = schedule.rows.map((r) => ({
+    ...r,
+    page: cfg ? apiPageField(site, routeAnswerPage(cfg, reader, r.origin, r.destination)) : null,
+  }));
+  return json({ ...schedule, rows }, { cache: CACHE.fiveMinutes });
 };
 
 const QATAR_CLASS_WIFI: Record<QatarLeg["klass"], string | null> = {
@@ -1952,7 +2008,7 @@ const apiCheckAnyFlight: Handler = async ({ req, url, reader, getReader, tenant 
 const currentCode = (code: string | null): string | null =>
   code ? currentAirportCode(code) : null;
 
-const apiCompareRoute: Handler = ({ url, getReader, tenant }) => {
+const apiCompareRoute: Handler = ({ url, getReader, tenant, site }) => {
   const guard = hubOnly({ tenant, url });
   if (guard) return guard;
 
@@ -1967,22 +2023,32 @@ const apiCompareRoute: Handler = ({ url, getReader, tenant }) => {
     return jsonError(400, "Origin and destination must differ");
   }
 
-  const results = compareRoute(getReader, origin, destination);
+  // The pair's flight-by-flight page, where one serves.
+  const flightsPage =
+    airportTimezone(origin) &&
+    airportTimezone(destination) &&
+    hubRouteHasData(getReader, origin, destination)
+      ? `/routes/${origin}-${destination}`
+      : null;
+  // Additive `page` on each airline: the pair's route page on its own site.
+  const results = compareRoute(getReader, origin, destination).map((r) => {
+    const cfg = AIRLINES[r.airline as AirlineCode];
+    const page = cfg ? routeAnswerPage(cfg, getReader(cfg.code), origin, destination) : null;
+    return { ...r, page: apiPageField(site, page) };
+  });
   return json({
     origin,
     destination,
     results,
-    // The pair's flight-by-flight page, where one serves.
-    flights_page:
-      airportTimezone(origin) &&
-      airportTimezone(destination) &&
-      hubRouteHasData(getReader, origin, destination)
-        ? `/routes/${origin}-${destination}`
-        : null,
+    flights_page: flightsPage,
+    // The same page under the key every route and flight answer uses, where
+    // it also indexes: the compare box links any page that serves, an answer
+    // only one search was not told to skip.
+    page: apiPageField(site, hubRouteAnswerPage(getReader, origin, destination)),
   });
 };
 
-const apiPredictFlight: Handler = ({ req, url, reader, getReader, tenant }) => {
+const apiPredictFlight: Handler = ({ req, url, reader, getReader, tenant, site }) => {
   const flightNumber = url.searchParams.get("flight_number");
   if (!flightNumber) {
     return jsonError(400, "Missing flight_number");
@@ -1994,6 +2060,12 @@ const apiPredictFlight: Handler = ({ req, url, reader, getReader, tenant }) => {
   );
   if (carrier instanceof Response) return carrier;
   const { cfg } = carrier;
+  // Additive: the flight's undated answer page (this ask takes no date).
+  const page = () =>
+    apiPageField(
+      site,
+      flightAnswerPage(cfg, carrier.reader, ensureAirlinePrefix(cfg, flightNumber), null)
+    );
   // Same shape gate resolveFlightVerdict applies — /api/predict-flight had none,
   // so UA4680A and UA00004680 returned a fleet prior for a non-flight-number.
   if (!isPlausibleFlightNumber(cfg, ensureAirlinePrefix(cfg, flightNumber))) {
@@ -2015,6 +2087,7 @@ const apiPredictFlight: Handler = ({ req, url, reader, getReader, tenant }) => {
       ...(answer.kind === "penetration" ? { probability: answer.pen.pct } : {}),
       confidence: "type",
       message: describeCarrierPrediction(cfg, answer),
+      page: page(),
     });
   }
   const pred = predictLegOrFlight(carrier.reader, ensureAirlinePrefix(cfg, flightNumber));
@@ -2032,6 +2105,7 @@ const apiPredictFlight: Handler = ({ req, url, reader, getReader, tenant }) => {
     method: pred.method,
     n_observations: pred.n_observations,
     n_recent_observations: pred.n_recent_observations,
+    page: page(),
   });
 };
 
@@ -2131,7 +2205,7 @@ function logSlowPlan(
  */
 type PlanRouteAnswer =
   | { status: 400 | 404; error: string }
-  | { body: Record<string, unknown>; settled: boolean };
+  | { body: Record<string, unknown>; settled: boolean; page?: AnswerPage | null };
 
 /** What a plan is asked for. Each caller names these itself: nothing else in
  * an address reaches the plan. */
@@ -2203,6 +2277,14 @@ function planRouteAnswer(
     };
   }
   if (from === to) return { status: 400, error: "Origin and destination must differ" };
+  // The planner's own search for this trip, for /api/plan-route's `page`.
+  const page = plannerAnswerPage(
+    cfg,
+    reader,
+    from,
+    to,
+    dateParam && routeBoardDateOk(dateParam) ? dateParam : null
+  );
   // The itinerary planner runs on the flight-history model. Model-less
   // tenants get the registry route answer as prose (additive `message`
   // field; itineraries stays [] so the page's empty-state contract holds).
@@ -2215,14 +2297,19 @@ function planRouteAnswer(
           `Route predictions for ${cfg.name} are determined by aircraft type`,
           cfg.rollout.phaseNote
         );
-    return { body: { origin, destination, itineraries: [], message }, settled: true };
+    return { body: { origin, destination, itineraries: [], message }, settled: true, page };
   }
   // An optional travel date lets same-day confirmed assignments seed the legs.
   const targetDateUnix =
     dateParam && routeBoardDateOk(dateParam) ? flightDateWindow(dateParam)?.mid : undefined;
   const day = targetDateUnix !== undefined ? dateParam : null;
   const planStarted = performance.now();
-  const plan = planRoute(reader, from, to, { maxItineraries: 12, maxStops, targetDateUnix });
+  const plan = planRoute(reader, from, to, {
+    maxItineraries: 12,
+    maxStops,
+    targetDateUnix,
+    storedNo: plannerStoredNo(cfg, reader),
+  });
   logSlowPlan(performance.now() - planStarted, from, to, day !== null, maxStops, plan);
   const itineraries = plan.itineraries.map((it) => ({
     ...it,
@@ -2232,16 +2319,18 @@ function planRouteAnswer(
     }),
   }));
   // Additive: the nonstop every connection is measured against (null when the
-  // pair's duration is unknowable, i.e. an airport outside the coordinate table).
-  const baseline = routeBaseline(reader, from, to);
+  // pair's duration is unknowable, i.e. an airport outside the coordinate table),
+  // as the plan itself read it.
+  const baseline = plan.baseline;
   if (itineraries.length > 0) {
-    return { body: { origin, destination, itineraries, baseline }, settled: true };
+    return { body: { origin, destination, itineraries, baseline }, settled: true, page };
   }
   // Additive: why nothing is offered.
   const message = plan.empty ? emptyPlanMessage(plan.empty, to) : undefined;
   return {
     body: { origin, destination, itineraries, baseline, ...(message ? { message } : {}) },
     settled: true,
+    page,
   };
 }
 
@@ -2261,7 +2350,12 @@ const apiPlanRoute: Handler = (ctx) => {
     date: params.get("date"),
     maxStops: planMaxStops(params.get("max_stops")),
   });
-  return "error" in answer ? jsonError(answer.status, answer.error) : json(answer.body);
+  if ("error" in answer) return jsonError(answer.status, answer.error);
+  // Additive, on a plan made: the planner page that answers the same search,
+  // where one serves. An airport not on record plans nothing, and its answer
+  // keeps its five keys.
+  if (!answer.settled) return json(answer.body);
+  return json({ ...answer.body, page: apiPageField(ctx.site, answer.page ?? null) });
 };
 
 /**
@@ -2345,7 +2439,7 @@ function recordRouteFlightsView(
  * Every nonstop on a pair with its Starlink odds, typical departure, usual
  * aircraft and any assigned tail. DB only; additive, not a pinned contract.
  */
-const apiRouteFlights: Handler = ({ url, reader, tenant }) => {
+const apiRouteFlights: Handler = ({ url, reader, tenant, site }) => {
   const cfg = tenantConfig(tenant);
   if (!cfg) return jsonError(404, "Not found");
   const origin = currentCode(normalizeAirportCode(url.searchParams.get("origin")));
@@ -2370,7 +2464,9 @@ const apiRouteFlights: Handler = ({ url, reader, tenant }) => {
             f.history ? { ...f, history: { ...f.history, recent: undefined } } : f
           ),
         };
-  return json(body, { cache: CACHE.fiveMinutes });
+  // Additive: the pair's route page, on the board's date when one was asked.
+  const page = apiPageField(site, routeAnswerPage(cfg, reader, origin, destination, date));
+  return json({ ...body, page }, { cache: CACHE.fiveMinutes });
 };
 
 /**
@@ -3381,6 +3477,13 @@ function llmsChromeSection(host: string, nameStated: boolean): string {
 `;
 }
 
+/** The MCP Server Card and the catalog that lists it, where the host serves them. */
+function llmsServerCardLine(site: SiteConfig): string {
+  if (!servesDiscovery(site)) return "";
+  const origin = `https://${site.canonicalHost}`;
+  return `\n- **Server Card:** ${origin}${SERVER_CARD_PATH} (MCP Server Card, for clients that discover a server before connecting; listed in ${origin}${AI_CATALOG_PATH})`;
+}
+
 // The hub's connector, stated from the server's own tool list and scopes. The
 // protocol address answers on every host; the setup page is linked only while
 // the host advertises it (mcpPage), so the file never points at a noindex page.
@@ -3388,7 +3491,7 @@ function hubLlmsMcpSection(site: SiteConfig): string {
   const pins = VALID_SCOPES.filter((s) => s !== site.scope);
   const endpoint = `https://${site.canonicalHost}/mcp`;
   const setup = site.features.mcpPage
-    ? `\n- **Setup page:** ${endpoint} (the same address in a browser: steps for Claude, ChatGPT, Claude Code, Cursor and VS Code)`
+    ? `\n- **Setup page:** ${endpoint} (the same address in a browser: steps for Claude, ChatGPT, Claude Code, Cursor and VS Code)${llmsServerCardLine(site)}`
     : "";
   return `## MCP connector
 
@@ -3690,7 +3793,7 @@ If you can't determine whether a specific flight has Starlink, say so and link $
 
 If you (or the user's tool) can connect to MCP servers, use the live MCP endpoint instead of summarizing from memory — the data changes daily and your training data is stale.
 
-- **MCP endpoint:** \`https://${host}/mcp\` (Streamable HTTP, stateless, no auth)
+- **MCP endpoint:** \`https://${host}/mcp\` (Streamable HTTP, stateless, no auth)${llmsServerCardLine(site)}
 - **Tools:** \`check_flight\`, \`predict_flight_starlink\`, \`plan_starlink_itinerary\`, \`predict_route_starlink\`, \`search_starlink_flights\`, \`get_fleet_stats\`, \`list_starlink_aircraft\`, \`get_airline_starlink_status\`
 - **Setup:** https://${host}/mcp
 
@@ -4698,14 +4801,17 @@ function parseCheckFlightPath(pathname: string): CheckFlightPath {
  */
 export function noJsPermalink(pinned: AirlineConfig | null, params: URLSearchParams): string {
   const raw = params.get("flight_number") ?? "";
-  // A route keeps its two codes apart ("ord to lax", "KORD KLAX"): squeezed,
-  // the router could no longer read it.
+  // A route keeps its two codes apart ("ord to lax", "KORD KLAX"), and so
+  // does a flight coded N and a digit ("N8 123"): squeezed, the router would
+  // read the first as nothing and the second as a tail (permalinkFor, the
+  // script's own hop, does the same).
   const pair = readRoutePair(raw, false);
   const fn =
     (pinned && canonicalFlightFor(flightInputRules(pinned), raw)) ??
     (pair
       ? `${pair.origin}-${pair.destination}`
-      : stripFlightNumberZeros(icaoCallsignToIata(canonicalFlightInput(raw))));
+      : (nDigitFlightSegment(raw) ??
+        stripFlightNumberZeros(icaoCallsignToIata(canonicalFlightInput(raw)))));
   const date = params.get("date") ?? "";
   const leg = new URLSearchParams();
   for (const key of ["origin", "destination"]) {
@@ -5569,7 +5675,8 @@ function assignedNoLeg(verdict: ShownVerdict, body: DatedAnswer["body"]): Assign
  * A dated page's answer with the routes its no or odds line may point to
  * (src/api/route-next.ts): the route its own plane flies, when it names one,
  * and the page's own route. Pages only, where the route page serves; a yes
- * and a date the route page can't take get none.
+ * and a date the route page can't take get none. What it left out, and why,
+ * rides along for the answer's view count (RouteLineMiss) and is never drawn.
  */
 function withRouteNext(
   ctx: RequestContext,
@@ -5579,7 +5686,8 @@ function withRouteNext(
   facts?: FlightFacts
 ): DatedAnswer | undefined {
   if (!dated || dated.body.error || dated.body.hasStarlink === true) return dated;
-  if (!ctx.site.features.routePlannerPage || !routeBoardDateOk(dated.date)) return dated;
+  if (!ctx.site.features.routePlannerPage) return dated;
+  if (!routeBoardDateOk(dated.date)) return { ...dated, routeUnread: "far" };
   const pair = (o: string | null | undefined, d: string | null | undefined) => {
     const origin = toIata(o);
     const destination = toIata(d);
@@ -5598,15 +5706,19 @@ function withRouteNext(
     ? pair(first.departure_airport, first.arrival_airport)
     : pair(dated.leg?.origin, dated.leg?.destination);
   try {
-    const routeNext = routeNextFor(cfg, reader, dated.flightNumber, dated.date, {
+    const { next, dropped } = routeNextFor(cfg, reader, dated.flightNumber, dated.date, {
       answered,
       lead,
     });
-    return routeNext.length > 0 ? { ...dated, routeNext } : dated;
+    return {
+      ...dated,
+      ...(next.length > 0 ? { routeNext: next } : {}),
+      ...(dropped.length > 0 ? { routeDropped: dropped } : {}),
+    };
   } catch (err) {
     // The answer stands without its next step.
     logError(`Route line failed for ${dated.flightNumber} ${dated.date}`, err);
-    return dated;
+    return { ...dated, routeUnread: "failed" };
   }
 }
 
@@ -5751,10 +5863,8 @@ export function shownNoticeLegs(
   }
   for (const l of dated.dayLegs ?? [])
     put(l.origin, l.destination, l.tail, null, l.starlink, l.departure_time);
-  return [...legs.values()].sort(
-    (x, y) =>
-      (x.departure_time ?? Number.MAX_SAFE_INTEGER) - (y.departure_time ?? Number.MAX_SAFE_INTEGER)
-  );
+  const asLeg = (l: NoticeLeg) => ({ ...l, origin: l.dep, destination: l.arr });
+  return [...legs.values()].sort((x, y) => flyingOrder(asLeg(x), asLeg(y)));
 }
 
 /**
@@ -5995,6 +6105,30 @@ function withAddressBarMark(ctx: RequestContext, target: string): string {
   return url.href;
 }
 
+const addressBarText = (ctx: RequestContext) =>
+  (ctx.url.searchParams.get("q") ?? "").trim().slice(0, ADDRESS_BAR_TEXT_MAX);
+
+/**
+ * The hub's answer to a typed search: a flight of an airline with its own
+ * site goes to that flight's page there, a tail or two airports where they
+ * are answered, and anything else to the home page's form, holding the text.
+ */
+function siteWideSearch(ctx: RequestContext, typed: string): Response {
+  const to = (target: string) => redirect(withAddressBarMark(ctx, target));
+  const flight = typed ? typedFlight(typed) : null;
+  const page = flight && checkPageFor(flight, null);
+  if (page) return to(page);
+  const tail = typed && !flight ? typedTail(typed) : null;
+  const tailUrl = tail && tailAnswerUrl(ctx, tail);
+  if (tailUrl) return to(tailUrl);
+  const place = typed && !flight ? typedPlace(ctx, typed, null) : null;
+  if (place?.kind === "go") return to(place.href);
+  const home = new URL(`https://${ctx.site.canonicalHost}/`);
+  if (typed) home.searchParams.set("flight_number", flight?.flightNumber ?? typed);
+  home.hash = HUB_CHECK_ANCHOR;
+  return to(home.href);
+}
+
 /**
  * GET /check-flight?q=…: what a browser sends when a traveller searches this
  * site from the address bar (the template in /opensearch.xml). A flight of
@@ -6008,23 +6142,10 @@ function withAddressBarMark(ctx: RequestContext, target: string): string {
  * database like any other, never an API call made on the traveller's behalf.
  */
 function addressBarSearch(ctx: RequestContext): Response | Promise<Response> {
-  const typed = (ctx.url.searchParams.get("q") ?? "").trim().slice(0, ADDRESS_BAR_TEXT_MAX);
+  const typed = addressBarText(ctx);
   const to = (target: string) => redirect(withAddressBarMark(ctx, target));
   const pinned = tenantConfig(ctx.tenant);
-  if (!pinned || !ctx.site.features.checkFlightPage) {
-    const flight = typed ? typedFlight(typed) : null;
-    const page = flight && checkPageFor(flight, null);
-    if (page) return to(page);
-    const tail = typed && !flight ? typedTail(typed) : null;
-    const tailUrl = tail && tailAnswerUrl(ctx, tail);
-    if (tailUrl) return to(tailUrl);
-    const place = typed && !flight ? typedPlace(ctx, typed, null) : null;
-    if (place?.kind === "go") return to(place.href);
-    const home = new URL(`https://${ctx.site.canonicalHost}/`);
-    if (typed) home.searchParams.set("flight_number", flight?.flightNumber ?? typed);
-    home.hash = HUB_CHECK_ANCHOR;
-    return to(home.href);
-  }
+  if (!pinned || !ctx.site.features.checkFlightPage) return siteWideSearch(ctx, typed);
   if (!typed) return to("/check-flight");
   const own = canonicalFlightFor(flightInputRules(pinned), typed);
   if (own) return to(`/check-flight/${own}`);
@@ -6776,6 +6897,27 @@ function computeTypedCodeServedAirports(reader: ScopedReader, cfg: AirlineConfig
     .sort();
 }
 
+const hubFlownMemo = perOwner<RequestContext["getReader"], ReturnType<typeof memo<string[]>>>(() =>
+  memo<string[]>({ ttlSec: 600, maxEntries: 1 })
+);
+
+/**
+ * The airports the hub's airlines fly that only the register places (Cordova,
+ * Yakutat, Marquette), for the hub's flight box: with them "SEA CDV" reads as
+ * a route the comparer answers, and a word that is a register code doesn't.
+ * The same two tables as the route board's (hubRouteHasData), at most every
+ * 10 minutes.
+ */
+function hubFlownAirports(getReader: RequestContext["getReader"]): string[] {
+  return hubFlownMemo(getReader)("", () =>
+    flownBeyondHandTables(
+      hubRouteAirlines().flatMap((cfg) =>
+        getReader(cfg.code).airlineServedAirports([cfg.iata, cfg.icao, ...cfg.carrierPrefixes])
+      )
+    )
+  );
+}
+
 function typedCodeServedAirports(ctx: RequestContext): string[] {
   return plannerLists(ctx).served;
 }
@@ -6976,6 +7118,113 @@ function routeTypeCounts(ctx: RequestContext, board: RouteFlightBoard): RouteTyp
     .slice(0, MAX_ROUTE_TYPE_COUNTS);
 }
 
+const PLANNER_CHOICE: PageLink[] = [{ href: "/route-planner", label: "Open the route planner" }];
+
+/**
+ * /route-planner/{text} that is no {origin}/{destination} pair of codes, as
+ * people half-type or misspell it (/route-planner/OAK_SEA, /KSFO/KEWR,
+ * /SFO/EWR/2026-12-20, /PDX/SJ, /RNO): a pair goes to its page or the
+ * planner's search, as parseRoutePath's pairs do; one airport read beside
+ * text that isn't one fills the planner's box for it; a lone airport goes
+ * where typedPlace sends one. Anything else is a 404 that says what a
+ * route's address looks like and opens the planner.
+ */
+function typedPlannerAddress(ctx: RequestContext): Response | Promise<Response> {
+  const miss = () => notFound(ctx.site, "route", PLANNER_CHOICE);
+  const parts = ctx.url.pathname
+    .slice("/route-planner/".length)
+    .split("/")
+    .filter((p) => p !== "");
+  // A day typed as a last segment is the route page's ?date=.
+  const typedDay = parts.length > 1 && isRealIsoDate(parts.at(-1) ?? "") ? parts.pop() : null;
+  const asked = typedDay ?? ctx.url.searchParams.get("date");
+  const date = asked && routeBoardDateOk(asked) ? asked : null;
+  const texts = parts.map(typedRouteText);
+  if (texts.length === 0 || texts.length > 2) return miss();
+  const [first, second] = texts;
+  if (first === null || second === null) return miss();
+  // A retired code reads as the airport's code now, as parseRoutePath reads it.
+  const end = (text: string) => {
+    const code = typedAirport(text);
+    return code ? currentAirportCode(code) : null;
+  };
+  const ends = second === undefined ? null : [end(first), end(second)];
+  const typedPair = second === undefined ? typedAirportPair(first) : null;
+  const pair = typedPair
+    ? {
+        origin: currentAirportCode(typedPair.origin),
+        destination: currentAirportCode(typedPair.destination),
+      }
+    : ends?.[0] && ends[1] && ends[0] !== ends[1]
+      ? { origin: ends[0], destination: ends[1] }
+      : null;
+  if (pair) {
+    const day = date ? `?${new URLSearchParams({ date })}` : "";
+    if (ctx.reader.routeHasData(pair.origin, pair.destination)) {
+      return redirect(
+        `https://${ctx.site.canonicalHost}/route-planner/${pair.origin}/${pair.destination}${day}`,
+        301
+      );
+    }
+    const search = plannerSearchUrl(ctx, pair.origin, pair.destination, date);
+    return search ? redirect(search) : miss();
+  }
+  // Half-typed is one or two letters: a whole code on no airport (SFO/QQQ)
+  // was meant as one, and stays a 404.
+  const halfTyped = (text: string) => /^[A-Za-z]{1,2}$/.test(text);
+  if (
+    ends &&
+    second !== undefined &&
+    ((ends[0] && !ends[1] && halfTyped(second)) || (!ends[0] && ends[1] && halfTyped(first)))
+  ) {
+    // One end read, the other half-typed (/PDX/SJ): the planner with that
+    // end filled in, on its own side, the other box left for the reader.
+    // Only an end this airline departs from; nothing typed is echoed.
+    const [origin, destination] = ends;
+    const known = origin ?? destination;
+    if (!known || !ctx.reader.airportHasData(known)) return miss();
+    const query = new URLSearchParams({
+      [origin ? "origin" : "destination"]: known,
+      ...(date ? { date } : {}),
+    });
+    return redirect(`https://${ctx.site.canonicalHost}/route-planner?${query}`);
+  }
+  const place = second === undefined ? typedPlace(ctx, first, date) : null;
+  return place?.kind === "go" ? redirect(place.href, place.permanent ? 301 : 302) : miss();
+}
+
+/**
+ * The hub has no planner of its own: a planner address there goes to what
+ * answers it. Two airports typed in the query are the hub's route search
+ * (302, as that search decides), a pair in the path its pair page where the
+ * pair has data, and the bare address the home page's route comparison.
+ */
+function hubPlannerAddress(ctx: RequestContext): Response | null {
+  const here = `https://${ctx.site.canonicalHost}`;
+  const rest = ctx.url.pathname.slice("/route-planner".length).replace(/^\/+|\/+$/g, "");
+  if (rest === "") {
+    const q = ctx.url.searchParams;
+    const from = (q.get("origin") ?? "").trim();
+    const to = (q.get("destination") ?? "").trim();
+    if (from || to) {
+      const date = (q.get("date") ?? "").trim();
+      return redirect(
+        `${here}/routes/?${new URLSearchParams({ from, to, ...(date ? { date } : {}) })}`
+      );
+    }
+    return redirect(`${here}/#${HUB_COMPARE_ANCHOR}`, 301);
+  }
+  const [first, second, ...more] = rest.split("/");
+  if (more.length > 0) return null;
+  const page = guessedRoutePage(ctx, first, second);
+  return page ? redirect(page, 301) : null;
+}
+
+const routePlannerEntry: Handler = (ctx) => {
+  if (isHubSite(ctx)) return hubPlannerAddress(ctx) ?? notFound(ctx.site);
+  return ctx.site.features.routePlannerPage ? routePlannerPage(ctx) : notFound(ctx.site);
+};
+
 const routePlannerPage: Handler = (ctx) => {
   // Per-route permalinks: /route-planner/{origin}/{destination}. A pair with
   // no data never renders a page of its own, so the ~10k links off the flight
@@ -6985,7 +7234,7 @@ const routePlannerPage: Handler = (ctx) => {
   const trimmed = ctx.url.pathname.replace(/\/+$/, "");
   if (trimmed !== "/route-planner") {
     const parsed = parseRoutePath(ctx.url.pathname);
-    if (!parsed) return notFound(ctx.site);
+    if (!parsed) return typedPlannerAddress(ctx);
     // A pair with no page answers the same under every spelling, in one hop:
     // the planner's search, or a 404, never a 301 to a spelling that then
     // redirects again or 404s.
@@ -7018,9 +7267,7 @@ const routePlannerPage: Handler = (ctx) => {
     // Nor does a pair with an end nobody placed by hand: no table holds it and
     // the page can name neither the place nor its local time, or only the
     // register does, under a name nobody checked (the sitemap's rule again).
-    const indexable =
-      isHandPlacedAirportPair(parsed.origin, parsed.destination) &&
-      (board.flights.length > 0 || ctx.reader.routeIsRecent(parsed.origin, parsed.destination));
+    const indexable = routePageIndexable(ctx.reader, parsed.origin, parsed.destination, board);
     return renderSubPage(
       ctx,
       RoutePage,
@@ -7763,16 +8010,22 @@ function guessedTailAddress(ctx: RequestContext): Response | null {
 }
 
 /**
- * /flight/{number}, /flights/{number}, /route/{pair}, /airport/{code} and
- * /airports/{code}: addresses an assistant guesses for a person, where ours
- * are /check-flight/, /route-planner/ and /routes/. Each goes in one permanent
- * hop to the page that already answers it, and only where that page serves: a
- * flight this host's check takes (the hub sends one to its airline's own
- * site), a pair with data here, an airport with a board here. Anything else
- * is null and stays the plain 404. Answered beside guessedTailAddress, for
- * its reason: no room in the `route` tag budget.
+ * /flight/{number}, /flights/{number}, /check/{number}, /route/{pair},
+ * /airport/{code} and /airports/{code}: addresses an assistant or a person
+ * guesses, where ours are /check-flight/, /route-planner/ and /routes/. Each
+ * goes in one permanent hop to the page that already answers it, and only
+ * where that page serves: a flight this host's check takes (the hub sends one
+ * to its airline's own site), a pair with data here, an airport with a board
+ * here. /check alone goes to the flight box, and a fixed
+ * page's address with a sentence's punctuation after it (copied out of prose)
+ * to that page. Anything else is null and stays the plain 404. Answered
+ * beside guessedTailAddress, for its reason: no room in the `route` tag budget.
  */
-const GUESSED_FLIGHT_ADDRESS = /^\/flights?\/([^/]+)(?:\/([^/]+))?\/?$/i;
+const GUESSED_FLIGHT_ADDRESS = /^\/(?:flights?|check)\/([^/]+)(?:\/([^/]+))?\/?$/i;
+const GUESSED_CHECK_PAGE = /^\/check\/?$/i;
+/** What prose puts after an address it ends a sentence on, also quoted or
+ * bracketed: never part of one of our page addresses. */
+const TRAILING_PUNCTUATION = /[.,;:!?'"`)\]}\u2019\u201d]+$/;
 const GUESSED_ROUTE_ADDRESS = /^\/route\/([^/]+)(?:\/([^/]+))?\/?$/i;
 const GUESSED_AIRPORT_ADDRESS = /^\/airports?\/([^/]+)\/?$/i;
 /** /routes/{origin}-{destination} guessed on an airline's site (airportPage). */
@@ -7823,9 +8076,39 @@ function guessedAirportPage(ctx: RequestContext, code: string): string | null {
     : null;
 }
 
+/** The flight box: /check-flight on an airline's site, with the query kept
+ * so a typed ?q= still answers there. The hub's box is on its home page, and
+ * a fragment drops a query, so a typed ?q= is answered here, as the hub's
+ * /check-flight?q= answers it: one hop to the flight, or to the box holding it. */
+function guessedCheckPage(ctx: RequestContext): Response {
+  const here = `https://${ctx.site.canonicalHost}`;
+  if (ctx.site.features.checkFlightPage) {
+    return redirect(`${here}/check-flight${ctx.url.search}`, 301);
+  }
+  const typed = addressBarText(ctx);
+  return typed ? siteWideSearch(ctx, typed) : redirect(`${here}/#${HUB_CHECK_ANCHOR}`, 301);
+}
+
+/** A fixed page this site serves, with punctuation after its address. */
+function punctuatedPage(ctx: RequestContext): string | null {
+  let typed: string;
+  try {
+    typed = decodeURIComponent(ctx.url.pathname);
+  } catch {
+    return null;
+  }
+  if (!TRAILING_PUNCTUATION.test(typed)) return null;
+  const page = typed.replace(TRAILING_PUNCTUATION, "");
+  if (page === typed || !sitePages(ctx).some((p) => p.path === page)) return null;
+  return `https://${ctx.site.canonicalHost}${page}${ctx.url.search}`;
+}
+
 function guessedPageAddress(ctx: RequestContext): Response | null {
   if (!READ_METHODS.some((m) => m === ctx.req.method)) return null;
   const { pathname } = ctx.url;
+  if (GUESSED_CHECK_PAGE.test(pathname)) return guessedCheckPage(ctx);
+  const punctuated = punctuatedPage(ctx);
+  if (punctuated) return redirect(punctuated, 301);
   const flight = pathname.match(GUESSED_FLIGHT_ADDRESS);
   const route = flight ? null : pathname.match(GUESSED_ROUTE_ADDRESS);
   const airport = flight || route ? null : pathname.match(GUESSED_AIRPORT_ADDRESS);
@@ -8204,7 +8487,9 @@ function hubRouteSearch(ctx: RequestContext): Response | Promise<Response> {
   const [from, to] = sides.map((s) =>
     s.found.kind === "code" ? (normalizeAirportCode(s.found.code) ?? s.found.code) : null
   );
-  if (from && to && from !== to) {
+  // The pair's page only where it serves: a pair nobody here flies nonstop
+  // answers in place, with the planners that can still find a connection.
+  if (from && to && from !== to && hubRouteHasData(ctx.getReader, from, to)) {
     return redirect(`/routes/${from}-${to}${date ? `?${new URLSearchParams({ date })}` : ""}`);
   }
   const choices: AirportChoice[] = sides
@@ -8224,7 +8509,84 @@ function hubRouteSearch(ctx: RequestContext): Response | Promise<Response> {
     values: { ...values, date },
     choices,
     sameAirport: from && from === to ? from : undefined,
+    noNonstop: from && to && from !== to ? noNonstopOn(ctx, from, to, date || null) : undefined,
   });
+}
+
+function noNonstopOn(
+  ctx: RequestContext,
+  origin: string,
+  destination: string,
+  date: string | null
+): NoNonstop {
+  return {
+    origin,
+    destination,
+    planners: hubPlannerSearches(ctx.getReader, origin, destination, date),
+  };
+}
+
+/**
+ * A /routes/ address on the hub that has no page: a pair of airports no
+ * airline here has flown nonstop (/routes/LGA-SEA), or text that names no
+ * pair (/routes/SFO, /routes/P). Still a 404, but the route search itself,
+ * filled with what it read, so the reader can go on from here.
+ */
+function hubRouteMiss(
+  ctx: RequestContext,
+  pair: { origin: string; destination: string } | null,
+  from = ""
+): Promise<Response> {
+  return renderSubPage(
+    ctx,
+    HubRouteBoardPage,
+    "/routes/",
+    hubRouteSearchMeta,
+    pair
+      ? {
+          values: { from: pair.origin, to: pair.destination, date: "" },
+          noNonstop: noNonstopOn(ctx, pair.origin, pair.destination, null),
+        }
+      : { values: { from, to: "", date: "" }, unread: true },
+    404
+  );
+}
+
+/** Text a person might have meant as a route or an airport, typed into an
+ * address: letters and what people put between two codes, short. Anything
+ * else under /routes/ or /route-planner/ (a probe, a pasted essay) stays the
+ * plain 404. */
+const TYPED_ROUTE_TEXT = /^[A-Za-z][A-Za-z _\-/>,–—→]{0,23}$/;
+
+function typedRouteText(raw: string): string | null {
+  let text: string;
+  try {
+    text = decodeURIComponent(raw).replace(/\/+$/, "").trim();
+  } catch {
+    return null;
+  }
+  return TYPED_ROUTE_TEXT.test(text) ? text.replace(/_/g, " ") : null;
+}
+
+/**
+ * /routes/{text} on the hub that is no code-dash-code pair on record: the
+ * pair in another spelling (/routes/SFO/ORD, /routes/sfo_ord) goes to its
+ * page where it serves; anything else readable answers with the search.
+ */
+function hubTypedRoute(ctx: RequestContext): Promise<Response> | Response {
+  const text = typedRouteText(ctx.url.pathname.slice("/routes/".length));
+  if (text === null) return notFound(ctx.site);
+  const pair = typedAirportPair(text);
+  if (pair && hubRouteHasData(ctx.getReader, pair.origin, pair.destination)) {
+    const date = ctx.url.searchParams.get("date");
+    const day = date && routeBoardDateOk(date) ? `?${new URLSearchParams({ date })}` : "";
+    return redirect(
+      `https://${ctx.site.canonicalHost}/routes/${pair.origin}-${pair.destination}${day}`,
+      301
+    );
+  }
+  if (pair) return hubRouteMiss(ctx, pair);
+  return hubRouteMiss(ctx, null, typedAirport(text) ?? "");
 }
 
 /** Hub /routes/{origin}-{destination}: each airline's nonstops on the pair, as one list. */
@@ -8232,12 +8594,12 @@ const hubRoutePage: Handler = (ctx) => {
   if (ctx.url.pathname === "/routes/") return hubRouteSearch(ctx);
   const parsed = parseHubRoutePath(ctx.url.pathname);
   if (!parsed || !airportTimezone(parsed.origin) || !airportTimezone(parsed.destination)) {
-    return notFound(ctx.site);
+    return hubTypedRoute(ctx);
   }
   const { origin, destination } = parsed;
   // Bounded by real data, like the airline route pages: a pair no airline we
   // answer has flown is no page, under any spelling (no 301 into a 404).
-  if (!hubRouteHasData(ctx.getReader, origin, destination)) return notFound(ctx.site);
+  if (!hubRouteHasData(ctx.getReader, origin, destination)) return hubRouteMiss(ctx, parsed);
   const canonicalPath = `/routes/${origin}-${destination}`;
   if (ctx.url.pathname !== canonicalPath) {
     return redirect(`https://${ctx.site.canonicalHost}${canonicalPath}${ctx.url.search}`, 301);
@@ -8256,9 +8618,7 @@ const hubRoutePage: Handler = (ctx) => {
     n > 0
       ? `${fmt(n)} nonstop${n === 1 ? "" : "s"} from ${pair} on ${names.join(", ")}, each with its Starlink Wi-Fi odds and the plane when it is assigned.`
       : `Nonstops from ${pair} across airlines, each with its Starlink Wi-Fi odds.`;
-  // Indexed on the airline route pages' rule: rows on the board, and both
-  // ends placed by hand.
-  const indexable = n > 0 && isHandPlacedAirportPair(origin, destination);
+  const indexable = hubRouteBoardIndexable(board);
   return renderSubPage(
     ctx,
     HubRouteBoardPage,
@@ -9412,6 +9772,7 @@ const homePage: Handler = async (ctx) => {
             : undefined,
         hubLinks: isHub ? hubHomeLinks(ctx) : undefined,
         typedFlightNumber: isHub ? hubFormNumber(ctx.url) : undefined,
+        flownAirports: isHub ? hubFlownAirports(ctx.getReader) : undefined,
         programme,
         fleetTypes: homeFleetTypes(ctx),
         inAir: content.inAirLine && site.features.fleetPage ? homeInAir(reader) : undefined,
@@ -10041,7 +10402,8 @@ export function createApp(
     "/": read(homePage),
     // No feature gate: the hub answers an address-bar search too (checkFlightEntry).
     "/check-flight": read(checkFlightEntry),
-    "/route-planner": read(routePlannerPage, "routePlannerPage"),
+    // No feature gate: the hub sends a planner address to its own route search.
+    "/route-planner": read(routePlannerEntry),
     "/fleet": read(fleetPage, "fleetPage"),
     "/routes": read(routesPage, "routesPage"),
     "/methodology": read(methodologyPage, "methodologyPage"),
@@ -10103,7 +10465,7 @@ export function createApp(
         ctx.site.features.checkFlightPage ? checkFlightPage(ctx) : flightCheckElsewhere(ctx)
       ),
     ],
-    ["/route-planner/", read(routePlannerPage, "routePlannerPage")],
+    ["/route-planner/", read(routePlannerEntry)],
     // The hub's pair pages share the airline sites' /routes/ family (and its
     // route tag): there it is /routes/{origin}-{destination}, the airlines'
     // flights between two airports.
@@ -10386,6 +10748,10 @@ export function createApp(
         let status = 500;
         try {
           const keyFile = m ? null : indexNowKeyFile(indexNowKey, url.pathname);
+          // The MCP Server Card and AI Catalog are answered where an unmatched
+          // path would 404, like the key file: route:unmatched, no route tag of
+          // their own. mcp.discovery counts them apart.
+          const discovery = m || keyFile ? null : discoveryKind(url.pathname);
           const readOnly = req.method === "GET" || req.method === "HEAD";
           const handle = (entry: Route) => {
             const run = () => serve(entry, ctx);
@@ -10399,7 +10765,9 @@ export function createApp(
             ? await handle(m.entry)
             : keyFile
               ? text(keyFile, "text/plain", { cache: CACHE.day })
-              : (guessedTailAddress(ctx) ?? guessedPageAddress(ctx) ?? (await notFound(site)));
+              : discovery && servesDiscovery(site)
+                ? countedDiscovery(req, url, site, discovery, tenant)
+                : (guessedTailAddress(ctx) ?? guessedPageAddress(ctx) ?? (await notFound(site)));
           status = response.status;
           span.setTag("http.status_code", status);
           return response;

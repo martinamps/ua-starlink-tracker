@@ -35,6 +35,22 @@ import { CHROMIUM, NO_CHROMIUM, browserDescribe, test } from "./browser";
 import { addFleet, addPlane, closeBrowser, makeFreshDb } from "./helpers";
 
 const NOW = Math.floor(Date.now() / 1000);
+/**
+ * The server's clock for the speed check: this file's start, moved on by real
+ * elapsed time. A sample is held against the time since its download went
+ * out, and a clock the runner freezes would read that as 0 ms and turn away
+ * any download slower than a second.
+ */
+const speedClock = (() => {
+  const start = Date.now();
+  const t0 = performance.now();
+  return () => start + (performance.now() - t0);
+})();
+/**
+ * The browser's own clock. What the page stores is read against it, and a
+ * clock this file's runner fakes doesn't reach Chromium.
+ */
+const pageNow = (page: Page) => page.evaluate(() => Date.now());
 const ONBOARD_IP = "74.244.242.158";
 /** A person's Chrome: the headless build's own agent names itself, and is a robot to the server. */
 const PERSON =
@@ -59,7 +75,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the speed check in a browser", (
       `INSERT INTO upcoming_flights (tail_number, flight_number, departure_airport, arrival_airport, departure_time, arrival_time, last_updated, airline)
        VALUES ('N37530', 'UA2030', 'ORD', 'DEN', ?, ?, ?, 'UA')`
     ).run(NOW - 3600, NOW + 2 * 3600, NOW - 1800);
-    const app = createApp(db);
+    const app = createApp(db, { speedClock });
     server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
@@ -238,7 +254,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the speed check in a browser", (
     expect(closed.closed).toBe(true);
     await page.evaluate(([key, value]) => localStorage.setItem(key, value), [
       STATE_KEY,
-      JSON.stringify({ ...closed, at: Date.now() - HOLD_MS - 86_400_000 }),
+      JSON.stringify({ ...closed, at: (await pageNow(page)) - HOLD_MS - 86_400_000 }),
     ] as const);
     await page.goto(at("/fleet"), { waitUntil: "load" });
     await banner.waitFor({ state: "visible" });
@@ -300,7 +316,12 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the speed check in a browser", (
     await page.goto(at("/fleet"), { waitUntil: "load" });
     await page.evaluate(([key, value]) => localStorage.setItem(key, value), [
       QUIET_KEY,
-      JSON.stringify({ at: Date.now(), misses: MISSES_TO_QUIET - 1, home: false, runs: 0 }),
+      JSON.stringify({
+        at: await pageNow(page),
+        misses: MISSES_TO_QUIET - 1,
+        home: false,
+        runs: 0,
+      }),
     ] as const);
     await page.goto(at("/check-flight"), { waitUntil: "load" });
     // Leaving /fleet cut its check short: that is no answer at all, not "not reached".
@@ -319,7 +340,10 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the speed check in a browser", (
     // A day on, the box is back for the next flight.
     await page.evaluate(([key, value]) => localStorage.setItem(key, value), [
       QUIET_KEY,
-      JSON.stringify({ ...(await quiet(page)), at: Date.now() - NO_ANSWER_QUIET_MS[0] - 60_000 }),
+      JSON.stringify({
+        ...(await quiet(page)),
+        at: (await pageNow(page)) - NO_ANSWER_QUIET_MS[0] - 60_000,
+      }),
     ] as const);
     await page.goto(at("/"), { waitUntil: "load" });
     await banner.waitFor({ state: "visible" });

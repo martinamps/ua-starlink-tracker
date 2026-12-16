@@ -446,6 +446,9 @@ export function setupTables(db: Database) {
   // when it was last noted, and when it last moved the tail's check forward.
   addColumn(db, "united_fleet", "sheet_listed_at", "INTEGER");
   addColumn(db, "united_fleet", "sheet_bumped_at", "INTEGER");
+  // The same tail dropped and listed again inside that week: when the listing
+  // that stands now was noted. A shop exit ties to either (sql/equipped.ts).
+  addColumn(db, "united_fleet", "sheet_relisted_at", "INTEGER");
   // A count made on our first Starlink read of a sheet-listed tail
   // (first-read.ts): the read it stands on while no later read has settled
   // it, and when such a count was last taken back.
@@ -1678,7 +1681,10 @@ export function updateDatabase(
     "SELECT starlink_status, sheet_listed_at FROM united_fleet WHERE tail_number = ? AND airline = ?"
   );
   const noteListing = db.query(
-    "UPDATE united_fleet SET sheet_listed_at = ? WHERE tail_number = ? AND airline = ?"
+    "UPDATE united_fleet SET sheet_listed_at = ?, sheet_relisted_at = NULL WHERE tail_number = ? AND airline = ?"
+  );
+  const noteRelisting = db.query(
+    "UPDATE united_fleet SET sheet_relisted_at = ? WHERE tail_number = ? AND airline = ?"
   );
   const moveToFront = db.query(
     `UPDATE united_fleet
@@ -1706,6 +1712,9 @@ export function updateDatabase(
     } | null;
     if (!row || row.starlink_status === "confirmed") continue;
     if (row.sheet_listed_at !== null && row.sheet_listed_at > now - SHEET_LISTING_NOTED_SECS) {
+      // The same listing for the lag point and the queue, but the row that
+      // stands now is this one: a ferry out of the fit line ties to it too.
+      noteRelisting.run(now, n.tail, airline);
       continue;
     }
     noteListing.run(now, n.tail, airline);
@@ -2754,6 +2763,11 @@ export interface VerificationObservation {
 export const CLEAN_OBSERVATION_WHERE = `error IS NULL AND has_starlink IS NOT NULL
     AND wifi_provider IS NOT NULL AND wifi_provider <> ''`;
 
+/** A check a tail's page counts: clean, and confirmed to be this plane. The
+ * /fleet squares read the same checks, so a square and the tail's page never
+ * disagree on whether the plane was checked. */
+export const TAIL_CHECK_WHERE = `tail_confirmed = 1 AND ${CLEAN_OBSERVATION_WHERE}`;
+
 // Sources derive from each scoped airline's verifier backend, so a non-UA
 // consumer reads its own verifier's rows instead of silently getting none.
 function verifierSources(airline: AirlineFilter): string[] {
@@ -3118,6 +3132,9 @@ export interface RouteEntryRow {
   origin: string;
   destination: string;
   duration_sec: number | null;
+  /** When the cache first and last held the leg for the number. */
+  first_seen_at: number;
+  last_seen_at: number;
 }
 
 /** flight_routes cache lookup (last_seen_at > freshAfter). flight_routes is airline-agnostic (PK includes IATA prefix). */
@@ -3128,7 +3145,7 @@ export function getCachedFlightRoutes(
 ): RouteEntryRow[] {
   return db
     .query(
-      `SELECT origin, destination, duration_sec FROM flight_routes
+      `SELECT origin, destination, duration_sec, first_seen_at, last_seen_at FROM flight_routes
        WHERE flight_number = ? AND last_seen_at > ? ORDER BY seen_count DESC`
     )
     .all(flightNumber, freshAfter) as RouteEntryRow[];
@@ -9080,6 +9097,44 @@ function emptyProviders(): Record<WifiProvider, number> {
   };
 }
 
+/**
+ * A square in the "unknown" bucket says "Not checked yet" from the settled
+ * reading alone, which one check doesn't make. Where our checks have read the
+ * plane, the tail carries what they read, for its label only: the bucket, and
+ * so every count the squares add up to, stays where it is.
+ */
+function noteUnsettledReads(db: Database, tails: FleetTail[], sole: string | null): void {
+  const byAirline = new Map<string, FleetTail[]>();
+  for (const t of tails) {
+    const airline = t.airline ?? sole;
+    if (t.provider !== "unknown" || !airline) continue;
+    byAirline.set(airline, [...(byAirline.get(airline) ?? []), t]);
+  }
+  for (const [airline, group] of byAirline) {
+    const byTail = new Map(group.map((t) => [t.tail, t]));
+    // One MAX() in the select, so SQLite reads wifi_provider off the newest row.
+    const rows = db
+      .query(
+        `SELECT tail_number, COUNT(*) AS checks, SUM(has_starlink) AS starlink,
+                MAX(checked_at) AS at, wifi_provider
+         FROM starlink_verification_log
+         WHERE airline = ? AND tail_number IN (${group.map(() => "?").join(", ")})
+           AND ${TAIL_CHECK_WHERE}
+         GROUP BY tail_number`
+      )
+      .all(airline, ...byTail.keys()) as Array<{
+      tail_number: string;
+      checks: number;
+      starlink: number;
+      wifi_provider: string;
+    }>;
+    for (const r of rows) {
+      const t = byTail.get(r.tail_number);
+      if (t) t.read = { wifi: r.wifi_provider, checks: r.checks, starlink: r.starlink > 0 };
+    }
+  }
+}
+
 // withPartners: a single-airline /fleet that also counts its programme
 // partners' tails (tenantProgrammeRoster), so its header matches the homepage.
 function computeFleetPageData(
@@ -9206,6 +9261,12 @@ function computeFleetPageData(
       fam.tails.push(tail);
     }
   }
+
+  noteUnsettledReads(
+    db,
+    [...familyMap.values()].flatMap((f) => f.tails),
+    sole
+  );
 
   const families = [...familyMap.values()].sort((a, b) => {
     if (a.family === "unknown") return 1;
@@ -10257,6 +10318,7 @@ function computeAircraftTypePages(
       checked: fam.total - providers.unknown - providers.starlink_listed,
       knownOther: providers.viasat + providers.panasonic + providers.thales + providers.none,
       unchecked: providers.unknown,
+      unsettled: fam.tails.filter((t) => t.provider === "unknown" && t.read).length,
       tails: fam.tails,
       starlinkTails,
       variants,

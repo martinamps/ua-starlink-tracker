@@ -32,9 +32,14 @@ export function oddsTone(row: RouteFlightRow): Tone {
     : "neutral";
 }
 
-/** "53 flights, weighted to recent": the plain count, and that it isn't an even average. */
+/** "53 flights, weighted to recent": the plain count, and that it isn't an
+ * even average. A row with nothing weighed says "too few flights" rather than
+ * "0 flights, weighted to recent". Not "no flights logged": a departure can be
+ * logged on the route and still leave nothing to weigh (DEN-COS UA6038 read
+ * "last seen 7:11 PM" with one departure logged). */
 export function recentFlights(r: Pick<RouteFlightRow, "n_observations">): string {
   const n = r.n_observations ?? 0;
+  if (n === 0) return "too few flights on this route yet";
   return `${fmt(n)} flight${n === 1 ? "" : "s"}, weighted to recent`;
 }
 
@@ -108,9 +113,13 @@ export function bestOddsRow(board: RouteFlightBoard): RouteFlightRow | null {
   return best;
 }
 
+/** "St. Kitts (SKB)": the origin as the server named it, else its code. */
+export const originPlace = (board: Pick<RouteFlightBoard, "origin" | "origin_city">): string =>
+  board.origin_city ? `${board.origin_city} (${board.origin})` : board.origin;
+
 export function boardDek(board: RouteFlightBoard): string {
   const n = board.flights.length;
-  const head = `${fmt(n)} ${board.airline} nonstop${n === 1 ? "" : "s"} seen on this route in the past week, best Starlink odds first. ${board.utc_times ? "Times in UTC" : `Times local to ${board.origin}`}.`;
+  const head = `${fmt(n)} ${board.airline} nonstop${n === 1 ? "" : "s"} seen on this route in the past week, best Starlink odds first. ${board.utc_times ? "Times in UTC" : `Times local to ${originPlace(board)}`}.`;
   const day = board.weekday ? WEEKDAY_NAME[board.weekday] : null;
   return day ? `${head} Flights not seen on a ${day} are listed last.` : head;
 }

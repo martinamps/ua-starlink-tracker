@@ -29,7 +29,13 @@ import {
 import type { FlightElsewhere } from "../components/check-flight/types";
 import { isContiguousUsAirport } from "../utils/airport-on-record";
 import { airportTimezone } from "../utils/airport-tz";
-import { N_DIGIT_FLIGHT, icaoAirport, readAirportCode, readRoutePair } from "../utils/typed-route";
+import {
+  icaoAirport,
+  nDigitFlightSegment,
+  readAirportCode,
+  readRoutePair,
+  readShipNumber,
+} from "../utils/typed-route";
 
 interface TypedFlight {
   cfg: AirlineConfig;
@@ -153,22 +159,15 @@ export function typedAirport(raw: string): string | null {
 }
 
 /** The airlines whose fleet sync stores ship numbers (sync-ship-numbers.ts). */
-const SHIP_NUMBER_AIRLINES: readonly string[] = ["UA"];
+export const SHIP_NUMBER_AIRLINES: readonly string[] = ["UA"];
 
 /**
  * A ship number as United shows it (#3237) or as people say it ("ship 3237",
- * "ship no. 3237"): the digits. Null without the # or the word, since bare
- * digits where a flight goes are a flight number, and on an airline whose
+ * "ship no. 3237"): the digits (readShipNumber). Null on an airline whose
  * fleet has no ship numbers.
  */
 export function typedShip(pinned: AirlineConfig, raw: string): string | null {
-  if (!SHIP_NUMBER_AIRLINES.includes(pinned.code)) return null;
-  const m = raw
-    .normalize("NFKC")
-    .trim()
-    .toUpperCase()
-    .match(/^(?:SHIP(?:\s*(?:NO\.?|NUMBER))?\s*#?|#)\s*(\d{3,4})$/);
-  return m ? m[1] : null;
+  return SHIP_NUMBER_AIRLINES.includes(pinned.code) ? readShipNumber(raw) : null;
 }
 
 /**
@@ -178,6 +177,10 @@ export function typedShip(pinned: AirlineConfig, raw: string): string | null {
  * it is sold under. `sole` when no other airline we track flies under that
  * code, so the digits can be offered as the site's flight even when none is
  * stored. Null for the site's own code.
+ *
+ * A shared operator (SkyWest on Alaska's site, where it is no carrier
+ * prefix because it flies United's numbers too) reads the same way: its
+ * number is the site's only where a stored row of this airline carries it.
  */
 export function operatorFlight(
   pinned: AirlineConfig,
@@ -187,18 +190,14 @@ export function operatorFlight(
   const m = typed.match(/^([A-Z0-9]{2,3}?)(\d{1,4})$/);
   if (!m || isFlightZero(typed)) return null;
   const code = m[1];
-  if (code === pinned.iata || code === pinned.icao || !pinned.carrierPrefixes.includes(code)) {
-    return null;
-  }
+  if (code === pinned.iata || code === pinned.icao) return null;
+  const operator = [...pinned.operators, ...(pinned.sharedOperators ?? [])].find(
+    (o) => o.iata === code || o.icao === code
+  );
+  if (!operator && !pinned.carrierPrefixes.includes(code)) return null;
   const flight = slotFlightKey(typed, pinned.code);
   if (!flight?.startsWith(pinned.iata)) return null;
-  const sole = !Object.values(AIRLINES).some(
-    (a) =>
-      a.code !== pinned.code &&
-      (a.carrierPrefixes.includes(code) ||
-        (a.sharedOperators ?? []).some((o) => o.iata === code || o.icao === code))
-  );
-  const operator = pinned.operators.find((o) => o.iata === code || o.icao === code);
+  const sole = !Object.values(AIRLINES).some((a) => a.code !== pinned.code && fliesUnder(a, code));
   const codes = operator ? [operator.iata, operator.icao] : [code];
   return { spellings: codes.map((c) => `${c}${m[2]}`), flight, sole };
 }
@@ -206,5 +205,32 @@ export function operatorFlight(
 /** A flight of an airline coded N and a digit (N4, N8), typed apart from its
  * number ("N8 123"): no tail is written so, and no airline we track has it. */
 export function nDigitFlight(raw: string): boolean {
-  return N_DIGIT_FLIGHT.test(raw.normalize("NFKC").trim().toUpperCase().replace(/\s+/g, " "));
+  return nDigitFlightSegment(raw) !== null;
+}
+
+const fliesUnder = (a: AirlineConfig, code: string) =>
+  a.carrierPrefixes.includes(code) ||
+  (a.sharedOperators ?? []).some((o) => o.iata === code || o.icao === code);
+
+/**
+ * The codes regional airlines fly under for the airlines we track, each with
+ * the codes of the airlines it flies for: GoJet's G7 and GJS for UA alone,
+ * SkyWest's OO and SKW for UA and AS. An airline's own code (UA, UAL) is
+ * left out, since /api/check-any-flight answers it, and so is a code flown
+ * for an airline outside `airlines`. One airline is operatorFlight's `sole`.
+ */
+export function regionalCodeAirlines(airlines: readonly AirlineConfig[]): Record<string, string[]> {
+  const own = new Set(Object.values(AIRLINES).flatMap((a) => [a.iata, a.icao]));
+  const codes = new Set(
+    Object.values(AIRLINES).flatMap((a) => [
+      ...a.carrierPrefixes,
+      ...(a.sharedOperators ?? []).flatMap((o) => [o.iata, o.icao]),
+    ])
+  );
+  const found: Record<string, string[]> = {};
+  for (const code of [...codes].filter((c) => !own.has(c)).sort()) {
+    const flyFor = Object.values(AIRLINES).filter((a) => fliesUnder(a, code));
+    if (flyFor.every((a) => airlines.includes(a))) found[code] = flyFor.map((a) => a.code);
+  }
+  return found;
 }

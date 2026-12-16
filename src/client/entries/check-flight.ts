@@ -1,3 +1,4 @@
+import type { RouteLineMiss } from "../../observability/view-words";
 /**
  * /check-flight: the shared search form, plus a live re-check of a dated
  * permalink whose server-rendered answer was only a prediction. The server
@@ -38,6 +39,8 @@ interface CheckFlightConfig extends Omit<AnswerContext, "zoneFor" | "nowSec"> {
   seen?: Shown;
   /** The served answer as the view count's word (src/client/view-count.ts). */
   kind?: AnswerKind;
+  /** Why the served no or odds answer drew no route line, sent with its view. */
+  miss?: RouteLineMiss;
 }
 
 /** The calendar offer's fold: one row on a phone, drawn open from sm up. */
@@ -175,7 +178,7 @@ function refreshAnswer(
       const wasOpen = calendarFold()?.open ?? false;
       target.innerHTML = answer.html;
       settleCalendarFold(wasOpen);
-      view?.settle(answerKind(answer.tone, false));
+      view?.settle({ kind: answerKind(answer.tone, false), miss: answer.routeMiss });
       notice(config);
       if (config.seen) {
         remember(config, answerShown(answer, body));
@@ -232,7 +235,7 @@ function init(): void {
     notice(config);
     // The line is read when the view is counted: after a re-check, it is the one it drew.
     const view = config.kind
-      ? arrivedAnswerView(config.kind, !config.refresh, () => {
+      ? arrivedAnswerView({ kind: config.kind, miss: config.miss }, !config.refresh, () => {
           const said = routeLineAnswer();
           if (said) countRouteLine("shown", said);
           if (extensionLineShown()) countExtensionLine("shown");

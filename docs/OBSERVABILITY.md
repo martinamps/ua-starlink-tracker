@@ -90,6 +90,7 @@ All metrics are prefixed with `starlink.` for easy filtering in Datadog.
 | `starlink.consensus.settle_transition` | `direction:to_starlink\|from_starlink\|first_settle`, `reason` (settle rule), `path:reconcile\|verifier`, `airline` | A listing's settled wifi crossed the equipped line. Normal is ~0–1 `from_starlink` a day; a burst means upstream feed noise. `first_settle` is a never-settled listing's first settle off Starlink (a new sheet row read as another provider), not a move; the hourly job logs each change with its tail |
 | `starlink.consensus.first_read_count` | `outcome:counted\|confirmed\|taken_back`, `reason:first_read\|second_read\|other_provider\|sheet_delisted`, `path:reconcile\|verifier`, `airline` | A sheet-listed tail counted on our first Starlink read (`src/database/first-read.ts`), and how that count ended. `taken_back` over `counted` is the rule's error rate: zero of 24 in the 30-day backtest, so any `taken_back` with `reason:other_provider` is worth a look. A stale sheet import takes no count back, and neither does a read of "no Wi-Fi" |
 | `starlink.mcp.tool_call` | `tool`, `airline`, `outcome:success\|error\|unknown_tool`, `reason:none\|missing_argument\|invalid_argument\|unknown_airport\|same_airport\|not_tracked\|config\|exception\|not_held`, `client_class` (MCP enum below), `answer:firm\|estimate\|fleet_guess\|unknown\|empty\|refused\|none`, `called_as:listed\|alias\|unknown`, `probe:none\|name\|sweep` | MCP tool dispatched; `starlink.mcp.tool_duration_ms` carries the same tags but `answer`, `called_as` and `probe`. `answer` says how much the answer said, `called_as` how the tool was named and `probe` whether the call was a directory's or health checker's probe (all three under "MCP answer tag" below). `reason` says why an `outcome:error` call failed: only `config` and `exception` are the server's fault, the rest are correct refusals of a bad call (registry crawlers call every tool with no arguments daily, which is `missing_argument`). Read a tool's health as `outcome:error AND reason:(config OR exception)`. `reason:not_held` rides on an `outcome:success`: `get_airline_starlink_status` answered for an airline no entry holds (its answer says so and is unchanged); the name asked is in the asked-airline log |
+| `starlink.mcp.discovery` | `kind:card\|catalog`, `status_code` (`200`, `304` for an unchanged copy, `204` a preflight, `405`), `tenant`, `airline`, `client_class`, `ext_version` (extension only), `fetch_purpose` (assistant fetchers only) | One fetch of the MCP Server Card (`/mcp/server-card`) or the AI Catalog that lists it (`/.well-known/ai-catalog.json`), on a host that serves them: a live site with the MCP page (`src/api/mcp-discovery.ts`). Elsewhere both stay a plain 404 and count nothing here. `http.request` counts the same fetch as `route:unmatched`, so neither address takes a route tag; read who fetches them with `sum:starlink.mcp.discovery{*} by {kind,client_class}` |
 | `starlink.flight_lookup.untracked` | `prefix` (`normalizeCarrierPrefix`: registry codes plus 27 named, else `other`), `route:check_flight\|check_any_flight\|predict_flight\|mcp`, `caller:page\|api\|extension\|other\|mcp` (`classifyLookupCaller`; `mcp` for a tool call), `airline:unmapped` | A flight number whose carrier the asked site doesn't answer. `prefix` is bounded, so most absent airlines read `other`; the code itself, for every one, is in the asked-airline log below |
 
 ### Client tags
@@ -791,7 +792,22 @@ and `/api/plan-route` do.
   assigned) other than the one asked, that beats a forecast's own figure;
   so `shown` over the dated `flight_answer.view{answer:no|likely}` (no
   `surface`) is how many answers had a better flight to offer, and `opened`
-  over `shown` the use rate.
+  over `shown` the use rate. A dated no or odds answer on an airline site
+  that drew no line says why on its own view: body
+  `answer no|likely <reason>`, counted as `flight_answer.view`'s `reason`
+  tag, one of `off` (the site has no route planner), `flown` (the date's
+  flown panel stands in for the card), `passed` (the date is over at the
+  origin), `far` (past the route board's window), `failed` (reading the
+  routes threw; its log line is "Route line failed"), `no_route` (the answer
+  has no route to read), `unlisted` (the route has no flights on record),
+  `none_likely` (no other flight on it is rated likely), `not_better` (some
+  are, none beating the answer's own odds) or `other_route` (a no whose
+  plane, found by the live re-check, flies a route the page didn't read).
+  An answer that drew the line, the hub's, and the undated and recent
+  surfaces carry no `reason`. So
+  `sum:starlink.flight_answer.view{answer:no OR answer:likely,!surface:undated,!surface:recent} by {airline,reason}.as_count()`
+  splits the dated misses by rule and site; its `reason` N/A row is the line
+  shown, plus the hub.
 - `fleet_page.view` (tags: `airline`, `part`, `screen`): a fleet list
   (`/fleet`) and its hangar ("Every aircraft", one square per plane), body
   `fleet|hangar narrow|wide`. `part:fleet` is the page on a screen;
@@ -1031,6 +1047,11 @@ push the table past the budget, group the new URLs behind a prefix family
 rather than raising the number. Pure redirects (the www aliases, `/extension`
 → `/chrome`) are answered in `dispatch` before the table and take no tag.
 
+The MCP Server Card (`/mcp/server-card`) and the AI Catalog
+(`/.well-known/ai-catalog.json`) are answered the same way, where an unmatched
+path would 404, so they stay in `route:unmatched`; `starlink.mcp.discovery`
+counts them apart.
+
 The addresses page fetchers guess for a plane (`/aircraft/{tail}`,
 `/tail/{tail}`, `/plane/{tail}`) are answered where an unmatched path would
 404, like the IndexNow key file, so they stay in `route:unmatched`: a tail the
@@ -1038,20 +1059,32 @@ host can place is `status_code:301` (to its tail page) or `302` (to its row on
 `/fleet`), and every other guess is the `404` it was before.
 
 The addresses an assistant guesses for a page ride the same place and the same
-tag, `route:unmatched`, each a `status_code:301` in one hop to the page that
-already answers it, and only where that page serves:
+tag, `route:unmatched`, each a `status_code:301` (the hub's `/check?q=`, a
+`302`) in one hop to the page that already answers it, and only where that
+page serves:
 
 | Guessed address | Goes to | Where |
 |---|---|---|
 | `/flight/{number}[/{date}]`, `/flights/{number}[/{date}]` | `/check-flight/{number}[/{date}]` | a site with flight pages, for a flight it checks; the hub sends one to its airline's own site |
 | `/route/{origin}-{destination}`, `/route/{origin}/{destination}` | `/route-planner/{origin}/{destination}` (the hub: `/routes/{origin}-{destination}`) | a pair with data on that site |
 | `/airport/{code}`, `/airports/{code}` | `/routes/{code}` | a site with airport pages, for an airport with a board; never the hub |
+| `/check/{number}[/{date}]` | `/check-flight/{number}[/{date}]` | as `/flight/{number}` |
+| `/check` | `/check-flight` (the query kept); the hub: `/#check`, or with a typed `?q=` a `302` where its `/check-flight?q=` sends that text (the flight's page on its airline's site, or `/?flight_number=…#check`) | every site |
+| a fixed page's address with punctuation after it (`/check-flight.`, `/fleet),`) | the page, the query kept | a page the site serves, as its sitemap's fixed list has it |
 
-Every other guess under those five stays the `404` it was. So
-`http.request{route:unmatched,status_code:301}` is guessed addresses that
-landed (tails and pages together) and `status_code:404` the rest; neither
+Every other guess under those families stays the `404` it was. So
+`http.request{route:unmatched,status_code:301}` (with `302`, a tail placed on
+`/fleet` or the hub's `/check?q=`) is guessed addresses that landed (tails and
+pages together) and `status_code:404` the rest; neither
 family has a tag of its own, and none of these addresses is in a sitemap,
 llms.txt or a page.
+
+The hub's `/route-planner` family has its tag but no planner: the bare
+address is a `route:/route-planner` `301` to the home page's route
+comparison (`/#hub-compare-route`), one with `?origin=`/`?destination=` a
+`302` to the hub's route search (`/routes/?from=…&to=…`), and
+`/route-planner/{origin}/{destination}` a `301` to `/routes/{origin}-{destination}`
+where the pair has data there; anything else is the `404` it was.
 
 Three more guesses land inside families that have a tag, so they count under
 it, not under `unmatched`: the hub's pair address on an airline's site,
@@ -1144,8 +1177,10 @@ that claim.
 | `starlink.community_guide.tails` | Roster tails by what answers may still say under the aging policy; tags `airline`, `state` (`starlink_listed`, `not_starlink_current`, `not_starlink_expired`, `not_in_guide`) |
 | `starlink.outlook.route_backtest.error_points` | `airline`, `source:numbers\|placed`: the rollout outlook's route months replayed once a day on a fixed sample of routes (`ROUTE_BACKTEST_SAMPLE`, src/database/outlook.ts): each month's Starlink share projected from the month before (its type mix, each type's pace) against the share its departures had, mean absolute miss in points (0–100) pooled over the sample. `numbers` finds a route's departures by the flight numbers seen only on that pair (what the outlook reads); `placed` by the draws seen on the ground at both airports. One `route-backtest` log line per route and source gives the months, the type mix and each check. Not sent while no month was checked |
 | `starlink.outlook.route_backtest.checks` | `airline`, `source`: how many route months the error above pools |
-| `starlink.odds_calibration.gap_points` | `airline`, `subfleet:mainline\|express\|all`, `horizon:3d\|7d\|14d\|21d`, `arm:shown\|projected`: United's unscoped flight odds replayed once a day (src/scripts/odds-calibration.ts): every ADS-B departure of the last 14 days priced as the answer would have priced it at midnight UTC that many days before its day, from the checks and draws made by then and each tail's status then; the share of them that flew a Starlink plane minus the mean odds, in points (positive: the odds ran low). `projected` adds each type's last 30 days of installs carried to the departure. One `odds-calibration` log line per subfleet, days ahead and odds band (`0-20%` … `80-100%`) gives the count, mean shown, flown and projected; one `all` line adds the Brier score of each arm. Beside them, per mainline or Express and days ahead: `odds-calibration-split` lines split each band by the model that priced it (`path=leg`, `number` or `cold`), `odds-calibration-depth` lines by the draws behind the price (`draws=0-9`, `10-29`, `30+`), and `odds-calibration-type` lines give each priced type with 100+ departures; each adds `off_type` (departures flown by a type the price never drew), and the first two the flown share of the rest and the distinct tails. Two `odds-calibration-labels` lines (first and last cutoff) count roster tails whose newest check, which the number model labels by, disagrees with the listing, which the flown label reads |
+| `starlink.odds_calibration.gap_points` | `airline`, `subfleet:mainline\|express\|all`, `horizon:3d\|7d\|14d\|21d`, `arm:shown\|projected`: United's unscoped flight odds replayed once a day (src/scripts/odds-calibration.ts): every ADS-B departure of the last 14 days priced as the answer would have priced it at midnight UTC that many days before its day, from the checks and draws made by then and each tail's status then; the share of them that flew a Starlink plane minus the mean odds, in points (positive: the odds ran low). `shown` is the figure served on today's fleet, after the swap pool; `projected` adds each type's last 30 days of installs as a per-plane rate carried to the departure (src/outlook/odds-ahead.ts), applied to that pooled figure, each part on its own planes and more than a week out with the pool weighted up to `SWAP_POOL_FAR_WEIGHT` by two weeks (`swapPoolWeight`, src/scripts/leg-estimate.ts), and counted to at most 21 days (`PROJECTION_HORIZON_DAYS`): the figure a dated answer two or more days out serves. Express answers don't project (`projectsOnDate`, src/scripts/starlink-predictor.ts), so Express's `projected` arm equals `shown`. One `odds-calibration` log line per subfleet, days ahead and odds band (`0-20%` … `80-100%`) gives the count, mean shown, flown and projected; one `all` line adds the Brier score of each arm; one `all` line per family of the tail that flew (`odds-calibration UA B737-MAX9 14d all …`, logged only) gives the same by type. Beside them, per mainline or Express and days ahead: `odds-calibration-split` lines split each band by the model that priced it (`path=leg`, `number` or `cold`), `odds-calibration-depth` lines by the draws behind the price (`draws=0-9`, `10-29`, `30+`), and `odds-calibration-type` lines give each priced type with 100+ departures; each adds `off_type` (departures flown by a type the price never drew), and the first two the flown share of the rest and the distinct tails. `odds-calibration-raw` lines band the mainline departures again by the odds before the swap pool (`SWAP_POOL_WEIGHT`, src/scripts/leg-estimate.ts), each with count, mean shown and flown, and an `all` line with the Brier score, so one run shows what the pool moved. `odds-calibration-ahead` lines band the mainline departures by the projected figure twice, each arm by its own figure: `arm=fixed` with the pool at `SWAP_POOL_WEIGHT` whatever the days ahead and `arm=rising` at the weight served (the `projected` arm), with the same fields as the raw lines, so one run shows what the rising weight moved. Two `odds-calibration-labels` lines (first and last cutoff) count roster tails whose newest check, which the number model labels by, disagrees with the listing, which the flown label reads |
 | `starlink.odds_calibration.departures` | `airline`, `subfleet`, `horizon`: the departures the gap above pools |
+| `starlink.adsb_draws.leg_match` | `airline`, `outcome:credited\|old_route\|wrong_class\|wrong_length\|wrong_airport\|tie\|one_day_unconfirmed`: once a day with the calibration run, every ADS-B sighting of the last 90 days at a logged leg's hour (within two hours of its clock), by what the per-leg match (`legSightings`, src/scripts/starlink-predictor.ts) made of it: credited to the leg, or kept off it as flown on a route the number has since left, before the route cache held the leg for it, as a mainline plane on an Express number or the reverse, too short or too long in the air, seen on the ground at another airport, equally near two legs logged on as many days, or on a leg logged on one day that no landing on another day confirmed. A sighting at two legs' hours counts for each. One `odds calibration UA: leg sightings` log line carries the same counts |
+| `starlink.adsb_draws.routes_stamped` | `airline`: route-cache pairs (`flight_routes`) one ADS-B sweep moved `last_seen_at` forward on, from draws seen on the ground at both ends whose landing has stood 20 minutes (`stampCachedRoutesFromDraws`, src/database/adsb-flight-draws.ts). Sent every 5-min sweep, 0 included, so a stall reads as zeros rather than as no data; not sent when the sweep's draw rollup failed before the stamp. The `adsb-shadow sweep` log line ends with the same count |
 | `starlink.process.zombies` | `airline:all`: the server's exited children not yet reaped (5-min sweep). 0 while the image runs the server under `tini`; a climb means it is PID 1 again and every United check's orphaned Chromium helpers pile up as zombies toward the container's task limit |
 | `starlink.checking_browser.dropped` | `state:dropped\|same_user\|refused`, `reason`, `airline:all`: 1 while the browser that reads other sites' pages (United's flight status, the flight-tracking pages) is started as the image's unprivileged `browser` user with a short list of environment names, 0 otherwise (5-min sweep; `src/utils/checking-browser.ts`). `state:same_user` is a machine with no such user (`reason:not_root`, `not_linux`: a laptop, CI; `no_user`): browsers run as the server's own user, as they always did there. `state:refused` is the image's user present and the switch to it failing: **no browser and no United check starts at all**, never one as root, and a plan once refused never turns into `same_user` at a recheck, so United checks, fleet discovery and the flight-tracking reads stop until it works. Its `reason`: `no_setpriv`, `no_wrapper`, `no_binary` (the image lacks a piece), `no_user_list` (as root, the user list could not be read, so whether the user is there cannot be told; worked out again ten minutes later), `preflight_failed` (the start-up check failed twice, a second time after clearing the browser user's leftovers from the temp folders when the first failed for want of a temp folder; worked out again on the first use ten minutes later), `not_taken` (a started browser or checker was found under another user: it was stopped, and nothing more starts until the server restarts). `none` while dropped. In production anything but `state:dropped` wants a look; each refusal is also an error log line `Checking browser: refused (…)` |
 | `starlink.cloudflare_ranges.held` | `airline:all`, hourly: Cloudflare ranges trusted, the built-in list plus those added at run time (22 built in) |

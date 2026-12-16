@@ -9,6 +9,12 @@
  * confirmed Yes on the planner and No on the flight's own check. Found in the
  * review of the SkyWest planner fix on 2026-11-28.
  *
+ * Where the newest row is on a tail verified without Starlink, the check
+ * answers no, and a dated /api/plan-route leaves the nonstop out: its odds
+ * that day are only the chance of a swap, under the leg floor. The planner
+ * asked without the check's no (planItinerary alone) still lists it,
+ * unconfirmed.
+ *
  * Seeded on a fresh database: no outside request is made.
  */
 
@@ -156,7 +162,8 @@ describe("/api/plan-route agrees with /api/check-flight", () => {
       )
         .flatMap((it) => it.legs)
         .filter((l) => l.flight_number === c.flight);
-      expect(legs.length).toBeGreaterThan(0);
+      if (c.confirmed) expect(legs.length).toBeGreaterThan(0);
+      else expect(legs).toEqual([]);
 
       const check = await bodyOf(
         app,

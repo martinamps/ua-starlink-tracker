@@ -126,6 +126,11 @@
  *                    (normalizeHomeStepWord)                             (7)
  *   answer:          flight_answer.view: yes | no | likely | unknown |
  *                    not_found (normalizeAnswerKind)                     (5)
+ *   reason:          flight_answer.view only on a dated no or likely
+ *                    answer that drew no route line: off | flown |
+ *                    passed | far | failed | no_route | unlisted |
+ *                    none_likely | not_better | other_route
+ *                    (normalizeRouteLineMiss)                           (10)
  *   via:             plan.view: link | form (normalizePlanVia)           (2)
  *   found:           plan.view: found | none (normalizePlanFound)        (2)
  *   part:            fleet_page.view: fleet | hangar | likely (normalizeFleetPart) (3)
@@ -185,8 +190,10 @@ import {
   type PlanVia,
   ROUTE_LINE_ACTIONS,
   ROUTE_LINE_ANSWERS,
+  ROUTE_LINE_MISSES,
   type RouteLineAction,
   type RouteLineAnswer,
+  type RouteLineMiss,
   SCREEN_WIDTHS,
   type ScreenWidth,
 } from "./view-words";
@@ -1194,6 +1201,13 @@ const MCP_ERROR_REASONS = new Set([
   "not_held",
 ]);
 
+/** `kind` on mcp.discovery: which document was fetched. */
+export function normalizeDiscoveryKind(
+  raw: string | null | undefined
+): "card" | "catalog" | "other" {
+  return raw === "card" || raw === "catalog" ? raw : "other";
+}
+
 /** `reason` on mcp.tool_call: why a call ended in an error, `none` otherwise;
  * `not_held` marks a success that held nothing on the airline asked for. */
 export function normalizeMcpErrorReason(raw: string | null | undefined): string {
@@ -1337,6 +1351,12 @@ export function normalizeRouteLineAction(raw: string | null | undefined): RouteL
 
 export function normalizeRouteLineAnswer(raw: string | null | undefined): RouteLineAnswer | null {
   return ROUTE_LINE_ANSWERS.find((a) => a === raw) ?? null;
+}
+
+// flight_answer.view's `reason` (server/view-count.ts): why a dated no or odds
+// answer drew no route line, a word a browser sends; any other is refused.
+export function normalizeRouteLineMiss(raw: string | null | undefined): RouteLineMiss | null {
+  return ROUTE_LINE_MISSES.find((m) => m === raw) ?? null;
 }
 
 // flight_answer.extension_line (server/view-count.ts): a word a browser sends.
@@ -1579,6 +1599,21 @@ export function normalizeRangeDrift(raw: string | null | undefined): string {
   return raw === "missing" || raw === "unpublished" ? raw : "other";
 }
 
+const SIGHTING_OUTCOMES = new Set([
+  "credited",
+  "old_route",
+  "wrong_class",
+  "wrong_length",
+  "wrong_airport",
+  "tie",
+  "one_day_unconfirmed",
+]);
+
+/** What the per-leg match made of a sighting (adsb_draws.leg_match). */
+export function normalizeSightingOutcome(raw: string | null | undefined): string {
+  return raw && SIGHTING_OUTCOMES.has(raw) ? raw : "other";
+}
+
 // ============ Metric Names ============
 
 /**
@@ -1773,6 +1808,14 @@ export const COUNTERS = {
   //   probe (none|name|sweep: normalizeMcpProbe; the counter only)
   MCP_TOOL_CALL: "mcp.tool_call",
 
+  // A fetch of the MCP Server Card (/mcp/server-card) or the domain's AI
+  //   Catalog (/.well-known/ai-catalog.json), on a host that serves them
+  //   (api/mcp-discovery.ts). http.request counts the same fetch as
+  //   route:unmatched — tags: kind (normalizeDiscoveryKind), status_code
+  //   (200|204|304|405), tenant, airline, client_class, ext_version (extension
+  //   traffic), fetch_purpose (an assistant company's fetchers)
+  MCP_DISCOVERY: "mcp.discovery",
+
   // Route lookup fallback chain hit source — tags: source (memory|assignment|sqlite|fr24|upcoming|stale|miss), airline
   ROUTE_LOOKUP: "route.lookup",
 
@@ -1840,7 +1883,10 @@ export const COUNTERS = {
   //   answer that is not a dated one: undated (the undated flight page's
   //   verdict) or recent (a "Your flights" row on a homepage, one per row).
   //   A dated answer carries no surface, so its series reads as before those
-  //   two were counted. Sent by our own script once per view, wherever the
+  //   two were counted. A dated no or likely answer on an airline site that
+  //   drew no route line also carries reason (RouteLineMiss: why not); one
+  //   that drew it carries none, and its route_line{action:shown} says so.
+  //   Sent by our own script once per view, wherever the
   //   answer was drawn: the dated page, with or without its live re-check,
   //   and the hub's form. Never for a preload, a reload or a step back.
   //   Never the flight, the date or the page.
@@ -2111,6 +2157,21 @@ export const GAUGES = {
   // ground report put on an airport. tags: ends (both|origin_only|
   // destination_only|neither), airline
   ADSB_DRAWS_PLACED: "adsb_draws.placed",
+
+  // Route-cache pairs (flight_routes) one sweep moved last_seen_at forward on
+  // from draws seen on the ground at both ends (stampCachedRoutesFromDraws).
+  // Sent every sweep, 0 included. tags: airline
+  ADSB_DRAWS_ROUTES_STAMPED: "adsb_draws.routes_stamped",
+
+  // ADS-B sightings at a logged leg's hour, daily, by what the per-leg match
+  // made of them (sightingTally in src/scripts/starlink-predictor.ts).
+  // tags: outcome (credited|old_route: before the route cache held the pair,
+  //   while it held a route the number has since left|wrong_class: a mainline
+  //   plane on an Express number or the reverse|wrong_length|wrong_airport|
+  //   tie|one_day_unconfirmed:
+  //   on a leg logged once, none seen on the ground at either end on another
+  //   day, or more landing elsewhere, normalizeSightingOutcome), airline
+  ADSB_DRAWS_LEG_MATCH: "adsb_draws.leg_match",
 
   // Share of tails at the upcoming_flights row cap whose first row is more than
   // an hour after their refresh — the signature of a cap keeping the furthest

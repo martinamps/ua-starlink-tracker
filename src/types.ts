@@ -205,6 +205,10 @@ export interface FleetTail {
   /** The roster's airline, where it can differ from the page's: Alaska's
    * /fleet lists Hawaiian's partner jets, which have no page on its host. */
   airline?: string;
+  /** Only on an "unknown" tail our checks have read: the newest check's
+   * provider, how many checks, and whether any read Starlink. A label, never
+   * a bucket: the provider above is what every count reads. */
+  read?: { wifi: string; checks: number; starlink: boolean };
 }
 
 export interface FleetFamily {
@@ -610,6 +614,9 @@ export interface AircraftTypePageData {
   checked: number;
   knownOther: number;
   unchecked: number;
+  /** Of `unchecked`, the planes our checks have read but no reading settles
+   * (FleetTail.read): counted there, and worded apart from a plane never read. */
+  unsettled: number;
   tails: FleetTail[];
   starlinkTails: FleetTail[];
   variants: AircraftTypeVariant[] | null;

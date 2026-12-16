@@ -107,7 +107,7 @@ export const ASSIGNMENT_LOG_DDL = `
 `;
 
 /** Kept past departure so a feed refreshed the day after still shows the swap. */
-const ASSIGNMENT_LOG_RETENTION_DAYS = 7;
+export const ASSIGNMENT_LOG_RETENTION_DAYS = 7;
 
 /**
  * How long a past flight's rows are kept in flown_assignments, and so how far
@@ -129,6 +129,19 @@ const LOG_COLUMNS =
  * so it was read at last_seen.
  */
 const FLAG_READ_AT = "COALESCE(starlink_read_at, last_seen)";
+
+/**
+ * Newest log row first: last seen, then first seen, as the rival tests and
+ * newestOnDeparture rank a departure's rows. Rows one pass logs share both
+ * stamps (every leg of the flight, a swap's two tails), so the key ends in the
+ * primary key: without it their order is whichever index SQLite walks, and the
+ * lead leg or the plane a tie names could change with the query plan. Reads
+ * that name a flight already walked the key; the whole-day reads walked the
+ * date index and so returned ties in logging order, which could disagree with
+ * the flight check's own read of the same departure.
+ */
+const newestLogRowFirst = (alias: string) =>
+  `${alias}.last_seen DESC, ${alias}.first_seen DESC, ${alias}.airline, ${alias}.flight_number, ${alias}.dep_date, ${alias}.departure_airport, ${alias}.tail_number`;
 
 export interface AssignmentLogRow {
   airline: string;
@@ -663,7 +676,7 @@ export function getLoggedAircraft(
        FROM flight_assignment_log l
        WHERE ${a.sql} AND l.flight_number IN (${placeholders(variants)})
          ${depDate ? "AND l.dep_date = ?" : ""}
-       ORDER BY l.dep_date ASC, l.last_seen DESC, l.first_seen DESC`
+       ORDER BY l.dep_date ASC, ${newestLogRowFirst("l")}`
     )
     .all(
       ...scope.params,
@@ -729,7 +742,7 @@ export function getSightedAircraft(
   const listed = airlineIn(airlines, "_l.airline");
   const from = (table: string) =>
     `SELECT l.dep_date, l.departure_airport, l.arrival_airport, l.tail_number,
-            l.departure_time, l.starlink, l.last_seen, l.first_seen, l.airline,
+            l.departure_time, l.starlink, l.last_seen, l.first_seen, l.airline, l.flight_number,
             ${LOOKED_UP_SQL("l")} AS looked_up
      FROM ${table} l
      WHERE ${a.sql} AND l.flight_number IN (${placeholders(variants)}) AND l.dep_date >= ?`;
@@ -746,7 +759,7 @@ export function getSightedAircraft(
               ) AS aircraft_type,
               CASE WHEN ${tailEquippedSql("l.tail_number")} THEN 1 ELSE 0 END AS equipped
        FROM (${from("flight_assignment_log")} UNION ALL ${from("flown_assignments")}) l
-       ORDER BY l.dep_date DESC, l.departure_airport ASC, l.last_seen DESC, l.first_seen DESC`
+       ORDER BY l.dep_date DESC, l.departure_airport ASC, ${newestLogRowFirst("l")}`
     )
     .all(...scope.params, ...listed.params, ...part, ...part) as Array<
     Omit<SightedAircraft, "equipped" | "looked_up"> & { equipped: number; looked_up: number }
@@ -791,10 +804,42 @@ export function getLoggedDepartures(
       `SELECT l.flight_number, l.departure_airport, l.tail_number, l.last_seen, l.first_seen
        FROM flight_assignment_log l
        WHERE ${a.sql} AND l.dep_date = ?
-       ORDER BY l.last_seen DESC, l.first_seen DESC`
+       ORDER BY ${newestLogRowFirst("l")}`
     )
     .all(...a.params, depDate) as LoggedDepartureRow[];
   return rows.filter(printable);
+}
+
+/**
+ * Every flight number, for any airline and spelling, with a schedule row or a
+ * log row departing in [start, end), or a log row for local date `depDate`:
+ * the rows a dated flight check with no lookup reads (assignmentRowsOn's
+ * schedule and sightings, storedTailSightings' history), so a number none of
+ * whose spellings is here reads no plane that day. A planner asking about some
+ * thousands of numbers reads this once rather than each number's rows.
+ */
+export function getHeldFlightNumbers(
+  db: Database,
+  depDate: string,
+  start: number,
+  end: number
+): Set<string> {
+  // A row's local date is within two days of its departure's UTC date, so the
+  // dep_date index bounds the scan by departure time too.
+  const rows = db
+    .query(
+      `SELECT flight_number FROM upcoming_flights
+       WHERE departure_time >= ?1 AND departure_time < ?2
+       UNION
+       SELECT flight_number FROM flight_assignment_log
+       WHERE dep_date = ?3
+          OR (dep_date >= ?4 AND dep_date <= ?5
+              AND departure_time >= ?1 AND departure_time < ?2)`
+    )
+    .all(start, end, depDate, utcDate(start - 2 * DAY_SEC), utcDate(end + 2 * DAY_SEC)) as {
+    flight_number: string;
+  }[];
+  return new Set(rows.map((r) => r.flight_number));
 }
 
 /**
@@ -831,8 +876,15 @@ export function getListedSightingsBetween(
   return listedSightings(db, airlines, null, start, end);
 }
 
-/** A log row joined to its tail's listing, shaped as the schedule row it stands in for. */
-function listedLogRowSql(listedSql: string, extraColumns = ""): string {
+/** A log row joined to its tail's listing, shaped as the schedule row it stands
+ * in for. `join` CROSS JOIN keeps the log as the outer table (SQLite's fixed
+ * order), for a read that names its flights: the log's key finds their rows,
+ * where an inner join may walk every listed tail first. */
+function listedLogRowSql(
+  listedSql: string,
+  extraColumns = "",
+  join: "INNER JOIN" | "CROSS JOIN" = "INNER JOIN"
+): string {
   return `SELECT 0 AS id, ${extraColumns} l.tail_number, l.flight_number, l.departure_airport, l.arrival_airport,
               l.departure_time, l.arrival_time, l.last_seen AS last_updated, sp.airline,
               sp.Aircraft AS aircraft_type, sp.OperatedBy, sp.fleet, sp.verified_wifi,
@@ -841,7 +893,7 @@ function listedLogRowSql(listedSql: string, extraColumns = ""): string {
               ${firstReadStampSql("sp")} AS first_read_counted_at,
               ${shopExitColumnsSql("sp")}
        FROM flight_assignment_log l
-       INNER JOIN starlink_planes sp ON sp.TailNumber = l.tail_number AND ${listedSql}
+       ${join} starlink_planes sp ON sp.TailNumber = l.tail_number AND ${listedSql}
        ${settledNegativeJoin("_neg", "sp.TailNumber", "sp.airline")}`;
 }
 
@@ -863,7 +915,7 @@ function listedSightings(
     : "n.flight_number = l.flight_number";
   const rows = db
     .query(
-      `${listedLogRowSql(listed.sql)}
+      `${listedLogRowSql(listed.sql, "", variants ? "CROSS JOIN" : "INNER JOIN")}
        WHERE ${a.sql} ${flights}
          AND l.departure_time >= ? AND l.departure_time < ? AND l.arrival_time IS NOT NULL
          AND l.arrival_airport IS NOT NULL
@@ -877,7 +929,7 @@ function listedSightings(
              AND (n.last_seen > l.last_seen
                OR (n.last_seen = l.last_seen AND n.first_seen > l.first_seen)))
          AND NOT ${inModListingSql("sp", "_neg")}
-       ORDER BY l.last_seen DESC`
+       ORDER BY ${newestLogRowFirst("l")}`
     )
     .all(
       ...listed.params,
@@ -931,7 +983,7 @@ export function getFlaggedLogRows(
              AND o.last_seen > l.last_seen
              AND o.flight_number NOT IN (${placeholders(variants)})
          )
-       ORDER BY l.last_seen DESC`
+       ORDER BY ${newestLogRowFirst("l")}`
     )
     .all(...listed.params, ...a.params, ...variants, depDate, ...variants) as Array<
     FlightAssignmentRow & { logAirline: string }
@@ -1080,7 +1132,7 @@ export function getLoggedDepartureTimes(
        WHERE ${a.sql} AND l.flight_number IN (${placeholders(variants)})
          AND l.dep_date >= ? AND l.dep_date <= ?
          AND l.departure_time IS NOT NULL AND l.arrival_airport IS NOT NULL
-       ORDER BY l.dep_date ASC, l.last_seen DESC, l.first_seen DESC`
+       ORDER BY l.dep_date ASC, ${newestLogRowFirst("l")}`
     )
     .all(...a.params, ...variants, fromDate, toDate) as Array<{
     dep_date: string;

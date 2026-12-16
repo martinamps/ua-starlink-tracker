@@ -539,7 +539,7 @@ describe("a hub line names a date from 2027 on only as said", () => {
       "Announced, installs from early 2027",
       "Announced for 2027",
       "Status: Announced for 2027",
-      "Does Southwest Have Starlink? Rolling Out — Whole Fleet Announced for Fall 2027",
+      "Does Southwest Have Starlink? Rolling Out — Southwest Announced Fleet-Wide Completion Expected in Fall 2027",
       "Chose Amazon Leo",
     ])
       expect(labelMisses(said), said).toEqual([]);

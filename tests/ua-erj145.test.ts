@@ -168,6 +168,7 @@ describe("United ERJ-145 programme exclusion", () => {
         checked: 55,
         knownOther: 55,
         unchecked: 0,
+        unsettled: 0,
         tails: [],
         starlinkTails: [],
         variants: null,

@@ -46,14 +46,22 @@ import {
   type CarrierPrediction,
   USUAL_TIME_DAYS,
   carrierPrediction,
+  establishedOnLeg,
   flownPairs,
   isBandShare,
   legAsPrediction,
+  legOddsOnDate,
   predictLeg,
   predictLegDraws,
   sightedLegShare,
 } from "../scripts/starlink-predictor";
-import { airportTimezone, flightDateWindow, isRealIsoDate } from "../utils/airport-tz";
+import { airportCity } from "../utils/airport-places";
+import {
+  airportTimezone,
+  flightDateWindow,
+  isHandPlacedAirportPair,
+  isRealIsoDate,
+} from "../utils/airport-tz";
 import { normalizeAirportCode, verdictSummary } from "./check-flight-core";
 
 /** Below this many draws on the leg, its odds are the share of its aircraft types. */
@@ -168,6 +176,10 @@ export interface RouteFlightBoard {
   /** Present only when no table holds the origin's zone: every clock time and
    * day on the board is then UTC, and the page says so. */
   utc_times?: true;
+  /** The origin's city ("St. Kitts" for SKB), where a table names it: the
+   * board's "Times local to" line names the place, not the bare code. Absent
+   * for a code nobody named. */
+  origin_city?: string;
 }
 
 /** Yesterday through ~11 months out; anything else is a typo or a scrape. */
@@ -240,8 +252,9 @@ const NO_HISTORY: Odds = {
 
 /**
  * The leg's odds as /api/check-flight scoped to this origin and destination
- * gives them (predictLeg through verdictSummary), or the carrier's type share
- * where there is no flight-history model.
+ * gives them for `windowDate` (predictLeg through verdictSummary, with the
+ * installs expected by a date ahead), or the carrier's type share where there
+ * is no flight-history model.
  */
 function legOdds(
   cfg: AirlineConfig,
@@ -258,7 +271,17 @@ function legOdds(
   if (cfg.flightHistoryModel) {
     const leg = predictLeg(reader, flightNumber, origin, destination, nowSec);
     if (!leg) return NO_HISTORY;
-    const pred = legAsPrediction(leg);
+    // A date ahead counts the installs expected by then, as that date's
+    // flight page scoped to this leg does.
+    const pred = legOddsOnDate(
+      reader,
+      legAsPrediction(leg),
+      flightNumber,
+      origin,
+      destination,
+      window.daysOut,
+      nowSec
+    );
     const s = verdictSummary({
       kind: "prediction",
       window,
@@ -472,19 +495,43 @@ export function rankGroup(r: RouteFlightRow): number {
 }
 
 function summaryOf(r: Omit<RouteFlightRow, "summary">): string {
+  // A chart that counts none of the type connected labels the row "None":
+  // "None Starlink odds" read as a slip, so it says "No Starlink".
+  const said = r.odds_label === "None" ? "No Starlink" : `${r.odds_label} Starlink odds`;
   const odds =
     r.probability === null
       ? `${r.odds_label}.`
       : r.basis === "flight_history"
-        ? `${r.odds_label} Starlink odds from ${recentFlights(r)}.`
+        ? `${said} from ${recentFlights(r)}.`
         : r.fleet_share
-          ? `${r.odds_label} Starlink odds across the ${fleetLabel(r.fleet_share)}.`
+          ? `${said} across the ${fleetLabel(r.fleet_share)}.`
           : r.flown_share
-            ? `${r.odds_label} Starlink odds from ${flownLabel(r.flown_share)}.`
-            : `${r.odds_label} Starlink odds by aircraft type.`;
+            ? `${said} from ${flownLabel(r.flown_share)}.`
+            : `${said} by aircraft type.`;
   const a = r.assignment;
   if (!a) return odds;
   return `${odds} ${a.label} · ${a.starlink === "none" ? "No Starlink" : "Starlink"}.`;
+}
+
+/**
+ * An airline route page's rule for search: both ends placed by hand, and a
+ * flight on the board or one flown this week. An end only the register holds
+ * is a place no table names, or only under a name nobody checked; an empty
+ * board nobody flew this week is a thin page (the sitemap's rule both ways).
+ * The page reads it, and so does every answer that names the page
+ * (answer-page.ts), which passes no board: a pair that indexes only on the
+ * day's board is skipped rather than built for every answer.
+ */
+export function routePageIndexable(
+  reader: ScopedReader,
+  origin: string,
+  destination: string,
+  board: Pick<RouteFlightBoard, "flights"> | null = null
+): boolean {
+  return (
+    isHandPlacedAirportPair(origin, destination) &&
+    ((board?.flights.length ?? 0) > 0 || reader.routeIsRecent(origin, destination))
+  );
 }
 
 export function buildRouteFlightBoard(
@@ -497,6 +544,7 @@ export function buildRouteFlightBoard(
   const nowSec = opts.nowSec ?? unixNow();
   const date = opts.date && routeBoardDateOk(opts.date, nowSec) ? opts.date : null;
   const zone = airportTimezone(origin);
+  const originCity = airportCity(origin);
   const weekday = date ? zonedWeekday(Date.parse(`${date}T12:00:00Z`) / 1000, "UTC") : null;
 
   const legsByFlight = new Map<string, RouteFlightLeg[]>();
@@ -560,13 +608,11 @@ export function buildRouteFlightBoard(
       departure_label: departureLabel,
       weekdays,
       departures_logged: days.length,
-      // Two logged days, or a leg history (ADS-B included) that a one-off
-      // can't build. The route cache's count only speaks for a number the log
-      // never caught: it re-stamps one departure many times.
+      // Two logged days, or a leg history of its own, as route answers read
+      // it (establishedOnLeg). The route cache's count only speaks for a
+      // number the log never caught: it re-stamps one departure many times.
       established:
-        days.length >= 2 ||
-        (odds.basis === "flight_history" &&
-          (odds.n_observations ?? 0) >= ROUTE_BOARD_MIN_OBSERVATIONS) ||
+        establishedOnLeg(reader, fn, origin, destination, days.length, nowSec) ||
         (days.length === 0 && (sightings.get(fn) ?? 0) >= 2),
       operates_on_date: operates,
       probability: odds.probability,
@@ -622,5 +668,6 @@ export function buildRouteFlightBoard(
       ? `Odds come from ${source}; by type, from ${cfg.shortName}'s own chart (${formatFactDate(chartDate)}). Planes can be swapped before departure.`
       : `Odds come from ${source}. Planes can be swapped before departure.`,
     ...(zone ? {} : { utc_times: true as const }),
+    ...(originCity ? { origin_city: originCity } : {}),
   };
 }

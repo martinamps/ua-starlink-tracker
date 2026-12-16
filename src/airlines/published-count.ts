@@ -496,8 +496,9 @@ function factDay(asOf: string): number {
 
 /**
  * "6 weeks old", "3 months old": the age of a count on `today` (YYYY-MM-DD),
- * in whole weeks up to eight and whole 30-day months from there, rounded
- * down. Null under LEAD_AGE_SAID_FROM_DAYS, and for a count its fact calls
+ * in whole weeks up to eight and whole calendar months from there, rounded
+ * down: a count of Sep 3 is 2 months old on Dec 2 and 3 months old on Dec 3
+ * (30-day months said "3 months" a day early). Null under LEAD_AGE_SAID_FROM_DAYS, and for a count its fact calls
  * every aircraft of a kind (`whole`): a finished set is not a running total
  * that the next install overtakes.
  */
@@ -507,7 +508,12 @@ export function leadCountAge(lead: LeadCount, today: string): string | null {
   if (!(days >= LEAD_AGE_SAID_FROM_DAYS)) return null;
   const weeks = Math.floor(days / 7);
   if (weeks <= 8) return `${weeks} weeks old`;
-  const months = Math.floor(days / 30);
+  const from = new Date(factDay(lead.asOf));
+  const to = new Date(factDay(today));
+  const months =
+    (to.getUTCFullYear() - from.getUTCFullYear()) * 12 +
+    (to.getUTCMonth() - from.getUTCMonth()) -
+    (to.getUTCDate() < from.getUTCDate() ? 1 : 0);
   return `${months} months old`;
 }
 

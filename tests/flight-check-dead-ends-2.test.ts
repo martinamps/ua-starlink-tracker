@@ -111,13 +111,14 @@ describe("a route pair with no route page", () => {
     expect((await get("/route-planner/DEN/ORD", UA)).status).toBe(200);
   });
 
-  test("codes on no airport, three airports, one airport, or the hub: still a 404", async () => {
+  // One airport alone goes where the flight box sends one
+  // (route-address-misses.test.ts).
+  test("codes on no airport, three airports, the same airport twice, or the hub: still a 404", async () => {
     for (const path of [
       "/route-planner/QQQ/ZZZ",
       "/route-planner/SFO/QQQ",
       "/route-planner/SFO/SFO",
       "/route-planner/SFO/EWR/ORD",
-      "/route-planner/SFO",
     ]) {
       expect((await get(path, UA)).status, path).toBe(404);
     }

@@ -93,6 +93,24 @@ export function airportReaderFrom(codes: string): AirportReader {
 }
 
 /**
+ * `reader`, also knowing `flown`: three-letter codes only the register
+ * places, which an airline we track flies (the hub sends them with its box,
+ * as data-flown-airports). A listed Pacific spelling of one reads too (PACV
+ * Cordova); a K code doesn't, since a small field's ICAO code is often
+ * another (Marquette, MQT, is KSAW).
+ */
+export function withFlownAirports(reader: AirportReader, flown: Iterable<string>): AirportReader {
+  const codes = new Set(flown);
+  if (codes.size === 0) return reader;
+  return (code) => {
+    const known = reader(code);
+    if (known) return known;
+    const iata = icaoAirport(code.toUpperCase(), () => false);
+    return iata && codes.has(iata) ? iata : null;
+  };
+}
+
+/**
  * A registration's shape: a US N-number (N, a digit, up to five characters,
  * letters only at the end: N76526, N130SY) or a hyphenated foreign mark with
  * a letter after the hyphen (A7-BEA, EI-DEO, G-VZIG). Neither is any flight
@@ -106,6 +124,28 @@ const FOREIGN_TAIL = /^[A-Z0-9]{1,2}-(?=[A-Z0-9]*[A-Z])[A-Z0-9]{2,5}$/;
 
 /** "N8 123": a code of N and a digit, a break, then a flight's 1-4 digits. */
 export const N_DIGIT_FLIGHT = /^N\d(?:\s+|\s*[-.]\s*)\d{1,4}$/;
+
+/**
+ * "N8 123" as the flight's address segment, N8-123: squeezed to N8123 the
+ * router would read a tail. Null for any other text. The box's script and
+ * its no-script submit both build it here, so the two land on one page.
+ */
+export function nDigitFlightSegment(raw: string): string | null {
+  const text = tidy(raw);
+  if (!N_DIGIT_FLIGHT.test(text)) return null;
+  return `${text.slice(0, 2)}-${text.slice(2).replace(/[\s.-]/g, "")}`;
+}
+
+/**
+ * A ship number as United shows it (#3237) or as people say it ("ship 3237",
+ * "ship no. 3237"): its digits, or null. Without the # or the word, digits
+ * where a flight goes are a flight number. Which airlines' fleets carry ship
+ * numbers is the caller's to say (typedShip).
+ */
+export function readShipNumber(raw: string): string | null {
+  const m = tidy(raw).match(/^(?:SHIP(?:\s*(?:NO\.?|NUMBER))?\s*#?|#)\s*(\d{3,4})$/);
+  return m ? m[1] : null;
+}
 
 export function readTailShape(raw: string): string | null {
   if (N_DIGIT_FLIGHT.test(tidy(raw))) return null;

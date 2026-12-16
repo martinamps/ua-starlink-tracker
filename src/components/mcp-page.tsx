@@ -5,6 +5,7 @@ import {
   siteAirline,
 } from "../airlines/registry";
 import { factsForCode } from "../airlines/rollout-facts";
+import { SERVER_CARD_PATH, servesDiscovery } from "../api/mcp-discovery";
 import { OPENAPI_PATH } from "../api/openapi";
 import { ClientScriptTag } from "./layout";
 import type { Link } from "./layout";
@@ -225,6 +226,16 @@ export default function McpPage({ site, pageLinks, currentPath }: McpPageProps) 
               >
                 MCP spec →
               </a>
+              {servesDiscovery(site) && (
+                <>
+                  {" "}
+                  Clients that discover servers can read its{" "}
+                  <a href={SERVER_CARD_PATH} className="text-accent hover:underline">
+                    Server Card
+                  </a>
+                  .
+                </>
+              )}
             </p>
             <div className="pt-2 border-t border-subtle space-y-2">
               <p>

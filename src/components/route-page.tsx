@@ -12,7 +12,7 @@ import {
   followSentence,
 } from "./outlook-copy";
 import { RouteFlightsSection } from "./route-flights";
-import { upcomingStarlink } from "./route-flights-copy";
+import { bestOddsRow, upcomingStarlink } from "./route-flights-copy";
 import { fmt, monthYear, pct, probTier } from "./ui/format";
 import { Meter } from "./ui/meter";
 
@@ -161,6 +161,18 @@ export function unknownOddsSentence(board: RouteFlightBoard): string {
   return `${head}: ${one ? "it has" : "none has"} odds yet.`;
 }
 
+/** The best nonstop's odds where they sit between unlikely and likely (40% to
+ * 69%): there "none is likely" under "Best odds: 55%" read as a contradiction,
+ * so the sentence gives the best figure instead. Null otherwise. The row is the
+ * lead's own (bestOddsRow), so a departure already assigned a non-Starlink
+ * plane never lends this line a figure the lead skipped. */
+function bestMaybeLabel(board: RouteFlightBoard): string | null {
+  const best = bestOddsRow(board);
+  return best?.probability != null && probTier(best.probability) === "maybe"
+    ? best.odds_label
+    : null;
+}
+
 /** Nonstops with odds of their own beside ones without: "none is likely"
  * speaks only for the first, and a "Depends on aircraft" row may well fly a
  * Starlink plane. Null where every row can be told, or none can. */
@@ -168,8 +180,12 @@ export function mixedOddsSentence(board: RouteFlightBoard): string | null {
   const known = board.flights.filter(knownRow).length;
   const rest = board.flights.filter((f) => !knownRow(f));
   if (known === 0 || rest.length === 0) return null;
-  const head =
-    known === 1
+  const maybe = bestMaybeLabel(board);
+  const head = maybe
+    ? known === 1
+      ? `The one nonstop we can tell about has ${maybe} Starlink odds.`
+      : `The best of the ${fmt(known)} nonstops we can tell about has ${maybe} Starlink odds.`
+    : known === 1
       ? "The one nonstop we can tell about isn't likely to have Starlink."
       : `None of the ${fmt(known)} nonstops we can tell about is likely to have Starlink.`;
   const one = rest.length === 1;
@@ -181,6 +197,20 @@ export function mixedOddsSentence(board: RouteFlightBoard): string | null {
   if (only === "Not enough history")
     return `${head} For ${one ? "the other" : `the other ${fmt(rest.length)}`}, we haven't logged enough flights to tell.`;
   return `${head} ${other} ${one ? "has" : "have"} no odds yet.`;
+}
+
+/** Every nonstop can be told and none is likely. A lone nonstop is "this",
+ * never "none of these". */
+export function noneLikelySentence(board: RouteFlightBoard): string {
+  const one = board.flights.length === 1;
+  const maybe = bestMaybeLabel(board);
+  if (!maybe)
+    return one
+      ? "This nonstop isn't likely to have Starlink."
+      : "None of these nonstops is likely to have Starlink.";
+  return one
+    ? `This nonstop has ${maybe} Starlink odds.`
+    : `The best of these nonstops has ${maybe} Starlink odds.`;
 }
 
 /**
@@ -195,7 +225,7 @@ export function mixedOddsSentence(board: RouteFlightBoard): string | null {
  */
 function PhoneConnections({ board, href }: { board: RouteFlightBoard; href: string }) {
   const answer = noLikelyNonstop(board)
-    ? (mixedOddsSentence(board) ?? "None of these nonstops is likely to have Starlink.")
+    ? (mixedOddsSentence(board) ?? noneLikelySentence(board))
     : nonstopOddsUnknown(board)
       ? unknownOddsSentence(board)
       : null;

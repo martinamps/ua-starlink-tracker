@@ -1,5 +1,5 @@
 import type React from "react";
-import { type SiteConfig, siteAirline } from "../airlines/registry";
+import { type SiteConfig, lastUpdatedOwner, siteAirline } from "../airlines/registry";
 import { OPENAPI_PATH } from "../api/openapi";
 import { shopExitLinesPhrase } from "../database/shop-exit";
 import { type TailEvidenceInput, isEquipped, tailEvidence } from "../database/sql/equipped";
@@ -58,6 +58,10 @@ export function cadenceWords(everyMs: number): string | null {
   return everyMs === DAY_MS ? "daily" : null;
 }
 
+/** Said under /api/data where the daily fleet sync owns lastUpdated. */
+export const FLEET_SYNC_STAMP_SENTENCE =
+  "On this site that time moves once a day, with our daily pull of the fleet list, so a time up to a day old is normal: the checks behind the Starlink count run all day.";
+
 // Source lists mirror what actually runs per airline (registry verifierBackend
 // + server.ts jobs) at the level the public README already describes — what we
 // check and how often, not scraping mechanics. hasMethodology gates the route
@@ -101,8 +105,9 @@ const SOURCES: Record<string, DataSource[]> = {
         "We look up which flight number each United aircraft is broadcasting, and whether it is flying. We use this to learn which aircraft flew which flight: we compare it with the schedules' aircraft assignments, it adds to the flight history behind our predictions, and it shows whether a flight number usually changes aircraft on the way. When an aircraft without Starlink flies again after a long time on the ground, we may check it for a new install sooner. We never show the positions.",
       credit: (
         <>
-          Data from <ExternalLink href="https://adsb.fi/">adsb.fi</ExternalLink>, airplanes.live and
-          adsb.lol. adsb.lol's data is made available under the{" "}
+          Data from <ExternalLink href="https://adsb.fi/">adsb.fi</ExternalLink>, with{" "}
+          <ExternalLink href="https://adsb.lol/">adsb.lol</ExternalLink> as a backup when adsb.fi
+          doesn't answer. adsb.lol's data is made available under the{" "}
           <ExternalLink href="https://opendatacommons.org/licenses/odbl/1-0/">
             Open Database License (ODbL) 1.0
           </ExternalLink>
@@ -344,7 +349,9 @@ export default function MethodologyPage({
           <p>
             A flight more than about 2 days out has no aircraft yet, so its answer is a probability
             {cfg.flightHistoryModel
-              ? " from the aircraft it has used before"
+              ? cfg.code === "UA"
+                ? " from the aircraft it has used before and, for a mainline flight, how often the planes it could be swapped to have Starlink, adding for a date more than a day ahead the planes of those types likely to get Starlink by then, counted up to 21 days ahead, at each type's pace over the last 30 days, and leaning more on the planes it could be swapped to for a date over a week ahead"
+                : " from the aircraft it has used before"
               : " from the share of its aircraft type with Starlink"}
             . Predictions never change the fleet count.
           </p>
@@ -422,6 +429,11 @@ export default function MethodologyPage({
             ), the fleet totals behind the headline percentage, the last-updated time, and upcoming
             flights for each of those aircraft. Read <code className="font-mono">lastUpdated</code>{" "}
             with the counts.
+            {/* Only the daily fleet sync stamps a fleet-meta airline's time, so
+                it nears a day old before the next sync while the checks behind
+                the count keep running; unsaid, readers and assistants comparing
+                sites take it for stale data. */}
+            {lastUpdatedOwner(cfg.code) === "fleet-meta" && ` ${FLEET_SYNC_STAMP_SENTENCE}`}
           </p>
           <p>
             The same aircraft with the date each was found, as a spreadsheet:{" "}

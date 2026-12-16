@@ -7,6 +7,8 @@
  * page with nothing better on it; a yes gets none; the flight asked is never
  * counted as its own alternative; the line rides the page's config so the
  * browser re-check draws it too; and the public API body gains nothing.
+ * Where a no or odds card draws no line, it says which rule left it out
+ * (routeMiss), for its view count alone: the card's HTML is the same.
  */
 
 import type { Database } from "bun:sqlite";
@@ -16,8 +18,10 @@ import { routeNextFor } from "../src/api/route-next";
 import {
   type AnswerContext,
   type CheckFlightBody,
+  type RouteDropped,
   type RouteNext,
   renderFlightAnswer,
+  routeLine,
   routeNextLine,
 } from "../src/client/flight-answer";
 import { departureLocalDate } from "../src/database/assignment-log";
@@ -145,6 +149,94 @@ describe("routeNextLine", () => {
   });
 });
 
+describe("why a no or odds card has no line", () => {
+  const missFor = (
+    over: Partial<AnswerContext>,
+    answer: Parameters<typeof routeLine>[1] = { odds: 0.1 }
+  ) => {
+    const line = routeLine(ctxWith(undefined, over), answer);
+    expect(line.html).toBe("");
+    return line.miss;
+  };
+  const SFO_DEN_GONE: RouteDropped = {
+    origin: "SFO",
+    destination: "DEN",
+    lead: true,
+    why: "none_likely",
+  };
+
+  test("a line drawn carries no reason", () => {
+    const line = routeLine(ctxWith([SFO_ORD]), { odds: 0.1 });
+    expect(line.html).toContain("data-route-next");
+    expect(line.miss).toBeUndefined();
+  });
+
+  test("the site's planner, the date, and the server's read come first", () => {
+    expect(missFor({ routeNext: [SFO_ORD], routePlannerEnabled: false })).toBe("off");
+    expect(missFor({ routeNext: [SFO_ORD], date: isoDateDaysAgo(2), daysOut: -2 })).toBe("passed");
+    expect(missFor({ routeUnread: "far" })).toBe("far");
+    expect(missFor({ routeUnread: "failed" })).toBe("failed");
+  });
+
+  test("odds go by the page's route: none, dropped, or nothing better on it", () => {
+    expect(missFor({})).toBe("no_route");
+    expect(missFor({ routeDropped: [SFO_DEN_GONE] })).toBe("none_likely");
+    expect(missFor({ routeDropped: [{ ...SFO_DEN_GONE, why: "unlisted" }] })).toBe("unlisted");
+    // A route dropped that isn't the page's own says nothing of the page's.
+    expect(missFor({ routeDropped: [{ ...SFO_DEN_GONE, lead: undefined }] })).toBe("no_route");
+    expect(missFor({ routeNext: [SFO_ORD] }, { odds: 0.95 })).toBe("not_better");
+  });
+
+  test("a no goes by its own route: dropped, never read, or none named", () => {
+    const sfoDen = { no: true as const, origin: "SFO", destination: "DEN" };
+    expect(missFor({ routeDropped: [{ ...SFO_DEN_GONE, lead: undefined }] }, sfoDen)).toBe(
+      "none_likely"
+    );
+    expect(
+      missFor({ routeDropped: [{ ...SFO_DEN_GONE, lead: undefined, why: "unlisted" }] }, sfoDen)
+    ).toBe("unlisted");
+    // The server read SFO-ORD; a re-check's plane flies SFO-DEN.
+    expect(missFor({ routeNext: [SFO_ORD] }, sfoDen)).toBe("other_route");
+    expect(missFor({}, sfoDen)).toBe("other_route");
+    // A no with an origin and no destination names no route to read.
+    expect(missFor({ routeNext: [SFO_ORD] }, { no: true, origin: "SFO" })).toBe("no_route");
+    // A no naming no route goes by the page's, as odds do.
+    expect(missFor({ routeDropped: [SFO_DEN_GONE] }, { no: true })).toBe("none_likely");
+  });
+
+  test("the card keeps the reason beside the same HTML, on a no and on odds alone", () => {
+    const ctx = ctxWith(undefined, { routeDropped: [SFO_DEN_GONE] });
+    const odds: CheckFlightBody = {
+      hasStarlink: null,
+      confidence: "predicted",
+      prediction: { probability: 0.1, n_observations: 12 },
+    };
+    const card = renderFlightAnswer(odds, ctx);
+    expect(card.routeMiss).toBe("none_likely");
+    expect(card.html).toBe(renderFlightAnswer(odds, ctxWith()).html);
+    expect(card.html).not.toContain("none_likely");
+    const no: CheckFlightBody = {
+      hasStarlink: false,
+      message: "UA100 is assigned to tail N222UA, verified as Viasat WiFi.",
+    } as CheckFlightBody;
+    expect(renderFlightAnswer(no, ctx).routeMiss).toBe("none_likely");
+    const yes: CheckFlightBody = {
+      hasStarlink: true,
+      flights: [{ tail_number: "N111UA", departure_airport: "SFO", arrival_airport: "ORD" }],
+    };
+    expect(renderFlightAnswer(yes, ctx).routeMiss).toBeUndefined();
+    const typeRule: CheckFlightBody = {
+      hasStarlink: null,
+      confidence: "type",
+      prediction: { probability: 1, n_observations: 0 },
+    };
+    expect(renderFlightAnswer(typeRule, ctx).routeMiss).toBeUndefined();
+    expect(renderFlightAnswer({ error: "Not found" } as CheckFlightBody, ctx).routeMiss).toBe(
+      undefined
+    );
+  });
+});
+
 // ── synthetic: what the server finds on a route it seeds ────────────────────
 
 describe("the page (synthetic)", () => {
@@ -210,9 +302,13 @@ describe("the page (synthetic)", () => {
 
   test("the server finds the route's likely flights, never the one asked", () => {
     const reader = createReaderFactory(db)("UA");
-    const [route] = routeNextFor(AIRLINES.UA, reader, "UA100", FAR, {
+    const {
+      next: [route],
+      dropped,
+    } = routeNextFor(AIRLINES.UA, reader, "UA100", FAR, {
       lead: { origin: "SFO", destination: "ORD" },
     });
+    expect(dropped).toEqual([]);
     expect(route?.origin).toBe("SFO");
     expect(route?.lead).toBe(true);
     expect(route?.date).toBe(FAR);
@@ -221,7 +317,7 @@ describe("the page (synthetic)", () => {
     const own = routeNextFor(AIRLINES.UA, reader, "UA200", FAR, {
       lead: { origin: "SFO", destination: "ORD" },
     });
-    expect(own[0]?.flights.map((f) => f.fn)).toEqual(["UA300"]);
+    expect(own.next[0]?.flights.map((f) => f.fn)).toEqual(["UA300"]);
   });
 
   test("odds on a route with likelier flights: one line, one link, in the config too", async () => {
@@ -234,21 +330,63 @@ describe("the page (synthetic)", () => {
     expect(config.routeNext?.[0]?.flights.length).toBe(2);
   });
 
-  test("a route with no likelier flight shows no line", async () => {
+  type Config = { routeNext?: RouteNext[]; routeDropped?: RouteDropped[]; miss?: string };
+
+  test("a route with no likelier flight shows no line, and its view says why", async () => {
     const page = await html(`/check-flight/UA400/${FAR}`);
     expect(page).not.toContain("data-route-next");
-    expect(
-      jsonIsland<{ routeNext?: unknown }>(page, "check-flight-config").routeNext
-    ).toBeUndefined();
+    const config = jsonIsland<Config>(page, "check-flight-config");
+    expect(config.routeNext).toBeUndefined();
+    expect(config.routeDropped).toEqual([
+      { origin: "SFO", destination: "DEN", lead: true, why: "none_likely" },
+    ]);
+    expect(config.miss).toBe("none_likely");
   });
 
   test("a likely flight with nothing likelier shows no line", async () => {
     const page = await html(`/check-flight/UA200/${FAR}`);
     const card = page.slice(page.indexOf('id="flight-answer"'));
     // UA300 is listed for it, but its odds don't beat UA200's own.
-    const config = jsonIsland<{ routeNext?: RouteNext[] }>(page, "check-flight-config");
+    const config = jsonIsland<Config>(page, "check-flight-config");
     expect(config.routeNext?.[0]?.flights.map((f) => f.fn)).toEqual(["UA300"]);
     expect(card).not.toContain("data-route-next");
+    expect(config.miss).toBe("not_better");
+  });
+
+  test("a line drawn sends no reason", async () => {
+    const shown = jsonIsland<Config>(
+      await html(`/check-flight/UA100/${FAR}`),
+      "check-flight-config"
+    );
+    expect(shown.miss).toBeUndefined();
+    expect(shown.routeDropped).toBeUndefined();
+  });
+
+  test("a date already flown says so: its panel stands in for the card", async () => {
+    const dep = at(-3, 14);
+    // As the logger keeps a departure it saw flown on a plane known without Starlink.
+    db.query(
+      `UPDATE flight_assignment_log SET starlink = 0
+        WHERE flight_number = 'UA100' AND departure_time = ?`
+    ).run(dep);
+    const page = await html(`/check-flight/UA100/${departureLocalDate("SFO", dep)}`);
+    const config = jsonIsland<Config & { kind?: string }>(page, "check-flight-config");
+    expect(page).toContain('id="flown-answer"');
+    expect(config.kind).toBe("no");
+    expect(config.miss).toBe("flown");
+  });
+
+  test("a route with nothing on record is dropped as unlisted", () => {
+    const reader = createReaderFactory(db)("UA");
+    const { next, dropped } = routeNextFor(AIRLINES.UA, reader, "UA100", FAR, {
+      answered: { origin: "SFO", destination: "DEN" },
+      lead: { origin: "LAX", destination: "BOS" },
+    });
+    expect(next).toEqual([]);
+    expect(dropped).toEqual([
+      { origin: "SFO", destination: "DEN", why: "none_likely" },
+      { origin: "LAX", destination: "BOS", lead: true, why: "unlisted" },
+    ]);
   });
 
   test("the public API answer is unchanged: no route line key in its body", async () => {

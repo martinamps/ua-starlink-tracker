@@ -21,6 +21,7 @@ import {
   normalizeLookupShedReason,
 } from "../observability";
 import { icaoToIata, matchesLocalDate } from "../utils/airport-tz";
+import { flyingOrder } from "../utils/leg-order";
 import { warn } from "../utils/logger";
 import { isAirportCode, isRegistration, plainTypeName } from "../utils/outside-text";
 import { memoPromise } from "../utils/ttl-cache";
@@ -707,7 +708,7 @@ export function storedTailSightings(
     asOf = Math.min(asOf, r.last_seen);
   }
   if (segments.length === 0) return null;
-  segments.sort((a, b) => a.departure_time - b.departure_time);
+  segments.sort(flyingOrder);
   storedAsOf.set(segments, asOf);
   return segments;
 }
