@@ -215,10 +215,10 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the day choice in a browser", ()
     browserDb?.close();
   });
 
-  async function open(javaScriptEnabled = true, at = EVENING) {
+  async function open(javaScriptEnabled = true, at = EVENING, width = 390) {
     const context = await browser.newContext({
       timezoneId: "America/Los_Angeles",
-      viewport: { width: 390, height: 844 },
+      viewport: { width, height: 844 },
       javaScriptEnabled,
       serviceWorkers: "block",
     });
@@ -336,10 +336,54 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the day choice in a browser", ()
     await close();
   }, 30_000);
 
+  const box = async (page: Page, selector: string) => {
+    const b = await page.locator(selector).boundingBox();
+    if (!b) throw new Error(`${selector} is not on the page`);
+    return b;
+  };
+  const submit = "#home-route-search button[type=submit]";
+
+  test("on a phone the date shares its row with the button, under the chips", async () => {
+    const { page, close } = await open();
+    const [to, chips, date, button] = await Promise.all(
+      ["#home-route-destination", "#home-route-search-days", "#home-route-date", submit].map((s) =>
+        box(page, s)
+      )
+    );
+    expect(chips.y).toBeGreaterThan(to.y + to.height);
+    expect(date.y).toBeGreaterThan(chips.y + chips.height);
+    expect(Math.abs(button.y - date.y)).toBeLessThan(2);
+    await close();
+  }, 30_000);
+
+  // An airport box's list floats over what is under it from sm up: the button
+  // stays beside the boxes, where no list covers it.
+  test("on a desktop the button stays beside the boxes, the day under them", async () => {
+    const { page, close } = await open(true, EVENING, 1280);
+    const [to, chips, button] = await Promise.all(
+      ["#home-route-destination", "#home-route-search-days", submit].map((s) => box(page, s))
+    );
+    expect(Math.abs(button.y - to.y)).toBeLessThan(2);
+    expect(button.x).toBeGreaterThan(to.x + to.width);
+    expect(chips.y).toBeGreaterThan(to.y + to.height);
+    // Its list open, the button still takes the click.
+    await page.locator("#home-route-destination").fill("ORD");
+    await page.locator("#home-route-destination-list").waitFor({ state: "visible" });
+    const url = await send(page);
+    expect(`${url.pathname}${url.search}`).toBe("/route-planner?origin=DEN&destination=ORD");
+    await close();
+  }, 30_000);
+
   test("with scripts off, no chips or date show, and the address is as before", async () => {
     const { page, close } = await open(false);
     expect(await page.locator("#home-route-search-days").isVisible()).toBe(false);
     expect(await page.locator("#home-route-date").isVisible()).toBe(false);
+    // The button keeps a row of its own on a phone, as before.
+    const [to, button] = await Promise.all([
+      box(page, "#home-route-destination"),
+      box(page, submit),
+    ]);
+    expect(button.y).toBeGreaterThan(to.y + to.height);
     const url = await send(page);
     expect(`${url.pathname}${url.search}`).toBe("/route-planner?origin=DEN&destination=ORD");
     await close();

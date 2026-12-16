@@ -40,7 +40,13 @@ export function HomeRouteSearch({
       <Eyebrow as="h2" className="mb-2 text-center">
         Or search a route
       </Eyebrow>
-      <div className="flex flex-wrap items-start gap-3">
+      {/* From sm up a grid: the boxes and the button in the first row, as
+          before the day choice, and the chips and the date under the boxes,
+          where a box's open list of airports covers them, not the button.
+          On a phone, as the flight form: the chips take a row and the date
+          shares the next with the button (the day's box lays its two out as
+          the row's own). */}
+      <div className="flex flex-wrap items-start gap-3 sm:grid sm:grid-cols-[1fr_1fr_auto]">
         <AirportField id="home-route-origin" name="origin" label="From" placeholder="SFO" compact />
         <AirportField
           id="home-route-destination"
@@ -49,21 +55,26 @@ export function HomeRouteSearch({
           placeholder="EWR"
           compact
         />
-      </div>{" "}
-      {/* As the flight form's date and button: on a phone the chips take a row
-          and the date shares the next with the button; from sm up the chips,
-          the date and the button share one row. */}
-      <div className="mt-3 flex flex-wrap items-end gap-x-3 gap-y-2 sm:items-center">
-        <DayChips formId="home-route-search" beside />{" "}
-        <div className="@container min-w-[min(10rem,100%)] flex-[999_1_0%] [@media(scripting:none)]:hidden">
-          <label htmlFor="home-route-date" className="sr-only">
-            Date
-          </label>{" "}
-          <input type="date" id="home-route-date" className={`${FIELD_CLASS} ${DATE_NARROW}`} />
+        <div className="max-sm:contents sm:col-span-2 sm:flex sm:items-center sm:gap-2">
+          <DayChips formId="home-route-search" beside />{" "}
+          <div className="@container min-w-[min(10rem,100%)] flex-[999_1_0%] sm:w-44 sm:flex-none [@media(scripting:none)]:hidden">
+            <label htmlFor="home-route-date" className="sr-only">
+              Date
+            </label>{" "}
+            <input type="date" id="home-route-date" className={`${FIELD_CLASS} ${DATE_NARROW}`} />
+          </div>
         </div>{" "}
-        <button type="submit" className={`${buttonClass()} min-h-11 grow sm:grow-0`}>
-          Find flights
-        </button>
+        <div className="grow sm:col-start-3 sm:row-start-1 [@media(scripting:none)]:basis-full">
+          {/* As tall as a field's label, so beside the boxes the button lines
+            up with them and not with their labels. On a phone it shares the
+            date's row, or with no script, where the date is hidden, has its own. */}
+          <div aria-hidden="true" className="mb-1 text-xs max-sm:sr-only">
+            &nbsp;
+          </div>
+          <button type="submit" className={`${buttonClass()} min-h-11 w-full sm:w-auto`}>
+            Find flights
+          </button>
+        </div>
       </div>{" "}
       <div id="airport-status" role="status" className="sr-only" />
     </form>
