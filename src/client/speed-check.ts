@@ -5,9 +5,10 @@
  * reads one download of SPEED_PAYLOAD_BYTES for at most
  * SPEED_DOWNLOAD_CAP_MS, shows the result at once, and posts it with the
  * download's token and the flight number the passenger sent in the banner,
- * if they sent one. A browser that declares itself automated measures but
- * posts nothing. The check keeps nothing in the browser; the banner, told
- * of a saved result, notes the flight so later pages don't offer it again.
+ * or typed there and didn't send, if any. A browser that declares itself
+ * automated measures but posts nothing. The check keeps nothing in the
+ * browser; the banner, told of a saved result, notes the flight: one sent is
+ * not offered a check again, one only typed is still asked for its report.
  */
 import { fmt, mbps } from "../components/ui/format";
 import { meterWidth } from "./meter";
@@ -201,10 +202,11 @@ function countOneMore(): void {
   if (fill) fill.style.width = meterWidth(n / needed);
 }
 
-/** `sentFlight` gives the flight the banner sent, or null; `onSaved` hears
- * of each result the server kept, with the flight it named. */
+/** `flightFor` gives the flight the banner sent, else one typed in it and
+ * not sent, or null; `onSaved` hears of each result the server kept, with
+ * the flight it named. */
 export function wireSpeedCheck(
-  sentFlight: () => string | null,
+  flightFor: () => string | null,
   onSaved?: (flight: string | null) => void
 ): void {
   try {
@@ -225,7 +227,7 @@ export function wireSpeedCheck(
         show(result, FAILED[outcome.failed]);
       } else {
         show(result, resultLine(outcome.result));
-        const flight = sentFlight();
+        const flight = flightFor();
         const kept = await post(outcome.result, flight);
         show(saved, savedLine(kept, flight));
         if (kept?.recorded) onSaved?.(flight);

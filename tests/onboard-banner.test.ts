@@ -26,10 +26,12 @@ import {
   afterSaved,
   afterSend,
   canKeep,
+  checkedFlight,
   isQuiet,
   offerFor,
   readQuiet,
   readState,
+  writeState,
 } from "../src/client/passenger-banner";
 import { PassengerBanner } from "../src/components/passenger-banner";
 import { replaceStarlinkPrefixes } from "../src/database/database";
@@ -78,6 +80,7 @@ describe("what a page offers", () => {
 
   test("a check saved with no flight changes nothing", () => {
     expect(afterSaved(null, null, AFTERNOON)).toBeNull();
+    expect(afterSaved(afterSend(null, "UA2030", AFTERNOON), null, AFTERNOON + HOUR)).toBeNull();
   });
 
   test("a close holds for the rest of the UTC day, then lapses", () => {
@@ -104,6 +107,69 @@ describe("what a page offers", () => {
 
   test("a time ahead of the clock starts over", () => {
     expect(offerFor(afterClose(null, AFTERNOON + 5 * HOUR), AFTERNOON)).toBe("ask");
+  });
+});
+
+describe("a check that named a flight typed and not sent", () => {
+  const checked = afterSaved(null, "UA2030", AFTERNOON) as OnboardState;
+
+  test("is kept as checked, not sent: later pages still ask for its report, with it in the box", () => {
+    expect(checked).toMatchObject({ flight: null, tested: false, checked: "UA2030" });
+    expect(offerFor(checked, AFTERNOON + HOUR)).toBe("ask");
+    expect(checkedFlight(checked, AFTERNOON + HOUR)).toBe("UA2030");
+  });
+
+  test("sent afterwards, the flight is both sent and tested; another flight sent starts over", () => {
+    const sent = afterSend(checked, "UA2030", AFTERNOON + HOUR);
+    expect(sent).toMatchObject({ flight: "UA2030", tested: true, checked: null });
+    expect(offerFor(sent, AFTERNOON + 2 * HOUR)).toBe("none");
+    const other = afterSend(checked, "UA1", AFTERNOON + HOUR);
+    expect(other).toMatchObject({ flight: "UA1", tested: false, checked: null });
+    expect(offerFor(other, AFTERNOON + 2 * HOUR)).toBe("speed");
+  });
+
+  test("a sent flight checked again by its number, typed after Change, is still tested", () => {
+    const sent = afterSend(null, "UA2030", AFTERNOON);
+    const again = afterSaved(sent, "UA2030", AFTERNOON + HOUR) as OnboardState;
+    expect(again).toMatchObject({ flight: "UA2030", tested: true, checked: null });
+    expect(offerFor(again, AFTERNOON + 2 * HOUR)).toBe("none");
+  });
+
+  test("another flight typed after Change and checked replaces the one sent, and asks for its report", () => {
+    const sent = afterSend(null, "UA2030", AFTERNOON);
+    const typed = afterSaved(sent, "UA1", AFTERNOON + HOUR) as OnboardState;
+    expect(typed).toMatchObject({ flight: null, tested: false, checked: "UA1" });
+    expect(offerFor(typed, AFTERNOON + 2 * HOUR)).toBe("ask");
+    expect(checkedFlight(typed, AFTERNOON + 2 * HOUR)).toBe("UA1");
+  });
+
+  test("a second check the same day keeps asking; a different number typed takes its place", () => {
+    const twice = afterSaved(checked, "UA2030", AFTERNOON + HOUR) as OnboardState;
+    expect(offerFor(twice, AFTERNOON + 2 * HOUR)).toBe("ask");
+    expect(checkedFlight(twice, AFTERNOON + 2 * HOUR)).toBe("UA2030");
+    const other = afterSaved(checked, "UA1", AFTERNOON + HOUR) as OnboardState;
+    expect(checkedFlight(other, AFTERNOON + 2 * HOUR)).toBe("UA1");
+  });
+
+  test("the next day it is forgotten: the box asks with nothing in it", () => {
+    const tomorrow = Date.UTC(2026, 11, 10, 9);
+    expect(offerFor(checked, tomorrow)).toBe("ask");
+    expect(checkedFlight(checked, tomorrow)).toBeNull();
+    const evening = afterSaved(null, "UA2030", EVENING) as OnboardState;
+    expect(checkedFlight(evening, EVENING + 5 * HOUR)).toBe("UA2030");
+    expect(checkedFlight(evening, EVENING + HOLD_MS + HOUR)).toBeNull();
+  });
+
+  test("a close keeps it, and shows nothing for the day", () => {
+    const closed = afterClose(checked, AFTERNOON + HOUR);
+    expect(closed.checked).toBe("UA2030");
+    expect(offerFor(closed, AFTERNOON + 2 * HOUR)).toBe("none");
+    expect(checkedFlight(closed, AFTERNOON + 2 * HOUR)).toBeNull();
+  });
+
+  test("nothing remembered puts nothing in the box", () => {
+    expect(checkedFlight(null, AFTERNOON)).toBeNull();
+    expect(checkedFlight(afterSend(null, "UA2030", AFTERNOON), AFTERNOON)).toBeNull();
   });
 });
 
@@ -284,6 +350,20 @@ describe("what the browser keeps", () => {
     expect(readState(store)?.flight).toBeNull();
     expect(readState(memory({ [STATE_KEY]: "{" }))).toBeNull();
     expect(readQuiet(memory({ [QUIET_KEY]: "{" }), AFTERNOON)).toBeNull();
+  });
+
+  test("a checked flight survives the round trip; a bad one, or state kept before it, reads as none", () => {
+    const store = memory();
+    writeState(store, afterSaved(null, "UA2030", AFTERNOON) as OnboardState);
+    expect(readState(store)?.checked).toBe("UA2030");
+    const bad = memory({
+      [STATE_KEY]: JSON.stringify({ at: AFTERNOON, flight: null, checked: "<b>x</b>" }),
+    });
+    expect(readState(bad)?.checked).toBeNull();
+    const older = memory({
+      [STATE_KEY]: JSON.stringify({ at: AFTERNOON, flight: "UA2030", closed: false, tested: true }),
+    });
+    expect(readState(older)).toMatchObject({ flight: "UA2030", tested: true, checked: null });
   });
 
   test("storage that reads but won't write is not used", () => {

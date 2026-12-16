@@ -11,8 +11,10 @@
  * What this browser remembers (OnboardState) decides what each page offers:
  * nothing yet asks for the flight; a flight sent asks only about its speed,
  * naming it, with a way to change it; a close, or a saved check for that
- * flight, shows nothing. Each holds until the UTC day turns, and at least
- * HOLD_MS, so a flight that crosses midnight UTC isn't asked again in the air.
+ * flight, shows nothing. A check that named a flight typed but never sent
+ * still asks for the flight, with that number already in the box. Each holds
+ * until the UTC day turns, and at least HOLD_MS, so a flight that crosses
+ * midnight UTC isn't asked again in the air.
  * A different flight sent starts over.
  *
  * Starlink's address list covers homes as well as planes, and the page-load
@@ -69,6 +71,9 @@ export interface OnboardState {
   closed: boolean;
   /** A speed check naming `flight` was saved. */
   tested: boolean;
+  /** A flight a saved check named that this browser didn't send: typed in
+   * the box, so no report went for it. */
+  checked: string | null;
 }
 
 /** What a page shows: the flight question (with the speed check under it),
@@ -93,22 +98,34 @@ export function offerFor(s: OnboardState | null, now: number): Offer {
   return held.flight ? "speed" : "ask";
 }
 
+/** A flight already checked, typed and now sent, needs no check again. */
 export function afterSend(s: OnboardState | null, flight: string, now: number): OnboardState {
   const held = live(s, now);
   return {
     at: now,
     flight,
     closed: false,
-    tested: held?.flight === flight ? held.tested : false,
+    tested: held?.flight === flight ? held.tested : held?.checked === flight,
+    checked: null,
   };
 }
 
 export function afterClose(s: OnboardState | null, now: number): OnboardState {
   const held = live(s, now);
-  return { at: now, flight: held?.flight ?? null, closed: true, tested: held?.tested ?? false };
+  return {
+    at: now,
+    flight: held?.flight ?? null,
+    closed: true,
+    tested: held?.tested ?? false,
+    checked: held?.checked ?? null,
+  };
 }
 
-/** A saved check counts only when it named a flight this browser sent. */
+/** A saved check marks the flight tested only when this browser sent it
+ * (afterSend keeps every flight the banner sends, before any check that
+ * follows). One typed and not sent is kept as checked alone, so later pages
+ * still ask for its report; it replaces a different flight sent before, as
+ * the passenger's newer word on which flight they are on. */
 export function afterSaved(
   s: OnboardState | null,
   flight: string | null,
@@ -116,7 +133,15 @@ export function afterSaved(
 ): OnboardState | null {
   if (!flight) return null;
   const held = live(s, now);
-  return { at: now, flight, closed: held?.closed ?? false, tested: true };
+  const closed = held?.closed ?? false;
+  if (held?.flight === flight) return { at: now, flight, closed, tested: true, checked: null };
+  return { at: now, flight: null, closed, tested: false, checked: flight };
+}
+
+/** The number to put in the box when it asks for the flight: one a check
+ * named today without a report. */
+export function checkedFlight(s: OnboardState | null, now: number): string | null {
+  return offerFor(s, now) === "ask" ? (live(s, now)?.checked ?? null) : null;
 }
 
 export interface QuietState {
@@ -178,6 +203,7 @@ function parse(raw: string): OnboardState | null {
       flight: typeof o.flight === "string" && FLIGHT.test(o.flight) ? o.flight : null,
       closed: o.closed === true,
       tested: o.tested === true,
+      checked: typeof o.checked === "string" && FLIGHT.test(o.checked) ? o.checked : null,
     };
   } catch {
     return null;
@@ -258,11 +284,17 @@ const isPortalAnswer = (v: unknown): v is PortalAnswer =>
 
 const byId = (id: string) => document.getElementById(id);
 
-/** On a dated flight page for today, the page's own flight goes in the box;
- * nothing is sent until Send is tapped. */
-function prefill(input: HTMLInputElement | null): void {
+/** A flight checked today without a report goes in the box; else, on a
+ * dated flight page for today, the page's own flight. Nothing is sent until
+ * Send is tapped. */
+function prefill(input: HTMLInputElement | null, checked: string | null): void {
+  if (!input || input.value) return;
+  if (checked) {
+    input.value = checked;
+    return;
+  }
   const raw = byId("check-flight-config")?.textContent;
-  if (!input || input.value || !raw) return;
+  if (!raw) return;
   try {
     const { flightNumber, date } = JSON.parse(raw) as { flightNumber?: unknown; date?: unknown };
     const now = new Date();
@@ -339,13 +371,14 @@ function drawBanner(banner: HTMLElement, form: HTMLFormElement, store: Store): v
       sent = state.flight;
       askSpeed(state.flight);
     } else {
-      prefill(input);
+      prefill(input, checkedFlight(state, Date.now()));
     }
     banner.classList.remove("hidden");
 
     // A number typed but not sent yet goes with the check, so the check can
     // count: it is the passenger's flight, typed where the box asks for it.
-    // It names the plane for the check alone; no report is sent for it.
+    // It names the plane for the check alone; no report is sent for it, and
+    // afterSaved keeps it apart from a sent one, so the ask comes again.
     const typed = () => {
       if (byId("psgr-ask")?.classList.contains("hidden")) return null;
       const flight = typedFlight(input);

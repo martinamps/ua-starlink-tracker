@@ -241,7 +241,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the speed check in a browser", (
     await context.close();
   }, 60_000);
 
-  test("a number typed but not sent goes with the check, which counts, and sends no report", async () => {
+  test("a number typed but not sent goes with the check, which counts, sends no report, and leaves the report asked for", async () => {
     const { context, page } = await onboardPage();
     const reports: string[] = [];
     page.on("request", (r) => {
@@ -273,9 +273,29 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the speed check in a browser", (
     expect(await page.locator("#psgr-speed-meter [role=img]").getAttribute("aria-label")).toBe(
       `${before + 1} of 100 checks`
     );
-    // Kept for that flight: later pages offer nothing more for it.
-    expect(await state(page)).toMatchObject({ flight: "UA2030", tested: true, closed: false });
+    // Kept as checked, not sent: a later page still asks for the flight's
+    // report, with the number already in the box, and sends nothing itself.
+    expect(await state(page)).toMatchObject({
+      flight: null,
+      tested: false,
+      checked: "UA2030",
+      closed: false,
+    });
     await page.goto(at("/check-flight"), { waitUntil: "load" });
+    await page.locator("#psgr-banner").waitFor({ state: "visible" });
+    expect(await page.locator("#psgr-ask").isVisible()).toBe(true);
+    const field = page.locator("#psgr-form input[name=flight_number]");
+    expect(await field.inputValue()).toBe("UA2030");
+    await page.waitForTimeout(300);
+    expect(reports.filter((r) => r.includes("manual_report"))).toEqual([]);
+
+    // Sent now: the report goes, and the flight is both sent and tested, so
+    // the next page offers nothing more for it.
+    await page.locator("#psgr-form button[type=submit]").click();
+    await page.locator("#psgr-wait, #psgr-thanks, #psgr-answer").first().waitFor();
+    expect(reports.filter((r) => r.includes('"claimed_flight":"UA2030"'))).toHaveLength(1);
+    expect(await state(page)).toMatchObject({ flight: "UA2030", tested: true, checked: null });
+    await page.goto(at("/fleet"), { waitUntil: "load" });
     await page.waitForTimeout(300);
     expect(await page.locator("#psgr-banner").isVisible()).toBe(false);
     await context.close();
