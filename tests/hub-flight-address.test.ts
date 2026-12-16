@@ -199,6 +199,24 @@ describe("an answer by an airline's statement", () => {
     }
   });
 
+  test("an aircraft type the airline doesn't ask for is dropped, as the form never sends it", async () => {
+    for (const fn of ["EI105", "ZG2", "QR9999"]) {
+      const r = await get(`/check-flight/${fn}/${STATED_DAY}?aircraft_type=A350-1000`);
+      expect(r.status, fn).toBe(200);
+      // The answer, and the address it shares, are the ones asked without it.
+      expect(served(r.text), fn).toBe(await formPrints(fn, STATED_DAY));
+      expect(r.text.includes("aircraft_type="), fn).toBe(false);
+      expect("disabled" in elementAttrs(r.text, "hub-answer-check-aircraft-type"), fn).toBe(true);
+    }
+    // Beside a route the airline does ask for, the route stays.
+    const leg = await get(
+      `/check-flight/EI105/${STATED_DAY}?origin=DUB&destination=JFK&aircraft_type=A350-1000`
+    );
+    expect(served(leg.text)).toBe(
+      await formPrints("EI105", STATED_DAY, "origin=DUB&destination=JFK")
+    );
+  });
+
   test("a statement that asks for nothing opens no field", async () => {
     const r = await get(`/check-flight/ZG2/${STATED_DAY}`);
     for (const field of ["route", "type"]) {

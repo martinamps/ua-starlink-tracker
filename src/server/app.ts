@@ -6285,20 +6285,29 @@ function hubAnswerPrint(site: SiteConfig): CheckAnyPrint {
   };
 }
 
+/** The leg and aircraft type an address asks about (HUB_ANSWER_QUERY), as
+ * the form would send them. */
+function hubAnswerAsked(ctx: RequestContext): URLSearchParams {
+  const asked = new URLSearchParams();
+  for (const key of HUB_ANSWER_QUERY) {
+    const v = ctx.url.searchParams.get(key)?.trim();
+    if (v) asked.set(key, v);
+  }
+  return asked;
+}
+
 /** The hub's answer for one flight, as /api/check-any-flight gives it, asked
  * in-process with the lookup counters off; null when it could not be had. */
 async function hubCheckAnswer(
   ctx: RequestContext,
   flightNumber: string,
-  date: string
+  date: string,
+  asked: URLSearchParams
 ): Promise<{ status: number; body: CheckAnyBody } | null> {
   const url = new URL("/api/check-any-flight", ctx.url);
   url.searchParams.set("flight_number", flightNumber);
   url.searchParams.set("date", date);
-  for (const key of HUB_ANSWER_QUERY) {
-    const v = ctx.url.searchParams.get(key)?.trim();
-    if (v) url.searchParams.set(key, v);
-  }
+  for (const [key, v] of asked) url.searchParams.set(key, v);
   try {
     const res = await withHubNumberNote((c) => checkAnyFlight(c, false))({ ...ctx, url });
     if (res.status >= 500) return null;
@@ -6315,7 +6324,7 @@ async function hubCheckAnswer(
  * that answer (route for a statement about routes, type for one about a
  * type), filled with what the address asked. */
 function hubAskFor(
-  ctx: RequestContext,
+  asked: URLSearchParams,
   body: CheckAnyBody,
   flightNumber: string
 ): HubAnswerAsk | undefined {
@@ -6325,7 +6334,7 @@ function hubAskFor(
   if (!code) return undefined;
   const values: HubAnswerAsk["values"] = {};
   for (const key of HUB_ANSWER_QUERY) {
-    const v = ctx.url.searchParams.get(key)?.trim();
+    const v = asked.get(key);
     if (v) values[key] = v;
   }
   return { field: by === "aircraft_type" ? "type" : "route", code, values };
@@ -6394,11 +6403,17 @@ async function hubFlightAnswerPage(ctx: RequestContext): Promise<Response> {
       status
     );
   if (other?.kind === "say") return render(other.html, answerText(other.html));
+  // The form sends an aircraft type only once the airline's statement asks
+  // for one; an address's type is heeded on the same terms, and else dropped
+  // from the question, the share link and the form.
+  const asked = hubAnswerAsked(ctx);
+  const typeAsked = asked.get("aircraft_type");
+  asked.delete("aircraft_type");
   if (!date) {
     // A refusal is the same on every day, so an undated address of an
     // airline the hub doesn't check says it at once; the hub's own airlines
     // are answered for a day, which the form asks for.
-    const refusal = await hubCheckAnswer(ctx, fn, new Date().toISOString().slice(0, 10));
+    const refusal = await hubCheckAnswer(ctx, fn, new Date().toISOString().slice(0, 10), asked);
     if (refusal?.status === 200 && refusal.body.error) {
       const html = checkAnyAnswerHtml(refusal.body, print, fn, "");
       const found = refusal.body.airline_info !== undefined;
@@ -6410,15 +6425,17 @@ async function hubFlightAnswerPage(ctx: RequestContext): Promise<Response> {
     }
     return render(undefined, `Check whether flight ${fn} has Starlink Wi-Fi on the day you fly.`);
   }
-  const answer = await hubCheckAnswer(ctx, fn, date);
+  let answer = await hubCheckAnswer(ctx, fn, date, asked);
+  if (typeAsked && answer?.body.airline_statement?.by === "aircraft_type") {
+    asked.set("aircraft_type", typeAsked);
+    answer = await hubCheckAnswer(ctx, fn, date, asked);
+  }
   if (!answer) {
     const html = `<span class="text-warn">Couldn't get an answer right now. Try again in a minute.</span>`;
     return render(html, answerText(html), 503);
   }
   const { status, body } = answer;
-  const asked = new URLSearchParams(ctx.url.searchParams);
-  asked.set("date", date);
-  const ownAddress = hubAnswerPath(fn, asked);
+  const ownAddress = hubAnswerPath(fn, new URLSearchParams([...asked, ["date", date]]));
   const answerHtml = checkAnyAnswerHtml(
     body,
     print,
@@ -6432,7 +6449,12 @@ async function hubFlightAnswerPage(ctx: RequestContext): Promise<Response> {
   // A refusal that names no airline, and a question the API turned away (a
   // malformed number or date), is no answer of ours: a 404, as before.
   const found = status === 200 && (!body.error || body.airline_info !== undefined);
-  return render(answerHtml, said, found ? 200 : 404, found ? hubAskFor(ctx, body, fn) : undefined);
+  return render(
+    answerHtml,
+    said,
+    found ? 200 : 404,
+    found ? hubAskFor(asked, body, fn) : undefined
+  );
 }
 
 /**
