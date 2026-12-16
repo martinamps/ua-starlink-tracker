@@ -135,6 +135,21 @@ describe("the answer at its own address", () => {
     expect(answerText(served(r.text) ?? "")).toMatch(/^That isn't a flight of an airline we check/);
   });
 
+  test("a 404 counts no visit: it loads no analytics, where an answer does", async () => {
+    const script = SITES.airline.analytics?.scriptSrc;
+    if (!script) throw new Error("the hub has no analytics script to look for");
+    expect((await get(`/check-flight/QR9999/${SOON}`)).text.includes(script)).toBe(true);
+    for (const path of [`/check-flight/ZZ123/${SOON}`, "/check-flight/ZZ123"]) {
+      const r = await get(path);
+      expect(r.status, path).toBe(404);
+      expect(r.text.includes(script), path).toBe(false);
+      // Still the form's refusal, word for word.
+      expect(answerText(served(r.text) ?? ""), path).toMatch(
+        /^That isn't a flight of an airline we check/
+      );
+    }
+  });
+
   test("a date long past and one far ahead get the API's own answer for that day", async () => {
     for (const [fn, date] of [
       ["QR1", LONG_AGO],

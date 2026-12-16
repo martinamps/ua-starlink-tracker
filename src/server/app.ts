@@ -716,6 +716,10 @@ interface PageMeta {
    * clamp would cut mid-sentence; siteDescription keeps the full text for
    * JSON-LD. */
   metaDescription?: string;
+  /** false: the page loads no analytics script, so a load of it counts no
+   * visit (a not-found page served in the site's own shell, as notFound's
+   * bare page loads none). */
+  analytics?: false;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -4702,12 +4706,13 @@ async function renderSubPage<P extends { site: SiteConfig }>(
       status
     )
   );
-  const { keywords, ...pageMeta } = meta;
+  const { keywords, analytics, ...pageMeta } = meta;
   const htmlVariables: Record<string, string> = {
     ...buildBaseTemplateVars(ctx, reactHtml, canonicalPath),
     ...pageMeta,
     ...(keywords === null ? {} : { keywords }),
   };
+  if (analytics === false) htmlVariables.analyticsSnippet = "";
   // 404s go to shared caches (see notFoundHtml), so nothing that varies by
   // client IP may ride along. The onboard probe is a live-visitor affordance
   // and has no business on a dead URL anyway.
@@ -6364,13 +6369,16 @@ async function hubFlightAnswerPage(ctx: RequestContext): Promise<Response> {
   if (other?.kind === "go") return redirect(other.href);
   if (parsed.kind !== "flight" && other?.kind !== "say") return notFound(ctx.site, "flight");
   const question = hubAnswerQuestion(fn, date ?? undefined);
-  const meta = (description: string): PageMeta => ({
+  // A 404 here is a refusal that names no airline: a mistyped address, which
+  // counts no visit, as notFound's bare page counts none.
+  const meta = (description: string, status: number): PageMeta => ({
     siteTitle: question,
     siteDescription: description,
     keywords: null,
     ogTitle: question,
     ogDescription: description,
     robotsMeta: "noindex, follow",
+    ...(status === 404 ? { analytics: false as const } : {}),
   });
   const render = (
     answerHtml: string | undefined,
@@ -6382,7 +6390,7 @@ async function hubFlightAnswerPage(ctx: RequestContext): Promise<Response> {
       ctx,
       HubFlightAnswerPage,
       canonicalPath,
-      meta(description),
+      meta(description, status),
       { flightNumber: fn, ...(date ? { date } : {}), answerHtml, askFor },
       status
     );
