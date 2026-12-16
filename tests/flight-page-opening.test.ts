@@ -31,20 +31,30 @@ const at = (offsetDays: number, hourZ = 14) => dayStart + offsetDays * DAY_SEC +
 let db: Database;
 let app: ReturnType<typeof createApp>;
 
-function log(fn: string, tail: string, dep: number) {
+function log(fn: string, tail: string, dep: number, [from, to] = ["SFO", "ORD"]) {
   db.query(
     `INSERT INTO flight_assignment_log
        (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
         starlink, departure_time, arrival_time, first_seen, last_seen)
-     VALUES ('UA', ?, ?, 'SFO', 'ORD', ?, NULL, ?, ?, ?, ?)`
-  ).run(fn, departureLocalDate("SFO", dep), tail, dep, dep + 4 * 3600, dep - DAY_SEC, dep - 3600);
+     VALUES ('UA', ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`
+  ).run(
+    fn,
+    departureLocalDate(from, dep),
+    from,
+    to,
+    tail,
+    dep,
+    dep + 4 * 3600,
+    dep - DAY_SEC,
+    dep - 3600
+  );
 }
 
-function addRoute(fn: string) {
+function addRoute(fn: string, [from, to] = ["SFO", "ORD"]) {
   db.query(
     `INSERT OR REPLACE INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)
-     VALUES (?, 'SFO', 'ORD', 14400, ?, ?, 10)`
-  ).run(fn, now - 90 * DAY_SEC, now - 3600);
+     VALUES (?, ?, ?, 14400, ?, ?, 10)`
+  ).run(fn, from, to, now - 90 * DAY_SEC, now - 3600);
 }
 
 const html = async (path: string) =>
@@ -85,8 +95,16 @@ beforeAll(() => {
     arrivalAirport: "ORD",
     lastUpdated: now - 600,
   });
+  // UA700: a through flight, SFO-DEN on the Starlink plane every day, then
+  // DEN-ORD on the other one: the DEN-ORD page's odds are that leg's alone.
+  for (let d = -10; d <= -1; d++) {
+    log("UA700", "N111UA", at(d, 13), ["SFO", "DEN"]);
+    log("UA700", "N222UA", at(d, 19), ["DEN", "ORD"]);
+  }
   addRoute("UA600");
   addRoute("UA650");
+  addRoute("UA700", ["SFO", "DEN"]);
+  addRoute("UA700", ["DEN", "ORD"]);
   app = createApp(db);
 });
 
@@ -111,6 +129,25 @@ describe("an undated page that opens on the number's odds", () => {
     ].map((m) => m[1].toLowerCase());
     expect(figures.length).toBeGreaterThan(0);
     expect(new Set(figures).size).toBe(1);
+  });
+});
+
+describe("an undated page asked about one leg", () => {
+  const ODDS = /has ((?:about \d{1,3}|over 99|under 1)%|100%|0%) Starlink odds/;
+
+  test("names the leg its odds are priced for", async () => {
+    const lead = opening(await html("/check-flight/UA700?origin=DEN&destination=ORD"));
+    expect(lead).toMatch(
+      /^As of [A-Z][a-z]+ \d{1,2}, \d{4}, United Airlines flight UA700 from DEN to ORD has /
+    );
+    expect(lead).toMatch(ODDS);
+  });
+
+  test("the same number unscoped names no leg, and its figure differs from the leg's", async () => {
+    const whole = opening(await html("/check-flight/UA700"));
+    const leg = opening(await html("/check-flight/UA700?origin=DEN&destination=ORD"));
+    expect(whole).toMatch(/^As of [A-Z][a-z]+ \d{1,2}, \d{4}, United Airlines flight UA700 has /);
+    expect(whole.match(ODDS)?.[1]).not.toBe(leg.match(ODDS)?.[1]);
   });
 });
 
@@ -142,6 +179,17 @@ describe("undatedOpening", () => {
         .sentence.charAt(0)
         .toLowerCase()}${usualAnswer(odds).sentence.slice(1)}`
     );
+
+    for (const [askedLeg, words] of [
+      [{ origin: "DEN", destination: "ORD" }, " from DEN to ORD"],
+      [{ origin: "DEN" }, " from DEN"],
+      [{ destination: "ORD" }, " to ORD"],
+    ] as const) {
+      const scoped = { ...odds, askedLeg } as unknown as FlightFacts;
+      expect(undatedOpening(scoped, now)).toStartWith(
+        `As of ${longDate(now)}, United Airlines flight UA1${words} has `
+      );
+    }
 
     const none = { ...base } as unknown as FlightFacts;
     expect(undatedOpening(none, now)).toBe(usualAnswer(none).sentence);

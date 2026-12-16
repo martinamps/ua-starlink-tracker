@@ -189,6 +189,9 @@ export interface FlightFacts {
   latestFlights?: LatestFlight[];
   /** The odds are priced from one leg's departures, those latestFlights lists. */
   oddsFromLatest?: boolean;
+  /** The leg the undated page was asked about (?origin=&destination=), when it
+   * parsed: its odds then answer for that leg, and the opening names it. */
+  askedLeg?: { origin?: string; destination?: string };
 }
 
 /** A permalink segment that is not a flight number this site can answer for.

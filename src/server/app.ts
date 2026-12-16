@@ -6404,6 +6404,7 @@ const checkFlightPage: Handler = async (ctx) => {
             unixNow()
           ),
           oddsFromLatest: oddsFromLatestFlights(reader, cfg, fn, legParse.leg, unixNow()),
+          ...(legParse.leg ? { askedLeg: legParse.leg } : {}),
         },
         dated,
         flown,
