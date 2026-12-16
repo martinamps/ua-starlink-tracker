@@ -238,7 +238,7 @@ describe("the fleet page's find box", () => {
     expect(page).toContain("Find an aircraft, a type, a flight or a route");
   });
 
-  test("the hub's box sends a route to its route board, and says what an airport can't be", async () => {
+  test("the hub's box sends a route to its route board, an airport to its airline's board, and says what an airport can't be", async () => {
     const res = await get(fleetFind("lax to sfo"), HUB);
     expect(res.status).toBe(302);
     expect(res.headers.get("location")).toBe(`https://${HUB}/routes/LAX-SFO`);
@@ -246,9 +246,13 @@ describe("the fleet page's find box", () => {
     expect(findLine(unflown)).toBe(
       "No airline we track has a flight on record between JFK and BOS."
     );
-    const airport = await (await get(fleetFind("SFO"), HUB)).text();
+    // The hub has no airport boards; the airline flying from it does.
+    const board = await get(fleetFind("sfo"), HUB);
+    expect(board.status).toBe(302);
+    expect(board.headers.get("location")).toBe(`https://${UA}/routes/SFO`);
+    const airport = await (await get(fleetFind("JFK"), HUB)).text();
     expect(findLine(airport)).toBe(
-      "SFO is an airport. Type a flight number, a tail or a route, like SFO-JFK."
+      "JFK is an airport. Type a flight number, a tail or a route, like JFK-LAX."
     );
   });
 });

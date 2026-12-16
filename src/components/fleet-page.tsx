@@ -356,6 +356,21 @@ export default function FleetPage({
         registryHref={data.allTails.length > 0 ? `#${TAIL_REGISTRY_ID}` : null}
         typePages={typeLinks.length > 0}
         airline={site.scope !== "ALL" ? AIRLINES[site.scope].shortName : null}
+        hub={
+          site.scope === "ALL" && site.features.airlinesPages
+            ? {
+                covers: data.byAirline.flatMap((a) =>
+                  AIRLINES[a.code] ? [`${AIRLINES[a.code].shortName}’s`] : []
+                ),
+                codes: data.byAirline.flatMap((a) =>
+                  AIRLINES[a.code] && trackingMethod(AIRLINES[a.code]) !== "type"
+                    ? [AIRLINES[a.code].iata]
+                    : []
+                ),
+                airlinesHref: "/airlines",
+              }
+            : null
+        }
       />{" "}
       {!scopeCode && (
         <div className={SECTION_WIDE}>

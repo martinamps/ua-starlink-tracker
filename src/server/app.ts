@@ -133,6 +133,7 @@ import {
 } from "../airlines/rollout-facts";
 import { markSisterLinks } from "../airlines/sister-links";
 import { rolloutTargets } from "../airlines/targets";
+import { resolveAirline } from "../api/airline-status";
 import {
   qatarOperatedAnswer,
   qatarOperatedBody,
@@ -556,7 +557,12 @@ import {
   tenantScope,
 } from "./context";
 import { type CrawlerDns, createCrawlerVerifier } from "./crawler-verify";
-import { FLEET_QUERY_MAX, type ListedType, resolveFleetQuery } from "./fleet-search";
+import {
+  FLEET_QUERY_MAX,
+  type FleetPlace,
+  type ListedType,
+  resolveFleetQuery,
+} from "./fleet-search";
 import { NOTICE_PREFIX, countNotice, createNoticeHandler } from "./flight-notice";
 import { flownAnswerFor, unheldLegs } from "./flown-answer";
 import {
@@ -583,6 +589,7 @@ import type { BodyScope } from "./request-body";
 import { SHARE_TAP_PATH, fromOurPageInABrowser, recordShareShown, shareTap } from "./share-tap";
 import { createSpeedCheckHandler, createSpeedFigures } from "./speed-check";
 import {
+  SHIP_NUMBER_AIRLINES,
   bareDigitsFlight,
   checkPageFor,
   flightElsewhere,
@@ -7432,6 +7439,103 @@ const replayAddress: Handler = (ctx) => {
 
 const fleetPage: Handler = (ctx) => renderFleet(ctx, ctx.reader.getProgrammeFleetPageData(), null);
 
+// The hub's /fleet box, past what every site's box reads. Its list holds only
+// the airlines tracked plane by plane, but people type what the hub covers:
+// any airline's flight, an airline, a plane or an airport.
+
+/** A flight: its page on its airline's own site, else the hub's own flight
+ * check holding it (that check answers any airline's flight). The hub serves
+ * no /check-flight page, so a flight sent there answered "not found". */
+function hubFlightHref(ctx: RequestContext, flightNumber: string): string {
+  const flight = typedFlight(flightNumber);
+  const page = flight && checkPageFor(flight, null);
+  if (page) return page;
+  const home = new URL(`https://${ctx.site.canonicalHost}/`);
+  home.searchParams.set("flight_number", flightNumber);
+  home.hash = HUB_CHECK_ANCHOR;
+  return home.href;
+}
+
+/** A regional airline's own number for a flight it flies for an airline
+ * with a live site (GoJet's G7 4174, United's UA4174): that site's flight
+ * page, which reads it. One flown for several (SkyWest's) goes to the hub's
+ * flight check, which says whose numbers it flies. */
+function hubOperatedHref(ctx: RequestContext, typed: string): string | null {
+  const read = liveAirlineSites().flatMap(({ site, airline }) => {
+    const operated = site.features.checkFlightPage ? operatorFlight(airline, typed) : null;
+    return operated ? [`https://${site.canonicalHost}/check-flight/${operated.spellings[0]}`] : [];
+  });
+  if (read.length === 1) return read[0];
+  return read.length > 1 ? hubFlightHref(ctx, canonicalFlightInput(typed)) : null;
+}
+
+/** The hub's airline whose planes carry ship numbers (United's #4041), when
+ * the hub lists its planes. */
+function hubShipAirline(): AirlineConfig | null {
+  return publicAirlines().find((a) => SHIP_NUMBER_AIRLINES.includes(a.code)) ?? null;
+}
+
+/**
+ * An airline by name or code: the fleet list on its own site, where it has
+ * one (with the type typed after the name, "united 787", asked there), else
+ * its page here. Null for no airline, and for one the hub serves no page for.
+ */
+function hubAirlineHref(ctx: RequestContext, typed: string, rest?: string): string | null {
+  const match = resolveAirline(typed);
+  if (!match) return null;
+  const { entry } = match;
+  if (entry.trackedCode) {
+    const own = siteForAirline(entry.trackedCode, true);
+    if (own?.features.fleetPage) {
+      const q = rest ? `?${new URLSearchParams({ q: rest })}` : "";
+      return `https://${own.canonicalHost}/fleet${q}`;
+    }
+    if (!hubContentAirlines().some((a) => a.code === entry.trackedCode)) return null;
+  }
+  const anchor =
+    match.brand &&
+    brandAnchor(match.brand.name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), entry.slug);
+  return `https://${ctx.site.canonicalHost}/airlines/${entry.slug}${anchor ? `#${anchor}` : ""}`;
+}
+
+/** A plane of an airline the hub covers by type alone (Qatar's A7-BHA, typed
+ * with or without its hyphen): that airline's page, which answers by type.
+ * The hub's list has no row for it. */
+function hubTypeOnlyTail(ctx: RequestContext, typed: string): string | null {
+  const spellings = [
+    typed,
+    `${typed.slice(0, 1)}-${typed.slice(1)}`,
+    `${typed.slice(0, 2)}-${typed.slice(2)}`,
+  ];
+  for (const cfg of hubContentAirlines()) {
+    if (cfg.publicInHub) continue;
+    const reader = ctx.getReader(cfg.code);
+    const held = spellings.some((t) => cfg.tailPattern.test(t) && reader.getFleetEntryByTail(t));
+    if (held) return `https://${ctx.site.canonicalHost}/airlines/${airlineSlug(cfg)}`;
+  }
+  return null;
+}
+
+/** A route or an airport, as every box reads one; an airport the hub has no
+ * board for goes to the board on each airline site that has one. */
+function hubPlace(ctx: RequestContext, typed: string): FleetPlace | null {
+  const place = typedPlace(ctx, typed, null);
+  if (place?.kind !== "none" || place.place !== "airport") return place;
+  const [airport] = place.codes;
+  if (currentAirportCode(airport) !== airport) return place;
+  const boards = liveAirlineSites().flatMap(({ site, airline }) =>
+    site.features.airportPages && ctx.getReader(airline.code).airportHasData(airport)
+      ? [
+          {
+            label: `${airline.shortName} departures`,
+            href: `https://${site.canonicalHost}/routes/${airport}`,
+          },
+        ]
+      : []
+  );
+  return boards.length > 0 ? { kind: "boards", airport, boards } : place;
+}
+
 function renderFleet(
   ctx: RequestContext,
   data: FleetPageData,
@@ -7446,18 +7550,27 @@ function renderFleet(
           pinned: cfg,
           types: servedAircraftPages(ctx),
           listed: listedWithoutPage(ctx, data.families),
-          tailUrl: (typed) => tailAnswerUrl(ctx, typed),
+          tailUrl: (typed) =>
+            tailAnswerUrl(ctx, typed) ?? (cfg ? null : hubTypeOnlyTail(ctx, typed)),
           tails: data.allTails.map((t) => t.tail),
           listedTailHref: (tail) =>
             tailAnswerHref(ctx.site, tail, data.allTails.find((t) => t.tail === tail)?.airline) ??
             `/fleet#t-${tail}`,
-          place: (typed) => typedPlace(ctx, typed, null),
+          place: (typed) => (cfg ? typedPlace(ctx, typed, null) : hubPlace(ctx, typed)),
           ship: (typed) => {
-            const ship = cfg && typedShip(cfg, typed);
-            if (!ship) return null;
-            const tail = ctx.reader.resolveShip(ship);
+            const owner = cfg ?? hubShipAirline();
+            const ship = owner && typedShip(owner, typed);
+            if (!owner || !ship) return null;
+            const tail = ctx.getReader(owner.code).resolveShip(ship);
             return { ship, href: tail && tailAnswerUrl(ctx, tail) };
           },
+          ...(cfg
+            ? {}
+            : {
+                flightHref: (fn: string) => hubFlightHref(ctx, fn),
+                operatedHref: (typed: string) => hubOperatedHref(ctx, typed),
+                airline: (typed: string, rest?: string) => hubAirlineHref(ctx, typed, rest),
+              }),
         });
   if (search?.kind === "go") {
     const href = search.href.startsWith("/")
