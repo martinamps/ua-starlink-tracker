@@ -109,7 +109,7 @@ export function legRowHtml(
     if (leg.dates) {
       const days = [leg.dates[1], leg.dates[0]].map((d) => {
         const day = `<span class="${ID_LINE}">If ${esc(monthDay(d, nowSec))}:</span> <span data-trip-day="${d}" class="${ANSWER}">Checking…</span>`;
-        if (config.hub) return `<span class="block py-3">${day}</span>`;
+        if (config.hub) return `<span class="mt-2 block">${day}</span>`;
         const path = answerPath(asCheck({ ...leg, date: d }));
         return `<a href="${esc(path)}" rel="nofollow" class="${ROW_LINK}">${day}</a>`;
       });
@@ -222,7 +222,9 @@ async function answerAll(
       if (!current()) return;
       const asks = leg.date
         ? [{ date: leg.date, at: "[data-trip-answer]" }]
-        : (leg.dates ?? []).map((date) => ({ date, at: `[data-trip-day="${date}"]` }));
+        : leg.dates
+          ? [leg.dates[1], leg.dates[0]].map((date) => ({ date, at: `[data-trip-day="${date}"]` }))
+          : [];
       for (const { date, at } of asks) {
         if (!current()) return;
         const slot = out.querySelector(`[data-trip-row="${i}"] ${at}`);
