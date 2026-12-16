@@ -5,7 +5,8 @@
  * memory that decides what each page offers; and the portal check's answers,
  * which keep it away from Starlink at home.
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { renderToStaticMarkup } from "react-dom/server";
 import { SITES } from "../src/airlines/registry";
 import { clientScriptSrc } from "../src/client/bundle";
 import {
@@ -30,12 +31,20 @@ import {
   readQuiet,
   readState,
 } from "../src/client/passenger-banner";
+import { PassengerBanner } from "../src/components/passenger-banner";
 import { replaceStarlinkPrefixes } from "../src/database/database";
 import { parseGeofeed } from "../src/scripts/starlink-geofeed";
 import { createApp } from "../src/server/app";
 import { PROBE_SNIPPET } from "../src/server/passenger-detect";
 import { ONBOARD_CHECK_NOTICE } from "../src/server/passenger-report-fields";
-import { addFleet, addPlane, makeSyntheticDb } from "./helpers";
+import {
+  FLEET_MIN_SAMPLES,
+  MIN_DAYS,
+  MIN_PLANES,
+  SPEED_WINDOW_DAYS,
+  type SpeedFigure,
+} from "../src/server/speed-check";
+import { addFleet, addPlane, makeSyntheticDb, readableText } from "./helpers";
 
 const ONBOARD_IP = "74.244.242.158";
 const GROUND_IP = "203.0.113.9";
@@ -339,5 +348,121 @@ describe("where the banner is drawn", () => {
       new Request(`https://${as}/fleet`, { headers: { host: as, "cf-connecting-ip": ONBOARD_IP } })
     );
     expect(await res.text()).not.toContain("psgr-banner");
+  });
+});
+
+describe("what the box asks", () => {
+  const draw = (speed?: Parameters<typeof PassengerBanner>[0]["speed"]) =>
+    readableText(renderToStaticMarkup(PassengerBanner({ site: SITES.united, speed })));
+  const FIGURE: SpeedFigure = {
+    samples: 140,
+    planes: 30,
+    downMbps: 182.4,
+    rttMs: 48,
+    from: Date.UTC(2026, 11, 1) / 1000,
+    to: Date.UTC(2026, 11, 20) / 1000,
+  };
+
+  test("it says what a tap gives before asking for anything, and the test is its one large button", () => {
+    const html = draw();
+    const title = html.indexOf("How fast is the Wi-Fi on your flight?");
+    const gives = html.indexOf("see your download speed and round trip right here");
+    const field = html.indexOf('name="flight_number"');
+    expect(title).toBeGreaterThan(-1);
+    expect(gives).toBeGreaterThan(title);
+    expect(field).toBeGreaterThan(gives);
+    const run = html.match(/<button id="psgr-speed-run"[^>]*class="([^"]*)"/)?.[1] ?? "";
+    expect(run).toContain("py-3");
+    expect(run).toContain("max-sm:w-full");
+    expect(run).toContain("min-h-11");
+    // Asked once: the flight question comes before the button it feeds.
+    expect(html.indexOf('id="psgr-speed-run"')).toBeGreaterThan(field);
+  });
+
+  test("no figure yet: how many checks it has of the number it needs, with the gates named", () => {
+    const html = draw({
+      airline: "United",
+      progress: { samples: 6, planes: 4, days: 4 },
+      figure: null,
+    });
+    expect(html).toContain(
+      `United's Wi-Fi speed figure appears once passengers send ${FLEET_MIN_SAMPLES} checks tied to a Starlink plane, from at least ${MIN_PLANES} planes on ${MIN_DAYS} different days.`
+    );
+    expect(html).toContain(
+      `In the last ${SPEED_WINDOW_DAYS} days so far: <span id="psgr-speed-count">6</span>.`
+    );
+    expect(html).toContain(`data-samples="6" data-needed="${FLEET_MIN_SAMPLES}"`);
+    expect(html).toContain('aria-label="6 of 100 checks"');
+    expect(html).toContain("width:6%");
+    expect(html).not.toContain("psgr-speed-fleet");
+  });
+
+  test("no figure yet with none so far draws an empty bar; past the count but short of planes, a full one", () => {
+    const none = draw({
+      airline: "United",
+      progress: { samples: 0, planes: 0, days: 0 },
+      figure: null,
+    });
+    expect(none).toContain('<span id="psgr-speed-count">0</span>');
+    expect(none).toContain("width:0%");
+    const short = draw({
+      airline: "United",
+      progress: { samples: 1234, planes: MIN_PLANES - 1, days: 9 },
+      figure: null,
+    });
+    expect(short).toContain('<span id="psgr-speed-count">1,234</span>');
+    expect(short).toContain("width:100%");
+  });
+
+  test("a figure: the passengers' median beside the button, and no count toward it", () => {
+    const html = draw({
+      airline: "United",
+      progress: { samples: 140, planes: 30, days: 20 },
+      figure: FIGURE,
+    });
+    expect(html).toContain(
+      `United passengers' median so far: 182 Mbps download and a 48 ms round trip, from 140 checks in the last ${SPEED_WINDOW_DAYS} days.`
+    );
+    expect(html).not.toContain("psgr-speed-progress");
+  });
+
+  test("no count can be read, or none handed in: the box draws without one", () => {
+    for (const html of [draw(), draw({ airline: "United", progress: null, figure: null })]) {
+      expect(html).toContain('id="psgr-speed-run"');
+      expect(html).not.toContain("psgr-speed-progress");
+      expect(html).not.toContain("psgr-speed-fleet");
+    }
+  });
+
+  test("the count is read for the box's audience alone: no other visitor's page touches the table", async () => {
+    const host = SITES.united.canonicalHost;
+    const db = makeSyntheticDb();
+    replaceStarlinkPrefixes(db, parseGeofeed("74.244.242.0/24,US,US-IL,Chicago,\n"));
+    const sql: string[] = [];
+    const query = db.query.bind(db);
+    const spy = spyOn(db, "query").mockImplementation(((q: string) => {
+      sql.push(q);
+      return query(q);
+    }) as typeof db.query);
+    try {
+      const app = createApp(db);
+      const get = async (ip: string) =>
+        (
+          await app.dispatch(
+            new Request(`https://${host}/check-flight`, {
+              headers: { host, "cf-connecting-ip": ip },
+            })
+          )
+        ).text();
+      const ground = await get(GROUND_IP);
+      expect(ground).not.toContain("psgr-");
+      expect(sql.filter((q) => q.includes("speed_samples"))).toEqual([]);
+      const onboard = readableText(await get(ONBOARD_IP));
+      expect(onboard).toContain('<span id="psgr-speed-count">0</span>');
+      expect(sql.some((q) => q.includes("FROM speed_samples"))).toBe(true);
+    } finally {
+      spy.mockRestore();
+      db.close();
+    }
   });
 });

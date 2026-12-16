@@ -6,7 +6,7 @@
  * aircraft, not this site. Where the answer can't be had, or is slow, the
  * report still goes out as a beacon and the banner thanks, and it stays up
  * with its speed check. That check (speed-check.ts) names the flight sent
- * here, and runs only on its own tap.
+ * here, or one typed here and not sent, and runs only on its own tap.
  *
  * What this browser remembers (OnboardState) decides what each page offers:
  * nothing yet asks for the flight; a flight sent asks only about its speed,
@@ -272,6 +272,13 @@ function prefill(input: HTMLInputElement | null): void {
   } catch {}
 }
 
+const SEPARATORS = new RegExp(FLIGHT_INPUT_SEPARATORS.source, "g");
+
+/** The field's number as the box sends it: upper case, separators out. */
+export function typedFlight(input: { value: string } | null): string {
+  return (input?.value || "").toUpperCase().replace(SEPARATORS, "");
+}
+
 export function wirePassengerBanner(): void {
   try {
     const banner = byId("psgr-banner");
@@ -336,8 +343,16 @@ function drawBanner(banner: HTMLElement, form: HTMLFormElement, store: Store): v
     }
     banner.classList.remove("hidden");
 
+    // A number typed but not sent yet goes with the check, so the check can
+    // count: it is the passenger's flight, typed where the box asks for it.
+    // It names the plane for the check alone; no report is sent for it.
+    const typed = () => {
+      if (byId("psgr-ask")?.classList.contains("hidden")) return null;
+      const flight = typedFlight(input);
+      return flight && FLIGHT.test(flight) ? flight : null;
+    };
     wireSpeedCheck(
-      () => sent,
+      () => sent ?? typed(),
       (flight) => save(afterSaved(state, flight, Date.now()))
     );
     byId("psgr-change")?.addEventListener("click", () => {
@@ -349,10 +364,9 @@ function drawBanner(banner: HTMLElement, form: HTMLFormElement, store: Store): v
       banner.classList.add("hidden");
       save(afterClose(state, Date.now()));
     });
-    const sep = new RegExp(FLIGHT_INPUT_SEPARATORS.source, "g");
     form.addEventListener("submit", (e) => {
       e.preventDefault();
-      const flight = (input?.value || "").toUpperCase().replace(sep, "");
+      const flight = typedFlight(input);
       if (!FLIGHT.test(flight)) return;
       const button = form.querySelector("button");
       if (button) button.disabled = true;
