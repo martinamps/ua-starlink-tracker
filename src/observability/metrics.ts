@@ -1964,13 +1964,14 @@ export const COUNTERS = {
   // A check on the paste-a-booking page (/check-trip, client/check-trip.ts)
   //   — tags: airline (the site: the hub is `all`), action (shown: the page
   //   drew its result for a check sent with something in the box; read: that
-  //   result named at least one flight; answered: at least one of its rows
-  //   got an answer, not a failure). Each at most once a page view, however
-  //   often the visitor checks again; an empty box sends nothing, and a page
-  //   with nothing checked sends nothing (its loads are http.request's
-  //   route:/check-trip). Read over shown is how often a paste is read,
-  //   answered over read how often a read check reaches an answer. Never the
-  //   pasted text, a flight, a date, the page or the visitor.
+  //   result named at least one flight, another airline's left-out one too;
+  //   answered: at least one of its rows got an answer, not a failure). Each
+  //   at most once a page view, however often the visitor checks again; an
+  //   empty box sends nothing, and a page with nothing checked sends nothing
+  //   (its loads are http.request's route:/check-trip). Read over shown is
+  //   how often a paste is read, answered over read how often a read check
+  //   reaches an answer. Never the pasted text, a flight, a date, the page or
+  //   the visitor.
   CHECK_TRIP_STEP: "check_trip.step",
   // The hangar's replay of the rollout on United's /fleet
   //   (client/hangar-replay.ts) — tags: airline, action (started: Play

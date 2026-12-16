@@ -197,11 +197,12 @@ export type HomeArrival = (typeof HOME_ARRIVALS)[number];
  * A check on the paste-a-booking page (/check-trip), as the beacon's second
  * word after TRIP_STEP_WORD: `shown` the page drew its result for a check
  * sent with something in the box; `read` that result named at least one
- * flight; `answered` at least one of its rows got an answer, not a failure.
+ * flight, this site's or (on an airline site) another airline's left out;
+ * `answered` at least one of its rows got an answer, not a failure.
  * Each at most once a page view, whatever is checked again; an empty box
  * sends nothing. Read over shown is how often a paste is read, answered over
  * read how often a read check reaches an answer. Nothing pasted is sent:
- * no text, no flight, no date. "trip answered" fits the beacon's 16 bytes.
+ * no text, no flight, no date. "trip answered" fits the beacon's 32 bytes.
  */
 export const TRIP_STEP_WORD = "trip";
 export const CHECK_TRIP_STEPS = ["shown", "read", "answered"] as const;

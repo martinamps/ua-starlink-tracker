@@ -7,9 +7,10 @@
  * does; no other host is reachable.
  *
  * Pinned: each step goes at most once a page view; a page loaded and left,
- * or checked with an empty box, sends nothing; a row that fails is no
- * answer; nothing pasted (text, flight, date) reaches the server, only the
- * step's word; an automated browser sends nothing.
+ * or checked with an empty box, sends nothing; a paste of another airline's
+ * flights alone is read; a row that fails is no answer; nothing pasted (text,
+ * flight, date) reaches the server, only the step's word; an automated
+ * browser sends nothing.
  */
 
 import type { Database } from "bun:sqlite";
@@ -216,6 +217,20 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the paste-a-booking page's steps
       }
     }
   );
+
+  flow("another airline's flights alone, named and left out, are read", async () => {
+    const t = await open("united");
+    try {
+      await check(t.page, `AS1100 on ${SOON} SEA → SFO`);
+      await settle(t.page);
+      expect(await t.page.locator("#trip-result [data-trip-row]").count()).toBe(0);
+      expect(await t.page.locator("#trip-result").textContent()).toContain("AS1100");
+      expect(inOrder()).toEqual([step("united", "shown"), step("united", "read")]);
+      expect(inOrderBodies()).toEqual(["trip shown", "trip read"]);
+    } finally {
+      await t.close();
+    }
+  });
 
   flow("a new page view counts again", async () => {
     const t = await open("united");

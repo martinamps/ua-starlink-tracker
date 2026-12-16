@@ -202,7 +202,9 @@ export function wireCheckTrip(airport: AirportReader): void {
     out.classList.remove("hidden");
     out.innerHTML = tripResultHtml(read, config, nowSec);
     step("shown");
-    if (read.legs.length > 0) step("read");
+    // Another airline's flight, named and left out on an airline site, is
+    // still a flight the reader found.
+    if (read.legs.length + read.elsewhere.length > 0) step("read");
     const plausible = (window as unknown as { plausible?: Plausible }).plausible;
     plausible?.("Trip check", { props: { legs: legsBucket(read.legs.length) } });
     // Submitting from the keyboard leaves it open over the answers on a phone.

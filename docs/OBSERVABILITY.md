@@ -898,9 +898,11 @@ and `/api/plan-route` do.
   `airline` is `all`), body `trip shown|read|answered`, each word at most
   once a page view however often the visitor checks again. `shown` is the
   page drawing its result for a check sent with something in the box; `read`
-  that result naming at least one flight; `answered` at least one of its
-  rows getting an answer rather than a failure (a row with no date asks
-  nothing, so never answers). An empty box sends nothing, and a page loaded
+  that result naming at least one flight, the site's own or, on an airline
+  site, another airline's that it names and leaves out; `answered` at least
+  one of its rows getting an answer rather than a failure (a row with no date
+  asks nothing, so never answers, and a paste of other airlines' flights
+  alone has no row). An empty box sends nothing, and a page loaded
   and left unchecked sends nothing: its loads are `starlink.http.request`'s
   `route:/check-trip`. So `shown` over those loads (by `client_class:browser`,
   `visit_source:own` first) is how many visits check something, `read` over
