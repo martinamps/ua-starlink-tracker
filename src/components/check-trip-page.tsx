@@ -142,9 +142,10 @@ export default function CheckTripPage({ site, pageLinks, currentPath }: CheckTri
           <li>
             <span className="font-semibold text-primary">Dates</span> written like Tue, Dec 23, 23
             Dec, 23DEC or 12/23, with or without a year. A date with no year is the next one ahead.
-            A flight's date is the day it leaves, never the day it lands.
-            {hub &&
-              " A date like 05/01 on a booking from an airline outside the US could be either day, so it is checked for both, each answer under its day."}
+            A flight's date is the day it leaves, never the day it lands. Where your text could mean
+            either of two days, like a lone date after an overnight flight's times
+            {hub ? " or 05/01 on a booking from an airline outside the US" : ""}, both are checked,
+            each answer under its day.
           </li>
           <li>
             <span className="font-semibold text-primary">Airports</span> in brackets or with an

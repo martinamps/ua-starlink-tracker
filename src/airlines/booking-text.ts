@@ -55,9 +55,10 @@ export interface TripLeg {
   carrier: string;
   /** YYYY-MM-DD; null where the text gives no date we can read for it. */
   date: string | null;
-  /** Where `date` is null since the text's date reads two ways (05/01/2027
-   * on an airline that writes day first or month first), both: month first,
-   * then day first. Neither is checked; the page offers each. */
+  /** Where `date` is null since the text's date could be either of two days,
+   * both: for 05/01/2027 on an airline that may write either way, day first
+   * then month first; for a date written after an overnight flight's times,
+   * the night before, then that day. The page asks for each. */
   dates?: [string, string];
   /** Both or neither: a leg's airports go to the lookup only as a pair. */
   origin?: string;
@@ -348,6 +349,8 @@ function realDate(y: number, m: number, d: number): string | null {
 }
 
 const dayNumber = (iso: string) => Date.parse(`${iso}T00:00:00Z`) / 86_400_000;
+const shiftDay = (iso: string, days: number) =>
+  new Date((dayNumber(iso) + days) * 86_400_000).toISOString().slice(0, 10);
 
 /**
  * A month and day with no year, as the date of a booked flight: the next
@@ -482,38 +485,85 @@ function findDates(
 }
 
 /** A clock time: "11:50 PM", "7:58", or an itinerary's "2350". */
-const CLOCK = /(^|[^\d:])(?:\d{1,2}:\d{2}|(?:[01]\d|2[0-3])[0-5]\d)(?![\d:])/g;
+const CLOCK =
+  /(^|[^\d:])(?:(\d{1,2}):(\d{2})|([01]\d|2[0-3])([0-5]\d))(?:[ \t]?([AaPp])\.?[Mm]\b\.?)?(?![\d:])/g;
 const ARRIVAL_WORD = /\b(?:arriv\w*|arr\.?|lands?|landing)(?![A-Za-z])/gi;
 const DEPARTURE_WORD = /\b(?:depart\w*|dep\.?|leaves?|leaving)(?![A-Za-z])/gi;
 
+/** Minutes past midnight of a CLOCK match. */
+function clockMinutes(m: RegExpMatchArray): number {
+  let h = Number(m[2] ?? m[4]);
+  const min = Number(m[3] ?? m[5]);
+  const half = m[6]?.toLowerCase();
+  if (half === "p" && h < 12) h += 12;
+  if (half === "a" && h === 12) h = 0;
+  return h * 60 + min;
+}
+
+/** The text from `from` to `to` with the dates in it blanked, so their
+ * years aren't read as times. */
+function blankDates(text: string, from: number, to: number, dates: DateHit[]): string {
+  let out = text.slice(from, to);
+  for (const o of dates) {
+    if (o.start >= from && o.end <= to) {
+      const [a, b] = [o.start - from, o.end - from];
+      out = `${out.slice(0, a)}${" ".repeat(b - a)}${out.slice(b)}`;
+    }
+  }
+  return out;
+}
+
 /**
- * Dates on a flight's own line that are its landing, not its day: one after
- * both its times ("SFO 11:50 PM → EWR 7:58 AM Thu, Dec 24"), or after the
- * word for arriving. A flight's date is the day it leaves, so such a date is
- * never one, even where it is the only date the text gives it. A date that
- * runs straight into the next flight on the line heads that flight instead.
+ * How many days after it leaves a flight lands, by its own line: a "+1"
+ * after its times, else 1 where its second time is earlier in the day than
+ * its first (11:50 PM → 7:58 AM), else 0.
  */
-function landingDates(text: string, flights: FlightHit[], dates: DateHit[]): Set<DateHit> {
-  const landing = new Set<DateHit>();
+function daysAloft(
+  text: string,
+  starts: number[],
+  flights: FlightHit[],
+  i: number,
+  dates: DateHit[]
+): number {
+  const f = flights[i];
+  const next = flights[i + 1];
+  const lineEnd = lineText(text, starts, f.line).length + starts[f.line];
+  const rest = blankDates(text, f.end, next && next.line === f.line ? next.start : lineEnd, dates);
+  const plus = rest.match(/(?:^|\s)\+([12])(?![\d\s]*\d{3})/);
+  if (plus) return Number(plus[1]);
+  const clocks = [...rest.matchAll(CLOCK)];
+  return clocks.length >= 2 && clockMinutes(clocks[1]) < clockMinutes(clocks[0]) ? 1 : 0;
+}
+
+/** A date written on a flight's own line after both its times, or after
+ * the word for arriving. */
+type Tail = { flight: FlightHit; arrival: boolean; overnight: boolean };
+
+/**
+ * The dates on a flight's line that come after its times ("SFO 11:50 PM →
+ * EWR 7:58 AM Thu, Dec 24") or after "arrives". Such a date may be the day
+ * the flight lands or the day it leaves, written last: which, the flight's
+ * other dates decide (readBookingText). `overnight` says its times run past
+ * midnight, where the two days differ. A date that runs straight into the
+ * next flight on the line heads that flight instead, and is no tail.
+ */
+function tailDates(text: string, flights: FlightHit[], dates: DateHit[]): Map<DateHit, Tail> {
+  const tails = new Map<DateHit, Tail>();
   for (const d of dates) {
     const f = flights.filter((x) => x.line === d.line && x.end <= d.start).pop();
     if (!f) continue;
     const next = flights.find((x) => x.line === d.line && x.start >= d.end);
     if (next && /^[\s,·|:;–—-]*$/.test(text.slice(d.end, next.start))) continue;
-    // What lies between the flight and the date, with other dates blanked so
-    // their years aren't read as times.
-    let gap = text.slice(f.end, d.start);
-    for (const o of dates) {
-      if (o !== d && o.start >= f.end && o.end <= d.start) {
-        const [a, b] = [o.start - f.end, o.end - f.end];
-        gap = `${gap.slice(0, a)}${" ".repeat(b - a)}${gap.slice(b)}`;
-      }
-    }
+    const gap = blankDates(text, f.end, d.start, dates);
     const lastAt = (re: RegExp) => Math.max(-1, ...[...gap.matchAll(re)].map((m) => m.index ?? 0));
     const [arrive, depart] = [lastAt(ARRIVAL_WORD), lastAt(DEPARTURE_WORD)];
-    if (arrive > depart || (depart < 0 && [...gap.matchAll(CLOCK)].length >= 2)) landing.add(d);
+    const clocks = [...gap.matchAll(CLOCK)];
+    if (arrive > depart || (depart < 0 && clocks.length >= 2)) {
+      const overnight = clocks.length >= 2 && clockMinutes(clocks[1]) < clockMinutes(clocks[0]);
+      tails.set(d, { flight: f, arrival: arrive > depart, overnight });
+    }
   }
-  return landing;
+  return tails;
 }
 
 function findAirports(text: string, starts: number[], airport: AirportReader): AirportHit[] {
@@ -621,7 +671,8 @@ function dateFor(
 
 /** A date as `carrier`'s flight's: a slashed one that reads both ways goes
  * the way the text's other slashed dates go, else the way the airline writes
- * them, else neither, with both readings kept. */
+ * them, else neither, with both readings kept, day first (the airline isn't
+ * American) then month first. */
 function settleDate(
   hit: DateHit | null,
   carrier: TripCarrier | undefined,
@@ -632,7 +683,7 @@ function settleDate(
   const way = order ?? (carrier?.monthFirst ? "md" : null);
   if (way === "md") return { date: hit.iso };
   if (way === "dm") return { date: hit.alt };
-  return { date: null, dates: [hit.iso, hit.alt] };
+  return { date: null, dates: [hit.alt, hit.iso] };
 }
 
 /** A flight's two airports from what lies on one side of it: a pair as
@@ -664,8 +715,8 @@ export function readBookingText(
   const flights = findFlights(text, starts, rules);
   const found = findDates(text, starts, today);
   const onFlights = found.dates.filter((d) => !flights.some((f) => overlaps(f, d)));
-  const landing = landingDates(text, flights, onFlights);
-  const dates = onFlights.filter((d) => !landing.has(d));
+  const tails = tailDates(text, flights, onFlights);
+  const dates = onFlights.filter((d) => !tails.has(d));
   const airports = findAirports(text, starts, airport).filter(
     (a) => !flights.some((f) => overlaps(f, a)) && !dates.some((d) => overlaps(d, a))
   );
@@ -674,11 +725,52 @@ export function readBookingText(
 
   const carriers = new Map(rules.carriers.map((c) => [c.iata, c]));
   const all: TripLeg[] = [];
-  let lastDate: DateHit | null = null;
+  // What a flight with no date of its own takes from the one before: the
+  // date that headed it, or the day that one landed.
+  let carried: DateHit | string | null = null;
   flights.forEach((f, i) => {
-    // A date that heads two flights heads the second too.
-    const hit = dateFor(flights, i, dates, dateSide) ?? (i > 0 ? lastDate : null);
-    lastDate = hit;
+    const carrier = carriers.get(f.carrier);
+    const own = dateFor(flights, i, dates, dateSide);
+    const tail = [...tails].find(([, t]) => t.flight === f)?.[0];
+    const leaves = own ? settleDate(own, carrier, found.order) : null;
+    const last = tail ? settleDate(tail, carrier, found.order).date : null;
+    let when: Pick<TripLeg, "date" | "dates">;
+    let landed: string | null = null;
+    if (tail && last) {
+      const t = tails.get(tail) as Tail;
+      const left = leaves?.date ?? null;
+      const days = left ? dayNumber(last) - dayNumber(left) : null;
+      if (left && days !== null && days > 0 && days <= 2) {
+        // Its own date, or the one heading it, is the day it leaves; the
+        // later one after its times is the day it lands.
+        when = { date: left };
+        landed = last;
+      } else if (t.arrival) {
+        when = leaves ?? { date: null };
+        landed = last;
+      } else if (!leaves && t.overnight) {
+        // Written last on an overnight flight, it may be either day: the
+        // night it leaves, or the morning it lands.
+        when = { date: null, dates: [shiftDay(last, -1), last] };
+        landed = last;
+      } else {
+        when = { date: last };
+      }
+    } else if (leaves) {
+      when = leaves;
+    } else if (i > 0 && carried) {
+      // A date that heads two flights heads the second too; after an
+      // overnight flight, the next one leaves the day it landed.
+      when =
+        typeof carried === "string" ? { date: carried } : settleDate(carried, carrier, found.order);
+    } else {
+      when = { date: null };
+    }
+    // An overnight flight with no landing date written lands the next day,
+    // and a flight after it with no date of its own leaves that day.
+    const aloft = when.date && !landed ? daysAloft(text, starts, flights, i, onFlights) : 0;
+    if (when.date && aloft > 0) landed = shiftDay(when.date, aloft);
+    carried = landed ?? own ?? when.date ?? carried;
     const near = around(flights, i, airports);
     const other: Side = routeSide === "after" ? "before" : "after";
     const route =
@@ -688,7 +780,7 @@ export function readBookingText(
     all.push({
       flight: `${f.carrier}${f.digits}`,
       carrier: f.carrier,
-      ...settleDate(hit, carriers.get(f.carrier), found.order),
+      ...when,
       ...(route ? { origin: route[0], destination: route[1] } : {}),
     });
   });

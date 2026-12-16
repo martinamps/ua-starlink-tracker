@@ -132,7 +132,7 @@ describe("the rows the script draws", () => {
   test("a date that reads two ways is asked for each day, each answer under its day", () => {
     const both: TripLeg = {
       ...leg("QR701", null, "DOH", "JFK"),
-      dates: ["2027-05-01", "2027-01-05"],
+      dates: ["2027-01-05", "2027-05-01"],
     };
     const html = legRowHtml(both, 0, hub, NOW);
     const words = readableText(html);

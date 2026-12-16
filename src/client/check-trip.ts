@@ -57,9 +57,9 @@ const ROW_LINK =
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** "Jan 5 or May 1": a date the text writes so it reads both ways. */
+/** "Jan 5 or May 1": the two days a leg's date could be, in the reader's order. */
 const eitherDay = (dates: [string, string], nowSec: number) =>
-  `${monthDay(dates[1], nowSec)} or ${monthDay(dates[0], nowSec)}`;
+  `${monthDay(dates[0], nowSec)} or ${monthDay(dates[1], nowSec)}`;
 
 /** "UA1234 · Dec 23 · SFO → EWR", each part escaped. */
 export function legLine(leg: TripLeg, nowSec: number): string {
@@ -93,8 +93,9 @@ function airlinePage(config: CheckTripConfig, leg: TripLeg) {
  * to the flight's page; on the hub the answer brings its own link to the
  * airline's site. A leg with no date is asked nothing: its row says so and
  * links to the flight's page, which asks for one. A leg whose date reads two
- * ways (05/01) says so and is asked for each day, day first then month
- * first, each answer under its day: the traveller knows which they fly.
+ * ways (05/01, or a date written after an overnight flight's times) says
+ * so and is asked for each day, each answer under its day: the traveller
+ * knows which they fly.
  */
 export function legRowHtml(
   leg: TripLeg,
@@ -107,7 +108,7 @@ export function legRowHtml(
     const page = config.hub ? airlinePage(config, leg) : { url: "/check-flight", site: "" };
     const href = page ? `${page.url}/${encodeURIComponent(leg.flight)}` : null;
     if (leg.dates) {
-      const days = [leg.dates[1], leg.dates[0]].map((d) => {
+      const days = leg.dates.map((d) => {
         const day = `<span class="${ID_LINE}">If ${esc(monthDay(d, nowSec))}:</span> <span data-trip-day="${d}" class="${ANSWER}">Checking…</span>`;
         if (config.hub) return `<span class="mt-2 block">${day}</span>`;
         const path = answerPath(asCheck({ ...leg, date: d }));
@@ -223,7 +224,7 @@ async function answerAll(
       const asks = leg.date
         ? [{ date: leg.date, at: "[data-trip-answer]" }]
         : leg.dates
-          ? [leg.dates[1], leg.dates[0]].map((date) => ({ date, at: `[data-trip-day="${date}"]` }))
+          ? leg.dates.map((date) => ({ date, at: `[data-trip-day="${date}"]` }))
           : [];
       for (const { date, at } of asks) {
         if (!current()) return;

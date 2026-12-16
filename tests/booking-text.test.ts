@@ -346,10 +346,69 @@ UA 302  SFO → DEN  9:05 PM – 12:31 AM (Thu, Dec 24)`;
     ).toEqual([leg("UA1871", "2026-12-23", "SFO-EWR")]);
   });
 
-  test("a landing date alone is no flight's date", () => {
+  test('a date after "arrives", and no other, is no flight\'s date', () => {
     expect(read("UA 1871 SFO → EWR 11:50 PM – 7:58 AM Arrives Thu, Dec 24").legs).toEqual([
       leg("UA1871", null, "SFO-EWR"),
     ]);
+  });
+
+  test("a trip with each date after the times: each is the day that flight leaves", () => {
+    const text = `UA 1871  SFO 6:00 AM → EWR 2:28 PM  Wed, Dec 23
+UA 1872  EWR 6:00 PM → SFO 9:28 PM  Wed, Dec 30`;
+    expect(read(text).legs).toEqual([
+      leg("UA1871", "2026-12-23", "SFO-EWR"),
+      leg("UA1872", "2026-12-30", "EWR-SFO"),
+    ]);
+  });
+
+  test("a return written with its date after the times keeps its own date, not the outbound's", () => {
+    const text = `Trip to Newark · Wed, Dec 23, 2026
+UA 1871  SFO 6:00 AM → EWR 2:28 PM  Wed, Dec 23
+Return
+UA 1872  EWR 6:00 PM → SFO 9:28 PM  Wed, Dec 30`;
+    expect(read(text).legs).toEqual([
+      leg("UA1871", "2026-12-23", "SFO-EWR"),
+      leg("UA1872", "2026-12-30", "EWR-SFO"),
+    ]);
+    // A title naming the trip's first and last days decides neither flight.
+    const titled = `Your trip · Dec 23 – Dec 30
+UA 1871 SFO 6:00 AM → EWR 2:28 PM Wed, Dec 23
+UA 1872 EWR 6:00 PM → SFO 9:28 PM Wed, Dec 30`;
+    expect(read(titled).legs.map((l) => l.date)).toEqual(["2026-12-23", "2026-12-30"]);
+  });
+
+  test("the connection after a red-eye under one heading leaves the day it landed", () => {
+    const text = `Wed, Dec 23, 2026
+UA 1871  SFO 11:50 PM → EWR 7:58 AM  Thu, Dec 24
+UA 4021  EWR 9:30 AM → BOS 10:52 AM`;
+    expect(read(text).legs).toEqual([
+      leg("UA1871", "2026-12-23", "SFO-EWR"),
+      leg("UA4021", "2026-12-24", "EWR-BOS"),
+    ]);
+    // So too where "+1" or the times alone show it lands the next day.
+    const plus = `Wed, Dec 23
+UA 1871 SFO 11:50 PM → EWR 7:58 AM +1
+UA 4021 EWR 9:30 AM → BOS 10:52 AM`;
+    expect(read(plus).legs.map((l) => l.date)).toEqual(["2026-12-23", "2026-12-24"]);
+    expect(read(plus.replace(" +1", "")).legs.map((l) => l.date)).toEqual([
+      "2026-12-23",
+      "2026-12-24",
+    ]);
+  });
+
+  test("a date after an overnight flight's times, and no other, could be either day: both are kept", () => {
+    const text = `UA 1871  SFO 11:50 PM → EWR 7:58 AM  Thu, Dec 24
+UA 4021  EWR 9:30 AM → BOS 10:52 AM`;
+    expect(read(text).legs).toEqual([
+      { ...leg("UA1871", null, "SFO-EWR"), dates: ["2026-12-23", "2026-12-24"] },
+      leg("UA4021", "2026-12-24", "EWR-BOS"),
+    ]);
+  });
+
+  test("a year beside a flight is no time, and a day flight's date carries to the next", () => {
+    const text = `UA 1234 Tue, Dec 22, 2026 6:00 AM SFO → EWR 2:28 PM
+UA 567 EWR → BOS 4:00 PM 5:15 PM`;
+    expect(read(text).legs.map((l) => l.date)).toEqual(["2026-12-22", "2026-12-22"]);
   });
 
   test("a date after one flight's times that heads the next is the next one's", () => {
@@ -363,10 +422,10 @@ UA 302  SFO → DEN  9:05 PM – 12:31 AM (Thu, Dec 24)`;
 describe("a slashed date that reads both ways", () => {
   test("on the hub, a Qatar booking's 05/01/2027 is not guessed: both days are kept", () => {
     expect(read("QR 701 DOH → JFK 05/01/2027", HUB).legs).toEqual([
-      { ...leg("QR701", null, "DOH-JFK"), dates: ["2027-05-01", "2027-01-05"] },
+      { ...leg("QR701", null, "DOH-JFK"), dates: ["2027-01-05", "2027-05-01"] },
     ]);
     expect(read("QR 701 DOH → JFK 10/01/2027", HUB).legs).toEqual([
-      { ...leg("QR701", null, "DOH-JFK"), dates: ["2027-10-01", "2027-01-10"] },
+      { ...leg("QR701", null, "DOH-JFK"), dates: ["2027-01-10", "2027-10-01"] },
     ]);
   });
 
@@ -384,7 +443,7 @@ describe("a slashed date that reads both ways", () => {
   test("dates that disagree settle nothing; the airline does", () => {
     const text = "QR 701 05/01/2027\nQR 702 23/01/2027\nQR 703 12/30/2026\nUA 1 05/01/2027";
     expect(read(text, HUB).legs.map((l) => [l.flight, l.date, l.dates ?? null])).toEqual([
-      ["QR701", null, ["2027-05-01", "2027-01-05"]],
+      ["QR701", null, ["2027-01-05", "2027-05-01"]],
       ["QR702", "2027-01-23", null],
       ["QR703", "2026-12-30", null],
       ["UA1", "2027-05-01", null],
@@ -401,7 +460,7 @@ describe("a slashed date that reads both ways", () => {
   });
 
   test("with no year, each reading settles its own; the same day both ways is one date", () => {
-    expect(read("QR 701 DOH → JFK 05/01", HUB).legs[0].dates).toEqual(["2027-05-01", "2027-01-05"]);
+    expect(read("QR 701 DOH → JFK 05/01", HUB).legs[0].dates).toEqual(["2027-01-05", "2027-05-01"]);
     expect(read("QR 701 DOH → JFK 05/05/2027", HUB).legs).toEqual([
       leg("QR701", "2027-05-05", "DOH-JFK"),
     ]);
