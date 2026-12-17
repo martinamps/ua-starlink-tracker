@@ -1,0 +1,54 @@
+/**
+ * United's home answer on why its share reads higher than ours. United said
+ * "more than half of daily flights" on 12 Nov 2026 and "more than half of
+ * United planes" on 16 Dec 2026, while the page shows ~48% of its roster.
+ * Both hold: United's figure is of its own fleet (~1,600 in its Q3 2026
+ * investor update); ours holds planes United no longer counts and leaves out
+ * the ERJ-145s it does. The answer names both sides of that gap, never one.
+ */
+import { describe, expect, test } from "bun:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { allFaqEntries } from "../src/airlines/content";
+import { content as uaContent } from "../src/airlines/content/ua";
+import { homeFaqJsonLd } from "../src/components/faq";
+import { fmt, pct } from "../src/components/ui/format";
+import { plain } from "./target-fixture";
+
+const Q = "Do all United flights have Starlink?";
+const entry = allFaqEntries(uaContent).find((e) => e.q === Q);
+if (!entry) throw new Error(`no "${Q}" on United's home page: nothing is tested`);
+
+const STATS = { starlinkCount: 790, totalCount: 1649 };
+const html = renderToStaticMarkup(React.createElement("div", null, entry.a(STATS)));
+// plain() spaces out every tag; the FAQPage text closes them up.
+const visible = plain(html).replace(/ ([,.])/g, "$1");
+
+describe("United's planes claim beside our share", () => {
+  test("our share and total come from the stats, unchanged", () => {
+    expect(visible).toStartWith(
+      `No, not yet. ${pct(STATS.starlinkCount, STATS.totalCount)} of the ${fmt(STATS.totalCount)} planes we count have it`
+    );
+  });
+
+  test("United's planes claim is dated, sourced in words, and linked to a press copy", () => {
+    expect(visible).toContain("December 16, 2026 release");
+    expect(visible).toContain("more than half of its planes have Starlink");
+    expect(visible).toContain("more than half of its daily flights");
+    expect(html).toContain("https://www.prnewswire.com/news-releases/");
+  });
+
+  test("it names both sides of the gap, and no one-sided count", () => {
+    expect(visible).toContain("about 1,600 planes");
+    expect(visible).toMatch(/A319s and A320s/);
+    expect(visible).toContain("CRJ-200s");
+    expect(visible).toContain("It leaves out the ERJ-145s");
+    expect(visible).not.toMatch(/about 100|\b97\b/);
+  });
+
+  test("the FAQPage data carries the same text as the page", () => {
+    const ld = JSON.parse(homeFaqJsonLd([entry], STATS).replace(/^<script[^>]*>|<\/script>$/g, ""));
+    const answer: string = ld.mainEntity[0].acceptedAnswer.text.replace(/&#x27;|\\u0027/g, "'");
+    expect(answer).toBe(visible);
+  });
+});
