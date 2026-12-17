@@ -386,6 +386,19 @@ describe("pages and flight answers (synthetic, clock set to Dec 19, 2026)", () =
     expect(faq.some((f) => f.q === "Will United's CRJ200s get Starlink?")).toBe(true);
   });
 
+  test("the fleet find box sends every spelling of the CRJ450 to its page", async () => {
+    for (const q of ["CRJ450", "crj-450", "CRJ 450", " crj450 ", "Bombardier CRJ450"]) {
+      const r = await app.dispatch(req(`/fleet?q=${encodeURIComponent(q)}`, UA));
+      expect(r.status, q).toBe(302);
+      expect(r.headers.get("location"), q).toBe(`https://${UA}/fleet/crj-450`);
+    }
+  });
+
+  test("Alaska's find box sends no one to a CRJ450 page", async () => {
+    const r = await app.dispatch(req("/fleet?q=CRJ450", "alaskastarlinktracker.com"));
+    expect(r.headers.get("location") ?? "").not.toContain("crj-450");
+  });
+
   test("Alaska serves no CRJ450 page", async () => {
     const r = await app.dispatch(req("/fleet/crj-450", "alaskastarlinktracker.com"));
     expect(r.status).toBe(404);
@@ -396,6 +409,54 @@ describe("pages and flight answers (synthetic, clock set to Dec 19, 2026)", () =
     expect(plan.retrofitting("N460SW", "Bombardier CRJ-200LR")).toBe(true);
     const before = negativeRecheckPlan(db, "UA", utc("2026-12-10T12:00:00Z"));
     expect(before.retrofitting("N460SW", "Bombardier CRJ-200LR")).toBe(false);
+  });
+});
+
+// Live on Dec 17, 2026 the sheet's CR4 tab put two CRJ450s in United's
+// by-type list while the type had only its announced page: the find box said
+// "CRJ450 is in the list below, with no page of its own yet" beside a live
+// /fleet/crj-450. With CRJ450 tails stored, the box still sends the type to
+// its page, whichever page that is.
+describe("the fleet find box with CRJ450 tails listed", () => {
+  let app: ReturnType<typeof createApp>;
+  beforeAll(() => {
+    setSystemTime(new Date(utc("2026-12-17T19:40:00Z") * 1000));
+    const db = makeFreshDb();
+    for (const t of ["N963SW", "N973SW"]) {
+      addPlane(db, t, null, { aircraft: "CRJ-450" });
+      addFleet(db, t, "negative", { aircraftType: "CRJ-450" });
+    }
+    for (const t of ["N460SW", "N461SW"])
+      addFleet(db, t, "negative", { aircraftType: "Bombardier CRJ-200LR", verifiedWifi: "None" });
+    app = createApp(db);
+  });
+  afterAll(() => setSystemTime());
+
+  const answer = async (q: string) => {
+    const r = await app.dispatch(req(`/fleet?q=${encodeURIComponent(q)}`, UA));
+    if (r.status === 302) return { location: r.headers.get("location"), text: "" };
+    const html = await r.text();
+    return {
+      location: null,
+      text: html.match(/id="fleet-search-result".*?<\/section>/s)?.[0] ?? "",
+    };
+  };
+
+  test("each spelling lands on the CRJ450 page", async () => {
+    expect((await app.dispatch(req("/fleet/crj-450", UA))).status).toBe(200);
+    for (const q of ["CRJ450", "crj-450", "CRJ 450"]) {
+      expect((await answer(q)).location, q).toBe(`https://${UA}/fleet/crj-450`);
+    }
+  });
+
+  test("a word naming the CRJs links the CRJ450 page, never 'no page of its own'", async () => {
+    const { location, text } = await answer("crj");
+    if (location) {
+      expect(location).toBe(`https://${UA}/fleet/crj-450`);
+      return;
+    }
+    expect(text).toContain('href="/fleet/crj-450"');
+    expect(text).not.toContain("CRJ450 is in");
   });
 });
 
