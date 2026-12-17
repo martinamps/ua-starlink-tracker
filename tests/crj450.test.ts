@@ -44,7 +44,7 @@ import { oddsConversion, predictLegOrFlight } from "../src/scripts/starlink-pred
 import { createApp } from "../src/server/app";
 import type { AircraftTypePageData, FleetStats, FleetTail } from "../src/types";
 import { FLEET_SHEETS, fetchAllSheets, reconcileSheetTabs } from "../src/utils/utils";
-import { addFleet, addPlane, makeFreshDb, readableText, req, utc } from "./helpers";
+import { addFleet, addFlight, addPlane, makeFreshDb, readableText, req, utc } from "./helpers";
 
 const UA = "unitedstarlinktracker.com";
 const CRJ450 = conversionsFor("UA")[0];
@@ -258,6 +258,9 @@ describe("pages and flight answers (synthetic, clock set to Dec 19, 2026)", () =
     week("UA5002", ["ORD", "MKE"], CRJ200S, "None");
     // A named route flown by Starlink E175s: its odds don't rest on CRJ200s.
     week("UA5003", ["ORD", "FWA"], E175S, "Starlink");
+    // The CRJ200 route again, with tomorrow's departure assigned a Starlink E175.
+    week("UA5004", ["ORD", "SBN"], CRJ200S, "None");
+    addFlight(db, E175S[0], "UA5004", "ORD", now + 20 * 3600, { arrivalAirport: "SBN" });
     app = createApp(db);
   });
   afterAll(() => {
@@ -337,6 +340,19 @@ describe("pages and flight answers (synthetic, clock set to Dec 19, 2026)", () =
     ).text();
     expect(readableText(page)).toContain("CRJ450");
     expect(page).not.toMatch(/\d+% Starlink odds, weighted to recent UA5001/);
+  });
+
+  test("under an assigned departure, the other dates' note keeps United's capital", async () => {
+    const page = await (
+      await app.dispatch(
+        req("/check-flight/UA5004", UA, {
+          headers: { Accept: "text/html", "x-forwarded-for": "127.0.0.1" },
+        })
+      )
+    ).text();
+    const text = readableText(page);
+    expect(text).toContain("On other dates: United named this route for its new CRJ450");
+    expect(text).not.toContain("united named");
   });
 
   test("the CRJ450 page is served from United's word, indexed, and claims no tail", async () => {
