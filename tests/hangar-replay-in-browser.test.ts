@@ -585,7 +585,8 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hangar's replay in a browser
       const going = await state(t.page);
       expect(going.replaying).toBe(true);
       expect(going.lit).toBeLessThan(going.starlinkSquares);
-      expect(going.done).toBe(true);
+      // Done waits until the reader takes it over: unasked, the bar adds no line.
+      expect(going.done).toBe(false);
       // Nothing said to a screen reader that nobody asked to hear.
       expect(await spoken(t.page)).toBe("");
       expect(
@@ -631,40 +632,38 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hangar's replay in a browser
     }
   }, 90_000);
 
-  flow(
-    "Pause, from the keyboard, stops it: counted as stopped, never as a press of Play",
-    async () => {
-      const t = await open("no-preference", "/fleet", undefined, { playedAgo: null });
-      try {
-        await waitLabel(t.page, "Pause", AUTO_DWELL_MS + 2_000);
-        // Named for what it does now, the glyph left out.
-        expect(
-          await t.page
-            .getByRole("button", { name: "Pause the rollout, aircraft by aircraft", exact: true })
-            .count()
-        ).toBe(1);
-        await t.page.focus(".js-replay-play");
-        await t.page.keyboard.press("Space");
-        const paused = await state(t.page);
-        expect(paused.label).toBe("Play");
-        expect(paused.replaying).toBe(true);
-        // Stopped by the reader, so now it is spoken.
-        expect(await spoken(t.page)).toMatch(/aircraft (listed|with Starlink)\./);
-        await t.page.waitForTimeout(AUTO_SETTLE_MS);
-        expect((await state(t.page)).scrub).toBe(paused.scrub);
+  flow("Pause, tapped, stops it: counted as stopped, never as a press of Play", async () => {
+    const t = await open("no-preference", "/fleet", undefined, { playedAgo: null });
+    try {
+      await waitLabel(t.page, "Pause", AUTO_DWELL_MS + 2_000);
+      // Named for what it does now, the glyph left out.
+      expect(
+        await t.page
+          .getByRole("button", { name: "Pause the rollout, aircraft by aircraft", exact: true })
+          .count()
+      ).toBe(1);
+      await t.page.tap(".js-replay-play");
+      const paused = await state(t.page);
+      expect(paused.label).toBe("Play");
+      expect(paused.replaying).toBe(true);
+      // Theirs now: Done is offered, as for a pressed Play.
+      expect(paused.done).toBe(true);
+      // Stopped by the reader, so now it is spoken.
+      expect(await spoken(t.page)).toMatch(/aircraft (listed|with Starlink)\./);
+      await t.page.waitForTimeout(AUTO_SETTLE_MS);
+      expect((await state(t.page)).scrub).toBe(paused.scrub);
 
-        // Played on by hand to today: a pressed play that finished, and it stays.
-        await toEnd(t.page, paused.max - 5);
-        await t.page.waitForTimeout(AUTO_SETTLE_MS + 300);
-        const end = await state(t.page);
-        expect(end.replaying).toBe(true);
-        expect(end.done).toBe(true);
-        expect(plays()).toEqual(["auto", "autostop", "finished"]);
-      } finally {
-        await t.close();
-      }
+      // Played on by hand to today: a pressed play that finished, and it stays.
+      await toEnd(t.page, paused.max - 5);
+      await t.page.waitForTimeout(AUTO_SETTLE_MS + 300);
+      const end = await state(t.page);
+      expect(end.replaying).toBe(true);
+      expect(end.done).toBe(true);
+      expect(plays()).toEqual(["auto", "autostop", "finished"]);
+    } finally {
+      await t.close();
     }
-  );
+  });
 
   flow(
     "never on its own with reduced motion, on the replay's address, or soon after a play",
@@ -721,6 +720,11 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hangar's replay in a browser
             HANGAR_ID
           );
           await waitLabel(t.page, "Pause", AUTO_DWELL_MS + 2_000);
+          // A press of Pause, by mouse or by tap, pauses: the focus it brings is no second act.
+          await t.page.click(".js-replay-play");
+          expect(await label(t.page), where).toBe("Play");
+          await t.page.waitForTimeout(300);
+          expect(await label(t.page), where).toBe("Play");
           // Nothing of the hangar or its bar reaches past the screen's edge.
           // (The site's header is the header's own matter, not the replay's.)
           const past = await t.page.evaluate((id) => {
@@ -745,4 +749,169 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hangar's replay in a browser
       }
     }
   );
+
+  // Keyboard focus and the bar's size under an unasked run: the three
+  // faults a separate check found in the first build of the start on its own.
+
+  /** Tab from the last control before the bar, `n` times. */
+  const tabIntoBar = async (page: Page, n: number) => {
+    await page.evaluate(() => {
+      const play = document.querySelector(".js-replay-play");
+      const all = [...document.querySelectorAll<HTMLElement>("a[href], button, input, select")];
+      const before = all
+        .slice(0, all.indexOf(play as HTMLElement))
+        .filter((el) => el.offsetParent !== null);
+      before[before.length - 1]?.focus();
+    });
+    for (let i = 0; i < n; i++) await page.keyboard.press("Tab");
+    return page.evaluate(() => document.activeElement?.className ?? "");
+  };
+  const valueTexts = async (page: Page, ms: number) => {
+    const seen = new Set<string>();
+    for (let at = 0; at <= ms; at += 100) {
+      seen.add(
+        await page.evaluate(
+          () => document.querySelector(".js-replay-scrub")?.getAttribute("aria-valuetext") ?? ""
+        )
+      );
+      await page.waitForTimeout(100);
+    }
+    return seen;
+  };
+
+  test("keyboard focus in the bar when an unasked run would end stays on a control", async () => {
+    const t = await open("no-preference", "/fleet", undefined, { playedAgo: null });
+    try {
+      await waitLabel(t.page, "Pause", AUTO_DWELL_MS + 2_000);
+      // Tab in, on past Play, to Done where it is offered.
+      expect(await tabIntoBar(t.page, 1)).toContain("js-replay-play");
+      expect(await tabIntoBar(t.page, 2)).toContain("js-replay-done");
+      // Long enough for a run left to itself to end and hand the hangar back.
+      await t.page.waitForTimeout(24_000);
+      const focus = await t.page.evaluate(() => {
+        const el = document.activeElement as HTMLElement | null;
+        return {
+          inBar: !!el?.closest(".js-replay"),
+          shown: !!el && el.offsetParent !== null,
+          tag: el?.tagName ?? "",
+        };
+      });
+      expect(focus).toEqual({ inBar: true, shown: true, tag: "BUTTON" });
+      expect(plays()).toEqual(["auto", "autostop"]);
+    } finally {
+      await t.close();
+    }
+  }, 45_000);
+
+  flow(
+    "keyboard focus in the bar: never starts under it, stops a run, and the slider's value holds",
+    async () => {
+      // On the slider before the squares come into view: it never starts.
+      const before = await open("no-preference", "/fleet", undefined, {
+        playedAgo: null,
+        stay: true,
+      });
+      try {
+        expect(await tabIntoBar(before.page, 2)).toContain("js-replay-scrub");
+        await before.page.evaluate(
+          (id) => document.querySelector(`#${id} .fam-container`)?.scrollIntoView(),
+          HANGAR_ID
+        );
+        await settleBeyondDwell(before.page);
+        const heard = await valueTexts(before.page, 1_500);
+        expect(heard.size).toBe(1);
+        expect((await state(before.page)).replaying).toBe(false);
+        expect(await label(before.page)).toBe("Play");
+        expect(plays()).toEqual([]);
+      } finally {
+        await before.close();
+        spy.mockClear();
+      }
+
+      // Tabbed onto during a run: stopped where it was, spoken once, and the
+      // slider reached next holds still under the reader.
+      const during = await open("no-preference", "/fleet", undefined, { playedAgo: null });
+      try {
+        await waitLabel(during.page, "Pause", AUTO_DWELL_MS + 2_000);
+        expect(await tabIntoBar(during.page, 1)).toContain("js-replay-play");
+        expect(await label(during.page)).toBe("Play");
+        expect(await spoken(during.page)).toMatch(/aircraft (listed|with Starlink)\./);
+        await during.page.keyboard.press("Tab");
+        await during.page.keyboard.press("Tab");
+        expect(await during.page.evaluate(() => document.activeElement?.className ?? "")).toContain(
+          "js-replay-scrub"
+        );
+        expect((await valueTexts(during.page, 1_500)).size).toBe(1);
+        expect(plays()).toEqual(["auto", "autostop"]);
+      } finally {
+        await during.close();
+      }
+    }
+  );
+
+  test("unasked, the bar keeps its size and the squares hold still, on any screen", async () => {
+    const screens = [
+      { viewport: { width: 320, height: 568 }, scale: 2, whole: true },
+      { viewport: { width: 320, height: 568 } },
+      { viewport: { width: 375, height: 667 }, scale: 1.25 },
+      { viewport: { width: 412, height: 915 }, scale: 1.5 },
+      { viewport: { width: 1280, height: 800 } },
+    ];
+    for (const sc of screens) {
+      const t = await open("no-preference", "/fleet", undefined, {
+        playedAgo: null,
+        stay: true,
+        viewport: sc.viewport,
+        scale: sc.scale,
+      });
+      const where = `${sc.viewport.width}px${sc.scale ? ` ${sc.scale * 100}%` : ""}`;
+      try {
+        const measure = () =>
+          t.page.evaluate((id) => {
+            const bar = document.querySelector(".js-replay") as HTMLElement;
+            const grid = document.querySelector(`#${id} .fam-container`) as HTMLElement;
+            return {
+              bar: Math.round(bar.getBoundingClientRect().height),
+              grid: Math.round(grid.getBoundingClientRect().top),
+              replaying: grid.classList.contains("replaying"),
+              date: document.querySelector(".js-replay-date")?.textContent ?? "",
+              line: !(document.querySelector(".js-replay-import") as HTMLElement).hidden,
+            };
+          }, HANGAR_ID);
+        await t.page.evaluate(
+          (id) => document.querySelector(`#${id} .fam-container`)?.scrollIntoView(),
+          HANGAR_ID
+        );
+        const rest = await measure();
+        await waitLabel(t.page, "Pause", AUTO_DWELL_MS + 2_000);
+        const samples = [];
+        const until = Date.now() + (sc.whole ? 28_000 : 1_500);
+        while (Date.now() < until) {
+          const m = await measure();
+          samples.push(m);
+          if (sc.whole && samples.length > 3 && !m.replaying) break;
+          await t.page.waitForTimeout(120);
+        }
+        for (const m of samples) {
+          expect({ bar: m.bar, grid: m.grid, line: m.line }, where).toEqual({
+            bar: rest.bar,
+            grid: rest.grid,
+            line: false,
+          });
+        }
+        if (sc.whole) {
+          // Played to the end and handed back, the import's day named on the date's line.
+          expect(
+            samples.some((m) => m.date.endsWith(" · data import")),
+            where
+          ).toBe(true);
+          expect(samples[samples.length - 1].replaying, where).toBe(false);
+          expect(plays(), where).toEqual(["auto", "autoend"]);
+        }
+      } finally {
+        await t.close();
+        spy.mockClear();
+      }
+    }
+  }, 90_000);
 });

@@ -171,7 +171,9 @@ export function HangarReplayControl({ data }: { data: HangarReplayData }) {
               {fmt(total)}
             </span>{" "}
             <span className="js-replay-noun text-sm text-secondary">with Starlink</span>{" "}
-            <span className="js-replay-date block text-xs text-muted tabular-nums">Today</span>{" "}
+            <span className="js-replay-date block truncate text-xs text-muted tabular-nums">
+              Today
+            </span>{" "}
             <span className="js-replay-import hangar-replay-import text-xs text-secondary" hidden />
           </p>{" "}
           <button

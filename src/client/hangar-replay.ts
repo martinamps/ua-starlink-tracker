@@ -16,10 +16,18 @@
  * reduced motion is not asked for, the page did not open at the replay's
  * own address (which waits for Play, as its link preview promises), nothing
  * on the bar has been touched, and this browser has not played it in the
- * last AUTO_AGAIN_MS. Pause, Done and the slider stop it like any play. It
- * says nothing to a screen reader while it runs, and, untouched, it holds on
- * today's frame for AUTO_SETTLE_MS and hands the hangar back as it was, with
- * Replay on the button. It is counted apart from a pressed Play.
+ * last AUTO_AGAIN_MS. Pause and the slider stop it like any play, and so
+ * does keyboard focus arriving anywhere in the bar, as a carousel stops: a
+ * reader at the controls never has one change under them, and focus there
+ * before the start means it never begins. It says nothing to a screen reader
+ * while it runs, and, untouched, it holds on today's frame for
+ * AUTO_SETTLE_MS and hands the hangar back as it was, with Replay on the
+ * button. It is counted apart from a pressed Play.
+ *
+ * Unasked, it moves nothing on the page: the bar keeps the lines it has at
+ * rest, so the squares under it hold still. Done and the import line, which
+ * would each add one, wait until the reader takes the replay over; an
+ * import's day is named on the date's own line instead.
  *
  * A data import (the days /install-rate draws as one) is marked, not played
  * as a day's installs: Play holds on its frame with a label saying what it
@@ -281,6 +289,9 @@ export function initHangarReplay(): void {
   // Today's figure is the hangar's; a past frame's is what was listed by then.
   const nounText = (d: number) => (d >= last ? "with Starlink" : "listed");
   const noteText = (d: number) => (d >= last ? "" : importNote(data.from, data.imports, d));
+  // Unasked, the import's day is named where the date is, not on a line of its own.
+  const dateLine = (d: number) =>
+    auto && importDays.has(d) ? `${dateText(d)} · data import` : dateText(d);
   const say = () => {
     const d = Math.floor(day);
     const note = noteText(d);
@@ -310,12 +321,12 @@ export function initHangarReplay(): void {
     for (const f of moved) famFigure(f);
     const at = Math.floor(day);
     count.textContent = fmt(shown);
-    date.textContent = dateText(at);
+    date.textContent = dateLine(at);
     if (noun) noun.textContent = nounText(at);
     const note = noteText(at);
     if (flag) {
       flag.textContent = note;
-      flag.hidden = note === "";
+      flag.hidden = note === "" || auto;
       flag.classList.toggle("is-import", importDays.has(at));
     }
     scrub.value = String(at);
@@ -355,6 +366,9 @@ export function initHangarReplay(): void {
       autoStopped = true;
       countHangarReplay("autostop");
     }
+    // Theirs now, so the bar shows all it shows a pressed Play.
+    done.hidden = false;
+    draw(day);
   };
 
   const reachedEnd = () => {
@@ -368,9 +382,12 @@ export function initHangarReplay(): void {
         countHangarReplay("autoend");
       }
       // Today's frame, held a moment, then the hangar as the page drew it.
+      // Keyboard focus stops the run and Done waits for a reader's act, so
+      // focus should never be on Done here; were it, it goes to Play rather
+      // than falling to the page as Done is hidden.
       settle = window.setTimeout(() => {
         settle = undefined;
-        exit(false);
+        exit(document.activeElement === done);
         setButton("replay");
       }, AUTO_SETTLE_MS);
       return;
@@ -393,8 +410,9 @@ export function initHangarReplay(): void {
   const start = (unasked = false) => {
     stop();
     enter();
-    if (day >= end) draw(restart);
     auto = unasked;
+    done.hidden = unasked;
+    if (day >= end) draw(restart);
     if (unasked) countHangarReplay("auto");
     else if (!started && (day === 0 || (cue !== null && day === cue))) {
       started = true;
@@ -516,7 +534,7 @@ export function initHangarReplay(): void {
     if (wait !== undefined || !inView) return;
     wait = window.setTimeout(() => {
       wait = undefined;
-      if (touched || calm()) {
+      if (touched || calm() || root.contains(document.activeElement)) {
         seen.disconnect();
         return;
       }
@@ -544,4 +562,32 @@ export function initHangarReplay(): void {
     { rootMargin: `0px 0px -${HANGAR_SEEN_PX}px 0px` }
   );
   seen.observe(grid);
+
+  // Focus in the bar is a reader at the controls. Before the start, any
+  // focus is a touch. During an unasked run, keyboard focus stops it where
+  // it is, counted as stopped; a press or a tap focuses too, but its own
+  // click or input already takes the run over, and pausing here first would
+  // turn that press of Pause into one of Play.
+  root.addEventListener("focusin", (e) => {
+    if (auto) {
+      if (keyboardFocus(e.target)) {
+        takeOver();
+        pause();
+      }
+      return;
+    }
+    touched = true;
+    if (wait !== undefined) clearTimeout(wait);
+    wait = undefined;
+    seen.disconnect();
+  });
+}
+
+function keyboardFocus(el: EventTarget | null): boolean {
+  try {
+    return el instanceof Element && el.matches(":focus-visible");
+  } catch {
+    // A browser without :focus-visible keeps the run going, as it did.
+    return false;
+  }
 }
