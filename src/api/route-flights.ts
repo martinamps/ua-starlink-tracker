@@ -10,11 +10,22 @@
  * board's one-line note says so once, not every row.
  */
 
-import { aircraftName } from "../airlines/aircraft-families";
+import { aircraftName, normalizeAircraftType } from "../airlines/aircraft-families";
 import { buildAirlineFlightNumberVariants } from "../airlines/flight-number";
 import type { AirlineConfig } from "../airlines/registry";
 import { formatFactDate } from "../airlines/rollout-facts";
-import { fleetLabel, flownLabel, recentFlights } from "../components/route-flights-copy";
+import {
+  type TypeConversion,
+  conversionOddsLabel,
+  conversionsFor,
+  onConversionRoute,
+} from "../airlines/type-conversions";
+import {
+  assignedWords,
+  fleetLabel,
+  flownLabel,
+  recentFlights,
+} from "../components/route-flights-copy";
 import {
   approxShare,
   bandLabel,
@@ -51,6 +62,7 @@ import {
   isBandShare,
   legAsPrediction,
   legOddsOnDate,
+  oddsConversion,
   predictLeg,
   predictLegDraws,
   sightedLegShare,
@@ -75,7 +87,10 @@ const HISTORY_RECENT = 6;
 const DATE_PAST_DAYS = 1;
 const DATE_AHEAD_DAYS = 330;
 
-export type AssignedStarlink = "verified" | "listed" | "none";
+/** "unknown": an unlisted plane that may be a type the airline is rebuilding
+ * with Starlink on a route it named for it (type-conversions.ts), whose
+ * absence from our list says nothing yet. */
+export type AssignedStarlink = "verified" | "listed" | "none" | "unknown";
 
 export interface RouteFlightAssignment {
   /** Departure-airport local date. */
@@ -204,9 +219,16 @@ function latestPerDay(legs: readonly RouteFlightLeg[]): RouteFlightLeg[] {
 function assignmentOf(
   leg: RouteFlightLeg,
   zone: string | undefined,
-  nowSec: number
+  nowSec: number,
+  rebuilt: TypeConversion | null = null
 ): RouteFlightAssignment {
-  const starlink: AssignedStarlink = leg.verified ? "verified" : leg.equipped ? "listed" : "none";
+  const starlink: AssignedStarlink = leg.verified
+    ? "verified"
+    : leg.equipped
+      ? "listed"
+      : rebuilt && mayBeRebuilt(rebuilt, leg)
+        ? "unknown"
+        : "none";
   const past = leg.departure_time <= nowSec;
   const day = `${zonedWeekday(leg.departure_time, zone)} ${zonedDeparture(leg.departure_time, zone).date}`;
   return {
@@ -218,6 +240,13 @@ function assignmentOf(
     past,
     label: past ? `${day} · flew on ${leg.tail_number}` : `${day} · ${leg.tail_number}`,
   };
+}
+
+/** Named as the new type, or flown as the old one from the new type's first
+ * flight on: either may be a rebuilt plane we haven't verified. */
+function mayBeRebuilt(conv: TypeConversion, leg: RouteFlightLeg): boolean {
+  const family = normalizeAircraftType(leg.aircraft_type);
+  return family === conv.to || (family === conv.from && leg.dep_date >= conv.firstFlight);
 }
 
 interface Odds {
@@ -271,6 +300,15 @@ function legOdds(
   if (cfg.flightHistoryModel) {
     const leg = predictLeg(reader, flightNumber, origin, destination, nowSec);
     if (!leg) return NO_HISTORY;
+    const rebuilt = oddsConversion(reader, flightNumber, origin, destination, windowDate, nowSec);
+    if (rebuilt) {
+      return {
+        ...NO_HISTORY,
+        n_observations: leg.n_observations,
+        odds_label: conversionOddsLabel(rebuilt),
+        aircraft: leg.aircraft,
+      };
+    }
     // A date ahead counts the installs expected by then, as that date's
     // flight page scoped to this leg does.
     const pred = legOddsOnDate(
@@ -484,7 +522,7 @@ function loggedTypes(days: readonly RouteFlightLeg[]): string[] {
 /** What a row is ranked on: the assigned plane when there is one, else the odds. */
 export function rankOdds(r: RouteFlightRow): number {
   const a = r.assignment;
-  if (a && !a.past) return a.starlink === "none" ? 0 : 1;
+  if (a && !a.past && a.starlink !== "unknown") return a.starlink === "none" ? 0 : 1;
   return r.probability ?? -1;
 }
 
@@ -510,7 +548,7 @@ function summaryOf(r: Omit<RouteFlightRow, "summary">): string {
             : `${said} by aircraft type.`;
   const a = r.assignment;
   if (!a) return odds;
-  return `${odds} ${a.label} · ${a.starlink === "none" ? "No Starlink" : "Starlink"}.`;
+  return `${odds} ${a.label} · ${assignedWords(a)}.`;
 }
 
 /**
@@ -567,6 +605,8 @@ export function buildRouteFlightBoard(
   const numbers = new Set<string>([...legsByFlight.keys(), ...sightings.keys()]);
 
   const today = zone ? zonedIsoDate(nowSec, zone) : isoDateDaysAgo(0, nowSec);
+  const rebuilt =
+    conversionsFor(cfg.code).find((c) => onConversionRoute(c, origin, destination)) ?? null;
   let chartDate: string | null = null;
   const rows: Array<RouteFlightRow & { minutes: number }> = [];
   for (const fn of numbers) {
@@ -589,7 +629,7 @@ export function buildRouteFlightBoard(
       : days.find(
           (d) => d.departure_time > nowSec && d.departure_time <= nowSec + DEPARTURE_WINDOW_SEC
         );
-    const assignment = shown ? assignmentOf(shown, zone, nowSec) : null;
+    const assignment = shown ? assignmentOf(shown, zone, nowSec, rebuilt) : null;
     const chart = chartLegShare(cfg, reader, fn, origin, destination, nowSec);
     if (chart) chartDate = chart.asOf;
     const odds = legOdds(

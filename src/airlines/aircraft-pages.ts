@@ -19,6 +19,7 @@ import type {
 import { article } from "../utils/grammar";
 import { passedGoalSuffix } from "./fact-goal";
 import { type RolloutFact, factsForCode, formatFactDate } from "./rollout-facts";
+import { conversionFrom } from "./type-conversions";
 
 export type AircraftPageTenant = "UA" | "AS";
 
@@ -157,6 +158,15 @@ export const AIRCRAFT_PAGES: Record<AircraftPageTenant, readonly AircraftPageDef
     },
     { slug: "a319", family: "A319", name: "Airbus A319", short: "A319", aliases: ["airbus-a319"] },
     { slug: "a320", family: "A320", name: "Airbus A320", short: "A320", aliases: ["airbus-a320"] },
+    // Served before its first tails reach us, from United's own announcement
+    // (type-conversions.ts): see announcedTypePage in app.ts.
+    {
+      slug: "crj-450",
+      family: "CRJ-450",
+      name: "Bombardier CRJ450",
+      short: "CRJ450",
+      aliases: ["crj450"],
+    },
     {
       slug: "crj-200",
       family: "CRJ-200",
@@ -1116,6 +1126,14 @@ export function aircraftTypeFaq(
       a: answerSummary(data, def, answer),
     },
   ];
+
+  const rebuilt = conversionFrom(data.airline, def.family);
+  if (rebuilt) {
+    items.push({
+      q: `Will ${copy.possessive} ${shorts} get Starlink?`,
+      a: `${copy.airline} is rebuilding ${shorts} as ${rebuilt.short}s with Starlink. Its ${formatFactDate(rebuilt.source.published)} release puts the first ${rebuilt.short} flight on ${formatFactDate(rebuilt.firstFlight)}, ${rebuilt.firstRouteWords}, and gives no count of how many ${shorts} will be rebuilt.`,
+    });
+  }
 
   if (copy.checksEveryTail && data.knownOther > 0) {
     const parts = (["viasat", "panasonic", "thales", "none"] as const)

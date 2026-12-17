@@ -37,6 +37,7 @@ import {
   verifierReadsWifi,
   verifierSourceTag,
 } from "../airlines/registry";
+import { conversionsFor } from "../airlines/type-conversions";
 import { instrumentDatabase } from "../observability/db-timing";
 import {
   COUNTERS,
@@ -6557,6 +6558,10 @@ function calculateDiscoveryPriority(
 const PIPELINE_FRESH_SECS = 3 * DAY_SEC;
 const PIPELINE_GROUP = "pipeline";
 
+/** Installs a family being rebuilt as an announced Starlink type counts as
+ * over the trailing window before any is found: about one a week. */
+const ANNOUNCED_REBUILD_INSTALLS = TRAILING_WINDOW_DAYS / 7;
+
 export interface NegativeRecheckPlan {
   /** Days until a negative tail of this airline is looked at again. */
   daysFor(tailNumber: string, aircraftType: string | null): number;
@@ -6623,6 +6628,19 @@ export function negativeRecheckPlan(
 
   const pipelineGroup = tally.get(PIPELINE_GROUP);
   if (pipelineGroup) pipelineGroup.installs = pipelineGroup.tails * TRAILING_WINDOW_DAYS;
+
+  // A type the airline has announced it is rebuilding with Starlink is being
+  // retrofitted before our checks find its first one: weighted at an install a
+  // week, and so pulled forward when a tail flies again after a ground gap. A
+  // rebuilt tail can keep its old type's name in every feed we read.
+  const today = new Date(now * 1000).toISOString().slice(0, 10);
+  for (const conv of conversionsFor(airline)) {
+    if (today < conv.announced) continue;
+    for (const key of [conv.from, conv.to]) {
+      const g = tally.get(key);
+      if (g) g.installs = Math.max(g.installs, ANNOUNCED_REBUILD_INSTALLS);
+    }
+  }
 
   const groups = [...tally.values()];
   const days = solveRecheckDays(groups, INTERVAL_BUDGET_SHARE);
@@ -6702,10 +6720,17 @@ export function recordDiscoveryLag(
  * CRJ-700 name never replaces a stored CRJ-550; the sheet's own writer, which
  * does not come through here, can still move a reconverted tail.
  */
-export function keepsCrj550(stored: string | null, incoming: string | null): boolean {
-  return (
-    normalizeAircraftType(stored) === "CRJ-550" && normalizeAircraftType(incoming) === "CRJ-700"
-  );
+/** Each rebuilt type FR24 may still name by its airframe → that airframe's
+ * family, whose name never replaces it here. United's CRJ450 is a CRJ200
+ * rebuilt (type-conversions.ts), and FR24 and ADS-B carry both as CRJ2. */
+const REBUILT_AIRFRAMES: Readonly<Record<string, string>> = {
+  "CRJ-550": "CRJ-700",
+  "CRJ-450": "CRJ-200",
+};
+
+export function keepsRebuiltType(stored: string | null, incoming: string | null): boolean {
+  const airframe = REBUILT_AIRFRAMES[normalizeAircraftType(stored)];
+  return airframe !== undefined && normalizeAircraftType(incoming) === airframe;
 }
 
 export function upsertFleetAircraft(
@@ -6762,7 +6787,7 @@ export function upsertFleetAircraft(
   }
 
   if (existing) {
-    const keep = keepsCrj550(existing.aircraft_type, safeType);
+    const keep = keepsRebuiltType(existing.aircraft_type, safeType);
     const keptType = keep ? null : safeType;
     db.query(`
       UPDATE united_fleet
