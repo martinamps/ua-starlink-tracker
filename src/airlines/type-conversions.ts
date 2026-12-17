@@ -15,6 +15,7 @@
  */
 
 import type { FleetFamily, FleetTail } from "../types";
+import { normalizeAircraftType } from "./aircraft-families";
 import { formatFactDate } from "./rollout-facts";
 
 export interface TypeConversion {
@@ -87,6 +88,28 @@ export function conversionForSlug(code: string, slug: string): TypeConversion | 
 /** The conversion whose old type is `family`, if the airline is rebuilding it. */
 export function conversionFrom(code: string, family: string): TypeConversion | null {
   return conversionsFor(code).find((c) => c.from === family) ?? null;
+}
+
+/**
+ * The conversion whose new type is one of `types` (raw aircraft names, as the
+ * roster and the listings store them): the tail is a rebuilt jet.
+ */
+export function conversionTo(
+  code: string,
+  types: ReadonlyArray<string | null | undefined>
+): TypeConversion | null {
+  const families = new Set(types.filter((t) => t).map((t) => normalizeAircraftType(t)));
+  return conversionsFor(code).find((c) => families.has(c.to)) ?? null;
+}
+
+/**
+ * Where a rebuilt tail's reads start to speak of the new type: the start of
+ * the airline's announcement day, UTC. A read before it read the old type,
+ * whatever it found (database.ts rebuiltUnreadNegatives drops a settle made
+ * of such reads; the tail's page dates them as before the rebuild).
+ */
+export function conversionAnnouncedSec(conv: TypeConversion): number {
+  return Date.parse(`${conv.announced}T00:00:00Z`) / 1000;
 }
 
 /** The pair is one the airline named for the new type, in either direction. */
