@@ -1,0 +1,494 @@
+/**
+ * United's CRJ450 is a CRJ200 rebuilt with Starlink (United release, Dec 16,
+ * 2026), first flying Chicago O'Hare to South Bend on Dec 18, 2026. Until we
+ * verify a rebuilt tail, its flights look like the CRJ200's in every feed we
+ * read, and the CRJ200's zero share would price them as "no". These hold:
+ * a search for the CRJ450 lands on a page of ours that says what United
+ * announced and what we verified; the CRJ200 page stops promising no Wi-Fi;
+ * and a flight on a route United named for the CRJ450, whose odds rest on
+ * CRJ200s, gets no figure from type alone. Alaska and the hub are untouched.
+ *
+ * Every date here is fixed: the clock is set, never read.
+ */
+
+import type { Database } from "bun:sqlite";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
+import { normalizeAircraftType } from "../src/airlines/aircraft-families";
+import { aircraftTypeFaq, typeFactsFor } from "../src/airlines/aircraft-pages";
+import { AIRLINES } from "../src/airlines/registry";
+import {
+  CONVERSION_FAMILY_SHARE,
+  announcedAnswer,
+  announcedDescription,
+  announcedFaq,
+  announcedType,
+  conversionFrom,
+  conversionOddsNote,
+  conversionOnFlight,
+  conversionsFor,
+  onConversionRoute,
+} from "../src/airlines/type-conversions";
+import { resolveFlightVerdict, verdictSummary } from "../src/api/check-flight-core";
+import { setAssignmentFetcher } from "../src/api/flight-verdict";
+import { departureLocalDate } from "../src/database/assignment-log";
+import {
+  getAircraftTypePageData,
+  negativeRecheckPlan,
+  syncSpreadsheetToFleet,
+  updateDatabase,
+  upsertFleetAircraft,
+} from "../src/database/database";
+import { createReaderFactory } from "../src/database/reader";
+import { DAY_SEC } from "../src/database/sql/windows";
+import { oddsConversion, predictLegOrFlight } from "../src/scripts/starlink-predictor";
+import { createApp } from "../src/server/app";
+import type { AircraftTypePageData, FleetStats, FleetTail } from "../src/types";
+import { FLEET_SHEETS, fetchAllSheets, reconcileSheetTabs } from "../src/utils/utils";
+import { addFleet, addPlane, makeFreshDb, readableText, req, utc } from "./helpers";
+
+const UA = "unitedstarlinktracker.com";
+const CRJ450 = conversionsFor("UA")[0];
+
+describe("the CRJ450's type strings", () => {
+  test.each([
+    "CRJ450",
+    "CRJ-450",
+    "CRJ 450",
+    "Mitsubishi CRJ-450",
+    "Bombardier CRJ450",
+    "MHI RJ CRJ-450",
+  ])("%s is a CRJ-450", (raw) => {
+    expect(normalizeAircraftType(raw)).toBe("CRJ-450");
+  });
+
+  // The airframe's own names, which FR24 and ADS-B give a rebuilt jet too.
+  test.each(["CRJ2", "Bombardier CRJ-200LR", "Mitsubishi CRJ-200", "CRJ-200"])(
+    "%s stays a CRJ-200",
+    (raw) => {
+      expect(normalizeAircraftType(raw)).toBe("CRJ-200");
+    }
+  );
+
+  test("the other CRJs keep their families", () => {
+    expect(normalizeAircraftType("Mitsubishi CRJ-550")).toBe("CRJ-550");
+    expect(normalizeAircraftType("Mitsubishi CRJ-701ER")).toBe("CRJ-700");
+  });
+});
+
+describe("conversionOnFlight", () => {
+  const crj200 = new Map([["CRJ-200", 5]]);
+  const ordSbn = [{ origin: "ORD", destination: "SBN" }];
+
+  test("United alone rebuilds a type; Alaska and the hub have none", () => {
+    expect(conversionsFor("UA").map((c) => c.to)).toEqual(["CRJ-450"]);
+    for (const code of ["AS", "HA", "QR", "AF", "ALL"]) expect(conversionsFor(code)).toEqual([]);
+    expect(conversionOnFlight("AS", ordSbn, crj200, "2026-12-20", "2026-12-20")).toBeNull();
+  });
+
+  test("either direction, and the K-prefixed ICAO form", () => {
+    expect(onConversionRoute(CRJ450, "ORD", "SBN")).toBe(true);
+    expect(onConversionRoute(CRJ450, "SBN", "ORD")).toBe(true);
+    expect(onConversionRoute(CRJ450, "KORD", "KFWA")).toBe(true);
+    expect(onConversionRoute(CRJ450, "ord", "fwa")).toBe(true);
+    expect(onConversionRoute(CRJ450, "ORD", "MKE")).toBe(false);
+    expect(onConversionRoute(CRJ450, "SBN", "FWA")).toBe(false);
+    expect(onConversionRoute(CRJ450, "ORD", null)).toBe(false);
+  });
+
+  test("a dated ask counts from the first flight, an undated one from the announcement", () => {
+    expect(conversionOnFlight("UA", ordSbn, crj200, "2026-12-17", "2026-12-16")).toBeNull();
+    expect(conversionOnFlight("UA", ordSbn, crj200, "2026-12-18", "2026-12-16")).toBe(CRJ450);
+    expect(conversionOnFlight("UA", ordSbn, crj200, null, "2026-12-15")).toBeNull();
+    expect(conversionOnFlight("UA", ordSbn, crj200, null, "2026-12-16")).toBe(CRJ450);
+  });
+
+  test("only where the old type carries the odds", () => {
+    const at = (crj: number, e175: number) =>
+      conversionOnFlight(
+        "UA",
+        ordSbn,
+        new Map([
+          ["CRJ-200", crj],
+          ["E175", e175],
+        ]),
+        "2026-12-20",
+        "2026-12-20"
+      );
+    expect(at(1, 1)).toBe(CRJ450);
+    expect(CONVERSION_FAMILY_SHARE).toBe(0.5);
+    expect(at(1, 3)).toBeNull();
+    expect(at(0, 4)).toBeNull();
+    // No draws behind the figure: nothing to say it rests on CRJ200s.
+    expect(conversionOnFlight("UA", ordSbn, new Map(), "2026-12-20", "2026-12-20")).toBeNull();
+  });
+
+  test("a route United didn't name keeps the CRJ200's share", () => {
+    const ordMke = [{ origin: "ORD", destination: "MKE" }];
+    expect(conversionOnFlight("UA", ordMke, crj200, "2026-12-20", "2026-12-20")).toBeNull();
+  });
+
+  test("the note names United's words and gives no figure", () => {
+    const note = conversionOddsNote(CRJ450, "United");
+    expect(note).toContain("CRJ450");
+    expect(note).toContain("Dec 18, 2026");
+    expect(note).toContain("Dec 16, 2026");
+    expect(note).not.toMatch(/\d+%/);
+  });
+});
+
+const tail = (t: string, family: string, provider: FleetTail["provider"]): FleetTail => ({
+  tail: t,
+  type: family,
+  family,
+  provider,
+  fleet: "express",
+  verified_at: null,
+});
+
+describe("the announced page's words", () => {
+  test("no tail yet: United's word, and none verified", () => {
+    const m = announcedType(CRJ450, "United", "united.com", []);
+    const a = announcedAnswer(m);
+    expect(a.headline).toBe("Yes, per United.");
+    expect(a.sentence).toContain("We haven't verified a CRJ450 on united.com yet.");
+    expect(announcedDescription(m)).toContain("None verified by us yet.");
+    expect(announcedDescription(m).length).toBeLessThanOrEqual(158);
+  });
+
+  test("a CRJ450 tail with no Starlink read yet is named, never claimed", () => {
+    const m = announcedType(CRJ450, "United", "united.com", [
+      { family: "CRJ-450", tails: [tail("N401SW", "CRJ-450", "unknown")] },
+    ]);
+    expect(m.unchecked.map((t) => t.tail)).toEqual(["N401SW"]);
+    expect(m.verified).toEqual([]);
+    expect(announcedAnswer(m).sentence).toContain("We haven't verified");
+  });
+
+  test("an unconverted CRJ200 counts for nothing; one reading Starlink is shown apart", () => {
+    const m = announcedType(CRJ450, "United", "united.com", [
+      {
+        family: "CRJ-200",
+        tails: [tail("N402SW", "CRJ-200", "none"), tail("N403SW", "CRJ-200", "starlink")],
+      },
+      { family: "CRJ-450", tails: [tail("N404SW", "CRJ-450", "starlink_listed")] },
+    ]);
+    expect(m.verified).toEqual([]);
+    expect(m.verifiedOldName.map((t) => t.tail)).toEqual(["N403SW"]);
+    expect(m.listed.map((t) => t.tail)).toEqual(["N404SW"]);
+    const s = announcedAnswer(m).sentence;
+    expect(s).toContain("We've verified one with Starlink on united.com.");
+    expect(s).toContain("The fleet sheet lists one more with Starlink, not yet verified by us.");
+  });
+
+  test("the FAQ dates and sources United's words", () => {
+    const faq = announcedFaq(announcedType(CRJ450, "United", "united.com", []));
+    expect(faq.length).toBeGreaterThanOrEqual(3);
+    expect(faq[0].q).toBe("Does the United CRJ450 have Starlink?");
+    expect(faq.some((f) => f.a.includes("Dec 16, 2026 release"))).toBe(true);
+  });
+
+  test("United's release is a fact on both type pages, from a press copy", () => {
+    for (const slug of ["crj-200", "crj-450"]) {
+      const f = typeFactsFor("UA", slug).find((x) => x.asOf === "2026-12-16");
+      expect(f?.source.url).toContain("prnewswire.com");
+      expect(f?.source.url).toBe(CRJ450.source.url);
+    }
+  });
+});
+
+describe("pages and flight answers (synthetic, clock set to Dec 19, 2026)", () => {
+  const now = utc("2026-12-19T15:00:00Z");
+  let db: Database;
+  let app: ReturnType<typeof createApp>;
+  const CRJ200S = ["N460SW", "N461SW", "N462SW", "N463SW", "N464SW", "N465SW"];
+  const E175S = ["N601YX", "N602YX", "N603YX", "N604YX"];
+
+  const flown = (fn: string, tailNumber: string, dep: number, pair: [string, string]) =>
+    db
+      .query(
+        `INSERT INTO flight_assignment_log
+           (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
+            starlink, departure_time, arrival_time, first_seen, last_seen)
+         VALUES ('UA', ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`
+      )
+      .run(
+        fn,
+        departureLocalDate(pair[0], dep),
+        pair[0],
+        pair[1],
+        tailNumber,
+        dep,
+        dep + 3600,
+        dep,
+        dep
+      );
+  const checked = (fn: string, tailNumber: string, t: number, wifi: string | null) =>
+    db
+      .query(
+        `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink, wifi_provider, flight_number, tail_confirmed, airline)
+         VALUES (?, 'united', ?, ?, ?, ?, 1, 'UA')`
+      )
+      .run(tailNumber, t, wifi === "Starlink" ? 1 : 0, wifi, fn);
+  const week = (fn: string, pair: [string, string], tails: string[], wifi: string | null) => {
+    db.query(
+      `INSERT OR REPLACE INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)
+       VALUES (?, ?, ?, 3600, ?, ?, 20)`
+    ).run(fn, pair[0], pair[1], now - 30 * DAY_SEC, now - 3600);
+    for (let d = 1; d <= 7; d++) {
+      const dep = now - d * DAY_SEC;
+      flown(fn, tails[d % tails.length], dep, pair);
+      checked(fn, tails[d % tails.length], dep, wifi);
+    }
+  };
+
+  beforeAll(() => {
+    setSystemTime(new Date(now * 1000));
+    setAssignmentFetcher(async () => []);
+    db = makeFreshDb();
+    for (const t of CRJ200S) {
+      addFleet(db, t, "negative", { aircraftType: "Bombardier CRJ-200LR", verifiedWifi: "None" });
+    }
+    for (const t of E175S) {
+      addPlane(db, t, "Starlink", { aircraft: "Embraer E175" });
+      addFleet(db, t, "confirmed", { aircraftType: "Embraer E175", verifiedWifi: "Starlink" });
+    }
+    // A route United named for the CRJ450, flown by CRJ200s.
+    week("UA5001", ["ORD", "SBN"], CRJ200S, "None");
+    // A CRJ200 route United didn't name.
+    week("UA5002", ["ORD", "MKE"], CRJ200S, "None");
+    // A named route flown by Starlink E175s: its odds don't rest on CRJ200s.
+    week("UA5003", ["ORD", "FWA"], E175S, "Starlink");
+    app = createApp(db);
+  });
+  afterAll(() => {
+    setAssignmentFetcher(null);
+    setSystemTime();
+  });
+
+  const reader = () => createReaderFactory(db)("UA");
+  const verdict = (fn: string, date: string, leg?: { origin: string; destination: string }) =>
+    resolveFlightVerdict(AIRLINES.UA, reader(), fn, date, { now, lookupTail: null, leg });
+
+  test("a CRJ200 flight on a CRJ450 route gets no figure and says why", async () => {
+    const v = await verdict("UA5001", "2026-12-21");
+    expect(v.kind).toBe("no_model");
+    if (v.kind !== "no_model") return;
+    expect(v.answer.kind === "no_model" && v.answer.reason).toContain("CRJ450");
+    const s = verdictSummary(v);
+    expect(s.hasStarlink).toBeNull();
+    expect(s.probability).toBeNull();
+  });
+
+  test("scoped to the leg, the same", async () => {
+    const v = await verdict("UA5001", "2026-12-21", { origin: "ORD", destination: "SBN" });
+    expect(v.kind).toBe("no_model");
+  });
+
+  test("a CRJ200 route United didn't name keeps its prediction", async () => {
+    const v = await verdict("UA5002", "2026-12-21");
+    expect(v.kind).toBe("prediction");
+  });
+
+  test("a named route flown by Starlink jets keeps its odds", async () => {
+    const v = await verdict("UA5003", "2026-12-21");
+    expect(v.kind).toBe("prediction");
+    if (v.kind === "prediction") expect(v.pred.probability).toBeGreaterThan(0.5);
+  });
+
+  test("the predictor's own figure is unchanged; the conversion is said beside it", () => {
+    const r = reader();
+    expect(predictLegOrFlight(r, "UA5001", null, null, now).probability).toBeLessThan(0.2);
+    expect(oddsConversion(r, "UA5001", null, null, "2026-12-21", now)).toBe(CRJ450);
+    expect(oddsConversion(r, "UA5002", null, null, "2026-12-21", now)).toBeNull();
+    // Before the first flight a CRJ200 is all that can fly it.
+    expect(oddsConversion(r, "UA5001", null, null, "2026-12-17", now)).toBeNull();
+  });
+
+  test("REST check-flight: hasStarlink null, no probability, the reason as its message", async () => {
+    const r = await app.dispatch(
+      req("/api/check-flight?flight_number=UA5001&date=2026-12-21", UA, {
+        headers: { "x-forwarded-for": "127.0.0.1" },
+      })
+    );
+    expect(r.status).toBe(200);
+    const body = (await r.json()) as Record<string, unknown>;
+    expect(body.hasStarlink).toBeNull();
+    expect(body.prediction).toBeUndefined();
+    expect(String(body.message)).toContain("CRJ450");
+    expect(String(body.message)).not.toMatch(/\d+% Starlink/);
+  });
+
+  test("/api/predict-flight and the undated flight page give no figure", async () => {
+    const api = (await (
+      await app.dispatch(
+        req("/api/predict-flight?flight_number=UA5001", UA, {
+          headers: { "x-forwarded-for": "127.0.0.1" },
+        })
+      )
+    ).json()) as Record<string, unknown>;
+    expect(api.probability).toBeUndefined();
+    expect(String(api.message)).toContain("CRJ450");
+    const page = await (
+      await app.dispatch(
+        req("/check-flight/UA5001", UA, {
+          headers: { Accept: "text/html", "x-forwarded-for": "127.0.0.1" },
+        })
+      )
+    ).text();
+    expect(readableText(page)).toContain("CRJ450");
+    expect(page).not.toMatch(/\d+% Starlink odds, weighted to recent UA5001/);
+  });
+
+  test("the CRJ450 page is served from United's word, indexed, and claims no tail", async () => {
+    const r = await app.dispatch(req("/fleet/crj-450", UA, { headers: { Accept: "text/html" } }));
+    expect(r.status).toBe(200);
+    const html = await r.text();
+    const text = readableText(html);
+    expect(text).toContain("Does the United CRJ450 have Starlink?");
+    expect(text).toContain("Dec 18, 2026");
+    expect(text).toContain("No CRJ450 is verified yet.");
+    expect(html).toContain(CRJ450.source.url);
+    expect(html).not.toContain("noindex");
+    expect(html).toContain('"@type":"FAQPage"');
+    const alias = await app.dispatch(req("/fleet/CRJ450", UA));
+    expect(alias.status).toBe(301);
+    expect(alias.headers.get("location")).toBe(`https://${UA}/fleet/crj-450`);
+    const sitemap = await (await app.dispatch(req("/sitemap.xml", UA))).text();
+    expect(sitemap).toContain(`https://${UA}/fleet/crj-450</loc>`);
+  });
+
+  test("the CRJ200 page names the rebuild and promises no 'no Wi-Fi'", async () => {
+    const r = await app.dispatch(req("/fleet/crj-200", UA, { headers: { Accept: "text/html" } }));
+    expect(r.status).toBe(200);
+    const html = await r.text();
+    const text = readableText(html);
+    expect(text).toContain("United is rebuilding CRJ200s as CRJ450s with Starlink.");
+    expect(html).toContain('href="/fleet/crj-450"');
+    expect(text).not.toContain("expect no Wi-Fi");
+    const data = getAircraftTypePageData(db, "UA", "crj-200") as AircraftTypePageData;
+    const faq = aircraftTypeFaq(data, { ...conversionDef("crj-200") }, [], null);
+    expect(faq.some((f) => f.q === "Will United's CRJ200s get Starlink?")).toBe(true);
+  });
+
+  test("Alaska serves no CRJ450 page", async () => {
+    const r = await app.dispatch(req("/fleet/crj-450", "alaskastarlinktracker.com"));
+    expect(r.status).toBe(404);
+  });
+
+  test("an announced rebuild shortens the CRJ200s' re-check", () => {
+    const plan = negativeRecheckPlan(db, "UA", now);
+    expect(plan.retrofitting("N460SW", "Bombardier CRJ-200LR")).toBe(true);
+    const before = negativeRecheckPlan(db, "UA", utc("2026-12-10T12:00:00Z"));
+    expect(before.retrofitting("N460SW", "Bombardier CRJ-200LR")).toBe(false);
+  });
+});
+
+function conversionDef(slug: string) {
+  const conv = conversionFrom("UA", "CRJ-200");
+  if (!conv) throw new Error("no CRJ200 conversion");
+  return {
+    slug,
+    family: "CRJ-200",
+    name: "Bombardier CRJ200",
+    short: "CRJ200",
+    aliases: [],
+  };
+}
+
+// The community sheet's United Express workbook gave the CRJ450 a tab of its
+// own, "CR4", on about Dec 16, 2026. Its rows as the export gave them on Dec
+// 17, 2026, cut to nothing: the two tails it then listed.
+const CR4_GID = 1779940540;
+const CR4_CSV = [
+  "Aircraft,Reg #,AC #,Winglets,Delivery Year,Seats,WiFi,IFE,Pwr,Parked,Operated By,Livery,J,F,PP,E+,Y",
+  "CRJ-450,N963SW,963,Yes,2003,7F/14E+/18Y,StrLnk,PDE,In 2027,ORD,SkyWest/UAX,EvoBlu/23,,7,,14,18",
+  "CRJ-450,N973SW,973,Yes,2004,7F/14E+/18Y,StrLnk,PDE,In 2027,MKE,SkyWest/UAX,EvoBlu/23,,7,,14,18",
+].join("\n");
+/** The express workbook's tabs, as its tab list named them on Dec 17, 2026. */
+const EXPRESS_TABS = [
+  { name: "E175", gid: 13 },
+  { name: "75SC", gid: 1106195214 },
+  { name: "E170", gid: 11 },
+  { name: "CJ5", gid: 6 },
+  { name: "CR4", gid: CR4_GID },
+  { name: "E145X", gid: 9 },
+  { name: "CJ2", gid: 5 },
+  { name: "Future", gid: 969079667 },
+];
+
+describe("the sheet's CR4 tab", () => {
+  const EXPRESS = FLEET_SHEETS.find((s) => s.fleet === "express");
+  if (!EXPRESS) throw new Error("no express sheet");
+
+  test("is read, and the express tab list holds no tab left unclassified", () => {
+    expect(EXPRESS.gids as readonly number[]).toContain(CR4_GID);
+    const r = reconcileSheetTabs(EXPRESS.gids, EXPRESS_TABS, new Set(), EXPRESS.ignoredGids);
+    expect(r.added).toEqual([]);
+    expect(r.fetch).toContain(CR4_GID);
+  });
+
+  test("its tails are stored as CRJ450s listing Starlink", async () => {
+    const read = await fetchAllSheets({
+      today: "2026-12-17",
+      fetchTabs: async (doc) => (doc === EXPRESS.docId ? EXPRESS_TABS : null),
+      fetchCsv: async (doc, gid) =>
+        doc === EXPRESS.docId && gid === CR4_GID ? CR4_CSV : "Aircraft,Reg #,WiFi\n",
+    });
+    const tails = read.starlinkAircraft.filter((a) => a.sheet_gid === String(CR4_GID));
+    expect(tails.map((a) => a.TailNumber).sort()).toEqual(["N963SW", "N973SW"]);
+
+    const stats: FleetStats = {
+      express: { total: 100, starlink: 30, unverified: 0, percentage: 30 },
+      mainline: { total: 100, starlink: 30, unverified: 0, percentage: 30 },
+    };
+    const db = makeFreshDb();
+    // FR24 knew them as the CRJ200s they were.
+    for (const tail of ["N963SW", "N973SW"])
+      addFleet(db, tail, "negative", { aircraftType: "Bombardier CRJ-200LR" });
+    expect(updateDatabase(db, 900, read.starlinkAircraft, stats, "UA", [])).toBeNull();
+    const rows = db
+      .query(
+        "SELECT TailNumber, aircraft, wifi, sheet_gid FROM starlink_planes WHERE airline = 'UA' ORDER BY TailNumber"
+      )
+      .all() as Array<{ TailNumber: string; aircraft: string; wifi: string; sheet_gid: string }>;
+    expect(rows.map((r) => r.TailNumber)).toEqual(["N963SW", "N973SW"]);
+    for (const r of rows) {
+      expect(normalizeAircraftType(r.aircraft)).toBe("CRJ-450");
+      expect(r.wifi).toBe("StrLnk");
+      expect(r.sheet_gid).toBe(String(CR4_GID));
+    }
+
+    // The hourly sync moves them out of the CRJ200s, and FR24's next pull,
+    // still calling them CRJ200s, leaves them CRJ450s.
+    syncSpreadsheetToFleet(db, "UA");
+    upsertFleetAircraft(db, "N963SW", "Bombardier CRJ-200LR", "fr24", "express", null, "UA");
+    const fleet = db
+      .query(
+        "SELECT tail_number, aircraft_type FROM united_fleet WHERE airline = 'UA' ORDER BY tail_number"
+      )
+      .all() as Array<{ tail_number: string; aircraft_type: string }>;
+    expect(fleet.map((r) => normalizeAircraftType(r.aircraft_type))).toEqual([
+      "CRJ-450",
+      "CRJ-450",
+    ]);
+  });
+
+  test("listed by the sheet alone, they are named as listed, never as verified", () => {
+    const words = announcedAnswer(
+      announcedType(CRJ450, "United", "united.com", [
+        {
+          family: "CRJ-450",
+          tails: [
+            tail("N963SW", "CRJ-450", "starlink_listed"),
+            tail("N973SW", "CRJ-450", "starlink_listed"),
+          ],
+        },
+      ])
+    );
+    expect(words.sentence).toContain("We haven't verified a CRJ450 on united.com yet.");
+    expect(words.sentence).toContain(
+      "The fleet sheet lists 2 with Starlink, not yet verified by us."
+    );
+    expect(words.sentence).not.toContain("more");
+  });
+});
