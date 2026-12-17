@@ -133,7 +133,6 @@ import {
 } from "../airlines/rollout-facts";
 import { markSisterLinks } from "../airlines/sister-links";
 import { rolloutTargets } from "../airlines/targets";
-import { resolveAirline } from "../api/airline-status";
 import {
   type TypeConversion,
   announcedDescription,
@@ -142,6 +141,7 @@ import {
   conversionForSlug,
   conversionOddsNote,
 } from "../airlines/type-conversions";
+import { resolveAirline } from "../api/airline-status";
 import {
   qatarOperatedAnswer,
   qatarOperatedBody,
