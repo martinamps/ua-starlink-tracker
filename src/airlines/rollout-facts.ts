@@ -925,22 +925,20 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         superseded: true,
         replacedBy: {
           asOf: "2026-07-02",
-          opens: "Emirates' Starlink service was available on 33 Boeing 777",
+          opens: "Emirates said on July 2, 2026, that Starlink was on 33 Boeing 777s",
         },
       },
       {
-        // A Zawya item bylined "Staff Writer, WAM (Emirates News Agency)". Not
-        // shown to be the text of a release of Emirates' own, so it is worded
-        // as a report: emirates.com was not read. Current beside the December
-        // count because it is the newest split by type: no later source here
-        // gives one.
-        fact: "Emirates' Starlink service was available on 33 Boeing 777 aircraft and three Airbus A380s when it passed one million customer connections, with more aircraft with Starlink taking flight every week, Zawya reported in an item bylined to WAM, the Emirates News Agency.",
+        // Emirates' own release. Current beside the December count because it
+        // is the newest split by type: no later source here gives one.
+        fact: "Emirates said on July 2, 2026, that Starlink was on 33 Boeing 777s and three Airbus A380s, with more than 60 Starlink-equipped Emirates flights taking off every day, as customers passed one million connections.",
         asOf: "2026-07-02",
         source: {
-          label: "Zawya",
-          url: "https://www.zawya.com/en/business/aviation/emirates-records-1mln-starlink-wi-fi-connections-on-flights-dfvvx6ch",
-          by: "report",
-          secondHand: true,
+          label: "Emirates media centre",
+          url: "https://www.emirates.com/media-centre/one-million-connections-and-counting-emirates-customers-embrace-starlink-wi-fi/",
+          by: "airline",
+          mirror:
+            "https://web.archive.org/web/20260709082447/https://www.emirates.com/media-centre/one-million-connections-and-counting-emirates-customers-embrace-starlink-wi-fi/",
         },
       },
       {
