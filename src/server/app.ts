@@ -7365,7 +7365,7 @@ const fleetTypeLinks = (ctx: RequestContext): FleetTypeLink[] =>
  * names them, for the search box to point at instead of saying "no such type". */
 function listedWithoutPage(ctx: RequestContext, families: FleetPageData["families"]): ListedType[] {
   const cfg = tenantConfig(ctx.tenant);
-  const served = new Set(servedAircraftPages(ctx).map((d) => d.family));
+  const served = new Set(findableAircraftPages(ctx).map((d) => d.family));
   // The hub's bars hold every airline's types: any airline's names for one fit.
   const defs = cfg ? aircraftPagesFor(cfg.code) : Object.values(AIRCRAFT_PAGES).flat();
   return families
@@ -7493,7 +7493,7 @@ function renderFleet(
       ? null
       : resolveFleetQuery(rawQuery, {
           pinned: cfg,
-          types: servedAircraftPages(ctx),
+          types: findableAircraftPages(ctx),
           listed: listedWithoutPage(ctx, data.families),
           tailUrl: (typed) => tailAnswerUrl(ctx, typed),
           tails: data.allTails.map((t) => t.tail),
@@ -7912,6 +7912,13 @@ function announcedAircraftPages(ctx: RequestContext): AircraftPageDef[] {
   return aircraftPagesFor(cfg.code).filter(
     (d) => conversionForSlug(cfg.code, d.slug) && !served.has(d.slug)
   );
+}
+
+/** Every page /fleet/{slug} answers 200 for on this host: the served type
+ * pages and the announced ones, so the find box sends a type to its page
+ * whichever kind it has today. */
+function findableAircraftPages(ctx: RequestContext): AircraftPageDef[] {
+  return [...servedAircraftPages(ctx), ...announcedAircraftPages(ctx)];
 }
 
 function announcedTypePage(
