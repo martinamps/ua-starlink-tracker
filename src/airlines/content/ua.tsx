@@ -141,7 +141,7 @@ export const content: AirlineContent = {
             flights (UA3000 to UA6999) are the likeliest to have it.
           </p>{" "}
           <p className="mt-2">
-            United's own figures are higher, and both are true. In a{" "}
+            United's own figures are higher, and both can be true. In a{" "}
             <a href={UA_PLANES_RELEASE} target="_blank" rel="noopener noreferrer" className={LINK}>
               December 16, 2026 release
             </a>
@@ -154,11 +154,12 @@ export const content: AirlineContent = {
             >
               November 12
             </a>{" "}
-            more than half of its daily flights, since its regional jets fly more trips a day.
-            United's own fleet is about 1,600 planes in its third-quarter 2026 investor update. Our
-            total holds planes United's count doesn't, mostly A319s and A320s leaving the fleet and
-            CRJ-200s, many of them parked. It leaves out the ERJ-145s, which are in United's fleet
-            but aren't getting Starlink. So the Starlink planes are a smaller share of our total.
+            more than half of its daily flights, since its regional jets, most of which have
+            Starlink, fly more trips a day. United's own fleet is about 1,600 planes in its
+            third-quarter 2026 investor update. Our total holds planes United's count doesn't,
+            mostly A319s and A320s leaving the fleet and CRJ-200s, many of them parked. It leaves
+            out the ERJ-145s, which are in United's fleet but aren't expected to get Starlink. So
+            the Starlink planes are a smaller share of our total.
           </p>
         </>
       ),

@@ -2,7 +2,7 @@
  * United's home answer on why its share reads higher than ours. United said
  * "more than half of daily flights" on 12 Nov 2026 and "more than half of
  * United planes" on 16 Dec 2026, while the page shows ~48% of its roster.
- * Both hold: United's figure is of its own fleet (~1,600 in its Q3 2026
+ * Both can hold: United's figure is of its own fleet (~1,600 in its Q3 2026
  * investor update); ours holds planes United no longer counts and leaves out
  * the ERJ-145s it does. The answer names both sides of that gap, never one.
  */
@@ -35,6 +35,7 @@ describe("United's planes claim beside our share", () => {
     expect(visible).toContain("December 16, 2026 release");
     expect(visible).toContain("more than half of its planes have Starlink");
     expect(visible).toContain("more than half of its daily flights");
+    expect(visible).toContain("regional jets, most of which have Starlink, fly more trips a day");
     expect(html).toContain("https://www.prnewswire.com/news-releases/");
   });
 
@@ -43,7 +44,14 @@ describe("United's planes claim beside our share", () => {
     expect(visible).toMatch(/A319s and A320s/);
     expect(visible).toContain("CRJ-200s");
     expect(visible).toContain("It leaves out the ERJ-145s");
+    expect(visible).toContain("aren't expected to get Starlink");
+    expect(visible).not.toContain("aren't getting Starlink");
     expect(visible).not.toMatch(/about 100|\b97\b/);
+  });
+
+  test("it claims no more than the sources show", () => {
+    expect(visible).toContain("both can be true");
+    expect(visible).not.toContain("both are true");
   });
 
   test("the FAQPage data carries the same text as the page", () => {
