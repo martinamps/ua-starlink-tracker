@@ -270,6 +270,13 @@ describe("pages and flight answers (synthetic, clock set to Dec 19, 2026)", () =
     // The CRJ200 route again, with tomorrow's departure assigned a Starlink E175.
     week("UA5004", ["ORD", "SBN"], CRJ200S, "None");
     addFlight(db, E175S[0], "UA5004", "ORD", now + 20 * 3600, { arrivalAirport: "SBN" });
+    // Flown by Starlink E175s, logged each day, with only today's departure
+    // in the schedule: yesterday is a logged sighting and no schedule row.
+    week("UA5005", ["ORD", "FWA"], E175S, "Starlink");
+    addFlight(db, E175S[1], "UA5005", "ORD", now + 2 * 3600, {
+      arrivalAirport: "FWA",
+      lastUpdated: now - 2 * DAY_SEC,
+    });
     app = createApp(db);
   });
   afterAll(() => {
@@ -381,6 +388,28 @@ describe("pages and flight answers (synthetic, clock set to Dec 19, 2026)", () =
     expect(odds.text).toContain(E175S[0]);
     expect(odds.text).toContain(check.text);
     expect(odds.text).not.toMatch(/once the aircraft is assigned|check again/i);
+  });
+
+  // A past day with no schedule row but a listed tail logged on the flight:
+  // check_flight on United's site reads the schedule and a live lookup, never
+  // the log, so the odds tool answers as it did before, with no lookup.
+  test("MCP predict_flight_starlink on a past day with only a logged sighting keeps its odds and looks nothing up", async () => {
+    let lookups = 0;
+    setAssignmentFetcher(async () => {
+      lookups++;
+      return [];
+    });
+    try {
+      const odds = await mcpTool(app, UA, "predict_flight_starlink", {
+        flight_number: "UA5005",
+        date: "2026-12-18",
+      });
+      expect(odds.text).not.toContain("already assigned");
+      expect(odds.text).toMatch(/\*\*UA5005\*\*: ~?\d+% Starlink probability/);
+      expect(lookups).toBe(0);
+    } finally {
+      setAssignmentFetcher(async () => []);
+    }
   });
 
   test("MCP predict_flight_starlink with no plane on the day keeps the CRJ450 note", async () => {

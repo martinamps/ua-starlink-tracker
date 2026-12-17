@@ -2348,10 +2348,11 @@ function formatHubRouteComparison(
 
 /**
  * Whether our schedule holds the flight's aircraft on `date`, as check_flight
- * reads it from the stored rows alone (no live lookup). The row fetch first:
- * a date past the schedule holds none, and skips the verdict.
+ * on this host reads it, with no live lookup made. The row fetch first: a date
+ * past the schedule holds none, and skips the verdict.
  */
 async function assignedOn(
+  hostReader: ScopedReader,
   cfg: AirlineConfig,
   reader: ScopedReader,
   flightNumber: string,
@@ -2367,8 +2368,11 @@ async function assignedOn(
   ) {
     return false;
   }
+  // The hub's check_flight makes no lookup and reads logged sightings in its
+  // place; an airline's site looks up live and never reads them. A lookup
+  // that finds nothing keeps the airline site's reading without the call.
   const verdict = await resolveFlightVerdict(cfg, reader, flightNumber, date, {
-    lookupTail: null,
+    lookupTail: hostReader.scope === "ALL" ? null : async () => null,
   });
   return verdict.kind === "scheduled" || verdict.kind === "scheduled_no";
 }
@@ -2436,7 +2440,7 @@ async function toolPredictFlightStarlink(
   // The schedule already names the asked day's aircraft: that plane is the
   // answer, not the number's past planes (a CRJ450 route's "no odds until
   // assigned" note once answered a flight whose CRJ450 was assigned).
-  if (givenDate && (await assignedOn(cfg, reader, forPredict, givenDate))) {
+  if (givenDate && (await assignedOn(hostReader, cfg, reader, forPredict, givenDate))) {
     const day = await toolCheckFlight(hostReader, getReader, {
       flight_number: forPredict,
       date: givenDate,
