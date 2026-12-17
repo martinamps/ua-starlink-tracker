@@ -60,6 +60,7 @@ import {
   factsForCode,
   formatFactDate,
 } from "../airlines/rollout-facts";
+import { conversionOddsNote } from "../airlines/type-conversions";
 import { retiredCodeNote, untrackedAirlineInfo } from "../airlines/untracked-airline";
 import {
   qatarOperatedAnswer,
@@ -114,6 +115,7 @@ import {
   joinSentences,
   namesScheduledAircraft,
   noModelConfidence,
+  oddsConversion,
   oddsFamilies,
   oddsOnDate,
   planRoute,
@@ -2402,6 +2404,17 @@ async function toolPredictFlightStarlink(
   // A date two or more days out counts the installs expected by then, as
   // check_flight's answer for that date does.
   const daysOut = givenDate ? flightDateWindow(givenDate)?.daysOut : undefined;
+  // A route the airline named for a type it is rebuilding with Starlink: no
+  // figure, and why, as check_flight answers it.
+  const rebuilt = oddsConversion(reader, forPredict, null, null, givenDate || null);
+  if (rebuilt) {
+    recordFlightLookup("mcp", "no_data", "none", reader.scope);
+    noteAnswer("unknown");
+    return withLivePageNoted(
+      textResult(`**${forPredict}**: ${conversionOddsNote(rebuilt, cfg.shortName)}`),
+      livePage
+    );
+  }
   const undated = predictLegOrFlight(reader, forPredict);
   const pred =
     daysOut === undefined || daysToProject(daysOut) === 0
