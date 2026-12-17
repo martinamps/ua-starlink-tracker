@@ -5983,7 +5983,14 @@ export function reconcileConsensus(
     db.query("SELECT DISTINCT airline FROM starlink_planes").values() as [string][]
   ).map(([a]) => a);
   firstReads.push(...closeDelistedFirstReads(db, now));
-  const retrofits = retrofittedNegatives(db, now);
+  const retrofits = [
+    ...new Map(
+      [...retrofittedNegatives(db, now), ...rebuiltUnreadNegatives(db, now)].map((r) => [
+        `${r.airline} ${r.tail_number}`,
+        r,
+      ])
+    ).values(),
+  ];
   let healed = 0;
   for (const airline of airlines) {
     const skip = new Set(retrofits.filter((r) => r.airline === airline).map((r) => r.tail_number));
@@ -6258,6 +6265,60 @@ type RetrofitCandidate = {
 };
 
 /**
+ * A tail the sheet or our roster names as a type the airline announced it is
+ * rebuilding with Starlink (type-conversions.ts), and no clean check of ours
+ * since that announcement: whatever it read before, it read the old type. N963SW
+ * and N973SW read "no Wi-Fi" on united.com in August 2026 as CRJ200s; on Dec 16
+ * United named the CRJ450 and the sheet listed both as CRJ450s with Starlink.
+ * Their August settle answered a firm "no" for a flight they fly as CRJ450s,
+ * while the tail's own page said the reading predates the listing.
+ *
+ * Returned whatever the current status, as retrofittedNegatives is: the
+ * consensus sweep must not re-settle such a tail from its old reads either.
+ * The first clean check from the announcement on takes it off this list, and
+ * from then our reads decide it as any other tail's.
+ */
+function rebuiltUnreadNegatives(db: Database, now: number): RetrofitCandidate[] {
+  const today = new Date(now * 1000).toISOString().slice(0, 10);
+  const sources = placeholders(OBSERVED_WIFI_SOURCES);
+  const out: RetrofitCandidate[] = [];
+  for (const code of Object.keys(AIRLINES)) {
+    for (const conv of conversionsFor(code)) {
+      if (today < conv.announced) continue;
+      const since = Date.parse(`${conv.announced}T00:00:00Z`) / 1000;
+      const rows = db
+        .query(
+          `SELECT f.tail_number, f.starlink_status, f.fleet, f.airline,
+                  ${tailAircraftTypeSql("f.tail_number", "f.airline")} AS roster_type,
+                  (SELECT GROUP_CONCAT(sp.aircraft, '|') FROM starlink_planes sp
+                   WHERE sp.TailNumber = f.tail_number AND sp.airline = f.airline) AS listed_types
+           FROM united_fleet f
+           WHERE f.airline = ?
+             AND NOT EXISTS (
+               SELECT 1 FROM starlink_verification_log
+               WHERE tail_number = f.tail_number AND airline = f.airline AND tail_confirmed = 1
+                 AND source IN (${sources}) AND ${CLEAN_OBSERVATION_WHERE} AND checked_at >= ?
+             )`
+        )
+        .all(code, ...OBSERVED_WIFI_SOURCES, since) as Array<
+        RetrofitCandidate & { roster_type: string | null; listed_types: string | null }
+      >;
+      for (const r of rows) {
+        const types = [r.roster_type, ...(r.listed_types ?? "").split("|")];
+        if (!types.some((t) => t && normalizeAircraftType(t) === conv.to)) continue;
+        out.push({
+          tail_number: r.tail_number,
+          starlink_status: r.starlink_status,
+          fleet: r.fleet,
+          airline: r.airline,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/**
  * Drop the settle to 'unknown' and queue a prompt re-check; the next clean
  * check decides. The listing's non-Starlink verified_wifi is cleared with it:
  * syncSpreadsheetToFleet re-derives the status from that column every hour,
@@ -6283,7 +6344,7 @@ function demoteNegatives(db: Database, retrofits: RetrofitCandidate[], now: numb
       emitFleetStatusChange(r, "unknown");
     }
   })();
-  info(`Demoted ${stale.length} negative settle(s) with two newest checks on Starlink`);
+  info(`Demoted ${stale.length} negative settle(s) that our reads no longer stand behind`);
   return stale.length;
 }
 

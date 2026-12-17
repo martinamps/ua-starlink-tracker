@@ -243,8 +243,14 @@ function assignmentOf(
 }
 
 /** Named as the new type, or flown as the old one from the new type's first
- * flight on: either may be a rebuilt plane we haven't verified. */
+ * flight on: either may be a rebuilt plane we haven't verified. A tail our
+ * checks have settled on no Starlink is not one: the flight page answers it
+ * "no" from those reads (resolveTailVerdict), and so does the board. A settle
+ * from before the rebuild was announced is dropped on a tail typed as the new
+ * one (database.ts rebuiltUnreadNegatives), so what stands is a read of the
+ * jet as it flies now. */
 function mayBeRebuilt(conv: TypeConversion, leg: RouteFlightLeg): boolean {
+  if (leg.settled_negative) return false;
   const family = normalizeAircraftType(leg.aircraft_type);
   return family === conv.to || (family === conv.from && leg.dep_date >= conv.firstFlight);
 }
