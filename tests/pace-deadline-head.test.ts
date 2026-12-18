@@ -92,7 +92,7 @@ describe("the head's words, from the page's own reading", () => {
         "Our count stood at 802 on Dec 31, 2026, 78 short of United's more than 880."
       );
       expect(head.cite, iso).toBe(
-        "802 United Airlines aircraft with Starlink on Dec 31, 2026 (count stored that day), 78 short of United's more than 880"
+        "802 United Airlines aircraft with Starlink on Dec 31, 2026 (count stored at the end of that day, UTC), 78 short of United's more than 880"
       );
       for (const words of [...head.titles, head.description, head.cite]) {
         expect(words, iso).not.toMatch(VERDICT);
@@ -165,7 +165,7 @@ describe("the head's words, from the page's own reading", () => {
       context: "United Starlink count",
       figure: "802",
       tone: "neutral",
-      caption: "Aircraft with Starlink, count stored that day",
+      caption: "Aircraft with Starlink, count stored at end of day, UTC",
       sentence: "Our count stood at 802 on Dec 31, 2026, 78 short of United's more than 880.",
     });
   });
@@ -300,7 +300,7 @@ describe("served, at clocks either side of the year's end", () => {
         'property="og:image:alt" content="Our count stood at 807 on Dec 31, 2026, 73 short of United'
       );
       expect(h.cite).toBe(
-        `Cite this: 807 United Airlines aircraft with Starlink on Dec 31, 2026 (count stored that day), 73 short of United's more than 880, ${UA}`
+        `Cite this: 807 United Airlines aircraft with Starlink on Dec 31, 2026 (count stored at the end of that day, UTC), 73 short of United's more than 880, ${UA}`
       );
       for (const w of Object.values(h)) expect(w ?? "").not.toMatch(VERDICT);
       // The body already said it; the head now says the same.
