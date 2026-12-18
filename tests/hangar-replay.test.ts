@@ -10,6 +10,7 @@ import {
   HANGAR_REPLAY_DATA_ID,
   type HangarReplayData,
   importBetween,
+  importDateLines,
   importNote,
   litThrough,
   mayStartOnItsOwn,
@@ -113,6 +114,12 @@ describe("the days the squares light on", () => {
     expect(replayDate("2025-03-14", 0)).toBe("Mar 14, 2025");
     expect(replayDate("2025-03-14", spanDays("2025-03-14", "2025-12-03"))).toBe("Dec 3, 2025");
   });
+});
+
+test("an import's day on the date's line, longest first", () => {
+  const lines = importDateLines("2025-03-14", spanDays("2025-03-14", "2026-05-31"));
+  expect(lines).toEqual(["May 31, 2026 · data import", "May 31, 2026 · import", "May 31 · import"]);
+  for (let i = 1; i < lines.length; i++) expect(lines[i].length).toBeLessThan(lines[i - 1].length);
 });
 
 describe("a data import's day", () => {

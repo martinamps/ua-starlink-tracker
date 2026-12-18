@@ -25,16 +25,18 @@
  * button. It is counted apart from a pressed Play.
  *
  * Unasked, it moves nothing on the page: the bar keeps the lines it has at
- * rest, so the squares under it hold still. Done and the import line, which
- * would each add one, wait until the reader takes the replay over; an
- * import's day is named on the date's own line instead.
+ * rest, and each type's heading keeps today's figure, so the squares under
+ * them hold still. Done, the import line and the headings' running counts,
+ * which at large text can each add a line, wait until the reader takes the
+ * replay over; an import's day is named on the date's own line instead, in
+ * fewer words where the full ones would be cut off.
  *
  * A data import (the days /install-rate draws as one) is marked, not played
  * as a day's installs: Play holds on its frame with a label saying what it
  * is, its squares light without the pop, and every frame before it says one
  * is still to come, since those counts are short by the aircraft it adds.
  */
-import { fmt, shortDate } from "../components/ui/format";
+import { fmt, monthDay, shortDate } from "../components/ui/format";
 import { HANGAR_ID, HANGAR_SEEN_PX, countHangarReplay } from "./view-count";
 
 /** The page's data block for the replay. */
@@ -101,6 +103,14 @@ export const spanDays = (from: string, to: string) =>
 /** The date `offset` days after `from`, as the page writes a date. */
 export const replayDate = (from: string, offset: number) =>
   shortDate((dayMs(from) + offset * DAY_MS) / 1000);
+
+/** An import's day on the date's own line, longest first: the bar writes the
+ * first that fits on one line. */
+export const importDateLines = (from: string, offset: number): string[] => [
+  `${replayDate(from, offset)} · data import`,
+  `${replayDate(from, offset)} · import`,
+  `${monthDay((dayMs(from) + offset * DAY_MS) / 1000)} · import`,
+];
 
 /** How many of the ascending `dayAt` fall on or before `day`. */
 export function litThrough(dayAt: readonly number[], day: number): number {
@@ -289,9 +299,18 @@ export function initHangarReplay(): void {
   // Today's figure is the hangar's; a past frame's is what was listed by then.
   const nounText = (d: number) => (d >= last ? "with Starlink" : "listed");
   const noteText = (d: number) => (d >= last ? "" : importNote(data.from, data.imports, d));
-  // Unasked, the import's day is named where the date is, not on a line of its own.
-  const dateLine = (d: number) =>
-    auto && importDays.has(d) ? `${dateText(d)} · data import` : dateText(d);
+  // Unasked, the import's day is named where the date is, not on a line of
+  // its own, in the most words that fit: a cut-off label explains nothing.
+  const writeDate = (d: number) => {
+    if (!(auto && importDays.has(d) && d < last)) {
+      date.textContent = dateText(d);
+      return;
+    }
+    for (const line of importDateLines(data.from, d)) {
+      date.textContent = line;
+      if (date.scrollWidth <= date.clientWidth) return;
+    }
+  };
   const say = () => {
     const d = Math.floor(day);
     const note = noteText(d);
@@ -321,7 +340,7 @@ export function initHangarReplay(): void {
     for (const f of moved) famFigure(f);
     const at = Math.floor(day);
     count.textContent = fmt(shown);
-    date.textContent = dateLine(at);
+    writeDate(at);
     if (noun) noun.textContent = nounText(at);
     const note = noteText(at);
     if (flag) {
@@ -362,6 +381,7 @@ export function initHangarReplay(): void {
     touched = true;
     if (!auto) return;
     auto = false;
+    grid.classList.remove("replay-unasked");
     if (!autoStopped) {
       autoStopped = true;
       countHangarReplay("autostop");
@@ -411,6 +431,7 @@ export function initHangarReplay(): void {
     stop();
     enter();
     auto = unasked;
+    grid.classList.toggle("replay-unasked", unasked);
     done.hidden = unasked;
     if (day >= end) draw(restart);
     if (unasked) countHangarReplay("auto");
@@ -473,7 +494,7 @@ export function initHangarReplay(): void {
   const exit = (focus = true) => {
     stop();
     for (const el of order) el.classList.remove("replay-lit");
-    grid.classList.remove("replaying");
+    grid.classList.remove("replaying", "replay-unasked");
     replaying = false;
     shown = order.length;
     day = last;

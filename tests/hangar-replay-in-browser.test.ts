@@ -78,11 +78,12 @@ async function open(
   });
   const ago = opts.playedAgo === undefined ? 1_000 : opts.playedAgo;
   if (ago !== null) {
+    // Timed by the browser's own clock, which a faked test clock may not move.
     await context.addInitScript(
-      ([key, at]) => {
-        if (!localStorage.getItem(key)) localStorage.setItem(key, String(at));
+      ([key, before]) => {
+        if (!localStorage.getItem(key)) localStorage.setItem(key, String(Date.now() - before));
       },
-      [AUTO_SEEN_KEY, String(Date.now() - ago)] as const
+      [AUTO_SEEN_KEY, ago] as const
     );
   }
   context.setDefaultTimeout(5_000);
@@ -590,8 +591,8 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hangar's replay in a browser
       // Nothing said to a screen reader that nobody asked to hear.
       expect(await spoken(t.page)).toBe("");
       expect(
-        await t.page.evaluate((k) => Number(localStorage.getItem(k)), AUTO_SEEN_KEY)
-      ).toBeGreaterThan(Date.now() - 60_000);
+        await t.page.evaluate((k) => Date.now() - Number(localStorage.getItem(k)), AUTO_SEEN_KEY)
+      ).toBeLessThan(60_000);
 
       // Through the import's hold to today, then the hangar as the page drew it.
       await t.page.waitForFunction(
@@ -853,6 +854,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hangar's replay in a browser
     const screens = [
       { viewport: { width: 320, height: 568 }, scale: 2, whole: true },
       { viewport: { width: 320, height: 568 } },
+      { viewport: { width: 320, height: 568 }, scale: 1.5 },
       { viewport: { width: 375, height: 667 }, scale: 1.25 },
       { viewport: { width: 412, height: 915 }, scale: 1.5 },
       { viewport: { width: 1280, height: 800 } },
@@ -870,11 +872,16 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hangar's replay in a browser
           t.page.evaluate((id) => {
             const bar = document.querySelector(".js-replay") as HTMLElement;
             const grid = document.querySelector(`#${id} .fam-container`) as HTMLElement;
+            const date = document.querySelector(".js-replay-date") as HTMLElement;
+            const squares = grid.querySelectorAll(".fam-grid > a");
             return {
               bar: Math.round(bar.getBoundingClientRect().height),
               grid: Math.round(grid.getBoundingClientRect().top),
+              // The last square stands under every type's heading.
+              last: Math.round(squares[squares.length - 1].getBoundingClientRect().top),
               replaying: grid.classList.contains("replaying"),
-              date: document.querySelector(".js-replay-date")?.textContent ?? "",
+              date: date.textContent ?? "",
+              cut: date.scrollWidth > date.clientWidth,
               line: !(document.querySelector(".js-replay-import") as HTMLElement).hidden,
             };
           }, HANGAR_ID);
@@ -893,16 +900,22 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hangar's replay in a browser
           await t.page.waitForTimeout(120);
         }
         for (const m of samples) {
-          expect({ bar: m.bar, grid: m.grid, line: m.line }, where).toEqual({
+          expect(
+            { bar: m.bar, grid: m.grid, last: m.last, line: m.line, cut: m.cut },
+            where
+          ).toEqual({
             bar: rest.bar,
             grid: rest.grid,
+            last: rest.last,
             line: false,
+            cut: false,
           });
         }
         if (sc.whole) {
-          // Played to the end and handed back, the import's day named on the date's line.
+          // Played to the end and handed back, the import's day named on the
+          // date's line, in fewer words where the full ones don't fit.
           expect(
-            samples.some((m) => m.date.endsWith(" · data import")),
+            samples.some((m) => / · (data )?import$/.test(m.date)),
             where
           ).toBe(true);
           expect(samples[samples.length - 1].replaying, where).toBe(false);
@@ -914,4 +927,41 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the hangar's replay in a browser
       }
     }
   }, 90_000);
+  test("unasked, the type headings keep today's figures until the reader takes over", async () => {
+    const t = await open("no-preference", "/fleet", undefined, {
+      playedAgo: null,
+      stay: true,
+      viewport: { width: 320, height: 568 },
+      scale: 2,
+    });
+    await t.page.evaluate(
+      (id) => document.querySelector(`#${id} .fam-container`)?.scrollIntoView(),
+      HANGAR_ID
+    );
+    const heads = () =>
+      t.page.evaluate((id) => {
+        const head = document.querySelector(`#${id} .fam-title`) as HTMLElement;
+        const today = head.querySelector(".fam-figure") as HTMLElement;
+        const running = head.querySelector(".js-fam-replay") as HTMLElement;
+        return {
+          today: today.offsetParent !== null,
+          running: running.offsetParent !== null,
+          text: running.textContent ?? "",
+        };
+      }, HANGAR_ID);
+    try {
+      await waitLabel(t.page, "Pause", AUTO_DWELL_MS + 2_000);
+      await t.page.waitForTimeout(800);
+      expect(await heads()).toMatchObject({ today: true, running: false });
+      await t.page.locator(".js-replay-play").click();
+      const theirs = await heads();
+      expect(theirs).toMatchObject({ today: false, running: true });
+      expect(theirs.text).toMatch(/^[\d,]+\/[\d,]+$/);
+      expect(await label(t.page)).toBe("Play");
+      expect(plays()).toEqual(["auto", "autostop"]);
+    } finally {
+      await t.close();
+      spy.mockClear();
+    }
+  }, 30_000);
 });
