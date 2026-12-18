@@ -36,6 +36,9 @@ export interface AircraftPageDef {
   /** Serve only with a tagged dated fact or a confirmed tail: where the airline
    * publishes no per-tail status, an unconfirmed type has nothing true to say. */
   requiresSourcedFact?: boolean;
+  /** Aliases that name a part of the type with its own section on the page,
+   * mapped to that section's id: the find box and the alias URL land on it. */
+  sectionAliases?: Readonly<Record<string, string>>;
 }
 
 export const MIN_TYPE_TAILS = 5;
@@ -68,7 +71,10 @@ export const AIRCRAFT_PAGES: Record<AircraftPageTenant, readonly AircraftPageDef
       family: "A321",
       name: "Airbus A321neo",
       short: "A321neo",
-      aliases: ["a321", "a321-neo", "airbus-a321neo", "a321xlr", "a21n"],
+      // "coastliner": United's own name for a subfleet of these planes
+      // (announced-subfleets.ts), answered in its own section of this page.
+      aliases: ["a321", "a321-neo", "airbus-a321neo", "a321xlr", "a21n", "coastliner"],
+      sectionAliases: { coastliner: "coastliner" },
       variants: [
         { label: "A321XLR", match: /XLR/i },
         { label: "A321neo", match: /A321/i },
@@ -256,6 +262,15 @@ export function resolveAircraftSlug(
   if (exact) return { def: exact, redirect: segment !== exact.slug };
   const aliased = pages.find((d) => d.aliases.includes(lower));
   return aliased ? { def: aliased, redirect: true } : null;
+}
+
+/** "#coastliner" where a typed name is an alias for a section of the page
+ * (AircraftPageDef.sectionAliases), "" otherwise: the fragment to land on. */
+export function aliasFragment(def: AircraftPageDef, typed: string): string {
+  const key = typed.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const id =
+    def.sectionAliases && Object.hasOwn(def.sectionAliases, key) ? def.sectionAliases[key] : null;
+  return id ? `#${id}` : "";
 }
 
 /** Names that the aliases leave out because they mean two types (see the
