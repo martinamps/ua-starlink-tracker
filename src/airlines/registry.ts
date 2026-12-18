@@ -1001,7 +1001,8 @@ const AIRLINE_DEFS = {
       // The last day of the winter 2026-27 schedule season, the one the
       // statement was made in. The summer schedule (from March 28, 2027) can
       // bring routes and leased aircraft the statement never saw. Read again
-      // on Dec 18, 2026: same words, and nothing newer in the media centre.
+      // on Dec 18, 2026: same words. Newer releases (Nov 23, Dec 2) mention
+      // Starlink but don't narrow the transatlantic statement.
       // A read in the same season can't speak for the next, so the day stays.
       validThrough: "2027-03-27",
       validThroughReason: "the end of the winter schedule it was made in",
