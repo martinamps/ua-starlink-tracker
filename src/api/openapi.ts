@@ -244,7 +244,7 @@ const SCHEMAS: Record<string, Schema> = {
       ),
       airline: str("Display name of the airline detected from the flight number."),
       confidence: str(
-        "`verified`, a model grade (`high`, `medium`, `low`), `type` for an answer by aircraft type, or another word naming what the answer rests on."
+        "`verified`, a model grade (`high`, `medium`, `low`), `type` for an answer by aircraft type, or another word naming what the answer rests on. Absent on a no read back from an aircraft an earlier lookup found, as on /api/check-flight."
       ),
       probability: num("0 to 1, when the answer is odds rather than an assignment."),
       basis: str(

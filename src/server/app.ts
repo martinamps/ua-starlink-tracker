@@ -1640,7 +1640,7 @@ const apiCheckFlight: Handler = async ({ req, url, reader, getReader, tenant, si
     date,
     withLeg(
       isHub
-        ? { lookupTail: null, aircraftType: aircraftTypeParam(url) }
+        ? { lookupTail: null, storedNo: true, aircraftType: aircraftTypeParam(url) }
         : { caller: classifyLookupCaller(req, url) },
       parseLegQuery(url.searchParams.get("origin"), url.searchParams.get("destination"))
     )
@@ -1901,14 +1901,15 @@ const apiCheckAnyFlight: Handler = async ({ req, url, reader, getReader, tenant 
   if (carrier instanceof Response) return carrier;
   const { cfg } = carrier;
 
-  // The hub never does FR24 reverse lookups (lookupTail: null).
+  // The hub never does FR24 reverse lookups (lookupTail: null); it reads back
+  // the no an earlier lookup logged, as the dated page and calendar do.
   const verdict = await resolveFlightVerdict(
     cfg,
     carrier.reader,
     flightNumber,
     date,
     withLeg(
-      { lookupTail: null, aircraftType: aircraftTypeParam(url) },
+      { lookupTail: null, storedNo: true, aircraftType: aircraftTypeParam(url) },
       parseLegQuery(url.searchParams.get("origin"), url.searchParams.get("destination"))
     )
   );
@@ -1947,13 +1948,16 @@ const apiCheckAnyFlight: Handler = async ({ req, url, reader, getReader, tenant 
         })),
       });
     }
-    case "scheduled_no": {
+    case "scheduled_no":
+    case "fr24_no": {
+      // fr24_no here is a logged sighting read back (storedNo), never a lookup.
       const a = verdictAssignment(verdict);
       return json({
         ...head,
-        confidence: summary.confidence,
+        // verdictSummary gives fr24_no none, as /api/check-flight carries none.
+        ...(summary.confidence !== null ? { confidence: summary.confidence } : {}),
         reason: withLegNote(
-          `${legPrefix(verdict)}${a.tail} (${a.aircraft}) — verified ${a.wifi} WiFi, not Starlink.`,
+          `${legPrefix(verdict)}${a.tail} (${a.aircraft}) — verified ${wifiLabel(a.wifi)} WiFi, not Starlink.`,
           verdict
         ),
         ...legField(verdict),
@@ -2002,9 +2006,9 @@ const apiCheckAnyFlight: Handler = async ({ req, url, reader, getReader, tenant 
     case "qatar_no_data":
     case "qatar_history":
       return json(qatarWireBody(verdict, "hub"));
-    // Structurally unreachable on the hub: lookupTail is null (no FR24 kinds).
+    // Structurally unreachable on the hub: lookupTail is null, and a logged
+    // sighting is read back only as a no (storedTailSightings).
     case "fr24":
-    case "fr24_no":
       throw new Error(`unexpected verdict kind ${verdict.kind} on hub check-any-flight`);
     default: {
       const exhaustive: never = verdict;
