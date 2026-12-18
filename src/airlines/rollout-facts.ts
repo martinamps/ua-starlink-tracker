@@ -539,6 +539,33 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         },
         aircraftPages: ["crj-200", "crj-450"],
       },
+      {
+        // The Coastliner release (announced-subfleets.ts holds its service
+        // start). It names no aircraft, and no flight numbers.
+        fact: "United said its new Coastliner, an Airbus A321 for flights between Newark/New York and Los Angeles or San Francisco, comes with fast, free Starlink Wi-Fi for all MileagePlus members. It said the Coastliner would begin its full schedule on January 7, 2027, after a small number of initial flights in early January 2027, and that it expected seven Coastliners in its fleet at the start of 2027 and 50 by 2029.",
+        asOf: "2026-12-17",
+        goals: [
+          {
+            by: "2027-01-07",
+            since: "We hold no statement from United that the Coastliner's full schedule began.",
+          },
+          {
+            by: "2027-04-30",
+            since:
+              "We hold no statement from United of how many Coastliners it had at the start of 2027.",
+          },
+          {
+            by: "2029-12-31",
+            since: "We hold no statement from United of how many Coastliners it has.",
+          },
+        ],
+        source: {
+          label: "United press release (PR Newswire)",
+          url: "https://www.prnewswire.com/news-releases/uniteds-new-and-exclusive-transcontinental-aircraft-takes-off-january-7-tickets-for-coastliner-on-sale-today-302971103.html",
+          by: "airline",
+        },
+        aircraftPages: ["a321neo"],
+      },
     ],
   },
   {
