@@ -1539,7 +1539,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
         fact: "SAS said on December 8, 2026 that its first A350 had completed its Starlink installation and landed in San Francisco, a milestone as it brings connectivity to its long-haul fleet, with free Wi-Fi for EuroBonus members.",
         asOf: "2026-12-08",
         source: {
-          label: "Drive Tesla Canada (quoting SAS on X)",
+          label: "Drive Tesla Canada",
           url: "https://driveteslacanada.ca/news/sas-starlink-first-airbus-a350-long-haul/",
           secondHand: true,
           by: "report",
