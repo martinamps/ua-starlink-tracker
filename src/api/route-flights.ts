@@ -98,6 +98,8 @@ export interface RouteFlightAssignment {
   departure_time: number;
   tail_number: string;
   aircraft_type: string | null;
+  /** The plane's type as the board names types ("CRJ450"), null when unknown. */
+  aircraft_name: string | null;
   starlink: AssignedStarlink;
   /** Already departed: the plane that flew, not one that will. */
   past: boolean;
@@ -236,6 +238,10 @@ function assignmentOf(
     departure_time: leg.departure_time,
     tail_number: leg.tail_number,
     aircraft_type: leg.aircraft_type,
+    aircraft_name:
+      normalizeAircraftType(leg.aircraft_type) === "unknown"
+        ? null
+        : aircraftName(leg.aircraft_type),
     starlink,
     past,
     label: past ? `${day} · flew on ${leg.tail_number}` : `${day} · ${leg.tail_number}`,

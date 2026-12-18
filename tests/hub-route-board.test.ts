@@ -8,7 +8,7 @@ import type { Database } from "bun:sqlite";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { SITES } from "../src/airlines/registry";
 import { clockMinutes, hubRouteAirlines } from "../src/api/hub-route-board";
-import { oddsCell } from "../src/components/route-flights-copy";
+import { oddsCell, rowAircraft } from "../src/components/route-flights-copy";
 import { departureLocalDate } from "../src/database/assignment-log";
 import { DAY_SEC, isoDateDaysAgo, unixNow } from "../src/database/sql/windows";
 import { createApp } from "../src/server/app";
@@ -123,6 +123,7 @@ describe("hub /routes/{origin}-{destination}", () => {
         const cell = row.slice(0, row.indexOf("</tr>"));
         expect(readableText(cell)).toContain(oddsCell(f));
         if (f.departure_label) expect(readableText(cell)).toContain(f.departure_label);
+        expect(readableText(cell)).toContain(rowAircraft(f).join(", ") || "—");
       }
     }
   });

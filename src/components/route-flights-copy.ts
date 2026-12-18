@@ -96,6 +96,15 @@ export function assignmentPill(row: RouteFlightRow): string | null {
   return a.starlink === "verified" ? `${a.label} ${VERIFIED_MARK}` : a.label;
 }
 
+/** The row's aircraft: the assigned plane's own type when it is known, else
+ * the types the flight usually flies on this leg. The usual types are history,
+ * so beside a tail of another type (UA5496, usually a CRJ550, on United's first
+ * CRJ450) they read as that plane's type, which it isn't. */
+export function rowAircraft(row: RouteFlightRow): string[] {
+  const own = row.assignment?.aircraft_name;
+  return own ? [own] : row.aircraft_types;
+}
+
 export function hasVerifiedRow(board: RouteFlightBoard): boolean {
   return board.flights.some((f) => f.assignment?.starlink === "verified");
 }
