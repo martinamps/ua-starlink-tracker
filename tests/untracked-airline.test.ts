@@ -133,7 +133,9 @@ describe("untrackedAirlineInfo", () => {
     // Same day, same kind: Asiana's own page beats the two airlines' joint count.
     expect(untrackedAirlineInfo("OZ100")?.source.url).toContain("flyasiana.com");
     // Lufthansa's own code still answers with its newest word.
-    expect(untrackedAirlineInfo("LH100")?.fact).toContain("Lufthansa said on December 4, 2026");
+    expect(untrackedAirlineInfo("LH100")?.fact).toContain(
+      "Lufthansa Group said on December 17, 2026"
+    );
   });
 
   test("a brand nothing reports flying reads as a dated not yet", () => {
@@ -186,7 +188,9 @@ describe("untrackedAirlineInfo", () => {
     expect(untrackedAirlineInfo("W6100")?.airline).toBe("Wizz Air");
     expect(untrackedAirlineInfo("W6100")?.fact).toContain("February 2027");
     // The group's own code and its flying brands answer as before.
-    expect(untrackedAirlineInfo("LH100")?.fact).toContain("Lufthansa said on December 4, 2026");
+    expect(untrackedAirlineInfo("LH100")?.fact).toContain(
+      "Lufthansa Group said on December 17, 2026"
+    );
     expect(untrackedAirlineInfo("VY100")?.fact).toContain("Vueling");
     expect(untrackedAirlineInfo("F9100")?.fact).toContain("earnings call");
     expect(untrackedAirlineInfo("5J100")?.fact).toContain("Cebu Pacific will be");
