@@ -473,7 +473,8 @@ export function setupTables(db: Database) {
   // back: the roster lap (getRosterLapTailDue) spaces its tails by it.
   addColumn(db, "united_fleet", "flights_polled_at", "INTEGER");
   // 1 while a row stands only on our own sightings of the tail flying a United
-  // number (sighted-tails.ts); the first roster or sheet write clears it.
+  // number (sighted-tails.ts) or on the sheet's Future tab (future-tails.ts);
+  // the first roster or sheet write clears it.
   addColumn(db, "united_fleet", "sighting_only", "INTEGER");
 
   if (!tableExists(db, "upcoming_flights")) {
@@ -6794,6 +6795,12 @@ export function keepsRebuiltType(stored: string | null, incoming: string | null)
   return airframe !== undefined && normalizeAircraftType(incoming) === airframe;
 }
 
+/** Sources that make a row discovery may read but no count holds (roster.ts):
+ * our own sightings, and the sheet's Future tab. */
+function isUnlistedSource(source: FleetSource): boolean {
+  return source === "sighting" || source === "sheet_future";
+}
+
 export function upsertFleetAircraft(
   db: Database,
   tailNumber: string,
@@ -6869,7 +6876,7 @@ export function upsertFleetAircraft(
         existing.starlink_status,
         tailNumber
       ),
-      source === "sighting" ? 1 : 0,
+      isUnlistedSource(source) ? 1 : 0,
       tailNumber
     );
     if (seedVerdict && existing.starlink_status === "unknown") {
@@ -6911,7 +6918,7 @@ export function upsertFleetAircraft(
       observed ? now + 365 * 24 * 3600 : 0,
       priority,
       airline,
-      source === "sighting" ? 1 : null
+      isUnlistedSource(source) ? 1 : null
     );
   }
   return true;
