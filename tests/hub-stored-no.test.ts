@@ -140,10 +140,12 @@ describe("the hub reads the logged no that the page and calendar read", () => {
     expect(body.reason).not.toContain("No schedule data");
     expect(Array.isArray(body.flights)).toBe(true);
     expect(body).not.toHaveProperty("probability");
+    expect(body.confidence).toBe("verified");
     for (const key of Object.keys(body)) {
       expect([
         "hasStarlink",
         "airline",
+        "confidence",
         "reason",
         "leg",
         "flights",

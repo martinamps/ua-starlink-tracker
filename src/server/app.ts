@@ -1954,8 +1954,9 @@ const apiCheckAnyFlight: Handler = async ({ req, url, reader, getReader, tenant 
       const a = verdictAssignment(verdict);
       return json({
         ...head,
-        // verdictSummary gives fr24_no none, as /api/check-flight carries none.
-        ...(summary.confidence !== null ? { confidence: summary.confidence } : {}),
+        // Every answered body here carries confidence; a read-back names a plane
+        // whose WiFi we checked, as the scheduled no does.
+        confidence: summary.confidence ?? "verified",
         reason: withLegNote(
           `${legPrefix(verdict)}${a.tail} (${a.aircraft}) — verified ${wifiLabel(a.wifi)} WiFi, not Starlink.`,
           verdict
