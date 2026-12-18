@@ -2,8 +2,10 @@
  * The sheet's Future tab named N758EV, N690SK and N759EV from 30 Nov 2026,
  * with no Starlink cell, and each got a fleet row only at its listing, after
  * a rival had counted it. Each tail the Future tab alone names now gets a
- * fleet row discovery can read, and that row moves no count until a list
- * names it or it is equipped.
+ * fleet row, and that row moves no count until a list names it or it is
+ * equipped. Nor is it a reason to check united.com: discovery leaves it out
+ * until a listing or our own sighting would have made a row without the tab
+ * (the check counts are in future-tails-checks.test.ts).
  */
 
 import type { Database } from "bun:sqlite";
@@ -18,7 +20,12 @@ import {
 } from "../src/database/database";
 import { admitFutureTabTails } from "../src/database/future-tails";
 import { programmeRoster } from "../src/database/roster";
-import { SIGHTING_WINDOW_DAYS, retireStaleSightedTails } from "../src/database/sighted-tails";
+import {
+  SIGHTING_WINDOW_DAYS,
+  admitSightedTails,
+  getSightedTailsWithoutRow,
+  retireStaleSightedTails,
+} from "../src/database/sighted-tails";
 import { getTailIndex } from "../src/database/tails";
 import { runSheetScrape } from "../src/scripts/sheet-scrape";
 import type { FleetStats } from "../src/types";
@@ -143,6 +150,14 @@ const rowCount = (db: Database, tail: string) =>
 
 const rosterTails = (db: Database) => programmeRoster(db, "UA").map((t) => t.tail_number);
 
+const stored = (db: Database) =>
+  JSON.parse(getMeta(db, "sheet_future_tails", "UA") ?? "null") as {
+    read_at: number;
+    tails: string[];
+  } | null;
+const storedList = (db: Database) => stored(db)?.tails ?? null;
+const storedReadAt = (db: Database) => stored(db)?.read_at ?? null;
+
 function withRoster(): Database {
   const db = makeFreshDb();
   addFleet(db, "N101UA", "negative");
@@ -254,20 +269,141 @@ describe("one row per jet", () => {
   });
 });
 
+/** Our lookups saw `tail` on `flight`, `hoursAgo` before `now`. */
+function sighting(
+  db: Database,
+  tail: string,
+  flight: string,
+  now: number,
+  opts: { hoursAgo?: number; withdrawn?: boolean; table?: string } = {}
+) {
+  const at = now - (opts.hoursAgo ?? 2) * 3600;
+  const depDate = new Date(at * 1000).toISOString().slice(0, 10);
+  db.query(
+    `INSERT INTO ${opts.table ?? "flight_assignment_log"}
+       (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
+        departure_time, arrival_time, first_seen, last_seen, withdrawn_at)
+     VALUES ('UA', ?, ?, 'KORD', 'KCLE', ?, ?, ?, ?, ?, ?)`
+  ).run(flight, depDate, tail, at, at + 3600, at - 3600, at - 3600, opts.withdrawn ? at : null);
+}
+
 describe("discovery", () => {
-  test("reads it behind every listed tail, and not at all while the gate is shut", () => {
+  const queued = (db: Database, now: number, opts = {}) =>
+    getNextPlanesToVerify(db, 50, "UA", now, opts).map((p) => p.tail_number);
+
+  test("leaves a Future-only row out of its queue, however due or bumped", () => {
     const db = withRoster();
     admitFutureTabTails(db, "UA", ["N759EV"], "express");
     const now = Math.floor(Date.now() / 1000) + DAY;
-    db.query("UPDATE united_fleet SET next_check_after = 0, discovery_priority = 0.95").run();
+    // A user lookup or a ground-gap return bumps a tail by writing its due
+    // time and priority; neither may make this row a check.
+    db.query("UPDATE united_fleet SET next_check_after = 0, discovery_priority = 1.0").run();
 
-    const order = getNextPlanesToVerify(db, 10, "UA", now).map((p) => p.tail_number);
+    expect(queued(db, now)).toEqual(expect.arrayContaining(["N101UA", "N102UA", "N584GJ"]));
+    expect(queued(db, now)).not.toContain("N759EV");
+    expect(queued(db, now, { unsettledOnly: true, listedOnly: true })).not.toContain("N759EV");
+    db.close();
+  });
+
+  test("a sighting on a United number puts it in the queue as the sighting's own row would be", () => {
+    const db = withRoster();
+    admitFutureTabTails(db, "UA", ["N759EV"], "express");
+    const now = Math.floor(Date.now() / 1000);
+    db.query("UPDATE united_fleet SET next_check_after = 0").run();
+    sighting(db, "N759EV", "UA5212", now);
+
+    const order = queued(db, now);
     expect(order).toContain("N759EV");
+    // Behind the listed tails of its standing, as a sighted row is.
     expect(order.indexOf("N759EV")).toBeGreaterThan(order.indexOf("N102UA"));
     expect(order.indexOf("N759EV")).toBeGreaterThan(order.indexOf("N584GJ"));
-    expect(
-      getNextPlanesToVerify(db, 10, "UA", now, { listedOnly: true }).map((p) => p.tail_number)
-    ).not.toContain("N759EV");
+    expect(queued(db, now, { listedOnly: true })).not.toContain("N759EV");
+    db.close();
+  });
+
+  test("a sighting that would make no row frees nothing", () => {
+    const now = Math.floor(Date.now() / 1000);
+    const cases: Array<[string, Parameters<typeof sighting>[4]]> = [
+      ["UA7123", {}], // a codeshare on a partner's jet
+      ["UA5212", { withdrawn: true }],
+      ["UA5212", { hoursAgo: (SIGHTING_WINDOW_DAYS + 2) * 24 }],
+      ["UA51234", {}],
+      ["UA0", {}],
+      ["DL5212", {}],
+    ];
+    for (const [flight, opts] of cases) {
+      const db = withRoster();
+      admitFutureTabTails(db, "UA", ["N759EV"], "express");
+      db.query("UPDATE united_fleet SET next_check_after = 0").run();
+      sighting(db, "N759EV", flight, now, opts);
+      expect([flight, queued(db, now).includes("N759EV")]).toEqual([flight, false]);
+      db.close();
+    }
+  });
+
+  test("its hold and the sighting job read one rule", () => {
+    const now = Math.floor(Date.now() / 1000);
+    const cases: Array<[string, Parameters<typeof sighting>[4]]> = [
+      ["UA5212", {}],
+      ["UA1", {}],
+      ["UA0012", {}],
+      ["UA2999", { table: "flown_assignments" }],
+      ["UA6999", {}],
+      ["UA7000", {}],
+      ["UA7123", {}],
+      ["UA5212", { withdrawn: true }],
+      ["UA5212", { hoursAgo: (SIGHTING_WINDOW_DAYS + 2) * 24 }],
+      ["UA5212", { hoursAgo: SIGHTING_WINDOW_DAYS * 24 - 3 }],
+      ["UA51234", {}],
+      ["UA0", {}],
+      ["UAX12", {}],
+      ["DL5212", {}],
+    ];
+    for (const [flight, opts] of cases) {
+      const db = withRoster();
+      sighting(db, "N759EV", flight, now, opts);
+      // The sighting job would make the row ...
+      const wouldMakeRow = getSightedTailsWithoutRow(db, "UA", now).some(
+        (s) => s.tail_number === "N759EV"
+      );
+      // ... exactly when the Future-tab row's hold lifts.
+      admitFutureTabTails(db, "UA", ["N759EV"], "express");
+      db.query("UPDATE united_fleet SET next_check_after = 0").run();
+      const freed = queued(db, now).includes("N759EV");
+      expect([flight, opts, freed]).toEqual([flight, opts, wouldMakeRow]);
+      db.close();
+    }
+  });
+
+  test("a listing on a real tab or FR24's list puts it in the queue as a listed tail", () => {
+    const now = Math.floor(Date.now() / 1000) + DAY;
+    const bySheet = withRoster();
+    admitFutureTabTails(bySheet, "UA", ["N759EV"], "express");
+    addPlane(bySheet, "N759EV", null, { aircraft: "CRJ-550" });
+    syncSpreadsheetToFleet(bySheet, "UA");
+    bySheet.query("UPDATE united_fleet SET next_check_after = 0").run();
+    expect(queued(bySheet, now, { listedOnly: true })).toContain("N759EV");
+    bySheet.close();
+
+    const byFr24 = withRoster();
+    admitFutureTabTails(byFr24, "UA", ["N759EV"], "express");
+    upsertFleetAircraft(byFr24, "N759EV", "CRJ-550", "fr24", "express", null, "UA");
+    byFr24.query("UPDATE united_fleet SET next_check_after = 0").run();
+    expect(queued(byFr24, now, { listedOnly: true })).toContain("N759EV");
+    byFr24.close();
+  });
+
+  test("a sighting's own row is queued as it always was", () => {
+    const db = withRoster();
+    const now = Math.floor(Date.now() / 1000);
+    sighting(db, "N759EV", "UA5212", now);
+    expect(admitSightedTails(db, "UA", now)).toEqual(["N759EV"]);
+    sighting(db, "N759EV", "UA5212", now, { hoursAgo: (SIGHTING_WINDOW_DAYS + 2) * 24 });
+    db.query("DELETE FROM flight_assignment_log WHERE departure_time > ?").run(
+      now - SIGHTING_WINDOW_DAYS * DAY
+    );
+    // Its sighting has aged out: the row stays queued, as on main.
+    expect(queued(db, now)).toContain("N759EV");
     db.close();
   });
 });
@@ -294,9 +430,40 @@ describe("leaving the Future tab", () => {
     aged(db, "N517GJ", now - 3 * SIGHTING_WINDOW_DAYS * DAY);
     admitFutureTabTails(db, "UA", ["N517GJ"], "express");
 
-    expect(JSON.parse(getMeta(db, "sheet_future_tails", "UA") ?? "null")).toEqual(["N517GJ"]);
+    expect(storedList(db)).toEqual(["N517GJ"]);
     expect(retireStaleSightedTails(db, "UA", now)).toEqual(["N759EV"]);
     expect(fleetRow(db, "N517GJ")).not.toBeNull();
+    db.close();
+  });
+
+  test("a read that finds the tab empty keeps the last list, for the window only", () => {
+    const db = withRoster();
+    const now = Math.floor(Date.now() / 1000);
+    const readAt = now - 2 * DAY;
+    admitFutureTabTails(db, "UA", ["N759EV"], "express", readAt);
+    aged(db, "N759EV", now - 3 * SIGHTING_WINDOW_DAYS * DAY);
+    // A header-only export reads like an emptied tab.
+    expect(admitFutureTabTails(db, "UA", [], "express", now)).toEqual([]);
+
+    expect(storedList(db)).toEqual(["N759EV"]);
+    expect(storedReadAt(db)).toBe(readAt);
+    expect(retireStaleSightedTails(db, "UA", now)).toEqual([]);
+    // Once the last read that found it is a window old, the row goes.
+    const later = readAt + (SIGHTING_WINDOW_DAYS + 1) * DAY;
+    expect(retireStaleSightedTails(db, "UA", later)).toEqual(["N759EV"]);
+    db.close();
+  });
+
+  test("a list from before this version protects nothing", () => {
+    const db = withRoster();
+    admitFutureTabTails(db, "UA", ["N759EV"], "express");
+    const now = Math.floor(Date.now() / 1000);
+    aged(db, "N759EV", now - 3 * SIGHTING_WINDOW_DAYS * DAY);
+    db.query("UPDATE meta SET value = ? WHERE key = ?").run(
+      JSON.stringify(["N759EV"]),
+      "UA:sheet_future_tails"
+    );
+    expect(retireStaleSightedTails(db, "UA", now)).toEqual(["N759EV"]);
     db.close();
   });
 });
@@ -338,8 +505,19 @@ describe("the hourly scrape", () => {
   test("a read without the Future tab adds nothing and keeps the stored list", async () => {
     const db = withRoster();
     await runSheetScrape(db, sheetOf(["N501GJ"], ["N759EV"]));
+    const stored = getMeta(db, "sheet_future_tails", "UA");
     await runSheetScrape(db, sheetOf(["N501GJ"], null));
-    expect(getMeta(db, "sheet_future_tails", "UA")).toBe(JSON.stringify(["N759EV"]));
+    expect(getMeta(db, "sheet_future_tails", "UA")).toBe(stored);
+    expect(storedList(db)).toEqual(["N759EV"]);
+    db.close();
+  });
+
+  test("a read that finds the Future tab empty keeps the stored list as it was", async () => {
+    const db = withRoster();
+    await runSheetScrape(db, sheetOf(["N501GJ"], ["N759EV"]));
+    const stored = getMeta(db, "sheet_future_tails", "UA");
+    await runSheetScrape(db, sheetOf(["N501GJ"], []));
+    expect(getMeta(db, "sheet_future_tails", "UA")).toBe(stored);
     db.close();
   });
 });

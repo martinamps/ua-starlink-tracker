@@ -179,6 +179,7 @@ import {
   listedNotCountedSql,
   uncountedReason,
 } from "./sql/listed-not-counted";
+import { heldOnFutureTabSql } from "./sql/sightings";
 import {
   DAY_SEC,
   DEPARTURE_WINDOW_HOURS,
@@ -7435,7 +7436,9 @@ export function deferConfirmedRecheck(db: Database, tailNumber: string): void {
  *
  * Never-checked tails first, then negatives, then confirmed ones; within each,
  * a tail held on our own sightings alone (sighted-tails.ts) after every listed
- * one. Among due negatives a tail bumped by name leads, then the family with the shortest
+ * one. A row only the sheet's Future tab holds up is left out altogether
+ * (heldOnFutureTabSql): no listing and no sighting yet, so no check of
+ * united.com is spent on it. Among due negatives a tail bumped by name leads, then the family with the shortest
  * re-check interval: when the loop is behind (after an outage or a deploy)
  * the checks go where an install is likeliest instead of in sync order. The
  * loop is usually idle, so what mostly decides lag is next_check_after.
@@ -7451,6 +7454,7 @@ export function getNextPlanesToVerify(
   opts: { unsettledOnly?: boolean; listedOnly?: boolean } = {}
 ): FleetAircraft[] {
   const scope = [
+    `AND NOT ${heldOnFutureTabSql("united_fleet", airline, now)}`,
     opts.unsettledOnly ? `AND NOT ${settledStarlinkSql("united_fleet")}` : "",
     opts.listedOnly ? "AND sighting_only IS NOT 1" : "",
   ].join(" ");
