@@ -25,6 +25,7 @@ import {
   getStarlinkPlaneByTail,
   updateDatabase,
   updateFlights,
+  updateVerifiedWifi,
 } from "../src/database/database";
 import { reconcileFitLineListings } from "../src/database/fit-line-listing";
 import { noteShopExit, shopExitNote } from "../src/database/shop-exit";
@@ -423,30 +424,145 @@ describe("five days at most, and taken back at once on a read that says not Star
     db.close();
   });
 
+  /** Our checks settle the jet on Starlink, as the verifier's settle writes it. */
+  const settleStarlink = (db: Database, tail: string) => {
+    for (const at of [NOW - 20 * HOUR, NOW - 2 * HOUR]) {
+      db.query(
+        `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink, wifi_provider, tail_confirmed, airline)
+         VALUES (?, 'united', ?, 1, 'Starlink', 1, 'UA')`
+      ).run(tail, at);
+    }
+    updateVerifiedWifi(db, tail, "UA", "Starlink");
+    db.query(
+      "UPDATE united_fleet SET starlink_status = 'confirmed', verified_wifi = 'Starlink' WHERE tail_number = ?"
+    ).run(tail);
+  };
+
   test("settled on Starlink by our checks, it is kept past the five days as our own find", () => {
     const db = makeFreshDb();
     rosterJet(db, "N77579");
     fitNote(db, "N77579");
     const departs = NOW - DAY_SEC;
     lookup(db, "N77579", departs, departs - 6 * HOUR);
-    for (const at of [NOW - 20 * HOUR, NOW - 2 * HOUR]) {
-      db.query(
-        `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink, wifi_provider, tail_confirmed, airline)
-         VALUES ('N77579', 'united', ?, 1, 'Starlink', 1, 'UA')`
-      ).run(at);
-    }
-    db.query(
-      "UPDATE starlink_planes SET verified_wifi = 'Starlink' WHERE TailNumber = 'N77579'"
-    ).run();
-    db.query(
-      "UPDATE united_fleet SET starlink_status = 'confirmed', verified_wifi = 'Starlink' WHERE tail_number = 'N77579'"
-    ).run();
-    expect(reconcileFitLineListings(db, departs + 6 * DAY_SEC).withdrawn).toEqual([]);
+    settleStarlink(db, "N77579");
+    // The settle makes it a discovery listing: our own checks found it.
     expect(listingOf(db, "N77579")).toMatchObject({
-      sheet_gid: FIT_LINE_GID,
+      sheet_gid: "discovery",
       verified_wifi: "Starlink",
     });
+    expect(reconcileFitLineListings(db, departs + 6 * DAY_SEC).withdrawn).toEqual([]);
     expect(countedAt(db, "N77579", NOW + 30 * DAY_SEC)).toBe(true);
+    db.close();
+  });
+
+  test("settled on Starlink, then undecided: still counted past day five, as a discovery listing is", () => {
+    const db = makeFreshDb();
+    rosterJet(db, "N77579");
+    fitNote(db, "N77579");
+    const departs = NOW - DAY_SEC;
+    lookup(db, "N77579", departs, departs - 6 * HOUR);
+    settleStarlink(db, "N77579");
+    // The same state on a jet discovery found.
+    rosterJet(db, "N99903");
+    db.query(
+      `INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, DateFound, TailNumber, OperatedBy,
+         fleet, airline)
+       VALUES (?, 'StrLnk', 'discovery', 'discovery', ?, 'N99903', 'United Airlines', 'mainline', 'UA')`
+    ).run(MAX9, day(NOW));
+    settleStarlink(db, "N99903");
+    // A later mix of reads leaves our checks undecided: settleConsensus's
+    // ambiguous branch clears the listing's verdict, and the sheet's note goes.
+    for (const tail of ["N77579", "N99903"]) updateVerifiedWifi(db, tail, "UA", null);
+    db.query("DELETE FROM sheet_mod_notes WHERE tail_number = 'N77579'").run();
+
+    const later = departs + 6 * DAY_SEC;
+    expect(reconcileFitLineListings(db, later).withdrawn).toEqual([]);
+    expect(listingOf(db, "N77579")).toMatchObject({ sheet_gid: "discovery", verified_wifi: null });
+    for (const tail of ["N77579", "N99903"]) {
+      expect(countedAt(db, tail, later), tail).toBe(true);
+    }
+    db.close();
+  });
+
+  test("a listing of ours patched to Starlink by hand is made discovery's, never taken away", () => {
+    const db = makeFreshDb();
+    rosterJet(db, "N77580");
+    fitNote(db, "N77580");
+    const departs = NOW - DAY_SEC;
+    lookup(db, "N77580", departs, departs - 6 * HOUR);
+    db.query(
+      "UPDATE starlink_planes SET verified_wifi = 'Starlink' WHERE TailNumber = 'N77580'"
+    ).run();
+    expect(reconcileFitLineListings(db, departs + 6 * DAY_SEC).withdrawn).toEqual([]);
+    expect(listingOf(db, "N77580")?.sheet_gid).toBe("discovery");
+    db.close();
+  });
+
+  test("a sheet listing doesn't keep a jet read on another provider past day five; the note says so", () => {
+    const db = makeFreshDb();
+    // N47412 was read on Thales before its fit (rosterJet); N47413 was never read.
+    rosterJet(db, "N47412");
+    rosterJet(db, "N47413");
+    db.query(
+      "UPDATE united_fleet SET starlink_status = 'unknown', verified_wifi = NULL, verified_at = NULL WHERE tail_number = 'N47413'"
+    ).run();
+    const departs = NOW - 2 * HOUR;
+    for (const tail of ["N47412", "N47413"]) {
+      fitNote(db, tail);
+      lookup(db, tail, departs, NOW - 6 * HOUR);
+      expect(listingOf(db, tail)?.sheet_gid, tail).toBe(FIT_LINE_GID);
+    }
+    // The sheet lists both two hours after the ferry, and clears the notes.
+    sheetRead(db, ["N47412", "N47413"], []);
+    const end = departs + SHOP_EXIT_STANDS_SECS;
+    for (const tail of ["N47412", "N47413"]) {
+      expect(listingOf(db, tail)?.sheet_gid, tail).toBe("100");
+      expect(countedAt(db, tail, end - 1), tail).toBe(true);
+    }
+    // Past day five only the jet our checks never read stays counted.
+    expect(countedAt(db, "N47412", end + 60)).toBe(false);
+    expect(countedAt(db, "N47413", end + 60)).toBe(true);
+
+    const note = shopExitNote({
+      station: "MLB",
+      to: "IAH",
+      flight: "UA3875",
+      departsAt: departs,
+      fitLine: true,
+    });
+    expect(note).not.toContain("If neither the sheet lists it");
+    expect(note).toContain("five days after that flight, this count ends then");
+    expect(note).toContain(
+      "that listing keeps it counted past that day only where our checks hold no settled reading of another provider"
+    );
+    db.close();
+  });
+
+  test("a 'no Wi-Fi' page, or a read before the ferry left, takes nothing back", () => {
+    const db = makeFreshDb();
+    rosterJet(db, "N37542");
+    fitNote(db, "N37542");
+    const departs = NOW - 2 * HOUR;
+    // Seen booked a day and more before it flew.
+    lookup(db, "N37542", departs, NOW - 30 * HOUR);
+    expect(listingOf(db, "N37542")?.sheet_gid).toBe(FIT_LINE_GID);
+    const read = (at: number, has: number, provider: string) =>
+      db
+        .query(
+          `INSERT INTO starlink_verification_log (tail_number, source, checked_at, has_starlink, wifi_provider, tail_confirmed, airline)
+           VALUES ('N37542', 'united', ?, ?, ?, 1, 'UA')`
+        )
+        .run(at, has, provider);
+    // Still in the shop: a read of its old system says nothing of the fit.
+    read(NOW - 10 * HOUR, 0, "Thales");
+    expect(reconcileFitLineListings(db, NOW).withdrawn).toEqual([]);
+    // After the ferry, a page that reads "no Wi-Fi" names no other system.
+    read(NOW + 1, 0, "None");
+    expect(reconcileFitLineListings(db, NOW + 2).withdrawn).toEqual([]);
+    expect(counted(db, "N37542")).toBe(true);
+    // A read of another provider after the ferry still takes it away.
+    read(NOW + 3, 0, "Thales");
+    expect(reconcileFitLineListings(db, NOW + 4).withdrawn).toEqual(["N37542"]);
     db.close();
   });
 

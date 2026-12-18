@@ -138,6 +138,7 @@ import {
   SHOP_EXIT_STANDS_SECS,
   equippedSql,
   equippedTier,
+  fitLineToDiscoverySql,
   fleetStatusFromWifi,
   heldBackListingSql,
   idleFitLineListingSql,
@@ -5823,7 +5824,9 @@ export function bumpDiscoveryPriority(
 /** Registrations move between carriers, so a listing is keyed by (tail, airline).
  * verified_at moves on every settle, a re-read of the same value included;
  * starlink_settled_at moves only when the listing turns Starlink, so it is
- * the moment our checks settled on Starlink (the feed's date for the entry). */
+ * the moment our checks settled on Starlink (the feed's date for the entry).
+ * A settle on Starlink makes our own fit-line listing discovery's
+ * (fitLineToDiscoverySql). */
 export function updateVerifiedWifi(
   db: Database,
   tailNumber: string,
@@ -5836,7 +5839,8 @@ export function updateVerifiedWifi(
            WHEN ?1 IS NOT 'Starlink' THEN NULL
            WHEN verified_wifi IS 'Starlink' THEN starlink_settled_at
            ELSE ?2 END,
-         verified_wifi = ?1, verified_at = ?2
+         verified_wifi = ?1, verified_at = ?2,
+         ${fitLineToDiscoverySql("?1")}
      WHERE TailNumber = ?3 AND airline = ?4`
   ).run(verifiedWifi, unixNow(), tailNumber, airline);
 }

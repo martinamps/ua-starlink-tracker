@@ -224,7 +224,7 @@ export function shopExitTiedSql(uf: string): string {
  * ferry's day. The sheet clears such a note in the same edit that lists the
  * jet (51 of 57 fits, 25 Nov to 18 Dec 2026), so the note and the exit
  * together come before the listing; on the measured lines every jet with
- * both that left by 18 Dec read Starlink but one still open (fit-line
+ * both that left by 18 Dec read Starlink but two still undecided (fit-line
  * backtest, 18 Dec). The note as the sheet still carries it, whatever its
  * return date says: past that date the jet is late, not done. A note gone
  * from the sheet, doubted, or moved to another station no longer ties.
@@ -322,6 +322,23 @@ export function shopExitTakenBackSql(uf: string, now = SQL_NOW): string {
  * listing takes its place; until then it counts only through that exit.
  */
 export const FIT_LINE_GID = "fit_line";
+
+/**
+ * SET clause: our own fit-line listing becomes a discovery listing once
+ * `verdict` is Starlink. Our checks then found the jet on their own, which is
+ * what a discovery listing says, and it is kept as one: a later mix of reads
+ * that leaves them undecided (verified_wifi NULL) leaves a discovery listing
+ * counted, where a fit-line listing in that state would count only on its
+ * exit and be taken away after five days (database/fit-line-listing.ts).
+ */
+export function fitLineToDiscoverySql(verdict: string): string {
+  return `sheet_gid = CASE
+           WHEN ${verdict} IS 'Starlink' AND sheet_gid IS '${FIT_LINE_GID}' THEN 'discovery'
+           ELSE sheet_gid END,
+         sheet_type = CASE
+           WHEN ${verdict} IS 'Starlink' AND sheet_gid IS '${FIT_LINE_GID}' THEN 'discovery'
+           ELSE sheet_type END`;
+}
 
 /**
  * SQL: the listing aliased `sp` is our own fit-line listing, and our checks

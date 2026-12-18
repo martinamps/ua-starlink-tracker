@@ -6,10 +6,10 @@
  * Starlink fit ("MLB Mod SL 12/4/26 ERS 12/6"), and our own flight data shows
  * its ferry out of that same line (database/shop-exit.ts). On the measured
  * lines (SHOP_EXIT_LINES) every jet with both that had left by 18 Dec 2026
- * read Starlink but one still open, and the sheet listed them a median 14
- * hours after we saw the ferry (8 to 80). The sheet clears the note in the
- * same edit that lists the jet, so the note gives no head start alone; the
- * ferry does.
+ * read Starlink but two still undecided, and counting on both would have
+ * counted 7 of them earlier than the sheet's listing let us, by a median 14
+ * hours (8 to 80). The sheet clears the note in the same edit that lists the
+ * jet, so the note gives no head start alone; the ferry does.
  *
  * Every count starts from a listing (sql/equipped.ts), so the find is a
  * listing of our own, sheet_gid FIT_LINE_GID, as discovery writes its finds.
@@ -18,18 +18,20 @@
  * days from the ferry. It goes:
  *  - when the sheet lists the jet: the scrape makes the row the sheet's
  *    (updateDatabase), and the sheet's listing counts it from then;
- *  - when our checks settle Starlink on it: a listing like discovery's,
- *    counted for good, and kept;
+ *  - when our checks settle Starlink on it: the settle makes it discovery's
+ *    (updateVerifiedWifi), our own find, counted for good and kept as any
+ *    discovery listing is, also if a later mix of reads leaves our checks
+ *    undecided;
  *  - otherwise when its count ends: five days after the ferry; or at once
  *    when a read says it is not Starlink: the sheet's next read no longer
  *    carries the note (cleared, doubted or moved, with no Starlink listing),
- *    or our newest check of united.com since we saw the ferry names another
+ *    or our newest check of united.com since the ferry left names another
  *    provider (united-verdict.ts reconciles after each check); or when a
  *    lookup no longer lists the ferry before it was due.
  * The site often lags a fit by days (N17306 read Starlink 2.6 days after its
  * ferry), so the sheet's own shop-exit count stands over such a read. Ours
  * is the weaker claim and yields to it: if the jet was fitted, the sheet's
- * listing, a median 14 hours on, counts it again under that rule. One
+ * listing, a few hours on, counts it again under that rule. One
  * listing per exit: once taken away it is not written again for the same
  * ferry (likelyTakenBackSql), only for a later one.
  *
@@ -42,6 +44,7 @@ import { error, info } from "../utils/logger";
 import {
   FIT_LINE_GID,
   SHOP_EXIT_STANDS_SECS,
+  fitLineToDiscoverySql,
   fitLineUnconfirmedSql,
   fitNoteTiesSql,
   likelyTakenBackSql,
@@ -69,10 +72,10 @@ export function reconcileFitLineListings(
   tail?: string
 ): FitLineReconcile {
   try {
-    return db.transaction(() => ({
-      withdrawn: withdrawEnded(db, now, tail),
-      listed: listNewExits(db, now, tail),
-    }))();
+    return db.transaction(() => {
+      adoptSettled(db, tail);
+      return { withdrawn: withdrawEnded(db, now, tail), listed: listNewExits(db, now, tail) };
+    })();
   } catch (err) {
     error(`Fit-line listings not reconciled${tail ? ` for ${tail}` : ""}`, err);
     return { listed: [], withdrawn: [] };
@@ -81,16 +84,33 @@ export function reconcileFitLineListings(
 
 /**
  * SQL over the united_fleet row aliased `uf`: our newest clean check of the
- * jet on united.com since we first saw its ferry names another provider. A
- * page that missed the wifi section names none, and says nothing.
+ * jet on united.com since its ferry left the line names another provider. A
+ * read before the ferry left is of the jet before its fit, even one made
+ * after we first saw the ferry booked. A page that missed the wifi section
+ * names none, and one that reads "no Wi-Fi" names no other system (as
+ * applyFirstRead reads it): neither says anything.
  */
 const otherReadSinceExitSql = (uf: string) => `COALESCE((
           SELECT _fr.has_starlink = 0 FROM starlink_verification_log _fr
           WHERE _fr.tail_number = ${uf}.tail_number AND _fr.airline = ${uf}.airline
             AND _fr.source = 'united' AND _fr.tail_confirmed = 1 AND _fr.error IS NULL
-            AND _fr.has_starlink IS NOT NULL AND COALESCE(_fr.wifi_provider, '') <> ''
-            AND _fr.checked_at >= ${uf}.shop_exit_seen_at
+            AND _fr.has_starlink IS NOT NULL
+            AND COALESCE(TRIM(_fr.wifi_provider), '') NOT IN ('', 'None')
+            AND _fr.checked_at >= MAX(${uf}.shop_exit_seen_at, ${uf}.shop_exit_at)
           ORDER BY _fr.checked_at DESC, _fr.id DESC LIMIT 1), 0)`;
+
+/**
+ * A listing of ours that reads Starlink but is still ours: a write other than
+ * updateVerifiedWifi's settle (a hand patch) left it so. It becomes
+ * discovery's here, as the settle makes it, so it is never taken away.
+ */
+function adoptSettled(db: Database, tail?: string): void {
+  db.query(
+    `UPDATE starlink_planes SET ${fitLineToDiscoverySql("verified_wifi")}
+     WHERE airline = 'UA' AND sheet_gid = '${FIT_LINE_GID}' AND verified_wifi = 'Starlink'
+       ${tail ? "AND TailNumber = ?" : ""}`
+  ).run(...(tail ? [tail] : []));
+}
 
 function withdrawEnded(db: Database, now: number, tail?: string): string[] {
   const one = tail ? "AND sp.TailNumber = ?" : "";
