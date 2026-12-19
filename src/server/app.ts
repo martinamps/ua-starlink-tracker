@@ -4729,9 +4729,19 @@ function withOnboardBanner(
   status = 200
 ): React.ReactElement {
   if (status !== 200 || !isPassengerVerifyAudience(ctx.onStarlinkIp, ctx.site.scope)) return page;
+  // Read only past the audience check, so no other visitor's page waits on it.
+  const cfg = tenantConfig(ctx.tenant);
+  const speed =
+    cfg && ctx.speedFigures
+      ? {
+          airline: cfg.shortName,
+          progress: ctx.speedFigures.progress(cfg.code),
+          figure: ctx.speedFigures.forAirline(cfg.code),
+        }
+      : undefined;
   return React.createElement(
     ShellBanner.Provider,
-    { value: React.createElement(PassengerBanner, { site: ctx.site }) },
+    { value: React.createElement(PassengerBanner, { site: ctx.site, speed }) },
     page
   );
 }
@@ -7244,8 +7254,8 @@ function plannerPopularRoutes(ctx: RequestContext): RoutePair[] {
   return plannerLists(ctx).routes;
 }
 
-/** The home warm's rebuild of the list, so neither United's home (its From/To
- * search) nor the bare planner page meets it expired. */
+/** The home warm's rebuild of the list, so neither a home with a From/To
+ * search nor the bare planner page meets it expired. */
 function warmPlannerPopularRoutes(
   getReader: RequestContext["getReader"],
   site: SiteConfig,

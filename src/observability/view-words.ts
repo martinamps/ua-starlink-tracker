@@ -149,11 +149,13 @@ export type HangarReplayAction = (typeof HANGAR_REPLAY_ACTIONS)[number];
  * half a screen. Focus over view is how many start a flight check, typed over
  * focus how many have a number to give, sent over typed how many finish, and
  * down over view how many read past the first screen. On a homepage with a
- * route search under the flight form (#home-route-search, United's),
+ * route search under the flight form (#home-route-search, United's and Alaska's),
  * `routefocus` is either of its airport boxes taken up and `routesent` that
  * form sent with both boxes filled: a try, counted before the airport names
  * are read, so it includes a search that stops on a box needing a choice or
- * a name we can't place. Searches that reach the planner are `plan.view`'s
+ * a name we can't place. `routedated` is such a send with a day picked
+ * under the boxes, so its plan arrives dated: route_sent less route_dated is
+ * the undated sends. Searches that reach the planner are `plan.view`'s
  * `via:link`. The second word of each pair is its `action` tag. A third
  * word, the visit's arrival (HOME_ARRIVALS), follows the screen width.
  */
@@ -165,6 +167,7 @@ export const HOME_STEP_WORDS = {
   homedown: "scrolled",
   routefocus: "route_focused",
   routesent: "route_sent",
+  routedated: "route_dated",
 } as const;
 export type HomeStepWord = keyof typeof HOME_STEP_WORDS;
 export type HomeStep = (typeof HOME_STEP_WORDS)[HomeStepWord];

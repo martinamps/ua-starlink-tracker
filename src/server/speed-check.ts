@@ -204,6 +204,9 @@ export const SPEED_UNPLACED_DISCLOSURE: Record<string, string | null> = {
 
 export const SPEED_CHECK_PRIVACY_NOTE = `A speed check keeps ${DISCLOSED.speeds}, ${DISCLOSED.hour}, ${DISCLOSED.airline}, ${DISCLOSED.plane}, ${DISCLOSED.range}, and ${DISCLOSED.device}. Never your address or anything else about your browser. ${DISCLOSED.held}.`;
 
+/** The privacy note's gist, beside the button; the note itself is a tap away. */
+export const SPEED_CHECK_KEEPS = "It never keeps your address.";
+
 /** What the button does, said beside it before anyone taps. */
 export const SPEED_CHECK_WHAT = `It runs only when you tap. It downloads about ${SPEED_PAYLOAD_BYTES / (1024 * 1024)} MB from our server and times ${SPEED_PINGS} small requests, in about ten seconds.`;
 
@@ -517,11 +520,22 @@ export function speedFigure(stats: SpeedStats | null, min: number): SpeedFigure 
   };
 }
 
+/** How far the airline's checks are toward its gates, figure or not. */
+export interface SpeedProgress {
+  samples: number;
+  planes: number;
+  days: number;
+}
+
 export interface SpeedFigures {
   /** One aircraft type's figure (a normalizeAircraftType family), or null. */
   forType(airline: string, family: string): SpeedFigure | null;
   /** The whole airline's, or null. */
   forAirline(airline: string): SpeedFigure | null;
+  /** The airline's counted checks in the window, below the gates too: what
+   * the onboard box shows a passenger before the figure exists. Null where
+   * the table can't be read. */
+  progress(airline: string): SpeedProgress | null;
 }
 
 /** Read through a ten-minute memo; a database without the table (a snapshot
@@ -537,9 +551,20 @@ export function createSpeedFigures(db: Database, now: () => number = Date.now): 
         return null;
       }
     });
+  const counts = memo<SpeedProgress | null>({ ttlSec: 600, maxEntries: 20 });
   return {
     forType: (airline, family) => read(`${airline}:${family}`, airline, TYPE_MIN_SAMPLES, family),
     forAirline: (airline) => read(airline, airline, FLEET_MIN_SAMPLES),
+    progress: (airline) =>
+      counts(airline, () => {
+        try {
+          const since = Math.floor(now() / 1000) - SPEED_WINDOW_DAYS * 86400;
+          const s = speedStats(db, airline, since);
+          return { samples: s?.samples ?? 0, planes: s?.planes ?? 0, days: s?.days ?? 0 };
+        } catch {
+          return null;
+        }
+      }),
   };
 }
 

@@ -970,6 +970,62 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "counts sent by a browser", () =>
       }
     );
 
+    flow("a route search sent with a day picked is also route_dated", async () => {
+      const t = await open("united", "/", { touch: true });
+      try {
+        const search = t.page.locator("#home-route-search");
+        await t.page.locator("#home-route-origin").scrollIntoViewIfNeeded();
+        await t.page.locator("#home-route-origin").fill("DEN");
+        await t.page.locator("#home-route-destination").fill("ORD");
+        await search.getByRole("button", { name: "Tomorrow" }).tap();
+        const day = await t.page.locator("#home-route-date").inputValue();
+        expect(day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+        await Promise.all([
+          t.page.waitForURL(/\/route-planner\?/),
+          search.locator('[type="submit"]').tap(),
+        ]);
+        await settle(t.page);
+        expect(steps().filter((s) => s.action.startsWith("route_"))).toEqual([
+          step("united", "route_focused", "narrow"),
+          step("united", "route_sent", "narrow"),
+          step("united", "route_dated", "narrow"),
+        ]);
+        expect(new URL(t.page.url()).searchParams.get("date")).toBe(day);
+      } finally {
+        await t.close();
+      }
+    });
+
+    // Alaska's search counts under Alaska, so a read tells its sends from
+    // United's; its plan lands as a link, where the planner's own form (the
+    // text link's way before the search) counts as a form.
+    flow("Alaska's route search counts its steps and its plan under Alaska", async () => {
+      const t = await open("alaska", "/", { touch: true });
+      try {
+        const search = t.page.locator("#home-route-search");
+        await t.page.locator("#home-route-origin").scrollIntoViewIfNeeded();
+        await t.page.locator("#home-route-origin").tap();
+        await t.page.locator("#home-route-origin").fill("SEA");
+        await t.page.locator("#home-route-destination").fill("SFO");
+        await search.getByRole("button", { name: "Tomorrow" }).tap();
+        await Promise.all([
+          t.page.waitForURL(/\/route-planner\?/),
+          search.locator('[type="submit"]').tap(),
+        ]);
+        await t.page.waitForLoadState("load");
+        await settle(t.page);
+        expect(steps()).toEqual([
+          step("alaska", "shown", "narrow"),
+          step("alaska", "route_focused", "narrow"),
+          step("alaska", "route_sent", "narrow"),
+          step("alaska", "route_dated", "narrow"),
+        ]);
+        expect(plans()).toEqual([{ airline: "alaska", via: "link", found: "found" }]);
+      } finally {
+        await t.close();
+      }
+    });
+
     flow("a browser that says a program drives it sends no step", async () => {
       const t = await open("united", "/", { by: driven });
       try {
