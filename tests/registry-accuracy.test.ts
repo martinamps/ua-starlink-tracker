@@ -158,6 +158,7 @@ describe("bodyClassOf", () => {
     E190: "regional",
     "ERJ-145": "regional",
     "CRJ-200": "regional",
+    "CRJ-450": "regional",
     "CRJ-550": "regional",
     "CRJ-700": "regional",
   };
