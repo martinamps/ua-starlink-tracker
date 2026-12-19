@@ -37,6 +37,9 @@ export interface AircraftPageDef {
   /** Serve only with a tagged dated fact or a confirmed tail: where the airline
    * publishes no per-tail status, an unconfirmed type has nothing true to say. */
   requiresSourcedFact?: boolean;
+  /** Aliases that name a part of the type with its own section on the page,
+   * mapped to that section's id: the find box and the alias URL land on it. */
+  sectionAliases?: Readonly<Record<string, string>>;
 }
 
 export const MIN_TYPE_TAILS = 5;
@@ -69,7 +72,10 @@ export const AIRCRAFT_PAGES: Record<AircraftPageTenant, readonly AircraftPageDef
       family: "A321",
       name: "Airbus A321neo",
       short: "A321neo",
-      aliases: ["a321", "a321-neo", "airbus-a321neo", "a321xlr", "a21n"],
+      // "coastliner": United's own name for a subfleet of these planes
+      // (announced-subfleets.ts), answered in its own section of this page.
+      aliases: ["a321", "a321-neo", "airbus-a321neo", "a321xlr", "a21n", "coastliner"],
+      sectionAliases: { coastliner: "coastliner" },
       variants: [
         { label: "A321XLR", match: /XLR/i },
         { label: "A321neo", match: /A321/i },
@@ -257,6 +263,15 @@ export function resolveAircraftSlug(
   if (exact) return { def: exact, redirect: segment !== exact.slug };
   const aliased = pages.find((d) => d.aliases.includes(lower));
   return aliased ? { def: aliased, redirect: true } : null;
+}
+
+/** "#coastliner" where a typed name is an alias for a section of the page
+ * (AircraftPageDef.sectionAliases), "" otherwise: the fragment to land on. */
+export function aliasFragment(def: AircraftPageDef, typed: string): string {
+  const key = typed.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const id =
+    def.sectionAliases && Object.hasOwn(def.sectionAliases, key) ? def.sectionAliases[key] : null;
+  return id ? `#${id}` : "";
 }
 
 /** Names that the aliases leave out because they mean two types (see the
@@ -1000,15 +1015,55 @@ export function datedSnippet(
   typeName: string,
   shortForms: readonly SentenceForms[] = []
 ): string | null {
+  const undated = (text: string) => sheetUndatedOn(text, day);
+  const kept = wholeSentences(
+    undated(`As of ${day}, ${lowerFirst(answer)}`),
+    max,
+    shortForms.map((forms) => forms.map(undated))
+  );
+  if (kept === null || !kept.includes(typeName)) return null;
+  return kept.length + TYPE_INVITATION.length <= max ? `${kept}${TYPE_INVITATION}` : kept;
+}
+
+/** `text` with the sheet's day left out where it is `day`: behind "As of
+ * <day>", "… progress sheet (updated Dec 19, 2026)" says the day twice. */
+export function sheetUndatedOn(text: string, day: string): string {
+  return text.replaceAll(` (updated ${day})`, "").replaceAll(` (fetched ${day})`, "");
+}
+
+/** As many of `text`'s sentences, in order, as fit `max` whole, each in the
+ * longest of its `shortForms` that leaves room (`fitted`). Null when not even
+ * the first fits. */
+function wholeSentences(
+  text: string,
+  max: number,
+  shortForms: readonly SentenceForms[]
+): string | null {
   const shorter = new Map(shortForms.map((forms) => [forms[0], forms]));
-  const sentences = `As of ${day}, ${lowerFirst(answer)}`
+  const sentences = text
     .split(/(?<=[.!?])\s+(?=[A-Z0-9])/)
     .map((sentence): SentenceForms => shorter.get(sentence) ?? [sentence]);
   let kept: string | null = null;
   for (let n = sentences.length; n > 0 && kept === null; n--) {
     kept = fitted(sentences.slice(0, n), max);
   }
-  if (kept === null || !kept.includes(typeName)) return null;
+  return kept;
+}
+
+/**
+ * The share card's text: the answer whole, then the invitation if it fits,
+ * as the undated description reads when it fits `max`. Past `max` it is cut
+ * by the sentence, a long one taking a shorter form first, as the snippet is
+ * (`datedSnippet`): a cut at a word could end inside the sheet's day
+ * ("(updated Dec…"). Null when not even the first sentence fits.
+ */
+export function shareCardText(
+  answer: string,
+  max: number,
+  shortForms: readonly SentenceForms[] = []
+): string | null {
+  const kept = wholeSentences(answer, max, shortForms);
+  if (kept === null) return null;
   return kept.length + TYPE_INVITATION.length <= max ? `${kept}${TYPE_INVITATION}` : kept;
 }
 

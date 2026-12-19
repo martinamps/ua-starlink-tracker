@@ -1434,9 +1434,14 @@ async function unmatchedLegText(
       localDate(h) !== date
   );
   const pred = verdict.pred;
+  // A figure one leg's own departures priced is that leg's, not the number's.
+  const priced = leg.pricedLeg;
+  const source = priced
+    ? `the ${priced.origin} → ${priced.destination} leg's history`
+    : `${fn}'s history`;
   const estimate =
     pred.n_observations > 0
-      ? `For your ${asked} departing on ${date} we hold nothing to answer from; ${fn}'s history puts it at ${flightPct(pred.probability, pred.n_observations)} Starlink probability (${pred.n_observations} historical obs).`
+      ? `For your ${asked} departing on ${date} we hold nothing to answer from; ${source} puts it at ${flightPct(pred.probability, pred.n_observations)} Starlink probability (${pred.n_observations} historical obs).`
       : `For your ${asked} departing on ${date} we hold nothing to answer from and no flight history, so we can't say whether it has Starlink.`;
   return [
     `**${fn} on ${date}**: leg unmatched. We hold no ${asked} for ${fn} departing on ${date}.`,
@@ -1693,7 +1698,17 @@ export async function renderCheckFlightVerdict(
           liveAssignments: opts.liveLookup !== false,
           lookedUp: lookupAnswerBehind(opts.lookedUp),
         });
-        const alt = buildAlternativesBlock(cfg, reader, routes, mid, {
+        // A figure one leg priced is that leg's: on a through flight's other
+        // legs the person's row would print it for a leg it doesn't describe.
+        const priced = verdict.leg?.pricedLeg;
+        const legRoutes = priced
+          ? [
+              routes.find(
+                (r) => r.origin === priced.origin && r.destination === priced.destination
+              ) ?? priced,
+            ]
+          : routes;
+        const alt = buildAlternativesBlock(cfg, reader, legRoutes, mid, {
           flightNumber: normalized,
           probability: pred.probability,
           tracked: pred.n_observations,

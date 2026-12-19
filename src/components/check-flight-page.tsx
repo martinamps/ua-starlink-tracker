@@ -388,8 +388,8 @@ export default function CheckFlightPage({
   const viewMiss: RouteLineMiss | undefined =
     viewKind === "no" || viewKind === "likely" ? (flown ? "flown" : answer?.routeMiss) : undefined;
 
-  // Beside an answer, not an error: the reader who just checked a flight is the
-  // one who next searches Google Flights.
+  // Beside an answer, not an error: the reader who just checked one flight is
+  // the one who next searches Google Flights, where the extension marks them all.
   const extensionLine = !!answer && !flown && !dated?.body.error && offersExtensionLine(site);
 
   const accuracyCopy =
@@ -606,13 +606,13 @@ export default function CheckFlightPage({
             // biome-ignore lint/security/noDangerouslySetInnerHtml: renderFlightAnswer escapes every value
             dangerouslySetInnerHTML={{ __html: answer.html }}
           />
-          {extensionLine && <ExtensionLine />}
           {firmAnswerShown && score && (
             <>
               {" "}
               <FlightScoreLine figures={score} />
             </>
           )}
+          {extensionLine && <ExtensionLine />}
         </Section>
       )}
       {/* A forecast's departures sit straight under it on a wider screen. On a
