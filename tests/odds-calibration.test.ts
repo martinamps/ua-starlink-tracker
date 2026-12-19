@@ -6,13 +6,17 @@ import { DAY_SEC, unixNow } from "../src/database/sql/windows";
 import { installChance, projectOdds } from "../src/outlook/odds-ahead";
 import {
   type LegDraw,
+  NUMBER_POOL_NEAR_DAYS,
   SWAP_POOL_NEAR_DAYS,
+  SWAP_POOL_WEIGHT,
   legEstimate,
+  numberPoolWeight,
   swapPoolWeight,
 } from "../src/scripts/leg-estimate";
 import {
   AHEAD_ARMS,
   CALIBRATION_HORIZONS,
+  NEAR_POOL_WEIGHTS,
   SHARED_HORIZONS,
   SHARED_POOL_WEIGHTS,
   type ScoredDeparture,
@@ -24,6 +28,7 @@ import {
   formatCoverageLines,
   formatLabelLine,
   formatLeakLines,
+  formatNearPoolLines,
   formatSharedLines,
   formatSplitLines,
   formatTypeLine,
@@ -428,14 +433,29 @@ describe("odds calibration: the replay", () => {
     expect(run.types.map((t) => t.family)).toEqual(CALIBRATION_HORIZONS.map(() => "B737-MAX9"));
     for (const t of run.types) expect(t.all).toEqual(all(t.horizon));
 
-    // Through a week the pool keeps its weight; further out it weighs more,
-    // so figures off their pool move.
+    // A number's own figure leans on its pool less a few days out, as much at
+    // a week, and more further out, so figures off their pool move but at a week.
     for (const d of run.departures) {
-      if (d.horizon <= SWAP_POOL_NEAR_DAYS) expect(d.projected).toBe(d.fixed);
+      if (d.horizon === SWAP_POOL_NEAR_DAYS) expect(d.projected).toBe(d.fixed);
     }
-    expect(
-      run.departures.some((d) => d.horizon > SWAP_POOL_NEAR_DAYS && d.projected !== d.fixed)
-    ).toBe(true);
+    for (const h of [NUMBER_POOL_NEAR_DAYS, 14]) {
+      expect(run.departures.some((d) => d.horizon === h && d.projected !== d.fixed)).toBe(true);
+    }
+    // The near-pool arms: the number path's dated figure at each weight, the
+    // served weight's arm the served figure.
+    for (const d of run.departures) {
+      expect(d.nearPoolArms).toHaveLength(NEAR_POOL_WEIGHTS.length);
+      const i = NEAR_POOL_WEIGHTS.indexOf(SWAP_POOL_WEIGHT);
+      if (d.horizon === SWAP_POOL_NEAR_DAYS) expect(d.nearPoolArms[i]).toBeCloseTo(d.projected, 12);
+      expect(d.nearPoolArms[i]).toBeCloseTo(d.fixed, 12);
+    }
+    const near = formatNearPoolLines("UA", run.departures);
+    for (const h of CALIBRATION_HORIZONS) {
+      for (const weight of ["served", ...NEAR_POOL_WEIGHTS.map((w) => w.toFixed(1))]) {
+        const head = `odds-calibration-near-pool UA mainline ${h}d all path=number weight=${weight} n=${14 * FLIGHTS} `;
+        expect(near.filter((l) => l.startsWith(head))).toHaveLength(1);
+      }
+    }
     // The ahead lines: each arm's own figure, one line for all per days ahead.
     const ahead = formatAheadLines("UA", run.departures);
     for (const arm of AHEAD_ARMS) {
@@ -479,8 +499,9 @@ describe("odds calibration: the replay", () => {
       expect(d.fixed).toBeLessThanOrEqual(1);
       expect(d.projected).toBeGreaterThanOrEqual(0);
       expect(d.projected).toBeLessThanOrEqual(1);
-      // Through a week the pool keeps its weight: the two arms are one.
-      if (d.horizon <= SWAP_POOL_NEAR_DAYS) expect(d.projected).toBe(d.fixed);
+      // At a week the pool keeps its weight on every path: the two arms are one.
+      if (d.horizon === SWAP_POOL_NEAR_DAYS) expect(d.projected).toBe(d.fixed);
+      if (d.path !== "number") expect(d.nearPoolArms).toHaveLength(0);
     }
   });
 });
@@ -721,6 +742,45 @@ describe("odds calibration: the log lines", () => {
     ]);
   });
 
+  test("the near-pool lines band the number path's dated figure at each weight on its own figure", () => {
+    const departure = (over: Partial<ScoredDeparture>): ScoredDeparture =>
+      ({
+        flightNumber: "UA1",
+        subfleet: "mainline",
+        family: "B737-800",
+        horizon: 3,
+        shown: 0.3,
+        projected: 0.25,
+        flown: 0,
+        path: "number",
+        nearPoolArms: [0.05, 0.1, 0.15, 0.2, 0.3],
+        ...over,
+      }) as ScoredDeparture;
+    const lines = formatNearPoolLines("UA", [
+      departure({}),
+      departure({ flown: 1, nearPoolArms: [0.5, 0.55, 0.6, 0.65, 0.7], projected: 0.62 }),
+      // Off the number path, or not mainline: no line.
+      departure({ path: "leg", nearPoolArms: [] }),
+      departure({ subfleet: "express" }),
+    ]);
+    expect(lines.filter((l) => / all /.test(l))).toHaveLength(1 + NEAR_POOL_WEIGHTS.length);
+    expect(lines.every((l) => l.startsWith("odds-calibration-near-pool UA mainline 3d "))).toBe(
+      true
+    );
+    expect(lines).toContain(
+      "odds-calibration-near-pool UA mainline 3d 20-40% path=number weight=served n=1 shown=25.0% flown=0.0% gap=-25.0pt"
+    );
+    expect(lines).toContain(
+      "odds-calibration-near-pool UA mainline 3d 0-20% path=number weight=0.0 n=1 shown=5.0% flown=0.0% gap=-5.0pt"
+    );
+    expect(lines).toContain(
+      "odds-calibration-near-pool UA mainline 3d all path=number weight=0.0 n=2 shown=27.5% flown=50.0% gap=+22.5pt brier=0.1263"
+    );
+    expect(lines).toContain(
+      "odds-calibration-near-pool UA mainline 3d 60-80% path=number weight=0.4 n=1 shown=70.0% flown=100.0% gap=+30.0pt"
+    );
+  });
+
   test("the leak lines split each path by the log at the ask, by band, and by the run's week beside it", () => {
     const departure = (
       path: ScoredDeparture["path"],
@@ -874,13 +934,24 @@ describe("odds calibration: the same departure days at every horizon", () => {
 
   test("a pool arm at the served weight is the served dated figure", () => {
     const { db, now, today } = seeded();
-    const odds = oddsReplay(createReaderFactory(db)("UA"), now).at(today - 10 * DAY_SEC)("UA100");
+    for (let d = 30; d >= 8; d--) logLeg(db, "flown_assignments", today, d);
+    for (let d = 7; d >= 1; d--) logLeg(db, "flight_assignment_log", today, d);
+    const at = oddsReplay(createReaderFactory(db)("UA"), now).at(today - 10 * DAY_SEC);
+    const odds = at("UA101");
+    expect(odds.path).toBe("number");
     expect(odds.pools).not.toBeNull();
     const share = new Map([["B737-MAX9", 0.5]]);
     const chance = new Map([["B737-MAX9", 0.1]]);
-    for (const days of [0, 3, 7, 10, 14, 21]) {
-      expect(pooledAt(odds, share, chance, swapPoolWeight(days))).toBeCloseTo(
+    // The number's own figure at numberPoolWeight, a leg's at swapPoolWeight.
+    const leg = at("UA100");
+    expect(leg.path).toBe("leg");
+    for (const days of [0, 2, 3, 5, 7, 10, 14, 21]) {
+      expect(pooledAt(odds, share, chance, numberPoolWeight(days))).toBeCloseTo(
         projectedOdds(odds.pred, odds.families, share, chance, odds.pools, days),
+        12
+      );
+      expect(pooledAt(leg, share, chance, swapPoolWeight(days))).toBeCloseTo(
+        projectedOdds(leg.pred, leg.families, share, chance, leg.pools, days),
         12
       );
     }

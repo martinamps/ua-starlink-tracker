@@ -2018,7 +2018,7 @@ export function getRecentShopExits(db: Database, airline: string, now = unixNow(
 /**
  * United planes our flight data saw leave a Starlink fit line that no list
  * names: no starlink_planes row of any source, so neither the community
- * sheet nor our count. Only a ferry (UA3850-UA3899) out of a line and type
+ * sheet nor our count. Only a ferry (UA3850-UA3918) out of a line and type
  * whose exits count a listing (SHOP_EXIT_LINES), so a jet repositioning out
  * of an unmeasured shop, or a Wichita 737-900, is never shown on a guess. A
  * withdrawn ferry never left. Shown from the first sighting until five days

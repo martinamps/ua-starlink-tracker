@@ -73,6 +73,7 @@ import { homeHeadline } from "../components/home/headline";
 import { allConfirmed, shownJoint } from "../components/itinerary-odds";
 import { speedAnswer } from "../components/speed-answer";
 import {
+  approxProb,
   approxShare as approxShareLabel,
   bandLabel,
   pct as pctLabel,
@@ -131,7 +132,12 @@ import { isPassengerVerifyAudience } from "../server/passenger-detect";
 import { jsonRpc, mcpMethodNotAllowed } from "../server/respond";
 import type { SpeedFigures } from "../server/speed-check";
 import { AIRPORT_COORDS } from "../utils/airport-geo";
-import { airportLocalDate, airportTimezone, matchesLocalDate } from "../utils/airport-tz";
+import {
+  THROUGH_SPAN_SEC,
+  airportLocalDate,
+  airportTimezone,
+  matchesLocalDate,
+} from "../utils/airport-tz";
 import { debug, error as logError } from "../utils/logger";
 import { isAirportCode, toolCell } from "../utils/outside-text";
 import { denominatorIsPublishable } from "../utils/share-cards";
@@ -1093,6 +1099,15 @@ function datedAs(
   return { date, line: dateReadNote(read.sent, date, how) };
 }
 
+/**
+ * check_flight's reads on this host with no live lookup made. The hub makes
+ * none anyway: the schedule, then what earlier lookups logged. An airline's
+ * site reads its schedule, then the no its last lookup logged where it would
+ * look up live.
+ */
+const storedDayDeps = (hostReader: ScopedReader): ResolveDeps =>
+  hostReader.scope === "ALL" ? { lookupTail: null, storedNo: true } : { loggedLookup: true };
+
 async function toolCheckFlight(
   hostReader: ScopedReader,
   getReader: GetReader,
@@ -1103,7 +1118,8 @@ async function toolCheckFlight(
     destination?: unknown;
     aircraft_type?: unknown;
   },
-  opts: { undated?: boolean } = {}
+  /** stored: no live lookup on any host (storedDayDeps). */
+  opts: { undated?: boolean; stored?: boolean } = {}
 ): Promise<ToolResult> {
   const flightNumber =
     typeof args.flight_number === "string" ? toolFlightInput(args.flight_number) : "";
@@ -1146,8 +1162,9 @@ async function toolCheckFlight(
   );
   noteDateLine(dateLine);
   // The hub never does FR24 reverse lookups — same gate as hub REST
-  // /api/check-flight and /api/check-any-flight (lookupTail: null), so the
-  // same flight+date can't get contradictory verdicts by protocol.
+  // /api/check-flight and /api/check-any-flight (lookupTail: null, reading
+  // back a logged no: storedNo), so the same flight+date can't get
+  // contradictory verdicts by protocol.
   // The lookup's own legs, kept as the core fetches them: an estimate's
   // verdict carries none, and the text must not price a flight whose aircraft
   // it can name. Only a flight-history airline answers with an estimate.
@@ -1155,20 +1172,22 @@ async function toolCheckFlight(
   const baseDeps: ResolveDeps | undefined =
     hostReader.scope === "ALL"
       ? {
-          lookupTail: null,
+          ...storedDayDeps(hostReader),
           // Read only for an airline answered by its statement on one type.
           ...(cfg.statementRule?.by === "type"
             ? { aircraftType: aircraftTypeText(args.aircraft_type) }
             : {}),
         }
-      : cfg.flightHistoryModel
-        ? {
-            lookupTail: async (...asked) => {
-              lookedUp.legs = await lookupFlightTailVerdict(...asked);
-              return lookedUp.legs;
-            },
-          }
-        : undefined;
+      : opts.stored
+        ? storedDayDeps(hostReader)
+        : cfg.flightHistoryModel
+          ? {
+              lookupTail: async (...asked) => {
+                lookedUp.legs = await lookupFlightTailVerdict(...asked);
+                return lookedUp.legs;
+              },
+            }
+          : undefined;
   const verdict = await resolveFlightVerdict(
     cfg,
     reader,
@@ -1230,7 +1249,7 @@ async function toolCheckFlight(
   const result = legText
     ? textResult(legText)
     : await renderCheckFlightVerdict(cfg, reader, verdict, date, {
-        ...opts,
+        undated: opts.undated,
         liveLookup: hostReader.scope !== "ALL",
         lookedUp: lookedUp.legs,
       });
@@ -2341,6 +2360,45 @@ function formatHubRouteComparison(
   );
 }
 
+/**
+ * check_flight's answer on this host when it names the flight's aircraft on
+ * `date` (Yes, Likely yes or No) from what we store, with no live lookup made
+ * (storedDayDeps); null otherwise. The rows first: a number with no schedule
+ * or log row that day names none (getHeldFlightNumbers' rows, read for this
+ * number alone), and skips the verdict.
+ */
+async function namedWithoutLookup(
+  hostReader: ScopedReader,
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  date: string
+): Promise<Extract<FlightVerdict, { kind: "scheduled" | "scheduled_no" | "fr24_no" }> | null> {
+  const window = flightDateWindow(date);
+  if (!window) return null;
+  const variants = buildAirlineFlightNumberVariants(cfg, flightNumber);
+  const end = window.queryEnd + THROUGH_SPAN_SEC;
+  if (
+    reader.getFlightAssignments(variants, window.queryStart, end).length === 0 &&
+    reader.getAssignmentHistory(variants, date).length === 0 &&
+    reader.getListedSightings(variants, window.queryStart, end).length === 0
+  ) {
+    return null;
+  }
+  const verdict = await resolveFlightVerdict(
+    cfg,
+    reader,
+    flightNumber,
+    date,
+    storedDayDeps(hostReader)
+  );
+  return verdict.kind === "scheduled" ||
+    verdict.kind === "scheduled_no" ||
+    verdict.kind === "fr24_no"
+    ? verdict
+    : null;
+}
+
 async function toolPredictFlightStarlink(
   hostReader: ScopedReader,
   getReader: GetReader,
@@ -2399,6 +2457,40 @@ async function toolPredictFlightStarlink(
       formatCarrierPrediction(cfg, reader, forPredict, givenDate || null),
       livePage
     );
+  }
+
+  // We already hold the asked day's aircraft: that plane is the answer, not
+  // the number's past planes (a CRJ450 route's "no odds until assigned" note
+  // once answered a flight whose CRJ450 was assigned), and odds beside
+  // check_flight's firm answer contradict it. A schedule row is answered as
+  // check_flight answers it, its swap lookup included. A day only the log
+  // names is read back on an airline's site, where check_flight would look up
+  // live: an odds ask makes no lookup of its own, and says when ours was made.
+  const named = givenDate
+    ? await namedWithoutLookup(hostReader, cfg, reader, forPredict, givenDate)
+    : null;
+  if (named) {
+    // When the lookup that logged the read-back no was made.
+    const readBackAt =
+      named.kind === "fr24_no" && hostReader.scope !== "ALL" ? named.storedAsOf : undefined;
+    const day = await toolCheckFlight(
+      hostReader,
+      getReader,
+      { flight_number: forPredict, date: givenDate },
+      { stored: readBackAt !== undefined }
+    );
+    const lead =
+      readBackAt !== undefined
+        ? `our last live check of this flight, at ${new Date(readBackAt * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC, named its aircraft, so this is that day's answer from that check.`
+        : "the aircraft is already assigned, so this is that day's answer, as check_flight gives it.";
+    const first = day.content[0];
+    if (!day.isError && first) {
+      day.content[0] = {
+        ...first,
+        text: `**${forPredict}** on ${givenDate}: ${lead}\n\n${first.text}`,
+      };
+    }
+    return day;
   }
 
   // A date two or more days out counts the installs expected by then, as
@@ -3256,8 +3348,9 @@ export function approxFleetPct(p: number): string {
   return p > 0 ? approxShareLabel(p) : "0%";
 }
 
-/** A flight's number: odds once it has history, its fleet's share until then. */
-const flightPct = (p: number, tracked: number) => (tracked > 0 ? approxPct(p) : approxFleetPct(p));
+/** A flight's number: odds once it has history, its fleet's share until then.
+ * Odds take listedPct's edges, so the page's ">99%" is never a "~100%" here. */
+const flightPct = (p: number, tracked: number) => (tracked > 0 ? approxProb(p) : approxFleetPct(p));
 
 /** flightPct with no "~", for a planner leg or a listed flight: the percent
  * the flight's own answer prints, so one flight never carries two numbers.

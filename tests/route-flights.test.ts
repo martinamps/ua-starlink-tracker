@@ -230,12 +230,12 @@ describe("route page", () => {
   });
 
   test("airline homepages lead into the planner; the hub does not", async () => {
-    // United's has the route search (tests/home-route-search.test.ts); the others the link.
+    // United's and Alaska's have the route search (tests/home-route-search.test.ts).
     const home = await (await page("/")).text();
     expect(home).toContain('id="home-route-search"');
     const alaska = await (await page("/", AS_HOST)).text();
-    expect(alaska).toContain('id="home-route-board-link"');
-    expect(alaska).toContain("Or see which flights on a route have Starlink →");
+    expect(alaska).toContain('id="home-route-search"');
+    expect(alaska).not.toContain('id="home-route-board-link"');
     const hub = await (await page("/", HUB)).text();
     expect(hub).not.toContain('id="home-route-board-link"');
     expect(hub).not.toContain('id="home-route-search"');
