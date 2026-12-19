@@ -421,6 +421,7 @@ import {
   PERMALINK_STALE_NOTE_DAYS,
   ROUTE_AIRPORT_RE,
 } from "../database/database";
+import { type InstallDays, installDaysOnPage } from "../database/install-days";
 import { contradictingWifi, foundDay } from "../database/sql/equipped";
 import { unixNow } from "../database/sql/windows";
 import {
@@ -4015,6 +4016,17 @@ function servedIso(iso: string, nowMs: number): string {
 function recentInstallCap(scope: SiteConfig["scope"], limit: number): number | undefined {
   if (scope !== "ALL") return undefined;
   return Math.max(1, Math.ceil(limit / Math.max(1, publicAirlines().length)));
+}
+
+/** The log's day counts for the "since your last visit" line, wherever this
+ * host serves /newly-equipped; counted over the page's own rows and limits. */
+function sinceVisitDays(ctx: RequestContext): InstallDays | null {
+  if (!ctx.site.features.newlyEquippedPage || !hasInstallLog(ctx)) return null;
+  return installDaysOnPage(ctx.reader.getInstallDayCounts(), {
+    limit: LOG_PAGE_LIMIT,
+    perAirlineCap: recentInstallCap(ctx.site.scope, LOG_PAGE_LIMIT),
+    today: new Date().toISOString().slice(0, 10),
+  });
 }
 
 /** Sparse first-flight lookup for a set of installs; keyed by tail. */
@@ -7873,6 +7885,7 @@ function renderFleet(
       search,
       searchValue: rawQuery?.replace(/\s+/g, " ").trim().slice(0, FLEET_QUERY_MAX),
       asOf,
+      sinceVisit: sinceVisitDays(ctx),
     }
   );
 }
@@ -10227,6 +10240,7 @@ const homePage: Handler = async (ctx) => {
         flownAirports: isHub ? hubFlownAirports(ctx.getReader) : undefined,
         programme,
         fleetTypes: homeFleetTypes(ctx),
+        sinceVisit: sinceVisitDays(ctx),
         inAir: content.inAirLine && site.features.fleetPage ? homeInAir(reader) : undefined,
         // The planner's own list, so a city's airports come in one order on both forms.
         routeSearchAirports:

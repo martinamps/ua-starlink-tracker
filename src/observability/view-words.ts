@@ -125,6 +125,18 @@ export type FleetStep = (typeof FLEET_STEP_WORDS)[FleetStepWord];
  * word, then its screen width. "installs narrow" fits the beacon's 16 bytes. */
 export const INSTALL_LOG_WORD = "installs";
 
+/**
+ * The "since your last visit" line's link to the log carries this word as
+ * its fragment (/newly-equipped#since), and the log's view adds it as a third
+ * word ("installs narrow since"), counted as the tag `via:since`. The
+ * page's own request never carries the fragment, and the word says only
+ * that the view came through the line: no date, no visit time, no count,
+ * nothing the browser kept. A view by any other way sends no third
+ * word. "installs narrow since" fits the view beacon's 32 bytes.
+ */
+export const INSTALL_LOG_VIAS = ["since"] as const;
+export type InstallLogVia = (typeof INSTALL_LOG_VIAS)[number];
+
 /** The newly-equipped log's likely list on a screen: the beacon's first word,
  * then the screen width, counted as the log's view with the tag `part:likely`.
  * "loglikely narrow" fits the beacon's 16 bytes. */

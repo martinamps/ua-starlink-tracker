@@ -19,6 +19,7 @@ import {
 } from "../airlines/registry";
 import { oddsBeforeAircraft } from "../api/check-flight-core";
 import type { PopularFlight } from "../database/database";
+import type { InstallDays } from "../database/install-days";
 import type { ProgrammeHeadline } from "../database/roster";
 import type { HomeArrival } from "../observability/view-words";
 import type {
@@ -43,6 +44,7 @@ import { ToolsSection } from "./home/tools";
 import { ClientScriptTag } from "./layout";
 import type { Link } from "./layout";
 import { Eyebrow, LINK, PageHeader, PageShell, Panel, Section, StatInline } from "./layout";
+import { SinceVisitLine } from "./since-visit";
 import { fmt, longDate, pct } from "./ui/format";
 
 interface PageProps {
@@ -92,6 +94,8 @@ interface PageProps {
   /** How this visit arrived, for the count of its first steps
    * (client/view-count.ts watchHomeSteps). */
   arrival?: HomeArrival;
+  /** The log's day counts for the returning reader's line (SinceVisitLine). */
+  sinceVisit?: InstallDays | null;
 }
 
 /** The one ContentStats the homepage body and its FAQPage JSON-LD both render from. */
@@ -255,6 +259,7 @@ export default function Page({
   routeSearchAirports,
   routeSearchServedAirports,
   arrival,
+  sinceVisit,
 }: PageProps) {
   const aircraft = orderedAircraft(starlink, flightsByTail);
   const stats = buildContentStats({
@@ -339,6 +344,7 @@ export default function Page({
           }
         />
         {inAir && <HomeInAir data={inAir} />}
+        <SinceVisitLine days={sinceVisit} className="mt-3 text-center" />
       </PageHeader>
 
       <content.Hero
