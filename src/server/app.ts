@@ -383,7 +383,7 @@ import {
   routeOutlookView as buildRouteOutlookView,
   hasTypeOutlook,
 } from "../components/outlook-copy";
-import Page, { buildContentStats } from "../components/page";
+import Page, { buildContentStats, widebodyCount } from "../components/page";
 import { pageStamp } from "../components/page-stamp";
 import { PassengerBanner } from "../components/passenger-banner";
 import { bestOddsRow, upcomingStarlink } from "../components/route-flights-copy";
@@ -10010,6 +10010,7 @@ const homePage: Handler = async (ctx) => {
     lastUpdated,
     perAirline: isHub ? perAirlineStats : undefined,
     programme,
+    widebody: widebodyCount(homeFleetTypes(ctx)),
   });
 
   const template = await getHtmlTemplate();
