@@ -6100,9 +6100,11 @@ export interface ReplayedOdds {
    * departure the sweep saw it fly, on any route, with no United.com check
    * among them, and that figure before the swap pool. Scored beside the
    * served figure, never served. Null on the other paths, and where fewer
-   * than LEG_MIN_DRAWS departures carry it.
+   * than LEG_MIN_DRAWS departures carry it. `families` are its draws' by
+   * weight, as the pool mixed them, so the replay can project it like a dated
+   * answer.
    */
-  asLeg: { probability: number; raw: number } | null;
+  asLeg: { probability: number; raw: number; families: Map<string, number> } | null;
 }
 
 export interface OddsReplay {
@@ -6333,15 +6335,13 @@ export function oddsReplay(
         }
         const pred = predict(flightNumber);
         const path = pred.method === "flight_history_smoothed" ? "number" : "cold";
+        const ownDraws =
+          path === "number"
+            ? numberAsLegDraws(adsbByFlight.get(flightNumber) ?? [], fleet, flightNumber, asOf)
+            : [];
         const own =
           path === "number"
-            ? pricedLeg(
-                fleet,
-                numberAsLegDraws(adsbByFlight.get(flightNumber) ?? [], fleet, flightNumber, asOf),
-                flightNumber,
-                asOf,
-                pools?.poolOf ?? null
-              )
+            ? pricedLeg(fleet, ownDraws, flightNumber, asOf, pools?.poolOf ?? null)
             : null;
         return {
           pred,
@@ -6355,7 +6355,11 @@ export function oddsReplay(
           pools,
           asLeg:
             own?.leg?.basis === "leg_history" && own.raw !== null
-              ? { probability: own.leg.probability, raw: own.raw }
+              ? {
+                  probability: own.leg.probability,
+                  raw: own.raw,
+                  families: legDrawFamilies(ownDraws, asOf),
+                }
               : null,
         };
       };

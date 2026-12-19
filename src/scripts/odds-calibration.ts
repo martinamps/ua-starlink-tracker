@@ -6,7 +6,7 @@
  *
  * Each departure the ADS-B sweep saw in the last CALIBRATION_TEST_DAYS is
  * priced as the unscoped answer (predictLegOrFlight) would have priced it at
- * midnight UTC 3, 7, 14 and 21 days before its day, from what was known then,
+ * midnight UTC 2, 3, 7, 14 and 21 days before its day, from what was known then,
  * with each tail's Starlink status as it stood then and the legs the
  * assignment log held then (oddsReplay). An ask whose week the kept log no
  * longer holds whole is left out, and the coverage lines count it. Flown
@@ -68,6 +68,13 @@
  * NEAR_POOL_WEIGHTS and as served (numberPoolWeight), at every days ahead
  * (formatNearPoolLines):
  *   odds-calibration-near-pool UA mainline 3d all path=number weight=0.1 n=5000 shown=12.0% flown=9.0% gap=-3.0pt brier=0.0850
+ * The own lines score the number path's candidate as a dated answer would
+ * serve it (asLegOnDate: projected on its own draws, its pool at
+ * numberPoolWeight) beside the dated figure served, split by whether the
+ * number had a leg in the log at the ask, and once per departure day, so a
+ * gain can be read against its spread from day to day (formatOwnLines):
+ *   odds-calibration-own UA mainline 3d all path=number legs_at_ask=no arm=candidate weight=0.15 n=5300 shown=9.8% flown=8.4% gap=-1.4pt brier=0.0790 priced=5270
+ *   odds-calibration-own-day UA mainline 3d day=2026-12-10 path=number legs_at_ask=no n=390 priced=388 flown=8.2% served=13.1% candidate=9.6% served_brier=0.0890 candidate_brier=0.0800 gain=-0.0090
  * Nothing here reaches a page.
  */
 
@@ -90,7 +97,7 @@ import { type PoolAhead, daysToProject, installChance, projectOdds } from "../ou
 import { type JobHandle, type JobStampStore, startJob } from "../utils/job-runner";
 import { info, error as logError } from "../utils/logger";
 import { sleep } from "../utils/sleep";
-import { LEG_WEIGHTING, SWAP_POOL_WEIGHT } from "./leg-estimate";
+import { LEG_WEIGHTING, SWAP_POOL_WEIGHT, numberPoolWeight } from "./leg-estimate";
 import {
   type OneDayPair,
   type ReplayedOdds,
@@ -101,8 +108,9 @@ import {
   sightingTally,
 } from "./starlink-predictor";
 
-/** Days before the departure's day that the odds are priced. */
-export const CALIBRATION_HORIZONS = [3, 7, 14, 21] as const;
+/** Days before the departure's day that the odds are priced. 2 is the
+ * nearest a dated answer projects (daysToProject). */
+export const CALIBRATION_HORIZONS = [2, 3, 7, 14, 21] as const;
 /** Departure days scored, ending yesterday (UTC). */
 export const CALIBRATION_TEST_DAYS = 14;
 /** Bands of the shown odds, as the share of flights that flew Starlink is read per band. */
@@ -164,6 +172,9 @@ export interface ScoredDeparture {
   asLeg: number | null;
   /** `asLeg` before the swap pool. */
   asLegRaw: number | null;
+  /** `asLeg` as a dated answer would serve it (asLegOnDate); null where
+   * `asLeg` is. Scored in the own lines, never served. */
+  asLegDated: number | null;
   /** The number departed on a pair in the log as it stood at the ask, in the
    * leg window before it: the legs the price read (OddsReplay.loggedPairs at
    * the ask). Always so on the leg paths; on the number path, a leg the ask
@@ -749,6 +760,85 @@ export function formatNearPoolLines(
   return lines;
 }
 
+/** Number-path departures by whether the number had a leg in the log at the
+ * ask (legsAtAsk): all of them, then each side. */
+const LEGS_AT_ASK: ReadonlyArray<readonly [string, (d: ScoredDeparture) => boolean]> = [
+  ["all", () => true],
+  ["yes", (d) => d.legsAtAsk],
+  ["no", (d) => !d.legsAtAsk],
+];
+/** The groups that get a line per departure day: "yes" holds about 2% of the
+ * path, a handful a day, and its own line over all days says what it can. */
+const OWN_DAY_GROUPS = new Set(["all", "no"]);
+
+/**
+ * United mainline departures the number's own history priced, per days
+ * ahead: the dated figure served (`projected`, its pool at numberPoolWeight)
+ * against the candidate as a dated answer would serve it (asLegDated), each
+ * banded and scored on its own figure, all together and split by whether the
+ * number had a leg in the log at the ask. A departure with no candidate keeps
+ * the served figure in the candidate arm (`priced` counts those that have
+ * one). Then one line per departure day with both scores and their
+ * difference (`gain`, candidate minus served: below zero, the candidate
+ * scored better), so a run's gain reads against its spread across days:
+ *   odds-calibration-own UA mainline 3d 0-20% path=number legs_at_ask=all arm=candidate n=4000 shown=7.0% flown=6.0% gap=-1.0pt
+ *   odds-calibration-own UA mainline 3d all path=number legs_at_ask=all arm=served weight=0.15 n=5000 shown=12.0% flown=9.0% gap=-3.0pt brier=0.0850
+ *   odds-calibration-own-day UA mainline 3d day=2026-12-10 path=number legs_at_ask=all n=400 priced=398 flown=8.0% served=13.0% candidate=9.5% served_brier=0.0912 candidate_brier=0.0821 gain=-0.0091
+ */
+export function formatOwnLines(airline: string, departures: readonly ScoredDeparture[]): string[] {
+  const lines: string[] = [];
+  const onPath = departures.filter((d) => d.subfleet === "mainline" && d.path === "number");
+  const candidate = (d: ScoredDeparture) => d.asLegDated ?? d.projected;
+  const arms: Array<[string, (d: ScoredDeparture) => number]> = [
+    ["served", (d) => d.projected],
+    ["candidate", candidate],
+  ];
+  const brier = (ds: readonly ScoredDeparture[], figure: (d: ScoredDeparture) => number) =>
+    mean(ds.map((d) => (figure(d) - d.flown) ** 2));
+  for (const horizon of CALIBRATION_HORIZONS) {
+    const atHorizon = onPath.filter((d) => d.horizon === horizon);
+    if (atHorizon.length === 0) continue;
+    const weight = numberPoolWeight(daysToProject(horizon)).toFixed(2);
+    const head = `odds-calibration-own ${airline} mainline ${horizon}d`;
+    for (const [group, keep] of LEGS_AT_ASK) {
+      const ds = atHorizon.filter(keep);
+      if (ds.length === 0) continue;
+      const priced = ds.filter((d) => d.asLegDated !== null).length;
+      for (const [arm, figure] of arms) {
+        const scored = ds.map((d) => ({ ...d, shown: figure(d), projected: figure(d) }));
+        const body = (c: CalibrationCell) =>
+          `n=${c.n} shown=${pct(c.shown)} flown=${pct(c.flown)} gap=${pts(c.flown - c.shown)}`;
+        const tag = `path=number legs_at_ask=${group} arm=${arm}`;
+        for (const band of CALIBRATION_BANDS.map((lo) => bandLabelOf(lo))) {
+          const inBand = scored.filter((d) => bandLabelOf(d.shown) === band);
+          if (inBand.length) lines.push(`${head} ${band} ${tag} ${body(cellOf(inBand))}`);
+        }
+        const all = summaryOf(scored);
+        const count = arm === "candidate" ? ` priced=${priced}` : "";
+        lines.push(
+          `${head} all ${tag} weight=${weight} ${body(all)} brier=${all.brier.toFixed(4)}${count}`
+        );
+      }
+    }
+    const dayHead = `odds-calibration-own-day ${airline} mainline ${horizon}d`;
+    const days = [...new Set(atHorizon.map((d) => d.day))].sort((a, b) => a - b);
+    for (const [group, keep] of LEGS_AT_ASK) {
+      if (!OWN_DAY_GROUPS.has(group)) continue;
+      for (const day of days) {
+        const ds = atHorizon.filter((d) => d.day === day && keep(d));
+        if (ds.length === 0) continue;
+        const served = brier(ds, (d) => d.projected);
+        const cand = brier(ds, candidate);
+        const gain = cand - served;
+        lines.push(
+          `${dayHead} day=${isoDay(day)} path=number legs_at_ask=${group} n=${ds.length} priced=${ds.filter((d) => d.asLegDated !== null).length} flown=${pct(mean(ds.map((d) => d.flown)))} served=${pct(mean(ds.map((d) => d.projected)))} candidate=${pct(mean(ds.map(candidate)))} served_brier=${served.toFixed(4)} candidate_brier=${cand.toFixed(4)} gain=${gain >= 0 ? "+" : ""}${gain.toFixed(4)}`
+        );
+      }
+    }
+  }
+  return lines;
+}
+
 /**
  * The pool a dated figure leans on, as poolAhead in starlink-predictor.ts
  * builds it for projectedOdds, but with its weight on the flight's day set to
@@ -784,7 +874,11 @@ function poolAheadAt(
 
 /** The dated figure (projectedOdds) with the swap pool weighted `ahead` on the flight's day. */
 export function pooledAt(
-  odds: Pick<ReplayedOdds, "pred" | "families" | "pools">,
+  odds: {
+    pred: Pick<ReplayedOdds["pred"], "probability" | "method">;
+    families: ReadonlyMap<string, number>;
+    pools: SwapPools | null;
+  },
   share: ReadonlyMap<string, number>,
   chance: ReadonlyMap<string, number>,
   ahead: number
@@ -796,6 +890,35 @@ export function pooledAt(
     share,
     chance,
     pooled && odds.pools ? poolAheadAt(odds.pools, odds.families, chance, ahead) : undefined
+  );
+}
+
+/**
+ * The candidate (ReplayedOdds.asLeg) as a dated answer `days` ahead would
+ * serve it: the installs by then on its own draws' families, and its swap
+ * pool at numberPoolWeight, the weight served on the number's own figure.
+ * The weight is passed here, not left to projectedOdds, which picks
+ * numberPoolWeight only for a figure the number model built: the candidate
+ * is priced as a leg's, so it would lean on swapPoolWeight's 0.4 instead.
+ * Null where there is no candidate.
+ */
+export function asLegOnDate(
+  odds: Pick<ReplayedOdds, "asLeg" | "pools">,
+  share: ReadonlyMap<string, number>,
+  chance: ReadonlyMap<string, number>,
+  days: number
+): number | null {
+  if (!odds.asLeg) return null;
+  return pooledAt(
+    {
+      // pricedLeg prices a leg by its history, and pools it as withSwapPool does.
+      pred: { probability: odds.asLeg.probability, method: "flight_history_smoothed" },
+      families: odds.asLeg.families,
+      pools: odds.pools,
+    },
+    share,
+    chance,
+    numberPoolWeight(days)
   );
 }
 
@@ -1105,6 +1228,9 @@ export async function replayOdds(
             : shown,
           asLeg: odds.asLeg?.probability ?? null,
           asLegRaw: odds.asLeg?.raw ?? null,
+          asLegDated: projects
+            ? asLegOnDate(odds, share, chance, days)
+            : (odds.asLeg?.probability ?? null),
           legsAtAsk: atAsk,
           legsAtRun: atRun,
           day,
@@ -1170,6 +1296,7 @@ export async function runOddsCalibration(
   for (const line of formatCoverageLines(airline, run)) info(line);
   for (const line of formatSharedLines(airline, run.departures, run.sharedDays ?? [])) info(line);
   for (const line of formatNearPoolLines(airline, run.departures)) info(line);
+  for (const line of formatOwnLines(airline, run.departures)) info(line);
   for (const l of run.labels ?? []) info(formatLabelLine(airline, l));
   try {
     const oneDay: OneDayPair[] = [];
@@ -1234,5 +1361,6 @@ if (import.meta.main) {
   for (const line of formatSharedLines("UA", run.departures, run.sharedDays ?? []))
     console.log(line);
   for (const line of formatNearPoolLines("UA", run.departures)) console.log(line);
+  for (const line of formatOwnLines("UA", run.departures)) console.log(line);
   db.close();
 }
