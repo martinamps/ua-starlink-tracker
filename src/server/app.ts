@@ -43,6 +43,7 @@ import {
   flightDescriptionDateLine,
   guideDatedAnswerLine,
   guideTimingLine,
+  notYetKnownNote,
   severalAirlinesTimingLine,
 } from "../airlines/aircraft-timing";
 import { CALL_POLICY } from "../airlines/call-policy";
@@ -1815,7 +1816,7 @@ function checkFlightBody(
           ? ""
           : verdict.window.daysOut < -1
             ? `No aircraft assignment on record — ${date} has already passed. `
-            : `Aircraft assignment not yet published — ${cfg.name} assigns aircraft ~2 days before departure. `;
+            : `${notYetKnownNote(aircraftTiming(cfg), cfg.name)} `;
       return {
         ...answer,
         confidence: summary.confidence,

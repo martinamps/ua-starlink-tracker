@@ -600,7 +600,7 @@
       "hasStarlink": null,
       "airline": "Hawaiian Airlines",
       "confidence": "type",
-      "message": "Starlink on Hawaiian Airlines is determined by aircraft type — A330/A321: Starlink (rollout complete); B787: mid-installation; B717: no Starlink. No aircraft schedule is on file for this flight on 2026-09-29 yet; aircraft are assigned about two days before departure.",
+      "message": "Starlink on Hawaiian Airlines is determined by aircraft type — A330/A321: Starlink (rollout complete); B787: mid-installation; B717: no Starlink. No aircraft schedule is on file for this flight on 2026-09-29 yet; we see the aircraft about 2 days before departure.",
       "flights": [],
       "flight_number_note": "Hawaiian's flights now carry Alaska's AS code: the HA code was retired on April 22, 2026. Look this flight up by the AS number on the booking."
     }
@@ -1007,7 +1007,7 @@
       "hasStarlink": null,
       "airline": "Hawaiian Airlines",
       "confidence": "type",
-      "reason": "Starlink on Hawaiian Airlines is determined by aircraft type — A330/A321: Starlink (rollout complete); B787: mid-installation; B717: no Starlink. No aircraft schedule is on file for this flight on 2026-09-29 yet; aircraft are assigned about two days before departure.",
+      "reason": "Starlink on Hawaiian Airlines is determined by aircraft type — A330/A321: Starlink (rollout complete); B787: mid-installation; B717: no Starlink. No aircraft schedule is on file for this flight on 2026-09-29 yet; we see the aircraft about 2 days before departure.",
       "flights": [],
       "flight_number_note": "Hawaiian's flights now carry Alaska's AS code: the HA code was retired on April 22, 2026. Look this flight up by the AS number on the booking."
     }
@@ -2699,7 +2699,7 @@
         "content": [
           {
             "type": "text",
-            "text": "HA100 on 2026-09-29: no assignment data. Starlink on Hawaiian Airlines is determined by aircraft type — A330/A321: Starlink (rollout complete); B787: mid-installation; B717: no Starlink. No aircraft schedule is on file for this flight on 2026-09-29 yet; aircraft are assigned about two days before departure.\n\nHawaiian's flights now carry Alaska's AS code: the HA code was retired on April 22, 2026. Look this flight up by the AS number on the booking."
+            "text": "HA100 on 2026-09-29: no assignment data. Starlink on Hawaiian Airlines is determined by aircraft type — A330/A321: Starlink (rollout complete); B787: mid-installation; B717: no Starlink. No aircraft schedule is on file for this flight on 2026-09-29 yet; we see the aircraft about 2 days before departure.\n\nHawaiian's flights now carry Alaska's AS code: the HA code was retired on April 22, 2026. Look this flight up by the AS number on the booking."
           }
         ]
       }
