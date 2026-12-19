@@ -435,11 +435,13 @@ export function watchHomeSteps(
   });
 }
 
-/** The route search's two steps: a box taken up, and the search sent with
- * both boxes filled (focused first, where it went unseen). `routesent` is a
- * try: it is counted on submit, before home-route-search.ts reads the names,
- * so a search that stops for an airport choice or a name it can't place
- * still counts. Arrivals at the planner are counted there (plan.view). */
+/** The route search's steps: a box taken up, and the search sent with both
+ * boxes filled (focused first, where it went unseen), and that send with a
+ * day picked (`routedated`, after `routesent`). `routesent` is a try: it is
+ * counted on submit, before home-route-search.ts reads the names, so a
+ * search that stops for an airport choice or a name it can't place still
+ * counts. Arrivals at the planner are counted there (plan.view). Only
+ * whether the date field is empty is read, never the day. */
 function watchRouteSteps(route: HTMLFormElement | null, step: (word: HomeStepWord) => void): void {
   const boxes = route
     ? [
@@ -449,6 +451,7 @@ function watchRouteSteps(route: HTMLFormElement | null, step: (word: HomeStepWor
       ]
     : [];
   if (!route || boxes.length !== 2) return;
+  const date = route.querySelector<HTMLInputElement>('input[type="date"]');
   const focused = () => step("routefocus");
   if (boxes.some((b) => document.activeElement === b)) focused();
   for (const box of boxes) box.addEventListener("focus", focused);
@@ -456,5 +459,6 @@ function watchRouteSteps(route: HTMLFormElement | null, step: (word: HomeStepWor
     if (boxes.some((b) => !b.value.trim())) return;
     focused();
     step("routesent");
+    if (date?.value) step("routedated");
   });
 }

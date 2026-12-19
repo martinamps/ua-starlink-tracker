@@ -358,6 +358,34 @@ describe("pages and flight answers (synthetic, clock set to Dec 19, 2026)", () =
     expect(page).not.toMatch(/\d+% Starlink odds, weighted to recent UA5001/);
   });
 
+  // United's note already says when to check again; the page adds no second
+  // timing line after it, bare or asked from one end.
+  for (const path of [
+    "/check-flight/UA5001",
+    "/check-flight/UA5001?origin=ORD",
+    "/check-flight/UA5001?destination=SBN",
+    "/check-flight/UA5001?origin=ORD&destination=SBN",
+  ]) {
+    test(`the undated page states the note's timing once: ${path}`, async () => {
+      const text = readableText(
+        await (
+          await app.dispatch(
+            req(path, UA, { headers: { Accept: "text/html", "x-forwarded-for": "127.0.0.1" } })
+          )
+        ).text()
+      );
+      const h1 = text.indexOf("<h1");
+      const p = text.indexOf("<p", h1);
+      const dek = text.slice(text.indexOf(">", p) + 1, text.indexOf("</p>", p));
+      expect(dek).toStartWith("United named this route for its new CRJ450");
+      expect(dek).toEndWith(
+        "Check again once the aircraft is assigned, about 2 days before departure."
+      );
+      expect(dek.match(/about 2 days before departure/g)?.length).toBe(1);
+      expect(dek).not.toContain("A firm answer comes");
+    });
+  }
+
   test("under an assigned departure, the other dates' note keeps United's capital", async () => {
     const page = await (
       await app.dispatch(
@@ -391,8 +419,9 @@ describe("pages and flight answers (synthetic, clock set to Dec 19, 2026)", () =
   });
 
   // A past day with no schedule row but a listed tail logged on the flight:
-  // check_flight on United's site reads the schedule and a live lookup, never
-  // the log, so the odds tool answers as it did before, with no lookup.
+  // check_flight on United's site reads the schedule and a live lookup, and
+  // the odds tool reads back only a logged no in that lookup's place, so it
+  // answers as it did before, with no lookup.
   test("MCP predict_flight_starlink on a past day with only a logged sighting keeps its odds and looks nothing up", async () => {
     let lookups = 0;
     setAssignmentFetcher(async () => {
