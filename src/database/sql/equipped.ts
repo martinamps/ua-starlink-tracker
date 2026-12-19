@@ -6,7 +6,15 @@
  *
  * The evidence, strongest first:
  *  1. united_fleet settled the tail 'negative' — the verifier's own
- *     observation. Outranks any listing, whatever it says.
+ *     observation. Outranks any listing, whatever it says. A settle read
+ *     before the airline announced the tail's rebuild as a Starlink type is
+ *     no observation of the rebuilt jet: the hourly sweep drops it
+ *     (database.ts rebuiltUnreadNegatives), so every reader of the settle
+ *     sees the same. Nor are reads of another provider from before the
+ *     service start of a subfleet the airline announced with Starlink, on a
+ *     tail of its type the sheet lists in it (announced-subfleets.ts): from
+ *     that day no consensus counts them (preServiceReadSql), and the sweep
+ *     drops a settle they made (preServiceNegatives).
  *  2. starlink_planes.verified_wifi names another provider: listed, then
  *     observed on something else.
  *  3. starlink_planes.verified_wifi = 'Starlink': listed and observed.

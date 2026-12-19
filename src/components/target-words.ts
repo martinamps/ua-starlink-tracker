@@ -267,14 +267,15 @@ export function storedDeadlineTarget<T extends PassedTarget>(
 /**
  * The stored count for a passed target's day as a citation, for a line that
  * ends with the site's name: "802 United Airlines aircraft with Starlink on
- * Dec 31, 2026 (count stored that day), 78 short of United's more than 880".
+ * Dec 31, 2026 (count stored at the end of that day, UTC), 78 short of
+ * United's more than 880". The day is a UTC day, as every stored day is.
  * Null where the count for the day is not a stored one.
  */
 export function citedStanding(p: PassedTarget, shortName: string, noun: string): string | null {
   const at = p.atDeadline;
   if (!at || at.basis !== "stored") return null;
   const quantity = targetQuantity(p, shortName);
-  return `${fmt(at.count)} ${noun} with Starlink on ${formatFactDate(p.target.deadline)} (count stored that day), ${
+  return `${fmt(at.count)} ${noun} with Starlink on ${formatFactDate(p.target.deadline)} (count stored at the end of that day, UTC), ${
     at.short > 0 ? `${fmt(at.short)} short of ${quantity}` : `against ${quantity}`
   }`;
 }

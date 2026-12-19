@@ -18,6 +18,7 @@ import {
 import { oddsCellHtml } from "./odds-history";
 import {
   VERIFIED_LEGEND,
+  assignedTone,
   assignmentPill,
   emptyBoardMessage,
   rowMarker,
@@ -130,7 +131,7 @@ function FlightCell({ r, board }: { r: HubRouteRow; board: HubRouteBoard }) {
       {pill && " "}
       {pill && (
         <div className="mt-1">
-          <Pill tone={row.assignment?.starlink === "none" ? "neutral" : "success"}>{pill}</Pill>
+          <Pill tone={assignedTone(row.assignment)}>{pill}</Pill>
         </div>
       )}
     </Td>

@@ -20,6 +20,7 @@ import {
   siteAirline,
 } from "../airlines/registry";
 import { type RolloutFact, formatFactDate } from "../airlines/rollout-facts";
+import { conversionFrom } from "../airlines/type-conversions";
 import { MIN_INSTALLS_FOR_PACE } from "../outlook/pace";
 import { type SpeedFigure, speedMethodHref } from "../server/speed-check";
 import type { AircraftTypePageData, AircraftVerdictKind, WifiProvider } from "../types";
@@ -215,6 +216,7 @@ function Header({
           {`, updated ${formatFactDate(official.asOf)}.`}
         </p>
       )}{" "}
+      <RebuildNote def={def} data={data} airline={airline} />{" "}
       {target?.asOf && (
         <p className="text-sm text-muted mt-3">
           {airline}'s stated target ({formatFactDate(target.asOf)}): {factText(target)}
@@ -224,6 +226,30 @@ function Header({
       )}{" "}
       <TailMatrix def={def} data={data} airline={airline} official={official} />
     </section>
+  );
+}
+
+/** On a type the airline is rebuilding as a Starlink type: the "no" above is
+ * this type's today, not what a flight on it will get once the new type flies. */
+function RebuildNote({
+  def,
+  data,
+  airline,
+}: {
+  def: AircraftPageDef;
+  data: AircraftTypePageData;
+  airline: string;
+}) {
+  const conv = conversionFrom(data.airline, def.family);
+  if (!conv) return null;
+  return (
+    <p className="text-sm text-secondary mt-3">
+      {airline} is rebuilding {def.short}s as {conv.short}s with Starlink. The first {conv.short}{" "}
+      flight is {conv.firstRouteWords} on {formatFactDate(conv.firstFlight)}, per {airline}.{" "}
+      <a href={`/fleet/${conv.slug}`} className={LINK}>
+        The {airline} {conv.short} →
+      </a>
+    </p>
   );
 }
 
@@ -487,15 +513,20 @@ function FlightsSection({
   if (data.flightNumbers.length < (starlinkOnly ? 3 : 1)) return null;
   const expect = dominantOther(data);
   const a = article(def.short);
+  const rebuilt = conversionFrom(data.airline, def.family);
   const caption = starlinkOnly
     ? `Flights that recently had a Starlink ${def.short}.`
     : SHARE_KINDS.has(answer.kind)
       ? "Most frequent in the last 30 days."
-      : expect === "none"
-        ? `Flights that usually get ${a} ${def.short}, so expect no Wi-Fi.`
-        : expect
-          ? `Flights that usually get ${a} ${def.short}, so expect ${PROVIDER_NAMES[expect]} Wi-Fi rather than Starlink.`
-          : `Flights that usually get ${a} ${def.short}.`;
+      : rebuilt
+        ? // A rebuilt one may fly these with Starlink, and nothing we read
+          // tells the two apart until its tail is checked.
+          `Flights that usually get ${a} ${def.short}. Some may get a rebuilt ${rebuilt.short} with Starlink instead, so check your flight.`
+        : expect === "none"
+          ? `Flights that usually get ${a} ${def.short}, so expect no Wi-Fi.`
+          : expect
+            ? `Flights that usually get ${a} ${def.short}, so expect ${PROVIDER_NAMES[expect]} Wi-Fi rather than Starlink.`
+            : `Flights that usually get ${a} ${def.short}.`;
   return (
     <section className={CARD}>
       <h2 className={H2_CARD}>

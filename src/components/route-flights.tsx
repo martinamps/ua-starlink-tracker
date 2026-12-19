@@ -5,6 +5,7 @@ import { ClientScriptTag, DataTable, LINK, Section, Td, Th, buttonClass } from "
 import { oddsCellHtml } from "./odds-history";
 import {
   VERIFIED_LEGEND,
+  assignedTone,
   assignmentPill,
   boardDek,
   emptyBoardMessage,
@@ -29,7 +30,7 @@ function FlightCell({ row, board }: { row: RouteFlightRow; board: RouteFlightBoa
       {pill && " "}
       {pill && (
         <div className="mt-1">
-          <Pill tone={row.assignment?.starlink === "none" ? "neutral" : "success"}>{pill}</Pill>
+          <Pill tone={assignedTone(row.assignment)}>{pill}</Pill>
         </div>
       )}
     </Td>

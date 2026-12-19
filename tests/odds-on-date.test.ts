@@ -14,11 +14,14 @@ import {
   typeInstallChance,
 } from "../src/outlook/odds-ahead";
 import {
+  NUMBER_POOL_NEAR_DAYS,
+  NUMBER_POOL_NEAR_WEIGHT,
   SWAP_POOL_DAYS,
   SWAP_POOL_FAR_DAYS,
   SWAP_POOL_FAR_WEIGHT,
   SWAP_POOL_NEAR_DAYS,
   SWAP_POOL_WEIGHT,
+  numberPoolWeight,
   swapPoolWeight,
 } from "../src/scripts/leg-estimate";
 import {
@@ -235,6 +238,27 @@ describe("odds for a date ahead: a figure leaned on its swap pool", () => {
     }
   });
 
+  test("a number-priced figure's pool weight: lighter a few days out, back to SWAP_POOL_WEIGHT by a week", () => {
+    expect(NUMBER_POOL_NEAR_WEIGHT).toBeLessThan(SWAP_POOL_WEIGHT);
+    // Today and tomorrow project nothing: today's figure at its own weight.
+    for (const d of [Number.NaN, -1, 0]) expect(numberPoolWeight(d)).toBe(SWAP_POOL_WEIGHT);
+    for (const d of [2, NUMBER_POOL_NEAR_DAYS]) {
+      expect(numberPoolWeight(d)).toBe(NUMBER_POOL_NEAR_WEIGHT);
+    }
+    expect(numberPoolWeight((NUMBER_POOL_NEAR_DAYS + SWAP_POOL_NEAR_DAYS) / 2)).toBeCloseTo(
+      (NUMBER_POOL_NEAR_WEIGHT + SWAP_POOL_WEIGHT) / 2,
+      12
+    );
+    for (const d of [SWAP_POOL_NEAR_DAYS, 10, SWAP_POOL_FAR_DAYS, 21, 330]) {
+      expect(numberPoolWeight(d)).toBe(swapPoolWeight(d));
+    }
+    let last = 0;
+    for (let d = 2; d <= 30; d++) {
+      expect(numberPoolWeight(d)).toBeGreaterThanOrEqual(last);
+      last = numberPoolWeight(d);
+    }
+  });
+
   test("a mainline number's pooled figure is what projects, its pool at the pool's own pace", async () => {
     const plain = seeded();
     const { db, reader, now, today } = seeded({ pool: true });
@@ -264,24 +288,42 @@ describe("odds for a date ahead: a figure leaned on its swap pool", () => {
     // pace only on the MAX 9's share of them.
     const p = served.probability;
     const own = (p - SWAP_POOL_WEIGHT * P) / (1 - SWAP_POOL_WEIGHT);
-    for (const days of [7, 14, 21]) {
+    // The figure at SWAP_POOL_WEIGHT, its pool projected on its own planes.
+    const atPoolWeight = (fig: number, days: number, qPool: number) =>
+      fig + (1 - fig) * q(days) + SWAP_POOL_WEIGHT * ((1 - P) * qPool - (1 - P) * q(days));
+    for (const days of [2, NUMBER_POOL_NEAR_DAYS, 5, 7, 14, 21]) {
       const qPool = (q(days) * offMax9) / (offMax9 + offA320);
       const v = await ask(reader, "UA100", isoDay(today + days * DAY_SEC), now);
       if (v.kind !== "prediction") throw new Error(`expected a prediction, got ${v.kind}`);
-      if (days <= SWAP_POOL_NEAR_DAYS) {
-        const expected =
-          p + (1 - p) * q(days) + SWAP_POOL_WEIGHT * ((1 - P) * qPool - (1 - P) * q(days));
-        expect(v.pred.probability).toBeCloseTo(expected, 10);
+      if (days === SWAP_POOL_NEAR_DAYS) {
+        expect(v.pred.probability).toBeCloseTo(atPoolWeight(p, days, qPool), 10);
         expect(v.pred.probability).toBeLessThan(p + (1 - p) * q(days));
         expect(v.pred.probability).toBeGreaterThan(p);
       }
-      // Further out the pool weighs more: each part projected, mixed at that weight.
-      const a = swapPoolWeight(days);
+      // A few days out the number's own figure leans on the pool less, and
+      // further out more: each part projected, mixed at that day's weight.
+      const a = numberPoolWeight(days);
       expect(v.pred.probability).toBeCloseTo(
         (1 - a) * (own + (1 - own) * q(days)) + a * (P + (1 - P) * qPool),
         10
       );
+      // The pool, A320s and all, sits below the number's own planes: leaning
+      // on it less a few days out reads higher than SWAP_POOL_WEIGHT would.
+      if (days < SWAP_POOL_NEAR_DAYS) {
+        expect(v.pred.probability).toBeGreaterThan(atPoolWeight(p, days, qPool) + 0.01);
+      }
     }
+
+    // A leg's figure keeps SWAP_POOL_WEIGHT a few days out: the replay found
+    // the number path's lift, not the legs'.
+    const leg = predictLegOrFlight(reader, "UA101", null, null, now);
+    const qPool = (q(NUMBER_POOL_NEAR_DAYS) * offMax9) / (offMax9 + offA320);
+    const v = await ask(reader, "UA101", isoDay(today + NUMBER_POOL_NEAR_DAYS * DAY_SEC), now);
+    if (v.kind !== "prediction") throw new Error(`expected a prediction, got ${v.kind}`);
+    expect(v.pred.probability).toBeCloseTo(
+      atPoolWeight(leg.probability, NUMBER_POOL_NEAR_DAYS, qPool),
+      10
+    );
   });
 });
 

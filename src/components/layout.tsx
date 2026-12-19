@@ -46,7 +46,8 @@ export function primaryNavLinks(site: SiteConfig): Link[] {
   const f = site.features;
   return [
     ...(f.checkFlightPage ? [{ href: "/check-flight", label: "Check a flight" }] : []),
-    // The hub has no flight page: its check is the home page's first panel.
+    // The hub's check is the home page's first panel; its answer pages
+    // (/check-flight/{number}/{date}) are reached from that form.
     ...(!f.checkFlightPage && site.scope === "ALL"
       ? [{ href: `/#${HUB_CHECK_ANCHOR}`, label: "Check a flight" }]
       : []),

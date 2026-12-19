@@ -124,6 +124,13 @@ export function labelPhrase(label: string): string {
   return inWords(label, label === "100%" || label === "0%");
 }
 
+/** probLabel with the "~" an assistant's flight answer leads with: "~74%".
+ * ">99%" and "<1%" are bounds already, and "100%" and "0%" certain: none takes one. */
+export function approxProb(p: number): string {
+  const label = probLabel(p);
+  return /^\d/.test(label) && p > 0 && p < 1 ? `~${label}` : label;
+}
+
 /** probLabel in words, for prose: "about 74%", "over 99%", "under 1%". */
 export const probPhrase = (p: number) => inWords(probLabel(p), !(p > 0 && p < 1));
 
@@ -330,6 +337,20 @@ export function zonedShortDate(sec: number, zone: string): string {
   return formatter(zone, { month: "short", day: "numeric", year: "numeric" }).format(
     new Date(sec * 1000)
   );
+}
+
+/** "Dec 12" at `zone`, with the year when it isn't `nowSec`'s there: a day a
+ * reader lived through, in their own clock (the since-your-last-visit line). */
+export function zonedMonthDay(sec: number, zone: string, nowSec?: number): string {
+  const otherYear =
+    nowSec !== undefined &&
+    formatter(zone, { year: "numeric" }).format(new Date(sec * 1000)) !==
+      formatter(zone, { year: "numeric" }).format(new Date(nowSec * 1000));
+  return formatter(zone, {
+    month: "short",
+    day: "numeric",
+    ...(otherYear ? { year: "numeric" } : {}),
+  }).format(new Date(sec * 1000));
 }
 
 /** "8:15 AM" at `zone`, no zone name: for lists whose header names the zone

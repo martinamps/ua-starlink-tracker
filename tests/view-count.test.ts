@@ -18,6 +18,7 @@ import {
   answerKind,
   answerViewLine,
   checkAnyKind,
+  installLogVia,
   planFound,
   rowKind,
   searchAnswered,
@@ -29,9 +30,11 @@ import {
   metrics,
   normalizeAnswerKind,
   normalizeAnswerLine,
+  normalizeCheckTripStep,
   normalizeFleetPart,
   normalizeHomeArrival,
   normalizeHomeStepWord,
+  normalizeInstallLogVia,
   normalizePlanFound,
   normalizePlanVia,
   normalizeRouteLineAction,
@@ -42,9 +45,11 @@ import {
 import {
   ANSWER_KINDS,
   ANSWER_LINE_SURFACES,
+  CHECK_TRIP_STEPS,
   FLEET_PARTS,
   HOME_ARRIVALS,
   HOME_STEP_WORDS,
+  INSTALL_LOG_VIAS,
   ROUTE_LINE_ACTIONS,
   ROUTE_LINE_ANSWERS,
   ROUTE_LINE_MISSES,
@@ -265,6 +270,67 @@ describe("the words", () => {
     }
   });
 
+  test("a paste-a-booking check's step is 'trip' and one of three words, its action", () => {
+    for (const action of CHECK_TRIP_STEPS) {
+      expect(readViewLine(`trip ${action}`)).toEqual({
+        counter: COUNTERS.CHECK_TRIP_STEP,
+        tags: { action },
+      });
+      expect(`trip ${action}`.length).toBeLessThanOrEqual(16);
+    }
+    expect([...CHECK_TRIP_STEPS]).toEqual(["shown", "read", "answered"]);
+    for (const bad of [
+      "trip",
+      "trip ",
+      "trip sent",
+      "trip shown narrow",
+      "trip  shown",
+      "Trip shown",
+      "shown trip",
+      "trip UA1932",
+      "trip 2026-12-18",
+      "trip constructor",
+    ]) {
+      expect(readViewLine(bad), bad).toBeNull();
+    }
+    for (const bad of [null, undefined, "", "Shown", "constructor", "shown "]) {
+      expect(normalizeCheckTripStep(bad)).toBeNull();
+    }
+  });
+
+  test("the log's view through the since-your-last-visit line adds one word, its via", () => {
+    for (const screen of SCREEN_WIDTHS) {
+      for (const via of INSTALL_LOG_VIAS) {
+        expect(readViewLine(`installs ${screen} ${via}`)).toEqual({
+          counter: COUNTERS.NEWLY_EQUIPPED_VIEW,
+          tags: { screen, via },
+        });
+        expect(`installs ${screen} ${via}`.length).toBeLessThanOrEqual(MAX_VIEW_LINE);
+      }
+    }
+    expect([...INSTALL_LOG_VIAS]).toEqual(["since"]);
+    for (const bad of [
+      "installs narrow Since",
+      "installs since narrow",
+      "installs narrow since since",
+      "installs narrow  since",
+      "installs narrow link",
+      "installs narrow 2026-12-12",
+      "installs narrow 3",
+      "loglikely narrow since",
+      "installs tall since",
+    ]) {
+      expect(readViewLine(bad), bad).toBeNull();
+    }
+    for (const bad of [null, undefined, "", "Since", "#since", "since ", "constructor"]) {
+      expect(normalizeInstallLogVia(bad)).toBeNull();
+    }
+    expect(installLogVia("#since")).toBe("since");
+    for (const hash of ["", "#", "#Since", "#since2", "#N37529", "since", "#since?x"]) {
+      expect(installLogVia(hash), hash).toBeNull();
+    }
+  });
+
   test("a homepage visit's steps are a word and a screen width, filed under their action", () => {
     expect(readViewLine("homeview narrow")).toEqual({
       counter: COUNTERS.HOME_PAGE_STEP,
@@ -330,7 +396,7 @@ describe("the words", () => {
     }
   });
 
-  test("the route search under the flight form is a pair of steps of its own", () => {
+  test("the route search under the flight form has steps of its own", () => {
     expect(readViewLine("routefocus narrow search")).toEqual({
       counter: COUNTERS.HOME_PAGE_STEP,
       tags: { action: "route_focused", screen: "narrow", source: "search" },
@@ -340,7 +406,21 @@ describe("the words", () => {
       screen: "wide",
       source: "direct",
     });
-    for (const bad of ["route_sent wide", "routesent", "routesent tall own", "route narrow"]) {
+    // A send with a day picked, beside route_sent, so the undated are the rest.
+    expect(readViewLine("routedated narrow opensearch")?.tags).toEqual({
+      action: "route_dated",
+      screen: "narrow",
+      source: "opensearch",
+    });
+    for (const bad of [
+      "route_sent wide",
+      "routesent",
+      "routesent tall own",
+      "route narrow",
+      "route_dated wide",
+      "routedated",
+      "routedated wide 2026-12-17",
+    ]) {
       expect(readViewLine(bad), bad).toBeNull();
     }
   });
@@ -464,6 +544,21 @@ describe("the count", () => {
     expect(counted(counter)).toEqual([tags]);
     expect(views()).toHaveLength(1);
   });
+
+  test.each([
+    [UA, "trip shown", { airline: "united", action: "shown" }],
+    [AS, "trip read", { airline: "alaska", action: "read" }],
+    [HUB, "trip answered", { airline: "all", action: "answered" }],
+  ])(
+    "%s %s is a paste-a-booking step: the site and the word, no view",
+    async (host, body, tags) => {
+      const res = await tap(host, body);
+      expect(res.status).toBe(202);
+      expect(await res.text()).toBe("");
+      expect(counted(COUNTERS.CHECK_TRIP_STEP)).toEqual([tags]);
+      expect(views()).toEqual([]);
+    }
+  );
 
   test("a homepage step's longest line is counted whole, and one past the limit is dropped", async () => {
     const lines = Object.keys(HOME_STEP_WORDS).flatMap((word) =>
@@ -751,6 +846,9 @@ describe("the browser bundles", () => {
       await bundle(HUB, "/", "hub"),
       // The homepage's, for the answers "Your flights" draws.
       await bundle(UA, "/", "home"),
+      // The paste-a-booking page's, for its check_trip.step.
+      await bundle(UA, "/check-trip", "check-trip"),
+      await bundle(HUB, "/check-trip", "check-trip"),
     ]) {
       expect(code.includes('"seen"')).toBe(true);
       expect(code.includes("webdriver")).toBe(true);

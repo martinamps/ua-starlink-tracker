@@ -32,6 +32,7 @@ export const LANDING_FAMILIES: ReadonlySet<string> = new Set([
   "/methodology",
   "/timeline",
   "/how-to-check",
+  "/check-trip",
   "/is-starlink-free",
   "/live-tv",
   "/chrome",
