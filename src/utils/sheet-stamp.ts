@@ -57,6 +57,14 @@ export function sheetDated(
     : { verb: "fetched", date: shortDate(fetchedAtSec) };
 }
 
+/** One sheet row's figure dated by its own column's stamp (`sheetDated`). */
+export function sheetRowDated(row: { sheet_updated: string | null; fetched_at: number }): {
+  verb: "updated" | "fetched";
+  date: string;
+} {
+  return sheetDated(sheetStampDay(row.sheet_updated, row.fetched_at), row.fetched_at);
+}
+
 /** The day a sum of columns stands for: the oldest column's, since the sum is
  * no newer than that. Null when any column's stamp doesn't read. */
 export function oldestSheetDay(
