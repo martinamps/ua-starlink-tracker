@@ -13,7 +13,7 @@ import type {
 } from "../../types";
 import { STATION_NAMES, stationPhrase } from "../../utils/mod-stations";
 import { utcToday } from "../../utils/sheet-mod-note";
-import { sheetDated, sheetStampDay } from "../../utils/sheet-stamp";
+import { sheetRowDated } from "../../utils/sheet-stamp";
 import { EYEBROW, H2, LINK, PANEL, SECTION_WIDE, StatValue } from "../layout";
 import {
   LIKELY_ID,
@@ -541,8 +541,8 @@ export function InstallPipelineSection({
       <h2 className={H2}>Install pipeline</h2>{" "}
       <p className="mt-1 mb-4 text-sm text-secondary text-pretty">
         Aircraft being installed now, per the community progress sheet. Each part of the sheet is
-        updated on its own, so each panel carries its own date. Its counts can differ slightly from
-        ours.
+        updated on its own, so each segment's panel carries the date of its part. The sheet's counts
+        can differ slightly from ours.
       </p>{" "}
       <div className="grid md:grid-cols-3 gap-4">
         {totals.map((seg) => {
@@ -550,10 +550,7 @@ export function InstallPipelineSection({
           const segTails = segRows.filter((t) => t.state !== "scheduled");
           const segQueued = segRows.length - segTails.length;
           const complete = seg.starlink_complete ?? 0;
-          const dated = sheetDated(
-            sheetStampDay(seg.sheet_updated, seg.fetched_at),
-            seg.fetched_at
-          );
+          const dated = sheetRowDated(seg);
           return (
             <Fragment key={seg.segment}>
               <div className={PANEL} data-segment={seg.segment}>

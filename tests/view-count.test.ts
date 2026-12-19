@@ -18,6 +18,7 @@ import {
   answerKind,
   answerViewLine,
   checkAnyKind,
+  installLogVia,
   planFound,
   rowKind,
   searchAnswered,
@@ -33,6 +34,7 @@ import {
   normalizeFleetPart,
   normalizeHomeArrival,
   normalizeHomeStepWord,
+  normalizeInstallLogVia,
   normalizePlanFound,
   normalizePlanVia,
   normalizeRouteLineAction,
@@ -47,6 +49,7 @@ import {
   FLEET_PARTS,
   HOME_ARRIVALS,
   HOME_STEP_WORDS,
+  INSTALL_LOG_VIAS,
   ROUTE_LINE_ACTIONS,
   ROUTE_LINE_ANSWERS,
   ROUTE_LINE_MISSES,
@@ -292,6 +295,39 @@ describe("the words", () => {
     }
     for (const bad of [null, undefined, "", "Shown", "constructor", "shown "]) {
       expect(normalizeCheckTripStep(bad)).toBeNull();
+    }
+  });
+
+  test("the log's view through the since-your-last-visit line adds one word, its via", () => {
+    for (const screen of SCREEN_WIDTHS) {
+      for (const via of INSTALL_LOG_VIAS) {
+        expect(readViewLine(`installs ${screen} ${via}`)).toEqual({
+          counter: COUNTERS.NEWLY_EQUIPPED_VIEW,
+          tags: { screen, via },
+        });
+        expect(`installs ${screen} ${via}`.length).toBeLessThanOrEqual(MAX_VIEW_LINE);
+      }
+    }
+    expect([...INSTALL_LOG_VIAS]).toEqual(["since"]);
+    for (const bad of [
+      "installs narrow Since",
+      "installs since narrow",
+      "installs narrow since since",
+      "installs narrow  since",
+      "installs narrow link",
+      "installs narrow 2026-12-12",
+      "installs narrow 3",
+      "loglikely narrow since",
+      "installs tall since",
+    ]) {
+      expect(readViewLine(bad), bad).toBeNull();
+    }
+    for (const bad of [null, undefined, "", "Since", "#since", "since ", "constructor"]) {
+      expect(normalizeInstallLogVia(bad)).toBeNull();
+    }
+    expect(installLogVia("#since")).toBe("since");
+    for (const hash of ["", "#", "#Since", "#since2", "#N37529", "since", "#since?x"]) {
+      expect(installLogVia(hash), hash).toBeNull();
     }
   });
 

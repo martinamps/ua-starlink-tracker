@@ -771,9 +771,7 @@ export function answerFor(
   // a listing awaiting its check. A tail in mod is not a maybe: every checked
   // tail still says no, so that is "not yet", with the install as the news.
   const p = data.pipeline;
-  const dated = p ? sheetDated(p.sheet_day, p.fetched_at) : null;
-  const sheetDay = dated?.date ?? "";
-  const sheet = dated ? `the United fleet progress sheet (${dated.verb} ${dated.date})` : "";
+  const { sheet, day: sheetDay } = p ? progressSheetCited(p) : { sheet: "", day: "" };
   const inMod = p?.in_mod ?? 0;
   const finished = p ? p.starlink_complete + p.verification_needed : 0;
   const modTail = inMod > 0 ? ` ${inMod} more being installed.` : "";
@@ -923,17 +921,38 @@ export function shortFormsFor(
   ];
 }
 
+/** The install sheet named with the day its figures stand for: its own
+ * "Updated" stamp, else the day we fetched it (`sheetDated`). */
+function progressSheetCited(pipeline: NonNullable<AircraftTypePageData["pipeline"]>): {
+  sheet: string;
+  day: string;
+} {
+  const { verb, date } = sheetDated(pipeline.sheet_day, pipeline.fetched_at);
+  return { sheet: `the United fleet progress sheet (${verb} ${date})`, day: date };
+}
+
 /**
  * What the install sheet adds to a count in the meta description: the tails
  * being installed and those awaiting verification. Null when it adds nothing.
+ * The long form names the sheet and its day, as the page's sheet line does.
  * The shorter forms keep both figures and drop the sheet's full name, then
  * name it as a label ("Progress sheet: 5 more being installed, 2 awaiting
  * verification."), and only then drop the sheet: the figures are a community
- * sheet's, not ours. The long form states no fetch day, so none is lost.
+ * sheet's, not ours.
+ *
+ * The shorter forms have no room for the parenthesis, so they turn on the
+ * snippet's `day`, as the install news does (`shortFormsFor`). Behind the
+ * sheet's own day that day stands in for it. Behind any other they say the
+ * sheet's day: one tab can sit unstamped for days while the others move on
+ * (the widebody tab read "12/10 1am" on 19 Dec 2026), and "2 more being
+ * installed" behind "As of Dec 19, 2026" would date its figure nine days
+ * later than the sheet does.
  */
 export function pipelineClauseForms(
   pipeline: AircraftTypePageData["pipeline"],
-  kind: AircraftVerdictKind
+  kind: AircraftVerdictKind,
+  /** The snippet's own day; null where the description carries none. */
+  day: string | null
 ): SentenceForms | null {
   if (!pipeline || !SHARE_KINDS.has(kind)) return null;
   const parts = [
@@ -942,11 +961,14 @@ export function pipelineClauseForms(
   ].filter(Boolean);
   if (parts.length === 0) return null;
   const pending = parts.join(" and ");
+  const listed = parts.join(", ");
+  const { sheet, day: sheetDay } = progressSheetCited(pipeline);
+  const asOf = sheetDay === day ? "" : ` as of ${sheetDay}`;
   return [
-    `${pending} per the United fleet progress sheet.`,
-    `${pending} per the progress sheet.`,
-    `${SHEET_LABEL} ${parts.join(", ")}.`,
-    `${pending}.`,
+    `${pending} per ${sheet}.`,
+    `${pending}${asOf} per the progress sheet.`,
+    `${SHEET_LABEL} ${listed}${asOf}.`,
+    `${pending}${asOf}.`,
   ];
 }
 

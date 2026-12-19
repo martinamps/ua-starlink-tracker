@@ -8,13 +8,18 @@
  * reads settled a firm "no" for flights the jets fly as Coastliners.
  *
  * So from the start of the subfleet's service, a read of another provider made
- * before it stops counting for a tail the sheet lists in the subfleet
- * (database.ts preServiceReadSql, announcedSubfleetNegatives): it read the jet
- * before its fit. Starlink reads count whenever they were made, and reads from
- * the service start on decide the tail as any other tail's.
+ * before it stops counting for a tail the sheet lists in the subfleet, if the
+ * tail is of the subfleet's type (database.ts preServiceReadSql,
+ * preServiceNegatives): it read the jet before its fit. Starlink reads count
+ * whenever they were made, and reads from the service start on decide the
+ * tail as any other tail's. The type is the roster's, else the listing's
+ * (tailAircraftTypeSql): the sheet's code alone could sit on another type's
+ * row by mistake, and would then drop that plane's true readings.
  *
  * Pure: no database, no clock of its own.
  */
+
+import { type SqlFamily, normalizeAircraftType } from "./aircraft-families";
 
 export interface AnnouncedSubfleet {
   airline: string;
@@ -22,9 +27,10 @@ export interface AnnouncedSubfleet {
   code: string;
   /** The subfleet as a sentence names it ("Coastliner"). */
   name: string;
-  /** The normalizeAircraftType family its aircraft are: its type page holds
-   * a section on it (aircraft-type-page.tsx SubfleetSection). */
-  family: string;
+  /** The normalizeAircraftType family its aircraft are: the rule holds only
+   * for tails of it, and its type page holds a section on it
+   * (aircraft-type-page.tsx SubfleetSection). */
+  family: SqlFamily;
   /**
    * First day it may fly passengers (YYYY-MM-DD, read as 00:00 UTC): reads of
    * another provider before it stop counting from this day on, not before.
@@ -67,12 +73,19 @@ export function subfleetsInService(nowSec: number): AnnouncedSubfleet[] {
   return SUBFLEETS.filter((s) => nowSec >= serviceFromSec(s));
 }
 
-/** The in-service subfleet a listing's sheet code names, if any. */
+/** The in-service subfleet a listing's sheet code names, if any, for a tail
+ * of `aircraftType` (the roster's, else the listing's). */
 export function subfleetInService(
   airline: string,
   code: string | null | undefined,
+  aircraftType: string | null | undefined,
   nowSec: number
 ): AnnouncedSubfleet | null {
   if (!code) return null;
-  return subfleetsInService(nowSec).find((s) => s.airline === airline && s.code === code) ?? null;
+  const family = normalizeAircraftType(aircraftType);
+  return (
+    subfleetsInService(nowSec).find(
+      (s) => s.airline === airline && s.code === code && s.family === family
+    ) ?? null
+  );
 }

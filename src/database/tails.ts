@@ -265,13 +265,15 @@ export type ReadsBoundary = { at: number } & (
 
 function readsBoundary(
   airline: string,
-  types: ReadonlyArray<string | null | undefined>,
+  types: { roster: string | null | undefined; listing: string | null | undefined },
   sheetSubfleet: string | null | undefined,
   nowSec: number
 ): ReadsBoundary | null {
-  const conv = conversionTo(airline, types);
+  const conv = conversionTo(airline, [types.roster, types.listing]);
   if (conv) return { kind: "rebuild", conv, at: conversionAnnouncedSec(conv) };
-  const subfleet = subfleetInService(airline, sheetSubfleet, nowSec);
+  // Roster first, as tailAircraftTypeSql: the consensus applies the same rule.
+  const type = types.roster ?? types.listing;
+  const subfleet = subfleetInService(airline, sheetSubfleet, type, nowSec);
   return subfleet ? { kind: "service", subfleet, at: serviceFromSec(subfleet) } : null;
 }
 
@@ -620,7 +622,12 @@ export function getTailRecord(
       db,
       airline,
       tail,
-      readsBoundary(airline, [fleet?.aircraft_type, listing?.aircraft], row?.sheet_subfleet, nowSec)
+      readsBoundary(
+        airline,
+        { roster: fleet?.aircraft_type, listing: listing?.aircraft },
+        row?.sheet_subfleet,
+        nowSec
+      )
     ),
     pipeline,
     fitting,

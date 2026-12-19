@@ -17,6 +17,7 @@ import {
   syncSpreadsheetToFleet,
   updateDatabase,
 } from "../database/database";
+import { admitFutureTabTails } from "../database/future-tails";
 import { applySubfleetOrder } from "../database/sheet-mod-notes";
 import { failureKindOf, recordSourceFailure, recordSourceSuccess } from "../database/source-health";
 import {
@@ -28,7 +29,7 @@ import {
 } from "../observability";
 import type { JobRunContext } from "../utils/job-runner";
 import { info, error as logError } from "../utils/logger";
-import { type HeldSheetTab, fetchAllSheets, sheetTabKey } from "../utils/utils";
+import { FUTURE_SHEET_TAB, type HeldSheetTab, fetchAllSheets, sheetTabKey } from "../utils/utils";
 import { refreshPipelineAfterTakeBack } from "./fleet-progress-tails";
 import { pingFirstRead } from "./indexnow";
 import { runPrecisionStep } from "./precision-backtest";
@@ -117,6 +118,7 @@ export async function runSheetScrape(
           sheetOrder,
           held = [],
           readTails = new Set<string>(),
+          futureTails = null,
         } = await fetchSheets({
           listedTabs: new Set(
             listed.map((r) => sheetTabKey(r.fleet ?? "express", r.sheet_gid as string))
@@ -173,6 +175,13 @@ export async function runSheetScrape(
         if (synced > 0) {
           info(`Synced ${synced} new planes to united_fleet`);
           span.setTag("synced_to_fleet", synced);
+        }
+
+        // After the listing's own rows, so a jet a real tab lists this read
+        // keeps that row. A refused read's rows are not trusted for this.
+        if (!refusal && futureTails) {
+          const joined = admitFutureTabTails(db, "UA", futureTails, FUTURE_SHEET_TAB.fleet);
+          span.setTag("future_tab_joined", joined.length);
         }
 
         // Check order only, from this read's own rows: a refused read's rows

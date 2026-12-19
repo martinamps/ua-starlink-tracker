@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { isFreighterFamily } from "../airlines/aircraft-families";
+import { FAMILY_SQL, isFreighterFamily } from "../airlines/aircraft-families";
 import {
   SHEET_CODE_TO_FAMILY,
   TYPE_DISPLAY,
@@ -127,6 +127,7 @@ import { fleetRejectReason, recordFleetRejection } from "./fleet-admission";
 import { FLIGHT_ANSWERS_DDL, flightAnswerChanges } from "./flight-answers";
 import { FLIGHT_NOTICE_DDL, noteAssignmentWrites } from "./flight-notice";
 import { FLOWN_REPORTS_DDL, dropLaunchTestReports } from "./flown-reports";
+import type { InstallDayCount } from "./install-days";
 import {
   type OperatorOverride,
   alaskaOperatorFromRegistrant,
@@ -185,6 +186,7 @@ import {
   listedNotCountedSql,
   uncountedReason,
 } from "./sql/listed-not-counted";
+import { heldOnFutureTabSql } from "./sql/sightings";
 import {
   DAY_SEC,
   DEPARTURE_WINDOW_HOURS,
@@ -482,7 +484,8 @@ export function setupTables(db: Database) {
   // back: the roster lap (getRosterLapTailDue) spaces its tails by it.
   addColumn(db, "united_fleet", "flights_polled_at", "INTEGER");
   // 1 while a row stands only on our own sightings of the tail flying a United
-  // number (sighted-tails.ts); the first roster or sheet write clears it.
+  // number (sighted-tails.ts) or on the sheet's Future tab (future-tails.ts);
+  // the first roster or sheet write clears it.
   addColumn(db, "united_fleet", "sighting_only", "INTEGER");
 
   if (!tableExists(db, "upcoming_flights")) {
@@ -1949,6 +1952,21 @@ export function getRecentInstalls(
 }
 
 /**
+ * getRecentInstalls' rows counted per airline and found day, with no window
+ * and none of its per-row columns: what the "since your last visit" line
+ * needs to count exactly the rows /newly-equipped lists (install-days.ts).
+ * Same filter, so the two can't disagree on which rows there are.
+ */
+export function getInstallDayCounts(db: Database, airline: AirlineFilter): InstallDayCount[] {
+  const q = withAirline(
+    `SELECT airline, substr(DateFound, 1, 10) AS day, COUNT(*) AS n FROM starlink_planes
+     WHERE ${equippedSql("starlink_planes")} AND ${INSTALL_FILTER}`,
+    airline
+  );
+  return db.query(`${q.sql} GROUP BY airline, day`).all(...q.params) as InstallDayCount[];
+}
+
+/**
  * The install log's rows listed from `fromDay` to `toDay` (YYYY-MM-DD, both
  * inclusive), oldest first: what a month's account names. Same rows and tier
  * as getRecentInstalls, with no window, so the two pages can't disagree on
@@ -2778,11 +2796,11 @@ export const CLEAN_OBSERVATION_WHERE = `error IS NULL AND has_starlink IS NOT NU
 
 /**
  * A read of another provider made before the service start of a subfleet its
- * airline announced with Starlink, on a tail the sheet lists in that subfleet
- * (announced-subfleets.ts): it read the jet before its fit, so once the
- * subfleet flies no consensus counts it. "0" until one does. `log` names the
- * verification log in the enclosing FROM. The flight predictor still reads
- * such a read: it says truly which plane a flight had that day.
+ * airline announced with Starlink, on a tail of the subfleet's type that the
+ * sheet lists in it (announced-subfleets.ts): it read the jet before its fit,
+ * so once the subfleet flies no consensus counts it. "0" until one does. `log`
+ * names the verification log in the enclosing FROM. The flight predictor
+ * still reads such a read: it says truly which plane a flight had that day.
  */
 export function preServiceReadSql(
   nowSec: number,
@@ -2790,11 +2808,15 @@ export function preServiceReadSql(
 ): { sql: string; params: SqlParam[] } {
   const subfleets = subfleetsInService(nowSec);
   if (subfleets.length === 0) return { sql: "0", params: [] };
-  const one = `(${log}.airline = ? AND ${log}.checked_at < ? AND EXISTS (
+  const type = tailAircraftTypeSql(`${log}.tail_number`, `${log}.airline`);
+  const each = subfleets.map(
+    (s) => `(${log}.airline = ? AND ${log}.checked_at < ? AND EXISTS (
       SELECT 1 FROM starlink_planes ps WHERE ps.TailNumber = ${log}.tail_number
-        AND ps.airline = ${log}.airline AND ps.sheet_subfleet = ?))`;
+        AND ps.airline = ${log}.airline AND ps.sheet_subfleet = ?
+        AND ${FAMILY_SQL[s.family](type)}))`
+  );
   return {
-    sql: `(${log}.has_starlink = 0 AND (${subfleets.map(() => one).join(" OR ")}))`,
+    sql: `(${log}.has_starlink = 0 AND (${each.join(" OR ")}))`,
     params: subfleets.flatMap((s) => [s.airline, serviceFromSec(s), s.code]),
   };
 }
@@ -6362,13 +6384,13 @@ function rebuiltUnreadNegatives(db: Database, now: number): RetrofitCandidate[] 
 }
 
 /**
- * A tail the sheet lists in a subfleet its airline announced with Starlink,
- * settled 'negative' on reads from before the subfleet's service start
- * (announced-subfleets.ts). From that day those reads no longer count
- * (preServiceReadSql), and the reads made since are too few to settle it:
- * N74751, N74753, N74755 and N74756 read Viasat on united.com in November and
- * December 2026, before United's Coastliner flew, and the settle answered a
- * firm "no" for flights they fly as Coastliners. Two reads of another provider
+ * A tail of a subfleet's type that the sheet lists in the subfleet, which its
+ * airline announced with Starlink, settled 'negative' on reads from before the
+ * subfleet's service start (announced-subfleets.ts). From that day those reads
+ * no longer count (preServiceReadSql), and the reads made since are too few to
+ * settle it: N74751, N74753, N74755 and N74756 read Viasat on united.com in
+ * November and December 2026, before United's Coastliner flew, and the settle
+ * answered a firm "no" for flights they fly as Coastliners. Two reads of another provider
  * from the service start on make a settle that stands, as on any tail.
  */
 function preServiceNegatives(db: Database, now: number): RetrofitCandidate[] {
@@ -6384,6 +6406,7 @@ function preServiceNegatives(db: Database, now: number): RetrofitCandidate[] {
                WHERE sp.TailNumber = f.tail_number AND sp.airline = f.airline
                  AND sp.sheet_subfleet = ?
              )
+             AND ${FAMILY_SQL[s.family](tailAircraftTypeSql("f.tail_number", "f.airline"))}
              AND (
                SELECT COUNT(*) FROM starlink_verification_log
                WHERE tail_number = f.tail_number AND airline = f.airline AND tail_confirmed = 1
@@ -6885,6 +6908,12 @@ export function keepsRebuiltType(stored: string | null, incoming: string | null)
   return airframe !== undefined && normalizeAircraftType(incoming) === airframe;
 }
 
+/** Sources that make a row discovery may read but no count holds (roster.ts):
+ * our own sightings, and the sheet's Future tab. */
+function isUnlistedSource(source: FleetSource): boolean {
+  return source === "sighting" || source === "sheet_future";
+}
+
 export function upsertFleetAircraft(
   db: Database,
   tailNumber: string,
@@ -6960,7 +6989,7 @@ export function upsertFleetAircraft(
         existing.starlink_status,
         tailNumber
       ),
-      source === "sighting" ? 1 : 0,
+      isUnlistedSource(source) ? 1 : 0,
       tailNumber
     );
     if (seedVerdict && existing.starlink_status === "unknown") {
@@ -7002,7 +7031,7 @@ export function upsertFleetAircraft(
       observed ? now + 365 * 24 * 3600 : 0,
       priority,
       airline,
-      source === "sighting" ? 1 : null
+      isUnlistedSource(source) ? 1 : null
     );
   }
   return true;
@@ -7519,7 +7548,9 @@ export function deferConfirmedRecheck(db: Database, tailNumber: string): void {
  *
  * Never-checked tails first, then negatives, then confirmed ones; within each,
  * a tail held on our own sightings alone (sighted-tails.ts) after every listed
- * one. Among due negatives a tail bumped by name leads, then the family with the shortest
+ * one. A row only the sheet's Future tab holds up is left out altogether
+ * (heldOnFutureTabSql): no listing and no sighting yet, so no check of
+ * united.com is spent on it. Among due negatives a tail bumped by name leads, then the family with the shortest
  * re-check interval: when the loop is behind (after an outage or a deploy)
  * the checks go where an install is likeliest instead of in sync order. The
  * loop is usually idle, so what mostly decides lag is next_check_after.
@@ -7535,11 +7566,12 @@ export function getNextPlanesToVerify(
   opts: { unsettledOnly?: boolean; listedOnly?: boolean } = {}
 ): FleetAircraft[] {
   const scope = [
+    `AND NOT ${heldOnFutureTabSql("united_fleet", airline, "?1")}`,
     opts.unsettledOnly ? `AND NOT ${settledStarlinkSql("united_fleet")}` : "",
     opts.listedOnly ? "AND sighting_only IS NOT 1" : "",
   ].join(" ");
   const due = db
-    .query(`SELECT * FROM united_fleet WHERE next_check_after <= ? AND airline = ? ${scope}`)
+    .query(`SELECT * FROM united_fleet WHERE next_check_after <= ?1 AND airline = ?2 ${scope}`)
     .all(now, airline) as FleetAircraft[];
   if (due.length <= 1) return due.slice(0, limit);
 

@@ -40,6 +40,7 @@ import { article } from "../utils/grammar";
 import { stationPhrase } from "../utils/mod-stations";
 import { wifiPhrase } from "../utils/reported-reason";
 import { utcToday } from "../utils/sheet-mod-note";
+import { sheetRowDated } from "../utils/sheet-stamp";
 import { siteShowsAircraftNotWifi } from "./check-flight-core";
 
 /** Rows in each flight list; a tail flies six or more legs a day. */
@@ -448,9 +449,10 @@ function evidenceFacts(r: TailRecord, site: string, nowSec: number): TailFact[] 
       value: `${capitalize(fittingPhrase(r.fitting, utcToday(nowSec * 1000)))}, per the community fleet sheet's notes`,
     });
   } else if (r.pipeline) {
+    const sheet = sheetRowDated(r.pipeline);
     facts.push({
       label: "Install status",
-      value: `${capitalize(pipelinePhrase(r.pipeline.state, r.pipeline.mod_location))}, per the community progress sheet${r.pipeline.sheet_updated ? ` (${r.pipeline.sheet_updated})` : ""}`,
+      value: `${capitalize(pipelinePhrase(r.pipeline.state, r.pipeline.mod_location))}, per the community progress sheet (${sheet.verb} ${sheet.date})`,
     });
   }
   if (r.firstFlight) {

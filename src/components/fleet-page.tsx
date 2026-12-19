@@ -15,6 +15,7 @@ import {
 } from "../airlines/published-count";
 import { AIRLINES, type AirlineConfig, type SiteConfig } from "../airlines/registry";
 import type { HangarReplayData } from "../client/hangar-replay";
+import type { InstallDays } from "../database/install-days";
 import type { AirlineChartCount, AirlineChartGaps } from "../database/roster";
 import type { FleetSearchResult } from "../server/fleet-search";
 import type { FleetAnchorRow, FleetPageData } from "../types";
@@ -36,6 +37,7 @@ import {
 import { FleetTypeChips, fleetTypeChips } from "./fleet/type-chips";
 import type { Link } from "./layout";
 import { ClientScriptTag, EYEBROW, PANEL, PageHeader, PageShell, SECTION_WIDE } from "./layout";
+import { SinceVisitLine } from "./since-visit";
 import { tailAnswerHref } from "./tail-link";
 import { TrackerLinks } from "./tracker-links";
 import { fmt, pct, shortDate } from "./ui/format";
@@ -182,6 +184,8 @@ interface FleetPageProps {
   searchValue?: string;
   /** The data's own last-updated date, "November 30, 2026"; never the request clock. */
   asOf?: string;
+  /** The log's day counts for the returning reader's line (SinceVisitLine). */
+  sinceVisit?: InstallDays | null;
 }
 
 /**
@@ -220,6 +224,7 @@ export default function FleetPage({
   search = null,
   searchValue,
   asOf,
+  sinceVisit = null,
 }: FleetPageProps) {
   const pipeline: PipelineMap = new Map(data.progressTails.map((r) => [r.tail, r]));
   const marks: TailMarks = {
@@ -347,6 +352,7 @@ export default function FleetPage({
           className="mt-3"
         />{" "}
         {typeGaps && <p className="mt-2 text-sm text-secondary text-pretty">{typeGaps}</p>}
+        <SinceVisitLine days={sinceVisit} className="mt-2" />
       </PageHeader>{" "}
       <FleetSearch
         result={search}
@@ -397,7 +403,9 @@ export default function FleetPage({
         tailHref={(tail, airline) => tailAnswerHref(site, tail, airline)}
       />{" "}
       <ShareCardLink path={shareCard} /> <CiteThis site={site} cite={cite} />{" "}
-      {(data.allTails.length > 0 || data.pulse.legs.length > 0) && <ClientScriptTag name="fleet" />}
+      {(data.allTails.length > 0 || data.pulse.legs.length > 0 || sinceVisit) && (
+        <ClientScriptTag name="fleet" />
+      )}
     </PageShell>
   );
 }
