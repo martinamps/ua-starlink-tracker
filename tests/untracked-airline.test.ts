@@ -176,9 +176,12 @@ describe("untrackedAirlineInfo", () => {
       expect(info.fact, code).not.toMatch(/D-A[A-Z]{3}|OE-|HB-|OO-|\b[A-Z]{2}\d{3,4}\b/);
     }
     // Listed with no fact of their own, so their lookups stay unanswered.
-    for (const code of ["W6", "Y4", "JA"]) {
+    for (const code of ["Y4", "JA"]) {
       expect(untrackedAirlineInfo(`${code}100`), code).toBeNull();
     }
+    // Wizz Air has dated words of its own, so it answers with them.
+    expect(untrackedAirlineInfo("W6100")?.airline).toBe("Wizz Air");
+    expect(untrackedAirlineInfo("W6100")?.fact).toContain("February 2027");
     // The group's own code and its flying brands answer as before.
     expect(untrackedAirlineInfo("LH100")?.fact).toContain("Lufthansa said on December 4, 2026");
     expect(untrackedAirlineInfo("VY100")?.fact).toContain("Vueling");
