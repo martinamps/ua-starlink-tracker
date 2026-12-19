@@ -260,14 +260,26 @@ describe("a count the airline published carries the airline's date", () => {
 });
 
 describe("a long answer", () => {
-  const sheet = (db: Database, complete = 2, inMod = 11, awaiting = 12, fetchedAt = NOW - 3600) =>
+  /** The sheet's "Updated" cell as it types it: month/day, no year. */
+  const stampOf = (sec: number) => {
+    const d = new Date(sec * 1000);
+    return `${d.getUTCMonth() + 1}/${d.getUTCDate()} 1am`;
+  };
+  const sheet = (
+    db: Database,
+    complete = 2,
+    inMod = 11,
+    awaiting = 12,
+    fetchedAt = NOW - 3600,
+    stamp: string | null = stampOf(fetchedAt)
+  ) =>
     db
       .query(
         `INSERT INTO fleet_progress (airline, segment, type_code, total, starlink_complete, in_mod,
            verification_needed, sheet_updated, fetched_at)
-         VALUES ('UA', 'express', 'E175', 5, ?, ?, ?, '12/3 1am', ?)`
+         VALUES ('UA', 'express', 'E175', 5, ?, ?, ?, ?, ?)`
       )
-      .run(complete, inMod, awaiting, fetchedAt);
+      .run(complete, inMod, awaiting, stamp, fetchedAt);
   const INVITATION = / See every tail and where they fly\.$/;
   /** Every tail checked, none with Starlink: "Not yet". */
   const noneYet = () => {
@@ -362,19 +374,39 @@ describe("a long answer", () => {
     expect(page.description.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
     expect(page.description).not.toMatch(INVITATION);
     expect(page.structured).toMatch(
-      /\(each checked on united\.com\)\. The first install is under way per the United fleet progress sheet \(fetched [^)]+\)\. See every tail and where they fly\.$/
+      /\(each checked on united\.com\)\. The first install is under way per the United fleet progress sheet \(updated [^)]+\)\. See every tail and where they fly\.$/
     );
     db.close();
   });
 
-  test("dates the install news by its sheet's fetch when that is not the page's day", async () => {
+  test("dates the install news by its sheet's own stamp, not the day we fetched it", async () => {
+    // A tab can sit unstamped for days while we fetch it hourly (the widebody
+    // tab read "12/10 1am" on 19 Dec 2026). The long sentence and the short
+    // one behind the page's day both carry the stamp's day.
+    const stampedAt = NOW - 9 * 86400;
+    const updated = shortDate(new Date(stampedAt * 1000).toISOString());
+    const db = noneYet();
+    sheet(db, 0, 1, 0, NOW - 3600, stampOf(stampedAt));
+    const page = await draw(createApp(db), UNITED, "e175");
+    expect(page.status).toBe(200);
+    expect(page.opening).toBe(page.day);
+    expect(page.day).not.toBe(updated);
+    expect(page.structured).toContain(`progress sheet (updated ${updated}).`);
+    expect(page.structured).not.toContain("fetched");
+    expect(page.description).toBe(
+      `As of ${page.day}, not yet: 0 of 5. None of United's 5 E175s has Starlink yet (each checked on united.com). One was being installed as of ${updated}.`
+    );
+    db.close();
+  });
+
+  test("dates the install news by its sheet's fetch when its stamp doesn't read", async () => {
     // The sheet is kept for two weeks after its last fetch, and the page's
-    // day moves on without it. The long sentence says when the sheet was
-    // read; a short one behind the page's day says so too.
+    // day moves on without it. With no stamp to go by, the long sentence says
+    // when the sheet was read; a short one behind the page's day says so too.
     const fetchedAt = NOW - 3 * 86400;
     const fetched = shortDate(new Date(fetchedAt * 1000).toISOString());
     const db = noneYet();
-    sheet(db, 0, 1, 0, fetchedAt);
+    sheet(db, 0, 1, 0, fetchedAt, "see tab");
     const page = await draw(createApp(db), UNITED, "e175");
     expect(page.status).toBe(200);
     expect(page.opening).toBe(page.day);

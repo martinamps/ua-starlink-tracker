@@ -96,6 +96,7 @@ import { excludeMassWriteDays } from "../utils/install-rate";
 import type { JobStampStore } from "../utils/job-runner";
 import { debug, info, error as logError, warn } from "../utils/logger";
 import { isAirportCode, plainOperatorName, plainTypeName } from "../utils/outside-text";
+import { oldestSheetDay } from "../utils/sheet-stamp";
 import { requestMemo } from "../utils/ttl-cache";
 import { reportOddSheetCell, sheetTabKey } from "../utils/utils";
 import { ensureAdsbFlightDrawsTable } from "./adsb-flight-draws";
@@ -10423,7 +10424,7 @@ function computeAircraftTypePages(
           starlink_complete: sum("starlink_complete"),
           in_mod: sum("in_mod"),
           verification_needed: sum("verification_needed"),
-          sheet_updated: sheetRows.find((r) => r.sheet_updated)?.sheet_updated ?? null,
+          sheet_day: oldestSheetDay(sheetRows),
           fetched_at: fetchedAt,
           rows: sheetRows.map((r) => ({
             type_code: r.type_code,
