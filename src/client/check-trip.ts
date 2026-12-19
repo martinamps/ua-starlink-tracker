@@ -15,9 +15,10 @@ import {
   type TripRead,
   type TripReadRules,
   readBookingText,
+  settleYear,
 } from "../airlines/booking-text";
 import { sisterLinkAttr } from "../airlines/sister-links";
-import { monthDay } from "../components/ui/format";
+import { monthDay, shortDate } from "../components/ui/format";
 import type { AirportReader } from "../utils/typed-route";
 import { localDay } from "./day-chips";
 import { esc } from "./esc";
@@ -65,19 +66,29 @@ export const TRIP_CHECK = ["", "static", "trip", "check"].join("/");
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
+/**
+ * A row's date: "Dec 23" where that bare month and day would read back as
+ * this very date (settleYear, with no weekday) and it is in the visitor's
+ * year; otherwise "Jan 5, 2026". So a date a weekday put a year back ("Mon,
+ * Jan 5" in Dec 2026, which bare would read as the Jan 5 ahead) or one in
+ * another year carries its year. `today` is the visitor's own calendar day,
+ * which the dates were settled by, never UTC's, which on a US New Year's Eve
+ * evening is already next year.
+ */
+export function tripDay(date: string, today: string): string {
+  const bare = settleYear(Number(date.slice(5, 7)), Number(date.slice(8, 10)), null, today);
+  return bare === date && date.slice(0, 4) === today.slice(0, 4) ? monthDay(date) : shortDate(date);
+}
+
 /** "Jan 5 or May 1": the two days a leg's date could be, in the reader's order. */
-const eitherDay = (dates: [string, string], nowSec: number) =>
-  `${monthDay(dates[0], nowSec)} or ${monthDay(dates[1], nowSec)}`;
+const eitherDay = (dates: [string, string], today: string) =>
+  `${tripDay(dates[0], today)} or ${tripDay(dates[1], today)}`;
 
 /** "UA1234 · Dec 23 · SFO → EWR", each part escaped. */
-export function legLine(leg: TripLeg, nowSec: number): string {
+export function legLine(leg: TripLeg, today: string): string {
   return [
     leg.flight,
-    leg.date
-      ? monthDay(leg.date, nowSec)
-      : leg.dates
-        ? eitherDay(leg.dates, nowSec)
-        : "no date found",
+    leg.date ? tripDay(leg.date, today) : leg.dates ? eitherDay(leg.dates, today) : "no date found",
     ...(leg.origin && leg.destination ? [`${leg.origin} → ${leg.destination}`] : []),
   ]
     .map(esc)
@@ -109,20 +120,20 @@ export function legRowHtml(
   leg: TripLeg,
   i: number,
   config: CheckTripConfig,
-  nowSec: number
+  today: string
 ): string {
-  const id = `<span class="${ID_LINE}">${legLine(leg, nowSec)}</span>`;
+  const id = `<span class="${ID_LINE}">${legLine(leg, today)}</span>`;
   if (!leg.date) {
     const page = config.hub ? airlinePage(config, leg) : { url: "/check-flight", site: "" };
     const href = page ? `${page.url}/${encodeURIComponent(leg.flight)}` : null;
     if (leg.dates) {
       const days = leg.dates.map((d) => {
-        const day = `<span class="${ID_LINE}">If ${esc(monthDay(d, nowSec))}:</span> <span data-trip-day="${d}" class="${ANSWER}">Checking…</span>`;
+        const day = `<span class="${ID_LINE}">If ${esc(tripDay(d, today))}:</span> <span data-trip-day="${d}" class="${ANSWER}">Checking…</span>`;
         if (config.hub) return `<span class="mt-2 block">${day}</span>`;
         const path = answerPath(asCheck({ ...leg, date: d }));
         return `<a href="${esc(path)}" rel="nofollow" class="${ROW_LINK}">${day}</a>`;
       });
-      return `<li data-trip-row="${i}" class="${ROW} py-3">${id} <span class="${ANSWER}">Your text's date for this flight could be ${esc(eitherDay(leg.dates, nowSec))}. Here is each:</span>${days.join("")}</li>`;
+      return `<li data-trip-row="${i}" class="${ROW} py-3">${id} <span class="${ANSWER}">Your text's date for this flight could be ${esc(eitherDay(leg.dates, today))}. Here is each:</span>${days.join("")}</li>`;
     }
     const link = href
       ? ` <a href="${esc(href)}"${sisterLinkAttr(href)} rel="nofollow" class="mt-1 block py-2 text-accent hover:underline">Check ${esc(leg.flight)} with a date →</a>`
@@ -136,11 +147,11 @@ export function legRowHtml(
 }
 
 /** The flights of other airlines, named, and where they are checked. */
-function elsewhereHtml(read: TripRead, config: CheckTripConfig, nowSec: number): string {
+function elsewhereHtml(read: TripRead, config: CheckTripConfig, today: string): string {
   if (read.elsewhere.length === 0) return "";
   const legs = read.elsewhere.map((l) => {
     const short = config.airlines[l.carrier]?.short;
-    return `${legLine(l, nowSec)}${short ? ` (${esc(short)})` : ""}`;
+    return `${legLine(l, today)}${short ? ` (${esc(short)})` : ""}`;
   });
   const where = config.elsewhere
     ? ` <a href="${esc(config.elsewhere)}"${sisterLinkAttr(config.elsewhere)} class="text-accent hover:underline">The all-airlines tracker checks them →</a>`
@@ -150,21 +161,21 @@ function elsewhereHtml(read: TripRead, config: CheckTripConfig, nowSec: number):
 
 /** What the reader found, before any answer: a line saying so, then a row
  * for each flight; or, where it found none, what it reads. */
-export function tripResultHtml(read: TripRead, config: CheckTripConfig, nowSec: number): string {
+export function tripResultHtml(read: TripRead, config: CheckTripConfig, today: string): string {
   const whose = config.airline ? `${config.airline} ` : "";
   if (read.legs.length === 0) {
     const single = config.hub ? "/#check" : "/check-flight";
     return [
       `<p class="text-warn">We found no ${esc(whose)}flight in that text.</p>`,
       `<p class="mt-1 text-sm text-secondary">Paste the part of your confirmation that lists each flight: its number, like ${esc(config.example)}, and its date, like Dec 23. Or <a href="${single}" class="text-accent hover:underline">check one flight at a time</a>.</p>`,
-      elsewhereHtml(read, config, nowSec),
+      elsewhereHtml(read, config, today),
     ].join("");
   }
   const over =
     read.over > 0 ? `; it checks the first ${TRIP_MAX_LEGS} and leaves ${read.over} out` : "";
   const found = `Found ${plural(read.legs.length, `${whose}flight`, `${whose}flights`)} in your text${over}.`;
-  const rows = read.legs.map((leg, i) => legRowHtml(leg, i, config, nowSec)).join(" ");
-  return `<p class="text-sm text-primary">${esc(found)}</p> <ul class="mt-2">${rows}</ul>${elsewhereHtml(read, config, nowSec)}`;
+  const rows = read.legs.map((leg, i) => legRowHtml(leg, i, config, today)).join(" ");
+  return `<p class="text-sm text-primary">${esc(found)}</p> <ul class="mt-2">${rows}</ul>${elsewhereHtml(read, config, today)}`;
 }
 
 /** The count of a check, for the page's analytics: how many flights it
@@ -204,10 +215,10 @@ export function wireCheckTrip(airport: AirportReader): void {
       return;
     }
     const mine = ++run;
-    const nowSec = Math.floor(Date.now() / 1000);
-    const read = readBookingText(text, config.rules, localDay(), airport);
+    const today = localDay();
+    const read = readBookingText(text, config.rules, today, airport);
     out.classList.remove("hidden");
-    out.innerHTML = tripResultHtml(read, config, nowSec);
+    out.innerHTML = tripResultHtml(read, config, today);
     step("shown");
     // Another airline's flight, named and left out on an airline site, is
     // still a flight the reader found.
