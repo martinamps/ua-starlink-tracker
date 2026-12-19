@@ -132,7 +132,12 @@ import { isPassengerVerifyAudience } from "../server/passenger-detect";
 import { jsonRpc, mcpMethodNotAllowed } from "../server/respond";
 import type { SpeedFigures } from "../server/speed-check";
 import { AIRPORT_COORDS } from "../utils/airport-geo";
-import { airportLocalDate, airportTimezone, matchesLocalDate } from "../utils/airport-tz";
+import {
+  THROUGH_SPAN_SEC,
+  airportLocalDate,
+  airportTimezone,
+  matchesLocalDate,
+} from "../utils/airport-tz";
 import { debug, error as logError } from "../utils/logger";
 import { isAirportCode, toolCell } from "../utils/outside-text";
 import { denominatorIsPublishable } from "../utils/share-cards";
@@ -2344,6 +2349,37 @@ function formatHubRouteComparison(
   );
 }
 
+/**
+ * Whether our schedule holds the flight's aircraft on `date`, as check_flight
+ * on this host reads it, with no live lookup made. The row fetch first: a date
+ * past the schedule holds none, and skips the verdict.
+ */
+async function assignedOn(
+  hostReader: ScopedReader,
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  flightNumber: string,
+  date: string
+): Promise<boolean> {
+  const window = flightDateWindow(date);
+  if (!window) return false;
+  const variants = buildAirlineFlightNumberVariants(cfg, flightNumber);
+  const end = window.queryEnd + THROUGH_SPAN_SEC;
+  if (
+    reader.getFlightAssignments(variants, window.queryStart, end).length === 0 &&
+    reader.getUnequippedAssignments(variants, window.queryStart, end).length === 0
+  ) {
+    return false;
+  }
+  // The hub's check_flight makes no lookup and reads logged sightings in its
+  // place; an airline's site looks up live and never reads them. A lookup
+  // that finds nothing keeps the airline site's reading without the call.
+  const verdict = await resolveFlightVerdict(cfg, reader, flightNumber, date, {
+    lookupTail: hostReader.scope === "ALL" ? null : async () => null,
+  });
+  return verdict.kind === "scheduled" || verdict.kind === "scheduled_no";
+}
+
 async function toolPredictFlightStarlink(
   hostReader: ScopedReader,
   getReader: GetReader,
@@ -2402,6 +2438,24 @@ async function toolPredictFlightStarlink(
       formatCarrierPrediction(cfg, reader, forPredict, givenDate || null),
       livePage
     );
+  }
+
+  // The schedule already names the asked day's aircraft: that plane is the
+  // answer, not the number's past planes (a CRJ450 route's "no odds until
+  // assigned" note once answered a flight whose CRJ450 was assigned).
+  if (givenDate && (await assignedOn(hostReader, cfg, reader, forPredict, givenDate))) {
+    const day = await toolCheckFlight(hostReader, getReader, {
+      flight_number: forPredict,
+      date: givenDate,
+    });
+    const first = day.content[0];
+    if (!day.isError && first) {
+      day.content[0] = {
+        ...first,
+        text: `**${forPredict}** on ${givenDate}: the aircraft is already assigned, so this is that day's answer, as check_flight gives it.\n\n${first.text}`,
+      };
+    }
+    return day;
   }
 
   // A date two or more days out counts the installs expected by then, as
