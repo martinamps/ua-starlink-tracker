@@ -59,6 +59,9 @@ const AIRCRAFT_FAMILIES: ReadonlyArray<[RegExp, string]> = [
     "E175",
   ],
   [/ERJ.?145/i, "ERJ-145"],
+  // United's CRJ450 is a rebuilt CRJ200 (type-conversions.ts); a source that
+  // names it apart from the CRJ200 is the only way to tell the two apart.
+  [/CRJ.?450/i, "CRJ-450"],
   [/CRJ.?2/i, "CRJ-200"],
   [/CRJ.?550/i, "CRJ-550"],
   [/CRJ.?7/i, "CRJ-700"],
@@ -97,6 +100,7 @@ const FAMILY_DISPLAY: Record<string, string> = {
   B777F: "777 Freighter",
   B787: "787",
   "CRJ-200": "CRJ200",
+  "CRJ-450": "CRJ450",
   "CRJ-550": "CRJ550",
   "CRJ-700": "CRJ700",
   "ERJ-145": "ERJ-145",

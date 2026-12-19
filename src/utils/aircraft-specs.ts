@@ -305,6 +305,18 @@ export const AIRCRAFT_SPECS: Record<string, AircraftSpec> = {
     engines: "2× GE CF34-3B1",
     fun_fact: "A stretched Challenger business jet, which is why the windows sit so low.",
   },
+  // Seats from United's release (Dec 16, 2026); the rest is the CRJ200
+  // airframe's, bar the first flight, which is the rebuilt type's own year.
+  "CRJ-450": {
+    seats: 41,
+    wingspan_ft: 69.6,
+    length_ft: 87.8,
+    range_mi: 1955,
+    cruise_mph: 488,
+    first_flight: 2026,
+    engines: "2× GE CF34-3B1",
+    fun_fact: "United First has a luggage closet where the overhead bins would be.",
+  },
   "CRJ-550": {
     seats: 50,
     wingspan_ft: 76.3,
