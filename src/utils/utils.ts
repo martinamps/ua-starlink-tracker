@@ -76,6 +76,13 @@ export const MAINLINE_TAB_AIRCRAFT: Readonly<Record<number, string>> = {
   2098141434: "Boeing 787-9",
 };
 
+/** A mainline row's subfleet code as United writes it ("21C", "37X",
+ * "787-10"), or "" for a cell of any other shape. */
+export function mainlineSubfleetCode(cell: string | undefined): string {
+  const code = (cell ?? "").trim().toUpperCase();
+  return /^[0-9][0-9A-Z]{1,2}(?:-[0-9]{1,2})?$/.test(code) ? code : "";
+}
+
 /** The type a mainline sheet row names by its tab and subfleet code, or "". */
 export function mainlineTabAircraft(gid: number, subfleetCode: string | undefined): string {
   const code = (subfleetCode ?? "").trim();
@@ -515,6 +522,7 @@ export async function fetchAllSheets(
         aircraft.fleet = sheet.fleet;
         if (sheet.fleet === "mainline") {
           aircraft.tab_aircraft = mainlineTabAircraft(sheet.gid, aircraft[headers[0]]);
+          aircraft.sheet_subfleet = mainlineSubfleetCode(aircraft[headers[0]]);
         }
 
         // Use the "Reg #" column for tail number if available
