@@ -241,10 +241,6 @@ describe("resolveFleetQuery: types", () => {
     });
     for (const q of [
       "7378",
-      "a350",
-      "AA777",
-      "AA 777",
-      "DL787",
       "B6 1717",
       "B6717",
       "N717JL",
@@ -259,6 +255,21 @@ describe("resolveFleetQuery: types", () => {
     ]) {
       expect(resolveFleetQuery(q, wide), q).toMatchObject({ kind: "none", reason: "no_match" });
     }
+    // On the hub any airline's flight is a flight (its own check answers
+    // every airline's), never the type its digits spell.
+    for (const [q, fn] of [
+      ["AA777", "AA777"],
+      ["AA 777", "AA777"],
+      ["DL787", "DL787"],
+    ]) {
+      expect(resolveFleetQuery(q, wide), q).toEqual({ kind: "go", href: `/check-flight/${fn}` });
+    }
+    // A type the hub's list holds no row of is said to be that, by family.
+    expect(resolveFleetQuery("a350", wide)).toMatchObject({
+      kind: "none",
+      reason: "unlisted_type",
+      family: "A350",
+    });
     // While a variant's own marks still find its row, with or without a
     // hyphen before the series.
     for (const [q, row] of [

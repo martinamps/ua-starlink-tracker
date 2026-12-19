@@ -34,12 +34,13 @@ function list(
   tail: string,
   subfleet: string,
   wifi: string | null,
-  airline = "UA"
+  airline = "UA",
+  aircraft = "Airbus A321-252NX"
 ): void {
   db.query(
     `INSERT INTO starlink_planes (aircraft, wifi, DateFound, TailNumber, OperatedBy, fleet, verified_wifi, verified_at, airline, sheet_gid, sheet_subfleet)
-     VALUES ('Airbus A321-252NX', 'Starlink', '2026-12-03', ?, 'United Airlines', 'mainline', ?, ?, ?, ?, ?)`
-  ).run(tail, wifi, wifi ? DEC_20 - 6 * 86400 : null, airline, A321_GID, subfleet);
+     VALUES (?, 'Starlink', '2026-12-03', ?, 'United Airlines', 'mainline', ?, ?, ?, ?, ?)`
+  ).run(aircraft, tail, wifi, wifi ? DEC_20 - 6 * 86400 : null, airline, A321_GID, subfleet);
 }
 
 function read(
@@ -320,7 +321,11 @@ describe("on the Coastliner's first full day (7 Jan 2027)", () => {
   });
 
   test("the code counts only on the airline that announced it", () => {
-    addFleet(db, "N99921", "unknown", { airline: "HA", verifiedAt: null });
+    addFleet(db, "N99921", "unknown", {
+      airline: "HA",
+      aircraftType: "Airbus A321-271N",
+      verifiedAt: null,
+    });
     list(db, "N99921", "21C", null, "HA");
     read(db, "N99921", "2026-12-13T12:00:00Z", "Viasat", "HA");
     read(db, "N99921", "2026-12-14T12:00:00Z", "Viasat", "HA");
@@ -336,5 +341,79 @@ describe("on the Coastliner's first full day (7 Jan 2027)", () => {
   test("a Coastliner the sheet drops answers by every read again", () => {
     db.query("DELETE FROM starlink_planes WHERE TailNumber = 'N74753'").run();
     expect(consensus(db, "N74753", NOW)).toBe("Viasat");
+  });
+});
+
+describe("the rule holds only for the Coastliner's type (7 Jan 2027)", () => {
+  let db: Database;
+
+  /** Settled on two December Viasat reads, its row marked 21C on the sheet. */
+  function marked(tail: string, roster: string | null, listing: string): void {
+    addFleet(db, tail, "negative", {
+      aircraftType: roster as string,
+      verifiedWifi: "Viasat",
+      verifiedAt: utc("2026-12-14T12:00:00Z"),
+    });
+    list(db, tail, "21C", "Viasat", "UA", listing);
+    read(db, tail, "2026-12-13T12:00:00Z", "Viasat");
+    read(db, tail, "2026-12-14T12:00:00Z", "Viasat");
+  }
+
+  beforeAll(() => {
+    setSystemTime(new Date(NOW * 1000));
+    setAssignmentFetcher(async () => []);
+    db = makeFreshDb();
+    // A 737 whose row the sheet marks 21C by mistake.
+    marked("N37502", "Boeing 737-924(ER)", "Boeing 737-924(ER)");
+    // A 737 the sheet lists on the A321neo tab, marked 21C: the roster's type wins.
+    marked("N37503", "Boeing 737-924(ER)", "Airbus A321neo");
+    // A Coastliner the roster has no type for: the listing's type decides.
+    marked("N74757", null, "Airbus A321neo");
+    // A Coastliner as the five are stored.
+    marked("N74758", "Airbus A321-252NX", "Airbus A321neo");
+    addFlight(db, "N37502", "UA1900", "EWR", utc("2027-01-07T22:00:00Z"), {
+      arrivalAirport: "DEN",
+    });
+  });
+
+  test("a plane of another type marked 21C keeps its December readings", () => {
+    expect(consensus(db, "N37502", NOW)).toBe("Viasat");
+    expect(consensus(db, "N37503", NOW)).toBe("Viasat");
+  });
+
+  test("an A321 marked 21C still loses them, by the listing's type if the roster has none", () => {
+    expect(consensus(db, "N74758", NOW)).toBeNull();
+    expect(consensus(db, "N74757", NOW)).toBeNull();
+  });
+
+  test("the sweep drops only the A321s' settles", () => {
+    reconcileConsensus(db, NOW);
+    expect(statusOf(db, "N37502")).toBe("negative");
+    expect(statusOf(db, "N37503")).toBe("negative");
+    expect(listedWifi(db, "N37502")).toBe("Viasat");
+    expect(statusOf(db, "N74758")).toBe("unknown");
+    expect(statusOf(db, "N74757")).toBe("unknown");
+  });
+
+  test("the mis-marked plane's flight still answers no", async () => {
+    const v = await resolveFlightVerdict(AIRLINES.UA, reader(db), "UA1900", "2027-01-07", {
+      now: NOW,
+      lookupTail: null,
+    });
+    expect(v.kind).toBe("scheduled_no");
+    expect(verdictSummary(v).hasStarlink).toBe(false);
+  });
+
+  test("its page dates nothing against the Coastliner's service", () => {
+    for (const tail of ["N37502", "N37503"]) {
+      const m = buildTailPage(AIRLINES.UA, reader(db), tail, { nowSec: NOW });
+      const latest = m?.evidence.find((f) => f.label === "Latest check")?.value ?? "";
+      expect(latest).toContain("united.com showed Viasat");
+      expect(latest).not.toContain("Coastliner");
+    }
+    const m = buildTailPage(AIRLINES.UA, reader(db), "N74758", { nowSec: NOW });
+    expect(m?.evidence.find((f) => f.label === "Latest check")?.value ?? "").toEndWith(
+      `, before ${SERVICE}`
+    );
   });
 });
