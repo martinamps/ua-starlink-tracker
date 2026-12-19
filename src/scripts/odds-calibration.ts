@@ -64,6 +64,10 @@
  * at heavier swap-pool weights (formatSharedLines):
  *   odds-calibration-shared UA mainline 14d 60-80% type=off n=1150 shown=65.0% dated=64.0% flown=31.7% gap=-33.3pt dated_gap=-32.3pt
  *   odds-calibration-shared-pool UA mainline 14d 60-80% weight=0.6 n=2500 shown=64.0% flown=57.0% gap=-7.0pt
+ * The near-pool lines score the number path's dated figure at each of
+ * NEAR_POOL_WEIGHTS and as served (numberPoolWeight), at every days ahead
+ * (formatNearPoolLines):
+ *   odds-calibration-near-pool UA mainline 3d all path=number weight=0.1 n=5000 shown=12.0% flown=9.0% gap=-3.0pt brier=0.0850
  * Nothing here reaches a page.
  */
 
@@ -122,6 +126,15 @@ export const SHARED_HORIZONS = [3, 7, 14] as const;
  * never served.
  */
 export const SHARED_POOL_WEIGHTS = [0.5, 0.6, 0.7] as const;
+/**
+ * Swap-pool weights the number path's dated figure is scored at beside the
+ * served one, at every days ahead (pooledAt): a number with no leg in the log
+ * flew Starlink well under its pooled odds a few days out, and the near-pool
+ * lines show which weight each days ahead scores best. Scored, never served.
+ */
+export const NEAR_POOL_WEIGHTS = [0, 0.1, 0.2, 0.3, 0.4] as const;
+/** What a departure off the number path keeps in nearPoolArms: nothing. */
+const NO_NEAR_ARMS: readonly number[] = [];
 
 type Subfleet = "mainline" | "express";
 
@@ -168,6 +181,9 @@ export interface ScoredDeparture {
   /** `projected` with the swap pool at each of SHARED_POOL_WEIGHTS (pooledAt);
    * `projected` itself where the figure leans on no pool. */
   poolArms: number[];
+  /** On the number path, `projected` with the swap pool at each of
+   * NEAR_POOL_WEIGHTS (pooledAt); empty on the other paths. */
+  nearPoolArms: readonly number[];
   /** On the leg paths, a pair the price read rests only on log rows the log
    * saw again after the ask (revisableAt): a revision then, a departure moved
    * before the ask or an arrival airport filled in, may have made the pair, so
@@ -694,6 +710,46 @@ export function formatSharedLines(
 }
 
 /**
+ * United mainline departures the number's own history priced, per days ahead,
+ * with the dated figure as served and at each of NEAR_POOL_WEIGHTS, each
+ * banded and scored on its own figure, so one run shows which pool weight
+ * each days ahead scores best on the numbers no leg priced:
+ *   odds-calibration-near-pool UA mainline 3d 0-20% path=number weight=0.0 n=4000 shown=5.0% flown=6.0% gap=+1.0pt
+ *   odds-calibration-near-pool UA mainline 3d all path=number weight=served n=5000 shown=12.0% flown=9.0% gap=-3.0pt brier=0.0850
+ */
+export function formatNearPoolLines(
+  airline: string,
+  departures: readonly ScoredDeparture[]
+): string[] {
+  const lines: string[] = [];
+  const onPath = departures.filter((d) => d.subfleet === "mainline" && d.path === "number");
+  const arms: Array<[string, (d: ScoredDeparture) => number]> = [
+    ["served", (d) => d.projected],
+    ...NEAR_POOL_WEIGHTS.map((w, i): [string, (d: ScoredDeparture) => number] => [
+      w.toFixed(1),
+      (d) => d.nearPoolArms[i] ?? d.projected,
+    ]),
+  ];
+  for (const horizon of CALIBRATION_HORIZONS) {
+    const ds = onPath.filter((d) => d.horizon === horizon);
+    if (ds.length === 0) continue;
+    const head = `odds-calibration-near-pool ${airline} mainline ${horizon}d`;
+    for (const [weight, figure] of arms) {
+      const scored = ds.map((d) => ({ ...d, shown: figure(d), projected: figure(d) }));
+      const body = (c: CalibrationCell) =>
+        `path=number weight=${weight} n=${c.n} shown=${pct(c.shown)} flown=${pct(c.flown)} gap=${pts(c.flown - c.shown)}`;
+      for (const band of CALIBRATION_BANDS.map((lo) => bandLabelOf(lo))) {
+        const inBand = scored.filter((d) => bandLabelOf(d.shown) === band);
+        if (inBand.length) lines.push(`${head} ${band} ${body(cellOf(inBand))}`);
+      }
+      const all = summaryOf(scored);
+      lines.push(`${head} all ${body(all)} brier=${all.brier.toFixed(4)}`);
+    }
+  }
+  return lines;
+}
+
+/**
  * The pool a dated figure leans on, as poolAhead in starlink-predictor.ts
  * builds it for projectedOdds, but with its weight on the flight's day set to
  * `ahead` rather than swapPoolWeight's: at swapPoolWeight(daysToProject(h))
@@ -1056,6 +1112,12 @@ export async function replayOdds(
           poolArms: SHARED_POOL_WEIGHTS.map((w) =>
             projects ? pooledAt(odds, share, chance, w) : projected
           ),
+          nearPoolArms:
+            odds.path === "number"
+              ? NEAR_POOL_WEIGHTS.map((w) =>
+                  projects ? pooledAt(odds, share, chance, w) : projected
+                )
+              : NO_NEAR_ARMS,
           revisable: revised,
         });
       }
@@ -1107,6 +1169,7 @@ export async function runOddsCalibration(
   for (const line of formatLeakLines(airline, run.departures)) info(line);
   for (const line of formatCoverageLines(airline, run)) info(line);
   for (const line of formatSharedLines(airline, run.departures, run.sharedDays ?? [])) info(line);
+  for (const line of formatNearPoolLines(airline, run.departures)) info(line);
   for (const l of run.labels ?? []) info(formatLabelLine(airline, l));
   try {
     const oneDay: OneDayPair[] = [];
@@ -1170,5 +1233,6 @@ if (import.meta.main) {
   for (const line of formatCoverageLines("UA", run)) console.log(line);
   for (const line of formatSharedLines("UA", run.departures, run.sharedDays ?? []))
     console.log(line);
+  for (const line of formatNearPoolLines("UA", run.departures)) console.log(line);
   db.close();
 }

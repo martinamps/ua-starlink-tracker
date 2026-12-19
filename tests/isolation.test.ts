@@ -124,6 +124,7 @@ const ENDPOINTS = [
   "/methodology",
   "/timeline",
   "/how-to-check",
+  "/check-trip",
   "/is-starlink-free",
   "/api/data",
   "/api/fleet-summary",

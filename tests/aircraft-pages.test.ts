@@ -37,6 +37,7 @@ import {
 } from "../src/airlines/aircraft-pages";
 import { AIRLINES, SITES } from "../src/airlines/registry";
 import { formatFactDate } from "../src/airlines/rollout-facts";
+import { conversionForSlug } from "../src/airlines/type-conversions";
 import { lowerFirst, pct, shortDate } from "../src/components/ui/format";
 import {
   bodyClassOf,
@@ -95,6 +96,11 @@ async function sitemapPaths(host: string): Promise<Map<string, string | undefine
 async function servedDefs(code: "UA" | "AS", host: string): Promise<AircraftPageDef[]> {
   const out: AircraftPageDef[] = [];
   for (const def of aircraftPagesFor(code)) {
+    // An announced type with too few tails answers from the airline's words
+    // (announced-type-page.test.ts), not as an ordinary type page.
+    if (conversionForSlug(code, def.slug) && !getAircraftTypePageData(snap, code, def.slug)) {
+      continue;
+    }
     if ((await get(`/fleet/${def.slug}`, host)).status === 200) out.push(def);
   }
   return out;
