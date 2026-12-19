@@ -123,6 +123,7 @@ import { fleetRejectReason, recordFleetRejection } from "./fleet-admission";
 import { FLIGHT_ANSWERS_DDL, flightAnswerChanges } from "./flight-answers";
 import { FLIGHT_NOTICE_DDL, noteAssignmentWrites } from "./flight-notice";
 import { FLOWN_REPORTS_DDL, dropLaunchTestReports } from "./flown-reports";
+import type { InstallDayCount } from "./install-days";
 import {
   type OperatorOverride,
   alaskaOperatorFromRegistrant,
@@ -1944,6 +1945,21 @@ export function getRecentInstalls(
   return db
     .query(`${q.sql} ORDER BY DateFound DESC LIMIT ?`)
     .all(...q.params, limit) as RecentInstall[];
+}
+
+/**
+ * getRecentInstalls' rows counted per airline and found day, with no window
+ * and none of its per-row columns: what the "since your last visit" line
+ * needs to count exactly the rows /newly-equipped lists (install-days.ts).
+ * Same filter, so the two can't disagree on which rows there are.
+ */
+export function getInstallDayCounts(db: Database, airline: AirlineFilter): InstallDayCount[] {
+  const q = withAirline(
+    `SELECT airline, substr(DateFound, 1, 10) AS day, COUNT(*) AS n FROM starlink_planes
+     WHERE ${equippedSql("starlink_planes")} AND ${INSTALL_FILTER}`,
+    airline
+  );
+  return db.query(`${q.sql} GROUP BY airline, day`).all(...q.params) as InstallDayCount[];
 }
 
 /**
