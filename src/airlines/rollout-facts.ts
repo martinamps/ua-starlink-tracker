@@ -1037,7 +1037,7 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
     // the derived "Yes — Rollout Under Way" would imply a fleet you can plan around.
     headline: "Does Lufthansa Have Starlink? Just Started — First Aircraft Flying",
     summary:
-      "Lufthansa flew its first Starlink flight on August 19, 2026 (A320neo D-AINM, Frankfurt–Rome), and said then that it planned a group-wide rollout to some 850 aircraft by 2029. First aircraft followed at Austrian (A320neo OE-LXF) in September 2026, SWISS (A320neo HB-JDM) on September 28, 2026 and Brussels Airlines (A320neo OO-SBA) on November 9, 2026. On November 11, 2026, Lufthansa said its A350-1000 D-AIFA would be the group's first long-haul aircraft with it, from its first scheduled flight on December 3, 2026. On December 4, 2026, Lufthansa said D-AIFA had flown its inaugural scheduled passenger flight, Munich to Tokyo, and that the aircraft features Lufthansa Group Wi-Fi powered by Starlink.",
+      "Lufthansa flew its first Starlink flight on August 19, 2026 (A320neo D-AINM, Frankfurt–Rome), and said then that it planned a group-wide rollout to some 850 aircraft by 2029. First aircraft followed at Austrian (A320neo OE-LXF) in September 2026, SWISS (A320neo HB-JDM) on September 28, 2026 and Brussels Airlines (A320neo OO-SBA) on November 9, 2026. Long-haul service started December 3, 2026 on Lufthansa A350-1000 D-AIFA; on December 17, 2026, Lufthansa Group said it expected more than 20 long-haul A350 and A330 aircraft in the first half of 2027, around 50 and more than a third of its roughly 850-aircraft fleet by the end of 2027, and A380 and 747-8 installs starting in the second half of 2027.",
     aliases: [
       "austrian",
       "swiss",
@@ -1096,6 +1096,17 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
       },
     },
     facts: [
+      {
+        fact: "Lufthansa Group said on December 17, 2026 that it expected more than 20 long-haul Airbus A350 and A330 aircraft across Lufthansa, Edelweiss, Brussels Airlines and Discover Airlines to have Starlink in the first half of 2027 (including up to six A330s at Brussels Airlines and Discover Airlines, with SWISS A330s and ITA Airways A350s to follow). By the end of 2027, it said it expected around 50 A350 and A330 aircraft equipped, A380 and 747-8 installs starting in the second half of 2027, and more than one-third of its roughly 850-aircraft fleet connected, free for Miles & More members and Travel ID users.",
+        asOf: "2026-12-17",
+        goals: [{ by: "2027-06-30" }, { by: "2027-12-31" }],
+        brands: ["LH"],
+        source: {
+          label: "Lufthansa Group newsroom",
+          url: "https://newsroom.lufthansagroup.com/en/lufthansa-group-wi-fi-powered-by-starlink-takes-off-on-long-haul-flights/",
+          by: "airline",
+        },
+      },
       {
         // Internal letter, not a company announcement; Lufthansa declined to add
         // anything. It doesn't say how access will be charged, so neither do we.
