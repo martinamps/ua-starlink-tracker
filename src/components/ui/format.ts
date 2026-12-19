@@ -124,6 +124,13 @@ export function labelPhrase(label: string): string {
   return inWords(label, label === "100%" || label === "0%");
 }
 
+/** probLabel with the "~" an assistant's flight answer leads with: "~74%".
+ * ">99%" and "<1%" are bounds already, and "100%" and "0%" certain: none takes one. */
+export function approxProb(p: number): string {
+  const label = probLabel(p);
+  return /^\d/.test(label) && p > 0 && p < 1 ? `~${label}` : label;
+}
+
 /** probLabel in words, for prose: "about 74%", "over 99%", "under 1%". */
 export const probPhrase = (p: number) => inWords(probLabel(p), !(p > 0 && p < 1));
 

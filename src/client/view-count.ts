@@ -14,6 +14,7 @@
  */
 import type {
   AnswerKind,
+  CheckTripStep,
   ExtensionLineAction,
   FleetPart,
   FleetStepWord,
@@ -32,6 +33,7 @@ import {
   INSTALL_LOG_LIKELY_WORD,
   INSTALL_LOG_VIAS,
   INSTALL_LOG_WORD,
+  TRIP_STEP_WORD,
 } from "../observability/view-words";
 import type { AnswerTone } from "./flight-answer";
 
@@ -279,6 +281,21 @@ export function watchInstallLogView(
     send(via ? `${INSTALL_LOG_WORD} ${screen} ${via}` : `${INSTALL_LOG_WORD} ${screen}`);
     whenSeen(likely, () => send(`${INSTALL_LOG_LIKELY_WORD} ${screen}`));
   });
+}
+
+/**
+ * The paste-a-booking page's steps (src/client/check-trip.ts): a function
+ * that sends each word the first time it is given and never again on this
+ * page view, however often the visitor checks. Only the word goes: nothing
+ * pasted, no flight and no date.
+ */
+export function tripSteps(): (step: CheckTripStep) => void {
+  const sent = new Set<CheckTripStep>();
+  return (step) => {
+    if (sent.has(step)) return;
+    sent.add(step);
+    send(`${TRIP_STEP_WORD} ${step}`);
+  };
 }
 
 /** The hangar's replay: Play pressed from the first day, or a play that reached today. */

@@ -5,7 +5,11 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { keepsCrj550, syncSpreadsheetToFleet, upsertFleetAircraft } from "../src/database/database";
+import {
+  keepsRebuiltType,
+  syncSpreadsheetToFleet,
+  upsertFleetAircraft,
+} from "../src/database/database";
 import { fleetRejectReason, isAirlinerModel } from "../src/database/fleet-admission";
 import { parseExpectedFleetSize, parseFleetRows } from "../src/scripts/flightradar24-scraper";
 import {
@@ -196,13 +200,18 @@ describe("FR24 does not undo a CRJ-550", () => {
     db.close();
   });
 
-  test("keepsCrj550 is the one narrow case", () => {
-    expect(keepsCrj550("CRJ-550", "Mitsubishi CRJ-701ER")).toBe(true);
-    expect(keepsCrj550("Bombardier CRJ-550", "CRJ-700")).toBe(true);
-    expect(keepsCrj550("Mitsubishi CRJ-701ER", "CRJ-550")).toBe(false);
-    expect(keepsCrj550(null, "Mitsubishi CRJ-701ER")).toBe(false);
-    expect(keepsCrj550("CRJ-550", "Mitsubishi CRJ-200")).toBe(false);
-    expect(keepsCrj550("CRJ-550", null)).toBe(false);
+  test("keepsRebuiltType keeps only a rebuilt type over its airframe", () => {
+    expect(keepsRebuiltType("CRJ-550", "Mitsubishi CRJ-701ER")).toBe(true);
+    expect(keepsRebuiltType("Bombardier CRJ-550", "CRJ-700")).toBe(true);
+    expect(keepsRebuiltType("Mitsubishi CRJ-701ER", "CRJ-550")).toBe(false);
+    expect(keepsRebuiltType(null, "Mitsubishi CRJ-701ER")).toBe(false);
+    expect(keepsRebuiltType("CRJ-550", "Mitsubishi CRJ-200")).toBe(false);
+    expect(keepsRebuiltType("CRJ-550", null)).toBe(false);
+    // A CRJ450 is a rebuilt CRJ200: FR24's airframe name never undoes it.
+    expect(keepsRebuiltType("CRJ450", "Bombardier CRJ-200LR")).toBe(true);
+    expect(keepsRebuiltType("Mitsubishi CRJ-450", "CRJ2")).toBe(true);
+    expect(keepsRebuiltType("Bombardier CRJ-200LR", "CRJ450")).toBe(false);
+    expect(keepsRebuiltType("CRJ450", "Mitsubishi CRJ-701ER")).toBe(false);
   });
 });
 

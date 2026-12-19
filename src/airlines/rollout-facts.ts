@@ -526,6 +526,19 @@ export const AIRLINE_FACTS: AirlineFactsEntry[] = [
           by: "airline",
         },
       },
+      {
+        // The CRJ450 release (type-conversions.ts holds its routes and day).
+        // It gives no count of aircraft, so neither does this.
+        fact: "United said its new CRJ450, a redesigned CRJ200 with Starlink Wi-Fi free for MileagePlus members, would make its first flight from Chicago O'Hare to South Bend on Dec 18, 2026, and first fly from Chicago to South Bend and Fort Wayne, with more routes to be announced in 2027.",
+        asOf: "2026-12-16",
+        goals: [{ by: "2027-12-31" }],
+        source: {
+          label: "United press release (PR Newswire)",
+          url: "https://www.prnewswire.com/news-releases/uniteds-most-premium-regional-jet-takes-flight-this-month-302969689.html",
+          by: "airline",
+        },
+        aircraftPages: ["crj-200", "crj-450"],
+      },
     ],
   },
   {

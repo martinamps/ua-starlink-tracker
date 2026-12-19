@@ -312,6 +312,11 @@ export default function Page({
                     {content.flightFormNote}
                   </p>
                 )}{" "}
+                <p className="mt-2 text-center text-xs">
+                  <a href="/check-trip" className={LINK} id="home-trip-link">
+                    Several flights? Paste your whole booking →
+                  </a>
+                </p>{" "}
                 {features.routePlannerPage &&
                   (content.homeRouteSearch ? (
                     <HomeRouteSearch

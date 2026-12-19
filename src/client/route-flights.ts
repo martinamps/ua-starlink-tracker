@@ -7,6 +7,7 @@ import type { RouteFlightBoard, RouteFlightRow } from "../api/route-flights";
 import { oddsCellHtml } from "../components/odds-history";
 import {
   VERIFIED_LEGEND,
+  assignedTone,
   assignmentPill,
   boardDek,
   hasVerifiedRow,
@@ -34,7 +35,7 @@ function row(r: RouteFlightRow, board: RouteFlightBoard, lazy: boolean): string 
   const marker = rowMarker(r, board);
   const mark = marker ? `<span class="text-xs text-muted"> · ${esc(marker)}</span>` : "";
   const pill = assignmentPill(r);
-  const tone = r.assignment?.starlink === "none" ? "neutral" : "success";
+  const tone = assignedTone(r.assignment);
   const assigned = pill
     ? `<div class="mt-1"><span class="shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-xs font-medium" style="${pillStyle(toneColor(tone))}">${esc(pill)}</span></div>`
     : "";
