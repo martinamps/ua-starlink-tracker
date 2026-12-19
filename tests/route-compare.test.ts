@@ -11,14 +11,16 @@ import {
   type RouteCompareResult,
   carrierPrediction,
   compareRoute,
+  compareRouteForAirline,
   joinSentences,
   planItinerary,
   planRoute,
+  routeBoardFlightNumbers,
   subfleetPenetration,
 } from "../src/scripts/starlink-predictor";
 import { createReaderFactory } from "../src/server/context";
 import { airportDistanceMiles, detourBoundMiles } from "../src/utils/airport-geo";
-import { addFlight, makeSyntheticDb, openSnapshot } from "./helpers";
+import { addFlight, addPlane, makeSyntheticDb, openSnapshot } from "./helpers";
 
 let db: Database;
 let hubReader: ReturnType<ReturnType<typeof createReaderFactory>>;
@@ -87,7 +89,10 @@ describe("compareRoute", () => {
    */
   function seenSubfleets(code: string, o: string, d: string): Set<string> {
     const cfg = AIRLINES[code as keyof typeof AIRLINES];
-    const fns = getReader(code).getObservedDirectFlightNumbers([cfg.iata, cfg.icao], o, d);
+    const reader = getReader(code);
+    const fns =
+      routeBoardFlightNumbers(cfg, reader, o, d) ??
+      reader.getObservedDirectFlightNumbers([cfg.iata, cfg.icao], o, d);
     const seen = new Set<string>();
     for (const fn of fns) {
       const sf = cfg.subfleets.find((s) => s.match(fn));
@@ -530,6 +535,75 @@ describe("planItinerary geographic gates", () => {
     expect(vias("OGG", "SFO")).not.toContain("LAX");
     ins.run("OGG", "LAX");
     expect(vias("OGG", "SFO")).toContain("LAX");
+  });
+});
+
+// ── Which subfleets fly the pair: the route board over the route cache ──────
+
+describe("compareRouteForAirline reads the route board's numbers", () => {
+  const now = Math.floor(Date.now() / 1000);
+
+  function uaDb() {
+    const sdb = makeSyntheticDb();
+    const fleet = sdb.query(
+      `INSERT INTO united_fleet (tail_number, aircraft_type, first_seen_source, first_seen_at, last_seen_at, fleet, airline)
+       VALUES (?, ?, 'test', 1, 1, ?, 'UA')`
+    );
+    for (let i = 0; i < 4; i++) {
+      fleet.run(`N${600 + i}YX`, "Embraer E175", "express");
+      addPlane(sdb, `N${600 + i}YX`, "Starlink", { aircraft: "Embraer E175" });
+    }
+    for (let i = 0; i < 6; i++) fleet.run(`N${700 + i}UA`, "Boeing 757-200", "mainline");
+    // A number the route cache once saw on the pair, never on the board.
+    sdb.run(
+      "INSERT INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count) VALUES ('UA4321', 'SFO', 'EWR', NULL, 1, 1, 1)"
+    );
+    return sdb;
+  }
+
+  function logLeg(sdb: Database, fn: string, o: string, d: string) {
+    const dep = now - 86400;
+    sdb
+      .query(
+        `INSERT INTO flight_assignment_log
+           (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
+            starlink, departure_time, arrival_time, first_seen, last_seen)
+         VALUES ('UA', ?, ?, ?, ?, 'N700UA', NULL, ?, ?, ?, ?)`
+      )
+      .run(
+        fn,
+        new Date(dep * 1000).toISOString().slice(0, 10),
+        o,
+        d,
+        dep,
+        dep + 5 * 3600,
+        now,
+        now
+      );
+  }
+
+  test("a cached Express number the board never listed is not credited", () => {
+    const sdb = uaDb();
+    logLeg(sdb, "UA1808", "EWR", "SFO");
+    const reader = createReaderFactory(sdb)("UA");
+    expect(routeBoardFlightNumbers(AIRLINES.UA, reader, "SFO", "EWR")).toEqual(["UA1808"]);
+    const r = compareRouteForAirline(AIRLINES.UA, reader, "SFO", "EWR");
+    expect(r?.kind).toBe("observed_single");
+    expect(r?.breakdown.map((b) => b.key)).toEqual(["mainline"]);
+    sdb.close();
+  });
+
+  test("with nothing on the board, the route cache still answers", () => {
+    const sdb = uaDb();
+    const reader = createReaderFactory(sdb)("UA");
+    expect(routeBoardFlightNumbers(AIRLINES.UA, reader, "SFO", "EWR")).toBeNull();
+    const r = compareRouteForAirline(AIRLINES.UA, reader, "SFO", "EWR");
+    expect(r?.breakdown.map((b) => b.key)).toContain("express");
+    sdb.close();
+  });
+
+  test("an airline without a flight log keeps the route cache", () => {
+    expect(routeBoardFlightNumbers(AIRLINES.AS, getReader("AS"), "SEA", "SFO")).toBeNull();
   });
 });
 

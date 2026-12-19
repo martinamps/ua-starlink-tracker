@@ -2799,6 +2799,28 @@ export function subfleetBreakdown(cfg: AirlineConfig, reader: ScopedReader): Sub
 }
 
 /**
+ * The numbers the airline's route board lists on the pair, both ways: every
+ * aircraft's logged departures plus the live schedule. Null when the airline
+ * keeps no such log or it holds nothing for the pair. The flight_routes cache
+ * keeps any number ever seen on a pair, so on SFO-EWR it credited United
+ * Express, which the board has never listed there.
+ */
+export function routeBoardFlightNumbers(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  origin: string,
+  destination: string
+): string[] | null {
+  if (!cfg.flightHistoryModel) return null;
+  const now = Math.floor(Date.now() / 1000);
+  const legs = [
+    ...reader.getRouteFlightLegs(origin, destination, now),
+    ...reader.getRouteFlightLegs(destination, origin, now),
+  ];
+  return legs.length > 0 ? [...new Set(legs.map((l) => l.flight_number))] : null;
+}
+
+/**
  * One airline's Starlink odds on a NONSTOP O-D pair.
  *
  * Reports the install rate across the subfleet(s) the carrier flies nonstop
@@ -2860,7 +2882,9 @@ export function compareRouteForAirline(
   );
 
   // ---- 3. Which subfleet(s) fly this nonstop? ----
-  const fns = reader.getObservedDirectFlightNumbers(prefixes, o, d);
+  const fns =
+    routeBoardFlightNumbers(cfg, reader, o, d) ??
+    reader.getObservedDirectFlightNumbers(prefixes, o, d);
   const seen = new Set<string>();
   for (const fn of fns) {
     const sf = cfg.subfleets.find((s) => s.match(fn));
