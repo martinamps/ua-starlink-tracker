@@ -47,6 +47,10 @@ const cases: Array<readonly [string, string, number]> = [
   [UA, "/install-rate", 320],
   [UA, "/route-planner/DCA/EWR", 320],
   [UA, "/no-such-page", 320],
+  // These two overflowed only where the body falls back to a wide sans
+  // (DejaVu Sans, on CI's runner), as did / and /chrome by a few px.
+  [UA, "/how-to-check", 320],
+  [HUB, "/chrome", 320],
   [HUB, "/", 320],
   [HUB, "/timeline", 320],
   [HUB, "/compare/alaska-vs-united", 320],
@@ -113,10 +117,19 @@ function sideways(
       const root = document.documentElement;
       const screen = root.clientWidth;
       const past: string[] = [];
+      // The phone menu's links, or a row of cards, run on past the screen
+      // inside a box that scrolls them; naming them would crowd out what
+      // widens the page.
+      const inScroller = (el: Element) => {
+        for (let up = el.parentElement; up; up = up.parentElement) {
+          if (getComputedStyle(up).overflowX !== "visible") return true;
+        }
+        return false;
+      };
       for (const el of document.body.querySelectorAll("*")) {
         const right = el.getBoundingClientRect().right;
         const parent = el.parentElement?.getBoundingClientRect().right ?? 0;
-        if (right > screen + 0.5 && parent <= screen + 0.5 && past.length < 5) {
+        if (right > screen + 0.5 && parent <= screen + 0.5 && !inScroller(el) && past.length < 5) {
           const text = (el.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 40);
           past.push(`<${el.tagName.toLowerCase()}> "${text}" +${Math.round(right - screen)}px`);
         }
