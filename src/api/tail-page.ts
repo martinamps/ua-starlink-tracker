@@ -17,7 +17,6 @@ import {
   VERIFIER_SITE,
   verifierReadsWifi,
 } from "../airlines/registry";
-import { type TypeConversion, conversionAnnouncedSec } from "../airlines/type-conversions";
 import { fittingPhrase, pipelinePhrase } from "../components/fleet/pipeline";
 import { firstFlightLabel, operatorLabel } from "../components/newly-equipped-page";
 import { capitalize, fmt, shortDate, zonedDeparture } from "../components/ui/format";
@@ -157,20 +156,23 @@ const foundPhrase = (f: { day: string; approx: boolean }) =>
 const readingLabel = (raw: string) => (/^starlink$/i.test(raw) ? "Starlink" : wifiPhrase(raw));
 
 /**
- * A rebuilt tail's checks from before the airline announced the rebuild read
- * the old type (database.ts rebuiltUnreadNegatives settles nothing on them),
- * so every line that shows one dates it against the announcement: a "no
- * Wi-Fi" from August is not a read of the jet as it flies now.
+ * A tail's checks from before the day it began flying as it does now read
+ * another jet: a rebuilt tail's, before the airline announced the rebuild, the
+ * old type (database.ts rebuiltUnreadNegatives settles nothing on them); an
+ * announced Starlink subfleet's, before its service began, the jet before its
+ * fit (database.ts preServiceReadSql). So every line that shows one dates it
+ * against that day: a "no Wi-Fi" from August is not a read of the jet as it
+ * flies now.
  */
-function rebuildPhrase(r: TailRecord): { conv: TypeConversion; at: number; words: string } | null {
-  const conv = r.checks.beforeRebuild?.conv;
-  if (!conv) return null;
+function boundaryPhrase(r: TailRecord): { at: number; words: string } | null {
+  const boundary = r.checks.before?.boundary;
+  if (!boundary) return null;
   const airline = AIRLINES[r.airline]?.shortName ?? r.airline;
-  return {
-    conv,
-    at: conversionAnnouncedSec(conv),
-    words: `${airline} announced the ${conv.short} rebuild (${shortDate(conv.announced)})`,
-  };
+  const words =
+    boundary.kind === "rebuild"
+      ? `${airline} announced the ${boundary.conv.short} rebuild (${shortDate(boundary.conv.announced)})`
+      : `the start of ${airline}'s ${boundary.subfleet.name} service (${boundary.subfleet.serviceWords})`;
+  return { at: boundary.at, words };
 }
 
 const VERDICT: Record<TailAnswerKind, { verdict: string; tone: Tone }> = {
@@ -318,9 +320,9 @@ function listedNote(r: TailRecord, site: string): string {
     const reads = starlink === 1 ? "One check" : `${fmt(starlink)} checks`;
     return `${reads} of ours on ${site} read Starlink on it. Our checks of ${site} have not settled on Starlink for this aircraft yet.`;
   }
-  const rebuild = rebuildPhrase(r);
-  if (rebuild && r.checks.beforeRebuild?.total === r.checks.total) {
-    return `Our own check of ${site} has not confirmed it yet: every check of ours on record came before ${rebuild.words}.`;
+  const boundary = boundaryPhrase(r);
+  if (boundary && r.checks.before?.total === r.checks.total) {
+    return `Our own check of ${site} has not confirmed it yet: every check of ours on record came before ${boundary.words}.`;
   }
   return `Our own check of ${site} has not confirmed it yet.`;
 }
@@ -421,21 +423,25 @@ function evidenceFacts(r: TailRecord, site: string, nowSec: number): TailFact[] 
   }
   // The settled reading is the consensus of several checks; the latest check
   // is one reading and can disagree with it, so each is shown under its name.
-  const rebuild = rebuildPhrase(r);
-  const beforeRebuild = (sec: number) =>
-    rebuild && sec < rebuild.at ? `, before ${rebuild.words}` : "";
+  const boundary = boundaryPhrase(r);
+  const before = (sec: number) =>
+    boundary && sec < boundary.at ? `, before ${boundary.words}` : "";
   if (fleet?.verified_at && fleet.verified_wifi) {
+    // The roster's date moves only on discovery's own check: a settle the
+    // hourly sweep or the sheet sync made on later reads keeps the old date,
+    // while the listing's moves. Dated before the day only when both are.
+    const settledAt = Math.max(fleet.verified_at, listing?.verified_at ?? 0);
     facts.push({
       label: "Settled reading",
-      value: `${capitalize(readingLabel(fleet.verified_wifi))}, as of ${date(fleet.verified_at)}${beforeRebuild(fleet.verified_at)}`,
+      value: `${capitalize(readingLabel(fleet.verified_wifi))}, as of ${date(fleet.verified_at)}${before(settledAt)}`,
     });
   }
   if (checks.last) {
     facts.push({
       label: "Latest check",
-      value: `${date(checks.last.checked_at)}: ${site} showed ${readingLabel(checks.last.wifi_provider)}${beforeRebuild(checks.last.checked_at)}`,
+      value: `${date(checks.last.checked_at)}: ${site} showed ${readingLabel(checks.last.wifi_provider)}${before(checks.last.checked_at)}`,
     });
-    facts.push({ label: "Checks on record", value: checksOnRecord(checks, date, rebuild?.words) });
+    facts.push({ label: "Checks on record", value: checksOnRecord(checks, date, boundary?.words) });
   }
   if (r.fitting) {
     facts.push({
@@ -458,20 +464,20 @@ function evidenceFacts(r: TailRecord, site: string, nowSec: number): TailFact[] 
   return facts;
 }
 
-/** "1 of 18 read Starlink, since Mar 27, 2026", with a rebuilt tail's
- * checks split at the announcement. */
+/** "1 of 18 read Starlink, since Mar 27, 2026", with the checks split at the
+ * day the jet began flying as it does now (boundaryPhrase). */
 function checksOnRecord(
   checks: TailRecord["checks"],
   date: (sec: number) => string,
-  rebuildWords: string | undefined
+  boundaryWords: string | undefined
 ): string {
   const since = checks.since ? `, since ${date(checks.since)}` : "";
   const all = `${fmt(checks.starlink)} of ${fmt(checks.total)} read Starlink${since}`;
-  const before = checks.beforeRebuild;
-  if (!before || !rebuildWords) return all;
-  if (before.total === checks.total) return `${all}, all before ${rebuildWords}`;
+  const before = checks.before;
+  if (!before || !boundaryWords) return all;
+  if (before.total === checks.total) return `${all}, all before ${boundaryWords}`;
   const after = `${fmt(checks.starlink - before.starlink)} of ${fmt(checks.total - before.total)}`;
-  return `${after} read Starlink since ${rebuildWords}; before it, ${fmt(before.starlink)} of ${fmt(before.total)}${since}`;
+  return `${after} read Starlink since ${boundaryWords}; before it, ${fmt(before.starlink)} of ${fmt(before.total)}${since}`;
 }
 
 function datedSentence(r: TailRecord): string | null {

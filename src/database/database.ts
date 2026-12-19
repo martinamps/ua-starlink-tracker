@@ -7,6 +7,7 @@ import {
   minTypeTails,
   tenantCopy,
 } from "../airlines/aircraft-pages";
+import { serviceFromSec, subfleetsInService } from "../airlines/announced-subfleets";
 import {
   CACHEABLE_FLIGHT_NUMBER,
   CANONICAL_FLIGHT_PERMALINK,
@@ -385,6 +386,9 @@ export function setupTables(db: Database) {
       );`
     ).run();
   }
+  // A mainline sheet row's subfleet code ("21C"), for the subfleets an airline
+  // announced with Starlink (announced-subfleets.ts).
+  addColumn(db, "starlink_planes", "sheet_subfleet", "TEXT");
 
   if (!tableExists(db, "meta")) {
     db.query(
@@ -1506,15 +1510,16 @@ export function updateDatabase(
 
     // Insert aircraft data
     const insertStmt = db.query(`
-      INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, DateFound, TailNumber, OperatedBy, fleet, last_flight_check, last_check_successful, consecutive_failures, verified_wifi, verified_at, starlink_settled_at, airline)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO starlink_planes (aircraft, wifi, sheet_gid, sheet_type, DateFound, TailNumber, OperatedBy, fleet, last_flight_check, last_check_successful, consecutive_failures, verified_wifi, verified_at, starlink_settled_at, airline, sheet_subfleet)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     // Sheet now lists a plane that discovery found first: promote the row with
     // sheet metadata but keep DateFound/verified_wifi/last_flight_check intact.
     const updateDiscoveredStmt = db.query(`
       UPDATE starlink_planes
-      SET aircraft = ?, OperatedBy = ?, fleet = ?, sheet_gid = ?, sheet_type = ?, wifi = ?
+      SET aircraft = ?, OperatedBy = ?, fleet = ?, sheet_gid = ?, sheet_type = ?, wifi = ?,
+          sheet_subfleet = ?
       WHERE TailNumber = ? AND sheet_gid = 'discovery' AND airline = ?
     `);
 
@@ -1569,6 +1574,7 @@ export function updateDatabase(
           aircraft.sheet_gid ?? "",
           aircraft.sheet_type ?? "",
           aircraft.WiFi ?? "",
+          aircraft.sheet_subfleet || null,
           tailNumber,
           airline
         );
@@ -1614,7 +1620,8 @@ export function updateDatabase(
         verificationData.verified_wifi,
         verificationData.verified_at,
         verificationData.starlink_settled_at,
-        airline
+        airline,
+        aircraft.sheet_subfleet || null
       );
     }
 
@@ -2764,6 +2771,29 @@ export interface VerificationObservation {
 // verification log itself (single table, correlated subqueries included).
 export const CLEAN_OBSERVATION_WHERE = `error IS NULL AND has_starlink IS NOT NULL
     AND wifi_provider IS NOT NULL AND wifi_provider <> ''`;
+
+/**
+ * A read of another provider made before the service start of a subfleet its
+ * airline announced with Starlink, on a tail the sheet lists in that subfleet
+ * (announced-subfleets.ts): it read the jet before its fit, so once the
+ * subfleet flies no consensus counts it. "0" until one does. `log` names the
+ * verification log in the enclosing FROM. The flight predictor still reads
+ * such a read: it says truly which plane a flight had that day.
+ */
+export function preServiceReadSql(
+  nowSec: number,
+  log = "starlink_verification_log"
+): { sql: string; params: SqlParam[] } {
+  const subfleets = subfleetsInService(nowSec);
+  if (subfleets.length === 0) return { sql: "0", params: [] };
+  const one = `(${log}.airline = ? AND ${log}.checked_at < ? AND EXISTS (
+      SELECT 1 FROM starlink_planes ps WHERE ps.TailNumber = ${log}.tail_number
+        AND ps.airline = ${log}.airline AND ps.sheet_subfleet = ?))`;
+  return {
+    sql: `(${log}.has_starlink = 0 AND (${subfleets.map(() => one).join(" OR ")}))`,
+    params: subfleets.flatMap((s) => [s.airline, serviceFromSec(s), s.code]),
+  };
+}
 
 /** A check a tail's page counts: clean, and confirmed to be this plane. The
  * /fleet squares read the same checks, so a square and the tail's page never
@@ -5331,6 +5361,7 @@ export function computeWifiConsensus(
     sources?: readonly VerificationSource[];
     /** Scope the evidence rows to the reading tenant's airline(s). */
     airline?: AirlineFilter;
+    now?: number;
   } = {}
 ): WifiConsensus {
   const rule: ConsensusRule = {
@@ -5339,16 +5370,19 @@ export function computeWifiConsensus(
     threshold: opts.threshold ?? DEFAULT_CONSENSUS_RULE.threshold,
   };
   const sources = opts.sources ?? VERIFICATION_SOURCES;
-  const cutoff = unixNow() - rule.windowDays * DAY_SEC;
+  const now = opts.now ?? unixNow();
+  const cutoff = now - rule.windowDays * DAY_SEC;
+  const preService = preServiceReadSql(now);
   // Accepted sources derive from the registry (each enabled airline's
   // verifier backend), so AS/HA evidence weighs in — not just united rows.
   const base = withAirline(
     `tail_number = ? AND source IN (${placeholders(sources)})
     AND checked_at >= ?
-    AND ${CLEAN_OBSERVATION_WHERE}`,
+    AND ${CLEAN_OBSERVATION_WHERE}
+    AND NOT ${preService.sql}`,
     opts.airline,
     "",
-    [tailNumber, ...sources, cutoff]
+    [tailNumber, ...sources, cutoff, ...preService.params]
   );
 
   // Primary: only tail_confirmed=1 (post-fix clean data)
@@ -5361,7 +5395,6 @@ export function computeWifiConsensus(
   );
   if (confirmed === null) return NONE_ONLY_AFTER_STARLINK;
   if (confirmed.length > 0) {
-    const now = unixNow();
     return withFirstRead(
       holdEstablishedStarlink(
         settleConsensus(confirmed, rule),
@@ -5997,7 +6030,8 @@ export function reconcileConsensus(
     const skip = new Set(retrofits.filter((r) => r.airline === airline).map((r) => r.tail_number));
     healed += reconcileAirlineConsensus(db, airline, now, skip, firstReads);
   }
-  return healed + demoteNegatives(db, retrofits, now);
+  healed += demoteNegatives(db, retrofits, now);
+  return healed + demoteNegatives(db, preServiceNegatives(db, now), now, { requeue: false });
 }
 
 /**
@@ -6018,17 +6052,21 @@ function reconcileAirlineConsensus(
 ): number {
   const rule = DEFAULT_CONSENSUS_RULE;
   const obsByTail = new Map<string, ConsensusObservation[]>();
+  const preService = preServiceReadSql(now);
   const rows = db
     .query(
       `SELECT tail_number, has_starlink, wifi_provider, source, checked_at
        FROM starlink_verification_log
        WHERE airline = ? AND tail_confirmed = 1 AND source IN (${placeholders(OBSERVED_WIFI_SOURCES)})
-         AND checked_at >= ? AND ${CLEAN_OBSERVATION_WHERE}
+         AND checked_at >= ? AND ${CLEAN_OBSERVATION_WHERE} AND NOT ${preService.sql}
        ORDER BY tail_number, checked_at DESC`
     )
-    .all(airline, ...OBSERVED_WIFI_SOURCES, now - rule.windowDays * DAY_SEC) as Array<
-    ConsensusObservation & { tail_number: string }
-  >;
+    .all(
+      airline,
+      ...OBSERVED_WIFI_SOURCES,
+      now - rule.windowDays * DAY_SEC,
+      ...preService.params
+    ) as Array<ConsensusObservation & { tail_number: string }>;
   for (const { tail_number, ...o } of rows) {
     const list = obsByTail.get(tail_number);
     if (list) list.push(o);
@@ -6320,18 +6358,66 @@ function rebuiltUnreadNegatives(db: Database, now: number): RetrofitCandidate[] 
 }
 
 /**
- * Drop the settle to 'unknown' and queue a prompt re-check; the next clean
- * check decides. The listing's non-Starlink verified_wifi is cleared with it:
- * syncSpreadsheetToFleet re-derives the status from that column every hour,
- * and leaving 'Viasat' there re-settled the tail 'negative' on the next scrape
- * (reconcileConsensus skips these tails for the same reason).
+ * A tail the sheet lists in a subfleet its airline announced with Starlink,
+ * settled 'negative' on reads from before the subfleet's service start
+ * (announced-subfleets.ts). From that day those reads no longer count
+ * (preServiceReadSql), and the reads made since are too few to settle it:
+ * N74751, N74753, N74755 and N74756 read Viasat on united.com in November and
+ * December 2026, before United's Coastliner flew, and the settle answered a
+ * firm "no" for flights they fly as Coastliners. Two reads of another provider
+ * from the service start on make a settle that stands, as on any tail.
  */
-function demoteNegatives(db: Database, retrofits: RetrofitCandidate[], now: number): number {
+function preServiceNegatives(db: Database, now: number): RetrofitCandidate[] {
+  const sources = placeholders(OBSERVED_WIFI_SOURCES);
+  return subfleetsInService(now).flatMap(
+    (s) =>
+      db
+        .query(
+          `SELECT f.tail_number, f.starlink_status, f.fleet, f.airline FROM united_fleet f
+           WHERE f.airline = ? AND f.starlink_status = 'negative'
+             AND EXISTS (
+               SELECT 1 FROM starlink_planes sp
+               WHERE sp.TailNumber = f.tail_number AND sp.airline = f.airline
+                 AND sp.sheet_subfleet = ?
+             )
+             AND (
+               SELECT COUNT(*) FROM starlink_verification_log
+               WHERE tail_number = f.tail_number AND airline = f.airline AND tail_confirmed = 1
+                 AND source IN (${sources}) AND ${CLEAN_OBSERVATION_WHERE}
+                 AND has_starlink = 0 AND checked_at >= ?
+             ) < ?`
+        )
+        .all(
+          s.airline,
+          s.code,
+          ...OBSERVED_WIFI_SOURCES,
+          serviceFromSec(s),
+          DEFAULT_CONSENSUS_RULE.minObs
+        ) as RetrofitCandidate[]
+  );
+}
+
+/**
+ * Drop the settle to 'unknown' and, unless told not to, queue a prompt
+ * re-check; the next clean check decides. The listing's non-Starlink
+ * verified_wifi is cleared with it: syncSpreadsheetToFleet re-derives the
+ * status from that column every hour, and leaving 'Viasat' there re-settled
+ * the tail 'negative' on the next scrape (reconcileConsensus skips these tails
+ * for the same reason).
+ */
+function demoteNegatives(
+  db: Database,
+  retrofits: RetrofitCandidate[],
+  now: number,
+  { requeue = true }: { requeue?: boolean } = {}
+): number {
   const stale = retrofits.filter((r) => r.starlink_status === "negative");
   if (stale.length === 0) return 0;
+  const recheck = requeue
+    ? ", next_check_after = ?, discovery_priority = MAX(discovery_priority, 0.9)"
+    : "";
   const demote = db.query(
-    `UPDATE united_fleet SET starlink_status = 'unknown', verified_wifi = NULL,
-            next_check_after = ?, discovery_priority = MAX(discovery_priority, 0.9)
+    `UPDATE united_fleet SET starlink_status = 'unknown', verified_wifi = NULL${recheck}
      WHERE tail_number = ? AND airline = ? AND starlink_status = 'negative'`
   );
   const clearListing = db.query(
@@ -6340,7 +6426,7 @@ function demoteNegatives(db: Database, retrofits: RetrofitCandidate[], now: numb
   );
   db.transaction(() => {
     for (const r of stale) {
-      demote.run(now, r.tail_number, r.airline);
+      demote.run(...(requeue ? [now] : []), r.tail_number, r.airline);
       clearListing.run(now, r.tail_number, r.airline);
       emitFleetStatusChange(r, "unknown");
     }

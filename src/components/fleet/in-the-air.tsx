@@ -54,7 +54,8 @@ export function airData(pulse: FleetPulse, site: SiteConfig, withMap: boolean): 
   // A site with no flight pages (the hub) links a leg straight to the page on
   // its airline's own site, where its own /check-flight address would only
   // redirect. An airline with no such site gets no link: the hub's address
-  // for its flight answers 404, and a board never links to one.
+  // for its flight is its own answer page, kept out of search, and a board
+  // that linked every leg to one would hand crawlers a page per plane.
   const sites: string[] = [];
   const flightPage = (l: FleetPulse["legs"][number]): number => {
     if (!l.linkable) return 0;

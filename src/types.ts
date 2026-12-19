@@ -23,6 +23,9 @@ export interface Aircraft {
   /** Sheet read only, never stored: the type a mainline row's tab names
    * (mainlineTabAircraft), the last fallback for a tail with no other type. */
   tab_aircraft?: string;
+  /** A mainline row's subfleet code ("21C"), stored as sheet_subfleet; "" on
+   * other rows (mainlineSubfleetCode). */
+  sheet_subfleet?: string;
 }
 
 export interface Flight {

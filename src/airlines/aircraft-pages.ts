@@ -297,6 +297,8 @@ export const SHEET_CODE_TO_FAMILY: Readonly<Record<string, string>> = {
   "320": "A320",
   "321": "A321",
   "321XLR": "A321",
+  // The sheet's "XLR/ Cstlnr" column (Dec 2026): A321XLRs and Coastliners.
+  Cstlnr: "A321",
   "752": "B757",
   "753": "B757",
   "763": "B767",
@@ -333,6 +335,7 @@ export const TYPE_DISPLAY: Record<string, string> = {
   "320": "A320",
   "321": "A321neo",
   "321XLR": "A321XLR",
+  Cstlnr: "A321XLR/Coastliner",
   "752": "757-200",
   "753": "757-300",
   "763": "767-300",

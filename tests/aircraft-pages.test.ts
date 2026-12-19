@@ -160,10 +160,11 @@ describe("page registry", () => {
 // ── 2. sheet codes ──────────────────────────────────────────────────────────
 
 // Every column the United fleet progress sheet carried on the Aug 2026 prod
-// snapshot, plus the fleet-progress test fixtures. A new column must be mapped
-// (or it silently drops out of its type's pipeline).
+// snapshot, plus the fleet-progress test fixtures and "Cstlnr" (its "XLR/
+// Cstlnr" column, Dec 2026). A new column must be mapped (or it silently drops
+// out of its type's pipeline).
 const OBSERVED_SHEET_CODES = [
-  ["319", "320", "73G", "738", "739", "38M", "39M", "753", "321", "321XLR", "752"],
+  ["319", "320", "73G", "738", "739", "38M", "39M", "753", "321", "321XLR", "Cstlnr", "752"],
   ["763A/Q", "763L", "764S/U", "788", "78X", "789", "789L", "772A/E", "PW", "GE", "77W"],
   ["E175", "E175SC", "E170", "CRJ7", "CRJ550", "E145X", "CRJ2"],
 ].flat();
