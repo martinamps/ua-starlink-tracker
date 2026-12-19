@@ -1,7 +1,8 @@
 /**
- * The From/To search on United's homepage: the planner's own boxes under the
- * flight form, sending the two fields the planner reads to the planner's
- * address, and a day where one is picked. Shapes only, against the snapshot.
+ * The From/To search on United's and Alaska's homepages: the planner's own
+ * boxes under the flight form, sending the two fields the planner reads to
+ * the planner's address, and a day where one is picked. Shapes only, against
+ * the snapshot.
  *
  * The browser half runs the served bundles in Chromium, in Los Angeles, on a
  * day 40 days out (as tests/day-chips.test.tsx does, for the same reason);
@@ -22,16 +23,26 @@ const UA = SITES.united.canonicalHost;
 const AS_HOST = SITES.alaska.canonicalHost;
 const HUB = SITES.airline.canonicalHost;
 
+/** Each site with the search, and the two airports its empty boxes show. */
+const SEARCH_SITES = [
+  { name: "United", host: UA, placeholders: ["SFO", "EWR"], route: ["DEN", "ORD"] },
+  { name: "Alaska", host: AS_HOST, placeholders: ["SEA", "SAN"], route: ["SEA", "SAN"] },
+] as const;
+const routeOf = (host: string) =>
+  SEARCH_SITES.find((s) => s.host === host)?.route ?? SEARCH_SITES[0].route;
+
 let db: Database;
 let app: ReturnType<typeof createApp>;
-let home: string;
-let planner: string;
+const homes = new Map<string, string>();
+const planners = new Map<string, string>();
 
 beforeAll(async () => {
   db = openSnapshot();
   app = createApp(db);
-  home = (await bodyOf(app, "/", UA)).text;
-  planner = (await bodyOf(app, "/route-planner", UA)).text;
+  for (const { host } of SEARCH_SITES) {
+    homes.set(host, (await bodyOf(app, "/", host)).text);
+    planners.set(host, (await bodyOf(app, "/route-planner", host)).text);
+  }
 });
 afterAll(() => db.close());
 
@@ -41,105 +52,119 @@ const openTag = (form: string) => form.slice(0, form.indexOf(">") + 1);
 const attr = (tag: string, name: string) => tag.match(new RegExp(` ${name}="([^"]*)"`))?.[1];
 const inputs = (form: string) => form.match(/<input [^>]*>/g) ?? [];
 
-describe("United's homepage route search", () => {
-  test("with no script it sends origin and destination to the planner's address", () => {
-    const form = formOf(home, "home-route-search");
-    expect(form).not.toBe("");
-    const tag = openTag(form);
-    expect(attr(tag, "action")).toBe("/route-planner");
-    expect((attr(tag, "method") ?? "GET").toUpperCase()).toBe("GET");
-    // Nothing but the two airports goes in the address: the date has no name,
-    // and its script adds a picked day.
-    expect(inputs(form).map((i) => attr(i, "name"))).toEqual(["origin", "destination", undefined]);
-    expect(form).toContain('type="submit"');
-    // The address the form builds is one the planner serves, and its script reads.
-    const source = readFileSync(join(import.meta.dir, "../src/client/route-planner.ts"), "utf8");
-    expect(source).toContain('params.get("origin") && params.get("destination")');
-  });
+for (const { name, host, placeholders } of SEARCH_SITES) {
+  describe(`${name}'s homepage route search`, () => {
+    const home = () => homes.get(host) ?? "";
+    const planner = () => planners.get(host) ?? "";
 
-  test("its boxes are the planner's: same fields, same lazy names file, same airport order", () => {
-    const search = formOf(home, "home-route-search");
-    const own = formOf(planner, "route-form");
-    const [searchTag, ownTag] = [openTag(search), openTag(own)];
-    expect(attr(searchTag, "data-picker-src")).toBeTruthy();
-    expect(attr(searchTag, "data-picker-src")).toBe(attr(ownTag, "data-picker-src"));
-    expect(attr(searchTag, "data-busy-airports")).toBe(attr(ownTag, "data-busy-airports"));
-    const textBoxes = (form: string) => inputs(form).filter((i) => attr(i, "type") === "text");
-    for (const [i, box] of textBoxes(search).entries()) {
-      const theirs = textBoxes(own)[i];
-      for (const name of ["name", "maxLength", "autoComplete"]) {
-        expect(attr(box, name), name).toBe(attr(theirs, name));
+    test("with no script it sends origin and destination to the planner's address", () => {
+      const form = formOf(home(), "home-route-search");
+      expect(form).not.toBe("");
+      const tag = openTag(form);
+      expect(attr(tag, "action")).toBe("/route-planner");
+      expect((attr(tag, "method") ?? "GET").toUpperCase()).toBe("GET");
+      // Nothing but the two airports goes in the address: the date has no name,
+      // and its script adds a picked day.
+      expect(inputs(form).map((i) => attr(i, "name"))).toEqual([
+        "origin",
+        "destination",
+        undefined,
+      ]);
+      expect(form).toContain('type="submit"');
+      // The address the form builds is one the planner serves, and its script reads.
+      const source = readFileSync(join(import.meta.dir, "../src/client/route-planner.ts"), "utf8");
+      expect(source).toContain('params.get("origin") && params.get("destination")');
+    });
+
+    test("its boxes are the planner's: same fields, same lazy names file, same airport order", () => {
+      const search = formOf(home(), "home-route-search");
+      const own = formOf(planner(), "route-form");
+      const [searchTag, ownTag] = [openTag(search), openTag(own)];
+      expect(attr(searchTag, "data-picker-src")).toBeTruthy();
+      expect(attr(searchTag, "data-picker-src")).toBe(attr(ownTag, "data-picker-src"));
+      expect(attr(searchTag, "data-busy-airports")).toBe(attr(ownTag, "data-busy-airports"));
+      const textBoxes = (form: string) => inputs(form).filter((i) => attr(i, "type") === "text");
+      for (const [i, box] of textBoxes(search).entries()) {
+        const theirs = textBoxes(own)[i];
+        for (const name of ["name", "maxLength", "autoComplete"]) {
+          expect(attr(box, name), name).toBe(attr(theirs, name));
+        }
+        expect(box).toContain("required");
+        // What the names script looks up beside each box.
+        const id = attr(box, "id");
+        expect(search).toContain(`id="${id}-hint"`);
+        expect(search).toContain(`id="${id}-list"`);
+        expect(search).toContain(`for="${id}"`);
       }
-      expect(box).toContain("required");
-      // What the names script looks up beside each box.
-      const id = attr(box, "id");
-      expect(search).toContain(`id="${id}-hint"`);
-      expect(search).toContain(`id="${id}-list"`);
-      expect(search).toContain(`for="${id}"`);
-    }
-    expect(search).toContain('id="airport-status"');
-  });
+      expect(search).toContain('id="airport-status"');
+    });
 
-  test("it replaces the text link, under the flight form, and loads no names file itself", () => {
-    expect(home).not.toContain('id="home-route-board-link"');
-    expect(home).not.toContain("Or see which flights on a route have Starlink");
-    expect(home.indexOf('id="home-flight-search"')).toBeGreaterThan(-1);
-    expect(home.indexOf('id="home-flight-search"')).toBeLessThan(
-      home.indexOf('id="home-route-search"')
-    );
-    const scripts = home.match(/<script [^>]*src="[^"]*"[^>]*>/g) ?? [];
-    expect(scripts.some((s) => s.includes("/static/home-route-search."))).toBe(true);
-    expect(scripts.some((s) => s.includes("airport-picker"))).toBe(false);
-    for (const s of scripts.filter((s) => s.includes("/static/"))) expect(s).toContain("defer");
-  });
+    test("it replaces the text link, under the flight form, and loads no names file itself", () => {
+      expect(home()).not.toContain('id="home-route-board-link"');
+      expect(home()).not.toContain("Or see which flights on a route have Starlink");
+      expect(home().indexOf('id="home-flight-search"')).toBeGreaterThan(-1);
+      expect(home().indexOf('id="home-flight-search"')).toBeLessThan(
+        home().indexOf('id="home-route-search"')
+      );
+      const scripts = home().match(/<script [^>]*src="[^"]*"[^>]*>/g) ?? [];
+      expect(scripts.some((s) => s.includes("/static/home-route-search."))).toBe(true);
+      expect(scripts.some((s) => s.includes("airport-picker"))).toBe(false);
+      for (const s of scripts.filter((s) => s.includes("/static/"))) expect(s).toContain("defer");
+    });
 
-  test("under the boxes, the flight form's day chips and a date, none picked at load", () => {
-    const form = formOf(home, "home-route-search");
-    const chips =
-      form.match(/<fieldset id="home-route-search-days"[\s\S]*?<\/fieldset>/)?.[0] ?? "";
-    expect(chips).toContain("data-day-chips");
-    expect(chips).toContain('<legend class="sr-only">Day</legend>');
-    expect([...chips.matchAll(/data-day="(\w+)"[^>]*>([^<]+)</g)].map((m) => [m[1], m[2]])).toEqual(
-      [
+    test("under the boxes, the flight form's day chips and a date, none picked at load", () => {
+      const form = formOf(home(), "home-route-search");
+      const chips =
+        form.match(/<fieldset id="home-route-search-days"[\s\S]*?<\/fieldset>/)?.[0] ?? "";
+      expect(chips).toContain("data-day-chips");
+      expect(chips).toContain('<legend class="sr-only">Day</legend>');
+      expect(
+        [...chips.matchAll(/data-day="(\w+)"[^>]*>([^<]+)</g)].map((m) => [m[1], m[2]])
+      ).toEqual([
         ["today", "Today"],
         ["tomorrow", "Tomorrow"],
         ["other", "Other day"],
-      ]
-    );
-    expect(chips).not.toContain('aria-pressed="true"');
-    // The same chips as the flight form above, word for word.
-    const flightChips =
-      home.match(/<fieldset id="home-flight-search-days"[\s\S]*?<\/fieldset>/)?.[0] ?? "";
-    const buttons = (html: string) => html.match(/<button [\s\S]*?<\/button>/g) ?? [];
-    expect(buttons(chips)).toEqual(
-      buttons(flightChips).map((b) => b.replace('aria-pressed="true"', 'aria-pressed="false"'))
-    );
-    const date = inputs(form).find((i) => attr(i, "type") === "date") ?? "";
-    expect(attr(date, "id")).toBe("home-route-date");
-    expect(attr(date, "value")).toBeUndefined();
-    expect(form).toContain('for="home-route-date"');
-    // Like the flight form's date: any day may be picked, and the planner
-    // answers one outside its window undated, as for its own form.
-    for (const limit of ["min", "max", "required"]) expect(attr(date, limit)).toBeUndefined();
-    // With no script the chips can't set a day, and a typed one would not be
-    // sent: both are hidden, the button is not.
-    const hidden = "[@media(scripting:none)]:hidden";
-    expect(chips.slice(0, chips.indexOf(">"))).toContain(hidden);
-    const dateBox = form.slice(form.lastIndexOf("<div", form.indexOf('for="home-route-date"')));
-    expect(dateBox.slice(0, dateBox.indexOf(">"))).toContain(hidden);
-    const submit = form.match(/<button type="submit"[^>]*>/)?.[0] ?? "";
-    expect(submit).not.toContain(hidden);
-  });
+      ]);
+      expect(chips).not.toContain('aria-pressed="true"');
+      // The same chips as the flight form above, word for word.
+      const flightChips =
+        home().match(/<fieldset id="home-flight-search-days"[\s\S]*?<\/fieldset>/)?.[0] ?? "";
+      const buttons = (html: string) => html.match(/<button [\s\S]*?<\/button>/g) ?? [];
+      expect(buttons(chips)).toEqual(
+        buttons(flightChips).map((b) => b.replace('aria-pressed="true"', 'aria-pressed="false"'))
+      );
+      const date = inputs(form).find((i) => attr(i, "type") === "date") ?? "";
+      expect(attr(date, "id")).toBe("home-route-date");
+      expect(attr(date, "value")).toBeUndefined();
+      expect(form).toContain('for="home-route-date"');
+      // Like the flight form's date: any day may be picked, and the planner
+      // answers one outside its window undated, as for its own form.
+      for (const limit of ["min", "max", "required"]) expect(attr(date, limit)).toBeUndefined();
+      // With no script the chips can't set a day, and a typed one would not be
+      // sent: both are hidden, the button is not.
+      const hidden = "[@media(scripting:none)]:hidden";
+      expect(chips.slice(0, chips.indexOf(">"))).toContain(hidden);
+      const dateBox = form.slice(form.lastIndexOf("<div", form.indexOf('for="home-route-date"')));
+      expect(dateBox.slice(0, dateBox.indexOf(">"))).toContain(hidden);
+      const submit = form.match(/<button type="submit"[^>]*>/)?.[0] ?? "";
+      expect(submit).not.toContain(hidden);
+    });
 
-  test("other homepages keep what they had", async () => {
-    const alaska = (await bodyOf(app, "/", AS_HOST)).text;
-    expect(alaska).toContain('id="home-route-board-link"');
-    for (const other of [alaska, (await bodyOf(app, "/", HUB)).text]) {
-      expect(other).not.toContain('id="home-route-search"');
-      expect(other).not.toContain('id="home-route-date"');
-      expect(other).not.toContain("/static/home-route-search.");
-    }
+    test("its empty boxes show two airports the airline flies", () => {
+      const form = formOf(home(), "home-route-search");
+      const shown = inputs(form)
+        .filter((i) => attr(i, "type") === "text")
+        .map((i) => attr(i, "placeholder"));
+      expect(shown).toEqual([...placeholders]);
+    });
   });
+}
+
+test("the hub's homepage keeps its own form, with no route search", async () => {
+  const hub = (await bodyOf(app, "/", HUB)).text;
+  expect(hub).not.toContain('id="home-route-search"');
+  expect(hub).not.toContain('id="home-route-date"');
+  expect(hub).not.toContain("/static/home-route-search.");
 });
 
 const DAY_MS = 86_400_000;
@@ -189,33 +214,38 @@ const TOMORROW = UTC_DAY;
 browserDescribe(import.meta.path, NO_CHROMIUM, "the day choice in a browser", () => {
   let browserDb: Database;
   let browser: Browser;
-  let server: ReturnType<typeof Bun.serve>;
-  let base = "";
+  const servers: Array<ReturnType<typeof Bun.serve>> = [];
+  /** Each site's loopback address, by its host. */
+  const bases = new Map<string, string>();
 
   beforeAll(async () => {
     browserDb = openSnapshot();
     const site = createApp(browserDb);
-    server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: (req) => {
-        const url = new URL(req.url);
-        const headers = new Headers(req.headers);
-        headers.set("host", UA);
-        return site.dispatch(new Request(`http://x${url.pathname}${url.search}`, { headers }));
-      },
-    });
-    base = `http://127.0.0.1:${server.port}`;
+    for (const { host } of SEARCH_SITES) {
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: (req) => {
+          const url = new URL(req.url);
+          const headers = new Headers(req.headers);
+          headers.set("host", host);
+          return site.dispatch(new Request(`http://x${url.pathname}${url.search}`, { headers }));
+        },
+      });
+      servers.push(server);
+      bases.set(host, `http://127.0.0.1:${server.port}`);
+    }
     browser = await chromium.launch({ executablePath: CHROMIUM ?? undefined, timeout: 30_000 });
   }, 60_000);
 
   afterAll(async () => {
     await closeBrowser(browser);
-    server?.stop(true);
+    for (const server of servers) server.stop(true);
     browserDb?.close();
   });
 
-  async function open(javaScriptEnabled = true, at = EVENING, width = 390) {
+  async function open(javaScriptEnabled = true, at = EVENING, width = 390, host: string = UA) {
+    const base = bases.get(host) ?? "";
     const context = await browser.newContext({
       timezoneId: "America/Los_Angeles",
       viewport: { width, height: 844 },
@@ -241,8 +271,9 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the day choice in a browser", ()
       });
     }
     await page.goto(`${base}/`, { waitUntil: "load" });
-    await page.locator("#home-route-origin").fill("DEN");
-    await page.locator("#home-route-destination").fill("ORD");
+    const [origin, destination] = routeOf(host);
+    await page.locator("#home-route-origin").fill(origin);
+    await page.locator("#home-route-destination").fill(destination);
     return { page, close: () => context.close() };
   }
 
@@ -324,7 +355,7 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the day choice in a browser", ()
       utcDay(EVENING.getTime() - 30 * DAY_MS),
       utcDay(EVENING.getTime() + 400 * DAY_MS),
     ]) {
-      if (!page.url().endsWith("/")) await page.goto(`${base}/`, { waitUntil: "load" });
+      if (!page.url().endsWith("/")) await page.goto(`${bases.get(UA)}/`, { waitUntil: "load" });
       await page.locator("#home-route-origin").fill("DEN");
       await page.locator("#home-route-destination").fill("ORD");
       await page.locator("#home-route-date").fill(day);
@@ -343,85 +374,107 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the day choice in a browser", ()
   };
   const submit = "#home-route-search button[type=submit]";
 
-  test("on a phone the date shares its row with the button, under the chips", async () => {
-    const { page, close } = await open();
-    const [to, chips, date, button] = await Promise.all(
-      ["#home-route-destination", "#home-route-search-days", "#home-route-date", submit].map((s) =>
-        box(page, s)
-      )
-    );
-    expect(chips.y).toBeGreaterThan(to.y + to.height);
-    expect(date.y).toBeGreaterThan(chips.y + chips.height);
-    expect(Math.abs(button.y - date.y)).toBeLessThan(2);
-    await close();
-  }, 30_000);
+  for (const { name, host, route } of SEARCH_SITES) {
+    const plain = `/route-planner?origin=${route[0]}&destination=${route[1]}`;
 
-  // An airport box's list floats over what is under it from sm up: the button
-  // stays beside the boxes, where no list covers it.
-  test("on a desktop the button stays beside the boxes, the day under them", async () => {
-    const { page, close } = await open(true, EVENING, 1280);
-    const [to, chips, button] = await Promise.all(
-      ["#home-route-destination", "#home-route-search-days", submit].map((s) => box(page, s))
-    );
-    expect(Math.abs(button.y - to.y)).toBeLessThan(2);
-    expect(button.x).toBeGreaterThan(to.x + to.width);
-    expect(chips.y).toBeGreaterThan(to.y + to.height);
-    // Its list open, the button still takes the click.
-    await page.locator("#home-route-destination").fill("ORD");
-    await page.locator("#home-route-destination-list").waitFor({ state: "visible" });
-    const url = await send(page);
-    expect(`${url.pathname}${url.search}`).toBe("/route-planner?origin=DEN&destination=ORD");
-    await close();
-  }, 30_000);
-
-  // With fixed widths side by side, the chips and the date once made the
-  // page scroll sideways under large text from sm up: 233px at 200% and
-  // 640px, 121px at 768px. Large text is a root font size, as a browser's
-  // own text setting gives one.
-  for (const [width, scale] of [
-    [768, 1],
-    [768, 2],
-    [640, 2],
-  ] as const) {
-    test(`at ${scale * 100}% text and ${width}px the page doesn't scroll sideways`, async () => {
-      const { page, close } = await open(true, EVENING, width);
-      const overflow = await page.evaluate((s) => {
-        const root = document.documentElement;
-        root.style.fontSize = `${s * 100}%`;
-        return root.scrollWidth - root.clientWidth;
-      }, scale);
-      expect(overflow).toBe(0);
-      const [form, to, chips, date, button] = await Promise.all(
-        [
-          "#home-route-search",
-          "#home-route-destination",
-          "#home-route-search-days",
-          "#home-route-date",
-          submit,
-        ].map((s) => box(page, s))
+    test(`${name}: on a phone the date shares its row with the button, under the chips`, async () => {
+      const { page, close } = await open(true, EVENING, 390, host);
+      const [to, chips, date, button] = await Promise.all(
+        ["#home-route-destination", "#home-route-search-days", "#home-route-date", submit].map(
+          (s) => box(page, s)
+        )
       );
-      for (const b of [chips, date, button]) {
-        expect(b.x).toBeGreaterThanOrEqual(form.x - 0.5);
-        expect(b.x + b.width).toBeLessThanOrEqual(form.x + form.width + 0.5);
-      }
-      expect(Math.abs(button.y - to.y)).toBeLessThan(2);
       expect(chips.y).toBeGreaterThan(to.y + to.height);
+      expect(date.y).toBeGreaterThan(chips.y + chips.height);
+      expect(Math.abs(button.y - date.y)).toBeLessThan(2);
+      await close();
+    }, 30_000);
+
+    // An airport box's list floats over what is under it from sm up: the button
+    // stays beside the boxes, where no list covers it.
+    test(`${name}: on a desktop the button stays beside the boxes, the day under them`, async () => {
+      const { page, close } = await open(true, EVENING, 1280, host);
+      const [to, chips, button] = await Promise.all(
+        ["#home-route-destination", "#home-route-search-days", submit].map((s) => box(page, s))
+      );
+      expect(Math.abs(button.y - to.y)).toBeLessThan(2);
+      expect(button.x).toBeGreaterThan(to.x + to.width);
+      expect(chips.y).toBeGreaterThan(to.y + to.height);
+      // Its list open, the button still takes the click.
+      await page.locator("#home-route-destination").fill(route[1]);
+      await page.locator("#home-route-destination-list").waitFor({ state: "visible" });
+      const url = await send(page);
+      expect(`${url.pathname}${url.search}`).toBe(plain);
+      await close();
+    }, 30_000);
+
+    // With fixed widths side by side, the chips and the date once made the
+    // page scroll sideways under large text from sm up: 233px at 200% and
+    // 640px, 121px at 768px. Large text is a root font size, as a browser's
+    // own text setting gives one. On a phone (390px) the parts stack.
+    for (const [width, scale] of [
+      [390, 2],
+      [640, 1.5],
+      [640, 2],
+      [768, 1],
+      [768, 2],
+      [820, 2],
+    ] as const) {
+      test(`${name}: at ${scale * 100}% text and ${width}px the page doesn't scroll sideways`, async () => {
+        const { page, close } = await open(true, EVENING, width, host);
+        const overflow = await page.evaluate((s) => {
+          const root = document.documentElement;
+          root.style.fontSize = `${s * 100}%`;
+          return root.scrollWidth - root.clientWidth;
+        }, scale);
+        expect(overflow).toBe(0);
+        const [form, to, chips, date, button] = await Promise.all(
+          [
+            "#home-route-search",
+            "#home-route-destination",
+            "#home-route-search-days",
+            "#home-route-date",
+            submit,
+          ].map((s) => box(page, s))
+        );
+        for (const b of [to, chips, date, button]) {
+          expect(b.x).toBeGreaterThanOrEqual(form.x - 0.5);
+          expect(b.x + b.width).toBeLessThanOrEqual(form.x + form.width + 0.5);
+        }
+        if (width >= 640) expect(Math.abs(button.y - to.y)).toBeLessThan(2);
+        expect(chips.y).toBeGreaterThan(to.y + to.height);
+        await close();
+      }, 30_000);
+    }
+
+    test(`${name}: with scripts off, no chips or date show, and the address is as before`, async () => {
+      const { page, close } = await open(false, EVENING, 390, host);
+      expect(await page.locator("#home-route-search-days").isVisible()).toBe(false);
+      expect(await page.locator("#home-route-date").isVisible()).toBe(false);
+      // The button keeps a row of its own on a phone, as before.
+      const [to, button] = await Promise.all([
+        box(page, "#home-route-destination"),
+        box(page, submit),
+      ]);
+      expect(button.y).toBeGreaterThan(to.y + to.height);
+      const url = await send(page);
+      expect(`${url.pathname}${url.search}`).toBe(plain);
       await close();
     }, 30_000);
   }
 
-  test("with scripts off, no chips or date show, and the address is as before", async () => {
-    const { page, close } = await open(false);
-    expect(await page.locator("#home-route-search-days").isVisible()).toBe(false);
-    expect(await page.locator("#home-route-date").isVisible()).toBe(false);
-    // The button keeps a row of its own on a phone, as before.
-    const [to, button] = await Promise.all([
-      box(page, "#home-route-destination"),
-      box(page, submit),
-    ]);
-    expect(button.y).toBeGreaterThan(to.y + to.height);
+  test("Alaska: a day picked goes to Alaska's planner, which plans the two airports on it", async () => {
+    const { page, close } = await open(true, EVENING, 390, AS_HOST);
+    await chip(page, "Tomorrow").click();
+    expect(await page.locator("#home-route-date").inputValue()).toBe(TOMORROW);
     const url = await send(page);
-    expect(`${url.pathname}${url.search}`).toBe("/route-planner?origin=DEN&destination=ORD");
+    expect(`${url.pathname}${url.search}`).toBe(
+      `/route-planner?origin=SEA&destination=SAN&date=${TOMORROW}`
+    );
+    expect(new URL(page.url()).origin).toBe(bases.get(AS_HOST));
+    expect(await page.locator("#origin").inputValue()).toBe("SEA");
+    expect(await page.locator("#destination").inputValue()).toBe("SAN");
+    expect(await page.locator("#travel-date").inputValue()).toBe(TOMORROW);
     await close();
   }, 30_000);
 });
