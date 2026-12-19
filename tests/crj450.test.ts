@@ -391,8 +391,9 @@ describe("pages and flight answers (synthetic, clock set to Dec 19, 2026)", () =
   });
 
   // A past day with no schedule row but a listed tail logged on the flight:
-  // check_flight on United's site reads the schedule and a live lookup, never
-  // the log, so the odds tool answers as it did before, with no lookup.
+  // check_flight on United's site reads the schedule and a live lookup, and
+  // the odds tool reads back only a logged no in that lookup's place, so it
+  // answers as it did before, with no lookup.
   test("MCP predict_flight_starlink on a past day with only a logged sighting keeps its odds and looks nothing up", async () => {
     let lookups = 0;
     setAssignmentFetcher(async () => {
