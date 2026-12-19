@@ -93,7 +93,7 @@ export const content: AirlineContent = {
   ),
 
   inAirLine: true,
-  homeRouteSearch: true,
+  homeRouteSearch: { origin: "SFO", destination: "EWR" },
 
   Hero: UAHero,
 

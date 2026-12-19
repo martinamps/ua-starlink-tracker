@@ -29,7 +29,9 @@ export const FLEET_SHEETS = [
     fleet: "express",
     docId: "1Mmu1m381RnGMgqxMiEqMni3zJ8uxdfpbeaP6XtN1yxM",
     // gid 1735263052 was deleted upstream ~2026-10-27 (it listed no Starlink tails).
-    gids: [13, 1106195214, 11, 6, 9, 5, 969079667],
+    // 1779940540 is "CR4", added ~2026-12-16 for the CRJ450 (CRJ200s rebuilt
+    // with Starlink): unread, its tails served as the CRJ200s they had been.
+    gids: [13, 1106195214, 11, 6, 1779940540, 9, 5, 969079667],
     ignoredGids: [],
   },
   {
@@ -83,7 +85,7 @@ export function mainlineTabAircraft(gid: number, subfleetCode: string | undefine
 
 export const SHEET_FETCH_TIMEOUT_MS = 30_000;
 
-/** Tabs one read may hold (of the 22 it reads). A held tab's stored listings
+/** Tabs one read may hold (of the 23 it reads). A held tab's stored listings
  * stand as they are while every other tab is read, so one deleted or broken
  * tab no longer stops new tails everywhere (27 Oct to 17 Nov 2026, a deleted
  * tab stopped them all for three weeks). More than this at once is not one
@@ -97,7 +99,7 @@ export const MAX_HELD_SHEET_TABS = 2;
 export type SheetHoldReason = "vanished" | "failed";
 
 /** Columns a tab's export must have for its rows to say anything: every
- * one of the 22 read tabs has both (3 Dec 2026). */
+ * one of the 23 read tabs has both (17 Dec 2026). */
 const REQUIRED_SHEET_COLUMNS = ["Reg #", "WiFi"] as const;
 
 export const sheetTabKey = (fleet: string, gid: number | string) => `${fleet}:${gid}`;

@@ -431,7 +431,7 @@ A request is counted when all of these hold on its `http.request` tags:
 
 | Tag | Values |
 |---|---|
-| `family` | The route of a page: `/`, `/check-flight`, `/route-planner`, `/fleet`, `/routes`, `/methodology`, `/timeline`, `/how-to-check`, `/is-starlink-free`, `/live-tv`, `/chrome`, `/airlines`, `/compare`, `/newly-equipped`, `/embed`, `/install-rate`, `/mcp` (its GET is the setup page). Never the API, `/static`, `/cal`, feeds, the badge, the CSV, robots, `llms.txt`, sitemaps or `unmatched` |
+| `family` | The route of a page: `/`, `/check-flight`, `/route-planner`, `/fleet`, `/routes`, `/methodology`, `/timeline`, `/how-to-check`, `/check-trip`, `/is-starlink-free`, `/live-tv`, `/chrome`, `/airlines`, `/compare`, `/newly-equipped`, `/embed`, `/install-rate`, `/mcp` (its GET is the setup page). Never the API, `/static`, `/cal`, feeds, the badge, the CSV, robots, `llms.txt`, sitemaps or `unmatched` |
 | `page` | `/airlines`: `index`, or the airline's slug when the airline facts list (`AIRLINE_FACTS` in `src/airlines/rollout-facts.ts`) holds it, else `unknown`. `/check-flight`: `index`, `undated`, `dated`, or `flown` when the address's date is before the UTC day it was asked on. `/fleet`: `index`, `type` (a lowercase type slug) or `tail`. `/routes`: `index`, `airport` or `pair`. `/timeline`: `index` or `month`. `/route-planner`: `index` or `pair`. Everything else, the home page included: `page` |
 | `source` | `search`, `assistant`, `social` (every `social-<network>` and `social`), `link` (`mcp-link`, our MCP answer's link), `extension` (`extension-link`, a click on the Chrome extension's badge, landed on the flight's page), `opensearch` (an address-bar search on this site, landed on the page it was sent to), `other` (another site, or a cross-site click with nothing named). `other` is kept apart so it can be left out: the team's clicked arrivals are the other six. `extension` is new with extension 2.5.0's badge link: before that version reaches people it reads nothing, and a series that filters `NOT source:other` gains it from then on. `opensearch` stands in for the search visit the same traveller used to make, so it is one of them |
 | `engine` | On `source:search` only, never on another source: which engine's results page sent the click, from the Referer, else the Origin (`classifySearchEngine`, `src/observability/metrics.ts`). `google` (google.com and its country hosts, and the Google app on Android), `bing`, `duckduckgo`, `yahoo` (search.yahoo.com and its country hosts), `other` (every other host the search list names: Yandex, Baidu, Ecosia, Brave, Kagi, Startpage, Qwant, Naver, AOL, and Yahoo Japan, which is another company showing Google's results). DuckDuckGo and Yahoo show Bing's results: all three falling together points at Bing's index, one alone at that engine |
@@ -693,10 +693,10 @@ the route table is the thing to watch:
 
 | Source | Count |
 |---|---|
-| Exact entries in `routes` | 37 |
+| Exact entries in `routes` | 38 |
 | Prefix families in `prefixRoutes` | 7 (5 of which reuse an exact entry's tag) |
 | `unmatched` | 1 |
-| **Distinct `route` tag values** | **40** |
+| **Distinct `route` tag values** | **41** |
 
 **Budget: keep it under 45.** The old "max 25" predates the distribution
 surfaces (`/newly-equipped`, `/feed.xml`, `/badge.svg`, `/embed`,
@@ -857,7 +857,7 @@ and `/api/plan-route` do.
   over them is how many reach the list.
 - `home_page.step` (tags: `airline`, `action`, `screen`, `source`): an
   airline site's homepage before any answer, body
-  `homeview|homefocus|hometyped|homesent|homedown|routefocus|routesent
+  `homeview|homefocus|hometyped|homesent|homedown|routefocus|routesent|routedated
   narrow|wide {arrival}`, each word at most once a view and only on a fresh
   arrival, like `fleet_page.view`. `action:shown` (`homeview`) is the page
   on a screen; `focused` (`homefocus`) its flight-number field taken up, by
@@ -865,12 +865,16 @@ and `/api/plan-route` do.
   field; `sent` (`homesent`) the form sent with a number in it; `scrolled`
   (`homedown`) the page scrolled half a screen, where the count and the form
   above are half gone. Where the homepage has a route search under the
-  flight form (United's), `route_focused` (`routefocus`) is either airport
+  flight form (United's, and Alaska's from mid-December 2026), `route_focused` (`routefocus`) is either airport
   box taken up and `route_sent` (`routesent`) that search sent with both
   boxes filled. `route_sent` counts tries, not trips to the planner: it is
   sent on submit, before the names are read, so a search that then stops on
   a box that needs an airport chosen, or on a name the page can't place,
-  still counts once. Searches that reach the planner are `plan.view`'s
+  still counts once. `route_dated` (`routedated`) is such a send with a day
+  picked under the boxes (a day chip or the date field), sent right after
+  `route_sent`: its plan arrives dated, so `route_sent` less `route_dated`
+  is the undated sends. Only whether the date field is empty is read, never
+  the day. Searches that reach the planner are `plan.view`'s
   `via:link` (shared with other links that name two airports). A later step sends any earlier one that went unseen, so
   `sent` never exceeds `typed` nor `typed` `focused`, nor `route_sent`
   `route_focused`. Nothing typed is read but whether a field is empty.
@@ -891,8 +895,72 @@ and `/api/plan-route` do.
   cache (`Cache-Control: private, no-store`), so the word is that visit's.
   `{source:search}` is a step for search arrivals alone; a line from a page
   served before the word was carries no `source`. The view beacon reads at
-  most 32 bytes (the longest line, `routefocus narrow opensearch`, is 28). The hub's homepage,
+  most 32 bytes (the longest lines, `routefocus narrow opensearch` and
+  `routedated narrow opensearch`, are 28). The hub's homepage,
   whose form answers in place, sends none.
+
+  Reading Alaska's home route search: its steps carry `airline:alaska`
+  (`sum:starlink.home_page.step{airline:alaska,action:route_sent}.as_count()`,
+  over `{airline:alaska,action:shown,!source:own}` for the share of
+  landings), so they never mix with United's `airline:united`. Before it,
+  Alaska's homepage had a text link to the bare planner instead, whose
+  plans counted as `plan.view{airline:alaska,via:form}`, about 12 a week
+  in 10-16 Dec 2026, nearly all within 3 minutes of a home view; the
+  search replaces that link, and its plans count as `via:link`. So a
+  week's `route_sent` on Alaska is the search's own count, and
+  `plan.view{airline:alaska}` before and after, by `via`, shows what it
+  added over the link (sized at ~20 more plans a week, 5 to 50). The
+  `form` property of Plausible's "Day chip" event reads `home-route-search`
+  on both sites; Plausible keeps each site apart.
+
+  Reading the day choice on the home route search, a test, not a sure win
+  (the gain was sized at near zero to ~40 answers a week): a dated plan
+  links dated flight pages, so what it should move is dated flight answers
+  on United's site shortly after a home route send. Per minute, take
+  `sum:starlink.home_page.step{airline:united,action:route_dated}.as_count().rollup(sum, 60)`
+  (dated sends), the same with `action:route_sent` less it (undated sends),
+  and `sum:starlink.flight_answer.view{airline:united,!surface:undated,!surface:recent}.as_count().rollup(sum, 60)`
+  (dated answers), leaving out the dated answers in minutes :03, :04, :18,
+  :19, :33, :34, :48 and :49 of each hour, the minutes of a scheduled
+  browser that runs every quarter hour. For each send, count the dated answers
+  in the 1–10 minutes after it against the 16–25 minutes before it: the
+  window before is the same length and stands for the answers that would
+  have come anyway.
+  The lift per send is (after − before) over sends, read separately for
+  dated and for undated sends; dated minus undated is what the day choice
+  adds. Before the day choice shipped every send was undated, and that
+  read stood at −0.07 ± 0.18 answers a send (mid-December 2026, read with
+  those minutes left out). Read whole weeks: there are about 145 route sends
+  a week. Taps on the day chips reach Plausible as the "Day chip" event from
+  both the flight box and this search, so read its taps split by the `form`
+  property: `home-route-search` is this search, any other value a flight box.
+- `check_trip.step` (tags: `airline`, `action`): a check on the
+  paste-a-booking page (`/check-trip`, every airline site and the hub, where
+  `airline` is `all`), body `trip shown|read|answered`, each word at most
+  once a page view however often the visitor checks again. `shown` is the
+  page drawing its result for a check sent with something in the box; `read`
+  that result naming at least one flight, the site's own or, on an airline
+  site, another airline's that it names and leaves out; `answered` at least
+  one of its rows getting an answer rather than a failure (a row with no date
+  asks nothing, so never answers, and a paste of other airlines' flights
+  alone has no row). An empty box sends nothing, and a page loaded
+  and left unchecked sends nothing: its loads are `starlink.http.request`'s
+  `route:/check-trip`. So `shown` over those loads (by `client_class:browser`,
+  `visit_source:own` first) is how many visits check something, `read` over
+  `shown` how often a paste is read, and `answered` over `read` how often a
+  read check reaches an answer. The beacon carries the word alone: no
+  pasted text, flight, date or count of flights (the page's separate
+  Plausible "Trip check" event carries a bucketed count of flights). Sent without the
+  fresh-arrival rule, since each word follows a press of Check. The rows
+  themselves stay out of the single-flight counts: an airline site's rows ask
+  `GET /static/recent/{FN}/{date}` (above), the hub's ask `GET
+  /static/trip/check` with `/api/check-any-flight`'s query and body, both
+  riding the `/static` family and tag and answered only for a
+  `Sec-Fetch-Site: same-origin` request from a `client_class:browser`
+  agent. So a pasted booking adds nothing to
+  `http.request{route:/api/check-any-flight}` or to the flight lookup
+  counts (`flight.lookup_result`, `flight.leg_scope`,
+  `flight_lookup.untracked`, `prediction.probability`).
 - `flight_answer.extension_line` (tags: `airline`, `action`): the one line
   beside a dated United answer that says the free Chrome extension marks
   United flights with Starlink in Google Flights results, linking its Chrome
