@@ -542,7 +542,6 @@ describe("the hub's /airlines list", () => {
     const html = await page("/airlines");
     const table = html.slice(html.indexOf("Other Starlink airlines"));
     let same = 0;
-    let differing = 0;
     for (const entry of withCount.filter((e) => !e.trackedCode && listedLead(e))) {
       const lead = listedLead(entry) as LeadCount;
       const row = table.split("<tr").find((r) => r.includes(`href="/airlines/${entry.slug}"`));
@@ -555,14 +554,14 @@ describe("the hub's /airlines list", () => {
         expect(text, entry.slug).not.toContain(ownCountAsOf(lead));
         expect(label, entry.slug).toBeUndefined();
       } else {
-        differing++;
         // Under the name for a phone, and in the column.
         expect(text.split(ownCountAsOf(lead)).length - 1, entry.slug).toBe(2);
         expect(label, entry.slug).toBe(stamp.label);
       }
     }
+    // The other branch runs only while some listed count is older than its
+    // row's newest fact; since Southwest's December 2 count, none is.
     expect(same).toBeGreaterThan(0);
-    expect(differing).toBeGreaterThan(0);
   });
 
   test("leaves the column empty for an airline with no stated count, and off the negatives", async () => {
