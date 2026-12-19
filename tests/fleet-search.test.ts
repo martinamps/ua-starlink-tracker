@@ -10,6 +10,7 @@ import type { Database } from "bun:sqlite";
 import { beforeAll, describe, expect, test } from "bun:test";
 import { aircraftPagesFor } from "../src/airlines/aircraft-pages";
 import { AIRLINES, SITES } from "../src/airlines/registry";
+import { conversionsFor } from "../src/airlines/type-conversions";
 import { createApp } from "../src/server/app";
 import {
   FLEET_QUERY_MAX,
@@ -586,6 +587,30 @@ describe("/fleet?q= on the live router", () => {
         for (const label of named) expect(answer, `${host} ${q}`).toContain(label);
       }
     }
+  });
+
+  // An airline's announced type (United's CRJ450) has a page before its tails
+  // reach us, and keeps that address once they do: the box sends it there
+  // whichever page it is today, on every site whose airline announced one.
+  test("an announced type's page is reached from the box, however it is spelled", async () => {
+    let checked = 0;
+    for (const site of Object.values(SITES).filter((s) => s.features.fleetPage)) {
+      const host = site.canonicalHost;
+      for (const conv of conversionsFor(site.scope)) {
+        const page = await app.dispatch(req(`/fleet/${conv.slug}`, host));
+        if (page.status !== 200) continue;
+        const spaced = conv.short.replace(/^([A-Za-z]+)(\d)/, "$1 $2");
+        for (const q of [conv.short, conv.short.toLowerCase(), conv.slug, spaced]) {
+          const res = await get(q, host);
+          expect(res.status, `${host} ${q}`).toBe(302);
+          expect(res.headers.get("location"), `${host} ${q}`).toBe(
+            `https://${host}/fleet/${conv.slug}`
+          );
+        }
+        checked++;
+      }
+    }
+    expect(checked).toBeGreaterThan(0);
   });
 
   test("a variant spelling of a bar's type finds the bar on every site", async () => {

@@ -44,7 +44,16 @@ import { oddsConversion, predictLegOrFlight } from "../src/scripts/starlink-pred
 import { createApp } from "../src/server/app";
 import type { AircraftTypePageData, FleetStats, FleetTail } from "../src/types";
 import { FLEET_SHEETS, fetchAllSheets, reconcileSheetTabs } from "../src/utils/utils";
-import { addFleet, addFlight, addPlane, makeFreshDb, readableText, req, utc } from "./helpers";
+import {
+  addFleet,
+  addFlight,
+  addPlane,
+  makeFreshDb,
+  mcpTool,
+  readableText,
+  req,
+  utc,
+} from "./helpers";
 
 const UA = "unitedstarlinktracker.com";
 const CRJ450 = conversionsFor("UA")[0];
@@ -261,6 +270,13 @@ describe("pages and flight answers (synthetic, clock set to Dec 19, 2026)", () =
     // The CRJ200 route again, with tomorrow's departure assigned a Starlink E175.
     week("UA5004", ["ORD", "SBN"], CRJ200S, "None");
     addFlight(db, E175S[0], "UA5004", "ORD", now + 20 * 3600, { arrivalAirport: "SBN" });
+    // Flown by Starlink E175s, logged each day, with only today's departure
+    // in the schedule: yesterday is a logged sighting and no schedule row.
+    week("UA5005", ["ORD", "FWA"], E175S, "Starlink");
+    addFlight(db, E175S[1], "UA5005", "ORD", now + 2 * 3600, {
+      arrivalAirport: "FWA",
+      lastUpdated: now - 2 * DAY_SEC,
+    });
     app = createApp(db);
   });
   afterAll(() => {
@@ -342,6 +358,34 @@ describe("pages and flight answers (synthetic, clock set to Dec 19, 2026)", () =
     expect(page).not.toMatch(/\d+% Starlink odds, weighted to recent UA5001/);
   });
 
+  // United's note already says when to check again; the page adds no second
+  // timing line after it, bare or asked from one end.
+  for (const path of [
+    "/check-flight/UA5001",
+    "/check-flight/UA5001?origin=ORD",
+    "/check-flight/UA5001?destination=SBN",
+    "/check-flight/UA5001?origin=ORD&destination=SBN",
+  ]) {
+    test(`the undated page states the note's timing once: ${path}`, async () => {
+      const text = readableText(
+        await (
+          await app.dispatch(
+            req(path, UA, { headers: { Accept: "text/html", "x-forwarded-for": "127.0.0.1" } })
+          )
+        ).text()
+      );
+      const h1 = text.indexOf("<h1");
+      const p = text.indexOf("<p", h1);
+      const dek = text.slice(text.indexOf(">", p) + 1, text.indexOf("</p>", p));
+      expect(dek).toStartWith("United named this route for its new CRJ450");
+      expect(dek).toEndWith(
+        "Check again once the aircraft is assigned, about 2 days before departure."
+      );
+      expect(dek.match(/about 2 days before departure/g)?.length).toBe(1);
+      expect(dek).not.toContain("A firm answer comes");
+    });
+  }
+
   test("under an assigned departure, the other dates' note keeps United's capital", async () => {
     const page = await (
       await app.dispatch(
@@ -353,6 +397,61 @@ describe("pages and flight answers (synthetic, clock set to Dec 19, 2026)", () =
     const text = readableText(page);
     expect(text).toContain("On other dates: United named this route for its new CRJ450");
     expect(text).not.toContain("united named");
+  });
+
+  // The odds tool once answered a dated ask from the number's past planes
+  // alone, and told people to wait for an aircraft already assigned.
+  test("MCP predict_flight_starlink on a day with its plane assigned answers from that plane", async () => {
+    const odds = await mcpTool(app, UA, "predict_flight_starlink", {
+      flight_number: "UA5004",
+      date: "2026-12-20",
+    });
+    const check = await mcpTool(app, UA, "check_flight", {
+      flight_number: "UA5004",
+      date: "2026-12-20",
+    });
+    expect(odds.isError).toBeFalsy();
+    expect(odds.text).toContain("already assigned");
+    expect(odds.text).toContain("check_flight");
+    expect(odds.text).toContain(E175S[0]);
+    expect(odds.text).toContain(check.text);
+    expect(odds.text).not.toMatch(/once the aircraft is assigned|check again/i);
+  });
+
+  // A past day with no schedule row but a listed tail logged on the flight:
+  // check_flight on United's site reads the schedule and a live lookup, and
+  // the odds tool reads back only a logged no in that lookup's place, so it
+  // answers as it did before, with no lookup.
+  test("MCP predict_flight_starlink on a past day with only a logged sighting keeps its odds and looks nothing up", async () => {
+    let lookups = 0;
+    setAssignmentFetcher(async () => {
+      lookups++;
+      return [];
+    });
+    try {
+      const odds = await mcpTool(app, UA, "predict_flight_starlink", {
+        flight_number: "UA5005",
+        date: "2026-12-18",
+      });
+      expect(odds.text).not.toContain("already assigned");
+      expect(odds.text).toMatch(/\*\*UA5005\*\*: ~?\d+% Starlink probability/);
+      expect(lookups).toBe(0);
+    } finally {
+      setAssignmentFetcher(async () => []);
+    }
+  });
+
+  test("MCP predict_flight_starlink with no plane on the day keeps the CRJ450 note", async () => {
+    for (const [fn, date] of [
+      ["UA5004", "2026-12-21"],
+      ["UA5001", "2026-12-20"],
+    ]) {
+      const odds = await mcpTool(app, UA, "predict_flight_starlink", { flight_number: fn, date });
+      expect(odds.text).toContain("CRJ450");
+      expect(odds.text).not.toContain("already assigned");
+    }
+    const undated = await mcpTool(app, UA, "predict_flight_starlink", { flight_number: "UA5004" });
+    expect(undated.text).not.toContain("already assigned");
   });
 
   test("the CRJ450 page is served from United's word, indexed, and claims no tail", async () => {
@@ -386,6 +485,19 @@ describe("pages and flight answers (synthetic, clock set to Dec 19, 2026)", () =
     expect(faq.some((f) => f.q === "Will United's CRJ200s get Starlink?")).toBe(true);
   });
 
+  test("the fleet find box sends every spelling of the CRJ450 to its page", async () => {
+    for (const q of ["CRJ450", "crj-450", "CRJ 450", " crj450 ", "Bombardier CRJ450"]) {
+      const r = await app.dispatch(req(`/fleet?q=${encodeURIComponent(q)}`, UA));
+      expect(r.status, q).toBe(302);
+      expect(r.headers.get("location"), q).toBe(`https://${UA}/fleet/crj-450`);
+    }
+  });
+
+  test("Alaska's find box sends no one to a CRJ450 page", async () => {
+    const r = await app.dispatch(req("/fleet?q=CRJ450", "alaskastarlinktracker.com"));
+    expect(r.headers.get("location") ?? "").not.toContain("crj-450");
+  });
+
   test("Alaska serves no CRJ450 page", async () => {
     const r = await app.dispatch(req("/fleet/crj-450", "alaskastarlinktracker.com"));
     expect(r.status).toBe(404);
@@ -396,6 +508,54 @@ describe("pages and flight answers (synthetic, clock set to Dec 19, 2026)", () =
     expect(plan.retrofitting("N460SW", "Bombardier CRJ-200LR")).toBe(true);
     const before = negativeRecheckPlan(db, "UA", utc("2026-12-10T12:00:00Z"));
     expect(before.retrofitting("N460SW", "Bombardier CRJ-200LR")).toBe(false);
+  });
+});
+
+// Live on Dec 17, 2026 the sheet's CR4 tab put two CRJ450s in United's
+// by-type list while the type had only its announced page: the find box said
+// "CRJ450 is in the list below, with no page of its own yet" beside a live
+// /fleet/crj-450. With CRJ450 tails stored, the box still sends the type to
+// its page, whichever page that is.
+describe("the fleet find box with CRJ450 tails listed", () => {
+  let app: ReturnType<typeof createApp>;
+  beforeAll(() => {
+    setSystemTime(new Date(utc("2026-12-17T19:40:00Z") * 1000));
+    const db = makeFreshDb();
+    for (const t of ["N963SW", "N973SW"]) {
+      addPlane(db, t, null, { aircraft: "CRJ-450" });
+      addFleet(db, t, "negative", { aircraftType: "CRJ-450" });
+    }
+    for (const t of ["N460SW", "N461SW"])
+      addFleet(db, t, "negative", { aircraftType: "Bombardier CRJ-200LR", verifiedWifi: "None" });
+    app = createApp(db);
+  });
+  afterAll(() => setSystemTime());
+
+  const answer = async (q: string) => {
+    const r = await app.dispatch(req(`/fleet?q=${encodeURIComponent(q)}`, UA));
+    if (r.status === 302) return { location: r.headers.get("location"), text: "" };
+    const html = await r.text();
+    return {
+      location: null,
+      text: html.match(/id="fleet-search-result".*?<\/section>/s)?.[0] ?? "",
+    };
+  };
+
+  test("each spelling lands on the CRJ450 page", async () => {
+    expect((await app.dispatch(req("/fleet/crj-450", UA))).status).toBe(200);
+    for (const q of ["CRJ450", "crj-450", "CRJ 450"]) {
+      expect((await answer(q)).location, q).toBe(`https://${UA}/fleet/crj-450`);
+    }
+  });
+
+  test("a word naming the CRJs links the CRJ450 page, never 'no page of its own'", async () => {
+    const { location, text } = await answer("crj");
+    if (location) {
+      expect(location).toBe(`https://${UA}/fleet/crj-450`);
+      return;
+    }
+    expect(text).toContain('href="/fleet/crj-450"');
+    expect(text).not.toContain("CRJ450 is in");
   });
 });
 

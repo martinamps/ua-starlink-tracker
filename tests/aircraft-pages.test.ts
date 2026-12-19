@@ -160,10 +160,11 @@ describe("page registry", () => {
 // ── 2. sheet codes ──────────────────────────────────────────────────────────
 
 // Every column the United fleet progress sheet carried on the Aug 2026 prod
-// snapshot, plus the fleet-progress test fixtures. A new column must be mapped
-// (or it silently drops out of its type's pipeline).
+// snapshot, plus the fleet-progress test fixtures and "Cstlnr" (its "XLR/
+// Cstlnr" column, Dec 2026). A new column must be mapped (or it silently drops
+// out of its type's pipeline).
 const OBSERVED_SHEET_CODES = [
-  ["319", "320", "73G", "738", "739", "38M", "39M", "753", "321", "321XLR", "752"],
+  ["319", "320", "73G", "738", "739", "38M", "39M", "753", "321", "321XLR", "Cstlnr", "752"],
   ["763A/Q", "763L", "764S/U", "788", "78X", "789", "789L", "772A/E", "PW", "GE", "77W"],
   ["E175", "E175SC", "E170", "CRJ7", "CRJ550", "E145X", "CRJ2"],
 ].flat();
@@ -331,7 +332,7 @@ const pipeline = (over: Partial<NonNullable<AircraftTypePageData["pipeline"]>> =
   starlink_complete: 0,
   in_mod: 1,
   verification_needed: 0,
-  sheet_updated: "8/29 1am",
+  sheet_day: null,
   fetched_at: CLOCK - 86400,
   rows: [],
   tails: [],
@@ -1099,7 +1100,7 @@ describe("answerFor edge verdicts", () => {
       );
       const long =
         "The first 3 installs are under way per the United fleet progress sheet (fetched Nov 30, 2026).";
-      expect(three.installNews).toEqual({ sentence: long, inMod: 3, fetched: "Nov 30, 2026" });
+      expect(three.installNews).toEqual({ sentence: long, inMod: 3, day: "Nov 30, 2026" });
       expect(shortFormsFor(three, DAY)).toEqual([
         [
           long,

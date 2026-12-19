@@ -216,6 +216,8 @@ export const content: AirlineContent = {
     <>Flying Hawaiian? Its flights carry AS numbers now, so this check answers them too.</>
   ),
 
+  homeRouteSearch: { origin: "SEA", destination: "SAN" },
+
   Hero: ASHero,
 
   planesAnswer: whichPlanes,
