@@ -7044,8 +7044,8 @@ function plannerPopularRoutes(ctx: RequestContext): RoutePair[] {
   return plannerLists(ctx).routes;
 }
 
-/** The home warm's rebuild of the list, so neither United's home (its From/To
- * search) nor the bare planner page meets it expired. */
+/** The home warm's rebuild of the list, so neither a home with a From/To
+ * search nor the bare planner page meets it expired. */
 function warmPlannerPopularRoutes(
   getReader: RequestContext["getReader"],
   site: SiteConfig,
