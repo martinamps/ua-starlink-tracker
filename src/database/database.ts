@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { isFreighterFamily } from "../airlines/aircraft-families";
+import { FAMILY_SQL, isFreighterFamily } from "../airlines/aircraft-families";
 import {
   SHEET_CODE_TO_FAMILY,
   TYPE_DISPLAY,
@@ -2773,11 +2773,11 @@ export const CLEAN_OBSERVATION_WHERE = `error IS NULL AND has_starlink IS NOT NU
 
 /**
  * A read of another provider made before the service start of a subfleet its
- * airline announced with Starlink, on a tail the sheet lists in that subfleet
- * (announced-subfleets.ts): it read the jet before its fit, so once the
- * subfleet flies no consensus counts it. "0" until one does. `log` names the
- * verification log in the enclosing FROM. The flight predictor still reads
- * such a read: it says truly which plane a flight had that day.
+ * airline announced with Starlink, on a tail of the subfleet's type that the
+ * sheet lists in it (announced-subfleets.ts): it read the jet before its fit,
+ * so once the subfleet flies no consensus counts it. "0" until one does. `log`
+ * names the verification log in the enclosing FROM. The flight predictor
+ * still reads such a read: it says truly which plane a flight had that day.
  */
 export function preServiceReadSql(
   nowSec: number,
@@ -2785,11 +2785,15 @@ export function preServiceReadSql(
 ): { sql: string; params: SqlParam[] } {
   const subfleets = subfleetsInService(nowSec);
   if (subfleets.length === 0) return { sql: "0", params: [] };
-  const one = `(${log}.airline = ? AND ${log}.checked_at < ? AND EXISTS (
+  const type = tailAircraftTypeSql(`${log}.tail_number`, `${log}.airline`);
+  const each = subfleets.map(
+    (s) => `(${log}.airline = ? AND ${log}.checked_at < ? AND EXISTS (
       SELECT 1 FROM starlink_planes ps WHERE ps.TailNumber = ${log}.tail_number
-        AND ps.airline = ${log}.airline AND ps.sheet_subfleet = ?))`;
+        AND ps.airline = ${log}.airline AND ps.sheet_subfleet = ?
+        AND ${FAMILY_SQL[s.family](type)}))`
+  );
   return {
-    sql: `(${log}.has_starlink = 0 AND (${subfleets.map(() => one).join(" OR ")}))`,
+    sql: `(${log}.has_starlink = 0 AND (${each.join(" OR ")}))`,
     params: subfleets.flatMap((s) => [s.airline, serviceFromSec(s), s.code]),
   };
 }
@@ -6357,13 +6361,13 @@ function rebuiltUnreadNegatives(db: Database, now: number): RetrofitCandidate[] 
 }
 
 /**
- * A tail the sheet lists in a subfleet its airline announced with Starlink,
- * settled 'negative' on reads from before the subfleet's service start
- * (announced-subfleets.ts). From that day those reads no longer count
- * (preServiceReadSql), and the reads made since are too few to settle it:
- * N74751, N74753, N74755 and N74756 read Viasat on united.com in November and
- * December 2026, before United's Coastliner flew, and the settle answered a
- * firm "no" for flights they fly as Coastliners. Two reads of another provider
+ * A tail of a subfleet's type that the sheet lists in the subfleet, which its
+ * airline announced with Starlink, settled 'negative' on reads from before the
+ * subfleet's service start (announced-subfleets.ts). From that day those reads
+ * no longer count (preServiceReadSql), and the reads made since are too few to
+ * settle it: N74751, N74753, N74755 and N74756 read Viasat on united.com in
+ * November and December 2026, before United's Coastliner flew, and the settle
+ * answered a firm "no" for flights they fly as Coastliners. Two reads of another provider
  * from the service start on make a settle that stands, as on any tail.
  */
 function preServiceNegatives(db: Database, now: number): RetrofitCandidate[] {
@@ -6379,6 +6383,7 @@ function preServiceNegatives(db: Database, now: number): RetrofitCandidate[] {
                WHERE sp.TailNumber = f.tail_number AND sp.airline = f.airline
                  AND sp.sheet_subfleet = ?
              )
+             AND ${FAMILY_SQL[s.family](tailAircraftTypeSql("f.tail_number", "f.airline"))}
              AND (
                SELECT COUNT(*) FROM starlink_verification_log
                WHERE tail_number = f.tail_number AND airline = f.airline AND tail_confirmed = 1
