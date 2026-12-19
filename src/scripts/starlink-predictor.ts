@@ -1714,7 +1714,9 @@ export function carrierPrediction(
   } else if (sf?.families) {
     // The aircraft on the asked date, where we know it, speaks for that date;
     // the number's other departures speak only where we don't.
-    const unlisted = (ctx.scheduled ?? []).filter((a) => !a.equipped);
+    // One row per leg: a plane that flies every leg of the number is one
+    // aircraft, named once, and the answer then names it as the day's plane.
+    const unlisted = oncePerTail((ctx.scheduled ?? []).filter((a) => !a.equipped));
     const scheduled = typedSightings(unlisted);
     // A tail we read, don't hold as equipped and can't type is not known to
     // be the band's aircraft, and a fixed band's answer presumes it is.
@@ -1924,6 +1926,11 @@ function loggedSightings(
 }
 
 type TypedSighting = AircraftSighting & { family: string };
+
+function oncePerTail(sightings: readonly AircraftSighting[]): AircraftSighting[] {
+  const seen = new Set<string>();
+  return sightings.filter((a) => !seen.has(a.tail) && seen.add(a.tail));
+}
 
 /**
  * How far back a number's own departures price it by type. The log keeps a
