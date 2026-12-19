@@ -184,22 +184,54 @@ describe("an undated page asked about one leg", () => {
     expect(lead).toMatch(/United Airlines flight UA710 from DEN to ORD has /);
   });
 
-  // Each of these is priced from the whole number, so the opening reads as
-  // the bare page's does: no leg named, the same figure.
-  for (const [what, query] of [
-    ["only a destination", "?destination=ORD"],
-    ["only an origin", "?origin=SFO"],
-    ["a pair the number doesn't fly", "?origin=LAX&destination=JFK"],
+  // One end on one leg the number flies is that leg: the opening names it and
+  // reads the pair's figure, as the pair's own page does.
+  for (const [what, query, pair] of [
+    ["only a destination", "?destination=ORD", "DEN to ORD"],
+    ["only the second leg's origin", "?origin=DEN", "DEN to ORD"],
+    ["only an origin", "?origin=SFO", "SFO to DEN"],
   ] as const) {
-    test(`${what} names no leg over the whole number's odds`, async () => {
+    test(`${what} names the one leg it is on, with that leg's figure`, async () => {
+      const [o, , d] = pair.split(" ");
+      const lead = opening(await html(`/check-flight/UA700${query}`));
+      const pairLead = opening(await html(`/check-flight/UA700?origin=${o}&destination=${d}`));
+      expect(lead).toMatch(
+        new RegExp(
+          `^As of [A-Z][a-z]+ \\d{1,2}, \\d{4}, United Airlines flight UA700 from ${pair} has `
+        )
+      );
+      expect(lead.match(ODDS)?.[1]).toBe(pairLead.match(ODDS)?.[1]);
+    });
+  }
+
+  test("one end of a number's only leg reads the bare page's figure", async () => {
+    const whole = opening(await html("/check-flight/UA600"));
+    for (const query of ["?origin=SFO", "?destination=ORD"]) {
+      const lead = opening(await html(`/check-flight/UA600${query}`));
+      expect(lead, query).toMatch(/United Airlines flight UA600 from SFO to ORD has /);
+      expect(lead.match(ODDS)?.[1], query).toBe(whole.match(ODDS)?.[1]);
+    }
+  });
+
+  // An end the number flies no leg from or to narrows nothing: the opening
+  // reads as the bare page's, no leg named, the same figure.
+  for (const query of ["?origin=LAX", "?destination=LAX"]) {
+    test(`an end on none of its legs (${query}) reads as the bare page`, async () => {
       const whole = opening(await html("/check-flight/UA700"));
       const lead = opening(await html(`/check-flight/UA700${query}`));
       expect(lead).toMatch(/^As of [A-Z][a-z]+ \d{1,2}, \d{4}, United Airlines flight UA700 has /);
-      expect(lead).not.toMatch(/ (from|to) [A-Z]{3} has /);
-      expect(lead.match(ODDS)?.[1]).toBe(predictFlightFigure());
-      expect(whole).toMatch(ODDS);
+      expect(lead.match(ODDS)?.[1]).toBe(whole.match(ODDS)?.[1]);
     });
   }
+
+  // Both ends on a pair the number doesn't fly: priced from the whole
+  // number's history, as the planner prices a route-cache pair never logged.
+  test("a pair the number doesn't fly names no leg over the whole number's odds", async () => {
+    const lead = opening(await html("/check-flight/UA700?origin=LAX&destination=JFK"));
+    expect(lead).toMatch(/^As of [A-Z][a-z]+ \d{1,2}, \d{4}, United Airlines flight UA700 has /);
+    expect(lead).not.toMatch(/ (from|to) [A-Z]{3} has /);
+    expect(lead.match(ODDS)?.[1]).toBe(predictFlightFigure());
+  });
 
   test("the same number unscoped names no leg, and its figure differs from the leg's", async () => {
     const whole = opening(await html("/check-flight/UA700"));

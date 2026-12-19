@@ -144,6 +144,9 @@ export interface FlightFacts {
     aircraft?: string;
     /** The airline's own count behind `probability`, with the chart's date. */
     count?: { connected: number; total: number; asOf: string };
+    /** Set when `aircraft` already says when to check again (the CRJ450
+     * route note), so the page adds no timing line of its own. */
+    saysWhen?: true;
     /** Set when `probability` is the band's own share, the same for every
      * number in the band: `per` names the airline whose chart counted it, on
      * `asOf`, or is null where the share is the tails we list. */

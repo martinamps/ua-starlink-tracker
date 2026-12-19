@@ -467,7 +467,7 @@ export default function CheckFlightPage({
         {lead.slice(verdict.length)}
       </span>
     ) : flight ? (
-      `${wholeDates(undatedOpening(flight, pageNowSec))}${typeSettled(flight) ? "" : ` ${undatedLine(timing, airlineName)}`}`
+      `${wholeDates(undatedOpening(flight, pageNowSec))}${typeSettled(flight) || flight.typeRule?.saysWhen ? "" : ` ${undatedLine(timing, airlineName)}`}`
     ) : fn ? (
       `Pick your travel date to check ${fn}.`
     ) : (
