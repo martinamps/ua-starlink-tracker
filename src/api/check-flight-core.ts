@@ -874,6 +874,12 @@ export interface ResolveDeps {
    * date (storedTailSightings), so a page's first paint can name an aircraft
    * the schedule does not hold. The hub's answers leave it off. */
   storedSightings?: boolean;
+  /** With lookupTail null: a date the schedule holds no row for answers with
+   * the no an earlier lookup logged (storedTailSightings), as the dated page
+   * and the calendar feed do, where every leg logged is on a checked
+   * non-Starlink plane; a date that is over still answers from the flown
+   * record. The hub's answers set it. */
+  storedNo?: boolean;
   predict?: typeof predictFlight;
   /** The traveller's own leg. Absent = every leg of the number (the unscoped answer). */
   leg?: LegQuery;
@@ -913,15 +919,24 @@ export async function resolveFlightVerdict(
   );
   // Community carriers hold their unequipped tails in the schedule already.
   let deps = asked;
-  if (asked.lookupTail === null && asked.storedSightings && !cfg.communitySource) {
+  if (
+    asked.lookupTail === null &&
+    (asked.storedSightings || asked.storedNo) &&
+    !cfg.communitySource
+  ) {
     const scheduled = new Set(
       rows.map((r) => storedSightingKey(r.departure_airport, r.tail_number))
     );
     const variants = buildAirlineFlightNumberVariants(cfg, normalized);
     deps = {
       ...asked,
-      lookupTail: async (scope, _fn, day, start, end, at) =>
-        storedTailSightings(scope, variants, day, start, end, scheduled, at),
+      lookupTail: async (scope, _fn, day, start, end, at) => {
+        const seen = storedTailSightings(scope, variants, day, start, end, scheduled, at);
+        // The page words a leg on a tail we hold no status for itself; an
+        // answer without that wording reads the log only where every leg is a no.
+        if (asked.storedSightings || seen?.every((s) => s.hasStarlink === false)) return seen;
+        return null;
+      },
     };
   }
 
