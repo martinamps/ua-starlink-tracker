@@ -280,6 +280,8 @@ describe("a long answer", () => {
          VALUES ('UA', 'express', 'E175', 5, ?, ?, ?, ?, ?)`
       )
       .run(complete, inMod, awaiting, stamp, fetchedAt);
+  /** The day `sheet` stamps its tab with by default, as a page prints it. */
+  const stampDay = (fetchedAt = NOW - 3600) => shortDate(new Date(fetchedAt * 1000).toISOString());
   const INVITATION = / See every tail and where they fly\.$/;
   /** Every tail checked, none with Starlink: "Not yet". */
   const noneYet = () => {
@@ -296,7 +298,9 @@ describe("a long answer", () => {
     sheet(db);
     const page = await draw(createApp(db), UNITED, "e175");
     expect(page.opening).toBe(page.day);
-    expect(page.description).toContain("per the United fleet progress sheet");
+    expect(page.description).toEndWith(
+      "11 more being installed and 12 awaiting verification per the progress sheet."
+    );
     expect(page.description.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
     expect(page.description).toMatch(/\.$/);
     expect(page.description).not.toContain("…");
@@ -324,8 +328,7 @@ describe("a long answer", () => {
     );
     expect(page.description.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
     // Everywhere else the answer is whole, in its long wording, and undated.
-    const long =
-      "3 of United's 6 E175s have Starlink (50%). 2 of them are verified against united.com. One is listed by the fleet sheet, not yet verified on united.com. 11 more being installed and 12 awaiting verification per the United fleet progress sheet.";
+    const long = `3 of United's 6 E175s have Starlink (50%). 2 of them are verified against united.com. One is listed by the fleet sheet, not yet verified on united.com. 11 more being installed and 12 awaiting verification per the United fleet progress sheet (updated ${stampDay()}).`;
     expect(page.structured).toBe(`${long} See every tail and where they fly.`);
     expect(page.social).not.toMatch(/^As of /);
     expect(long.startsWith(page.social.replace(/…$/, ""))).toBe(true);
@@ -355,9 +358,41 @@ describe("a long answer", () => {
     expect(perTheSheet).toEndWith("awaiting verification per the progress sheet.");
     expect(perTheSheet.length).toBeGreaterThan(DESCRIPTION_MAX);
     expect(page.structured).toBe(
-      "2 of United's 6 E175s have Starlink (33%). 1 tail not checked yet. 11 more being installed and 12 awaiting verification per the United fleet progress sheet. See every tail and where they fly."
+      `2 of United's 6 E175s have Starlink (33%). 1 tail not checked yet. 11 more being installed and 12 awaiting verification per the United fleet progress sheet (updated ${stampDay()}). See every tail and where they fly.`
     );
     db.close();
+  });
+
+  test("dates the sheet's figures behind a count by the tab's own stamp", async () => {
+    // 19 Dec 2026: the 787's snippet opened "As of Dec 19, 2026" and gave the
+    // widebody tab's "2 more being installed", stamped "12/10 1am". The
+    // figures now carry the tab's day wherever they follow another one.
+    const stampedAt = NOW - 9 * DAY;
+    const updated = stampDay(stampedAt);
+    const db = united(NOW - 3600);
+    sheet(db, 2, 2, 0, NOW - 3600, stampOf(stampedAt));
+    const page = await draw(createApp(db), UNITED, "e175");
+    expect(page.status).toBe(200);
+    expect(page.opening).toBe(page.day);
+    expect(page.day).not.toBe(updated);
+    expect(page.description).toBe(
+      `As of ${page.day}, 2 of United's 5 E175s have Starlink (40%). 2 more being installed per the United fleet progress sheet (updated ${updated}).`
+    );
+    expect(page.description.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
+    expect(page.structured).toBe(
+      `2 of United's 5 E175s have Starlink (40%). 2 more being installed per the United fleet progress sheet (updated ${updated}). See every tail and where they fly.`
+    );
+    // With more to say, a shorter form keeps the day, never the snippet's alone.
+    const busy = united(NOW - 3600);
+    addFleet(busy, "N106SY", "unknown", { aircraftType: "ERJ-175", verifiedWifi: null });
+    sheet(busy, 2, 3, 4, NOW - 3600, stampOf(stampedAt));
+    const cut = await draw(createApp(busy), UNITED, "e175");
+    expect(cut.opening).toBe(cut.day);
+    expect(cut.description).toContain(`as of ${updated}`);
+    expect(cut.description).not.toMatch(/awaiting verification( per the progress sheet)?\.$/);
+    expect(cut.description.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
+    db.close();
+    busy.close();
   });
 
   test("keeps the install news in a short form, by the sheet's word, before the invitation", async () => {

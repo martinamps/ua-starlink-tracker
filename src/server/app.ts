@@ -7782,13 +7782,13 @@ function aircraftTypeMeta(
   day: string | null
 ): PageMeta {
   const airline = tenantCopy(cfg.code).airline;
-  const pipelineClause = pipelineClauseForms(data.pipeline, answer.kind);
-  const answerText = `${answerSummary(data, def, answer)}${pipelineClause ? ` ${pipelineClause[0]}` : ""}`;
-  const description = `${answerText}${TYPE_INVITATION}`;
   // Only the search snippet leads with the day, and only where a whole
   // answer fits behind it. The share card and JSON-LD keep the undated text:
   // a card outlives its day in a chat, and JSON-LD carries dateModified.
   const dated = countDay(answer, day);
+  const pipelineClause = pipelineClauseForms(data.pipeline, answer.kind, dated);
+  const answerText = `${answerSummary(data, def, answer)}${pipelineClause ? ` ${pipelineClause[0]}` : ""}`;
+  const description = `${answerText}${TYPE_INVITATION}`;
   const snippet = dated
     ? datedSnippet(answerText, dated, META_DESCRIPTION_MAX, def.short, [
         ...shortFormsFor(answer, dated),
