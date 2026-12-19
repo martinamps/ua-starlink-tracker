@@ -103,6 +103,8 @@ describe("rollout-facts structure", () => {
   const RELEASED_THE_DAY_ADDED = new Set([
     // Air New Zealand's release of November 30, 2026, added the same day.
     "https://www.airnewzealandnewsroom.com/press-release-2026-air-new-zealand-takes-customer-experience-to-new-heights-with-starlink-wi-fi-new-cabins-and-more-choice",
+    // SAS's post on X of December 8, 2026, added the same day.
+    "https://x.com/SAS/status/2130244065820123243",
   ]);
   test("no asOf is the build date — asOf is the claim's date, not the access date", () => {
     const today = new Date().toISOString().slice(0, 10);
