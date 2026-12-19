@@ -10,9 +10,6 @@
 import { shortDate } from "../components/ui/format";
 import { isoDate } from "./sheet-mod-note";
 
-/** An Eastern-time stamp can't name a day after the UTC day it was read; one
- * day of slack lets a stamp typed ahead keep its year. */
-const AHEAD_SEC = 86_400;
 /** A yearless stamp further back than this is one typed ahead of the read
  * ("12/25" on 19 Dec), not a tab left for most of a year. */
 const MAX_AGE_SEC = 300 * 86_400;
@@ -23,7 +20,9 @@ const STAMP_RE = /^(\d{1,2})\/(\d{1,2})(?:\/(\d{4}|\d{2}))?(?=\s|$)/;
  * "12/10 1am" read at `fetchedAtSec` → "2026-12-10": the latest such day not
  * after the read. An ISO day passes through. Null for a cell this doesn't
  * read, or one that names a day after the read or most of a year before it:
- * a typo, not a date.
+ * a typo, not a date. Eastern time is behind UTC, so an honest stamp never
+ * names a later day than the UTC read, and a page never dates the sheet's
+ * news after the day it read it.
  */
 export function sheetStampDay(
   stamp: string | null | undefined,
@@ -33,7 +32,7 @@ export function sheetStampDay(
   const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text);
   const m = iso ? null : STAMP_RE.exec(text);
   if (!iso && !m) return null;
-  const limitMs = (fetchedAtSec + AHEAD_SEC) * 1000;
+  const limitMs = fetchedAtSec * 1000;
   const year = new Date(limitMs).getUTCFullYear();
   const [y, month, day] = iso
     ? [Number(iso[1]), Number(iso[2]), Number(iso[3])]

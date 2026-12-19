@@ -31,9 +31,8 @@ describe("sheetStampDay", () => {
     ["2026-10-26", READ, "2026-10-26"],
     // Across the new year: the latest such day not after the read.
     ["12/31 1am", utc("2027-01-02T03:00:00Z"), "2026-12-31"],
-    // A stamp a day ahead of the read keeps its year, even across the new year.
-    ["12/20 1am", READ, "2026-12-20"],
-    ["1/1 1am", utc("2026-12-31T23:00:00Z"), "2027-01-01"],
+    ["12/31 1am", utc("2027-01-01T00:30:00Z"), "2026-12-31"],
+    ["1/1 1am", utc("2027-01-01T06:00:00Z"), "2027-01-01"],
   ])("%p read at %p → %p", (stamp, read, day) => {
     expect(sheetStampDay(stamp, read)).toBe(day);
   });
@@ -49,10 +48,16 @@ describe("sheetStampDay", () => {
     // A stamp with a year that names a day after the read is a typo.
     ["12/25/2026 1am"],
     ["2026-12-25"],
-    // Yearless and a week ahead: a typo, not last year's Christmas.
+    // Ahead of the read: a typo, never a later day than we read it, nor
+    // last year's day (a week ahead would be 359 days back).
+    ["12/20 1am"],
     ["12/25 1am"],
   ])("%p does not read", (stamp) => {
     expect(sheetStampDay(stamp, READ)).toBeNull();
+  });
+
+  test("a new year's stamp read on New Year's Eve is a typo, not last January", () => {
+    expect(sheetStampDay("1/1 1am", utc("2026-12-31T23:00:00Z"))).toBeNull();
   });
 
   test("a sum of columns is as old as its oldest column, and undated if any column is", () => {
