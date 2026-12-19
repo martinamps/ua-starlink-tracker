@@ -16,6 +16,7 @@ import {
   refreshSheetOwnedFleetMeta,
   warmAircraftTypePages,
 } from "./src/database/database";
+import { reconcileFitLineListings } from "./src/database/fit-line-listing";
 import { createReaderFactory } from "./src/database/reader";
 import { admitSightedTails, retireStaleSightedTails } from "./src/database/sighted-tails";
 import { startSourceHealthJob } from "./src/database/source-health";
@@ -205,6 +206,19 @@ if (JOBS_ENABLED) {
       name: "archive_departures",
       intervalMs: 5 * 60 * 1000,
       run: () => archivePastDepartures(db),
+    })
+  );
+
+  // Our own fit-line listings (src/database/fit-line-listing.ts): written and
+  // taken away as lookups and sheet reads come in, and here too, so one whose
+  // five days have run out goes within minutes, not at the next sheet read.
+  track(
+    startJob({
+      name: "fit_line_listings",
+      intervalMs: 5 * 60 * 1000,
+      run: () => {
+        reconcileFitLineListings(db);
+      },
     })
   );
 

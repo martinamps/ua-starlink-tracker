@@ -403,6 +403,10 @@ function caseAnswer(
   }
 }
 
+/** How our own fit-line listing found the plane (database/fit-line-listing.ts). */
+const FIT_LINE_LISTED =
+  "found by our flight data leaving the Starlink installation line the community fleet sheet's notes named";
+
 function evidenceFacts(r: TailRecord, site: string, nowSec: number): TailFact[] {
   const facts: TailFact[] = [];
   const { listing, checks, fleet } = r;
@@ -410,7 +414,11 @@ function evidenceFacts(r: TailRecord, site: string, nowSec: number): TailFact[] 
   const equipped = r.kind === "verified" || r.kind === "listed";
   const marked = r.kind === "reported" || r.sheetListing !== null;
   if (listing && found && (equipped || marked)) {
-    const by = listing.ownDiscovery ? "found by our own check" : "from the community fleet sheet";
+    const by = listing.ownDiscovery
+      ? "found by our own check"
+      : listing.origin === "fit_line"
+        ? FIT_LINE_LISTED
+        : "from the community fleet sheet";
     facts.push({
       label: equipped ? "On our list since" : "Sheet listing first seen",
       value: `${foundPhrase(found)}, ${by}`,
@@ -553,6 +561,7 @@ const LISTED_BY: Record<TailListingOrigin, string | null> = {
   community: "A community list named it with Starlink.",
   discovery: null,
   type_rule: null,
+  fit_line: null,
 };
 
 const LISTED_FROM: Record<TailListingOrigin, string> = {
@@ -560,6 +569,7 @@ const LISTED_FROM: Record<TailListingOrigin, string> = {
   community: "from a community list",
   discovery: "found by our own check",
   type_rule: "by its type",
+  fit_line: FIT_LINE_LISTED,
 };
 
 function siteOnlyVerdict(r: TailRecord, s: SiteOnly): { verdict: string; tone: Tone } {

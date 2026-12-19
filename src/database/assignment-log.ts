@@ -35,8 +35,9 @@ import { isRegistration } from "../utils/outside-text";
 import type { FlightAssignmentRow } from "./database";
 import { type AssignmentWrite, noteAssignmentWrites } from "./flight-notice";
 import {
+  FIT_LINE_GID,
   equippedSql,
-  inModListingSql,
+  heldBackListingSql,
   modHoldSql,
   settledNegativeJoin,
   shopExitColumnsSql,
@@ -207,7 +208,8 @@ export function tailStarlinkReading(
   const listed = db
     .query(
       `SELECT verified_wifi, ${modHoldSql("starlink_planes.TailNumber", "starlink_planes.airline")} AS in_mod,
-              ${shopExitSql("starlink_planes")} AS shop_exit
+              ${shopExitSql("starlink_planes")} AS shop_exit,
+              sheet_gid IS '${FIT_LINE_GID}' AS fit_line
        FROM starlink_planes WHERE TailNumber = ?
        ORDER BY airline = ? DESC, id LIMIT 1`
     )
@@ -215,12 +217,13 @@ export function tailStarlinkReading(
     verified_wifi: string | null;
     in_mod: number;
     shop_exit: number;
+    fit_line: number;
   } | null;
   const fleet = db
     .query("SELECT starlink_status FROM united_fleet WHERE tail_number = ?")
     .get(tailNumber) as { starlink_status: string | null } | null;
   const evidence = tailEvidence({
-    listed,
+    listed: listed && { verified_wifi: listed.verified_wifi, fitLine: listed.fit_line === 1 },
     fleet,
     inMod: listed?.in_mod === 1,
     shopExit: listed?.shop_exit === 1,
@@ -928,7 +931,7 @@ function listedSightings(
              AND n.tail_number <> l.tail_number
              AND (n.last_seen > l.last_seen
                OR (n.last_seen = l.last_seen AND n.first_seen > l.first_seen)))
-         AND NOT ${inModListingSql("sp", "_neg")}
+         AND NOT ${heldBackListingSql("sp", "_neg")}
        ORDER BY ${newestLogRowFirst("l")}`
     )
     .all(

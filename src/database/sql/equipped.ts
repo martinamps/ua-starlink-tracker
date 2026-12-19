@@ -23,15 +23,21 @@
  *     sheet's own unobserved listing; an induction note yields to a single
  *     Starlink read, since the jet can't be flying with it otherwise.
  *  5. listed (sheet, discovery, type rule, community guide), not yet observed.
+ *     Not our own fit-line listing (FIT_LINE_GID): until our checks settle
+ *     Starlink on it, that one counts only as 7.
  *  6. not listed, but united_fleet says 'confirmed' (a settle the listing
  *     hasn't caught up with). Evidence, not equipped: every count starts
  *     from the listing.
- *  7. United only: the sheet lists the jet and our own flight data shows it
- *     leaving a measured Starlink fit line on a ferry number, within three
- *     days of the listing (shop_exit, shopExitSql). Outranks 1, 2 and 4 for
- *     five days from the ferry's departure, and nothing after: then the tail
- *     is whatever the rest of this ranking says. Never outranks 3 or 5,
- *     which already count it for good.
+ *  7. United only: a listing names the jet and our own flight data shows it
+ *     leaving a measured Starlink fit line on a ferry number (shop_exit,
+ *     shopExitSql), tied to that fit by the sheet's listing within three
+ *     days of the ferry, or by the sheet's own fit note for the jet at that
+ *     same line. The listing is the sheet's, or one of our own that
+ *     database/fit-line-listing.ts writes on the note and the exit before
+ *     the sheet lists the jet. Outranks 1, 2 and 4 for five days from the
+ *     ferry's departure, and nothing after: then the tail is whatever the
+ *     rest of this ranking says. Never outranks 3 or 5, which already count
+ *     it for good.
  * Equipped = 3, 5 or 7.
  */
 
@@ -49,8 +55,9 @@ export type TailEvidence =
   | "unknown";
 
 export interface TailEvidenceInput {
-  /** The tail's starlink_planes row, or null when it isn't listed. */
-  listed: { verified_wifi: string | null } | null;
+  /** The tail's starlink_planes row, or null when it isn't listed. `fitLine`:
+   * the row is our own fit-line listing (FIT_LINE_GID). */
+  listed: { verified_wifi: string | null; fitLine?: boolean } | null;
   /** The tail's united_fleet row, or null when it isn't on the roster. */
   fleet: { starlink_status: string | null } | null;
   /** A hangar note holds for the tail: modHoldSql, or its twin modNoteHolds. */
@@ -66,7 +73,9 @@ export function tailEvidence({ listed, fleet, inMod, shopExit }: TailEvidenceInp
 
 function rankedEvidence({ listed, fleet, inMod }: TailEvidenceInput): TailEvidence {
   if (fleet?.starlink_status === "negative") return "settled_negative";
-  if (listed) {
+  // Our own fit-line listing is no listing of its own until our checks settle
+  // Starlink on it: it counts only through its exit (fitLineUnconfirmedSql).
+  if (listed && !(listed.fitLine && listed.verified_wifi !== "Starlink")) {
     if (listed.verified_wifi === null) return inMod ? "in_mod" : "listed";
     return listed.verified_wifi === "Starlink" ? "verified" : "verified_other";
   }
@@ -144,23 +153,53 @@ export const SHOP_EXIT_PAIRS: ReadonlySet<string> = new Set(
 );
 
 /**
- * JS twin of shopExitSql: the listing (its airline and sheet_gid) and the
- * tail's roster row (the stamp) make a shop-exit count at `nowSec`.
+ * The sheet's fit note for the tail as sheet_mod_notes stores it from the
+ * sheet's latest read, for shopExitCounts: whatever the note, present or not
+ * (null).
+ */
+export interface FitNoteInput {
+  station: string;
+  /** YYYY-MM-DD */
+  started: string;
+  unsure: boolean;
+  induction?: boolean;
+}
+
+/**
+ * JS twin of shopExitSql: the listing (its airline and sheet_gid), the
+ * tail's roster row (the stamp) and the sheet's fit note for the tail, if
+ * any, make a shop-exit count at `nowSec`.
  */
 export function shopExitCounts(
   listing: { airline?: string | null; sheet_gid?: string | null } | null,
   stamp: ShopExitStamp | null | undefined,
-  nowSec = unixNow()
+  nowSec = unixNow(),
+  note: FitNoteInput | null = null
 ): boolean {
   if (!listing || listing.airline !== "UA" || !stamp) return false;
   if (stamp.airline != null && stamp.airline !== listing.airline) return false;
   if (["discovery", "type_deterministic"].includes(listing.sheet_gid ?? "")) return false;
-  const { shop_exit_at: at, sheet_listed_at: listedAt } = stamp;
-  if (at === null || listedAt === null || stamp.shop_exit_withdrawn_at != null) return false;
+  const at = stamp.shop_exit_at;
+  if (at === null || stamp.shop_exit_withdrawn_at != null) return false;
   if (!SHOP_EXIT_PAIRS.has(`${stamp.shop_exit_station} ${stamp.shop_exit_family}`)) return false;
   const near = (t: number | null | undefined) =>
     t != null && Math.abs(at - t) <= SHOP_EXIT_LISTING_SECS;
-  return (near(listedAt) || near(stamp.sheet_relisted_at)) && at + SHOP_EXIT_STANDS_SECS > nowSec;
+  const tied =
+    near(stamp.sheet_listed_at) ||
+    near(stamp.sheet_relisted_at) ||
+    fitNoteTies(note, stamp.shop_exit_station, at);
+  return tied && at + SHOP_EXIT_STANDS_SECS > nowSec;
+}
+
+/** JS twin of fitNoteTiesSql. */
+function fitNoteTies(note: FitNoteInput | null, station: string | null, exitAt: number): boolean {
+  return (
+    note !== null &&
+    note.station === station &&
+    !note.unsure &&
+    !note.induction &&
+    note.started <= new Date(exitAt * 1000).toISOString().slice(0, 10)
+  );
 }
 
 /** SQLite's own clock, in unix seconds. */
@@ -168,12 +207,35 @@ export const SQL_NOW = "CAST(strftime('%s', 'now') AS INTEGER)";
 
 /**
  * SQL over the united_fleet row aliased `uf`: its stamp is from a line and
- * type that count, and tied to the sheet's listing. Whether it stands or has
- * ended is the caller's clock.
+ * type that count, and tied to that fit: by the sheet's listing within
+ * SHOP_EXIT_LISTING_SECS, or by the sheet's fit note at the line the ferry
+ * left (fitNoteTiesSql). Whether it stands or has ended is the caller's clock.
  */
 export function shopExitTiedSql(uf: string): string {
   return `${shopExitLineSql(uf)}
-          AND ${listingNearExitSql(uf)}`;
+          AND (COALESCE(${listingNearExitSql(uf)}, 0) OR ${fitNoteTiesSql(uf)})`;
+}
+
+/**
+ * SQL over the united_fleet row aliased `uf`: the sheet's latest read carries
+ * a fit note for the jet at the very station its ferry left ("MLB Mod SL
+ * 12/4/26 ERS 12/6" and a ferry out of MLB), one the sheet is sure of, not
+ * an induction (a jet due in, its work ahead), and begun no later than the
+ * ferry's day. The sheet clears such a note in the same edit that lists the
+ * jet (51 of 57 fits, 25 Nov to 18 Dec 2026), so the note and the exit
+ * together come before the listing; on the measured lines every jet with
+ * both that left by 18 Dec read Starlink but two still undecided (fit-line
+ * backtest, 18 Dec). The note as the sheet still carries it, whatever its
+ * return date says: past that date the jet is late, not done. A note gone
+ * from the sheet, doubted, or moved to another station no longer ties.
+ */
+export function fitNoteTiesSql(uf: string): string {
+  return `EXISTS (
+          SELECT 1 FROM sheet_mod_notes _fit
+          WHERE _fit.tail_number = ${uf}.tail_number AND _fit.airline = ${uf}.airline
+            AND _fit.station = ${uf}.shop_exit_station
+            AND _fit.unsure = 0 AND _fit.induction = 0
+            AND _fit.started <= date(${uf}.shop_exit_at, 'unixepoch'))`;
 }
 
 /**
@@ -253,7 +315,41 @@ export function shopExitTakenBackSql(uf: string, now = SQL_NOW): string {
           ))`;
 }
 
-/** SQL: the listing aliased `sp` is one a shop exit can count: United's, from the sheet. */
+/**
+ * sheet_gid of a listing of our own (database/fit-line-listing.ts), written
+ * when the sheet's fit note and our flight data tie a jet's ferry out of a
+ * measured fit line (evidence 7) before the sheet lists it. The sheet's own
+ * listing takes its place; until then it counts only through that exit.
+ */
+export const FIT_LINE_GID = "fit_line";
+
+/**
+ * SET clause: our own fit-line listing becomes a discovery listing once
+ * `verdict` is Starlink. Our checks then found the jet on their own, which is
+ * what a discovery listing says, and it is kept as one: a later mix of reads
+ * that leaves them undecided (verified_wifi NULL) leaves a discovery listing
+ * counted, where a fit-line listing in that state would count only on its
+ * exit and be taken away after five days (database/fit-line-listing.ts).
+ */
+export function fitLineToDiscoverySql(verdict: string): string {
+  return `sheet_gid = CASE
+           WHEN ${verdict} IS 'Starlink' AND sheet_gid IS '${FIT_LINE_GID}' THEN 'discovery'
+           ELSE sheet_gid END,
+         sheet_type = CASE
+           WHEN ${verdict} IS 'Starlink' AND sheet_gid IS '${FIT_LINE_GID}' THEN 'discovery'
+           ELSE sheet_type END`;
+}
+
+/**
+ * SQL: the listing aliased `sp` is our own fit-line listing, and our checks
+ * have not settled Starlink on the jet: no listing of its own, so it counts
+ * only as evidence 7 and never for good (lastingEquippedSql).
+ */
+export function fitLineUnconfirmedSql(sp: string): string {
+  return `(${sp}.sheet_gid IS '${FIT_LINE_GID}' AND ${sp}.verified_wifi IS NOT 'Starlink')`;
+}
+
+/** SQL: the listing aliased `sp` is one a shop exit can count: United's, from the sheet or our own fit-line listing. */
 function exitListingSql(sp: string): string {
   return `${sp}.airline IS 'UA'
       AND COALESCE(${sp}.sheet_gid, '') NOT IN ('discovery', 'type_deterministic')`;
@@ -303,12 +399,14 @@ export function shopExitEndedSql(sp: string, now = SQL_NOW): string {
  *
  * - `shop_exit_counted_at`: when the exit counted it, the later of the
  *   ferry's first sighting and the sheet's listing it ties to (the first,
- *   where both do), the two the count needs.
+ *   where both do), the two the count needs; or, where we wrote our own
+ *   fit-line listing for that exit, its writing (countStartSql).
  *   NULL unless the exit is what counted it: a ferry that was withdrawn never
  *   left; a count that ended before it began never stood; a tail our checks
  *   had already read on Starlink, or had never read at all, was counted on
  *   other grounds (no read of another provider before it means the listing
- *   alone counted it). NULL too once the count is taken back
+ *   alone counted it, unless the listing was our own, which never counts
+ *   alone). NULL too once the count is taken back
  *   (shopExitTakenBackSql, the one test the correction and the flight
  *   history ask): it keeps
  *   no "left the shop" line, even if a later read counts the tail again.
@@ -322,7 +420,7 @@ export function shopExitEndedSql(sp: string, now = SQL_NOW): string {
  */
 export function shopExitTimelineColumnsSql(sp: string, now = SQL_NOW): string {
   const x = "_sxt";
-  const start = `MAX(${x}.shop_exit_seen_at, ${listingNotedSql(x)})`;
+  const start = countStartSql(x);
   const readBefore = (where: string, before: string) => `EXISTS (
           SELECT 1 FROM starlink_verification_log _sxv
           WHERE _sxv.tail_number = ${x}.tail_number AND _sxv.airline = ${x}.airline
@@ -333,7 +431,7 @@ export function shopExitTimelineColumnsSql(sp: string, now = SQL_NOW): string {
         AND ${x}.shop_exit_withdrawn_at IS NULL
         AND ${start} < ${shopExitEndSql(x)}
         AND NOT ${readBefore(UNITED_STARLINK_READ_WHERE, start)}
-        AND ${readBefore(UNITED_OTHER_READ_WHERE, start)}
+        AND (${fitListedForExitSql(x)} OR ${readBefore(UNITED_OTHER_READ_WHERE, start)})
         AND NOT ${shopExitTakenBackSql(x, now)}
     ) AS shop_exit_counted_at,
     (SELECT MIN(_sxc.checked_at)
@@ -342,8 +440,30 @@ export function shopExitTimelineColumnsSql(sp: string, now = SQL_NOW): string {
         AND _sxs.shop_exit_seen_at IS NOT NULL
         AND _sxc.tail_number = _sxs.tail_number AND _sxc.airline = _sxs.airline
         AND ${UNITED_STARLINK_READ_WHERE}
-        AND _sxc.checked_at >= MAX(_sxs.shop_exit_seen_at, ${listingNotedSql("_sxs")})
+        AND _sxc.checked_at >= ${countStartSql("_sxs")}
     ) AS shop_exit_confirmed_at`;
+}
+
+/**
+ * SQL over the united_fleet row aliased `uf`: our own fit-line listing was
+ * written for the exit it carries (fit_listed_at, at or after the sighting),
+ * whether that listing stands as ours or the sheet's has taken its place.
+ */
+function fitListedForExitSql(uf: string): string {
+  return `COALESCE(${uf}.fit_listed_at >= ${uf}.shop_exit_seen_at, 0)`;
+}
+
+/**
+ * SQL: when the exit on the united_fleet row aliased `uf` began to count a
+ * listing: our own fit-line listing's writing, where one was made for this
+ * exit (it came first: we write none while any listing names the jet);
+ * otherwise the later of the ferry's first sighting and the sheet's listing
+ * it ties to, or the sighting alone where the sheet's listing was never
+ * stamped (a fit note ties it).
+ */
+function countStartSql(uf: string): string {
+  return `CASE WHEN ${fitListedForExitSql(uf)} THEN ${uf}.fit_listed_at
+            ELSE MAX(${uf}.shop_exit_seen_at, COALESCE(${listingNotedSql(uf)}, ${uf}.shop_exit_seen_at)) END`;
 }
 
 /**
@@ -467,6 +587,7 @@ export function equippedSql(sp: string): string {
 export function lastingEquippedSql(sp: string): string {
   return `((${sp}.verified_wifi IS 'Starlink'
       OR (${sp}.verified_wifi IS NULL AND NOT ${modHoldSql(`${sp}.TailNumber`, `${sp}.airline`)}))
+    AND NOT ${fitLineUnconfirmedSql(sp)}
     AND NOT EXISTS (
       SELECT 1 FROM united_fleet ${NEG}
       WHERE ${NEG}.tail_number = ${sp}.TailNumber AND ${NEG}.airline = ${sp}.airline
@@ -545,6 +666,27 @@ export function inModListingSql(sp: string, neg: string): string {
 }
 
 /**
+ * SQL: the listing aliased `sp` (its negative settle LEFT JOINed as `neg`) is
+ * one a schedule reader leaves out, as it leaves out an unlisted tail's rows:
+ * held back by a hangar note (inModListingSql), or our own fit-line listing
+ * while its exit no longer counts it (between the end of its count and the
+ * reconcile that takes it away). Such readers read every row with no verdict
+ * as listed, so either would otherwise answer "yes".
+ */
+export function heldBackListingSql(sp: string, neg: string): string {
+  return `(${inModListingSql(sp, neg)} OR ${idleFitLineListingSql(sp)})`;
+}
+
+/**
+ * SQL: the listing aliased `sp` is our own fit-line listing, unconfirmed, and
+ * its exit no longer counts it: no listing at all, though its row stands
+ * until the next reconcile (database/fit-line-listing.ts) takes it away.
+ */
+export function idleFitLineListingSql(sp: string): string {
+  return `(${fitLineUnconfirmedSql(sp)} AND NOT ${shopExitSql(sp)})`;
+}
+
+/**
  * The shop-exit evidence columns of a schedule row over the listing aliased
  * `sp`: `shop_exit`, 1 while the count stands on the exit alone (evidence 7
  * and not 3 or 5), for rowEvidence and for the sentence a reader is shown,
@@ -562,13 +704,18 @@ export function shopExitOnlySql(sp: string): string {
   return `(${shopExitSql(sp)} AND NOT ${lastingEquippedSql(sp)})`;
 }
 
-/** The exit's own facts for the listing aliased `sp`, whether or not it counts. */
+/**
+ * The exit's own facts for the listing aliased `sp`, whether or not it
+ * counts, and `shop_exit_fit_line`, 1 where the listing is our own fit-line
+ * listing, so a reader is told the sheet's fit note counted it, not a listing.
+ */
 export function shopExitFactColumnsSql(sp: string): string {
   const col = (c: string) =>
     `(SELECT _sxf.${c} FROM united_fleet _sxf
       WHERE _sxf.tail_number = ${sp}.TailNumber AND _sxf.airline = ${sp}.airline)`;
   return `${col("shop_exit_at")} AS shop_exit_at, ${col("shop_exit_station")} AS shop_exit_station,
-       ${col("shop_exit_to")} AS shop_exit_to, ${col("shop_exit_flight")} AS shop_exit_flight`;
+       ${col("shop_exit_to")} AS shop_exit_to, ${col("shop_exit_flight")} AS shop_exit_flight,
+       CASE WHEN ${sp}.sheet_gid IS '${FIT_LINE_GID}' THEN 1 ELSE 0 END AS shop_exit_fit_line`;
 }
 
 /**

@@ -10,7 +10,7 @@
  * satisfies equippedSql.
  */
 
-import { UNITED_STARLINK_READ_WHERE, equippedSql, tailEquippedSql } from "./equipped";
+import { FIT_LINE_GID, UNITED_STARLINK_READ_WHERE, equippedSql, tailEquippedSql } from "./equipped";
 import { sheetSaysStarlink } from "./fragments";
 
 export type UncountedReason =
@@ -24,10 +24,11 @@ export type UncountedReason =
   /** Our check reads no Wi-Fi, and has never read Starlink on the tail. */
   | "no_wifi";
 
-/** A Starlink listing we didn't derive ourselves: not discovery, not a type rule. */
+/** A Starlink listing we didn't derive ourselves: not discovery, not a type
+ * rule, not our own fit-line listing. */
 export function independentListingSql(sp = ""): string {
   const col = (name: string) => (sp ? `${sp}.${name}` : name);
-  return `COALESCE(${col("sheet_gid")}, '') NOT IN ('discovery', 'type_deterministic')
+  return `COALESCE(${col("sheet_gid")}, '') NOT IN ('discovery', 'type_deterministic', '${FIT_LINE_GID}')
   AND ${sheetSaysStarlink(col("wifi"))}`;
 }
 
