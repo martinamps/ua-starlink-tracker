@@ -69,6 +69,7 @@ import {
   qatarOperatedVaNumber,
 } from "./qatar-operated";
 
+import { otherLegsClauses, uncoveredInOrder } from "../client/flight-answer";
 import { homeHeadline } from "../components/home/headline";
 import { allConfirmed, shownJoint } from "../components/itinerary-odds";
 import { speedAnswer } from "../components/speed-answer";
@@ -131,6 +132,7 @@ import { aircraftTypeText } from "../server/community-wire";
 import { isPassengerVerifyAudience } from "../server/passenger-detect";
 import { jsonRpc, mcpMethodNotAllowed } from "../server/respond";
 import type { SpeedFigures } from "../server/speed-check";
+import { toIata } from "../utils/airport-code";
 import { AIRPORT_COORDS } from "../utils/airport-geo";
 import {
   THROUGH_SPAN_SEC,
@@ -159,6 +161,7 @@ import {
   answersOtherLeg,
   carrierReader,
   countNoteSentence,
+  dayLegsBeside,
   decideCarrier,
   flightDateWindow,
   fr24DegradedNote,
@@ -176,6 +179,7 @@ import {
   recordPrediction as recordPredictionPoint,
   recordUntrackedLookup,
   resolveFlightVerdict,
+  scheduledFlights,
   verdictAssignment,
   verdictConfidence,
   verdictTelemetry,
@@ -1457,6 +1461,58 @@ async function unmatchedLegText(
 
 /** check_flight text for a resolved verdict — exported so AF answers can be
  * rendered before AF is public on the hub. */
+/**
+ * check_flight text for a yes that covers some of the date's legs only. The
+ * flight page heads it by naming the legs it covers and what we hold of each
+ * other leg (partialHeadline), and never opens it with a yes: a traveller on
+ * another leg would read it as theirs. The same legs (dayLegsBeside) and the
+ * same clauses (otherLegsClauses) lead here. Null when the yes covers every
+ * leg we hold, or the ask named a leg.
+ */
+function partialYesText(
+  cfg: AirlineConfig,
+  reader: ScopedReader,
+  verdict: Extract<Answered, { kind: "scheduled" } | { kind: "fr24" }>,
+  date: string,
+  renderAssignment: (f: FlightAssignmentRow) => string,
+  renderSeg: (s: FallbackSegment) => string
+): string | null {
+  if (verdict.leg && verdict.leg.match !== "unscoped") return null;
+  const covered =
+    verdict.kind === "scheduled"
+      ? scheduledFlights(verdict).map((f) => ({
+          departure_airport: f.departure_airport,
+          arrival_airport: f.arrival_airport,
+          departure_time: f.departure_time,
+          tail_number: f.tail_number,
+        }))
+      : verdict.starlink.map((s) => ({
+          departure_airport: s.origin,
+          arrival_airport: s.destination,
+          departure_time: s.departure_time,
+          tail_number: s.tail_number,
+        }));
+  const others = uncoveredInOrder(
+    covered,
+    dayLegsBeside(cfg, reader, verdict.normalized, date, covered, true)
+  );
+  if (others.length === 0) return null;
+  const status = verdictConfidence(verdict) === "verified" ? "verified" : listedWording(cfg).status;
+  const label = (f: (typeof covered)[number]) =>
+    `${toIata(f.departure_airport)} → ${toIata(f.arrival_airport)}`;
+  const tails = new Set(covered.map((f) => f.tail_number));
+  const yes =
+    tails.size === 1
+      ? `${[...new Set(covered.map(label))].join(" and ")} (${[...tails][0]}, ${status})`
+      : `${covered.map((f) => `${label(f)} on ${f.tail_number}`).join(", ")} (${status})`;
+  const rows =
+    verdict.kind === "scheduled"
+      ? scheduledFlights(verdict).map(renderAssignment)
+      : verdict.starlink.map(renderSeg);
+  const firstRead = countNoteSentence(verdict, cfg);
+  return `⚠️ Starlink on some legs only — ${legSubject(verdict)} on ${date} has Starlink on ${yes}${otherLegsClauses(others, unixNow())}.\n\n${rows.join("\n")}\n\nThis is not a yes for the whole flight: say which leg has Starlink. To answer the leg the traveller flies, call check_flight again with its origin and destination.${firstRead ? ` ${firstRead}` : ""} Starlink WiFi is free on all equipped ${cfg.shortName} flights.`;
+}
+
 export async function renderCheckFlightVerdict(
   cfg: AirlineConfig,
   reader: ScopedReader,
@@ -1506,6 +1562,8 @@ export async function renderCheckFlightVerdict(
     case "scheduled": {
       // Firm YES: united.com-verified tail. Likely YES: spreadsheet says
       // Starlink but not yet confirmed (usually right ~80-90%, not firm).
+      const partial = partialYesText(cfg, reader, verdict, date, renderAssignment, renderSeg);
+      if (partial) return textResult(partial);
       if (verdict.verified.length > 0) {
         return textResult(
           withLegNote(
@@ -1584,6 +1642,8 @@ export async function renderCheckFlightVerdict(
     // fallback that /api/check-flight uses (disabled on the hub for both, see
     // toolCheckFlight), so MCP and the extension API converge per host.
     case "fr24": {
+      const partial = partialYesText(cfg, reader, verdict, date, renderAssignment, renderSeg);
+      if (partial) return textResult(partial);
       const { siteLimit } = listedWording(cfg);
       const firstRead = countNoteSentence(verdict, cfg);
       const lead =
