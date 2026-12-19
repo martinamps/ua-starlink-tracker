@@ -121,14 +121,15 @@ describe("untrackedAirlineInfo", () => {
       LX: "SWISS",
       OS: "Austrian Airlines",
       SN: "Brussels Airlines",
-      OZ: "Asiana offers Starlink",
+      OZ: "25 by Asiana Airlines",
       VY: "Vueling",
     };
     for (const [code, words] of Object.entries(quotes)) {
       expect(untrackedAirlineInfo(`${code}100`)?.fact, code).toContain(words);
     }
-    // Same day, same kind: Asiana's own page beats the two airlines' joint count.
-    expect(untrackedAirlineInfo("OZ100")?.source.url).toContain("flyasiana.com");
+    // The two airlines' December 10 count is newer than Asiana's own page,
+    // and names Asiana's share.
+    expect(untrackedAirlineInfo("OZ100")?.source.url).toContain("news1.kr");
     // Lufthansa's own code still answers with its newest word.
     expect(untrackedAirlineInfo("LH100")?.fact).toContain("Lufthansa said on December 4, 2026");
   });

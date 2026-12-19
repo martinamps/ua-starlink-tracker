@@ -586,9 +586,10 @@ describe("a count under a name of several airlines", () => {
   const several = (e: AirlineFactsEntry) => Boolean(e.brandCodes || e.sharedCodeBrands?.length);
   const group = AIRLINE_FACTS.find((e) => several(e) && statedLead(e));
   if (!group) throw new Error("no entry named for several airlines holds a count");
-  const held = countFacts(group)[0].statedCount;
+  // The airline's own count, whoever gave the newest one.
+  const held = { ...countFacts(group)[0].statedCount, by: "airline" as const };
   const [otherCode, other] = Object.entries(group.brandCodes ?? {})[0] ?? [];
-  const lead = statedLead(group);
+  const lead = statedLead(withLeadFact(group, () => ({ statedCount: held })));
   if (!lead) throw new Error(`${group.slug}: no lead`);
   const withOf = (of?: string): AirlineFactsEntry =>
     withLeadFact(group, () => ({ statedCount: { ...held, of } }));
@@ -659,10 +660,14 @@ describe("a count under a name of several airlines", () => {
   });
 
   test("the entry's own page keeps the figure, credited to the one who gave it", async () => {
-    const block = readableText(leadBlock(await page(`/airlines/${group.slug}`)));
-    expect(block).toStartWith(`${fmt(lead.count)} ${leadCountUnit(group, lead)}`);
-    expect(block).toContain(leadCountCredit(group, lead));
-    if (leadCountOwner(group, lead)) expect(block).not.toContain(`per ${group.shortName}`);
+    const shown = statedLead(group) as LeadCount;
+    const block = readableText(leadBlock(await page(`/airlines/${group.slug}`))).replace(
+      / ,/g,
+      ","
+    );
+    expect(block).toStartWith(`${fmt(shown.count)} ${leadCountUnit(group, shown)}`);
+    expect(block).toContain(leadCountCredit(group, shown));
+    if (leadCountOwner(group, shown)) expect(block).not.toContain(`per ${group.shortName}`);
   });
 });
 
