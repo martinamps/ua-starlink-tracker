@@ -135,6 +135,25 @@ describe("the rows the script draws", () => {
     expect(readableText(html)).toContain("couldn't read this flight's date");
   });
 
+  test("on the hub, an undated row links its airline's own page, else the hub's", () => {
+    const own = legRowHtml(leg("UA1234", null), 0, hub, TODAY);
+    expect(own).toContain(`href="https://${SITES.united.canonicalHost}/check-flight/UA1234"`);
+    for (const fn of ["SK925", "QR701"]) {
+      const html = legRowHtml(leg(fn, null), 0, hub, TODAY);
+      expect(html, fn).toContain(`href="/check-flight/${fn}"`);
+      expect(readableText(html), fn).toContain(`Check ${fn} with a date`);
+    }
+  });
+
+  test("each undated hub row's link lands on a page that asks for the day", async () => {
+    for (const fn of ["SK925", "QR701", "EK215"]) {
+      const href = legRowHtml(leg(fn, null), 0, hub, TODAY).match(/href="([^"]+)"/)?.[1] ?? "";
+      const { status, text } = await bodyOf(app, href, SITES.airline.canonicalHost);
+      expect(status, fn).toBe(200);
+      expect(readableText(text), fn).toContain(`Does ${fn} have Starlink?`);
+    }
+  });
+
   test("a date that reads two ways is asked for each day, each answer under its day", () => {
     const both: TripLeg = {
       ...leg("QR701", null, "DOH", "JFK"),

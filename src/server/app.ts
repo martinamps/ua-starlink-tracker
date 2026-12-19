@@ -7813,30 +7813,26 @@ const fleetPage: Handler = (ctx) => renderFleet(ctx, ctx.reader.getProgrammeFlee
 // the airlines tracked plane by plane, but people type what the hub covers:
 // any airline's flight, an airline, a plane or an airport.
 
-/** A flight: its page on its airline's own site, else the hub's own flight
- * check holding it (that check answers any airline's flight). The hub serves
- * no /check-flight page, so a flight sent there answered "not found". */
-function hubFlightHref(ctx: RequestContext, flightNumber: string): string {
+/** A flight: its page on its airline's own site, else the hub's own answer
+ * page for it (hubFlightAnswerPage), which answers any airline's flight. Sent
+ * there straight, not through the hub page's own hand-off, to save a hop. */
+function hubFlightHref(flightNumber: string): string {
   const flight = typedFlight(flightNumber);
   const page = flight && checkPageFor(flight, null);
-  if (page) return page;
-  const home = new URL(`https://${ctx.site.canonicalHost}/`);
-  home.searchParams.set("flight_number", flightNumber);
-  home.hash = HUB_CHECK_ANCHOR;
-  return home.href;
+  return page || `/check-flight/${encodeURIComponent(flightNumber)}`;
 }
 
 /** A regional airline's own number for a flight it flies for an airline
  * with a live site (GoJet's G7 4174, United's UA4174): that site's flight
  * page, which reads it. One flown for several (SkyWest's) goes to the hub's
- * flight check, which says whose numbers it flies. */
-function hubOperatedHref(ctx: RequestContext, typed: string): string | null {
+ * answer page for it, which says whose numbers it flies. */
+function hubOperatedHref(typed: string): string | null {
   const read = liveAirlineSites().flatMap(({ site, airline }) => {
     const operated = site.features.checkFlightPage ? operatorFlight(airline, typed) : null;
     return operated ? [`https://${site.canonicalHost}/check-flight/${operated.spellings[0]}`] : [];
   });
   if (read.length === 1) return read[0];
-  return read.length > 1 ? hubFlightHref(ctx, canonicalFlightInput(typed)) : null;
+  return read.length > 1 ? hubFlightHref(canonicalFlightInput(typed)) : null;
 }
 
 /** The hub's airline whose planes carry ship numbers (United's #4041), when
@@ -7937,8 +7933,8 @@ function renderFleet(
           ...(cfg
             ? {}
             : {
-                flightHref: (fn: string) => hubFlightHref(ctx, fn),
-                operatedHref: (typed: string) => hubOperatedHref(ctx, typed),
+                flightHref: hubFlightHref,
+                operatedHref: hubOperatedHref,
                 airline: (typed: string, rest?: string) => hubAirlineHref(ctx, typed, rest),
               }),
         });
