@@ -20,6 +20,7 @@ import {
   prefixBelongsTo,
 } from "../airlines/flight-number";
 import {
+  AIRLINES,
   type AirlineConfig,
   COMMUNITY_SOURCE_UPDATED_META,
   VERIFIER_SITE,
@@ -31,6 +32,7 @@ import {
   verifierReadsWifi,
   wifiPhaseFamilies,
 } from "../airlines/registry";
+import { conversionOddsNote } from "../airlines/type-conversions";
 import { type DayLeg, datePassed } from "../client/flight-answer";
 import type { AssignmentLogRow } from "../database/assignment-log";
 import type {
@@ -75,6 +77,7 @@ import {
   legAsPrediction,
   noModelConfidence,
   numberFamilies,
+  oddsConversion,
   oddsFamilies,
   oddsOnDate,
   predictFlight,
@@ -871,6 +874,12 @@ export interface ResolveDeps {
    * date (storedTailSightings), so a page's first paint can name an aircraft
    * the schedule does not hold. The hub's answers leave it off. */
   storedSightings?: boolean;
+  /** With lookupTail null: a date the schedule holds no row for answers with
+   * the no an earlier lookup logged (storedTailSightings), as the dated page
+   * and the calendar feed do, where every leg logged is on a checked
+   * non-Starlink plane; a date that is over still answers from the flown
+   * record. The hub's answers set it. */
+  storedNo?: boolean;
   predict?: typeof predictFlight;
   /** The traveller's own leg. Absent = every leg of the number (the unscoped answer). */
   leg?: LegQuery;
@@ -910,15 +919,24 @@ export async function resolveFlightVerdict(
   );
   // Community carriers hold their unequipped tails in the schedule already.
   let deps = asked;
-  if (asked.lookupTail === null && asked.storedSightings && !cfg.communitySource) {
+  if (
+    asked.lookupTail === null &&
+    (asked.storedSightings || asked.storedNo) &&
+    !cfg.communitySource
+  ) {
     const scheduled = new Set(
       rows.map((r) => storedSightingKey(r.departure_airport, r.tail_number))
     );
     const variants = buildAirlineFlightNumberVariants(cfg, normalized);
     deps = {
       ...asked,
-      lookupTail: async (scope, _fn, day, start, end, at) =>
-        storedTailSightings(scope, variants, day, start, end, scheduled, at),
+      lookupTail: async (scope, _fn, day, start, end, at) => {
+        const seen = storedTailSightings(scope, variants, day, start, end, scheduled, at);
+        // The page words a leg on a tail we hold no status for itself; an
+        // answer without that wording reads the log only where every leg is a no.
+        if (asked.storedSightings || seen?.every((s) => s.hasStarlink === false)) return seen;
+        return null;
+      },
     };
   }
 
@@ -1053,7 +1071,7 @@ export async function resolveFlightVerdict(
     resolution.multiRoute = true;
     verdict = { ...verdict, pred: { ...verdict.pred, confidence: "low" } };
   }
-  verdict = onItsDate(reader, verdict, legPred ? leg : "flight", now);
+  verdict = onItsDate(reader, verdict, legPred ? leg : "flight", now, leg);
   return { ...verdict, leg: resolution };
 }
 
@@ -1068,15 +1086,58 @@ function onItsDate(
   reader: ScopedReader,
   verdict: FlightVerdict,
   pricedOn: LegQuery | "flight" | null,
-  now: number
+  now: number,
+  /** The leg asked, where `pricedOn` is "flight". */
+  asked?: LegQuery
 ): FlightVerdict {
-  if (verdict.kind !== "prediction" || daysToProject(verdict.window.daysOut) === 0) return verdict;
+  if (verdict.kind !== "prediction") return verdict;
+  const rebuilt = conversionVerdict(reader, verdict, pricedOn, now, asked);
+  if (rebuilt) return rebuilt;
+  if (daysToProject(verdict.window.daysOut) === 0) return verdict;
   const families =
     pricedOn === "flight"
       ? numberFamilies(reader, verdict.normalized, now)
       : oddsFamilies(reader, verdict.normalized, pricedOn?.origin, pricedOn?.destination, now);
   const pred = oddsOnDate(reader, verdict.pred, families, verdict.window.daysOut, now);
   return pred === verdict.pred ? verdict : { ...verdict, pred };
+}
+
+/**
+ * A prediction whose odds rest mostly on a type the airline is rebuilding as
+ * a Starlink type, on a route it named for the new one (type-conversions.ts):
+ * no figure, and the reason in its place. The old type's share would price
+ * the new type's flights as a no.
+ */
+function conversionVerdict(
+  reader: ScopedReader,
+  verdict: Extract<FlightVerdict, { kind: "prediction" }>,
+  pricedOn: LegQuery | "flight" | null,
+  now: number,
+  asked?: LegQuery
+): FlightVerdict | null {
+  const leg = pricedOn === "flight" ? asked : pricedOn;
+  const day = new Date(verdict.window.mid * 1000).toISOString().slice(0, 10);
+  const conv = oddsConversion(
+    reader,
+    verdict.normalized,
+    leg?.origin,
+    leg?.destination,
+    day,
+    now,
+    pricedOn === "flight" ? numberFamilies(reader, verdict.normalized, now) : undefined
+  );
+  if (!conv) return null;
+  const airline =
+    (AIRLINES as Record<string, AirlineConfig | undefined>)[reader.scope]?.shortName ??
+    reader.scope;
+  return {
+    kind: "no_model",
+    window: verdict.window,
+    normalized: verdict.normalized,
+    answer: { kind: "no_model", reason: conversionOddsNote(conv, airline) },
+    fr24Error: verdict.fr24Error,
+    ...(verdict.fr24Shed ? { fr24Shed: true } : {}),
+  };
 }
 
 /**
