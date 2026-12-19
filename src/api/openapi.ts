@@ -371,6 +371,7 @@ const SCHEMAS: Record<string, Schema> = {
             departure_time: int(UNIX),
             tail_number: str(),
             aircraft_type: orNull(str()),
+            aircraft_name: orNull(str("`aircraft_type` as the board names it, such as `CRJ450`.")),
             starlink: str(),
             past: bool(),
             label: str(),
