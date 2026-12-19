@@ -10,10 +10,11 @@ import { FLEET_QUERY_MAX } from "../../server/fleet-search";
 import { FIELD_CLASS } from "../flight-search-form";
 import { Chip, LINK, PANEL, SECTION_WIDE, buttonClass } from "../layout";
 import { fmt } from "../ui/format";
+import { familyLabel } from "./type-bars";
 
 export const FLEET_SEARCH_ID = "find";
 
-const KIND_WORD = { tail: "Aircraft", type: "Type", flight: "Flight" } as const;
+const KIND_WORD = { tail: "Aircraft", type: "Type", flight: "Flight", airport: "Airport" } as const;
 
 const andList = (xs: readonly string[]) =>
   xs.length < 2 ? (xs[0] ?? "") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`;
@@ -39,20 +40,59 @@ function placeLine(place: "route" | "airport", codes: string[], airline: string 
     : `${a} is an airport. Type a flight number, a tail or a route, like ${a}-${a === "JFK" ? "LAX" : "JFK"}.`;
 }
 
+/** The hub's list: whose planes it holds, and where every other airline is. */
+export interface HubListScope {
+  /** The airlines its list holds planes of, by short name. */
+  covers: string[];
+  /** Their flight codes (UA, AS), for a number typed without one. */
+  codes: string[];
+  airlinesHref: string;
+}
+
+/** On the hub, after a miss: what its list holds, and where the rest are. */
+function HubElsewhere({ hub }: { hub: HubListScope }) {
+  const holds = hub.covers.length ? ` This list holds ${andList(hub.covers)} planes.` : "";
+  return (
+    <>
+      {holds} Every other airline’s Starlink is on its page under{" "}
+      <a href={hub.airlinesHref} className={LINK}>
+        Airlines
+      </a>
+      .
+    </>
+  );
+}
+
 function Answer({
   result,
   examples,
   typePages,
   airline,
+  hub,
 }: {
   result: FleetSearchResult;
   examples: string[];
   typePages: boolean;
   airline: string | null;
+  hub: HubListScope | null;
 }) {
   if (result.kind === "go") return null;
   if (result.kind === "list") {
     const typesOnly = result.hits.every((h) => h.kind === "type");
+    if (result.airport) {
+      return (
+        <div id="fleet-search-result" className="mt-4 text-sm text-secondary">
+          <p className="mb-2">{`Departures from ${result.airport}, on each airline’s own site:`}</p>{" "}
+          <ul className="flex flex-wrap gap-2">
+            {result.hits.map((h) => (
+              <li key={h.href}>
+                <Chip href={h.href}>{h.label}</Chip>
+              </li>
+            ))}
+          </ul>
+        </div>
+      );
+    }
     return (
       <div id="fleet-search-result" className="mt-4 text-sm text-secondary">
         <p className="mb-2">
@@ -96,6 +136,14 @@ function Answer({
       </p>
     );
   }
+  if (result.reason === "unlisted_type") {
+    return (
+      <p id="fleet-search-result" data-miss="" className="mt-4 text-sm text-secondary">
+        {`No ${familyLabel(result.family)} is on this list.`}
+        {hub && <HubElsewhere hub={hub} />}
+      </p>
+    );
+  }
   if (result.reason === "listed_only") {
     return (
       <p id="fleet-search-result" className="mt-4 text-sm text-secondary">
@@ -104,6 +152,15 @@ function Answer({
     );
   }
   const tryLine = examples.length ? ` Try ${examples.join(", ")}.` : "";
+  // Digits alone are a flight of any airline on the hub: say to add the code.
+  if (hub && result.reason === "no_match" && /^\d{1,4}$/.test(result.query) && hub.codes.length) {
+    const codes = hub.codes.map((c) => `${c}${result.query}`);
+    return (
+      <p id="fleet-search-result" data-miss="" className="mt-4 text-sm text-secondary">
+        {`“${result.query}” could be a flight of any airline: type it with the airline’s code, like ${andList(codes).replace(/ and /, " or ")}.`}
+      </p>
+    );
+  }
   // A search that found nothing, for the page's count (client/fleet-steps.ts);
   // an empty box looked for nothing.
   const missed = result.reason !== "empty";
@@ -117,7 +174,10 @@ function Answer({
         ? `Type a tail number, an aircraft type, a flight number or a route.${tryLine}`
         : result.reason === "too_long"
           ? `That is longer than any tail, type or flight number.${tryLine}`
-          : `Nothing on this site matches “${result.query}”: no tail, aircraft type, flight number, route or airport we know.${tryLine}`}
+          : hub
+            ? `Nothing on this site matches “${result.query}”: no tail, aircraft type, flight number, route, airport or airline we know.${tryLine}`
+            : `Nothing on this site matches “${result.query}”: no tail, aircraft type, flight number, route or airport we know.${tryLine}`}
+      {hub && result.reason === "no_match" && <HubElsewhere hub={hub} />}
     </p>
   );
 }
@@ -130,6 +190,7 @@ export function FleetSearch({
   registryHref,
   typePages,
   airline = null,
+  hub = null,
 }: {
   result: FleetSearchResult | null;
   /** Real values this site answers for, shown as a hint after a miss. */
@@ -143,6 +204,8 @@ export function FleetSearch({
   typePages: boolean;
   /** The site's airline, by its short name; null on the hub. */
   airline?: string | null;
+  /** The hub's list scope; null on an airline's site. */
+  hub?: HubListScope | null;
 }) {
   return (
     <section id={FLEET_SEARCH_ID} className={SECTION_WIDE}>
@@ -172,7 +235,13 @@ export function FleetSearch({
           </button>
         </form>{" "}
         {result && (
-          <Answer result={result} examples={examples} typePages={typePages} airline={airline} />
+          <Answer
+            result={result}
+            examples={examples}
+            typePages={typePages}
+            airline={airline}
+            hub={hub}
+          />
         )}{" "}
         {registryHref && (
           <p className="mt-3 text-xs text-muted">

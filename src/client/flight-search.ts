@@ -7,6 +7,7 @@ import {
   type FlightInputRules,
   canonicalFlightFor,
   canonicalFlightInput,
+  stripFlightNumberZeros,
 } from "../airlines/flight-input";
 import { sisterLinkAttr } from "../airlines/sister-links";
 import { longDate, probLabel, shareLabel, shortDate } from "../components/ui/format";
@@ -260,20 +261,104 @@ export function checkPageLink(
   return `<a href="${esc(page.href)}"${sisterLinkAttr(page.href)} class="mt-1 block py-2 text-accent hover:underline">See ${esc(page.fn)} on ${esc(page.site)} →</a>`;
 }
 
+const FLIGHT_ZERO = /^(?:[A-Z0-9]{2}|[A-Z]{3,})0+$/;
+
+/** The fields of a hub check that an answer's address carries besides the
+ * number and date: the leg and the aircraft type an airline's statement asked
+ * for. */
+export const HUB_ANSWER_QUERY = ["origin", "destination", "aircraft_type"] as const;
+
 /**
- * The share control for a hub answer. The hub's answer has no address of its
- * own, so what is shared is the airline site's page for the same flight and
- * date: the page the hand-off link above opens. An answer with no such page
- * gets no control, since the hub's own address would show the reader nothing.
+ * The hub answer's own address: /check-flight/{number}/{date}, with the leg
+ * or aircraft type it was asked for as query. The server serves the same
+ * answer there (a flight of an airline with its own site goes on to that
+ * site's page). Null for a number that can't be one segment of it, or no
+ * real date. `callsigns` (ICAO code → IATA, the form's data-callsigns) reads
+ * a callsign as the server's address does (QTR1 is QR1), so the bar names
+ * the spelling the server would move it to.
+ */
+export function hubAnswerPath(
+  raw: string,
+  asked: URLSearchParams,
+  callsigns: Record<string, string> = {}
+): string | null {
+  const typed = canonicalFlightInput(raw);
+  const callsign = typed.match(/^([A-Z]{3})(\d{1,4})$/);
+  const iata = callsign ? callsigns[callsign[1]] : undefined;
+  const fn = stripFlightNumberZeros(iata && callsign ? `${iata}${callsign[2]}` : typed);
+  const date = asked.get("date") ?? "";
+  if (!/^[A-Z0-9]{3,8}$/.test(fn) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  // Flight 0 (QR0, LX000): no airline flies it, and the server 404s its
+  // address (isFlightZero), though the API answers it.
+  if (FLIGHT_ZERO.test(fn)) return null;
+  const query = new URLSearchParams();
+  for (const key of HUB_ANSWER_QUERY) {
+    const v = asked.get(key)?.trim();
+    if (v) query.set(key, v);
+  }
+  return `/check-flight/${fn}/${date}${query.size ? `?${query}` : ""}`;
+}
+
+/**
+ * The share control for a hub answer: the airline site's page for the same
+ * flight and date where there is one (the page the hand-off link above
+ * opens), else the hub answer's own address, when the caller has one and the
+ * day isn't over (by the viewer's calendar, a day of slack). An error gets no
+ * control.
  */
 export function checkPageShare(
   d: CheckAnyBody,
   pages: CheckPages,
   raw: string,
-  date: string
+  date: string,
+  ownAddress?: string | null
 ): string {
-  const page = /^\d{4}-\d{2}-\d{2}$/.test(date) ? checkPageHref(d, pages, raw, date) : null;
-  return page ? shareControlHtml(page.href) : "";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || d.error) return "";
+  const page = checkPageHref(d, pages, raw, date);
+  if (page) return shareControlHtml(page.href);
+  const over = date < localDay(-1);
+  return ownAddress && !over && !(d.airline && pages[d.airline])
+    ? shareControlHtml(ownAddress)
+    : "";
+}
+
+/** What a check-any box knows besides the answer, to print it. */
+export interface CheckAnyPrint {
+  community: boolean;
+  tracked: string[];
+  notes: Record<string, string>;
+  pages: CheckPages;
+  /** The example a malformed entry is shown ("UA1736"). */
+  example: string;
+}
+
+/**
+ * Everything printed under the form for an answer the API gave: the verdict,
+ * a malformed entry's example or a retired code's note, the hand-off to the
+ * airline's own page and the share control. The browser prints it after a
+ * search and the server on the answer's own address, so the two say the
+ * same words.
+ */
+export function checkAnyAnswerHtml(
+  d: CheckAnyBody,
+  print: CheckAnyPrint,
+  typed: string,
+  date: string,
+  ownAddress?: string | null
+): string {
+  return (
+    checkAnyHtml(d, print.community, print.tracked) +
+    (d.error ? shapeHint(typed, print.example) : numberNoteHtml(print.notes, typed)) +
+    checkPageLink(d, print.pages, typed, date) +
+    (print.community ? "" : checkPageShare(d, print.pages, typed, date, ownAddress))
+  );
+}
+
+/** A hub answer the address bar may name: one the server serves at
+ * hubAnswerPath, which is any answer but a refusal that says nothing of the
+ * airline asked about. */
+export function answerHasAddress(d: CheckAnyBody, status: number): boolean {
+  return status === 200 && (!d.error || d.airline_info !== undefined);
 }
 
 /** A note for a typed number whose airline code no longer sells flights (an
@@ -407,6 +492,21 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
     (form.dataset.flownAirports ?? "").split(" ").filter(Boolean)
   );
   const community = form.dataset.answer === "community";
+  const addressed = form.dataset.answerAddress !== undefined;
+  // Each search's number: an answer that comes back after a later search was
+  // sent (the route box submits outside the form's own button) is dropped,
+  // so neither the result nor the address bar goes back to it.
+  let searches = 0;
+  // The bar names what the box shows: an answer's own address, which the
+  // server serves with the same words, or else the form's own plain address,
+  // so it never keeps naming an earlier answer.
+  const showAddress = (path: string | null) => {
+    if (!addressed || community) return;
+    const to = path ?? "/";
+    if (`${window.location.pathname}${window.location.search}` !== to) {
+      history.replaceState(null, "", to);
+    }
+  };
   let pages: CheckPages = {};
   try {
     pages = JSON.parse(form.dataset.checkPages ?? "{}");
@@ -431,6 +531,7 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
     ships: readJson(form.dataset.shipAirlines, []),
     pages,
   };
+  const callsigns: Record<string, string> = readJson(form.dataset.callsigns, {});
   const number = form.querySelector('input[name="flight_number"]') as HTMLInputElement | null;
   const button = form.querySelector('button[type="submit"]') as HTMLButtonElement | null;
   // The route fields, and the aircraft-type field, belong to the airline that
@@ -470,6 +571,10 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
     number?.dataset.example ?? number?.placeholder.split(",")[0].replace(/…$/, "").trim() ?? "";
   form.addEventListener("submit", (e) => {
     e.preventDefault();
+    // A search still out when this one is sent no longer holds the box.
+    const search = ++searches;
+    out.removeAttribute("aria-busy");
+    if (button) button.disabled = false;
     for (const block of [route, type]) {
       if (block.heldFor() !== carrierCode(number?.value ?? "")) block.show(null);
     }
@@ -482,9 +587,8 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
     if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     out.classList.remove("hidden");
     const comparer = document.getElementById("hub-compare-route") as HTMLFormElement | null;
-    const elsewhere =
-      readOtherNumber(typed, params.get("date") ?? "", others) ??
-      readNotAFlight(typed, !!comparer, airport, example || undefined);
+    const other = readOtherNumber(typed, params.get("date") ?? "", others);
+    const elsewhere = other ?? readNotAFlight(typed, !!comparer, airport, example || undefined);
     if (elsewhere?.kind === "go") {
       out.textContent = "Looking it up…";
       window.location.assign(elsewhere.href);
@@ -492,11 +596,15 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
     }
     if (elsewhere?.kind === "say") {
       out.innerHTML = elsewhere.html;
+      // The server says a regional number's words at its address too
+      // (hubFlightAnswerPage); an airport typed alone has none.
+      showAddress(elsewhere === other ? hubAnswerPath(typed, params, callsigns) : null);
       return;
     }
     if (elsewhere?.kind === "compare" && comparer) {
       const { origin, destination } = elsewhere;
       out.textContent = `That's a route: comparing airlines on ${origin} → ${destination} below.`;
+      showAddress(null);
       for (const [name, code] of [
         ["origin", origin],
         ["destination", destination],
@@ -514,6 +622,7 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
     fetch(`/api/check-any-flight?${params}`)
       .then(async (r) => [(await r.json()) as CheckAnyBody, r.status] as const)
       .then(([d, status]) => {
+        if (search !== searches) return;
         // A route rule's key carries no `by`; a whole-fleet rule asks for
         // neither airports nor a type.
         const by = d.airline_statement?.by;
@@ -523,17 +632,27 @@ function wireCheckAny(form: HTMLFormElement, hand: AirportReader, onChecked?: On
         if (typeInput && by === "aircraft_type" && code) {
           typeInput.placeholder = typeExamples[code] ?? servedTypeExample;
         }
-        out.innerHTML =
-          checkAnyHtml(d, community, tracked) +
-          (d.error ? shapeHint(typed, example) : numberNoteHtml(notes, typed)) +
-          checkPageLink(d, pages, typed, params.get("date") ?? "") +
-          checkPageShare(d, pages, typed, params.get("date") ?? "");
+        const path = hubAnswerPath(typed, params, callsigns);
+        out.innerHTML = checkAnyAnswerHtml(
+          d,
+          { community, tracked, notes, pages, example },
+          typed,
+          params.get("date") ?? "",
+          path ? new URL(path, window.location.origin).href : null
+        );
+        // The answer's own address in the bar, to bookmark or copy: only on a
+        // form that stands for its page (the home page's, the answer's own).
+        showAddress(answerHasAddress(d, status) ? path : null);
         onChecked?.(form, params, d, status);
       })
       .catch(() => {
-        out.textContent = "Couldn't get an answer. Check your connection and try again.";
+        if (search === searches) {
+          out.textContent = "Couldn't get an answer. Check your connection and try again.";
+          showAddress(null);
+        }
       })
       .finally(() => {
+        if (search !== searches) return;
         out.removeAttribute("aria-busy");
         if (button) button.disabled = false;
         out.scrollIntoView({ block: "nearest" });

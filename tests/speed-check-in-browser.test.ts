@@ -231,11 +231,111 @@ browserDescribe(import.meta.path, NO_CHROMIUM, "the speed check in a browser", (
     await page.goto(at("/fleet"), { waitUntil: "load" });
     await banner.waitFor({ state: "visible" });
     await page.locator("#psgr-change").click();
-    expect(await page.locator("#psgr-title").textContent()).toBe("Are you on a Starlink flight?");
+    expect(await page.locator("#psgr-title").textContent()).toBe(
+      "How fast is the Wi-Fi on your flight?"
+    );
     await page.locator("#psgr-form input[name=flight_number]").fill("UA1");
     await page.locator("#psgr-form button[type=submit]").click();
     await page.locator("#psgr-wait, #psgr-thanks, #psgr-answer").first().waitFor();
     expect(await state(page)).toMatchObject({ flight: "UA1", tested: false, closed: false });
+    await context.close();
+  }, 60_000);
+
+  test("a number typed but not sent goes with the check, which counts, sends no report, and leaves the report asked for", async () => {
+    const { context, page } = await onboardPage();
+    const reports: string[] = [];
+    page.on("request", (r) => {
+      if (r.url().includes("/api/passenger-probe")) reports.push(r.postData() ?? "");
+    });
+    await page.goto(at("/fleet"), { waitUntil: "load" });
+    await page.locator("#psgr-banner").waitFor({ state: "visible" });
+    const before = Number(await page.locator("#psgr-speed-progress").getAttribute("data-samples"));
+    expect(Number.isInteger(before)).toBe(true);
+    await page.locator("#psgr-form input[name=flight_number]").fill("ua 2030");
+    const kept = db.query("SELECT COUNT(*) AS n FROM speed_samples").get() as { n: number };
+
+    await page.locator("#psgr-speed-run").click();
+    const saved = page.locator("#psgr-speed-saved");
+    await saved.waitFor({ state: "visible" });
+    expect(await saved.textContent()).toContain("counts toward");
+    expect(reports.filter((r) => r.includes("manual_report"))).toEqual([]);
+    const rows = db
+      .query("SELECT tail_number, our_answer FROM speed_samples ORDER BY id DESC LIMIT 1")
+      .all() as { tail_number: string; our_answer: string }[];
+    expect(rows[0]).toMatchObject({ tail_number: "N37530", our_answer: "yes" });
+    expect((db.query("SELECT COUNT(*) AS n FROM speed_samples").get() as { n: number }).n).toBe(
+      kept.n + 1
+    );
+    // The count beside the button takes the passenger's own check in.
+    expect(await page.locator("#psgr-speed-count").textContent()).toBe(
+      `${before + 1}, yours included`
+    );
+    expect(await page.locator("#psgr-speed-meter [role=img]").getAttribute("aria-label")).toBe(
+      `${before + 1} of 100 checks`
+    );
+    // Kept as checked, not sent: a later page still asks for the flight's
+    // report, with the number already in the box, and sends nothing itself.
+    expect(await state(page)).toMatchObject({
+      flight: null,
+      tested: false,
+      checked: "UA2030",
+      closed: false,
+    });
+    await page.goto(at("/check-flight"), { waitUntil: "load" });
+    await page.locator("#psgr-banner").waitFor({ state: "visible" });
+    expect(await page.locator("#psgr-ask").isVisible()).toBe(true);
+    const field = page.locator("#psgr-form input[name=flight_number]");
+    expect(await field.inputValue()).toBe("UA2030");
+    await page.waitForTimeout(300);
+    expect(reports.filter((r) => r.includes("manual_report"))).toEqual([]);
+
+    // Sent now: the report goes, and the flight is both sent and tested, so
+    // the next page offers nothing more for it.
+    await page.locator("#psgr-form button[type=submit]").click();
+    await page.locator("#psgr-wait, #psgr-thanks, #psgr-answer").first().waitFor();
+    expect(reports.filter((r) => r.includes('"claimed_flight":"UA2030"'))).toHaveLength(1);
+    expect(await state(page)).toMatchObject({ flight: "UA2030", tested: true, checked: null });
+    await page.goto(at("/fleet"), { waitUntil: "load" });
+    await page.waitForTimeout(300);
+    expect(await page.locator("#psgr-banner").isVisible()).toBe(false);
+    await context.close();
+  }, 60_000);
+
+  test("on a phone the button fills the box's width and sits on the first screen; the full note waits behind a tap", async () => {
+    const context = await browser.newContext({
+      serviceWorkers: "block",
+      viewport: { width: 360, height: 740 },
+      isMobile: true,
+      hasTouch: true,
+    });
+    context.setDefaultTimeout(15_000);
+    await context.route(
+      (url) => url.hostname !== "127.0.0.1" && url.hostname !== PORTAL,
+      (route) => route.abort()
+    );
+    await portal(context, true);
+    const page = await context.newPage();
+    await page.goto(at("/"), { waitUntil: "load" });
+    await page.locator("#psgr-banner").waitFor({ state: "visible" });
+    const run = await page.locator("#psgr-speed-run").boundingBox();
+    const form = await page.locator("#psgr-form").boundingBox();
+    expect(run).not.toBeNull();
+    expect(form).not.toBeNull();
+    if (!run || !form) throw new Error("not drawn");
+    expect(run.y + run.height).toBeLessThanOrEqual(740);
+    expect(run.height).toBeGreaterThanOrEqual(44);
+    expect(Math.abs(run.width - form.width)).toBeLessThan(2);
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
+    ).toBe(true);
+    const checks = () => asked.filter((a) => a.includes("/static/speed/")).length;
+    const ran = checks();
+    const note = page.locator("#psgr-speed-privacy p");
+    expect(await note.isVisible()).toBe(false);
+    await page.locator("#psgr-speed-privacy summary").tap();
+    expect(await note.isVisible()).toBe(true);
+    // Looking costs nothing: no check ran.
+    expect(checks()).toBe(ran);
     await context.close();
   }, 60_000);
 

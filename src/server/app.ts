@@ -141,6 +141,7 @@ import {
   conversionForSlug,
   conversionOddsNote,
 } from "../airlines/type-conversions";
+import { resolveAirline } from "../api/airline-status";
 import {
   qatarOperatedAnswer,
   qatarOperatedBody,
@@ -421,6 +422,7 @@ import {
   PERMALINK_STALE_NOTE_DAYS,
   ROUTE_AIRPORT_RE,
 } from "../database/database";
+import { type InstallDays, installDaysOnPage } from "../database/install-days";
 import { contradictingWifi, foundDay } from "../database/sql/equipped";
 import { unixNow } from "../database/sql/windows";
 import {
@@ -460,7 +462,9 @@ import {
   joinSentences,
   oddsConversion,
   planRoute,
+  predictLeg,
   predictLegOrFlight,
+  soleLeg,
   starlinkFlown,
   storedUnreadAircraft,
   subfleetBreakdown,
@@ -568,7 +572,12 @@ import {
   tenantScope,
 } from "./context";
 import { type CrawlerDns, createCrawlerVerifier } from "./crawler-verify";
-import { FLEET_QUERY_MAX, type ListedType, resolveFleetQuery } from "./fleet-search";
+import {
+  FLEET_QUERY_MAX,
+  type FleetPlace,
+  type ListedType,
+  resolveFleetQuery,
+} from "./fleet-search";
 import { NOTICE_PREFIX, countNotice, createNoticeHandler } from "./flight-notice";
 import { flownAnswerFor, unheldLegs } from "./flown-answer";
 import {
@@ -595,6 +604,7 @@ import type { BodyScope } from "./request-body";
 import { SHARE_TAP_PATH, fromOurPageInABrowser, recordShareShown, shareTap } from "./share-tap";
 import { createSpeedCheckHandler, createSpeedFigures } from "./speed-check";
 import {
+  SHIP_NUMBER_AIRLINES,
   bareDigitsFlight,
   checkPageFor,
   flightElsewhere,
@@ -652,6 +662,23 @@ import {
   tailMetaDescription,
   tailPageTitle,
 } from "../api/tail-page";
+import {
+  type CheckAnyBody,
+  type CheckAnyPrint,
+  HUB_ANSWER_QUERY,
+  carrierCode,
+  checkAnyAnswerHtml,
+  checkAnyHtml,
+  hubAnswerPath,
+  numberNoteHtml,
+  readOtherNumber,
+} from "../client/flight-search";
+import { checkPagesByAirline, numberCue, otherNumbers } from "../components/flight-search-form";
+import {
+  HubFlightAnswerPage,
+  answerText,
+  hubAnswerQuestion,
+} from "../components/hub-flight-answer-page";
 import { tailAnswerHref } from "../components/tail-link";
 import TailPage from "../components/tail-page";
 import { headStatesDay, passedTargetNotes } from "../components/target-words";
@@ -711,6 +738,10 @@ interface PageMeta {
    * clamp would cut mid-sentence; siteDescription keeps the full text for
    * JSON-LD. */
   metaDescription?: string;
+  /** false: the page loads no analytics script, so a load of it counts no
+   * visit (a not-found page served in the site's own shell, as notFound's
+   * bare page loads none). */
+  analytics?: false;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -1595,12 +1626,14 @@ function resolveCarrier(
   route: "check_flight" | "check_any_flight" | "predict_flight",
   notTrackedStatus: 200 | 404 = 404,
   pool: "public" | "lookup" = "public",
-  counted = true
+  /** Off for a page that prints this answer: its loads are page views, not
+   * lookups (hubFlightAnswerPage). */
+  record = true
 ): { cfg: AirlineConfig; reader: ScopedReader } | Response {
   const { tenant, reader, getReader } = ctx;
   const decision = decideCarrier(tenantConfig(tenant), flightNumber, { pool });
   if (decision.outcome === "not_tracked") {
-    if (counted) {
+    if (record) {
       recordUntrackedLookup(
         flightNumber,
         route,
@@ -1865,13 +1898,15 @@ const hubOnly = ({ tenant, url }: Pick<RequestContext, "tenant" | "url">): Respo
       });
 
 /**
- * The hub's answer for one flight. `counted` false is a /check-trip row
- * (tripCheckAnswer): the same body, kept out of the flight lookup counts so
- * that a pasted booking's dozen rows don't read as a dozen flight checks.
+ * /api/check-any-flight. `record` off is the same answer for the hub's answer
+ * page, which prints it, and for a /check-trip row (tripCheckAnswer): a page
+ * load counts as a page view and a pasted booking's dozen rows don't read as a
+ * dozen flight checks, leaving the lookup counters and the asked-airline log
+ * to the searches people send.
  */
 async function checkAnyFlight(
   { req, url, reader, getReader, tenant }: RequestContext,
-  counted: boolean
+  record: boolean
 ): Promise<Response> {
   const guard = hubOnly({ tenant, url });
   if (guard) return guard;
@@ -1894,7 +1929,7 @@ async function checkAnyFlight(
       getReader("QR").getFleetRoster(),
       parseLegQuery(url.searchParams.get("origin"), url.searchParams.get("destination"))
     );
-    if (counted) {
+    if (record) {
       const t = qatarOperatedTelemetry(answer);
       recordFlightLookup(
         "api_check",
@@ -1918,7 +1953,7 @@ async function checkAnyFlight(
     "check_any_flight",
     200,
     "lookup",
-    counted
+    record
   );
   if (carrier instanceof Response) return carrier;
   const { cfg } = carrier;
@@ -1942,7 +1977,7 @@ async function checkAnyFlight(
     return jsonError(400, `Invalid flight number ${verdict.normalized} — use 1-4 digits.`);
   }
 
-  if (counted) {
+  if (record) {
     const t = verdictTelemetry(verdict);
     recordFlightLookup("api_check", t.outcome, t.confidence, cfg.code, verdict.window.daysOut);
     recordLegScope("api_check_any", verdict, cfg.code, requestClientTags(req, url));
@@ -2007,7 +2042,7 @@ async function checkAnyFlight(
       // No schedule row and no type rule — fall back to historical probability
       // rather than a confident "No Starlink" (upcoming_flights only covers ~47h).
       const pred = verdict.pred;
-      if (counted) recordPrediction(pred, cfg.code);
+      if (record) recordPrediction(pred, cfg.code);
       const informative = pred.n_observations > 0;
       const history = informative
         ? `${flightShare(pred.probability, verdict.normalized, pred.n_observations)}.`
@@ -3990,6 +4025,17 @@ function recentInstallCap(scope: SiteConfig["scope"], limit: number): number | u
   return Math.max(1, Math.ceil(limit / Math.max(1, publicAirlines().length)));
 }
 
+/** The log's day counts for the "since your last visit" line, wherever this
+ * host serves /newly-equipped; counted over the page's own rows and limits. */
+function sinceVisitDays(ctx: RequestContext): InstallDays | null {
+  if (!ctx.site.features.newlyEquippedPage || !hasInstallLog(ctx)) return null;
+  return installDaysOnPage(ctx.reader.getInstallDayCounts(), {
+    limit: LOG_PAGE_LIMIT,
+    perAirlineCap: recentInstallCap(ctx.site.scope, LOG_PAGE_LIMIT),
+    today: new Date().toISOString().slice(0, 10),
+  });
+}
+
 /** Sparse first-flight lookup for a set of installs; keyed by tail. */
 function firstFlightsFor(
   reader: ScopedReader,
@@ -4704,9 +4750,19 @@ function withOnboardBanner(
   status = 200
 ): React.ReactElement {
   if (status !== 200 || !isPassengerVerifyAudience(ctx.onStarlinkIp, ctx.site.scope)) return page;
+  // Read only past the audience check, so no other visitor's page waits on it.
+  const cfg = tenantConfig(ctx.tenant);
+  const speed =
+    cfg && ctx.speedFigures
+      ? {
+          airline: cfg.shortName,
+          progress: ctx.speedFigures.progress(cfg.code),
+          figure: ctx.speedFigures.forAirline(cfg.code),
+        }
+      : undefined;
   return React.createElement(
     ShellBanner.Provider,
-    { value: React.createElement(PassengerBanner, { site: ctx.site }) },
+    { value: React.createElement(PassengerBanner, { site: ctx.site, speed }) },
     page
   );
 }
@@ -4738,12 +4794,13 @@ async function renderSubPage<P extends { site: SiteConfig }>(
       status
     )
   );
-  const { keywords, ...pageMeta } = meta;
+  const { keywords, analytics, ...pageMeta } = meta;
   const htmlVariables: Record<string, string> = {
     ...buildBaseTemplateVars(ctx, reactHtml, canonicalPath),
     ...pageMeta,
     ...(keywords === null ? {} : { keywords }),
   };
+  if (analytics === false) htmlVariables.analyticsSnippet = "";
   // 404s go to shared caches (see notFoundHtml), so nothing that varies by
   // client IP may ride along. The onboard probe is a live-visitor affordance
   // and has no business on a dead URL anyway.
@@ -5369,6 +5426,31 @@ function permalinkPrediction(
   }
 }
 
+/**
+ * The asked leg, where it priced the page's odds: the one leg an asked end or
+ * pair is priced on (soleLeg), which predictLeg answers, so predictLegOrFlight
+ * quotes it. UA123 asked from LHR is priced on its LHR-EWR leg and says so.
+ * Anything else (no end, an end on several legs or none, a pair the number
+ * doesn't fly) is priced as the bare page is, and the opening must not name a
+ * leg over that figure.
+ */
+function oddsLeg(
+  reader: ScopedReader,
+  cfg: AirlineConfig,
+  flightNumber: string,
+  leg: LegQuery | undefined
+): { origin: string; destination: string } | null {
+  if (!cfg.flightHistoryModel || (!leg?.origin && !leg?.destination)) return null;
+  try {
+    const pair = soleLeg(reader, flightNumber, leg.origin, leg.destination);
+    return pair && predictLeg(reader, flightNumber, pair.origin, pair.destination) ? pair : null;
+  } catch {
+    return null;
+  }
+}
+
+const withOddsLeg = (leg: ReturnType<typeof oddsLeg>) => (leg ? { oddsLeg: leg } : {});
+
 /** A model-less carrier's flight-number band and its Starlink share (AS800–999
  * all, AS1 a few percent), so the undated page quotes the same number as the
  * meta and the API instead of claiming no history. */
@@ -5404,7 +5486,12 @@ function permalinkTypeRule(
   if (cfg.flightHistoryModel) {
     const conv = permalinkConversion(reader, cfg, flightNumber, leg);
     return conv
-      ? { probability: null, label: "", aircraft: conversionOddsNote(conv, cfg.shortName) }
+      ? {
+          probability: null,
+          label: "",
+          aircraft: conversionOddsNote(conv, cfg.shortName),
+          saysWhen: true,
+        }
       : null;
   }
   try {
@@ -6314,9 +6401,10 @@ const openSearchXml: Handler = ({ site }) => {
 };
 
 /**
- * /check-flight/{anything} on a host with no flight pages (the hub). A flight
- * of an airline whose own site checks flights goes there, a tracked tail to
- * where it is answered; the rest is the 404 that says where the check is.
+ * /check-flight/{anything} on an airline host with no flight pages (the hub
+ * has its own answer page, hubFlightAnswerPage). A flight of an airline whose
+ * own site checks flights goes there, a tracked tail to where it is answered;
+ * the rest is the 404 that says where the check is.
  */
 const flightCheckElsewhere: Handler = (ctx) => {
   const parsed = parseCheckFlightPath(ctx.url.pathname);
@@ -6329,6 +6417,189 @@ const flightCheckElsewhere: Handler = (ctx) => {
   if (tailUrl) return redirect(tailUrl);
   return notFound(ctx.site, tail ? "aircraft" : "flight");
 };
+
+/** What the hub's form knows besides the answer, as the server prints it. */
+function hubAnswerPrint(site: SiteConfig): CheckAnyPrint {
+  return {
+    community: false,
+    tracked: hubLookupAirlines().map((a) => a.shortName),
+    notes: RETIRED_CODE_NOTES,
+    pages: checkPagesByAirline(),
+    example: numberCue(site).example,
+  };
+}
+
+/** The leg and aircraft type an address asks about (HUB_ANSWER_QUERY), as
+ * the form would send them. */
+function hubAnswerAsked(ctx: RequestContext): URLSearchParams {
+  const asked = new URLSearchParams();
+  for (const key of HUB_ANSWER_QUERY) {
+    const v = ctx.url.searchParams.get(key)?.trim();
+    if (v) asked.set(key, v);
+  }
+  return asked;
+}
+
+/** The hub's answer for one flight, as /api/check-any-flight gives it, asked
+ * in-process with the lookup counters off; null when it could not be had. */
+async function hubCheckAnswer(
+  ctx: RequestContext,
+  flightNumber: string,
+  date: string,
+  asked: URLSearchParams
+): Promise<{ status: number; body: CheckAnyBody } | null> {
+  const url = new URL("/api/check-any-flight", ctx.url);
+  url.searchParams.set("flight_number", flightNumber);
+  url.searchParams.set("date", date);
+  for (const [key, v] of asked) url.searchParams.set(key, v);
+  try {
+    const res = await withHubNumberNote((c) => checkAnyFlight(c, false))({ ...ctx, url });
+    if (res.status >= 500) return null;
+    const body: unknown = await res.json();
+    if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+    return { status: res.status, body: body as CheckAnyBody };
+  } catch (err) {
+    logError(`hub answer page: ${flightNumber} ${date}`, err);
+    return null;
+  }
+}
+
+/** The field an airline's statement asked for, as the form opens it after
+ * that answer (route for a statement about routes, type for one about a
+ * type), filled with what the address asked. */
+function hubAskFor(
+  asked: URLSearchParams,
+  body: CheckAnyBody,
+  flightNumber: string
+): HubAnswerAsk | undefined {
+  const by = body.airline_statement?.by;
+  if (!body.airline_statement || by === "fleet") return undefined;
+  const code = carrierCode(flightNumber);
+  if (!code) return undefined;
+  const values: HubAnswerAsk["values"] = {};
+  for (const key of HUB_ANSWER_QUERY) {
+    const v = asked.get(key);
+    if (v) values[key] = v;
+  }
+  return { field: by === "aircraft_type" ? "type" : "route", code, values };
+}
+
+type HubAnswerAsk = NonNullable<React.ComponentProps<typeof HubFlightAnswerPage>["askFor"]>;
+
+/**
+ * /check-flight/{number}[/{date}] on the hub: the hub's own answer for a
+ * flight of an airline with no site of its own, at an address a traveller can
+ * bookmark or share and an assistant can cite. It is the answer the hub's
+ * form prints, from the same API and printer. A flight of an airline with its
+ * own site, a regional or ship number one site answers, and a tracked tail
+ * go where they always went. Out of search (noindex, follow): the words are
+ * the API's, already on the airline's own /airlines page or answered per
+ * date, and flight pages drew next to nobody from search.
+ */
+async function hubFlightAnswerPage(ctx: RequestContext): Promise<Response> {
+  const parsed = parseCheckFlightPath(ctx.url.pathname);
+  if (parsed.kind === "bare" || parsed.raw === null) return notFound(ctx.site);
+  const flight = typedFlight(parsed.raw);
+  const page = flight && checkPageFor(flight, parsed.date);
+  if (page) return redirect(page);
+  const tail = flight ? null : typedTail(parsed.raw);
+  const tailUrl = tail && tailAnswerUrl(ctx, tail);
+  if (tailUrl) return redirect(tailUrl);
+  if (tail) return notFound(ctx.site, "aircraft");
+  const date = parsed.date;
+  const fn = parsed.kind === "flight" ? parsed.fn : canonicalFlightInput(parsed.raw);
+  const canonicalPath = `/check-flight/${encodeURIComponent(fn)}${date ? `/${date}` : ""}`;
+  const toCanonical = () =>
+    Response.redirect(`https://${ctx.site.canonicalHost}${canonicalPath}${ctx.url.search}`, 301);
+  if (parsed.kind === "flight" && ctx.url.pathname !== canonicalPath) return toCanonical();
+  // A regional airline's or a ship number, read as the hub's form reads it:
+  // the form's answer for a spelling no flight address takes (SKW5212) too,
+  // in one spelling as a flight's is (skw5212 moves to it).
+  const print = hubAnswerPrint(ctx.site);
+  const other = readOtherNumber(parsed.raw, date ?? "", { ...otherNumbers(), pages: print.pages });
+  if (other?.kind === "go") return redirect(other.href);
+  if (parsed.kind !== "flight" && other?.kind !== "say") return notFound(ctx.site, "flight");
+  if (ctx.url.pathname !== canonicalPath) return toCanonical();
+  const question = hubAnswerQuestion(fn, date ?? undefined);
+  // A 404 here is a refusal that names no airline: a mistyped address, which
+  // counts no visit, as notFound's bare page counts none.
+  const meta = (description: string, status: number): PageMeta => ({
+    siteTitle: question,
+    siteDescription: description,
+    keywords: null,
+    ogTitle: question,
+    ogDescription: description,
+    robotsMeta: "noindex, follow",
+    ...(status === 404 ? { analytics: false as const } : {}),
+  });
+  const render = (
+    answerHtml: string | undefined,
+    description: string,
+    status = 200,
+    askFor?: HubAnswerAsk
+  ) =>
+    renderSubPage(
+      ctx,
+      HubFlightAnswerPage,
+      canonicalPath,
+      meta(description, status),
+      { flightNumber: fn, ...(date ? { date } : {}), answerHtml, askFor },
+      status
+    );
+  if (other?.kind === "say") return render(other.html, answerText(other.html));
+  // The form sends an aircraft type only once the airline's statement asks
+  // for one; an address's type is heeded on the same terms, and else dropped
+  // from the question, the share link and the form.
+  const asked = hubAnswerAsked(ctx);
+  const typeAsked = asked.get("aircraft_type");
+  asked.delete("aircraft_type");
+  if (!date) {
+    // A refusal is the same on every day, so an undated address of an
+    // airline the hub doesn't check says it at once; the hub's own airlines
+    // are answered for a day, which the form asks for.
+    const refusal = await hubCheckAnswer(ctx, fn, new Date().toISOString().slice(0, 10), asked);
+    if (refusal?.status === 200 && refusal.body.error) {
+      const html = checkAnyAnswerHtml(refusal.body, print, fn, "");
+      const found = refusal.body.airline_info !== undefined;
+      return render(
+        html,
+        answerText(checkAnyHtml(refusal.body, false, print.tracked)),
+        found ? 200 : 404
+      );
+    }
+    return render(undefined, `Check whether flight ${fn} has Starlink Wi-Fi on the day you fly.`);
+  }
+  let answer = await hubCheckAnswer(ctx, fn, date, asked);
+  if (typeAsked && answer?.body.airline_statement?.by === "aircraft_type") {
+    asked.set("aircraft_type", typeAsked);
+    answer = await hubCheckAnswer(ctx, fn, date, asked);
+  }
+  if (!answer) {
+    const html = `<span class="text-warn">Couldn't get an answer right now. Try again in a minute.</span>`;
+    return render(html, answerText(html), 503);
+  }
+  const { status, body } = answer;
+  const ownAddress = hubAnswerPath(fn, new URLSearchParams([...asked, ["date", date]]));
+  const answerHtml = checkAnyAnswerHtml(
+    body,
+    print,
+    fn,
+    date,
+    ownAddress ? `https://${ctx.site.canonicalHost}${ownAddress}` : null
+  );
+  const said = answerText(
+    checkAnyHtml(body, false, print.tracked) + (body.error ? "" : numberNoteHtml(print.notes, fn))
+  );
+  // A refusal that names no airline, and a question the API turned away (a
+  // malformed number or date), is no answer of ours: a 404, as before.
+  const found = status === 200 && (!body.error || body.airline_info !== undefined);
+  return render(
+    answerHtml,
+    said,
+    found ? 200 : 404,
+    found ? hubAskFor(asked, body, fn) : undefined
+  );
+}
 
 /**
  * The stored flight score a United flight page may quote: re-read at every
@@ -6509,6 +6780,7 @@ const checkFlightPage: Handler = async (ctx) => {
             unixNow()
           ),
           oddsFromLatest: oddsFromLatestFlights(reader, cfg, fn, legParse.leg, unixNow()),
+          ...withOddsLeg(oddsLeg(reader, cfg, fn, legParse.leg)),
         },
         dated,
         flown,
@@ -7034,8 +7306,8 @@ function plannerPopularRoutes(ctx: RequestContext): RoutePair[] {
   return plannerLists(ctx).routes;
 }
 
-/** The home warm's rebuild of the list, so neither United's home (its From/To
- * search) nor the bare planner page meets it expired. */
+/** The home warm's rebuild of the list, so neither a home with a From/To
+ * search nor the bare planner page meets it expired. */
 function warmPlannerPopularRoutes(
   getReader: RequestContext["getReader"],
   site: SiteConfig,
@@ -7537,6 +7809,103 @@ const replayAddress: Handler = (ctx) => {
 
 const fleetPage: Handler = (ctx) => renderFleet(ctx, ctx.reader.getProgrammeFleetPageData(), null);
 
+// The hub's /fleet box, past what every site's box reads. Its list holds only
+// the airlines tracked plane by plane, but people type what the hub covers:
+// any airline's flight, an airline, a plane or an airport.
+
+/** A flight: its page on its airline's own site, else the hub's own flight
+ * check holding it (that check answers any airline's flight). The hub serves
+ * no /check-flight page, so a flight sent there answered "not found". */
+function hubFlightHref(ctx: RequestContext, flightNumber: string): string {
+  const flight = typedFlight(flightNumber);
+  const page = flight && checkPageFor(flight, null);
+  if (page) return page;
+  const home = new URL(`https://${ctx.site.canonicalHost}/`);
+  home.searchParams.set("flight_number", flightNumber);
+  home.hash = HUB_CHECK_ANCHOR;
+  return home.href;
+}
+
+/** A regional airline's own number for a flight it flies for an airline
+ * with a live site (GoJet's G7 4174, United's UA4174): that site's flight
+ * page, which reads it. One flown for several (SkyWest's) goes to the hub's
+ * flight check, which says whose numbers it flies. */
+function hubOperatedHref(ctx: RequestContext, typed: string): string | null {
+  const read = liveAirlineSites().flatMap(({ site, airline }) => {
+    const operated = site.features.checkFlightPage ? operatorFlight(airline, typed) : null;
+    return operated ? [`https://${site.canonicalHost}/check-flight/${operated.spellings[0]}`] : [];
+  });
+  if (read.length === 1) return read[0];
+  return read.length > 1 ? hubFlightHref(ctx, canonicalFlightInput(typed)) : null;
+}
+
+/** The hub's airline whose planes carry ship numbers (United's #4041), when
+ * the hub lists its planes. */
+function hubShipAirline(): AirlineConfig | null {
+  return publicAirlines().find((a) => SHIP_NUMBER_AIRLINES.includes(a.code)) ?? null;
+}
+
+/**
+ * An airline by name or code: the fleet list on its own site, where it has
+ * one (with the type typed after the name, "united 787", asked there), else
+ * its page here. Null for no airline, and for one the hub serves no page for.
+ */
+function hubAirlineHref(ctx: RequestContext, typed: string, rest?: string): string | null {
+  const match = resolveAirline(typed);
+  if (!match) return null;
+  const { entry } = match;
+  if (entry.trackedCode) {
+    const own = siteForAirline(entry.trackedCode, true);
+    if (own?.features.fleetPage) {
+      const q = rest ? `?${new URLSearchParams({ q: rest })}` : "";
+      return `https://${own.canonicalHost}/fleet${q}`;
+    }
+    if (!hubContentAirlines().some((a) => a.code === entry.trackedCode)) return null;
+  }
+  const anchor =
+    match.brand &&
+    brandAnchor(match.brand.name.toLowerCase().replace(/[^a-z0-9]+/g, "-"), entry.slug);
+  return `https://${ctx.site.canonicalHost}/airlines/${entry.slug}${anchor ? `#${anchor}` : ""}`;
+}
+
+/** A plane of an airline the hub covers by type alone (Qatar's A7-BHA, typed
+ * with or without its hyphen): that airline's page, which answers by type.
+ * The hub's list has no row for it. */
+function hubTypeOnlyTail(ctx: RequestContext, typed: string): string | null {
+  const spellings = [
+    typed,
+    `${typed.slice(0, 1)}-${typed.slice(1)}`,
+    `${typed.slice(0, 2)}-${typed.slice(2)}`,
+  ];
+  for (const cfg of hubContentAirlines()) {
+    if (cfg.publicInHub) continue;
+    const reader = ctx.getReader(cfg.code);
+    const held = spellings.some((t) => cfg.tailPattern.test(t) && reader.getFleetEntryByTail(t));
+    if (held) return `https://${ctx.site.canonicalHost}/airlines/${airlineSlug(cfg)}`;
+  }
+  return null;
+}
+
+/** A route or an airport, as every box reads one; an airport the hub has no
+ * board for goes to the board on each airline site that has one. */
+function hubPlace(ctx: RequestContext, typed: string): FleetPlace | null {
+  const place = typedPlace(ctx, typed, null);
+  if (place?.kind !== "none" || place.place !== "airport") return place;
+  const [airport] = place.codes;
+  if (currentAirportCode(airport) !== airport) return place;
+  const boards = liveAirlineSites().flatMap(({ site, airline }) =>
+    site.features.airportPages && ctx.getReader(airline.code).airportHasData(airport)
+      ? [
+          {
+            label: `${airline.shortName} departures`,
+            href: `https://${site.canonicalHost}/routes/${airport}`,
+          },
+        ]
+      : []
+  );
+  return boards.length > 0 ? { kind: "boards", airport, boards } : place;
+}
+
 function renderFleet(
   ctx: RequestContext,
   data: FleetPageData,
@@ -7551,18 +7920,27 @@ function renderFleet(
           pinned: cfg,
           types: findableAircraftPages(ctx),
           listed: listedWithoutPage(ctx, data.families),
-          tailUrl: (typed) => tailAnswerUrl(ctx, typed),
+          tailUrl: (typed) =>
+            tailAnswerUrl(ctx, typed) ?? (cfg ? null : hubTypeOnlyTail(ctx, typed)),
           tails: data.allTails.map((t) => t.tail),
           listedTailHref: (tail) =>
             tailAnswerHref(ctx.site, tail, data.allTails.find((t) => t.tail === tail)?.airline) ??
             `/fleet#t-${tail}`,
-          place: (typed) => typedPlace(ctx, typed, null),
+          place: (typed) => (cfg ? typedPlace(ctx, typed, null) : hubPlace(ctx, typed)),
           ship: (typed) => {
-            const ship = cfg && typedShip(cfg, typed);
-            if (!ship) return null;
-            const tail = ctx.reader.resolveShip(ship);
+            const owner = cfg ?? hubShipAirline();
+            const ship = owner && typedShip(owner, typed);
+            if (!owner || !ship) return null;
+            const tail = ctx.getReader(owner.code).resolveShip(ship);
             return { ship, href: tail && tailAnswerUrl(ctx, tail) };
           },
+          ...(cfg
+            ? {}
+            : {
+                flightHref: (fn: string) => hubFlightHref(ctx, fn),
+                operatedHref: (typed: string) => hubOperatedHref(ctx, typed),
+                airline: (typed: string, rest?: string) => hubAirlineHref(ctx, typed, rest),
+              }),
         });
   if (search?.kind === "go") {
     const href = search.href.startsWith("/")
@@ -7620,6 +7998,7 @@ function renderFleet(
       search,
       searchValue: rawQuery?.replace(/\s+/g, " ").trim().slice(0, FLEET_QUERY_MAX),
       asOf,
+      sinceVisit: sinceVisitDays(ctx),
     }
   );
 }
@@ -7746,13 +8125,13 @@ function aircraftTypeMeta(
   day: string | null
 ): PageMeta {
   const airline = tenantCopy(cfg.code).airline;
-  const pipelineClause = pipelineClauseForms(data.pipeline, answer.kind);
-  const answerText = `${answerSummary(data, def, answer)}${pipelineClause ? ` ${pipelineClause[0]}` : ""}`;
-  const description = `${answerText}${TYPE_INVITATION}`;
   // Only the search snippet leads with the day, and only where a whole
   // answer fits behind it. The share card and JSON-LD keep the undated text:
   // a card outlives its day in a chat, and JSON-LD carries dateModified.
   const dated = countDay(answer, day);
+  const pipelineClause = pipelineClauseForms(data.pipeline, answer.kind, dated);
+  const answerText = `${answerSummary(data, def, answer)}${pipelineClause ? ` ${pipelineClause[0]}` : ""}`;
+  const description = `${answerText}${TYPE_INVITATION}`;
   const snippet = dated
     ? datedSnippet(answerText, dated, META_DESCRIPTION_MAX, def.short, [
         ...shortFormsFor(answer, dated),
@@ -9974,6 +10353,7 @@ const homePage: Handler = async (ctx) => {
         flownAirports: isHub ? hubFlownAirports(ctx.getReader) : undefined,
         programme,
         fleetTypes: homeFleetTypes(ctx),
+        sinceVisit: sinceVisitDays(ctx),
         inAir: content.inAirLine && site.features.fleetPage ? homeInAir(reader) : undefined,
         // The planner's own list, so a city's airports come in one order on both forms.
         routeSearchAirports:
@@ -10665,7 +11045,11 @@ export function createApp(
     [
       "/check-flight/",
       read((ctx) =>
-        ctx.site.features.checkFlightPage ? checkFlightPage(ctx) : flightCheckElsewhere(ctx)
+        ctx.site.features.checkFlightPage
+          ? checkFlightPage(ctx)
+          : isHubSite(ctx)
+            ? hubFlightAnswerPage(ctx)
+            : flightCheckElsewhere(ctx)
       ),
     ],
     ["/route-planner/", read(routePlannerEntry)],

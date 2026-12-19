@@ -8,11 +8,16 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { TRIP_MAX_LEGS, type TripLeg, type TripRead } from "../src/airlines/booking-text";
 import { SITES } from "../src/airlines/registry";
-import { type CheckTripConfig, legRowHtml, tripResultHtml } from "../src/client/check-trip";
+import {
+  type CheckTripConfig,
+  legRowHtml,
+  tripDay,
+  tripResultHtml,
+} from "../src/client/check-trip";
 import { checkTripConfig } from "../src/components/check-trip-page";
 import { createApp } from "../src/server/app";
 import { tripReadRules } from "../src/server/check-trip";
-import { bodyOf, elementAttrs, jsonIsland, openSnapshot, readableText, utc } from "./helpers";
+import { bodyOf, elementAttrs, jsonIsland, openSnapshot, readableText } from "./helpers";
 
 let app: ReturnType<typeof createApp>;
 beforeAll(() => {
@@ -92,7 +97,8 @@ describe("links to it", () => {
 });
 
 describe("the rows the script draws", () => {
-  const NOW = utc("2026-12-16T12:00:00Z");
+  /** The visitor's own calendar day. */
+  const TODAY = "2026-12-16";
   const ua = checkTripConfig(SITES.united);
   const hub = checkTripConfig(SITES.airline);
   const leg = (flight: string, date: string | null, o?: string, a?: string): TripLeg => ({
@@ -108,7 +114,7 @@ describe("the rows the script draws", () => {
   });
 
   test("an airline site's row links the flight's page for that date and leg", () => {
-    const html = legRowHtml(leg("UA1234", "2026-12-23", "SFO", "EWR"), 0, ua, NOW);
+    const html = legRowHtml(leg("UA1234", "2026-12-23", "SFO", "EWR"), 0, ua, TODAY);
     expect(html).toContain('href="/check-flight/UA1234/2026-12-23?origin=SFO&amp;destination=EWR"');
     expect(html).toContain('rel="nofollow"');
     expect(html).toContain("data-trip-answer");
@@ -116,14 +122,14 @@ describe("the rows the script draws", () => {
   });
 
   test("a hub row waits for its answer, which brings the airline's link", () => {
-    const html = legRowHtml(leg("SK925", "2027-01-07"), 2, hub, NOW);
+    const html = legRowHtml(leg("SK925", "2027-01-07"), 2, hub, TODAY);
     expect(html).toContain('data-trip-row="2"');
     expect(html).toContain("data-trip-answer");
     expect(html).not.toContain("<a ");
   });
 
   test("a row with no date asks nothing and links a page that asks for one", () => {
-    const html = legRowHtml(leg("UA1234", null), 0, ua, NOW);
+    const html = legRowHtml(leg("UA1234", null), 0, ua, TODAY);
     expect(html).not.toContain("data-trip-answer");
     expect(html).toContain('href="/check-flight/UA1234"');
     expect(readableText(html)).toContain("couldn't read this flight's date");
@@ -134,7 +140,7 @@ describe("the rows the script draws", () => {
       ...leg("QR701", null, "DOH", "JFK"),
       dates: ["2027-01-05", "2027-05-01"],
     };
-    const html = legRowHtml(both, 0, hub, NOW);
+    const html = legRowHtml(both, 0, hub, TODAY);
     const words = readableText(html);
     expect(words).toContain("QR701 · Jan 5, 2027 or May 1, 2027 · DOH → JFK");
     expect(words).toContain("could be Jan 5, 2027 or May 1, 2027");
@@ -144,24 +150,24 @@ describe("the rows the script draws", () => {
     // One answer slot per day, never the single-date slot.
     expect(html).not.toContain("data-trip-answer");
 
-    const onUa = legRowHtml({ ...both, flight: "UA701", carrier: "UA" }, 0, ua, NOW);
+    const onUa = legRowHtml({ ...both, flight: "UA701", carrier: "UA" }, 0, ua, TODAY);
     expect(onUa).toContain('href="/check-flight/UA701/2027-01-05?origin=DOH&amp;destination=JFK"');
     expect(onUa).toContain('href="/check-flight/UA701/2027-05-01?origin=DOH&amp;destination=JFK"');
   });
 
   test("text with no flight says so, with a hint, and no row", () => {
-    const html = tripResultHtml(result([]), ua, NOW);
+    const html = tripResultHtml(result([]), ua, TODAY);
     expect(readableText(html)).toContain("We found no United flight in that text.");
     expect(html).toContain('href="/check-flight"');
     expect(html).not.toContain("<li");
-    const onHub = tripResultHtml(result([]), hub, NOW);
+    const onHub = tripResultHtml(result([]), hub, TODAY);
     expect(readableText(onHub)).toContain("We found no flight in that text.");
     expect(onHub).toContain('href="/#check"');
   });
 
   test("the count, the cap and another airline's flights are each said", () => {
     const legs = Array.from({ length: TRIP_MAX_LEGS }, (_, i) => leg(`UA${100 + i}`, "2026-12-23"));
-    const html = tripResultHtml(result(legs, [leg("AS1100", "2026-12-28")], 3), ua, NOW);
+    const html = tripResultHtml(result(legs, [leg("AS1100", "2026-12-28")], 3), ua, TODAY);
     const words = readableText(html);
     expect(words).toContain(`Found ${TRIP_MAX_LEGS} United flights in your text`);
     expect(words).toContain(`checks the first ${TRIP_MAX_LEGS} and leaves 3 out`);
@@ -170,8 +176,24 @@ describe("the rows the script draws", () => {
     expect(html.match(/<li /g)?.length).toBe(TRIP_MAX_LEGS);
   });
 
+  test("a date's year is shown where a bare month and day would read as another", () => {
+    // Bare, each reads back as itself: a day ahead, one just flown.
+    expect(tripDay("2026-12-23", TODAY)).toBe("Dec 23");
+    expect(tripDay("2026-12-10", TODAY)).toBe("Dec 10");
+    // Another year than the visitor's.
+    expect(tripDay("2027-01-05", TODAY)).toBe("Jan 5, 2027");
+    // "Mon, Jan 5": the weekday put it a year back; bare, it would read as
+    // the Jan 5 ahead.
+    expect(tripDay("2026-01-05", TODAY)).toBe("Jan 5, 2026");
+    // New Year's Eve in the visitor's own calendar, whatever UTC's year.
+    expect(tripDay("2026-12-31", "2026-12-31")).toBe("Dec 31");
+    expect(tripDay("2027-01-06", "2026-12-31")).toBe("Jan 6, 2027");
+    expect(tripDay("2027-01-06", "2027-01-01")).toBe("Jan 6");
+    expect(tripDay("2026-12-31", "2027-01-01")).toBe("Dec 31, 2026");
+  });
+
   test("what the text says is escaped, never markup", () => {
-    const html = legRowHtml(leg("UA1234", "2026-12-23", "<b>", "x&y"), 0, ua, NOW);
+    const html = legRowHtml(leg("UA1234", "2026-12-23", "<b>", "x&y"), 0, ua, TODAY);
     expect(html).not.toContain("<b>");
   });
 });

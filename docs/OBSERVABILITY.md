@@ -91,7 +91,7 @@ All metrics are prefixed with `starlink.` for easy filtering in Datadog.
 | `starlink.consensus.first_read_count` | `outcome:counted\|confirmed\|taken_back`, `reason:first_read\|second_read\|other_provider\|sheet_delisted`, `path:reconcile\|verifier`, `airline` | A sheet-listed tail counted on our first Starlink read (`src/database/first-read.ts`), and how that count ended. `taken_back` over `counted` is the rule's error rate: zero of 24 in the 30-day backtest, so any `taken_back` with `reason:other_provider` is worth a look. A stale sheet import takes no count back, and neither does a read of "no Wi-Fi" |
 | `starlink.mcp.tool_call` | `tool`, `airline`, `outcome:success\|error\|unknown_tool`, `reason:none\|missing_argument\|invalid_argument\|unknown_airport\|same_airport\|not_tracked\|config\|exception\|not_held`, `client_class` (MCP enum below), `answer:firm\|estimate\|fleet_guess\|unknown\|empty\|refused\|none`, `called_as:listed\|alias\|unknown`, `probe:none\|name\|sweep` | MCP tool dispatched; `starlink.mcp.tool_duration_ms` carries the same tags but `answer`, `called_as` and `probe`. `answer` says how much the answer said, `called_as` how the tool was named and `probe` whether the call was a directory's or health checker's probe (all three under "MCP answer tag" below). `reason` says why an `outcome:error` call failed: only `config` and `exception` are the server's fault, the rest are correct refusals of a bad call (registry crawlers call every tool with no arguments daily, which is `missing_argument`). Read a tool's health as `outcome:error AND reason:(config OR exception)`. `reason:not_held` rides on an `outcome:success`: `get_airline_starlink_status` answered for an airline no entry holds (its answer says so and is unchanged); the name asked is in the asked-airline log |
 | `starlink.mcp.discovery` | `kind:card\|catalog`, `status_code` (`200`, `304` for an unchanged copy, `204` a preflight, `405`), `tenant`, `airline`, `client_class`, `ext_version` (extension only), `fetch_purpose` (assistant fetchers only) | One fetch of the MCP Server Card (`/mcp/server-card`) or the AI Catalog that lists it (`/.well-known/ai-catalog.json`), on a host that serves them: a live site with the MCP page (`src/api/mcp-discovery.ts`). Elsewhere both stay a plain 404 and count nothing here. `http.request` counts the same fetch as `route:unmatched`, so neither address takes a route tag; read who fetches them with `sum:starlink.mcp.discovery{*} by {kind,client_class}` |
-| `starlink.flight_lookup.untracked` | `prefix` (`normalizeCarrierPrefix`: registry codes plus 27 named, else `other`), `route:check_flight\|check_any_flight\|predict_flight\|mcp`, `caller:page\|api\|extension\|other\|mcp` (`classifyLookupCaller`; `mcp` for a tool call), `airline:unmapped` | A flight number whose carrier the asked site doesn't answer. `prefix` is bounded, so most absent airlines read `other`; the code itself, for every one, is in the asked-airline log below |
+| `starlink.flight_lookup.untracked` | `prefix` (`normalizeCarrierPrefix`: registry codes plus 27 named, else `other`), `route:check_flight\|check_any_flight\|predict_flight\|mcp`, `caller:page\|api\|extension\|other\|mcp` (`classifyLookupCaller`; `mcp` for a tool call), `airline:unmapped` | A flight number whose carrier the asked site doesn't answer. `prefix` is bounded, so most absent airlines read `other`; the code itself, for every one, is in the asked-airline log below. A load of the hub's answer page (`/check-flight/{number}[/{date}]` on the hub) asks `/api/check-any-flight` in-process and records nothing here, in `flight_lookup.result`, the leg-scope count, the prediction distribution or the asked-airline log: it is one `http.request` on `route:/check-flight` |
 
 ### Client tags
 
@@ -854,7 +854,20 @@ and `/api/plan-route` do.
   (body `loglikely narrow|wide`) is the log's "Likely Starlink, not counted
   yet" list coming on a screen, once per view: a second count of a visit
   already counted, so the log's own views are `{!part:likely}` and `likely`
-  over them is how many reach the list.
+  over them is how many reach the list. `via:since` (body `installs
+  narrow|wide since`) is a view that came through the "since your last
+  visit" line on the homepage or `/fleet`: the line links
+  `/newly-equipped#since`, the log's script reads the fragment, sends the one
+  word and takes the fragment out of the address, so an address copied or
+  bookmarked from the log's own address bar is not counted as the line's (a
+  copy of the line's link itself still carries it, and a visit by that copy
+  counts as `via:since`). The page's own request never carries the
+  fragment; the analytics script, which runs before the log's, may see the
+  address with it, the one word "since". The beacon's word carries no date,
+  no visit time and nothing the browser kept for the line. Any other view, the likely
+  list's included, carries no `via`, so `{via:since}` over `{!part:likely}`
+  is the share of log views the line brought; it counts taps on the line,
+  not whether it brings anyone back.
 - `home_page.step` (tags: `airline`, `action`, `screen`, `source`): an
   airline site's homepage before any answer, body
   `homeview|homefocus|hometyped|homesent|homedown|routefocus|routesent|routedated
@@ -865,7 +878,7 @@ and `/api/plan-route` do.
   field; `sent` (`homesent`) the form sent with a number in it; `scrolled`
   (`homedown`) the page scrolled half a screen, where the count and the form
   above are half gone. Where the homepage has a route search under the
-  flight form (United's), `route_focused` (`routefocus`) is either airport
+  flight form (United's, and Alaska's from mid-December 2026), `route_focused` (`routefocus`) is either airport
   box taken up and `route_sent` (`routesent`) that search sent with both
   boxes filled. `route_sent` counts tries, not trips to the planner: it is
   sent on submit, before the names are read, so a search that then stops on
@@ -898,6 +911,20 @@ and `/api/plan-route` do.
   most 32 bytes (the longest lines, `routefocus narrow opensearch` and
   `routedated narrow opensearch`, are 28). The hub's homepage,
   whose form answers in place, sends none.
+
+  Reading Alaska's home route search: its steps carry `airline:alaska`
+  (`sum:starlink.home_page.step{airline:alaska,action:route_sent}.as_count()`,
+  over `{airline:alaska,action:shown,!source:own}` for the share of
+  landings), so they never mix with United's `airline:united`. Before it,
+  Alaska's homepage had a text link to the bare planner instead, whose
+  plans counted as `plan.view{airline:alaska,via:form}`, about 12 a week
+  in 10-16 Dec 2026, nearly all within 3 minutes of a home view; the
+  search replaces that link, and its plans count as `via:link`. So a
+  week's `route_sent` on Alaska is the search's own count, and
+  `plan.view{airline:alaska}` before and after, by `via`, shows what it
+  added over the link (sized at ~20 more plans a week, 5 to 50). The
+  `form` property of Plausible's "Day chip" event reads `home-route-search`
+  on both sites; Plausible keeps each site apart.
 
   Reading the day choice on the home route search, a test, not a sure win
   (the gain was sized at near zero to ~40 answers a week): a dated plan

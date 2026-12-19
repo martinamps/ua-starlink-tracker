@@ -20,9 +20,12 @@ import { DATE_NARROW, DayChips, FIELD_CLASS } from "../flight-search-form";
 import { Eyebrow, buttonClass } from "../layout";
 
 export function HomeRouteSearch({
+  placeholders,
   busyAirports = [],
   servedAirports = [],
 }: {
+  /** Two airports the airline flies, shown in the empty boxes. */
+  placeholders: { origin: string; destination: string };
   busyAirports?: string[];
   /** Of the airports a typed code is weighed against, the ones this airline serves. */
   servedAirports?: string[];
@@ -49,12 +52,18 @@ export function HomeRouteSearch({
           it: side by side at fixed widths, large text (200% at 640-820px)
           once made the page scroll sideways. */}
       <div className="flex flex-wrap items-start gap-3 sm:grid sm:grid-cols-[1fr_1fr_auto]">
-        <AirportField id="home-route-origin" name="origin" label="From" placeholder="SFO" compact />
+        <AirportField
+          id="home-route-origin"
+          name="origin"
+          label="From"
+          placeholder={placeholders.origin}
+          compact
+        />
         <AirportField
           id="home-route-destination"
           name="destination"
           label="To"
-          placeholder="EWR"
+          placeholder={placeholders.destination}
           compact
         />
         <div className="max-sm:contents sm:col-span-2 sm:flex sm:min-w-0 sm:flex-wrap sm:items-center sm:gap-2">

@@ -22,6 +22,7 @@ import { Fragment, type ReactNode } from "react";
 import { flightInputRules } from "../airlines/flight-number";
 import {
   type SiteConfig,
+  enabledAirlines,
   hubLookupAirlines,
   liveAirlineSites,
   siteAirline,
@@ -150,7 +151,7 @@ export function checkPagesByAirline(): Record<string, { url: string; site: strin
  * checkPagesByAirline keys them; and the airlines whose planes carry ship
  * numbers. The hub box sends such numbers to the airline's check page
  * (readOtherNumber), which reads them as its own box does. */
-function otherNumbers(): { regional: Record<string, string[]>; ships: string[] } {
+export function otherNumbers(): { regional: Record<string, string[]>; ships: string[] } {
   const airlines = hubLookupAirlines();
   const name = (code: string) => airlines.find((a) => a.code === code)?.name ?? code;
   const regional = Object.fromEntries(
@@ -178,6 +179,9 @@ export function FlightSearchForm({
   withScript = true,
   flownAirports,
   notePrinted,
+  answerHtml,
+  answerAddress = false,
+  askFor,
 }: {
   site: SiteConfig;
   /** Prefix for element ids; tests and analytics key on `${id}`. */
@@ -211,6 +215,19 @@ export function FlightSearchForm({
    * form (Hawaiian's hub box, above the field), so the answer doesn't print
    * it a second time under the verdict. */
   notePrinted?: string;
+  /** check-any only: the answer as the server printed it (the answer's own
+   * address), shown in place of the empty result line. */
+  answerHtml?: string;
+  /** check-any only: a search puts the answer's own address in the address
+   * bar (the home page's form, the answer page's). */
+  answerAddress?: boolean;
+  /** check-any only: the field an airline's statement asked for, open and
+   * filled in as it was asked, for that airline's code. */
+  askFor?: {
+    field: "route" | "type";
+    code: string;
+    values: Partial<Record<"origin" | "destination" | "aircraft_type", string>>;
+  };
 }) {
   const cfg = site.scope !== "ALL" ? siteAirline(site) : null;
   const label = hideLabels ? "sr-only" : LABEL;
@@ -246,6 +263,12 @@ export function FlightSearchForm({
   // Their pages are the airline sites' check pages, which only a tracked
   // answer links (checkPages).
   const others = mode === "check-any" && answer === "tracked" ? otherNumbers() : null;
+  // ICAO callsign → IATA code, as the server's address reads one (QTR1 is
+  // QR1), for the address a search puts in the bar.
+  const callsigns =
+    mode === "check-any" && answerAddress
+      ? JSON.stringify(Object.fromEntries(enabledAirlines().map((a) => [a.icao, a.iata])))
+      : undefined;
   return (
     <>
       <form
@@ -266,6 +289,8 @@ export function FlightSearchForm({
           mode === "check-any" && flownAirports?.length ? flownAirports.join(" ") : undefined
         }
         data-prefill-date={prefillDate ? "" : undefined}
+        data-answer-address={mode === "check-any" && answerAddress ? "" : undefined}
+        data-callsigns={callsigns}
         className={`flex gap-3 sm:flex-row sm:items-end ${pairDate ? "flex-wrap items-end" : "flex-col"} ${className}`}
       >
         <div className={`flex-1 min-w-0 ${pairDate ? "max-sm:basis-full" : ""}`}>
@@ -354,15 +379,30 @@ export function FlightSearchForm({
               no answer here. Turn it on for this site to check a flight.
             </p>
           </noscript>{" "}
-          <div
-            id={`${id}-result`}
-            aria-live="polite"
-            className="mt-3 hidden text-sm leading-relaxed text-secondary"
-          />
+          {answerHtml === undefined ? (
+            <div
+              id={`${id}-result`}
+              aria-live="polite"
+              className="mt-3 hidden text-sm leading-relaxed text-secondary"
+            />
+          ) : (
+            <div
+              id={`${id}-result`}
+              aria-live="polite"
+              data-served-answer=""
+              className="mt-3 text-sm leading-relaxed text-secondary"
+              // biome-ignore lint/security/noDangerouslySetInnerHtml: checkAnyAnswerHtml escapes every value it prints, as in the browser.
+              dangerouslySetInnerHTML={{ __html: answerHtml }}
+            />
+          )}
         </>
       )}{" "}
       {mode === "check-any" && answer === "tracked" && (
-        <div id={`${id}-route`} className="mt-3 hidden">
+        <div
+          id={`${id}-route`}
+          data-route-for={askFor?.field === "route" ? askFor.code : undefined}
+          className={askFor?.field === "route" ? "mt-3" : "mt-3 hidden"}
+        >
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
             {(
               [
@@ -380,7 +420,8 @@ export function FlightSearchForm({
                     id={`${id}-${name}`}
                     name={name}
                     form={id}
-                    disabled
+                    disabled={askFor?.field !== "route"}
+                    defaultValue={askFor?.field === "route" ? askFor.values[name] : undefined}
                     maxLength={4}
                     placeholder={example}
                     autoComplete="off"
@@ -400,7 +441,11 @@ export function FlightSearchForm({
         </div>
       )}{" "}
       {mode === "check-any" && answer === "tracked" && (
-        <div id={`${id}-type`} className="mt-3 hidden">
+        <div
+          id={`${id}-type`}
+          data-route-for={askFor?.field === "type" ? askFor.code : undefined}
+          className={askFor?.field === "type" ? "mt-3" : "mt-3 hidden"}
+        >
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
             <div className="sm:w-72">
               <label htmlFor={`${id}-aircraft-type`} className={LABEL}>
@@ -411,9 +456,14 @@ export function FlightSearchForm({
                 id={`${id}-aircraft-type`}
                 name="aircraft_type"
                 form={id}
-                disabled
+                disabled={askFor?.field !== "type"}
+                defaultValue={askFor?.field === "type" ? askFor.values.aircraft_type : undefined}
                 maxLength={40}
-                placeholder={TYPE_EXAMPLE}
+                placeholder={
+                  askFor?.field === "type"
+                    ? (typeExamplesByCode()[askFor.code] ?? TYPE_EXAMPLE)
+                    : TYPE_EXAMPLE
+                }
                 autoComplete="off"
                 autoCorrect="off"
                 spellCheck={false}

@@ -17,6 +17,7 @@ import type {
   WifiProvider,
 } from "../types";
 import { article } from "../utils/grammar";
+import { sheetDated } from "../utils/sheet-stamp";
 import { passedGoalSuffix } from "./fact-goal";
 import { type RolloutFact, factsForCode, formatFactDate } from "./rollout-facts";
 import { conversionFrom } from "./type-conversions";
@@ -296,6 +297,8 @@ export const SHEET_CODE_TO_FAMILY: Readonly<Record<string, string>> = {
   "320": "A320",
   "321": "A321",
   "321XLR": "A321",
+  // The sheet's "XLR/ Cstlnr" column (Dec 2026): A321XLRs and Coastliners.
+  Cstlnr: "A321",
   "752": "B757",
   "753": "B757",
   "763": "B767",
@@ -332,6 +335,7 @@ export const TYPE_DISPLAY: Record<string, string> = {
   "320": "A320",
   "321": "A321neo",
   "321XLR": "A321XLR",
+  Cstlnr: "A321XLR/Coastliner",
   "752": "757-200",
   "753": "757-300",
   "763": "767-300",
@@ -447,10 +451,6 @@ export const PROVIDER_NAMES: Record<WifiProvider, string> = {
   unknown: "not checked yet",
 };
 
-export function isoDay(sec: number): string {
-  return new Date(sec * 1000).toISOString().slice(0, 10);
-}
-
 const plural = (n: number, one: string, many = `${one}s`) => (n === 1 ? one : many);
 
 /**
@@ -505,8 +505,9 @@ export type SentenceForms = readonly string[];
 export interface InstallNews {
   sentence: string;
   inMod: number;
-  /** The day the sheet was fetched, as `sentence` prints it. */
-  fetched: string;
+  /** The day the sheet's figures stand for, as `sentence` prints it: its own
+   * "Updated" stamp, else the day we fetched it (`sheetDated`). */
+  day: string;
 }
 
 type AnswerInput = Pick<
@@ -755,8 +756,7 @@ export function answerFor(
   // a listing awaiting its check. A tail in mod is not a maybe: every checked
   // tail still says no, so that is "not yet", with the install as the news.
   const p = data.pipeline;
-  const fetched = p ? formatFactDate(isoDay(p.fetched_at)) : "";
-  const sheet = p ? `the United fleet progress sheet (fetched ${fetched})` : "";
+  const { sheet, day: sheetDay } = p ? progressSheetCited(p) : { sheet: "", day: "" };
   const inMod = p?.in_mod ?? 0;
   const finished = p ? p.starlink_complete + p.verification_needed : 0;
   const modTail = inMod > 0 ? ` ${inMod} more being installed.` : "";
@@ -781,7 +781,7 @@ export function answerFor(
       }${inMod > 0 ? ` ${install}` : ""}`,
       null,
       [],
-      inMod > 0 ? { sentence: install, inMod, fetched } : null
+      inMod > 0 ? { sentence: install, inMod, day: sheetDay } : null
     );
   }
 
@@ -813,7 +813,7 @@ export function answerFor(
       `None of ${copy.possessive} ${T} ${shorts} has Starlink yet (${checked}). ${install}`,
       null,
       [],
-      { sentence: install, inMod, fetched }
+      { sentence: install, inMod, day: sheetDay }
     );
   }
 
@@ -863,13 +863,14 @@ const SHEET_LABEL = "Progress sheet:";
 
 /**
  * Every sentence of the answer that a snippet opening with `day` may shorten.
- * The install sentence names the day its sheet was fetched, and a shorter
- * form has no room for the parenthesis. Behind that same day the snippet's
- * own day stands in for it. Behind any other, the short form says the fetch
- * day itself: the sheet is kept for up to two weeks after its last fetch, and
+ * The install sentence names its sheet's day (the sheet's own "Updated"
+ * stamp, else the day we fetched it), and a shorter form has no room for the
+ * parenthesis. Behind that same day the snippet's own day stands in for it.
+ * Behind any other, the short form says the sheet's day itself: a tab can sit
+ * unstamped for days and is kept for up to two weeks after its last fetch, so
  * "one is being installed" behind today's date would date its news later
- * than the sheet was read. "As of" that day, never "on" it: it is the day the
- * sheet was read, not the day of the install. The last such form has no verb
+ * than the sheet does. "As of" that day, never "on" it: it is the sheet's
+ * day, not the day of the install. The last such form has no verb
  * ("One being installed as of Dec 4, 2026."), so it is no longer than the
  * "on" wording was.
  *
@@ -885,14 +886,14 @@ export function shortFormsFor(
   if (!news) return answer.shortForms;
   const n = news.inMod;
   const installing =
-    news.fetched === day
+    news.day === day
       ? `${n === 1 ? "One is" : `${n} are`} being installed`
-      : `${n === 1 ? "One was" : `${n} were`} being installed as of ${news.fetched}`;
+      : `${n === 1 ? "One was" : `${n} were`} being installed as of ${news.day}`;
   // "As of" is three characters longer than the "on" it replaced, and a
   // description that just fitted lost its install news to the invitation.
   // Behind another day one last form drops the verb and gets them back.
   const bare =
-    news.fetched === day ? [] : [`${n === 1 ? "One" : n} being installed as of ${news.fetched}.`];
+    news.day === day ? [] : [`${n === 1 ? "One" : n} being installed as of ${news.day}.`];
   return [
     ...answer.shortForms,
     [
@@ -905,17 +906,38 @@ export function shortFormsFor(
   ];
 }
 
+/** The install sheet named with the day its figures stand for: its own
+ * "Updated" stamp, else the day we fetched it (`sheetDated`). */
+function progressSheetCited(pipeline: NonNullable<AircraftTypePageData["pipeline"]>): {
+  sheet: string;
+  day: string;
+} {
+  const { verb, date } = sheetDated(pipeline.sheet_day, pipeline.fetched_at);
+  return { sheet: `the United fleet progress sheet (${verb} ${date})`, day: date };
+}
+
 /**
  * What the install sheet adds to a count in the meta description: the tails
  * being installed and those awaiting verification. Null when it adds nothing.
+ * The long form names the sheet and its day, as the page's sheet line does.
  * The shorter forms keep both figures and drop the sheet's full name, then
  * name it as a label ("Progress sheet: 5 more being installed, 2 awaiting
  * verification."), and only then drop the sheet: the figures are a community
- * sheet's, not ours. The long form states no fetch day, so none is lost.
+ * sheet's, not ours.
+ *
+ * The shorter forms have no room for the parenthesis, so they turn on the
+ * snippet's `day`, as the install news does (`shortFormsFor`). Behind the
+ * sheet's own day that day stands in for it. Behind any other they say the
+ * sheet's day: one tab can sit unstamped for days while the others move on
+ * (the widebody tab read "12/10 1am" on 19 Dec 2026), and "2 more being
+ * installed" behind "As of Dec 19, 2026" would date its figure nine days
+ * later than the sheet does.
  */
 export function pipelineClauseForms(
   pipeline: AircraftTypePageData["pipeline"],
-  kind: AircraftVerdictKind
+  kind: AircraftVerdictKind,
+  /** The snippet's own day; null where the description carries none. */
+  day: string | null
 ): SentenceForms | null {
   if (!pipeline || !SHARE_KINDS.has(kind)) return null;
   const parts = [
@@ -924,11 +946,14 @@ export function pipelineClauseForms(
   ].filter(Boolean);
   if (parts.length === 0) return null;
   const pending = parts.join(" and ");
+  const listed = parts.join(", ");
+  const { sheet, day: sheetDay } = progressSheetCited(pipeline);
+  const asOf = sheetDay === day ? "" : ` as of ${sheetDay}`;
   return [
-    `${pending} per the United fleet progress sheet.`,
-    `${pending} per the progress sheet.`,
-    `${SHEET_LABEL} ${parts.join(", ")}.`,
-    `${pending}.`,
+    `${pending} per ${sheet}.`,
+    `${pending}${asOf} per the progress sheet.`,
+    `${SHEET_LABEL} ${listed}${asOf}.`,
+    `${pending}${asOf}.`,
   ];
 }
 
@@ -1056,9 +1081,9 @@ export function aircraftTypeTitle(
 /** The United progress sheet next to our own count, attributed both ways and
  * neutral about which runs ahead (ours is above the sheet as often as below). */
 export function sheetComparison(pipeline: AircraftTypePipeline, starlink: number): string {
-  const fetched = formatFactDate(isoDay(pipeline.fetched_at));
+  const { verb, date } = sheetDated(pipeline.sheet_day, pipeline.fetched_at);
   const n = (v: number) => v.toLocaleString("en-US");
-  return `Progress sheet (${fetched}): ${n(pipeline.starlink_complete)} complete, ${n(pipeline.in_mod)} being installed, ${n(pipeline.verification_needed)} awaiting verification. Verified on united.com: ${n(starlink)}.`;
+  return `Progress sheet (${verb} ${date}): ${n(pipeline.starlink_complete)} complete, ${n(pipeline.in_mod)} being installed, ${n(pipeline.verification_needed)} awaiting verification. Verified on united.com: ${n(starlink)}.`;
 }
 
 const TARGET_RE = /\bby (the )?(end|fall|summer|spring|following|early|mid)/i;

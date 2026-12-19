@@ -7,13 +7,14 @@
 import { describe, expect, test } from "bun:test";
 import { normalizeAircraftType } from "../src/airlines/aircraft-families";
 import { SITES } from "../src/airlines/registry";
-import { updateDatabase } from "../src/database/database";
+import { addDiscoveredStarlinkPlane, updateDatabase } from "../src/database/database";
 import { createApp } from "../src/server/app";
 import type { FleetStats } from "../src/types";
 import {
   FLEET_SHEETS,
   MAINLINE_TAB_AIRCRAFT,
   fetchAllSheets,
+  mainlineSubfleetCode,
   mainlineTabAircraft,
 } from "../src/utils/utils";
 import { addFleet, bodyOf, makeSyntheticDb } from "./helpers";
@@ -119,5 +120,49 @@ describe("a listed tail FR24 doesn't know yet", () => {
     }
     updateDatabase(db, 900, read.starlinkAircraft, STATS, "UA", read.modNotes);
     expect(storedType(db, "N94750")).toBe("Airbus A321-271NX");
+  });
+});
+
+/**
+ * The row's subfleet code says which jets are United's Coastliners (21C),
+ * which United announced with Starlink (src/airlines/announced-subfleets.ts):
+ * the listing keeps it.
+ */
+describe("the subfleet code a mainline row opens on", () => {
+  const storedSubfleet = (db: ReturnType<typeof makeSyntheticDb>, tail: string) =>
+    (
+      db.query("SELECT sheet_subfleet FROM starlink_planes WHERE TailNumber = ?").get(tail) as {
+        sheet_subfleet: string | null;
+      } | null
+    )?.sheet_subfleet;
+
+  test("only a code's shape is kept", () => {
+    expect(mainlineSubfleetCode(" 21c ")).toBe("21C");
+    expect(mainlineSubfleetCode("37X")).toBe("37X");
+    expect(mainlineSubfleetCode("787-10")).toBe("787-10");
+    expect(mainlineSubfleetCode("Coastliner")).toBe("");
+    expect(mainlineSubfleetCode("")).toBe("");
+    expect(mainlineSubfleetCode(undefined)).toBe("");
+  });
+
+  test("is stored on each mainline listing", async () => {
+    const db = makeSyntheticDb();
+    const read = await readSheet();
+    updateDatabase(db, 900, read.starlinkAircraft, STATS, "UA", read.modNotes);
+    expect(storedSubfleet(db, "N94750")).toBe("21C");
+    expect(storedSubfleet(db, "N14502")).toBe("21N");
+    expect(storedSubfleet(db, "N37535")).toBe("37X");
+  });
+
+  test("and on a tail our discovery found before the sheet listed it", async () => {
+    const db = makeSyntheticDb();
+    addDiscoveredStarlinkPlane(db, "N94750", "Airbus A321neo", "Starlink", null, "mainline", {
+      airline: "UA",
+      evidence: "observed",
+    });
+    expect(storedSubfleet(db, "N94750")).toBeNull();
+    const read = await readSheet();
+    updateDatabase(db, 900, read.starlinkAircraft, STATS, "UA", read.modNotes);
+    expect(storedSubfleet(db, "N94750")).toBe("21C");
   });
 });

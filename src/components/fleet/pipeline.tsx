@@ -13,6 +13,7 @@ import type {
 } from "../../types";
 import { STATION_NAMES, stationPhrase } from "../../utils/mod-stations";
 import { utcToday } from "../../utils/sheet-mod-note";
+import { sheetRowDated } from "../../utils/sheet-stamp";
 import { EYEBROW, H2, LINK, PANEL, SECTION_WIDE, StatValue } from "../layout";
 import {
   LIKELY_ID,
@@ -521,7 +522,6 @@ export function InstallPipelineSection({
   }
   const tracker = AIRLINES[totals[0].airline]?.officialTracker;
   if (tracker) return <OfficialTrackerSection progress={progress} tracker={tracker} />;
-  const updated = totals.find((r) => r.sheet_updated)?.sheet_updated;
   const inModTypes = progress.filter(
     (r) => r.type_code !== "Totals" && ((r.in_mod ?? 0) > 0 || (r.verification_needed ?? 0) > 0)
   );
@@ -540,8 +540,9 @@ export function InstallPipelineSection({
     <section className={SECTION_WIDE}>
       <h2 className={H2}>Install pipeline</h2>{" "}
       <p className="mt-1 mb-4 text-sm text-secondary text-pretty">
-        Aircraft being installed now, per the community progress sheet
-        {updated ? ` (updated ${updated} ET)` : ""}. Its counts can differ slightly from ours.
+        Aircraft being installed now, per the community progress sheet. Each part of the sheet is
+        updated on its own, so each segment's panel carries the date of its part. The sheet's counts
+        can differ slightly from ours.
       </p>{" "}
       <div className="grid md:grid-cols-3 gap-4">
         {totals.map((seg) => {
@@ -549,9 +550,10 @@ export function InstallPipelineSection({
           const segTails = segRows.filter((t) => t.state !== "scheduled");
           const segQueued = segRows.length - segTails.length;
           const complete = seg.starlink_complete ?? 0;
+          const dated = sheetRowDated(seg);
           return (
             <Fragment key={seg.segment}>
-              <div className={PANEL}>
+              <div className={PANEL} data-segment={seg.segment}>
                 <div className={EYEBROW}>{SEGMENT_LABELS[seg.segment] ?? seg.segment}</div>{" "}
                 <StatValue
                   unit={`of ${seg.total !== null ? fmt(seg.total) : "?"} complete${seg.total ? ` · ${pct(complete, seg.total)}` : ""}`}
@@ -585,6 +587,7 @@ export function InstallPipelineSection({
                     </li>
                   )}{" "}
                 </ul>{" "}
+                <p className="text-xs text-muted mt-2">{`Sheet ${dated.verb} ${dated.date}`}</p>{" "}
                 {segTails.length > 0 && (
                   <div className="flex flex-wrap gap-1.5 mt-3">
                     {segTails.map((t) => (

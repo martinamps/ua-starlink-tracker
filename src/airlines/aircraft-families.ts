@@ -149,6 +149,25 @@ export function aircraftVariantName(raw: string | null | undefined): string | nu
   return null;
 }
 
+/**
+ * SQL twins of normalizeAircraftType, for the families a query must test a
+ * stored type for in place: `FAMILY_SQL[f](expr)` is 1 where
+ * normalizeAircraftType(expr) is `f` and 0 elsewhere, NULL included, on every
+ * spelling our sources use (tests/aircraft-families.test.ts holds the two to
+ * the same answers). GLOB on the upper-cased string, so case never matters.
+ */
+export const FAMILY_SQL = {
+  // /A321|^(A21N|32Q)\b/i
+  A321: (expr: string) => {
+    // The trailing space lets one pattern take a code alone and a code
+    // followed by a non-word character, as \b does.
+    const t = `(COALESCE(UPPER(${expr}), '') || ' ')`;
+    return `(${t} GLOB '*A321*' OR ${t} GLOB 'A21N[^A-Z0-9_]*' OR ${t} GLOB '32Q[^A-Z0-9_]*')`;
+  },
+} as const;
+
+export type SqlFamily = keyof typeof FAMILY_SQL;
+
 /** The matcher as data, for inline page scripts that must classify a type
  * string exactly as the server does (a hand-written second copy drifts). */
 export function aircraftFamilyPatterns(): Array<[source: string, flags: string, family: string]> {
