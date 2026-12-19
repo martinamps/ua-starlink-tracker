@@ -415,6 +415,37 @@ describe("a long answer", () => {
     db.close();
   });
 
+  test("the share card shortens the install news rather than drop it", async () => {
+    // United's 757 on 19 Dec 2026: 61 tails checked, none with Starlink, and
+    // the first install on the narrowbody tab stamped Dec 18. Its long
+    // description runs past the limit, so the card takes the news's short
+    // form, which names the tab's day, as a card with no day of its own must.
+    const stampedAt = NOW - 86400;
+    const updated = stampDay(stampedAt);
+    const db = makeSyntheticDb();
+    for (let i = 0; i < 61; i++) {
+      const tail = `N${500 + i}UA`;
+      addFleet(db, tail, "negative", { aircraftType: "Boeing 757-224", verifiedWifi: "Viasat" });
+    }
+    logRow(db, "UA", "N500UA", NOW - 3600, { provider: "Viasat" });
+    db.query(
+      `INSERT INTO fleet_progress (airline, segment, type_code, total, starlink_complete, in_mod,
+         verification_needed, sheet_updated, fetched_at)
+       VALUES ('UA', 'narrowbody', '752', 61, 0, 1, 0, ?, ?)`
+    ).run(stampOf(stampedAt), NOW - 3600);
+    const page = await draw(createApp(db), UNITED, "757");
+    expect(page.status).toBe(200);
+    expect(page.structured).toContain(
+      `The first install is under way per the United fleet progress sheet (updated ${updated}).`
+    );
+    expect(page.structured.length).toBeGreaterThan(DESCRIPTION_MAX);
+    expect(page.social).toBe(
+      `Not yet: 0 of 61. None of United's 61 757s has Starlink yet (each checked on united.com). One was being installed as of ${updated} per the progress sheet.`
+    );
+    expect(page.social.length).toBeLessThanOrEqual(DESCRIPTION_MAX);
+    db.close();
+  });
+
   test("dates the install news by its sheet's own stamp, not the day we fetched it", async () => {
     // A tab can sit unstamped for days while we fetch it hourly (the widebody
     // tab read "12/10 1am" on 19 Dec 2026). The long sentence and the short

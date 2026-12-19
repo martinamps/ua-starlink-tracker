@@ -8133,11 +8133,12 @@ function aircraftTypeMeta(
   const pipelineClause = pipelineClauseForms(data.pipeline, answer.kind, dated);
   const answerText = `${answerSummary(data, def, answer)}${pipelineClause ? ` ${pipelineClause[0]}` : ""}`;
   const description = `${answerText}${TYPE_INVITATION}`;
-  // The card prints no day, so its shorter clauses each name the sheet's.
+  // The card prints no day, so its shorter install forms and clauses each
+  // name the sheet's ("" matches no sheet day).
   const cardClause = pipelineClauseForms(data.pipeline, answer.kind, null);
   const card =
     shareCardText(answerText, META_DESCRIPTION_MAX, [
-      ...answer.shortForms,
+      ...shortFormsFor(answer, ""),
       ...(cardClause ? [cardClause] : []),
     ]) ?? description;
   const snippet = dated
