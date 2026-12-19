@@ -1000,15 +1000,55 @@ export function datedSnippet(
   typeName: string,
   shortForms: readonly SentenceForms[] = []
 ): string | null {
+  const undated = (text: string) => sheetUndatedOn(text, day);
+  const kept = wholeSentences(
+    undated(`As of ${day}, ${lowerFirst(answer)}`),
+    max,
+    shortForms.map((forms) => forms.map(undated))
+  );
+  if (kept === null || !kept.includes(typeName)) return null;
+  return kept.length + TYPE_INVITATION.length <= max ? `${kept}${TYPE_INVITATION}` : kept;
+}
+
+/** `text` with the sheet's day left out where it is `day`: behind "As of
+ * <day>", "… progress sheet (updated Dec 19, 2026)" says the day twice. */
+export function sheetUndatedOn(text: string, day: string): string {
+  return text.replaceAll(` (updated ${day})`, "").replaceAll(` (fetched ${day})`, "");
+}
+
+/** As many of `text`'s sentences, in order, as fit `max` whole, each in the
+ * longest of its `shortForms` that leaves room (`fitted`). Null when not even
+ * the first fits. */
+function wholeSentences(
+  text: string,
+  max: number,
+  shortForms: readonly SentenceForms[]
+): string | null {
   const shorter = new Map(shortForms.map((forms) => [forms[0], forms]));
-  const sentences = `As of ${day}, ${lowerFirst(answer)}`
+  const sentences = text
     .split(/(?<=[.!?])\s+(?=[A-Z0-9])/)
     .map((sentence): SentenceForms => shorter.get(sentence) ?? [sentence]);
   let kept: string | null = null;
   for (let n = sentences.length; n > 0 && kept === null; n--) {
     kept = fitted(sentences.slice(0, n), max);
   }
-  if (kept === null || !kept.includes(typeName)) return null;
+  return kept;
+}
+
+/**
+ * The share card's text: the answer whole, then the invitation if it fits,
+ * as the undated description reads when it fits `max`. Past `max` it is cut
+ * by the sentence, a long one taking a shorter form first, as the snippet is
+ * (`datedSnippet`): a cut at a word could end inside the sheet's day
+ * ("(updated Dec…"). Null when not even the first sentence fits.
+ */
+export function shareCardText(
+  answer: string,
+  max: number,
+  shortForms: readonly SentenceForms[] = []
+): string | null {
+  const kept = wholeSentences(answer, max, shortForms);
+  if (kept === null) return null;
   return kept.length + TYPE_INVITATION.length <= max ? `${kept}${TYPE_INVITATION}` : kept;
 }
 

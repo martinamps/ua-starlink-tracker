@@ -33,6 +33,7 @@ import {
   officialCountFor,
   pipelineClauseForms,
   resolveAircraftSlug,
+  shareCardText,
   shortFormsFor,
   tenantCopy,
   typeFactsFor,
@@ -8132,6 +8133,14 @@ function aircraftTypeMeta(
   const pipelineClause = pipelineClauseForms(data.pipeline, answer.kind, dated);
   const answerText = `${answerSummary(data, def, answer)}${pipelineClause ? ` ${pipelineClause[0]}` : ""}`;
   const description = `${answerText}${TYPE_INVITATION}`;
+  // The card prints no day, so its shorter install forms and clauses each
+  // name the sheet's ("" matches no sheet day).
+  const cardClause = pipelineClauseForms(data.pipeline, answer.kind, null);
+  const card =
+    shareCardText(answerText, META_DESCRIPTION_MAX, [
+      ...shortFormsFor(answer, ""),
+      ...(cardClause ? [cardClause] : []),
+    ]) ?? description;
   const snippet = dated
     ? datedSnippet(answerText, dated, META_DESCRIPTION_MAX, def.short, [
         ...shortFormsFor(answer, dated),
@@ -8153,7 +8162,7 @@ function aircraftTypeMeta(
   return {
     siteTitle: aircraftTypeTitle(data, def, answer),
     siteDescription: description,
-    ...(snippet ? { metaDescription: snippet } : {}),
+    ...(snippet || card !== description ? { metaDescription: snippet ?? card } : {}),
     keywords: [
       `${brand} ${short} starlink`,
       `does the ${brand} ${short} have starlink`,
@@ -8162,7 +8171,7 @@ function aircraftTypeMeta(
       `${def.name.toLowerCase()} starlink`,
     ].join(", "),
     ogTitle: `Does the ${airline} ${def.short} Have Starlink?`,
-    ogDescription: description,
+    ogDescription: card,
     pageJsonLd: breadcrumb + faqLd,
     ...(answer.indexable ? {} : { robotsMeta: "noindex, follow" }),
   };

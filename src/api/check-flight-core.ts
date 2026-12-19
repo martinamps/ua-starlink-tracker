@@ -1070,6 +1070,7 @@ export async function resolveFlightVerdict(
   const legPred = pricedLeg
     ? predictLeg(reader, normalized, pricedLeg.origin, pricedLeg.destination, now)
     : null;
+  if (pricedLeg && legPred) resolution.pricedLeg = pricedLeg;
   // Otherwise the history model is per flight number, so on a through flight
   // whose legs change aircraft it says nothing firm about one leg we couldn't find.
   if (
@@ -2170,6 +2171,8 @@ export interface LegResolution {
   liveAnswered?: OtherLeg;
   /** A leg we couldn't find on a through flight (chained recent routes): confidence is low. */
   multiRoute?: boolean;
+  /** The one leg whose own departures priced a prediction (soleLeg), where one did. */
+  pricedLeg?: { origin: string; destination: string };
   /** The (origin, destination) the answer is about. */
   answered: { origin: string | null; destination: string | null } | null;
   /** What the unscoped engine would have said — telemetry only, never serialized. */
@@ -2541,9 +2544,12 @@ export function legNote(verdict: AnsweredVerdict & { leg?: LegResolution }): str
   if (l.match === "unscoped") return unscopedLegNote(verdict.normalized, l.reason);
   if (verdict.kind === "prediction" || verdict.kind === "no_model") {
     const fn = verdict.normalized;
-    const overall = l.multiRoute
-      ? `this estimate is for flight ${fn} overall, a through flight whose legs can fly different aircraft, so it's low confidence for any one leg.`
-      : `this estimate is for flight ${fn} overall.`;
+    // A figure one leg's own departures priced is that leg's, not the number's.
+    const overall = l.pricedLeg
+      ? `this estimate is for its ${pairLabel(l.pricedLeg.origin, l.pricedLeg.destination)} leg.`
+      : l.multiRoute
+        ? `this estimate is for flight ${fn} overall, a through flight whose legs can fly different aircraft, so it's low confidence for any one leg.`
+        : `this estimate is for flight ${fn} overall.`;
     if (legOffRoute(verdict)) {
       return `We have no ${requestedLeg(l)} for ${fn} on this date; we see it flying ${routeChain(flownLegs(l))}. ${capitalized(overall)}`;
     }

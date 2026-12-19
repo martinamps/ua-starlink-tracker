@@ -32,6 +32,8 @@ import {
   officialCountFor,
   pipelineClauseForms,
   resolveAircraftSlug,
+  shareCardText,
+  sheetUndatedOn,
   shortFormsFor,
   typeFactsFor,
 } from "../src/airlines/aircraft-pages";
@@ -1028,8 +1030,10 @@ describe("answerFor edge verdicts", () => {
 
     test.each(carriers)("%s: squeezed, the snippet uses the short form", (_what, data, def, o) => {
       const { text, forms, day } = worded(data, def, o);
-      const dated = `As of ${day}, ${text}`.length;
-      const [long, ...shorter] = forms.at(-1) as SentenceForms;
+      // Behind its own day the sheet goes undated (sheetUndatedOn).
+      const undated = sheetUndatedOn(text, day);
+      const dated = `As of ${day}, ${undated}`.length;
+      const [long, ...shorter] = (forms.at(-1) as SentenceForms).map((f) => sheetUndatedOn(f, day));
       // One character short of the whole answer: the last sentence that has
       // a short form is the one that gives.
       const snippet = datedSnippet(text, day, dated - 1, def.short, forms) ?? "";
@@ -1038,7 +1042,7 @@ describe("answerFor edge verdicts", () => {
       expect(snippet.length).toBeLessThan(dated);
       // With room for all of it, every sentence is the long one.
       expect(datedSnippet(text, day, dated, def.short, forms)).toBe(
-        `As of ${day}, ${lowerFirst(text)}`
+        `As of ${day}, ${lowerFirst(undated)}`
       );
     });
 
@@ -1147,6 +1151,62 @@ describe("answerFor edge verdicts", () => {
       expect(worded(live, UA_787, null).snippet).toBe(
         "As of Dec 4, 2026, 4 of United's 98 787s have Starlink (4%). 2 more being installed per the United fleet progress sheet (updated Nov 25, 2026)."
       );
+    });
+
+    test("a tab stamped on the snippet's own day says that day once", () => {
+      // The 787 as it read on 19 Dec 2026, its tab stamped that same day:
+      // "As of Dec 19, 2026, … (updated Dec 19, 2026)" said the day twice and
+      // cost the invitation, which fits once the second day is gone.
+      const today = united("B787", {
+        total: 98,
+        starlink: 4,
+        knownOther: 94,
+        pipeline: pipeline({ in_mod: 2, sheet_day: "2026-12-04", fetched_at: FETCHED_THAT_DAY }),
+      });
+      const { text, snippet } = worded(today, UA_787, null);
+      expect(text).toContain("(updated Dec 4, 2026)");
+      expect(snippet).toBe(
+        `As of Dec 4, 2026, 4 of United's 98 787s have Starlink (4%). 2 more being installed per the United fleet progress sheet.${TYPE_INVITATION}`
+      );
+      // Unstamped and fetched that day: the same, never "(fetched Dec 4, 2026)".
+      const fetched = united("B787", {
+        total: 98,
+        starlink: 4,
+        knownOther: 94,
+        pipeline: pipeline({ in_mod: 2, fetched_at: FETCHED_THAT_DAY }),
+      });
+      expect(worded(fetched, UA_787, null).snippet).toBe(snippet);
+      // Another day stays: it is the figure's own.
+      expect(sheetUndatedOn(text, "Dec 5, 2026")).toBe(text);
+    });
+
+    test("the share card is cut by the sentence, never inside the sheet's day", () => {
+      // A summary of 73-87 characters put a cut at a word inside "(updated
+      // Dec 10, 2026)". Every length in and around that span: the card keeps
+      // whole sentences, and its sheet clause names the tab's day.
+      const clause = pipelineClauseForms(
+        pipeline({ in_mod: 2, sheet_day: "2026-11-25", fetched_at: FETCHED_THAT_DAY }),
+        "some",
+        null
+      ) as SentenceForms;
+      expect(clause[0]).toContain("(updated Nov 25, 2026)");
+      for (let n = 40; n <= 120; n++) {
+        const summary = `${"7".repeat(n - 1)}.`;
+        const answer = `${summary} ${clause[0]}`;
+        const card = shareCardText(answer, MAX, [clause]) as string;
+        expect(card.length, `${n}`).toBeLessThanOrEqual(MAX);
+        expect(card, `${n}`).not.toContain("…");
+        expect(card, `${n}`).toMatch(/\.$/);
+        expect(card.startsWith(summary), `${n}`).toBe(true);
+        const kept = card.slice(summary.length).replace(TYPE_INVITATION, "").trim();
+        if (kept) {
+          expect(clause, `${n}`).toContain(kept);
+          expect(kept, `${n}`).toContain("Nov 25, 2026");
+        }
+        // What fits whole is the description as it was.
+        if (answer.length + TYPE_INVITATION.length <= MAX)
+          expect(card).toBe(`${answer}${TYPE_INVITATION}`);
+      }
     });
 
     test("install news from a sheet fetched on another day says that day, never the snippet's", () => {
@@ -1349,8 +1409,13 @@ describe("answerFor edge verdicts", () => {
         const text = `${answerSummary(data, def, a)}${clause ? ` ${clause[0]}` : ""}`;
         const forms = [...shortFormsFor(a, day), ...(clause ? [clause] : [])];
         const lead = `As of ${day}, `;
-        const ladder = new Map(forms.map((f) => [f[0], f]));
-        const all = `${lead}${lowerFirst(text)}`.split(breaks).map((x) => ladder.get(x) ?? [x]);
+        // Behind its own day the sheet goes undated (sheetUndatedOn).
+        const ladder = new Map(
+          forms.map((f) => f.map((x) => sheetUndatedOn(x, day))).map((f) => [f[0], f])
+        );
+        const all = `${lead}${lowerFirst(sheetUndatedOn(text, day))}`
+          .split(breaks)
+          .map((x) => ladder.get(x) ?? [x]);
         const snippet = datedSnippet(text, day, MAX, def.short, forms);
         const where = `${data.airline} ${def.slug}: ${text}`;
 
