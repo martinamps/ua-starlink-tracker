@@ -531,6 +531,65 @@ describe("the fleet find box with CRJ450 tails listed", () => {
   });
 });
 
+// Live on Dec 18, 2026 the CRJ450 page answered and was in the sitemap, but
+// /fleet's CRJ450 bar and the CRJ450 tails' own pages linked nowhere: type
+// links read only the ordinary pages, which need five tails. A type linked
+// from these surfaces is one whose page answers 200 and indexes; a type with
+// neither an ordinary page nor United's announcement stays plain text.
+describe("links to the CRJ450 page with two CRJ450 tails stored", () => {
+  let app: ReturnType<typeof createApp>;
+  const E175S = ["N601YX", "N602YX", "N603YX", "N604YX"];
+  beforeAll(() => {
+    setSystemTime(new Date(utc("2026-12-18T21:00:00Z") * 1000));
+    const db = makeFreshDb();
+    addPlane(db, "N963SW", "Starlink", { aircraft: "CRJ-450" });
+    addFleet(db, "N963SW", "confirmed", { aircraftType: "CRJ-450", verifiedWifi: "Starlink" });
+    addPlane(db, "N973SW", null, { aircraft: "CRJ-450" });
+    addFleet(db, "N973SW", "negative", { aircraftType: "CRJ-450" });
+    // Fewer E175s than an ordinary type page needs, and no announcement.
+    for (const t of E175S) {
+      addPlane(db, t, "Starlink", { aircraft: "Embraer E175" });
+      addFleet(db, t, "confirmed", { aircraftType: "Embraer E175", verifiedWifi: "Starlink" });
+    }
+    app = createApp(db);
+  });
+  afterAll(() => setSystemTime());
+
+  const html = async (path: string) => {
+    const r = await app.dispatch(req(path, UA, { headers: { Accept: "text/html" } }));
+    expect(r.status, path).toBe(200);
+    return r.text();
+  };
+
+  test("the pages linked are the pages served", async () => {
+    expect((await app.dispatch(req("/fleet/crj-450", UA))).status).toBe(200);
+    expect((await app.dispatch(req("/fleet/e175", UA))).status).toBe(404);
+  });
+
+  test("/fleet's CRJ450 bar links its page; the E175's, with no page, links none", async () => {
+    const page = await html("/fleet");
+    const bars = page.match(/<ul class="mt-1">.*?<\/ul>/gs)?.join("") ?? "";
+    expect(bars).toContain('href="/fleet/crj-450"');
+    expect(page).not.toContain('href="/fleet/e175"');
+  });
+
+  test("home's by-type block links the CRJ450 page", async () => {
+    const page = await html("/");
+    expect(page).toContain('href="/fleet/crj-450"');
+    expect(page).not.toContain('href="/fleet/e175"');
+  });
+
+  test.each(["N963SW", "N973SW"])("%s's page links its type's page", async (tail) => {
+    const page = await html(`/fleet/${tail}`);
+    expect(page).toContain('href="/fleet/crj-450"');
+    expect(page).toContain(`"item":"https://${UA}/fleet/crj-450"`);
+  });
+
+  test("an E175's page, with no type page to link, links none", async () => {
+    expect(await html(`/fleet/${E175S[0]}`)).not.toContain('href="/fleet/e175"');
+  });
+});
+
 function conversionDef(slug: string) {
   const conv = conversionFrom("UA", "CRJ-200");
   if (!conv) throw new Error("no CRJ200 conversion");
