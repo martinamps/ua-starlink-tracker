@@ -38,7 +38,7 @@ export const MOD_GRACE_DAYS = 3;
 /** A note with no return date holds this long from its start, then lapses. */
 export const MOD_UNDATED_DAYS = 90;
 
-function isoDate(year: number, month: number, day: number): string | null {
+export function isoDate(year: number, month: number, day: number): string | null {
   const d = new Date(Date.UTC(year, month - 1, day));
   return d.getUTCFullYear() === year && d.getUTCMonth() === month - 1 && d.getUTCDate() === day
     ? d.toISOString().slice(0, 10)

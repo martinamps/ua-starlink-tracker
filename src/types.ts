@@ -579,7 +579,9 @@ export interface AircraftTypePipeline {
   starlink_complete: number;
   in_mod: number;
   verification_needed: number;
-  sheet_updated: string | null;
+  /** YYYY-MM-DD the sheet's own "Updated" stamp names, oldest of the type's
+   * columns (utils/sheet-stamp.ts); null when a stamp doesn't read. */
+  sheet_day: string | null;
   fetched_at: number;
   rows: AircraftTypePipelineRow[];
   tails: FleetProgressTailRow[];
