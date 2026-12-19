@@ -38,7 +38,7 @@ import type {
   FlownAnswer,
   InvalidFlightQuery,
 } from "./check-flight/types";
-import { usualAnswer, usualSummary } from "./check-flight/usual";
+import { undatedOpening, usualAnswer, usualSummary } from "./check-flight/usual";
 import { Faq, type FaqEntry, JsonLd, breadcrumbJsonLd, scriptSafeJson } from "./faq";
 import { FlightSearchForm } from "./flight-search-form";
 import { freeAccess } from "./is-starlink-free-page";
@@ -467,7 +467,7 @@ export default function CheckFlightPage({
         {lead.slice(verdict.length)}
       </span>
     ) : flight ? (
-      `${wholeDates(usualSummary(flight))}${typeSettled(flight) ? "" : ` ${undatedLine(timing, airlineName)}`}`
+      `${wholeDates(undatedOpening(flight, pageNowSec))}${typeSettled(flight) ? "" : ` ${undatedLine(timing, airlineName)}`}`
     ) : fn ? (
       `Pick your travel date to check ${fn}.`
     ) : (

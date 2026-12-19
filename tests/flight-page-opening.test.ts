@@ -1,0 +1,249 @@
+/**
+ * The undated flight page's opening sentence, the one an assistant fetches
+ * the page for and quotes alone. Where the page's answer is the number's own
+ * odds, the sentence names the airline, the flight and the day the odds were
+ * given, and keeps the one figure the rest of the page quotes. An assigned
+ * departure's lead, and the odds under it, read as before.
+ *
+ * Seeded on a fresh database: no outside request is made.
+ */
+
+import type { Database } from "bun:sqlite";
+import { afterAll, beforeAll, describe, expect, setSystemTime, test } from "bun:test";
+import { SITES } from "../src/airlines/registry";
+import { setAssignmentFetcher } from "../src/api/flight-verdict";
+import type { FlightFacts } from "../src/components/check-flight/types";
+import { undatedOpening, usualAnswer } from "../src/components/check-flight/usual";
+import { flightShare, longDate } from "../src/components/ui/format";
+import { departureLocalDate } from "../src/database/assignment-log";
+import { createReaderFactory } from "../src/database/reader";
+import { DAY_SEC } from "../src/database/sql/windows";
+import { predictFlight, predictLeg } from "../src/scripts/starlink-predictor";
+import { createApp } from "../src/server/app";
+import { addFleet, addFlight, addPlane, makeFreshDb, readableText, req } from "./helpers";
+
+const UA = SITES.united.canonicalHost;
+const NOW_MS = Date.now();
+beforeAll(() => setSystemTime(new Date(NOW_MS)));
+afterAll(() => setSystemTime());
+const now = Math.floor(NOW_MS / 1000);
+const dayStart = Math.floor(now / DAY_SEC) * DAY_SEC;
+const at = (offsetDays: number, hourZ = 14) => dayStart + offsetDays * DAY_SEC + hourZ * 3600;
+
+let db: Database;
+let app: ReturnType<typeof createApp>;
+
+function log(fn: string, tail: string, dep: number, [from, to] = ["SFO", "ORD"]) {
+  db.query(
+    `INSERT INTO flight_assignment_log
+       (airline, flight_number, dep_date, departure_airport, arrival_airport, tail_number,
+        starlink, departure_time, arrival_time, first_seen, last_seen)
+     VALUES ('UA', ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?)`
+  ).run(
+    fn,
+    departureLocalDate(from, dep),
+    from,
+    to,
+    tail,
+    dep,
+    dep + 4 * 3600,
+    dep - DAY_SEC,
+    dep - 3600
+  );
+}
+
+function addRoute(fn: string, [from, to] = ["SFO", "ORD"]) {
+  db.query(
+    `INSERT OR REPLACE INTO flight_routes (flight_number, origin, destination, duration_sec, first_seen_at, last_seen_at, seen_count)
+     VALUES (?, ?, ?, 14400, ?, ?, 10)`
+  ).run(fn, from, to, now - 90 * DAY_SEC, now - 3600);
+}
+
+const html = async (path: string) =>
+  readableText(
+    await (
+      await app.dispatch(
+        req(path, UA, { headers: { Accept: "text/html", "x-forwarded-for": "127.0.0.1" } })
+      )
+    ).text()
+  );
+
+/** UA700's whole-number odds as the page words them: predictFlight's figure,
+ * what a page priced from no leg quotes. */
+function predictFlightFigure(): string {
+  const p = predictFlight(createReaderFactory(db)("UA"), "UA700").probability;
+  return flightShare(p, "UA700").split(" Starlink odds")[0];
+}
+
+/** The page's first paragraph after its heading: the dek. */
+function opening(page: string): string {
+  const h1 = page.indexOf("<h1");
+  const p = page.indexOf("<p", h1);
+  const end = page.indexOf("</p>", p);
+  return page
+    .slice(page.indexOf(">", p) + 1, end)
+    .replace(/<[^>]+>/g, "")
+    .replace(/ /g, " ");
+}
+
+beforeAll(() => {
+  setAssignmentFetcher(async () => []);
+  db = makeFreshDb();
+  addPlane(db, "N111UA", "Starlink", { aircraft: "Airbus A321-271NX" });
+  addFleet(db, "N111UA", "confirmed", {
+    verifiedWifi: "Starlink",
+    verifiedAt: now - DAY_SEC,
+    aircraftType: "Airbus A321-271NX",
+  });
+  addFleet(db, "N222UA", "negative", { aircraftType: "Boeing 757-224" });
+  // UA600: ten flown days, no departure assigned ahead, so its odds open the page.
+  for (let d = -10; d <= -1; d++) log("UA600", d >= -3 ? "N111UA" : "N222UA", at(d, 12));
+  // UA650: the same days, and tomorrow's departure assigned, which leads.
+  for (let d = -10; d <= -1; d++) log("UA650", d >= -3 ? "N111UA" : "N222UA", at(d, 17));
+  addFlight(db, "N111UA", "UA650", "SFO", now + 20 * 3600, {
+    arrivalAirport: "ORD",
+    lastUpdated: now - 600,
+  });
+  // UA700: a through flight, SFO-DEN on the Starlink plane every day, then
+  // DEN-ORD on the other one: the DEN-ORD page's odds are that leg's alone.
+  for (let d = -10; d <= -1; d++) {
+    log("UA700", "N111UA", at(d, 13), ["SFO", "DEN"]);
+    log("UA700", "N222UA", at(d, 19), ["DEN", "ORD"]);
+  }
+  // United.com checks of the planes on UA700: what its whole-number odds
+  // (predictFlight) are priced from, where no leg prices them.
+  for (const [d, tail, on] of [
+    [-6, "N222UA", 0],
+    [-4, "N111UA", 1],
+    [-2, "N222UA", 0],
+    [-1, "N111UA", 1],
+  ] as const) {
+    db.query(
+      `INSERT INTO starlink_verification_log
+         (tail_number, source, checked_at, has_starlink, wifi_provider, flight_number, error,
+          tail_confirmed, airline)
+       VALUES (?, 'united', ?, ?, ?, 'UA700', NULL, 1, 'UA')`
+    ).run(tail, at(d, 20), on, on ? "Starlink" : "Viasat");
+  }
+  // UA710: SFO-DEN ten days, DEN-ORD two: too few for that leg's own rate, so
+  // it is priced from the share of the leg's types, still that leg's figure.
+  for (let d = -10; d <= -1; d++) log("UA710", "N111UA", at(d, 14), ["SFO", "DEN"]);
+  for (const d of [-2, -1]) log("UA710", "N222UA", at(d, 20), ["DEN", "ORD"]);
+  addRoute("UA600");
+  addRoute("UA650");
+  addRoute("UA700", ["SFO", "DEN"]);
+  addRoute("UA700", ["DEN", "ORD"]);
+  addRoute("UA710", ["SFO", "DEN"]);
+  addRoute("UA710", ["DEN", "ORD"]);
+  app = createApp(db);
+});
+
+describe("an undated page that opens on the number's odds", () => {
+  test("says whose odds they are and on what day, in one sentence", async () => {
+    const lead = opening(await html("/check-flight/UA600"));
+    const day = longDate(now);
+    expect(lead).toMatch(
+      /^As of [A-Z][a-z]+ \d{1,2}, \d{4}, United Airlines flight UA600 has (about \d{1,3}%|over 99%|under 1%) Starlink odds, weighted to recent UA600 flights\. /
+    );
+    expect(lead.startsWith(`As of ${day}, `)).toBe(true);
+    // Then when a firm answer comes, as before.
+    expect(lead).toContain("once the aircraft is assigned.");
+  });
+
+  test("quotes the same figure as the rest of the page", async () => {
+    const page = await html("/check-flight/UA600");
+    const figures = [
+      ...page.matchAll(
+        /((?:about \d{1,3}|over 99|under 1)%) Starlink odds, weighted to recent UA600/gi
+      ),
+    ].map((m) => m[1].toLowerCase());
+    expect(figures.length).toBeGreaterThan(0);
+    expect(new Set(figures).size).toBe(1);
+  });
+});
+
+describe("an undated page asked about one leg", () => {
+  const ODDS = /has ((?:about \d{1,3}|over 99|under 1)%|100%|0%) Starlink odds/;
+
+  test("names the leg its odds are priced for", async () => {
+    const lead = opening(await html("/check-flight/UA700?origin=DEN&destination=ORD"));
+    expect(lead).toMatch(
+      /^As of [A-Z][a-z]+ \d{1,2}, \d{4}, United Airlines flight UA700 from DEN to ORD has /
+    );
+    expect(lead).toMatch(ODDS);
+  });
+
+  test("a leg too thin for its own rate, priced from its types, is named too", () => {
+    expect(predictLeg(createReaderFactory(db)("UA"), "UA710", "DEN", "ORD", now)?.basis).toBe(
+      "leg_type_share"
+    );
+  });
+
+  test("a leg priced from its types names the leg", async () => {
+    const lead = opening(await html("/check-flight/UA710?origin=DEN&destination=ORD"));
+    expect(lead).toMatch(/United Airlines flight UA710 from DEN to ORD has /);
+  });
+
+  // Each of these is priced from the whole number, so the opening reads as
+  // the bare page's does: no leg named, the same figure.
+  for (const [what, query] of [
+    ["only a destination", "?destination=ORD"],
+    ["only an origin", "?origin=SFO"],
+    ["a pair the number doesn't fly", "?origin=LAX&destination=JFK"],
+  ] as const) {
+    test(`${what} names no leg over the whole number's odds`, async () => {
+      const whole = opening(await html("/check-flight/UA700"));
+      const lead = opening(await html(`/check-flight/UA700${query}`));
+      expect(lead).toMatch(/^As of [A-Z][a-z]+ \d{1,2}, \d{4}, United Airlines flight UA700 has /);
+      expect(lead).not.toMatch(/ (from|to) [A-Z]{3} has /);
+      expect(lead.match(ODDS)?.[1]).toBe(predictFlightFigure());
+      expect(whole).toMatch(ODDS);
+    });
+  }
+
+  test("the same number unscoped names no leg, and its figure differs from the leg's", async () => {
+    const whole = opening(await html("/check-flight/UA700"));
+    const leg = opening(await html("/check-flight/UA700?origin=DEN&destination=ORD"));
+    expect(whole).toMatch(/^As of [A-Z][a-z]+ \d{1,2}, \d{4}, United Airlines flight UA700 has /);
+    expect(whole.match(ODDS)?.[1]).not.toBe(leg.match(ODDS)?.[1]);
+  });
+});
+
+describe("an undated page that opens on an assigned departure", () => {
+  test("keeps the departure's dated lead, and the other dates' odds undated", async () => {
+    const page = await html("/check-flight/UA650");
+    const lead = opening(page);
+    expect(lead).toMatch(/^Yes: as of /);
+    expect(lead).not.toContain("Starlink odds");
+    expect(page).toMatch(/On other dates: (about \d{1,3}%|over 99%|under 1%) Starlink odds/);
+  });
+});
+
+describe("undatedOpening", () => {
+  const base = {
+    flightNumber: "UA1",
+    airlineName: "United Airlines",
+    observedStarlink: 0,
+    observedTotal: 0,
+  };
+
+  test("dates only the number's own odds; other answers keep their sentence", () => {
+    const odds = {
+      ...base,
+      prediction: { probability: 0.04, n_observations: 8 },
+    } as unknown as FlightFacts;
+    expect(undatedOpening(odds, now)).toBe(
+      `As of ${longDate(now)}, United Airlines flight UA1 has ${usualAnswer(odds)
+        .sentence.charAt(0)
+        .toLowerCase()}${usualAnswer(odds).sentence.slice(1)}`
+    );
+
+    const scoped = { ...odds, oddsLeg: { origin: "DEN", destination: "ORD" } } as FlightFacts;
+    expect(undatedOpening(scoped, now)).toStartWith(
+      `As of ${longDate(now)}, United Airlines flight UA1 from DEN to ORD has `
+    );
+
+    const none = { ...base } as unknown as FlightFacts;
+    expect(undatedOpening(none, now)).toBe(usualAnswer(none).sentence);
+  });
+});
